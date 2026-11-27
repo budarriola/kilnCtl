@@ -243,7 +243,7 @@ static bool mode_gate_refuses(httpd_req_t *req, const char *what, const char *ip
 static bool interlock_refuses(httpd_req_t *req, const char *what, const char *ip)
 {
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason, sizeof(reason));
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason, sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(TAG, "%s from %s: refused by interlock: %s", what, ip, reason);
         (void)ota_http_send_interlock_refusal(req, gate, reason);
@@ -653,7 +653,7 @@ static int st_claim_begin(void *ctx)
         // ack_no_safety_processor=true: this only erases a 4 KB header sector, it
         // never writes either processor, so a missing safety processor must not
         // keep a stale stage on the page.
-        if (ota_http_check_interlocks(true, reason, sizeof(reason)) != OTA_INTERLOCK_OK) {
+        if (ota_http_check_update_interlocks(true, reason, sizeof(reason)) != OTA_INTERLOCK_OK) {
             ESP_LOGI(TAG, "stale-stage clear deferred by OTA interlock: %s", reason);
             continue;
         }

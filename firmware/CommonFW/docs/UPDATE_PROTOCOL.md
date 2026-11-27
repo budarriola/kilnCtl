@@ -88,11 +88,19 @@ must therefore be refused unless all of the following hold:
 | Precondition | Checked by | Why |
 |---|---|---|
 | No profile running, no autotune running | ESP | An update mid-firing abandons a hot kiln |
-| No heater commanded on, all SSRs off | ESP | Same, without a profile |
+| No heater commanded on, all SSRs off | ESP | Same, without a profile. Firmware updates check every relay, zone-owned or not |
 | `run_state` shows the kiln idle | ESP | Catches a firing that survived a reboot |
 | Safety relay K4 open, no trip pending | Pico | The safety processor's own veto |
-| Measured temperature below a configured ceiling | Both | A cooling kiln is still a hot kiln. Default 100 °C |
+| Measured temperature below a configured ceiling | Pico (ESP: non-update callers only) | A cooling kiln is still a hot kiln. Default 100 °C |
 | Link healthy and versions exchanged | ESP | Do not start a transfer over a link that is already marginal |
+
+**ESP side, owner decision 2026-11-27:** a firmware update is allowed whenever
+no profile or autotune is running, no firing is interrupted, and every relay is
+off. The ESP does not check zone temperatures for an update, so a faulted or
+unplugged thermocouple no longer blocks one
+(`ota_http_check_update_interlocks()`, `firmware_update` in `ota_interlock.h`).
+Other callers of the same gate (config writes, backup restore, factory reset,
+`sw_reset`) still check temperatures.
 
 The Pico enforces the last three **itself**. It does not take the ESP's word for
 it, for the same reason the whole safety processor exists: the ESP is the thing

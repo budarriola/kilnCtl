@@ -604,7 +604,8 @@ bool run_state_boot_record_interrupted(void) { return false; }
 // loop a no-op for every test in this file (none of them cares about zone
 // temperature/relay state -- only the ORDER interlocks run in relative to
 // auth, decision 3's actual subject).
-uint8_t zones_config_get_thermo_count(void) { return 0; }
+static uint8_t s_fake_thermo_count = 0; /* settable: the update-gate test turns one zone on */
+uint8_t zones_config_get_thermo_count(void) { return s_fake_thermo_count; }
 
 // B2 (opus review, 2026-08-27): ota_http_check_interlocks() now refuses
 // early while a zone current sweep is active -- see
@@ -1009,6 +1010,56 @@ static void test_check_interlocks_refuses_during_zone_sweep(void)
     s_test_sweep_active = false;
 }
 
+// Owner decision 2026-11-27: the firmware-update gate skips the zone
+// temperature check (an open thermocouple must not block an update) but
+// refuses on ANY energized or unreadable relay. Exercises the real snapshot
+// glue in ota_http.c, not just the pure ota_interlock_check().
+static void test_update_interlocks_ignore_temperature_refuse_relays(void)
+{
+    TEST_SECTION("ota_http_check_update_interlocks() ignores an unreadable zone temperature, "
+                 "refuses an energized or unreadable relay (owner 2026-11-27)");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_test_sweep_active = false;
+    s_update_claim = OTA_UPDATE_NONE;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1; /* zone 0 active, no thermo bus: temperature not available */
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature") != NULL,
+              "control: the general gate still refuses a zone with no temperature");
+
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "update gate: idle, relays off, TC unreadable -> allowed");
+
+    s_fake_io_relay_shadow = 0x08; /* K4: owned by no zone */
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "relay") != NULL,
+              "update gate: a relay no zone owns is energized -> refused");
+    s_fake_io_relay_shadow = 0;
+
+    s_fake_io_read_result = ESP_FAIL;
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "update gate: relay state unreadable -> refused");
+
+    s_fake_io_read_result = ESP_OK;
+    g_stub_profile_state = PROFILE_EXEC_RUNNING;
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "update gate: a running profile -> refused");
+
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
+}
+
 static void test_check_interlocks_ok_when_no_sweep(void)
 {
     TEST_SECTION("ota_http_check_interlocks() is unaffected when no sweep is running (B2 control case)");
@@ -1055,6 +1106,11 @@ static void test_pico_rollback_post_returns_pending_without_blocking(void)
 {
     TEST_SECTION("ota_pico_rollback_post_handler -- opus-review finding 3: returns 202 'pending' "
                  "immediately, WITHOUT calling safety_link_send_rollback_ex() synchronously");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     s_update_claim = OTA_UPDATE_NONE; // ensure no earlier test left the mutex claimed
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
@@ -1093,11 +1149,18 @@ static void test_pico_rollback_post_returns_pending_without_blocking(void)
     // otherwise every test after this one in the same process sees an
     // update "already in progress" that never clears.
     s_update_claim = OTA_UPDATE_NONE;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_worker_is_created_once_and_rearmed(void)
 {
     TEST_SECTION("OR-08: the Pico rollback worker is one static task created once; later POSTs only re-arm it");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
     ota_http_safety = &s_rollback_test_safety;
@@ -1138,12 +1201,19 @@ static void test_pico_rollback_worker_is_created_once_and_rearmed(void)
 
     s_update_claim = OTA_UPDATE_NONE;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_worker_body_runs_and_releases_claim(void)
 {
     TEST_SECTION("OW-02: POST notifies the static worker; one run of the worker body stores the outcome, "
                  "then releases the update claim");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     s_test_sweep_active = false;
     memset(&s_rollback_test_safety, 0, sizeof(s_rollback_test_safety));
     ota_http_safety = &s_rollback_test_safety;
@@ -1185,12 +1255,19 @@ static void test_pico_rollback_worker_body_runs_and_releases_claim(void)
 
     s_update_claim = OTA_UPDATE_NONE;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_reboot_handlers_reply_only_after_task_created(void)
 {
     TEST_SECTION("rollback / recovery_exit -- reply ok:true 'rebooting' only after the reboot task exists and "
                  "the boot-guard clear verified; otherwise 500 (campaign 9b LOW)");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
 
@@ -1252,6 +1329,8 @@ static void test_reboot_handlers_reply_only_after_task_created(void)
     TEST_CHECK(strstr(s_last_sendstr_body, "\"status\":\"rebooting\"") != NULL, "recovery_exit success replies rebooting");
     TEST_CHECK(s_last_resp_status[0] == '\0', "recovery_exit success keeps status 200");
     s_stub_recovery_mode = false;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 /* ET-02: source scan. The esp_timer task is registered with stack_margin once at boot (main_network_http.c),
@@ -1285,6 +1364,11 @@ static void test_rollback_timer_create_failure_and_rearm_et03(void)
 {
     TEST_SECTION("ota_esp_rollback_post_handler -- ET-03: esp_timer_create failure answers 500 and releases "
                  "the claim; a retry after a failed callback re-arms the same timer");
+    /* owner 2026-11-27 update gate: relays must read back off */
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK; /* relay_shadow == 0: relays off */
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
     s_test_sweep_active = false;
@@ -1330,6 +1414,8 @@ static void test_rollback_timer_create_failure_and_rearm_et03(void)
     s_update_claim = OTA_UPDATE_NONE;
     s_fake_rollback_possible = false;
     ota_http_safety = NULL;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
 }
 
 static void test_pico_rollback_status_reports_idle_before_any_request(void)
@@ -3390,6 +3476,7 @@ void run_test_ota_http(void)
 
     test_check_interlocks_refuses_during_zone_sweep();
     test_check_interlocks_ok_when_no_sweep();
+    test_update_interlocks_ignore_temperature_refuse_relays();
 
     test_boot_guard_reset_authenticated_reports_success();
     test_boot_guard_reset_omits_persisted_count_when_unavailable();

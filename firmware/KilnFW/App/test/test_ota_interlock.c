@@ -315,8 +315,56 @@ static void test_check_order(void)
                "same zone, per the documented per-zone loop order");
 }
 
+static void test_firmware_update_ignores_temperature(void)
+{
+    TEST_SECTION("ota_interlock_check -- firmware update: no profile + all relays off is enough "
+                 "(owner decision 2026-11-27)");
+
+    ota_interlock_snapshot_t snap = good_snapshot();
+    snap.firmware_update = true;
+    ota_interlock_zone_snapshot_t zones[3] = { good_zone(), good_zone(), good_zone() };
+    zones[0].actual_valid = false; /* unplugged TC */
+    zones[1].actual_c = 500.0f;    /* hot zone */
+    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
+
+    TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_OK,
+               "a faulted reading and a hot zone do not block a firmware update");
+
+    snap.firmware_update = false;
+    TEST_CHECK(ota_interlock_check(&snap, zones, 3, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
+               "the same zones still refuse every non-update caller");
+}
+
+static void test_firmware_update_any_relay_refuses(void)
+{
+    TEST_SECTION("ota_interlock_check -- firmware update refuses while any relay is energized");
+
+    ota_interlock_snapshot_t snap = good_snapshot();
+    snap.firmware_update = true;
+    snap.any_relay_energized = true;
+    ota_interlock_zone_snapshot_t zones[1] = { good_zone() };
+    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
+
+    TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
+               "an energized (or unreadable) relay outside any zone refuses a firmware update");
+    TEST_CHECK(strstr(reason, "relay") != NULL, "reason names the relay");
+
+    snap.any_relay_energized = false;
+    zones[0].heater_commanded = true;
+    reason[0] = '\0';
+    TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
+               "a zone heater commanded on still refuses a firmware update");
+
+    zones[0].heater_commanded = false;
+    snap.profile_state = OTA_INTERLOCK_PROFILE_RUNNING;
+    TEST_CHECK(ota_interlock_check(&snap, zones, 1, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
+               "a running profile still refuses a firmware update");
+}
+
 void run_test_ota_interlock(void)
 {
+    test_firmware_update_ignores_temperature();
+    test_firmware_update_any_relay_refuses();
     test_all_clear();
     test_update_mutex_checked_first();
     test_safety_link_down();

@@ -475,7 +475,7 @@ esp_err_t ota_esp_post_handler(httpd_req_t *req)
     // similar") is set directly via httpd_resp_set_status() rather than
     // httpd_resp_send_err(), which only knows the enum's fixed set.
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp update from %s: refused by interlock: %s", ip, reason);
@@ -782,7 +782,7 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
     // exactly as disruptive and must be refused under the same conditions
     // (kiln not idle/cool, safety link down, another update in progress, ...).
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "OTA esp rollback from %s: refused by interlock: %s", ip, reason);

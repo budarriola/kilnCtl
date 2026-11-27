@@ -119,7 +119,7 @@ static bool wait_for_peer_identity(uint8_t *commit_buf, uint8_t *out_commit_len,
 static bool attempt_update_acquire(void)
 {
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(false, reason, sizeof(reason));
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(false, reason, sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(TAG, "update attempt stood down at the last moment: %s", reason);
         return false;
@@ -139,7 +139,7 @@ static bool attempt_update_acquire(void)
         bool autotune_running = false;
         relay_authority_heat_run_active(&profile_running, &autotune_running);
         char reason2[OTA_INTERLOCK_REASON_MAX];
-        ota_interlock_result_t gate2 = ota_http_check_interlocks(false, reason2, sizeof(reason2));
+        ota_interlock_result_t gate2 = ota_http_check_update_interlocks(false, reason2, sizeof(reason2));
         if (profile_running || autotune_running || gate2 != OTA_INTERLOCK_OK) {
             ESP_LOGW(TAG, "update attempt stood down after the claim: %s",
                      gate2 != OTA_INTERLOCK_OK ? reason2 : "a firing or autotune started");
@@ -490,7 +490,7 @@ static void pico_auto_update_task(void *arg)
      * cause precisely so a busy board cannot burn its budget. */
     char gate_reason[OTA_INTERLOCK_REASON_MAX];
     gate_reason[0] = '\0';
-    ota_interlock_result_t gate = ota_http_check_interlocks(false, gate_reason, sizeof(gate_reason));
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(false, gate_reason, sizeof(gate_reason));
     in.firing_active = (gate != OTA_INTERLOCK_OK);
 
     /* CONFIG CHAIN GAP (plan sec 6/8): false today, and that is a statement

@@ -292,7 +292,7 @@ esp_err_t ota_recovery_boot_run(httpd_req_t *req, const ota_recovery_boot_hooks_
 
     // 3. Same interlock as every OTA-family route.
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_update_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(OTA_HTTP_TAG, "recovery_boot from %s: refused by interlock: %s", ip, reason);
@@ -534,7 +534,7 @@ esp_err_t ota_interlock_get_handler(httpd_req_t *req)
      * is the overridable one, so it can offer the warning dialog instead of
      * greying the control out. */
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t r = ota_http_check_interlocks(false, reason, sizeof(reason));
+    ota_interlock_result_t r = ota_http_check_update_interlocks(false, reason, sizeof(reason));
 
     char body[OTA_INTERLOCK_REASON_MAX + 64];
     int n;

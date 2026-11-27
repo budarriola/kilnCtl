@@ -82,6 +82,16 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
         }
     }
 
+    // 6b. Firmware update (owner decision 2026-11-27): every relay off, not
+    // only the zone-owned ones checked above. Replaces step 7 for this caller.
+    if (snap->firmware_update) {
+        if (snap->any_relay_energized) {
+            set_reason(reason_out, reason_cap, "a relay is energized or its state is unreadable");
+            return OTA_INTERLOCK_REFUSED;
+        }
+        return OTA_INTERLOCK_OK;
+    }
+
     // 7. Per-zone: temperature ceiling. A zone whose reading isn't currently
     // trustworthy is refused too, not skipped -- "no valid data -> the safe
     // default", same rule this codebase applies to commanding heat.

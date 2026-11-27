@@ -857,6 +857,11 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack, char *reason, size_t 
     }
     return (ota_interlock_result_t)g_fr_interlock_result;
 }
+// The update routes call the firmware-update variant; same fake answer.
+ota_interlock_result_t ota_http_check_update_interlocks(bool ack, char *reason, size_t cap)
+{
+    return ota_http_check_interlocks(ack, reason, cap);
+}
 bool ota_http_req_ack_no_safety(httpd_req_t *req)
 {
     (void)req;

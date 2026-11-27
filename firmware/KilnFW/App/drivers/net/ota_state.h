@@ -116,6 +116,16 @@ void ota_http_update_end(void);
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap);
 
+// The same check for a FIRMWARE update (owner decision 2026-11-27): passes
+// whenever no profile/autotune is running or interrupted, no other update is
+// in flight, the safety link is up (or acknowledged) and EVERY relay is off.
+// Zone temperatures are not checked, so a faulted or unplugged thermocouple
+// does not block an update. Used only by the update routes (stage, install,
+// ESP/Pico push and rollback, recovery boot, GET /api/ota/interlock) and the
+// Pico auto-update task; every other caller keeps ota_http_check_interlocks().
+ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                        size_t reason_cap);
+
 // Phase of the most recent (or currently in-flight) POST /api/ota/esp
 // transfer -- see ota_http_get_esp_progress() below.
 typedef enum {

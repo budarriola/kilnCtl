@@ -393,8 +393,8 @@ esp_err_t ota_http_send_interlock_refusal(httpd_req_t *req, ota_interlock_result
     return httpd_resp_send(req, reason, HTTPD_RESP_USE_STRLEN);
 }
 
-ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
-                                                 size_t reason_cap)
+static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor, bool firmware_update,
+                                                    char *reason_out, size_t reason_cap)
 {
     /* B2 (opus review, 2026-08-27): a zone current sweep (zones_http.c) is
      * a relay writer too, and mid-update is one of the worse times for a
@@ -415,6 +415,10 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
 
     ota_interlock_snapshot_t snap = { 0 };
     snap.operator_ack_no_safety_processor = ack_no_safety_processor;
+    snap.firmware_update = firmware_update;
+    if (firmware_update) {
+        snap.any_relay_energized = ota_http_any_relay_energized();
+    }
 
     // Profile executor state -- one-for-one map onto ota_interlock.h's own
     // enum (see that header's comment on why it can't just reuse
@@ -544,6 +548,18 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     }
 
     return ota_interlock_check(&snap, zones, thermo_count, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                 size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, false, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                        size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, true, reason_out, reason_cap);
 }
 
 // True when ANY relay (all four, not just the ones a configured zone owns)

@@ -139,6 +139,22 @@ typedef struct {
     // of one action taken now, not a mode the board is left in. Ignored
     // entirely when safety_link_up is true.
     bool  operator_ack_no_safety_processor;
+    // Owner decision 2026-11-27: a FIRMWARE update (stage upload/clear/fetch,
+    // install, ESP/Pico push or rollback, recovery boot, Pico auto-update) is
+    // allowed whenever no profile is running and every relay is off -- a
+    // faulted, unplugged or hot thermocouple no longer blocks it. Set by
+    // ota_http_check_update_interlocks() only; every other caller (config
+    // writes, backup restore, factory reset, sw_reset, ...) leaves it false and
+    // keeps the full temperature check.
+    //
+    // When true: check 7 (per-zone temperature validity and ceiling) is
+    // skipped, and check 6 widens from "relays a configured zone owns" to
+    // "any relay at all" via any_relay_energized below.
+    bool  firmware_update;
+    // Any of the board's relays (all of them, not only zone-owned ones) is
+    // commanded on, or the relay state could not be read (never assumed off).
+    // Read only when firmware_update is true.
+    bool  any_relay_energized;
 } ota_interlock_snapshot_t;
 
 // The warning an operator must be shown before their acknowledgement of
@@ -232,6 +248,9 @@ typedef enum {
 //      valid data -> the safe default", and the safe default for "may I
 //      start an update" is no, the same as it is for "may I command heat"
 //      elsewhere in this firmware.
+//      Skipped when snap->firmware_update is true (owner decision
+//      2026-11-27); a firmware update instead refuses at step 6 when
+//      snap->any_relay_energized is true.
 ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
                                             const ota_interlock_zone_snapshot_t *zones,
                                             uint8_t zone_count, char *reason_out,

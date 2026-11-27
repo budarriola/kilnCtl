@@ -71,7 +71,7 @@ static void check_up01(void)
     const char *claim = strstr(fn, "ota_http_update_try_begin");
     const char *recheck = claim ? strstr(claim, "relay_authority_heat_run_active") : NULL;
     TEST_CHECK(claim != NULL && recheck != NULL, "heat-run recheck must follow the claim");
-    TEST_CHECK(recheck != NULL && strstr(recheck, "ota_http_check_interlocks") != NULL &&
+    TEST_CHECK(recheck != NULL && strstr(recheck, "ota_http_check_update_interlocks") != NULL &&
                strstr(recheck, "if (profile_running || autotune_running || gate2 != OTA_INTERLOCK_OK)") != NULL &&
                strstr(recheck, "ota_http_update_end") != NULL,
                "recheck must re-read interlocks and release the claim on refusal");
