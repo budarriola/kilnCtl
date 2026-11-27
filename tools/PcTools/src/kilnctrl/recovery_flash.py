@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
 import time
 from dataclasses import dataclass
@@ -265,6 +266,18 @@ LINK_DOWN_NOTE = (
     "are CACHED values, the last Pico status/diag the ESP received before the link dropped "
     "(age unknown), not live reads."
 )
+#: ota_interlock.c's per-zone temperature reasons (step 7: reading unavailable,
+#: or at/above the ceiling). Owner decision 2026-11-27: temperature no longer
+#: blocks a firmware update; firmware older than that change still reports it.
+TEMPERATURE_INTERLOCK_REASON_RE = re.compile(
+    r"^zone \d+ (temperature is not available|is at -?\d+ C)$")
+TEMPERATURE_WAIVER_NOTE = (
+    "allow_temperature_interlock=True: the board's OTA interlock refused only on a zone "
+    "temperature (firmware older than the 2026-11-27 update gate). Owner decision "
+    "2026-11-27: a firmware update needs no profile and all relays off, not a valid "
+    "temperature. Every earlier interlock check passed on the board; relays, autotune "
+    "and K4 were read live instead."
+)
 
 
 def _is_unreadable_reason(reason: str) -> bool:
@@ -272,7 +285,8 @@ def _is_unreadable_reason(reason: str) -> bool:
 
 
 def board_state_refusals(preflight, armed_conditions_fn, allow_link_down: bool = False,
-                         notes: "Optional[list[str]]" = None) -> "tuple[list[str], list[str]]":
+                         notes: "Optional[list[str]]" = None,
+                         allow_temperature_interlock: bool = False) -> "tuple[list[str], list[str]]":
     """(hazards, unreadable) from a GpioTestPreflight-shaped snapshot
     (tri-state fields; None = could not read). `hazards` are POSITIVELY
     OBSERVED unsafe states -- profile running/paused, ARMED (or link-down
@@ -290,10 +304,19 @@ def board_state_refusals(preflight, armed_conditions_fn, allow_link_down: bool =
     short-circuits before its heater/over-temperature checks, so in that mode
     the armed-latch conditions are read whether or not ARMED, and the profile
     check stays a hazard. A non-link interlock refusal is never waived. A
-    NOTE is appended to `notes` when the waiver applied."""
+    NOTE is appended to `notes` when the waiver applied.
+
+    `allow_temperature_interlock=True` (owner decision 2026-11-27) waives an
+    OTA interlock refusal whose reason is ONLY a zone temperature
+    (TEMPERATURE_INTERLOCK_REASON_RE, not needs_ack). The interlock checks
+    temperature last, so every earlier check (update mutex, link, autotune,
+    profile, interrupted run, heater commanded) already passed on the board.
+    The armed-latch conditions (autotune, relays, K4, latched trip) are then
+    read whether or not ARMED, and any of them still refuses."""
     hazards: "list[str]" = []
     unreadable: "list[str]" = []
     link_down_mode = False
+    temperature_waived = False
     if preflight.profile_running_or_paused is True:
         hazards.append(
             f"a profile is running or paused (profile_state={preflight.profile_state_name!r}) "
@@ -306,8 +329,13 @@ def board_state_refusals(preflight, armed_conditions_fn, allow_link_down: bool =
     if preflight.ota_interlock_ok is False:
         link_only = (getattr(preflight, "ota_interlock_needs_ack", None) is True
                      and str(preflight.ota_interlock_reason).strip() == LINK_DOWN_INTERLOCK_REASON)
+        temperature_only = (getattr(preflight, "ota_interlock_needs_ack", None) is not True
+                            and TEMPERATURE_INTERLOCK_REASON_RE.match(
+                                str(preflight.ota_interlock_reason).strip()) is not None)
         if allow_link_down is True and link_only:
             link_down_mode = True
+        elif allow_temperature_interlock is True and temperature_only:
+            temperature_waived = True
         else:
             hazards.append(f"OTA interlock is not idle: {preflight.ota_interlock_reason}")
     elif preflight.ota_interlock_ok is not True:
@@ -321,8 +349,13 @@ def board_state_refusals(preflight, armed_conditions_fn, allow_link_down: bool =
         unreadable.append(f"safety link state could not be confirmed (link_up={preflight.link_up!r})")
     if preflight.safety_armed is None:
         unreadable.append("safety ARMED state could not be read (safety_armed=None)")
-    if preflight.safety_armed is True or link_down_mode:
-        prefix = "safety is ARMED and " if preflight.safety_armed is True else "with the safety link down, "
+    if preflight.safety_armed is True or link_down_mode or temperature_waived:
+        if preflight.safety_armed is True:
+            prefix = "safety is ARMED and "
+        elif link_down_mode:
+            prefix = "with the safety link down, "
+        else:
+            prefix = "with the interlock temperature check waived, "
         try:
             extra = armed_conditions_fn()
         except Exception as exc:  # noqa: BLE001 -- unreadable
@@ -341,6 +374,8 @@ def board_state_refusals(preflight, armed_conditions_fn, allow_link_down: bool =
                 (unreadable if _is_unreadable_reason(r) else hazards).append(prefix + r)
     if link_down_mode and notes is not None:
         notes.append(LINK_DOWN_NOTE)
+    if temperature_waived and notes is not None:
+        notes.append(TEMPERATURE_WAIVER_NOTE)
     return hazards, unreadable
 
 

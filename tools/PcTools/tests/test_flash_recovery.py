@@ -299,6 +299,76 @@ class BoardStateTest(unittest.TestCase):
         self.assertEqual((h, len(u)), ([], 1))
 
 
+class TemperatureWaiverTest(unittest.TestCase):
+    """Owner decision 2026-11-27: temperature does not block a firmware update."""
+    TEMP = "zone 0 temperature is not available"
+
+    def _pf(self, **kw):
+        d = dict(safety_armed=False, profile_running_or_paused=False, profile_state_name="idle",
+                 ota_interlock_ok=False, ota_interlock_reason=self.TEMP, link_up=True,
+                 ota_interlock_needs_ack=False)
+        d.update(kw)
+        return types.SimpleNamespace(**d)
+
+    def _go(self, pf, armed=None, allow=True):
+        calls = []
+
+        def fn():
+            calls.append(1)
+            return list(armed or [])
+        notes: "list[str]" = []
+        h, u = recovery_flash.board_state_refusals(pf, fn, notes=notes,
+                                                   allow_temperature_interlock=allow)
+        return h, u, notes, calls
+
+    def test_temperature_refusal_is_hazard_without_flag(self):
+        h, u, notes, _ = self._go(self._pf(), allow=False)
+        self.assertEqual((len(h), u, notes), (1, [], []))
+
+    def test_temperature_only_refusal_waived_and_relays_read(self):
+        for reason in (self.TEMP, "zone 2 is at 340 C"):
+            h, u, notes, calls = self._go(self._pf(ota_interlock_reason=reason))
+            self.assertEqual((h, u), ([], []), reason)
+            self.assertEqual(calls, [1], "relays must be read live when the waiver applies")
+            self.assertIn(recovery_flash.TEMPERATURE_WAIVER_NOTE, notes)
+
+    def test_waived_but_relay_energized_refuses(self):
+        h, u, _, _ = self._go(self._pf(), armed=["relay output(s) energized: [1]"])
+        self.assertEqual(len(h), 1)
+        self.assertIn("relay output(s) energized", h[0])
+
+    def test_waived_but_relays_unreadable_is_unreadable(self):
+        h, u, _, _ = self._go(self._pf(), armed=["relay outputs could not be read: x"])
+        self.assertEqual((h, len(u)), ([], 1))
+
+    def test_other_interlock_reasons_not_waived(self):
+        for reason in ("zone 0 heater is commanded on", "a profile is running",
+                       "an update is already in progress", "x zone 0 temperature is not available",
+                       "zone 0 is at 340 C; zone 1 heater is commanded on"):
+            h, _, notes, _ = self._go(self._pf(ota_interlock_reason=reason))
+            self.assertEqual(len(h), 1, reason)
+            self.assertEqual(notes, [], reason)
+
+    def test_needs_ack_refusal_not_waived(self):
+        h, _, _, _ = self._go(self._pf(ota_interlock_needs_ack=True))
+        self.assertEqual(len(h), 1)
+
+    def test_flash_firmware_state_read_passes_waiver(self):
+        seen = {}
+        pf = self._pf()
+
+        def fake_brs(preflight, fn, allow_link_down=False, notes=None,
+                     allow_temperature_interlock=False):
+            seen["t"] = allow_temperature_interlock
+            return [], []
+        from kilnctrl import mcp_server_coordinated_gpio_test as gpio_tool
+        with unittest.mock.patch.object(gpio_tool, "_gpio_test_preflight", return_value=pf), \
+                unittest.mock.patch.object(gpio_tool, "_gpio_test_resolve_host", return_value="h"), \
+                unittest.mock.patch.object(recovery_flash, "board_state_refusals", fake_brs):
+            _REAL_BOARD_STATE("h", True)
+        self.assertIs(seen["t"], True)
+
+
 class LinkDownWaiverTest(unittest.TestCase):
     LINK = "safety link is down"
 
