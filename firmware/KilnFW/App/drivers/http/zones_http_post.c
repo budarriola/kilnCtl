@@ -654,6 +654,18 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
             return ESP_OK;
         }
     }
+    /* A1/A3/A6: thermocouple rules (one J7 zone, no cal on it, no shared thermocouple). Same 409 and reason as above. */
+    {
+        char tconf_buf[112];
+        const char *tconf = zones_config_json_thermo_conflict_message(tmp, tconf_buf, sizeof(tconf_buf));
+        if (tconf != NULL) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", tconf);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_sendstr(req, tconf);
+            free(body);
+            return ESP_OK;
+        }
+    }
     /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): same reason -- validate's aux hook never runs
      * here. A zone may not claim a relay an ENABLED aux output owns. 409; tmp is a scratch copy so nothing has been
      * touched yet. Runs against the fully assembled `tmp` (preserved slots included), before any Pico ceiling write. */

@@ -4047,6 +4047,65 @@ static void test_nvs_load_from_stored_relay_overlap_loads_and_flags(void)
     nvs_test_clear();
 }
 
+// A1/A6 + H1 mechanism: a STORED config with a J7 zone, an out-of-order assignment, or a shared thermocouple must LOAD
+// as saved (never reset to defaults), flag a live conflict only for the illegal ones, and be refused by strict import.
+static void test_nvs_load_from_stored_thermo_masks_loads_as_saved(void)
+{
+    TEST_SECTION("nvs_load_from -- A6: a stored J7 / out-of-order config loads intact; a stored thermocouple conflict loads and flags");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_reset_for_test();
+    struct { uint8_t m0, m1; float cal0; bool conflict; const char *what; } cases[] = {
+        {THERMO_MASK_SAFETY_TC, 0x02, 0.0f, false, "J7 on zone 0"},
+        {0x04, 0x01, 0.0f, false, "out of order (zone 0 = ch2, zone 1 = ch0)"},
+        {0x04, THERMO_MASK_SAFETY_TC, 0.0f, false, "ch2 and J7"},
+        {0x04, 0x04, 0.0f, true, "shared channel"},
+        {THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC, 0.0f, true, "two J7 zones"},
+        {THERMO_MASK_SAFETY_TC, 0x01, 2.5f, true, "nonzero cal on a J7 zone"},
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        zones_cfg_t src;
+        memset(&src, 0, sizeof(src));
+        src.version = ZONES_CFG_VERSION;
+        src.thermo_count = 2;
+        src.relay_count = 4;
+        src.timing_profile_count = 1;
+        for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+        src.zones[0].relay_mask = 0x01;
+        src.zones[1].relay_mask = 0x02;
+        src.zones[0].thermo_mask = cases[c].m0;
+        src.zones[1].thermo_mask = cases[c].m1;
+        src.zones[0].cal_offset_c = cases[c].cal0;
+        src.crc32 = zones_config_json_compute_crc(&src);
+        nvs_test_clear();
+        stage_zones_blob(&src, sizeof(src));
+        zones_cfg_t out_cfg;
+        bool found = false, valid = false;
+        TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK && found && valid, cases[c].what);
+        TEST_CHECK(out_cfg.zones[0].thermo_mask == cases[c].m0 && out_cfg.zones[1].thermo_mask == cases[c].m1 &&
+                       out_cfg.zones[0].cal_offset_c == cases[c].cal0,
+                   "A6: the stored masks and cal are kept as saved (not reset to defaults)");
+        TEST_CHECK(!zones_config_get_load_fault(NULL), "A6: no load fault latched");
+        s_zones.cfg = out_cfg;
+        s_zones_config_valid = true;
+        char msg[128];
+        TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) == cases[c].conflict,
+                   "A6: live conflict flagged exactly for the illegal assignments");
+        char reason[128];
+        reason[0] = '\0';
+        bool strict_ok = zones_config_import_blob(&src, sizeof(src), reason, sizeof(reason));
+        TEST_CHECK(strict_ok != cases[c].conflict, "A6: strict import refuses exactly the conflicts");
+        TEST_CHECK(zones_config_import_blob_tolerant(&src, sizeof(src), reason, sizeof(reason)),
+                   "A6: the tolerant restore path adopts every one");
+    }
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
 // H1: POST /api/zones with an overlap answers 409 and commits nothing. A revert of the explicit check in
 // zones_http_post.c would otherwise go unseen (POST commits without zones_config_json_validate()).
 #define TWO_ZONE_BODY_FMT \
@@ -15528,6 +15587,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_bad_crc_latches_real_load_fault_as_unreadable();
     test_nvs_load_from_failed_validation_is_rejected();
     test_nvs_load_from_stored_relay_overlap_loads_and_flags();
+    test_nvs_load_from_stored_thermo_masks_loads_as_saved();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();

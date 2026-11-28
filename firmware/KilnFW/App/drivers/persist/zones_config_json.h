@@ -3537,6 +3537,10 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
 bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason);
 /* NULL, or a message written to the caller's buffer for a cross-zone conflict that load tolerates but a firing start must refuse. */
 const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
+/* A1/A3/A6: NULL, or a message written to the caller's buffer for a thermocouple conflict (second J7 zone, nonzero cal on a J7
+ * zone, two zones sharing a thermocouple, J7 = channel 3). Part of load_conflict_message: strict writes refuse, a load adopts
+ * and a firing start refuses. */
+const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
 
 /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md section 3): the aux
  * store (aux_outputs_cfg.c) registers a provider returning its ENABLED relay

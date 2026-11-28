@@ -290,11 +290,51 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
  * have been saved years ago, under looser bounds, or by firmware this build
  * has since tightened, so it is re-checked here rather than trusted because
  * it was valid once. */
+const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+{
+    /* A1/A3/A6: cross-zone thermocouple rules. Strict writes refuse them; a load tolerates them (the config is
+     * adopted as saved, never reset to defaults) and a firing start refuses via zones_config_get_live_conflict. */
+    if (cfg == NULL || msg == NULL || msg_cap == 0) {
+        return NULL;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    uint8_t masks[MAX31856_CHANNEL_COUNT];
+    for (uint8_t i = 0; i < n; i++) {
+        masks[i] = cfg->zones[i].thermo_mask;
+    }
+    uint8_t first_j7 = 0xFFu;
+    for (uint8_t i = 0; i < n; i++) {
+        if (!zones_thermo_mask_is_safety_tc(masks[i])) {
+            continue;
+        }
+        if (first_j7 != 0xFFu) {
+            snprintf(msg, msg_cap, "only one zone may use the safety thermocouple (J7): zone %u and zone %u",
+                     (unsigned)(first_j7 + 1u), (unsigned)(i + 1u));
+            return msg;
+        }
+        first_j7 = i;
+        if (cfg->zones[i].cal_offset_c != 0.0f) {
+            snprintf(msg, msg_cap,
+                     "zone %u cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
+                     (unsigned)(i + 1u));
+            return msg;
+        }
+    }
+    uint8_t ch = 0, za = 0, zb = 0;
+    if (zones_thermo_mask_find_shared(masks, n, &ch, &za, &zb)) {
+        snprintf(msg, msg_cap, "thermocouple %u is assigned to zone %u and zone %u", (unsigned)ch,
+                 (unsigned)za, (unsigned)zb);
+        return msg;
+    }
+    return NULL;
+}
+
 const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
 {
     /* Conflicts a LOAD tolerates (a config legal before the rule existed) but a firing start refuses.
      * Add further tolerated-on-load cross-zone checks here so they share the strict/tolerant split. */
-    return zones_config_json_relay_overlap_message(cfg, msg, msg_cap);
+    const char *m = zones_config_json_relay_overlap_message(cfg, msg, msg_cap);
+    return m != NULL ? m : zones_config_json_thermo_conflict_message(cfg, msg, msg_cap);
 }
 
 static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict);
@@ -395,7 +435,6 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
     }
     uint8_t relay_valid_bits =
         cand->relay_count >= 8 ? 0xFF : (uint8_t)((1u << cand->relay_count) - 1u);
-    uint8_t j7_zones = 0;
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         const zone_cfg_t *z = &cand->zones[i];
         /* tc_type is per-CHANNEL, meaningful past thermo_count too -- same
@@ -414,33 +453,6 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         if (!zones_thermo_mask_valid(z->thermo_mask, cand->thermo_count)) {
             *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
             return false;
-        }
-        if (zones_thermo_mask_is_safety_tc(z->thermo_mask)) {
-            /* A1/A3: the J7 safety thermocouple is exclusive to one zone and is calibrated on
-             * the Pico, not by a per-zone offset (the ESP never applies one to it). */
-            if (j7_zones++ > 0) {
-                *err_reason = "only one zone may use the safety thermocouple (J7)";
-                return false;
-            }
-            if (z->cal_offset_c != 0.0f) {
-                *err_reason = "zone cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)";
-                return false;
-            }
-        }
-        /* A6: a thermocouple (J7 counts as channel 3) belongs to at most one zone. */
-        for (uint8_t k = 0; k < i; k++) {
-            uint8_t both = (uint8_t)(cand->zones[k].thermo_mask & z->thermo_mask & 0x0Fu);
-            if (both) {
-                static char shared_msg[64]; /* validator runs under the cfg lock; one writer at a time */
-                uint8_t ch = 0;
-                while (!((both >> ch) & 1u)) {
-                    ch++;
-                }
-                snprintf(shared_msg, sizeof(shared_msg), "thermocouple %u is assigned to zone %u and zone %u",
-                         (unsigned)ch, (unsigned)k, (unsigned)i);
-                *err_reason = shared_msg;
-                return false;
-            }
         }
         {
             uint8_t ct_valid_bits = (uint8_t)((1u << ZONE_CT_CHANNEL_COUNT) - 1u);

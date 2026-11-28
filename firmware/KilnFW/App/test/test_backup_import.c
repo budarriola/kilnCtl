@@ -3160,7 +3160,7 @@ static void test_j7_thermo_mask_import(void)
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[";
     static const char zfmt[] =
         "{\"index\":%d,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
-        "\"name\":\"Z\",\"relay_mask\":1,\"thermo_mask\":%d,"
+        "\"name\":\"Z\",\"relay_mask\":%d,\"thermo_mask\":%d,"
         "\"cal_offset_c\":%s,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
         "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
         "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
@@ -3183,10 +3183,10 @@ static void test_j7_thermo_mask_import(void)
         reset_stub_state();
         char body[3200];
         char z0[1500], z1[1500];
-        snprintf(z0, sizeof(z0), zfmt, 0, cases[i].m0, cases[i].c0);
+        snprintf(z0, sizeof(z0), zfmt, 0, 1, cases[i].m0, cases[i].c0);
         size_t n = (size_t)snprintf(body, sizeof(body), "%s%s", head, z0);
         if (cases[i].m1 >= 0) {
-            snprintf(z1, sizeof(z1), zfmt, 1, cases[i].m1, "0");
+            snprintf(z1, sizeof(z1), zfmt, 1, 2, cases[i].m1, "0");
             n += (size_t)snprintf(body + n, sizeof(body) - n, ",%s", z1);
         }
         snprintf(body + n, sizeof(body) - n, "]}");
