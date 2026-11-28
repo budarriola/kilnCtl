@@ -33,34 +33,43 @@ SEQ_MARGIN = 16  # PT-06: headroom for records the new bootloader appends betwee
 SEQ_LIMIT = 0xFFFFFFFF - SEQ_MARGIN  # PT-08: a valid record at or above this cannot be outranked
 
 
-def _bootloader_input_files(boot_dir: Path) -> list:
-    """PT-05: the files the bootloader ELF is built from: its dir's *.c/*.h/CMakeLists.txt plus every
-    path its CMakeLists reaches outside the dir (`../x.c` sources, `../dir` include dirs -> *.h,
-    add_subdirectory dirs -> *.c and *.h)."""
-    files = set(boot_dir.glob("*.c")) | set(boot_dir.glob("*.h"))
-    cml = boot_dir / "CMakeLists.txt"
-    files.add(cml)
+BOOTLOADER_TARGET = "saftyfw_bootloader"
+
+
+def _find_ninja() -> Optional[str]:
+    import shutil
+    return os.environ.get("KILNCTL_NINJA") or shutil.which("ninja")
+
+
+def _ninja_dry_run(build_dir: str) -> "tuple[int, str]":
+    """Runs `ninja -C <build_dir> -n saftyfw_bootloader` (builds nothing). Raises OSError when ninja
+    is missing or cannot run."""
+    import subprocess
+    exe = _find_ninja()
+    if not exe:
+        raise OSError("ninja not found on PATH (set KILNCTL_NINJA)")
+    cp = subprocess.run([exe, "-C", build_dir, "-n", BOOTLOADER_TARGET], capture_output=True,
+                        text=True, timeout=120)
+    return cp.returncode, (cp.stdout or "") + (cp.stderr or "")
+
+
+def bootloader_stale_reason(bootloader_elf: str, runner: Optional[Callable] = None) -> Optional[str]:
+    """PT-10/11/12: asks the build itself. None = fresh ("no work to do"); otherwise the reason.
+    Fails closed: any error, missing build dir or any pending build step is stale."""
+    build_dir = os.path.dirname(os.path.abspath(bootloader_elf))
+    if not os.path.isfile(os.path.join(build_dir, "build.ninja")) and runner is None:
+        return f"no build.ninja in {build_dir}: cannot tell whether the bootloader is current"
     try:
-        text = cml.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return sorted(files)
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        for tok in re.findall(r"\.\./[\w./-]+", line):
-            path = (boot_dir / tok).resolve()
-            if path.is_file():
-                files.add(path)
-            elif path.is_dir():
-                files |= set(path.glob("*.h"))
-                if "add_subdirectory" in line:
-                    files |= set(path.glob("*.c"))
-    return sorted(files)
+        rc, out = (runner or _ninja_dry_run)(build_dir)
+    except Exception as exc:  # fail closed
+        return f"cannot ask ninja whether the bootloader is current ({exc})"
+    if rc != 0:
+        return f"ninja dry run failed (exit {rc}): {(out or '').strip()[-200:]}"
+    if "no work to do" in (out or "").lower():
+        return None
+    first = next((ln.strip() for ln in (out or "").splitlines() if ln.strip()), "")
+    return f"bootloader build is out of date (ninja would run: {first[:120]}): rebuild the bootloader"
 
-
-def _default_bootloader_inputs() -> list:
-    boot_dir = Path(__file__).resolve().parents[4] / "firmware" / "SaftyFW" / "bootloader"
-    return _bootloader_input_files(boot_dir) if boot_dir.is_dir() else []
 
 XIP_BASE = 0x10000000
 BOOTLOADER_END = 0x10010000
@@ -367,10 +376,17 @@ def default_elf_paths(safty_fw_root: str) -> "tuple[str, str]":
             str(root / "build" / "SaftyFW_slotA.elf"))
 
 
+def _skip_meta(regions: list, detail: str) -> None:
+    for r in regions:
+        if r["name"] in ("metadata", "metadataBackup"):
+            r["status"], r["detail"] = "SKIPPED", detail
+
+
 def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_stale: bool = False,
             head_commit: Optional[str] = None,
             pre_write_check: Optional[Callable[[], Optional[str]]] = None,
-            bootloader_inputs: Optional[list] = None) -> dict:
+            bootloader_inputs: Optional[Callable] = None) -> dict:
+    # bootloader_inputs: injectable ninja runner (build_dir) -> (rc, output); tests only
     """Plan (confirm False) or run (confirm True) the verified install.
 
     Returns {"ok", "dry_run", "regions": [{name,address,bytes,status,detail}], "error"}.
@@ -417,16 +433,13 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         # mtime says nothing about slot A. It is stale only when one of its INPUTS is newer than it.
         result.setdefault("warnings", []).append(
             "bootloader ELF carries no identity record: same-build check against slot A could not "
-            "run (checked its source inputs against the ELF mtime instead)")
-        inputs = bootloader_inputs if bootloader_inputs is not None else _default_bootloader_inputs()
-        try:
-            elf_t = os.path.getmtime(bootloader_elf)
-            newer = [str(f) for f in inputs if os.path.getmtime(f) > elf_t]
-        except OSError:
-            newer = []
-        if newer:
-            names = ", ".join(os.path.basename(f) for f in newer[:5])
-            problems.append(f"bootloader source newer than its ELF ({names}): rebuild the bootloader")
+            "run (asked ninja whether the bootloader build is current instead)")
+        stale = bootloader_stale_reason(bootloader_elf, bootloader_inputs)
+        if stale:
+            if confirm:
+                problems.append(stale)
+            else:  # PT-14: a dry run shows it as a warning; only a real write refuses
+                result["warnings"].append("bootloader stale: " + stale)
     if problems and not allow_stale:
         return fail("stale/unverifiable image: " + "; ".join(problems) + ". Rebuild, or pass allow_stale=True.")
     if problems:
@@ -536,10 +549,12 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
     meta_sec, err1 = _read_sector(backend, METADATA_ADDR)
     back_sec, err2 = _read_sector(backend, METADATA_BACKUP_ADDR)
     if meta_sec is None or back_sec is None:
+        _skip_meta(regions, "metadata re-read failed; metadata NOT rewritten")
         return fail("metadata re-read before write failed (bootloader and slot A are written, no record "
                     "rewritten; Pico boots recovery or the old record; rerun install): " + (err1 or err2))
     seqs = [r.seq for r in (find_latest_record(meta_sec), find_latest_record(back_sec)) if r is not None]
     if seqs and max(seqs) >= SEQ_LIMIT:
+        _skip_meta(regions, "seq too close to 0xFFFFFFFF; metadata NOT rewritten")
         return fail(f"metadata seq {max(seqs)} is too close to 0xFFFFFFFF to outrank (bootloader and slot A "
                     "are written, record NOT rewritten)")
     record = build_slot_a_record(image, commit, (max(seqs) + SEQ_MARGIN) if seqs else 1)

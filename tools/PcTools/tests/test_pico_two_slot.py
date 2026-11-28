@@ -427,41 +427,55 @@ class PicoInstallPtTest(TwoSlotTest):
         os.utime(self.inp, (t - 100, t - 100))
         os.utime(self.slot, (t + 5000, t + 5000))  # slot A rebuilt much later: must not matter
 
-    def _touch_input_newer(self):
-        t = os.path.getmtime(self.boot)
-        os.utime(self.inp, (t + 50, t + 50))
+    FRESH = staticmethod(lambda d: (0, "ninja: no work to do."))
+    DIRTY = staticmethod(lambda d: (0, "[1/2] Building C object foo.c.obj; [2/2] Linking"))
 
-    def test_pt05_slot_a_only_rebuild_passes(self):
+    def test_pt05_fresh_bootloader_passes(self):
         self._no_ident_boot()
-        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp])
+        res = self.run_install(FakeBackend(), bootloader_inputs=self.FRESH)
         self.assertTrue(res["ok"], res)
         self.assertTrue(any("no identity" in w for w in res["warnings"]))
 
-    def test_pt05_newer_input_refuses_real_write_only(self):
+    def test_pt10_pending_build_step_refuses_real_write_only(self):
         self._no_ident_boot()
-        self._touch_input_newer()
         be = FakeBackend()
-        res = self.run_install(be, bootloader_inputs=[self.inp])
+        res = self.run_install(be, bootloader_inputs=self.DIRTY)
         self.assertFalse(res["ok"])
-        self.assertIn("bootloader source newer", res["error"])
+        self.assertIn("out of date", res["error"])
         self.assertEqual(self.programmed(be), [])
-        # dry run reports it too (refuses: same gate), allow_stale downgrades to a warning
-        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp], allow_stale=True)
-        self.assertTrue(res["ok"], res)
-        self.assertTrue(any("bootloader source newer" in w for w in res["warnings"]))
 
-    def test_pt05_input_list_reads_real_cmakelists(self):
-        root = os.path.join(os.path.dirname(__file__), "..", "..", "..", "firmware", "SaftyFW", "bootloader")
-        names = {os.path.basename(str(f)) for f in p2._bootloader_input_files(__import__("pathlib").Path(root))}
-        for need in ("metadata.c", "crc32.c", "flash_layout.h", "CMakeLists.txt", "image_header.c"):
-            self.assertIn(need, names)
-
-    def test_pt07_allow_stale_keeps_earlier_warnings(self):
+    def test_pt14_dry_run_passes_with_stale_warning(self):
         self._no_ident_boot()
-        self._touch_input_newer()
-        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp], allow_stale=True)
+        res = self.run_install(FakeBackend(), confirm=False, bootloader_inputs=self.DIRTY)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(any("bootloader stale" in w for w in res["warnings"]), res["warnings"])
+
+    def test_pt14_allow_stale_downgrades_real_write_refusal(self):
+        self._no_ident_boot()
+        res = self.run_install(FakeBackend(), bootloader_inputs=self.DIRTY, allow_stale=True)
+        self.assertTrue(res["ok"], res)
         self.assertTrue(any("no identity" in w for w in res["warnings"]), res["warnings"])
-        self.assertTrue(any("source newer" in w for w in res["warnings"]), res["warnings"])
+        self.assertTrue(any("out of date" in w for w in res["warnings"]), res["warnings"])
+
+    def test_pt12_ninja_errors_fail_closed(self):
+        self._no_ident_boot()
+
+        def boom(d):
+            raise OSError("ninja not found")
+        for runner in (boom, lambda d: (1, "ninja: error: loading 'build.ninja'")):
+            res = self.run_install(FakeBackend(), bootloader_inputs=runner)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("stale/unverifiable", res["error"])
+
+    def test_pt12_missing_build_dir_fails_closed(self):
+        self._no_ident_boot()  # real runner path: no build.ninja beside the temp ELF
+        res = self.run_install(FakeBackend())
+        self.assertFalse(res["ok"])
+        self.assertIn("no build.ninja", res["error"])
+
+    def test_pt10_reason_helper(self):
+        self.assertIsNone(p2.bootloader_stale_reason(self.boot, self.FRESH))
+        self.assertIsNotNone(p2.bootloader_stale_reason(self.boot, self.DIRTY))
 
     def test_pt02_messages_state_board_state(self):
         res = self.run_install(FakeBackend(fail_program="saftyfw_bootloader.elf"))
@@ -506,7 +520,47 @@ class SeqRaceBackend(FakeBackend):
         return r
 
 
+class SeqMaxBackend(FakeBackend):
+    def program(self, peer, elf):
+        r = super().program(peer, elf)
+        rec = p2.encode_record(p2.MetaRecord(0xFFFFFFF5, p2.SLOT_A, 0, (p2.SlotMeta(), p2.SlotMeta())))
+        self._put(p2.METADATA_ADDR, rec + bytes([255]) * (SECTOR - len(rec)))
+        return r
+
+
+class RereadFailBackend(FakeBackend):
+    """read_memory fails for the metadata sector once program() has run."""
+    programmed_once = False
+
+    def program(self, peer, elf):
+        self.programmed_once = True
+        return super().program(peer, elf)
+
+    def read_memory(self, peer, address, count=1, **kw):
+        if self.programmed_once and address == p2.METADATA_ADDR and count > 100:
+            return False, "read boom"
+        return super().read_memory(peer, address, count, **kw)
+
+
 class PicoInstallSeqTest(TwoSlotTest):
+    def _meta_skipped(self, res):
+        regs = [r for r in res["regions"] if r["name"] in ("metadata", "metadataBackup")]
+        self.assertEqual(len(regs), 2)
+        for r in regs:
+            self.assertEqual(r["status"], "SKIPPED", r)
+
+    def test_pt13_seq_limit_after_program_marks_skipped(self):
+        res = self.run_install(SeqMaxBackend())
+        self.assertFalse(res["ok"])
+        self.assertIn("too close", res["error"])
+        self._meta_skipped(res)
+
+    def test_pt13_reread_failure_marks_skipped(self):
+        res = self.run_install(RereadFailBackend())
+        self.assertFalse(res["ok"])
+        self.assertIn("re-read", res["error"])
+        self._meta_skipped(res)
+
     def test_pt06_seq_from_fresh_read_plus_margin(self):
         be = SeqRaceBackend()
         res = self.run_install(be)
