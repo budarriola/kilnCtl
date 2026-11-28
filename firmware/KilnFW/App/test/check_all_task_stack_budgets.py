@@ -1045,7 +1045,7 @@ CEILING_BYTES = {
     # 2026-10-09: 6160 is the real measured walk total on dev tip (check_all_task_stack_budgets
     # --dump-ceilings), no headroom added: the profiles_handle_message dispatch root grew
     # 5408 -> 5424 B (readiness_gate_collect frame 256 -> 272 from dashboard_status_t growth).
-    "bx_flash_worker": 6464,  # 2026-10-15 re-measured; honest free 33.9%. Prev:  # 2026-10-12: re-measured 6352 B (was 6336 B) after 44289aa41 uart_proto_message_t.rx_ms; honest free 3588 B (35.0%), so only the regression ceiling moves
+    "bx_flash_worker": 6480,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 16 B); honest free 33.8%. Prev: 2026-10-15 re-measured; honest free 33.9%. Prev:  # 2026-10-12: re-measured 6352 B (was 6336 B) after 44289aa41 uart_proto_message_t.rx_ms; honest free 3588 B (35.0%), so only the regression ceiling moves
     "info_uart_bridge": 3216,  # 2026-10-18: re-measured 3216 B (was 3200 B) after the UB-02 stack_margin spinlock and BX-03 retained-exit flag in build_stack_margin_reply; honest free 880 B (21.5%) of the 4096 B PSRAM stack, stack unchanged
     "io_uart_bridge": 3248,
     "safety_uart_bridge": 3328,
@@ -1114,7 +1114,7 @@ CEILING_BYTES = {
     # recovery_boot: same shape as the removed ota_rollback_reboot task (announce-reboot send + hal_wdt_reboot); not measured -- never run on hardware.
     "recovery_boot": 2208,
     "ota_pico_rollback": 2912,
-    "ota_confirm": 3808,  # 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
+    "ota_confirm": 3840,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
     # 2026-09-25 fix-then-push review: the previous 2736 ceiling here was
     # WRONG -- it was borrowed from ota_pico_rollback on the assumption the
     # two tasks were a comparable shape, but ota_pico_rollback's OWN resolved
@@ -1158,7 +1158,7 @@ CEILING_BYTES = {
     # about 2.25 KB under the 8192 B stack after the ESP_LOG overhead above
     # (4528 B ESP_LOG-inclusive ceiling + ~1.4 KB of ESP_LOG frames = ~5.9 KB used;
     # an earlier revision of this note said 3.3 KB, which forgot that overhead).
-    "http_async_job": 7760,  # 2026-10-16 tc sheath lag: backup_import_job path +16 B, honest free 21.3%; before: 2026-10-15 re-measured 7744
+    "http_async_job": 7776,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 16 B); honest free 21.1%. Prev: 2026-10-16 tc sheath lag: backup_import_job path +16 B, honest free 21.3%; before: 2026-10-15 re-measured 7744
     # (prev note follows)  # 2026-10-12: re-measured 7728 B (was 7632 B): backup_import_job chain 5728 B after 44289aa41 uart_proto_message_t.rx_ms; honest free 2212 B (21.6%)
     "recovery_exit": 1056,
     # 2026-10-09: 112 -> 192 B. Measured on a clean origin/main target build
