@@ -357,13 +357,30 @@ Per-zone block (**14 bytes**):
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | `zone_index` |
-| 1 | u8 | zone flags: bit0 `measured_valid`, bit1 `active`, bit2 `relay_on`, bit3 `guard_tripped` |
+| 1 | u8 | zone flags: bit0 `measured_valid`, bit1 `active`, bit2 `relay_on`, bit3 `guard_tripped`, bit4 `source_safety_tc` (protocol 19) |
 | 2..5 | f32 LE | `setpoint_c` |
 | 6..9 | f32 LE | `measured_c` — **raw**, uncalibrated |
 | 10 | u8 | **`sample_counter`** — increments on every *fresh conversion* read from this channel, wrapping. See below |
 | 11 | u8 | **`tc_type`** — the thermocouple type this channel is configured for (`THERMO_TC_*`) |
 | 12 | u8 | `tc_fault` — that channel's MAX31856 SR bits |
 | 13 | u8 | reserved, 0 |
+
+### Protocol 19 (2026-11-27): J7 zone flag and `relay_on` meaning
+
+`KILNLINK_PROTOCOL_VERSION` 18 -> 19, additive; `KILNLINK_MIN_COMPATIBLE` stays 7.
+Both changes are gated on the Pico side by `peer_version_known && peer_protocol_version >= 19`
+(docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md).
+
+- **`source_safety_tc` (zone flag bit4).** The zone's temperature source is the Pico's own J7
+  thermocouple. The ESP sends such an entry with `measured_valid` clear, `measured_c` NaN,
+  `tc_fault` 0, `sample_counter` frozen. A Pico of any version therefore treats it as a
+  not-working zone (no over, stalled, tcrange or S10 contribution). A v19 Pico additionally lets
+  an `active` entry with this flag count toward its S2 max zone setpoint only, so a J7-only kiln
+  keeps S2.
+- **`relay_on` (zone flag bit2) meaning change.** From v19 the ESP sets it when
+  `safety_pico_relay_mask(shadow) & zone.relay_mask != 0` (hardware shadow, any relay may drive
+  any zone). A v19 Pico uses this per-zone flag; a Pico that has not seen a peer >= 19, or has
+  no valid context, keeps `relay_now_mask & (1u << zone)` for zones 0..2.
 
 ### `sample_counter` is what makes a borrowed thermocouple safe to use
 

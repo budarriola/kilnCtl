@@ -963,11 +963,12 @@ static safety_guard_input_t safety_core_build_input(void)
     // tick", the same inactive treatment as context_valid == false itself
     // (safety_guards.c resets S2/S10's own accumulators either way).
     uint8_t zone_count = 0;
+    uint8_t s2_only_zone_count = 0;
     float   max_zone_setpoint_c = 0.0f;
     float   nearest_zone_measured_c = 0.0f;
     if (context_valid) {
         context_reduce_zones(&ctx, thermo.tc_c, &zone_count, &max_zone_setpoint_c,
-                              &nearest_zone_measured_c);
+                              &nearest_zone_measured_c, &s2_only_zone_count);
     }
 
     // S3/S4/S6b/S11's current-presence fact -- current_task is a real, already-
@@ -1388,6 +1389,7 @@ static safety_guard_input_t safety_core_build_input(void)
         .context_valid = context_valid,
         .sim_plant_disable_active = sim_plant_disable_active,
         .zone_count = zone_count,
+        .s2_only_zone_count = s2_only_zone_count,
         .max_zone_setpoint_c = max_zone_setpoint_c,
         .nearest_zone_measured_c = nearest_zone_measured_c,
         .any_current_present = any_current_present,

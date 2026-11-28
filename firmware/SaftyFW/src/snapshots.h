@@ -127,6 +127,10 @@ typedef struct {
 #define CONTEXT_ZONE_FLAG_ACTIVE         0x02u
 #define CONTEXT_ZONE_FLAG_RELAY_ON       0x04u
 #define CONTEXT_ZONE_FLAG_GUARD_TRIPPED  0x08u
+// Protocol 19 (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md WP-0): mirrors
+// kilnlink_context.h's KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC. The zone's sensor
+// is this Pico's own J7 TC. Hand-kept mirror (test_context_flag_mirror.c).
+#define CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC 0x10u
 
 typedef struct {
     uint8_t zone_index;
@@ -190,12 +194,14 @@ typedef struct {
 // reading the floats, so this never needs to publish NaN to be safe).
 static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_c,
                                          uint8_t *out_zone_count, float *out_max_setpoint_c,
-                                         float *out_nearest_measured_c)
+                                         float *out_nearest_measured_c, uint8_t *out_s2_only_count)
 {
     uint8_t count = 0;
     float   max_setpoint = 0.0f;
     float   nearest_measured = 0.0f;
     float   nearest_diff = 0.0f; /* meaningful only once count > 0 */
+    uint8_t s2_only = 0;          /* ACTIVE + SOURCE_SAFETY_TC zones: S2 setpoint only */
+    bool    have_max = false;
 
     if (ctx != NULL && ctx->valid) {
         uint8_t n = ctx->zone_count;
@@ -205,7 +211,8 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
         for (uint8_t i = 0; i < n; i++) {
             const context_zone_t *z = &ctx->zones[i];
             bool eligible = (z->flags & CONTEXT_ZONE_FLAG_ACTIVE) != 0u &&
-                            (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u;
+                            (z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) != 0u &&
+                            (z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) == 0u;
             /* Guard review 2026-10-09 F5: a non-finite setpoint/measured
              * float from the wire would poison max_setpoint / nearest (NaN
              * makes every later > comparison false, silencing S2/S10), so
@@ -215,10 +222,22 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
                 eligible = false;
             }
             if (!eligible) {
+                /* WP-0: a J7 zone is never working (the ESP sends it not-measured-valid), but
+                 * its setpoint still bounds S2. Never counted in `count` (S10 nearest,
+                 * working, over, stalled, tcrange). */
+                if ((z->flags & CONTEXT_ZONE_FLAG_ACTIVE) != 0u &&
+                    (z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u && isfinite(z->setpoint_c)) {
+                    if (!have_max || z->setpoint_c > max_setpoint) {
+                        max_setpoint = z->setpoint_c;
+                        have_max = true;
+                    }
+                    s2_only++;
+                }
                 continue;
             }
-            if (count == 0u || z->setpoint_c > max_setpoint) {
+            if (!have_max || z->setpoint_c > max_setpoint) {
                 max_setpoint = z->setpoint_c;
+                have_max = true;
             }
             float diff = z->measured_c - tc_c;
             if (diff < 0.0f) {
@@ -234,6 +253,9 @@ static inline void context_reduce_zones(const context_snapshot_t *ctx, float tc_
 
     if (out_zone_count) {
         *out_zone_count = count;
+    }
+    if (out_s2_only_count) {
+        *out_s2_only_count = s2_only;
     }
     if (out_max_setpoint_c) {
         *out_max_setpoint_c = max_setpoint;

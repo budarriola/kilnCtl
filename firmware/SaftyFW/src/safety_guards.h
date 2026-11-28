@@ -413,6 +413,10 @@ typedef struct {
      * "no active zones this tick" and both guards go inactive, same as
      * context_valid == false. */
     uint8_t zone_count;
+    /* Protocol 19: ACTIVE zones whose sensor is this Pico's own J7 TC. They bound S2's setpoint
+     * (max_zone_setpoint_c) but are not working zones: S10 and every other consumer still key on
+     * zone_count alone. Zero (the default) is today's behaviour. */
+    uint8_t s2_only_zone_count;
     float   max_zone_setpoint_c;    /* S2 */
     float   nearest_zone_measured_c; /* S10 */
 

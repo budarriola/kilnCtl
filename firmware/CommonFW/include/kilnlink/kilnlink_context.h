@@ -60,6 +60,10 @@ typedef enum {
     KILNLINK_ZONE_FLAG_ACTIVE = 0x02u,
     KILNLINK_ZONE_FLAG_RELAY_ON = 0x04u,
     KILNLINK_ZONE_FLAG_GUARD_TRIPPED = 0x08u,
+    /* Protocol 19: the zone's sensor is the Pico's own J7 TC. The entry is
+     * sent MEASURED_VALID clear; an ACTIVE one counts toward S2 only. Mirror:
+     * SaftyFW snapshots.h CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC. */
+    KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC = 0x10u,
 } kilnlink_zone_flag_t;
 
 typedef enum {

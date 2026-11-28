@@ -62,6 +62,11 @@ extern "C" {
  * blob needs migrating against it. */
 #define ZONES_CFG_VERSION 27
 
+/* Zone thermo_mask bit 3: the Pico's own J7 safety thermocouple as the zone's sensor
+ * (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md A1). Define only (WP-0): validators still refuse bit 3
+ * until the A1 change opens them. A J7 zone's mask is exactly this value. */
+#define THERMO_MASK_SAFETY_TC (1u << 3)
+
 /* Oldest zones_cfg version this firmware still migrates (docs/CONFIG_MIGRATION_
  * CHAIN.md sec 4.2, D2). LOWERING IT IS FREE; RAISING IT (or bumping
  * ZONES_CFG_VERSION, which raises it) IS A DATA-LOSS DECISION: a board whose

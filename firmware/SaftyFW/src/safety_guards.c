@@ -565,7 +565,8 @@ static bool guard_condition_still_immediate(safety_trip_t reason, const safety_g
         return s8_clear_refuse(cfg, in, state, true);
     case SAFETY_TRIP_OVER_SETPOINT: /* S2 -- still over max zone setpoint + margin right now */
         return in->context_valid && cfg->tc_placement_valid &&
-               cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED && in->zone_count > 0u &&
+               cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED &&
+               (in->zone_count > 0u || in->s2_only_zone_count > 0u) &&
                /* A8 (guard audit 2026-10-14): an unknown reading is not a pass -- refuse, as S1 does. */
                guard_s2_still_over(cfg, in);
     case SAFETY_TRIP_LOAD_STUCK_ON: /* S3 -- current still present with nothing commanded on */
@@ -1420,7 +1421,7 @@ context_guards:
         if (!tc_usable) {
             /* no TC works: hold the S2 accumulator (F6), as before this tick's early return */
         } else if (cfg->tc_placement_valid && cfg->tc_placement_mode == SAFETY_TC_CHAMBER_AGREED &&
-            in->zone_count > 0u && guard_hot_all(in, &s2_hot)) {
+            (in->zone_count > 0u || in->s2_only_zone_count > 0u) && guard_hot_all(in, &s2_hot)) {
             float margin = effective_f(cfg->overshoot_margin_c, OVERSHOOT_MARGIN_C_DEFAULT);
             if (s2_hot > in->max_zone_setpoint_c + margin) {
                 state->s2_over_elapsed_s += in->dt_s;

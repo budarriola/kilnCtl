@@ -1395,6 +1395,27 @@ static void test_s2(void)
 {
     TEST_SECTION("S2 -- sustained excess over setpoint (context)");
 
+    /* WP-0: a J7-only kiln (zone_count 0, s2_only_zone_count 1) still enforces S2. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        cfg.tc_placement_valid = true;
+        cfg.tc_placement_mode = SAFETY_TC_CHAMBER_AGREED;
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        in.zone_count = 0;
+        in.s2_only_zone_count = 1;
+        in.max_zone_setpoint_c = 900.0f;
+        in.tc_c = 1100.0f; /* over setpoint + margin */
+        in.dt_s = 30.0f;
+        bool tripped = false;
+        for (int i = 0; i < 60 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped, "WP-0: J7-only zone (s2_only_zone_count) still trips S2");
+    }
+
     /* Nuisance: a 40C transient overshoot at ramp-end, well within
      * overshoot_margin_c (75C default), never trips no matter how long. */
     {

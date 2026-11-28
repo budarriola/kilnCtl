@@ -13,6 +13,8 @@
 
 #include "test_common.h"
 #include "../src/snapshots.h"
+#include "kilnlink/kilnlink_context.h"
+#include "kilnlink/kilnlink_version.h"
 
 static context_snapshot_t empty_context(void)
 {
@@ -47,7 +49,7 @@ static void test_reduce_zones_invalid_context(void)
     uint8_t count = 0xFFu;
     float max_setpoint = -1.0f;
     float nearest = -1.0f;
-    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 0u, "invalid context -> zone_count 0 regardless of wire zone_count");
     TEST_CHECK(max_setpoint == 0.0f, "invalid context -> max_setpoint_c left at 0.0f");
@@ -68,17 +70,17 @@ static void test_reduce_zones_non_finite_floats_ineligible(void)
     ctx.zones[2] = make_zone(2, f, 700.0f, NAN);
     uint8_t count = 0;
     float max_setpoint = -1.0f, nearest = -1.0f;
-    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest, NULL);
     TEST_CHECK(count == 1u, "only the fully finite zone is eligible");
     TEST_CHECK(max_setpoint == 900.0f, "NaN setpoint in zone 0 does not poison max_setpoint");
     TEST_CHECK(nearest == 880.0f, "NaN measured in zone 2 does not poison nearest_measured");
 
     ctx.zones[0] = make_zone(0, f, INFINITY, 500.0f);
-    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest, NULL);
     TEST_CHECK(max_setpoint == 900.0f, "+Inf setpoint in zone 0 does not silence S2");
 
     ctx.zone_count = 1;
-    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 890.0f, &count, &max_setpoint, &nearest, NULL);
     TEST_CHECK(count == 0u, "all zones non-finite -> zone_count 0");
 }
 
@@ -89,7 +91,7 @@ static void test_reduce_zones_null_context(void)
     uint8_t count = 0xFFu;
     float max_setpoint = -1.0f;
     float nearest = -1.0f;
-    context_reduce_zones(NULL, 500.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(NULL, 500.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 0u, "NULL ctx -> zone_count 0");
     TEST_CHECK(max_setpoint == 0.0f, "NULL ctx -> max_setpoint_c 0.0f");
@@ -111,7 +113,7 @@ static void test_reduce_zones_no_eligible_zones(void)
     uint8_t count = 0xFFu;
     float max_setpoint = -1.0f;
     float nearest = -1.0f;
-    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 0u, "neither zone has both flags -> zone_count 0 (matches "
                              "safety_guard_input_t's own 'no active zones' contract)");
@@ -135,7 +137,7 @@ static void test_reduce_zones_max_setpoint(void)
     float max_setpoint = 0.0f;
     float nearest = 0.0f;
     // tc_c = 943.0 -> zone 1 (945.0) is the nearest match too.
-    context_reduce_zones(&ctx, 943.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 943.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 3u, "all three zones eligible -> zone_count 3");
     TEST_CHECK(max_setpoint == 950.0f, "max_setpoint_c is zone 1's 950.0C, the highest of the three");
@@ -156,7 +158,7 @@ static void test_reduce_zones_nearest_ignores_max_setpoint_zone(void)
     uint8_t count = 0;
     float max_setpoint = 0.0f;
     float nearest = 0.0f;
-    context_reduce_zones(&ctx, 401.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 401.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 2u, "both zones eligible");
     TEST_CHECK(max_setpoint == 1200.0f, "max_setpoint_c still tracks zone 0's higher setpoint");
@@ -184,7 +186,7 @@ static void test_reduce_zones_ineligible_zone_excluded_from_both(void)
     uint8_t count = 0;
     float max_setpoint = 0.0f;
     float nearest = 0.0f;
-    context_reduce_zones(&ctx, 500.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 500.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == 1u, "only zone 1 is eligible");
     TEST_CHECK(max_setpoint == 300.0f, "zone 0's 5000.0C setpoint must not leak through -- not ACTIVE");
@@ -202,10 +204,42 @@ static void test_reduce_zones_null_outputs_no_crash(void)
         make_zone(0, CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID, 900.0f, 895.0f);
 
     // Must not crash with any subset of NULL outputs.
-    context_reduce_zones(&ctx, 900.0f, NULL, NULL, NULL);
+    context_reduce_zones(&ctx, 900.0f, NULL, NULL, NULL, NULL);
     uint8_t count = 0;
-    context_reduce_zones(&ctx, 900.0f, &count, NULL, NULL);
+    context_reduce_zones(&ctx, 900.0f, &count, NULL, NULL, NULL);
     TEST_CHECK(count == 1u, "count still written when the two float outputs are NULL");
+}
+
+static void test_reduce_zones_safety_tc_s2_only(void)
+{
+    TEST_SECTION("context_reduce_zones -- WP-0 SOURCE_SAFETY_TC zone bounds S2 only");
+    TEST_CHECK(CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC == KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC,
+               "SaftyFW SOURCE_SAFETY_TC mirrors kilnlink_context.h");
+    TEST_CHECK(KILNLINK_PROTOCOL_VERSION >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC, "protocol >= 19");
+    uint8_t count = 9, s2only = 9;
+    float max_setpoint = -1.0f, nearest = -1.0f;
+    context_snapshot_t ctx = empty_context();
+    ctx.valid = true;
+    ctx.zone_count = 1;
+    ctx.zones[0] = make_zone(0, CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC, 1000.0f, NAN);
+    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest, &s2only);
+    TEST_CHECK(count == 0 && s2only == 1 && max_setpoint == 1000.0f, "J7-only: not working, S2 setpoint kept");
+    // Even a (wrongly) MEASURED_VALID J7 entry is never a working zone / S10 nearest.
+    ctx.zones[0].flags |= CONTEXT_ZONE_FLAG_MEASURED_VALID;
+    ctx.zones[0].measured_c = 900.0f;
+    context_reduce_zones(&ctx, 900.0f, &count, &max_setpoint, &nearest, &s2only);
+    TEST_CHECK(count == 0 && s2only == 1, "J7 flag wins over MEASURED_VALID");
+    // Mixed: the J7 zone's higher setpoint raises S2; the working zone owns S10.
+    ctx.zone_count = 2;
+    ctx.zones[0].flags = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC;
+    ctx.zones[0].measured_c = NAN;
+    ctx.zones[1] = make_zone(1, CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID, 800.0f, 790.0f);
+    context_reduce_zones(&ctx, 800.0f, &count, &max_setpoint, &nearest, &s2only);
+    TEST_CHECK(count == 1 && s2only == 1 && max_setpoint == 1000.0f && nearest == 790.0f, "mixed zones");
+    // Inactive J7 zone contributes nothing.
+    ctx.zones[0].flags = CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC;
+    context_reduce_zones(&ctx, 800.0f, &count, &max_setpoint, &nearest, &s2only);
+    TEST_CHECK(s2only == 0 && max_setpoint == 800.0f, "inactive J7 zone ignored");
 }
 
 static void test_reduce_zones_overrun_zone_count_clamped(void)
@@ -230,7 +264,7 @@ static void test_reduce_zones_overrun_zone_count_clamped(void)
     uint8_t count = 0;
     float max_setpoint = 0.0f;
     float nearest = 0.0f;
-    context_reduce_zones(&ctx, 999.0f, &count, &max_setpoint, &nearest);
+    context_reduce_zones(&ctx, 999.0f, &count, &max_setpoint, &nearest, NULL);
 
     TEST_CHECK(count == CONTEXT_SNAPSHOT_MAX_ZONES,
                 "clamped to CONTEXT_SNAPSHOT_MAX_ZONES, not the corrupt wire count");
@@ -715,6 +749,7 @@ void run_test_snapshots(void)
     test_reduce_zones_ineligible_zone_excluded_from_both();
     test_reduce_zones_null_outputs_no_crash();
     test_reduce_zones_overrun_zone_count_clamped();
+    test_reduce_zones_safety_tc_s2_only();
 
     test_current_any_present_all_false();
     test_current_any_present_one_channel_true();
