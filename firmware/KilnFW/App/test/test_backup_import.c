@@ -1662,6 +1662,7 @@ bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
     if (zone_index >= STUB_ZONE_COUNT) return false;
     s_writes[zone_index].set_thermo_mask_called = true;
     s_writes[zone_index].thermo_mask = thermo_mask;
+    if (thermo_mask == 8) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
     g_total_write_calls++;
     return true;
 }
@@ -1670,6 +1671,7 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     if (zone_index >= STUB_ZONE_COUNT) return false;
     s_writes[zone_index].set_thermo_mask_called = true;
     s_writes[zone_index].thermo_mask = thermo_mask;
+    if (thermo_mask == 8) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
     g_total_write_calls++;
     return true;
 }
@@ -1700,6 +1702,7 @@ bool zones_config_set_cal_offset(uint8_t zone_index, float cal_offset_c)
 bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (cal_offset_c != 0.0f && s_writes[zone_index].thermo_mask == 8) return false; /* real setter: J7 has no cal */
     s_writes[zone_index].set_cal_called = true;
     s_writes[zone_index].cal_offset_c = cal_offset_c;
     g_total_write_calls++;
@@ -3211,6 +3214,58 @@ static void test_j7_thermo_mask_import(void)
         }
     }
     s_j7_peer_ok = true;
+}
+
+/* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
+static void test_j7_merged_cal_and_share_text(void)
+{
+    TEST_SECTION("backup_import_apply -- F2 merged J7 cal refusal, F4 sharing message text");
+    static const char tail[] =
+        "\"name\":\"Z\",\"relay_mask\":1,%s\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    static const char head[] = "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[";
+    char body[3200], ent[1500], t[1400];
+    char err[160];
+    size_t n;
+    /* Forward: no thermo_mask key, cal 2.0, live zone 0 is J7. */
+    reset_stub_state();
+    s_writes[0].thermo_mask = 8;
+    snprintf(t, sizeof(t), tail, "\"cal_offset_c\":2.0,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", head, t);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F2: cal on live J7 zone, no mask key, refused");
+    TEST_CHECK(g_total_write_calls == 0, "F2: refused before any commit");
+    TEST_CHECK(strstr(err, "J7") != NULL, "F2: refusal names J7");
+    /* Reverse: mask 8, no cal key, live cal nonzero -> imports, cal zeroed. */
+    reset_stub_state();
+    s_writes[0].cal_offset_c = 3.0f;
+    snprintf(t, sizeof(t), tail, "\"thermo_mask\":8,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", head, t);
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "F2: J7 mask without cal key imports");
+    TEST_CHECK(s_writes[0].thermo_mask == 8 && s_writes[0].cal_offset_c == 0.0f, "F2: live cal zeroed by J7 mask");
+    /* F4: zone entries 1 and 2 (0-based) both claim channel 1 -> 1-based zones 1 and 2. */
+    reset_stub_state();
+    snprintf(t, sizeof(t), tail, "\"thermo_mask\":2,");
+    snprintf(ent, sizeof(ent), "{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s", t);
+    n = (size_t)snprintf(body, sizeof(body), "%s%s", head, ent);
+    snprintf(ent, sizeof(ent), ",{\"index\":1,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", t);
+    snprintf(body + n, sizeof(body) - n, "%s", ent);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: shared channel refused");
+    TEST_CHECK(strstr(err, "thermocouple 1 is assigned to zone 1 and zone 2") != NULL, "F4: 1-based zone numbers");
+    /* Merged: backup puts J7 on zone 0, live zone 1 already owns J7. */
+    reset_stub_state();
+    s_writes[1].thermo_mask = 8;
+    snprintf(t, sizeof(t), tail, "\"thermo_mask\":8,");
+    snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", head, t);
+    err[0] = 0;
+    TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: merged J7 overlap refused");
+    TEST_CHECK(strstr(err, "thermocouple J7 would be assigned to zone 1 and zone 2") != NULL, "F4: J7 named, 1-based");
 }
 
 /* ZONES_CFG v27: tc_sheath_tau_s is optional on import (older backups have
@@ -8003,6 +8058,7 @@ void run_test_backup_import(void)
     test_v2_body_without_sentinel_imports();
     test_sheath_tau_optional_and_bounded();
     test_j7_thermo_mask_import();
+    test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
     test_profile_name_at_limit_accepted();

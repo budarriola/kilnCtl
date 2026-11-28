@@ -323,8 +323,9 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
     }
     uint8_t ch = 0, za = 0, zb = 0;
     if (zones_thermo_mask_find_shared(masks, n, &ch, &za, &zb)) {
-        snprintf(msg, msg_cap, "thermocouple %u is assigned to zone %u and zone %u", (unsigned)ch,
-                 (unsigned)za, (unsigned)zb);
+        static const char *const tc_names[4] = {"0", "1", "2", "J7"};
+        snprintf(msg, msg_cap, "thermocouple %s is assigned to zone %u and zone %u", tc_names[ch & 3u],
+                 (unsigned)za + 1u, (unsigned)zb + 1u);
         return msg;
     }
     return NULL;

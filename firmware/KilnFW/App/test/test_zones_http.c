@@ -15616,7 +15616,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     s_zones.cfg.zones[1].thermo_mask = 0x04u;
     why = "";
     TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
-                   strcmp(why, "thermocouple 2 is assigned to zone 0 and zone 1") == 0,
+                   strcmp(why, "thermocouple 2 is assigned to zone 1 and zone 2") == 0,
                "A6: two zones on one channel refused with the exact message");
     s_zones.cfg.zones[1].thermo_mask = 0x01u;
     s_zones.cfg.zones[0].thermo_mask = 0x04u;

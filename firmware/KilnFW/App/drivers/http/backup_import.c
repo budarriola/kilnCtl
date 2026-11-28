@@ -1660,8 +1660,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     while (!((both >> ch) & 1u)) {
                         ch++;
                     }
-                    snprintf(err_msg, err_cap, "thermocouple %u is assigned to zone %u and zone %u", ch,
-                             (unsigned)zone_candidates[j].index, (unsigned)zc->index);
+                    static const char *const tc_names[4] = {"0", "1", "2", "J7"};
+                    snprintf(err_msg, err_cap, "thermocouple %s is assigned to zone %u and zone %u", tc_names[ch & 3u],
+                             (unsigned)zone_candidates[j].index + 1u, (unsigned)zc->index + 1u);
                     return false;
                 }
             }
@@ -2332,9 +2333,23 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         uint8_t shared_ch = 0, shared_a = 0, shared_b = 0;
         if (zones_thermo_mask_find_shared(merged, thermo_count < MAX31856_CHANNEL_COUNT ? thermo_count : MAX31856_CHANNEL_COUNT,
                                           &shared_ch, &shared_a, &shared_b)) {
-            snprintf(err_msg, err_cap, "thermocouple %u would be assigned to zone %u and zone %u after this import",
-                     (unsigned)shared_ch, (unsigned)shared_a, (unsigned)shared_b);
+            static const char *const tc_names[4] = {"0", "1", "2", "J7"};
+            snprintf(err_msg, err_cap, "thermocouple %s would be assigned to zone %u and zone %u after this import",
+                     tc_names[shared_ch & 3u], (unsigned)shared_a + 1u, (unsigned)shared_b + 1u);
             return false;
+        }
+        /* F2: a nonzero cal on a zone whose MERGED mask is J7 (the backup entry may carry no thermo_mask and aim at a
+         * live J7 zone) would be refused at commit, after earlier sections were written. Refuse it here. A backup
+         * that sets J7 without a cal key is fine: the mask setter zeroes the live cal. */
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            const zone_candidate_t *zc2 = &zone_candidates[ci];
+            if (zc2->has_cal && zc2->cal_offset_c != 0.0f && zc2->index < MAX31856_CHANNEL_COUNT &&
+                zones_thermo_mask_is_safety_tc(merged[zc2->index])) {
+                snprintf(err_msg, err_cap,
+                         "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
+                         (unsigned)ci);
+                return false;
+            }
         }
     }
 
