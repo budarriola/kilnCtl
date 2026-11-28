@@ -3411,6 +3411,7 @@ static void test_ot01_backup_legacy_slot_warns(void)
     TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
     test_stub_kiln_cfg_export_content_reset();
     test_stub_kiln_cfg_export_content_set_zone_mask(0, 3); /* zone 1: two channels */
+    test_stub_kiln_cfg_export_content_set_zone_mask(1, 1); /* zone 2 valid (single channel) */
     test_stub_kiln_cfg_export_content_set_zone_mask(2, 3); /* zone 3 too: collapsed into one line */
     int32_t id = -1;
     char reason[160] = {0};
