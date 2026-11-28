@@ -457,6 +457,9 @@ typedef struct {
     void (*set_zone_index)(void *ctx, uint8_t zi);
     void (*record_normal)(void *ctx, uint8_t zi, float avg_a);
     void (*record_ct_channels)(void *ctx, uint8_t zi, uint8_t relay_mask, const float *per_ch_avg_a);
+    /* B2: a zone wired to several relays is also energized one relay at a time (after its whole-zone
+     * step); this reports the per-channel averages of relay `relay_idx` (0..3) alone. May be NULL. */
+    void (*record_relay_ct)(void *ctx, uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a);
     void (*zone_done)(void *ctx);
     void *ctx;
 } zone_sweep_all_hooks_t;

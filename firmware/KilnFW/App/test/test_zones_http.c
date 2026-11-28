@@ -10993,31 +10993,40 @@ static void test_ct_verify_bad_input_lands_on_inconclusive(void)
 // S14 aims the over-current guard with. These two exercise them directly.
 static void test_zone_sweep_record_ct_refuses_a_zone_whose_relay_is_not_its_own_bit(void)
 {
-    // ct_channel_map[] is indexed straight into the Pico's relay_now_mask, so
-    // the derived value is only meaningful while zone id == relay id. Zone 0
-    // wired to relay bit 1 (or to two relays at once) breaks that: the sweep
-    // measured real, unambiguous current, and it STILL must not map it --
-    // writing the zone index would point S14 at somebody else's relay.
+    // B2: ct_channel_map[] is a RELAY index. A zone on a relay that is not its own bit now maps that relay
+    // (zone 0 on relay bit 1 commits relay index 1); a zone on several relays derives per relay through
+    // record_relay_ct (each relay energized alone) and the whole-zone step derives nothing.
     memset(&s_ct_derive, 0, sizeof(s_ct_derive));
     float per_ch[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 14.0f, 0.2f };
 
     zone_sweep_task_record_ct_channels(NULL, 0, 0x02, per_ch);       /* zone 0, relay bit 1 */
-    zone_sweep_task_record_ct_channels(NULL, 1, 0x03, per_ch);       /* zone 1, TWO relays */
+    TEST_CHECK(s_ct_derive.derived_mask == 0x02u && s_ct_derive.relay_for_ch[1] == 1 &&
+                   s_ct_derive.zone_for_ch[1] == 0,
+               "B2: zone 0 on relay 1 maps CT1 -> relay index 1 (not the zone index)");
 
-    TEST_CHECK(s_ct_derive.derived_mask == 0,
-              "a zone whose relay_mask is not exactly its own bit must derive NOTHING -- the same "
-              "current that would map cleanly for a zone/relay-identity board must be refused here");
-    TEST_CHECK((s_ct_derive.unresolved_zone_mask & 0x03u) == 0x03u,
-              "both refused zones must land in unresolved_zone_mask so the page asks for them by "
-              "hand, rather than the refusal being silent");
-
-    // Negative half: the SAME current, on a zone that does satisfy the
-    // identity, maps -- proving the refusal above is the relay_mask check
-    // and not the measurement failing to resolve.
     memset(&s_ct_derive, 0, sizeof(s_ct_derive));
-    zone_sweep_task_record_ct_channels(NULL, 0, 0x01, per_ch);
-    TEST_CHECK(s_ct_derive.derived_mask == 0x02u && s_ct_derive.zone_for_ch[1] == 0,
-              "control: relay_mask == 1<<zone_index maps that same measurement to CT1");
+    zone_sweep_task_record_ct_channels(NULL, 1, 0x03, per_ch);       /* zone 1, TWO relays */
+    TEST_CHECK(s_ct_derive.derived_mask == 0 && s_ct_derive.unresolved_zone_mask == 0,
+               "B2: a multi-relay whole-zone step derives nothing and is not unresolved (probes decide)");
+
+    // Two relays of one zone, each energized alone, each raising its own channel.
+    float rel_a[ZONE_CT_CHANNEL_COUNT] = { 12.0f, 0.1f, 0.2f };
+    float rel_b[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 0.2f, 13.0f };
+    zone_sweep_task_record_relay_ct(NULL, 1, 1, rel_a);
+    zone_sweep_task_record_relay_ct(NULL, 1, 3, rel_b);
+    TEST_CHECK(s_ct_derive.derived_mask == 0x05u && s_ct_derive.relay_for_ch[0] == 1 &&
+                   s_ct_derive.relay_for_ch[2] == 3 && s_ct_derive.zone_for_ch[0] == 1,
+               "B2: one zone with two relays gets one CT channel per relay (relay index 3 allowed)");
+
+    // A relay whose channel cannot be resolved lands in unresolved_zone_mask.
+    float none[ZONE_CT_CHANNEL_COUNT] = { 0.1f, 0.1f, 0.1f };
+    zone_sweep_task_record_relay_ct(NULL, 2, 0, none);
+    TEST_CHECK((s_ct_derive.unresolved_zone_mask & 0x04u) != 0, "B2: an unresolvable relay is reported unresolved");
+
+    // A relay index beyond KILN_IO_RELAY_COUNT is never committed.
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    zone_sweep_task_record_relay_ct(NULL, 0, KILN_IO_RELAY_COUNT, rel_a);
+    TEST_CHECK(s_ct_derive.derived_mask == 0, "B2: relay index capped at KILN_IO_RELAY_COUNT-1");
 }
 
 static void test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel(void)
@@ -11260,6 +11269,63 @@ static void test_zone_sweep_run_all_zones_never_energizes_two_zones_at_once(void
               "zones are measured strictly in order, one at a time");
     TEST_CHECK(actx.record_call_count == 3, "all three zones recorded a measured normal");
 
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
+static uint8_t s_b2_energize_log[16];
+static uint8_t s_b2_energize_n;
+static uint8_t s_b2_probe_relays[8];
+static uint8_t s_b2_probe_n;
+
+static kiln_io_owner_relay_result_t fake_b2_energize(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
+{
+    if (s_b2_energize_n < sizeof(s_b2_energize_log)) {
+        s_b2_energize_log[s_b2_energize_n++] = relay_mask;
+    }
+    return fake_all_energize(ctx, relay_mask, out_safety_sources);
+}
+
+static void fake_b2_record_relay_ct(void *ctx, uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a)
+{
+    (void)ctx;
+    (void)zi;
+    (void)per_ch_avg_a;
+    if (s_b2_probe_n < sizeof(s_b2_probe_relays)) {
+        s_b2_probe_relays[s_b2_probe_n++] = relay_idx;
+    }
+}
+
+static void test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alone(void)
+{
+    TEST_SECTION("B2: a zone with several relays is also energized one relay at a time");
+    fake_all_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A; /* relays 1 and 3 */
+    actx.relay_masks[1] = 0x01; /* single relay: no probes */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[1].max_temp_c = 500.0f;
+    zone_sweep_zone_deps_t deps = s_fake_all_zone_deps;
+    deps.energize = fake_b2_energize;
+    zone_sweep_all_hooks_t hooks = s_fake_all_hooks;
+    hooks.ctx = &actx;
+    hooks.record_relay_ct = fake_b2_record_relay_ct;
+    s_all_any_relay_on = false;
+    s_all_overlap_detected = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_all_result_t result;
+    zone_sweep_run_all_zones(2, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_DONE && result.zones_done == 2, "B2: sweep completes, zones counted once");
+    TEST_CHECK(s_b2_energize_n == 4 && s_b2_energize_log[0] == 0x0A && s_b2_energize_log[1] == 0x02 &&
+                   s_b2_energize_log[2] == 0x08 && s_b2_energize_log[3] == 0x01,
+               "B2: whole zone, then relay 1 alone, then relay 3 alone, then the next zone");
+    TEST_CHECK(s_b2_probe_n == 2 && s_b2_probe_relays[0] == 1 && s_b2_probe_relays[1] == 3,
+               "B2: record_relay_ct reports relay indices 1 and 3");
+    TEST_CHECK(!s_all_overlap_detected, "B2: never two energize steps on at once");
+    TEST_CHECK(actx.zone_index_call_count == 2 && actx.record_call_count == 2,
+               "B2: probes do not repeat the zone index or the recorded normal");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
@@ -15163,6 +15229,7 @@ void run_test_zones_http(void)
     test_zone_sweep_record_ct_refuses_a_zone_whose_relay_is_not_its_own_bit();
     test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel();
     test_zone_sweep_run_all_zones_never_energizes_two_zones_at_once();
+    test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alone();
     test_zone_sweep_run_all_zones_skipped_zone_records_nothing();
     test_zone_sweep_run_all_zones_energize_refused_reason_decodes_fault_words();
     test_zone_sweep_run_all_zones_energize_refused_reason_names_crash_unack();

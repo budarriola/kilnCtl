@@ -1802,8 +1802,8 @@ bool zone_ct_map_clear(void)
 
 bool zone_ct_map_set(uint8_t ct_channel, uint8_t zone_index)
 {
-    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || zone_index >= MAX31856_CHANNEL_COUNT) {
-        return false;
+    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || zone_index >= KILN_IO_RELAY_COUNT) {
+        return false; /* B2: the value is a RELAY index 0..3, not a zone index */
     }
     zcfg_save_lock();
     s_zone_normals.cfg.ct_map_zone[ct_channel] = zone_index;

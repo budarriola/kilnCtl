@@ -65,6 +65,22 @@ function stub(value) {
   ok(parts.indexOf('z0_thermo_mask=0') >= 0, 'POST body carries z0_thermo_mask=0');
   ok(parts.indexOf('z0_ct_mask=0') >= 0, 'POST body carries z0_ct_mask=0');
   ok(parts.indexOf('z0_relay_mask=0') >= 0, 'POST body carries z0_relay_mask=0');
+  /* B1/B5: two zones ticking the same relay bit must not POST; the inline error names both zones. */
+  const mkZone = (checked) => {
+    const z = stub('0');
+    const box = makeEl('relaybit'); box.checked = checked; box.dataset = { bit: '0' };
+    z.querySelectorAll = (q) => (q === '.relaybit' ? [box] : []);
+    return z;
+  };
+  r.els.zones.querySelectorAll = (q) => (q === '.zone' ? [mkZone(true), mkZone(true)] : []);
+  const before = posts.length;
+  r.els.saveBtn.fire('click');
+  await flush();
+  ok(posts.length === before, 'overlapping relay bit across two zones does not POST');
+  ok(/relay 1 is assigned to zone 1 and zone 2/.test(r.els.relayOverlapMsg.textContent), 'inline overlap error names relay and both zones (' + r.els.relayOverlapMsg.textContent + ')');
+  ok(/K3 \/ J8/.test(html) && /K1 \/ J3/.test(html), 'relay boxes use the remapped contactor names');
+  ok(/K4 safety relay is fixed and not listed/.test(html), 'K4 note present');
+  ok(/re-run Measure Normal Current/.test(html), 're-sweep prompt present');
   if (failed) { console.log(failed + ' failed'); process.exit(1); }
   console.log('all passed');
 })().catch((e) => { console.log('FAIL: unexpected ' + (e && e.stack || e)); process.exit(1); });

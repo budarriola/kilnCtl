@@ -1227,130 +1227,155 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
     out->zones_done = 0;
 
     for (uint8_t zi = 0; zi < zones_total; zi++) {
-        uint8_t relay_mask = hooks->relay_mask_for_zone(hooks->ctx, zi);
-        if (relay_mask != 0 && hooks->set_zone_index) {
-            hooks->set_zone_index(hooks->ctx, zi);
+        uint8_t zone_relay_mask = hooks->relay_mask_for_zone(hooks->ctx, zi);
+        /* B2: a zone on several relays gets its whole-zone step first, then one step per relay alone, so
+         * each relay's CT channel can be told apart. Steps after the first only feed record_relay_ct. */
+        uint8_t zone_relays = 0;
+        for (uint8_t b = 0; b < KILN_IO_RELAY_COUNT; b++) {
+            zone_relays += (uint8_t)((zone_relay_mask >> b) & 1u);
         }
-
-        float avg_a = NAN; /* stays NaN unless zone_sweep_run_one_zone() got >=1 sample */
-        float per_ch_avg_a[ZONE_CT_CHANNEL_COUNT];
-        uint32_t refused_sources = 0;
-        kiln_io_owner_relay_result_t refused_result = KILN_IO_OWNER_RELAY_OK;
-        zone_sweep_zone_outcome_t outcome =
-            zone_sweep_run_one_zone(zi, relay_mask, deps, &avg_a, per_ch_avg_a, &refused_sources,
-                                     &refused_result);
-
-        switch (outcome) {
-        case ZONE_SWEEP_ZONE_SKIPPED:
-            continue; /* nothing wired to this zone -- nothing to measure */
-        case ZONE_SWEEP_ZONE_ABORTED:
-            snprintf(out->reason, sizeof(out->reason), "aborted");
-            out->state = ZONE_SWEEP_ABORTED;
-            return;
-        case ZONE_SWEEP_ZONE_CEILING_HIT:
-            snprintf(out->reason, sizeof(out->reason), "zone %u reached its temperature ceiling", zi);
-            out->state = ZONE_SWEEP_FAILED;
-            return;
-        case ZONE_SWEEP_ZONE_LINK_LOST:
-            snprintf(out->reason, sizeof(out->reason), "safety link dropped during zone %u", zi);
-            out->state = ZONE_SWEEP_FAILED;
-            return;
-        case ZONE_SWEEP_ZONE_TRIP_LATCHED:
-            /* N10: not a heat hazard by itself -- the Pico opens its own
-             * contactor independently of anything this ESP does -- but the
-             * sweep must not grind on for the rest of the dwell, or refuse
-             * every later zone at the energize step without saying why. */
-            snprintf(out->reason, sizeof(out->reason), "safety trip latched during zone %u", zi);
-            out->state = ZONE_SWEEP_FAILED;
-            return;
-        case ZONE_SWEEP_ZONE_TEMP_LOST:
-            /* N1: the ceiling abort went blind -- see zone_sweep_run_one_zone()'s comment. */
-            snprintf(out->reason, sizeof(out->reason), "zone %u lost its temperature reading mid-sweep", zi);
-            out->state = ZONE_SWEEP_FAILED;
-            return;
-        case ZONE_SWEEP_ZONE_ENERGIZE_REFUSED:
-            /* B1: the owner refused the ON write -- most likely a firmware
-             * update started mid-sweep (ERR_UPDATING) or a safety fault
-             * asserted mid-sweep (ERR_SAFETY), the exact gap the direct
-             * kiln_io_set_relay_mask() call used to have no way to see. */
-            /* ROADMAP.md M13: decode the fault-source mask instead of
-             * showing a bare hex value. out->reason is char[64] (matching
-             * zones_http.h's zone_sweep_status_t), and the full comma-joined
-             * safety_fault_source_words() sentence can run to 141 bytes (see
-             * safety_trip_words.h's comment), so the full decode does not
-             * fit here -- take just the first asserted source's name and
-             * note "(+more)" if others are also set, same shortening
-             * ui_page_temperature.c's relay-refusal message uses.
-             *
-             * Kept short and unconditionally non-truncating: zi is uint8_t
-             * (max 3 digits), and the "%.16s" precision (not just a big
-             * buffer) is what lets -Werror=format-truncation prove this can
-             * never overflow out->reason regardless of how long the decoded
-             * word actually is: "zone " + 3 + " energize refused: " + 16 +
-             * " (+more)" = 5 + 3 + 19 + 16 + 8 = 51 bytes, plus the NUL,
-             * fits in 64. */
-            /* 2026-09-15 audit fix (review_crash_report_relay_gate_61765de7_
-             * 2026-09-15.md, LOW "sources 0x00"): ERR_UPDATING and
-             * ERR_CRASH_UNACK both leave refused_sources at 0 (they are not
-             * SAFETY_FAULT_SRC_* bitmask reasons), so decoding
-             * refused_sources alone made every such refusal print an empty
-             * "sources 0x00" reason. refused_result now carries the real
-             * kiln_io_owner_relay_result_t up from the energize() call, so
-             * name the non-bitmask reasons directly and keep the existing
-             * decode only for genuine ERR_SAFETY. */
-            if (refused_result == KILN_IO_OWNER_RELAY_ERR_CRASH_UNACK) {
-                snprintf(out->reason, sizeof(out->reason),
-                         "zone %u energize refused: unacknowledged crash report", zi);
-            } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_UPDATING) {
-                snprintf(out->reason, sizeof(out->reason),
-                         "zone %u energize refused: firmware update in progress", zi);
-            } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_RUNNING) {
-                /* docs/SYSTEM_MODE_GATE.md review, 2026-09-25: not
-                 * expected in practice -- relay_authority_heat_sweep_claim_
-                 * begin() already refuses to start a sweep while a profile/
-                 * autotune run holds the shared heat claim (B2's forward
-                 * interlock) -- but this MANUAL energize call reaches the
-                 * same system_mode_gate check every other manual relay-on
-                 * does, so name it directly rather than falling through to
-                 * the bitmask decode below, which would print an empty
-                 * "sources 0x00" for the same reason ERR_UPDATING/
-                 * ERR_CRASH_UNACK do. */
-                snprintf(out->reason, sizeof(out->reason),
-                         "zone %u energize refused: firing/autotune/restore active", zi);
-            } else {
-                char src_words[160];
-                safety_fault_source_words(refused_sources, src_words, sizeof(src_words));
-                char *comma = strchr(src_words, ',');
-                bool more = (comma != NULL);
-                if (comma != NULL) {
-                    *comma = '\0';
+        uint8_t nsteps = (zone_relays > 1u && hooks->record_relay_ct != NULL) ? (uint8_t)(1u + zone_relays) : 1u;
+        for (uint8_t step = 0; step < nsteps; step++) {
+            bool probe = step > 0;
+            uint8_t relay_idx = 0;
+            uint8_t relay_mask = zone_relay_mask;
+            if (probe) {
+                uint8_t seen = 0;
+                for (relay_idx = 0; relay_idx < KILN_IO_RELAY_COUNT; relay_idx++) {
+                    if (((zone_relay_mask >> relay_idx) & 1u) != 0u && ++seen == step) {
+                        break;
+                    }
                 }
-                snprintf(out->reason, sizeof(out->reason), "zone %u energize refused: %.16s%s", zi, src_words,
-                         more ? " (+more)" : "");
+                relay_mask = (uint8_t)(1u << relay_idx);
             }
-            out->state = ZONE_SWEEP_FAILED;
-            return;
-        case ZONE_SWEEP_ZONE_OK:
-        default:
-            /* M3: the OK-with-zero-samples path -- outcome can be OK with
-             * samples == 0 if the zone's whole dwell elapsed without ever
-             * reaching zone_sweep_should_sample()'s window (not reachable
-             * with today's fixed SETTLE/ENERGIZE constants, but the
-             * aggregation logic itself does not assume that and is tested
-             * as such below). avg_a stays NaN in that case and must not be
-             * recorded as a measured normal, but the zone still counts as
-             * "done" -- it completed without aborting/failing. */
-            if (!isnan(avg_a) && hooks->record_normal) {
-                hooks->record_normal(hooks->ctx, zi, avg_a);
+            if (!probe && relay_mask != 0 && hooks->set_zone_index) {
+                hooks->set_zone_index(hooks->ctx, zi);
             }
-            if (hooks->record_ct_channels) {
-                hooks->record_ct_channels(hooks->ctx, zi, relay_mask, per_ch_avg_a);
+
+            float avg_a = NAN; /* stays NaN unless zone_sweep_run_one_zone() got >=1 sample */
+            float per_ch_avg_a[ZONE_CT_CHANNEL_COUNT];
+            uint32_t refused_sources = 0;
+            kiln_io_owner_relay_result_t refused_result = KILN_IO_OWNER_RELAY_OK;
+            zone_sweep_zone_outcome_t outcome =
+                zone_sweep_run_one_zone(zi, relay_mask, deps, &avg_a, per_ch_avg_a, &refused_sources,
+                                         &refused_result);
+
+            switch (outcome) {
+            case ZONE_SWEEP_ZONE_SKIPPED:
+                continue; /* nothing wired to this zone -- nothing to measure */
+            case ZONE_SWEEP_ZONE_ABORTED:
+                snprintf(out->reason, sizeof(out->reason), "aborted");
+                out->state = ZONE_SWEEP_ABORTED;
+                return;
+            case ZONE_SWEEP_ZONE_CEILING_HIT:
+                snprintf(out->reason, sizeof(out->reason), "zone %u reached its temperature ceiling", zi);
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_LINK_LOST:
+                snprintf(out->reason, sizeof(out->reason), "safety link dropped during zone %u", zi);
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_TRIP_LATCHED:
+                /* N10: not a heat hazard by itself -- the Pico opens its own
+                 * contactor independently of anything this ESP does -- but the
+                 * sweep must not grind on for the rest of the dwell, or refuse
+                 * every later zone at the energize step without saying why. */
+                snprintf(out->reason, sizeof(out->reason), "safety trip latched during zone %u", zi);
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_TEMP_LOST:
+                /* N1: the ceiling abort went blind -- see zone_sweep_run_one_zone()'s comment. */
+                snprintf(out->reason, sizeof(out->reason), "zone %u lost its temperature reading mid-sweep", zi);
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_ENERGIZE_REFUSED:
+                /* B1: the owner refused the ON write -- most likely a firmware
+                 * update started mid-sweep (ERR_UPDATING) or a safety fault
+                 * asserted mid-sweep (ERR_SAFETY), the exact gap the direct
+                 * kiln_io_set_relay_mask() call used to have no way to see. */
+                /* ROADMAP.md M13: decode the fault-source mask instead of
+                 * showing a bare hex value. out->reason is char[64] (matching
+                 * zones_http.h's zone_sweep_status_t), and the full comma-joined
+                 * safety_fault_source_words() sentence can run to 141 bytes (see
+                 * safety_trip_words.h's comment), so the full decode does not
+                 * fit here -- take just the first asserted source's name and
+                 * note "(+more)" if others are also set, same shortening
+                 * ui_page_temperature.c's relay-refusal message uses.
+                 *
+                 * Kept short and unconditionally non-truncating: zi is uint8_t
+                 * (max 3 digits), and the "%.16s" precision (not just a big
+                 * buffer) is what lets -Werror=format-truncation prove this can
+                 * never overflow out->reason regardless of how long the decoded
+                 * word actually is: "zone " + 3 + " energize refused: " + 16 +
+                 * " (+more)" = 5 + 3 + 19 + 16 + 8 = 51 bytes, plus the NUL,
+                 * fits in 64. */
+                /* 2026-09-15 audit fix (review_crash_report_relay_gate_61765de7_
+                 * 2026-09-15.md, LOW "sources 0x00"): ERR_UPDATING and
+                 * ERR_CRASH_UNACK both leave refused_sources at 0 (they are not
+                 * SAFETY_FAULT_SRC_* bitmask reasons), so decoding
+                 * refused_sources alone made every such refusal print an empty
+                 * "sources 0x00" reason. refused_result now carries the real
+                 * kiln_io_owner_relay_result_t up from the energize() call, so
+                 * name the non-bitmask reasons directly and keep the existing
+                 * decode only for genuine ERR_SAFETY. */
+                if (refused_result == KILN_IO_OWNER_RELAY_ERR_CRASH_UNACK) {
+                    snprintf(out->reason, sizeof(out->reason),
+                             "zone %u energize refused: unacknowledged crash report", zi);
+                } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_UPDATING) {
+                    snprintf(out->reason, sizeof(out->reason),
+                             "zone %u energize refused: firmware update in progress", zi);
+                } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_RUNNING) {
+                    /* docs/SYSTEM_MODE_GATE.md review, 2026-09-25: not
+                     * expected in practice -- relay_authority_heat_sweep_claim_
+                     * begin() already refuses to start a sweep while a profile/
+                     * autotune run holds the shared heat claim (B2's forward
+                     * interlock) -- but this MANUAL energize call reaches the
+                     * same system_mode_gate check every other manual relay-on
+                     * does, so name it directly rather than falling through to
+                     * the bitmask decode below, which would print an empty
+                     * "sources 0x00" for the same reason ERR_UPDATING/
+                     * ERR_CRASH_UNACK do. */
+                    snprintf(out->reason, sizeof(out->reason),
+                             "zone %u energize refused: firing/autotune/restore active", zi);
+                } else {
+                    char src_words[160];
+                    safety_fault_source_words(refused_sources, src_words, sizeof(src_words));
+                    char *comma = strchr(src_words, ',');
+                    bool more = (comma != NULL);
+                    if (comma != NULL) {
+                        *comma = '\0';
+                    }
+                    snprintf(out->reason, sizeof(out->reason), "zone %u energize refused: %.16s%s", zi, src_words,
+                             more ? " (+more)" : "");
+                }
+                out->state = ZONE_SWEEP_FAILED;
+                return;
+            case ZONE_SWEEP_ZONE_OK:
+            default:
+                /* M3: the OK-with-zero-samples path -- outcome can be OK with
+                 * samples == 0 if the zone's whole dwell elapsed without ever
+                 * reaching zone_sweep_should_sample()'s window (not reachable
+                 * with today's fixed SETTLE/ENERGIZE constants, but the
+                 * aggregation logic itself does not assume that and is tested
+                 * as such below). avg_a stays NaN in that case and must not be
+                 * recorded as a measured normal, but the zone still counts as
+                 * "done" -- it completed without aborting/failing. */
+                if (probe) {
+                    hooks->record_relay_ct(hooks->ctx, zi, relay_idx, per_ch_avg_a);
+                    break;
+                }
+                if (!isnan(avg_a) && hooks->record_normal) {
+                    hooks->record_normal(hooks->ctx, zi, avg_a);
+                }
+                if (hooks->record_ct_channels) {
+                    hooks->record_ct_channels(hooks->ctx, zi, relay_mask, per_ch_avg_a);
+                }
+                out->zones_done++;
+                if (hooks->zone_done) {
+                    hooks->zone_done(hooks->ctx);
+                }
+                break;
             }
-            out->zones_done++;
-            if (hooks->zone_done) {
-                hooks->zone_done(hooks->ctx);
-            }
-            break;
         }
     }
 }

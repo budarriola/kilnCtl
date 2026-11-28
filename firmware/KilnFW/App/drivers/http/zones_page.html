@@ -425,6 +425,9 @@ Advanced -- it is not one of that page's four guided questions.</p>
 
 <div id="ctWarnings"></div>
 
+<p class="hint" id="relayK4Note">K4 safety relay is fixed and not listed: it belongs to the safety processor and no zone can be assigned to it. Any other relay can be given to any zone, but one relay can belong to only one zone.</p>
+<p id="relayOverlapMsg" class="hint" role="alert" style="color:#b00020;" hidden></p>
+<p id="relayResweepMsg" class="hint" hidden>Relay assignment changed: re-run Measure Normal Current after saving so each current transformer is matched to its relay.</p>
 <div id="zones"><p class="empty">Loading&hellip;</p></div>
 
 <button id="saveBtn" type="button">Save</button>
@@ -596,6 +599,35 @@ Advanced -- it is not one of that page's four guided questions.</p>
 // relayStatusHtml()/renderDangerRelays() in main_page.html/diagnostics_page.html
 // for the same display-only offset applied there.
 var RELAY_NAMES = ['Relay0', 'Relay1', 'Relay2', 'Relay3'];
+/* B5: checkbox captions use the contactor each bit really energizes after the
+   kiln_io.c miswire remap (drivers/owners/kiln_io.h), not the schematic order:
+   bit 0 -> K3/J8, bit 1 -> K5/J11, bit 2 -> K2/J4, bit 3 -> K1/J3. */
+var RELAY_CONTACTORS = ['K3 / J8', 'K5 / J11', 'K2 / J4', 'K1 / J3'];
+function relayBoxLabel(r) { return RELAY_NAMES[r] + ' (' + RELAY_CONTACTORS[r] + ')'; }
+/* B1/B5: one relay may belong to only one zone. Returns the same wording the
+   firmware refuses with, or '' when no two zones share a relay bit. */
+function relayOverlapText() {
+  var owner = {};
+  var blocks = document.getElementById('zones').querySelectorAll('.zone');
+  for (var i = 0; i < blocks.length; i++) {
+    var boxes = blocks[i].querySelectorAll('.relaybit');
+    for (var k = 0; k < boxes.length; k++) {
+      if (!boxes[k].checked) continue;
+      var bit = parseInt(boxes[k].dataset.bit, 10);
+      if (owner[bit] !== undefined) return 'relay ' + (bit + 1) + ' is assigned to zone ' + (owner[bit] + 1) + ' and zone ' + (i + 1);
+      owner[bit] = i;
+    }
+  }
+  return '';
+}
+var relayMaskTouched = false;
+function updateRelayOverlapUi() {
+  var t = relayOverlapText();
+  var el = document.getElementById('relayOverlapMsg');
+  el.textContent = t; el.hidden = !t;
+  document.getElementById('relayResweepMsg').hidden = !relayMaskTouched;
+  return t;
+}
 // Mirrors zones_http.h's ZONE_CT_CHANNEL_COUNT -- the safety processor's
 // fixed current-sense channel count, not something this page can read off
 // /api/zones (there is no "ct_count" the way there's a thermo_count/
@@ -1275,7 +1307,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
   for (var r = 0; r < relayCount; r++) {
     var checked = (z.relay_mask & (1 << r)) ? ' checked' : '';
     relayHtml += '<label><input type="checkbox" class="relaybit" data-bit="' + r + '"' + checked + '> ' +
-                 RELAY_NAMES[r] + '</label>';
+                 relayBoxLabel(r) + '</label>';
   }
   /* RELAY_LIFE_BUDGET.md (ZONES_CFG_VERSION 19->20): which
    * contact-life budget the relay(s) checked above are rated for. Rendered
@@ -2149,7 +2181,7 @@ function updateOnOffCycles(div) {
 
 document.getElementById('zones').addEventListener('change', function (e) {
   if (e.target.classList.contains('thermobit')) updateThermoWarnings();
-  if (e.target.classList.contains('relaybit')) { renderRelayNames(); renderAuxOutputs(true); }
+  if (e.target.classList.contains('relaybit')) { relayMaskTouched = true; updateRelayOverlapUi(); renderRelayNames(); renderAuxOutputs(true); }
   if (e.target.classList.contains('mode')) updateZonePanel(e.target.closest('.zone'));
   if (e.target.classList.contains('zonetype')) toggleZoneTypeUi(e.target.closest('.zone'));
   if (e.target.classList.contains('failsafestate')) {
@@ -2786,6 +2818,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var msg = document.getElementById('msg');
   var saveBtnEl = document.getElementById('saveBtn');
   if (saveBtnEl.disabled) return;
+  var overlapText = updateRelayOverlapUi();
+  if (overlapText) { msg.textContent = 'Not saved: ' + overlapText + '.'; return; }
   var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
   var relayCount = parseInt(document.getElementById('relayCount').value, 10) || 0;
   var maxSimultaneous = parseInt(document.getElementById('maxSimultaneous').value, 10) || 0;
@@ -3070,7 +3104,10 @@ document.getElementById('saveBtn').addEventListener('click', function () {
        whether or not that source's own values changed this edit -- say so,
        since "saved" alone would not tell an operator that zones they didn't
        touch were rewritten too. */
-    msg.textContent = 'Saved.' + (dependents.length
+    var resweep = relayMaskTouched;
+    relayMaskTouched = false;
+    document.getElementById('relayResweepMsg').hidden = true;
+    msg.textContent = 'Saved.' + (resweep ? ' Relay assignment changed: re-run Measure Normal Current so each current transformer is matched to its relay.' : '') + (dependents.length
       ? ' Also updated zone' + (dependents.length > 1 ? 's' : '') + ' ' + dependents.join(', ') +
         ' from ' + (dependents.length > 1 ? 'their' : 'its') + ' settings source.'
       : '');

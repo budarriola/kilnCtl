@@ -283,6 +283,9 @@ static void zone_sweep_task_record_normal(void *ctx, uint8_t zi, float avg_a)
  * zone_sweep_task() before the loop starts. */
 static struct {
     uint8_t zone_for_ch[ZONE_CT_CHANNEL_COUNT];
+    /* B2: the RELAY index (0..3) each derived channel measures -- the value written to
+     * ct_channel_map[ch]. zone_for_ch[] stays the zone that owns that relay. */
+    uint8_t relay_for_ch[ZONE_CT_CHANNEL_COUNT];
     uint8_t derived_mask;      /* channels resolved unambiguously this run */
     uint8_t conflict_mask;     /* channels TWO zones both claimed -- see below */
     uint8_t unresolved_zone_mask;
@@ -316,6 +319,50 @@ static struct {
     float   zone_per_ch_a[CT_VERIFY_MAX_ZONES][ZONE_CT_CHANNEL_COUNT];
     uint8_t verify_zone_mask;
 } s_ct_derive;
+
+/* B2: attribute the CT channel that rose while relay `relay_idx` (owned by zone `zi`) was energized
+ * alone. Refuses an ambiguous reading and a channel two relays both claim. */
+static void zone_sweep_derive_relay_ct(uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a)
+{
+    if (relay_idx >= KILN_IO_RELAY_COUNT || per_ch_avg_a == NULL) {
+        if (zi < 8) {
+            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
+        }
+        return;
+    }
+    uint8_t ch = 0;
+    if (!zone_sweep_derive_ct_channel(per_ch_avg_a, &ch)) {
+        if (zi < 8) {
+            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
+        }
+        return;
+    }
+    /* Two zones dominating the SAME channel is not a mapping -- it is the
+     * one-to-one inversion COMMISSIONING_UX.md sec 1.2 requires failing, and
+     * it fails in a direction no per-zone check can see (each zone looked
+     * perfectly unambiguous on its own). Drop the channel entirely rather
+     * than letting whichever zone swept last win. */
+    if ((s_ct_derive.derived_mask & (1u << ch)) != 0 && s_ct_derive.relay_for_ch[ch] != relay_idx) {
+        s_ct_derive.derived_mask &= (uint8_t)~(1u << ch);
+        s_ct_derive.conflict_mask |= (uint8_t)(1u << ch);
+        return;
+    }
+    if ((s_ct_derive.conflict_mask & (1u << ch)) != 0) {
+        return; /* already disqualified by an earlier zone -- a third claimant changes nothing */
+    }
+    s_ct_derive.zone_for_ch[ch] = zi;
+    s_ct_derive.relay_for_ch[ch] = relay_idx;
+    s_ct_derive.derived_mask |= (uint8_t)(1u << ch);
+    /* M12b: this zone's contribution to the whole-kiln total. Added only on
+     * the unambiguous path -- a zone whose channel could not be resolved is
+     * a hole in the total, and zone_sweep_push_k_ct_v_per_a() refuses to
+     * calibrate from an incomplete one rather than under-counting the kiln
+     * and scaling k_ct down to match. */
+    s_ct_derive.measured_total_a += per_ch_avg_a[ch];
+    if (zi < 8) {
+        s_ct_derive.measured_zone_mask |= (uint8_t)(1u << zi);
+    }
+}
 
 /* Forward declaration + identical redefinition (legal in C when the token
  * sequence matches exactly -- see the canonical definitions/doc comments
@@ -437,53 +484,30 @@ static void zone_sweep_task_record_ct_channels(void *ctx, uint8_t zi, uint8_t re
         }
         return;
     }
-    uint8_t ch = 0;
-    /* ct_channel_map[] is indexed into the Pico's relay_now_mask directly
-     * (safety_core.c: `ctx.relay_now_mask & (1u << ct_channel_map[ch])`), so
-     * the value written has to be a RELAY bit position, and the whole
-     * mapping is only meaningful while zone id and relay id are the same
-     * number -- which is what config_store.h's "zone/relay id" comment
-     * assumes and what a stock three-zone board actually is. Refuse to
-     * derive for any zone where that identity does not hold (more than one
-     * relay, or a relay outside bits 0-2): the sweep genuinely cannot say
-     * which single relay a channel's current belongs to, and writing the
-     * zone index anyway would point S14 at some other zone's relay. */
-    if (relay_mask != (uint8_t)(1u << zi) || zi >= 3u) {
-        if (zi < 8) {
-            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
-        }
-        return;
+    /* B2: ct_channel_map[ch] is a RELAY index (the Pico does `relay_now_mask & (1u << map[ch])`), no
+     * longer assumed equal to the zone index. A zone on exactly one relay derives from this whole-zone
+     * step; a zone on several relays derives per relay in zone_sweep_task_record_relay_ct() (each of
+     * its relays is energized alone after this step). */
+    if (relay_mask == 0u || (relay_mask & (uint8_t)(relay_mask - 1u)) != 0u) {
+        return; /* several relays: the per-relay steps decide */
     }
-    if (!zone_sweep_derive_ct_channel(per_ch_avg_a, &ch)) {
-        if (zi < 8) {
-            s_ct_derive.unresolved_zone_mask |= (uint8_t)(1u << zi);
-        }
-        return;
+    uint8_t relay_idx = 0;
+    while (((relay_mask >> relay_idx) & 1u) == 0u) {
+        relay_idx++;
     }
-    /* Two zones dominating the SAME channel is not a mapping -- it is the
-     * one-to-one inversion COMMISSIONING_UX.md sec 1.2 requires failing, and
-     * it fails in a direction no per-zone check can see (each zone looked
-     * perfectly unambiguous on its own). Drop the channel entirely rather
-     * than letting whichever zone swept last win. */
-    if ((s_ct_derive.derived_mask & (1u << ch)) != 0 && s_ct_derive.zone_for_ch[ch] != zi) {
-        s_ct_derive.derived_mask &= (uint8_t)~(1u << ch);
-        s_ct_derive.conflict_mask |= (uint8_t)(1u << ch);
-        return;
+    zone_sweep_derive_relay_ct(zi, relay_idx, per_ch_avg_a);
+}
+
+/* B2: one relay energized alone (a zone with several relays). */
+static void zone_sweep_task_record_relay_ct(void *ctx, uint8_t zi, uint8_t relay_idx,
+                                            const float *per_ch_avg_a)
+{
+    (void)ctx;
+    uint8_t shared_ch = 0u;
+    if (zone_sweep_shared_ch_for_zone(zi, &shared_ch)) {
+        return; /* a shared CT has no per-relay channel to derive */
     }
-    if ((s_ct_derive.conflict_mask & (1u << ch)) != 0) {
-        return; /* already disqualified by an earlier zone -- a third claimant changes nothing */
-    }
-    s_ct_derive.zone_for_ch[ch] = zi;
-    s_ct_derive.derived_mask |= (uint8_t)(1u << ch);
-    /* M12b: this zone's contribution to the whole-kiln total. Added only on
-     * the unambiguous path -- a zone whose channel could not be resolved is
-     * a hole in the total, and zone_sweep_push_k_ct_v_per_a() refuses to
-     * calibrate from an incomplete one rather than under-counting the kiln
-     * and scaling k_ct down to match. */
-    s_ct_derive.measured_total_a += per_ch_avg_a[ch];
-    if (zi < 8) {
-        s_ct_derive.measured_zone_mask |= (uint8_t)(1u << zi);
-    }
+    zone_sweep_derive_relay_ct(zi, relay_idx, per_ch_avg_a);
 }
 
 /* The wire id of ct_channel_map[ch] -- one place, so the staging, the
@@ -521,6 +545,26 @@ static bool zone_ct_map_committed_value(uint8_t ch, uint8_t *out)
         return true;
     }
     return false;
+}
+
+/* B2: relay id 3 (the 4th relay) is only accepted by a Pico that has the relay-id 0..3 CT ownership
+ * change; an older Pico refuses the value. Say so in the sweep result instead of a bare rejection. Not
+ * gated on the protocol version: the refusal itself is the signal. */
+static void zone_sweep_note_relay3_refusal(char *note, size_t cap)
+{
+    bool uses_relay3 = false;
+    for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
+        if ((s_ct_derive.derived_mask & (1u << c)) != 0 && s_ct_derive.relay_for_ch[c] >= 3u) {
+            uses_relay3 = true;
+        }
+    }
+    if (!uses_relay3 || note == NULL) {
+        return;
+    }
+    size_t len = strlen(note);
+    if (len < cap) {
+        snprintf(note + len, cap - len, " (relay id 3: update the safety processor)");
+    }
 }
 
 /* H3 fix (opus review, 2026-08-28): a SET_PARAM that fails PART WAY through
@@ -604,11 +648,11 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
             continue;
         }
         uint8_t committed = 0;
-        if (!zone_ct_map_committed_value(c, &committed) || committed != s_ct_derive.zone_for_ch[c]) {
+        if (!zone_ct_map_committed_value(c, &committed) || committed != s_ct_derive.relay_for_ch[c]) {
             snprintf(reason, reason_cap,
-                     "ct_channel_map[%u] does not read back as zone %u -- treated as "
+                     "ct_channel_map[%u] does not read back as relay %u -- treated as "
                      "NOT written",
-                     (unsigned)c, (unsigned)s_ct_derive.zone_for_ch[c]);
+                     (unsigned)c, (unsigned)s_ct_derive.relay_for_ch[c]);
             return false;
         }
     }
@@ -668,7 +712,7 @@ static void zone_sweep_push_ct_channel_map(void)
             }
             kilnlink_param_value_t v;
             memset(&v, 0, sizeof(v));
-            v.u8_val = s_ct_derive.zone_for_ch[c];
+            v.u8_val = s_ct_derive.relay_for_ch[c];
             esp_err_t err = safety_link_send_set_param(s_hw_safety, ZONE_CT_MAP_PARAM_ID(c),
                                                        KILNLINK_PARAM_TYPE_U8, v);
             if (err != ESP_OK) {
@@ -676,6 +720,7 @@ static void zone_sweep_push_ct_channel_map(void)
                  * note below uses one -- see its comment. */
                 snprintf(note, sizeof(note), "staging ct_channel_map[%u] failed: %.24s", c,
                          esp_err_to_name(err));
+                zone_sweep_note_relay3_refusal(note, sizeof(note));
                 /* H3: whatever already staged must not be left sitting in the
                  * Pico's staged record for an unrelated commit to pick up. */
                 zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
@@ -714,6 +759,7 @@ static void zone_sweep_push_ct_channel_map(void)
             snprintf(note, sizeof(note), "the safety processor rejected the CT map commit "
                                           "(id 0x%04X, reason %u)", (unsigned)reject_param_id,
                      (unsigned)reject_reason);
+            zone_sweep_note_relay3_refusal(note, sizeof(note));
             zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
             s_ct_derive.derived_mask = 0;
             s_ct_derive.map_push_failed = true;
@@ -731,7 +777,7 @@ static void zone_sweep_push_ct_channel_map(void)
         } else {
             for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
                 if ((s_ct_derive.derived_mask & (1u << c)) != 0) {
-                    if (!zone_ct_map_set(c, s_ct_derive.zone_for_ch[c])) {
+                    if (!zone_ct_map_set(c, s_ct_derive.relay_for_ch[c])) {
                         zone_sweep_note_esp_persist_fail("zone_ct_map_set");
                     }
                 }
@@ -1869,6 +1915,7 @@ static void zone_sweep_task(void *arg)
         .set_zone_index = zone_sweep_task_set_zone_index,
         .record_normal = zone_sweep_task_record_normal,
         .record_ct_channels = zone_sweep_task_record_ct_channels,
+        .record_relay_ct = zone_sweep_task_record_relay_ct,
         .zone_done = zone_sweep_task_zone_done,
         .ctx = NULL,
     };
