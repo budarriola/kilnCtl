@@ -32,13 +32,18 @@ bool thermo_j7_sample_ok(const thermo_j7_sample_t *s)
 bool thermo_reading_ok(const MAX31856Reading *r)
 {
     if (!r) return false;
-    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u)) != 0;
+    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u | 0x80u)) != 0;
     /* AUDIT_THERMOCOUPLE MED-1: a continuously converting channel whose last
      * good conversion is older than MAX31856_CONTROL_MAX_AGE_MS (or has never
      * produced one: age_ms == AGE_UNKNOWN) is a frozen reading, not a
      * temperature -- e.g. a part that power-on-reset into normally-off mode.
      * Unsigned compare: UNKNOWN (UINT32_MAX) is rejected too. */
     bool too_old = r->continuous && (r->age_ms > MAX31856_CONTROL_MAX_AGE_MS);
+    /* ZR-14: age UNKNOWN (no good conversion since init/reconfigure) is never ok,
+     * continuous or not. One-shot channels get a real age after their first
+     * triggered conversion, so they are not broken by this; they are still not
+     * judged by how old it is. */
+    if (r->age_ms == MAX31856_READING_AGE_UNKNOWN) too_old = true;
     return !r->spi_failed && !isnan(r->tc_temperature_c) && !fault_bits_bad && !too_old;
 }
 

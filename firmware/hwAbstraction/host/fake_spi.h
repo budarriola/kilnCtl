@@ -116,6 +116,8 @@ hal_status_t fake_spi_bus_adopt(hal_spi_bus_t *bus, const hal_spi_bus_t *existin
  * log). Does not affect hal_spi_transfer_async(), which is a distinct
  * completion-timeout path below. */
 void fake_spi_inject_enqueue_timeout(hal_spi_bus_t *bus, int count);
+/* Same, but the first `skip` transfers are accepted normally. */
+void fake_spi_inject_enqueue_timeout_after(hal_spi_bus_t *bus, int skip, int count);
 
 /* Next N pumped async completions on this bus fire with HAL_TIMEOUT instead
  * of HAL_OK, and do NOT latch the wedge (a completion timeout is not the

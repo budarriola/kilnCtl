@@ -917,11 +917,20 @@ esp_err_t MAX31856_configure(MAX31856Class *ch, const MAX31856Config *cfg)
         }
     }
 
+    bool step3_failed = (err != ESP_OK) && cfg->auto_convert &&
+                        ch->cr0_shadow == cr0_stopped;
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "ch%u: configure failed: %s", ch->channel, esp_err_to_name(err));
     }
 
     max31856_unlock(ch);
+    /* ZR-14: a failed step-3 CR0 write leaves the shadow at the stopped value,
+     * so live_check would match and never repair it while the executor kept a
+     * frozen value. Take the channel down (same as the boot-configure failure
+     * path) so it reads as failed, not valid. */
+    if (step3_failed) {
+        (void)MAX31856_deinit(ch);
+    }
     return err;
 }
 

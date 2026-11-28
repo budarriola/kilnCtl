@@ -137,7 +137,8 @@ bool thermo_reading_ok(const MAX31856Reading *r)
 {
     if (!r) return false;
     bool too_old = r->continuous && (r->age_ms > MAX31856_CONTROL_MAX_AGE_MS);
-    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u)) != 0;
+    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u | 0x80u)) != 0;
+    if (r->age_ms == MAX31856_READING_AGE_UNKNOWN) too_old = true;
     return !r->spi_failed && !isnan(r->tc_temperature_c) && !fault_bits_bad && !too_old;
 }
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,

@@ -126,7 +126,11 @@ static void test_reading_ok_staleness(void)
     r.age_ms = MAX31856_READING_AGE_UNKNOWN;
     TEST_CHECK(!thermo_reading_ok(&r), "continuous reading with no good conversion yet is NOT ok");
     r.continuous = false;
-    TEST_CHECK(thermo_reading_ok(&r), "a normally-off/one-shot channel is not judged by age");
+    TEST_CHECK(!thermo_reading_ok(&r), "ZR-14: UNKNOWN age is NOT ok even when not continuous");
+    r.age_ms = MAX31856_CONTROL_MAX_AGE_MS + 5000u;
+    TEST_CHECK(thermo_reading_ok(&r), "a normally-off/one-shot channel with a real age is not judged by how old");
+    r = good_reading(); r.fault_status = 0x80u;
+    TEST_CHECK(!thermo_reading_ok(&r), "ZR-15: CJRANGE fault bit with a finite temperature is NOT ok");
     r = good_reading(); r.spi_failed = true;
     TEST_CHECK(!thermo_reading_ok(&r), "spi_failed is not ok");
     r = good_reading(); r.tc_temperature_c = NAN;
@@ -339,6 +343,21 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, "MASK mismatch confirmed -> reconfigured");
 }
 
+static void test_configure_step3_failure(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    MAX31856Config cfg;
+    MAX31856_config_default(&cfg);
+    cfg.auto_convert = true;
+    /* configure writes CR0 (stop), CR1, CR0 (run): accept two, fail the third. */
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 10);
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK, "ZR-14: step-3 CR0 write failure is reported");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    MAX31856Reading r;
+    esp_err_t e = MAX31856_read(ch, &r);
+    TEST_CHECK(e != ESP_OK && r.spi_failed && !thermo_reading_ok(&r),
+               "ZR-14: channel whose step-3 write failed reads as failed, not frozen-valid");
+}
+
 static void test_zone_helpers(void)
 {
     MAX31856Reading rd[3];
@@ -453,6 +472,7 @@ int main(void)
     test_j7_virtual_channel();
     test_live_check_reconfig(&bus, &chs[1]);
     test_zone_helpers();
+    test_configure_step3_failure(&bus, &chs[2]);
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
