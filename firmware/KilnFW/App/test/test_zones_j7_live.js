@@ -79,6 +79,7 @@ function mkWorld(zonesSpec, thermoCount) {
         if (q === '.thermosel') return this.thermosel;
         if (q === '.groupsrc[data-group="tc"]') return tcsel;
         if (q === '.groupsrc[data-group="control"]') return ctlsel;
+        { const gm = /^\.groupsrc\[data-group="(\w+)"\]$/.exec(q); if (gm) { (this.extra = this.extra || {})[gm[1]] = this.extra[gm[1]] || mkSelect(255); return this.extra[gm[1]]; } }
         if (q === '.groupFrame[data-group="control"]') return ctlFrame;
         if (q === '.customStack') return stack;
         if (q === '.customStack .tctype') return fields.tctype;
@@ -299,6 +300,40 @@ function fire(w, k, val) {
   /* L2: hint persists across an unrelated edit (a refresh pass) */
   w.refreshAllInheritance();
   ok(w.divs[1].hint.style.display !== 'none' && /collapsed to Custom/.test(w.divs[1].hint.textContent), 'L2: hint survives an unrelated refresh/edit');
+})();
+
+/* M1 (opus review): the hint tracks later edits. */
+(function () {
+  const mk = () => { const x = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2); x.initInheritanceControls(); return x; };
+  const shown = (x) => x.divs[1].hint.style.display !== 'none' && x.divs[1].hint.textContent !== '';
+  let x = mk();
+  ok(x.divs[1].dataset.oorGroups === 'control' && shown(x) && /Review the values below/.test(x.divs[1].hint.textContent), 'M1 setup: Custom zone shows Review wording');
+  x.divs[1].wholesel.value = '0'; x.divs[1].ctlsel.value = '0'; x.divs[1].tcsel.value = '0';
+  x.kzShowGroupCollapseHints();
+  ok(!shown(x), 'M1: Custom -> zone 1 hides the hint (all groups follow)');
+  x.divs[1].wholesel.value = '255'; x.divs[1].ctlsel.value = '255'; x.divs[1].tcsel.value = '255';
+  x.kzShowGroupCollapseHints();
+  ok(!shown(x), 'M1: back to Custom does not resurrect the hint');
+  x = mk();
+  x.divs[1].wholesel.value = '0';
+  x.kzShowGroupCollapseHints();
+  ok(/hidden while this zone follows another/.test(x.divs[1].hint.textContent), 'M1: Custom -> inherit switches wording to hidden-values');
+  x.divs[1].wholesel.value = '255';
+  x.kzShowGroupCollapseHints();
+  ok(/Review the values below/.test(x.divs[1].hint.textContent) && !/hidden while/.test(x.divs[1].hint.textContent), 'M1: inherit -> Custom switches wording back to Review');
+  x = mk();
+  x.divs[1].ctlsel.value = '0';
+  x.kzShowGroupCollapseHints();
+  ok(!shown(x), 'M1: collapsed Control select -> zone 1 hides the hint');
+  x.divs[1].ctlsel.value = '255';
+  x.kzShowGroupCollapseHints();
+  ok(!shown(x), 'M1: collapsed Control select set back to Custom stays hidden');
+  ok(/refreshAllInheritance\(\);\s*kzShowGroupCollapseHints\(\);\s*\}\s*\}\);/.test(SRC), 'M1: delegated change handler re-runs kzShowGroupCollapseHints after refreshAllInheritance');
+  /* L3: whole-zone value out of range (collapsed to Custom by refresh) and Control out of range. */
+  const y = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
+  y.divs[1].wholesel.value = '255';
+  y.initInheritanceControls();
+  ok(/Review the values below/.test(y.divs[1].hint.textContent) && shown(y), 'L3: out-of-range whole-zone + Control collapses with Review wording');
 })();
 
 console.log(failed ? failed + ' FAILED' : 'all passed');

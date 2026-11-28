@@ -1978,11 +1978,10 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   var tcNote = selfJ7 ? '' : ('thermocouple ' + tcName + (tcTermIdx === zi ? " (this zone's own)" : ' (from zone ' + (tcTermIdx + 1) + ')') + ', ');
   summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + tcNote +
     (MODE_NAMES[modeVal] || modeVal) + ', Kp=' + kp + ' Ki=' + ki + ' Kd=' + kd +
-    (ctlTermIdx === terminalIdx ? '. Read-only here -- edit it on zone ' + (terminalIdx + 1)
-      : (ctlTermIdx === zi ? " (this zone's own control). Read-only here -- switch this zone to Custom to edit its control"
+    (ctlTermIdx === terminalIdx ? '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ', or switch this zone to Custom below.'
+      : (ctlTermIdx === zi ? " (this zone's own control). Read-only here -- switch this zone to Custom below to edit its control."
         : ' (control from zone ' + (ctlTermIdx + 1) + '). Read-only here -- edit it on zone ' + (terminalIdx + 1) +
-          ' or the control on zone ' + (ctlTermIdx + 1))) +
-    ', or switch this zone to Custom below.';
+          ' (control on zone ' + (ctlTermIdx + 1) + '), or switch this zone to Custom below.'));
 }
 
 // Shows/hides the read-only summary vs the editable .customStack for zone k
@@ -2112,7 +2111,15 @@ function kzShowGroupCollapseHints() {
     var d = zoneDiv(k);
     var h = d && d.dataset.oorGroups && d.querySelector('.groupCollapseHint');
     if (!h) continue;
-    var names = d.dataset.oorGroups.split(', ').map(function (g) { return labels[g] || g; });
+    /* Idempotent: keep only groups whose own select is still Custom (255); a group the operator pointed
+       at a zone is dropped for good so returning to Custom later does not resurrect the hint. */
+    var still = d.dataset.oorGroups.split(', ').filter(function (g) {
+      var gs = d.querySelector('.groupsrc[data-group="' + g + '"]');
+      return !!gs && gs.value === '255';
+    });
+    d.dataset.oorGroups = still.join(', ');
+    if (!still.length) { h.style.display = 'none'; h.textContent = ''; continue; }
+    var names = still.map(function (g) { return labels[g] || g; });
     var ws = d.querySelector('.settingssrc');
     var inherits = !!ws && ws.value !== '255';
     h.className = 'groupCollapseHint hint verdict-warn';
@@ -2449,6 +2456,7 @@ document.getElementById('zones').addEventListener('change', function (e) {
       e.target.classList.contains('kd') || e.target.classList.contains('tctype') ||
       e.target.classList.contains('cal')) {
     refreshAllInheritance();
+    kzShowGroupCollapseHints();
   }
 });
 

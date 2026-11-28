@@ -315,16 +315,18 @@ function makeLiveZoneDom(zones, thermoCount) {
       },
     };
     const summary = { style: {}, className: '', textContent: '' };
+    const hint = { style: { display: '' }, className: 'groupCollapseHint hint verdict-warn', textContent: 'HINT' };
     const tcGroupSel = z.tcGroupSource === undefined ? null : { dataset: {}, value: String(z.tcGroupSource) };
     const ctlGroupSel = z.ctlGroupSource === undefined ? null : { dataset: {}, value: String(z.ctlGroupSource) };
     divs[k] = {
-      sel, customStack, summary, dataset: { index: String(k) },
+      sel, customStack, summary, hint, dataset: { index: String(k) },
       querySelector(sub) {
         if (sub === '.groupsrc[data-group="tc"]') return tcGroupSel;
         if (sub === '.groupsrc[data-group="control"]') return ctlGroupSel;
         if (sub === '.settingssrc') return sel;
         if (sub === '.customStack') return customStack;
         if (sub === '.inheritedSummary') return summary;
+        if (sub === '.groupCollapseHint') return hint;
         return null;
       },
     };
@@ -506,12 +508,12 @@ function tcParams(params) {
   assert(/thermocouple Type K \(from zone 2\)/.test(t) && !/type Type/.test(t), 'tc wording from a different source, no duplicated "type" (' + t + ')');
   assert(/Kp=22\b/.test(t) && !/Kp=11\b/.test(t) && /, 2, Kp/.test(t), 'mode and gains come from the control terminal (zone 2), not the whole-zone one (' + t + ')');
   assert(/control from zone 2\)/.test(t) && /edit it on zone 1/.test(t), 'control terminal differing from whole-zone terminal is named, 1-based (' + t + ')');
-  assert(/or the control on zone 2$/.test(t.replace(/, or switch.*$/, '')), 'L3: control from zone N names that zone, 1-based (' + t + ')');
+  assert(/\(control on zone 2\), or switch this zone to Custom below\.$/.test(t), 'I3: control from zone N names that zone, 1-based (' + t + ')');
   dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '255';
   ctx.updateInheritance(2);
   const t2 = dom.divs[2].summary.textContent;
   assert(/this zone's own control/.test(t2) && /Kp=33\b/.test(t2), "own control terminal reads \"this zone's own control\" with its gains (" + t2 + ')');
-  assert(/switch this zone to Custom to edit its control/.test(t2) && !/control group source/.test(t2), 'L3: own control says switch to Custom to edit its control (' + t2 + ')');
+  assert(/\. Read-only here -- switch this zone to Custom below to edit its control\.$/.test(t2) && !/or switch this zone to Custom below/.test(t2) && !/control group source/.test(t2), 'L1: own control reads one clean sentence (' + t2 + ')');
   assert(/thermocouple Type [A-Z]\d? \(from zone 2\)/.test(t2), 'tc from zone 2 still named alongside own control (' + t2 + ')');
   dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '0';
   ctx.updateInheritance(2);
@@ -521,6 +523,12 @@ function tcParams(params) {
   ctx.updateInheritance(2);
   const t4 = dom.divs[2].summary.textContent;
   assert(/thermocouple \S+ \(this zone's own\)/.test(t4), "own tc reads \"(this zone's own)\" (" + t4 + ')');
+  /* L2: updateInheritance never touches the collapse hint, inherited branch and Custom branch. */
+  const hn = dom.divs[2].hint;
+  assert(hn.style.display === '' && hn.textContent === 'HINT', 'L2: inherited branch leaves the collapse hint alone');
+  dom.divs[2].sel.value = '255';
+  ctx.updateInheritance(2);
+  assert(hn.style.display === '' && hn.textContent === 'HINT', 'L2: Custom branch leaves the collapse hint alone');
 })();
 
 // ---------------------------------------------------------------------------
