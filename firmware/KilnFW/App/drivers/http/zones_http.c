@@ -607,7 +607,9 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
              * committed_zone[ZONE_CT_CHANNEL_COUNT], and the two counts are
              * not guaranteed equal -- MAX31856_CHANNEL_COUNT bounds a
              * different axis (physical thermocouple channels) entirely. */
-            if (row.set && row.value.u8_val < ZONE_CT_CHANNEL_COUNT) {
+            /* M1: the committed value is a RELAY index (0..KILN_IO_RELAY_COUNT-1), and with any-relay-any-zone
+             * relay 3 (K1/J3) is a legal value. Bounding it by ZONE_CT_CHANNEL_COUNT (3) hid a committed 3. */
+            if (row.set && row.value.u8_val < KILN_IO_RELAY_COUNT) {
                 raw_zone[c] = row.value.u8_val;
                 rows_set = (uint8_t)(rows_set | (1u << c));
             }

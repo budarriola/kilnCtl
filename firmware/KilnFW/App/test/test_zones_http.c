@@ -12337,6 +12337,32 @@ static void test_ct_channel_map_get_handler_committed_only(void)
     test_cfg_rows_reset();
 }
 
+static void test_ct_channel_map_get_handler_reports_relay_index_three(void)
+{
+    TEST_SECTION("ct_channel_map_get_handler: M1 -- a committed relay index 3 (K1/J3) is reported, 4 is not");
+
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+    test_cfg_set_u8(0x0106u, 3u, true);
+    test_cfg_set_u8(0x0107u, 1u, true);
+    test_cfg_set_u8(0x0108u, 2u, true);
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_mask\":7") != NULL, "M1: a map holding relay 3 is a complete committed map");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_zone\":[3,1,2]") != NULL, "M1: relay index 3 is reported exactly");
+
+    test_cfg_rows_reset();
+    test_cfg_set_u8(0x0106u, 4u, true);
+    test_cfg_set_u8(0x0107u, 1u, true);
+    test_cfg_set_u8(0x0108u, 2u, true);
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK (out of range)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_mask\":0") != NULL, "M1: relay index 4 is out of range, map not complete");
+
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
 static void test_ct_channel_map_get_handler_two_of_three_partial_reports_zero(void)
 {
     TEST_SECTION("ct_channel_map_get_handler: a 2-of-3 committed partial is NOT reported as committed");
@@ -15398,6 +15424,7 @@ void run_test_zones_http(void)
 
     test_ct_channel_map_get_handler_sweep_and_committed_both_present();
     test_ct_channel_map_get_handler_committed_only();
+    test_ct_channel_map_get_handler_reports_relay_index_three();
     test_ct_channel_map_get_handler_two_of_three_partial_reports_zero();
     test_ct_channel_map_get_handler_neither_present();
 
