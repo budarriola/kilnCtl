@@ -582,9 +582,15 @@ void MAX31856_config_default(MAX31856Config *cfg)
 static unsigned s_cfgchan_calls[MAX31856_CHANNEL_COUNT]; /* per-channel config_channel() calls at boot */
 static uint8_t s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT];
 static esp_err_t s_cfgchan_force_err = ESP_OK; /* test hook: config_channel() result */
+static void (*s_cfgchan_once_hook)(void); /* runs once inside the next config_channel() call */
 esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, uint8_t avg_mode,
                                               bool filter_50hz, bool auto_convert)
 {
+    if (s_cfgchan_once_hook) {
+        void (*h)(void) = s_cfgchan_once_hook;
+        s_cfgchan_once_hook = NULL;
+        h();
+    }
     if (channel < MAX31856_CHANNEL_COUNT) {
         s_cfgchan_calls[channel]++;
         s_cfgchan_tc_type[channel] = tc_type;
@@ -3945,6 +3951,12 @@ static void test_live_apply_cache_invalidate_resends(void)
     TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_calls[1] == 0u, "only the invalidated channel is resent");
 }
 
+static int s_test_take_seen;
+static void test_take_seen_hook(void)
+{
+    s_test_take_seen++;
+}
+
 // Opus review: the apply lock is created by zones_http_start, and set_thermo_mask applies channel types.
 static void test_tc_apply_lock_and_thermo_mask_apply(void)
 {
@@ -3963,8 +3975,19 @@ static void test_tc_apply_lock_and_thermo_mask_apply(void)
     TEST_CHECK(s_cfgchan_calls[1] >= 1u && s_cfgchan_tc_type[1] == THERMO_TC_S,
                "set_thermo_mask reprograms the new channel with the zone's type");
     s_prog_tc_plus1[1] = 7;
+    s_test_take_seen = 0;
+    g_test_stub_semaphore_take_hook = test_take_seen_hook;
     zones_config_tc_cache_invalidate(1);
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_test_take_seen == 1, "invalidate takes the apply lock");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "invalidate gives the lock back");
     TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the cache entry under the lock");
+    s_prog_tc_plus1[1] = 7;
+    g_test_stub_semaphore_fail_nth = 1; /* the take times out: the byte is still zeroed, no give */
+    zones_config_tc_cache_invalidate(1);
+    g_test_stub_semaphore_fail_nth = 0;
+    TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the entry even when the lock take times out");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "a timed-out invalidate does not give an unheld lock");
     /* lock-wait timeout: nothing sent, whole cache zeroed so the next commit resends */
     s_prog_tc_plus1[0] = 4;
     s_prog_tc_plus1[2] = 4;
@@ -3976,6 +3999,39 @@ static void test_tc_apply_lock_and_thermo_mask_apply(void)
     g_test_stub_semaphore_fail_nth = 0;
     zones_config_apply_channel_tc_types();
     TEST_CHECK(s_cfgchan_calls[0] >= 1u, "the next commit resends");
+}
+
+/* Model: committer B changes the type to S and times out on the lock while holder A is mid-send. */
+static void test_pending_b_commits_and_times_out(void)
+{
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types(); /* B: times out, sets the pending flag */
+    g_test_stub_semaphore_fail_nth = 0;
+}
+
+// Opus review LOW-2: a timed-out apply is not dropped; the lock holder re-applies once with a fresh snapshot.
+static void test_tc_apply_pending_reapplied_by_holder(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- timed-out commit is re-applied by the holder");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_cfgchan_once_hook = test_pending_b_commits_and_times_out; /* fires during A's first send */
+    zones_config_apply_channel_tc_types(); /* A */
+    TEST_CHECK(s_tc_apply_pending == 0, "the holder clears the pending flag");
+    TEST_CHECK(s_cfgchan_calls[0] == 2u && s_cfgchan_tc_type[0] == THERMO_TC_S,
+               "the holder's extra pass sends B's new type");
+    TEST_CHECK(s_prog_tc_plus1[0] == (uint8_t)(THERMO_TC_S + 1u), "cache records the re-applied type");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released after the extra pass");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 0u, "no extra pass without a pending flag");
 }
 
 // Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
@@ -16314,6 +16370,7 @@ void run_test_zones_http(void)
     test_live_apply_error_resets_cache_and_resends();
     test_live_apply_cache_invalidate_resends();
     test_tc_apply_lock_and_thermo_mask_apply();
+    test_tc_apply_pending_reapplied_by_holder();
     test_import_blob_applies_channel_tc_types();
     test_post_handler_moves_tc_and_reprograms();
 
@@ -16629,6 +16686,8 @@ extern void run_test_aux_outputs_zones_side(void);
 
 int main(void)
 {
+    /* WARNING: every lock in this executable now defaults to ACQUIRED. A future lock-timeout test must
+     * use g_test_stub_semaphore_fail_nth, not rely on the stub's default pdFALSE. */
     g_test_stub_semaphore_take_default = pdTRUE; /* s_tc_apply_lock is a real (non-NULL) handle now */
     run_test_zones_http();
     run_test_zones_config_cfg_fs();
