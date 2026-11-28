@@ -419,30 +419,49 @@ class TwoSlotTest(unittest.TestCase):
 class PicoInstallPtTest(TwoSlotTest):
     """PT-01..PT-03 (review findings)."""
 
-    def _no_ident_boot(self, age_s):
+    def _no_ident_boot(self):
         make_elf(self.boot, 0x10000000, 0x4000, None)
-        t = os.path.getmtime(self.slot)
-        os.utime(self.boot, (t - age_s, t - age_s))
+        t = os.path.getmtime(self.boot)
+        self.inp = os.path.join(self.td.name, "metadata.c")
+        open(self.inp, "w").write("x")
+        os.utime(self.inp, (t - 100, t - 100))
+        os.utime(self.slot, (t + 5000, t + 5000))  # slot A rebuilt much later: must not matter
 
-    def test_pt01_no_identity_bootloader_warns(self):
-        self._no_ident_boot(5)
-        res = self.run_install(FakeBackend())
+    def _touch_input_newer(self):
+        t = os.path.getmtime(self.boot)
+        os.utime(self.inp, (t + 50, t + 50))
+
+    def test_pt05_slot_a_only_rebuild_passes(self):
+        self._no_ident_boot()
+        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp])
         self.assertTrue(res["ok"], res)
         self.assertTrue(any("no identity" in w for w in res["warnings"]))
 
-    def test_pt01_stale_no_identity_bootloader_refused_nothing_written(self):
-        self._no_ident_boot(3600)
+    def test_pt05_newer_input_refuses_real_write_only(self):
+        self._no_ident_boot()
+        self._touch_input_newer()
         be = FakeBackend()
-        res = self.run_install(be)
+        res = self.run_install(be, bootloader_inputs=[self.inp])
         self.assertFalse(res["ok"])
-        self.assertIn("older than the slot A ELF", res["error"])
+        self.assertIn("bootloader source newer", res["error"])
         self.assertEqual(self.programmed(be), [])
-
-    def test_pt01_stale_no_identity_bootloader_dry_run_allowed(self):
-        self._no_ident_boot(3600)
-        res = self.run_install(FakeBackend(), confirm=False)
+        # dry run reports it too (refuses: same gate), allow_stale downgrades to a warning
+        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp], allow_stale=True)
         self.assertTrue(res["ok"], res)
-        self.assertTrue(any("older than slot A" in w for w in res["warnings"]))
+        self.assertTrue(any("bootloader source newer" in w for w in res["warnings"]))
+
+    def test_pt05_input_list_reads_real_cmakelists(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "..", "..", "firmware", "SaftyFW", "bootloader")
+        names = {os.path.basename(str(f)) for f in p2._bootloader_input_files(__import__("pathlib").Path(root))}
+        for need in ("metadata.c", "crc32.c", "flash_layout.h", "CMakeLists.txt", "image_header.c"):
+            self.assertIn(need, names)
+
+    def test_pt07_allow_stale_keeps_earlier_warnings(self):
+        self._no_ident_boot()
+        self._touch_input_newer()
+        res = self.run_install(FakeBackend(), bootloader_inputs=[self.inp], allow_stale=True)
+        self.assertTrue(any("no identity" in w for w in res["warnings"]), res["warnings"])
+        self.assertTrue(any("source newer" in w for w in res["warnings"]), res["warnings"])
 
     def test_pt02_messages_state_board_state(self):
         res = self.run_install(FakeBackend(fail_program="saftyfw_bootloader.elf"))
@@ -459,7 +478,8 @@ class PicoInstallPtTest(TwoSlotTest):
         self.assertIn("catch {", tcl)
         self.assertLess(tcl.index("catch {"), tcl.index("reset run"))
         self.assertLess(tcl.index("kc_err]"), tcl.index("reset run"))
-        self.assertLess(tcl.index("reset run"), tcl.index("write_records failed at sector"))
+        self.assertLess(tcl.index("reset run"), tcl.index("echo \"write_records failed at sector"))
+        self.assertNotIn("puts stderr", tcl)
         self.assertTrue(tcl.endswith("exit"))
 
     def test_pt03_seq_beats_existing_records(self):
@@ -468,13 +488,38 @@ class PicoInstallPtTest(TwoSlotTest):
         be = FakeBackend(meta_sector=rec(5), backup_sector=rec(3))
         res = self.run_install(be)
         self.assertTrue(res["ok"], res)
-        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 6)
-        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_BACKUP_ADDR)[:p2.RECORD_LEN]).seq, 6)
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 21)
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_BACKUP_ADDR)[:p2.RECORD_LEN]).seq, 21)
 
     def test_pt03_fresh_board_seq_one(self):
         be = FakeBackend()
         self.assertTrue(self.run_install(be)["ok"])
         self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 1)
+
+
+class SeqRaceBackend(FakeBackend):
+    """The new bootloader boots after program() and appends a record with seq 7."""
+    def program(self, peer, elf):
+        r = super().program(peer, elf)
+        rec = p2.encode_record(p2.MetaRecord(7, p2.SLOT_A, 0, (p2.SlotMeta(), p2.SlotMeta())))
+        self._put(p2.METADATA_ADDR, rec + bytes([255]) * (SECTOR - len(rec)))
+        return r
+
+
+class PicoInstallSeqTest(TwoSlotTest):
+    def test_pt06_seq_from_fresh_read_plus_margin(self):
+        be = SeqRaceBackend()
+        res = self.run_install(be)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 23)
+
+    def test_pt08_seq_near_max_fails_cleanly(self):
+        rec = p2.encode_record(p2.MetaRecord(0xFFFFFFF5, p2.SLOT_A, 0, (p2.SlotMeta(), p2.SlotMeta())))
+        be = FakeBackend(meta_sector=sector_of(rec))
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertIn("too close to 0xFFFFFFFF", res["error"])
+        self.assertEqual(self.programmed(be), [])
 
 
 class MetadataSectorTest(unittest.TestCase):

@@ -393,7 +393,7 @@ def write_records_tcl(prefix: str, steps: str) -> str:
     abort the chain before the reset, leaving the Pico halted); the error is re-reported after it."""
     return (f"{prefix}init; halt; set kc_sector none; "
             f"set kc_rc [catch {{ {steps}}} kc_err]; reset run; "
-            f'if {{$kc_rc != 0}} {{ puts stderr "write_records failed at sector $kc_sector: $kc_err"; '
+            f'if {{$kc_rc != 0}} {{ echo "write_records failed at sector $kc_sector: $kc_err"; '
             f"shutdown error }}; exit")
 
 

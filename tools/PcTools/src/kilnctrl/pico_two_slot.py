@@ -29,7 +29,38 @@ from typing import Callable, Optional
 
 from . import pico_image_freshness as pif
 
-BOOT_STALE_S = 600.0  # PT-01: bootloader ELF older than slot A by more than this is refused
+SEQ_MARGIN = 16  # PT-06: headroom for records the new bootloader appends between our read and the halt
+SEQ_LIMIT = 0xFFFFFFFF - SEQ_MARGIN  # PT-08: a valid record at or above this cannot be outranked
+
+
+def _bootloader_input_files(boot_dir: Path) -> list:
+    """PT-05: the files the bootloader ELF is built from: its dir's *.c/*.h/CMakeLists.txt plus every
+    path its CMakeLists reaches outside the dir (`../x.c` sources, `../dir` include dirs -> *.h,
+    add_subdirectory dirs -> *.c and *.h)."""
+    files = set(boot_dir.glob("*.c")) | set(boot_dir.glob("*.h"))
+    cml = boot_dir / "CMakeLists.txt"
+    files.add(cml)
+    try:
+        text = cml.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return sorted(files)
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for tok in re.findall(r"\.\./[\w./-]+", line):
+            path = (boot_dir / tok).resolve()
+            if path.is_file():
+                files.add(path)
+            elif path.is_dir():
+                files |= set(path.glob("*.h"))
+                if "add_subdirectory" in line:
+                    files |= set(path.glob("*.c"))
+    return sorted(files)
+
+
+def _default_bootloader_inputs() -> list:
+    boot_dir = Path(__file__).resolve().parents[4] / "firmware" / "SaftyFW" / "bootloader"
+    return _bootloader_input_files(boot_dir) if boot_dir.is_dir() else []
 
 XIP_BASE = 0x10000000
 BOOTLOADER_END = 0x10010000
@@ -338,7 +369,8 @@ def default_elf_paths(safty_fw_root: str) -> "tuple[str, str]":
 
 def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_stale: bool = False,
             head_commit: Optional[str] = None,
-            pre_write_check: Optional[Callable[[], Optional[str]]] = None) -> dict:
+            pre_write_check: Optional[Callable[[], Optional[str]]] = None,
+            bootloader_inputs: Optional[list] = None) -> dict:
     """Plan (confirm False) or run (confirm True) the verified install.
 
     Returns {"ok", "dry_run", "regions": [{name,address,bytes,status,detail}], "error"}.
@@ -381,25 +413,24 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
             problems.append(f"slot A commit {ident_slot.commit} is not scoped HEAD {head_commit}")
     if ident_boot is None:
         # The real saftyfw_bootloader.elf carries no identity, so the commit comparison above cannot
-        # run. Fall back to file mtimes: a bootloader ELF much older than slot A is probably stale.
+        # run. PT-05: it is a separate CMake project, so an app-only rebuild never relinks it and its
+        # mtime says nothing about slot A. It is stale only when one of its INPUTS is newer than it.
         result.setdefault("warnings", []).append(
             "bootloader ELF carries no identity record: same-build check against slot A could not "
-            "run (compared file mtimes instead)")
+            "run (checked its source inputs against the ELF mtime instead)")
+        inputs = bootloader_inputs if bootloader_inputs is not None else _default_bootloader_inputs()
         try:
-            age = os.path.getmtime(slot_a_elf) - os.path.getmtime(bootloader_elf)
+            elf_t = os.path.getmtime(bootloader_elf)
+            newer = [str(f) for f in inputs if os.path.getmtime(f) > elf_t]
         except OSError:
-            age = 0.0
-        if age > BOOT_STALE_S and confirm:
-            return fail(f"bootloader ELF is {age / 60:.0f} min older than the slot A ELF and carries no "
-                        "identity to prove the same build: rebuild the bootloader (nothing written). "
-                        "A dry run is still allowed.")
-        if age > BOOT_STALE_S:
-            result["warnings"].append(f"bootloader ELF is {age / 60:.0f} min older than slot A; a real "
-                                      "write would be refused")
+            newer = []
+        if newer:
+            names = ", ".join(os.path.basename(f) for f in newer[:5])
+            problems.append(f"bootloader source newer than its ELF ({names}): rebuild the bootloader")
     if problems and not allow_stale:
         return fail("stale/unverifiable image: " + "; ".join(problems) + ". Rebuild, or pass allow_stale=True.")
     if problems:
-        result["warnings"] = problems
+        result.setdefault("warnings", []).extend(problems)
 
     plan = []
     for name, segs in (("bootloader", boot_segs), ("slotA", slot_segs)):
@@ -429,10 +460,11 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
     if meta_sec is None or back_sec is None:
         return fail("nothing written: metadata classification failed: " + (err1 or err2))
     dropped = []
-    # PT-03: seq must beat every valid record already on the board, or a torn write could let an
-    # old log win. max(seq of the latest valid record in either sector) + 1, else 1.
-    seqs = [r.seq for r in (find_latest_record(meta_sec), find_latest_record(back_sec)) if r is not None]
-    record = build_slot_a_record(image, commit, (max(seqs) + 1) if seqs else 1)
+    # PT-03/PT-06/PT-08: the record seq is computed from a fresh re-read right before the write; here
+    # only refuse early when an existing seq cannot be outranked.
+    pre = [r.seq for r in (find_latest_record(meta_sec), find_latest_record(back_sec)) if r is not None]
+    if pre and max(pre) >= SEQ_LIMIT:
+        return fail(f"nothing written: existing metadata seq {max(pre)} is too close to 0xFFFFFFFF to outrank")
     for nm, sec in (("metadata", meta_sec), ("metadataBackup", back_sec)):
         kind = classify_metadata_sector(sec)
         old = find_latest_record(sec)
@@ -497,6 +529,20 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
             r["name"] + "@" + r["address"] for r in regions if r["status"] == "FAIL")
             + " -- bootloader and slot A written, no record; Pico boots recovery (no app); rerun install")
         return result
+
+    # PT-06: program() ends with `verify reset exit`, so the new bootloader may already have booted,
+    # failed the old record's slot CRC and appended its own record (seq old_max+1). Re-read both
+    # sectors now and add a margin for appends between this read and the halt in write_records.
+    meta_sec, err1 = _read_sector(backend, METADATA_ADDR)
+    back_sec, err2 = _read_sector(backend, METADATA_BACKUP_ADDR)
+    if meta_sec is None or back_sec is None:
+        return fail("metadata re-read before write failed (bootloader and slot A are written, no record "
+                    "rewritten; Pico boots recovery or the old record; rerun install): " + (err1 or err2))
+    seqs = [r.seq for r in (find_latest_record(meta_sec), find_latest_record(back_sec)) if r is not None]
+    if seqs and max(seqs) >= SEQ_LIMIT:
+        return fail(f"metadata seq {max(seqs)} is too close to 0xFFFFFFFF to outrank (bootloader and slot A "
+                    "are written, record NOT rewritten)")
+    record = build_slot_a_record(image, commit, (max(seqs) + SEQ_MARGIN) if seqs else 1)
 
     # Backup first, then main: after the first write one valid record always exists, and a torn
     # sequence leaves either only the backup (bootloader reads it, metadata.c:199) or both.
