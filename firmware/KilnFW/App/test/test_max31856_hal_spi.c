@@ -150,6 +150,7 @@ static void j7_good(void)
     s_j7.link_up = true;
     s_j7.peer_known = true;
     s_j7.peer_protocol = 19u;
+    s_j7.peer_version_compatible = true;
     s_j7.flags = SAFETY_FLAG_TEMP_VALID;
     s_j7.tc_temp_c = 812.5f;
     s_j7.age_ms = 100u;
@@ -166,6 +167,8 @@ static void test_j7_virtual_channel(void)
     TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: link down is not ok");
     b = s_j7; b.peer_known = false;
     TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: unknown peer is not ok");
+    b = s_j7; b.peer_version_compatible = false;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: a version-incompatible peer is not ok");
     b = s_j7; b.peer_protocol = 18u;
     TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: peer protocol 18 is not ok");
     b = s_j7; b.peer_protocol = 20u;

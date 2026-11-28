@@ -201,6 +201,11 @@ PAIRS.forEach(([sectionId, hintId]) => {
     'immediately preceding the hint paragraph as PAIRS above assumes');
 }
 
+/* INFO: a J7 zone's thermocouple type lives on the safety processor, so the per-channel tc_type group is hidden
+ * (not removed: saveAll() reads its select) while the zone's J7 box is ticked. */
+assert(/\.zone:has\(\.j7bit:checked\)\s+details\[data-group="tc"\]\s*\{\s*display:\s*none/.test(SRC),
+  'markup: a ticked J7 box hides the zone thermocouple-type group');
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed.');
 if (failed > 0) {
   console.log('Failures: ' + failures.join('; '));

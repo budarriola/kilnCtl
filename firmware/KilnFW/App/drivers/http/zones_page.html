@@ -282,6 +282,9 @@
   #kilnGraphicPopup p { margin: 6px 0 0; }
   .kg-popup-close { position: absolute; top: 4px; right: 6px; background: none;
                     border: none; color: var(--fg); font-size: 20px; cursor: pointer; }
+/* INFO: a J7 zone is typed on the safety processor (Safety commissioning), so the per-channel thermocouple-type
+   group is hidden while the zone's J7 box is ticked. Hidden, not removed: saveAll() still reads its select. */
+.zone:has(.j7bit:checked) details[data-group="tc"] { display: none; }
 </style>
 </head>
 <body>

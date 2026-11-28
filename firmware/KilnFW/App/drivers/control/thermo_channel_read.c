@@ -17,7 +17,8 @@ void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn)
 
 bool thermo_j7_sample_ok(const thermo_j7_sample_t *s)
 {
-    if (!s || !s->link_up || !s->peer_known || s->peer_protocol < THERMO_J7_MIN_PEER_PROTOCOL) {
+    if (!s || !s->link_up || !s->peer_known || !s->peer_version_compatible ||
+        s->peer_protocol < THERMO_J7_MIN_PEER_PROTOCOL) {
         return false;
     }
     if ((s->flags & SAFETY_FLAG_TEMP_VALID) == 0u ||

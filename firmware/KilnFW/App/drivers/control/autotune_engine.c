@@ -189,7 +189,12 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
              * order, or the Pico J7 virtual channel 3), not channel == zone index; read every
              * peer through its mask. */
             uint8_t peer_mask = 0;
-            if (z != s_at.zone_index && zones_config_get_thermo_mask(z, &peer_mask)) {
+            if (z != s_at.zone_index && z >= zones_config_get_thermo_count()) {
+                /* LOW: no such zone is configured -- the channel at that index belongs to nobody, so a hot or
+                 * faulted unused channel must not read as a peer. */
+                raw_by_zone[z] = NAN;
+                ok_by_zone[z] = false;
+            } else if (z != s_at.zone_index && zones_config_get_thermo_mask(z, &peer_mask)) {
                 raw_by_zone[z] = thermo_combine(pre_lock_snap->raw_c, pre_lock_snap->ok,
                                                 THERMO_SNAPSHOT_CHANNELS, peer_mask, &ok_by_zone[z]);
             }

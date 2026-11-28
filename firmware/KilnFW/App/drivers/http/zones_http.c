@@ -836,9 +836,8 @@ esp_err_t zones_http_start(void)
                     break;
                 }
             }
-            if (!channel_owned) {
-                continue;
-            }
+            (void)channel_owned; /* LOW: an unowned channel is still programmed (Type K + the shared filter/average
+                                  * defaults), so a channel left in a stale mode by a previous firmware is reset. */
             if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
                 /* Defensive only: parse_zone_fields()/the migration above both
                  * bound this to 0-7 before it can ever reach flash, so this

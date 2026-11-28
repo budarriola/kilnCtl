@@ -719,7 +719,20 @@ static void test_context_zone_blocks_review_lows(void)
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
     TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one stale channel in the mask -> counter holds");
     s_stub_readings[1].stale = false;
+    /* LOW: MEASURED_VALID follows the counter's freshness rule (single-channel mask: the stub resolves it). */
+    s_stub_tmask[0] = 0x01u;
+    s_stub_readings[0].stale = true;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW: a stale channel -> MEASURED_VALID clear");
+    s_stub_readings[0].stale = false;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "LOW control: fresh channel -> MEASURED_VALID");
 
+    link.context_sample_counter[0] = 1u; /* back to the value the LOW-3 checks above left */
     /* LOW-4: mask 0x06 where channel 1 has no reading: the channel that does have one supplies the fault. */
     s_stub_tmask[0] = 0x06u;
     s_stub_tmask[1] = 0x01u;

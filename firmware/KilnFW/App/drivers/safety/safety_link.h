@@ -1905,8 +1905,8 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
  * (control/thermo_channel_read.c provider), copied under the link lock without the large status
  * struct. link_up/age_ms are computed on read, as safety_link_get_status() does. */
 esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
-                                    uint16_t *out_peer_protocol, uint8_t *out_flags, float *out_tc_temp_c,
-                                    uint16_t *out_age_ms);
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible,
+                                    uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms);
 
 /* Narrow DIAG read for safety_cfg_write.c's F3 persisted check: just whether a
  * DIAG was ever received and its flags byte, without copying the whole (large)

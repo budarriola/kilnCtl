@@ -556,10 +556,15 @@ void MAX31856_config_default(MAX31856Config *cfg)
 {
     if (cfg) memset(cfg, 0, sizeof(*cfg));
 }
+static unsigned s_cfgchan_calls[MAX31856_CHANNEL_COUNT]; /* per-channel config_channel() calls at boot */
+static uint8_t s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT];
 esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, uint8_t avg_mode,
                                               bool filter_50hz, bool auto_convert)
 {
-    (void)channel;
+    if (channel < MAX31856_CHANNEL_COUNT) {
+        s_cfgchan_calls[channel]++;
+        s_cfgchan_tc_type[channel] = tc_type;
+    }
     (void)tc_type;
     (void)avg_mode;
     (void)filter_50hz;
@@ -3730,6 +3735,41 @@ static void test_zones_http_migration_persist_fault_latches_on_lying_write(void)
               "the latched fault must name the firmware version the migration was TO, not a stale value");
     zones_config_cfg_fs_reset_write_fn_for_test();
 
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// LOW: the boot loop programs EVERY channel: tc_type from the zone that owns the channel (any zone index), Type K
+// for a channel no zone points at.
+static void test_boot_programs_every_channel_with_owner_tc_type(void)
+{
+    TEST_SECTION("zones_http_start -- boot programs every MAX31856 channel, tc_type from its owner, K when unowned");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_cfg_v26_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 26;
+    src.timing_profile_count = 1;
+    src.thermo_count = 1;
+    src.relay_count = 1;
+    src.max_simultaneous_relays = 1;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 2.0f;
+    src.zones[0].max_temp_c = 1000.0f;
+    src.zones[0].tc_type = 3; /* a non-K type on the migrated zone 0 */
+    zh_stamp_v26_crc(&src);
+    stage_zones_file_blob(&src, sizeof(src));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    memset(s_cfgchan_tc_type, 0xEE, sizeof(s_cfgchan_tc_type));
+    s_zones_config_valid = false;
+    (void)zones_http_start();
+    TEST_CHECK(s_zones_config_valid, "the migrated blob loads valid");
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        TEST_CHECK(s_cfgchan_calls[c] == 1u, "every channel is programmed once at boot, owned or not");
+    }
+    TEST_CHECK(s_cfgchan_tc_type[0] == 3, "channel 0 gets its owner's tc_type");
+    TEST_CHECK(s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT - 1] == THERMO_TC_K, "an unowned channel gets Type K");
     nvs_test_enable(false);
     nvs_test_clear();
 }
@@ -15671,6 +15711,7 @@ void run_test_zones_http(void)
     test_zones_http_start_refused_newer_blob_not_overwritten();
     test_zones_http_start_persists_migrated_blob_with_real_crc();
     test_zones_http_migration_persist_fault_latches_on_lying_write();
+    test_boot_programs_every_channel_with_owner_tc_type();
 
     test_nvs_load_from_old_version_wrong_length_is_rejected();
     test_nvs_load_from_bad_crc_is_rejected();

@@ -57,6 +57,7 @@ typedef struct {
     bool     link_up;
     bool     peer_known;
     uint16_t peer_protocol;
+    bool     peer_version_compatible; /* INFO: the link accepted the peer's firmware version (not a mismatch) */
     uint8_t  flags;
     float    tc_temp_c;
     uint16_t age_ms;

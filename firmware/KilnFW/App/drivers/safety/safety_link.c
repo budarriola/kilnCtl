@@ -749,10 +749,10 @@ esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fres
 }
 
 esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
-                                    uint16_t *out_peer_protocol, uint8_t *out_flags, float *out_tc_temp_c,
-                                    uint16_t *out_age_ms)
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible,
+                                    uint8_t *out_flags, float *out_tc_temp_c, uint16_t *out_age_ms)
 {
-    if (!link || !out_link_up || !out_peer_known || !out_peer_protocol || !out_flags || !out_tc_temp_c ||
+    if (!link || !out_link_up || !out_peer_known || !out_peer_protocol || !out_peer_compatible || !out_flags || !out_tc_temp_c ||
         !out_age_ms) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -765,6 +765,7 @@ esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bo
     *out_link_up = safety_link_up_locked(link);
     *out_peer_known = link->peer_version_known;
     *out_peer_protocol = link->peer_protocol_version;
+    *out_peer_compatible = link->peer_version_compatible;
     *out_flags = link->cached.flags;
     *out_tc_temp_c = link->cached.tc_temp_c;
     *out_age_ms = safety_age_ms_locked(link);

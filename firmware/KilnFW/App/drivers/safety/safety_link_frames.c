@@ -678,7 +678,9 @@ void safety_build_and_send_context(SafetyLinkClass *link)
             }
         }
 
-        bool measured_valid = zone_meas_valid;
+        /* LOW: MEASURED_VALID follows the same freshness rule as the sample counter -- a zone whose mask names a stale
+         * (or absent) channel is not "measured", whatever the surviving channels average to. */
+        bool measured_valid = zone_meas_valid && all_fresh;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
         z->tc_fault = fault_or;
         if (all_fresh) {

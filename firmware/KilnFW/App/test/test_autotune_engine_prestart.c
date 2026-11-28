@@ -1506,6 +1506,7 @@ static void start_stepping_run(float max_temp_c, float step_duty)
 // loop, not a white-box call.
 static void start_settling_run(float max_temp_c, float step_duty)
 {
+    s_stub_thermo_count = 3; /* the LOW peer rule: only configured zones read as peers */
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
@@ -7413,6 +7414,23 @@ static void test_readiness_reads_peers_through_their_out_of_order_masks(void)
                "the refusal names zone 2 (the zone whose MASK names the hot channel), not zone 1 (channel == zone)");
 }
 
+static void test_readiness_ignores_channels_past_thermo_count(void)
+{
+    TEST_SECTION("LOW: a hot channel at an index past thermo_count is no zone's sensor -- the readiness check must "
+                 "not read it as a peer (control: the same heat on a configured zone refuses, above)");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    uint8_t saved_count = s_stub_thermo_count;
+    s_stub_thermo_count = 1; /* only zone 0 exists */
+    s_stub_ch0_temp_c = 30.0f;
+    s_stub_extra_ch_mask = (1u << 1);
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_extra_ch_temp_c[1] = 55.0f;
+    force_settling_transition_tick();
+    s_stub_thermo_count = saved_count;
+    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_ABORTED || strstr(s_at.abort_reason, "zone 1") == NULL,
+               "a channel past thermo_count never makes the run refuse as 'zone 1'");
+}
+
 static void test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all(void)
 {
     TEST_SECTION("Phase 7c: a single-zone board (no neighbours reporting, so the cross-zone spread "
@@ -7917,6 +7935,7 @@ void run_test_autotune_engine_prestart(void)
     test_readiness_refuses_the_real_hot_three_zone_spread();
     test_readiness_blocks_on_a_hot_neighbour_zone();
     test_readiness_reads_peers_through_their_out_of_order_masks();
+    test_readiness_ignores_channels_past_thermo_count();
     test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all();
     test_readiness_missing_cj_has_no_effect_on_the_check_at_all();
     test_readiness_skips_a_zone_with_no_valid_reading_this_tick();

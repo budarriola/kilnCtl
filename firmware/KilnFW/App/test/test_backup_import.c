@@ -993,7 +993,8 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 
 /* MED-1/INFO-9: the import asks whether the safety peer can serve a J7 zone; the test peer always can. */
-bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask) { (void)thermo_mask; return true; }
+static bool s_j7_peer_ok = true;
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask) { (void)thermo_mask; return s_j7_peer_ok; }
 
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
@@ -3171,20 +3172,22 @@ static void test_j7_thermo_mask_import(void)
         "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
         "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
         "\"cross_zone_max_delta_c\":0}";
-    struct { int m0; const char *c0; int m1; bool want_ok; const char *what; } cases[] = {
-        {8, "0", -1, true, "J7 alone with zero cal imports"},
-        {9, "0", -1, false, "J7 mixed with channel 0 refused"},
-        {8, "2.5", -1, false, "J7 with nonzero cal refused"},
-        {8, "0", 8, false, "two J7 zones refused"},
-        {8, "0", 2, true, "J7 on zone 0 and an ESP channel on zone 1 imports"},
-        {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports"},
-        {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports"},
-        {4, "0", 4, false, "A6: two zones on channel 2 refused"},
-        {3, "0", 2, false, "A6: overlap inside a multi-channel mask refused"},
-        {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused"},
+    struct { int m0; const char *c0; int m1; bool want_ok; const char *what; bool peer_ok; } cases[] = {
+        {8, "0", -1, true, "J7 alone with zero cal imports", true},
+        {9, "0", -1, false, "J7 mixed with channel 0 refused", true},
+        {8, "2.5", -1, false, "J7 with nonzero cal refused", true},
+        {8, "0", 8, false, "two J7 zones refused", true},
+        {8, "0", 2, true, "J7 on zone 0 and an ESP channel on zone 1 imports", true},
+        {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports", true},
+        {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports", true},
+        {4, "0", 4, false, "A6: two zones on channel 2 refused", true},
+        {3, "0", 2, false, "A6: overlap inside a multi-channel mask refused", true},
+        {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused", true},
+        {8, "0", -1, false, "INFO-9: J7 zone refused while the safety peer is unknown or pre-19", false},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
+        s_j7_peer_ok = cases[i].peer_ok;
         char body[3200];
         char z0[1500], z1[1500];
         snprintf(z0, sizeof(z0), zfmt, 0, 1, cases[i].m0, cases[i].c0);
@@ -3207,6 +3210,7 @@ static void test_j7_thermo_mask_import(void)
                        "mask committed on zone 0");
         }
     }
+    s_j7_peer_ok = true;
 }
 
 /* ZONES_CFG v27: tc_sheath_tau_s is optional on import (older backups have

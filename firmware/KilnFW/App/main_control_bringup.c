@@ -57,13 +57,13 @@ static bool j7_peer_ok_from_safety_link(void)
     if (!j7_provider_from_safety_link(&s)) {
         return false;
     }
-    return s.peer_known && s.peer_protocol >= THERMO_J7_MIN_PEER_PROTOCOL;
+    return s.peer_known && s.peer_version_compatible && s.peer_protocol >= THERMO_J7_MIN_PEER_PROTOCOL;
 }
 
 static bool j7_provider_from_safety_link(thermo_j7_sample_t *out)
 {
     return s_j7_link &&
-           safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->flags,
+           safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->peer_version_compatible, &out->flags,
                                      &out->tc_temp_c, &out->age_ms) == ESP_OK;
 }
 
