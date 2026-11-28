@@ -524,13 +524,15 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     if (!zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)) {
         return false;
     }
+    /* INFO-9: no J7 zone against an unknown or pre-19 safety processor. Asked BEFORE zones_cfg_lock():
+     * the provider takes the safety link's mutex, which must never nest inside the cfg critical section. */
+    if (!zones_config_json_j7_peer_ok_for_mask(thermo_mask)) {
+        return false;
+    }
     zones_cfg_lock();
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
-    }
-    if (!zones_config_json_j7_peer_ok_for_mask(thermo_mask)) {
-        return false; /* INFO-9: no J7 zone against an unknown or pre-19 safety processor */
     }
     if (zones_thermo_mask_is_safety_tc(thermo_mask)) {
         /* A1: at most one J7 zone. Another zone already holding J7 refuses (the caller moves it

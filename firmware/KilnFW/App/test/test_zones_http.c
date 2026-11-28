@@ -4121,7 +4121,11 @@ static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
     s_zones.cfg.zones[1].thermo_mask = 0x02u;
     zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
     s_j7_peer_ok_stub = false;
+    uint32_t lk0 = s_zones_cfg_lock_acquires;
     TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: setter refuses J7 against a pre-19 peer");
+    /* HIGH-1: the provider takes a blocking mutex, so the refusal happens BEFORE the zones_cfg spinlock is taken
+     * (and a refusal cannot leak it): zero acquisitions for a refused J7 set. */
+    TEST_CHECK(s_zones_cfg_lock_acquires == lk0, "HIGH-1: a refused J7 set never enters zones_cfg_lock");
     TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x04u), "INFO-9: a normal channel is unaffected");
     s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
     const char *why = "";

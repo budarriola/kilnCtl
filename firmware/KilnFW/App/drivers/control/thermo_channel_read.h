@@ -90,6 +90,11 @@ bool thermo_reading_ok(const MAX31856Reading *r);
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count,
                                     uint8_t thermo_mask, bool *out_valid);
 
+/* As thermo_zone_raw_from_readings(), but a J7 mask (exactly THERMO_MASK_SAFETY_TC) is answered from the J7 provider
+ * under thermo_j7_sample_ok(); invalid or unregistered gives NaN and *out_valid false. For callers that hold only a
+ * MAX31856 readings[] (the OTA/non-firmware interlock). */
+float thermo_zone_raw_with_j7(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask, bool *out_valid);
+
 /* AUDIT_THERMOCOUPLE LOW-2: zones_config_apply_cal() takes a ZONE index; a
  * per-channel display value may be calibrated only when that zone reads
  * exactly this channel (mask == 1 << channel). Otherwise it is shown raw. */

@@ -618,8 +618,19 @@ bool zones_current_sweep_is_active(void) { return s_test_sweep_active; }
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 { (void)zone_index; if (out_mask) *out_mask = 0; return false; }
 float zones_config_apply_cal(uint8_t zone_index, float raw_c) { (void)zone_index; return raw_c; }
-bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void)zone_index; if (out_mask) *out_mask = 1u; return true; }
-float thermo_zone_raw_from_readings(const MAX31856Reading *r, size_t n, uint8_t m, bool *v) { (void)r; (void)n; (void)m; if (v) *v = false; return NAN; }
+static uint8_t s_fake_zone_thermo_mask = 1u;
+bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void)zone_index; if (out_mask) *out_mask = s_fake_zone_thermo_mask; return true; }
+/* HIGH-2: the interlock reads a zone through thermo_zone_raw_with_j7(); the stub records the mask it was asked for and
+ * answers from a settable validity (default invalid, as before). */
+static uint8_t s_zone_raw_mask_seen = 0;
+static bool s_zone_raw_valid = false;
+float thermo_zone_raw_with_j7(const MAX31856Reading *r, size_t n, uint8_t m, bool *v)
+{
+    (void)r; (void)n;
+    s_zone_raw_mask_seen = m;
+    if (v) *v = s_zone_raw_valid;
+    return s_zone_raw_valid ? 25.0f : NAN;
+}
 
 // thermo_owner.h / kiln_io_owner.h -- never reached (thermo_count == 0 above
 // skips the loop that would call these), must resolve.
@@ -1059,6 +1070,40 @@ static void test_update_interlocks_ignore_temperature_refuse_relays(void)
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_fake_thermo_count = 0;
     s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
+}
+
+static void test_interlock_reads_a_j7_zone_through_the_j7_path(void)
+{
+    TEST_SECTION("ota_http_check_interlocks() reads a J7 zone (mask bit 3) through thermo_zone_raw_with_j7: a valid "
+                 "sample passes, an invalid one refuses, so a configured J7 zone does not lock the board out");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_test_sweep_active = false;
+    s_update_claim = OTA_UPDATE_NONE;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1;
+    s_fake_zone_thermo_mask = 8u;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+    char reason[OTA_INTERLOCK_REASON_MAX];
+
+    s_zone_raw_valid = true;
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(s_zone_raw_mask_seen == 8u, "the J7 mask (8) is what the zone read is keyed on");
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "a valid J7 sample lets the interlock pass");
+
+    s_zone_raw_valid = false;
+    reason[0] = '\0';
+    r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature") != NULL,
+               "an invalid J7 sample still refuses (fails closed)");
+
+    s_fake_zone_thermo_mask = 1u;
+    s_fake_thermo_count = 0;
+    s_zone_raw_valid = false;
     s_io = saved_io;
 }
 
@@ -3479,6 +3524,7 @@ void run_test_ota_http(void)
     test_check_interlocks_refuses_during_zone_sweep();
     test_check_interlocks_ok_when_no_sweep();
     test_update_interlocks_ignore_temperature_refuse_relays();
+    test_interlock_reads_a_j7_zone_through_the_j7_path();
 
     test_boot_guard_reset_authenticated_reports_success();
     test_boot_guard_reset_omits_persisted_count_when_unavailable();

@@ -992,6 +992,9 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
     return true;
 }
 
+/* MED-1/INFO-9: the import asks whether the safety peer can serve a J7 zone; the test peer always can. */
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask) { (void)thermo_mask; return true; }
+
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     if (!out_mask || zone_index >= STUB_ZONE_COUNT) {
@@ -3178,6 +3181,7 @@ static void test_j7_thermo_mask_import(void)
         {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports"},
         {4, "0", 4, false, "A6: two zones on channel 2 refused"},
         {3, "0", 2, false, "A6: overlap inside a multi-channel mask refused"},
+        {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused"},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
@@ -3185,6 +3189,9 @@ static void test_j7_thermo_mask_import(void)
         char z0[1500], z1[1500];
         snprintf(z0, sizeof(z0), zfmt, 0, 1, cases[i].m0, cases[i].c0);
         size_t n = (size_t)snprintf(body, sizeof(body), "%s%s", head, z0);
+        if (cases[i].m1 == -2) {
+            s_writes[1].thermo_mask = 2; /* live zone 1 (not in the backup) owns channel 1 */
+        }
         if (cases[i].m1 >= 0) {
             snprintf(z1, sizeof(z1), zfmt, 1, 2, cases[i].m1, "0");
             n += (size_t)snprintf(body + n, sizeof(body) - n, ",%s", z1);

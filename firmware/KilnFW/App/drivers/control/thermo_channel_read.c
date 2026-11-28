@@ -6,6 +6,7 @@
 #include "sim_backend.h"
 #include "thermo_combine.h"
 #include "../common/uart_task_ids.h" /* SAFETY_FLAG_TEMP_VALID / _TC_NOT_INSTALLED / _TC_INJECTED */
+#include "../persist/zones_thermo_mask.h" /* THERMO_MASK_SAFETY_TC */
 
 static EXT_RAM_BSS_ATTR thermo_j7_provider_fn s_j7_provider;
 
@@ -60,6 +61,21 @@ float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t coun
         }
     }
     return thermo_combine(ch_c, ch_ok, MAX31856_CHANNEL_COUNT, thermo_mask, out_valid);
+}
+
+float thermo_zone_raw_with_j7(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask, bool *out_valid)
+{
+    if (thermo_mask != THERMO_MASK_SAFETY_TC) {
+        return thermo_zone_raw_from_readings(readings, count, thermo_mask, out_valid);
+    }
+    /* A J7 zone has no ESP channel: read the safety link's sample under the same validity rule the control
+     * snapshot uses (thermo_j7_sample_ok), so a bad sample still fails closed. */
+    thermo_j7_sample_t j7 = { 0 };
+    bool ok = s_j7_provider != NULL && s_j7_provider(&j7) && thermo_j7_sample_ok(&j7);
+    if (out_valid) {
+        *out_valid = ok;
+    }
+    return ok ? j7.tc_temp_c : NAN;
 }
 
 bool thermo_channel_cal_applies(uint8_t channel, uint8_t zone_thermo_mask)

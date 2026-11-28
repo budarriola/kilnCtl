@@ -2308,6 +2308,36 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         zone_candidate_count++;
     }
 
+    /* A1/A6 (MED-1, INFO-9): judge thermocouple ownership on the MERGED result -- the backup's own masks laid over the
+     * live masks of every zone the backup does not touch -- so a backup cannot take a channel (or J7) a live
+     * untouched zone still owns. Refused here, before anything is committed. */
+    {
+        uint8_t merged[MAX31856_CHANNEL_COUNT];
+        memset(merged, 0, sizeof(merged));
+        for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            (void)zones_config_get_thermo_mask(zi, &merged[zi]);
+        }
+        bool any_j7 = false;
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
+                merged[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
+                any_j7 = any_j7 || zones_thermo_mask_is_safety_tc(zone_candidates[ci].thermo_mask);
+            }
+        }
+        if (any_j7 && !zones_config_json_j7_peer_ok_for_mask(THERMO_MASK_SAFETY_TC)) {
+            snprintf(err_msg, err_cap,
+                     "a safety thermocouple (J7) zone needs a safety processor update (protocol 19 or newer)");
+            return false;
+        }
+        uint8_t shared_ch = 0, shared_a = 0, shared_b = 0;
+        if (zones_thermo_mask_find_shared(merged, thermo_count < MAX31856_CHANNEL_COUNT ? thermo_count : MAX31856_CHANNEL_COUNT,
+                                          &shared_ch, &shared_a, &shared_b)) {
+            snprintf(err_msg, err_cap, "thermocouple %u would be assigned to zone %u and zone %u after this import",
+                     (unsigned)shared_ch, (unsigned)shared_a, (unsigned)shared_b);
+            return false;
+        }
+    }
+
     /* ---- Pass 1c: timing_profiles[] bundle (group 3) ----
      * A hand-edited or older backup may omit this array entirely -- every
      * zone's has_timing_profile stays independently optional either way,
