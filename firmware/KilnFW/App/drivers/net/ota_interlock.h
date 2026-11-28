@@ -155,6 +155,19 @@ typedef struct {
     // commanded on, or the relay state could not be read (never assumed off).
     // Read only when firmware_update is true.
     bool  any_relay_energized;
+    // Owner decision 2026-11-27 (zone-config writes and backup restore, which
+    // set this and NOT firmware_update): same relay rule as firmware_update, but
+    // temperature is judged per WORKING reading. A faulted/stale zone no longer
+    // blocks the write (otherwise a zone could never be remapped off a broken
+    // thermocouple); any working zone reading, or the Pico J7 reading below,
+    // at or above temp_ceiling_c still refuses; no working reading at all
+    // refuses ("no thermocouple reading is available"). Reads
+    // any_relay_energized, j7_valid, j7_c.
+    bool  config_write;
+    // Raw safety-link J7 reading usable (TEMP_VALID, not NOT_INSTALLED or
+    // INJECTED, finite, age <= 3000 ms; no protocol-19 requirement).
+    bool  j7_valid;
+    float j7_c;
 } ota_interlock_snapshot_t;
 
 // The warning an operator must be shown before their acknowledgement of

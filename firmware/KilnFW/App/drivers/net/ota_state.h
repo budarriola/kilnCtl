@@ -126,6 +126,12 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
 ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                         size_t reason_cap);
 
+// Zone-config write / backup restore gate (owner decision 2026-11-27): no profile, all relays off,
+// refuse only on a WORKING reading at/above the ceiling (zones and raw Pico J7); faulted zones are
+// skipped; no working reading at all refuses. Used by POST /api/zones and backup import only.
+ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                              size_t reason_cap);
+
 // Phase of the most recent (or currently in-flight) POST /api/ota/esp
 // transfer -- see ota_http_get_esp_progress() below.
 typedef enum {

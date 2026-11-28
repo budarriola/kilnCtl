@@ -4530,7 +4530,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t
         return true;
     }
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ack_no_safety, reason, sizeof(reason));
+    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ack_no_safety, reason, sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         ota_http_send_interlock_refusal(async_req, gate, reason);
         return true;
@@ -4778,7 +4778,7 @@ esp_err_t backup_import_post_handler(httpd_req_t *req)
      * restore the very configuration that gets it commissioned. Every other
      * precondition still refuses unconditionally. */
     char reason[OTA_INTERLOCK_REASON_MAX];
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req), reason,
+    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));
     if (gate != OTA_INTERLOCK_OK) {
         return backup_import_refusal_finish(req, ota_http_send_interlock_refusal(req, gate, reason));

@@ -549,6 +549,23 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
     if (out_min_compatible) *out_min_compatible = 0;
     return ESP_FAIL;
 }
+static bool s_j7_stub_link_up = false;
+static uint8_t s_j7_stub_flags = 0;
+static float s_j7_stub_temp = 0.0f;
+static uint16_t s_j7_stub_age = 0;
+esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
+                                    uint16_t *out_peer_protocol, uint8_t *out_flags, float *out_tc_temp_c,
+                                    uint16_t *out_age_ms)
+{
+    (void)link;
+    *out_link_up = s_j7_stub_link_up;
+    *out_peer_known = true;
+    *out_peer_protocol = 18; /* bench Pico: below protocol 19, must still count */
+    *out_flags = s_j7_stub_flags;
+    *out_tc_temp_c = s_j7_stub_temp;
+    *out_age_ms = s_j7_stub_age;
+    return ESP_OK;
+}
 esp_err_t safety_link_send_announce_reboot(SafetyLinkClass *link) { (void)link; return ESP_OK; }
 
 // Guard audit 2026-10-14 A1: controllable DIAG trip-reason read for sw_reset_http.c's S9 gate.
@@ -624,12 +641,13 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void
  * answers from a settable validity (default invalid, as before). */
 static uint8_t s_zone_raw_mask_seen = 0;
 static bool s_zone_raw_valid = false;
+static float s_zone_raw_c = 25.0f;
 float thermo_zone_raw_with_j7(const MAX31856Reading *r, size_t n, uint8_t m, bool *v)
 {
     (void)r; (void)n;
     s_zone_raw_mask_seen = m;
     if (v) *v = s_zone_raw_valid;
-    return s_zone_raw_valid ? 25.0f : NAN;
+    return s_zone_raw_valid ? s_zone_raw_c : NAN;
 }
 
 // thermo_owner.h / kiln_io_owner.h -- never reached (thermo_count == 0 above
@@ -1027,6 +1045,89 @@ static void test_check_interlocks_refuses_during_zone_sweep(void)
 // temperature check (an open thermocouple must not block an update) but
 // refuses on ANY energized or unreadable relay. Exercises the real snapshot
 // glue in ota_http.c, not just the pure ota_interlock_check().
+// Owner decision 2026-11-27: zone-config write / backup restore gate. A faulted zone is skipped (the
+// general gate still refuses it), hot working readings (zone or raw J7) refuse, no reading refuses.
+static void test_config_write_interlocks(void)
+{
+    TEST_SECTION("ota_http_check_config_write_interlocks(): faulted zone skipped, hot zone/J7 refuse, "
+                 "no reading refuses, energized relay refuses (owner 2026-11-27)");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    SafetyLinkClass *saved_safety = ota_http_safety;
+    static SafetyLinkClass fake_link;
+    s_test_sweep_active = false;
+    s_update_claim = OTA_UPDATE_NONE;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+    ota_http_safety = &fake_link;
+    s_j7_stub_link_up = true;
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
+    s_j7_stub_temp = 30.0f;
+    s_j7_stub_age = 100;
+    s_zone_raw_valid = false;
+    s_zone_raw_c = 25.0f;
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "temperature is not available") != NULL,
+              "control: the general gate refuses a faulted zone");
+
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "faulted zone 0 with a cool valid J7 -> config write allowed");
+
+    s_j7_stub_temp = 1200.0f;
+    reason[0] = '\0';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "safety thermocouple is at") != NULL,
+              "hot raw J7 (protocol 18 Pico) refuses");
+
+    s_j7_stub_temp = 30.0f;
+    s_j7_stub_age = 3001;
+    reason[0] = '\0';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
+              "faulted zone and stale J7 -> no reading at all -> refuses");
+
+    s_j7_stub_age = 100;
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID | SAFETY_FLAG_TC_INJECTED;
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "an INJECTED J7 sample does not count as a working reading");
+
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
+    s_zone_raw_valid = true;
+    s_zone_raw_c = 1300.0f;
+    reason[0] = '\0';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "zone 0 is at") != NULL,
+              "a hot working zone refuses");
+
+    s_zone_raw_c = 25.0f;
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "cool working zone and cool J7 -> allowed");
+
+    s_fake_io_relay_shadow = 0x08;
+    reason[0] = '\0';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "relay") != NULL, "an energized relay refuses");
+    s_fake_io_relay_shadow = 0;
+
+    g_stub_profile_state = PROFILE_EXEC_RUNNING;
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running profile refuses");
+
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_zone_raw_valid = false;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_j7_stub_link_up = false;
+    ota_http_safety = saved_safety;
+    s_io = saved_io;
+}
+
 static void test_update_interlocks_ignore_temperature_refuse_relays(void)
 {
     TEST_SECTION("ota_http_check_update_interlocks() ignores an unreadable zone temperature, "
@@ -3524,6 +3625,7 @@ void run_test_ota_http(void)
     test_check_interlocks_refuses_during_zone_sweep();
     test_check_interlocks_ok_when_no_sweep();
     test_update_interlocks_ignore_temperature_refuse_relays();
+    test_config_write_interlocks();
     test_interlock_reads_a_j7_zone_through_the_j7_path();
 
     test_boot_guard_reset_authenticated_reports_success();

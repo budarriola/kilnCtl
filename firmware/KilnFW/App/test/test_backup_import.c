@@ -575,6 +575,13 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     return g_stub_ota_interlock_result;
 }
 
+// Zone-config write / backup restore gate (owner 2026-11-27): same stub behaviour as the general gate.
+ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                              size_t reason_cap)
+{
+    return ota_http_check_interlocks(ack_no_safety_processor, reason_out, reason_cap);
+}
+
 // The other two ota_http.h symbols backup_http.c's handler now references.
 // ota_http_req_ack_no_safety() is reachable now that Task 1c drives the real
 // handler directly -- controllable via the global below (default false,

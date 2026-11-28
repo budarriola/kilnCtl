@@ -92,6 +92,42 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
         return OTA_INTERLOCK_OK;
     }
 
+    // 6c. Zone-config write / backup restore (owner decision 2026-11-27): every
+    // relay off, then the ceiling is judged on WORKING readings only. A zone
+    // whose thermocouple is faulted or stale is skipped so it can be remapped;
+    // with no working reading anywhere the write is refused.
+    if (snap->config_write) {
+        if (snap->any_relay_energized) {
+            set_reason(reason_out, reason_cap, "a relay is energized or its state is unreadable");
+            return OTA_INTERLOCK_REFUSED;
+        }
+        bool any_working = false;
+        for (uint8_t i = 0; i < zone_count; i++) {
+            if (!zones[i].active || !zones[i].actual_valid) {
+                continue;
+            }
+            any_working = true;
+            if (zones[i].actual_c >= snap->temp_ceiling_c) {
+                set_reason(reason_out, reason_cap, "zone %u is at %.0f C", (unsigned)i,
+                            (double)zones[i].actual_c);
+                return OTA_INTERLOCK_REFUSED;
+            }
+        }
+        if (snap->j7_valid) {
+            any_working = true;
+            if (snap->j7_c >= snap->temp_ceiling_c) {
+                set_reason(reason_out, reason_cap, "safety thermocouple is at %.0f C",
+                            (double)snap->j7_c);
+                return OTA_INTERLOCK_REFUSED;
+            }
+        }
+        if (!any_working) {
+            set_reason(reason_out, reason_cap, "no thermocouple reading is available");
+            return OTA_INTERLOCK_REFUSED;
+        }
+        return OTA_INTERLOCK_OK;
+    }
+
     // 7. Per-zone: temperature ceiling. A zone whose reading isn't currently
     // trustworthy is refused too, not skipped -- "no valid data -> the safe
     // default", same rule this codebase applies to commanding heat.

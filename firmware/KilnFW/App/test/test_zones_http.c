@@ -340,6 +340,7 @@ const uint8_t tuning_recommendations_json_end[1] = { 0 };
  * Every pre-existing test in this file ignores this counter, so it is
  * inert for them. */
 int g_probe_interlock_called = 0;
+bool g_probe_zone0_faulted = false;
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
@@ -348,7 +349,29 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
     if (reason_out && reason_cap > 0) {
         reason_out[0] = '\0';
     }
+    if (g_probe_zone0_faulted) {
+        if (reason_out && reason_cap > 0) {
+            snprintf(reason_out, reason_cap, "zone 0 temperature is not available");
+        }
+        return OTA_INTERLOCK_REFUSED;
+    }
     return OTA_INTERLOCK_OK;
+}
+
+/* Owner 2026-11-27: POST /api/zones uses the config-write gate. g_probe_zone0_faulted models an open
+ * thermocouple on zone 0: the general gate refuses it ("temperature is not available"), the config-write
+ * gate must let the save through. Counts into g_probe_interlock_called like the general gate. */
+int g_probe_config_write_gate_called = 0;
+ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                              size_t reason_cap)
+{
+    (void)ack_no_safety_processor;
+    g_probe_config_write_gate_called++;
+    g_probe_interlock_called++;
+    if (reason_out && reason_cap > 0) {
+        reason_out[0] = '\0';
+    }
+    return OTA_INTERLOCK_OK; /* a faulted zone is skipped by this gate */
 }
 
 bool ota_http_req_ack_no_safety(httpd_req_t *req)
@@ -1898,6 +1921,24 @@ static void test_zones_post_refused_while_async_job_busy(void)
     TEST_CHECK(!s_test_ok_called, "must not report success for a busy-refused submit");
     TEST_CHECK(strstr(s_last_resp_body, "another commissioning operation is running") != NULL,
               "refusal body must carry the busy discriminator marker");
+}
+
+// Owner decision 2026-11-27: a zone whose thermocouple is open must still be saveable (remap off it).
+static void test_zones_post_faulted_zone0_does_not_block_save(void)
+{
+    TEST_SECTION("zones_post_handler -- a faulted zone 0 thermocouple does not block the save (config-write gate)");
+    g_probe_interlock_called = 0;
+    g_probe_config_write_gate_called = 0;
+    g_probe_zone0_faulted = true;
+    s_last_resp_body[0] = '\0';
+    s_test_profile_status.state = PROFILE_EXEC_IDLE;
+    run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2");
+    g_probe_zone0_faulted = false;
+
+    TEST_CHECK(g_probe_config_write_gate_called == 1,
+              "POST /api/zones consults the config-write interlock, not the general one");
+    TEST_CHECK(strstr(s_last_resp_body, "temperature is not available") == NULL,
+              "no 'temperature is not available' refusal reaches the client");
 }
 
 static void test_zones_post_refused_while_rollback_pending(void)
@@ -15993,6 +16034,7 @@ void run_test_zones_http(void)
     test_narrow_setters_refuse_while_undecided();
     test_zones_post_failed_save_keeps_load_fault();
     test_zones_post_refuses_run_started_during_ceiling_raise();
+    test_zones_post_faulted_zone0_does_not_block_save();
     test_zones_post_refused_while_rollback_pending();
     test_zones_post_refused_while_restore_in_flight();
     test_zones_post_refused_while_async_job_busy();

@@ -257,7 +257,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * argues for itself. */
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
     interlock_reason[0] = '\0';
-    ota_interlock_result_t gate = ota_http_check_interlocks(ota_http_req_ack_no_safety(req),
+    ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req),
                                                             interlock_reason, sizeof(interlock_reason));
     if (gate != OTA_INTERLOCK_OK) {
         ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused by interlock: %s", interlock_reason);

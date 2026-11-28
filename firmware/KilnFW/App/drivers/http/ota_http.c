@@ -395,7 +395,7 @@ esp_err_t ota_http_send_interlock_refusal(httpd_req_t *req, ota_interlock_result
 }
 
 static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor, bool firmware_update,
-                                                    char *reason_out, size_t reason_cap)
+                                                    bool config_write, char *reason_out, size_t reason_cap)
 {
     /* B2 (opus review, 2026-08-27): a zone current sweep (zones_http.c) is
      * a relay writer too, and mid-update is one of the worse times for a
@@ -417,8 +417,23 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
     ota_interlock_snapshot_t snap = { 0 };
     snap.operator_ack_no_safety_processor = ack_no_safety_processor;
     snap.firmware_update = firmware_update;
-    if (firmware_update) {
+    snap.config_write = config_write;
+    if (firmware_update || config_write) {
         snap.any_relay_energized = ota_http_any_relay_energized();
+    }
+    if (config_write && ota_http_safety) {
+        /* Raw J7 rule (owner 2026-11-27), deliberately NOT thermo_j7_sample_ok(): no protocol >= 19 needed. */
+        bool lu = false, pk = false;
+        uint16_t pp = 0, age = 0;
+        uint8_t fl = 0;
+        float t = 0.0f;
+        if (safety_link_get_j7_sample(ota_http_safety, &lu, &pk, &pp, &fl, &t, &age) == ESP_OK && lu &&
+            (fl & SAFETY_FLAG_TEMP_VALID) != 0u &&
+            (fl & (SAFETY_FLAG_TC_NOT_INSTALLED | SAFETY_FLAG_TC_INJECTED)) == 0u && isfinite(t) &&
+            age <= 3000u) {
+            snap.j7_valid = true;
+            snap.j7_c = t;
+        }
     }
 
     // Profile executor state -- one-for-one map onto ota_interlock.h's own
@@ -553,13 +568,19 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
-    return check_interlocks_impl(ack_no_safety_processor, false, reason_out, reason_cap);
+    return check_interlocks_impl(ack_no_safety_processor, false, false, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
+                                                              size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, false, true, reason_out, reason_cap);
 }
 
 ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                         size_t reason_cap)
 {
-    return check_interlocks_impl(ack_no_safety_processor, true, reason_out, reason_cap);
+    return check_interlocks_impl(ack_no_safety_processor, true, false, reason_out, reason_cap);
 }
 
 // True when ANY relay (all four, not just the ones a configured zone owns)
