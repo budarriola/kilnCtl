@@ -1932,6 +1932,8 @@ Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded 
 - [x] B3: Pico CT ownership accepts relay ids 0..3. Landed, host-tested, bench pending (ESP sweep derivation is B2).
 - [x] B4: per-zone RELAY_ON from the hardware shadow; Pico uses it from v19 peers. Landed, host-tested, bench pending.
 - [x] Opus review SaftyFW fixes: J7-flagged entries excluded in every consumer (MED-1), per-zone flag after session apply (LOW-1), S2 J7-only tests, flag mirror static asserts, LINK_PROTOCOL notes. Landed, host-tested.
+- [x] Opus review zone/relay fixes (two rounds): load-tolerant overlap with refusal at firing start, readiness, sweep, autotune and aux-convert; relay bound 0..3; CT map plan covers absent zones and the Pico skips the legacy S14 arm on a non-identity map; same-zone relays on one clamp; probe_wanted; wizard relay labels and step 5 overlap check; tests negtested. Landed, host-tested, bench pending.
+- [ ] Open LOWs: CT0..CT2 numbering in sweep messages, relay_overlap_message static buffer, backup_export "zone" label (cfg_convert reads it).
 
 ## Future work — KilnFW PC-link command acknowledgement
 
