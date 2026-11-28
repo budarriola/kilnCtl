@@ -12793,6 +12793,26 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     TEST_CHECK(s_test_heat_sweep_claim_end_calls == 0,
               "no claim was taken, so there is nothing to give back");
 
+    // M-C: a loaded relay overlap refuses the sweep before any claim is taken.
+    reset_sweep_state_for_test();
+    zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
+    s_zones_config_valid = true;
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[0].relay_mask = 0x01;
+    s_zones.cfg.zones[1].relay_mask = 0x01;
+    s_test_backup_restore_in_flight = false;
+    TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "M-C: a loaded zone relay overlap refuses the sweep");
+    TEST_CHECK(s_test_heat_sweep_claim_begin_calls == 0 && !s_sweep.active, "M-C: refused before any claim");
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "same relay") != NULL,
+               "M-C: the overlap refusal has its own text");
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "M-C control: disjoint relays are not refused as an overlap");
+    s_zones.cfg.zones[0].relay_mask = 0;
+    s_zones.cfg.zones[1].relay_mask = 0;
+    s_test_backup_restore_in_flight = true;
+
     // GREEN: identical setup, flag now clear -- proves the RED result above
     // was really this check, not some other stub failing closed.
     reset_sweep_state_for_test();

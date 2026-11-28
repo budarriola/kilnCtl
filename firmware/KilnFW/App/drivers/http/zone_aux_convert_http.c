@@ -29,7 +29,16 @@ static bool op_mode_blocked(char *reason, size_t cap)
 {
     sys_mode_snapshot_t snap = { 0 };
     relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
-    return system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, cap);
+    if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, reason, cap)) {
+        return true;
+    }
+    /* M-C: a loaded zone-zone relay overlap refuses the move (409), same text as a firing start. */
+    char conflict[96];
+    if (zones_config_get_live_conflict(conflict, sizeof(conflict))) {
+        snprintf(reason, cap, "%s; fix on the zones page", conflict);
+        return true;
+    }
+    return false;
 }
 
 static bool op_zone_get(uint8_t zone, zone_aux_zone_info_t *out)

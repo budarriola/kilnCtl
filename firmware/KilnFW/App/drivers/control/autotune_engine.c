@@ -1129,6 +1129,16 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
         }
         return false;
     }
+    {
+        /* M-C: same rule as a firing start -- a loaded zone-zone relay overlap refuses. */
+        char conflict[96];
+        if (zones_config_get_live_conflict(conflict, sizeof(conflict))) {
+            if (err_msg) {
+                snprintf(err_msg, err_cap, "%s; fix on the zones page", conflict);
+            }
+            return false;
+        }
+    }
     uint8_t mask = 0;
     if (!zones_config_get_relay_mask(zone_index, &mask) || mask == 0) {
         if (err_msg) snprintf(err_msg, err_cap, "zone has no relay mask configured");

@@ -868,6 +868,16 @@ bool zone_is_monitor_only(uint8_t zone_index)
     return s_stub_zone_monitor_only;
 }
 
+static bool s_stub_live_conflict = false;
+bool zones_config_get_live_conflict(char *buf, size_t cap)
+{
+    if (!s_stub_live_conflict) {
+        return false;
+    }
+    snprintf(buf, cap, "K3/J8 is assigned to zone 1 and zone 2");
+    return true;
+}
+
 bool zones_config_is_valid(void)
 {
     // True so autotune_begin_run_locked() (real code, called for real by the
@@ -3495,6 +3505,18 @@ static void test_run_refuses_zone_with_no_thermo_mask(void)
     errbuf[0] = '\0';
     ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "control: with a thermo_mask assigned, the identical setup must succeed");
+
+    // M-C: a loaded zone-zone relay overlap refuses autotune with the overlap text.
+    s_stub_live_conflict = true;
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.thermo_bus = &bus;
+    s_at.safety = &safety;
+    s_at.lock = xSemaphoreCreateMutex();
+    errbuf[0] = 0;
+    ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    s_stub_live_conflict = false;
+    TEST_CHECK(!ok && strstr(errbuf, "K3/J8 is assigned to zone 1 and zone 2") != NULL,
+               "M-C: a loaded relay overlap refuses an autotune run and names it");
 }
 
 // docs/ON_OFF_ZONE.md step 1: an on/off zone must refuse autotune at

@@ -368,6 +368,15 @@ void run_test_readiness_zones_storage_detail(void)
                "a real load fault keeps the failure wording and its reason");
 }
 
+void run_test_readiness_zones_storage_status(void)
+{
+    TEST_SECTION("readiness storage item (H1) -- a loaded relay overlap blocks readiness");
+    TEST_CHECK(readiness_zones_storage_status(true, true, false) == READY_OK, "valid, mounted, no overlap is OK");
+    TEST_CHECK(readiness_zones_storage_status(true, true, true) == READY_NOT_DONE, "a relay overlap is not ready");
+    TEST_CHECK(readiness_zones_storage_status(false, true, false) == READY_NOT_DONE, "invalid zones are not ready");
+    TEST_CHECK(readiness_zones_storage_status(true, false, false) == READY_NOT_DONE, "an unmounted section is not ready");
+}
+
 void run_test_readiness_safety_context(void)
 {
     TEST_SECTION("readiness safety_context item -- wedged command delivery must block completeness");

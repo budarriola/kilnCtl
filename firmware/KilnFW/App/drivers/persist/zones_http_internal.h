@@ -302,7 +302,9 @@ typedef struct {
     /* v2: the derived CT-channel -> zone mapping. bit c of
      * ct_map_derived_mask set means ct_map_zone[c] is a zone index the sweep
      * derived UNAMBIGUOUSLY (COMMISSIONING_UX.md sec 1.2's condition); a
-     * clear bit means "never derived", and ct_map_zone[c] is meaningless. */
+     * clear bit means "never derived", and ct_map_zone[c] is meaningless.
+     * The field keeps its old name (it is persisted) but since B2 the value is a RELAY index 0..3 (any relay may
+     * drive any zone), not a zone index. */
     uint8_t  ct_map_derived_mask;
     uint8_t  ct_map_zone[ZONE_CT_CHANNEL_COUNT];
     /* v3: the derived CT volts-per-amp scale. bit c of k_ct_derived_mask set
@@ -334,7 +336,7 @@ void relay_names_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, bool
                                       bool *diverged);
 
 bool zone_ct_map_clear(void);
-bool zone_ct_map_set(uint8_t ct_channel, uint8_t zone_index);
+bool zone_ct_map_set(uint8_t ct_channel, uint8_t relay_index);
 bool zone_k_ct_clear(void);
 bool zone_k_ct_set(uint8_t ct_channel, float k_v_per_a);
 
@@ -460,6 +462,10 @@ typedef struct {
     /* B2: a zone wired to several relays is also energized one relay at a time (after its whole-zone
      * step); this reports the per-channel averages of relay `relay_idx` (0..3) alone. May be NULL. */
     void (*record_relay_ct)(void *ctx, uint8_t zi, uint8_t relay_idx, const float *per_ch_avg_a);
+    /* L6: false when the per-relay probe steps of zone `zi` would be ignored by record_relay_ct (its CT is shared or
+     * summed, so there is no per-relay channel to derive). The engine then skips them instead of energizing each
+     * relay alone for nothing. May be NULL (probe whenever record_relay_ct is set). */
+    bool (*probe_wanted)(void *ctx, uint8_t zi);
     void (*zone_done)(void *ctx);
     void *ctx;
 } zone_sweep_all_hooks_t;

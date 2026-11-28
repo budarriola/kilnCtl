@@ -711,6 +711,8 @@ const char *zone_sweep_refusal_str(zone_sweep_refusal_t r)
         return "a backup restore is in progress; wait for it to finish before starting";
     case ZONE_SWEEP_REFUSE_CONFIG_WRITER_BUSY:
         return "another commissioning operation is running; wait for it to finish before starting";
+    case ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP:
+        return "two zones are assigned the same relay -- fix it on the zones page before sweeping";
     case ZONE_SWEEP_REFUSE_FACTORY_RESET:
         return "a factory reset is in progress -- the controller reboots when it finishes";
     default: return "unknown refusal";
@@ -1234,7 +1236,10 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
         for (uint8_t b = 0; b < KILN_IO_RELAY_COUNT; b++) {
             zone_relays += (uint8_t)((zone_relay_mask >> b) & 1u);
         }
-        uint8_t nsteps = (zone_relays > 1u && hooks->record_relay_ct != NULL) ? (uint8_t)(1u + zone_relays) : 1u;
+        bool probes = zone_relays > 1u && hooks->record_relay_ct != NULL &&
+                      (hooks->probe_wanted == NULL || hooks->probe_wanted(hooks->ctx, zi));
+        uint8_t nsteps = probes ? (uint8_t)(1u + zone_relays) : 1u;
+        bool zone_measured = false; /* counted as done after its LAST step, so an abort mid-probe leaves it uncounted */
         for (uint8_t step = 0; step < nsteps; step++) {
             bool probe = step > 0;
             uint8_t relay_idx = 0;
@@ -1370,11 +1375,14 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                 if (hooks->record_ct_channels) {
                     hooks->record_ct_channels(hooks->ctx, zi, relay_mask, per_ch_avg_a);
                 }
+                zone_measured = true;
+                break;
+            }
+            if (zone_measured && step + 1u == nsteps) {
                 out->zones_done++;
                 if (hooks->zone_done) {
                     hooks->zone_done(hooks->ctx);
                 }
-                break;
             }
         }
     }

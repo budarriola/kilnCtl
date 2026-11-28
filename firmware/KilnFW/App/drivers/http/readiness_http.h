@@ -451,6 +451,13 @@ static inline readiness_status_t readiness_cfg_fs_status(bool mounted)
     return mounted ? READY_OK : READY_NOT_DONE;
 }
 
+/* H1: status of the "storage" item. A loaded zone-zone relay overlap blocks a firing start, so it must read NOT_DONE
+ * even though the config is valid and every section is mounted. Header-inline so a host test can pin it. */
+static inline readiness_status_t readiness_zones_storage_status(bool zones_valid, bool all_mounted, bool has_conflict)
+{
+    return (zones_valid && all_mounted && !has_conflict) ? READY_OK : READY_NOT_DONE;
+}
+
 /* FS-04: detail for the "storage" item when the zone config is not valid. A load fault names itself; no fault
  * means the config was never found (fresh, reset or erased storage), which is a commissioning step, not a fault.
  * Header-inline so a host test can pin the wording. */

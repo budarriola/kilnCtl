@@ -288,6 +288,10 @@ static struct {
     uint8_t relay_for_ch[ZONE_CT_CHANNEL_COUNT];
     uint8_t derived_mask;      /* channels resolved unambiguously this run */
     uint8_t conflict_mask;     /* channels TWO zones both claimed -- see below */
+    /* M-B: channels on which a SECOND relay of the SAME zone also dominated (two relays of one zone on one CT
+     * clamp). That is zone-level ownership, not a conflict: the zone owns the channel, the map holds the first
+     * relay, and zone_ct_channel must be pushed so the Pico pairs the zone (not a relay) with the clamp. */
+    uint8_t zone_multi_ch_mask;
     uint8_t unresolved_zone_mask;
     /* M12b: the measured half of the k_ct calibration -- the sum, over every
      * zone this run resolved, of that zone's dominant CT channel reading.
@@ -343,6 +347,13 @@ static void zone_sweep_derive_relay_ct(uint8_t zi, uint8_t relay_idx, const floa
      * perfectly unambiguous on its own). Drop the channel entirely rather
      * than letting whichever zone swept last win. */
     if ((s_ct_derive.derived_mask & (1u << ch)) != 0 && s_ct_derive.relay_for_ch[ch] != relay_idx) {
+        if (s_ct_derive.zone_for_ch[ch] == zi) {
+            /* M-B: every relay of this zone on one clamp. The probes energize each relay alone, so each reading
+             * is added once: the sum is the zone's current. */
+            s_ct_derive.zone_multi_ch_mask |= (uint8_t)(1u << ch);
+            s_ct_derive.measured_total_a += per_ch_avg_a[ch];
+            return;
+        }
         s_ct_derive.derived_mask &= (uint8_t)~(1u << ch);
         s_ct_derive.conflict_mask |= (uint8_t)(1u << ch);
         return;
@@ -499,6 +510,14 @@ static void zone_sweep_task_record_ct_channels(void *ctx, uint8_t zi, uint8_t re
 }
 
 /* B2: one relay energized alone (a zone with several relays). */
+/* L6: a zone on a shared or summed CT has no per-relay channel, so its probe steps would only be discarded. */
+static bool zone_sweep_task_probe_wanted(void *ctx, uint8_t zi)
+{
+    (void)ctx;
+    uint8_t shared_ch = 0u;
+    return !zone_sweep_shared_ch_for_zone(zi, &shared_ch);
+}
+
 static void zone_sweep_task_record_relay_ct(void *ctx, uint8_t zi, uint8_t relay_idx,
                                             const float *per_ch_avg_a)
 {
@@ -750,6 +769,9 @@ static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
         }
         zone_ch_count[z]++;
     }
+    if (s_ct_derive.zone_multi_ch_mask != 0) {
+        needed = true; /* M-B: a zone with several relays on one clamp is never the identity pairing */
+    }
     if (needed) {
         for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT && z < s_zones.cfg.thermo_count; z++) {
             if (zone_ch_count[z] == 0u) {
@@ -757,6 +779,29 @@ static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
                          "zone %u has no CT channel in this map; a remapped map needs one per zone -- map not changed",
                          (unsigned)z + 1u);
                 return false;
+            }
+        }
+    }
+    if (needed) {
+        /* A zone that is not present (z >= thermo_count, or one that owns no channel) must not keep the default
+         * zone_ch[z]=z, which can equal a present zone's channel and arm S15 with a phantom member. Give it a
+         * channel no present zone uses. */
+        uint8_t used = 0;
+        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+            if (zone_ch_count[z] != 0u) {
+                used |= (uint8_t)(1u << zone_ch[z]);
+            }
+        }
+        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+            if (zone_ch_count[z] != 0u) {
+                continue;
+            }
+            for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
+                if ((used & (1u << c)) == 0u) {
+                    zone_ch[z] = c;
+                    used |= (uint8_t)(1u << c);
+                    break;
+                }
             }
         }
     }
@@ -2041,6 +2086,7 @@ static void zone_sweep_task(void *arg)
         .record_normal = zone_sweep_task_record_normal,
         .record_ct_channels = zone_sweep_task_record_ct_channels,
         .record_relay_ct = zone_sweep_task_record_relay_ct,
+        .probe_wanted = zone_sweep_task_probe_wanted,
         .zone_done = zone_sweep_task_zone_done,
         .ctx = NULL,
     };
@@ -2470,6 +2516,13 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
      * stall. Lock-free read, same as every other caller of this accessor. */
     if (backup_import_restore_in_flight()) {
         return ZONE_SWEEP_REFUSE_RESTORE_IN_FLIGHT;
+    }
+    /* M-C: a loaded relay overlap (tolerated by the loader) must not be swept; same rule as a firing start. */
+    {
+        char overlap[96];
+        if (s_zones_config_valid && zones_config_get_live_conflict(overlap, sizeof(overlap))) {
+            return ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP;
+        }
     }
 
     /* Only state (RUNNING/PAUSED) is needed here -- profile_executor_get_

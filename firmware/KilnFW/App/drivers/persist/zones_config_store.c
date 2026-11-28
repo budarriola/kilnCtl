@@ -1800,13 +1800,13 @@ bool zone_ct_map_clear(void)
     return clear_err == ESP_OK;
 }
 
-bool zone_ct_map_set(uint8_t ct_channel, uint8_t zone_index)
+bool zone_ct_map_set(uint8_t ct_channel, uint8_t relay_index)
 {
-    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || zone_index >= KILN_IO_RELAY_COUNT) {
+    if (ct_channel >= ZONE_CT_CHANNEL_COUNT || relay_index >= KILN_IO_RELAY_COUNT) {
         return false; /* B2: the value is a RELAY index 0..3, not a zone index */
     }
     zcfg_save_lock();
-    s_zone_normals.cfg.ct_map_zone[ct_channel] = zone_index;
+    s_zone_normals.cfg.ct_map_zone[ct_channel] = relay_index;
     s_zone_normals.cfg.ct_map_derived_mask |= (uint8_t)(1u << ct_channel);
     bool ok = zone_normals_save_locked() == ESP_OK;
     zcfg_save_unlock();

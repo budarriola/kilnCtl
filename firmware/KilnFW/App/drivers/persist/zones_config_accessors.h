@@ -1957,6 +1957,9 @@ typedef enum {
     /* A factory reset is in flight (relay_authority_reset_in_flight()): read after the sweep claim is
      * published, so the reset's late check and this start cannot both proceed. */
     ZONE_SWEEP_REFUSE_FACTORY_RESET,
+    /* M-C: the loaded zone config has two zones on one relay (legal before B1, so it loads). A sweep would energize
+     * "a zone's relays" that another zone shares, and its attribution would be meaningless. */
+    ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
 } zone_sweep_refusal_t;
 
 /* Human-readable reason for a zone_sweep_refusal_t -- used by the HTTP
