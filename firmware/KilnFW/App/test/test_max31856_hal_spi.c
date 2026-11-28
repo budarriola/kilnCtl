@@ -226,10 +226,21 @@ static void test_j7_virtual_channel(void)
     thermo_channels_set_j7_provider(NULL);
 }
 
-/* The stub tick counter is host-controlled (default 0); jump past any discard window. */
-static void advance_past_discard(void)
+static void script_temp_burst(MAX31856Class *ch);
+
+/* The stub tick counter is host-controlled (default 0); jump past any discard
+ * window, then (ZR-36) make the one stale read the driver demands at/after the
+ * deadline, which closes the window. */
+static void advance_past_discard(MAX31856Class *ch)
 {
     g_test_stub_tick += 100000u;
+    if (ch->discard_active) {
+        MAX31856Reading flush;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &flush) == ESP_OK && flush.stale, "ZR-36: first read at/after the deadline is stale");
+        TEST_CHECK(!ch->discard_active, "ZR-36: that read closes the window");
+        s_drdy_asserted = false;
+    }
 }
 
 static void script_cfg_readback(MAX31856Class *ch, uint8_t cr0, uint8_t cr1, uint8_t mask)
@@ -277,7 +288,7 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     /* A healthy channel with a fresh conversion on record before the reset. */
     {
         MAX31856Reading pre;
-        advance_past_discard(); /* ZR-30: configure's stale window has passed */
+        advance_past_discard(ch); /* ZR-30: configure's stale window has passed */
         s_drdy_asserted = true;
         script_temp_burst(ch);
         TEST_CHECK(MAX31856_read(ch, &pre) == ESP_OK && thermo_reading_ok(&pre) && ch->has_good_result,
@@ -330,7 +341,7 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK, "read after reconfigure");
     TEST_CHECK(r.age_ms == MAX31856_READING_AGE_UNKNOWN, "age UNKNOWN until a fresh conversion");
     TEST_CHECK(!thermo_reading_ok(&r), "reading is NOT ok before a fresh post-reconfigure conversion");
-    advance_past_discard(); /* ZR-30: the repair's stale window has passed */
+    advance_past_discard(ch); /* ZR-30: the repair's stale window has passed */
     s_drdy_asserted = true;
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK, "read with DRDY asserted");
@@ -440,7 +451,7 @@ static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int
                "ZR-24: mismatch -> suspect on the very next call (not the 5 s slot)");
     t += MAX31856_LIVE_RECHECK_MS;
     script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
-    advance_past_discard(); /* the failed configure's own window is over: only the repair's remains */
+    advance_past_discard(ch); /* the failed configure's own window is over: only the repair's remains */
     s_drdy_asserted = true; /* a conversion completed under the old config */
     size_t mark = fake_spi_transfer_count();
     snprintf(msg, sizeof(msg), "%s: live_check repairs the channel", tag);
@@ -468,7 +479,7 @@ static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
                "ZR-30: DRDY inside the discard window after a repair is stale");
-    advance_past_discard();
+    advance_past_discard(ch);
     s_drdy_asserted = true;
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && (!auto_convert || thermo_reading_ok(&r)),
@@ -590,7 +601,7 @@ static void test_zr29_to_zr34(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(failed_repair_cycle(ch, bus, &t) == MAX31856_LIVE_RECONFIG_FAILED, "ZR-32: 2nd repair fails");
     t += MAX31856_LIVE_RECHECK_MS;
     TEST_CHECK(failed_repair_cycle(ch, bus, &t) == MAX31856_LIVE_RECONFIG_FAILED, "ZR-32: 3rd repair fails");
-    TEST_CHECK(ch->cfg_unconfirmed && ch->repair_backoff, "ZR-32: 3 failures -> backoff, still fail-closed");
+    TEST_CHECK(ch->cfg_unconfirmed && ch->repair_fail_count >= 3u, "ZR-32: 3 failures -> backoff, still fail-closed");
     TEST_CHECK(ch->live_mismatch_count == base_mismatches + 3u, "ZR-32: counter counts the 3 fast tries only");
     t += MAX31856_LIVE_RECHECK_MS;
     n = fake_spi_transfer_count();
@@ -616,10 +627,10 @@ static void test_zr29_to_zr34(MAX31856BusClass *bus, MAX31856Class *ch)
     script_match(ch);
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK, "ZR-29: matching read-back -> OK");
     TEST_CHECK(!ch->cfg_unconfirmed, "ZR-29: matching read-back clears the flag");
-    TEST_CHECK(!ch->repair_backoff && ch->repair_fail_count == 0u, "ZR-32: match resets the repair backoff");
+    TEST_CHECK(ch->repair_fail_count == 0u, "ZR-32: match resets the repair backoff");
     TEST_CHECK(ch->result_pending, "ZR-31: matching read-back re-arms the result (CMODE)");
     TEST_CHECK(MAX31856_clear_faults(ch) == ESP_OK, "ZR-33: clear_faults allowed once confirmed");
-    advance_past_discard();
+    advance_past_discard(ch);
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && !r.stale && ch->has_good_result,
                "ZR-31: without a DRDY provider the channel reads fresh again after the match");
@@ -652,16 +663,217 @@ static void test_zr29_to_zr34(MAX31856BusClass *bus, MAX31856Class *ch)
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
                "ZR-30: DRDY inside the discard window is stale, no good result");
-    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_ERR_INVALID_STATE, "ZR-30: one-shot refused inside the window");
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_ERR_NOT_FINISHED, "ZR-39: one-shot inside the window is NOT_FINISHED");
     g_test_stub_tick += 10u;
     s_drdy_asserted = true;
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale, "ZR-30: still stale 10 ms later");
-    advance_past_discard();
+    advance_past_discard(ch);
     s_drdy_asserted = true;
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && !r.stale && ch->has_good_result,
                "ZR-30: fresh once the window has passed");
+}
+
+/* Index of the first CJTH (dummy/temperature) read and of the first CR0 write
+ * with ONESHOT set since `mark`; -1 when none. */
+static void find_cjth_and_oneshot(size_t mark, int *cjth_idx, int *oneshot_idx)
+{
+    *cjth_idx = -1;
+    *oneshot_idx = -1;
+    for (size_t i = mark; i < fake_spi_transfer_count(); ++i) {
+        const fake_spi_transfer_record_t *rec = fake_spi_transfer(i);
+        if (!rec || rec->tx_len < 1) continue;
+        if (rec->tx[0] == MAX31856_REG_CJTH && *cjth_idx < 0) *cjth_idx = (int)i;
+        if (rec->tx[0] == (0x80u | MAX31856_REG_CR0) && rec->tx_len >= 2 &&
+            (rec->tx[1] & MAX31856_CR0_ONESHOT) && *oneshot_idx < 0) *oneshot_idx = (int)i;
+    }
+}
+
+/* A second read 10 ms after a first stale one: still stale only while the window is genuinely open. */
+static void check_still_in_window(MAX31856Class *ch, const char *msg)
+{
+    MAX31856Reading r2;
+    g_test_stub_tick += 10u;
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r2) == ESP_OK && r2.stale && !ch->has_good_result, msg);
+}
+
+/* ZR-36 .. ZR-40 (REVIEW of the ZR-30 discard window). */
+static void test_zr36_to_zr40(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    MAX31856Config cfg;
+    MAX31856_config_default(&cfg);
+    MAX31856Reading r;
+    uint32_t t = 9000000u;
+    size_t mark;
+
+    /* --- ZR-36(b): one-shot, auto_convert=false, no read lands inside the window. --- */
+    cfg.auto_convert = true;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 baseline configure");
+    advance_past_discard(ch);
+    cfg.auto_convert = false;
+    cfg.tc_type = 1;
+    g_test_stub_tick = 20000000u;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 one-shot configure");
+    s_drdy_asserted = true; /* old conversion completes after the dummy read; nobody reads */
+    g_test_stub_tick += 100000u; /* the whole window passes with no read */
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
+               "ZR-36: first read after the deadline still reports the stale DRDY as stale");
+    TEST_CHECK(!ch->discard_active, "ZR-36: that read closes the window");
+
+    /* --- ZR-36(c): trigger_one_shot releases a pending ~DRDY before the ONESHOT write. --- */
+    cfg.tc_type = 2;
+    g_test_stub_tick += 100000u;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 one-shot configure 2");
+    s_drdy_asserted = true;
+    g_test_stub_tick += 100000u; /* window passed, window flag still set, no read */
+    mark = fake_spi_transfer_count();
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_OK, "ZR-36: one-shot allowed after the deadline");
+    int cj = -1, os = -1;
+    find_cjth_and_oneshot(mark, &cj, &os);
+    TEST_CHECK(cj >= 0 && os >= 0 && cj < os, "ZR-36: trigger issues the DRDY-releasing read BEFORE the ONESHOT write");
+    TEST_CHECK(!ch->discard_active, "ZR-36: trigger closes an expired window");
+    drdy_hw_model(mark);
+    s_drdy_asserted = true; /* the new conversion completes */
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && !r.stale && ch->has_good_result,
+               "ZR-36: the triggered conversion reads fresh and good");
+
+    /* --- ZR-36(a): continuous, avg 1 -> 16: the window covers the NEW conversion time. --- */
+    cfg.auto_convert = true;
+    cfg.avg_mode = 0;
+    g_test_stub_tick += 100000u;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 avg 1 configure");
+    advance_past_discard(ch);
+    cfg.avg_mode = 4; /* 16 samples */
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 avg 16 configure");
+    g_test_stub_tick += 300u; /* past the old (avg 1) one-shot time, far inside the new one */
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
+               "ZR-36: avg 1 -> 16 window outlasts the old config conversion time");
+    check_still_in_window(ch, "ZR-36: avg 1 -> 16 window still open after the old config time");
+    /* and the reverse: 16 -> 1 keeps the OLD (longer) conversion time. */
+    advance_past_discard(ch);
+    cfg.avg_mode = 0;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-36 avg 16 -> 1 configure");
+    g_test_stub_tick += 300u;
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
+               "ZR-36: avg 16 -> 1 window covers the old config conversion time");
+    check_still_in_window(ch, "ZR-36: avg 16 -> 1 window still open for the old config time");
+    advance_past_discard(ch);
+
+    /* --- ZR-37: matching read-back with the flag set releases ~DRDY and opens the window. --- */
+    cfg.auto_convert = true;
+    cfg.tc_type = 3;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-37 baseline configure");
+    advance_past_discard(ch);
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 3, 1); /* step-3 write lands but times out */
+    cfg.tc_type = 1;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-37: step-3 timeout sets the flag");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    g_test_stub_tick += 100000u;
+    ch->discard_active = false; /* the configure window is irrelevant here */
+    s_drdy_asserted = true;     /* stale DRDY still asserted */
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_match(ch);
+    mark = fake_spi_transfer_count();
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && !ch->cfg_unconfirmed, "ZR-37: match clears the flag");
+    find_cjth_and_oneshot(mark, &cj, &os);
+    TEST_CHECK(cj >= 0, "ZR-37: the match path issues the DRDY-releasing read");
+    TEST_CHECK(ch->discard_active, "ZR-37: the match path starts the discard window");
+    drdy_hw_model(mark);
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
+               "ZR-37: DRDY inside the match path window is stale");
+    advance_past_discard(ch);
+    /* the dummy read fails: the flag must stay set. */
+    cfg.tc_type = 3;
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 3, 1);
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-37: flag set again");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_match(ch);
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 1, 1); /* read-back ok, dummy read times out */
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_SPI_ERROR && ch->cfg_unconfirmed,
+               "ZR-37: a failed dummy read keeps the flag set");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_match(ch);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && !ch->cfg_unconfirmed, "ZR-37: next match clears it");
+    advance_past_discard(ch);
+
+    /* --- ZR-31 disarm branch: one-shot shadow, match clears the flag and disarms. --- */
+    cfg.auto_convert = false;
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 1); /* CR1 write fails */
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-31: one-shot configure failure");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    TEST_CHECK(!(ch->cr0_shadow & MAX31856_CR0_CMODE), "ZR-31: one-shot shadow has CMODE off");
+    ch->result_pending = true;
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_match(ch);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && !ch->cfg_unconfirmed, "ZR-31: one-shot match clears the flag");
+    TEST_CHECK(!ch->result_pending, "ZR-31: one-shot match disarms the result");
+    advance_past_discard(ch);
+
+    /* --- ZR-38: the repair window covers the live config of the part, not just the shadows. --- */
+    cfg.auto_convert = true;
+    cfg.avg_mode = 0;
+    cfg.tc_type = 3;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-38 configure avg 1");
+    advance_past_discard(ch);
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_cfg_readback(ch, 0x00u, 0x43u, ch->mask_shadow); /* part reset to avg 16 / type 3 */
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_SUSPECT, "ZR-38: suspect");
+    t += MAX31856_LIVE_RECHECK_MS;
+    script_cfg_readback(ch, 0x00u, 0x43u, ch->mask_shadow);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, "ZR-38: repaired");
+    g_test_stub_tick += 300u;
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !ch->has_good_result,
+               "ZR-38: repair window is sized from the live (avg 16) config");
+    check_still_in_window(ch, "ZR-38: repair window still open for the live (avg 16) config time");
+    advance_past_discard(ch);
+
+    /* --- ZR-39: error code split. --- */
+    cfg.auto_convert = false;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-39 one-shot configure");
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_ERR_NOT_FINISHED, "ZR-39: in-window trigger is NOT_FINISHED");
+    advance_past_discard(ch);
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 1);
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-39: unconfirmed again");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_ERR_INVALID_STATE, "ZR-39: unconfirmed stays INVALID_STATE");
+    ch->cfg_unconfirmed = false;
+    advance_past_discard(ch);
+
+    /* --- ZR-40: repair_fail_count is a bounded cycle (backoff = count >= 3, log rate stays 1/12). --- */
+    cfg.auto_convert = true;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-40 configure");
+    advance_past_discard(ch);
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 1);
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-40: unconfirmed");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    bool in_range = true, saw_12 = false;
+    for (int i = 0; i < 40; ++i) {
+        t += MAX31856_LIVE_CHECK_INTERVAL_MS + 1000u;
+        (void)failed_repair_cycle(ch, bus, &t);
+        if (ch->repair_fail_count > 14u || (i >= 2 && ch->repair_fail_count < 3u)) in_range = false;
+        if (ch->repair_fail_count == 12u) saw_12 = true;
+        t += MAX31856_LIVE_RECHECK_MS;
+    }
+    TEST_CHECK(in_range && saw_12, "ZR-40: repair_fail_count cycles within 3..14, never wraps to 0");
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS + 1000u;
+    script_match(ch);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && ch->repair_fail_count == 0u, "ZR-40: match resets the count");
+    advance_past_discard(ch);
 }
 
 static void test_zone_helpers(void)
@@ -782,6 +994,7 @@ int main(void)
     test_configure_clears_good_result(&bus, &chs[2]);
     test_configure_discards_pending_drdy(&bus, &chs[2]);
     test_zr29_to_zr34(&bus, &chs[2]);
+    test_zr36_to_zr40(&bus, &chs[2]);
     TEST_CHECK(!fake_spi_transfer_log_overflowed(),
                "ZR-34: transfer log never overflowed (log-scanning assertions are not vacuous)");
 

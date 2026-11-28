@@ -36,6 +36,7 @@ typedef int esp_err_t;
 #define ESP_ERR_ESP_NETIF_INVALID_PARAMS 0x5010
 /* Added for safety_link.c's host build. */
 #define ESP_ERR_INVALID_RESPONSE 0x108
+#define ESP_ERR_NOT_FINISHED 0x10C /* real ESP-IDF value (ZR-39) */
 
 /* Named lookups only for the handful of codes host tests actually assert
  * the NAME of (e.g. test_cfg_fs_status.c's GET /api/cfgfs "error" field) --

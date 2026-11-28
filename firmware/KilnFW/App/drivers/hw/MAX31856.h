@@ -308,25 +308,41 @@ struct MAX31856Class {
      * through hal_spi_transfer_polling()/hal_spi.h instead of
      * spi_owner_transfer_polling() directly. */
     hal_spi_device_t dev;
-    bool dev_attached; /* hal_spi_device_t has no NULL sentinel of its own
-                         * (opaque backend storage, not a pointer) -- this
-                         * replaces the pre-HAL `ch->dev != NULL` truthiness
-                         * checks used throughout this driver to mean
-                         * "hal_spi_device_attach() has succeeded for this
-                         * channel and never been undone". */
     int cs_gpio;
     int fault_gpio;          /* -1 if this channel's ~FAULT is not wired */
-    uint8_t channel;         /* 0..2, as used on the wire */
-    bool initialized;
 
-    /* Register shadows. CR0/CR1 are read-modify-written constantly (one-shot
-     * trigger, conversion mode, fault clear) and the part gives no way to do a
-     * partial write, so the driver has to remember what it last wrote rather
-     * than read-modify-write over SPI every time. MASK is shadowed for the
-     * READ_FAULTS reply, which reports it alongside SR. */
+    /* ZR-40: every byte-sized member packed together (no padding between).
+     * dev_attached: hal_spi_device_t has no NULL sentinel (opaque backend
+     * storage), so this means "hal_spi_device_attach() has succeeded for this
+     * channel and never been undone". channel is 0..2 as used on the wire.
+     * Register shadows: CR0/CR1 are read-modify-written constantly and the
+     * part has no partial write, so the driver remembers what it last wrote;
+     * MASK is shadowed for the READ_FAULTS reply. result_pending/next_result_due_tick
+     * below: a conversion is on its way. has_good_result: a usable conversion
+     * has been got (last_good_tick). cfg_unconfirmed (ZR-24): a configure step
+     * failed or a repair is pending; the part may hold a different CR0/CR1
+     * than the shadows (never sets has_good_result, refuses one-shot, forces
+     * live_check). discard_active (ZR-30/36): a conversion started under the
+     * OLD configuration may still complete; reads before discard_until_tick
+     * and the first read at/after it are stale. repair_fail_count (ZR-32):
+     * consecutive failed repairs, bounded cycle 3..14 once >= 3 (backoff =
+     * count >= 3, see MAX31856_REPAIR_FAST_TRIES). live_armed: false until
+     * the first live_check. live_suspect: one unconfirmed mismatch seen.
+     * logged_fault_status: last SR value that produced a WARN. */
+    uint8_t channel;
     uint8_t cr0_shadow;
     uint8_t cr1_shadow;
     uint8_t mask_shadow;
+    uint8_t repair_fail_count;
+    uint8_t logged_fault_status;
+    bool dev_attached;
+    bool initialized;
+    bool result_pending;
+    bool has_good_result;
+    bool cfg_unconfirmed;
+    bool discard_active;
+    bool live_armed;
+    bool live_suspect;
 
     /* Freshness bookkeeping for MAX31856Reading::stale when no DRDY provider
      * is installed -- see MAX31856_read(). result_pending means a conversion
@@ -336,40 +352,17 @@ struct MAX31856Class {
      * esp_timer microseconds: the numbers involved are >= 100ms, tick
      * resolution is far finer than that, and it keeps this driver's component
      * dependencies to the ones every component already has. */
-    bool result_pending;
     TickType_t next_result_due_tick;
 
     /* Tick of the last conversion this channel actually produced a usable
      * number from, for MAX31856Reading::age_ms. Separate from the two fields
      * above on purpose: those track what is COMING, this tracks what was
      * last GOT. has_good_result is false until the first one. */
-    bool has_good_result;
-    /* ZR-24: a configure step failed or a repair is pending; the part may hold
-     * a different CR0/CR1 than the shadows. Never set has_good_result, refuse
-     * trigger_one_shot, force live_check. Cleared by a matching read-back or a
-     * successful repair/configure. */
-    bool cfg_unconfirmed;
-    /* ZR-30: a conversion started under the OLD configuration may still be in
-     * flight when the part is stopped/repaired; a DRDY before discard_until_tick
-     * is stale (registers are read to release it, no good result). */
-    bool discard_active;
-    /* ZR-32: consecutive failed repairs; after 3 live_check backs off to the
-     * normal interval (repair_backoff) until a repair or match succeeds. */
-    uint8_t repair_fail_count;
-    bool repair_backoff;
     TickType_t discard_until_tick;
     TickType_t last_good_tick;
 
-    /* MAX31856_live_check() cadence/bookkeeping. live_armed is false until the
-     * first call, which only arms the clock (no SPI). */
-    bool live_armed;
     uint32_t live_next_due_ms;
-    bool live_suspect;            /* one unconfirmed mismatch seen; re-check pending */
     uint32_t live_mismatch_count; /* cumulative CR0/CR1/MASK mismatches seen */
-
-    /* Last SR value that produced a WARN, so a permanently open thermocouple
-     * logs once instead of once per auto-report tick. */
-    uint8_t logged_fault_status;
 
     SemaphoreHandle_t lock; /* guards the shadows and any multi-transfer sequence */
 };

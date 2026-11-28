@@ -266,7 +266,7 @@ pin**, so DRDY state is only observable through the IO task's `READ`.
 | `0x01` | `CONFIG_CHANNEL` | byte1=channel(0-2), byte2=tc_type, byte3=avg_mode, byte4=filter(0=60Hz,1=50Hz), byte5=conv_mode(0=one-shot,1=auto) |
 | `0x02` | `SET_THRESHOLDS` | byte1=channel, bytes2..5=tc_high `f32` LE °C, bytes6..9=tc_low `f32` LE, byte10=cj_high `i8` °C, byte11=cj_low `i8` |
 | `0x03` | `SET_CJ_OFFSET` | byte1=channel, bytes2..5=offset `f32` LE °C (±8 °C range) |
-| `0x04` | `ONE_SHOT` | byte1=channel — result is **not** returned; poll with `READ` |
+| `0x04` | `ONE_SHOT` | byte1=channel — result is **not** returned; poll with `READ`. The driver returns `ESP_ERR_NOT_FINISHED` (0x10C) while a reconfigure/repair discard window is open (ZR-39): retry after < 1 s; `ESP_ERR_INVALID_STATE` means unconfirmed config or channel not ready |
 | `0x05` | `READ` | byte1=channel(0-2) or `0xFF` for all — **query** |
 | `0x06` | `READ_FAULTS` | byte1=channel or `0xFF` — **query** |
 | `0x07` | `CLEAR_FAULTS` | byte1=channel |
