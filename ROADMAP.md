@@ -1936,8 +1936,11 @@ Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded 
 - [x] Opus review zone/relay fixes (two rounds): load-tolerant overlap with refusal at firing start, readiness, sweep, autotune and aux-convert; relay bound 0..3; CT map plan covers absent zones and the Pico skips the legacy S14 arm on a non-identity map; same-zone relays on one clamp; probe_wanted; wizard relay labels and step 5 overlap check; tests negtested. Landed, host-tested, bench pending.
 - [x] CT0..CT2 numbering in sweep messages; overlap and load-conflict messages take a caller buffer (254c99257).
 - [x] Opus review 3 (J7) fixes: peer check before zones_cfg_lock (HIGH-1), OTA interlock reads a J7 zone (HIGH-2), backup import peer refusal and merged channel check (MED-1) (9625894a6). Landed, host-tested, bench pending.
-- [ ] Open LOWs: review-3 LOW/INFO batch (J7 sample peer compatibility, boot loop programs every channel, autotune beyond-count peers absent, MEASURED_VALID freshness, J7 tc_type hidden) in progress; backup_export "zone" label (cfg_convert reads it).
-- [ ] Bench check, no heat: J7 zone 0 reads the Pico, Pico sees it not working with S2 kept, out-of-order mapping, relay remap saves (CT re-sweep needs relays, so it waits for the owner).
+- [x] Review-3 LOW/INFO batch: J7 sample peer compatibility, boot loop programs every channel, autotune beyond-count peers absent, MEASURED_VALID freshness, J7 tc_type hidden (3dfcf52df).
+- [x] MAX31856 driver hardening ZR-17..58 (Opus review chain): config change discard window, has_good_result clear, cfg_unconfirmed repair by live_check, failed-write protection with the intended value, no-op skip. Host-tested, negtested, bench-installed 2be98f9ec (benchmain37).
+- [ ] Open LOW: backup_export "zone" label (cfg_convert reads it).
+- [x] Bench, no heat (benchmain37, HTTP only): out-of-order mapping, relay remap saves, shared TC/relay 409, K4 refused, J7 refusal texts, TC1/TC2 fresh.
+- [ ] Bench, needs Pico protocol 19 over SWD (owner permission): J7 zone accepted, J7 zone 0 reads the Pico, Pico sees it not working with S2 kept. CT re-sweep needs relays, so it waits for the owner.
 
 ## Future work — KilnFW PC-link command acknowledgement
 
