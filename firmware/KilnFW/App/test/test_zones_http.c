@@ -11147,18 +11147,19 @@ static void test_zone_sweep_mb_phantom_cap_and_same_zone_clamp(void)
     TEST_CHECK(s_ct_derive.measured_total_a > 19.9f && s_ct_derive.measured_total_a < 20.1f,
                "M-B: the zone's total is the sum of the two probe readings, counted once");
 
-    /* M2 phantom: thermo_count=2, zone 0 on CT2 must not commit [2,0,2]. */
+    /* M2 phantom: thermo_count=2, zone 0 on CT1 and zone 1 on CT0 (swapped); the absent zone 2 must get CT2, not a
+     * channel a present zone owns. */
     memset(&s_ct_derive, 0, sizeof(s_ct_derive));
     s_zones.cfg.thermo_count = 2;
-    s_ct_derive.derived_mask = 0x06u;
-    s_ct_derive.zone_for_ch[2] = 0;
-    s_ct_derive.relay_for_ch[2] = 0;
-    s_ct_derive.zone_for_ch[1] = 1;
-    s_ct_derive.relay_for_ch[1] = 1;
+    s_ct_derive.derived_mask = 0x03u;
+    s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[1] = 0;
+    s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[0] = 1;
     char note[96] = "";
     TEST_CHECK(zone_sweep_plan_zone_ct_channel(note, sizeof(note)), "M2: the plan is accepted");
-    TEST_CHECK(s_zone_ct_plan[0] == 2 && s_zone_ct_plan[1] == 1 && s_zone_ct_plan[2] != 2 && s_zone_ct_plan[2] != 1,
-               "M2: the absent zone gets a channel no present zone uses (not a duplicate of zone 0's)");
+    TEST_CHECK(s_zone_ct_plan[0] == 1 && s_zone_ct_plan[1] == 0 && s_zone_ct_plan[2] == 2,
+               "M2: the absent zone gets the one channel no present zone uses (no phantom duplicate)");
 
     /* zone_ct_map_set relay cap */
     zone_ct_map_clear();
