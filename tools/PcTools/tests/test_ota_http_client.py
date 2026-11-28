@@ -245,6 +245,23 @@ class PushImageTest(unittest.TestCase):
         self.assertEqual(header, "1")
 
 
+    def test_push_pico_image_ack_no_safety_sets_header_only_when_asked(self):
+        accepted_body = json.dumps({"ok": True, "status": "relay_started", "bytes": 17,
+                                     "crc32": "0xdeadbeef"}).encode()
+        seen = []
+
+        def wrapper(req, timeout=None):
+            seen.append(req)
+            return _fake_response(accepted_body, status=202)
+
+        with unittest.mock.patch.object(ota.http_auth, "urlopen", side_effect=wrapper):
+            ota.push_pico_image("kiln.local", self.tmp.name)
+            ota.push_pico_image("kiln.local", self.tmp.name, ack_no_safety=True)
+        self.assertTrue(all(r.get_header("X-ota-ack-no-safety") is None for r in seen[:-1]))
+        self.assertGreaterEqual(len(seen), 2)
+        self.assertEqual(seen[-1].get_header("X-ota-ack-no-safety"), "1")
+
+
 class GetPicoStatusTest(unittest.TestCase):
     def test_parses_status_json(self):
         body = json.dumps({"phase": "sending", "percent": 42,

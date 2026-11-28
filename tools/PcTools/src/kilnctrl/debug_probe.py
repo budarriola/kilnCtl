@@ -388,13 +388,35 @@ def program(peer: str, elf_path: Optional[str] = None) -> "tuple[bool, str]":
     return _run(peer, tcl, timeout_s=90)
 
 
-def erase(peer: str, address: int, length: int) -> "tuple[bool, str]":
-    """Erases ``length`` bytes of flash at ``address`` (sector aligned) and resets nothing.
-    Used only by pico_two_slot to clear stale flat-image data from the metadata sectors."""
+def write_records(peer: str, writes: "list[tuple[int, bytes]]", sector_size: int = 0x1000) -> "tuple[bool, str]":
+    """Erases the 4 KB sector at each address, writes the bytes there and verifies them, in order,
+    in ONE OpenOCD session with the core halted (so the Pico's bootloader cannot run and append to
+    the metadata log between the erase and the write), then resets. Used only by pico_two_slot to
+    write the KLN1 metadata records (flash write_image of a temp .bin; no ELF involved)."""
+    import tempfile
     peer_cfg = resolve_peer(peer)
     openocd_util.kill_openocd_sessions_impl()
-    tcl = f"{_adapter_prefix(peer_cfg)}init; halt; flash erase_address 0x{address:x} 0x{length:x}; reset run; exit"
-    return _run(peer, tcl, timeout_s=60)
+    tmp_paths: "list[str]" = []
+    try:
+        steps = ""
+        for address, data in writes:
+            if address % sector_size or not data or len(data) > sector_size:
+                return False, f"bad write_records request at 0x{address:x} ({len(data)} bytes)"
+            fd, path = tempfile.mkstemp(suffix=".bin")
+            tmp_paths.append(path)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            p = path.replace("\\", "/")
+            steps += (f"flash erase_address 0x{address:x} 0x{sector_size:x}; "
+                      f'flash write_image "{p}" 0x{address:x} bin; verify_image "{p}" 0x{address:x} bin; ')
+        tcl = f"{_adapter_prefix(peer_cfg)}init; halt; {steps}reset run; exit"
+        return _run(peer, tcl, timeout_s=90)
+    finally:
+        for path in tmp_paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def reset(peer: str, mode: str = "run") -> "tuple[bool, str]":

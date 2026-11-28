@@ -308,7 +308,8 @@ def push_esp_image(host: str, path: str,
 
 def push_pico_image(host: str, path: str,
                      timeout: float = OTA_PICO_STAGE_TIMEOUT_S,
-                     force_version: bool = False) -> OtaPushResult:
+                     force_version: bool = False,
+                     ack_no_safety: bool = False) -> OtaPushResult:
     """POST /api/ota/pico -- streams the raw SaftyFW .bin into the `pico_img`
     staging partition at Wi-Fi speed, then returns as soon as staging
     finishes (202 Accepted,
@@ -328,7 +329,14 @@ def push_pico_image(host: str, path: str,
     `force_version=True` from an unattended/automatic path -- that
     confirmation is the entire point of this gate.
     """
-    extra_headers = {"X-Ota-Force-Version": "1"} if force_version else None
+    extra_headers = {}
+    if force_version:
+        extra_headers["X-Ota-Force-Version"] = "1"
+    if ack_no_safety:
+        # Recovery-mode route: link_up is false so ota_interlock refuses without this
+        # (ota_http.c OTA_ACK_NO_SAFETY_HEADER; the board accepts a value starting with '1').
+        extra_headers["X-Ota-Ack-No-Safety"] = "1"
+    extra_headers = extra_headers or None
     return _push_image(host, path, "/api/ota/pico", timeout,
                         extra_headers=extra_headers)
 

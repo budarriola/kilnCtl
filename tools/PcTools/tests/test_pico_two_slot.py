@@ -7,11 +7,13 @@ Run: tools\\PcTools\\.venv\\Scripts\\python.exe -m pytest tools/PcTools/tests/te
 from __future__ import annotations
 
 import os
+import re
 import struct
 import sys
 import tempfile
 import unittest
 import unittest.mock as um
+import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -24,37 +26,83 @@ def identity(commit: str, dirty: bool = False) -> bytes:
                        c.ljust(pif.COMMIT_MAX, b"\0"), 1, 1, pif.MAGIC_END)
 
 
-def make_elf(path: str, paddr: int, size: int, commit: "str | None" = None, dirty: bool = False) -> bytes:
-    payload = bytearray(struct.pack("<I", 0x20042000 ^ (paddr & 0xFFFF)) + bytes(range(1, 256)) * 2)
-    payload = bytearray((bytes(payload) * (size // len(payload) + 1))[:size])
+def make_elf(path: str, paddr: int, size: int, commit: "str | None" = None, dirty: bool = False,
+             vectors: "bool | None" = None, symbols: "tuple[str, ...]" = (),
+             sp: int = 0x20041F00, reset: int = 0x10000201) -> bytes:
+    """Synthetic 32-bit ELF with one flash PT_LOAD. A bootloader-based image (paddr 0x10000000) gets
+    a Cortex-M0+ vector table at 0x10000100 (``vectors`` forces it on/off). ``symbols`` adds a real
+    .symtab/.strtab (section headers) so the marker-symbol path is exercised."""
+    payload = bytearray((bytes(range(1, 256)) * (size // 255 + 1))[:size])
     if commit is not None:
         payload[64:64 + pif.RECORD_SIZE] = identity(commit, dirty)
+    if vectors is None:
+        vectors = paddr == 0x10000000
+    if vectors and size >= 0x108:
+        struct.pack_into("<II", payload, 0x100, sp, reset)
     ehdr = bytearray(52)
     ehdr[:4] = b"\x7fELF"
     ehdr[4], ehdr[5] = 1, 1
     struct.pack_into("<I", ehdr, 0x1C, 52)
     struct.pack_into("<HH", ehdr, 0x2A, 32, 1)
     ph = struct.pack("<8I", 1, 84, paddr, paddr, size, size, 5, 4)
+    body = bytes(ehdr) + ph.ljust(32) + bytes(payload)
+    if symbols:
+        strtab = b"\0" + b"".join(n.encode() + b"\0" for n in symbols)
+        symtab = bytes(16)
+        off = 1
+        for n in symbols:
+            symtab += struct.pack("<IIIBBH", off, 0, 0, 0x12, 0, 1)
+            off += len(n) + 1
+        str_off = len(body)
+        sym_off = str_off + len(strtab)
+        sh_off = sym_off + len(symtab)
+        sh = bytes(40)
+        sh += struct.pack("<10I", 0, 2, 0, 0, sym_off, len(symtab), 2, 1, 4, 16)  # .symtab -> link 2
+        sh += struct.pack("<10I", 0, 3, 0, 0, str_off, len(strtab), 0, 0, 1, 0)    # .strtab
+        body = bytearray(body + strtab + symtab + sh)
+        struct.pack_into("<I", body, 0x20, sh_off)
+        struct.pack_into("<HH", body, 0x2E, 40, 3)
+        body = bytes(body)
     with open(path, "wb") as fh:
-        fh.write(bytes(ehdr) + ph.ljust(32) + bytes(payload))
+        fh.write(body)
     return bytes(payload)
 
 
+SECTOR = p2.METADATA_SECTOR_SIZE
+
+
+def sector_of(record: bytes) -> bytes:
+    return record + b"\xff" * (SECTOR - len(record))
+
+
 class FakeBackend:
-    """Fake flash: program() copies the ELF's segment into a dict; read_memory() serves it."""
+    """Fake flash: program() copies the ELF's segment into a word dict; write_records() models the
+    real thing (whole 4 KB sector erase, then write); read_memory() serves it. Unwritten words read
+    as erased (0xFFFFFFFF)."""
 
     def __init__(self, corrupt_addr=None, metadata=0xFFFFFFFF, config_changes_on=None, fail_program=None,
-                 backup=0xFFFFFFFF, can_erase=True):
+                 backup=0xFFFFFFFF, can_write=True, meta_sector=None, backup_sector=None,
+                 fail_write=False, corrupt_write_addr=None):
         self.mem = {p2.CONFIG_ADDR + 4 * i: 0xC0DE0000 + i for i in range(p2.CONFIG_WORDS)}
         self.mem.update({p2.CONFIG_B_ADDR + 4 * i: 0xB0DE0000 + i for i in range(p2.CONFIG_WORDS)})
         self.mem[p2.METADATA_ADDR] = metadata
         self.mem[p2.METADATA_BACKUP_ADDR] = backup
-        if not can_erase:
-            self.__class__ = NoEraseBackend
+        for addr, sec in ((p2.METADATA_ADDR, meta_sector), (p2.METADATA_BACKUP_ADDR, backup_sector)):
+            if sec is not None:
+                self._put(addr, sec)
+        if not can_write:
+            self.__class__ = NoWriteBackend
         self.calls = []
         self.corrupt_addr = corrupt_addr
         self.config_changes_on = config_changes_on
         self.fail_program = fail_program
+        self.fail_write = fail_write
+        self.corrupt_write_addr = corrupt_write_addr
+
+    def _put(self, address, data):
+        data = data + b"\xff" * (-len(data) % 4)
+        for i in range(0, len(data), 4):
+            self.mem[address + i] = struct.unpack_from("<I", data, i)[0]
 
     def program(self, peer, elf):
         self.calls.append(("program", os.path.basename(elf)))
@@ -69,9 +117,16 @@ class FakeBackend:
             self.mem[p2.CONFIG_ADDR] = 0
         return True, "ok"
 
-    def erase(self, peer, address, length):
-        self.calls.append(("erase", address))
-        self.mem[address] = 0xFFFFFFFF
+    def write_records(self, peer, writes, sector_size=SECTOR):
+        self.calls.append(("write_records", [a for a, _ in writes]))
+        if self.fail_write:
+            return False, "openocd write boom"
+        for address, data in writes:
+            for i in range(sector_size // 4):
+                self.mem[address + 4 * i] = 0xFFFFFFFF
+            self._put(address, data)
+            if self.corrupt_write_addr == address:
+                self.mem[address + 8] ^= 0x100
         return True, "ok"
 
     def read_memory(self, peer, address, count=1, **kw):
@@ -80,11 +135,14 @@ class FakeBackend:
                  for i in range(count)]
         return True, "\n".join(lines)
 
+    def sector(self, address):
+        return b"".join(struct.pack("<I", self.mem.get(address + 4 * i, 0xFFFFFFFF)) for i in range(SECTOR // 4))
 
-class NoEraseBackend(FakeBackend):
+
+class NoWriteBackend(FakeBackend):
     @property
-    def erase(self):
-        raise AttributeError("erase")
+    def write_records(self):
+        raise AttributeError("write_records")
 
 
 class TwoSlotTest(unittest.TestCase):
@@ -95,34 +153,62 @@ class TwoSlotTest(unittest.TestCase):
         self.slot = os.path.join(self.td.name, "SaftyFW_slotA.elf")
         self.flat = os.path.join(self.td.name, "SaftyFW.elf")
         make_elf(self.boot, 0x10000000, 0x4000, "abc1234")
-        make_elf(self.slot, p2.SLOT_A_BASE, 0x8000, "abc1234")
+        self.slot_payload = make_elf(self.slot, p2.SLOT_A_BASE, 0x8000, "abc1234")
         make_elf(self.flat, 0x10000000, 0x30000, "abc1234")
 
     def run_install(self, backend, confirm=True, **kw):
         return p2.install(backend, self.boot, self.slot, confirm=confirm, head_commit="abc1234", **kw)
 
+    def programmed(self, be):
+        return [c for c in be.calls if c[0] in ("program", "write_records")]
+
+    def expected_record(self):
+        return p2.build_slot_a_record(self.slot_payload, "abc1234")
+
     def test_dry_run_lists_regions_and_writes_nothing(self):
-        be = FakeBackend()
+        be = FakeBackend(metadata=0x12345678)
         res = self.run_install(be, confirm=False)
         self.assertTrue(res["ok"])
         self.assertTrue(res["dry_run"])
-        self.assertEqual([c for c in be.calls if c[0] != "read"], [])
+        self.assertEqual(self.programmed(be), [])
         names = [r["name"] for r in res["regions"]]
         self.assertEqual(names, ["bootloader", "slotA", "metadata", "metadataBackup", "config"])
         self.assertTrue(all(r["status"] == "dry-run" for r in res["regions"]))
+        self.assertEqual(res["slot_a_record"]["state"], "VALID")
+        self.assertEqual(res["slot_a_record"]["length"], len(self.slot_payload))
 
-    def test_programs_bootloader_then_slot_a_and_passes(self):
+    def test_programs_bootloader_then_slot_a_then_writes_record_and_passes(self):
         be = FakeBackend()
         res = self.run_install(be)
         self.assertTrue(res["ok"], res)
-        progs = [c[1] for c in be.calls if c[0] == "program"]
-        self.assertEqual(progs, ["saftyfw_bootloader.elf", "SaftyFW_slotA.elf"])
+        # Record write comes after BOTH programs, backup sector first, then main.
+        self.assertEqual(self.programmed(be),
+                         [("program", "saftyfw_bootloader.elf"), ("program", "SaftyFW_slotA.elf"),
+                          ("write_records", [p2.METADATA_BACKUP_ADDR, p2.METADATA_ADDR])])
         first_read = next(i for i, c in enumerate(be.calls) if c[0] == "read")
         self.assertLess(first_read, next(i for i, c in enumerate(be.calls) if c[0] == "program"),
-                        "config words must be read before any write")
+                        "config words and metadata must be read before any write")
         self.assertTrue(all(r["status"] == "PASS" for r in res["regions"]), res["regions"])
+        want = sector_of(self.expected_record())
+        self.assertEqual(be.sector(p2.METADATA_ADDR), want)
+        self.assertEqual(be.sector(p2.METADATA_BACKUP_ADDR), want)
+        rec = p2.find_latest_record(be.sector(p2.METADATA_ADDR))
+        self.assertEqual(rec.active_slot, p2.SLOT_A)
+        self.assertEqual(rec.boot_attempts, 0)
+        self.assertEqual(rec.slots[p2.SLOT_A].state, p2.SLOT_VALID)
+        self.assertEqual(rec.slots[p2.SLOT_A].length, len(self.slot_payload))
+        self.assertEqual(rec.slots[p2.SLOT_A].crc32, zlib.crc32(self.slot_payload) & 0xFFFFFFFF)
+        self.assertEqual(rec.slots[p2.SLOT_B].state, p2.SLOT_EMPTY)
 
-    def test_readback_mismatch_fails_loud_naming_region(self):
+    def test_record_read_back_happens_after_the_write(self):
+        be = FakeBackend()
+        self.run_install(be)
+        w = next(i for i, c in enumerate(be.calls) if c[0] == "write_records")
+        after = [c[1] for c in be.calls[w + 1:] if c[0] == "read"]
+        self.assertIn(p2.METADATA_ADDR, after)
+        self.assertIn(p2.METADATA_BACKUP_ADDR, after)
+
+    def test_readback_mismatch_fails_loud_and_writes_no_record(self):
         be = FakeBackend(corrupt_addr=p2.SLOT_A_BASE + 8)
         res = self.run_install(be)
         self.assertFalse(res["ok"])
@@ -130,57 +216,14 @@ class TwoSlotTest(unittest.TestCase):
         self.assertEqual([r["name"] for r in bad], ["slotA"])
         self.assertIn("0x10011008", bad[0]["detail"])
         self.assertIn("slotA", res["error"])
+        self.assertFalse([c for c in be.calls if c[0] == "write_records"])
+        self.assertEqual([r["status"] for r in res["regions"] if r["name"].startswith("metadata")],
+                         ["SKIPPED", "SKIPPED"])
 
     def test_config_change_fails(self):
         res = self.run_install(FakeBackend(config_changes_on="SaftyFW_slotA.elf"))
         self.assertFalse(res["ok"])
         self.assertEqual([r["name"] for r in res["regions"] if r["status"] == "FAIL"], ["config"])
-
-    def programmed(self, be):
-        return [c for c in be.calls if c[0] in ("program", "erase")]
-
-    def test_flat_board_metadata_is_classified_before_write_then_erased(self):
-        be = FakeBackend(metadata=0x12345678, backup=0xDEADBEEF)
-        res = self.run_install(be)
-        self.assertTrue(res["ok"], res)
-        kinds = [c[0] for c in be.calls if c[0] in ("program", "erase")]
-        self.assertEqual(kinds, ["program", "program", "erase", "erase"])
-        self.assertEqual(be.mem[p2.METADATA_ADDR], 0xFFFFFFFF)
-        self.assertEqual(be.mem[p2.METADATA_BACKUP_ADDR], 0xFFFFFFFF)
-        first_write = next(i for i, c in enumerate(be.calls) if c[0] in ("program", "erase"))
-        meta_read = next(i for i, c in enumerate(be.calls) if c == ("read", p2.METADATA_ADDR))
-        self.assertLess(meta_read, first_write, "metadata must be read before any write")
-        meta = next(r for r in res["regions"] if r["name"] == "metadata")
-        self.assertIn("erased", meta["detail"])
-
-    def test_flat_board_dry_run_reports_erase_and_writes_nothing(self):
-        be = FakeBackend(metadata=0x12345678)
-        res = self.run_install(be, confirm=False)
-        self.assertTrue(res["ok"])
-        self.assertEqual(self.programmed(be), [])
-        self.assertIn("ERASED", next(r for r in res["regions"] if r["name"] == "metadata")["detail"])
-
-    def test_kln1_metadata_is_left_alone(self):
-        be = FakeBackend(metadata=p2.METADATA_MAGIC, backup=p2.METADATA_MAGIC)
-        res = self.run_install(be)
-        self.assertTrue(res["ok"], res)
-        self.assertFalse([c for c in be.calls if c[0] == "erase"])
-
-    def test_flat_board_without_erase_backend_refuses_before_any_write(self):
-        be = FakeBackend(metadata=0x12345678, can_erase=False)
-        res = self.run_install(be)
-        self.assertFalse(res["ok"])
-        self.assertIn("nothing written", res["error"])
-        self.assertEqual(self.programmed(be), [])
-
-    def test_unreadable_metadata_refuses_before_any_write(self):
-        be = FakeBackend()
-        orig = be.read_memory
-        be.read_memory = lambda peer, address, count=1, **kw: (
-            (False, "boom") if address == p2.METADATA_ADDR else orig(peer, address, count))
-        res = self.run_install(be)
-        self.assertFalse(res["ok"])
-        self.assertEqual(self.programmed(be), [])
 
     def test_config_sector_b_change_fails(self):
         be = FakeBackend()
@@ -198,18 +241,98 @@ class TwoSlotTest(unittest.TestCase):
         self.assertEqual(cfg["status"], "FAIL")
         self.assertIn("0x101b2008", cfg["detail"])
 
-    def test_backup_metadata_changed_unexpectedly_fails(self):
-        be = FakeBackend(backup=p2.METADATA_MAGIC)
-        orig = be.program
+    def test_flat_board_metadata_is_classified_before_write_then_replaced(self):
+        be = FakeBackend(metadata=0x12345678, backup=0xDEADBEEF)
+        res = self.run_install(be)
+        self.assertTrue(res["ok"], res)
+        want = sector_of(self.expected_record())
+        self.assertEqual(be.sector(p2.METADATA_ADDR), want)
+        self.assertEqual(be.sector(p2.METADATA_BACKUP_ADDR), want)
+        first_write = next(i for i, c in enumerate(be.calls) if c[0] in ("program", "write_records"))
+        meta_read = next(i for i, c in enumerate(be.calls) if c == ("read", p2.METADATA_ADDR))
+        self.assertLess(meta_read, first_write, "metadata must be read before any write")
+        dry = self.run_install(FakeBackend(metadata=0x12345678), confirm=False)
+        meta = next(r for r in dry["regions"] if r["name"] == "metadata")
+        self.assertIn("holds other", meta["detail"])
 
-        def prog(peer, elf):
-            out = orig(peer, elf)
-            be.mem[p2.METADATA_BACKUP_ADDR] = 0x12345678
-            return out
-        be.program = prog
+    def test_old_kln1_record_with_stale_slot_a_crc_is_replaced_with_fresh_record(self):
+        old = p2.encode_record(p2.MetaRecord(7, p2.SLOT_A, 0, (
+            p2.SlotMeta(p2.SLOT_VALID, 0x1234, 0xAAAAAAAA, b"", b"old1111", 0), p2.SlotMeta())))
+        be = FakeBackend(meta_sector=sector_of(old), backup_sector=sector_of(old))
+        res = self.run_install(be)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue([c for c in be.calls if c[0] == "write_records"], "a KLN1 board must be rewritten too")
+        rec = p2.find_latest_record(be.sector(p2.METADATA_ADDR))
+        self.assertEqual(rec.slots[p2.SLOT_A].crc32, zlib.crc32(self.slot_payload) & 0xFFFFFFFF)
+        self.assertEqual(rec.slots[p2.SLOT_A].length, len(self.slot_payload))
+        self.assertNotIn("slot_b_dropped", res)
+
+    def test_populated_slot_b_is_dropped_and_reported(self):
+        old = p2.encode_record(p2.MetaRecord(9, p2.SLOT_B, 0, (
+            p2.SlotMeta(p2.SLOT_VALID, 10, 1, b"", b"a", 0),
+            p2.SlotMeta(p2.SLOT_VALID, 20, 2, b"1.2.3-b", b"b", 0))))
+        be = FakeBackend(meta_sector=sector_of(old))
+        res = self.run_install(be)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["slot_b_dropped"])
+        self.assertIn("1.2.3-b", res["slot_b_dropped"][0])
+        self.assertEqual(p2.find_latest_record(be.sector(p2.METADATA_ADDR)).slots[p2.SLOT_B].state, p2.SLOT_EMPTY)
+
+    def test_dry_run_reports_slot_b_drop_and_writes_nothing(self):
+        old = p2.encode_record(p2.MetaRecord(9, p2.SLOT_B, 0, (
+            p2.SlotMeta(), p2.SlotMeta(p2.SLOT_VALID, 20, 2, b"9.9", b"b", 0))))
+        be = FakeBackend(meta_sector=sector_of(old))
+        res = self.run_install(be, confirm=False)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["slot_b_dropped"])
+        self.assertEqual(self.programmed(be), [])
+
+    def test_metadata_write_failure_after_programming_is_reported(self):
+        be = FakeBackend(fail_write=True)
         res = self.run_install(be)
         self.assertFalse(res["ok"])
-        self.assertEqual([r["name"] for r in res["regions"] if r["status"] == "FAIL"], ["metadataBackup"])
+        self.assertIn("metadata erase/write failed", res["error"])
+        self.assertEqual([r["status"] for r in res["regions"] if r["name"].startswith("metadata")],
+                         ["FAIL", "FAIL"])
+
+    def test_metadata_readback_mismatch_fails_naming_region(self):
+        be = FakeBackend(corrupt_write_addr=p2.METADATA_ADDR)
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        bad = [r for r in res["regions"] if r["status"] == "FAIL"]
+        self.assertEqual([r["name"] for r in bad], ["metadata"])
+        self.assertIn("mismatch at 0x10010009", bad[0]["detail"])
+
+    def test_slot_a_program_failure_after_bootloader_says_no_application(self):
+        be = FakeBackend(fail_program="SaftyFW_slotA.elf")
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertIn("has no application", res["error"])
+        self.assertEqual([c[1] for c in be.calls if c[0] == "program"],
+                         ["saftyfw_bootloader.elf", "SaftyFW_slotA.elf"])
+        self.assertFalse([c for c in be.calls if c[0] == "write_records"])
+
+    def test_bootloader_program_failure_skips_slot_a(self):
+        be = FakeBackend(fail_program="saftyfw_bootloader.elf")
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertEqual([c[1] for c in be.calls if c[0] == "program"], ["saftyfw_bootloader.elf"])
+
+    def test_backend_without_write_records_refuses_before_any_write(self):
+        be = FakeBackend(metadata=0x12345678, can_write=False)
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertIn("nothing written", res["error"])
+        self.assertEqual(self.programmed(be), [])
+
+    def test_unreadable_metadata_refuses_before_any_write(self):
+        be = FakeBackend()
+        orig = be.read_memory
+        be.read_memory = lambda peer, address, count=1, **kw: (
+            (False, "boom") if address == p2.METADATA_ADDR else orig(peer, address, count))
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertEqual(self.programmed(be), [])
 
     def test_running_profile_gate_refuses_and_programs_nothing(self):
         be = FakeBackend()
@@ -229,6 +352,45 @@ class TwoSlotTest(unittest.TestCase):
         self.assertEqual(p2.classify_elf(tiny), p2.KIND_FLAT)
         self.assertIsNotNone(p2.flat_refusal(tiny))
         self.assertIsNone(p2.flat_refusal(self.boot))
+
+    def test_real_symtab_marker_accepts_a_name_without_bootloader(self):
+        path = os.path.join(self.td.name, "stage_one.elf")
+        make_elf(path, 0x10000000, 0x4000, "abc1234", symbols=("main", p2.BOOTLOADER_MARKER_SYMBOL))
+        self.assertIn(p2.BOOTLOADER_MARKER_SYMBOL, p2.elf_symbol_names(path))
+        self.assertTrue(p2.is_bootloader_identity(path))
+        self.assertEqual(p2.classify_elf(path), p2.KIND_BOOTLOADER)
+        res = p2.install(FakeBackend(), path, self.slot, confirm=True, head_commit="abc1234")
+        self.assertTrue(res["ok"], res)
+
+    def test_symtab_without_the_marker_and_no_name_is_refused(self):
+        path = os.path.join(self.td.name, "stage_one.elf")
+        make_elf(path, 0x10000000, 0x4000, "abc1234", symbols=("main", "other_symbol"))
+        self.assertFalse(p2.is_bootloader_identity(path))
+        self.assertEqual(p2.classify_elf(path), p2.KIND_FLAT)
+
+    def test_bad_vector_table_is_refused_even_with_name_and_symbol(self):
+        cases = {"no_vectors": dict(vectors=False),
+                 "sp_outside_sram": dict(sp=0x30000000),
+                 "reset_even": dict(reset=0x10000200),
+                 "reset_outside_bootloader": dict(reset=0x10020001),
+                 "reset_in_sram": dict(reset=0x20000001)}
+        for label, kw in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.td.name, f"saftyfw_bootloader_{label}.elf")
+                make_elf(path, 0x10000000, 0x4000, "abc1234", symbols=(p2.BOOTLOADER_MARKER_SYMBOL,), **kw)
+                self.assertFalse(p2.is_bootloader_identity(path))
+                self.assertEqual(p2.classify_elf(path), p2.KIND_FLAT)
+
+    def test_vector_table_ok_boundaries(self):
+        def segs(sp, reset):
+            data = bytearray(0x200)
+            struct.pack_into("<II", data, 0x100, sp, reset)
+            return [p2.Segment(0x10000000, bytes(data))]
+        self.assertTrue(p2.vector_table_ok(segs(0x20042000, 0x1000FFFF)))
+        self.assertFalse(p2.vector_table_ok(segs(0x20042001, 0x10000201)))
+        self.assertFalse(p2.vector_table_ok(segs(0x1FFFFFFF, 0x10000201)))
+        self.assertFalse(p2.vector_table_ok(segs(0x20041F00, 0x10010001)))
+        self.assertFalse(p2.vector_table_ok([p2.Segment(0x10000000, bytes(0x100))]))
 
     def test_commit_mismatch_between_elfs_refuses_even_with_allow_stale(self):
         make_elf(self.boot, 0x10000000, 0x4000, "def5678")
@@ -252,11 +414,60 @@ class TwoSlotTest(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertIn("not a bootloader image", res["error"])
 
-    def test_bootloader_program_failure_skips_slot_a(self):
-        be = FakeBackend(fail_program="saftyfw_bootloader.elf")
-        res = self.run_install(be)
-        self.assertFalse(res["ok"])
-        self.assertEqual([c[1] for c in be.calls if c[0] == "program"], ["saftyfw_bootloader.elf"])
+
+class MetadataSectorTest(unittest.TestCase):
+    def test_classify_whole_sector_not_first_word(self):
+        rec = p2.build_slot_a_record(b"x" * 64, "abc")
+        self.assertEqual(p2.classify_metadata_sector(b"\xff" * SECTOR), p2.META_BLANK)
+        tail = bytearray(b"\xff" * SECTOR)
+        tail[0x800] = 0x12  # first word still erased, data further in: NOT blank
+        self.assertEqual(p2.classify_metadata_sector(bytes(tail)), p2.META_OTHER)
+        self.assertEqual(p2.classify_metadata_sector(sector_of(rec)), p2.META_KLN1)
+        bad = bytearray(sector_of(rec))
+        bad[100] ^= 1  # magic present but CRC broken
+        self.assertEqual(p2.classify_metadata_sector(bytes(bad)), p2.META_OTHER)
+
+    def test_latest_record_is_highest_seq_in_the_log(self):
+        def r(seq):
+            return p2.encode_record(p2.MetaRecord(seq, p2.SLOT_A, 0, (p2.SlotMeta(p2.SLOT_VALID, seq, 1), p2.SlotMeta())))
+        log = r(3) + r(9) + r(5) + b"\xff" * (SECTOR - 3 * p2.RECORD_LEN)
+        self.assertEqual(p2.find_latest_record(log).seq, 9)
+
+    def test_fake_backend_models_whole_sector_erase(self):
+        be = FakeBackend(meta_sector=b"\x00" * SECTOR)
+        be.write_records("pico", [(p2.METADATA_ADDR, b"\x01\x02\x03\x04")])
+        sec = be.sector(p2.METADATA_ADDR)
+        self.assertEqual(sec[:4], b"\x01\x02\x03\x04")
+        self.assertEqual(sec[4:], b"\xff" * (SECTOR - 4))
+
+
+class GoldenVectorTest(unittest.TestCase):
+    """The same two byte strings are #defined in test_bootloader_metadata.c, where the C bootloader
+    must reproduce them from the struct and accept them. A layout change on either side fails one."""
+    C_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "firmware", "SaftyFW", "test",
+                          "test_bootloader_metadata.c")
+
+    @classmethod
+    def golden(cls, name):
+        text = open(cls.C_FILE, encoding="utf-8").read()
+        m = re.search(r'#define %s "([0-9a-f]+)"' % name, text)
+        assert m, name
+        return bytes.fromhex(m.group(1))
+
+    def test_slot_a_only_vector_matches_the_python_encoder(self):
+        want = self.golden("GOLDEN_SLOT_A_ONLY_HEX")
+        rec = p2.encode_record(p2.MetaRecord(1, p2.SLOT_A, 0, (
+            p2.SlotMeta(p2.SLOT_VALID, 0x12345, 0xDEADBEEF, b"", b"abc1234def56", 0), p2.SlotMeta())))
+        self.assertEqual(rec, want)
+        self.assertEqual(want[:4], bytes([0x31, 0x4E, 0x4C, 0x4B]))
+
+    def test_both_slots_vector_matches_the_python_encoder(self):
+        want = self.golden("GOLDEN_BOTH_SLOTS_HEX")
+        rec = p2.decode_record(want)
+        self.assertIsNotNone(rec)
+        self.assertEqual(p2.encode_record(rec), want)
+        self.assertEqual((rec.seq, rec.active_slot, rec.boot_attempts), (0x01020304, 1, 2))
+        self.assertEqual(rec.slots[0].version, b"1.2.3-a".ljust(16, b"\0"))
 
 
 class DebugProgramFlatRefusalTest(unittest.TestCase):

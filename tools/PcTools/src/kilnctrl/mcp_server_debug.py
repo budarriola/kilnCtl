@@ -322,20 +322,23 @@ def debug_program(peer: str, elf_path: Optional[str] = None, confirm: bool = Fal
 @_core._tool()
 def pico_install_two_slot(confirm: bool = False, allow_stale: bool = False) -> str:
     """Installs the SaftyFW bootloader, then slot A, on the Pico over OpenOCD as
-    one verified unit (docs/PICO_AUTO_UPDATE.md section 11 steps 1-3) so the
-    ESP can later OTA the Pico. Reads the config words first, programs the
-    bootloader then slot A, reads each region back against the ELFs, classifies
-    the metadata words BEFORE writing (a flat board's metadata sector is erased, then the ESP
-    relay seeds KLN1) and checks the config sectors are unchanged.
-    Returns JSON: ok, dry_run, per-region PASS/FAIL, error.
+    one verified unit (docs/PICO_AUTO_UPDATE.md section 11) so the ESP can later
+    OTA the Pico. Reads the config words and both metadata sectors first,
+    programs the bootloader then slot A, reads each region back against the ELFs,
+    then WRITES the KLN1 metadata record itself (slot A active and VALID with the
+    CRC and length of the image just written, slot B EMPTY; main sector and
+    backup sector erased and rewritten, read back whole) and checks the config
+    sectors are unchanged. No ESP seed step is needed and none is possible in
+    recovery. An existing record with a populated slot B is dropped and reported
+    (slot_b_dropped).
+    Returns JSON: ok, dry_run, per-region PASS/FAIL, slot_a_record, error.
 
     confirm=False (default) is a dry run: lists what would be written, writes
     nothing. confirm=True writes flash and resets the Pico; refused while the
     ESP reports a running profile. Both ELFs must come from the same build
     (bootloader/build/saftyfw_bootloader.elf, build/SaftyFW_slotA.elf). A dirty
     or non-HEAD slot image is refused unless allow_stale=True; a bootloader vs
-    slot commit mismatch is always refused. Seeding of the
-    metadata sector is a separate step (section 11 step 2)."""
+    slot commit mismatch is always refused."""
     root = debug_probe._safty_fw_root()
     boot_elf, slot_elf = pico_two_slot.default_elf_paths(root)
     head = pico_image_freshness.git_saftyfw_scoped_head(Path(debug_probe._repo_root()))
