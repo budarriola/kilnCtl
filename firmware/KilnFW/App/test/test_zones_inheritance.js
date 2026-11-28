@@ -430,12 +430,24 @@ function tcParams(params) {
   const current = { zones: [{ tc_type: 9 }, { tc_type: 9 }, { tc_type: 9 }, { tc_type: 7 }] };
   const by = tcParams(runChannelTypeFanout([
     { i: 1, thermoMask: 0b0100, terminal: 3, terminalTcType: 7 },
-    { i: 3, thermoMask: 0b1000, terminal: 3, terminalTcType: 7 },
+    { i: 3, thermoMask: 0b0010, terminal: 3, terminalTcType: 7 },
   ], 4, current));
   assert(by['1'] === '7', 'inheriting zone 1 (on TC2) posts the terminal type under z1_tctype');
   assert(by['3'] === '7', 'terminal zone 3 posts its own type under z3_tctype');
   assert(by['2'] === '9', 'z2_tctype (zone 2 not rendered) is echoed back unchanged, not written for the zone 1 channel');
   assert(by['0'] === '9', 'z0_tctype (zone 0 not rendered) is echoed back unchanged');
+})();
+
+// A J7 zone's type group is hidden, so it is never a tc-group source: zone 0 on J7 (stored type S=5),
+// zone 1 on TC1 inheriting "same as zone 0" must post zone 1's OWN type, not zone 0's hidden one.
+(function testJ7TerminalIsNeverATypeSource() {
+  const current = { zones: [{ tc_type: 5 }, { tc_type: 3 }, { tc_type: 3 }] };
+  const by = tcParams(runChannelTypeFanout([
+    { i: 0, thermoMask: 0b1000, terminal: 0, terminalTcType: 5 },
+    { i: 1, thermoMask: 0b0010, terminal: 0, terminalTcType: 5 },
+  ], 3, current));
+  assert(by['1'] === '3', 'zone 1 inheriting from a J7 zone 0 posts its own type, not the hidden J7 type (got ' + by['1'] + ')');
+  assert(by['0'] === '5', 'the J7 zone itself still posts its own stored select');
 })();
 
 (function testZoneOnTc2PostsItsOwnZoneKey() {

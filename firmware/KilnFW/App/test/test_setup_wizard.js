@@ -1582,13 +1582,31 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(ctx2.step2CountUnapplied(1) === false, 'LOW-6: count equal to the rendered cards is applied');
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
   assert(/if \(step2CountUnapplied\(thermoCountNow\)\) \{\s*rebuild\(thermoCountNow\);[\s\S]{0,300}?return;[\s\S]{0,400}?validateStep2\(thermoCountNow/.test(wsrc), 'LOW-6: Save rebuilds the cards and stops before validating when the count is unapplied');
-  assert(/thermo_mask: step2DefaultThermoMask\(i, n, zones\)/.test(wsrc), 'LOW-5: rebuild() uses step2DefaultThermoMask for new zones');
+  assert(/step2EffectiveMasks\(n, base, validCount\)/.test(wsrc), 'LOW-5: rebuild() uses step2EffectiveMasks for new zones');
+  // LOW-a: the real GET always returns 3 zone entries; a zone grown past the stored count must not reuse a hidden zone's mask.
+  const three = [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }];
+  const eff = ctx.step2EffectiveMasks(2, three, 1);
+  assert(eff[0] === 1 && eff[1] === 2, 'LOW-a: grown zone 2 (index 1) with stored count 1 gets TC1, not clashing TC0 (' + eff.join(',') + ')');
+  const eff2 = ctx.step2EffectiveMasks(3, [{ thermo_mask: 2 }, { thermo_mask: 2 }, { thermo_mask: 2 }], 1);
+  assert(eff2[0] === 2 && eff2[1] === 1 && eff2[2] === 4, 'LOW-a: grown zones skip a used channel (' + eff2.join(',') + ')');
+  const eff3 = ctx.step2EffectiveMasks(2, [{ thermo_mask: 16 }, { thermo_mask: 3 }], 2);
+  assert(eff3[0] === 1 && eff3[1] === 2, 'LOW-a: non-single-bit stored masks get defaults (' + eff3.join(',') + ')');
+  const v16 = ctx.validateStep2(2, [{ thermo_mask: 16 }, { thermo_mask: 16 }]);
+  assert(!/TC4/.test(v16.errors.join(' ')), 'INFO: mask 16 never prints TC4');
+  // LOW-c: rebuild() merges the cards already on screen so name/TC edits survive an unapplied count change.
+  assert(/var base = step2ReadCurrentZones\(kept, zones\);/.test(wsrc) && /document\.querySelectorAll\('#stepBody2 \.zonecard'\)\.length;\s*var kept/.test(wsrc), 'LOW-c: rebuild() reads the rendered cards before redrawing');
+  // LOW-e: zero zones refused up front.
+  assert(/function submitZonesConfig\(data, liveZones, extraParams\) \{[\s\S]{0,400}?\(data\.thermo_count \|\| 0\) >= 1[\s\S]{0,200}?At least one zone is required/.test(wsrc), 'LOW-e: submitZonesConfig front-checks thermo_count >= 1 (source)');
+  const ctx4 = loadPageScript(noopFetch);
+  ctx4.submitZonesConfig({ thermo_count: 0, zones: [] }, []).then(() => assert(false, 'LOW-e: zero zones must reject'), (e) => {
+    assert(/at least one zone is required -- set the zone count on the zones page/i.test(e.message), 'LOW-e: zero zones refused with a clear message (' + e.message + ')');
+  });
   // INFO-2: submitZonesConfig refuses a legacy zero/multi-bit mask before posting, naming the zone.
   let posted = false;
   const ctx3 = loadPageScript(makeFetch((u, o) => { if (o && o.method === 'POST') posted = true; return { ok: true, status: 200, body: {} }; }));
   const bad = { thermo_count: 2, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 1 }, { thermo_mask: 3 }] };
   ctx3.submitZonesConfig(bad, bad.zones).then(() => assert(false, 'INFO-2: multi-bit mask must reject'), (e) => {
-    assert(/Zone 2 must use exactly one thermocouple -- fix it on the zones page/.test(e.message) && !posted, 'INFO-2: multi-bit mask refused before the POST, zone 2 named (' + e.message + ')');
+    assert(/Zone 2 must use exactly one thermocouple -- fix it on the zones page \(\/settings\/zones\) or in wizard step 2/.test(e.message) && !posted, 'INFO-2: multi-bit mask refused before the POST, zone 2 named (' + e.message + ')');
   });
   const zero = { thermo_count: 1, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 0 }] };
   ctx3.submitZonesConfig(zero, zero.zones).then(() => assert(false, 'INFO-2: zero mask must reject'), (e) => {

@@ -182,6 +182,59 @@ function stub(value) {
     const smsg = (sr.els.msg && sr.els.msg.textContent) || '';
     ok(sposts.length === 0 && /zone 1 must use exactly one thermocouple -- fix it on the zones page/.test(smsg), 'safety_config refuses stored mask ' + bad + ' before POST (' + smsg + ')');
   }
+  /* LOW-d: valid single masks 1 and 8 post exactly once, carrying z0_thermo_mask=<m>. LOW-e: zero zones refused. */
+  const safetyRun = async (label, zonesJson, expectPost, re) => {
+    const shtml = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
+    const sre = /<script>([\s\S]*?)<\/script>/g;
+    let sm, slast = null;
+    while ((sm = sre.exec(shtml)) !== null) if (sm[1].indexOf("getElementById('save')") >= 0) slast = sm[1];
+    const sposts = [];
+    const zd = stub('0');
+    const sx = {
+      fetch(url, init) {
+        if (url.indexOf('/api/zones') === 0) {
+          if (init && init.method === 'POST') { sposts.push(init.body); return Promise.resolve(jsonResp({ ok: true })); }
+          return Promise.resolve(jsonResp(zonesJson));
+        }
+        return new Promise(() => {});
+      },
+      setInterval() { return 0; }, clearInterval() {}, kcIsAuthCancelled: () => false,
+      kcEscapeHtml: (x) => String(x), matchMedia: () => ({ matches: false }), addEventListener() {},
+    };
+    const sr = runPageScript('<script>' + slast + '</script>', { extra: sx, groups: { '#zones .zone': zonesJson.thermo_count ? [zd] : [], '#profiles .zone': [] } });
+    await flush();
+    sr.els.save.fire('click');
+    await flush();
+    const smsg = (sr.els.msg && sr.els.msg.textContent) || '';
+    if (expectPost) ok(sposts.length === 1 && sposts[0].split('&').indexOf('z0_thermo_mask=' + expectPost) >= 0, label + ' (' + sposts.length + ' posts)');
+    else ok(sposts.length === 0 && re.test(smsg), label + ' (' + smsg + ')');
+  };
+  for (const good of [1, 8]) {
+    await safetyRun('safety_config posts stored mask ' + good + ' exactly once as z0_thermo_mask=' + good,
+      { thermo_count: 1, relay_count: 1, zones: [{ thermo_mask: good, name: 'a' }], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, good);
+  }
+  await safetyRun('safety_config refuses thermo_count 0 before POST',
+    { thermo_count: 0, relay_count: 0, zones: [], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, 0,
+    /at least one zone is required -- set the zone count on the zones page/);
+  const shtmlAll = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
+  ok(/'<h3>Zone ' \+ \(i \+ 1\)/.test(shtmlAll), 'safety_config zone headings are 1-based');
+  /* LOW-b: zones page headings and toggles are 1-based. */
+  ok(/<h2>Zone ' \+ \(i \+ 1\) \+ '<\/h2>/.test(html), 'zone card heading is 1-based');
+  ok(/' Zone ' \+ \(i \+ 1\)/.test(html), 'zone enable toggle label is 1-based');
+  ok(/Also updated zone' \+ \(dependents.length > 1 \? 's' : ''\) \+ ' ' \+ dependents.map\(function \(d\) \{ return d \+ 1; \}\)/.test(html), 'Also updated message is 1-based');
+  ok(/if \(\(z\.thermo_mask \|\| 0\) !== effMasks\[i\]\) \{ z = Object\.assign\(\{\}, z, \{ thermo_mask: effMasks\[i\] \}\)/.test(html) && /thermo_mask: effMasks\[i\], cal_offset_c/.test(html), 'renderZones applies the effective masks to rendered zones');
+  /* INFO: reboot note near Save. */
+  ok(/takes effect on the MAX31856 chip only after the board reboots/.test(html), 'zones page says a TC/type change needs a reboot');
+  /* LOW-a: with the real 3-entry GET, a grown zone never reuses a hidden zone's mask. */
+  const threeZones = [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }];
+  const e1 = sbx.kzEffectiveMasks(2, threeZones, 1);
+  ok(e1[0] === 1 && e1[1] === 2, 'stored count 1 grown to 2: zone 2 gets TC1 (' + e1.join(',') + ')');
+  const e2 = sbx.kzEffectiveMasks(3, [{ thermo_mask: 2 }, { thermo_mask: 2 }, { thermo_mask: 2 }], 1);
+  ok(e2[0] === 2 && e2[1] === 1 && e2[2] === 4, 'grown zones skip a channel a visible zone holds (' + e2.join(',') + ')');
+  const e3 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 3 }, { thermo_mask: 16 }], 2);
+  ok(e3[0] === 1 && e3[1] === 2, 'non-single-bit stored masks get defaults (' + e3.join(',') + ')');
+  const e4 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }], 2);
+  ok(e4[0] === 8 && e4[1] === 1, 'valid stored masks incl. J7 are kept (' + e4.join(',') + ')');
   /* B1/B5: two zones ticking the same relay bit must not POST; the inline error names both zones. */
   const mkZone = (checked) => {
     const z = stub('0');

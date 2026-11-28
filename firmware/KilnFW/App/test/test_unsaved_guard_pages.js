@@ -83,7 +83,7 @@ function boot(file, marker, routes, extraOpts) {
 (async () => {
   /* ---- safety_config ---- */
   {
-    const zonesJson = { thermo_count: 0, relay_count: 0, zones: [], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 };
+    const zonesJson = { thermo_count: 1, relay_count: 1, zones: [{ thermo_mask: 1, name: 'a' }], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 };
     const r = boot('safety_config_page.html', "getElementById('save')", {
       '/api/zones': (init) => (init.method === 'POST' ? jsonResp({ ok: true }) : jsonResp(zonesJson)),
     });
@@ -211,9 +211,11 @@ function boot(file, marker, routes, extraOpts) {
 
   /* ---- M4-M7 / L2-L3: a FAILED save keeps the guard; an edit typed during an in-flight save keeps it too ---- */
   const zonesGet = { thermo_count: 0, relay_count: 0, max_simultaneous_relays: 0, zones: [], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 };
+  /* safety_config refuses a save with no zone (owner 2026-11-28), so its fixture carries one valid zone. */
+  const safetyZonesGet = Object.assign({}, zonesGet, { thermo_count: 1, relay_count: 1, max_simultaneous_relays: 1, zones: [{ thermo_mask: 1, name: 'a' }] });
   const variants = [
     { name: 'safety_config', file: 'safety_config_page.html', marker: "getElementById('save')", edit: 'pcLink', ev: 'input', btn: 'save',
-      route: '/api/zones', get: zonesGet },
+      route: '/api/zones', get: safetyZonesGet },
     { name: 'settings_display', file: 'settings_display_page.html', marker: 'kcDpBrightness', edit: 'kcDpTimeout', ev: 'change', btn: 'kcDpSave',
       route: '/api/settings/display_power', get: { brightness_percent: 50, timeout_setting: 0, keep_on_while_firing: false, display_on_error: false } },
     { name: 'zones', file: 'zones_page.html', marker: 'zonesFormDirty', edit: 'thermoCount', ev: 'change', btn: 'saveBtn',

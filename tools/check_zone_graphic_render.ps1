@@ -158,7 +158,7 @@ function status(opts) {
   var c = cfg(3);
   c.zones = c.zones.filter(function (z) { return z.index !== 1; });
   var out = renderKilnGraphicHtml(c, status());
-  must(out.indexOf('z1 Zone 1 (not reported)') >= 0,
+  must(out.indexOf('z1 Zone 2 (not reported)') >= 0,
     'a zone the response never described must be labelled "not reported"');
 })();
 (function () {

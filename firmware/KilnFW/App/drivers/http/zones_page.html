@@ -433,6 +433,7 @@ Advanced -- it is not one of that page's four guided questions.</p>
 <div id="zones"><p class="empty">Loading&hellip;</p></div>
 
 <button id="saveBtn" type="button">Save</button>
+<p class="hint" id="tcRebootNote">A change to a zone's thermocouple or thermocouple type takes effect on the MAX31856 chip only after the board reboots.</p>
 <p id="msg"></p>
 
 <!-- ROADMAP.md "Visually simplify the Thermocouples & Zones web page",
@@ -653,6 +654,23 @@ function kzDefaultThermoMask(i, thermoCount, zones) {
   }
   for (var b = 0; b < 3; b++) { if (!(used & (1 << b))) return 1 << b; }
   return 0;
+}
+/* Effective thermo_mask per visible zone. /api/zones always returns 3 zone entries, so a zone grown past
+ * the stored thermo_count would reuse a hidden zone's stored mask. Zones at index >= storedCount, or whose
+ * stored mask is not a single bit (1, 2, 4, 8), get the default instead (never a TC another visible zone has). */
+function kzEffectiveMasks(thermoCount, zones, storedCount) {
+  var eff = [], used = 0, i, m;
+  zones = zones || [];
+  for (i = 0; i < thermoCount; i++) {
+    m = (i < storedCount && zones[i]) ? (zones[i].thermo_mask || 0) : 0;
+    if (m === 1 || m === 2 || m === 4 || m === 8) { eff[i] = m; used |= m; } else { eff[i] = -1; }
+  }
+  for (i = 0; i < thermoCount; i++) {
+    if (eff[i] !== -1) continue;
+    eff[i] = 0;
+    for (var b = 0; b < 3; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
+  }
+  return eff;
 }
 function kzThermoBit(m) { return (m === 8) ? 3 : (m === 4 ? 2 : (m === 2 ? 1 : 0)); }
 function kzThermoName(bit) { return bit === 3 ? 'the safety thermocouple (J7)' : 'thermocouple TC' + bit; }
@@ -887,7 +905,7 @@ function renderKilnGraphicHtml(z, st) {
     for (k = 0; k < z.zones.length; k++) { if (z.zones[k] && z.zones[k].index === i) zi = z.zones[k]; }
     /* A zone the response never described is UNKNOWN throughout -- emphatically
        NOT filled in from renderZones()'s form default. */
-    var name = (zi && kgKnown(zi, 'name') && zi.name) ? zi.name : ('Zone ' + i);
+    var name = (zi && kgKnown(zi, 'name') && zi.name) ? zi.name : ('Zone ' + (i + 1));
     var heat = zi ? kgMask(zi, 'relay_mask') : { state: 'unknown', bits: [], text: '?' };
     var tc = zi ? kgMask(zi, 'thermo_mask') : { state: 'unknown', bits: [], text: '?' };
 
@@ -902,12 +920,12 @@ function renderKilnGraphicHtml(z, st) {
     var bx = 345, by = y + 70, ci;
     if (tc.state === 'unknown') {
       s += kgBadge(bx, by, 'unknown', 'Thermocouple assignment unknown',
-        'The board did not report a thermo_mask for zone ' + i + '. That is NOT "no channel ' +
+        'The board did not report a thermo_mask for zone ' + (i + 1) + '. That is NOT "no channel ' +
         'assigned": this page cannot tell which channel drives the zone, so it assumes nothing.');
       bx += 26;
     } else if (tc.state === 'none') {
       s += kgBadge(bx, by, 'warn', 'No thermocouple channel assigned',
-        'Zone ' + i + ' has an empty thermo_mask, which is a misconfiguration: every zone needs exactly ' +
+        'Zone ' + (i + 1) + ' has an empty thermo_mask, which is a misconfiguration: every zone needs exactly ' +
         'one thermocouple. It has no control temperature until one is chosen. A stored configuration value, not a sensor fault.');
       bx += 26;
     } else {
@@ -923,11 +941,11 @@ function renderKilnGraphicHtml(z, st) {
     }
     if (heat.state === 'none') {
       s += kgBadge(bx, by, 'warn', 'No relay assigned',
-        'Zone ' + i + ' has an empty relay_mask, so nothing heats it. Stored configuration, not a fault.');
+        'Zone ' + (i + 1) + ' has an empty relay_mask, so nothing heats it. Stored configuration, not a fault.');
       bx += 26;
     } else if (heat.state === 'unknown') {
       s += kgBadge(bx, by, 'unknown', 'Heater relays unknown',
-        'The response did not report a relay_mask for zone ' + i + ', so nothing is assumed about it.');
+        'The response did not report a relay_mask for zone ' + (i + 1) + ', so nothing is assumed about it.');
       bx += 26;
     }
     /* The heater-load badge ships DORMANT and labelled "not measured": it has
@@ -938,7 +956,7 @@ function renderKilnGraphicHtml(z, st) {
     var measured = (zi && kgKnown(zi, 'normal_current_measured')) ? !!zi.normal_current_measured : null;
     if (measured === true && typeof z.ct_warn_mask === 'number' && (z.ct_warn_mask & (1 << i))) {
       s += kgBadge(bx, by, 'warn', 'Heater load disagrees with the measured normal',
-        'Zone ' + i + ' is commanded on and its live current disagrees with its measured normal of ' +
+        'Zone ' + (i + 1) + ' is commanded on and its live current disagrees with its measured normal of ' +
         (kgKnown(zi, 'normal_current_a') ? zi.normal_current_a + ' A' : 'an unreported value') + '. ' +
         'A warning, never a trip: the CT may simply be on the wrong jack.');
     } else if (measured === false) {
@@ -1692,7 +1710,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
       '<p class="hint onoffcycles"></p>' +
     '</div>';
   var bodyHtml =
-    '<h2>Zone ' + i + '</h2>' +
+    '<h2>Zone ' + (i + 1) + '</h2>' +
     '<label>Name</label><input type="text" class="name" maxlength="15" value="' + window.kcEscapeHtml(z.name || '') + '">' +
     zoneTypeHtml +
     '<label>Relays in this zone</label><div class="relaybits">' + relayHtml + '</div>' +
@@ -2362,7 +2380,7 @@ function renderZoneEnableToggles() {
     cb.dataset.zoneIndex = String(i);
     cb.addEventListener('change', onZoneEnableToggleChanged);
     label.appendChild(cb);
-    label.appendChild(document.createTextNode(' Zone ' + i +
+    label.appendChild(document.createTextNode(' Zone ' + (i + 1) +
       (current.zones && current.zones[i] && current.zones[i].name ? ' (' + current.zones[i].name + ')' : '')));
     el.appendChild(label);
   }
@@ -2401,12 +2419,14 @@ function renderZones() {
     renderAuxOutputs();
     return;
   }
+  var effMasks = kzEffectiveMasks(thermoCount, current.zones, current.thermo_count || 0);
   for (var i = 0; i < thermoCount; i++) {
     /* A newly grown zone defaults to the lowest of TC0..TC2 not used by another zone, else to the
      * "Choose one..." placeholder (never a thermocouple another zone already owns). */
-    var z = current.zones[i] || { name: '', relay_mask: 0, thermo_mask: kzDefaultThermoMask(i, thermoCount, current.zones), cal_offset_c: 0, pid_kp: 0, pid_ki: 0, pid_kd: 0, max_ramp_c_per_hr: 0, sanity_rate_c_per_min: 0, coil_power_w: 0, control_mode: 0, max_temp_c: 0, min_temp_c: -20, heater_window_ms: 0, heater_min_on_ms: 0, heater_min_off_ms: 0, cross_zone_max_delta_c: 0, model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0, guard_wrong_dir_window_s: 0, guard_wrong_dir_rate_c_per_min: 0, guard_off_settle_s: 0, guard_runaway_rate_c_per_min: 0, guard_runaway_margin_c: 0, guard_drift_period_s: 0, guard_sensor_fault_debounce_ticks: 0, guard_frozen_window_s: 0, timing_profile: 0, tc_type: 3 /* Type K, matching MAX31856.c's/the NVS migration's default */,
+    var z = current.zones[i] || { name: '', relay_mask: 0, thermo_mask: effMasks[i], cal_offset_c: 0, pid_kp: 0, pid_ki: 0, pid_kd: 0, max_ramp_c_per_hr: 0, sanity_rate_c_per_min: 0, coil_power_w: 0, control_mode: 0, max_temp_c: 0, min_temp_c: -20, heater_window_ms: 0, heater_min_on_ms: 0, heater_min_off_ms: 0, cross_zone_max_delta_c: 0, model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0, guard_wrong_dir_window_s: 0, guard_wrong_dir_rate_c_per_min: 0, guard_off_settle_s: 0, guard_runaway_rate_c_per_min: 0, guard_runaway_margin_c: 0, guard_drift_period_s: 0, guard_sensor_fault_debounce_ticks: 0, guard_frozen_window_s: 0, timing_profile: 0, tc_type: 3 /* Type K, matching MAX31856.c's/the NVS migration's default */,
       fuzzy_strength_pct: 30, /* coupling_c0.. omitted: zoneBlock() defaults each missing cell to 0 */
       settings_source: (i === 0 ? 255 : 0) /* zones_http.c's ZONE_SETTINGS_SOURCE_CUSTOM; PID_EXPANSION_PLAN.md 3.5's "default same as zone 0" */ };
+    if ((z.thermo_mask || 0) !== effMasks[i]) { z = Object.assign({}, z, { thermo_mask: effMasks[i] }); }
     var zdiv = zoneBlock(z, i, relayCount, thermoCount);
     el.appendChild(zdiv);
     updateOnOffCycles(zdiv);
@@ -2507,7 +2527,7 @@ function renderCtWarnings(ctWarnMask, zones) {
   var lines = [];
   for (var i = 0; i < (zones ? zones.length : 0); i++) {
     if (ctWarnMask & (1 << i)) {
-      var name = (zones[i] && zones[i].name) ? zones[i].name : ('Zone ' + i);
+      var name = (zones[i] && zones[i].name) ? zones[i].name : ('Zone ' + (i + 1));
       lines.push(window.kcEscapeHtml(name));
     }
   }
@@ -3015,7 +3035,12 @@ document.getElementById('saveBtn').addEventListener('click', function () {
      when inheriting. Zones whose block is not rendered echo the stored value back unchanged. */
   var channelType = {};
   zoneInfo.forEach(function (info) {
-    var tstack = zoneDiv(info.terminal).querySelector('.customStack');
+    /* A J7 zone's type group is hidden (the type is set on the safety processor), so it is never a
+       tc-group source: a zone inheriting from a J7 terminal posts its OWN select instead. */
+    var termInfo = null;
+    zoneInfo.forEach(function (t) { if (t.i === info.terminal) termInfo = t; });
+    var srcIdx = (info.terminal !== info.i && termInfo && termInfo.thermoMask === 8) ? info.i : info.terminal;
+    var tstack = zoneDiv(srcIdx).querySelector('.customStack');
     channelType[info.i] = tstack.querySelector('.tctype').value;
   });
   for (var c2 = 0; c2 < thermoCount; c2++) {
@@ -3107,7 +3132,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     relayMaskTouched = false;
     document.getElementById('relayResweepMsg').hidden = true;
     msg.textContent = 'Saved.' + (resweep ? ' Relay assignment changed: re-run Measure Normal Current so each current transformer is matched to its relay.' : '') + (dependents.length
-      ? ' Also updated zone' + (dependents.length > 1 ? 's' : '') + ' ' + dependents.join(', ') +
+      ? ' Also updated zone' + (dependents.length > 1 ? 's' : '') + ' ' + dependents.map(function (d) { return d + 1; }).join(', ') +
         ' from ' + (dependents.length > 1 ? 'their' : 'its') + ' settings source.'
       : '');
     if (zonesEditSeq !== savedZonesEditSeq) {
@@ -3234,7 +3259,7 @@ function auxZoneNames() {
   var names = [];
   var n = parseInt(document.getElementById('thermoCount').value, 10) || 0;
   for (var i = 0; i < n; i++) {
-    names.push((current.zones && current.zones[i] && current.zones[i].name) || ('Zone ' + i));
+    names.push((current.zones && current.zones[i] && current.zones[i].name) || ('Zone ' + (i + 1)));
   }
   return names;
 }
@@ -3379,7 +3404,7 @@ function populateAutotuneZones() {
     if (current.zones[i] && current.zones[i].zone_type === 1) continue;
     var opt = document.createElement('option');
     opt.value = i;
-    opt.textContent = 'Zone ' + i + ((current.zones[i] && current.zones[i].name) ? ' (' + current.zones[i].name + ')' : '');
+    opt.textContent = 'Zone ' + (i + 1) + ((current.zones[i] && current.zones[i].name) ? ' (' + current.zones[i].name + ')' : '');
     sel.appendChild(opt);
   }
   if (prev !== '' && thermoCount > 0) sel.value = prev;
@@ -3882,11 +3907,11 @@ function renderRga(rga) {
 
   var z = rga.zones;
   var html = '<table class="coupling"><tr><th>&Lambda;</th>';
-  for (var c = 0; c < rga.n; c++) html += '<th>zone ' + z[c] + '</th>';
+  for (var c = 0; c < rga.n; c++) html += '<th>zone ' + (z[c] + 1) + '</th>';
   html += '</tr>';
   var worst = null;          /* diagonal element furthest from 1, in either direction */
   for (var i = 0; i < rga.n; i++) {
-    html += '<tr><th>zone ' + z[i] + '</th>';
+    html += '<tr><th>zone ' + (z[i] + 1) + '</th>';
     for (var j = 0; j < rga.n; j++) {
       var v = rga.lambda[i][j];
       if (i === j) {
@@ -3907,20 +3932,20 @@ function renderRga(rga) {
   var cls, msg;
   if (worst.v < 0) {
     cls = 'verdict-bad';
-    msg = 'Zone ' + worst.zone + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', which is <b>negative</b>. ' +
+    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', which is <b>negative</b>. ' +
           'With the other zones also regulating, turning this zone’s heat up ends up pushing it the ' +
           'wrong way. Independent per-zone PID is the wrong arrangement for this kiln -- expect the zones ' +
           'to hunt against each other rather than settle.';
   } else if (worst.v < RGA_STRONG_LO || worst.v > RGA_STRONG_HI) {
     cls = 'verdict-bad';
-    msg = 'Zone ' + worst.zone + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', well outside ' +
+    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', well outside ' +
           RGA_STRONG_LO.toFixed(1) + '–' + RGA_STRONG_HI.toFixed(1) + '. These zones are strongly ' +
           'coupled: each loop is largely correcting for what its neighbours just did. Per-zone PID will ' +
           'still fire the kiln, but expect sluggish settling and zones that overshoot when a neighbour ' +
           'changes. Tune conservatively and don’t chase the last few degrees of zone-to-zone spread.';
   } else if (Math.abs(worst.v - 1) > RGA_INDEPENDENT_TOL) {
     cls = 'verdict-warn';
-    msg = 'Zone ' + worst.zone + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', outside the ' +
+    msg = 'Zone ' + (worst.zone + 1) + ' reads &Lambda; = ' + worst.v.toFixed(2) + ', outside the ' +
           (1 - RGA_INDEPENDENT_TOL).toFixed(2) + '–' + (1 + RGA_INDEPENDENT_TOL).toFixed(2) +
           ' band. The zones do influence each other noticeably, but each one is still mostly its own ' +
           'heater’s business. Per-zone PID is fine; just tune it a little gently.';
@@ -4006,13 +4031,13 @@ function renderTuningQuality(zones) {
     '<th class="num" title="Bumped every time this zone\'s record is (re)written -- a cheap run counter, not a wall-clock time">Seq</th></tr>';
   zones.forEach(function (z, i) {
     if (!z.tuning_valid) {
-      html += '<tr><td>Zone ' + i + '</td><td colspan="6" class="empty">Unknown -- never autotuned, or ' +
+      html += '<tr><td>Zone ' + (i + 1) + '</td><td colspan="6" class="empty">Unknown -- never autotuned, or ' +
         'gains changed since (manual edit, adaptive re-tune, or restore).</td></tr>';
       return;
     }
     var deg = '°C';
     var extrap = z.tuning_rise_inf_c - z.tuning_raw_rise_c;
-    html += '<tr><td>Zone ' + i + '</td>' +
+    html += '<tr><td>Zone ' + (i + 1) + '</td>' +
       '<td>' + (TUNING_METHOD_NAMES[z.tuning_method] || 'unknown') + '</td>' +
       '<td>' + (TUNING_RULE_NAMES[z.tuning_rule] || 'unknown') + '</td>' +
       '<td>' + yesNo(z.tuning_settled) + ' / ' + yesNo(z.tuning_extrapolation_converged) + ' / ' +
@@ -4199,10 +4224,10 @@ function pollCouplingMatrix() {
     }
 
     html += '<table class="coupling"><tr><th>step zone \\ response at</th>';
-    for (var j = 0; j < n; j++) html += '<th>zone ' + j + '</th>';
+    for (var j = 0; j < n; j++) html += '<th>zone ' + (j + 1) + '</th>';
     html += '</tr>';
     for (var i = 0; i < n; i++) {
-      html += '<tr><th>zone ' + i + '</th>';
+      html += '<tr><th>zone ' + (i + 1) + '</th>';
       for (var jj = 0; jj < n; jj++) {
         var c = byIJ[i + ',' + jj];
         if (c && c.valid) {
@@ -4214,7 +4239,7 @@ function pollCouplingMatrix() {
           // measured"/"broken"). title gives the same explanation as a
           // hover tooltip for an operator who lands on one cell and wants
           // to know why, without repeating the whole paragraph n^2 times.
-          html += '<td class="empty" title="Zone ' + i + ' has not been autotuned and accepted yet -- ' +
+          html += '<td class="empty" title="Zone ' + (i + 1) + ' has not been autotuned and accepted yet -- ' +
                   'this cell fills in once it is.">not measured</td>';
         }
       }
@@ -4309,7 +4334,7 @@ function pollAdaptiveTune() {
       var revertHtml = z.revert_available
         ? '<button type="button" class="adaptivetunerevert" data-zone="' + i + '">Revert</button>'
         : '<span class="hint">nothing to revert</span>';
-      html += '<tr><td>Zone ' + i + name + '</td>' +
+      html += '<tr><td>Zone ' + (i + 1) + name + '</td>' +
               '<td><label><input type="checkbox" class="adaptivetunebit" data-zone="' + i + '"' +
               (z.enabled ? ' checked' : '') + '> ' + (z.enabled ? 'On' : 'Off (default)') + '</label></td>' +
               '<td>' + z.observation_count + ' held' +

@@ -652,7 +652,9 @@ function validateStep2(thermoCount, zones) {
   // "thermocouple N is assigned to zone X and zone Y"; tell the operator before the POST).
   for (var a = 0; a < thermoCount; a++) {
     for (var b = a + 1; b < thermoCount; b++) {
-      var both = ((zones[a] || {}).thermo_mask || 0) & ((zones[b] || {}).thermo_mask || 0);
+      var ma = (zones[a] || {}).thermo_mask || 0, mb = (zones[b] || {}).thermo_mask || 0;
+      if (!(ma === 1 || ma === 2 || ma === 4 || ma === 8) || !(mb === 1 || mb === 2 || mb === 4 || mb === 8)) continue;
+      var both = ma & mb;
       if (both) {
         var shch = 0;
         while (!((both >> shch) & 1)) shch++;
@@ -809,7 +811,7 @@ function zonesThermoMaskProblem(data, liveZones) {
     var z = (liveZones && liveZones[i]) || (data.zones && data.zones[i]) || {};
     var m = z.thermo_mask || 0;
     if (!(m === 1 || m === 2 || m === 4 || m === 8)) {
-      return 'Zone ' + (i + 1) + ' must use exactly one thermocouple -- fix it on the zones page (/settings/zones).';
+      return 'Zone ' + (i + 1) + ' must use exactly one thermocouple -- fix it on the zones page (/settings/zones) or in wizard step 2.';
     }
   }
   return '';
@@ -825,6 +827,9 @@ function zonesThermoMaskProblem(data, liveZones) {
 function submitZonesConfig(data, liveZones, extraParams) {
   // Front check: the firmware refuses a zero or multi-bit thermo_mask with a 400 ("each zone needs
   // exactly one thermocouple"); name the zone and point at the zones page instead of echoing it.
+  if (!((data.thermo_count || 0) >= 1)) {
+    return Promise.reject(new Error('At least one zone is required -- set the zone count on the zones page.'));
+  }
   var tcProblem = zonesThermoMaskProblem(data, liveZones);
   if (tcProblem) return Promise.reject(new Error(tcProblem));
   var params = [
@@ -2127,6 +2132,24 @@ function step2DefaultThermoMask(i, n, zones) {
   return 0;
 }
 
+/* Effective thermo_mask for each of the n rows. /api/zones always returns 3 zone entries, so a zone at
+ * index >= validCount (newly grown) would otherwise reuse a hidden zone's stored mask. Rows >= validCount,
+ * or whose mask is not a single bit (1, 2, 4, 8), get the lowest of TC0..TC2 no other row uses. */
+function step2EffectiveMasks(n, zones, validCount) {
+  var eff = [], used = 0, i, m;
+  zones = zones || [];
+  for (i = 0; i < n; i++) {
+    m = (i < validCount && zones[i]) ? (zones[i].thermo_mask || 0) : 0;
+    if (m === 1 || m === 2 || m === 4 || m === 8) { eff[i] = m; used |= m; } else { eff[i] = -1; }
+  }
+  for (i = 0; i < n; i++) {
+    if (eff[i] !== -1) continue;
+    eff[i] = 0;
+    for (var b = 0; b < THERMO_COUNT_MAX; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
+  }
+  return eff;
+}
+
 function step2ZoneRowHtml(i, z) {
   /* One zone, one thermocouple (owner 2026-11-28): a single choice among TC0..TC2 and the safety
    * processor's J7 thermocouple (thermo_mask bit 3). A legacy zero or multi-bit mask shows the
@@ -2217,8 +2240,16 @@ function renderStep2() {
     function rebuild(n) {
       var zdiv = document.getElementById('s2zones');
       var html2 = '';
+      /* Cards already on screen keep the operator's name/TC edits; only newly added rows come from the GET. */
+      var rendered = document.querySelectorAll('#stepBody2 .zonecard').length;
+      var kept = Math.min(rendered, n);
+      var base = step2ReadCurrentZones(kept, zones);
+      for (var bi = kept; bi < n; bi++) { base.push(zones[bi] || {}); }
+      var validCount = rendered > 0 ? kept : thermoCount;
+      var eff = step2EffectiveMasks(n, base, validCount);
       for (var i = 0; i < n; i++) {
-        html2 += step2ZoneRowHtml(i, zones[i] || { name: '', thermo_mask: step2DefaultThermoMask(i, n, zones), max_temp_c: 0, max_ramp_c_per_hr: 0 });
+        var rz = base[i] || {};
+        html2 += step2ZoneRowHtml(i, { name: rz.name || '', thermo_mask: eff[i], max_temp_c: rz.max_temp_c, max_ramp_c_per_hr: rz.max_ramp_c_per_hr });
       }
       zdiv.innerHTML = html2;
       step2PollLive();

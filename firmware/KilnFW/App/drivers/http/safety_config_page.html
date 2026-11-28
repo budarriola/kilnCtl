@@ -266,7 +266,7 @@ function renderZones() {
     var div = document.createElement('div');
     div.className = 'zone';
     div.dataset.index = i;
-    var html = '<h3>Zone ' + i + (z.name ? ' &mdash; ' + esc(z.name) : '') + '</h3>' +
+    var html = '<h3>Zone ' + (i + 1) + (z.name ? ' &mdash; ' + esc(z.name) : '') + '</h3>' +
                '<label>Timing profile</label>' +
                '<select class="tprofile">' + profileOptionsHtml(z.timing_profile || 0) + '</select>';
     div.innerHTML = html;
@@ -348,6 +348,10 @@ document.getElementById('save').addEventListener('click', function () {
 
   var ok = true;
   var badTcZone = 0;
+  if (!((current.thermo_count || 0) >= 1)) {
+    msg.textContent = 'Not saved: at least one zone is required -- set the zone count on the zones page.';
+    return;
+  }
 
   document.querySelectorAll('#profiles .zone').forEach(function (div) {
     var idx = parseInt(div.dataset.index, 10);
