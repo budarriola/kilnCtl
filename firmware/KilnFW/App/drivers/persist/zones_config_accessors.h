@@ -1217,8 +1217,14 @@ bool zones_config_save_now(void);
  * the same import). Returns false (no cycle) with *out_cycle_zone untouched
  * if out_cycle_zone is NULL or no cycle exists; otherwise returns true and,
  * if out_cycle_zone is non-NULL, names one zone that sits on a cycle.
- * Read-only -- never writes to the live config; callers still run their
- * commit loop (calling zones_config_set_settings_source() per entry) only
+ * `thermo_count` is the EFFECTIVE zone count to walk (the backup's topology
+ * when it is applied, else the live count; clamped to MAX31856_CHANNEL_COUNT),
+ * NOT the live count: that is 0 on a factory board and would skip the walk.
+ * Live slots at or above the LIVE count (not yet opened, raw 0 on a factory
+ * board) are treated as Custom unless the caller overrides them.
+ * Read-only -- never writes to the live config; callers then run their commit
+ * loop (zones_config_set_settings_source_unchecked_no_save(), the import's
+ * commit variant, since this probe already validated the whole set) only
  * after this returns false, for every group they are importing. */
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],

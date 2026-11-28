@@ -881,17 +881,8 @@ static void reset_stub_state(void)
     bi_mount_fresh_cfg();
     test_safety_cfg_store_mark_fetched_for_kiln_cfg_store_test();
     memset(s_writes, 0, sizeof(s_writes));
-    /* Real decoded zones configs never leave a zone's settings_source at raw
-     * 0 unintentionally -- zones_http.c's convert_zone_v9() etc. explicitly
-     * seed ZONE_SETTINGS_SOURCE_CUSTOM for anything not actually configured
-     * ("NEVER 0", see that function's own comment); 0 is a REAL, DIFFERENT
-     * value ("copy zone 0's settings"), not a "not set" sentinel. The plain
-     * memset(0) above would otherwise leave every stub zone looking like it
-     * explicitly links to zone 0 -- indistinguishable, for zone 0 itself,
-     * from a self-reference -- which is not a state real firmware ever
-     * produces and would make zones_config_settings_source_import_has_cycle()
-     * below manufacture a false cycle out of zones no test ever actually
-     * linked. */
+    /* Stub slots are seeded CUSTOM so tests start from a link-free config. (A live factory board can hold raw 0
+     * in unopened slots; the real probe maps those to Custom itself, covered in test_zones_http.c.) */
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
             s_writes[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;

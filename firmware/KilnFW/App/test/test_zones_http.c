@@ -3029,8 +3029,11 @@ static void test_post_whole_page_three_zone_cycle_and_omitted_zone(void)
     TEST_CHECK(s_test_err_called && !s_test_ok_called, "z0->1, z1->2, z2->0 is refused");
     TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "and the refusal names the cycle");
     uint8_t v = 0xAA;
-    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &v) && v == ZONE_SETTINGS_SOURCE_CUSTOM,
-               "nothing committed");
+    for (uint8_t z = 0; z < 3; z++) {
+        v = 0xAA;
+        TEST_CHECK(zones_config_get_settings_source(z, SRC_GROUP_LIMITS, &v) && v == ZONE_SETTINGS_SOURCE_CUSTOM,
+                   "nothing committed (all three zones)");
+    }
 
     /* Omitted zone: live z1 -> 0, POST sets z0 -> 1 and omits z1's settings_source key. */
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
@@ -9722,6 +9725,33 @@ static void test_settings_source_save_reload_inheritance_round_trip(void)
 // the 2-cycle and the 3-cycle, through both doors (the direct setter and
 // zones_http_parse_zone_fields()), and a legal (acyclic) chain is still storable so
 // this isn't a blanket refusal.
+static void test_import_has_cycle_thermo_count_param(void)
+{
+    TEST_SECTION("settings_source_import_has_cycle -- walks the PASSED thermo_count (live 0), clamps it, and maps "
+                 "unopened live slots to Custom");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 0;
+    bool ov[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t src[MAX31856_CHANNEL_COUNT] = {0};
+    uint8_t cz = 0xAA;
+    ov[0] = true; src[0] = 1;
+    ov[1] = true; src[1] = 0;
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, &cz) && cz <= 1,
+               "0->1, 1->0 with passed count 2 (live 0) is a cycle");
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 clamps to MAX31856_CHANNEL_COUNT and still finds the cycle");
+    src[1] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "valid chain 0->1->Custom is no cycle");
+    /* Backup omits zone 0 (live slot zeroed = raw 0); zone 1 -> 0 must not close a fake cycle. */
+    ov[0] = false;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "omitted unopened zone 0 counts as Custom: no cycle");
+    ov[1] = true; src[1] = 0;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "zone 1 -> omitted zone 0 (zeroed live slot): no cycle");
+}
+
 static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
 {
     TEST_SECTION("settings_source -- FIX: a 2-zone and a 3-zone inheritance cycle are BOTH refused "
@@ -16617,6 +16647,7 @@ void run_test_zones_http(void)
     test_NEGATIVE_migration_default_of_zero_instead_of_20_is_caught();
     test_settings_source_save_reload_inheritance_round_trip();
     test_settings_source_two_and_three_zone_cycles_are_refused();
+    test_import_has_cycle_thermo_count_param();
     test_tc_type_write_is_identity_independent_of_settings_source();
 
     test_post_sanity_rate_bounds();

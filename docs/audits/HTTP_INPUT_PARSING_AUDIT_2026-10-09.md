@@ -210,7 +210,7 @@ Clean except for the findings listed above.
 
 ## Follow-up 2026-10-09 (Opus review LOWs of 0744e4bf)
 
-- `ota_http_send_upload_too_slow` uses `httpd_resp_send_custom_err()` (no hand-set `Connection: close`: IDF 6.0.2 httpd ignores it; the unread body is covered by the refusal drain plus `httpd_req_delete` purge). The zones probe-OOM 503 uses it too, keyed on the shared `ZONES_HTTP_ERR_OOM` constant instead of a duplicated literal.
+- `ota_http_send_upload_too_slow` uses `httpd_resp_send_custom_err()` (no hand-set `Connection: close`: IDF 6.0.2 httpd ignores it; the unread body is covered by the refusal drain plus `httpd_req_delete` purge). The zones probe-OOM 503 uses it too, keyed on the shared `ZONES_HTTP_ERR_OOM` constant instead of a duplicated literal. (Superseded 2026-11-28: probe removed, OOM path gone.)
 - `ota_page.html`: stage-specific too-slow text ("any previously staged image was cleared", begin erases the header sector), Pico text says the Pico was not changed.
 - Recovery `read_body_exact`: the 15 s no-progress stall is a lost connection (400); only the overall deadline is 504. Pinned by a source assertion in `check_recovery_upload.ps1`.
 - `mcp_server_recovery._PRE_ERASE_STATUSES` comment lists 504; `ota_http_client` mid-upload message names a board reboot or Wi-Fi drop as other causes.

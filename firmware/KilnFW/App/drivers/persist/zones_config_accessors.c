@@ -1454,6 +1454,10 @@ bool zones_config_settings_source_import_has_cycle(uint8_t group,
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         if (has_override[i]) {
             probe[i].settings_source[group] = override_source[i];
+        } else if (i >= s_zones.cfg.thermo_count) {
+            /* Slot not yet opened (factory board: zeroed, raw 0 = "copy zone 0"): treat as Custom so a
+             * backup that omits it does not fake a cycle through a zone the file does not contain. */
+            probe[i].settings_source[group] = ZONE_SETTINGS_SOURCE_CUSTOM;
         }
     }
     /* thermo_count is the EFFECTIVE count (backup topology when applied, else live); live is 0 on a
