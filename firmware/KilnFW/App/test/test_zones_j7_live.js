@@ -34,7 +34,7 @@ const CODE = [
   CHANGE_HANDLER, extract('function settingsSourceOptionsHtml(i, thermoCount, zones, group) {'),
   extract('function groupSettingsSourceOf(k, group) {'), extract('function resolveGroupTerminal(k, group, thermoCount) {'),
   extract('function initGroupSourceControls() {'), extract('function kzOnThermoChange(div) {'),
-  extract('function copyCustomStackValues(srcStack, dstStack, skipClasses) {'),
+  extract('function copyCustomStackValues(srcStack, dstStack, skipClasses) {'), extract('function copyGroupFrameValues(dstDiv, srcByGroup) {'),
   extract('function initInheritanceControls() {'),
 ].join('\n');
 
@@ -55,10 +55,15 @@ function mkWorld(zonesSpec, thermoCount) {
       easeoffmult: { value: String(z.perzone || 0) }, approachratecap: { value: String(z.perzone || 0) },
       errorband: { value: String(z.perzone || 0) }, rateband: { value: String(z.perzone || 0) },
       progressband: { value: String(z.perzone || 0) }, kp: { value: String(z.kp || 1) },
+      couplingcell: { value: String(z.coupling || 0) },
     };
     Object.keys(fields).forEach((n) => { fields[n].className = n; });
     const tcsel = mkSelect(255);
     tcsel.dataset.group = 'tc';
+    const ctlsel = mkSelect(255);
+    ctlsel.dataset.group = 'control';
+    /* the control group frame holds kp only; coupling cells and the per-zone bands sit outside every frame */
+    const ctlFrame = { querySelector: (q) => (q === '.kp' ? fields.kp : null), querySelectorAll: () => [fields.kp] };
     const wholesel = mkSelect(255);
     wholesel.classList = { contains: (c) => c === 'settingssrc' };
     const stack = {
@@ -67,16 +72,18 @@ function mkWorld(zonesSpec, thermoCount) {
       querySelectorAll: () => Object.keys(fields).map((n) => fields[n]),
     };
     divs[k] = {
-      dataset: { index: String(k) }, wholesel, thermosel: { value: String(z.sel) }, tcsel, stack,
+      dataset: { index: String(k) }, wholesel, thermosel: { value: String(z.sel) }, tcsel, ctlsel, stack,
       querySelector(q) {
         if (q === '.thermosel') return this.thermosel;
         if (q === '.groupsrc[data-group="tc"]') return tcsel;
+        if (q === '.groupsrc[data-group="control"]') return ctlsel;
+        if (q === '.groupFrame[data-group="control"]') return ctlFrame;
         if (q === '.customStack') return stack;
         if (q === '.customStack .tctype') return fields.tctype;
         if (q === '.settingssrc') return wholesel;
         return null;
       },
-      querySelectorAll(q) { return q === '.groupsrc' ? [tcsel] : []; },
+      querySelectorAll(q) { return q === '.groupsrc' ? [tcsel, ctlsel] : []; },
     };
   });
   const calls = [];
@@ -204,7 +211,7 @@ function fire(w, k, val) {
 }
 (function () {
   /* zone 2 follows zone 1 for tc (own hidden type 3); shortcut to Custom copies 5 and keeps per-zone fields. */
-  const w = mkWorld([{ sel: 0, tctype: 5, perzone: 11, kp: 2, groups: { tc: 255 } }, { sel: 1, tctype: 3, perzone: 22, kp: 9, groups: { tc: 0 } }], 2);
+  const w = mkWorld([{ sel: 0, tctype: 5, perzone: 11, kp: 2, groups: { tc: 255 } }, { sel: 1, tctype: 3, perzone: 22, kp: 9, groups: { tc: 0, control: 0 } }], 2);
   w.initGroupSourceControls();
   w.divs[1].wholesel.dataset.lastTerminal = '0';
   fire(w, 1, 255);
@@ -225,3 +232,35 @@ function fire(w, k, val) {
 
 console.log(failed ? failed + ' FAILED' : 'all passed');
 process.exit(failed ? 1 : 0);
+
+/* 10. MED-1: whole-zone -> Custom never leaks coupling cells (outside the group frames) from the source zone. */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, perzone: 11, kp: 2, coupling: 24.52, groups: { tc: 255 } },
+                     { sel: 1, tctype: 3, perzone: 22, kp: 9, coupling: 10.88, groups: { tc: 0 } }], 2);
+  w.initGroupSourceControls();
+  w.divs[1].wholesel.dataset.lastTerminal = '0';
+  fire(w, 1, 255);
+  ok(w.divs[1].stack.fields.couplingcell.value === '10.88', 'MED-1: whole-zone Custom keeps the destination coupling cell (10.88), not the source (24.52)');
+  ok(w.divs[1].stack.fields.kp.value === '2', 'MED-1: the control frame field is still copied');
+})();
+
+/* 11. LOW-2: each group is copied from its OWN group terminal, not the whole-zone one. */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, kp: 2, groups: { tc: 255, control: 255 } },
+                     { sel: 1, tctype: 3, kp: 7, groups: { tc: 255, control: 255 } },
+                     { sel: 2, tctype: 3, kp: 9, groups: { tc: 255, control: 1 } }], 3);
+  w.initGroupSourceControls();
+  w.divs[2].wholesel.dataset.lastTerminal = '0';
+  fire(w, 2, 255);
+  ok(w.divs[2].stack.fields.kp.value === '7', 'LOW-2: control group copied from its own terminal (zone 2, kp 7), not the whole-zone one (kp 2)');
+})();
+
+/* 12. MED-2: a stored group source at or beyond thermo_count collapses to Custom on load. */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
+  w.initGroupSourceControls();
+  ok(w.divs[1].ctlsel.value === '255' && w.divs[1].ctlsel.dataset.storedInvalid === undefined, 'MED-2: out-of-range group source shows Custom, nothing parked');
+  const n = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 0 } }], 2);
+  n.initGroupSourceControls();
+  ok(n.divs[1].ctlsel.value === '0', 'negative control: an in-range group source is kept');
+})();

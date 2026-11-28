@@ -433,7 +433,7 @@ Advanced -- it is not one of that page's four guided questions.</p>
 <div id="zones"><p class="empty">Loading&hellip;</p></div>
 
 <button id="saveBtn" type="button">Save</button>
-<p class="hint" id="tcRebootNote">A change to a zone's thermocouple or thermocouple type takes effect on the MAX31856 chip only after the board reboots.</p>
+<p class="hint" id="tcRebootNote">Thermocouple and thermocouple-type changes are applied as soon as Save succeeds (no reboot); that channel's reading may drop out briefly while it reconfigures. A J7 zone's type is set on the Safety commissioning page.</p>
 <p id="msg"></p>
 
 <!-- ROADMAP.md "Visually simplify the Thermocouples & Zones web page",
@@ -1956,19 +1956,25 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   var stack = tdiv && tdiv.querySelector('.customStack');
   var summary = div.querySelector('.inheritedSummary');
   if (!stack) { summary.textContent = ''; return; }
-  var modeVal = parseInt(stack.querySelector('.mode').value, 10);
-  var kp = stack.querySelector('.kp').value, ki = stack.querySelector('.ki').value, kd = stack.querySelector('.kd').value;
+  /* Mode and gains are what Save posts: the control group's own terminal. */
+  var zi = parseInt(div.dataset.index, 10);
+  var tcnt = parseInt(document.getElementById('thermoCount').value, 10) || 0;
+  var ctlDiv = zoneDiv(resolveGroupTerminal(zi, 'control', tcnt).terminal);
+  var ctlStack = (ctlDiv && ctlDiv.querySelector('.customStack')) || stack;
+  var modeVal = parseInt(ctlStack.querySelector('.mode').value, 10);
+  var kp = ctlStack.querySelector('.kp').value, ki = ctlStack.querySelector('.ki').value, kd = ctlStack.querySelector('.kd').value;
   /* The type shown is the one posted: the tc group's own terminal (this zone itself when its tc chain
      would end at a J7 zone), not the whole-zone terminal. */
-  var tcTermDiv = zoneDiv(resolveGroupTerminal(parseInt(div.dataset.index, 10), 'tc',
-    parseInt(document.getElementById('thermoCount').value, 10) || 0).terminal);
+  var tcTermIdx = resolveGroupTerminal(zi, 'tc', tcnt).terminal;
+  var tcTermDiv = zoneDiv(tcTermIdx);
   var tcStack = (tcTermDiv && tcTermDiv.querySelector('.customStack')) || stack;
-  var selfJ7 = kzZoneIsJ7(parseInt(div.dataset.index, 10));
+  var selfJ7 = kzZoneIsJ7(zi);
   var tct = parseInt(tcStack.querySelector('.tctype').value, 10);
   var tcName = '?';
   TC_TYPES.forEach(function (t) { if (t.code === tct) tcName = t.name; });
   var chainNote = (terminalIdx !== directSrcIdx) ? (' (zone ' + (directSrcIdx + 1) + ' itself follows zone ' + (terminalIdx + 1) + ')') : '';
-  summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + (selfJ7 ? '' : tcName + ', ') +
+  var tcNote = selfJ7 ? '' : ('thermocouple type ' + tcName + (tcTermIdx === zi ? " (this zone's own)" : ' (from zone ' + (tcTermIdx + 1) + ')') + ', ');
+  summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + tcNote +
     (MODE_NAMES[modeVal] || modeVal) + ', Kp=' + kp + ' Ki=' + ki + ' Kd=' + kd +
     '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ', or switch this zone to Custom below.';
 }
@@ -2042,6 +2048,25 @@ function copyCustomStackValues(srcStack, dstStack, skipClasses) {
     if (!cls || skipClasses.indexOf(cls) >= 0) return;
     var dstEl = dstStack.querySelector('.' + cls);
     if (dstEl) dstEl.value = srcEl.value;
+  });
+}
+
+/* Whole-zone -> Custom copy: only the fields inside the non-tc .groupFrame blocks, each group from its
+   own source zone (srcByGroup[group] = zone index). Per-zone fields outside the frames (coupling cells,
+   cal, tau, bands, tctype) never leak. */
+function copyGroupFrameValues(dstDiv, srcByGroup) {
+  SRC_GROUPS.forEach(function (group) {
+    if (group === 'tc') return;
+    var sdiv = zoneDiv(srcByGroup[group]);
+    var sf = sdiv && sdiv.querySelector('.groupFrame[data-group="' + group + '"]');
+    var df = dstDiv.querySelector('.groupFrame[data-group="' + group + '"]');
+    if (!sf || !df) return;
+    sf.querySelectorAll('input, select').forEach(function (srcEl) {
+      var cls = srcEl.className.split(' ')[0];
+      if (!cls || cls === 'couplingcell') return;
+      var dstEl = df.querySelector('.' + cls);
+      if (dstEl) dstEl.value = srcEl.value;
+    });
   });
 }
 
@@ -2157,6 +2182,10 @@ function initGroupSourceControls() {
       var tcJ7 = (group === 'tc') && stored !== 255 &&
         (kzZoneIsJ7(k) || (stored >= 0 && stored !== k && kzZoneIsJ7(stored)));
       if (tcJ7) stored = 255;
+      /* A stored source at or beyond thermo_count is out of range: collapse to Custom (frame shown),
+         like updateInheritance does for the whole-zone select. */
+      var oor = (stored >= 0 && stored !== 255 && stored >= thermoCount);
+      if (oor) stored = 255;
       sel.innerHTML = settingsSourceOptionsHtml(k, thermoCount, current.zones || [], group);
       var optionExists = false;
       Array.prototype.forEach.call(sel.options, function (o) { if (parseInt(o.value, 10) === stored) optionExists = true; });
@@ -2341,6 +2370,11 @@ document.getElementById('zones').addEventListener('change', function (e) {
       var qIdx = parseInt(qdiv.dataset.index, 10);
       /* Forcing the tc group to Custom (whole-zone Custom, or a J7 target with no tc option) first copies
          the type the group was following into this zone's own select, before any select is rewritten. */
+      if (qval === '255') {
+        var gt = {}, gtc = parseInt(document.getElementById('thermoCount').value, 10) || 0;
+        SRC_GROUPS.forEach(function (g) { gt[g] = resolveGroupTerminal(qIdx, g, gtc).terminal; });
+        e.target.dataset.lastGroupTerminals = JSON.stringify(gt);
+      }
       if (qval === '255' || kzZoneIsJ7(parseInt(qval, 10))) kzTcToCustom(qIdx);
       qdiv.querySelectorAll('.groupsrc').forEach(function (gsel) {
         delete gsel.dataset.storedInvalid;
@@ -2360,10 +2394,12 @@ document.getElementById('zones').addEventListener('change', function (e) {
     var zdiv = e.target.closest('.zone');
     var fromTerminal = e.target.dataset.lastTerminal;
     if (zdiv && fromTerminal !== undefined) {
-      /* Per-sensor values (cal, sheath tau, coupling diag) stay this zone's own; tctype only follows a
-         source the tc group was actually using. */
-      var skipCls = ['cal', 'sheathtau', 'couplingdiag', 'tctype', 'easeoffmult', 'approachratecap', 'errorband', 'rateband', 'progressband'];
-      copyCustomStackValues(zoneDiv(parseInt(fromTerminal, 10)).querySelector('.customStack'), zdiv.querySelector('.customStack'), skipCls);
+      /* Per-sensor/per-zone values (cal, sheath tau, coupling cells, diag gain, bands) stay this zone's
+         own; only the non-tc group frames are copied, each from its own group terminal. */
+      var gtm = {};
+      try { gtm = JSON.parse(e.target.dataset.lastGroupTerminals || '{}'); } catch (ex) { gtm = {}; }
+      SRC_GROUPS.forEach(function (g) { if (typeof gtm[g] !== 'number') gtm[g] = parseInt(fromTerminal, 10); });
+      copyGroupFrameValues(zdiv, gtm);
     }
   }
   /* Both selects reach the frames: a .groupsrc change is the direct case, and

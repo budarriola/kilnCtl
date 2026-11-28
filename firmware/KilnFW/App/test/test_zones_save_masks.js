@@ -264,7 +264,7 @@ function stub(value) {
   ok(/' Zone ' \+ \(i \+ 1\)/.test(html), 'zone enable toggle label is 1-based');
   ok(/Also updated zone' \+ \(dependents.length > 1 \? 's' : ''\) \+ ' ' \+ dependents.map\(function \(d\) \{ return d \+ 1; \}\)/.test(html), 'Also updated message is 1-based');
   /* INFO: reboot note near Save. */
-  ok(/takes effect on the MAX31856 chip only after the board reboots/.test(html), 'zones page says a TC/type change needs a reboot');
+  ok(/applied as soon as Save succeeds \(no reboot\)/.test(html) && !/only after the board reboots/.test(html), 'zones page says a TC/type change needs no reboot');
   /* MED-3: never auto-assign a TC to a visible stored zone; grown rows pick hidden/unused channels. */
   const threeZones = [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }];
   const e1 = sbx.kzEffectiveMasks(2, threeZones, 1);
