@@ -1660,7 +1660,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     while (!((both >> ch) & 1u)) {
                         ch++;
                     }
-                    static const char *const tc_names[4] = {"0", "1", "2", "J7"};
+                    static const char *const tc_names[4] = {"channel 0", "channel 1", "channel 2", "J7"};
                     snprintf(err_msg, err_cap, "thermocouple %s is assigned to zone %u and zone %u", tc_names[ch & 3u],
                              (unsigned)zone_candidates[j].index + 1u, (unsigned)zc->index + 1u);
                     return false;
@@ -2333,7 +2333,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         uint8_t shared_ch = 0, shared_a = 0, shared_b = 0;
         if (zones_thermo_mask_find_shared(merged, thermo_count < MAX31856_CHANNEL_COUNT ? thermo_count : MAX31856_CHANNEL_COUNT,
                                           &shared_ch, &shared_a, &shared_b)) {
-            static const char *const tc_names[4] = {"0", "1", "2", "J7"};
+            static const char *const tc_names[4] = {"channel 0", "channel 1", "channel 2", "J7"};
             snprintf(err_msg, err_cap, "thermocouple %s would be assigned to zone %u and zone %u after this import",
                      tc_names[shared_ch & 3u], (unsigned)shared_a + 1u, (unsigned)shared_b + 1u);
             return false;

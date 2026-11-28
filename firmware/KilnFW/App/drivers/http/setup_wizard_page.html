@@ -651,7 +651,7 @@ function validateStep2(thermoCount, zones) {
       if (both) {
         var shch = 0;
         while (!((both >> shch) & 1)) shch++;
-        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : shch) + ' is assigned to zone ' + (a + 1) + ' and zone ' + (b + 1) + '.');
+        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : 'channel ' + shch) + ' is assigned to zone ' + (a + 1) + ' and zone ' + (b + 1) + '.');
         return { valid: false, errors: errors };
       }
     }
