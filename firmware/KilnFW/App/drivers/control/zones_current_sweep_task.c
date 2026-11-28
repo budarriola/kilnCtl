@@ -642,7 +642,7 @@ static void zone_sweep_unstage_zone_ct_channels(char *note, size_t note_cap)
         v.u8_val = restore;
         if (safety_link_send_set_param(s_hw_safety, ZONE_CT_CHANNEL_PARAM_ID(z), KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
             snprintf(note, note_cap,
-                     "zone CT channel staging failed and could NOT be backed out -- re-run the sweep "
+                     "zone CT channel staging failed, NOT backed out -- re-run the sweep "
                      "before saving again");
             return;
         }
@@ -668,7 +668,7 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
         if (safety_link_send_set_param(s_hw_safety, ZONE_CT_MAP_PARAM_ID(c),
                                        KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
             snprintf(note, note_cap,
-                     "CT map staging failed and could NOT be backed out -- re-run the sweep "
+                     "CT map staging failed, NOT backed out -- re-run the sweep "
                      "before saving again");
             return;
         }
