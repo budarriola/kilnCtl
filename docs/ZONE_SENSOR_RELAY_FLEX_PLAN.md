@@ -20,7 +20,7 @@ The plan was revised after the Opus plan review of 2026-11-27. References are at
   - Zone-versus-zone overlap is not checked.
 - **The identity assumptions** that feature B removes:
   - the ESP CT sweep (`zones_current_sweep_task.c:121,441-456,491,609,1895-1898`);
-  - Pico CT ownership: `relay_id < 3` at `SaftyFW safety_core.c:1307-1313`, and `zone_ct_channel` max 2 in `config_params.c` and `config_store.c`;
+  - Pico CT ownership: `relay_id < 3` at `SaftyFW safety_core.c:1307-1313` and the `ct_channel_map` max in `config_params.c` (`zone_ct_channel` stays 0..2, it is a CT channel index);
   - Pico per-zone relay state: `relay_now_mask & (1u<<z)` at `safety_core.c:1316-1328`.
   - Relay 4 (bit 3) is already in `relay_now_mask` on the wire.
   - S14/S15 are CT-current checks. They use no temperature.
@@ -122,7 +122,7 @@ The plan was revised after the Opus plan review of 2026-11-27. References are at
   
   The identity map stays only as the seed for an unswept board.
 - **B3. Pico CT ownership (SaftyFW).**
-  - Accept relay ids 0..3. This lifts `relay_id < 3` at `safety_core.c:1307-1313`, and the `zone_ct_channel` max of 2 in `config_params.c:57-59,144-146,475-477,598-600`, `config_store.c:1041,1148-1150` and `config_store.h`.
+  - Accept relay ids 0..3. This lifts `relay_id < 3` at `safety_core.c:1307-1313`, and the `ct_channel_map` max in `config_params.c:57-59,475-477` (it holds a relay id, so it goes to 3). `zone_ct_channel` (0x0320-0x0322, `config_params.c:144-146,598-600`, `config_store.c`) is a CT channel index and stays 0..2.
   - The ESP caps at `KILN_IO_RELAY_COUNT - 1`.
 - **B4. Per-zone relay state (KilnFW, SaftyFW; needs WP-0).**
   - **ESP:** per-zone RELAY_ON becomes `(safety_pico_relay_mask(shadow) & zone.relay_mask) != 0`. That is the hardware shadow through the single choke point, not the executor's intent, so autotune, the sweep, danger mode and manual writes are all covered.

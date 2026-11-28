@@ -184,6 +184,10 @@ bool safety_guards_s5_persistently_bad(const safety_guard_state_t *state, const 
 /* AT-10/AT-18: the own-fault ride-through preconditions, without the zone requirement. */
 static bool guard_ride_candidate(const safety_guard_state_t *state, const safety_guard_input_t *in)
 {
+    /* MED-1: a J7-sourced zone has no other sensor: no ride-through either. */
+    if (in->s2_only_zone_count > 0u) {
+        return false;
+    }
     return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
            ((in->fault_bits & (SAFETY_THERMO_FAULT_OPEN | SAFETY_THERMO_FAULT_OVUV |
                                 SAFETY_THERMO_FAULT_TCRANGE)) != 0u);
