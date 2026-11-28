@@ -12,6 +12,8 @@ The single list of open problems (bugs and accepted trade-offs, not planned feat
 - Test-trip readback ignores `diag_boot_id` (TRIPFX4 INFO-3) | INFO | covered in practice by `diag_since_reboot` | [REVIEW_TRIPFX4](audits/REVIEW_TRIPFX4_2026-10-12.md) | open
 - One global bridge stall in a 25-minute soak (2026-08-20) | unknown | every bridge surface failed "ACKed but no reply within 3.0s" in one tick, then recovered; cause not found, never reproduced (`latency_soak` tool exists to catch it) | [KilnFW TODO](../firmware/KilnFW/TODO.md) | open
 - Cross-zone plausibility guard (guard 8) threshold defaults to 0, i.e. disabled | LOW | logic built and host-tested; threshold needs a measured coupling matrix or an operator-entered number | [KilnFW TODO](../firmware/KilnFW/TODO.md) | open, needs hardware data
+- Strict zones validate shares one overlap-message buffer | LOW | `zones_config_json.c:871` `s_validate_overlap[96]` (PSRAM) is a function static, so two strict validates on different tasks at once (zones POST, backup import, kiln-slot save) can overwrite each other's refusal text; the refusal itself comes from the return value and is not affected | J7/relay review 3 follow-up | open
+- DRAM bss headroom is 36 B | INFO | `.dram0.bss` 65664 B against the 65700 B ceiling after 70dd48f64; any new internal static needs `EXT_RAM_BSS_ATTR` or an offsetting cut | `tools/check_kilnfw_dram_bss_budget.py` | open
 
 ## SaftyFW
 - A5 SET_PARAM bounds | owner 2026-10-16: reject out-of-range values | SET_PARAM accepts out-of-range values | [KILNLINK_ROBUSTNESS_AUDIT](audits/KILNLINK_ROBUSTNESS_AUDIT_2026-10-09.md) | fix pending, see SR-01..SR-07 below
@@ -35,6 +37,7 @@ The single list of open problems (bugs and accepted trade-offs, not planned feat
 - `check_lcd_admin_gates` R12 false-fail (LCDFX9 LOW-2/LOW-3) and gate semantics resting on host tests (LCDFX7 INFO-3) | LOW | [REVIEW_LCDFX9](audits/REVIEW_LCDFX9_2026-10-12.md), [REVIEW_LCDFX7](audits/REVIEW_LCDFX7_2026-10-11.md) | open
 - Allocation-count gate cannot see a same-file malloc swap (IRAMGATE LOW-2) | LOW | one malloc replaced by another in the same file keeps the count equal; accepted as a cheap-gate design choice | [REVIEW_IRAMGATE](audits/REVIEW_IRAMGATE.md) | accepted, will not fix
 - `log_store` has no host tests for a truncated/empty manifest or a torn final record then append (LOGSTORE_TIME LOW-4/LOW-5); web-auth LRU compare is raw, not wrap-safe (LOW-2); `ota_auth.c` keeps the signed `locked_until_ms` test | LOW | [AUDIT_LOGSTORE_TIME](audits/AUDIT_LOGSTORE_TIME.md) | open
+- `test_mcp_server_backup.py::BackupImportRefusalTest::test_500_partial_write_fails_loud` fails | LOW | already failing at 3f16f7511, before the J7/relay work; not investigated | PcTools test run 2026-11-27 | open
 
 ## Hardware
 - None recorded here yet; hardware-gated items live in [ROADMAP](../ROADMAP.md) and `firmware/*/TODO.md`.
