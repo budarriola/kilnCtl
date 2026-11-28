@@ -4499,7 +4499,9 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     blob.zones[0].settings_source[SRC_GROUP_TC] = 1; /* J7 zone's own non-CUSTOM source */
     blob.crc32 = zones_config_json_compute_crc(&blob);
     zones_cfg_t orig = blob;
+    s_zones_cfg_undecided = true; /* nvs_save returns early: only import_blob_impl itself can restamp the CRC */
     TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "J7 link blob imports");
+    s_zones_cfg_undecided = false;
     TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
                "direct link to J7 normalised");
     TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
