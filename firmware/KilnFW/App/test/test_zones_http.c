@@ -11129,6 +11129,45 @@ static void test_zone_sweep_record_ct_refuses_a_zone_whose_relay_is_not_its_own_
     TEST_CHECK(s_ct_derive.derived_mask == 0, "B2: relay index capped at KILN_IO_RELAY_COUNT-1");
 }
 
+static void test_zone_sweep_mb_phantom_cap_and_same_zone_clamp(void)
+{
+    TEST_SECTION("M-B/M2/cap: two relays of one zone on one clamp, absent-zone phantom, zone_ct_map_set relay cap");
+    /* M-B end to end through record_ct_channels + record_relay_ct (no injected s_ct_derive). */
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    float whole[ZONE_CT_CHANNEL_COUNT] = { 20.0f, 0.1f, 0.2f };
+    float a[ZONE_CT_CHANNEL_COUNT] = { 10.0f, 0.1f, 0.2f };
+    float b[ZONE_CT_CHANNEL_COUNT] = { 10.0f, 0.1f, 0.2f };
+    s_zones.cfg.thermo_count = 1;
+    zone_sweep_task_record_ct_channels(NULL, 0, 0x03, whole);
+    zone_sweep_task_record_relay_ct(NULL, 0, 0, a);
+    zone_sweep_task_record_relay_ct(NULL, 0, 1, b);
+    TEST_CHECK((s_ct_derive.derived_mask & 0x01u) != 0 && s_ct_derive.conflict_mask == 0 &&
+                   (s_ct_derive.zone_multi_ch_mask & 0x01u) != 0,
+               "M-B: two relays of one zone on one clamp stay derived, no conflict, flagged multi");
+    TEST_CHECK(s_ct_derive.measured_total_a > 19.9f && s_ct_derive.measured_total_a < 20.1f,
+               "M-B: the zone's total is the sum of the two probe readings, counted once");
+
+    /* M2 phantom: thermo_count=2, zone 0 on CT2 must not commit [2,0,2]. */
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_zones.cfg.thermo_count = 2;
+    s_ct_derive.derived_mask = 0x06u;
+    s_ct_derive.zone_for_ch[2] = 0;
+    s_ct_derive.relay_for_ch[2] = 0;
+    s_ct_derive.zone_for_ch[1] = 1;
+    s_ct_derive.relay_for_ch[1] = 1;
+    char note[96] = "";
+    TEST_CHECK(zone_sweep_plan_zone_ct_channel(note, sizeof(note)), "M2: the plan is accepted");
+    TEST_CHECK(s_zone_ct_plan[0] == 2 && s_zone_ct_plan[1] == 1 && s_zone_ct_plan[2] != 2 && s_zone_ct_plan[2] != 1,
+               "M2: the absent zone gets a channel no present zone uses (not a duplicate of zone 0's)");
+
+    /* zone_ct_map_set relay cap */
+    zone_ct_map_clear();
+    TEST_CHECK(zone_ct_map_set(0, 3), "cap: relay index 3 is accepted");
+    TEST_CHECK(!zone_ct_map_set(0, 4), "cap: relay index 4 is refused");
+    zone_ct_map_clear();
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
 static void test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel(void)
 {
     // Each zone looked perfectly unambiguous on its own -- the conflict is
@@ -11426,6 +11465,61 @@ static void test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alo
     TEST_CHECK(!s_all_overlap_detected, "B2: never two energize steps on at once");
     TEST_CHECK(actx.zone_index_call_count == 2 && actx.record_call_count == 2,
                "B2: probes do not repeat the zone index or the recorded normal");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
+static bool fake_b2_probe_never(void *ctx, uint8_t zi)
+{
+    (void)ctx;
+    (void)zi;
+    return false;
+}
+
+static kiln_io_owner_relay_result_t fake_b2_energize_refuse_second(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
+{
+    if (s_b2_energize_n == 1u) {
+        s_b2_energize_n++;
+        if (out_safety_sources) *out_safety_sources = 0;
+        return KILN_IO_OWNER_RELAY_ERR_CRASH_UNACK;
+    }
+    return fake_b2_energize(ctx, relay_mask, out_safety_sources);
+}
+
+static void test_zone_sweep_probe_wanted_and_probe_refusal(void)
+{
+    TEST_SECTION("L6/M-B: probe_wanted skips probes; a refused probe step ends the sweep, zone not counted");
+    fake_all_ctx_t actx;
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    zone_sweep_zone_deps_t deps = s_fake_all_zone_deps;
+    deps.energize = fake_b2_energize;
+    zone_sweep_all_hooks_t hooks = s_fake_all_hooks;
+    hooks.ctx = &actx;
+    hooks.record_relay_ct = fake_b2_record_relay_ct;
+    hooks.probe_wanted = fake_b2_probe_never;
+    s_all_any_relay_on = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_all_result_t result;
+    zone_sweep_run_all_zones(1, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_DONE && result.zones_done == 1 && s_b2_energize_n == 1 && s_b2_probe_n == 0,
+               "L6: probe_wanted false -> only the whole-zone step runs, no probe energize");
+
+    memset(&actx, 0, sizeof(actx));
+    actx.relay_masks[0] = 0x0A;
+    hooks.probe_wanted = NULL;
+    deps.energize = fake_b2_energize_refuse_second;
+    s_all_any_relay_on = false;
+    s_b2_energize_n = 0;
+    s_b2_probe_n = 0;
+    zone_sweep_run_all_zones(1, &deps, &hooks, &result);
+    TEST_CHECK(result.state == ZONE_SWEEP_FAILED, "L6: a refused probe step ends the sweep FAILED");
+    TEST_CHECK(result.zones_done == 0, "L6: the zone with a refused probe is not counted done");
+    TEST_CHECK(s_b2_probe_n == 0, "L6: no probe result recorded for the refused step");
+    TEST_CHECK(!s_all_any_relay_on, "L6: relays are forced off after the refusal");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
@@ -15487,6 +15581,8 @@ void run_test_zones_http(void)
     test_zone_sweep_record_ct_refuses_two_zones_claiming_one_channel();
     test_zone_sweep_run_all_zones_never_energizes_two_zones_at_once();
     test_zone_sweep_run_all_zones_multi_relay_zone_probes_each_relay_alone();
+    test_zone_sweep_probe_wanted_and_probe_refusal();
+    test_zone_sweep_mb_phantom_cap_and_same_zone_clamp();
     test_zone_sweep_run_all_zones_skipped_zone_records_nothing();
     test_zone_sweep_run_all_zones_energize_refused_reason_decodes_fault_words();
     test_zone_sweep_run_all_zones_energize_refused_reason_names_crash_unack();
