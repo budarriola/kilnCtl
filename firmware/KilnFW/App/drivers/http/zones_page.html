@@ -1959,7 +1959,8 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   /* Mode and gains are what Save posts: the control group's own terminal. */
   var zi = parseInt(div.dataset.index, 10);
   var tcnt = parseInt(document.getElementById('thermoCount').value, 10) || 0;
-  var ctlDiv = zoneDiv(resolveGroupTerminal(zi, 'control', tcnt).terminal);
+  var ctlTermIdx = resolveGroupTerminal(zi, 'control', tcnt).terminal;
+  var ctlDiv = zoneDiv(ctlTermIdx);
   var ctlStack = (ctlDiv && ctlDiv.querySelector('.customStack')) || stack;
   var modeVal = parseInt(ctlStack.querySelector('.mode').value, 10);
   var kp = ctlStack.querySelector('.kp').value, ki = ctlStack.querySelector('.ki').value, kd = ctlStack.querySelector('.kd').value;
@@ -1973,10 +1974,13 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   var tcName = '?';
   TC_TYPES.forEach(function (t) { if (t.code === tct) tcName = t.name; });
   var chainNote = (terminalIdx !== directSrcIdx) ? (' (zone ' + (directSrcIdx + 1) + ' itself follows zone ' + (terminalIdx + 1) + ')') : '';
-  var tcNote = selfJ7 ? '' : ('thermocouple type ' + tcName + (tcTermIdx === zi ? " (this zone's own)" : ' (from zone ' + (tcTermIdx + 1) + ')') + ', ');
+  var tcNote = selfJ7 ? '' : ('thermocouple ' + tcName + (tcTermIdx === zi ? " (this zone's own)" : ' (from zone ' + (tcTermIdx + 1) + ')') + ', ');
   summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + tcNote +
     (MODE_NAMES[modeVal] || modeVal) + ', Kp=' + kp + ' Ki=' + ki + ' Kd=' + kd +
-    '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ', or switch this zone to Custom below.';
+    (ctlTermIdx === terminalIdx ? '. Read-only here -- edit it on zone ' + (terminalIdx + 1)
+      : (ctlTermIdx === zi ? " (this zone's own control)" : ' (control from zone ' + (ctlTermIdx + 1) + ')') +
+        '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ' or the control group source') +
+    ', or switch this zone to Custom below.';
 }
 
 // Shows/hides the read-only summary vs the editable .customStack for zone k
@@ -2097,6 +2101,21 @@ function refreshAllInheritance() {
 // resolves every zone's initial displayed state. Needs every zone div
 // already in the DOM (option lists reference other zones' names), so this
 // runs once after renderZones()'s loop, not from inside zoneBlock().
+/* A stored group source beyond thermo_count collapsed to Custom: say so, like updateInheritance does for
+   the whole-zone select. */
+function kzShowGroupCollapseHints() {
+  var n = parseInt(document.getElementById('thermoCount').value, 10) || 0;
+  for (var k = 0; k < n; k++) {
+    var d = zoneDiv(k);
+    var h = d && d.dataset.oorGroups && d.querySelector('.inheritedSummary');
+    if (!h) continue;
+    h.style.display = '';
+    h.className = 'inheritedSummary hint verdict-warn';
+    h.textContent = "This zone's " + d.dataset.oorGroups + ' settings source pointed at a zone that no longer exists -- ' +
+      'collapsed to Custom. Review the values below before saving.';
+  }
+}
+
 function initInheritanceControls() {
   var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
   for (var k = 0; k < thermoCount; k++) {
@@ -2123,6 +2142,7 @@ function initInheritanceControls() {
   initGroupSourceControls();
   /* Summaries read the tc group selects, which were empty until the line above. */
   refreshAllInheritance();
+  kzShowGroupCollapseHints();
   /* AFTER initGroupSourceControls(), which is what gives the .groupsrc selects
      their stored values -- running it before would read every group as Custom
      on a fresh load and show frames the stored config says are inherited. */
@@ -2170,6 +2190,7 @@ function initGroupSourceControls() {
   for (var k = 0; k < thermoCount; k++) {
     var div = zoneDiv(k);
     if (!div) continue;
+    delete div.dataset.oorGroups;
     var z = current.zones[k] || {};
     var groups = z.settings_source_groups || {};
     var legacy = (z.settings_source != null) ? z.settings_source : (k === 0 ? 255 : 0);
@@ -2185,7 +2206,11 @@ function initGroupSourceControls() {
       /* A stored source at or beyond thermo_count is out of range: collapse to Custom (frame shown),
          like updateInheritance does for the whole-zone select. */
       var oor = (stored >= 0 && stored !== 255 && stored >= thermoCount);
-      if (oor) stored = 255;
+      if (oor) {
+        stored = 255;
+        /* Shown by initInheritanceControls after its second refresh (which would otherwise wipe it). */
+        div.dataset.oorGroups = (div.dataset.oorGroups ? div.dataset.oorGroups + ', ' : '') + group;
+      }
       sel.innerHTML = settingsSourceOptionsHtml(k, thermoCount, current.zones || [], group);
       var optionExists = false;
       Array.prototype.forEach.call(sel.options, function (o) { if (parseInt(o.value, 10) === stored) optionExists = true; });

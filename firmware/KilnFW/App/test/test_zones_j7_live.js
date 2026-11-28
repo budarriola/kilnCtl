@@ -35,7 +35,7 @@ const CODE = [
   extract('function groupSettingsSourceOf(k, group) {'), extract('function resolveGroupTerminal(k, group, thermoCount) {'),
   extract('function initGroupSourceControls() {'), extract('function kzOnThermoChange(div) {'),
   extract('function copyCustomStackValues(srcStack, dstStack, skipClasses) {'), extract('function copyGroupFrameValues(dstDiv, srcByGroup) {'),
-  extract('function initInheritanceControls() {'),
+  extract('function kzShowGroupCollapseHints() {'), extract('function initInheritanceControls() {'),
 ].join('\n');
 
 function mkSelect(value) {
@@ -62,8 +62,9 @@ function mkWorld(zonesSpec, thermoCount) {
     tcsel.dataset.group = 'tc';
     const ctlsel = mkSelect(255);
     ctlsel.dataset.group = 'control';
-    /* the control group frame holds kp only; coupling cells and the per-zone bands sit outside every frame */
-    const ctlFrame = { querySelector: (q) => (q === '.kp' ? fields.kp : null), querySelectorAll: () => [fields.kp] };
+    /* the control group frame holds kp and the coupling cell (as in the real page); the per-zone bands sit outside every frame */
+    const ctlFrame = { querySelector: (q) => (q === '.kp' ? fields.kp : q === '.couplingcell' ? fields.couplingcell : null), querySelectorAll: () => [fields.kp, fields.couplingcell] };
+    const summary = { style: {}, className: '', textContent: '' };
     const wholesel = mkSelect(255);
     wholesel.classList = { contains: (c) => c === 'settingssrc' };
     const stack = {
@@ -72,7 +73,7 @@ function mkWorld(zonesSpec, thermoCount) {
       querySelectorAll: () => Object.keys(fields).map((n) => fields[n]),
     };
     divs[k] = {
-      dataset: { index: String(k) }, wholesel, thermosel: { value: String(z.sel) }, tcsel, ctlsel, stack,
+      dataset: { index: String(k) }, summary, wholesel, thermosel: { value: String(z.sel) }, tcsel, ctlsel, stack,
       querySelector(q) {
         if (q === '.thermosel') return this.thermosel;
         if (q === '.groupsrc[data-group="tc"]') return tcsel;
@@ -80,7 +81,7 @@ function mkWorld(zonesSpec, thermoCount) {
         if (q === '.groupFrame[data-group="control"]') return ctlFrame;
         if (q === '.customStack') return stack;
         if (q === '.customStack .tctype') return fields.tctype;
-        if (q === '.settingssrc') return wholesel;
+        if (q === '.settingssrc') return wholesel; if (q === '.inheritedSummary') return summary;
         return null;
       },
       querySelectorAll(q) { return q === '.groupsrc' ? [tcsel, ctlsel] : []; },
@@ -261,6 +262,18 @@ function fire(w, k, val) {
   const n = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 0 } }], 2);
   n.initGroupSourceControls();
   ok(n.divs[1].ctlsel.value === '0', 'negative control: an in-range group source is kept');
+})();
+
+/* 13. MED-2 hint: the out-of-range collapse is announced (and survives the second refresh), in-range is not. */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
+  w.initInheritanceControls();
+  const sm = w.divs[1].summary;
+  ok(/collapsed to Custom/.test(sm.textContent) && /control/.test(sm.textContent) && /verdict-warn/.test(sm.className), 'MED-2: out-of-range group source shows the verdict-warn collapse hint (' + sm.textContent + ')');
+  ok(w.divs[0].summary.textContent === '', 'MED-2 hint: an unaffected zone shows no hint');
+  const n = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 0 } }], 2);
+  n.initInheritanceControls();
+  ok(!/collapsed/.test(n.divs[1].summary.textContent), 'negative control: an in-range group source shows no collapse hint');
 })();
 
 console.log(failed ? failed + ' FAILED' : 'all passed');

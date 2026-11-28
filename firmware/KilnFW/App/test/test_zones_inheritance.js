@@ -303,7 +303,7 @@ function makeLiveZoneDom(zones, thermoCount) {
       value: String(z.settingsSource),
       style: {},
     };
-    const stackFields = { mode: '0', kp: '1', ki: '1', kd: '1', tctype: z.tcType === undefined ? '3' : String(z.tcType) };
+    const stackFields = { mode: z.mode === undefined ? '0' : String(z.mode), kp: z.kp === undefined ? '1' : String(z.kp), ki: '1', kd: '1', tctype: z.tcType === undefined ? '3' : String(z.tcType) };
     const customStack = {
       style: {},
       querySelector(sub) {
@@ -316,10 +316,12 @@ function makeLiveZoneDom(zones, thermoCount) {
     };
     const summary = { style: {}, className: '', textContent: '' };
     const tcGroupSel = z.tcGroupSource === undefined ? null : { dataset: {}, value: String(z.tcGroupSource) };
+    const ctlGroupSel = z.ctlGroupSource === undefined ? null : { dataset: {}, value: String(z.ctlGroupSource) };
     divs[k] = {
       sel, customStack, summary, dataset: { index: String(k) },
       querySelector(sub) {
         if (sub === '.groupsrc[data-group="tc"]') return tcGroupSel;
+        if (sub === '.groupsrc[data-group="control"]') return ctlGroupSel;
         if (sub === '.settingssrc') return sel;
         if (sub === '.customStack') return customStack;
         if (sub === '.inheritedSummary') return summary;
@@ -354,7 +356,7 @@ function loadLive(zones, thermoCount, current) {
   const ctx = vm.createContext({
     console, document: dom.document, parseInt, isNaN, Date,
     window: { kcEscapeHtml: (s) => s },
-    TC_TYPES: [{ code: 1, name: 'T1' }, { code: 5, name: 'T5' }], MODE_NAMES: [],
+    TC_TYPES: [{ code: 1, name: 'T1' }, { code: 5, name: 'T5' }, { code: 7, name: 'Type K' }], MODE_NAMES: [],
     current: current || { thermo_count: 0, zones: [] },
     updateZonePanel: () => {}, // not under test here -- see test_firing_chart.js/other files for that logic
   });
@@ -488,6 +490,30 @@ function tcParams(params) {
   ], 3, current));
   assert(by['0'] === '6', 'zone 0 on TC2 posts z0_tctype=6 (the zone key, not channel 2)');
   assert(by['2'] === '9', 'z2_tctype is NOT overwritten by zone 0 edit');
+})();
+
+// Summary wording: control group split from the whole-zone source, tc from a third source.
+(function testSummarySplitGroups() {
+  const current = { thermo_count: 3, zones: [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }] };
+  const zones = {
+    0: { settingsSource: 255, tcType: '1', mode: 1, kp: 11 },
+    1: { settingsSource: 255, tcType: '7', mode: 2, kp: 22 },
+    2: { settingsSource: 0, tcGroupSource: 1, ctlGroupSource: 1, tcType: '5', mode: 3, kp: 33 },
+  };
+  const { ctx, dom } = loadLive(zones, 3, current);
+  ctx.updateInheritance(2);
+  const t = dom.divs[2].summary.textContent;
+  assert(/thermocouple Type K \(from zone 2\)/.test(t) && !/type Type/.test(t), 'tc wording from a different source, no duplicated "type" (' + t + ')');
+  assert(/Kp=22\b/.test(t) && !/Kp=11\b/.test(t) && /, 2, Kp/.test(t), 'mode and gains come from the control terminal (zone 2), not the whole-zone one (' + t + ')');
+  assert(/control from zone 2\)/.test(t) && /edit it on zone 1/.test(t), 'control terminal differing from whole-zone terminal is named, 1-based (' + t + ')');
+  dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '255';
+  ctx.updateInheritance(2);
+  const t2 = dom.divs[2].summary.textContent;
+  assert(/this zone's own control/.test(t2) && /Kp=33\b/.test(t2), "own control terminal reads \"this zone's own control\" with its gains (" + t2 + ')');
+  dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '0';
+  ctx.updateInheritance(2);
+  const t3 = dom.divs[2].summary.textContent;
+  assert(!/control from|own control/.test(t3) && /Kp=11\b/.test(t3), 'negative control: control from the whole-zone terminal adds no control note (' + t3 + ')');
 })();
 
 // ---------------------------------------------------------------------------
