@@ -324,8 +324,9 @@ def pico_install_two_slot(confirm: bool = False, allow_stale: bool = False) -> s
     """Installs the SaftyFW bootloader, then slot A, on the Pico over OpenOCD as
     one verified unit (docs/PICO_AUTO_UPDATE.md section 11 steps 1-3) so the
     ESP can later OTA the Pico. Reads the config words first, programs the
-    bootloader then slot A, reads each region back against the ELFs, checks
-    the metadata word (blank or KLN1) and that the config words are unchanged.
+    bootloader then slot A, reads each region back against the ELFs, classifies
+    the metadata words BEFORE writing (a flat board's metadata sector is erased, then the ESP
+    relay seeds KLN1) and checks the config sectors are unchanged.
     Returns JSON: ok, dry_run, per-region PASS/FAIL, error.
 
     confirm=False (default) is a dry run: lists what would be written, writes
@@ -339,11 +340,15 @@ def pico_install_two_slot(confirm: bool = False, allow_stale: bool = False) -> s
     boot_elf, slot_elf = pico_two_slot.default_elf_paths(root)
     head = pico_image_freshness.git_saftyfw_scoped_head(Path(debug_probe._repo_root()))
 
+    warns: list = []
+
     def _pre() -> Optional[str]:
-        return _esp_profile_running_refusal("reinstall the Pico under", unreadable_warnings=[])
+        return _esp_profile_running_refusal("reinstall the Pico under", unreadable_warnings=warns)
 
     res = pico_two_slot.install(debug_probe, boot_elf, slot_elf, confirm=confirm is True,
                                 allow_stale=allow_stale is True, head_commit=head, pre_write_check=_pre)
+    if warns:
+        res["warnings"] = list(res.get("warnings", [])) + warns
     _log_openocd_result("pico_install_two_slot", res["ok"], json.dumps(res)[-500:])
     return json.dumps(res, indent=2)
 

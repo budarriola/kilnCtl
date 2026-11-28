@@ -388,6 +388,15 @@ def program(peer: str, elf_path: Optional[str] = None) -> "tuple[bool, str]":
     return _run(peer, tcl, timeout_s=90)
 
 
+def erase(peer: str, address: int, length: int) -> "tuple[bool, str]":
+    """Erases ``length`` bytes of flash at ``address`` (sector aligned) and resets nothing.
+    Used only by pico_two_slot to clear stale flat-image data from the metadata sectors."""
+    peer_cfg = resolve_peer(peer)
+    openocd_util.kill_openocd_sessions_impl()
+    tcl = f"{_adapter_prefix(peer_cfg)}init; halt; flash erase_address 0x{address:x} 0x{length:x}; reset run; exit"
+    return _run(peer, tcl, timeout_s=60)
+
+
 def reset(peer: str, mode: str = "run") -> "tuple[bool, str]":
     """``mode`` is one of "run", "halt", "init" (maps to OpenOCD's
     ``reset run``/``reset halt``/``reset init``)."""

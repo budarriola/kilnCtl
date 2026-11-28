@@ -29,7 +29,11 @@ SLOT_A_BASE = 0x10011000
 SLOT_B_BASE = 0x100E1000
 SLOT_SIZE = 0x000D0000
 CONFIG_ADDR = 0x101B1000
+CONFIG_B_ADDR = 0x101B2000
+METADATA_BACKUP_ADDR = 0x101C1000
+METADATA_SECTOR_SIZE = 0x1000
 CONFIG_WORDS = 16
+BOOTLOADER_MARKER_SYMBOL = "bootloader_decide_boot"  # firmware/SaftyFW/bootloader/metadata.c:314
 COMPARE_WORDS = 16
 MAX_SEGMENTS = 4
 METADATA_BLANK = 0xFFFFFFFF
@@ -71,6 +75,42 @@ def load_flash_segments(elf_path: str) -> "list[Segment]":
     return sorted(segs, key=lambda s: s.paddr)
 
 
+def elf_symbol_names(elf_path: str) -> "set[str]":
+    """Names in the ELF's .symtab (empty when stripped or no section headers)."""
+    raw = Path(elf_path).read_bytes()
+    names: "set[str]" = set()
+    if len(raw) < 52:
+        return names
+    shoff, = struct.unpack_from("<I", raw, 0x20)
+    shentsize, shnum = struct.unpack_from("<HH", raw, 0x2E)
+    if shoff == 0 or shnum == 0 or shentsize < 40 or shoff + shnum * shentsize > len(raw):
+        return names
+    secs = [struct.unpack_from("<10I", raw, shoff + i * shentsize) for i in range(shnum)]
+    for _n, typ, _f, _a, off, size, link, _i, _al, entsize in secs:
+        if typ != 2 or entsize < 16 or link >= len(secs):
+            continue
+        stroff, strsize = secs[link][4], secs[link][5]
+        strtab = raw[stroff:stroff + strsize]
+        for k in range(size // entsize):
+            name_off, = struct.unpack_from("<I", raw, off + k * entsize)
+            end = strtab.find(b"\0", name_off)
+            if end > name_off:
+                names.add(strtab[name_off:end].decode("ascii", "replace"))
+    return names
+
+
+def is_bootloader_identity(elf_path: str) -> bool:
+    """True when the ELF carries the bootloader's marker symbol (bootloader_decide_boot, linked
+    only into the bootloader); falls back to the file name containing "bootloader" when the ELF
+    has no symbol table. The bootloader ELF has no dedicated identity section."""
+    try:
+        if BOOTLOADER_MARKER_SYMBOL in elf_symbol_names(elf_path):
+            return True
+    except (OSError, struct.error):
+        pass
+    return "bootloader" in Path(elf_path).name.lower()
+
+
 def classify_segments(segs: "list[Segment]") -> str:
     lo = min(s.paddr for s in segs)
     hi = max(s.paddr + len(s.data) for s in segs)
@@ -84,7 +124,10 @@ def classify_segments(segs: "list[Segment]") -> str:
 
 
 def classify_elf(elf_path: str) -> str:
-    return classify_segments(load_flash_segments(elf_path))
+    kind = classify_segments(load_flash_segments(elf_path))
+    if kind == KIND_BOOTLOADER and not is_bootloader_identity(elf_path):
+        return KIND_FLAT  # small image at 0x10000000 that is not the bootloader: never allowed
+    return kind
 
 
 def flat_refusal(elf_path: Optional[str]) -> Optional[str]:
@@ -131,6 +174,17 @@ def _identity(segs: "list[Segment]") -> "Optional[pif.ImageIdentity]":
     return None
 
 
+META_BLANK, META_KLN1, META_OTHER = "blank", "KLN1", "other"
+
+
+def classify_metadata_word(word: int) -> str:
+    if word == METADATA_BLANK:
+        return META_BLANK
+    if word == METADATA_MAGIC:
+        return META_KLN1
+    return META_OTHER
+
+
 def default_elf_paths(safty_fw_root: str) -> "tuple[str, str]":
     root = Path(safty_fw_root)
     return (str(root / "bootloader" / "build" / "saftyfw_bootloader.elf"),
@@ -156,8 +210,9 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         slot_segs = load_flash_segments(slot_a_elf)
     except (OSError, ValueError) as exc:
         return fail(f"cannot load ELF (build it first): {exc}")
-    if classify_segments(boot_segs) != KIND_BOOTLOADER:
-        return fail(f"{bootloader_elf} is not a bootloader image (classified {classify_segments(boot_segs)})")
+    if classify_segments(boot_segs) != KIND_BOOTLOADER or not is_bootloader_identity(bootloader_elf):
+        return fail(f"{bootloader_elf} is not a bootloader image (classified {classify_segments(boot_segs)}; "
+                    f"needs symbol {BOOTLOADER_MARKER_SYMBOL} or 'bootloader' in the file name)")
     if classify_segments(slot_segs) != KIND_SLOT_A:
         return fail(f"{slot_a_elf} is not a slot A image (classified {classify_segments(slot_segs)})")
 
@@ -192,9 +247,41 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         regions.append({"name": name, "address": f"0x{s.paddr:08x}", "bytes": len(s.data),
                         "status": state, "detail": ""})
     regions.append({"name": "metadata", "address": f"0x{METADATA_ADDR:08x}", "bytes": 4,
-                    "status": state, "detail": "must read blank or KLN1"})
+                    "status": state, "detail": ""})
+    regions.append({"name": "metadataBackup", "address": f"0x{METADATA_BACKUP_ADDR:08x}", "bytes": 4,
+                    "status": state, "detail": ""})
     regions.append({"name": "config", "address": f"0x{CONFIG_ADDR:08x}", "bytes": CONFIG_WORDS * 4,
-                    "status": state, "detail": "must be unchanged"})
+                    "status": state, "detail": "sectors A and B must be unchanged"})
+
+    # Pre-checks: read and classify BEFORE any write (dry run included, so the plan is true).
+    # Flat-board policy: bootloader/main.c:92 enters recovery when no metadata record validates,
+    # and metadata.c:143 rejects anything without the KLN1 magic. Over a flat board the metadata
+    # sector holds flat-image code; left alone the bootloader finds no record and enters recovery
+    # with undefined sector contents. So when a sector is neither blank nor KLN1 it is ERASED
+    # (metadata and its backup) to the documented fresh state; the ESP relay (ota_update_pico,
+    # recovery_update.c) then seeds the first KLN1 record (PICO_AUTO_UPDATE.md section 11 step 2)
+    # and slot A boots after that. Seeding a KLN1 record from the PC is NOT done: it needs a
+    # flash-write path plus CRC/layout duplication with no bench verification.
+    meta_word, err1 = _read_words(backend, METADATA_ADDR, 1)
+    back_word, err2 = _read_words(backend, METADATA_BACKUP_ADDR, 1)
+    if meta_word is None or back_word is None:
+        return fail("nothing written: metadata classification failed: " + (err1 or err2))
+    meta_kind = classify_metadata_word(meta_word[0])
+    back_kind = classify_metadata_word(back_word[0])
+    erase_targets = []
+    if meta_kind == META_OTHER:
+        erase_targets.append(("metadata", METADATA_ADDR))
+    if back_kind == META_OTHER:
+        erase_targets.append(("metadataBackup", METADATA_BACKUP_ADDR))
+    for r in regions:
+        for nm, word, kind in (("metadata", meta_word[0], meta_kind), ("metadataBackup", back_word[0], back_kind)):
+            if r["name"] == nm:
+                r["detail"] = f"reads 0x{word:08x} ({kind})" + (
+                    "; will be ERASED (flat-image data; bootloader enters recovery until the ESP relay "
+                    "seeds KLN1)" if kind == META_OTHER else "")
+    if erase_targets and not hasattr(backend, "erase"):
+        return fail("nothing written: metadata holds non-blank, non-KLN1 data (a flat image?) and this "
+                    "backend cannot erase it")
     if not confirm:
         result["ok"] = True
         return result
@@ -204,9 +291,11 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         if msg:
             return fail(msg)
 
-    cfg_before, err = _read_words(backend, CONFIG_ADDR, CONFIG_WORDS)
-    if cfg_before is None:
-        return fail("nothing written: " + err)
+    cfg_a_before, err = _read_words(backend, CONFIG_ADDR, CONFIG_WORDS)
+    cfg_b_before, err_b = _read_words(backend, CONFIG_B_ADDR, CONFIG_WORDS)
+    if cfg_a_before is None or cfg_b_before is None:
+        return fail("nothing written: " + (err or err_b))
+    cfg_before = cfg_a_before + cfg_b_before
 
     for name, path in (("bootloader", bootloader_elf), ("slotA", slot_a_elf)):
         ok, out = backend.program("pico", path)
@@ -217,6 +306,13 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
             return fail(f"program of {name} failed: {(out or '')[-300:]}"
                         + (" -- the bootloader is written but slot A is NOT; the Pico has no application"
                            if name == "slotA" else ""))
+    for name, addr in erase_targets:
+        ok, out = backend.erase("pico", addr, METADATA_SECTOR_SIZE)
+        if not ok:
+            for r in regions:
+                if r["name"] == name:
+                    r["status"], r["detail"] = "FAIL", "erase failed"
+            return fail(f"erase of {name} failed: {(out or '')[-300:]}")
 
     all_ok = True
     for r, (name, s) in zip(regions, plan):
@@ -233,27 +329,33 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
             r["status"], r["detail"] = "PASS", f"{len(want)} words match"
         all_ok &= r["status"] == "PASS"
 
-    meta = next(r for r in regions if r["name"] == "metadata")
-    got, err = _read_words(backend, METADATA_ADDR, 1)
-    if got is None:
-        meta["status"], meta["detail"] = "FAIL", err
-    elif got[0] in (METADATA_BLANK, METADATA_MAGIC):
-        meta["status"], meta["detail"] = "PASS", f"reads 0x{got[0]:08x}"
-    else:
-        meta["status"], meta["detail"] = "FAIL", f"reads 0x{got[0]:08x}, expected 0xffffffff or KLN1"
-    all_ok &= meta["status"] == "PASS"
+    for name, addr, kind in (("metadata", METADATA_ADDR, meta_kind),
+                             ("metadataBackup", METADATA_BACKUP_ADDR, back_kind)):
+        r = next(x for x in regions if x["name"] == name)
+        got, err = _read_words(backend, addr, 1)
+        want_ok = (META_BLANK, META_KLN1) if kind == META_OTHER else (kind,)
+        if got is None:
+            r["status"], r["detail"] = "FAIL", err
+        elif classify_metadata_word(got[0]) in want_ok:
+            r["status"] = "PASS"
+            r["detail"] = (f"erased (was {kind}); " if kind == META_OTHER else "") + f"reads 0x{got[0]:08x}"
+        else:
+            r["status"], r["detail"] = "FAIL", f"reads 0x{got[0]:08x} after install, expected {' or '.join(want_ok)}"
+        all_ok &= r["status"] == "PASS"
 
     cfg = next(r for r in regions if r["name"] == "config")
-    after, err = _read_words(backend, CONFIG_ADDR, CONFIG_WORDS)
+    after_a, err = _read_words(backend, CONFIG_ADDR, CONFIG_WORDS)
+    after_b, err_b = _read_words(backend, CONFIG_B_ADDR, CONFIG_WORDS)
+    after = None if after_a is None or after_b is None else after_a + after_b
     if after is None:
-        cfg["status"], cfg["detail"] = "FAIL", err
+        cfg["status"], cfg["detail"] = "FAIL", err or err_b
     elif after != cfg_before:
-        bad = next(i for i, (a, b) in enumerate(zip(after, cfg_before)) if a != b)
+        bad = next(i for i, (x, y) in enumerate(zip(after, cfg_before)) if x != y)
+        addr = CONFIG_ADDR + 4 * bad if bad < CONFIG_WORDS else CONFIG_B_ADDR + 4 * (bad - CONFIG_WORDS)
         cfg["status"] = "FAIL"
-        cfg["detail"] = (f"config changed at 0x{CONFIG_ADDR + 4 * bad:08x}: "
-                         f"{cfg_before[bad]:#010x} -> {after[bad]:#010x}")
+        cfg["detail"] = f"config changed at 0x{addr:08x}: {cfg_before[bad]:#010x} -> {after[bad]:#010x}"
     else:
-        cfg["status"], cfg["detail"] = "PASS", "unchanged"
+        cfg["status"], cfg["detail"] = "PASS", "unchanged (sectors A and B)"
     all_ok &= cfg["status"] == "PASS"
 
     result["ok"] = all_ok
