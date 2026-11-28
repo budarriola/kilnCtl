@@ -958,7 +958,7 @@ class WebZone14Test(unittest.TestCase):
         body["zones"][1]["thermo_mask"] = 4
         result, _ = self._run(body)
         self.assertEqual(result.verdict, Verdict.FAIL)
-        self.assertIn("thermocouple channel 2 is assigned to zone 0 and zone 1", result.reason)
+        self.assertIn("thermocouple 2 is assigned to zone 0 and zone 1", result.reason)
 
     def test_j7_safety_thermocouple_zone_passes(self):
         body = _zones_body()
