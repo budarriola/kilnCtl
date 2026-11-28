@@ -3550,7 +3550,7 @@ static void test_sr04_05_06_physical_ranges(void)
     static const struct { uint16_t id; uint8_t type; double ok_lo, ok_hi, bad; const char *name; } k[] = {
         { 0x031Du, KILNLINK_PARAM_TYPE_U16, 100, 300, 65535, "overcurrent_pct" },
         { 0x0106u, KILNLINK_PARAM_TYPE_U8, 0, 2, 200, "ct_channel_map[0]" },
-        { 0x0108u, KILNLINK_PARAM_TYPE_U8, 0, 2, 3, "ct_channel_map[2]" },
+        { 0x0108u, KILNLINK_PARAM_TYPE_U8, 0, 3, 4, "ct_channel_map[2]" }, /* WP B3: relay ids 0..3 */
         { 0x0302u, KILNLINK_PARAM_TYPE_U16, 0, 4095, 4096, "zero_counts[0]" },
         { 0x0305u, KILNLINK_PARAM_TYPE_U16, 0, 3600, 3601, "correlation_window_s" },
         { 0x030Fu, KILNLINK_PARAM_TYPE_U16, 0, 3600, 65535, "power_window_s" },
