@@ -74,6 +74,8 @@
 #include "profile_executor.h"
 #include "thermo_owner.h"
 #include "zones_config_accessors.h"
+#include "zones_config_json.h" /* THERMO_MASK_SAFETY_TC */
+#include "kilnlink/kilnlink_context.h"
 #include "safety_cfg_store.h"
 #include "kilnlink/kilnlink_fw_version.h" /* Frame C drift pin: CommonFW codec as reference */
 
@@ -83,7 +85,8 @@ esp_err_t MAX31856_get_config(MAX31856Class *ch, MAX31856Config *out_cfg)
 { (void)ch; (void)out_cfg; return ESP_FAIL; }
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
 { (void)bus; (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
-uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return 0; }
+static uint8_t s_stub_relay_shadow = 0;
+uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return s_stub_relay_shadow; }
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_relay_mask() */
 void profile_executor_get_status(profile_exec_status_t *out)
 {
@@ -97,8 +100,24 @@ bool safety_cfg_store_maybe_refetch(SafetyLinkClass *link, uint16_t live_config_
 { (void)link; (void)live_config_crc; return false; }
 bool safety_cfg_store_refetch(SafetyLinkClass *link, uint16_t config_crc)
 { (void)link; (void)config_crc; return false; }
+static MAX31856Reading s_stub_readings[4];
+static size_t s_stub_reading_count = 0;
 esp_err_t thermo_owner_command_read_all(MAX31856Reading *out, size_t max_readings, size_t *out_count)
-{ (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
+{
+    if (s_stub_reading_count == 0) { (void)out; (void)max_readings; (void)out_count; return ESP_FAIL; }
+    size_t n = s_stub_reading_count < max_readings ? s_stub_reading_count : max_readings;
+    memcpy(out, s_stub_readings, n * sizeof(out[0]));
+    *out_count = n;
+    return ESP_OK;
+}
+static uint8_t s_stub_tmask[8];  /* 0 = identity */
+static uint8_t s_stub_rmask[8];  /* 0 = identity */
+bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (zone_index >= 8u) return false;
+    if (out_mask) *out_mask = s_stub_rmask[zone_index] ? s_stub_rmask[zone_index] : (uint8_t)(1u << zone_index);
+    return true;
+}
 bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { (void)out_tc_type; return false; }
 bool zones_config_is_valid(void) { return true; }
 /* AUDIT_THERMOCOUPLE LOW-1: the context frame now resolves each zone through its thermo mask.
@@ -107,7 +126,7 @@ bool zones_config_is_valid(void) { return true; }
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     if (zone_index >= 8u) return false;
-    if (out_mask) *out_mask = (uint8_t)(1u << zone_index);
+    if (out_mask) *out_mask = s_stub_tmask[zone_index] ? s_stub_tmask[zone_index] : (uint8_t)(1u << zone_index);
     return true;
 }
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,
@@ -432,7 +451,7 @@ static uart_proto_message_t s_stub_broadcast_leading_msg;
 #define STUB_BROADCAST_LOG_MAX 8
 static unsigned s_stub_broadcast_count = 0;
 static uint8_t s_stub_broadcast_cmd[STUB_BROADCAST_LOG_MAX];
-static uint8_t s_stub_broadcast_last_payload[64];
+static uint8_t s_stub_broadcast_last_payload[128];
 static bool s_stub_patch_request_id;
 static uint8_t s_stub_request_id_delta;
 static size_t s_stub_broadcast_last_len = 0;
@@ -596,6 +615,55 @@ static SafetyLinkClass make_link(void)
     link.state_lock = xSemaphoreCreateMutex();
     link.xact_lock = xSemaphoreCreateMutex();
     return link;
+}
+
+static void test_context_zone_blocks_a4_b4(void)
+{
+    TEST_SECTION("A4/B4: PUSH_CONTEXT zone blocks -- J7 zone has no measurement and SOURCE_SAFETY_TC; "
+                 "tc_fault/sample_counter follow the zone's own mask; RELAY_ON follows the Pico-visible relay mask");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;          /* any non-NULL; stubs ignore it */
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+        s_stub_readings[i].fault_status = (uint8_t)(0x10u << i);
+        s_stub_readings[i].stale = false;
+    }
+    s_stub_reading_count = 3;
+    s_stub_tmask[0] = 0x04u;                  /* zone 0 reads channel 2 */
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;  /* zone 1 = J7 */
+    s_stub_rmask[0] = 0x06u;                  /* zone 0 owns relays 2 and 3 */
+    s_stub_rmask[1] = 0x01u;
+    s_stub_relay_shadow = 0x04u;              /* relay 3 on only */
+
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(s_stub_broadcast_count == 1 && kilnlink_context_decode(s_stub_broadcast_last_payload,
+               s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK, "context frame encodes and decodes");
+    TEST_CHECK(ctx.zone_count >= 2, "context carries zones");
+    const kilnlink_zone_context_t *z0 = &ctx.zones[0], *z1 = &ctx.zones[1];
+    TEST_CHECK(z0->tc_fault == 0x40u, "zone 0 tc_fault comes from channel 2 (its thermo_mask), not channel 0");
+    TEST_CHECK((z0->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && z0->measured_c == 102.0f,
+               "zone 0 measured from channel 2");
+    TEST_CHECK(link.context_sample_counter[2] >= 1u && link.context_sample_counter[0] == 0u && z0->sample_counter >= 1u,
+               "zone 0 sample counter increments on channel 2, not channel 0");
+    TEST_CHECK(z0->flags & KILNLINK_ZONE_FLAG_RELAY_ON,
+               "zone 0 RELAY_ON from relay_mask & Pico relay mask although executor flag is clear");
+    TEST_CHECK(!(z1->flags & KILNLINK_ZONE_FLAG_RELAY_ON), "zone 1 relay 1 off -> RELAY_ON clear");
+    TEST_CHECK(z1->flags & KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC, "J7 zone sets SOURCE_SAFETY_TC");
+    TEST_CHECK(!(z1->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "J7 zone MEASURED_VALID clear");
+    TEST_CHECK(isnan(z1->measured_c), "J7 zone measured_c NaN");
+    TEST_CHECK(z1->tc_fault == 0u, "J7 zone tc_fault 0");
+    TEST_CHECK(z1->sample_counter == 0u && link.context_sample_counter[1] == 0u, "J7 zone sample counter frozen");
+
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_reading_count = 0;
+    s_stub_relay_shadow = 0;
 }
 
 static void test_apply_status_accepts_v1_and_v2_lengths(void)
@@ -4101,6 +4169,7 @@ int main(void)
     test_apply_status_v3_borrowed();
     test_apply_status_v3_tc_config_reasserted();
     test_apply_status_v3_active_slot();
+    test_context_zone_blocks_a4_b4();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();
     test_apply_status_ignores_peer_link_up_and_fault_bits();

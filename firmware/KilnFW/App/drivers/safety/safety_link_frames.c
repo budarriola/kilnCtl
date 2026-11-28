@@ -101,6 +101,7 @@
 #include "thermo_owner.h"
 #include "thermo_channel_read.h"      /* thermo_zone_raw_from_readings() (AUDIT_THERMOCOUPLE LOW-1) */
 #include "zones_config_accessors.h" /* zones_config_get_thermo_mask() */
+#include "zones_config_json.h"      /* THERMO_MASK_SAFETY_TC */
 #include "heat_enable.h"
 #include "danger_mode.h"
 #include "heat_owner_active_decide.h"
@@ -603,31 +604,45 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         kilnlink_zone_context_t *z = &ctx.zones[i];
         z->zone_index = i;
 
-        const MAX31856Reading *reading = NULL; /* channel i: tc_type, fault bits, sample freshness */
-        for (size_t r = 0; r < reading_count; r++) {
-            if (readings[r].channel == i) {
-                reading = &readings[r];
-                break;
-            }
-        }
-        /* AUDIT_THERMOCOUPLE LOW-1: the temperature sent for zone i is the mean
-         * over the zone's own thermo_mask (what the executor controls on, raw
-         * i.e. before the ESP-side calibration offset so the Pico stays an
-         * independent cross-check), not blindly channel i. Identity mask ==
-         * channel i's own reading. */
+        /* A4: zone's own thermo_mask picks the channel for tc_type / fault /
+         * sample freshness (lowest channel in the mask that has a reading, else
+         * the lowest bit; identity mask == channel i). Never blindly channel i. */
         uint8_t zone_tmask = (uint8_t)(1u << i);
         (void)zones_config_get_thermo_mask(i, &zone_tmask);
+        const bool zone_safety_tc = (zone_tmask == THERMO_MASK_SAFETY_TC);
+        uint8_t rep_ch = i;
+        const MAX31856Reading *reading = NULL;
+        if (!zone_safety_tc) {
+            bool have_rep = false;
+            for (uint8_t b = 0; b < 8u && !have_rep; b++) {
+                if (!(zone_tmask & (1u << b))) {
+                    continue;
+                }
+                if (!have_rep && rep_ch == i && b != i) {
+                    rep_ch = b; /* lowest set bit as fallback */
+                }
+                for (size_t r = 0; r < reading_count; r++) {
+                    if (readings[r].channel == b) {
+                        reading = &readings[r];
+                        rep_ch = b;
+                        have_rep = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (rep_ch >= KILNLINK_CONTEXT_MAX_ZONES) {
+            rep_ch = i;
+        }
         bool zone_meas_valid = false;
-        float zone_meas_c = thermo_zone_raw_from_readings(readings, reading_count, zone_tmask, &zone_meas_valid);
+        float zone_meas_c = NAN;
+        if (!zone_safety_tc) {
+            zone_meas_c = thermo_zone_raw_from_readings(readings, reading_count, zone_tmask, &zone_meas_valid);
+        }
 
         MAX31856Config cfg;
         memset(&cfg, 0, sizeof(cfg));
-        /* Direct call, deliberately not routed through thermo_owner: per
-         * MAX31856_get_config()'s implementation it only reads
-         * ch->cr0_shadow/ch->cr1_shadow under ch->lock -- no SPI transfer at
-         * all -- so a task hop here would add latency for no correctness
-         * benefit (thermo_owner.h's top comment). */
-        MAX31856Class *ch = MAX31856_bus_channel(thermo_bus, i);
+        MAX31856Class *ch = zone_safety_tc ? NULL : MAX31856_bus_channel(thermo_bus, rep_ch);
         if (ch) {
             (void)MAX31856_get_config(ch, &cfg);
         }
@@ -636,17 +651,20 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         bool measured_valid = zone_meas_valid;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
         z->tc_fault = reading ? reading->fault_status : 0u;
-        /* LINK_PROTOCOL.md sec 4: increment only at the point a fresh
-         * conversion is actually consumed -- reading->stale is exactly that
-         * signal (MAX31856Reading's own "no new conversion since the
-         * previous read" flag), never the mere act of building this frame. */
         if (reading && !reading->stale) {
-            link->context_sample_counter[i]++;
+            link->context_sample_counter[rep_ch]++;
         }
-        z->sample_counter = link->context_sample_counter[i];
+        z->sample_counter = link->context_sample_counter[zone_safety_tc ? i : rep_ch];
+        if (zone_safety_tc) {
+            z->flags |= KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC;
+        }
 
         bool zone_active = pstat->zones[i].active;
-        bool zone_relay_on = pstat->zones[i].relay_commanded_on;
+        /* B4: RELAY_ON from the Pico-visible relay mask (the one choke point)
+         * against the zone's relay_mask, not the executor's commanded flag. */
+        uint8_t zone_rmask = (uint8_t)(1u << i);
+        (void)zones_config_get_relay_mask(i, &zone_rmask);
+        bool zone_relay_on = (relay_now_mask & zone_rmask) != 0u;
         bool zone_faulted = pstat->zones[i].faulted;
         /* profile_executor.c: "each active zone runs its own independent
          * PID/guard/relay against one shared setpoint" -- there is no
