@@ -60,7 +60,9 @@ static inline TaskHandle_t xTaskGetCurrentTaskHandle(void) { return g_test_stub_
  * above). Neither is ever actually reached by those tests -- every call site
  * sits behind the pre-start guard under test -- these exist purely so the
  * translation unit compiles and links. */
-static inline TickType_t xTaskGetTickCount(void) { return 0; }
+/* Host tests may advance time by setting g_test_stub_tick (default 0). */
+__declspec(selectany) TickType_t g_test_stub_tick = 0;
+static inline TickType_t xTaskGetTickCount(void) { return g_test_stub_tick; }
 static inline void vTaskDelay(TickType_t ticks) { (void)ticks; }
 
 /* 2026-08-22: added for boot_button.c's host tests (test_boot_button.c),

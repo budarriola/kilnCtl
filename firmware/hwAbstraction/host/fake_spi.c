@@ -56,13 +56,14 @@ static fake_spi_device_slot_t s_devices[FAKE_SPI_MAX_DEVICES];
 
 static fake_spi_transfer_record_t s_log[FAKE_SPI_TRANSFER_LOG_CAP];
 static size_t                      s_log_count;
+static bool                        s_log_overflow;
 
 static void log_transfer(fake_spi_xfer_kind_t kind, int dev_slot,
                           const uint8_t *tx, size_t tx_len,
                           const uint8_t *rx, size_t rx_len,
                           uint32_t timeout_ms)
 {
-    if (s_log_count >= FAKE_SPI_TRANSFER_LOG_CAP) return;
+    if (s_log_count >= FAKE_SPI_TRANSFER_LOG_CAP) { s_log_overflow = true; return; }
     fake_spi_transfer_record_t *r = &s_log[s_log_count++];
     r->kind = kind;
     r->dev_slot = dev_slot;
@@ -131,6 +132,7 @@ void fake_spi_reset_all(void)
     memset(s_devices, 0, sizeof(s_devices));
     memset(s_log, 0, sizeof(s_log));
     s_log_count = 0;
+    s_log_overflow = false;
 }
 
 bool fake_spi_bus_is_live(const hal_spi_bus_t *bus)
@@ -146,6 +148,11 @@ bool fake_spi_device_is_live(const hal_spi_device_t *dev)
 size_t fake_spi_transfer_count(void)
 {
     return s_log_count;
+}
+
+bool fake_spi_transfer_log_overflowed(void)
+{
+    return s_log_overflow;
 }
 
 const fake_spi_transfer_record_t *fake_spi_transfer(size_t index)

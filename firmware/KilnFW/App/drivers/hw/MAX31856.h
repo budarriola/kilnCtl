@@ -349,6 +349,15 @@ struct MAX31856Class {
      * trigger_one_shot, force live_check. Cleared by a matching read-back or a
      * successful repair/configure. */
     bool cfg_unconfirmed;
+    /* ZR-30: a conversion started under the OLD configuration may still be in
+     * flight when the part is stopped/repaired; a DRDY before discard_until_tick
+     * is stale (registers are read to release it, no good result). */
+    bool discard_active;
+    /* ZR-32: consecutive failed repairs; after 3 live_check backs off to the
+     * normal interval (repair_backoff) until a repair or match succeeds. */
+    uint8_t repair_fail_count;
+    bool repair_backoff;
+    TickType_t discard_until_tick;
     TickType_t last_good_tick;
 
     /* MAX31856_live_check() cadence/bookkeeping. live_armed is false until the
