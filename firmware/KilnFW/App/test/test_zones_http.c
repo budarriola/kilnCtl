@@ -1008,6 +1008,10 @@ bool safety_cfg_store_refetch(SafetyLinkClass *link, uint16_t config_crc)
                 (id >= 0x031Au && id < (uint16_t)(0x031Au + MAX31856_CHANNEL_COUNT))) {
                 test_cfg_set_f32(id, s_setparam_log[i].value.f32_val, true);
             }
+            /* ct_channel_map 0x0106-0x0108 and zone_ct_channel 0x0320-0x0322 are u8 ids, disjoint from the f32 ids. */
+            if ((id >= 0x0106u && id <= 0x0108u) || (id >= 0x0320u && id <= 0x0322u)) {
+                test_cfg_set_u8(id, s_setparam_log[i].value.u8_val, true);
+            }
         }
     }
     return true;
@@ -13939,6 +13943,115 @@ static int kct_setparam_count_for(uint16_t param_id)
     return n;
 }
 
+/* M2/M3: the sweep push derives zone_ct_channel for a non-identity map, refuses a zone spanning two CTs, and says why. */
+static void ct_push_setup(uint8_t thermo_count)
+{
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+    test_link_reset();
+    memset(&s_ct_derive, 0, sizeof(s_ct_derive));
+    s_zones.cfg.thermo_count = thermo_count;
+    s_cfg_refetch_ok = true;
+    s_cfg_refetch_applies_staged = true;
+    s_hw_safety = (SafetyLinkClass *)1;
+}
+
+static int setparam_index_of(uint16_t id)
+{
+    for (int i = 0; i < s_setparam_count && i < TEST_SETPARAM_LOG_MAX; i++) {
+        if (s_setparam_log[i].param_id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void test_zone_sweep_push_ct_map_remap_commits_zone_ct_channel(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- M2: a remapped map also commits zone_ct_channel per zone");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07 && s_sweep.ct_map_reason[0] == '\0', "M2: the remapped map commits cleanly");
+    TEST_CHECK(s_commit_count == 1, "M2: one COMMIT_CONFIG carries map and zone_ct_channel together");
+    int i0 = setparam_index_of(0x0320u), i1 = setparam_index_of(0x0321u), i2 = setparam_index_of(0x0322u);
+    TEST_CHECK(i0 >= 0 && i1 >= 0 && i2 >= 0, "M2: all three zone_ct_channel ids are staged");
+    TEST_CHECK(i0 >= 0 && s_setparam_log[i0].value.u8_val == 1 && i1 >= 0 && s_setparam_log[i1].value.u8_val == 0 &&
+                   i2 >= 0 && s_setparam_log[i2].value.u8_val == 2,
+               "M2: zone 0 reads CT 1, zone 1 reads CT 0, zone 2 reads CT 2");
+
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    for (uint8_t c = 0; c < 3; c++) { s_ct_derive.relay_for_ch[c] = c; s_ct_derive.zone_for_ch[c] = c; }
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0x07 && setparam_index_of(0x0320u) < 0,
+               "M2 control: an identity map (relay c on CT c, zone c) stays on the legacy arm, no zone_ct_channel written");
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
+static void test_zone_sweep_push_ct_map_zone_spanning_two_cts_is_refused(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- M3: a zone whose relays land on two CTs is not committed");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x03;
+    s_ct_derive.relay_for_ch[0] = 0; s_ct_derive.zone_for_ch[0] = 0;
+    s_ct_derive.relay_for_ch[1] = 1; s_ct_derive.zone_for_ch[1] = 0; /* zone 0 owns relays 0 and 1 */
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "M3: nothing reported as derived");
+    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "zone 1 spans CT 1 and 2; S14 covers only one") != NULL,
+               "M3: the result names the zone and both CTs");
+    TEST_CHECK(s_setparam_count == 0 && s_commit_count == 0, "M3: no SET_PARAM and no commit");
+
+    /* A remapped map with a present zone that owns no channel cannot be paired either. */
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x03;
+    s_ct_derive.relay_for_ch[0] = 1; s_ct_derive.zone_for_ch[0] = 1;
+    s_ct_derive.relay_for_ch[1] = 0; s_ct_derive.zone_for_ch[1] = 0;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0 && strstr((const char *)s_sweep.ct_map_reason, "zone 3 has no CT channel") != NULL,
+               "M2: a remapped map that leaves a present zone without a CT is not committed, and says why");
+    TEST_CHECK(s_setparam_count == 0 && s_commit_count == 0, "M2: nothing staged for the refused map");
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
+static void test_zone_sweep_push_ct_map_relay3_refusal_note_and_unstage(void)
+{
+    TEST_SECTION("zone_sweep_push_ct_channel_map -- relay 3 refused by an older Pico: note, back-out, nothing derived");
+    ct_push_setup(3);
+    s_ct_derive.derived_mask = 0x07;
+    s_ct_derive.relay_for_ch[0] = 3; s_ct_derive.zone_for_ch[0] = 0;
+    s_ct_derive.relay_for_ch[1] = 1; s_ct_derive.zone_for_ch[1] = 1;
+    s_ct_derive.relay_for_ch[2] = 2; s_ct_derive.zone_for_ch[2] = 2;
+    s_commit_rejected = true;
+    zone_sweep_push_ct_channel_map();
+    TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "relay 3 rejected: nothing reported as derived");
+    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "relay id 3: update the safety processor") != NULL,
+               "the result tells the operator to update the safety processor");
+    int first_map = setparam_index_of(0x0106u);
+    bool restaged = false;
+    for (int i = first_map + 1; first_map >= 0 && i < s_setparam_count && i < TEST_SETPARAM_LOG_MAX; i++) {
+        if (s_setparam_log[i].param_id == 0x0106u) {
+            restaged = true; /* the second 0x0106 write is the unstage repair */
+        }
+    }
+    TEST_CHECK(restaged, "the staged map channel is backed out after the rejected commit");
+    TEST_CHECK(s_ct_derive.map_push_failed, "the push is flagged failed so the k_ct push does not stack on it");
+    s_commit_rejected = false;
+    s_hw_safety = NULL;
+    s_cfg_refetch_applies_staged = false;
+    zone_ct_map_clear();
+    test_cfg_rows_reset();
+}
+
 static void test_zone_sweep_push_k_ct_happy_path_writes_and_confirms(void)
 {
     TEST_SECTION("zone_sweep_push_k_ct_v_per_a -- stages, commits, and confirms by read-back");
@@ -15425,6 +15538,9 @@ void run_test_zones_http(void)
     test_ct_channel_map_get_handler_sweep_and_committed_both_present();
     test_ct_channel_map_get_handler_committed_only();
     test_ct_channel_map_get_handler_reports_relay_index_three();
+    test_zone_sweep_push_ct_map_remap_commits_zone_ct_channel();
+    test_zone_sweep_push_ct_map_zone_spanning_two_cts_is_refused();
+    test_zone_sweep_push_ct_map_relay3_refusal_note_and_unstage();
     test_ct_channel_map_get_handler_two_of_three_partial_reports_zero();
     test_ct_channel_map_get_handler_neither_present();
 

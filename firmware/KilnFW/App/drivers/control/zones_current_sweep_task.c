@@ -594,8 +594,46 @@ static void zone_sweep_note_relay3_refusal(char *note, size_t cap)
  * Best-effort by construction: this runs because the link already failed
  * once. A repair send that fails too is reported in `note` rather than
  * retried -- the caller has already decided this sweep derived nothing. */
+static uint8_t s_zone_ct_plan[ZONE_CT_CHANNEL_COUNT];
+static bool s_zone_ct_plan_needed;
+static uint8_t s_zone_ct_staged_mask;
+
+/* M2: back out the zone_ct_channel values a failed push staged, the same way the map channels are backed out: re-stage
+ * the committed value, or (never committed) the zone's own index, the identity answer the legacy arm already assumes. */
+static void zone_sweep_unstage_zone_ct_channels(char *note, size_t note_cap)
+{
+    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+        if ((s_zone_ct_staged_mask & (1u << z)) == 0 || !s_hw_safety) {
+            continue;
+        }
+        uint8_t restore = z;
+        {
+            size_t count = safety_cfg_store_param_count();
+            for (size_t i = 0; i < count; i++) {
+                safety_cfg_param_t row;
+                memset(&row, 0, sizeof(row));
+                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(z) && row.set &&
+                    row.value.u8_val < ZONE_CT_CHANNEL_COUNT) {
+                    restore = row.value.u8_val;
+                }
+            }
+        }
+        kilnlink_param_value_t v;
+        memset(&v, 0, sizeof(v));
+        v.u8_val = restore;
+        if (safety_link_send_set_param(s_hw_safety, ZONE_CT_CHANNEL_PARAM_ID(z), KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
+            snprintf(note, note_cap,
+                     "zone CT channel staging failed and could NOT be backed out -- re-run the sweep "
+                     "before saving again");
+            return;
+        }
+    }
+    s_zone_ct_staged_mask = 0;
+}
+
 static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size_t note_cap)
 {
+    zone_sweep_unstage_zone_ct_channels(note, note_cap);
     if (staged_mask == 0 || !s_hw_safety) {
         return;
     }
@@ -656,6 +694,76 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
             return false;
         }
     }
+    if (s_zone_ct_plan_needed) {
+        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+            bool landed = false;
+            size_t count = safety_cfg_store_param_count();
+            for (size_t i = 0; i < count; i++) {
+                safety_cfg_param_t row;
+                memset(&row, 0, sizeof(row));
+                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(z)) {
+                    landed = row.set && row.value.u8_val == s_zone_ct_plan[z];
+                }
+            }
+            if (!landed) {
+                snprintf(reason, reason_cap, "zone_ct_channel[%u] does not read back as CT %u -- treated as NOT written",
+                         (unsigned)z, (unsigned)s_zone_ct_plan[z]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* M2/M3 (any-relay-any-zone). The Pico's legacy per_zone S14 arm pairs channel ch with zone ch's normal, which is only
+ * right when channel c measures relay c AND zone c owns it. Any other derived map needs zone_ct_channel committed too, so
+ * the Pico's mapped arm (per zone, not per channel) runs. That arm models ONE CT per zone: a zone whose relays land on two
+ * channels cannot be covered, and a present zone with no derived channel has nothing to commit. Either way the map is NOT
+ * committed and the sweep result says why. On success s_zone_ct_plan[] holds the channel per zone (absent zones keep their
+ * own index, never commanded) and s_zone_ct_plan_needed says whether it has to be pushed. */
+static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
+{
+    s_zone_ct_plan_needed = false;
+    bool needed = false;
+    uint8_t zone_ch[ZONE_CT_CHANNEL_COUNT];
+    uint8_t zone_ch_count[ZONE_CT_CHANNEL_COUNT] = {0u, 0u, 0u};
+    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+        zone_ch[z] = z;
+    }
+    for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
+        if ((s_ct_derive.derived_mask & (1u << c)) == 0) {
+            continue;
+        }
+        uint8_t z = s_ct_derive.zone_for_ch[c];
+        if (z >= ZONE_CT_CHANNEL_COUNT) {
+            continue; /* beyond the three zones the Pico models */
+        }
+        if (s_ct_derive.relay_for_ch[c] != c || z != c) {
+            needed = true;
+        }
+        if (zone_ch_count[z] == 0u) {
+            zone_ch[z] = c;
+        } else {
+            snprintf(note, note_cap, "zone %u spans CT %u and %u; S14 covers only one -- map not changed",
+                     (unsigned)z + 1u, (unsigned)zone_ch[z] + 1u, (unsigned)c + 1u);
+            return false;
+        }
+        zone_ch_count[z]++;
+    }
+    if (needed) {
+        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT && z < s_zones.cfg.thermo_count; z++) {
+            if (zone_ch_count[z] == 0u) {
+                snprintf(note, note_cap,
+                         "zone %u has no CT channel in this map; a remapped map needs one per zone -- map not changed",
+                         (unsigned)z + 1u);
+                return false;
+            }
+        }
+    }
+    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
+        s_zone_ct_plan[z] = zone_ch[z];
+    }
+    s_zone_ct_plan_needed = needed;
     return true;
 }
 
@@ -705,7 +813,11 @@ static void zone_sweep_push_ct_channel_map(void)
         /* Nothing staged, so nothing to back out -- but there is also no
          * link for the k_ct push to use, and its own !s_hw_safety arm says
          * so. Not flagged as a push FAILURE: the staged buffer is untouched. */
+    } else if (!zone_sweep_plan_zone_ct_channel(note, sizeof(note))) {
+        /* M2/M3: not a push failure -- nothing was staged. The note says which zone cannot be covered. */
+        s_ct_derive.derived_mask = 0;
     } else {
+        s_zone_ct_staged_mask = 0;
         for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
             if ((s_ct_derive.derived_mask & (1u << c)) == 0) {
                 continue;
@@ -729,6 +841,19 @@ static void zone_sweep_push_ct_channel_map(void)
                 break;
             }
             staged_mask |= (uint8_t)(1u << c);
+        }
+        for (uint8_t z = 0; s_ct_derive.derived_mask != 0 && s_zone_ct_plan_needed && z < ZONE_CT_CHANNEL_COUNT; z++) {
+            kilnlink_param_value_t v;
+            memset(&v, 0, sizeof(v));
+            v.u8_val = s_zone_ct_plan[z];
+            s_zone_ct_staged_mask |= (uint8_t)(1u << z); /* mark first: a failed send may still have staged it */
+            esp_err_t err = safety_link_send_set_param(s_hw_safety, ZONE_CT_CHANNEL_PARAM_ID(z), KILNLINK_PARAM_TYPE_U8, v);
+            if (err != ESP_OK) {
+                snprintf(note, sizeof(note), "staging zone_ct_channel[%u] failed: %.24s", z, esp_err_to_name(err));
+                zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
+                s_ct_derive.derived_mask = 0;
+                s_ct_derive.map_push_failed = true;
+            }
         }
     }
 
@@ -756,8 +881,8 @@ static void zone_sweep_push_ct_channel_map(void)
              * silently did not change. A rejected commit leaves the staged
              * buffer exactly as staged (rejection means nothing was
              * applied), so it still needs backing out. */
-            snprintf(note, sizeof(note), "the safety processor rejected the CT map commit "
-                                          "(id 0x%04X, reason %u)", (unsigned)reject_param_id,
+            /* Short on purpose: ct_map_reason is 96 bytes and the relay-3 hint appended below needs 42 of them. */
+            snprintf(note, sizeof(note), "CT map commit rejected (id 0x%04X, reason %u)", (unsigned)reject_param_id,
                      (unsigned)reject_reason);
             zone_sweep_note_relay3_refusal(note, sizeof(note));
             zone_sweep_unstage_ct_channels(staged_mask, note, sizeof(note));
