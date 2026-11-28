@@ -128,7 +128,7 @@ void bootloader_metadata_pack(const bootloader_metadata_t *meta,
     put_u16_le(&out[14], 0); // reserved1
     pack_slot(&meta->slots[BOOTLOADER_SLOT_A], &out[REC_OFF_SLOTS]);
     pack_slot(&meta->slots[BOOTLOADER_SLOT_B], &out[REC_OFF_SLOTS + SLOT_BLOCK_LEN]);
-    // bytes [120, 252) already 0xFF from the initial memset -- reserved.
+    // slot blocks at 16 and 133 (117 B each); bytes 250-251 stay 0xFF from the initial memset -- reserved.
     uint32_t crc = bootloader_crc32(out, REC_OFF_CRC);
     put_u32_le(&out[REC_OFF_CRC], crc);
 }

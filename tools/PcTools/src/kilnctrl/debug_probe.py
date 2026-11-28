@@ -388,6 +388,15 @@ def program(peer: str, elf_path: Optional[str] = None) -> "tuple[bool, str]":
     return _run(peer, tcl, timeout_s=90)
 
 
+def write_records_tcl(prefix: str, steps: str) -> str:
+    """PT-02: the writes run inside a Tcl catch so `reset run` is unconditional (a Tcl error used to
+    abort the chain before the reset, leaving the Pico halted); the error is re-reported after it."""
+    return (f"{prefix}init; halt; set kc_sector none; "
+            f"set kc_rc [catch {{ {steps}}} kc_err]; reset run; "
+            f'if {{$kc_rc != 0}} {{ puts stderr "write_records failed at sector $kc_sector: $kc_err"; '
+            f"shutdown error }}; exit")
+
+
 def write_records(peer: str, writes: "list[tuple[int, bytes]]", sector_size: int = 0x1000) -> "tuple[bool, str]":
     """Erases the 4 KB sector at each address, writes the bytes there and verifies them, in order,
     in ONE OpenOCD session with the core halted (so the Pico's bootloader cannot run and append to
@@ -407,9 +416,9 @@ def write_records(peer: str, writes: "list[tuple[int, bytes]]", sector_size: int
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
             p = path.replace("\\", "/")
-            steps += (f"flash erase_address 0x{address:x} 0x{sector_size:x}; "
+            steps += (f"set kc_sector 0x{address:x}; flash erase_address 0x{address:x} 0x{sector_size:x}; "
                       f'flash write_image "{p}" 0x{address:x} bin; verify_image "{p}" 0x{address:x} bin; ')
-        tcl = f"{_adapter_prefix(peer_cfg)}init; halt; {steps}reset run; exit"
+        tcl = write_records_tcl(_adapter_prefix(peer_cfg), steps)
         return _run(peer, tcl, timeout_s=90)
     finally:
         for path in tmp_paths:

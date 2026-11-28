@@ -416,6 +416,67 @@ class TwoSlotTest(unittest.TestCase):
         self.assertIn("not a bootloader image", res["error"])
 
 
+class PicoInstallPtTest(TwoSlotTest):
+    """PT-01..PT-03 (review findings)."""
+
+    def _no_ident_boot(self, age_s):
+        make_elf(self.boot, 0x10000000, 0x4000, None)
+        t = os.path.getmtime(self.slot)
+        os.utime(self.boot, (t - age_s, t - age_s))
+
+    def test_pt01_no_identity_bootloader_warns(self):
+        self._no_ident_boot(5)
+        res = self.run_install(FakeBackend())
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(any("no identity" in w for w in res["warnings"]))
+
+    def test_pt01_stale_no_identity_bootloader_refused_nothing_written(self):
+        self._no_ident_boot(3600)
+        be = FakeBackend()
+        res = self.run_install(be)
+        self.assertFalse(res["ok"])
+        self.assertIn("older than the slot A ELF", res["error"])
+        self.assertEqual(self.programmed(be), [])
+
+    def test_pt01_stale_no_identity_bootloader_dry_run_allowed(self):
+        self._no_ident_boot(3600)
+        res = self.run_install(FakeBackend(), confirm=False)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(any("older than slot A" in w for w in res["warnings"]))
+
+    def test_pt02_messages_state_board_state(self):
+        res = self.run_install(FakeBackend(fail_program="saftyfw_bootloader.elf"))
+        self.assertIn("partly erased; Pico may not boot; rerun install", res["error"])
+        res = self.run_install(FakeBackend(corrupt_addr=p2.SLOT_A_BASE))
+        self.assertIn("no record; Pico boots recovery (no app); rerun install", res["error"])
+        res = self.run_install(FakeBackend(fail_write=True))
+        self.assertIn("backup sector 0x", res["error"])
+        self.assertIn("at sector", res["error"])
+
+    def test_pt02_write_records_tcl_resets_unconditionally(self):
+        from kilnctrl import debug_probe as dp
+        tcl = dp.write_records_tcl("adapter; ", "set kc_sector 0x1; flash erase_address 0x1 0x1000; ")
+        self.assertIn("catch {", tcl)
+        self.assertLess(tcl.index("catch {"), tcl.index("reset run"))
+        self.assertLess(tcl.index("kc_err]"), tcl.index("reset run"))
+        self.assertLess(tcl.index("reset run"), tcl.index("write_records failed at sector"))
+        self.assertTrue(tcl.endswith("exit"))
+
+    def test_pt03_seq_beats_existing_records(self):
+        def rec(seq):
+            return sector_of(p2.encode_record(p2.MetaRecord(seq, p2.SLOT_A, 0, (p2.SlotMeta(), p2.SlotMeta()))))
+        be = FakeBackend(meta_sector=rec(5), backup_sector=rec(3))
+        res = self.run_install(be)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 6)
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_BACKUP_ADDR)[:p2.RECORD_LEN]).seq, 6)
+
+    def test_pt03_fresh_board_seq_one(self):
+        be = FakeBackend()
+        self.assertTrue(self.run_install(be)["ok"])
+        self.assertEqual(p2.decode_record(be.sector(p2.METADATA_ADDR)[:p2.RECORD_LEN]).seq, 1)
+
+
 class MetadataSectorTest(unittest.TestCase):
     def test_classify_whole_sector_not_first_word(self):
         rec = p2.build_slot_a_record(b"x" * 64, "abc")

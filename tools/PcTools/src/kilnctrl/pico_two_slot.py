@@ -20,6 +20,7 @@ byte layout is pinned by a golden vector shared with test_bootloader_metadata.c.
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import struct
 import zlib
@@ -27,6 +28,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import pico_image_freshness as pif
+
+BOOT_STALE_S = 600.0  # PT-01: bootloader ELF older than slot A by more than this is refused
 
 XIP_BASE = 0x10000000
 BOOTLOADER_END = 0x10010000
@@ -376,6 +379,23 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
             problems.append("slot A was built from a dirty tree")
         if head_commit and ident_slot.commit != head_commit:
             problems.append(f"slot A commit {ident_slot.commit} is not scoped HEAD {head_commit}")
+    if ident_boot is None:
+        # The real saftyfw_bootloader.elf carries no identity, so the commit comparison above cannot
+        # run. Fall back to file mtimes: a bootloader ELF much older than slot A is probably stale.
+        result.setdefault("warnings", []).append(
+            "bootloader ELF carries no identity record: same-build check against slot A could not "
+            "run (compared file mtimes instead)")
+        try:
+            age = os.path.getmtime(slot_a_elf) - os.path.getmtime(bootloader_elf)
+        except OSError:
+            age = 0.0
+        if age > BOOT_STALE_S and confirm:
+            return fail(f"bootloader ELF is {age / 60:.0f} min older than the slot A ELF and carries no "
+                        "identity to prove the same build: rebuild the bootloader (nothing written). "
+                        "A dry run is still allowed.")
+        if age > BOOT_STALE_S:
+            result["warnings"].append(f"bootloader ELF is {age / 60:.0f} min older than slot A; a real "
+                                      "write would be refused")
     if problems and not allow_stale:
         return fail("stale/unverifiable image: " + "; ".join(problems) + ". Rebuild, or pass allow_stale=True.")
     if problems:
@@ -409,6 +429,10 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
     if meta_sec is None or back_sec is None:
         return fail("nothing written: metadata classification failed: " + (err1 or err2))
     dropped = []
+    # PT-03: seq must beat every valid record already on the board, or a torn write could let an
+    # old log win. max(seq of the latest valid record in either sector) + 1, else 1.
+    seqs = [r.seq for r in (find_latest_record(meta_sec), find_latest_record(back_sec)) if r is not None]
+    record = build_slot_a_record(image, commit, (max(seqs) + 1) if seqs else 1)
     for nm, sec in (("metadata", meta_sec), ("metadataBackup", back_sec)):
         kind = classify_metadata_sector(sec)
         old = find_latest_record(sec)
@@ -447,7 +471,8 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
                     r["status"], r["detail"] = "FAIL", "program failed"
             return fail(f"program of {name} failed: {(out or '')[-300:]}"
                         + (" -- the bootloader is written but slot A is NOT; the Pico has no application"
-                           if name == "slotA" else ""))
+                           if name == "slotA" else
+                           " -- flat image may be partly erased; Pico may not boot; rerun install"))
 
     all_ok = True
     for r, (name, sg) in zip(regions, plan):
@@ -468,8 +493,9 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         for r in regions:
             if r["name"] in ("metadata", "metadataBackup"):
                 r["status"], r["detail"] = "SKIPPED", "image read-back failed; metadata NOT rewritten"
-        result["error"] = "read-back verification FAILED: " + ", ".join(
+        result["error"] = ("read-back verification FAILED: " + ", ".join(
             r["name"] + "@" + r["address"] for r in regions if r["status"] == "FAIL")
+            + " -- bootloader and slot A written, no record; Pico boots recovery (no app); rerun install")
         return result
 
     # Backup first, then main: after the first write one valid record always exists, and a torn
@@ -479,7 +505,9 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
         for r in regions:
             if r["name"] in ("metadata", "metadataBackup"):
                 r["status"], r["detail"] = "FAIL", "erase/write failed"
-        return fail(f"metadata erase/write failed: {(out or '')[-300:]}")
+        return fail(f"metadata erase/write failed (backup sector 0x{METADATA_BACKUP_ADDR:08x} is written "
+                    f"first, then main 0x{METADATA_ADDR:08x}; the failing sector is named after "
+                    f"'at sector' in the output; bootloader and slot A are written): {(out or '')[-300:]}")
     want_sector = record + b"\xff" * (METADATA_SECTOR_SIZE - len(record))
     for nm, addr in (("metadata", METADATA_ADDR), ("metadataBackup", METADATA_BACKUP_ADDR)):
         r = next(x for x in regions if x["name"] == nm)
