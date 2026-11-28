@@ -861,18 +861,65 @@ static void test_zr36_to_zr40(MAX31856BusClass *bus, MAX31856Class *ch)
     fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 1);
     TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK && ch->cfg_unconfirmed, "ZR-40: unconfirmed");
     fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
-    bool in_range = true, saw_12 = false;
+    bool in_range = true, saw_12 = false, saw_14 = false, back_to_3 = false;
     for (int i = 0; i < 40; ++i) {
         t += MAX31856_LIVE_CHECK_INTERVAL_MS + 1000u;
         (void)failed_repair_cycle(ch, bus, &t);
         if (ch->repair_fail_count > 14u || (i >= 2 && ch->repair_fail_count < 3u)) in_range = false;
         if (ch->repair_fail_count == 12u) saw_12 = true;
+        if (ch->repair_fail_count == 14u) saw_14 = true;
+        if (saw_14 && ch->repair_fail_count == 3u) back_to_3 = true; /* ZR-44: saturation wraps to 3, not stuck at 14 */
         t += MAX31856_LIVE_RECHECK_MS;
     }
     TEST_CHECK(in_range && saw_12, "ZR-40: repair_fail_count cycles within 3..14, never wraps to 0");
+    TEST_CHECK(saw_14 && back_to_3, "ZR-44: count reaches 14 and returns to 3 (log rate keeps cycling)");
     t += MAX31856_LIVE_CHECK_INTERVAL_MS + 1000u;
     script_match(ch);
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && ch->repair_fail_count == 0u, "ZR-40: match resets the count");
+    advance_past_discard(ch);
+}
+
+/* ZR-42 .. ZR-46 (REVIEW of the MAX31856 discard window). */
+static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    (void)bus;
+    MAX31856Config cfg;
+    MAX31856_config_default(&cfg);
+    cfg.auto_convert = true;
+    cfg.avg_mode = 4; /* 16 samples */
+    cfg.tc_type = 3;
+    g_test_stub_tick += 100000u;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-42 avg16 baseline configure");
+    advance_past_discard(ch);
+    cfg.avg_mode = 0;
+    const uint32_t old_conv_ms = MAX31856_conversion_time_ms(ch, true); /* avg 16: the longer side */
+    const uint32_t t0 = g_test_stub_tick;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK && ch->discard_active, "ZR-42 avg16 -> 1 configure");
+    const uint32_t long_deadline = ch->discard_until_tick;
+    /* ZR-43: whole-tick rounding plus one tick of margin (stub tick = 1 ms). */
+    TEST_CHECK(long_deadline - t0 ==
+                   (old_conv_ms + (uint32_t)portTICK_PERIOD_MS - 1u) / (uint32_t)portTICK_PERIOD_MS + 1u,
+               "ZR-43: the window is the rounded-up conversion ticks plus the +1 tick margin");
+    /* ZR-42: a later, shorter window (match path sized from the new avg 1 shadows) keeps the open deadline. */
+    ch->cfg_unconfirmed = true;
+    g_test_stub_tick += 5u;
+    uint32_t t = 3000000u;
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_match(ch);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_OK && !ch->cfg_unconfirmed, "ZR-42: match path ran");
+    TEST_CHECK(ch->discard_active && ch->discard_until_tick == long_deadline,
+               "ZR-42: a shorter later window does not shorten the open one");
+    advance_past_discard(ch);
+
+    /* ZR-46: CR1 write while converting opens the window. */
+    TEST_CHECK(!ch->discard_active, "ZR-46 precondition: window closed");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK &&
+                   ch->discard_active,
+               "ZR-46: a CR1 write while converting opens the discard window");
+    /* ZR-46: ONESHOT through write_reg is refused inside the window, like trigger_one_shot. */
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_ONESHOT)) ==
+                   ESP_ERR_NOT_FINISHED,
+               "ZR-46: write_reg ONESHOT inside the window is NOT_FINISHED");
     advance_past_discard(ch);
 }
 
@@ -995,6 +1042,7 @@ int main(void)
     test_configure_discards_pending_drdy(&bus, &chs[2]);
     test_zr29_to_zr34(&bus, &chs[2]);
     test_zr36_to_zr40(&bus, &chs[2]);
+    test_zr42_to_zr46(&bus, &chs[2]);
     TEST_CHECK(!fake_spi_transfer_log_overflowed(),
                "ZR-34: transfer log never overflowed (log-scanning assertions are not vacuous)");
 

@@ -325,7 +325,8 @@ struct MAX31856Class {
      * live_check). discard_active (ZR-30/36): a conversion started under the
      * OLD configuration may still complete; reads before discard_until_tick
      * and the first read at/after it are stale. repair_fail_count (ZR-32):
-     * consecutive failed repairs, bounded cycle 3..14 once >= 3 (backoff =
+     * consecutive failed repairs, bounded cycle 3..14 once >= 3 (the live_check match-path
+     * read failure saturates at 14 instead of cycling) (backoff =
      * count >= 3, see MAX31856_REPAIR_FAST_TRIES). live_armed: false until
      * the first live_check. live_suspect: one unconfirmed mismatch seen.
      * logged_fault_status: last SR value that produced a WARN. */
@@ -517,8 +518,11 @@ esp_err_t MAX31856_set_fault_mask(MAX31856Class *ch, uint8_t mask);
 
 /* Sets CR0.1SHOT. The part starts the conversion when ~CS rises at the end of
  * this transaction and clears the bit itself; the result is not returned here.
- * Poll MAX31856_read() after MAX31856_conversion_time_ms(). No-op-ish but
- * still allowed in automatic mode, where conversions are already running. */
+ * Poll MAX31856_read() after MAX31856_conversion_time_ms(). Allowed in
+ * automatic mode, but its dummy read discards an unread continuous result, so
+ * the next read is stale. Returns ESP_ERR_NOT_FINISHED inside the discard
+ * window (retry in < 1 s) and ESP_ERR_INVALID_STATE when the configuration is
+ * unconfirmed or the channel is not ready. */
 esp_err_t MAX31856_trigger_one_shot(MAX31856Class *ch);
 
 /* One burst read of CJTH..SR (0x0A..0x0F, six registers, one transaction) ->

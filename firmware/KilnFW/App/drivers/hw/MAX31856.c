@@ -888,7 +888,15 @@ static void max31856_start_discard(MAX31856Class *ch, uint8_t other_cr0, uint8_t
 {
     uint32_t a = max31856_conv_ms(ch, true);
     uint32_t b = max31856_conv_ms_raw(other_cr0, other_cr1, true);
-    ch->discard_until_tick = xTaskGetTickCount() + pdMS_TO_TICKS(a > b ? a : b);
+    uint32_t ms = a > b ? a : b;
+    /* ZR-43: round the conversion time up to whole ticks and add one: the current
+     * tick is partly gone, so plain truncation can be a full tick short. */
+    uint32_t ticks = (ms + (uint32_t)portTICK_PERIOD_MS - 1u) / (uint32_t)portTICK_PERIOD_MS + 1u;
+    TickType_t until = xTaskGetTickCount() + (TickType_t)ticks;
+    /* ZR-42: an open window is never shortened by a later, shorter one. */
+    if (!ch->discard_active || (int32_t)(until - ch->discard_until_tick) > 0) {
+        ch->discard_until_tick = until;
+    }
     ch->discard_active = true;
 }
 
@@ -1774,6 +1782,22 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
         max31856_unlock(ch);
         return ESP_ERR_INVALID_STATE;
     }
+    const uint8_t rr = (uint8_t)(reg & 0x7Fu);
+    const uint8_t old_cr0 = ch->cr0_shadow;
+    const uint8_t old_cr1 = ch->cr1_shadow;
+    if (rr == MAX31856_REG_CR0 && (value & MAX31856_CR0_ONESHOT)) {
+        /* ZR-46: same window check and DRDY-releasing dummy read as trigger_one_shot. */
+        if (max31856_discard_before_deadline(ch)) {
+            max31856_unlock(ch);
+            return ESP_ERR_NOT_FINISHED;
+        }
+        esp_err_t derr = max31856_discard_pending_result(ch);
+        if (derr != ESP_OK) {
+            max31856_unlock(ch);
+            return derr;
+        }
+        ch->discard_active = false;
+    }
     esp_err_t err = max31856_write_u8(ch, reg, value);
     if (err == ESP_OK) {
         /* Keep the shadows honest: a debug poke at CR0/CR1/MASK is a real
@@ -1799,6 +1823,16 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
                 break;
             default:
                 break;
+        }
+        /* ZR-46: a CR1 write, or a CR0 write that changes the config while
+         * converting, can leave an old-config conversion in flight: open the
+         * discard window like configure does (OLD config as the other side). */
+        const uint8_t cr0_ign = (uint8_t)(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR);
+        const bool cr0_changed = ((old_cr0 ^ ch->cr0_shadow) & (uint8_t)~cr0_ign) != 0u;
+        const bool converting = ((old_cr0 | ch->cr0_shadow) & MAX31856_CR0_CMODE) != 0u;
+        if ((rr == MAX31856_REG_CR1 && value != old_cr1 && converting) ||
+            (rr == MAX31856_REG_CR0 && cr0_changed && converting)) {
+            max31856_start_discard(ch, old_cr0, old_cr1);
         }
     }
     max31856_unlock(ch);
