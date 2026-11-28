@@ -339,6 +339,10 @@ def pico_install_two_slot(confirm: bool = False, allow_stale: bool = False) -> s
     (bootloader/build/saftyfw_bootloader.elf, build/SaftyFW_slotA.elf). A dirty
     or non-HEAD slot image is refused unless allow_stale=True; a bootloader vs
     slot commit mismatch is always refused."""
+    if confirm is not True and confirm is not False:
+        # A truthy non-True gate ("yes", 1) is ambiguous: refuse before any git,
+        # OpenOCD or HTTP access instead of running the dry-run probe reads.
+        return "error: pico_install_two_slot refused: confirm must be exactly True (write) or False (dry run)"
     root = debug_probe._safty_fw_root()
     boot_elf, slot_elf = pico_two_slot.default_elf_paths(root)
     head = pico_image_freshness.git_saftyfw_scoped_head(Path(debug_probe._repo_root()))
