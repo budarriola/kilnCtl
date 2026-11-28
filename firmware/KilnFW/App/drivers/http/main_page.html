@@ -1129,9 +1129,21 @@ function j7ZoneRows(data) {
     if (!z || z.thermo_mask !== 8) return;
     var div = document.createElement('div');
     div.className = 'card';
-    var t = (data.safety_temp_c === null || data.safety_temp_c === undefined)
-      ? '<span class="stale">(no reading yet)</span>'
-      : '<span class="kc-live-value">' + window.kcUnit.fmt(data.safety_temp_c) + '</span>';
+    // F7: while a run owns this zone, /api/profile_exec zones[] carries its own actual_c/
+    // actual_valid (valid=false when J7 is faulted or the Pico peer is too old); show that, never
+    // the raw safety_temp_c. Fall back to safety_temp_c only when the per-zone fields are absent.
+    var zst = (typeof lastExecStatus !== 'undefined' && lastExecStatus) ?
+      (lastExecStatus.zones || []).filter(function (q) { return q.zone === zi; })[0] : null;
+    var t;
+    if (zst && zst.actual_valid !== undefined) {
+      t = zst.actual_valid
+        ? '<span class="kc-live-value">' + window.kcUnit.fmt(zst.actual_c) + '</span>'
+        : '<span class="stale">(no reading yet)</span>';
+    } else {
+      t = (data.safety_temp_c === null || data.safety_temp_c === undefined)
+        ? '<span class="stale">(no reading yet)</span>'
+        : '<span class="kc-live-value">' + window.kcUnit.fmt(data.safety_temp_c) + '</span>';
+    }
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
       '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t + '</span>';
     rows.push(div);

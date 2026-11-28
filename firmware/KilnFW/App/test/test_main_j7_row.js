@@ -15,10 +15,11 @@ function extractFunction(source, name) {
   let b = -1; for (let i = a + 1; i < lines.length; i++) if (raw(lines[i]) === '}') { b = i; break; }
   return lines.slice(a, b + 1).join('\n');
 }
-function run(zones, data) {
+function run(zones, data, exec) {
   const ctx = {
     document: { createElement() { return { className: '', innerHTML: '' }; } },
     zonesCache: { zones }, window: { kcUnit: { fmt: (v) => v.toFixed(1) + 'C' } },
+    lastExecStatus: exec,
     chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
   };
   vm.createContext(ctx);
@@ -32,6 +33,10 @@ assert(rows[0] && /Zone 2/.test(rows[0].innerHTML) && /412\.3C/.test(rows[0].inn
 assert(run([{ thermo_mask: 1 }, { thermo_mask: 9 }], { safety_temp_c: 1 }).length === 0, 'F5: channel-only and mixed masks get no J7 row');
 const nr = run([{ thermo_mask: 8 }], { safety_temp_c: null });
 assert(nr.length === 1 && /no reading yet/.test(nr[0].innerHTML), 'F5: null safety_temp_c shows no reading, not a number');
+const vz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { zones: [{ zone: 0, actual_c: 300.5, actual_valid: true }] });
+assert(vz.length === 1 && /300\.5C/.test(vz[0].innerHTML) && !/412\.3C/.test(vz[0].innerHTML), 'F7: valid zone shows actual_c');
+const iz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { zones: [{ zone: 0, actual_c: 0, actual_valid: false }] });
+assert(iz.length === 1 && /no reading yet/.test(iz[0].innerHTML) && !/412\.3C/.test(iz[0].innerHTML), 'F7: invalid zone shows no reading, not safety_temp_c');
 assert(/j7ZoneRows\(data\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }
