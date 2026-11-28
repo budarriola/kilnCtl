@@ -2924,7 +2924,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
        group's choice -- always this zone's own stack, per
        docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs
        ("tc_type yes, cal offset no"). */
-    params.push('z' + i + '_cal=' + kgPost(ownStack.querySelector('.cal')));
+    /* A J7 zone (thermo_mask exactly 8) must post cal 0: the board refuses a nonzero offset (409). */
+    params.push('z' + i + '_cal=' + ((thermoMask === 8) ? '0' : kgPost(ownStack.querySelector('.cal'))));
     /* Sheath tau: omit-preserves on the board, so an empty field (GET had no
        value) is left out rather than posted as 0. */
     var sheathEl = ownStack.querySelector('.sheathtau');

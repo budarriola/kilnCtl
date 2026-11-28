@@ -1548,6 +1548,24 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }]).valid, 'A5: J7 plus a channel is valid');
 })();
 
+// F1/F3/F4: J7 zone posts cal 0, step 3 is read-only for J7, shared-sensor message is 1-based.
+(function testWizardJ7Behavior() {
+  const ctx = loadPageScript(noopFetch);
+  const q = ctx.zoneToPostParams({ thermo_mask: 8, cal_offset_c: 2.5, tc_type: 3 }, 0).join('&');
+  assert(/z0_cal=0(&|$)/.test(q), 'F1: mask-8 zone POST carries cal 0 despite stored cal');
+  const q2 = ctx.zoneToPostParams({ thermo_mask: 1, cal_offset_c: 2.5 }, 0).join('&');
+  assert(/z0_cal=2\.5(&|$)/.test(q2), 'F1: ordinary zone still posts its cal');
+  const html = ctx.step3ZoneRowHtml(0, { thermo_mask: 8, tc_type: 3, cal_offset_c: 2.5 });
+  assert(/readonly/.test(html) && /J7 \(Pico\)/.test(html) && !/<select class="s3type"/.test(html) && !/type="number" step="0.1" class="s3cal"/.test(html),
+    'F3: step 3 row for J7 is read-only "J7 (Pico)"');
+  const html2 = ctx.step3ZoneRowHtml(0, { thermo_mask: 1, tc_type: 3, cal_offset_c: 2.5 });
+  assert(/<select class="s3type"/.test(html2), 'F3: step 3 ordinary zone keeps its select');
+  const v = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
+  assert(/zone 1 and zone 2/.test(v.errors.join(' ')) && /J7/.test(v.errors.join(' ')), 'F4: message is 1-based and says J7');
+  const v2 = ctx.validateStep2(3, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 1 }]);
+  assert(/Thermocouple 0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
+})();
+
 Promise.resolve().then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');

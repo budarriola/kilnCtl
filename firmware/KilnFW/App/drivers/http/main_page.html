@@ -1120,11 +1120,31 @@ function applyPidPopup() {
   });
 }
 
+// F5: a zone whose thermo_mask is exactly 8 (J7, the Pico's safety thermocouple) claims no
+// MAX31856 channel, so it has no row in data.channels. Give it its own temperature row, sourced
+// from the status JSON's safety_temp_c (the J7 reading). Returns an array of <div>s.
+function j7ZoneRows(data) {
+  var rows = [];
+  (zonesCache.zones || []).forEach(function (z, zi) {
+    if (!z || z.thermo_mask !== 8) return;
+    var div = document.createElement('div');
+    div.className = 'card';
+    var t = (data.safety_temp_c === null || data.safety_temp_c === undefined)
+      ? '<span class="stale">(no reading yet)</span>'
+      : '<span class="kc-live-value">' + window.kcUnit.fmt(data.safety_temp_c) + '</span>';
+    div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
+      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t + '</span>';
+    rows.push(div);
+  });
+  return rows;
+}
+
 function renderChannels(data) {
   lastChannelsData = data;
   const el = document.getElementById('channels');
   if (!data.thermo_ready) {
     el.innerHTML = '';
+    j7ZoneRows(data).forEach(function (r) { el.appendChild(r); });
     const safetyDiv = renderSafetyCard(data);
     if (safetyDiv) {
       el.appendChild(safetyDiv);
@@ -1224,6 +1244,7 @@ function renderChannels(data) {
     }
     el.appendChild(div);
   });
+  j7ZoneRows(data).forEach(function (r) { el.appendChild(r); });
   const safetyDiv = renderSafetyCard(data);
   if (safetyDiv) {
     el.appendChild(safetyDiv);

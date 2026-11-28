@@ -1,0 +1,37 @@
+/* main_page.html F5: a zone with thermo_mask exactly 8 (J7) gets a temperature row from
+ * status safety_temp_c; channel rows 0..2 are unchanged (no row from this helper).
+ * Run: node firmware/KilnFW/App/test/test_main_j7_row.js */
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const { resolveDriversDir, resolveDriverFile } = require('./_drivers_layout.js');
+const SRC = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'main_page.html'), 'utf8');
+let passed = 0, failed = 0; const failures = [];
+function assert(c, l) { if (c) { passed++; console.log('PASS: ' + l); } else { failed++; failures.push(l); console.log('FAIL: ' + l); } }
+function extractFunction(source, name) {
+  const lines = source.split('\n'); const raw = (l) => l.replace(/\r$/, '');
+  const a = lines.findIndex((l) => raw(l).indexOf('function ' + name + '(') === 0);
+  if (a === -1) throw new Error('function not found: ' + name);
+  let b = -1; for (let i = a + 1; i < lines.length; i++) if (raw(lines[i]) === '}') { b = i; break; }
+  return lines.slice(a, b + 1).join('\n');
+}
+function run(zones, data) {
+  const ctx = {
+    document: { createElement() { return { className: '', innerHTML: '' }; } },
+    zonesCache: { zones }, window: { kcUnit: { fmt: (v) => v.toFixed(1) + 'C' } },
+    chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(extractFunction(SRC, 'j7ZoneRows'), ctx);
+  ctx.data = data;
+  return vm.runInContext('j7ZoneRows(data)', ctx);
+}
+const rows = run([{ thermo_mask: 1 }, { thermo_mask: 8 }, { thermo_mask: 2 }], { safety_temp_c: 412.3 });
+assert(rows.length === 1, 'F5: exactly one J7 row for one mask-8 zone');
+assert(rows[0] && /Zone 2/.test(rows[0].innerHTML) && /412\.3C/.test(rows[0].innerHTML), 'F5: J7 row names zone 2 and shows safety_temp_c');
+assert(run([{ thermo_mask: 1 }, { thermo_mask: 9 }], { safety_temp_c: 1 }).length === 0, 'F5: channel-only and mixed masks get no J7 row');
+const nr = run([{ thermo_mask: 8 }], { safety_temp_c: null });
+assert(nr.length === 1 && /no reading yet/.test(nr[0].innerHTML), 'F5: null safety_temp_c shows no reading, not a number');
+assert(/j7ZoneRows\(data\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
+console.log(passed + ' passed, ' + failed + ' failed');
+if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

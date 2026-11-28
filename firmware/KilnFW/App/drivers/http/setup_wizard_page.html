@@ -651,7 +651,7 @@ function validateStep2(thermoCount, zones) {
       if (both) {
         var shch = 0;
         while (!((both >> shch) & 1)) shch++;
-        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : shch) + ' is assigned to zone ' + a + ' and zone ' + b + '.');
+        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : shch) + ' is assigned to zone ' + (a + 1) + ' and zone ' + (b + 1) + '.');
         return { valid: false, errors: errors };
       }
     }
@@ -739,7 +739,8 @@ function zoneToPostParams(z, i) {
   add('thermo_mask', z.thermo_mask || 0);
   add('ct_mask', z.ct_mask || 0);
   add('tctype', (z.tc_type != null) ? z.tc_type : 3);
-  add('cal', z.cal_offset_c || 0);
+  // J7 zone (thermo_mask exactly 8): the board refuses a nonzero cal (409), so always send 0.
+  add('cal', (z.thermo_mask === 8) ? 0 : (z.cal_offset_c || 0));
   // Omit preserves (parser): only echo a tau GET actually reported or this
   // step set. Never default a missing value to 0 -- that would clear it.
   if (typeof z.tc_sheath_tau_s === 'number') add('sheath_tau', z.tc_sheath_tau_s);
@@ -2265,10 +2266,15 @@ var step3PollTimer = null;
 function step3ZoneRowHtml(i, z) {
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + '</h4>' +
-    '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
-    tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
-    '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
-    '<input type="number" step="0.1" class="s3cal" data-zone="' + i + '"' + kgRawAttrs(z.cal_offset_c) + ' value="' + kgR6(z.cal_offset_c) + '"></div>' +
+    (z.thermo_mask === 8
+      // F3: J7 is the Pico's own thermocouple; type and cal are not set from here (cal must be 0).
+      ? '<div class="wfield"><label>Thermocouple type</label><input type="text" class="s3type s3j7" data-zone="' + i + '" value="J7 (Pico)" readonly></div>' +
+        '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
+        '<input type="text" class="s3cal s3j7" data-zone="' + i + '" value="J7 (Pico)" readonly></div>'
+      : '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
+        tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
+        '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
+        '<input type="number" step="0.1" class="s3cal" data-zone="' + i + '"' + kgRawAttrs(z.cal_offset_c) + ' value="' + kgR6(z.cal_offset_c) + '"></div>') +
     step3SheathHtml(i, z) +
     '<p class="hint">Verify: <span class="s3verify" data-zone="' + i + '">not yet checked</span></p></div>';
 }
@@ -2297,10 +2303,16 @@ function step3ReadCurrentZones(thermoCount, existingZones) {
     var card = document.querySelector('#stepBody3 .zonecard[data-zone="' + i + '"]');
     var prev = existingZones[i] || {};
     if (!card) { zones.push(prev); continue; }
-    var row = {
-      tc_type: parseInt(card.querySelector('.s3type').value, 10),
-      cal_offset_c: parseFloat(kgPost(card.querySelector('.s3cal'))),
-    };
+    var row;
+    if (prev.thermo_mask === 8) {
+      // F3: J7 zone is read-only here; keep the stored type, force cal 0.
+      row = { tc_type: (prev.tc_type != null) ? prev.tc_type : 3, cal_offset_c: 0 };
+    } else {
+      row = {
+        tc_type: parseInt(card.querySelector('.s3type').value, 10),
+        cal_offset_c: parseFloat(kgPost(card.querySelector('.s3cal'))),
+      };
+    }
     var tube = card.querySelector('.s3tube');
     var tauEl = card.querySelector('.s3tau');
     // No tube control on the card: tau not edited here, leave it absent
