@@ -15354,7 +15354,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     TEST_CHECK(zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC, 2), "exact bit 3 is valid whatever thermo_count");
     TEST_CHECK(zones_thermo_mask_valid(0x03u, 2), "ESP channels within thermo_count stay valid");
     TEST_CHECK(!zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC | 0x01u, 3), "J7 never mixes with an ESP channel");
-    TEST_CHECK(!zones_thermo_mask_valid(0x04u, 2), "channel beyond thermo_count still refused");
+    TEST_CHECK(zones_thermo_mask_valid(0x04u, 2), "A6: a channel past the zone count is valid (any thermocouple for any zone)");
     TEST_CHECK(!zones_thermo_mask_valid(0x10u, 3), "bit 4 refused");
     uint8_t two[2] = { THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC };
     TEST_CHECK(zones_thermo_mask_safety_tc_count(two, 2) == 2, "J7 zone counter");
@@ -15373,7 +15373,7 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     s_zones.cfg.zones[1].cal_offset_c = 2.0f;
     TEST_CHECK(zones_config_apply_cal(1, 500.0f) == 502.0f, "an ESP zone still gets its cal");
     uint8_t tt = 0;
-    TEST_CHECK(zones_config_get_tc_type(0, &tt) && tt == 5, "J7 zone tc_type is the safety tc type");
+    TEST_CHECK(zones_config_get_tc_type(0, &tt), "J7 zone tc_type getter returns the stored per-zone field");
 
     const char *why = "";
     TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "one J7 zone with zero cal validates");
@@ -15405,6 +15405,40 @@ static void test_j7_zone_mask_rule_and_accessors(void)
            "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason),
                "POST parse refuses thermo_mask=9 (J7 + channel 0)");
+
+    /* A6: any thermocouple for any zone, out of order, independent of the zone count. */
+    {
+        uint8_t ooo[3] = { 0x04u, 0x01u, 0x02u }; /* zone0=ch2, zone1=ch0, zone2=ch1 */
+        uint8_t ch = 9, za = 9, zb = 9;
+        TEST_CHECK(!zones_thermo_mask_find_shared(ooo, 3, &ch, &za, &zb), "A6: out-of-order 3-zone masks share nothing");
+        uint8_t dup[3] = { 0x04u, 0x01u, 0x04u };
+        TEST_CHECK(zones_thermo_mask_find_shared(dup, 3, &ch, &za, &zb) && ch == 2 && za == 0 && zb == 2,
+                   "A6: shared channel found with its zones");
+        uint8_t jdup[2] = { THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC };
+        TEST_CHECK(zones_thermo_mask_find_shared(jdup, 2, &ch, &za, &zb) && ch == 3, "A6: J7 counts as a channel");
+        uint8_t multi[2] = { 0x03u, 0x02u };
+        TEST_CHECK(zones_thermo_mask_find_shared(multi, 2, &ch, &za, &zb) && ch == 1, "A6: overlap inside a multi-channel mask");
+    }
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x04u; /* zone 0 = ch2 with only 2 zones configured */
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: 2 zones, zone0=ch2 and zone1=J7 validates");
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
+                   strcmp(why, "thermocouple 2 is assigned to zone 0 and zone 1") == 0,
+               "A6: two zones on one channel refused with the exact message");
+    s_zones.cfg.zones[1].thermo_mask = 0x01u;
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: out-of-order 2 zones validates");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x02u) && zones_config_set_thermo_mask_no_save(0, 0x01u),
+               "A6: setters accept any channel regardless of zone count");
+    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=4&"
+           "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+           "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) && out.thermo_mask == 0x04u,
+               "A6: POST parse accepts channel 2 for zone 0 with 2 zones");
 }
 
 void run_test_zones_http(void)

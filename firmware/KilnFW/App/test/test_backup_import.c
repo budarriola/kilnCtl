@@ -3174,6 +3174,10 @@ static void test_j7_thermo_mask_import(void)
         {8, "2.5", -1, false, "J7 with nonzero cal refused"},
         {8, "0", 8, false, "two J7 zones refused"},
         {8, "0", 2, true, "J7 on zone 0 and an ESP channel on zone 1 imports"},
+        {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports"},
+        {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports"},
+        {4, "0", 4, false, "A6: two zones on channel 2 refused"},
+        {3, "0", 2, false, "A6: overlap inside a multi-channel mask refused"},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
@@ -3192,8 +3196,8 @@ static void test_j7_thermo_mask_import(void)
         if (!cases[i].want_ok) {
             TEST_CHECK(g_total_write_calls == 0, "a refused J7 entry writes nothing");
         } else {
-            TEST_CHECK(s_writes[0].set_thermo_mask_called && s_writes[0].thermo_mask == 8,
-                       "J7 mask committed on zone 0");
+            TEST_CHECK(s_writes[0].set_thermo_mask_called && s_writes[0].thermo_mask == cases[i].m0,
+                       "mask committed on zone 0");
         }
     }
 }

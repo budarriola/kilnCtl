@@ -3526,14 +3526,17 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
             # J7 safety thermocouple as the zone sensor: exactly bit 3, never mixed with channels.
             j7_zones.append(i)
         elif _int(tm) and 0 <= tm <= 7:
-            if tm & ~((1 << tc) - 1):
-                problems.append(
-                    f"zones[{i}].thermo_mask {tm} has a bit outside thermo_count {tc} "
-                    "(the POST's own rule)"
-                )
+            # A6: any channel for any zone, independent of thermo_count (the zone count).
             if tm == 0:
                 no_tc_zones.append(i)
         zsummary.append({k: z.get(k) for k in ("relay_mask", "thermo_mask", "ct_mask", "zone_type")})
+    # A6: no two zones may share a thermocouple channel (J7 counts as channel 3).
+    masks = [z.get("thermo_mask") if isinstance(z, dict) else None for z in zones[:tc]]
+    for a in range(len(masks)):
+        for b in range(a + 1, len(masks)):
+            if _int(masks[a]) and _int(masks[b]) and masks[a] & masks[b] & 0xF:
+                ch = next(c for c in range(4) if (masks[a] & masks[b]) >> c & 1)
+                problems.append(f"thermocouple {ch} is assigned to zone {a} and zone {b}")
     if len(j7_zones) > 1:
         problems.append(f"zones {j7_zones} all use the safety thermocouple (J7); at most one may")
     declared = body.get("relay_zone_owned_mask")

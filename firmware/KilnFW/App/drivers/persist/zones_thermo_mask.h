@@ -27,19 +27,40 @@ static inline bool zones_thermo_mask_is_safety_tc(uint8_t mask)
     return mask == (uint8_t)THERMO_MASK_SAFETY_TC;
 }
 
-/* True when `mask` is a legal zone mask for a config with `thermo_count` ESP channels:
- * ESP channel bits only, within thermo_count, OR exactly the J7 bit. Mask 0 (no sensor) is
- * legal here; callers that need a sensor check it themselves. */
+/* True when `mask` is a legal zone mask: ESP channel bits 0..MAX31856_CHANNEL_COUNT-1 only
+ * (ANY channel, out of order, independent of `thermo_count`, which is the ZONE count -- A6),
+ * OR exactly the J7 bit. Mask 0 (no sensor) is legal here. `thermo_count` is kept in the
+ * signature for call-site stability and is deliberately unused. */
 static inline bool zones_thermo_mask_valid(uint8_t mask, uint8_t thermo_count)
 {
+    (void)thermo_count;
     if (zones_thermo_mask_is_safety_tc(mask)) {
         return true;
     }
-    if ((mask & (uint8_t)THERMO_MASK_SAFETY_TC) != 0) {
-        return false; /* J7 mixed with ESP channels, or a stray high bit set alongside */
+    return (mask & (uint8_t)~0x07u) == 0; /* bit 3 mixed with channels, or any stray high bit */
+}
+
+/* A6: no two zones may share a thermocouple channel (J7 counts as channel 3). Scans masks[0..n);
+ * returns true and fills *channel / *zone_a / *zone_b for the first conflict. */
+static inline bool zones_thermo_mask_find_shared(const uint8_t *masks, uint8_t n, uint8_t *channel,
+                                                 uint8_t *zone_a, uint8_t *zone_b)
+{
+    for (uint8_t i = 0; i < n; i++) {
+        for (uint8_t j = (uint8_t)(i + 1u); j < n; j++) {
+            uint8_t both = (uint8_t)(masks[i] & masks[j] & 0x0Fu);
+            if (both) {
+                uint8_t ch = 0;
+                while (!((both >> ch) & 1u)) {
+                    ch++;
+                }
+                *channel = ch;
+                *zone_a = i;
+                *zone_b = j;
+                return true;
+            }
+        }
     }
-    uint8_t valid_bits = thermo_count >= 3 ? 0x07 : (uint8_t)((1u << thermo_count) - 1u);
-    return (mask & (uint8_t)~valid_bits) == 0;
+    return false;
 }
 
 /* Number of masks in masks[0..n) that are the J7 mask. A config is legal only when <= 1. */

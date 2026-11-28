@@ -842,8 +842,9 @@ static uint8_t s_stub_thermo_mask = 0x01;
 
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
-    (void)zone_index;
-    if (out_mask) *out_mask = s_stub_thermo_mask;
+    /* The configurable mask is the zone under test (zone 0). A6: the engine now reads every PEER
+     * through its own mask too, so a peer zone gets the identity mapping (zone i -> channel i). */
+    if (out_mask) *out_mask = (zone_index == 0) ? s_stub_thermo_mask : (uint8_t)(1u << zone_index);
     return true;
 }
 

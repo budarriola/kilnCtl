@@ -427,6 +427,21 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
                 return false;
             }
         }
+        /* A6: a thermocouple (J7 counts as channel 3) belongs to at most one zone. */
+        for (uint8_t k = 0; k < i; k++) {
+            uint8_t both = (uint8_t)(cand->zones[k].thermo_mask & z->thermo_mask & 0x0Fu);
+            if (both) {
+                static char shared_msg[64]; /* validator runs under the cfg lock; one writer at a time */
+                uint8_t ch = 0;
+                while (!((both >> ch) & 1u)) {
+                    ch++;
+                }
+                snprintf(shared_msg, sizeof(shared_msg), "thermocouple %u is assigned to zone %u and zone %u",
+                         (unsigned)ch, (unsigned)k, (unsigned)i);
+                *err_reason = shared_msg;
+                return false;
+            }
+        }
         {
             uint8_t ct_valid_bits = (uint8_t)((1u << ZONE_CT_CHANNEL_COUNT) - 1u);
             if ((z->ct_mask & ~ct_valid_bits) != 0) {

@@ -2541,19 +2541,15 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                 IMPORT_REFUSE(msg);
             }
         }
-        if (zc->thermo_mask != 0 && live_thermo_count > 0 && !zones_thermo_mask_is_safety_tc(zc->thermo_mask)) {
-            /* A1: the exclusive J7 mask (bit 3) is an explicit allowance, not channel 4; any other
-             * mask is checked bit by bit (a J7 bit mixed with channels falls out as bit 3 > count). */
-            for (uint8_t bit = 0; bit < 8; bit++) {
-                if ((zc->thermo_mask & (1u << bit)) && (uint8_t)(bit + 1) > live_thermo_count) {
-                    char msg[160];
-                    snprintf(msg, sizeof(msg),
-                             "package configures zone %u on thermocouple channel %u; this controller "
-                             "has only %u channel(s) -- refused, not truncated",
-                             (unsigned)z + 1, (unsigned)bit + 1, (unsigned)live_thermo_count);
-                    IMPORT_REFUSE(msg);
-                }
-            }
+        if (zc->thermo_mask != 0 && live_thermo_count > 0 && !zones_thermo_mask_valid(zc->thermo_mask, live_thermo_count)) {
+            /* A1/A6: any physical channel (out of order, independent of the zone count) or exactly
+             * the J7 bit; only a bit past the hardware channels (or J7 mixed in) is refused. */
+            char msg[160];
+            snprintf(msg, sizeof(msg),
+                     "package configures zone %u on a thermocouple this controller does not have "
+                     "(mask 0x%02X) -- refused, not truncated",
+                     (unsigned)z + 1, (unsigned)zc->thermo_mask);
+            IMPORT_REFUSE(msg);
         }
     }
 

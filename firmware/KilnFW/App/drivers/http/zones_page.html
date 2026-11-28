@@ -1338,13 +1338,12 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '<option value="2"' + (relayType === 2 ? ' selected' : '') + '>Mercury</option>' +
     '</select>';
   /* Channel range matches zones_http.c's parse_zone_fields() validation
-   * (valid_thermo_bits derived from thermo_count, exactly like relay_mask's
-   * valid_bits is derived from relay_count above) -- channels beyond the
-   * currently configured zone count are rejected by the server, so offering
-   * them here would just be a checkbox that 400s on save. */
+   * (A6: any of the three hardware channels, independent of thermo_count, the ZONE count). */
   var thermoMask = z.thermo_mask || 0;
   var thermoHtml = '';
-  for (var tch = 0; tch < thermoCount; tch++) {
+  /* A6: every hardware channel (0-2) is offered for every zone, in any order, whatever the zone
+   * count is; the server refuses only a channel shared by two zones. */
+  for (var tch = 0; tch < 3; tch++) {
     var tchecked = (thermoMask & (1 << tch)) ? ' checked' : '';
     thermoHtml += '<label><input type="checkbox" class="thermobit" data-bit="' + tch + '" onchange="kzChanTick(this)"' + tchecked + '> ' +
                   'Channel ' + tch + '</label>';
@@ -1779,8 +1778,8 @@ function updateThermoWarnings() {
                    shared.map(function (b) { return (parseInt(b, 10) + 1); }).join(', ') +
                    ' also feed' + (shared.length > 1 ? '' : 's') + ' zone' +
                    (otherList.length > 1 ? 's' : '') + ' ' + otherList.join(', ') +
-                   ' -- allowed, but the same sensor will be averaged into more than one zone\'s ' +
-                   'control temperature.');
+                   ' -- a thermocouple can belong to only one zone, so Save will be refused until ' +
+                   'each is assigned to a single zone.');
       }
     }
     if (lines.length > 0) {

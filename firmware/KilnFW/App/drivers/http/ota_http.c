@@ -49,6 +49,7 @@ static bool (*s_fetch_busy_probe)(void); // set by update_fetch (RW-02: also rea
 #include "wifi_prov.h"
 #include "wifi_provision_http.h"
 #include "zones_config_accessors.h"
+#include "thermo_channel_read.h" /* thermo_zone_raw_from_readings() -- A6 mask-keyed zone temperature */
 
 const char *OTA_HTTP_TAG = "ota_http";
 
@@ -516,16 +517,15 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
         // Find channel i's reading, if it answered this poll -- readings[]
         // is not guaranteed to be dense/in-order once a channel is absent,
         // same reasoning as dashboard_http.c's own loop.
-        const MAX31856Reading *r = NULL;
-        for (size_t j = 0; j < reading_count; j++) {
-            if (readings[j].channel == i) {
-                r = &readings[j];
-                break;
-            }
-        }
-        if (r && !r->spi_failed && !isnan(r->tc_temperature_c)) {
+        // A6: the zone's sensor is what its thermo_mask names (any channel, out of order), not
+        // channel i. A J7 zone has no ESP channel here and stays invalid (the interlock fails closed).
+        uint8_t otm = (uint8_t)(1u << i);
+        (void)zones_config_get_thermo_mask(i, &otm);
+        bool zvalid = false;
+        float zraw = thermo_zone_raw_from_readings(readings, reading_count, otm, &zvalid);
+        if (zvalid && !isnan(zraw)) {
             zones[i].actual_valid = true;
-            zones[i].actual_c = zones_config_apply_cal(i, r->tc_temperature_c);
+            zones[i].actual_c = zones_config_apply_cal(i, zraw);
         } else {
             zones[i].actual_valid = false;
         }

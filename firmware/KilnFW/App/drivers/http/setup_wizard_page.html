@@ -643,6 +643,19 @@ function validateStep2(thermoCount, zones) {
       errors.push('Zone ' + (i + 1) + ' has no thermocouple channel assigned yet.');
     }
   }
+  // A6: any channel for any zone, but a channel may belong to only one zone (the firmware refuses
+  // "thermocouple N is assigned to zone X and zone Y"; tell the operator before the POST).
+  for (var a = 0; a < thermoCount; a++) {
+    for (var b = a + 1; b < thermoCount; b++) {
+      var both = ((zones[a] || {}).thermo_mask || 0) & ((zones[b] || {}).thermo_mask || 0) & 15;
+      if (both) {
+        var shch = 0;
+        while (!((both >> shch) & 1)) shch++;
+        errors.push('Thermocouple ' + shch + ' is assigned to zone ' + a + ' and zone ' + b + '.');
+        return { valid: false, errors: errors };
+      }
+    }
+  }
   return { valid: errors.length === 0, errors: errors };
 }
 

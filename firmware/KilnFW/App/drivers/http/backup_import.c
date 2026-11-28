@@ -1649,6 +1649,23 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_cal) {
             zc->cal_offset_c = (float)dcal;
         }
+        if (zc->has_thermo_mask) {
+            /* A6: no two zones share a thermocouple channel (J7 = channel 3). */
+            for (size_t j = 0; j < zone_candidate_count; j++) {
+                uint8_t both = zone_candidates[j].has_thermo_mask
+                                   ? (uint8_t)(zone_candidates[j].thermo_mask & zc->thermo_mask & 0x0Fu)
+                                   : 0u;
+                if (both) {
+                    unsigned ch = 0;
+                    while (!((both >> ch) & 1u)) {
+                        ch++;
+                    }
+                    snprintf(err_msg, err_cap, "thermocouple %u is assigned to zone %u and zone %u", ch,
+                             (unsigned)zone_candidates[j].index, (unsigned)zc->index);
+                    return false;
+                }
+            }
+        }
         if (zc->has_thermo_mask && zones_thermo_mask_is_safety_tc(zc->thermo_mask)) {
             /* A1/A3: one J7 zone at most, with no ESP-side calibration offset. */
             if (zc->has_cal && zc->cal_offset_c != 0.0f) {

@@ -380,10 +380,10 @@ bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)
     if (!out_tc_type || zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    /* A3: a J7 zone reads the Pico's own thermocouple, whose type is the global safety_tc_type. */
-    *out_tc_type = zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)
-                       ? s_zones.cfg.safety_tc_type
-                       : s_zones.cfg.zones[zone_index].tc_type;
+    /* The stored per-zone field, verbatim (A6: it is applied to the CHANNEL the zone's mask
+     * names at boot, see zones_http_start(); a J7 zone's field is simply unused by any channel,
+     * its sensor type is the Pico's safety_tc_type). */
+    *out_tc_type = s_zones.cfg.zones[zone_index].tc_type;
     return true;
 }
 
@@ -513,7 +513,7 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 
 /* Same bound parse_zone_fields()'s explicit z%u_thermo_mask handling
- * enforces -- thermo_mask may only reference channels 1..thermo_count.
+ * enforces (A6) -- any hardware channel or exactly J7, independent of the zone count.
  * Unlike the POST handler this setter has no "omitted means preserve the
  * legacy mapping" case -- see this function's header comment. */
 bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)

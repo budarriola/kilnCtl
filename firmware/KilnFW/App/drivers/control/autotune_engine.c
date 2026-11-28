@@ -185,17 +185,27 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
             raw_by_zone[z] = pre_lock_snap->raw_c[z];
             ok_by_zone[z] = pre_lock_snap->ok[z];
-            /* A2: the one place channel == zone breaks is a J7 zone (its sensor is the Pico
-             * virtual channel 3, not this physical channel); read such a peer through its mask. */
+            /* A2/A6: a zone's sensor is the channel(s) its thermo_mask names (any channel, out of
+             * order, or the Pico J7 virtual channel 3), not channel == zone index; read every
+             * peer through its mask. */
             uint8_t peer_mask = 0;
-            if (z != s_at.zone_index && zones_config_get_thermo_mask(z, &peer_mask) &&
-                zones_thermo_mask_is_safety_tc(peer_mask)) {
+            if (z != s_at.zone_index && zones_config_get_thermo_mask(z, &peer_mask)) {
                 raw_by_zone[z] = thermo_combine(pre_lock_snap->raw_c, pre_lock_snap->ok,
                                                 THERMO_SNAPSHOT_CHANNELS, peer_mask, &ok_by_zone[z]);
             }
         }
-        if (!isnan(pre_lock_snap->cj_c[s_at.zone_index])) {
-            cj_c = pre_lock_snap->cj_c[s_at.zone_index];
+        /* A6: the cold junction is a property of the CHANNEL the zone's mask names, never of the
+         * zone index (zone 0 may read channel 2; a J7 zone has no ESP CJ). Take the first named
+         * channel's CJ; board CJs are within centimetres of each other. */
+        {
+            uint8_t cj_mask = 0;
+            zones_config_get_thermo_mask(s_at.zone_index, &cj_mask);
+            for (uint8_t cc = 0; cc < MAX31856_CHANNEL_COUNT; cc++) {
+                if ((cj_mask & (1u << cc)) && !isnan(pre_lock_snap->cj_c[cc])) {
+                    cj_c = pre_lock_snap->cj_c[cc];
+                    break;
+                }
+            }
         }
         /* The zone actually under test: its real thermo_mask, combined,
          * is what drives the step, the guards, and the fit. */

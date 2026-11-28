@@ -1132,9 +1132,37 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
             lv_label_set_text(s_ui_home_rail_zone_name[i], name_buf);
         }
 
-        bool valid = (i < ds->channel_count) && ds->channels[i].valid;
+        /* A6: the sensor shown is what the zone's thermo_mask names (a channel in any order, or
+         * the J7 safety thermocouple), not channel == zone index. No mask falls back to legacy. */
+        bool valid = false;
+        bool stale = false;
+        float zone_temp_c = 0.0f;
+        {
+            uint8_t zmask = 0;
+            bool have_mask = zones_config_get_thermo_mask((uint8_t)i, &zmask) && zmask != 0;
+            if (have_mask && zmask == 8u) {
+                valid = ds->safety_temp_valid;
+                zone_temp_c = ds->safety_temp_c;
+            } else {
+                uint8_t want = (uint8_t)i;
+                if (have_mask) {
+                    want = 0;
+                    while (!((zmask >> want) & 1u)) {
+                        want++;
+                    }
+                }
+                for (size_t k = 0; k < ds->channel_count; k++) {
+                    if (ds->channels[k].channel == want) {
+                        valid = ds->channels[k].valid;
+                        stale = ds->channels[k].stale;
+                        zone_temp_c = ds->channels[k].temp_c;
+                        break;
+                    }
+                }
+            }
+        }
         char temp_buf[16];
-        ui_page_home_rail_format_zone_temp(valid, valid && ds->channels[i].stale, ds->channels[i].temp_c, ds->temp_unit,
+        ui_page_home_rail_format_zone_temp(valid, valid && stale, zone_temp_c, ds->temp_unit,
                                            temp_buf, sizeof(temp_buf));
         if (ui_page_home_rail_text_changed(lv_label_get_text(s_ui_home_rail_zone_temp[i]), temp_buf)) {
             lv_label_set_text(s_ui_home_rail_zone_temp[i], temp_buf);

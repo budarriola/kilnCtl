@@ -823,7 +823,22 @@ esp_err_t zones_http_start(void)
         MAX31856_config_default(&default_cfg); /* avg_mode/filter_50hz/auto_convert only --
                                                  * tc_type below is overridden per channel. */
         for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            uint8_t tc_type = s_zones.cfg.zones[i].tc_type;
+            /* A6: tc_type is a per-CHANNEL setting keyed on the channel a zone's thermo_mask
+             * names, never on the zone index: zone 0 = channel 2 programs channel 2. A channel
+             * no zone points at keeps the hardware default (Type K) and raises nothing. */
+            uint8_t tc_type = THERMO_TC_K;
+            bool channel_owned = false;
+            for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+                uint8_t zm = s_zones.cfg.zones[zi].thermo_mask;
+                if (!zones_thermo_mask_is_safety_tc(zm) && (zm & (1u << i)) != 0) {
+                    tc_type = s_zones.cfg.zones[zi].tc_type;
+                    channel_owned = true;
+                    break;
+                }
+            }
+            if (!channel_owned) {
+                continue;
+            }
             if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
                 /* Defensive only: parse_zone_fields()/the migration above both
                  * bound this to 0-7 before it can ever reach flash, so this
