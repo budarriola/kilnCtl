@@ -1573,8 +1573,6 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(!ctx.validateStep2(1, [{ thermo_mask: 0x12 }]).valid, 'INFO-1: validateStep2 refuses mask 0x12');
   const v = ctx.validateStep2(2, [{ thermo_mask: 4 }, { thermo_mask: 4 }]);
   assert(/Thermocouple TC2 is assigned to zone 1 and zone 2/.test(v.errors.join(' ')), 'LOW-7: duplicate message names TC2, not "channel 2"');
-  assert(ctx.step2DefaultThermoMask(1, 2, [{ thermo_mask: 2 }]) === 1, 'LOW-5: new zone avoids TC1 held by zone 1 and gets TC0');
-  assert(ctx.step2DefaultThermoMask(3, 4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }]) === 0, 'LOW-5: all of TC0..TC2 used gives the placeholder (0)');
   // LOW-6: count raised without Apply: cards on screen (1) differ from the requested count (3).
   const doc = { querySelectorAll: () => [{}] , getElementById: () => makeElement(), querySelector: () => null, body: makeElement('body'), documentElement: makeElement('documentElement') };
   const ctx2 = loadPageScript(noopFetch, '', doc);
@@ -1586,11 +1584,17 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   // LOW-a: the real GET always returns 3 zone entries; a zone grown past the stored count must not reuse a hidden zone's mask.
   const three = [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }];
   const eff = ctx.step2EffectiveMasks(2, three, 1);
-  assert(eff[0] === 1 && eff[1] === 2, 'LOW-a: grown zone 2 (index 1) with stored count 1 gets TC1, not clashing TC0 (' + eff.join(',') + ')');
+  assert(eff[0] === 1 && eff[1] === 2, 'MED-3: grown zone 2 keeps its hidden TC1 when no visible zone uses it (' + eff.join(',') + ')');
   const eff2 = ctx.step2EffectiveMasks(3, [{ thermo_mask: 2 }, { thermo_mask: 2 }, { thermo_mask: 2 }], 1);
-  assert(eff2[0] === 2 && eff2[1] === 1 && eff2[2] === 4, 'LOW-a: grown zones skip a used channel (' + eff2.join(',') + ')');
+  assert(eff2[0] === 2 && eff2[1] === 1 && eff2[2] === 4, 'MED-3: grown rows skip a used channel (' + eff2.join(',') + ')');
   const eff3 = ctx.step2EffectiveMasks(2, [{ thermo_mask: 16 }, { thermo_mask: 3 }], 2);
-  assert(eff3[0] === 1 && eff3[1] === 2, 'LOW-a: non-single-bit stored masks get defaults (' + eff3.join(',') + ')');
+  assert(eff3[0] === 16 && eff3[1] === 3, 'MED-3: visible stored rows keep an invalid mask as is, never auto-assigned (' + eff3.join(',') + ')');
+  const eff4 = ctx.step2EffectiveMasks(2, [{ thermo_mask: 0 }, { thermo_mask: 0 }], 2);
+  assert(eff4[0] === 0 && eff4[1] === 0, 'MED-3: a kept card left on "Choose one..." stays 0 (' + eff4.join(',') + ')');
+  const eff5 = ctx.step2EffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 8 }], 1);
+  assert(eff5[1] === 2, 'MED-3: a hidden J7 mask is never carried into a grown row (' + eff5.join(',') + ')');
+  const eff6 = ctx.step2EffectiveMasks(4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }, {}], 3);
+  assert(eff6[3] === 0, 'MED-3: all of TC0..TC2 used gives the grown row the placeholder 0 (' + eff6.join(',') + ')');
   const v16 = ctx.validateStep2(2, [{ thermo_mask: 16 }, { thermo_mask: 16 }]);
   assert(!/TC4/.test(v16.errors.join(' ')), 'INFO: mask 16 never prints TC4');
   // LOW-c: rebuild() merges the cards already on screen so name/TC edits survive an unapplied count change.
@@ -1599,7 +1603,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/function submitZonesConfig\(data, liveZones, extraParams\) \{[\s\S]{0,400}?\(data\.thermo_count \|\| 0\) >= 1[\s\S]{0,200}?At least one zone is required/.test(wsrc), 'LOW-e: submitZonesConfig front-checks thermo_count >= 1 (source)');
   const ctx4 = loadPageScript(noopFetch);
   ctx4.submitZonesConfig({ thermo_count: 0, zones: [] }, []).then(() => assert(false, 'LOW-e: zero zones must reject'), (e) => {
-    assert(/at least one zone is required -- set the zone count on the zones page/i.test(e.message), 'LOW-e: zero zones refused with a clear message (' + e.message + ')');
+    assert(/at least one zone is required -- set the zone count in step 2/i.test(e.message), 'LOW-e: zero zones refused with a clear message (' + e.message + ')');
   });
   // INFO-2: submitZonesConfig refuses a legacy zero/multi-bit mask before posting, naming the zone.
   let posted = false;

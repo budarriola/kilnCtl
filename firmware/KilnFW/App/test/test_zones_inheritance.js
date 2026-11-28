@@ -315,9 +315,11 @@ function makeLiveZoneDom(zones, thermoCount) {
       },
     };
     const summary = { style: {}, className: '', textContent: '' };
+    const tcGroupSel = z.tcGroupSource === undefined ? null : { dataset: {}, value: String(z.tcGroupSource) };
     divs[k] = {
-      sel, customStack, summary,
+      sel, customStack, summary, dataset: { index: String(k) },
       querySelector(sub) {
+        if (sub === '.groupsrc[data-group="tc"]') return tcGroupSel;
         if (sub === '.settingssrc') return sel;
         if (sub === '.customStack') return customStack;
         if (sub === '.inheritedSummary') return summary;
@@ -340,16 +342,20 @@ const LIVE_SRC =
   extractRange('function zoneDiv(k) {', '}') + '\n' +
   extractRange('function settingsSourceOf(k) {', '}') + '\n' +
   extractRange('function resolveTerminal(k, thermoCount) {', '}') + '\n' +
+  extractRange('function kzStoredJ7(k) {', '}') + '\n' +
+  extractRange('function groupSettingsSourceOf(k, group) {', '}') + '\n' +
+  extractRange('function resolveGroupTerminal(k, group, thermoCount) {', '}') + '\n' +
   extractRange('function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {', '}') + '\n' +
   extractRange('function updateInheritance(k) {', '}') + '\n' +
   extractRange('function refreshAllInheritance() {', '}');
 
-function loadLive(zones, thermoCount) {
+function loadLive(zones, thermoCount, current) {
   const dom = makeLiveZoneDom(zones, thermoCount);
   const ctx = vm.createContext({
     console, document: dom.document, parseInt, isNaN, Date,
     window: { kcEscapeHtml: (s) => s },
-    TC_TYPES: [], MODE_NAMES: [],
+    TC_TYPES: [{ code: 1, name: 'T1' }, { code: 5, name: 'T5' }], MODE_NAMES: [],
+    current: current || { thermo_count: 0, zones: [] },
     updateZonePanel: () => {}, // not under test here -- see test_firing_chart.js/other files for that logic
   });
   new vm.Script(LIVE_SRC, { filename: 'zones_page.html (live inheritance slice)' }).runInContext(ctx);
@@ -438,16 +444,41 @@ function tcParams(params) {
   assert(by['0'] === '9', 'z0_tctype (zone 0 not rendered) is echoed back unchanged');
 })();
 
-// A J7 zone's type group is hidden, so it is never a tc-group source: zone 0 on J7 (stored type S=5),
-// zone 1 on TC1 inheriting "same as zone 0" must post zone 1's OWN type, not zone 0's hidden one.
-(function testJ7TerminalIsNeverATypeSource() {
-  const current = { zones: [{ tc_type: 5 }, { tc_type: 3 }, { tc_type: 3 }] };
-  const by = tcParams(runChannelTypeFanout([
-    { i: 0, thermoMask: 0b1000, terminal: 0, terminalTcType: 5 },
-    { i: 1, thermoMask: 0b0010, terminal: 0, terminalTcType: 5 },
-  ], 3, current));
-  assert(by['1'] === '3', 'zone 1 inheriting from a J7 zone 0 posts its own type, not the hidden J7 type (got ' + by['1'] + ')');
-  assert(by['0'] === '5', 'the J7 zone itself still posts its own stored select');
+// A J7 zone's type group is hidden, so it is never a tc-group source (MED-2). One hop: zone 1's tc
+// group points at J7 zone 0 -> zone 1's tc terminal is zone 1 itself, and its summary names zone 1's
+// own type (T1), not the hidden J7 one (T5); the summary numbers are 1-based.
+(function testJ7TcGroupSourceFallsBackToOwnOneHop() {
+  const current = { thermo_count: 3, zones: [{ thermo_mask: 8 }, { thermo_mask: 2 }, { thermo_mask: 4 }] };
+  const zones = {
+    0: { settingsSource: 255, tcType: '5' },
+    1: { settingsSource: 0, tcGroupSource: 0, tcType: '1' },
+    2: { settingsSource: 255, tcType: '5' },
+  };
+  const { ctx, dom } = loadLive(zones, 3, current);
+  const r = ctx.resolveGroupTerminal(1, 'tc', 3);
+  assert(r.terminal === 1 && r.forced === false, 'one hop: tc chain 1 -> J7 zone 0 ends at zone 1 itself');
+  ctx.updateInheritance(1);
+  const txt = dom.divs[1].summary.textContent;
+  assert(/T1/.test(txt) && !/T5/.test(txt), 'one hop: summary names zone 1 own type T1, not the J7 type (' + txt + ')');
+  assert(/^Inherited from zone 1\b/.test(txt), 'summary is 1-based: source index 0 reads zone 1 (' + txt + ')');
+  // Negative control: the same wiring with zone 0 on TC0 follows zone 0's type.
+  current.zones[0].thermo_mask = 1;
+  assert(ctx.resolveGroupTerminal(1, 'tc', 3).terminal === 0, 'negative control: a non-J7 source zone is still followed');
+  ctx.updateInheritance(1);
+  assert(/T5/.test(dom.divs[1].summary.textContent), 'negative control: summary then names the source type T5');
+})();
+
+// Chain: zone 2 -> zone 1 -> J7 zone 0. Zone 1 becomes its own tc source, zone 2 inherits zone 1.
+(function testJ7TcChainStopsBeforeJ7() {
+  const current = { thermo_count: 3, zones: [{ thermo_mask: 8 }, { thermo_mask: 2 }, { thermo_mask: 4 }] };
+  const zones = {
+    0: { settingsSource: 255, tcType: '5' },
+    1: { settingsSource: 0, tcGroupSource: 0, tcType: '1' },
+    2: { settingsSource: 1, tcGroupSource: 1, tcType: '5' },
+  };
+  const { ctx } = loadLive(zones, 3, current);
+  assert(ctx.resolveGroupTerminal(1, 'tc', 3).terminal === 1, 'chain: zone 1 (-> J7 zone 0) is its own tc terminal');
+  assert(ctx.resolveGroupTerminal(2, 'tc', 3).terminal === 1, 'chain: zone 2 inherits zone 1, never reaching J7 zone 0');
 })();
 
 (function testZoneOnTc2PostsItsOwnZoneKey() {

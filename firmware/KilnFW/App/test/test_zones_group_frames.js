@@ -58,6 +58,8 @@ const GROUPS_LINE = LINES.find((l) => l.indexOf("var SRC_GROUPS = [") === 0);
 if (!GROUPS_LINE) throw new Error('SRC_GROUPS declaration not found');
 const CODE =
   GROUPS_LINE + '\n' +
+  extractRange('function kzStoredJ7(k) {', '}') + '\n' +
+  extractRange('function kzTcBlockedByJ7(k) {', '}') + '\n' +
   extractRange('function groupSettingsSourceOf(k, group) {', '}') + '\n' +
   extractRange('function applyGroupFrames(k) {', '}') + '\n' +
   extractRange('function applyAllGroupFrames() {', '}');
@@ -104,10 +106,11 @@ function makeZone(sources) {
   };
 }
 
-function run(zones, thermoCount) {
+function run(zones, thermoCount, current) {
   const sandbox = {
     zoneDiv: (k) => zones[k] || null,
     document: { getElementById: () => ({ value: String(thermoCount) }) },
+    current: current || { thermo_count: 0, zones: [] },
     console: console,
   };
   vm.createContext(sandbox);
@@ -232,6 +235,20 @@ function run(zones, thermoCount) {
   run(zones, 2);
   assert(zones[1].frames.limits.open === false,
     'a frame already visible before the re-run is not force-reopened, only the hidden->visible transition opens it');
+}
+
+// 6. MED-2: a tc group pointing at a stored J7 zone shows its own tc frame (Custom); other groups stay hidden.
+{
+  const cur = { thermo_count: 2, zones: [{ thermo_mask: 8 }, { thermo_mask: 2 }] };
+  const zones = [makeZone({ limits: 255, relaytiming: 255, control: 255, guards: 255, tc: 255 }),
+    makeZone({ limits: 0, relaytiming: 0, control: 0, guards: 0, tc: 0 })];
+  run(zones, 2, cur);
+  assert(zones[1].frames.tc.hidden === false, 'tc group pointing at a J7 zone shows its own tc frame');
+  assert(zones[1].frames.limits.hidden === true, 'a non-tc group pointing at the J7 zone stays inherited (hidden)');
+  cur.zones[0].thermo_mask = 1;
+  const zones2 = [makeZone({ tc: 255 }), makeZone({ limits: 0, relaytiming: 0, control: 0, guards: 0, tc: 0 })];
+  run(zones2, 2, cur);
+  assert(zones2[1].frames.tc.hidden === true, 'negative control: tc group pointing at a non-J7 zone stays hidden');
 }
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed.');

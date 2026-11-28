@@ -653,7 +653,6 @@ function validateStep2(thermoCount, zones) {
   for (var a = 0; a < thermoCount; a++) {
     for (var b = a + 1; b < thermoCount; b++) {
       var ma = (zones[a] || {}).thermo_mask || 0, mb = (zones[b] || {}).thermo_mask || 0;
-      if (!(ma === 1 || ma === 2 || ma === 4 || ma === 8) || !(mb === 1 || mb === 2 || mb === 4 || mb === 8)) continue;
       var both = ma & mb;
       if (both) {
         var shch = 0;
@@ -828,7 +827,7 @@ function submitZonesConfig(data, liveZones, extraParams) {
   // Front check: the firmware refuses a zero or multi-bit thermo_mask with a 400 ("each zone needs
   // exactly one thermocouple"); name the zone and point at the zones page instead of echoing it.
   if (!((data.thermo_count || 0) >= 1)) {
-    return Promise.reject(new Error('At least one zone is required -- set the zone count on the zones page.'));
+    return Promise.reject(new Error('At least one zone is required -- set the zone count in step 2.'));
   }
   var tcProblem = zonesThermoMaskProblem(data, liveZones);
   if (tcProblem) return Promise.reject(new Error(tcProblem));
@@ -2121,31 +2120,21 @@ function renderStep1() {
  * gate. ---- */
 var step2Poll = null;
 
-/* Default mask for a newly grown zone i: the lowest of TC0..TC2 no other zone already uses, else 0
- * (the "Choose one..." placeholder). */
-function step2DefaultThermoMask(i, n, zones) {
-  var used = 0;
-  for (var j = 0; j < n; j++) {
-    if (j !== i && zones && zones[j]) used |= (zones[j].thermo_mask || 0);
-  }
-  for (var b = 0; b < THERMO_COUNT_MAX; b++) { if (!(used & (1 << b))) return 1 << b; }
-  return 0;
-}
-
-/* Effective thermo_mask for each of the n rows. /api/zones always returns 3 zone entries, so a zone at
- * index >= validCount (newly grown) would otherwise reuse a hidden zone's stored mask. Rows >= validCount,
- * or whose mask is not a single bit (1, 2, 4, 8), get the lowest of TC0..TC2 no other row uses. */
+/* Effective thermo_mask for each of the n rows. Never auto-assign a TC to a row the operator already has:
+ * a row below validCount keeps its mask as is (0 = left on "Choose one..."). A grown row keeps the hidden
+ * stored mask when it is a single TC0..TC2 bit no visible row uses, else the lowest unused TC0..TC2, else 0. */
 function step2EffectiveMasks(n, zones, validCount) {
-  var eff = [], used = 0, i, m;
+  var eff = [], used = 0, i, m, b;
   zones = zones || [];
-  for (i = 0; i < n; i++) {
-    m = (i < validCount && zones[i]) ? (zones[i].thermo_mask || 0) : 0;
-    if (m === 1 || m === 2 || m === 4 || m === 8) { eff[i] = m; used |= m; } else { eff[i] = -1; }
+  for (i = 0; i < n && i < validCount; i++) {
+    eff[i] = (zones[i] && zones[i].thermo_mask) || 0;
+    used |= eff[i];
   }
-  for (i = 0; i < n; i++) {
-    if (eff[i] !== -1) continue;
+  for (i = validCount; i < n; i++) {
+    m = (zones[i] && zones[i].thermo_mask) || 0;
+    if ((m === 1 || m === 2 || m === 4) && !(used & m)) { eff[i] = m; used |= m; continue; }
     eff[i] = 0;
-    for (var b = 0; b < THERMO_COUNT_MAX; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
+    for (b = 0; b < THERMO_COUNT_MAX; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
   }
   return eff;
 }

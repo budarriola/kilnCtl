@@ -645,30 +645,22 @@ function kzThermoMaskOf(div) {
   var b = parseInt(sel.value, 10);
   return (b >= 0 && b <= 3) ? (1 << b) : 0;
 }
-/* Default mask for a newly grown zone i: the lowest of TC0..TC2 no other zone already uses, else 0
- * (the "Choose one..." placeholder). `zones` is the stored zone list (current.zones). */
-function kzDefaultThermoMask(i, thermoCount, zones) {
-  var used = 0;
-  for (var j = 0; j < thermoCount; j++) {
-    if (j !== i && zones && zones[j]) used |= (zones[j].thermo_mask || 0);
-  }
-  for (var b = 0; b < 3; b++) { if (!(used & (1 << b))) return 1 << b; }
-  return 0;
-}
-/* Effective thermo_mask per visible zone. /api/zones always returns 3 zone entries, so a zone grown past
- * the stored thermo_count would reuse a hidden zone's stored mask. Zones at index >= storedCount, or whose
- * stored mask is not a single bit (1, 2, 4, 8), get the default instead (never a TC another visible zone has). */
+/* Effective thermo_mask per visible zone. /api/zones always returns 3 zone entries. Never auto-assign a TC
+ * to a zone the operator already has: an index below the stored thermo_count keeps its stored mask as is
+ * (an invalid one shows "Choose one..." and Save refuses). A row grown past the stored count keeps the hidden
+ * stored mask when it is a single TC0..TC2 bit no visible zone uses, else the lowest unused TC0..TC2, else 0. */
 function kzEffectiveMasks(thermoCount, zones, storedCount) {
-  var eff = [], used = 0, i, m;
+  var eff = [], used = 0, i, m, b;
   zones = zones || [];
-  for (i = 0; i < thermoCount; i++) {
-    m = (i < storedCount && zones[i]) ? (zones[i].thermo_mask || 0) : 0;
-    if (m === 1 || m === 2 || m === 4 || m === 8) { eff[i] = m; used |= m; } else { eff[i] = -1; }
+  for (i = 0; i < thermoCount && i < storedCount; i++) {
+    eff[i] = (zones[i] && zones[i].thermo_mask) || 0;
+    used |= eff[i];
   }
-  for (i = 0; i < thermoCount; i++) {
-    if (eff[i] !== -1) continue;
+  for (i = storedCount; i < thermoCount; i++) {
+    m = (zones[i] && zones[i].thermo_mask) || 0;
+    if ((m === 1 || m === 2 || m === 4) && !(used & m)) { eff[i] = m; used |= m; continue; }
     eff[i] = 0;
-    for (var b = 0; b < 3; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
+    for (b = 0; b < 3; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }
   }
   return eff;
 }
@@ -910,7 +902,7 @@ function renderKilnGraphicHtml(z, st) {
     var tc = zi ? kgMask(zi, 'thermo_mask') : { state: 'unknown', bits: [], text: '?' };
 
     s += '<text class="kg-zonelabel" x="345" y="' + (y + 16) + '">' +
-      kgEsc('z' + i + ' ' + name) + (zi ? '' : ' (not reported)') + '</text>';
+      kgEsc('z' + (i + 1) + ' ' + name) + (zi ? '' : ' (not reported)') + '</text>';
     /* Numbers, not just icons. */
     s += kgAnnotation(345, y + 24, '#kgIconHeater', 'heaters',
       heat.state === 'set' ? (heat.bits.length + ' (R' + heat.bits.join(', R') + ')') : heat.text, heat.state);
@@ -996,13 +988,13 @@ function renderKilnGraphicHtml(z, st) {
     s += '<path class="kg-bracket" d="M' + (lx + 12) + ',' + y0 + ' h-12 v' + (y1 - y0) + ' h12"/>';
     s += '<g class="kg-annot kg-set" transform="translate(' + (lx - 44) + ',' + Math.round((y0 + y1) / 2 - 22) + ')">' +
       '<use href="#kgIconCt" width="20" height="20"/><text x="0" y="34">CT' + kgEsc(chKey) + '</text>' +
-      '<text x="0" y="48">z' + kgEsc(rings.join(',z')) + '</text></g>';
+      '<text x="0" y="48">z' + kgEsc(rings.map(function (n) { return n + 1; }).join(',z')) + '</text></g>';
     lane++;
   }
   if (noneCt.length) {
     s += '<g class="kg-annot kg-none" transform="translate(8,' + (TOP + 6) + ')">' +
       '<use href="#kgIconCt" width="20" height="20"/><line class="kg-strike" x1="0" y1="10" x2="20" y2="10"/>' +
-      '<text x="0" y="34">no CT</text><text x="0" y="48">z' + kgEsc(noneCt.join(',z')) + '</text></g>';
+      '<text x="0" y="34">no CT</text><text x="0" y="48">z' + kgEsc(noneCt.map(function (n) { return n + 1; }).join(',z')) + '</text></g>';
   }
   if (unknownCt.length) {
     s += '<g class="kg-annot kg-unknown" transform="translate(8,' + (TOP + 76) + ')">' +
@@ -1472,7 +1464,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     for (var cj = 0; cj < thermoCount; cj++) {
       if (cj === i) { continue; /* diagonal: not editable, always 0 -- model_k_dc's job */ }
       var cellVal = (z['coupling_c' + cj] != null) ? z['coupling_c' + cj] : 0;
-      couplingHtml += '<div><label>from zone ' + cj + '</label><input type="number" ' +
+      couplingHtml += '<div><label>from zone ' + (cj + 1) + '</label><input type="number" ' +
         'class="couplingcell" data-neighbor="' + cj + '" min="0" step="0.01" value="' +
         cellVal + '"></div>';
     }
@@ -1842,12 +1834,24 @@ function zoneDiv(k) {
 // PID_EXPANSION_PLAN.md 3.5: dropdown options, "same as zone N" for every
 // OTHER enabled zone (not just zone 0), Custom last -- matching the order
 // shown in the plan's own worked example.
-function settingsSourceOptionsHtml(i, thermoCount, zones) {
+/* A J7 zone's thermocouple type lives on the safety processor, so it is never a tc-group source
+ * (judged from the stored config: zones below the stored thermo_count with thermo_mask exactly 8). */
+function kzStoredJ7(k) {
+  var zs = current && current.zones;
+  return !!(zs && zs[k] && k >= 0 && k < (current.thermo_count || 0) && zs[k].thermo_mask === 8);
+}
+/* True when zone k's tc group points straight at a J7 zone: k then uses its own type (Custom). */
+function kzTcBlockedByJ7(k) {
+  var src = groupSettingsSourceOf(k, 'tc');
+  return src !== 255 && src !== k && kzStoredJ7(src);
+}
+function settingsSourceOptionsHtml(i, thermoCount, zones, group) {
   var html = '';
   for (var k = 0; k < thermoCount; k++) {
     if (k === i) continue;
+    if (group === 'tc' && kzStoredJ7(k)) continue;
     var nm = (zones[k] && zones[k].name) ? ' (' + window.kcEscapeHtml(zones[k].name) + ')' : '';
-    html += '<option value="' + k + '">Same as zone ' + k + nm + '</option>';
+    html += '<option value="' + k + '">Same as zone ' + (k + 1) + nm + '</option>';
   }
   html += '<option value="255">Custom settings for this zone</option>';
   return html;
@@ -1947,13 +1951,18 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   if (!stack) { summary.textContent = ''; return; }
   var modeVal = parseInt(stack.querySelector('.mode').value, 10);
   var kp = stack.querySelector('.kp').value, ki = stack.querySelector('.ki').value, kd = stack.querySelector('.kd').value;
-  var tct = parseInt(stack.querySelector('.tctype').value, 10);
+  /* The type shown is the one posted: the tc group's own terminal (this zone itself when its tc chain
+     would end at a J7 zone), not the whole-zone terminal. */
+  var tcTermDiv = zoneDiv(resolveGroupTerminal(parseInt(div.dataset.index, 10), 'tc',
+    parseInt(document.getElementById('thermoCount').value, 10) || 0).terminal);
+  var tcStack = (tcTermDiv && tcTermDiv.querySelector('.customStack')) || stack;
+  var tct = parseInt(tcStack.querySelector('.tctype').value, 10);
   var tcName = '?';
   TC_TYPES.forEach(function (t) { if (t.code === tct) tcName = t.name; });
-  var chainNote = (terminalIdx !== directSrcIdx) ? (' (zone ' + directSrcIdx + ' itself follows zone ' + terminalIdx + ')') : '';
-  summary.textContent = 'Inherited from zone ' + directSrcIdx + chainNote + ': ' + tcName + ', ' +
+  var chainNote = (terminalIdx !== directSrcIdx) ? (' (zone ' + (directSrcIdx + 1) + ' itself follows zone ' + (terminalIdx + 1) + ')') : '';
+  summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + tcName + ', ' +
     (MODE_NAMES[modeVal] || modeVal) + ', Kp=' + kp + ' Ki=' + ki + ' Kd=' + kd +
-    '. Read-only here -- edit it on zone ' + terminalIdx + ', or switch this zone to Custom below.';
+    '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ', or switch this zone to Custom below.';
 }
 
 // Shows/hides the read-only summary vs the editable .customStack for zone k
@@ -2114,6 +2123,8 @@ function resolveGroupTerminal(k, group, thermoCount) {
     if (src === 255 || src === cur || src < 0 || src >= thermoCount) {
       return { terminal: cur, forced: (src !== 255) };
     }
+    /* A J7 zone is never a tc-group source: the chain stops here and this zone uses its own type. */
+    if (group === 'tc' && kzStoredJ7(src)) return { terminal: cur, forced: false };
     cur = src;
   }
 }
@@ -2130,7 +2141,7 @@ function initGroupSourceControls() {
       var sel = div.querySelector('.groupsrc[data-group="' + group + '"]');
       if (!sel) return;
       var stored = (groups[group] != null) ? groups[group] : legacy;
-      sel.innerHTML = settingsSourceOptionsHtml(k, thermoCount, current.zones || []);
+      sel.innerHTML = settingsSourceOptionsHtml(k, thermoCount, current.zones || [], group);
       var optionExists = false;
       Array.prototype.forEach.call(sel.options, function (o) { if (parseInt(o.value, 10) === stored) optionExists = true; });
       if (optionExists) {
@@ -2172,7 +2183,7 @@ function applyGroupFrames(k) {
        reads zone 0's own .groupsrc select exactly like any other zone, so
        zone 0's frames hide/show the same as zones 1..N-1. */
     var wasHidden = frame.hidden;
-    var nowCustom = (groupSettingsSourceOf(k, group) === 255);
+    var nowCustom = (groupSettingsSourceOf(k, group) === 255) || (group === 'tc' && kzTcBlockedByJ7(k));
     frame.hidden = !nowCustom;
     /* 2026-09-19 review fix: the frame is also a closed-by-default <details>
        (collapse pass above). Un-hiding it alone leaves it collapsed -- an
@@ -3035,12 +3046,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
      when inheriting. Zones whose block is not rendered echo the stored value back unchanged. */
   var channelType = {};
   zoneInfo.forEach(function (info) {
-    /* A J7 zone's type group is hidden (the type is set on the safety processor), so it is never a
-       tc-group source: a zone inheriting from a J7 terminal posts its OWN select instead. */
-    var termInfo = null;
-    zoneInfo.forEach(function (t) { if (t.i === info.terminal) termInfo = t; });
-    var srcIdx = (info.terminal !== info.i && termInfo && termInfo.thermoMask === 8) ? info.i : info.terminal;
-    var tstack = zoneDiv(srcIdx).querySelector('.customStack');
+    /* resolveGroupTerminal() already stops a tc chain before any J7 zone, so the terminal is the source. */
+    var tstack = zoneDiv(info.terminal).querySelector('.customStack');
     channelType[info.i] = tstack.querySelector('.tctype').value;
   });
   for (var c2 = 0; c2 < thermoCount; c2++) {
@@ -3225,7 +3232,7 @@ function auxRowHtml(relay, entry, zoneOwned, zoneNames, relayName) {
   var e = entry || { enabled: false, conflicted: false, tc_zone: -1, hyst_c: 2, min_on_s: 30, min_off_s: 30 };
   var tcOpts = '<option value="-1"' + (e.tc_zone === -1 ? ' selected' : '') + '>none</option>';
   zoneNames.forEach(function (nm, i) {
-    tcOpts += '<option value="' + i + '"' + (e.tc_zone === i ? ' selected' : '') + '>' + i + ': ' +
+    tcOpts += '<option value="' + i + '"' + (e.tc_zone === i ? ' selected' : '') + '>' + (i + 1) + ': ' +
       window.kcEscapeHtml(nm) + '</option>';
   });
   // A stored tc_zone at or above the live thermocouple count would otherwise
@@ -3459,7 +3466,7 @@ function pollAutotune() {
       refusalEl.textContent = '';
       refusalEl.style.display = 'none';
     }
-    var line = (AT_STATE_NAMES[s.state] || s.state) + ' zone ' + (Number(s.zone) || 0) + ', ' + (Number(s.elapsed_s) || 0) + 's elapsed, ' +
+    var line = (AT_STATE_NAMES[s.state] || s.state) + ' zone ' + ((Number(s.zone) || 0) + 1) + ', ' + (Number(s.elapsed_s) || 0) + 's elapsed, ' +
                (Number(s.sample_count) || 0) + ' samples' + (s.actual_valid ? ', ' + window.kcUnit.fmt(s.actual_c) + ' now' : '') + '.';
     /* Cycle progress is the only honest progress bar a relay run has: the
        elapsed time says nothing about how far along it is, because how long a
@@ -3952,12 +3959,12 @@ function renderRga(rga) {
   } else {
     cls = 'verdict-ok';
     msg = 'Every diagonal element is within ' + RGA_INDEPENDENT_TOL.toFixed(2) + ' of 1.00 (worst: zone ' +
-          worst.zone + ' at ' + worst.v.toFixed(2) + '). These zones are effectively independent -- one ' +
+          (worst.zone + 1) + ' at ' + worst.v.toFixed(2) + '). These zones are effectively independent -- one ' +
           'PID per zone is exactly right, and nothing here needs cross-zone compensation.';
   }
   html += '<p class="' + cls + '">' + msg + '</p>';
 
-  var covered = 'Computed over zones ' + z.join(', ') + ' only';
+  var covered = 'Computed over zones ' + z.map(function (n) { return n + 1; }).join(', ') + ' only';
   if (rga.n < thermoCountForRga()) covered += ' -- the remaining zone(s) have not been autotuned yet';
   html += '<p class="hint">' + covered + '. Determinant ' + rga.det + '.</p>';
   el.innerHTML = html;
@@ -4097,7 +4104,7 @@ function renderFiringStatsTable(rows, caption, compact) {
       var v = window.kcUnit && window.kcUnit.get() === 'f' ? c * 9 / 5 : c;
       return (v >= 0 ? '+' : '') + v.toFixed(2);
     }
-    html += '<tr><td>Zone ' + r.zone + '</td>' +
+    html += '<tr><td>Zone ' + (Number(r.zone) + 1) + '</td>' +
       '<td class="num">' + d(fs.mean_error_c) + ' ' + deg + '</td>' +
       '<td class="num">' + d(fs.max_overshoot_c) + ' ' + deg + ' (' + fmtStatsElapsed(fs.max_overshoot_elapsed_s) + ')</td>' +
       '<td class="num">-' + d(fs.max_undershoot_c).replace('+', '') + ' ' + deg + ' (' + fmtStatsElapsed(fs.max_undershoot_elapsed_s) + ')</td>' +

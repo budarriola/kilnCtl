@@ -137,11 +137,36 @@ function stub(value) {
   ok(selectedOf(0x12) === '|Choose one...', 'mask 0x12 (bit above 3) shows the placeholder, not TC1 (' + selectedOf(0x12) + ')');
   ok(sbx.kzThermoBit(8) === 3 && sbx.kzThermoBit(4) === 2 && sbx.kzThermoBit(2) === 1 && sbx.kzThermoBit(1) === 0, 'kzThermoBit maps 1/2/4/8 to 0..3');
 
-  /* LOW-5: a grown zone defaults to the lowest TC not used by another zone, else the placeholder. */
-  ok(sbx.kzDefaultThermoMask(1, 2, [{ thermo_mask: 2 }]) === 1, 'new zone 2 with zone 1 on TC1 defaults to TC0, not its own index');
-  ok(sbx.kzDefaultThermoMask(1, 2, [{ thermo_mask: 1 }]) === 2, 'new zone 2 with zone 1 on TC0 defaults to TC1');
-  ok(sbx.kzDefaultThermoMask(0, 2, [{ thermo_mask: 1 }, { thermo_mask: 2 }]) === 1, 'the zone own stored mask is ignored when choosing its default');
-  ok(sbx.kzDefaultThermoMask(3, 4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }]) === 0, 'all TC0..TC2 used: placeholder (0)');
+  /* HIGH: every user-visible zone number is 1-based. The option text of a "same as" select must
+   * match the card heading of the source zone (real zoneBlock / settingsSourceOptionsHtml output). */
+  const zonesList = [{ name: 'Alpha', thermo_mask: 1 }, { name: 'Beta', thermo_mask: 2 }, { name: 'Gamma', thermo_mask: 4 }];
+  sbx.current = { thermo_count: 3, relay_count: 1, zones: zonesList };
+  const headingOf = (k) => { const m = /<h2>(Zone [0-9]+)<\/h2>/.exec(sbx.zoneBlock(zonesList[k], k, 1, 3).innerHTML); return m ? m[1] : 'NOHEADING'; };
+  const optsFor = (i, group) => {
+    const out = []; const re = /<option value="([0-9]+)">([^<]*)<\/option>/g; let om;
+    const htm = sbx.settingsSourceOptionsHtml(i, 3, zonesList, group);
+    while ((om = re.exec(htm)) !== null) out.push([om[1], om[2]]);
+    return out;
+  };
+  for (const grp of [undefined, 'limits']) {
+    const o = optsFor(2, grp);
+    ok(o.length === 3 || o.length === 2, 'options listed for zone 3 (' + o.map((x) => x[1]).join('|') + ')');
+    let allMatch = true;
+    for (const [val, text] of o) {
+      if (val === '255') continue;
+      if (text.indexOf('Same as ' + headingOf(parseInt(val, 10)).toLowerCase()) !== 0) allMatch = false;
+    }
+    ok(allMatch && /Same as zone 1 \(Alpha\)/.test(o.map((x) => x[1]).join('|')), 'option text matches the source card heading, 1-based (' + o.map((x) => x[1]).join('|') + ')');
+  }
+  ok(headingOf(0) === 'Zone 1' && headingOf(2) === 'Zone 3', 'zone card headings are 1-based (' + headingOf(0) + ',' + headingOf(2) + ')');
+  ok(/from zone 2<\/label>/.test(sbx.zoneBlock(zonesList[0], 0, 1, 3).innerHTML) && !/from zone 0</.test(sbx.zoneBlock(zonesList[1], 1, 1, 3).innerHTML),
+    'coupling cell labels are 1-based');
+  /* MED-2: a stored J7 zone is never offered as a tc-group source (other groups still offer it). */
+  sbx.current = { thermo_count: 3, relay_count: 1, zones: [{ name: 'A', thermo_mask: 8 }, { name: 'B', thermo_mask: 2 }, { name: 'C', thermo_mask: 4 }] };
+  const tcOpts = sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones, 'tc');
+  ok(!/value="0"/.test(tcOpts) && /value="2"/.test(tcOpts), 'tc group does not offer the J7 zone 1 but offers zone 3');
+  ok(/value="0"/.test(sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones, 'limits')), 'a non-tc group still offers the J7 zone');
+  ok(/value="0"/.test(sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones)), 'the whole-zone select still offers the J7 zone');
 
   /* LOW-2: the change listener on a .thermosel re-runs updateThermoWarnings(). */
   let warnRuns = 0;
@@ -218,23 +243,46 @@ function stub(value) {
     /at least one zone is required -- set the zone count on the zones page/);
   const shtmlAll = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
   ok(/'<h3>Zone ' \+ \(i \+ 1\)/.test(shtmlAll), 'safety_config zone headings are 1-based');
-  /* LOW-b: zones page headings and toggles are 1-based. */
-  ok(/<h2>Zone ' \+ \(i \+ 1\) \+ '<\/h2>/.test(html), 'zone card heading is 1-based');
+  /* LOW-b: toggles and the Also-updated message are 1-based (heading is behaviour-tested above). */
   ok(/' Zone ' \+ \(i \+ 1\)/.test(html), 'zone enable toggle label is 1-based');
   ok(/Also updated zone' \+ \(dependents.length > 1 \? 's' : ''\) \+ ' ' \+ dependents.map\(function \(d\) \{ return d \+ 1; \}\)/.test(html), 'Also updated message is 1-based');
-  ok(/if \(\(z\.thermo_mask \|\| 0\) !== effMasks\[i\]\) \{ z = Object\.assign\(\{\}, z, \{ thermo_mask: effMasks\[i\] \}\)/.test(html) && /thermo_mask: effMasks\[i\], cal_offset_c/.test(html), 'renderZones applies the effective masks to rendered zones');
   /* INFO: reboot note near Save. */
   ok(/takes effect on the MAX31856 chip only after the board reboots/.test(html), 'zones page says a TC/type change needs a reboot');
-  /* LOW-a: with the real 3-entry GET, a grown zone never reuses a hidden zone's mask. */
+  /* MED-3: never auto-assign a TC to a visible stored zone; grown rows pick hidden/unused channels. */
   const threeZones = [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }];
   const e1 = sbx.kzEffectiveMasks(2, threeZones, 1);
-  ok(e1[0] === 1 && e1[1] === 2, 'stored count 1 grown to 2: zone 2 gets TC1 (' + e1.join(',') + ')');
+  ok(e1[0] === 1 && e1[1] === 2, 'stored count 1 grown to 2: zone 2 keeps its hidden TC1 (' + e1.join(',') + ')');
   const e2 = sbx.kzEffectiveMasks(3, [{ thermo_mask: 2 }, { thermo_mask: 2 }, { thermo_mask: 2 }], 1);
   ok(e2[0] === 2 && e2[1] === 1 && e2[2] === 4, 'grown zones skip a channel a visible zone holds (' + e2.join(',') + ')');
   const e3 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 3 }, { thermo_mask: 16 }], 2);
-  ok(e3[0] === 1 && e3[1] === 2, 'non-single-bit stored masks get defaults (' + e3.join(',') + ')');
+  ok(e3[0] === 3 && e3[1] === 16, 'visible stored zones keep an invalid mask as is, no auto-assign (' + e3.join(',') + ')');
   const e4 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }], 2);
   ok(e4[0] === 8 && e4[1] === 1, 'valid stored masks incl. J7 are kept (' + e4.join(',') + ')');
+  const e5 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 0 }, { thermo_mask: 0 }], 2);
+  ok(e5[0] === 0 && e5[1] === 0, 'a visible zone with mask 0 stays 0 (placeholder), not TC0 (' + e5.join(',') + ')');
+  const e6 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 8 }, { thermo_mask: 8 }], 1);
+  ok(e6[1] === 2, 'a hidden J7 mask is never carried into a grown zone (' + e6.join(',') + ')');
+  const e7 = sbx.kzEffectiveMasks(4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }, { thermo_mask: 0 }], 3);
+  ok(e7[3] === 0, 'all of TC0..TC2 used: a grown row gets the placeholder 0 (' + e7.join(',') + ')');
+  /* renderZones applies the effective masks (3-entry GET, count grown from 1 to 2, zone 1 hidden mask TC1). */
+  const seen = [];
+  const realBlock = sbx.zoneBlock;
+  sbx.zoneBlock = (zz, ii) => { seen.push(zz.thermo_mask); return stub('0'); };
+  sbx.current = { thermo_count: 1, relay_count: 1, zones: [{ name: 'a', thermo_mask: 2 }, { name: 'b', thermo_mask: 2 }, { name: 'c', thermo_mask: 4 }] };
+  r.els.thermoCount.value = '2'; r.els.relayCount.value = '1';
+  let renderErr = '';
+  try { sbx.renderZones(); } catch (e) { renderErr = String(e); }
+  sbx.zoneBlock = realBlock;
+  ok(seen.length === 2 && seen[0] === 2 && seen[1] === 1, 'renderZones keeps visible zone 1 at TC1 and gives grown zone 2 the unused TC0 (' + seen.join(',') + ' ' + renderErr + ')');
+  /* LOW-4: device JSON zone indices are 0-based; every displayed zone number adds 1. */
+  sbx.thermoCountForRga = () => 2;
+  sbx.renderRga({ available: true, n: 2, zones: [0, 1], lambda: [[1.0, 0.1], [0.1, 1.0]], det: 1 });
+  const rgaHtml = r.els.rgaMatrix.innerHTML;
+  ok(/<th>zone 1<\/th>/.test(rgaHtml) && /<th>zone 2<\/th>/.test(rgaHtml) && !/<th>zone 0<\/th>/.test(rgaHtml), 'RGA headers are 1-based');
+  ok(/Computed over zones 1, 2 only/.test(rgaHtml), 'RGA "Computed over" is 1-based (' + rgaHtml.replace(/<[^>]*>/g, ' ').slice(-120) + ')');
+  ok(/worst: zone [12] at/.test(rgaHtml) && !/worst: zone 0 /.test(rgaHtml), 'RGA ok verdict worst zone is 1-based');
+  const statsHtml = String(sbx.renderFiringStatsTable([{ zone: 0, stats: { sample_count: 5, mean_error_c: 1 }, gains: null }], 'cap', true));
+  ok(/<td>Zone 1<\/td>/.test(statsHtml), 'firing-stats row for device zone 0 reads Zone 1 (' + statsHtml.slice(0, 80) + ')');
   /* B1/B5: two zones ticking the same relay bit must not POST; the inline error names both zones. */
   const mkZone = (checked) => {
     const z = stub('0');

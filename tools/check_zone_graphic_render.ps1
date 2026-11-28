@@ -126,8 +126,8 @@ function status(opts) {
 /* ---- 2. Zone order is z0 at the TOP, z2 at the BOTTOM ---- */
 (function () {
   var out = renderKilnGraphicHtml(cfg(3), status());
-  var i0 = out.indexOf('>z0 '), i1 = out.indexOf('>z1 '), i2 = out.indexOf('>z2 ');
-  must(i0 >= 0 && i1 > i0 && i2 > i1, 'zone labels must be emitted z0, z1, z2 in order');
+  var i0 = out.indexOf('>z1 '), i1 = out.indexOf('>z2 '), i2 = out.indexOf('>z3 ');
+  must(i0 >= 0 && i1 > i0 && i2 > i1, 'zone labels must be emitted z1, z2, z3 in order');
   /* The labels carry a y coordinate; z0's must be the smallest (topmost). */
   var ys = [];
   var re = /<text class="kg-zonelabel" x="345" y="(\d+)"/g, m;
@@ -158,7 +158,7 @@ function status(opts) {
   var c = cfg(3);
   c.zones = c.zones.filter(function (z) { return z.index !== 1; });
   var out = renderKilnGraphicHtml(c, status());
-  must(out.indexOf('z1 Zone 2 (not reported)') >= 0,
+  must(out.indexOf('z2 Zone 2 (not reported)') >= 0,
     'a zone the response never described must be labelled "not reported"');
 })();
 (function () {
@@ -236,7 +236,7 @@ function status(opts) {
   var out = renderKilnGraphicHtml(c, status());
   must(countOf(out, /class="kg-bracket"/g) === 2,
     'two CT channels in use must draw two brackets, got ' + countOf(out, /class="kg-bracket"/g));
-  must(out.indexOf('>z0,z1<') >= 0, 'a shared CT channel must name every ring it spans');
+  must(out.indexOf('>z1,z2<') >= 0, 'a shared CT channel must name every ring it spans');
 })();
 (function () {
   var out = renderKilnGraphicHtml(cfg(3), status());   /* every ct_mask 0 */
