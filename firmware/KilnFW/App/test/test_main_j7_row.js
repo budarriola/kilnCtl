@@ -46,5 +46,8 @@ assert(/412\.3C/.test(az[0].innerHTML), 'JW-01: zone absent from zones[] falls b
 const nz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, null);
 assert(/412\.3C/.test(nz[0].innerHTML), 'JW-01: null exec status falls back');
 assert(/j7ZoneRows\(data, st\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
+const rcSrc = extractFunction(SRC, 'renderChannels');
+assert(!/lastExecStatus/.test(rcSrc), 'JW-03: renderChannels never reads lastExecStatus');
+assert(/ziForDuty !== null && st \?/.test(rcSrc) && /\(st\.zones \|\| \[\]\)/.test(rcSrc), 'JW-03: duty tag reads the same-tick st.zones');
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

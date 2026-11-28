@@ -1200,15 +1200,15 @@ function renderChannels(data, st) {
       // can be shown on the zone square below the graph" -- the graph trace
       // itself became the whole-kiln average, see drawHistoryChart's
       // dutyLabel change, so each zone's own duty now lives only here).
-      // lastExecStatus.zones only ever contains zones the current run has
+      // st.zones (same-tick status, JW-03) only ever contains zones the current run has
       // active (append_zone_status_json() skips inactive zones), so a zone
       // with no live duty this tick (no run, or a run that doesn't include
       // this zone) simply shows no duty tag rather than a stale/fabricated
       // one.
       var dutyTag = '';
       var ziForDuty = zoneIndexForChannel(ch.channel);
-      var zst = ziForDuty !== null && lastExecStatus ?
-        (lastExecStatus.zones || []).filter(function (z) { return z.zone === ziForDuty; })[0] : null;
+      var zst = ziForDuty !== null && st ?
+        (st.zones || []).filter(function (z) { return z.zone === ziForDuty; })[0] : null;
       if (zst) {
         dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>';
       }
