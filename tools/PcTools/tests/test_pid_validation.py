@@ -552,6 +552,16 @@ def test_dry_run_exercises_every_stage_and_writes_a_report(harness, tmp_path):
     assert any(not c["passed"] for c in zone2_checks)
 
 
+def test_dry_run_never_writes_the_default_backup_path(harness, tmp_path, monkeypatch):
+    """The default backup path lives in config_presets/, where the preset lister would list
+    a dry run's fake backup as a (invalid) preset and break test_config_presets."""
+    fake_default = tmp_path / "presets" / "pid_validation_backup.json"
+    monkeypatch.setattr(harness, "DEFAULT_BACKUP_PATH", str(fake_default))
+    harness.main(["--dry-run", "--report-dir", str(tmp_path / "rep")])
+    assert not fake_default.exists()
+    assert not fake_default.parent.exists()
+
+
 def test_dry_run_passes_when_thresholds_are_loosened_to_cover_the_synthetic_miss(harness, tmp_path):
     """The counterpart to the FAIL above: the same synthetic data, with the
     steady-state threshold loosened past the deliberate 2.0 C zone-2 miss,
