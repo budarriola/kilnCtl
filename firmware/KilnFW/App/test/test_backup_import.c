@@ -3151,6 +3151,53 @@ static void test_overlong_zone_name_rejected(void)
 // exports), and a v2 body that DOES still carry it (what firmware already
 // live on the bench exported before this fix, and may still be handed to
 
+/* A1/A3: a zone thermo_mask of exactly bit 3 (J7 safety thermocouple) imports; J7 mixed with a
+ * channel, J7 with a nonzero cal, and two J7 zones are all refused with nothing written. */
+static void test_j7_thermo_mask_import(void)
+{
+    TEST_SECTION("backup_import_apply -- J7 zone thermo_mask (bit 3): accepted alone, refused mixed/with cal/twice");
+    static const char head[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[";
+    static const char zfmt[] =
+        "{\"index\":%d,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"name\":\"Z\",\"relay_mask\":1,\"thermo_mask\":%d,"
+        "\"cal_offset_c\":%s,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    struct { int m0; const char *c0; int m1; bool want_ok; const char *what; } cases[] = {
+        {8, "0", -1, true, "J7 alone with zero cal imports"},
+        {9, "0", -1, false, "J7 mixed with channel 0 refused"},
+        {8, "2.5", -1, false, "J7 with nonzero cal refused"},
+        {8, "0", 8, false, "two J7 zones refused"},
+        {8, "0", 2, true, "J7 on zone 0 and an ESP channel on zone 1 imports"},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_stub_state();
+        char body[3200];
+        char z0[1500], z1[1500];
+        snprintf(z0, sizeof(z0), zfmt, 0, cases[i].m0, cases[i].c0);
+        size_t n = (size_t)snprintf(body, sizeof(body), "%s%s", head, z0);
+        if (cases[i].m1 >= 0) {
+            snprintf(z1, sizeof(z1), zfmt, 1, cases[i].m1, "0");
+            n += (size_t)snprintf(body + n, sizeof(body) - n, ",%s", z1);
+        }
+        snprintf(body + n, sizeof(body) - n, "]}");
+        char err[160] = "";
+        bool ok = test_backup_import_apply(body, err, sizeof(err));
+        TEST_CHECK(ok == cases[i].want_ok, cases[i].what);
+        if (!cases[i].want_ok) {
+            TEST_CHECK(g_total_write_calls == 0, "a refused J7 entry writes nothing");
+        } else {
+            TEST_CHECK(s_writes[0].set_thermo_mask_called && s_writes[0].thermo_mask == 8,
+                       "J7 mask committed on zone 0");
+        }
+    }
+}
+
 /* ZONES_CFG v27: tc_sheath_tau_s is optional on import (older backups have
  * none and leave the live value alone), committed when present, and refused
  * out of range (0..600 s) before anything is written. */
@@ -7940,6 +7987,7 @@ void run_test_backup_import(void)
     test_overlong_zone_name_rejected();
     test_v2_body_without_sentinel_imports();
     test_sheath_tau_optional_and_bounded();
+    test_j7_thermo_mask_import();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
     test_profile_name_at_limit_accepted();

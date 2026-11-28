@@ -1901,6 +1901,13 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
  * safety_link_get_status() without copying the large status struct. */
 esp_err_t safety_link_get_diag_trip_reason(SafetyLinkClass *link, bool *out_fresh, uint8_t *out_reason);
 
+/* A2 (ZONE_SENSOR_RELAY_FLEX_PLAN): the Pico J7 sample for the virtual thermocouple channel
+ * (control/thermo_channel_read.c provider), copied under the link lock without the large status
+ * struct. link_up/age_ms are computed on read, as safety_link_get_status() does. */
+esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
+                                    uint16_t *out_peer_protocol, uint8_t *out_flags, float *out_tc_temp_c,
+                                    uint16_t *out_age_ms);
+
 /* Narrow DIAG read for safety_cfg_write.c's F3 persisted check: just whether a
  * DIAG was ever received and its flags byte, without copying the whole (large)
  * safety_link_status_t onto a caller's task stack. Same locking as

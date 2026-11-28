@@ -4,6 +4,27 @@
 
 #include "sim_backend.h"
 #include "thermo_combine.h"
+#include "../common/uart_task_ids.h" /* SAFETY_FLAG_TEMP_VALID / _TC_NOT_INSTALLED / _TC_INJECTED */
+
+static thermo_j7_provider_fn s_j7_provider;
+
+void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn)
+{
+    s_j7_provider = fn;
+}
+
+bool thermo_j7_sample_ok(const thermo_j7_sample_t *s)
+{
+    if (!s || !s->link_up || !s->peer_known || s->peer_protocol < THERMO_J7_MIN_PEER_PROTOCOL) {
+        return false;
+    }
+    if ((s->flags & SAFETY_FLAG_TEMP_VALID) == 0u ||
+        (s->flags & (SAFETY_FLAG_TC_NOT_INSTALLED | SAFETY_FLAG_TC_INJECTED)) != 0u) {
+        return false;
+    }
+    /* Unsigned compare: SAFETY_LINK_AGE_NEVER (0xFFFF) is rejected too. */
+    return isfinite(s->tc_temp_c) && s->age_ms <= MAX31856_CONTROL_MAX_AGE_MS;
+}
 
 bool thermo_reading_ok(const MAX31856Reading *r)
 {
@@ -45,10 +66,19 @@ bool thermo_channel_cal_applies(uint8_t channel, uint8_t zone_thermo_mask)
 
 void thermo_channels_read(MAX31856BusClass *bus, ThermoChannelSnapshot *out)
 {
-    for (uint8_t ci = 0; ci < MAX31856_CHANNEL_COUNT; ci++) {
+    for (uint8_t ci = 0; ci < THERMO_SNAPSHOT_CHANNELS; ci++) {
         out->raw_c[ci] = NAN;
         out->ok[ci] = false;
         out->cj_c[ci] = NAN;
+    }
+    /* Virtual channel 3 (J7): a lock-brief copy from the safety link, taken here -- before any
+     * caller module lock -- and independent of the MAX31856 bus being usable. */
+    if (s_j7_provider) {
+        thermo_j7_sample_t j7 = { 0 };
+        if (s_j7_provider(&j7)) {
+            out->raw_c[THERMO_J7_CHANNEL] = j7.tc_temp_c;
+            out->ok[THERMO_J7_CHANNEL] = thermo_j7_sample_ok(&j7);
+        }
     }
     if (!(sim_backend_enabled() || (bus && bus->initialized))) {
         return;

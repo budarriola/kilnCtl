@@ -32,6 +32,7 @@
 #include "relay_cycles.h"
 #include "safety_ceiling_sync.h"
 #include "safety_link.h"
+#include "thermo_channel_read.h" /* A2: J7 virtual thermocouple channel provider */
 #include "uart_bridge.h"
 
 #include "main_internal.h"
@@ -42,6 +43,16 @@
  * it rather than widening the hook type for one caller's return value,
  * which nothing downstream of the enforcement call site would ever look at
  * anyway (it is an unconditional "make it so", not a query). */
+/* A2: the safety link as the source of the virtual J7 thermocouple channel. */
+static SafetyLinkClass *s_j7_link;
+
+static bool j7_provider_from_safety_link(thermo_j7_sample_t *out)
+{
+    return s_j7_link &&
+           safety_link_get_j7_sample(s_j7_link, &out->link_up, &out->peer_known, &out->peer_protocol, &out->flags,
+                                     &out->tc_temp_c, &out->age_ms) == ESP_OK;
+}
+
 static void main_control_bringup_all_relays_off_void(void)
 {
     esp_err_t err = kiln_io_owner_command_all_relays_off();
@@ -389,6 +400,8 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     // wiring convention as everything else here; a board with no io/thermo_bus
     // this boot still gets the frame, just with zone_count=0/relay_now_mask=0.
     if (safety_err == ESP_OK) {
+        s_j7_link = ctx->safety;
+        thermo_channels_set_j7_provider(j7_provider_from_safety_link);
         safety_link_set_context_sources(ctx->safety, ctx->io_ready ? &ctx->kio : NULL,
                                         ctx->thermo_bus.initialized ? &ctx->thermo_bus : NULL);
     }

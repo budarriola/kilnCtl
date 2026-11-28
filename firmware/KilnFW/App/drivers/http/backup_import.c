@@ -1614,7 +1614,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * computed above from thermo_count for the profile zone_mask
              * check, and is the identical bound here (both are "which
              * MAX31856 channels are configured on this board"). */
-            if ((zc->thermo_mask & ~valid_zone_bits) != 0) {
+            if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: thermo_mask references an unconfigured thermocouple channel",
                         (unsigned)zone_candidate_count);
@@ -1648,6 +1648,22 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         if (zc->has_cal) {
             zc->cal_offset_c = (float)dcal;
+        }
+        if (zc->has_thermo_mask && zones_thermo_mask_is_safety_tc(zc->thermo_mask)) {
+            /* A1/A3: one J7 zone at most, with no ESP-side calibration offset. */
+            if (zc->has_cal && zc->cal_offset_c != 0.0f) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone",
+                        (unsigned)zone_candidate_count);
+                return false;
+            }
+            for (size_t j = 0; j < zone_candidate_count; j++) {
+                if (zone_candidates[j].has_thermo_mask && zones_thermo_mask_is_safety_tc(zone_candidates[j].thermo_mask)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: only one zone may use the safety thermocouple (J7)",
+                            (unsigned)zone_candidate_count);
+                    return false;
+                }
+            }
         }
 
         /* ZONES_CFG_VERSION 26->27: protection-tube tau, optional (a backup
@@ -2663,6 +2679,24 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
     }
 
+    /* A1: thermo masks first, ESP-channel masks before the J7 mask, so a backup that MOVES the J7
+     * zone (zone A leaves J7 and zone B takes it) never trips the at-most-one-J7 rule on commit
+     * order. J7 zeroes that zone's cal offset in the setter; pass 1 already refused a nonzero one. */
+    for (int j7_pass = 0; j7_pass < 2; j7_pass++) {
+        for (size_t i = 0; i < zone_candidate_count; i++) {
+            zone_candidate_t *zc = &zone_candidates[i];
+            if (!zc->has_thermo_mask || zones_thermo_mask_is_safety_tc(zc->thermo_mask) != (j7_pass == 1)) {
+                continue;
+            }
+            if (!zones_config_set_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
+                snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting thermo_mask",
+                        (unsigned)i, zc->index);
+                zones_config_restore_snapshot_no_save(&zones_snapshot);
+                return false;
+            }
+        }
+    }
+
     for (size_t i = 0; i < zone_candidate_count; i++) {
         zone_candidate_t *zc = &zone_candidates[i];
         if (!zones_config_set_pid_no_save(zc->index, zc->kp, zc->ki, zc->kd)) {
@@ -2699,12 +2733,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         if (zc->has_relay_mask && !zones_config_set_relay_mask_no_save(zc->index, zc->relay_mask)) {
             snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting relay_mask",
-                    (unsigned)i, zc->index);
-            zones_config_restore_snapshot_no_save(&zones_snapshot);
-            return false;
-        }
-        if (zc->has_thermo_mask && !zones_config_set_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
-            snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting thermo_mask",
                     (unsigned)i, zc->index);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;

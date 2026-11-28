@@ -44,6 +44,7 @@
 #include <stdint.h>
 
 #include "MAX31856.h" /* MAX31856_CHANNEL_COUNT */
+#include "zones_thermo_mask.h" /* THERMO_MASK_SAFETY_TC + the shared mask rule (A1) */
 #include "uart_task_ids.h" /* THERMO_TC_T -- ZONE_TC_TYPE_MAX_REAL below */
 #include "zones_config_accessors.h" /* ZONE_NAME_MAX_LEN, TIMING_PROFILE_NAME_MAX_LEN, and
                          * every per-field bound (ZONE_*_MAX/MIN) validate_zones_cfg() and

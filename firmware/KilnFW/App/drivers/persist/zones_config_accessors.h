@@ -43,6 +43,7 @@
 #include <stddef.h>
 
 #include "zones_config_query.h"
+#include "zones_thermo_mask.h" /* A1: J7 mask rule for every accessor caller */
 #include <stdint.h>
 
 #include "esp_err.h"

@@ -127,6 +127,10 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
         zones_cfg_unlock();
         return false;
     }
+    if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)) {
+        zones_cfg_unlock(); /* A3: a J7 zone has no ESP-side calibration offset */
+        return false;
+    }
     s_zones.cfg.zones[zone_index].cal_offset_c = cal_offset_c;
     s_config_generation++;
     zones_cfg_unlock();
@@ -376,7 +380,10 @@ bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)
     if (!out_tc_type || zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    *out_tc_type = s_zones.cfg.zones[zone_index].tc_type;
+    /* A3: a J7 zone reads the Pico's own thermocouple, whose type is the global safety_tc_type. */
+    *out_tc_type = zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)
+                       ? s_zones.cfg.safety_tc_type
+                       : s_zones.cfg.zones[zone_index].tc_type;
     return true;
 }
 
@@ -514,15 +521,25 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    uint8_t valid_bits =
-        s_zones.cfg.thermo_count >= 8 ? 0xFF : (uint8_t)((1u << s_zones.cfg.thermo_count) - 1u);
-    if ((thermo_mask & ~valid_bits) != 0) {
+    if (!zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)) {
         return false;
     }
     zones_cfg_lock();
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return false;
+    }
+    if (zones_thermo_mask_is_safety_tc(thermo_mask)) {
+        /* A1: at most one J7 zone. Another zone already holding J7 refuses (the caller moves it
+         * away first); the same zone re-asserting J7 is idempotent. */
+        for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (zi != zone_index && zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zi].thermo_mask)) {
+                zones_cfg_unlock();
+                return false;
+            }
+        }
+        /* A3: J7 has no per-zone calibration offset (Pico calibration owns it). */
+        s_zones.cfg.zones[zone_index].cal_offset_c = 0.0f;
     }
     s_zones.cfg.zones[zone_index].thermo_mask = thermo_mask;
     s_config_generation++;
@@ -2902,6 +2919,9 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c)
 {
     if (isnan(raw_c) || zone_index >= s_zones.cfg.thermo_count) {
         return raw_c;
+    }
+    if (zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[zone_index].thermo_mask)) {
+        return raw_c; /* A3: J7 is calibrated on the Pico; no ESP-side offset */
     }
     return raw_c + s_zones.cfg.zones[zone_index].cal_offset_c;
 }

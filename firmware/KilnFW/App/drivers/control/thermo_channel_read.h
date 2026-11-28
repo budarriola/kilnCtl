@@ -27,18 +27,52 @@
 extern "C" {
 #endif
 
+/* ZONE_SENSOR_RELAY_FLEX_PLAN A2: the snapshot has one VIRTUAL channel past the MAX31856 bus,
+ * index THERMO_J7_CHANNEL (3), carrying the RP2040's own J7 safety thermocouple, so a zone whose
+ * thermo_mask is THERMO_MASK_SAFETY_TC (bit 3) combines through the same thermo_combine() path
+ * (count THERMO_SNAPSHOT_CHANNELS = 4) as every ESP-channel zone. Its `ok` is the Pico-sample
+ * validity rule below; cj_c[3] is always NAN (no cold-junction use for the virtual channel). */
+#define THERMO_J7_CHANNEL        MAX31856_CHANNEL_COUNT
+#define THERMO_SNAPSHOT_CHANNELS (MAX31856_CHANNEL_COUNT + 1)
+/* The J7 zone entry exists only against a Pico that speaks protocol >= 19 (the context-push flag
+ * and the S2 rule); an older peer would treat the zone as an ordinary unmeasured one. */
+#define THERMO_J7_MIN_PEER_PROTOCOL 19u
+
 typedef struct {
-    float raw_c[MAX31856_CHANNEL_COUNT];  /* the channel's reported temperature, or NAN if the
+    float raw_c[THERMO_SNAPSHOT_CHANNELS];  /* the channel's reported temperature, or NAN if the
                                             * bus did not answer for it; NOT cleared when `ok`
                                             * is false (a faulted channel keeps its finite
                                             * value) -- always read it together with `ok`. */
-    bool  ok[MAX31856_CHANNEL_COUNT];     /* thermo_reading_ok(): !spi_failed && !isnan && !fault_bits_bad && !too_old */
-    float cj_c[MAX31856_CHANNEL_COUNT];   /* cold-junction reading, NAN where unavailable;
+    bool  ok[THERMO_SNAPSHOT_CHANNELS];     /* thermo_reading_ok(): !spi_failed && !isnan && !fault_bits_bad && !too_old */
+    float cj_c[THERMO_SNAPSHOT_CHANNELS];   /* cold-junction reading, NAN where unavailable;
                                             * not gated by `ok` -- callers that use it
                                             * (autotune's SETTLING->STEPPING transition)
                                             * check isnan() themselves, same as before
                                             * this extraction. */
 } ThermoChannelSnapshot;
+
+/* One copy of the Pico J7 safety-thermocouple status fields (a narrow, lock-brief copy of
+ * safety_link_status_t: safety_link_get_j7_sample()). `flags` carries SAFETY_FLAG_*. */
+typedef struct {
+    bool     link_up;
+    bool     peer_known;
+    uint16_t peer_protocol;
+    uint8_t  flags;
+    float    tc_temp_c;
+    uint16_t age_ms;
+} thermo_j7_sample_t;
+
+/* A2 validity rule for the virtual J7 channel: link up, peer protocol >= 19, TEMP_VALID set,
+ * TC_NOT_INSTALLED and TC_INJECTED clear, finite value, and age_ms <= MAX31856_CONTROL_MAX_AGE_MS
+ * (an unknown/never age is rejected). Anything else is a sensor fault for the zone, handled like a
+ * faulted MAX31856 channel. Pure; exposed for host tests. */
+bool thermo_j7_sample_ok(const thermo_j7_sample_t *s);
+
+/* Registers the source of the J7 sample (production: the safety link, registered at control
+ * bring-up). NULL (the default, and every host test that does not register one) means the J7
+ * channel is never valid. fn returns false when the sample cannot be read. */
+typedef bool (*thermo_j7_provider_fn)(thermo_j7_sample_t *out);
+void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn);
 
 /* The single validity rule behind ThermoChannelSnapshot::ok: no SPI failure,
  * a finite temperature, no OPEN/OVUV/TCRANGE fault bit, and -- for a channel in

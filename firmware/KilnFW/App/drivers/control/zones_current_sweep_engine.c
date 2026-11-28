@@ -908,7 +908,7 @@ static void zone_sweep_read_zone_temp(uint8_t zi, float *out_c, bool *out_valid)
     uint8_t tmask = 0;
     zones_config_get_thermo_mask(zi, &tmask);
     bool valid = false;
-    float combined = thermo_combine(snap.raw_c, snap.ok, MAX31856_CHANNEL_COUNT, tmask, &valid);
+    float combined = thermo_combine(snap.raw_c, snap.ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
     *out_valid = valid;
     *out_c = valid ? zones_config_apply_cal(zi, combined) : NAN;
 }

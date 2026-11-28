@@ -40,6 +40,9 @@ int g_test_count = 0;
 #include "MAX31856.h"
 #include "fake_spi.h"
 #include "control/thermo_channel_read.h"
+#include "control/thermo_combine.h"
+#include "common/uart_task_ids.h"
+#include "persist/zones_thermo_mask.h"
 
 #define EXACT 0.0
 
@@ -130,6 +133,90 @@ static void test_reading_ok_staleness(void)
     TEST_CHECK(!thermo_reading_ok(&r), "NaN is not ok");
     r = good_reading(); r.fault_status = THERMO_FAULT_OPEN;
     TEST_CHECK(!thermo_reading_ok(&r), "OPEN fault is not ok");
+}
+
+/* ---- A2: virtual J7 channel (ZONE_SENSOR_RELAY_FLEX_PLAN) ---- */
+static thermo_j7_sample_t s_j7;
+static bool s_j7_provider_result = true;
+static bool j7_test_provider(thermo_j7_sample_t *out)
+{
+    if (!s_j7_provider_result) return false;
+    *out = s_j7;
+    return true;
+}
+
+static void j7_good(void)
+{
+    s_j7.link_up = true;
+    s_j7.peer_known = true;
+    s_j7.peer_protocol = 19u;
+    s_j7.flags = SAFETY_FLAG_TEMP_VALID;
+    s_j7.tc_temp_c = 812.5f;
+    s_j7.age_ms = 100u;
+}
+
+static void test_j7_virtual_channel(void)
+{
+    TEST_CHECK(THERMO_SNAPSHOT_CHANNELS == MAX31856_CHANNEL_COUNT + 1 && THERMO_J7_CHANNEL == 3,
+               "snapshot has one virtual channel at index 3");
+    j7_good();
+    TEST_CHECK(thermo_j7_sample_ok(&s_j7), "J7: good sample is ok");
+    thermo_j7_sample_t b;
+    b = s_j7; b.link_up = false;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: link down is not ok");
+    b = s_j7; b.peer_known = false;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: unknown peer is not ok");
+    b = s_j7; b.peer_protocol = 18u;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: peer protocol 18 is not ok");
+    b = s_j7; b.peer_protocol = 20u;
+    TEST_CHECK(thermo_j7_sample_ok(&b), "J7: peer protocol 20 is ok");
+    b = s_j7; b.flags = 0;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: TEMP_VALID clear is not ok");
+    b = s_j7; b.flags |= SAFETY_FLAG_TC_NOT_INSTALLED;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: NOT_INSTALLED is not ok");
+    b = s_j7; b.flags |= SAFETY_FLAG_TC_INJECTED;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: INJECTED is not ok");
+    b = s_j7; b.tc_temp_c = NAN;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: NaN is not ok");
+    b = s_j7; b.tc_temp_c = INFINITY;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: inf is not ok");
+    b = s_j7; b.age_ms = MAX31856_CONTROL_MAX_AGE_MS;
+    TEST_CHECK(thermo_j7_sample_ok(&b), "J7: age exactly at the bound is ok");
+    b = s_j7; b.age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: age past the bound is not ok");
+    b = s_j7; b.age_ms = 0xFFFFu;
+    TEST_CHECK(!thermo_j7_sample_ok(&b), "J7: never-received age is not ok");
+    TEST_CHECK(!thermo_j7_sample_ok(NULL), "J7: NULL is not ok");
+
+    ThermoChannelSnapshot snap;
+    thermo_channels_set_j7_provider(NULL);
+    thermo_channels_read(NULL, &snap);
+    TEST_CHECK(!snap.ok[THERMO_J7_CHANNEL] && isnan(snap.raw_c[THERMO_J7_CHANNEL]),
+               "no provider: J7 channel is invalid (and bus-less read does not touch index 3)");
+    thermo_channels_set_j7_provider(j7_test_provider);
+    thermo_channels_read(NULL, &snap);
+    TEST_CHECK(snap.ok[THERMO_J7_CHANNEL] && snap.raw_c[THERMO_J7_CHANNEL] == 812.5f,
+               "provider: J7 channel carries the Pico sample even with no bus");
+    TEST_CHECK(isnan(snap.cj_c[THERMO_J7_CHANNEL]), "J7 channel has no cold junction");
+    s_j7.flags |= SAFETY_FLAG_TC_INJECTED;
+    thermo_channels_read(NULL, &snap);
+    TEST_CHECK(!snap.ok[THERMO_J7_CHANNEL], "injected sample marks the channel not ok");
+    j7_good();
+    s_j7_provider_result = false;
+    thermo_channels_read(NULL, &snap);
+    TEST_CHECK(!snap.ok[THERMO_J7_CHANNEL] && isnan(snap.raw_c[THERMO_J7_CHANNEL]),
+               "unreadable link: J7 channel invalid");
+    s_j7_provider_result = true;
+
+    /* A J7 zone combines through the same path with count 4; an ESP-channel zone never sees it. */
+    j7_good();
+    thermo_channels_read(NULL, &snap);
+    bool valid = false;
+    float v = thermo_combine(snap.raw_c, snap.ok, THERMO_SNAPSHOT_CHANNELS, THERMO_MASK_SAFETY_TC, &valid);
+    TEST_CHECK(valid && v == 812.5f, "thermo_combine count 4 mask bit 3 returns the J7 temperature");
+    v = thermo_combine(snap.raw_c, snap.ok, THERMO_SNAPSHOT_CHANNELS, 0x07u, &valid);
+    TEST_CHECK(!valid, "ESP-channel mask ignores the J7 channel");
+    thermo_channels_set_j7_provider(NULL);
 }
 
 static void script_cfg_readback(MAX31856Class *ch, uint8_t cr0, uint8_t cr1, uint8_t mask)
@@ -348,6 +435,7 @@ int main(void)
                "two independent SPI owners on one physical bus");
 
     test_reading_ok_staleness();
+    test_j7_virtual_channel();
     test_live_check_reconfig(&bus, &chs[1]);
     test_zone_helpers();
 

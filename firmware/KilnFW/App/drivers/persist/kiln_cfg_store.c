@@ -2541,7 +2541,9 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                 IMPORT_REFUSE(msg);
             }
         }
-        if (zc->thermo_mask != 0 && live_thermo_count > 0) {
+        if (zc->thermo_mask != 0 && live_thermo_count > 0 && !zones_thermo_mask_is_safety_tc(zc->thermo_mask)) {
+            /* A1: the exclusive J7 mask (bit 3) is an explicit allowance, not channel 4; any other
+             * mask is checked bit by bit (a J7 bit mixed with channels falls out as bit 3 > count). */
             for (uint8_t bit = 0; bit < 8; bit++) {
                 if ((zc->thermo_mask & (1u << bit)) && (uint8_t)(bit + 1) > live_thermo_count) {
                     char msg[160];

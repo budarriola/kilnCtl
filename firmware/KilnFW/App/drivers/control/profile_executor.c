@@ -939,7 +939,7 @@ void executor_task_entry(void *arg)
             uint8_t tmask = 0;
             zones_config_get_thermo_mask(zi, &tmask);
             bool valid = false;
-            float combined = thermo_combine(ch_raw_c, ch_sensor_ok, MAX31856_CHANNEL_COUNT, tmask, &valid);
+            float combined = thermo_combine(ch_raw_c, ch_sensor_ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
             raw_c[zi] = combined;
             sensor_ok[zi] = valid;
             s_exec.zones[zi].actual_valid = valid;

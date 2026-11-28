@@ -164,7 +164,7 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     zones_config_get_thermo_mask((uint8_t)first_active, &base_tmask);
     bool base_valid = false;
     float base_combined =
-        thermo_combine(base_ch_c, base_ch_ok, MAX31856_CHANNEL_COUNT, base_tmask, &base_valid);
+        thermo_combine(base_ch_c, base_ch_ok, THERMO_SNAPSHOT_CHANNELS, base_tmask, &base_valid);
     if (base_valid) {
         *out_baseline_valid = true;
         *out_baseline_c = zones_config_apply_cal((uint8_t)first_active, base_combined);
@@ -181,7 +181,7 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
         uint8_t w_tmask = 0;
         zones_config_get_thermo_mask(wzi, &w_tmask);
         bool w_valid = false;
-        float w_combined = thermo_combine(base_ch_c, base_ch_ok, MAX31856_CHANNEL_COUNT, w_tmask, &w_valid);
+        float w_combined = thermo_combine(base_ch_c, base_ch_ok, THERMO_SNAPSHOT_CHANNELS, w_tmask, &w_valid);
         if (!w_valid) continue;
         float w_c = zones_config_apply_cal(wzi, w_combined);
         if (isnan(*out_warm_start_coolest_c) || w_c < *out_warm_start_coolest_c) {

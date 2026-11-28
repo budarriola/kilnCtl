@@ -2,6 +2,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28
                                     * A4 review follow-up A */
 #include "heat_enable.h"
+#include "zones_thermo_mask.h" /* A2: J7 peer-zone identity fill */
 #include "own_tc_start_gate.h" /* AT-24: autotune is a new firing */
 #include "danger_mode.h" /* danger_mode_blocks_start(): LCD review R1/R2 */
 
@@ -184,6 +185,14 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
             raw_by_zone[z] = pre_lock_snap->raw_c[z];
             ok_by_zone[z] = pre_lock_snap->ok[z];
+            /* A2: the one place channel == zone breaks is a J7 zone (its sensor is the Pico
+             * virtual channel 3, not this physical channel); read such a peer through its mask. */
+            uint8_t peer_mask = 0;
+            if (z != s_at.zone_index && zones_config_get_thermo_mask(z, &peer_mask) &&
+                zones_thermo_mask_is_safety_tc(peer_mask)) {
+                raw_by_zone[z] = thermo_combine(pre_lock_snap->raw_c, pre_lock_snap->ok,
+                                                THERMO_SNAPSHOT_CHANNELS, peer_mask, &ok_by_zone[z]);
+            }
         }
         if (!isnan(pre_lock_snap->cj_c[s_at.zone_index])) {
             cj_c = pre_lock_snap->cj_c[s_at.zone_index];
@@ -194,7 +203,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         zones_config_get_thermo_mask(s_at.zone_index, &tmask);
         bool combined_valid = false;
         float combined_c = thermo_combine(pre_lock_snap->raw_c, pre_lock_snap->ok,
-                                           MAX31856_CHANNEL_COUNT, tmask, &combined_valid);
+                                           THERMO_SNAPSHOT_CHANNELS, tmask, &combined_valid);
         raw_by_zone[s_at.zone_index] = combined_c;
         ok_by_zone[s_at.zone_index] = combined_valid;
         raw_c = combined_c;

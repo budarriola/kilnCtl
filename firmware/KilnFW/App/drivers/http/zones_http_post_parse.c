@@ -370,9 +370,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 *err_reason = "zone thermo_mask missing or invalid";
                 return false;
             }
-            uint8_t valid_thermo_bits =
-                thermo_count >= 8 ? 0xFF : (uint8_t)((1u << thermo_count) - 1u);
-            if ((thermo_mask_raw & ~valid_thermo_bits) != 0) {
+            if (!zones_thermo_mask_valid(thermo_mask_raw, thermo_count)) {
                 *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
                 return false;
             }

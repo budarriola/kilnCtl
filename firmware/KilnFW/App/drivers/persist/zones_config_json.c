@@ -395,8 +395,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
     }
     uint8_t relay_valid_bits =
         cand->relay_count >= 8 ? 0xFF : (uint8_t)((1u << cand->relay_count) - 1u);
-    uint8_t thermo_valid_bits =
-        cand->thermo_count >= 8 ? 0xFF : (uint8_t)((1u << cand->thermo_count) - 1u);
+    uint8_t j7_zones = 0;
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         const zone_cfg_t *z = &cand->zones[i];
         /* tc_type is per-CHANNEL, meaningful past thermo_count too -- same
@@ -412,9 +411,21 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             *err_reason = "zone relay_mask references an unconfigured relay";
             return false;
         }
-        if ((z->thermo_mask & ~thermo_valid_bits) != 0) {
+        if (!zones_thermo_mask_valid(z->thermo_mask, cand->thermo_count)) {
             *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
             return false;
+        }
+        if (zones_thermo_mask_is_safety_tc(z->thermo_mask)) {
+            /* A1/A3: the J7 safety thermocouple is exclusive to one zone and is calibrated on
+             * the Pico, not by a per-zone offset (the ESP never applies one to it). */
+            if (j7_zones++ > 0) {
+                *err_reason = "only one zone may use the safety thermocouple (J7)";
+                return false;
+            }
+            if (z->cal_offset_c != 0.0f) {
+                *err_reason = "zone cal_offset_c must be 0 on a safety thermocouple (J7) zone";
+                return false;
+            }
         }
         {
             uint8_t ct_valid_bits = (uint8_t)((1u << ZONE_CT_CHANNEL_COUNT) - 1u);

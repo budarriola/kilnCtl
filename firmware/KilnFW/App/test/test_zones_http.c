@@ -15347,6 +15347,66 @@ static void test_zone_restore_refuses_on_aux_conflict(void)
     nvs_test_clear();
 }
 
+/* A1/A3 (ZONE_SENSOR_RELAY_FLEX_PLAN): the J7 safety thermocouple as a zone's sensor. */
+static void test_j7_zone_mask_rule_and_accessors(void)
+{
+    TEST_SECTION("J7 zone -- mask rule, exclusivity, cal refusal, tc_type, validate, parse");
+    TEST_CHECK(zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC, 2), "exact bit 3 is valid whatever thermo_count");
+    TEST_CHECK(zones_thermo_mask_valid(0x03u, 2), "ESP channels within thermo_count stay valid");
+    TEST_CHECK(!zones_thermo_mask_valid(THERMO_MASK_SAFETY_TC | 0x01u, 3), "J7 never mixes with an ESP channel");
+    TEST_CHECK(!zones_thermo_mask_valid(0x04u, 2), "channel beyond thermo_count still refused");
+    TEST_CHECK(!zones_thermo_mask_valid(0x10u, 3), "bit 4 refused");
+    uint8_t two[2] = { THERMO_MASK_SAFETY_TC, THERMO_MASK_SAFETY_TC };
+    TEST_CHECK(zones_thermo_mask_safety_tc_count(two, 2) == 2, "J7 zone counter");
+
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.safety_tc_type = 5;
+    s_zones.cfg.zones[0].cal_offset_c = 3.5f;
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, THERMO_MASK_SAFETY_TC), "zone 0 accepts J7");
+    TEST_CHECK(s_zones.cfg.zones[0].cal_offset_c == 0.0f, "moving a zone onto J7 zeroes its cal offset");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, THERMO_MASK_SAFETY_TC), "re-asserting J7 is idempotent");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "a second J7 zone is refused");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC | 0x02u), "J7 + channel refused");
+    TEST_CHECK(!zones_config_set_cal_offset_no_save(0, 2.0f), "nonzero cal refused on a J7 zone");
+    TEST_CHECK(zones_config_set_cal_offset_no_save(0, 0.0f), "zero cal accepted on a J7 zone");
+    TEST_CHECK(zones_config_apply_cal(0, 500.0f) == 500.0f, "J7 zone reading passes through uncalibrated");
+    s_zones.cfg.zones[1].cal_offset_c = 2.0f;
+    TEST_CHECK(zones_config_apply_cal(1, 500.0f) == 502.0f, "an ESP zone still gets its cal");
+    uint8_t tt = 0;
+    TEST_CHECK(zones_config_get_tc_type(0, &tt) && tt == 5, "J7 zone tc_type is the safety tc type");
+
+    const char *why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "one J7 zone with zero cal validates");
+    s_zones.cfg.zones[0].cal_offset_c = 1.0f;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "cal_offset") != NULL,
+               "validate refuses nonzero cal on a J7 zone");
+    s_zones.cfg.zones[0].cal_offset_c = 0.0f;
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "only one zone") != NULL,
+               "validate refuses two J7 zones");
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC | 0x01u;
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why), "validate refuses J7 mixed with a channel");
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    memset(&out, 0, sizeof(out));
+    const char *body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=8&"
+                       "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                       "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    const char *err_reason = "unset";
+    TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) &&
+                   out.thermo_mask == THERMO_MASK_SAFETY_TC,
+               "POST parse accepts thermo_mask=8 (J7)");
+    body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=9&"
+           "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+           "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason),
+               "POST parse refuses thermo_mask=9 (J7 + channel 0)");
+}
+
 void run_test_zones_http(void)
 {
     test_zone_name_control_chars_refused();
@@ -15356,6 +15416,7 @@ void run_test_zones_http(void)
     // cfg is the only save target now, so every handler test that commits a
     // config needs it mounted: a save with cfg unmounted is refused (503).
     zh_cfg_remount_fresh();
+    test_j7_zone_mask_rule_and_accessors();
     test_zone_free_for_aux();
     test_zone_restore_refuses_on_aux_conflict();
     test_zone_free_for_aux_nvs_failure_restores_ram();
