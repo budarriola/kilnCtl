@@ -180,7 +180,36 @@ static inline bool context_zone_relay_on(const context_snapshot_t *ctx, unsigned
             return (ctx->zones[i].flags & CONTEXT_ZONE_FLAG_RELAY_ON) != 0u;
         }
     }
-    return false;
+    /* LOW-2: no entry for this zone (e.g. the ESP has no thermo bus): fall back to the legacy mask
+     * so S14/S15 are not blinded. */
+    return (ctx->relay_now_mask & (1u << zone)) != 0u;
+}
+
+// Builds the S14/S15 "commanded on now" inputs (pure; safety_core.c calls it). `ct_map` is the
+// 3-byte ct_channel_map (relay id per CT channel, 0..3; anything else, e.g. 0xFF, leaves that
+// channel false), used only when `ct_map_set`. Per-zone flags need only `context_valid`.
+static inline void context_build_commanded_now(const context_snapshot_t *ctx, bool context_valid,
+                                               const uint8_t ct_map[3], bool ct_map_set,
+                                               bool for_ct[3], bool for_zone[3])
+{
+    for (unsigned i = 0; i < 3u; i++) {
+        for_ct[i] = false;
+        for_zone[i] = false;
+    }
+    if (ctx == NULL || !context_valid) {
+        return;
+    }
+    if (ct_map_set && ct_map != NULL) {
+        for (unsigned ch = 0; ch < 3u; ch++) {
+            uint8_t relay_id = ct_map[ch];
+            if (relay_id < 4u) { /* WP B3: relay ids 0..3 (relay_now_mask bits 0..3) */
+                for_ct[ch] = (ctx->relay_now_mask & (1u << relay_id)) != 0u;
+            }
+        }
+    }
+    for (unsigned z = 0; z < 3u; z++) {
+        for_zone[z] = context_zone_relay_on(ctx, z); /* WP-B4 */
+    }
 }
 
 // --- Pure reduction helpers -------------------------------------------------

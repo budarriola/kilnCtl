@@ -191,6 +191,10 @@ static bool guard_ride_candidate(const safety_guard_state_t *state, const safety
 
 static bool guard_own_fault_tolerated(const safety_guard_state_t *state, const safety_guard_input_t *in)
 {
+    /* MED-1: a zone sourced from J7 has no sensor when J7 faults: no tolerance then. */
+    if (in->s2_only_zone_count > 0u) {
+        return false;
+    }
     /* AT-10: only a fault that began while a run was enabled and the own TC had been good. */
     return state->s5_own_ok_in_run && s5_bad_read_now(in) && !in->spi_failed &&
            ((in->fault_bits & (SAFETY_THERMO_FAULT_OPEN | SAFETY_THERMO_FAULT_OVUV |

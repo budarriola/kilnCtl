@@ -259,9 +259,37 @@ static void test_zone_relay_on_v19_vs_legacy(void)
                "legacy peer: relay_now_mask bit z");
     ctx.per_zone_relay_flag = true;
     TEST_CHECK(!context_zone_relay_on(&ctx, 0) && context_zone_relay_on(&ctx, 1) && !context_zone_relay_on(&ctx, 2),
-               "v19 peer: per-zone flag (relay_now_mask ignored, absent zone off)");
+               "v19 peer: per-zone flag wins over the mask; absent zone with mask bit off is off");
     ctx.valid = false;
     TEST_CHECK(!context_zone_relay_on(&ctx, 1) && !context_zone_relay_on(NULL, 0), "no valid context -> false");
+}
+
+static void test_commanded_now_builder(void)
+{
+    TEST_SECTION("context_build_commanded_now -- CT map relay 3, v19 per-zone, legacy, LOW-2 fallback");
+    context_snapshot_t ctx = empty_context();
+    ctx.valid = true;
+    ctx.relay_now_mask = 0x08u; /* relay 3 on */
+    const uint8_t map[3] = {3u, 0u, 0xFFu};
+    bool ct[3], zn[3];
+    context_build_commanded_now(&ctx, true, map, true, ct, zn);
+    TEST_CHECK(ct[0] && !ct[1] && !ct[2], "map value 3 -> relay_now_mask bit 3; 0xFF stays false");
+    TEST_CHECK(!zn[0] && !zn[1] && !zn[2], "legacy: zone bits from mask (zones 0..2 off)");
+    context_build_commanded_now(&ctx, true, map, false, ct, zn);
+    TEST_CHECK(!ct[0], "map not commissioned -> no CT flags");
+    ctx.relay_now_mask = 0x02u;
+    context_build_commanded_now(&ctx, true, map, true, ct, zn);
+    TEST_CHECK(!zn[0] && zn[1] && !zn[2], "legacy path: relay_now_mask bit z");
+    ctx.per_zone_relay_flag = true;
+    ctx.zone_count = 1;
+    ctx.zones[0] = make_zone(0, CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_RELAY_ON, 500.0f, 400.0f);
+    context_build_commanded_now(&ctx, true, map, true, ct, zn);
+    TEST_CHECK(zn[0] && zn[1] && !zn[2], "v19: entry flag for zone 0; LOW-2 fallback to mask for zone 1 (no entry)");
+    ctx.relay_now_mask = 0x00u;
+    context_build_commanded_now(&ctx, true, map, true, ct, zn);
+    TEST_CHECK(zn[0] && !zn[1], "v19 entry flag wins over the mask; no entry + mask off -> false");
+    context_build_commanded_now(&ctx, false, map, true, ct, zn);
+    TEST_CHECK(!ct[0] && !zn[0], "no valid context -> all false");
 }
 
 static void test_ct_channel_map_accepts_relay_3(void)
@@ -284,8 +312,8 @@ static void test_wiring_scans_b3_b4(void)
     static const char *sc[] = {"../src/tasks/safety_core.c", "src/tasks/safety_core.c",
                                "firmware/SaftyFW/src/tasks/safety_core.c"};
     char *t = test_read_source_anchored(__FILE__, sc[0], sc, 3);
-    TEST_CHECK(t && strstr(t, "if (relay_id < 4u)") != NULL, "safety_core accepts relay ids 0..3");
-    TEST_CHECK(t && strstr(t, "context_zone_relay_on(&ctx, z)") != NULL, "safety_core per-zone uses context_zone_relay_on");
+    TEST_CHECK(t && strstr(t, "context_build_commanded_now(&ctx, context_valid") != NULL,
+               "safety_core builds commanded-now via context_build_commanded_now");
     free(t);
     static const char *lt[] = {"../src/tasks/link_task.c", "src/tasks/link_task.c",
                                "firmware/SaftyFW/src/tasks/link_task.c"};
@@ -807,7 +835,7 @@ static void test_j7_flag_excluded_from_every_consumer(void)
 {
     TEST_SECTION("MED-1 -- SOURCE_SAFETY_TC entry with MEASURED_VALID is not a working/over/stalled/tcrange zone");
     const uint8_t fl = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID | CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC;
-    context_zone_t z = make_zone(0, fl, 1000.0f, 1200.0f);
+    context_zone_t z = make_zone(0, fl, 1000.0f, 1400.0f);
     TEST_CHECK(!context_zone_working(&z, true, false, true, NULL), "context_zone_working false for J7-flagged entry");
     z.flags = (uint8_t)(fl & ~CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC);
     TEST_CHECK(context_zone_working(&z, true, false, true, NULL), "sanity: same entry without the flag is working");
@@ -818,7 +846,7 @@ static void test_j7_flag_excluded_from_every_consumer(void)
     memset(tr, 0, sizeof(tr));
     ctx.valid = true;
     ctx.zone_count = 1;
-    ctx.zones[0] = make_zone(0, fl, 1000.0f, 1200.0f);
+    ctx.zones[0] = make_zone(0, fl, 1000.0f, 1400.0f);
     context_reduce_hottest_ex(&ctx, true, false, 1000u, 10.0f, tr, at_plausible_k, at_above_k, &r);
     ctx.zones[0].sample_counter++;
     context_reduce_hottest_ex(&ctx, true, false, 1100u, 10.0f, tr, at_plausible_k, at_above_k, &r);
@@ -879,6 +907,7 @@ void run_test_snapshots(void)
     test_reduce_zones_overrun_zone_count_clamped();
     test_reduce_zones_safety_tc_s2_only();
     test_zone_relay_on_v19_vs_legacy();
+    test_commanded_now_builder();
     test_ct_channel_map_accepts_relay_3();
     test_wiring_scans_b3_b4();
 

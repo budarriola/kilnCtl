@@ -700,6 +700,13 @@ bool config_params_validate_ranges(const config_store_record_t *rec,
     RANGE_U8_MAX(rec->zone_ct_channel[0], 2u, "zone_ct_channel[0]");
     RANGE_U8_MAX(rec->zone_ct_channel[1], 2u, "zone_ct_channel[1]");
     RANGE_U8_MAX(rec->zone_ct_channel[2], 2u, "zone_ct_channel[2]");
+    // ct_channel_map[0..2] -- a relay id 0..3 (WP B3); 0xFF = uncommissioned. LOW-3: refuse the
+    // slot loudly on load rather than let an out-of-range byte silently disable S14/S15.
+    for (unsigned i = 0; i < 3u; i++) {
+        if (rec->ct_channel_map[i] != 0xFFu) {
+            RANGE_U8_MAX(rec->ct_channel_map[i], CONFIG_PARAMS_CT_CHANNEL_MAP_MAX, "ct_channel_map");
+        }
+    }
 
     // abs_max_temp_c: NaN/Inf is refused UNCONDITIONALLY, bit or no bit.
     // Unlike max_expected_power_w below, this field is not carved out of a

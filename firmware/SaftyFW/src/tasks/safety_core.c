@@ -1316,14 +1316,10 @@ static safety_guard_input_t safety_core_build_input(void)
             clipped_for_ct[ch] = current.clipped[ch];
         }
     }
-    if (context_valid && (cfg_rec.fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u) {
-        for (unsigned ch = 0; ch < 3; ch++) {
-            uint8_t relay_id = cfg_rec.ct_channel_map[ch];
-            if (relay_id < 4u) { /* WP B3: relay ids 0..3 (relay_now_mask bits 0..3) */
-                relay_commanded_now_for_ct[ch] = (ctx.relay_now_mask & (1u << relay_id)) != 0u;
-            }
-        }
-    }
+    bool relay_commanded_now_for_zone[3] = { false, false, false };
+    context_build_commanded_now(&ctx, context_valid, cfg_rec.ct_channel_map,
+                                (cfg_rec.fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u,
+                                relay_commanded_now_for_ct, relay_commanded_now_for_zone);
 
     // S14 (summed topology)/S15. Per-ZONE commanded-now, straight off
     // ctx.relay_now_mask by zone id (0-2) -- unlike relay_commanded_now_
@@ -1333,13 +1329,6 @@ static safety_guard_input_t safety_core_build_input(void)
     // it happens to name. Gated on context_valid alone (not on ct_channel_
     // map being commissioned) since summed mode's S14/S15 do not consult
     // that map at all -- see safety_guards.c's summed-topology block.
-    bool relay_commanded_now_for_zone[3] = { false, false, false };
-    if (context_valid) {
-        for (unsigned z = 0; z < 3; z++) {
-            relay_commanded_now_for_zone[z] = context_zone_relay_on(&ctx, z); /* WP-B4 */
-        }
-    }
-
     // S2/S3/S4 SIM_PLANT disable (TODO.md "Honour the SIM_PLANT flag"). See
     // safety_guard_input_t::sim_plant_disable_active's own comment
     // (safety_guards.h) for the full reasoning -- in short, this ANDs the

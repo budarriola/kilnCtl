@@ -3692,6 +3692,24 @@ static void test_at_all_tc_guards(void)
         bool tripped = safety_guards_tick(&s, &cfg, &in);
         TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "AT: last working zone lost, own still open: S5 trips");
     }
+    /* MED-1: a zone sourced from J7 (s2_only_zone_count > 0) has no sensor when J7 faults: trips. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        safety_guard_input_t in = base_input();
+        in.context_valid = true;
+        at_own_open_run(&s, &cfg, &in);
+        at_zone(&in, 1, 600.0f);
+        at_zone(&in, 2, 600.0f);
+        in.s2_only_zone_count = 1;
+        in.dt_s = 10.0f;
+        bool tripped = false;
+        for (int i = 0; i < 20 && !tripped; i++) {
+            tripped = safety_guards_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "MED-1: J7-sourced zone + J7 OPEN trips S5 despite working zones");
+    }
     /* Zero working zones, own open: trips as before. */
     {
         safety_guard_state_t s;
