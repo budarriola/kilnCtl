@@ -19,10 +19,19 @@ function extract(start) {
 let failed = 0;
 function ok(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 
+/* The page's delegated 'change' listener, wrapped as a plain function so tests can fire it. */
+const CHANGE_HANDLER = (function () {
+  const raw = (l) => l.replace(/\r$/, '');
+  const a = LINES.findIndex((l) => raw(l) === "document.getElementById('zones').addEventListener('change', function (e) {");
+  if (a === -1) throw new Error('change handler not found');
+  const b = LINES.findIndex((l, i) => i > a && raw(l) === '});');
+  return 'var __changeHandler = function (e) {\n' + LINES.slice(a + 1, b).join('\n') + '\n};';
+})();
 const CODE = [
   LINES.find((l) => l.indexOf('var SRC_GROUPS = [') === 0),
   extract('function zoneDiv(k) {'), extract('function kzThermoMaskOf(div) {'), extract('function kzZoneIsJ7(k) {'),
-  extract('function kzTcBlockedByJ7(k) {'), extract('function settingsSourceOptionsHtml(i, thermoCount, zones, group) {'),
+  extract('function kzTcBlockedByJ7(k) {'), extract('function kzTcToCustom(k, type) {'),
+  CHANGE_HANDLER, extract('function settingsSourceOptionsHtml(i, thermoCount, zones, group) {'),
   extract('function groupSettingsSourceOf(k, group) {'), extract('function resolveGroupTerminal(k, group, thermoCount) {'),
   extract('function initGroupSourceControls() {'), extract('function kzOnThermoChange(div) {'),
   extract('function copyCustomStackValues(srcStack, dstStack, skipClasses) {'),
@@ -43,24 +52,31 @@ function mkWorld(zonesSpec, thermoCount) {
     const fields = {
       tctype: { value: String(z.tctype) }, cal: { value: String(z.cal || 0) },
       sheathtau: { value: '5' }, couplingdiag: { value: '1' },
+      easeoffmult: { value: String(z.perzone || 0) }, approachratecap: { value: String(z.perzone || 0) },
+      errorband: { value: String(z.perzone || 0) }, rateband: { value: String(z.perzone || 0) },
+      progressband: { value: String(z.perzone || 0) }, kp: { value: String(z.kp || 1) },
     };
     Object.keys(fields).forEach((n) => { fields[n].className = n; });
     const tcsel = mkSelect(255);
+    tcsel.dataset.group = 'tc';
+    const wholesel = mkSelect(255);
+    wholesel.classList = { contains: (c) => c === 'settingssrc' };
     const stack = {
       fields,
       querySelector: (q) => fields[q.slice(1)] || null,
       querySelectorAll: () => Object.keys(fields).map((n) => fields[n]),
     };
     divs[k] = {
-      dataset: { index: String(k) }, thermosel: { value: String(z.sel) }, tcsel, stack,
+      dataset: { index: String(k) }, wholesel, thermosel: { value: String(z.sel) }, tcsel, stack,
       querySelector(q) {
         if (q === '.thermosel') return this.thermosel;
         if (q === '.groupsrc[data-group="tc"]') return tcsel;
         if (q === '.customStack') return stack;
         if (q === '.customStack .tctype') return fields.tctype;
-        if (q === '.settingssrc') return mkSelect(255);
+        if (q === '.settingssrc') return wholesel;
         return null;
       },
+      querySelectorAll(q) { return q === '.groupsrc' ? [tcsel] : []; },
     };
   });
   const calls = [];
@@ -76,12 +92,14 @@ function mkWorld(zonesSpec, thermoCount) {
       zones: zonesSpec.map((z) => ({ thermo_mask: 1 << z.sel, name: 'n', settings_source_groups: z.groups, settings_source: 255 })),
     },
     refreshAllInheritance: () => { calls.push('refresh'); },
+    updateThermoWarnings: () => {},
     applyAllGroupFrames: () => { calls.push('frames'); },
     calls,
   });
   new vm.Script(CODE + '\nvar __origInit = initGroupSourceControls;\ninitGroupSourceControls = function () { calls.push("groupsrc"); __origInit(); };')
     .runInContext(ctx);
   ctx.divs = divs;
+  Object.keys(divs).forEach((k) => { divs[k].wholesel.closest = () => divs[k]; });
   return ctx;
 }
 const hasOpt = (div, v) => div.tcsel.options.some((o) => o.value === String(v));
@@ -138,11 +156,72 @@ const hasOpt = (div, v) => div.tcsel.options.some((o) => o.value === String(v));
 })();
 
 /* 5. Page wiring (source scan of the handlers). */
-ok(/qTcBlocked \|\| qTcTerm !== parseInt\(fromTerminal, 10\)\) skipCls\.push\('tctype'\)/.test(SRC) &&
-   /var skipCls = \['cal', 'sheathtau', 'couplingdiag'\]/.test(SRC), 'whole-zone Custom copy skips per-sensor fields and conditionally tctype');
 ok(/else if \(gsel\.dataset\.group === 'tc'\) gsel\.value = '255'/.test(SRC), 'whole-zone shortcut aimed at a J7 zone sets the tc select to 255');
 ok(/classList\.contains\('groupsrc'\) \|\|\s*\r?\n\s*e\.target\.classList\.contains\('thermosel'\) \|\| e\.target\.classList\.contains\('mode'\)/.test(SRC),
   'groupsrc and thermosel changes refresh the inherited summaries');
+
+/* 6. Middle zone becomes J7: chain z3 -> z2 -> z1 (z2 is the middle). */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 0 } }, { sel: 2, tctype: 7, groups: { tc: 1 } }], 3);
+  w.initGroupSourceControls();
+  w.divs[1].thermosel.value = '3';
+  w.kzOnThermoChange(w.divs[1]);
+  ok(w.divs[1].tcsel.value === '255' && w.divs[1].stack.fields.tctype.value === '5', 'middle J7: the J7 zone own type becomes what it inherited (5)');
+  ok(w.divs[2].tcsel.value === '255' && w.divs[2].stack.fields.tctype.value === '5', 'middle J7: the dependent copies the type it was inheriting through the middle zone (5)');
+  ok(w.divs[0].tcsel.value === '255' && w.divs[0].stack.fields.tctype.value === '5', 'middle J7: the chain head is untouched');
+  ok(!hasOpt(w.divs[0], 1) && !hasOpt(w.divs[2], 1), 'middle J7: the J7 zone is offered nowhere');
+})();
+
+/* 7. Zone k own type after J7 and back (MED-1), and parked invalid links (LOW-5). */
+(function () {
+  const w = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 0 } }], 2);
+  w.initGroupSourceControls();
+  w.divs[1].thermosel.value = '3'; w.kzOnThermoChange(w.divs[1]);
+  w.divs[1].thermosel.value = '1'; w.kzOnThermoChange(w.divs[1]);
+  ok(w.divs[1].tcsel.value === '255' && w.divs[1].stack.fields.tctype.value === '5', 'J7 and back: zone shows Custom with the type it followed (5), not its stale own (3)');
+  const p = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255 } }, { sel: 2, tctype: 3, groups: { tc: 255 } }], 3);
+  p.initGroupSourceControls();
+  p.divs[2].tcsel.dataset.storedInvalid = '9';
+  p.divs[0].thermosel.value = '3'; p.kzOnThermoChange(p.divs[0]);
+  ok(p.divs[2].tcsel.dataset.storedInvalid === '9', 'unrelated parked invalid link is left parked');
+})();
+
+/* 8. A J7 zone's own tc select offers only Custom. */
+(function () {
+  const w = mkWorld([{ sel: 3, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255 } }], 2);
+  w.initGroupSourceControls();
+  ok(w.divs[0].tcsel.options.map((x) => x.value).join(',') === '255', 'J7 zone tc options are only Custom');
+  const t = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255 } }], 2);
+  t.initGroupSourceControls();
+  ok(t.divs[1].tcsel.options.map((x) => x.value).join(',') === '0,255', 'negative control: a TC zone is offered the other TC zone');
+})();
+
+/* 9. The whole-zone select handler. */
+function fire(w, k, val) {
+  const sel = w.divs[k].wholesel;
+  sel.value = String(val);
+  w.__changeHandler({ target: sel });
+}
+(function () {
+  /* zone 2 follows zone 1 for tc (own hidden type 3); shortcut to Custom copies 5 and keeps per-zone fields. */
+  const w = mkWorld([{ sel: 0, tctype: 5, perzone: 11, kp: 2, groups: { tc: 255 } }, { sel: 1, tctype: 3, perzone: 22, kp: 9, groups: { tc: 0 } }], 2);
+  w.initGroupSourceControls();
+  w.divs[1].wholesel.dataset.lastTerminal = '0';
+  fire(w, 1, 255);
+  const f = w.divs[1].stack.fields;
+  ok(w.divs[1].tcsel.value === '255' && f.tctype.value === '5', 'whole-zone Custom: the tc group goes Custom with the followed type (5)');
+  ok(f.kp.value === '2', 'whole-zone Custom: an inherited field (kp) is copied from the terminal');
+  ok(['easeoffmult', 'approachratecap', 'errorband', 'rateband', 'progressband'].every((n) => f[n].value === '22'), 'whole-zone Custom: per-zone fields keep their own values');
+  const c = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255 } }], 2);
+  c.initGroupSourceControls();
+  c.divs[1].wholesel.dataset.lastTerminal = '0';
+  fire(c, 1, 255);
+  ok(c.divs[1].stack.fields.tctype.value === '3', 'whole-zone Custom: a tc group that was already Custom keeps its own type');
+  const j = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255 } }, { sel: 1, tctype: 3, groups: { tc: 0 } }, { sel: 3, tctype: 7, groups: { tc: 255 } }], 3);
+  j.initGroupSourceControls();
+  fire(j, 1, 2);
+  ok(j.divs[1].tcsel.value === '255' && j.divs[1].stack.fields.tctype.value === '5', 'whole-zone to a J7 target: tc is Custom with the followed type (5)');
+})();
 
 console.log(failed ? failed + ' FAILED' : 'all passed');
 process.exit(failed ? 1 : 0);
