@@ -1413,7 +1413,12 @@ static void test_s2(void)
         for (int i = 0; i < 60 && !tripped; i++) {
             tripped = safety_guards_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(tripped, "WP-0: J7-only zone (s2_only_zone_count) still trips S2");
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_OVER_SETPOINT,
+                   "WP-0: J7-only zone (s2_only_zone_count) trips S2 (SAFETY_TRIP_OVER_SETPOINT)");
+        /* LOW-6: the S2 clear refuses while still over setpoint on a J7-only kiln. */
+        TEST_CHECK(!safety_guards_try_clear(&s, &cfg, &in) && s.is_tripped &&
+                       s.reason == SAFETY_TRIP_OVER_SETPOINT,
+                   "WP-0: S2 refuses to clear for a J7-only kiln still over setpoint");
     }
 
     /* Nuisance: a 40C transient overshoot at ramp-end, well within

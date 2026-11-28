@@ -377,10 +377,23 @@ Both changes are gated on the Pico side by `peer_version_known && peer_protocol_
   not-working zone (no over, stalled, tcrange or S10 contribution). A v19 Pico additionally lets
   an `active` entry with this flag count toward its S2 max zone setpoint only, so a J7-only kiln
   keeps S2.
+  The Pico enforces the flag in every consumer: an entry carrying bit4 is never working,
+  measured, over, stalled or a tcrange candidate even if `measured_valid` is also set (the Pico's
+  own J7 reading echoed back is not an independent zone). The S2-only rule (`s2_only`) is not
+  version-gated on the Pico: a pre-19 ESP never sets bit4, so it is benign.
 - **`relay_on` (zone flag bit2) meaning change.** From v19 the ESP sets it when
   `safety_pico_relay_mask(shadow) & zone.relay_mask != 0` (hardware shadow, any relay may drive
   any zone). A v19 Pico uses this per-zone flag; a Pico that has not seen a peer >= 19, or has
   no valid context, keeps `relay_now_mask & (1u << zone)` for zones 0..2.
+  The Pico decides this after applying the context session (a new ESP boot_id clears a stale
+  announce) and requires a known announce with version >= 19. Within one `boot_id` the recorded
+  peer version never goes down (PL-01); a firmware's protocol version is constant for a boot, so a
+  lower same-`boot_id` ANNOUNCE is corrupt or replayed, and ignoring it is the safe choice. A
+  rollback reboot draws a new `boot_id` and resets the version (an 8-bit `boot_id` collision is the
+  residual case).
+- **`HEAT_REQUESTED` (context flag bit2) meaning change.** From v19 it is
+  `relay_now_mask & zone relay_mask` (any relay driving any zone), not a fixed zone-to-relay map;
+  the Pico's tc-type change gate reads it (`link_task.c`, `link_task_heat_is_safe_for_tc_type_change`).
 
 ### `sample_counter` is what makes a borrowed thermocouple safe to use
 

@@ -788,8 +788,83 @@ static void test_at_zone_reduction(void)
     TEST_CHECK(r.working_count == 0u, "AT: invalid context leaves no working zone");
 }
 
+/* LOW-7: every zone and context flag mirrors the CommonFW definition. */
+_Static_assert(CONTEXT_FLAG_PROFILE_RUNNING == KILNLINK_CONTEXT_FLAG_PROFILE_RUNNING, "mirror PROFILE_RUNNING");
+_Static_assert(CONTEXT_FLAG_ANY_ZONE_FAULTED == KILNLINK_CONTEXT_FLAG_ANY_ZONE_FAULTED, "mirror ANY_ZONE_FAULTED");
+_Static_assert(CONTEXT_FLAG_HEAT_REQUESTED == KILNLINK_CONTEXT_FLAG_HEAT_REQUESTED, "mirror HEAT_REQUESTED");
+_Static_assert(CONTEXT_FLAG_CONTEXT_VALID == KILNLINK_CONTEXT_FLAG_CONTEXT_VALID, "mirror CONTEXT_VALID");
+_Static_assert(CONTEXT_FLAG_SIM_PLANT == KILNLINK_CONTEXT_FLAG_SIM_PLANT, "mirror SIM_PLANT");
+_Static_assert(CONTEXT_FLAG_HEAT_OWNER_ACTIVE == KILNLINK_CONTEXT_FLAG_HEAT_OWNER_ACTIVE, "mirror HEAT_OWNER_ACTIVE");
+_Static_assert(CONTEXT_ZONE_FLAG_MEASURED_VALID == KILNLINK_ZONE_FLAG_MEASURED_VALID, "mirror MEASURED_VALID");
+_Static_assert(CONTEXT_ZONE_FLAG_ACTIVE == KILNLINK_ZONE_FLAG_ACTIVE, "mirror ACTIVE");
+_Static_assert(CONTEXT_ZONE_FLAG_RELAY_ON == KILNLINK_ZONE_FLAG_RELAY_ON, "mirror RELAY_ON");
+_Static_assert(CONTEXT_ZONE_FLAG_GUARD_TRIPPED == KILNLINK_ZONE_FLAG_GUARD_TRIPPED, "mirror GUARD_TRIPPED");
+_Static_assert(CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC == KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC, "mirror SOURCE_SAFETY_TC");
+
+/* MED-1: an entry flagged SOURCE_SAFETY_TC (the Pico's own J7 echoed back) with MEASURED_VALID and
+ * a hot value is never working / over / stalled / tcrange in context_reduce_hottest_ex. */
+static void test_j7_flag_excluded_from_every_consumer(void)
+{
+    TEST_SECTION("MED-1 -- SOURCE_SAFETY_TC entry with MEASURED_VALID is not a working/over/stalled/tcrange zone");
+    const uint8_t fl = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID | CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC;
+    context_zone_t z = make_zone(0, fl, 1000.0f, 1200.0f);
+    TEST_CHECK(!context_zone_working(&z, true, false, true, NULL), "context_zone_working false for J7-flagged entry");
+    z.flags = (uint8_t)(fl & ~CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC);
+    TEST_CHECK(context_zone_working(&z, true, false, true, NULL), "sanity: same entry without the flag is working");
+
+    context_snapshot_t ctx = empty_context();
+    context_zone_track_t tr[CONTEXT_SNAPSHOT_MAX_ZONES];
+    context_zone_reduction_t r;
+    memset(tr, 0, sizeof(tr));
+    ctx.valid = true;
+    ctx.zone_count = 1;
+    ctx.zones[0] = make_zone(0, fl, 1000.0f, 1200.0f);
+    context_reduce_hottest_ex(&ctx, true, false, 1000u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    ctx.zones[0].sample_counter++;
+    context_reduce_hottest_ex(&ctx, true, false, 1100u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    TEST_CHECK(r.working_count == 0u && !r.working[0] && r.hot_max_c == 0.0f, "working count / hottest: J7 entry excluded");
+    TEST_CHECK(!r.over_any, "S1 over: J7 entry above max does not feed S1");
+    ctx.zones[0].measured_c = 900.0f;
+    ctx.zones[0].sample_counter++;
+    context_reduce_hottest_ex(&ctx, true, false, 1200u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    context_reduce_hottest_ex(&ctx, true, false, 60000u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    TEST_CHECK(!r.stalled_any, "S13 stalled: J7 entry never flags stalled");
+    ctx.zones[0].tc_fault = CONTEXT_ZONE_FAULT_TCRANGE;
+    context_reduce_hottest_ex(&ctx, true, false, 60100u, 10.0f, tr, at_plausible_k, at_above_k, &r);
+    TEST_CHECK(!r.tcrange[0], "SR-33 tcrange: J7 entry never a tcrange candidate");
+    /* S2 setpoint still counted (reduce_zones owns that). */
+    uint8_t count = 9, s2only = 9;
+    float mx = 0.0f, nr = 0.0f;
+    ctx.zones[0].tc_fault = 0;
+    context_reduce_zones(&ctx, 900.0f, &count, &mx, &nr, &s2only);
+    TEST_CHECK(count == 0u && s2only == 1u && mx == 1000.0f, "J7 entry still bounds S2 setpoint only");
+}
+
+/* LOW-1: per_zone_relay_flag is computed after the session apply and requires a known announce. */
+static void test_per_zone_flag_after_session_apply(void)
+{
+    TEST_SECTION("LOW-1 -- link_task.c computes per_zone_relay_flag after link_staging_apply_context_session");
+    static const char *const cand[] = {"../src/tasks/link_task.c", "src/tasks/link_task.c",
+                                       "firmware/SaftyFW/src/tasks/link_task.c"};
+    char *t = test_read_source_anchored(__FILE__, cand[0], cand, 3);
+    TEST_CHECK(t != NULL, "link_task.c readable");
+    if (t == NULL) {
+        return;
+    }
+    const char *apply = strstr(t, "link_staging_apply_context_session(&s_staging");
+    const char *flag = strstr(t, "snap.per_zone_relay_flag =");
+    TEST_CHECK(apply != NULL && flag != NULL && apply < flag, "session apply precedes the flag computation");
+    const char *semi = flag ? strchr(flag, ';') : NULL;
+    const char *known = flag ? strstr(flag, "s_peer_announce.known") : NULL;
+    TEST_CHECK(known != NULL && semi != NULL && known < semi, "flag requires s_peer_announce.known");
+    TEST_CHECK(flag != NULL && strstr(flag + 1, "snap.per_zone_relay_flag =") == NULL, "flag assigned exactly once");
+    free(t);
+}
+
 void run_test_snapshots(void)
 {
+    test_j7_flag_excluded_from_every_consumer();
+    test_per_zone_flag_after_session_apply();
     test_at_over_range_zone();
     test_at_zone_reduction();
     test_at_duplicate_zone_index();

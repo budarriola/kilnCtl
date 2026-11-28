@@ -129,7 +129,7 @@ typedef struct {
 #define CONTEXT_ZONE_FLAG_GUARD_TRIPPED  0x08u
 // Protocol 19 (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md WP-0): mirrors
 // kilnlink_context.h's KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC. The zone's sensor
-// is this Pico's own J7 TC. Hand-kept mirror (test_context_flag_mirror.c).
+// is this Pico's own J7 TC. Hand-kept mirror, pinned by _Static_asserts in tests/test_safety_guards.c.
 #define CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC 0x10u
 
 typedef struct {
@@ -533,6 +533,9 @@ static inline bool context_zone_working(const context_zone_t *z, bool context_va
     if (z == NULL || !context_valid || s6b_active) {
         return false;
     }
+    if ((z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u) {
+        return false; /* MED-1: the Pico's own J7 echoed back is never an independent zone */
+    }
     if ((z->flags & CONTEXT_ZONE_FLAG_MEASURED_VALID) == 0u || !isfinite(z->measured_c)) {
         return false;
     }
@@ -600,6 +603,9 @@ static inline void context_reduce_hottest_ex(const context_snapshot_t *ctx, bool
         uint8_t zi = z->zone_index;
         if (zi >= CONTEXT_SNAPSHOT_MAX_ZONES) {
             continue;
+        }
+        if ((z->flags & CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC) != 0u) {
+            continue; /* MED-1: J7 entry counts toward S2 setpoint only (context_reduce_zones) */
         }
         context_zone_track_t *t = &track[zi];
         if (context_valid && !t->known) {

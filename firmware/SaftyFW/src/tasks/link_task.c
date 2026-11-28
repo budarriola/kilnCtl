@@ -1383,8 +1383,6 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
     // one field only the caller can fill in, same split thermo_task.c uses
     // for its own snapshot's timestamp.
     snap.timestamp_ms = to_ms_since_boot(get_absolute_time());
-    // WP-B4: per-zone RELAY_ON is meaningful only from a peer known to be protocol >= 19.
-    snap.per_zone_relay_flag = (s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC);
 
     // boot_id change detection (LINK_PROTOCOL.md section 4: "the Pico resets
     // every correlation window" on a boot_id change). Tracking the change is
@@ -1436,6 +1434,10 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
     bool new_esp_session =
         link_staging_apply_context_session(&s_staging, &s_peer_announce, s_context_boot_id_known,
                                            s_last_context_boot_id, snap.boot_id, context_gap);
+    // WP-B4 (LOW-1): per-zone RELAY_ON is meaningful only from a peer known to be protocol >= 19.
+    // Computed AFTER the session apply, which clears a stale announce on a new ESP session.
+    snap.per_zone_relay_flag = (s_peer_announce.known &&
+                                s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC);
     // F2 (safety link review 2026-10-09): the K4 grant belongs to the ESP session that requested it.
     // A new session that does not claim heat ownership must not inherit it; drop it (de-energise only,
     // never a trip -- the new session's own REQUEST_ENABLE, or the ESP's K4 reconcile, re-asks).
