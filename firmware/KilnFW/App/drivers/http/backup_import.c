@@ -1065,6 +1065,10 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         return false;
     }
     uint8_t bt = (uint8_t)dt, br = (uint8_t)dr;
+    if (bt == 0) { /* OT-01: at least one zone is required (owner 2026-11-28) */
+        snprintf(err_msg, err_cap, "at least one zone is required. Nothing was written.");
+        return false;
+    }
     if (out->thermo == 0) {
         if (bt > 0) {
             out->thermo = bt;
@@ -1614,7 +1618,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * computed above from thermo_count for the profile zone_mask
              * check, and is the identical bound here (both are "which
              * MAX31856 channels are configured on this board"). */
-            if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
+            if (!zones_thermo_mask_valid_single(zc->thermo_mask)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: %s", (unsigned)zone_candidate_count,
                         zones_thermo_mask_refusal_text(zc->thermo_mask));

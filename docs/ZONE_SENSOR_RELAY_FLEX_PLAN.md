@@ -57,6 +57,7 @@ The plan was revised after the Opus plan review of 2026-11-27. References are at
 ### A. J7 as a zone sensor (KilnFW, PcTools)
 
 - **A1. Encoding.** `THERMO_MASK_SAFETY_TC = 1u << 3`.
+  - **OT-01 (owner 2026-11-28): one zone, one thermocouple.** Every active zone's mask has exactly one bit among 0..3 (1, 2, 4, 8); writes refuse 0 and multi-bit masks, a stored legacy mask loads but blocks firing, autotune and readiness. The averaging wording below is superseded.
   - A zone's mask is either ESP channels only (bits 0..2) or exactly `THERMO_MASK_SAFETY_TC`. Averaging J7 with ESP channels is refused, because it would hide J7 inside the average and weaken S10.
   - At most one zone may use J7.
   - Bit 3 is an explicit allowance. It does not widen `thermo_count`.

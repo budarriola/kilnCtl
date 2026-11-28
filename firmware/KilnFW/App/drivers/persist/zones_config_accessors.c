@@ -521,7 +521,7 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    if (!zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)) {
+    if (!zones_thermo_mask_valid_single(thermo_mask)) {
         return false;
     }
     /* INFO-9: no J7 zone against an unknown or pre-19 safety processor. Asked BEFORE zones_cfg_lock():

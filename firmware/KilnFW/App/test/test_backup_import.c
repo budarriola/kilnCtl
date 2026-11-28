@@ -916,6 +916,7 @@ static void reset_stub_state(void)
     test_stub_zones_set_thermo_count(3);
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         test_stub_zones_set_max_ramp(i, true, 1000.0f);
+        s_writes[i].thermo_mask = (uint8_t)(1u << i); /* OT-01: one thermocouple per active zone */
     }
     g_settings_source_save_calls = 0;
     /* s_test_snapshot itself is not reset here -- zones_config_get_full_copy()
@@ -3202,13 +3203,16 @@ static void test_j7_thermo_mask_import(void)
         {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports", true},
         {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports", true},
         {4, "0", 4, false, "A6: two zones on channel 2 refused", true},
-        {3, "0", 2, false, "A6: overlap inside a multi-channel mask refused", true},
+        {3, "0", 2, false, "OT-01: a multi-channel mask is refused", true},
+        {0, "0", 2, false, "OT-01: mask 0 on an active zone is refused", true},
+        {6, "0", 1, false, "OT-01: channels 1+2 in one zone refused", true},
         {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused", true},
         {8, "0", -1, false, "INFO-9: J7 zone refused while the safety peer is unknown or pre-19", false},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
         s_j7_peer_ok = cases[i].peer_ok;
+        s_writes[2].thermo_mask = 0; /* zone 2 is not part of these cases; do not let it own channel 2 */
         char body[3200];
         char z0[1500], z1[1500];
         snprintf(z0, sizeof(z0), zfmt, 0, 1, cases[i].m0, cases[i].c0);
@@ -3287,6 +3291,7 @@ static void test_j7_merged_cal_and_share_text(void)
     /* LOW-5: live J7 zone 0 moves to channel 1 AND the entry sets cal 2.0 -> imports, cal ends at 2.0. */
     reset_stub_state();
     s_writes[0].thermo_mask = 8;
+    s_writes[1].thermo_mask = 0; /* free channel 1 for the move */
     snprintf(t2, sizeof(t2), tail, "\"thermo_mask\":2,\"cal_offset_c\":2.0,");
     snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", head, t2);
     err[0] = 0;

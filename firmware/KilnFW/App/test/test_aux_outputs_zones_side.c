@@ -27,6 +27,8 @@ static void make_valid_cfg(zones_cfg_t *c)
     c->timing_profile_count = 1;
     c->zones[0].relay_mask = 0x01;
     c->zones[1].relay_mask = 0x02;
+    c->zones[0].thermo_mask = 0x01;
+    c->zones[1].thermo_mask = 0x02;
 }
 
 static void test_validate_hook(void)

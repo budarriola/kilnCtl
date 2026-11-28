@@ -1,10 +1,13 @@
-// zones_thermo_mask.h -- the zone thermo_mask encoding rule (ZONE_SENSOR_RELAY_FLEX_PLAN A1).
+// zones_thermo_mask.h -- the zone thermo_mask encoding rule (ZONE_SENSOR_RELAY_FLEX_PLAN A1; OT-01).
 //
-// A zone's thermo_mask is either ESP MAX31856 channels only (bits 0..thermo_count-1, any
-// combination) or exactly THERMO_MASK_SAFETY_TC (bit 3: the RP2040's own J7 safety
-// thermocouple as the zone's measured temperature). J7 is never averaged with ESP channels
-// (it would hide J7 inside the mean and weaken the Pico's S10 check), and at most ONE zone
-// may use it. Bit 3 is an explicit allowance: it does not widen thermo_count.
+// Owner decision 2026-11-28: one zone, one thermocouple. Every ACTIVE zone's thermo_mask has exactly
+// one bit set among bits 0..2 (ESP MAX31856 channels) or bit 3 (THERMO_MASK_SAFETY_TC, the RP2040's
+// own J7 safety thermocouple). There is no averaging of several channels any more. At most ONE zone
+// may use J7. Bit 3 does not widen thermo_count.
+//
+// zones_thermo_mask_valid() is the older, looser rule (mask 0 and channel combinations allowed): it
+// is what LOAD tolerates so a saved config is never discarded. zones_thermo_mask_valid_single() is
+// the rule every WRITE path enforces; a loaded legacy mask is refused at firing start/readiness.
 //
 // One rule shared by every validator/converter (POST, import blob, accessor setters, kiln_cfg
 // live check, backup import) so they cannot drift.
@@ -40,18 +43,33 @@ static inline bool zones_thermo_mask_valid(uint8_t mask, uint8_t thermo_count)
     return (mask & (uint8_t)~0x07u) == 0; /* bit 3 mixed with channels, or any stray high bit */
 }
 
-/* A6: no two zones may share a thermocouple channel (J7 counts as channel 3). Scans masks[0..n);
- * returns true and fills *channel / *zone_a / *zone_b for the first conflict. */
 /* Refusal text for a mask zones_thermo_mask_valid() rejected (ZR-41): J7 bit mixed with any
  * other bit gets its own message, everything else is an unconfigured channel. */
 static inline const char *zones_thermo_mask_refusal_text(uint8_t mask)
 {
+    if ((mask & (uint8_t)~0x0Fu) != 0) {
+        return "zone thermo_mask references an unconfigured thermocouple channel";
+    }
     if ((mask & (uint8_t)THERMO_MASK_SAFETY_TC) != 0 && !zones_thermo_mask_is_safety_tc(mask)) {
         return "the safety thermocouple (J7) cannot be combined with other thermocouples in one zone";
+    }
+    if (mask == 0) {
+        return "each zone needs exactly one thermocouple";
+    }
+    if ((mask & (uint8_t)(mask - 1u)) != 0) {
+        return "a zone uses exactly one thermocouple";
     }
     return "zone thermo_mask references an unconfigured thermocouple channel";
 }
 
+/* OT-01: the write-path rule -- exactly one bit among bits 0..3 (legal values 1, 2, 4, 8). */
+static inline bool zones_thermo_mask_valid_single(uint8_t mask)
+{
+    return mask != 0 && (mask & (uint8_t)~0x0Fu) == 0 && (mask & (uint8_t)(mask - 1u)) == 0;
+}
+
+/* A6: no two zones may share a thermocouple channel (J7 counts as channel 3). Scans masks[0..n);
+ * returns true and fills *channel / *zone_a / *zone_b for the first conflict. */
 static inline bool zones_thermo_mask_find_shared(const uint8_t *masks, uint8_t n, uint8_t *channel,
                                                  uint8_t *zone_a, uint8_t *zone_b)
 {

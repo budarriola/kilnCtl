@@ -303,6 +303,13 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
     for (uint8_t i = 0; i < n; i++) {
         masks[i] = cfg->zones[i].thermo_mask;
     }
+    /* OT-01: a stored multi-bit or zero mask loads (legal before 2026-11-28) but must never fire. */
+    for (uint8_t i = 0; i < n; i++) {
+        if (zones_thermo_mask_valid(masks[i], n) && !zones_thermo_mask_valid_single(masks[i])) {
+            snprintf(msg, msg_cap, "zone %u must use exactly one thermocouple", (unsigned)(i + 1u));
+            return msg;
+        }
+    }
     uint8_t first_j7 = 0xFFu;
     for (uint8_t i = 0; i < n; i++) {
         if (!zones_thermo_mask_is_safety_tc(masks[i])) {

@@ -1688,6 +1688,18 @@ static void test_parse_float_field_accepts_clean_value(void)
 static void run_zones_post(const char *body)
 {
     test_post_hooks_reset();
+    /* OT-01: POST thermo_count=0 is refused ("at least one zone is required"). Tests written before that
+     * rule use thermo_count=0 as a minimal body; rewrite such a body to one valid zone so they keep
+     * exercising what they were written for. A body that names zone fields itself is left alone. */
+    static char s_rewritten[2048];
+    if (strncmp(body, "thermo_count=0&", 15) == 0 && strstr(body, "z0_name") == NULL) {
+        snprintf(s_rewritten, sizeof(s_rewritten),
+                 "thermo_count=1&z0_name=Top&z0_tctype=2&z0_relay_mask=0&z0_thermo_mask=1&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+                 "z0_settings_source=255&%s", body + 15);
+        body = s_rewritten;
+    }
     s_test_post_body = body;
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
@@ -3451,6 +3463,8 @@ static void test_import_blob_pass1_rejects_cyclic_settings_source(void)
     }
     blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 1; // the 2-cycle this pass-1 check must catch
     blob.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    blob.zones[0].thermo_mask = 0x01;
+    blob.zones[1].thermo_mask = 0x02;
     blob.crc32 = zones_config_json_compute_crc(&blob);
 
     char reason[128];
@@ -3498,6 +3512,8 @@ static void test_import_blob_pass1_accepts_acyclic_settings_source(void)
         }
     }
     blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 1; // 0 -> 1 -> Custom: terminates cleanly, no cycle
+    blob.zones[0].thermo_mask = 0x01;
+    blob.zones[1].thermo_mask = 0x02;
     blob.crc32 = zones_config_json_compute_crc(&blob);
 
     char reason[128];
@@ -4113,6 +4129,8 @@ static void test_nvs_load_from_stored_relay_overlap_loads_and_flags(void)
     }
     src.zones[0].relay_mask = 0x01;
     src.zones[1].relay_mask = 0x02;
+    src.zones[0].thermo_mask = 0x01;
+    src.zones[1].thermo_mask = 0x02;
     src.crc32 = zones_config_json_compute_crc(&src);
     stage_zones_blob(&src, sizeof(src));
     zones_cfg_t out_cfg;
@@ -12799,7 +12817,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     zones_http_set_hw(NULL, NULL, NULL);
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "no hardware registered at all -> the real start function refuses");
 
@@ -12813,7 +12831,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, NULL, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "H1: relay I/O present but no thermo bus -> the real start function refuses NO_HW, "
               "not just NO relay I/O");
@@ -12829,7 +12847,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
         zones_http_set_hw(&dummy_io, &uninitialized_thermo, &dummy_safety);
     }
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
               "H1: a thermo bus struct that is registered but never initialized -> still refused NO_HW");
 
@@ -12842,28 +12860,28 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_profile_status.state = PROFILE_EXEC_RUNNING;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_PROFILE_RUNNING,
               "profile_executor_get_status() reporting RUNNING -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_autotune_active = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_AUTOTUNE_RUNNING,
               "autotune_engine_is_active() true -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_safety_link_up = false;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_LINK_DOWN,
               "safety_link_get_status() reporting link down -> the real start function refuses");
 
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_safety_status.fault_asserted = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_TRIP_LATCHED,
               "a latched fault (fault_asserted) -> the real start function refuses");
@@ -12873,7 +12891,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     // that just ended -- must refuse the start outright.
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_relay_shadow = 0x01;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_RELAYS_ON,
               "N9: any relay already on (per kiln_io_get_relay_shadow()) -> the real start function refuses, "
@@ -12884,7 +12902,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     // succeeds without ever running the task body, per stubs/freertos/task.h).
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "every refusal cleared -> starts cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
 
@@ -12901,7 +12919,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false); // present but unset -- never committed
     s_test_safety_link_up = false;
@@ -12921,7 +12939,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12939,7 +12957,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -12958,7 +12976,7 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -13006,7 +13024,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_heat_sweep_claim_result = RELAY_HEAT_SWEEP_CLAIM_REFUSE_PROFILE;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_PROFILE_RUNNING,
               "the atomic gate alone must be able to produce PROFILE_RUNNING even when the early "
@@ -13017,7 +13035,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_heat_sweep_claim_result = RELAY_HEAT_SWEEP_CLAIM_REFUSE_AUTOTUNE;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_AUTOTUNE_RUNNING,
               "the atomic gate alone must be able to produce AUTOTUNE_RUNNING even when the early "
@@ -13030,7 +13048,7 @@ static void test_zones_current_sweep_start_atomic_gate_closes_the_race(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK,
               "with the atomic gate allowing it, the identical setup must start cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
@@ -13064,7 +13082,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
         reset_sweep_state_for_test();
         zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
         s_zones_config_valid = true;
-        s_zones.cfg.thermo_count = 1;
+        s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
         TEST_CHECK(safety_cfg_writer_try_claim(others[i]), "test setup: other writer holds the guard");
         TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_CONFIG_WRITER_BUSY,
                    "a sweep start must be refused while another safety-config writer holds the guard");
@@ -13083,7 +13101,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "free guard: sweep starts");
     TEST_CHECK(safety_cfg_writer_owner() == SAFETY_CFG_WRITER_SWEEP, "a running sweep owns the guard");
     TEST_CHECK(!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_ASYNC_JOB),
@@ -13093,7 +13111,7 @@ static void test_zones_current_sweep_start_refused_while_config_writer_busy(void
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     g_test_stub_xtaskcreate_result = 0;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_NO_HW,
                "a failed task create reports NO_HW");
@@ -13142,7 +13160,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_backup_restore_in_flight = true;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_RESTORE_IN_FLIGHT,
               "a backup restore in flight refuses the sweep even when every other gate is clean");
@@ -13157,7 +13175,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.thermo_count = 2; s_zones.cfg.zones[0].thermo_mask = 1; s_zones.cfg.zones[1].thermo_mask = 2;
     s_zones.cfg.zones[0].relay_mask = 0x01;
     s_zones.cfg.zones[1].relay_mask = 0x01;
     s_test_backup_restore_in_flight = false;
@@ -13178,7 +13196,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK,
               "with the flag clear, the identical setup starts cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
@@ -13216,7 +13234,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_early(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -13240,7 +13258,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_early(void)
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -13281,7 +13299,7 @@ static void test_zones_current_sweep_start_restore_in_flight_refused_during_refe
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     test_cfg_rows_reset();
     test_cfg_set_u8(0x031Fu, 0u, false);
     s_test_safety_link_up = true;
@@ -13332,7 +13350,7 @@ static void test_zones_current_sweep_start_refused_when_factory_reset_in_flight(
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_test_reset_in_flight = false;
     s_test_reset_mark_set_at_sweep_claim = true;
 
@@ -13351,7 +13369,7 @@ static void test_zones_current_sweep_start_refused_when_factory_reset_in_flight(
     reset_sweep_state_for_test();
     zones_http_set_hw(&dummy_io, &dummy_thermo, &dummy_safety);
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "with no reset the identical setup starts");
 
     reset_sweep_state_for_test();
@@ -13366,7 +13384,7 @@ static void test_zones_config_set_coupling_cell_refused_during_factory_reset(voi
 {
     TEST_SECTION("zones_config_set_coupling_cell() -- refused during a factory reset, RAM untouched");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
-    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.thermo_count = 2; s_zones.cfg.zones[0].thermo_mask = 1; s_zones.cfg.zones[1].thermo_mask = 2;
     s_zones.cfg.zones[0].coupling_coeff[1] = 0.25f;
     s_zones.cfg.zones[0].coupling_tau_s[1] = 100.0f;
     s_zones.cfg.zones[0].coupling_dead_time_s[1] = 10.0f;
@@ -13415,7 +13433,7 @@ static void test_reconcile_on_link_up_null_link_is_a_noop(void)
 {
     reconcile_test_reset();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_zones.cfg.zones[0].max_temp_c = 1200.0f;
 
     safety_ceiling_sync_reconcile_on_link_up(NULL);
@@ -13447,7 +13465,7 @@ static void test_reconcile_on_link_up_raises_when_pico_ceiling_is_unknown(void)
     memset(&dummy_safety, 0, sizeof(dummy_safety));
     reconcile_test_reset();
     s_zones_config_valid = true;
-    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
     s_zones.cfg.zones[0].max_temp_c = 1200.0f;
 
     // safety_ceiling_sync_get_current_pico_ceiling() reads safety_cfg_store's
@@ -15612,6 +15630,77 @@ static void test_zone_restore_refuses_on_aux_conflict(void)
     nvs_test_clear();
 }
 
+/* OT-01 (owner 2026-11-28): one zone, one thermocouple. */
+static void test_ot01_one_thermocouple_per_zone(void)
+{
+    TEST_SECTION("OT-01 -- write paths refuse mask 0/multi-bit with exact texts, 1/2/4/8 accepted; thermo_count 0 refused; "
+                 "a loaded legacy config is tolerated but reports a conflict (blocks firing/autotune/readiness)");
+    zone_cfg_t current = make_stored_zone();
+    static const struct { int mask; const char *text; } bad[] = {
+        {0, "each zone needs exactly one thermocouple"},
+        {3, "a zone uses exactly one thermocouple"},
+        {6, "a zone uses exactly one thermocouple"},
+        {7, "a zone uses exactly one thermocouple"},
+        {9, "the safety thermocouple (J7) cannot be combined with other thermocouples in one zone"},
+        {16, "zone thermo_mask references an unconfigured thermocouple channel"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char body[400];
+        snprintf(body, sizeof(body),
+                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", bad[i].mask);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *why = "unset";
+        TEST_CHECK(!zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &why), "multi/zero mask refused on POST");
+        TEST_CHECK(strcmp(why, bad[i].text) == 0, bad[i].text);
+    }
+    static const int good[] = {1, 2, 4};
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        char body[400];
+        snprintf(body, sizeof(body),
+                 "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%d&z0_timingprofile=0&"
+                 "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                 "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0", good[i]);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *why = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &why) && out.thermo_mask == good[i],
+                   "single-bit mask accepted on POST");
+    }
+
+    /* Accessor setter. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x00u), "setter refuses mask 0 on an active zone");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x03u), "setter refuses a multi-channel mask");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(0, 0x04u), "setter accepts a single channel");
+
+    /* thermo_count 0 on POST. */
+    run_zones_post("thermo_count=0&z0_name=x&relay_count=0&tp0_name=Default");
+    TEST_CHECK(s_test_err_called && strcmp(s_test_err_msg, "at least one zone is required") == 0,
+               "POST thermo_count=0 refused with 'at least one zone is required'");
+
+    /* Legacy config: loads (tolerant validate), strict validate refuses, conflict blocks firing start. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x03u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    const char *why = NULL;
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "legacy multi-bit mask still loads");
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why), "strict validate refuses a multi-bit mask");
+    char msg[96];
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) && strcmp(msg, "zone 1 must use exactly one thermocouple") == 0,
+               "firing start / autotune / readiness conflict names the zone");
+    s_zones.cfg.zones[0].thermo_mask = 0x00u;
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "legacy mask 0 still loads");
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) && strstr(msg, "zone 1 must use exactly one") != NULL,
+               "mask 0 on an active zone is a conflict too");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    TEST_CHECK(!zones_config_get_live_conflict(msg, sizeof(msg)), "single-bit masks: no conflict");
+}
+
 /* A1/A3 (ZONE_SENSOR_RELAY_FLEX_PLAN): the J7 safety thermocouple as a zone's sensor. */
 static void test_j7_zone_mask_rule_and_accessors(void)
 {
@@ -15728,6 +15817,7 @@ void run_test_zones_http(void)
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
     test_zr41_thermo_mask_refusal_text();
+    test_ot01_one_thermocouple_per_zone();
     test_old_behaviour_would_have_zeroed_it();
 
     test_parse_u8_field_rejects_trailing_garbage();

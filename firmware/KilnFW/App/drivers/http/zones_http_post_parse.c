@@ -370,7 +370,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 *err_reason = "zone thermo_mask missing or invalid";
                 return false;
             }
-            if (!zones_thermo_mask_valid(thermo_mask_raw, thermo_count)) {
+            if (!zones_thermo_mask_valid_single(thermo_mask_raw)) {
                 *err_reason = zones_thermo_mask_refusal_text(thermo_mask_raw);
                 return false;
             }

@@ -231,6 +231,7 @@ faithfully every 500 ms; and from the Pico's side **that is indistinguishable
 from a kiln holding a steady soak.**
 
 So the context frame carries a per-zone **`sample_counter`**, which advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. Never advanced merely because a frame was built (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4). Three distinct failures then
+*OT-01 (owner 2026-11-28): a zone now uses exactly one thermocouple; multi-channel masks are refused on every write and a legacy stored one cannot fire. The multi-channel behaviour described here applies only to a legacy config until it is re-saved.*
 become three distinct diagnoses:
 
 | Symptom | Guard | Meaning |

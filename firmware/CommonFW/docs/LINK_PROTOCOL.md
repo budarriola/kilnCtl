@@ -408,6 +408,7 @@ indistinguishable from a genuinely stable temperature** — which is exactly the
 condition under which a kiln at setpoint sits for hours.
 
 `sample_counter` breaks the ambiguity. It advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. (Not by the mere act of building the frame.) So:
+*OT-01 (owner 2026-11-28): a zone now uses exactly one thermocouple; multi-channel masks are refused on every write and a legacy stored one cannot fire. The multi-channel behaviour described here applies only to a legacy config until it is re-saved.*
 
 | `sample_counter` | `measured_c` | Meaning |
 |---|---|---|

@@ -378,6 +378,11 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         free(body);
         return ESP_OK;
     }
+    if (tmp->thermo_count == 0) { /* OT-01: an explicit write of 0 zones is refused (owner 2026-11-28) */
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "at least one zone is required");
+        free(body);
+        return ESP_OK;
+    }
     if (!zones_config_json_parse_u8_field(body, "relay_count", 0, KILN_IO_RELAY_COUNT, &tmp->relay_count)) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "relay_count missing or out of range");
         free(body);
