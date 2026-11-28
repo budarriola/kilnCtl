@@ -618,6 +618,8 @@ bool zones_current_sweep_is_active(void) { return s_test_sweep_active; }
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 { (void)zone_index; if (out_mask) *out_mask = 0; return false; }
 float zones_config_apply_cal(uint8_t zone_index, float raw_c) { (void)zone_index; return raw_c; }
+bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask) { (void)zone_index; if (out_mask) *out_mask = 1u; return true; }
+float thermo_zone_raw_from_readings(const MAX31856Reading *r, size_t n, uint8_t m, bool *v) { (void)r; (void)n; (void)m; if (v) *v = false; return NAN; }
 
 // thermo_owner.h / kiln_io_owner.h -- never reached (thermo_count == 0 above
 // skips the loop that would call these), must resolve.
