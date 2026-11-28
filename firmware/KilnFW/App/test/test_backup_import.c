@@ -3238,6 +3238,22 @@ static void test_j7_thermo_mask_import(void)
     s_j7_peer_ok = true;
 }
 
+/* OT-01: a backup that explicitly carries thermo_count 0 is refused even onto an unconfigured board. */
+static void test_ot01_backup_thermo_count_zero_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01: explicit thermo_count 0 refused (at least one zone is required)");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    char err[200] = "";
+    bool ok = test_backup_import_apply(
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}",
+        err, sizeof(err));
+    TEST_CHECK(!ok, "thermo_count 0 refused");
+    TEST_CHECK(strstr(err, "at least one zone is required") != NULL, "refusal text");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    test_stub_zones_set_thermo_count(3);
+}
+
 /* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
 static void test_j7_merged_cal_and_share_text(void)
 {
@@ -8096,6 +8112,7 @@ void run_test_backup_import(void)
     test_v2_body_without_sentinel_imports();
     test_sheath_tau_optional_and_bounded();
     test_j7_thermo_mask_import();
+    test_ot01_backup_thermo_count_zero_refused();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
