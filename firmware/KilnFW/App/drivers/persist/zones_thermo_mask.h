@@ -42,6 +42,16 @@ static inline bool zones_thermo_mask_valid(uint8_t mask, uint8_t thermo_count)
 
 /* A6: no two zones may share a thermocouple channel (J7 counts as channel 3). Scans masks[0..n);
  * returns true and fills *channel / *zone_a / *zone_b for the first conflict. */
+/* Refusal text for a mask zones_thermo_mask_valid() rejected (ZR-41): J7 bit mixed with any
+ * other bit gets its own message, everything else is an unconfigured channel. */
+static inline const char *zones_thermo_mask_refusal_text(uint8_t mask)
+{
+    if ((mask & (uint8_t)THERMO_MASK_SAFETY_TC) != 0 && !zones_thermo_mask_is_safety_tc(mask)) {
+        return "the safety thermocouple (J7) cannot be combined with other thermocouples in one zone";
+    }
+    return "zone thermo_mask references an unconfigured thermocouple channel";
+}
+
 static inline bool zones_thermo_mask_find_shared(const uint8_t *masks, uint8_t n, uint8_t *channel,
                                                  uint8_t *zone_a, uint8_t *zone_b)
 {

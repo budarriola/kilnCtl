@@ -371,7 +371,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 return false;
             }
             if (!zones_thermo_mask_valid(thermo_mask_raw, thermo_count)) {
-                *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
+                *err_reason = zones_thermo_mask_refusal_text(thermo_mask_raw);
                 return false;
             }
             z->thermo_mask = thermo_mask_raw;

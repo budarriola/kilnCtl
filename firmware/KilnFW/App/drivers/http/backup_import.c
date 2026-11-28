@@ -1616,8 +1616,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * MAX31856 channels are configured on this board"). */
             if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: thermo_mask references an unconfigured thermocouple channel",
-                        (unsigned)zone_candidate_count);
+                        "zone tuning entry %u: %s", (unsigned)zone_candidate_count,
+                        zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
             }
         }

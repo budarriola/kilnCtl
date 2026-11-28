@@ -1562,6 +1562,30 @@ static void test_in_range_zone_thermo_mask_legacy_fallback_unchanged(void)
                                              "not the stored value and not zero");
 }
 
+static void test_zr41_thermo_mask_refusal_text(void)
+{
+    TEST_SECTION("ZR-41 -- J7 mixed mask gets its own refusal text; plain unconfigured keeps the old one");
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    const char *err_reason = "unset";
+    memset(&out, 0, sizeof(out));
+    const char *b9 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=9&z0_timingprofile=0&"
+                     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    bool ok = zones_http_parse_zone_fields(b9, 0, 2, 4, 1, &current, &out, &err_reason);
+    TEST_CHECK(!ok, "mask 9 (J7 + channel 0) must be refused");
+    TEST_CHECK(strstr(err_reason, "safety thermocouple (J7) cannot be combined") != NULL,
+               "mask 9 must name the J7 combination, not an unconfigured channel");
+    const char *b16 = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=16&z0_timingprofile=0&"
+                      "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+                      "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
+    err_reason = "unset";
+    ok = zones_http_parse_zone_fields(b16, 0, 2, 4, 1, &current, &out, &err_reason);
+    TEST_CHECK(!ok, "mask 16 must be refused");
+    TEST_CHECK(strstr(err_reason, "unconfigured thermocouple channel") != NULL,
+               "a plain stray bit keeps the unconfigured-channel text");
+}
+
 // Negative control (this is the "prove the check can fail" pass): with the
 // OLD behaviour (return true immediately for i >= thermo_count, leaving a
 // zero-initialized `out` untouched) this same test would fail. Demonstrated
@@ -15703,6 +15727,7 @@ void run_test_zones_http(void)
     test_gain_round_trip_at_9g_never_invalidates_any_magnitude();
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
+    test_zr41_thermo_mask_refusal_text();
     test_old_behaviour_would_have_zeroed_it();
 
     test_parse_u8_field_rejects_trailing_garbage();

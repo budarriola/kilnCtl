@@ -479,7 +479,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             return false;
         }
         if (!zones_thermo_mask_valid(z->thermo_mask, cand->thermo_count)) {
-            *err_reason = "zone thermo_mask references an unconfigured thermocouple channel";
+            *err_reason = zones_thermo_mask_refusal_text(z->thermo_mask);
             return false;
         }
         {
