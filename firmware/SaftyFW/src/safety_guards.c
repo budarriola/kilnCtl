@@ -1644,7 +1644,10 @@ context_guards:
             }
         } else if (!cfg->ct_topology_summed) {
             for (int ch = 0; ch < 3; ch++) {
-                bool active = !in->current_sensing_disabled && cfg->i_normal_valid[ch] &&
+                /* M2: a non-identity map without a committed zone_ct_channel cannot say which zone's normal this
+                 * channel's relay belongs to -- skip, never compare against the wrong normal. */
+                bool active = !cfg->ct_channel_map_nonidentity && !in->current_sensing_disabled &&
+                              cfg->i_normal_valid[ch] &&
                               cfg->i_normal_a[ch] > 0.0f &&
                               in->amps_valid[ch] && in->relay_commanded_now_for_ct[ch];
                 if (!active) {

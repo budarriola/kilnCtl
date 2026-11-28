@@ -2037,6 +2037,36 @@ static void run_ticks(safety_guard_state_t *s, const safety_guard_cfg_t *cfg,
     }
 }
 
+static void test_s14_legacy_arm_skips_non_identity_map(void)
+{
+    TEST_SECTION("S14 legacy per_zone arm -- M2: a non-identity ct_channel_map with no zone_ct_channel is skipped");
+    safety_guard_cfg_t cfg = base_cfg();
+    cfg.i_normal_valid[0] = true; cfg.i_normal_a[0] = 10.03f;
+    safety_guard_input_t in = base_input();
+    in.context_valid = true;
+    in.amps_valid[0] = true;
+    in.amps[0] = 31.07f; /* > 150% of 10.03 */
+    in.relay_commanded_now_for_ct[0] = true; /* channel 0's mapped relay (a remapped one) is commanded */
+    in.dt_s = 5.0f;
+
+    safety_guard_state_t a; safety_guards_reset(&a);
+    run_ticks(&a, &cfg, &in, 20);
+    TEST_CHECK(a.s14_warn[0], "M2 control: identity map still warns on channel 0");
+
+    cfg.ct_channel_map_nonidentity = true;
+    safety_guard_state_t b; safety_guards_reset(&b);
+    run_ticks(&b, &cfg, &in, 20);
+    TEST_CHECK(!b.s14_warn[0] && b.s14_over_elapsed_s[0] == 0.0f,
+               "M2: a remapped relay with zone_ct_channel uncommitted skips S14 on the channel (no wrong-normal compare)");
+
+    cfg.zone_ct_channel_valid = true;
+    cfg.zone_ct_channel[0] = 0u; cfg.zone_ct_channel[1] = 1u; cfg.zone_ct_channel[2] = 2u;
+    in.relay_commanded_now_for_zone[0] = true;
+    safety_guard_state_t c; safety_guards_reset(&c);
+    run_ticks(&c, &cfg, &in, 20);
+    TEST_CHECK(c.s14_warn[0], "M2: once zone_ct_channel is committed the mapped arm covers the channel again");
+}
+
 static void test_s14_s15_zone_ct_channel_collapse(void)
 {
     TEST_SECTION("S14/S15 -- a committed identity/all-2 map collapses onto the legacy arms");
@@ -6277,6 +6307,7 @@ void run_test_safety_guards(void)
     test_sim_plant_disable();
     test_s14();
     test_s14_s15_summed_topology();
+    test_s14_legacy_arm_skips_non_identity_map();
     test_s14_s15_zone_ct_channel_collapse();
     test_s14_s15_two_ct_split();
     test_s14_s15_wrong_membership_negative();

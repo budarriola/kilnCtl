@@ -444,6 +444,17 @@ static void safety_core_load_guard_cfg(const config_store_record_t *rec)
     s_guard_cfg.zone_ct_channel_valid =
         (rec->fields_set & CONFIG_STORE_SET_ZONE_CT_CHANNEL) != 0u;
 
+    // M2: a committed non-identity ct_channel_map with no committed zone_ct_channel makes the legacy per_zone S14
+    // arm skip (safety_guards.c); see safety_guard_cfg_t::ct_channel_map_nonidentity.
+    s_guard_cfg.ct_channel_map_nonidentity = false;
+    if ((rec->fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u) {
+        for (unsigned ch = 0; ch < 3; ch++) {
+            if (rec->ct_channel_map[ch] != (uint8_t)ch) {
+                s_guard_cfg.ct_channel_map_nonidentity = true;
+            }
+        }
+    }
+
     // S9's gate on whether the current reading is a MEASUREMENT or a
     // heuristic. 2026-08-27: safety_guards.c gained
     // in->current_sensing_commissioned so an uncommissioned board cannot latch

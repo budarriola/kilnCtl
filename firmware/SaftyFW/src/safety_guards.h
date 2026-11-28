@@ -321,6 +321,13 @@ typedef struct {
      * zone-indexed relay facts determine the same thing directly. */
     uint8_t zone_ct_channel[3];
     bool    zone_ct_channel_valid;
+
+    /* M2 (any-relay-any-zone): true when the committed ct_channel_map is not the identity {0,1,2}. The legacy
+     * per_zone S14 arm pairs i_normal_a[ch] (zone ch) with the relay ct_channel_map[ch] names, which is only the
+     * same zone's relay for an identity map. While zone_ct_channel is uncommitted (the mapped arm does not run),
+     * a non-identity map therefore SKIPS that arm's S14 rather than compare a channel against the wrong normal.
+     * Zero-initialized = identity, so every existing cfg keeps today's behaviour. */
+    bool    ct_channel_map_nonidentity;
 } safety_guard_cfg_t;
 
 /* One call's worth of input. tc_c/cj_c/fault_bits/spi_failed follow
