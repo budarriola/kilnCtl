@@ -839,12 +839,19 @@ bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNE
 // autotune_begin_run_locked(); every other test leaves it at the default and
 // is unaffected.
 static uint8_t s_stub_thermo_mask = 0x01;
+/* A6 out-of-order peers: nonzero entry [z] overrides peer zone z's mask (0 keeps the identity mapping). */
+static uint8_t s_stub_peer_mask[MAX31856_CHANNEL_COUNT];
 
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     /* The configurable mask is the zone under test (zone 0). A6: the engine now reads every PEER
      * through its own mask too, so a peer zone gets the identity mapping (zone i -> channel i). */
-    if (out_mask) *out_mask = (zone_index == 0) ? s_stub_thermo_mask : (uint8_t)(1u << zone_index);
+    if (out_mask) {
+        *out_mask = (zone_index == 0) ? s_stub_thermo_mask : (uint8_t)(1u << zone_index);
+        if (zone_index != 0 && zone_index < MAX31856_CHANNEL_COUNT && s_stub_peer_mask[zone_index] != 0) {
+            *out_mask = s_stub_peer_mask[zone_index];
+        }
+    }
     return true;
 }
 
@@ -7384,6 +7391,28 @@ static void test_readiness_blocks_on_a_hot_neighbour_zone(void)
               "the refusal must name the OFFENDING zone (1), not just the zone under test (0)");
 }
 
+static void test_readiness_reads_peers_through_their_out_of_order_masks(void)
+{
+    TEST_SECTION("A6: peer zones are read through their own thermo_mask -- zone 1 on channel 2 and zone 2 on "
+                 "channel 1 (swapped): the HOT channel 1 is zone 2's sensor, so the refusal names zone 2, not zone 1");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    s_stub_peer_mask[1] = (uint8_t)(1u << 2);
+    s_stub_peer_mask[2] = (uint8_t)(1u << 1);
+    s_stub_ch0_temp_c = 30.0f; /* tested zone: rested */
+    s_stub_extra_ch_mask = (1u << 1) | (1u << 2);
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_extra_ch_temp_c[1] = 55.0f; /* hot -- but this is ZONE 2's channel under the swapped masks */
+    s_stub_extra_ch_ok[2] = true;
+    s_stub_extra_ch_temp_c[2] = 30.0f; /* rested -- zone 1's channel */
+
+    force_settling_transition_tick();
+    memset(s_stub_peer_mask, 0, sizeof(s_stub_peer_mask));
+
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a hot peer behind an out-of-order mask must still refuse");
+    TEST_CHECK(strstr(s_at.abort_reason, "zone 2") != NULL && strstr(s_at.abort_reason, "zone 1") == NULL,
+               "the refusal names zone 2 (the zone whose MASK names the hot channel), not zone 1 (channel == zone)");
+}
+
 static void test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all(void)
 {
     TEST_SECTION("Phase 7c: a single-zone board (no neighbours reporting, so the cross-zone spread "
@@ -7887,6 +7916,7 @@ void run_test_autotune_engine_prestart(void)
     test_readiness_accepts_the_real_rested_three_zone_spread();
     test_readiness_refuses_the_real_hot_three_zone_spread();
     test_readiness_blocks_on_a_hot_neighbour_zone();
+    test_readiness_reads_peers_through_their_out_of_order_masks();
     test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all();
     test_readiness_missing_cj_has_no_effect_on_the_check_at_all();
     test_readiness_skips_a_zone_with_no_valid_reading_this_tick();
