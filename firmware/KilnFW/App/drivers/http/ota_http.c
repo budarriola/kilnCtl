@@ -423,11 +423,11 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
     }
     if (config_write && ota_http_safety) {
         /* Raw J7 rule (owner 2026-11-27), deliberately NOT thermo_j7_sample_ok(): no protocol >= 19 needed. */
-        bool lu = false, pk = false;
+        bool lu = false, pk = false, pvc = false;
         uint16_t pp = 0, age = 0;
         uint8_t fl = 0;
         float t = 0.0f;
-        if (safety_link_get_j7_sample(ota_http_safety, &lu, &pk, &pp, &fl, &t, &age) == ESP_OK && lu &&
+        if (safety_link_get_j7_sample(ota_http_safety, &lu, &pk, &pp, &pvc, &fl, &t, &age) == ESP_OK && lu &&
             (fl & SAFETY_FLAG_TEMP_VALID) != 0u &&
             (fl & (SAFETY_FLAG_TC_NOT_INSTALLED | SAFETY_FLAG_TC_INJECTED)) == 0u && isfinite(t) &&
             age <= 3000u) {

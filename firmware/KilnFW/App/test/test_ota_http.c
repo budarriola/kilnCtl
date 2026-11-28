@@ -554,13 +554,15 @@ static uint8_t s_j7_stub_flags = 0;
 static float s_j7_stub_temp = 0.0f;
 static uint16_t s_j7_stub_age = 0;
 esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bool *out_peer_known,
-                                    uint16_t *out_peer_protocol, uint8_t *out_flags, float *out_tc_temp_c,
+                                    uint16_t *out_peer_protocol, bool *out_peer_compatible, uint8_t *out_flags,
+                                    float *out_tc_temp_c,
                                     uint16_t *out_age_ms)
 {
     (void)link;
     *out_link_up = s_j7_stub_link_up;
     *out_peer_known = true;
     *out_peer_protocol = 18; /* bench Pico: below protocol 19, must still count */
+    *out_peer_compatible = false; /* v18 peer: the raw config-write J7 rule ignores compatibility */
     *out_flags = s_j7_stub_flags;
     *out_tc_temp_c = s_j7_stub_temp;
     *out_age_ms = s_j7_stub_age;
