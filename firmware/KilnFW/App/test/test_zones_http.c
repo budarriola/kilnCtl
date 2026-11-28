@@ -3865,6 +3865,44 @@ static void test_boot_programs_every_channel_with_owner_tc_type(void)
     nvs_test_clear();
 }
 
+// Live commit: moving a zone's thermocouple to another channel (or changing its type) reconfigures exactly the
+// channels whose derived type changed, through the thermo owner command; a no-op reapply issues nothing.
+static void test_live_apply_reconfigures_changed_channels_only(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- zone TC0 -> TC2 with Type S reprograms ch2=S and ch0=K; "
+                 "a second apply is a no-op");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline (what boot does) */
+    TEST_CHECK(s_cfgchan_tc_type[0] == THERMO_TC_J, "baseline: ch0 owned by zone 0 with its type");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        TEST_CHECK(s_cfgchan_calls[c] == 0u, "no-op apply issues no reconfig");
+    }
+    s_zones.cfg.zones[0].thermo_mask = 0x04; /* TC0 -> TC2 */
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_S, "ch2 reconfigured to Type S");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 goes to Type K");
+    TEST_CHECK(s_cfgchan_calls[1] == 0u, "untouched ch1 is not reprogrammed");
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K; /* type-only change on the same channel */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_K && s_cfgchan_calls[0] == 0u,
+               "a type-only change reprograms just that channel");
+    s_zones_config_valid = false;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[2] == 0u, "an invalid (unloaded) config programs nothing");
+    s_zones_config_valid = true;
+}
+
 // Owner decision 2026-10-06 ("Refuse, and prompt the format"): cfg is the only
 // save target, so with cfg unmounted a save must be REFUSED with a 503 whose
 // body names the cause and the format-confirm remedy (the shared
@@ -15844,8 +15882,21 @@ static void test_j7_zone_mask_rule_and_accessors(void)
     s_zones.cfg.zones[1].thermo_mask = 0x04u;
     why = "";
     TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
-                   strcmp(why, "thermocouple channel 2 is assigned to zone 1 and zone 2") == 0,
+                   strcmp(why, "TC2 is assigned to zone 1 and zone 2") == 0,
                "A6: two zones on one channel refused with the exact message");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x01u;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) &&
+                   strcmp(why, "TC0 is assigned to zone 1 and zone 2") == 0,
+               "TC0 named TC0 in the duplicate refusal");
+    s_zones.cfg.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && why != NULL,
+               "two J7 zones refused");
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
     s_zones.cfg.zones[1].thermo_mask = 0x01u;
     s_zones.cfg.zones[0].thermo_mask = 0x04u;
     TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "A6: out-of-order 2 zones validates");
@@ -15942,6 +15993,7 @@ void run_test_zones_http(void)
     test_zones_http_start_persists_migrated_blob_with_real_crc();
     test_zones_http_migration_persist_fault_latches_on_lying_write();
     test_boot_programs_every_channel_with_owner_tc_type();
+    test_live_apply_reconfigures_changed_channels_only();
 
     test_nvs_load_from_old_version_wrong_length_is_rejected();
     test_nvs_load_from_bad_crc_is_rejected();

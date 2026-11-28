@@ -115,7 +115,7 @@ The plan was revised after the Opus plan review of 2026-11-27. References are at
 - **A6. Any thermocouple for any zone** (owner addition).
   - `thermo_mask` may name any hardware channel (bits 0..2) or exactly J7 (bit 3) for any zone, in any order, whatever `thermo_count` (the zone count) is. Valid bits no longer derive from `thermo_count`.
   - New rule in the config validator and backup import: no two zones share a thermocouple (J7 counts as channel 3), message `thermocouple N is assigned to zone X and zone Y`. The setters stay order-independent; the whole-config validate is the gate.
-  - tc_type is per channel, applied at boot to the channel a zone's mask names (a channel no zone names keeps Type K and raises nothing). Autotune peer and cold-junction reads, the LCD temperature page and home rail, and the OTA interlock snapshot read through the mask, not zone index.
+  - tc_type is per channel, applied (at boot and again live after every zones commit: POST /api/zones, backup restore, LCD tc_type) to the channel a zone's mask names (a channel no zone names keeps Type K and raises nothing). Autotune peer and cold-junction reads, the LCD temperature page and home rail, and the OTA interlock snapshot read through the mask, not zone index.
   - Not done here (link agent, `safety_link_frames.c`): the context frame still keys `tc_type` and `tc_fault` on channel `i == zone index`.
 
 ### B. Any relay for any zone

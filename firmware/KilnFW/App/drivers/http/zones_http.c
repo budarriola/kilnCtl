@@ -2,6 +2,7 @@
 #include "zones_http.h"
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 #include "zones_http_internal.h"
+#include "esp_attr.h"
 #include "zones_config_json.h" /* the HTTP-free core -- zone_cfg_t/zones_cfg_t/
                                 * zone_timing_profile_t, the versioned-blob decode/
                                 * validate/CRC logic, and the field parsers this file
@@ -716,6 +717,60 @@ static esp_err_t tuning_rec_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, (const char *)tuning_recommendations_json_start, tuning_rec_len);
 }
 
+/* Last tc_type successfully programmed per channel, +1 (0 = unknown / never programmed this boot).
+ * PSRAM: the internal DRAM bss budget has no room for new statics. */
+EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
+
+/* Derive each MAX31856 channel's thermocouple type from the zones config (A6: keyed on the channel a
+ * zone's non-J7 thermo_mask names; an unowned channel is Type K) and push every channel whose type
+ * differs from what was last programmed through the thermo owner command path (never a register
+ * write from this task: the owner applies the ZR-52..58 config-change/discard-window rules). Boot and
+ * every live config commit (POST /api/zones, backup restore, LCD tc_type) share this one derivation.
+ * Gated on s_zones_config_valid: a zeroed config reads tc_type 0 = Type B, not this kiln's Type K. */
+void zones_config_apply_channel_tc_types(void)
+{
+    if (!s_zones_config_valid) {
+        return;
+    }
+    uint8_t want[MAX31856_CHANNEL_COUNT];
+    /* Byte reads without zones_cfg_lock(): a concurrent writer re-runs this after its own commit. */
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        want[i] = THERMO_TC_K;
+        for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            uint8_t zm = s_zones.cfg.zones[zi].thermo_mask;
+            if (!zones_thermo_mask_is_safety_tc(zm) && (zm & (1u << i)) != 0) {
+                want[i] = s_zones.cfg.zones[zi].tc_type;
+                break;
+            }
+        }
+    }
+    MAX31856Config default_cfg;
+    MAX31856_config_default(&default_cfg); /* avg_mode/filter_50hz/auto_convert only */
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        uint8_t tc_type = want[i];
+        if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
+            /* Defensive: a corrupted blob. Leave the channel's hardware config unchanged. */
+            ESP_LOGE(ZONES_HTTP_TAG, "ch%u: stored tc_type=%u is not a real thermocouple type -- leaving "
+                          "this channel's hardware config unchanged", i, (unsigned)tc_type);
+            continue;
+        }
+        if (s_prog_tc_plus1[i] == (uint8_t)(tc_type + 1u)) {
+            continue; /* already programmed */
+        }
+        esp_err_t tc_err = thermo_owner_command_config_channel(
+            i, tc_type, default_cfg.avg_mode, default_cfg.filter_50hz, default_cfg.auto_convert);
+        if (tc_err != ESP_OK) {
+            /* ESP_ERR_NOT_FOUND: channel not populated (expected). Stays "unknown" so a later
+             * apply retries. */
+            ESP_LOGW(ZONES_HTTP_TAG, "ch%u: could not apply tc_type=%u: %s", i, (unsigned)tc_type,
+                     esp_err_to_name(tc_err));
+        } else {
+            s_prog_tc_plus1[i] = (uint8_t)(tc_type + 1u);
+            ESP_LOGI(ZONES_HTTP_TAG, "ch%u: applied thermocouple type %u", i, (unsigned)tc_type);
+        }
+    }
+}
+
 esp_err_t zones_http_start(void)
 {
     /* Review web7 LOW-4: the generation is RAM-only and restarts every boot; a random boot seed keeps a pre-reboot
@@ -818,55 +873,8 @@ esp_err_t zones_http_start(void)
      * for anyone who never touches this setting" outcome the migration
      * above exists to guarantee for a config that WAS successfully loaded;
      * this is the mirror-image guarantee for a config that was not. */
-    if (s_zones_config_valid) {
-        MAX31856Config default_cfg;
-        MAX31856_config_default(&default_cfg); /* avg_mode/filter_50hz/auto_convert only --
-                                                 * tc_type below is overridden per channel. */
-        for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-            /* A6: tc_type is a per-CHANNEL setting keyed on the channel a zone's thermo_mask
-             * names, never on the zone index: zone 0 = channel 2 programs channel 2. A channel
-             * no zone points at keeps the hardware default (Type K) and raises nothing. */
-            uint8_t tc_type = THERMO_TC_K;
-            bool channel_owned = false;
-            for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
-                uint8_t zm = s_zones.cfg.zones[zi].thermo_mask;
-                if (!zones_thermo_mask_is_safety_tc(zm) && (zm & (1u << i)) != 0) {
-                    tc_type = s_zones.cfg.zones[zi].tc_type;
-                    channel_owned = true;
-                    break;
-                }
-            }
-            (void)channel_owned; /* LOW: an unowned channel is still programmed (Type K + the shared filter/average
-                                  * defaults), so a channel left in a stale mode by a previous firmware is reset. */
-            if (tc_type > ZONE_TC_TYPE_MAX_REAL) {
-                /* Defensive only: parse_zone_fields()/the migration above both
-                 * bound this to 0-7 before it can ever reach flash, so this
-                 * should be unreachable outside a corrupted blob that still
-                 * happened to pass the version/size checks. Fail safe by
-                 * leaving this channel at whatever MAX31856_start_all()
-                 * already configured (Type K) rather than writing a
-                 * voltage-input mode into a thermocouple channel's register. */
-                ESP_LOGE(ZONES_HTTP_TAG, "ch%u: stored tc_type=%u is not a real thermocouple type -- leaving "
-                              "this channel's hardware config unchanged",
-                         i, (unsigned)tc_type);
-                continue;
-            }
-            esp_err_t tc_err = thermo_owner_command_config_channel(
-                i, tc_type, default_cfg.avg_mode, default_cfg.filter_50hz, default_cfg.auto_convert);
-            if (tc_err != ESP_OK) {
-                /* ESP_ERR_NOT_FOUND is the expected, unremarkable case for a
-                 * channel that isn't physically populated (this bench has 3
-                 * of MAX31856_CHANNEL_COUNT fitted) -- logged at the same
-                 * WARN level as MAX31856_start_all()'s own per-channel
-                 * bring-up failures, not ERROR, for the same reason. */
-                ESP_LOGW(ZONES_HTTP_TAG, "ch%u: could not apply persisted tc_type=%u at boot: %s", i,
-                         (unsigned)tc_type, esp_err_to_name(tc_err));
-            } else {
-                ESP_LOGI(ZONES_HTTP_TAG, "ch%u: applied persisted thermocouple type %u from NVS", i,
-                         (unsigned)tc_type);
-            }
-        }
-    }
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1)); /* boot: nothing programmed yet */
+    zones_config_apply_channel_tc_types();
 
     httpd_handle_t server = wifi_provision_http_get_server();
     if (!server) {

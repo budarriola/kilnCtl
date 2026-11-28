@@ -875,6 +875,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * operator-visible relay type change takes effect immediately whether
      * or not the NVS write that would make it survive a reboot succeeds. */
     zones_config_push_all_relay_types();
+    zones_config_apply_channel_tc_types();
     esp_err_t err = nvs_save();
     if (err == ESP_OK) {
         /* Review 11 LOW-3, narrowed by persfx MED-2: only a config that actually persisted retires a stale

@@ -364,7 +364,8 @@ bool zones_config_get_safety_tc_type(uint8_t *out_tc_type)
  * exactly one accessor pattern rather than growing a second one for LCD
  * callers specifically.
  *
- * Deliberately does NOT call thermo_owner_command_config_channel() to push
+ * (Superseded: zones_config_set_tc_type() now calls zones_config_apply_channel_tc_types(), same
+ * as POST /api/zones and backup restore.) Formerly did NOT call thermo_owner_command_config_channel() to push
  * the new type to hardware immediately -- checked zones_http.c's own POST
  * /api/zones handler (the web page's save path) before writing this, and it
  * doesn't either: the only place this module ever calls that function is
@@ -417,6 +418,7 @@ bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type)
     if (!zones_config_set_tc_type_no_save(zone_index, tc_type)) {
         return false;
     }
+    zones_config_apply_channel_tc_types();
     return nvs_save() == ESP_OK;
 }
 

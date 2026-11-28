@@ -2378,6 +2378,7 @@ bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint
 
 int g_settings_source_save_calls;
 
+void zones_config_apply_channel_tc_types(void) {}
 bool zones_config_save_now(void)
 {
     g_settings_source_save_calls++;
@@ -3380,7 +3381,7 @@ static void test_j7_merged_cal_and_share_text(void)
     snprintf(body + n, sizeof(body) - n, "%s", ent);
     err[0] = 0;
     TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: shared channel refused");
-    TEST_CHECK(strstr(err, "thermocouple channel 1 is assigned to zone 1 and zone 2") != NULL, "F4: 1-based zone numbers");
+    TEST_CHECK(strstr(err, "TC1 is assigned to zone 1 and zone 2") != NULL, "F4: 1-based zone numbers");
     /* Merged: backup puts J7 on zone 0, live zone 1 already owns J7. */
     reset_stub_state();
     s_writes[1].thermo_mask = 8;
@@ -3388,7 +3389,7 @@ static void test_j7_merged_cal_and_share_text(void)
     snprintf(body, sizeof(body), "%s{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", head, t);
     err[0] = 0;
     TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "F4: merged J7 overlap refused");
-    TEST_CHECK(strstr(err, "thermocouple J7 would be assigned to zone 1 and zone 2") != NULL, "F4: J7 named, 1-based");
+    TEST_CHECK(strstr(err, "the safety thermocouple (J7) would be assigned to zone 1 and zone 2") != NULL, "F4: J7 named, 1-based");
     /* LOW-5: live J7 zone 0 moves to channel 1 AND the entry sets cal 2.0 -> imports, cal ends at 2.0. */
     reset_stub_state();
     s_writes[0].thermo_mask = 8;

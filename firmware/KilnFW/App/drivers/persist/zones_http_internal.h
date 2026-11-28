@@ -252,6 +252,8 @@ void zones_config_push_relay_type(uint8_t zone_index);
  * right after a successful load, since a fresh boot has no per-zone "just
  * changed" edge to key a narrower push off. */
 void zones_config_push_all_relay_types(void);
+/* Push changed per-channel thermocouple types to the MAX31856s (boot + every live zones commit). */
+void zones_config_apply_channel_tc_types(void);
 
 /* One-shot "move an ON_OFF zone to an aux output" (docs/SPARE_RELAY_ONOFF_PLAN.md section 10).
  * zones_post_body() hands a request whose body `is_request` accepts to `handler` (which sends
