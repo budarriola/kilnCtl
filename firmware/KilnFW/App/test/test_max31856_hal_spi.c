@@ -1029,6 +1029,86 @@ static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
     ch->cfg_unconfirmed = false;
     advance_past_discard(ch);
 
+    /* ZR-57: failed CR1 write changing averaging 1 -> 16: the window is sized from the INTENDED value. */
+    {
+        const uint8_t shadow1 = (uint8_t)(ch->cr1_shadow & ~0x70u);
+        const uint8_t intended = (uint8_t)(shadow1 | 0x40u); /* AVGSEL = 16 samples */
+        ch->cr1_shadow = intended;
+        const uint32_t ms16 = MAX31856_conversion_time_ms(ch, true);
+        ch->cr1_shadow = shadow1;
+        ch->cfg_unconfirmed = false;
+        advance_past_discard(ch);
+        ch->has_good_result = true;
+        const uint32_t now = g_test_stub_tick;
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 1);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, intended) != ESP_OK, "ZR-57: failed avg CR1 write reported");
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+        TEST_CHECK(ch->discard_active &&
+                       ch->discard_until_tick == now + max31856_discard_ticks(ms16, (uint32_t)portTICK_PERIOD_MS),
+                   "ZR-57: window sized from the intended avg-16 value, not the old shadows");
+        TEST_CHECK(ch->cr1_shadow == shadow1, "ZR-57: shadow keeps the old value");
+
+        /* After the failed write, live_check: write did not land (chip == shadow). */
+        uint32_t lt = 800000000u;
+        TEST_CHECK(ch->cfg_unconfirmed && !ch->has_good_result, "ZR-57: unconfirmed before live_check");
+        script_match(ch);
+        TEST_CHECK(MAX31856_live_check(ch, lt) == MAX31856_LIVE_OK && !ch->cfg_unconfirmed,
+                   "ZR-57: write did not land: match clears cfg_unconfirmed");
+        advance_past_discard(ch);
+
+        /* Write landed (chip differs from shadow): the mismatch path repairs to the shadow. */
+        ch->has_good_result = true;
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 1);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, intended) != ESP_OK, "ZR-57: failed write again");
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+        advance_past_discard(ch);
+        lt += MAX31856_LIVE_CHECK_INTERVAL_MS;
+        script_cfg_readback(ch, ch->cr0_shadow, intended, ch->mask_shadow);
+        TEST_CHECK(MAX31856_live_check(ch, lt) == MAX31856_LIVE_SUSPECT, "ZR-57: landed write -> SUSPECT");
+        lt += MAX31856_LIVE_RECHECK_MS;
+        script_cfg_readback(ch, ch->cr0_shadow, intended, ch->mask_shadow);
+        size_t mark = fake_spi_transfer_count();
+        TEST_CHECK(MAX31856_live_check(ch, lt) == MAX31856_LIVE_RECONFIGURED && !ch->cfg_unconfirmed,
+                   "ZR-57: landed write is repaired to the shadow");
+        TEST_CHECK(last_write_since(mark, MAX31856_REG_CR1, NULL) == (int)shadow1, "ZR-57: repair writes the shadow CR1");
+        advance_past_discard(ch);
+    }
+
+    /* ZR-57: failed CR0 write (config change plus ONESHOT): protected. */
+    {
+        s_drdy_asserted = false;
+        ch->result_pending = false; /* no dummy read before the ONESHOT write */
+        ch->has_good_result = true;
+        fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 1, 1);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0,
+                                      (uint8_t)((ch->cr0_shadow ^ 0x01u) | MAX31856_CR0_ONESHOT)) != ESP_OK,
+                   "ZR-57: failed CR0 write reported");
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+        TEST_CHECK(ch->discard_active && ch->cfg_unconfirmed && !ch->has_good_result,
+                   "ZR-57: failed CR0 write opens the window, sets cfg_unconfirmed, drops good result");
+        ch->cfg_unconfirmed = false;
+        advance_past_discard(ch);
+    }
+
+    /* ZR-58: a failed write whose intended value equals the shadows needs no protection. */
+    {
+        s_drdy_asserted = false;
+        ch->result_pending = false;
+        ch->has_good_result = true;
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 1);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, ch->cr1_shadow) != ESP_OK,
+                   "ZR-58: failed no-op CR1 write reported");
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+        TEST_CHECK(!ch->discard_active && !ch->cfg_unconfirmed && ch->has_good_result,
+                   "ZR-58: no-op failed CR1 write: no window, no cfg_unconfirmed, good result kept");
+        fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 1, 1);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_ONESHOT)) != ESP_OK,
+                   "ZR-58: failed ONESHOT-only CR0 write reported");
+        fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+        TEST_CHECK(!ch->discard_active && !ch->cfg_unconfirmed && ch->has_good_result,
+                   "ZR-58: ONESHOT-only failed CR0 write: no window, no cfg_unconfirmed, good result kept");
+    }
+
     /* ZR-56: ONESHOT plus a config change in one write: its result is stale inside the window. */
     {
         MAX31856Reading rs;

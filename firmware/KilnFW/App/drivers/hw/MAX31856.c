@@ -1852,9 +1852,14 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
                 ? (uint8_t)(value & ~(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR))
                 : old_cr0;
         const uint8_t int_cr1 = (rr == MAX31856_REG_CR1) ? value : old_cr1;
-        max31856_start_discard(ch, int_cr0, int_cr1);
-        ch->has_good_result = false;
-        ch->cfg_unconfirmed = true;
+        /* ZR-58: an intended value equal to the shadows (no-op, or ONESHOT/
+         * FAULTCLR only, already stripped) cannot change the config: no
+         * protection needed. */
+        if (int_cr0 != old_cr0 || int_cr1 != old_cr1) {
+            max31856_start_discard(ch, int_cr0, int_cr1);
+            ch->has_good_result = false;
+            ch->cfg_unconfirmed = true;
+        }
     }
     max31856_unlock(ch);
     return err;
