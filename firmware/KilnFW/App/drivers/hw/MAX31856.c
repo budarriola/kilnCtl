@@ -1834,6 +1834,21 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
         /* ZR-50: CMODE/ONESHOT toggles alone are not a config change. */
         const uint8_t cr0_ign = (uint8_t)(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR | MAX31856_CR0_CMODE);
         const bool cr0_changed = ((old_cr0 ^ ch->cr0_shadow) & (uint8_t)~cr0_ign) != 0u;
+        if (rr == MAX31856_REG_CR0) {
+            if (cr0_changed) {
+                ch->has_good_result = false; /* ZR-53: as configure/repair do */
+            }
+            if (((old_cr0 ^ ch->cr0_shadow) & MAX31856_CR0_CMODE) != 0u) {
+                /* ZR-52: a CMODE change can leave a latched unread conversion
+                 * (DRDY stays asserted until the temperature registers are
+                 * read); drain it as configure does (ZR-23). */
+                esp_err_t derr = max31856_discard_pending_result(ch);
+                if (derr != ESP_OK) {
+                    max31856_unlock(ch);
+                    return derr;
+                }
+            }
+        }
         const bool converting = ((old_cr0 | ch->cr0_shadow) & MAX31856_CR0_CMODE) != 0u || was_pending;
         if ((rr == MAX31856_REG_CR1 && value != old_cr1 && converting) ||
             (rr == MAX31856_REG_CR0 && cr0_changed && converting)) {

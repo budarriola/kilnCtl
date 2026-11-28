@@ -937,25 +937,74 @@ static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
     advance_past_discard(ch);
 
     /* ZR-50: a CMODE-only toggle (config-identical chip) opens no window, either way. */
+    script_temp_burst(ch); /* ZR-52: the CMODE change drains */
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK &&
                    !ch->discard_active,
                "ZR-50: CMODE off alone opens no window");
+    script_temp_burst(ch); /* ZR-52: the CMODE change drains */
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_CMODE)) == ESP_OK &&
                    !ch->discard_active,
                "ZR-50: CMODE on alone opens no window");
+    script_temp_burst(ch); /* ZR-52: the CMODE change drains */
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK &&
                    !ch->result_pending,
                "ZR-50: back to CMODE off, nothing pending");
 
-    /* ZR-49(b) + ZR-51: CR1 change with CMODE off and nothing pending: no window; good result dropped. */
+    /* ZR-49(b) + ZR-51: CR1 change on an idle part (CMODE off, nothing latched, DRDY low): no window; good result dropped. */
+    s_drdy_asserted = false;
     ch->has_good_result = true;
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK &&
                    !ch->discard_active,
-               "ZR-49(b): CR1 change, CMODE off, nothing pending: no window");
+               "ZR-49(b): CR1 change on an idle part: no window");
     TEST_CHECK(!ch->has_good_result, "ZR-51: a CR1 change clears has_good_result");
     ch->has_good_result = true;
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, ch->cr1_shadow) == ESP_OK && ch->has_good_result,
                "ZR-51: an identical CR1 write keeps has_good_result");
+
+    /* ZR-52: CMODE on, an unread conversion latched, CMODE off, CR1 type change, read: not fresh. */
+    {
+        MAX31856Reading rs;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_CMODE)) == ESP_OK,
+                   "ZR-52: CMODE on");
+        s_drdy_asserted = true; /* old-type conversion completed, unread */
+        ch->has_good_result = false;
+        size_t mark52 = fake_spi_transfer_count();
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK,
+                   "ZR-52: CMODE off");
+        drdy_hw_model(mark52);
+        TEST_CHECK(!s_drdy_asserted, "ZR-52: the CMODE change drained the latched conversion (DRDY released)");
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK,
+                   "ZR-52: CR1 type change");
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rs) == ESP_OK && !ch->has_good_result,
+                   "ZR-52: the old-type conversion is not reported fresh after the change");
+        /* CMODE back on: nothing latched, so no stale data before the first new conversion. */
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_CMODE)) == ESP_OK,
+                   "ZR-52: CMODE back on");
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rs) == ESP_OK && !ch->has_good_result,
+                   "ZR-52: no stale latched data reported fresh before the first new conversion");
+        advance_past_discard(ch);
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK,
+                   "ZR-52: restore CMODE off");
+        s_drdy_asserted = false;
+    }
+
+    /* ZR-53: a CR0 config change clears has_good_result; an identical CR0 write keeps it. */
+    ch->has_good_result = true;
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, ch->cr0_shadow) == ESP_OK && ch->has_good_result,
+               "ZR-53: an identical CR0 write keeps has_good_result");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow ^ 0x01u)) == ESP_OK &&
+                   !ch->has_good_result,
+               "ZR-53: a CR0 config change clears has_good_result");
+    advance_past_discard(ch);
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow ^ 0x01u)) == ESP_OK,
+               "ZR-53 restore CR0 bit");
+    advance_past_discard(ch);
 
     /* ZR-47: pending one-shot (CMODE off) + CR1 type change opens the window; the read in it is stale. */
     TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_OK && ch->result_pending, "ZR-47: one-shot pending");
