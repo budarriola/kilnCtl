@@ -1127,7 +1127,7 @@ static void test_config_write_interlocks(void)
     s_zone_raw_valid = false;
     s_j7_stub_link_up = false;
     s_j7_stub_temp = 1200.0f;
-    reason[0] = ' ';
+    reason[0] = '\0';
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02a: link down, hot J7, faulted zones -> refuses");
     s_j7_stub_link_up = true;
@@ -1135,7 +1135,7 @@ static void test_config_write_interlocks(void)
     /* ZR-02 (b): NOT_INSTALLED J7, faulted zones -> no reading. */
     s_j7_stub_temp = 30.0f;
     s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID | SAFETY_FLAG_TC_NOT_INSTALLED;
-    reason[0] = ' ';
+    reason[0] = '\0';
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
               "ZR-02b: NOT_INSTALLED J7 with faulted zones -> no reading available");
@@ -1144,7 +1144,7 @@ static void test_config_write_interlocks(void)
     /* ZR-02 (c): no zones, no J7. */
     s_fake_thermo_count = 0;
     s_j7_stub_link_up = false;
-    reason[0] = ' ';
+    reason[0] = '\0';
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02c: thermo_count 0 and no J7 -> refuses");
     s_fake_thermo_count = 1;
@@ -1152,7 +1152,7 @@ static void test_config_write_interlocks(void)
 
     /* ZR-02 (d)/ZR-01: peer unknown, cool J7, faulted zones -> refuse. */
     s_j7_stub_peer_known = false;
-    reason[0] = ' ';
+    reason[0] = '\0';
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02d/ZR-01: unknown peer's J7 is not a working reading");
     s_j7_stub_peer_known = true;

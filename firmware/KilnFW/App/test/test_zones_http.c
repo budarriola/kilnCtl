@@ -1923,6 +1923,9 @@ static void test_zones_post_refused_while_async_job_busy(void)
               "refusal body must carry the busy discriminator marker");
 }
 
+#define MINIMAL_TIMING_PROFILE_BODY \
+    "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&" \
+    "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0"
 // Owner decision 2026-11-27: a zone whose thermocouple is open must still be saveable (remap off it).
 static void test_zones_post_faulted_zone0_does_not_block_save(void)
 {
@@ -1934,7 +1937,7 @@ static void test_zones_post_faulted_zone0_does_not_block_save(void)
     s_test_profile_status.state = PROFILE_EXEC_IDLE;
     s_test_ok_called = false;
     uint32_t zcfg_rev_before = s_zones_cfg_rev;
-    run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2");
+    run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2&" MINIMAL_TIMING_PROFILE_BODY);
     g_probe_zone0_faulted = false;
     TEST_CHECK(s_test_ok_called, "ZR-02: the save completed with a success response");
     TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
