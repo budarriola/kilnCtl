@@ -516,12 +516,13 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
  * enforces (A6) -- any hardware channel or exactly J7, independent of the zone count.
  * Unlike the POST handler this setter has no "omitted means preserve the
  * legacy mapping" case -- see this function's header comment. */
-bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+static bool set_thermo_mask_no_save_impl(uint8_t zone_index, uint8_t thermo_mask, bool legacy_ok)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    if (!zones_thermo_mask_valid_single(thermo_mask)) {
+    if (legacy_ok ? !zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)
+                  : !zones_thermo_mask_valid_single(thermo_mask)) {
         return false;
     }
     /* INFO-9: no J7 zone against an unknown or pre-19 safety processor. Asked BEFORE zones_cfg_lock():
@@ -550,6 +551,18 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     s_config_generation++;
     zones_cfg_unlock();
     return true;
+}
+
+bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    return set_thermo_mask_no_save_impl(zone_index, thermo_mask, false);
+}
+
+/* OT-01: backup restore only. Accepts the pre-OT-01 loose rule (mask 0 or several channels) so a restore brings
+ * back prior state; zones_config_get_live_conflict() then blocks firing until the operator fixes the zone. */
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    return set_thermo_mask_no_save_impl(zone_index, thermo_mask, true);
 }
 
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)

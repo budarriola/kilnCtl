@@ -471,6 +471,10 @@ bool kiln_cfg_store_import_package_json(const char *json, int32_t *out_id, char 
 bool kiln_cfg_store_import_package_json_as(const char *json, const char *name_override,
                                            int32_t *out_id, char *reason_out, size_t reason_cap);
 
+/* OT-01: refusal text for a package whose configuration has thermo_count 0. A backup restore matches it to skip
+ * that slot with a warning instead of failing the whole restore. */
+#define KILN_CFG_REASON_NO_ZONES "at least one zone is required"
+
 /* Validate-only seam (docs/KILN_PROFILES_PLAN.md item 17, backup-restore
  * follow-up): runs every check kiln_cfg_store_import_package_json() runs
  * (envelope, ESP-half validity, Pico-half param-id validity, hash,

@@ -128,6 +128,24 @@ void test_stub_kiln_cfg_export_content_toggle_byte0(void)
     s_stub_export_content[0] ^= 0xFF;
 }
 
+/* OT-01: a package with thermo_count 0 is refused/skipped. Cross-file tests that export a slot from whatever
+ * content an earlier test left behind call this so the exported package has a zone. */
+void test_stub_kiln_cfg_export_content_clear_zones(void)
+{
+    const size_t off = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_blob_size > off) {
+        s_stub_export_content[off] = 0;
+    }
+}
+
+void test_stub_kiln_cfg_export_content_ensure_zone(void)
+{
+    const size_t off = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_blob_size > off && s_stub_export_content[off] == 0) {
+        s_stub_export_content[off] = 1;
+    }
+}
+
 static bool s_stub_import_result = true;
 static char s_stub_import_reason[96] = "";
 static int s_stub_import_call_count = 0;
@@ -270,6 +288,11 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         *err_reason = s_stub_validate_err;
     }
     return s_stub_validate_result;
+}
+
+bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate(cand, err_reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -2493,6 +2516,35 @@ static void test_cfg_fs_interrupted_write_leaves_old_or_new(void)
 // never being called again) is untouched.
 // ---------------------------------------------------------------------------
 
+/* OT-01 L2: a direct package import (strict path) refuses thermo_count 0. */
+static void test_import_refuses_thermo_count_zero(void)
+{
+    TEST_SECTION("kiln_cfg_store_import_package_json -- OT-01 L2: thermo_count 0 refused (at least one zone is required)");
+    reset_state();
+    zones_cfg_t cand;
+    memset(&cand, 0, sizeof(cand)); /* thermo_count 0 */
+    memcpy(s_stub_export_content, &cand, sizeof(cand));
+    s_stub_blob_size = sizeof(cand);
+    int32_t id1 = -1;
+    char reason[160] = "";
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Zone Src", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t len = 0;
+    TEST_CHECK(json != NULL && kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                                  sizeof(reason)),
+               "export succeeds");
+    char *nm = json ? strstr(json, "\"name\":\"Zero Zone Src\"") : NULL;
+    TEST_CHECK(nm != NULL, "found the name field");
+    if (nm != NULL) {
+        nm[strlen("\"name\":\"Zero Zone Sr")] = 'd';
+        int32_t id2 = -1;
+        reason[0] = '\0';
+        TEST_CHECK(!kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason)), "thermo_count 0 refused");
+        TEST_CHECK(strstr(reason, "at least one zone is required") != NULL, "refusal text");
+    }
+    free(json);
+}
+
 static void test_export_import_new_slot_round_trip(void)
 {
     TEST_SECTION("kiln_cfg_store_export_package_json/_import_package_json -- round trip into a NEW slot, "
@@ -3153,6 +3205,7 @@ static void test_import_refuses_abs_max_temp_c_tighter_than_zone_max(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     TEST_CHECK(sizeof(cand) <= sizeof(s_stub_export_content), "test assumption: zones_cfg_t fits the stub "
@@ -3202,6 +3255,7 @@ static bool bw06_build(char *json, size_t cap, const uint16_t *ids, uint8_t n, s
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3235,6 +3289,7 @@ static bool bw06fx_build_v26(char *json, size_t cap, bool tamper_after_hash, siz
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.version = 26;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
@@ -3358,6 +3413,7 @@ static void test_import_refuses_abs_max_temp_c_above_firmware_ceiling(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3405,6 +3461,7 @@ static void test_import_refuses_missing_abs_max_temp_c_when_zone_configured(void
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3436,6 +3493,7 @@ static char *build_ceiling_test_json(const char *name, float zone_max_c, bool ce
 {
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = zone_max_c;
     s_stub_blob_size = sizeof(cand);
@@ -3522,6 +3580,7 @@ static void test_import_accepts_abs_max_temp_c_at_or_above_zone_max(void)
 
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     s_stub_blob_size = sizeof(cand);
@@ -3954,6 +4013,7 @@ static void test_apply_refuses_live_ceiling_tighter_than_zone_max(void)
     test_stub_zones_set_thermo_count(1);
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     TEST_CHECK(sizeof(cand) <= sizeof(s_stub_export_content), "test assumption: zones_cfg_t fits the stub "
@@ -3995,6 +4055,7 @@ static void test_apply_skips_live_ceiling_check_when_live_unset(void)
     test_stub_zones_set_thermo_count(1);
     zones_cfg_t cand;
     memset(&cand, 0, sizeof(cand));
+    cand.thermo_count = 1;
     cand.zones[0].thermo_mask = 0x01;
     cand.zones[0].max_temp_c = 1200.0f;
     memcpy(s_stub_export_content, &cand, sizeof(cand));
@@ -4749,6 +4810,7 @@ void run_test_kiln_cfg_store(void)
     test_export_import_new_slot_round_trip();
     test_export_package_json_never_contains_or_disturbs_credential();
     test_import_refuses_malformed();
+    test_import_refuses_thermo_count_zero();
     test_import_refuses_newer_pkg_schema_nothing_written();
     test_import_refuses_hash_mismatch_nothing_written();
     test_import_reports_failure_when_persist_fails();

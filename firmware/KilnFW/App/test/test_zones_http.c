@@ -1690,14 +1690,20 @@ static void run_zones_post(const char *body)
     test_post_hooks_reset();
     /* OT-01: POST thermo_count=0 is refused ("at least one zone is required"). Tests written before that
      * rule use thermo_count=0 as a minimal body; rewrite such a body to one valid zone so they keep
-     * exercising what they were written for. A body that names zone fields itself is left alone. */
+     * exercising what they were written for. A body that names zone fields itself is left alone.
+     * Rewrites exactly: a body starting "thermo_count=0&" with no "z0_name" -> "thermo_count=1&" plus a full valid
+     * zone 0 block (name Top, channel 0, relay mask 0) followed by the rest of the original body. */
     static char s_rewritten[2048];
     if (strncmp(body, "thermo_count=0&", 15) == 0 && strstr(body, "z0_name") == NULL) {
-        snprintf(s_rewritten, sizeof(s_rewritten),
+        int rn = snprintf(s_rewritten, sizeof(s_rewritten),
                  "thermo_count=1&z0_name=Top&z0_tctype=2&z0_relay_mask=0&z0_thermo_mask=1&"
                  "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
                  "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
                  "z0_settings_source=255&%s", body + 15);
+        TEST_CHECK(rn > 0 && (size_t)rn < sizeof(s_rewritten), "run_zones_post: rewritten body must not truncate");
+        if (rn < 0 || (size_t)rn >= sizeof(s_rewritten)) {
+            return;
+        }
         body = s_rewritten;
     }
     s_test_post_body = body;
@@ -4264,6 +4270,46 @@ static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
     TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "INFO-9: v19+ peer: J7 validates");
     TEST_CHECK(zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: v19+ peer: setter accepts J7");
     zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01 M1/L2: the restore validate and setter tolerate a legacy mask, the strict ones do not.
+static void test_ot01_restore_validate_and_setter_tolerate_legacy_mask(void)
+{
+    TEST_SECTION("OT-01 M1: zones_config_json_validate_restore and the restore setter accept legacy masks, strict refuse");
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x03u;
+    s_zones.cfg.zones[1].thermo_mask = 0x04u;
+    const char *why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "exactly one thermocouple") != NULL,
+               "strict validate (direct package import) refuses a legacy multi-channel mask");
+    why = "";
+    TEST_CHECK(zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate accepts a legacy multi-channel mask");
+    s_zones.cfg.zones[0].thermo_mask = 0u;
+    why = "";
+    TEST_CHECK(zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate accepts legacy mask 0");
+    s_zones.cfg.zones[0].thermo_mask = 0x13u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses stray bits");
+    s_zones.cfg.zones[0].thermo_mask = 0x04u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses a shared channel");
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[0].relay_mask = 0x01u;
+    s_zones.cfg.zones[1].relay_mask = 0x01u;
+    TEST_CHECK(!zones_config_json_validate_restore(&s_zones.cfg, &why), "restore validate refuses a relay overlap");
+    s_zones.cfg.zones[1].relay_mask = 0x02u;
+
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0x03u), "strict setter refuses a legacy multi-channel mask");
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(0, 0u), "strict setter refuses mask 0");
+    TEST_CHECK(zones_config_restore_thermo_mask_no_save(0, 0x03u), "restore setter accepts a multi-channel mask");
+    TEST_CHECK(s_zones.cfg.zones[0].thermo_mask == 0x03u, "restore setter committed the mask");
+    TEST_CHECK(zones_config_restore_thermo_mask_no_save(0, 0u), "restore setter accepts mask 0");
+    TEST_CHECK(!zones_config_restore_thermo_mask_no_save(0, 0x13u), "restore setter refuses stray bits");
+    {
+        char cbuf[96] = "";
+        TEST_CHECK(zones_config_get_live_conflict(cbuf, sizeof(cbuf)) && strstr(cbuf, "exactly one thermocouple") != NULL,
+                   "M1: the restored legacy mask is reported as a live conflict (blocks firing)");
+    }
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
 }
 
 // H1: POST /api/zones with an overlap answers 409 and commits nothing. A revert of the explicit check in
@@ -13182,8 +13228,21 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
                "M-C: a loaded zone relay overlap refuses the sweep");
     TEST_CHECK(s_test_heat_sweep_claim_begin_calls == 0 && !s_sweep.active, "M-C: refused before any claim");
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "assigned to zone") != NULL,
+               "M-C/L3: the overlap refusal passes the live conflict text through");
+    zone_sweep_refusal_set_conflict_detail(NULL);
     TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "same relay") != NULL,
-               "M-C: the overlap refusal has its own text");
+               "M-C: with no detail the generic overlap text is used");
+    // L3: an OT-01 conflict (legacy mask 0 on an active zone) refuses the sweep with its own text.
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    s_zones.cfg.zones[1].thermo_mask = 0;
+    TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
+               "L3: an OT-01 thermocouple conflict refuses the sweep");
+    TEST_CHECK(strstr(zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP), "exactly one thermocouple") != NULL,
+               "L3: the sweep refusal names the one-thermocouple rule");
+    zone_sweep_refusal_set_conflict_detail(NULL);
+    s_zones.cfg.zones[1].thermo_mask = 2;
+    s_zones.cfg.zones[1].relay_mask = 0x01;
     s_zones.cfg.zones[1].relay_mask = 0x02;
     TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
                "M-C control: disjoint relays are not refused as an overlap");
@@ -15751,9 +15810,13 @@ static void test_j7_zone_mask_rule_and_accessors(void)
                        "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
                        "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
     const char *err_reason = "unset";
+    s_j7_peer_ok_stub = true; /* v19 peer: the strict write rule accepts a J7 zone */
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
     TEST_CHECK(zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, &err_reason) &&
                    out.thermo_mask == THERMO_MASK_SAFETY_TC,
-               "POST parse accepts thermo_mask=8 (J7)");
+               "POST parse accepts thermo_mask=8 (J7) with a v19 peer");
+    zones_config_json_set_j7_peer_provider(NULL);
+    s_j7_peer_ok_stub = false;
     body = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_timingprofile=0&z0_thermo_mask=9&"
            "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
            "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0";
@@ -15887,6 +15950,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_stored_relay_overlap_loads_and_flags();
     test_nvs_load_from_stored_thermo_masks_loads_as_saved();
     test_j7_peer_pre19_refused_on_save_tolerated_on_load();
+    test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();
     test_zone_converters_preserve_j7_mask();

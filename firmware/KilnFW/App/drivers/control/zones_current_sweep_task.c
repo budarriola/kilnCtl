@@ -2517,10 +2517,12 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
     if (backup_import_restore_in_flight()) {
         return ZONE_SWEEP_REFUSE_RESTORE_IN_FLIGHT;
     }
-    /* M-C: a loaded relay overlap (tolerated by the loader) must not be swept; same rule as a firing start. */
+    /* M-C: a loaded relay overlap or OT-01 thermocouple conflict (tolerated by the loader) must not be swept; same
+     * rule as a firing start. */
     {
         char overlap[96];
         if (s_zones_config_valid && zones_config_get_live_conflict(overlap, sizeof(overlap))) {
+            zone_sweep_refusal_set_conflict_detail(overlap); /* the real conflict, not always "same relay" */
             return ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP;
         }
     }

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -692,6 +693,15 @@ const char *zone_nameplate_check_str(zone_nameplate_check_t r)
     }
 }
 
+/* The live-config conflict text behind ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP (relay overlap, OT-01 mask, shared
+ * thermocouple, ...), set by the refusing caller just before it returns the code. Empty = use the generic text. */
+static EXT_RAM_BSS_ATTR char s_refusal_conflict_detail[96];
+
+void zone_sweep_refusal_set_conflict_detail(const char *detail)
+{
+    snprintf(s_refusal_conflict_detail, sizeof(s_refusal_conflict_detail), "%s", detail != NULL ? detail : "");
+}
+
 const char *zone_sweep_refusal_str(zone_sweep_refusal_t r)
 {
     switch (r) {
@@ -712,6 +722,9 @@ const char *zone_sweep_refusal_str(zone_sweep_refusal_t r)
     case ZONE_SWEEP_REFUSE_CONFIG_WRITER_BUSY:
         return "another commissioning operation is running; wait for it to finish before starting";
     case ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP:
+        if (s_refusal_conflict_detail[0] != '\0') {
+            return s_refusal_conflict_detail;
+        }
         return "two zones are assigned the same relay -- fix it on the zones page before sweeping";
     case ZONE_SWEEP_REFUSE_FACTORY_RESET:
         return "a factory reset is in progress -- the controller reboots when it finishes";

@@ -686,6 +686,8 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask);
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask);
 
 bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask);
+/* OT-01, backup restore only: like the above but accepts a legacy mask (0 or several channels). */
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask);
 
 /* 2026-08-27: bit N-1 = SaftyFW current-sense channel N feeds this zone's
  * live-current display, N in 1..ZONE_CT_CHANNEL_COUNT (a fixed hardware
@@ -1967,6 +1969,9 @@ typedef enum {
  * handler and safe to call with any enumerator, including
  * ZONE_SWEEP_REFUSE_OK (returns "ok"). */
 const char *zone_sweep_refusal_str(zone_sweep_refusal_t r);
+/* Sets the text zone_sweep_refusal_str(ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP) returns (the live conflict message,
+ * <= 95 chars); NULL or "" restores the generic same-relay text. */
+void zone_sweep_refusal_set_conflict_detail(const char *detail);
 
 typedef enum {
     /* Initial value only, before zones_current_sweep_start() has ever been

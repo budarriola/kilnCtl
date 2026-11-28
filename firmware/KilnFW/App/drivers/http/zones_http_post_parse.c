@@ -357,10 +357,9 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * blob that predates this field entirely -- one fallback rule for both
      * an old blob and a client that just doesn't send the key.
      *
-     * A client that DOES know this field and sends it explicitly -- including
-     * an explicit 0, deliberately clearing a zone's thermocouple -- is
-     * honoured exactly as sent; present-but-out-of-range is still an error,
-     * same discipline as relay_mask above. */
+     * A client that DOES know this field and sends it explicitly is held to the OT-01 rule: exactly one
+     * thermocouple (1, 2, 4 or 8). An explicit 0 or several channels is refused, not honoured; a
+     * present-but-invalid value is an error, same discipline as relay_mask above. */
     snprintf(key, sizeof(key), "z%u_thermo_mask", i);
     {
         char probe[8];

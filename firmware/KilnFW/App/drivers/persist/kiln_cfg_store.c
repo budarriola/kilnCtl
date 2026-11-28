@@ -2344,6 +2344,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                                          uint32_t *pkg_hash_out, char *reason_out, size_t reason_cap,
                                          bool allow_unset_ceiling)
 {
+    /* allow_unset_ceiling doubles as "backup restore": that path (and only that path) also accepts an
+     * OT-01-legacy zone thermo_mask (0 or several channels) via zones_config_json_validate_restore(). */
     char name[KILN_CFG_NAME_MAX_LEN + 1];
     uint16_t pkg_schema = 0;
     uint16_t esp_blob_len = 0;
@@ -2382,7 +2384,11 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     memset(&s->cand, 0, sizeof(s->cand));
     memcpy(&s->cand, s->esp_blob, esp_blob_len);
     const char *val_err = NULL;
-    if (!zones_config_json_validate(&s->cand, &val_err)) {
+    if (s->cand.thermo_count == 0) { /* OT-01: at least one zone is required; a restore skips such a slot */
+        IMPORT_REFUSE(KILN_CFG_REASON_NO_ZONES);
+    }
+    if (!(allow_unset_ceiling ? zones_config_json_validate_restore(&s->cand, &val_err)
+                              : zones_config_json_validate(&s->cand, &val_err))) {
         char msg[160];
         snprintf(msg, sizeof(msg), "package's kiln configuration is not valid: %s",
                  val_err ? val_err : "unspecified");
@@ -2542,8 +2548,8 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
             }
         }
         if (zc->thermo_mask != 0 && live_thermo_count > 0 && !zones_thermo_mask_valid(zc->thermo_mask, live_thermo_count)) {
-            /* A1/A6: any physical channel (out of order, independent of the zone count) or exactly
-             * the J7 bit; only a bit past the hardware channels (or J7 mixed in) is refused. */
+            /* Redundant after zones_config_json_validate*() above (same loose rule, which already refuses
+             * stray high bits and J7 mixed with channels); kept as a defensive second check. */
             char msg[160];
             snprintf(msg, sizeof(msg),
                      "package configures zone %u on a thermocouple this controller does not have "

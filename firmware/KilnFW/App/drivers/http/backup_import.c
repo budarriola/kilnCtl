@@ -641,6 +641,34 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 // Always false on entry to a commit=true call and never touched at all when
 // commit is false (pass-1 validation writes nothing). Callers that don't
 // care may pass NULL.
+/* OT-01 restore warnings (owner 2026-11-28): a backup restores prior state, so a legacy zone thermo_mask (0 or several
+ * channels) and a kiln slot with thermo_count 0 do not refuse the restore. They are reported instead: bit i of
+ * s_restore_warn_zone_mask is zone entry index i (pass 1), s_restore_warn_slots_skipped counts skipped slot packages.
+ * Reset by backup_import_apply(); one restore runs at a time (s_backup_restore_in_flight). */
+static uint8_t s_restore_warn_zone_mask;
+static uint8_t s_restore_warn_slots_skipped;
+
+/* Writes warning number n (zones first, then skipped slots) into out; false when there is no such warning. */
+static bool backup_import_warning_text(unsigned n, char *out, size_t cap)
+{
+    for (unsigned z = 0; z < 8; z++) {
+        if ((s_restore_warn_zone_mask & (1u << z)) == 0) {
+            continue;
+        }
+        if (n-- == 0) {
+            snprintf(out, cap, "zone %u must use exactly one thermocouple -- fix it on the zones page before firing",
+                     z + 1u);
+            return true;
+        }
+    }
+    if (s_restore_warn_slots_skipped > 0 && n == 0) {
+        snprintf(out, cap, "%u saved kiln config(s) in the backup have no zones (thermo_count 0) and were skipped",
+                 (unsigned)s_restore_warn_slots_skipped);
+        return true;
+    }
+    return false;
+}
+
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
                                         kiln_cfg_plan_t *plan, bool *wrote_out, char *err_msg, size_t err_cap)
@@ -657,6 +685,7 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
 
     kiln_cfg_file_entry_t files[KILN_CFG_MAX_COUNT];
     size_t file_n = 0;
+    uint8_t slots_skipped = 0;
     const char *elem = backup_json_arr_first(arr);
     while (elem) {
         if (file_n >= KILN_CFG_MAX_COUNT) {
@@ -676,6 +705,15 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             char reason[128];
             if (!kiln_cfg_store_validate_package_json(pkg, f->name, sizeof(f->name), &f->pkg_schema, &f->pkg_hash,
                                                       reason, sizeof(reason))) {
+                if (strcmp(reason, KILN_CFG_REASON_NO_ZONES) == 0) {
+                    /* OT-01: a slot with thermo_count 0 is skipped (warned), the rest of the restore proceeds. */
+                    f->has_package = false;
+                    f->package_json = NULL;
+                    slots_skipped++;
+                    file_n++;
+                    elem = backup_json_arr_next(elem);
+                    continue;
+                }
                 snprintf(err_msg, err_cap, "kiln_configs[%u]: %s", (unsigned)file_n, reason);
                 return false;
             }
@@ -687,6 +725,8 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
         file_n++;
         elem = backup_json_arr_next(elem);
     }
+
+    s_restore_warn_slots_skipped = slots_skipped;
 
     // ---- Match file entries against the board's current slots -----------
     kiln_cfg_summary_t board[KILN_CFG_MAX_COUNT];
@@ -1065,9 +1105,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         return false;
     }
     uint8_t bt = (uint8_t)dt, br = (uint8_t)dr;
-    if (bt == 0) { /* OT-01: at least one zone is required (owner 2026-11-28) */
-        snprintf(err_msg, err_cap, "at least one zone is required. Nothing was written.");
-        return false;
+    if (bt == 0) {
+        /* OT-01: at least one zone is required (owner 2026-11-28) -- but a backup of a never-configured board
+         * (Wi-Fi/users only, no zone entries) must still restore, so only a backup that ALSO carries zone
+         * entries is refused. With no entries the zone section is skipped (nothing to apply). */
+        const char *zarr = backup_json_obj_find(body, "zones");
+        if (zarr != NULL && backup_json_arr_first(zarr) != NULL) {
+            snprintf(err_msg, err_cap, "at least one zone is required. Nothing was written.");
+            return false;
+        }
     }
     if (out->thermo == 0) {
         if (bt > 0) {
@@ -1618,11 +1664,16 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * computed above from thermo_count for the profile zone_mask
              * check, and is the identical bound here (both are "which
              * MAX31856 channels are configured on this board"). */
-            if (!zones_thermo_mask_valid_single(zc->thermo_mask)) {
+            /* OT-01: a restore accepts the loose pre-OT-01 rule (mask 0 / several channels) and warns; the
+             * live conflict then blocks firing. Stray bits and J7 mixed with channels stay refused. */
+            if (!zones_thermo_mask_valid(zc->thermo_mask, thermo_count)) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: %s", (unsigned)zone_candidate_count,
                         zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
+            }
+            if (!zones_thermo_mask_valid_single(zc->thermo_mask) && zc->index < 8) {
+                s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index);
             }
         }
 
@@ -2754,7 +2805,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (!zc->has_thermo_mask || zones_thermo_mask_is_safety_tc(zc->thermo_mask) != (j7_pass == 1)) {
                 continue;
             }
-            if (!zones_config_set_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
+            if (!zones_config_restore_thermo_mask_no_save(zc->index, zc->thermo_mask)) {
                 snprintf(err_msg, err_cap, "zone tuning entry %u (channel %u) rejected at commit setting thermo_mask",
                         (unsigned)i, zc->index);
                 zones_config_restore_snapshot_no_save(&zones_snapshot);
@@ -4454,10 +4505,18 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
         kiln_cfg_plan_add(plan, "board topology: set thermo_count %u, relay_count %u first", (unsigned)topo.thermo,
                           (unsigned)topo.relay);
     }
+    s_restore_warn_zone_mask = 0;
+    s_restore_warn_slots_skipped = 0;
     kiln_cfg_store_restore_topology_override(topo.apply, topo.thermo, topo.relay);
     bool ok = backup_import_apply_body(body, &topo, mode, dry_run, ack_delete_count, ack_no_safety_processor, plan,
                                        partial_write_out, err_msg, err_cap);
     kiln_cfg_store_restore_topology_override(false, 0, 0);
+    if (ok && plan != NULL) {
+        char w[128];
+        for (unsigned wi = 0; backup_import_warning_text(wi, w, sizeof(w)); wi++) {
+            kiln_cfg_plan_add(plan, "WARNING: %s", w);
+        }
+    }
     return ok;
 }
 
@@ -4675,6 +4734,20 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
             }
         }
         ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "]");
+    }
+    if (s_restore_warn_zone_mask != 0 || s_restore_warn_slots_skipped != 0) { /* OT-01: per-zone restore warnings */
+        char *wj = heap_caps_malloc(768, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (wj) {
+            size_t wn = (size_t)snprintf(wj, 768, "%s,\"warnings\":[", ok_json);
+            char w[128];
+            for (unsigned wi = 0; wn < 640 && backup_import_warning_text(wi, w, sizeof(w)); wi++) {
+                wn += (size_t)snprintf(wj + wn, 768 - wn, "%s\"%s\"", wi ? "," : "", w);
+            }
+            snprintf(wj + wn, 768 - wn, "]}");
+            httpd_resp_send(async_req, wj, strlen(wj));
+            free(wj);
+            return;
+        }
     }
     snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "}");
     httpd_resp_send(async_req, ok_json, strlen(ok_json));

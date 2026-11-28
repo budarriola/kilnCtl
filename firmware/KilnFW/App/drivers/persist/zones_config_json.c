@@ -291,7 +291,7 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
  * have been saved years ago, under looser bounds, or by firmware this build
  * has since tightened, so it is re-checked here rather than trusted because
  * it was valid once. */
-const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+static const char *thermo_conflict_impl(const zones_cfg_t *cfg, char *msg, size_t msg_cap, bool skip_single_rule)
 {
     /* A1/A3/A6: cross-zone thermocouple rules. Strict writes refuse them; a load tolerates them (the config is
      * adopted as saved, never reset to defaults) and a firing start refuses via zones_config_get_live_conflict. */
@@ -304,7 +304,7 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
         masks[i] = cfg->zones[i].thermo_mask;
     }
     /* OT-01: a stored multi-bit or zero mask loads (legal before 2026-11-28) but must never fire. */
-    for (uint8_t i = 0; i < n; i++) {
+    for (uint8_t i = 0; i < n && !skip_single_rule; i++) {
         if (zones_thermo_mask_valid(masks[i], n) && !zones_thermo_mask_valid_single(masks[i])) {
             snprintf(msg, msg_cap, "zone %u must use exactly one thermocouple", (unsigned)(i + 1u));
             return msg;
@@ -336,6 +336,11 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
         return msg;
     }
     return NULL;
+}
+
+const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
+{
+    return thermo_conflict_impl(cfg, msg, msg_cap, false);
 }
 
 static EXT_RAM_BSS_ATTR zones_j7_peer_ok_fn s_j7_peer_provider;
@@ -372,19 +377,26 @@ const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char
     return m != NULL ? m : zones_config_json_thermo_conflict_message(cfg, msg, msg_cap);
 }
 
-static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict);
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict,
+                                            bool legacy_thermo_ok);
 
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason)
 {
-    return zones_config_json_validate_impl(cand, err_reason, true);
+    return zones_config_json_validate_impl(cand, err_reason, true, false);
+}
+
+bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, true, true);
 }
 
 bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason)
 {
-    return zones_config_json_validate_impl(cand, err_reason, false);
+    return zones_config_json_validate_impl(cand, err_reason, false, false);
 }
 
-static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict)
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict,
+                                            bool legacy_thermo_ok)
 {
     if (cand->thermo_count > MAX31856_CHANNEL_COUNT) {
         *err_reason = "thermo_count out of range";
@@ -877,7 +889,12 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         /* Tolerant (load) mode skips this: a stored overlap was legal before B1 and must still load. */
         /* err_reason must outlive this call, so this one caller keeps a buffer of its own. */
         static EXT_RAM_BSS_ATTR char s_validate_overlap[96];
-        const char *overlap = zones_config_json_load_conflict_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
+        /* legacy_thermo_ok (backup restore only): a zone mask of 0 or several channels is OT-01-legacy, restored
+         * as saved and blocked at use by zones_config_get_live_conflict; every other conflict still refuses. */
+        const char *overlap = zones_config_json_relay_overlap_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
+        if (overlap == NULL) {
+            overlap = thermo_conflict_impl(cand, s_validate_overlap, sizeof(s_validate_overlap), legacy_thermo_ok);
+        }
         if (overlap != NULL) {
             *err_reason = overlap;
             return false;

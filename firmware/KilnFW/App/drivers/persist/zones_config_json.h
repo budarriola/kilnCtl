@@ -3535,6 +3535,10 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
  * import, kiln-slot save/import) keep calling the strict zones_config_json_validate(). A loaded conflict is
  * surfaced as a firing-start refusal, never as an unreadable config. */
 bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason);
+/* BACKUP-RESTORE variant: strict, except a zone thermo_mask of 0 or several channels (OT-01 legacy) is accepted
+ * (a restore brings back prior state; zones_config_get_live_conflict then blocks use). Stray bits, J7 mixed with
+ * channels, shared channels and relay overlap are still refused. */
+bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason);
 /* NULL, or a message written to the caller's buffer for a cross-zone conflict that load tolerates but a firing start must refuse. */
 const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
 /* A1/A3/A6: NULL, or a message written to the caller's buffer for a thermocouple conflict (second J7 zone, nonzero cal on a J7

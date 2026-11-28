@@ -43,8 +43,9 @@ static inline bool zones_thermo_mask_valid(uint8_t mask, uint8_t thermo_count)
     return (mask & (uint8_t)~0x07u) == 0; /* bit 3 mixed with channels, or any stray high bit */
 }
 
-/* Refusal text for a mask zones_thermo_mask_valid() rejected (ZR-41): J7 bit mixed with any
- * other bit gets its own message, everything else is an unconfigured channel. */
+/* Refusal text for a mask zones_thermo_mask_valid_single() rejected (the OT-01 write rule; also covers the
+ * stray-bit/J7-mix cases zones_thermo_mask_valid() rejects): J7 mixed with any other bit, an unconfigured
+ * channel, mask 0, and several channels each get their own message. */
 static inline const char *zones_thermo_mask_refusal_text(uint8_t mask)
 {
     if ((mask & (uint8_t)~0x0Fu) != 0) {

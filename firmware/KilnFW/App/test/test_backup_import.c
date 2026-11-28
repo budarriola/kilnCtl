@@ -69,6 +69,8 @@ void test_stub_zones_set_model(uint8_t zone_index, float k_dc, float tau_s, floa
 // Defined in test_kiln_cfg_store.c -- see its own doc comment; flips one
 // byte of the shared zones_config_export_blob() stub content.
 void test_stub_kiln_cfg_export_content_toggle_byte0(void);
+void test_stub_kiln_cfg_export_content_ensure_zone(void);
+void test_stub_kiln_cfg_export_content_clear_zones(void);
 
 // Defined in test_safety_cfg_store.c -- flags the live safety_cfg_store cache as
 // fetched without touching its contents. kiln_cfg_store only captures the Pico
@@ -1693,6 +1695,10 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
     g_total_write_calls++;
     return true;
 }
+bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
+{
+    return zones_config_set_thermo_mask_no_save(zone_index, thermo_mask);
+}
 bool zones_config_set_ct_mask(uint8_t zone_index, uint8_t ct_mask)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
@@ -3203,9 +3209,11 @@ static void test_j7_thermo_mask_import(void)
         {4, "0", 1, true, "A6: zone 0 = channel 2, zone 1 = channel 0 (out of order) imports", true},
         {4, "0", 8, true, "A6: zone 0 = channel 2, zone 1 = J7 imports", true},
         {4, "0", 4, false, "A6: two zones on channel 2 refused", true},
-        {3, "0", 2, false, "OT-01: a multi-channel mask is refused", true},
-        {0, "0", 2, false, "OT-01: mask 0 on an active zone is refused", true},
-        {6, "0", 1, false, "OT-01: channels 1+2 in one zone refused", true},
+        {3, "0", 4, true, "OT-01 M1: a legacy multi-channel mask restores (warned)", true},
+        {0, "0", 2, true, "OT-01 M1: legacy mask 0 restores (warned)", true},
+        {6, "0", 1, true, "OT-01 M1: legacy channels 1+2 restore (warned)", true},
+        {16, "0", 2, false, "OT-01 M1: a stray bit above 3 stays refused", true},
+        {3, "0", 2, false, "OT-01 M1: a legacy mask sharing a channel with another zone stays refused", true},
         {2, "0", -2, false, "MED-1: zone 0 takes channel 1, which the untouched live zone 1 owns, refused", true},
         {8, "0", -1, false, "INFO-9: J7 zone refused while the safety peer is unknown or pre-19", false},
     };
@@ -3238,20 +3246,97 @@ static void test_j7_thermo_mask_import(void)
     s_j7_peer_ok = true;
 }
 
-/* OT-01: a backup that explicitly carries thermo_count 0 is refused even onto an unconfigured board. */
+/* OT-01 L1: thermo_count 0 with no zone entries restores (zone section skipped); with zone entries it is refused. */
 static void test_ot01_backup_thermo_count_zero_refused(void)
 {
-    TEST_SECTION("backup_import_apply -- OT-01: explicit thermo_count 0 refused (at least one zone is required)");
+    TEST_SECTION("backup_import_apply -- OT-01 L1: thermo_count 0 without zone entries restores, with entries refused");
     reset_stub_state();
     test_stub_zones_set_thermo_count(0);
     char err[200] = "";
     bool ok = test_backup_import_apply(
         "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}",
         err, sizeof(err));
-    TEST_CHECK(!ok, "thermo_count 0 refused");
+    TEST_CHECK(ok, "thermo_count 0 and no zone entries restores");
+    TEST_CHECK(g_total_write_calls == 0, "no zone written");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    err[0] = 0;
+    ok = test_backup_import_apply(
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"relay_mask\":1,\"thermo_mask\":1}]}",
+        err, sizeof(err));
+    TEST_CHECK(!ok, "thermo_count 0 plus zone entries refused");
     TEST_CHECK(strstr(err, "at least one zone is required") != NULL, "refusal text");
     TEST_CHECK(g_total_write_calls == 0, "nothing written");
     test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 M1: a legacy-mask backup restores and the plan carries a per-zone warning. */
+static void test_ot01_backup_legacy_mask_warns(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 M1: legacy zone masks restore with a per-zone warning in the plan");
+    static const char zfmt[] =
+        "{\"index\":%d,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"name\":\"Z\",\"relay_mask\":%d,\"thermo_mask\":%d,"
+        "\"cal_offset_c\":0,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    reset_stub_state();
+    s_writes[2].thermo_mask = 0;
+    char z0[1500], z1[1500], body[3400];
+    snprintf(z0, sizeof(z0), zfmt, 0, 1, 3);
+    snprintf(z1, sizeof(z1), zfmt, 1, 2, 4);
+    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[%s,%s]}", z0, z1);
+    char err[160] = "";
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "legacy multi-channel mask restores");
+    char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+    if (out != NULL) {
+        kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+        TEST_CHECK(strstr(out, "zone 1 must use exactly one thermocouple -- fix it on the zones page before firing") != NULL,
+                   "the plan warns about zone 1");
+        TEST_CHECK(strstr(out, "zone 2 must use exactly one thermocouple") == NULL, "a valid single-channel zone is not warned");
+        free(out);
+    }
+    TEST_CHECK(s_writes[0].thermo_mask == 3, "the legacy mask was committed unchanged");
+}
+
+/* OT-01 M1: a kiln slot package with thermo_count 0 is skipped with a warning; the rest of the restore proceeds. */
+static void test_ot01_backup_zero_zone_slot_skipped(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 M1: a kiln_configs slot with thermo_count 0 is skipped with a warning");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    int32_t id_a = -1;
+    char reason[160] = {0};
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Src", -1, &id_a, reason, sizeof(reason)), "setup: source slot saved");
+    test_stub_kiln_cfg_export_content_clear_zones();
+    int32_t id_b = -1;
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Pkg", -1, &id_b, reason, sizeof(reason)), "setup: zero-zone slot saved");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_b, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: zero-zone package exports");
+    test_stub_kiln_cfg_export_content_ensure_zone();
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore proceeds despite the zero-zone slot");
+        char w[160] = "";
+        TEST_CHECK(backup_import_warning_text(0, w, sizeof(w)) && strstr(w, "1 saved kiln config(s)") != NULL &&
+                       strstr(w, "thermo_count 0") != NULL,
+                   "the skipped slot is reported as a warning");
+        free(body);
+    }
+    free(pkg);
 }
 
 /* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
@@ -4893,6 +4978,7 @@ static void test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior
     // either of those setters) -- toggle that buffer's own content directly
     // via its exported test hook instead.
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
 
     // Capture that new state as a temporary slot B purely to get a real,
     // validly-hashed package JSON for it (kiln_cfg_store_export_package_json
@@ -6620,6 +6706,7 @@ static void test_kiln_configs_partial_write_set_on_mid_pass_create_failure(void)
     // name differs, which the create path already disambiguates via
     // kiln_cfg_unique_name()), so only ONE distinct identity is needed.
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
     int32_t id_src = -1;
     char reason[160] = {0};
     int32_t active_before_src = kiln_cfg_store_get_active_id();
@@ -6649,6 +6736,7 @@ static void test_kiln_configs_partial_write_set_on_mid_pass_create_failure(void)
     // setup (found by inspecting a DEBUG dump showing both creates as
     // spurious no-op successes despite the store genuinely being full).
     test_stub_kiln_cfg_export_content_toggle_byte0();
+    test_stub_kiln_cfg_export_content_ensure_zone();
 
     // Fill the board to exactly ONE free slot left.
     kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
@@ -8113,6 +8201,8 @@ void run_test_backup_import(void)
     test_sheath_tau_optional_and_bounded();
     test_j7_thermo_mask_import();
     test_ot01_backup_thermo_count_zero_refused();
+    test_ot01_backup_legacy_mask_warns();
+    test_ot01_backup_zero_zone_slot_skipped();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
