@@ -639,7 +639,7 @@ static void test_context_zone_blocks_a4_b4(void)
     for (int i = 0; i < 3; i++) {
         s_stub_readings[i].channel = (uint8_t)i;
         s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
-        s_stub_readings[i].fault_status = (uint8_t)(0x10u << i);
+        s_stub_readings[i].fault_status = (uint8_t)((i == 2) ? 0x08u : (0x10u << i)); /* never 0x43: those make thermo_reading_ok false */
         s_stub_readings[i].stale = false;
     }
     s_stub_reading_count = 3;
@@ -657,7 +657,7 @@ static void test_context_zone_blocks_a4_b4(void)
                s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK, "context frame encodes and decodes");
     TEST_CHECK(ctx.zone_count >= 2, "context carries zones");
     const kilnlink_zone_context_t *z0 = &ctx.zones[0], *z1 = &ctx.zones[1];
-    TEST_CHECK(z0->tc_fault == 0x40u, "zone 0 tc_fault comes from channel 2 (its thermo_mask), not channel 0");
+    TEST_CHECK(z0->tc_fault == 0x08u, "zone 0 tc_fault comes from channel 2 (its thermo_mask), not channel 0");
     TEST_CHECK((z0->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && z0->measured_c == 102.0f,
                "zone 0 measured from channel 2");
     TEST_CHECK(link.context_sample_counter[0] >= 1u && z0->sample_counter >= 1u,
@@ -792,11 +792,11 @@ static void test_context_zone_blocks_review_lows(void)
     s_stub_tmask[1] = 0x01u;
     s_stub_readings[1].channel = 7u; /* no reading for channel 1 */
     s_stub_readings[0].fault_status = 0u;
-    s_stub_readings[2].fault_status = 0x40u;
+    s_stub_readings[2].fault_status = 0x08u;
     safety_build_and_send_context(&link);
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
-    TEST_CHECK(ctx.zones[0].tc_fault == 0x40u, "LOW-4: the channel that has a reading supplies the fault");
+    TEST_CHECK(ctx.zones[0].tc_fault == 0x08u, "LOW-4: the channel that has a reading supplies the fault");
     TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: a mask channel with no reading is not fresh -> counter holds");
     s_stub_readings[1].channel = 1u;
 
