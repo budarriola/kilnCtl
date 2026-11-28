@@ -1926,7 +1926,7 @@ Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded 
 
 - [x] WP-0: kilnlink protocol 19, `KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC`, Pico S2 setpoint rule. Landed, host-tested, bench pending.
 - [ ] A1-A4: a zone may use the Pico's J7 safety thermocouple (virtual channel 3, cal pass-through, J7 entry sent not-working to the Pico). (A4 context entry landed, host-tested; A1-A3 pending)
-- [ ] A5: UI, LCD and docs for J7 zones.
+- [x] A5: UI (zones page J7 choice + zone graphic), LCD temperature page, docs (SAFETY_CASE J7 section). Setup wizard, main page, readiness/dashboard channel labels still show channels only.
 - [x] B1+B5: refuse two zones sharing a relay; zones page labels and K4 note.
 - [x] B2: ESP CT sweep derives ownership per relay.
 - [x] B3: Pico CT ownership accepts relay ids 0..3. Landed, host-tested, bench pending (ESP sweep derivation is B2).

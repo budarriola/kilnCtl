@@ -1653,7 +1653,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             /* A1/A3: one J7 zone at most, with no ESP-side calibration offset. */
             if (zc->has_cal && zc->cal_offset_c != 0.0f) {
                 snprintf(err_msg, err_cap,
-                        "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone",
+                        "zone tuning entry %u: cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
                         (unsigned)zone_candidate_count);
                 return false;
             }

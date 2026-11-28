@@ -747,3 +747,22 @@ Reviewed section by section (§1–§10) against this file's claims above.
 all, a hardware jig for S9's welded-contactor case — it is the guard this
 document's own evidence table is thinnest on, and the one the system's whole
 trip-ineffective story depends on.
+
+## Zone J7 safety thermocouple as a control sensor (ZONE_SENSOR_RELAY_FLEX_PLAN A1-A5)
+
+A zone's `thermo_mask` is either ESP MAX31856 channels (bits 0..2) or exactly bit 3 =
+`THERMO_MASK_SAFETY_TC`, the safety processor's own J7 thermocouple. Rules, enforced in every
+validator and converter (`persist/zones_thermo_mask.h` is the single copy):
+
+- J7 is never mixed with an ESP channel in one zone, and at most one zone may use it. Bit 3 does not
+  widen `thermo_count`.
+- The ESP reads J7 as virtual snapshot channel 3 (`thermo_channels_read`), valid only when the link is
+  up, the peer speaks protocol >= 19, TEMP_VALID is set, NOT_INSTALLED and INJECTED are clear, the value
+  is finite and `age_ms <= MAX31856_CONTROL_MAX_AGE_MS`. Anything else is a sensor fault for that zone,
+  handled like a faulted channel.
+- No per-zone calibration: `cal_offset_c` must be 0 on a J7 zone (POST, import and setters refuse), the
+  reading passes through `zones_config_apply_cal` unchanged, and the zone's tc_type is the global
+  `safety_tc_type`. Calibrate J7 on the safety processor.
+- Residual risk: control and the Pico's over-temperature check (S1/S2/S10) then share ONE sensor, so a
+  fault in it is common-cause. The zones page says so next to the choice. The safety processor's own
+  limits are unchanged and still independent of the ESP's decision to use J7 for control.

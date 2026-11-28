@@ -3508,12 +3508,13 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
     owned = 0
     zsummary = []
     no_tc_zones: List[int] = []
+    j7_zones: List[int] = []
     for i in range(tc):
         z = zones[i]
         if not isinstance(z, dict):
             problems.append(f"zones[{i}] is not an object")
             continue
-        for key, lo, hi in (("relay_mask", 0, 15), ("thermo_mask", 0, 7),
+        for key, lo, hi in (("relay_mask", 0, 15), ("thermo_mask", 0, 8),
                             ("ct_mask", 0, 7), ("zone_type", 0, 1)):
             v = z.get(key)
             if not _int(v) or not lo <= v <= hi:
@@ -3521,7 +3522,10 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
         if _int(z.get("relay_mask")):
             owned |= z["relay_mask"] & 0xF
         tm = z.get("thermo_mask")
-        if _int(tm) and 0 <= tm <= 7:
+        if _int(tm) and tm == 8:
+            # J7 safety thermocouple as the zone sensor: exactly bit 3, never mixed with channels.
+            j7_zones.append(i)
+        elif _int(tm) and 0 <= tm <= 7:
             if tm & ~((1 << tc) - 1):
                 problems.append(
                     f"zones[{i}].thermo_mask {tm} has a bit outside thermo_count {tc} "
@@ -3530,6 +3534,8 @@ def judge_web_zone_graphic(status: Optional[int], body: Any) -> CaseResult:
             if tm == 0:
                 no_tc_zones.append(i)
         zsummary.append({k: z.get(k) for k in ("relay_mask", "thermo_mask", "ct_mask", "zone_type")})
+    if len(j7_zones) > 1:
+        problems.append(f"zones {j7_zones} all use the safety thermocouple (J7); at most one may")
     declared = body.get("relay_zone_owned_mask")
     if not _int(declared):
         problems.append(f"relay_zone_owned_mask {declared!r} is not an integer")

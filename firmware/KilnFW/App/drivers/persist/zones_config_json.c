@@ -423,7 +423,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
                 return false;
             }
             if (z->cal_offset_c != 0.0f) {
-                *err_reason = "zone cal_offset_c must be 0 on a safety thermocouple (J7) zone";
+                *err_reason = "zone cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)";
                 return false;
             }
         }

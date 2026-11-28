@@ -952,6 +952,27 @@ class WebZone14Test(unittest.TestCase):
         self.assertEqual(result.verdict, Verdict.FAIL)
         self.assertIn("zones[0].thermo_mask", result.reason)
 
+    def test_j7_safety_thermocouple_zone_passes(self):
+        body = _zones_body()
+        body["zones"][1]["thermo_mask"] = 8
+        result, _ = self._run(body)
+        self.assertEqual(result.verdict, Verdict.PASS, result.reason)
+
+    def test_j7_mixed_with_channel_fails(self):
+        body = _zones_body()
+        body["zones"][1]["thermo_mask"] = 9
+        result, _ = self._run(body)
+        self.assertEqual(result.verdict, Verdict.FAIL)
+        self.assertIn("zones[1].thermo_mask", result.reason)
+
+    def test_two_j7_zones_fail(self):
+        body = _zones_body()
+        body["zones"][0]["thermo_mask"] = 8
+        body["zones"][1]["thermo_mask"] = 8
+        result, _ = self._run(body)
+        self.assertEqual(result.verdict, Verdict.FAIL)
+        self.assertIn("J7", result.reason)
+
     def test_empty_config_is_inconclusive(self):
         result, _ = self._run(_zones_body(thermo_count=0, zones=[], relay_zone_owned_mask=0))
         self.assertEqual(result.verdict, Verdict.INCONCLUSIVE)
@@ -961,7 +982,7 @@ class WebZone14Test(unittest.TestCase):
         self.assertEqual(result.verdict, Verdict.FAIL)
 
     def test_mask_ranges_fail(self):
-        for key, bad in (("relay_mask", 16), ("relay_mask", -1), ("thermo_mask", 8),
+        for key, bad in (("relay_mask", 16), ("relay_mask", -1), ("thermo_mask", 16),
                          ("ct_mask", 8), ("ct_mask", -1)):
             body = _zones_body()
             body["zones"][0][key] = bad

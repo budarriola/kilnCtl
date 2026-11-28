@@ -240,7 +240,18 @@ static void refresh_cb(lv_timer_t *timer)
         /* ch->stale is the shared user-facing rule (older than
          * KILN_TEMP_STALE_AGE_MS), not the driver's per-poll flag -- see
          * dashboard_http.h. "--" is the honest answer for a stale reading. */
-        if (ch && ch->valid && !ch->stale) {
+        uint8_t zone_tmask = 0;
+        if (zones_config_get_thermo_mask(zi, &zone_tmask) && zones_thermo_mask_is_safety_tc(zone_tmask)) {
+            /* A5: this zone's sensor is the safety processor's J7 thermocouple, not channel zi
+             * (the legacy zone==channel mapping above would show an unrelated, unused channel). */
+            if (ds.safety_temp_valid) {
+                snprintf(buf, sizeof(buf), "J7 %.1f %s",
+                         (double)unit_pref_convert(ds.safety_temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
+                         unit_pref_suffix(ds.temp_unit));
+            } else {
+                snprintf(buf, sizeof(buf), "J7 -- %s", unit_pref_suffix(ds.temp_unit));
+            }
+        } else if (ch && ch->valid && !ch->stale) {
             snprintf(buf, sizeof(buf), "%.1f %s",
                      (double)unit_pref_convert(ch->temp_c, ds.temp_unit, UNIT_PREF_KIND_ABSOLUTE),
                      unit_pref_suffix(ds.temp_unit));

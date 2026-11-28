@@ -633,6 +633,19 @@ function updateRelayOverlapUi() {
 // /api/zones (there is no "ct_count" the way there's a thermo_count/
 // relay_count, per that constant's own comment).
 var ZONE_CT_CHANNEL_COUNT = 3;
+/* A5: the J7 safety-thermocouple box is exclusive with this zone's channel boxes and with every
+ * other zone's J7 box (the same two rules the server enforces); ticking a channel box clears J7. */
+function kzChanTick(cb) {
+  var blk = cb.closest('[data-index]');
+  if (cb.checked && blk) blk.querySelectorAll('.j7bit').forEach(function (o) { o.checked = false; });
+}
+function kzJ7Exclusive(cb) {
+  var blk = cb.closest('[data-index]');
+  if (cb.checked) {
+    if (blk) blk.querySelectorAll('.thermobit').forEach(function (o) { if (o !== cb) o.checked = false; });
+    document.querySelectorAll('.j7bit').forEach(function (o) { if (o !== cb) o.checked = false; });
+  }
+}
 
 /* Kiln graphic: one glowing ring per configured zone, z0 TOP to z2 BOTTOM,
    annotated with that zone's heaters, thermocouple channels and CT.
@@ -684,6 +697,8 @@ function kgMask(zone, key) {
   if (!kgKnown(zone, key) || typeof zone[key] !== 'number') {
     return { state: 'unknown', bits: [], text: '?' };
   }
+  /* A5: thermo_mask exactly bit 3 is the safety processor's J7 thermocouple, not an ESP channel. */
+  if (key === 'thermo_mask' && zone[key] === 8) return { state: 'set', bits: [], text: 'J7' };
   var bits = kgBits(zone[key]);
   if (bits.length === 0) return { state: 'none', bits: [], text: 'none' };
   return { state: 'set', bits: bits, text: bits.join(', ') };
@@ -1331,9 +1346,19 @@ function zoneBlock(z, i, relayCount, thermoCount) {
   var thermoHtml = '';
   for (var tch = 0; tch < thermoCount; tch++) {
     var tchecked = (thermoMask & (1 << tch)) ? ' checked' : '';
-    thermoHtml += '<label><input type="checkbox" class="thermobit" data-bit="' + tch + '"' + tchecked + '> ' +
+    thermoHtml += '<label><input type="checkbox" class="thermobit" data-bit="' + tch + '" onchange="kzChanTick(this)"' + tchecked + '> ' +
                   'Channel ' + tch + '</label>';
   }
+  /* ZONE_SENSOR_RELAY_FLEX_PLAN A5: the safety processor's own J7 thermocouple as this zone's
+   * sensor (thermo_mask bit 3). Exclusive with the channel boxes and with other zones' J7 (the
+   * server refuses both); the shared-sensor warning is the point of the choice, so it is shown. */
+  var j7Checked = ((thermoMask & 8) === 8) ? ' checked' : '';
+  thermoHtml += '<label class="j7opt"><input type="checkbox" class="thermobit j7bit" data-bit="3"' + j7Checked +
+                ' onchange="kzJ7Exclusive(this)"> Safety thermocouple (J7)</label>' +
+                '<div class="hint j7warn">Control and the safety processor\'s over-temperature check then read the same ' +
+                'sensor, so a fault in it affects both. Calibrate it on the safety processor, not here. ' +
+                'Needs safety processor firmware v19 or later; on an older one this zone reads as a sensor fault ' +
+                '(update it first).</div>';
   /* 2026-08-27, zones_http.c's ZONES_CFG_VERSION 5->6: which of the safety
      processor's fixed 3 current-sense channels feed this zone's live-current
      readout. Fixed count -- unlike thermobits above, NOT bounded by
