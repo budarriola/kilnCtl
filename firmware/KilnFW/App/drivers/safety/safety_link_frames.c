@@ -594,7 +594,12 @@ void safety_build_and_send_context(SafetyLinkClass *link)
     bool any_zone_faulted = (pstat->state == PROFILE_EXEC_FAULTED);
     bool heat_requested = false;
 
-    uint8_t zone_count = thermo_bus ? (uint8_t)MAX31856_CHANNEL_COUNT : 0u;
+    /* LOW-1: without a thermo bus there is still a zone config; send its zones (MEASURED_VALID clear) so a v19 Pico
+     * keeps the per-zone RELAY_ON it needs for S14/S15. */
+    const uint8_t cfg_thermo_count = zones_config_get_thermo_count();
+    uint8_t zone_count = thermo_bus ? (uint8_t)MAX31856_CHANNEL_COUNT
+                                    : (cfg_thermo_count < MAX31856_CHANNEL_COUNT ? cfg_thermo_count
+                                                                                 : (uint8_t)MAX31856_CHANNEL_COUNT);
     if (zone_count > KILNLINK_CONTEXT_MAX_ZONES) {
         zone_count = KILNLINK_CONTEXT_MAX_ZONES; /* defensive; the two constants agree today */
     }
@@ -604,30 +609,47 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         kilnlink_zone_context_t *z = &ctx.zones[i];
         z->zone_index = i;
 
-        /* A4: zone's own thermo_mask picks the channel for tc_type / fault /
-         * sample freshness (lowest channel in the mask that has a reading, else
-         * the lowest bit; identity mask == channel i). Never blindly channel i. */
-        uint8_t zone_tmask = (uint8_t)(1u << i);
-        (void)zones_config_get_thermo_mask(i, &zone_tmask);
+        /* A4/A6: the zone's own thermo_mask names its channels (tc_type / fault / freshness); never channel i.
+         * LOW-2: a zone at or beyond thermo_count has NO channel and NO relay (masks 0), never the identity mask. */
+        uint8_t zone_tmask = 0u;
+        if (i < cfg_thermo_count) {
+            zone_tmask = (uint8_t)(1u << i);
+            (void)zones_config_get_thermo_mask(i, &zone_tmask);
+        }
         const bool zone_safety_tc = (zone_tmask == THERMO_MASK_SAFETY_TC);
+        /* Representative channel (tc_type): the first mask channel that has a reading, else the first mask channel
+         * (separate have_fallback flag so a later channel never displaces the first set bit; LOW-4). tc_fault is
+         * the OR over every mask channel; the counter advances only when EVERY mask channel is fresh (LOW-3). */
         uint8_t rep_ch = i;
-        const MAX31856Reading *reading = NULL;
+        bool have_rep = false, have_fallback = false, all_fresh = (zone_tmask != 0u) && !zone_safety_tc;
+        uint8_t fault_or = 0u;
         if (!zone_safety_tc) {
-            bool have_rep = false;
-            for (uint8_t b = 0; b < 8u && !have_rep; b++) {
+            for (uint8_t b = 0; b < MAX31856_CHANNEL_COUNT; b++) {
                 if (!(zone_tmask & (1u << b))) {
                     continue;
                 }
-                if (!have_rep && rep_ch == i && b != i) {
-                    rep_ch = b; /* lowest set bit as fallback */
+                if (!have_fallback) {
+                    rep_ch = b;
+                    have_fallback = true;
                 }
+                const MAX31856Reading *rd = NULL;
                 for (size_t r = 0; r < reading_count; r++) {
                     if (readings[r].channel == b) {
-                        reading = &readings[r];
-                        rep_ch = b;
-                        have_rep = true;
+                        rd = &readings[r];
                         break;
                     }
+                }
+                if (rd == NULL) {
+                    all_fresh = false;
+                    continue;
+                }
+                fault_or |= rd->fault_status;
+                if (rd->stale) {
+                    all_fresh = false;
+                }
+                if (!have_rep) {
+                    rep_ch = b;
+                    have_rep = true;
                 }
             }
         }
@@ -636,25 +658,33 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         }
         bool zone_meas_valid = false;
         float zone_meas_c = NAN;
-        if (!zone_safety_tc) {
+        if (!zone_safety_tc && zone_tmask != 0u) {
             zone_meas_c = thermo_zone_raw_from_readings(readings, reading_count, zone_tmask, &zone_meas_valid);
         }
 
         MAX31856Config cfg;
         memset(&cfg, 0, sizeof(cfg));
-        MAX31856Class *ch = zone_safety_tc ? NULL : MAX31856_bus_channel(thermo_bus, rep_ch);
+        MAX31856Class *ch = (zone_safety_tc || zone_tmask == 0u) ? NULL : MAX31856_bus_channel(thermo_bus, rep_ch);
         if (ch) {
             (void)MAX31856_get_config(ch, &cfg);
         }
         z->tc_type = cfg.tc_type;
+        if (zone_safety_tc) {
+            /* LOW-5: a J7 zone carries the safety processor's own thermocouple type and a constant counter (it
+             * never depends on whichever channel index happens to equal the zone index). */
+            uint8_t stype = 0u;
+            if (zones_config_get_safety_tc_type(&stype)) {
+                z->tc_type = stype;
+            }
+        }
 
         bool measured_valid = zone_meas_valid;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
-        z->tc_fault = reading ? reading->fault_status : 0u;
-        if (reading && !reading->stale) {
-            link->context_sample_counter[rep_ch]++;
+        z->tc_fault = fault_or;
+        if (all_fresh) {
+            link->context_sample_counter[i]++;
         }
-        z->sample_counter = link->context_sample_counter[zone_safety_tc ? i : rep_ch];
+        z->sample_counter = zone_safety_tc ? 0u : link->context_sample_counter[i];
         if (zone_safety_tc) {
             z->flags |= KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC;
         }
@@ -662,8 +692,11 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         bool zone_active = pstat->zones[i].active;
         /* B4: RELAY_ON from the Pico-visible relay mask (the one choke point)
          * against the zone's relay_mask, not the executor's commanded flag. */
-        uint8_t zone_rmask = (uint8_t)(1u << i);
-        (void)zones_config_get_relay_mask(i, &zone_rmask);
+        uint8_t zone_rmask = 0u; /* LOW-2: beyond thermo_count there is no relay either */
+        if (i < cfg_thermo_count) {
+            zone_rmask = (uint8_t)(1u << i);
+            (void)zones_config_get_relay_mask(i, &zone_rmask);
+        }
         bool zone_relay_on = (relay_now_mask & zone_rmask) != 0u;
         bool zone_faulted = pstat->zones[i].faulted;
         /* profile_executor.c: "each active zone runs its own independent

@@ -111,6 +111,9 @@ esp_err_t thermo_owner_command_read_all(MAX31856Reading *out, size_t max_reading
     return ESP_OK;
 }
 static uint8_t s_stub_tmask[8];  /* 0 = identity */
+static uint8_t s_stub_thermo_count = 3;
+static uint8_t s_stub_safety_tc_type = 0;
+uint8_t zones_config_get_thermo_count(void) { return s_stub_thermo_count; }
 static uint8_t s_stub_rmask[8];  /* 0 = identity */
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 {
@@ -118,7 +121,7 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
     if (out_mask) *out_mask = s_stub_rmask[zone_index] ? s_stub_rmask[zone_index] : (uint8_t)(1u << zone_index);
     return true;
 }
-bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { (void)out_tc_type; return false; }
+bool zones_config_get_safety_tc_type(uint8_t *out_tc_type) { if (out_tc_type) *out_tc_type = s_stub_safety_tc_type; return true; }
 bool zones_config_is_valid(void) { return true; }
 /* AUDIT_THERMOCOUPLE LOW-1: the context frame now resolves each zone through its thermo mask.
  * Identity mask stub (zone i -> channel i); the mask-mean logic itself is covered in
@@ -649,8 +652,8 @@ static void test_context_zone_blocks_a4_b4(void)
     TEST_CHECK(z0->tc_fault == 0x40u, "zone 0 tc_fault comes from channel 2 (its thermo_mask), not channel 0");
     TEST_CHECK((z0->flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && z0->measured_c == 102.0f,
                "zone 0 measured from channel 2");
-    TEST_CHECK(link.context_sample_counter[2] >= 1u && link.context_sample_counter[0] == 0u && z0->sample_counter >= 1u,
-               "zone 0 sample counter increments on channel 2, not channel 0");
+    TEST_CHECK(link.context_sample_counter[0] >= 1u && z0->sample_counter >= 1u,
+               "zone 0 sample counter is per ZONE and advances when its mask channel (2) is fresh");
     TEST_CHECK(z0->flags & KILNLINK_ZONE_FLAG_RELAY_ON,
                "zone 0 RELAY_ON from relay_mask & Pico relay mask although executor flag is clear");
     TEST_CHECK(!(z1->flags & KILNLINK_ZONE_FLAG_RELAY_ON), "zone 1 relay 1 off -> RELAY_ON clear");
@@ -664,6 +667,104 @@ static void test_context_zone_blocks_a4_b4(void)
     memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
     s_stub_reading_count = 0;
     s_stub_relay_shadow = 0;
+}
+
+static void test_context_zone_blocks_review_lows(void)
+{
+    TEST_SECTION("review LOW-1..5: beyond-thermo_count zones carry no mask, multi-bit fault OR / freshness, first-bit fallback, "
+                 "J7 constant counter and safety tc_type, no-bus zone entries");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+    }
+    s_stub_reading_count = 3;
+    kilnlink_context_t ctx;
+
+    /* LOW-2: 2-zone kiln, relay 3 in zone 0 mask; zone 2 (beyond thermo_count) must not get RELAY_ON. */
+    s_stub_thermo_count = 2;
+    s_stub_rmask[0] = 0x05u; /* relays 1 and 3 */
+    s_stub_rmask[1] = 0x02u;
+    s_stub_relay_shadow = 0x04u; /* relay 3 on */
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK,
+               "LOW-2: frame decodes");
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_RELAY_ON) != 0u, "LOW-2: zone 0 owns relay 3 -> RELAY_ON");
+    TEST_CHECK(!(ctx.zones[2].flags & KILNLINK_ZONE_FLAG_RELAY_ON), "LOW-2: zone 2 beyond thermo_count never RELAY_ON");
+    TEST_CHECK(!(ctx.zones[2].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[2].tc_fault == 0u,
+               "LOW-2: zone 2 has no channel (no measurement, no fault)");
+
+    /* LOW-3: multi-bit mask 0x03: tc_fault ORs both channels; counter advances only when BOTH are fresh. */
+    s_stub_thermo_count = 3;
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_relay_shadow = 0;
+    s_stub_tmask[0] = 0x03u;
+    s_stub_tmask[1] = 0x04u;
+    s_stub_readings[0].fault_status = 0x10u;
+    s_stub_readings[1].fault_status = 0x20u;
+    memset(link.context_sample_counter, 0, sizeof(link.context_sample_counter));
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].tc_fault == 0x30u, "LOW-3: tc_fault is the OR over every channel in the mask");
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: both channels fresh -> counter advances");
+    s_stub_readings[1].stale = true;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one stale channel in the mask -> counter holds");
+    s_stub_readings[1].stale = false;
+
+    /* LOW-4: mask 0x06 where channel 1 has no reading: the channel that does have one supplies the fault. */
+    s_stub_tmask[0] = 0x06u;
+    s_stub_tmask[1] = 0x01u;
+    s_stub_readings[1].channel = 7u; /* no reading for channel 1 */
+    s_stub_readings[0].fault_status = 0u;
+    s_stub_readings[2].fault_status = 0x40u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].tc_fault == 0x40u, "LOW-4: the channel that has a reading supplies the fault");
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: a mask channel with no reading is not fresh -> counter holds");
+    s_stub_readings[1].channel = 1u;
+
+    /* LOW-5: J7 on zone 1 while channel 1 is read by zone 0: constant counter 0, safety tc_type. */
+    s_stub_tmask[0] = 0x02u;
+    s_stub_tmask[1] = THERMO_MASK_SAFETY_TC;
+    s_stub_safety_tc_type = 4u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[1].sample_counter == 0u && (ctx.zones[1].flags & KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC),
+               "LOW-5: J7 counter is constant even though another zone uses channel 1");
+    TEST_CHECK(ctx.zones[1].tc_type == 4u, "LOW-5: J7 entry carries the safety tc_type");
+
+    /* LOW-1: no thermo bus -> the configured zones are still sent, MEASURED_VALID clear, RELAY_ON kept. */
+    link.context_thermo_bus = NULL;
+    s_stub_thermo_count = 2;
+    s_stub_tmask[0] = 0x01u;
+    s_stub_tmask[1] = 0x02u;
+    s_stub_rmask[0] = 0x04u;
+    s_stub_rmask[1] = 0x02u;
+    s_stub_relay_shadow = 0x04u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zone_count == 2u, "LOW-1: no bus -> the configured zones (2) are sent, not zero");
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW-1: MEASURED_VALID clear without a bus");
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_RELAY_ON) != 0u, "LOW-1: per-zone RELAY_ON still sent");
+
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_reading_count = 0;
+    s_stub_relay_shadow = 0;
+    s_stub_thermo_count = 3;
+    s_stub_safety_tc_type = 0;
 }
 
 static void test_apply_status_accepts_v1_and_v2_lengths(void)
@@ -4170,6 +4271,7 @@ int main(void)
     test_apply_status_v3_tc_config_reasserted();
     test_apply_status_v3_active_slot();
     test_context_zone_blocks_a4_b4();
+    test_context_zone_blocks_review_lows();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();
     test_apply_status_ignores_peer_link_up_and_fault_bits();
