@@ -359,6 +359,10 @@ def stage_backup_roundtrip(session, args) -> pv.StageReport:
     except BenchSessionError as exc:
         return pv.StageReport(name="backup_roundtrip", passed=False, error=str(exc),
                               duration_s=time.monotonic() - t0)
+    # A dry run must never write the real (gitignored) backup into config_presets/, where the
+    # preset lister would pick it up as a bogus preset: keep it beside the report instead.
+    if args.dry_run and args.backup_path and os.path.abspath(args.backup_path) == os.path.abspath(DEFAULT_BACKUP_PATH):
+        args.backup_path = os.path.join(args.report_dir, "dry_run_backup.json")
     if args.backup_path:
         os.makedirs(os.path.dirname(args.backup_path) or ".", exist_ok=True)
         with open(args.backup_path, "w", encoding="utf-8") as fh:

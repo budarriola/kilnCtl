@@ -262,7 +262,7 @@ class BackupImportRefusalTest(_Base):
     def test_500_partial_write_fails_loud(self):
         result = self._run(500, "kiln_configs committed, profiles failed")
         self.assertIn("FAILED", result)
-        self.assertIn("PARTIAL", result)
+        self.assertIn("MAY have been applied", result)
         self.assertNotIn("ok - restored", result)
 
     def test_500_bare_out_of_memory_is_not_a_partial_write(self):
