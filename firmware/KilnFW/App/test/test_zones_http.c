@@ -10305,11 +10305,18 @@ static void test_zone_sweep_hw_read_temp_filters_bad_fault_bits(void)
     // A fault bit OUTSIDE the 0x01/0x02/0x40 mask must not be treated as bad
     // -- proves this isn't just "any nonzero fault_status invalidates".
     reset_test_thermo_readings();
-    set_test_thermo_reading(0, 500.0f, false, 0x80u);
+    set_test_thermo_reading(0, 500.0f, false, 0x04u);
     c = NAN; valid = false;
     zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
     TEST_CHECK(valid && fabsf(c - 500.0f) < 0.01f,
-              "a fault bit outside 0x01/0x02/0x40 does not invalidate the reading");
+              "a fault bit outside 0x01/0x02/0x40/0x80 does not invalidate the reading");
+
+    // ZR-15: CJRANGE (0x80) with a finite temperature is invalid too.
+    reset_test_thermo_readings();
+    set_test_thermo_reading(0, 500.0f, false, 0x80u);
+    c = NAN; valid = true;
+    zone_sweep_hw_read_temp(NULL, 0, &c, &valid);
+    TEST_CHECK(!valid, "fault_status 0x80 (CJRANGE) set -> invalid");
 
     // Recovery: clearing the fault bit on a later poll reads valid again --
     // the filter is per-poll, not a latch.
