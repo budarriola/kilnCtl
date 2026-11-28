@@ -38,7 +38,7 @@ extern "C" {
 
 #define FAKE_SPI_MAX_BUSES        4
 #define FAKE_SPI_MAX_DEVICES      8
-#define FAKE_SPI_TRANSFER_LOG_CAP 64
+#define FAKE_SPI_TRANSFER_LOG_CAP 512
 #define FAKE_SPI_MAX_TX_BYTES     256
 #define FAKE_SPI_MAX_RX_BYTES     256
 /* Max number of distinct scripted rx responses queued per device -- each

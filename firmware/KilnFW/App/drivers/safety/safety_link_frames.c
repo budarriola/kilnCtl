@@ -653,7 +653,7 @@ void safety_build_and_send_context(SafetyLinkClass *link)
                 }
                 /* ZR-05/ZR-11: a one-shot channel has no age rule in thermo_reading_ok, so for it .stale is the
                  * only freshness. Judged per channel: a stale one-shot drops out of the mean and holds the counter
-                 * but does not take a healthy sibling channel's value away from the Pico. */
+                 * but does not take a stale sibling's value away. An OPEN/fault-bit channel still drops the whole zone via tc_fault (KNOWN_ISSUES ZR-28). */
                 bool ch_ok = thermo_reading_ok(rd) && (rd->continuous || !rd->stale);
                 if (!ch_ok) {
                     all_fresh = false;

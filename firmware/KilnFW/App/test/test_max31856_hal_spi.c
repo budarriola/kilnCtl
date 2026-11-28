@@ -307,7 +307,7 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     script_cfg_readback(ch, 0x00u, 0x03u, 0xFFu);
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, "mismatch after an SPI error still confirms (suspect survived the error) -> reconfigured");
     TEST_CHECK(ch->live_mismatch_count == 1u, "mismatch counted");
-    TEST_CHECK(fake_spi_transfer_count() == n + 1 + 4, "one read-back plus stop/CR1/MASK/CR0 writes");
+    TEST_CHECK(fake_spi_transfer_count() == n + 1 + 4 + 1, "one read-back plus stop/CR1/MASK/CR0 writes plus the ZR-23 DRDY release read");
     const fake_spi_transfer_record_t *last = fake_spi_transfer(n + 4);
     TEST_CHECK(last && last->tx[0] == (0x80u | MAX31856_REG_CR0) && last->tx[1] == c0,
                "final write restores CR0 (CMODE back on) from the shadow");
@@ -343,15 +343,58 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, "MASK mismatch confirmed -> reconfigured");
 }
 
-/* ZR-14b/17/19: a failed step-2 (skip=1) or step-3 (skip=2) write does not
- * deinit; the reading is not ok at once and live_check repairs the part. */
-static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int skip,
-                                   uint8_t live_cr0, uint8_t live_cr1, const char *tag)
+/* Hardware model for ~DRDY: reading the temperature registers (a CJTH burst
+ * read) releases it, a CR0 write does not. Applies every CJTH read made since
+ * transfer index `mark` to the provider's flag. */
+static void drdy_hw_model(size_t mark)
+{
+    for (size_t i = mark; i < fake_spi_transfer_count(); ++i) {
+        const fake_spi_transfer_record_t *rec = fake_spi_transfer(i);
+        if (rec && rec->tx_len >= 1 && rec->tx[0] == MAX31856_REG_CJTH) {
+            s_drdy_asserted = false;
+        }
+    }
+}
+
+/* Value of the last register WRITE (address bit 7 set) to `reg` since `mark`;
+ * returns -1 if none. out_last_reg gets the register of the very last write. */
+static int last_write_since(size_t mark, uint8_t reg, int *out_last_reg)
+{
+    int val = -1;
+    if (out_last_reg) *out_last_reg = -1;
+    for (size_t i = mark; i < fake_spi_transfer_count(); ++i) {
+        const fake_spi_transfer_record_t *rec = fake_spi_transfer(i);
+        if (rec && rec->tx_len >= 2 && (rec->tx[0] & 0x80u)) {
+            if (out_last_reg) *out_last_reg = (int)(rec->tx[0] & 0x7Fu);
+            if ((rec->tx[0] & 0x7Fu) == reg) val = rec->tx[1];
+        }
+    }
+    return val;
+}
+
+static bool wrote_cmode_since(size_t mark)
+{
+    for (size_t i = mark; i < fake_spi_transfer_count(); ++i) {
+        const fake_spi_transfer_record_t *rec = fake_spi_transfer(i);
+        if (rec && rec->tx_len >= 2 && rec->tx[0] == (0x80u | MAX31856_REG_CR0) &&
+            (rec->tx[1] & MAX31856_CR0_CMODE)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ZR-14b/17/19/23/24: a failed step-2 or step-3 write does not deinit; the
+ * reading is not ok at once and live_check repairs the part. Transfer index of
+ * the failing write: step 1 = 0, DRDY release read = 1, step 2 = 2, step 3 = 3.
+ * `new_cr1` is the CR1 the failed configure intended. */
+static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int skip, bool auto_convert,
+                                   uint8_t live_cr0, uint8_t live_cr1, uint8_t new_cr1, const char *tag)
 {
     char msg[96];
     MAX31856Config cfg;
     MAX31856_config_default(&cfg);
-    cfg.auto_convert = true;
+    cfg.auto_convert = auto_convert;
     cfg.tc_type = 1; /* differs from whatever was configured before */
     fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, skip, 10);
     snprintf(msg, sizeof(msg), "%s: write failure is reported", tag);
@@ -359,39 +402,100 @@ static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int
     fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
     snprintf(msg, sizeof(msg), "%s: channel not deinit'd", tag);
     TEST_CHECK(ch->lock != NULL && ch->dev_attached, msg);
+    snprintf(msg, sizeof(msg), "%s: cr1 shadow is the intended CR1", tag);
+    TEST_CHECK(ch->cr1_shadow == new_cr1, msg);
+    snprintf(msg, sizeof(msg), "%s: cr0 shadow is the intended CR0", tag);
+    TEST_CHECK(((ch->cr0_shadow & MAX31856_CR0_CMODE) != 0) == auto_convert, msg);
+    TEST_CHECK(ch->cfg_unconfirmed, "ZR-24: configuration flagged unconfirmed");
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) != ESP_OK, "ZR-24: trigger_one_shot refused while unconfirmed");
 
     MAX31856Reading r;
     s_drdy_asserted = false; /* a stopped/unconfirmed part asserts no new data */
     script_temp_burst(ch);
     TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK, "read after failed configure");
-    snprintf(msg, sizeof(msg), "%s: reads not ok, age UNKNOWN", tag);
-    TEST_CHECK(!thermo_reading_ok(&r) && r.age_ms == MAX31856_READING_AGE_UNKNOWN, msg);
+    snprintf(msg, sizeof(msg), "%s: reads not ok, age UNKNOWN, stale", tag);
+    TEST_CHECK(!thermo_reading_ok(&r) && r.age_ms == MAX31856_READING_AGE_UNKNOWN && r.stale, msg);
     TEST_CHECK(ch->has_good_result == false, "no good result after failure");
 
-    /* live_check: mismatch -> suspect -> confirmed -> rewrite succeeds. */
-    uint32_t t = 100000u + (uint32_t)skip * 100000u;
-    if (!ch->live_armed) {
-        (void)MAX31856_live_check(ch, t); /* only arms the cadence */
-    }
-    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
-    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
-    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_SUSPECT, "mismatch -> suspect");
-    t += MAX31856_LIVE_RECHECK_MS;
-    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
-    snprintf(msg, sizeof(msg), "%s: live_check repairs the channel", tag);
-    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, msg);
+    /* Even a fresh DRDY must not give a good result while unconfirmed. */
     s_drdy_asserted = true;
     script_temp_burst(ch);
-    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && thermo_reading_ok(&r),
-               "reads ok again after the repair");
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && !thermo_reading_ok(&r) && !ch->has_good_result,
+               "ZR-24: fresh DRDY while unconfirmed gives no good result");
+    s_drdy_asserted = false;
+
+    /* live_check: forced on the next call (no 5 s slot), suspect -> confirmed
+     * 100 ms later -> rewrite succeeds. */
+    uint32_t t = 100000u + (uint32_t)skip * 100000u;
+    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_SUSPECT,
+               "ZR-24: mismatch -> suspect on the very next call (not the 5 s slot)");
+    t += MAX31856_LIVE_RECHECK_MS;
+    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
+    s_drdy_asserted = true; /* a conversion completed under the old config */
+    size_t mark = fake_spi_transfer_count();
+    snprintf(msg, sizeof(msg), "%s: live_check repairs the channel", tag);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, msg);
+    TEST_CHECK(!ch->cfg_unconfirmed, "ZR-24: repair clears the unconfirmed flag");
+    TEST_CHECK(last_write_since(mark, MAX31856_REG_CR1, NULL) == (int)new_cr1, "repair writes the intended CR1");
+    int last_reg = -1;
+    int cr0_last = last_write_since(mark, MAX31856_REG_CR0, &last_reg);
+    if (auto_convert) {
+        snprintf(msg, sizeof(msg), "%s: repair's last write is CR0 with CMODE", tag);
+        TEST_CHECK(last_reg == MAX31856_REG_CR0 && cr0_last >= 0 && (cr0_last & MAX31856_CR0_CMODE),
+                   msg);
+    } else {
+        snprintf(msg, sizeof(msg), "%s: one-shot repair never turns CMODE on", tag);
+        TEST_CHECK(!wrote_cmode_since(mark), msg);
+    }
+    /* ZR-23: the repair issued the dummy temperature read, which releases DRDY. */
+    drdy_hw_model(mark);
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !thermo_reading_ok(&r),
+               "ZR-23: stale pre-repair conversion discarded after a repair");
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && (!auto_convert || thermo_reading_ok(&r)),
+               "reads ok again after the repair (continuous only)");
+    /* one-shot parts are never `continuous`, so ok stays false by design */
+}
+
+/* ZR-23: DRDY pending from before a (successful) tc_type change must not make
+ * the first reading afterwards fresh. */
+static void test_configure_discards_pending_drdy(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    (void)bus;
+    MAX31856Config cfg;
+    MAX31856_config_default(&cfg);
+    cfg.auto_convert = true;
+    cfg.tc_type = 3;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-23 baseline configure");
+    TEST_CHECK(!ch->cfg_unconfirmed, "successful configure leaves no unconfirmed flag");
+    s_drdy_asserted = true; /* conversion under the old type, not yet read */
+    size_t mark = fake_spi_transfer_count();
+    cfg.tc_type = 1;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "ZR-23 tc_type change");
+    bool burst = false;
+    for (size_t i = mark; i < fake_spi_transfer_count(); ++i) {
+        const fake_spi_transfer_record_t *rec = fake_spi_transfer(i);
+        if (rec && rec->tx[0] == MAX31856_REG_CJTH) burst = true;
+    }
+    TEST_CHECK(burst, "ZR-23: configure issued the DRDY-releasing temperature burst");
+    drdy_hw_model(mark);
+    MAX31856Reading r;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && r.stale && !thermo_reading_ok(&r),
+               "ZR-23: first reading after a tc_type change is not ok");
 }
 
 static void test_configure_step3_failure(MAX31856BusClass *bus, MAX31856Class *ch)
 {
-    /* step 2 fails: part holds stopped CR0 and the old CR1. */
-    configure_failure_case(bus, ch, 1, 0x00u, 0x03u, "ZR-17 step-2");
+    /* step 2 fails: part holds stopped CR0 (oc_detect MODE1 = 0x10) and the old CR1. */
+    configure_failure_case(bus, ch, 2, true, 0x10u, 0x03u, 0x01u, "ZR-17 step-2");
+    /* one-shot variant of the same failure. */
+    configure_failure_case(bus, ch, 2, false, 0x10u, 0x03u, 0x01u, "ZR-22 step-2 one-shot");
     /* step 3 fails: part holds stopped CR0 and the new CR1. */
-    configure_failure_case(bus, ch, 2, 0x00u, 0x01u, "ZR-17 step-3");
+    configure_failure_case(bus, ch, 3, true, 0x10u, 0x01u, 0x01u, "ZR-17 step-3");
 }
 
 static void test_configure_clears_good_result(MAX31856BusClass *bus, MAX31856Class *ch)
@@ -524,6 +628,7 @@ int main(void)
     test_zone_helpers();
     test_configure_step3_failure(&bus, &chs[2]);
     test_configure_clears_good_result(&bus, &chs[2]);
+    test_configure_discards_pending_drdy(&bus, &chs[2]);
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

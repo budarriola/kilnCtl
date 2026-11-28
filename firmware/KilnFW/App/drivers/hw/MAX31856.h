@@ -344,6 +344,11 @@ struct MAX31856Class {
      * above on purpose: those track what is COMING, this tracks what was
      * last GOT. has_good_result is false until the first one. */
     bool has_good_result;
+    /* ZR-24: a configure step failed or a repair is pending; the part may hold
+     * a different CR0/CR1 than the shadows. Never set has_good_result, refuse
+     * trigger_one_shot, force live_check. Cleared by a matching read-back or a
+     * successful repair/configure. */
+    bool cfg_unconfirmed;
     TickType_t last_good_tick;
 
     /* MAX31856_live_check() cadence/bookkeeping. live_armed is false until the
