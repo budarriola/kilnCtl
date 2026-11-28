@@ -56,9 +56,9 @@ float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t coun
             uint8_t ci = readings[r].channel;
             if (ci >= MAX31856_CHANNEL_COUNT) continue;
             ch_c[ci] = readings[r].tc_temperature_c;
-            /* LOW-3: a stale or faulted channel of a multi-channel mask is left out of the mean (the combine
+            /* LOW-3: an age-expired or faulted channel of a multi-channel mask is left out of the mean (the combine
              * policy is "mean of the OK channels"), exactly as thermo_channels_read() judges it. */
-            ch_ok[ci] = thermo_reading_ok(&readings[r]) && !readings[r].stale;
+            ch_ok[ci] = thermo_reading_ok(&readings[r]); /* F1: never .stale (shared DRDY, not an age) */
         }
     }
     return thermo_combine(ch_c, ch_ok, MAX31856_CHANNEL_COUNT, thermo_mask, out_valid);

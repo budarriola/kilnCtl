@@ -359,6 +359,18 @@ static void test_zone_helpers(void)
     TEST_CHECK(v && c == 200.0f, "spi-failed masked channel dropped from the mean");
     c = thermo_zone_raw_from_readings(rd, 3, 0x04u, &v);
     TEST_CHECK(!v && isnan(c), "only masked channel failed -> invalid");
+    rd[2].spi_failed = false;
+    rd[2].stale = true; /* F1: stale = no new conversion for this reader, not an age: stays in the mean */
+    c = thermo_zone_raw_from_readings(rd, 3, 0x06u, &v);
+    TEST_CHECK(v && c == 250.0f, "F1: stale-flagged age-fresh channel stays in the mean");
+    rd[2].stale = false;
+    rd[2].continuous = true;
+    rd[2].age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1u;
+    c = thermo_zone_raw_from_readings(rd, 3, 0x06u, &v);
+    TEST_CHECK(v && c == 200.0f, "F1: age-expired channel is excluded from the mean");
+    rd[2].continuous = false;
+    rd[2].age_ms = 0u;
+    rd[2].spi_failed = true;
     c = thermo_zone_raw_from_readings(rd, 3, 0x00u, &v);
     TEST_CHECK(!v && isnan(c), "empty mask -> invalid");
     c = thermo_zone_raw_from_readings(rd, 3, 0x08u, &v);

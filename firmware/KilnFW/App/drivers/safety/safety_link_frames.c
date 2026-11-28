@@ -619,7 +619,7 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         const bool zone_safety_tc = (zone_tmask == THERMO_MASK_SAFETY_TC);
         /* Representative channel (tc_type): the first mask channel that has a reading, else the first mask channel
          * (separate have_fallback flag so a later channel never displaces the first set bit; LOW-4). tc_fault is
-         * the OR over every mask channel; the counter advances only when EVERY mask channel is fresh (LOW-3). */
+         * the OR over every mask channel; the counter advances only when EVERY mask channel is present and age-fresh/ok (LOW-3, F1). */
         uint8_t rep_ch = i;
         bool have_rep = false, have_fallback = false, all_fresh = (zone_tmask != 0u) && !zone_safety_tc;
         uint8_t fault_or = 0u;
@@ -644,7 +644,9 @@ void safety_build_and_send_context(SafetyLinkClass *link)
                     continue;
                 }
                 fault_or |= rd->fault_status;
-                if (rd->stale) {
+                /* F1: freshness is the reading's AGE (thermo_reading_ok), never rd->stale, which only means "no new
+                 * conversion since the previous read by ANY reader" (shared DRDY) and fires on a healthy zone. */
+                if (!thermo_reading_ok(rd)) {
                     all_fresh = false;
                 }
                 if (!have_rep) {
@@ -678,9 +680,10 @@ void safety_build_and_send_context(SafetyLinkClass *link)
             }
         }
 
-        /* LOW: MEASURED_VALID follows the same freshness rule as the sample counter -- a zone whose mask names a stale
-         * (or absent) channel is not "measured", whatever the surviving channels average to. */
-        bool measured_valid = zone_meas_valid && all_fresh;
+        /* F1: MEASURED_VALID is the combine result alone. thermo_zone_raw_from_readings already leaves out channels
+         * that are absent, faulted or age-expired; gating on rd->stale (no new conversion for THIS reader) dropped
+         * a healthy zone whenever another reader took the conversion first. */
+        bool measured_valid = zone_meas_valid;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
         z->tc_fault = fault_or;
         if (all_fresh) {

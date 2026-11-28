@@ -132,12 +132,19 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
     if (out_mask) *out_mask = s_stub_tmask[zone_index] ? s_stub_tmask[zone_index] : (uint8_t)(1u << zone_index);
     return true;
 }
+/* F1: mirrors the real thermo_reading_ok(): freshness is AGE, never .stale. */
+bool thermo_reading_ok(const MAX31856Reading *r)
+{
+    if (!r) return false;
+    bool too_old = r->continuous && (r->age_ms > MAX31856_CONTROL_MAX_AGE_MS);
+    return !r->spi_failed && !isnan(r->tc_temperature_c) && !too_old;
+}
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,
                                     bool *out_valid)
 {
     for (size_t r = 0; readings && r < count; r++) {
         if (thermo_mask == (uint8_t)(1u << readings[r].channel)) {
-            bool ok = !readings[r].spi_failed && !isnan(readings[r].tc_temperature_c);
+            bool ok = thermo_reading_ok(&readings[r]);
             if (out_valid) *out_valid = ok;
             return ok ? readings[r].tc_temperature_c : NAN;
         }
@@ -713,19 +720,38 @@ static void test_context_zone_blocks_review_lows(void)
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
     TEST_CHECK(ctx.zones[0].tc_fault == 0x30u, "LOW-3: tc_fault is the OR over every channel in the mask");
     TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: both channels fresh -> counter advances");
+    s_stub_readings[1].continuous = true;
+    s_stub_readings[1].age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one age-expired channel in the mask -> counter holds");
+    s_stub_readings[1].continuous = false;
+    s_stub_readings[1].age_ms = 0u;
+    /* F1: a .stale flag (no new conversion for this reader) with a fresh age keeps the counter advancing. */
     s_stub_readings[1].stale = true;
     safety_build_and_send_context(&link);
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
-    TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one stale channel in the mask -> counter holds");
+    TEST_CHECK(ctx.zones[0].sample_counter == 2u, "F1: stale-flagged but age-fresh channel -> counter advances");
     s_stub_readings[1].stale = false;
+    link.context_sample_counter[0] = 1u;
     /* LOW: MEASURED_VALID follows the counter's freshness rule (single-channel mask: the stub resolves it). */
     s_stub_tmask[0] = 0x01u;
+    s_stub_readings[0].continuous = true;
+    s_stub_readings[0].age_ms = MAX31856_CONTROL_MAX_AGE_MS + 1u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW: an age-expired channel -> MEASURED_VALID clear");
+    s_stub_readings[0].continuous = false;
+    s_stub_readings[0].age_ms = 0u;
     s_stub_readings[0].stale = true;
     safety_build_and_send_context(&link);
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
-    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW: a stale channel -> MEASURED_VALID clear");
+    TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[0].measured_c == 100.0f,
+               "F1: stale-flagged but age-fresh channel keeps MEASURED_VALID and the measured value");
     s_stub_readings[0].stale = false;
     safety_build_and_send_context(&link);
     memset(&ctx, 0, sizeof(ctx));
