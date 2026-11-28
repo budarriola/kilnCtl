@@ -637,12 +637,17 @@ function validateStep2(thermoCount, zones) {
     errors.push('Thermocouples in use must be between 1 and ' + THERMO_COUNT_MAX + '.');
     return { valid: false, errors: errors };
   }
+  // Owner 2026-11-28: one zone, one thermocouple. Exactly one bit among 0..3 (TC0, TC1, TC2, J7).
   for (var i = 0; i < thermoCount; i++) {
     var z = zones[i] || {};
-    if (!z.thermo_mask) {
-      errors.push('Zone ' + (i + 1) + ' has no thermocouple channel assigned yet.');
+    var m = (z.thermo_mask || 0) & 15;
+    if (!m) {
+      errors.push('Zone ' + (i + 1) + ': each zone needs exactly one thermocouple (choose one).');
+    } else if (m & (m - 1)) {
+      errors.push('Zone ' + (i + 1) + ': a zone uses exactly one thermocouple (choose one).');
     }
   }
+  if (errors.length) return { valid: false, errors: errors };
   // A6: any channel for any zone, but a channel may belong to only one zone (the firmware refuses
   // "thermocouple N is assigned to zone X and zone Y"; tell the operator before the POST).
   for (var a = 0; a < thermoCount; a++) {
@@ -2095,29 +2100,19 @@ function renderStep1() {
  * gate. ---- */
 var step2Poll = null;
 
-function s2ChanTick(cb) {
-  var card = cb.closest('.zonecard');
-  if (cb.checked && card) card.querySelectorAll('.s2j7').forEach(function (o) { o.checked = false; });
-}
-function s2J7Tick(cb) {
-  var card = cb.closest('.zonecard');
-  if (!cb.checked) return;
-  if (card) card.querySelectorAll('.s2chan').forEach(function (o) { o.checked = false; });
-  document.querySelectorAll('#stepBody2 .s2j7').forEach(function (o) { if (o !== cb) o.checked = false; });
-}
-
 function step2ZoneRowHtml(i, z) {
-  var bits = '';
+  /* One zone, one thermocouple (owner 2026-11-28): a single choice among TC0..TC2 and the safety
+   * processor's J7 thermocouple (thermo_mask bit 3). A legacy zero or multi-bit mask shows the
+   * "choose one" placeholder, which validateStep2 refuses until one is picked. */
+  var tm = (z.thermo_mask || 0) & 15;
+  var single = (tm && !(tm & (tm - 1))) ? tm : 0;
+  var bits = '<select class="s2tc" data-zone="' + i + '">' +
+    '<option value=""' + (single ? '' : ' selected') + '>Choose one...</option>';
   for (var ch = 0; ch < THERMO_COUNT_MAX; ch++) {
-    var checked = (z.thermo_mask & (1 << ch)) ? ' checked' : '';
-    bits += '<label><input type="checkbox" class="s2chan" data-zone="' + i + '" data-ch="' + ch + '"' +
-      checked + ' onchange="s2ChanTick(this)"> Ch ' + ch + '</label>';
+    bits += '<option value="' + (1 << ch) + '"' + (single === (1 << ch) ? ' selected' : '') + '>TC' + ch + '</option>';
   }
-  /* ZONE_SENSOR_RELAY_FLEX_PLAN A5: the safety processor's J7 thermocouple (thermo_mask bit 3) as
-   * this zone's sensor. Exclusive with the channel boxes and with every other zone's J7 box. */
-  bits += '<label class="j7opt"><input type="checkbox" class="s2j7" data-zone="' + i + '"' +
-    ((z.thermo_mask & 8) ? ' checked' : '') + ' onchange="s2J7Tick(this)"> Safety thermocouple (J7)</label>' +
-    '<div class="hint j7warn">Control and the safety processor\'s over-temperature check then read the same ' +
+  bits += '<option value="8"' + (single === 8 ? ' selected' : '') + '>Safety thermocouple (J7)</option></select>' +
+    '<div class="hint j7warn">Choosing J7: control and the safety processor\'s over-temperature check then read the same ' +
     'sensor (this zone\'s control and the safety check share one sensor), so a fault in it affects both. ' +
     'Needs safety processor firmware v19 or later.</div>';
   var commissioned = isZoneCommissioned(z);
@@ -2127,7 +2122,7 @@ function step2ZoneRowHtml(i, z) {
     '<h4>Zone ' + (i + 1) + badge + '</h4>' +
     '<div class="wfield"><label>Name</label><input type="text" class="s2name" data-zone="' + i +
     '" value="' + window.kcEscapeHtml(z.name || '') + '"></div>' +
-    '<div class="wfield chanbits"><label>Thermocouple channel(s)</label>' + bits + '</div>' +
+    '<div class="wfield chanbits"><label>Thermocouple</label>' + bits + '</div>' +
     '<p class="hint">Live reading: <span class="livereading" data-zone="' + i + '">n/a</span> -- ' +
     'wiggle the probe now and confirm the right number moves, before saving.</p>' +
     '<p class="hint">Commissioning limits (max temp ' + formatZoneLimitC(z.max_temp_c) + ', max ramp ' +
@@ -2145,9 +2140,8 @@ function step2ReadCurrentZones(thermoCount, existingZones) {
     // matching element (step 3's own zone cards use the same class).
     var card = document.querySelector('#stepBody2 .zonecard[data-zone="' + i + '"]');
     if (!card) { zones.push(existingZones[i] || {}); continue; }
-    var mask = 0;
-    card.querySelectorAll('.s2chan:checked').forEach(function (cb) { mask |= (1 << parseInt(cb.dataset.ch, 10)); });
-    if (card.querySelector('.s2j7:checked')) mask = 8; /* J7 is exclusive with channels */
+    var tcSel = card.querySelector('.s2tc');
+    var mask = tcSel ? (parseInt(tcSel.value, 10) || 0) : 0;
     var name = card.querySelector('.s2name').value;
     var prev = existingZones[i] || {};
     zones.push({ name: name, thermo_mask: mask, max_temp_c: prev.max_temp_c, max_ramp_c_per_hr: prev.max_ramp_c_per_hr });

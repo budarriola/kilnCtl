@@ -23,6 +23,27 @@ function jsonResp(obj, status) {
   return { ok: s < 300, status: s, json: () => Promise.resolve(obj), text: () => Promise.resolve(JSON.stringify(obj)) };
 }
 
+/* zones_page Save now needs one zone with one thermocouple (owner 2026-11-28): a stub zone block
+ * whose every field reads '0' (so .thermosel = TC0) and a selectors Proxy serving it. */
+function oneZoneOpts() {
+  const mk = (value) => {
+    const e = makeEl('stub');
+    e.value = value;
+    e.dataset = { index: '0', timingProfile: '0', modelK: '0', modelTau: '0', modelDead: '0', bit: '0' };
+    e.querySelector = (q) => mk(/src/.test(q) ? '255' : '0');
+    e.querySelectorAll = () => [];
+    return e;
+  };
+  const zdiv = mk('0');
+  const selectors = new Proxy({}, {
+    has: () => true,
+    get: (t, q) => (q === 'hasOwnProperty' ? undefined : zdiv),
+    getOwnPropertyDescriptor: () => ({ value: zdiv, enumerable: true, configurable: true }),
+  });
+  return { zdiv, opts: { selectors } };
+}
+function giveOneZone(r, zdiv) { r.els.zones.querySelectorAll = (q) => (q === '.zone' ? [zdiv] : []); }
+
 /* routes: {urlPrefix: (init) => response-object}; unmatched fetches never settle. */
 function boot(file, marker, routes, extraOpts) {
   const html = scriptContaining(
@@ -111,11 +132,13 @@ function boot(file, marker, routes, extraOpts) {
 
   /* ---- zones ---- */
   {
+    const oz = oneZoneOpts();
     const r = boot('zones_page.html', 'zonesFormDirty', {
       '/api/zones': (init) => jsonResp(init.method === 'POST' ? { ok: true } :
         { thermo_count: 0, relay_count: 0, max_simultaneous_relays: 0, zones: [], timing_profiles: [] }),
-    });
+    }, oz.opts);
     await flush();
+    giveOneZone(r, oz.zdiv);
     ok(r.hasGuard(), 'zones: exactly one beforeunload guard registered');
     ok(!r.prompts(), 'zones: no edit -> no prompt');
     r.els.thermoCount.fire('change');
@@ -205,8 +228,10 @@ function boot(file, marker, routes, extraOpts) {
         if (mode === 'fail') return { ok: false, status: 500, json: () => Promise.resolve({}), text: () => Promise.resolve('boom') };
         return new Promise((res) => { release = () => res(jsonResp({ ok: true })); });
       };
-      const r = boot(v.file, v.marker, routes);
+      const oz = oneZoneOpts();
+      const r = boot(v.file, v.marker, routes, v.name === 'zones' ? oz.opts : undefined);
       await flush();
+      if (v.name === 'zones') giveOneZone(r, oz.zdiv);
       r.els[v.edit].fire(v.ev);
       r.els[v.btn].fire('click');
       if (mode === 'inflight') {

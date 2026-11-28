@@ -202,9 +202,9 @@ PAIRS.forEach(([sectionId, hintId]) => {
 }
 
 /* INFO: a J7 zone's thermocouple type lives on the safety processor, so the per-channel tc_type group is hidden
- * (not removed: saveAll() reads its select) while the zone's J7 box is ticked. */
-assert(/\.zone:has\(\.j7bit:checked\)\s+details\[data-group="tc"\]\s*\{\s*display:\s*none/.test(SRC),
-  'markup: a ticked J7 box hides the zone thermocouple-type group');
+ * (not removed: saveAll() reads its select) while the zone's thermocouple select is J7. */
+assert(/\.zone:has\(\.thermosel option\[value=\"3\"\]:checked\)\s+details\[data-group="tc"\]\s*\{\s*display:\s*none/.test(SRC),
+  'markup: a J7 selection hides the zone thermocouple-type group');
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed.');
 if (failed > 0) {

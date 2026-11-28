@@ -284,7 +284,7 @@
                     border: none; color: var(--fg); font-size: 20px; cursor: pointer; }
 /* INFO: a J7 zone is typed on the safety processor (Safety commissioning), so the per-channel thermocouple-type
    group is hidden while the zone's J7 box is ticked. Hidden, not removed: saveAll() still reads its select. */
-.zone:has(.j7bit:checked) details[data-group="tc"] { display: none; }
+.zone:has(.thermosel option[value="3"]:checked) details[data-group="tc"] { display: none; }
 </style>
 </head>
 <body>
@@ -636,18 +636,35 @@ function updateRelayOverlapUi() {
 // /api/zones (there is no "ct_count" the way there's a thermo_count/
 // relay_count, per that constant's own comment).
 var ZONE_CT_CHANNEL_COUNT = 3;
-/* A5: the J7 safety-thermocouple box is exclusive with this zone's channel boxes and with every
- * other zone's J7 box (the same two rules the server enforces); ticking a channel box clears J7. */
-function kzChanTick(cb) {
-  var blk = cb.closest('[data-index]');
-  if (cb.checked && blk) blk.querySelectorAll('.j7bit').forEach(function (o) { o.checked = false; });
+/* One zone, one thermocouple (owner 2026-11-28): each zone's .thermosel picks exactly one of TC0,
+ * TC1, TC2 or the safety thermocouple J7 (value = bit index 0..3, '' = not chosen yet). No two zones
+ * may pick the same one. kzThermoMaskOf returns the zone's mask (0 when unchosen). */
+function kzThermoMaskOf(div) {
+  var sel = div.querySelector('.thermosel');
+  if (!sel || sel.value === '' || sel.value == null) return 0;
+  var b = parseInt(sel.value, 10);
+  return (b >= 0 && b <= 3) ? (1 << b) : 0;
 }
-function kzJ7Exclusive(cb) {
-  var blk = cb.closest('[data-index]');
-  if (cb.checked) {
-    if (blk) blk.querySelectorAll('.thermobit').forEach(function (o) { if (o !== cb) o.checked = false; });
-    document.querySelectorAll('.j7bit').forEach(function (o) { if (o !== cb) o.checked = false; });
-  }
+function kzThermoBit(m) { return (m === 8) ? 3 : (m === 4 ? 2 : (m === 2 ? 1 : 0)); }
+function kzThermoName(bit) { return bit === 3 ? 'the safety thermocouple (J7)' : 'thermocouple TC' + bit; }
+/* Returns '' when every zone has exactly one thermocouple and none is shared, else the message. */
+function kzThermoProblem(blocks) {
+  var owner = {}, msg = '';
+  if (!blocks || blocks.length === 0) return 'at least one zone is required';
+  blocks.forEach(function (div) {
+    if (msg) return;
+    var i = parseInt(div.dataset.index, 10);
+    var m = kzThermoMaskOf(div);
+    if (!m) { msg = 'each zone needs exactly one thermocouple (zone ' + i + ' has none chosen)'; return; }
+    var bit = kzThermoBit(m);
+    if (owner[bit] !== undefined) {
+      msg = kzThermoName(bit) + ' is assigned to zone ' + owner[bit] + ' and zone ' + i +
+            ' (a zone uses exactly one thermocouple, and no two zones share one)';
+      return;
+    }
+    owner[bit] = i;
+  });
+  return msg;
 }
 
 /* Kiln graphic: one glowing ring per configured zone, z0 TOP to z2 BOTTOM,
@@ -703,7 +720,7 @@ function kgMask(zone, key) {
   /* A5: thermo_mask exactly bit 3 is the safety processor's J7 thermocouple, not an ESP channel. */
   if (key === 'thermo_mask' && zone[key] === 8) return { state: 'set', bits: [], text: 'J7' };
   var bits = kgBits(zone[key]);
-  if (bits.length === 0) return { state: 'none', bits: [], text: 'none' };
+  if (bits.length === 0) return { state: 'none', bits: [], text: key === 'thermo_mask' ? 'none (misconfigured)' : 'none' };
   return { state: 'set', bits: bits, text: bits.join(', ') };
 }
 
@@ -867,7 +884,7 @@ function renderKilnGraphicHtml(z, st) {
 
     s += '<text class="kg-zonelabel" x="345" y="' + (y + 16) + '">' +
       kgEsc('z' + i + ' ' + name) + (zi ? '' : ' (not reported)') + '</text>';
-    /* Numbers, not just icons: a zone reading two channels shows BOTH. */
+    /* Numbers, not just icons. */
     s += kgAnnotation(345, y + 24, '#kgIconHeater', 'heaters',
       heat.state === 'set' ? (heat.bits.length + ' (R' + heat.bits.join(', R') + ')') : heat.text, heat.state);
     s += kgAnnotation(345, y + 48, '#kgIconThermo', 'TC ch', tc.text, tc.state);
@@ -881,8 +898,8 @@ function renderKilnGraphicHtml(z, st) {
       bx += 26;
     } else if (tc.state === 'none') {
       s += kgBadge(bx, by, 'warn', 'No thermocouple channel assigned',
-        'Zone ' + i + ' has an empty thermo_mask: no channel feeds it, so it has no control ' +
-        'temperature. A stored configuration value, not a sensor fault.');
+        'Zone ' + i + ' has an empty thermo_mask, which is a misconfiguration: every zone needs exactly ' +
+        'one thermocouple. It has no control temperature until one is chosen. A stored configuration value, not a sensor fault.');
       bx += 26;
     } else {
       for (ci = 0; ci < tc.bits.length; ci++) {
@@ -891,7 +908,7 @@ function renderKilnGraphicHtml(z, st) {
         s += kgBadge(bx, by, hh.state, 'Thermocouple channel ' + tc.bits[ci] +
           (hh.state === 'unknown' ? ' state unknown' : ' fault'),
           hh.why + '. Source: /api/status channels[]. Scope: this CHANNEL, so the same badge is ' +
-          'drawn on every zone whose thermo_mask selects it.');
+          'drawn on the zone whose thermo_mask selects it.');
         bx += 26;
       }
     }
@@ -1342,32 +1359,30 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '</select>';
   /* Channel range matches zones_http.c's parse_zone_fields() validation
    * (A6: any of the three hardware channels, independent of thermo_count, the ZONE count). */
-  var thermoMask = z.thermo_mask || 0;
-  var thermoHtml = '';
-  /* A6: every hardware channel (0-2) is offered for every zone, in any order, whatever the zone
-   * count is; the server refuses only a channel shared by two zones. */
+  var thermoMask = (z.thermo_mask || 0) & 15;
+  var thermoSingle = (thermoMask && !(thermoMask & (thermoMask - 1))) ? thermoMask : 0;
+  var thermoSel = thermoSingle ? kzThermoBit(thermoSingle) : -1;
+  /* One zone, one thermocouple (owner 2026-11-28). A legacy zero or multi-bit mask shows the
+   * "choose one" placeholder and Save refuses until one is picked. The J7 option is the safety
+   * processor's own thermocouple (thermo_mask bit 3): only one zone may use it, and its warning is
+   * the point of the choice, so it is shown. */
+  var thermoHtml = '<select class="thermosel">' +
+    '<option value=""' + (thermoSel < 0 ? ' selected' : '') + '>Choose one...</option>';
   for (var tch = 0; tch < 3; tch++) {
-    var tchecked = (thermoMask & (1 << tch)) ? ' checked' : '';
-    thermoHtml += '<label><input type="checkbox" class="thermobit" data-bit="' + tch + '" onchange="kzChanTick(this)"' + tchecked + '> ' +
-                  'Channel ' + tch + '</label>';
+    thermoHtml += '<option value="' + tch + '"' + (thermoSel === tch ? ' selected' : '') + '>TC' + tch + '</option>';
   }
-  /* ZONE_SENSOR_RELAY_FLEX_PLAN A5: the safety processor's own J7 thermocouple as this zone's
-   * sensor (thermo_mask bit 3). Exclusive with the channel boxes and with other zones' J7 (the
-   * server refuses both); the shared-sensor warning is the point of the choice, so it is shown. */
-  var j7Checked = ((thermoMask & 8) === 8) ? ' checked' : '';
-  thermoHtml += '<label class="j7opt"><input type="checkbox" class="thermobit j7bit" data-bit="3"' + j7Checked +
-                ' onchange="kzJ7Exclusive(this)"> Safety thermocouple (J7)</label>' +
-                '<div class="hint j7warn">Control and the safety processor\'s over-temperature check then read the same ' +
+  thermoHtml += '<option value="3"' + (thermoSel === 3 ? ' selected' : '') + '>Safety thermocouple (J7)</option></select>' +
+                '<div class="hint j7warn">Choosing J7: control and the safety processor\'s over-temperature check then read the same ' +
                 'sensor, so a fault in it affects both. Calibrate it on the safety processor, not here. ' +
                 'Needs safety processor firmware v19 or later; on an older one this zone reads as a sensor fault ' +
                 '(update it first).</div>';
   /* 2026-08-27, zones_http.c's ZONES_CFG_VERSION 5->6: which of the safety
      processor's fixed 3 current-sense channels feed this zone's live-current
-     readout. Fixed count -- unlike thermobits above, NOT bounded by
+     readout. Fixed count -- unlike the thermocouple select above, NOT bounded by
      thermoCount/relayCount -- and, per the owner's explicit spec, a probe may
      legitimately be checked on more than one zone (one CT clamp shared across
      zones sharing a supply line), so this offers no exclusivity either, same
-     as thermobits already doesn't enforce. */
+     as the one-per-zone thermocouple rule is not applied here. */
   var ctMask = z.ct_mask || 0;
   var ctHtml = '';
   for (var cti = 0; cti < ZONE_CT_CHANNEL_COUNT; cti++) {
@@ -1676,10 +1691,9 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     zoneTypeHtml +
     '<label>Relays in this zone</label><div class="relaybits">' + relayHtml + '</div>' +
     '<label>Relay type ' + infoDetailsHtml('relayType', 'relay type') + '</label>' + relayTypeHtml +
-    '<label>Thermocouples feeding this zone</label><div class="thermobits">' + thermoHtml + '</div>' +
-    '<p class="hint">Checking more than one channel averages their valid readings into this ' +
-    'zone\'s control temperature. Leaving all unchecked disables control for this zone, the ' +
-    'same as an unplugged/faulted thermocouple.</p>' +
+    '<label>Thermocouple for this zone</label><div class="thermobits">' + thermoHtml + '</div>' +
+    '<p class="hint">Each zone uses exactly one thermocouple and no two zones share one. ' +
+    'Save is refused until every zone has its own.</p>' +
     '<label>Current-sense probes for this zone</label><div class="thermobits">' + ctHtml + '</div>' +
     '<p class="hint">Display only -- the safety processor watches every current-sense channel ' +
     'regardless of this mapping. A probe may be checked on more than one zone if one clamp is ' +
@@ -1741,48 +1755,31 @@ function zoneBlock(z, i, relayCount, thermoCount) {
   return div;
 }
 
-/* TODO.md 10.8's last open item: neither "zero channels selected" nor "same
- * channel feeds two zones" is rejected by zones_http.c's POST handler (see
- * the comment on .thermowarn above), so this is advisory only -- lets an
- * operator see the consequence of their checkbox choices before Save, never
- * blocks Save itself. Re-run on load and on every thermobit change
- * (delegated listener below), so it never goes stale against what's actually
- * checked. */
+/* Inline explanation of the one-zone-one-thermocouple rule (owner 2026-11-28): shows a zone with
+ * nothing chosen or sharing a thermocouple; the Save handler enforces it (kzThermoProblem). Re-run on
+ * load and on every thermosel change (delegated listener below). */
 function updateThermoWarnings() {
   var blocks = document.getElementById('zones').querySelectorAll('.zone');
-  var byChannel = {}; /* channel bit -> array of zone indices that checked it */
+  var byBit = {}; /* thermocouple bit -> zone indices that chose it */
   blocks.forEach(function (div) {
-    div.querySelectorAll('.thermobit').forEach(function (cb) {
-      if (!cb.checked) return;
-      var bit = cb.dataset.bit;
-      (byChannel[bit] = byChannel[bit] || []).push(div.dataset.index);
-    });
+    var m = kzThermoMaskOf(div);
+    if (!m) return;
+    var bit = kzThermoBit(m);
+    (byBit[bit] = byBit[bit] || []).push(div.dataset.index);
   });
   blocks.forEach(function (div) {
     var warn = div.querySelector('.thermowarn');
-    var checked = [];
-    div.querySelectorAll('.thermobit').forEach(function (cb) {
-      if (cb.checked) checked.push(cb.dataset.bit);
-    });
+    var m = kzThermoMaskOf(div);
     var lines = [];
-    if (checked.length === 0) {
-      lines.push('No thermocouple selected -- this zone cannot read a temperature or control ' +
-                 'anything until at least one channel above is checked.');
-    }
-    var shared = checked.filter(function (bit) { return byChannel[bit].length > 1; });
-    if (shared.length > 0) {
-      var others = {};
-      shared.forEach(function (bit) {
-        byChannel[bit].forEach(function (zi) { if (zi !== div.dataset.index) others[zi] = true; });
-      });
-      var otherList = Object.keys(others);
-      if (otherList.length > 0) {
-        lines.push('Channel' + (shared.length > 1 ? 's' : '') + ' ' +
-                   shared.map(function (b) { return (parseInt(b, 10) + 1); }).join(', ') +
-                   ' also feed' + (shared.length > 1 ? '' : 's') + ' zone' +
-                   (otherList.length > 1 ? 's' : '') + ' ' + otherList.join(', ') +
+    if (!m) {
+      lines.push('Each zone needs exactly one thermocouple -- choose one above. Save is refused until you do.');
+    } else {
+      var bit = kzThermoBit(m);
+      var others = byBit[bit].filter(function (zi) { return zi !== div.dataset.index; });
+      if (others.length > 0) {
+        lines.push(kzThermoName(bit) + ' also feeds zone ' + others.join(', ') +
                    ' -- a thermocouple can belong to only one zone, so Save will be refused until ' +
-                   'each is assigned to a single zone.');
+                   'each zone has its own.');
       }
     }
     if (lines.length > 0) {
@@ -2207,7 +2204,7 @@ function updateOnOffCycles(div) {
 }
 
 document.getElementById('zones').addEventListener('change', function (e) {
-  if (e.target.classList.contains('thermobit')) updateThermoWarnings();
+  if (e.target.classList.contains('thermosel')) updateThermoWarnings();
   if (e.target.classList.contains('relaybit')) { relayMaskTouched = true; updateRelayOverlapUi(); renderRelayNames(); renderAuxOutputs(true); }
   if (e.target.classList.contains('mode')) updateZonePanel(e.target.closest('.zone'));
   if (e.target.classList.contains('zonetype')) toggleZoneTypeUi(e.target.closest('.zone'));
@@ -2847,6 +2844,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   if (saveBtnEl.disabled) return;
   var overlapText = updateRelayOverlapUi();
   if (overlapText) { msg.textContent = 'Not saved: ' + overlapText + '.'; return; }
+  var thermoProblem = kzThermoProblem(document.getElementById('zones').querySelectorAll('.zone'));
+  if (thermoProblem) { msg.textContent = 'Not saved: ' + thermoProblem + '.'; return; }
   var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
   var relayCount = parseInt(document.getElementById('relayCount').value, 10) || 0;
   var maxSimultaneous = parseInt(document.getElementById('maxSimultaneous').value, 10) || 0;
@@ -2872,10 +2871,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     div.querySelectorAll('.relaybit').forEach(function (cb) {
       if (cb.checked) mask |= (1 << parseInt(cb.dataset.bit, 10));
     });
-    var thermoMask = 0;
-    div.querySelectorAll('.thermobit').forEach(function (cb) {
-      if (cb.checked) thermoMask |= (1 << parseInt(cb.dataset.bit, 10));
-    });
+    var thermoMask = kzThermoMaskOf(div);
     var ctMask = 0;
     div.querySelectorAll('.ctbit').forEach(function (cb) {
       if (cb.checked) ctMask |= (1 << parseInt(cb.dataset.bit, 10));
@@ -3015,8 +3011,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   });
 
   /* zone_cfg_t::tc_type is per CHANNEL (zones_http.c), not per zone -- a
-     zone that reads more than one channel via thermo_mask, or a channel fed
-     by more than one zone, means this can't be resolved inside the loop
+     zone's own thermocouple (thermo_mask is exactly one bit), so this can't be resolved inside the loop
      above. One pass, zone index ascending, deciding per zone HOW its select
      addresses storage (PID_EXPANSION_PLAN.md 3.5, corrected 2026-08-30):
      - A zone that is its OWN terminal (Custom) is the identity

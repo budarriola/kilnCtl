@@ -135,13 +135,11 @@ function makeScopedZoneDocument(cards) {
     return {
       dataset: { zone: String(card.zone) },
       querySelectorAll(sel) {
-        if (sel === '.s2chan:checked') {
-          return (card.checkedChannels || []).map((ch) => ({ dataset: { ch: String(ch) } }));
-        }
         return [];
       },
       querySelector(sel) {
         if (sel === '.s2name') return { value: card.name || '' };
+        if (sel === '.s2tc') return { value: card.tcValue == null ? '' : String(card.tcValue) };
         return null;
       },
     };
@@ -1428,13 +1426,14 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 // same-indexed decoy elsewhere in the DOM ahead of it in document order.
 (function testStep2SelectorScopedNotFooledByDuplicateElsewhere() {
   const cards = [
-    { container: 'stepBody3', zone: 0, name: 'DECOY (step 3 zone card)', checkedChannels: [] },
-    { container: 'stepBody2', zone: 0, name: 'Zone One', checkedChannels: [0] },
+    { container: 'stepBody3', zone: 0, name: 'DECOY (step 3 zone card)', tcValue: 2 },
+    { container: 'stepBody2', zone: 0, name: 'Zone One', tcValue: 1 },
   ];
   const ctx = loadPageScript(noopFetch, '', makeScopedZoneDocument(cards));
   const zones = ctx.step2ReadCurrentZones(1, [{}]);
   assert(zones[0].name === 'Zone One',
     'step2ReadCurrentZones() resolves the #stepBody2-scoped card, not a same-zone-index decoy elsewhere in the DOM');
+  assert(zones[0].thermo_mask === 1, 'step2ReadCurrentZones() reads the single select value as the mask');
 })();
 
 // ---- WEB_AUTH_PLAN.md section 11: "the setup wizard should recommend
@@ -1540,12 +1539,29 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 (function testWizardJ7() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
   const ctx = loadPageScript(noopFetch);
-  assert(/class="s2j7"/.test(src) && /Safety thermocouple \(J7\)/.test(src), 'A5: step 2 offers the J7 choice');
+  assert(/class="s2tc"/.test(src) && /Safety thermocouple \(J7\)/.test(src), 'A5: step 2 offers the J7 choice in the single select');
   assert(/share one sensor/.test(src), 'A5: step 2 J7 shows the shared-sensor warning');
-  assert(/\.s2j7:checked'\)\) mask = 8/.test(src), 'A5: step 2 reader keeps J7 as exactly bit 3');
+  assert(/<option value="8"/.test(src) && !/type="checkbox" class="s2chan"/.test(src), 'A5: step 2 J7 is the exact value 8 and there are no per-channel checkboxes');
   const j7twice = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
   assert(!j7twice.valid && /J7/.test(j7twice.errors.join(' ')), 'A5: two J7 zones refused, J7 named');
-  assert(ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }]).valid, 'A5: J7 plus a channel is valid');
+  assert(ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }]).valid, 'A5: J7 on one zone and a channel on another is valid');
+})();
+
+// Owner 2026-11-28: one zone, one thermocouple.
+(function testWizardOneThermocouplePerZone() {
+  const ctx = loadPageScript(noopFetch);
+  const two = ctx.validateStep2(1, [{ thermo_mask: 3 }]);
+  assert(!two.valid && /a zone uses exactly one thermocouple/.test(two.errors.join(' ')) && /Zone 1/.test(two.errors.join(' ')), 'one-tc: two bits refused');
+  assert(!ctx.validateStep2(1, [{ thermo_mask: 9 }]).valid, 'one-tc: channel plus J7 refused');
+  const zero = ctx.validateStep2(1, [{ thermo_mask: 0 }]);
+  assert(!zero.valid && /each zone needs exactly one thermocouple/.test(zero.errors.join(' ')), 'one-tc: zero refused');
+  const shared = ctx.validateStep2(2, [{ thermo_mask: 2 }, { thermo_mask: 2 }]);
+  assert(!shared.valid && /zone 1 and zone 2/.test(shared.errors.join(' ')), 'one-tc: shared refused, both zones named');
+  assert(ctx.validateStep2(1, [{ thermo_mask: 4 }]).valid && ctx.validateStep2(1, [{ thermo_mask: 8 }]).valid, 'one-tc: single bit accepted');
+  assert(!ctx.validateStep2(0, []).valid, 'one-tc: at least one zone required');
+  const html = ctx.step2ZoneRowHtml(0, { thermo_mask: 3 });
+  assert(/<option value="" selected>Choose one/.test(html), 'one-tc: legacy multi-bit mask shows the choose-one placeholder');
+  assert(/<option value="2" selected>TC1/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 2 })), 'one-tc: single mask preselects its option');
 })();
 
 // F1/F3/F4: J7 zone posts cal 0, step 3 is read-only for J7, shared-sensor message is 1-based.

@@ -1,5 +1,5 @@
 /* BENCHFX12 LOW-1: behavioural pin for zones_page.html's Save handler. A zone with every mask
- * checkbox unchecked (masks 0) must still POST z0_thermo_mask=0 and z0_ct_mask=0, because the
+ * checkbox unchecked (masks 0) must still POST z0_ct_mask=0 and z0_ct_mask=0, because the
  * firmware omit-DEFAULTS an absent mask. Any conditional/early-return form of the mask pushes
  * skips exactly this input. Boots the real inline script via _page_vm.js (like
  * test_unsaved_guard_pages.js) and clicks Save with one stub zone block.
@@ -62,9 +62,31 @@ function stub(value) {
   ok(posts.length === 1, 'Save with all-unchecked masks posts to /api/zones (' + posts.length + ' posts, msg: ' + r.els.msg.textContent + ')');
   const body = posts[0] || '';
   const parts = body.split('&');
-  ok(parts.indexOf('z0_thermo_mask=0') >= 0, 'POST body carries z0_thermo_mask=0');
+  ok(parts.indexOf('z0_thermo_mask=1') >= 0, 'POST body carries z0_thermo_mask=1 (the single thermocouple select reads 0 = TC0)');
   ok(parts.indexOf('z0_ct_mask=0') >= 0, 'POST body carries z0_ct_mask=0');
   ok(parts.indexOf('z0_relay_mask=0') >= 0, 'POST body carries z0_relay_mask=0');
+  /* Owner 2026-11-28: one zone, one thermocouple. Blank, shared and zero-zone saves must not POST. */
+  const mkTc = (val) => {
+    const z = stub('0');
+    const base = z.querySelector;
+    z.querySelector = (q) => (q === '.thermosel' ? { value: val } : base(q));
+    return z;
+  };
+  const tcCase = async (label, zs, re) => {
+    const n = posts.length;
+    r.els.zones.querySelectorAll = (q) => (q === '.zone' ? zs : []);
+    r.els.saveBtn.fire('click');
+    await flush();
+    ok(posts.length === n && re.test(r.els.msg.textContent), label + ' (' + r.els.msg.textContent + ')');
+  };
+  await tcCase('zone with no thermocouple chosen is refused', [mkTc('')], /each zone needs exactly one thermocouple/);
+  await tcCase('two zones sharing a thermocouple are refused, both named', [mkTc('1'), mkTc('1')], /zone 0 and zone 0|zone [01] and zone [01]/);
+  await tcCase('zero zones are refused', [], /at least one zone is required/);
+  const nOk = posts.length;
+  r.els.zones.querySelectorAll = (q) => (q === '.zone' ? [mkTc('2')] : []);
+  r.els.saveBtn.fire('click');
+  await flush();
+  ok(posts.length === nOk + 1 && /z0_thermo_mask=4/.test(posts[posts.length - 1]), 'a single chosen thermocouple posts its one-bit mask');
   /* B1/B5: two zones ticking the same relay bit must not POST; the inline error names both zones. */
   const mkZone = (checked) => {
     const z = stub('0');
