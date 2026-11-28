@@ -13338,7 +13338,6 @@ static void test_zones_current_sweep_start_restore_in_flight_refused(void)
                "L3: the sweep refusal names the one-thermocouple rule");
     zone_sweep_refusal_set_conflict_detail(NULL);
     s_zones.cfg.zones[1].thermo_mask = 2;
-    s_zones.cfg.zones[1].relay_mask = 0x01;
     s_zones.cfg.zones[1].relay_mask = 0x02;
     TEST_CHECK(zones_current_sweep_start() != ZONE_SWEEP_REFUSE_ZONE_RELAY_OVERLAP,
                "M-C control: disjoint relays are not refused as an overlap");

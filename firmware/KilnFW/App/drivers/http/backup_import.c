@@ -509,6 +509,7 @@ typedef struct {
     uint16_t pkg_schema;
     uint32_t pkg_hash;
     const char *package_json; // pointer into `body`, valid only when has_package
+    bool skipped_no_zones;    // OT-01: package had thermo_count 0 -- skipped; name/pkg_schema/pkg_hash still name its slot
 } kiln_cfg_file_entry_t;
 
 /* True when the file's tuning-quality record already equals the live one on
@@ -648,27 +649,6 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 static uint8_t s_restore_warn_zone_mask;
 static uint8_t s_restore_warn_slots_skipped;
 
-/* Writes warning number n (zones first, then skipped slots) into out; false when there is no such warning. */
-static bool backup_import_warning_text(unsigned n, char *out, size_t cap)
-{
-    for (unsigned z = 0; z < 8; z++) {
-        if ((s_restore_warn_zone_mask & (1u << z)) == 0) {
-            continue;
-        }
-        if (n-- == 0) {
-            snprintf(out, cap, "zone %u must use exactly one thermocouple -- fix it on the zones page before firing",
-                     z + 1u);
-            return true;
-        }
-    }
-    if (s_restore_warn_slots_skipped > 0 && n == 0) {
-        snprintf(out, cap, "%u saved kiln config(s) in the backup have no zones (thermo_count 0) and were skipped",
-                 (unsigned)s_restore_warn_slots_skipped);
-        return true;
-    }
-    return false;
-}
-
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
                                         kiln_cfg_plan_t *plan, bool *wrote_out, char *err_msg, size_t err_cap)
@@ -703,12 +683,16 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
             f->has_package = true;
             f->package_json = pkg;
             char reason[128];
-            if (!kiln_cfg_store_validate_package_json(pkg, f->name, sizeof(f->name), &f->pkg_schema, &f->pkg_hash,
-                                                      reason, sizeof(reason))) {
+            uint8_t legacy_zones = 0;
+            if (!kiln_cfg_store_validate_package_json_ex(pkg, f->name, sizeof(f->name), &f->pkg_schema, &f->pkg_hash,
+                                                         &legacy_zones, reason, sizeof(reason))) {
                 if (strcmp(reason, KILN_CFG_REASON_NO_ZONES) == 0) {
-                    /* OT-01: a slot with thermo_count 0 is skipped (warned), the rest of the restore proceeds. */
+                    /* OT-01: a slot with thermo_count 0 (verified intact: the refusal comes after the hash check) is
+                     * skipped (warned), the rest of the restore proceeds. Its identity stays in the entry so MIRROR
+                     * does not queue the board's matching slot for deletion. */
                     f->has_package = false;
                     f->package_json = NULL;
+                    f->skipped_no_zones = true;
                     slots_skipped++;
                     file_n++;
                     elem = backup_json_arr_next(elem);
@@ -716,6 +700,14 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
                 }
                 snprintf(err_msg, err_cap, "kiln_configs[%u]: %s", (unsigned)file_n, reason);
                 return false;
+            }
+            for (uint8_t zb = 0; zb < 8; zb++) {
+                if (legacy_zones & (1u << zb)) {
+                    kiln_cfg_plan_add(plan,
+                                      "WARNING: kiln slot %s: zone %u must use exactly one thermocouple -- fix it before "
+                                      "applying the slot",
+                                      f->name, (unsigned)zb + 1u);
+                }
             }
         } else {
             f->has_package = false; /* "omitted" legacy entry -- carries no identity;
@@ -858,6 +850,19 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
                     kiln_cfg_plan_add(plan, "keep active \"%s\" (active slot is never deleted)", board[b].name);
                     continue;
                 }
+                bool skipped_match = false; /* OT-01: a zero-zone package skipped above still names this board slot */
+                for (size_t si = 0; si < file_n && board_has_identity[b]; si++) {
+                    if (files[si].skipped_no_zones && files[si].pkg_schema == board_schema[b] &&
+                        files[si].pkg_hash == board_hash[b]) {
+                        skipped_match = true;
+                        break;
+                    }
+                }
+                if (skipped_match) {
+                    kiln_cfg_plan_add(plan, "keep \"%s\" (its backup copy was skipped, so it is not deleted)",
+                                      board[b].name);
+                    continue;
+                }
                 board_delete[b] = true;
                 kiln_cfg_plan_add(plan, "delete \"%s\"", board[b].name);
             }
@@ -979,6 +984,22 @@ typedef struct {
  * ZONE_RAMP with all io_* zero. Shared by the profile parse in backup_import_apply_two_pass() and the pass-1
  * candidate-state check backup_import_profiles_precheck(), so both read the same fields the same way.
  * `entry` and `seg_i` are 0-based and only feed the error text. */
+/* OT-01 restore warnings, rendered straight into the plan (NOINLINE, no local buffer: the caller sits at the top of
+ * the deep apply chain on the 8192 B http_async_job stack). Zones first, then the skipped-slot count. */
+static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan_t *plan)
+{
+    for (unsigned z = 0; z < 8; z++) {
+        if (s_restore_warn_zone_mask & (1u << z)) {
+            kiln_cfg_plan_add(plan, "WARNING: zone %u must use exactly one thermocouple -- fix it on the zones page "
+                                    "before firing", z + 1u);
+        }
+    }
+    if (s_restore_warn_slots_skipped > 0) {
+        kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
+                                "skipped", (unsigned)s_restore_warn_slots_skipped);
+    }
+}
+
 static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *se, size_t entry, uint8_t seg_i,
                                                                    profile_segment_t *sg, char *err_msg,
                                                                    size_t err_cap)
@@ -1114,6 +1135,11 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
             snprintf(err_msg, err_cap, "at least one zone is required. Nothing was written.");
             return false;
         }
+        /* No zone entries: the zone section is skipped, so the live topology stays in force and a configured
+         * board is not refused as "topology differs" (Wi-Fi/users/prefs from a never-configured board restore).
+         * Profiles and kiln slots are still validated against the live zones, exactly as for an older backup
+         * that carries no topology at all. */
+        return true;
     }
     if (out->thermo == 0) {
         if (bt > 0) {
@@ -4513,10 +4539,7 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
                                        partial_write_out, err_msg, err_cap);
     kiln_cfg_store_restore_topology_override(false, 0, 0);
     if (ok && plan != NULL) {
-        char w[128];
-        for (unsigned wi = 0; backup_import_warning_text(wi, w, sizeof(w)); wi++) {
-            kiln_cfg_plan_add(plan, "WARNING: %s", w);
-        }
+        backup_import_plan_add_warnings(plan);
     }
     return ok;
 }
@@ -4600,6 +4623,87 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_job_recheck_refused(httpd_req_t
         return true;
     }
     return false;
+}
+
+/* Commit success response: {"ok":true[,"relay_cycles_kept":[..]][,"warnings":[..]]}. The warnings are the plan's
+ * "WARNING: " lines (zone, skipped-slot and per-slot legacy-mask warnings). NOINLINE and called last, after the deep
+ * apply chain has returned, so its buffers do not add to the job's high-water stack. Frees plan. On a failed
+ * allocation the response still carries a warnings array: one fixed message with the count. */
+static BACKUP_IMPORT_NOINLINE void backup_import_send_commit_ok(httpd_req_t *async_req, kiln_cfg_plan_t *plan)
+{
+    static const char prefix[] = "WARNING: ";
+    const size_t plen = sizeof(prefix) - 1u;
+    unsigned nwarn = 0;
+    for (size_t i = 0; i < plan->count; i++) {
+        if (strncmp(plan->lines[i], prefix, plen) == 0) {
+            nwarn++;
+        }
+    }
+    httpd_resp_set_type(async_req, "application/json");
+    char ok_json[160];
+    size_t on = (size_t)snprintf(ok_json, sizeof(ok_json), "{\"ok\":true");
+    if (s_rc_kept_mask != 0) {
+        on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, ",\"relay_cycles_kept\":[");
+        bool first = true;
+        for (unsigned i = 0; i < RELAY_CYCLES_COUNT; i++) {
+            if (s_rc_kept_mask & (1u << i)) {
+                on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, first ? "%u" : ",%u", i);
+                first = false;
+            }
+        }
+        on += (size_t)snprintf(ok_json + on, sizeof(ok_json) - on, "]");
+    }
+    if (on > sizeof(ok_json) - 80u) {
+        on = sizeof(ok_json) - 80u; /* clamp; the fixed tails below always fit */
+    }
+    if (nwarn == 0) {
+        snprintf(ok_json + on, sizeof(ok_json) - on, "}");
+        free(plan);
+        httpd_resp_send(async_req, ok_json, strlen(ok_json));
+        return;
+    }
+    const size_t cap = 4096;
+    char *wj = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (wj == NULL) {
+        snprintf(ok_json + on, sizeof(ok_json) - on, ",\"warnings\":[\"%u restore warning(s); run a dry run to read them\"]}",
+                 nwarn);
+        free(plan);
+        httpd_resp_send(async_req, ok_json, strlen(ok_json));
+        return;
+    }
+    ok_json[on] = '\0';
+    size_t wn = (size_t)snprintf(wj, cap, "%s,\"warnings\":[", ok_json);
+    bool first = true;
+    for (size_t i = 0; i < plan->count; i++) {
+        if (strncmp(plan->lines[i], prefix, plen) != 0) {
+            continue;
+        }
+        if (wn + 2u * KILN_CFG_PLAN_LINE_MAX + 8u >= cap) {
+            break; /* worst-case escaped line plus the closing "]}" always fits under this bound */
+        }
+        if (!first) {
+            wj[wn++] = ',';
+        }
+        first = false;
+        wj[wn++] = '"';
+        for (const char *c = plan->lines[i] + plen; *c != '\0'; c++) {
+            if (*c == '"' || *c == '\\') {
+                wj[wn++] = '\\';
+                wj[wn++] = *c;
+            } else if ((unsigned char)*c < 0x20u) {
+                wj[wn++] = ' ';
+            } else {
+                wj[wn++] = *c;
+            }
+        }
+        wj[wn++] = '"';
+    }
+    wj[wn++] = ']';
+    wj[wn++] = '}';
+    wj[wn] = '\0';
+    free(plan);
+    httpd_resp_send(async_req, wj, wn);
+    free(wj);
 }
 
 /* The slow tail of backup_import_post_handler() (docs/HTTP_POST_OWNER_
@@ -4721,37 +4825,7 @@ static void backup_import_job_inner(httpd_req_t *async_req, void *arg)
         return;
     }
 
-    free(plan);
-    httpd_resp_set_type(async_req, "application/json");
-    char ok_json[96];
-    int ok_n = snprintf(ok_json, sizeof(ok_json), "{\"ok\":true");
-    if (s_rc_kept_mask != 0) {
-        ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, ",\"relay_cycles_kept\":[");
-        bool first = true;
-        for (unsigned i = 0; i < RELAY_CYCLES_COUNT; i++) {
-            if (s_rc_kept_mask & (1u << i)) {
-                ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, first ? "%u" : ",%u", i);
-                first = false;
-            }
-        }
-        ok_n += snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "]");
-    }
-    if (s_restore_warn_zone_mask != 0 || s_restore_warn_slots_skipped != 0) { /* OT-01: per-zone restore warnings */
-        char *wj = heap_caps_malloc(768, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (wj) {
-            size_t wn = (size_t)snprintf(wj, 768, "%s,\"warnings\":[", ok_json);
-            char w[128];
-            for (unsigned wi = 0; wn < 640 && backup_import_warning_text(wi, w, sizeof(w)); wi++) {
-                wn += (size_t)snprintf(wj + wn, 768 - wn, "%s\"%s\"", wi ? "," : "", w);
-            }
-            snprintf(wj + wn, 768 - wn, "]}");
-            httpd_resp_send(async_req, wj, strlen(wj));
-            free(wj);
-            return;
-        }
-    }
-    snprintf(ok_json + ok_n, sizeof(ok_json) - (size_t)ok_n, "}");
-    httpd_resp_send(async_req, ok_json, strlen(ok_json));
+    backup_import_send_commit_ok(async_req, plan); /* frees plan */
 }
 
 /* Thin wrapper (2026-09-28, A4 review follow-up A): sets

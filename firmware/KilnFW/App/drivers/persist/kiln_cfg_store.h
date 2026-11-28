@@ -493,6 +493,14 @@ bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size
                                           uint16_t *out_pkg_schema, uint32_t *out_pkg_hash, char *reason_out,
                                           size_t reason_cap);
 
+/* Same as kiln_cfg_store_validate_package_json(), plus (OT-01) *legacy_zone_mask_out (nullable): bit z set when
+ * zone z of the package carries a thermo_mask that is not exactly one thermocouple (tolerated by restore only).
+ * On the KILN_CFG_REASON_NO_ZONES refusal (thermo_count 0, raised only after hash and Pico-half verification)
+ * the name/schema/hash outputs ARE filled so the caller can tell which board slot the package names. */
+bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, size_t name_cap,
+                                             uint16_t *out_pkg_schema, uint32_t *out_pkg_hash,
+                                             uint8_t *legacy_zone_mask_out, char *reason_out, size_t reason_cap);
+
 /* Section 2.4's auto-save, in its simplest correct form: if a kiln config is
  * currently marked active, re-saves the CURRENTLY LIVE zones config over
  * that same slot (id unchanged, name unchanged) via the existing, already

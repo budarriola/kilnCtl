@@ -155,7 +155,7 @@
     <label><input type="radio" name="kcRestoreMode" value="mirror" id="kcModeMirror">
       Mirror -- also delete any slot on this board not in the file</label>
   </div>
-  <p id="restoreStatus"></p>
+  <p id="restoreStatus" style="white-space:pre-line"></p>
 </div>
 
 <script>
@@ -269,7 +269,16 @@ document.getElementById('restoreBtn').addEventListener('click', function () {
           var partial = !!(r.headers && r.headers.get && r.headers.get('X-Kiln-Partial-Write') === '1');
           return r.text().then(function (t) { return { ok: r.ok, status: r.status, text: t, partial: partial }; });
         }).then(function (res) {
-          status.textContent = res.ok ? 'Restore complete.' : (res.status === 500
+          var warnText = '';
+          if (res.ok) {
+            try {
+              var parsed = JSON.parse(res.text);
+              if (parsed && Array.isArray(parsed.warnings) && parsed.warnings.length) {
+                warnText = '\nWarnings:\n' + parsed.warnings.map(function (w) { return '- ' + String(w); }).join('\n');
+              }
+            } catch (e) { /* older firmware / plain "ok": no warnings */ }
+          }
+          status.textContent = res.ok ? 'Restore complete.' + warnText : (res.status === 500
             ? (res.partial
               ? ('Restore failed partway -- some settings may have changed: ' + res.text)
               : ('Restore failed before anything was written (board error): ' + res.text))

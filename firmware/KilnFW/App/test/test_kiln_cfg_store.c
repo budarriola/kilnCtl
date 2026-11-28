@@ -146,6 +146,28 @@ void test_stub_kiln_cfg_export_content_ensure_zone(void)
     }
 }
 
+/* OT-01: cross-file hook for tests that need a package whose zone z carries a (legacy) thermo_mask. Grows the stub
+ * blob just far enough to hold that field and sets thermo_count >= z + 1. test_stub_kiln_cfg_export_content_reset()
+ * undoes it. */
+void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask)
+{
+    const size_t off = offsetof(zones_cfg_t, zones) + (size_t)z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, thermo_mask);
+    if (s_stub_blob_size < off + 1u) {
+        s_stub_blob_size = off + 1u;
+    }
+    const size_t cnt = offsetof(zones_cfg_t, thermo_count);
+    if (s_stub_export_content[cnt] < (uint8_t)(z + 1u)) {
+        s_stub_export_content[cnt] = (uint8_t)(z + 1u);
+    }
+    s_stub_export_content[off] = mask;
+}
+
+void test_stub_kiln_cfg_export_content_reset(void)
+{
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_blob_size = 16;
+}
+
 static bool s_stub_import_result = true;
 static char s_stub_import_reason[96] = "";
 static int s_stub_import_call_count = 0;
@@ -2516,6 +2538,49 @@ static void test_cfg_fs_interrupted_write_leaves_old_or_new(void)
 // never being called again) is untouched.
 // ---------------------------------------------------------------------------
 
+/* OT-01 review: thermo_count 0 is refused only AFTER hash verification, so a corrupt zero-zone package reads as
+ * corrupt, not as a skippable one; an intact one is refused with NO_ZONES and still reports its identity. */
+static void test_validate_zero_zone_order_and_identity(void)
+{
+    TEST_SECTION("kiln_cfg_store_validate_package_json_ex -- OT-01: thermo_count 0 is refused after hash verification");
+    reset_state();
+    zones_cfg_t cand;
+    memset(&cand, 0, sizeof(cand));
+    memcpy(s_stub_export_content, &cand, sizeof(cand));
+    s_stub_blob_size = sizeof(cand);
+    int32_t id1 = -1;
+    char reason[160] = "";
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Order", -1, &id1, reason, sizeof(reason)), "save succeeds");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t len = 0;
+    TEST_CHECK(json != NULL && kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                                  sizeof(reason)),
+               "export succeeds");
+    char name_out[KILN_CFG_NAME_MAX_LEN + 1] = {0};
+    uint16_t schema = 0;
+    uint32_t hash = 0;
+    uint8_t legacy = 0xFF;
+    reason[0] = '\0';
+    TEST_CHECK(json != NULL && !kiln_cfg_store_validate_package_json_ex(json, name_out, sizeof(name_out), &schema, &hash,
+                                                                         &legacy, reason, sizeof(reason)),
+               "intact zero-zone package refused");
+    TEST_CHECK(strcmp(reason, KILN_CFG_REASON_NO_ZONES) == 0, "intact: reason is NO_ZONES");
+    TEST_CHECK(strcmp(name_out, "Zero Order") == 0 && hash != 0, "intact: identity outputs are filled");
+    char *hexval = json ? strstr(json, "\"esp_blob_hex\":\"") : NULL;
+    TEST_CHECK(hexval != NULL, "found esp_blob_hex to tamper");
+    if (hexval != NULL) {
+        char *digit = hexval + strlen("\"esp_blob_hex\":\"");
+        *digit = (*digit == '0') ? '1' : '0';
+        reason[0] = '\0';
+        TEST_CHECK(!kiln_cfg_store_validate_package_json_ex(json, name_out, sizeof(name_out), &schema, &hash, &legacy,
+                                                            reason, sizeof(reason)),
+                   "corrupt zero-zone package refused");
+        TEST_CHECK(strstr(reason, "hash") != NULL && strcmp(reason, KILN_CFG_REASON_NO_ZONES) != 0,
+                   "corrupt: reported as a hash failure, not as NO_ZONES");
+    }
+    free(json);
+}
+
 /* OT-01 L2: a direct package import (strict path) refuses thermo_count 0. */
 static void test_import_refuses_thermo_count_zero(void)
 {
@@ -4811,6 +4876,7 @@ void run_test_kiln_cfg_store(void)
     test_export_package_json_never_contains_or_disturbs_credential();
     test_import_refuses_malformed();
     test_import_refuses_thermo_count_zero();
+    test_validate_zero_zone_order_and_identity();
     test_import_refuses_newer_pkg_schema_nothing_written();
     test_import_refuses_hash_mismatch_nothing_written();
     test_import_reports_failure_when_persist_fails();

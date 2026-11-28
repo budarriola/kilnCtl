@@ -2384,10 +2384,11 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     memset(&s->cand, 0, sizeof(s->cand));
     memcpy(&s->cand, s->esp_blob, esp_blob_len);
     const char *val_err = NULL;
-    if (s->cand.thermo_count == 0) { /* OT-01: at least one zone is required; a restore skips such a slot */
-        IMPORT_REFUSE(KILN_CFG_REASON_NO_ZONES);
-    }
-    if (!(allow_unset_ceiling ? zones_config_json_validate_restore(&s->cand, &val_err)
+    /* OT-01: at least one zone is required. A zero-zone package is refused with KILN_CFG_REASON_NO_ZONES only AFTER the
+     * hash and Pico-half checks below, so a corrupt package is reported as corrupt, not as a skippable one; on that
+     * refusal the identity outputs are still filled so a restore can tell which board slot it names. */
+    const bool no_zones = (s->cand.thermo_count == 0);
+    if (!no_zones && !(allow_unset_ceiling ? zones_config_json_validate_restore(&s->cand, &val_err)
                               : zones_config_json_validate(&s->cand, &val_err))) {
         char msg[160];
         snprintf(msg, sizeof(msg), "package's kiln configuration is not valid: %s",
@@ -2659,6 +2660,10 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     *pkg_schema_out = pkg_schema;
     *esp_blob_len_out = esp_blob_len;
     *pkg_hash_out = recomputed;
+    if (no_zones) {
+        set_reason(reason_out, reason_cap, KILN_CFG_REASON_NO_ZONES);
+        goto done; /* result stays false; identity outputs above are valid */
+    }
     result = true;
 
 done:
@@ -2683,6 +2688,17 @@ bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size
                                           uint16_t *out_pkg_schema, uint32_t *out_pkg_hash, char *reason_out,
                                           size_t reason_cap)
 {
+    return kiln_cfg_store_validate_package_json_ex(json, name_out, name_cap, out_pkg_schema, out_pkg_hash, NULL,
+                                                   reason_out, reason_cap);
+}
+
+bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, size_t name_cap,
+                                             uint16_t *out_pkg_schema, uint32_t *out_pkg_hash,
+                                             uint8_t *legacy_zone_mask_out, char *reason_out, size_t reason_cap)
+{
+    if (legacy_zone_mask_out) {
+        *legacy_zone_mask_out = 0;
+    }
     if (!name_out || name_cap == 0 || !out_pkg_schema || !out_pkg_hash) {
         return set_reason(reason_out, reason_cap, "internal error: NULL output buffer");
     }
@@ -2694,6 +2710,14 @@ bool kiln_cfg_store_validate_package_json(const char *json, char *name_out, size
     bool ok = validate_package_json_common(json, s, name_out, name_cap, out_pkg_schema, &esp_blob_len,
                                            out_pkg_hash, reason_out, reason_cap,
                                            /*allow_unset_ceiling=*/true); /* backup restore dry-run only */
+    if (ok && legacy_zone_mask_out) {
+        /* OT-01: bit z set when zone z carries a mask that is not exactly one thermocouple (restore-tolerated). */
+        for (uint8_t z = 0; z < s->cand.thermo_count && z < MAX31856_CHANNEL_COUNT && z < 8; z++) {
+            if (!zones_thermo_mask_valid_single(s->cand.zones[z].thermo_mask)) {
+                *legacy_zone_mask_out = (uint8_t)(*legacy_zone_mask_out | (1u << z));
+            }
+        }
+    }
     free(s);
     return ok;
 }

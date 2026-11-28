@@ -71,6 +71,8 @@ void test_stub_zones_set_model(uint8_t zone_index, float k_dc, float tau_s, floa
 void test_stub_kiln_cfg_export_content_toggle_byte0(void);
 void test_stub_kiln_cfg_export_content_ensure_zone(void);
 void test_stub_kiln_cfg_export_content_clear_zones(void);
+void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask);
+void test_stub_kiln_cfg_export_content_reset(void);
 
 // Defined in test_safety_cfg_store.c -- flags the live safety_cfg_store cache as
 // fetched without touching its contents. kiln_cfg_store only captures the Pico
@@ -395,7 +397,7 @@ esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *field, const char *valu
    Same local-stub convention as httpd_resp_set_hdr() just above. */
 void web_set_asset_cache_headers(httpd_req_t *r);
 void web_set_asset_cache_headers(httpd_req_t *r) { (void)r; }
-static char s_send_last_body[320] = "";
+static char s_send_last_body[1024] = "";
 static int s_send_last_err_code = 0;
 static char s_send_last_err_msg[96] = "";
 esp_err_t httpd_resp_send(httpd_req_t *r, const char *buf, long long buf_len)
@@ -1675,7 +1677,19 @@ static bool stub_j7_held_by_other(uint8_t zone_index, uint8_t thermo_mask)
     }
     return false;
 }
+/* The real strict setters refuse anything but exactly one thermocouple; the restore setter keeps the loose rule. */
 bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
+{
+    if (zone_index >= STUB_ZONE_COUNT) return false;
+    if (!zones_thermo_mask_valid_single(thermo_mask)) return false;
+    if (stub_j7_held_by_other(zone_index, thermo_mask)) return false; /* real setter: at most one J7 zone */
+    s_writes[zone_index].set_thermo_mask_called = true;
+    s_writes[zone_index].thermo_mask = thermo_mask;
+    if (zones_thermo_mask_is_safety_tc(thermo_mask)) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
+    g_total_write_calls++;
+    return true;
+}
+static bool stub_set_thermo_mask_body(uint8_t zone_index, uint8_t thermo_mask)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
     if (stub_j7_held_by_other(zone_index, thermo_mask)) return false; /* real setter: at most one J7 zone */
@@ -1687,17 +1701,13 @@ bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
 }
 bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
 {
-    if (zone_index >= STUB_ZONE_COUNT) return false;
-    if (stub_j7_held_by_other(zone_index, thermo_mask)) return false; /* real setter: at most one J7 zone */
-    s_writes[zone_index].set_thermo_mask_called = true;
-    s_writes[zone_index].thermo_mask = thermo_mask;
-    if (zones_thermo_mask_is_safety_tc(thermo_mask)) s_writes[zone_index].cal_offset_c = 0.0f; /* real setter zeroes cal on J7 (A3) */
-    g_total_write_calls++;
-    return true;
+    if (!zones_thermo_mask_valid_single(thermo_mask)) return false;
+    return stub_set_thermo_mask_body(zone_index, thermo_mask);
 }
 bool zones_config_restore_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mask)
 {
-    return zones_config_set_thermo_mask_no_save(zone_index, thermo_mask);
+    if (!zones_thermo_mask_valid(thermo_mask, STUB_ZONE_COUNT)) return false; /* loose pre-OT-01 rule */
+    return stub_set_thermo_mask_body(zone_index, thermo_mask);
 }
 bool zones_config_set_ct_mask(uint8_t zone_index, uint8_t ct_mask)
 {
@@ -2896,7 +2906,7 @@ static const char *k_job_body =
     "{\"kind\":\"kilnctl_backup\",\"version\":4,\"profiles\":[],"
     "\"zones\":[{\"index\":0,\"pid_kp\":2,\"pid_ki\":0,\"pid_kd\":0}]}";
 
-static void run_backup_import_job_with_body(const char *body)
+static void run_backup_import_job_with_body_mode(const char *body, kiln_cfg_restore_mode_t mode)
 {
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
@@ -2906,7 +2916,7 @@ static void run_backup_import_job_with_body(const char *body)
         return;
     }
     memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = KILN_CFG_RESTORE_MERGE;
+    ctx->mode = mode;
     ctx->ack_delete_count = -1;
     ctx->content_len = strlen(body);
     s_recv_feed = body;
@@ -2914,6 +2924,11 @@ static void run_backup_import_job_with_body(const char *body)
     backup_import_job(&req, ctx); /* frees ctx */
     s_recv_feed = NULL;
     s_recv_feed_off = 0;
+}
+
+static void run_backup_import_job_with_body(const char *body)
+{
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
 }
 
 static void test_backup_import_job_rechecks_mode_gate_before_writing(void)
@@ -3303,6 +3318,13 @@ static void test_ot01_backup_legacy_mask_warns(void)
         free(out);
     }
     TEST_CHECK(s_writes[0].thermo_mask == 3, "the legacy mask was committed unchanged");
+    /* The commit response carries the same warning in its "warnings" array. */
+    s_send_last_body[0] = '\0';
+    run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+    TEST_CHECK(strstr(s_send_last_body, "\"ok\":true") != NULL, "job commit succeeded");
+    TEST_CHECK(strstr(s_send_last_body,
+                      "\"warnings\":[\"zone 1 must use exactly one thermocouple -- fix it on the zones page before firing\"]") != NULL,
+               "the commit response lists exactly the zone 1 warning");
 }
 
 /* OT-01 M1: a kiln slot package with thermo_count 0 is skipped with a warning; the rest of the restore proceeds. */
@@ -3324,6 +3346,10 @@ static void test_ot01_backup_zero_zone_slot_skipped(void)
                                                                  sizeof(reason)),
                "setup: zero-zone package exports");
     test_stub_kiln_cfg_export_content_ensure_zone();
+    int32_t id_c = -1; /* saved last, so it (not the zero-zone slot) is the active one */
+    TEST_CHECK(kiln_cfg_store_save_current("Zero Act", -1, &id_c, reason, sizeof(reason)), "setup: active slot saved");
+    kiln_cfg_summary_t before[KILN_CFG_MAX_COUNT];
+    uint8_t n_before = kiln_cfg_store_list(before, KILN_CFG_MAX_COUNT);
     if (pkg != NULL) {
         char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
         snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
@@ -3331,13 +3357,119 @@ static void test_ot01_backup_zero_zone_slot_skipped(void)
                  "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
         char err[160] = "";
         TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore proceeds despite the zero-zone slot");
-        char w[160] = "";
-        TEST_CHECK(backup_import_warning_text(0, w, sizeof(w)) && strstr(w, "1 saved kiln config(s)") != NULL &&
-                       strstr(w, "thermo_count 0") != NULL,
-                   "the skipped slot is reported as a warning");
+        char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+        if (out != NULL) {
+            kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+            TEST_CHECK(strstr(out, "WARNING: 1 saved kiln config(s)") != NULL && strstr(out, "thermo_count 0") != NULL,
+                       "the skipped slot is reported as a warning");
+            free(out);
+        }
+        kiln_cfg_summary_t after[KILN_CFG_MAX_COUNT];
+        uint8_t n_after = kiln_cfg_store_list(after, KILN_CFG_MAX_COUNT);
+        TEST_CHECK(n_after == n_before, "no slot was created for the skipped package");
+        /* MIRROR: the board's own matching zero-zone slot is not queued for deletion. */
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        err[0] = '\0';
+        if (mp != NULL) {
+            bool mok = backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err));
+            TEST_CHECK(mok, "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "delete \"Zero Pkg\"") == NULL, "MIRROR does not delete the matching skipped slot");
+                TEST_CHECK(strstr(mo, "keep \"Zero Pkg\"") != NULL, "MIRROR names the kept slot");
+                TEST_CHECK(strstr(mo, "delete \"Zero Src\"") != NULL, "an unrelated unmatched slot is still queued (non-vacuous)");
+                free(mo);
+            }
+            free(mp);
+        }
         free(body);
     }
     free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    for (int32_t del = 0; del < 3; del++) { /* clean up this test's slots */
+        int32_t id = del == 0 ? id_a : (del == 1 ? id_b : id_c);
+        if (id >= 0) {
+            (void)kiln_cfg_store_delete(id, true, reason, sizeof(reason));
+        }
+    }
+}
+
+/* OT-01 review: a slot package carrying a legacy zone mask restores, with a per-slot warning in the plan and in
+ * the commit response. */
+static void test_ot01_backup_legacy_slot_warns(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01: a kiln slot package with a legacy zone mask carries a per-slot warning");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_set_zone_mask(0, 3); /* zone 1: two channels */
+    int32_t id = -1;
+    char reason[160] = {0};
+    const int32_t active0 = kiln_cfg_store_get_active_id();
+    TEST_CHECK(kiln_cfg_store_save_current("Legacy Slot", -1, &id, reason, sizeof(reason)), "setup: slot saved");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: package exports");
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    TEST_CHECK(kiln_cfg_store_delete(id, true, reason, sizeof(reason)), "setup: source slot removed");
+    (void)kiln_cfg_store_set_active_id_raw(active0, reason, sizeof(reason));
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "the restore proceeds");
+        char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+        if (out != NULL) {
+            kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+            TEST_CHECK(strstr(out, "WARNING: kiln slot Legacy Slot: zone 1 must use exactly one thermocouple -- fix it "
+                                   "before applying the slot") != NULL,
+                       "the plan carries the per-slot warning");
+            free(out);
+        }
+        s_send_last_body[0] = '\0';
+        run_backup_import_job_with_body_mode(body, KILN_CFG_RESTORE_MERGE);
+        TEST_CHECK(strstr(s_send_last_body, "\"warnings\":[\"kiln slot Legacy Slot: zone 1 must use exactly one "
+                                            "thermocouple -- fix it before applying the slot\"]") != NULL,
+                   "the commit response carries the per-slot warning");
+        free(body);
+    }
+    free(pkg);
+    {
+        kiln_cfg_summary_t rows[KILN_CFG_MAX_COUNT];
+        uint8_t n = kiln_cfg_store_list(rows, KILN_CFG_MAX_COUNT);
+        for (uint8_t i = 0; i < n; i++) {
+            if (strcmp(rows[i].name, "Legacy Slot") == 0 && !rows[i].is_active) {
+                (void)kiln_cfg_store_delete(rows[i].id, true, reason, sizeof(reason));
+            }
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* OT-01 review: a configured board accepts a backup with thermo_count 0 and no zone entries (the zone section is
+ * skipped); an empty board does too; thermo_count 0 plus zone entries stays refused. */
+static void test_ot01_backup_zero_topology_on_configured_board(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01: thermo_count 0 backup without zone entries restores on a configured board");
+    static const char body[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3); /* configured */
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "configured board accepts it (no topology refusal)");
+    TEST_CHECK(g_total_write_calls == 0, "no zone written on the configured board");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0); /* never configured */
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "never-configured board accepts it");
+    test_stub_zones_set_thermo_count(3);
 }
 
 /* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
@@ -8204,6 +8336,8 @@ void run_test_backup_import(void)
     test_ot01_backup_thermo_count_zero_refused();
     test_ot01_backup_legacy_mask_warns();
     test_ot01_backup_zero_zone_slot_skipped();
+    test_ot01_backup_legacy_slot_warns();
+    test_ot01_backup_zero_topology_on_configured_board();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();
