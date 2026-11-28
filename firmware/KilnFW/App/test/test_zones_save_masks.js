@@ -110,10 +110,13 @@ function stub(value) {
   j7src.querySelector = (q) => (q === '.thermosel' ? { value: '3' }
     : (q === '.groupsrc[data-group="tc"]' ? stub('1') : stub(/src/.test(q) ? '255' : '0')));
   r.els.zones.querySelectorAll = (q) => (q === '.zone' ? [j7src] : []);
+  const zdBefore = r.sandbox.zoneDiv;
+  r.sandbox.zoneDiv = (k) => (k === 0 ? j7src : null);
   r.els.saveBtn.fire('click');
   await flush();
   ok((posts[posts.length - 1] || '').split('&').indexOf('z0_settings_source_tc=255') >= 0,
     'a live-J7 zone posts z0_settings_source_tc=255 even though its select holds 1');
+  r.sandbox.zoneDiv = zdBefore;
   /* A non-J7 zone with the same cal stub keeps its offset (so the cal-0 assertion is not vacuous). */
   const tc0 = stub('0');
   tc0.querySelector = (q) => (q === '.thermosel' ? { value: '0' } : stubCal(/src/.test(q) ? '255' : '0', '2.5'));
