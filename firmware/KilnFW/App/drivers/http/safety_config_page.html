@@ -347,6 +347,7 @@ document.getElementById('save').addEventListener('click', function () {
   });
 
   var ok = true;
+  var badTcZone = 0;
 
   document.querySelectorAll('#profiles .zone').forEach(function (div) {
     var idx = parseInt(div.dataset.index, 10);
@@ -370,7 +371,16 @@ document.getElementById('save').addEventListener('click', function () {
     });
     var profileSel = div.querySelector('.tprofile');
     params.push('z' + i + '_timingprofile=' + profileSel.value);
+    /* This page reposts the stored thermo_mask untouched; a legacy zero or multi-bit mask would get a
+       firmware 400 ("each zone needs exactly one thermocouple"), so name the zone and send the operator
+       to the zones page first. */
+    var tm = z.thermo_mask;
+    if (!badTcZone && !(tm === 1 || tm === 2 || tm === 4 || tm === 8)) badTcZone = i + 1;
   });
+  if (badTcZone) {
+    msg.textContent = 'Not saved: zone ' + badTcZone + ' must use exactly one thermocouple -- fix it on the zones page.';
+    return;
+  }
 
   if (!ok) { msg.textContent = 'Every timing box must be a number of 0 or more.'; return; }
 

@@ -283,7 +283,7 @@
   .kg-popup-close { position: absolute; top: 4px; right: 6px; background: none;
                     border: none; color: var(--fg); font-size: 20px; cursor: pointer; }
 /* INFO: a J7 zone is typed on the safety processor (Safety commissioning), so the per-channel thermocouple-type
-   group is hidden while the zone's J7 box is ticked. Hidden, not removed: saveAll() still reads its select. */
+   group is hidden while the zone's J7 option is selected. Hidden, not removed: saveAll() still reads its select. */
 .zone:has(.thermosel option[value="3"]:checked) details[data-group="tc"] { display: none; }
 </style>
 </head>
@@ -294,9 +294,8 @@
      here is also gone (2026-08-21 rework item 5) -- nav.js's topbar now
      shows this page's name ("Thermocouples &amp; Zones", from <title>
      above) in the brand's old spot, so the heading was pure duplication. -->
-<p>Each zone reads one or more MAX31856 thermocouple channels -- pick which
-channels feed a zone below; when more than one is checked, the zone's control
-temperature is the average of that channel set's valid readings.
+<p>Each zone uses exactly one thermocouple (TC0-TC2 or the safety
+thermocouple J7); no two zones share one, and at least one zone is required.
 PID tuning lives here too, per the project's settled page
 layout. Calibration offset is stored here but not yet applied to live
 readings anywhere -- that's a separate, not-yet-built change to the readout
@@ -338,8 +337,8 @@ of guessing.</p>
 <div id="kilnGraphic"></div>
 <div id="kilnGraphicPopup" role="status"></div>
 
-<label for="thermoCount">Thermocouples in use (0-3)</label>
-<input type="number" id="thermoCount" min="0" max="3" value="0">
+<label for="thermoCount">Thermocouples in use (1-3)</label>
+<input type="number" id="thermoCount" min="1" max="3" value="0">
 <label>Zones enabled -- must stay a contiguous block starting at zone 0 (e.g. a
 3-zone board can run as 1, 2 or 3 zones, never zone 0 + zone 2 with zone 1
 skipped); this is the SAME setting as "Thermocouples in use" above, just
@@ -645,6 +644,16 @@ function kzThermoMaskOf(div) {
   var b = parseInt(sel.value, 10);
   return (b >= 0 && b <= 3) ? (1 << b) : 0;
 }
+/* Default mask for a newly grown zone i: the lowest of TC0..TC2 no other zone already uses, else 0
+ * (the "Choose one..." placeholder). `zones` is the stored zone list (current.zones). */
+function kzDefaultThermoMask(i, thermoCount, zones) {
+  var used = 0;
+  for (var j = 0; j < thermoCount; j++) {
+    if (j !== i && zones && zones[j]) used |= (zones[j].thermo_mask || 0);
+  }
+  for (var b = 0; b < 3; b++) { if (!(used & (1 << b))) return 1 << b; }
+  return 0;
+}
 function kzThermoBit(m) { return (m === 8) ? 3 : (m === 4 ? 2 : (m === 2 ? 1 : 0)); }
 function kzThermoName(bit) { return bit === 3 ? 'the safety thermocouple (J7)' : 'thermocouple TC' + bit; }
 /* Returns '' when every zone has exactly one thermocouple and none is shared, else the message. */
@@ -655,10 +664,10 @@ function kzThermoProblem(blocks) {
     if (msg) return;
     var i = parseInt(div.dataset.index, 10);
     var m = kzThermoMaskOf(div);
-    if (!m) { msg = 'each zone needs exactly one thermocouple (zone ' + i + ' has none chosen)'; return; }
+    if (!m) { msg = 'each zone needs exactly one thermocouple (zone ' + (i + 1) + ' has none chosen)'; return; }
     var bit = kzThermoBit(m);
     if (owner[bit] !== undefined) {
-      msg = kzThermoName(bit) + ' is assigned to zone ' + owner[bit] + ' and zone ' + i +
+      msg = kzThermoName(bit) + ' is assigned to zone ' + (owner[bit] + 1) + ' and zone ' + (i + 1) +
             ' (a zone uses exactly one thermocouple, and no two zones share one)';
       return;
     }
@@ -1359,8 +1368,8 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '</select>';
   /* Channel range matches zones_http.c's parse_zone_fields() validation
    * (A6: any of the three hardware channels, independent of thermo_count, the ZONE count). */
-  var thermoMask = (z.thermo_mask || 0) & 15;
-  var thermoSingle = (thermoMask && !(thermoMask & (thermoMask - 1))) ? thermoMask : 0;
+  var thermoMask = z.thermo_mask || 0; /* no & 15: a stored mask with any bit above 3 is invalid and must show the placeholder */
+  var thermoSingle = (thermoMask > 0 && thermoMask <= 8 && !(thermoMask & (thermoMask - 1))) ? thermoMask : 0;
   var thermoSel = thermoSingle ? kzThermoBit(thermoSingle) : -1;
   /* One zone, one thermocouple (owner 2026-11-28). A legacy zero or multi-bit mask shows the
    * "choose one" placeholder and Save refuses until one is picked. The J7 option is the safety
@@ -1488,13 +1497,10 @@ function zoneBlock(z, i, relayCount, thermoCount) {
        can select my thermocouple type." This is CONFIG, not a live sensor
        reading, so it deliberately carries no kc-live-value class -- it must
        not dim/grey out when the connection heartbeat fails, unlike an
-       actual temperature. tc_type here means "channel ' + i + '", not "zone
-       ' + i + '" -- see zone_cfg_t::tc_type's comment in zones_http.c: a
-       zone can combine several channels via the checkboxes above, but each
-       physical channel still has exactly one real thermocouple wired to it
-       with exactly one type. When this zone's settings are inherited
-       (3.5), the inherited tc_type is written through to every channel in
-       THIS zone's thermo_mask on save -- see saveBtn's channel-type pass. */
+       actual temperature. tc_type is stored per ZONE (zones_http.c applies it to the one
+       channel that zone's thermo_mask names). When this zone's settings are
+       inherited (3.5), the terminal's tc_type is written to THIS zone on
+       save -- see saveBtn's tc_type pass. */
     /* One .groupFrame per inheritance group, each named for the .groupsrc
        select that governs it, so hiding an inherited group hides exactly the
        fields that select affects and nothing else. Field classes, order
@@ -1700,15 +1706,10 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     'shared across zones on the same supply line.</p>' +
     /* Dynamic per-zone caution line, kept blank/hidden until
      * updateThermoWarnings() (below) fills it in on load and on every
-     * checkbox change -- NOT a save-blocking validation: zones_http.c's own
-     * POST handler allows an explicit zero thermo_mask (it is the documented
-     * "deliberately clearing a zone's thermocouple" case, see
-     * parse_zone_fields()'s comment) and does not forbid the same channel
-     * feeding two zones either (thermo_combine.c reads a mask per zone with
-     * no notion of exclusivity). Both are legal states this page must not
-     * silently hide -- an operator who fat-fingered a checkbox should see it
-     * before saving, not discover it later as a zone that mysteriously never
-     * reaches temperature. */
+     * checkbox change -- advisory only: the Save handler enforces the
+     * one-zone-one-thermocouple rule (kzThermoProblem) and the firmware
+     * refuses a zero/multi-bit mask or a shared thermocouple with a 400. This
+     * line shows the problem before the operator presses Save. */
     '<p class="thermowarn hint" style="display:none"></p>';
 
   /* Owner request 2026-09-19 ("Zone 0 gets the same per-group selectors"):
@@ -1775,7 +1776,8 @@ function updateThermoWarnings() {
       lines.push('Each zone needs exactly one thermocouple -- choose one above. Save is refused until you do.');
     } else {
       var bit = kzThermoBit(m);
-      var others = byBit[bit].filter(function (zi) { return zi !== div.dataset.index; });
+      var others = byBit[bit].filter(function (zi) { return zi !== div.dataset.index; })
+        .map(function (zi) { return String(parseInt(zi, 10) + 1); }); /* 1-based, like the relay message and the firmware */
       if (others.length > 0) {
         lines.push(kzThermoName(bit) + ' also feeds zone ' + others.join(', ') +
                    ' -- a thermocouple can belong to only one zone, so Save will be refused until ' +
@@ -2392,7 +2394,7 @@ function renderZones() {
   var el = document.getElementById('zones');
   el.innerHTML = '';
   if (thermoCount === 0) {
-    el.innerHTML = '<p class="empty">No thermocouples configured -- set the count above.</p>';
+    el.innerHTML = '<p class="empty">No zones configured -- set a zone count of at least 1 above (at least one zone is required).</p>';
     /* No zone cards means no relay can be zone-owned -- every configured
        relay is nameable. */
     renderRelayNames();
@@ -2400,12 +2402,9 @@ function renderZones() {
     return;
   }
   for (var i = 0; i < thermoCount; i++) {
-    /* thermo_mask default (1 << i) mirrors zones_http.c's own legacy-mapping
-     * fallback (migrate_zones_cfg_v1_to_current() / parse_zone_fields()) for
-     * a zone that has never been explicitly configured -- "zone i reads
-     * channel i" -- so a freshly grown thermoCount starts a new zone off
-     * reading a real channel instead of nothing. */
-    var z = current.zones[i] || { name: '', relay_mask: 0, thermo_mask: (1 << i), cal_offset_c: 0, pid_kp: 0, pid_ki: 0, pid_kd: 0, max_ramp_c_per_hr: 0, sanity_rate_c_per_min: 0, coil_power_w: 0, control_mode: 0, max_temp_c: 0, min_temp_c: -20, heater_window_ms: 0, heater_min_on_ms: 0, heater_min_off_ms: 0, cross_zone_max_delta_c: 0, model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0, guard_wrong_dir_window_s: 0, guard_wrong_dir_rate_c_per_min: 0, guard_off_settle_s: 0, guard_runaway_rate_c_per_min: 0, guard_runaway_margin_c: 0, guard_drift_period_s: 0, guard_sensor_fault_debounce_ticks: 0, guard_frozen_window_s: 0, timing_profile: 0, tc_type: 3 /* Type K, matching MAX31856.c's/the NVS migration's default */,
+    /* A newly grown zone defaults to the lowest of TC0..TC2 not used by another zone, else to the
+     * "Choose one..." placeholder (never a thermocouple another zone already owns). */
+    var z = current.zones[i] || { name: '', relay_mask: 0, thermo_mask: kzDefaultThermoMask(i, thermoCount, current.zones), cal_offset_c: 0, pid_kp: 0, pid_ki: 0, pid_kd: 0, max_ramp_c_per_hr: 0, sanity_rate_c_per_min: 0, coil_power_w: 0, control_mode: 0, max_temp_c: 0, min_temp_c: -20, heater_window_ms: 0, heater_min_on_ms: 0, heater_min_off_ms: 0, cross_zone_max_delta_c: 0, model_k_dc: 0, model_tau_s: 0, model_dead_time_s: 0, guard_wrong_dir_window_s: 0, guard_wrong_dir_rate_c_per_min: 0, guard_off_settle_s: 0, guard_runaway_rate_c_per_min: 0, guard_runaway_margin_c: 0, guard_drift_period_s: 0, guard_sensor_fault_debounce_ticks: 0, guard_frozen_window_s: 0, timing_profile: 0, tc_type: 3 /* Type K, matching MAX31856.c's/the NVS migration's default */,
       fuzzy_strength_pct: 30, /* coupling_c0.. omitted: zoneBlock() defaults each missing cell to 0 */
       settings_source: (i === 0 ? 255 : 0) /* zones_http.c's ZONE_SETTINGS_SOURCE_CUSTOM; PID_EXPANSION_PLAN.md 3.5's "default same as zone 0" */ };
     var zdiv = zoneBlock(z, i, relayCount, thermoCount);
@@ -3010,37 +3009,14 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     zoneInfo.push({ i: i, thermoMask: thermoMask, terminal: resolveGroupTerminal(i, 'tc', thermoCount).terminal });
   });
 
-  /* zone_cfg_t::tc_type is per CHANNEL (zones_http.c), not per zone -- a
-     zone's own thermocouple (thermo_mask is exactly one bit), so this can't be resolved inside the loop
-     above. One pass, zone index ascending, deciding per zone HOW its select
-     addresses storage (PID_EXPANSION_PLAN.md 3.5, corrected 2026-08-30):
-     - A zone that is its OWN terminal (Custom) is the identity
-       case the select has always been -- "Thermocouple type wired to
-       channel i" -- so it writes straight to channel i, never fanned out
-       over thermo_mask. Fanning it out here is exactly the bug 3.5 warns
-       about: whenever thermo_mask != (1<<i) it silently re-types some OTHER
-       channel, and a mask of 0 would drop the edit entirely.
-     - A zone that is INHERITING a different zone's settings has no type of
-       its own to write -- "copy the terminal's type onto the channels this
-       zone actually reads" is the fan-out, and is the only case it's the
-       right thing to do.
-     A later zone sharing a channel with an earlier one wins
-     (PID_EXPANSION_PLAN.md 3.5's documented "last-write-wins is acceptable,
-     but the page must show the resulting type on both zones" -- true after
-     the reload below, since both then read the one shared storage slot).
-     Channels no zone currently claims are echoed back unchanged so an edit
-     elsewhere can't clear them. */
+  /* tc_type is stored per ZONE (zone_cfg_t::tc_type); zones_http.c applies zone z's value to the one
+     channel z's thermo_mask names, so zone 0 on TC2 must post z0_tctype, never z2_tctype. Each zone
+     posts the type of its tc-group terminal: its own select when Custom, the terminal zone's select
+     when inheriting. Zones whose block is not rendered echo the stored value back unchanged. */
   var channelType = {};
   zoneInfo.forEach(function (info) {
     var tstack = zoneDiv(info.terminal).querySelector('.customStack');
-    var typeVal = tstack.querySelector('.tctype').value;
-    if (info.terminal === info.i) {
-      channelType[info.i] = typeVal;
-    } else {
-      for (var c = 0; c < thermoCount; c++) {
-        if (info.thermoMask & (1 << c)) channelType[c] = typeVal;
-      }
-    }
+    channelType[info.i] = tstack.querySelector('.tctype').value;
   });
   for (var c2 = 0; c2 < thermoCount; c2++) {
     if (channelType[c2] !== undefined) {

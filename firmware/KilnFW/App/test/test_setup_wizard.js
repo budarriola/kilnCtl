@@ -1426,14 +1426,14 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 // same-indexed decoy elsewhere in the DOM ahead of it in document order.
 (function testStep2SelectorScopedNotFooledByDuplicateElsewhere() {
   const cards = [
-    { container: 'stepBody3', zone: 0, name: 'DECOY (step 3 zone card)', tcValue: 2 },
-    { container: 'stepBody2', zone: 0, name: 'Zone One', tcValue: 1 },
+    { container: 'stepBody3', zone: 0, name: 'DECOY (step 3 zone card)', tcValue: 4 },
+    { container: 'stepBody2', zone: 0, name: 'Zone One', tcValue: 8 },
   ];
   const ctx = loadPageScript(noopFetch, '', makeScopedZoneDocument(cards));
   const zones = ctx.step2ReadCurrentZones(1, [{}]);
   assert(zones[0].name === 'Zone One',
     'step2ReadCurrentZones() resolves the #stepBody2-scoped card, not a same-zone-index decoy elsewhere in the DOM');
-  assert(zones[0].thermo_mask === 1, 'step2ReadCurrentZones() reads the single select value as the mask');
+  assert(zones[0].thermo_mask === 8, 'step2ReadCurrentZones() reads the single select value (J7 = 8) as the mask, not the decoy 4');
 })();
 
 // ---- WEB_AUTH_PLAN.md section 11: "the setup wizard should recommend
@@ -1564,6 +1564,38 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/<option value="2" selected>TC1/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 2 })), 'one-tc: single mask preselects its option');
 })();
 
+// Review fixes 2026-11-28 (LOW-2/5/6/7, INFO-1/2).
+(function testOneTcReviewFixes() {
+  const ctx = loadPageScript(noopFetch);
+  assert(/<option value="8" selected>Safety thermocouple \(J7\)/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 8 })), 'J7 preselect: mask 8 selects option value 8');
+  assert(/<option value="" selected>Choose one/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 16 })), 'INFO-1: single bit above 3 (16) shows the placeholder');
+  assert(/<option value="" selected>Choose one/.test(ctx.step2ZoneRowHtml(0, { thermo_mask: 0x12 })), 'INFO-1: mask 0x12 shows the placeholder, not TC1');
+  assert(!ctx.validateStep2(1, [{ thermo_mask: 0x12 }]).valid, 'INFO-1: validateStep2 refuses mask 0x12');
+  const v = ctx.validateStep2(2, [{ thermo_mask: 4 }, { thermo_mask: 4 }]);
+  assert(/Thermocouple TC2 is assigned to zone 1 and zone 2/.test(v.errors.join(' ')), 'LOW-7: duplicate message names TC2, not "channel 2"');
+  assert(ctx.step2DefaultThermoMask(1, 2, [{ thermo_mask: 2 }]) === 1, 'LOW-5: new zone avoids TC1 held by zone 1 and gets TC0');
+  assert(ctx.step2DefaultThermoMask(3, 4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }]) === 0, 'LOW-5: all of TC0..TC2 used gives the placeholder (0)');
+  // LOW-6: count raised without Apply: cards on screen (1) differ from the requested count (3).
+  const doc = { querySelectorAll: () => [{}] , getElementById: () => makeElement(), querySelector: () => null, body: makeElement('body'), documentElement: makeElement('documentElement') };
+  const ctx2 = loadPageScript(noopFetch, '', doc);
+  assert(ctx2.step2CountUnapplied(3) === true, 'LOW-6: count 3 with 1 rendered card is unapplied');
+  assert(ctx2.step2CountUnapplied(1) === false, 'LOW-6: count equal to the rendered cards is applied');
+  const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/if \(step2CountUnapplied\(thermoCountNow\)\) \{\s*rebuild\(thermoCountNow\);[\s\S]{0,300}?return;[\s\S]{0,400}?validateStep2\(thermoCountNow/.test(wsrc), 'LOW-6: Save rebuilds the cards and stops before validating when the count is unapplied');
+  assert(/thermo_mask: step2DefaultThermoMask\(i, n, zones\)/.test(wsrc), 'LOW-5: rebuild() uses step2DefaultThermoMask for new zones');
+  // INFO-2: submitZonesConfig refuses a legacy zero/multi-bit mask before posting, naming the zone.
+  let posted = false;
+  const ctx3 = loadPageScript(makeFetch((u, o) => { if (o && o.method === 'POST') posted = true; return { ok: true, status: 200, body: {} }; }));
+  const bad = { thermo_count: 2, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 1 }, { thermo_mask: 3 }] };
+  ctx3.submitZonesConfig(bad, bad.zones).then(() => assert(false, 'INFO-2: multi-bit mask must reject'), (e) => {
+    assert(/Zone 2 must use exactly one thermocouple -- fix it on the zones page/.test(e.message) && !posted, 'INFO-2: multi-bit mask refused before the POST, zone 2 named (' + e.message + ')');
+  });
+  const zero = { thermo_count: 1, relay_count: 1, timing_profiles: [], zones: [{ thermo_mask: 0 }] };
+  ctx3.submitZonesConfig(zero, zero.zones).then(() => assert(false, 'INFO-2: zero mask must reject'), (e) => {
+    assert(/Zone 1 must use exactly one thermocouple/.test(e.message) && !posted, 'INFO-2: zero mask refused before the POST');
+  });
+})();
+
 // F1/F3/F4: J7 zone posts cal 0, step 3 is read-only for J7, shared-sensor message is 1-based.
 (function testWizardJ7Behavior() {
   const ctx = loadPageScript(noopFetch);
@@ -1579,7 +1611,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const v = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
   assert(/zone 1 and zone 2/.test(v.errors.join(' ')) && /J7/.test(v.errors.join(' ')), 'F4: message is 1-based and says J7');
   const v2 = ctx.validateStep2(3, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 1 }]);
-  assert(/Thermocouple channel 0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
+  assert(/Thermocouple TC0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
 })();
 
 Promise.resolve().then(() => {

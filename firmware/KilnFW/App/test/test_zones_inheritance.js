@@ -394,14 +394,10 @@ function loadLive(zones, thermoCount) {
 })();
 
 // ---------------------------------------------------------------------------
-// GAP 2, test 3: shared-channel-consistency invariant -- a zone claiming
-// MORE THAN ONE physical thermocouple channel via thermo_mask, while
-// inheriting, must fan its resolved (terminal's) tc_type out to EVERY
-// channel bit it claims, not just its own index. ASYMMETRIC fixture: zone 1
-// claims channels {0,2} (not its own index 1) while inheriting zone 3's
-// type, so a bug that only fans out to `info.i` (its own index) rather than
-// walking thermoMask fails this, and a transposed channel index (writing to
-// channel 1 instead of 0/2) also fails it.
+// GAP 2, test 3 (rewritten 2026-11-28, one zone one thermocouple): zone_cfg_t::tc_type is stored per
+// ZONE and zones_http.c applies zone z's value to the channel z's thermo_mask names. So the page must
+// post z<i>_tctype for ZONE i (never for the channel index): zone 0 on TC2 posts z0_tctype, and an
+// inheriting zone posts its terminal's type under its own index.
 // ---------------------------------------------------------------------------
 function runChannelTypeFanout(zoneInfoInputs, thermoCount, current) {
   // zoneInfoInputs: [{ i, thermoMask, terminal, terminalTcType }]
@@ -421,52 +417,34 @@ function runChannelTypeFanout(zoneInfoInputs, thermoCount, current) {
     params: [],
   });
   new vm.Script('(function(){\n' + CHANNEL_TYPE_BLOCK + '\n})();',
-    { filename: 'zones_page.html (channel-type fan-out slice)' }).runInContext(ctx);
+    { filename: 'zones_page.html (tc_type slice)' }).runInContext(ctx);
   return ctx.params;
 }
+function tcParams(params) {
+  const by = {};
+  params.forEach((p) => { const m = /^z(\d+)_tctype=(.+)$/.exec(p); if (m) by[m[1]] = m[2]; });
+  return by;
+}
 
-(function testSharedChannelFanoutWritesResolvedTypeToEveryClaimedChannel() {
+(function testInheritingZonePostsTerminalTypeUnderItsOwnIndex() {
   const current = { zones: [{ tc_type: 9 }, { tc_type: 9 }, { tc_type: 9 }, { tc_type: 7 }] };
-  const zoneInfoInputs = [
-    // zone 1 is its own terminal's follower: it inherits zone 3 (type 7),
-    // and claims channels 0 and 2 via thermo_mask (bits 0 and 2 = 0b101 = 5)
-    // -- NEITHER of which is its own index (1). Zone 3 is the terminal,
-    // Custom, claiming only its own channel (bit 3).
-    { i: 1, thermoMask: 0b0101, terminal: 3, terminalTcType: 7 },
+  const by = tcParams(runChannelTypeFanout([
+    { i: 1, thermoMask: 0b0100, terminal: 3, terminalTcType: 7 },
     { i: 3, thermoMask: 0b1000, terminal: 3, terminalTcType: 7 },
-  ];
-  const params = runChannelTypeFanout(zoneInfoInputs, 4, current);
-  const byChannel = {};
-  params.forEach((p) => {
-    const m = /^z(\d+)_tctype=(.+)$/.exec(p);
-    if (m) byChannel[m[1]] = m[2];
-  });
-  assert(byChannel['0'] === '7', 'channel 0 (claimed by inheriting zone 1) gets the TERMINAL\'s resolved type (7), not zone 0\'s stored 9');
-  assert(byChannel['2'] === '7', 'channel 2 (also claimed by zone 1 via thermo_mask) gets the same fanned-out type as channel 0');
-  assert(byChannel['3'] === '7', 'channel 3 (zone 3\'s own, Custom) keeps its own type');
-  assert(byChannel['1'] === '9', 'channel 1 (claimed by no zone in this fixture) is echoed back unchanged from the last-loaded stored value, not overwritten by the fan-out');
+  ], 4, current));
+  assert(by['1'] === '7', 'inheriting zone 1 (on TC2) posts the terminal type under z1_tctype');
+  assert(by['3'] === '7', 'terminal zone 3 posts its own type under z3_tctype');
+  assert(by['2'] === '9', 'z2_tctype (zone 2 not rendered) is echoed back unchanged, not written for the zone 1 channel');
+  assert(by['0'] === '9', 'z0_tctype (zone 0 not rendered) is echoed back unchanged');
 })();
 
-// A zone that is its OWN terminal (Custom, not inheriting) must write its
-// type to its OWN channel index only -- never fanned out over thermo_mask,
-// even if it happens to read more than one channel. This is the "identity
-// case" saveBtn's own comment calls out as the bug 3.5 originally warned
-// about (fanning out a Custom zone's edit over every channel it reads would
-// silently re-type some OTHER channel).
-(function testCustomZoneWritesOnlyItsOwnChannelEvenWithMultiChannelMask() {
-  const current = { zones: [{ tc_type: 9 }, { tc_type: 9 }] };
-  const zoneInfoInputs = [
-    // zone 1 is Custom (its own terminal) but reads BOTH channels 0 and 1.
-    { i: 1, thermoMask: 0b11, terminal: 1, terminalTcType: 6 },
-  ];
-  const params = runChannelTypeFanout(zoneInfoInputs, 2, current);
-  const byChannel = {};
-  params.forEach((p) => {
-    const m = /^z(\d+)_tctype=(.+)$/.exec(p);
-    if (m) byChannel[m[1]] = m[2];
-  });
-  assert(byChannel['1'] === '6', 'a Custom zone writes its own edited type to its own channel index');
-  assert(byChannel['0'] === '9', 'a Custom zone reading a SECOND channel via thermo_mask does NOT fan its type onto that channel -- it keeps its last-stored value');
+(function testZoneOnTc2PostsItsOwnZoneKey() {
+  const current = { zones: [{ tc_type: 9 }, { tc_type: 9 }, { tc_type: 9 }] };
+  const by = tcParams(runChannelTypeFanout([
+    { i: 0, thermoMask: 0b0100, terminal: 0, terminalTcType: 6 },
+  ], 3, current));
+  assert(by['0'] === '6', 'zone 0 on TC2 posts z0_tctype=6 (the zone key, not channel 2)');
+  assert(by['2'] === '9', 'z2_tctype is NOT overwritten by zone 0 edit');
 })();
 
 // ---------------------------------------------------------------------------
