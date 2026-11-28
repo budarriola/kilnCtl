@@ -135,6 +135,16 @@ class OverlapTest(_Base):
             b.assert_not_called()
             p.assert_not_called()
 
+    def test_stale_slot_beyond_thermo_count_does_not_block(self):
+        # L1: thermo_count=2, but the GET still lists a stale slot 2 that owns relay 0. Zone 1 taking relay 0's
+        # sibling must not be refused because of the dead slot (and a real overlap between live zones still is).
+        zones = [_zone(0), _zone(1), _zone(2, relay_mask=4)]
+        before = {"thermo_count": 2, "relay_count": 4, "zones": zones}
+        r, b, p = self.run_tool(before, zone=1, relay_mask=4, confirm=False)
+        self.assertNotIn("is assigned to zone", r)
+        r, b, p = self.run_tool(before, zone=1, relay_mask=1, confirm=False)
+        self.assertIn("K3/J8 is assigned to zone 1 and zone 2", r)
+
     def test_overlap_helper_messages(self):
         self.assertIsNone(zones_http_client.relay_overlap_error([(0, 1), (1, 2), (2, 12)]))
         self.assertEqual(zones_http_client.relay_overlap_error([(0, 4), (2, 6)]),

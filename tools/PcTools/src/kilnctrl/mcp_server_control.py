@@ -1092,9 +1092,13 @@ def control_set_zone_relay_mask(
     current_mask = current.get("relay_mask")
 
     # B1: refuse a relay another zone already owns, before dry run or write.
+    # L1: GET returns every slot; only the first thermo_count are live zones, and a stale trailing slot's
+    # relay_mask must not block a live zone (the firmware's own validate ignores slots >= thermo_count).
+    thermo_count = before.get("thermo_count")
     overlap = zones_http_client.relay_overlap_error(
         [(z.get("index"), relay_mask if z.get("index") == zone else z.get("relay_mask"))
-         for z in sorted(zones, key=lambda z: z.get("index", 0)) if "index" in z])
+         for z in sorted(zones, key=lambda z: z.get("index", 0))
+         if "index" in z and (not isinstance(thermo_count, int) or z["index"] < thermo_count)])
     if overlap is not None:
         return f"refused: {overlap} (host={resolved})"
 

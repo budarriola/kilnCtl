@@ -753,6 +753,10 @@ def encode_safety_config_v3(f: dict) -> bytes:
     out[_SC["TC_TYPE"]] = f["tc_type"]
     if len(f["ct_channel_map"]) != 3:
         raise ValueError(f"ct_channel_map must have exactly 3 entries, got {len(f['ct_channel_map'])}")
+    # Relay ids 0..3 (any relay may drive any zone); 0xFF is the "never set" placeholder the Pico seeds.
+    for _v in f["ct_channel_map"]:
+        if not (0 <= _v <= 3 or _v == 0xFF):
+            raise ValueError(f"ct_channel_map entries must be relay ids 0..3 (or 0xFF unset), got {_v}")
     out[_SC["CT_CHANNEL_MAP"]:_SC["CT_CHANNEL_MAP"] + 3] = bytes(f["ct_channel_map"])
     out[_SC["CALIBRATION_MISSING"]] = 1 if f["calibration_missing"] else 0
     struct.pack_into("<f", out, _SC["FIRING_MARGIN_C"], f["firing_margin_c"])
