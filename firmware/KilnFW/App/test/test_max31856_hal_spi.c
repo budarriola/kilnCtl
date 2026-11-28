@@ -343,19 +343,69 @@ static void test_live_check_reconfig(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, "MASK mismatch confirmed -> reconfigured");
 }
 
-static void test_configure_step3_failure(MAX31856BusClass *bus, MAX31856Class *ch)
+/* ZR-14b/17/19: a failed step-2 (skip=1) or step-3 (skip=2) write does not
+ * deinit; the reading is not ok at once and live_check repairs the part. */
+static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int skip,
+                                   uint8_t live_cr0, uint8_t live_cr1, const char *tag)
 {
+    char msg[96];
     MAX31856Config cfg;
     MAX31856_config_default(&cfg);
     cfg.auto_convert = true;
-    /* configure writes CR0 (stop), CR1, CR0 (run): accept two, fail the third. */
-    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, 2, 10);
-    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK, "ZR-14: step-3 CR0 write failure is reported");
+    cfg.tc_type = 1; /* differs from whatever was configured before */
+    fake_spi_inject_enqueue_timeout_after(&bus->hal_bus, skip, 10);
+    snprintf(msg, sizeof(msg), "%s: write failure is reported", tag);
+    TEST_CHECK(MAX31856_configure(ch, &cfg) != ESP_OK, msg);
     fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    snprintf(msg, sizeof(msg), "%s: channel not deinit'd", tag);
+    TEST_CHECK(ch->lock != NULL && ch->dev_attached, msg);
+
     MAX31856Reading r;
-    esp_err_t e = MAX31856_read(ch, &r);
-    TEST_CHECK(e != ESP_OK && r.spi_failed && !thermo_reading_ok(&r),
-               "ZR-14: channel whose step-3 write failed reads as failed, not frozen-valid");
+    s_drdy_asserted = false; /* a stopped/unconfirmed part asserts no new data */
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK, "read after failed configure");
+    snprintf(msg, sizeof(msg), "%s: reads not ok, age UNKNOWN", tag);
+    TEST_CHECK(!thermo_reading_ok(&r) && r.age_ms == MAX31856_READING_AGE_UNKNOWN, msg);
+    TEST_CHECK(ch->has_good_result == false, "no good result after failure");
+
+    /* live_check: mismatch -> suspect -> confirmed -> rewrite succeeds. */
+    uint32_t t = 100000u + (uint32_t)skip * 100000u;
+    if (!ch->live_armed) {
+        (void)MAX31856_live_check(ch, t); /* only arms the cadence */
+    }
+    t += MAX31856_LIVE_CHECK_INTERVAL_MS;
+    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_SUSPECT, "mismatch -> suspect");
+    t += MAX31856_LIVE_RECHECK_MS;
+    script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
+    snprintf(msg, sizeof(msg), "%s: live_check repairs the channel", tag);
+    TEST_CHECK(MAX31856_live_check(ch, t) == MAX31856_LIVE_RECONFIGURED, msg);
+    s_drdy_asserted = true;
+    script_temp_burst(ch);
+    TEST_CHECK(MAX31856_read(ch, &r) == ESP_OK && thermo_reading_ok(&r),
+               "reads ok again after the repair");
+}
+
+static void test_configure_step3_failure(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    /* step 2 fails: part holds stopped CR0 and the old CR1. */
+    configure_failure_case(bus, ch, 1, 0x00u, 0x03u, "ZR-17 step-2");
+    /* step 3 fails: part holds stopped CR0 and the new CR1. */
+    configure_failure_case(bus, ch, 2, 0x00u, 0x01u, "ZR-17 step-3");
+}
+
+static void test_configure_clears_good_result(MAX31856BusClass *bus, MAX31856Class *ch)
+{
+    (void)bus;
+    MAX31856Config cfg;
+    MAX31856_config_default(&cfg);
+    cfg.auto_convert = true;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "configure");
+    ch->has_good_result = true;
+    ch->last_good_tick = xTaskGetTickCount();
+    cfg.tc_type = 2;
+    TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK, "reconfigure with new tc_type");
+    TEST_CHECK(ch->has_good_result == false, "ZR-20: configure drops the old good-result history");
 }
 
 static void test_zone_helpers(void)
@@ -473,6 +523,7 @@ int main(void)
     test_live_check_reconfig(&bus, &chs[1]);
     test_zone_helpers();
     test_configure_step3_failure(&bus, &chs[2]);
+    test_configure_clears_good_result(&bus, &chs[2]);
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

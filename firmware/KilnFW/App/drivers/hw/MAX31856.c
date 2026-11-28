@@ -707,9 +707,9 @@ esp_err_t MAX31856_deinit(MAX31856Class *ch)
      * above: this path frees this driver's own bookkeeping (ch->dev_attached
      * goes false, the channel is fully usable again from this driver's point
      * of view) but leaves the ESP-IDF SPI device slot attached underneath.
-     * MAX31856_deinit() itself is not called anywhere in this firmware today
-     * (grep confirms), so this is not a live leak on any current boot/runtime
-     * path -- flagged rather than silently dropped; add
+     * MAX31856_deinit() is only called from the boot-time init/configure
+     * failure paths (never at runtime: it races lock waiters, ZR-17), so this
+     * is not a live runtime leak -- flagged rather than silently dropped; add
      * hal_spi_device_detach() to interface/hal_spi.h (and every backend) if a
      * real repeated attach/detach cycle is ever needed. */
     if (ch->dev_attached) {
@@ -892,45 +892,59 @@ esp_err_t MAX31856_configure(MAX31856Class *ch, const MAX31856Config *cfg)
      * filter bit actually changed, which is cheaper to reason about than
      * comparing against the shadow and conditionally stopping. */
     esp_err_t err = max31856_write_u8(ch, MAX31856_REG_CR0, cr0_stopped);
-    if (err == ESP_OK) {
-        ch->cr0_shadow = cr0_stopped;
-        max31856_disarm_result(ch); /* nothing is converting right now */
-
-        /* Step 2: CR1 while still stopped -- "The Thermocouple Voltage
-         * Conversion Averaging Mode settings should not be changed while
-         * conversions are taking place." */
-        err = max31856_write_u8(ch, MAX31856_REG_CR1, cr1);
-        if (err == ESP_OK) {
-            ch->cr1_shadow = cr1;
-        }
+    if (err != ESP_OK) {
+        /* Step 1 failed: nothing was changed as far as the driver knows, so
+         * shadows and the good-result history stay as they were. */
+        ESP_LOGE(TAG, "ch%u: configure step 1 failed: %s", ch->channel, esp_err_to_name(err));
+        max31856_unlock(ch);
+        return err;
     }
+    ch->cr0_shadow = cr0_stopped;
+    max31856_disarm_result(ch); /* nothing is converting right now */
+    /* ZR-20: a conversion linearised for the old tc_type must not stay ok
+     * with a real age once the part is stopped for reconfiguration. */
+    ch->has_good_result = false;
+
+    const uint8_t cr0_running = (uint8_t)(cr0_stopped | MAX31856_CR0_CMODE);
+    const uint8_t cr0_intended = cfg->auto_convert ? cr0_running : cr0_stopped;
+
+    /* Step 2: CR1 while still stopped -- "The Thermocouple Voltage
+     * Conversion Averaging Mode settings should not be changed while
+     * conversions are taking place." */
+    err = max31856_write_u8(ch, MAX31856_REG_CR1, cr1);
+    if (err != ESP_OK) {
+        /* ZR-17/18/19: no runtime deinit (it races lock waiters). Record the
+         * INTENDED state in the shadows, so MAX31856_live_check sees the part
+         * differ (CR1 unconfirmed, CMODE still off) and rewrites it. Until
+         * then has_good_result is false: age UNKNOWN is not ok. */
+        ch->cr1_shadow = cr1;
+        ch->cr0_shadow = cr0_intended;
+        ch->has_good_result = false;
+        ESP_LOGE(TAG, "ch%u: configure step 2 (CR1) failed: %s; live_check will repair",
+                 ch->channel, esp_err_to_name(err));
+        max31856_unlock(ch);
+        return err;
+    }
+    ch->cr1_shadow = cr1;
 
     /* Step 3: restore the requested conversion mode. */
-    if (err == ESP_OK && cfg->auto_convert) {
-        uint8_t cr0_running = (uint8_t)(cr0_stopped | MAX31856_CR0_CMODE);
+    if (cfg->auto_convert) {
         err = max31856_write_u8(ch, MAX31856_REG_CR0, cr0_running);
+        /* Intended running value in the shadow either way: on failure the part
+         * still has CMODE off, so live_check mismatches and repairs it. */
+        ch->cr0_shadow = cr0_running;
         if (err == ESP_OK) {
-            ch->cr0_shadow = cr0_running;
             /* The first conversion after CMODE goes high takes the longer
              * 1-shot time, not the steady-state automatic one. */
             max31856_arm_result(ch, true);
+        } else {
+            ch->has_good_result = false;
+            ESP_LOGE(TAG, "ch%u: configure step 3 (CR0 run) failed: %s; live_check will repair",
+                     ch->channel, esp_err_to_name(err));
         }
     }
 
-    bool step3_failed = (err != ESP_OK) && cfg->auto_convert &&
-                        ch->cr0_shadow == cr0_stopped;
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ch%u: configure failed: %s", ch->channel, esp_err_to_name(err));
-    }
-
     max31856_unlock(ch);
-    /* ZR-14: a failed step-3 CR0 write leaves the shadow at the stopped value,
-     * so live_check would match and never repair it while the executor kept a
-     * frozen value. Take the channel down (same as the boot-configure failure
-     * path) so it reads as failed, not valid. */
-    if (step3_failed) {
-        (void)MAX31856_deinit(ch);
-    }
     return err;
 }
 
