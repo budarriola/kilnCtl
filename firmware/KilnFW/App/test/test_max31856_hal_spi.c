@@ -440,6 +440,7 @@ static void configure_failure_case(MAX31856BusClass *bus, MAX31856Class *ch, int
                "ZR-24: mismatch -> suspect on the very next call (not the 5 s slot)");
     t += MAX31856_LIVE_RECHECK_MS;
     script_cfg_readback(ch, live_cr0, live_cr1, ch->mask_shadow);
+    advance_past_discard(); /* the failed configure's own window is over: only the repair's remains */
     s_drdy_asserted = true; /* a conversion completed under the old config */
     size_t mark = fake_spi_transfer_count();
     snprintf(msg, sizeof(msg), "%s: live_check repairs the channel", tag);
