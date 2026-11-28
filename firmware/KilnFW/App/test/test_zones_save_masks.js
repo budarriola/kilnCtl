@@ -105,6 +105,15 @@ function stub(value) {
   const jb = (posts[posts.length - 1] || '').split('&');
   ok(posts.length === nJ7 + 1 && jb.indexOf('z0_thermo_mask=8') >= 0, 'select on J7 posts z0_thermo_mask=8 (' + r.els.msg.textContent + ')');
   ok(jb.indexOf('z0_cal=0') >= 0, 'J7 zone posts z0_cal=0 although the cal field holds 2.5');
+  /* Save against LIVE J7 selects: a J7 zone whose tc-group select still holds a stale source posts 255. */
+  const j7src = stub('0');
+  j7src.querySelector = (q) => (q === '.thermosel' ? { value: '3' }
+    : (q === '.groupsrc[data-group="tc"]' ? stub('1') : stub(/src/.test(q) ? '255' : '0')));
+  r.els.zones.querySelectorAll = (q) => (q === '.zone' ? [j7src] : []);
+  r.els.saveBtn.fire('click');
+  await flush();
+  ok((posts[posts.length - 1] || '').split('&').indexOf('z0_settings_source_tc=255') >= 0,
+    'a live-J7 zone posts z0_settings_source_tc=255 even though its select holds 1');
   /* A non-J7 zone with the same cal stub keeps its offset (so the cal-0 assertion is not vacuous). */
   const tc0 = stub('0');
   tc0.querySelector = (q) => (q === '.thermosel' ? { value: '0' } : stubCal(/src/.test(q) ? '255' : '0', '2.5'));
@@ -163,10 +172,13 @@ function stub(value) {
     'coupling cell labels are 1-based');
   /* MED-2: a stored J7 zone is never offered as a tc-group source (other groups still offer it). */
   sbx.current = { thermo_count: 3, relay_count: 1, zones: [{ name: 'A', thermo_mask: 8 }, { name: 'B', thermo_mask: 2 }, { name: 'C', thermo_mask: 4 }] };
+  const realZoneDiv = sbx.zoneDiv;
+  sbx.zoneDiv = () => null; /* no rendered block: the stored config decides */
   const tcOpts = sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones, 'tc');
   ok(!/value="0"/.test(tcOpts) && /value="2"/.test(tcOpts), 'tc group does not offer the J7 zone 1 but offers zone 3');
   ok(/value="0"/.test(sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones, 'limits')), 'a non-tc group still offers the J7 zone');
   ok(/value="0"/.test(sbx.settingsSourceOptionsHtml(1, 3, sbx.current.zones)), 'the whole-zone select still offers the J7 zone');
+  sbx.zoneDiv = realZoneDiv;
 
   /* LOW-2: the change listener on a .thermosel re-runs updateThermoWarnings(). */
   let warnRuns = 0;
@@ -174,8 +186,10 @@ function stub(value) {
   sbx.updateThermoWarnings = () => { warnRuns++; };
   const changeFn = (r.els.zones._handlers.change || [])[0];
   ok(typeof changeFn === 'function', 'the zones container has a delegated change listener');
-  changeFn({ target: { classList: { contains: (c) => c === 'thermosel' } } });
+  sbx.zoneDiv = () => null;
+  changeFn({ target: { closest: () => null, classList: { contains: (c) => c === 'thermosel' } } });
   ok(warnRuns === 1, 'a .thermosel change re-runs updateThermoWarnings (' + warnRuns + ')');
+  sbx.zoneDiv = realZoneDiv;
   changeFn({ target: { classList: { contains: (c) => c === 'zonetype-not' } } });
   ok(warnRuns === 1, 'an unrelated control change does not re-run it');
   sbx.updateThermoWarnings = realWarn;

@@ -342,7 +342,7 @@ const LIVE_SRC =
   extractRange('function zoneDiv(k) {', '}') + '\n' +
   extractRange('function settingsSourceOf(k) {', '}') + '\n' +
   extractRange('function resolveTerminal(k, thermoCount) {', '}') + '\n' +
-  extractRange('function kzStoredJ7(k) {', '}') + '\n' +
+  extractRange('function kzZoneIsJ7(k) {', '}') + '\n' +
   extractRange('function groupSettingsSourceOf(k, group) {', '}') + '\n' +
   extractRange('function resolveGroupTerminal(k, group, thermoCount) {', '}') + '\n' +
   extractRange('function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {', '}') + '\n' +

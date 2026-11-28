@@ -159,6 +159,10 @@ assert(/<option value="2" selected>/.test(orphanRow) && !/<option value="-1" sel
 const okRow = zsb.auxRowHtml(1, { enabled: true, conflicted: false, tc_zone: 1, hyst_c: 2, min_on_s: 30, min_off_s: 30 },
   false, ['A', 'B'], '');
 assert(!/no such thermocouple/.test(okRow), 'an in-range tc_zone adds no orphan option');
+assert(/<option value="1" selected>2: B<\/option>/.test(okRow) && /<option value="0">1: A<\/option>/.test(okRow),
+  'aux tc options read "N: name" with 1-based N');
+assert(/<option value="2" selected>3: \(no such thermocouple zone\)/.test(orphanRow),
+  'the orphan option shows the 1-based zone number');
 
 // (7) re-render with preserve keeps unsaved row edits.
 function fakeRow(relay) {

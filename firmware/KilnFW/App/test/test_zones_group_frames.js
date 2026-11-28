@@ -58,7 +58,7 @@ const GROUPS_LINE = LINES.find((l) => l.indexOf("var SRC_GROUPS = [") === 0);
 if (!GROUPS_LINE) throw new Error('SRC_GROUPS declaration not found');
 const CODE =
   GROUPS_LINE + '\n' +
-  extractRange('function kzStoredJ7(k) {', '}') + '\n' +
+  extractRange('function kzZoneIsJ7(k) {', '}') + '\n' +
   extractRange('function kzTcBlockedByJ7(k) {', '}') + '\n' +
   extractRange('function groupSettingsSourceOf(k, group) {', '}') + '\n' +
   extractRange('function applyGroupFrames(k) {', '}') + '\n' +

@@ -1518,7 +1518,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
        reads .kp/.ramp/... off the terminal zone's stack by class, which is
        nesting-independent. */
     '<details class="groupFrame" data-group="tc"><summary class="groupFrameTitle">Thermocouple type</summary>' +
-    '<label>Thermocouple type wired to channel ' + i + '</label>' +
+    '<label>Thermocouple type wired to this zone</label>' +
     tcTypeSelectHtml('tctype', z.tc_type) +
     '</details>' +
     /* Calibration offset is per SENSOR and belongs to NO inheritance group
@@ -1834,22 +1834,27 @@ function zoneDiv(k) {
 // PID_EXPANSION_PLAN.md 3.5: dropdown options, "same as zone N" for every
 // OTHER enabled zone (not just zone 0), Custom last -- matching the order
 // shown in the plan's own worked example.
-/* A J7 zone's thermocouple type lives on the safety processor, so it is never a tc-group source
- * (judged from the stored config: zones below the stored thermo_count with thermo_mask exactly 8). */
-function kzStoredJ7(k) {
+/* A J7 zone's thermocouple type lives on the safety processor, so it is never a tc-group source.
+ * Judged from the LIVE thermocouple select when the zone block has one; the stored config
+ * (thermo_mask exactly 8, below the stored thermo_count) only when no block/select exists. */
+function kzZoneIsJ7(k) {
+  if (k < 0) return false;
+  var d = zoneDiv(k);
+  var ts = d && d.querySelector && d.querySelector('.thermosel');
+  if (ts) return kzThermoMaskOf(d) === 8;
   var zs = current && current.zones;
-  return !!(zs && zs[k] && k >= 0 && k < (current.thermo_count || 0) && zs[k].thermo_mask === 8);
+  return !!(zs && zs[k] && k < (current.thermo_count || 0) && zs[k].thermo_mask === 8);
 }
 /* True when zone k's tc group points straight at a J7 zone: k then uses its own type (Custom). */
 function kzTcBlockedByJ7(k) {
   var src = groupSettingsSourceOf(k, 'tc');
-  return src !== 255 && src !== k && kzStoredJ7(src);
+  return src !== 255 && src !== k && kzZoneIsJ7(src);
 }
 function settingsSourceOptionsHtml(i, thermoCount, zones, group) {
   var html = '';
   for (var k = 0; k < thermoCount; k++) {
     if (k === i) continue;
-    if (group === 'tc' && kzStoredJ7(k)) continue;
+    if (group === 'tc' && kzZoneIsJ7(k)) continue;
     var nm = (zones[k] && zones[k].name) ? ' (' + window.kcEscapeHtml(zones[k].name) + ')' : '';
     html += '<option value="' + k + '">Same as zone ' + (k + 1) + nm + '</option>';
   }
@@ -2026,11 +2031,12 @@ function updateInheritance(k) {
 // matching on the field's own class name (kp, ki, tctype, ...) -- the two
 // stacks are byte-identical markup (see settingsStackHtml's own comment), so
 // a plain per-class copy is exact and needs no per-field enumeration.
-function copyCustomStackValues(srcStack, dstStack) {
+function copyCustomStackValues(srcStack, dstStack, skipClasses) {
   if (!srcStack || !dstStack) return;
+  skipClasses = skipClasses || [];
   srcStack.querySelectorAll('input, select').forEach(function (srcEl) {
     var cls = srcEl.className.split(' ')[0];
-    if (!cls) return;
+    if (!cls || skipClasses.indexOf(cls) >= 0) return;
     var dstEl = dstStack.querySelector('.' + cls);
     if (dstEl) dstEl.value = srcEl.value;
   });
@@ -2087,6 +2093,8 @@ function initInheritanceControls() {
      is needed here any more. */
   refreshAllInheritance();
   initGroupSourceControls();
+  /* Summaries read the tc group selects, which were empty until the line above. */
+  refreshAllInheritance();
   /* AFTER initGroupSourceControls(), which is what gives the .groupsrc selects
      their stored values -- running it before would read every group as Custom
      on a fresh load and show frames the stored config says are inherited. */
@@ -2124,7 +2132,7 @@ function resolveGroupTerminal(k, group, thermoCount) {
       return { terminal: cur, forced: (src !== 255) };
     }
     /* A J7 zone is never a tc-group source: the chain stops here and this zone uses its own type. */
-    if (group === 'tc' && kzStoredJ7(src)) return { terminal: cur, forced: false };
+    if (group === 'tc' && kzZoneIsJ7(src)) return { terminal: cur, forced: false };
     cur = src;
   }
 }
@@ -2141,6 +2149,11 @@ function initGroupSourceControls() {
       var sel = div.querySelector('.groupsrc[data-group="' + group + '"]');
       if (!sel) return;
       var stored = (groups[group] != null) ? groups[group] : legacy;
+      /* A tc source that points at a J7 zone (or a J7 zone's own tc source) is never kept or posted:
+         it becomes Custom (the zone's own type) and nothing is parked in data-stored-invalid. */
+      var tcJ7 = (group === 'tc') && stored !== 255 &&
+        (kzZoneIsJ7(k) || (stored >= 0 && stored !== k && kzZoneIsJ7(stored)));
+      if (tcJ7) stored = 255;
       sel.innerHTML = settingsSourceOptionsHtml(k, thermoCount, current.zones || [], group);
       var optionExists = false;
       Array.prototype.forEach.call(sel.options, function (o) { if (parseInt(o.value, 10) === stored) optionExists = true; });
@@ -2151,6 +2164,44 @@ function initGroupSourceControls() {
         sel.dataset.storedInvalid = stored;
       }
     });
+  }
+}
+
+/* A zone's thermocouple select changed (live). Rebuild every zone's tc-group options (a J7 zone is not
+ * offered), and when zone k just became J7 every dependent whose tc source is k first copies the type
+ * it was inheriting into its own select and switches to Custom (255). J7 -> TC just makes k offered
+ * again; dependents stay Custom. */
+function kzOnThermoChange(div) {
+  var k = div ? parseInt(div.dataset.index, 10) : -1;
+  var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
+  var becameJ7 = k >= 0 && kzZoneIsJ7(k);
+  var inherited = null;
+  if (becameJ7) {
+    var cur = k, seen = {};
+    while (!seen[cur]) {
+      seen[cur] = true;
+      var nx = groupSettingsSourceOf(cur, 'tc');
+      if (nx === 255 || nx === cur || nx < 0 || nx >= thermoCount) break;
+      cur = nx;
+    }
+    var tdiv = zoneDiv(cur), tst = tdiv && tdiv.querySelector('.customStack'), tt = tst && tst.querySelector('.tctype');
+    inherited = tt ? tt.value : null;
+  }
+  for (var j = 0; j < thermoCount; j++) {
+    var jdiv = zoneDiv(j);
+    var sel = jdiv && jdiv.querySelector('.groupsrc[data-group="tc"]');
+    if (!sel) continue;
+    var before = groupSettingsSourceOf(j, 'tc');
+    if (becameJ7 && j !== k && before === k && inherited !== null) {
+      var own = jdiv.querySelector('.customStack .tctype');
+      if (own) own.value = inherited;
+    }
+    sel.innerHTML = settingsSourceOptionsHtml(j, thermoCount, current.zones || [], 'tc');
+    delete sel.dataset.storedInvalid;
+    var keep = (before === 255 || (j === k && becameJ7) || (becameJ7 && before === k)) ? 255 : before;
+    var has = false;
+    Array.prototype.forEach.call(sel.options, function (o) { if (parseInt(o.value, 10) === keep) has = true; });
+    sel.value = has ? String(keep) : '255';
   }
 }
 
@@ -2235,7 +2286,7 @@ function updateOnOffCycles(div) {
 }
 
 document.getElementById('zones').addEventListener('change', function (e) {
-  if (e.target.classList.contains('thermosel')) updateThermoWarnings();
+  if (e.target.classList.contains('thermosel')) { updateThermoWarnings(); kzOnThermoChange(e.target.closest('.zone')); }
   if (e.target.classList.contains('relaybit')) { relayMaskTouched = true; updateRelayOverlapUi(); renderRelayNames(); renderAuxOutputs(true); }
   if (e.target.classList.contains('mode')) updateZonePanel(e.target.closest('.zone'));
   if (e.target.classList.contains('zonetype')) toggleZoneTypeUi(e.target.closest('.zone'));
@@ -2266,11 +2317,17 @@ document.getElementById('zones').addEventListener('change', function (e) {
     var qdiv = e.target.closest('.zone');
     if (qdiv) {
       var qval = e.target.value;
+      var qIdx = parseInt(qdiv.dataset.index, 10);
+      /* Captured BEFORE the shortcut rewrites the tc select: the Custom copy below must not pull the
+         source's tctype when this zone's tc group was not following that source. */
+      var qTcBlocked = kzTcBlockedByJ7(qIdx);
+      var qTcTerm = resolveGroupTerminal(qIdx, 'tc', parseInt(document.getElementById('thermoCount').value, 10) || 0).terminal;
       qdiv.querySelectorAll('.groupsrc').forEach(function (gsel) {
         delete gsel.dataset.storedInvalid;
         var has = false;
         Array.prototype.forEach.call(gsel.options, function (o) { if (o.value === qval) has = true; });
         if (has) gsel.value = qval;
+        else if (gsel.dataset.group === 'tc') gsel.value = '255'; /* source is a J7 zone: no tc option */
       });
     }
   }
@@ -2283,17 +2340,23 @@ document.getElementById('zones').addEventListener('change', function (e) {
     var zdiv = e.target.closest('.zone');
     var fromTerminal = e.target.dataset.lastTerminal;
     if (zdiv && fromTerminal !== undefined) {
-      copyCustomStackValues(zoneDiv(parseInt(fromTerminal, 10)).querySelector('.customStack'), zdiv.querySelector('.customStack'));
+      /* Per-sensor values (cal, sheath tau, coupling diag) stay this zone's own; tctype only follows a
+         source the tc group was actually using. */
+      var skipCls = ['cal', 'sheathtau', 'couplingdiag'];
+      if (qTcBlocked || qTcTerm !== parseInt(fromTerminal, 10)) skipCls.push('tctype');
+      copyCustomStackValues(zoneDiv(parseInt(fromTerminal, 10)).querySelector('.customStack'), zdiv.querySelector('.customStack'), skipCls);
     }
   }
   /* Both selects reach the frames: a .groupsrc change is the direct case, and
      the whole-zone .settingssrc shortcut above has just rewritten every
      .groupsrc value, so the frames must follow it too. Placed after that
      shortcut block so it reads the values it just set, not the previous ones. */
-  if (e.target.classList.contains('groupsrc') || e.target.classList.contains('settingssrc')) {
+  if (e.target.classList.contains('groupsrc') || e.target.classList.contains('settingssrc') ||
+      e.target.classList.contains('thermosel')) {
     applyAllGroupFrames();
   }
-  if (e.target.classList.contains('settingssrc') || e.target.classList.contains('mode') ||
+  if (e.target.classList.contains('settingssrc') || e.target.classList.contains('groupsrc') ||
+      e.target.classList.contains('thermosel') || e.target.classList.contains('mode') ||
       e.target.classList.contains('kp') || e.target.classList.contains('ki') ||
       e.target.classList.contains('kd') || e.target.classList.contains('tctype') ||
       e.target.classList.contains('cal')) {
@@ -2922,7 +2985,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     var srcRelayTiming = groupSettingsSourceOf(i, 'relaytiming');
     var srcControl = groupSettingsSourceOf(i, 'control');
     var srcGuards = groupSettingsSourceOf(i, 'guards');
-    var srcTc = groupSettingsSourceOf(i, 'tc');
+    /* A J7 zone, or a dependent whose source is a J7 zone, always posts Custom: never a stale source. */
+    var srcTc = (thermoMask === 8 || kzTcBlockedByJ7(i)) ? 255 : groupSettingsSourceOf(i, 'tc');
     var limitsStack = zoneDiv(resolveGroupTerminal(i, 'limits', thermoCount).terminal).querySelector('.customStack');
     var relayTimingStack = zoneDiv(resolveGroupTerminal(i, 'relaytiming', thermoCount).terminal).querySelector('.customStack');
     var controlStack = zoneDiv(resolveGroupTerminal(i, 'control', thermoCount).terminal).querySelector('.customStack');
@@ -3239,7 +3303,7 @@ function auxRowHtml(relay, entry, zoneOwned, zoneNames, relayName) {
   // read as "none" and the next Apply would silently post -1. Keep the real
   // value selectable and visibly flagged instead.
   if (e.tc_zone >= zoneNames.length) {
-    tcOpts += '<option value="' + e.tc_zone + '" selected>' + e.tc_zone + ': (no such thermocouple zone)</option>';
+    tcOpts += '<option value="' + e.tc_zone + '" selected>' + (e.tc_zone + 1) + ': (no such thermocouple zone)</option>';
   }
   return '<label>' + title + '</label>' +
     (e.conflicted ? '<p class="hint" style="color:var(--bad)">Conflicted: a zone also claims this relay. ' +
