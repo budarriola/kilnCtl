@@ -1842,6 +1842,20 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
             }
         }
     }
+    if (err != ESP_OK && (rr == MAX31856_REG_CR0 || rr == MAX31856_REG_CR1)) {
+        /* ZR-55: a write reported failed may still have landed (see ZR-31).
+         * Protect like a change: window sized from the old shadows and the
+         * intended value, drop the good result, mark the config unconfirmed
+         * so live_check repairs to the shadow. */
+        const uint8_t int_cr0 =
+            (rr == MAX31856_REG_CR0)
+                ? (uint8_t)(value & ~(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR))
+                : old_cr0;
+        const uint8_t int_cr1 = (rr == MAX31856_REG_CR1) ? value : old_cr1;
+        max31856_start_discard(ch, int_cr0, int_cr1);
+        ch->has_good_result = false;
+        ch->cfg_unconfirmed = true;
+    }
     max31856_unlock(ch);
     return err;
 }

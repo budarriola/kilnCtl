@@ -615,7 +615,13 @@ esp_err_t MAX31856_read_reg(MAX31856Class *ch, uint8_t reg, uint8_t *buf, size_t
  * ZR-54: a CR0 change other than ONESHOT (CMODE included) or a CR1 change
  * always opens the discard window, clears has_good_result and drains a
  * latched result; a drain failure sets cfg_unconfirmed. Identical writes do
- * nothing extra. */
+ * nothing extra.
+ * ZR-55: a failed CR0/CR1 write may still have reached the chip, so it also
+ * opens the window (old shadows vs the intended value), clears has_good_result
+ * and sets cfg_unconfirmed; live_check repairs to the shadow.
+ * ZR-56: a CR0 write with ONESHOT plus a config change starts a one-shot that
+ * latches inside the new window; that result is always discarded (stale), one
+ * valid reading is lost. Safe by design. */
 esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value);
 
 /* ZR-43/48: discard-window length in ticks: ms rounded up to whole ticks plus one

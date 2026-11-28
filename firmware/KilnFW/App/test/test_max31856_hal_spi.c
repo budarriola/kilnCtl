@@ -1018,6 +1018,64 @@ static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
                "ZR-54 restore CR1 bit after drain failure");
     advance_past_discard(ch);
 
+    /* ZR-55: a failed CR1 write protects like a change. */
+    ch->has_good_result = true;
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 1);
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) != ESP_OK,
+               "ZR-55: failed CR1 write is reported");
+    fake_spi_inject_enqueue_timeout(&bus->hal_bus, 0);
+    TEST_CHECK(ch->cfg_unconfirmed && !ch->has_good_result && ch->discard_active,
+               "ZR-55: failed CR1 write sets cfg_unconfirmed, drops good result, opens window");
+    ch->cfg_unconfirmed = false;
+    advance_past_discard(ch);
+
+    /* ZR-56: ONESHOT plus a config change in one write: its result is stale inside the window. */
+    {
+        MAX31856Reading rs;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0,
+                                      (uint8_t)((ch->cr0_shadow ^ 0x01u) | MAX31856_CR0_ONESHOT)) == ESP_OK &&
+                       ch->discard_active,
+                   "ZR-56: ONESHOT plus config change opens the window");
+        s_drdy_asserted = true; /* the one-shot latches inside the window */
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rs) == ESP_OK && rs.stale && !ch->has_good_result,
+                   "ZR-56: the combined write's one-shot result is not reported fresh");
+        s_drdy_asserted = false;
+        advance_past_discard(ch);
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow ^ 0x01u)) == ESP_OK,
+                   "ZR-56 restore CR0 bit");
+        advance_past_discard(ch);
+    }
+
+    /* ZR-54 INFO: late conversion latches INSIDE the CMODE-off window, CR1 write follows directly. */
+    {
+        MAX31856Reading rs;
+        script_temp_burst(ch);
+        MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_CMODE)); /* known CMODE on */
+        advance_past_discard(ch);
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK &&
+                       ch->discard_active,
+                   "ZR-54 info: CMODE off opens the window");
+        s_drdy_asserted = true; /* latches inside the window */
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK &&
+                       ch->discard_active,
+                   "ZR-54 info: CR1 write directly after the latch extends the window");
+        s_drdy_asserted = true;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rs) == ESP_OK && rs.stale && !ch->has_good_result,
+                   "ZR-54 info: read inside the extended window is stale, no good result");
+        s_drdy_asserted = false;
+        advance_past_discard(ch);
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK,
+                   "ZR-54 info restore CR1 bit");
+        advance_past_discard(ch);
+    }
+
     /* ZR-47: pending one-shot (CMODE off) + CR1 type change opens the window; the read in it is stale. */
     TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_OK && ch->result_pending, "ZR-47: one-shot pending");
     script_temp_burst(ch);
