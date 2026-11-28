@@ -421,8 +421,9 @@ typedef enum {
 /* 144, not 128: WP9's dry-run line "update_repo <old> -> <new>" is at most
  * 12 + 62 + 4 + 62 = 140 characters. */
 #define KILN_CFG_PLAN_LINE_MAX 144
-/* 64 (was 32): 30 kiln_configs lines in the worst MIRROR case plus the topology, update_repo,
- * relay_cycles, prefs and aux lines later producers added. A line still past the cap is counted
+/* 64 (was 32): worst case about 58 lines: 30 kiln_configs lines (3 per slot, MIRROR) plus topology, update_repo,
+ * relay_cycles, prefs and aux lines (~8), up to 8 live zone warnings, one skipped-slot warning and up to 10
+ * per-slot warnings (asserted below). A line still past the cap is counted
  * in `dropped` and the rendered plan ends "... N more lines not shown" (backup-import LOW-2). */
 #define KILN_CFG_PLAN_MAX_LINES 64
 
@@ -431,6 +432,8 @@ typedef struct {
     size_t count;
     size_t dropped; /* lines refused past KILN_CFG_PLAN_MAX_LINES */
 } kiln_cfg_plan_t;
+
+_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + 8 + 8 + 1 + KILN_CFG_MAX_COUNT, "plan line budget covers the worst case");
 
 /* Room for every line, the "more lines" footer and the NUL. */
 #define KILN_CFG_PLAN_RENDER_CAP ((KILN_CFG_PLAN_MAX_LINES + 1) * (KILN_CFG_PLAN_LINE_MAX + 1) + 1)
@@ -466,15 +469,15 @@ static void kiln_cfg_plan_add(kiln_cfg_plan_t *plan, const char *fmt, ...)
     }
     if (!plan) {
         return; /* plan is informational for the confirm dialog -- silently
-                  * capping it is acceptable; KILN_CFG_PLAN_MAX_LINES (32)
-                  * still exactly covers the worst case, refreshed for the
+                  * capping it is acceptable; KILN_CFG_PLAN_MAX_LINES (64)
+                  * covers the worst case (see the budget above), refreshed for the
                   * HIGH 2 "keep active" line (bkfinish review): at most one
                   * line per board slot (a MIRROR "delete" or "keep active",
                   * never both) plus at most TWO per file entry (its own
                   * create/rename/no-op-active line, plus a separate
                   * "was the active kiln config" informational line when
                   * is_active is set) -- 3 * KILN_CFG_MAX_COUNT (10) = 30,
-                  * still <= 32. */
+                  * still <= 64. */
     }
     va_list ap;
     va_start(ap, fmt);
@@ -845,26 +848,29 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
         /* OT-01: each skipped (zero-zone) package keeps exactly ONE board slot -- name match preferred, then the
          * first unclaimed identity match -- so two identical board slots with one backup copy delete the other. */
         bool board_skip_keep[KILN_CFG_MAX_COUNT] = {0};
-        for (size_t si = 0; si < file_n; si++) {
-            if (!files[si].skipped_no_zones) {
-                continue;
-            }
-            int pick = -1;
-            for (uint8_t b = 0; b < board_n; b++) {
-                if (board_matched[b] || board_skip_keep[b] || !board_has_identity[b] ||
-                    files[si].pkg_schema != board_schema[b] || files[si].pkg_hash != board_hash[b]) {
+        /* Two passes so a nameless (identity-only) skipped entry cannot claim a slot a later entry names, nor the
+         * active slot (kept anyway): pass 0 claims by name, pass 1 by identity on non-active slots. */
+        bool entry_done[KILN_CFG_MAX_COUNT] = {0};
+        for (int pass = 0; pass < 2; pass++) {
+            for (size_t si = 0; si < file_n; si++) {
+                if (!files[si].skipped_no_zones || entry_done[si]) {
                     continue;
                 }
-                if (backup_names_equal_ci(board[b].name, files[si].name)) {
-                    pick = b;
-                    break;
+                int pick = -1;
+                for (uint8_t b = 0; b < board_n; b++) {
+                    if (board_matched[b] || board_skip_keep[b] || !board_has_identity[b] ||
+                        files[si].pkg_schema != board_schema[b] || files[si].pkg_hash != board_hash[b]) {
+                        continue;
+                    }
+                    if (pass == 0 ? backup_names_equal_ci(board[b].name, files[si].name) : !board[b].is_active) {
+                        pick = b;
+                        break;
+                    }
                 }
-                if (pick < 0) {
-                    pick = b;
+                if (pick >= 0) {
+                    board_skip_keep[pick] = true;
+                    entry_done[si] = true;
                 }
-            }
-            if (pick >= 0) {
-                board_skip_keep[pick] = true;
             }
         }
         for (uint8_t b = 0; b < board_n; b++) {
@@ -1007,7 +1013,17 @@ typedef struct {
  * ZONE_RAMP with all io_* zero. Shared by the profile parse in backup_import_apply_two_pass() and the pass-1
  * candidate-state check backup_import_profiles_precheck(), so both read the same fields the same way.
  * `entry` and `seg_i` are 0-based and only feed the error text. */
-/* OT-01 restore warnings, rendered straight into the plan (NOINLINE, no local buffer: the caller sits at the top of
+/* 0 = ordinary plan line, 1 = live WARNING, 2 = per-slot "WARNING: kiln slot" line. */
+static int backup_import_plan_line_class(const char *line)
+{
+    if (strncmp(line, "WARNING: ", 9) != 0) {
+        return 0;
+    }
+    return strncmp(line, "WARNING: kiln slot ", 19) == 0 ? 2 : 1;
+}
+
+/* OT-01 restore warnings, rendered straight into the plan (NOINLINE; one KILN_CFG_PLAN_LINE_MAX swap line on the
+ * stack, no larger buffer: the caller sits at the top of
  * the deep apply chain on the 10240 B http_async_job stack). Zones first, then the skipped-slot count. */
 static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan_t *plan)
 {
@@ -1021,28 +1037,18 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
         kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
                                 "skipped", (unsigned)s_restore_warn_slots_skipped);
     }
-    /* Live warnings first: the per-slot legacy-mask lines were added earlier (by the kiln_configs pass); move them
-     * behind the lines just added so a truncated warnings list keeps the live ones. Stable bubble over the
-     * WARNING positions only. */
-    for (size_t pass = 0; pass < plan->count; pass++) {
-        bool swapped = false;
-        size_t prev = (size_t)-1;
-        for (size_t i = 0; i < plan->count; i++) {
-            if (strncmp(plan->lines[i], "WARNING: ", 9) != 0) {
-                continue;
+    /* Stable partition (insertion sort on a 3-way class, adjacent swaps): non-warning lines first in their original
+     * order, then live warnings, then the per-slot legacy-mask warnings, so a truncated warnings list keeps the live
+     * ones and dry-run text never interleaves warnings with kiln_configs lines. */
+    for (size_t i = 1; i < plan->count; i++) {
+        for (size_t j = i; j > 0; j--) {
+            if (backup_import_plan_line_class(plan->lines[j - 1]) <= backup_import_plan_line_class(plan->lines[j])) {
+                break;
             }
-            if (prev != (size_t)-1 && strncmp(plan->lines[prev], "WARNING: kiln slot ", 19) == 0 &&
-                strncmp(plan->lines[i], "WARNING: kiln slot ", 19) != 0) {
-                char tmp[KILN_CFG_PLAN_LINE_MAX];
-                memcpy(tmp, plan->lines[prev], sizeof(tmp));
-                memcpy(plan->lines[prev], plan->lines[i], sizeof(tmp));
-                memcpy(plan->lines[i], tmp, sizeof(tmp));
-                swapped = true;
-            }
-            prev = i;
-        }
-        if (!swapped) {
-            break;
+            char tmp[KILN_CFG_PLAN_LINE_MAX];
+            memcpy(tmp, plan->lines[j - 1], sizeof(tmp));
+            memcpy(plan->lines[j - 1], plan->lines[j], sizeof(tmp));
+            memcpy(plan->lines[j], tmp, sizeof(tmp));
         }
     }
 }
@@ -1162,7 +1168,26 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
     bool has_t = backup_json_field_num(body, "thermo_count", &dt);
     bool has_r = backup_json_field_num(body, "relay_count", &dr);
     if (!has_t && !has_r) {
-        return true; /* older backup: keep the live counts (and the zone-count refusal in the precheck) */
+        double dv = 0.0;
+        if (backup_json_field_num(body, "version", &dv) && dv >= 7) {
+            snprintf(err_msg, err_cap,
+                     "backup is missing thermo_count/relay_count (required from version 7). Nothing was written.");
+            return false;
+        }
+        /* Older backup: keep the live counts (and the zone-count refusal in the precheck). With no zone entries on
+         * a configured board there is nothing to judge the topology by: same refusal as a topology mismatch. */
+        const char *za = backup_json_obj_find(body, "zones");
+        char kind[24];
+        bool is_backup = backup_json_field_str(body, "kind", kind, sizeof(kind)) && strcmp(kind, "kilnctl_backup") == 0;
+        /* A file that is not a kilnCtl backup falls through to the "not a kilnCtl backup file" refusal. */
+        if (is_backup && out->thermo != 0 && (za == NULL || backup_json_arr_first(za) == NULL)) {
+            snprintf(err_msg, err_cap,
+                     "backup board topology (no thermo_count/relay_count, no zones) differs from this board's "
+                     "(thermo_count %u, relay_count %u). Nothing was written.",
+                     (unsigned)out->thermo, (unsigned)out->relay);
+            return false;
+        }
+        return true;
     }
     if (!has_t || !has_r || dt < 0 || dt > MAX31856_CHANNEL_COUNT || dt != (double)(int)dt || dr < 0 ||
         dr > KILN_IO_RELAY_COUNT || dr != (double)(int)dr) {
