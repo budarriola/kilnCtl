@@ -565,6 +565,7 @@ bool zones_config_set_thermo_mask(uint8_t zone_index, uint8_t thermo_mask)
     if (!zones_config_set_thermo_mask_no_save(zone_index, thermo_mask)) {
         return false;
     }
+    zones_config_apply_channel_tc_types();
     return nvs_save() == ESP_OK;
 }
 

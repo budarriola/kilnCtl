@@ -722,16 +722,25 @@ static esp_err_t tuning_rec_get_handler(httpd_req_t *req)
 EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
 /* Serialises compute/send/record in zones_config_apply_channel_tc_types() (two committers, e.g. a POST
  * and a kiln-config swap, must not interleave their sends and cache writes). The handle is a heap
- * mutex created in zones_http_start(); only the pointer lives in (PSRAM) bss. */
+ * mutex created at the top of zones_http_start(), before the boot apply and before any config
+ * is valid (every apply returns early until s_zones_config_valid), so no apply can precede it; only the pointer lives in (PSRAM) bss. */
 EXT_RAM_BSS_ATTR static SemaphoreHandle_t s_tc_apply_lock;
 #define TC_APPLY_LOCK_WAIT_MS 5000
+#define TC_INVALIDATE_LOCK_WAIT_MS 100
 
 /* A PC tool reprogrammed channel `ch` behind this module's back (uart_bridge CONFIG_CHANNEL /
  * WRITE_REG): forget what we last programmed so the next zones commit resends it. */
 void zones_config_tc_cache_invalidate(uint8_t ch)
 {
-    if (ch < MAX31856_CHANNEL_COUNT) {
-        s_prog_tc_plus1[ch] = 0;
+    if (ch >= MAX31856_CHANNEL_COUNT) {
+        return;
+    }
+    /* Short wait so an in-flight apply's cache write cannot land after this; on timeout still zero it. */
+    bool held = s_tc_apply_lock != NULL &&
+                xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_INVALIDATE_LOCK_WAIT_MS)) == pdTRUE;
+    s_prog_tc_plus1[ch] = 0;
+    if (held) {
+        xSemaphoreGive(s_tc_apply_lock);
     }
 }
 
@@ -749,7 +758,9 @@ void zones_config_apply_channel_tc_types(void)
     }
     if (s_tc_apply_lock != NULL &&
         xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_APPLY_LOCK_WAIT_MS)) != pdTRUE) {
-        ESP_LOGW(ZONES_HTTP_TAG, "tc_type apply: lock wait timed out -- skipped");
+        /* The committed change was not sent: forget what we programmed so the next commit resends. */
+        memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+        ESP_LOGW(ZONES_HTTP_TAG, "tc_type apply: lock wait timed out -- skipped, cache reset");
         return;
     }
     uint8_t masks[MAX31856_CHANNEL_COUNT];
@@ -806,6 +817,12 @@ void zones_config_apply_channel_tc_types(void)
 
 esp_err_t zones_http_start(void)
 {
+    if (s_tc_apply_lock == NULL) {
+        s_tc_apply_lock = xSemaphoreCreateMutex();
+        if (s_tc_apply_lock == NULL) {
+            ESP_LOGE(ZONES_HTTP_TAG, "tc_type apply lock create failed -- applies run unserialised");
+        }
+    }
     /* Review web7 LOW-4: the generation is RAM-only and restarts every boot; a random boot seed keeps a pre-reboot
      * page's expected_generation from matching a post-reboot count. Never 0 (a zero-initialised cache must differ). */
     s_config_generation = (hal_sysinfo_random_u32() & 0x3fffffffu) | 1u;

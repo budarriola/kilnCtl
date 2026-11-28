@@ -3945,6 +3945,39 @@ static void test_live_apply_cache_invalidate_resends(void)
     TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_calls[1] == 0u, "only the invalidated channel is resent");
 }
 
+// Opus review: the apply lock is created by zones_http_start, and set_thermo_mask applies channel types.
+static void test_tc_apply_lock_and_thermo_mask_apply(void)
+{
+    TEST_SECTION("tc apply lock created in zones_http_start; set_thermo_mask applies; invalidate zeroes");
+    s_tc_apply_lock = NULL;
+    (void)zones_http_start();
+    TEST_CHECK(s_tc_apply_lock != NULL, "zones_http_start creates s_tc_apply_lock");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    TEST_CHECK(zones_config_set_thermo_mask(0, 0x02), "thermo mask moved to TC1");
+    TEST_CHECK(s_cfgchan_calls[1] >= 1u && s_cfgchan_tc_type[1] == THERMO_TC_S,
+               "set_thermo_mask reprograms the new channel with the zone's type");
+    s_prog_tc_plus1[1] = 7;
+    zones_config_tc_cache_invalidate(1);
+    TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the cache entry under the lock");
+    /* lock-wait timeout: nothing sent, whole cache zeroed so the next commit resends */
+    s_prog_tc_plus1[0] = 4;
+    s_prog_tc_plus1[2] = 4;
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 0u && s_cfgchan_calls[1] == 0u, "a lock timeout sends nothing");
+    TEST_CHECK(s_prog_tc_plus1[0] == 0u && s_prog_tc_plus1[2] == 0u, "a lock timeout zeroes the cache");
+    g_test_stub_semaphore_fail_nth = 0;
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] >= 1u, "the next commit resends");
+}
+
 // Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
 static void test_import_blob_applies_channel_tc_types(void)
 {
@@ -16280,6 +16313,7 @@ void run_test_zones_http(void)
     test_live_apply_reconfigures_changed_channels_only();
     test_live_apply_error_resets_cache_and_resends();
     test_live_apply_cache_invalidate_resends();
+    test_tc_apply_lock_and_thermo_mask_apply();
     test_import_blob_applies_channel_tc_types();
     test_post_handler_moves_tc_and_reprograms();
 
@@ -16595,6 +16629,7 @@ extern void run_test_aux_outputs_zones_side(void);
 
 int main(void)
 {
+    g_test_stub_semaphore_take_default = pdTRUE; /* s_tc_apply_lock is a real (non-NULL) handle now */
     run_test_zones_http();
     run_test_zones_config_cfg_fs();
     run_test_cfgfs_pref_validate();
