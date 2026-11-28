@@ -3015,32 +3015,6 @@ static void test_post_whole_page_cross_zone_legal_chain_accepted(void)
               "zone 1's link committed as Custom");
 }
 
-extern size_t persist_scratch_test_fail_size;
-extern int persist_scratch_test_fail_nth;
-extern int persist_scratch_test_seen;
-
-// The settings_source cycle-probe copy failing to allocate is a server fault: 503 with the shared
-// ZONES_HTTP_ERR_OOM text through httpd_resp_send_custom_err(), never a 400 naming a bad field.
-static void test_post_probe_oom_is_503(void)
-{
-    TEST_SECTION("zones_post_handler -- cycle-probe scratch OOM answers 503 'out of memory', not 400");
-    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
-    s_zones.cfg.thermo_count = 2;
-    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-            s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
-        }
-    }
-    persist_scratch_test_fail_size = sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT;
-    persist_scratch_test_seen = 0;
-    persist_scratch_test_fail_nth = 1;
-    run_zones_post(TWO_ZONE_MINIMAL_BODY("1", "255"));
-    persist_scratch_test_fail_nth = 0;
-    TEST_CHECK(strcmp(s_test_last_status, "503 Service Unavailable") == 0, "probe OOM is a 503");
-    TEST_CHECK(!s_test_err_called, "and not a 400 through httpd_resp_send_err");
-    TEST_CHECK(strstr(s_last_resp_body, ZONES_HTTP_ERR_OOM) != NULL, "body carries the out-of-memory text");
-}
-
 // ---------------------------------------------------------------------------
 // FIX 1 -- a found-but-refused newer-version zones blob must not look like
 // "nothing found" to the legacy-migration decision, and must never be
@@ -4647,6 +4621,46 @@ static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
+// OT-01 LOW-4: zones_config_normalize_tc_j7_no_save() directly: changed/unchanged result, generation bump only on
+// change, the undecided guard, and a live zone (outside any backup) that links to a zone that became J7.
+static void test_ot01_normalize_tc_j7_no_save_direct(void)
+{
+    TEST_SECTION("OT-01: zones_config_normalize_tc_j7_no_save -- result, generation, undecided guard, live link to a J7 zone");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 3;
+    for (uint8_t z = 0; z < 3; z++) {
+        s_zones.cfg.zones[z].thermo_mask = (uint8_t)(1u << z);
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] = 1; /* live zone 2 -> 1 (not J7) */
+    uint32_t gen = s_config_generation;
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save(), "no J7 zone: unchanged");
+    TEST_CHECK(s_config_generation == gen && s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "unchanged: no generation bump, link kept");
+
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC; /* zone 1 became J7 (e.g. via a backup) */
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] = 0;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 1; /* other groups must not be touched */
+    TEST_CHECK(zones_config_normalize_tc_j7_no_save(), "live zone naming a now-J7 zone: changed");
+    TEST_CHECK(s_config_generation == gen + 1u, "changed: generation bumped exactly once");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "live zone 2 (outside the backup) rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "the J7 zone's own tc link rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1, "other groups untouched");
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save() && s_config_generation == gen + 1u,
+               "second run: unchanged, no further bump");
+
+    s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] = 1;
+    gen = s_config_generation;
+    zones_cfg_mark_undecided("test: ot01 normaliser guard", true);
+    TEST_CHECK(!zones_config_normalize_tc_j7_no_save(), "undecided: reports unchanged");
+    TEST_CHECK(s_config_generation == gen && s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "undecided: RAM untouched, no bump");
+    zones_config_load_fault_reset_for_test();
+    s_zones_config_valid = true;
+}
+
 // OT-01 (opus review MED): the tc link of a zone is judged by the POSTED masks, not the live ones.
 static void test_ot01_post_j7_link_judged_by_posted_mask(void)
 {
@@ -4659,10 +4673,21 @@ static void test_ot01_post_j7_link_judged_by_posted_mask(void)
     TEST_CHECK(s_test_ok_called && !s_test_err_called, "zone 1 -> zone 0 accepted when zone 0 becomes J7 in this POST");
     TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM, "...stored as CUSTOM");
 
+    /* MED-1: live 0 -> 1, this POST re-points zone 1 at 0 but also sets z0 to CUSTOM (z0_settings_source=255):
+     * the FINAL state is acyclic, so it must be accepted (the old live probe refused it). */
     seed_two_zone_pid_baseline();
-    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1; /* live 0 -> 1, nobody J7 */
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1;
     run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=0"));
-    TEST_CHECK(s_test_err_called, "genuine non-J7 cycle against the live link still refused");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "live 0->1 plus posted z1->0 with z0 CUSTOM: acyclic, accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM &&
+                   s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0,
+               "...stored as posted");
+
+    /* LOW-2: a live J7 mask on zone 0 must not matter when the POST gives zone 0 a non-J7 mask: real cycle refused. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called, "live-J7 zone 0 re-posted non-J7: genuine posted cycle refused");
 
     seed_two_zone_pid_baseline();
     run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
@@ -9654,13 +9679,19 @@ static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
     zone_cfg_t current0 = make_stored_zone();
     zone_cfg_t out0;
     const char *reason = "unset";
-    TEST_CHECK(!post_body_with_extra("z0_settings_source=1", &reason, &out0),
-              "zones_http_parse_zone_fields() (the POST/import door) REFUSES the identical 2-cycle a whole-page POST "
-              "or backup_http.c's importer would create: zone 1 already points at zone 0 live, so posting "
-              "z0_settings_source=1 (zone 0 -> zone 1) would close 0 -> 1 -> 0 -- refused through this "
-              "door too, not just the direct setter");
-    TEST_CHECK(reason && strstr(reason, "settings_source") != NULL && strstr(reason, "cycle") != NULL,
-              "the refusal names the field and calls out the cycle specifically");
+    /* MED-1 (OT-01 review): the parse door no longer probes the LIVE config (it refused valid final states); it only
+     * refuses self-reference. A cycle is judged on the assembled tmp by the whole-page POST handler's walk. */
+    TEST_CHECK(post_body_with_extra("z0_settings_source=1", &reason, &out0),
+              "the parse door alone accepts z0 -> 1 even though zone 1 points at 0 live (judged on the assembled POST)");
+    TEST_CHECK(!post_body_with_extra("z0_settings_source=0", &reason, &out0) && reason != NULL &&
+                   strstr(reason, "itself") != NULL,
+              "the parse door still refuses self-reference");
+    {
+        s_zones.cfg.thermo_count = 2;
+        run_zones_post(OT01_BODY("1", "&z0_settings_source_limits=1", "&z1_settings_source_limits=0"));
+        TEST_CHECK(s_test_err_called && strstr(s_test_err_msg, "cycle") != NULL,
+                  "a whole-page POST closing a 2-cycle in a non-tc group is refused by the handler's whole-set walk");
+    }
     (void)current0;
 
     nvs_test_enable(false);
@@ -16320,7 +16351,6 @@ void run_test_zones_http(void)
     test_zones_post_blank_guard_fields_and_pc_link();
     test_post_whole_page_cross_zone_cycle_refused();
     test_post_whole_page_cross_zone_legal_chain_accepted();
-    test_post_probe_oom_is_503();
     test_post_zone0_follows_zone1_accepted();
 
     test_zones_pid_post_refused_while_profile_running();
@@ -16385,6 +16415,7 @@ void run_test_zones_http(void)
     test_ot01_import_blob_normalises_and_compare_helper_matches();
     test_ot01_post_j7_zone_tc_source_precheck_skipped();
     test_ot01_post_j7_link_judged_by_posted_mask();
+    test_ot01_normalize_tc_j7_no_save_direct();
     test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();

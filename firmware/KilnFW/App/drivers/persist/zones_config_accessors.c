@@ -1380,10 +1380,9 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
     return nvs_save() == ESP_OK;
 }
 
-/* Same checks as zones_config_set_settings_source_unchecked() above, minus
- * the nvs_save() -- see this function's header comment in
- * zones_config_accessors.h. Caller owns calling nvs_save() once after the
- * whole batch. */
+/* OT-01: rewrite every active zone's tc-group link that is, or names, a J7 zone to CUSTOM, in RAM only (no save).
+ * Returns true when any link changed (and bumps the config generation); false when nothing changed or the stored
+ * config is undecided. The caller owns saving when this returns true. */
 bool zones_config_normalize_tc_j7_no_save(void)
 {
     zones_cfg_lock();
@@ -1408,6 +1407,10 @@ bool zones_config_normalize_tc_j7_no_save(void)
     return changed;
 }
 
+/* Same checks as zones_config_set_settings_source_unchecked() above, minus
+ * the nvs_save() -- see this function's header comment in
+ * zones_config_accessors.h. Caller owns calling nvs_save() once after the
+ * whole batch. */
 bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint8_t group, uint8_t settings_source)
 {
     if (group >= SRC_GROUP_COUNT) {
@@ -2988,7 +2991,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
 
 /* OT-01: import normalises the tc-group link of a J7 zone, so a slot blob saved with one reads back (export) as
  * the normalised struct. Rewrites `blob` (current-version, full-size only) to that normalised form, CRC restamped,
- * so a byte compare against the export matches. No-op for anything else. */
+ * so a byte compare against the export matches. Any other blob (NULL, wrong length) is left untouched. */
 void zones_config_blob_normalize_for_compare(void *blob, size_t len)
 {
     if (blob == NULL || len != sizeof(zones_cfg_t)) {

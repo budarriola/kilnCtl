@@ -3427,8 +3427,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * profiles) must still save: zones_config_set_topology_no_save() only changed RAM (review 14 LOW-2). */
     /* OT-01: live zones the backup did not name may still link to a zone it made J7 (or the J7 mask came from the
      * slot/topology): normalise the full merged view so persisted_equals_ram holds. */
-    (void)zones_config_normalize_tc_j7_no_save();
-    if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0) {
+    const bool tc_j7_normalised = zones_config_normalize_tc_j7_no_save();
+    if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0 || tc_j7_normalised) {
         uint64_t save_start_us = hal_time_now_us();
         bool save_ok = zones_config_save_now();
         long long save_elapsed_ms = (long long)((hal_time_now_us() - save_start_us) / 1000u);

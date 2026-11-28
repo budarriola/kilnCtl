@@ -808,6 +808,9 @@ extern int g_stub_safety_cfg_write_n_pairs;
 extern bool g_stub_safety_cfg_write_commit_arg;
 extern safety_cfg_post_pair_t g_stub_safety_cfg_write_pairs[8];
 extern int g_settings_source_save_calls;
+extern bool g_normalize_j7_result;
+extern int g_call_seq, g_normalize_j7_seq, g_save_seq;
+extern int g_normalize_j7_calls;
 extern int g_tc_apply_calls;
 extern bool g_force_save_fail;
 extern bool s_relay_type_pushed[STUB_ZONE_COUNT];
@@ -927,6 +930,8 @@ static void reset_stub_state(void)
     g_settings_source_save_calls = 0;
     g_tc_apply_calls = 0;
     g_force_save_fail = false;
+    g_normalize_j7_result = false;
+    g_call_seq = g_normalize_j7_seq = g_save_seq = 0;
     /* s_test_snapshot itself is not reset here -- zones_config_get_full_copy()
      * always overwrites it in full before any test's import can reach a
      * restore, same as the real zones_cfg_t snapshot it stands in for, so
@@ -2397,13 +2402,19 @@ bool g_force_save_fail; /* test hook: zones_config_save_now() fails */
 void zones_config_apply_channel_tc_types(void) { g_tc_apply_calls++; }
 /* OT-01: the live-zone J7 normaliser the restore runs over the full merged view before its save. */
 int g_normalize_j7_calls;
+bool g_normalize_j7_result; /* what the stubbed normaliser reports (live zone changed) */
+int g_call_seq;             /* monotonic order stamp shared by the normaliser and save stubs */
+int g_normalize_j7_seq;
+int g_save_seq;
 bool zones_config_normalize_tc_j7_no_save(void)
 {
     g_normalize_j7_calls++;
-    return false;
+    g_normalize_j7_seq = ++g_call_seq;
+    return g_normalize_j7_result;
 }
 bool zones_config_save_now(void)
 {
+    g_save_seq = ++g_call_seq;
     g_settings_source_save_calls++;
     g_total_write_calls++;
     return !g_force_save_fail;
@@ -3524,6 +3535,28 @@ static void test_ot01_backup_restore_normalises_j7_tc_links(void)
     TEST_CHECK(s_writes[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
                "link naming the J7 zone committed as CUSTOM");
     TEST_CHECK(g_normalize_j7_calls == 1, "full merged view normalised once before the save (live zones not in the backup)");
+    TEST_CHECK(g_save_seq != 0 && g_normalize_j7_seq != 0 && g_normalize_j7_seq < g_save_seq,
+               "the normaliser ran BEFORE the save (call order)");
+}
+
+/* OT-01 LOW-3: a restore that changes nothing else but whose normaliser rewrote a live zone must still save. */
+static void test_ot01_backup_normaliser_change_alone_is_saved(void)
+{
+    TEST_SECTION("backup restore -- OT-01 LOW-3: normaliser-only change reaches the save");
+    char body[160];
+    char e[256] = "";
+    reset_stub_state();
+    snprintf(body, sizeof(body), "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4}",
+             BACKUP_FORMAT_VERSION);
+    g_normalize_j7_result = true;
+    bool ok = test_backup_import_apply(body, e, sizeof(e));
+    TEST_CHECK(ok && g_settings_source_save_calls == 1, "normaliser changed a live zone: exactly one save");
+    TEST_CHECK(g_normalize_j7_seq != 0 && g_normalize_j7_seq < g_save_seq, "normaliser ran before that save");
+    reset_stub_state();
+    g_normalize_j7_result = false;
+    ok = test_backup_import_apply(body, e, sizeof(e));
+    TEST_CHECK(ok && g_settings_source_save_calls == 0, "normaliser unchanged and nothing else: no save");
+    reset_stub_state();
 }
 
 /* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. v7+ always carries them (refused); pre-v7 with
@@ -8597,6 +8630,7 @@ void run_test_backup_import(void)
     test_ot01_mirror_skipped_keeps_exactly_one();
     test_ot01_backup_zero_topology_on_configured_board();
     test_ot01_backup_restore_normalises_j7_tc_links();
+    test_ot01_backup_normaliser_change_alone_is_saved();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();

@@ -17,7 +17,6 @@
 #include <string.h>
 
 #include "http_form.h"
-#include "persist_scratch.h" /* persist_scratch_alloc() -- probe copy */
 #include "zone_settings_source_chain.h"
 
 /* Blank-tolerant presence for the guard fields and z%u_xzone: pre-strict-parse these
@@ -53,20 +52,6 @@ const char *const SRC_GROUP_NAMES[SRC_GROUP_COUNT] = {
  * anything is written to the in-RAM copy or NVS -- reject cleanly, never
  * partially apply, same discipline as every other untrusted-input boundary
  * in this codebase. */
-
-/* OT-01: the thermo_mask zone idx will have after this POST: the posted z<idx>_thermo_mask when the body carries a
- * valid one, else the live value. Judges J7-ness of a link target by final state, not live state. */
-static uint8_t zones_http_posted_or_live_thermo_mask(const char *body, uint8_t idx)
-{
-    char key[32];
-    uint8_t raw;
-    snprintf(key, sizeof(key), "z%u_thermo_mask", idx);
-    if (zones_config_json_field_present(body, key) && zones_config_json_parse_u8_field(body, key, 0, 0xFF, &raw) &&
-        zones_thermo_mask_valid_single(raw)) {
-        return raw;
-    }
-    return s_zones.cfg.zones[idx].thermo_mask;
-}
 
 /* Parses and validates zone index i's 7 fields from body into *z. thermo_count
  * is the just-parsed candidate count (not yet committed) -- zones at or past
@@ -1080,54 +1065,15 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
                 *err_reason = "zone settings_source references a zone that doesn't exist";
                 return false;
             }
-            /* Self-reference is the degenerate cycle ("zone 1 copies zone
-             * 1"). The zones-POST handler owns the general cycle/disabled-
-             * zone guards for the fully-assembled submission, but this one
-             * case is free to reject here and saves that pass having to
-             * unwind it. */
-            /* OT-01: a tc-group link the normaliser will rewrite to CUSTOM (this zone is J7, or its target is a J7
-             * zone) is not a real link in the final state: skip the self/chain pre-checks (which would refuse a
-             * valid final state against the live config); the whole-set walk after normalising still runs. */
-            const bool tc_j7_link =
-                g == SRC_GROUP_TC && (zones_thermo_mask_is_safety_tc(z->thermo_mask) ||
-                                      (src_raw < MAX31856_CHANNEL_COUNT &&
-                                       zones_thermo_mask_is_safety_tc(zones_http_posted_or_live_thermo_mask(body, src_raw))));
-            if (tc_j7_link) {
-                z->settings_source[g] = src_raw;
-                continue;
-            }
-            if (src_raw == i) {
+            /* Self-reference is the degenerate cycle ("zone 1 copies zone 1"). OT-01: a J7 zone's tc link is rewritten
+             * to CUSTOM by the normaliser, so it is not a real link. Longer cycles (and links to a J7 zone, which the
+             * normaliser rewrites) are judged on the fully-assembled, normalised tmp by the zones-POST handler's
+             * whole-set walk (every group, every zone), never against the live config here: a live probe would
+             * refuse valid final states (live 0->1 while this POST re-points zone 1). */
+            const bool tc_j7_self = g == SRC_GROUP_TC && zones_thermo_mask_is_safety_tc(z->thermo_mask);
+            if (src_raw == i && !tc_j7_self) {
                 *err_reason = "zone settings_source cannot point at itself";
                 return false;
-            }
-            /* Longer cycle (2-zone, 3-zone, ...): same chain-walk
-             * zones_config_set_settings_source() runs, against the live
-             * s_zones.cfg for every OTHER zone, for THIS group only -- this
-             * is a single-zone write (only slot i's link is changing here),
-             * so any NEW cycle must run through zone i; walking from i
-             * against everyone else's live value for this group is
-             * sufficient, matching the setter's own reasoning. A whole-page
-             * POST that changes several zones' links AT ONCE in a way that
-             * only cycles once every change is applied is caught by the
-             * zones-POST handler's own re-walk of every zone's chain (per
-             * group) across the fully-assembled tmp.zones[], right after
-             * this function's call site's loop and before that handler's
-             * commit point -- see the comment there. */
-            {
-                /* Heap, not stack: zone_cfg_t[3] is well over 1 KB on the httpd stack. */
-                zone_cfg_t *probe = persist_scratch_alloc(sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT);
-                if (probe == NULL) {
-                    *err_reason = ZONES_HTTP_ERR_OOM;
-                    return false;
-                }
-                memcpy(probe, s_zones.cfg.zones, sizeof(zone_cfg_t) * MAX31856_CHANNEL_COUNT);
-                probe[i].settings_source[g] = src_raw;
-                bool cycle = zones_config_json_settings_source_chain_has_cycle(probe, g, i, thermo_count);
-                free(probe);
-                if (cycle) {
-                    *err_reason = "zone settings_source would create an inheritance cycle";
-                    return false;
-                }
             }
             z->settings_source[g] = src_raw;
         }
