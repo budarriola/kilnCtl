@@ -65,6 +65,7 @@ function mkWorld(zonesSpec, thermoCount) {
     /* the control group frame holds kp and the coupling cell (as in the real page); the per-zone bands sit outside every frame */
     const ctlFrame = { querySelector: (q) => (q === '.kp' ? fields.kp : q === '.couplingcell' ? fields.couplingcell : null), querySelectorAll: () => [fields.kp, fields.couplingcell] };
     const summary = { style: {}, className: '', textContent: '' };
+    const hint = { style: { display: 'none' }, className: '', textContent: '' };
     const wholesel = mkSelect(255);
     wholesel.classList = { contains: (c) => c === 'settingssrc' };
     const stack = {
@@ -73,7 +74,7 @@ function mkWorld(zonesSpec, thermoCount) {
       querySelectorAll: () => Object.keys(fields).map((n) => fields[n]),
     };
     divs[k] = {
-      dataset: { index: String(k) }, summary, wholesel, thermosel: { value: String(z.sel) }, tcsel, ctlsel, stack,
+      dataset: { index: String(k) }, summary, hint, wholesel, thermosel: { value: String(z.sel) }, tcsel, ctlsel, stack,
       querySelector(q) {
         if (q === '.thermosel') return this.thermosel;
         if (q === '.groupsrc[data-group="tc"]') return tcsel;
@@ -82,6 +83,7 @@ function mkWorld(zonesSpec, thermoCount) {
         if (q === '.customStack') return stack;
         if (q === '.customStack .tctype') return fields.tctype;
         if (q === '.settingssrc') return wholesel; if (q === '.inheritedSummary') return summary;
+        if (q === '.groupCollapseHint') return hint;
         return null;
       },
       querySelectorAll(q) { return q === '.groupsrc' ? [tcsel, ctlsel] : []; },
@@ -99,7 +101,7 @@ function mkWorld(zonesSpec, thermoCount) {
       thermo_count: thermoCount,
       zones: zonesSpec.map((z) => ({ thermo_mask: 1 << z.sel, name: 'n', settings_source_groups: z.groups, settings_source: 255 })),
     },
-    refreshAllInheritance: () => { calls.push('refresh'); },
+    refreshAllInheritance: () => { calls.push('refresh'); Object.keys(divs).forEach((k) => { divs[k].summary.textContent = ''; divs[k].summary.style.display = 'none'; }); },
     updateThermoWarnings: () => {},
     applyAllGroupFrames: () => { calls.push('frames'); },
     calls,
@@ -264,16 +266,39 @@ function fire(w, k, val) {
   ok(n.divs[1].ctlsel.value === '0', 'negative control: an in-range group source is kept');
 })();
 
-/* 13. MED-2 hint: the out-of-range collapse is announced (and survives the second refresh), in-range is not. */
+/* 13. MED-2 hint: the out-of-range collapse is announced in its own element (survives the refresh stub that clears
+   the summary), in-range is not. */
 (function () {
   const w = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
   w.initInheritanceControls();
-  const sm = w.divs[1].summary;
-  ok(/collapsed to Custom/.test(sm.textContent) && /control/.test(sm.textContent) && /verdict-warn/.test(sm.className), 'MED-2: out-of-range group source shows the verdict-warn collapse hint (' + sm.textContent + ')');
-  ok(w.divs[0].summary.textContent === '', 'MED-2 hint: an unaffected zone shows no hint');
+  const hh = w.divs[1].hint;
+  ok(/collapsed to Custom/.test(hh.textContent) && /Control settings source/.test(hh.textContent) && /verdict-warn/.test(hh.className), 'MED-2: out-of-range group source shows the verdict-warn collapse hint (' + hh.textContent + ')');
+  ok(hh.style.display !== 'none', 'MED-2 hint: the hint element is displayed');
+  ok(/Review the values below before saving/.test(hh.textContent) && !/hidden while/.test(hh.textContent), 'M1: whole-zone Custom keeps "Review the values below" wording');
+  ok(w.divs[1].summary.textContent === '' && w.divs[1].summary.className === '', 'M1: the collapse hint never touches the inherited summary');
+  ok(w.divs[0].hint.textContent === '' && w.divs[0].hint.style.display === 'none', 'MED-2 hint: an unaffected zone shows no hint');
   const n = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 0 } }], 2);
   n.initInheritanceControls();
-  ok(!/collapsed/.test(n.divs[1].summary.textContent), 'negative control: an in-range group source shows no collapse hint');
+  ok(n.divs[1].hint.textContent === '' && n.divs[1].hint.style.display === 'none', 'negative control: an in-range group source shows no collapse hint');
+  /* M1: whole-zone select inherits (stack hidden) */
+  const m = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
+  m.divs[1].dataset.oorGroups = 'control';
+  m.divs[1].wholesel.value = '0';
+  m.divs[1].summary.textContent = "Inherited from zone 1: x (this zone's own control)";
+  m.kzShowGroupCollapseHints();
+  ok(/hidden while this zone follows another/.test(m.divs[1].hint.textContent) && /Switch this zone to Custom to review them before saving/.test(m.divs[1].hint.textContent) && !/Review the values below/.test(m.divs[1].hint.textContent), 'M1: whole-zone inheriting words the hint for hidden values (' + m.divs[1].hint.textContent + ')');
+  ok(m.divs[1].summary.textContent === "Inherited from zone 1: x (this zone's own control)", 'M1: inherited summary text is preserved');
+  /* L1: UI labels, pluralised */
+  const l = mkWorld([{ sel: 0, tctype: 5, groups: {} }, { sel: 1, tctype: 3, groups: {} }], 2);
+  l.divs[1].dataset.oorGroups = 'relaytiming, tc';
+  l.kzShowGroupCollapseHints();
+  ok(/Relay timing, Thermocouple type settings sources/.test(l.divs[1].hint.textContent) && !/relaytiming/.test(l.divs[1].hint.textContent), 'L1: UI labels and plural "sources" (' + l.divs[1].hint.textContent + ')');
+  l.divs[1].dataset.oorGroups = 'guards';
+  l.kzShowGroupCollapseHints();
+  ok(/Guards settings source pointed/.test(l.divs[1].hint.textContent), 'L1: singular "source" for one group');
+  /* L2: hint persists across an unrelated edit (a refresh pass) */
+  w.refreshAllInheritance();
+  ok(w.divs[1].hint.style.display !== 'none' && /collapsed to Custom/.test(w.divs[1].hint.textContent), 'L2: hint survives an unrelated refresh/edit');
 })();
 
 console.log(failed ? failed + ' FAILED' : 'all passed');

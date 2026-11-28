@@ -506,14 +506,21 @@ function tcParams(params) {
   assert(/thermocouple Type K \(from zone 2\)/.test(t) && !/type Type/.test(t), 'tc wording from a different source, no duplicated "type" (' + t + ')');
   assert(/Kp=22\b/.test(t) && !/Kp=11\b/.test(t) && /, 2, Kp/.test(t), 'mode and gains come from the control terminal (zone 2), not the whole-zone one (' + t + ')');
   assert(/control from zone 2\)/.test(t) && /edit it on zone 1/.test(t), 'control terminal differing from whole-zone terminal is named, 1-based (' + t + ')');
+  assert(/or the control on zone 2$/.test(t.replace(/, or switch.*$/, '')), 'L3: control from zone N names that zone, 1-based (' + t + ')');
   dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '255';
   ctx.updateInheritance(2);
   const t2 = dom.divs[2].summary.textContent;
   assert(/this zone's own control/.test(t2) && /Kp=33\b/.test(t2), "own control terminal reads \"this zone's own control\" with its gains (" + t2 + ')');
+  assert(/switch this zone to Custom to edit its control/.test(t2) && !/control group source/.test(t2), 'L3: own control says switch to Custom to edit its control (' + t2 + ')');
+  assert(/thermocouple Type [A-Z]\d? \(from zone 2\)/.test(t2), 'tc from zone 2 still named alongside own control (' + t2 + ')');
   dom.divs[2].querySelector('.groupsrc[data-group="control"]').value = '0';
   ctx.updateInheritance(2);
   const t3 = dom.divs[2].summary.textContent;
   assert(!/control from|own control/.test(t3) && /Kp=11\b/.test(t3), 'negative control: control from the whole-zone terminal adds no control note (' + t3 + ')');
+  dom.divs[2].querySelector('.groupsrc[data-group="tc"]').value = '255';
+  ctx.updateInheritance(2);
+  const t4 = dom.divs[2].summary.textContent;
+  assert(/thermocouple \S+ \(this zone's own\)/.test(t4), "own tc reads \"(this zone's own)\" (" + t4 + ')');
 })();
 
 // ---------------------------------------------------------------------------

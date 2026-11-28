@@ -1742,6 +1742,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '</label>' +
     '<select class="settingssrc"></select>' +
     '<div class="inheritedSummary hint"></div>' +
+    '<div class="groupCollapseHint hint verdict-warn" style="display:none"></div>' +
     /* docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs: the whole-zone select above stays as a
      * shortcut (it sets all five of these at once, see the 'settingssrc'
      * change handler below) -- these five are the real, independent
@@ -1978,8 +1979,9 @@ function renderInheritedSummaryText(div, terminalIdx, directSrcIdx) {
   summary.textContent = 'Inherited from zone ' + (directSrcIdx + 1) + chainNote + ': ' + tcNote +
     (MODE_NAMES[modeVal] || modeVal) + ', Kp=' + kp + ' Ki=' + ki + ' Kd=' + kd +
     (ctlTermIdx === terminalIdx ? '. Read-only here -- edit it on zone ' + (terminalIdx + 1)
-      : (ctlTermIdx === zi ? " (this zone's own control)" : ' (control from zone ' + (ctlTermIdx + 1) + ')') +
-        '. Read-only here -- edit it on zone ' + (terminalIdx + 1) + ' or the control group source') +
+      : (ctlTermIdx === zi ? " (this zone's own control). Read-only here -- switch this zone to Custom to edit its control"
+        : ' (control from zone ' + (ctlTermIdx + 1) + '). Read-only here -- edit it on zone ' + (terminalIdx + 1) +
+          ' or the control on zone ' + (ctlTermIdx + 1))) +
     ', or switch this zone to Custom below.';
 }
 
@@ -2105,14 +2107,20 @@ function refreshAllInheritance() {
    the whole-zone select. */
 function kzShowGroupCollapseHints() {
   var n = parseInt(document.getElementById('thermoCount').value, 10) || 0;
+  var labels = { limits: 'Limits', relaytiming: 'Relay timing', control: 'Control', guards: 'Guards', tc: 'Thermocouple type' };
   for (var k = 0; k < n; k++) {
     var d = zoneDiv(k);
-    var h = d && d.dataset.oorGroups && d.querySelector('.inheritedSummary');
+    var h = d && d.dataset.oorGroups && d.querySelector('.groupCollapseHint');
     if (!h) continue;
+    var names = d.dataset.oorGroups.split(', ').map(function (g) { return labels[g] || g; });
+    var ws = d.querySelector('.settingssrc');
+    var inherits = !!ws && ws.value !== '255';
+    h.className = 'groupCollapseHint hint verdict-warn';
     h.style.display = '';
-    h.className = 'inheritedSummary hint verdict-warn';
-    h.textContent = "This zone's " + d.dataset.oorGroups + ' settings source pointed at a zone that no longer exists -- ' +
-      'collapsed to Custom. Review the values below before saving.';
+    h.textContent = "This zone's " + names.join(', ') + (names.length > 1 ? ' settings sources' : ' settings source') +
+      ' pointed at a zone that no longer exists -- collapsed to ' +
+      (inherits ? "this zone's own values (hidden while this zone follows another). Switch this zone to Custom to review them before saving."
+        : 'Custom. Review the values below before saving.');
   }
 }
 
