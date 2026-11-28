@@ -1126,10 +1126,11 @@ static void test_config_write_interlocks(void)
     g_stub_profile_state = PROFILE_EXEC_IDLE;
     s_zone_raw_valid = false;
     s_j7_stub_link_up = false;
-    s_j7_stub_temp = 1200.0f;
+    s_j7_stub_temp = 30.0f; /* cool and valid: only the link-down guard can refuse (ZR-06) */
     reason[0] = '\0';
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
-    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02a: link down, hot J7, faulted zones -> refuses");
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
+        "ZR-02a: link down, cool J7, faulted zones -> refuses as no reading");
     s_j7_stub_link_up = true;
 
     /* ZR-02 (b): NOT_INSTALLED J7, faulted zones -> no reading. */

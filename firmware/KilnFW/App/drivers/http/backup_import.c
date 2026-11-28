@@ -4751,22 +4751,9 @@ esp_err_t backup_import_post_handler(httpd_req_t *req)
         }
     }
 
-    /* Interlock next, before reading the body at all -- "refused while a
-     * profile is running or the heaters are on" is exactly
-     * ota_http_check_interlocks()'s own precondition list (profile RUNNING/
-     * PAUSED, autotune active, any zone's heater commanded on, any zone over
-     * temperature, the safety link down, or another update already in
-     * flight) -- see backup_http.h's header comment: this file's brief named
-     * heat_interlock.c/.h, but that module answers the OPPOSITE question
-     * ("may heat be commanded while an OTA update is in progress"), not "may
-     * a config-changing action proceed while the kiln is hot" -- the
-     * predicate this endpoint actually needs is ota_interlock.c/.h via this
-     * same ota_http_check_interlocks() wrapper ota_http.c's own OTA routes
-     * call before touching flash. Reusing it here (rather than writing a
-     * second copy of the same profile/heater/temperature check) keeps there
-     * being exactly one place this decision is made, matching the reuse this
-     * pass's brief actually asked for even though the specific filename
-     * named was the other half of that pair.
+    /* Interlock next, before reading the body at all. See backup_http.h: heat_interlock.c answers the
+     * opposite question (heat while OTA runs), so this endpoint reuses the ota_interlock predicate instead of a
+     * second copy.
      *
      * ZR-03 (owner 2026-11-27): the gate actually called is
      * ota_http_check_config_write_interlocks(): no profile, every relay off,

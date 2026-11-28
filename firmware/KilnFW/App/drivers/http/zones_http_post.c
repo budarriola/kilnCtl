@@ -16,7 +16,7 @@
 #include "MAX31856.h"
 #include "persist_scratch.h" /* persist_scratch_alloc() -- zone free/restore copies */
 #include "http_form.h"
-#include "ota_http.h" /* ota_http_check_interlocks() -- the shared "not while firing" gate */
+#include "ota_http.h" /* ota_http_check_config_write_interlocks() -- the shared "not while firing" gate */
 #include "ota_interlock.h"
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- see the system_mode_gate check below */
 #include "safety_cfg_writer_guard.h" /* HTTP_SYNC claim around the ceiling-raise body */
@@ -199,7 +199,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * mid-run moved the firing onto a different physical relay and left the
      * old one wherever it was last commanded, with nobody driving it off --
      * a contact that stays closed because the code that owned it stopped
-     * looking at it. See the ota_http_check_interlocks() call below for why
+     * looking at it. See the ota_http_check_config_write_interlocks() call below for why
      * that shared gate, not a private profile-is-RUNNING check, is used. */
     /* Owner decision Q2 (docs/SYSTEM_MODE_GATE.md, 2026-09-25,
      * gate-slices-2/4/5 spec): refuse ALL zone/relay/guard config writes --
@@ -210,7 +210,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * uses (CLAUDE.md's "cache a snapshot outside the lock" note) -- taken
      * here with nothing else held.
      *
-     * Review fix, 2026-09-25: this must run BEFORE ota_http_check_interlocks()
+     * Review fix, 2026-09-25: this must run BEFORE ota_http_check_config_write_interlocks()
      * below, not after -- the interlock already refuses (409 "a profile is
      * running"/"autotune is running", or 428 on link-down) for the exact same
      * facts this gate checks, so with the gate second its own refusal body
@@ -272,7 +272,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * claims the single-flight guard (HTTP_SYNC) for the whole body, released
      * on every path by this wrapper. A refused claim covers an in-flight async
      * job too (it owns ASYNC_JOB), so the old http_async_job_busy() check is
-     * subsumed. Ordered after the mode gate and ota_http_check_interlocks():
+     * subsumed. Ordered after the mode gate and ota_http_check_config_write_interlocks():
      * both answer a different question and must still run first. Claimed with
      * no module lock held; the body takes its own locks beneath the leaf flag. */
     if (!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_HTTP_SYNC)) {

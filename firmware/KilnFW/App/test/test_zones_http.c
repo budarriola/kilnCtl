@@ -1939,7 +1939,7 @@ static void test_zones_post_faulted_zone0_does_not_block_save(void)
     uint32_t zcfg_rev_before = s_zones_cfg_rev;
     run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2&" MINIMAL_TIMING_PROFILE_BODY);
     g_probe_zone0_faulted = false;
-    TEST_CHECK(s_test_ok_called, "ZR-02: the save completed with a success response");
+    TEST_CHECK(s_test_ok_called && strcmp(s_last_resp_body, "ok") == 0, "ZR-02: the save completed with a success response");
     TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
 
     TEST_CHECK(g_probe_config_write_gate_called == 1,
@@ -1982,9 +1982,6 @@ static void test_zones_post_max_simultaneous_relays_rejects_trailing_garbage(voi
 // submit must carry as of ZONES_CFG_VERSION 9 (see zones_post_handler()'s own
 // comment: timing_profile_count must never be 0). Reused by every test below
 // that needs zones_post_handler() to reach past the profile-parsing block.
-#define MINIMAL_TIMING_PROFILE_BODY \
-    "tp0_name=Default&tp0_progressduty=0&tp0_progresswindow=0&tp0_drifthyst=0&" \
-    "tp0_frozeneps=0&tp0_xzoneperiod=0&tp0_bbhyst=0&tp0_coolmargin=0&tp0_coolhold=0&tp0_ramplock=0"
 
 static void test_zones_post_safety_tc_type_is_ignored_even_when_garbage(void)
 {
