@@ -19,13 +19,13 @@ function run(zones, data, exec) {
   const ctx = {
     document: { createElement() { return { className: '', innerHTML: '' }; } },
     zonesCache: { zones }, window: { kcUnit: { fmt: (v) => v.toFixed(1) + 'C' } },
-    lastExecStatus: exec,
+    isFiringActive: (x) => x === 'running' || x === 'paused',
     chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
   };
   vm.createContext(ctx);
   vm.runInContext(extractFunction(SRC, 'j7ZoneRows'), ctx);
   ctx.data = data;
-  return vm.runInContext('j7ZoneRows(data)', ctx);
+  return (ctx.exec = exec, vm.runInContext('j7ZoneRows(data, exec)', ctx));
 }
 const rows = run([{ thermo_mask: 1 }, { thermo_mask: 8 }, { thermo_mask: 2 }], { safety_temp_c: 412.3 });
 assert(rows.length === 1, 'F5: exactly one J7 row for one mask-8 zone');
@@ -33,10 +33,18 @@ assert(rows[0] && /Zone 2/.test(rows[0].innerHTML) && /412\.3C/.test(rows[0].inn
 assert(run([{ thermo_mask: 1 }, { thermo_mask: 9 }], { safety_temp_c: 1 }).length === 0, 'F5: channel-only and mixed masks get no J7 row');
 const nr = run([{ thermo_mask: 8 }], { safety_temp_c: null });
 assert(nr.length === 1 && /no reading yet/.test(nr[0].innerHTML), 'F5: null safety_temp_c shows no reading, not a number');
-const vz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { zones: [{ zone: 0, actual_c: 300.5, actual_valid: true }] });
+const vz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { state: 'running', zones: [{ zone: 0, actual_c: 300.5, actual_valid: true }] });
 assert(vz.length === 1 && /300\.5C/.test(vz[0].innerHTML) && !/412\.3C/.test(vz[0].innerHTML), 'F7: valid zone shows actual_c');
-const iz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { zones: [{ zone: 0, actual_c: 0, actual_valid: false }] });
+const iz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { state: 'running', zones: [{ zone: 0, actual_c: 0, actual_valid: false }] });
 assert(iz.length === 1 && /no reading yet/.test(iz[0].innerHTML) && !/412\.3C/.test(iz[0].innerHTML), 'F7: invalid zone shows no reading, not safety_temp_c');
-assert(/j7ZoneRows\(data\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
+for (const stt of ['done', 'faulted']) {
+  const fz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { state: stt, zones: [{ zone: 0, actual_c: 300.5, actual_valid: true }] });
+  assert(/412\.3C/.test(fz[0].innerHTML) && !/300\.5C/.test(fz[0].innerHTML), 'JW-01: state ' + stt + ' falls back to safety_temp_c');
+}
+const az = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, { state: 'running', zones: [{ zone: 3, actual_c: 300.5, actual_valid: true }] });
+assert(/412\.3C/.test(az[0].innerHTML), 'JW-01: zone absent from zones[] falls back');
+const nz = run([{ thermo_mask: 8 }], { safety_temp_c: 412.3 }, null);
+assert(/412\.3C/.test(nz[0].innerHTML), 'JW-01: null exec status falls back');
+assert(/j7ZoneRows\(data, st\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

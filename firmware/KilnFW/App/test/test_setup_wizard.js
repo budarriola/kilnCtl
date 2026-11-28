@@ -1563,7 +1563,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   const v = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
   assert(/zone 1 and zone 2/.test(v.errors.join(' ')) && /J7/.test(v.errors.join(' ')), 'F4: message is 1-based and says J7');
   const v2 = ctx.validateStep2(3, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 1 }]);
-  assert(/Thermocouple 0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
+  assert(/Thermocouple channel 0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
 })();
 
 Promise.resolve().then(() => {

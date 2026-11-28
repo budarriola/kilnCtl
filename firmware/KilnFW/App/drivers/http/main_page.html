@@ -1123,7 +1123,7 @@ function applyPidPopup() {
 // F5: a zone whose thermo_mask is exactly 8 (J7, the Pico's safety thermocouple) claims no
 // MAX31856 channel, so it has no row in data.channels. Give it its own temperature row, sourced
 // from the status JSON's safety_temp_c (the J7 reading). Returns an array of <div>s.
-function j7ZoneRows(data) {
+function j7ZoneRows(data, st) {
   var rows = [];
   (zonesCache.zones || []).forEach(function (z, zi) {
     if (!z || z.thermo_mask !== 8) return;
@@ -1132,8 +1132,10 @@ function j7ZoneRows(data) {
     // F7: while a run owns this zone, /api/profile_exec zones[] carries its own actual_c/
     // actual_valid (valid=false when J7 is faulted or the Pico peer is too old); show that, never
     // the raw safety_temp_c. Fall back to safety_temp_c only when the per-zone fields are absent.
-    var zst = (typeof lastExecStatus !== 'undefined' && lastExecStatus) ?
-      (lastExecStatus.zones || []).filter(function (q) { return q.zone === zi; })[0] : null;
+    // JW-01: only the SAME tick's status (st), and only while the run is active; after DONE/FAULTED
+    // or a failed /api/profile_exec fetch zones[].actual_c is frozen, so fall back to safety_temp_c.
+    var zst = (st && isFiringActive(st.state)) ?
+      (st.zones || []).filter(function (q) { return q.zone === zi; })[0] : null;
     var t;
     if (zst && zst.actual_valid !== undefined) {
       t = zst.actual_valid
@@ -1151,12 +1153,13 @@ function j7ZoneRows(data) {
   return rows;
 }
 
-function renderChannels(data) {
+function renderChannels(data, st) {
   lastChannelsData = data;
+  lastJ7St = st || null;
   const el = document.getElementById('channels');
   if (!data.thermo_ready) {
     el.innerHTML = '';
-    j7ZoneRows(data).forEach(function (r) { el.appendChild(r); });
+    j7ZoneRows(data, st).forEach(function (r) { el.appendChild(r); });
     const safetyDiv = renderSafetyCard(data);
     if (safetyDiv) {
       el.appendChild(safetyDiv);
@@ -1256,7 +1259,7 @@ function renderChannels(data) {
     }
     el.appendChild(div);
   });
-  j7ZoneRows(data).forEach(function (r) { el.appendChild(r); });
+  j7ZoneRows(data, st).forEach(function (r) { el.appendChild(r); });
   const safetyDiv = renderSafetyCard(data);
   if (safetyDiv) {
     el.appendChild(safetyDiv);
@@ -2397,6 +2400,7 @@ function renderLastRun(st) {
 // failing, so it all gets kc-live-value. Zone names and the profile title
 // are config, not readings -- left unmarked.
 var lastExecStData = null;
+var lastJ7St = null; // JW-01: exec status of the tick that last rendered the channels
 // 2026-09-01 follow-up (owner, on a screenshot of the per-zone block this
 // used to render here: "this is far too messy, put this in the zones page
 // and make it readable"). The full firing_stats table now lives on
@@ -4580,7 +4584,7 @@ function poll() {
       // extra firing confirmation below reads the same live snapshot every
       // other status-derived control on this page already uses.
       lastWatchdogPanicDisabled = !!data.watchdog_panic_disabled;
-      renderChannels(data);
+      renderChannels(data, st);
       renderWallClockFooter(data);
       renderAuxCard();
       renderRelayLife(data);
@@ -4739,7 +4743,7 @@ window.addEventListener('resize', function () { if (wasIdle) { drawIdleDots(last
 // waiting out poll()'s own 2s interval -- re-uses the last payload each
 // render function already cached rather than re-fetching from the board.
 window.addEventListener('kcunitchange', function () {
-  if (lastChannelsData) renderChannels(lastChannelsData);
+  if (lastChannelsData) renderChannels(lastChannelsData, lastJ7St);
   if (lastExecStData) { renderExec(lastExecStData); renderLastRun(lastExecStData); }
   pollHistory();
 });
