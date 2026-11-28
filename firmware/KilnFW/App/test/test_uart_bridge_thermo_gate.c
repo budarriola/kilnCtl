@@ -72,6 +72,14 @@ static void test_source_consults_gate(void)
     const char *sw = strstr(buf, "switch (subcmd) {");
     TEST_CHECK(gate != NULL, "thermo bridge must call thermo_bridge_write_refused()");
     TEST_CHECK(sw != NULL && gate != NULL && gate < sw, "gate must run before the dispatch switch");
+    /* A PC tool reprogramming a channel must invalidate the zones tc_type cache (both subcommands). */
+    const char *cc = strstr(buf, "thermo_owner_command_config_channel(");
+    const char *wr = strstr(buf, "thermo_owner_command_write_reg(");
+    TEST_CHECK(cc != NULL && strstr(cc, "zones_config_tc_cache_invalidate(") != NULL &&
+                   (wr == NULL || strstr(cc, "zones_config_tc_cache_invalidate(") < wr),
+               "CONFIG_CHANNEL invalidates the tc_type cache");
+    TEST_CHECK(wr != NULL && strstr(wr, "zones_config_tc_cache_invalidate(") != NULL,
+               "WRITE_REG invalidates the tc_type cache");
 }
 
 /* A5/A6: per-channel calibration must find the zone through the masks, never zone == channel. */

@@ -720,26 +720,54 @@ static esp_err_t tuning_rec_get_handler(httpd_req_t *req)
 /* Last tc_type successfully programmed per channel, +1 (0 = unknown / never programmed this boot).
  * PSRAM: the internal DRAM bss budget has no room for new statics. */
 EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
+/* Serialises compute/send/record in zones_config_apply_channel_tc_types() (two committers, e.g. a POST
+ * and a kiln-config swap, must not interleave their sends and cache writes). The handle is a heap
+ * mutex created in zones_http_start(); only the pointer lives in (PSRAM) bss. */
+EXT_RAM_BSS_ATTR static SemaphoreHandle_t s_tc_apply_lock;
+#define TC_APPLY_LOCK_WAIT_MS 5000
+
+/* A PC tool reprogrammed channel `ch` behind this module's back (uart_bridge CONFIG_CHANNEL /
+ * WRITE_REG): forget what we last programmed so the next zones commit resends it. */
+void zones_config_tc_cache_invalidate(uint8_t ch)
+{
+    if (ch < MAX31856_CHANNEL_COUNT) {
+        s_prog_tc_plus1[ch] = 0;
+    }
+}
 
 /* Derive each MAX31856 channel's thermocouple type from the zones config (A6: keyed on the channel a
  * zone's non-J7 thermo_mask names; an unowned channel is Type K) and push every channel whose type
  * differs from what was last programmed through the thermo owner command path (never a register
- * write from this task: the owner applies the ZR-52..58 config-change/discard-window rules). Boot and
- * every live config commit (POST /api/zones, backup restore, LCD tc_type) share this one derivation.
+ * write from this task: the owner applies the ZR-52..58 config-change/discard-window rules). Boot,
+ * every live config commit (POST /api/zones, backup restore, kiln-config import/swap, aux restore,
+ * LCD tc_type) share this one derivation.
  * Gated on s_zones_config_valid: a zeroed config reads tc_type 0 = Type B, not this kiln's Type K. */
 void zones_config_apply_channel_tc_types(void)
 {
     if (!s_zones_config_valid) {
         return;
     }
+    if (s_tc_apply_lock != NULL &&
+        xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_APPLY_LOCK_WAIT_MS)) != pdTRUE) {
+        ESP_LOGW(ZONES_HTTP_TAG, "tc_type apply: lock wait timed out -- skipped");
+        return;
+    }
+    uint8_t masks[MAX31856_CHANNEL_COUNT];
+    uint8_t types[MAX31856_CHANNEL_COUNT];
+    uint8_t count;
+    zones_cfg_lock(); /* bytes only: no producer call under the lock */
+    count = s_zones.cfg.thermo_count;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        masks[zi] = (zi < count) ? s_zones.cfg.zones[zi].thermo_mask : 0;
+        types[zi] = (zi < count) ? s_zones.cfg.zones[zi].tc_type : 0;
+    }
+    zones_cfg_unlock();
     uint8_t want[MAX31856_CHANNEL_COUNT];
-    /* Byte reads without zones_cfg_lock(): a concurrent writer re-runs this after its own commit. */
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         want[i] = THERMO_TC_K;
-        for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
-            uint8_t zm = s_zones.cfg.zones[zi].thermo_mask;
-            if (!zones_thermo_mask_is_safety_tc(zm) && (zm & (1u << i)) != 0) {
-                want[i] = s_zones.cfg.zones[zi].tc_type;
+        for (uint8_t zi = 0; zi < count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!zones_thermo_mask_is_safety_tc(masks[zi]) && (masks[zi] & (1u << i)) != 0) {
+                want[i] = types[zi];
                 break;
             }
         }
@@ -760,14 +788,19 @@ void zones_config_apply_channel_tc_types(void)
         esp_err_t tc_err = thermo_owner_command_config_channel(
             i, tc_type, default_cfg.avg_mode, default_cfg.filter_50hz, default_cfg.auto_convert);
         if (tc_err != ESP_OK) {
-            /* ESP_ERR_NOT_FOUND: channel not populated (expected). Stays "unknown" so a later
-             * apply retries. */
+            /* ESP_ERR_NOT_FOUND: channel not populated (expected). A timeout may still have been
+             * applied by the owner, so the cache goes back to "unknown" (not the previous value) and
+             * the next apply resends. */
+            s_prog_tc_plus1[i] = 0;
             ESP_LOGW(ZONES_HTTP_TAG, "ch%u: could not apply tc_type=%u: %s", i, (unsigned)tc_type,
                      esp_err_to_name(tc_err));
         } else {
             s_prog_tc_plus1[i] = (uint8_t)(tc_type + 1u);
             ESP_LOGI(ZONES_HTTP_TAG, "ch%u: applied thermocouple type %u", i, (unsigned)tc_type);
         }
+    }
+    if (s_tc_apply_lock != NULL) {
+        xSemaphoreGive(s_tc_apply_lock);
     }
 }
 

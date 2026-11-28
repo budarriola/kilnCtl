@@ -3358,6 +3358,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         long long save_elapsed_ms = (long long)((hal_time_now_us() - save_start_us) / 1000u);
         ESP_LOGI(BACKUP_TAG, "backup import: batched zones_config_save_now() took %lld ms (ok=%d)",
                 (long long)save_elapsed_ms, (int)save_ok);
+        /* Apply before the !save_ok return: RAM is already committed, so hardware must match it
+         * even when the flash write failed. */
+        zones_config_apply_channel_tc_types(); /* thermo_mask/tc_type may have moved channels */
         if (!save_ok) {
             /* The batch is fully committed in RAM at this point (every
              * setter above already returned true) but failed to reach
@@ -3372,7 +3375,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             snprintf(err_msg, err_cap, "batch commit succeeded live but failed to persist to flash");
             return false;
         }
-        zones_config_apply_channel_tc_types(); /* thermo_mask/tc_type may have moved channels */
         /* Push relay_type changes to hardware only now that the save
          * backing them is confirmed -- see the _no_save() comment above. */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {

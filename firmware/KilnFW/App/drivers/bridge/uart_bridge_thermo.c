@@ -254,6 +254,7 @@ static void thermo_bridge_task(void *arg)
                 err = thermo_owner_command_config_channel(msg.payload[1], msg.payload[2],
                                                           msg.payload[3], msg.payload[4] != 0,
                                                           msg.payload[5] != 0);
+                zones_config_tc_cache_invalidate(msg.payload[1]); /* PC tool changed it: zones resend next commit */
                 break;
             }
             case THERMO_CMD_SET_THRESHOLDS: {
@@ -434,6 +435,7 @@ static void thermo_bridge_task(void *arg)
                     break;
                 }
                 err = thermo_owner_command_write_reg(msg.payload[1], msg.payload[2], msg.payload[3]);
+                zones_config_tc_cache_invalidate(msg.payload[1]); /* register may be CR1: zones resend next commit */
                 break;
             }
             default:

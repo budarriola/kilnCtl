@@ -364,25 +364,15 @@ bool zones_config_get_safety_tc_type(uint8_t *out_tc_type)
  * exactly one accessor pattern rather than growing a second one for LCD
  * callers specifically.
  *
- * (Superseded: zones_config_set_tc_type() now calls zones_config_apply_channel_tc_types(), same
- * as POST /api/zones and backup restore.) Formerly did NOT call thermo_owner_command_config_channel() to push
- * the new type to hardware immediately -- checked zones_http.c's own POST
- * /api/zones handler (the web page's save path) before writing this, and it
- * doesn't either: the only place this module ever calls that function is
- * zones_http_start()'s boot-time apply, further down this file. So an LCD
- * write and a web-page save now have the SAME behaviour (persisted
- * immediately, taken into the running MAX31856 register only on the next
- * boot) rather than the LCD accidentally doing more than the web form it is
- * mirroring. If that boot-only gap is ever closed for the web path, this
- * setter should gain the same live-apply call at the same time -- not
- * silently drift ahead of it. */
+ * zones_config_set_tc_type() (currently no LCD caller) pushes the new type to hardware through
+ * zones_config_apply_channel_tc_types(), same as POST /api/zones and backup restore. */
 bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type)
 {
     if (!out_tc_type || zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
     /* The stored per-zone field, verbatim (A6: it is applied to the CHANNEL the zone's mask
-     * names at boot, see zones_http_start(); a J7 zone's field is simply unused by any channel,
+     * names, see zones_config_apply_channel_tc_types(); a J7 zone's field is simply unused by any channel,
      * its sensor type is the Pico's safety_tc_type). */
     *out_tc_type = s_zones.cfg.zones[zone_index].tc_type;
     return true;
@@ -3097,6 +3087,9 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
                       "will not survive a reboot",
                  esp_err_to_name(err));
     }
+    /* Outside zones_cfg_lock: a swapped slot may own different channels/types (strict and tolerant
+     * paths both end here). Boot order is safe: zones_http_start() already drove this at boot. */
+    zones_config_apply_channel_tc_types();
     return true;
 }
 

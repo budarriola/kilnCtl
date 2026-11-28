@@ -808,6 +808,8 @@ extern int g_stub_safety_cfg_write_n_pairs;
 extern bool g_stub_safety_cfg_write_commit_arg;
 extern safety_cfg_post_pair_t g_stub_safety_cfg_write_pairs[8];
 extern int g_settings_source_save_calls;
+extern int g_tc_apply_calls;
+extern bool g_force_save_fail;
 extern bool s_relay_type_pushed[STUB_ZONE_COUNT];
 extern int g_relay_type_push_calls;
 /* safety_ceiling_sync_apply_lower() fake (review of 34a2da1b): counts calls
@@ -923,6 +925,8 @@ static void reset_stub_state(void)
         s_writes[i].thermo_mask = (uint8_t)(1u << i); /* OT-01: one thermocouple per active zone */
     }
     g_settings_source_save_calls = 0;
+    g_tc_apply_calls = 0;
+    g_force_save_fail = false;
     /* s_test_snapshot itself is not reset here -- zones_config_get_full_copy()
      * always overwrites it in full before any test's import can reach a
      * restore, same as the real zones_cfg_t snapshot it stands in for, so
@@ -2388,12 +2392,14 @@ bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint
 
 int g_settings_source_save_calls;
 
-void zones_config_apply_channel_tc_types(void) {}
+int g_tc_apply_calls;
+bool g_force_save_fail; /* test hook: zones_config_save_now() fails */
+void zones_config_apply_channel_tc_types(void) { g_tc_apply_calls++; }
 bool zones_config_save_now(void)
 {
     g_settings_source_save_calls++;
     g_total_write_calls++;
-    return true;
+    return !g_force_save_fail;
 }
 
 /* Batched-save follow-up (2026-09-28): backup_import.c now snapshots the
@@ -4684,6 +4690,22 @@ static void test_backup_import_batched_save_fires_exactly_once(void)
     TEST_CHECK(ok, "multi-zone import with no forced failure succeeds");
     TEST_CHECK(g_settings_source_save_calls == 1,
               "zones_config_save_now() fires exactly once for the whole batch, not per zone");
+    TEST_CHECK(g_tc_apply_calls == 1, "the restore applies channel tc_types exactly once after the commit");
+}
+
+static void test_backup_import_save_failure_still_applies_tc_types(void)
+{
+    TEST_SECTION("backup_import_apply -- a failed flash save still applies channel tc_types (RAM and hardware match)");
+    reset_stub_state();
+    g_force_save_fail = true;
+    const char *body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"max_temp_c\":1000,\"min_temp_c\":0}]}";
+    char err[160];
+    bool ok = test_backup_import_apply(body, err, sizeof(err));
+    TEST_CHECK(!ok, "the import reports the failed save");
+    TEST_CHECK(g_tc_apply_calls == 1, "channel tc_types applied despite the save failure");
+    g_force_save_fail = false;
 }
 
 static void test_backup_import_success_tracks_pico_ceiling_down_to_new_max(void)
@@ -8411,6 +8433,7 @@ void run_test_backup_import(void)
     test_backup_import_batched_save_fires_exactly_once();
     test_backup_import_failure_restores_whole_batch_not_just_settings_source();
     test_backup_import_refuses_zone_relay_claimed_by_aux();
+    test_backup_import_save_failure_still_applies_tc_types();
     test_backup_import_success_tracks_pico_ceiling_down_to_new_max();
     test_backup_import_rollback_tracks_pico_ceiling_back_to_restored_max();
 

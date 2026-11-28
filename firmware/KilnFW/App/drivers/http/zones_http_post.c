@@ -181,6 +181,7 @@ bool zones_http_zone_restore_after_aux(uint8_t zone)
     s_config_generation++;
     zones_cfg_unlock();
     zones_config_push_all_relay_types();
+    zones_config_apply_channel_tc_types(); /* the restored thermo_mask/tc_type may own other channels */
     bool ok = nvs_save() == ESP_OK;
     aux_saved_zone_drop();
     return ok;

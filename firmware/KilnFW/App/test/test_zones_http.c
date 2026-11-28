@@ -581,6 +581,7 @@ void MAX31856_config_default(MAX31856Config *cfg)
 }
 static unsigned s_cfgchan_calls[MAX31856_CHANNEL_COUNT]; /* per-channel config_channel() calls at boot */
 static uint8_t s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT];
+static esp_err_t s_cfgchan_force_err = ESP_OK; /* test hook: config_channel() result */
 esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, uint8_t avg_mode,
                                               bool filter_50hz, bool auto_convert)
 {
@@ -592,7 +593,7 @@ esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, 
     (void)avg_mode;
     (void)filter_50hz;
     (void)auto_convert;
-    return ESP_OK;
+    return s_cfgchan_force_err;
 }
 // 2026-09-24: configurable, defaulting to the old fixed "no readings"
 // behaviour (s_test_thermo_read_ok == false) so every pre-existing test that
@@ -2501,7 +2502,7 @@ static void test_zones_cfg_lock_covers_commit_and_setters(void)
     uint32_t a0 = s_zones_cfg_lock_acquires;
     run_zones_post(body);
     TEST_CHECK(s_test_ok_called && !s_test_err_called, "submit commits");
-    TEST_CHECK(s_zones_cfg_lock_acquires == a0 + 1 + save_acq + names_acq,
+    TEST_CHECK(s_zones_cfg_lock_acquires == a0 + 1 + 1 + save_acq + names_acq, /* +1: tc_type apply snapshot */
                "the successful commit took the lock once, plus its two saves' snapshots");
 
     a0 = s_zones_cfg_lock_acquires;
@@ -3901,6 +3902,103 @@ static void test_live_apply_reconfigures_changed_channels_only(void)
     zones_config_apply_channel_tc_types();
     TEST_CHECK(s_cfgchan_calls[2] == 0u, "an invalid (unloaded) config programs nothing");
     s_zones_config_valid = true;
+}
+
+// Review MED: a failed send resets the cache to unknown so the next apply resends, even when the type
+// reverted to what was programmed before the failure (the owner may have applied the timed-out command).
+static void test_live_apply_error_resets_cache_and_resends(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- a failed K->S send, then S->K revert, resends K");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline K */
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_cfgchan_force_err = ESP_ERR_TIMEOUT;
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_force_err = ESP_OK;
+    TEST_CHECK(s_prog_tc_plus1[0] == 0, "an error leaves the channel unknown, not the previous value");
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K; /* reverted to the pre-failure type */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "K is resent after the failure");
+}
+
+// Review LOW: a PC tool reprogramming a channel invalidates the cache entry so the next commit resends.
+static void test_live_apply_cache_invalidate_resends(void)
+{
+    TEST_SECTION("zones_config_tc_cache_invalidate -- next apply resends that channel only");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types();
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_tc_cache_invalidate(0);
+    zones_config_tc_cache_invalidate(MAX31856_CHANNEL_COUNT); /* out of range: ignored */
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_calls[1] == 0u, "only the invalidated channel is resent");
+}
+
+// Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
+static void test_import_blob_applies_channel_tc_types(void)
+{
+    TEST_SECTION("zones_config_import_blob -- a Type S slot on TC2 reprograms ch2=S and vacated ch0=K");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.timing_profile_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_J;
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types();
+    zones_cfg_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.version = ZONES_CFG_VERSION;
+    blob.thermo_count = 1;
+    blob.timing_profile_count = 1;
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        blob.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    blob.zones[0].thermo_mask = 0x04;
+    blob.zones[0].tc_type = THERMO_TC_S;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    char reason[128];
+    bool ok = zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason));
+    TEST_CHECK(ok, "the slot import is accepted");
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == THERMO_TC_S, "ch2 reprogrammed to Type S");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 back to Type K");
+}
+
+// Review LOW: POST /api/zones end-to-end moves a TC and reprograms.
+static void test_post_handler_moves_tc_and_reprograms(void)
+{
+    TEST_SECTION("zones_post_handler -- moving zone 0's TC to channel 2 reprograms ch2 and vacated ch0=K");
+    seed_two_zone_pid_baseline();
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* baseline from the seeded masks (TC0, TC1) */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    /* zone 0 moves TC0 -> TC2 with tctype 2; zone 1 unchanged */
+    run_zones_post("thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=4&"
+                   "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+                   "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+                   "z0_settings_source=255&"
+                   "z1_name=Bottom&z1_tctype=2&z1_relay_mask=2&z1_thermo_mask=2&"
+                   "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"
+                   "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"
+                   "z1_settings_source=255");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "the move POST is accepted");
+    TEST_CHECK(s_cfgchan_calls[2] == 1u && s_cfgchan_tc_type[2] == 2u, "ch2 reprogrammed to the zone's type");
+    TEST_CHECK(s_cfgchan_calls[0] == 1u && s_cfgchan_tc_type[0] == THERMO_TC_K, "vacated ch0 back to Type K");
+    nvs_test_enable(false);
+    nvs_test_clear();
 }
 
 // Owner decision 2026-10-06 ("Refuse, and prompt the format"): cfg is the only
@@ -15718,7 +15816,21 @@ static void test_zone_free_for_aux(void)
     TEST_CHECK(z->thermo_mask == old.thermo_mask && strcmp(z->name, old.name) == 0, "name and thermocouple kept");
     TEST_CHECK(memcmp(&s_zones.cfg.zones[0], &other, sizeof(other)) == 0, "the other zone is untouched");
 
+    s_zones_config_valid = true;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    zones_config_apply_channel_tc_types(); /* hardware matches the freed zone */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+        zones_config_tc_cache_invalidate(c); /* so a restore-time apply is observable */
+    }
     TEST_CHECK(zones_http_zone_restore_after_aux(1), "restore succeeds");
+    {
+        unsigned total = 0;
+        for (uint8_t c = 0; c < MAX31856_CHANNEL_COUNT; c++) {
+            total += s_cfgchan_calls[c];
+        }
+        TEST_CHECK(total == MAX31856_CHANNEL_COUNT, "restore re-applies channel tc_types (every channel resent)");
+    }
     TEST_CHECK(memcmp(&s_zones.cfg.zones[1], &old, sizeof(old)) == 0, "restore is byte-exact");
     TEST_CHECK(!zones_http_zone_restore_after_aux(1), "the saved copy is consumed by restore");
 
@@ -16142,6 +16254,10 @@ void run_test_zones_http(void)
     test_zones_http_migration_persist_fault_latches_on_lying_write();
     test_boot_programs_every_channel_with_owner_tc_type();
     test_live_apply_reconfigures_changed_channels_only();
+    test_live_apply_error_resets_cache_and_resends();
+    test_live_apply_cache_invalidate_resends();
+    test_import_blob_applies_channel_tc_types();
+    test_post_handler_moves_tc_and_reprograms();
 
     test_nvs_load_from_old_version_wrong_length_is_rejected();
     test_nvs_load_from_bad_crc_is_rejected();

@@ -541,6 +541,8 @@ bool zones_config_get_safety_tc_type(uint8_t *out_tc_type);
  * effect on the next boot only, today). */
 bool zones_config_get_tc_type(uint8_t zone_index, uint8_t *out_tc_type);
 bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type);
+/* Forget the cached programmed type of one channel (a PC tool reprogrammed it): next apply resends. */
+void zones_config_tc_cache_invalidate(uint8_t ch);
 
 bool zones_config_set_tc_type_no_save(uint8_t zone_index, uint8_t tc_type);
 
