@@ -3105,6 +3105,7 @@ static void test_unknown_version_refused(void)
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
     TEST_CHECK(!ok, "version 8 is newer than this firmware's BACKUP_FORMAT_VERSION (7) -- must be refused");
+    TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "refused by the version check, not a topology error");
     TEST_CHECK(g_total_write_calls == 0, "nothing written for an unsupported version");
 }
 
@@ -3116,11 +3117,13 @@ static void test_fractional_and_huge_version_refused(void)
         "{\"kind\":\"kilnctl_backup\",\"version\":1.5,\"profiles\":[],\"zones\":[]}",
         "{\"kind\":\"kilnctl_backup\",\"version\":1e300,\"profiles\":[],\"zones\":[]}",
         "{\"kind\":\"kilnctl_backup\",\"version\":-1e300,\"profiles\":[],\"zones\":[]}",
+        "{\"kind\":\"kilnctl_backup\",\"version\":0,\"profiles\":[],\"zones\":[]}",
     };
     for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); i++) {
         reset_stub_state();
         char err[160];
         TEST_CHECK(!test_backup_import_apply(bodies[i], err, sizeof(err)), "non-integer/huge version refused");
+        TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "refused by the version check itself");
         TEST_CHECK(g_total_write_calls == 0, "nothing written");
     }
     reset_stub_state();
@@ -3484,7 +3487,7 @@ static void test_ot01_backup_legacy_slot_warns(void)
  * test_ot01_backup_thermo_count_zero_refused). */
 static void test_ot01_backup_zero_topology_on_configured_board(void)
 {
-    TEST_SECTION("backup_import_apply -- OT-01: thermo_count 0 backup without zone entries restores on a configured board");
+    TEST_SECTION("backup_import_apply -- OT-01: thermo_count 0 backup without zone entries is refused on a configured board");
     static const char body[] =
         "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":0,\"relay_count\":0,\"profiles\":[],\"zones\":[]}";
     char err[200] = "";
@@ -3498,6 +3501,38 @@ static void test_ot01_backup_zero_topology_on_configured_board(void)
     err[0] = '\0';
     TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "never-configured board accepts it");
     test_stub_zones_set_thermo_count(3);
+}
+
+/* OT-01 review MED-1: a keyless backup (any version, e.g. a cfg_convert.py upgrade) keeps the live counts when it has
+ * zones, is refused on a configured board without zones, and a wrong-typed count is refused as such. */
+static void test_ot01_keyless_backup_rules(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 MED-1: keyless v7 with zones accepted, without zones refused, wrong type refused");
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    TEST_CHECK(test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],"
+                                        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
+                                        err, sizeof(err)),
+               "keyless v7 with zones accepted");
+    TEST_CHECK(zones_config_get_thermo_count() == 3, "live thermo_count kept");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],\"zones\":[]}", err,
+                                         sizeof(err)),
+               "keyless v7 without zones refused on a configured board");
+    TEST_CHECK(strstr(err, "differs") != NULL, "refusal is the topology-differs text");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":\"3\","
+                                         "\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
+                                         err, sizeof(err)),
+               "string thermo_count refused");
+    TEST_CHECK(strstr(err, "thermo_count must be a number") != NULL, "refusal names the wrong-typed key");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
 }
 
 /* OT-01: a pre-fix backup carrying a tc-group link to/from a J7 zone restores it as CUSTOM (so RAM equals what the
@@ -3559,8 +3594,8 @@ static void test_ot01_backup_normaliser_change_alone_is_saved(void)
     reset_stub_state();
 }
 
-/* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. v7+ always carries them (refused); pre-v7 with
- * zone entries keeps the live counts (accepted, covered by test_ot01_backup_legacy_mask_warns); pre-v7 with no
+/* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. a keyless backup of any version with
+ * zone entries keeps the live counts (accepted, covered by test_ot01_backup_legacy_mask_warns); with no
  * zone entries on a configured board has nothing to judge the topology by (refused like a mismatch). */
 static void test_ot01_backup_keyless_counts(void)
 {
@@ -3570,8 +3605,8 @@ static void test_ot01_backup_keyless_counts(void)
     test_stub_zones_set_thermo_count(3);
     TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":7,\"profiles\":[],\"zones\":[]}", err,
                                          sizeof(err)),
-               "v7 without the count keys refused");
-    TEST_CHECK(strstr(err, "required from version 7") != NULL, "v7 refusal text");
+               "v7 without the count keys and without zones refused on a configured board");
+    TEST_CHECK(strstr(err, "differs") != NULL, "v7 refusal is the topology-differs text");
     TEST_CHECK(g_total_write_calls == 0, "v7 keyless: nothing written");
     err[0] = 0;
     TEST_CHECK(!test_backup_import_apply("{\"kind\":\"kilnctl_backup\",\"version\":6,\"profiles\":[],\"zones\":[]}", err,
@@ -3734,6 +3769,68 @@ static void test_ot01_mirror_skipped_keeps_exactly_one(void)
     (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
     int32_t ids[3] = {id_a, id_b, id_c};
     for (int i = 0; i < 3; i++) {
+        if (ids[i] >= 0) {
+            (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_reset();
+    test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* OT-01 review LOW-1: active Act(X), non-active B(X), one skipped X entry named "Other": exactly one X slot is kept,
+ * and it is the active one (kept anyway), so B is queued for deletion. */
+static void test_ot01_mirror_skipped_claims_active_first(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 LOW-1: MIRROR skipped entry claims the active identity slot first");
+    reset_stub_state();
+    TEST_CHECK(hal_kv_init_partition("kiln_nvs") == HAL_OK, "setup: kiln_nvs partition is up");
+    char reason[160] = {0};
+    int32_t id_a = -1, id_b = -1;
+    test_stub_kiln_cfg_export_content_clear_zones();
+    TEST_CHECK(kiln_cfg_store_save_current("Other", -1, &id_a, reason, sizeof(reason)), "setup: X slot");
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    size_t plen = 0;
+    TEST_CHECK(pkg != NULL && kiln_cfg_store_export_package_json(id_a, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &plen, reason,
+                                                                 sizeof(reason)),
+               "setup: X exports under the name Other");
+    TEST_CHECK(kiln_cfg_store_rename_ex(id_a, "Empty Act", reason, sizeof(reason)), "setup: rename so no name matches");
+    TEST_CHECK(kiln_cfg_store_save_current("Empty B", -1, &id_b, reason, sizeof(reason)), "setup: B (same identity)");
+    TEST_CHECK(kiln_cfg_store_set_active_id_raw(id_a, reason, sizeof(reason)), "setup: Empty Act is active");
+    {
+        bool pa = false, pb = false;
+        uint16_t sa = 0, sb = 1;
+        uint32_t ha = 0, hb = 1;
+        TEST_CHECK(kiln_cfg_store_get_package_identity(id_a, &pa, &sa, &ha) && pa &&
+                       kiln_cfg_store_get_package_identity(id_b, &pb, &sb, &hb) && pb && sa == sb && ha == hb,
+                   "setup: both slots carry the same populated package identity");
+    }
+    if (pkg != NULL) {
+        char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+        snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+                 "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[],"
+                 "\"kiln_configs\":[{\"is_active\":false,\"package\":%s}]}", pkg);
+        kiln_cfg_plan_t *mp = (kiln_cfg_plan_t *)calloc(1, sizeof(*mp));
+        bool partial = false;
+        char err[160] = "";
+        if (mp != NULL) {
+            TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MIRROR, true, -1, true, mp, &partial, err, sizeof(err)),
+                       "MIRROR dry run proceeds");
+            char *mo = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+            if (mo != NULL) {
+                kiln_cfg_plan_render(mp, mo, KILN_CFG_PLAN_RENDER_CAP);
+                TEST_CHECK(strstr(mo, "keep active \"Empty Act\"") != NULL, "the active slot is the one kept");
+                TEST_CHECK(strstr(mo, "delete \"Empty B\"") != NULL, "B is queued for deletion");
+                TEST_CHECK(strstr(mo, "its backup copy was skipped") == NULL, "no other slot is kept: exactly one board slot per skipped entry");
+                free(mo);
+            }
+            free(mp);
+        }
+        free(body);
+    }
+    free(pkg);
+    (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, reason, sizeof(reason));
+    int32_t ids[2] = {id_a, id_b};
+    for (int i = 0; i < 2; i++) {
         if (ids[i] >= 0) {
             (void)kiln_cfg_store_delete(ids[i], true, reason, sizeof(reason));
         }
@@ -4281,7 +4378,7 @@ static void test_import_allows_profile_named_like_a_builtin(void)
 // the existing release-gate list does not cover -- every proper prefix of a valid body, wrong JSON types,
 // huge arrays, very deep nesting, duplicate keys, out-of-range topology indices. All must be refused
 // with nothing written.
-static void bi_fuzz_expect_refused(const char *label, const char *body)
+static void bi_fuzz_expect_refused_with(const char *label, const char *body, const char *reason)
 {
     char err[256] = "";
     reset_stub_state();
@@ -4289,8 +4386,17 @@ static void bi_fuzz_expect_refused(const char *label, const char *body)
     char msg[300];
     snprintf(msg, sizeof(msg), "fuzz: %s: refused", label);
     TEST_CHECK(!ok, msg);
+    if (reason != NULL) {
+        snprintf(msg, sizeof(msg), "fuzz: %s: refusal reason contains \"%s\"", label, reason);
+        TEST_CHECK(strstr(err, reason) != NULL, msg);
+    }
     snprintf(msg, sizeof(msg), "fuzz: %s: nothing written", label);
     TEST_CHECK(g_total_write_calls == 0 && g_profile_save_calls == 0, msg);
+}
+
+static void bi_fuzz_expect_refused(const char *label, const char *body)
+{
+    bi_fuzz_expect_refused_with(label, body, NULL);
 }
 
 static void test_fuzz_hostile_backup_shapes(void)
@@ -4328,8 +4434,9 @@ static void test_fuzz_hostile_backup_shapes(void)
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":\"9\",\"pid_ki\":0,\"pid_kd\":0}]}");
     bi_fuzz_expect_refused("pid_kp is null",
         "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":null,\"pid_ki\":0,\"pid_kd\":0}]}");
-    bi_fuzz_expect_refused("version is a string",
-        "{\"kind\":\"kilnctl_backup\",\"version\":\"2\",\"profiles\":[],\"zones\":[]}");
+    bi_fuzz_expect_refused_with("version is a string",
+        "{\"kind\":\"kilnctl_backup\",\"version\":\"2\",\"profiles\":[],\"zones\":[]}",
+        "unsupported backup version");
     bi_fuzz_expect_refused("kind is a number", "{\"kind\":5,\"version\":2,\"profiles\":[],\"zones\":[]}");
     bi_fuzz_expect_refused("top level is an array", "[{\"kind\":\"kilnctl_backup\"}]");
     bi_fuzz_expect_refused("zone index 99999999999",
@@ -4426,16 +4533,22 @@ static void test_no_hostile_backup_input_produces_a_bootable_heat_commanding_sta
         "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,"
         "\"name\":\"ThisNameIsWayTooLongForOneZone\"}]}",
         // an overlong profile name, otherwise well-formed
-        "{\"kind\":\"kilnctl_backup\",\"version\":2,"
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,"
         "\"profiles\":[{\"id\":0,\"name\":\"ThisNameIsWayTooLongForOneProfile\",\"zone_mask\":1,"
         "\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}],"
-        "\"zones\":[]}",
+        "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
         // a self-referencing settings_source -- structurally valid JSON,
         // individually in-range values, only wrong as a whole
         "{\"kind\":\"kilnctl_backup\",\"version\":3,\"profiles\":[],"
         "\"zones\":[{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,"
         "\"settings_source\":1}]}",
     };
+    /* Expected refusal reason per body (NULL = any refusal): the version bodies must hit the version check, the
+     * profile-name body the name check (not a topology refusal that would shadow it). */
+    static const char *const kHostileReasons[] = {
+        NULL, NULL, "unsupported backup version", "unsupported backup version", NULL, NULL, "name too long", NULL,
+    };
+    _Static_assert(sizeof(kHostileReasons) / sizeof(kHostileReasons[0]) == 8, "one reason per hostile body");
 
     for (size_t i = 0; i < sizeof(kHostileBodies) / sizeof(kHostileBodies[0]); i++) {
         reset_stub_state();
@@ -4451,6 +4564,11 @@ static void test_no_hostile_backup_input_produces_a_bootable_heat_commanding_sta
                  "the refusal is exactly the shape that could leave a bootable-and-heat-"
                  "commanding config behind", i);
         TEST_CHECK(g_total_write_calls == 0, msg);
+
+        if (kHostileReasons[i] != NULL) {
+            snprintf(msg, sizeof(msg), "hostile body #%zu: refused for the expected reason", i);
+            TEST_CHECK(strstr(err, kHostileReasons[i]) != NULL, msg);
+        }
 
         snprintf(msg, sizeof(msg), "hostile body #%zu: no profile may have been saved", i);
         TEST_CHECK(g_profile_save_calls == 0, msg);
@@ -8100,8 +8218,17 @@ static void test_backup_format_version_is_6_and_5_still_imports(void)
     char err[200] = "";
     const char *v5 = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
     TEST_CHECK(test_backup_import_apply(v5, err, sizeof(err)), "a version-5 backup is still accepted");
+    /* A real keyless v5 body with a zone entry: accepted, the live counts stay in force. */
+    reset_stub_state();
+    const char *v5k = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],"
+                      "\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}";
+    err[0] = '\0';
+    TEST_CHECK(test_backup_import_apply(v5k, err, sizeof(err)), "a keyless version-5 backup with zones is accepted");
+    TEST_CHECK(zones_config_get_thermo_count() == 3, "keyless v5: live thermo_count kept");
+    reset_stub_state();
     const char *v7 = "{\"kind\":\"kilnctl_backup\",\"version\":8,\"profiles\":[],\"zones\":[]}";
     TEST_CHECK(!test_backup_import_apply(v7, err, sizeof(err)), "a version newer than 7 is refused");
+    TEST_CHECK(strstr(err, "unsupported backup version") != NULL, "version 8 reports the version, not a count");
 }
 
 static void test_aux_outputs_dry_run_and_partial_write(void)
@@ -8547,7 +8674,7 @@ static void test_gap7_candidate_oom_truncation_thermo_count(void)
         g_profile_save_calls = 0;
         char zbody[256];
         snprintf(zbody, sizeof(zbody),
-                 "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":1,\"relay_count\":4,\"zones\":["
+                 "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"zones\":["
                  "{\"index\":2,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}",
                  BACKUP_FORMAT_VERSION);
         bool ok = test_backup_import_apply(zbody, err, sizeof(err));
@@ -8628,6 +8755,8 @@ void run_test_backup_import(void)
     test_ot01_plan_warning_order();
     test_ot01_commit_warning_json();
     test_ot01_mirror_skipped_keeps_exactly_one();
+    test_ot01_mirror_skipped_claims_active_first();
+    test_ot01_keyless_backup_rules();
     test_ot01_backup_zero_topology_on_configured_board();
     test_ot01_backup_restore_normalises_j7_tc_links();
     test_ot01_backup_normaliser_change_alone_is_saved();

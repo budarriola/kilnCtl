@@ -433,7 +433,9 @@ typedef struct {
     size_t dropped; /* lines refused past KILN_CFG_PLAN_MAX_LINES */
 } kiln_cfg_plan_t;
 
-_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + 8 + 8 + 1 + KILN_CFG_MAX_COUNT, "plan line budget covers the worst case");
+/* Other lines: topology 1 + update_repo 1 + relay_cycles + prefs 1 + aux 1. */
+_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + (1 + 1 + RELAY_CYCLES_COUNT + 1 + 1) + 8 + 1 + KILN_CFG_MAX_COUNT,
+               "plan line budget covers the worst case");
 
 /* Room for every line, the "more lines" footer and the NUL. */
 #define KILN_CFG_PLAN_RENDER_CAP ((KILN_CFG_PLAN_MAX_LINES + 1) * (KILN_CFG_PLAN_LINE_MAX + 1) + 1)
@@ -849,9 +851,10 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
          * first unclaimed identity match -- so two identical board slots with one backup copy delete the other. */
         bool board_skip_keep[KILN_CFG_MAX_COUNT] = {0};
         /* Two passes so a nameless (identity-only) skipped entry cannot claim a slot a later entry names, nor the
-         * active slot (kept anyway): pass 0 claims by name, pass 1 by identity on non-active slots. */
+         * active slot a later entry names: pass 0 claims by name, pass 1 by identity on the ACTIVE slot (kept
+         * anyway, so one skipped entry keeps exactly one board slot), pass 2 by identity on non-active slots. */
         bool entry_done[KILN_CFG_MAX_COUNT] = {0};
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < 3; pass++) {
             for (size_t si = 0; si < file_n; si++) {
                 if (!files[si].skipped_no_zones || entry_done[si]) {
                     continue;
@@ -862,7 +865,9 @@ static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t
                         files[si].pkg_schema != board_schema[b] || files[si].pkg_hash != board_hash[b]) {
                         continue;
                     }
-                    if (pass == 0 ? backup_names_equal_ci(board[b].name, files[si].name) : !board[b].is_active) {
+                    if (pass == 0   ? backup_names_equal_ci(board[b].name, files[si].name)
+                        : pass == 1 ? board[b].is_active
+                                    : !board[b].is_active) {
                         pick = b;
                         break;
                     }
@@ -1165,22 +1170,22 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
     out->relay = zones_config_get_relay_count();
     out->apply = false;
     double dt = 0.0, dr = 0.0;
+    /* Presence is the key existing, not parsing as a number: a wrong-typed count is refused, never "absent". */
+    bool key_t = backup_json_obj_find(body, "thermo_count") != NULL;
+    bool key_r = backup_json_obj_find(body, "relay_count") != NULL;
     bool has_t = backup_json_field_num(body, "thermo_count", &dt);
     bool has_r = backup_json_field_num(body, "relay_count", &dr);
+    if ((key_t && !has_t) || (key_r && !has_r)) {
+        snprintf(err_msg, err_cap, "backup %s must be a number. Nothing was written.",
+                 (key_t && !has_t) ? "thermo_count" : "relay_count");
+        return false;
+    }
     if (!has_t && !has_r) {
-        double dv = 0.0;
-        if (backup_json_field_num(body, "version", &dv) && dv >= 7) {
-            snprintf(err_msg, err_cap,
-                     "backup is missing thermo_count/relay_count (required from version 7). Nothing was written.");
-            return false;
-        }
-        /* Older backup: keep the live counts (and the zone-count refusal in the precheck). With no zone entries on
-         * a configured board there is nothing to judge the topology by: same refusal as a topology mismatch. */
+        /* Keyless backup (v6 or older, or a cfg_convert.py upgrade): keep the live counts (and the zone-count
+         * refusal in the precheck). With no zone entries on a configured board there is nothing to judge the
+         * topology by: same refusal as a topology mismatch. */
         const char *za = backup_json_obj_find(body, "zones");
-        char kind[24];
-        bool is_backup = backup_json_field_str(body, "kind", kind, sizeof(kind)) && strcmp(kind, "kilnctl_backup") == 0;
-        /* A file that is not a kilnCtl backup falls through to the "not a kilnCtl backup file" refusal. */
-        if (is_backup && out->thermo != 0 && (za == NULL || backup_json_arr_first(za) == NULL)) {
+        if (out->thermo != 0 && (za == NULL || backup_json_arr_first(za) == NULL)) {
             snprintf(err_msg, err_cap,
                      "backup board topology (no thermo_count/relay_count, no zones) differs from this board's "
                      "(thermo_count %u, relay_count %u). Nothing was written.",
@@ -4633,8 +4638,25 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
             return false;
         }
     }
+    /* Kind and version are judged BEFORE the topology so a bad version reports as one, not as a count error. */
+    char kind[24];
+    double dver;
+    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
+        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
+        return false;
+    }
+    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
+        dver > BACKUP_FORMAT_VERSION) {
+        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
+                 BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
+        return false;
+    }
     backup_topology_t topo;
     if (!backup_import_resolve_topology(body, &topo, err_msg, err_cap)) {
+        if (plan != NULL) {
+            plan->count = 0;
+            plan->dropped = 0;
+        }
         return false;
     }
     if (plan != NULL) {
