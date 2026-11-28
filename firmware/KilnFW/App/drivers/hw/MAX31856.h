@@ -611,7 +611,11 @@ esp_err_t MAX31856_read_reg(MAX31856Class *ch, uint8_t reg, uint8_t *buf, size_t
 
 /* Single register write. `reg` is the read (0Xh) address; the 0x80 write bit
  * is added here. Writing CR0/CR1/MASK through this path updates the matching
- * shadow, so a debug poke can't desynchronize the driver from the part. */
+ * shadow, so a debug poke can't desynchronize the driver from the part.
+ * ZR-54: a CR0 change other than ONESHOT (CMODE included) or a CR1 change
+ * always opens the discard window, clears has_good_result and drains a
+ * latched result; a drain failure sets cfg_unconfirmed. Identical writes do
+ * nothing extra. */
 esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value);
 
 /* ZR-43/48: discard-window length in ticks: ms rounded up to whole ticks plus one
