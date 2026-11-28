@@ -426,6 +426,7 @@ typedef enum {
  * per-slot warnings (asserted below). A line still past the cap is counted
  * in `dropped` and the rendered plan ends "... N more lines not shown" (backup-import LOW-2). */
 #define KILN_CFG_PLAN_MAX_LINES 64
+#define KILN_CFG_PLAN_ZONE_WARN_MAX 8 /* zone-warning loop bound in backup_import_plan_add_warnings() */
 
 typedef struct {
     char lines[KILN_CFG_PLAN_MAX_LINES][KILN_CFG_PLAN_LINE_MAX];
@@ -434,7 +435,7 @@ typedef struct {
 } kiln_cfg_plan_t;
 
 /* Other lines: topology 1 + update_repo 1 + relay_cycles + prefs 1 + aux 1. */
-_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + (1 + 1 + RELAY_CYCLES_COUNT + 1 + 1) + 8 + 1 + KILN_CFG_MAX_COUNT,
+_Static_assert(KILN_CFG_PLAN_MAX_LINES >= 3 * KILN_CFG_MAX_COUNT + (1 + 1 + RELAY_CYCLES_COUNT + 1 + 1) + KILN_CFG_PLAN_ZONE_WARN_MAX + 1 + KILN_CFG_MAX_COUNT,
                "plan line budget covers the worst case");
 
 /* Room for every line, the "more lines" footer and the NUL. */
@@ -1032,7 +1033,7 @@ static int backup_import_plan_line_class(const char *line)
  * the deep apply chain on the 10240 B http_async_job stack). Zones first, then the skipped-slot count. */
 static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan_t *plan)
 {
-    for (unsigned z = 0; z < 8; z++) {
+    for (unsigned z = 0; z < KILN_CFG_PLAN_ZONE_WARN_MAX; z++) {
         if (s_restore_warn_zone_mask & (1u << z)) {
             kiln_cfg_plan_add(plan, "WARNING: zone %u must use exactly one thermocouple -- fix it on the zones page "
                                     "before firing", z + 1u);
@@ -1244,19 +1245,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                         const backup_topology_t *resolved_topo)
 {
     *zones_landed_out = false;
-    double dver;
-    char kind[24];
-    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
-        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
-        return false;
-    }
-    /* LOW-1: compare the double itself and require an integer; (int)7.9 == 7 and (int)1e300 is UB. */
-    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
-        dver > BACKUP_FORMAT_VERSION) {
-        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
-                BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
-        return false;
-    }
+    /* kind/version are judged once by backup_import_apply() via backup_import_check_kind_version(). */
 
     float bound_target_min, bound_target_max, bound_ramp_min, bound_ramp_max;
     uint32_t bound_dwell_max;
@@ -4618,6 +4607,25 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     return true;
 }
 
+/* Kind/version gate. NOINLINE so its 24 B + 8 B sit beside, not under, the deep apply chain (http_async_job stack). */
+static BACKUP_IMPORT_NOINLINE bool backup_import_check_kind_version(const char *body, char *err_msg, size_t err_cap)
+{
+    char kind[24];
+    double dver;
+    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
+        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
+        return false;
+    }
+    /* LOW-1: compare the double itself and require an integer; (int)7.9 == 7 and (int)1e300 is UB. */
+    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
+        dver > BACKUP_FORMAT_VERSION) {
+        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
+                 BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
+        return false;
+    }
+    return true;
+}
+
 /* Resolves the backup's board topology (pass 1, nothing written) and, for the length of the restore, tells
  * kiln_cfg_store to judge kiln_configs[] packages against it instead of the still-empty live zones config.
  * The system-mode gate and the factory-reset mark are re-checked by backup_import_job() before this runs. */
@@ -4626,6 +4634,11 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
                                  bool *partial_write_out, char *err_msg, size_t err_cap)
 {
     *partial_write_out = false;
+    /* Every refusal leaves an empty plan: reset once at entry. */
+    if (plan != NULL) {
+        plan->count = 0;
+        plan->dropped = 0;
+    }
     /* HTTP fuzz F4/F5/F6: one complete, well-formed JSON object with no repeated top-level key, and array-typed
      * collections, before any scanner runs. */
     if (!backup_json_validate_document(body, err_msg, err_cap)) {
@@ -4639,29 +4652,12 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
         }
     }
     /* Kind and version are judged BEFORE the topology so a bad version reports as one, not as a count error. */
-    char kind[24];
-    double dver;
-    if (!backup_json_field_str(body, "kind", kind, sizeof(kind)) || strcmp(kind, "kilnctl_backup") != 0) {
-        snprintf(err_msg, err_cap, "not a kilnCtl backup file (missing/wrong \"kind\")");
-        return false;
-    }
-    if (!backup_json_field_num(body, "version", &dver) || dver != floor(dver) || dver < BACKUP_FORMAT_VERSION_MIN ||
-        dver > BACKUP_FORMAT_VERSION) {
-        snprintf(err_msg, err_cap, "unsupported backup version (this firmware understands versions %d-%d)",
-                 BACKUP_FORMAT_VERSION_MIN, BACKUP_FORMAT_VERSION);
+    if (!backup_import_check_kind_version(body, err_msg, err_cap)) {
         return false;
     }
     backup_topology_t topo;
     if (!backup_import_resolve_topology(body, &topo, err_msg, err_cap)) {
-        if (plan != NULL) {
-            plan->count = 0;
-            plan->dropped = 0;
-        }
         return false;
-    }
-    if (plan != NULL) {
-        plan->count = 0;
-        plan->dropped = 0;
     }
     if (topo.apply && plan != NULL) {
         kiln_cfg_plan_add(plan, "board topology: set thermo_count %u, relay_count %u first", (unsigned)topo.thermo,
