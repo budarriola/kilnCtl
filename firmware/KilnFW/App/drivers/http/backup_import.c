@@ -2554,6 +2554,33 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
     }
 
+    /* OT-01: normalise the merged tc-group links BEFORE the cycle check and the commit (shared by dry-run and
+     * commit), exactly as zones_config_json_normalize_tc_source_j7() does for a POST/import: a J7 zone's tc source,
+     * or a link naming a J7 zone, becomes CUSTOM. Judged on the merged masks (backup over live). A pre-fix backup
+     * carrying such a link would otherwise restore it into RAM/file, make zones_config_persisted_equals_ram() fail
+     * (decode normalises, RAM would not) and refuse a cycle that runs through J7. */
+    {
+        uint8_t mmask[MAX31856_CHANNEL_COUNT];
+        memset(mmask, 0, sizeof(mmask));
+        for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+            (void)zones_config_get_thermo_mask(zi, &mmask[zi]);
+        }
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
+                mmask[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
+            }
+        }
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            zone_candidate_t *zn = &zone_candidates[ci];
+            uint8_t src = zn->settings_source[SRC_GROUP_TC];
+            if (zn->index < MAX31856_CHANNEL_COUNT &&
+                (zones_thermo_mask_is_safety_tc(mmask[zn->index]) ||
+                 (src < MAX31856_CHANNEL_COUNT && zones_thermo_mask_is_safety_tc(mmask[src])))) {
+                zn->settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+
     /* Cross-entry pass 1 for settings_source: each candidate's own
      * self-reference/range checks above only ever look at THAT entry, same
      * gap the runtime defect test documents for parse_zone_fields() and

@@ -4368,6 +4368,97 @@ static void test_ot01_tc_source_never_names_j7_zone(void)
     TEST_CHECK(c.zones[1].settings_source[SRC_GROUP_CONTROL] == 0, "OT-01: load leaves other groups alone");
 }
 
+static void ot01_blob_base(zones_cfg_t *b, uint8_t count)
+{
+    memset(b, 0, sizeof(*b));
+    b->version = ZONES_CFG_VERSION;
+    b->thermo_count = count;
+    b->timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) b->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    b->zones[0].thermo_mask = 0x01;
+    if (count > 1) b->zones[1].thermo_mask = 0x02;
+    if (count > 2) b->zones[2].thermo_mask = 0x04;
+}
+
+// OT-01 (opus review): import_blob normalises (direct, indirect chain, hidden zone), and the compare helper the
+// kiln-config swap read-back uses reproduces exactly what import leaves live.
+static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
+{
+    TEST_SECTION("OT-01: import_blob normalises J7 tc links; swap compare helper matches the live export");
+    zones_cfg_t blob;
+    char reason[128];
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones_config_valid = true;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+
+    ot01_blob_base(&blob, 3);
+    blob.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    blob.zones[1].settings_source[SRC_GROUP_TC] = 0; /* direct link to J7 */
+    blob.zones[1].settings_source[SRC_GROUP_CONTROL] = 0;
+    blob.zones[2].settings_source[SRC_GROUP_TC] = 1; /* indirect: 2 -> 1 -> J7 zone 0 */
+    blob.zones[0].settings_source[SRC_GROUP_TC] = 1; /* J7 zone's own non-CUSTOM source */
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t orig = blob;
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "J7 link blob imports");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "direct link to J7 normalised");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "J7 zone's own tc source normalised");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1,
+               "indirect link (zone 2 -> non-J7 zone 1) is kept");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_CONTROL] == 0, "other groups untouched");
+
+    uint8_t *cmp = malloc(sizeof(zones_cfg_t));
+    uint8_t *live = malloc(sizeof(zones_cfg_t));
+    memcpy(cmp, &orig, sizeof(orig));
+    zones_config_blob_normalize_for_compare(cmp, sizeof(orig));
+    s_zones.cfg.crc32 = zones_config_json_compute_crc(&s_zones.cfg); /* nvs_save's stamp */
+    TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+    TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "normalised target equals the live export byte for byte");
+    free(cmp);
+    free(live);
+
+    // Hidden zone: thermo_count 2 blob, zone 2 (hidden) holds a stale link to the J7 zone; it is not touched.
+    ot01_blob_base(&blob, 2);
+    blob.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    blob.zones[2].settings_source[SRC_GROUP_TC] = 0;
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "hidden-zone blob imports");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 0, "hidden zone's link not rewritten");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01 (opus review LOW): the per-zone tc pre-check ran against the LIVE config before the normaliser.
+static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
+{
+    TEST_SECTION("OT-01: POST of a J7 zone with a non-CUSTOM own tc source (self, live reverse link) is accepted");
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=0", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "J7 zone posting its own tc source (self) is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and stored as CUSTOM");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "J7 zone posting a link to another zone is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM, "...as CUSTOM");
+
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] = 0; /* live reverse link 1 -> 0 */
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called,
+               "J7 zone linking to a zone whose LIVE link points back is accepted");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=0", ""));
+    TEST_CHECK(s_test_err_called, "non-J7 self-reference still refused");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
 // OT-01 M1/L2: the restore validate and setter tolerate a legacy mask, the strict ones do not.
 static void test_ot01_restore_validate_and_setter_tolerate_legacy_mask(void)
 {
@@ -16060,6 +16151,8 @@ void run_test_zones_http(void)
     test_nvs_load_from_stored_thermo_masks_loads_as_saved();
     test_j7_peer_pre19_refused_on_save_tolerated_on_load();
     test_ot01_tc_source_never_names_j7_zone();
+    test_ot01_import_blob_normalises_and_compare_helper_matches();
+    test_ot01_post_j7_zone_tc_source_precheck_skipped();
     test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();

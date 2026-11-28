@@ -1782,6 +1782,10 @@ size_t zones_config_blob_size(void);
  * zones_config_blob_size(). */
 bool zones_config_export_blob(void *out, size_t out_cap);
 
+/* OT-01: normalise a full-size current-version blob in place the way import does (J7 tc link -> CUSTOM) so it can be
+ * memcmp'd against zones_config_export_blob() after an import. No-op otherwise. */
+void zones_config_blob_normalize_for_compare(void *blob, size_t len);
+
 /* Validates and, only if the WHOLE blob is valid, applies `blob` (len bytes)
  * as the new live zones config -- kiln_cfg_store.c's "apply this saved kiln
  * config" path calls this, AFTER its own caller (kiln_cfg_http.c) has

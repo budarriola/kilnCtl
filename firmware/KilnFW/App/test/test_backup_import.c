@@ -3472,6 +3472,41 @@ static void test_ot01_backup_zero_topology_on_configured_board(void)
     test_stub_zones_set_thermo_count(3);
 }
 
+/* OT-01: a pre-fix backup carrying a tc-group link to/from a J7 zone restores it as CUSTOM (so RAM equals what the
+ * decoder yields) and a cycle running through J7 is not refused. */
+static void test_ot01_backup_restore_normalises_j7_tc_links(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 J7 tc-group links are normalised before the cycle check and commit");
+    static const char tail[] =
+        "\"name\":\"Z\",\"relay_mask\":%u,%s\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}";
+    static const char head[] = "{\"kind\":\"kilnctl_backup\",\"version\":5,\"profiles\":[],\"zones\":[";
+    char body[3600], ent[1600], t[1500], x[160];
+    char err[160];
+    size_t n;
+    reset_stub_state();
+    s_writes[1].thermo_mask = 2;
+    snprintf(x, sizeof(x), "\"thermo_mask\":8,\"settings_source_g%u\":1,", (unsigned)SRC_GROUP_TC);
+    snprintf(t, sizeof(t), tail, 1u, x);
+    snprintf(ent, sizeof(ent), "{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s", t);
+    n = (size_t)snprintf(body, sizeof(body), "%s%s", head, ent);
+    snprintf(x, sizeof(x), "\"thermo_mask\":2,\"settings_source_g%u\":0,", (unsigned)SRC_GROUP_TC);
+    snprintf(t, sizeof(t), tail, 2u, x);
+    snprintf(ent, sizeof(ent), ",{\"index\":1,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,%s]}", t);
+    snprintf(body + n, sizeof(body) - n, "%s", ent);
+    err[0] = 0;
+    TEST_CHECK(test_backup_import_apply(body, err, sizeof(err)), "cycle through a J7 zone is not refused");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "J7 zone's own tc source committed as CUSTOM");
+    TEST_CHECK(s_writes[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "link naming the J7 zone committed as CUSTOM");
+}
+
 /* F2/F4: merged-mask J7 cal refusal (both directions) and 1-based, J7-named sharing text. */
 static void test_j7_merged_cal_and_share_text(void)
 {
@@ -8338,6 +8373,7 @@ void run_test_backup_import(void)
     test_ot01_backup_zero_zone_slot_skipped();
     test_ot01_backup_legacy_slot_warns();
     test_ot01_backup_zero_topology_on_configured_board();
+    test_ot01_backup_restore_normalises_j7_tc_links();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();

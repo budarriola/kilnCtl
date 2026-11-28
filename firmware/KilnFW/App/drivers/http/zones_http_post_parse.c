@@ -1071,6 +1071,17 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
              * zone guards for the fully-assembled submission, but this one
              * case is free to reject here and saves that pass having to
              * unwind it. */
+            /* OT-01: a tc-group link the normaliser will rewrite to CUSTOM (this zone is J7, or its target is a J7
+             * zone) is not a real link in the final state: skip the self/chain pre-checks (which would refuse a
+             * valid final state against the live config); the whole-set walk after normalising still runs. */
+            const bool tc_j7_link =
+                g == SRC_GROUP_TC && (zones_thermo_mask_is_safety_tc(z->thermo_mask) ||
+                                      (src_raw < MAX31856_CHANNEL_COUNT &&
+                                       zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[src_raw].thermo_mask)));
+            if (tc_j7_link) {
+                z->settings_source[g] = src_raw;
+                continue;
+            }
             if (src_raw == i) {
                 *err_reason = "zone settings_source cannot point at itself";
                 return false;

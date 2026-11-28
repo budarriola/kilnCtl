@@ -971,6 +971,7 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
                                   roll_reason);
     }
 
+    zones_config_blob_normalize_for_compare(target_blob, target_blob_len); /* OT-01: import normalised the J7 tc link */
     kiln_cfg_store_lock();
     uint8_t *readback_blob = scratch->readback_blob;
     bool readback_ok = zones_config_export_blob(readback_blob, sizeof(scratch->readback_blob)) &&
@@ -1194,6 +1195,7 @@ static void KILN_CFG_SWAP_NOINLINE finish_esp_done_impl(SafetyLinkClass *link, c
         }
         return;
     }
+    zones_config_blob_normalize_for_compare(target_blob, target_blob_len); /* OT-01 */
     kiln_cfg_store_lock();
     uint8_t *live_blob = scratch->live_blob;
     bool live_ok = zones_config_export_blob(live_blob, sizeof(scratch->live_blob));

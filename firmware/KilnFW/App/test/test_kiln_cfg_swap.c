@@ -483,6 +483,15 @@ bool zones_config_export_blob(void *out, size_t out_cap)
 static int s_zones_import_claimed_from_call = 0; /* >0: calls from this number on are refused as RUN_CLAIMED */
 static bool s_zones_import_should_fail = false;
 static bool s_import_writes_wrong_bytes = false;
+/* OT-01: models import normalising a J7 tc link -- the imported (live) bytes differ from the slot's saved bytes in
+ * exactly the way zones_config_blob_normalize_for_compare() rewrites a compare copy. */
+static bool s_import_normalises = false;
+void zones_config_blob_normalize_for_compare(void *blob, size_t len)
+{
+    if (s_import_normalises && blob && len > 0) {
+        ((uint8_t *)blob)[len - 1] ^= 0x5Au;
+    }
+}
 static int s_zones_import_call_count = 0;
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
 /* H1: the rollback restore is the load-tolerant import; the fake treats both identically. */
@@ -508,6 +517,9 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
     }
     memcpy(s_live_blob, blob, len);
     s_live_blob_len = (uint16_t)len;
+    if (s_import_normalises && len > 0) {
+        s_live_blob[len - 1] ^= 0x5Au;
+    }
     if (s_import_writes_wrong_bytes) {
         /* Simulates a commit that reports success but does not actually
          * land byte-identical content -- proves kiln_cfg_swap.c's step 9
@@ -659,6 +671,45 @@ static void test_clean_swap_applies_both_halves(void)
     TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE,
                "pending record cleared after a successful swap");
     TEST_CHECK(s_lock_depth == 0, "store lock is balanced (never left held)");
+}
+
+static void test_swap_to_slot_with_j7_tc_link_reads_back_normalised(void)
+{
+    TEST_SECTION("OT-01: swap to a slot whose blob import normalises -- read-back compares the normalised target");
+    reset_state();
+    s_import_normalises = true;
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    bool diverged = false;
+    bool ok = kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged);
+    s_import_normalises = false;
+    TEST_CHECK(ok && !diverged, "swap succeeds (no spurious read-back rollback)");
+    TEST_CHECK(s_active_id == 7, "active_id moved to the target");
+}
+
+static void test_boot_recovery_esp_done_normalised_slot_confirms(void)
+{
+    TEST_SECTION("OT-01: boot ESP_DONE recovery confirms a slot whose import normalised");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    memcpy(s_live_blob, s_slot_blob, sizeof(s_live_blob));
+    s_live_blob_len = s_slot_blob_len;
+    s_live_blob[s_live_blob_len - 1] ^= 0x5Au; /* live is the normalised form */
+    s_pico_committed = s_slot_pico;
+    s_import_normalises = true;
+    kiln_cfg_swap_pending_t p;
+    memset(&p, 0, sizeof(p));
+    p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
+    p.target_id = 7;
+    p.previous_active_id = 3;
+    p.rollback_blob_len = 32;
+    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    p.rollback_pico = s_current_pico_snapshot;
+    p.crc32 = pending_crc(&p);
+    TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
+    kiln_cfg_swap_boot_recover();
+    s_import_normalises = false;
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "swap finished");
+    TEST_CHECK(!kiln_cfg_swap_get_boot_fault(NULL), "no ESP_DONE_UNCONFIRMED latch");
 }
 
 static void test_successful_apply_not_diverged_despite_zeroed_cache_crc(void)
@@ -1806,6 +1857,8 @@ static void test_low1_boot_fault_kind_names(void)
 int main(void)
 {
     test_clean_swap_applies_both_halves();
+    test_swap_to_slot_with_j7_tc_link_reads_back_normalised();
+    test_boot_recovery_esp_done_normalised_slot_confirms();
     test_save_pending_hops_from_psram_stack();
     test_successful_apply_not_diverged_despite_zeroed_cache_crc();
     test_apply_autosave_targets_incoming_slot_not_outgoing();

@@ -1346,6 +1346,35 @@ static void test_save_persists_locked_snapshot(void)
     TEST_CHECK(!zones_config_persisted_equals_ram(), "an unsaved RAM edit is detected");
 }
 
+// OT-01: a stored (flash) tc link to/from a J7 zone loads normalised in RAM (RAM-only by design, same as the cycle
+// collapse) and that must not read as a RAM-vs-stored divergence.
+static void test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram(void)
+{
+    TEST_SECTION("OT-01: stored J7 tc link loads as CUSTOM and zones_config_persisted_equals_ram() is true");
+    reset_all();
+    TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    prime_rev_to_zero();
+    zones_cfg_t *c = malloc(sizeof(*c));
+    fill_valid_cfg(c, "j7", 5.0f);
+    c->version = ZONES_CFG_VERSION;
+    c->thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c->zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    c->zones[1] = c->zones[0];
+    c->zones[1].thermo_mask = 2;
+    c->zones[1].settings_source[SRC_GROUP_TC] = 0; /* stale link to the J7 zone */
+    TEST_CHECK(zones_config_cfg_fs_save(c, 1) == ESP_OK, "stale file staged");
+    free(c);
+    bool found = false, valid = false;
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    (void)nvs_load(&found, &valid);
+    TEST_CHECK(found && valid, "stale file loads");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "RAM holds the normalised link");
+    TEST_CHECK(zones_config_persisted_equals_ram(), "persisted_equals_ram true despite the stale link in flash");
+}
+
 // ---------------------------------------------------------------------
 // POST /api/cfgfs/file content gate (audit M7): cfgfs_file_check_write().
 // ---------------------------------------------------------------------
@@ -1677,6 +1706,7 @@ void run_test_zones_config_cfg_fs(void)
     test_rejected_file_is_preserved_and_latches_fault();
     test_cfgfs_file_post_validation();
     test_save_persists_locked_snapshot();
+    test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram();
     test_save_crc_writeback_skipped_when_ram_changed();
     test_partition_absent_falls_through_to_nvs_only();
     test_nvs_fallback_then_file_preferred_after_migration();

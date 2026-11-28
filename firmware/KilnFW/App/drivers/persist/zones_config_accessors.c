@@ -2971,6 +2971,30 @@ bool zones_config_export_blob(void *out, size_t out_cap)
 static bool zones_config_import_blob_impl(const void *blob, size_t len, char *reason_out, size_t reason_cap,
                                           bool tolerate_load_conflicts);
 
+/* OT-01: import normalises the tc-group link of a J7 zone, so a slot blob saved with one reads back (export) as
+ * the normalised struct. Rewrites `blob` (current-version, full-size only) to that normalised form, CRC restamped,
+ * so a byte compare against the export matches. No-op for anything else. */
+void zones_config_blob_normalize_for_compare(void *blob, size_t len)
+{
+    if (blob == NULL || len != sizeof(zones_cfg_t)) {
+        return;
+    }
+    zones_cfg_t cand;
+    const char *reason = "";
+    if (zones_config_json_decode_blob(blob, len, &cand, &reason) != ZONES_DECODE_OK) {
+        return;
+    }
+    zones_cfg_t norm = cand;
+    uint8_t n = norm.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : norm.thermo_count;
+    zones_config_json_normalize_tc_source_j7(norm.zones, n);
+    if (memcmp(norm.zones, cand.zones, sizeof(norm.zones)) == 0) {
+        return;
+    }
+    norm.version = ZONES_CFG_VERSION;
+    norm.crc32 = zones_config_json_compute_crc(&norm);
+    memcpy(blob, &norm, sizeof(norm));
+}
+
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
 {
     return zones_config_import_blob_impl(blob, len, reason_out, reason_cap, false);
