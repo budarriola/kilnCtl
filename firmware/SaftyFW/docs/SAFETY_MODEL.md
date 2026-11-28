@@ -844,9 +844,7 @@ context frames arriving  AND  zone sample_counter has not advanced
 
 Defaults: `borrowed_stale_s` = **10 s**, `borrowed_stale_trip_s` = **60 s**.
 
-`sample_counter` is a per-zone byte in the context frame that the ESP increments
-**only when it actually consumes a fresh conversion** from that channel — never
-merely because it built a frame (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4).
+`sample_counter` is a per-zone byte in the context frame that the ESP advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `MEASURED_VALID` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. Never advanced merely because a frame was built (`firmware/CommonFW/docs/LINK_PROTOCOL.md` §4).
 
 Without it, the failure is undetectable. A MAX31856 on the main board that stops
 converting keeps returning its last value; the ESP forwards it faithfully every

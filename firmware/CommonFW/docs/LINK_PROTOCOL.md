@@ -360,7 +360,7 @@ Per-zone block (**14 bytes**):
 | 1 | u8 | zone flags: bit0 `measured_valid`, bit1 `active`, bit2 `relay_on`, bit3 `guard_tripped`, bit4 `source_safety_tc` (protocol 19) |
 | 2..5 | f32 LE | `setpoint_c` |
 | 6..9 | f32 LE | `measured_c` — **raw**, uncalibrated |
-| 10 | u8 | **`sample_counter`** — increments on every *fresh conversion* read from this channel, wrapping. See below |
+| 10 | u8 | **`sample_counter`** — wrapping; advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. See below |
 | 11 | u8 | **`tc_type`** — the thermocouple type this channel is configured for (`THERMO_TC_*`) |
 | 12 | u8 | `tc_fault` — that channel's MAX31856 SR bits |
 | 13 | u8 | reserved, 0 |
@@ -407,10 +407,7 @@ ESP forwards it faithfully, at 500 ms, forever. **From the Pico's side that is
 indistinguishable from a genuinely stable temperature** — which is exactly the
 condition under which a kiln at setpoint sits for hours.
 
-`sample_counter` breaks the ambiguity. It increments **only when a new
-conversion was actually read** from that channel — driven by `~DRDY` (or the
-elapsed-time fallback `firmware/KilnFW/docs/MAX31856.md` documents), never by the mere act
-of building this frame. So:
+`sample_counter` breaks the ambiguity. It advances on every context frame in which every channel in the zone's mask is ok (no fault bits, not NaN, no SPI failure, at most 3 s old for a continuous channel, and for a one-shot channel only with a new conversion); `measured_valid` means the zone has a usable reading by the same per-channel rule. The Pico S13 stall detector therefore mostly fires for a multi-channel zone with one frozen channel; for a single-channel zone the ESP clears `measured_valid` and holds the counter together. (Not by the mere act of building the frame.) So:
 
 | `sample_counter` | `measured_c` | Meaning |
 |---|---|---|
