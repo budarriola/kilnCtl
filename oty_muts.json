@@ -1,6 +1,0 @@
-[
-{"file":"firmware/KilnFW/App/drivers/http/zones_http.c","find":"    bool held = s_tc_apply_lock != NULL &&\n                xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_INVALIDATE_LOCK_WAIT_MS)) == pdTRUE;","replace":"    bool held = false;"},
-{"file":"firmware/KilnFW/App/drivers/http/zones_http.c","find":"        memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));\n        s_tc_apply_pending = 1;","replace":"        s_tc_apply_pending = 1;"},
-{"file":"firmware/KilnFW/App/drivers/http/zones_http.c","find":"        s_tc_apply_pending = 1;\n","replace":""},
-{"file":"firmware/KilnFW/App/drivers/http/zones_http.c","find":"    if (s_tc_apply_pending) {","replace":"    if (0) {"}
-]
