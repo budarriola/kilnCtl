@@ -4,7 +4,7 @@ Split out of CLAUDE.md 2026-10-14; history in docs/CLAUDE_HISTORY.md.
 
 ## Flashing
 
-- Pico: `debug_program(peer="pico")`. ESP32-S3: **`flash_firmware(confirm=True)`** (exactly
+- Pico: **`pico_install_two_slot(confirm=True)`** (bootloader then slot A, read-back verified; dry run with `confirm=False`). `debug_program(peer="pico")` refuses any flat or non-slot ELF (ESP OTA cannot replace it); `allow_flat=True` only when the owner asked for that flash. ESP32-S3: **`flash_firmware(confirm=True)`** (exactly
   `True`), OpenOCD only, **never esptool**. `debug_program(peer="esp")` refuses immediately.
 - It refuses on a recovery-image or unreadable board state (`allow_unreadable_board_state=True`
   overrides only unreadable). It resolves the `app` partition from `<kiln_fw_root>/partitions.csv`

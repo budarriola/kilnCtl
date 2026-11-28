@@ -275,6 +275,10 @@ Flashing is not in this table on purpose. It already exists as
 `debug_program(peer=...)` with `esp` / `pico` peers, each pinned to the
 right probe serial (`kilnctrl/debug_probe.py`).
 
+For the Pico, `pico_install_two_slot(confirm=False, allow_stale=False)` is the sanctioned flash: bootloader then slot A,
+read-back verified (regions, metadata word, config words), dry run by default. `debug_program(peer="pico")` refuses any flat
+or non-slot ELF (omitted `elf_path` included) so the Pico stays ESP-OTA-able; `allow_flat=True` needs the owner's request.
+
 `debug_reset(peer="esp")` (mode `run`) no longer trusts OpenOCD's exit 0: by
 default (`verify=True`, `verify_window_s=60`) it polls `GET /api/boot_guard`
 (candidate hosts as in `flash_firmware()`'s verify) and the UART link, reports

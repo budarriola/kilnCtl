@@ -122,6 +122,7 @@ GROUP_OVERRIDES = {
     "set_openocd_path": "debug",
     "get_openocd_status": "debug",
     "debug_check_partition_table": "debug",
+    "pico_install_two_slot": "debug",
     "find_crash_elf": "debug",
     "find_crash_elf_for_coredump": "debug",
     "find_safty_crash_elf": "debug",
@@ -265,6 +266,7 @@ KEYWORDS = {
                      "format_confirm", "format_pending", "auto-format", "confirm",
                      "factory-reset", "destructive", "reformat"),
     "debug_program": ("flash", "swd", "jtag", "elf", "burn", "openocd"),
+    "pico_install_two_slot": ("pico", "rp2040", "bootloader", "two slot", "two-slot", "slot a", "install", "ota", "flash", "verified", "safety processor"),
     "debug_read_symbol": ("variable", "global", "inspect", "elf", "nm"),
     "debug_read_registers": ("pc", "sp", "primask", "core", "cpu"),
     "flash_firmware": ("esp32", "jtag", "openocd", "program"),
@@ -487,7 +489,7 @@ RECIPES = """\
   tail the firmware log:  kiln_call(name="get_device_log", args={"n":80})
   flash the ESP32-S3:     kiln_call(name="flash_firmware")           (JTAG/OpenOCD, never esptool)
   flash the recovery img: kiln_call(name="flash_recovery", args={"dry_run":true})   (JTAG, recovery partition only)
-  flash the RP2040:       kiln_call(name="debug_program", args={"peer":"pico","confirm":true})
+  flash the RP2040:       kiln_call(name="pico_install_two_slot", args={"confirm":true})   (bootloader + slot A, verified; dry run first)
   read a firmware global: kiln_call(name="debug_read_symbol", args={"peer":"pico","symbol":"s_tc_type_verified"})
   everything off, now:    kiln_call(name="io_all_relays_off")
   host tests before hw:   kiln_call(name="build_saftyfw_host_tests")

@@ -19,9 +19,10 @@ import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import actions, config_presets, debug_probe, devices, elf_archive, mcp_facade, openocd_util, pico_gpio_probe, reset_probe, safety_cfg_http_client, settings, stale_check, ui_test_runner, wifi_credentials, zones_http_client
+from . import actions, config_presets, debug_probe, devices, elf_archive, mcp_facade, openocd_util, pico_gpio_probe, pico_image_freshness, pico_two_slot, reset_probe, safety_cfg_http_client, settings, stale_check, ui_test_runner, wifi_credentials, zones_http_client
 from .autotune import AutotuneClient, AutotuneQueryError
 from .control import ControlClient, ControlQueryError
 from .device_log import LogClient
@@ -228,17 +229,20 @@ def _archive_flashed_safty_elf(elf_path: str, explicit_elf_path: Optional[str] =
 
 @_core._tool()
 def debug_program(peer: str, elf_path: Optional[str] = None, confirm: bool = False, allow_stale: bool = False,
-                  allow_running: bool = False) -> str:
+                  allow_running: bool = False, allow_flat: bool = False) -> str:
     """Flashes an ELF to `peer` ("esp" or "pico") over OpenOCD and resets it.
     Writes flash on a live board -- refused unless `confirm=True` is passed
     explicitly (tools/PcTools/TODO.md's "flash writes require an explicit
     confirm" guard rail).
 
-    Uses the peer's default build output (KilnFW/build/KilnCtrl.elf or
-    SaftyFW/build/SaftyFW.elf) unless `elf_path` is given. For the ESP, prefer
-    flash_firmware() instead -- it flashes the full three-image set
-    (bootloader/partition-table/app) this tool does not; this generic path is
-    for the RP2040, which ships one plain ELF with no bootloader.
+    For the ESP use flash_firmware() instead (refused here). For the Pico
+    (owner 2026-11-27) this refuses ANY flat or non-slot ELF: the omitted
+    default (the flat SaftyFW.elf) and an explicit flat `elf_path` alike,
+    classified by link address (a bootloader or slot A/B ELF is accepted),
+    because ESP OTA cannot replace a flat image. Use pico_install_two_slot()
+    to install bootloader + slot A as one verified unit. `allow_flat=True`
+    (exactly True) writes a flat image anyway and needs the OWNER's explicit
+    request for that flash; never set it on your own.
 
     peer="esp" is REFUSED outright (before touching OpenOCD at all): this
     generic single-ELF program path reliably fails flash-bank detection/
@@ -269,6 +273,11 @@ def debug_program(peer: str, elf_path: Optional[str] = None, confirm: bool = Fal
     if confirm is not True:
         return "error: flash write refused without confirm=True -- this writes flash on a live board"
 
+    if peer == debug_probe.PEER_PICO and allow_flat is not True:
+        flat = pico_two_slot.flat_refusal(elf_path)
+        if flat is not None:
+            return flat
+
     esp_warnings: list = []
     if allow_running is not True:
         refusal = _esp_profile_running_refusal("reprogram the Pico under", unreadable_warnings=esp_warnings)
@@ -277,7 +286,7 @@ def debug_program(peer: str, elf_path: Optional[str] = None, confirm: bool = Fal
     warn_prefix = "".join(w + chr(10) for w in esp_warnings)
 
     stale_prefix = ""
-    if peer == debug_probe.PEER_PICO and elf_path is None:
+    if peer == debug_probe.PEER_PICO and elf_path is None:  # only reachable with allow_flat=True
         stale = stale_check.check_saftyfw_stale(debug_probe._safty_fw_root())
         if stale.stale:
             _srv._session_log.warning("debug_program: stale ELF detected for peer=%s: %s", peer, stale.reason)
@@ -308,6 +317,35 @@ def debug_program(peer: str, elf_path: Optional[str] = None, confirm: bool = Fal
             note += _archive_flashed_safty_elf(resolved_elf, explicit_elf_path=elf_path)
         return warn_prefix + stale_prefix + f"programmed {peer} OK, reset and running" + note
     return warn_prefix + _openocd_error_message(f"program failed for {peer}", output)
+
+
+@_core._tool()
+def pico_install_two_slot(confirm: bool = False, allow_stale: bool = False) -> str:
+    """Installs the SaftyFW bootloader, then slot A, on the Pico over OpenOCD as
+    one verified unit (docs/PICO_AUTO_UPDATE.md section 11 steps 1-3) so the
+    ESP can later OTA the Pico. Reads the config words first, programs the
+    bootloader then slot A, reads each region back against the ELFs, checks
+    the metadata word (blank or KLN1) and that the config words are unchanged.
+    Returns JSON: ok, dry_run, per-region PASS/FAIL, error.
+
+    confirm=False (default) is a dry run: lists what would be written, writes
+    nothing. confirm=True writes flash and resets the Pico; refused while the
+    ESP reports a running profile. Both ELFs must come from the same build
+    (bootloader/build/saftyfw_bootloader.elf, build/SaftyFW_slotA.elf). A dirty
+    or non-HEAD slot image is refused unless allow_stale=True; a bootloader vs
+    slot commit mismatch is always refused. Seeding of the
+    metadata sector is a separate step (section 11 step 2)."""
+    root = debug_probe._safty_fw_root()
+    boot_elf, slot_elf = pico_two_slot.default_elf_paths(root)
+    head = pico_image_freshness.git_saftyfw_scoped_head(Path(debug_probe._repo_root()))
+
+    def _pre() -> Optional[str]:
+        return _esp_profile_running_refusal("reinstall the Pico under", unreadable_warnings=[])
+
+    res = pico_two_slot.install(debug_probe, boot_elf, slot_elf, confirm=confirm is True,
+                                allow_stale=allow_stale is True, head_commit=head, pre_write_check=_pre)
+    _log_openocd_result("pico_install_two_slot", res["ok"], json.dumps(res)[-500:])
+    return json.dumps(res, indent=2)
 
 
 def _reset_marker_line(post_state: "Optional[dict]") -> str:

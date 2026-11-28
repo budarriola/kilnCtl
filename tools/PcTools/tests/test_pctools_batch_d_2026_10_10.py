@@ -43,7 +43,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
 
     def test_debug_program_pico_refused_while_running(self):
         with um.patch.object(m_dbg, "_esp_profile_running_refusal", return_value="error: refusing") as g:
-            out = m_dbg.debug_program("pico", confirm=True)
+            out = m_dbg.debug_program("pico", allow_flat=True, confirm=True)
         self.assertEqual(out, "error: refusing")
         g.assert_called_once()
 
@@ -52,7 +52,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
              um.patch.object(m_dbg.stale_check, "check_saftyfw_stale", return_value=um.MagicMock(stale=False)), \
              um.patch.object(m_dbg.debug_probe, "program", return_value=(True, "ok")) as prog, \
              um.patch.object(m_dbg, "_archive_flashed_safty_elf", return_value=""):
-            out = m_dbg.debug_program("pico", confirm=True)
+            out = m_dbg.debug_program("pico", allow_flat=True, confirm=True)
         prog.assert_called_once()
         self.assertIn("WARNING", out)
         self.assertIn("could not be read", out)
@@ -60,7 +60,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
 
     def test_debug_program_pico_exec_idle_autotune_unreadable_refused(self):
         with um.patch.object(m_dbg._srv._profiles, "get_exec_status", return_value=_exec(0)),              um.patch.object(m_dbg._srv._autotune, "get_status", side_effect=TimeoutError("t")),              um.patch.object(m_dbg.debug_probe, "program") as prog:
-            out = m_dbg.debug_program("pico", confirm=True)
+            out = m_dbg.debug_program("pico", allow_flat=True, confirm=True)
         prog.assert_not_called()
         self.assertTrue(out.startswith("error: refusing"), out)
         self.assertIn("autotune state could not be read", out)
@@ -68,7 +68,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
     def test_debug_program_pico_confirmed_running_refused_unreadable_does_not_mask(self):
         with um.patch.object(m_dbg._srv._profiles, "get_exec_status", return_value=_exec(1)), \
              um.patch.object(m_dbg.debug_probe, "program") as prog:
-            out = m_dbg.debug_program("pico", confirm=True)
+            out = m_dbg.debug_program("pico", allow_flat=True, confirm=True)
         prog.assert_not_called()
         self.assertTrue(out.startswith("error: refusing"), out)
 
@@ -77,7 +77,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
              um.patch.object(m_dbg.stale_check, "check_saftyfw_stale", return_value=um.MagicMock(stale=False)), \
              um.patch.object(m_dbg.debug_probe, "program", return_value=(True, "ok")) as prog, \
              um.patch.object(m_dbg, "_archive_flashed_safty_elf", return_value=""):
-            m_dbg.debug_program("pico", confirm=True, allow_running=True)
+            m_dbg.debug_program("pico", allow_flat=True, confirm=True, allow_running=True)
         prog.assert_called_once()
 
     def test_other_debug_guards_still_fail_closed_when_unreadable(self):
@@ -93,7 +93,7 @@ class RunningGuardsFailClosedTests(unittest.TestCase):
              um.patch.object(m_dbg.stale_check, "check_saftyfw_stale", return_value=stale), \
              um.patch.object(m_dbg, "_archive_flashed_safty_elf", return_value=""), \
              um.patch.object(m_dbg.debug_probe, "program", return_value=(True, "ok")) as prog:
-            out = m_dbg.debug_program("pico", confirm=True, **kw)
+            out = m_dbg.debug_program("pico", allow_flat=True, confirm=True, **kw)
         return out, prog
 
     def test_debug_program_pico_refused_during_autotune(self):

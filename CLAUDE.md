@@ -19,7 +19,7 @@ Use `*_batch` for 2+ hardware ops. Connect failure: `.\tools\PcTools\scripts\mcp
 Builds/tests are tools too: `build_kilnfw`, `build_saftyfw_host_tests`, `run_pctools_tests`.
 
 ## Hard rules
-- Flash ESP only with `flash_firmware(confirm=True)` (OpenOCD, never esptool); Pico `debug_program(peer="pico")`.
+- Flash ESP only with `flash_firmware(confirm=True)` (OpenOCD, never esptool); Pico `pico_install_two_slot(confirm=True)` (bootloader + slot A, OTA-able; `debug_program` refuses flat images).
 - Never edit `.kicad_*` files directly. Never delete `firmware/KilnFW/elf_archive/`, `logs/coupling/*` or captured run data, or tracked files with local modifications.
 - Git: no stash, no reset --hard, no checkout --, no force push. A green build in a dirty tree proves nothing: verify in a clean worktree.
 - Negative-test every new check/test with `tools/negtest.ps1`, never by hand.

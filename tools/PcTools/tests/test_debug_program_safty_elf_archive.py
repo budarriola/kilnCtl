@@ -65,7 +65,7 @@ class DebugProgramSaftyElfArchiveTest(unittest.TestCase):
                 unittest.mock.patch.object(debug_probe, "_safty_fw_elf",
                                             return_value="/default/main-tree/SaftyFW.elf") as default_elf_mock, \
                 unittest.mock.patch.object(elf_archive, "archive_safty_elf", archive_mock):
-            result = md.debug_program(peer="pico", elf_path=caller_elf, confirm=True)
+            result = md.debug_program(peer="pico", elf_path=caller_elf, confirm=True, allow_flat=True)
 
         self.assertIn("programmed pico OK", result)
         program_mock.assert_called_once_with("pico", caller_elf)
@@ -100,7 +100,7 @@ class DebugProgramSaftyElfArchiveTest(unittest.TestCase):
                 unittest.mock.patch.object(debug_probe, "_safty_fw_elf",
                                             return_value="/default/main-tree/SaftyFW.elf"), \
                 unittest.mock.patch.object(elf_archive, "archive_safty_elf", archive_mock):
-            md.debug_program(peer="pico", confirm=True)
+            md.debug_program(peer="pico", confirm=True, allow_flat=True)
 
         archive_mock.assert_called_once()
         self.assertEqual(archive_mock.call_args[0][0], "/default/main-tree/SaftyFW.elf")
@@ -121,7 +121,7 @@ class DebugProgramSaftyElfArchiveTest(unittest.TestCase):
                                             return_value="/default/main-tree/SaftyFW.elf"), \
                 unittest.mock.patch.object(elf_archive, "archive_safty_elf",
                                             side_effect=ValueError("boom: no such file")):
-            result = md.debug_program(peer="pico", elf_path="/some/worktree/SaftyFW.elf", confirm=True)
+            result = md.debug_program(peer="pico", elf_path="/some/worktree/SaftyFW.elf", confirm=True, allow_flat=True)
 
         self.assertIn("programmed pico OK", result, "archiving failure must not fail the flash result")
         self.assertIn("WARNING", result)
