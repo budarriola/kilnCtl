@@ -1265,11 +1265,10 @@ static safety_guard_input_t safety_core_build_input(void)
     // not be allowed to arm or clear S14 any more than it may arm/clear
     // S3/S4/S9 above. relay_commanded_now_for_ct[ch] answers "is THIS
     // channel's own mapped relay commanded on right now", read from
-    // ctx.relay_now_mask at bit ct_channel_map[ch] -- zone/relay ids and
-    // relay_now_mask bit positions are both 0-2 for the three heated zones
-    // (config_store.h's own "zone/relay id" comment on ct_channel_map;
-    // relay_now_mask's bits 0-3 cover relays 1-4, of which relays 1-3 are
-    // the three zone heaters this guard cares about). Requires the whole
+    // ctx.relay_now_mask at bit ct_channel_map[ch]. The map value is a RELAY
+    // index 0-3 (relay_now_mask bits 0-3 are the four contactors K3/J8, K5/J11,
+    // K2/J4, K1/J3; any relay may drive any zone, so it is not a zone id).
+    // Requires the whole
     // ct_channel_map group to be commissioned (CONFIG_STORE_SET_CT_CHANNEL_
     // MAP) as well as context_valid -- an uncommissioned map has nothing
     // meaningful to index relay_now_mask with.

@@ -889,6 +889,19 @@ function validateStep5(relayCount, zones, maxSimultaneous) {
   if (!(relayCount >= 0 && relayCount <= RELAY_COUNT_MAX)) {
     errors.push('Relays in use must be between 0 and ' + RELAY_COUNT_MAX + '.');
   }
+  // L3: two zones may not share a relay (the firmware refuses the save too); name the contactor.
+  var relayOwner = {};
+  zones.forEach(function (z, i) {
+    for (var b = 0; b < 4; b++) {
+      if (!((z.relay_mask || 0) & (1 << b))) continue;
+      if (relayOwner.hasOwnProperty(b)) {
+        errors.push(ctRelayLabel(b).replace('Relay ', '') + ' is assigned to zone ' + (relayOwner[b] + 1) +
+          ' and zone ' + (i + 1) + '. Give each relay to one zone.');
+      } else {
+        relayOwner[b] = i;
+      }
+    }
+  });
   var onOffCount = zones.filter(function (z) { return z.zone_type === 1; }).length;
   if (maxSimultaneous > 0 && onOffCount > maxSimultaneous) {
     errors.push('This board has ' + onOffCount + ' on/off zone(s) configured, which alone would exceed ' +
@@ -1025,6 +1038,11 @@ function getCommissioningParam(commissioning, name) {
 // is a real, unresolved conflict (a stale sweep, or a commit from another
 // tab) -- surfaced explicitly rather than silently preferring one source, and
 // blocking until the operator re-commits so the two sources agree again.
+// ct_channel_map values are relay indices 0..3; the contactor labels match the zones page.
+function ctRelayLabel(i) {
+  var names = ['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'];
+  return names[i] !== undefined ? 'Relay ' + names[i] : 'Relay ' + i;
+}
 function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMask, committedZone) {
   if (ctInstalled !== 1) return { valid: true, errors: [] };
   var errors = [];
@@ -1048,8 +1066,8 @@ function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMas
     for (var ch = 0; ch < chCount; ch++) {
       if (!(effectiveMask & (1 << ch))) continue; // neither source has this channel yet
       if ((mapMask & (1 << ch)) && (committedMask & (1 << ch)) && zoneForCh[ch] !== committedZone[ch]) {
-        errors.push('CT channel ' + ch + ': sweep says zone ' + (zoneForCh[ch] + 1) +
-          ', safety processor has zone ' + (committedZone[ch] + 1) + ' committed -- re-commit this channel\'s ' +
+        errors.push('CT channel ' + ch + ': sweep says ' + ctRelayLabel(zoneForCh[ch]) +
+          ', safety processor has ' + ctRelayLabel(committedZone[ch]) + ' committed -- re-commit this channel\'s ' +
           'mapping so the two sources agree before this step can pass.');
         continue;
       }
@@ -1063,9 +1081,9 @@ function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMas
         continue;
       }
       if (seen.hasOwnProperty(z)) {
-        errors.push('CT channels ' + seen[z] + ' and ' + ch + ' both map to zone ' + (z + 1) +
-          ' under per-zone topology -- the dashboard can only show one CT per single-zone card, so one ' +
-          'of these two channels needs a different zone (or the topology should be "summed").');
+        errors.push('CT channels ' + seen[z] + ' and ' + ch + ' both map to ' + ctRelayLabel(z) +
+          ' under per-zone topology -- one relay can be read by only one CT channel, so one ' +
+          'of these two channels needs a different relay (or the topology should be "summed").');
       } else {
         seen[z] = ch;
       }
@@ -2526,13 +2544,13 @@ function step5RelayZoneRowHtml(i, z, relayCount) {
   for (var r = 0; r < relayCount; r++) {
     var checked = (z.relay_mask & (1 << r)) ? ' checked' : '';
     bits += '<label><input type="checkbox" class="s5relaybit" data-zone="' + i + '" data-bit="' + r + '"' +
-      checked + '> Relay ' + r + '</label>';
+      checked + '> ' + ctRelayLabel(r) + '</label>';
   }
   var relayType = z.relay_type || 0;
   var onOffBadge = (z.zone_type === 1) ? '<span class="badge badge-warn">on/off</span>' : '';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + onOffBadge + '</h4>' +
-    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label>' + (bits || '<p class="hint">' +
+    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label><p class="hint">After changing a zone\'s relays, re-run Measure Normal Current so the CT mapping follows.</p>' + (bits || '<p class="hint">' +
     'No relays configured -- set the count above.</p>') + '</div>' +
     '<div class="wfield"><label>Relay type</label><select class="s5relaytype" data-zone="' + i + '">' +
       '<option value="0"' + (relayType === 0 ? ' selected' : '') + '>SSR</option>' +
@@ -3006,14 +3024,16 @@ function renderStep7() {
     }
     html += '<div class="wfield"><label>Current CT channel mapping (three sources)</label>' + ctMapRows + '</div>';
 
+    // ct_channel_map[] holds a RELAY index 0..3 (contactor K3/J8, K5/J11, K2/J4, K1/J3), not a zone: any relay
+    // may drive any zone, so the map says which relay's current each clamp reads.
     var zoneOptsHtml = '<option value="">-- choose --</option>';
-    for (var zi = 0; zi < thermoCountS7; zi++) {
-      zoneOptsHtml += '<option value="' + zi + '">Zone ' + (zi + 1) + '</option>';
+    for (var zi = 0; zi < 4; zi++) {
+      zoneOptsHtml += '<option value="' + zi + '">' + ctRelayLabel(zi) + '</option>';
     }
-    html += '<div class="wfield" id="s7CtMapWrap"><label>Per-zone CT channel mapping</label>' +
-      '<p class="hint">Which zone each current-transformer channel actually watches -- the map itself, not just ' +
+    html += '<div class="wfield" id="s7CtMapWrap"><label>Per-relay CT channel mapping</label>' +
+      '<p class="hint">Which relay (contactor) each current-transformer channel actually watches -- the map itself, not just ' +
       'a link to set it elsewhere. Set all three together (a blank map is committed as unset and readiness will flag it), only when CTs are fitted with per-zone ' +
-      'topology; a summed CT (one shared channel) has no per-relay question to answer here.</p>' +
+      'topology (the zone-to-channel link is set by the current sweep; a hand-set map that is not 1:1 is ignored by the over-current guard until a sweep commits it); a summed CT (one shared channel) has no per-relay question to answer here.</p>' +
       [0, 1, 2].map(function (ch) {
         return '<div class="wfield"><label for="s7CtMap' + ch + '">CT channel ' + ch + '</label>' +
           '<select id="s7CtMap' + ch + '">' + zoneOptsHtml + '</select></div>';

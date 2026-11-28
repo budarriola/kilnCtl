@@ -675,7 +675,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 
   const perZoneClash = ctx.validateStep8(1, 0, 0x3, [0, 0]); // both CTs -> zone0
   assert(!perZoneClash.valid, 'step8: per-zone topology, two CTs mapped to the same zone is refused');
-  assert(/both map to zone 1/.test(perZoneClash.errors[0]), 'step8: the clash names the zone');
+  assert(/both map to Relay K3\/J8/.test(perZoneClash.errors[0]), 'step8: the clash names the relay');
 
   const summedOk = ctx.validateStep8(1, 1, 0x3, [0, 0]); // summed: same zone id on multiple CTs is fine
   assert(summedOk.valid, 'step8: summed topology tolerates the same zone id on multiple CT channels');
@@ -702,8 +702,8 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // CT0 known via BOTH sources, DIFFERENT zone -- must block and name both.
   const disagree = ctx.validateStep8(1, 0, 0x1, [0], 0x1, [2]);
   assert(!disagree.valid, 'step8: sweep vs committed disagreement on the same channel blocks the step');
-  assert(/sweep says zone 1/.test(disagree.errors[0]), 'step8: disagreement names the sweep-measured zone');
-  assert(/safety processor has zone 3 committed/.test(disagree.errors[0]),
+  assert(/sweep says Relay K3\/J8/.test(disagree.errors[0]), 'step8: disagreement names the sweep-measured zone');
+  assert(/safety processor has Relay K2\/J4 committed/.test(disagree.errors[0]),
     'step8: disagreement names the committed zone');
   assert(/re-commit/.test(disagree.errors[0]), 'step8: disagreement tells the operator to re-commit');
 
@@ -720,7 +720,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const committedOnlyClash = ctx.validateStep8(1, 0, 0x0, [], 0x3, [1, 1]);
   assert(!committedOnlyClash.valid,
     'step8: two committed-only channels claiming the same zone is refused, not skipped');
-  assert(/both map to zone 2/.test(committedOnlyClash.errors[0]),
+  assert(/both map to Relay K5\/J11/.test(committedOnlyClash.errors[0]),
     'step8: the committed-only clash names the contested zone');
 
   // Same two channels, distinct zones -- must still pass.
@@ -734,6 +734,26 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(!maskWithoutZone.valid, 'step8: a mapped channel with no zone behind it is refused');
   assert(/no zone came back with it/.test(maskWithoutZone.errors[0]),
     'step8: a mapped channel with no zone says so plainly rather than naming a phantom zone');
+})();
+
+// L3: step 5 refuses two zones on one relay and names the contactor.
+(function testStep5RelayOverlap() {
+  const ctx = loadPageScript(noopFetch);
+  const clash = ctx.validateStep5(4, [{ relay_mask: 0x08 }, { relay_mask: 0x08 }], 0);
+  assert(!clash.valid && /K1\/J3 is assigned to zone 1 and zone 2/.test(clash.errors[0]),
+    'step5: two zones on relay bit 3 are refused and name K1/J3');
+  assert(ctx.validateStep5(4, [{ relay_mask: 0x01 }, { relay_mask: 0x06 }], 0).valid,
+    'step5: disjoint relays validate');
+})();
+
+// M-A: contactor labels are bound to the right relay index, and 3 round-trips.
+(function testCtRelayLabels() {
+  const ctx = loadPageScript(noopFetch);
+  assert(ctx.ctRelayLabel(0) === 'Relay K3/J8' && ctx.ctRelayLabel(1) === 'Relay K5/J11' &&
+         ctx.ctRelayLabel(2) === 'Relay K2/J4' && ctx.ctRelayLabel(3) === 'Relay K1/J3',
+    'step7: ct map labels follow relay bits 0..3 (K3/J8, K5/J11, K2/J4, K1/J3)');
+  const r3 = ctx.validateStep8(1, 0, 0x0, [], 0x1, [3]);
+  assert(r3.valid, 'step8: a committed map value of 3 (relay K1/J3) is valid and round-trips');
 })();
 
 // ---- Step 8: heat-required marking is not silently walkable past -------

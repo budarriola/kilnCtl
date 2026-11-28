@@ -2839,8 +2839,8 @@ uint8_t zones_ct_mapping_warn_mask(void)
     uint8_t warn = 0;
     for (uint8_t zi = 0; zi < s_zones.cfg.thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
         uint8_t relay_mask = s_zones.cfg.zones[zi].relay_mask;
-        if (relay_mask == 0 || (relay_now & relay_mask) == 0) {
-            continue; /* zone not commanded on right now -- nothing to compare */
+        if (relay_mask == 0 || (relay_now & relay_mask) != relay_mask) {
+            continue; /* not every relay of the zone commanded on (a partial zone reads low) -- nothing to compare */
         }
         float normal_a = 0.0f;
         bool measured = false;
