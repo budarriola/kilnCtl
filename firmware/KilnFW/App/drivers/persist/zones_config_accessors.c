@@ -529,6 +529,9 @@ bool zones_config_set_thermo_mask_no_save(uint8_t zone_index, uint8_t thermo_mas
         zones_cfg_unlock();
         return false;
     }
+    if (!zones_config_json_j7_peer_ok_for_mask(thermo_mask)) {
+        return false; /* INFO-9: no J7 zone against an unknown or pre-19 safety processor */
+    }
     if (zones_thermo_mask_is_safety_tc(thermo_mask)) {
         /* A1: at most one J7 zone. Another zone already holding J7 refuses (the caller moves it
          * away first); the same zone re-asserting J7 is idempotent. */

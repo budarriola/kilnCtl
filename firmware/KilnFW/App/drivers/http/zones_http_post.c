@@ -654,10 +654,14 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
             return ESP_OK;
         }
     }
-    /* A1/A3/A6: thermocouple rules (one J7 zone, no cal on it, no shared thermocouple). Same 409 and reason as above. */
+    /* A1/A3/A6: thermocouple rules (one J7 zone, no cal on it, no shared thermocouple). Same 409 and reason as above.
+     * INFO-9: also refuse a J7 zone while the safety processor is unknown or older than protocol 19. */
     {
         char tconf_buf[112];
         const char *tconf = zones_config_json_thermo_conflict_message(tmp, tconf_buf, sizeof(tconf_buf));
+        if (tconf == NULL) {
+            tconf = zones_config_json_j7_peer_refusal(tmp);
+        }
         if (tconf != NULL) {
             ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", tconf);
             httpd_resp_set_status(req, "409 Conflict");

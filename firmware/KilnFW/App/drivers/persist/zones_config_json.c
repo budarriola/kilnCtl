@@ -329,6 +329,32 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
     return NULL;
 }
 
+static zones_j7_peer_ok_fn s_j7_peer_provider;
+
+void zones_config_json_set_j7_peer_provider(zones_j7_peer_ok_fn fn)
+{
+    s_j7_peer_provider = fn;
+}
+
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask)
+{
+    return !zones_thermo_mask_is_safety_tc(thermo_mask) || s_j7_peer_provider == NULL || s_j7_peer_provider();
+}
+
+const char *zones_config_json_j7_peer_refusal(const zones_cfg_t *cfg)
+{
+    if (cfg == NULL || s_j7_peer_provider == NULL) {
+        return NULL;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    for (uint8_t i = 0; i < n; i++) {
+        if (zones_thermo_mask_is_safety_tc(cfg->zones[i].thermo_mask) && !s_j7_peer_provider()) {
+            return "a safety thermocouple (J7) zone needs a safety processor update (protocol 19 or newer)";
+        }
+    }
+    return NULL;
+}
+
 const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
 {
     /* Conflicts a LOAD tolerates (a config legal before the rule existed) but a firing start refuses.
@@ -845,6 +871,11 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         const char *overlap = zones_config_json_load_conflict_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
         if (overlap != NULL) {
             *err_reason = overlap;
+            return false;
+        }
+        const char *j7_peer = zones_config_json_j7_peer_refusal(cand);
+        if (j7_peer != NULL) {
+            *err_reason = j7_peer;
             return false;
         }
     }

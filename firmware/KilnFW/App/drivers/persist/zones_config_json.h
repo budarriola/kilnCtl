@@ -3541,6 +3541,15 @@ const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char
  * zone, two zones sharing a thermocouple, J7 = channel 3). Part of load_conflict_message: strict writes refuse, a load adopts
  * and a firing start refuses. */
 const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
+/* INFO-9: a J7 zone needs a safety processor that speaks KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC (19) or newer.
+ * The provider (registered at control bring-up) answers whether the peer is KNOWN and >= 19; NULL (default, host
+ * tests) disables the check. Strict saves refuse a J7 mask while it says no. A later downgrade is not refused at
+ * load: the J7 sample is then invalid (thermo_j7_sample_ok), so the zone takes the sensor-fault path. */
+typedef bool (*zones_j7_peer_ok_fn)(void);
+void zones_config_json_set_j7_peer_provider(zones_j7_peer_ok_fn fn);
+/* NULL when ok; else the refusal text (cfg has a J7 zone and the peer is unknown or older than v19). */
+const char *zones_config_json_j7_peer_refusal(const zones_cfg_t *cfg);
+bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask);
 
 /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md section 3): the aux
  * store (aux_outputs_cfg.c) registers a provider returning its ENABLED relay

@@ -4095,6 +4095,9 @@ static void test_nvs_load_from_stored_thermo_masks_loads_as_saved(void)
         char msg[128];
         TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)) == cases[c].conflict,
                    "A6: live conflict flagged exactly for the illegal assignments");
+        if (cases[c].m0 == THERMO_MASK_SAFETY_TC && cases[c].cal0 != 0.0f) {
+            TEST_CHECK(zones_config_apply_cal(0, 100.0f) == 100.0f, "A3: a loaded J7 zone with a stored offset still passes raw through");
+        }
         char reason[128];
         reason[0] = '\0';
         bool strict_ok = zones_config_import_blob(&src, sizeof(src), reason, sizeof(reason));
@@ -4104,6 +4107,32 @@ static void test_nvs_load_from_stored_thermo_masks_loads_as_saved(void)
     }
     nvs_test_enable(false);
     nvs_test_clear();
+}
+
+// INFO-9: a J7 zone is refused on save while the safety processor is unknown or older than protocol 19; a load adopts
+// it anyway (a later downgrade makes the J7 sample invalid, which is the sensor-fault path).
+static bool s_j7_peer_ok_stub = false;
+static bool j7_peer_ok_stub(void) { return s_j7_peer_ok_stub; }
+static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
+{
+    TEST_SECTION("INFO-9: J7 zone refused on strict save with an unknown/pre-19 peer, adopted on load");
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].thermo_mask = 0x01u;
+    s_zones.cfg.zones[1].thermo_mask = 0x02u;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = false;
+    TEST_CHECK(!zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: setter refuses J7 against a pre-19 peer");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, 0x04u), "INFO-9: a normal channel is unaffected");
+    s_zones.cfg.zones[1].thermo_mask = THERMO_MASK_SAFETY_TC;
+    const char *why = "";
+    TEST_CHECK(!zones_config_json_validate(&s_zones.cfg, &why) && strstr(why, "safety processor update") != NULL,
+               "INFO-9: strict validate refuses a J7 zone with a pre-19 peer");
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&s_zones.cfg, &why), "INFO-9: load-tolerant validate adopts it");
+    s_j7_peer_ok_stub = true;
+    why = "";
+    TEST_CHECK(zones_config_json_validate(&s_zones.cfg, &why), "INFO-9: v19+ peer: J7 validates");
+    TEST_CHECK(zones_config_set_thermo_mask_no_save(1, THERMO_MASK_SAFETY_TC), "INFO-9: v19+ peer: setter accepts J7");
+    zones_config_json_set_j7_peer_provider(NULL);
 }
 
 // H1: POST /api/zones with an overlap answers 409 and commits nothing. A revert of the explicit check in
@@ -15588,6 +15617,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_failed_validation_is_rejected();
     test_nvs_load_from_stored_relay_overlap_loads_and_flags();
     test_nvs_load_from_stored_thermo_masks_loads_as_saved();
+    test_j7_peer_pre19_refused_on_save_tolerated_on_load();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();

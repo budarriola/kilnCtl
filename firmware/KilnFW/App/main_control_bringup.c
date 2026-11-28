@@ -32,6 +32,8 @@
 #include "relay_cycles.h"
 #include "safety_ceiling_sync.h"
 #include "safety_link.h"
+#include "zones_config_json.h" /* INFO-9: J7 peer provider */
+#include <string.h>
 #include "thermo_channel_read.h" /* A2: J7 virtual thermocouple channel provider */
 #include "uart_bridge.h"
 
@@ -45,6 +47,17 @@
  * anyway (it is an unconditional "make it so", not a query). */
 /* A2: the safety link as the source of the virtual J7 thermocouple channel. */
 static SafetyLinkClass *s_j7_link;
+
+static bool j7_provider_from_safety_link(thermo_j7_sample_t *out);
+static bool j7_peer_ok_from_safety_link(void)
+{
+    thermo_j7_sample_t s;
+    memset(&s, 0, sizeof(s));
+    if (!j7_provider_from_safety_link(&s)) {
+        return false;
+    }
+    return s.peer_known && s.peer_protocol >= THERMO_J7_MIN_PEER_PROTOCOL;
+}
 
 static bool j7_provider_from_safety_link(thermo_j7_sample_t *out)
 {
@@ -402,6 +415,7 @@ void main_control_bringup(main_boot_ctx_t *ctx)
     if (safety_err == ESP_OK) {
         s_j7_link = ctx->safety;
         thermo_channels_set_j7_provider(j7_provider_from_safety_link);
+        zones_config_json_set_j7_peer_provider(j7_peer_ok_from_safety_link);
         safety_link_set_context_sources(ctx->safety, ctx->io_ready ? &ctx->kio : NULL,
                                         ctx->thermo_bus.initialized ? &ctx->thermo_bus : NULL);
     }
