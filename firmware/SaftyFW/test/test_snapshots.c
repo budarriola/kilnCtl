@@ -304,6 +304,16 @@ static void test_ct_channel_map_accepts_relay_3(void)
                "relay id 3 accepted");
     v.u8_val = 4u;
     TEST_CHECK(!config_params_set(&rec, 0x0107u, KILNLINK_PARAM_TYPE_U8, v), "relay id 4 rejected");
+    /* LOW-3: a loaded record with an out-of-range map byte is refused; 0xFF (uncommissioned) is not. */
+    config_store_default(&rec);
+    const char *f = NULL, *r = NULL;
+    config_params_reject_reason_t why;
+    rec.ct_channel_map[1] = 4u;
+    TEST_CHECK(!config_params_validate_ranges(&rec, &f, &r, &why), "LOW-3: ct_channel_map byte 4 refused on load");
+    rec.ct_channel_map[1] = 0xFFu;
+    TEST_CHECK(config_params_validate_ranges(&rec, &f, &r, &why), "LOW-3: ct_channel_map 0xFF accepted");
+    rec.ct_channel_map[1] = 3u;
+    TEST_CHECK(config_params_validate_ranges(&rec, &f, &r, &why), "LOW-3: ct_channel_map 3 accepted");
 }
 
 static void test_wiring_scans_b3_b4(void)
