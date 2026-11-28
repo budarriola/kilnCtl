@@ -623,7 +623,8 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         uint8_t rep_ch = i;
         bool have_rep = false, have_fallback = false, all_fresh = (zone_tmask != 0u) && !zone_safety_tc;
         uint8_t fault_or = 0u;
-        bool oneshot_stale = false;
+        float ok_sum = 0.0f; /* ZR-11: per-channel mean of the OK channels */
+        uint8_t ok_n = 0u;
         if (!zone_safety_tc) {
             for (uint8_t b = 0; b < MAX31856_CHANNEL_COUNT; b++) {
                 if (!(zone_tmask & (1u << b))) {
@@ -650,11 +651,15 @@ void safety_build_and_send_context(SafetyLinkClass *link)
                 if (!thermo_reading_ok(rd)) {
                     all_fresh = false;
                 }
-                /* ZR-05: a non-continuous (one-shot) channel has no age rule in thermo_reading_ok, so nobody
-                 * triggering it would leave a frozen value valid forever; for it .stale is the only freshness. */
-                if (!rd->continuous && rd->stale) {
+                /* ZR-05/ZR-11: a one-shot channel has no age rule in thermo_reading_ok, so for it .stale is the
+                 * only freshness. Judged per channel: a stale one-shot drops out of the mean and holds the counter
+                 * but does not take a healthy sibling channel's value away from the Pico. */
+                bool ch_ok = thermo_reading_ok(rd) && (rd->continuous || !rd->stale);
+                if (!ch_ok) {
                     all_fresh = false;
-                    oneshot_stale = true;
+                } else {
+                    ok_sum += rd->tc_temperature_c;
+                    ok_n++;
                 }
                 if (!have_rep) {
                     rep_ch = b;
@@ -667,8 +672,9 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         }
         bool zone_meas_valid = false;
         float zone_meas_c = NAN;
-        if (!zone_safety_tc && zone_tmask != 0u) {
-            zone_meas_c = thermo_zone_raw_from_readings(readings, reading_count, zone_tmask, &zone_meas_valid);
+        if (!zone_safety_tc && zone_tmask != 0u && ok_n > 0u) {
+            zone_meas_valid = true;
+            zone_meas_c = ok_sum / (float)ok_n; /* same "mean of the OK channels" as thermo_combine */
         }
 
         MAX31856Config cfg;
@@ -687,10 +693,11 @@ void safety_build_and_send_context(SafetyLinkClass *link)
             }
         }
 
-        /* F1: MEASURED_VALID is the combine result alone. thermo_zone_raw_from_readings already leaves out channels
-         * that are absent, faulted or age-expired; gating on rd->stale (no new conversion for THIS reader) dropped
-         * a healthy zone whenever another reader took the conversion first. */
-        bool measured_valid = zone_meas_valid && !oneshot_stale; /* ZR-05 */
+        /* ZR-11/ZR-12: MEASURED_VALID = at least one mask channel is ok (thermo_reading_ok, and for a one-shot
+         * also !stale); measured_c is the mean of the ok channels. The sample counter advances only when EVERY
+         * mask channel is ok (F1), so the Pico S13 stall check (context_borrowed_sample_counter_advancing) still
+         * sees a stalled channel even while a sibling keeps the zone valid. */
+        bool measured_valid = zone_meas_valid;
         z->measured_c = measured_valid ? zone_meas_c : NAN;
         z->tc_fault = fault_or;
         if (all_fresh) {

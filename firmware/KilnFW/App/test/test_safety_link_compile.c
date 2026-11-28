@@ -784,6 +784,29 @@ static void test_context_zone_blocks_review_lows(void)
         TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "ZR-05: non-stale one-shot -> MEASURED_VALID");
         TEST_CHECK(link.context_sample_counter[0] == (uint8_t)(before + 1u), "ZR-05: non-stale one-shot -> counter advances");
     }
+    /* ZR-11: mask 0x03, channel 0 continuous and fresh, channel 1 a stale one-shot: the zone stays valid with
+     * the mean of channel 0 only, and the counter holds (not every mask channel is ok). */
+    s_stub_tmask[0] = 0x03u;
+    s_stub_readings[0].continuous = true;
+    s_stub_readings[0].stale = false;
+    s_stub_readings[1].continuous = false;
+    s_stub_readings[1].stale = true;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK((ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID) && ctx.zones[0].measured_c == 100.0f,
+                   "ZR-11: stale one-shot sibling -> zone valid, mean from channel 0 only");
+        TEST_CHECK(link.context_sample_counter[0] == before, "ZR-11: stale one-shot sibling -> counter holds");
+    }
+    s_stub_readings[1].stale = false;
+    {
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(ctx.zones[0].measured_c == 100.5f, "ZR-11: both ok -> mean of both channels");
+    }
     s_stub_readings[0].continuous = false;
     s_stub_readings[1].continuous = false;
 
