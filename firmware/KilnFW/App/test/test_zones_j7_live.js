@@ -230,13 +230,11 @@ function fire(w, k, val) {
   ok(j.divs[1].tcsel.value === '255' && j.divs[1].stack.fields.tctype.value === '5', 'whole-zone to a J7 target: tc is Custom with the followed type (5)');
 })();
 
-console.log(failed ? failed + ' FAILED' : 'all passed');
-process.exit(failed ? 1 : 0);
 
 /* 10. MED-1: whole-zone -> Custom never leaks coupling cells (outside the group frames) from the source zone. */
 (function () {
   const w = mkWorld([{ sel: 0, tctype: 5, perzone: 11, kp: 2, coupling: 24.52, groups: { tc: 255 } },
-                     { sel: 1, tctype: 3, perzone: 22, kp: 9, coupling: 10.88, groups: { tc: 0 } }], 2);
+                     { sel: 1, tctype: 3, perzone: 22, kp: 9, coupling: 10.88, groups: { tc: 0, control: 0 } }], 2);
   w.initGroupSourceControls();
   w.divs[1].wholesel.dataset.lastTerminal = '0';
   fire(w, 1, 255);
@@ -264,3 +262,6 @@ process.exit(failed ? 1 : 0);
   n.initGroupSourceControls();
   ok(n.divs[1].ctlsel.value === '0', 'negative control: an in-range group source is kept');
 })();
+
+console.log(failed ? failed + ' FAILED' : 'all passed');
+process.exit(failed ? 1 : 0);
