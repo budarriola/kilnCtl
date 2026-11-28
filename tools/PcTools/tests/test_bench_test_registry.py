@@ -60,7 +60,12 @@ class SuiteTest(unittest.TestCase):
             self.assertIsNotNone(R.get_case(cid).judge, f"{cid} has no judge function wired")
 
     def test_full_suite_covers_every_registered_id(self):
-        self.assertEqual(set(R.SUITES["full"]), set(R.REGISTRY.keys()))
+        """Every registered case is in "full" except the release suite's
+        RL-* phases, which run only as their own ordered, confirm-gated set
+        (cases_release.py; test_rl_ids_only_in_release_suite pins that)."""
+        release = set(R.SUITES.get("release", []))
+        self.assertTrue(release, "release suite not registered")
+        self.assertEqual(set(R.SUITES["full"]), set(R.REGISTRY.keys()) - release)
 
     def test_web_and_lcd_suites_match_their_prefix(self):
         self.assertTrue(all(c.startswith("WEB-") for c in R.SUITES["web"]))
