@@ -137,7 +137,8 @@ bool thermo_reading_ok(const MAX31856Reading *r)
 {
     if (!r) return false;
     bool too_old = r->continuous && (r->age_ms > MAX31856_CONTROL_MAX_AGE_MS);
-    return !r->spi_failed && !isnan(r->tc_temperature_c) && !too_old;
+    bool fault_bits_bad = (r->fault_status & (0x01u | 0x02u | 0x40u)) != 0;
+    return !r->spi_failed && !isnan(r->tc_temperature_c) && !fault_bits_bad && !too_old;
 }
 float thermo_zone_raw_from_readings(const MAX31856Reading *readings, size_t count, uint8_t thermo_mask,
                                     bool *out_valid)
@@ -726,7 +727,6 @@ static void test_context_zone_blocks_review_lows(void)
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
     TEST_CHECK(ctx.zones[0].sample_counter == 1u, "LOW-3: one age-expired channel in the mask -> counter holds");
-    s_stub_readings[1].continuous = false;
     s_stub_readings[1].age_ms = 0u;
     /* F1: a .stale flag (no new conversion for this reader) with a fresh age keeps the counter advancing. */
     s_stub_readings[1].stale = true;
@@ -744,7 +744,6 @@ static void test_context_zone_blocks_review_lows(void)
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
     TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "LOW: an age-expired channel -> MEASURED_VALID clear");
-    s_stub_readings[0].continuous = false;
     s_stub_readings[0].age_ms = 0u;
     s_stub_readings[0].stale = true;
     safety_build_and_send_context(&link);
@@ -757,6 +756,35 @@ static void test_context_zone_blocks_review_lows(void)
     memset(&ctx, 0, sizeof(ctx));
     (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
     TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "LOW control: fresh channel -> MEASURED_VALID");
+    /* ZR-04: fault 0x01 (OPEN) is not ok in the real thermo_reading_ok -> no MEASURED_VALID. */
+    s_stub_readings[0].fault_status = 0x01u;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "ZR-04: OPEN fault -> MEASURED_VALID clear");
+    s_stub_readings[0].fault_status = 0u;
+    /* ZR-05: a non-continuous channel is fresh only when !stale. */
+    s_stub_readings[0].continuous = false;
+    s_stub_readings[0].stale = true;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(!(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID), "ZR-05: stale one-shot -> MEASURED_VALID clear");
+        TEST_CHECK(link.context_sample_counter[0] == before, "ZR-05: stale one-shot -> counter holds");
+    }
+    s_stub_readings[0].stale = false;
+    {
+        uint8_t before = link.context_sample_counter[0];
+        safety_build_and_send_context(&link);
+        memset(&ctx, 0, sizeof(ctx));
+        (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+        TEST_CHECK(ctx.zones[0].flags & KILNLINK_ZONE_FLAG_MEASURED_VALID, "ZR-05: non-stale one-shot -> MEASURED_VALID");
+        TEST_CHECK(link.context_sample_counter[0] == (uint8_t)(before + 1u), "ZR-05: non-stale one-shot -> counter advances");
+    }
+    s_stub_readings[0].continuous = false;
+    s_stub_readings[1].continuous = false;
 
     link.context_sample_counter[0] = 1u; /* back to the value the LOW-3 checks above left */
     /* LOW-4: mask 0x06 where channel 1 has no reading: the channel that does have one supplies the fault. */
