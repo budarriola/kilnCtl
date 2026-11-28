@@ -9,12 +9,15 @@
 // available, same "pull the pure logic out where the RTOS-shaped wrapper
 // cannot be host-tested" reasoning link_frame.c's own functions already rely
 // on.
+#include <stdlib.h>
 #include <string.h>
 
 #include "test_common.h"
 #include "../src/snapshots.h"
 #include "kilnlink/kilnlink_context.h"
 #include "kilnlink/kilnlink_version.h"
+#include "../src/config_params.h"
+#include "../src/config_store.h"
 
 static context_snapshot_t empty_context(void)
 {
@@ -240,6 +243,56 @@ static void test_reduce_zones_safety_tc_s2_only(void)
     ctx.zones[0].flags = CONTEXT_ZONE_FLAG_SOURCE_SAFETY_TC;
     context_reduce_zones(&ctx, 800.0f, &count, &max_setpoint, &nearest, &s2only);
     TEST_CHECK(s2only == 0 && max_setpoint == 800.0f, "inactive J7 zone ignored");
+}
+
+static void test_zone_relay_on_v19_vs_legacy(void)
+{
+    TEST_SECTION("context_zone_relay_on -- WP-B4 per-zone RELAY_ON only from a v19 peer");
+    context_snapshot_t ctx = empty_context();
+    ctx.valid = true;
+    ctx.zone_count = 2;
+    ctx.relay_now_mask = 0x01u; /* relay 0 on */
+    ctx.zones[0] = make_zone(0, CONTEXT_ZONE_FLAG_ACTIVE, 500.0f, 400.0f);
+    ctx.zones[1] = make_zone(1, CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_RELAY_ON, 500.0f, 400.0f);
+    ctx.per_zone_relay_flag = false;
+    TEST_CHECK(context_zone_relay_on(&ctx, 0) && !context_zone_relay_on(&ctx, 1) && !context_zone_relay_on(&ctx, 2),
+               "legacy peer: relay_now_mask bit z");
+    ctx.per_zone_relay_flag = true;
+    TEST_CHECK(!context_zone_relay_on(&ctx, 0) && context_zone_relay_on(&ctx, 1) && !context_zone_relay_on(&ctx, 2),
+               "v19 peer: per-zone flag (relay_now_mask ignored, absent zone off)");
+    ctx.valid = false;
+    TEST_CHECK(!context_zone_relay_on(&ctx, 1) && !context_zone_relay_on(NULL, 0), "no valid context -> false");
+}
+
+static void test_ct_channel_map_accepts_relay_3(void)
+{
+    TEST_SECTION("B3: ct_channel_map accepts relay ids 0..3, rejects 4");
+    config_store_record_t rec;
+    config_store_default(&rec);
+    kilnlink_param_value_t v;
+    memset(&v, 0, sizeof v);
+    v.u8_val = 3u;
+    TEST_CHECK(config_params_set(&rec, 0x0106u, KILNLINK_PARAM_TYPE_U8, v) && rec.ct_channel_map[0] == 3u,
+               "relay id 3 accepted");
+    v.u8_val = 4u;
+    TEST_CHECK(!config_params_set(&rec, 0x0107u, KILNLINK_PARAM_TYPE_U8, v), "relay id 4 rejected");
+}
+
+static void test_wiring_scans_b3_b4(void)
+{
+    TEST_SECTION("B3/B4 wiring: safety_core relay ids and per-zone helper, link_task v19 gate");
+    static const char *sc[] = {"../src/tasks/safety_core.c", "src/tasks/safety_core.c",
+                               "firmware/SaftyFW/src/tasks/safety_core.c"};
+    char *t = test_read_source_anchored(__FILE__, sc[0], sc, 3);
+    TEST_CHECK(t && strstr(t, "if (relay_id < 4u)") != NULL, "safety_core accepts relay ids 0..3");
+    TEST_CHECK(t && strstr(t, "context_zone_relay_on(&ctx, z)") != NULL, "safety_core per-zone uses context_zone_relay_on");
+    free(t);
+    static const char *lt[] = {"../src/tasks/link_task.c", "src/tasks/link_task.c",
+                               "firmware/SaftyFW/src/tasks/link_task.c"};
+    t = test_read_source_anchored(__FILE__, lt[0], lt, 3);
+    TEST_CHECK(t && strstr(t, "s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC") != NULL,
+               "link_task gates the per-zone flag on peer protocol >= 19");
+    free(t);
 }
 
 static void test_reduce_zones_overrun_zone_count_clamped(void)
@@ -750,6 +803,9 @@ void run_test_snapshots(void)
     test_reduce_zones_null_outputs_no_crash();
     test_reduce_zones_overrun_zone_count_clamped();
     test_reduce_zones_safety_tc_s2_only();
+    test_zone_relay_on_v19_vs_legacy();
+    test_ct_channel_map_accepts_relay_3();
+    test_wiring_scans_b3_b4();
 
     test_current_any_present_all_false();
     test_current_any_present_one_channel_true();

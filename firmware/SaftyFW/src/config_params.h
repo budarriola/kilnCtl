@@ -185,7 +185,7 @@ bool config_params_set(config_store_record_t *rec, uint16_t id, uint8_t type,
 #define CONFIG_PARAMS_MAX_POWER_W_MAX 1.0e6f         /* max_expected_power_w */
 #define CONFIG_PARAMS_CJ_WARN_ABS_MAX_C 150.0f       /* |cj_warn_c| */
 #define CONFIG_PARAMS_TC_EXPECTED_OFFSET_ABS_MAX_C 500.0f
-#define CONFIG_PARAMS_CT_CHANNEL_MAP_MAX 2u          /* relay/zone id 0..2 */
+#define CONFIG_PARAMS_CT_CHANNEL_MAP_MAX 3u          /* relay id 0..3 (any relay may drive any zone, WP B3) */
 #define CONFIG_PARAMS_ZERO_COUNTS_MAX 4095u          /* 12-bit ADC */
 #define CONFIG_PARAMS_CORRELATION_WINDOW_MAX_S 3600u /* default 150 */
 #define CONFIG_PARAMS_POWER_WINDOW_MAX_S 3600u       /* default 120 */

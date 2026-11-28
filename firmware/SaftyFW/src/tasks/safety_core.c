@@ -1308,7 +1308,7 @@ static safety_guard_input_t safety_core_build_input(void)
     if (context_valid && (cfg_rec.fields_set & CONFIG_STORE_SET_CT_CHANNEL_MAP) != 0u) {
         for (unsigned ch = 0; ch < 3; ch++) {
             uint8_t relay_id = cfg_rec.ct_channel_map[ch];
-            if (relay_id < 3u) {
+            if (relay_id < 4u) { /* WP B3: relay ids 0..3 (relay_now_mask bits 0..3) */
                 relay_commanded_now_for_ct[ch] = (ctx.relay_now_mask & (1u << relay_id)) != 0u;
             }
         }
@@ -1325,7 +1325,7 @@ static safety_guard_input_t safety_core_build_input(void)
     bool relay_commanded_now_for_zone[3] = { false, false, false };
     if (context_valid) {
         for (unsigned z = 0; z < 3; z++) {
-            relay_commanded_now_for_zone[z] = (ctx.relay_now_mask & (1u << z)) != 0u;
+            relay_commanded_now_for_zone[z] = context_zone_relay_on(&ctx, z); /* WP-B4 */
         }
     }
 

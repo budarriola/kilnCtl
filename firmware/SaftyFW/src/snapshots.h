@@ -154,7 +154,34 @@ typedef struct {
     uint8_t  recent_window_s;
     uint8_t  zone_count; /* 0..CONTEXT_SNAPSHOT_MAX_ZONES */
     context_zone_t zones[CONTEXT_SNAPSHOT_MAX_ZONES];
+    /* Protocol 19 (WP-B4): true only when the sending ESP announced a protocol >= 19, i.e. each
+     * zone entry's RELAY_ON flag means "a relay in this zone's relay_mask is on". Set by
+     * link_task, not on the wire. false = legacy relay_now_mask & (1u << zone). */
+    bool per_zone_relay_flag;
 } context_snapshot_t;
+
+// Per-zone "commanded on now" for zone index `zone` (S14/S15 summed topology). v19 peer: the zone
+// entry's RELAY_ON flag (false when the zone has no entry). Otherwise, or without a valid
+// context: relay_now_mask bit `zone` as before.
+static inline bool context_zone_relay_on(const context_snapshot_t *ctx, unsigned zone)
+{
+    if (ctx == NULL || !ctx->valid) {
+        return false;
+    }
+    if (!ctx->per_zone_relay_flag) {
+        return (ctx->relay_now_mask & (1u << zone)) != 0u;
+    }
+    uint8_t n = ctx->zone_count;
+    if (n > CONTEXT_SNAPSHOT_MAX_ZONES) {
+        n = CONTEXT_SNAPSHOT_MAX_ZONES;
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        if (ctx->zones[i].zone_index == zone) {
+            return (ctx->zones[i].flags & CONTEXT_ZONE_FLAG_RELAY_ON) != 0u;
+        }
+    }
+    return false;
+}
 
 // --- Pure reduction helpers -------------------------------------------------
 // safety_core.c (src/tasks/safety_core.c) needs these to turn the raw structs

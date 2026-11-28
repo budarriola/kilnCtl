@@ -1383,6 +1383,8 @@ static void link_task_handle_push_context(const kilnlink_frame_t *frame)
     // one field only the caller can fill in, same split thermo_task.c uses
     // for its own snapshot's timestamp.
     snap.timestamp_ms = to_ms_since_boot(get_absolute_time());
+    // WP-B4: per-zone RELAY_ON is meaningful only from a peer known to be protocol >= 19.
+    snap.per_zone_relay_flag = (s_peer_announce.version >= KILNLINK_PROTOCOL_VERSION_ZONE_SAFETY_TC);
 
     // boot_id change detection (LINK_PROTOCOL.md section 4: "the Pico resets
     // every correlation window" on a boot_id change). Tracking the change is
@@ -3728,6 +3730,7 @@ bool link_task_get_context_snapshot(context_snapshot_t *out)
     out->relay_recent_mask = 0;
     out->recent_window_s = 0;
     out->zone_count = 0;
+    out->per_zone_relay_flag = false;
 
     if (!s_context_lock || !s_context_published) {
         return false;
