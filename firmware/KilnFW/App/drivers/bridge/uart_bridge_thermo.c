@@ -97,10 +97,18 @@ static size_t thermo_build_read_payload(uint8_t chan_mask, uint8_t *out)
         }
         MAX31856Reading reading;
         (void)thermo_owner_command_read(ch, &reading);
-        /* Zone i <-> channel i (zones_http.h). Firmware-applied calibration
-         * now reaches every consumer, per TODO.md section 3 -- the UART
-         * bridge was the one documented holdout. */
-        reading.tc_temperature_c = zones_config_apply_cal(ch, reading.tc_temperature_c);
+        /* A5/A6: calibrate with the offset of the zone whose mask is exactly this channel (any zone
+         * may read any channel); a channel no single-channel zone reads is returned raw. */
+        for (uint8_t zi = 0; zi < 8u; zi++) {
+            uint8_t zmask = 0;
+            if (!zones_config_get_thermo_mask(zi, &zmask)) {
+                break;
+            }
+            if (zmask == (uint8_t)(1u << ch)) {
+                reading.tc_temperature_c = zones_config_apply_cal(zi, reading.tc_temperature_c);
+                break;
+            }
+        }
         thermo_put_record(&out[o], ch, &reading);
         o += 12;
         count++;

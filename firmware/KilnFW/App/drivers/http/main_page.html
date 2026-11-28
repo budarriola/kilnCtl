@@ -548,11 +548,10 @@ const SERIES_COLORS = { duty: '#888', plan: '#96c', guard: '#c22' };
 // /api/status -- it's derived from zonesCache (loaded once by loadZones(),
 // below), specifically each zone's thermo_mask (which channels feed it) and
 // relay_mask (which relays it drives). Both fields use the same "bit b =
-// channel/relay number b" convention the migration code and the /api/status
-// relay loop already rely on: zones_http.c's v3->v4 migration seeds a
-// zone's thermo_mask as `1u << i` for zone index i (zones_http.c, comment
-// on migrate_zones_cfg_v1_to_current), the exact same i this page's own
-// `channel` field carries (MAX31856.h: "channel; /* 0..2, as used on the
+// channel/relay number b" convention. A5/A6: any zone may read any channel 0..2 in any order, and
+// thermo_mask bit 3 is the safety processor's J7 thermocouple, which is not a MAX31856 channel row
+// here, so a J7-only zone never claims a channel below. The join is by mask bit, never zone index == channel,
+// against the `channel` field this page's own rows carry (MAX31856.h: "channel; /* 0..2, as used on the
 // wire */", copied into dashboard_channel_status_t verbatim in
 // dashboard_http.c); and dashboard_http.c's status_get_handler emits
 // "relays" as `{"relay": relay, ...}` for `relay` running 1..KILN_IO_RELAY_COUNT

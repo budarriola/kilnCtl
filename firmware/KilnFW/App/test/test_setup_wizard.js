@@ -1536,6 +1536,18 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(!/\n\s*renderStep7\(\);/.test(calBlock.slice(0, calBlock.indexOf('FAILED: '))), 'WZ-08: CT cal Apply success does not re-render step 7');
 })();
 
+// A5: J7 (thermo_mask bit 3) choice in step 2: present, exclusive, kept by the reader, named in errors.
+(function testWizardJ7() {
+  const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
+  const ctx = loadPageScript(noopFetch);
+  assert(/class="s2j7"/.test(src) && /Safety thermocouple \(J7\)/.test(src), 'A5: step 2 offers the J7 choice');
+  assert(/share one sensor/.test(src), 'A5: step 2 J7 shows the shared-sensor warning');
+  assert(/\.s2j7:checked'\)\) mask = 8/.test(src), 'A5: step 2 reader keeps J7 as exactly bit 3');
+  const j7twice = ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 8 }]);
+  assert(!j7twice.valid && /J7/.test(j7twice.errors.join(' ')), 'A5: two J7 zones refused, J7 named');
+  assert(ctx.validateStep2(2, [{ thermo_mask: 8 }, { thermo_mask: 1 }]).valid, 'A5: J7 plus a channel is valid');
+})();
+
 Promise.resolve().then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');

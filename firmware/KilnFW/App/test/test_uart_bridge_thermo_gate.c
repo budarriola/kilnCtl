@@ -74,10 +74,34 @@ static void test_source_consults_gate(void)
     TEST_CHECK(sw != NULL && gate != NULL && gate < sw, "gate must run before the dispatch switch");
 }
 
+/* A5/A6: per-channel calibration must find the zone through the masks, never zone == channel. */
+static void test_cal_not_keyed_by_channel(void)
+{
+    const char *files[2] = { "../drivers/bridge/uart_bridge_thermo.c", "../drivers/http/dashboard_http.c" };
+    for (int k = 0; k < 2; k++) {
+        char *path = test_resolve_from_here(__FILE__, files[k]);
+        FILE *f = path ? fopen(path, "rb") : NULL;
+        TEST_CHECK(f != NULL, "could not open source for the cal-keying scan");
+        if (!f) { free(path); continue; }
+        static char buf[512 * 1024];
+        size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+        free(path);
+        TEST_CHECK(strstr(buf, "zones_config_apply_cal(ch,") == NULL &&
+                   strstr(buf, "zones_config_apply_cal(r->channel,") == NULL,
+                   "calibration must not use the channel as a zone index");
+        TEST_CHECK(strstr(buf, "zones_config_get_thermo_mask(r->channel,") == NULL &&
+                   strstr(buf, "zones_config_get_thermo_mask(ch,") == NULL,
+                   "thermo_mask must not be read with a channel as the zone index");
+    }
+}
+
 int main(void)
 {
     test_gate();
     test_source_consults_gate();
+    test_cal_not_keyed_by_channel();
     printf("test_uart_bridge_thermo_gate: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

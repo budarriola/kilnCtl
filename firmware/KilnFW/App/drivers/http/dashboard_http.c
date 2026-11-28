@@ -240,17 +240,28 @@ void dashboard_get_status(dashboard_status_t *out)
         bool valid = !r->spi_failed && !isnan(r->tc_temperature_c);
         /* NaN has no valid JSON literal -- report 0 alongside valid:false
          * rather than emit invalid JSON or a string that breaks a naive
-         * client-side parseFloat(). Calibration applied here (zone i <->
-         * channel i, per zones_http.h) -- see zones_config_apply_cal()'s
+         * client-side parseFloat(). Calibration applied here through the
+         * zone whose mask names this channel (below) -- see zones_config_apply_cal()'s
          * doc comment for the UART-bridge-side scope gap this leaves. */
-        /* AUDIT_THERMOCOUPLE LOW-2: calibrate only when zone == channel reads
+        /* AUDIT_THERMOCOUPLE LOW-2: calibrate only when the zone that reads
          * exactly this channel; with a non-identity thermo_mask the value is
          * shown raw rather than with another zone's offset. */
-        uint8_t zone_tmask = 0;
-        bool cal_ok = zones_config_get_thermo_mask(r->channel, &zone_tmask) &&
-                      thermo_channel_cal_applies(r->channel, zone_tmask);
+        /* A5/A6: the zone that reads this channel is found through the masks (any zone may read any
+         * channel), never assumed to be zone == channel. */
+        uint8_t cal_zone = 0;
+        bool cal_ok = false;
+        for (uint8_t zi = 0; zi < 8u && !cal_ok; zi++) {
+            uint8_t zone_tmask = 0;
+            if (!zones_config_get_thermo_mask(zi, &zone_tmask)) {
+                break;
+            }
+            if (thermo_channel_cal_applies(r->channel, zone_tmask)) {
+                cal_zone = zi;
+                cal_ok = true;
+            }
+        }
         float temp = isnan(r->tc_temperature_c) ? 0.0f
-                     : (cal_ok ? zones_config_apply_cal(r->channel, r->tc_temperature_c) : r->tc_temperature_c);
+                     : (cal_ok ? zones_config_apply_cal(cal_zone, r->tc_temperature_c) : r->tc_temperature_c);
         float cj = isnan(r->cj_temperature_c) ? 0.0f : r->cj_temperature_c;
         out->channels[i].channel = r->channel;
         out->channels[i].temp_c = temp;

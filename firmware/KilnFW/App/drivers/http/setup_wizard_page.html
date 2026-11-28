@@ -651,7 +651,7 @@ function validateStep2(thermoCount, zones) {
       if (both) {
         var shch = 0;
         while (!((both >> shch) & 1)) shch++;
-        errors.push('Thermocouple ' + shch + ' is assigned to zone ' + a + ' and zone ' + b + '.');
+        errors.push('Thermocouple ' + (shch === 3 ? 'J7' : shch) + ' is assigned to zone ' + a + ' and zone ' + b + '.');
         return { valid: false, errors: errors };
       }
     }
@@ -2094,13 +2094,31 @@ function renderStep1() {
  * gate. ---- */
 var step2Poll = null;
 
+function s2ChanTick(cb) {
+  var card = cb.closest('.zonecard');
+  if (cb.checked && card) card.querySelectorAll('.s2j7').forEach(function (o) { o.checked = false; });
+}
+function s2J7Tick(cb) {
+  var card = cb.closest('.zonecard');
+  if (!cb.checked) return;
+  if (card) card.querySelectorAll('.s2chan').forEach(function (o) { o.checked = false; });
+  document.querySelectorAll('#stepBody2 .s2j7').forEach(function (o) { if (o !== cb) o.checked = false; });
+}
+
 function step2ZoneRowHtml(i, z) {
   var bits = '';
   for (var ch = 0; ch < THERMO_COUNT_MAX; ch++) {
     var checked = (z.thermo_mask & (1 << ch)) ? ' checked' : '';
     bits += '<label><input type="checkbox" class="s2chan" data-zone="' + i + '" data-ch="' + ch + '"' +
-      checked + '> Ch ' + ch + '</label>';
+      checked + ' onchange="s2ChanTick(this)"> Ch ' + ch + '</label>';
   }
+  /* ZONE_SENSOR_RELAY_FLEX_PLAN A5: the safety processor's J7 thermocouple (thermo_mask bit 3) as
+   * this zone's sensor. Exclusive with the channel boxes and with every other zone's J7 box. */
+  bits += '<label class="j7opt"><input type="checkbox" class="s2j7" data-zone="' + i + '"' +
+    ((z.thermo_mask & 8) ? ' checked' : '') + ' onchange="s2J7Tick(this)"> Safety thermocouple (J7)</label>' +
+    '<div class="hint j7warn">Control and the safety processor\'s over-temperature check then read the same ' +
+    'sensor (this zone\'s control and the safety check share one sensor), so a fault in it affects both. ' +
+    'Needs safety processor firmware v19 or later.</div>';
   var commissioned = isZoneCommissioned(z);
   var badge = commissioned ? '<span class="badge badge-ok">limits set</span>' :
     '<span class="badge badge-warn">limits NOT SET (step 7)</span>';
@@ -2128,6 +2146,7 @@ function step2ReadCurrentZones(thermoCount, existingZones) {
     if (!card) { zones.push(existingZones[i] || {}); continue; }
     var mask = 0;
     card.querySelectorAll('.s2chan:checked').forEach(function (cb) { mask |= (1 << parseInt(cb.dataset.ch, 10)); });
+    if (card.querySelector('.s2j7:checked')) mask = 8; /* J7 is exclusive with channels */
     var name = card.querySelector('.s2name').value;
     var prev = existingZones[i] || {};
     zones.push({ name: name, thermo_mask: mask, max_temp_c: prev.max_temp_c, max_ramp_c_per_hr: prev.max_ramp_c_per_hr });
