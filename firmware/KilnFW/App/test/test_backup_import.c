@@ -3514,6 +3514,7 @@ static void test_ot01_backup_restore_normalises_j7_tc_links(void)
                "J7 zone's own tc source committed as CUSTOM");
     TEST_CHECK(s_writes[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
                "link naming the J7 zone committed as CUSTOM");
+}
 
 /* OT-01 review L3: a dry run on a never-configured board shows the "board topology" line. */
 static void test_ot01_dry_run_shows_topology_line(void)
