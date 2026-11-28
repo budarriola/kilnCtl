@@ -390,6 +390,7 @@ class TwoSlotTest(unittest.TestCase):
         self.assertFalse(p2.vector_table_ok(segs(0x20042001, 0x10000201)))
         self.assertFalse(p2.vector_table_ok(segs(0x1FFFFFFF, 0x10000201)))
         self.assertFalse(p2.vector_table_ok(segs(0x20041F00, 0x10010001)))
+        self.assertFalse(p2.vector_table_ok(segs(0x20041F00, 0x10000200)))
         self.assertFalse(p2.vector_table_ok([p2.Segment(0x10000000, bytes(0x100))]))
 
     def test_commit_mismatch_between_elfs_refuses_even_with_allow_stale(self):
