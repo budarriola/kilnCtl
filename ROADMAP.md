@@ -1920,6 +1920,18 @@ Owner instruction, 2026-09-21.
 - [ ] FD-05: Pico trip history, last 16 trips, kept on the ESP. Queued.
 - [x] Each shipping build's ELF is archived to firmware/KilnFW/elf_archive: flash_firmware at flash, make_release via tools/archive_release_elf.py; diag_bundle unpack matches dump_elf_sha and reports a missing ELF.
 
+## Zone sensor and relay flexibility (owner 2026-11-27)
+
+Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded in).
+
+- [ ] WP-0: kilnlink protocol 19, `KILNLINK_ZONE_FLAG_SOURCE_SAFETY_TC`, Pico S2 setpoint rule.
+- [ ] A1-A4: a zone may use the Pico's J7 safety thermocouple (virtual channel 3, cal pass-through, J7 entry sent not-working to the Pico).
+- [ ] A5: UI, LCD and docs for J7 zones.
+- [ ] B1+B5: refuse two zones sharing a relay; zones page labels and K4 note.
+- [ ] B2: ESP CT sweep derives ownership per relay.
+- [ ] B3: Pico CT ownership accepts relay ids 0..3.
+- [ ] B4: per-zone RELAY_ON from the hardware shadow; Pico uses it from v19 peers.
+
 ## Future work — KilnFW PC-link command acknowledgement
 
 **CLOSED**, moved out of this file 2026-08-24, closed in the owning doc
