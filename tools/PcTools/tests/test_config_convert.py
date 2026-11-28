@@ -406,7 +406,7 @@ def _build_v3_golden_nontrivial():
     buf[18] = 2  # tc_placement_mode
     struct.pack_into("<f", buf, 19, 999.5)  # abs_max_temp_c
     buf[23] = 0x0A  # tc_type -- out of range (> CONFIG_STORE_TC_TYPE_MAX_REAL=7), must clamp to default 3
-    buf[24:27] = bytes([11, 22, 33])  # ct_channel_map (no clamp defined for this field)
+    buf[24:27] = bytes([3, 2, 1])  # ct_channel_map (no clamp defined for this field)
     buf[27] = 1  # calibration_missing
     struct.pack_into("<f", buf, 28, 123.25)  # firing_margin_c
     struct.pack_into("<f", buf, 32, 45.75)  # overshoot_margin_c
@@ -495,7 +495,7 @@ def _build_v3_golden_nontrivial():
         "format_version": 3, "seq": 0x01020304, "fields_set": normalized_fields_set,
         "tc_source": 7, "borrowed_zone_index": 5, "tc_placement_mode": 2, "abs_max_temp_c": 999.5,
         "tc_type": 0x03,  # clamped from the out-of-range 0x0A
-        "ct_channel_map": [11, 22, 33], "calibration_missing": True,
+        "ct_channel_map": [3, 2, 1], "calibration_missing": True,
         "firing_margin_c": 123.25, "overshoot_margin_c": 45.75, "overshoot_time_s": 777,
         "max_rate_c_per_min": 12.125, "rate_window_s": 61, "blind_grace_s": 62, "frozen_window_s": 603,
         "tc_disagreement_c": 201.5, "tc_disagreement_time_s": 301, "tc_expected_offset_c": 1.5,
@@ -1083,3 +1083,10 @@ def test_cli_bad_input_reports_error(tmp_path, capsys):
     rc = cc.main([str(bad), "--to-version", "1", "--quiet"])
     assert rc == 1
     assert "error" in capsys.readouterr().err
+
+
+def test_encode_safety_config_v3_rejects_out_of_range_ct_channel_map():
+    fields = cc.safety_config_default_fields()
+    fields["ct_channel_map"] = [0, 1, 4]
+    with pytest.raises(ValueError, match="relay ids 0..3"):
+        cc.encode_safety_config_v3(fields)
