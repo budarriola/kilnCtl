@@ -868,7 +868,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
     if (strict) {
         /* Tolerant (load) mode skips this: a stored overlap was legal before B1 and must still load. */
         /* err_reason must outlive this call, so this one caller keeps a buffer of its own. */
-        static char s_validate_overlap[96];
+        static EXT_RAM_BSS_ATTR char s_validate_overlap[96];
         const char *overlap = zones_config_json_load_conflict_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
         if (overlap != NULL) {
             *err_reason = overlap;
