@@ -3604,6 +3604,10 @@ bool zones_config_json_settings_source_chain_has_cycle(const zone_cfg_t zones[MA
  * index-order-independence argument. */
 void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const char *partition);
 
+/* OT-01: rewrite any SRC_GROUP_TC source naming (or owned by) a J7 zone to CUSTOM; tc_type kept.
+ * Also run first by the cycle normaliser above (load path). */
+void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_count);
+
 /* Parses one application/x-www-form-urlencoded field from `body`: `key`'s
  * value must be present, parse entirely as a base-10 integer (trailing
  * garbage after a valid numeric prefix is refused, not truncated), and fall

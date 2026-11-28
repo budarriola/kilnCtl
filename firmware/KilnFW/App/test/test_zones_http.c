@@ -4310,6 +4310,64 @@ static void test_j7_peer_pre19_refused_on_save_tolerated_on_load(void)
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
+// OT-01: a tc-group source must never name a J7 zone (its tc type lives on the Pico); J7 zone's own tc source is CUSTOM.
+#define OT01_BODY(M0, EXTRA0, EXTRA1) \
+    "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=" M0 "&" \
+    "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
+    "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
+    "z0_settings_source=255" EXTRA0 "&" \
+    "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&" \
+    "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
+    "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
+    "z1_settings_source=255" EXTRA1
+static void test_ot01_tc_source_never_names_j7_zone(void)
+{
+    TEST_SECTION("OT-01: POST commits a tc source naming a J7 zone as CUSTOM, keeps own tc_type");
+    seed_two_zone_pid_baseline();
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: save accepted");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: tc source to J7 zone rewritten to CUSTOM");
+    TEST_CHECK(s_zones.cfg.zones[1].tc_type == 5, "OT-01: zone's own tc_type kept");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: cycle through a J7 zone is not refused");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM &&
+                   s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: J7 cycle collapsed to CUSTOM both");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0,
+               "OT-01: non-J7 source untouched");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_control=0"));
+    TEST_CHECK(s_test_ok_called && s_zones.cfg.zones[1].settings_source[SRC_GROUP_CONTROL] == 0,
+               "OT-01: other groups pointing at a J7 zone untouched");
+    zones_config_json_set_j7_peer_provider(NULL);
+
+    TEST_SECTION("OT-01: load-path normalisation of a stored bad pointer");
+    zones_cfg_t c;
+    memset(&c, 0, sizeof(c));
+    c.thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c.zones[0].thermo_mask = THERMO_MASK_SAFETY_TC;
+    c.zones[1].thermo_mask = 0x02u;
+    c.zones[1].tc_type = 5;
+    c.zones[1].settings_source[SRC_GROUP_TC] = 0;
+    c.zones[1].settings_source[SRC_GROUP_CONTROL] = 0;
+    zones_config_json_normalize_settings_source_cycles(&c, "test:ot01");
+    TEST_CHECK(c.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM && c.zones[1].tc_type == 5,
+               "OT-01: load normalises tc pointer, keeps tc_type");
+    TEST_CHECK(c.zones[1].settings_source[SRC_GROUP_CONTROL] == 0, "OT-01: load leaves other groups alone");
+}
+
 // OT-01 M1/L2: the restore validate and setter tolerate a legacy mask, the strict ones do not.
 static void test_ot01_restore_validate_and_setter_tolerate_legacy_mask(void)
 {
@@ -16002,6 +16060,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_stored_relay_overlap_loads_and_flags();
     test_nvs_load_from_stored_thermo_masks_loads_as_saved();
     test_j7_peer_pre19_refused_on_save_tolerated_on_load();
+    test_ot01_tc_source_never_names_j7_zone();
     test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();

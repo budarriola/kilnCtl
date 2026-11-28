@@ -512,6 +512,8 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * still bounded out of this walk on principle, since that live value was
      * not part of this submission either, but the "reads back as 0" premise
      * would be wrong if repeated as a reason.) */
+    /* OT-01: no tc-group source may name a J7 zone (normalised before the cycle check). */
+    zones_config_json_normalize_tc_source_j7(tmp->zones, tmp->thermo_count);
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {
         for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
             if (zones_config_json_settings_source_chain_has_cycle(tmp->zones, group, i, tmp->thermo_count)) {

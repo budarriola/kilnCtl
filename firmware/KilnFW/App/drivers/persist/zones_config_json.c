@@ -130,9 +130,26 @@ bool zones_config_json_settings_source_chain_has_cycle(const zone_cfg_t zones[MA
  * link at a time is guaranteed to terminate within MAX31856_CHANNEL_COUNT
  * passes since each pass strictly shrinks the number of zones still
  * mid-chain. */
+/* OT-01: a J7 zone's thermocouple is typed on the Pico, so no zone may inherit its tc group from
+ * a J7 zone, and a J7 zone's own tc source is CUSTOM. Rewrites to CUSTOM, never touches tc_type. */
+void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_count)
+{
+    if (thermo_count > MAX31856_CHANNEL_COUNT) {
+        thermo_count = MAX31856_CHANNEL_COUNT;
+    }
+    for (uint8_t i = 0; i < thermo_count; i++) {
+        uint8_t src = zones[i].settings_source[SRC_GROUP_TC];
+        if (zones_thermo_mask_is_safety_tc(zones[i].thermo_mask) ||
+            (src < thermo_count && zones_thermo_mask_is_safety_tc(zones[src].thermo_mask))) {
+            zones[i].settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+}
+
 void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const char *partition)
 {
     uint8_t thermo_count = cfg->thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cfg->thermo_count;
+    zones_config_json_normalize_tc_source_j7(cfg->zones, thermo_count);
     /* Each of the SRC_GROUP_COUNT groups has its own, entirely independent
      * chain -- a cycle in one group says nothing about any other -- so this
      * whole walk-and-collapse runs once per group. */

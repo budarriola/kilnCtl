@@ -3033,6 +3033,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     {
     uint8_t import_thermo_count = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
                                                                              : cand.thermo_count;
+    zones_config_json_normalize_tc_source_j7(cand.zones, import_thermo_count); /* OT-01 */
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {
         for (uint8_t i = 0; i < import_thermo_count; i++) {
             if (zones_config_json_settings_source_chain_has_cycle(cand.zones, group, i, import_thermo_count)) {
