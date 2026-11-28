@@ -891,7 +891,7 @@ static void max31856_start_discard(MAX31856Class *ch, uint8_t other_cr0, uint8_t
     uint32_t ms = a > b ? a : b;
     /* ZR-43: round the conversion time up to whole ticks and add one: the current
      * tick is partly gone, so plain truncation can be a full tick short. */
-    uint32_t ticks = (ms + (uint32_t)portTICK_PERIOD_MS - 1u) / (uint32_t)portTICK_PERIOD_MS + 1u;
+    uint32_t ticks = max31856_discard_ticks(ms, (uint32_t)portTICK_PERIOD_MS);
     TickType_t until = xTaskGetTickCount() + (TickType_t)ticks;
     /* ZR-42: an open window is never shortened by a later, shorter one. */
     if (!ch->discard_active || (int32_t)(until - ch->discard_until_tick) > 0) {
@@ -1785,6 +1785,7 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
     const uint8_t rr = (uint8_t)(reg & 0x7Fu);
     const uint8_t old_cr0 = ch->cr0_shadow;
     const uint8_t old_cr1 = ch->cr1_shadow;
+    const bool was_pending = ch->result_pending; /* ZR-47: a one-shot may be in flight with CMODE off */
     if (rr == MAX31856_REG_CR0 && (value & MAX31856_CR0_ONESHOT)) {
         /* ZR-46: same window check and DRDY-releasing dummy read as trigger_one_shot. */
         if (max31856_discard_before_deadline(ch)) {
@@ -1817,6 +1818,9 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
                 break;
             case MAX31856_REG_CR1:
                 ch->cr1_shadow = value;
+                if (value != old_cr1) {
+                    ch->has_good_result = false; /* ZR-51: as configure does (ZR-20) */
+                }
                 break;
             case MAX31856_REG_MASK:
                 ch->mask_shadow = value;
@@ -1827,9 +1831,10 @@ esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value)
         /* ZR-46: a CR1 write, or a CR0 write that changes the config while
          * converting, can leave an old-config conversion in flight: open the
          * discard window like configure does (OLD config as the other side). */
-        const uint8_t cr0_ign = (uint8_t)(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR);
+        /* ZR-50: CMODE/ONESHOT toggles alone are not a config change. */
+        const uint8_t cr0_ign = (uint8_t)(MAX31856_CR0_ONESHOT | MAX31856_CR0_FAULTCLR | MAX31856_CR0_CMODE);
         const bool cr0_changed = ((old_cr0 ^ ch->cr0_shadow) & (uint8_t)~cr0_ign) != 0u;
-        const bool converting = ((old_cr0 | ch->cr0_shadow) & MAX31856_CR0_CMODE) != 0u;
+        const bool converting = ((old_cr0 | ch->cr0_shadow) & MAX31856_CR0_CMODE) != 0u || was_pending;
         if ((rr == MAX31856_REG_CR1 && value != old_cr1 && converting) ||
             (rr == MAX31856_REG_CR0 && cr0_changed && converting)) {
             max31856_start_discard(ch, old_cr0, old_cr1);

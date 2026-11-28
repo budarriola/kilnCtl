@@ -896,10 +896,14 @@ static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
     const uint32_t t0 = g_test_stub_tick;
     TEST_CHECK(MAX31856_configure(ch, &cfg) == ESP_OK && ch->discard_active, "ZR-42 avg16 -> 1 configure");
     const uint32_t long_deadline = ch->discard_until_tick;
-    /* ZR-43: whole-tick rounding plus one tick of margin (stub tick = 1 ms). */
-    TEST_CHECK(long_deadline - t0 ==
-                   (old_conv_ms + (uint32_t)portTICK_PERIOD_MS - 1u) / (uint32_t)portTICK_PERIOD_MS + 1u,
-               "ZR-43: the window is the rounded-up conversion ticks plus the +1 tick margin");
+    /* ZR-43/48: the window is the helper's ticks for the longer side (stub period 1 ms). */
+    TEST_CHECK(long_deadline - t0 == max31856_discard_ticks(old_conv_ms, (uint32_t)portTICK_PERIOD_MS),
+               "ZR-43: the window length is max31856_discard_ticks of the longer conversion time");
+    /* ZR-48: rounding with literal values (the stub period is 1 ms, so pass others). */
+    TEST_CHECK(max31856_discard_ticks(1u, 10u) == 2u && max31856_discard_ticks(10u, 10u) == 2u &&
+                   max31856_discard_ticks(11u, 10u) == 3u && max31856_discard_ticks(0u, 10u) == 1u &&
+                   max31856_discard_ticks(5u, 1u) == 6u,
+               "ZR-48: ms rounds up to whole ticks plus one (period 10 and 1)");
     /* ZR-42: a later, shorter window (match path sized from the new avg 1 shadows) keeps the open deadline. */
     ch->cfg_unconfirmed = true;
     g_test_stub_tick += 5u;
@@ -920,6 +924,62 @@ static void test_zr42_to_zr46(MAX31856BusClass *bus, MAX31856Class *ch)
     TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_ONESHOT)) ==
                    ESP_ERR_NOT_FINISHED,
                "ZR-46: write_reg ONESHOT inside the window is NOT_FINISHED");
+    advance_past_discard(ch);
+
+    /* ZR-49(a): a CR0 config change (not CMODE) while converting opens the window. */
+    TEST_CHECK(!ch->discard_active && (ch->cr0_shadow & MAX31856_CR0_CMODE), "ZR-49 precondition: converting, closed");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow ^ 0x01u)) == ESP_OK &&
+                   ch->discard_active,
+               "ZR-49(a): a CR0 config change while converting opens the window");
+    advance_past_discard(ch);
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow ^ 0x01u)) == ESP_OK,
+               "ZR-49 restore CR0 bit");
+    advance_past_discard(ch);
+
+    /* ZR-50: a CMODE-only toggle (config-identical chip) opens no window, either way. */
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK &&
+                   !ch->discard_active,
+               "ZR-50: CMODE off alone opens no window");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_CMODE)) == ESP_OK &&
+                   !ch->discard_active,
+               "ZR-50: CMODE on alone opens no window");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow & ~MAX31856_CR0_CMODE)) == ESP_OK &&
+                   !ch->result_pending,
+               "ZR-50: back to CMODE off, nothing pending");
+
+    /* ZR-49(b) + ZR-51: CR1 change with CMODE off and nothing pending: no window; good result dropped. */
+    ch->has_good_result = true;
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x01u)) == ESP_OK &&
+                   !ch->discard_active,
+               "ZR-49(b): CR1 change, CMODE off, nothing pending: no window");
+    TEST_CHECK(!ch->has_good_result, "ZR-51: a CR1 change clears has_good_result");
+    ch->has_good_result = true;
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, ch->cr1_shadow) == ESP_OK && ch->has_good_result,
+               "ZR-51: an identical CR1 write keeps has_good_result");
+
+    /* ZR-47: pending one-shot (CMODE off) + CR1 type change opens the window; the read in it is stale. */
+    TEST_CHECK(MAX31856_trigger_one_shot(ch) == ESP_OK && ch->result_pending, "ZR-47: one-shot pending");
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR1, (uint8_t)(ch->cr1_shadow ^ 0x02u)) == ESP_OK &&
+                   ch->discard_active,
+               "ZR-47: CR1 change with a pending one-shot opens the window");
+    {
+        MAX31856Reading rs;
+        s_drdy_asserted = true;
+        script_temp_burst(ch);
+        TEST_CHECK(MAX31856_read(ch, &rs) == ESP_OK && rs.stale, "ZR-47: the old-type result inside the window is stale");
+        s_drdy_asserted = false;
+    }
+
+    /* ZR-49(c): a ONESHOT write after the deadline issues the dummy read first and closes the window. */
+    g_test_stub_tick += 100000u;
+    TEST_CHECK(ch->discard_active, "ZR-49(c) precondition: window still flagged");
+    size_t mark49 = fake_spi_transfer_count();
+    TEST_CHECK(MAX31856_write_reg(ch, MAX31856_REG_CR0, (uint8_t)(ch->cr0_shadow | MAX31856_CR0_ONESHOT)) == ESP_OK,
+               "ZR-49(c): ONESHOT write after the deadline succeeds");
+    int cj49 = -1, os49 = -1;
+    find_cjth_and_oneshot(mark49, &cj49, &os49);
+    TEST_CHECK(cj49 >= 0 && os49 >= 0 && cj49 < os49 && !ch->discard_active,
+               "ZR-49(c): dummy read BEFORE the ONESHOT write, window closed");
     advance_past_discard(ch);
 }
 

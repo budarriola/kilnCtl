@@ -614,6 +614,14 @@ esp_err_t MAX31856_read_reg(MAX31856Class *ch, uint8_t reg, uint8_t *buf, size_t
  * shadow, so a debug poke can't desynchronize the driver from the part. */
 esp_err_t MAX31856_write_reg(MAX31856Class *ch, uint8_t reg, uint8_t value);
 
+/* ZR-43/48: discard-window length in ticks: ms rounded up to whole ticks plus one
+ * (the current tick is partly gone). Period is a parameter so host tests can
+ * exercise rounding with a period other than 1 ms. */
+static inline uint32_t max31856_discard_ticks(uint32_t ms, uint32_t tick_period_ms)
+{
+    return (ms + tick_period_ms - 1u) / tick_period_ms + 1u;
+}
+
 #ifdef __cplusplus
 }
 #endif
