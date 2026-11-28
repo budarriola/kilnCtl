@@ -4165,6 +4165,35 @@ static void test_zones_post_relay_overlap_is_409_and_commits_nothing(void)
                "H1: the refused POST committed nothing");
 }
 
+static void test_zones_post_j7_pre19_peer_is_409_and_commits_nothing(void)
+{
+    TEST_SECTION("zones_post_handler -- INFO-9: a J7 zone is refused 409 while the safety peer is unknown or pre-19");
+    char body[2400];
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 2);
+    char *p = strstr(body, "z1_thermo_mask=2");
+    TEST_CHECK(p != NULL, "INFO-9 setup: body has z1_thermo_mask=2");
+    if (p == NULL) {
+        return;
+    }
+    p[15] = '8';
+    s_j7_peer_ok_stub = true;
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    strict_zones_seed();
+    run_zones_post(body);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) != 0 && s_zones.cfg.zones[1].thermo_mask == THERMO_MASK_SAFETY_TC,
+               "INFO-9 control: v19+ peer accepts the J7 zone");
+    s_j7_peer_ok_stub = false;
+    strict_zones_seed();
+    s_zones.cfg.zones[1].thermo_mask = 2;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(body);
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0 && strstr(s_last_resp_body, "protocol 19") != NULL,
+               "INFO-9: pre-19 peer refuses the J7 zone with 409 naming protocol 19");
+    TEST_CHECK(s_zones.cfg.zones[1].thermo_mask != THERMO_MASK_SAFETY_TC && s_config_generation == gen_before,
+               "INFO-9: the refused POST committed nothing");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
 /* Save mutex (dev review 5 L5): nvs_save()'s rev read, cfg write and rev bump run under the
  * save mutex. The host semaphore stub is single-threaded, so this proves ownership at each
  * seam (g_test_stub_lock_depth > 0) -- the rev read (observed through the first
@@ -15619,6 +15648,7 @@ void run_test_zones_http(void)
     test_nvs_load_from_stored_thermo_masks_loads_as_saved();
     test_j7_peer_pre19_refused_on_save_tolerated_on_load();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
+    test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();
     test_zones_saves_run_in_save_section();
