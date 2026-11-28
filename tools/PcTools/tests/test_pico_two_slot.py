@@ -473,6 +473,10 @@ class PicoInstallPtTest(TwoSlotTest):
         self.assertFalse(res["ok"])
         self.assertIn("no build.ninja", res["error"])
 
+    def test_pt12_nonzero_exit_is_stale_even_with_no_work_text(self):
+        r = p2.bootloader_stale_reason(self.boot, lambda d: (1, "ninja: no work to do. (but failed)"))
+        self.assertIn("dry run failed", r)
+
     def test_pt10_reason_helper(self):
         self.assertIsNone(p2.bootloader_stale_reason(self.boot, self.FRESH))
         self.assertIsNotNone(p2.bootloader_stale_reason(self.boot, self.DIRTY))
