@@ -550,6 +550,7 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *out_k
     return ESP_FAIL;
 }
 static bool s_j7_stub_link_up = false;
+static bool s_j7_stub_peer_known = true;
 static uint8_t s_j7_stub_flags = 0;
 static float s_j7_stub_temp = 0.0f;
 static uint16_t s_j7_stub_age = 0;
@@ -560,7 +561,7 @@ esp_err_t safety_link_get_j7_sample(SafetyLinkClass *link, bool *out_link_up, bo
 {
     (void)link;
     *out_link_up = s_j7_stub_link_up;
-    *out_peer_known = true;
+    *out_peer_known = s_j7_stub_peer_known;
     *out_peer_protocol = 18; /* bench Pico: below protocol 19, must still count */
     *out_peer_compatible = false; /* v18 peer: the raw config-write J7 rule ignores compatibility */
     *out_flags = s_j7_stub_flags;
@@ -1121,7 +1122,41 @@ static void test_config_write_interlocks(void)
     r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
     TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a running profile refuses");
 
+    /* ZR-02 (a): link down, J7 hot, zones faulted -> refuse. */
     g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_zone_raw_valid = false;
+    s_j7_stub_link_up = false;
+    s_j7_stub_temp = 1200.0f;
+    reason[0] = ' ';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02a: link down, hot J7, faulted zones -> refuses");
+    s_j7_stub_link_up = true;
+
+    /* ZR-02 (b): NOT_INSTALLED J7, faulted zones -> no reading. */
+    s_j7_stub_temp = 30.0f;
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID | SAFETY_FLAG_TC_NOT_INSTALLED;
+    reason[0] = ' ';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED && strstr(reason, "no thermocouple reading is available") != NULL,
+              "ZR-02b: NOT_INSTALLED J7 with faulted zones -> no reading available");
+    s_j7_stub_flags = SAFETY_FLAG_TEMP_VALID;
+
+    /* ZR-02 (c): no zones, no J7. */
+    s_fake_thermo_count = 0;
+    s_j7_stub_link_up = false;
+    reason[0] = ' ';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02c: thermo_count 0 and no J7 -> refuses");
+    s_fake_thermo_count = 1;
+    s_j7_stub_link_up = true;
+
+    /* ZR-02 (d)/ZR-01: peer unknown, cool J7, faulted zones -> refuse. */
+    s_j7_stub_peer_known = false;
+    reason[0] = ' ';
+    r = ota_http_check_config_write_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "ZR-02d/ZR-01: unknown peer's J7 is not a working reading");
+    s_j7_stub_peer_known = true;
+
     s_zone_raw_valid = false;
     s_fake_thermo_count = 0;
     s_fake_io_read_result = ESP_FAIL;

@@ -1932,8 +1932,12 @@ static void test_zones_post_faulted_zone0_does_not_block_save(void)
     g_probe_zone0_faulted = true;
     s_last_resp_body[0] = '\0';
     s_test_profile_status.state = PROFILE_EXEC_IDLE;
+    s_test_ok_called = false;
+    uint32_t zcfg_rev_before = s_zones_cfg_rev;
     run_zones_post("thermo_count=0&relay_count=0&max_simultaneous_relays=2");
     g_probe_zone0_faulted = false;
+    TEST_CHECK(s_test_ok_called, "ZR-02: the save completed with a success response");
+    TEST_CHECK(s_zones_cfg_rev != zcfg_rev_before, "ZR-02: the zones config was actually stored (rev advanced)");
 
     TEST_CHECK(g_probe_config_write_gate_called == 1,
               "POST /api/zones consults the config-write interlock, not the general one");

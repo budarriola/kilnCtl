@@ -4768,15 +4768,13 @@ esp_err_t backup_import_post_handler(httpd_req_t *req)
      * pass's brief actually asked for even though the specific filename
      * named was the other half of that pair.
      *
-     * 2026-08-22: the ONE precondition in that list a restore may proceed
-     * past is "the safety link is down", and only when the operator has
-     * answered the warning dialog for this request (the
-     * X-Ota-Ack-No-Safety header). Restoring a saved configuration streams
-     * nothing over that link -- the rule it was inheriting is
-     * UPDATE_PROTOCOL.md's about firmware TRANSFERS -- and refusing
-     * outright left a board whose safety processor is absent unable to
-     * restore the very configuration that gets it commissioned. Every other
-     * precondition still refuses unconditionally. */
+     * ZR-03 (owner 2026-11-27): the gate actually called is
+     * ota_http_check_config_write_interlocks(): no profile, every relay off,
+     * and no WORKING reading at or above the ceiling (zone or raw Pico J7;
+     * faulted zones are skipped). With no working reading at all it refuses
+     * ("no thermocouple reading is available"), so a board with no sensor
+     * cannot restore; that is the owner's rule. The no-safety-processor ack
+     * (X-Ota-Ack-No-Safety) is passed through for the link-down case only. */
     char reason[OTA_INTERLOCK_REASON_MAX];
     ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req), reason,
                                                             sizeof(reason));

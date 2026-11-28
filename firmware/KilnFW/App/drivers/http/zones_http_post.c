@@ -246,15 +246,14 @@ esp_err_t zones_post_handler(httpd_req_t *req)
             req, KILN_CFG_SWAP_ZONE_EDITS_RISK_TEXT);
     }
 
-    /* ota_http_check_interlocks() is that shared gate rather than a private
-     * profile-is-RUNNING check, deliberately: it also covers a hot zone and
-     * a commanded heater, and reads the kiln's ACTUAL current state rather
-     * than profile_executor's own view (see its doc comment for why that
-     * distinction matters). ota_http_req_ack_no_safety() carries the same
-     * per-request operator acknowledgement every other caller passes, so a
-     * board with no safety processor can still be configured -- saving this
-     * page streams nothing over the link, exactly as backup_http's restore
-     * argues for itself. */
+    /* ota_http_check_config_write_interlocks() is the config-write gate (ZG-01,
+     * ZR-03): no profile, every relay off, and refuse only on a WORKING
+     * reading at or above the ceiling (faulted zones are skipped, so a zone
+     * can be remapped off a broken thermocouple). With no working reading at
+     * all (including thermo_count == 0 and no J7) it refuses; the owner may
+     * later allow sensorless commissioning, but today it is refused.
+     * ota_http_req_ack_no_safety() carries the per-request operator
+     * acknowledgement for a down safety link. */
     char interlock_reason[OTA_INTERLOCK_REASON_MAX];
     interlock_reason[0] = '\0';
     ota_interlock_result_t gate = ota_http_check_config_write_interlocks(ota_http_req_ack_no_safety(req),
