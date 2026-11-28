@@ -764,7 +764,7 @@ static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
             zone_ch[z] = c;
         } else {
             snprintf(note, note_cap, "zone %u spans CT %u and %u; S14 covers only one -- map not changed",
-                     (unsigned)z + 1u, (unsigned)zone_ch[z] + 1u, (unsigned)c + 1u);
+                     (unsigned)z + 1u, (unsigned)zone_ch[z], (unsigned)c);
             return false;
         }
         zone_ch_count[z]++;

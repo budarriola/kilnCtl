@@ -644,7 +644,8 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
     /* B1: two zones may not share a relay. 409, nothing changed (this handler commits without
      * zones_config_json_validate(), so the check is explicit). */
     {
-        const char *overlap = zones_config_json_relay_overlap_message(tmp);
+        char overlap_buf[96];
+        const char *overlap = zones_config_json_relay_overlap_message(tmp, overlap_buf, sizeof(overlap_buf));
         if (overlap != NULL) {
             ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", overlap);
             httpd_resp_set_status(req, "409 Conflict");

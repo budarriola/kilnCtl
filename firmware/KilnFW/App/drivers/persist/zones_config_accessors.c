@@ -487,7 +487,8 @@ bool zones_config_get_live_conflict(char *buf, size_t cap)
     }
     buf[0] = '\0';
     zones_cfg_lock();
-    const char *msg = zones_config_json_load_conflict_message(&s_zones.cfg);
+    char msgbuf[96];
+    const char *msg = zones_config_json_load_conflict_message(&s_zones.cfg, msgbuf, sizeof(msgbuf));
     if (msg != NULL) {
         snprintf(buf, cap, "%s", msg);
     }
@@ -2969,7 +2970,8 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
      * is a write path with a client to answer: refuse here, before the commit point, so the live config stays. The
      * boot-time active-slot apply and the swap rollback restore pass tolerate_load_conflicts. */
     if (!tolerate_load_conflicts) {
-        const char *conflict = zones_config_json_load_conflict_message(&cand);
+        char conflict_buf[96];
+        const char *conflict = zones_config_json_load_conflict_message(&cand, conflict_buf, sizeof(conflict_buf));
         if (conflict != NULL) {
             if (reason_out && reason_cap) {
                 snprintf(reason_out, reason_cap, "%s; fix it on the zones page and export again", conflict);

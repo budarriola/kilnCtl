@@ -259,16 +259,15 @@ void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap)
     }
 }
 
-const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg)
+const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
 {
-    static char msg[64];
     uint8_t r = 0, za = 0, zb = 0;
     if (!zones_config_json_relay_overlap(cfg, &r, &za, &zb)) {
         return NULL;
     }
     char who[16];
     zones_config_json_relay_label(r, who, sizeof(who));
-    snprintf(msg, sizeof(msg), "%s is assigned to zone %u and zone %u", who, (unsigned)za, (unsigned)zb);
+    snprintf(msg, msg_cap, "%s is assigned to zone %u and zone %u", who, (unsigned)za, (unsigned)zb);
     return msg;
 }
 
@@ -291,11 +290,11 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
  * have been saved years ago, under looser bounds, or by firmware this build
  * has since tightened, so it is re-checked here rather than trusted because
  * it was valid once. */
-const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg)
+const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap)
 {
     /* Conflicts a LOAD tolerates (a config legal before the rule existed) but a firing start refuses.
      * Add further tolerated-on-load cross-zone checks here so they share the strict/tolerant split. */
-    return zones_config_json_relay_overlap_message(cfg);
+    return zones_config_json_relay_overlap_message(cfg, msg, msg_cap);
 }
 
 static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict);
@@ -803,7 +802,9 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
     }
     if (strict) {
         /* Tolerant (load) mode skips this: a stored overlap was legal before B1 and must still load. */
-        const char *overlap = zones_config_json_load_conflict_message(cand);
+        /* err_reason must outlive this call, so this one caller keeps a buffer of its own. */
+        static char s_validate_overlap[96];
+        const char *overlap = zones_config_json_load_conflict_message(cand, s_validate_overlap, sizeof(s_validate_overlap));
         if (overlap != NULL) {
             *err_reason = overlap;
             return false;

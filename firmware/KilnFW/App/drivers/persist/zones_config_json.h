@@ -3534,8 +3534,8 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
  * import, kiln-slot save/import) keep calling the strict zones_config_json_validate(). A loaded conflict is
  * surfaced as a firing-start refusal, never as an unreadable config. */
 bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason);
-/* NULL, or a static message for a cross-zone conflict that load tolerates but a firing start must refuse. */
-const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg);
+/* NULL, or a message written to the caller's buffer for a cross-zone conflict that load tolerates but a firing start must refuse. */
+const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
 
 /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md section 3): the aux
  * store (aux_outputs_cfg.c) registers a provider returning its ENABLED relay
@@ -3559,8 +3559,8 @@ bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out,
                                      uint8_t *zone_b_out);
 /* Contactor label for a 1-based relay number ("K3/J8", ...), the same text the zones page shows. */
 void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap);
-/* NULL when no overlap, else a static "<contactor> is assigned to zone X and zone Y" string. */
-const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg);
+/* NULL when no overlap, else (in the caller's buffer) a "<contactor> is assigned to zone X and zone Y" string. */
+const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg, char *msg, size_t msg_cap);
 
 
 /* Bounded chain walk starting at `start`, following settings_source[group]

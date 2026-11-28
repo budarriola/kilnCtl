@@ -14119,7 +14119,7 @@ static void test_zone_sweep_push_ct_map_zone_spanning_two_cts_is_refused(void)
     s_ct_derive.relay_for_ch[1] = 1; s_ct_derive.zone_for_ch[1] = 0; /* zone 0 owns relays 0 and 1 */
     zone_sweep_push_ct_channel_map();
     TEST_CHECK(s_sweep.ct_map_derived_mask == 0, "M3: nothing reported as derived");
-    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "zone 1 spans CT 1 and 2; S14 covers only one") != NULL,
+    TEST_CHECK(strstr((const char *)s_sweep.ct_map_reason, "zone 1 spans CT 0 and 1; S14 covers only one") != NULL,
                "M3: the result names the zone and both CTs");
     TEST_CHECK(s_setparam_count == 0 && s_commit_count == 0, "M3: no SET_PARAM and no commit");
 

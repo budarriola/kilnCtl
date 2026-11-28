@@ -82,13 +82,14 @@ static void test_zone_relay_overlap(void)
                "overlap between zones 2 and 3 named");
     /* H1: the load-tolerant validate accepts a stored overlap that the strict one refuses, and the
      * load-conflict message still reports it (so a firing start can refuse). */
+    char mbuf[96];
     make_valid_cfg(&c);
     c.zones[1].relay_mask = 0x03;
     TEST_CHECK(!zones_config_json_validate(&c, &why), "strict validate refuses the overlap");
     TEST_CHECK(zones_config_json_validate_load_tolerant(&c, &why), "H1: load-tolerant validate accepts a stored overlap");
-    TEST_CHECK(zones_config_json_load_conflict_message(&c) != NULL, "H1: the tolerated overlap is still reported");
+    TEST_CHECK(zones_config_json_load_conflict_message(&c, mbuf, sizeof(mbuf)) != NULL, "H1: the tolerated overlap is still reported");
     c.zones[1].relay_mask = 0x02;
-    TEST_CHECK(zones_config_json_load_conflict_message(&c) == NULL, "H1: no overlap, no conflict message");
+    TEST_CHECK(zones_config_json_load_conflict_message(&c, mbuf, sizeof(mbuf)) == NULL, "H1: no overlap, no conflict message");
     c.zones[0].max_temp_c = 999999.0f;
     TEST_CHECK(!zones_config_json_validate_load_tolerant(&c, &why), "H1: load-tolerant still rejects an out-of-range field");
     make_valid_cfg(&c);
