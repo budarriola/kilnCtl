@@ -54,6 +54,20 @@ const char *const SRC_GROUP_NAMES[SRC_GROUP_COUNT] = {
  * partially apply, same discipline as every other untrusted-input boundary
  * in this codebase. */
 
+/* OT-01: the thermo_mask zone idx will have after this POST: the posted z<idx>_thermo_mask when the body carries a
+ * valid one, else the live value. Judges J7-ness of a link target by final state, not live state. */
+static uint8_t zones_http_posted_or_live_thermo_mask(const char *body, uint8_t idx)
+{
+    char key[32];
+    uint8_t raw;
+    snprintf(key, sizeof(key), "z%u_thermo_mask", idx);
+    if (zones_config_json_field_present(body, key) && zones_config_json_parse_u8_field(body, key, 0, 0xFF, &raw) &&
+        zones_thermo_mask_valid_single(raw)) {
+        return raw;
+    }
+    return s_zones.cfg.zones[idx].thermo_mask;
+}
+
 /* Parses and validates zone index i's 7 fields from body into *z. thermo_count
  * is the just-parsed candidate count (not yet committed) -- zones at or past
  * it are still parsed (so a round-trip GET/POST of an unused zone block
@@ -1077,7 +1091,7 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             const bool tc_j7_link =
                 g == SRC_GROUP_TC && (zones_thermo_mask_is_safety_tc(z->thermo_mask) ||
                                       (src_raw < MAX31856_CHANNEL_COUNT &&
-                                       zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[src_raw].thermo_mask)));
+                                       zones_thermo_mask_is_safety_tc(zones_http_posted_or_live_thermo_mask(body, src_raw))));
             if (tc_j7_link) {
                 z->settings_source[g] = src_raw;
                 continue;

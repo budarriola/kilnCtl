@@ -3400,6 +3400,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * pay for a flash write it has no reason to make, same as the old
      * settings_source_dirty gate this replaces. A topology-only v7 restore (topo.apply set, no zones or timing
      * profiles) must still save: zones_config_set_topology_no_save() only changed RAM (review 14 LOW-2). */
+    /* OT-01: live zones the backup did not name may still link to a zone it made J7 (or the J7 mask came from the
+     * slot/topology): normalise the full merged view so persisted_equals_ram holds. */
+    (void)zones_config_normalize_tc_j7_no_save();
     if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0) {
         uint64_t save_start_us = hal_time_now_us();
         bool save_ok = zones_config_save_now();

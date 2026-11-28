@@ -4512,7 +4512,6 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     uint8_t *live = malloc(sizeof(zones_cfg_t));
     memcpy(cmp, &orig, sizeof(orig));
     zones_config_blob_normalize_for_compare(cmp, sizeof(orig));
-    s_zones.cfg.crc32 = zones_config_json_compute_crc(&s_zones.cfg); /* nvs_save's stamp */
     TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
     TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "normalised target equals the live export byte for byte");
     free(cmp);
@@ -4554,6 +4553,29 @@ static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
     seed_two_zone_pid_baseline();
     run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=0", ""));
     TEST_CHECK(s_test_err_called, "non-J7 self-reference still refused");
+    zones_config_json_set_j7_peer_provider(NULL);
+}
+
+// OT-01 (opus review MED): the tc link of a zone is judged by the POSTED masks, not the live ones.
+static void test_ot01_post_j7_link_judged_by_posted_mask(void)
+{
+    TEST_SECTION("OT-01: a tc link whose target becomes J7 in the same POST is not a cycle; real cycles still refused");
+    zones_config_json_set_j7_peer_provider(j7_peer_ok_stub);
+    s_j7_peer_ok_stub = true;
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1; /* live 0 -> 1, zone 0 not J7 yet */
+    run_zones_post(OT01_BODY("8", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "zone 1 -> zone 0 accepted when zone 0 becomes J7 in this POST");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM, "...stored as CUSTOM");
+
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] = 1; /* live 0 -> 1, nobody J7 */
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called, "genuine non-J7 cycle against the live link still refused");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called, "genuine non-J7 cycle posted in one request still refused");
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
@@ -16269,6 +16291,7 @@ void run_test_zones_http(void)
     test_ot01_tc_source_never_names_j7_zone();
     test_ot01_import_blob_normalises_and_compare_helper_matches();
     test_ot01_post_j7_zone_tc_source_precheck_skipped();
+    test_ot01_post_j7_link_judged_by_posted_mask();
     test_ot01_restore_validate_and_setter_tolerate_legacy_mask();
     test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_zones_post_j7_pre19_peer_is_409_and_commits_nothing();

@@ -1192,6 +1192,10 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
  * survive a reboot. */
 bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint8_t group, uint8_t settings_source);
 
+/* OT-01: normalise the tc-group link of every live zone (J7 zone or J7 target -> CUSTOM), RAM only, no save.
+ * Returns true when anything changed. Used by the backup restore after its zone writes. */
+bool zones_config_normalize_tc_j7_no_save(void);
+
 /* Persists whatever is currently live in s_zones.cfg -- the batch-commit
  * counterpart to the individual setters above, which each save on their own.
  * Callers using the _no_save() setter (or any other no-save mutation) MUST

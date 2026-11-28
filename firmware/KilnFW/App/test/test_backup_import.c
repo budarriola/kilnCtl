@@ -2395,6 +2395,13 @@ int g_settings_source_save_calls;
 int g_tc_apply_calls;
 bool g_force_save_fail; /* test hook: zones_config_save_now() fails */
 void zones_config_apply_channel_tc_types(void) { g_tc_apply_calls++; }
+/* OT-01: the live-zone J7 normaliser the restore runs over the full merged view before its save. */
+int g_normalize_j7_calls;
+bool zones_config_normalize_tc_j7_no_save(void)
+{
+    g_normalize_j7_calls++;
+    return false;
+}
 bool zones_config_save_now(void)
 {
     g_settings_source_save_calls++;
@@ -3499,6 +3506,7 @@ static void test_ot01_backup_restore_normalises_j7_tc_links(void)
     char err[160];
     size_t n;
     reset_stub_state();
+    g_normalize_j7_calls = 0;
     s_writes[1].thermo_mask = 2;
     snprintf(x, sizeof(x), "\"thermo_mask\":8,\"settings_source_g%u\":1,", (unsigned)SRC_GROUP_TC);
     snprintf(t, sizeof(t), tail, 1u, x);
@@ -3514,6 +3522,7 @@ static void test_ot01_backup_restore_normalises_j7_tc_links(void)
                "J7 zone's own tc source committed as CUSTOM");
     TEST_CHECK(s_writes[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
                "link naming the J7 zone committed as CUSTOM");
+    TEST_CHECK(g_normalize_j7_calls == 1, "full merged view normalised once before the save (live zones not in the backup)");
 }
 
 /* OT-01 review L3: a dry run on a never-configured board shows the "board topology" line. */

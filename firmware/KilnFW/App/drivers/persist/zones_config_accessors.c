@@ -1383,6 +1383,30 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
  * the nvs_save() -- see this function's header comment in
  * zones_config_accessors.h. Caller owns calling nvs_save() once after the
  * whole batch. */
+bool zones_config_normalize_tc_j7_no_save(void)
+{
+    zones_cfg_lock();
+    if (zones_config_is_undecided()) {
+        zones_cfg_unlock();
+        return false;
+    }
+    uint8_t n = s_zones.cfg.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : s_zones.cfg.thermo_count;
+    uint8_t before[MAX31856_CHANNEL_COUNT];
+    for (uint8_t i = 0; i < n; i++) {
+        before[i] = s_zones.cfg.zones[i].settings_source[SRC_GROUP_TC];
+    }
+    zones_config_json_normalize_tc_source_j7(s_zones.cfg.zones, n);
+    bool changed = false;
+    for (uint8_t i = 0; i < n; i++) {
+        changed = changed || before[i] != s_zones.cfg.zones[i].settings_source[SRC_GROUP_TC];
+    }
+    if (changed) {
+        s_config_generation++;
+    }
+    zones_cfg_unlock();
+    return changed;
+}
+
 bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint8_t group, uint8_t settings_source)
 {
     if (group >= SRC_GROUP_COUNT) {
@@ -2974,15 +2998,15 @@ void zones_config_blob_normalize_for_compare(void *blob, size_t len)
     if (zones_config_json_decode_blob(blob, len, &cand, &reason) != ZONES_DECODE_OK) {
         return;
     }
-    zones_cfg_t norm = cand;
-    uint8_t n = norm.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : norm.thermo_count;
-    zones_config_json_normalize_tc_source_j7(norm.zones, n);
-    if (memcmp(norm.zones, cand.zones, sizeof(norm.zones)) == 0) {
+    /* One zones_cfg_t on this (8 KB worker) stack: normalise cand in place, compare to the blob's own zones. */
+    uint8_t n = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cand.thermo_count;
+    zones_config_json_normalize_tc_source_j7(cand.zones, n);
+    if (memcmp(cand.zones, (const uint8_t *)blob + offsetof(zones_cfg_t, zones), sizeof(cand.zones)) == 0) {
         return;
     }
-    norm.version = ZONES_CFG_VERSION;
-    norm.crc32 = zones_config_json_compute_crc(&norm);
-    memcpy(blob, &norm, sizeof(norm));
+    cand.version = ZONES_CFG_VERSION;
+    cand.crc32 = zones_config_json_compute_crc(&cand);
+    memcpy(blob, &cand, sizeof(cand));
 }
 
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
@@ -3048,6 +3072,8 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     uint8_t import_thermo_count = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
                                                                              : cand.thermo_count;
     zones_config_json_normalize_tc_source_j7(cand.zones, import_thermo_count); /* OT-01 */
+    cand.version = ZONES_CFG_VERSION; /* restamp so RAM matches the compare helper even when nvs_save returns early */
+    cand.crc32 = zones_config_json_compute_crc(&cand);
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {
         for (uint8_t i = 0; i < import_thermo_count; i++) {
             if (zones_config_json_settings_source_chain_has_cycle(cand.zones, group, i, import_thermo_count)) {
