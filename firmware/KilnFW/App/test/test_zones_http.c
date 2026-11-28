@@ -3990,8 +3990,10 @@ static void test_tc_apply_lock_and_thermo_mask_apply(void)
     TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the cache entry under the lock");
     s_prog_tc_plus1[1] = 7;
     g_test_stub_semaphore_fail_nth = 1; /* the take times out: the byte is still zeroed, no give */
+    int gives_before = g_test_stub_give_count;
     zones_config_tc_cache_invalidate(1);
     g_test_stub_semaphore_fail_nth = 0;
+    TEST_CHECK(g_test_stub_give_count == gives_before, "a timed-out invalidate gives nothing (give counter)");
     TEST_CHECK(s_prog_tc_plus1[1] == 0u, "invalidate zeroes the entry even when the lock take times out");
     TEST_CHECK(g_test_stub_lock_depth == 0, "a timed-out invalidate does not give an unheld lock");
     /* lock-wait timeout: nothing sent, whole cache zeroed so the next commit resends */
@@ -4036,8 +4038,56 @@ static void test_tc_apply_pending_reapplied_by_holder(void)
     TEST_CHECK(s_prog_tc_plus1[0] == (uint8_t)(THERMO_TC_S + 1u), "cache records the re-applied type");
     TEST_CHECK(g_test_stub_lock_depth == 0, "lock released after the extra pass");
     memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    int takes_before = g_test_stub_take_count;
     zones_config_apply_channel_tc_types();
-    TEST_CHECK(s_cfgchan_calls[0] == 0u, "no extra pass without a pending flag");
+    TEST_CHECK(s_cfgchan_calls[0] == 0u, "no resend when the cache is current");
+    TEST_CHECK(g_test_stub_take_count - takes_before == 1, "one apply takes the lock exactly once");
+}
+
+static void test_pending_c_times_out_in_pass2(void)
+{
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    g_test_stub_semaphore_fail_nth = 1;
+    zones_config_apply_channel_tc_types(); /* C: times out during the holder's pass 2 */
+    g_test_stub_semaphore_fail_nth = 0;
+}
+
+static void test_pending_c_gate(void)
+{
+    if (s_tc_apply_pending) { /* still pass 1 (B's flag not yet consumed): wait for pass 2 */
+        s_cfgchan_once_hook = test_pending_c_gate;
+        return;
+    }
+    test_pending_c_times_out_in_pass2();
+}
+
+static void test_pending_b_then_c_in_pass2(void)
+{
+    test_pending_b_commits_and_times_out();
+    s_cfgchan_once_hook = test_pending_c_gate; /* C fires in pass 2's first send */
+}
+
+// A waiter timing out during the holder's pass 2 still leaves pending set, so a later apply runs.
+static void test_tc_apply_pending_during_pass2(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- timeout during pass 2 is kept for the next apply");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_cfgchan_once_hook = test_pending_b_then_c_in_pass2;
+    zones_config_apply_channel_tc_types(); /* A */
+    TEST_CHECK(s_tc_apply_pending == 1, "a pass-2 timeout leaves the pending flag set");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    zones_config_apply_channel_tc_types();
+    TEST_CHECK(s_cfgchan_calls[0] >= 1u && s_cfgchan_tc_type[0] == THERMO_TC_K,
+               "the later apply sends C's type (cache was reset)");
+    TEST_CHECK(s_tc_apply_pending == 0, "the later apply clears the flag");
 }
 
 // Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
@@ -16440,6 +16490,7 @@ void run_test_zones_http(void)
     test_live_apply_cache_invalidate_resends();
     test_tc_apply_lock_and_thermo_mask_apply();
     test_tc_apply_pending_reapplied_by_holder();
+    test_tc_apply_pending_during_pass2();
     test_import_blob_applies_channel_tc_types();
     test_post_handler_moves_tc_and_reprograms();
 

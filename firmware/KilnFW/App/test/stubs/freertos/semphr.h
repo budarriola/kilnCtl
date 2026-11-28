@@ -98,6 +98,9 @@ __declspec(selectany) BaseType_t g_test_stub_semaphore_take_default = 0; /* pdFA
  * above: this header is pulled into multiple .c files in the same
  * executable. */
 __declspec(selectany) int g_test_stub_lock_depth = 0;
+/* Every xSemaphoreGive() call (the depth is floored at 0) and every successful take. */
+__declspec(selectany) int g_test_stub_give_count = 0;
+__declspec(selectany) int g_test_stub_take_count = 0;
 
 /* Test hook: when > 0, the Nth xSemaphoreTake() from now returns pdFALSE (a
  * lock timeout) and the counter resets to 0. 0 = off. */
@@ -121,12 +124,14 @@ static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t sem, TickType_t ticks)
         return 0; /* pdFALSE */
     }
     g_test_stub_lock_depth++;
+    g_test_stub_take_count++;
     return g_test_stub_semaphore_take_default;
 }
 
 static inline BaseType_t xSemaphoreGive(SemaphoreHandle_t sem)
 {
     (void)sem;
+    g_test_stub_give_count++;
     if (g_test_stub_lock_depth > 0) {
         g_test_stub_lock_depth--;
     }

@@ -725,10 +725,11 @@ EXT_RAM_BSS_ATTR static uint8_t s_prog_tc_plus1[MAX31856_CHANNEL_COUNT];
  * mutex created at the top of zones_http_start(), before the boot apply and before any config
  * is valid (every apply returns early until s_zones_config_valid), so no apply can precede it; only the pointer lives in (PSRAM) bss. */
 EXT_RAM_BSS_ATTR static SemaphoreHandle_t s_tc_apply_lock;
-/* A committer whose lock wait timed out sets this; the lock holder re-applies once (fresh snapshot)
- * before giving the lock, so the committed change is not dropped until the next commit. PSRAM: no
- * internal bss. */
-EXT_RAM_BSS_ATTR static uint8_t s_tc_apply_pending;
+/* A committer sets this BEFORE waiting for the lock; whoever holds the lock re-applies (fresh
+ * snapshot, at most two passes) before giving it, so the committed change is applied by the holder
+ * instead of waiting for the next commit. Set before the wait so a request landing after the holder's
+ * last check is still seen. Cross-task, hence volatile. PSRAM: no internal bss. */
+EXT_RAM_BSS_ATTR static volatile uint8_t s_tc_apply_pending;
 #define TC_APPLY_LOCK_WAIT_MS 5000
 #define TC_INVALIDATE_LOCK_WAIT_MS 100
 
@@ -762,23 +763,23 @@ void zones_config_apply_channel_tc_types(void)
     if (!s_zones_config_valid) {
         return;
     }
-    if (s_tc_apply_lock != NULL &&
-        xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_APPLY_LOCK_WAIT_MS)) != pdTRUE) {
-        /* The committed change was not sent: forget what we programmed so the next commit resends,
-         * and ask the current lock holder to re-apply with a fresh snapshot before it gives the lock. */
+    if (s_tc_apply_lock == NULL) {
+        tc_apply_pass(); /* no lock: one unserialised pass */
+        return;
+    }
+    s_tc_apply_pending = 1; /* before the wait: the holder sees it even if we time out */
+    if (xSemaphoreTake(s_tc_apply_lock, pdMS_TO_TICKS(TC_APPLY_LOCK_WAIT_MS)) != pdTRUE) {
+        /* The committed change was not sent: forget what we programmed so the next commit resends;
+         * the pending flag asks the current lock holder to re-apply with a fresh snapshot. */
         memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
-        s_tc_apply_pending = 1;
         ESP_LOGW(ZONES_HTTP_TAG, "tc_type apply: lock wait timed out -- deferred to the holder, cache reset");
         return;
     }
-    tc_apply_pass();
-    if (s_tc_apply_pending) { /* a committer timed out while we held the lock: one bounded extra pass */
+    for (int n = 0; n < 2 && s_tc_apply_pending; n++) {
         s_tc_apply_pending = 0;
         tc_apply_pass();
     }
-    if (s_tc_apply_lock != NULL) {
-        xSemaphoreGive(s_tc_apply_lock);
-    }
+    xSemaphoreGive(s_tc_apply_lock);
 }
 
 static void tc_apply_pass(void)
