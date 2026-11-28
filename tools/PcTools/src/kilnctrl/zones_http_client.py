@@ -1140,6 +1140,23 @@ def _apply_legacy_top_level_ease_off_mult(current: dict, preset: dict) -> dict:
     return new_preset
 
 
+def relay_overlap_error(masks: "list[tuple[int, Any]]") -> Optional[str]:
+    """B1 (ZONE_SENSOR_RELAY_FLEX_PLAN): two zones may not share a relay bit. `masks` is a list of
+    (zone_index, relay_mask) with 0-based zone indices; the message uses 1-based relay and zone
+    numbers, matching the firmware's own refusal text. None when there is no overlap."""
+    for i, (za, ma) in enumerate(masks):
+        if isinstance(ma, bool) or not isinstance(ma, int):
+            continue
+        for zb, mb in masks[i + 1:]:
+            if isinstance(mb, bool) or not isinstance(mb, int):
+                continue
+            both = ma & mb
+            if both:
+                bit = (both & -both).bit_length()
+                return f"relay {bit} is assigned to zone {za + 1} and zone {zb + 1}"
+    return None
+
+
 def build_post_body(current: dict, preset: dict) -> str:
     """GET-merge-POST, per the module docstring: `current` is a freshly
     GET /api/zones'd dict; `preset` is a config_presets.py preset (or any
@@ -1209,6 +1226,7 @@ def build_post_body(current: dict, preset: dict) -> str:
     if not zones:
         raise ZonesHttpError("GET /api/zones returned no zones -- nothing to merge the preset onto")
     preset_zones_by_index = {z["index"]: z for z in preset.get("zones", [])}
+    merged_masks: "list[tuple[int, Any]]" = []
     for zone in zones:
         idx = zone["index"]
         merged = dict(zone)
@@ -1252,6 +1270,13 @@ def build_post_body(current: dict, preset: dict) -> str:
                         "docstring and the cross_zone_max_delta_c incident noted on "
                         "_PRESET_ZONE_OVERRIDE_FIELDS)")
         fields.update(_encode_zone(idx, merged))
+        merged_masks.append((idx, merged.get("relay_mask")))
+
+    tc_field = fields.get("thermo_count", "")
+    active = int(tc_field) if str(tc_field).isdigit() else len(merged_masks)
+    overlap = relay_overlap_error(merged_masks[:active])
+    if overlap is not None:
+        raise ZonesHttpError(overlap)
 
     # WEB_UI_JS_AUDIT M-1: pin the write to the generation of the GET it was merged from; the board answers
     # 409 zones_config_stale (nothing written) if another writer committed in between. Older firmware ignores it.

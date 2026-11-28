@@ -3545,6 +3545,13 @@ uint8_t zones_config_json_aux_enabled_mask(void);
  * zones_config_json_validate() (POST /api/zones, backup import). kiln_cfg_swap does not
  * need it: it restores through zones_config_import_blob, which validates. */
 uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg);
+/* B1 (ZONE_SENSOR_RELAY_FLEX_PLAN): two zones may not share a relay bit. Returns true on overlap and
+ * fills the 1-based relay number and the two 1-based zone numbers. K4 (RP2040-only) is never in a mask. */
+bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out, uint8_t *zone_a_out,
+                                     uint8_t *zone_b_out);
+/* NULL when no overlap, else a static "relay N is assigned to zone X and zone Y" string. */
+const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg);
+
 
 /* Bounded chain walk starting at `start`, following settings_source[group]
  * links through `zones[]` (MAX31856_CHANNEL_COUNT-sized, indexed exactly

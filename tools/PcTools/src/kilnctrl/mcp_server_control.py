@@ -1091,6 +1091,13 @@ def control_set_zone_relay_mask(
     current = _zone_by_index(zones, zone) or {}
     current_mask = current.get("relay_mask")
 
+    # B1: refuse a relay another zone already owns, before dry run or write.
+    overlap = zones_http_client.relay_overlap_error(
+        [(z.get("index"), relay_mask if z.get("index") == zone else z.get("relay_mask"))
+         for z in sorted(zones, key=lambda z: z.get("index", 0)) if "index" in z])
+    if overlap is not None:
+        return f"refused: {overlap} (host={resolved})"
+
     if confirm is not True:
         return (f"DRY RUN (pass confirm=True, exactly, to actually write) -- would set zone {zone}: "
                 f"relay_mask={relay_mask} (current: relay_mask={current_mask!r}; host={resolved})")

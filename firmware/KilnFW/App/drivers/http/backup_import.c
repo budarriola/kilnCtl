@@ -3100,6 +3100,28 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * own the same relay. Reads per-zone masks through the getter (no second
      * zones_cfg_t on this stack; zones_snapshot above is already one). */
     if (zone_candidate_count > 0) {
+        /* B1: the batch may not leave two zones on one relay. */
+        for (uint8_t za = 0; za < MAX31856_CHANNEL_COUNT; za++) {
+            uint8_t ma = 0;
+            if (!zones_config_get_relay_mask(za, &ma)) {
+                continue;
+            }
+            for (uint8_t zb = (uint8_t)(za + 1u); zb < MAX31856_CHANNEL_COUNT; zb++) {
+                uint8_t mb = 0;
+                if (zones_config_get_relay_mask(zb, &mb) && (ma & mb) != 0) {
+                    uint8_t bit = 0;
+                    while (((ma & mb) >> bit & 1u) == 0u) {
+                        bit++;
+                    }
+                    zones_config_restore_snapshot_no_save(&zones_snapshot);
+                    snprintf(err_msg, err_cap, "relay %u is assigned to zone %u and zone %u",
+                             (unsigned)(bit + 1u), (unsigned)(za + 1u), (unsigned)(zb + 1u));
+                    return false;
+                }
+            }
+        }
+    }
+    if (zone_candidate_count > 0) {
         uint8_t zones_union = 0;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             uint8_t zmask = 0;

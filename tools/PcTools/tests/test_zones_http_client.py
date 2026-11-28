@@ -181,7 +181,7 @@ class BuildPostBodyTest(unittest.TestCase):
     def test_preset_override_lands_on_the_right_zone_only(self):
         current = _sample_get_response()
         preset = {
-            "name": "p", "zones": [{"index": 1, "relay_mask": 1, "control_mode": 0,
+            "name": "p", "zones": [{"index": 1, "relay_mask": 2, "control_mode": 0,
                                      "cal_offset_c": 0.0, "pid_kp": 0.0, "pid_ki": 0.0, "pid_kd": 0.0,
                                      "max_ramp_c_per_hr": 0.0, "max_temp_c": 42.5, "min_temp_c": 0.0}],
         }
@@ -191,6 +191,14 @@ class BuildPostBodyTest(unittest.TestCase):
         # clobbered by zone 1's override.
         self.assertEqual(form["z0_maxtemp"], repr(80.0))
         self.assertEqual(form["z2_maxtemp"], repr(80.0))
+
+    def test_overlapping_relay_masks_refused_in_build_post_body(self):
+        """B1: two zones on one relay never reach the wire."""
+        current = _sample_get_response()
+        preset = {"name": "p", "zones": [{"index": 1, "relay_mask": current["zones"][0]["relay_mask"]}]}
+        with self.assertRaises(zh.ZonesHttpError) as cm:
+            zh.build_post_body(current, preset)
+        self.assertIn("is assigned to zone 1 and zone 2", str(cm.exception))
 
     def test_heater_min_on_ms_is_echoed_and_preset_overridable(self):
         """heater_min_on_ms became a real per-zone setting on 2026-08-28 (a

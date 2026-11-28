@@ -467,8 +467,18 @@ bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
     return true;
 }
 
+/* B1: single-zone writes refuse a relay another zone already owns. The _no_save variant stays
+ * unchecked because backup import applies a batch (a relay swap passes through an overlap) and
+ * checks the final result itself. */
 bool zones_config_set_relay_mask(uint8_t zone_index, uint8_t relay_mask)
 {
+    if (zone_index < s_zones.cfg.thermo_count) {
+        for (uint8_t o = 0; o < s_zones.cfg.thermo_count && o < MAX31856_CHANNEL_COUNT; o++) {
+            if (o != zone_index && (s_zones.cfg.zones[o].relay_mask & relay_mask) != 0) {
+                return false;
+            }
+        }
+    }
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }

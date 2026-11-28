@@ -648,6 +648,17 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * same "refused, nothing changed" status the mode gate uses; tmp is a scratch
      * copy so nothing has been touched yet. Runs against the fully assembled
      * `tmp` (preserved slots included), before any Pico ceiling write. */
+    /* B1: two zones may not share a relay. 409, nothing changed. */
+    {
+        const char *overlap = zones_config_json_relay_overlap_message(tmp);
+        if (overlap != NULL) {
+            ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones refused: %s", overlap);
+            httpd_resp_set_status(req, "409 Conflict");
+            httpd_resp_sendstr(req, overlap);
+            free(body);
+            return ESP_OK;
+        }
+    }
     {
         uint8_t aux_conflict = zones_config_json_aux_conflict_mask(tmp);
         if (aux_conflict != 0) {

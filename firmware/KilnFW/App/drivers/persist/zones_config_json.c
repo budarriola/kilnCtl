@@ -220,6 +220,43 @@ uint8_t zones_config_json_aux_enabled_mask(void)
     return s_aux_enabled_provider != NULL ? s_aux_enabled_provider() : 0u;
 }
 
+bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out, uint8_t *zone_a_out,
+                                     uint8_t *zone_b_out)
+{
+    if (cfg == NULL) {
+        return false;
+    }
+    uint8_t n = cfg->thermo_count < MAX31856_CHANNEL_COUNT ? cfg->thermo_count : MAX31856_CHANNEL_COUNT;
+    for (uint8_t a = 0; a < n; a++) {
+        for (uint8_t b = (uint8_t)(a + 1u); b < n; b++) {
+            uint8_t both = (uint8_t)(cfg->zones[a].relay_mask & cfg->zones[b].relay_mask);
+            if (both != 0u) {
+                uint8_t bit = 0;
+                while (((both >> bit) & 1u) == 0u) {
+                    bit++;
+                }
+                if (relay_out) *relay_out = (uint8_t)(bit + 1u);
+                if (zone_a_out) *zone_a_out = (uint8_t)(a + 1u);
+                if (zone_b_out) *zone_b_out = (uint8_t)(b + 1u);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg)
+{
+    static char msg[64];
+    uint8_t r = 0, za = 0, zb = 0;
+    if (!zones_config_json_relay_overlap(cfg, &r, &za, &zb)) {
+        return NULL;
+    }
+    snprintf(msg, sizeof(msg), "relay %u is assigned to zone %u and zone %u", (unsigned)r, (unsigned)za,
+             (unsigned)zb);
+    return msg;
+}
+
 uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
 {
     if (cfg == NULL) {
@@ -727,6 +764,13 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
         if (!isfinite(z->tuning_baseline_c) || !isfinite(z->tuning_step_ambient_c) ||
             !isfinite(z->tuning_raw_rise_c) || !isfinite(z->tuning_rise_inf_c)) {
             *err_reason = "zone tuning quality temperature out of range";
+            return false;
+        }
+    }
+    {
+        const char *overlap = zones_config_json_relay_overlap_message(cand);
+        if (overlap != NULL) {
+            *err_reason = overlap;
             return false;
         }
     }

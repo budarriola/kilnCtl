@@ -12,6 +12,7 @@
 
 #include "aux_outputs_cfg.h"
 #include "kiln_scope_cfg_files.h"
+#include "kiln_io.h"
 #include "zones_config_json.h"
 
 static uint8_t s_fake_aux_mask = 0;
@@ -62,6 +63,41 @@ static void test_validate_hook(void)
     zones_config_json_set_aux_enabled_provider(NULL);
 }
 
+static void test_zone_relay_overlap(void)
+{
+    TEST_SECTION("B1: two zones may not share a relay; K4 is never a zone relay");
+    zones_config_json_set_aux_enabled_provider(NULL);
+    zones_cfg_t c;
+    const char *why = NULL;
+    make_valid_cfg(&c);
+    TEST_CHECK(zones_config_json_validate(&c, &why), "disjoint zone relays validate");
+    c.zones[1].relay_mask = 0x03; /* shares relay 1 with zone 1 */
+    TEST_CHECK(!zones_config_json_validate(&c, &why), "two zones on one relay refused");
+    TEST_CHECK(why != NULL && strcmp(why, "relay 1 is assigned to zone 1 and zone 2") == 0,
+               "refusal message names the relay and both zones");
+    make_valid_cfg(&c);
+    c.zones[2].relay_mask = 0x02;
+    c.thermo_count = 3;
+    TEST_CHECK(!zones_config_json_validate(&c, &why) && strstr(why, "relay 2 is assigned to zone 2 and zone 3"),
+               "overlap between zones 2 and 3 named");
+    make_valid_cfg(&c);
+    c.zones[2].relay_mask = 0x01; /* trailing unused slot */
+    TEST_CHECK(zones_config_json_validate(&c, &why), "unused trailing slot never overlaps");
+    make_valid_cfg(&c);
+    c.zones[0].relay_mask = 0x0F; /* one zone, several relays is fine */
+    c.thermo_count = 1;
+    TEST_CHECK(zones_config_json_validate(&c, &why), "one zone owning several relays is allowed");
+    /* K4 (RP2040-only) can never be in a relay_mask: relay_count is capped at KILN_IO_RELAY_COUNT (4,
+     * bits 0..3 are the four ESP-driven relays), so a bit above that or a relay_count of 5 is refused. */
+    make_valid_cfg(&c);
+    c.zones[0].relay_mask = 0x10;
+    TEST_CHECK(!zones_config_json_validate(&c, &why), "relay bit beyond the four ESP relays (K4) refused");
+    make_valid_cfg(&c);
+    c.relay_count = (uint8_t)(KILN_IO_RELAY_COUNT + 1);
+    TEST_CHECK(!zones_config_json_validate(&c, &why), "relay_count above KILN_IO_RELAY_COUNT refused");
+    TEST_CHECK(KILN_IO_RELAY_COUNT == 4, "KILN_IO_RELAY_COUNT pinned at 4 (K4 is Pico-only)");
+}
+
 static void test_kiln_scope_lists_aux_file(void)
 {
     TEST_SECTION("factory-reset kiln scope names aux_out.dat");
@@ -79,5 +115,6 @@ static void test_kiln_scope_lists_aux_file(void)
 void run_test_aux_outputs_zones_side(void)
 {
     test_validate_hook();
+    test_zone_relay_overlap();
     test_kiln_scope_lists_aux_file();
 }
