@@ -3977,6 +3977,102 @@ static void test_nvs_load_from_failed_validation_is_rejected(void)
     nvs_test_clear();
 }
 
+// H1: a config stored with a zone-zone relay overlap (legal before B1) must LOAD (not be dropped as unreadable),
+// surface through zones_config_get_live_conflict() so a firing start refuses, and must still be refused by the strict
+// write paths (import) without disturbing the live config.
+static void test_nvs_load_from_stored_relay_overlap_loads_and_flags(void)
+{
+    TEST_SECTION("nvs_load_from -- H1: a stored relay overlap LOADS, flags the live conflict, latches no load fault");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_config_load_fault_reset_for_test();
+
+    zones_cfg_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = ZONES_CFG_VERSION;
+    src.thermo_count = 2;
+    src.relay_count = 4;
+    src.timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
+    src.zones[0].relay_mask = 0x01;
+    src.zones[1].relay_mask = 0x02;
+    src.crc32 = zones_config_json_compute_crc(&src);
+    stage_zones_blob(&src, sizeof(src));
+    zones_cfg_t out_cfg;
+    bool found = false, valid = false;
+    TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK && valid,
+               "H1 control: the same blob without an overlap loads (so the overlap is the only variable)");
+
+    src.zones[1].relay_mask = 0x03; /* shares K3/J8 with zone 1 */
+    src.crc32 = zones_config_json_compute_crc(&src);
+    nvs_test_clear();
+    stage_zones_blob(&src, sizeof(src));
+    found = false;
+    valid = false;
+    TEST_CHECK(nvs_load_from("kiln_nvs", &out_cfg, &found, &valid) == ESP_OK, "load is a handled outcome");
+    TEST_CHECK(found && valid, "H1: a stored overlap is adopted, not rejected as unreadable");
+    TEST_CHECK(!zones_config_get_load_fault(NULL), "H1: no UNREADABLE load fault is latched for an overlap");
+    TEST_CHECK(out_cfg.thermo_count == 2 && out_cfg.zones[1].relay_mask == 0x03, "H1: the stored masks are kept as-is");
+
+    s_zones.cfg = out_cfg;
+    s_zones_config_valid = true;
+    char msg[96];
+    TEST_CHECK(zones_config_get_live_conflict(msg, sizeof(msg)), "H1: the live config reports the overlap");
+    TEST_CHECK(strcmp(msg, "K3/J8 is assigned to zone 1 and zone 2") == 0, "H1: message names contactor and zones");
+
+    /* Strict write path: importing the overlapping blob is refused and the live config is untouched. */
+    zones_cfg_t live_before = s_zones.cfg;
+    uint32_t gen_before = s_config_generation;
+    char reason[128];
+    reason[0] = '\0';
+    TEST_CHECK(!zones_config_import_blob(&src, sizeof(src), reason, sizeof(reason)), "H1: import of an overlap is refused");
+    TEST_CHECK(strstr(reason, "K3/J8 is assigned to zone 1 and zone 2") != NULL, "H1: import refusal names the overlap");
+    TEST_CHECK(memcmp(&live_before, &s_zones.cfg, sizeof(live_before)) == 0 && s_config_generation == gen_before,
+               "H1: a refused import leaves the live config untouched");
+    TEST_CHECK(zones_config_import_blob_tolerant(&src, sizeof(src), reason, sizeof(reason)),
+               "H1: the boot-time/rollback restore path tolerates the overlap");
+
+    s_zones.cfg.zones[1].relay_mask = 0x02;
+    TEST_CHECK(!zones_config_get_live_conflict(msg, sizeof(msg)), "H1: fixing the overlap clears the conflict");
+
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+// H1: POST /api/zones with an overlap answers 409 and commits nothing. A revert of the explicit check in
+// zones_http_post.c would otherwise go unseen (POST commits without zones_config_json_validate()).
+#define TWO_ZONE_BODY_FMT \
+    "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=A&z0_tctype=2&z0_relay_mask=%d&z0_thermo_mask=1&z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&" \
+    "z0_mode=3&z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&z0_settings_source=255&" \
+    "z1_name=B&z1_tctype=2&z1_relay_mask=%d&z1_thermo_mask=2&z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&" \
+    "z1_mode=3&z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&z1_settings_source=255"
+static void test_zones_post_relay_overlap_is_409_and_commits_nothing(void)
+{
+    TEST_SECTION("zones_post_handler -- H1/B1: two zones on one relay is refused 409, nothing committed");
+    char body[2400];
+    strict_zones_seed();
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 2);
+    run_zones_post(body);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called && strncmp(s_test_last_status, "409", 3) != 0,
+               "H1 control: the same body with disjoint relays is accepted");
+
+    strict_zones_seed();
+    snprintf(body, sizeof(body), TWO_ZONE_BODY_FMT, 1, 3);
+    uint8_t before_mask0 = s_zones.cfg.zones[0].relay_mask;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(body);
+    TEST_CHECK(strstr(s_last_resp_body, "K3/J8 is assigned to zone 1 and zone 2") != NULL,
+               "H1: the refusal body names the contactor and both zones");
+    TEST_CHECK(strncmp(s_test_last_status, "409", 3) == 0, "H1: the overlap refusal is HTTP 409");
+    TEST_CHECK(s_zones.cfg.zones[0].relay_mask == before_mask0 && s_config_generation == gen_before,
+               "H1: the refused POST committed nothing");
+}
+
 /* Save mutex (dev review 5 L5): nvs_save()'s rev read, cfg write and rev bump run under the
  * save mutex. The host semaphore stub is single-threaded, so this proves ownership at each
  * seam (g_test_stub_lock_depth > 0) -- the rev read (observed through the first
@@ -15082,6 +15178,8 @@ void run_test_zones_http(void)
     test_nvs_load_from_bad_crc_is_rejected();
     test_nvs_load_from_bad_crc_latches_real_load_fault_as_unreadable();
     test_nvs_load_from_failed_validation_is_rejected();
+    test_nvs_load_from_stored_relay_overlap_loads_and_flags();
+    test_zones_post_relay_overlap_is_409_and_commits_nothing();
     test_nvs_save_load_round_trip_current_version();
     test_nvs_save_dispatches_the_kiln_config_autosave();
     test_zones_saves_run_in_save_section();

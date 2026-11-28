@@ -73,13 +73,24 @@ static void test_zone_relay_overlap(void)
     TEST_CHECK(zones_config_json_validate(&c, &why), "disjoint zone relays validate");
     c.zones[1].relay_mask = 0x03; /* shares relay 1 with zone 1 */
     TEST_CHECK(!zones_config_json_validate(&c, &why), "two zones on one relay refused");
-    TEST_CHECK(why != NULL && strcmp(why, "relay 1 is assigned to zone 1 and zone 2") == 0,
+    TEST_CHECK(why != NULL && strcmp(why, "K3/J8 is assigned to zone 1 and zone 2") == 0,
                "refusal message names the relay and both zones");
     make_valid_cfg(&c);
     c.zones[2].relay_mask = 0x02;
     c.thermo_count = 3;
-    TEST_CHECK(!zones_config_json_validate(&c, &why) && strstr(why, "relay 2 is assigned to zone 2 and zone 3"),
+    TEST_CHECK(!zones_config_json_validate(&c, &why) && strstr(why, "K5/J11 is assigned to zone 2 and zone 3"),
                "overlap between zones 2 and 3 named");
+    /* H1: the load-tolerant validate accepts a stored overlap that the strict one refuses, and the
+     * load-conflict message still reports it (so a firing start can refuse). */
+    make_valid_cfg(&c);
+    c.zones[1].relay_mask = 0x03;
+    TEST_CHECK(!zones_config_json_validate(&c, &why), "strict validate refuses the overlap");
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&c, &why), "H1: load-tolerant validate accepts a stored overlap");
+    TEST_CHECK(zones_config_json_load_conflict_message(&c) != NULL, "H1: the tolerated overlap is still reported");
+    c.zones[1].relay_mask = 0x02;
+    TEST_CHECK(zones_config_json_load_conflict_message(&c) == NULL, "H1: no overlap, no conflict message");
+    c.zones[0].max_temp_c = 999999.0f;
+    TEST_CHECK(!zones_config_json_validate_load_tolerant(&c, &why), "H1: load-tolerant still rejects an out-of-range field");
     make_valid_cfg(&c);
     c.zones[2].relay_mask = 0x01; /* trailing unused slot */
     TEST_CHECK(zones_config_json_validate(&c, &why), "unused trailing slot never overlaps");

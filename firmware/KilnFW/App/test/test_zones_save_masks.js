@@ -77,7 +77,7 @@ function stub(value) {
   r.els.saveBtn.fire('click');
   await flush();
   ok(posts.length === before, 'overlapping relay bit across two zones does not POST');
-  ok(/relay 1 is assigned to zone 1 and zone 2/.test(r.els.relayOverlapMsg.textContent), 'inline overlap error names relay and both zones (' + r.els.relayOverlapMsg.textContent + ')');
+  ok(/K3\/J8 is assigned to zone 1 and zone 2/.test(r.els.relayOverlapMsg.textContent), 'inline overlap error names relay and both zones (' + r.els.relayOverlapMsg.textContent + ')');
   ok(/K3 \/ J8/.test(html) && /K1 \/ J3/.test(html), 'relay boxes use the remapped contactor names');
   ok(/K4 safety relay is fixed and not listed/.test(html), 'K4 note present');
   ok(/re-run Measure Normal Current/.test(html), 're-sweep prompt present');

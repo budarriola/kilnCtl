@@ -1140,6 +1140,9 @@ def _apply_legacy_top_level_ease_off_mult(current: dict, preset: dict) -> dict:
     return new_preset
 
 
+_RELAY_CONTACTORS = ("K3/J8", "K5/J11", "K2/J4", "K1/J3")  # same names as the zones page checkboxes
+
+
 def relay_overlap_error(masks: "list[tuple[int, Any]]") -> Optional[str]:
     """B1 (ZONE_SENSOR_RELAY_FLEX_PLAN): two zones may not share a relay bit. `masks` is a list of
     (zone_index, relay_mask) with 0-based zone indices; the message uses 1-based relay and zone
@@ -1153,7 +1156,7 @@ def relay_overlap_error(masks: "list[tuple[int, Any]]") -> Optional[str]:
             both = ma & mb
             if both:
                 bit = (both & -both).bit_length()
-                return f"relay {bit} is assigned to zone {za + 1} and zone {zb + 1}"
+                return f"{_RELAY_CONTACTORS[bit - 1] if 1 <= bit <= 4 else f'relay {bit}'} is assigned to zone {za + 1} and zone {zb + 1}"
     return None
 
 

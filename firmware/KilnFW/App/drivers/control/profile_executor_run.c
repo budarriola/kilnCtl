@@ -389,6 +389,17 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
         return false;
     }
+    /* A stored zone-zone relay overlap loads (it was legal before B1) but must never fire: two zones would drive one
+     * contactor. Cleared by fixing it on the zones page (POST refuses new overlaps). */
+    {
+        char conflict[96];
+        if (zones_config_get_live_conflict(conflict, sizeof(conflict))) {
+            if (err_msg) {
+                snprintf(err_msg, err_cap, "%s; fix on the zones page", conflict);
+            }
+            return false;
+        }
+    }
     // Direction B of the mutual OTA interlock (ota_interlock.h/.c is
     // direction A -- "no update while heating"; this is "no heating while
     // updating"): refuse to start a profile while an update is in progress

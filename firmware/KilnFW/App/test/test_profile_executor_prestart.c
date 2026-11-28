@@ -1579,6 +1579,17 @@ bool zones_config_is_valid(void)
     return s_test_zones_config_valid;
 }
 
+/* H1: a stored zone-zone relay overlap loads but must refuse a firing start. Settable; default none. */
+static const char *s_test_live_conflict = NULL;
+bool zones_config_get_live_conflict(char *buf, size_t cap)
+{
+    if (s_test_live_conflict == NULL || buf == NULL || cap == 0) {
+        return false;
+    }
+    snprintf(buf, cap, "%s", s_test_live_conflict);
+    return true;
+}
+
 // B2 (opus review, 2026-08-27): profile_executor_run() now refuses to start
 // while a zone current sweep is active -- see zones_current_sweep_is_active()'s
 // doc comment (zones_http.h). Settable so test_run_refuses_while_zone_sweep_
@@ -3505,6 +3516,36 @@ static void test_run_refuses_while_zone_sweep_is_active(void)
     s_test_profiles_http_get_ok = false;
     s_test_zones_config_valid = false;
     s_test_sweep_active = false;
+}
+
+static void test_run_refuses_loaded_zone_relay_overlap(void)
+{
+    TEST_SECTION("profile_executor_run() refuses a start while the loaded zone config has a relay overlap (H1)");
+    reset_relay_claim_test_state();
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_IDLE;
+    memset(&s_test_profiles_http_get_out, 0, sizeof(s_test_profiles_http_get_out));
+    s_test_profiles_http_get_out.zone_mask = 0x01;
+    s_test_profiles_http_get_out.segment_count = 1;
+    s_test_profiles_http_get_ok = true;
+    s_test_zones_config_valid = true;
+    s_test_live_conflict = "K3/J8 is assigned to zone 1 and zone 2";
+
+    char err[160];
+    err[0] = '\0';
+    bool ok = profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(!ok, "H1: a loaded overlap refuses the firing");
+    TEST_CHECK(strstr(err, "K3/J8 is assigned to zone 1 and zone 2") != NULL && strstr(err, "zones page") != NULL,
+               "H1: refusal names the contactor, both zones and the zones page");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "H1: a refused run stays IDLE");
+
+    s_test_live_conflict = NULL;
+    err[0] = '\0';
+    profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(strstr(err, "assigned to zone") == NULL, "H1 control: with no overlap the refusal (if any) is not the overlap");
+
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
 }
 
 // L23 (HTTP input parsing audit): a profile delete that is in flight (its
@@ -13960,6 +14001,7 @@ void run_test_profile_executor_prestart(void)
     test_io_seg_nonblocking_survives_pause_resume();
     test_paused_tick_uses_pause_aware_io_sweep();
     test_run_refuses_while_zone_sweep_is_active();
+    test_run_refuses_loaded_zone_relay_overlap();
     test_run_refuses_slot_being_deleted();
     test_run_decodes_fault_sources_instead_of_hex();
     test_run_refuses_unless_link_positively_up();

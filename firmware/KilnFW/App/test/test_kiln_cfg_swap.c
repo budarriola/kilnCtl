@@ -484,6 +484,12 @@ static int s_zones_import_claimed_from_call = 0; /* >0: calls from this number o
 static bool s_zones_import_should_fail = false;
 static bool s_import_writes_wrong_bytes = false;
 static int s_zones_import_call_count = 0;
+bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* H1: the rollback restore is the load-tolerant import; the fake treats both identically. */
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob(blob, len, reason_out, reason_cap);
+}
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
 {
     s_zones_import_call_count++;

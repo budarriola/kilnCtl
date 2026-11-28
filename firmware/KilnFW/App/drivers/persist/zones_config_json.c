@@ -245,6 +245,20 @@ bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out,
     return false;
 }
 
+void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap)
+{
+    /* L2: the contactor the zones page labels the checkbox with (one numbering everywhere). */
+    static const char *const k_contactor[] = {"K3/J8", "K5/J11", "K2/J4", "K1/J3"};
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    if (relay_1based >= 1u && relay_1based <= 4u) {
+        snprintf(out, cap, "%s", k_contactor[relay_1based - 1u]);
+    } else {
+        snprintf(out, cap, "relay %u", (unsigned)relay_1based);
+    }
+}
+
 const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg)
 {
     static char msg[64];
@@ -252,8 +266,9 @@ const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg)
     if (!zones_config_json_relay_overlap(cfg, &r, &za, &zb)) {
         return NULL;
     }
-    snprintf(msg, sizeof(msg), "relay %u is assigned to zone %u and zone %u", (unsigned)r, (unsigned)za,
-             (unsigned)zb);
+    char who[16];
+    zones_config_json_relay_label(r, who, sizeof(who));
+    snprintf(msg, sizeof(msg), "%s is assigned to zone %u and zone %u", who, (unsigned)za, (unsigned)zb);
     return msg;
 }
 
@@ -276,7 +291,26 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg)
  * have been saved years ago, under looser bounds, or by firmware this build
  * has since tightened, so it is re-checked here rather than trusted because
  * it was valid once. */
+const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg)
+{
+    /* Conflicts a LOAD tolerates (a config legal before the rule existed) but a firing start refuses.
+     * Add further tolerated-on-load cross-zone checks here so they share the strict/tolerant split. */
+    return zones_config_json_relay_overlap_message(cfg);
+}
+
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict);
+
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, true);
+}
+
+bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason)
+{
+    return zones_config_json_validate_impl(cand, err_reason, false);
+}
+
+static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char **err_reason, bool strict)
 {
     if (cand->thermo_count > MAX31856_CHANNEL_COUNT) {
         *err_reason = "thermo_count out of range";
@@ -767,8 +801,9 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
             return false;
         }
     }
-    {
-        const char *overlap = zones_config_json_relay_overlap_message(cand);
+    if (strict) {
+        /* Tolerant (load) mode skips this: a stored overlap was legal before B1 and must still load. */
+        const char *overlap = zones_config_json_load_conflict_message(cand);
         if (overlap != NULL) {
             *err_reason = overlap;
             return false;

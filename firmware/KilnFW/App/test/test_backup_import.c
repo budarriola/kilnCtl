@@ -2400,6 +2400,11 @@ void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)
  * post-batch zone relay masks against the enabled aux mask. zones_config_json.c is not linked into
  * this executable, so this settable stand-in plays the provider-backed accessor. */
 static uint8_t g_fake_aux_enabled_mask = 0;
+void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap)
+{
+    static const char *const k[] = {"K3/J8", "K5/J11", "K2/J4", "K1/J3"};
+    snprintf(out, cap, "%s", (relay_1based >= 1 && relay_1based <= 4) ? k[relay_1based - 1] : "relay ?");
+}
 uint8_t zones_config_json_aux_enabled_mask(void)
 {
     return g_fake_aux_enabled_mask;

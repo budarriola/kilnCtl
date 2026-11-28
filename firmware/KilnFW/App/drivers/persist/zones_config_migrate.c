@@ -741,7 +741,7 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
     raise_heater_timing_to_floors(out);
 
     const char *validate_reason = "invalid stored config";
-    if (!zones_config_json_validate(out, &validate_reason)) {
+    if (!zones_config_json_validate_load_tolerant(out, &validate_reason)) {
         memset(out, 0, sizeof(*out));
         *reason = validate_reason;
         return ZONES_DECODE_CORRUPT;

@@ -3114,8 +3114,10 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                         bit++;
                     }
                     zones_config_restore_snapshot_no_save(&zones_snapshot);
-                    snprintf(err_msg, err_cap, "relay %u is assigned to zone %u and zone %u",
-                             (unsigned)(bit + 1u), (unsigned)(za + 1u), (unsigned)(zb + 1u));
+                    char who[16];
+                    zones_config_json_relay_label((uint8_t)(bit + 1u), who, sizeof(who));
+                    snprintf(err_msg, err_cap, "%s is assigned to zone %u and zone %u", who, (unsigned)(za + 1u),
+                             (unsigned)(zb + 1u));
                     return false;
                 }
             }

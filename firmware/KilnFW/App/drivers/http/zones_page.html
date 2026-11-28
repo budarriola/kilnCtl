@@ -614,7 +614,7 @@ function relayOverlapText() {
     for (var k = 0; k < boxes.length; k++) {
       if (!boxes[k].checked) continue;
       var bit = parseInt(boxes[k].dataset.bit, 10);
-      if (owner[bit] !== undefined) return 'relay ' + (bit + 1) + ' is assigned to zone ' + (owner[bit] + 1) + ' and zone ' + (i + 1);
+      if (owner[bit] !== undefined) return ['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'][bit] + ' is assigned to zone ' + (owner[bit] + 1) + ' and zone ' + (i + 1);
       owner[bit] = i;
     }
   }

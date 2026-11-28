@@ -467,18 +467,10 @@ bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
     return true;
 }
 
-/* B1: single-zone writes refuse a relay another zone already owns. The _no_save variant stays
- * unchecked because backup import applies a batch (a relay swap passes through an overlap) and
- * checks the final result itself. */
+/* No overlap check here: the old one read s_zones outside zones_cfg_lock and no production caller exists (zones POST
+ * and backup import check the final candidate themselves). */
 bool zones_config_set_relay_mask(uint8_t zone_index, uint8_t relay_mask)
 {
-    if (zone_index < s_zones.cfg.thermo_count) {
-        for (uint8_t o = 0; o < s_zones.cfg.thermo_count && o < MAX31856_CHANNEL_COUNT; o++) {
-            if (o != zone_index && (s_zones.cfg.zones[o].relay_mask & relay_mask) != 0) {
-                return false;
-            }
-        }
-    }
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return false;
     }
@@ -486,6 +478,21 @@ bool zones_config_set_relay_mask(uint8_t zone_index, uint8_t relay_mask)
         return false;
     }
     return nvs_save() == ESP_OK;
+}
+
+bool zones_config_get_live_conflict(char *buf, size_t cap)
+{
+    if (buf == NULL || cap == 0) {
+        return false;
+    }
+    buf[0] = '\0';
+    zones_cfg_lock();
+    const char *msg = zones_config_json_load_conflict_message(&s_zones.cfg);
+    if (msg != NULL) {
+        snprintf(buf, cap, "%s", msg);
+    }
+    zones_cfg_unlock();
+    return msg != NULL;
 }
 
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
@@ -2920,7 +2927,21 @@ bool zones_config_export_blob(void *out, size_t out_cap)
     return true;
 }
 
+static bool zones_config_import_blob_impl(const void *blob, size_t len, char *reason_out, size_t reason_cap,
+                                          bool tolerate_load_conflicts);
+
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob_impl(blob, len, reason_out, reason_cap, false);
+}
+
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob_impl(blob, len, reason_out, reason_cap, true);
+}
+
+static bool zones_config_import_blob_impl(const void *blob, size_t len, char *reason_out, size_t reason_cap,
+                                          bool tolerate_load_conflicts)
 {
     if (reason_out && reason_cap) {
         reason_out[0] = '\0';
@@ -2942,6 +2963,19 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
             snprintf(reason_out, reason_cap, "%s", reason);
         }
         return false;
+    }
+
+    /* The decoder is load-tolerant of cross-zone conflicts (an overlap stored before B1 must still LOAD). An import
+     * is a write path with a client to answer: refuse here, before the commit point, so the live config stays. The
+     * boot-time active-slot apply and the swap rollback restore pass tolerate_load_conflicts. */
+    if (!tolerate_load_conflicts) {
+        const char *conflict = zones_config_json_load_conflict_message(&cand);
+        if (conflict != NULL) {
+            if (reason_out && reason_cap) {
+                snprintf(reason_out, reason_cap, "%s; fix it on the zones page and export again", conflict);
+            }
+            return false;
+        }
     }
 
     /* Pass 1 for settings_source: zones_config_json_decode_blob()/zones_config_json_validate()

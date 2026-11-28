@@ -880,9 +880,14 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
                 break;
             }
         }
-        readiness_status_t st = (zones_valid && all_mounted) ? READY_OK : READY_NOT_DONE;
+        /* A stored zone-zone relay overlap loads (legal before B1) but blocks a firing start. */
+        char zone_conflict[96];
+        bool has_conflict = zones_valid && zones_config_get_live_conflict(zone_conflict, sizeof(zone_conflict));
+        readiness_status_t st = (zones_valid && all_mounted && !has_conflict) ? READY_OK : READY_NOT_DONE;
         char detail[READINESS_DETAIL_MAX];
-        if (!zones_valid) {
+        if (has_conflict) {
+            snprintf(detail, sizeof(detail), "%s; fix on the zones page", zone_conflict);
+        } else if (!zones_valid) {
             zones_cfg_load_fault_t zfault;
             bool has_fault = zones_config_get_load_fault(&zfault);
             readiness_zones_storage_detail(detail, sizeof(detail), has_fault, zfault.reason);

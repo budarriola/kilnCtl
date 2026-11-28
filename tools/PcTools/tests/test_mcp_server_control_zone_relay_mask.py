@@ -131,14 +131,14 @@ class OverlapTest(_Base):
     def test_overlap_refused_before_post_even_for_dry_run(self):
         for c in (False, True):
             r, b, p = self.run_tool(_snap([_zone(0), _zone(1)]), zone=0, relay_mask=3, confirm=c)
-            self.assertIn("refused: relay 2 is assigned to zone 1 and zone 2", r)
+            self.assertIn("refused: K5/J11 is assigned to zone 1 and zone 2", r)
             b.assert_not_called()
             p.assert_not_called()
 
     def test_overlap_helper_messages(self):
         self.assertIsNone(zones_http_client.relay_overlap_error([(0, 1), (1, 2), (2, 12)]))
         self.assertEqual(zones_http_client.relay_overlap_error([(0, 4), (2, 6)]),
-                         "relay 3 is assigned to zone 1 and zone 3")
+                         "K2/J4 is assigned to zone 1 and zone 3")
         self.assertIsNone(zones_http_client.relay_overlap_error([(0, 15)]))
 
 

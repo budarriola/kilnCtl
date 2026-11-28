@@ -1806,6 +1806,11 @@ bool zones_config_export_blob(void *out, size_t out_cap);
  * non-zero-length) is filled with a specific, human-readable refusal reason,
  * and nothing was changed. */
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* Same, but tolerates a cross-zone conflict (relay overlap) in the blob, as a load does. ONLY for restoring state this
+ * board already held: the boot-time active kiln-config apply and the kiln_cfg_swap rollback. */
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* Live config's load-tolerated conflict (relay overlap): true and copies the message into buf. A firing start refuses. */
+bool zones_config_get_live_conflict(char *buf, size_t cap);
 
 /* The reason zones_config_import_blob() reports when it refused ONLY because a profile or autotune run holds the
  * claim. The blob itself was not judged invalid, so a caller that would otherwise treat a refusal as "bad data"

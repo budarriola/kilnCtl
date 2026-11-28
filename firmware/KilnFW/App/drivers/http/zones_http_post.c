@@ -641,14 +641,8 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         }
     }
 
-    /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): this handler
-     * commits `s_zones.cfg = tmp` below WITHOUT calling zones_config_json_validate(),
-     * so the aux hook that validate carries never runs here -- the check must be
-     * explicit. A zone may not claim a relay an ENABLED aux output owns. 409, the
-     * same "refused, nothing changed" status the mode gate uses; tmp is a scratch
-     * copy so nothing has been touched yet. Runs against the fully assembled
-     * `tmp` (preserved slots included), before any Pico ceiling write. */
-    /* B1: two zones may not share a relay. 409, nothing changed. */
+    /* B1: two zones may not share a relay. 409, nothing changed (this handler commits without
+     * zones_config_json_validate(), so the check is explicit). */
     {
         const char *overlap = zones_config_json_relay_overlap_message(tmp);
         if (overlap != NULL) {
@@ -659,6 +653,9 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
             return ESP_OK;
         }
     }
+    /* Spare-relay aux conflict (docs/SPARE_RELAY_ONOFF_PLAN.md WP-2): same reason -- validate's aux hook never runs
+     * here. A zone may not claim a relay an ENABLED aux output owns. 409; tmp is a scratch copy so nothing has been
+     * touched yet. Runs against the fully assembled `tmp` (preserved slots included), before any Pico ceiling write. */
     {
         uint8_t aux_conflict = zones_config_json_aux_conflict_mask(tmp);
         if (aux_conflict != 0) {

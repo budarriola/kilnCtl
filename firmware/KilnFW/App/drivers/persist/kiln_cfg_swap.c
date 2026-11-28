@@ -554,7 +554,7 @@ static bool rollback_ex(SafetyLinkClass *link, const kiln_cfg_swap_pending_t *p,
          * CURRENTLY marked active (the swap's target_id) instead of the
          * slot this blob actually belongs to. */
         kiln_cfg_store_set_autosave_target_override(p->previous_active_id);
-        bool imported = zones_config_import_blob(p->rollback_blob, p->rollback_blob_len, sub, sizeof(sub));
+        bool imported = zones_config_import_blob_tolerant(p->rollback_blob, p->rollback_blob_len, sub, sizeof(sub));
         kiln_cfg_store_set_autosave_target_override(KILN_CFG_AUTOSAVE_OVERRIDE_NONE);
         kiln_cfg_store_unlock();
         if (!imported) {

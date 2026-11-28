@@ -165,6 +165,12 @@ bool zones_config_export_blob(void *out, size_t out_cap)
     return true;
 }
 
+bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
+/* H1: boot-time active-slot apply uses the load-tolerant import; the stub treats both identically. */
+bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
+{
+    return zones_config_import_blob(blob, len, reason_out, reason_cap);
+}
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
 {
     s_stub_import_call_count++;

@@ -1137,7 +1137,7 @@ esp_err_t kiln_cfg_store_init(void)
         } else {
             char reason[96];
             reason[0] = '\0';
-            if (!zones_config_import_blob(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
+            if (!zones_config_import_blob_tolerant(s_store.entries[idx].blob, s_store.entries[idx].blob_len,
                                           reason, sizeof(reason))) {
                 if (strcmp(reason, ZONES_IMPORT_REASON_RUN_CLAIMED) == 0) {
                     /* Review 15 LOW-1: refused only because a run holds the claim (HTTP/LCD are up before this

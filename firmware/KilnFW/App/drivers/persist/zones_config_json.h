@@ -3528,6 +3528,14 @@ uint32_t zones_config_json_compute_crc(const zones_cfg_t *cfg);
  * re-checked here rather than trusted because it was valid once. On
  * failure, *err_reason names the first field that failed. */
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason);
+/* LOAD-TOLERANT variant: identical, but does NOT refuse conflicts a stored config could legally hold before the rule
+ * existed (today: zone-zone relay overlap, see zones_config_json_load_conflict_message). Used by
+ * zones_config_json_decode_blob() (NVS/cfg-file load, boot-time slot apply). The write paths (zones POST, backup
+ * import, kiln-slot save/import) keep calling the strict zones_config_json_validate(). A loaded conflict is
+ * surfaced as a firing-start refusal, never as an unreadable config. */
+bool zones_config_json_validate_load_tolerant(const zones_cfg_t *cand, const char **err_reason);
+/* NULL, or a static message for a cross-zone conflict that load tolerates but a firing start must refuse. */
+const char *zones_config_json_load_conflict_message(const zones_cfg_t *cfg);
 
 /* Spare-relay aux outputs (docs/SPARE_RELAY_ONOFF_PLAN.md section 3): the aux
  * store (aux_outputs_cfg.c) registers a provider returning its ENABLED relay
@@ -3549,7 +3557,9 @@ uint8_t zones_config_json_aux_conflict_mask(const zones_cfg_t *cfg);
  * fills the 1-based relay number and the two 1-based zone numbers. K4 (RP2040-only) is never in a mask. */
 bool zones_config_json_relay_overlap(const zones_cfg_t *cfg, uint8_t *relay_out, uint8_t *zone_a_out,
                                      uint8_t *zone_b_out);
-/* NULL when no overlap, else a static "relay N is assigned to zone X and zone Y" string. */
+/* Contactor label for a 1-based relay number ("K3/J8", ...), the same text the zones page shows. */
+void zones_config_json_relay_label(uint8_t relay_1based, char *out, size_t cap);
+/* NULL when no overlap, else a static "<contactor> is assigned to zone X and zone Y" string. */
 const char *zones_config_json_relay_overlap_message(const zones_cfg_t *cfg);
 
 
