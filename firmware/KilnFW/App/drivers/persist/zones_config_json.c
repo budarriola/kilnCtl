@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- the conflict message buffer */
 #include "esp_log.h"
 
 #include "http_form.h"
@@ -315,7 +316,7 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
         first_j7 = i;
         if (cfg->zones[i].cal_offset_c != 0.0f) {
             snprintf(msg, msg_cap,
-                     "zone %u cal_offset_c must be 0 on a safety thermocouple (J7) zone (calibrate it on the safety processor)",
+                     "zone %u cal_offset_c must be 0 on a J7 zone (calibrate on the safety processor)",
                      (unsigned)(i + 1u));
             return msg;
         }
@@ -329,7 +330,7 @@ const char *zones_config_json_thermo_conflict_message(const zones_cfg_t *cfg, ch
     return NULL;
 }
 
-static zones_j7_peer_ok_fn s_j7_peer_provider;
+static EXT_RAM_BSS_ATTR zones_j7_peer_ok_fn s_j7_peer_provider;
 
 void zones_config_json_set_j7_peer_provider(zones_j7_peer_ok_fn fn)
 {

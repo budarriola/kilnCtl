@@ -12,6 +12,7 @@
  * main_internal.h for the shared context struct and main.c for app_main()
  * itself, which calls main_control_bringup() after main_boot_early(). */
 
+#include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -46,7 +47,7 @@
  * which nothing downstream of the enforcement call site would ever look at
  * anyway (it is an unconditional "make it so", not a query). */
 /* A2: the safety link as the source of the virtual J7 thermocouple channel. */
-static SafetyLinkClass *s_j7_link;
+static EXT_RAM_BSS_ATTR SafetyLinkClass *s_j7_link;
 
 static bool j7_provider_from_safety_link(thermo_j7_sample_t *out);
 static bool j7_peer_ok_from_safety_link(void)

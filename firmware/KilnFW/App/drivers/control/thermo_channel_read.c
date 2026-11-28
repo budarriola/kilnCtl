@@ -1,12 +1,13 @@
 #include "thermo_channel_read.h"
 
 #include <math.h>
+#include "esp_attr.h"
 
 #include "sim_backend.h"
 #include "thermo_combine.h"
 #include "../common/uart_task_ids.h" /* SAFETY_FLAG_TEMP_VALID / _TC_NOT_INSTALLED / _TC_INJECTED */
 
-static thermo_j7_provider_fn s_j7_provider;
+static EXT_RAM_BSS_ATTR thermo_j7_provider_fn s_j7_provider;
 
 void thermo_channels_set_j7_provider(thermo_j7_provider_fn fn)
 {
