@@ -1223,7 +1223,7 @@ bool zones_config_save_now(void);
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone);
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone);
 
 /* Direction/rate sanity monitor threshold (TODO.md section 6's "reasonable
  * rate ... I will determine later" item) -- degC/minute a zone's actual

@@ -1444,7 +1444,7 @@ bool zones_config_save_now(void)
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone)
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone)
 {
     if (group >= SRC_GROUP_COUNT) {
         return true; /* refuse rather than silently walk an out-of-range group */
@@ -1456,8 +1456,11 @@ bool zones_config_settings_source_import_has_cycle(uint8_t group,
             probe[i].settings_source[group] = override_source[i];
         }
     }
-    uint8_t thermo_count = s_zones.cfg.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
-                                                                             : s_zones.cfg.thermo_count;
+    /* thermo_count is the EFFECTIVE count (backup topology when applied, else live); live is 0 on a
+     * factory board, which would skip the walk entirely. */
+    if (thermo_count > MAX31856_CHANNEL_COUNT) {
+        thermo_count = MAX31856_CHANNEL_COUNT;
+    }
     for (uint8_t i = 0; i < thermo_count; i++) {
         if (zones_config_json_settings_source_chain_has_cycle(probe, group, i, thermo_count)) {
             if (out_cycle_zone) {

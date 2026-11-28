@@ -484,29 +484,15 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
             return ESP_OK;
         }
     }
-    /* zones_http_parse_zone_fields()'s own per-zone chain-walk (above, inside that
-     * function) only ever sees ONE zone's link changing at a time -- it
-     * checks the new link for zone i against every OTHER zone's LIVE stored
-     * value, which is correct for that single write but blind to a
-     * whole-page POST that changes SEVERAL zones' links in the same
-     * request, none of which is a cycle by itself against the old live
-     * config, but which together close one (e.g. z0_settings_source=1 and
-     * z1_settings_source=0 in the same POST when neither zone pointed
-     * anywhere before). tmp->zones[] now holds every zone's fully-assembled
-     * NEW link, so re-walk every zone's chain against THAT -- before the
-     * commit point below, so a rejection here still leaves s_zones
-     * untouched, same "never partially apply" discipline the rest of this
-     * handler follows. Bounded by tmp->thermo_count, same "unused trailing
-     * slot" discipline zones_config_json_settings_source_chain_has_cycle()'s own comment
-     * explains -- a slot past this submission's own thermo_count was never
-     * rendered and never posted to, so it is excluded from this walk
-     * entirely rather than treated as a real link. (It does NOT read back at
-     * a zero-initialized default: zones_http_parse_zone_fields()'s early return for
-     * such a slot does `*z = *current_z`, so tmp->zones[i] carries whatever
-     * settings_source is already LIVE and stored for that zone, not 0 --
-     * still bounded out of this walk on principle, since that live value was
-     * not part of this submission either, but the "reads back as 0" premise
-     * would be wrong if repeated as a reason.) */
+    /* This walk on tmp is the ONLY settings_source cycle check for a whole-page POST.
+     * zones_http_parse_zone_fields() does not probe the live links: a per-zone pre-check against the OTHER
+     * zones' LIVE values judged a zone's new link against pre-POST state and falsely refused POSTs whose FINAL
+     * state is acyclic, so a live-link pre-check must not come back. tmp->zones[] holds every zone's
+     * fully-assembled NEW link (an omitted zone keeps its LIVE value, copied in by the parser), so re-walking
+     * every zone's chain against it catches cycles closed by several zones in one POST and cycles closed against
+     * an omitted zone's live link. It runs before the commit point, so a rejection leaves s_zones untouched.
+     * Bounded by tmp->thermo_count: a slot past this submission's thermo_count was neither rendered nor posted
+     * to (the parser's early return carries its live link, not 0), so it is excluded from the walk. */
     /* OT-01: no tc-group source may name a J7 zone (normalised before the cycle check). */
     zones_config_json_normalize_tc_source_j7(tmp->zones, tmp->thermo_count);
     for (uint8_t group = 0; group < SRC_GROUP_COUNT; group++) {

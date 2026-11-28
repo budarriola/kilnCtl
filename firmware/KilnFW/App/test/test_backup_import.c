@@ -2542,14 +2542,14 @@ void zones_config_push_relay_type(uint8_t zone_index)
 bool zones_config_settings_source_import_has_cycle(uint8_t group,
                                                     const bool has_override[MAX31856_CHANNEL_COUNT],
                                                     const uint8_t override_source[MAX31856_CHANNEL_COUNT],
-                                                    uint8_t *out_cycle_zone)
+                                                    uint8_t thermo_count, uint8_t *out_cycle_zone)
 {
     if (group >= SRC_GROUP_COUNT) return true;
     uint8_t chain[STUB_ZONE_COUNT];
     for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
         chain[i] = s_writes[i].settings_source[group];
     }
-    uint8_t thermo_count = zones_config_get_thermo_count();
+
     return zone_settings_source_chain_import_has_cycle(chain, has_override, override_source, thermo_count,
                                                         out_cycle_zone);
 }
@@ -4920,6 +4920,51 @@ static void test_settings_source_cross_entry_legal_chain_still_imports(void)
     TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &s0) && s0 == 1, "zone 0's link committed as 1");
     TEST_CHECK(zones_config_get_settings_source(1, SRC_GROUP_LIMITS, &s1) && s1 == ZONE_SETTINGS_SOURCE_CUSTOM,
               "zone 1's link committed as Custom");
+}
+
+// MED-1: the import cycle walk is bounded by the EFFECTIVE thermo_count (the backup's topology when it is applied),
+// not the live count, which is 0 on an unconfigured board and would skip the walk entirely.
+static void test_settings_source_cycle_bounded_by_effective_thermo_count(void)
+{
+    TEST_SECTION("backup_import_apply -- OT-01 MED-1: settings_source cycle checked against the backup's thermo_count "
+                 "on an unconfigured board");
+    char err[200];
+    bool ok;
+    const char *cyc =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":["
+        "{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},"
+        "{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":0}]}";
+    const char *chain =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":["
+        "{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},"
+        "{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(cyc, err, sizeof(err));
+    TEST_CHECK(!ok, "cycle restored onto a thermo_count-0 board is refused");
+    TEST_CHECK(strstr(err, "cycle") != NULL, "the refusal names the cycle");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] != 1 && s_writes[1].settings_source[SRC_GROUP_LIMITS] != 0,
+               "no link reached the live config");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    err[0] = '\0';
+    ok = test_backup_import_apply(cyc, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "cycle") != NULL, "the same cycle on a configured board is still refused");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(chain, err, sizeof(err));
+    TEST_CHECK(ok, "a valid chain on a factory board is accepted");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "zone 0's link committed");
+    test_stub_zones_set_thermo_count(3);
 }
 
 // The BLOCKING defect from the 2026-08-31 opus review of commit b69b74a:
@@ -8792,6 +8837,7 @@ void run_test_backup_import(void)
     test_v3_settings_source_self_reference_rejected();
     test_settings_source_cross_entry_cycle_rejected_before_any_commit();
     test_settings_source_cross_entry_legal_chain_still_imports();
+    test_settings_source_cycle_bounded_by_effective_thermo_count();
     test_settings_source_restore_onto_differently_configured_board_succeeds();
     test_settings_source_commit_failure_restores_pre_import_values();
     test_backup_import_batched_save_fires_exactly_once();

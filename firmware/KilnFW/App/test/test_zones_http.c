@@ -2948,18 +2948,11 @@ static void test_zones_pid_post_ignores_safety_tc_type(void)
               "safety_tc_type must remain the seeded value (0) -- safety_tc_type=5 must be ignored");
 }
 
-// zones_http_parse_zone_fields()'s own per-zone chain-walk only ever checks the zone
-// being written against every OTHER zone's LIVE stored value -- it cannot
-// see a SECOND zone changing in the very same whole-page POST. z0's own
-// entry (z0_settings_source=1) is not a cycle against the pre-POST live
-// config (both zones start Custom -- see zones_post_handler()'s own body,
-// tmp is zero-initialized, and s_zones.cfg is never touched by this test
-// group before this call), and neither is z1's own entry
-// (z1_settings_source=0) checked in isolation -- only TOGETHER, once both
-// are assembled into tmp.zones[], do they close 0 -> 1 -> 0. This is exactly
-// what zones_post_handler()'s own post-loop re-walk (right after the
-// per-zone zones_http_parse_zone_fields() loop, before the commit point) exists to
-// catch.
+// the per-zone parser (zones_http_parse_zone_fields()) no longer probes the live links at all: the walk on
+// tmp->zones[] in zones_post_handler() (after every zone is assembled, before the commit point) is the ONLY cycle
+// check. A live-link pre-check per zone must not come back: it judged a zone's new link against the OTHER zones'
+// pre-POST values and falsely refused POSTs whose FINAL state is acyclic. Here z0_settings_source=1 and
+// z1_settings_source=0 are each fine in isolation and only close 0 -> 1 -> 0 TOGETHER in tmp.
 static void test_post_whole_page_cross_zone_cycle_refused(void)
 {
     TEST_SECTION("zones_post_handler -- two zones' settings_source keys in the SAME whole-page POST "
@@ -3014,6 +3007,45 @@ static void test_post_whole_page_cross_zone_legal_chain_accepted(void)
     TEST_CHECK(zones_config_get_settings_source(1, SRC_GROUP_LIMITS, &s1) && s1 == ZONE_SETTINGS_SOURCE_CUSTOM,
               "zone 1's link committed as Custom");
 }
+
+// LOW-3: cycle shapes the whole-page walk on tmp must catch. The walk on tmp is the ONLY cycle check (a live-link
+// pre-check per zone caused false refusals and must not come back).
+#define ZB(I, RELAY, MASK, SRCKEY) \
+    "z" I "_name=Zone&z" I "_tctype=2&z" I "_relay_mask=" RELAY "&z" I "_thermo_mask=" MASK "&" \
+    "z" I "_cal=0&z" I "_kp=1&z" I "_ki=0&z" I "_kd=0&z" I "_ramp=100&z" I "_sanity=0&z" I "_mode=3&" \
+    "z" I "_maxtemp=1300&z" I "_mintemp=-20&z" I "_window=0&z" I "_minon=0&z" I "_minoff=0&z" I "_timingprofile=0" SRCKEY
+static void test_post_whole_page_three_zone_cycle_and_omitted_zone(void)
+{
+    TEST_SECTION("zones_post_handler -- a 3-zone cycle is refused; a POST omitting a zone's keys closes a cycle "
+                 "against that zone's live value");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 3;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    run_zones_post("thermo_count=3&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   ZB("0", "1", "1", "&z0_settings_source=1") "&" ZB("1", "2", "2", "&z1_settings_source=2") "&"
+                   ZB("2", "4", "4", "&z2_settings_source=0"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "z0->1, z1->2, z2->0 is refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "and the refusal names the cycle");
+    uint8_t v = 0xAA;
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &v) && v == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "nothing committed");
+
+    /* Omitted zone: live z1 -> 0, POST sets z0 -> 1 and omits z1's settings_source key. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    run_zones_post("thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+                   ZB("0", "1", "1", "&z0_settings_source=1") "&" ZB("1", "2", "2", ""));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "z0 posted ->1 with omitted z1 live ->0 closes a cycle: refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "and names the cycle");
+    TEST_CHECK(zones_config_get_settings_source(1, SRC_GROUP_LIMITS, &v) && v == 0, "live z1 link untouched");
+}
+
 
 // ---------------------------------------------------------------------------
 // FIX 1 -- a found-but-refused newer-version zones blob must not look like
@@ -4659,6 +4691,11 @@ static void test_ot01_normalize_tc_j7_no_save_direct(void)
                "undecided: RAM untouched, no bump");
     zones_config_load_fault_reset_for_test();
     s_zones_config_valid = true;
+    /* restore: zone 1 back to non-J7 so later tests do not inherit the J7 mask/links */
+    s_zones.cfg.zones[1].thermo_mask = (uint8_t)(1u << 1);
+    for (uint8_t z = 0; z < 3; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
 }
 
 // OT-01 (opus review MED): the tc link of a zone is judged by the POSTED masks, not the live ones.
@@ -4692,6 +4729,7 @@ static void test_ot01_post_j7_link_judged_by_posted_mask(void)
     seed_two_zone_pid_baseline();
     run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
     TEST_CHECK(s_test_err_called, "genuine non-J7 cycle posted in one request still refused");
+    TEST_CHECK(strstr(s_test_err_msg, "cycle") != NULL, "...and the refusal names the cycle");
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
@@ -16351,6 +16389,7 @@ void run_test_zones_http(void)
     test_zones_post_blank_guard_fields_and_pc_link();
     test_post_whole_page_cross_zone_cycle_refused();
     test_post_whole_page_cross_zone_legal_chain_accepted();
+    test_post_whole_page_three_zone_cycle_and_omitted_zone();
     test_post_zone0_follows_zone1_accepted();
 
     test_zones_pid_post_refused_while_profile_running();

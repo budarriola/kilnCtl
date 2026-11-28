@@ -2689,7 +2689,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 override_source[zone_candidates[i].index] = zone_candidates[i].settings_source[group];
             }
             uint8_t cycle_zone = 0;
-            if (zones_config_settings_source_import_has_cycle(group, has_override, override_source, &cycle_zone)) {
+            if (zones_config_settings_source_import_has_cycle(group, has_override, override_source, thermo_count, &cycle_zone)) {
                 snprintf(err_msg, err_cap,
                         "zone %u's settings_source forms an inheritance cycle with this import applied",
                         (unsigned)cycle_zone);
