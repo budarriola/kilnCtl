@@ -519,6 +519,7 @@ function tcParams(params) {
   ctx.updateInheritance(2);
   const t3 = dom.divs[2].summary.textContent;
   assert(!/control from|own control/.test(t3) && /Kp=11\b/.test(t3), 'negative control: control from the whole-zone terminal adds no control note (' + t3 + ')');
+  assert(/\. Read-only here -- edit it on zone 1, or switch this zone to Custom below\.$/.test(t3), 'LOW-1: same-terminal summary keeps the full tail (' + t3 + ')');
   dom.divs[2].querySelector('.groupsrc[data-group="tc"]').value = '255';
   ctx.updateInheritance(2);
   const t4 = dom.divs[2].summary.textContent;

@@ -329,6 +329,13 @@ function fire(w, k, val) {
   x.kzShowGroupCollapseHints();
   ok(!shown(x), 'M1: collapsed Control select set back to Custom stays hidden');
   ok(/refreshAllInheritance\(\);\s*kzShowGroupCollapseHints\(\);\s*\}\s*\}\);/.test(SRC), 'M1: delegated change handler re-runs kzShowGroupCollapseHints after refreshAllInheritance');
+  /* LOW-2: two groups out of range; pointing one at a zone leaves only the other named (singular). */
+  const z2 = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2, guards: 2 } }], 2);
+  z2.initInheritanceControls();
+  ok(/Control, Guards settings sources/.test(z2.divs[1].hint.textContent), 'LOW-2 setup: two groups named (' + z2.divs[1].hint.textContent + ')');
+  z2.divs[1].ctlsel.value = '0';
+  z2.kzShowGroupCollapseHints();
+  ok(/Guards settings source /.test(z2.divs[1].hint.textContent) && !/Control/.test(z2.divs[1].hint.textContent) && !/sources/.test(z2.divs[1].hint.textContent), 'LOW-2: only the remaining group is named, singular (' + z2.divs[1].hint.textContent + ')');
   /* L3: whole-zone value out of range (collapsed to Custom by refresh) and Control out of range. */
   const y = mkWorld([{ sel: 0, tctype: 5, groups: { tc: 255, control: 255 } }, { sel: 1, tctype: 3, groups: { tc: 255, control: 2 } }], 2);
   y.divs[1].wholesel.value = '255';
