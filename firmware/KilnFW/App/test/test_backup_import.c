@@ -3737,6 +3737,58 @@ static void test_ot01_backup_normaliser_change_alone_is_saved(void)
     reset_stub_state();
 }
 
+/* OT-01 plan: a LIVE zone the backup does not name whose tc link the J7 normalise rewrites is listed in the dry-run
+ * plan and the commit warnings alike; no line when nothing would be rewritten. */
+static bool j7_plan_has_line(const kiln_cfg_plan_t *p, const char *needle)
+{
+    for (size_t i = 0; i < p->count; i++) {
+        if (strstr(p->lines[i], needle) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned(void)
+{
+    TEST_SECTION("backup restore -- live unnamed zone linked to a zone the backup makes J7 is listed in the plan");
+    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; restored as Custom";
+    char body[512], e[200];
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":%s,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}", "8");
+    for (int commit = 0; commit < 2; commit++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(3);
+        s_writes[2].settings_source[SRC_GROUP_TC] = 0; /* live zone 3 links its tc group to zone 1 */
+        s_writes[1].settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+        bool partial = false;
+        e[0] = '\0';
+        bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, commit == 0, -1, true, &s_test_backup_plan, &partial,
+                                      e, sizeof(e));
+        TEST_CHECK(ok, "restore accepted");
+        TEST_CHECK(j7_plan_has_line(&s_test_backup_plan, line), commit ? "commit warnings carry the J7 rewrite line"
+                                                                          : "dry-run plan carries the J7 rewrite line");
+        TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "zone 2: TC type") &&
+                       !j7_plan_has_line(&s_test_backup_plan, "zone 1: TC type"),
+                   "only the unnamed linked zone is listed");
+    }
+    /* no J7 anywhere: no line */
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    s_writes[2].settings_source[SRC_GROUP_TC] = 0;
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}");
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    bool partial = false;
+    e[0] = '\0';
+    TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, e, sizeof(e)),
+               "no-J7 restore accepted");
+    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; restored as Custom"), "no line when nothing changes");
+}
+
 /* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. a keyless backup of any version with
  * zone entries keeps the live counts (accepted, covered by test_ot01_backup_legacy_mask_warns); with no
  * zone entries on a configured board has nothing to judge the topology by (refused like a mismatch). */
@@ -9157,6 +9209,7 @@ void run_test_backup_import(void)
     test_ot01_backup_zero_topology_on_configured_board();
     test_ot01_backup_restore_normalises_j7_tc_links();
     test_ot01_backup_normaliser_change_alone_is_saved();
+    test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();

@@ -664,6 +664,10 @@ static uint8_t s_restore_warn_slots_skipped;
  * masks above. */
 EXT_RAM_BSS_ATTR static uint16_t s_restore_warn_link_closed;
 _Static_assert(MAX31856_CHANNEL_COUNT * SRC_GROUP_COUNT <= 16, "link-warning mask packs one bit per zone group in 16 bits");
+/* Bit z: LIVE zone z (not named by the backup) had its tc-group link rewritten to Custom by the J7 normalise (it is, or
+ * links to, a zone that is J7 after the restore). Reset with the masks above; EXT_RAM_BSS keeps DRAM .bss flat. */
+EXT_RAM_BSS_ATTR static uint8_t s_restore_warn_j7_rewritten;
+_Static_assert(MAX31856_CHANNEL_COUNT <= 8, "j7-rewrite mask packs one bit per zone in 8 bits");
 
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
@@ -1084,6 +1088,12 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
         kiln_cfg_plan_add(plan, "WARNING: zone %u: %s settings were linked to a zone this board does not open; "
                                 "restored as Custom", z + 1u, names);
     }
+    for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        if (s_restore_warn_j7_rewritten & (1u << z)) { /* 17 B prefix + 85 B tail = 102 B <= KILN_CFG_PLAN_LINE_MAX */
+            kiln_cfg_plan_add(plan, "WARNING: zone %u: TC type settings were linked to the safety thermocouple (J7) "
+                                    "zone; restored as Custom", z + 1u);
+        }
+    }
     if (s_restore_warn_slots_skipped > 0) {
         kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
                                 "skipped", (unsigned)s_restore_warn_slots_skipped);
@@ -1295,6 +1305,47 @@ static uint8_t backup_import_collapse_closed_link(uint8_t zone, uint8_t group, u
         s_restore_warn_link_closed = (uint16_t)(s_restore_warn_link_closed | (1u << (zone * SRC_GROUP_COUNT + group)));
     }
     return ZONE_SETTINGS_SOURCE_CUSTOM;
+}
+
+/* Merged per-zone thermo_mask: live, overlaid by the backup's zone entries. */
+static void backup_import_merged_thermo_mask(const zone_candidate_t *zone_candidates, size_t zone_candidate_count,
+                                             uint8_t thermo_count, uint8_t mmask[MAX31856_CHANNEL_COUNT])
+{
+    memset(mmask, 0, MAX31856_CHANNEL_COUNT);
+    for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
+        (void)zones_config_get_thermo_mask(zi, &mmask[zi]);
+    }
+    for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+        if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
+            mmask[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
+        }
+    }
+}
+
+/* Records (s_restore_warn_j7_rewritten) each LIVE zone the backup does not name whose tc-group link the J7 normalise
+ * will rewrite to Custom (same rule as zones_config_json_normalize_tc_source_j7): the zone is, or links to, a J7 zone
+ * in the merged view. Zones whose tc link already collapsed with a closed-slot warning are skipped. Called from pass 1
+ * (dry-run and commit) and again right before the commit normalise, so both report identically. */
+static BACKUP_IMPORT_NOINLINE void backup_import_note_j7_rewrites(const zone_candidate_t *zone_candidates,
+                                                                  size_t zone_candidate_count, uint8_t thermo_count)
+{
+    uint8_t mmask[MAX31856_CHANNEL_COUNT];
+    backup_import_merged_thermo_mask(zone_candidates, zone_candidate_count, thermo_count, mmask);
+    for (uint8_t z = 0; z < thermo_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        bool named = false;
+        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
+            named = named || zone_candidates[ci].index == z;
+        }
+        uint8_t src = 0;
+        if (named || !zones_config_get_settings_source(z, SRC_GROUP_TC, &src) || src == ZONE_SETTINGS_SOURCE_CUSTOM ||
+            (s_restore_warn_link_closed & (1u << (z * SRC_GROUP_COUNT + SRC_GROUP_TC)))) {
+            continue;
+        }
+        if (zones_thermo_mask_is_safety_tc(mmask[z]) ||
+            (src < thermo_count && src < MAX31856_CHANNEL_COUNT && zones_thermo_mask_is_safety_tc(mmask[src]))) {
+            s_restore_warn_j7_rewritten = (uint8_t)(s_restore_warn_j7_rewritten | (1u << z));
+        }
+    }
 }
 
 static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t err_cap,
@@ -2687,15 +2738,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * (decode normalises, RAM would not) and refuse a cycle that runs through J7. */
     {
         uint8_t mmask[MAX31856_CHANNEL_COUNT];
-        memset(mmask, 0, sizeof(mmask));
-        for (uint8_t zi = 0; zi < thermo_count && zi < MAX31856_CHANNEL_COUNT; zi++) {
-            (void)zones_config_get_thermo_mask(zi, &mmask[zi]);
-        }
-        for (size_t ci = 0; ci < zone_candidate_count; ci++) {
-            if (zone_candidates[ci].has_thermo_mask && zone_candidates[ci].index < MAX31856_CHANNEL_COUNT) {
-                mmask[zone_candidates[ci].index] = zone_candidates[ci].thermo_mask;
-            }
-        }
+        backup_import_merged_thermo_mask(zone_candidates, zone_candidate_count, thermo_count, mmask);
         for (size_t ci = 0; ci < zone_candidate_count; ci++) {
             zone_candidate_t *zn = &zone_candidates[ci];
             uint8_t src = zn->settings_source[SRC_GROUP_TC];
@@ -2706,6 +2749,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             }
         }
     }
+
+    backup_import_note_j7_rewrites(zone_candidates, zone_candidate_count, thermo_count);
 
     /* Cross-entry pass 1 for settings_source: each candidate's own
      * self-reference/range checks above only ever look at THAT entry, same
@@ -3480,6 +3525,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
      * profiles) must still save: zones_config_set_topology_no_save() only changed RAM (review 14 LOW-2). */
     /* OT-01: live zones the backup did not name may still link to a zone it made J7 (or the J7 mask came from the
      * slot/topology): normalise the full merged view so persisted_equals_ram holds. */
+    backup_import_note_j7_rewrites(zone_candidates, zone_candidate_count, thermo_count);
     const bool tc_j7_normalised = zones_config_normalize_tc_j7_no_save();
     if (topo.apply || timing_profile_candidate_count > 0 || zone_candidate_count > 0 || tc_j7_normalised) {
         uint64_t save_start_us = hal_time_now_us();
@@ -4725,6 +4771,7 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
     s_restore_warn_zone_mask = 0;
     s_restore_warn_slots_skipped = 0;
     s_restore_warn_link_closed = 0;
+    s_restore_warn_j7_rewritten = 0;
     kiln_cfg_store_restore_topology_override(topo.apply, topo.thermo, topo.relay);
     bool ok = backup_import_apply_body(body, &topo, mode, dry_run, ack_delete_count, ack_no_safety_processor, plan,
                                        partial_write_out, err_msg, err_cap);
