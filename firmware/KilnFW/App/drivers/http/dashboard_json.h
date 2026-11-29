@@ -185,7 +185,9 @@
 /* 2026-10-10: 5760 -> 5888 (+128). cfg_fs_mount.c's format-pending reason
  * buffer grew 96 -> 160 B (review R2ACE L1: the gate text was truncated), so
  * cfg_fs_format_reason can be 64 B longer. PSRAM-allocated. */
-#define DASHBOARD_JSON_STATUS_BUF_SIZE 5888
+/* 2026-11-29: 5888 -> 6016 (+128). Each channel no zone owns now carries ",\"unassigned\":true" (19 B,
+ * only when true); the worst case (every channel unassigned) left 42 B. PSRAM-allocated. */
+#define DASHBOARD_JSON_STATUS_BUF_SIZE 6016
 
 /* Spare-relay WP-6: /api/status's `"aux":[...]` block, one object per ENABLED
  * aux output (an empty array when none): `{"relay":N,"on":b,"source":"s"}`,

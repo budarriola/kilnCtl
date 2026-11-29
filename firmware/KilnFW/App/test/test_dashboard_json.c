@@ -783,9 +783,9 @@ static bool render_worst_case_status_json(char *json, size_t cap, size_t channel
     for (size_t i = 0; i < channel_count; i++) {
         STATUS_APPEND(
             "%s{\"channel\":%u,\"temp_c\":%s,\"cj_c\":%s,\"valid\":%s,\"fault_status\":%u,"
-            "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s}",
+            "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s%s}",
             i == 0 ? "" : ",", 255u, "-1234.56", "-1234.56", "false", 255u, "false", "false",
-            "4294967295");
+            "4294967295", ",\"unassigned\":true");
     }
     STATUS_APPEND("]");
 
