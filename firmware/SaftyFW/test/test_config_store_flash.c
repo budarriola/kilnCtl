@@ -501,10 +501,9 @@ static void test_mixed_armed_refusal_wire_reason_uses_persisted_not_cached_tc_ty
 
     const char *reason = NULL;
     config_store_write_decision_t decision = CONFIG_STORE_WRITE_OK;
-    // heat_safe = true: a tc_type-ONLY change would be ACCEPTED here, so the
-    // refusal below is caused purely by the other changed field, which is
-    // exactly what "MIXED" is supposed to tell the operator.
-    bool written = config_store_write_ex(&candidate, true, &reason, &decision);
+    // heat_safe = false: since 2026-11-29 a heat-safe ARMED write of any shape
+    // is accepted, so the MIXED label only applies when heat is not safe.
+    bool written = config_store_write_ex(&candidate, false, &reason, &decision);
 
     TEST_CHECK(written == false, "the mixed change is refused while ARMED");
     TEST_CHECK(decision == CONFIG_STORE_WRITE_REFUSED_ARMED,
@@ -606,7 +605,7 @@ static void test_write_ex_ct_cal_only_armed_exemption(void)
                "swallowed some other way");
 
     // Case 3: bundling the ct-cal change with an unrelated field change must
-    // NOT ride the exemption, even with heat_safe true -- the exemption is
+    // NOT ride the exemption, when heat is not safe -- the exemption is
     // narrow by construction (config_store_only_ct_cal_differs() requires
     // everything else to match byte-for-byte). Reset again for the same
     // reason as case 2.
@@ -621,11 +620,11 @@ static void test_write_ex_ct_cal_only_armed_exemption(void)
 
     const char *reason_mixed = NULL;
     config_store_write_decision_t decision_mixed = CONFIG_STORE_WRITE_OK;
-    bool written_mixed = config_store_write_ex(&candidate_mixed, /*heat_safe=*/true,
+    bool written_mixed = config_store_write_ex(&candidate_mixed, /*heat_safe=*/false,
                                                 &reason_mixed, &decision_mixed);
     TEST_CHECK(written_mixed == false,
                "a ct-cal change bundled with an unrelated field change is refused while ARMED "
-               "even with heat_safe true -- the exemption does not widen to cover it");
+               "when heat is not safe -- the exemption does not widen to cover it");
     TEST_CHECK(decision_mixed == CONFIG_STORE_WRITE_REFUSED_ARMED,
                "the mixed change gets the plain ARMED refusal, not the narrow-change one");
 }
@@ -2292,6 +2291,49 @@ static void test_ps2_04_armed_narrow_write_needing_erase_is_refused(void)
     TEST_CHECK(fake_flash_get_erase_count(SECTOR_B_INDEX) == 1, "disarmed write erased sector B");
 }
 
+static bool ps24_probe_heat_possible = false;
+static bool ps24_probe(void)
+{
+    return ps24_probe_heat_possible;
+}
+
+// Owner decision 2026-11-29: ARMED + erase is allowed only when heat_safe AND the Pico's
+// own probe (re-checked at the erase) says heat is not possible.
+static void test_ps2_04_armed_erase_allowed_when_heat_safe_probe_clear(void)
+{
+    TEST_SECTION("2026-11-29: ARMED erase allowed iff heat_safe and probe clear");
+    reset_all();
+    config_store_boot_load();
+    for (uint32_t i = 0; i < CONFIG_STORE_SLOTS_PER_SECTOR; i++) {
+        write_default_with_tc_type((uint8_t)(i % 8u));
+    }
+    config_store_flash_host_stub_set_relay_state(RELAY_OWNER_STATE_ARMED);
+    config_store_set_heat_possible_probe(ps24_probe);
+    const char *reason = NULL;
+    config_store_write_decision_t decision = CONFIG_STORE_WRITE_OK;
+
+    ps24_probe_heat_possible = true; // K4 energized between decision and erase
+    TEST_CHECK(!ps24_narrow_tc_write(0x05u, &reason, &decision) &&
+                   decision == CONFIG_STORE_WRITE_REFUSED_ARMED_NEEDS_ERASE,
+               "probe says heat possible: erase refused");
+    TEST_CHECK(fake_flash_get_erase_count(SECTOR_B_INDEX) == 0, "no erase on refusal");
+
+    ps24_probe_heat_possible = false;
+    config_store_record_t rec;
+    config_store_default(&rec);
+    rec.tc_type = 0x05u;
+    rec.calibration_missing = false;
+    decision = CONFIG_STORE_WRITE_OK;
+    TEST_CHECK(!config_store_write_ex(&rec, /*heat_safe=*/false, &reason, &decision) &&
+                   decision != CONFIG_STORE_WRITE_OK,
+               "heat_safe false: refused even with probe clear");
+    TEST_CHECK(fake_flash_get_erase_count(SECTOR_B_INDEX) == 0, "no erase when heat not safe");
+
+    TEST_CHECK(ps24_narrow_tc_write(0x05u, &reason, &decision), "heat safe + probe clear: erase write OK");
+    TEST_CHECK(fake_flash_get_erase_count(SECTOR_B_INDEX) == 1, "sector B erased while ARMED");
+    config_store_set_heat_possible_probe(NULL);
+}
+
 static void test_ps2_04_armed_narrow_write_without_erase_still_allowed(void)
 {
     TEST_SECTION("PS2-04: ARMED narrow write that needs no erase is still allowed");
@@ -2392,6 +2434,7 @@ int main(void)
     test_ps2_04_armed_narrow_write_needing_erase_is_refused();
     test_ps2_04_armed_narrow_write_without_erase_still_allowed();
     test_ps2_04_armed_torn_slot_fallback_is_refused();
+    test_ps2_04_armed_erase_allowed_when_heat_safe_probe_clear();
     test_ps2_03_refused_newer_record_flag_and_seq_floor();
     test_ps2_03_lower_seq_refused_is_not_flagged();
     test_boot_load_blank_sector_is_default();

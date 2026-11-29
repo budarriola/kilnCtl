@@ -1465,6 +1465,8 @@ bool config_store_write(const config_store_record_t *rec, const char **out_reaso
     return config_store_write_ex(rec, false, out_reason, NULL);
 }
 
+static bool config_store_heat_possible(void);
+
 bool config_store_write_ex(const config_store_record_t *rec, bool heat_safe, const char **out_reason,
                             config_store_write_decision_t *out_decision)
 {
@@ -1626,7 +1628,13 @@ bool config_store_write_ex(const config_store_record_t *rec, bool heat_safe, con
     // guards and the relay owner while the relay may be energized. The
     // narrow tc_type / ct_cal writes are allowed while ARMED only when they
     // are a single page program; one that needs an erase waits for disarm.
-    if (armed && plan.needs_erase) {
+    // Owner decision 2026-11-29: an erase under ARMED is allowed when heat is
+    // safe (K4 de-energized, ESP confirms no run). Re-check the Pico's own
+    // probe here, in the same call as the lockout: REQUEST_ENABLE is handled
+    // on this same link task so it cannot interleave, and core 1 (relay
+    // owner) is locked out for the erase itself. No registered probe means
+    // fail closed (config_store_heat_possible() falls back to ARMED).
+    if (armed && plan.needs_erase && (!heat_safe || config_store_heat_possible())) {
         if (out_reason != NULL) {
             *out_reason =
                 config_store_write_decision_reason(CONFIG_STORE_WRITE_REFUSED_ARMED_NEEDS_ERASE);

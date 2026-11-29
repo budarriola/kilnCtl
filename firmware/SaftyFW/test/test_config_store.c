@@ -597,8 +597,9 @@ static void test_decide_write_ex_tc_type_armed_relaxation(void)
     // ARMED, NOT a tc_type-only change (some other field, or tc_type bundled with another
     // field change) -- refused unconditionally, regardless of heat_safe. This is the "every
     // other param keeps the existing ARMED refusal" requirement.
-    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_REFUSED_ARMED,
-               "ARMED + NOT tc_type-only + heat safe: still refused (only tc_type gets the relaxation)");
+    // Owner decision 2026-11-29: a full-record write while ARMED is accepted when heat is safe.
+    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_OK,
+               "ARMED + full record + heat safe: allowed (2026-11-29)");
     TEST_CHECK(config_store_decide_write_ex(true, false, false) == CONFIG_STORE_WRITE_REFUSED_ARMED,
                "ARMED + NOT tc_type-only + heat not safe: still refused");
 
@@ -3254,10 +3255,10 @@ static void test_config_params_commit_refused_while_armed(void)
     TEST_CHECK(config_store_decide_write_ex(true, tc_type_only, true) == CONFIG_STORE_WRITE_OK,
                "COMMIT_CONFIG while ARMED: the same tc_type-only change IS accepted "
                "once heat is confirmed safe -- the Pico never disarms to take it");
-    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_REFUSED_ARMED,
-               "COMMIT_CONFIG while ARMED: the staged record above (tc_source/"
-               "tc_placement_mode changed, not tc_type) is refused with the generic "
-               "ARMED reason regardless of heat state -- the carve-out is tc_type-only");
+    TEST_CHECK(config_store_decide_write_ex(true, false, true) == CONFIG_STORE_WRITE_OK,
+               "COMMIT_CONFIG while ARMED: a full record is accepted when heat is safe (2026-11-29)");
+    TEST_CHECK(config_store_decide_write_ex(true, false, false) == CONFIG_STORE_WRITE_REFUSED_ARMED,
+               "COMMIT_CONFIG while ARMED: a full record is refused when heat is not safe/unknown");
 
     // The plain (non-tc_type-aware) decision this test originally covered,
     // kept for regression coverage of config_store_decide_write()'s own

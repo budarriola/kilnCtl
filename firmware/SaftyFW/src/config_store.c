@@ -1406,23 +1406,19 @@ config_store_write_decision_t config_store_decide_write(bool armed)
 config_store_write_decision_t config_store_decide_write_ex(bool armed, bool narrow_change_only,
                                                               bool heat_safe)
 {
-    // 2026-09-15 owner decision on the Opus review's F1 (widened 2026-09-18,
-    // see config_store_only_ct_cal_differs()'s header comment): while
-    // ARMED, a narrow change -- today either a tc_type-only change or a
-    // single channel's zero_counts/k_ct_v_per_a-only change -- is accepted
-    // when the Pico's own inputs say heat is not currently being delivered
-    // (heat_safe) -- the Pico stays ARMED throughout, never disarms or
-    // drops to GRACE. Every other change (a record differing in ANY other
-    // field, or a narrow-eligible field change bundled with other field
-    // changes) keeps the original unconditional ARMED refusal -- there is
-    // still no "this field is harmless" carve-out for anything else,
-    // matching this codebase's general preference for a simple, honest
-    // rule.
-    if (!armed) {
+    // Owner decision 2026-11-29: while ARMED, ANY durable write (narrow or
+    // full record, ceiling raises included) is accepted when heat_safe --
+    // the Pico's own K4-de-energized check plus the ESP's no-run/no-heat-owner
+    // context (link_task_heat_is_safe_for_tc_type_change()). The Pico stays
+    // ARMED throughout. When heat is not safe or unknown: a narrow change
+    // keeps the specific HEAT_ON refusal, anything else the generic ARMED
+    // one (HR-02 stays). An erase under ARMED is additionally re-checked in
+    // config_store_write_ex() right before the flash lockout.
+    if (!armed || heat_safe) {
         return CONFIG_STORE_WRITE_OK;
     }
     if (narrow_change_only) {
-        return heat_safe ? CONFIG_STORE_WRITE_OK : CONFIG_STORE_WRITE_REFUSED_ARMED_HEAT_ON;
+        return CONFIG_STORE_WRITE_REFUSED_ARMED_HEAT_ON;
     }
     return CONFIG_STORE_WRITE_REFUSED_ARMED;
 }
