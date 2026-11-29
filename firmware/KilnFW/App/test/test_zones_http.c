@@ -4841,8 +4841,8 @@ static void test_post_grow_new_slots_custom_and_unopened_link_refused(void)
                "...and the unmentioned group of that new zone is Custom");
 
     seed_two_zone_pid_baseline();
-    run_zones_post(OTAM_BODY3("3", "&z2_settings_source=3"));
-    TEST_CHECK(s_test_err_called && !s_test_ok_called, "a link to slot 3 (== new count) is refused");
+    run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=2"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "a link to slot 2 (== new count 2, in hardware range) is refused");
 }
 
 // OT-01 (opus review LOW): the per-zone tc pre-check ran against the LIVE config before the normaliser.
