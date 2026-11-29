@@ -98,7 +98,8 @@ __declspec(selectany) BaseType_t g_test_stub_semaphore_take_default = 0; /* pdFA
  * above: this header is pulled into multiple .c files in the same
  * executable. */
 __declspec(selectany) int g_test_stub_lock_depth = 0;
-/* Every xSemaphoreGive() call (the depth is floored at 0) and every successful take. */
+/* Every xSemaphoreGive() call (the depth is floored at 0) and every take that did not hit the fail_nth
+ * timeout (including takes that return g_test_stub_semaphore_take_default). */
 __declspec(selectany) int g_test_stub_give_count = 0;
 __declspec(selectany) int g_test_stub_take_count = 0;
 

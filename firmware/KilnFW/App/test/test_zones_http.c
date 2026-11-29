@@ -4067,10 +4067,10 @@ static void test_pending_b_then_c_in_pass2(void)
     s_cfgchan_once_hook = test_pending_c_gate; /* C fires in pass 2's first send */
 }
 
-// A waiter timing out during the holder's pass 2 still leaves pending set, so a later apply runs.
+// A waiter timing out during the holder's pass 2 is applied by the holder's post-give retry.
 static void test_tc_apply_pending_during_pass2(void)
 {
-    TEST_SECTION("zones_config_apply_channel_tc_types -- timeout during pass 2 is kept for the next apply");
+    TEST_SECTION("zones_config_apply_channel_tc_types -- timeout during pass 2 is applied by the post-give retry");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].thermo_mask = 0x01;
@@ -4081,13 +4081,52 @@ static void test_tc_apply_pending_during_pass2(void)
     memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
     s_cfgchan_once_hook = test_pending_b_then_c_in_pass2;
     zones_config_apply_channel_tc_types(); /* A */
-    TEST_CHECK(s_tc_apply_pending == 1, "a pass-2 timeout leaves the pending flag set");
+    TEST_CHECK(s_tc_apply_pending == 0, "the post-give retry consumes a pass-2 timeout's pending flag");
+    TEST_CHECK(s_cfgchan_tc_type[0] == THERMO_TC_K && s_prog_tc_plus1[0] == (uint8_t)(THERMO_TC_K + 1u),
+               "C's type is applied in the same call (post-give retry)");
     TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
     memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
     zones_config_apply_channel_tc_types();
-    TEST_CHECK(s_cfgchan_calls[0] >= 1u && s_cfgchan_tc_type[0] == THERMO_TC_K,
-               "the later apply sends C's type (cache was reset)");
+    TEST_CHECK(s_cfgchan_calls[0] == 0u, "the cache already holds C's type: a later apply resends nothing");
     TEST_CHECK(s_tc_apply_pending == 0, "the later apply clears the flag");
+}
+
+static int s_test_pending_at_take = -1;
+static void test_pending_at_take_hook(void)
+{
+    s_test_pending_at_take = s_tc_apply_pending;
+}
+
+static void test_clear_pending_hook(void)
+{
+    s_tc_apply_pending = 0; /* the holder consumed the flag while we waited */
+}
+
+// Opus review LOW-1: pending is set BEFORE the lock wait; a waiter whose flag was consumed sends nothing.
+static void test_tc_apply_pending_set_before_wait(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- pending set before the lock wait");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_K;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1));
+    s_test_pending_at_take = -1;
+    g_test_stub_semaphore_take_hook = test_pending_at_take_hook;
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_test_pending_at_take == 1, "pending is already 1 while apply waits in xSemaphoreTake");
+    /* flag consumed by the holder before we get the lock: nothing to send */
+    memset(s_cfgchan_calls, 0, sizeof(s_cfgchan_calls));
+    s_tc_apply_pending = 0;
+    memset(s_prog_tc_plus1, 0, sizeof(s_prog_tc_plus1)); /* a pass would send */
+    g_test_stub_semaphore_take_hook = test_clear_pending_hook;
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_take_hook = 0;
+    TEST_CHECK(s_cfgchan_calls[0] == 0u && s_cfgchan_calls[1] == 0u, "a waiter with a consumed flag sends nothing");
+    TEST_CHECK(s_tc_apply_pending == 0 && g_test_stub_lock_depth == 0, "flag clear, lock released");
 }
 
 // Review HIGH: a kiln-config slot import (zones_config_import_blob) reprograms channels itself.
@@ -16491,6 +16530,7 @@ void run_test_zones_http(void)
     test_tc_apply_lock_and_thermo_mask_apply();
     test_tc_apply_pending_reapplied_by_holder();
     test_tc_apply_pending_during_pass2();
+    test_tc_apply_pending_set_before_wait();
     test_import_blob_applies_channel_tc_types();
     test_post_handler_moves_tc_and_reprograms();
 

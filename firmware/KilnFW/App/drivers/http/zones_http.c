@@ -780,6 +780,13 @@ void zones_config_apply_channel_tc_types(void)
         tc_apply_pass();
     }
     xSemaphoreGive(s_tc_apply_lock);
+    /* A waiter that set pending during pass 2 and timed out would otherwise be dropped: one bounded
+     * retry (non-blocking take; if another task holds the lock it sees the flag itself). */
+    if (s_tc_apply_pending && xSemaphoreTake(s_tc_apply_lock, 0) == pdTRUE) {
+        s_tc_apply_pending = 0;
+        tc_apply_pass();
+        xSemaphoreGive(s_tc_apply_lock);
+    }
 }
 
 static void tc_apply_pass(void)
