@@ -420,6 +420,20 @@ def build_saftyfw(jobs: int = 0, saftyfw_root: Optional[str] = None) -> str:
     return _cmake_build("saftyfw", build_dir, jobs, source_dir=root)
 
 
+#: Fresh-configure attempts before giving up on a CMake compiler-probe timeout.
+_CONFIGURE_PROBE_ATTEMPTS = 3
+
+
+def _configure_probe_timed_out(build_dir: str) -> bool:
+    """True when CMake's compiler-id probe hit its 10 s timeout during configure."""
+    log = os.path.join(build_dir, "CMakeFiles", "CMakeConfigureLog.yaml")
+    try:
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            return "due to timeout" in fh.read()
+    except OSError:
+        return False
+
+
 def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
     configure_note = ""
     if not os.path.isdir(build_dir) or not os.path.isfile(os.path.join(build_dir, "CMakeCache.txt")):
@@ -432,10 +446,23 @@ def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
         configure_env = _clean_env()
         configure_env["PICO_SDK_PATH"] = sdk_path
         configure_argv = ["cmake", "-S", src, "-B", build_dir, "-G", "Ninja"]
-        result = _run_locked(f"{tag}-configure", build_dir, configure_argv, cwd=src, env=configure_env)
-        first_line = result.splitlines()[0] if result else ""
-        if not first_line.startswith(f"{tag}-configure: OK"):
-            return result
+        for attempt in range(1, _CONFIGURE_PROBE_ATTEMPTS + 1):
+            result = _run_locked(f"{tag}-configure", build_dir, configure_argv, cwd=src, env=configure_env)
+            first_line = result.splitlines()[0] if result else ""
+            if not first_line.startswith(f"{tag}-configure: OK"):
+                return result
+            if not _configure_probe_timed_out(build_dir):
+                break
+            # CMake probes the compiler with a hard 10 s timeout; on a loaded
+            # PC the ASM probe times out, CMAKE_ASM_COMPILER_ID stays empty,
+            # CMAKE_ASM_LINKER_WRAPPER_FLAG is empty, and pico-sdk's LINKER:
+            # options then reach gcc bare (bs2_default.elf link fails on
+            # --script=/-Map=). The cache is poisoned: discard it and retry.
+            shutil.rmtree(build_dir, ignore_errors=True)
+            if attempt == _CONFIGURE_PROBE_ATTEMPTS:
+                return (f"{tag}: error: CMake compiler probe timed out (10 s) on all "
+                        f"{_CONFIGURE_PROBE_ATTEMPTS} configure attempts; the PC is too loaded "
+                        f"to identify the compiler. Retry when the load drops.")
         configure_note = f" (configured from scratch, PICO_SDK_PATH={sdk_path})\n"
     argv = ["cmake", "--build", build_dir]
     if jobs > 0:
