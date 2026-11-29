@@ -935,9 +935,10 @@ static void reset_stub_state(void)
 
 // ---- zones_http.h getters this TU needs (not already supplied elsewhere) --
 
+/* Mirrors the production getter (owner 2026-11-29): always the hardware relay count, whatever was stored. */
 uint8_t zones_config_get_relay_count(void)
 {
-    return s_relay_count;
+    return KILN_IO_RELAY_COUNT;
 }
 
 static int g_topology_set_calls = 0;
@@ -3506,6 +3507,28 @@ static void test_ot01_backup_legacy_slot_warns(void)
     }
     test_stub_kiln_cfg_export_content_reset();
     test_stub_kiln_cfg_export_content_ensure_zone();
+}
+
+/* Owner 2026-11-29: relay_count is informational, so a relay-only topology difference is never refused
+ * (older exports carry relay_count 1..3); a zone-count difference still is. The stub getter returns the fixed 4 like production. */
+static void test_backup_relay_only_topology_mismatch_accepted(void)
+{
+    TEST_SECTION("backup_import_apply -- a relay-only topology mismatch is accepted; a thermo mismatch is still refused");
+    static const char relay_only[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":1,\"profiles\":[],\"zones\":[]}";
+    static const char thermo_diff[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[]}";
+    char err[200] = "";
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    TEST_CHECK(zones_config_get_relay_count() == 4, "stub getter reports the fixed hardware count");
+    TEST_CHECK(test_backup_import_apply(relay_only, err, sizeof(err)), "backup relay_count 1 vs board 4 is accepted");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(3);
+    err[0] = '\0';
+    TEST_CHECK(!test_backup_import_apply(thermo_diff, err, sizeof(err)) && strstr(err, "differs") != NULL,
+               "a zone-count difference is still refused");
+    test_stub_zones_set_thermo_count(3);
 }
 
 /* OT-01 review M1: a configured board REFUSES a backup with thermo_count 0 and no zone entries (topology differs);
@@ -9238,6 +9261,7 @@ void run_test_backup_import(void)
     test_ot01_refusal_leaves_empty_plan();
     test_ot01_mirror_skipped_name_pass_before_active_pass();
     test_ot01_backup_zero_topology_on_configured_board();
+    test_backup_relay_only_topology_mismatch_accepted();
     test_ot01_backup_restore_normalises_j7_tc_links();
     test_ot01_backup_normaliser_change_alone_is_saved();
     test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned();

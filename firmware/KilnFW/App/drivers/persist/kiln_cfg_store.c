@@ -254,7 +254,6 @@ static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg
  * Writer order: fields, then owner, then active (clear: active, then owner). */
 static bool s_topology_override_active = false;
 static uint8_t s_topology_override_thermo = 0;
-static uint8_t s_topology_override_relay = 0;
 static void *s_topology_override_owner = NULL;
 
 void kiln_cfg_store_restore_topology_override(bool active, uint8_t thermo_count, uint8_t relay_count)
@@ -263,11 +262,10 @@ void kiln_cfg_store_restore_topology_override(bool active, uint8_t thermo_count,
         s_topology_override_active = false;
         s_topology_override_owner = NULL;
         s_topology_override_thermo = 0;
-        s_topology_override_relay = 0;
         return;
     }
     s_topology_override_thermo = thermo_count;
-    s_topology_override_relay = relay_count;
+    (void)relay_count; /* inert since 2026-11-29: the relay count is always the hardware count */
     s_topology_override_owner = (void *)xTaskGetCurrentTaskHandle();
     s_topology_override_active = true;
 }

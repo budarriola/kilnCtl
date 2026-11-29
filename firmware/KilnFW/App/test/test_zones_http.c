@@ -10121,6 +10121,54 @@ static void test_topology_0_to_n_opens_slots_custom(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
+/* Owner 2026-11-27/29: relay_count is inert. POST accepts it absent or 0..4 (stores 4 either way), refuses >4;
+ * validate and set_relay_mask accept relay bits 0-3 even when a legacy blob carries relay_count < 4. */
+static void test_relay_count_is_inert(void)
+{
+    TEST_SECTION("relay_count inert -- POST absent/in-range OK and stores 4, out of range 400; legacy stored "
+                 "relay_count < 4 still accepts relay bits 0-3 in validate and set_relay_mask");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called, "POST without relay_count is accepted");
+    TEST_CHECK(s_zones.cfg.relay_count == KILN_IO_RELAY_COUNT && KILN_IO_RELAY_COUNT == 4, "absent relay_count stores 4");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&relay_count=2&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(!s_test_err_called && s_test_ok_called, "POST with relay_count=2 is accepted");
+    TEST_CHECK(s_zones.cfg.relay_count == 4, "relay_count=2 still stores 4");
+    s_zones.cfg.relay_count = 1;
+    run_zones_post("thermo_count=0&relay_count=5&" MINIMAL_TIMING_PROFILE_BODY);
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "relay_count=5 refused (400)");
+    TEST_CHECK(s_zones.cfg.relay_count == 1, "a refused POST leaves the stored relay_count alone");
+
+    /* A successful POST left a valid config in s_zones.cfg; reuse it as the validate candidate. */
+    run_zones_post("thermo_count=0&" MINIMAL_TIMING_PROFILE_BODY);
+    zones_cfg_t cand = s_zones.cfg;
+    const char *why = "unset";
+    TEST_CHECK(zones_config_json_validate(&cand, &why), "baseline candidate validates");
+    cand.relay_count = 1;
+    cand.zones[0].relay_mask = 0x0F;
+    TEST_CHECK(zones_config_json_validate(&cand, &why), "legacy relay_count 1 still accepts relay bits 0-3");
+    cand.zones[0].relay_mask = 0x10;
+    TEST_CHECK(!zones_config_json_validate(&cand, &why), "relay bit 4 is still refused");
+
+    s_zones.cfg.relay_count = 1;
+    TEST_CHECK(zones_config_set_relay_mask_no_save(0, 0x08), "set_relay_mask accepts bit 3 with stored relay_count 1");
+    TEST_CHECK(!zones_config_set_relay_mask_no_save(0, 0x10), "set_relay_mask still refuses bit 4");
+    s_zones.cfg.relay_count = 0;
+    TEST_CHECK(zones_config_set_relay_mask_no_save(0, 0x01), "set_relay_mask accepts bit 0 with stored relay_count 0");
+}
+
+static void test_topology_set_stores_hardware_relay_count(void)
+{
+    TEST_SECTION("zones_config_set_topology_no_save stores relay_count 4 (same byte as POST) for any in-range argument");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    TEST_CHECK(zones_config_set_topology_no_save(2, 1), "0->2 with legacy relay arg 1 applies");
+    TEST_CHECK(s_zones.cfg.relay_count == KILN_IO_RELAY_COUNT, "stored relay_count is the hardware count, not the argument");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    TEST_CHECK(!zones_config_set_topology_no_save(2, 5), "relay arg > 4 is still refused");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+}
+
 static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
 {
     TEST_SECTION("settings_source -- FIX: a 2-zone and a 3-zone inheritance cycle are BOTH refused "
@@ -17033,6 +17081,8 @@ void run_test_zones_http(void)
     test_post_closed_slot_links_collapse_to_custom();
     test_load_normalizer_collapses_closed_slot_links();
     test_topology_0_to_n_opens_slots_custom();
+    test_relay_count_is_inert();
+    test_topology_set_stores_hardware_relay_count();
     test_tc_type_write_is_identity_independent_of_settings_source();
 
     test_post_sanity_rate_bounds();

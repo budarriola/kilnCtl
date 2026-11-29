@@ -4309,7 +4309,7 @@ static void test_topology_override_scoped_to_owning_task(void)
 {
     kiln_cfg_store_restore_topology_override(true, 3, 6);
     TEST_CHECK(topology_override_applies_here(), "the installing task sees its own override");
-    TEST_CHECK(s_topology_override_thermo == 3 && s_topology_override_relay == 6, "override counts stored");
+    TEST_CHECK(s_topology_override_thermo == 3, "override thermo count stored (relay count is inert, not stored)");
 
     // Simulate another task: the owner is some other handle.
     void *real_owner = s_topology_override_owner;

@@ -298,7 +298,7 @@ bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count
     }
     if (s_zones.cfg.thermo_count == 0) {
         s_zones.cfg.thermo_count = thermo_count;
-        s_zones.cfg.relay_count = relay_count;
+        s_zones.cfg.relay_count = KILN_IO_RELAY_COUNT; /* same byte POST stores; the argument is only range-checked */
         /* 0->N opens slots whose raw settings_source is the zeroed factory 0 ("copy zone 0"): NEVER leave
          * that (a self-loop on zone 0, a fake 0->1->0 cycle). Every opened slot starts Custom, matching
          * zones_config_settings_source_import_has_cycle()'s unopened-slot rule; the backup import then
@@ -456,7 +456,7 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 }
 
 /* Same bound parse_zone_fields()'s z%u_relay_mask handling enforces --
- * relay_mask may only reference relays 1..relay_count. */
+ * relay_mask may only reference the hardware relays (bits 0..KILN_IO_RELAY_COUNT-1). */
 bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
