@@ -32,6 +32,7 @@ diagnostic, and writes the complete log to the scratch directory.
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shutil
@@ -425,7 +426,8 @@ _CONFIGURE_PROBE_ATTEMPTS = 3
 
 
 def _configure_probe_timed_out(build_dir: str) -> bool:
-    """True when CMake's compiler-id probe hit its 10 s timeout during configure."""
+    """True when the configure log mentions a 10 s probe timeout (wording only:
+    the log is appended across configures, so it is never the verdict)."""
     log = os.path.join(build_dir, "CMakeFiles", "CMakeConfigureLog.yaml")
     try:
         with open(log, encoding="utf-8", errors="replace") as fh:
@@ -434,36 +436,103 @@ def _configure_probe_timed_out(build_dir: str) -> bool:
         return False
 
 
+_COMPILER_ID_RE = re.compile(r'set\(\s*CMAKE_(?:ASM|C|CXX)_COMPILER_ID\s+"([^"]+)"')
+
+
+def _compiler_id_problem(build_dir: str) -> Optional[str]:
+    """Name of a compiler config whose COMPILER_ID is empty/missing, else None.
+
+    A CMake probe timeout leaves ``set(CMAKE_ASM_COMPILER_ID "")`` in
+    ``CMakeFiles/<ver>/CMake{ASM,C,CXX}Compiler.cmake``. Only files that exist
+    are checked (a project need not enable every language).
+    """
+    for name in ("CMakeASMCompiler.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake"):
+        for path in glob.glob(os.path.join(build_dir, "CMakeFiles", "*", name)):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+            except OSError:
+                return f"{name} (unreadable)"
+            if not _COMPILER_ID_RE.search(text):
+                return name
+    return None
+
+
+def _remove_poisoned_cache(build_dir: str) -> Optional[str]:
+    """Remove CMakeCache.txt and CMakeFiles/ only; error text if they persist."""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    files = os.path.join(build_dir, "CMakeFiles")
+    try:
+        if os.path.isfile(cache):
+            os.remove(cache)
+    except OSError:
+        pass
+    shutil.rmtree(files, ignore_errors=True)
+    left = [p for p in (cache, files) if os.path.exists(p)]
+    if left:
+        return f"could not remove {', '.join(left)} (locked by OneDrive/AV?)"
+    return None
+
+
+def _configure_locked(tag: str, build_dir: str, source_dir: str, cache: str) -> "tuple[Optional[str], str]":
+    """Configure (retrying a poisoned probe) while the build lock is held.
+
+    Returns ``(error_or_None, configure_note)``.
+    """
+    # Re-check inside the lock: another build may have configured meanwhile.
+    if os.path.isfile(cache) and not _compiler_id_problem(build_dir):
+        return None, ""
+    from mcpkit.pico_sdk import PicoSdkNotFoundError, resolve_pico_sdk_path
+    try:
+        sdk_path = resolve_pico_sdk_path()
+    except PicoSdkNotFoundError as exc:
+        return f"{tag}: error: {exc}", ""
+    configure_env = _clean_env()
+    configure_env["PICO_SDK_PATH"] = sdk_path
+    configure_argv = ["cmake", "-S", source_dir, "-B", build_dir, "-G", "Ninja"]
+    for attempt in range(1, _CONFIGURE_PROBE_ATTEMPTS + 1):
+        if os.path.isfile(cache) and _compiler_id_problem(build_dir):
+            rm_err = _remove_poisoned_cache(build_dir)
+            if rm_err:
+                return f"{tag}: error: poisoned CMake cache: {rm_err}", ""
+        result = _run(f"{tag}-configure", configure_argv, cwd=source_dir, env=configure_env)
+        first_line = result.splitlines()[0] if result else ""
+        if not first_line.startswith(f"{tag}-configure: OK"):
+            return result, ""
+        problem = _compiler_id_problem(build_dir)
+        if not problem:
+            return None, f" (configured from scratch, PICO_SDK_PATH={sdk_path})\n"
+        # CMake probes the compiler with a hard 10 s timeout; on a loaded PC
+        # the probe times out, COMPILER_ID stays empty, and pico-sdk's LINKER:
+        # options then reach gcc bare. Discard cache + CMakeFiles and retry.
+        timed_out = _configure_probe_timed_out(build_dir)
+        rm_err = _remove_poisoned_cache(build_dir)
+        if rm_err:
+            return f"{tag}: error: poisoned CMake cache: {rm_err}", ""
+        if attempt == _CONFIGURE_PROBE_ATTEMPTS:
+            why = ("CMake compiler probe timed out (10 s); the PC is too loaded to identify the compiler"
+                   if timed_out else f"CMake compiler ID empty in {problem}")
+            return (f"{tag}: error: {why} on all {_CONFIGURE_PROBE_ATTEMPTS} configure "
+                    f"attempts. Retry when the load drops."), ""
+    return None, ""
+
+
 def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
     configure_note = ""
-    if not os.path.isdir(build_dir) or not os.path.isfile(os.path.join(build_dir, "CMakeCache.txt")):
-        src = source_dir
-        from mcpkit.pico_sdk import PicoSdkNotFoundError, resolve_pico_sdk_path
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if (not os.path.isfile(cache)) or _compiler_id_problem(build_dir):
+        # Whole configure/check/remove loop under the build lock, so a
+        # concurrent build never sees the dir mid-delete. _run directly: the
+        # lock is a non-reentrant O_EXCL file. The later `cmake --build`
+        # step takes the lock itself, after this block releases it.
         try:
-            sdk_path = resolve_pico_sdk_path()
-        except PicoSdkNotFoundError as exc:
-            return f"{tag}: error: {exc}"
-        configure_env = _clean_env()
-        configure_env["PICO_SDK_PATH"] = sdk_path
-        configure_argv = ["cmake", "-S", src, "-B", build_dir, "-G", "Ninja"]
-        for attempt in range(1, _CONFIGURE_PROBE_ATTEMPTS + 1):
-            result = _run_locked(f"{tag}-configure", build_dir, configure_argv, cwd=src, env=configure_env)
-            first_line = result.splitlines()[0] if result else ""
-            if not first_line.startswith(f"{tag}-configure: OK"):
-                return result
-            if not _configure_probe_timed_out(build_dir):
-                break
-            # CMake probes the compiler with a hard 10 s timeout; on a loaded
-            # PC the ASM probe times out, CMAKE_ASM_COMPILER_ID stays empty,
-            # CMAKE_ASM_LINKER_WRAPPER_FLAG is empty, and pico-sdk's LINKER:
-            # options then reach gcc bare (bs2_default.elf link fails on
-            # --script=/-Map=). The cache is poisoned: discard it and retry.
-            shutil.rmtree(build_dir, ignore_errors=True)
-            if attempt == _CONFIGURE_PROBE_ATTEMPTS:
-                return (f"{tag}: error: CMake compiler probe timed out (10 s) on all "
-                        f"{_CONFIGURE_PROBE_ATTEMPTS} configure attempts; the PC is too loaded "
-                        f"to identify the compiler. Retry when the load drops.")
-        configure_note = f" (configured from scratch, PICO_SDK_PATH={sdk_path})\n"
+            with build_lock(build_dir, wait_timeout=990.0):
+                err, configure_note = _configure_locked(tag, build_dir, source_dir, cache)
+        except BuildLockTimeout as exc:
+            return (f"{tag}: FAILED (lock contention) -- another build is in progress on "
+                    f"{build_dir!r}. {exc}")
+        if err:
+            return err
     argv = ["cmake", "--build", build_dir]
     if jobs > 0:
         argv += ["--parallel", str(jobs)]
