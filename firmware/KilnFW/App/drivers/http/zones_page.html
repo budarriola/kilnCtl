@@ -337,18 +337,18 @@ of guessing.</p>
 <div id="kilnGraphic"></div>
 <div id="kilnGraphicPopup" role="status"></div>
 
-<label for="thermoCount">Thermocouples in use (1-3)</label>
+<label for="thermoCount">Zones (1-3)</label>
 <input type="number" id="thermoCount" min="1" max="3" value="0">
 <label>Zones enabled -- must stay a contiguous block starting at zone 0 (e.g. a
 3-zone board can run as 1, 2 or 3 zones, never zone 0 + zone 2 with zone 1
-skipped); this is the SAME setting as "Thermocouples in use" above, just
+skipped); this is the SAME setting as "Zones" above, just
 click-to-toggle. Disabling a zone here also drives its relay(s) off. A save
 is refused if a firing is running or if any zone about to be disabled is
 still hot or has a relay commanded on -- turn the heat off and let it cool
 first.</label>
 <div id="zoneEnableToggles"></div>
-<label for="relayCount">Relays in use (0-4)</label>
-<input type="number" id="relayCount" min="0" max="4" value="0">
+<!-- Any of the 4 hardware relays can serve any zone (owner 2026-11-29); the count is no longer a setting. -->
+<input type="hidden" id="relayCount" value="4">
 <label for="maxSimultaneous">Max relays energized at once (0 = unlimited) -- if your
 supply/breaker can't take every zone's relay on together, cap it here; a zone that gets
 skipped a tick keeps its lost on-time and makes it up on its own next window rather than
@@ -408,12 +408,14 @@ independent per-zone firings that don't take each other down.</p>
      sensor the safety processor watches is a commissioning decision about
      physical hardware, not a zone-layout decision, and an operator
      rearranging zones must not be able to change it in passing. -->
-<label>Safety processor's thermocouple type (read-only)</label>
-<div id="safetyTcType" class="hint"></div>
+<label for="safetyTcType">Safety processor's thermocouple type</label>
+<select id="safetyTcType"></select>
+<div id="safetyTcTypeNote" class="hint"></div>
 <p class="hint">The RP2040 safety processor reads its own, independent thermocouple --
 a different physical sensor from any of the channels below, so this never follows a zone.
-Change it on the <a href="/safety/commissioning">safety commissioning page</a>, under
-Advanced -- it is not one of that page's four guided questions.</p>
+Saving a change here writes it to the safety processor through the same route as the
+<a href="/safety/commissioning">safety commissioning page</a> (admin login; refused while a
+firing or autotune runs).</p>
 
 <!-- Safety wiring/ceiling: see zones_http.h's zone_safety_wiring_t and
      safety_ceiling_policy.h for the invariants these render. -->
@@ -1358,7 +1360,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
   div.className = 'zone';
   div.dataset.index = i;
   var relayHtml = '';
-  for (var r = 0; r < relayCount; r++) {
+  for (var r = 0; r < RELAY_NAMES.length; r++) { /* every hardware relay, not relay_count */
     var checked = (z.relay_mask & (1 << r)) ? ' checked' : '';
     relayHtml += '<label><input type="checkbox" class="relaybit" data-bit="' + r + '"' + checked + '> ' +
                  relayBoxLabel(r) + '</label>';
@@ -2619,13 +2621,19 @@ function renderZones() {
    actually been fetched this boot, instead of silently falling back to this
    ESP's own possibly-stale cached value. Treat "not known" exactly like an
    unrecognized code: UNSET, never a rendered type. */
+var safetyTcLoaded = null; /* code the Pico reported at load, or null when not known */
 function renderSafetyTcType(code, known) {
   var el = document.getElementById('safetyTcType');
   var t = null;
   if (known) {
     TC_TYPES.forEach(function (x) { if (x.code === code) t = x; });
   }
-  el.textContent = t ? (t.name + ' (' + t.range + ') -- ' + t.note) : 'UNSET';
+  safetyTcLoaded = t ? t.code : null;
+  el.innerHTML = (t ? '' : '<option value="" selected>UNSET -- choose a type</option>') +
+    TC_TYPES.map(function (x) {
+      return '<option value="' + x.code + '"' + (t && x.code === t.code ? ' selected' : '') + '>' +
+        x.name + ' (' + x.range + ') -- ' + x.note + '</option>';
+    }).join('');
 }
 
 /* Task 3: renders data.safety_wiring read-only -- "UNSET" (not 0/off) for
@@ -3021,7 +3029,7 @@ function handleSaveAbort(e, msgEl) {
   showSaveTimeoutNotice(msgEl);
   return true;
 }
-['zones', 'relayNames', 'thermoCount', 'relayCount', 'maxSimultaneous', 'continueOnZoneTrip'].forEach(function (id) {
+['zones', 'relayNames', 'thermoCount', 'relayCount', 'safetyTcType', 'maxSimultaneous', 'continueOnZoneTrip'].forEach(function (id) {
   var el = document.getElementById(id);
   if (!el) return;
   el.addEventListener('input', markZonesFormDirty);
@@ -3291,6 +3299,23 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     if (saveTimer) clearTimeout(saveTimer);
     saveBtnEl.disabled = false;
     if (!r.ok) return r.text().then(function (t) { throw new Error(t); });
+    var tcSel = document.getElementById('safetyTcType').value;
+    if (tcSel !== '' && parseInt(tcSel, 10) !== safetyTcLoaded) {
+      /* Same route the commissioning page commits through (id 261 = tc_type); it carries its own
+         ADMIN gate and the 409 while a firing/autotune runs. */
+      return fetch('/api/safety/commissioning', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'id=261&value=' + encodeURIComponent(tcSel) + '&commit=1',
+      }).then(function (r2) {
+        return r2.text().then(function (t) {
+          var j = null; try { j = JSON.parse(t); } catch (pe) { /* not JSON */ }
+          if (r2.ok && j && j.ok === true) return;
+          throw new Error('Zones saved, but the safety thermocouple type was NOT changed: ' +
+            ((j && (j.reason || j.error)) || t || ('HTTP ' + r2.status)));
+        });
+      });
+    }
+  }).then(function () {
     /* 3.5: an inheriting zone was just re-resolved from its source above,
        whether or not that source's own values changed this edit -- say so,
        since "saved" alone would not tell an operator that zones they didn't

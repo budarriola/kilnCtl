@@ -280,7 +280,9 @@ uint8_t zones_config_get_thermo_count(void)
 
 uint8_t zones_config_get_relay_count(void)
 {
-    return s_zones.cfg.relay_count;
+    /* Owner 2026-11-29: any relay may serve any zone, so the stored relay_count no longer bounds anything;
+     * the board always has the hardware count. The stored byte stays for blob compatibility. */
+    return KILN_IO_RELAY_COUNT;
 }
 
 bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count)
@@ -460,7 +462,7 @@ bool zones_config_set_relay_mask_no_save(uint8_t zone_index, uint8_t relay_mask)
     if (zone_index >= s_zones.cfg.thermo_count) {
         return false;
     }
-    uint8_t valid_bits = s_zones.cfg.relay_count >= 8 ? 0xFF : (uint8_t)((1u << s_zones.cfg.relay_count) - 1u);
+    uint8_t valid_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     if ((relay_mask & ~valid_bits) != 0) {
         return false;
     }

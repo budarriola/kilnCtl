@@ -384,11 +384,17 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
         free(body);
         return ESP_OK;
     }
-    if (!zones_config_json_parse_u8_field(body, "relay_count", 0, KILN_IO_RELAY_COUNT, &tmp->relay_count)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "relay_count missing or out of range");
-        free(body);
-        return ESP_OK;
+    /* relay_count is informational since 2026-11-29 (any relay for any zone): optional, range-checked when
+     * present, and always stored as the hardware count. */
+    if (strstr(body, "\"relay_count\"") != NULL || strstr(body, "relay_count=") != NULL) {
+        uint8_t ignored = 0;
+        if (!zones_config_json_parse_u8_field(body, "relay_count", 0, KILN_IO_RELAY_COUNT, &ignored)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "relay_count out of range");
+            free(body);
+            return ESP_OK;
+        }
     }
+    tmp->relay_count = KILN_IO_RELAY_COUNT;
     /* Optional -- unlike thermo_count/relay_count, a missing
      * max_simultaneous_relays means "not set" (0, unlimited), not a
      * rejected request, so existing/older callers that don't send it keep

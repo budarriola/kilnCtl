@@ -175,7 +175,8 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
         *err_reason = "zone relay_mask missing or invalid";
         return false;
     }
-    uint8_t valid_bits = relay_count >= 8 ? 0xFF : (uint8_t)((1u << relay_count) - 1u);
+    (void)relay_count; /* any hardware relay may serve any zone (owner 2026-11-29) */
+    uint8_t valid_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     if ((relay_mask_raw & ~valid_bits) != 0) {
         *err_reason = "zone relay_mask references an unconfigured relay";
         return false;

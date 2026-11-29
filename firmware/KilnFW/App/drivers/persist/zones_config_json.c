@@ -517,7 +517,7 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
     }
     uint8_t relay_valid_bits =
-        cand->relay_count >= 8 ? 0xFF : (uint8_t)((1u << cand->relay_count) - 1u);
+        (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
         const zone_cfg_t *z = &cand->zones[i];
         /* tc_type is per-CHANNEL, meaningful past thermo_count too -- same

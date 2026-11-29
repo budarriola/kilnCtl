@@ -1782,6 +1782,17 @@ static void test_fuzz_zone_fields_hostile_values(void)
     }
     TEST_CHECK(!fuzz_parse_with("z0_relay_mask", "16"), "relay_mask bit 4 with relay_count 4 refused");
     TEST_CHECK(!fuzz_parse_with("z0_relay_mask", "255"), "relay_mask 255 with relay_count 4 refused");
+    /* Owner 2026-11-29: relay_count no longer gates relay bits -- bit 3 is accepted even when the legacy relay_count arg is 3. */
+    {
+        zone_cfg_t cur = make_stored_zone(), o;
+        memset(&o, 0, sizeof(o));
+        const char *er = "unset";
+        const char *b8 = "z0_name=Top&z0_tctype=2&z0_relay_mask=8&z0_thermo_mask=1&z0_timingprofile=0&z0_cal=1.5&z0_kp=2.0&"
+                         "z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&z0_maxtemp=1300&z0_mintemp=-10&"
+                         "z0_window=60000&z0_minon=0&z0_minoff=0";
+        TEST_CHECK(zones_http_parse_zone_fields(b8, 0, 1, 3, 1, &cur, &o, &er) && o.relay_mask == 8,
+                   "relay_mask bit 3 accepted regardless of relay_count 3");
+    }
     TEST_CHECK(!fuzz_parse_with("z0_thermo_mask", "255"), "thermo_mask 255 refused");
     TEST_CHECK(!fuzz_parse_with("z0_tctype", "8"), "tctype 8 (voltage mode) refused");
     TEST_CHECK(!fuzz_parse_with("z0_mode", "4"), "control_mode 4 refused");

@@ -2534,7 +2534,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
      * controller) is accepted -- only what this hardware cannot run at all
      * is refused. */
     const bool topo_override_here = topology_override_applies_here();
-    uint8_t live_relay_count = topo_override_here ? s_topology_override_relay : zones_config_get_relay_count();
+    uint8_t live_relay_count = KILN_IO_RELAY_COUNT; /* any relay for any zone (owner 2026-11-29) */
     uint8_t live_thermo_count = topo_override_here ? s_topology_override_thermo : zones_config_get_thermo_count();
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         const zone_cfg_t *zc = &s->cand.zones[z];

@@ -311,7 +311,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
            "\"safety_ceiling\":{\"target_c\":%.1f,\"pico_known\":%s,\"pico_current_c\":%.1f},"
            "\"relay_names\":[",
            (unsigned)config_generation,
-           s_zones.cfg.thermo_count, s_zones.cfg.relay_count, s_zones.cfg.max_simultaneous_relays,
+           s_zones.cfg.thermo_count, (unsigned)KILN_IO_RELAY_COUNT, s_zones.cfg.max_simultaneous_relays,
            s_zones.cfg.continue_on_zone_trip ? "true" : "false", live_pico_tc_type,
            live_pico_tc_type_known ? "true" : "false",
            (double)s_zones.cfg.pc_link_abort_silence_ms,

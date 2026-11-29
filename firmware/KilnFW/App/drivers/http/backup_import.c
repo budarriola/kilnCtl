@@ -1283,7 +1283,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         }
         return true;
     }
-    if (bt != out->thermo || br != out->relay) {
+    /* relay_count is informational since 2026-11-29 (any relay for any zone): never a mismatch. */
+    (void)br;
+    if (bt != out->thermo) {
         snprintf(err_msg, err_cap,
                  "backup board topology (thermo_count %u, relay_count %u) differs from this board's "
                  "(thermo_count %u, relay_count %u). Nothing was written.",
@@ -1844,7 +1846,8 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
              * exactly this check), same as thermo_count already was for the
              * zone_mask/thermo_mask checks elsewhere in this function. */
             uint8_t relay_count = topo.relay;
-            uint8_t valid_relay_bits = relay_count >= 8 ? 0xFFu : (uint8_t)((1u << relay_count) - 1u);
+            (void)relay_count;
+            uint8_t valid_relay_bits = (uint8_t)((1u << KILN_IO_RELAY_COUNT) - 1u);
             if ((zc->relay_mask & ~valid_relay_bits) != 0) {
                 snprintf(err_msg, err_cap,
                         "zone tuning entry %u: relay_mask references an unconfigured relay",
