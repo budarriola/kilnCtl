@@ -302,7 +302,7 @@ typedef struct {
     uint8_t  measured_mask; /* bit i = zone i has a measured normal current */
     float    normal_current_a[MAX31856_CHANNEL_COUNT];
     /* v2: the derived CT-channel -> zone mapping. bit c of
-     * ct_map_derived_mask set means ct_map_zone[c] is a zone index the sweep
+     * ct_map_derived_mask set means ct_map_zone[c] is a RELAY index the sweep
      * derived UNAMBIGUOUSLY (COMMISSIONING_UX.md sec 1.2's condition); a
      * clear bit means "never derived", and ct_map_zone[c] is meaningless.
      * The field keeps its old name (it is persisted) but since B2 the value is a RELAY index 0..3 (any relay may

@@ -169,7 +169,7 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # backup_export.c's own comment on the CT-channel-to-different-board
     # wiring hazard): the informational CT map/gain arrays and their
     # per-entry field names.
-    "ct_map_informational_only", "k_ct_v_per_a_informational_only", "zone", "ct_channel",
+    "ct_map_informational_only", "k_ct_v_per_a_informational_only", "zone", "relay", "ct_channel",
     "k_v_per_a",
     # Profile segment/rule vocabulary now in backup profiles[] (additive, no version bump; the
     # drift check cannot tell a profiles[] key from a zone key). Absent on older backups.

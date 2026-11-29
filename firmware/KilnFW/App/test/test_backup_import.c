@@ -5185,6 +5185,24 @@ static void test_settings_source_chain_header_guards_direct(void)
     TEST_CHECK(zone_settings_source_chain_has_cycle(b, 3, 4), "start >= MAX fails closed");
 }
 
+static void test_export_ct_map_informational_uses_relay_key(void)
+{
+    TEST_SECTION("backup export -- ct_map_informational_only labels the value a relay (B2), not a zone");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0 pid");
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    s_ct_map_derived_mask = 0x03;
+    s_ct_map_zone[0] = 3;
+    s_ct_map_zone[1] = 1;
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "{\"ct_channel\":0,\"relay\":3}") != NULL &&
+                   strstr(s_export_body, "{\"ct_channel\":1,\"relay\":1}") != NULL,
+               "CT map entries carry \"relay\":N");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "{\"ct_channel\":0,\"zone\"") == NULL,
+               "CT map entries no longer say \"zone\"");
+}
+
 static void test_export_closed_link_exports_custom_and_reimports(void)
 {
     TEST_SECTION("backup export -- a stale link to a closed slot exports 255 and the backup re-imports cleanly");
@@ -9172,6 +9190,7 @@ void run_test_backup_import(void)
     test_settings_source_link_to_unopened_slot_collapses();
     test_settings_source_chain_header_guards_direct();
     test_export_closed_link_exports_custom_and_reimports();
+    test_export_ct_map_informational_uses_relay_key();
     test_settings_source_cross_entry_cycle_rejected_before_any_commit();
     test_settings_source_cross_entry_legal_chain_still_imports();
     test_settings_source_cycle_bounded_by_effective_thermo_count();

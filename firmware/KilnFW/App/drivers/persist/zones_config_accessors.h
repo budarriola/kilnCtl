@@ -2133,14 +2133,14 @@ bool zones_config_get_normal_current(uint8_t zone_index, float *out_amps, bool *
  * Persisted alongside the measured normals (same NVS blob, v2) so it
  * survives the reboot between running the sweep on the zones page and
  * looking at the commissioning page. *out_derived_mask has bit c set iff
- * out_zone_for_ch[c] is a zone index this board derived from a completed
+ * out_zone_for_ch[c] is a RELAY index (0..3, since B2) this board derived from a completed
  * sweep under COMMISSIONING_UX.md sec 1.2's unambiguity condition -- a clear
  * bit means "never derived here", NOT "channel unused", and says nothing
  * about whether the safety processor's own ct_channel_map[c] is set: an
  * operator may always have typed it in by hand instead, and this record has
  * no way to see that. out_zone_for_ch must have room for
  * ZONE_CT_CHANNEL_COUNT bytes; entries whose mask bit is clear are
- * meaningless, never a real zone index. */
+ * meaningless, never a real relay index. */
 void zones_ct_channel_map_derived(uint8_t *out_derived_mask, uint8_t *out_zone_for_ch);
 
 /* ---- M12b: the CT volts-per-amp scale the sweep calibrated ----------------

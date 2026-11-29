@@ -1654,7 +1654,7 @@ function loadCurrent(isBg) {
   // rendered. A failed/absent CT-map fetch is not fatal -- it just leaves
   // ctMapDerived at "nothing derived" (see its own comment).
   fetch('/api/zones/ct_channel_map').then(function (r) { return r.json(); }).then(function (m) {
-    if (m && typeof m.mask === 'number' && m.zone && m.zone.length === 3) ctMapDerived = m;
+    if (m && typeof m.mask === 'number' && m.zone && m.zone.length === 3) ctMapDerived = m; // zone[] holds relay indices since B2 (same as relay[])
     // M12b: the CT scale rides the same response, and is validated
     // independently -- an older board that predates it answers with no
     // k_mask at all, and must keep rendering the map half normally.

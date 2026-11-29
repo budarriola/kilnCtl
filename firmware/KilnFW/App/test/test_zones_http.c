@@ -13686,6 +13686,9 @@ static void test_ct_channel_map_get_handler_reports_relay_index_three(void)
     TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
     TEST_CHECK(strstr(s_last_resp_body, "\"committed_mask\":7") != NULL, "M1: a map holding relay 3 is a complete committed map");
     TEST_CHECK(strstr(s_last_resp_body, "\"committed_zone\":[3,1,2]") != NULL, "M1: relay index 3 is reported exactly");
+    TEST_CHECK(strstr(s_last_resp_body, "\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: committed_relay[] carries the same relay indices as the legacy committed_zone[]");
+    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[") != NULL, "CTR: relay[] key present");
 
     test_cfg_rows_reset();
     test_cfg_set_u8(0x0106u, 4u, true);

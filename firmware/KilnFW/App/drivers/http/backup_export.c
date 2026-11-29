@@ -817,7 +817,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
             if (!(ct_map_mask & (1u << ch))) {
                 continue;
             }
-            backup_stream_printf(&s, "%s{\"ct_channel\":%u,\"zone\":%u}", first_ct ? "" : ",", ch,
+            backup_stream_printf(&s, "%s{\"ct_channel\":%u,\"relay\":%u}", first_ct ? "" : ",", ch,
                                 ct_map_zone[ch]);
             first_ct = false;
         }

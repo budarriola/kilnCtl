@@ -638,7 +638,7 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
     float k_v_per_a[ZONE_CT_CHANNEL_COUNT];
     zones_ct_k_v_per_a_derived(&k_mask, k_v_per_a);
 
-    char json[320];
+    char json[448];
     int o = snprintf(json, sizeof(json), "{\"mask\":%u,\"zone\":[", (unsigned)mask);
     for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
         o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
@@ -647,6 +647,23 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
     if (o > 0 && (size_t)o < sizeof(json)) {
         o += snprintf(json + o, sizeof(json) - (size_t)o,
                       "],\"committed_mask\":%u,\"committed_zone\":[", (unsigned)committed_mask);
+    }
+    for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
+                      (unsigned)committed_zone[c]);
+    }
+    /* Since B2 zone[]/committed_zone[] hold RELAY indices (0..3), not zone
+     * indices. The old keys stay for compatibility; relay[]/committed_relay[]
+     * carry the same values under the honest name. */
+    if (o > 0 && (size_t)o < sizeof(json)) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "],\"relay\":[");
+    }
+    for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
+                      (unsigned)zone_for_ch[c]);
+    }
+    if (o > 0 && (size_t)o < sizeof(json)) {
+        o += snprintf(json + o, sizeof(json) - (size_t)o, "],\"committed_relay\":[");
     }
     for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
         o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",

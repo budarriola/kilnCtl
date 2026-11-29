@@ -1141,7 +1141,7 @@ function ctZoneAssignmentHtml(mapMask, zoneForCh, ctTopology) {
     } else if (ctTopology === 1) {
       text = 'feeds the shared (summed) section on the dashboard';
     } else {
-      text = 'zone ' + (zoneForCh[ch] + 1) + ' -- renders inside that zone\'s card';
+      text = ctRelayLabel(zoneForCh[ch]) + ' -- the zone owning this relay renders it in its card';
     }
     rows += '<div class="review-row"><span>CT' + ch + '</span><span class="rv">' + text + '</span></div>';
   }
@@ -3106,9 +3106,9 @@ function renderStep7() {
     // moment either source has it -- this display never conflates the two
     // into a single number.
     var ctMask = (ctMapData && ctMapData.mask) || 0;
-    var ctZone = (ctMapData && ctMapData.zone) || [];
+    var ctZone = (ctMapData && (ctMapData.relay || ctMapData.zone)) || []; // relay indices since B2
     var ctCommittedMask = (ctMapData && ctMapData.committed_mask) || 0;
-    var ctCommittedZone = (ctMapData && ctMapData.committed_zone) || [];
+    var ctCommittedZone = (ctMapData && (ctMapData.committed_relay || ctMapData.committed_zone)) || [];
     // k_mask/k[] are a third, independent source: per-channel measured/
     // calibrated gain (A per volt) presence and value, distinct from BOTH
     // the sweep-measured zone mapping and the committed zone mapping above --
@@ -3117,8 +3117,8 @@ function renderStep7() {
     var ctK = (ctMapData && ctMapData.k) || [];
     var ctMapRows = '';
     for (var mch = 0; mch < 3; mch++) {
-      var measuredTxt = (ctMask & (1 << mch)) ? ('zone ' + (ctZone[mch] + 1) + ' (measured by current-sweep)') : 'not measured yet';
-      var committedTxt = (ctCommittedMask & (1 << mch)) ? ('zone ' + (ctCommittedZone[mch] + 1) + ' (set on the safety processor)') : 'not set on the safety processor';
+      var measuredTxt = (ctMask & (1 << mch)) ? (ctRelayLabel(ctZone[mch]) + ' (measured by current-sweep)') : 'not measured yet';
+      var committedTxt = (ctCommittedMask & (1 << mch)) ? (ctRelayLabel(ctCommittedZone[mch]) + ' (set on the safety processor)') : 'not set on the safety processor';
       var kTxt = (ctKMask & (1 << mch)) ? ('k=' + ctK[mch]) : 'no gain measured';
       ctMapRows += '<div class="review-row"><span>CT' + mch + '</span><span class="rv">' + measuredTxt + ' -- ' + committedTxt + ' -- ' + kTxt + '</span></div>';
     }
