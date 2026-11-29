@@ -2117,8 +2117,8 @@ bool config_store_confirm_crc_ok(uint8_t config_version);
 //     unsafe context. This is a bug in THIS firmware's own init order, not a
 //     transient condition, and must not be reported the same way as a
 //     timeout.
-//   - PICO_ERROR_INSUFFICIENT_RESOURCES: the lockout handshake's own dynamic
-//     allocation failed.
+//   - PICO_ERROR_INSUFFICIENT_RESOURCES: the lockout mutex stayed held by another
+//     flash operation for the whole timeout (no handshake was attempted).
 // Any other/unrecognised negative value still returns a non-NULL, honest
 // "unrecognised error code" string rather than silently reusing one of the
 // three named reasons above for a code that does not actually mean that.

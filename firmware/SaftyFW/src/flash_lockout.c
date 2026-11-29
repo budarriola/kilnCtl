@@ -68,9 +68,12 @@ static void __not_in_flash_func(lockout_task)(void *arg)
         while (s_state[locker] == LK_LOCKEE_READY) {
             __wfe();
         }
-        restore_interrupts(save);
+        // LOCKEE_DONE is written BEFORE restoring IRQs: once the locker sees DONE it may
+        // release the mutex and a next locker may store WAITING; a lockee write after
+        // that point (delayed by preemption/IRQ return) would clobber it.
         s_state[locker] = LK_LOCKEE_DONE;
         __sev();
+        restore_interrupts(save);
     }
 }
 
@@ -116,26 +119,40 @@ static int enter_safe_zone(uint32_t timeout_ms)
         if (!s_ready) {
             return PICO_ERROR_NOT_PERMITTED;
         }
+        // The caller must be pinned: s_state[]/s_irq_state[] are indexed by this core and an
+        // unpinned task migrating mid-handshake would hang the rendezvous.
+        const UBaseType_t aff = vTaskCoreAffinityGet(NULL);
+        configASSERT(aff != 0u && (aff & (aff - 1u)) == 0u);
+        // One deadline covers the mutex wait AND the handshake.
+        const absolute_time_t until = make_timeout_time_ms(timeout_ms);
         if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-            return PICO_ERROR_TIMEOUT;
+            // Not a lockee-did-not-answer timeout: another flash op held the lockout.
+            return PICO_ERROR_INSUFFICIENT_RESOURCES;
         }
         s_state[core] = LK_LOCKER_WAITING;
         __sev();
         xTaskNotifyGive(s_task[core ^ 1u]);
-        absolute_time_t until = make_timeout_time_ms(timeout_ms);
         while (s_state[core] != LK_LOCKEE_READY && !time_reached(until)) {
             __wfe();
         }
-        uint32_t hs = spin_lock_blocking(s_hs_lock);
-        bool     ok = (s_state[core] == LK_LOCKEE_READY);
+        // On the ok path the spinlock's saved IRQ state becomes s_irq_state[core] and the
+        // lock is released with spin_unlock_unsafe, so IRQs stay masked continuously from
+        // the READY check through the flash op (exit_safe_zone restores exactly once).
+        // A plain spin_unlock + save_and_disable_interrupts would open an IRQ-on window
+        // in which preemption leaves the lockee masked for unbounded time. The few-us gap
+        // between READY and the lockee waking from __wfe is accepted; never busy-poll
+        // with IRQs off.
+        const uint32_t hs = spin_lock_blocking(s_hs_lock);
+        const bool     ok = (s_state[core] == LK_LOCKEE_READY);
         if (!ok) {
             s_state[core] = LK_LOCKER_DONE;
-        }
-        spin_unlock(s_hs_lock, hs);
-        if (!ok) {
+            spin_unlock(s_hs_lock, hs);
             xSemaphoreGive(s_mutex);
             return PICO_ERROR_TIMEOUT;
         }
+        s_irq_state[core] = hs;
+        spin_unlock_unsafe(s_hs_lock);
+        return PICO_OK;
     }
     s_irq_state[core] = save_and_disable_interrupts();
     return PICO_OK;

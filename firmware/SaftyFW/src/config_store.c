@@ -1797,8 +1797,8 @@ const char *config_store_flash_rc_reason(int rc)
                    "not possible (other core not initialised for lockout, or called from "
                    "an unsafe context)";
         case CONFIG_STORE_FLASH_RC_INSUFFICIENT_RESOURCES:
-            return "flash write failed: flash_safe_execute()'s lockout handshake could "
-                   "not allocate the resources it needed";
+            return "flash write failed: another flash operation held the core lockout "
+                   "for the whole timeout (lockout busy, other core was not asked)";
         default:
             return "flash write failed: flash_safe_execute() returned an unrecognised "
                    "error code";
