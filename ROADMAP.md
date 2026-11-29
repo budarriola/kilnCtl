@@ -1938,8 +1938,12 @@ Plan: `docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md` (Opus plan review 2026-11-27 folded 
 - [x] Opus review 3 (J7) fixes: peer check before zones_cfg_lock (HIGH-1), OTA interlock reads a J7 zone (HIGH-2), backup import peer refusal and merged channel check (MED-1) (9625894a6). Landed, host-tested, bench pending.
 - [x] Review-3 LOW/INFO batch: J7 sample peer compatibility, boot loop programs every channel, autotune beyond-count peers absent, MEASURED_VALID freshness, J7 tc_type hidden (3dfcf52df).
 - [x] MAX31856 driver hardening ZR-17..58 (Opus review chain): config change discard window, has_good_result clear, cfg_unconfirmed repair by live_check, failed-write protection with the intended value, no-op skip. Host-tested, negtested, bench-installed 2be98f9ec (benchmain37).
+- [x] OT-01 (owner 2026-11-28): one thermocouple per zone, at least one zone. Writes refuse mask 0, multi-bit and thermo_count 0; legacy stored masks load but block use. Bench-installed 92cd3d5 (benchmain38).
+- [x] settings_source links into a closed slot collapse to Custom on POST, load, blob import, backup import (with a plan warning), export and setters; links >= MAX still refused (92cd3d5a3). Bench-checked (benchmain38).
+- [x] SaftyFW configure probe-timeout fix in workbench (build lock held, poisoned CMake state removed) and the stale MSYSTEM test (120bc34af).
 - [ ] Open LOW: backup_export "zone" label (cfg_convert reads it).
-- [x] Bench, no heat (benchmain37, HTTP only): out-of-order mapping, relay remap saves, shared TC/relay 409, K4 refused, J7 refusal texts, TC1/TC2 fresh.
+- [ ] Open LOW: backup dry-run plan has no line for live zones that load normalisation changed in RAM only (deferred).
+- [x] Bench, no heat (benchmain37 and benchmain38, HTTP only): one-TC refusals, closed-link collapse, out-of-order mapping, relay remap saves, shared TC/relay 409, K4 refused, J7 refusal texts, TC1/TC2 fresh.
 - [ ] Bench, needs Pico protocol 19 over SWD (owner permission): J7 zone accepted, J7 zone 0 reads the Pico, Pico sees it not working with S2 kept. CT re-sweep needs relays, so it waits for the owner.
 
 ## Future work — KilnFW PC-link command acknowledgement
