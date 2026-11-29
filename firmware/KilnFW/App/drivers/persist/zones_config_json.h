@@ -3606,6 +3606,16 @@ void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const 
 
 /* OT-01: rewrite any SRC_GROUP_TC source naming (or owned by) a J7 zone to CUSTOM; tc_type kept.
  * Also run first by the cycle normaliser above (load path). */
+/* OT-01 single rule: true when a zone's tc-group link (src) is not Custom and the zone itself (own_mask) or the zone it
+ * links to (src_mask, only consulted when src < thermo_count) is a J7 zone, i.e. the normaliser rewrites it to Custom. */
+static inline bool zones_config_json_tc_link_needs_j7_rewrite(uint8_t src, uint8_t own_mask, uint8_t src_mask,
+                                                              uint8_t thermo_count)
+{
+    if (src == ZONE_SETTINGS_SOURCE_CUSTOM) {
+        return false;
+    }
+    return zones_thermo_mask_is_safety_tc(own_mask) || (src < thermo_count && zones_thermo_mask_is_safety_tc(src_mask));
+}
 void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_count);
 /* Collapse links into closed slots (count <= link < MAX) to Custom. */
 void zones_config_json_collapse_closed_links(zone_cfg_t *zones, uint8_t thermo_count);

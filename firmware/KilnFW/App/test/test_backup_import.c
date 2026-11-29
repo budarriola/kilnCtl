@@ -3752,7 +3752,7 @@ static bool j7_plan_has_line(const kiln_cfg_plan_t *p, const char *needle)
 static void test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned(void)
 {
     TEST_SECTION("backup restore -- live unnamed zone linked to a zone the backup makes J7 is listed in the plan");
-    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; restored as Custom";
+    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; changed to Custom";
     char body[512], e[200];
     snprintf(body, sizeof(body),
              "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
@@ -3786,7 +3786,38 @@ static void test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned(void)
     e[0] = '\0';
     TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, e, sizeof(e)),
                "no-J7 restore accepted");
-    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; restored as Custom"), "no line when nothing changes");
+    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; changed to Custom"), "no line when nothing changes");
+    memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+    e[0] = '\0';
+    TEST_CHECK(backup_import_apply(body, KILN_CFG_RESTORE_MERGE, true, -1, true, &s_test_backup_plan, &partial, e, sizeof(e)),
+               "no-J7 dry-run accepted");
+    TEST_CHECK(!j7_plan_has_line(&s_test_backup_plan, "(J7) zone; changed to Custom"), "dry-run: no line when nothing changes");
+}
+
+/* OT-01 named zone: a backup that names a zone and makes it J7 (or links it to a J7 zone) rewrites that zone's own
+ * tc link to Custom; the plan carries the same WARNING line (dry-run and commit). */
+static void test_ot01_backup_j7_rewrite_of_named_zone_is_warned(void)
+{
+    TEST_SECTION("backup restore -- a NAMED zone whose tc link is changed to Custom by J7 is listed in the plan");
+    static const char line[] = "WARNING: zone 3: TC type settings were linked to the safety thermocouple (J7) zone; changed to Custom";
+    char body[600], e[200];
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[{\"index\":0,\"thermo_mask\":8,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0},"
+             "{\"index\":2,\"thermo_mask\":4,\"settings_source_g%u\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0}]}",
+             (unsigned)SRC_GROUP_TC);
+    for (int commit = 0; commit < 2; commit++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(3);
+        memset(&s_test_backup_plan, 0, sizeof(s_test_backup_plan));
+        bool partial = false;
+        e[0] = '\0';
+        bool ok = backup_import_apply(body, KILN_CFG_RESTORE_MERGE, commit == 0, -1, true, &s_test_backup_plan, &partial,
+                                      e, sizeof(e));
+        TEST_CHECK(ok, "restore accepted");
+        TEST_CHECK(j7_plan_has_line(&s_test_backup_plan, line), commit ? "commit warnings carry the named-zone J7 line"
+                                                                          : "dry-run plan carries the named-zone J7 line");
+    }
 }
 
 /* OT-01 LOW-1: a backup with neither thermo_count nor relay_count. a keyless backup of any version with
@@ -5151,8 +5182,8 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
     const char *over_max = OTAN_BODY("\"settings_source\":3");
     const char *over_max_group = OTAN_BODY("\"settings_source_g1\":3");
 #undef OTAN_BODY
-    static const char warn_all[] = "WARNING: zone 1: all tuning settings were linked to a zone this board does not open; restored as Custom";
-    static const char warn_g1[] = "WARNING: zone 1: Relay timing settings were linked to a zone this board does not open; restored as Custom";
+    static const char warn_all[] = "WARNING: zone 1: all tuning settings were linked to a zone this board does not open; changed to Custom";
+    static const char warn_g1[] = "WARNING: zone 1: Relay timing settings were linked to a zone this board does not open; changed to Custom";
     char w[160];
 
     for (int configured = 0; configured < 2; configured++) {
@@ -5184,7 +5215,7 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
         err[0] = '\0';
         ok = test_backup_import_apply(two_group, err, sizeof(err));
         TEST_CHECK(ok, "two-group closed link restores");
-        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits and Control settings were linked to a zone this board does not open; restored as Custom"), "two groups join with 'and'");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits and Control settings were linked to a zone this board does not open; changed to Custom"), "two groups join with 'and'");
 
         reset_stub_state();
         test_stub_zones_set_thermo_count(configured ? 2 : 0);
@@ -5192,7 +5223,7 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
         err[0] = '\0';
         ok = test_backup_import_apply(three_group, err, sizeof(err));
         TEST_CHECK(ok, "three-group closed link restores");
-        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits, Relay timing and Guards settings were linked to a zone this board does not open; restored as Custom"), "three groups join with comma and 'and'");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits, Relay timing and Guards settings were linked to a zone this board does not open; changed to Custom"), "three groups join with comma and 'and'");
 
         reset_stub_state();
         test_stub_zones_set_thermo_count(configured ? 2 : 0);
@@ -9210,6 +9241,7 @@ void run_test_backup_import(void)
     test_ot01_backup_restore_normalises_j7_tc_links();
     test_ot01_backup_normaliser_change_alone_is_saved();
     test_ot01_backup_j7_rewrite_of_unnamed_zone_is_warned();
+    test_ot01_backup_j7_rewrite_of_named_zone_is_warned();
     test_j7_merged_cal_and_share_text();
     test_v2_body_with_stale_sentinel_still_imports();
     test_overlong_profile_name_rejected();

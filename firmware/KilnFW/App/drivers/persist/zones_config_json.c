@@ -139,8 +139,8 @@ void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_
     }
     for (uint8_t i = 0; i < thermo_count; i++) {
         uint8_t src = zones[i].settings_source[SRC_GROUP_TC];
-        if (zones_thermo_mask_is_safety_tc(zones[i].thermo_mask) ||
-            (src < thermo_count && zones_thermo_mask_is_safety_tc(zones[src].thermo_mask))) {
+        uint8_t src_mask = src < thermo_count ? zones[src].thermo_mask : 0;
+        if (zones_config_json_tc_link_needs_j7_rewrite(src, zones[i].thermo_mask, src_mask, thermo_count)) {
             zones[i].settings_source[SRC_GROUP_TC] = ZONE_SETTINGS_SOURCE_CUSTOM;
         }
     }

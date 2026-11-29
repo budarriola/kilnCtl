@@ -5034,6 +5034,20 @@ static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
 
 // OT-01 LOW-4: zones_config_normalize_tc_j7_no_save() directly: changed/unchanged result, generation bump only on
 // change, the undecided guard, and a live zone (outside any backup) that links to a zone that became J7.
+/* OT-01: the single J7 tc-link predicate shared by the normaliser and the backup-restore warning. */
+static void test_ot01_tc_link_needs_j7_rewrite_predicate(void)
+{
+    TEST_SECTION("zones_config_json_tc_link_needs_j7_rewrite: own J7, link to J7, Custom, link to non-J7");
+    const uint8_t j7 = 8u; /* safety TC bit */
+    TEST_CHECK(zones_thermo_mask_is_safety_tc(j7), "premise: mask 8 is the safety TC");
+    TEST_CHECK(zones_config_json_tc_link_needs_j7_rewrite(1u, j7, 1u, 3u), "zone itself J7 with a non-Custom tc source");
+    TEST_CHECK(zones_config_json_tc_link_needs_j7_rewrite(0u, 1u, j7, 3u), "link to a J7 zone");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(ZONE_SETTINGS_SOURCE_CUSTOM, j7, j7, 3u),
+               "link already Custom: no rewrite even for a J7 zone");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(0u, 2u, 1u, 3u), "link to a non-J7 zone: no rewrite");
+    TEST_CHECK(!zones_config_json_tc_link_needs_j7_rewrite(3u, 1u, j7, 3u), "link past thermo_count: link mask ignored");
+}
+
 static void test_ot01_normalize_tc_j7_no_save_direct(void)
 {
     TEST_SECTION("OT-01: zones_config_normalize_tc_j7_no_save -- result, generation, undecided guard, live link to a J7 zone");
@@ -13711,7 +13725,13 @@ static void test_ct_channel_map_get_handler_reports_relay_index_three(void)
     TEST_CHECK(strstr(s_last_resp_body, "\"committed_zone\":[3,1,2]") != NULL, "M1: relay index 3 is reported exactly");
     TEST_CHECK(strstr(s_last_resp_body, "\"committed_relay\":[3,1,2]") != NULL,
                "CTR: committed_relay[] carries the same relay indices as the legacy committed_zone[]");
-    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[") != NULL, "CTR: relay[] key present");
+    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[0,0,0],\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: relay[] and committed_relay[] pinned exactly (nothing derived yet)");
+    TEST_CHECK(zone_ct_map_set(0, 2) && zone_ct_map_set(2, 3), "derive CT0 -> relay 2, CT2 -> relay 3");
+    TEST_CHECK(ct_channel_map_get_handler(&req) == ESP_OK, "handler returns ESP_OK (derived map)");
+    TEST_CHECK(strstr(s_last_resp_body, "\"relay\":[2,0,3],\"committed_relay\":[3,1,2]") != NULL,
+               "CTR: derived relay[] [2,0,3] and committed_relay[] [3,1,2] pinned exactly, kept separate");
+    zone_ct_map_clear();
 
     test_cfg_rows_reset();
     test_cfg_set_u8(0x0106u, 4u, true);
@@ -16827,6 +16847,7 @@ void run_test_zones_http(void)
     // config needs it mounted: a save with cfg unmounted is refused (503).
     zh_cfg_remount_fresh();
     test_j7_zone_mask_rule_and_accessors();
+    test_ot01_tc_link_needs_j7_rewrite_predicate();
     test_zone_free_for_aux();
     test_zone_restore_refuses_on_aux_conflict();
     test_zone_free_for_aux_nvs_failure_restores_ram();

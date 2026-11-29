@@ -638,7 +638,7 @@ static esp_err_t ct_channel_map_get_handler(httpd_req_t *req)
     float k_v_per_a[ZONE_CT_CHANNEL_COUNT];
     zones_ct_k_v_per_a_derived(&k_mask, k_v_per_a);
 
-    char json[448];
+    char json[320];
     int o = snprintf(json, sizeof(json), "{\"mask\":%u,\"zone\":[", (unsigned)mask);
     for (unsigned c = 0; c < ZONE_CT_CHANNEL_COUNT && o > 0 && (size_t)o < sizeof(json); c++) {
         o += snprintf(json + o, sizeof(json) - (size_t)o, "%s%u", c == 0 ? "" : ",",
