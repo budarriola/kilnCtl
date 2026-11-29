@@ -138,8 +138,18 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
     switch (reason) {
     case 1: /* S1 overtemp: both numbers are the right sensor/threshold */
         if (tc_ok && thr_ok) {
-            snprintf(buf, buf_len, "Chamber reached %.1fC, above the %.1fC over-temp limit.",
-                      (double)trip_safety_tc_c, (double)trip_deciding_threshold);
+            if (trip_safety_tc_c > trip_deciding_threshold) {
+                snprintf(buf, buf_len, "Chamber reached %.1fC, above the %.1fC over-temp limit.",
+                          (double)trip_safety_tc_c, (double)trip_deciding_threshold);
+            } else {
+                /* Pico S1 checks every TC (own J7 + ESP zone readings); the frame's
+                 * safety-TC value is not the decider here, and the deciding zone/
+                 * value are not on the wire (KNOWN_ISSUES SR-36). Do not claim it. */
+                snprintf(buf, buf_len,
+                          "A thermocouple exceeded the %.1fC over-temp limit (safety TC read "
+                          "%.1fC).",
+                          (double)trip_deciding_threshold, (double)trip_safety_tc_c);
+            }
             return buf;
         }
         break;

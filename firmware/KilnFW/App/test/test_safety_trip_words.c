@@ -35,6 +35,25 @@ static void test_s1_overtemp_has_numbers(void)
     TEST_CHECK(strstr(s, "999.9") == NULL, "S1 cause does NOT invent an unrelated number");
 }
 
+static void test_s1_zone_decided_does_not_claim_chamber_reached(void)
+{
+    // Safety TC (12.8) below the 80.0 limit: a zone TC decided; must not say "Chamber reached".
+    char buf[200];
+    const float cur[3] = { NAN, NAN, NAN };
+    const char *s = safety_trip_words_cause_numbered(1, 12.8f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strstr(s, "Chamber reached") == NULL, "S1 zone-decided text does not claim chamber reached");
+    TEST_CHECK(strstr(s, "A thermocouple exceeded the 80.0C over-temp limit") != NULL,
+               "S1 zone-decided text names the limit");
+    TEST_CHECK(strstr(s, "safety TC read 12.8C") != NULL, "S1 zone-decided text labels the J7 value");
+    // Equal to the limit is not "above": same branch.
+    s = safety_trip_words_cause_numbered(1, 80.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strstr(s, "Chamber reached") == NULL, "S1 tc == limit takes the zone-decided branch");
+    // Above the limit keeps the original wording.
+    s = safety_trip_words_cause_numbered(1, 90.0f, 80.0f, cur, 255u, buf, sizeof(buf));
+    TEST_CHECK(strcmp(s, "Chamber reached 90.0C, above the 80.0C over-temp limit.") == 0,
+               "S1 tc above limit keeps the Chamber reached text");
+}
+
 static void test_s1_overtemp_falls_back_without_numbers(void)
 {
     // NaN inputs (never-received TRIP_EVENT convention, safety_link.h) must
@@ -220,6 +239,7 @@ int main(void)
 
     test_s1_overtemp_has_numbers();
     test_s1_overtemp_falls_back_without_numbers();
+    test_s1_zone_decided_does_not_claim_chamber_reached();
     test_s3_load_stuck_on_reports_current();
     test_s3_load_stuck_on_falls_back_on_nan_current();
     test_s9_contactor_welded_reports_current();
