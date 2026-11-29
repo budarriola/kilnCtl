@@ -70,17 +70,22 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
     attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout,
   };
   vm.createContext(ctx);
-  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'renderChannels']
+  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'zoneOrderedRows', 'renderChannels']
     .forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = { thermo_ready: true, relays: [], safety_temp_c: 400,
     channels: [{ channel: 0, valid: false, fault_status: 65, spi_failed: false, stale: true, age_ms: 99999, unassigned: true },
-               { channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
+               { channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 },
+               { channel: 2, valid: true, temp_c: 260, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
   let err = null;
   try { vm.runInContext('renderChannels(data, null)', ctx); } catch (e) { err = e; }
   const kids = (els.channels && els.channels.children) || [];
   assert(!err && kids.length >= 2, 'renderChannels runs on the live-shaped data' + (err ? ': ' + err.message : ''));
-  const c0 = kids[0] ? kids[0].innerHTML : '';
+  const c0 = (kids.filter((k) => /Channel 0/.test(k.innerHTML))[0] || {}).innerHTML || '';
   assert(/unused/.test(c0) && !/class="fault"/.test(c0), 'unassigned channel 0 renders as unused, not a fault');
+  // Owner 2026-11-29: rows follow the zones page order (zone index), J7 in its own slot, unassigned last.
+  // Bench: Zone 1 = TC2, Zone 2 = J7, Zone 3 = TC1, TC0 unassigned.
+  const order = kids.map((k) => (/Zone \d|Channel \d/.exec(k.innerHTML.replace(/title="[^"]*"/g, "")) || ['?'])[0]).join(',');
+  assert(order === 'Zone 1,Zone 2,Zone 3,Channel 0', 'dashboard rows in zone order, unassigned last (got ' + order + ')');
 }
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

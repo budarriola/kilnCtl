@@ -1173,9 +1173,27 @@ function j7ZoneRows(data, st) {
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
       '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
+    div.zoneIndex = zi;
     rows.push(div);
   });
   return rows;
+}
+
+// Owner 2026-11-29: the dashboard lists zones in the same order as the zones page (zone index),
+// a J7 zone in its own slot, not after every MAX31856 channel. Channels no zone claims go last,
+// in channel order. chRows: [{zi, div}] (zi null = unassigned); j7Rows: j7ZoneRows() output.
+function zoneOrderedRows(chRows, j7Rows) {
+  var out = [];
+  var used = [];
+  (zonesCache.zones || []).forEach(function (z, zi) {
+    j7Rows.forEach(function (r) { if (r.zoneIndex === zi) out.push(r); });
+    chRows.forEach(function (r) {
+      if (r.zi === zi && used.indexOf(r) === -1) { out.push(r.div); used.push(r); }
+    });
+  });
+  chRows.forEach(function (r) { if (used.indexOf(r) === -1) out.push(r.div); });
+  j7Rows.forEach(function (r) { if (out.indexOf(r) === -1) out.push(r); });
+  return out;
 }
 
 function renderChannels(data, st) {
@@ -1194,6 +1212,7 @@ function renderChannels(data, st) {
     return;
   }
   el.innerHTML = '';
+  var chRows = [];
   data.channels.forEach(function (ch) {
     const div = document.createElement('div');
     div.className = 'card';
@@ -1262,9 +1281,9 @@ function renderChannels(data, st) {
     if (zi !== null) {
       attachLongPress(div, function () { openPidPopup(zi); });
     }
-    el.appendChild(div);
+    chRows.push({ zi: zi, div: div });
   });
-  j7ZoneRows(data, st).forEach(function (r) { el.appendChild(r); });
+  zoneOrderedRows(chRows, j7ZoneRows(data, st)).forEach(function (r) { el.appendChild(r); });
   const safetyDiv = renderSafetyCard(data);
   if (safetyDiv) {
     el.appendChild(safetyDiv);
