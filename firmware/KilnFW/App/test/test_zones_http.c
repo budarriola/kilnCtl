@@ -4842,7 +4842,104 @@ static void test_post_grow_new_slots_custom_and_unopened_link_refused(void)
 
     seed_two_zone_pid_baseline();
     run_zones_post(OT01_BODY("1", "", "&z1_settings_source_tc=2"));
-    TEST_CHECK(s_test_err_called && !s_test_ok_called, "a link to slot 2 (== new count 2, in hardware range) is refused");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "a link to closed slot 2 (in hardware range) is accepted");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and stored as Custom (255), not as the closed-slot link");
+}
+
+/* Body with zone 0's settings_source key controlled by Z0SRC (may be empty = omitted); Z2 is "" or OTAM_Z("2", ""). */
+#define OTAO_BODY(COUNT, Z0SRC, Z2)     "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"     "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"     "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"     "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0" Z0SRC "&"     "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&"     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"     "z1_settings_source=255" Z2
+
+static bool otao_all_custom(uint8_t zone)
+{
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        if (s_zones.cfg.zones[zone].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) return false;
+    }
+    return true;
+}
+
+static void test_post_closed_slot_links_collapse_to_custom(void)
+{
+    TEST_SECTION("POST /api/zones -- a link into a closed slot collapses to Custom (posted, legacy, carried live, "
+                 "shrink then grow); a link past the hardware range is still refused");
+    /* Posted per-group link to closed slot 2 with count 2. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("2", "&z0_settings_source_limits=2&z0_settings_source_tc=1", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "posted link to a closed slot is accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stored byte for the closed-slot link is 255");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == 1, "an open-zone link in the same POST is kept");
+
+    /* Legacy scalar, no group keys, closed slot. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("2", "", "&z1_settings_source=2"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "legacy scalar z1_settings_source=2 accepted");
+    TEST_CHECK(otao_all_custom(1), "legacy scalar to a closed slot collapses every group to 255");
+
+    /* Shrink 3 -> 2 with zone 0 live-linked to 2 and its keys omitted; then grow again. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAO_BODY("3", "&z0_settings_source=255", OTAM_Z("2", "&z2_settings_source=255")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "3-zone baseline accepted");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 2;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 2;
+    run_zones_post(OTAO_BODY("2", "", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "shrink with zone 0 keys omitted is accepted");
+    TEST_CHECK(otao_all_custom(0), "zone 0's carried live link into the closed slot is 255 after the shrink");
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow back to 3 accepted");
+    TEST_CHECK(otao_all_custom(0), "after growing again zone 0 is still 255 (stale link did not revive)");
+
+    /* A zone below the live count with omitted keys keeps its live links untouched by the new-slot fill. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] = 1;
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow with zone 0 keys omitted accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1 &&
+                   s_zones.cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1,
+               "an already-open zone with omitted keys keeps its live links (new-slot fill is for new slots only)");
+    TEST_CHECK(otao_all_custom(2), "the newly opened zone 2 is Custom");
+
+    /* A link past MAX31856_CHANNEL_COUNT is still refused: named reason, byte unchanged, generation unmoved. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    uint32_t gen_before = s_config_generation;
+    run_zones_post(OTAO_BODY("2", "&z0_settings_source_limits=3", ""));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "link >= MAX31856_CHANNEL_COUNT is refused");
+    TEST_CHECK(strstr(s_test_err_msg, "settings_source") != NULL && strstr(s_test_err_msg, "exist") != NULL,
+               "the refusal names settings_source and that the zone does not exist");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == 1, "stored byte unchanged by the refusal");
+    TEST_CHECK(s_config_generation == gen_before, "generation did not move");
+}
+
+static void test_load_normalizer_collapses_closed_slot_links(void)
+{
+    TEST_SECTION("nvs_load_from -- a stored link into a closed slot collapses to Custom on load");
+    nvs_test_enable(true);
+    nvs_test_clear();
+    zones_cfg_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = ZONES_CFG_VERSION;
+    src.thermo_count = 2;
+    src.timing_profile_count = 1;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) src.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
+    src.zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* stale: slot 2 is closed */
+    src.zones[0].settings_source[SRC_GROUP_CONTROL] = 1; /* valid open link */
+    src.zones[1].pid_kp = 3.5f;
+    src.crc32 = zones_config_json_compute_crc(&src);
+    stage_zones_blob(&src, sizeof(src));
+    zones_cfg_t out_cfg;
+    bool found = false, valid = false;
+    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
+    TEST_CHECK(err == ESP_OK && found && valid, "blob loads valid");
+    TEST_CHECK(out_cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stale closed-slot link is 255 after load");
+    TEST_CHECK(out_cfg.zones[0].settings_source[SRC_GROUP_CONTROL] == 1, "open-zone link is kept");
+    TEST_CHECK_NEAR(out_cfg.zones[1].pid_kp, 3.5f, 1e-6, "rest of the config untouched");
+    nvs_test_enable(false);
+    nvs_test_clear();
 }
 
 // OT-01 (opus review LOW): the per-zone tc pre-check ran against the LIVE config before the normaliser.
@@ -16818,6 +16915,8 @@ void run_test_zones_http(void)
     test_settings_source_two_and_three_zone_cycles_are_refused();
     test_import_has_cycle_thermo_count_param();
     test_post_grow_new_slots_custom_and_unopened_link_refused();
+    test_post_closed_slot_links_collapse_to_custom();
+    test_load_normalizer_collapses_closed_slot_links();
     test_topology_0_to_n_opens_slots_custom();
     test_tc_type_write_is_identity_independent_of_settings_source();
 

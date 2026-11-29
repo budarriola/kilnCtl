@@ -486,8 +486,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
     }
     /* A slot this POST newly opens (live count <= i < new count) that the body does not mention keeps its LIVE
      * raw byte, and an unopened slot's raw 0 means "copy zone 0": make every unmentioned group Custom instead.
-     * Explicitly posted values (legacy or per-group key) were already parsed and win. An explicitly posted
-     * link must name an open zone (< new count); a stale LIVE link of an omitted zone is not judged here. */
+     * Explicitly posted values (legacy or per-group key) were already parsed and win. Closed-slot links are collapsed below. */
     for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
         char key[40];
         snprintf(key, sizeof(key), "z%u_settings_source", i);
@@ -504,14 +503,18 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
                 zones_config_json_parse_u8_field(body, key, 0, 0xFF, &posted)) {
                 have = true;
             }
-            if (have) {
-                if (posted != ZONE_SETTINGS_SOURCE_CUSTOM && posted >= tmp->thermo_count) {
-                    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                                        "zone settings_source links to a zone that is not open (at or past thermo_count)");
-                    free(body);
-                    return ESP_OK;
-                }
-            } else if (i >= s_zones.cfg.thermo_count) {
+            if (!have && i >= s_zones.cfg.thermo_count) {
+                tmp->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
+    }
+    /* A link into a closed slot (new count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom, posted or carried
+     * from live (a shrink leaves open zones linking into the closed slot, and a later grow would revive it).
+     * Links >= MAX31856_CHANNEL_COUNT were already refused by the parser. */
+    for (uint8_t i = 0; i < tmp->thermo_count && i < MAX31856_CHANNEL_COUNT; i++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            uint8_t src = tmp->zones[i].settings_source[g];
+            if (src != ZONE_SETTINGS_SOURCE_CUSTOM && src >= tmp->thermo_count) {
                 tmp->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
             }
         }
