@@ -427,6 +427,10 @@ typedef enum {
  * in `dropped` and the rendered plan ends "... N more lines not shown" (backup-import LOW-2). */
 #define KILN_CFG_PLAN_MAX_LINES 64
 #define KILN_CFG_PLAN_ZONE_WARN_MAX 8 /* zone-warning loop bound in backup_import_plan_add_warnings() */
+/* The pass-1 zone-warning bitmask (s_restore_warn_zone_mask) must hold one bit per warned zone, and every
+ * thermocouple channel must be coverable by the warning loop. */
+_Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(uint8_t), "zone-warning mask is uint8_t: widen it before raising the bound");
+_Static_assert(MAX31856_CHANNEL_COUNT <= KILN_CFG_PLAN_ZONE_WARN_MAX, "zone-warning bound must cover every thermocouple channel");
 
 typedef struct {
     char lines[KILN_CFG_PLAN_MAX_LINES][KILN_CFG_PLAN_LINE_MAX];
@@ -1765,7 +1769,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                         zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
             }
-            if (!zones_thermo_mask_valid_single(zc->thermo_mask) && zc->index < 8) {
+            if (!zones_thermo_mask_valid_single(zc->thermo_mask) && zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
                 s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index);
             }
         }

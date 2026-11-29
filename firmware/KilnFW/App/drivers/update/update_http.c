@@ -567,7 +567,7 @@ typedef struct {
     const esp_partition_t *app;
     psa_hash_operation_t sha;
     bool sha_active;
-    uint8_t buf[1024]; // on the caller stack (ota_confirm, 5120 B): update_http.c takes no heap buffer
+    uint8_t buf[1024]; // on the caller stack (ota_confirm, 5632 B): update_http.c takes no heap buffer
 } stale_work_t;
 
 static int st_stage_read(void *ctx, uint32_t off, void *data, size_t len)

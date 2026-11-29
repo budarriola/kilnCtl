@@ -303,7 +303,7 @@ static void main_ota_rollback_confirm_task(void *arg)
                 /* LOW-4: a leftover install request must not replay at a later recovery entry. */
                 (void)update_install_http_drop_stale_request();
                 /* OH-04: boot confirm done, so the recorded OK install is now confirmed. */
-                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark before mark loop: %u bytes free of 5120",
+                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark before mark loop: %u bytes free of 5632",
                          (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
                 for (unsigned attempt = 0;; attempt++) {
                     int mrc = update_install_http_mark_confirmed();
@@ -313,7 +313,7 @@ static void main_ota_rollback_confirm_task(void *arg)
                     }
                     vTaskDelay(pdMS_TO_TICKS(wait_ms));
                 }
-                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark: %u bytes free of 5120",
+                ESP_LOGI(MAIN_TAG, "ota_confirm stack high-water mark: %u bytes free of 5632",
                          (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
             }
             stack_margin_task_exit(&s_ota_confirm_task); /* UB-01 */
@@ -815,7 +815,7 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
             ota_ctx->nvs_ok = nvs_ok;
             ota_ctx->web_ok = (ctx->dash_err == ESP_OK);
             ota_ctx->ota_ok = (ota_http_err == ESP_OK);
-            if (xTaskCreate(main_ota_rollback_confirm_task, "ota_confirm", 5120, ota_ctx,
+            if (xTaskCreate(main_ota_rollback_confirm_task, "ota_confirm", 5632, ota_ctx,
                              tskIDLE_PRIORITY + 1, &s_ota_confirm_task) != pdPASS) {
                 s_ota_confirm_task = NULL;
                 ESP_LOGE(MAIN_TAG, "Failed to start OTA rollback confirmation task -- this image "
@@ -824,9 +824,9 @@ void main_network_http_bringup(main_boot_ctx_t *ctx)
                 startup_fault_note(STARTUP_FAULT_OTA_CONFIRM);
                 free(ota_ctx);
             } else {
-                /* 5120 must match the xTaskCreate stack literal above (check_stack_margin_registration.ps1
+                /* 5632 must match the xTaskCreate stack literal above (check_stack_margin_registration.ps1
                  * compares them). The task loops until boot_guard's clear verifies, so it needs a measured margin. */
-                stack_margin_register("ota_confirm", &s_ota_confirm_task, 5120);
+                stack_margin_register("ota_confirm", &s_ota_confirm_task, 5632);
             }
         } else {
             ESP_LOGE(MAIN_TAG, "OTA rollback confirmation context alloc failed -- this image "

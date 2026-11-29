@@ -973,7 +973,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
      * stack stays in PSRAM; task_entry() itself must still never call
      * anything that reaches flash/NVS directly -- route it through the
      * worker instead, same as autotune_finalize_fit() now does. */
-    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(task_entry, "autotune_engine", 4096, NULL, 5, &s_at.task,
+    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(task_entry, "autotune_engine", 4608, NULL, 5, &s_at.task,
                                                     tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (ok != pdPASS) {
         vSemaphoreDelete(s_at.lock);
@@ -984,7 +984,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
      * only reached with a real handle since the failure branch above already
      * returned. 4096 must match the xTaskCreatePinnedToCoreWithCaps() literal
      * above. */
-    stack_margin_register("autotune_engine", &s_at.task, 4096);
+    stack_margin_register("autotune_engine", &s_at.task, 4608);
     ESP_LOGI(AT_TAG, "autotune engine up -- step test (default) and relay-feedback methods, see autotune_engine.h "
                   "for scope; neither has ever produced a fit on real hardware");
     return ESP_OK;

@@ -3305,6 +3305,30 @@ static void test_ot01_backup_thermo_count_zero_refused(void)
     test_stub_zones_set_thermo_count(3);
 }
 
+/* A backup carrying only ONE of thermo_count/relay_count is refused ("must both be present"), at live thermo 0 and 3. */
+static void test_backup_only_one_count_key_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- thermo_count-only / relay_count-only bodies are refused, nothing written");
+    static const char *const bodies[] = {
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":3,\"profiles\":[],\"zones\":[]}",
+        "{\"kind\":\"kilnctl_backup\",\"version\":7,\"relay_count\":4,\"profiles\":[],\"zones\":[]}",
+    };
+    static const uint8_t live[] = {0, 3};
+    for (unsigned b = 0; b < 2; b++) {
+        for (unsigned l = 0; l < 2; l++) {
+            reset_stub_state();
+            test_stub_zones_set_thermo_count(live[l]);
+            char err[240] = "";
+            bool ok = test_backup_import_apply(bodies[b], err, sizeof(err));
+            TEST_CHECK(!ok, "single count key refused");
+            TEST_CHECK(strstr(err, "must both be present") != NULL, "refusal says both must be present");
+            TEST_CHECK(g_total_write_calls == 0, "nothing written");
+            TEST_CHECK(zones_config_get_thermo_count() == live[l], "live thermo_count unchanged");
+        }
+    }
+    test_stub_zones_set_thermo_count(3);
+}
+
 /* OT-01 M1: a legacy-mask backup restores and the plan carries a per-zone warning. */
 static void test_ot01_backup_legacy_mask_warns(void)
 {
@@ -8901,6 +8925,7 @@ void run_test_backup_import(void)
     test_sheath_tau_optional_and_bounded();
     test_j7_thermo_mask_import();
     test_ot01_backup_thermo_count_zero_refused();
+    test_backup_only_one_count_key_refused();
     test_ot01_backup_legacy_mask_warns();
     test_ot01_backup_zero_zone_slot_skipped();
     test_ot01_backup_legacy_slot_warns();
