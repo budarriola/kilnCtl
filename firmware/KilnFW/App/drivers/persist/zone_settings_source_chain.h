@@ -52,6 +52,9 @@
 static inline bool zone_settings_source_chain_has_cycle(const uint8_t settings_source[MAX31856_CHANNEL_COUNT],
                                                          uint8_t start, uint8_t thermo_count)
 {
+    if (start >= MAX31856_CHANNEL_COUNT) {
+        return true; /* fail closed: never index visited[] with an unbounded start */
+    }
     bool visited[MAX31856_CHANNEL_COUNT] = {0};
     visited[start] = true;
     uint8_t cur = start;
@@ -60,7 +63,7 @@ static inline bool zone_settings_source_chain_has_cycle(const uint8_t settings_s
         if (src == ZONE_SETTINGS_SOURCE_CUSTOM) {
             return false;
         }
-        if (src >= thermo_count) {
+        if (src >= thermo_count || src >= MAX31856_CHANNEL_COUNT) {
             return false; /* out-of-range, or an unused trailing slot -- not a real link to follow */
         }
         if (visited[src]) {

@@ -2152,6 +2152,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                             (unsigned)zone_candidate_count, key);
                     return false;
                 }
+                if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= thermo_count) {
+                    snprintf(err_msg, err_cap,
+                             "zone tuning entry %u: %s links to zone %u, which is not an open zone (this restore opens %u)",
+                             (unsigned)zone_candidate_count, key, (unsigned)src_raw, (unsigned)thermo_count);
+                    return false;
+                }
                 if (src_raw == zc->index) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s cannot point at itself",
                             (unsigned)zone_candidate_count, key);
@@ -2187,6 +2193,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                     if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= MAX31856_CHANNEL_COUNT) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source references a zone that doesn't exist",
                                 (unsigned)zone_candidate_count);
+                        return false;
+                    }
+                    if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= thermo_count) {
+                        snprintf(err_msg, err_cap,
+                                 "zone tuning entry %u: settings_source links to zone %u, which is not an open zone (this restore opens %u)",
+                                 (unsigned)zone_candidate_count, (unsigned)src_raw, (unsigned)thermo_count);
                         return false;
                     }
                     if (src_raw == zc->index) {

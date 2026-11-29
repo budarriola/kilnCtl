@@ -5068,6 +5068,61 @@ static void test_settings_source_cross_entry_legal_chain_still_imports(void)
 
 // MED-1: the import cycle walk is bounded by the EFFECTIVE thermo_count (the backup's topology when it is applied),
 // not the live count, which is 0 on an unconfigured board and would skip the walk entirely.
+static void test_settings_source_link_to_unopened_slot_refused(void)
+{
+    TEST_SECTION("backup_import_apply -- a settings_source link to a slot the import does not open is refused, "
+                 "a link to an open slot and Custom (255) are accepted");
+    char err[200];
+    bool ok;
+    const char *bad = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":2},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+    const char *open_link = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+    const char *custom = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+    const char *bad_group = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source_g0\":255,\"settings_source_g1\":2},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(bad, err, sizeof(err));
+    TEST_CHECK(!ok, "0->2 factory import linking zone 0 to unopened slot 2 is refused");
+    TEST_CHECK(strstr(err, "not an open zone") != NULL && strstr(err, "zone tuning entry 0") != NULL &&
+                   strstr(err, "zone 2") != NULL,
+               "the refusal names the entry and the source");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    err[0] = '\0';
+    ok = test_backup_import_apply(bad, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "not an open zone") != NULL, "same refusal on a configured 2-zone board");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written on the configured board");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(bad_group, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "settings_source_g1") != NULL && strstr(err, "not an open zone") != NULL,
+               "a per-group key linking to an unopened slot is refused and names the key");
+    TEST_CHECK(g_total_write_calls == 0, "nothing written for the per-group refusal");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(open_link, err, sizeof(err));
+    TEST_CHECK(ok, "a link to an open slot is still accepted");
+    TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "the open-slot link committed");
+
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(0);
+    s_relay_count = 0;
+    err[0] = '\0';
+    ok = test_backup_import_apply(custom, err, sizeof(err));
+    TEST_CHECK(ok, "255 (Custom) is accepted");
+    test_stub_zones_set_thermo_count(3);
+}
+
 static void test_settings_source_cycle_bounded_by_effective_thermo_count(void)
 {
     TEST_SECTION("backup_import_apply -- OT-01 MED-1: settings_source cycle checked against the backup's thermo_count "
@@ -9025,6 +9080,7 @@ void run_test_backup_import(void)
     test_v4_key_wins_over_legacy_pair_for_the_same_cell();
     test_v4_coupling_diagonal_rejected();
     test_v3_settings_source_self_reference_rejected();
+    test_settings_source_link_to_unopened_slot_refused();
     test_settings_source_cross_entry_cycle_rejected_before_any_commit();
     test_settings_source_cross_entry_legal_chain_still_imports();
     test_settings_source_cycle_bounded_by_effective_thermo_count();

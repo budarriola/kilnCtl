@@ -4798,6 +4798,53 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
+#define OTAM_Z(N, SRC) \
+    "&z" N "_name=Z" N "&z" N "_tctype=5&z" N "_relay_mask=4&z" N "_thermo_mask=4&" \
+    "z" N "_cal=0&z" N "_kp=1&z" N "_ki=0&z" N "_kd=0&z" N "_ramp=100&z" N "_sanity=0&z" N "_mode=3&" \
+    "z" N "_maxtemp=1300&z" N "_mintemp=-20&z" N "_window=0&z" N "_minon=0&z" N "_minoff=0&z" N "_timingprofile=0" SRC
+#define OTAM_BODY3(COUNT, SRC2) \
+    "thermo_count=" COUNT "&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&" \
+    "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&" \
+    "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&" \
+    "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&" \
+    "z0_settings_source=255&" \
+    "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=2&" \
+    "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
+    "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
+    "z1_settings_source=255" OTAM_Z("2", SRC2)
+static void test_post_grow_new_slots_custom_and_unopened_link_refused(void)
+{
+    TEST_SECTION("POST /api/zones growing thermo_count: omitted new zone opens Custom, posted links win, a link to "
+                 "a slot >= new count is refused");
+    seed_two_zone_pid_baseline();
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_zones.cfg.zones[2].settings_source[g] = 0; /* factory raw 0 = "copy zone 0" */
+    }
+    run_zones_post(OTAM_BODY3("3", ""));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow 2->3 with zone 2 settings_source omitted is accepted");
+    bool all_custom = true;
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        if (s_zones.cfg.zones[2].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) all_custom = false;
+    }
+    TEST_CHECK(all_custom, "newly opened zone 2 omitted from the settings_source keys is Custom in every group");
+
+    seed_two_zone_pid_baseline();
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_zones.cfg.zones[2].settings_source[g] = 0;
+    }
+    run_zones_post(OTAM_BODY3("3", "&z2_settings_source_tc=1&z2_settings_source_limits=0"));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow with explicit per-group links is accepted");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 1 &&
+                   s_zones.cfg.zones[2].settings_source[SRC_GROUP_LIMITS] == 0,
+               "explicitly posted links in the new zone are kept");
+    TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_CONTROL] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "...and the unmentioned group of that new zone is Custom");
+
+    seed_two_zone_pid_baseline();
+    run_zones_post(OTAM_BODY3("3", "&z2_settings_source=3"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "a link to slot 3 (== new count) is refused");
+}
+
 // OT-01 (opus review LOW): the per-zone tc pre-check ran against the LIVE config before the normaliser.
 static void test_ot01_post_j7_zone_tc_source_precheck_skipped(void)
 {
@@ -16770,6 +16817,7 @@ void run_test_zones_http(void)
     test_settings_source_save_reload_inheritance_round_trip();
     test_settings_source_two_and_three_zone_cycles_are_refused();
     test_import_has_cycle_thermo_count_param();
+    test_post_grow_new_slots_custom_and_unopened_link_refused();
     test_topology_0_to_n_opens_slots_custom();
     test_tc_type_write_is_identity_independent_of_settings_source();
 
