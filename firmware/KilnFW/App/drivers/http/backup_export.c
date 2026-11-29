@@ -514,6 +514,12 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
             for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
                 settings_source_group[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
                 zones_config_get_settings_source(zi, g, &settings_source_group[g]);
+                /* A link into a closed slot (stale after a topology shrink) exports as Custom so the board's own backup
+                 * restores (import collapses it the same way). */
+                if (settings_source_group[g] != ZONE_SETTINGS_SOURCE_CUSTOM &&
+                    settings_source_group[g] >= zones_config_get_thermo_count()) {
+                    settings_source_group[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+                }
             }
             uint8_t settings_source = settings_source_group[SRC_GROUP_LIMITS];
 

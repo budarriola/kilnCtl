@@ -5068,43 +5068,76 @@ static void test_settings_source_cross_entry_legal_chain_still_imports(void)
 
 // MED-1: the import cycle walk is bounded by the EFFECTIVE thermo_count (the backup's topology when it is applied),
 // not the live count, which is 0 on an unconfigured board and would skip the walk entirely.
-static void test_settings_source_link_to_unopened_slot_refused(void)
+// OT-AN: a link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom with a warning
+// (one-file restore must work); a link >= MAX31856_CHANNEL_COUNT is still refused.
+static esp_err_t run_export(void); /* defined with the export tests below */
+static bool otan_plan_has(const char *needle)
 {
-    TEST_SECTION("backup_import_apply -- a settings_source link to a slot the import does not open is refused, "
-                 "a link to an open slot and Custom (255) are accepted");
+    bool found = false;
+    char *out = (char *)malloc(KILN_CFG_PLAN_RENDER_CAP);
+    if (out != NULL) {
+        kiln_cfg_plan_render(&s_test_backup_plan, out, KILN_CFG_PLAN_RENDER_CAP);
+        found = strstr(out, needle) != NULL;
+        free(out);
+    }
+    return found;
+}
+
+static void test_settings_source_link_to_unopened_slot_collapses(void)
+{
+    TEST_SECTION("backup_import_apply -- a settings_source link to a closed slot collapses to Custom with a warning; "
+                 "open-slot link and Custom accepted; link >= MAX still refused");
     char err[200];
     bool ok;
-    const char *bad = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":2},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
-    const char *open_link = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
-    const char *custom = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
-    const char *bad_group = "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source_g0\":255,\"settings_source_g1\":2},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}";
+#define OTAN_BODY(z0src) "{\"kind\":\"kilnctl_backup\",\"version\":7,\"thermo_count\":2,\"relay_count\":4,\"profiles\":[],\"zones\":[{\"index\":0,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0," z0src "},{\"index\":1,\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}]}"
+    const char *bad = OTAN_BODY("\"settings_source\":2");
+    const char *open_link = OTAN_BODY("\"settings_source\":1");
+    const char *custom = OTAN_BODY("\"settings_source\":255");
+    const char *bad_group = OTAN_BODY("\"settings_source_g0\":255,\"settings_source_g1\":2");
+    const char *over_max = OTAN_BODY("\"settings_source\":3");
+    const char *over_max_group = OTAN_BODY("\"settings_source_g1\":3");
+#undef OTAN_BODY
+    static const char warn[] = "WARNING: zone 1 tuning group g%u linked to zone 3, which this restore does not open; set to its own settings";
+    char w[160];
 
-    reset_stub_state();
-    test_stub_zones_set_thermo_count(0);
-    s_relay_count = 0;
-    err[0] = '\0';
-    ok = test_backup_import_apply(bad, err, sizeof(err));
-    TEST_CHECK(!ok, "0->2 factory import linking zone 0 to unopened slot 2 is refused");
-    TEST_CHECK(strstr(err, "not an open zone") != NULL && strstr(err, "zone tuning entry 0") != NULL &&
-                   strstr(err, "zone 2") != NULL,
-               "the refusal names the entry and the source");
-    TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    for (int configured = 0; configured < 2; configured++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(bad, err, sizeof(err));
+        TEST_CHECK(ok, "legacy scalar link to closed slot 2 restores");
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            TEST_CHECK(s_writes[0].settings_source[g] == ZONE_SETTINGS_SOURCE_CUSTOM, "legacy: every group stored as 255");
+        }
+        snprintf(w, sizeof(w), warn, 0u);
+        TEST_CHECK(otan_plan_has(w), "legacy: plan carries the closed-link warning");
 
-    reset_stub_state();
-    test_stub_zones_set_thermo_count(2);
-    err[0] = '\0';
-    ok = test_backup_import_apply(bad, err, sizeof(err));
-    TEST_CHECK(!ok && strstr(err, "not an open zone") != NULL, "same refusal on a configured 2-zone board");
-    TEST_CHECK(g_total_write_calls == 0, "nothing written on the configured board");
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(bad_group, err, sizeof(err));
+        TEST_CHECK(ok, "per-group link to closed slot 2 restores");
+        TEST_CHECK(s_writes[0].settings_source[1] == ZONE_SETTINGS_SOURCE_CUSTOM, "per-group: g1 stored as 255");
+        snprintf(w, sizeof(w), warn, 1u);
+        TEST_CHECK(otan_plan_has(w), "per-group: plan names group g1");
 
-    reset_stub_state();
-    test_stub_zones_set_thermo_count(0);
-    s_relay_count = 0;
-    err[0] = '\0';
-    ok = test_backup_import_apply(bad_group, err, sizeof(err));
-    TEST_CHECK(!ok && strstr(err, "settings_source_g1") != NULL && strstr(err, "not an open zone") != NULL,
-               "a per-group key linking to an unopened slot is refused and names the key");
-    TEST_CHECK(g_total_write_calls == 0, "nothing written for the per-group refusal");
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(over_max, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "doesn't exist") != NULL, "scalar link >= MAX refused");
+        TEST_CHECK(g_total_write_calls == 0, "scalar >= MAX: 0 writes");
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(over_max_group, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "settings_source_g1") != NULL, "per-group link >= MAX refused");
+        TEST_CHECK(g_total_write_calls == 0, "per-group >= MAX: 0 writes");
+    }
 
     reset_stub_state();
     test_stub_zones_set_thermo_count(0);
@@ -5113,6 +5146,7 @@ static void test_settings_source_link_to_unopened_slot_refused(void)
     ok = test_backup_import_apply(open_link, err, sizeof(err));
     TEST_CHECK(ok, "a link to an open slot is still accepted");
     TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "the open-slot link committed");
+    TEST_CHECK(!otan_plan_has("which this restore does not open"), "no warning for an open link");
 
     reset_stub_state();
     test_stub_zones_set_thermo_count(0);
@@ -5120,6 +5154,42 @@ static void test_settings_source_link_to_unopened_slot_refused(void)
     err[0] = '\0';
     ok = test_backup_import_apply(custom, err, sizeof(err));
     TEST_CHECK(ok, "255 (Custom) is accepted");
+    test_stub_zones_set_thermo_count(3);
+}
+
+static void test_settings_source_chain_header_guards_direct(void)
+{
+    TEST_SECTION("zone_settings_source_chain_has_cycle -- direct: start>=MAX and terminal src>=MAX guards");
+    uint8_t b[4] = {3, 255, 255, 0};
+    TEST_CHECK(!zone_settings_source_chain_has_cycle(b, 0, 4), "link >= MAX terminates (not a cycle)");
+    b[3] = 255;
+    TEST_CHECK(zone_settings_source_chain_has_cycle(b, 3, 4), "start >= MAX fails closed");
+}
+
+static void test_export_closed_link_exports_custom_and_reimports(void)
+{
+    TEST_SECTION("backup export -- a stale link to a closed slot exports 255 and the backup re-imports cleanly");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(2);
+    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+        s_writes[0].settings_source[g] = 2; /* stale: slot 2 closed */
+    }
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0 pid (export skips unconfigured zones)");
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "\"settings_source_g0\":2,") == NULL &&
+                   strstr(s_export_body, "\"settings_source\":2,") == NULL,
+               "no raw link 2 in the export");
+    TEST_CHECK(s_export_body != NULL && strstr(s_export_body, "\"settings_source_g0\":255") != NULL, "exports 255");
+    char err[200] = "";
+    char *copy = s_export_body ? strdup(s_export_body) : NULL;
+    TEST_CHECK(copy != NULL, "copy export");
+    if (copy) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(2);
+        TEST_CHECK(test_backup_import_apply(copy, err, sizeof(err)), "own export re-imports cleanly");
+        free(copy);
+    }
     test_stub_zones_set_thermo_count(3);
 }
 
@@ -9080,7 +9150,9 @@ void run_test_backup_import(void)
     test_v4_key_wins_over_legacy_pair_for_the_same_cell();
     test_v4_coupling_diagonal_rejected();
     test_v3_settings_source_self_reference_rejected();
-    test_settings_source_link_to_unopened_slot_refused();
+    test_settings_source_link_to_unopened_slot_collapses();
+    test_settings_source_chain_header_guards_direct();
+    test_export_closed_link_exports_custom_and_reimports();
     test_settings_source_cross_entry_cycle_rejected_before_any_commit();
     test_settings_source_cross_entry_legal_chain_still_imports();
     test_settings_source_cycle_bounded_by_effective_thermo_count();

@@ -658,6 +658,10 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 static uint8_t s_restore_warn_zone_mask;
 _Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
 static uint8_t s_restore_warn_slots_skipped;
+/* Per zone entry index: 0 = none, else 0x80 | (group << 3) | source for the first tuning-group link that pointed at a
+ * closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) and was collapsed to Custom. Reset with the masks above. */
+static uint8_t s_restore_warn_link_closed[MAX31856_CHANNEL_COUNT];
+_Static_assert(SRC_GROUP_COUNT <= 16 && MAX31856_CHANNEL_COUNT <= 8, "link-warning byte packs group in bits 3..6, source in 0..2");
 
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
@@ -1043,6 +1047,15 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
                                     "before firing", z + 1u);
         }
     }
+    for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        uint8_t w = s_restore_warn_link_closed[z];
+        if (w & 0x80u) {
+            kiln_cfg_plan_add(plan,
+                              "WARNING: zone %u tuning group g%u linked to zone %u, which this restore does not open; "
+                              "set to its own settings",
+                              z + 1u, (unsigned)((w >> 3) & 0x0Fu), (unsigned)(w & 0x07u) + 1u);
+        }
+    }
     if (s_restore_warn_slots_skipped > 0) {
         kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
                                 "skipped", (unsigned)s_restore_warn_slots_skipped);
@@ -1240,6 +1253,20 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
         return false;
     }
     return true;
+}
+
+/* A link into a closed slot (thermo_count <= src < MAX31856_CHANNEL_COUNT) restores as Custom (one-file restore must
+ * work: a shrink leaves open zones linking to the now-closed slot, and export writes the raw byte). Records the first
+ * such group per zone for the plan warning. Returns the value to store. */
+static uint8_t backup_import_collapse_closed_link(uint8_t zone, uint8_t group, uint8_t src, uint8_t thermo_count)
+{
+    if (src == ZONE_SETTINGS_SOURCE_CUSTOM || src < thermo_count) {
+        return src;
+    }
+    if (zone < MAX31856_CHANNEL_COUNT && !(s_restore_warn_link_closed[zone] & 0x80u)) {
+        s_restore_warn_link_closed[zone] = (uint8_t)(0x80u | (group << 3) | src);
+    }
+    return ZONE_SETTINGS_SOURCE_CUSTOM;
 }
 
 static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t err_cap,
@@ -2152,18 +2179,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                             (unsigned)zone_candidate_count, key);
                     return false;
                 }
-                if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= thermo_count) {
-                    snprintf(err_msg, err_cap,
-                             "zone tuning entry %u: %s links to zone %u, which is not an open zone (this restore opens %u)",
-                             (unsigned)zone_candidate_count, key, (unsigned)src_raw, (unsigned)thermo_count);
-                    return false;
-                }
                 if (src_raw == zc->index) {
                     snprintf(err_msg, err_cap, "zone tuning entry %u: %s cannot point at itself",
                             (unsigned)zone_candidate_count, key);
                     return false;
                 }
-                zc->settings_source[g] = src_raw;
+                zc->settings_source[g] = backup_import_collapse_closed_link(zc->index, g, src_raw, thermo_count);
             }
             if (!any_group_key) {
                 /* Legacy (version <=4) backup: single "settings_source"
@@ -2195,19 +2216,13 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                                 (unsigned)zone_candidate_count);
                         return false;
                     }
-                    if (src_raw != ZONE_SETTINGS_SOURCE_CUSTOM && src_raw >= thermo_count) {
-                        snprintf(err_msg, err_cap,
-                                 "zone tuning entry %u: settings_source links to zone %u, which is not an open zone (this restore opens %u)",
-                                 (unsigned)zone_candidate_count, (unsigned)src_raw, (unsigned)thermo_count);
-                        return false;
-                    }
                     if (src_raw == zc->index) {
                         snprintf(err_msg, err_cap, "zone tuning entry %u: settings_source cannot point at itself",
                                 (unsigned)zone_candidate_count);
                         return false;
                     }
                     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-                        zc->settings_source[g] = src_raw;
+                        zc->settings_source[g] = backup_import_collapse_closed_link(zc->index, g, src_raw, thermo_count);
                     }
                 }
             }
@@ -2697,7 +2712,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             if (zones_config_settings_source_import_has_cycle(group, has_override, override_source, thermo_count, &cycle_zone)) {
                 snprintf(err_msg, err_cap,
                         "zone %u's settings_source forms an inheritance cycle with this import applied",
-                        (unsigned)cycle_zone);
+                        (unsigned)cycle_zone + 1u);
                 return false;
             }
         }
@@ -4681,6 +4696,7 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
     }
     s_restore_warn_zone_mask = 0;
     s_restore_warn_slots_skipped = 0;
+    memset(s_restore_warn_link_closed, 0, sizeof(s_restore_warn_link_closed));
     kiln_cfg_store_restore_topology_override(topo.apply, topo.thermo, topo.relay);
     bool ok = backup_import_apply_body(body, &topo, mode, dry_run, ack_delete_count, ack_no_safety_processor, plan,
                                        partial_write_out, err_msg, err_cap);
