@@ -298,6 +298,21 @@ static bool confirm_commit_landed(SafetyLinkClass *link, const safety_cfg_post_p
                 snprintf(reason_out, reason_cap,
                          "commit rejected: %s (id %u) -- %s -- values were staged but NOT written", name,
                          (unsigned)pairs[i].param_id, commit_reject_reason_words(rr));
+            } else if (pairs[i].param_id == 0x031Fu) {
+                int ch[3] = { -1, -1, -1 };
+                for (size_t k = 0; k < count; k++) {
+                    safety_cfg_param_t r2;
+                    if (safety_cfg_store_get_by_index(k, &r2) && r2.param_id >= 0x0320u && r2.param_id <= 0x0322u &&
+                        r2.set) {
+                        ch[r2.param_id - 0x0320u] = (int)r2.value.u8_val;
+                    }
+                }
+                snprintf(reason_out, reason_cap,
+                         "the safety processor ACKed the commit, but ct_topology (id 799) does not read back "
+                         "as submitted -- ct_topology follows the committed zone_ct_channel map (ids 800-802), "
+                         "currently {%d,%d,%d} (identity {0,1,2} = per-zone, anything else = summed); "
+                         "write the map together with the topology -- treating the write as FAILED",
+                         ch[0], ch[1], ch[2]);
             } else {
                 snprintf(reason_out, reason_cap,
                          "the safety processor ACKed the commit, but %s (id %u) does not read back "
