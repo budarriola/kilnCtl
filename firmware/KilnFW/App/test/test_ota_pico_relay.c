@@ -137,6 +137,103 @@ esp_err_t safety_link_set_update_in_progress(SafetyLinkClass *link, bool in_prog
     return ESP_OK;
 }
 
+// --- Post-COMPLETE reboot fakes (relay_reboot_into_new_slot) ----------------
+#include "relay_authority.h"
+
+static bool g_fake_profile_running = false;
+static bool g_fake_autotune_running = false;
+void relay_authority_heat_run_active(bool *profile, bool *autotune)
+{
+    if (profile) {
+        *profile = g_fake_profile_running;
+    }
+    if (autotune) {
+        *autotune = g_fake_autotune_running;
+    }
+}
+
+static int g_fake_arm_calls = 0;
+static int g_fake_disarm_calls = 0;
+static bool g_fake_armed = false;
+static bool g_fake_armed_during_reboot = false;
+void safety_link_arm_update_trip_clear(void)
+{
+    g_fake_arm_calls++;
+    g_fake_armed = true;
+}
+void safety_link_disarm_update_trip_clear(void)
+{
+    g_fake_disarm_calls++;
+    g_fake_armed = false;
+}
+bool safety_link_update_trip_clear_armed(void) { return g_fake_armed; }
+
+static int g_fake_reboot_calls = 0;
+static esp_err_t g_fake_reboot_err = ESP_OK;
+static safety_link_reboot_outcome_t g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
+static bool g_fake_rebooted = false;
+// Status before the reboot request, and what the link reports once the Pico "came back".
+static safety_link_status_t g_fake_status_before;
+static safety_link_status_t g_fake_status_after;
+static bool g_fake_comes_back = true;
+
+esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outcome_t *outcome, uint8_t *refusal,
+                                  uint8_t *a, uint8_t *b)
+{
+    (void)link;
+    (void)a;
+    (void)b;
+    g_fake_reboot_calls++;
+    g_fake_armed_during_reboot = g_fake_armed;
+    if (outcome) {
+        *outcome = g_fake_reboot_outcome;
+    }
+    if (refusal) {
+        *refusal = 0;
+    }
+    if (g_fake_reboot_err == ESP_OK && (g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
+                                        g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
+        g_fake_rebooted = true;
+    }
+    return g_fake_reboot_err;
+}
+
+esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out)
+{
+    (void)link;
+    if (g_fake_rebooted) {
+        *out = g_fake_comes_back ? g_fake_status_after : g_fake_status_before;
+    } else {
+        *out = g_fake_status_before;
+    }
+    return ESP_OK;
+}
+
+static void fake_reboot_reset(void)
+{
+    g_fake_profile_running = false;
+    g_fake_autotune_running = false;
+    g_fake_arm_calls = 0;
+    g_fake_disarm_calls = 0;
+    g_fake_armed = false;
+    g_fake_armed_during_reboot = false;
+    g_fake_reboot_calls = 0;
+    g_fake_reboot_err = ESP_OK;
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
+    g_fake_rebooted = false;
+    g_fake_comes_back = true;
+    memset(&g_fake_status_before, 0, sizeof(g_fake_status_before));
+    g_fake_status_before.link_up = true;
+    g_fake_status_before.diag_since_reboot = true;
+    g_fake_status_before.pico_reboot_seq = 5;
+    g_fake_status_before.pico_active_slot_known = true;
+    g_fake_status_before.pico_active_slot_is_b = true;
+    g_fake_status_after = g_fake_status_before;
+    g_fake_status_after.pico_reboot_seq = 6;
+    g_fake_status_after.pico_active_slot_is_b = false; // flipped by the update
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_ARMED;
+}
+
 // Every frame ever sent, recorded so tests can assert on command bytes
 // (e.g. UPDATE_ABORT was sent on a failure path, or a specific gap chunk
 // offset was resent).
@@ -332,6 +429,7 @@ static void test_reset_relay_state(void)
     g_ota_record_append_calls = 0;
     memset(&g_last_ota_record, 0, sizeof(g_last_ota_record));
     fake_status_reset();
+    fake_reboot_reset();
 
     g_fake_partition_present = true;
     g_fake_partition_read_fail = false;
@@ -364,7 +462,7 @@ static void test_happy_path_with_erase(void)
     ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
     CHECK(st.percent == 100);
-    CHECK(strcmp(st.last_error, "ok") == 0);
+    CHECK(strncmp(st.last_error, "ok", 2) == 0);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_BEGIN) == 1);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) >= 1);
     CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_END) == 1);
@@ -375,6 +473,101 @@ static void test_happy_path_with_erase(void)
     CHECK(g_set_update_in_progress_calls == 2); // true then false
     CHECK(g_set_update_in_progress_last == false);
     CHECK(s_relay_running == false);
+}
+
+// --- Post-COMPLETE reboot into the new slot ----------------------------------
+static void run_happy_relay(void)
+{
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
+    run_relay(500);
+}
+
+static void test_reboot_after_complete_ready(void)
+{
+    test_reset_relay_state();
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
+    CHECK(g_fake_armed_during_reboot); // the trip-clear window is open BEFORE the reboot is sent
+    CHECK(!g_fake_armed);              // and closed again on return
+    CHECK(strstr(st.last_error, "rebooted into the new slot and is ready") != NULL);
+    CHECK(g_ota_http_update_end_calls == 1);
+}
+
+static void test_reboot_skipped_while_firing(void)
+{
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
+
+    test_reset_relay_state();
+    g_fake_autotune_running = true;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+}
+
+static void test_reboot_refused_not_failure_and_disarms(void)
+{
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_REFUSED;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
+    CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
+    CHECK(!g_fake_armed);
+}
+
+static void test_reboot_never_comes_back_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_comes_back = false;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "did not report back") != NULL);
+    CHECK(!g_fake_armed);
+    CHECK(g_ota_http_update_end_calls == 1);
+}
+
+static void test_reboot_back_on_old_slot_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "still on its previous slot") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_reboot_reports_still_latched_trip(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "still latched") != NULL);
+    CHECK(!g_fake_armed);
 }
 
 // Happy path without an erase step (Pico already erased -- BEGIN reply is
@@ -765,6 +958,7 @@ static void test_idempotent_reentry_after_done(void)
     // Second attempt, fresh queue, should run cleanly from scratch.
     fake_status_reset();
     g_sent_frames_count = 0;
+    fake_reboot_reset();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_COMPLETE, 0, 0, NULL);
@@ -842,6 +1036,12 @@ int main(void)
 {
     test_happy_path_with_erase();
     test_happy_path_no_erase();
+    test_reboot_after_complete_ready();
+    test_reboot_skipped_while_firing();
+    test_reboot_refused_not_failure_and_disarms();
+    test_reboot_never_comes_back_fails();
+    test_reboot_back_on_old_slot_fails();
+    test_reboot_reports_still_latched_trip();
     test_begin_timeout();
     test_begin_refused_crc_mismatch();
     test_begin_failed();

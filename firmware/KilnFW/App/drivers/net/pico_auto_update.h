@@ -196,6 +196,14 @@ static inline pico_auto_update_decision_t pico_auto_update_decide(const pico_aut
     return d;
 }
 
+// Wire-level safety gate for pushing the embedded image: the push picks its target slot from the Pico's
+// reported active slot, so an update is only attempted when that slot byte is known (a Pico without the
+// two-slot bootloader never reports one). A non-embedded image path has nothing to select and passes.
+static inline bool pico_auto_update_slot_gate_ok(bool use_embedded, bool wire_known)
+{
+    return !use_embedded || wire_known;
+}
+
 #ifdef __cplusplus
 }
 #endif

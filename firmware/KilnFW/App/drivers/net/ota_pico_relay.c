@@ -69,6 +69,7 @@
 
 #include "ota_state.h"
 #include "ota_record.h"
+#include "relay_authority.h" // relay_authority_heat_run_active(): no-firing gate for the post-update Pico reboot
 #include "uart_task_ids.h"
 
 static const char *TAG = "ota_pico_relay";
@@ -393,6 +394,117 @@ static void relay_send_abort(SafetyLinkClass *link)
     (void)safety_link_send_update_frame(link, frame, sizeof(frame));
 }
 
+// --- Post-COMPLETE: reboot the Pico into the new slot and wait for it -------
+//
+// Owner requirement 2026-11-29: "I should be able to do an update and when it loads it is ready to use
+// again." SaftyFW's update_task_process_end() deliberately does NOT reboot (it only marks the slot
+// PENDING_VERIFY and flips active_slot), so without this step the new image sat unused until someone sent
+// a reboot by hand. The ESP side sends the existing SAFETY_CMD_REBOOT (0x29) because it can apply the
+// owner's "no firing, relays off" gate (the Pico independently refuses while ARMED, S9-latched or
+// mid-transfer, update_task_reboot_policy_decide()). On the new slot the Pico's own
+// update_task_confirm_tick() marks PENDING_VERIFY -> VALID once its checklist passes; a slot that fails
+// to boot is rolled back by the bootloader's attempt budget, which shows up here as "came back on the
+// OLD slot" / "never came back" and is reported as a failure.
+//
+// The caller still holds the cross-processor update mutex (UP-01), so no firing can start for the whole
+// reboot + wait. The S6a that a Pico restart can latch while the ESP link is quiet is released by the same
+// bounded, S6a-only (mask exactly 0x0020) mechanism the ESP boot path uses, armed here only around the
+// reboot this function itself initiated and disarmed before returning.
+#define RELAY_REBOOT_RETURN_TIMEOUT_MS 60000u
+#define RELAY_REBOOT_POLL_MS           250u
+#define RELAY_TRIP_CLEAR_SETTLE_MS     20000u
+
+static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
+{
+    bool profile_running = false;
+    bool autotune_running = false;
+    relay_authority_heat_run_active(&profile_running, &autotune_running);
+    if (profile_running || autotune_running) {
+        format_reason(reason, cap,
+                      "ok: image installed, Pico NOT rebooted (a firing or autotune is active); reboot the "
+                      "Pico when idle to start it");
+        return;
+    }
+
+    safety_link_status_t before;
+    memset(&before, 0, sizeof(before));
+    bool have_before = (safety_link_get_status(link, &before) == ESP_OK) && before.link_up;
+
+    relay_set_percent(95);
+    safety_link_arm_update_trip_clear();
+    safety_link_reboot_outcome_t outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    uint8_t refusal = 0;
+    esp_err_t err = safety_link_send_reboot(link, &outcome, &refusal, NULL, NULL);
+    if (err != ESP_OK || (outcome != SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED &&
+                          outcome != SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
+        safety_link_disarm_update_trip_clear();
+        format_reason(reason, cap,
+                      "ok: image installed, Pico NOT rebooted (reboot request outcome %d, reason code %u); "
+                      "reboot the Pico when idle to start it",
+                      (int)outcome, (unsigned)refusal);
+        return;
+    }
+
+    relay_set_percent(97);
+    bool back = false;
+    bool slot_flipped = false;
+    safety_link_status_t st;
+    memset(&st, 0, sizeof(st));
+    uint32_t t0 = now_ms();
+    while ((uint32_t)(now_ms() - t0) < RELAY_REBOOT_RETURN_TIMEOUT_MS) {
+        vTaskDelay(pdMS_TO_TICKS(RELAY_REBOOT_POLL_MS));
+        if (safety_link_get_status(link, &st) != ESP_OK || !st.link_up || !st.diag_since_reboot) {
+            continue;
+        }
+        bool rebooted = !have_before || st.pico_reboot_seq != before.pico_reboot_seq;
+        if (!rebooted) {
+            continue;
+        }
+        if (have_before && before.pico_active_slot_known) {
+            if (!st.pico_active_slot_known) {
+                continue; // the slot byte rides the V3 Frame A that follows ANNOUNCE; keep waiting
+            }
+            slot_flipped = (st.pico_active_slot_is_b != before.pico_active_slot_is_b);
+        } else {
+            slot_flipped = true; // no baseline to compare against: a completed reboot is all that is checkable
+        }
+        back = true;
+        break;
+    }
+
+    if (back) {
+        // Give the bounded S6a release a chance to land before the window closes; never wait on any other trip.
+        uint32_t t1 = now_ms();
+        while (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
+               (uint32_t)(now_ms() - t1) < RELAY_TRIP_CLEAR_SETTLE_MS) {
+            vTaskDelay(pdMS_TO_TICKS(RELAY_REBOOT_POLL_MS));
+            (void)safety_link_get_status(link, &st);
+        }
+    }
+    safety_link_disarm_update_trip_clear();
+
+    if (!back) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico accepted the reboot but did not report back within %u s; the bootloader rolls "
+                      "back a slot that fails to boot",
+                      (unsigned)(RELAY_REBOOT_RETURN_TIMEOUT_MS / 1000u));
+    } else if (!slot_flipped) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico rebooted but is still on its previous slot (%c): the new image was not booted "
+                      "or was rolled back",
+                      st.pico_active_slot_is_b ? 'B' : 'A');
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
+        format_reason(reason, cap,
+                      "ok: Pico rebooted into the new slot; a trip (reason %u, mask 0x%04X) is still latched",
+                      (unsigned)st.diag_trip_reason, (unsigned)st.diag_trip_mask);
+    } else {
+        format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
+    }
+}
+
+
 static void relay_task_fn(void *arg)
 {
     (void)arg;
@@ -655,6 +767,12 @@ static void relay_task_fn(void *arg)
         }
     }
 
+    if (ok) {
+        relay_reboot_into_new_slot(args.link, &ok, reason, sizeof(reason));
+        if (ok) {
+            relay_set_percent(100);
+        }
+    }
     goto done;
 
 abort_and_fail:

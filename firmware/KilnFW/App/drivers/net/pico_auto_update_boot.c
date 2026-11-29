@@ -326,7 +326,14 @@ static bool attempt_update_embedded(const pico_image_embedded_info_t *emb, int s
  * is ever called, the same way the "no image at all" inert path already
  * does below. */
 #ifndef PICO_AUTO_UPDATE_ASSUME_BOOTLOADER_PRESENT
-#define PICO_AUTO_UPDATE_ASSUME_BOOTLOADER_PRESENT 0
+#define PICO_AUTO_UPDATE_ASSUME_BOOTLOADER_PRESENT 1
+/* 2026-11-29: default flipped 0 -> 1. ROOT CAUSE of "the new ESP image did not update the Pico": this flag
+ * defaulted to 0, so every normal build compiled the whole boot path to the "deliberately_off" branch below
+ * (and the linker dropped the embedded SaftyFW pair). The wire-level signal that comment asked for now
+ * exists: a Pico running behind the two-slot bootloader reports its active slot (V3 Frame A,
+ * pico_active_slot_known). The embedded path therefore refuses to push unless that is known (see the
+ * PICO_AUTO_UPDATE_NEEDED case), so a flat-image Pico is never provoked; the flag stays as a build-time
+ * kill switch (-DPICO_AUTO_UPDATE_ASSUME_BOOTLOADER_PRESENT=0). */
 #endif
 
 /* OA-02: never push a new Pico pair on behalf of an ESP image that is still PENDING_VERIFY. A freshly
@@ -509,6 +516,7 @@ static void pico_auto_update_task(void *arg)
     uint32_t pair_hash = pico_update_attempts_pair_hash(in.expected_commit, in.observed_commit,
                                                          in.observed_commit_len);
     (void)pico_update_attempts_load(pair_hash, &in.attempt_count, &in.prior_attempt_failed);
+    bool wire_known = false;
     if (use_embedded) {
         /* The Pico's reported active slot wins; the persisted alternation
          * guess is used only while it is unknown (a fresh pair defaults to
@@ -518,7 +526,7 @@ static void pico_auto_update_task(void *arg)
          * target) never reports it, so it costs the full ACTIVE_SLOT_WAIT_MS
          * (3 s) every boot while use_embedded. */
         bool wire_is_b = false;
-        bool wire_known = in.fw_version_known && wait_for_wire_active_slot(&wire_is_b);
+        wire_known = in.fw_version_known && wait_for_wire_active_slot(&wire_is_b);
         (void)pico_update_attempts_next_slot(pair_hash, wire_known, wire_is_b, &use_slot);
     }
 
@@ -556,6 +564,16 @@ static void pico_auto_update_task(void *arg)
 
     case PICO_AUTO_UPDATE_NEEDED: {
         ESP_LOGW(TAG, "%s", why);
+        if (!pico_auto_update_slot_gate_ok(use_embedded, wire_known)) {
+            ESP_LOGW(TAG, "the Pico does not report an active slot (no two-slot bootloader, or its "
+                          "ANNOUNCE handshake never completed) -- not pushing a slot image to it");
+            pico_auto_update_state_set_blocking(false, NULL);
+            pico_auto_update_state_set_warning(NULL);
+            pico_auto_update_state_set_last_decision(
+                "update needed but the Pico reports no active slot (no two-slot bootloader?) -- not attempted",
+                false);
+            break;
+        }
         bool started = use_embedded ? attempt_update_embedded(&emb, use_slot, pair_hash)
                                     : attempt_update(&img, pair_hash);
         if (!started) {

@@ -617,6 +617,10 @@ static void set_diag_frame(uint8_t *p, uint8_t trip_reason, uint8_t state)
     memset(p, 0, SAFETY_LINK_DIAG_FRAME_LEN_V2);
     p[0] = SAFETY_CMD_DIAG;
     p[1] = trip_reason;
+    if (trip_reason >= 1u && trip_reason <= 16u) {
+        p[4] = (uint8_t)((1u << (trip_reason - 1u)) & 0xFFu); /* trip_mask LE, as the real Pico sends */
+        p[5] = (uint8_t)((1u << (trip_reason - 1u)) >> 8);
+    }
     p[24] = state;
 }
 
@@ -4220,6 +4224,83 @@ static void test_boot_clear_never_fires_for_a_non_s6a_trip(void)
                                             "this mechanism's to clear");
 }
 
+
+// Owner 2026-11-29 (update leaves the kiln ready): the update-reboot window reuses the boot-clean machinery,
+// strictly S6a with trip_mask exactly 0x0020, and only while armed.
+static unsigned drive_one_diag_mask_and_service(SafetyLinkClass *link, uint8_t trip_reason, uint16_t mask)
+{
+    uart_proto_message_t status;
+    memset(&status, 0, sizeof(status));
+    status.rx_ms = (uint32_t)s_fake_tick_count;
+    set_status_frame(status.payload, 0, 20.0f, 20.0f, 0, 0, 0, 0);
+    status.length = SAFETY_LINK_STATUS_FRAME_LEN_V1;
+    safety_apply_status(link, &status);
+    uart_proto_message_t diag;
+    memset(&diag, 0, sizeof(diag));
+    diag.rx_ms = (uint32_t)s_fake_tick_count;
+    set_diag_frame(diag.payload, trip_reason, SAFETY_LINK_DIAG_STATE_TRIPPED);
+    diag.payload[4] = (uint8_t)(mask & 0xFFu);
+    diag.payload[5] = (uint8_t)(mask >> 8);
+    diag.length = SAFETY_LINK_DIAG_FRAME_LEN;
+    TEST_CHECK(safety_apply_diag(link, &diag) == true, "DIAG frame decodes");
+    safety_link_service_boot_clear_if_pending(link);
+    return s_stub_broadcast_count;
+}
+
+static void test_update_clear_arms_and_clears_only_exact_s6a(void)
+{
+    TEST_SECTION("update-reboot trip clear -- armed window clears S6a with mask exactly 0x0020, is closed by "
+                 "disarm, and never clears S6a combined with another guard or any other reason");
+
+    /* disarmed: nothing is sent */
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_disarm_update_trip_clear();
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(!safety_link_update_trip_clear_armed(), "disarmed");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "disarmed: an S6a is not cleared");
+
+    /* armed + exact S6a: one CLEAR_TRIP */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    TEST_CHECK(safety_link_update_trip_clear_armed(), "armed");
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "armed: exact S6a mask 0x0020 is cleared");
+
+    /* armed + S6a plus another latched guard (S1 = bit 0): never */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0021u) == base,
+               "armed: S6a|S1 (mask 0x0021) is NOT cleared");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0060u) == base,
+               "armed: S6a|S6b (mask 0x0060) is NOT cleared");
+
+    /* armed + S1 alone / S12-ish other reasons: never */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, 1u, 0x0001u) == base, "armed: S1 is NOT cleared");
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, 12u, 0x0800u) == base, "armed: reason 12 is NOT cleared");
+
+    /* disarm closes an open window */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    safety_link_disarm_update_trip_clear();
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "disarm closes the window");
+
+    /* window expiry */
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    s_fake_tick_count += SAFETY_LINK_BOOT_CLEAN_WINDOW_MS + 1u;
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "an expired window clears nothing");
+}
+
 static void test_fault_edge_uninitialized_link_refuses(void)
 {
     TEST_SECTION("safety_link_get_fault_edges -- an uninitialized link refuses rather than "
@@ -4425,6 +4506,7 @@ int main(void)
     test_m4_clear_trip_echoes_diag_trip_seq();
     test_boot_clear_refused_then_retried_succeeds();
     test_boot_clear_stops_after_own_fault_source_rises();
+    test_update_clear_arms_and_clears_only_exact_s6a();
     test_low1_pico_reboot_forgets_cached_diag_trip_seq();
     test_low2_boot_clear_waits_for_trip_seq_diag_on_v17_peer();
     test_diag_reannounce_is_bounded();

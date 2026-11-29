@@ -178,8 +178,16 @@ static void test_decide_needed_when_mismatch_and_everything_else_clear(void)
                "LINK_DOWN is not unrecoverable");
 }
 
+static void test_slot_gate_requires_known_slot_for_embedded(void)
+{
+    TEST_CHECK(pico_auto_update_slot_gate_ok(true, true), "embedded + known slot passes");
+    TEST_CHECK(!pico_auto_update_slot_gate_ok(true, false), "embedded + unknown slot blocked");
+    TEST_CHECK(pico_auto_update_slot_gate_ok(false, false), "no embedded push: nothing to select");
+}
+
 void run_test_pico_auto_update_decision(void)
 {
+    test_slot_gate_requires_known_slot_for_embedded();
     test_identity_matches_exact_bytes_and_clean();
     test_identity_mismatch_on_length_or_bytes();
     test_empty_expected_commit_never_matches();

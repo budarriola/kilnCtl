@@ -1095,6 +1095,10 @@ bool safety_apply_power(SafetyLinkClass *link, const uart_proto_message_t *msg)
  * fed by this board's own isolated fault-out line (GPIO6), see
  * safety_link_mark_boot_clean()'s doc comment (safety_link.h). */
 #define SAFETY_LINK_TRIP_REASON_MAIN_FAULT 6u
+/* trip_mask == 1 << (reason - 1) (link_frame_trip_mask_for_reason()): S6a alone is 0x0020. The boot-clean and
+ * update-clean mechanisms below clear ONLY a DIAG whose mask is exactly this, so an S6a that arrives together
+ * with any other latched guard (S1/S2/S8/S9/S12 ...) is never released by them. */
+#define SAFETY_LINK_S6A_TRIP_MASK ((uint16_t)(1u << (SAFETY_LINK_TRIP_REASON_MAIN_FAULT - 1u)))
 
 /* Set once by safety_link_mark_boot_clean(), consumed by safety_apply_diag()
  * below -- see both functions' doc comments. Single ESP-side safety link
@@ -1189,6 +1193,27 @@ void safety_link_mark_boot_clean(void)
     s_boot_clear_last_attempt_tick_ms = 0;
     s_boot_clean_deadline_ms =
         (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS) + SAFETY_LINK_BOOT_CLEAN_WINDOW_MS;
+}
+
+/* Update-reboot clear window (owner 2026-11-29: an update must leave the kiln ready). Re-arms the SAME bounded
+ * S6a-only mechanism safety_link_mark_boot_clean() uses (30 s window, 3 spaced attempts, S6a mask exactly
+ * 0x0020, own fault sources zero, stops once the board's own fault source rises) for a trip that the Pico
+ * reboot this code is about to initiate may leave latched (the ESP link goes quiet while the Pico restarts).
+ * ota_pico_relay.c arms it immediately before SAFETY_CMD_REBOOT, only after its no-firing/relays-off gate, and
+ * disarms it before releasing the cross-processor update mutex, so the window never outlives the update. */
+void safety_link_arm_update_trip_clear(void)
+{
+    safety_link_mark_boot_clean();
+}
+
+void safety_link_disarm_update_trip_clear(void)
+{
+    s_boot_clean = false;
+}
+
+bool safety_link_update_trip_clear_armed(void)
+{
+    return s_boot_clean;
 }
 
 bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
@@ -1296,6 +1321,7 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
         } else if (s_boot_clear_attempts > 0u &&
                    (link->cached.diag_state != SAFETY_LINK_DIAG_STATE_TRIPPED ||
                     link->cached.diag_trip_reason != SAFETY_LINK_TRIP_REASON_MAIN_FAULT ||
+                    link->cached.diag_trip_mask != SAFETY_LINK_S6A_TRIP_MASK ||
                     safety_boot_clear_fault_rose_since_locked(link, s_boot_clear_last_attempt_tick_ms))) {
             /* 2026-09-28 review fix: the retry budget exists ONLY to re-offer
              * the SAME stale S6a a refused clear left latched. Once a clear
@@ -1328,7 +1354,8 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
                      ((link->peer_protocol_version >= 17u && !link->cached.diag_trip_seq_known) ||
                       (link->peer_protocol_version >= 18u && !link->cached.diag_boot_id_known))) &&
                    link->cached.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
-                   link->cached.diag_trip_reason == SAFETY_LINK_TRIP_REASON_MAIN_FAULT) {
+                   link->cached.diag_trip_reason == SAFETY_LINK_TRIP_REASON_MAIN_FAULT &&
+                   link->cached.diag_trip_mask == SAFETY_LINK_S6A_TRIP_MASK) {
             want_boot_clear = true;
             /* s_boot_clear_attempts is NOT incremented here -- only on
              * ESP_OK from the actual send, in safety_link_service_boot_
