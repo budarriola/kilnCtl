@@ -60,6 +60,14 @@ bool link_task_tc_type_gate_decide(const link_task_tc_type_gate_input_t *in,
                                     uint8_t context_flag_profile_running,
                                     uint8_t context_flag_heat_owner_active);
 
+// Exact complement of link_task_tc_type_gate_decide(): "heat is possible".
+// This is the one definition the registered config_store heat-possible probe
+// (link_task.c) uses, so the tc_type gate and the erase re-check cannot drift.
+bool link_task_tc_type_gate_heat_possible(const link_task_tc_type_gate_input_t *in,
+                                           uint8_t context_flag_heat_requested,
+                                           uint8_t context_flag_profile_running,
+                                           uint8_t context_flag_heat_owner_active);
+
 #ifdef __cplusplus
 }
 #endif

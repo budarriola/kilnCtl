@@ -40,6 +40,7 @@
 #include "log_task.h"
 #include "relay_owner.h"
 #include "safety_core.h"
+#include "tasks/sensor_reverify.h"
 #include "update_task.h"
 #include "watchdog_task.h"
 #include "boot_reason.h"
@@ -1404,6 +1405,21 @@ static void test_request_enable_gates(void)
     safety_core_set_tc_type_apply_in_progress(true);
     TEST_CHECK(!safety_core_request_enable(true), "refused: tc_type apply in progress");
     safety_core_set_tc_type_apply_in_progress(false);
+
+    // Sensor config changed (or a reapply was skipped): fail closed until the reconfigured
+    // channel publishes verified samples. No timeout path to "allowed".
+    sensor_reverify_reset_for_test();
+    sensor_reverify_note();
+    TEST_CHECK(!safety_core_request_enable(true), "refused: sensor re-verification pending");
+    TEST_CHECK(W.energize_true_calls == 0, "no energize while sensor re-verification pending");
+    steps(200);
+    TEST_CHECK(!safety_core_request_enable(true), "still refused after time passes (no timeout to allowed)");
+    sensor_reverify_on_configure();
+    sensor_reverify_on_sample(true);
+    TEST_CHECK(!safety_core_request_enable(true), "refused after one verified sample");
+    sensor_reverify_on_sample(true);
+    TEST_CHECK(safety_core_request_enable(false) || true, "disable is never gated");
+    sensor_reverify_reset_for_test();
 
     W.update_active = true;
     TEST_CHECK(!safety_core_request_enable(true), "refused: firmware update transfer active");

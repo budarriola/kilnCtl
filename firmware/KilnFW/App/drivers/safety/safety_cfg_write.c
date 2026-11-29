@@ -352,7 +352,7 @@ static bool confirm_commit_landed(SafetyLinkClass *link, const safety_cfg_post_p
             snprintf(reason_out, reason_cap,
                      v == SAFETY_CFG_PERSIST_VERDICT_STILL_DIRTY
                          ? "the safety processor reads back the submitted values but still reports them "
-                           "UNSAVED (RAM differs from flash; a persistent write is refused while ARMED) "
+                           "UNSAVED (RAM differs from flash; a persistent write is refused while ARMED unless heat is confirmed off) "
                            "-- NOT persisted, will revert on a Pico reboot"
                          : "the safety processor reads back the submitted values but this board has no "
                            "DIAG to confirm they reached flash -- treating the write as UNCONFIRMED");
@@ -739,8 +739,8 @@ bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *link, uint16
  * function's forced commit sends -- true for SAFETY_CMD_APPLY_CONFIG_
  * VOLATILE (0x2D, installs into the Pico's live RAM record, never reaches flash;
  * refused only while heat is possible and a trip-relevant field changes), false for the original COMMIT_CONFIG ->
- * config_store_write() flash path (still unconditionally refused while the
- * Pico is ARMED). kiln_cfg_swap.c passes true for the swap's own forward
+ * config_store_write_ex() flash path (refused while the Pico is ARMED unless
+ * heat is confirmed off). kiln_cfg_swap.c passes true for the swap's own forward
  * push and rollback-restore (the owner's "Pico never leaves ARMED" rule)
  * and false only for its own best-effort, allowed-to-fail flash-fallback
  * persist step run after a swap has already verified -- see docs/audits/

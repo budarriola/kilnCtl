@@ -145,6 +145,8 @@ try {
         (Join-Path $testDir "test_update_task_relay_wiring.c"),
         (Join-Path $testDir "test_reboot_in_place_wiring.c"),
         (Join-Path $srcDir "tasks\tc_type_reapply_policy.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
+        (Join-Path $testDir "test_sensor_reverify.c"),
         (Join-Path $testDir "test_tc_type_reapply_policy.c"),
         (Join-Path $srcDir "tasks\link_task_tc_type_gate.c"),
         (Join-Path $testDir "test_link_task_tc_type_gate.c"),
@@ -503,6 +505,7 @@ try {
         (Join-Path $srcDir "tasks\tick_timing.c"),
         (Join-Path $srcDir "tasks\reboot_announce.c"),
         (Join-Path $srcDir "tasks\relay_grace.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $srcDir "config_params.c"),
         (Join-Path $bootDir "crc32.c")
     )
@@ -529,6 +532,7 @@ try {
         (Join-Path $srcDir "tasks\link_task_commit_reject.c"),
         (Join-Path $srcDir "tasks\link_task_tc_type_gate.c"),
         (Join-Path $srcDir "tasks\tc_type_reapply_policy.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $srcDir "link_diag_flags.c"),
         (Join-Path $srcDir "tasks\reboot_announce.c"),
         (Join-Path $srcDir "tasks\tick_timing.c")
@@ -588,6 +592,7 @@ try {
         (Join-Path $testDir "test_thermo_task_stubs.c"),
         (Join-Path $harnessDir "task_harness.c"),
         (Join-Path $srcDir "tasks\thermo_task.c"),
+        (Join-Path $srcDir "tasks\sensor_reverify.c"),
         (Join-Path $tcLagDir "tc_lag_comp.c"),
         (Join-Path $srcDir "tasks\thermo_task_drdy_recovery.c"),
         (Join-Path $srcDir "tasks\tick_timing.c"),

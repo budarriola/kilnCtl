@@ -1425,8 +1425,10 @@ static void config_store_write_cb(void *param)
     }
 }
 
-// Writes `rec` as the new current config record, refusing while ARMED
-// (TODO.md Phase 9: "Config writes refused while ARMED") -- checked here,
+// Writes `rec` as the new current config record. Refused while ARMED unless
+// heat is confirmed off (config_store_write_ex() with a heat_safe evaluated by
+// the caller; this heat_safe-less overload never claims it, so it is always
+// refused while ARMED) -- checked here,
 // against relay_owner_get_state(), not left to the caller, so every write
 // path gets the same guarantee regardless of who calls this. Returns false
 // and sets `*out_reason` to a human-readable explanation on refusal (ARMED)
@@ -1434,13 +1436,9 @@ static void config_store_write_cb(void *param)
 // that string over HTTP/PC UART the same way other refusal reasons in this
 // codebase are (see config_store_write_decision_reason()).
 //
-// This is live, not dormant: link_task.c calls it from three wire command
-// handlers -- SET_CONFIG (link_task.c:1473), SET_CT_CAL (link_task.c:1538)
-// and COMMIT_CONFIG (link_task.c:2017) -- so this path runs on every
-// commissioning commit, not just when TODO.md Phase 9's follow-on work
-// eventually lands (docs/audits/unreviewed_changes_review_2026-09-08.md
-// finding D4; this comment previously said "no caller exists yet," which
-// was true only when Phase 9's first pass landed and has been stale since).
+// Wire handlers (SET_CONFIG, SET_CT_CAL, COMMIT_CONFIG) all call
+// config_store_write_ex() with a live heat_safe instead; this overload is
+// the conservative one for callers with no heat evaluation.
 bool config_store_write(const config_store_record_t *rec, const char **out_reason)
 {
     // 2026-09-15 (Opus review item 6): this overload has no heat_safe input
@@ -1634,7 +1632,9 @@ bool config_store_write_ex(const config_store_record_t *rec, bool heat_safe, con
     // on this same link task so it cannot interleave, and core 1 (relay
     // owner) is locked out for the erase itself. No registered probe means
     // fail closed (config_store_heat_possible() falls back to ARMED).
-    if (armed && plan.needs_erase && (!heat_safe || config_store_heat_possible())) {
+    if (config_store_armed_erase_refused(armed, plan.needs_erase, heat_safe,
+                                         (armed && plan.needs_erase) ? config_store_heat_possible()
+                                                                      : false)) {
         if (out_reason != NULL) {
             *out_reason =
                 config_store_write_decision_reason(CONFIG_STORE_WRITE_REFUSED_ARMED_NEEDS_ERASE);

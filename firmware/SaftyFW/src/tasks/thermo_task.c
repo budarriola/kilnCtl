@@ -15,6 +15,7 @@
 // straight into S5 as a sensor-invalid condition (via thermo_snapshot_t.valid
 // == false -> safety_guard_input_t.tc_valid == false), which KilnFW's own
 // driver structurally cannot produce.
+#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "thermo_inject_gate.h" // injection gate (tc not installed AND not ARMED), host-tested
 #include "relay_owner.h" // ARMED/energized check for the injection gate
@@ -501,6 +502,7 @@ static void thermo_task_fn(void *arg)
         if (forced_reconfigure ||
             max31856_reconfig_retry_should_attempt(&s_reconfig_retry, verified_before_retry,
                                                     retry_now_ms)) {
+            sensor_reverify_on_configure(); // reverify latch: a configure now starts after any prior note
             (void)max31856_configure(config_store_get_tc_type());
             bool verified_after_retry = max31856_tc_type_verified();
             if (verified_after_retry && !verified_before_retry) {
@@ -576,6 +578,7 @@ static void thermo_task_fn(void *arg)
                 // stale/reset registers, so the wait after this block only
                 // ever wakes on a conversion begun under the freshly
                 // reasserted config.
+                sensor_reverify_on_configure();
                 (void)max31856_configure(config_store_get_tc_type());
                 // A conversion started under the stale/reset registers may
                 // already be in flight; discard any pending notification so
@@ -754,6 +757,9 @@ static void thermo_task_fn(void *arg)
             }
         }
 
+        // Reverify latch (sensor_reverify.h): counts consecutive valid, verified samples
+        // since the last configure(); request_enable stays refused until it settles.
+        sensor_reverify_on_sample(snap.valid && max31856_tc_type_verified());
         thermo_task_lag_step(&snap);
         thermo_task_publish(&snap);
 

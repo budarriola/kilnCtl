@@ -2334,6 +2334,54 @@ static void test_ps2_04_armed_erase_allowed_when_heat_safe_probe_clear(void)
     config_store_set_heat_possible_probe(NULL);
 }
 
+// The `!heat_safe` term of the erase gate, on its own (unreachable through write_ex, where the
+// decision function refuses first): every row of the pure truth table.
+static void test_armed_erase_refused_truth_table(void)
+{
+    TEST_SECTION("config_store_armed_erase_refused(): each term on its own");
+    TEST_CHECK(config_store_armed_erase_refused(true, true, false, false),
+               "armed + erase + !heat_safe refuses even with the probe clear");
+    TEST_CHECK(config_store_armed_erase_refused(true, true, true, true),
+               "armed + erase + heat_safe refuses when the probe says heat possible");
+    TEST_CHECK(!config_store_armed_erase_refused(true, true, true, false),
+               "armed + erase + heat_safe + probe clear is allowed");
+    TEST_CHECK(!config_store_armed_erase_refused(false, true, false, true),
+               "not armed never refuses");
+    TEST_CHECK(!config_store_armed_erase_refused(true, false, false, true),
+               "no erase needed never refuses here");
+}
+
+// Full-record (not tc_type-only) write, ARMED + heat_safe, page-program path (no erase).
+static void test_armed_full_record_heat_safe_page_program_write(void)
+{
+    TEST_SECTION("ARMED + heat_safe: full-record page-program write succeeds and updates the live record");
+    reset_all();
+    config_store_boot_load();
+    write_default_with_tc_type(0x01u);
+    config_store_flash_host_stub_set_relay_state(RELAY_OWNER_STATE_ARMED);
+    config_store_record_t rec;
+    config_store_default(&rec);
+    rec.tc_type = 0x01u;
+    rec.calibration_missing = false;
+    rec.abs_max_temp_c = 950.0f;
+    rec.fields_set |= CONFIG_STORE_SET_ABS_MAX_TEMP_C;
+    const char *reason = NULL;
+    config_store_write_decision_t decision = CONFIG_STORE_WRITE_REFUSED_ARMED;
+    TEST_CHECK(config_store_write_ex(&rec, /*heat_safe=*/true, &reason, &decision),
+               "full-record write accepted while ARMED when heat_safe");
+    TEST_CHECK(decision == CONFIG_STORE_WRITE_OK, "decision OK");
+    config_store_record_t got;
+    TEST_CHECK(config_store_get_full_record(&got) && got.abs_max_temp_c == 950.0f,
+               "live record updated");
+    TEST_CHECK(fake_flash_get_erase_count(SECTOR_A_INDEX) == 0 &&
+                   fake_flash_get_erase_count(SECTOR_B_INDEX) == 0,
+               "page program only, no erase");
+    rec.abs_max_temp_c = 900.0f;
+    TEST_CHECK(!config_store_write_ex(&rec, /*heat_safe=*/false, &reason, &decision) &&
+                   decision == CONFIG_STORE_WRITE_REFUSED_ARMED,
+               "the same full-record write is refused when not heat_safe");
+}
+
 static void test_ps2_04_armed_narrow_write_without_erase_still_allowed(void)
 {
     TEST_SECTION("PS2-04: ARMED narrow write that needs no erase is still allowed");
@@ -2435,6 +2483,8 @@ int main(void)
     test_ps2_04_armed_narrow_write_without_erase_still_allowed();
     test_ps2_04_armed_torn_slot_fallback_is_refused();
     test_ps2_04_armed_erase_allowed_when_heat_safe_probe_clear();
+    test_armed_erase_refused_truth_table();
+    test_armed_full_record_heat_safe_page_program_write();
     test_ps2_03_refused_newer_record_flag_and_seq_floor();
     test_ps2_03_lower_seq_refused_is_not_flagged();
     test_boot_load_blank_sector_is_default();

@@ -148,6 +148,8 @@ set(SAFTYFW_APP_SOURCES
     # link_task.c so it is host-testable (test/test_tc_type_reapply_
     # policy.c) -- see tc_type_reapply_policy.h.
     src/tasks/tc_type_reapply_policy.c
+    # Sensor re-verification latch (host-tested: test/test_sensor_reverify.c).
+    src/tasks/sensor_reverify.c
     src/tasks/current_task.c
     src/tasks/console_uart.c
     src/tasks/link_frame.c

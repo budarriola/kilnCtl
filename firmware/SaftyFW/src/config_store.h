@@ -1498,6 +1498,13 @@ config_store_write_decision_t config_store_decide_write_ex(bool armed, bool narr
 bool config_store_only_tc_type_differs(const config_store_record_t *current,
                                         const config_store_record_t *candidate);
 
+// Erase gate under ARMED (PS2-04 + owner decision 2026-11-29): true = REFUSE the write.
+// A sector erase locks core 1 out, so while ARMED it needs BOTH the caller's heat_safe
+// AND the Pico's own re-checked probe (`heat_possible_now`) to say heat is off. Pure so
+// each term is host-testable on its own; config_store_write_ex() is the single caller.
+bool config_store_armed_erase_refused(bool armed, bool needs_erase, bool heat_safe,
+                                       bool heat_possible_now);
+
 // 2026-09-18 CT-auto-zero deadlock fix: true iff `candidate` differs from
 // `current` ONLY in exactly ONE CT channel's zero_counts[ch]/k_ct_v_per_a[ch]
 // pair -- false if neither field changed on any channel, if more than one

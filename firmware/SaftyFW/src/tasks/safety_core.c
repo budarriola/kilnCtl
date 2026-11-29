@@ -82,6 +82,7 @@
                         // #include naming "link"/"uart"; see snapshots.h's own doc comment
                         // on that section for the full reasoning, and reboot_announce.h's
                         // comment just above for the precedent this follows.
+#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "update_task.h" // update_task_transfer_active() -- NOT link/uart-shaped (no "link"/"uart"
                           // substring, tools/check_isolation.ps1's actual grep target), and this
@@ -1959,6 +1960,14 @@ bool safety_core_request_enable(bool enable)
     if (enable && s_tc_type_apply_in_progress) {
         log_task_log(LOG_LEVEL_WARN, "request_enable",
                      "refused: tc_type apply in progress");
+        return false;
+    }
+
+    // Refuse the ON direction until the safety MAX31856 has been re-verified after a
+    // sensor-config change (tc_type reapply, including a skipped/diverged one):
+    // sensor_reverify.h. No timeout -- it never decays to "allowed".
+    if (enable && sensor_reverify_pending()) {
+        log_task_log(LOG_LEVEL_WARN, "request_enable", "refused: sensor re-verification pending");
         return false;
     }
 

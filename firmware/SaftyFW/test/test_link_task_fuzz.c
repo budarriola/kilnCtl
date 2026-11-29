@@ -1194,12 +1194,12 @@ static void send_ct_cal(uint8_t ch, uint8_t calibrated, float gain, float offset
 static void scenario_set_ct_cal(void)
 {
     commit_reset();
-    g_cw_ret = true; g_cw_calls = 0; g_reload_ct = 0;
+    g_wex_ret = true; g_wex_calls = 0; g_reload_ct = 0;
 
     // Out-of-range channel: refused before any write.
     send_ct_cal(3, 1, 1.0f, 0.0f);
     send_ct_cal(255, 1, 1.0f, 0.0f);
-    CHECK(g_cw_calls == 0 && g_reload_ct == 0, "ct_cal bad channel wrote (%d) reloaded (%d)", g_cw_calls, g_reload_ct);
+    CHECK(g_wex_calls == 0 && g_reload_ct == 0, "ct_cal bad channel wrote (%d) reloaded (%d)", g_wex_calls, g_reload_ct);
 
     // Calibrated with gain 0 would blind S14; NaN/Inf/negative/huge gain; NaN offset.
     send_ct_cal(0, 1, 0.0f, 0.0f);
@@ -1209,19 +1209,19 @@ static void scenario_set_ct_cal(void)
     send_ct_cal(0, 1, 1.0e9f, 0.0f);
     send_ct_cal(0, 1, 1.0f, NAN);
     send_ct_cal(0, 1, 1.0f, 1.0e9f);
-    CHECK(g_cw_calls == 0 && g_reload_ct == 0, "ct_cal bad values wrote (%d) reloaded (%d)", g_cw_calls, g_reload_ct);
+    CHECK(g_wex_calls == 0 && g_reload_ct == 0, "ct_cal bad values wrote (%d) reloaded (%d)", g_wex_calls, g_reload_ct);
 
     // Malformed length ignored.
     {
         uint8_t bad[5] = { KILNLINK_SET_CT_CAL_CMD, 0, 1, 0, 0 };
         send_esp(bad, 5);
     }
-    CHECK(g_cw_calls == 0, "malformed SET_CT_CAL wrote");
+    CHECK(g_wex_calls == 0, "malformed SET_CT_CAL wrote");
 
     // Write refused by config_store: no reload.
-    g_cw_ret = false;
+    g_wex_ret = false;
     send_ct_cal(1, 1, 2.0f, 0.5f);
-    CHECK(g_cw_calls == 1, "valid SET_CT_CAL must reach config_store_write once, got %d", g_cw_calls);
+    CHECK(g_wex_calls == 1, "valid SET_CT_CAL must reach config_store_write_ex once, got %d", g_wex_calls);
     CHECK(g_reload_ct == 0, "refused write must not reload ct cal");
 
     // Accepted: candidate carries the channel values, reload happens, superseded staged gain dropped.
@@ -1234,28 +1234,28 @@ static void scenario_set_ct_cal(void)
     }
     unsigned before = (unsigned)link_staging_count(&s_staging);
     CHECK(before == 1u, "precondition: gain ch1 staged, count=%u", before);
-    g_cw_ret = true; g_cw_calls = 0;
+    g_wex_ret = true; g_wex_calls = 0;
     send_ct_cal(1, 1, 2.0f, 0.5f);
-    CHECK(g_cw_calls == 1 && g_reload_ct == 1, "accepted SET_CT_CAL write=%d reload=%d", g_cw_calls, g_reload_ct);
-    CHECK(g_cw_rec.ct_cal[1].calibrated && g_cw_rec.ct_cal[1].gain == 2.0f && g_cw_rec.ct_cal[1].offset == 0.5f,
-          "candidate ch1 gain=%f off=%f", (double)g_cw_rec.ct_cal[1].gain, (double)g_cw_rec.ct_cal[1].offset);
-    CHECK(!g_cw_rec.ct_cal[0].calibrated, "other channel must stay uncalibrated");
+    CHECK(g_wex_calls == 1 && g_reload_ct == 1, "accepted SET_CT_CAL write=%d reload=%d", g_wex_calls, g_reload_ct);
+    CHECK(g_last_cand.ct_cal[1].calibrated && g_last_cand.ct_cal[1].gain == 2.0f && g_last_cand.ct_cal[1].offset == 0.5f,
+          "candidate ch1 gain=%f off=%f", (double)g_last_cand.ct_cal[1].gain, (double)g_last_cand.ct_cal[1].offset);
+    CHECK(!g_last_cand.ct_cal[0].calibrated, "other channel must stay uncalibrated");
     CHECK(link_staging_count(&s_staging) == 0u, "accepted SET_CT_CAL must drop the superseded staged gain, count=%u",
           (unsigned)link_staging_count(&s_staging));
     // mcpfx1 LOW-6: edge-value accepted/refused pairs (positive controls at each bound).
-    g_cw_ret = true;
-    g_cw_calls = 0;
+    g_wex_ret = true;
+    g_wex_calls = 0;
     send_ct_cal(2, 1, 10.0f, 50.0f);   // top channel, gain max, +offset max: all inclusive
-    CHECK(g_cw_calls == 1, "ct_cal edge ch2/gain 10/off +50 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 1, "ct_cal edge ch2/gain 10/off +50 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 1, 1.0f, -50.0f);   // -offset max inclusive
-    CHECK(g_cw_calls == 2, "ct_cal edge off -50 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 2, "ct_cal edge off -50 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 0, 0.0f, 0.0f);     // uncalibrated gain 0 is allowed
-    CHECK(g_cw_calls == 3, "ct_cal uncalibrated gain 0 accepted, calls=%d", g_cw_calls);
+    CHECK(g_wex_calls == 3, "ct_cal uncalibrated gain 0 accepted, calls=%d", g_wex_calls);
     send_ct_cal(0, 1, 10.01f, 0.0f);   // just above gain max
     send_ct_cal(0, 1, 1.0f, 50.01f);   // just above +offset max
     send_ct_cal(0, 1, 1.0f, -50.01f);  // just below -offset max
-    CHECK(g_cw_calls == 3, "ct_cal just-out-of-range values refused, calls=%d", g_cw_calls);
-    g_cw_ret = false; // LOW-5: do not leak the accepting fake into later scenarios (scenario_fuzz)
+    CHECK(g_wex_calls == 3, "ct_cal just-out-of-range values refused, calls=%d", g_wex_calls);
+    g_wex_ret = false; // LOW-5: do not leak the accepting fake into later scenarios (scenario_fuzz)
 }
 
 static void send_ceiling(float v)
@@ -1414,7 +1414,7 @@ int main(void)
     scenario_commit_config();
     scenario_apply_config_volatile();
     scenario_set_ct_cal();
-    CHECK(!g_cw_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
+    CHECK(!g_wex_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
     scenario_ceiling_and_clock();
     scenario_reboot_rollback();
     printf("-> fuzz\n");

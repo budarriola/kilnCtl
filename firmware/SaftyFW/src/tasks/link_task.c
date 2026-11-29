@@ -83,6 +83,8 @@
 #include "link_staging.h" // SET_PARAM staging as an edit list, see link_task_handle_set_param()/_commit_config()
 #include "link_task_tc_type_gate.h"
 #include "snapshots.h"
+#include "sensor_reverify.h"
+#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "update_task.h" // Phase 10 -- UPDATE_BEGIN/_DATA/_END/_ABORT dispatch, see the switch below
 
@@ -1948,7 +1950,7 @@ static uint8_t s_tc_type_reapply_pending_value = 0;
 // this function itself pulls in FreeRTOS/pico-sdk headers and cannot be
 // built for the host test executable). This function only reads live
 // state and hands it to the pure decider.
-static bool link_task_heat_is_safe_for_tc_type_change(void)
+static void link_task_gate_read_input(link_task_tc_type_gate_input_t *inp)
 {
     link_task_tc_type_gate_input_t in;
     memset(&in, 0, sizeof(in));
@@ -1988,6 +1990,13 @@ static bool link_task_heat_is_safe_for_tc_type_change(void)
     in.relay_on_continuous = s_relay_on_continuous;
     in.any_current_present = current_task_any_current_present();
 
+    *inp = in;
+}
+
+static bool link_task_heat_is_safe_for_tc_type_change(void)
+{
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
     return link_task_tc_type_gate_decide(&in, CONTEXT_FLAG_HEAT_REQUESTED,
                                           CONTEXT_FLAG_PROFILE_RUNNING,
                                           CONTEXT_FLAG_HEAT_OWNER_ACTIVE);
@@ -2000,7 +2009,11 @@ static bool link_task_heat_is_safe_for_tc_type_change(void)
 // on-time or current seen).
 static bool link_task_heat_possible_probe(void)
 {
-    return !link_task_heat_is_safe_for_tc_type_change();
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
+    return link_task_tc_type_gate_heat_possible(&in, CONTEXT_FLAG_HEAT_REQUESTED,
+                                                 CONTEXT_FLAG_PROFILE_RUNNING,
+                                                 CONTEXT_FLAG_HEAT_OWNER_ACTIVE);
 }
 
 // 2026-09-15 Opus re-review N2: called every poll from link_task_fn()'s main
@@ -2024,6 +2037,7 @@ static void link_task_retry_pending_tc_type_reapply(void)
     log_task_log(LOG_LEVEL_WARN, "tc_type_reapply",
                  "retry: heat now safe, re-requesting previously-skipped tc_type reapply "
                  "(thermo_task's own verify/retry loop confirms the chip picked it up)");
+    sensor_reverify_note();
     thermo_task_request_tc_type_reapply();
     (void)s_tc_type_reapply_pending_value; // carried only for future diagnostics/logging
     s_tc_type_reapply_pending = false;
@@ -2152,8 +2166,10 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
         // now be on, which this function exists specifically to prevent.
         if (tc_type_reapply_policy_should_reapply(committed.tc_type, rec.tc_type)) {
             if (link_task_heat_is_safe_for_tc_type_change()) {
+                sensor_reverify_note();
                 thermo_task_request_tc_type_reapply();
             } else {
+                sensor_reverify_note(); // diverged chip: enable stays refused until reapplied + verified
                 // 2026-09-15 Opus re-review N2: this is exactly the "flash
                 // and chip now disagree" case the review named -- the flash
                 // record already holds the new tc_type but the physical
@@ -2200,9 +2216,9 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
 // Two refusal paths, same split as link_task_handle_set_config():
 //   1. `channel` is out of range -- checked here, since kilnlink_set_ct_cal.c
 //      only serializes bytes and has no opinion on the channel count.
-//   2. The relay is currently ARMED -- config_store_write()'s own
-//      unconditional refusal, delegated to config_store_flash.c exactly as
-//      SET_CONFIG's does.
+//   2. The relay is currently ARMED and heat is not confirmed safe --
+//      config_store_write_ex()'s refusal, delegated to config_store_flash.c
+//      exactly as SET_CONFIG's does (same heat-safe evaluation).
 static void link_task_handle_set_ct_cal(const kilnlink_frame_t *frame)
 {
     kilnlink_set_ct_cal_t msg;
@@ -2247,7 +2263,7 @@ static void link_task_handle_set_ct_cal(const kilnlink_frame_t *frame)
                                  msg.offset, &rec);
 
     const char *reason = NULL;
-    bool written = config_store_write(&rec, &reason);
+    bool written = config_store_write_ex(&rec, link_task_heat_is_safe_for_tc_type_change(), &reason, NULL);
     if (written) {
         log_task_log(LOG_LEVEL_INFO, "set_ct_cal", "accepted");
         // Audit M2: this write wins over any earlier staged edit of a field
@@ -2947,8 +2963,10 @@ static void link_task_handle_commit_config(const kilnlink_frame_t *frame)
         // the flash write's own duration makes this necessary, not redundant.
         if (tc_type_reapply_policy_should_reapply(prev_tc_type, to_write.tc_type)) {
             if (link_task_heat_is_safe_for_tc_type_change()) {
+                sensor_reverify_note();
                 thermo_task_request_tc_type_reapply();
             } else {
+                sensor_reverify_note();
                 // 2026-09-15 Opus re-review N2: see link_task_handle_set_
                 // config()'s matching comment -- same diverged-flash-vs-chip
                 // condition, same retry-until-verified fix.
@@ -3097,6 +3115,7 @@ static void link_task_handle_apply_config_volatile(const kilnlink_frame_t *frame
     // curve, exactly what that flag exists to prevent. Same policy gate and
     // fail-safe reasoning as the other two config-write handlers above.
     if (tc_type_reapply_policy_should_reapply(prev_tc_type, to_write.tc_type)) {
+        sensor_reverify_note();
         thermo_task_request_tc_type_reapply();
     }
 }

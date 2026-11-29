@@ -27,6 +27,10 @@
 #include "stack_margin.h"
 #include "dram_watch.h"
 
+/* Bounded settle after the sweep forces relays off, before the CT-map commit: the Pico refuses a
+ * durable write while ARMED until its 2 s enable-recent window has passed. Once, this task only. */
+#define ZONE_SWEEP_COMMIT_SETTLE_MS 5000u
+
 /* opus review finding (LOW): zone_sweep_task_record_ct_channels()'s summed-
  * topology unmeasured path packs zone index zi into a uint8_t bitmask
  * (s_sweep.summed_unmeasured_mask) via `1u << zi` -- silently dropping any
@@ -1674,9 +1678,10 @@ static bool zone_sweep_confirm_i_normal_landed(uint8_t mask, const float *planne
  * NOTE (constraint check, owner-directed): this stages SET_PARAM + one
  * COMMIT_CONFIG, the exact path safety_cfg_http.c's hand-typed-value POST
  * already uses -- no new wire message and no KILNLINK_PROTOCOL_VERSION or
- * ZONES_CFG_VERSION bump. It is subject to the SAME "Pico refuses config
- * writes while relay_owner is ARMED, only in the post-reset grace window"
- * rule as every other push in this file (zone_sweep_push_ct_channel_map(),
+ * ZONES_CFG_VERSION bump. It is subject to the SAME rule as every other push
+ * in this file: the Pico refuses a durable write while ARMED unless heat is
+ * confirmed off (zone_sweep_task() settles ZONE_SWEEP_COMMIT_SETTLE_MS after
+ * the relays go off for exactly that reason) (zone_sweep_push_ct_channel_map(),
  * zone_sweep_push_k_ct_v_per_a()) -- a rejected/unacknowledged commit here
  * reads exactly like those do (rejected/timeout note, unstaged, mask stays
  * 0), it is not a new failure mode this function introduces. */
@@ -2152,6 +2157,14 @@ static void zone_sweep_task(void *arg)
     zone_sweep_force_relays_off(); /* final choke point -- covers normal completion too */
     if (s_sweep.state != ZONE_SWEEP_ABORTED && s_sweep.state != ZONE_SWEEP_FAILED) {
         s_sweep.reason[0] = '\0';
+        /* The Pico accepts a durable commit while ARMED only when heat is confirmed off: K4 not
+         * energized, no REQUEST_ENABLE in the last 2 s, a fresh ESP context with no heat flag
+         * (link_task_heat_is_safe_for_tc_type_change()). The relays only went off a moment
+         * ago, so settle first (bounded, once, this task only -- nothing else waits on it).
+         * This is not a heat claim: the sweep's relay_authority claim does not feed the
+         * Pico's HEAT_OWNER_ACTIVE flag, and it stays held through the pushes so a profile
+         * or autotune cannot start between them. */
+        vTaskDelay(pdMS_TO_TICKS(ZONE_SWEEP_COMMIT_SETTLE_MS));
         /* M12: only a run that finished every zone gets to write the CT map.
          * An aborted or failed sweep has measured some zones and not others,
          * and a partial pass cannot see the two-zones-one-channel conflict

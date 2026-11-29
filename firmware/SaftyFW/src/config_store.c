@@ -1423,6 +1423,12 @@ config_store_write_decision_t config_store_decide_write_ex(bool armed, bool narr
     return CONFIG_STORE_WRITE_REFUSED_ARMED;
 }
 
+bool config_store_armed_erase_refused(bool armed, bool needs_erase, bool heat_safe,
+                                       bool heat_possible_now)
+{
+    return armed && needs_erase && (!heat_safe || heat_possible_now);
+}
+
 bool config_store_only_tc_type_differs(const config_store_record_t *current,
                                         const config_store_record_t *candidate)
 {

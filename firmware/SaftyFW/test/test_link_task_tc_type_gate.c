@@ -147,4 +147,32 @@ void run_test_link_task_tc_type_gate(void)
                                                TEST_FLAG_PROFILE_RUNNING,
                                                TEST_FLAG_HEAT_OWNER_ACTIVE),
                "a NULL input pointer refuses rather than crashing");
+
+    // heat_possible is the EXACT complement of decide() (the registered
+    // config_store probe uses it), over each single-field deviation plus NULL.
+    {
+        link_task_tc_type_gate_input_t cases[8];
+        int n = 0;
+        cases[n++] = safe_baseline();
+        cases[n] = safe_baseline(); cases[n++].relay_energized = true;
+        cases[n] = safe_baseline(); cases[n].enable_ever_seen = true; cases[n++].enable_age_ms = 0;
+        cases[n] = safe_baseline(); cases[n++].context_valid = false;
+        cases[n] = safe_baseline(); cases[n++].context_flags = TEST_FLAG_HEAT_OWNER_ACTIVE;
+        cases[n] = safe_baseline(); cases[n++].relay_on_continuous = true;
+        cases[n] = safe_baseline(); cases[n++].any_current_present = true;
+        cases[n] = safe_baseline(); cases[n++].context_age_ms = 999999u;
+        bool all_complement = true;
+        for (int i = 0; i < n; i++) {
+            bool d = decide(&cases[i]);
+            bool p = link_task_tc_type_gate_heat_possible(&cases[i], TEST_FLAG_HEAT_REQUESTED,
+                                                           TEST_FLAG_PROFILE_RUNNING,
+                                                           TEST_FLAG_HEAT_OWNER_ACTIVE);
+            if (d == p) all_complement = false;
+        }
+        TEST_CHECK(all_complement, "heat_possible() is the exact complement of decide() on every case");
+        TEST_CHECK(link_task_tc_type_gate_heat_possible(NULL, TEST_FLAG_HEAT_REQUESTED,
+                                                         TEST_FLAG_PROFILE_RUNNING,
+                                                         TEST_FLAG_HEAT_OWNER_ACTIVE),
+                   "heat_possible(NULL) is true (fail closed)");
+    }
 }
