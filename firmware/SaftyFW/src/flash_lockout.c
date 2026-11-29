@@ -14,6 +14,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "semphr.h"
 
 #include "hardware/sync.h"
 #include "pico/flash.h"
@@ -39,24 +40,33 @@ static StackType_t  s_stack[2][configMINIMAL_STACK_SIZE];
 static StaticTask_t s_tcb[2];
 static bool         s_ready;
 
+// Serialises lockers (update_task and link_task can both be on core 0) so s_state[core]
+// and s_irq_state[core] have a single owner at a time; held for the whole safe zone.
+static SemaphoreHandle_t s_mutex;
+static StaticSemaphore_t s_mutex_buf;
+// Hardware spinlock (claimed unused, never an SDK/FreeRTOS fixed one) making the
+// lockee's WAITING->READY and the locker's timeout WAITING->LOCKER_DONE atomic.
+static spin_lock_t *s_hs_lock;
+
 static void __not_in_flash_func(lockout_task)(void *arg)
 {
     const uint victim = (uint)(uintptr_t)arg;
     const uint locker = victim ^ 1u;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        // Locker sets WAITING before notifying. If it already timed out and set DONE,
-        // skip: otherwise we would spin forever on READY with nobody to release us.
+        // Locker sets WAITING before notifying. The WAITING->READY transition is atomic
+        // against the locker's timeout (WAITING->LOCKER_DONE) under s_hs_lock; IRQs stay
+        // off from the lock until the locker releases us.
+        uint32_t save = spin_lock_blocking(s_hs_lock);
         if (s_state[locker] != LK_LOCKER_WAITING) {
+            spin_unlock(s_hs_lock, save);
             continue;
         }
-        uint32_t save = save_and_disable_interrupts();
-        if (s_state[locker] == LK_LOCKER_WAITING) {
-            s_state[locker] = LK_LOCKEE_READY;
-            __sev();
-            while (s_state[locker] == LK_LOCKEE_READY) {
-                __wfe();
-            }
+        s_state[locker] = LK_LOCKEE_READY;
+        spin_unlock_unsafe(s_hs_lock);
+        __sev();
+        while (s_state[locker] == LK_LOCKEE_READY) {
+            __wfe();
         }
         restore_interrupts(save);
         s_state[locker] = LK_LOCKEE_DONE;
@@ -66,8 +76,15 @@ static void __not_in_flash_func(lockout_task)(void *arg)
 
 bool flash_lockout_init(void)
 {
+    s_mutex = xSemaphoreCreateMutexStatic(&s_mutex_buf);
+    if (s_mutex == NULL) {
+        return false;
+    }
+    if (s_hs_lock == NULL) {
+        s_hs_lock = spin_lock_instance((uint)spin_lock_claim_unused(true));
+    }
     for (uint c = 0; c < 2; c++) {
-        s_task[c] = xTaskCreateStaticAffinitySet(lockout_task, "flash_lockout", configMINIMAL_STACK_SIZE,
+        s_task[c] = xTaskCreateStaticAffinitySet(lockout_task, c ? "flash_lk1" : "flash_lk0", configMINIMAL_STACK_SIZE,
                                                  (void *)(uintptr_t)c, configMAX_PRIORITIES - 1, s_stack[c],
                                                  &s_tcb[c], 1u << c);
         if (s_task[c] == NULL) {
@@ -80,9 +97,10 @@ bool flash_lockout_init(void)
 
 static bool irq_only(void)
 {
-    // Before the scheduler runs (boot-time config reads/writes) or if init failed,
-    // only this core's IRQs are masked, as in the SDK's use_irq_only() path.
-    return !s_ready || xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED;
+    // Before the scheduler runs (boot-time config reads/writes) only this core's IRQs
+    // are masked, as in the SDK's use_irq_only() path. After it runs, a failed init
+    // is refused (enter_safe_zone) rather than masking one core while the other XIPs.
+    return xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED;
 }
 
 static bool core_init_deinit(bool init)
@@ -94,8 +112,13 @@ static bool core_init_deinit(bool init)
 static int enter_safe_zone(uint32_t timeout_ms)
 {
     const uint core = get_core_num();
-    int        rc   = PICO_OK;
     if (!irq_only()) {
+        if (!s_ready) {
+            return PICO_ERROR_NOT_PERMITTED;
+        }
+        if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+            return PICO_ERROR_TIMEOUT;
+        }
         s_state[core] = LK_LOCKER_WAITING;
         __sev();
         xTaskNotifyGive(s_task[core ^ 1u]);
@@ -103,33 +126,44 @@ static int enter_safe_zone(uint32_t timeout_ms)
         while (s_state[core] != LK_LOCKEE_READY && !time_reached(until)) {
             __wfe();
         }
-        if (s_state[core] != LK_LOCKEE_READY) {
+        uint32_t hs = spin_lock_blocking(s_hs_lock);
+        bool     ok = (s_state[core] == LK_LOCKEE_READY);
+        if (!ok) {
             s_state[core] = LK_LOCKER_DONE;
-            rc            = PICO_ERROR_TIMEOUT;
+        }
+        spin_unlock(s_hs_lock, hs);
+        if (!ok) {
+            xSemaphoreGive(s_mutex);
+            return PICO_ERROR_TIMEOUT;
         }
     }
-    if (rc == PICO_OK) {
-        s_irq_state[core] = save_and_disable_interrupts();
-    }
-    return rc;
+    s_irq_state[core] = save_and_disable_interrupts();
+    return PICO_OK;
 }
 
 static int exit_safe_zone(uint32_t timeout_ms)
 {
     const uint core = get_core_num();
-    restore_interrupts_from_disabled(s_irq_state[core]);
-    if (!irq_only()) {
-        s_state[core] = LK_LOCKER_DONE;
-        __sev();
-        absolute_time_t until = make_timeout_time_ms(timeout_ms);
-        while (s_state[core] != LK_LOCKEE_DONE && !time_reached(until)) {
-            __wfe();
-        }
-        if (s_state[core] != LK_LOCKEE_DONE) {
-            return PICO_ERROR_TIMEOUT;
-        }
+    int        rc   = PICO_OK;
+    if (irq_only()) {
+        restore_interrupts_from_disabled(s_irq_state[core]);
+        return PICO_OK;
     }
-    return PICO_OK;
+    // Flash op is complete: release the lockee BEFORE restoring this core's IRQs so
+    // core 1 does not stay IRQs-off while this core is switched out.
+    uint32_t irq = s_irq_state[core];
+    s_state[core] = LK_LOCKER_DONE;
+    __sev();
+    restore_interrupts_from_disabled(irq);
+    absolute_time_t until = make_timeout_time_ms(timeout_ms);
+    while (s_state[core] != LK_LOCKEE_DONE && !time_reached(until)) {
+        __wfe();
+    }
+    if (s_state[core] != LK_LOCKEE_DONE) {
+        rc = PICO_ERROR_TIMEOUT;
+    }
+    xSemaphoreGive(s_mutex);
+    return rc;
 }
 
 static flash_safety_helper_t s_helper = {
