@@ -1099,9 +1099,11 @@ bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *c
 
         /* SR-33: TCRANGE right after a good reading within S1_TCRANGE_NEAR_CEILING_MARGIN_C of
          * abs_max_temp_c means the converter ran out of range going UP; treat it as S1 (same streak)
-         * instead of waiting blind_grace_s. The SPI/OPEN/OVUV paths are unchanged. */
+         * instead of waiting blind_grace_s. The SPI/OPEN/OVUV paths are unchanged.
+         * SR-33 (owner 2026-11-29): OPEN means open circuit, not over-range; OPEN|TCRANGE is S5. */
         if (cfg->abs_max_temp_c > 0.0f && !in->spi_failed && state->s1_last_valid_known &&
             (in->fault_bits & SAFETY_THERMO_FAULT_TCRANGE) != 0u &&
+            (in->fault_bits & SAFETY_THERMO_FAULT_OPEN) == 0u &&
             state->s1_last_valid_c >= cfg->abs_max_temp_c - S1_TCRANGE_NEAR_CEILING_MARGIN_C) {
             if (state->s1_tcrange_near_ceiling_streak < UINT8_MAX) {
                 state->s1_tcrange_near_ceiling_streak++;

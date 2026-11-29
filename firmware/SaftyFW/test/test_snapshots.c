@@ -810,6 +810,10 @@ static void test_at_zone_reduction(void)
     ctx.zones[1].sample_counter = 4;
     context_reduce_hottest(&ctx, true, false, 11400u, 10.0f, tr, at_plausible_k, &r);
     TEST_CHECK(!r.working[1] && r.tcrange[1], "AT: TCRANGE fault zone not working, flagged tcrange");
+    ctx.zones[1].tc_fault = CONTEXT_ZONE_FAULT_TCRANGE | CONTEXT_ZONE_FAULT_OPEN;
+    ctx.zones[1].sample_counter = 41;
+    context_reduce_hottest(&ctx, true, false, 11450u, 10.0f, tr, at_plausible_k, &r);
+    TEST_CHECK(!r.working[1] && !r.tcrange[1], "SR-33 open: OPEN|TCRANGE zone not working, NOT flagged tcrange");
     ctx.zones[1].tc_fault = 0;
     ctx.zones[1].measured_c = NAN;
     ctx.zones[1].sample_counter = 5;

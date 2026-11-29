@@ -551,7 +551,7 @@ typedef struct {
     bool    stalled_any;   /* a zone is otherwise good but its sample_counter has not advanced in time */
     bool    working[CONTEXT_SNAPSHOT_MAX_ZONES]; /* by zone_index */
     float   c[CONTEXT_SNAPSHOT_MAX_ZONES];       /* measured_c where working[] */
-    bool    tcrange[CONTEXT_SNAPSHOT_MAX_ZONES]; /* fresh context and tc_fault has TCRANGE */
+    bool    tcrange[CONTEXT_SNAPSHOT_MAX_ZONES]; /* valid context, tc_fault has TCRANGE and not OPEN (SR-33) */
 } context_zone_reduction_t;
 
 // Pure single-zone verdict. counter_fresh is the tracker's "advanced within
@@ -649,7 +649,9 @@ static inline void context_reduce_hottest_ex(const context_snapshot_t *ctx, bool
         if ((dup_mask & (1u << zi)) != 0u) {
             fresh = false;
         }
-        if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_TCRANGE) != 0u) {
+        /* SR-33 (owner 2026-11-29): OPEN means open circuit, not over-range; OPEN|TCRANGE is not tcrange. */
+        if (context_valid && (z->tc_fault & CONTEXT_ZONE_FAULT_TCRANGE) != 0u &&
+            (z->tc_fault & CONTEXT_ZONE_FAULT_OPEN) == 0u) {
             out->tcrange[zi] = true;
         }
         if (context_zone_working(z, context_valid, s6b_active, fresh, plausible)) {

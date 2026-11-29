@@ -2737,6 +2737,24 @@ static void test_sr33_tcrange_near_ceiling(void)
             TEST_CHECK(!tripped, "far from ceiling: TCRANGE stays on the S5 grace path");
         }
     }
+    /* SR-33 (owner 2026-11-29): OPEN|TCRANGE is an open circuit (S5), never S1. */
+    {
+        safety_guard_state_t s;
+        safety_guards_reset(&s);
+        safety_guard_cfg_t cfg = base_cfg();
+        cfg.abs_max_temp_c = 1300.0f;
+        safety_guard_input_t in = base_input();
+        in.dt_s = 0.1f;
+        in.tc_valid = true;
+        in.tc_c = 1250.0f;
+        safety_guards_tick(&s, &cfg, &in);
+        in.tc_valid = false;
+        in.tc_c = NAN;
+        in.fault_bits = SAFETY_THERMO_FAULT_TCRANGE | SAFETY_THERMO_FAULT_OPEN;
+        bool tripped = false;
+        for (int i = 0; i < 5 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+        TEST_CHECK(!tripped && s.s1_tcrange_near_ceiling_streak == 0, "SR-33 open: OPEN|TCRANGE near ceiling does not trip S1");
+    }
 }
 
 static void test_pn05_clipped_channel_overcurrent(void)
