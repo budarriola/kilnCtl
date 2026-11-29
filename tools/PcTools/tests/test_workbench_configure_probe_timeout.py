@@ -11,15 +11,23 @@ GOOD = 'set(CMAKE_ASM_COMPILER_ID "GNU")\n'
 BAD = 'set(CMAKE_ASM_COMPILER_ID "")\n'
 
 
-def _write_state(build, asm, log_text):
-    d = build / "CMakeFiles" / "3.30"
+GOOD_C = 'set(CMAKE_C_COMPILER_ID "GNU")\n'
+GOOD_CXX = 'set(CMAKE_CXX_COMPILER_ID "GNU")\n'
+CACHE = ("CMAKE_CACHE_MAJOR_VERSION:INTERNAL=3\n" "CMAKE_CACHE_MINOR_VERSION:INTERNAL=30\n"
+         "CMAKE_CACHE_PATCH_VERSION:INTERNAL=1\n")
+
+
+def _write_state(build, asm, log_text, c=GOOD_C, cxx=GOOD_CXX, cache=CACHE):
+    d = build / "CMakeFiles" / "3.30.1"
     d.mkdir(parents=True, exist_ok=True)
     (d / "CMakeASMCompiler.cmake").write_text(asm)
+    (d / "CMakeCCompiler.cmake").write_text(c)
+    (d / "CMakeCXXCompiler.cmake").write_text(cxx)
     (build / "CMakeFiles" / "CMakeConfigureLog.yaml").write_text(log_text)
-    (build / "CMakeCache.txt").write_text("x\n")
+    (build / "CMakeCache.txt").write_text(cache)
 
 
-def _setup(tmp_path, monkeypatch, outcomes, fail_on=None):
+def _setup(tmp_path, monkeypatch, outcomes, fail_on=None, on_lock=None):
     """outcomes[i] True => configure i leaves an empty ASM id (poisoned)."""
     build = tmp_path / "build"
     state = {"held": False, "events": [], "configures": 0, "builds": 0}
@@ -27,6 +35,8 @@ def _setup(tmp_path, monkeypatch, outcomes, fail_on=None):
     @contextlib.contextmanager
     def fake_lock(key, wait_timeout=None):
         assert not state["held"], "double acquire"
+        if on_lock:
+            on_lock()
         state["held"] = True
         try:
             yield
@@ -138,3 +148,95 @@ def test_remove_only_touches_cache_and_cmakefiles(tmp_path):
     assert (tmp_path / "keep.txt").exists()
     assert not (tmp_path / "CMakeCache.txt").exists()
     assert not (tmp_path / "CMakeFiles").exists()
+
+
+def test_missing_compiler_file_is_a_problem(tmp_path):
+    _write_state(tmp_path, GOOD, "x\n")
+    assert workbench._compiler_id_problem(str(tmp_path)) is None
+    for name in ("CMakeASMCompiler.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake"):
+        f = tmp_path / "CMakeFiles" / "3.30.1" / name
+        saved = f.read_text()
+        f.unlink()
+        assert name in workbench._compiler_id_problem(str(tmp_path))
+        f.write_text(saved)
+
+
+def test_empty_c_or_cxx_id_is_a_problem(tmp_path):
+    _write_state(tmp_path, GOOD, "x\n", c='set(CMAKE_C_COMPILER_ID "")\n')
+    assert "CMakeCCompiler.cmake" in workbench._compiler_id_problem(str(tmp_path))
+    _write_state(tmp_path, GOOD, "x\n", cxx='set(CMAKE_CXX_COMPILER_ID "")\n')
+    assert "CMakeCXXCompiler.cmake" in workbench._compiler_id_problem(str(tmp_path))
+
+
+def test_unreadable_compiler_file_is_a_problem(tmp_path, monkeypatch):
+    _write_state(tmp_path, GOOD, "x\n")
+    real_open = open
+
+    def bad_open(path, *a, **k):
+        if str(path).endswith("CMakeCXXCompiler.cmake"):
+            raise OSError("denied")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", bad_open)
+    assert "(unreadable)" in workbench._compiler_id_problem(str(tmp_path))
+
+
+def test_only_cache_version_dir_is_checked_and_unreadable_version_is_problem(tmp_path):
+    _write_state(tmp_path, GOOD, "x\n")
+    other = tmp_path / "CMakeFiles" / "9.9.9"
+    other.mkdir()
+    (other / "CMakeASMCompiler.cmake").write_text(BAD)
+    assert workbench._compiler_id_problem(str(tmp_path)) is None
+    (tmp_path / "CMakeCache.txt").write_text("x\n")
+    assert "version unreadable" in workbench._compiler_id_problem(str(tmp_path))
+
+
+def test_recheck_inside_lock_skips_configure(tmp_path, monkeypatch):
+    build_holder = {}
+
+    def become_good():
+        _write_state(build_holder["b"], GOOD, "ok\n")
+
+    build = tmp_path / "build"
+    build_holder["b"] = build
+    build, st = _setup(tmp_path, monkeypatch, [], on_lock=become_good)
+    out = _go(tmp_path, build)
+    assert st["configures"] == 0 and st["builds"] == 1
+    assert "saftyfw: OK" in out
+
+
+def test_lock_contention_message(tmp_path, monkeypatch):
+    build, st = _setup(tmp_path, monkeypatch, [False])
+
+    @contextlib.contextmanager
+    def boom(key, wait_timeout=None):
+        raise workbench.BuildLockTimeout("res", 1.0, "held by pid 1")
+        yield
+
+    monkeypatch.setattr(workbench, "build_lock", boom)
+    out = _go(tmp_path, build)
+    assert "FAILED (lock contention)" in out and "held by pid 1" in out
+    assert st["configures"] == 0 and st["builds"] == 0
+
+
+def test_removal_that_leaves_files_is_explicit_error(tmp_path, monkeypatch):
+    _write_state(tmp_path, BAD, "x\n")
+    monkeypatch.setattr(workbench.shutil, "rmtree", lambda *a, **k: None)
+    monkeypatch.setattr(workbench.os, "remove", lambda *a, **k: None)
+    err = workbench._remove_poisoned_cache(str(tmp_path))
+    assert err and "could not remove" in err
+
+
+def test_poisoned_cmakefiles_without_cache_is_removed(tmp_path, monkeypatch):
+    build, st = _setup(tmp_path, monkeypatch, [False])
+    _write_state(build, BAD, "x\n")
+    (build / "CMakeCache.txt").unlink()
+    _go(tmp_path, build)
+    assert st["events"] == ["rm"] and st["configures"] == 1
+
+
+def test_configure_that_never_verifies_is_error(tmp_path, monkeypatch):
+    build, st = _setup(tmp_path, monkeypatch, [False])
+    monkeypatch.setattr(workbench, "_CONFIGURE_PROBE_ATTEMPTS", 0)
+    out = _go(tmp_path, build)
+    assert "error" in out and st["builds"] == 0

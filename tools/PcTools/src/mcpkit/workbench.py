@@ -439,22 +439,44 @@ def _configure_probe_timed_out(build_dir: str) -> bool:
 _COMPILER_ID_RE = re.compile(r'set\(\s*CMAKE_(?:ASM|C|CXX)_COMPILER_ID\s+"([^"]+)"')
 
 
+def _cmake_cache_version(build_dir: str) -> Optional[str]:
+    """CMake ``MAJOR.MINOR.PATCH`` recorded in CMakeCache.txt, else None."""
+    vals = {}
+    try:
+        with open(os.path.join(build_dir, "CMakeCache.txt"), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = re.match(r"CMAKE_CACHE_(MAJOR|MINOR|PATCH)_VERSION:[A-Z]+=(\d+)\s*$", line)
+                if m:
+                    vals[m.group(1)] = m.group(2)
+    except OSError:
+        return None
+    if len(vals) != 3:
+        return None
+    return f"{vals['MAJOR']}.{vals['MINOR']}.{vals['PATCH']}"
+
+
 def _compiler_id_problem(build_dir: str) -> Optional[str]:
     """Name of a compiler config whose COMPILER_ID is empty/missing, else None.
 
     A CMake probe timeout leaves ``set(CMAKE_ASM_COMPILER_ID "")`` in
-    ``CMakeFiles/<ver>/CMake{ASM,C,CXX}Compiler.cmake``. Only files that exist
-    are checked (a project need not enable every language).
+    ``CMakeFiles/<ver>/CMake{ASM,C,CXX}Compiler.cmake``. All three files must
+    exist (both firmwares enable C, CXX and ASM) in CMakeFiles/<ver>/, where
+    <ver> comes from CMakeCache.txt; an unreadable version is a problem.
     """
+    ver = _cmake_cache_version(build_dir)
+    if ver is None:
+        return "CMakeCache.txt (CMake version unreadable)"
     for name in ("CMakeASMCompiler.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake"):
-        for path in glob.glob(os.path.join(build_dir, "CMakeFiles", "*", name)):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except OSError:
-                return f"{name} (unreadable)"
-            if not _COMPILER_ID_RE.search(text):
-                return name
+        path = os.path.join(build_dir, "CMakeFiles", ver, name)
+        if not os.path.isfile(path):
+            return f"{name} (missing)"
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return f"{name} (unreadable)"
+        if not _COMPILER_ID_RE.search(text):
+            return name
     return None
 
 
@@ -491,7 +513,8 @@ def _configure_locked(tag: str, build_dir: str, source_dir: str, cache: str) -> 
     configure_env["PICO_SDK_PATH"] = sdk_path
     configure_argv = ["cmake", "-S", source_dir, "-B", build_dir, "-G", "Ninja"]
     for attempt in range(1, _CONFIGURE_PROBE_ATTEMPTS + 1):
-        if os.path.isfile(cache) and _compiler_id_problem(build_dir):
+        if (os.path.exists(cache) or os.path.exists(os.path.join(build_dir, "CMakeFiles"))) \
+                and _compiler_id_problem(build_dir):
             rm_err = _remove_poisoned_cache(build_dir)
             if rm_err:
                 return f"{tag}: error: poisoned CMake cache: {rm_err}", ""
@@ -514,7 +537,7 @@ def _configure_locked(tag: str, build_dir: str, source_dir: str, cache: str) -> 
                    if timed_out else f"CMake compiler ID empty in {problem}")
             return (f"{tag}: error: {why} on all {_CONFIGURE_PROBE_ATTEMPTS} configure "
                     f"attempts. Retry when the load drops."), ""
-    return None, ""
+    return f"{tag}: error: CMake configure loop ended without a verified configure", ""
 
 
 def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
@@ -529,8 +552,7 @@ def _cmake_build(tag: str, build_dir: str, jobs: int, source_dir: str) -> str:
             with build_lock(build_dir, wait_timeout=990.0):
                 err, configure_note = _configure_locked(tag, build_dir, source_dir, cache)
         except BuildLockTimeout as exc:
-            return (f"{tag}: FAILED (lock contention) -- another build is in progress on "
-                    f"{build_dir!r}. {exc}")
+            return (f"{tag}: FAILED (lock contention) -- {exc}")
         if err:
             return err
     argv = ["cmake", "--build", build_dir]

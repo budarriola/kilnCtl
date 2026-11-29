@@ -81,6 +81,8 @@ def test_configure_ok_proceeds_to_build(tmp_path, monkeypatch):
 
     def _fake_run(tag, argv, **kwargs):
         calls.append(tag)
+        from test_workbench_configure_probe_timeout import GOOD, _write_state
+        _write_state(build_dir, GOOD, "ok")
         return "saftyfw-configure: OK in 3.0s (2 log lines)\nfull log: -\n--\n(no output)"
 
     monkeypatch.setattr(workbench, "_run", _fake_run)

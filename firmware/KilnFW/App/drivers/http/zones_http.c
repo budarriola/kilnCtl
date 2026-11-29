@@ -781,9 +781,10 @@ void zones_config_apply_channel_tc_types(void)
     }
     xSemaphoreGive(s_tc_apply_lock);
     /* A waiter that set pending during pass 2 and timed out would otherwise be dropped: one bounded
- * retry (non-blocking take). If the take fails, a holder in its main loop re-checks the flag and applies it;
- * zones_config_tc_cache_invalidate or an apply inside its own retry does not, so the update waits for the
- * next commit (the timed-out waiter already reset the cache, so that commit resends). */
+     * retry (non-blocking take). If the take fails, a holder in its main loop re-checks the flag and
+     * applies it; zones_config_tc_cache_invalidate or an apply inside its own retry does not, so the
+     * update waits for the next commit (the timed-out waiter already reset the cache, so that commit
+     * resends). */
     if (s_tc_apply_pending && xSemaphoreTake(s_tc_apply_lock, 0) == pdTRUE) {
         s_tc_apply_pending = 0;
         tc_apply_pass();
