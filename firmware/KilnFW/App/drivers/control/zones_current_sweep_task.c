@@ -2173,7 +2173,7 @@ static void zone_sweep_task(void *arg)
         if (s_sweep.abort_requested) {
             /* Aborted while settling: derive and push nothing (same as an abort mid-run). */
             strncpy((char *)s_sweep.reason, "aborted", sizeof(s_sweep.reason) - 1);
-            s_sweep.reason[sizeof(s_sweep.reason) - 1] = ' ';
+            s_sweep.reason[sizeof(s_sweep.reason) - 1] = '\0';
             s_sweep.state = ZONE_SWEEP_ABORTED;
         } else {
         /* M12: only a run that finished every zone gets to write the CT map.
