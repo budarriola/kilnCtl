@@ -518,6 +518,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(unlimitedOk.valid === true, 'step5: cap 0 (unlimited) never refuses on the on/off count');
 
   assert(ctx.RELAY_COUNT_MAX === 4, 'step5: all four ESP relays are always offered');
+  assert(fs.readFileSync(PAGE_PATH, 'utf8').indexOf("'relay_count=' + RELAY_COUNT_MAX,") >= 0, 'step5: the zones POST always carries relay_count=4 (hardware count)');
 })();
 
 // ---- Step 6 (zone commissioning limits): 0-means-unset refusal AND the
