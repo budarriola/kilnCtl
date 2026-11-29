@@ -23,7 +23,7 @@ function run(zones, data, exec) {
     chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1), console,
   };
   vm.createContext(ctx);
-  vm.runInContext(extractFunction(SRC, 'j7ZoneRows'), ctx);
+  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'j7ZoneRows'].forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   ctx.data = data;
   return (ctx.exec = exec, vm.runInContext('j7ZoneRows(data, exec)', ctx));
 }
@@ -48,6 +48,39 @@ assert(/412\.3C/.test(nz[0].innerHTML), 'JW-01: null exec status falls back');
 assert(/j7ZoneRows\(data, st\)\.forEach/.test(SRC), 'F5: renderChannels uses j7ZoneRows');
 const rcSrc = extractFunction(SRC, 'renderChannels');
 assert(!/lastExecStatus/.test(rcSrc), 'JW-03: renderChannels never reads lastExecStatus');
-assert(/ziForDuty !== null && st \?/.test(rcSrc) && /\(st\.zones \|\| \[\]\)/.test(rcSrc), 'JW-03: duty tag reads the same-tick st.zones');
+const ltSrc = extractFunction(SRC, 'zoneLoadTagsHtml');
+assert(/zi !== null && st \?/.test(ltSrc) && /\(st\.zones \|\| \[\]\)/.test(ltSrc), 'JW-03: duty tag reads the same-tick st.zones');
+assert(/zoneLoadTagsHtml\(data, st, ziForDuty\)/.test(rcSrc), 'channel rows and J7 rows share zoneLoadTagsHtml');
+// Coordinator item: a J7 zone shows its relay state like a channel zone does (bench zone "Mid": relay_mask 2, thermo_mask 8).
+const rz = run([{ thermo_mask: 4, relay_mask: 1 }, { thermo_mask: 8, relay_mask: 2 }], { safety_temp_c: 412.3, relays: [{ relay: 1, on: false }, { relay: 2, on: true }] });
+assert(rz.length === 1 && /R1: ON/.test(rz[0].innerHTML) && !/R0/.test(rz[0].innerHTML), 'J7 row renders relay 2 (R1) state ON');
+const dz = run([{ thermo_mask: 8, relay_mask: 2 }], { safety_temp_c: 412.3, relays: [{ relay: 2, on: false }] }, { state: 'running', zones: [{ zone: 0, duty: 0.5 }] });
+assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 row shows duty and relay off');
+// Item 3 with the live bench data: channel 0 is assigned to no zone (masks 4, 8, 2), valid=false,
+// fault_status=65, stale -- it must render neutral "unused", never as a red fault.
+{
+  const els = {};
+  const mk = () => ({ className: '', innerHTML: '', children: [], appendChild(c) { this.children.push(c); }, addEventListener() {}, dataset: {} });
+  const ctx = {
+    document: { createElement: mk, getElementById: (id) => (els[id] = els[id] || mk()) },
+    zonesCache: { zones: [{ thermo_mask: 4, relay_mask: 1 }, { thermo_mask: 8, relay_mask: 2 }, { thermo_mask: 2, relay_mask: 4 }] },
+    window: { kcUnit: { fmt: (v) => v.toFixed(1) + 'C' } },
+    isFiringActive: () => false, chColor: () => '#000', zoneName: (zi) => 'Zone ' + (zi + 1),
+    faultText: () => 'OPEN', console, lastChannelsData: null, lastJ7St: null,
+    attachLongPress() {}, renderSafetyCard() { return null; }, renderCurrentCard() { return null; }, setTimeout, clearTimeout,
+  };
+  vm.createContext(ctx);
+  ['relayNumbersForChannel', 'relayStatusHtml', 'singleZoneCtTag', 'zoneLoadTagsHtml', 'zoneIndexForChannel', 'j7ZoneRows', 'renderChannels']
+    .forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
+  ctx.data = { thermo_ready: true, relays: [], safety_temp_c: 400,
+    channels: [{ channel: 0, valid: false, fault_status: 65, spi_failed: false, stale: true, age_ms: 99999, unassigned: true },
+               { channel: 1, valid: true, temp_c: 250, cj_c: 20, fault_status: 0, spi_failed: false, stale: false, age_ms: 100 }] };
+  let err = null;
+  try { vm.runInContext('renderChannels(data, null)', ctx); } catch (e) { err = e; }
+  const kids = (els.channels && els.channels.children) || [];
+  assert(!err && kids.length >= 2, 'renderChannels runs on the live-shaped data' + (err ? ': ' + err.message : ''));
+  const c0 = kids[0] ? kids[0].innerHTML : '';
+  assert(/unused/.test(c0) && !/class="fault"/.test(c0), 'unassigned channel 0 renders as unused, not a fault');
+}
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }

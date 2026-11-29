@@ -1120,6 +1120,30 @@ function applyPidPopup() {
   });
 }
 
+// Per-zone load tags shared by the channel rows and the J7 zone rows: this tick's duty (st.zones only
+// lists zones the current run has active, so no run = no tag), the summed-CT attribution, and the
+// single-zone CT reading. zi may be null (a channel no zone owns): then only nothing is shown.
+function zoneLoadTagsHtml(data, st, zi) {
+  var dutyTag = '';
+  var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
+  if (zst) {
+    dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>';
+  }
+  // CT_COMMISSIONING_PLAN.md step 4: in summed-CT topology the shared channel's reading is attributable
+  // to a zone's tile only when exactly one zone is commanded on (ct_summed_attrib_zone); else a dash.
+  var ampsTag = '';
+  if (data.ct_topology === 'summed' && zi !== null) {
+    if (data.ct_summed_attrib_zone === zi && data.ct_fitted && data.ct_fitted[2] &&
+        data.ct_current_a[2] !== null && data.ct_current_a[2] !== undefined) {
+      ampsTag = ' <span class="stale">(' + data.ct_current_a[2].toFixed(2) + ' A)</span>';
+    } else {
+      ampsTag = ' <span class="stale">(&mdash;)</span>';
+    }
+  }
+  // Owner request 2026-09-08 -- see singleZoneCtTag()'s own doc comment.
+  return dutyTag + ampsTag + singleZoneCtTag(data, zonesCache.zones, zi);
+}
+
 // F5: a zone whose thermo_mask is exactly 8 (J7, the Pico's safety thermocouple) claims no
 // MAX31856 channel, so it has no row in data.channels. Give it its own temperature row, sourced
 // from the status JSON's safety_temp_c (the J7 reading). Returns an array of <div>s.
@@ -1147,7 +1171,8 @@ function j7ZoneRows(data, st) {
         : '<span class="kc-live-value">' + window.kcUnit.fmt(data.safety_temp_c) + '</span>';
     }
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
-      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t + '</span>';
+      '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t +
+      zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
     rows.push(div);
   });
   return rows;
@@ -1208,33 +1233,10 @@ function renderChannels(data, st) {
       // with no live duty this tick (no run, or a run that doesn't include
       // this zone) simply shows no duty tag rather than a stale/fabricated
       // one.
-      var dutyTag = '';
       var ziForDuty = zoneIndexForChannel(ch.channel);
-      var zst = ziForDuty !== null && st ?
-        (st.zones || []).filter(function (z) { return z.zone === ziForDuty; })[0] : null;
-      if (zst) {
-        dutyTag = ' <span class="stale">(duty ' + (zst.duty * 100).toFixed(0) + '%)</span>';
-      }
-      // CT_COMMISSIONING_PLAN.md step 4 -- in summed-CT topology the single
-      // shared channel's reading is attributable to a specific zone's tile
-      // ONLY when exactly one zone is commanded on right now
-      // (ct_summed_attrib_zone, dashboard_status_http.c); every other case
-      // (nothing on, more than one zone on, or per_zone topology where each
-      // zone already has its OWN independent channel and this attribution
-      // concept does not apply) shows nothing extra rather than a guess.
-      var ampsTag = '';
-      if (data.ct_topology === 'summed' && ziForDuty !== null) {
-        if (data.ct_summed_attrib_zone === ziForDuty && data.ct_fitted && data.ct_fitted[2] &&
-            data.ct_current_a[2] !== null && data.ct_current_a[2] !== undefined) {
-          ampsTag = ' <span class="stale">(' + data.ct_current_a[2].toFixed(2) + ' A)</span>';
-        } else {
-          ampsTag = ' <span class="stale">(&mdash;)</span>';
-        }
-      }
-      // Owner request 2026-09-08 -- see singleZoneCtTag()'s own doc comment.
-      var ctOwnTag = singleZoneCtTag(data, zonesCache.zones, ziForDuty);
-      detail = '<span class="kc-live-value">' + window.kcUnit.fmt(ch.temp_c) + '</span>' + staleTag + dutyTag +
-               ampsTag + ctOwnTag + relayStatusHtml(ch.channel, data.relays);
+      var loadTags = zoneLoadTagsHtml(data, st, ziForDuty);
+      detail = '<span class="kc-live-value">' + window.kcUnit.fmt(ch.temp_c) + '</span>' + staleTag + loadTags +
+               relayStatusHtml(ch.channel, data.relays);
     }
     // Label the row with its zone name (operator-set on Thermocouples &
     // Zones) when one claims this channel; otherwise fall back to
