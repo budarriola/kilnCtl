@@ -103,6 +103,9 @@ __declspec(selectany) int g_test_stub_lock_depth = 0;
 __declspec(selectany) int g_test_stub_give_count = 0;
 __declspec(selectany) int g_test_stub_take_count = 0;
 
+/* The ticks argument of the most recent xSemaphoreTake() call (recorded before any fail_nth/hook effect). */
+__declspec(selectany) TickType_t g_test_stub_last_take_ticks = 0;
+
 /* Test hook: when > 0, the Nth xSemaphoreTake() from now returns pdFALSE (a
  * lock timeout) and the counter resets to 0. 0 = off. */
 __declspec(selectany) int g_test_stub_semaphore_fail_nth = 0;
@@ -115,7 +118,7 @@ __declspec(selectany) void (*g_test_stub_semaphore_take_hook)(void) = 0;
 static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t sem, TickType_t ticks)
 {
     assert(sem != NULL && "xSemaphoreTake on a NULL handle -- would assert/panic on real FreeRTOS");
-    (void)ticks;
+    g_test_stub_last_take_ticks = ticks;
     if (g_test_stub_semaphore_take_hook) {
         void (*h)(void) = g_test_stub_semaphore_take_hook;
         g_test_stub_semaphore_take_hook = 0;

@@ -583,13 +583,23 @@ static unsigned s_cfgchan_calls[MAX31856_CHANNEL_COUNT]; /* per-channel config_c
 static uint8_t s_cfgchan_tc_type[MAX31856_CHANNEL_COUNT];
 static esp_err_t s_cfgchan_force_err = ESP_OK; /* test hook: config_channel() result */
 static void (*s_cfgchan_once_hook)(void); /* runs once inside the next config_channel() call */
+static void (*s_cfgchan_every_hook)(void); /* runs inside every config_channel() call until cleared */
+static int s_cfgchan_total_sends;
+static int s_cfgchan_min_depth_at_send = 1000; /* lowest g_test_stub_lock_depth seen at a send */
 esp_err_t thermo_owner_command_config_channel(uint8_t channel, uint8_t tc_type, uint8_t avg_mode,
                                               bool filter_50hz, bool auto_convert)
 {
+    s_cfgchan_total_sends++;
+    if (g_test_stub_lock_depth < s_cfgchan_min_depth_at_send) {
+        s_cfgchan_min_depth_at_send = g_test_stub_lock_depth;
+    }
     if (s_cfgchan_once_hook) {
         void (*h)(void) = s_cfgchan_once_hook;
         s_cfgchan_once_hook = NULL;
         h();
+    }
+    if (s_cfgchan_every_hook) {
+        s_cfgchan_every_hook();
     }
     if (channel < MAX31856_CHANNEL_COUNT) {
         s_cfgchan_calls[channel]++;
@@ -4092,6 +4102,55 @@ static void test_tc_apply_pending_during_pass2(void)
     zones_config_apply_channel_tc_types();
     TEST_CHECK(s_cfgchan_calls[0] == 0u, "the cache already holds C's type: a later apply resends nothing");
     TEST_CHECK(s_tc_apply_pending == 0, "the later apply clears the flag");
+}
+
+/* Every send flips ch0's type and re-arms pending, for the first 5 sends (bounded so a `while` mutant ends). */
+static void test_rearm_every_send(void)
+{
+    if (s_cfgchan_total_sends <= 5) {
+        s_zones.cfg.zones[0].tc_type = (s_zones.cfg.zones[0].tc_type == THERMO_TC_K) ? THERMO_TC_S : THERMO_TC_K;
+        s_tc_apply_pending = 1;
+    }
+}
+
+static void test_retry_setup(void)
+{
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
+    s_zones.cfg.zones[0].tc_type = THERMO_TC_S;
+    s_zones_config_valid = true;
+    s_tc_apply_pending = 0;
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        s_prog_tc_plus1[i] = (uint8_t)(THERMO_TC_K + 1u); /* only ch0 (now S) differs: one send per pass */
+    }
+    s_cfgchan_total_sends = 0;
+    s_cfgchan_min_depth_at_send = 1000;
+    s_cfgchan_every_hook = test_rearm_every_send;
+}
+
+// The post-give retry is bounded (2 loop passes + 1 retry), takes the lock without blocking, and holds it.
+static void test_tc_apply_retry_pinned(void)
+{
+    TEST_SECTION("zones_config_apply_channel_tc_types -- post-give retry: lock held, take(0), bounded, take-fail skips");
+    test_retry_setup();
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 3, "re-armed every send: 2 loop passes + exactly 1 retry pass = 3 sends");
+    TEST_CHECK(s_cfgchan_min_depth_at_send >= 1, "every send, including the retry's, runs with the apply lock held");
+    TEST_CHECK(g_test_stub_last_take_ticks == 0, "the retry takes the lock with a zero-tick (non-blocking) wait");
+    TEST_CHECK(s_tc_apply_pending == 1, "a flag re-armed during the retry stays set for the next commit");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
+
+    test_retry_setup();
+    g_test_stub_semaphore_fail_nth = 2; /* take #1 = the main wait, take #2 = the retry's take(0) */
+    zones_config_apply_channel_tc_types();
+    g_test_stub_semaphore_fail_nth = 0;
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 2, "a failed retry take runs no pass (only the 2 loop passes sent)");
+    TEST_CHECK(s_tc_apply_pending == 1, "a failed retry take leaves pending set");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock depth back to 0 after the failed retry take");
+    s_tc_apply_pending = 0;
 }
 
 static int s_test_pending_at_take = -1;
@@ -16561,6 +16620,7 @@ void run_test_zones_http(void)
     test_tc_apply_pending_reapplied_by_holder();
     test_tc_apply_pending_during_pass2();
     test_tc_apply_pending_set_before_wait();
+    test_tc_apply_retry_pinned();
     test_import_blob_applies_channel_tc_types();
     test_post_handler_moves_tc_and_reprograms();
 
