@@ -1018,7 +1018,7 @@ function fieldInputHtml(f, paramsById) {
     var h = '<output class="readonly-field">' + window.kcEscapeHtml(dz) + '</output>';
     h += '<p class="note">DERIVED from the zone current-sweep on the ' +
       '<a href="/settings/zones">zones page</a>: CT' + f.derivedCt + ' was the only channel ' +
-      'carrying load while relay ' + dz + ' (' + (['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'][dz] || '?') + ') was energized, and that value was written ' +
+      'carrying load while Relay' + dz + ' (' + (['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'][dz] || '?') + ') was energized, and that value was written ' +
       'to the safety processor at the end of the sweep.';
     if (isSet && Number(val) !== dz) {
       h += ' <b>The safety processor currently holds ' + window.kcEscapeHtml(val) +

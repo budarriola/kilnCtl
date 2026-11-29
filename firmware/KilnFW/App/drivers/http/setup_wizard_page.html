@@ -931,7 +931,7 @@ function validateStep5(zones, maxSimultaneous) {
     for (var b = 0; b < 4; b++) {
       if (!((z.relay_mask || 0) & (1 << b))) continue;
       if (relayOwner.hasOwnProperty(b)) {
-        errors.push(ctRelayLabel(b).replace('Relay ', '') + ' is assigned to zone ' + (relayOwner[b] + 1) +
+        errors.push(RELAY_CONTACTOR_NAMES[b] + ' is assigned to zone ' + (relayOwner[b] + 1) +
           ' and zone ' + (i + 1) + '. Give each relay to one zone.');
       } else {
         relayOwner[b] = i;
@@ -1074,10 +1074,11 @@ function getCommissioningParam(commissioning, name) {
 // is a real, unresolved conflict (a stale sweep, or a commit from another
 // tab) -- surfaced explicitly rather than silently preferring one source, and
 // blocking until the operator re-commits so the two sources agree again.
-// ct_channel_map values are relay indices 0..3; the contactor labels match the zones page.
+// ct_channel_map values are relay indices 0..3. Owner 2026-11-29: show the relay number the rest of
+// the UI uses (Relay0..Relay3, as the zones page checkboxes) with its contactor, not the contactor alone.
+var RELAY_CONTACTOR_NAMES = ['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'];
 function ctRelayLabel(i) {
-  var names = ['K3/J8', 'K5/J11', 'K2/J4', 'K1/J3'];
-  return names[i] !== undefined ? 'Relay ' + names[i] : 'Relay ' + i;
+  return RELAY_CONTACTOR_NAMES[i] !== undefined ? 'Relay' + i + ' (' + RELAY_CONTACTOR_NAMES[i] + ')' : 'Relay' + i;
 }
 function validateStep8(ctInstalled, ctTopology, mapMask, zoneForCh, committedMask, committedZone) {
   if (ctInstalled !== 1) return { valid: true, errors: [] };
