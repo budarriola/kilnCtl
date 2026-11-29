@@ -9847,6 +9847,10 @@ static void test_import_has_cycle_thermo_count_param(void)
     memset(ov, 0, sizeof(ov));
     TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
                "count 9 on an acyclic (all-Custom) input clamps and returns no cycle");
+    /* A link to slot 8 (== MAX31856_CHANNEL_COUNT) is only "in range" for an unclamped count of 9. */
+    ov[7] = true; src[7] = 8;
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 clamps: a link to the nonexistent slot 8 is not followed");
 }
 
 static void test_topology_0_to_n_opens_slots_custom(void)
