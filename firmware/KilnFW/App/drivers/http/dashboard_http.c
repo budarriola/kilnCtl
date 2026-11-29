@@ -250,12 +250,16 @@ void dashboard_get_status(dashboard_status_t *out)
          * channel), never assumed to be zone == channel. */
         uint8_t cal_zone = 0;
         bool cal_ok = false;
-        for (uint8_t zi = 0; zi < 8u && !cal_ok; zi++) {
+        bool assigned = false;
+        for (uint8_t zi = 0; zi < 8u && !(cal_ok && assigned); zi++) {
             uint8_t zone_tmask = 0;
             if (!zones_config_get_thermo_mask(zi, &zone_tmask)) {
                 break;
             }
-            if (thermo_channel_cal_applies(r->channel, zone_tmask)) {
+            if (r->channel < 8u && (zone_tmask & (uint8_t)(1u << r->channel)) != 0u) {
+                assigned = true;
+            }
+            if (!cal_ok && thermo_channel_cal_applies(r->channel, zone_tmask)) {
                 cal_zone = zi;
                 cal_ok = true;
             }
@@ -269,6 +273,7 @@ void dashboard_get_status(dashboard_status_t *out)
         out->channels[i].valid = valid;
         out->channels[i].fault_status = r->fault_status;
         out->channels[i].spi_failed = r->spi_failed;
+        out->channels[i].unassigned = !assigned;
         /* The driver's r->stale answers "was there a new conversion this
          * poll" -- honest at that layer, but useless as a UI signal, since
          * polling faster than the part converts sets it on a value that is a

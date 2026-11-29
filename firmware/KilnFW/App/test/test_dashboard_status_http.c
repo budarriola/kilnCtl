@@ -776,8 +776,37 @@ static void test_status_swap_boot_fault_kind_not_truncated(void)
               "full kind string in /api/status JSON");
 }
 
+/* A channel assigned to no zone is "unused": the flag is on the wire only when true (the JSON buffer's
+ * headroom is small) so the dashboard can show it neutrally instead of as a red fault. */
+static void test_status_unassigned_channel_flag(void)
+{
+    TEST_SECTION("dashboard_status_get_handler -- unassigned:true only on channels no zone owns");
+    httpd_req_t req;
+    reset_fake_status_with_known_build_identity();
+    stub_headers_reset();
+    s_fake_status.thermo_ready = true;
+    s_fake_status.channel_count = 2;
+    s_fake_status.channels[0].channel = 0;
+    s_fake_status.channels[0].valid = true;
+    s_fake_status.channels[0].unassigned = false;
+    s_fake_status.channels[1].channel = 1;
+    s_fake_status.channels[1].valid = false;
+    s_fake_status.channels[1].unassigned = true;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(dashboard_status_get_handler(&req) == ESP_OK, "handler returns ESP_OK");
+    const char *first = strstr(s_last_resp_body, "\"channels\":[");
+    const char *flag = strstr(s_last_resp_body, "\"unassigned\":true");
+    TEST_CHECK(first != NULL && flag != NULL && flag > first, "unassigned:true is emitted for the unowned channel");
+    TEST_CHECK(flag != NULL && strstr(flag + 1, "\"unassigned\"") == NULL && strstr(first, "\"unassigned\"") == flag,
+              "unassigned appears exactly once: an assigned channel carries no flag");
+    s_fake_status.thermo_ready = false;
+    s_fake_status.channel_count = 0;
+    memset(s_fake_status.channels, 0, sizeof(s_fake_status.channels));
+}
+
 static void run_test_dashboard_status_http(void)
 {
+    test_status_unassigned_channel_flag();
     test_status_swap_boot_fault_kind_not_truncated();
     test_status_factory_reset_in_flight_field();
     test_status_cfg_fs_format_pending_field();

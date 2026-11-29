@@ -71,6 +71,10 @@ typedef struct {
     bool    valid;
     uint8_t fault_status;
     bool    spi_failed;
+    /* No zone's thermo_mask names this channel (owner 2026-11-27: a channel is in use only by being
+     * assigned to a zone). Its faults are not a problem; the UIs show it neutral. Serialized only when
+     * true ("unassigned":true) to keep /api/status small. */
+    bool    unassigned;
     /* USER-FACING staleness: true only when age_ms exceeds
      * KILN_TEMP_STALE_AGE_MS (MAX31856.h). This is deliberately NOT the
      * driver's MAX31856Reading::stale, which means "no new conversion since

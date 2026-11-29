@@ -469,13 +469,13 @@ esp_err_t dashboard_status_get_handler(httpd_req_t *req)
             char cj_buf[16];
             APPEND(
                 "%s{\"channel\":%u,\"temp_c\":%s,\"cj_c\":%s,\"valid\":%s,\"fault_status\":%u,"
-                "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s}",
+                "\"spi_failed\":%s,\"stale\":%s,\"age_ms\":%s%s}",
                 i == 0 ? "" : ",", r->channel,
                 json_f(temp_buf, sizeof(temp_buf), "%.2f", r->temp_c),
                 json_f(cj_buf, sizeof(cj_buf), "%.2f", r->cj_c),
                 r->valid ? "true" : "false",
                 r->fault_status, r->spi_failed ? "true" : "false", r->stale ? "true" : "false",
-                age_buf);
+                age_buf, r->unassigned ? ",\"unassigned\":true" : "");
         }
         APPEND("]");
     }

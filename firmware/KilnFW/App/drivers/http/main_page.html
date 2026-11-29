@@ -1173,7 +1173,10 @@ function renderChannels(data, st) {
     const div = document.createElement('div');
     div.className = 'card';
     let detail;
-    if (ch.spi_failed) {
+    if (ch.unassigned) {
+      // Channel not assigned to any zone (owner 2026-11-28): unused, not a fault.
+      detail = '<span class="stale">unused (not assigned to a zone)</span>';
+    } else if (ch.spi_failed) {
       // Not a reading at all (the transport failed), so no kc-live-value --
       // dimming a "SPI read failed" fault label on disconnect would suggest
       // the fault itself might be stale/wrong, when it is exactly as current
