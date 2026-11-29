@@ -146,7 +146,7 @@ static inline const char *safety_trip_words_cause_numbered(uint8_t reason, float
                  * safety-TC value is not the decider here, and the deciding zone/
                  * value are not on the wire (KNOWN_ISSUES SR-36). Do not claim it. */
                 snprintf(buf, buf_len,
-                          "A thermocouple exceeded the %.1fC over-temp limit (safety TC read "
+                          "An over-temp check tripped at the %.1fC limit (safety TC read "
                           "%.1fC).",
                           (double)trip_deciding_threshold, (double)trip_safety_tc_c);
             }

@@ -1291,6 +1291,15 @@ static void test_at_zone_tcrange_near_ceiling(void)
     W.ctx.zones[0].tc_fault = 0x40u; /* TCRANGE */
     at_run(20, 1);
     TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP, "AT: zone TCRANGE near ceiling trips S1");
+
+    // OPEN|TCRANGE (0x41) on the zone is an open circuit: not S1.
+    world_reset_keep_clock();
+    core_start();
+    at_zones(1, 1250.0f, 0.0f, 0.0f);
+    at_run(50, 1);
+    W.ctx.zones[0].tc_fault = 0x41u;
+    at_run(20, 1);
+    TEST_CHECK(!(is_tripped() && trip_reason() == SAFETY_TRIP_OVERTEMP), "AT: zone OPEN|TCRANGE near ceiling does not trip S1");
 }
 
 static void test_at_zone_rate_trip(void)

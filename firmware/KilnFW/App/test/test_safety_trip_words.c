@@ -42,7 +42,7 @@ static void test_s1_zone_decided_does_not_claim_chamber_reached(void)
     const float cur[3] = { NAN, NAN, NAN };
     const char *s = safety_trip_words_cause_numbered(1, 12.8f, 80.0f, cur, 255u, buf, sizeof(buf));
     TEST_CHECK(strstr(s, "Chamber reached") == NULL, "S1 zone-decided text does not claim chamber reached");
-    TEST_CHECK(strstr(s, "A thermocouple exceeded the 80.0C over-temp limit") != NULL,
+    TEST_CHECK(strstr(s, "An over-temp check tripped at the 80.0C limit") != NULL,
                "S1 zone-decided text names the limit");
     TEST_CHECK(strstr(s, "safety TC read 12.8C") != NULL, "S1 zone-decided text labels the J7 value");
     // Equal to the limit is not "above": same branch.

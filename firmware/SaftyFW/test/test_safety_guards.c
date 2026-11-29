@@ -2754,6 +2754,11 @@ static void test_sr33_tcrange_near_ceiling(void)
         bool tripped = false;
         for (int i = 0; i < 5 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
         TEST_CHECK(!tripped && s.s1_tcrange_near_ceiling_streak == 0, "SR-33 open: OPEN|TCRANGE near ceiling does not trip S1");
+        /* ...but the S5 blind path still trips it at blind_grace_s (60 s default). */
+        in.dt_s = 61.0f;
+        tripped = false;
+        for (int i = 0; i < 3 && !tripped; i++) { tripped = safety_guards_tick(&s, &cfg, &in); }
+        TEST_CHECK(tripped && s.reason == SAFETY_TRIP_SENSOR_INVALID, "SR-33 open: OPEN|TCRANGE near ceiling reaches S5 at blind_grace_s");
     }
 }
 
