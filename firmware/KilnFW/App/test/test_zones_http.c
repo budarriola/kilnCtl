@@ -4716,6 +4716,29 @@ static void test_ot01_tc_source_never_names_j7_zone(void)
     run_zones_post(OT01_BODY("8", "", "&z1_settings_source_control=0"));
     TEST_CHECK(s_test_ok_called && s_zones.cfg.zones[1].settings_source[SRC_GROUP_CONTROL] == 0,
                "OT-01: other groups pointing at a J7 zone untouched");
+    /* Residual closed: the target (zone 1) is non-J7 live and becomes J7 only in THIS body; zone 0's tc link to it
+     * is accepted and normalised to CUSTOM (no live-config pre-check judges it). */
+    seed_two_zone_pid_baseline();
+    run_zones_post(
+        "thermo_count=2&relay_count=4&" MINIMAL_TIMING_PROFILE_BODY "&"
+        "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&"
+        "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=3&"
+        "z0_maxtemp=1300&z0_mintemp=-20&z0_window=0&z0_minon=0&z0_minoff=0&z0_timingprofile=0&"
+        "z0_settings_source=255&z0_settings_source_tc=1&"
+        "z1_name=Bottom&z1_tctype=5&z1_relay_mask=2&z1_thermo_mask=8&"
+        "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&"
+        "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&"
+        "z1_settings_source=255");
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "OT-01: link to a zone that becomes J7 in the same POST accepted");
+    TEST_CHECK(zones_thermo_mask_is_safety_tc(s_zones.cfg.zones[1].thermo_mask),
+               "OT-01: target became J7");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_TC] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "OT-01: tc link to the new J7 zone normalised to CUSTOM");
+
+    /* A real cycle among non-J7 zones is still refused. */
+    seed_two_zone_pid_baseline();
+    run_zones_post(OT01_BODY("1", "&z0_settings_source_tc=1", "&z1_settings_source_tc=0"));
+    TEST_CHECK(s_test_err_called && !s_test_ok_called, "OT-01: non-J7 tc cycle still refused");
     zones_config_json_set_j7_peer_provider(NULL);
 
     TEST_SECTION("OT-01: load-path normalisation of a stored bad pointer");
