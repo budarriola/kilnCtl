@@ -4116,6 +4116,7 @@ static void test_rearm_every_send(void)
 static void test_re_arm_first_two(void)
 {
     if (s_cfgchan_total_sends <= 2) {
+        s_zones.cfg.zones[0].tc_type = (s_zones.cfg.zones[0].tc_type == THERMO_TC_K) ? THERMO_TC_S : THERMO_TC_K;
         s_tc_apply_pending = 1;
     }
 }
