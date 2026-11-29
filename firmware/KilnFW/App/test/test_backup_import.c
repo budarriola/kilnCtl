@@ -948,6 +948,12 @@ bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count
         return false;
     }
     g_topology_set_calls++;
+    /* Mirrors the real accessor: a 0->N transition opens every slot/group Custom (never factory raw 0). */
+    for (uint8_t z = 0; z < thermo_count; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            s_writes[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+        }
+    }
     g_topology_set_thermo = thermo_count;
     g_topology_set_relay = relay_count;
     test_stub_zones_set_thermo_count(thermo_count);
@@ -2542,7 +2548,7 @@ bool zones_config_settings_source_import_has_cycle(uint8_t group,
     }
 
     return zone_settings_source_chain_import_has_cycle(chain, has_override, override_source, thermo_count,
-                                                        out_cycle_zone);
+                                                        zones_config_get_thermo_count(), out_cycle_zone);
 }
 
 bool zones_config_set_safety_tc_type(uint8_t tc_type)
@@ -6589,6 +6595,47 @@ static void test_backup_topology_only_restore_is_saved(void)
     reset_stub_state();
 }
 
+static void test_backup_factory_omitted_zone_commits_custom(void)
+{
+    TEST_SECTION("backup MED-1 -- factory board (raw 0 slots), count 2 with one zone omitted: the omitted slot "
+                 "commits Custom, no self-loop / fake cycle");
+    char body[400];
+    char e[256] = "";
+    for (int variant = 0; variant < 2; variant++) {
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(0);
+        s_relay_count = 0;
+        for (uint8_t i = 0; i < STUB_ZONE_COUNT; i++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                s_writes[i].settings_source[g] = 0; /* factory zeroed */
+            }
+        }
+        if (variant == 0) { /* (a) zone 0 omitted, zone 1 -> 0 */
+            snprintf(body, sizeof(body),
+                     "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":2,\"relay_count\":4,"
+                     "\"zones\":[{\"index\":1,\"pid_kp\":7,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":0}]}",
+                     BACKUP_FORMAT_VERSION);
+        } else { /* (b) zone 0 -> 1, zone 1 omitted */
+            snprintf(body, sizeof(body),
+                     "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":2,\"relay_count\":4,"
+                     "\"zones\":[{\"index\":0,\"pid_kp\":7,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":1}]}",
+                     BACKUP_FORMAT_VERSION);
+        }
+        bool ok = test_backup_import_apply(body, e, sizeof(e));
+        TEST_CHECK(ok, variant == 0 ? "(a) accepted" : "(b) accepted");
+        uint8_t omitted = variant == 0 ? 0 : 1;
+        uint8_t present = variant == 0 ? 1 : 0;
+        bool omitted_custom = true;
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            if (s_writes[omitted].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) omitted_custom = false;
+        }
+        TEST_CHECK(omitted_custom, variant == 0 ? "(a) omitted zone 0 committed Custom (no self-loop)"
+                                                : "(b) omitted zone 1 committed Custom (no 0->1->0)");
+        TEST_CHECK(s_writes[present].settings_source[0] == omitted, "the file's own link landed");
+    }
+    reset_stub_state();
+}
+
 static void test_backup_ramp_precheck_uses_post_import_ceiling(void)
 {
     TEST_SECTION("backup MED-1 -- the profile ramp pre-check judges the backup's own zone max_ramp, then the "
@@ -9000,6 +9047,7 @@ void run_test_backup_import(void)
     test_import_onto_empty_zones_config_refused_before_any_write();
     test_backup_topology_round_trip();
     test_backup_ramp_precheck_uses_post_import_ceiling();
+    test_backup_factory_omitted_zone_commits_custom();
     test_backup_topology_only_restore_is_saved();
     test_import_identity_roundtrip_keeps_tuning_seq_and_validity();
     test_import_gains_differ_invalidates_then_reinstates_matching_record();

@@ -9832,6 +9832,41 @@ static void test_import_has_cycle_thermo_count_param(void)
     ov[1] = true; src[1] = 0;
     TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
                "zone 1 -> omitted zone 0 (zeroed live slot): no cycle");
+    /* LOW-3: the unopened rule's bound. Live thermo_count 2, live zone 1 -> 0, override zone 0 -> 1, zone 1
+     * omitted: slot 1 is a LIVE slot (i < live), so its real link 1->0 stands and 0->1->0 is a cycle. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[1].settings_source[SRC_GROUP_LIMITS] = 0;
+    memset(ov, 0, sizeof(ov));
+    memset(src, 0, sizeof(src));
+    ov[0] = true; src[0] = 1;
+    TEST_CHECK(zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 2, NULL),
+               "live slot 1 omitted keeps its real link: 0->1->0 is a cycle");
+    /* LOW-3: the clamp. Acyclic input with passed count 9 must walk only the arrays. */
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    memset(ov, 0, sizeof(ov));
+    TEST_CHECK(!zones_config_settings_source_import_has_cycle(SRC_GROUP_LIMITS, ov, src, 9, NULL),
+               "count 9 on an acyclic (all-Custom) input clamps and returns no cycle");
+}
+
+static void test_topology_0_to_n_opens_slots_custom(void)
+{
+    TEST_SECTION("zones_config_set_topology_no_save -- MED-1: a 0->N transition opens every slot/group Custom, "
+                 "never the zeroed factory 'copy zone 0'");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 0;
+    TEST_CHECK(zones_config_set_topology_no_save(3, 4), "0->3 applies on a factory board");
+    bool all_custom = true;
+    for (uint8_t z = 0; z < 3; z++) {
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+            if (s_zones.cfg.zones[z].settings_source[g] != ZONE_SETTINGS_SOURCE_CUSTOM) {
+                all_custom = false;
+            }
+        }
+    }
+    TEST_CHECK(all_custom, "every opened slot and group is Custom");
+    TEST_CHECK(s_zones.cfg.zones[3].settings_source[0] == 0, "slots past N are untouched");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
 static void test_settings_source_two_and_three_zone_cycles_are_refused(void)
@@ -16731,6 +16766,7 @@ void run_test_zones_http(void)
     test_settings_source_save_reload_inheritance_round_trip();
     test_settings_source_two_and_three_zone_cycles_are_refused();
     test_import_has_cycle_thermo_count_param();
+    test_topology_0_to_n_opens_slots_custom();
     test_tc_type_write_is_identity_independent_of_settings_source();
 
     test_post_sanity_rate_bounds();

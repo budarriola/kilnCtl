@@ -297,6 +297,15 @@ bool zones_config_set_topology_no_save(uint8_t thermo_count, uint8_t relay_count
     if (s_zones.cfg.thermo_count == 0) {
         s_zones.cfg.thermo_count = thermo_count;
         s_zones.cfg.relay_count = relay_count;
+        /* 0->N opens slots whose raw settings_source is the zeroed factory 0 ("copy zone 0"): NEVER leave
+         * that (a self-loop on zone 0, a fake 0->1->0 cycle). Every opened slot starts Custom, matching
+         * zones_config_settings_source_import_has_cycle()'s unopened-slot rule; the backup import then
+         * overwrites the slots it carries. Only the backup import calls this. */
+        for (uint8_t z = 0; z < thermo_count; z++) {
+            for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                s_zones.cfg.zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+            }
+        }
         s_config_generation++;
         ok = true;
     }
@@ -1449,31 +1458,14 @@ bool zones_config_settings_source_import_has_cycle(uint8_t group,
     if (group >= SRC_GROUP_COUNT) {
         return true; /* refuse rather than silently walk an out-of-range group */
     }
-    zone_cfg_t probe[MAX31856_CHANNEL_COUNT];
-    memcpy(probe, s_zones.cfg.zones, sizeof(probe));
+    uint8_t chain[MAX31856_CHANNEL_COUNT];
     for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
-        if (has_override[i]) {
-            probe[i].settings_source[group] = override_source[i];
-        } else if (i >= s_zones.cfg.thermo_count) {
-            /* Slot not yet opened (factory board: zeroed, raw 0 = "copy zone 0"): treat as Custom so a
-             * backup that omits it does not fake a cycle through a zone the file does not contain. */
-            probe[i].settings_source[group] = ZONE_SETTINGS_SOURCE_CUSTOM;
-        }
+        chain[i] = s_zones.cfg.zones[i].settings_source[group];
     }
     /* thermo_count is the EFFECTIVE count (backup topology when applied, else live); live is 0 on a
-     * factory board, which would skip the walk entirely. */
-    if (thermo_count > MAX31856_CHANNEL_COUNT) {
-        thermo_count = MAX31856_CHANNEL_COUNT;
-    }
-    for (uint8_t i = 0; i < thermo_count; i++) {
-        if (zones_config_json_settings_source_chain_has_cycle(probe, group, i, thermo_count)) {
-            if (out_cycle_zone) {
-                *out_cycle_zone = i;
-            }
-            return true;
-        }
-    }
-    return false;
+     * factory board. The shared helper clamps it and maps unopened live slots to Custom. */
+    return zone_settings_source_chain_import_has_cycle(chain, has_override, override_source, thermo_count,
+                                                        s_zones.cfg.thermo_count, out_cycle_zone);
 }
 
 bool zones_config_get_sanity_rate(uint8_t zone_index, float *out_c_per_min)
