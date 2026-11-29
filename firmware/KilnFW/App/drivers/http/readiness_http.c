@@ -216,7 +216,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
     }
 
-    /* 2. Thermocouple count / zone mapping. Gates almost everything below --
+    /* 2. Zone count and channel assignment. Gates almost everything below --
      * relay assignment, control mode, guard limits, calibration, and
      * autotune are all meaningless before the board knows how many zones
      * exist (bullet 2's example is literally this one). */
@@ -226,7 +226,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         snprintf(detail, sizeof(detail), "%u of %u zones configured", thermo_count,
                  (unsigned)MAX31856_CHANNEL_COUNT);
         size_t before_o = o;
-        o = append_item(json, item_cap, o, first, "thermo_count", "Thermocouple count / zone mapping", st,
+        o = append_item(json, item_cap, o, first, "thermo_count", "Zones (count and channel assignment)", st,
                         detail, "/settings/zones", &dropped);
         if (o != before_o) {
             first = false;
@@ -239,7 +239,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t assigned = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
@@ -276,7 +276,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         readiness_status_t st = (thermo_count > 0) ? READY_OK : READY_CANNOT_YET;
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             /* Per zone, OFF is a legitimate choice and this item says so. But
              * if EVERY zone is OFF the board cannot heat at all, and reporting
@@ -325,7 +325,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t set_count = 0, off_unset_count = 0, heating_unset_count = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {
@@ -425,7 +425,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             /* There is no standalone zones_config_get_cal() getter -- reuse
              * zones_config_apply_cal(), which returns raw_c + cal_offset_c
@@ -507,7 +507,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         char detail[READINESS_DETAIL_MAX];
         if (thermo_count == 0) {
             st = READY_CANNOT_YET;
-            snprintf(detail, sizeof(detail), "set thermocouple count first");
+            snprintf(detail, sizeof(detail), "set up zones first");
         } else {
             uint8_t tuned = 0;
             for (uint8_t i = 0; i < thermo_count; i++) {

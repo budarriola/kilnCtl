@@ -95,18 +95,20 @@ for (let z = 0; z < 3; z++) {
 // against a mocked fetch and check the POST body itself. Edits BEFORE this point are pinned in
 // test_zone_omit_preserved_drift.py (every use of `params` must be an allowed form).
 const sIdx = ZONES.indexOf('  var savedZonesEditSeq');
-const eIdx = ZONES.indexOf('}).then(function (r) {', sIdx);
+const eIdx = ZONES.indexOf('  zonesStep.then(function (zonesPosted) {', sIdx);
 assert(sIdx > 0 && eIdx > sIdx, 'found the Save handler fetch tail');
 let posted = null;
 let tail = null;
-const mockFetch = function (url, opts) { posted = { url: url, opts: opts }; return {}; };
+const mockFetch = function (url, opts) { if (!posted) posted = { url: url, opts: opts }; return new Promise(function () {}); };
+const mockDoc = { getElementById: function () { return { value: '' }; } };
 try {
   tail = new Function('params', 'current', 'saveBtnEl', 'zonesEditSeq', 'msg', 'fetch', 'omitBlankOptionalParams',
-    ZONES.slice(sIdx, eIdx) + '});');
+    'document', 'zonesFieldsDirty', 'safetyTcLoaded', 'setTimeout', 'clearTimeout',
+    ZONES.slice(sIdx, eIdx));
 } catch (e) { assert(false, 'Save handler fetch tail parses: ' + e.message); }
 const saveParams = [];
 for (let z = 0; z < 3; z++) saveParams.push('z' + z + '_thermo_mask=', 'z' + z + '_ct_mask=', 'z' + z + '_kp=1', 'z' + z + '_driftperiod=');
-if (tail) tail(saveParams.slice(),{ generation: 7 }, { disabled: false }, 0, {}, mockFetch, omit);
+if (tail) tail(saveParams.slice(),{ generation: 7 }, { disabled: false }, 0, {}, mockFetch, omit, mockDoc, true, 0, function () { return 0; }, function () {});
 const bodyParts = posted ? posted.opts.body.split('&') : [];
 assert(!!posted && posted.url === '/api/zones' && posted.opts.method === 'POST', 'Save posts to /api/zones');
 for (let z = 0; z < 3; z++) {
@@ -131,7 +133,7 @@ for (let z = 0; z < 3; z++) {
 assert(bodyParts[bodyParts.length - 1] === 'expected_generation=7', 'POST body carries expected_generation');
 assert(/saveBtnEl\.disabled = true;[\s\S]*?omitBlankOptionalParams\(params\)[\s\S]*?fetch\('\/api\/zones'/.test(ZONES),
   'Save disables the button and filters params before the POST');
-assert(/\.then\(function \(r\) \{\s*if \(saveTimer\) clearTimeout\(saveTimer\);\s*saveBtnEl\.disabled = false;/.test(ZONES), 'button re-enabled on response');
+assert(/\}\)\.then\(function \(\) \{[\s\S]*?msg\.textContent = 'Saved\.'[\s\S]*?saveBtnEl\.disabled = false;/.test(ZONES), 'button re-enabled on response');
 assert(/\.catch\(function \(e\) \{\s*if \(saveTimer\) clearTimeout\(saveTimer\);\s*saveBtnEl\.disabled = false;/.test(ZONES), 'button re-enabled on failure');
 assert(/new AbortController\(\)[\s\S]*?setTimeout\(function \(\) \{ ac\.abort\(\); \}, 30000\)[\s\S]*?signal: armSaveTimer\(\)/.test(ZONES), 'save has an AbortController timeout');
 const g1 = ZONES.match(/var ZONE_GUARD_BLANK_RE = [^\n]*\n/), g2 = ZONES.match(/function blankGuardKeys\(params\) \{[\s\S]*?\r?\n\}\r?\n/);
@@ -171,7 +173,7 @@ assert(bg(['z0_driftperiod=', 'z1_runawaymargin= ', 'z0_kp=', 'z0_k=', 'z0_debou
 assert(bg(['z0_xzone=', 'z1_xzone=5']).join(',') === 'z0_xzone', 'blank xzone (guard 8) refused client-side, set xzone kept');
 assert(!/ZONE_OPTIONAL_KEY_RE[^\n]*xzone/.test(ZONES), 'xzone is not in the optional-drop regex');
 
-assert(/blankGuardLabels\(params, guardFieldHidden\);\s*if \(blankGuards\.length\) \{[\s\S]*?return;\s*\}\s*msg\.textContent = 'Saving/.test(ZONES), 'blank guard field refuses before the POST');
+assert(/blankGuardLabels\(params, guardFieldHidden\);\s*if \(blankGuards\.length\) \{[\s\S]*?return;\s*\}\s*(?:msg\.style\.color = '';\s*)?msg\.textContent = 'Saving/.test(ZONES), 'blank guard field refuses before the POST');
 assert(!/omit-PRESERVES each one/.test(ZONES), 'wrong omit-PRESERVES comment gone');
 
 // ---- setup_wizard_page.html ----

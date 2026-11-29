@@ -206,10 +206,10 @@ const HELPERS = `
 `;
 
 const ZONES_PROBE = `(function(){ ${HELPERS}
-  // Relay name/device-type rows: one per hardware relay (4), 2 of them spares.
+  // Relay name/device-type rows: one per hardware relay (4), 2 of them zone-owned, 2 unowned (selectable type).
   need('#relayNames .relayname', 4);
-  need('#relayNames .relayname.relayspare', 2);
-  var spare = document.querySelectorAll('#relayNames .relayname.relayspare');
+  need('#relayNames .relayname select.relaytypeinput', 2);
+  var spare = Array.prototype.filter.call(document.querySelectorAll('#relayNames .relayname'), function (r) { return r.querySelector('select.relaytypeinput'); });
   spare.forEach(function (row, i) {
     var sel = row.querySelector('select.relaytypeinput');
     if (!sel) { F.push('spare relay row ' + i + ' has no select.relaytypeinput'); return; }
@@ -220,7 +220,7 @@ const ZONES_PROBE = `(function(){ ${HELPERS}
     if (!row.querySelector('input.relaynameinput[type=text]')) F.push('spare relay row ' + i + ' has no name input');
   });
   // Zone-owned relays carry hidden echoes, not a selectable type.
-  need('#relayNames .relayname:not(.relayspare) input.relaytypeinput[type=hidden]', 2);
+  need('#relayNames .relayname input.relaytypeinput[type=hidden]', 2);
   // Aux editor: one row per hardware relay (AUX_COUNT 4); relays 1-2 are zone-owned.
   need('#auxOutputs .auxrow', 4);
   need('#auxOutputs .auxrow .aux-enabled', 2);
