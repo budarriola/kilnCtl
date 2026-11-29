@@ -3946,3 +3946,16 @@ Zone checks (POST /api/zones via zones_http_client), start (thermo, relay) = (1,
 - Zones unchanged after every refusal.
 /zones and the wizard route serve (gzip, 87347 B). 10 samples of /api/thermo/faults: TC1/TC2 fresh, no fault in all 10; TC0 0x41 stale (not fitted); safety TC 17.16 C, ok. get_heap_status at uptime 210 s: heap_internal free 104619 B, largest_free_block 31744 B, min_free 82291 B; link_reply_us max 281719 us, timeouts=0.
 Clean worktree verify of 92cd3d5a3: all targeted checks pass; SaftyFW configure passed first try after the workbench fix; one stale PcTools test fixed in 120bc34af.
+
+## benchmain39 (2026-11-29, Pico two-slot install over SWD from the probe host, ESP dev d8f29807f installed over HTTP, home Wi-Fi 192.168.1.156, J7 as a zone)
+Fixture: heaters disconnected (owner 2026-11-29: any test allowed), no UART connected, CMSIS-DAP SWD probe on the probe host, ESP on USB. TC1, TC2 and J7 fitted; TC0 not fitted (0x41).
+Pico: `pico_two_slot.install(confirm=True)` with bootloader and slot A built from the clean worktree at d8f29807f. Bootloader, slot A and both config sectors read back PASS. The tool reported a metadata FAIL, but both sectors read back as identical valid KLN1 records (seq 17, active slot A). The FAIL is false: OpenOCD printed "Failed to select multidrop rp2040.dap1" and "Polling failed" during the reset after the writes, and `debug_probe.write_records` fails on any `Error:` line. The Pico booted slot A on protocol 19, with config_crc 38580 and config_version 202 unchanged and the link compatible. pico_reboot_latched was set after the flash; the ESP reboot cleared it.
+ESP: d8f29807f KilnCtrl.bin (3050352 B) staged, installed and confirmed over HTTP. Readiness reports "3 of 3 zones configured".
+J7 zone checks (POST /api/zones), backups logs/benchmain39_backup_{pre,j7,post}.json, with pre and post identical:
+- PASS z0=J7 alone: ok.
+- PASS z1=J7 as well: 409 "only one zone may use the safety thermocouple (J7)".
+- PASS mask 10 (J7+TC1): 400 "cannot be combined".
+- PASS z1 tc settings linked to the J7 zone: stored as 255 (Custom).
+- PASS out of order z0=TC2 z1=J7 z2=TC1: ok. Restore ok, with zone diff [].
+S1 false trip: the restore step (z0 TC2 to TC0) tripped S1 with reason 1 and mask 1. The ESP text read "Chamber reached 12.8C, above the 80.0C over-temp limit", which is the own TC, not the deciding reading. The Pico detail, read from s_guard_state over SWD, was "zone 0 TCRANGE after 13.1C (ceiling 80.0C): converter range exceeded near the ceiling". SR-33 per zone: TCRANGE following a valid reading within S1_TCRANGE_NEAR_CEILING_MARGIN_C (100 C) of abs_max counts as S1. With the bench abs_max at 80 C, any TCRANGE qualifies. Zone 0's last valid reading came from TC2, and the newly mapped TC0 reports OPEN|TCRANGE. Cleared via /api/safety/clear_trip.
+Run check after the clear: z0=J7 z1=TC1 z2=TC2, profile 0 started. Zone 0 actual_c tracked safety_temp_c (12.89 C), relays cycled with K4 energized, stop gave idle with relays off and K4 off, and the z0=TC0 restore caused no new trip.
