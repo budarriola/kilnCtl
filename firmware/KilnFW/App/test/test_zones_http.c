@@ -4113,8 +4113,21 @@ static void test_rearm_every_send(void)
     }
 }
 
+static void test_re_arm_first_two(void)
+{
+    if (s_cfgchan_total_sends <= 2) {
+        s_tc_apply_pending = 1;
+    }
+}
+
 static void test_retry_setup(void)
 {
+    g_test_stub_lock_depth = 0;
+    TEST_CHECK(s_tc_apply_lock != NULL, "retry setup: the apply lock exists");
+    s_cfgchan_once_hook = NULL;
+    g_test_stub_semaphore_take_hook = 0;
+    g_test_stub_semaphore_fail_nth = 0;
+    s_cfgchan_force_err = ESP_OK;
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].thermo_mask = 0x01;
@@ -4134,6 +4147,7 @@ static void test_tc_apply_retry_pinned(void)
 {
     TEST_SECTION("zones_config_apply_channel_tc_types -- post-give retry: lock held, take(0), bounded, take-fail skips");
     test_retry_setup();
+    g_test_stub_last_take_ticks = (TickType_t)0xFFFFFFFF;
     zones_config_apply_channel_tc_types();
     s_cfgchan_every_hook = NULL;
     TEST_CHECK(s_cfgchan_total_sends == 3, "re-armed every send: 2 loop passes + exactly 1 retry pass = 3 sends");
@@ -4151,6 +4165,14 @@ static void test_tc_apply_retry_pinned(void)
     TEST_CHECK(s_tc_apply_pending == 1, "a failed retry take leaves pending set");
     TEST_CHECK(g_test_stub_lock_depth == 0, "lock depth back to 0 after the failed retry take");
     s_tc_apply_pending = 0;
+
+    test_retry_setup();
+    s_cfgchan_every_hook = test_re_arm_first_two; /* re-armed by sends 1-2 only: the retry's send leaves it clear */
+    zones_config_apply_channel_tc_types();
+    s_cfgchan_every_hook = NULL;
+    TEST_CHECK(s_cfgchan_total_sends == 3, "re-armed on sends 1-2: 2 loop passes + 1 retry = 3 sends");
+    TEST_CHECK(s_tc_apply_pending == 0, "the retry clears pending before its pass");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "lock released");
 }
 
 static int s_test_pending_at_take = -1;
