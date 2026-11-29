@@ -223,7 +223,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
     {
         readiness_status_t st = thermo_count > 0 ? READY_OK : READY_NOT_DONE;
         char detail[READINESS_DETAIL_MAX];
-        snprintf(detail, sizeof(detail), "%u of %u channels configured", thermo_count,
+        snprintf(detail, sizeof(detail), "%u of %u zones configured", thermo_count,
                  (unsigned)MAX31856_CHANNEL_COUNT);
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "thermo_count", "Thermocouple count / zone mapping", st,
