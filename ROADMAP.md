@@ -1050,7 +1050,7 @@ path. Two facts set the shape of this milestone:
       the gate-then-feed sequence. The feed policy is unchanged — it happens
       only if every registered task is within its own deadline, so a wedged
       safety processor still starves the watchdog and still reboots, including
-      mid-update. **Still needed: a real ESP-driven Pico OTA on hardware,
+      mid-update. **2026-11-29 update: the 4K-sector fix was not the whole story. The bench showed the Pico resetting with boot reason 0x12 (WATCHDOG | MALLOC_FAILED): pico-sdk `flash_safe_execute()` creates and deletes a lockout task per call (~1.2 KB heap each, freed only by idle cleanup), exhausting the 56 KB heap after about 9 sector erases. Fixed in code by `SaftyFW/src/flash_lockout.c` (persistent static per-core lockout tasks); not yet verified on hardware.** **Still needed: a real ESP-driven Pico OTA on hardware,
       reaching and completing the data phase.** The original observation, kept
       because it is the evidence the fix is graded against: the ESP staged the
       image and started the
