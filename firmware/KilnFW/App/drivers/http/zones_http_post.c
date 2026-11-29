@@ -503,7 +503,12 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
                 zones_config_json_parse_u8_field(body, key, 0, 0xFF, &posted)) {
                 have = true;
             }
-            if (!have && i >= s_zones.cfg.thermo_count) {
+            /* Carried (unposted) link: a newly opened slot, or a live link into a slot already closed before this POST
+             * (stale, e.g. from a pre-fix blob import) must not revive on this grow. Posted links are judged only
+             * against the new count below. */
+            const uint8_t carried = tmp->zones[i].settings_source[g];
+            if (!have && (i >= s_zones.cfg.thermo_count ||
+                          (carried != ZONE_SETTINGS_SOURCE_CUSTOM && carried >= s_zones.cfg.thermo_count))) {
                 tmp->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
             }
         }

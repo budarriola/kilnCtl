@@ -3607,6 +3607,8 @@ void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const 
 /* OT-01: rewrite any SRC_GROUP_TC source naming (or owned by) a J7 zone to CUSTOM; tc_type kept.
  * Also run first by the cycle normaliser above (load path). */
 void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_count);
+/* Collapse links into closed slots (count <= link < MAX) to Custom. */
+void zones_config_json_collapse_closed_links(zone_cfg_t *zones, uint8_t thermo_count);
 
 /* Parses one application/x-www-form-urlencoded field from `body`: `key`'s
  * value must be present, parse entirely as a base-10 integer (trailing

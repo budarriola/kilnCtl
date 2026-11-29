@@ -4798,6 +4798,36 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     zones_config_json_set_j7_peer_provider(NULL);
 }
 
+// Blob import collapses a link into a closed slot; the compare helper and persisted view agree.
+static void test_blob_import_collapses_closed_slot_links(void)
+{
+    TEST_SECTION("import_blob / compare normalize: link into a closed slot collapses to Custom");
+    zones_cfg_t blob;
+    char reason[128];
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones_config_valid = true;
+    ot01_blob_base(&blob, 2);
+    blob.zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* closed slot at count 2 */
+    blob.zones[1].settings_source[SRC_GROUP_TC] = 0;     /* open link, kept */
+    blob.crc32 = zones_config_json_compute_crc(&blob);
+    zones_cfg_t orig = blob;
+    s_zones_cfg_undecided = true;
+    TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "stale-link blob imports");
+    s_zones_cfg_undecided = false;
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "closed-slot link is 255 in RAM after blob import");
+    TEST_CHECK(s_zones.cfg.zones[1].settings_source[SRC_GROUP_TC] == 0, "open link kept");
+
+    uint8_t *cmp = malloc(sizeof(zones_cfg_t));
+    uint8_t *live = malloc(sizeof(zones_cfg_t));
+    memcpy(cmp, &orig, sizeof(orig));
+    zones_config_blob_normalize_for_compare(cmp, sizeof(orig));
+    TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+    TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "compare-normalised target equals live export (swap readback)");
+    free(cmp);
+    free(live);
+}
+
 #define OTAM_Z(N, SRC) \
     "&z" N "_name=Z" N "&z" N "_tctype=5&z" N "_relay_mask=4&z" N "_thermo_mask=4&" \
     "z" N "_cal=0&z" N "_kp=1&z" N "_ki=0&z" N "_kd=0&z" N "_ramp=100&z" N "_sanity=0&z" N "_mode=3&" \
@@ -4812,10 +4842,10 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     "z1_cal=0&z1_kp=1&z1_ki=0&z1_kd=0&z1_ramp=100&z1_sanity=0&z1_mode=3&" \
     "z1_maxtemp=1300&z1_mintemp=-20&z1_window=0&z1_minon=0&z1_minoff=0&z1_timingprofile=0&" \
     "z1_settings_source=255" OTAM_Z("2", SRC2)
-static void test_post_grow_new_slots_custom_and_unopened_link_refused(void)
+static void test_post_grow_new_slots_custom_and_closed_link_collapses(void)
 {
     TEST_SECTION("POST /api/zones growing thermo_count: omitted new zone opens Custom, posted links win, a link to "
-                 "a slot >= new count is refused");
+                 "a slot >= new count is accepted and collapsed to Custom");
     seed_two_zone_pid_baseline();
     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
         s_zones.cfg.zones[2].settings_source[g] = 0; /* factory raw 0 = "copy zone 0" */
@@ -4888,6 +4918,14 @@ static void test_post_closed_slot_links_collapse_to_custom(void)
     run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
     TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow back to 3 accepted");
     TEST_CHECK(otao_all_custom(0), "after growing again zone 0 is still 255 (stale link did not revive)");
+
+    /* Stale RAM link at/past the OLD live count (as a pre-fix blob import leaves it): a grow must not revive it. */
+    seed_two_zone_pid_baseline();
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 2;
+    run_zones_post(OTAO_BODY("3", "", OTAM_Z("2", "")));
+    TEST_CHECK(s_test_ok_called && !s_test_err_called, "grow over a stale carried link accepted");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "stale carried link to slot 2 (closed before the POST) collapses to 255 on the grow");
 
     /* A zone below the live count with omitted keys keeps its live links untouched by the new-slot fill. */
     seed_two_zone_pid_baseline();
@@ -16839,6 +16877,7 @@ void run_test_zones_http(void)
     test_j7_peer_pre19_refused_on_save_tolerated_on_load();
     test_ot01_tc_source_never_names_j7_zone();
     test_ot01_import_blob_normalises_and_compare_helper_matches();
+    test_blob_import_collapses_closed_slot_links();
     test_ot01_post_j7_zone_tc_source_precheck_skipped();
     test_ot01_post_j7_link_judged_by_posted_mask();
     test_ot01_normalize_tc_j7_no_save_direct();
@@ -16914,7 +16953,7 @@ void run_test_zones_http(void)
     test_settings_source_save_reload_inheritance_round_trip();
     test_settings_source_two_and_three_zone_cycles_are_refused();
     test_import_has_cycle_thermo_count_param();
-    test_post_grow_new_slots_custom_and_unopened_link_refused();
+    test_post_grow_new_slots_custom_and_closed_link_collapses();
     test_post_closed_slot_links_collapse_to_custom();
     test_load_normalizer_collapses_closed_slot_links();
     test_topology_0_to_n_opens_slots_custom();

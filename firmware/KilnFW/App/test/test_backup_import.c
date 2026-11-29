@@ -5097,7 +5097,8 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
     const char *over_max = OTAN_BODY("\"settings_source\":3");
     const char *over_max_group = OTAN_BODY("\"settings_source_g1\":3");
 #undef OTAN_BODY
-    static const char warn[] = "WARNING: zone 1 tuning group g%u linked to zone 3, which this restore does not open; set to its own settings";
+    static const char warn_all[] = "WARNING: zone 1 all tuning groups linked to a zone that is not open on this board; restored as Custom";
+    static const char warn_g1[] = "WARNING: zone 1 Relay timing linked to a zone that is not open on this board; restored as Custom";
     char w[160];
 
     for (int configured = 0; configured < 2; configured++) {
@@ -5110,7 +5111,7 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
             TEST_CHECK(s_writes[0].settings_source[g] == ZONE_SETTINGS_SOURCE_CUSTOM, "legacy: every group stored as 255");
         }
-        snprintf(w, sizeof(w), warn, 0u);
+        snprintf(w, sizeof(w), "%s", warn_all);
         TEST_CHECK(otan_plan_has(w), "legacy: plan carries the closed-link warning");
 
         reset_stub_state();
@@ -5120,7 +5121,7 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
         ok = test_backup_import_apply(bad_group, err, sizeof(err));
         TEST_CHECK(ok, "per-group link to closed slot 2 restores");
         TEST_CHECK(s_writes[0].settings_source[1] == ZONE_SETTINGS_SOURCE_CUSTOM, "per-group: g1 stored as 255");
-        snprintf(w, sizeof(w), warn, 1u);
+        snprintf(w, sizeof(w), "%s", warn_g1);
         TEST_CHECK(otan_plan_has(w), "per-group: plan names group g1");
 
         reset_stub_state();

@@ -3003,6 +3003,7 @@ void zones_config_blob_normalize_for_compare(void *blob, size_t len)
     }
     /* One zones_cfg_t on this (8 KB worker) stack: normalise cand in place, compare to the blob's own zones. */
     uint8_t n = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cand.thermo_count;
+    zones_config_json_collapse_closed_links(cand.zones, n);
     zones_config_json_normalize_tc_source_j7(cand.zones, n);
     if (memcmp(cand.zones, (const uint8_t *)blob + offsetof(zones_cfg_t, zones), sizeof(cand.zones)) == 0) {
         return;
@@ -3074,6 +3075,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     {
     uint8_t import_thermo_count = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT
                                                                              : cand.thermo_count;
+    zones_config_json_collapse_closed_links(cand.zones, import_thermo_count);
     zones_config_json_normalize_tc_source_j7(cand.zones, import_thermo_count); /* OT-01 */
     cand.version = ZONES_CFG_VERSION; /* restamp so RAM matches the compare helper even when nvs_save returns early */
     cand.crc32 = zones_config_json_compute_crc(&cand);

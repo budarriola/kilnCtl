@@ -352,8 +352,9 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
      * the default. */
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"kilnctl_backup.json\"");
 
+    const uint8_t export_thermo_count = zones_config_get_thermo_count();
     backup_stream_printf(&s, "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":%u,\"relay_count\":%u,\"profiles\":[",
-                         BACKUP_FORMAT_VERSION, (unsigned)zones_config_get_thermo_count(),
+                         BACKUP_FORMAT_VERSION, (unsigned)export_thermo_count,
                          (unsigned)zones_config_get_relay_count());
 
     bool first_profile = true;
@@ -517,7 +518,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
                 /* A link into a closed slot (stale after a topology shrink) exports as Custom so the board's own backup
                  * restores (import collapses it the same way). */
                 if (settings_source_group[g] != ZONE_SETTINGS_SOURCE_CUSTOM &&
-                    settings_source_group[g] >= zones_config_get_thermo_count()) {
+                    settings_source_group[g] >= export_thermo_count) {
                     settings_source_group[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
                 }
             }

@@ -30,6 +30,7 @@
 // if pass 1 fully succeeded, and commits every candidate via the same
 // profiles_http_save()/zones_config_set_*() calls the UI's own pages use.
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_restore_warn_link_closed */
 #include "cfg_fs_refusal_http.h"
 #include "backup_http.h"
 #include "backup_http_internal.h"
@@ -658,10 +659,11 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 static uint8_t s_restore_warn_zone_mask;
 _Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
 static uint8_t s_restore_warn_slots_skipped;
-/* Per zone entry index: 0 = none, else 0x80 | (group << 3) | source for the first tuning-group link that pointed at a
- * closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) and was collapsed to Custom. Reset with the masks above. */
-static uint8_t s_restore_warn_link_closed[MAX31856_CHANNEL_COUNT];
-_Static_assert(SRC_GROUP_COUNT <= 16 && MAX31856_CHANNEL_COUNT <= 8, "link-warning byte packs group in bits 3..6, source in 0..2");
+/* Per zone entry index z, bit (z * SRC_GROUP_COUNT + group): that tuning-group link pointed at a closed slot
+ * (thermo_count <= link < MAX31856_CHANNEL_COUNT) and was collapsed to Custom. PSRAM: DRAM .bss budget. Reset with the
+ * masks above. */
+EXT_RAM_BSS_ATTR static uint16_t s_restore_warn_link_closed;
+_Static_assert(MAX31856_CHANNEL_COUNT * SRC_GROUP_COUNT <= 16, "link-warning mask packs one bit per zone group in 16 bits");
 
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
                                         int32_t ack_delete_count, bool ack_no_safety_processor,
@@ -1048,13 +1050,29 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
         }
     }
     for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-        uint8_t w = s_restore_warn_link_closed[z];
-        if (w & 0x80u) {
-            kiln_cfg_plan_add(plan,
-                              "WARNING: zone %u tuning group g%u linked to zone %u, which this restore does not open; "
-                              "set to its own settings",
-                              z + 1u, (unsigned)((w >> 3) & 0x0Fu), (unsigned)(w & 0x07u) + 1u);
+        static const char *const k_group_labels[SRC_GROUP_COUNT] = {"Limits", "Relay timing", "Control", "Guards",
+                                                                    "Thermocouple type"};
+        const unsigned gmask = ((unsigned)s_restore_warn_link_closed >> (z * SRC_GROUP_COUNT)) & ((1u << SRC_GROUP_COUNT) - 1u);
+        if (gmask == 0) {
+            continue;
         }
+        char names[96];
+        names[0] = '\0';
+        if (gmask == (1u << SRC_GROUP_COUNT) - 1u) {
+            snprintf(names, sizeof(names), "all tuning groups");
+        } else {
+            size_t used = 0;
+            for (unsigned g = 0; g < SRC_GROUP_COUNT; g++) {
+                if ((gmask & (1u << g)) && used < sizeof(names)) {
+                    int n = snprintf(names + used, sizeof(names) - used, "%s%s", used ? ", " : "", k_group_labels[g]);
+                    if (n > 0) {
+                        used += (size_t)n;
+                    }
+                }
+            }
+        }
+        kiln_cfg_plan_add(plan, "WARNING: zone %u %s linked to a zone that is not open on this board; restored as Custom",
+                          z + 1u, names);
     }
     if (s_restore_warn_slots_skipped > 0) {
         kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "
@@ -1256,15 +1274,15 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_resolve_topology(const char *bo
 }
 
 /* A link into a closed slot (thermo_count <= src < MAX31856_CHANNEL_COUNT) restores as Custom (one-file restore must
- * work: a shrink leaves open zones linking to the now-closed slot, and export writes the raw byte). Records the first
+ * work: a shrink leaves open zones linking to the now-closed slot, and export writes the raw byte). Records every
  * such group per zone for the plan warning. Returns the value to store. */
 static uint8_t backup_import_collapse_closed_link(uint8_t zone, uint8_t group, uint8_t src, uint8_t thermo_count)
 {
     if (src == ZONE_SETTINGS_SOURCE_CUSTOM || src < thermo_count) {
         return src;
     }
-    if (zone < MAX31856_CHANNEL_COUNT && !(s_restore_warn_link_closed[zone] & 0x80u)) {
-        s_restore_warn_link_closed[zone] = (uint8_t)(0x80u | (group << 3) | src);
+    if (zone < MAX31856_CHANNEL_COUNT && group < SRC_GROUP_COUNT) {
+        s_restore_warn_link_closed = (uint16_t)(s_restore_warn_link_closed | (1u << (zone * SRC_GROUP_COUNT + group)));
     }
     return ZONE_SETTINGS_SOURCE_CUSTOM;
 }
@@ -4696,7 +4714,7 @@ static bool backup_import_apply(const char *body, kiln_cfg_restore_mode_t mode, 
     }
     s_restore_warn_zone_mask = 0;
     s_restore_warn_slots_skipped = 0;
-    memset(s_restore_warn_link_closed, 0, sizeof(s_restore_warn_link_closed));
+    s_restore_warn_link_closed = 0;
     kiln_cfg_store_restore_topology_override(topo.apply, topo.thermo, topo.relay);
     bool ok = backup_import_apply_body(body, &topo, mode, dry_run, ack_delete_count, ack_no_safety_processor, plan,
                                        partial_write_out, err_msg, err_cap);

@@ -146,19 +146,27 @@ void zones_config_json_normalize_tc_source_j7(zone_cfg_t *zones, uint8_t thermo_
     }
 }
 
-void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const char *partition)
+void zones_config_json_collapse_closed_links(zone_cfg_t *zones, uint8_t thermo_count)
 {
-    uint8_t thermo_count = cfg->thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cfg->thermo_count;
+    if (thermo_count > MAX31856_CHANNEL_COUNT) {
+        thermo_count = MAX31856_CHANNEL_COUNT;
+    }
     /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) is stale: collapse to Custom so a
-     * later grow cannot revive it. RAM-only like the cycle collapse: persisted by the next save. */
+     * later grow cannot revive it. RAM-only: persisted by the next save. */
     for (uint8_t i = 0; i < thermo_count; i++) {
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-            uint8_t src = cfg->zones[i].settings_source[g];
+            uint8_t src = zones[i].settings_source[g];
             if (src != ZONE_SETTINGS_SOURCE_CUSTOM && src >= thermo_count && src < MAX31856_CHANNEL_COUNT) {
-                cfg->zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+                zones[i].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
             }
         }
     }
+}
+
+void zones_config_json_normalize_settings_source_cycles(zones_cfg_t *cfg, const char *partition)
+{
+    uint8_t thermo_count = cfg->thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cfg->thermo_count;
+    zones_config_json_collapse_closed_links(cfg->zones, thermo_count);
     zones_config_json_normalize_tc_source_j7(cfg->zones, thermo_count);
     /* Each of the SRC_GROUP_COUNT groups has its own, entirely independent
      * chain -- a cycle in one group says nothing about any other -- so this
