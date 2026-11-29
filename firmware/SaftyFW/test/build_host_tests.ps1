@@ -163,6 +163,8 @@ try {
         # out of update_task.c (which cannot be host-compiled) so the 64K -> 4K
         # erase-chunk change has a real behavioural test rather than only a
         # source-text scan. See update_task_erase_plan.h.
+        (Join-Path $srcDir "tasks\link_rx_drain.c"),
+        (Join-Path $testDir "test_link_rx_drain.c"),
         (Join-Path $srcDir "tasks\update_task_erase_plan.c"),
         (Join-Path $testDir "test_update_task_erase_plan.c"),
         # 2026-09-20 -- the vector-table plausibility check behind the new
@@ -524,6 +526,7 @@ try {
         (Join-Path $testDir "test_link_task_fuzz.c"),
         (Join-Path $commonSrcDir "saftyfw_image_identity.c"),
         (Join-Path $srcDir "tasks\link_frame.c"),
+        (Join-Path $srcDir "tasks\link_rx_drain.c"),
         (Join-Path $srcDir "config_store.c"),
         (Join-Path $srcDir "config_params.c"),
         (Join-Path $bootDir "crc32.c"),

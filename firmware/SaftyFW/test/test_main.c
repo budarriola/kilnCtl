@@ -66,6 +66,7 @@ void run_test_link_staging(void);
 void run_test_link_task_announce_eval(void);
 void run_test_update_task_reboot_policy(void);
 void run_test_update_task_erase_plan(void);
+void run_test_link_rx_drain(void);
 void run_test_update_task_slot_linkage(void);
 void run_test_update_task_flash_guard(void);
 void run_test_update_task_metadata_write(void);
@@ -141,6 +142,7 @@ int main(void)
     run_test_link_task_announce_eval();
     run_test_update_task_reboot_policy();
     run_test_update_task_erase_plan();
+    run_test_link_rx_drain();
     run_test_update_task_slot_linkage();
     run_test_update_task_flash_guard();
     run_test_update_task_metadata_write();

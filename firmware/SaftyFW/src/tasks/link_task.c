@@ -63,6 +63,7 @@
 #include "task_priorities.h"
 #include "watchdog_task.h"
 
+#include "link_rx_drain.h"
 #include "hal_uart_pico_internal.h"  // HAL Phase 1a: was uart_owner.h; moved+renamed to firmware/hwAbstraction/pico/uart/hal_uart_pico_internal.h
 #include "link_frame.h"
 
@@ -3614,10 +3615,8 @@ static void link_task_fn(void *arg)
 
     for (;;) {
         uint8_t rx_buf[LINK_RX_POLL_BUF];
-        size_t n = uart_owner_rx_read(rx_buf, sizeof(rx_buf));
-        for (size_t i = 0; i < n; i++) {
-            link_task_rx_process_byte(rx_buf[i]);
-        }
+        // Drain the whole ring, not one 64 B buffer: see link_rx_drain.h.
+        (void)link_rx_drain(uart_owner_rx_read, link_task_rx_process_byte, rx_buf, sizeof(rx_buf));
 
         TickType_t now = xTaskGetTickCount();
         if ((now - last_status_tx) >= pdMS_TO_TICKS(LINK_STATUS_TX_PERIOD_MS)) {

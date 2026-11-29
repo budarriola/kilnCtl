@@ -1766,8 +1766,14 @@ static void update_task_fn(void *arg)
 
     for (;;) {
         update_task_msg_t msg;
-        while (xQueueReceive(s_rx_queue, &msg, 0) == pdTRUE) {
-            update_task_dispatch(&msg);
+        // Block on the queue (wake per frame) instead of draining then sleeping
+        // a full poll period: with the sleep, only UPDATE_TASK_QUEUE_DEPTH
+        // chunks fit per 100 ms and the rest of the ESP's line-rate UPDATE_DATA
+        // stream was dropped at the zero-timeout enqueue.
+        if (xQueueReceive(s_rx_queue, &msg, pdMS_TO_TICKS(UPDATE_TASK_POLL_MS)) == pdTRUE) {
+            do {
+                update_task_dispatch(&msg);
+            } while (xQueueReceive(s_rx_queue, &msg, 0) == pdTRUE);
         }
 
         TickType_t now = xTaskGetTickCount();
@@ -1779,8 +1785,6 @@ static void update_task_fn(void *arg)
             update_task_confirm_tick();
             last_confirm_tick = now;
         }
-
-        vTaskDelay(pdMS_TO_TICKS(UPDATE_TASK_POLL_MS));
 
         watchdog_task_checkin(WATCHDOG_CHECKIN_UPDATE_TASK);
     }
