@@ -84,7 +84,6 @@
 #include "link_task_tc_type_gate.h"
 #include "snapshots.h"
 #include "sensor_reverify.h"
-#include "sensor_reverify.h"
 #include "thermo_task.h"
 #include "update_task.h" // Phase 10 -- UPDATE_BEGIN/_DATA/_END/_ABORT dispatch, see the switch below
 
@@ -2002,6 +2001,19 @@ static bool link_task_heat_is_safe_for_tc_type_change(void)
                                           CONTEXT_FLAG_HEAT_OWNER_ACTIVE);
 }
 
+// Gate for the live MAX31856 reapply itself (as opposed to the flash write above): the only
+// thing that matters is that K4 is de-energized and cannot close during the reconfigure. The
+// ESP's own firing claim (HEAT_REQUESTED/PROFILE_RUNNING) is deliberately NOT consulted: the
+// caller notes sensor_reverify FIRST, so safety_core_request_enable(true) is already refused
+// until the chip is verified, and waiting for the ESP to drop its claim would deadlock a
+// firing start (its enable is refused -> the claim never drops -> the reapply never runs).
+static bool link_task_k4_off_for_tc_type_reapply(void)
+{
+    link_task_tc_type_gate_input_t in;
+    link_task_gate_read_input(&in);
+    return link_task_tc_type_gate_reapply_ok(&in);
+}
+
 // Heat-possible predicate for config_store_write_volatile() (MED-1): the
 // exact complement of the tc_type gate, so both gates share one definition of
 // "idle and de-energized" and cannot drift. True on any doubt (K4 energized,
@@ -2031,13 +2043,15 @@ static void link_task_retry_pending_tc_type_reapply(void)
     if (!s_tc_type_reapply_pending) {
         return;
     }
-    if (!link_task_heat_is_safe_for_tc_type_change()) {
-        return; // still diverged -- try again next poll
+    // Note first: enable is refused from here on, so K4 cannot close between the check and the
+    // reconfigure. Re-noting every poll is harmless (note_gen only needs to differ from verified).
+    sensor_reverify_note();
+    if (!link_task_k4_off_for_tc_type_reapply()) {
+        return; // K4 energized (or just enabled) -- still diverged, try again next poll
     }
     log_task_log(LOG_LEVEL_WARN, "tc_type_reapply",
-                 "retry: heat now safe, re-requesting previously-skipped tc_type reapply "
+                 "retry: K4 off, re-requesting previously-skipped tc_type reapply "
                  "(thermo_task's own verify/retry loop confirms the chip picked it up)");
-    sensor_reverify_note();
     thermo_task_request_tc_type_reapply();
     (void)s_tc_type_reapply_pending_value; // carried only for future diagnostics/logging
     s_tc_type_reapply_pending = false;
@@ -2165,11 +2179,10 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
         // type_verified() and reopens the verification window while heat may
         // now be on, which this function exists specifically to prevent.
         if (tc_type_reapply_policy_should_reapply(committed.tc_type, rec.tc_type)) {
-            if (link_task_heat_is_safe_for_tc_type_change()) {
-                sensor_reverify_note();
+            sensor_reverify_note(); // before the K4 check: enable is refused from here until verified
+            if (link_task_k4_off_for_tc_type_reapply()) {
                 thermo_task_request_tc_type_reapply();
             } else {
-                sensor_reverify_note(); // diverged chip: enable stays refused until reapplied + verified
                 // 2026-09-15 Opus re-review N2: this is exactly the "flash
                 // and chip now disagree" case the review named -- the flash
                 // record already holds the new tc_type but the physical
@@ -2182,7 +2195,7 @@ static void link_task_handle_set_config(const kilnlink_frame_t *frame)
                 // divergence forever.
                 log_task_log(LOG_LEVEL_ERROR, "set_config",
                              "DIVERGED: tc_type committed to flash but chip reapply skipped "
-                             "(heat enabled) -- will retry");
+                             "(K4 energized) -- will retry");
                 s_tc_type_reapply_pending = true;
                 s_tc_type_reapply_pending_value = rec.tc_type;
             }
@@ -2962,17 +2975,16 @@ static void link_task_handle_commit_config(const kilnlink_frame_t *frame)
         // handle_set_config()'s own call above -- see that comment for why
         // the flash write's own duration makes this necessary, not redundant.
         if (tc_type_reapply_policy_should_reapply(prev_tc_type, to_write.tc_type)) {
-            if (link_task_heat_is_safe_for_tc_type_change()) {
-                sensor_reverify_note();
+            sensor_reverify_note(); // before the K4 check: enable is refused from here until verified
+            if (link_task_k4_off_for_tc_type_reapply()) {
                 thermo_task_request_tc_type_reapply();
             } else {
-                sensor_reverify_note();
                 // 2026-09-15 Opus re-review N2: see link_task_handle_set_
                 // config()'s matching comment -- same diverged-flash-vs-chip
                 // condition, same retry-until-verified fix.
                 log_task_log(LOG_LEVEL_ERROR, "commit_config",
                              "DIVERGED: tc_type committed to flash but chip reapply skipped "
-                             "(heat enabled) -- will retry");
+                             "(K4 energized) -- will retry");
                 s_tc_type_reapply_pending = true;
                 s_tc_type_reapply_pending_value = to_write.tc_type;
             }

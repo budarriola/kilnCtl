@@ -1417,8 +1417,12 @@ static void test_request_enable_gates(void)
     sensor_reverify_on_configure();
     sensor_reverify_on_sample(true);
     TEST_CHECK(!safety_core_request_enable(true), "refused after one verified sample");
+    TEST_CHECK(!safety_core_request_enable(true), "refused: second sample not yet seen");
     sensor_reverify_on_sample(true);
-    TEST_CHECK(safety_core_request_enable(false) || true, "disable is never gated");
+    TEST_CHECK(safety_core_request_enable(true), "accepted once the reconfigured channel is verified");
+    TEST_CHECK(W.energize_true_calls == 1, "verification completion lets exactly one energize through");
+    TEST_CHECK(safety_core_request_enable(false), "disable is never gated");
+    W.energize_true_calls = 0;
     sensor_reverify_reset_for_test();
 
     W.update_active = true;

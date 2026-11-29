@@ -142,6 +142,31 @@ void run_test_link_task_tc_type_gate(void)
     in.any_current_present = true;
     TEST_CHECK(!decide(&in), "current-sense presence refuses even with every ESP-reported signal clean");
 
+    // reapply_ok(): K4-off gate for the live MAX31856 reapply. ESP heat claims do NOT block it
+    // (that was the firing-start deadlock); an energized/just-enabled K4 or Pico-local heat does.
+    in = safe_baseline();
+    in.context_flags = (uint8_t)(TEST_FLAG_HEAT_REQUESTED | TEST_FLAG_PROFILE_RUNNING | TEST_FLAG_HEAT_OWNER_ACTIVE);
+    TEST_CHECK(link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: ESP heat claims alone do not block (deadlock fix)");
+    in.context_ever_received = false;
+    in.degraded_no_context = true;
+    TEST_CHECK(link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: missing/stale ESP context alone does not block");
+    in = safe_baseline();
+    in.relay_energized = true;
+    TEST_CHECK(!link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: K4 energized blocks");
+    in = safe_baseline();
+    in.enable_ever_seen = true;
+    in.enable_age_ms = LINK_TASK_TC_TYPE_GATE_ENABLE_RECENT_SAFE_WINDOW_MS - 1u;
+    TEST_CHECK(!link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: enable accepted inside the settle window blocks");
+    in.enable_age_ms = LINK_TASK_TC_TYPE_GATE_ENABLE_RECENT_SAFE_WINDOW_MS;
+    TEST_CHECK(link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: enable at the settle window is accepted");
+    in = safe_baseline();
+    in.relay_on_continuous = true;
+    TEST_CHECK(!link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: relay on-time blocks");
+    in = safe_baseline();
+    in.any_current_present = true;
+    TEST_CHECK(!link_task_tc_type_gate_reapply_ok(&in), "reapply_ok: current present blocks");
+    TEST_CHECK(!link_task_tc_type_gate_reapply_ok(NULL), "reapply_ok(NULL) fails closed");
+
     // NULL input: fail closed, never crash.
     TEST_CHECK(!link_task_tc_type_gate_decide(NULL, TEST_FLAG_HEAT_REQUESTED,
                                                TEST_FLAG_PROFILE_RUNNING,

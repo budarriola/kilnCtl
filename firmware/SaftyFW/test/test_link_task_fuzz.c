@@ -27,6 +27,7 @@
 #include "link_task.c"
 
 #include "trip_seq.h"
+#include "sensor_reverify.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -88,9 +89,16 @@ bool safety_core_request_enable(bool enable)
 bool safety_core_request_clear_trip(bool bound, uint8_t seq) { (void)bound; (void)seq; g_clear_trip_requests++; return true; }
 bool safety_core_request_test_trip(void) { return true; }
 bool update_task_transfer_active(void) { return false; }
-uint32_t safety_core_ms_since_last_enable_true_request(bool *ever) { if (ever) { *ever = false; } return 0; }
+static bool g_enable_ever_seen;
+static uint32_t g_enable_age_ms;
+uint32_t safety_core_ms_since_last_enable_true_request(bool *ever)
+{
+    if (ever) { *ever = g_enable_ever_seen; }
+    return g_enable_age_ms;
+}
 void safety_core_set_tc_type_apply_in_progress(bool b) { (void)b; }
-void safety_core_get_output_status(bool *r, bool *h) { if (r) { *r = false; } if (h) { *h = false; } }
+static bool g_relay_energized;
+void safety_core_get_output_status(bool *r, bool *h) { if (r) { *r = g_relay_energized; } if (h) { *h = false; } }
 void safety_core_get_diag_status(safety_trip_t *t, bool *w, uint8_t *s, uint16_t *m)
 {
     *t = SAFETY_TRIP_NONE; *w = false; *s = 0; *m = 0;
@@ -978,6 +986,10 @@ static void commit_reset(void)
     g_pers_tc = g_cur_tc = 0;
     g_last_tx_len = 0;
     s_tc_type_reapply_pending = false;
+    sensor_reverify_reset_for_test();
+    g_relay_energized = false;
+    g_enable_ever_seen = false;
+    g_enable_age_ms = 0;
     memset(&g_last_cand, 0, sizeof(g_last_cand));
 }
 
@@ -1068,8 +1080,10 @@ static void scenario_commit_config(void)
     CHECK(g_last_cand.calibration_missing, "required no-safe-default fields unset: calibration_missing stays true");
 
     // 4. Accepted with tc_type change while heat is NOT provably safe (no context
-    //    ever received): reapply is deferred and the pending retry is armed.
+    //    ever received) AND K4 is energized: reapply is deferred and the pending retry is armed.
+    //    (K4 off would reapply immediately now: the reapply gate is the Pico's own K4 state.)
     commit_reset();
+    g_relay_energized = true;
     stage_u8(0x0105u, 4);
     g_cur_tc = 0;
     g_wex_ret = true;
@@ -1386,6 +1400,141 @@ static void scenario_reboot_rollback(void)
     s_peer_announce.version = saved_announce_version;
 }
 
+// --- sensor_reverify wiring (400b385f5 review) -------------------------------------
+
+static void send_set_config_tc(uint8_t tc)
+{
+    kilnlink_set_config_t m = { tc };
+    uint8_t p[KILNLINK_SET_CONFIG_LEN];
+    kilnlink_set_config_status_t st;
+    size_t n = kilnlink_set_config_encode(&m, p, sizeof(p), &st);
+    send_esp(p, (uint8_t)n);
+}
+
+static void fresh_context(uint8_t flags)
+{
+    s_context_lock = (SemaphoreHandle_t)1;
+    s_degraded_no_context = false;
+    g_any_current_present = false;
+    uint8_t cp[15 + 14 * 12];
+    uint8_t cn = build_context(cp, (uint8_t)(CONTEXT_FLAG_CONTEXT_VALID | flags), 41, 1);
+    send_esp(cp, cn);
+}
+
+static void scenario_reverify_wiring(void)
+{
+    config_store_record_t def;
+    config_store_default(&def);
+    uint8_t same = def.tc_type;
+    uint8_t diff = (uint8_t)((same == 4) ? 5 : 4);
+
+    // (a) negatives: no tc_type change => the latch is never noted.
+    commit_reset();
+    stage_u8(0x0105u, same);
+    {
+        float f = 800.0f;
+        uint8_t b[4];
+        memcpy(b, &f, 4);
+        send_set_param(0x0104u, KILNLINK_PARAM_TYPE_F32, b, 4);
+    }
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_wex_calls == 1, "reverify(a): commit with abs_max edit reached the write, calls=%d", g_wex_calls);
+    CHECK(!sensor_reverify_pending(), "reverify(a): commit_config without tc_type change never notes the latch");
+    CHECK(g_tc_reapply == 0, "reverify(a): no reapply either");
+
+    commit_reset();
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(same);
+    CHECK(g_wex_calls == 1, "reverify(a): set_config same type reached the write, calls=%d", g_wex_calls);
+    CHECK(!sensor_reverify_pending() && g_tc_reapply == 0, "reverify(a): set_config with unchanged tc_type never notes the latch");
+
+    commit_reset();
+    stage_u8(0x0105u, same);
+    g_cur_tc = same;
+    g_wvol_ret = true;
+    send_cmd1(KILNLINK_APPLY_CONFIG_VOLATILE_CMD);
+    CHECK(g_wvol_calls == 1 && !sensor_reverify_pending() && g_tc_reapply == 0,
+          "reverify(a): volatile install with unchanged tc_type never notes the latch");
+
+    commit_reset();
+    g_wex_ret = true;
+    send_ct_cal(1, 1, 2.0f, 0.5f);
+    CHECK(g_wex_calls == 1 && !sensor_reverify_pending(), "reverify(a): SET_CT_CAL never notes the latch");
+    send_ceiling(1200.0f);
+    CHECK(!sensor_reverify_pending(), "reverify(a): ceiling never notes the latch");
+
+    // (a)/(d) positives: a real change notes it on every path, and the reapply is requested.
+    commit_reset();
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(sensor_reverify_pending(), "reverify: commit_config tc_type change notes the latch");
+
+    commit_reset();
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(diff);
+    CHECK(sensor_reverify_pending(), "reverify: set_config tc_type change notes the latch");
+
+    // (d) volatile install incl. first commissioning (unset -> set) while heat is possible.
+    commit_reset();
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wvol_ret = true;
+    send_cmd1(KILNLINK_APPLY_CONFIG_VOLATILE_CMD);
+    CHECK(sensor_reverify_pending(), "reverify(d): volatile tc_type change notes the latch");
+    CHECK(g_tc_reapply == 1, "reverify(d): volatile tc_type change requests the reapply, got %d", g_tc_reapply);
+
+    // Deadlock fix: the ESP has asked for heat (firing start) but K4 is still off.
+    commit_reset();
+    fresh_context((uint8_t)(CONTEXT_FLAG_HEAT_REQUESTED | CONTEXT_FLAG_PROFILE_RUNNING));
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_wex_heat_safe == 0, "deadlock: ESP heat claim makes the flash-write gate unsafe");
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending,
+          "deadlock: commit_config reapplies while K4 is off despite the ESP heat claim (reapply=%d pending=%d)",
+          g_tc_reapply, (int)s_tc_type_reapply_pending);
+    CHECK(sensor_reverify_pending(), "deadlock: enable stays refused until verified");
+
+    commit_reset();
+    fresh_context((uint8_t)(CONTEXT_FLAG_HEAT_REQUESTED | CONTEXT_FLAG_PROFILE_RUNNING));
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_set_config_tc(diff);
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending && sensor_reverify_pending(),
+          "deadlock: set_config reapplies while K4 is off despite the ESP heat claim");
+
+    // Fail closed: K4 energized => no reapply, latch noted, retry armed; retry waits, then runs.
+    commit_reset();
+    fresh_context(CONTEXT_FLAG_HEAT_REQUESTED);
+    g_relay_energized = true;
+    stage_u8(0x0105u, diff);
+    g_cur_tc = same;
+    g_wex_ret = true;
+    send_cmd1(KILNLINK_COMMIT_CONFIG_CMD);
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending && sensor_reverify_pending(),
+          "K4 energized: no reapply, retry armed, enable refused");
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending, "K4 still energized: retry keeps waiting");
+    g_relay_energized = false;
+    g_enable_ever_seen = true;
+    g_enable_age_ms = 10;
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 0 && s_tc_type_reapply_pending, "enable accepted <2s ago: retry keeps waiting");
+    g_enable_age_ms = LINK_TASK_TC_TYPE_GATE_ENABLE_RECENT_SAFE_WINDOW_MS;
+    link_task_retry_pending_tc_type_reapply();
+    CHECK(g_tc_reapply == 1 && !s_tc_type_reapply_pending,
+          "K4 off and settled: retry runs the reapply despite the ESP heat claim");
+    CHECK(sensor_reverify_pending(), "latch still pending until thermo_task verifies");
+    commit_reset();
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1413,6 +1562,7 @@ int main(void)
     scenario_update_routing();
     scenario_commit_config();
     scenario_apply_config_volatile();
+    scenario_reverify_wiring();
     scenario_set_ct_cal();
     CHECK(!g_wex_ret, "set_ct_cal scenario leaves the accepting config-write fake reset (LOW-5)");
     scenario_ceiling_and_clock();

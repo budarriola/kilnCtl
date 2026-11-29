@@ -68,6 +68,13 @@ bool link_task_tc_type_gate_heat_possible(const link_task_tc_type_gate_input_t *
                                            uint8_t context_flag_profile_running,
                                            uint8_t context_flag_heat_owner_active);
 
+// Gate for the live MAX31856 reapply (not the flash write): true only when K4 is de-energized
+// and cannot be mid-close (no energized relay, no REQUEST_ENABLE(true) within the settle
+// window, no relay on-time, no current). The ESP context flags are NOT consulted: the caller
+// notes the sensor_reverify latch first, which refuses any new enable, so an ESP that has
+// merely requested heat cannot energize K4 during the reconfigure. NULL -> false.
+bool link_task_tc_type_gate_reapply_ok(const link_task_tc_type_gate_input_t *in);
+
 #ifdef __cplusplus
 }
 #endif

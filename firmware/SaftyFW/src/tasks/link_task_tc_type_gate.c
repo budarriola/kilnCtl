@@ -67,3 +67,20 @@ bool link_task_tc_type_gate_heat_possible(const link_task_tc_type_gate_input_t *
     return !link_task_tc_type_gate_decide(in, context_flag_heat_requested, context_flag_profile_running,
                                           context_flag_heat_owner_active);
 }
+
+bool link_task_tc_type_gate_reapply_ok(const link_task_tc_type_gate_input_t *in)
+{
+    if (in == NULL) {
+        return false;
+    }
+    if (in->relay_energized) {
+        return false;
+    }
+    if (in->enable_ever_seen && in->enable_age_ms < LINK_TASK_TC_TYPE_GATE_ENABLE_RECENT_SAFE_WINDOW_MS) {
+        return false;
+    }
+    if (in->relay_on_continuous || in->any_current_present) {
+        return false;
+    }
+    return true;
+}

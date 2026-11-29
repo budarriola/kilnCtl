@@ -36,6 +36,7 @@
 #include "../src/safety_guards.h"
 #include "../src/tasks/tick_timing.h"
 #include "../src/tasks/thermo_task.h"
+#include "../src/tasks/sensor_reverify.h"
 
 #define TEST_CS_GPIO    11u
 #define TEST_FAULT_GPIO 12u
@@ -642,6 +643,63 @@ static void test_snapshot_stamped_from_hardware_timer(void)
                "timestamp_ms carries the hardware-timer clock, not the tick-derived one");
 }
 
+// sensor_reverify wiring in the REAL thermo_task loop (400b385f5 review).
+static void test_reverify_wiring(void)
+{
+    TEST_SECTION("thermo_task loop -- sensor_reverify wiring (configure BEFORE sample counting)");
+    // (b) forced reapply path: configure() must be preceded by on_configure(), else the latch
+    // can never settle (cfg_gen stays behind note_gen).
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x23u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[4] = { good_step(100.0f), good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 4);
+        TEST_CHECK(s_out[3].valid, "precondition: reapplied channel publishes valid samples");
+        TEST_CHECK(!sensor_reverify_pending(),
+                   "forced reapply: on_configure runs before configure, 2 verified samples settle the latch");
+    }
+    // (b) nothing configured after the note => stays pending however many samples arrive.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        step_t steps[4] = { good_step(100.0f), good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 4);
+        TEST_CHECK(sensor_reverify_pending(), "no configure since the note: latch never settles from old-config samples");
+    }
+    // (c) samples that are not valid+verified must not count: faulted samples after a reapply.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x23u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[4] = { sr_step(100.0f, 0x01u), sr_step(100.0f, 0x01u), sr_step(100.0f, 0x01u),
+                            sr_step(100.0f, 0x01u) };
+        run_steps(steps, 4);
+        TEST_CHECK(!s_out[3].valid, "precondition: faulted samples are invalid");
+        TEST_CHECK(sensor_reverify_pending(), "invalid samples never count toward verification");
+    }
+    // (c) reapply whose CR1 readback mismatches: unverified, never settles.
+    {
+        setup_chip(true);
+        sensor_reverify_reset_for_test();
+        sensor_reverify_note();
+        uint8_t readback[2] = { 0x00u, 0x00u };
+        (void)fake_spi_script_rx(max31856_spi_device_for_test(), readback, sizeof(readback));
+        thermo_task_request_tc_type_reapply();
+        step_t steps[3] = { good_step(100.0f), good_step(100.0f), good_step(100.0f) };
+        run_steps(steps, 3);
+        TEST_CHECK(sensor_reverify_pending(), "unverified CR1 readback never settles the latch");
+    }
+    sensor_reverify_reset_for_test();
+}
+
 void run_test_thermo_task_faults(void)
 {
     test_healthy_baseline();
@@ -659,4 +717,5 @@ void run_test_thermo_task_faults(void)
     test_stale_publish_never_reads_good();
     test_stuck_reading_documented();
     test_snapshot_stamped_from_hardware_timer();
+    test_reverify_wiring();
 }

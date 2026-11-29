@@ -30,6 +30,7 @@
 /* Bounded settle after the sweep forces relays off, before the CT-map commit: the Pico refuses a
  * durable write while ARMED until its 2 s enable-recent window has passed. Once, this task only. */
 #define ZONE_SWEEP_COMMIT_SETTLE_MS 5000u
+#define ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS 200u
 
 /* opus review finding (LOW): zone_sweep_task_record_ct_channels()'s summed-
  * topology unmeasured path packs zone index zi into a uint8_t bitmask
@@ -2164,7 +2165,17 @@ static void zone_sweep_task(void *arg)
          * This is not a heat claim: the sweep's relay_authority claim does not feed the
          * Pico's HEAT_OWNER_ACTIVE flag, and it stays held through the pushes so a profile
          * or autotune cannot start between them. */
-        vTaskDelay(pdMS_TO_TICKS(ZONE_SWEEP_COMMIT_SETTLE_MS));
+        /* Sliced so an operator abort during the settle is honoured within ~200 ms. */
+        for (uint32_t waited_ms = 0u; waited_ms < ZONE_SWEEP_COMMIT_SETTLE_MS && !s_sweep.abort_requested;
+             waited_ms += ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS) {
+            vTaskDelay(pdMS_TO_TICKS(ZONE_SWEEP_COMMIT_SETTLE_SLICE_MS));
+        }
+        if (s_sweep.abort_requested) {
+            /* Aborted while settling: derive and push nothing (same as an abort mid-run). */
+            strncpy((char *)s_sweep.reason, "aborted", sizeof(s_sweep.reason) - 1);
+            s_sweep.reason[sizeof(s_sweep.reason) - 1] = ' ';
+            s_sweep.state = ZONE_SWEEP_ABORTED;
+        } else {
         /* M12: only a run that finished every zone gets to write the CT map.
          * An aborted or failed sweep has measured some zones and not others,
          * and a partial pass cannot see the two-zones-one-channel conflict
@@ -2209,6 +2220,7 @@ static void zone_sweep_task(void *arg)
          * finish. The push runs entirely with the relays off either way; it
          * is only the moment the page is TOLD the run is over that moves. */
         s_sweep.state = ZONE_SWEEP_DONE;
+        }
     }
     /* Null the stack-margin handle slot BEFORE giving up the heat claim and
      * dropping s_sweep.active: either of those lets a new POST
