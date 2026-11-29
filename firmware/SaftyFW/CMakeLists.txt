@@ -181,6 +181,8 @@ set(SAFTYFW_APP_SOURCES
     src/tasks/log_task.c
     src/tasks/tx_watermark.c
     src/tasks/update_task.c
+    # Persistent flash lockout task (strong get_flash_safety_helper): fixes Pico OTA erase heap exhaustion.
+    src/flash_lockout.c
     # 2026-09-09 -- the pure ARMED/TRANSFER_ACTIVE decision table behind
     # update_task_reboot_allowed(), split out so it can be host-compiled and
     # behaviourally tested (see update_task_reboot_policy.h for why).

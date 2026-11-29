@@ -352,3 +352,7 @@ windows on change.
 meaning, and so does an increase. (The one thing this design cannot detect is a
 reboot that happens to reproduce the same byte — a 1-in-256 collision — but that
 is an accepted property of a change-detector, not evidence of a defect here.)
+
+## Confirmed root cause (2026-11-29)
+
+Root cause confirmed on the bench 2026-11-29 (not yet verified on hardware after the fix): the RP2040 reset is a malloc failure, not a stalled feed. Boot reason 0x12 = WATCHDOG | MALLOC_FAILED. pico-sdk `flash_safe_execute()` (FreeRTOS SMP helper) creates and deletes a 'flash lockout' task (256 words + TCB, ~1.2 KB) on the other core for every call, and that memory returns to the heap only when the idle task cleans up; the 4 KB-per-call erase loop exhausts the 56 KB heap after ~9 sectors (heap_4 free pinned at 10928 B). Fix: `firmware/SaftyFW/src/flash_lockout.c` overrides the weak `get_flash_safety_helper()` with one persistent, statically allocated lockout task per core, created once at boot. Needs a hardware OTA run to close.

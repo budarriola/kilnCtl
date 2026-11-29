@@ -21,6 +21,7 @@
 
 #include "pico/stdlib.h"
 
+#include "flash_lockout.h"
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -580,6 +581,10 @@ int main(void)
         }                                    \
     } while (0)
 
+    // Persistent per-core flash lockout tasks (static; see flash_lockout.c).
+    if (!flash_lockout_init()) {
+        console_uart_puts("SaftyFW: flash_lockout_init failed\r\n");
+    }
     SAFTYFW_START_TASK(WATCHDOG_CHECKIN_RELAY_OWNER, relay_owner_start());
     SAFTYFW_START_TASK(SAFTYFW_START_BIT_WATCHDOG_TASK, watchdog_task_start());
     SAFTYFW_START_TASK(WATCHDOG_CHECKIN_SAFETY_CORE, safety_core_start());
