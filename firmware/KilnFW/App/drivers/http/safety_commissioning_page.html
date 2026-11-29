@@ -327,10 +327,10 @@ processor is never told and does not enforce it. The safety relay does not offer
          commit attempt (see gSetWriteWindowBanner()); this initial text is
          only shown before the first attempt. -->
     <div id="gWriteWindow" class="writewindow ww-unknown">Write window: unknown until you try to save.</div>
-    <p class="hint">Config writes are refused unless the safety processor's relay owner is still
-    in its ~60&nbsp;second boot-grace window. You can fill in every answer below at any time --
-    the values are only staged in this browser tab. The commit step at the end tells you if the
-    write window is closed and walks you through reopening it (power-cycle the safety processor).</p>
+    <p class="hint">Config writes are accepted whenever heat is off (relay de-energized and no
+    firing or autotune running). They are refused while heat is on or a run is active. You can fill
+    in every answer below at any time -- the values are only staged in this browser tab. The commit
+    step at the end tells you if the write was refused and why.</p>
     <p id="gLoadFailedMsg" class="hint guard-disabled" hidden></p>
     <div class="gnav"><button type="button" id="gStartBtn" onclick="gStart()">Start</button></div>
   </div>
@@ -2162,7 +2162,7 @@ function gRenderPreflight(data) {
  * whenever the operator does power-cycle the processor, a retry lands inside
  * the window rather than after it. The banner states only what is actually
  * known -- the write was refused because the processor is ARMED, the
- * operator needs to power-cycle it, and retries are in progress -- never a
+ * operator must get heat off (2026-11-29: no power-cycle needed), and retries are in progress -- never a
  * countdown of a window this code cannot observe opening or closing. */
 var gRetryTimer = null;
 var gRetryCount = 0;
@@ -2248,8 +2248,8 @@ function gStartWriteWindowRetry(reason) {
   gRetryCount++;
   if (gRetryCount > GRETRY_MAX_ATTEMPTS) {
     msg.textContent = 'Still refused after ' + GRETRY_MAX_ATTEMPTS + ' attempts: ' + reason +
-      '. If the safety processor has not been power-cycled, do so now, then press ' +
-      '"Stage & commit" again once it has finished booting.';
+      '. Config writes need heat off: stop any firing or autotune and wait for the ' +
+      'relay to open, then press "Stage & commit" again.';
     gSetWriteWindowBanner('ww-armed', 'Write window closed -- ' + reason);
     gRetryCount = 0;
     return;
@@ -2259,11 +2259,11 @@ function gStartWriteWindowRetry(reason) {
   // State only what is known: the write was refused because the processor is
   // ARMED, and retries are being attempted in case the operator power-cycles
   // it (or already has, and GRACE just hasn't caught this attempt yet).
-  msg.textContent = 'Refused: ' + reason + '. Power-cycle the safety processor now if you have not ' +
-    'already -- retrying automatically (attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + ').';
+  msg.textContent = 'Refused: ' + reason + '. Config writes need heat off (no firing or autotune, relay open) -- ' +
+    'retrying automatically (attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + ').';
   gSetWriteWindowBanner('ww-waiting', 'Refused (ARMED) -- retrying every ' + GRETRY_INTERVAL_S +
-    's, attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + '. Power-cycle the safety processor ' +
-    'if you have not already.');
+    's, attempt ' + gRetryCount + '/' + GRETRY_MAX_ATTEMPTS + '. Config writes need heat off ' +
+    '(no firing or autotune running).');
   if (gRetryTimer) clearTimeout(gRetryTimer);
   gRetryTimer = setTimeout(function () {
     gRetryTimer = null;

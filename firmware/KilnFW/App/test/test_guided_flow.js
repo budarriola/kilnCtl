@@ -206,12 +206,12 @@ function assertNotIncludes(haystack, needle, label) {
 
 // ---- Test 1: gCommit() against a REJECTED commit answered with HTTP 200 --
 // This is the exact case from the task: {"ok":false,"reason":"commit
-// rejected: relay is ARMED -- config writes are refused while ARMED"}.
+// rejected: relay is ARMED -- config writes are refused while ARMED and heat is not confirmed off"}.
 // Before the fix, gCommit() branched on res.ok (the HTTP status, which is
 // true/200 here) and rendered success. After the fix it must read the
 // parsed body's own ok field and report failure.
 (function testArmedRejectionOver200() {
-  const armedReason = 'commit rejected: relay is ARMED -- config writes are refused while ARMED';
+  const armedReason = 'commit rejected: relay is ARMED -- config writes are refused while ARMED and heat is not confirmed off';
   const ctx = loadPageScript(makeFetch((url, opts) => {
     if (url === '/api/safety/commissioning' && opts && opts.method === 'POST') {
       return { ok: true, status: 200, body: { ok: false, reason: armedReason } };

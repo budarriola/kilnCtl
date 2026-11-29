@@ -1264,6 +1264,7 @@ on a later tick). 378/378 host checks pass.
 - [x] E-stop release is honored as a *precondition* for `CLEAR_TRIP` to (`safety_guards_try_clear()` retests via the E-stop check, `safety_guards.c:524-525`)
       succeed on an S7 trip (release alone does not clear it -- see section 6's
       2026-08-27 correction)
+- Owner decision 2026-11-29: durable config writes (full record, ceiling raises, erase-needing) are accepted while ARMED when heat is safe (K4 de-energized per the Pico's own check AND the ESP reports no firing/autotune); refused while heat is possible (HR-02 unchanged). Supersedes "config writes are refused while ARMED".
 - [x] GRACE state evaluates and reports but never energizes K4 (`RELAY_OWNER_CMD_ENERGIZE` only writes GPIO6 high when `s_state == RELAY_OWNER_STATE_ARMED`, `relay_owner.c:90-108`)
 - [x] Context-consuming guards go **inactive** on stale context, never pessimistic (`link_task.c:1278-1286`: accumulators reset when `context_valid` goes false)
 - [x] Correlation windows reset via the staleness path (`context_valid` going false) on any ESP reboot slow enough to matter; direct `boot_id`-change wiring was examined and deliberately rejected as it would only loosen guards (`link_task.c:1271-1298`)

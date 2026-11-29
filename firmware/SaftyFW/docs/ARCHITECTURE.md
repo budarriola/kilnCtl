@@ -405,11 +405,18 @@ So `config_store` cannot simply call `flash_range_erase()`:
   comfortably inside the **1 s watchdog**, but not inside a 10 ms task deadline.
   `watchdog_task` must not be the thing that is blocked.
 
-**`SAFETY_MODEL.md`'s "config writes are refused while ARMED" is therefore not
-only a safety rule, it is a platform requirement.** GPIO state persists across a
-flash operation, so K4 stays de-energized throughout — but a write during a
-firing would stall the guard evaluation for tens of milliseconds, which is
-exactly the moment not to.
+**Config writes while ARMED (owner decision 2026-11-29, supersedes "refused
+while ARMED").** A write during a firing would stall the guard evaluation for
+tens of milliseconds (up to ~400 ms for an erase), which is exactly the moment
+not to. So a durable write (full record, ceiling raise, erase-needing) is
+accepted while ARMED exactly when heat is safe: the Pico's own K4 state is
+de-energized, no enable request is recent, and the ESP's context frame reports
+no heat owner / profile / autotune (`link_task_heat_is_safe_for_tc_type_change()`
+-> `config_store_write_ex(heat_safe)`). An erase additionally re-checks the
+heat-possible probe immediately before the flash lockout; REQUEST_ENABLE is
+handled on the same link task, and core 1 (relay owner) is locked out for the
+erase itself, so K4 cannot energize mid-erase. Otherwise (heat on, or heat state
+unknown) the write is refused as before (HR-02). No protocol change.
 
 ### Never erase/program flash that overlaps the running image (2026-09-21)
 

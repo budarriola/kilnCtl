@@ -513,6 +513,13 @@ and safe — change one only with a measurement in hand."*
 
 ## 5. The write window — the workflow constraint, not a detail
 
+> **Superseded 2026-11-29 (owner decision).** The Pico now accepts durable config
+> commits while ARMED whenever heat is off (K4 de-energized per the Pico's own
+> check, and the ESP reports no firing/autotune). The boot-GRACE-only window
+> described below no longer applies; refusals now mean heat is on or a run is
+> active, and the page tells the operator to stop it rather than power-cycle.
+> The text below is kept as history.
+
 **The fact:** `config_store_write()` refuses whenever the relay owner is ARMED
 (`config_store_flash.c:279`, via `config_store_decide_write()`). ARMED is the
 steady state ~60 s after Pico boot (`startup_grace_s`). So today the only write

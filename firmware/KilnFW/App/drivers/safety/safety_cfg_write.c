@@ -375,7 +375,7 @@ static const char *commit_reject_reason_words(uint8_t reason)
     switch (reason) {
     case KILNLINK_COMMIT_CONFIG_REJECT_RANGE: return "value out of range";
     case KILNLINK_COMMIT_CONFIG_REJECT_CONTRADICTION: return "contradicts another staged field";
-    case KILNLINK_COMMIT_CONFIG_REJECT_ARMED: return "relay is ARMED -- config writes are refused while ARMED";
+    case KILNLINK_COMMIT_CONFIG_REJECT_ARMED: return "relay is ARMED -- config writes are refused while ARMED and heat is not confirmed off";
     case KILNLINK_COMMIT_CONFIG_REJECT_STORAGE: return "the safety processor's flash write failed";
     /* 2026-09-15 (Opus adversarial re-review, F1): these two reject reasons
      * (link_task.c's tc_type heat-safety gate) existed on the wire since
