@@ -654,12 +654,12 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
 // care may pass NULL.
 /* OT-01 restore warnings (owner 2026-11-28): a backup restores prior state, so a legacy zone thermo_mask (0 or several
  * channels) and a kiln slot with thermo_count 0 do not refuse the restore. They are reported instead: bit i of
- * s_restore_warn_zone_mask is zone entry index i (pass 1), s_restore_warn_slots_skipped counts skipped slot packages.
+ * s_restore_warn_zone_mask is zone index i = zc->index (pass 1), s_restore_warn_slots_skipped counts skipped slot packages.
  * Reset by backup_import_apply(); one restore runs at a time (s_backup_restore_in_flight). */
 static uint8_t s_restore_warn_zone_mask;
 _Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
 static uint8_t s_restore_warn_slots_skipped;
-/* Per zone entry index z, bit (z * SRC_GROUP_COUNT + group): that tuning-group link pointed at a closed slot
+/* Per zone index z (zc->index), bit (z * SRC_GROUP_COUNT + group): that tuning-group link pointed at a closed slot
  * (thermo_count <= link < MAX31856_CHANNEL_COUNT) and was collapsed to Custom. PSRAM: DRAM .bss budget. Reset with the
  * masks above. */
 EXT_RAM_BSS_ATTR static uint16_t s_restore_warn_link_closed;
@@ -1051,28 +1051,38 @@ static BACKUP_IMPORT_NOINLINE void backup_import_plan_add_warnings(kiln_cfg_plan
     }
     for (unsigned z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         static const char *const k_group_labels[SRC_GROUP_COUNT] = {"Limits", "Relay timing", "Control", "Guards",
-                                                                    "Thermocouple type"};
+                                                                    "TC type"};
         const unsigned gmask = ((unsigned)s_restore_warn_link_closed >> (z * SRC_GROUP_COUNT)) & ((1u << SRC_GROUP_COUNT) - 1u);
         if (gmask == 0) {
             continue;
         }
-        char names[96];
+        /* Worst case (4 groups) "Relay timing, Control, Guards and TC type" = 41 chars + NUL; with the 17 B
+         * "WARNING: zone N: " prefix and 76 B tail the line is 134 B <= KILN_CFG_PLAN_LINE_MAX. */
+        char names[48];
         names[0] = '\0';
-        if (gmask == (1u << SRC_GROUP_COUNT) - 1u) {
-            snprintf(names, sizeof(names), "all tuning groups");
+        unsigned ngroups = 0;
+        for (unsigned g = 0; g < SRC_GROUP_COUNT; g++) {
+            ngroups += (gmask >> g) & 1u;
+        }
+        if (ngroups == SRC_GROUP_COUNT) {
+            snprintf(names, sizeof(names), "all tuning");
         } else {
             size_t used = 0;
+            unsigned seen = 0;
             for (unsigned g = 0; g < SRC_GROUP_COUNT; g++) {
-                if ((gmask & (1u << g)) && used < sizeof(names)) {
-                    int n = snprintf(names + used, sizeof(names) - used, "%s%s", used ? ", " : "", k_group_labels[g]);
-                    if (n > 0) {
-                        used += (size_t)n;
-                    }
+                if (!(gmask & (1u << g))) {
+                    continue;
+                }
+                seen++;
+                const char *sep = seen == 1 ? "" : (seen == ngroups ? " and " : ", ");
+                int n = snprintf(names + used, sizeof(names) - used, "%s%s", sep, k_group_labels[g]);
+                if (n > 0 && used + (size_t)n < sizeof(names)) {
+                    used += (size_t)n;
                 }
             }
         }
-        kiln_cfg_plan_add(plan, "WARNING: zone %u %s linked to a zone that is not open on this board; restored as Custom",
-                          z + 1u, names);
+        kiln_cfg_plan_add(plan, "WARNING: zone %u: %s settings were linked to a zone this board does not open; "
+                                "restored as Custom", z + 1u, names);
     }
     if (s_restore_warn_slots_skipped > 0) {
         kiln_cfg_plan_add(plan, "WARNING: %u saved kiln config(s) in the backup have no zones (thermo_count 0) and were "

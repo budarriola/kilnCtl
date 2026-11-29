@@ -1375,6 +1375,37 @@ static void test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram(void)
     TEST_CHECK(zones_config_persisted_equals_ram(), "persisted_equals_ram true despite the stale link in flash");
 }
 
+// Blob import with a stale link into a closed slot, saving enabled: the persisted file holds 255 too.
+static void test_blob_import_collapse_persists_with_saving_enabled(void)
+{
+    TEST_SECTION("import_blob (saving enabled): closed-slot link collapses to Custom and the saved file holds 255");
+    reset_all();
+    TEST_CHECK(cfg_fs_init(SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    prime_rev_to_zero();
+    zones_cfg_t *c = malloc(sizeof(*c));
+    fill_valid_cfg(c, "cl", 5.0f);
+    c->version = ZONES_CFG_VERSION;
+    c->thermo_count = 2;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++)
+        for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) c->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+    c->zones[0].thermo_mask = 1;
+    c->zones[1].thermo_mask = 2;
+    c->zones[0].settings_source[SRC_GROUP_LIMITS] = 2; /* closed slot at count 2 */
+    c->crc32 = zones_config_json_compute_crc(c);
+    char reason[128] = {0};
+    TEST_CHECK(zones_config_import_blob(c, sizeof(*c), reason, sizeof(reason)), "stale-link blob imports");
+    free(c);
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM, "RAM holds 255");
+    TEST_CHECK(nvs_save() == ESP_OK, "save");
+    TEST_CHECK(zones_config_persisted_equals_ram(), "persisted equals RAM");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    bool found = false, valid = false;
+    (void)nvs_load(&found, &valid);
+    TEST_CHECK(found && valid, "saved file loads");
+    TEST_CHECK(s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "persisted file holds 255, not the stale link");
+}
+
 // ---------------------------------------------------------------------
 // POST /api/cfgfs/file content gate (audit M7): cfgfs_file_check_write().
 // ---------------------------------------------------------------------
@@ -1707,6 +1738,7 @@ void run_test_zones_config_cfg_fs(void)
     test_cfgfs_file_post_validation();
     test_save_persists_locked_snapshot();
     test_ot01_stale_j7_tc_link_loads_and_persisted_equals_ram();
+    test_blob_import_collapse_persists_with_saving_enabled();
     test_save_crc_writeback_skipped_when_ram_changed();
     test_partition_absent_falls_through_to_nvs_only();
     test_nvs_fallback_then_file_preferred_after_migration();

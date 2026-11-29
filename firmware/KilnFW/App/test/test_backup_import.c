@@ -5094,11 +5094,13 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
     const char *open_link = OTAN_BODY("\"settings_source\":1");
     const char *custom = OTAN_BODY("\"settings_source\":255");
     const char *bad_group = OTAN_BODY("\"settings_source_g0\":255,\"settings_source_g1\":2");
+    const char *two_group = OTAN_BODY("\"settings_source_g0\":2,\"settings_source_g2\":2");
+    const char *three_group = OTAN_BODY("\"settings_source_g0\":2,\"settings_source_g1\":2,\"settings_source_g3\":2");
     const char *over_max = OTAN_BODY("\"settings_source\":3");
     const char *over_max_group = OTAN_BODY("\"settings_source_g1\":3");
 #undef OTAN_BODY
-    static const char warn_all[] = "WARNING: zone 1 all tuning groups linked to a zone that is not open on this board; restored as Custom";
-    static const char warn_g1[] = "WARNING: zone 1 Relay timing linked to a zone that is not open on this board; restored as Custom";
+    static const char warn_all[] = "WARNING: zone 1: all tuning settings were linked to a zone this board does not open; restored as Custom";
+    static const char warn_g1[] = "WARNING: zone 1: Relay timing settings were linked to a zone this board does not open; restored as Custom";
     char w[160];
 
     for (int configured = 0; configured < 2; configured++) {
@@ -5128,6 +5130,22 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
         test_stub_zones_set_thermo_count(configured ? 2 : 0);
         if (!configured) s_relay_count = 0;
         err[0] = '\0';
+        ok = test_backup_import_apply(two_group, err, sizeof(err));
+        TEST_CHECK(ok, "two-group closed link restores");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits and Control settings were linked to a zone this board does not open; restored as Custom"), "two groups join with 'and'");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
+        ok = test_backup_import_apply(three_group, err, sizeof(err));
+        TEST_CHECK(ok, "three-group closed link restores");
+        TEST_CHECK(otan_plan_has("WARNING: zone 1: Limits, Relay timing and Guards settings were linked to a zone this board does not open; restored as Custom"), "three groups join with comma and 'and'");
+
+        reset_stub_state();
+        test_stub_zones_set_thermo_count(configured ? 2 : 0);
+        if (!configured) s_relay_count = 0;
+        err[0] = '\0';
         ok = test_backup_import_apply(over_max, err, sizeof(err));
         TEST_CHECK(!ok && strstr(err, "doesn't exist") != NULL, "scalar link >= MAX refused");
         TEST_CHECK(g_total_write_calls == 0, "scalar >= MAX: 0 writes");
@@ -5147,7 +5165,7 @@ static void test_settings_source_link_to_unopened_slot_collapses(void)
     ok = test_backup_import_apply(open_link, err, sizeof(err));
     TEST_CHECK(ok, "a link to an open slot is still accepted");
     TEST_CHECK(s_writes[0].settings_source[SRC_GROUP_LIMITS] == 1, "the open-slot link committed");
-    TEST_CHECK(!otan_plan_has("which this restore does not open"), "no warning for an open link");
+    TEST_CHECK(!otan_plan_has("does not open"), "no warning for an open link");
 
     reset_stub_state();
     test_stub_zones_set_thermo_count(0);

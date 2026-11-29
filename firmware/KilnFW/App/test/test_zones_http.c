@@ -8335,6 +8335,24 @@ static void test_settings_source_setter_round_trip_and_bounds(void)
     TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
               "every refused call above left the stored value at CUSTOM (refuse, not clamp)");
 
+    /* A link into a closed slot (count <= link < MAX) collapses to Custom in all three setters. */
+    s_zones.cfg.thermo_count = 2;
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source(0, SRC_GROUP_LIMITS, 2), "checked setter: closed-slot link accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "checked setter: closed-slot link stored as Custom");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source_unchecked(0, SRC_GROUP_LIMITS, 2), "unchecked setter: closed-slot accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "unchecked setter: stored as Custom");
+    s_zones.cfg.zones[0].settings_source[SRC_GROUP_LIMITS] = 1;
+    TEST_CHECK(zones_config_set_settings_source_unchecked_no_save(0, SRC_GROUP_LIMITS, 2), "no_save setter: closed-slot accepted");
+    TEST_CHECK(zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == ZONE_SETTINGS_SOURCE_CUSTOM,
+               "no_save setter: stored as Custom");
+    TEST_CHECK(zones_config_set_settings_source(0, SRC_GROUP_LIMITS, 1) &&
+               zones_config_get_settings_source(0, SRC_GROUP_LIMITS, &out) && out == 1, "open link still stored");
+    s_zones.cfg.thermo_count = 3;
+
     nvs_test_enable(false);
     nvs_test_clear();
 }

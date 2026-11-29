@@ -1332,6 +1332,10 @@ bool zones_config_set_settings_source(uint8_t zone_index, uint8_t group, uint8_t
     if (settings_source == zone_index) {
         return false;
     }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
+    }
     zone_cfg_t probe[MAX31856_CHANNEL_COUNT];
     memcpy(probe, s_zones.cfg.zones, sizeof(probe));
     probe[zone_index].settings_source[group] = settings_source;
@@ -1381,6 +1385,10 @@ bool zones_config_set_settings_source_unchecked(uint8_t zone_index, uint8_t grou
     }
     if (settings_source == zone_index) {
         return false;
+    }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= s_zones.cfg.thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
     }
     zones_cfg_lock();
     s_zones.cfg.zones[zone_index].settings_source[group] = settings_source;
@@ -1433,6 +1441,10 @@ bool zones_config_set_settings_source_unchecked_no_save(uint8_t zone_index, uint
     }
     if (settings_source == zone_index) {
         return false;
+    }
+    /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) collapses to Custom. */
+    if (settings_source != ZONE_SETTINGS_SOURCE_CUSTOM && settings_source >= s_zones.cfg.thermo_count) {
+        settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
     }
     zones_cfg_lock();
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */

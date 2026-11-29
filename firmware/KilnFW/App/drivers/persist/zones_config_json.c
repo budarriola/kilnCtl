@@ -152,7 +152,8 @@ void zones_config_json_collapse_closed_links(zone_cfg_t *zones, uint8_t thermo_c
         thermo_count = MAX31856_CHANNEL_COUNT;
     }
     /* A link into a closed slot (thermo_count <= link < MAX31856_CHANNEL_COUNT) is stale: collapse to Custom so a
-     * later grow cannot revive it. RAM-only: persisted by the next save. */
+     * later grow cannot revive it. RAM-only, no save here: the import and compare
+     * paths call it on candidate copies, and a caller that must persist the result saves afterwards. */
     for (uint8_t i = 0; i < thermo_count; i++) {
         for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
             uint8_t src = zones[i].settings_source[g];
