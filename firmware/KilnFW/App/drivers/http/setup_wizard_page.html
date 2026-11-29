@@ -576,7 +576,7 @@ var TC_TYPES = [
   { code: 7, name: 'Type T', range: '-200 to 350°C', note: 'lowest range -- not for a kiln\'s hot side' },
 ];
 var THERMO_COUNT_MAX = 3; // matches zones_page.html's #thermoCount max (THERMO_CHANNEL_COUNT)
-var RELAY_COUNT_MAX = 4; // matches zones_page.html's #relayCount max (KILN_IO_RELAY_COUNT)
+var RELAY_COUNT_MAX = 4; // ESP relays K1..K4-less pool (KILN_IO_RELAY_COUNT); every zone may use any of them
 
 function tcTypeOptionsHtml(selected) {
   var sel = (typeof selected === 'number') ? selected : 3;
@@ -634,7 +634,7 @@ function validateStep1(fields) {
 function validateStep2(thermoCount, zones) {
   var errors = [];
   if (!(thermoCount >= 1 && thermoCount <= THERMO_COUNT_MAX)) {
-    errors.push('Thermocouples in use must be between 1 and ' + THERMO_COUNT_MAX + '.');
+    errors.push('Zones (1-' + THERMO_COUNT_MAX + ') must be between 1 and ' + THERMO_COUNT_MAX + '.');
     return { valid: false, errors: errors };
   }
   // Owner 2026-11-28: one zone, one thermocouple. Exactly one bit among 0..3 (TC0, TC1, TC2, J7).
@@ -833,7 +833,7 @@ function submitZonesConfig(data, liveZones, extraParams) {
   if (tcProblem) return Promise.reject(new Error(tcProblem));
   var params = [
     'thermo_count=' + (data.thermo_count || 0),
-    'relay_count=' + (data.relay_count || 0),
+    'relay_count=' + RELAY_COUNT_MAX,
     'max_simultaneous_relays=' + (data.max_simultaneous_relays || 0),
     'continue_on_zone_trip=' + (data.continue_on_zone_trip ? 1 : 0),
   ];
@@ -923,11 +923,8 @@ function step4ZoneTypeConfirmLines(priorZones, liveZones, thermoCount) {
  * to start when the on/off zone count alone exceeds the cap) is surfaced as
  * a live count against the configured cap, not left implicit. `zones` here
  * is the same dense [0, thermoCount) slice validateStep4/6 use. ---- */
-function validateStep5(relayCount, zones, maxSimultaneous) {
+function validateStep5(zones, maxSimultaneous) {
   var errors = [];
-  if (!(relayCount >= 0 && relayCount <= RELAY_COUNT_MAX)) {
-    errors.push('Relays in use must be between 0 and ' + RELAY_COUNT_MAX + '.');
-  }
   // L3: two zones may not share a relay (the firmware refuses the save too); name the contactor.
   var relayOwner = {};
   zones.forEach(function (z, i) {
@@ -2218,7 +2215,7 @@ function renderStep2() {
     }
     var thermoCount = data.thermo_count || 0;
     var zones = data.zones || [];
-    var html = '<div class="wfield"><label for="s2count">Thermocouples in use (1-' + THERMO_COUNT_MAX + ')</label>' +
+    var html = '<div class="wfield"><label for="s2count">Zones (1-' + THERMO_COUNT_MAX + ')</label>' +
       '<input type="number" id="s2count" min="1" max="' + THERMO_COUNT_MAX + '" value="' + (thermoCount || 1) + '"></div>';
     html += '<div id="s2zones"></div>';
     html += '<div id="step2Err"></div><div id="step2Ok"></div>';
@@ -2639,9 +2636,9 @@ function renderStep4() {
 }
 
 /* ---- Step 5 DOM: relay assignment, names, max_simultaneous_relays. ---- */
-function step5RelayZoneRowHtml(i, z, relayCount) {
+function step5RelayZoneRowHtml(i, z) {
   var bits = '';
-  for (var r = 0; r < relayCount; r++) {
+  for (var r = 0; r < RELAY_COUNT_MAX; r++) {
     var checked = (z.relay_mask & (1 << r)) ? ' checked' : '';
     bits += '<label><input type="checkbox" class="s5relaybit" data-zone="' + i + '" data-bit="' + r + '"' +
       checked + '> ' + ctRelayLabel(r) + '</label>';
@@ -2650,8 +2647,7 @@ function step5RelayZoneRowHtml(i, z, relayCount) {
   var onOffBadge = (z.zone_type === 1) ? '<span class="badge badge-warn">on/off</span>' : '';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + onOffBadge + '</h4>' +
-    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label><p class="hint">After changing a zone\'s relays, re-run Measure Normal Current so the CT mapping follows.</p>' + (bits || '<p class="hint">' +
-    'No relays configured -- set the count above.</p>') + '</div>' +
+    '<div class="wfield chanbits"><label>Relay(s) driving this zone</label><p class="hint">After changing a zone\'s relays, re-run Measure Normal Current so the CT mapping follows.</p>' + bits + '</div>' +
     '<div class="wfield"><label>Relay type</label><select class="s5relaytype" data-zone="' + i + '">' +
       '<option value="0"' + (relayType === 0 ? ' selected' : '') + '>SSR</option>' +
       '<option value="1"' + (relayType === 1 ? ' selected' : '') + '>Contactor</option>' +
@@ -2659,10 +2655,9 @@ function step5RelayZoneRowHtml(i, z, relayCount) {
     '</select></div></div>';
 }
 
-function step5RenderRelayNames(relayCount, ownedMask, names) {
-  if (relayCount === 0) return '<p class="hint">No relays configured -- set the count above.</p>';
+function step5RenderRelayNames(ownedMask, names) {
   var html = '';
-  for (var r = 0; r < relayCount; r++) {
+  for (var r = 0; r < RELAY_COUNT_MAX; r++) {
     var owned = (ownedMask & (1 << r)) !== 0;
     var stored = names[r] || '';
     if (owned) {
@@ -2701,9 +2696,7 @@ function renderStep5() {
       return;
     }
     var namesArr = (data.relay_names || []).slice();
-    var html = '<div class="wfield"><label for="s5relaycount">Relays in use (0-' + RELAY_COUNT_MAX + ')</label>' +
-      '<input type="number" id="s5relaycount" min="0" max="' + RELAY_COUNT_MAX + '" value="' + (data.relay_count || 0) + '"></div>';
-    html += '<div id="s5zones"></div>';
+    var html = '<div id="s5zones"></div>';
     html += '<div class="wfield"><label for="s5maxsim">Max relays energized at once (0 = unlimited)</label>' +
       '<input type="number" id="s5maxsim" min="0" max="' + RELAY_COUNT_MAX + '" value="' + (data.max_simultaneous_relays || 0) + '">' +
       '<p class="hint">On/off zones now COUNT toward this cap and are suppressed LAST, after every heater ' +
@@ -2713,7 +2706,7 @@ function renderStep5() {
     html += '<p class="hint" id="s5onoffcapnote"></p>';
     html += '<h4>Names for relays not assigned to any zone</h4><div id="s5names"></div>';
     html += '<div id="step5Err"></div><div id="step5Ok"></div>';
-    html += '<div class="gnav"><button type="button" id="s5rebuild">Apply relay count</button>' +
+    html += '<div class="gnav">' +
       '<button type="button" id="step5Save">Save &amp; mark done</button></div>';
     el.innerHTML = html;
 
@@ -2736,10 +2729,9 @@ function renderStep5() {
     }
 
     function updateCapNote() {
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
       var maxSim = parseInt(document.getElementById('s5maxsim').value, 10) || 0;
       var liveZones = currentZonesLive();
-      var v = validateStep5(relayCount, liveZones.slice(0, thermoCount), maxSim);
+      var v = validateStep5(liveZones.slice(0, thermoCount), maxSim);
       var onOffCount = liveZones.slice(0, thermoCount).filter(function (z) { return z.zone_type === 1; }).length;
       var noteEl = document.getElementById('s5onoffcapnote');
       noteEl.textContent = 'On/off zones configured: ' + onOffCount + '; cap: ' + (maxSim > 0 ? maxSim : 'unlimited') +
@@ -2749,36 +2741,32 @@ function renderStep5() {
     }
 
     function rebuild() {
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
-      if (!(relayCount >= 0 && relayCount <= RELAY_COUNT_MAX)) relayCount = 0;
       var zonesDiv = document.getElementById('s5zones');
       var h = '';
-      for (var i = 0; i < thermoCount; i++) h += step5RelayZoneRowHtml(i, zones[i] || {}, relayCount);
+      for (var i = 0; i < thermoCount; i++) h += step5RelayZoneRowHtml(i, zones[i] || {});
       zonesDiv.innerHTML = h;
       var liveZones = currentZonesLive();
       var ownedMask = step5ComputeOwnedMask(liveZones, thermoCount);
-      document.getElementById('s5names').innerHTML = step5RenderRelayNames(relayCount, ownedMask, namesArr);
+      document.getElementById('s5names').innerHTML = step5RenderRelayNames(ownedMask, namesArr);
       updateCapNote();
     }
     rebuild();
 
-    document.getElementById('s5rebuild').addEventListener('click', rebuild);
     document.getElementById('s5maxsim').addEventListener('input', updateCapNote);
 
     document.getElementById('step5Save').addEventListener('click', function () {
       // Commit-time re-validation (requirement 4): read the fields as they
       // stand right now.
-      var relayCount = parseInt(document.getElementById('s5relaycount').value, 10) || 0;
       var maxSim = parseInt(document.getElementById('s5maxsim').value, 10) || 0;
       var liveZones = currentZonesLive();
-      var v = validateStep5(relayCount, liveZones.slice(0, thermoCount), maxSim);
+      var v = validateStep5(liveZones.slice(0, thermoCount), maxSim);
       var errEl = document.getElementById('step5Err');
       var okEl = document.getElementById('step5Ok');
       okEl.innerHTML = '';
       if (!v.valid) { renderErrList(errEl, v.errors); return; }
       renderErrList(errEl, []);
       var dataCopy = Object.assign({}, data);
-      dataCopy.relay_count = relayCount;
+      dataCopy.relay_count = RELAY_COUNT_MAX;
       dataCopy.max_simultaneous_relays = maxSim;
       var relayNameParams = [];
       document.querySelectorAll('#s5names .s5relayname').forEach(function (inp) {

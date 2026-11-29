@@ -507,18 +507,17 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // and are suppressed last) -------------------------------------------------
 (function testStep5Validation() {
   const ctx = loadPageScript(noopFetch);
-  const ok = ctx.validateStep5(2, [{ zone_type: 0 }, { zone_type: 1 }], 2);
+  const ok = ctx.validateStep5([{ zone_type: 0 }, { zone_type: 1 }], 2);
   assert(ok.valid === true, 'step5: one on/off zone within a cap of 2 validates');
 
-  const capExceeded = ctx.validateStep5(2, [{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 2);
+  const capExceeded = ctx.validateStep5([{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 2);
   assert(capExceeded.valid === false, 'step5: 3 on/off zones alone exceeding a cap of 2 is refused');
   assert(/bf1db47f/.test(capExceeded.errors[0]), 'step5: the refusal cites the commit that made on/off count toward the cap');
 
-  const unlimitedOk = ctx.validateStep5(2, [{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 0);
+  const unlimitedOk = ctx.validateStep5([{ zone_type: 1 }, { zone_type: 1 }, { zone_type: 1 }], 0);
   assert(unlimitedOk.valid === true, 'step5: cap 0 (unlimited) never refuses on the on/off count');
 
-  const badRelayCount = ctx.validateStep5(ctx.RELAY_COUNT_MAX + 1, [], 0);
-  assert(badRelayCount.valid === false, 'step5: relay count above RELAY_COUNT_MAX is refused');
+  assert(ctx.RELAY_COUNT_MAX === 4, 'step5: all four ESP relays are always offered');
 })();
 
 // ---- Step 6 (zone commissioning limits): 0-means-unset refusal AND the
@@ -737,10 +736,10 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 // L3: step 5 refuses two zones on one relay and names the contactor.
 (function testStep5RelayOverlap() {
   const ctx = loadPageScript(noopFetch);
-  const clash = ctx.validateStep5(4, [{ relay_mask: 0x08 }, { relay_mask: 0x08 }], 0);
+  const clash = ctx.validateStep5([{ relay_mask: 0x08 }, { relay_mask: 0x08 }], 0);
   assert(!clash.valid && /K1\/J3 is assigned to zone 1 and zone 2/.test(clash.errors[0]),
     'step5: two zones on relay bit 3 are refused and name K1/J3');
-  assert(ctx.validateStep5(4, [{ relay_mask: 0x01 }, { relay_mask: 0x06 }], 0).valid,
+  assert(ctx.validateStep5([{ relay_mask: 0x01 }, { relay_mask: 0x06 }], 0).valid,
     'step5: disjoint relays validate');
 })();
 
