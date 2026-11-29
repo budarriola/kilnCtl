@@ -455,19 +455,43 @@ def _cmake_cache_version(build_dir: str) -> Optional[str]:
     return f"{vals['MAJOR']}.{vals['MINOR']}.{vals['PATCH']}"
 
 
+def _cmake_version_dir(build_dir: str, ver: str) -> "tuple[Optional[str], Optional[str]]":
+    """(path, problem) for CMakeFiles/<ver>; CMAKE_VERSION may carry a suffix
+    ("4.5.0-rc1") the cache keys never include: exact dir first, else the one
+    dir named "<ver>-*"."""
+    root = os.path.join(build_dir, "CMakeFiles")
+    exact = os.path.join(root, ver)
+    if os.path.isdir(exact):
+        return exact, None
+    try:
+        names = sorted(n for n in os.listdir(root)
+                       if n.startswith(ver + "-") and os.path.isdir(os.path.join(root, n)))
+    except OSError:
+        names = []
+    if len(names) == 1:
+        return os.path.join(root, names[0]), None
+    if not names:
+        return None, f"CMakeFiles/{ver} (no such version dir)"
+    return None, f"CMakeFiles/{ver}-* (ambiguous: {', '.join(names)})"
+
+
 def _compiler_id_problem(build_dir: str) -> Optional[str]:
     """Name of a compiler config whose COMPILER_ID is empty/missing, else None.
 
     A CMake probe timeout leaves ``set(CMAKE_ASM_COMPILER_ID "")`` in
     ``CMakeFiles/<ver>/CMake{ASM,C,CXX}Compiler.cmake``. All three files must
-    exist (both firmwares enable C, CXX and ASM) in CMakeFiles/<ver>/, where
-    <ver> comes from CMakeCache.txt; an unreadable version is a problem.
+    exist (SaftyFW, the only _cmake_build caller, enables C, CXX and ASM) in
+    CMakeFiles/<ver>[-suffix]/, where <ver> comes from CMakeCache.txt; an
+    unreadable version, or a missing/ambiguous version dir, is a problem.
     """
     ver = _cmake_cache_version(build_dir)
     if ver is None:
         return "CMakeCache.txt (CMake version unreadable)"
+    vdir, problem = _cmake_version_dir(build_dir, ver)
+    if vdir is None:
+        return problem
     for name in ("CMakeASMCompiler.cmake", "CMakeCCompiler.cmake", "CMakeCXXCompiler.cmake"):
-        path = os.path.join(build_dir, "CMakeFiles", ver, name)
+        path = os.path.join(vdir, name)
         if not os.path.isfile(path):
             return f"{name} (missing)"
         try:

@@ -9,6 +9,7 @@ ninja, or SDK path resolution actually runs.
 import os
 
 import mcpkit.workbench as workbench
+from _workbench_cmake_helpers import GOOD, _write_state
 
 
 def test_relative_saftyfw_root_is_rejected(tmp_path, monkeypatch):
@@ -81,7 +82,6 @@ def test_configure_ok_proceeds_to_build(tmp_path, monkeypatch):
 
     def _fake_run(tag, argv, **kwargs):
         calls.append(tag)
-        from test_workbench_configure_probe_timeout import GOOD, _write_state
         _write_state(build_dir, GOOD, "ok")
         return "saftyfw-configure: OK in 3.0s (2 log lines)\nfull log: -\n--\n(no output)"
 
