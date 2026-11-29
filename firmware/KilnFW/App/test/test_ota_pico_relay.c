@@ -176,6 +176,21 @@ static bool g_fake_rebooted = false;
 static safety_link_status_t g_fake_status_before;
 static safety_link_status_t g_fake_status_after;
 static bool g_fake_comes_back = true;
+// Polls (after the reboot) that report the new boot's reboot_seq but NOT yet its slot (a DIAG landed before the
+// new boot's Frame A): the cached slot byte is unknown. The stale cached "before" slot must never be compared.
+static int g_fake_after_unknown_slot_polls = 0;
+// After the reboot the link reports this trip (set via g_fake_status_after.diag_*), used by the S6a-latched test.
+static int g_fake_register_calls = 0;
+bool stack_margin_register(const char *name, void *task_handle_slot, uint32_t configured_stack_bytes)
+{
+    (void)name; (void)task_handle_slot; (void)configured_stack_bytes;
+    g_fake_register_calls++;
+    return true;
+}
+// Progress sampler: the relay's reported percent must never go down within one run.
+static int g_progress_regressions = 0;
+static int g_progress_last = 0;
+static void progress_sample(void);
 
 esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outcome_t *outcome, uint8_t *refusal,
                                   uint8_t *a, uint8_t *b)
@@ -201,7 +216,13 @@ esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outc
 esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *out)
 {
     (void)link;
-    if (g_fake_rebooted) {
+    progress_sample();
+    if (g_fake_rebooted && g_fake_comes_back && g_fake_after_unknown_slot_polls > 0) {
+        g_fake_after_unknown_slot_polls--;
+        *out = g_fake_status_after;
+        out->pico_active_slot_known = false;
+        out->pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b; // stale value if wrongly used
+    } else if (g_fake_rebooted) {
         *out = g_fake_comes_back ? g_fake_status_after : g_fake_status_before;
     } else {
         *out = g_fake_status_before;
@@ -222,6 +243,7 @@ static void fake_reboot_reset(void)
     g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
     g_fake_rebooted = false;
     g_fake_comes_back = true;
+    g_fake_after_unknown_slot_polls = 0;
     memset(&g_fake_status_before, 0, sizeof(g_fake_status_before));
     g_fake_status_before.link_up = true;
     g_fake_status_before.diag_since_reboot = true;
@@ -392,6 +414,16 @@ esp_err_t ota_record_load(ota_record_t *out)
 // --- The module under test -------------------------------------------------
 #include "../drivers/net/ota_pico_relay.c"
 
+static void progress_sample(void)
+{
+    ota_pico_relay_status_t ps;
+    ota_pico_relay_get_status(&ps);
+    if ((int)ps.percent < g_progress_last) {
+        g_progress_regressions++;
+    }
+    g_progress_last = (int)ps.percent;
+}
+
 // --- Test scaffolding --------------------------------------------------
 
 static int g_failures = 0;
@@ -556,6 +588,46 @@ static void test_reboot_back_on_old_slot_fails(void)
     CHECK(!g_fake_armed);
 }
 
+static void test_reboot_seq_before_slot_not_false_failure(void)
+{
+    test_reset_relay_state();
+    g_fake_after_unknown_slot_polls = 3; // reboot_seq changed, slot not yet reported for the new boot
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "still on its previous slot") == NULL);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+}
+
+static void test_reboot_s6a_still_latched_not_ok(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 6;
+    g_fake_status_after.diag_trip_mask = 0x0020;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_progress_is_monotonic_and_task_registered(void)
+{
+    test_reset_relay_state();
+    g_fake_register_calls = 0;
+    g_progress_regressions = 0;
+    g_progress_last = 0;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.percent == 100);
+    CHECK(g_progress_regressions == 0);
+    CHECK(g_fake_register_calls == 1);
+}
+
 static void test_reboot_reports_still_latched_trip(void)
 {
     test_reset_relay_state();
@@ -644,6 +716,27 @@ static void run_staged_relay(void)
 {
     fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
     run_relay(500);
+}
+
+static void test_begin_staged_reboot_covers_stale_slot_and_s6a(void)
+{
+    // Second relay_reboot_into_new_slot() call site (UPDATE_BEGIN reply "already staged"): same fixes apply.
+    test_reset_relay_state();
+    g_fake_after_unknown_slot_polls = 3;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 6;
+    g_fake_status_after.diag_trip_mask = 0x0020;
+    run_staged_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
 }
 
 static void test_begin_staged_pending_reboots_without_push(void)
@@ -1084,6 +1177,9 @@ int main(void)
     test_reboot_refused_not_failure_and_disarms();
     test_reboot_never_comes_back_fails();
     test_reboot_back_on_old_slot_fails();
+    test_reboot_seq_before_slot_not_false_failure();
+    test_reboot_s6a_still_latched_not_ok();
+    test_progress_is_monotonic_and_task_registered();
     test_reboot_reports_still_latched_trip();
     test_begin_timeout();
     test_begin_refused_crc_mismatch();
@@ -1091,6 +1187,7 @@ int main(void)
     test_begin_aborted();
     test_begin_overlap();
     test_begin_staged_pending_reboots_without_push();
+    test_begin_staged_reboot_covers_stale_slot_and_s6a();
     test_begin_staged_pending_gated_while_firing();
     test_begin_staged_pending_back_on_old_slot_fails();
     test_erase_timeout();

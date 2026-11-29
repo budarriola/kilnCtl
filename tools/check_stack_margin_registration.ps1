@@ -149,6 +149,9 @@ $requiredNames = @(
     # FreeRTOS task name via &s_sweep.task, the slot it is already created
     # into and cleared back to NULL from when it self-deletes.
     "ct_gcal",  # liveness: on-demand -- transient task ct_guided_cal_http.c creates per guided CT calibration start
+    # Pico OTA relay (ota_pico_relay.c): one-shot per update, now registered because its post-COMPLETE reboot step
+    # runs safety_link_send_reboot()'s deep drain/dispatch chain on its own stack.
+    "ota_pico_relay",  # liveness: on-demand -- transient task ota_pico_relay_start() creates per Pico update
     "zone_sweep",  # liveness: on-demand -- transient task an HTTP handler (zones_http.c's sweep_start_post_handler()) creates per POST /api/zones/sweep/start call
 
     # docs/PICO_AUTO_UPDATE.md G3 -- the one-shot boot-time Pico
@@ -560,7 +563,6 @@ $exemptCreatedNames = @{
     "factory_reset_reboot" = "factory_reset.c reboot_task: one-shot reboot-after-delay, never returns to measure"
     "recovery_exit_reboot" = "ota_http_recovery.c ota_recovery_exit_reboot_task: registered under the shortened name 'recovery_exit' (see that file's comment), not this FreeRTOS task-name string"
     "sw_reset_reboot"      = "sw_reset_http.c sw_reset_reboot_task: one-shot reboot-after-delay (send ANNOUNCE_REBOOT, then hal_wdt_reboot()), never returns to measure -- same shape as factory_reset_reboot/ota_rollback_reboot above"
-    "ota_pico_relay"    = "ota_pico_relay.c relay_task_fn: one-shot relay session, self-deletes"
     "info_boot_push"    = "uart_bridge_info.c info_boot_push_task: one-shot boot version push, self-deletes"
     # (b) long-lived, registered for real, under a different literal name.
     "i2c_owner_task"    = "i2c_owner.c owner_task: registered per-caller under 'i2c_owner_sx1509'/'i2c_owner_ns2009' (SX1509.c/NS2009.c), not this FreeRTOS task-name string -- see i2c_owner.c's own comment"
@@ -578,7 +580,6 @@ $exemptCreatePin = @{
     "factory_reset_reboot" = "factory_reset.c|reboot_task"
     "recovery_exit_reboot" = "ota_http_recovery.c|ota_recovery_exit_reboot_task"
     "sw_reset_reboot"      = "sw_reset_http.c|sw_reset_reboot_task"
-    "ota_pico_relay"       = "ota_pico_relay.c|relay_task_fn"
     "info_boot_push"       = "uart_bridge_info.c|info_boot_push_task"
     "i2c_owner_task"       = "i2c_owner.c|i2c_owner_task"
     "spi_owner_task"       = "esp_spi_owner.c|spi_owner_task"
@@ -665,7 +666,6 @@ $stackSkipAllowed = @{
     'i2c_owner_task' = 'create site only: FreeRTOS name behind i2c_owner_sx1509/i2c_owner_ns2009; the size arrives through the stack_depth parameter, not a literal'
     'info_boot_push' = 'create site only: one-shot/on-demand helper task, never registered with stack_margin'
     'monitor_task' = 'create site only: permanent boot heartbeat task (monitor_task.c), not yet registered for stack-margin reporting (see $exemptCreatedNames)'
-    'ota_pico_relay' = 'create site only: one-shot/on-demand helper task, never registered with stack_margin'
     'spi_owner_task' = 'create site only: FreeRTOS name behind the spi_owner registration; the size arrives through the stack_depth parameter, not a literal'
     'sw_reset_reboot' = 'create site only: one-shot/on-demand helper task, never registered with stack_margin'
     'http_async_job' = 'register site only: task created through a wrapper or macro whose name is not a string literal at the xTaskCreate site'

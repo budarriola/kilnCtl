@@ -855,6 +855,12 @@ TASKS = [
     dict(name="recovery_exit", root="ota_recovery_exit_reboot_task",
          stack=lambda: extract_int_literal("drivers/http/ota_http_recovery.c",
              r'xTaskCreate\(ota_recovery_exit_reboot_task,\s*"recovery_exit_reboot",\s*(\d+)')),
+    dict(name="ota_pico_relay", root="relay_task_fn",
+         # 2026-11-29: registered after the post-COMPLETE Pico reboot step put safety_link_send_reboot()'s
+         # drain/dispatch chain on this task. Raised 6144 -> 8192 (OTA_PICO_RELAY_TASK_STACK).
+         stack=lambda: extract_local_macro("drivers/net/ota_pico_relay.c",
+             r'#define OTA_PICO_RELAY_TASK_STACK\s+(\d+)',
+             r'xTaskCreate\(relay_task_fn,\s*"ota_pico_relay",\s*OTA_PICO_RELAY_TASK_STACK')),
     dict(name="zone_sweep", root="zone_sweep_task",
          # Added 2026-09-24 (review finding at 4ddad119, CLAUDE.md "Register
          # every new task for stack-margin reporting"): this one-shot,
@@ -1297,6 +1303,7 @@ CEILING_BYTES = {
     # task that reaches into safety_cfg_store's NVS-backed refetch path is
     # thin margin, same class flagged (not bumped) for lvgl above; worth a
     # real hardware high-water-mark measurement before ruling this settled.
+    "ota_pico_relay": 3920,  # 2026-11-29 measured (lower bound, INDETERMINATE): honest free 3972 B (48.5%) of 8192 B, after the 6144->8192 bump
     "zone_sweep": 3904,
     # Measured 2026-09-29 against a KilnCtrl.elf freshly built by build_kilnfw
     # in a clean worktree (C:\wt\stacktbl_4yfec2) minted at origin/main, right

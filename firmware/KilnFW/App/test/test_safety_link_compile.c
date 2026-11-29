@@ -4265,6 +4265,9 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
     safety_link_arm_update_trip_clear();
     TEST_CHECK(safety_link_update_trip_clear_armed(), "armed");
     base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "armed but the Pico reboot not yet seen: an S6a is not attributable, not cleared");
+    safety_note_pico_reboot_locked(&link);
     TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
                "armed: exact S6a mask 0x0020 is cleared");
 
@@ -4295,10 +4298,51 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
     /* window expiry */
     link = boot_clear_test_setup();
     safety_link_arm_update_trip_clear();
+    safety_note_pico_reboot_locked(&link);
     s_fake_tick_count += SAFETY_LINK_BOOT_CLEAN_WINDOW_MS + 1u;
     base = s_stub_broadcast_count;
     TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
                "an expired window clears nothing");
+}
+
+static void test_update_clear_attribution_and_slow_return(void)
+{
+    TEST_SECTION("update-reboot trip clear -- an own fault source that rose and fell since arm keeps the S6a "
+                 "latched; a slow Pico return still gets its full window; reboot note forgets the cached slot");
+
+    /* unrelated own fault rose and fell after arm, before the reboot: never cleared */
+    fake_time_reset_all();
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    s_fake_tick_count += 100u;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_MANUAL, true) == ESP_OK, "assert");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_MANUAL, false) == ESP_OK, "release");
+    TEST_CHECK(link.fault_sources == 0u, "fault_sources back to 0");
+    s_fake_tick_count += 500u;
+    safety_note_pico_reboot_locked(&link);
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "unrelated S6a (own fault rose and fell in the window) stays latched");
+    TEST_CHECK(!safety_link_update_trip_clear_armed(), "window closed for good");
+
+    /* slow return: reboot seen 80 s after arm, DIAG at 100 s still clears */
+    fake_time_reset_all();
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear();
+    s_fake_tick_count += 80u * 1000u;
+    safety_note_pico_reboot_locked(&link);
+    s_fake_tick_count += 20u * 1000u; /* past the 90 s arm window, inside 30 s of the Pico being seen back */
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "slow return: S6a still clears, the window started when the Pico was seen back");
+
+    /* stale slot: the reboot note forgets the cached slot until the new boot's Frame A */
+    link = boot_clear_test_setup();
+    link.cached.pico_active_slot_known = true;
+    link.cached.pico_active_slot_is_b = true;
+    safety_note_pico_reboot_locked(&link);
+    TEST_CHECK(!link.cached.pico_active_slot_known, "reboot note clears pico_active_slot_known");
 }
 
 static void test_fault_edge_uninitialized_link_refuses(void)
@@ -4507,6 +4551,7 @@ int main(void)
     test_boot_clear_refused_then_retried_succeeds();
     test_boot_clear_stops_after_own_fault_source_rises();
     test_update_clear_arms_and_clears_only_exact_s6a();
+    test_update_clear_attribution_and_slow_return();
     test_low1_pico_reboot_forgets_cached_diag_trip_seq();
     test_low2_boot_clear_waits_for_trip_seq_diag_on_v17_peer();
     test_diag_reannounce_is_bounded();

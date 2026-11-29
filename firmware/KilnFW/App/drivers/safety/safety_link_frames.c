@@ -275,8 +275,15 @@ void safety_link_send_announce_version_burst(SafetyLinkClass *link)
  * DATA: a trip reported just before the reboot is still the most recent
  * thing that actually happened, and blanking it would erase evidence rather
  * than refresh it. */
+static void safety_update_clear_note_reboot(void); /* defined with the s_boot_clean statics below */
 static void safety_note_pico_reboot_locked(SafetyLinkClass *link)
 {
+    safety_update_clear_note_reboot();
+    /* The slot byte describes the OLD boot too (it rides the new boot's Frame A, not its DIAG): forget it so a
+     * DIAG that lands before that Frame A cannot be compared against a stale cached slot (ota_pico_relay.c's
+     * post-update "did the slot flip" wait). Reset-one-side pair with pico_reboot_seq. */
+    link->cached.pico_active_slot_known = false;
+    link->cached.pico_active_slot_is_b = false;
     link->cached.trip_event_ever_received = false;
     link->cached.trip_event_after_diag = false; /* SAFETYFX10 MED-1: paired with trip_event_ever_received */
     link->cached.trip_last_seq = 0u;
@@ -1170,6 +1177,26 @@ static bool s_boot_clean = false;
 static uint8_t s_boot_clear_attempts = 0;
 static uint32_t s_boot_clear_last_attempt_tick_ms = 0;
 static uint32_t s_boot_clean_deadline_ms = 0;
+/* Update-reboot mode (arm_update_trip_clear). Stricter than the boot window: only an S6a that is attributable to
+ * the update's own Pico reboot may be released. Attributable means (a) the Pico reboot was seen after arm (the
+ * window's 30 s and the attempt budget start THEN, so a slow return still gets its full window) and (b) none of
+ * this board's own fault sources rose at any time since arm (a fault that rose and fell inside the window is a
+ * genuine, separate S6a cause and stays latched). */
+#define SAFETY_LINK_UPDATE_CLEAN_ARM_WINDOW_MS (90u * 1000u) /* covers the relay's 60 s return wait + margin */
+static bool s_update_mode = false;
+static bool s_update_reboot_seen = false;
+static uint32_t s_update_arm_ms = 0;
+
+static void safety_update_clear_note_reboot(void)
+{
+    if (s_boot_clean && s_update_mode && !s_update_reboot_seen) {
+        uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        s_update_reboot_seen = true;
+        s_boot_clear_attempts = 0;
+        s_boot_clear_last_attempt_tick_ms = 0;
+        s_boot_clean_deadline_ms = now + SAFETY_LINK_BOOT_CLEAN_WINDOW_MS;
+    }
+}
 
 /* True if any of this board's own fault-source bits had a rising edge at or
  * after since_ms (safety_record_fault_edge_locked()'s per-bit timestamps,
@@ -1189,6 +1216,8 @@ static bool safety_boot_clear_fault_rose_since_locked(const SafetyLinkClass *lin
 void safety_link_mark_boot_clean(void)
 {
     s_boot_clean = true;
+    s_update_mode = false;
+    s_update_reboot_seen = false;
     s_boot_clear_attempts = 0;
     s_boot_clear_last_attempt_tick_ms = 0;
     s_boot_clean_deadline_ms =
@@ -1204,11 +1233,18 @@ void safety_link_mark_boot_clean(void)
 void safety_link_arm_update_trip_clear(void)
 {
     safety_link_mark_boot_clean();
+    uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    s_update_mode = true;
+    s_update_reboot_seen = false;
+    s_update_arm_ms = now;
+    s_boot_clean_deadline_ms = now + SAFETY_LINK_UPDATE_CLEAN_ARM_WINDOW_MS;
 }
 
 void safety_link_disarm_update_trip_clear(void)
 {
     s_boot_clean = false;
+    s_update_mode = false;
+    s_update_reboot_seen = false;
 }
 
 bool safety_link_update_trip_clear_armed(void)
@@ -1318,6 +1354,10 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
              * comment above for the "hours later" real-trip scenario this
              * closes. */
             s_boot_clean = false;
+        } else if (s_update_mode && safety_boot_clear_fault_rose_since_locked(link, s_update_arm_ms)) {
+            /* Update window: this board's own fault source rose since arm, so any S6a now is not (only) the
+             * update reboot's. Close for good; a real trip must never auto-clear. */
+            s_boot_clean = false;
         } else if (s_boot_clear_attempts > 0u &&
                    (link->cached.diag_state != SAFETY_LINK_DIAG_STATE_TRIPPED ||
                     link->cached.diag_trip_reason != SAFETY_LINK_TRIP_REASON_MAIN_FAULT ||
@@ -1338,6 +1378,7 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
              * retry slot. */
             s_boot_clean = false;
         } else if (s_boot_clear_attempts < SAFETY_LINK_BOOT_CLEAR_MAX_ATTEMPTS &&
+                   (!s_update_mode || s_update_reboot_seen) &&
                    (s_boot_clear_attempts == 0u ||
                     (now - s_boot_clear_last_attempt_tick_ms) >= SAFETY_LINK_BOOT_CLEAR_RETRY_GAP_MS) &&
                    link->fault_sources == 0u &&

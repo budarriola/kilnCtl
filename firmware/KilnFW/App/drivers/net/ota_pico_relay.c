@@ -69,6 +69,7 @@
 
 #include "ota_state.h"
 #include "ota_record.h"
+#include "stack_margin.h"
 #include "relay_authority.h" // relay_authority_heat_run_active(): no-firing gate for the post-update Pico reboot
 #include "uart_task_ids.h"
 
@@ -101,7 +102,11 @@ static const char *TAG = "ota_pico_relay";
 _Static_assert(sizeof(OTA_PICO_RELAY_DEFAULT_VERSION) - 1u == UPDATE_IMAGE_VERSION_LEN,
                "OTA_PICO_RELAY_DEFAULT_VERSION must be exactly 16 bytes");
 
-#define OTA_PICO_RELAY_TASK_STACK    6144
+// 8192 (was 6144): the post-COMPLETE reboot step calls safety_link_send_reboot(), whose safety_drain_inbox()
+// dispatch (safety_apply_*) runs on THIS task's stack -- the deep-dispatch-on-caller's-task shape behind the
+// 2026-09-10 panic -- so it gets the same 8192 B budget safety_poll_task has. Registered with stack_margin so
+// the real high-water mark is reported.
+#define OTA_PICO_RELAY_TASK_STACK    8192
 #define OTA_PICO_RELAY_TASK_PRIORITY 4 // below SAFETY_POLL_TASK_PRIORITY (5) -- the link's own
                                         // poll/health task must never be starved by this one
 
@@ -412,7 +417,7 @@ static void relay_send_abort(SafetyLinkClass *link)
 // reboot this function itself initiated and disarmed before returning.
 #define RELAY_REBOOT_RETURN_TIMEOUT_MS 60000u
 #define RELAY_REBOOT_POLL_MS           250u
-#define RELAY_TRIP_CLEAR_SETTLE_MS     20000u
+#define RELAY_TRIP_CLEAR_SETTLE_MS     35000u // > the 30 s update clear window that starts when the Pico is seen back
 
 static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
 {
@@ -426,7 +431,10 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         return;
     }
 
-    safety_link_status_t before;
+    // Static, not stack: ~250 B each and this runs on the relay task under the update mutex (one relay at a
+    // time), so no concurrent user exists. Keeps the deep safety_link_send_reboot() chain's headroom intact.
+    static safety_link_status_t before;
+    static safety_link_status_t st;
     memset(&before, 0, sizeof(before));
     bool have_before = (safety_link_get_status(link, &before) == ESP_OK) && before.link_up;
 
@@ -448,7 +456,6 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     relay_set_percent(97);
     bool back = false;
     bool slot_flipped = false;
-    safety_link_status_t st;
     memset(&st, 0, sizeof(st));
     uint32_t t0 = now_ms();
     while ((uint32_t)(now_ms() - t0) < RELAY_REBOOT_RETURN_TIMEOUT_MS) {
@@ -495,6 +502,13 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
                       "Pico rebooted but is still on its previous slot (%c): the new image was not booted "
                       "or was rolled back",
                       st.pico_active_slot_is_b ? 'B' : 'A');
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask == 0x0020u) {
+        // The S6a the reboot latched was not released (not attributable, window closed, or the Pico refused):
+        // never report the update as ready.
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico updated and rebooted into the new slot but is NOT ready: the main-controller-fault "
+                      "trip (S6a, mask 0x0020) is still latched; clear it, then the kiln is ready");
     } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
         format_reason(reason, cap,
                       "ok: Pico rebooted into the new slot; a trip (reason %u, mask 0x%04X) is still latched",
@@ -760,7 +774,7 @@ static void relay_task_fn(void *arg)
         if (st.state == SAFETY_LINK_UPDATE_STATE_COMPLETE) {
             ok = true;
             format_reason(reason, sizeof(reason), "ok");
-            relay_set_percent(100);
+            // not 100 here: the reboot step below reports 95 -> 97 -> 100, and progress must stay monotonic.
         } else if (st.state == SAFETY_LINK_UPDATE_STATE_REJECTED_SLOT_LINKAGE) {
             format_reason(reason, sizeof(reason),
                      "Pico rejected the image: vector table not linked for the slot it was written into");
@@ -899,6 +913,7 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
         return false;
     }
 
+    stack_margin_register("ota_pico_relay", &s_relay_task, OTA_PICO_RELAY_TASK_STACK);
     ESP_LOGI(TAG, "Pico relay started: %u bytes, crc32=0x%08X", (unsigned)image_length,
              (unsigned)image_crc32);
     return true;
