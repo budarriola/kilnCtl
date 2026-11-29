@@ -1079,7 +1079,7 @@ CEILING_BYTES = {
     # inline path: save_pending + save_pending_job frames), 5520 -> 5568 B measured.
     # The real save runs on bx_flash_worker, not this stack; 2324 B honest free of 8192 B.
     "kiln_cfg_swap": 5568,
-    "autotune_engine": 2960,  # 2026-11-28 re-measured 2960 B (was 2944 B, failing by 16 B); declared stack raised 4096 -> 4608 B (PSRAM, 0 B DRAM), honest free 1348 B after UNMODELED_OVERHEAD_BYTES
+    "autotune_engine": 2960,  # 2026-11-28 re-measured 2960 B (was 2944 B, failing by 16 B); declared stack raised 4096 -> 4608 B (PSRAM, 0 B DRAM), honest free 1348 B after UNMODELED_OVERHEAD_BYTES. Cause of +16 B: the task_entry frame grew 400 -> 416 B from the J7/A6 any-TC zone mask locals inlined from autotune_engine_tick_locked_impl (c2f9178bd, 600bc0e35)
     # profile_exec_wdt: this 2496 is a 2026-09-09 baseline capture used as a
     # regression tripwire -- NOT a measured worst case. The task's deep path
     # (heat_enable_reconcile -> send_enable -> safety_exchange -> the UART
@@ -1114,7 +1114,7 @@ CEILING_BYTES = {
     # recovery_boot: same shape as the removed ota_rollback_reboot task (announce-reboot send + hal_wdt_reboot); not measured -- never run on hardware.
     "recovery_boot": 2208,
     "ota_pico_rollback": 2912,
-    "ota_confirm": 3872,  # 2026-11-28 re-measured 3872 B (was 3840 B, failing by 32 B); declared stack raised 5120 -> 5632 B (internal heap, +512 B), honest free 1460 B after UNMODELED_OVERHEAD_BYTES. Prev: 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
+    "ota_confirm": 3872,  # 2026-11-28 re-measured 3872 B (was 3840 B, failing by 32 B); declared stack raised 5120 -> 5632 B (internal heap, +512 B), honest free 1460 B after UNMODELED_OVERHEAD_BYTES. Cause of +32 B: the check_interlocks_impl frame (ota_http.c) grew 320 -> 352 B from the pvc local and an 8th stack-passed argument to safety_link_get_j7_sample (a42b71c65, cf163ba78). Prev: 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
     # 2026-09-25 fix-then-push review: the previous 2736 ceiling here was
     # WRONG -- it was borrowed from ota_pico_rollback on the assumption the
     # two tasks were a comparable shape, but ota_pico_rollback's OWN resolved

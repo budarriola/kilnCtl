@@ -982,7 +982,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
     }
     /* DRAM_PSRAM_PLAN.md Phase 0 (4.2): registration only, no size change --
      * only reached with a real handle since the failure branch above already
-     * returned. 4096 must match the xTaskCreatePinnedToCoreWithCaps() literal
+     * returned. 4608 must match the xTaskCreatePinnedToCoreWithCaps() literal
      * above. */
     stack_margin_register("autotune_engine", &s_at.task, 4608);
     ESP_LOGI(AT_TAG, "autotune engine up -- step test (default) and relay-feedback methods, see autotune_engine.h "

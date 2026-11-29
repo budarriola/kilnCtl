@@ -429,7 +429,6 @@ typedef enum {
 #define KILN_CFG_PLAN_ZONE_WARN_MAX 8 /* zone-warning loop bound in backup_import_plan_add_warnings() */
 /* The pass-1 zone-warning bitmask (s_restore_warn_zone_mask) must hold one bit per warned zone, and every
  * thermocouple channel must be coverable by the warning loop. */
-_Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(uint8_t), "zone-warning mask is uint8_t: widen it before raising the bound");
 _Static_assert(MAX31856_CHANNEL_COUNT <= KILN_CFG_PLAN_ZONE_WARN_MAX, "zone-warning bound must cover every thermocouple channel");
 
 typedef struct {
@@ -657,6 +656,7 @@ static void kiln_cfg_unique_name(const char *base, int32_t exclude_id, char clai
  * s_restore_warn_zone_mask is zone entry index i (pass 1), s_restore_warn_slots_skipped counts skipped slot packages.
  * Reset by backup_import_apply(); one restore runs at a time (s_backup_restore_in_flight). */
 static uint8_t s_restore_warn_zone_mask;
+_Static_assert(KILN_CFG_PLAN_ZONE_WARN_MAX <= 8 * sizeof(s_restore_warn_zone_mask), "zone-warning mask too narrow: widen it (and the cast in the pass-1 zone loop) before raising the bound");
 static uint8_t s_restore_warn_slots_skipped;
 
 static bool backup_import_kiln_configs(const char *body, kiln_cfg_restore_mode_t mode, bool commit,
@@ -1770,7 +1770,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 return false;
             }
             if (!zones_thermo_mask_valid_single(zc->thermo_mask) && zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
-                s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index);
+                s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index); /* cast width tied to the mask by the _Static_assert at its definition */
             }
         }
 

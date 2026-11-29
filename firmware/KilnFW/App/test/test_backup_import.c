@@ -3326,10 +3326,15 @@ static void test_backup_only_one_count_key_refused(void)
             test_stub_zones_set_thermo_count(live[l]);
             char err[240] = "";
             bool ok = test_backup_import_apply(bodies[b], err, sizeof(err));
-            TEST_CHECK(!ok, "single count key refused");
-            TEST_CHECK(strstr(err, "must both be present") != NULL, "refusal says both must be present");
-            TEST_CHECK(g_total_write_calls == 0, "nothing written");
-            TEST_CHECK(zones_config_get_thermo_count() == live[l], "live thermo_count unchanged");
+            char lbl[120];
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: single count key refused", b, (unsigned)live[l]);
+            TEST_CHECK(!ok, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: refusal says both must be present", b, (unsigned)live[l]);
+            TEST_CHECK(strstr(err, "must both be present") != NULL, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: nothing written", b, (unsigned)live[l]);
+            TEST_CHECK(g_total_write_calls == 0, lbl);
+            snprintf(lbl, sizeof(lbl), "body %u live thermo_count %u: live thermo_count unchanged", b, (unsigned)live[l]);
+            TEST_CHECK(zones_config_get_thermo_count() == live[l], lbl);
         }
     }
     test_stub_zones_set_thermo_count(3);
