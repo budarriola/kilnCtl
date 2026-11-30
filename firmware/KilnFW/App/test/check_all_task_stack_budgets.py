@@ -1034,7 +1034,7 @@ CEILING_BYTES = {
     # 992 B / 24.2% an earlier draft of this comment claimed. Not over
     # budget; reported here per the standing instruction not to bump a
     # stack size just because a checker was newly wired up.
-    "pico_auto_update": 3104,
+    "pico_auto_update": 3296,  # 2026-11-29 re-measured on dev 6d9ca81c5: 3104 -> 3296 B (+192 B, boot-path push_action / relay_reboot_into_new_slot); honest free 4896 B (59.8%) of the 8192 B declared stack, no bump needed
     "update_fetch_wr": 3216,  # 2026-10-18 GP-01: measured against checkbuild_origin_kilnfw (wr_task + deepest io extra root); honest free 1904 B of 5120 B (declared raised 4096 -> 5120) before ~300 B unmodelled overhead and unresolved IDF dispatch
     "gpio_probe": 3376,
     "link_watchdog": 1200,  # 2026-10-10: re-measured 1200 B (was 1168 B); honest free 1572 B of 3072 B, stack unchanged
@@ -1308,7 +1308,7 @@ CEILING_BYTES = {
     # task that reaches into safety_cfg_store's NVS-backed refetch path is
     # thin margin, same class flagged (not bumped) for lvgl above; worth a
     # real hardware high-water-mark measurement before ruling this settled.
-    "ota_pico_relay": 3920,  # 2026-11-29 measured (lower bound, INDETERMINATE): honest free 3972 B (48.5%) of 8192 B, after the 6144->8192 bump
+    "ota_pico_relay": 3984,  # 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
     "zone_sweep": 3904,
     "ct_gcal": 1856,
     # Measured 2026-09-29 against a KilnCtrl.elf freshly built by build_kilnfw
