@@ -713,6 +713,8 @@ static void test_estop_pressed_update_succeeds(void)
     CHECK(g_fake_reboot_calls == 1);                 // S7 before does not refuse the reboot
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);    // S7-only after the flip is success
     CHECK(strstr(st.last_error, "S7 E-stop latch still set") != NULL);
+    CHECK(strstr(st.last_error, "clear it)") != NULL);              // full instruction present
+    CHECK(strlen(st.last_error) <= 79);                              // "Pico update ok: %.79s" fits the 96-byte decision
     CHECK(!g_fake_armed);
 
     // S7 combined with another real trip bit before the reboot is still refused.
