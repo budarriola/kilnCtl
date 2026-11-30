@@ -153,7 +153,7 @@ static void finish_on_window(cgc_t *e)
     /* wrong-channel check, in amps: each OTHER channel's rise through its own committed A_fs
      * (peak-hold mV, so amps = dV/1000 * A_fs / sqrt2) against the reference current; the CT being
      * calibrated is by definition carrying i_ref. Channels with no committed cal cannot be judged. */
-    e->dominant_ch = (uint8_t)e->ch;
+    uint8_t worst_ch = e->ch;
     float worst_a = 0.0f;
     for (unsigned c = 0; c < CGC_CHANNELS; c++) {
         float a_c = 0.0f, z_c = 0.0f;
@@ -163,10 +163,12 @@ static void finish_on_window(cgc_t *e)
         float amps = (e->on_mv[c] - e->off_mv[c]) / 1000.0f * a_c / CGC_SQRT2;
         if (amps > worst_a) {
             worst_a = amps;
-            e->dominant_ch = (uint8_t)c;
+            worst_ch = (uint8_t)c;
         }
     }
-    if (e->dominant_ch != e->ch && worst_a > CGC_WRONG_CH_RATIO * e->i_ref_a) {
+    e->dominant_ch = e->ch;
+    if (worst_ch != e->ch && worst_a > CGC_WRONG_CH_RATIO * e->i_ref_a) {
+        e->dominant_ch = worst_ch;
         char m[96];
         snprintf(m, sizeof(m), "current appears on CT %u, not CT %u: wrong CT assignment", (unsigned)e->dominant_ch,
                  (unsigned)e->ch);
