@@ -940,7 +940,7 @@ static void update_task_mark_reboot_for_estop_latch(void)
 {
     safety_trip_t latched_now = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched_now, NULL, NULL, NULL);
-    boot_reason_mark_deliberate_reboot(latched_now == SAFETY_TRIP_ESTOP);
+    boot_reason_mark_deliberate_reboot((uint32_t)latched_now);
 }
 
 static void update_task_gather_preconditions(update_preconditions_t *out)

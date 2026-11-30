@@ -291,31 +291,42 @@ static void test_estop_update_gates(void)
 
 static void test_s7_latch_persists_across_deliberate_reboot(void)
 {
-    TEST_SECTION("boot_reason: S7 latched at a deliberate reboot restores; stale/other cases do not");
+    TEST_SECTION("boot_reason: a latched S7 restores after any reboot kind; cleared/other cases do not");
     fake_scratch_reset_all();
-    boot_reason_mark_deliberate_reboot(true);
+    boot_reason_mark_deliberate_reboot(BOOT_REASON_TRIP_ESTOP_VALUE);
     saftyfw_boot_reason_t b = boot_reason_read(false, false);
     TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "S7 latched at deliberate reboot -> restore");
+    // Failed-update rollback: the new image hangs, the bootloader watchdog (TIMER) resets: still restores.
     b = boot_reason_read(true, true);
-    TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "watchdog timeout -> no restore");
-    // Stale case: an in-run ESTOP trip left plain 8 in scratch; the trip was then cleared, and a deliberate
-    // reboot with NOTHING latched must wipe it.
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "watchdog/rollback boot with the flag set restores S7");
+    // In-run latch (safety_core) is written flagged, so a crash or watchdog loop after step 3 re-restores.
     fake_scratch_reset_all();
     boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
+    b = boot_reason_read(true, true);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "in-run S7 latch survives a crash/watchdog reboot");
     b = boot_reason_read(false, false);
-    TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "plain in-run ESTOP scratch never restores");
-    boot_reason_mark_deliberate_reboot(false);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "crash after restore re-restores (scratch kept until a clear)");
+    // Flag set, then operator clear wipes it: never comes back.
+    boot_reason_clear_trip();
+    b = boot_reason_read(true, true);
+    TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "flag set then cleared does not restore");
+    // Deliberate reboot with nothing latched wipes a stale value.
+    fake_scratch_reset_all();
+    boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
+    boot_reason_mark_deliberate_reboot(0u);
     b = boot_reason_read(false, false);
     TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b) && !b.trip_reason_valid,
-               "deliberate reboot with no S7 latched wipes a stale ESTOP reason");
-    // Consumed once: main clears the magic after reading.
+               "deliberate reboot with nothing latched wipes a stale ESTOP reason");
+    // Another reason latched: kept UNFLAGGED so the boot is non-benign (AT-15 own-TC ride-through) and no S7 restore.
     fake_scratch_reset_all();
-    boot_reason_mark_deliberate_reboot(true);
+    boot_reason_mark_deliberate_reboot(6u); // S6a
     b = boot_reason_read(false, false);
+    TEST_CHECK(b.trip_reason_valid && b.trip_reason == 6u && !boot_reason_estop_latched_at_reboot(&b),
+               "S6a latched at a deliberate reboot stays recorded and does not restore S7");
+    TEST_CHECK(!(!b.watchdog_caused_reboot && !b.trip_reason_valid),
+               "AT-15 benign-boot predicate (main.c own_ok_persist_boot_read arg) stays false with S6a latched");
+    fake_scratch_reset_all();
     boot_reason_clear_trip();
-    b = boot_reason_read(false, false);
-    TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "second boot after the clear does not restore again");
-    fake_scratch_reset_all();
     boot_reason_latch_trip(1u | BOOT_REASON_REBOOT_LATCHED_FLAG);
     b = boot_reason_read(false, false);
     TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "flagged non-ESTOP reason never restores");

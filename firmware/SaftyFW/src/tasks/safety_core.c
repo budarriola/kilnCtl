@@ -319,8 +319,15 @@ static bool s_current_sensing_commissioned = false;
 static safety_guard_state_t s_guard_state;
 // Owner 2026-11-29: S7 latched at the previous deliberate reboot (boot_reason_estop_latched_at_reboot, set by
 // main.c before the scheduler starts). OR-ed into the first tick's estop_pressed so S7 latches through the normal
-// trip path regardless of GPIO9; consumed (one shot). Adds no stack: a static and one conditional.
+// trip path regardless of GPIO9; kept ORed on every tick until S7 has actually latched once (an earlier-evaluated
+// trip such as CONFIG_CORRUPT or S6a may take the single reason first). Adds no stack: a static and a conditional.
 static volatile bool s_estop_restore_pending;
+static inline void safety_core_restore_consume_if_latched(void)
+{
+    if (s_estop_restore_pending && s_guard_state.is_tripped && s_guard_state.reason == SAFETY_TRIP_ESTOP) {
+        s_estop_restore_pending = false;
+    }
+}
 // Last tick's S9 gate inputs, published for safety_core_s9_evidence_building() (update reboot/rollback gate).
 // Statics, not a recompute of safety_core_build_input() from another task.
 static volatile bool s_last_current_sensing_disabled;
@@ -1513,7 +1520,6 @@ static void safety_core_task(void *arg)
 
         safety_guard_input_t input = safety_core_build_input();
         if (s_estop_restore_pending) {
-            s_estop_restore_pending = false;
             input.estop_pressed = true;
         }
         s_last_current_sensing_disabled = input.current_sensing_disabled;
@@ -1521,6 +1527,7 @@ static void safety_core_task(void *arg)
         s_last_current_sensing_commissioned = input.current_sensing_commissioned;
 
         bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input);
+        safety_core_restore_consume_if_latched();
         if (s_guard_state.s5_own_ok_in_run && own_ok_persisted) {
             own_ok_persist_write(true); // AT-23: idempotent re-assert; a recovered 0xD9 mark clears slot 5
         }
@@ -1671,6 +1678,7 @@ static void safety_core_task(void *arg)
                                       0u);
 
                 try_clear_result = safety_guards_try_clear(&s_guard_state, &s_guard_cfg, &input);
+                safety_core_restore_consume_if_latched();
 
                 s_clear_trip_post_call_count++; // reached iff the call above actually returned
                 clear_trip_diag_mark(CLEAR_TRIP_DIAG_STAGE_POST_TRY_CLEAR, reason_u8, fault_bits_u8,
@@ -1696,6 +1704,9 @@ static void safety_core_task(void *arg)
                 // runs this same tick, right after this block) makes the
                 // actual attempt.
                 s_clear_command_owed = true;
+                // Owner 2026-11-29: an operator clear wipes the persisted S7 flag so a cleared S7 never
+                // comes back after a reboot.
+                boot_reason_clear_trip();
             }
 
             s_clear_trip_processed++;

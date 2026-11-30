@@ -59,6 +59,11 @@ saftyfw_boot_reason_t boot_reason_get_cached(void)
 
 void boot_reason_latch_trip(uint32_t trip_reason)
 {
+    // Owner 2026-11-29: an S7 latch is ALWAYS written flagged, so any later reboot (deliberate, crash, watchdog
+    // loop, failed-update rollback) restores it. Every operator trip clear wipes it (boot_reason_clear_trip).
+    if (trip_reason == BOOT_REASON_TRIP_ESTOP_VALUE) {
+        trip_reason |= BOOT_REASON_REBOOT_LATCHED_FLAG;
+    }
     (void)hal_scratch_write_u32(SAFTYFW_TRIP_REASON_SCRATCH, trip_reason);
     (void)hal_scratch_write_u32(SAFTYFW_TRIP_MAGIC_SCRATCH, SAFTYFW_TRIP_MAGIC_WORD);
 }
@@ -68,10 +73,12 @@ void boot_reason_clear_trip(void)
     (void)hal_scratch_clear(SAFTYFW_TRIP_MAGIC_SCRATCH);
 }
 
-void boot_reason_mark_deliberate_reboot(bool estop_latched)
+void boot_reason_mark_deliberate_reboot(uint32_t latched_reason)
 {
-    if (estop_latched) {
-        boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE | BOOT_REASON_REBOOT_LATCHED_FLAG);
+    if (latched_reason != 0u) {
+        // S7 is written flagged by latch_trip; any other latched reason is kept unflagged so the AT-15
+        // own-TC ride-through classification (trip_reason_valid) still sees a non-benign boot.
+        boot_reason_latch_trip(latched_reason);
     } else {
         boot_reason_clear_trip();
     }
@@ -79,6 +86,6 @@ void boot_reason_mark_deliberate_reboot(bool estop_latched)
 
 bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b)
 {
-    return b != NULL && b->trip_reason_valid && !b->watchdog_caused_reboot &&
+    return b != NULL && b->trip_reason_valid &&
            b->trip_reason == (BOOT_REASON_TRIP_ESTOP_VALUE | BOOT_REASON_REBOOT_LATCHED_FLAG);
 }

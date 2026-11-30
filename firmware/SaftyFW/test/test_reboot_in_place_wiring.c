@@ -409,6 +409,12 @@ static void test_estop_update_gates_pass_live_level(void)
         TEST_CHECK(rmark != NULL && rreboot != NULL && rmark < rreboot,
                    "rollback persists the S7 latch before hal_wdt_reboot()");
     }
+    char *mk = estop_wiring_body(text, "static void update_task_mark_reboot_for_estop_latch(");
+    TEST_CHECK(mk != NULL && strstr(mk, "safety_core_get_diag_status(&latched_now") != NULL &&
+                   strstr(mk, "boot_reason_mark_deliberate_reboot((uint32_t)latched_now)") != NULL &&
+                   strstr(mk, "SAFETY_TRIP_ESTOP") == NULL,
+               "mark helper passes the LATCHED reason (any trip, not only S7) read from safety_core");
+    free(mk);
     free(pre);
     free(rb);
     free(ra);

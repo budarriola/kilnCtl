@@ -353,9 +353,10 @@ int main(void)
     // whatever this boot needs.
     // Owner 2026-11-29: S7 latched at a deliberate (update/rollback) reboot survives it, whatever GPIO9 says now.
     if (boot_reason_estop_latched_at_reboot(&boot_reason)) {
-        safety_core_restore_estop_latch();
+        safety_core_restore_estop_latch(); // scratch stays flagged until an operator clear wipes it
+    } else {
+        boot_reason_clear_trip();
     }
-    boot_reason_clear_trip();
 
     // --- Step 3b: read the CLEAR_TRIP crash checkpoint; clear it. -----------
     // 2026-08-23 round 4 of the CLEAR_TRIP-reboots-the-Pico investigation:

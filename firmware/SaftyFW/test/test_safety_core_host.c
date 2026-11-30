@@ -106,6 +106,7 @@ typedef struct {
 
     // counters
     unsigned latch_trip_calls;
+    unsigned scratch_clear_calls;
     uint32_t last_latched_reason;
     unsigned watchdog_checkins;
     unsigned log_error_calls;
@@ -283,6 +284,10 @@ void boot_reason_latch_trip(uint32_t reason)
 {
     W.latch_trip_calls++;
     W.last_latched_reason = reason;
+}
+void boot_reason_clear_trip(void)
+{
+    W.scratch_clear_calls++;
 }
 static bool g_own_ok_restored; // AT-15 test seam: what the boot read of slot 5 returned
 static bool g_own_ok_written;
@@ -553,6 +558,29 @@ static void test_estop_trip_latch_and_clear(void)
     steps(50);
     TEST_CHECK(!is_tripped(), "no re-trip after clear with healthy inputs");
     TEST_CHECK(W.clear_cmd_calls == 1, "no repeated clear commands");
+}
+
+static void test_estop_restore_waits_for_s7(void)
+{
+    TEST_SECTION("Owner 2026-11-29: a pending S7 restore survives an earlier-evaluated trip and latches S7 after it clears");
+    world_reset_keep_clock();
+    W.main_fault = true;
+    safety_core_restore_estop_latch(); // main.c, after boot_reason_estop_latched_at_reboot()
+    core_start();
+    TEST_CHECK(steps_until_trip(5) > 0, "a trip latches");
+    TEST_CHECK(trip_reason() == SAFETY_TRIP_MAIN_FAULT, "S6a (evaluated before S7) took the single reason first");
+    W.main_fault = false;
+    W.estop = false; // GPIO9 released: only the persisted latch can re-create S7
+    unsigned clears_before = W.scratch_clear_calls;
+    clear_bound_and_settle();
+    TEST_CHECK(is_tripped() && trip_reason() == SAFETY_TRIP_ESTOP,
+               "S7 latched from the pending restore once S6a no longer held the reason");
+    TEST_CHECK(W.scratch_clear_calls == clears_before, "a refused clear does not wipe the persisted latch");
+    clear_bound_and_settle();
+    TEST_CHECK(!is_tripped(), "restore consumed once S7 latched: the next operator clear is accepted");
+    TEST_CHECK(W.scratch_clear_calls == clears_before + 1, "an accepted clear wipes the persisted latch (boot_reason_clear_trip)");
+    steps(20);
+    TEST_CHECK(!is_tripped(), "no S7 re-latch after the clear");
 }
 
 static void test_clear_retrip_with_different_reason_republishes(void)
@@ -1480,6 +1508,7 @@ int main(void)
 {
     test_healthy_never_trips();
     test_estop_trip_latch_and_clear();
+    test_estop_restore_waits_for_s7();
     test_clear_retrip_with_different_reason_republishes();
     test_admin_test_trip_boot_reason_latch();
     test_clear_queue_refusals();

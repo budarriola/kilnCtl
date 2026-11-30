@@ -77,17 +77,20 @@ void boot_reason_latch_trip(uint32_t trip_reason);
 void boot_reason_clear_trip(void);
 
 // Owner 2026-11-29: an update/reboot must never erase an S7 (ESTOP) latch. S7 is not otherwise persisted
-// (it re-latches from live GPIO9 after the 50 ms debounce), so a release during the reboot window would
-// lose it. update_task calls boot_reason_mark_deliberate_reboot() IMMEDIATELY before its hal_wdt_reboot():
-// with estop_latched it writes the trip scratch as ESTOP | BOOT_REASON_REBOOT_LATCHED_FLAG, otherwise it
-// zeroes the magic. Only that flagged value restores the latch, so a plain in-run ESTOP value left behind
-// by an already-cleared trip (clear paths do not wipe scratch) can never re-latch anything.
+// (it re-latches from live GPIO9 after the 50 ms debounce), so a release during a reboot window would lose it.
+// boot_reason_latch_trip() therefore writes S7 as ESTOP | BOOT_REASON_REBOOT_LATCHED_FLAG ALWAYS, and every
+// operator trip clear wipes it (boot_reason_clear_trip, called on an accepted CLEAR_TRIP), so a cleared S7
+// never comes back. Any reboot kind (deliberate, crash, watchdog loop, failed-update rollback) restores a
+// still-latched S7 (fail-safe direction).
+// update_task calls boot_reason_mark_deliberate_reboot(latched reason, 0 = none) IMMEDIATELY before its
+// hal_wdt_reboot(): a latched reason is (re)written (non-S7 reasons unflagged, so the own-TC ride-through
+// boot classification stays non-benign), and the scratch is cleared only when nothing is latched.
 #define BOOT_REASON_REBOOT_LATCHED_FLAG 0x100u
 #define BOOT_REASON_TRIP_ESTOP_VALUE    8u // safety_trip_t SAFETY_TRIP_ESTOP
-void boot_reason_mark_deliberate_reboot(bool estop_latched);
+void boot_reason_mark_deliberate_reboot(uint32_t latched_reason);
 
-// Pure decision for main.c: true iff the previous boot marked "S7 latched at deliberate reboot" and this
-// boot is not a real watchdog timeout (a power cycle fails the magic check, so it is already false).
+// Pure decision for main.c: true iff the scratch holds a valid flagged S7 latch from the previous boot (a
+// power cycle fails the magic check, so it is already false; a watchdog/rollback boot does restore).
 bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b);
 
 #ifdef __cplusplus
