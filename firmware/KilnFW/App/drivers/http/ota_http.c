@@ -38,6 +38,7 @@ static bool (*s_fetch_busy_probe)(void); // set by update_fetch (RW-02: also rea
 #include "kiln_io.h"
 #include "kiln_io_owner.h" /* kiln_io_owner_command_read() -- see the pre-OTA interlock snapshot below */
 #include "MAX31856.h"
+#include "ct_guided_cal_http.h" /* ct_guided_cal_http_is_active() */
 #include "ota_pico_relay.h"
 #include "ota_record.h"
 #include "profile_executor.h" /* PROFILE_EXEC_* enum only, not its live state -- see below */
@@ -410,6 +411,13 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
     if (zones_current_sweep_is_active()) {
         if (reason_out && reason_cap > 0) {
             snprintf(reason_out, reason_cap, "a zone current sweep is running");
+        }
+        return OTA_INTERLOCK_REFUSED;
+    }
+    /* The guided CT calibration energizes a zone relay and closes K4 like a sweep does; an update must not race it. */
+    if (ct_guided_cal_http_is_active()) {
+        if (reason_out && reason_cap > 0) {
+            snprintf(reason_out, reason_cap, "a guided CT calibration is running");
         }
         return OTA_INTERLOCK_REFUSED;
     }

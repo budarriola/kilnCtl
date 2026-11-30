@@ -187,6 +187,11 @@ typedef struct {
 static heat_enable_ctx_t s_he;
 static void he_record_acted_locked(void); /* PF-04, defined with the RTC record below */
 
+static const char *claimant_name(heat_enable_claimant_t who)
+{
+    return who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : (who == HEAT_ENABLE_CLAIMANT_CT_CAL ? "ct_cal" : "autotune");
+}
+
 static uint32_t claim_bit(heat_enable_claimant_t who)
 {
     return (who < HEAT_ENABLE_CLAIMANT_COUNT) ? (1u << (unsigned)who) : 0u;
@@ -567,14 +572,14 @@ bool heat_enable_acquire_since(heat_enable_claimant_t who, uint32_t epoch)
         ESP_LOGE(TAG, "heat-enable acquire (%s) REFUSED: the claim was released between the caller "
                       "committing to it and this call (epoch %u -> %u) -- the run that asked for "
                       "heat no longer exists, so the safety processor was NOT asked to close K4",
-                 who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : "autotune",
+                 claimant_name(who),
                  (unsigned)epoch, (unsigned)now_epoch);
         return false;
     }
 
     if (withheld && !already_granted) {
         ESP_LOGW(TAG, "heat-enable acquire (%s) WITHHELD: Pico reboot verdict pending or fatal",
-                 who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : "autotune");
+                 claimant_name(who));
         return false;
     }
     if (already_granted) {
@@ -583,7 +588,7 @@ bool heat_enable_acquire_since(heat_enable_claimant_t who, uint32_t epoch)
          * REQUEST_ENABLE on the wire every tick. */
         return true;
     }
-    return send_enable(who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : "autotune");
+    return send_enable(claimant_name(who));
 }
 
 bool heat_enable_acquire(heat_enable_claimant_t who)

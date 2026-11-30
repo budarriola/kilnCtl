@@ -57,6 +57,7 @@ extern "C" {
 typedef enum {
     HEAT_ENABLE_CLAIMANT_PROFILE = 0,  // profile_executor.c, a firing
     HEAT_ENABLE_CLAIMANT_AUTOTUNE,     // autotune_engine.c, a step/relay test
+    HEAT_ENABLE_CLAIMANT_CT_CAL,       // ct_guided_cal_http.c, the guided CT calibration's energized window
     HEAT_ENABLE_CLAIMANT_COUNT
 } heat_enable_claimant_t;
 

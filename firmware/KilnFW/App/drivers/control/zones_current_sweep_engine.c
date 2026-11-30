@@ -810,7 +810,7 @@ zone_sweep_refusal_t zone_sweep_check_refusal(bool already_running, bool have_hw
  * this). */
 #define ZONE_SWEEP_UNCOMMISSIONED_CEILING_C 60.0f
 
-static float zone_sweep_effective_ceiling_c(void)
+float zone_sweep_effective_ceiling_c(void)
 {
     bool have_any = false;
     float min_ceiling_c = 0.0f;
@@ -912,7 +912,7 @@ void zone_sweep_force_relays_off(void)
  * before (flagged rather than silently changed -- see the commit message).
  * *out_valid false means "no usable reading", matching thermo_combine()'s
  * own convention. */
-static void zone_sweep_read_zone_temp(uint8_t zi, float *out_c, bool *out_valid)
+void zone_sweep_read_zone_temp(uint8_t zi, float *out_c, bool *out_valid)
 {
     *out_c = NAN;
     *out_valid = false;

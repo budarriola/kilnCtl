@@ -597,6 +597,10 @@ zone_sweep_refusal_t zone_sweep_check_refusal(bool already_running, bool have_hw
                                               bool autotune_active, bool link_up, bool trip_latched,
                                               bool relays_on, bool ct_topology_unknown);
 void zone_sweep_force_relays_off(void);
+/* Also used by the guided CT calibration (ct_guided_cal_http.c) to supervise its energized window the way a sweep
+ * zone is supervised: the same thermocouple read and the same effective temperature ceiling. */
+float zone_sweep_effective_ceiling_c(void);
+void zone_sweep_read_zone_temp(uint8_t zi, float *out_c, bool *out_valid);
 void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t *deps,
                               const zone_sweep_all_hooks_t *hooks, zone_sweep_all_result_t *out);
 

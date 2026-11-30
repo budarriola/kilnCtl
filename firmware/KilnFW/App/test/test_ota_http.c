@@ -635,6 +635,8 @@ uint8_t zones_config_get_thermo_count(void) { return s_fake_thermo_count; }
 // below can exercise the new refusal itself.
 static bool s_test_sweep_active = false;
 bool zones_current_sweep_is_active(void) { return s_test_sweep_active; }
+static bool s_test_gcal_active = false;
+bool ct_guided_cal_http_is_active(void) { return s_test_gcal_active; }
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 { (void)zone_index; if (out_mask) *out_mask = 0; return false; }
 float zones_config_apply_cal(uint8_t zone_index, float raw_c) { (void)zone_index; return raw_c; }
@@ -1042,6 +1044,27 @@ static void test_check_interlocks_refuses_during_zone_sweep(void)
               "cheapest and orthogonal to kiln state, same reasoning as the update-mutex check");
 
     s_test_sweep_active = false;
+}
+
+static void test_check_interlocks_refuses_during_guided_ct_cal(void)
+{
+    TEST_SECTION("ota_http_check_interlocks() refuses while a guided CT calibration is active");
+    g_probe_interlock_called = false;
+    s_test_gcal_active = true;
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    reason[0] = '\0';
+    ota_interlock_result_t r = ota_http_check_interlocks(false, reason, sizeof(reason));
+
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "a live guided CT calibration must refuse the update");
+    TEST_CHECK(strstr(reason, "CT calibration") != NULL, "the refusal reason must name the calibration");
+    TEST_CHECK(!g_probe_interlock_called, "short-circuits before the profile/autotune snapshot");
+
+    s_test_gcal_active = false;
+    reason[0] = '\0';
+    g_probe_interlock_called = false;
+    (void)ota_http_check_interlocks(false, reason, sizeof(reason));
+    TEST_CHECK(strstr(reason, "CT calibration") == NULL, "idle calibration does not refuse");
 }
 
 // Owner decision 2026-11-27: the firmware-update gate skips the zone
@@ -3661,6 +3684,7 @@ void run_test_ota_http(void)
     test_factory_reset_http_reboot_task_failure_reboots_inline();
 
     test_check_interlocks_refuses_during_zone_sweep();
+    test_check_interlocks_refuses_during_guided_ct_cal();
     test_check_interlocks_ok_when_no_sweep();
     test_update_interlocks_ignore_temperature_refuse_relays();
     test_config_write_interlocks();

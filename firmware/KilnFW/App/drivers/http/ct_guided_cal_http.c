@@ -6,7 +6,7 @@
  *
  * Both ADMIN tier (route_tier_table.h). The relay energize/de-energize path, the heat claim and the
  * safety-config writer guard are the zones current sweep's own (zone_sweep_hw_energize(),
- * zone_sweep_force_relays_off(), relay_authority_heat_sweep_claim_*, SAFETY_CFG_WRITER_SWEEP), so a
+ * zone_sweep_force_relays_off(), relay_authority_heat_sweep_claim_*; the writer guard id is its own, SAFETY_CFG_WRITER_CT_GCAL), so a
  * sweep, a profile, an autotune and this run exclude one another. Only the relay the CT watches is
  * energized; heat goes through the normal owner path. The durable write happens strictly after the
  * relays are off and the Pico's write window has passed (engine: SETTLING -> COMMITTING). */
@@ -25,6 +25,9 @@
 
 #include "backup_restore_state.h"
 #include "ct_guided_cal_engine.h"
+#include "ct_guided_cal_glue.h"
+#include "heat_enable.h"
+#include "kiln_io.h"
 #include "hal_time.h"
 #include "http_auth_http.h"
 #include "http_form.h"
@@ -45,17 +48,21 @@
 #define TAG "ct_gcal"
 #define CGC_TASK_STACK 6144
 #define CGC_CT_MAP_PARAM_ID(ch) ((uint16_t)(0x0106u + (ch)))
-#define CGC_ZONE_NONE 0xFFu
+#define CGC_INORMAL_PARAM_ID(zi) ((uint16_t)(0x031Au + (zi)))
+#define CGC_KCT_PARAM_ID(ch) ((uint16_t)(0x0308u + (ch)))
+#define CGC_CT_INSTALLED_PARAM_ID 0x0109u
 
-static SafetyLinkClass *s_link;
+/* DRAM BSS is at its budget: everything here is zero-initialised and lives in PSRAM. Only the spinlock stays internal. */
+EXT_RAM_BSS_ATTR static SafetyLinkClass *s_link;
 EXT_RAM_BSS_ATTR static cgc_t s_cgc; /* owned by the task while it runs; the handler owns it while idle */
-static TaskHandle_t s_task;
+EXT_RAM_BSS_ATTR static TaskHandle_t s_task;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-EXT_RAM_BSS_ATTR static cgc_t s_snap;                  /* copy published by the task after every tick, read by GET */
-static volatile bool s_cmd_cancel;
-static volatile float s_cmd_amps;
-static volatile bool s_cmd_amps_set;
-static uint8_t s_zone = CGC_ZONE_NONE;
+EXT_RAM_BSS_ATTR static cgc_t s_snap; /* copy published by the task after every tick, read by GET */
+EXT_RAM_BSS_ATTR static volatile bool s_cmd_cancel;
+EXT_RAM_BSS_ATTR static volatile float s_cmd_amps;
+EXT_RAM_BSS_ATTR static volatile bool s_cmd_amps_set;
+EXT_RAM_BSS_ATTR static volatile bool s_busy; /* claims held: set at start, cleared after the task released them all */
+EXT_RAM_BSS_ATTR static uint8_t s_zone_p1;    /* zone index + 1; 0 = wizard run (no zone) */
 
 /* ---- hooks ----------------------------------------------------------- */
 static uint32_t h_now(void *c)
@@ -81,15 +88,68 @@ static void h_sample(void *c, float out[3])
     }
 }
 
-static bool h_energize(void *c, uint8_t mask)
+/* ---- K4 closing: relay first, then the CT_CAL heat_enable claim, then wait for the Pico's SAFETY_FLAG_RELAY ---- */
+typedef struct {
+    uint8_t mask;
+    void *ctx;
+} energize_ctx_t;
+
+static uint32_t k4_now(void *c)
 {
-    return zone_sweep_hw_energize(c, mask, NULL) == KILN_IO_OWNER_RELAY_OK;
+    (void)c;
+    return (uint32_t)(hal_time_now_us() / 1000u);
+}
+static void k4_delay(void *c, uint32_t ms)
+{
+    (void)c;
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+static bool k4_relay(void *c)
+{
+    const energize_ctx_t *e = c;
+    return zone_sweep_hw_energize(e->ctx, e->mask, NULL) == KILN_IO_OWNER_RELAY_OK;
+}
+static bool k4_acquire(void *c)
+{
+    (void)c;
+    return heat_enable_acquire(HEAT_ENABLE_CLAIMANT_CT_CAL);
+}
+static bool k4_closed(void *c)
+{
+    (void)c;
+    safety_link_status_t st;
+    memset(&st, 0, sizeof(st));
+    return s_link && safety_link_get_status(s_link, &st) == ESP_OK && st.link_up && (st.flags & SAFETY_FLAG_RELAY) != 0u;
+}
+static void k4_relays_off(void *c)
+{
+    (void)c;
+    zone_sweep_force_relays_off();
+}
+static void k4_release(void *c)
+{
+    (void)c;
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
 }
 
+static bool h_energize(void *c, uint8_t mask)
+{
+    energize_ctx_t e = {mask, c};
+    cgcg_k4_ops_t ops = {k4_now, k4_delay, k4_relay, k4_acquire, k4_closed, k4_relays_off, k4_release, &e};
+    cgcg_k4_result_t r = cgcg_energize_with_k4(&ops);
+    if (r == CGCG_K4_NOT_CLOSED) {
+        ESP_LOGW(TAG, "safety relay K4 did not close within %u ms; run aborted", (unsigned)CGCG_K4_WAIT_MS);
+    }
+    return r == CGCG_K4_OK;
+}
+
+/* Relays off FIRST, claim released second (heat_enable.h). Safe to call with no claim held. The engine's SETTLING
+ * window (5 s) keeps the durable write more than 2 s after this release. */
 static void h_off(void *c)
 {
     (void)c;
     zone_sweep_force_relays_off();
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
 }
 
 static const char *h_gate(void *c)
@@ -97,6 +157,9 @@ static const char *h_gate(void *c)
     (void)c;
     if (backup_import_restore_in_flight()) {
         return "a backup restore is in progress";
+    }
+    if (relay_authority_reset_in_flight()) {
+        return "a factory reset is in progress";
     }
     bool prof = false, tune = false;
     relay_authority_heat_run_active(&prof, &tune);
@@ -124,6 +187,35 @@ static bool h_get_old(void *c, uint8_t ch, float *a_fs, float *zero_mv)
     return safety_cfg_store_get_ct_cal_input(ch, a_fs, zero_mv, &src);
 }
 
+static bool committed_row(uint16_t id, safety_cfg_param_t *out)
+{
+    size_t n = safety_cfg_store_param_count();
+    for (size_t i = 0; i < n; i++) {
+        memset(out, 0, sizeof(*out));
+        if (safety_cfg_store_get_by_index(i, out) && out->param_id == id) {
+            return out->set;
+        }
+    }
+    return false;
+}
+
+static bool committed_f32(uint16_t id, float *v)
+{
+    safety_cfg_param_t row;
+    if (!committed_row(id, &row)) {
+        return false;
+    }
+    *v = row.value.f32_val;
+    return true;
+}
+
+/* committed ct_topology (param 0x031F, 0=per_zone, 1=summed); unset reads as per_zone, as everywhere else. */
+static bool topology_is_summed(void)
+{
+    safety_cfg_param_t row;
+    return committed_row(0x031Fu, &row) && row.value.u8_val != 0u;
+}
+
 static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reason, unsigned cap)
 {
     (void)c;
@@ -136,14 +228,44 @@ static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reaso
     }
     static const uint16_t K_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0308, 0x0309, 0x030A};
     static const uint16_t Z_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0302, 0x0303, 0x0304};
-    safety_cfg_post_pair_t pairs[2];
-    pairs[0].param_id = K_IDS[ch];
-    snprintf(pairs[0].value_text, sizeof(pairs[0].value_text), "%.9g", (double)k);
-    pairs[1].param_id = Z_IDS[ch];
-    snprintf(pairs[1].value_text, sizeof(pairs[1].value_text), "%u", (unsigned)zc);
+    safety_cfg_post_pair_t pairs[2 + CGCG_ZONES];
+    size_t np = 0;
+    pairs[np].param_id = K_IDS[ch];
+    snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%.9g", (double)k);
+    np++;
+    pairs[np].param_id = Z_IDS[ch];
+    snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%u", (unsigned)zc);
+    np++;
+    /* i_normal_a is amps = volts / k_ct: a new scale makes every committed normal current stale. Rescale and ride
+     * the same stage + COMMIT transaction so the Pico never holds a new k_ct with the old amps. */
+    float k_old = 0.0f;
+    if (committed_f32(CGC_KCT_PARAM_ID(ch), &k_old) && k_old > 0.0f) {
+        float amps[CGCG_ZONES] = {0};
+        uint8_t plan = 0, affected = 0;
+        uint8_t zones = zones_config_get_thermo_count();
+        for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
+            float a = 0.0f;
+            if (committed_f32(CGC_INORMAL_PARAM_ID(zi), &a) && a > 0.0f) {
+                amps[zi] = a;
+                plan |= (uint8_t)(1u << zi);
+            }
+            uint8_t cm = 0;
+            if (topology_is_summed() || (zones_config_get_ct_mask(zi, &cm) && (cm & (1u << ch)))) {
+                affected |= (uint8_t)(1u << zi);
+            }
+        }
+        uint8_t done = cgcg_rescale_i_normal(amps, plan, affected, k_old, k);
+        for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
+            if (done & (1u << zi)) {
+                pairs[np].param_id = CGC_INORMAL_PARAM_ID(zi);
+                snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%.9g", (double)amps[zi]);
+                np++;
+            }
+        }
+    }
     char why[96] = {0};
     /* stage + COMMIT + forced read-back, the ct_cal endpoint's own path */
-    if (!safety_cfg_write_apply_pairs(s_link, pairs, 2, true, why, sizeof(why), NULL)) {
+    if (!safety_cfg_write_apply_pairs(s_link, pairs, np, true, why, sizeof(why), NULL)) {
         snprintf(reason, cap, "%s", why[0] ? why : "write to safety processor failed");
         return false;
     }
@@ -165,10 +287,88 @@ static void publish_snapshot(void)
     portEXIT_CRITICAL(&s_mux);
 }
 
+/* Energized-window supervision, same cadence and rules as a sweep zone: a zone at its ceiling or with a lost
+ * thermocouple, or a heat_enable hold, ends the run and drops the relays (the engine's cancel path forces off). */
+typedef struct {
+    cgcg_temp_watch_t w[CGCG_ZONES];
+    uint32_t last_ms;
+    bool armed;
+} supervise_t;
+
+static uint8_t watch_mask(void)
+{
+    uint8_t zones = zones_config_get_thermo_count();
+    uint8_t all = 0;
+    for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
+        all |= (uint8_t)(1u << zi);
+    }
+    if (s_zone_p1 != 0u) {
+        return (uint8_t)(1u << (s_zone_p1 - 1u));
+    }
+    uint8_t hit = 0;
+    for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
+        uint8_t rm = 0;
+        if (zones_config_get_relay_mask(zi, &rm) && (rm & s_cgc.relay_mask)) {
+            hit |= (uint8_t)(1u << zi);
+        }
+    }
+    return hit ? hit : all;
+}
+
+/* Returns an abort reason, or NULL. Call each task iteration. */
+static const char *supervise_step(supervise_t *sv)
+{
+    if (!s_cgc.relays_on) {
+        sv->armed = false;
+        return NULL;
+    }
+    uint32_t now = k4_now(NULL);
+    if (sv->armed && (uint32_t)(now - sv->last_ms) < CGCG_TEMP_POLL_MS) {
+        return NULL;
+    }
+    if (!sv->armed) {
+        for (size_t i = 0; i < CGCG_ZONES; i++) {
+            cgcg_temp_watch_reset(&sv->w[i]);
+        }
+        sv->armed = true;
+    }
+    sv->last_ms = now;
+    if (heat_enable_reboot_hold() || heat_enable_boot_id_unseen_blocked() || heat_enable_grant_unconfirmed()) {
+        return "safety processor lost the heat grant; relays dropped";
+    }
+    float ceiling = zone_sweep_effective_ceiling_c();
+    uint8_t mask = watch_mask();
+    for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
+        if (!(mask & (1u << zi))) {
+            continue;
+        }
+        float t = NAN;
+        bool valid = false;
+        zone_sweep_read_zone_temp(zi, &t, &valid);
+        cgcg_temp_verdict_t v = cgcg_temp_watch_step(&sv->w[zi], t, valid, ceiling);
+        if (v == CGCG_TEMP_CEILING) {
+            return "zone temperature reached its ceiling; relays dropped";
+        }
+        if (v == CGCG_TEMP_LOST) {
+            return "zone thermocouple lost; relays dropped";
+        }
+    }
+    return NULL;
+}
+
 static void cgc_task(void *arg)
 {
     (void)arg;
+    supervise_t sv;
+    memset(&sv, 0, sizeof(sv));
+    char abort_reason[sizeof(s_cgc.reason)];
+    abort_reason[0] = '\0';
     while (true) {
+        const char *ar = supervise_step(&sv);
+        if (ar && !abort_reason[0]) {
+            snprintf(abort_reason, sizeof(abort_reason), "%s", ar);
+            s_cmd_cancel = true;
+        }
         if (s_cmd_cancel) {
             cgc_cancel(&s_cgc);
         }
@@ -177,35 +377,26 @@ static void cgc_task(void *arg)
             (void)cgc_submit_amps(&s_cgc, s_cmd_amps);
         }
         bool active = cgc_tick(&s_cgc);
+        if (abort_reason[0] && s_cgc.state == CGC_CANCELLED) {
+            snprintf(s_cgc.reason, sizeof(s_cgc.reason), "%s", abort_reason);
+        }
         publish_snapshot();
         if (!active) {
             break;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
-    zone_sweep_force_relays_off(); /* belt and braces: the terminal state already forced off */
+    h_off(NULL); /* belt and braces: the terminal state already forced off; also drops the K4 claim */
+    /* Handle first, claims second: a start that wins a released claim must never see (or clobber) this task. */
     stack_margin_task_exit(&s_task);
-    (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWEEP);
-    relay_authority_heat_sweep_claim_end();
     s_task = NULL;
+    (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
+    relay_authority_heat_sweep_claim_end();
+    s_busy = false;
     vTaskDelete(NULL);
 }
 
 /* ---- relay / channel resolution -------------------------------------- */
-/* committed ct_topology (param 0x031F, 0=per_zone, 1=summed); unset reads as per_zone, as everywhere else. */
-static bool topology_is_summed(void)
-{
-    size_t n = safety_cfg_store_param_count();
-    for (size_t i = 0; i < n; i++) {
-        safety_cfg_param_t row;
-        memset(&row, 0, sizeof(row));
-        if (safety_cfg_store_get_by_index(i, &row) && row.param_id == 0x031Fu) {
-            return row.set && row.value.u8_val != 0u;
-        }
-    }
-    return false;
-}
-
 static bool committed_map_relay(uint8_t ch, uint8_t *relay_id)
 {
     size_t n = safety_cfg_store_param_count();
@@ -298,41 +489,73 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
             return gate_err;
         }
     }
-    if (s_task || cgc_is_active(&s_cgc) || zones_current_sweep_is_active()) {
-        return refuse(req, "409 Conflict", "a calibration or current sweep is already running");
-    }
     uint8_t mask = 0;
     const char *bad = resolve_relay(ch, zone, &mask);
     if (bad) {
         return refuse(req, "409 Conflict", bad);
     }
-    if (h_gate(NULL) != NULL) {
-        return refuse(req, "409 Conflict", h_gate(NULL));
+    {
+        cgcg_start_in_t in;
+        memset(&in, 0, sizeof(in));
+        in.restore_in_flight = backup_import_restore_in_flight();
+        in.reset_in_flight = relay_authority_reset_in_flight();
+        relay_authority_heat_run_active(&in.profile_running, &in.autotune_running);
+        in.sweep_active = zones_current_sweep_is_active();
+        in.cal_active = s_busy || s_task || cgc_is_active(&s_cgc);
+        in.have_hw = s_hw_io && s_hw_thermo_bus;
+        in.relays_on = s_hw_io && kiln_io_get_relay_shadow(s_hw_io) != 0u;
+        safety_cfg_param_t row;
+        in.ct_installed = !committed_row(CGC_CT_INSTALLED_PARAM_ID, &row) || row.value.u8_val != 0u;
+        safety_link_status_t st;
+        memset(&st, 0, sizeof(st));
+        if (s_link && safety_link_get_status(s_link, &st) == ESP_OK) {
+            in.link_up = st.link_up;
+            in.power_counts_valid = st.power_counts_valid;
+            in.trip_latched = st.fault_asserted ||
+                              (st.diag_ever_received && st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED);
+            bool known = false;
+            if (safety_link_get_peer_build_status(s_link, &known, NULL, NULL, NULL, NULL, NULL, NULL, NULL) == ESP_OK) {
+                in.peer_known = known;
+            }
+        }
+        const char *refusal = cgcg_start_refusal(&in);
+        if (refusal) {
+            return refuse(req, "409 Conflict", refusal);
+        }
     }
     /* Same claims the sweep takes: no profile/autotune may start, no other Pico config writer may run. */
     if (relay_authority_heat_sweep_claim_begin() != RELAY_HEAT_SWEEP_CLAIM_OK) {
         return refuse(req, "409 Conflict", "a firing profile or autotune is running");
     }
-    if (!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_SWEEP)) {
+    if (!safety_cfg_writer_try_claim(SAFETY_CFG_WRITER_CT_GCAL)) {
         relay_authority_heat_sweep_claim_end();
         return refuse(req, "409 Conflict", "another commissioning operation is running");
+    }
+    /* Publish-then-check, as the sweep does: a restore or factory reset that began before the claims were visible
+     * must see us, and we must see it. */
+    if (backup_import_restore_in_flight() || relay_authority_reset_in_flight()) {
+        (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
+        relay_authority_heat_sweep_claim_end();
+        return refuse(req, "409 Conflict", "a restore or factory reset is in progress");
     }
     cgc_init(&s_cgc, &HOOKS);
     const char *why = cgc_start(&s_cgc, ch, mask);
     if (why) {
-        (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWEEP);
+        (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
         relay_authority_heat_sweep_claim_end();
         return refuse(req, "409 Conflict", why);
     }
+    s_busy = true;
     s_cmd_cancel = false;
     s_cmd_amps_set = false;
-    s_zone = zone >= 0 ? (uint8_t)zone : CGC_ZONE_NONE;
+    s_zone_p1 = zone >= 0 ? (uint8_t)(zone + 1) : 0u;
     publish_snapshot();
     BaseType_t ok = xTaskCreate(cgc_task, "ct_gcal", CGC_TASK_STACK, NULL, tskIDLE_PRIORITY + 2, &s_task);
     stack_margin_register("ct_gcal", &s_task, CGC_TASK_STACK);
     if (ok != pdPASS) {
-        (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_SWEEP);
+        (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
         relay_authority_heat_sweep_claim_end();
+        s_busy = false;
         s_cgc.state = CGC_IDLE;
         return refuse(req, "500 Internal Server Error", "failed to start calibration task");
     }
@@ -419,14 +642,25 @@ static esp_err_t get_handler(httpd_req_t *req)
     safety_link_status_t st;
     memset(&st, 0, sizeof(st));
     bool have = s_link && safety_link_get_status(s_link, &st) == ESP_OK && st.power_counts_valid;
-    char buf[900];
+    char buf[960];
+    char rs[2 * sizeof(s.reason) + 1];
+    {
+        size_t o = 0;
+        for (const char *q = s.reason; *q && o + 2 < sizeof(rs); q++) {
+            if (*q == '"' || *q == '\\') {
+                rs[o++] = '\\';
+            }
+            rs[o++] = (unsigned char)*q < 0x20u ? ' ' : *q;
+        }
+        rs[o] = '\0';
+    }
     char a[3][16], b[3][16], c[3][16], d[16], e[16], f[16], g[16], h[16], i[16], j[16];
     int n = snprintf(buf, sizeof(buf),
                      "{\"ok\":true,\"state\":\"%s\",\"active\":%s,\"ch\":%u,\"zone\":%d,\"relay_mask\":%u,"
                      "\"energized\":%s,\"on_max_s\":%u,\"reason\":\"%s\",",
                      cgc_state_name(s.state), cgc_is_active(&s) ? "true" : "false", (unsigned)s.ch,
-                     s_zone == CGC_ZONE_NONE ? -1 : (int)s_zone, (unsigned)s.relay_mask,
-                     s.relays_on ? "true" : "false", (unsigned)(CGC_ON_MAX_MS / 1000u), s.reason);
+                     s_zone_p1 == 0u ? -1 : (int)s_zone_p1 - 1, (unsigned)s.relay_mask,
+                     s.relays_on ? "true" : "false", (unsigned)(CGC_ON_MAX_MS / 1000u), rs);
     n += snprintf(buf + n, sizeof(buf) - (size_t)n, "\"off_mv\":[%s,%s,%s],\"live_mv\":[%s,%s,%s],\"live_a\":[%s,%s,%s],",
                   json_f(a[0], 16, cgc_is_active(&s) || s.have_result ? s.off_mv[0] : NAN, 2),
                   json_f(a[1], 16, cgc_is_active(&s) || s.have_result ? s.off_mv[1] : NAN, 2),
@@ -446,6 +680,11 @@ static esp_err_t get_handler(httpd_req_t *req)
                   json_f(j, 16, s.have_result ? s.on_mv[s.ch] : NAN, 2));
     (void)n;
     return send_json(req, NULL, buf);
+}
+
+bool ct_guided_cal_http_is_active(void)
+{
+    return s_busy;
 }
 
 esp_err_t ct_guided_cal_http_start(SafetyLinkClass *link_or_null)

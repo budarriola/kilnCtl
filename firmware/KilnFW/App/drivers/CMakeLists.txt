@@ -591,6 +591,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        "http/safety_cfg_http.c"
                        "http/ct_guided_cal_http.c"
                        "control/ct_guided_cal_engine.c"
+                       "control/ct_guided_cal_glue.c"
                        # GET /api/saftyfw_stack_margin -- surfaces
                        # safety_link_get_stack_margin() (SaftyFW's nine live
                        # per-task stack marks). Its own file, not folded into
