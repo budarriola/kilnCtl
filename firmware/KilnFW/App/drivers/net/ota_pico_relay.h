@@ -129,6 +129,7 @@ typedef enum {
 
 typedef struct {
     ota_pico_relay_phase_t phase;
+    uint32_t run_seq; // incremented by every ota_pico_relay_start() that launches a run; ties an outcome to ITS run
     uint8_t percent; // 0-100; meaningful from SENDING onward, otherwise the last value reached
     char    last_error[OTA_PICO_RELAY_ERROR_MAX]; // "" while IDLE, "ok" on success, a specific
                                                     // reason otherwise -- never a generic string,

@@ -177,8 +177,6 @@ static void check_estop_update_standdown(void)
                    "the trip stand-down (TRIPPED + mask check) runs before the claim is taken");
         TEST_CHECK(mask != NULL && strstr(mask, "return false;") != NULL && strstr(mask, "return false;") < claim,
                    "the stand-down returns false before the claim");
-        TEST_CHECK(strstr(fn, "pico_update_attempts_record") == NULL,
-                   "the stand-down path records no attempt (budget not spent)");
         free(fn);
     }
     char *w = body_of("net/pico_auto_update_boot.c", "wait_for_trip_allows_begin(void)");
@@ -188,6 +186,10 @@ static void check_estop_update_standdown(void)
                        strstr(w, "TRIP_WAIT_TIMEOUT_MS") != NULL,
                    "the retry wait polls the same mask predicate, sleeps, and is bounded");
         TEST_CHECK(strstr(w, "ota_http_update_try_begin") == NULL, "the wait never holds the update claim");
+        const char *to = strstr(w, "waited_ms >= TRIP_WAIT_TIMEOUT_MS");
+        const char *ret_false = to ? strstr(to, "return false;") : NULL;
+        TEST_CHECK(to != NULL && ret_false != NULL && ret_false - to < 80,
+                   "after the timeout the wait gives up (returns false) instead of looping forever");
         free(w);
     }
     char *t = body_of("net/pico_auto_update_boot.c", "pico_auto_update_task(void *arg)");
@@ -197,7 +199,24 @@ static void check_estop_update_standdown(void)
         const char *att = strstr(t, "attempt_update_embedded(&emb");
         const char *pub = strstr(t, "publish_relay_outcome()");
         TEST_CHECK(wait != NULL && att != NULL && wait < att, "the trip wait runs before the attempt");
+        /* A timed-out wait falls through to attempt_update_acquire()'s own stand-down: its result is ignored
+         * here and the task itself spends no attempt budget between the wait and the attempt. */
+        TEST_CHECK(wait != NULL && att != NULL && wait >= t + 6 && strncmp(wait - 6, "(void)", 6) == 0,
+                   "the wait result is ignored (a timeout falls through to the acquire stand-down)");
+        const char *rec = wait ? strstr(wait, "pico_update_attempts_record") : NULL;
+        TEST_CHECK(wait != NULL && att != NULL && (rec == NULL || rec > att),
+                   "no attempt is recorded between the wait and the attempt");
         TEST_CHECK(pub != NULL && att != NULL && att < pub, "the relay outcome is published after the attempt starts");
+    }
+    char *po = body_of("net/pico_auto_update_boot.c", "publish_relay_outcome(void)");
+    TEST_CHECK(po != NULL, "could not locate publish_relay_outcome body");
+    if (po) {
+        TEST_CHECK(strstr(po, "run_seq") != NULL, "the outcome is tied to this attempt's relay run (run_seq)");
+        TEST_CHECK(strstr(po, "set_last_decision(text, true)") == NULL,
+                   "a finished relay never claims is_match (readiness would print the fixed 'matches' text)");
+        free(po);
+    }
+    if (t) {
         free(t);
     }
 }

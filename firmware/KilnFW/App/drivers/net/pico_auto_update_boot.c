@@ -148,10 +148,21 @@ static bool wait_for_trip_allows_begin(void)
 static void publish_relay_outcome(void)
 {
     uint32_t waited_ms = 0;
+    uint32_t my_run_seq = 0;
+    bool have_seq = false;
     ota_pico_relay_status_t rs;
     for (;;) {
         memset(&rs, 0, sizeof(rs));
         ota_pico_relay_get_status(&rs);
+        if (!have_seq) {
+            /* First read right after our start: the relay still holds the update claim for the whole run, so
+             * no other relay can have started in between. */
+            my_run_seq = rs.run_seq;
+            have_seq = true;
+        } else if (rs.run_seq != my_run_seq) {
+            /* Another relay (e.g. a web Pico OTA) started after ours ended: its status is not ours. */
+            return;
+        }
         if (rs.phase == OTA_PICO_RELAY_PHASE_DONE || rs.phase == OTA_PICO_RELAY_PHASE_FAILED) {
             break;
         }
@@ -163,8 +174,11 @@ static void publish_relay_outcome(void)
     }
     char text[PICO_AUTO_UPDATE_STATE_REASON_MAX];
     if (rs.phase == OTA_PICO_RELAY_PHASE_DONE) {
+        /* is_match stays false: nothing here re-verified the Pico's identity after its reboot (the relay's slot
+         * flip is not an identity check), and is_match would replace this text, S7 note included, with the fixed
+         * "firmware version matches" sentence. The next boot's decide() MATCH sets it for real. */
         snprintf(text, sizeof(text), "Pico update finished: %.70s", rs.last_error);
-        pico_auto_update_state_set_last_decision(text, true);
+        pico_auto_update_state_set_last_decision(text, false);
     } else {
         snprintf(text, sizeof(text), "Pico update failed: %.70s", rs.last_error);
         pico_auto_update_state_set_last_decision(text, false);

@@ -175,6 +175,7 @@ const esp_partition_t *ota_pico_img_partition(void)
 // before any relay has ever started.
 static portMUX_TYPE s_status_mux = portMUX_INITIALIZER_UNLOCKED;
 static ota_pico_relay_phase_t s_phase = OTA_PICO_RELAY_PHASE_IDLE;
+static uint32_t s_run_seq; // guarded by s_status_mux; see ota_pico_relay_status_t.run_seq
 static uint8_t s_percent = 0;
 static char s_last_error[OTA_PICO_RELAY_ERROR_MAX] = "";
 static bool s_relay_running = false;
@@ -236,6 +237,7 @@ void ota_pico_relay_get_status(ota_pico_relay_status_t *out)
     }
     taskENTER_CRITICAL(&s_status_mux);
     out->phase = s_phase;
+    out->run_seq = s_run_seq;
     out->percent = s_percent;
     strncpy(out->last_error, s_last_error, sizeof(out->last_error) - 1);
     out->last_error[sizeof(out->last_error) - 1] = '\0';
@@ -983,6 +985,7 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
     relay_set_phase(OTA_PICO_RELAY_PHASE_BEGIN);
     relay_set_percent(0);
     taskENTER_CRITICAL(&s_status_mux);
+    s_run_seq++;
     s_last_error[0] = '\0';
     taskEXIT_CRITICAL(&s_status_mux);
 
