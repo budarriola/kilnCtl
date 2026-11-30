@@ -431,9 +431,10 @@ static void relay_send_abort(SafetyLinkClass *link)
 #define RELAY_S6A_ONLY_MASK     0x0020u
 #define RELAY_S7_ONLY_MASK      0x0080u // E-stop pressed (owner 2026-11-29: an update completes with it pressed)
 
-// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone/with
-// S6a (E-stop pressed; the Pico re-latches S7 from the live GPIO9 level after its reboot and itself refuses
-// the reboot if the E-stop was released meanwhile). Any other bit is a real trip a reboot would erase.
+// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone (E-stop
+// pressed; the Pico persists the S7 latch across its deliberate reboot and still refuses the reboot if the E-stop
+// was released). The Pico sends a single-bit mask from one trip reason, so S7|S6a is DEFENSIVE tolerance only,
+// not a reachable scenario. Any other bit is a real trip a reboot would erase.
 static bool relay_trip_mask_updatable(uint16_t mask)
 {
     return mask == 0u || mask == RELAY_S6A_ONLY_MASK ||
@@ -595,7 +596,8 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
                       (unsigned)(RELAY_TRIP_CLEAR_SETTLE_MS / 1000u));
     } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
         // Mask is exactly S7 here (every other trip failed above). Success: the update finished; S7 stays latched.
-        format_reason(reason, cap, "ok: Pico rebooted into the new slot; E-stop is pressed (S7 latched)");
+        format_reason(reason, cap,
+                      "ok: Pico rebooted into the new slot; S7 E-stop latch still set (release the E-stop and clear it)");
     } else {
         format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
     }

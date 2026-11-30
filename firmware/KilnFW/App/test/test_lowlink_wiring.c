@@ -164,8 +164,47 @@ static void check_lcd_kiln_nvs(void)
     free(f);
 }
 
+static void check_estop_update_standdown(void)
+{
+    TEST_SECTION("E-stop update (owner 2026-11-29): stand-down on a trip BEGIN would refuse, retry, outcome");
+    char *fn = body_of("net/pico_auto_update_boot.c", "attempt_update_acquire(");
+    TEST_CHECK(fn != NULL, "could not locate attempt_update_acquire body");
+    if (fn) {
+        const char *mask = strstr(fn, "ota_pico_relay_trip_mask_allows_begin(trip_st.diag_trip_mask)");
+        const char *tripped = strstr(fn, "SAFETY_LINK_DIAG_STATE_TRIPPED");
+        const char *claim = strstr(fn, "ota_http_update_try_begin");
+        TEST_CHECK(mask != NULL && tripped != NULL && claim != NULL && tripped < claim && mask < claim,
+                   "the trip stand-down (TRIPPED + mask check) runs before the claim is taken");
+        TEST_CHECK(mask != NULL && strstr(mask, "return false;") != NULL && strstr(mask, "return false;") < claim,
+                   "the stand-down returns false before the claim");
+        TEST_CHECK(strstr(fn, "pico_update_attempts_record") == NULL,
+                   "the stand-down path records no attempt (budget not spent)");
+        free(fn);
+    }
+    char *w = body_of("net/pico_auto_update_boot.c", "wait_for_trip_allows_begin(void)");
+    TEST_CHECK(w != NULL, "could not locate wait_for_trip_allows_begin body");
+    if (w) {
+        TEST_CHECK(strstr(w, "ota_pico_relay_trip_mask_allows_begin(") != NULL && strstr(w, "vTaskDelay") != NULL &&
+                       strstr(w, "TRIP_WAIT_TIMEOUT_MS") != NULL,
+                   "the retry wait polls the same mask predicate, sleeps, and is bounded");
+        TEST_CHECK(strstr(w, "ota_http_update_try_begin") == NULL, "the wait never holds the update claim");
+        free(w);
+    }
+    char *t = body_of("net/pico_auto_update_boot.c", "pico_auto_update_task(void *arg)");
+    TEST_CHECK(t != NULL, "could not locate pico_auto_update_task body");
+    if (t) {
+        const char *wait = strstr(t, "wait_for_trip_allows_begin()");
+        const char *att = strstr(t, "attempt_update_embedded(&emb");
+        const char *pub = strstr(t, "publish_relay_outcome()");
+        TEST_CHECK(wait != NULL && att != NULL && wait < att, "the trip wait runs before the attempt");
+        TEST_CHECK(pub != NULL && att != NULL && att < pub, "the relay outcome is published after the attempt starts");
+        free(t);
+    }
+}
+
 void run_test_lowlink_wiring(void)
 {
+    check_estop_update_standdown();
     check_lcd_kiln_nvs();
     check_pm();
     check_up01();

@@ -105,6 +105,72 @@ static bool wait_for_peer_identity(uint8_t *commit_buf, uint8_t *out_commit_len,
     return false;
 }
 
+/* Owner 2026-11-29 (update with the E-stop pressed, review 5): a Pico trip the BEGIN would refuse (e.g. the
+ * S6a the ESP's own update left behind, cleared a moment later by the ESP's trip-clear window) is usually
+ * transient. Wait for it (bounded, 2 s poll, 10 min) instead of standing down for the rest of the boot. The
+ * update claim is NOT held while waiting (it is taken later, by the acquire step), no heat path is
+ * touched, and the only stack cost is one status struct. Returns true when BEGIN would be accepted (or the
+ * status is unreadable / link down, leaving the decision to the acquire step's own stand-down). */
+#define TRIP_WAIT_POLL_MS    2000u
+#define TRIP_WAIT_TIMEOUT_MS 600000u
+#define RELAY_WAIT_POLL_MS   1000u
+#define RELAY_WAIT_TIMEOUT_MS 1500000u /* longer than the relay's own worst case; bounds a wedged relay task */
+
+static bool wait_for_trip_allows_begin(void)
+{
+    uint32_t waited_ms = 0;
+    bool logged = false;
+    for (;;) {
+        safety_link_status_t st;
+        memset(&st, 0, sizeof(st));
+        if (safety_link_get_status(s_link, &st) != ESP_OK || !st.link_up ||
+            st.diag_state != SAFETY_LINK_DIAG_STATE_TRIPPED ||
+            ota_pico_relay_trip_mask_allows_begin(st.diag_trip_mask)) {
+            return true;
+        }
+        if (!logged) {
+            ESP_LOGW(TAG, "Pico trip latched (reason %u, mask 0x%04X): waiting up to %u s for it to clear before "
+                          "updating (no attempt budget spent)",
+                     (unsigned)st.diag_trip_reason, (unsigned)st.diag_trip_mask,
+                     (unsigned)(TRIP_WAIT_TIMEOUT_MS / 1000u));
+            logged = true;
+        }
+        if (waited_ms >= TRIP_WAIT_TIMEOUT_MS) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(TRIP_WAIT_POLL_MS));
+        waited_ms += TRIP_WAIT_POLL_MS;
+    }
+}
+
+/* Review 6: after a started relay, publish its outcome to GET /api/readiness (pico_update), replacing the
+ * "in progress" decision set when the attempt began. */
+static void publish_relay_outcome(void)
+{
+    uint32_t waited_ms = 0;
+    ota_pico_relay_status_t rs;
+    for (;;) {
+        memset(&rs, 0, sizeof(rs));
+        ota_pico_relay_get_status(&rs);
+        if (rs.phase == OTA_PICO_RELAY_PHASE_DONE || rs.phase == OTA_PICO_RELAY_PHASE_FAILED) {
+            break;
+        }
+        if (waited_ms >= RELAY_WAIT_TIMEOUT_MS) {
+            return; /* leave the "in progress" text rather than guess */
+        }
+        vTaskDelay(pdMS_TO_TICKS(RELAY_WAIT_POLL_MS));
+        waited_ms += RELAY_WAIT_POLL_MS;
+    }
+    char text[PICO_AUTO_UPDATE_STATE_REASON_MAX];
+    if (rs.phase == OTA_PICO_RELAY_PHASE_DONE) {
+        snprintf(text, sizeof(text), "Pico update finished this boot: %s", rs.last_error);
+        pico_auto_update_state_set_last_decision(text, true);
+    } else {
+        snprintf(text, sizeof(text), "Pico update did not finish this boot: %s", rs.last_error);
+        pico_auto_update_state_set_last_decision(text, false);
+    }
+}
+
 /* Acquire half of attempt_update_staged() (review finding F1): re-checks the
  * interlock snapshot (seconds old by the time a caller reaches this point,
  * and "no firing, no heat" is exactly the kind of fact that can change
@@ -593,6 +659,7 @@ static void pico_auto_update_task(void *arg)
                 false);
             break;
         }
+        (void)wait_for_trip_allows_begin();
         bool started = use_embedded ? attempt_update_embedded(&emb, use_slot, pair_hash)
                                     : attempt_update(&img, pair_hash);
         if (!started) {
@@ -605,6 +672,7 @@ static void pico_auto_update_task(void *arg)
         } else {
             pico_auto_update_state_set_last_decision(
                 "a Pico update is in progress this boot -- not yet confirmed matching", false);
+            publish_relay_outcome();
         }
         break;
     }

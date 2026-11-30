@@ -712,7 +712,7 @@ static void test_estop_pressed_update_succeeds(void)
     ota_pico_relay_get_status(&st);
     CHECK(g_fake_reboot_calls == 1);                 // S7 before does not refuse the reboot
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);    // S7-only after the flip is success
-    CHECK(strstr(st.last_error, "E-stop is pressed (S7 latched)") != NULL);
+    CHECK(strstr(st.last_error, "S7 E-stop latch still set") != NULL);
     CHECK(!g_fake_armed);
 
     // S7 combined with another real trip bit before the reboot is still refused.
@@ -738,7 +738,7 @@ static void test_trip_mask_allows_begin(void)
 {
     CHECK(ota_pico_relay_trip_mask_allows_begin(0x0000));
     CHECK(ota_pico_relay_trip_mask_allows_begin(0x0080));
-    CHECK(ota_pico_relay_trip_mask_allows_begin(0x00A0));
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x00A0)); /* defensive only: the Pico never sends a multi-bit mask */
     CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0020)); // Pico BEGIN refuses S6a alone: stand down, no budget
     CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0001));
     CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0081));
