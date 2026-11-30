@@ -24,6 +24,7 @@
 #include "freertos/task.h"
 
 #include "backup_restore_state.h"
+#include "ct_gain_write.h"
 #include "ct_guided_cal_engine.h"
 #include "ct_guided_cal_glue.h"
 #include "heat_enable.h"
@@ -49,8 +50,6 @@
 #define TAG "ct_gcal"
 #define CGC_TASK_STACK 6144
 #define CGC_CT_MAP_PARAM_ID(ch) ((uint16_t)(0x0106u + (ch)))
-#define CGC_INORMAL_PARAM_ID(zi) ((uint16_t)(0x031Au + (zi)))
-#define CGC_KCT_PARAM_ID(ch) ((uint16_t)(0x0308u + (ch)))
 #define CGC_CT_INSTALLED_PARAM_ID 0x0109u
 
 /* DRAM BSS is at its budget: everything here is zero-initialised and lives in PSRAM. Only the spinlock stays internal. */
@@ -233,16 +232,6 @@ static bool committed_row(uint16_t id, safety_cfg_param_t *out)
     return false;
 }
 
-static bool committed_f32(uint16_t id, float *v)
-{
-    safety_cfg_param_t row;
-    if (!committed_row(id, &row)) {
-        return false;
-    }
-    *v = row.value.f32_val;
-    return true;
-}
-
 /* committed ct_topology (param 0x031F, 0=per_zone, 1=summed); unset reads as per_zone, as everywhere else. */
 static bool topology_is_summed(void)
 {
@@ -260,46 +249,9 @@ static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reaso
         snprintf(reason, cap, "calibration rejected by the safety range check");
         return false;
     }
-    static const uint16_t K_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0308, 0x0309, 0x030A};
-    static const uint16_t Z_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0302, 0x0303, 0x0304};
-    safety_cfg_post_pair_t pairs[2 + CGCG_ZONES];
-    size_t np = 0;
-    pairs[np].param_id = K_IDS[ch];
-    snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%.9g", (double)k);
-    np++;
-    pairs[np].param_id = Z_IDS[ch];
-    snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%u", (unsigned)zc);
-    np++;
-    /* i_normal_a is amps = volts / k_ct: a new scale makes every committed normal current stale. Rescale and ride
-     * the same stage + COMMIT transaction so the Pico never holds a new k_ct with the old amps. */
-    float k_old = 0.0f;
-    if (committed_f32(CGC_KCT_PARAM_ID(ch), &k_old) && k_old > 0.0f) {
-        float amps[CGCG_ZONES] = {0};
-        uint8_t plan = 0, affected = 0;
-        uint8_t zones = zones_config_get_thermo_count();
-        for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
-            float a = 0.0f;
-            if (committed_f32(CGC_INORMAL_PARAM_ID(zi), &a) && a > 0.0f) {
-                amps[zi] = a;
-                plan |= (uint8_t)(1u << zi);
-            }
-            uint8_t cm = 0;
-            if (topology_is_summed() || (zones_config_get_ct_mask(zi, &cm) && (cm & (1u << ch)))) {
-                affected |= (uint8_t)(1u << zi);
-            }
-        }
-        uint8_t done = cgcg_rescale_i_normal(amps, plan, affected, k_old, k);
-        for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
-            if (done & (1u << zi)) {
-                pairs[np].param_id = CGC_INORMAL_PARAM_ID(zi);
-                snprintf(pairs[np].value_text, sizeof(pairs[np].value_text), "%.9g", (double)amps[zi]);
-                np++;
-            }
-        }
-    }
+    /* stage + COMMIT + forced read-back; i_normal_a is rescaled into the same transaction (ct_gain_write.h) */
     char why[96] = {0};
-    /* stage + COMMIT + forced read-back, the ct_cal endpoint's own path */
-    if (!safety_cfg_write_apply_pairs(s_link, pairs, np, true, why, sizeof(why), NULL)) {
+    if (!ct_gain_write_apply(s_link, ch, k, zc, true, why, sizeof(why))) {
         snprintf(reason, cap, "%s", why[0] ? why : "write to safety processor failed");
         return false;
     }

@@ -37,6 +37,7 @@
 #include "system_mode_gate_http.h"
 #include "safety_cfg_writer_guard.h" /* single-flight vs every other Pico safety-config writer */
 #include "safety_trip_words.h" /* safety_fault_source_short_name() -- 2026-09-24 fault-edge instrumentation */
+#include "ct_gain_write.h"
 #include "safety_cfg_write.h" /* safety_cfg_post_pair_t + the stage/commit/confirm-by-
                                * read-back primitive. It moved to drivers/safety/ on
                                * 2026-09-16: writing a safety parameter over the safety
@@ -1211,17 +1212,9 @@ static esp_err_t ct_cal_post_locked(httpd_req_t *req)
         return ESP_OK;
     }
 
-    static const uint16_t K_CT_IDS[SAFETY_CT_CAL_CHANNELS] = { 0x0308, 0x0309, 0x030A };
-    static const uint16_t ZERO_COUNTS_IDS[SAFETY_CT_CAL_CHANNELS] = { 0x0302, 0x0303, 0x0304 };
-
-    safety_cfg_post_pair_t pairs[2];
-    pairs[0].param_id = K_CT_IDS[ch];
-    snprintf(pairs[0].value_text, sizeof(pairs[0].value_text), "%.9g", (double)k_ct_v_per_a);
-    pairs[1].param_id = ZERO_COUNTS_IDS[ch];
-    snprintf(pairs[1].value_text, sizeof(pairs[1].value_text), "%u", (unsigned)zero_counts);
-
+    /* Shared with the guided cal: k_ct + zero_counts AND the rescaled i_normal_a in one stage/commit transaction. */
     char reason[160];
-    bool ok = safety_cfg_write_apply_pairs(s_link, pairs, 2, commit, reason, sizeof(reason), NULL);
+    bool ok = ct_gain_write_apply(s_link, (uint8_t)ch, k_ct_v_per_a, zero_counts, commit, reason, sizeof(reason));
 
     bool persisted = false;
     esp_err_t nvs_err = ESP_OK;

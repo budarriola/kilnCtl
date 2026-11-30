@@ -500,6 +500,17 @@ uint8_t zones_config_get_thermo_count(void)
     return s_stub_thermo_count;
 }
 
+// ct_gain_write_apply(): which CT channels each zone's current rides on (per_zone topology).
+static uint8_t s_stub_zone_ct_mask[TEST_SAFETY_CFG_HTTP_MAX_ZONES];
+bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (zone_index >= TEST_SAFETY_CFG_HTTP_MAX_ZONES || !out_mask) {
+        return false;
+    }
+    *out_mask = s_stub_zone_ct_mask[zone_index];
+    return true;
+}
+
 bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNEL_COUNT])
 {
     if (!out_row || zone_index >= TEST_SAFETY_CFG_HTTP_MAX_ZONES || !s_stub_zone_has_coupling[zone_index]) {
@@ -582,6 +593,9 @@ static void reset_rate_guard_stubs(void)
 static esp_err_t s_stub_set_param_result = ESP_OK;
 static esp_err_t s_stub_commit_result = ESP_OK;
 static int s_stub_set_param_calls = 0;
+static uint16_t s_stub_staged_id[16];
+static float s_stub_staged_f32[16];
+static int s_stub_staged_n = 0;
 static int s_stub_commit_calls = 0;
 static bool s_stub_commit_rejected = false;
 static uint16_t s_stub_commit_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
@@ -592,7 +606,12 @@ static safety_cfg_writer_t s_stub_owner_seen_in_set_param = SAFETY_CFG_WRITER_NO
 esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, uint8_t type,
                                       kilnlink_param_value_t value)
 {
-    (void)link; (void)param_id; (void)type; (void)value;
+    (void)link; (void)type;
+    if (s_stub_staged_n < 16) {
+        s_stub_staged_id[s_stub_staged_n] = param_id;
+        s_stub_staged_f32[s_stub_staged_n] = value.f32_val;
+        s_stub_staged_n++;
+    }
     s_stub_set_param_calls++;
     s_stub_owner_seen_in_set_param = safety_cfg_writer_owner();
     return s_stub_set_param_result;
@@ -850,6 +869,7 @@ static void reset_all(void)
     s_stub_set_param_result = ESP_OK;
     s_stub_commit_result = ESP_OK;
     s_stub_set_param_calls = 0;
+    s_stub_staged_n = 0;
     s_stub_commit_calls = 0;
     s_stub_commit_rejected = false;
     s_stub_commit_reject_param_id = KILNLINK_COMMIT_CONFIG_REJECTED_NO_PARAM_ID;
@@ -1343,6 +1363,51 @@ static void test_package_push_ct_topology_pairing(void)
     char reason[260] = "";
     bool ok = safety_cfg_write_apply_package_and_confirm(NULL, &pkg, false, reason, sizeof(reason), NULL);
     TEST_CHECK(!ok && strstr(reason, "contradicts") != NULL, "contradictory package map refused naming the contradiction");
+}
+
+// Manual ct_cal and guided cal share ct_gain_write_apply(): a new k_ct must carry the rescaled i_normal_a of every
+// zone on that channel in the SAME staged transaction, or the Pico holds a new scale with stale amps.
+static void test_ct_gain_write_rescales_i_normal_in_same_transaction(void)
+{
+    TEST_SECTION("ct_gain_write_apply -- k_ct write stages the rescaled i_normal_a of the affected zones too");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_thermo_count = 3;
+    memset(s_stub_zone_ct_mask, 0, sizeof(s_stub_zone_ct_mask));
+    s_stub_zone_ct_mask[0] = 0x01; // channel 0
+    s_stub_zone_ct_mask[1] = 0x02; // channel 1 -- not on the channel being recalibrated
+    s_stub_zone_ct_mask[2] = 0x01;
+    // committed rows: k_ct[0] = 0.10 V/A, i_normal_a for zones 0..2 = 10 A / 20 A / (unset)
+    size_t n = 0;
+    s_stub_params[n].param_id = 0x0308; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 0.10f; n++;
+    s_stub_params[n].param_id = 0x031A; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 10.0f; n++;
+    s_stub_params[n].param_id = 0x031B; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 20.0f; n++;
+    char reason[160] = "";
+    // k_new = 0.20: amps halve for the zones on channel 0 (k_old / k_new = 0.5).
+    bool ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, reason, sizeof(reason));
+    TEST_CHECK(ok, "stage-only gain write accepted");
+    bool saw_k = false, saw_i0 = false, saw_i1 = false, saw_i2 = false;
+    for (int i = 0; i < s_stub_staged_n; i++) {
+        if (s_stub_staged_id[i] == 0x0308) saw_k = true;
+        if (s_stub_staged_id[i] == 0x031A) { saw_i0 = true; TEST_CHECK(s_stub_staged_f32[i] > 4.99f && s_stub_staged_f32[i] < 5.01f, "zone 0 amps rescaled 10 -> 5 A"); }
+        if (s_stub_staged_id[i] == 0x031B) saw_i1 = true;
+        if (s_stub_staged_id[i] == 0x031C) saw_i2 = true;
+    }
+    TEST_CHECK(saw_k, "k_ct staged");
+    TEST_CHECK(saw_i0, "i_normal_a of the zone on the recalibrated channel is staged in the same transaction");
+    TEST_CHECK(!saw_i1, "a zone on another channel keeps its amps (not staged)");
+    TEST_CHECK(!saw_i2, "a zone with no committed i_normal_a gets none invented");
+
+    // No committed k_ct (first calibration): nothing to rescale, only k_ct and zero_counts are staged.
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, reason, sizeof(reason));
+    TEST_CHECK(ok && s_stub_staged_n == 2, "no committed k_ct -> only k_ct and zero_counts staged");
 }
 
 static void test_apply_pairs_all_succeed_with_commit(void)
@@ -3382,6 +3447,7 @@ int main(void)
     test_build_json_still_reports_set_when_peer_reliable();
     test_stale_flag_reflects_crc_mismatch();
     test_apply_pairs_all_succeed_with_commit();
+    test_ct_gain_write_rescales_i_normal_in_same_transaction();
     test_apply_pairs_estop_polarity_commit_clears_verification();
     test_apply_pairs_unrelated_commit_does_not_clear_verification();
     test_apply_pairs_unknown_id_is_refused_and_named();

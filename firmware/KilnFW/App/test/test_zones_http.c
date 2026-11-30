@@ -719,18 +719,49 @@ static int s_test_owner_set_relay_mask_calls = 0;
 static int s_test_owner_all_relays_off_calls = 0;
 static uint8_t s_test_owner_last_mask = 0;
 static uint8_t s_test_owner_last_value = 0;
+// K4 sequencing log for the sweep energize binding: E = relay write, A = heat_enable acquire, O = relays off,
+// L = heat_enable release. Order is the assertion.
+static char s_test_k4_events[32];
+static size_t s_test_k4_event_n = 0;
+static kiln_io_owner_relay_result_t s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+static uint32_t s_test_owner_set_sources = 0;
+static int s_test_sweep_claim_held = 0;
+static void test_k4_event(char c)
+{
+    if (s_test_k4_event_n + 1 < sizeof(s_test_k4_events)) {
+        s_test_k4_events[s_test_k4_event_n++] = c;
+        s_test_k4_events[s_test_k4_event_n] = '\0';
+    }
+}
+bool heat_enable_acquire(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) {
+        s_test_sweep_claim_held = 1;
+        test_k4_event('A');
+    }
+    return true;
+}
+void heat_enable_release(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) {
+        s_test_sweep_claim_held = 0;
+        test_k4_event('L');
+    }
+}
 kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, uint8_t value,
                                                                    uint32_t *out_safety_sources)
 {
     s_test_owner_set_relay_mask_calls++;
     s_test_owner_last_mask = mask;
     s_test_owner_last_value = value;
-    if (out_safety_sources) *out_safety_sources = 0;
-    return KILN_IO_OWNER_RELAY_OK;
+    test_k4_event('E');
+    if (out_safety_sources) *out_safety_sources = s_test_owner_set_sources;
+    return s_test_owner_set_result;
 }
 esp_err_t kiln_io_owner_command_all_relays_off(void)
 {
     s_test_owner_all_relays_off_calls++;
+    test_k4_event('O');
     return ESP_OK;
 }
 
@@ -11334,6 +11365,66 @@ static void test_zone_sweep_hw_bindings_route_through_owner(void)
     zones_http_set_hw(NULL, NULL, NULL);
 }
 
+static void test_zone_sweep_energize_closes_k4_and_unwinds(void)
+{
+    // The sweep used to write only the relay mask: K4 stayed open and every CT reading was a dead circuit.
+    // zone_sweep_hw_energize_k4() must claim REQUEST_ENABLE after the relay write and wait for the Pico's
+    // SAFETY_FLAG_RELAY; every failure drops relays first and the claim second; force_off does the same.
+    TEST_SECTION("zone_sweep_hw_energize_k4() closes K4 via the SWEEP claimant and unwinds on every failure");
+    static kiln_io_t dummy_io;
+    memset(&dummy_io, 0, sizeof(dummy_io));
+    zones_http_set_hw(&dummy_io, NULL, NULL);
+    s_hw_safety = (SafetyLinkClass *)1;
+    memset(&s_test_safety_status, 0, sizeof(s_test_safety_status));
+    s_test_safety_link_up = true;
+    uint32_t sources = 0;
+
+    // 1. K4 reports closed: relay write, then claim, no unwind; the claim stays held for the dwell.
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+    kiln_io_owner_relay_result_t rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_OK, "K4 closed -> energize OK");
+    TEST_CHECK(strcmp(s_test_k4_events, "EA") == 0, "relay written first, then the SWEEP claim, nothing unwound");
+    TEST_CHECK(s_test_sweep_claim_held == 1, "the claim is held while the zone dwells");
+    zone_sweep_hw_force_off(NULL);
+    TEST_CHECK(strcmp(s_test_k4_events, "EAOL") == 0, "force_off: relays off FIRST, claim released second");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "claim released on the exit path");
+
+    // 2. K4 never closes: everything unwound, reported as a failure (not OK).
+    s_test_safety_status.flags = 0;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_TIMEOUT, "K4 never closed -> ERR_TIMEOUT");
+    TEST_CHECK(strcmp(s_test_k4_events, "EAOL") == 0, "unwind order is relays off, then claim released");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "no claim left behind after a K4 timeout");
+
+    // 3. Link down: a stale RELAY flag is not K4 closed.
+    s_test_safety_status.flags = SAFETY_FLAG_RELAY;
+    s_test_safety_link_up = false;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_TIMEOUT, "link down -> K4 not confirmed closed");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "claim released when the link was down");
+    s_test_safety_link_up = true;
+
+    // 4. Relay write refused: no claim is ever taken; the real refusal and its sources survive.
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_ERR_SAFETY;
+    s_test_owner_set_sources = 0x02u;
+    s_test_k4_event_n = 0; s_test_k4_events[0] = '\0';
+    sources = 0;
+    rr = zone_sweep_hw_energize_k4(NULL, 0x01, &sources);
+    TEST_CHECK(rr == KILN_IO_OWNER_RELAY_ERR_SAFETY && sources == 0x02u, "the owner's refusal and sources are reported unchanged");
+    TEST_CHECK(strchr(s_test_k4_events, 'A') == NULL, "no REQUEST_ENABLE for a relay write that was refused");
+    TEST_CHECK(s_test_sweep_claim_held == 0, "no claim held after a refused write");
+    s_test_owner_set_result = KILN_IO_OWNER_RELAY_OK;
+    s_test_owner_set_sources = 0;
+
+    s_hw_safety = NULL;
+    s_test_safety_link_up = false;
+    zones_http_set_hw(NULL, NULL, NULL);
+}
+
 // 2026-09-24: zone_sweep_read_zone_temp() (reached through the real
 // zone_sweep_hw_read_temp() binding, same convention as this function's
 // energize/force-off siblings just above) used to duplicate thermo_channel_
@@ -17123,6 +17214,7 @@ void run_test_zones_http(void)
     test_zone_sweep_effective_ceiling_c();
     test_zone_sweep_timing_predicates();
     test_zone_sweep_hw_bindings_route_through_owner();
+    test_zone_sweep_energize_closes_k4_and_unwinds();
     test_zone_sweep_hw_read_temp_filters_bad_fault_bits();
     test_zone_sweep_run_one_zone_skips_unwired_zone();
     test_zone_sweep_run_one_zone_abort_before_energize_never_turns_relay_on();

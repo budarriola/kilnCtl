@@ -702,6 +702,8 @@ try {
             # convention as exe4/test_profile_executor_prestart.c's own link of
             # this file for the same helper.
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            # the sweep's K4 energize binding (zone_sweep_hw_energize_k4) runs the guided-cal glue's sequence.
+            "`"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
             # 2026-09-24 review of 81d71452: zones_current_sweep_start()
             # (zones_current_sweep_task.c, #included via test_zones_http.c)
             # now calls stack_margin_register() for the zone_sweep task --
@@ -856,7 +858,10 @@ try {
             "`"$(Join-Path $driversDir 'safety/safety_cfg_writer_guard.c')`" " +
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $testDir 'stubs/http_auth_link_stub.c')`" " +
-            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`""
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`" " +
+            # ct_cal_post_locked() now writes through the shared ct_gain_write_apply() (k_ct + zero_counts + the
+            # rescaled i_normal_a in one transaction); the pure rescale lives in ct_guided_cal_glue.c.
+            "`"$(Join-Path $driversDir 'safety/ct_gain_write.c')`" `"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`""
 
     Invoke-HostTestExe -Name "safety_cfg_http" -ExePath $exe3 -BuildCmd $cmd3
 

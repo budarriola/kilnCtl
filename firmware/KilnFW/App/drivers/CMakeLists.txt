@@ -588,6 +588,7 @@ idf_component_register(SRCS "hw/MAX31856.c"
                        # multi-kiln config-swap feature to build on.
                        "safety/config_divergence.c"
                        "safety/safety_cfg_write.c"
+                       "safety/ct_gain_write.c"
                        "http/safety_cfg_http.c"
                        "http/ct_guided_cal_http.c"
                        "control/ct_guided_cal_engine.c"

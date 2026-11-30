@@ -58,6 +58,7 @@ typedef enum {
     HEAT_ENABLE_CLAIMANT_PROFILE = 0,  // profile_executor.c, a firing
     HEAT_ENABLE_CLAIMANT_AUTOTUNE,     // autotune_engine.c, a step/relay test
     HEAT_ENABLE_CLAIMANT_CT_CAL,       // ct_guided_cal_http.c, the guided CT calibration's energized window
+    HEAT_ENABLE_CLAIMANT_SWEEP,        // zones_current_sweep_engine.c, the zones-page current sweep's per-zone energize
     HEAT_ENABLE_CLAIMANT_COUNT
 } heat_enable_claimant_t;
 

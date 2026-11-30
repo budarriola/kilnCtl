@@ -2075,7 +2075,7 @@ static void zone_sweep_task(void *arg)
 {
     (void)arg;
     static const zone_sweep_zone_deps_t hw_deps = {
-        .energize = zone_sweep_hw_energize,
+        .energize = zone_sweep_hw_energize_k4,
         .force_off = zone_sweep_hw_force_off,
         .read_temp = zone_sweep_hw_read_temp,
         .sample_current = zone_sweep_hw_sample_current,
@@ -2155,7 +2155,7 @@ static void zone_sweep_task(void *arg)
     strncpy((char *)s_sweep.reason, result.reason, sizeof(s_sweep.reason) - 1);
     s_sweep.reason[sizeof(s_sweep.reason) - 1] = '\0';
 
-    zone_sweep_force_relays_off(); /* final choke point -- covers normal completion too */
+    zone_sweep_hw_force_off(NULL); /* final choke point (relays off, then the K4 claim) -- covers normal completion too */
     if (s_sweep.state != ZONE_SWEEP_ABORTED && s_sweep.state != ZONE_SWEEP_FAILED) {
         s_sweep.reason[0] = '\0';
         /* The Pico accepts a durable commit while ARMED only when heat is confirmed off: K4 not

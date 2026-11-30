@@ -12,6 +12,10 @@
 
 #include "MAX31856.h"
 #include "kiln_io.h"
+#include "ct_guided_cal_glue.h"
+#include "heat_enable.h"
+#include "safety_link.h"
+#include "uart_task_ids.h"
 #include "profile_executor.h"
 #include "safety_trip_words.h"
 #include "thermo_channel_read.h"
@@ -1133,10 +1137,74 @@ kiln_io_owner_relay_result_t zone_sweep_hw_energize(void *ctx, uint8_t relay_mas
     return kiln_io_owner_command_set_relay_mask(0xFFu, relay_mask, out_safety_sources);
 }
 
+/* K4 closing for the sweep (same pattern as the guided CT cal, ct_guided_cal_glue.h): relay write, then the SWEEP
+ * heat_enable claim (REQUEST_ENABLE), then a bounded wait for the Pico's SAFETY_FLAG_RELAY. Without this the zone
+ * relay closes behind an OPEN K4 and the CT reads a dead circuit. Time is the sum of the delays slept here (no clock
+ * dependency, deterministic on the host). On any failure relays go off FIRST, the claim is released second. */
+typedef struct {
+    uint8_t relay_mask;
+    uint32_t *sources;
+    kiln_io_owner_relay_result_t rr;
+    uint32_t elapsed_ms;
+} zone_sweep_k4_ctx_t;
+
+static uint32_t zone_sweep_k4_now(void *c) { return ((zone_sweep_k4_ctx_t *)c)->elapsed_ms; }
+static void zone_sweep_k4_delay(void *c, uint32_t ms)
+{
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    ((zone_sweep_k4_ctx_t *)c)->elapsed_ms += ms;
+}
+static bool zone_sweep_k4_relay(void *c)
+{
+    zone_sweep_k4_ctx_t *k = c;
+    k->rr = zone_sweep_hw_energize(NULL, k->relay_mask, k->sources);
+    return k->rr == KILN_IO_OWNER_RELAY_OK;
+}
+static bool zone_sweep_k4_acquire(void *c)
+{
+    (void)c;
+    return heat_enable_acquire(HEAT_ENABLE_CLAIMANT_SWEEP);
+}
+static bool zone_sweep_k4_closed(void *c)
+{
+    (void)c;
+    safety_link_status_t st;
+    memset(&st, 0, sizeof(st));
+    return s_hw_safety && safety_link_get_status(s_hw_safety, &st) == ESP_OK && st.link_up &&
+           (st.flags & SAFETY_FLAG_RELAY) != 0u;
+}
+static void zone_sweep_k4_relays_off(void *c)
+{
+    (void)c;
+    zone_sweep_force_relays_off();
+}
+static void zone_sweep_k4_release(void *c)
+{
+    (void)c;
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+}
+
+/* The sweep's energize binding. K4 not closing inside CGCG_K4_WAIT_MS reports ERR_TIMEOUT (everything unwound). */
+kiln_io_owner_relay_result_t zone_sweep_hw_energize_k4(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
+{
+    (void)ctx;
+    zone_sweep_k4_ctx_t k = {relay_mask, out_safety_sources, KILN_IO_OWNER_RELAY_OK, 0u};
+    cgcg_k4_ops_t ops = {zone_sweep_k4_now,    zone_sweep_k4_delay,       zone_sweep_k4_relay,   zone_sweep_k4_acquire,
+                         zone_sweep_k4_closed, zone_sweep_k4_relays_off, zone_sweep_k4_release, &k};
+    switch (cgcg_energize_with_k4(&ops)) {
+    case CGCG_K4_OK: return KILN_IO_OWNER_RELAY_OK;
+    case CGCG_K4_RELAY_REFUSED: return k.rr;
+    default: return KILN_IO_OWNER_RELAY_ERR_TIMEOUT;
+    }
+}
+
+/* Every exit path of a zone (and the task's final choke point) funnels here: relays off FIRST, claim released second
+ * (heat_enable.h's ordering rule). Releasing with no claim held is a no-op. */
 void zone_sweep_hw_force_off(void *ctx)
 {
     (void)ctx;
     zone_sweep_force_relays_off();
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
 }
 
 void zone_sweep_hw_read_temp(void *ctx, uint8_t zi, float *out_c, bool *out_valid)
@@ -1342,6 +1410,8 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
                 } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_UPDATING) {
                     snprintf(out->reason, sizeof(out->reason),
                              "zone %u energize refused: firmware update in progress", zi);
+                } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_TIMEOUT) {
+                    snprintf(out->reason, sizeof(out->reason), "zone %u energize failed: safety relay K4 did not close", zi);
                 } else if (refused_result == KILN_IO_OWNER_RELAY_ERR_RUNNING) {
                     /* docs/SYSTEM_MODE_GATE.md review, 2026-09-25: not
                      * expected in practice -- relay_authority_heat_sweep_claim_

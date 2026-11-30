@@ -189,7 +189,7 @@ static void he_record_acted_locked(void); /* PF-04, defined with the RTC record 
 
 static const char *claimant_name(heat_enable_claimant_t who)
 {
-    return who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : (who == HEAT_ENABLE_CLAIMANT_CT_CAL ? "ct_cal" : "autotune");
+    return who == HEAT_ENABLE_CLAIMANT_PROFILE ? "firing" : (who == HEAT_ENABLE_CLAIMANT_CT_CAL ? "ct_cal" : (who == HEAT_ENABLE_CLAIMANT_SWEEP ? "sweep" : "autotune"));
 }
 
 static uint32_t claim_bit(heat_enable_claimant_t who)

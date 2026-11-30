@@ -609,6 +609,7 @@ void zone_sweep_run_all_zones(uint8_t zones_total, const zone_sweep_zone_deps_t 
  * hw_deps in zones_current_sweep_task.c. Host tests supply their own fakes
  * instead and never link these. */
 kiln_io_owner_relay_result_t zone_sweep_hw_energize(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources);
+kiln_io_owner_relay_result_t zone_sweep_hw_energize_k4(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources);
 void zone_sweep_hw_force_off(void *ctx);
 void zone_sweep_hw_read_temp(void *ctx, uint8_t zi, float *out_c, bool *out_valid);
 float zone_sweep_hw_sample_current(void *ctx, uint8_t zi);
