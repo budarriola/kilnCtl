@@ -470,10 +470,8 @@ static void owner_task(void *arg)
             handle_set_relay(&cmd, &r);
             break;
         case CMD_SET_RELAY_MASK:
-            handle_set_relay_mask(&cmd, &r);
-            break;
         case CMD_SET_RELAY_MASK_COMMISSIONING:
-            s_commissioning_write = true;
+            s_commissioning_write = (cmd.type == CMD_SET_RELAY_MASK_COMMISSIONING);
             handle_set_relay_mask(&cmd, &r);
             s_commissioning_write = false;
             break;
