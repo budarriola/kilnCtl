@@ -9,6 +9,7 @@
 
 #include "persist_scratch.h" /* persist_scratch_alloc() -- scan_get response */
 #include "esp_heap_caps.h" /* heap_caps_malloc() -- networks_get_handler() below */
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "http_origin_check.h" /* http_captive_location() */
@@ -394,7 +395,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
 static esp_err_t scan_get_handler(httpd_req_t *req)
 {
-    static wifi_prov_scan_result_t results[20];
+    static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t results[20]; /* PSRAM: not DMA/ISR, DRAM bss budget */
     size_t count = 0;
     esp_err_t err = wifi_prov_scan(results, sizeof(results) / sizeof(results[0]), &count);
     if (err == ESP_ERR_NOT_SUPPORTED) {
@@ -450,7 +451,7 @@ static esp_err_t networks_get_handler(httpd_req_t *req)
     size_t saved_count = 0;
     wifi_prov_get_saved_networks(saved, sizeof(saved) / sizeof(saved[0]), &saved_count);
 
-    static wifi_prov_scan_result_t scanned[20];
+    static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t scanned[20]; /* PSRAM: DRAM bss budget */
     size_t scan_count = 0;
     esp_err_t scan_err = wifi_prov_scan(scanned, sizeof(scanned) / sizeof(scanned[0]), &scan_count);
     if (scan_err != ESP_OK) {

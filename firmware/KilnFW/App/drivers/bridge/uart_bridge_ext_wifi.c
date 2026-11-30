@@ -12,6 +12,7 @@
 
 #include <string.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "hal_time.h"
 #include "freertos/FreeRTOS.h"
@@ -127,7 +128,7 @@ static size_t wifi_build_scan(uint8_t *out)
  * call wifi_build_networks() from anywhere else without revisiting that. */
 #define WIFI_NETWORKS_SCAN_CACHE_US (30 * 1000 * 1000)
 
-static wifi_prov_scan_result_t s_networks_scan[20];
+static EXT_RAM_BSS_ATTR wifi_prov_scan_result_t s_networks_scan[20]; /* PSRAM: DRAM bss budget */
 static size_t                  s_networks_scan_count;
 static int64_t                 s_networks_scan_us; /* 0 = never scanned */
 

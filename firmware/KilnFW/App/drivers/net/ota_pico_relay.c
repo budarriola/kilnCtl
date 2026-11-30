@@ -62,6 +62,7 @@
 #include "freertos/task.h"
 
 #include "dram_watch.h"
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR */
 #include "esp_log.h"
 #include "hal_time.h" // hal_time_now_us() -- ota_record_t's uptime_s, same source ota_http.c uses
 
@@ -444,8 +445,8 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
 
     // Static, not stack: ~250 B each and this runs on the relay task under the update mutex (one relay at a
     // time), so no concurrent user exists. Keeps the deep safety_link_send_reboot() chain's headroom intact.
-    static safety_link_status_t before;
-    static safety_link_status_t st;
+    static EXT_RAM_BSS_ATTR safety_link_status_t before; /* PSRAM: relay task only, DRAM bss budget */
+    static EXT_RAM_BSS_ATTR safety_link_status_t st;
     memset(&before, 0, sizeof(before));
     bool read_ok = (safety_link_get_status(link, &before) == ESP_OK);
     bool have_before = read_ok && before.link_up;
