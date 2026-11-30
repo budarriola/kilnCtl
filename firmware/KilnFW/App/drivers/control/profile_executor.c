@@ -1,3 +1,4 @@
+#include "zones_thermo_mask.h"
 #include "esp_attr.h" /* EXT_RAM_BSS_ATTR (RAM-04, 2026-10-16: task-only data, no ISR/DMA/cache-off access) */
 #include "profile_executor.h"
 #include "profile_executor_internal.h"
@@ -1885,7 +1886,12 @@ void executor_task_entry(void *arg)
                 .peer_is_on_off = zone_guard_exempt,
                 .on_off_zone = zone_guard_exempt[zi],
             };
-            if (thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
+            /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
+             * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
+            uint8_t guard_tmask = 0;
+            zones_config_get_thermo_mask(zi, &guard_tmask);
+            if (zones_thermo_mask_zone_has_tc(guard_tmask) &&
+                thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;
                 }

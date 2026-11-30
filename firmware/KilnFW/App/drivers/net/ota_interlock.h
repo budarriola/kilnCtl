@@ -90,6 +90,7 @@ typedef struct {
                            // true participated" convention.
     bool  actual_valid;   // false = no trustworthy reading (thermocouple fault, stale, absent)
     float actual_c;       // calibration-corrected; meaningless if !actual_valid
+    bool  no_tc;          // TC-less ON/OFF zone (thermo_mask 0): step 7 has no reading to demand. Inverted so a zeroed snapshot keeps the old behaviour.
     bool  heater_commanded; // this zone's relay(s) are currently commanded on
 } ota_interlock_zone_snapshot_t;
 

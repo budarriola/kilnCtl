@@ -11663,6 +11663,7 @@ static void test_zone_sweep_run_one_zone_abort_mid_run_still_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -11684,6 +11685,7 @@ static void test_zone_sweep_run_one_zone_ceiling_hit_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -11703,6 +11705,7 @@ static void test_zone_sweep_run_one_zone_link_loss_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -11726,6 +11729,7 @@ static void test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     uint32_t refused_sources = 0;
@@ -11759,6 +11763,7 @@ static void test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack(
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     uint32_t refused_sources = 0xFFFFFFFFu; /* poison -- must not be trusted for this reason */
@@ -11787,6 +11792,7 @@ static void test_zone_sweep_run_one_zone_temp_lost_forces_off(void)
 
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
 
     float avg = NAN;
@@ -11795,6 +11801,27 @@ static void test_zone_sweep_run_one_zone_temp_lost_forces_off(void)
     TEST_CHECK(outcome == ZONE_SWEEP_ZONE_TEMP_LOST,
               "N1: two consecutive invalid thermocouple reads -> TEMP_LOST, not a silent 5s unsupervised run");
     TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "N1: the temp-lost exit is also a choke-point exit: on, then off");
+}
+
+// A TC-less ON/OFF zone (thermo_mask 0) must not abort a sweep with TEMP_LOST: it has no reading to lose.
+static void test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost(void)
+{
+    fake_sweep_ctx_t ctx;
+    fake_sweep_ctx_reset(&ctx);
+    ctx.invalid_temp_from_poll = 1; /* every read invalid, exactly what a mask-0 zone returns */
+    zone_sweep_zone_deps_t deps = s_fake_sweep_deps;
+    deps.ctx = &ctx;
+
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0;
+    s_zones.cfg.zones[0].max_temp_c = 500.0f;
+
+    float avg = NAN;
+    zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
+
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_OK, "TC-less zone: no TEMP_LOST, the relay current sweep completes");
+    TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "TC-less zone still ends through the force-off choke point");
 }
 
 // N1 negative half: a single dropped/garbled read must NOT abort the zone --
@@ -11812,6 +11839,7 @@ static void test_zone_sweep_run_one_zone_single_invalid_poll_does_not_abort(void
 
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
 
     float avg = NAN;
@@ -12687,6 +12715,7 @@ static void test_zone_sweep_run_one_zone_trip_latched_forces_off(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
+    s_zones.cfg.zones[0].thermo_mask = 0x01;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
@@ -17274,6 +17303,7 @@ void run_test_zones_http(void)
     test_zone_sweep_run_one_zone_energize_refused_is_a_choke_point_exit_too();
     test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack();
     test_zone_sweep_run_one_zone_temp_lost_forces_off();
+    test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost();
     test_zone_sweep_run_one_zone_single_invalid_poll_does_not_abort();
     test_zone_sweep_run_one_zone_trip_latched_forces_off();
     test_zone_sweep_derive_ct_channel_picks_the_dominant_channel();

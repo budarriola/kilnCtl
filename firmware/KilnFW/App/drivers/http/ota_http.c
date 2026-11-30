@@ -44,6 +44,7 @@ static bool (*s_fetch_busy_probe)(void); // set by update_fetch (RW-02: also rea
 #include "profile_executor.h" /* PROFILE_EXEC_* enum only, not its live state -- see below */
 #include "run_state.h"
 #include "stack_margin.h"
+#include "zones_thermo_mask.h"
 #include "thermo_owner.h" /* thermo_owner_command_read_all() -- see the pre-OTA interlock snapshot below */
 #include "web_encoding.h"
 #include "sim_backend.h"
@@ -565,6 +566,7 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
         uint8_t otm = (uint8_t)(1u << i);
         (void)zones_config_get_thermo_mask(i, &otm);
         bool zvalid = false;
+        zones[i].no_tc = !zones_thermo_mask_zone_has_tc(otm);
         float zraw = thermo_zone_raw_with_j7(readings, reading_count, otm, &zvalid);
         if (zvalid && !isnan(zraw)) {
             zones[i].actual_valid = true;

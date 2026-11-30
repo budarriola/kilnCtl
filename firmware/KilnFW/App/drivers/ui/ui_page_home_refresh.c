@@ -6,6 +6,7 @@
  * ui_page_home.c's own header comment for the full "why" history behind
  * each section below. See ui_page_home_internal.h for the shared
  * statics/prototypes this file reaches across the split. */
+#include "zones_thermo_mask.h"
 #include "persist_scratch.h" /* RAM-02: status structs from PSRAM, internal fallback */
 #include "ui_page_home_internal.h"
 
@@ -1133,14 +1134,18 @@ void ui_home_rail_refresh(const dashboard_status_t *ds, const profile_exec_statu
         }
 
         /* A6: the sensor shown is what the zone's thermo_mask names (a channel in any order, or
-         * the J7 safety thermocouple), not channel == zone index. No mask falls back to legacy. */
+         * the J7 safety thermocouple), not channel == zone index. An unreadable mask falls back to legacy; mask 0 shows --. */
         bool valid = false;
         bool stale = false;
         float zone_temp_c = 0.0f;
         {
             uint8_t zmask = 0;
-            bool have_mask = zones_config_get_thermo_mask((uint8_t)i, &zmask) && zmask != 0;
-            if (have_mask && zmask == 8u) {
+            bool got_mask = zones_config_get_thermo_mask((uint8_t)i, &zmask);
+            bool have_mask = got_mask && zones_thermo_mask_zone_has_tc(zmask);
+            if (got_mask && !have_mask) {
+                /* TC-less ON/OFF zone: no sensor, shows "--" (valid stays false). The legacy
+                 * channel == zone index fallback is only for an unreadable mask. */
+            } else if (have_mask && zmask == 8u) {
                 valid = ds->safety_temp_valid;
                 zone_temp_c = ds->safety_temp_c;
             } else {

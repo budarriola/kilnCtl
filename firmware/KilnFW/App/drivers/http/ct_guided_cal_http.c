@@ -11,6 +11,7 @@
  * energized; heat goes through the normal owner path. The durable write happens strictly after the
  * relays are off and the Pico's write window has passed (engine: SETTLING -> COMMITTING). */
 
+#include "zones_thermo_mask.h"
 #include "ct_guided_cal_http.h"
 
 #include <math.h>
@@ -395,6 +396,13 @@ static const char *supervise_step(supervise_t *sv)
     uint8_t mask = watch_mask();
     for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
         if (!(mask & (1u << zi))) {
+            continue;
+        }
+        /* A TC-less ON/OFF zone (thermo_mask 0) has no temperature to watch; it would read as
+         * CGCG_TEMP_LOST. Calibrating only such a zone's relay runs with an empty watch set: no heater. */
+        uint8_t wtm = 0;
+        zones_config_get_thermo_mask(zi, &wtm);
+        if (!zones_thermo_mask_zone_has_tc(wtm)) {
             continue;
         }
         float t = NAN;

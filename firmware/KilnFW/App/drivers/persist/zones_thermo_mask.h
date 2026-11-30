@@ -63,6 +63,13 @@ static inline const char *zones_thermo_mask_refusal_text(uint8_t mask)
     return "zone thermo_mask references an unconfigured thermocouple channel";
 }
 
+/* ON/OFF zones (docs/ON_OFF_ZONE.md) may have thermo_mask 0 = no thermocouple. Every runtime consumer that
+ * would otherwise read, watch or guard a zone's temperature asks this first (never "mask == 0" inline). */
+static inline bool zones_thermo_mask_zone_has_tc(uint8_t mask)
+{
+    return mask != 0;
+}
+
 /* OT-01: the write-path rule -- exactly one bit among bits 0..3 (legal values 1, 2, 4, 8). */
 static inline bool zones_thermo_mask_valid_single(uint8_t mask)
 {

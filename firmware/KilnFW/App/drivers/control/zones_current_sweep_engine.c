@@ -1,3 +1,4 @@
+#include "zones_thermo_mask.h"
 #include "zones_http_internal.h"
 
 #include <math.h>
@@ -1029,6 +1030,9 @@ static zone_sweep_zone_outcome_t zone_sweep_run_one_zone(uint8_t zi, uint8_t rel
     uint32_t samples = 0;
     float ch_sum_a[ZONE_CT_CHANNEL_COUNT] = {0};
     uint32_t invalid_streak = 0;
+    uint8_t zone_tmask = 0;
+    zones_config_get_thermo_mask(zi, &zone_tmask);
+    const bool zone_has_tc = zones_thermo_mask_zone_has_tc(zone_tmask);
     float effective_ceiling_c = zone_sweep_effective_ceiling_c();
     zone_sweep_zone_outcome_t outcome = ZONE_SWEEP_ZONE_OK;
     while (!zone_sweep_zone_done(elapsed)) {
@@ -1039,23 +1043,27 @@ static zone_sweep_zone_outcome_t zone_sweep_run_one_zone(uint8_t zi, uint8_t rel
         deps->delay_poll(deps->ctx);
         elapsed += ZONE_SWEEP_POLL_MS;
 
-        float actual_c;
-        bool actual_valid;
-        deps->read_temp(deps->ctx, zi, &actual_c, &actual_valid);
+        /* A TC-less ON/OFF zone (vent/fan/light, thermo_mask 0) has no temperature to lose or to
+         * exceed: it is not a heat hazard, so its relay current is swept without the temperature checks. */
+        if (zone_has_tc) {
+            float actual_c;
+            bool actual_valid;
+            deps->read_temp(deps->ctx, zi, &actual_c, &actual_valid);
 
-        if (!actual_valid || isnan(actual_c)) {
-            invalid_streak++;
-            if (invalid_streak >= ZONE_SWEEP_TEMP_LOST_POLLS) {
-                outcome = ZONE_SWEEP_ZONE_TEMP_LOST;
+            if (!actual_valid || isnan(actual_c)) {
+                invalid_streak++;
+                if (invalid_streak >= ZONE_SWEEP_TEMP_LOST_POLLS) {
+                    outcome = ZONE_SWEEP_ZONE_TEMP_LOST;
+                    break;
+                }
+            } else {
+                invalid_streak = 0;
+            }
+
+            if (zone_sweep_ceiling_hit(actual_c, actual_valid, effective_ceiling_c)) {
+                outcome = ZONE_SWEEP_ZONE_CEILING_HIT;
                 break;
             }
-        } else {
-            invalid_streak = 0;
-        }
-
-        if (zone_sweep_ceiling_hit(actual_c, actual_valid, effective_ceiling_c)) {
-            outcome = ZONE_SWEEP_ZONE_CEILING_HIT;
-            break;
         }
 
         if (!deps->link_up(deps->ctx)) {

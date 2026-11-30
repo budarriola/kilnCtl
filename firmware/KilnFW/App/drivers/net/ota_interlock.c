@@ -132,7 +132,7 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
     // trustworthy is refused too, not skipped -- "no valid data -> the safe
     // default", same rule this codebase applies to commanding heat.
     for (uint8_t i = 0; i < zone_count; i++) {
-        if (!zones[i].active) {
+        if (!zones[i].active || zones[i].no_tc) {
             continue;
         }
         if (!zones[i].actual_valid) {

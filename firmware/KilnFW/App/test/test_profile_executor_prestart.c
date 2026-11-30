@@ -36,6 +36,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "zones_thermo_mask.h"
 #include "test_common.h"
 #include "fake_time.h" /* hal_time clock that ages the relay_off_tracker timestamps */
 
@@ -3411,6 +3412,30 @@ static void test_io_seg_nonblocking_survives_pause_resume(void)
     int w = g_relay_write_calls;
     io_segs_resume_pending(false);
     TEST_CHECK(!s_exec.io_segs[0].active && g_relay_write_calls == w, "a non-pause stop cancels the remembered segment");
+}
+
+/* A TC-less ON/OFF zone (thermo_mask 0) must never reach thermal_guard_tick(): guard 6 would trip
+ * SENSOR_INVALID and fault the whole firing. The tick loop is not host-drivable, so this is a source scan. */
+static void test_tc_less_zone_skips_thermal_guard_tick(void)
+{
+    TEST_SECTION("executor tick: thermal_guard_tick() is gated on the zone having a thermocouple");
+    TEST_CHECK(!zones_thermo_mask_zone_has_tc(0) && zones_thermo_mask_zone_has_tc(1) &&
+                   zones_thermo_mask_zone_has_tc(8), "predicate: mask 0 has no TC, a channel or J7 does");
+    char *text = profile_executor_c_read_source();
+    if (!text) {
+        TEST_CHECK(false, "could not locate drivers/control/profile_executor.c to source-scan");
+        return;
+    }
+    char *code = pe_strip_c_comments(text);
+    free(text);
+    if (!code) {
+        TEST_CHECK(false, "comment strip failed");
+        return;
+    }
+    const char *g = strstr(code, "thermal_guard_tick(&z->guard_state");
+    const char *h = strstr(code, "zones_thermo_mask_zone_has_tc(guard_tmask)");
+    TEST_CHECK(g && h && h < g && g - h < 80, "the has-TC predicate directly gates the thermal_guard_tick() call");
+    free(code);
 }
 
 /* MED-2 wiring: the executor task's non-RUNNING branch must call the pause-aware sweep for PAUSED
@@ -15209,6 +15234,7 @@ int main(void)
     test_firing_stats_erase_file_delete_failure_after_legacy_blob_erase();
     test_firing_stats_erase_never_fired_id_is_a_safe_no_op();
     test_firing_stats_erase_degrades_when_cfg_fs_unmounted();
+    test_tc_less_zone_skips_thermal_guard_tick();
     reset_all_fscf();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {

@@ -294,6 +294,23 @@ static void test_invalid_reading_refuses(void)
     TEST_CHECK(strstr(reason, "zone 0") != NULL, "reason names the zone with the missing reading");
 }
 
+static void test_tc_less_zone_does_not_refuse(void)
+{
+    TEST_SECTION("ota_interlock_check -- a TC-less ON/OFF zone (no_tc) never refuses 'temperature not available'");
+
+    ota_interlock_snapshot_t snap = good_snapshot();
+    ota_interlock_zone_snapshot_t zones[2] = { good_zone(), good_zone() };
+    zones[1].actual_valid = false;
+    zones[1].no_tc = true;
+
+    char reason[OTA_INTERLOCK_REASON_MAX] = { 0 };
+    TEST_CHECK(ota_interlock_check(&snap, zones, 2, reason, sizeof(reason)) == OTA_INTERLOCK_OK,
+               "a mask-0 zone with no reading is skipped, the heater zone is still checked");
+    zones[0].actual_valid = false;
+    TEST_CHECK(ota_interlock_check(&snap, zones, 2, reason, sizeof(reason)) == OTA_INTERLOCK_REFUSED,
+               "a heater zone with a lost TC still refuses");
+}
+
 static void test_check_order(void)
 {
     TEST_SECTION("ota_interlock_check -- documented check order (mutex, link, autotune, profile, "
@@ -375,5 +392,6 @@ void run_test_ota_interlock(void)
     test_heater_commanded();
     test_temperature_ceiling();
     test_invalid_reading_refuses();
+    test_tc_less_zone_does_not_refuse();
     test_check_order();
 }
