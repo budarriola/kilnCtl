@@ -1964,6 +1964,19 @@ static void test_claim_limit_expiry_and_test_claimant(void)
     TEST_CHECK(g_limit_fired == 1 && !heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL),
                "MUST GO RED if a wedged claimant keeps its claim past the limit");
     TEST_CHECK(!heat_enable_test_claimant_held(), "heat owner flag drops with the claim");
+
+    /* the zones sweep claimant counts as a heat owner too (claimant-generic) */
+    reset_all(true);
+    TEST_CHECK(!heat_enable_test_claimant_held(), "no claimant, no heat owner");
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_SWEEP);
+    TEST_CHECK(heat_enable_test_claimant_held(), "a held SWEEP claim reports as a heat owner");
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+    TEST_CHECK(!heat_enable_test_claimant_held(), "released SWEEP claim drops the heat owner flag");
+    reset_all(true);
+    g_limit_fired = 0;
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_CT_CAL, 1000u, 85000u, limit_cb);
+    heat_enable_service_limits(86000u);
     heat_enable_service_limits(200000u);
     TEST_CHECK(g_limit_fired == 1, "a limit fires once");
 
