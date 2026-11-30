@@ -165,6 +165,7 @@ void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
 void safety_link_disarm_update_trip_clear(void)
 {
     g_fake_disarm_calls++;
+    g_fake_ticks_at_disarm = g_ota_pico_relay_fake_ticks;
     g_fake_armed = false;
 }
 bool safety_link_update_trip_clear_armed(void) { return g_fake_armed; }
@@ -178,6 +179,7 @@ static bool g_fake_noreply_really_rebooted = false;
 // First N post-reboot status reads report an S6a trip (0x0020), then the clean status_after.
 static int g_fake_s6a_polls = 0;
 static uint32_t g_fake_ticks_at_reboot = 0;
+static uint32_t g_fake_ticks_at_disarm = 0;
 // Status before the reboot request, and what the link reports once the Pico "came back".
 static safety_link_status_t g_fake_status_before;
 static safety_link_status_t g_fake_status_after;
@@ -547,6 +549,8 @@ static void test_reboot_after_complete_ready(void)
     CHECK(g_fake_armed_during_reboot); // the trip-clear window is open BEFORE the reboot is sent
     CHECK(!g_fake_armed);              // and closed again on return
     CHECK(strstr(st.last_error, "rebooted into the new slot and is ready") != NULL);
+    // finding 5: the window stays open for an untripped run of >= 1 s after the Pico is first seen back
+    CHECK((uint32_t)(g_fake_ticks_at_disarm - g_fake_ticks_at_reboot) >= 1250u);
     CHECK(g_ota_http_update_end_calls == 1);
 }
 
