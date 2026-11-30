@@ -204,6 +204,24 @@ static inline bool pico_auto_update_slot_gate_ok(bool use_embedded, bool wire_kn
     return !use_embedded || wire_known;
 }
 
+typedef enum {
+    PICO_AUTO_UPDATE_ACTION_NONE = 0, /* the decision is not NEEDED: nothing to push */
+    PICO_AUTO_UPDATE_ACTION_PUSH,     /* NEEDED and the slot gate passes */
+    PICO_AUTO_UPDATE_ACTION_NO_SLOT,  /* NEEDED but the embedded push has no known active slot: refuse */
+} pico_auto_update_action_t;
+
+// What the boot task does with a decision: the slot gate is applied here, so tests exercise the same
+// function the task calls rather than the gate alone.
+static inline pico_auto_update_action_t pico_auto_update_push_action(pico_auto_update_decision_t d,
+                                                                       bool use_embedded, bool wire_known)
+{
+    if (d != PICO_AUTO_UPDATE_NEEDED) {
+        return PICO_AUTO_UPDATE_ACTION_NONE;
+    }
+    return pico_auto_update_slot_gate_ok(use_embedded, wire_known) ? PICO_AUTO_UPDATE_ACTION_PUSH
+                                                                    : PICO_AUTO_UPDATE_ACTION_NO_SLOT;
+}
+
 #ifdef __cplusplus
 }
 #endif

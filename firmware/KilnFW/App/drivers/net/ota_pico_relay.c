@@ -570,6 +570,19 @@ static void relay_task_fn(void *arg)
                      (unsigned)RELAY_BEGIN_REPLY_TIMEOUT_MS);
             goto abort_and_fail;
         }
+        if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP && st.last_error == 0) {
+            // The Pico marks "a complete new image is already staged PENDING_VERIFY in the other slot; only the
+            // reboot is missing" (ESP restarted between UPDATE_END and the reboot) with last_error 0; a real
+            // flat-image refusal carries ERR_INTERNAL. Nothing to push: request the same gated reboot as after
+            // COMPLETE (no firing/autotune, update mutex still held by this task).
+            ok = true;
+            format_reason(reason, sizeof(reason), "ok: new image already staged on the Pico");
+            relay_reboot_into_new_slot(args.link, &ok, reason, sizeof(reason));
+            if (ok) {
+                relay_set_percent(100);
+            }
+            goto done;
+        }
         if (st.state == SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP) {
             format_reason(reason, sizeof(reason),
                      "Pico refused: update would overwrite its running flat image; reflash via SWD");

@@ -157,8 +157,19 @@ static void test_malformed_extent_fails_closed(void)
     TEST_CHECK(reversed_extent, "a reversed extent (end < start) must also fail closed as \"overlap\"");
 }
 
+static void test_new_image_staged(void)
+{
+    TEST_SECTION("update_task_flash_guard_new_image_staged -- pending image in the other slot");
+    TEST_CHECK(update_task_flash_guard_new_image_staged(true, 0, 1, true), "running A, B pending -> staged");
+    TEST_CHECK(update_task_flash_guard_new_image_staged(true, 1, 0, true), "running B, A pending -> staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 0, true), "active is the running slot (confirming) -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(true, 0, 1, false), "active not pending (VALID/STAGED) -> not staged");
+    TEST_CHECK(!update_task_flash_guard_new_image_staged(false, 0, 1, true), "running slot unknown -> not staged");
+}
+
 void run_test_update_task_flash_guard(void)
 {
+    test_new_image_staged();
     test_extent_validity();
     test_flat_image_overlaps_metadata_sector();
     test_flat_image_overlaps_slot_a_prefix();

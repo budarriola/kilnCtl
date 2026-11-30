@@ -640,10 +640,53 @@ static void test_begin_aborted(void)
     CHECK(g_ota_http_update_end_calls == 1);
 }
 
+static void run_staged_relay(void)
+{
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    run_relay(500);
+}
+
+static void test_begin_staged_pending_reboots_without_push(void)
+{
+    test_reset_relay_state();
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(g_fake_reboot_calls == 1);
+    CHECK(g_fake_armed_during_reboot && !g_fake_armed);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_DATA) == 0);
+    CHECK(fake_sent_frames_count_cmd(SAFETY_CMD_UPDATE_ABORT) == 0);
+    CHECK(strstr(st.last_error, "flat image") == NULL);
+    CHECK(strstr(st.last_error, "rebooted into the new slot and is ready") != NULL);
+}
+
+static void test_begin_staged_pending_gated_while_firing(void)
+{
+    test_reset_relay_state();
+    g_fake_profile_running = true;
+    run_staged_relay();
+    CHECK(g_fake_reboot_calls == 0 && g_fake_arm_calls == 0);
+    test_reset_relay_state();
+    g_fake_autotune_running = true;
+    run_staged_relay();
+    CHECK(g_fake_reboot_calls == 0 && g_fake_arm_calls == 0);
+}
+
+static void test_begin_staged_pending_back_on_old_slot_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b;
+    run_staged_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+}
+
 static void test_begin_overlap(void)
 {
     test_reset_relay_state();
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -671,7 +714,7 @@ static void test_erase_then_overlap(void)
 {
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_ERASING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -789,7 +832,7 @@ static void test_retransmit_overlap(void)
 {
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -892,7 +935,7 @@ static void test_end_overlap(void)
     test_reset_relay_state();
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
     fake_status_push(SAFETY_LINK_UPDATE_STATE_RECEIVING, 0, 0, NULL);
-    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, 0, 0, NULL);
+    fake_status_push(SAFETY_LINK_UPDATE_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, SAFETY_LINK_UPDATE_ERR_INTERNAL, 0, NULL);
     run_relay(500);
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
@@ -1047,6 +1090,9 @@ int main(void)
     test_begin_failed();
     test_begin_aborted();
     test_begin_overlap();
+    test_begin_staged_pending_reboots_without_push();
+    test_begin_staged_pending_gated_while_firing();
+    test_begin_staged_pending_back_on_old_slot_fails();
     test_erase_timeout();
     test_erase_then_overlap();
     test_erase_then_wrong_state();

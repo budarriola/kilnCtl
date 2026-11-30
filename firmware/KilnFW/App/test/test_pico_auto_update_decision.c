@@ -185,8 +185,29 @@ static void test_slot_gate_requires_known_slot_for_embedded(void)
     TEST_CHECK(pico_auto_update_slot_gate_ok(false, false), "no embedded push: nothing to select");
 }
 
+static void test_push_action_consults_slot_gate(void)
+{
+    pico_auto_update_inputs_t in;
+    memset(&in, 0, sizeof(in));
+    in.expected_commit = "abc123";
+    in.observed_commit_len = 3;
+    memcpy(in.observed_commit, "old", 3);
+    in.fw_version_known = true;
+    in.image_available = true;
+    const char *why = NULL;
+    pico_auto_update_decision_t d = pico_auto_update_decide(&in, &why);
+    TEST_CHECK(d == PICO_AUTO_UPDATE_NEEDED, "setup: mismatch decides NEEDED");
+    TEST_CHECK(pico_auto_update_push_action(d, true, true) == PICO_AUTO_UPDATE_ACTION_PUSH, "NEEDED + known slot pushes");
+    TEST_CHECK(pico_auto_update_push_action(d, true, false) == PICO_AUTO_UPDATE_ACTION_NO_SLOT, "NEEDED + unknown slot refuses");
+    TEST_CHECK(pico_auto_update_push_action(d, false, false) == PICO_AUTO_UPDATE_ACTION_PUSH, "non-embedded pushes");
+    in.firing_active = true;
+    d = pico_auto_update_decide(&in, &why);
+    TEST_CHECK(pico_auto_update_push_action(d, true, true) == PICO_AUTO_UPDATE_ACTION_NONE, "deferred decision never pushes");
+}
+
 void run_test_pico_auto_update_decision(void)
 {
+    test_push_action_consults_slot_gate();
     test_slot_gate_requires_known_slot_for_embedded();
     test_identity_matches_exact_bytes_and_clean();
     test_identity_mismatch_on_length_or_bytes();

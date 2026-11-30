@@ -31,3 +31,9 @@ bool update_task_flash_guard_overlaps(uint32_t region_offset, uint32_t region_si
     // AND b < a_end.
     return (region_offset < running_image_end_offset) && (running_image_start_offset < region_end);
 }
+
+bool update_task_flash_guard_new_image_staged(bool running_slot_known, uint8_t running_slot,
+                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify)
+{
+    return running_slot_known && meta_active_is_pending_verify && (meta_active_slot != running_slot);
+}

@@ -71,6 +71,14 @@ bool update_task_flash_guard_overlaps(uint32_t region_offset, uint32_t region_si
 bool update_task_flash_guard_running_image_extent_valid(uint32_t running_image_start_offset,
                                                           uint32_t running_image_end_offset);
 
+// Staged-pending-image classifier for the BEGIN overlap refusal. After a completed update the metadata
+// names the NEW slot active (PENDING_VERIFY) while this boot still runs the OLD slot, so the next BEGIN's
+// target (the metadata's inactive slot) is the running slot and the overlap guard refuses. That refusal
+// does not mean "flat image": a complete image is already staged and only a reboot is missing. True iff the
+// running slot is known, the metadata's active slot differs from it, and that active slot is PENDING_VERIFY.
+bool update_task_flash_guard_new_image_staged(bool running_slot_known, uint8_t running_slot,
+                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify);
+
 #ifdef __cplusplus
 }
 #endif

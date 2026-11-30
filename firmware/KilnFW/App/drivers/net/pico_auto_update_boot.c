@@ -564,7 +564,7 @@ static void pico_auto_update_task(void *arg)
 
     case PICO_AUTO_UPDATE_NEEDED: {
         ESP_LOGW(TAG, "%s", why);
-        if (!pico_auto_update_slot_gate_ok(use_embedded, wire_known)) {
+        if (pico_auto_update_push_action(d, use_embedded, wire_known) != PICO_AUTO_UPDATE_ACTION_PUSH) {
             ESP_LOGW(TAG, "the Pico does not report an active slot (no two-slot bootloader, or its "
                           "ANNOUNCE handshake never completed) -- not pushing a slot image to it");
             pico_auto_update_state_set_blocking(false, NULL);

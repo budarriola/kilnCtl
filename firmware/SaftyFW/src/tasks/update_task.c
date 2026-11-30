@@ -1028,7 +1028,15 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
                      "begin: refused -- this board's running image is flat/bootloader-less and "
                      "overlaps the metadata sector or the target slot; refusing rather than risk "
                      "corrupting the running image (2026-09-21 triage finding)");
-        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP, UPDATE_STATUS_ERR_INTERNAL);
+        // A complete new image already staged PENDING_VERIFY in the other slot (ESP restarted between
+        // UPDATE_END and the reboot) is not a flat-image fault: reply with last_error 0 instead of
+        // UPDATE_STATUS_ERR_INTERNAL so the ESP requests the reboot rather than reporting a flat image.
+        bool staged = update_task_flash_guard_new_image_staged(
+            s_active_slot_known, s_active_slot, meta.active_slot,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT &&
+                meta.slots[meta.active_slot].state == BOOTLOADER_SLOT_PENDING_VERIFY);
+        update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP,
+                                     staged ? 0 : UPDATE_STATUS_ERR_INTERNAL);
         return;
     }
 
