@@ -148,6 +148,7 @@ $requiredNames = @(
     # of times per boot), registered under the same literal name as its own
     # FreeRTOS task name via &s_sweep.task, the slot it is already created
     # into and cleared back to NULL from when it self-deletes.
+    "ct_gcal",  # liveness: on-demand -- transient task ct_guided_cal_http.c creates per guided CT calibration start
     "zone_sweep",  # liveness: on-demand -- transient task an HTTP handler (zones_http.c's sweep_start_post_handler()) creates per POST /api/zones/sweep/start call
 
     # docs/PICO_AUTO_UPDATE.md G3 -- the one-shot boot-time Pico
