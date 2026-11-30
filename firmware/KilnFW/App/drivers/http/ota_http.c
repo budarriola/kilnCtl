@@ -507,8 +507,10 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
     } else {
         /* The caller says it holds the claim as *held_ctx: its own claim is not "another" update, but the
          * claim must really be held, by that context's side (ESP vs Pico); anything else still refuses. */
-        ota_http_context_t cur = OTA_HTTP_CONTEXT_ESP;
         bool want_esp = (*held_ctx == OTA_HTTP_CONTEXT_ESP);
+        /* Seed `cur` with the OTHER side: ota_http_update_in_progress() returns true without writing it
+         * when the lock is missing or times out, and that must read as "someone else's claim" (refuse). */
+        ota_http_context_t cur = want_esp ? OTA_HTTP_CONTEXT_PICO : OTA_HTTP_CONTEXT_ESP;
         if (ota_http_update_in_progress(&cur)) {
             claim_busy = ((cur == OTA_HTTP_CONTEXT_ESP) != want_esp);
         }
