@@ -37,10 +37,11 @@ extern "C" {
 #define UPDATE_TASK_TRIP_MASK_S6A       0x0020u // wire trip_mask bit for S6a MAIN_FAULT (1 << (6-1))
 #define UPDATE_TASK_TRIP_MASK_S7_ESTOP  0x0080u // wire trip_mask bit for S7 ESTOP (1 << (8-1))
 
-// Owner 2026-11-29: an update must complete with the E-stop pressed. S7 is NOT persisted: it re-latches from the
-// live debounced GPIO9 level on the first guard tick after boot, so a reboot keeps it ONLY while the E-stop is
-// still pressed. True iff S7 is among the latched bits, every latched bit is within {S7, S6a}, and the E-stop
-// is still pressed. Any other bit, or a released E-stop (a reboot would erase the latch), is false.
+// Owner 2026-11-29: an update must complete with the E-stop pressed. A deliberate reboot now also persists an
+// S7 latch across itself (boot_reason_mark_deliberate_reboot), but these gates still require the E-stop to be
+// pressed (conservative). True iff S7 is among the latched bits, every latched bit is within {S7, S6a}, and the
+// E-stop is still pressed. The Pico only ever reports ONE trip reason (single-bit mask), so the S7|S6a
+// combination is DEFENSIVE tolerance, not a reachable scenario. Any other bit, or a released E-stop, is false.
 bool update_task_estop_latch_updatable(uint16_t latched_trip_mask, bool estop_pressed);
 
 // UPDATE_BEGIN's trip precondition: no trip latched, or the E-stop latch per the rule above.

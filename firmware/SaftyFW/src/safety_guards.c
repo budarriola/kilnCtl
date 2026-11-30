@@ -630,6 +630,16 @@ static bool guard_condition_still_immediate(safety_trip_t reason, const safety_g
     }
 }
 
+bool safety_guards_s9_evidence_building(const safety_guard_state_t *state, bool current_sensing_disabled,
+                                        bool any_current_present, bool current_sensing_commissioned)
+{
+    if (state == NULL || !state->is_tripped || current_sensing_disabled) {
+        return false;
+    }
+    return (state->s9_verify_active && any_current_present && current_sensing_commissioned) ||
+           state->s9_current_present_streak > 0u;
+}
+
 bool safety_guards_try_clear(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
                               const safety_guard_input_t *in)
 {
@@ -658,9 +668,9 @@ bool safety_guards_try_clear(safety_guard_state_t *state, const safety_guard_cfg
      * tripped path before S9 finishes, re-arming a possibly welded K4. Independent of
      * the latched reason; refusal only, so it can only keep a guard watching. An
      * uncommissioned or disabled chain is excluded (S9 only warns there, see below). */
-    if (state->is_tripped && !in->current_sensing_disabled &&
-        ((state->s9_verify_active && in->any_current_present && in->current_sensing_commissioned) ||
-         state->s9_current_present_streak > 0u)) {
+    if (state->is_tripped &&
+        safety_guards_s9_evidence_building(state, in->current_sensing_disabled, in->any_current_present,
+                                           in->current_sensing_commissioned)) {
         return false;
     }
 

@@ -97,6 +97,7 @@
                        // now resolved) on update_task_process_begin()'s
                        // decision.requested_slot_mismatch line.
 #include "safety_core.h"
+#include "boot_reason.h"
 #include "snapshots.h"
 #include "thermo_task.h"
 
@@ -932,6 +933,16 @@ static void update_task_revert_target_slot(void)
 
 // --- UPDATE_BEGIN ------------------------------------------------------------
 
+
+// Owner 2026-11-29: persist "S7 was latched" across the deliberate reboot (see boot_reason.h). Reads the latch
+// at the last moment, independent of the live GPIO9 level.
+static void update_task_mark_reboot_for_estop_latch(void)
+{
+    safety_trip_t latched_now = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched_now, NULL, NULL, NULL);
+    boot_reason_mark_deliberate_reboot(latched_now == SAFETY_TRIP_ESTOP);
+}
+
 static void update_task_gather_preconditions(update_preconditions_t *out)
 {
     bool relay_energized = false, heating_enabled = false;
@@ -1538,7 +1549,9 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     // Guard audit 2026-10-14 A1: also refuse while S9 TRIP_INEFFECTIVE is latched.
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
-    if (!update_task_rollback_gate_decide_estop(relay_energized, latched == SAFETY_TRIP_INEFFECTIVE,
+    if (!update_task_rollback_gate_decide_estop(relay_energized,
+                                                latched == SAFETY_TRIP_INEFFECTIVE ||
+                                                    safety_core_s9_evidence_building(),
                                                 link_frame_trip_mask_for_reason(latched),
                                                 discrete_task_estop_pressed(), out_reason,
                                                 out_reason_code)) {
@@ -1622,6 +1635,7 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     // ("Pico watchdog_reboot() -- update_task.c:998, SaftyFW's sole call
     // site, always as watchdog_reboot(0, 0, 0)") -- backend exists
     // (pico/wdt/hal_wdt_pico.c) and is now wired into hwabstraction_pico.
+    update_task_mark_reboot_for_estop_latch();
     hal_wdt_reboot();
     for (;;) {
         // Defensive only: hal_wdt_reboot() does not return on real
@@ -1678,7 +1692,8 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
     return update_task_reboot_policy_decide_estop(relay_energized, update_task_transfer_active(),
-                                                  latched == SAFETY_TRIP_INEFFECTIVE,
+                                                  latched == SAFETY_TRIP_INEFFECTIVE ||
+                                                      safety_core_s9_evidence_building(),
                                                   link_frame_trip_mask_for_reason(latched),
                                                   discrete_task_estop_pressed(), out_reason,
                                                   out_reason_code);
@@ -1699,6 +1714,7 @@ void update_task_reboot_now(void)
     // Same single reboot mechanism the rest of this file already uses --
     // hal_wdt.h's Pico backend is pico-sdk's watchdog_reboot(0, 0, 0). No
     // second mechanism is introduced for this command.
+    update_task_mark_reboot_for_estop_latch();
     hal_wdt_reboot();
     for (;;) {
         // Defensive only: hal_wdt_reboot() does not return on real hardware.

@@ -76,6 +76,20 @@ void boot_reason_latch_trip(uint32_t trip_reason);
 // consumed (diagnostic frame / log line).
 void boot_reason_clear_trip(void);
 
+// Owner 2026-11-29: an update/reboot must never erase an S7 (ESTOP) latch. S7 is not otherwise persisted
+// (it re-latches from live GPIO9 after the 50 ms debounce), so a release during the reboot window would
+// lose it. update_task calls boot_reason_mark_deliberate_reboot() IMMEDIATELY before its hal_wdt_reboot():
+// with estop_latched it writes the trip scratch as ESTOP | BOOT_REASON_REBOOT_LATCHED_FLAG, otherwise it
+// zeroes the magic. Only that flagged value restores the latch, so a plain in-run ESTOP value left behind
+// by an already-cleared trip (clear paths do not wipe scratch) can never re-latch anything.
+#define BOOT_REASON_REBOOT_LATCHED_FLAG 0x100u
+#define BOOT_REASON_TRIP_ESTOP_VALUE    8u // safety_trip_t SAFETY_TRIP_ESTOP
+void boot_reason_mark_deliberate_reboot(bool estop_latched);
+
+// Pure decision for main.c: true iff the previous boot marked "S7 latched at deliberate reboot" and this
+// boot is not a real watchdog timeout (a power cycle fails the magic check, so it is already false).
+bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b);
+
 #ifdef __cplusplus
 }
 #endif

@@ -863,6 +863,12 @@ void safety_guards_clear(safety_guard_state_t *state);
 bool safety_guards_tick(safety_guard_state_t *state, const safety_guard_cfg_t *cfg,
                          const safety_guard_input_t *in);
 
+/* S9 evidence still building on a tripped state (K4 commanded open and current still seen on a
+ * commissioned chain, or the unclearable-latch streak started). Shared by safety_guards_try_clear()
+ * and the update reboot/rollback gate (a reboot would reset the S9 timer). Pure. */
+bool safety_guards_s9_evidence_building(const safety_guard_state_t *state, bool current_sensing_disabled,
+                                        bool any_current_present, bool current_sensing_commissioned);
+
 // Attempts to clear a latched trip: resets guard state (safety_guards_clear),
 // then immediately re-evaluates one tick against `in` (the caller's current
 // input). If that re-evaluation retrips within this single tick, the clear

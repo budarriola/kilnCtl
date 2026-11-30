@@ -317,6 +317,15 @@ static bool s_unconfigured_armed_warned;
 // unclearable trip off a reading nothing has calibrated.
 static bool s_current_sensing_commissioned = false;
 static safety_guard_state_t s_guard_state;
+// Owner 2026-11-29: S7 latched at the previous deliberate reboot (boot_reason_estop_latched_at_reboot, set by
+// main.c before the scheduler starts). OR-ed into the first tick's estop_pressed so S7 latches through the normal
+// trip path regardless of GPIO9; consumed (one shot). Adds no stack: a static and one conditional.
+static volatile bool s_estop_restore_pending;
+// Last tick's S9 gate inputs, published for safety_core_s9_evidence_building() (update reboot/rollback gate).
+// Statics, not a recompute of safety_core_build_input() from another task.
+static volatile bool s_last_current_sensing_disabled;
+static volatile bool s_last_any_current_present;
+static volatile bool s_last_current_sensing_commissioned;
 
 // Copies every commissioned threshold out of config_store into s_guard_cfg.
 //
@@ -1503,6 +1512,13 @@ static void safety_core_task(void *arg)
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SAFTYFW_PERIOD_SAFETY_CORE_MS));
 
         safety_guard_input_t input = safety_core_build_input();
+        if (s_estop_restore_pending) {
+            s_estop_restore_pending = false;
+            input.estop_pressed = true;
+        }
+        s_last_current_sensing_disabled = input.current_sensing_disabled;
+        s_last_any_current_present = input.any_current_present;
+        s_last_current_sensing_commissioned = input.current_sensing_commissioned;
 
         bool newly_tripped = safety_guards_tick(&s_guard_state, &s_guard_cfg, &input);
         if (s_guard_state.s5_own_ok_in_run && own_ok_persisted) {
@@ -1750,6 +1766,18 @@ void safety_core_get_output_status(bool *out_relay_energized, bool *out_heating_
     if (out_heating_enabled) {
         *out_heating_enabled = (relay_owner_get_state() == RELAY_OWNER_STATE_ARMED);
     }
+}
+
+void safety_core_restore_estop_latch(void)
+{
+    s_estop_restore_pending = true;
+}
+
+bool safety_core_s9_evidence_building(void)
+{
+    return safety_guards_s9_evidence_building(&s_guard_state, s_last_current_sensing_disabled,
+                                              s_last_any_current_present,
+                                              s_last_current_sensing_commissioned);
 }
 
 void safety_core_get_diag_status(safety_trip_t *out_trip_reason, bool *out_warn_active,

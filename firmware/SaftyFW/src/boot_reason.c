@@ -4,6 +4,8 @@
 // true power-on").
 #include "boot_reason.h"
 
+#include <stddef.h>
+
 // HAL Phase 3 item 1: routed through hal_scratch.h instead of poking
 // watchdog_hw->scratch[] directly -- see docs/HW_ABSTRACTION.md
 // "hal_scratch -- pico watchdog-scratch registry". This module owns
@@ -64,4 +66,19 @@ void boot_reason_latch_trip(uint32_t trip_reason)
 void boot_reason_clear_trip(void)
 {
     (void)hal_scratch_clear(SAFTYFW_TRIP_MAGIC_SCRATCH);
+}
+
+void boot_reason_mark_deliberate_reboot(bool estop_latched)
+{
+    if (estop_latched) {
+        boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE | BOOT_REASON_REBOOT_LATCHED_FLAG);
+    } else {
+        boot_reason_clear_trip();
+    }
+}
+
+bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b)
+{
+    return b != NULL && b->trip_reason_valid && !b->watchdog_caused_reboot &&
+           b->trip_reason == (BOOT_REASON_TRIP_ESTOP_VALUE | BOOT_REASON_REBOOT_LATCHED_FLAG);
 }

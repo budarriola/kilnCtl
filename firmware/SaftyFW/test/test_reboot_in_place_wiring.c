@@ -354,8 +354,83 @@ static void test_reboot_is_not_a_rollback(void)
     free(text);
 }
 
+
+// Owner 2026-11-29 (update with the E-stop pressed): the three Pico update gates must pass the LIVE E-stop
+// level, never a constant, and the S9 / S7-persistence wiring must exist.
+static const char *MAIN_CANDIDATES[] = {
+    "../src/main.c",
+    "src/main.c",
+    "firmware/SaftyFW/src/main.c",
+};
+
+static char *estop_wiring_body(const char *text, const char *sig)
+{
+    char *body = extract_function_body(text, sig);
+    if (body) {
+        strip_comments(body);
+    }
+    return body;
+}
+
+static void test_estop_update_gates_pass_live_level(void)
+{
+    TEST_SECTION("update gates take discrete_task_estop_pressed() (not a constant), S9 evidence, S7 persistence");
+    char *text = read_file_any(UPDATE_TASK_CANDIDATES, 3);
+    TEST_CHECK(text != NULL, "update_task.c readable");
+    if (!text) {
+        return;
+    }
+    strip_comments(text);
+    char *pre = estop_wiring_body(text, "static void update_task_gather_preconditions(");
+    char *rb = estop_wiring_body(text, "bool update_task_request_rollback(");
+    char *ra = estop_wiring_body(text, "bool update_task_reboot_allowed(");
+    char *rn = estop_wiring_body(text, "void update_task_reboot_now(void)");
+    TEST_CHECK(pre && rb && ra && rn, "all four update_task functions extracted");
+    if (pre && rb && ra && rn) {
+        TEST_CHECK(strstr(pre, "update_task_begin_trip_gate_ok(") != NULL &&
+                       strstr(pre, "discrete_task_estop_pressed()") != NULL,
+                   "BEGIN gate passes discrete_task_estop_pressed()");
+        TEST_CHECK(strstr(rb, "update_task_rollback_gate_decide_estop(") != NULL &&
+                       strstr(rb, "discrete_task_estop_pressed()") != NULL,
+                   "rollback gate passes discrete_task_estop_pressed()");
+        TEST_CHECK(strstr(ra, "update_task_reboot_policy_decide_estop(") != NULL &&
+                       strstr(ra, "discrete_task_estop_pressed()") != NULL,
+                   "reboot gate passes discrete_task_estop_pressed()");
+        TEST_CHECK(strstr(rb, "safety_core_s9_evidence_building()") != NULL,
+                   "rollback gate refuses while S9 verification is active");
+        TEST_CHECK(strstr(ra, "safety_core_s9_evidence_building()") != NULL,
+                   "reboot gate refuses while S9 verification is active");
+        const char *mark = strstr(rn, "update_task_mark_reboot_for_estop_latch()");
+        const char *reboot = strstr(rn, "hal_wdt_reboot()");
+        TEST_CHECK(mark != NULL && reboot != NULL && mark < reboot,
+                   "reboot_now persists the S7 latch before hal_wdt_reboot()");
+        const char *rmark = strstr(rb, "update_task_mark_reboot_for_estop_latch()");
+        const char *rreboot = strstr(rb, "hal_wdt_reboot()");
+        TEST_CHECK(rmark != NULL && rreboot != NULL && rmark < rreboot,
+                   "rollback persists the S7 latch before hal_wdt_reboot()");
+    }
+    free(pre);
+    free(rb);
+    free(ra);
+    free(rn);
+    free(text);
+
+    char *m = read_file_any(MAIN_CANDIDATES, 3);
+    TEST_CHECK(m != NULL, "main.c readable");
+    if (m) {
+        strip_comments(m);
+        const char *chk = strstr(m, "boot_reason_estop_latched_at_reboot(");
+        const char *rest = strstr(m, "safety_core_restore_estop_latch()");
+        const char *clr = strstr(m, "boot_reason_clear_trip()");
+        TEST_CHECK(chk && rest && clr && chk < rest && rest < clr,
+                   "main.c restores the S7 latch from boot_reason BEFORE boot_reason_clear_trip()");
+        free(m);
+    }
+}
+
 void run_test_reboot_in_place_wiring(void)
 {
+    test_estop_update_gates_pass_live_level();
     test_reboot_now_touches_no_configuration();
     test_reboot_allowed_is_the_armed_gate_only();
     test_link_task_replies_before_it_reboots();

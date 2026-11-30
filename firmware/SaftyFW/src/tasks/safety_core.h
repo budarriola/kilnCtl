@@ -33,6 +33,15 @@ bool safety_core_start(void);
 // energize command be honoured right now) -- matching safety_link.h's own
 // documented bit semantics ("heating currently permitted", not "currently
 // heating"). Safe to call from any task.
+// Owner 2026-11-29: ask the first safety_core tick to latch S7 (ESTOP) even if GPIO9 reads released (the E-stop
+// was latched at the previous deliberate reboot). Call before the scheduler starts. Normal trip path, so the
+// latch clears only through the usual CLEAR_TRIP with the E-stop released.
+void safety_core_restore_estop_latch(void);
+
+// True while S9 evidence is still building on a latched trip (same condition safety_guards_try_clear refuses on).
+// The update reboot/rollback gate refuses while true: a reboot would reset the S9 verify timer. Any task.
+bool safety_core_s9_evidence_building(void);
+
 void safety_core_get_output_status(bool *out_relay_energized, bool *out_heating_enabled);
 
 // Diagnostics pull for link_task's Frame B (SAFETY_CMD_DIAG,

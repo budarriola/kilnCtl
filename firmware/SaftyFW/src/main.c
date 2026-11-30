@@ -351,6 +351,10 @@ int main(void)
     // reason, clear it so an unrelated future reset does not re-report a
     // stale one. Safe to do unconditionally: boot_reason above already holds
     // whatever this boot needs.
+    // Owner 2026-11-29: S7 latched at a deliberate (update/rollback) reboot survives it, whatever GPIO9 says now.
+    if (boot_reason_estop_latched_at_reboot(&boot_reason)) {
+        safety_core_restore_estop_latch();
+    }
     boot_reason_clear_trip();
 
     // --- Step 3b: read the CLEAR_TRIP crash checkpoint; clear it. -----------
