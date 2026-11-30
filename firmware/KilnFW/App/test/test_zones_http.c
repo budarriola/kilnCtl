@@ -11804,7 +11804,8 @@ static void test_zone_sweep_run_one_zone_temp_lost_forces_off(void)
 }
 
 // A TC-less ON/OFF zone (thermo_mask 0) must not abort a sweep with TEMP_LOST: it has no reading to lose.
-static void test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost(void)
+// A HEATER with mask 0 (restored legacy config) must still be supervised and give TEMP_LOST.
+static zone_sweep_zone_outcome_t sweep_one_zone_mask0(uint8_t zone_type, char *log, size_t log_cap)
 {
     fake_sweep_ctx_t ctx;
     fake_sweep_ctx_reset(&ctx);
@@ -11814,14 +11815,42 @@ static void test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost(void)
 
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
     s_zones.cfg.thermo_count = 1;
+    s_zones.cfg.zones[0].zone_type = zone_type;
     s_zones.cfg.zones[0].thermo_mask = 0;
     s_zones.cfg.zones[0].max_temp_c = 500.0f;
 
     float avg = NAN;
     zone_sweep_zone_outcome_t outcome = zone_sweep_run_one_zone(0, 0x01, &deps, &avg, NULL, NULL, NULL);
+    snprintf(log, log_cap, "%s", ctx.call_log);
+    return outcome;
+}
 
-    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_OK, "TC-less zone: no TEMP_LOST, the relay current sweep completes");
-    TEST_CHECK(strcmp(ctx.call_log, "on,off") == 0, "TC-less zone still ends through the force-off choke point");
+static void test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost(void)
+{
+    char log[64];
+    zone_sweep_zone_outcome_t outcome = sweep_one_zone_mask0((uint8_t)ZONE_TYPE_ON_OFF, log, sizeof(log));
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_OK, "TC-less ON/OFF zone: no TEMP_LOST, the relay current sweep completes");
+    TEST_CHECK(strcmp(log, "on,off") == 0, "TC-less zone still ends through the force-off choke point");
+
+    outcome = sweep_one_zone_mask0((uint8_t)ZONE_TYPE_HEATER, log, sizeof(log));
+    TEST_CHECK(outcome == ZONE_SWEEP_ZONE_TEMP_LOST, "HEATER zone with mask 0 is still supervised: TEMP_LOST");
+}
+
+// zones_config_zone_is_tc_less_onoff(): true only for a readable ON/OFF zone with mask 0.
+static void test_zones_config_zone_is_tc_less_onoff(void)
+{
+    TEST_SECTION("zones_config_zone_is_tc_less_onoff() -- skip supervision only for readable ON/OFF + mask 0");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    s_zones.cfg.thermo_count = 4;
+    s_zones.cfg.zones[0].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[0].thermo_mask = 0;
+    s_zones.cfg.zones[1].zone_type = (uint8_t)ZONE_TYPE_HEATER; s_zones.cfg.zones[1].thermo_mask = 0;
+    s_zones.cfg.zones[2].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[2].thermo_mask = 0x04;
+    s_zones.cfg.zones[3].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[3].thermo_mask = 8;
+    TEST_CHECK(zones_config_zone_is_tc_less_onoff(0), "ON/OFF + mask 0 skips");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(1), "HEATER + mask 0 does not skip");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(2), "ON/OFF with a TC does not skip");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(3), "ON/OFF on the J7 TC does not skip");
+    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(MAX31856_CHANNEL_COUNT), "getter failure (out of range) does not skip");
 }
 
 // N1 negative half: a single dropped/garbled read must NOT abort the zone --
@@ -17304,6 +17333,7 @@ void run_test_zones_http(void)
     test_zone_sweep_run_one_zone_reports_refused_result_for_crash_unack();
     test_zone_sweep_run_one_zone_temp_lost_forces_off();
     test_zone_sweep_run_one_zone_tc_less_zone_does_not_temp_lost();
+    test_zones_config_zone_is_tc_less_onoff();
     test_zone_sweep_run_one_zone_single_invalid_poll_does_not_abort();
     test_zone_sweep_run_one_zone_trip_latched_forces_off();
     test_zone_sweep_derive_ct_channel_picks_the_dominant_channel();

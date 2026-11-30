@@ -1030,9 +1030,7 @@ static zone_sweep_zone_outcome_t zone_sweep_run_one_zone(uint8_t zi, uint8_t rel
     uint32_t samples = 0;
     float ch_sum_a[ZONE_CT_CHANNEL_COUNT] = {0};
     uint32_t invalid_streak = 0;
-    uint8_t zone_tmask = 0;
-    zones_config_get_thermo_mask(zi, &zone_tmask);
-    const bool zone_has_tc = zones_thermo_mask_zone_has_tc(zone_tmask);
+    const bool zone_has_tc = !zones_config_zone_is_tc_less_onoff(zi);
     float effective_ceiling_c = zone_sweep_effective_ceiling_c();
     zone_sweep_zone_outcome_t outcome = ZONE_SWEEP_ZONE_OK;
     while (!zone_sweep_zone_done(elapsed)) {

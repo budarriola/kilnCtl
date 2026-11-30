@@ -1382,6 +1382,11 @@ bool zone_is_monitor_only(uint8_t zone_index);
  * check. */
 bool zone_needs_ceiling(uint8_t zone_index);
 
+/* True only for a readable ZONE_TYPE_ON_OFF zone with a readable thermo_mask of 0 (no TC: nothing to
+ * supervise). Fail-closed: a heater, an unreadable type/mask or an out-of-range index returns false, so a
+ * "skip temperature supervision" caller keeps watching. */
+bool zones_config_zone_is_tc_less_onoff(uint8_t zone_index);
+
 /* docs/ON_OFF_ZONE.md sec 5's per-zone fail-safe state: 0 = OFF
  * (migration/zero-init default), nonzero = ON. First real reader is
  * on_off_trigger_decide.h's precedence levels 1-3 (control/

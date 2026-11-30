@@ -1888,9 +1888,7 @@ void executor_task_entry(void *arg)
             };
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
-            uint8_t guard_tmask = 0;
-            zones_config_get_thermo_mask(zi, &guard_tmask);
-            if (zones_thermo_mask_zone_has_tc(guard_tmask) &&
+            if (!zones_config_zone_is_tc_less_onoff(zi) &&
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;

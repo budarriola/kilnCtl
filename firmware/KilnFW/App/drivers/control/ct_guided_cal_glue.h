@@ -66,6 +66,7 @@ typedef struct {
     bool relays_on;      /* any relay shadow bit set */
     bool ct_installed;   /* committed ct_installed (unset reads as installed) */
     bool link_up, power_counts_valid, peer_known, trip_latched;
+    bool zone_live_conflict; /* zones_config_get_live_conflict(): zones share a relay; same refusal as a run/sweep */
 } cgcg_start_in_t;
 
 /* NULL when the run may start, else a short refusal. Nothing is touched on a refusal. */

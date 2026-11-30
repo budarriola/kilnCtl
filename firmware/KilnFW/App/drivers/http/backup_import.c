@@ -4352,7 +4352,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         uint8_t m = 0;
         (void)zones_config_get_relay_mask(zi, &m);
         st->zone_relay_mask[zi] = m;
-        uint8_t tm = 0;
+        uint8_t tm = 0xFFu; /* unreadable counts as having a thermocouple (same as the aux path) */
         (void)zones_config_get_thermo_mask(zi, &tm);
         st->zone_thermo_mask[zi] = tm;
     }

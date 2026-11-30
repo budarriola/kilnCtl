@@ -636,8 +636,15 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         if (!pr->enable || pr->temp_cmp == ON_OFF_TEMP_CMP_NONE || pr->segment_index >= p.segment_count) {
             continue;
         }
+        /* Only a rule that actually follows a zone temperature: source 1 = this zone's (or the aux's) own TC,
+         * 2 = the named reference zone; 0 (none) and 3 (executor setpoint) read no thermocouple. */
+        if (pr->temp_source != 1 && pr->temp_source != 2) {
+            continue;
+        }
         uint8_t tz = pr->zone_index;
-        if (profile_rule_target_is_aux(pr->zone_index)) {
+        if (pr->temp_source == 2) {
+            tz = pr->temp_ref_zone;
+        } else if (profile_rule_target_is_aux(pr->zone_index)) {
             aux_output_t axt;
             tz = (aux_outputs_cfg_get(profile_rule_target_aux_relay(pr->zone_index), &axt) &&
                   axt.tc_zone < MAX31856_CHANNEL_COUNT) ? axt.tc_zone : 0xFFu;

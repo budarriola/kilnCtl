@@ -232,16 +232,19 @@ static void refresh_cb(lv_timer_t *timer)
         /* A6: the channel shown is the one the zone's thermo_mask names (lowest set bit), not the
          * zone index; a zone with no mask falls back to the legacy zone == channel mapping. */
         uint8_t want_ch = zi;
+        bool no_sensor = false; /* readable mask 0: TC-less ON/OFF zone shows "--", no legacy channel fallback */
         {
             uint8_t m = 0;
-            if (zones_config_get_thermo_mask(zi, &m) && m != 0 && !zones_thermo_mask_is_safety_tc(m)) {
+            if (zones_config_get_thermo_mask(zi, &m) && m == 0) {
+                no_sensor = true;
+            } else if (m != 0 && !zones_thermo_mask_is_safety_tc(m)) {
                 want_ch = 0;
                 while (!((m >> want_ch) & 1u)) {
                     want_ch++;
                 }
             }
         }
-        for (size_t i = 0; i < ds.channel_count; i++) {
+        for (size_t i = 0; !no_sensor && i < ds.channel_count; i++) {
             if (ds.channels[i].channel == want_ch) {
                 ch = &ds.channels[i];
                 break;

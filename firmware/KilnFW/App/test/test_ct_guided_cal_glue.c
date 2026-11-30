@@ -142,6 +142,8 @@ void run_test_ct_guided_cal_glue(void)
         TEST_CHECK(cgcg_start_refusal(&in) != NULL, "unidentified peer refuses");
         in = good_in(); in.trip_latched = true;
         TEST_CHECK(cgcg_start_refusal(&in) != NULL, "latched trip refuses");
+        in = good_in(); in.zone_live_conflict = true;
+        TEST_CHECK(cgcg_start_refusal(&in) != NULL, "live zone relay conflict refuses (same as run/sweep start)");
         in = good_in(); in.sweep_active = true;
         TEST_CHECK(cgcg_start_refusal(&in) != NULL, "sweep active refuses");
         in = good_in(); in.reset_in_flight = true;

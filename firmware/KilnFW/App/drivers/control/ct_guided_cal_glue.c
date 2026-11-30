@@ -60,6 +60,9 @@ const char *cgcg_start_refusal(const cgcg_start_in_t *in)
     if (in->sweep_active || in->cal_active) {
         return "a calibration or current sweep is already running";
     }
+    if (in->zone_live_conflict) {
+        return "zones share a relay; fix on the zones page";
+    }
     if (!in->have_hw) {
         return "relay or thermocouple hardware is not available";
     }

@@ -356,7 +356,19 @@ static uint8_t watch_mask(void)
         all |= (uint8_t)(1u << zi);
     }
     if (s_zone_p1 != 0u) {
-        return (uint8_t)(1u << (s_zone_p1 - 1u));
+        /* The chosen zone plus every HEATER zone sharing a relay being energized: a heater must always be watched. */
+        uint8_t sel = (uint8_t)(1u << (s_zone_p1 - 1u));
+        for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
+            uint8_t rm = 0;
+            zone_type_t zt;
+            if (zones_config_get_zone_type(zi, &zt) && zt == ZONE_TYPE_ON_OFF) {
+                continue;
+            }
+            if (!zones_config_get_relay_mask(zi, &rm) || (rm & s_cgc.relay_mask)) {
+                sel |= (uint8_t)(1u << zi);
+            }
+        }
+        return sel;
     }
     uint8_t hit = 0;
     for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
@@ -400,9 +412,7 @@ static const char *supervise_step(supervise_t *sv)
         }
         /* A TC-less ON/OFF zone (thermo_mask 0) has no temperature to watch; it would read as
          * CGCG_TEMP_LOST. Calibrating only such a zone's relay runs with an empty watch set: no heater. */
-        uint8_t wtm = 0;
-        zones_config_get_thermo_mask(zi, &wtm);
-        if (!zones_thermo_mask_zone_has_tc(wtm)) {
+        if (zones_config_zone_is_tc_less_onoff(zi)) {
             continue;
         }
         float t = NAN;
@@ -569,6 +579,12 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         relay_authority_heat_run_active(&in.profile_running, &in.autotune_running);
         in.sweep_active = zones_current_sweep_is_active();
         in.cal_active = s_busy || s_task || cgc_is_active(&s_cgc);
+        {
+            /* Same live-conflict refusal as a run and a sweep start: a relay shared between zones could energize
+             * a heater relay under a TC-less zone's empty watch. */
+            char conflict[96];
+            in.zone_live_conflict = zones_config_get_live_conflict(conflict, sizeof(conflict));
+        }
         in.have_hw = s_hw_io && s_hw_thermo_bus;
         in.relays_on = s_hw_io && kiln_io_get_relay_shadow(s_hw_io) != 0u;
         safety_cfg_param_t row;

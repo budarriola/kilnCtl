@@ -8590,6 +8590,66 @@ static void bi_expect_pass1_refusal(const char *label, const char *body, const c
     TEST_CHECK(aux_outputs_cfg_enabled_mask() == 0, "pass 1 refusal: the aux store is untouched");
 }
 
+/* TC-less ON/OFF zones (thermo_mask 0) in a backup: a temperature rule or aux tc_zone aimed at one is refused in
+ * pass 1; a zone whose mask the backup omits keeps the live (readable, non-zero) mask and is accepted. */
+#define BI_TEMP_RULE(zone)     "{\"zone\":" #zone ",\"segment\":1,\"enable\":1,\"phase_mask\":3,\"direction_mask\":1,\"temp_source\":1,"     "\"temp_cmp\":1,\"temp_c\":100,\"time_stop_s\":600}"
+
+static void test_backup_import_tc_less_zone_refusals(void)
+{
+    TEST_SECTION("backup_import_apply -- TC-less zone: aux tc_zone and profile temperature rule refused, absent "
+                 "thermo_mask accepted");
+    char err[256] = "";
+    const char *zone0 = "{\"index\":0,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"settings_source\":255}";
+    const char *zone1_tcless =
+        "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,\"thermo_mask\":0,"
+        "\"settings_source\":255}";
+    const char *zone1_nomask =
+        "{\"index\":1,\"pid_kp\":9,\"pid_ki\":0,\"pid_kd\":0,\"zone_type\":1,\"settings_source\":255}";
+
+    /* aux validate: enabled aux relay following a zone the backup makes TC-less. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_total_write_calls = 0;
+    {
+        char body[1024];
+        snprintf(body, sizeof(body),
+                 "{\"kind\":\"kilnctl_backup\",\"version\":%d,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[],"
+                 "\"zones\":[%s,%s],\"aux_outputs\":[{\"relay\":3,\"enabled\":true,\"tc_zone\":1}]}",
+                 BACKUP_FORMAT_VERSION, zone0, zone1_tcless);
+        err[0] = '\0';
+        TEST_CHECK(!test_backup_import_apply(body, err, sizeof(err)), "aux following a TC-less zone is refused");
+        TEST_CHECK(strstr(err, "no thermocouple") != NULL, "refusal names the missing thermocouple");
+        if (strstr(err, "no thermocouple") == NULL) printf("    got: %s\n", err);
+        TEST_CHECK(g_total_write_calls == 0, "nothing written");
+    }
+
+    /* profiles precheck: a temperature rule on a TC-less ON/OFF zone. */
+    reset_stub_state();
+    aux_bk_fresh();
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_tcless);
+        bi_expect_pass1_refusal("temperature rule on a TC-less zone is refused",
+                                bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""), "no thermocouple");
+    }
+
+    /* absent thermo_mask: the live (default one-TC-per-zone) mask stands, so the same rule is accepted. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_profile_save_calls = 0;
+    g_profile_save_refusals = 0;
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_nomask);
+        err[0] = '\0';
+        bool ok = test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""), err,
+                                           sizeof(err));
+        if (!ok) printf("    refusal: %s\n", err);
+        TEST_CHECK(ok, "zone with no thermo_mask in the backup keeps the live mask: rule accepted");
+        TEST_CHECK(g_profile_save_calls == 1, "profile committed");
+    }
+}
+
 static void test_profile_validators_run_in_pass_1_against_the_post_import_state(void)
 {
     TEST_SECTION("backup_import_apply -- the real RELAY_IO/on_off validators refuse in pass 1, against the "
@@ -9215,6 +9275,7 @@ void run_test_backup_import(void)
     test_aux_outputs_conflict_with_zone_relay_refused_in_pass_1();
     test_aux_outputs_zone_and_aux_swap_applies_in_either_direction();
     test_profile_validators_run_in_pass_1_against_the_post_import_state();
+    test_backup_import_tc_less_zone_refusals();
     test_backup_format_version_is_6_and_5_still_imports();
     test_aux_outputs_dry_run_and_partial_write();
     test_aux_outputs_export_round_trip();

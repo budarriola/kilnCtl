@@ -1657,6 +1657,21 @@ bool zone_needs_ceiling(uint8_t zone_index)
     return tmask != 0; /* on/off zone: only if it actually has a TC assigned */
 }
 
+/* True only for a readable ON/OFF zone whose readable thermo_mask is 0. Every other case (heater, unreadable
+ * type or mask, out-of-range index) is false so a caller that skips supervision on true fails closed. */
+bool zones_config_zone_is_tc_less_onoff(uint8_t zone_index)
+{
+    zone_type_t t;
+    if (!zones_config_get_zone_type(zone_index, &t) || t != ZONE_TYPE_ON_OFF) {
+        return false;
+    }
+    uint8_t tmask = 0xFF;
+    if (!zones_config_get_thermo_mask(zone_index, &tmask)) {
+        return false;
+    }
+    return !zones_thermo_mask_zone_has_tc(tmask);
+}
+
 bool zones_config_get_failsafe_state(uint8_t zone_index, bool *out_on)
 {
     if (!out_on) {
