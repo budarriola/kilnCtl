@@ -2711,7 +2711,8 @@ bool kiln_cfg_store_validate_package_json_ex(const char *json, char *name_out, s
     if (ok && legacy_zone_mask_out) {
         /* OT-01: bit z set when zone z carries a mask that is not exactly one thermocouple (restore-tolerated). */
         for (uint8_t z = 0; z < s->cand.thermo_count && z < MAX31856_CHANNEL_COUNT && z < 8; z++) {
-            if (!zones_thermo_mask_valid_single(s->cand.zones[z].thermo_mask)) {
+            if (!zones_thermo_mask_valid_single_for_type(s->cand.zones[z].zone_type == (uint8_t)ZONE_TYPE_ON_OFF,
+                                                         s->cand.zones[z].thermo_mask)) {
                 *legacy_zone_mask_out = (uint8_t)(*legacy_zone_mask_out | (1u << z));
             }
         }

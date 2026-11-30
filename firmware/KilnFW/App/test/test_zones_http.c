@@ -1654,6 +1654,32 @@ static void test_zr41_thermo_mask_refusal_text(void)
                "a plain stray bit keeps the unconfigured-channel text");
 }
 
+static bool onoff_tc_parse(const char *zonetype, const char *mask, const char **err_reason)
+{
+    zone_cfg_t current = make_stored_zone();
+    zone_cfg_t out;
+    memset(&out, 0, sizeof(out));
+    char body[512];
+    snprintf(body, sizeof(body),
+             "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=%s&z0_zonetype=%s&z0_timingprofile=0&"
+             "z0_cal=0&z0_kp=1&z0_ki=0&z0_kd=0&z0_ramp=100&z0_sanity=0&z0_mode=0&"
+             "z0_maxtemp=1300&z0_mintemp=-20&z0_window=60000&z0_minon=0&z0_minoff=0",
+             mask, zonetype);
+    *err_reason = "unset";
+    return zones_http_parse_zone_fields(body, 0, 2, 4, 1, &current, &out, err_reason);
+}
+
+static void test_onoff_zone_thermocouple_rule(void)
+{
+    TEST_SECTION("owner 2026-11-29 -- on/off zone needs no thermocouple; heater still needs exactly one");
+    const char *why = NULL;
+    TEST_CHECK(onoff_tc_parse("1", "0", &why), "on/off zone with 0 thermocouples must be accepted");
+    TEST_CHECK(!onoff_tc_parse("0", "0", &why), "heater zone with 0 thermocouples must be refused");
+    TEST_CHECK(!onoff_tc_parse("0", "3", &why), "heater zone with 2 thermocouples must be refused");
+    TEST_CHECK(!onoff_tc_parse("1", "3", &why), "on/off zone with 2 thermocouples must still be refused");
+    TEST_CHECK(onoff_tc_parse("0", "1", &why), "heater zone with exactly 1 thermocouple stays accepted");
+}
+
 // Negative control (this is the "prove the check can fail" pass): with the
 // OLD behaviour (return true immediately for i >= thermo_count, leaving a
 // zero-initialized `out` untouched) this same test would fail. Demonstrated
@@ -17032,6 +17058,7 @@ void run_test_zones_http(void)
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
     test_zr41_thermo_mask_refusal_text();
+    test_onoff_zone_thermocouple_rule();
     test_ot01_one_thermocouple_per_zone();
     test_old_behaviour_would_have_zeroed_it();
 

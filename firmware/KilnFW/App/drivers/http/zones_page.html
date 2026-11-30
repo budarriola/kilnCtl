@@ -295,8 +295,8 @@
      here is also gone (2026-08-21 rework item 5) -- nav.js's topbar now
      shows this page's name ("Thermocouples &amp; Zones", from <title>
      above) in the brand's old spot, so the heading was pure duplication. -->
-<p>Each zone uses exactly one thermocouple (TC0-TC2 or the safety
-thermocouple J7); no two zones share one, and at least one zone is required.
+<p>Each heater zone uses exactly one thermocouple (TC0-TC2 or the safety
+thermocouple J7); no two zones share one, and at least one zone is required. An on/off zone needs none.
 PID tuning lives here too, per the project's settled page
 layout. Calibration offset is stored here but not yet applied to live
 readings anywhere -- that's a separate, not-yet-built change to the readout
@@ -643,6 +643,12 @@ function kzThermoMaskOf(div) {
   var b = parseInt(sel.value, 10);
   return (b >= 0 && b <= 3) ? (1 << b) : 0;
 }
+/* Owner 2026-11-29: an on/off zone (spare relay for a vent/fan/light) needs no thermocouple; only a heater
+ * zone must pick exactly one. */
+function kzZoneIsOnOff(div) {
+  var zt = div.querySelector('.zonetype');
+  return !!zt && zt.value === '1';
+}
 /* Effective thermo_mask per visible zone. /api/zones always returns 3 zone entries. Never auto-assign a TC
  * to a zone the operator already has: an index below the stored thermo_count keeps its stored mask as is
  * (an invalid one shows "Choose one..." and Save refuses). A row grown past the stored count keeps the hidden
@@ -672,7 +678,10 @@ function kzThermoProblem(blocks) {
     if (msg) return;
     var i = parseInt(div.dataset.index, 10);
     var m = kzThermoMaskOf(div);
-    if (!m) { msg = 'each zone needs exactly one thermocouple (zone ' + (i + 1) + ' has none chosen)'; return; }
+    if (!m) {
+      if (kzZoneIsOnOff(div)) return; /* on/off zone: no thermocouple is fine */
+      msg = 'each heater zone needs exactly one thermocouple (zone ' + (i + 1) + ' has none chosen)'; return;
+    }
     var bit = kzThermoBit(m);
     if (owner[bit] !== undefined) {
       msg = kzThermoName(bit) + ' is assigned to zone ' + (owner[bit] + 1) + ' and zone ' + (i + 1) +
@@ -1405,7 +1414,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
    * processor's own thermocouple (thermo_mask bit 3): only one zone may use it, and its warning is
    * the point of the choice, so it is shown. */
   var thermoHtml = '<select class="thermosel">' +
-    '<option value=""' + (thermoSel < 0 ? ' selected' : '') + '>Choose one...</option>';
+    '<option value=""' + (thermoSel < 0 ? ' selected' : '') + '>Choose one... (none is fine for an on/off zone)</option>';
   for (var tch = 0; tch < 3; tch++) {
     thermoHtml += '<option value="' + tch + '"' + (thermoSel === tch ? ' selected' : '') + '>TC' + tch + '</option>';
   }
@@ -1807,8 +1816,10 @@ function updateThermoWarnings() {
     var warn = div.querySelector('.thermowarn');
     var m = kzThermoMaskOf(div);
     var lines = [];
-    if (!m) {
-      lines.push('Each zone needs exactly one thermocouple -- choose one above. Save is refused until you do.');
+    if (!m && kzZoneIsOnOff(div)) {
+      /* on/off zone with no thermocouple: allowed, nothing to warn about */
+    } else if (!m) {
+      lines.push('Each heater zone needs exactly one thermocouple -- choose one above. Save is refused until you do.');
     } else {
       var bit = kzThermoBit(m);
       var others = byBit[bit].filter(function (zi) { return zi !== div.dataset.index; })
@@ -2403,7 +2414,7 @@ document.getElementById('zones').addEventListener('change', function (e) {
   if (e.target.classList.contains('thermosel')) { updateThermoWarnings(); kzOnThermoChange(e.target.closest('.zone')); }
   if (e.target.classList.contains('relaybit')) { relayMaskTouched = true; updateRelayOverlapUi(); renderRelayNames(); renderAuxOutputs(true); }
   if (e.target.classList.contains('mode')) updateZonePanel(e.target.closest('.zone'));
-  if (e.target.classList.contains('zonetype')) toggleZoneTypeUi(e.target.closest('.zone'));
+  if (e.target.classList.contains('zonetype')) { toggleZoneTypeUi(e.target.closest('.zone')); updateThermoWarnings(); }
   if (e.target.classList.contains('failsafestate')) {
     /* Owner decision (ON_OFF_ZONE.md sec 5/owner decisions): fail-safe
      * ON is confirm-gated because it energises a coil when things go wrong.
@@ -3500,7 +3511,7 @@ function auxRowHtml(relay, entry, zoneOwned, zoneNames, relayName) {
     '<label style="display:flex;align-items:center;gap:0.4em;min-height:32px;font-weight:normal;">' +
       '<input type="checkbox" class="aux-enabled" style="width:auto;margin:0;"' + (e.enabled ? ' checked' : '') +
       '> Enabled as an aux output</label>' +
-    '<label>Thermocouple zone for temperature rules</label>' +
+    '<label>Follow temperature of zone</label>' +
     '<select class="aux-tc">' + tcOpts + '</select>' +
     '<label>Hysteresis (\u00b0C)</label>' +
     '<input type="number" class="aux-hyst" min="' + AUX_HYST_MIN + '" max="' + AUX_HYST_MAX + '" step="0.1" value="' +

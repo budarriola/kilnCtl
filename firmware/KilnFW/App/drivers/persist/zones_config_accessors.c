@@ -525,7 +525,8 @@ static bool set_thermo_mask_no_save_impl(uint8_t zone_index, uint8_t thermo_mask
         return false;
     }
     if (legacy_ok ? !zones_thermo_mask_valid(thermo_mask, s_zones.cfg.thermo_count)
-                  : !zones_thermo_mask_valid_single(thermo_mask)) {
+                  : !zones_thermo_mask_valid_single_for_type(
+                        s_zones.cfg.zones[zone_index].zone_type == (uint8_t)ZONE_TYPE_ON_OFF, thermo_mask)) {
         return false;
     }
     /* INFO-9: no J7 zone against an unknown or pre-19 safety processor. Asked BEFORE zones_cfg_lock():

@@ -1876,7 +1876,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                         zones_thermo_mask_refusal_text(zc->thermo_mask));
                 return false;
             }
-            if (!zones_thermo_mask_valid_single(zc->thermo_mask) && zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
+            /* Owner 2026-11-29: an on/off zone with mask 0 is legal (no thermocouple), not a legacy warning. */
+            double dzt_probe = 0.0;
+            bool zt_present = false;
+            bool zone_on_off = backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dzt_probe,
+                                                         &zt_present, "zone_type", NULL, 0,
+                                                         (unsigned)zone_candidate_count) &&
+                               zt_present && (uint8_t)dzt_probe == (uint8_t)ZONE_TYPE_ON_OFF;
+            if (!zones_thermo_mask_valid_single_for_type(zone_on_off, zc->thermo_mask) &&
+                zc->index < KILN_CFG_PLAN_ZONE_WARN_MAX) {
                 s_restore_warn_zone_mask |= (uint8_t)(1u << zc->index); /* cast width tied to the mask by the _Static_assert at its definition */
             }
         }

@@ -69,6 +69,13 @@ static inline bool zones_thermo_mask_valid_single(uint8_t mask)
     return mask != 0 && (mask & (uint8_t)~0x0Fu) == 0 && (mask & (uint8_t)(mask - 1u)) == 0;
 }
 
+/* Owner 2026-11-29: an on/off zone (spare relay for a vent/fan/light) needs NO thermocouple, so mask 0 is
+ * legal for it; a heater zone keeps the exactly-one rule. A non-zero on/off mask must still be single. */
+static inline bool zones_thermo_mask_valid_single_for_type(bool on_off_zone, uint8_t mask)
+{
+    return zones_thermo_mask_valid_single(mask) || (on_off_zone && mask == 0);
+}
+
 /* A6: no two zones may share a thermocouple channel (J7 counts as channel 3). Scans masks[0..n);
  * returns true and fills *channel / *zone_a / *zone_b for the first conflict. */
 static inline bool zones_thermo_mask_find_shared(const uint8_t *masks, uint8_t n, uint8_t *channel,

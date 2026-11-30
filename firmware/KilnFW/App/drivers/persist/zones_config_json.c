@@ -341,7 +341,8 @@ static const char *thermo_conflict_impl(const zones_cfg_t *cfg, char *msg, size_
     }
     /* OT-01: a stored multi-bit or zero mask loads (legal before 2026-11-28) but must never fire. */
     for (uint8_t i = 0; i < n && !skip_single_rule; i++) {
-        if (zones_thermo_mask_valid(masks[i], n) && !zones_thermo_mask_valid_single(masks[i])) {
+        if (zones_thermo_mask_valid(masks[i], n) &&
+            !zones_thermo_mask_valid_single_for_type(cfg->zones[i].zone_type == (uint8_t)ZONE_TYPE_ON_OFF, masks[i])) {
             snprintf(msg, msg_cap, "zone %u must use exactly one thermocouple", (unsigned)(i + 1u));
             return msg;
         }
