@@ -312,7 +312,7 @@ static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reaso
     float k_old_pico = 0.0f;
     {
         kilnlink_param_value_t kv;
-        if (pico_read_param(CGC_KCT_PARAM_ID(ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val)) {
+        if (pico_read_param((uint16_t)(0x0308u + ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val)) {
             k_old_pico = kv.f32_val;
         }
     }
