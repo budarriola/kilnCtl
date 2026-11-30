@@ -18,8 +18,10 @@ extern "C" {
 
 /* ch < SAFETY_CT_CAL_CHANNELS. commit=false stages only (the rescaled amps ride along). Returns
  * safety_cfg_write_apply_pairs()'s result; reason_out is filled on failure. */
+/* k_old_pico: the Pico's own committed k_ct when the caller just read it (the value shown as "old"); the rescale uses
+ * it. <= 0 or non-finite falls back to the ESP store's cached copy. */
 bool ct_gain_write_apply(SafetyLinkClass *link, uint8_t ch, float k_new, uint16_t zero_counts, bool commit,
-                         char *reason_out, size_t reason_cap);
+                         float k_old_pico, char *reason_out, size_t reason_cap);
 
 #ifdef __cplusplus
 }

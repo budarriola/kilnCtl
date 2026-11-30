@@ -65,6 +65,12 @@ EXT_RAM_BSS_ATTR static volatile bool s_busy; /* claims held: set at start, clea
 EXT_RAM_BSS_ATTR static volatile uint32_t s_last_poll_ms; /* last GET status poll (dead-man heartbeat) */
 #define CGC_POLL_DEADMAN_MS 15000u
 EXT_RAM_BSS_ATTR static uint8_t s_zone_p1;    /* zone index + 1; 0 = wizard run (no zone) */
+EXT_RAM_BSS_ATTR static volatile uint32_t s_token; /* run token returned by start; only polls carrying it stamp the dead-man */
+EXT_RAM_BSS_ATTR static volatile bool s_cmd_confirm;
+EXT_RAM_BSS_ATTR static cgcg_cfg_snap_t s_cfg_start; /* zone/relay/CT config the run started against */
+/* Independent claim expiry: the longest the CT_CAL claim may legitimately live is the energized cap plus the
+ * 2 s off baseline, the amps entry and a margin. A wedged cgc_task cannot hold K4 past it. */
+#define CGC_CLAIM_LIMIT_MS (CGC_ON_MAX_MS + 25000u)
 
 /* ---- hooks ----------------------------------------------------------- */
 static uint32_t h_now(void *c)
@@ -134,13 +140,29 @@ static void k4_release(void *c)
     heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
 }
 
+/* heat_enable claim-limit callback (safety_poll_task): runs only if cgc_task wedged past the energized cap. Relays
+ * first, claim second; the cancel flag lets a still-alive task unwind. */
+static void claim_limit_expired(void)
+{
+    s_cmd_cancel = true;
+    zone_sweep_force_relays_off();
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
+}
+
 static bool h_energize(void *c, uint8_t mask)
 {
     energize_ctx_t e = {mask, c};
     cgcg_k4_ops_t ops = {k4_now, k4_delay, k4_relay, k4_acquire, k4_closed, k4_relays_off, k4_release, &e};
+    /* Armed BEFORE the relay closes: from here the claim can never outlive the cap, whatever happens to this task. */
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_CT_CAL, k4_now(NULL), CGC_CLAIM_LIMIT_MS, claim_limit_expired);
     cgcg_k4_result_t r = cgcg_energize_with_k4(&ops);
     if (r == CGCG_K4_NOT_CLOSED) {
         ESP_LOGW(TAG, "safety relay K4 did not close within %u ms; run aborted", (unsigned)CGCG_K4_WAIT_MS);
+    } else if (r == CGCG_K4_ACQUIRE_REFUSED) {
+        ESP_LOGW(TAG, "heat request could not be sent to the safety processor; run aborted");
+    }
+    if (r != CGCG_K4_OK) {
+        heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_CT_CAL);
     }
     return r == CGCG_K4_OK;
 }
@@ -152,6 +174,26 @@ static void h_off(void *c)
     (void)c;
     zone_sweep_force_relays_off();
     heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_CT_CAL);
+}
+
+static bool committed_row(uint16_t id, safety_cfg_param_t *out);
+
+static void cfg_snapshot(cgcg_cfg_snap_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    uint8_t zones = zones_config_get_thermo_count();
+    out->thermo_count = zones;
+    for (uint8_t zi = 0; zi < zones && zi < CGCG_ZONES; zi++) {
+        uint8_t m = 0;
+        if (zones_config_get_relay_mask(zi, &m)) {
+            out->relay_mask[zi] = m;
+        }
+        m = 0;
+        if (zones_config_get_ct_mask(zi, &m)) {
+            out->ct_mask[zi] = m;
+        }
+    }
 }
 
 static const char *h_gate(void *c)
@@ -178,6 +220,23 @@ static const char *h_gate(void *c)
     }
     if (st.fault_asserted || (st.diag_ever_received && st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED)) {
         return "a safety trip is latched";
+    }
+    safety_cfg_param_t row;
+    if (committed_row(CGC_CT_INSTALLED_PARAM_ID, &row) && row.value.u8_val == 0u) {
+        return "the current sensor was marked not installed";
+    }
+    /* Only the relays this run commanded may be on: a manual write or another owner getting in would put a
+     * foreign load on a CT and make the measurement (and the wrong-channel check) meaningless. */
+    if (s_hw_io) {
+        uint8_t expected = s_cgc.relays_on ? s_cgc.relay_mask : 0u;
+        if (cgcg_unexpected_relays(kiln_io_get_relay_shadow(s_hw_io), expected)) {
+            return "a relay changed outside this calibration";
+        }
+    }
+    cgcg_cfg_snap_t now;
+    cfg_snapshot(&now);
+    if (!cgcg_cfg_snap_equal(&s_cfg_start, &now)) {
+        return "zone, relay or CT configuration changed during the calibration";
     }
     return NULL;
 }
@@ -250,8 +309,15 @@ static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reaso
         return false;
     }
     /* stage + COMMIT + forced read-back; i_normal_a is rescaled into the same transaction (ct_gain_write.h) */
+    float k_old_pico = 0.0f;
+    {
+        kilnlink_param_value_t kv;
+        if (pico_read_param(CGC_KCT_PARAM_ID(ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val)) {
+            k_old_pico = kv.f32_val;
+        }
+    }
     char why[96] = {0};
-    if (!ct_gain_write_apply(s_link, ch, k, zc, true, why, sizeof(why))) {
+    if (!ct_gain_write_apply(s_link, ch, k, zc, true, k_old_pico, why, sizeof(why))) {
         snprintf(reason, cap, "%s", why[0] ? why : "write to safety processor failed");
         return false;
     }
@@ -360,6 +426,10 @@ static void cgc_task(void *arg)
         }
         if (s_cmd_cancel) {
             cgc_cancel(&s_cgc);
+        }
+        if (s_cmd_confirm) {
+            s_cmd_confirm = false;
+            (void)cgc_confirm(&s_cgc);
         }
         if (s_cmd_amps_set) {
             s_cmd_amps_set = false;
@@ -473,7 +543,7 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
         char r[SYSTEM_MODE_GATE_REASON_MAX];
         r[0] = '\0';
-        if (!system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, r, sizeof(r))) {
+        if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, r, sizeof(r))) {
             gate_err = system_mode_gate_http_send_refusal(req, r);
             return gate_err;
         }
@@ -520,11 +590,15 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         relay_authority_heat_sweep_claim_end();
         return refuse(req, "409 Conflict", "another commissioning operation is running");
     }
+    /* Busy from the instant the claims are visible, BEFORE the restore/reset re-check: a second start (or the
+     * leak-alarm activity read) must see this run, and every early return below clears it again. */
+    s_busy = true;
     /* Publish-then-check, as the sweep does: a restore or factory reset that began before the claims were visible
      * must see us, and we must see it. */
     if (backup_import_restore_in_flight() || relay_authority_reset_in_flight()) {
         (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
         relay_authority_heat_sweep_claim_end();
+        s_busy = false;
         return refuse(req, "409 Conflict", "a restore or factory reset is in progress");
     }
     cgc_init(&s_cgc, &HOOKS);
@@ -532,12 +606,19 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
     if (why) {
         (void)safety_cfg_writer_release(SAFETY_CFG_WRITER_CT_GCAL);
         relay_authority_heat_sweep_claim_end();
+        s_busy = false;
         return refuse(req, "409 Conflict", why);
     }
-    s_busy = true;
     s_last_poll_ms = k4_now(NULL);
     s_cmd_cancel = false;
     s_cmd_amps_set = false;
+    s_cmd_confirm = false;
+    cfg_snapshot(&s_cfg_start);
+    {
+        /* Non-zero, different every run: a stale browser tab from a previous run cannot keep this one alive. */
+        uint32_t t = (uint32_t)(hal_time_now_us() & 0x7FFFFFFFu) ^ (s_token * 2654435761u);
+        s_token = t ? t : 1u;
+    }
     s_zone_p1 = zone >= 0 ? (uint8_t)(zone + 1) : 0u;
     publish_snapshot();
     BaseType_t ok = xTaskCreate(cgc_task, "ct_gcal", CGC_TASK_STACK, NULL, tskIDLE_PRIORITY + 2, &s_task);
@@ -547,9 +628,12 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         relay_authority_heat_sweep_claim_end();
         s_busy = false;
         s_cgc.state = CGC_IDLE;
+        publish_snapshot(); /* the poll must read idle, not the stale "sampling_off" published above */
         return refuse(req, "500 Internal Server Error", "failed to start calibration task");
     }
-    return send_json(req, NULL, "{\"ok\":true}");
+    char tok[48];
+    snprintf(tok, sizeof(tok), "{\"ok\":true,\"token\":%lu}", (unsigned long)s_token);
+    return send_json(req, NULL, tok);
 }
 
 static esp_err_t post_handler(httpd_req_t *req)
@@ -569,6 +653,17 @@ static esp_err_t post_handler(httpd_req_t *req)
     }
     if (strcmp(act, "cancel") == 0) {
         s_cmd_cancel = true;
+        return send_json(req, NULL, "{\"ok\":true}");
+    }
+    if (strcmp(act, "confirm") == 0) {
+        cgc_t csnap;
+        portENTER_CRITICAL(&s_mux);
+        csnap = s_snap;
+        portEXIT_CRITICAL(&s_mux);
+        if (csnap.state != CGC_CONFIRM) {
+            return refuse(req, "409 Conflict", "no result is waiting for confirmation");
+        }
+        s_cmd_confirm = true;
         return send_json(req, NULL, "{\"ok\":true}");
     }
     if (strcmp(act, "amps") == 0) {
@@ -626,7 +721,17 @@ static const char *json_f(char *b, size_t n, float v, int dec)
 static esp_err_t get_handler(httpd_req_t *req)
 {
     cgc_t s;
-    s_last_poll_ms = k4_now(NULL);
+    {
+        /* Only a poll that carries the run token is a heartbeat. The live-amps poller (zones page, wizard steps)
+         * sends no token, so it can never keep a run alive after the page that started it is gone. */
+        char q[40], tv[16];
+        if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+            httpd_query_key_value(q, "token", tv, sizeof(tv)) == ESP_OK) {
+            if (cgcg_token_matches(s_token, (uint32_t)strtoul(tv, NULL, 10))) {
+                s_last_poll_ms = k4_now(NULL);
+            }
+        }
+    }
     portENTER_CRITICAL(&s_mux);
     s = s_snap;
     portEXIT_CRITICAL(&s_mux);
@@ -645,7 +750,7 @@ static esp_err_t get_handler(httpd_req_t *req)
         }
         rs[o] = '\0';
     }
-    char a[3][16], b[3][16], c[3][16], d[16], e[16], f[16], g[16], h[16], i[16], j[16];
+    char a[3][16], b[3][16], c[3][16], d[16], e[16], f[16], g[16], h[16], i[16], j[16], k[16];
     int n = snprintf(buf, sizeof(buf),
                      "{\"ok\":true,\"state\":\"%s\",\"active\":%s,\"ch\":%u,\"zone\":%d,\"relay_mask\":%u,"
                      "\"energized\":%s,\"on_max_s\":%u,\"reason\":\"%s\",",
@@ -663,12 +768,13 @@ static esp_err_t get_handler(httpd_req_t *req)
                   json_f(c[2], 16, st.current_a[2], 3));
     n += snprintf(buf + n, sizeof(buf) - (size_t)n,
                   "\"dominant_ch\":%d,\"i_ref_a\":%s,\"new_a_fs\":%s,\"new_zero_mv\":%s,\"old_a_fs\":%s,"
-                  "\"old_zero_mv\":%s,\"old_err_pct\":%s,\"on_mv\":%s}",
+                  "\"old_zero_mv\":%s,\"old_err_pct\":%s,\"change_pct\":%s,\"confirm_max_s\":%u,\"on_mv\":%s}",
                   s.dominant_ch == 0xFFu ? -1 : (int)s.dominant_ch, json_f(d, 16, s.have_result ? s.i_ref_a : NAN, 3),
                   json_f(e, 16, s.have_result ? s.a_fs_new : NAN, 3), json_f(f, 16, s.have_result ? s.zero_mv_new : NAN, 2),
                   json_f(g, 16, s.have_old ? s.a_fs_old : NAN, 3), json_f(h, 16, s.have_old ? s.zero_mv_old : NAN, 2),
                   json_f(i, 16, s.have_old ? s.old_err_pct : NAN, 1),
-                  json_f(j, 16, s.have_result ? s.on_mv[s.ch] : NAN, 2));
+                  json_f(k, 16, s.have_old && s.have_result ? s.change_pct : NAN, 1),
+                  (unsigned)(CGC_CONFIRM_MAX_MS / 1000u), json_f(j, 16, s.have_result ? s.on_mv[s.ch] : NAN, 2));
     (void)n;
     return send_json(req, NULL, buf);
 }

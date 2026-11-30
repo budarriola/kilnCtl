@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "autotune_engine.h"
+#include "ct_guided_cal_http.h"
 #include "ct_leak_alarm.h"
 #include "esp_log.h"
 #include "hal_time.h"
@@ -109,7 +110,7 @@ void ct_leak_alarm_service(SafetyLinkClass *link)
     in.relays_off_ms = kiln_io_relays_off_ms(s_io);
     uint8_t active_id = 0;
     in.activity = profile_executor_get_active_id(&active_id) || autotune_engine_is_active() ||
-                  zones_current_sweep_is_active();
+                  zones_current_sweep_is_active() || ct_guided_cal_http_is_active();
 
     bool was_alarm = s_state.alarm;
     bool raised = ct_leak_alarm_tick(&s_state, &in);

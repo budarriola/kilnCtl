@@ -245,6 +245,9 @@ void heat_enable_init(SafetyLinkClass *safety_or_null)
     }
     s_he.safety = safety_or_null;
     s_he.held_mask = 0;
+    for (unsigned who = 0; who < (unsigned)HEAT_ENABLE_CLAIMANT_COUNT; who++) {
+        heat_enable_claim_limit_disarm((heat_enable_claimant_t)who); /* a limit never survives a re-init */
+    }
     s_he.granted = false;
     s_he.pending = false;
     s_he.warned_pending = false;
@@ -792,6 +795,63 @@ bool heat_enable_is_held(heat_enable_claimant_t who)
     bool held = (s_he.held_mask & bit) != 0u;
     he_unlock(taken);
     return held;
+}
+
+/* Claim limits: an independent expiry for a claimant whose own task could wedge. State is in PSRAM (the slots are
+ * only touched under he_lock and from safety_poll_task / the claimant's own start path). */
+typedef struct {
+    bool armed;
+    uint32_t deadline_ms;
+    heat_enable_limit_expire_fn on_expire;
+} he_limit_t;
+EXT_RAM_BSS_ATTR static he_limit_t s_limits[HEAT_ENABLE_CLAIMANT_COUNT];
+
+void heat_enable_claim_limit_arm(heat_enable_claimant_t who, uint32_t now_ms, uint32_t limit_ms,
+                                 heat_enable_limit_expire_fn on_expire)
+{
+    if (claim_bit(who) == 0u) {
+        return;
+    }
+    bool taken = he_lock();
+    s_limits[who].armed = on_expire != NULL;
+    s_limits[who].deadline_ms = now_ms + limit_ms;
+    s_limits[who].on_expire = on_expire;
+    he_unlock(taken);
+}
+
+void heat_enable_claim_limit_disarm(heat_enable_claimant_t who)
+{
+    if (claim_bit(who) == 0u) {
+        return;
+    }
+    bool taken = he_lock();
+    s_limits[who].armed = false;
+    s_limits[who].on_expire = NULL;
+    he_unlock(taken);
+}
+
+void heat_enable_service_limits(uint32_t now_ms)
+{
+    for (unsigned i = 0; i < (unsigned)HEAT_ENABLE_CLAIMANT_COUNT; i++) {
+        heat_enable_limit_expire_fn fire = NULL;
+        bool taken = he_lock();
+        if (s_limits[i].armed && (int32_t)(now_ms - s_limits[i].deadline_ms) >= 0) {
+            fire = s_limits[i].on_expire;
+            s_limits[i].armed = false;
+            s_limits[i].on_expire = NULL;
+        }
+        he_unlock(taken);
+        if (fire) {
+            ESP_LOGE(TAG, "heat-enable claim limit expired (%s): forcing the run's relays off and releasing",
+                     claimant_name((heat_enable_claimant_t)i));
+            fire(); /* no lock held: the callback drops relays and releases the claim itself */
+        }
+    }
+}
+
+bool heat_enable_test_claimant_held(void)
+{
+    return heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL);
 }
 
 bool heat_enable_is_granted(void)

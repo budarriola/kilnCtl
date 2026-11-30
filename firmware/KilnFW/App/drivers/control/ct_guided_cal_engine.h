@@ -5,8 +5,8 @@
  *
  * Flow: start -> sample OFF voltage (averaged, relays off) -> energize ONE relay (the one the CT
  * watches) -> AWAIT_AMPS (live mV shown, hard on-time cap) -> operator submits clamp-meter amps ->
- * sample ON voltage (averaged, still energized) -> force relays off -> settle (K4/heat off) ->
- * commit (durable Pico write) -> DONE.  The commit hook is NEVER called while relays are on.
+ * sample ON voltage (averaged, still energized) -> force relays off -> CONFIRM (operator sees old vs new
+ * and accepts, bounded wait) -> settle (K4/heat off) -> commit (durable Pico write) -> DONE.  The commit hook is NEVER called while relays are on.
  *
  * Maths (CURRENT_SENSE.md model, same as safety_ct_cal_convert()): a_fs [A per probe volt] =
  * sqrt2 * I_ref / ((on_mv - off_mv)/1000) (mV are peak-hold, A_fs is per V RMS); zero_mv = off_mv.  The glue converts a_fs/zero_mv to
@@ -28,20 +28,23 @@ extern "C" {
 #define CGC_SETTLE_MS 5000u        /* relays off -> Pico accepts a durable write (2 s enable-recent window) */
 #define CGC_COMMIT_TRIES 3u
 #define CGC_COMMIT_RETRY_MS 2000u
-#define CGC_MIN_DELTA_MV 5.0f      /* on-vs-off difference below this is noise, not a calibration */
+#define CGC_MIN_DELTA_MV 20.0f     /* on-vs-off difference below this is noise/crosstalk, not a calibration (a 5-20 mV delta is what a neighbouring cable induces) */
+#define CGC_CONFIRM_MAX_MS 120000u /* operator has this long to confirm the computed result; relays are already off */
 #define CGC_I_REF_MIN_A 0.05f
 #define CGC_I_REF_MAX_A 2000.0f
 #define CGC_A_FS_MIN 0.1f          /* mirror SAFETY_CT_CAL_A_FS_MIN/MAX */
 #define CGC_A_FS_MAX 2000.0f
 #define CGC_ZERO_MV_MIN (-200.0f)
 #define CGC_ZERO_MV_MAX 200.0f
-#define CGC_WRONG_CH_RATIO 2.0f    /* another channel (in amps, via its committed A_fs) > 2x I_ref => wrong channel */
+#define CGC_WRONG_CH_RATIO 0.5f    /* another channel carrying >= 0.5x I_ref (in amps via its committed A_fs; or, when it has
+                            * no committed cal, a mV rise >= 0.5x the watched CT's own rise) => wrong channel */
 
 typedef enum {
     CGC_IDLE = 0,
     CGC_SAMPLING_OFF,
     CGC_AWAIT_AMPS,      /* energized, live display, waiting for the operator's amps */
     CGC_SAMPLING_ON,     /* energized, averaging the on voltage */
+    CGC_CONFIRM,         /* relays OFF, result computed, waiting for the operator to confirm old vs new */
     CGC_SETTLING,        /* relays commanded off, waiting out the Pico's write window */
     CGC_COMMITTING,
     CGC_DONE,
@@ -74,10 +77,10 @@ typedef struct {
     double acc_mv[CGC_CHANNELS];
     float off_mv[CGC_CHANNELS], on_mv[CGC_CHANNELS], live_mv[CGC_CHANNELS];
     float i_ref_a;
-    bool amps_submitted, cancel_requested;
+    bool amps_submitted, cancel_requested, confirm_requested;
     unsigned commit_tries;
     /* result */
-    float a_fs_new, zero_mv_new, a_fs_old, zero_mv_old, old_err_pct;
+    float a_fs_new, zero_mv_new, a_fs_old, zero_mv_old, old_err_pct, change_pct; /* change_pct: new vs old A_fs, valid with have_old */
     bool have_old, have_result;
     uint8_t dominant_ch;
     char reason[96];
@@ -89,6 +92,8 @@ void cgc_init(cgc_t *e, const cgc_hooks_t *hooks);
 const char *cgc_start(cgc_t *e, uint8_t ch, uint8_t relay_mask);
 /* Operator's clamp-meter reading; valid only in AWAIT_AMPS. NULL on accept. */
 const char *cgc_submit_amps(cgc_t *e, float i_ref_a);
+/* Operator accepts the computed result; valid only in CONFIRM. NULL on accept. */
+const char *cgc_confirm(cgc_t *e);
 void cgc_cancel(cgc_t *e);
 /* Drive the machine; call every ~100 ms. Returns true while still active. */
 bool cgc_tick(cgc_t *e);

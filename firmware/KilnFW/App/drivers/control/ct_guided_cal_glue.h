@@ -24,7 +24,7 @@ typedef struct {
     uint32_t (*now_ms)(void *ctx);
     void (*delay_ms)(void *ctx, uint32_t ms);
     bool (*relay_energize)(void *ctx); /* zone relay write accepted */
-    bool (*k4_acquire)(void *ctx);     /* heat_enable claim + REQUEST_ENABLE (result informational: the claim is held either way) */
+    bool (*k4_acquire)(void *ctx);     /* heat_enable claim + REQUEST_ENABLE; false = no request is standing (link down): fail fast */
     bool (*k4_closed)(void *ctx);      /* SAFETY_FLAG_RELAY as the Pico reports it */
     void (*relays_off)(void *ctx);
     void (*k4_release)(void *ctx);
@@ -34,6 +34,7 @@ typedef struct {
 typedef enum {
     CGCG_K4_OK = 0,
     CGCG_K4_RELAY_REFUSED,
+    CGCG_K4_ACQUIRE_REFUSED, /* the heat_enable request could not be sent; relay forced off, claim released */
     CGCG_K4_NOT_CLOSED /* the Pico never reported K4 closed inside CGCG_K4_WAIT_MS; everything unwound */
 } cgcg_k4_result_t;
 
@@ -75,6 +76,22 @@ const char *cgcg_start_refusal(const cgcg_start_in_t *in);
 /* amps_new = amps_old * (k_old / k_new) for every zone in (plan_mask & affected_mask); returns the mask of zones
  * rescaled. A non-positive/non-finite k leaves the amps untouched and returns 0. */
 uint8_t cgcg_rescale_i_normal(float *amps, uint8_t plan_mask, uint8_t affected_mask, float k_old, float k_new);
+
+/* Run token. start returns a non-zero token; ONLY a status poll carrying it stamps the dead-man heartbeat, so an
+ * unrelated GET (the live-amps poller on every zones page and wizard step) can never keep a run alive. */
+bool cgcg_token_matches(uint32_t expected, uint32_t supplied);
+
+/* Zone/CT configuration the run was started against. Any change while it runs aborts the run (relay and CT
+ * assignment are what make the energized relay the one the CT watches). */
+typedef struct {
+    uint8_t thermo_count;
+    uint8_t relay_mask[CGCG_ZONES];
+    uint8_t ct_mask[CGCG_ZONES];
+} cgcg_cfg_snap_t;
+bool cgcg_cfg_snap_equal(const cgcg_cfg_snap_t *a, const cgcg_cfg_snap_t *b);
+
+/* True when the relay shadow has a bit set that this run did not command (a manual write or another owner got in). */
+bool cgcg_unexpected_relays(uint8_t relay_shadow, uint8_t expected_mask);
 
 /* Dead-man: true when no status poll has arrived for more than limit_ms (wrap-safe). */
 bool cgcg_poll_stale(uint32_t now_ms, uint32_t last_poll_ms, uint32_t limit_ms);

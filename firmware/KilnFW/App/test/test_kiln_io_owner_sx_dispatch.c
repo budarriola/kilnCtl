@@ -58,6 +58,8 @@ bool crash_report_has_unacknowledged(void) { return s_crash_unack; }
 static bool s_profile_running = false;
 void relay_authority_heat_run_active(bool *profile, bool *autotune)
 { if (profile) *profile = s_profile_running; if (autotune) *autotune = false; }
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune)
+{ relay_authority_heat_run_active(profile, autotune); }
 bool backup_import_restore_in_flight(void) { return false; }
 
 static int s_dummy;

@@ -758,6 +758,11 @@ kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, 
     if (out_safety_sources) *out_safety_sources = s_test_owner_set_sources;
     return s_test_owner_set_result;
 }
+kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask_commissioning(uint8_t mask, uint8_t value,
+                                                                                  uint32_t *out_safety_sources)
+{
+    return kiln_io_owner_command_set_relay_mask(mask, value, out_safety_sources);
+}
 esp_err_t kiln_io_owner_command_all_relays_off(void)
 {
     s_test_owner_all_relays_off_calls++;
@@ -832,6 +837,7 @@ void relay_authority_heat_sweep_claim_end(void)
  * zones_current_sweep_start() refusal checks exercises the identical
  * scenario here too, per this file's own "single source of truth" fake
  * convention. */
+void relay_authority_heat_run_active_manual(bool *profile_running_out, bool *autotune_running_out);
 void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_running_out)
 {
     if (profile_running_out) {
@@ -841,6 +847,10 @@ void relay_authority_heat_run_active(bool *profile_running_out, bool *autotune_r
     if (autotune_running_out) {
         *autotune_running_out = s_test_autotune_active;
     }
+}
+void relay_authority_heat_run_active_manual(bool *profile_running_out, bool *autotune_running_out)
+{
+    relay_authority_heat_run_active(profile_running_out, autotune_running_out);
 }
 
 // LOW-1 (review 10): test-controlled stand-in for kiln_cfg_swap_zone_edits_at_risk().

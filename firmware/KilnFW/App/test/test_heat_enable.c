@@ -1941,8 +1941,56 @@ static void test_pr_fixes(void)
     heat_enable_release(HEAT_ENABLE_CLAIMANT_PROFILE);
 }
 
+static int g_limit_fired;
+static void limit_cb(void)
+{
+    g_limit_fired++;
+    /* what the real callback does: relays first (not modelled here), claim second */
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
+}
+
+static void test_claim_limit_expiry_and_test_claimant(void)
+{
+    TEST_SECTION("heat_enable -- independent claim limit (guided CT cal) and test-claimant heat-owner report");
+    reset_all(true);
+    TEST_CHECK(!heat_enable_test_claimant_held(), "no test claimant before a claim");
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    TEST_CHECK(heat_enable_test_claimant_held(), "a held CT_CAL claim reports as a heat owner");
+    g_limit_fired = 0;
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_CT_CAL, 1000u, 85000u, limit_cb);
+    heat_enable_service_limits(80000u);
+    TEST_CHECK(g_limit_fired == 0 && heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL), "before the deadline nothing fires");
+    heat_enable_service_limits(86000u);
+    TEST_CHECK(g_limit_fired == 1 && !heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL),
+               "MUST GO RED if a wedged claimant keeps its claim past the limit");
+    TEST_CHECK(!heat_enable_test_claimant_held(), "heat owner flag drops with the claim");
+    heat_enable_service_limits(200000u);
+    TEST_CHECK(g_limit_fired == 1, "a limit fires once");
+
+    /* normal teardown disarms it */
+    reset_all(true);
+    g_limit_fired = 0;
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_CT_CAL, 0u, 1000u, limit_cb);
+    heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    heat_enable_service_limits(5000u);
+    TEST_CHECK(g_limit_fired == 0, "a disarmed limit never fires");
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_CT_CAL);
+
+    /* wrap-safe */
+    reset_all(true);
+    g_limit_fired = 0;
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_CT_CAL, 0xFFFFF000u, 5000u, limit_cb);
+    heat_enable_service_limits(0xFFFFFF00u);
+    TEST_CHECK(g_limit_fired == 0, "wrap: before the deadline");
+    heat_enable_service_limits(0x00001000u);
+    TEST_CHECK(g_limit_fired == 1, "wrap: after the deadline");
+}
+
 void run_test_heat_enable(void)
 {
+    test_claim_limit_expiry_and_test_claimant();
     test_pr_fixes();
     test_pr03_default_unseen();
     test_ap01_first_sight_not_repeated_benign();

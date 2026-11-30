@@ -1389,7 +1389,7 @@ static void test_ct_gain_write_rescales_i_normal_in_same_transaction(void)
     s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 20.0f; n++;
     char reason[160] = "";
     // k_new = 0.20: amps halve for the zones on channel 0 (k_old / k_new = 0.5).
-    bool ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, reason, sizeof(reason));
+    bool ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.0f, reason, sizeof(reason));
     TEST_CHECK(ok, "stage-only gain write accepted");
     bool saw_k = false, saw_i0 = false, saw_i1 = false, saw_i2 = false;
     for (int i = 0; i < s_stub_staged_n; i++) {
@@ -1406,8 +1406,26 @@ static void test_ct_gain_write_rescales_i_normal_in_same_transaction(void)
     // No committed k_ct (first calibration): nothing to rescale, only k_ct and zero_counts are staged.
     reset_all();
     s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
-    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, reason, sizeof(reason));
+    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.0f, reason, sizeof(reason));
     TEST_CHECK(ok && s_stub_staged_n == 2, "no committed k_ct -> only k_ct and zero_counts staged");
+
+    // The Pico-read k_old wins over a stale ESP cached copy (finding 7): store says 0.10, Pico says 0.40.
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_thermo_count = 1;
+    memset(s_stub_zone_ct_mask, 0, sizeof(s_stub_zone_ct_mask));
+    s_stub_zone_ct_mask[0] = 0x01;
+    n = 0;
+    s_stub_params[n].param_id = 0x0308; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 0.10f; n++;
+    s_stub_params[n].param_id = 0x031A; s_stub_params[n].type = KILNLINK_PARAM_TYPE_F32;
+    s_stub_params[n].set = true; s_stub_params[n].value.f32_val = 10.0f; n++;
+    ok = ct_gain_write_apply(&fake_link, 0, 0.20f, 2048u, false, 0.40f, reason, sizeof(reason));
+    bool saw = false;
+    for (int i = 0; i < s_stub_staged_n; i++) {
+        if (s_stub_staged_id[i] == 0x031A) { saw = true; TEST_CHECK(s_stub_staged_f32[i] > 19.9f && s_stub_staged_f32[i] < 20.1f, "rescale uses the Pico k_old (0.40/0.20 = x2), not the stale store copy"); }
+    }
+    TEST_CHECK(ok && saw, "Pico-read k_old drives the i_normal rescale");
 }
 
 static void test_apply_pairs_all_succeed_with_commit(void)

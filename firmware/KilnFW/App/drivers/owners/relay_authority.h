@@ -293,6 +293,13 @@ bool relay_authority_heat_sweep_active(void);
  * this function). Either out-pointer may be NULL. */
 void relay_authority_heat_run_active(bool *profile, bool *autotune);
 
+/* Same read for MANUAL writers (raw relay ON, zone/relay config POST): the commissioning engines (zones current
+ * sweep and guided CT cal share one claim) are folded into `autotune`, so a manual relay or zone write gets the
+ * same 409 it gets during an autotune. The engines' own start/supervise gates keep using
+ * relay_authority_heat_run_active() (unfolded), and their own relay writes use
+ * kiln_io_owner_command_set_relay_mask_commissioning(), which skips only this fold. */
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune);
+
 /* Factory reset in flight (HTTP audit: factory_reset.c checked the system mode gate only before its
  * body read and flash-worker dispatch, so a firing or autotune could start between that check and the
  * erase). Same paired shape as the zones POST late check (5c638423): factory_reset.c's execute_scope()

@@ -192,6 +192,13 @@ void relay_authority_heat_run_active(bool *profile, bool *autotune)
     if (autotune) *autotune = s_stub_autotune_running;
 }
 
+static bool s_stub_sweep_claim = false;
+void relay_authority_heat_run_active_manual(bool *profile, bool *autotune)
+{
+    if (profile) *profile = s_stub_profile_running;
+    if (autotune) *autotune = s_stub_autotune_running || s_stub_sweep_claim;
+}
+
 // backup_import_restore_in_flight() -- 2026-09-28 A4 review follow-up B:
 // kiln_io_owner.c now consults this atomic flag from
 // system_mode_gate_blocks_relay() (relay-ON only). Stub controllable per test.

@@ -220,7 +220,7 @@ esp_err_t zones_post_handler(httpd_req_t *req)
      * (its own test asserts !g_probe_interlock_called). */
     {
         sys_mode_snapshot_t mode_snap = { 0 };
-        relay_authority_heat_run_active(&mode_snap.profile_running, &mode_snap.autotune_running);
+        relay_authority_heat_run_active_manual(&mode_snap.profile_running, &mode_snap.autotune_running);
         char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
         mode_reason[0] = '\0';
         if (system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &mode_snap, mode_reason, sizeof(mode_reason))) {
@@ -836,7 +836,7 @@ static ZONES_POST_NOINLINE esp_err_t zones_post_apply_body(httpd_req_t *req, cha
      * the heat claim and then reads the generation under this same lock: either this read sees the
      * claim, or the starter sees this commit's bump and refuses. Leaf spinlock read, nothing else. */
     sys_mode_snapshot_t late_mode = { 0 };
-    relay_authority_heat_run_active(&late_mode.profile_running, &late_mode.autotune_running);
+    relay_authority_heat_run_active_manual(&late_mode.profile_running, &late_mode.autotune_running);
     if (late_mode.profile_running || late_mode.autotune_running) {
         float live_max_temp_c[MAX31856_CHANNEL_COUNT];
         for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {

@@ -25,7 +25,7 @@ void cgc_init(cgc_t *e, const cgc_hooks_t *hooks)
 
 const char *cgc_state_name(cgc_state_t s)
 {
-    static const char *const n[] = {"idle", "sampling_off", "await_amps", "sampling_on", "settling",
+    static const char *const n[] = {"idle", "sampling_off", "await_amps", "sampling_on", "confirm", "settling",
                                     "committing", "done", "failed", "cancelled"};
     return (unsigned)s < sizeof(n) / sizeof(n[0]) ? n[s] : "?";
 }
@@ -76,6 +76,15 @@ const char *cgc_submit_amps(cgc_t *e, float i_ref_a)
     }
     e->i_ref_a = i_ref_a;
     e->amps_submitted = true;
+    return NULL;
+}
+
+const char *cgc_confirm(cgc_t *e)
+{
+    if (e->state != CGC_CONFIRM) {
+        return "not waiting for confirmation";
+    }
+    e->confirm_requested = true;
     return NULL;
 }
 
@@ -150,24 +159,34 @@ static void finish_on_window(cgc_t *e)
     /* de-energize IMMEDIATELY after the on sample, before any maths or write */
     e->hooks.force_off(e->hooks.ctx);
     e->relays_on = false;
-    /* wrong-channel check, in amps: each OTHER channel's rise through its own committed A_fs
-     * (peak-hold mV, so amps = dV/1000 * A_fs / sqrt2) against the reference current; the CT being
-     * calibrated is by definition carrying i_ref. Channels with no committed cal cannot be judged. */
+    /* wrong-channel check. The CT being calibrated is by definition carrying i_ref, so any OTHER channel that also
+     * rose appreciably means the relay is mapped to the wrong CT (or the cable runs past it). Judged in amps through
+     * the other channel's committed A_fs when it has one (peak-hold mV: amps = dV/1000 * A_fs / sqrt2), as a
+     * fraction of i_ref; with no committed cal the only honest comparison is the mV rise against this CT's own mV
+     * rise. Flagged at >= CGC_WRONG_CH_RATIO of the reference either way, so a crosstalk-sized rise on the real CT
+     * with the current on a neighbour is caught, not just a >2x one. */
+    float own_rise = e->on_mv[e->ch] - e->off_mv[e->ch];
     uint8_t worst_ch = e->ch;
-    float worst_a = 0.0f;
+    float worst_score = 0.0f;
     for (unsigned c = 0; c < CGC_CHANNELS; c++) {
-        float a_c = 0.0f, z_c = 0.0f;
-        if (c == e->ch || !e->hooks.get_old || !e->hooks.get_old(e->hooks.ctx, (uint8_t)c, &a_c, &z_c) || !(a_c > 0.0f)) {
+        if (c == e->ch) {
             continue;
         }
-        float amps = (e->on_mv[c] - e->off_mv[c]) / 1000.0f * a_c / CGC_SQRT2;
-        if (amps > worst_a) {
-            worst_a = amps;
+        float rise = e->on_mv[c] - e->off_mv[c];
+        float a_c = 0.0f, z_c = 0.0f;
+        float score;
+        if (e->hooks.get_old && e->hooks.get_old(e->hooks.ctx, (uint8_t)c, &a_c, &z_c) && a_c > 0.0f) {
+            score = (rise / 1000.0f * a_c / CGC_SQRT2) / e->i_ref_a;
+        } else {
+            score = own_rise > CGC_MIN_DELTA_MV * 0.25f ? rise / own_rise : (rise > CGC_MIN_DELTA_MV ? 1.0f : 0.0f);
+        }
+        if (score > worst_score) {
+            worst_score = score;
             worst_ch = (uint8_t)c;
         }
     }
     e->dominant_ch = e->ch;
-    if (worst_ch != e->ch && worst_a > CGC_WRONG_CH_RATIO * e->i_ref_a) {
+    if (worst_ch != e->ch && worst_score >= CGC_WRONG_CH_RATIO) {
         e->dominant_ch = worst_ch;
         char m[96];
         snprintf(m, sizeof(m), "current appears on CT %u, not CT %u: wrong CT assignment", (unsigned)e->dominant_ch,
@@ -185,9 +204,11 @@ static void finish_on_window(cgc_t *e)
     if (e->have_old) {
         float old_i = (e->on_mv[e->ch] - e->zero_mv_old) / 1000.0f * e->a_fs_old / CGC_SQRT2;
         e->old_err_pct = (old_i - e->i_ref_a) / e->i_ref_a * 100.0f;
+        e->change_pct = (e->a_fs_new / e->a_fs_old - 1.0f) * 100.0f;
     }
     e->have_result = true;
-    begin_window(e, CGC_SETTLING);
+    /* Relays are already off. Nothing is written until the operator has seen old vs new and accepted. */
+    begin_window(e, CGC_CONFIRM);
 }
 
 bool cgc_tick(cgc_t *e)
@@ -236,6 +257,15 @@ bool cgc_tick(cgc_t *e)
         accumulate(e);
         if (window_done(e, now, CGC_ON_SAMPLE_MS)) {
             finish_on_window(e);
+        }
+        break;
+    case CGC_CONFIRM:
+        if (e->confirm_requested) {
+            e->confirm_requested = false;
+            begin_window(e, CGC_SETTLING);
+        } else if ((uint32_t)(now - e->t_state_ms) >= CGC_CONFIRM_MAX_MS) {
+            finish(e, CGC_CANCELLED, "result was not confirmed in time; nothing was saved");
+            return false;
         }
         break;
     case CGC_SETTLING:

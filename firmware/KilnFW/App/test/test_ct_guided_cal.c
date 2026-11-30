@@ -119,8 +119,14 @@ void run_test_ct_guided_cal(void)
     run_ms(&f, &e, 2000u);
     TEST_CHECK(f.relay_on && e.state == CGC_AWAIT_AMPS, "amps submitted early: held energized, no ON window yet");
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 300u);
-    TEST_CHECK(!f.relay_on && e.state == CGC_SETTLING, "de-energized immediately after on sample");
-    TEST_CHECK(f.commit_calls == 0, "no commit during settle");
+    TEST_CHECK(!f.relay_on && e.state == CGC_CONFIRM, "de-energized after on sample, waiting for the operator to confirm");
+    TEST_CHECK(f.commit_calls == 0, "no commit before confirmation");
+    TEST_CHECK(e.have_old && fabsf(e.change_pct) < 0.1f, "change vs old shown for confirmation (0%% here)");
+    run_ms(&f, &e, 5000u);
+    TEST_CHECK(e.state == CGC_CONFIRM && f.commit_calls == 0, "an unconfirmed result is never written");
+    TEST_CHECK(cgc_confirm(&e) == NULL, "confirm accepted");
+    run_ms(&f, &e, 300u);
+    TEST_CHECK(e.state == CGC_SETTLING && f.commit_calls == 0, "no commit during settle");
     run_ms(&f, &e, CGC_SETTLE_MS + 300u);
     TEST_CHECK(e.state == CGC_DONE, "done");
     TEST_CHECK(f.commit_calls == 1 && !f.commit_saw_relay_on, "commit happened with relays off");
@@ -170,6 +176,8 @@ void run_test_ct_guided_cal(void)
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(cgc_confirm(&e) == NULL, "confirm accepted");
+    run_ms(&f, &e, 200u);
     f.gate = "trip latched";
     run_ms(&f, &e, CGC_SETTLE_MS + 300u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "trip while settling blocks the commit");
@@ -222,13 +230,17 @@ void run_test_ct_guided_cal(void)
     f.mv_on[1] = 411.0f; f.commit_fail_first = 1;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 6000u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(cgc_confirm(&e) == NULL, "confirm accepted");
+    run_ms(&f, &e, CGC_SETTLE_MS + 6000u);
     TEST_CHECK(e.state == CGC_DONE && f.commit_calls == 2, "commit retried after a refusal");
     fx_init(&f, &e);
     f.mv_on[1] = 411.0f; f.commit_ok = false;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 10000u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(cgc_confirm(&e) == NULL, "confirm accepted");
+    run_ms(&f, &e, CGC_SETTLE_MS + 10000u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == (int)CGC_COMMIT_TRIES, "commit gives up after bounded tries");
 
     /* Wrong channel is judged in amps: a big raw-mV rise on a low-gain channel is not a wrong channel. */
@@ -247,4 +259,69 @@ void run_test_ct_guided_cal(void)
     cgc_submit_amps(&e, 8.0f);
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS - 2000u);
     TEST_CHECK(e.state == CGC_AWAIT_AMPS && f.relay_on, "no ON window before the energized settle has elapsed");
+
+    /* Realistic mis-map: the CT the operator watches (CT1) sees 10 mV (crosstalk) while another CT (CT2, which really
+     * carries the relay) sees ~1x I_ref. Both channels have committed calibrations. Must be refused, nothing written. */
+    fx_init(&f, &e);
+    f.have_old = true; f.old_a_fs = 28.2843f; f.old_zero = 0.0f;
+    f.mv_on[1] = 11.0f + 30.0f; /* own delta 30 mV: above the noise minimum, far below what 8 A should give */
+    f.mv_on[2] = 12.0f + 400.0f; /* 0.4 V peak at 28.28 A/V peak-hold = 8 A: 1x I_ref */
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_FAILED && e.dominant_ch == 2 && strstr(e.reason, "wrong") && f.commit_calls == 0 && !f.relay_on,
+               "other CT at ~1x I_ref with own CT at 30 mV: wrong CT assignment, nothing written");
+
+    /* Same with only a 10 mV own rise: below the minimum delta, never a calibration. */
+    fx_init(&f, &e);
+    f.have_old = true; f.old_a_fs = 28.2843f; f.old_zero = 0.0f;
+    f.mv_on[1] = 11.0f + 10.0f;
+    f.mv_on[2] = 12.0f + 400.0f;
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "10 mV own rise refused");
+
+    /* Uncalibrated neighbour: judged by its mV rise against the watched CT's own rise. */
+    fx_init(&f, &e);
+    f.have_old = false;
+    f.mv_on[1] = 11.0f + 40.0f;
+    f.mv_on[0] = 10.0f + 300.0f; /* CT0 rises 7.5x more than the CT being calibrated */
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_FAILED && e.dominant_ch == 0 && f.commit_calls == 0,
+               "uncalibrated neighbour with a far bigger rise flags the wrong channel");
+
+    /* Small crosstalk on a neighbour (well under half of I_ref) is not a wrong channel. */
+    fx_init(&f, &e);
+    f.have_old = true; f.old_a_fs = 28.2843f; f.old_zero = 0.0f;
+    f.mv_on[1] = 411.0f;
+    f.mv_on[2] = 12.0f + 40.0f; /* 0.8 A on CT2 */
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_CONFIRM, "10 percent crosstalk on a neighbour does not trip the wrong-channel check");
+
+    /* Confirm only valid in CONFIRM; an unconfirmed result expires without a write. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    TEST_CHECK(cgc_confirm(&e) != NULL, "confirm refused before a result exists");
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_CONFIRM, "waiting in CONFIRM");
+    run_ms(&f, &e, CGC_CONFIRM_MAX_MS + 500u);
+    TEST_CHECK(e.state == CGC_CANCELLED && f.commit_calls == 0 && !f.relay_on, "unconfirmed result times out cancelled, nothing written");
+    TEST_CHECK(cgc_confirm(&e) != NULL, "confirm refused after the result expired");
+
+    /* A trip while waiting for confirmation also ends the run without a write. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    f.gate = "trip latched";
+    run_ms(&f, &e, 300u);
+    TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "trip during confirm blocks the write");
 }

@@ -28,6 +28,16 @@ bool heat_enable_is_held(heat_enable_claimant_t who)
     return false;
 }
 
+bool heat_enable_test_claimant_held(void)
+{
+    return false;
+}
+
+void heat_enable_service_limits(uint32_t now_ms)
+{
+    (void)now_ms;
+}
+
 /* Ditto for uart_log_bridge_relay_safety() -- safety_link_poll.c (also
  * #included by test_safety_link_compile.c) calls it from the new
  * safety_link_service_log_relay() (2026-09-20, tools/PcTools/TODO.md log

@@ -67,6 +67,7 @@ static const char *TAG = "kiln_io_owner";
 typedef enum {
     CMD_SET_RELAY,
     CMD_SET_RELAY_MASK,
+    CMD_SET_RELAY_MASK_COMMISSIONING,
     CMD_SET_RELAY_MASK_AUTHORIZED,
     CMD_SET_IO,
     CMD_SET_IO_DIR,
@@ -212,6 +213,10 @@ static SemaphoreHandle_t s_slot_lock;
  * gate danger mode does not bypass, so a firing/autotune run still refuses a
  * manual relay-ON even in danger mode (see relay_on_blocked()'s danger-mode
  * branch below). */
+/* Owner task only: true while a commissioning engine's own write runs, so the sweep/cal claim does not refuse
+ * the engine that holds it. Every other writer sees the claim as a run. */
+static bool s_commissioning_write;
+
 static bool system_mode_gate_blocks_relay(void)
 {
     /* review fix, 2026-09-25: this used to call profile_executor_get_status()/
@@ -226,7 +231,11 @@ static bool system_mode_gate_blocks_relay(void)
      * that function for the full picture. */
     bool profile_running = false;
     bool autotune_running = false;
-    relay_authority_heat_run_active(&profile_running, &autotune_running);
+    if (s_commissioning_write) {
+        relay_authority_heat_run_active(&profile_running, &autotune_running);
+    } else {
+        relay_authority_heat_run_active_manual(&profile_running, &autotune_running);
+    }
 
     sys_mode_snapshot_t snap = {0};
     snap.profile_running = profile_running;
@@ -462,6 +471,11 @@ static void owner_task(void *arg)
             break;
         case CMD_SET_RELAY_MASK:
             handle_set_relay_mask(&cmd, &r);
+            break;
+        case CMD_SET_RELAY_MASK_COMMISSIONING:
+            s_commissioning_write = true;
+            handle_set_relay_mask(&cmd, &r);
+            s_commissioning_write = false;
             break;
         case CMD_SET_RELAY_MASK_AUTHORIZED:
             /* No ownership/safety gate -- see kiln_io_owner.h's top comment.
@@ -754,6 +768,21 @@ kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, 
                                                                    uint32_t *out_safety_sources)
 {
     owner_cmd_t cmd = { .type = CMD_SET_RELAY_MASK,
+                        .args.set_relay_mask = { .mask = mask, .value = value } };
+    owner_result_t r;
+    if (!post_and_wait(&cmd, &r)) {
+        return KILN_IO_OWNER_RELAY_ERR_TIMEOUT;
+    }
+    if (out_safety_sources) {
+        *out_safety_sources = r.safety_sources;
+    }
+    return r.relay_result;
+}
+
+kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask_commissioning(uint8_t mask, uint8_t value,
+                                                                                  uint32_t *out_safety_sources)
+{
+    owner_cmd_t cmd = { .type = CMD_SET_RELAY_MASK_COMMISSIONING,
                         .args.set_relay_mask = { .mask = mask, .value = value } };
     owner_result_t r;
     if (!post_and_wait(&cmd, &r)) {

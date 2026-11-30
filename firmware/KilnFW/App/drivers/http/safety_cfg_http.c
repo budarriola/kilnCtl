@@ -1214,7 +1214,7 @@ static esp_err_t ct_cal_post_locked(httpd_req_t *req)
 
     /* Shared with the guided cal: k_ct + zero_counts AND the rescaled i_normal_a in one stage/commit transaction. */
     char reason[160];
-    bool ok = ct_gain_write_apply(s_link, (uint8_t)ch, k_ct_v_per_a, zero_counts, commit, reason, sizeof(reason));
+    bool ok = ct_gain_write_apply(s_link, (uint8_t)ch, k_ct_v_per_a, zero_counts, commit, 0.0f, reason, sizeof(reason));
 
     bool persisted = false;
     esp_err_t nvs_err = ESP_OK;

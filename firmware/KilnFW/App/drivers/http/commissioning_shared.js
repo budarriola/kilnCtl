@@ -279,7 +279,7 @@
    * and /settings/zones (zone given, relay resolved from relay_mask + ct_mask). The firmware owns every
    * safety rule (admin, gates, on-time cap, de-energize before commit); this is only the operator UI.
    * cgcView() is pure so the flow states, live rows and wrong-channel flag are unit-testable. */
-  var CGC_BUSY = { sampling_off: 1, await_amps: 1, sampling_on: 1, settling: 1, committing: 1 };
+  var CGC_BUSY = { sampling_off: 1, await_amps: 1, sampling_on: 1, confirm: 1, settling: 1, committing: 1 };
   function cgcFmt(v, d) { return (typeof v === 'number' && isFinite(v)) ? v.toFixed(d) : 'n/a'; }
 
   var CGC_SETTLE_S = 10; /* mirrors CGC_ENERGIZED_SETTLE_MS: min energized time before the ON window */
@@ -297,6 +297,7 @@
     v.energized = !!st.energized;
     v.canStart = !v.active;
     v.canAmps = v.phase === 'await_amps';
+    v.canConfirm = v.phase === 'confirm';
     v.canCancel = v.active;
     v.reason = String(st.reason || '');
     var live = st.live_a || [], mv = st.live_mv || [];
@@ -310,23 +311,37 @@
     /* live_a is already amps through each channel's COMMITTED k_ct (never raw mV across channels). An
      * uncalibrated own channel reads 0 A, which cannot be compared: no flag, just a hint. */
     v.ownUncalibrated = v.energized && own === 0;
-    if (v.energized && !v.ownUncalibrated && best >= 0 && best !== ch && bestA > 0.2 && bestA > 2 * own) {
+    /* Another channel carrying half or more of what this one shows is already a mis-map suspect (the old 2x rule
+     * missed a CT at ~1x I_ref next to an own CT reading 10 mV). */
+    if (v.energized && !v.ownUncalibrated && best >= 0 && best !== ch && bestA > 0.2 && bestA >= 0.5 * own) {
       v.wrong = true;
       v.wrongCh = best;
       v.rows[best].flag = true;
+    }
+    /* Own CT uncalibrated (reads 0 A): compare raw mV rises instead; another CT far above this one is suspect. */
+    if (v.energized && v.ownUncalibrated) {
+      var ownMv = typeof mv[ch] === 'number' ? mv[ch] : 0, bm = -1, bmv = 0;
+      for (var m = 0; m < 3; m++) {
+        if (m !== ch && typeof mv[m] === 'number' && mv[m] - ownMv > bmv) { bmv = mv[m] - ownMv; bm = m; }
+      }
+      if (bm >= 0 && bmv > 30 && mv[bm] >= 2 * Math.max(ownMv, 1)) {
+        v.wrong = true; v.wrongCh = bm; v.rows[bm].flag = true;
+      }
     }
     if (st.dominant_ch >= 0 && st.dominant_ch !== ch && /wrong/.test(v.reason)) {
       v.wrong = true;
       v.wrongCh = st.dominant_ch;
       v.rows[st.dominant_ch].flag = true;
     }
-    if (v.phase === 'done' && typeof st.new_a_fs === 'number') {
+    if ((v.phase === 'done' || v.phase === 'confirm') && typeof st.new_a_fs === 'number') {
       v.result = { oldAfs: st.old_a_fs, newAfs: st.new_a_fs, oldZero: st.old_zero_mv, newZero: st.new_zero_mv,
-                   errPct: st.old_err_pct, iRef: st.i_ref_a };
+                   errPct: st.old_err_pct, changePct: st.change_pct, iRef: st.i_ref_a };
     }
     var T = { idle: 'Not running.', sampling_off: 'Reading the CT off (zero-current) voltage...',
-      await_amps: 'Relay is ON. Read the current with your clamp meter and enter it below.',
-      sampling_on: 'Sampling the on voltage...', settling: 'Relay turned OFF. Waiting for the safety processor...',
+      await_amps: 'Relay is ON. Read the current with your clamp meter and enter it below. Keep this page open and visible while reading the meter.',
+      sampling_on: 'Sampling the on voltage...',
+      confirm: 'Relay is OFF. Check the old and new values below and press Confirm to save them (nothing is written until you do), or Cancel.',
+      settling: 'Relay turned OFF. Waiting for the safety processor...',
       committing: 'Saving the calibration...', done: 'Calibration saved.', failed: 'Failed: ' + v.reason,
       cancelled: 'Cancelled. Relay is off.' };
     v.text = T[v.phase] || v.phase;
@@ -360,6 +375,7 @@
     if (!r) return '';
     var s = 'CT ' + ch + ': A_fs ' + cgcFmt(r.oldAfs, 2) + ' -> ' + cgcFmt(r.newAfs, 2) +
             ', zero ' + cgcFmt(r.oldZero, 1) + ' -> ' + cgcFmt(r.newZero, 1) + ' mV.';
+    if (typeof r.changePct === 'number') s += ' Change vs old: ' + (r.changePct >= 0 ? '+' : '') + r.changePct.toFixed(1) + '%.';
     if (typeof r.errPct === 'number') s += ' The old calibration read ' + (r.errPct >= 0 ? '+' : '') + r.errPct.toFixed(1) + '% off.';
     return s;
   }
@@ -374,11 +390,13 @@
   function cgcMount(el, opts) {
     var fetchFn = opts.fetchFn || global.fetch.bind(global);
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
-    var ch = opts.ch, last = null, timer = null, msg = '', energizedAt = null, submitted = false;
+    var ch = opts.ch, last = null, timer = null, msg = '', energizedAt = null, submitted = false, token = null;
+    function visible() { return !(global.document && global.document.visibilityState === 'hidden'); }
     var nowFn = opts.nowFn || function () { return Date.now(); };
     el.innerHTML = '<div class="cgc-text hint"></div><table class="cgc-rows"></table><div class="cgc-result hint"></div>' +
       '<label>Clamp meter reading (A) <input type="number" step="any" min="0.05" class="cgc-amps" disabled></label> ' +
       '<button type="button" class="cgc-send" disabled>Use this reading</button> ' +
+      '<button type="button" class="cgc-confirm" disabled>Confirm and save</button> ' +
       '<button type="button" class="cgc-start">Start guided calibration</button> ' +
       '<button type="button" class="cgc-cancel" disabled>Cancel</button>';
     function q(c) { return el.querySelector(c); }
@@ -399,18 +417,28 @@
       q('.cgc-rows').innerHTML = h;
       q('.cgc-result').textContent = cgcResultText(v.result, ch);
       q('.cgc-start').disabled = !v.canStart;
+      q('.cgc-start').textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Restart guided calibration' : 'Start guided calibration';
+      q('.cgc-confirm').disabled = !v.canConfirm;
       q('.cgc-cancel').disabled = !v.canCancel;
       q('.cgc-amps').disabled = !v.canAmps;
       q('.cgc-send').disabled = !v.canAmps;
     }
     function poll() {
-      return fetchFn('/api/safety/commissioning/ct_guided_cal').then(function (r) { return r.json(); })
-        .then(function (j) { last = j; draw(); }).catch(function () {});
+      /* Only a poll that carries the run token is a heartbeat for the firmware dead-man. While the page is hidden
+       * the token is withheld (no heartbeat, the firmware turns the relay off) and sent again once visible. */
+      var url = '/api/safety/commissioning/ct_guided_cal';
+      if (token !== null && visible()) url += '?token=' + encodeURIComponent(String(token));
+      return fetchFn(url).then(function (r) { return r.json(); })
+        .then(function (j) { last = j; if (cgcView(j, ch).phase === 'idle') token = null; draw(); }).catch(function () {});
     }
     q('.cgc-start').onclick = function () {
       msg = '';
       var b = 'action=start&ch=' + ch + (opts.zone !== undefined && opts.zone !== null ? '&zone=' + opts.zone : '');
-      return cgcPost(fetchFn, b).then(function (j) { if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } return poll(); });
+      return cgcPost(fetchFn, b).then(function (j) { if (j.ok && typeof j.token === 'number') token = j.token; if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } return poll(); });
+    };
+    q('.cgc-confirm').onclick = function () {
+      msg = '';
+      return cgcPost(fetchFn, 'action=confirm').then(function (j) { if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } return poll(); });
     };
     q('.cgc-cancel').onclick = function () { return cgcPost(fetchFn, 'action=cancel').then(poll); };
     q('.cgc-send').onclick = function () {
@@ -431,7 +459,8 @@
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'action=cancel' }).catch(function () {}); } catch (e) {}
       }
     }
-    if (global.addEventListener) { global.addEventListener('pagehide', leaveCancel); }
+    if (global.addEventListener) { global.addEventListener('pagehide', leaveCancel);
+      /* No visibilitychange cancel: a locked screen only withholds the token (the firmware drops the relay itself). */ }
     return { poll: poll, leaveCancel: leaveCancel, stop: function () {
       if (global.removeEventListener) global.removeEventListener('pagehide', leaveCancel);
       if (timer) { clrT(timer); timer = null; if (cgcView(last, ch).active) { cgcPost(fetchFn, 'action=cancel').catch(function () {}); } } },

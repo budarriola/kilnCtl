@@ -227,6 +227,20 @@ void heat_enable_service_pending_release(void);
 // True if `who` currently holds a claim (whether or not it was granted).
 bool heat_enable_is_held(heat_enable_claimant_t who);
 
+// Independent expiry for a claim. The claimant arms it with its own worst-case run length plus a margin; if the
+// claimant's task wedges or dies, safety_poll_task (heat_enable_service_limits) calls on_expire with no lock held,
+// and the callback must drop the run's relays FIRST and release the claim second. The claimant disarms on its own
+// normal teardown. Claimant-generic: any claimant (the guided CT cal today) can use it.
+typedef void (*heat_enable_limit_expire_fn)(void);
+void heat_enable_claim_limit_arm(heat_enable_claimant_t who, uint32_t now_ms, uint32_t limit_ms,
+                                 heat_enable_limit_expire_fn on_expire);
+void heat_enable_claim_limit_disarm(heat_enable_claimant_t who);
+void heat_enable_service_limits(uint32_t now_ms);
+
+// True while a commissioning/test claimant (the guided CT cal) holds a claim. Fed to the Pico's HEAT_OWNER_ACTIVE
+// context flag so its tc-type heat-safety gate treats a test energize like any other heat owner.
+bool heat_enable_test_claimant_held(void);
+
 // True if a request is currently standing AND the safety link accepted it.
 // This is what "we actually asked for K4" means; whether K4 then closed is
 // SaftyFW's decision, read back from SAFETY_FLAG_RELAY in the cached status.

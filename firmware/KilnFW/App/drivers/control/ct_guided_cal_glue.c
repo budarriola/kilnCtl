@@ -9,7 +9,11 @@ cgcg_k4_result_t cgcg_energize_with_k4(const cgcg_k4_ops_t *o)
         o->k4_release(o->ctx);
         return CGCG_K4_RELAY_REFUSED;
     }
-    (void)o->k4_acquire(o->ctx);
+    if (!o->k4_acquire(o->ctx)) {
+        o->relays_off(o->ctx); /* relays first, claim second */
+        o->k4_release(o->ctx);
+        return CGCG_K4_ACQUIRE_REFUSED;
+    }
     uint32_t t0 = o->now_ms(o->ctx);
     while (!o->k4_closed(o->ctx)) {
         if ((uint32_t)(o->now_ms(o->ctx) - t0) >= CGCG_K4_WAIT_MS) {
@@ -97,4 +101,27 @@ uint8_t cgcg_rescale_i_normal(float *amps, uint8_t plan_mask, uint8_t affected_m
 bool cgcg_poll_stale(uint32_t now_ms, uint32_t last_poll_ms, uint32_t limit_ms)
 {
     return (uint32_t)(now_ms - last_poll_ms) > limit_ms;
+}
+
+bool cgcg_token_matches(uint32_t expected, uint32_t supplied)
+{
+    return expected != 0u && supplied == expected;
+}
+
+bool cgcg_cfg_snap_equal(const cgcg_cfg_snap_t *a, const cgcg_cfg_snap_t *b)
+{
+    if (a->thermo_count != b->thermo_count) {
+        return false;
+    }
+    for (uint8_t i = 0; i < CGCG_ZONES; i++) {
+        if (a->relay_mask[i] != b->relay_mask[i] || a->ct_mask[i] != b->ct_mask[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool cgcg_unexpected_relays(uint8_t relay_shadow, uint8_t expected_mask)
+{
+    return (relay_shadow & 0x0Fu & (uint8_t)~expected_mask) != 0u;
 }

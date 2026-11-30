@@ -764,6 +764,7 @@ void safety_build_and_send_context(SafetyLinkClass *link)
      * separate cadence from its own heat_requested bookkeeping. */
     if (heat_owner_active_decide(pstat->state, heat_enable_is_held(HEAT_ENABLE_CLAIMANT_PROFILE),
                                   heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE),
+                                  heat_enable_test_claimant_held(),
                                   danger_mode_active())) {
         ctx.flags |= KILNLINK_CONTEXT_FLAG_HEAT_OWNER_ACTIVE;
     }

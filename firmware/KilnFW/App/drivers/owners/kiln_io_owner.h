@@ -218,6 +218,11 @@ kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay(uint8_t relay, bool
 kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask(uint8_t mask, uint8_t value,
                                                                    uint32_t *out_safety_sources);
 
+/* Same gates as set_relay_mask(), except the sweep/guided-cal claim is not counted as a run against itself. Only
+ * the zones current sweep and guided CT cal call this; every manual writer keeps the 409 while they run. */
+kiln_io_owner_relay_result_t kiln_io_owner_command_set_relay_mask_commissioning(uint8_t mask, uint8_t value,
+                                                                                 uint32_t *out_safety_sources);
+
 /* ---- AUTHORIZED producer -- profile_executor.c/autotune_engine.c, and
  * (2026-08-28) uart_bridge.c's link-loss watchdog for its unowned-relay
  * drop. See this header's top comment for why each skips the gate the

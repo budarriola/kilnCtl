@@ -73,7 +73,7 @@ function fakeEl() {
   const el = {
     set innerHTML(h) {
       this._h = h;
-      for (const c of ['.cgc-text', '.cgc-rows', '.cgc-result', '.cgc-amps', '.cgc-send', '.cgc-start', '.cgc-cancel']) {
+      for (const c of ['.cgc-text', '.cgc-rows', '.cgc-result', '.cgc-amps', '.cgc-send', '.cgc-start', '.cgc-cancel', '.cgc-confirm']) {
         kids[c] = { textContent: '', innerHTML: '', disabled: false, value: '' };
       }
     },
@@ -169,6 +169,40 @@ function fetchFn(url, o) {
   check(gotA && gotA[1] === 2.5 && G.liveText(gotA[1]) === 'live 2.50 A' && G.liveText(null) === 'live n/a', 'live amps poller');
   check(/liveAmps/.test(zonesHtml) && /class="cgc-live/.test(zonesHtml), 'zones page shows live amps');
   check(/liveAmps/.test(wizardHtml) && /class="cgc-live/.test(wizardHtml), 'wizard CT cal rows show live amps');
+
+  /* --- finding fixes: confirm, mis-map, token/visibility --- */
+  v = G.view(st({ state: 'confirm', new_a_fs: 20, new_zero_mv: 11, old_a_fs: 25, old_zero_mv: 11, old_err_pct: 25, change_pct: -20, i_ref_a: 8 }), 1);
+  check(v.canConfirm && v.canCancel && !v.canStart && /Confirm/.test(v.text), 'confirm phase offers confirm and cancel');
+  check(/-20\.0%/.test(G.resultText(v.result, 1)) && /25\.00 -> 20\.00/.test(G.resultText(v.result, 1)), 'confirm shows old, new and percent change');
+  v = G.view(st({ live_a: [0, 0.2, 8.0], live_mv: [10, 20, 400], state: 'await_amps', energized: true }), 1);
+  check(v.wrong && v.wrongCh === 2, 'neighbour at ~1x I_ref with own CT near zero is flagged');
+  v = G.view(st({ live_a: [0, 0, 0], live_mv: [10, 20, 400], state: 'await_amps', energized: true }), 1);
+  check(v.wrong && v.wrongCh === 2, 'uncalibrated own CT: mV rise on a neighbour flagged');
+  check(/open and visible/.test(G.view(st({ state: 'await_amps', energized: true }), 1).text), 'keep-visible instruction shown');
+  {
+    const urls = [];
+    const elT = fakeEl();
+    let vis = 'visible';
+    sandbox.document = { visibilityState: 'visible' };
+    sandbox.document.__defineGetter__('visibilityState', () => vis);
+    const hT = G.mount(elT, { ch: 1, fetchFn: (u, o) => { urls.push(u); return Promise.resolve({ json: () => Promise.resolve(o && o.method ? { ok: true, token: 4242 } : st({ state: 'await_amps', energized: true })) }); },
+      setTimer: () => 1, clearTimer: () => {} });
+    await elT.kids['.cgc-start'].onclick();
+    urls.length = 0;
+    await hT.poll();
+    check(urls.some((u) => /\?token=4242$/.test(u)), 'poll carries the run token while visible');
+    urls.length = 0; vis = 'hidden';
+    await hT.poll();
+    check(urls.length === 1 && !/token/.test(urls[0]), 'hidden page withholds the token');
+    vis = 'visible'; urls.length = 0;
+    await hT.poll();
+    check(/token=4242/.test(urls[0]), 'token resumes when visible again');
+    const lvUrls = [];
+    const lv2 = G.liveAmps(() => {}, { fetchFn: (u) => { lvUrls.push(u); return Promise.resolve({ json: () => Promise.resolve(st({})) }); }, setTimer: () => 1, clearTimer: () => {} });
+    await lv2.tick();
+    check(lvUrls.length >= 1 && lvUrls.every((u) => !/token/.test(u)), 'live-amps poller never sends the token');
+    delete sandbox.document;
+  }
 
   console.log('test_ct_guided_cal_ui: ' + passed + ' checks passed');
 })().catch((e) => { console.error('ASSERTION FAILED: ' + (e && e.stack || e)); process.exit(1); });

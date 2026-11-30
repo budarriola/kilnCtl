@@ -1134,7 +1134,7 @@ kiln_io_owner_relay_result_t zone_sweep_hw_energize(void *ctx, uint8_t relay_mas
      * (ZONE_SWEEP_REFUSE_RELAYS_ON), so this is belt-and-suspenders: the
      * start-time refusal is the primary defense, this write is what keeps
      * every OTHER relay off for the whole 5s a zone is actually measured. */
-    return kiln_io_owner_command_set_relay_mask(0xFFu, relay_mask, out_safety_sources);
+    return kiln_io_owner_command_set_relay_mask_commissioning(0xFFu, relay_mask, out_safety_sources);
 }
 
 /* K4 closing for the sweep (same pattern as the guided CT cal, ct_guided_cal_glue.h): relay write, then the SWEEP

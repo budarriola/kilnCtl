@@ -11,7 +11,7 @@ typedef struct {
     uint32_t now;
     bool relay_ok;
     uint32_t k4_closes_at;
-    bool relay_on, claim_held;
+    bool relay_on, claim_held, acquire_refuses;
     int acquire_calls, release_calls, off_calls;
     int off_before_release;
     bool off_seen;
@@ -32,7 +32,7 @@ static bool f_acquire(void *c)
     fx_t *f = c;
     f->acquire_calls++;
     f->claim_held = true;
-    return true;
+    return !f->acquire_refuses;
 }
 static bool f_closed(void *c)
 {
@@ -94,6 +94,17 @@ void run_test_ct_guided_cal_glue(void)
     {
         fx_t f;
         memset(&f, 0, sizeof(f));
+        f.relay_ok = true;
+        f.acquire_refuses = true; /* link down: no REQUEST_ENABLE could be sent */
+        f.k4_closes_at = 0u;
+        cgcg_k4_ops_t o = {f_now, f_delay, f_relay, f_acquire, f_closed, f_off, f_release, &f};
+        TEST_CHECK(cgcg_energize_with_k4(&o) == CGCG_K4_ACQUIRE_REFUSED, "refused heat request fails fast");
+        TEST_CHECK(f.now == 0u, "no K4 wait is spent after a refused request");
+        TEST_CHECK(!f.relay_on && !f.claim_held && f.off_before_release == 1, "relay off, then claim released");
+    }
+    {
+        fx_t f;
+        memset(&f, 0, sizeof(f));
         f.relay_ok = false;
         cgcg_k4_ops_t o = {f_now, f_delay, f_relay, f_acquire, f_closed, f_off, f_release, &f};
         TEST_CHECK(cgcg_energize_with_k4(&o) == CGCG_K4_RELAY_REFUSED, "relay refused");
@@ -149,6 +160,32 @@ void run_test_ct_guided_cal_glue(void)
         TEST_CHECK(cgcg_rescale_i_normal(b, 0x01u, 0x01u, 0.0f, 0.04f) == 0 && b[0] == 10.0f, "k_old 0: no rescale");
     }
 
+    {
+        TEST_CHECK(cgcg_token_matches(77u, 77u), "matching token stamps the dead-man");
+        TEST_CHECK(!cgcg_token_matches(77u, 0u), "a poll with no token never stamps");
+        TEST_CHECK(!cgcg_token_matches(77u, 78u), "a stale token from another run never stamps");
+        TEST_CHECK(!cgcg_token_matches(0u, 0u), "no run (token 0) matches nothing, not even a missing token");
+    }
+    {
+        cgcg_cfg_snap_t a, b;
+        memset(&a, 0, sizeof(a));
+        a.thermo_count = 2; a.relay_mask[0] = 1; a.relay_mask[1] = 2; a.ct_mask[0] = 1; a.ct_mask[1] = 2;
+        b = a;
+        TEST_CHECK(cgcg_cfg_snap_equal(&a, &b), "identical config equal");
+        b.relay_mask[1] = 4;
+        TEST_CHECK(!cgcg_cfg_snap_equal(&a, &b), "a changed relay mask is a change");
+        b = a; b.ct_mask[0] = 3;
+        TEST_CHECK(!cgcg_cfg_snap_equal(&a, &b), "a changed CT mask is a change");
+        b = a; b.thermo_count = 3;
+        TEST_CHECK(!cgcg_cfg_snap_equal(&a, &b), "a changed zone count is a change");
+    }
+    {
+        TEST_CHECK(!cgcg_unexpected_relays(0x00u, 0x00u), "nothing on, nothing expected");
+        TEST_CHECK(!cgcg_unexpected_relays(0x02u, 0x02u), "only the commanded relay on");
+        TEST_CHECK(cgcg_unexpected_relays(0x03u, 0x02u), "an extra relay on is unexpected");
+        TEST_CHECK(cgcg_unexpected_relays(0x01u, 0x00u), "any relay on during the off baseline is unexpected");
+        TEST_CHECK(!cgcg_unexpected_relays(0xF0u, 0x00u), "bits above the four relays are not relays");
+    }
     {
         TEST_CHECK(!cgcg_poll_stale(20000u, 10000u, 15000u), "poll 10 s ago is fresh");
         TEST_CHECK(!cgcg_poll_stale(25000u, 10000u, 15000u), "exactly at the limit is fresh");

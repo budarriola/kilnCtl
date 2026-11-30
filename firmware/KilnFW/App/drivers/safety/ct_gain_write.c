@@ -37,7 +37,7 @@ static bool committed_f32(uint16_t id, float *v)
 }
 
 bool ct_gain_write_apply(SafetyLinkClass *link, uint8_t ch, float k_new, uint16_t zero_counts, bool commit,
-                         char *reason_out, size_t reason_cap)
+                         float k_old_pico, char *reason_out, size_t reason_cap)
 {
     safety_cfg_post_pair_t pairs[2 + CGCG_ZONES];
     size_t np = 0;
@@ -49,7 +49,12 @@ bool ct_gain_write_apply(SafetyLinkClass *link, uint8_t ch, float k_new, uint16_
     np++;
 
     float k_old = 0.0f;
-    if (committed_f32(CGW_K_CT_ID(ch), &k_old) && k_old > 0.0f) {
+    if (k_old_pico > 0.0f && k_old_pico < 1e30f) {
+        k_old = k_old_pico; /* Pico-read value: consistent with the "old" the operator saw */
+    } else if (!committed_f32(CGW_K_CT_ID(ch), &k_old)) {
+        k_old = 0.0f;
+    }
+    if (k_old > 0.0f) {
         safety_cfg_param_t topo;
         bool summed = committed_row(CGW_TOPOLOGY_ID, &topo) && topo.value.u8_val != 0u;
         float amps[CGCG_ZONES] = {0};

@@ -27,6 +27,7 @@
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "hal_time.h"
 #include "heat_enable.h"
 #include "ct_leak_alarm_service.h" /* H9 CT alarm, one 2 Hz pass per loop below */
 #include "stack_margin.h"
@@ -582,6 +583,8 @@ void safety_poll_task(void *arg)
          * the same way boot_clear_pending is deferred off safety_apply_diag's.
          * No-op whenever nothing is pending; safe with no module lock held. */
         heat_enable_service_pending_release();
+        /* Independent claim expiry (guided CT cal): drops a wedged run's relays and claim. */
+        heat_enable_service_limits((uint32_t)(hal_time_now_us() / 1000u));
         /* H9 CT alarm: current with every relay off. Self-throttled, no lock held, no task of its own. */
         ct_leak_alarm_service(link);
         safety_poll_service_pico_half_recapture();
