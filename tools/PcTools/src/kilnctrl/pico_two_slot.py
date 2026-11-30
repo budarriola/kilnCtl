@@ -229,6 +229,9 @@ def flat_refusal(elf_path: Optional[str]) -> Optional[str]:
     return None
 
 
+WRITE_FAILED_MARKER = "write_records failed at sector"  # debug_probe.write_records_tcl
+
+
 def parse_words(output: str) -> "dict[int, int]":
     return {int(a, 16): int(v, 16) for a, v in _MEMRD.findall(output or "")}
 
@@ -562,7 +565,12 @@ def install(backend, bootloader_elf: str, slot_a_elf: str, confirm: bool, allow_
     # Backup first, then main: after the first write one valid record always exists, and a torn
     # sequence leaves either only the backup (bootloader reads it, metadata.c:199) or both.
     ok, out = backend.write_records("pico", [(METADATA_BACKUP_ADDR, record), (METADATA_ADDR, record)])
-    if not ok:
+    # debug_probe.write_records reports not-ok for ANY "Error:" line, including the harmless
+    # "Failed to select multidrop rp2040.dap1" / "Polling failed" printed by the trailing reset
+    # (bench 2026-11-29: false metadata FAIL, sectors read back correct). Only the Tcl catch's own
+    # marker proves the erase/write itself failed; otherwise the whole-sector read-back below is the
+    # authority and still FAILs on a wrong or missing record.
+    if not ok and (WRITE_FAILED_MARKER in (out or "") or not (out or "").strip()):
         for r in regions:
             if r["name"] in ("metadata", "metadataBackup"):
                 r["status"], r["detail"] = "FAIL", "erase/write failed"

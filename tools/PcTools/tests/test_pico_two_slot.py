@@ -82,7 +82,7 @@ class FakeBackend:
 
     def __init__(self, corrupt_addr=None, metadata=0xFFFFFFFF, config_changes_on=None, fail_program=None,
                  backup=0xFFFFFFFF, can_write=True, meta_sector=None, backup_sector=None,
-                 fail_write=False, corrupt_write_addr=None):
+                 fail_write=False, corrupt_write_addr=None, write_noise=None, noise_skips_write=False):
         self.mem = {p2.CONFIG_ADDR + 4 * i: 0xC0DE0000 + i for i in range(p2.CONFIG_WORDS)}
         self.mem.update({p2.CONFIG_B_ADDR + 4 * i: 0xB0DE0000 + i for i in range(p2.CONFIG_WORDS)})
         self.mem[p2.METADATA_ADDR] = metadata
@@ -98,6 +98,8 @@ class FakeBackend:
         self.fail_program = fail_program
         self.fail_write = fail_write
         self.corrupt_write_addr = corrupt_write_addr
+        self.write_noise = write_noise
+        self.noise_skips_write = noise_skips_write
 
     def _put(self, address, data):
         data = data + b"\xff" * (-len(data) % 4)
@@ -120,13 +122,17 @@ class FakeBackend:
     def write_records(self, peer, writes, sector_size=SECTOR):
         self.calls.append(("write_records", [a for a, _ in writes]))
         if self.fail_write:
-            return False, "openocd write boom"
+            return False, "write_records failed at sector 0x10010000: boom"
+        if self.write_noise and self.noise_skips_write:
+            return False, self.write_noise
         for address, data in writes:
             for i in range(sector_size // 4):
                 self.mem[address + 4 * i] = 0xFFFFFFFF
             self._put(address, data)
             if self.corrupt_write_addr == address:
                 self.mem[address + 8] ^= 0x100
+        if self.write_noise:
+            return False, self.write_noise
         return True, "ok"
 
     def read_memory(self, peer, address, count=1, **kw):
@@ -294,6 +300,25 @@ class TwoSlotTest(unittest.TestCase):
         self.assertIn("metadata erase/write failed", res["error"])
         self.assertEqual([r["status"] for r in res["regions"] if r["name"].startswith("metadata")],
                          ["FAIL", "FAIL"])
+
+    NOISE = "Error: Failed to select multidrop rp2040.dap1\nPolling failed"
+
+    def test_reset_noise_after_good_write_still_passes(self):
+        res = self.run_install(FakeBackend(write_noise=self.NOISE))
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([r["status"] for r in res["regions"] if r["name"].startswith("metadata")],
+                         ["PASS", "PASS"])
+
+    def test_reset_noise_with_nothing_written_fails_on_readback(self):
+        res = self.run_install(FakeBackend(write_noise=self.NOISE, noise_skips_write=True))
+        self.assertFalse(res["ok"])
+        self.assertEqual([r["status"] for r in res["regions"] if r["name"].startswith("metadata")],
+                         ["FAIL", "FAIL"])
+
+    def test_reset_noise_with_corrupt_record_fails(self):
+        res = self.run_install(FakeBackend(write_noise=self.NOISE, corrupt_write_addr=p2.METADATA_ADDR))
+        self.assertFalse(res["ok"])
+        self.assertIn("mismatch at", next(r for r in res["regions"] if r["name"] == "metadata")["detail"])
 
     def test_metadata_readback_mismatch_fails_naming_region(self):
         be = FakeBackend(corrupt_write_addr=p2.METADATA_ADDR)
