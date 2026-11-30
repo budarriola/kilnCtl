@@ -48,10 +48,10 @@
 #define CGC_ZONE_NONE 0xFFu
 
 static SafetyLinkClass *s_link;
-static cgc_t s_cgc; /* owned by the task while it runs; the handler owns it while idle */
+EXT_RAM_BSS_ATTR static cgc_t s_cgc; /* owned by the task while it runs; the handler owns it while idle */
 static TaskHandle_t s_task;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static cgc_t s_snap;                  /* copy published by the task after every tick, read by GET */
+EXT_RAM_BSS_ATTR static cgc_t s_snap;                  /* copy published by the task after every tick, read by GET */
 static volatile bool s_cmd_cancel;
 static volatile float s_cmd_amps;
 static volatile bool s_cmd_amps_set;
