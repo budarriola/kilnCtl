@@ -1310,7 +1310,7 @@ CEILING_BYTES = {
     # real hardware high-water-mark measurement before ruling this settled.
     "ota_pico_relay": 3984,  # 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
     "zone_sweep": 3904,
-    "ct_gcal": 1856,
+    "ct_gcal": 2016,  # 2026-11-29 re-measured (lower bound, INDETERMINATE): 1856 -> 2016 B (+160 B, K4 claimant / supervise / Pico old-cal read added to cgc_task); honest free 3828 B (62.3%) of 6144 B
     # Measured 2026-09-29 against a KilnCtrl.elf freshly built by build_kilnfw
     # in a clean worktree (C:\wt\stacktbl_4yfec2) minted at origin/main, right
     # after adding this task's TASKS row (5cd11231 registered
