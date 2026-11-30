@@ -71,7 +71,11 @@ static void check_up01(void)
     const char *claim = strstr(fn, "ota_http_update_try_begin");
     const char *recheck = claim ? strstr(claim, "relay_authority_heat_run_active") : NULL;
     TEST_CHECK(claim != NULL && recheck != NULL, "heat-run recheck must follow the claim");
-    TEST_CHECK(recheck != NULL && strstr(recheck, "ota_http_check_update_interlocks") != NULL &&
+    /* The recheck runs while this task holds the PICO claim, so it must use the claim-held variant:
+     * the plain update gate counts that claim as "another update in progress" and refused every
+     * auto-update attempt (kiln 2026-11-29). */
+    TEST_CHECK(recheck != NULL &&
+               strstr(recheck, "ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO") != NULL &&
                strstr(recheck, "if (profile_running || autotune_running || gate2 != OTA_INTERLOCK_OK)") != NULL &&
                strstr(recheck, "ota_http_update_end") != NULL,
                "recheck must re-read interlocks and release the claim on refusal");

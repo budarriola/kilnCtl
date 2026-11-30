@@ -139,7 +139,10 @@ static bool attempt_update_acquire(void)
         bool autotune_running = false;
         relay_authority_heat_run_active(&profile_running, &autotune_running);
         char reason2[OTA_INTERLOCK_REASON_MAX];
-        ota_interlock_result_t gate2 = ota_http_check_update_interlocks(false, reason2, sizeof(reason2));
+        /* The claim above is ours: the claim-held variant does not count it as "another update in
+         * progress" (the plain check did, so this stood down on every attempt from 2026-10-16). */
+        ota_interlock_result_t gate2 =
+            ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, false, reason2, sizeof(reason2));
         if (profile_running || autotune_running || gate2 != OTA_INTERLOCK_OK) {
             ESP_LOGW(TAG, "update attempt stood down after the claim: %s",
                      gate2 != OTA_INTERLOCK_OK ? reason2 : "a firing or autotune started");

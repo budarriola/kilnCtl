@@ -126,6 +126,19 @@ ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, c
 ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                         size_t reason_cap);
 
+// The same firmware-update check, for a caller that ALREADY holds the update
+// claim as `held_ctx` (ota_http_update_try_begin() returned true) and re-reads
+// the interlock authoritatively now that the claim blocks every heat path
+// (UP-01). The plain check above counts every claim as "an update is already
+// in progress", so calling it while holding the claim always refuses: the Pico
+// boot auto-update stood down on every attempt from 22bf738c4 (2026-10-16)
+// until this. Here the caller's own claim is not counted; any OTHER claim
+// state (none held, or held by the other context) still refuses, as does a
+// busy update fetch.
+ota_interlock_result_t ota_http_check_update_interlocks_claim_held(ota_http_context_t held_ctx,
+                                                                   bool ack_no_safety_processor,
+                                                                   char *reason_out, size_t reason_cap);
+
 // Zone-config write / backup restore gate (owner decision 2026-11-27): no profile, all relays off,
 // refuse only on a WORKING reading at/above the ceiling (zones and raw Pico J7); faulted zones are
 // skipped; no working reading at all refuses. Used by POST /api/zones and backup import only.

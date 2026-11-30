@@ -3609,6 +3609,64 @@ static void test_check_interlocks_refuses_while_fetch_busy(void)
     ota_http_set_fetch_busy_probe(NULL);
 }
 
+// The Pico boot auto-update re-checks the update gate AFTER taking the PICO claim (UP-01). The plain
+// update gate counts that claim as "another update in progress", so the re-check refused every attempt
+// (kiln 2026-11-29: "an update attempt stood down before it could start"). The claim-held variant must
+// not count the caller's own claim, and must still refuse every other claim state and a busy fetch.
+static void test_update_interlocks_claim_held_ignores_own_claim(void)
+{
+    TEST_SECTION("ota_http_check_update_interlocks_claim_held() -- the caller's own claim is not "
+                 "'another update in progress'; any other claim state or a busy fetch still refuses");
+    static int dummy_io;
+    kiln_io_t *saved_io = s_io;
+    s_test_sweep_active = false;
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    s_fake_thermo_count = 1;
+    s_io = (kiln_io_t *)&dummy_io;
+    s_fake_io_read_result = ESP_OK;
+    s_fake_io_relay_shadow = 0;
+    ota_http_set_fetch_busy_probe(NULL);
+
+    char reason[OTA_INTERLOCK_REASON_MAX];
+    ota_interlock_result_t r;
+
+    s_update_claim = OTA_UPDATE_PICO;
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks(true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "control: the plain update gate refuses while the PICO claim is held");
+    reason[0] = '\0';
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "claim held as PICO, checked as PICO -> allowed");
+
+    s_fake_io_relay_shadow = 0x08;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held as PICO but a relay is energized -> still refused");
+    s_fake_io_relay_shadow = 0;
+
+    s_update_claim = OTA_UPDATE_ESP;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held by ESP, checked as PICO -> refused");
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_ESP, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_OK, "claim held as ESP, checked as ESP -> allowed");
+
+    s_update_claim = OTA_UPDATE_NONE;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "no claim held at all -> refused (caller claimed to hold one)");
+
+    s_update_claim = OTA_UPDATE_PICO;
+    ota_http_set_fetch_busy_probe(fake_fetch_busy_probe);
+    s_fake_fetch_busy = true;
+    r = ota_http_check_update_interlocks_claim_held(OTA_HTTP_CONTEXT_PICO, true, reason, sizeof(reason));
+    TEST_CHECK(r == OTA_INTERLOCK_REFUSED, "claim held as PICO but an update fetch is busy -> refused");
+    s_fake_fetch_busy = false;
+    ota_http_set_fetch_busy_probe(NULL);
+
+    s_update_claim = OTA_UPDATE_NONE;
+    s_fake_thermo_count = 0;
+    s_fake_io_read_result = ESP_FAIL;
+    s_io = saved_io;
+}
+
 static void test_ota_pico_do_stage_refuses_oversize_with_http_400(void)
 {
     TEST_SECTION("ota_pico_do_stage -- an oversize Content-Length is refused with HTTP 400, not 500 (N5)");
@@ -3769,6 +3827,7 @@ void run_test_ota_http(void)
     test_ota_pico_do_stage_refuses_oversize_with_http_400();
     test_heat_blocked_while_fetch_or_check_busy();
     test_check_interlocks_refuses_while_fetch_busy();
+    test_update_interlocks_claim_held_ignores_own_claim();
 }
 
 int main(void)

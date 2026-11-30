@@ -395,8 +395,12 @@ esp_err_t ota_http_send_interlock_refusal(httpd_req_t *req, ota_interlock_result
     return httpd_resp_send(req, reason, HTTPD_RESP_USE_STRLEN);
 }
 
+/* held_ctx: NULL for an ordinary caller (every claim counts as "an update is
+ * already in progress"), or the context the CALLER already holds the claim
+ * as -- see ota_http_check_update_interlocks_claim_held(). */
 static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor, bool firmware_update,
-                                                    bool config_write, char *reason_out, size_t reason_cap)
+                                                    bool config_write, const ota_http_context_t *held_ctx,
+                                                    char *reason_out, size_t reason_cap)
 {
     /* B2 (opus review, 2026-08-27): a zone current sweep (zones_http.c) is
      * a relay writer too, and mid-update is one of the worse times for a
@@ -497,7 +501,19 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
 
     // RW-02: an update check does not claim the update lock but holds ~21.5 KB internal heap for TLS; count it
     // as an update in progress so an ESP OTA upload is refused beside it.
-    snap.other_update_in_progress = ota_http_update_in_progress(NULL) || (s_fetch_busy_probe != NULL && s_fetch_busy_probe());
+    bool claim_busy = true;
+    if (held_ctx == NULL) {
+        claim_busy = ota_http_update_in_progress(NULL);
+    } else {
+        /* The caller says it holds the claim as *held_ctx: its own claim is not "another" update, but the
+         * claim must really be held, by that context's side (ESP vs Pico); anything else still refuses. */
+        ota_http_context_t cur = OTA_HTTP_CONTEXT_ESP;
+        bool want_esp = (*held_ctx == OTA_HTTP_CONTEXT_ESP);
+        if (ota_http_update_in_progress(&cur)) {
+            claim_busy = ((cur == OTA_HTTP_CONTEXT_ESP) != want_esp);
+        }
+    }
+    snap.other_update_in_progress = claim_busy || (s_fetch_busy_probe != NULL && s_fetch_busy_probe());
 
     snap.temp_ceiling_c = OTA_INTERLOCK_TEMP_CEILING_C;
 
@@ -578,19 +594,26 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
 ota_interlock_result_t ota_http_check_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                  size_t reason_cap)
 {
-    return check_interlocks_impl(ack_no_safety_processor, false, false, reason_out, reason_cap);
+    return check_interlocks_impl(ack_no_safety_processor, false, false, NULL, reason_out, reason_cap);
 }
 
 ota_interlock_result_t ota_http_check_config_write_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                               size_t reason_cap)
 {
-    return check_interlocks_impl(ack_no_safety_processor, false, true, reason_out, reason_cap);
+    return check_interlocks_impl(ack_no_safety_processor, false, true, NULL, reason_out, reason_cap);
 }
 
 ota_interlock_result_t ota_http_check_update_interlocks(bool ack_no_safety_processor, char *reason_out,
                                                         size_t reason_cap)
 {
-    return check_interlocks_impl(ack_no_safety_processor, true, false, reason_out, reason_cap);
+    return check_interlocks_impl(ack_no_safety_processor, true, false, NULL, reason_out, reason_cap);
+}
+
+ota_interlock_result_t ota_http_check_update_interlocks_claim_held(ota_http_context_t held_ctx,
+                                                                   bool ack_no_safety_processor,
+                                                                   char *reason_out, size_t reason_cap)
+{
+    return check_interlocks_impl(ack_no_safety_processor, true, false, &held_ctx, reason_out, reason_cap);
 }
 
 // True when ANY relay (all four, not just the ones a configured zone owns)
