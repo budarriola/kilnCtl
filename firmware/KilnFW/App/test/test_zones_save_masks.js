@@ -80,7 +80,7 @@ function stub(value) {
     await flush();
     ok(posts.length === n && re.test(r.els.msg.textContent), label + ' (' + r.els.msg.textContent + ')');
   };
-  await tcCase('zone with no thermocouple chosen is refused, 1-based', [mkTc('')], /each zone needs exactly one thermocouple \(zone 1 has none chosen\)/);
+  await tcCase('zone with no thermocouple chosen is refused, 1-based', [mkTc('')], /each heater zone needs exactly one thermocouple \(zone 1 has none chosen\)/);
   await tcCase('two zones sharing a thermocouple are refused, both named', [mkTc('1', 0), mkTc('1', 1)], /zone 1 and zone 2\b/);
   await tcCase('zero zones are refused', [], /at least one zone is required/);
   const nOk = posts.length;
@@ -143,10 +143,10 @@ function stub(value) {
   ok(selectedOf(2) === '1|TC1', 'mask 2 selects TC1 (' + selectedOf(2) + ')');
   ok(selectedOf(4) === '2|TC2', 'mask 4 selects TC2 (' + selectedOf(4) + ')');
   ok(selectedOf(8) === '3|Safety thermocouple (J7)', 'mask 8 selects J7 (' + selectedOf(8) + ')');
-  ok(selectedOf(0) === '|Choose one...', 'mask 0 shows the placeholder (' + selectedOf(0) + ')');
-  ok(selectedOf(3) === '|Choose one...', 'multi-bit mask 3 shows the placeholder (' + selectedOf(3) + ')');
-  ok(selectedOf(16) === '|Choose one...', 'mask 16 (single bit above 3) shows the placeholder (' + selectedOf(16) + ')');
-  ok(selectedOf(0x12) === '|Choose one...', 'mask 0x12 (bit above 3) shows the placeholder, not TC1 (' + selectedOf(0x12) + ')');
+  ok(selectedOf(0) === '|Choose one... (none is fine for an on/off zone)', 'mask 0 shows the placeholder (' + selectedOf(0) + ')');
+  ok(selectedOf(3) === '|Choose one... (none is fine for an on/off zone)', 'multi-bit mask 3 shows the placeholder (' + selectedOf(3) + ')');
+  ok(selectedOf(16) === '|Choose one... (none is fine for an on/off zone)', 'mask 16 (single bit above 3) shows the placeholder (' + selectedOf(16) + ')');
+  ok(selectedOf(0x12) === '|Choose one... (none is fine for an on/off zone)', 'mask 0x12 (bit above 3) shows the placeholder, not TC1 (' + selectedOf(0x12) + ')');
   ok(sbx.kzThermoBit(8) === 3 && sbx.kzThermoBit(4) === 2 && sbx.kzThermoBit(2) === 1 && sbx.kzThermoBit(1) === 0, 'kzThermoBit maps 1/2/4/8 to 0..3');
 
   /* HIGH: every user-visible zone number is 1-based. The option text of a "same as" select must
@@ -225,7 +225,7 @@ function stub(value) {
     ok(sposts.length === 0 && /zone 1 must use exactly one thermocouple -- fix it on the zones page/.test(smsg), 'safety_config refuses stored mask ' + bad + ' before POST (' + smsg + ')');
   }
   /* LOW-d: valid single masks 1 and 8 post exactly once, carrying z0_thermo_mask=<m>. LOW-e: zero zones refused. */
-  const safetyRun = async (label, zonesJson, expectPost, re) => {
+  const safetyRun = async (label, zonesJson, expectPost, re, expectPostZero) => {
     const shtml = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
     const sre = /<script>([\s\S]*?)<\/script>/g;
     let sm, slast = null;
@@ -248,13 +248,18 @@ function stub(value) {
     sr.els.save.fire('click');
     await flush();
     const smsg = (sr.els.msg && sr.els.msg.textContent) || '';
-    if (expectPost) ok(sposts.length === 1 && sposts[0].split('&').indexOf('z0_thermo_mask=' + expectPost) >= 0, label + ' (' + sposts.length + ' posts)');
+    if (expectPostZero) ok(sposts.length === 1 && sposts[0].split('&').indexOf('z0_thermo_mask=0') >= 0, label + ' (' + sposts.length + ' posts ' + smsg + ')');
+    else if (expectPost) ok(sposts.length === 1 && sposts[0].split('&').indexOf('z0_thermo_mask=' + expectPost) >= 0, label + ' (' + sposts.length + ' posts)');
     else ok(sposts.length === 0 && re.test(smsg), label + ' (' + smsg + ')');
   };
   for (const good of [1, 8]) {
     await safetyRun('safety_config posts stored mask ' + good + ' exactly once as z0_thermo_mask=' + good,
       { thermo_count: 1, relay_count: 1, zones: [{ thermo_mask: good, name: 'a' }], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, good);
   }
+  await safetyRun('safety_config posts an ON/OFF zone with mask 0 (z0_thermo_mask=0)',
+    { thermo_count: 1, relay_count: 1, zones: [{ thermo_mask: 0, zone_type: 1, name: 'vent' }], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, 0, null, true);
+  await safetyRun('safety_config still refuses a heater zone with mask 0',
+    { thermo_count: 1, relay_count: 1, zones: [{ thermo_mask: 0, zone_type: 0, name: 'h' }], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, 0, /must use exactly one thermocouple/);
   await safetyRun('safety_config refuses thermo_count 0 before POST',
     { thermo_count: 0, relay_count: 0, zones: [], timing_profiles: [], relay_names: [], pc_link_abort_silence_ms: 0 }, 0,
     /at least one zone is required -- set the zone count on the zones page/);
@@ -281,6 +286,12 @@ function stub(value) {
   ok(e6[1] === 2, 'a hidden J7 mask is never carried into a grown zone (' + e6.join(',') + ')');
   const e7 = sbx.kzEffectiveMasks(4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }, { thermo_mask: 0 }], 3);
   ok(e7[3] === 0, 'all of TC0..TC2 used: a grown row gets the placeholder 0 (' + e7.join(',') + ')');
+  const eo1 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 1 }], 1);
+  ok(eo1[1] === 0, 'ONOFF-TC: a grown ON/OFF row is never auto-assigned a TC (' + eo1.join(',') + ')');
+  const eo2 = sbx.kzEffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 0 }], 1);
+  ok(eo2[1] === 2, 'ONOFF-TC: a grown heater row still gets the lowest unused TC (' + eo2.join(',') + ')');
+  const sc = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'safety_config_page.html'), 'utf8');
+  ok(/!\(tm === 0 && z\.zone_type === 1\)\) badTcZone/.test(sc), 'ONOFF-TC: safety_config badTcZone check allows mask 0 for ON/OFF zones only');
   /* renderZones applies the effective masks (3-entry GET, count grown from 1 to 2, zone 1 hidden mask TC1). */
   const seen = [];
   const realBlock = sbx.zoneBlock;

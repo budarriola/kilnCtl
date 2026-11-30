@@ -379,7 +379,7 @@ document.getElementById('save').addEventListener('click', function () {
        firmware 400 ("each zone needs exactly one thermocouple"), so name the zone and send the operator
        to the zones page first. */
     var tm = z.thermo_mask;
-    if (!badTcZone && !(tm === 1 || tm === 2 || tm === 4 || tm === 8)) badTcZone = i + 1;
+    if (!badTcZone && !(tm === 1 || tm === 2 || tm === 4 || tm === 8) && !(tm === 0 && z.zone_type === 1)) badTcZone = i + 1;
   });
   if (badTcZone) {
     msg.textContent = 'Not saved: zone ' + badTcZone + ' must use exactly one thermocouple -- fix it on the zones page.';

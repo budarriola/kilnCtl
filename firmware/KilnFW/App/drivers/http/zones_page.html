@@ -662,6 +662,7 @@ function kzEffectiveMasks(thermoCount, zones, storedCount) {
   }
   for (i = storedCount; i < thermoCount; i++) {
     m = (zones[i] && zones[i].thermo_mask) || 0;
+    if (zones[i] && zones[i].zone_type === 1) { eff[i] = 0; continue; } /* ON/OFF row: never auto-assign a TC */
     if ((m === 1 || m === 2 || m === 4) && !(used & m)) { eff[i] = m; used |= m; continue; }
     eff[i] = 0;
     for (b = 0; b < 3; b++) { if (!(used & (1 << b))) { eff[i] = 1 << b; used |= eff[i]; break; } }

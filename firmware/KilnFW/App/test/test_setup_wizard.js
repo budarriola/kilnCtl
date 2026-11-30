@@ -1595,6 +1595,15 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(eff5[1] === 2, 'MED-3: a hidden J7 mask is never carried into a grown row (' + eff5.join(',') + ')');
   const eff6 = ctx.step2EffectiveMasks(4, [{ thermo_mask: 1 }, { thermo_mask: 2 }, { thermo_mask: 4 }, {}], 3);
   assert(eff6[3] === 0, 'MED-3: all of TC0..TC2 used gives the grown row the placeholder 0 (' + eff6.join(',') + ')');
+  // ON/OFF zones may have thermo_mask 0; heater zones still need exactly one TC.
+  const eoo = ctx.step2EffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 1 }], 1);
+  assert(eoo[1] === 0, 'ONOFF-TC: a grown ON/OFF row is never auto-assigned a TC (' + eoo.join(',') + ')');
+  const eoh = ctx.step2EffectiveMasks(2, [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 0 }], 1);
+  assert(eoh[1] === 2, 'ONOFF-TC: a grown heater row still gets the lowest unused TC (' + eoh.join(',') + ')');
+  assert(ctx.zonesThermoMaskProblem({ thermo_count: 2, zones: [{ thermo_mask: 1, zone_type: 0 }, { thermo_mask: 0, zone_type: 1 }] }, null) === '', 'ONOFF-TC: wizard accepts an ON/OFF zone with mask 0');
+  assert(ctx.zonesThermoMaskProblem({ thermo_count: 2, zones: [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 0 }] }, null) !== '', 'ONOFF-TC: wizard refuses a heater zone with mask 0');
+  assert(ctx.zonesThermoMaskProblem({ thermo_count: 2, zones: [{ thermo_mask: 1 }, { thermo_mask: 3, zone_type: 1 }] }, null) !== '', 'ONOFF-TC: wizard refuses an ON/OFF zone with two TCs');
+  assert(ctx.zonesThermoMaskProblem({ thermo_count: 2, zones: [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 0 }] }, [{ thermo_mask: 1 }, { thermo_mask: 0, zone_type: 1 }]) === '', 'ONOFF-TC: liveZones type overrides stored type');
   const v16 = ctx.validateStep2(2, [{ thermo_mask: 16 }, { thermo_mask: 16 }]);
   assert(!/TC4/.test(v16.errors.join(' ')), 'INFO: mask 16 never prints TC4');
   // LOW-c: rebuild() merges the cards already on screen so name/TC edits survive an unapplied count change.
