@@ -93,3 +93,8 @@ uint8_t cgcg_rescale_i_normal(float *amps, uint8_t plan_mask, uint8_t affected_m
     }
     return done;
 }
+
+bool cgcg_poll_stale(uint32_t now_ms, uint32_t last_poll_ms, uint32_t limit_ms)
+{
+    return (uint32_t)(now_ms - last_poll_ms) > limit_ms;
+}

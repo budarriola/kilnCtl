@@ -148,9 +148,9 @@ function fetchFn(url, o) {
   v = G.view(st({ live_a: [0, 0, 8.0], state: 'await_amps', energized: true }), 1);
   check(!v.wrong && v.ownUncalibrated, 'own CT at 0 A (uncalibrated) does not raise a wrong-channel flag');
   /* refusal explanations */
-  check(/step 7/.test(G.explain('this CT has no committed relay mapping (run the current sweep first)')) &&
-        !/sweep first/.test(G.explain('this CT has no committed relay mapping (run the current sweep first)')), 'unmapped refusal explained');
-  check(/not supported with summed/.test(G.explain('summed CT topology: calibrate from the zones page, per zone')), 'summed refusal explained');
+  check(/step 8/.test(G.explain('set and commit the per-relay CT channel mapping in setup step 8 first')) &&
+        !/sweep/.test(G.explain('set and commit the per-relay CT channel mapping in setup step 8 first')), 'unmapped refusal explained');
+  check(/not supported with summed/.test(G.explain('summed CT topology is not supported by guided calibration')), 'summed refusal explained');
   /* leaving the page cancels with keepalive */
   const el3 = fakeEl();
   const reqs = [];
@@ -161,6 +161,7 @@ function fetchFn(url, o) {
   reqs.length = 0;
   winListeners.pagehide();
   check(reqs.length === 1 && reqs[0].keepalive === true && /action=cancel/.test(reqs[0].body), 'pagehide sends keepalive cancel');
+  check(typeof winListeners.visibilitychange === 'undefined', 'no visibilitychange cancel (screen lock must not kill a run)');
   /* live amps poller */
   let gotA = null;
   const lv = G.liveAmps((a) => { gotA = a; }, { fetchFn: () => Promise.resolve({ json: () => Promise.resolve(st({ live_a: [1, 2.5, 3] })) }), setTimer: () => 1, clearTimer: () => {} });

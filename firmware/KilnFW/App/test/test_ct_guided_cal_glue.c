@@ -148,4 +148,12 @@ void run_test_ct_guided_cal_glue(void)
         float b[CGCG_ZONES] = {10.0f};
         TEST_CHECK(cgcg_rescale_i_normal(b, 0x01u, 0x01u, 0.0f, 0.04f) == 0 && b[0] == 10.0f, "k_old 0: no rescale");
     }
+
+    {
+        TEST_CHECK(!cgcg_poll_stale(20000u, 10000u, 15000u), "poll 10 s ago is fresh");
+        TEST_CHECK(!cgcg_poll_stale(25000u, 10000u, 15000u), "exactly at the limit is fresh");
+        TEST_CHECK(cgcg_poll_stale(25001u, 10000u, 15000u), "past the limit is stale");
+        TEST_CHECK(cgcg_poll_stale(5000u, 0xFFFFF000u, 3000u) , "wrap: 8.2 s gap is stale");
+        TEST_CHECK(!cgcg_poll_stale(100u, 0xFFFFFF00u, 15000u), "wrap: short gap is fresh");
+    }
 }

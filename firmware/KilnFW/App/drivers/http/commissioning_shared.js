@@ -345,9 +345,9 @@
   /* The firmware's refusal strings are terse; say what the operator can actually do. */
   function cgcExplain(reason) {
     var r = String(reason || '');
-    if (/no committed relay mapping/.test(r)) {
-      return 'this CT channel has no committed relay mapping. Set the per-relay CT channel mapping in setup step 7 and ' +
-             'commit it (or let the current sweep set it), then retry.';
+    if (/no committed relay mapping|per-relay CT channel mapping/.test(r)) {
+      return 'this CT channel has no committed relay mapping. Set and commit the per-relay CT channel mapping in ' +
+             'setup step 8, then retry.';
     }
     if (/summed CT topology/.test(r)) {
       return 'guided calibration is not supported with summed CT topology: one shared CT channel cannot be tied to a ' +
@@ -424,19 +424,16 @@
     poll();
     timer = setT(poll, opts.pollMs || 1000);
     /* Closing/hiding the tab must not leave the relay on until the 60 s firmware cap: cancel with keepalive so the
-     * request outlives the page. (The backend has no heartbeat/dead-man timer beyond that cap.) */
+     * request outlives the page. (The backend also drops the relays if the GET poll stops for ~15 s, so a locked phone screen is covered; only pagehide cancels explicitly.) */
     function leaveCancel() {
       if (timer && cgcView(last, ch).active) {
         try { fetchFn('/api/safety/commissioning/ct_guided_cal', { method: 'POST', keepalive: true,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'action=cancel' }).catch(function () {}); } catch (e) {}
       }
     }
-    function onVis() { if (global.document && global.document.visibilityState === 'hidden') leaveCancel(); }
     if (global.addEventListener) { global.addEventListener('pagehide', leaveCancel); }
-    if (global.document && global.document.addEventListener) { global.document.addEventListener('visibilitychange', onVis); }
     return { poll: poll, leaveCancel: leaveCancel, stop: function () {
       if (global.removeEventListener) global.removeEventListener('pagehide', leaveCancel);
-      if (global.document && global.document.removeEventListener) global.document.removeEventListener('visibilitychange', onVis);
       if (timer) { clrT(timer); timer = null; if (cgcView(last, ch).active) { cgcPost(fetchFn, 'action=cancel').catch(function () {}); } } },
       view: function () { return cgcView(last, ch); } };
   }

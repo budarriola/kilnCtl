@@ -28,6 +28,7 @@
 #include "ct_guided_cal_glue.h"
 #include "heat_enable.h"
 #include "kiln_io.h"
+#include "kilnlink/kilnlink_param.h"
 #include "hal_time.h"
 #include "http_auth_http.h"
 #include "http_form.h"
@@ -62,6 +63,8 @@ EXT_RAM_BSS_ATTR static volatile bool s_cmd_cancel;
 EXT_RAM_BSS_ATTR static volatile float s_cmd_amps;
 EXT_RAM_BSS_ATTR static volatile bool s_cmd_amps_set;
 EXT_RAM_BSS_ATTR static volatile bool s_busy; /* claims held: set at start, cleared after the task released them all */
+EXT_RAM_BSS_ATTR static volatile uint32_t s_last_poll_ms; /* last GET status poll (dead-man heartbeat) */
+#define CGC_POLL_DEADMAN_MS 15000u
 EXT_RAM_BSS_ATTR static uint8_t s_zone_p1;    /* zone index + 1; 0 = wizard run (no zone) */
 
 /* ---- hooks ----------------------------------------------------------- */
@@ -180,9 +183,40 @@ static const char *h_gate(void *c)
     return NULL;
 }
 
+/* Blocking read of one committed Pico param. false = link error / unknown id / wrong type. */
+static bool pico_read_param(uint16_t id, uint8_t want_type, kilnlink_param_value_t *out)
+{
+    uint8_t reply[KILNLINK_PARAM_MAX_LEN];
+    size_t got = 0;
+    if (!s_link || safety_link_get_param(s_link, id, reply, sizeof(reply), &got) != ESP_OK) {
+        return false;
+    }
+    kilnlink_param_t m;
+    if (kilnlink_param_decode(reply, got, &m) != KILNLINK_PARAM_OK || !m.found || m.type != want_type) {
+        return false;
+    }
+    *out = m.value;
+    return true;
+}
+
+/* Old calibration as the Pico enforces it (committed k_ct / zero_counts), so the old-error figure matches the
+ * running firmware; falls back to the ESP record when the Pico cannot be read. */
 static bool h_get_old(void *c, uint8_t ch, float *a_fs, float *zero_mv)
 {
     (void)c;
+    static const uint16_t K_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0308, 0x0309, 0x030A};
+    static const uint16_t Z_IDS[SAFETY_CT_CAL_CHANNELS] = {0x0302, 0x0303, 0x0304};
+    if (ch < SAFETY_CT_CAL_CHANNELS) {
+        kilnlink_param_value_t kv, zv;
+        float gain = safety_cfg_store_ct_cal_channel_gain(ch);
+        if (pico_read_param(K_IDS[ch], KILNLINK_PARAM_TYPE_F32, &kv) &&
+            pico_read_param(Z_IDS[ch], KILNLINK_PARAM_TYPE_U16, &zv) && isfinite(kv.f32_val) && kv.f32_val > 0.0f &&
+            isfinite(gain) && gain > 0.0f) {
+            *a_fs = 1.0f / kv.f32_val;
+            *zero_mv = (float)zv.u16_val * 1000.0f * (3.3f / 4096.0f) / gain;
+            return true;
+        }
+    }
     safety_ct_cal_source_t src;
     return safety_cfg_store_get_ct_cal_input(ch, a_fs, zero_mv, &src);
 }
@@ -336,6 +370,9 @@ static const char *supervise_step(supervise_t *sv)
     if (heat_enable_reboot_hold() || heat_enable_boot_id_unseen_blocked() || heat_enable_grant_unconfirmed()) {
         return "safety processor lost the heat grant; relays dropped";
     }
+    if (cgcg_poll_stale(now, s_last_poll_ms, CGC_POLL_DEADMAN_MS)) {
+        return "browser stopped polling; relays dropped";
+    }
     float ceiling = zone_sweep_effective_ceiling_c();
     uint8_t mask = watch_mask();
     for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
@@ -437,11 +474,11 @@ static const char *resolve_relay(uint8_t ch, int zone, uint8_t *relay_mask)
         return NULL;
     }
     if (topology_is_summed()) {
-        return "summed CT topology: calibrate from the zones page, per zone";
+        return "summed CT topology is not supported by guided calibration";
     }
     uint8_t rid = 0;
     if (!committed_map_relay(ch, &rid)) {
-        return "this CT has no committed relay mapping (run the current sweep first)";
+        return "set and commit the per-relay CT channel mapping in setup step 8 first";
     }
     *relay_mask = (uint8_t)(1u << rid);
     return NULL;
@@ -546,6 +583,7 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         return refuse(req, "409 Conflict", why);
     }
     s_busy = true;
+    s_last_poll_ms = k4_now(NULL);
     s_cmd_cancel = false;
     s_cmd_amps_set = false;
     s_zone_p1 = zone >= 0 ? (uint8_t)(zone + 1) : 0u;
@@ -636,6 +674,7 @@ static const char *json_f(char *b, size_t n, float v, int dec)
 static esp_err_t get_handler(httpd_req_t *req)
 {
     cgc_t s;
+    s_last_poll_ms = k4_now(NULL);
     portENTER_CRITICAL(&s_mux);
     s = s_snap;
     portEXIT_CRITICAL(&s_mux);

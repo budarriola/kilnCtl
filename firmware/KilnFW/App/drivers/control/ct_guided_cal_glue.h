@@ -76,6 +76,9 @@ const char *cgcg_start_refusal(const cgcg_start_in_t *in);
  * rescaled. A non-positive/non-finite k leaves the amps untouched and returns 0. */
 uint8_t cgcg_rescale_i_normal(float *amps, uint8_t plan_mask, uint8_t affected_mask, float k_old, float k_new);
 
+/* Dead-man: true when no status poll has arrived for more than limit_ms (wrap-safe). */
+bool cgcg_poll_stale(uint32_t now_ms, uint32_t last_poll_ms, uint32_t limit_ms);
+
 #ifdef __cplusplus
 }
 #endif
