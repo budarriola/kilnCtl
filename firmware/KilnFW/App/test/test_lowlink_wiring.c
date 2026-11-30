@@ -224,8 +224,25 @@ static void check_estop_update_standdown(void)
     }
 }
 
+static void check_gcal_snapshot_before_start(void)
+{
+    TEST_SECTION("Guided CT cal: config snapshot taken before cgc_start runs the gate");
+    char *fn = body_of("http/ct_guided_cal_http.c", "static esp_err_t start_locked(");
+    TEST_CHECK(fn != NULL, "could not locate start_locked body");
+    if (!fn) return;
+    /* cgc_start calls h_gate synchronously, which compares s_cfg_start with the live config: a snapshot taken
+     * after it refused every start (kiln 2026-11-29). Exactly one snapshot, and it must precede the start. */
+    const char *snap = strstr(fn, "cfg_snapshot(&s_cfg_start);");
+    const char *start = strstr(fn, "cgc_start(&s_cgc");
+    TEST_CHECK(snap != NULL && start != NULL && snap < start, "cfg_snapshot(&s_cfg_start) must come before cgc_start");
+    TEST_CHECK(snap == NULL || strstr(snap + 1, "cfg_snapshot(&s_cfg_start);") == NULL,
+               "only one start snapshot (a second one after cgc_start would be redundant or wrong)");
+    free(fn);
+}
+
 void run_test_lowlink_wiring(void)
 {
+    check_gcal_snapshot_before_start();
     check_estop_update_standdown();
     check_lcd_kiln_nvs();
     check_pm();

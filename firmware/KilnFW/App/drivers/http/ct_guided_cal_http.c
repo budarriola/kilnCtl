@@ -601,6 +601,10 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
         s_busy = false;
         return refuse(req, "409 Conflict", "a restore or factory reset is in progress");
     }
+    /* Snapshot BEFORE cgc_start: cgc_start runs h_gate synchronously, and h_gate compares s_cfg_start against the
+     * live config. Taken after, the first gate compared a zeroed (or previous run's) snapshot and refused every
+     * start with "zone, relay or CT configuration changed during the calibration" (kiln 2026-11-29). */
+    cfg_snapshot(&s_cfg_start);
     cgc_init(&s_cgc, &HOOKS);
     const char *why = cgc_start(&s_cgc, ch, mask);
     if (why) {
@@ -613,7 +617,6 @@ static esp_err_t start_locked(httpd_req_t *req, uint8_t ch, int zone)
     s_cmd_cancel = false;
     s_cmd_amps_set = false;
     s_cmd_confirm = false;
-    cfg_snapshot(&s_cfg_start);
     {
         /* Non-zero, different every run: a stale browser tab from a previous run cannot keep this one alive. */
         uint32_t t = (uint32_t)(hal_time_now_us() & 0x7FFFFFFFu) ^ (s_token * 2654435761u);
