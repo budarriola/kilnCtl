@@ -1,0 +1,4 @@
+test_uart_protocol_link_delegate.c
+kilnlink_frame.c
+kilnlink_crc.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_uart_protocol_link_delegate.c(228): warning C4996: 'strncat': This function or variable may be unsafe. Consider using strncat_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.

@@ -2947,9 +2947,18 @@ function renderStep6() {
 // POST /api/safety/commissioning/ct_cal (source=manual is fixed server-side)
 // and reports the derived k_ct_v_per_a/zero_counts inline, then reloads this
 // step so the "source" label and stored values reflect what was just applied.
+var step7Cgc = null;
 function wireStep7CtCalButtons() {
   document.querySelectorAll('#s7CtCalWrap .ct-cal-row').forEach(function (row) {
     var ch = row.getAttribute('data-ct-cal-ch');
+    var cgcBtn = row.querySelector('.cgc-open');
+    if (cgcBtn && window.kcCtGuidedCal) {
+      cgcBtn.onclick = function () {
+        if (step7Cgc) { step7Cgc.stop(); step7Cgc = null; }
+        document.querySelectorAll('#s7CtCalWrap .cgc-host').forEach(function (h) { h.innerHTML = ''; });
+        step7Cgc = window.kcCtGuidedCal.mount(row.querySelector('.cgc-host'), { ch: Number(ch) });
+      };
+    }
     var btn = row.querySelector('.ct-cal-apply');
     var result = row.querySelector('.ct-cal-result');
     if (!btn) return;
@@ -3148,7 +3157,8 @@ function renderStep7() {
         'value="' + window.kcEscapeHtml(String(afsVal)) + '" placeholder="e.g. 30"></label> ' +
         '<label>zero_mv (measured zero-current offset, mV) <input type="number" step="any" class="ct-cal-zeromv" ' +
         'value="' + window.kcEscapeHtml(String(zmvVal)) + '" placeholder="e.g. 0, 2.5"></label> ' +
-        '<button type="button" class="ct-cal-apply">Apply</button> <span class="ct-cal-result"></span></div>';
+        '<button type="button" class="ct-cal-apply">Apply</button> <span class="ct-cal-result"></span> ' +
+        '<button type="button" class="cgc-open">Guided calibration (clamp meter)</button><div class="cgc-host"></div></div>';
     }).join('');
     html += '<div class="wfield" id="s7CtCalWrap"><label>CT gain calibration</label>' +
       '<p class="hint">Converts a clamp\'s full-scale amp rating and a measured zero-current millivolt offset ' +
@@ -3371,6 +3381,7 @@ function gRenderStepDetail(stepId) {
   if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
   if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
   if (step8Poll) { step8StopPoll(); }
+  if (step7Cgc) { step7Cgc.stop(); step7Cgc = null; }
   var renderPromise;
   if (stepId === 0) renderPromise = renderStep0();
   else if (stepId === 1) renderPromise = renderStep1();

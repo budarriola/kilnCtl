@@ -1,0 +1,1 @@
+cl /I"C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs_recovery_switch" @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\rsw\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_recovery_switch.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_recovery_switch.c"

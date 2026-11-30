@@ -1,0 +1,37 @@
+test_safety_cfg_http.c
+s8_rate_guard_estimate.c
+zone_coupling_solve.c
+fake_time.c
+http_auth_http.c
+http_auth_enforce.c
+http_auth_policy_iface.c
+http_session_iface.c
+wifi_prov_unprovisioned_stub.c
+web_auth_store.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(112): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(123): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(112): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_session_iface.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(123): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_session_iface.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\wifi_prov_unprovisioned_stub.c(45): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_auth_http.c(217): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_auth_http.c(380): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_auth_http.c(623): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(112): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\web_auth_store.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\psa/crypto.h(123): warning C4267: '=': conversion from 'size_t' to 'uint32_t', possible loss of data (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\web_auth_store.c)
+web_auth_session.c
+fake_kv.c
+http_async_job.c
+safety_cfg_writer_guard.c
+stack_margin.c
+http_auth_link_stub.c
+system_mode_gate.c
+system_mode_gate_http.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\common\stack_margin.c(79): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1299): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1306): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1312): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1316): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1317): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\stubs\http_auth_link_stub.c(44): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1318): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_cfg_http.c(1319): warning C4996: 'strcpy': This function or variable may be unsafe. Consider using strcpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.

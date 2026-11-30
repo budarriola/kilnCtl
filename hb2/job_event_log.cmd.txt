@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\el\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_event_log.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_event_log.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\event_log.c"

@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\fca\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_firing_compare_alloc.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_firing_compare_alloc.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\control\firing_score.c"

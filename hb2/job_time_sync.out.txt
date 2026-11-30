@@ -1,0 +1,23 @@
+test_time_sync.c
+time_sync_tz.c
+cfg_fs.c
+pref_cfg_fs.c
+cfg_fs_status.c
+fake_kv.c
+hal_status.c
+hal_esp_common.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\net\time_sync_tz.c(232): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\net\time_sync_tz.c(236): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/net/time_sync.c(164): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_time_sync.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/net/time_sync.c(195): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_time_sync.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/net/time_sync.c(315): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_time_sync.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\pref_cfg_fs.c(378): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/net/time_sync.c(360): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_time_sync.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(222): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(322): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(358): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(414): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(450): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(498): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(846): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(874): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.

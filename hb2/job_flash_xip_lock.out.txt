@@ -1,0 +1,2 @@
+test_flash_xip_lock.c
+flash_xip_lock.c

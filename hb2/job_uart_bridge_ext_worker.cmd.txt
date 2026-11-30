@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\uartbridgeworker\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_uart_bridge_ext_worker.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_uart_bridge_ext_worker.c"

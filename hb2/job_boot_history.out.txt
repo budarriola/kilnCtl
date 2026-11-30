@@ -1,0 +1,5 @@
+test_boot_history.c
+fake_kv.c
+kiln_crc32.c
+hal_status.c
+hal_esp_common.c

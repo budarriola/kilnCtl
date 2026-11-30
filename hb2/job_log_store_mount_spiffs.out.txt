@@ -1,0 +1,6 @@
+test_log_store_mount.c
+log_store_mount.c
+log_store.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\log_store.c(132): warning C4996: 'fscanf': This function or variable may be unsafe. Consider using fscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\log_store.c(248): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\log_store.c(414): warning C4996: 'fopen': This function or variable may be unsafe. Consider using fopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.

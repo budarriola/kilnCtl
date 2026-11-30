@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\wec\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_web_encoding_cache.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_web_encoding_cache.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\http\http_auth_enforce.c"

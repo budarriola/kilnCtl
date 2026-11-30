@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="/theme.css">
 <script defer src="/nav.js"></script>
 <script defer src="/app.js"></script>
+<script defer src="/commissioning_shared.js"></script>
 <style>
   /* Shared KlipperScreen-derived palette (docs/UI_THEME.md / App/drivers/ui/ui_theme.h,
      TODO.md 10.6). Same hex values as the LCD side; duplicated verbatim in each of
@@ -1346,6 +1347,23 @@ function infoDetailsHtml(key, aboutLabel) {
     '<summary aria-label="About ' + aboutLabel + '">i</summary>' + INFO_HTML[key] + '</details>';
 }
 
+function cgcChOptions(mask) {
+  var o = '';
+  for (var c = 0; c < 3; c++) { if (mask & (1 << c)) o += '<option value="' + c + '">CT ' + c + '</option>'; }
+  return o || '<option value="">(tick a CT above and save first)</option>';
+}
+var zoneCgc = null;
+document.addEventListener('click', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('.cgc-open') : null;
+  if (!b || !window.kcCtGuidedCal) return;
+  var box = b.closest('.cgc-zone'), blk = b.closest('[data-index]');
+  var sel = box.querySelector('.cgc-ch');
+  if (!sel || sel.value === '') return;
+  if (zoneCgc) { zoneCgc.stop(); zoneCgc = null; }
+  document.querySelectorAll('.cgc-host').forEach(function (h) { h.innerHTML = ''; });
+  zoneCgc = window.kcCtGuidedCal.mount(box.querySelector('.cgc-host'),
+    { ch: parseInt(sel.value, 10), zone: parseInt(blk.dataset.index, 10) });
+});
 function zoneBlock(z, i, relayCount, thermoCount) {
   var div = document.createElement('div');
   div.className = 'zone';
@@ -1707,6 +1725,11 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '<p class="hint">Display only -- the safety processor watches every current-sense channel ' +
     'regardless of this mapping. A probe may be checked on more than one zone if one clamp is ' +
     'shared across zones on the same supply line.</p>' +
+    '<div class="cgc-zone"><label>Guided CT calibration (uses this zone\'s SAVED relays and CT bits)</label> ' +
+    '<select class="cgc-ch">' + cgcChOptions(ctMask) + '</select> ' +
+    '<button type="button" class="cgc-open">Calibrate with clamp meter</button>' +
+    '<p class="hint">Energizes only this zone\'s relay for up to 60 s. Save the zone first; refused while a firing or autotune runs.</p>' +
+    '<div class="cgc-host"></div></div>' +
     /* Dynamic per-zone caution line, kept blank/hidden until
      * updateThermoWarnings() (below) fills it in on load and on every
      * checkbox change -- advisory only: the Save handler enforces the

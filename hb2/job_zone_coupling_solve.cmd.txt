@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\zcs\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_zone_coupling_solve.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_zone_coupling_solve.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\control\zone_coupling_solve.c"

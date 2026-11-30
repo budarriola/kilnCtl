@@ -1,0 +1,1 @@
+cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\sph\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_setup_progress_http.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_setup_progress_http.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_stub_cfg_fs_degraded.c"

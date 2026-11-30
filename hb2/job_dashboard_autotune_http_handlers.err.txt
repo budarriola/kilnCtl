@@ -1,0 +1,12 @@
+Get-Content : Cannot find path 'C:\wt\.buildgate\heavy\queue\001795997964763-67940-4fc3c267.ticket' because it does 
+not exist.
+At C:\wt\ct-guided-cal_du5vhc\tools\build_gate.ps1:360 char:22
++ ...           $t = Get-Content -LiteralPath $c.File.FullName -Raw | Conve ...
++                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\wt\.buildgat...4fc3c267.ticket:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+build gate: waiting (label=kilnfw_host_tests, lane=heavy, 0s, queue position 1 of 1, slots=3)
+build gate: acquired heavy slot 0 for 'kilnfw_host_tests' after 0s wait (slots=3)
+build gate: released heavy slot 0 for 'kilnfw_host_tests' (held 0s)

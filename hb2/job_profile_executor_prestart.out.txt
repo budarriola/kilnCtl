@@ -1,0 +1,85 @@
+test_profile_executor_prestart.c
+pid.c
+thermal_guard.c
+tc_lag_comp.c
+heater_output.c
+thermo_combine.c
+thermo_channel_read.c
+heat_enable.c
+pid_fuzzy.c
+pid_fuzzy_confidence.c
+stack_margin.c
+startup_faults.c
+zone_coupling_solve.c
+adaptive_tune.c
+adaptive_tune_model.c
+adaptive_tune_ki.c
+pid_autotune.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\common\stack_margin.c(79): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+cone_table.c
+on_off_trigger_decide.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor.c(188): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor.c(237): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor.c(2584): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+relay_off_tracker.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_firing_stats.c(433): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_firing_stats.c(1015): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_firing_stats.c(1016): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+fake_time.c
+cfg_fs.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_relay_io.c(1649): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_relay_io.c(1655): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_relay_io.c(1670): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_relay_io.c(1690): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+pref_cfg_fs.c
+firing_stats_cfg_fs.c
+firing_trace.c
+kilnlink_crc.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(249): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(324): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\control\adaptive_tune.c(1281): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(506): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\control\adaptive_tune.c(1287): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(528): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\control\adaptive_tune.c(1291): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(574): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(641): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(645): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(648): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+kiln_crc32.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\../drivers/control/profile_executor_status.c(680): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details. (compiling source file C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c)
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(170): warning C4028: formal parameter 1 different from declaration
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(653): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(1215): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+cfg_fs_status.c
+flash_worker_wait.c
+profile_executor_live_pickup.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(3985): warning C4244: '=': conversion from 'float' to 'uint32_t', possible loss of data
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\pref_cfg_fs.c(378): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+firing_shadow.c
+firing_score.c
+firing_compare.c
+fake_kv.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(9823): warning C4244: 'initializing': conversion from 'int' to 'float', possible loss of data
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10440): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10490): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10552): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10657): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10692): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10738): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10794): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10835): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(10868): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(11233): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+hal_status.c
+hal_esp_common.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_profile_executor_prestart.c(12238): warning C4244: '=': conversion from 'float' to 'uint32_t', possible loss of data
+system_mode_gate.c
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(222): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(322): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(358): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(414): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(450): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(498): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(846): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\persist\cfg_fs.c(874): warning C4996: 'strncpy': This function or variable may be unsafe. Consider using strncpy_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
