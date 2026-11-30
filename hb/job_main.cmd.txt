@@ -1,1 +1,0 @@
-cl @"C:\wt\ct-guided-cal_du5vhc\hb\host_tests_common_flags.rsp" /std:c11 /experimental:c11atomics /Fo:"C:\wt\ct-guided-cal_du5vhc\hb\obj_main\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb\kilnctl_host_tests.exe" @"C:\wt\ct-guided-cal_du5vhc\hb\host_tests_main_sources.rsp"

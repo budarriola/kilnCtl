@@ -1,1 +1,0 @@
-cl @"C:\wt\ct-guided-cal_du5vhc\hb2\host_tests_common_flags.rsp" /std:c11 /Fo:"C:\wt\ct-guided-cal_du5vhc\hb2\std\\" /Fe:"C:\wt\ct-guided-cal_du5vhc\hb2\kilnctl_host_tests_safety_trip_decision.exe" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\test_safety_trip_decision.c" "C:\wt\ct-guided-cal_du5vhc\firmware\KilnFW\App\test\..\drivers\safety\safety_trip_decision.c"

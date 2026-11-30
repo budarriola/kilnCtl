@@ -1,3 +1,0 @@
-test_firing_trace.c
-kilnlink_crc.c
-kiln_crc32.c

@@ -149,3 +149,5 @@ logs/release/
 
 # Scratch host-test build output (never committed).
 /wttcfix_out/
+hb/
+hb2/

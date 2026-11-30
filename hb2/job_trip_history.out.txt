@@ -1,7 +1,0 @@
-test_trip_history.c
-flash_hop_host_stub.c
-flash_hop_host_stub_is_on.c
-fake_kv.c
-kiln_crc32.c
-hal_status.c
-hal_esp_common.c
