@@ -333,6 +333,7 @@ typedef struct {
     uint8_t zone_count;                              /* zones scanned for relay ownership */
     uint8_t zone_type[MAX31856_CHANNEL_COUNT];       /* zone_type_t values */
     uint8_t zone_relay_mask[MAX31856_CHANNEL_COUNT]; /* bit N-1 = relay N */
+    uint8_t zone_thermo_mask[MAX31856_CHANNEL_COUNT]; /* 0 = zone has no thermocouple (on/off zones only) */
     aux_output_t aux[AUX_OUTPUTS_COUNT];             /* effective (read-side) aux view, index = relay-1 */
 } profile_validate_state_t;
 

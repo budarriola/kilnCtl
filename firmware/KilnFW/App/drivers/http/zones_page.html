@@ -922,9 +922,15 @@ function renderKilnGraphicHtml(z, st) {
         'The board did not report a thermo_mask for zone ' + (i + 1) + '. That is NOT "no channel ' +
         'assigned": this page cannot tell which channel drives the zone, so it assumes nothing.');
       bx += 26;
+    } else if (tc.state === 'none' && zi && zi.zone_type === 1) {
+      /* An on/off zone (vent/fan/light) needs no thermocouple: an empty thermo_mask is valid. */
+      s += kgBadge(bx, by, 'unknown', 'No thermocouple (on/off zone)',
+        'Zone ' + (i + 1) + ' is an on/off zone with no thermocouple, which is valid. It can run on time, but a ' +
+        'temperature rule on it (or an aux output following it) is refused until a thermocouple is chosen.');
+      bx += 26;
     } else if (tc.state === 'none') {
       s += kgBadge(bx, by, 'warn', 'No thermocouple channel assigned',
-        'Zone ' + (i + 1) + ' has an empty thermo_mask, which is a misconfiguration: every zone needs exactly ' +
+        'Zone ' + (i + 1) + ' has an empty thermo_mask, which is a misconfiguration: a heater zone needs exactly ' +
         'one thermocouple. It has no control temperature until one is chosen. A stored configuration value, not a sensor fault.');
       bx += 26;
     } else {

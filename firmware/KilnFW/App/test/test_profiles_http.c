@@ -520,6 +520,15 @@ bool zones_config_get_zone_type(uint8_t zone_index, zone_type_t *out_type)
     return zone_index < 8;
 }
 
+// zones_config_get_thermo_mask(): default every zone HAS a thermocouple (0x01) so existing tests are unchanged;
+// the TC-less-zone tests clear g_stub_thermo_mask[N].
+static uint8_t g_stub_thermo_mask[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
+{
+    if (out_mask) *out_mask = (zone_index < 8) ? g_stub_thermo_mask[zone_index] : 0;
+    return zone_index < 8;
+}
+
 // ---- aux_outputs_cfg.h -- spare-relay aux outputs (WP-4). Controllable per test;
 // default: every aux disabled (today's behaviour). g_stub_aux[i] = relay i+1.
 static aux_output_t g_stub_aux[AUX_OUTPUTS_COUNT];
@@ -4180,6 +4189,29 @@ static void test_validate_on_off_rules_aux_targets(void)
     memset(g_stub_aux, 0, sizeof(g_stub_aux));
 }
 
+static void test_validate_on_off_rules_tc_less_zone(void)
+{
+    TEST_SECTION("validate_on_off_rules -- a temperature rule needs a zone with a thermocouple");
+    char err[200] = "";
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
+    g_stub_zone_type[1] = ZONE_TYPE_ON_OFF;
+    g_stub_thermo_mask[1] = 0;
+    TEST_CHECK(!aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "zone 1 has no thermocouple"),
+               "temperature rule on a TC-less on/off zone refused, naming the zone");
+    TEST_CHECK(aux_rule_ok(1, 0, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)),
+               "time-only rule on a TC-less on/off zone still accepted");
+    g_stub_aux[3].enabled = true;
+    g_stub_aux[3].tc_zone = 1;
+    TEST_CHECK(!aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)) && strstr(err, "follows zone 1"),
+               "aux temperature rule whose tc_zone is TC-less refused, naming the zone");
+    TEST_CHECK(aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_NONE, err, sizeof(err)), "aux time-only rule still accepted");
+    g_stub_thermo_mask[1] = 1;
+    TEST_CHECK(aux_rule_ok(11, 1, ON_OFF_TEMP_CMP_ABOVE, err, sizeof(err)), "accepted once the zone has a thermocouple");
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_aux, 0, sizeof(g_stub_aux));
+}
+
 // ---------------------------------------------------------------------------
 // Zone -> aux rule retarget (docs/SPARE_RELAY_ONOFF_PLAN.md section 10):
 // profiles_retarget_zone_to_aux_{plan,commit,revert}.
@@ -6623,6 +6655,7 @@ void run_test_profiles_http(void)
     test_profiles_list_reports_rev_unknown();
     test_validate_io_segment_zone_ownership();
     test_validate_on_off_rules_aux_targets();
+    test_validate_on_off_rules_tc_less_zone();
     test_aux_rule_survives_real_save_and_load();
     test_validate_io_segment_refuses_aux_bound_relay();
     test_validate_io_segment_longest_refusal_margin();

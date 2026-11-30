@@ -133,6 +133,14 @@ static void core_set_locked(const aux_http_ops_t *ops, const char *body, aux_htt
         e.min_off_s = (uint16_t)secs;
     }
 
+    if (e.enabled && e.tc_zone_plus1 != 0 && ops->zone_has_tc != NULL &&
+        !ops->zone_has_tc((uint8_t)(e.tc_zone_plus1 - 1u))) {
+        char m[AUX_HTTP_MSG_MAX];
+        snprintf(m, sizeof(m), "zone %u has no thermocouple; follow temperature of zone needs one",
+                 (unsigned)(e.tc_zone_plus1 - 1u));
+        reply_set(reply, 409, m);
+        return;
+    }
     if (ops->quarantined()) {
         reply_set(reply, 409, "aux store holds newer-firmware data -- refusing to overwrite it");
         return;

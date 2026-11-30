@@ -629,6 +629,34 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * profile was saved, so the save-time check alone is not enough. A rule
      * in a segment past segment_count can never run and is ignored, matching
      * the resolver. Same refusal shape as the zone-ownership check above. */
+    /* A temperature rule on a zone without a thermocouple (thermo_mask == 0, on/off zones only) can never read a
+     * temperature and would force its output OFF all firing: refuse (docs/ON_OFF_ZONE.md). */
+    for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
+        const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
+        if (!pr->enable || pr->temp_cmp == ON_OFF_TEMP_CMP_NONE || pr->segment_index >= p.segment_count) {
+            continue;
+        }
+        uint8_t tz = pr->zone_index;
+        if (profile_rule_target_is_aux(pr->zone_index)) {
+            aux_output_t axt;
+            tz = (aux_outputs_cfg_get(profile_rule_target_aux_relay(pr->zone_index), &axt) &&
+                  axt.tc_zone < MAX31856_CHANNEL_COUNT) ? axt.tc_zone : 0xFFu;
+        }
+        uint8_t tzmask = 0;
+        if (tz < MAX31856_CHANNEL_COUNT && zones_config_get_thermo_mask(tz, &tzmask) && tzmask == 0) {
+            xSemaphoreGive(s_exec.lock);
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "segment %u: zone %u has no thermocouple; a temperature rule needs one -- this profile "
+                         "cannot run until that rule is fixed or removed",
+                         (unsigned)pr->segment_index + 1u, (unsigned)tz);
+            }
+            ESP_LOGW(PE_TAG, "refusing run: temperature rule in segment %u uses zone %u, which has no thermocouple",
+                     (unsigned)pr->segment_index + 1u, (unsigned)tz);
+            return false;
+        }
+    }
+
     for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
         const profile_on_off_rule_t *pr = &p.on_off_rules[ri];
         if (!pr->enable || !profile_rule_target_is_aux(pr->zone_index) || pr->segment_index >= p.segment_count) {

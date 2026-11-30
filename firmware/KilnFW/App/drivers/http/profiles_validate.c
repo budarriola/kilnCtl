@@ -55,6 +55,20 @@ static bool profile_relay_is_zone_owned(const profile_validate_state_t *st, uint
  * relay_mask comment and rules_task.c's compute_heater_relay_mask() both
  * already document. Only meaningful for seg->seg_kind ==
  * PROFILE_SEG_KIND_RELAY_IO -- callers check the kind first. */
+/* A zone has a thermocouple iff its thermo_mask != 0 (an ON/OFF zone may have none). Candidate state when
+ * given, else the live config. An unreadable live zone counts as having one (other checks refuse it). */
+static bool profile_zone_has_tc(const profile_validate_state_t *st, uint8_t zi)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT) {
+        return true;
+    }
+    if (st != NULL) {
+        return st->zone_thermo_mask[zi] != 0;
+    }
+    uint8_t m = 0;
+    return !zones_config_get_thermo_mask(zi, &m) || m != 0;
+}
+
 bool validate_io_segment_in_state(const profile_segment_t *seg, uint8_t seg_num, const profile_validate_state_t *st,
                                   char *err_msg, size_t err_cap)
 {
@@ -206,6 +220,14 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                          i, relay);
                 return false;
             }
+            if (r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && ax.tc_zone < MAX31856_CHANNEL_COUNT &&
+                !profile_zone_has_tc(st, ax.tc_zone)) {
+                snprintf(err_msg, err_cap,
+                         "rule %u: aux relay %u follows zone %u, which has no thermocouple; a temperature rule "
+                         "needs one",
+                         i, relay, (unsigned)ax.tc_zone);
+                return false;
+            }
         } else {
             if (r->zone_index >= MAX31856_CHANNEL_COUNT) {
                 snprintf(err_msg, err_cap,
@@ -229,6 +251,11 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
                          "rule %u: zone %u is not configured as an on/off device -- refusing to let on/off logic "
                          "drive it",
                          i, r->zone_index);
+                return false;
+            }
+            if (r->enable && r->temp_cmp != ON_OFF_TEMP_CMP_NONE && !profile_zone_has_tc(st, r->zone_index)) {
+                snprintf(err_msg, err_cap,
+                         "rule %u: zone %u has no thermocouple; a temperature rule needs one", i, r->zone_index);
                 return false;
             }
         }

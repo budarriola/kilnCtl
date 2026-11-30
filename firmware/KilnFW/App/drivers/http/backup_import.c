@@ -4198,9 +4198,12 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_aux_outputs_validate(const char
         return false;
     }
     uint8_t zmask[MAX31856_CHANNEL_COUNT];
+    uint8_t tmask[MAX31856_CHANNEL_COUNT];
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zmask[zi] = 0;
         (void)zones_config_get_relay_mask(zi, &zmask[zi]);
+        tmask[zi] = 0xFFu; /* unreadable counts as having a thermocouple */
+        (void)zones_config_get_thermo_mask(zi, &tmask[zi]);
     }
     for (const char *ze = backup_json_arr_first(backup_json_obj_find(body, "zones")); ze;
          ze = backup_json_arr_next(ze)) {
@@ -4208,6 +4211,19 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_aux_outputs_validate(const char
         if (backup_json_field_num(ze, "index", &di) && di >= 0 && di < MAX31856_CHANNEL_COUNT &&
             backup_json_field_num(ze, "relay_mask", &dm) && dm >= 0 && dm <= 255) {
             zmask[(unsigned)di] = (uint8_t)dm;
+        }
+        if (backup_json_field_num(ze, "index", &di) && di >= 0 && di < MAX31856_CHANNEL_COUNT &&
+            backup_json_field_num(ze, "thermo_mask", &dm) && dm >= 0 && dm <= 255) {
+            tmask[(unsigned)di] = (uint8_t)dm;
+        }
+    }
+    for (uint8_t i = 0; i < AUX_OUTPUTS_COUNT; i++) {
+        if (a.has[i] && a.entry[i].enabled && a.entry[i].tc_zone_plus1 != 0 &&
+            a.entry[i].tc_zone_plus1 <= MAX31856_CHANNEL_COUNT && tmask[a.entry[i].tc_zone_plus1 - 1u] == 0) {
+            snprintf(err_msg, err_cap,
+                     "aux_outputs: relay %u follows zone %u, which has no thermocouple; pick a zone with one",
+                     (unsigned)i + 1u, (unsigned)a.entry[i].tc_zone_plus1 - 1u);
+            return false;
         }
     }
     uint8_t zones_union = 0;
@@ -4336,6 +4352,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         uint8_t m = 0;
         (void)zones_config_get_relay_mask(zi, &m);
         st->zone_relay_mask[zi] = m;
+        uint8_t tm = 0;
+        (void)zones_config_get_thermo_mask(zi, &tm);
+        st->zone_thermo_mask[zi] = tm;
     }
     for (const char *ze = backup_json_arr_first(backup_json_obj_find(body, "zones")); ze;
          ze = backup_json_arr_next(ze)) {
@@ -4347,6 +4366,10 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         unsigned zi = (unsigned)di;
         if (backup_json_field_opt_num(ze, "relay_mask", 0, 255, &dv, &hv, "relay_mask", NULL, 0, zi) && hv) {
             st->zone_relay_mask[zi] = (uint8_t)dv;
+        }
+        hv = false;
+        if (backup_json_field_opt_num(ze, "thermo_mask", 0, 255, &dv, &hv, "thermo_mask", NULL, 0, zi) && hv) {
+            st->zone_thermo_mask[zi] = (uint8_t)dv;
         }
         hv = false;
         if (backup_json_field_opt_num(ze, "zone_type", 0, (double)ZONE_TYPE_ON_OFF, &dv, &hv, "zone_type", NULL, 0,

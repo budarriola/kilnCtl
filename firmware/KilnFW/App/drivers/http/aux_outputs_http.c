@@ -47,6 +47,12 @@ static uint8_t op_zones_union(void)
     return u;
 }
 
+static bool op_zone_has_tc(uint8_t zone)
+{
+    uint8_t m = 0;
+    return !zones_config_get_thermo_mask(zone, &m) || m != 0;
+}
+
 static aux_relay_result_t op_set_relay(uint8_t relay, bool on)
 {
     uint32_t sources = 0;
@@ -75,6 +81,7 @@ static void op_release(void)
 static const aux_http_ops_t s_ops = {
     .mode_blocked = op_mode_blocked,
     .zones_union = op_zones_union,
+    .zone_has_tc = op_zone_has_tc,
     .get = aux_outputs_cfg_get,
     .set = aux_outputs_cfg_set,
     .enabled_mask = aux_outputs_cfg_enabled_mask,

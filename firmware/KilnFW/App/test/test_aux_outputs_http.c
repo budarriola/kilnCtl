@@ -22,6 +22,7 @@ static bool f_blocked;
 static const char *f_reason;
 static aux_http_action_t f_last_action;
 static uint8_t f_zones_union;
+static uint8_t f_no_tc_zones; /* bit z = zone z has no thermocouple */
 static bool f_quarantined;
 static uint8_t f_enabled_mask;
 static uint8_t f_conflict_mask;
@@ -44,6 +45,7 @@ static void reset_fakes(void)
     f_blocked = false;
     f_reason = NULL;
     f_zones_union = 0;
+    f_no_tc_zones = 0;
     f_quarantined = false;
     f_enabled_mask = 0;
     f_conflict_mask = 0;
@@ -72,6 +74,7 @@ static bool fk_blocked(aux_http_action_t a, char *reason, size_t cap)
     return f_blocked;
 }
 static uint8_t fk_union(void) { return f_zones_union; }
+static bool fk_zone_has_tc(uint8_t z) { return (f_no_tc_zones & (1u << z)) == 0; }
 static bool fk_get(uint8_t relay, aux_output_t *out)
 {
     if (relay < 1 || relay > AUX_OUTPUTS_COUNT) {
@@ -112,6 +115,7 @@ static void fk_release(void) { f_releases++; }
 static const aux_http_ops_t OPS = {
     .mode_blocked = fk_blocked,
     .zones_union = fk_union,
+    .zone_has_tc = fk_zone_has_tc,
     .get = fk_get,
     .set = fk_set,
     .enabled_mask = fk_enabled,
@@ -212,6 +216,18 @@ static void test_set_zone_conflict(void)
     TEST_CHECK(do_set("relay=2&enabled=1") == 200, "enable on a free relay");
     TEST_CHECK(f_set_union_arg == 0x05, "store handed the live zones union");
     TEST_CHECK(do_set("relay=1&enabled=0") == 200, "disable on a zone relay is not a conflict");
+}
+
+static void test_set_tc_less_zone(void)
+{
+    TEST_SECTION("aux config POST: tc_zone naming a thermocouple-less zone refused (409)");
+    reset_fakes();
+    f_no_tc_zones = 0x04; /* zone 2 has no TC */
+    TEST_CHECK(do_set("relay=2&enabled=1&tc_zone=2") == 409, "enable following a TC-less zone refused");
+    TEST_CHECK(f_set_calls == 0, "refused before the store is called");
+    TEST_CHECK(do_set("relay=2&enabled=1&tc_zone=1") == 200, "zone with a TC accepted");
+    TEST_CHECK(do_set("relay=2&enabled=1&tc_zone=-1") == 200, "no tc_zone accepted");
+    TEST_CHECK(do_set("relay=2&enabled=0&tc_zone=2") == 200, "disabled entry may name it");
 }
 
 static void test_set_store_errors(void)
@@ -404,6 +420,7 @@ void run_test_aux_outputs_http(void)
     test_set_mode_gate();
     test_set_field_validation();
     test_set_zone_conflict();
+    test_set_tc_less_zone();
     test_set_store_errors();
     test_set_disable_drives_relay_off();
     test_manual();

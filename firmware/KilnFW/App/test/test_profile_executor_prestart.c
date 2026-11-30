@@ -1502,10 +1502,11 @@ uint8_t zones_config_get_thermo_count(void)
  * canned MAX31856_read_all() data above. Bit i = channel i, same convention
  * as the real zones_http.c-owned mask. */
 static uint8_t g_stub_thermo_mask[MAX31856_CHANNEL_COUNT];
+static bool g_stub_thermo_mask_zero_readable; /* true: a configured zone with mask 0 reads true (like production) */
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     if (out_mask) *out_mask = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_thermo_mask[zone_index] : 0;
-    return zone_index < MAX31856_CHANNEL_COUNT && g_stub_thermo_mask[zone_index] != 0;
+    return zone_index < MAX31856_CHANNEL_COUNT && (g_stub_thermo_mask[zone_index] != 0 || g_stub_thermo_mask_zero_readable);
 }
 
 /* docs/ON_OFF_ZONE.md step 1: same shape as g_stub_thermo_mask above --
@@ -12617,6 +12618,19 @@ static void test_aux_start_refusals(void)
                       s_test_profiles_http_get_out.on_off_rules[0].temp_cmp = ON_OFF_TEMP_CMP_BELOW,
                       g_stub_aux[0].tc_zone = 2),
                      "not in this profile");
+    AUX_REFUSAL_CASE("aux follows a zone with no thermocouple",
+                     (s_test_profiles_http_get_out.on_off_rules[0].temp_source = 1,
+                      s_test_profiles_http_get_out.on_off_rules[0].temp_cmp = ON_OFF_TEMP_CMP_BELOW,
+                      g_stub_aux[0].tc_zone = 0, g_stub_thermo_mask_zero_readable = true,
+                      g_stub_thermo_mask[0] = 0),
+                     "has no thermocouple");
+    g_stub_thermo_mask_zero_readable = false;
+    AUX_REFUSAL_CASE("zone temperature rule on a zone with no thermocouple",
+                     (s_test_profiles_http_get_out.on_off_rules[0].zone_index = 1,
+                      s_test_profiles_http_get_out.on_off_rules[0].temp_cmp = ON_OFF_TEMP_CMP_BELOW,
+                      g_stub_thermo_mask_zero_readable = true, g_stub_thermo_mask[1] = 0),
+                     "zone 1 has no thermocouple");
+    g_stub_thermo_mask_zero_readable = false;
     AUX_REFUSAL_CASE("RELAY_IO segment on an aux-bound relay",
                      (s_test_profiles_http_get_out.segments[1] = relay_io_seg(PROFILE_IO_TARGET_RELAY_BASE + 2, 1, 0, 1),
                       s_test_profiles_http_get_out.segment_count = 2,
