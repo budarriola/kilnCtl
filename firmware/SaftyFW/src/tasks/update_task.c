@@ -1034,7 +1034,10 @@ static void update_task_process_begin(const uint8_t *payload, uint8_t length)
         bool staged = update_task_flash_guard_new_image_staged(
             s_active_slot_known, s_active_slot, meta.active_slot,
             meta.active_slot < BOOTLOADER_SLOT_COUNT &&
-                meta.slots[meta.active_slot].state == BOOTLOADER_SLOT_PENDING_VERIFY);
+                meta.slots[meta.active_slot].state == BOOTLOADER_SLOT_PENDING_VERIFY,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT ? meta.slots[meta.active_slot].length : 0u,
+            meta.active_slot < BOOTLOADER_SLOT_COUNT ? meta.slots[meta.active_slot].crc32 : 0u,
+            hdr.length, hdr.crc32);
         update_task_send_status_now(UPDATE_TASK_STATE_REFUSED_RUNNING_IMAGE_OVERLAP,
                                      staged ? 0 : UPDATE_STATUS_ERR_INTERNAL);
         return;
@@ -1674,8 +1677,12 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     // restarted blind) against a slot whose contents nobody can describe.
     // Refusing costs the operator one retry after the update finishes;
     // accepting costs a half-written firmware slot.
+    safety_trip_t latched = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched, NULL, NULL, NULL);
     return update_task_reboot_policy_decide(relay_energized, update_task_transfer_active(),
-                                            update_task_s9_latched(), out_reason, out_reason_code);
+                                            latched == SAFETY_TRIP_INEFFECTIVE,
+                                            link_frame_trip_mask_for_reason(latched), out_reason,
+                                            out_reason_code);
 }
 
 void update_task_reboot_now(void)

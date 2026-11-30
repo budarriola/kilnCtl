@@ -58,8 +58,16 @@ extern "C" {
 //                        Refuses (KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE): a
 //                        reboot clears every latch at boot, so it must not be a way
 //                        around S9's CLEAR_TRIP refusal. Checked after ARMED, before
-//                        TRANSFER_ACTIVE. No other trip reason is refused.
+//                        TRANSFER_ACTIVE.
+//   latched_trip_mask -- wire trip_mask (1 << (reason-1)) of the currently latched trip, 0 if none.
+//                        Any nonzero mask other than exactly 0x0020 (S6a MAIN_FAULT, which the ESP
+//                        update path may clear) refuses with REASON_UNKNOWN on the wire (no new enum,
+//                        an ESP reports it as the generic OTHER refusal): a reboot clears every latch
+//                        at boot, so it must not launder a real trip. NOTE this REBOOT command is
+//                        shared with POST /api/sw_reset, so that path is refused too while such a trip
+//                        is latched (clear it with CLEAR_TRIP first). Checked after S9.
 bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active, bool trip_ineffective,
+                                       uint16_t latched_trip_mask,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 // The pure ARMED + S9 gate for SAFETY_CMD_ROLLBACK, run by

@@ -6,6 +6,7 @@
 #include "kilnlink/kilnlink_rollback_result.h"
 
 bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active, bool trip_ineffective,
+                                       uint16_t latched_trip_mask,
                                        const char **out_reason, uint8_t *out_reason_code)
 {
     if (relay_energized) {
@@ -29,6 +30,18 @@ bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active
         }
         if (out_reason_code) {
             *out_reason_code = KILNLINK_REBOOT_RESULT_REASON_TRIP_INEFFECTIVE;
+        }
+        return false;
+    }
+
+    /* A reboot clears every trip latch; only S6a (0x0020) is clearable by the update path. */
+    if (latched_trip_mask != 0u && latched_trip_mask != 0x0020u) {
+        if (out_reason) {
+            *out_reason = "refused: a safety trip is latched, a reboot would clear it; "
+                          "clear the trip first";
+        }
+        if (out_reason_code) {
+            *out_reason_code = KILNLINK_REBOOT_RESULT_REASON_UNKNOWN;
         }
         return false;
     }

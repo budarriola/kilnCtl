@@ -75,9 +75,14 @@ bool update_task_flash_guard_running_image_extent_valid(uint32_t running_image_s
 // names the NEW slot active (PENDING_VERIFY) while this boot still runs the OLD slot, so the next BEGIN's
 // target (the metadata's inactive slot) is the running slot and the overlap guard refuses. That refusal
 // does not mean "flat image": a complete image is already staged and only a reboot is missing. True iff the
-// running slot is known, the metadata's active slot differs from it, and that active slot is PENDING_VERIFY.
+// running slot is known, the metadata's active slot differs from it, that active slot is PENDING_VERIFY, AND
+// the staged slot's recorded length and CRC match the incoming BEGIN header's (a different earlier image
+// left pending is NOT "staged" for this BEGIN: the caller keeps the non-zero refusal so the ESP does not
+// reboot into the wrong image and record success).
 bool update_task_flash_guard_new_image_staged(bool running_slot_known, uint8_t running_slot,
-                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify);
+                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify,
+                                                uint32_t staged_length, uint32_t staged_crc32,
+                                                uint32_t begin_length, uint32_t begin_crc32);
 
 #ifdef __cplusplus
 }

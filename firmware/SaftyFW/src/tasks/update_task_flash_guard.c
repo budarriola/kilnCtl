@@ -33,7 +33,12 @@ bool update_task_flash_guard_overlaps(uint32_t region_offset, uint32_t region_si
 }
 
 bool update_task_flash_guard_new_image_staged(bool running_slot_known, uint8_t running_slot,
-                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify)
+                                                uint8_t meta_active_slot, bool meta_active_is_pending_verify,
+                                                uint32_t staged_length, uint32_t staged_crc32,
+                                                uint32_t begin_length, uint32_t begin_crc32)
 {
-    return running_slot_known && meta_active_is_pending_verify && (meta_active_slot != running_slot);
+    // The staged image must BE the one this BEGIN announces: a different earlier image left
+    // PENDING_VERIFY must not make the ESP believe its own image landed and reboot into the wrong one.
+    return running_slot_known && meta_active_is_pending_verify && (meta_active_slot != running_slot) &&
+           staged_length == begin_length && staged_crc32 == begin_crc32;
 }
