@@ -13,6 +13,7 @@
 #include "MAX31856.h"
 #include "kiln_io.h"
 #include "ct_guided_cal_glue.h"
+#include "hal_time.h"
 #include "heat_enable.h"
 #include "safety_link.h"
 #include "uart_task_ids.h"
@@ -1184,17 +1185,28 @@ static void zone_sweep_k4_release(void *c)
     heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
 }
 
+/* Independent expiry (heat_enable_service_limits, safety_poll_task): if the sweep task wedges between energize and its
+ * own force_off, the relays go off and the claim drops anyway. Relays first, claim second. */
+#define ZONE_SWEEP_CLAIM_LIMIT_MS 60000u
+static void zone_sweep_claim_limit_expired(void)
+{
+    zone_sweep_force_relays_off();
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+}
+
 /* The sweep's energize binding. K4 not closing inside CGCG_K4_WAIT_MS reports ERR_TIMEOUT (everything unwound). */
 kiln_io_owner_relay_result_t zone_sweep_hw_energize_k4(void *ctx, uint8_t relay_mask, uint32_t *out_safety_sources)
 {
     (void)ctx;
     zone_sweep_k4_ctx_t k = {relay_mask, out_safety_sources, KILN_IO_OWNER_RELAY_OK, 0u};
+    heat_enable_claim_limit_arm(HEAT_ENABLE_CLAIMANT_SWEEP, (uint32_t)(hal_time_now_us() / 1000u),
+                                ZONE_SWEEP_CLAIM_LIMIT_MS, zone_sweep_claim_limit_expired);
     cgcg_k4_ops_t ops = {zone_sweep_k4_now,    zone_sweep_k4_delay,       zone_sweep_k4_relay,   zone_sweep_k4_acquire,
                          zone_sweep_k4_closed, zone_sweep_k4_relays_off, zone_sweep_k4_release, &k};
     switch (cgcg_energize_with_k4(&ops)) {
     case CGCG_K4_OK: return KILN_IO_OWNER_RELAY_OK;
-    case CGCG_K4_RELAY_REFUSED: return k.rr;
-    default: return KILN_IO_OWNER_RELAY_ERR_TIMEOUT;
+    case CGCG_K4_RELAY_REFUSED: heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_SWEEP); return k.rr;
+    default: heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_SWEEP); return KILN_IO_OWNER_RELAY_ERR_TIMEOUT;
     }
 }
 
@@ -1205,6 +1217,7 @@ void zone_sweep_hw_force_off(void *ctx)
     (void)ctx;
     zone_sweep_force_relays_off();
     heat_enable_release(HEAT_ENABLE_CLAIMANT_SWEEP);
+    heat_enable_claim_limit_disarm(HEAT_ENABLE_CLAIMANT_SWEEP);
 }
 
 void zone_sweep_hw_read_temp(void *ctx, uint8_t zi, float *out_c, bool *out_valid)

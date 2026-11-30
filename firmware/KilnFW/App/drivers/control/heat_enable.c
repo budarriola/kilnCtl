@@ -851,7 +851,8 @@ void heat_enable_service_limits(uint32_t now_ms)
 
 bool heat_enable_test_claimant_held(void)
 {
-    return heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL);
+    /* every commissioning-style claimant (guided CT cal, zones current sweep) counts as a heat owner */
+    return heat_enable_is_held(HEAT_ENABLE_CLAIMANT_CT_CAL) || heat_enable_is_held(HEAT_ENABLE_CLAIMANT_SWEEP);
 }
 
 bool heat_enable_is_granted(void)
