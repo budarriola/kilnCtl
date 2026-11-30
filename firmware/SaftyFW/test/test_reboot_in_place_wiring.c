@@ -430,6 +430,9 @@ static void test_estop_update_gates_pass_live_level(void)
         const char *clr = strstr(m, "boot_reason_clear_trip()");
         TEST_CHECK(chk && rest && clr && chk < rest && rest < clr,
                    "main.c restores the S7 latch from boot_reason BEFORE boot_reason_clear_trip()");
+        const char *els = rest ? strstr(rest, "else") : NULL;
+        TEST_CHECK(els != NULL && clr != NULL && els < clr && clr - els < 12,
+                   "main.c clears the scratch only in the NOT-restoring branch (a restored latch stays persisted)");
         free(m);
     }
 }

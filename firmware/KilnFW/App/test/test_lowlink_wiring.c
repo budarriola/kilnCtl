@@ -211,7 +211,10 @@ static void check_estop_update_standdown(void)
     char *po = body_of("net/pico_auto_update_boot.c", "publish_relay_outcome(void)");
     TEST_CHECK(po != NULL, "could not locate publish_relay_outcome body");
     if (po) {
-        TEST_CHECK(strstr(po, "run_seq") != NULL, "the outcome is tied to this attempt's relay run (run_seq)");
+        const char *cmp = strstr(po, "rs.run_seq != my_run_seq");
+        const char *cmp_ret = cmp ? strstr(cmp, "return;") : NULL;
+        TEST_CHECK(cmp != NULL && cmp_ret != NULL && cmp_ret - cmp < 200,
+                   "the outcome is tied to this attempt's relay run: a changed run_seq abandons the publish");
         TEST_CHECK(strstr(po, "set_last_decision(text, true)") == NULL,
                    "a finished relay never claims is_match (readiness would print the fixed 'matches' text)");
         free(po);
