@@ -733,6 +733,62 @@ bool safety_cfg_write_set_and_confirm_f32_volatile(SafetyLinkClass *link, uint16
                            out_class, /*nonblocking_refetch=*/false);
 }
 
+/* 2026-11-29: ct_topology (0x031F) follows the Pico's committed zone_ct_channel map
+ * (0x0320-0x0322): every write the Pico re-derives ct_topology from that map, so a
+ * topology submitted alone is silently projected back (identity {0,1,2} -> 0, anything
+ * else -> 1) and the read-back fails. Pair the map with the topology: 0 -> {0,1,2},
+ * 1 -> {2,2,2}. A caller-supplied map wins; one that contradicts the topology is refused
+ * (-1 + msg). Returns the new pair count. */
+int safety_cfg_write_pair_ct_topology(safety_cfg_post_pair_t *pairs, int n, int cap, char *msg, size_t msg_cap)
+{
+    int topo_i = -1;
+    int map_given = 0;
+    for (int i = 0; i < n; i++) {
+        if (pairs[i].param_id == 0x031Fu) {
+            topo_i = i;
+        } else if (pairs[i].param_id >= 0x0320u && pairs[i].param_id <= 0x0322u) {
+            map_given++;
+        }
+    }
+    if (topo_i < 0) {
+        return n;
+    }
+    const char *tv = pairs[topo_i].value_text;
+    int topo = (strcmp(tv, "0") == 0) ? 0 : (strcmp(tv, "1") == 0) ? 1 : -1;
+    if (topo < 0) {
+        return n; /* out of range: the range check / Pico rejects it, not us */
+    }
+    if (map_given == 0) {
+        if (n + 3 > cap) {
+            snprintf(msg, msg_cap, "too many pairs to add the zone_ct_channel map that ct_topology requires");
+            return -1;
+        }
+        for (int z = 0; z < 3; z++) {
+            pairs[n].param_id = (uint16_t)(0x0320u + z);
+            snprintf(pairs[n].value_text, sizeof(pairs[n].value_text), "%d", topo == 0 ? z : 2);
+            n++;
+        }
+        return n;
+    }
+    /* Explicit map: it must agree with the topology (identity <=> per-zone). */
+    int ch[3] = { -1, -1, -1 };
+    for (int i = 0; i < n; i++) {
+        if (pairs[i].param_id >= 0x0320u && pairs[i].param_id <= 0x0322u) {
+            ch[pairs[i].param_id - 0x0320u] = atoi(pairs[i].value_text);
+        }
+    }
+    bool identity = (ch[0] == 0 && ch[1] == 1 && ch[2] == 2);
+    if (map_given < 3 || identity != (topo == 0)) {
+        snprintf(msg, msg_cap,
+                 "ct_topology (id 799) = %d contradicts the submitted zone_ct_channel (ids 800-802) = {%d,%d,%d}; "
+                 "ct_topology follows the map (identity {0,1,2} = per-zone, anything else = summed) -- submit all "
+                 "three channels consistent with the topology",
+                 topo, ch[0], ch[1], ch[2]);
+        return -1;
+    }
+    return n;
+}
+
 /* Public bulk stage+commit+confirm wrapper -- docs/KILN_PROFILES_PLAN.md
  * item 5 (kiln_cfg_swap.c), built for the two-processor apply transaction's
  * step 6 ("PUSH the Pico half ... all 68 params staged via the existing
@@ -824,6 +880,12 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
     }
     if (n == 0) {
         return true; /* nothing set to push -- not an error, just a no-op bulk write */
+    }
+    /* Older packages/backups carry ct_topology without the zone_ct_channel map; the Pico re-derives the
+     * topology from the map, so pair them (a contradictory map refuses the whole push). */
+    n = safety_cfg_write_pair_ct_topology(s_bulk_pairs, n, SAFETY_CFG_POST_MAX_PAIRS, reason_out, reason_cap);
+    if (n < 0) {
+        return false;
     }
     return apply_pairs_ex(link, s_bulk_pairs, n, /*commit=*/true, volatile_install, reason_out, reason_cap,
                            out_class, /*nonblocking_refetch=*/false);

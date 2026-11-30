@@ -1297,32 +1297,52 @@ static void test_ct_topology_pairs_map(void)
     safety_cfg_post_pair_t p[SAFETY_CFG_POST_MAX_PAIRS];
     memset(p, 0, sizeof(p));
     p[0].param_id = 799; strcpy(p[0].value_text, "0");
-    int n = commissioning_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    int n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
     TEST_CHECK(n == 4, "topology 0 alone adds three pairs");
     TEST_CHECK(p[1].param_id == 800 && strcmp(p[1].value_text, "0") == 0 && p[2].param_id == 801 &&
                    strcmp(p[2].value_text, "1") == 0 && p[3].param_id == 802 && strcmp(p[3].value_text, "2") == 0,
                "topology 0 -> {0,1,2}");
     memset(p, 0, sizeof(p));
     p[0].param_id = 799; strcpy(p[0].value_text, "1");
-    n = commissioning_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
     TEST_CHECK(n == 4 && strcmp(p[1].value_text, "2") == 0 && strcmp(p[2].value_text, "2") == 0 &&
                    strcmp(p[3].value_text, "2") == 0,
                "topology 1 -> {2,2,2}");
     memset(p, 0, sizeof(p));
     p[0].param_id = 513; strcpy(p[0].value_text, "100");
-    n = commissioning_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    n = safety_cfg_write_pair_ct_topology(p, 1, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
     TEST_CHECK(n == 1, "no 799 -> no extra pairs");
     memset(p, 0, sizeof(p));
     p[0].param_id = 799; strcpy(p[0].value_text, "1");
     p[1].param_id = 800; strcpy(p[1].value_text, "2");
     p[2].param_id = 801; strcpy(p[2].value_text, "2");
     p[3].param_id = 802; strcpy(p[3].value_text, "2");
-    n = commissioning_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    n = safety_cfg_write_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
     TEST_CHECK(n == 4 && strcmp(p[1].value_text, "2") == 0, "caller-supplied consistent map untouched");
     p[0].value_text[0] = '0';
-    n = commissioning_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
+    n = safety_cfg_write_pair_ct_topology(p, 4, SAFETY_CFG_POST_MAX_PAIRS, msg, sizeof(msg));
     TEST_CHECK(n < 0 && strstr(msg, "799") != NULL && strstr(msg, "800-802") != NULL,
                "contradictory explicit map refused naming both");
+}
+
+// Backup/package restore path: safety_cfg_write_apply_package_and_confirm() pairs a lone ct_topology with the map.
+static void test_package_push_ct_topology_pairing(void)
+{
+    TEST_SECTION("apply_package_and_confirm -- contradictory ct_topology/zone_ct_channel refused before any write");
+    static kiln_pkg_safety_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.count = 4;
+    uint16_t ids[4] = { 0x031Fu, 0x0320u, 0x0321u, 0x0322u };
+    uint32_t vals[4] = { 0u, 2u, 2u, 2u }; /* per-zone topology with a summed map */
+    for (int i = 0; i < 4; i++) {
+        pkg.entries[i].param_id = ids[i];
+        pkg.entries[i].type = KILNLINK_PARAM_TYPE_U8;
+        pkg.entries[i].flags = KILN_PKG_PARAM_FLAG_SET;
+        pkg.entries[i].value_bits = vals[i];
+    }
+    char reason[260] = "";
+    bool ok = safety_cfg_write_apply_package_and_confirm(NULL, &pkg, false, reason, sizeof(reason), NULL);
+    TEST_CHECK(!ok && strstr(reason, "contradicts") != NULL, "contradictory package map refused naming the contradiction");
 }
 
 static void test_apply_pairs_all_succeed_with_commit(void)
@@ -3371,6 +3391,7 @@ int main(void)
     test_apply_pairs_readback_mismatch_fails_even_when_acked_and_not_rejected();
     test_apply_pairs_tc_offset_c_readback_mismatch_fails();
     test_ct_topology_pairs_map();
+    test_package_push_ct_topology_pairing();
     test_set_and_confirm_f32_uses_nonblocking_refetch();
     test_estop_polarity_unconfirmed_persist_still_clears_verification();
     test_nonblocking_persist_check_never_sleeps();

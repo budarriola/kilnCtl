@@ -133,6 +133,10 @@ bool safety_cfg_write_apply_package_and_confirm(SafetyLinkClass *link, const kil
                                                  char *reason_out, size_t reason_cap,
                                                  safety_ceiling_refusal_class_t *out_class);
 
+/* Pairs ct_topology (0x031F) with zone_ct_channel (0x0320-0x0322) when no map is present (0 -> {0,1,2},
+ * 1 -> {2,2,2}); caller map wins, contradictory map -> -1 + msg. Returns the new pair count. */
+int safety_cfg_write_pair_ct_topology(safety_cfg_post_pair_t *pairs, int n, int cap, char *msg, size_t msg_cap);
+
 #ifdef __cplusplus
 }
 #endif
