@@ -163,10 +163,10 @@ static void publish_relay_outcome(void)
     }
     char text[PICO_AUTO_UPDATE_STATE_REASON_MAX];
     if (rs.phase == OTA_PICO_RELAY_PHASE_DONE) {
-        snprintf(text, sizeof(text), "Pico update finished this boot: %s", rs.last_error);
+        snprintf(text, sizeof(text), "Pico update finished: %.70s", rs.last_error);
         pico_auto_update_state_set_last_decision(text, true);
     } else {
-        snprintf(text, sizeof(text), "Pico update did not finish this boot: %s", rs.last_error);
+        snprintf(text, sizeof(text), "Pico update failed: %.70s", rs.last_error);
         pico_auto_update_state_set_last_decision(text, false);
     }
 }
