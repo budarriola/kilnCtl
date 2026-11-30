@@ -285,6 +285,10 @@ void boot_reason_latch_trip(uint32_t reason)
     W.latch_trip_calls++;
     W.last_latched_reason = reason;
 }
+void boot_reason_hold_estop(bool hold)
+{
+    (void)hold;
+}
 void boot_reason_clear_trip(void)
 {
     W.scratch_clear_calls++;

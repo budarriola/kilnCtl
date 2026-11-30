@@ -177,7 +177,7 @@ static void publish_relay_outcome(void)
         /* is_match stays false: nothing here re-verified the Pico's identity after its reboot (the relay's slot
          * flip is not an identity check), and is_match would replace this text, S7 note included, with the fixed
          * "firmware version matches" sentence. The next boot's decide() MATCH sets it for real. */
-        snprintf(text, sizeof(text), "Pico update finished: %.70s", rs.last_error);
+        snprintf(text, sizeof(text), "Pico update ok: %.79s", rs.last_error);
         pico_auto_update_state_set_last_decision(text, false);
     } else {
         snprintf(text, sizeof(text), "Pico update failed: %.70s", rs.last_error);

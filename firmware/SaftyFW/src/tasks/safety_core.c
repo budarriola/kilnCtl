@@ -326,6 +326,7 @@ static inline void safety_core_restore_consume_if_latched(void)
 {
     if (s_estop_restore_pending && s_guard_state.is_tripped && s_guard_state.reason == SAFETY_TRIP_ESTOP) {
         s_estop_restore_pending = false;
+        boot_reason_hold_estop(false);
     }
 }
 // Last tick's S9 gate inputs, published for safety_core_s9_evidence_building() (update reboot/rollback gate).
@@ -1782,6 +1783,7 @@ void safety_core_get_output_status(bool *out_relay_energized, bool *out_heating_
 void safety_core_restore_estop_latch(void)
 {
     s_estop_restore_pending = true;
+    boot_reason_hold_estop(true);
 }
 
 bool safety_core_s9_evidence_building(void)

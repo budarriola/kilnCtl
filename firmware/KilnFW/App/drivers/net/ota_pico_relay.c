@@ -599,7 +599,7 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
         // Mask is exactly S7 here (every other trip failed above). Success: the update finished; S7 stays latched.
         format_reason(reason, cap,
-                      "ok: Pico rebooted into the new slot; S7 E-stop latch still set (release the E-stop and clear it)");
+                      "ok: Pico updated; S7 E-stop latch still set (release the E-stop and clear it)");
     } else {
         format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
     }

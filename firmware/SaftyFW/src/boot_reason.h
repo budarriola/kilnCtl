@@ -89,6 +89,9 @@ void boot_reason_clear_trip(void);
 #define BOOT_REASON_TRIP_ESTOP_VALUE    8u // safety_trip_t SAFETY_TRIP_ESTOP
 void boot_reason_mark_deliberate_reboot(uint32_t latched_reason);
 
+// While held (S7 restore pending, S7 not yet latched), latch_trip/clear_trip/mark keep flagged S7 in scratch.
+void boot_reason_hold_estop(bool hold);
+
 // Pure decision for main.c: true iff the scratch holds a valid flagged S7 latch from the previous boot (a
 // power cycle fails the magic check, so it is already false; a watchdog/rollback boot does restore).
 bool boot_reason_estop_latched_at_reboot(const saftyfw_boot_reason_t *b);

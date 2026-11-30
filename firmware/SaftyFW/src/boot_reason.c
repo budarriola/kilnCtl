@@ -57,8 +57,20 @@ saftyfw_boot_reason_t boot_reason_get_cached(void)
     return s_cached;
 }
 
+// An S7 restore is pending (safety_core, set from main.c): scratch must keep holding flagged S7 whatever else
+// latches first, is marked at a deliberate reboot, or is cleared, until S7 itself latches.
+static volatile bool s_estop_hold;
+
+void boot_reason_hold_estop(bool hold)
+{
+    s_estop_hold = hold;
+}
+
 void boot_reason_latch_trip(uint32_t trip_reason)
 {
+    if (s_estop_hold) {
+        trip_reason = BOOT_REASON_TRIP_ESTOP_VALUE;
+    }
     // Owner 2026-11-29: an S7 latch is ALWAYS written flagged, so any later reboot (deliberate, crash, watchdog
     // loop, failed-update rollback) restores it. Every operator trip clear wipes it (boot_reason_clear_trip).
     if (trip_reason == BOOT_REASON_TRIP_ESTOP_VALUE) {
@@ -70,6 +82,10 @@ void boot_reason_latch_trip(uint32_t trip_reason)
 
 void boot_reason_clear_trip(void)
 {
+    if (s_estop_hold) {
+        boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
+        return;
+    }
     (void)hal_scratch_clear(SAFTYFW_TRIP_MAGIC_SCRATCH);
 }
 

@@ -330,6 +330,23 @@ static void test_s7_latch_persists_across_deliberate_reboot(void)
     boot_reason_latch_trip(1u | BOOT_REASON_REBOOT_LATCHED_FLAG);
     b = boot_reason_read(false, false);
     TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "flagged non-ESTOP reason never restores");
+    // Restore pending (S7 not yet latched): S6a latching first must not displace the persisted S7.
+    fake_scratch_reset_all();
+    boot_reason_latch_trip(BOOT_REASON_TRIP_ESTOP_VALUE);
+    boot_reason_hold_estop(true);
+    boot_reason_latch_trip(6u); // S6a latched before the restored S7
+    b = boot_reason_read(true, true);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "pending restore: raw watchdog boot after S6a still restores S7");
+    boot_reason_mark_deliberate_reboot(6u);
+    b = boot_reason_read(false, false);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "pending restore: deliberate reboot with S6a still restores S7");
+    boot_reason_clear_trip(); // operator clears S6a before S7 latched
+    b = boot_reason_read(true, true);
+    TEST_CHECK(boot_reason_estop_latched_at_reboot(&b), "pending restore: clearing S6a does not wipe the S7 latch");
+    boot_reason_hold_estop(false); // S7 latched, restore consumed
+    boot_reason_clear_trip();
+    b = boot_reason_read(false, false);
+    TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "after the hold ends an accepted clear wipes S7");
     fake_scratch_reset_all();
     b = boot_reason_read(false, false);
     TEST_CHECK(!boot_reason_estop_latched_at_reboot(&b), "power-on (no magic) does not restore");
