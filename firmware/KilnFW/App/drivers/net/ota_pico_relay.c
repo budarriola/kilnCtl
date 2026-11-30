@@ -419,15 +419,26 @@ static void relay_send_abort(SafetyLinkClass *link)
 #define RELAY_REBOOT_POLL_MS           250u
 #define RELAY_TRIP_CLEAR_SETTLE_MS     35000u // > the 30 s update clear window that starts when the Pico is seen back
 
+// What the ESP can and cannot see of the new slot (2026-11-29 review finding 5): the link carries the Pico's
+// running bootloader slot (pico_active_slot_is_b, read from real flash at ITS boot, so it reflects the slot
+// actually running; the reboot note forgets it until the new boot's Frame A) but NOT the slot's
+// VALID/PENDING_VERIFY state, which the ESP cannot read. "Confirmed" is therefore approximated by: new
+// reboot_seq, slot flipped, then RELAY_READY_MIN_SAMPLES consecutive non-TRIPPED samples spanning
+// >= RELAY_READY_MIN_SPAN_MS (covers the Pico's ~200 ms S6a release debounce) before the window is disarmed.
+#define RELAY_READY_MIN_SAMPLES 3u
+#define RELAY_READY_MIN_SPAN_MS 1000u
+#define RELAY_S6A_ONLY_MASK     0x0020u
+
 static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
 {
     bool profile_running = false;
     bool autotune_running = false;
     relay_authority_heat_run_active(&profile_running, &autotune_running);
     if (profile_running || autotune_running) {
+        *ok = false;
         format_reason(reason, cap,
-                      "ok: image installed, Pico NOT rebooted (a firing or autotune is active); reboot the "
-                      "Pico when idle to start it");
+                      "image installed but the Pico was NOT rebooted (a firing or autotune is active); the "
+                      "update is not finished: retry when idle");
         return;
     }
 
@@ -436,22 +447,41 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     static safety_link_status_t before;
     static safety_link_status_t st;
     memset(&before, 0, sizeof(before));
-    bool have_before = (safety_link_get_status(link, &before) == ESP_OK) && before.link_up;
+    bool read_ok = (safety_link_get_status(link, &before) == ESP_OK);
+    bool have_before = read_ok && before.link_up;
+
+    // A Pico reboot clears every trip latch, so never reboot over a real trip: only the S6a (exactly 0x0020)
+    // the update itself may leave behind is tolerated here.
+    if (read_ok && before.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
+        before.diag_trip_mask != RELAY_S6A_ONLY_MASK) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "image installed but the Pico was NOT rebooted: a trip is latched (reason %u, mask "
+                      "0x%04X) and a reboot would erase it; clear it deliberately, then reboot the Pico",
+                      (unsigned)before.diag_trip_reason, (unsigned)before.diag_trip_mask);
+        return;
+    }
 
     relay_set_percent(95);
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(link);
     safety_link_reboot_outcome_t outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
     uint8_t refusal = 0;
     esp_err_t err = safety_link_send_reboot(link, &outcome, &refusal, NULL, NULL);
-    if (err != ESP_OK || (outcome != SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED &&
-                          outcome != SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
+    // NO_REPLY is "unknown": the Pico often really rebooted and only the reply was lost, so keep the window
+    // armed and watch reboot_seq for the full wait below before deciding.
+    bool maybe_rebooted = (err == ESP_OK) && (outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
+                                              outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID ||
+                                              outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY);
+    if (!maybe_rebooted) {
         safety_link_disarm_update_trip_clear();
+        *ok = false;
         format_reason(reason, cap,
-                      "ok: image installed, Pico NOT rebooted (reboot request outcome %d, reason code %u); "
-                      "reboot the Pico when idle to start it",
+                      "image installed but the Pico was NOT rebooted (reboot request outcome %d, reason code "
+                      "%u); the update is not finished: retry when idle",
                       (int)outcome, (unsigned)refusal);
         return;
     }
+    bool unconfirmed = (outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY);
 
     relay_set_percent(97);
     bool back = false;
@@ -463,7 +493,8 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         if (safety_link_get_status(link, &st) != ESP_OK || !st.link_up || !st.diag_since_reboot) {
             continue;
         }
-        bool rebooted = !have_before || st.pico_reboot_seq != before.pico_reboot_seq;
+        // Without a baseline an unconfirmed (NO_REPLY) request proves nothing, so it can never count as back.
+        bool rebooted = have_before ? (st.pico_reboot_seq != before.pico_reboot_seq) : !unconfirmed;
         if (!rebooted) {
             continue;
         }
@@ -479,11 +510,32 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         break;
     }
 
+    bool stable = false;
     if (back) {
-        // Give the bounded S6a release a chance to land before the window closes; never wait on any other trip.
+        // Give the bounded S6a release a chance to land before the window closes, and require a short run of
+        // consecutive non-TRIPPED samples (the S6a debounce can latch just after the Pico is first seen back).
+        // Stop waiting as soon as any trip other than exactly S6a shows: it is real and never auto-cleared.
         uint32_t t1 = now_ms();
-        while (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
-               (uint32_t)(now_ms() - t1) < RELAY_TRIP_CLEAR_SETTLE_MS) {
+        uint32_t streak = 0;
+        uint32_t streak_t0 = 0;
+        while ((uint32_t)(now_ms() - t1) < RELAY_TRIP_CLEAR_SETTLE_MS) {
+            bool tripped = (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED);
+            if (tripped && st.diag_trip_mask != RELAY_S6A_ONLY_MASK) {
+                break;
+            }
+            if (!tripped && st.link_up) {
+                if (streak == 0) {
+                    streak_t0 = now_ms();
+                }
+                streak++;
+                if (streak >= RELAY_READY_MIN_SAMPLES &&
+                    (uint32_t)(now_ms() - streak_t0) >= RELAY_READY_MIN_SPAN_MS) {
+                    stable = true;
+                    break;
+                }
+            } else {
+                streak = 0;
+            }
             vTaskDelay(pdMS_TO_TICKS(RELAY_REBOOT_POLL_MS));
             (void)safety_link_get_status(link, &st);
         }
@@ -493,8 +545,11 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     if (!back) {
         *ok = false;
         format_reason(reason, cap,
-                      "Pico accepted the reboot but did not report back within %u s; the bootloader rolls "
-                      "back a slot that fails to boot",
+                      unconfirmed
+                          ? "reboot request got no reply and the Pico reported no new boot within %u s; it was "
+                            "probably not rebooted: retry when idle"
+                          : "Pico accepted the reboot but did not report back within %u s; the bootloader rolls "
+                            "back a slot that fails to boot",
                       (unsigned)(RELAY_REBOOT_RETURN_TIMEOUT_MS / 1000u));
     } else if (!slot_flipped) {
         *ok = false;
@@ -502,7 +557,7 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
                       "Pico rebooted but is still on its previous slot (%c): the new image was not booted "
                       "or was rolled back",
                       st.pico_active_slot_is_b ? 'B' : 'A');
-    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask == 0x0020u) {
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask == RELAY_S6A_ONLY_MASK) {
         // The S6a the reboot latched was not released (not attributable, window closed, or the Pico refused):
         // never report the update as ready.
         *ok = false;
@@ -510,9 +565,17 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
                       "Pico updated and rebooted into the new slot but is NOT ready: the main-controller-fault "
                       "trip (S6a, mask 0x0020) is still latched; clear it, then the kiln is ready");
     } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
+        *ok = false;
         format_reason(reason, cap,
-                      "ok: Pico rebooted into the new slot; a trip (reason %u, mask 0x%04X) is still latched",
+                      "Pico rebooted into the new slot but is NOT ready: a trip (reason %u, mask 0x%04X) is "
+                      "latched and is not auto-cleared",
                       (unsigned)st.diag_trip_reason, (unsigned)st.diag_trip_mask);
+    } else if (!stable) {
+        *ok = false;
+        format_reason(reason, cap,
+                      "Pico rebooted into the new slot but did not settle (link not steadily up and untripped) "
+                      "within %u s; not reported ready",
+                      (unsigned)(RELAY_TRIP_CLEAR_SETTLE_MS / 1000u));
     } else {
         format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
     }

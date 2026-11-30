@@ -4262,7 +4262,7 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
 
     /* armed + exact S6a: one CLEAR_TRIP */
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     TEST_CHECK(safety_link_update_trip_clear_armed(), "armed");
     base = s_stub_broadcast_count;
     TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
@@ -4273,7 +4273,7 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
 
     /* armed + S6a plus another latched guard (S1 = bit 0): never */
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     base = s_stub_broadcast_count;
     TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0021u) == base,
                "armed: S6a|S1 (mask 0x0021) is NOT cleared");
@@ -4282,14 +4282,14 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
 
     /* armed + S1 alone / S12-ish other reasons: never */
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     base = s_stub_broadcast_count;
     TEST_CHECK(drive_one_diag_mask_and_service(&link, 1u, 0x0001u) == base, "armed: S1 is NOT cleared");
     TEST_CHECK(drive_one_diag_mask_and_service(&link, 12u, 0x0800u) == base, "armed: reason 12 is NOT cleared");
 
     /* disarm closes an open window */
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     safety_link_disarm_update_trip_clear();
     base = s_stub_broadcast_count;
     TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
@@ -4297,7 +4297,7 @@ static void test_update_clear_arms_and_clears_only_exact_s6a(void)
 
     /* window expiry */
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     safety_note_pico_reboot_locked(&link);
     s_fake_tick_count += SAFETY_LINK_BOOT_CLEAN_WINDOW_MS + 1u;
     base = s_stub_broadcast_count;
@@ -4313,7 +4313,7 @@ static void test_update_clear_attribution_and_slow_return(void)
     /* unrelated own fault rose and fell after arm, before the reboot: never cleared */
     fake_time_reset_all();
     SafetyLinkClass link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     s_fake_tick_count += 100u;
     TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_MANUAL, true) == ESP_OK, "assert");
     fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
@@ -4329,7 +4329,7 @@ static void test_update_clear_attribution_and_slow_return(void)
     /* slow return: reboot seen 80 s after arm, DIAG at 100 s still clears */
     fake_time_reset_all();
     link = boot_clear_test_setup();
-    safety_link_arm_update_trip_clear();
+    safety_link_arm_update_trip_clear(&link);
     s_fake_tick_count += 80u * 1000u;
     safety_note_pico_reboot_locked(&link);
     s_fake_tick_count += 20u * 1000u; /* past the 90 s arm window, inside 30 s of the Pico being seen back */
@@ -4343,6 +4343,48 @@ static void test_update_clear_attribution_and_slow_return(void)
     link.cached.pico_active_slot_is_b = true;
     safety_note_pico_reboot_locked(&link);
     TEST_CHECK(!link.cached.pico_active_slot_known, "reboot note clears pico_active_slot_known");
+}
+
+static void test_update_clear_safety_link_rise_before_return_tolerated(void)
+{
+    TEST_SECTION("update-reboot trip clear -- the update's own SAFETY_LINK source rise between arm and the Pico "
+                 "return does not close the window; the same source rising AFTER the Pico is back, or any "
+                 "other source, still does");
+
+    /* SAFETY_LINK rises (link drops during the reboot) before the Pico is back: still cleared */
+    fake_time_reset_all();
+    SafetyLinkClass link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    s_fake_tick_count += 100u;
+    link.peer_version_known = false;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, true) == ESP_OK, "assert link");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, false) == ESP_OK, "release link");
+    s_fake_tick_count += 500u;
+    safety_note_pico_reboot_locked(&link);
+    link.peer_version_known = true;
+    TEST_CHECK(link.fault_sources == 0u, "fault sources clear before the Pico returns");
+    TEST_CHECK(safety_link_update_trip_clear_armed(), "update window still armed before the Pico returns");
+    unsigned base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base + 1u,
+               "SAFETY_LINK rise before the Pico returned does not close the update window");
+
+    /* SAFETY_LINK rises again after the Pico is back: closed for good */
+    fake_time_reset_all();
+    link = boot_clear_test_setup();
+    safety_link_arm_update_trip_clear(&link);
+    safety_note_pico_reboot_locked(&link);
+    link.peer_version_known = true;
+    base = s_stub_broadcast_count;
+    (void)drive_one_diag_mask_and_service(&link, 1u, 0x0001u); /* DIAG seen with the Pico back: stamps the return */
+    s_fake_tick_count += 100u;
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, true) == ESP_OK, "assert link");
+    fake_time_advance_us((uint64_t)(SAFETY_FAULT_MIN_HOLD_MS + 1u) * 1000u);
+    TEST_CHECK(safety_link_set_fault_source(&link, SAFETY_FAULT_SRC_SAFETY_LINK, false) == ESP_OK, "release link");
+    s_fake_tick_count += 500u;
+    base = s_stub_broadcast_count;
+    TEST_CHECK(drive_one_diag_mask_and_service(&link, SAFETY_LINK_TRIP_REASON_MAIN_FAULT, 0x0020u) == base,
+               "SAFETY_LINK rise after the Pico returned closes the window");
 }
 
 static void test_fault_edge_uninitialized_link_refuses(void)
@@ -4552,6 +4594,7 @@ int main(void)
     test_boot_clear_stops_after_own_fault_source_rises();
     test_update_clear_arms_and_clears_only_exact_s6a();
     test_update_clear_attribution_and_slow_return();
+    test_update_clear_safety_link_rise_before_return_tolerated();
     test_low1_pico_reboot_forgets_cached_diag_trip_seq();
     test_low2_boot_clear_waits_for_trip_seq_diag_on_v17_peer();
     test_diag_reannounce_is_bounded();

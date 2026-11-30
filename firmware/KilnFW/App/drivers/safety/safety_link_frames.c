@@ -1186,6 +1186,11 @@ static uint32_t s_boot_clean_deadline_ms = 0;
 static bool s_update_mode = false;
 static bool s_update_reboot_seen = false;
 static uint32_t s_update_arm_ms = 0;
+/* The Pico is "seen back" once its reboot was noted AND its FW_VERSION is known again. Until then the link going
+ * stale (SAFETY_FAULT_SRC_SAFETY_LINK, which the update's own reboot raises) is expected and must not close the
+ * window; a SAFETY_LINK rise after that point still does. s_update_back_ms stamps the moment it was seen. */
+static bool s_update_back = false;
+static uint32_t s_update_back_ms = 0;
 
 static void safety_update_clear_note_reboot(void)
 {
@@ -1213,11 +1218,34 @@ static bool safety_boot_clear_fault_rose_since_locked(const SafetyLinkClass *lin
     return false;
 }
 
+/* Update-window variant: any source rise since arm closes the window, EXCEPT the SAFETY_LINK source's own rise
+ * before the Pico was seen back (the update's own reboot drops the link). Caller holds state_lock. */
+static bool safety_update_fault_rose_since_arm_locked(const SafetyLinkClass *link)
+{
+    for (uint8_t b = 0; b < SAFETY_LINK_FAULT_SRC_BIT_COUNT; b++) {
+        if (!link->fault_edge_last_rising_valid[b]) {
+            continue;
+        }
+        uint32_t since = s_update_arm_ms;
+        if (((1u << b) & (uint32_t)SAFETY_FAULT_SRC_SAFETY_LINK) != 0u) {
+            if (!s_update_back) {
+                continue; /* expected: the Pico is rebooting */
+            }
+            since = s_update_back_ms;
+        }
+        if ((int32_t)(link->fault_edge_last_rising_uptime_ms[b] - since) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void safety_link_mark_boot_clean(void)
 {
     s_boot_clean = true;
     s_update_mode = false;
     s_update_reboot_seen = false;
+    s_update_back = false;
     s_boot_clear_attempts = 0;
     s_boot_clear_last_attempt_tick_ms = 0;
     s_boot_clean_deadline_ms =
@@ -1230,14 +1258,23 @@ void safety_link_mark_boot_clean(void)
  * reboot this code is about to initiate may leave latched (the ESP link goes quiet while the Pico restarts).
  * ota_pico_relay.c arms it immediately before SAFETY_CMD_REBOOT, only after its no-firing/relays-off gate, and
  * disarms it before releasing the cross-processor update mutex, so the window never outlives the update. */
-void safety_link_arm_update_trip_clear(void)
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
 {
-    safety_link_mark_boot_clean();
+    /* Atomic w.r.t. the other core: every field is written under state_lock and s_boot_clean (the gate every
+     * reader checks first) is set LAST, so a reader never sees the window open without update mode. */
     uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    bool locked = link && link->state_lock && safety_lock(link);
     s_update_mode = true;
     s_update_reboot_seen = false;
+    s_update_back = false;
     s_update_arm_ms = now;
+    s_boot_clear_attempts = 0;
+    s_boot_clear_last_attempt_tick_ms = 0;
     s_boot_clean_deadline_ms = now + SAFETY_LINK_UPDATE_CLEAN_ARM_WINDOW_MS;
+    s_boot_clean = true;
+    if (locked) {
+        safety_unlock(link);
+    }
 }
 
 void safety_link_disarm_update_trip_clear(void)
@@ -1348,13 +1385,17 @@ bool safety_apply_diag(SafetyLinkClass *link, const uart_proto_message_t *msg)
     bool want_boot_clear = false;
     if (s_boot_clean) {
         uint32_t now = (uint32_t)(xTaskGetTickCount() * (TickType_t)portTICK_PERIOD_MS);
+        if (s_update_mode && s_update_reboot_seen && !s_update_back && link->peer_version_known) {
+            s_update_back = true; /* Pico seen back: SAFETY_LINK rises before this instant are the reboot's own */
+            s_update_back_ms = now;
+        }
         if ((int32_t)(s_boot_clean_deadline_ms - now) <= 0) {
             /* Window has passed -- never eligible again this boot, whether
              * or not an attempt ever succeeded. See s_boot_clean's own doc
              * comment above for the "hours later" real-trip scenario this
              * closes. */
             s_boot_clean = false;
-        } else if (s_update_mode && safety_boot_clear_fault_rose_since_locked(link, s_update_arm_ms)) {
+        } else if (s_update_mode && safety_update_fault_rose_since_arm_locked(link)) {
             /* Update window: this board's own fault source rose since arm, so any S6a now is not (only) the
              * update reboot's. Close for good; a real trip must never auto-clear. */
             s_boot_clean = false;

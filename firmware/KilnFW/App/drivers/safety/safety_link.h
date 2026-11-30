@@ -2070,7 +2070,7 @@ void safety_link_mark_boot_clean(void);
 /* Update-reboot variant of the above (owner 2026-11-29): arm/disarm the same bounded S6a-only (mask exactly
  * 0x0020) clear window around the Pico reboot ota_pico_relay.c initiates after a successful Pico update.
  * See safety_link_frames.c for the full bounds. _armed() is true while a window is open (test/diagnostic). */
-void safety_link_arm_update_trip_clear(void);
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link);
 void safety_link_disarm_update_trip_clear(void);
 bool safety_link_update_trip_clear_armed(void);
 

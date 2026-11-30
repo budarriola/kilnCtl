@@ -156,8 +156,9 @@ static int g_fake_arm_calls = 0;
 static int g_fake_disarm_calls = 0;
 static bool g_fake_armed = false;
 static bool g_fake_armed_during_reboot = false;
-void safety_link_arm_update_trip_clear(void)
+void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
 {
+    (void)link;
     g_fake_arm_calls++;
     g_fake_armed = true;
 }
@@ -172,6 +173,11 @@ static int g_fake_reboot_calls = 0;
 static esp_err_t g_fake_reboot_err = ESP_OK;
 static safety_link_reboot_outcome_t g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
 static bool g_fake_rebooted = false;
+// NO_REPLY outcome where the Pico nevertheless really rebooted (reply lost).
+static bool g_fake_noreply_really_rebooted = false;
+// First N post-reboot status reads report an S6a trip (0x0020), then the clean status_after.
+static int g_fake_s6a_polls = 0;
+static uint32_t g_fake_ticks_at_reboot = 0;
 // Status before the reboot request, and what the link reports once the Pico "came back".
 static safety_link_status_t g_fake_status_before;
 static safety_link_status_t g_fake_status_after;
@@ -200,6 +206,7 @@ esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outc
     (void)b;
     g_fake_reboot_calls++;
     g_fake_armed_during_reboot = g_fake_armed;
+    g_fake_ticks_at_reboot = g_ota_pico_relay_fake_ticks;
     if (outcome) {
         *outcome = g_fake_reboot_outcome;
     }
@@ -208,6 +215,10 @@ esp_err_t safety_link_send_reboot(SafetyLinkClass *link, safety_link_reboot_outc
     }
     if (g_fake_reboot_err == ESP_OK && (g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED ||
                                         g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_CONFIRMED_BY_BOOT_ID)) {
+        g_fake_rebooted = true;
+    }
+    if (g_fake_reboot_err == ESP_OK && g_fake_reboot_outcome == SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY &&
+        g_fake_noreply_really_rebooted) {
         g_fake_rebooted = true;
     }
     return g_fake_reboot_err;
@@ -222,6 +233,12 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
         *out = g_fake_status_after;
         out->pico_active_slot_known = false;
         out->pico_active_slot_is_b = g_fake_status_before.pico_active_slot_is_b; // stale value if wrongly used
+    } else if (g_fake_rebooted && g_fake_comes_back && g_fake_s6a_polls > 0) {
+        g_fake_s6a_polls--;
+        *out = g_fake_status_after;
+        out->diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+        out->diag_trip_reason = 6;
+        out->diag_trip_mask = 0x0020;
     } else if (g_fake_rebooted) {
         *out = g_fake_comes_back ? g_fake_status_after : g_fake_status_before;
     } else {
@@ -242,6 +259,8 @@ static void fake_reboot_reset(void)
     g_fake_reboot_err = ESP_OK;
     g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_ACCEPTED;
     g_fake_rebooted = false;
+    g_fake_noreply_really_rebooted = false;
+    g_fake_s6a_polls = 0;
     g_fake_comes_back = true;
     g_fake_after_unknown_slot_polls = 0;
     memset(&g_fake_status_before, 0, sizeof(g_fake_status_before));
@@ -538,7 +557,7 @@ static void test_reboot_skipped_while_firing(void)
     run_happy_relay();
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
-    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED); // finding 3: never "ok" when the Pico was not rebooted
     CHECK(g_fake_reboot_calls == 0);
     CHECK(g_fake_arm_calls == 0);
     CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
@@ -557,7 +576,7 @@ static void test_reboot_refused_not_failure_and_disarms(void)
     run_happy_relay();
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
-    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
     CHECK(strstr(st.last_error, "NOT rebooted") != NULL);
     CHECK(g_fake_arm_calls == 1 && g_fake_disarm_calls == 1);
     CHECK(!g_fake_armed);
@@ -637,8 +656,98 @@ static void test_reboot_reports_still_latched_trip(void)
     run_happy_relay();
     ota_pico_relay_status_t st;
     ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED); // finding 6: a real trip is never "ok"
+    CHECK(strstr(st.last_error, "latched") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+// Finding 2: a latched real trip before the reboot refuses it (a Pico reboot would erase the latch).
+static void test_reboot_refused_over_latched_trip(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 1;
+    g_fake_status_before.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(g_fake_reboot_calls == 0);
+    CHECK(g_fake_arm_calls == 0);
+    CHECK(strstr(st.last_error, "0x0001") != NULL);
+
+    // S6a plus another guard is still a real trip.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 6;
+    g_fake_status_before.diag_trip_mask = 0x0021;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+
+    // Exactly S6a (the update's own leftover) does not block the reboot.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 6;
+    g_fake_status_before.diag_trip_mask = 0x0020;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 1);
+}
+
+// Finding 3: NO_REPLY keeps the window armed and watches reboot_seq; the Pico often rebooted anyway.
+static void test_reboot_no_reply_but_rebooted_is_ready(void)
+{
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    g_fake_noreply_really_rebooted = true;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
     CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
-    CHECK(strstr(st.last_error, "still latched") != NULL);
+    CHECK(g_fake_armed_during_reboot);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+static void test_reboot_no_reply_not_rebooted_fails(void)
+{
+    test_reset_relay_state();
+    g_fake_reboot_outcome = SAFETY_LINK_REBOOT_OUTCOME_NO_REPLY;
+    g_fake_noreply_really_rebooted = false;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "no reply") != NULL);
+    CHECK((uint32_t)(g_ota_pico_relay_fake_ticks - g_fake_ticks_at_reboot) >= 60000u); // watched the whole return window
+    CHECK(!g_fake_armed);
+}
+
+// Finding 5: the S6a that latches just after the Pico is first seen back is waited out, then a short
+// untripped run is required before the window closes.
+static void test_reboot_late_s6a_then_clean_is_ready(void)
+{
+    test_reset_relay_state();
+    g_fake_s6a_polls = 6; // S6a visible for the first several samples after the reboot
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);
+    CHECK(strstr(st.last_error, "and is ready") != NULL);
+    CHECK(!g_fake_armed);
+}
+
+// Finding 6: a non-S6a trip stops the settle wait immediately instead of waiting out 35 s.
+static void test_reboot_real_trip_does_not_wait_full_settle(void)
+{
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0001;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK((uint32_t)(g_ota_pico_relay_fake_ticks - g_fake_ticks_at_reboot) < 20000u);
     CHECK(!g_fake_armed);
 }
 
@@ -1181,6 +1290,11 @@ int main(void)
     test_reboot_s6a_still_latched_not_ok();
     test_progress_is_monotonic_and_task_registered();
     test_reboot_reports_still_latched_trip();
+    test_reboot_refused_over_latched_trip();
+    test_reboot_no_reply_but_rebooted_is_ready();
+    test_reboot_no_reply_not_rebooted_fails();
+    test_reboot_late_s6a_then_clean_is_ready();
+    test_reboot_real_trip_does_not_wait_full_settle();
     test_begin_timeout();
     test_begin_refused_crc_mismatch();
     test_begin_failed();
