@@ -429,6 +429,21 @@ static void relay_send_abort(SafetyLinkClass *link)
 #define RELAY_READY_MIN_SAMPLES 3u
 #define RELAY_READY_MIN_SPAN_MS 1000u
 #define RELAY_S6A_ONLY_MASK     0x0020u
+#define RELAY_S7_ONLY_MASK      0x0080u // E-stop pressed (owner 2026-11-29: an update completes with it pressed)
+
+// Pico trip masks an update may run over: none, S6a alone (the update's own reboot leftover) or S7 alone/with
+// S6a (E-stop pressed; the Pico re-latches S7 from the live GPIO9 level after its reboot and itself refuses
+// the reboot if the E-stop was released meanwhile). Any other bit is a real trip a reboot would erase.
+static bool relay_trip_mask_updatable(uint16_t mask)
+{
+    return mask == 0u || mask == RELAY_S6A_ONLY_MASK ||
+           ((mask & RELAY_S7_ONLY_MASK) != 0u && (mask & ~(uint32_t)(RELAY_S7_ONLY_MASK | RELAY_S6A_ONLY_MASK)) == 0u);
+}
+
+bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask)
+{
+    return trip_mask == 0u || (trip_mask != RELAY_S6A_ONLY_MASK && relay_trip_mask_updatable(trip_mask));
+}
 
 static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *reason, size_t cap)
 {
@@ -454,7 +469,7 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
     // A Pico reboot clears every trip latch, so never reboot over a real trip: only the S6a (exactly 0x0020)
     // the update itself may leave behind is tolerated here.
     if (read_ok && before.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
-        before.diag_trip_mask != RELAY_S6A_ONLY_MASK) {
+        !relay_trip_mask_updatable(before.diag_trip_mask)) {
         *ok = false;
         format_reason(reason, cap,
                       "image installed but the Pico was NOT rebooted: a trip is latched (reason %u, mask "
@@ -521,10 +536,11 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         uint32_t streak_t0 = 0;
         while ((uint32_t)(now_ms() - t1) < RELAY_TRIP_CLEAR_SETTLE_MS) {
             bool tripped = (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED);
-            if (tripped && st.diag_trip_mask != RELAY_S6A_ONLY_MASK) {
+            if (tripped && st.diag_trip_mask != RELAY_S6A_ONLY_MASK && st.diag_trip_mask != RELAY_S7_ONLY_MASK) {
                 break;
             }
-            if (!tripped && st.link_up) {
+            // S7 alone (E-stop pressed) is a settled state, never auto-cleared and never waited out.
+            if ((!tripped || st.diag_trip_mask == RELAY_S7_ONLY_MASK) && st.link_up) {
                 if (streak == 0) {
                     streak_t0 = now_ms();
                 }
@@ -565,7 +581,7 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
         format_reason(reason, cap,
                       "Pico updated and rebooted into the new slot but is NOT ready: the main-controller-fault "
                       "trip (S6a, mask 0x0020) is still latched; clear it, then the kiln is ready");
-    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED && st.diag_trip_mask != RELAY_S7_ONLY_MASK) {
         *ok = false;
         format_reason(reason, cap,
                       "Pico rebooted into the new slot but is NOT ready: a trip (reason %u, mask 0x%04X) is "
@@ -577,6 +593,9 @@ static void relay_reboot_into_new_slot(SafetyLinkClass *link, bool *ok, char *re
                       "Pico rebooted into the new slot but did not settle (link not steadily up and untripped) "
                       "within %u s; not reported ready",
                       (unsigned)(RELAY_TRIP_CLEAR_SETTLE_MS / 1000u));
+    } else if (st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED) {
+        // Mask is exactly S7 here (every other trip failed above). Success: the update finished; S7 stays latched.
+        format_reason(reason, cap, "ok: Pico rebooted into the new slot; E-stop is pressed (S7 latched)");
     } else {
         format_reason(reason, cap, "ok: Pico rebooted into the new slot and is ready");
     }

@@ -87,6 +87,7 @@
 #include "watchdog_task.h"
 
 #include "current_task.h"
+#include "discrete_task.h" // discrete_task_estop_pressed(): live E-stop level for the update trip gates
 #include "link_frame.h"
 #include "link_task.h"
 #include "log_task.h" // persist/logging audit (2026-09-06): update_task_persist_metadata()
@@ -943,7 +944,9 @@ static void update_task_gather_preconditions(update_preconditions_t *out)
      * local that nothing downstream ever read -- this function only needs
      * trip_reason, so pass NULL rather than carry a dead variable. */
     safety_core_get_diag_status(&trip_reason, NULL, &diag_state, NULL);
-    out->no_trip_pending = (trip_reason == SAFETY_TRIP_NONE);
+    /* Owner 2026-11-29: update with the E-stop pressed. S7 alone (E-stop still pressed) is not a pending trip. */
+    out->no_trip_pending = update_task_begin_trip_gate_ok(link_frame_trip_mask_for_reason(trip_reason),
+                                                          discrete_task_estop_pressed());
 
     thermo_snapshot_t th;
     bool th_present = thermo_task_get_snapshot(&th);
@@ -1535,9 +1538,10 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     // Guard audit 2026-10-14 A1: also refuse while S9 TRIP_INEFFECTIVE is latched.
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
-    if (!update_task_rollback_gate_decide(relay_energized, latched == SAFETY_TRIP_INEFFECTIVE,
-                                          link_frame_trip_mask_for_reason(latched), out_reason,
-                                          out_reason_code)) {
+    if (!update_task_rollback_gate_decide_estop(relay_energized, latched == SAFETY_TRIP_INEFFECTIVE,
+                                                link_frame_trip_mask_for_reason(latched),
+                                                discrete_task_estop_pressed(), out_reason,
+                                                out_reason_code)) {
         return false;
     }
 
@@ -1673,10 +1677,11 @@ bool update_task_reboot_allowed(const char **out_reason, uint8_t *out_reason_cod
     // accepting costs a half-written firmware slot.
     safety_trip_t latched = SAFETY_TRIP_NONE;
     safety_core_get_diag_status(&latched, NULL, NULL, NULL);
-    return update_task_reboot_policy_decide(relay_energized, update_task_transfer_active(),
-                                            latched == SAFETY_TRIP_INEFFECTIVE,
-                                            link_frame_trip_mask_for_reason(latched), out_reason,
-                                            out_reason_code);
+    return update_task_reboot_policy_decide_estop(relay_energized, update_task_transfer_active(),
+                                                  latched == SAFETY_TRIP_INEFFECTIVE,
+                                                  link_frame_trip_mask_for_reason(latched),
+                                                  discrete_task_estop_pressed(), out_reason,
+                                                  out_reason_code);
 }
 
 void update_task_reboot_now(void)

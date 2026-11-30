@@ -697,6 +697,54 @@ static void test_reboot_refused_over_latched_trip(void)
     CHECK(g_fake_reboot_calls == 1);
 }
 
+// Owner 2026-11-29: an update must complete with the E-stop pressed (S7, mask 0x0080, latched).
+static void test_estop_pressed_update_succeeds(void)
+{
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0080;
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 8;
+    g_fake_status_after.diag_trip_mask = 0x0080;
+    run_happy_relay();
+    ota_pico_relay_status_t st;
+    ota_pico_relay_get_status(&st);
+    CHECK(g_fake_reboot_calls == 1);                 // S7 before does not refuse the reboot
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_DONE);    // S7-only after the flip is success
+    CHECK(strstr(st.last_error, "E-stop is pressed (S7 latched)") != NULL);
+    CHECK(!g_fake_armed);
+
+    // S7 combined with another real trip bit before the reboot is still refused.
+    test_reset_relay_state();
+    g_fake_status_before.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_before.diag_trip_reason = 8;
+    g_fake_status_before.diag_trip_mask = 0x0081;
+    run_happy_relay();
+    CHECK(g_fake_reboot_calls == 0);
+
+    // After the reboot a trip that is not exactly S7 (here S7|S1) is a failure, never success.
+    test_reset_relay_state();
+    g_fake_status_after.diag_state = SAFETY_LINK_DIAG_STATE_TRIPPED;
+    g_fake_status_after.diag_trip_reason = 1;
+    g_fake_status_after.diag_trip_mask = 0x0081;
+    run_happy_relay();
+    ota_pico_relay_get_status(&st);
+    CHECK(st.phase == OTA_PICO_RELAY_PHASE_FAILED);
+    CHECK(strstr(st.last_error, "NOT ready") != NULL);
+}
+
+static void test_trip_mask_allows_begin(void)
+{
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x0000));
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x0080));
+    CHECK(ota_pico_relay_trip_mask_allows_begin(0x00A0));
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0020)); // Pico BEGIN refuses S6a alone: stand down, no budget
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0001));
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0081));
+    CHECK(!ota_pico_relay_trip_mask_allows_begin(0x0880));
+}
+
 // Finding 3: NO_REPLY keeps the window armed and watches reboot_seq; the Pico often rebooted anyway.
 static void test_reboot_no_reply_but_rebooted_is_ready(void)
 {
@@ -1295,6 +1343,8 @@ int main(void)
     test_progress_is_monotonic_and_task_registered();
     test_reboot_reports_still_latched_trip();
     test_reboot_refused_over_latched_trip();
+    test_estop_pressed_update_succeeds();
+    test_trip_mask_allows_begin();
     test_reboot_no_reply_but_rebooted_is_ready();
     test_reboot_no_reply_not_rebooted_fails();
     test_reboot_late_s6a_then_clean_is_ready();

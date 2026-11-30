@@ -219,8 +219,75 @@ static void test_latched_trip_mask_gate(void)
                "trip refusal precedes TRANSFER_ACTIVE");
 }
 
+static void test_estop_update_gates(void)
+{
+    TEST_SECTION("E-stop update (owner 2026-11-29): S7 latch accepted only while pressed, never other bits");
+    const char *reason = NULL;
+    uint8_t code = 0xFF;
+
+    TEST_CHECK(update_task_estop_latch_updatable(0x0080, true), "S7 alone + pressed -> updatable");
+    TEST_CHECK(update_task_estop_latch_updatable(0x00A0, true), "S7|S6a + pressed -> updatable");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0080, false),
+               "S7 latched but E-stop released -> NOT updatable (S7 is not persisted, a reboot would erase it)");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0020, true), "S6a alone is not an S7 latch");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0000, true), "no trip is not an S7 latch");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0081, true), "S7|S1 refused");
+    TEST_CHECK(!update_task_estop_latch_updatable(0x0880, true), "S7|S12 refused");
+
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0000, false), "BEGIN: nothing latched ok");
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x0080, true), "BEGIN: S7 + pressed ok");
+    TEST_CHECK(update_task_begin_trip_gate_ok(0x00A0, true), "BEGIN: S7|S6a + pressed ok");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0080, false), "BEGIN: S7 + released refused");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0020, true), "BEGIN: S6a alone still refused (unchanged)");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0001, true), "BEGIN: S1 refused even with E-stop pressed");
+    TEST_CHECK(!update_task_begin_trip_gate_ok(0x0800, true), "BEGIN: S12 refused even with E-stop pressed");
+
+    TEST_CHECK(update_task_reboot_policy_decide_estop(false, false, false, 0x0080, true, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_NONE,
+               "reboot: S7 + pressed allowed");
+    TEST_CHECK(update_task_reboot_policy_decide_estop(false, false, false, 0x00A0, true, NULL, NULL),
+               "reboot: S7|S6a + pressed allowed");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0080, false, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_UNKNOWN,
+               "reboot: S7 + released refused (would erase the latch)");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0081, true, NULL, NULL),
+               "reboot: S7|S1 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0880, true, NULL, NULL),
+               "reboot: S7|S12 refused");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, false, false, 0x0001, true, NULL, NULL),
+               "reboot: S1 refused with E-stop pressed");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(true, false, false, 0x0080, true, NULL, &code) &&
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_ARMED,
+               "reboot: ARMED still refuses with S7");
+    TEST_CHECK(!update_task_reboot_policy_decide_estop(false, true, false, 0x0080, true, NULL, &code) &&
+                   code == (uint8_t)KILNLINK_REBOOT_RESULT_REASON_TRANSFER_ACTIVE,
+               "reboot: transfer still refuses with S7");
+    TEST_CHECK(!update_task_reboot_policy_decide(false, false, false, 0x0080, NULL, NULL),
+               "legacy reboot entry point (estop_pressed=false) refuses S7");
+
+    code = 0xFF;
+    TEST_CHECK(update_task_rollback_gate_decide_estop(false, false, 0x0080, true, &reason, &code),
+               "rollback: S7 + pressed allowed");
+    TEST_CHECK(update_task_rollback_gate_decide_estop(false, false, 0x00A0, true, NULL, NULL),
+               "rollback: S7|S6a + pressed allowed");
+    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0080, false, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
+               "rollback: S7 + released refused");
+    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0081, true, NULL, NULL),
+               "rollback: S7|S1 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, false, 0x0880, true, NULL, NULL),
+               "rollback: S7|S12 refused");
+    TEST_CHECK(!update_task_rollback_gate_decide_estop(true, false, 0x0080, true, NULL, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
+               "rollback: ARMED still refuses with S7");
+    TEST_CHECK(!update_task_rollback_gate_decide_estop(false, true, 0x0080, true, NULL, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
+               "rollback: S9 still refuses with S7");
+}
+
 void run_test_update_task_reboot_policy(void)
 {
+    test_estop_update_gates();
     test_latched_trip_mask_gate();
     test_rollback_latched_trip_gate();
     test_neither_armed_nor_transfer_allows();

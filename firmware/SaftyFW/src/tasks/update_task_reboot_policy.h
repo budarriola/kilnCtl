@@ -34,6 +34,27 @@
 extern "C" {
 #endif
 
+#define UPDATE_TASK_TRIP_MASK_S6A       0x0020u // wire trip_mask bit for S6a MAIN_FAULT (1 << (6-1))
+#define UPDATE_TASK_TRIP_MASK_S7_ESTOP  0x0080u // wire trip_mask bit for S7 ESTOP (1 << (8-1))
+
+// Owner 2026-11-29: an update must complete with the E-stop pressed. S7 is NOT persisted: it re-latches from the
+// live debounced GPIO9 level on the first guard tick after boot, so a reboot keeps it ONLY while the E-stop is
+// still pressed. True iff S7 is among the latched bits, every latched bit is within {S7, S6a}, and the E-stop
+// is still pressed. Any other bit, or a released E-stop (a reboot would erase the latch), is false.
+bool update_task_estop_latch_updatable(uint16_t latched_trip_mask, bool estop_pressed);
+
+// UPDATE_BEGIN's trip precondition: no trip latched, or the E-stop latch per the rule above.
+bool update_task_begin_trip_gate_ok(uint16_t latched_trip_mask, bool estop_pressed);
+
+// Same as update_task_reboot_policy_decide()/update_task_rollback_gate_decide() below (which pass
+// estop_pressed=false), plus the live E-stop level. update_task.c uses these.
+bool update_task_reboot_policy_decide_estop(bool relay_energized, bool transfer_active, bool trip_ineffective,
+                                             uint16_t latched_trip_mask, bool estop_pressed,
+                                             const char **out_reason, uint8_t *out_reason_code);
+bool update_task_rollback_gate_decide_estop(bool relay_energized, bool trip_ineffective,
+                                             uint16_t latched_trip_mask, bool estop_pressed,
+                                             const char **out_reason, uint8_t *out_reason_code);
+
 // The whole of update_task_reboot_allowed()'s decision, as a pure function
 // of its two live inputs:
 //

@@ -182,6 +182,12 @@ bool ota_pico_relay_start(SafetyLinkClass *link, uint32_t image_length, uint32_t
 // uses instead.
 void ota_pico_relay_get_status(ota_pico_relay_status_t *out);
 
+// True when the Pico's UPDATE_BEGIN would not refuse for a latched trip: no trip, or S7 (E-stop pressed; owner
+// 2026-11-29, update with the E-stop pressed) alone or with S6a. Any other latched bit refuses TRIP_PENDING,
+// and the auto-update path must stand down BEFORE it records an attempt (a refusal for a trip that is not the
+// update's own must not spend pico_update_attempts budget). Pure.
+bool ota_pico_relay_trip_mask_allows_begin(uint16_t trip_mask);
+
 #ifdef __cplusplus
 }
 #endif

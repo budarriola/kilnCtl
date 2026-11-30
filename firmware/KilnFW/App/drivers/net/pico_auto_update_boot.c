@@ -125,6 +125,22 @@ static bool attempt_update_acquire(void)
         return false;
     }
 
+    /* Owner 2026-11-29 (update with the E-stop pressed): the Pico refuses UPDATE_BEGIN (TRIP_PENDING) while any
+     * trip other than S7 is latched. That refusal is not the update's fault, so stand down BEFORE
+     * attempt_update_staged_locked() records an attempt: it must not spend budget. Retried at next boot. */
+    {
+        safety_link_status_t trip_st;
+        memset(&trip_st, 0, sizeof(trip_st));
+        if (safety_link_get_status(s_link, &trip_st) == ESP_OK && trip_st.link_up &&
+            trip_st.diag_state == SAFETY_LINK_DIAG_STATE_TRIPPED &&
+            !ota_pico_relay_trip_mask_allows_begin(trip_st.diag_trip_mask)) {
+            ESP_LOGW(TAG, "update attempt stood down: a Pico trip is latched (reason %u, mask 0x%04X); no attempt "
+                          "budget spent",
+                     (unsigned)trip_st.diag_trip_reason, (unsigned)trip_st.diag_trip_mask);
+            return false;
+        }
+    }
+
     if (!ota_http_update_try_begin(OTA_HTTP_CONTEXT_PICO)) {
         ESP_LOGW(TAG, "update attempt stood down: an update is already in progress");
         return false;
