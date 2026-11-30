@@ -372,6 +372,32 @@ static char *estop_wiring_body(const char *text, const char *sig)
     return body;
 }
 
+static const char *SAFETY_CORE_CANDIDATES[] = {
+    "../src/tasks/safety_core.c",
+    "src/tasks/safety_core.c",
+    "firmware/SaftyFW/src/tasks/safety_core.c",
+};
+
+static void test_pending_restore_holds_scratch(void)
+{
+    TEST_SECTION("a pending S7 restore holds flagged S7 in scratch until S7 latches");
+    char *text = read_file_any(SAFETY_CORE_CANDIDATES, 3);
+    TEST_CHECK(text != NULL, "safety_core.c readable");
+    if (!text) {
+        return;
+    }
+    strip_comments(text);
+    char *set = estop_wiring_body(text, "void safety_core_restore_estop_latch(");
+    char *con = estop_wiring_body(text, "safety_core_restore_consume_if_latched(");
+    TEST_CHECK(set && strstr(set, "boot_reason_hold_estop(true)") != NULL,
+               "restore_estop_latch() arms the boot_reason hold");
+    TEST_CHECK(con && strstr(con, "boot_reason_hold_estop(false)") != NULL,
+               "consume releases the hold only once S7 has latched");
+    free(set);
+    free(con);
+    free(text);
+}
+
 static void test_estop_update_gates_pass_live_level(void)
 {
     TEST_SECTION("update gates take discrete_task_estop_pressed() (not a constant), S9 evidence, S7 persistence");
@@ -439,6 +465,7 @@ static void test_estop_update_gates_pass_live_level(void)
 
 void run_test_reboot_in_place_wiring(void)
 {
+    test_pending_restore_holds_scratch();
     test_estop_update_gates_pass_live_level();
     test_reboot_now_touches_no_configuration();
     test_reboot_allowed_is_the_armed_gate_only();
