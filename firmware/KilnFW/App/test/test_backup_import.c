@@ -1015,9 +1015,10 @@ bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 static bool s_j7_peer_ok = true;
 bool zones_config_json_j7_peer_ok_for_mask(uint8_t thermo_mask) { (void)thermo_mask; return s_j7_peer_ok; }
 
+static int s_thermo_mask_unreadable_zone = -1; /* >= 0: the getter fails for that zone (unreadable live mask) */
 bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 {
-    if (!out_mask || zone_index >= STUB_ZONE_COUNT) {
+    if (!out_mask || zone_index >= STUB_ZONE_COUNT || (int)zone_index == s_thermo_mask_unreadable_zone) {
         return false;
     }
     *out_mask = s_writes[zone_index].thermo_mask;
@@ -8648,6 +8649,23 @@ static void test_backup_import_tc_less_zone_refusals(void)
         TEST_CHECK(ok, "zone with no thermo_mask in the backup keeps the live mask: rule accepted");
         TEST_CHECK(g_profile_save_calls == 1, "profile committed");
     }
+
+    /* unreadable live mask + absent in the backup: unknown counts as "has a TC", never a false refusal. */
+    reset_stub_state();
+    aux_bk_fresh();
+    g_profile_save_calls = 0;
+    g_profile_save_refusals = 0;
+    s_thermo_mask_unreadable_zone = 1;
+    {
+        char zones[512];
+        snprintf(zones, sizeof(zones), "%s,%s", zone0, zone1_nomask);
+        err[0] = '\0';
+        bool ok = test_backup_import_apply(bi_profile_backup(BI_IO_SEG(2), BI_TEMP_RULE(1), zones, ""), err,
+                                           sizeof(err));
+        if (!ok) printf("    refusal: %s\n", err);
+        TEST_CHECK(ok, "unreadable live mask and no thermo_mask in the backup: rule accepted (unknown = has TC)");
+    }
+    s_thermo_mask_unreadable_zone = -1;
 }
 
 static void test_profile_validators_run_in_pass_1_against_the_post_import_state(void)
