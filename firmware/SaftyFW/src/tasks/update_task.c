@@ -1499,15 +1499,6 @@ static void update_task_confirm_tick(void)
     }
 }
 
-// Guard audit 2026-10-14 A1: S9 TRIP_INEFFECTIVE (welded K4) latched? A reboot clears
-// every latch at boot, so REBOOT/ROLLBACK refuse while this is true.
-static bool update_task_s9_latched(void)
-{
-    safety_trip_t reason = SAFETY_TRIP_NONE;
-    safety_core_get_diag_status(&reason, NULL, NULL, NULL);
-    return reason == SAFETY_TRIP_INEFFECTIVE;
-}
-
 // --- Explicit rollback (SAFETY_CMD_ROLLBACK, 0x17) --------------------------
 //
 // tools/PcTools/TODO.md's `ota_rollback(processor)` line, Pico half (the ESP
@@ -1542,7 +1533,10 @@ bool update_task_request_rollback(const char **out_reason, uint8_t *out_reason_c
     bool relay_energized = false;
     safety_core_get_output_status(&relay_energized, NULL);
     // Guard audit 2026-10-14 A1: also refuse while S9 TRIP_INEFFECTIVE is latched.
-    if (!update_task_rollback_gate_decide(relay_energized, update_task_s9_latched(), out_reason,
+    safety_trip_t latched = SAFETY_TRIP_NONE;
+    safety_core_get_diag_status(&latched, NULL, NULL, NULL);
+    if (!update_task_rollback_gate_decide(relay_energized, latched == SAFETY_TRIP_INEFFECTIVE,
+                                          link_frame_trip_mask_for_reason(latched), out_reason,
                                           out_reason_code)) {
         return false;
     }

@@ -149,23 +149,48 @@ static void test_a1_rollback_gate(void)
 
     const char *reason = NULL;
     uint8_t code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(true, false, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "ARMED refuses with ARMED");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
                "S9 latched refuses with TRIP_INEFFECTIVE");
     TEST_CHECK(reason != NULL && strstr(reason, "S9") != NULL, "S9 reason string names S9");
     code = 0xFF;
-    TEST_CHECK(!update_task_rollback_gate_decide(true, true, &reason, &code) &&
+    TEST_CHECK(!update_task_rollback_gate_decide(true, true, 0, &reason, &code) &&
                    code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
                "both -> ARMED first");
     code = 0xFE;
-    TEST_CHECK(update_task_rollback_gate_decide(false, false, &reason, &code) && code == 0xFE,
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0, &reason, &code) && code == 0xFE,
                "neither -> allowed, code untouched");
-    TEST_CHECK(!update_task_rollback_gate_decide(false, true, NULL, NULL),
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0, NULL, NULL),
                "NULL out-params tolerated");
+}
+
+static void test_rollback_latched_trip_gate(void)
+{
+    TEST_SECTION("update_task_rollback_gate_decide -- latched trip mask other than S6a refuses");
+    const char *reason = NULL;
+    uint8_t code = 0xFF;
+    TEST_CHECK(update_task_rollback_gate_decide(false, false, 0x0020, &reason, &code),
+               "S6a (0x0020) alone allowed");
+    code = 0xFF;
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0001, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
+               "S1 (0x0001) refused");
+    code = 0xFF;
+    TEST_CHECK(!update_task_rollback_gate_decide(false, false, 0x0021, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_UNKNOWN,
+               "mixed 0x0021 refused");
+    code = 0xFF;
+    TEST_CHECK(!update_task_rollback_gate_decide(true, false, 0x0001, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_ARMED,
+               "ARMED precedes trip mask");
+    code = 0xFF;
+    TEST_CHECK(!update_task_rollback_gate_decide(false, true, 0x0001, &reason, &code) &&
+                   code == (uint8_t)KILNLINK_ROLLBACK_RESULT_REASON_TRIP_INEFFECTIVE,
+               "S9 precedes trip mask");
 }
 
 static void test_latched_trip_mask_gate(void)
@@ -197,6 +222,7 @@ static void test_latched_trip_mask_gate(void)
 void run_test_update_task_reboot_policy(void)
 {
     test_latched_trip_mask_gate();
+    test_rollback_latched_trip_gate();
     test_neither_armed_nor_transfer_allows();
     test_armed_alone_refuses_with_armed_reason();
     test_transfer_alone_refuses_with_transfer_reason();

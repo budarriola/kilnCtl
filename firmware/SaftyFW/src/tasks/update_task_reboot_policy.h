@@ -70,12 +70,14 @@ bool update_task_reboot_policy_decide(bool relay_energized, bool transfer_active
                                        uint16_t latched_trip_mask,
                                        const char **out_reason, uint8_t *out_reason_code);
 
-// The pure ARMED + S9 gate for SAFETY_CMD_ROLLBACK, run by
+// The pure ARMED + S9 + latched-trip gate for SAFETY_CMD_ROLLBACK (same latched_trip_mask rule as
+// the reboot gate: nonzero and != 0x0020 refuses with ROLLBACK REASON_UNKNOWN, checked after S9), run by
 // update_task_request_rollback() before any metadata is read. Returns true when
 // the rollback may proceed; on false fills out_reason/out_reason_code
 // (KILNLINK_ROLLBACK_RESULT_REASON_ARMED or _TRIP_INEFFECTIVE). Either out
 // pointer may be NULL; out_reason_code is left untouched when allowed.
 bool update_task_rollback_gate_decide(bool relay_energized, bool trip_ineffective,
+                                       uint16_t latched_trip_mask,
                                        const char **out_reason, uint8_t *out_reason_code);
 
 #ifdef __cplusplus
