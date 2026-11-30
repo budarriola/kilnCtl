@@ -17,6 +17,9 @@ function check(cond, msg) { assert.ok(cond, msg); passed++; }
 
 const sandbox = { window: {}, console };
 sandbox.window = sandbox;
+const winListeners = {};
+sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
+sandbox.removeEventListener = (n) => { delete winListeners[n]; };
 sandbox.window.fetch = () => Promise.reject(new Error('no fetch'));
 vm.createContext(sandbox);
 new vm.Script(sharedCode, { filename: 'commissioning_shared.js' }).runInContext(sandbox);
@@ -134,6 +137,37 @@ function fetchFn(url, o) {
     'zones page mounts the guided cal with a zone');
   check(/class="cgc-open"/.test(wizardHtml) && /kcCtGuidedCal\.mount/.test(wizardHtml), 'wizard CT-cal rows mount the guided cal');
   check(/step7Cgc\.stop\(\)/.test(wizardHtml), 'wizard stops (cancels) the guided cal when leaving the step');
+
+  /* --- review fixes --- */
+  /* settle countdown */
+  v = G.view(st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] }), 1, { energizedForS: 3, submitted: true });
+  check(v.settleLeftS === 7 && /sampling starts in 7 s/.test(v.text), 'settle countdown after amps submitted');
+  v = G.view(st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] }), 1, { energizedForS: 12, submitted: true });
+  check(v.settleLeftS === 0, 'no countdown after 10 s');
+  /* uncalibrated own CT (0 A) cannot be compared: no false wrong-channel flag */
+  v = G.view(st({ live_a: [0, 0, 8.0], state: 'await_amps', energized: true }), 1);
+  check(!v.wrong && v.ownUncalibrated, 'own CT at 0 A (uncalibrated) does not raise a wrong-channel flag');
+  /* refusal explanations */
+  check(/step 7/.test(G.explain('this CT has no committed relay mapping (run the current sweep first)')) &&
+        !/sweep first/.test(G.explain('this CT has no committed relay mapping (run the current sweep first)')), 'unmapped refusal explained');
+  check(/not supported with summed/.test(G.explain('summed CT topology: calibrate from the zones page, per zone')), 'summed refusal explained');
+  /* leaving the page cancels with keepalive */
+  const el3 = fakeEl();
+  const reqs = [];
+  const h3 = G.mount(el3, { ch: 1, fetchFn: (u, o) => { reqs.push(o || {}); return Promise.resolve({ json: () => Promise.resolve(st({ state: 'await_amps', energized: true })) }); },
+    setTimer: () => 1, clearTimer: () => {} });
+  await h3.poll();
+  check(typeof winListeners.pagehide === 'function', 'pagehide handler registered');
+  reqs.length = 0;
+  winListeners.pagehide();
+  check(reqs.length === 1 && reqs[0].keepalive === true && /action=cancel/.test(reqs[0].body), 'pagehide sends keepalive cancel');
+  /* live amps poller */
+  let gotA = null;
+  const lv = G.liveAmps((a) => { gotA = a; }, { fetchFn: () => Promise.resolve({ json: () => Promise.resolve(st({ live_a: [1, 2.5, 3] })) }), setTimer: () => 1, clearTimer: () => {} });
+  await lv.tick();
+  check(gotA && gotA[1] === 2.5 && G.liveText(gotA[1]) === 'live 2.50 A' && G.liveText(null) === 'live n/a', 'live amps poller');
+  check(/liveAmps/.test(zonesHtml) && /class="cgc-live/.test(zonesHtml), 'zones page shows live amps');
+  check(/liveAmps/.test(wizardHtml) && /class="cgc-live/.test(wizardHtml), 'wizard CT cal rows show live amps');
 
   console.log('test_ct_guided_cal_ui: ' + passed + ' checks passed');
 })().catch((e) => { console.error('ASSERTION FAILED: ' + (e && e.stack || e)); process.exit(1); });

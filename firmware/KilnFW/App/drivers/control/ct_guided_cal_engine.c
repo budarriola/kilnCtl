@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define CGC_SQRT2 1.41421356f
+
 /* Every failure/cancel exit passes through force_off (idempotent) before the terminal state is set. */
 static void finish(cgc_t *e, cgc_state_t terminal, const char *why)
 {
@@ -92,7 +94,8 @@ const char *cgc_compute(float off_mv, float on_mv, float i_ref_a, float *a_fs, f
     if (delta_mv < CGC_MIN_DELTA_MV) {
         return "on voltage barely differs from off voltage (no current seen by this CT)";
     }
-    float a = i_ref_a / (delta_mv / 1000.0f);
+    /* mV are peak-hold (sqrt2 x RMS); A_fs is per 1 V RMS (Pico: amps = v / (gain*sqrt2*k_ct), k_ct = 1/A_fs) */
+    float a = CGC_SQRT2 * i_ref_a / (delta_mv / 1000.0f);
     if (!isfinite(a) || a < CGC_A_FS_MIN || a > CGC_A_FS_MAX) {
         return "computed gain is outside the plausible range";
     }
@@ -147,21 +150,26 @@ static void finish_on_window(cgc_t *e)
     /* de-energize IMMEDIATELY after the on sample, before any maths or write */
     e->hooks.force_off(e->hooks.ctx);
     e->relays_on = false;
-    /* wrong-channel check: which channel rose the most? */
-    unsigned dom = 0;
-    float best = -1e9f;
+    /* wrong-channel check, in amps: each OTHER channel's rise through its own committed A_fs
+     * (peak-hold mV, so amps = dV/1000 * A_fs / sqrt2) against the reference current; the CT being
+     * calibrated is by definition carrying i_ref. Channels with no committed cal cannot be judged. */
+    e->dominant_ch = (uint8_t)e->ch;
+    float worst_a = 0.0f;
     for (unsigned c = 0; c < CGC_CHANNELS; c++) {
-        float d = e->on_mv[c] - e->off_mv[c];
-        if (d > best) {
-            best = d;
-            dom = c;
+        float a_c = 0.0f, z_c = 0.0f;
+        if (c == e->ch || !e->hooks.get_old || !e->hooks.get_old(e->hooks.ctx, (uint8_t)c, &a_c, &z_c) || !(a_c > 0.0f)) {
+            continue;
+        }
+        float amps = (e->on_mv[c] - e->off_mv[c]) / 1000.0f * a_c / CGC_SQRT2;
+        if (amps > worst_a) {
+            worst_a = amps;
+            e->dominant_ch = (uint8_t)c;
         }
     }
-    e->dominant_ch = (uint8_t)dom;
-    float own = e->on_mv[e->ch] - e->off_mv[e->ch];
-    if (dom != e->ch && best > CGC_MIN_DELTA_MV && best > CGC_WRONG_CH_RATIO * (own > 0.0f ? own : 0.0f)) {
+    if (e->dominant_ch != e->ch && worst_a > CGC_WRONG_CH_RATIO * e->i_ref_a) {
         char m[96];
-        snprintf(m, sizeof(m), "current appears on CT %u, not CT %u: wrong CT assignment", dom, (unsigned)e->ch);
+        snprintf(m, sizeof(m), "current appears on CT %u, not CT %u: wrong CT assignment", (unsigned)e->dominant_ch,
+                 (unsigned)e->ch);
         finish(e, CGC_FAILED, m);
         return;
     }
@@ -173,7 +181,7 @@ static void finish_on_window(cgc_t *e)
     e->have_old = e->hooks.get_old && e->hooks.get_old(e->hooks.ctx, e->ch, &e->a_fs_old, &e->zero_mv_old) &&
                   e->a_fs_old > 0.0f;
     if (e->have_old) {
-        float old_i = (e->on_mv[e->ch] - e->zero_mv_old) / 1000.0f * e->a_fs_old;
+        float old_i = (e->on_mv[e->ch] - e->zero_mv_old) / 1000.0f * e->a_fs_old / CGC_SQRT2;
         e->old_err_pct = (old_i - e->i_ref_a) / e->i_ref_a * 100.0f;
     }
     e->have_result = true;
@@ -217,7 +225,8 @@ bool cgc_tick(cgc_t *e)
         break;
     case CGC_AWAIT_AMPS:
         accumulate(e); /* keeps live_mv fresh; the window itself is discarded */
-        if (e->amps_submitted) {
+        /* hold until the Pico's peak-hold envelope has settled after energizing */
+        if (e->amps_submitted && (uint32_t)(now - e->t_energized_ms) >= CGC_ENERGIZED_SETTLE_MS) {
             begin_window(e, CGC_SAMPLING_ON);
         }
         break;

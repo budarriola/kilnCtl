@@ -107,7 +107,7 @@ void run_test_ct_guided_cal(void)
     /* Happy path: gain/zero computed, commit only after de-energize. */
     fx_init(&f, &e);
     f.mv_on[1] = 11.0f + 400.0f; /* +400 mV on the watched CT */
-    f.have_old = true; f.old_a_fs = 20.0f; f.old_zero = 11.0f;
+    f.have_old = true; f.old_a_fs = 28.2843f; f.old_zero = 11.0f;
     to_await(&f, &e);
     TEST_CHECK(e.state == CGC_AWAIT_AMPS && f.relay_on, "energized after off sampling");
     TEST_CHECK(fabsf(e.off_mv[1] - 11.0f) < 0.01f, "off voltage averaged");
@@ -116,22 +116,30 @@ void run_test_ct_guided_cal(void)
     run_ms(&f, &e, 300u);
     TEST_CHECK(fabsf(e.live_mv[1] - 411.0f) < 0.01f, "live mV tracks while energized");
     TEST_CHECK(cgc_submit_amps(&e, 8.0f) == NULL, "amps accepted");
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + 300u);
+    run_ms(&f, &e, 2000u);
+    TEST_CHECK(f.relay_on && e.state == CGC_AWAIT_AMPS, "amps submitted early: held energized, no ON window yet");
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 300u);
     TEST_CHECK(!f.relay_on && e.state == CGC_SETTLING, "de-energized immediately after on sample");
     TEST_CHECK(f.commit_calls == 0, "no commit during settle");
     run_ms(&f, &e, CGC_SETTLE_MS + 300u);
     TEST_CHECK(e.state == CGC_DONE, "done");
     TEST_CHECK(f.commit_calls == 1 && !f.commit_saw_relay_on, "commit happened with relays off");
-    TEST_CHECK(fabsf(f.c_a_fs - 20.0f) < 0.01f, "a_fs = I/(dV) = 8 A / 0.4 V = 20");
+    TEST_CHECK(fabsf(f.c_a_fs - 28.2843f) < 0.01f, "a_fs = sqrt2*I/dV_peak = 1.4142*8/0.4 = 28.284");
+    {   /* round trip through the Pico formula amps = v/(gain*sqrt2*k_ct), k_ct = 1/A_fs */
+        float gain = 0.715f, k_ct = 1.0f / f.c_a_fs;
+        float v_adc = 0.4f * gain; /* 400 mV peak at the probe, after the gain stage */
+        float pico_amps = v_adc / (gain * 1.41421356f * k_ct);
+        TEST_CHECK(fabsf(pico_amps - 8.0f) < 0.02f, "Pico would read back the entered 8.0 A");
+    }
     TEST_CHECK(fabsf(f.c_zero - 11.0f) < 0.01f, "zero = off voltage");
     TEST_CHECK(e.have_old && fabsf(e.old_err_pct) < 0.1f, "old cal error reported (0%% here)");
 
     /* Old cal 25% high. */
     fx_init(&f, &e);
-    f.mv_on[1] = 411.0f; f.have_old = true; f.old_a_fs = 25.0f; f.old_zero = 11.0f;
+    f.mv_on[1] = 411.0f; f.have_old = true; f.old_a_fs = 35.3553f; f.old_zero = 11.0f;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + 400u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     TEST_CHECK(fabsf(e.old_err_pct - 25.0f) < 0.1f, "old cal read 25 percent high");
 
     /* On-time cap auto-off with no operator action. */
@@ -161,7 +169,7 @@ void run_test_ct_guided_cal(void)
     f.mv_on[1] = 411.0f;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + 400u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     f.gate = "trip latched";
     run_ms(&f, &e, CGC_SETTLE_MS + 300u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "trip while settling blocks the commit");
@@ -183,7 +191,7 @@ void run_test_ct_guided_cal(void)
     fx_init(&f, &e);
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + 400u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0 && !f.relay_on, "tiny delta rejected");
 
     /* Gain outside plausible range (huge amps over small delta). */
@@ -193,11 +201,12 @@ void run_test_ct_guided_cal(void)
 
     /* Wrong channel: current shows on CT 2 while calibrating CT 1. */
     fx_init(&f, &e);
-    f.mv_on[2] = 12.0f + 400.0f;
+    f.mv_on[2] = 12.0f + 2000.0f;
     f.mv_on[1] = 11.0f + 10.0f;
+    f.have_old = true; f.old_a_fs = 20.0f; f.old_zero = 0.0f; /* committed cals: CT2 reads 2.0 V*20/1.414 = 28 A */
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + 400u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     TEST_CHECK(e.state == CGC_FAILED && e.dominant_ch == 2 && strstr(e.reason, "wrong") && f.commit_calls == 0,
                "wrong CT assignment detected, nothing written");
 
@@ -213,12 +222,29 @@ void run_test_ct_guided_cal(void)
     f.mv_on[1] = 411.0f; f.commit_fail_first = 1;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 6000u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 6000u);
     TEST_CHECK(e.state == CGC_DONE && f.commit_calls == 2, "commit retried after a refusal");
     fx_init(&f, &e);
     f.mv_on[1] = 411.0f; f.commit_ok = false;
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
-    run_ms(&f, &e, CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 10000u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + CGC_SETTLE_MS + 10000u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == (int)CGC_COMMIT_TRIES, "commit gives up after bounded tries");
+
+    /* Wrong channel is judged in amps: a big raw-mV rise on a low-gain channel is not a wrong channel. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f; f.mv_on[2] = 12.0f + 1000.0f; /* 1 V on CT2 ... */
+    f.have_old = true; f.old_a_fs = 2.0f; f.old_zero = 0.0f; /* ... but CT2 is a 2 A/V part: 1.4 A, under 2x8 A */
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state != CGC_FAILED && e.dominant_ch == 1, "raw mV ratio alone does not flag the wrong channel");
+
+    /* Minimum energized settle: amps submitted at once still waits out the settle. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS - 2000u);
+    TEST_CHECK(e.state == CGC_AWAIT_AMPS && f.relay_on, "no ON window before the energized settle has elapsed");
 }

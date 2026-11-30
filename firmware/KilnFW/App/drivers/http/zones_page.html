@@ -1364,6 +1364,14 @@ document.addEventListener('click', function (ev) {
   zoneCgc = window.kcCtGuidedCal.mount(box.querySelector('.cgc-host'),
     { ch: parseInt(sel.value, 10), zone: parseInt(blk.dataset.index, 10) });
 });
+/* live per-CT amps next to the guided-cal control (guided-cal GET live_a, polled lightly, paused when hidden) */
+window.addEventListener('load', function () {
+  if (!window.kcCtGuidedCal || !window.kcCtGuidedCal.liveAmps) return;
+  window.kcCtGuidedCal.liveAmps(function (a) {
+    var t = a ? 'live: ' + [0, 1, 2].map(function (c) { return 'CT ' + c + ' ' + window.kcCtGuidedCal.liveText(a[c]).replace('live ', ''); }).join(', ') : 'live n/a';
+    document.querySelectorAll('.cgc-live').forEach(function (sp) { sp.textContent = t; });
+  });
+});
 function zoneBlock(z, i, relayCount, thermoCount) {
   var div = document.createElement('div');
   div.className = 'zone';
@@ -1727,7 +1735,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     'shared across zones on the same supply line.</p>' +
     '<div class="cgc-zone"><label>Guided CT calibration (uses this zone\'s SAVED relays and CT bits)</label> ' +
     '<select class="cgc-ch">' + cgcChOptions(ctMask) + '</select> ' +
-    '<button type="button" class="cgc-open">Calibrate with clamp meter</button>' +
+    '<button type="button" class="cgc-open">Calibrate with clamp meter</button> <span class="cgc-live hint">live n/a</span>' +
     '<p class="hint">Energizes only this zone\'s relay for up to 60 s. Save the zone first; refused while a firing or autotune runs.</p>' +
     '<div class="cgc-host"></div></div>' +
     /* Dynamic per-zone caution line, kept blank/hidden until

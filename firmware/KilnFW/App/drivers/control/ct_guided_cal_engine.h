@@ -9,7 +9,7 @@
  * commit (durable Pico write) -> DONE.  The commit hook is NEVER called while relays are on.
  *
  * Maths (CURRENT_SENSE.md model, same as safety_ct_cal_convert()): a_fs [A per probe volt] =
- * I_ref / ((on_mv - off_mv)/1000); zero_mv = off_mv.  The glue converts a_fs/zero_mv to
+ * sqrt2 * I_ref / ((on_mv - off_mv)/1000) (mV are peak-hold, A_fs is per V RMS); zero_mv = off_mv.  The glue converts a_fs/zero_mv to
  * k_ct_v_per_a / zero_counts through the existing ct_cal path. */
 
 #include <stdbool.h>
@@ -23,6 +23,7 @@ extern "C" {
 #define CGC_OFF_SAMPLE_MS 2000u
 #define CGC_ON_SAMPLE_MS 2000u
 #define CGC_MIN_SAMPLES 8u
+#define CGC_ENERGIZED_SETTLE_MS 10000u /* min energized time before the ON window (peak-hold settle, bench-measured ~10 s) */
 #define CGC_ON_MAX_MS 60000u       /* hard cap: energized time, enforced by the firmware not the browser */
 #define CGC_SETTLE_MS 5000u        /* relays off -> Pico accepts a durable write (2 s enable-recent window) */
 #define CGC_COMMIT_TRIES 3u
@@ -34,7 +35,7 @@ extern "C" {
 #define CGC_A_FS_MAX 2000.0f
 #define CGC_ZERO_MV_MIN (-200.0f)
 #define CGC_ZERO_MV_MAX 200.0f
-#define CGC_WRONG_CH_RATIO 2.0f    /* another channel's rise > 2x ours => the CT is on the wrong channel */
+#define CGC_WRONG_CH_RATIO 2.0f    /* another channel (in amps, via its committed A_fs) > 2x I_ref => wrong channel */
 
 typedef enum {
     CGC_IDLE = 0,

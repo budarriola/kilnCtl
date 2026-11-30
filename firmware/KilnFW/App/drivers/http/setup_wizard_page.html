@@ -2948,7 +2948,17 @@ function renderStep6() {
 // and reports the derived k_ct_v_per_a/zero_counts inline, then reloads this
 // step so the "source" label and stored values reflect what was just applied.
 var step7Cgc = null;
+var step7Live = null;
 function wireStep7CtCalButtons() {
+  /* live per-CT amps in the normal cal rows (the guided-cal GET's live_a, polled lightly) */
+  if (step7Live) { step7Live.stop(); step7Live = null; }
+  if (window.kcCtGuidedCal && window.kcCtGuidedCal.liveAmps) {
+    step7Live = window.kcCtGuidedCal.liveAmps(function (a) {
+      document.querySelectorAll('#s7CtCalWrap .cgc-live').forEach(function (sp) {
+        sp.textContent = window.kcCtGuidedCal.liveText(a ? a[Number(sp.getAttribute('data-live-ch'))] : null);
+      });
+    });
+  }
   document.querySelectorAll('#s7CtCalWrap .ct-cal-row').forEach(function (row) {
     var ch = row.getAttribute('data-ct-cal-ch');
     var cgcBtn = row.querySelector('.cgc-open');
@@ -3131,7 +3141,7 @@ function renderStep7() {
     html += '<div class="wfield" id="s7CtMapWrap"><label>Per-relay CT channel mapping</label>' +
       '<p class="hint">Which relay (contactor) each current-transformer channel actually watches -- the map itself, not just ' +
       'a link to set it elsewhere. Set all three together (a blank map is committed as unset and readiness will flag it), only when CTs are fitted with per-zone ' +
-      'topology (the zone-to-channel link is set by the current sweep; a hand-set map that is not 1:1 is ignored by the over-current guard until a sweep commits it); a summed CT (one shared channel) has no per-relay question to answer here.</p>' +
+      'topology (the zone-to-channel link is set by the current sweep; a hand-set map that is not 1:1 is ignored by the over-current guard until a sweep commits it); a summed CT (one shared channel) has no per-relay question to answer here. Guided clamp-meter calibration needs this map committed (a CT channel with no committed relay is refused) and is NOT supported with summed topology -- enter A_fs by hand there.</p>' +
       [0, 1, 2].map(function (ch) {
         return '<div class="wfield"><label for="s7CtMap' + ch + '">CT channel ' + ch + '</label>' +
           '<select id="s7CtMap' + ch + '">' + zoneOptsHtml + '</select></div>';
@@ -3158,6 +3168,7 @@ function renderStep7() {
         '<label>zero_mv (measured zero-current offset, mV) <input type="number" step="any" class="ct-cal-zeromv" ' +
         'value="' + window.kcEscapeHtml(String(zmvVal)) + '" placeholder="e.g. 0, 2.5"></label> ' +
         '<button type="button" class="ct-cal-apply">Apply</button> <span class="ct-cal-result"></span> ' +
+        '<span class="cgc-live hint" data-live-ch="' + ch + '">live n/a</span> ' +
         '<button type="button" class="cgc-open">Guided calibration (clamp meter)</button><div class="cgc-host"></div></div>';
     }).join('');
     html += '<div class="wfield" id="s7CtCalWrap"><label>CT gain calibration</label>' +
@@ -3382,6 +3393,7 @@ function gRenderStepDetail(stepId) {
   if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
   if (step8Poll) { step8StopPoll(); }
   if (step7Cgc) { step7Cgc.stop(); step7Cgc = null; }
+  if (step7Live) { step7Live.stop(); step7Live = null; }
   var renderPromise;
   if (stepId === 0) renderPromise = renderStep0();
   else if (stepId === 1) renderPromise = renderStep1();
