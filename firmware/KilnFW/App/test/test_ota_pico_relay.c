@@ -155,6 +155,7 @@ void relay_authority_heat_run_active(bool *profile, bool *autotune)
 static int g_fake_arm_calls = 0;
 static int g_fake_disarm_calls = 0;
 static bool g_fake_armed = false;
+static uint32_t g_fake_ticks_at_disarm = 0;
 static bool g_fake_armed_during_reboot = false;
 void safety_link_arm_update_trip_clear(SafetyLinkClass *link)
 {
@@ -179,7 +180,6 @@ static bool g_fake_noreply_really_rebooted = false;
 // First N post-reboot status reads report an S6a trip (0x0020), then the clean status_after.
 static int g_fake_s6a_polls = 0;
 static uint32_t g_fake_ticks_at_reboot = 0;
-static uint32_t g_fake_ticks_at_disarm = 0;
 // Status before the reboot request, and what the link reports once the Pico "came back".
 static safety_link_status_t g_fake_status_before;
 static safety_link_status_t g_fake_status_after;
