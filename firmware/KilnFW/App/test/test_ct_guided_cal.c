@@ -282,6 +282,14 @@ void run_test_ct_guided_cal(void)
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "10 mV own rise refused");
 
+    /* Own rise of 10 mV and nothing anywhere else: too small to be a calibration (noise floor). */
+    fx_init(&f, &e);
+    f.mv_on[1] = 11.0f + 10.0f;
+    to_await(&f, &e);
+    cgc_submit_amps(&e, 8.0f);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
+    TEST_CHECK(e.state == CGC_FAILED && f.commit_calls == 0, "10 mV own rise with quiet neighbours refused (minimum delta)");
+
     /* Uncalibrated neighbour: judged by its mV rise against the watched CT's own rise. */
     fx_init(&f, &e);
     f.have_old = false;
