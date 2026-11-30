@@ -741,6 +741,16 @@ bool heat_enable_acquire(heat_enable_claimant_t who)
     }
     return true;
 }
+static int s_test_limit_armed;
+void heat_enable_claim_limit_arm(heat_enable_claimant_t who, uint32_t now_ms, uint32_t limit_ms, void (*cb)(void))
+{
+    (void)now_ms; (void)limit_ms;
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP && cb) s_test_limit_armed = 1;
+}
+void heat_enable_claim_limit_disarm(heat_enable_claimant_t who)
+{
+    if (who == HEAT_ENABLE_CLAIMANT_SWEEP) s_test_limit_armed = 0;
+}
 void heat_enable_release(heat_enable_claimant_t who)
 {
     if (who == HEAT_ENABLE_CLAIMANT_SWEEP) {
@@ -11397,7 +11407,9 @@ static void test_zone_sweep_energize_closes_k4_and_unwinds(void)
     TEST_CHECK(rr == KILN_IO_OWNER_RELAY_OK, "K4 closed -> energize OK");
     TEST_CHECK(strcmp(s_test_k4_events, "EA") == 0, "relay written first, then the SWEEP claim, nothing unwound");
     TEST_CHECK(s_test_sweep_claim_held == 1, "the claim is held while the zone dwells");
+    TEST_CHECK(s_test_limit_armed == 1, "an independent claim limit is armed while the sweep claim is held");
     zone_sweep_hw_force_off(NULL);
+    TEST_CHECK(s_test_limit_armed == 0, "force_off disarms the claim limit");
     TEST_CHECK(strcmp(s_test_k4_events, "EAOL") == 0, "force_off: relays off FIRST, claim released second");
     TEST_CHECK(s_test_sweep_claim_held == 0, "claim released on the exit path");
 
