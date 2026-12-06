@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define CTG_TASK_STACK 6144
+#define CTG_TASK_STACK 8192
 #define CTG_CLAIM_LIMIT_MS (CGC_ON_MAX_MS + 25000u)
 
 typedef enum { CTG_MODE_NONE = 0, CTG_MODE_CHANNEL, CTG_MODE_COMMISSION } ctg_mode_t;
