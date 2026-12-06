@@ -193,7 +193,7 @@ bool ctc_commit(cce_t *e, SafetyLinkClass *link, const ctc_commit_hooks_t *h, ui
     if (!ctc_build_pairs(&snap, old_zone_ct, new_zone_ct, h, pairs, CTC_MAX_PAIRS, &np, why, sizeof(why))) {
         /* Nothing was sent to the safety processor: its own text, not the "rejected by the safety processor" one. */
         char msg[200];
-        snprintf(msg, sizeof(msg), "CT setup could not prepare the values (%s). Nothing was sent to the safety processor.",
+        snprintf(msg, sizeof(msg), "CT setup could not prepare the values (%.60s). Nothing was sent to the safety processor.",
                  why);
         cce_commit_result(e, false, CCE_FAIL_REJECTED, msg);
         return false;
@@ -224,7 +224,7 @@ bool ctc_commit(cce_t *e, SafetyLinkClass *link, const ctc_commit_hooks_t *h, ui
              * what the Pico has, and tell the operator to re-read. */
             (void)safety_cfg_store_refetch(link, 0);
             snprintf(msg, sizeof(msg),
-                     "The safety processor did not confirm the write (%s). Re-read the safety settings before continuing.",
+                     "The safety processor did not confirm the write (%.60s). Re-read the safety settings before continuing.",
                      why);
             cce_commit_result(e, false, CCE_FAIL_UNCONFIRMED, msg);
             return false;
@@ -242,13 +242,13 @@ bool ctc_commit(cce_t *e, SafetyLinkClass *link, const ctc_commit_hooks_t *h, ui
             }
         }
         if (rejected) {
-            snprintf(msg, sizeof(msg), "The safety processor rejected the values (%s).%s", why,
+            snprintf(msg, sizeof(msg), "The safety processor rejected the values (%.60s).%s", why,
                      all_backed_out ? " Nothing was changed."
                                     : " Some values could not be discarded and are still staged on the safety "
                                       "processor.");
         } else {
             snprintf(msg, sizeof(msg),
-                     "The safety processor did not confirm the write (%s). Re-read the safety settings before continuing.",
+                     "The safety processor did not confirm the write (%.60s). Re-read the safety settings before continuing.",
                      why);
         }
         cce_commit_result(e, false, rejected ? CCE_FAIL_REJECTED : CCE_FAIL_UNCONFIRMED, msg);
