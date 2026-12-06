@@ -1611,6 +1611,14 @@ static void test_ct_commission_commit(void)
     TEST_CHECK(s_cc_set_cal_calls == 2 && s_cc_set_mask_calls == 3 && s_cc_save_calls == 1, "ESP side: 2 cal records, 3 masks, one save");
     TEST_CHECK(s_cc_mask[0] == 0x01 && s_cc_mask[1] == 0x02 && s_cc_mask[2] == 0x04, "each zone gets its single-bit ct mask");
 
+    TEST_SECTION("ctc_commit -- a zone without a relay keeps its ESP ct_mask");
+    cc_reset();
+    cc_engine(&e, false);
+    e.setup.relay_mask[2] = 0;
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && s_cc_set_mask_calls == 2, "relay-less zone 2 gets no ct_mask write");
+
     TEST_SECTION("ctc_commit -- Pico rejects: unstaged, never retried, ESP untouched, 'Nothing was changed'");
     cc_reset();
     cc_engine(&e, false);
