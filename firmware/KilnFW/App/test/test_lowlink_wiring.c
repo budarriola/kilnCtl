@@ -361,8 +361,14 @@ static void check_relay_cycles_pre_reboot_flush(void)
     flush_before("http/ota_http_recovery.c", "ota_recovery_exit_reboot_task(void *arg)", "hal_wdt_reboot();", "recovery_exit");
     flush_before("http/ota_http_recovery.c", "ota_recovery_boot_reboot_task(void *arg)", "safety_link_send_announce_reboot",
                  "recovery_boot");
-    flush_before("http/ota_http_esp.c", "ota_rollback_reboot_schedule() == ESP_OK", "ota_rollback_reboot_schedule() == ESP_OK",
-                 "ota_rollback");
+    char *e = body_of("http/ota_http_esp.c", "esp_err_t ota_esp_rollback_post_handler(");
+    TEST_CHECK(e != NULL, "could not locate the ESP rollback handler body");
+    if (e) {
+        const char *f = strstr(e, "relay_cycles_flush_logged(");
+        const char *s = strstr(e, "ota_rollback_reboot_schedule() == ESP_OK");
+        TEST_CHECK(f != NULL && s != NULL && f < s, "ota_rollback: wear counts are flushed before the reboot timer is armed");
+        free(e);
+    }
     char *x = body_of("http/ct_guided_cal_common.c", "void ctg_task_exit(void)");
     TEST_CHECK(x != NULL && strstr(x, "relay_cycles_flush_logged(") != NULL,
                "CT guided cal / CT setup terminal path flushes the wear counts");
