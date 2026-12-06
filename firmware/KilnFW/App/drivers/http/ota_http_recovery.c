@@ -172,7 +172,7 @@ esp_err_t ota_recovery_exit_post_handler(httpd_req_t *req)
      * task delays before rebooting, so the response still goes out first. */
     dram_watch_log_task("recovery_exit", "before-create");
     bool task_started = dram_watch_task_after("recovery_exit",
-                                              xTaskCreate(ota_recovery_exit_reboot_task, "recovery_exit_reboot", 2048, NULL,
+                                              xTaskCreate(ota_recovery_exit_reboot_task, "recovery_exit_reboot", 3072, NULL,
                                                           tskIDLE_PRIORITY + 1, &s_recovery_exit_reboot_task)) == pdPASS;
     /* Registered unconditionally, success or not -- stack_margin_register()
      * reads *task_handle_slot fresh at report time, so a creation failure

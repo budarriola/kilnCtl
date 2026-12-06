@@ -1187,7 +1187,8 @@ CEILING_BYTES = {
     # an earlier revision of this note said 3.3 KB, which forgot that overhead).
     "http_async_job": 7776,  # 2026-11-27 re-measured (identical at 3f16f7511, was failing by 16 B); honest free 21.1%. Prev: 2026-10-16 tc sheath lag: backup_import_job path +16 B, honest free 21.3%; before: 2026-10-15 re-measured 7744
     # (prev note follows)  # 2026-10-12: re-measured 7728 B (was 7632 B): backup_import_job chain 5728 B after 44289aa41 uart_proto_message_t.rx_ms; honest free 2212 B (21.6%)
-    "recovery_exit": 1056,
+    # 2026-12-06: 1056 -> 1824 B (task stack 2048 -> 3072): relay_cycles_flush_logged before reboot walks persist_snapshot_now -> cfg_fs_save -> malloc/esp_log (same path recovery_boot already carries).
+    "recovery_exit": 1824,
     # 2026-10-09: 112 -> 192 B. Measured on a clean origin/main target build
     # (5ddf68d1): backlight_pwm_task 80 + hal_pwm_set_duty 32 + ledc_set_duty 48 +
     # _ledc_fade_hw_release 32 = 192 B of the 3072 B stack (84% free). The walk
