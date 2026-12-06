@@ -121,7 +121,7 @@ def main(argv) -> int:
         bad = 0
         for path, fn in OUTPUTS:
             with open(path, "rb") as fh:
-                cur = fh.read().decode("utf-8")
+                cur = fh.read().decode("utf-8").replace("\r\n", "\n")  # autocrlf checkouts
             if cur != fn():
                 print("%s is stale: run python -m kilnctrl.heatwork_kinetics_gen" % os.path.basename(path))
                 bad = 1

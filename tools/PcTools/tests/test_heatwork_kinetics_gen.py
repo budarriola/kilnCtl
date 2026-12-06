@@ -25,7 +25,7 @@ class HeatworkKineticsDriftTest(unittest.TestCase):
     def test_committed_tables_match_regeneration(self):
         for path, fn in gen.OUTPUTS:
             with open(path, "rb") as fh:
-                committed = fh.read().decode("utf-8")
+                committed = fh.read().decode("utf-8").replace("\r\n", "\n")  # autocrlf checkouts
             self.assertEqual(committed, fn(), "%s is stale vs the CSV: run python -m kilnctrl.heatwork_kinetics_gen" % path)
 
     def test_check_mode_flags_a_stale_table(self):
