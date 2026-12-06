@@ -1785,6 +1785,7 @@ const ctLeaveTest = (function testLeavingCtSetupAsks() {
   }
   return setup(true, false).then(({ ctx, rec }) => {
     const before = ctx.gRenderNavCount;
+    ctx.window.location.hash = ''; // the navigation already changed the hash when the listener runs
     return ctx.gRenderTarget('overview').then(() => {
       assert(rec.asked.length === 1 && /Leaving this step cancels CT setup\. Leave\?/.test(rec.asked[0]), 'leaving step 8 with a live run asks the operator');
       assert(rec.cancelled === 0 && ctx.gRenderNavCount === before && ctx.window.location.hash === '#step=7',
