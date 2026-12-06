@@ -1582,8 +1582,6 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/lockSave\('step3Save'\)/.test(src), 'WZ-11: step 3 Save is locked');
   assert(/return step3SettleThenVerify\(thermoCount\)/.test(src), 'WZ-10: step 3 verify waits to settle first');
   assert(/zz\.pid_kp > 0/.test(src), 'WZ-05: step 9 done requires every zone kp > 0');
-  const calBlock = src.slice(src.indexOf("if (j.ok) {\n            result.textContent = 'ok -- k_ct_v_per_a"));
-  assert(!/\n\s*renderStep7\(\);/.test(calBlock.slice(0, calBlock.indexOf('FAILED: '))), 'WZ-08: CT cal Apply success does not re-render step 7');
 })();
 
 // A5: J7 (thermo_mask bit 3) choice in step 2: present, exclusive, kept by the reader, named in errors.
@@ -1754,6 +1752,23 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
   assert(/step7ShouldPostCtTopology\(ctTopoLoaded, fields\.ctTopology\)\)\s*\{\s*bodyPairs\.push\(\{ id: 799/.test(wsrc),
     'topo: Stage & commit pushes the 799 pair only behind step7ShouldPostCtTopology');
+})();
+
+// CT setup in step 8 (P2): typed cal rows, map selects and per-channel guided widgets are gone; one guided widget.
+(function testStep7CtSetupSection() {
+  const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
+  assert(!/ct-cal-afs|ct-cal-apply|ct-cal-zeromv|s7CtMap|s7CtCalWrap|cgc-live|cgc-open|cgc-host|wireStep7CtCalButtons|kcCtGuidedCal/.test(src),
+    'ct-setup: typed cal rows, map selects and per-channel guided widgets removed from the wizard');
+  const pairs = src.slice(src.indexOf('var bodyPairs = ['), src.indexOf("window.kcCommissioningFindCriticalChanges(freshParams"));
+  assert(!/id: 26[234]/.test(pairs) && /id: 265/.test(pairs), 'ct-setup: Stage & commit posts no 262-264 but still posts 265');
+  assert(/id="s7CtSetup" style="display:none"/.test(src) && /ctInstalledCommitted === 1 && window\.kcCtCommission/.test(src),
+    'ct-setup: section hidden unless committed ct_installed=1');
+  assert(/Stage & commit the CT settings above first\./.test(src), 'ct-setup: Start blocked text while selects differ from committed values');
+  assert(/kcCtCommission\.mount\(/.test(src), 'ct-setup: widget mounted via kcCtCommission');
+  const detail = src.slice(src.indexOf('function gRenderStepDetail'));
+  assert(/if \(step7Cc\) \{ step7Cc\.stop\(\); step7Cc = null; \}/.test(detail.slice(0, detail.indexOf('renderPromise'))),
+    'ct-setup: gRenderStepDetail stops the widget (poll timer and pagehide) when leaving step 8');
+  assert(/Run after CT setup in step 8; re-run whenever CT setup is redone\./.test(src), 'ct-setup: step 9 intro says when to run');
 })();
 
 secondSaveTest.then(() => {

@@ -143,8 +143,8 @@ function fetchFn(url, o) {
   check(/<script defer src="\/commissioning_shared\.js"><\/script>/.test(zonesHtml), 'zones page loads commissioning_shared.js');
   check(/class="cgc-open"/.test(zonesHtml) && /kcCtGuidedCal\.mount/.test(zonesHtml) && /zone: parseInt/.test(zonesHtml),
     'zones page mounts the guided cal with a zone');
-  check(/class="cgc-open"/.test(wizardHtml) && /kcCtGuidedCal\.mount/.test(wizardHtml), 'wizard CT-cal rows mount the guided cal');
-  check(/step7Cgc\.stop\(\)/.test(wizardHtml), 'wizard stops (cancels) the guided cal when leaving the step');
+  check(!/kcCtGuidedCal/.test(wizardHtml) && /kcCtCommission\.mount/.test(wizardHtml), 'wizard uses the CT setup widget, not per-channel guided cal');
+  check(/step7Cc\.stop\(\)/.test(wizardHtml), 'wizard stops (cancels) the CT setup when leaving the step');
 
   /* --- review fixes --- */
   /* countdown is client-side from when energized was first seen */
@@ -174,7 +174,6 @@ function fetchFn(url, o) {
   await lv.tick();
   check(gotA && gotA[1] === 2.5 && G.liveText(gotA[1]) === 'live 2.50 A' && G.liveText(null) === 'live n/a', 'live amps poller');
   check(/liveAmps/.test(zonesHtml) && /class="cgc-live/.test(zonesHtml), 'zones page shows live amps');
-  check(/liveAmps/.test(wizardHtml) && /class="cgc-live/.test(wizardHtml), 'wizard CT cal rows show live amps');
 
   /* --- finding fixes: confirm, mis-map, token/visibility --- */
   v = G.view(st({ state: 'confirm', new_a_fs: 20, new_zero_mv: 11, old_a_fs: 25, old_zero_mv: 11, old_err_pct: 25, change_pct: -20, i_ref_a: 8 }), 1);

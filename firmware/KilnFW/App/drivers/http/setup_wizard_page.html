@@ -1284,7 +1284,8 @@ function renderStep8() {
       });
       return;
     }
-    var html = '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
+    var html = '<p class="hint">Run after CT setup in step 8; re-run whenever CT setup is redone.</p>';
+    html += '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
       'time to verify the CT reads the right zone. The owner must be physically present for the whole run. ' +
       '<b>Closing this browser tab does NOT stop it</b> -- use the Abort button below, or ' +
       '<a href="/settings/zones">/settings/zones</a>, to actually stop heating.</div>';
@@ -3016,73 +3017,7 @@ function renderStep6() {
  * here is treated as critical (named confirm + independent read-back),
  * since this whole step exists to change what the safety processor's own
  * over-temperature protection believes. ---- */
-// Same wire format and result handling as safety_commissioning_page.html's
-// wireCtCalButtons(): each row posts ch/a_fs/zero_mv/commit=1 straight to
-// POST /api/safety/commissioning/ct_cal (source=manual is fixed server-side)
-// and reports the derived k_ct_v_per_a/zero_counts inline, then reloads this
-// step so the "source" label and stored values reflect what was just applied.
-var step7Cgc = null;
-var step7Live = null;
-function wireStep7CtCalButtons() {
-  /* live per-CT amps in the normal cal rows (the guided-cal GET's live_a, polled lightly) */
-  if (step7Live) { step7Live.stop(); step7Live = null; }
-  if (window.kcCtGuidedCal && window.kcCtGuidedCal.liveAmps) {
-    step7Live = window.kcCtGuidedCal.liveAmps(function (a) {
-      document.querySelectorAll('#s7CtCalWrap .cgc-live').forEach(function (sp) {
-        sp.textContent = window.kcCtGuidedCal.liveText(a ? a[Number(sp.getAttribute('data-live-ch'))] : null);
-      });
-    });
-  }
-  document.querySelectorAll('#s7CtCalWrap .ct-cal-row').forEach(function (row) {
-    var ch = row.getAttribute('data-ct-cal-ch');
-    var cgcBtn = row.querySelector('.cgc-open');
-    if (cgcBtn && window.kcCtGuidedCal) {
-      cgcBtn.onclick = function () {
-        if (step7Cgc) { step7Cgc.stop(); step7Cgc = null; }
-        document.querySelectorAll('#s7CtCalWrap .cgc-host').forEach(function (h) { h.innerHTML = ''; });
-        step7Cgc = window.kcCtGuidedCal.mount(row.querySelector('.cgc-host'), { ch: Number(ch) });
-      };
-    }
-    var btn = row.querySelector('.ct-cal-apply');
-    var result = row.querySelector('.ct-cal-result');
-    if (!btn) return;
-    btn.onclick = function () {
-      var afs = row.querySelector('.ct-cal-afs').value;
-      var zmv = row.querySelector('.ct-cal-zeromv').value;
-      if (afs === '' || zmv === '') {
-        result.textContent = 'enter both A_fs and zero_mv first';
-        result.className = 'ct-cal-result crc-mismatch';
-        return;
-      }
-      btn.disabled = true;
-      result.textContent = 'applying...';
-      result.className = 'ct-cal-result';
-      var body = 'ch=' + encodeURIComponent(ch) + '&a_fs=' + encodeURIComponent(afs) +
-        '&zero_mv=' + encodeURIComponent(zmv) + '&commit=1';
-      fetch('/api/safety/commissioning/ct_cal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body,
-      }).then(function (r) { return ctCalResponseBody(r); })
-        .then(function (j) {
-          btn.disabled = false;
-          if (j.ok) {
-            result.textContent = 'ok -- k_ct_v_per_a=' + j.k_ct_v_per_a + ', zero_counts=' + j.zero_counts;
-            result.className = 'ct-cal-result';
-            // WZ-08: no renderStep7() here -- it would drop unsaved edits on the form.
-          } else {
-            result.textContent = 'FAILED: ' + (j.reason || 'unknown error');
-            result.className = 'ct-cal-result crc-mismatch';
-          }
-        }).catch(function (authErr) {
-          btn.disabled = false;
-          if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) return;
-          result.textContent = 'FAILED: request error';
-          result.className = 'ct-cal-result crc-mismatch';
-        });
-    };
-  });
-}
+var step7Cc = null;
 
 function renderStep7() {
   var el = document.getElementById('stepBody7');
@@ -3118,8 +3053,8 @@ function renderStep7() {
       'there independent of everything else on this board. This screen writes those ' +
       'values through the exact same stage-then-commit, then-read-back-confirmed path as ' +
       '<a href="/safety/commissioning">/safety/commissioning</a>, not a second write path. CT gain ' +
-      'calibration (A_fs / zero_mv per channel) is entered directly below too -- it is not a Pico param ' +
-      'and commits through its own endpoint, not this screen\'s "Stage &amp; commit".</p>';
+      'and zero calibration is measured by the guided CT setup below with your clamp meter -- it commits ' +
+      'through its own endpoint, not this screen\'s "Stage &amp; commit".</p>';
     html += '<p class="hint">' + (commissioning.link_up ? 'Safety processor: LINK UP.' :
       'Safety processor: LINK DOWN -- values below are the ESP\'s last cached copy and may be stale.') +
       (commissioning.commissioned ? ' Commissioned: YES.' : ' Commissioned: NO.') + '</p>';
@@ -3206,50 +3141,8 @@ function renderStep7() {
     }
     html += '<div class="wfield"><label>Current CT channel mapping (three sources)</label>' + ctMapRows + '</div>';
 
-    // ct_channel_map[] holds a RELAY index 0..3 (contactor K3/J8, K5/J11, K2/J4, K1/J3), not a zone: any relay
-    // may drive any zone, so the map says which relay's current each clamp reads.
-    var zoneOptsHtml = '<option value="">-- choose --</option>';
-    for (var zi = 0; zi < 4; zi++) {
-      zoneOptsHtml += '<option value="' + zi + '">' + ctRelayLabel(zi) + '</option>';
-    }
-    html += '<div class="wfield" id="s7CtMapWrap"><label>Per-relay CT channel mapping</label>' +
-      '<p class="hint">Which relay (contactor) each current-transformer channel actually watches -- the map itself, not just ' +
-      'a link to set it elsewhere. Set all three together (a blank map is committed as unset and readiness will flag it), only when CTs are fitted with per-zone ' +
-      'topology (the zone-to-channel link is set by the current sweep; a hand-set map that is not 1:1 is ignored by the over-current guard until a sweep commits it); a summed CT (one shared channel) has no per-relay question to answer here. Guided clamp-meter calibration needs this map committed (a CT channel with no committed relay is refused) and is NOT supported with summed topology -- enter A_fs by hand there.</p>' +
-      [0, 1, 2].map(function (ch) {
-        return '<div class="wfield"><label for="s7CtMap' + ch + '">CT channel ' + ch + '</label>' +
-          '<select id="s7CtMap' + ch + '">' + zoneOptsHtml + '</select></div>';
-      }).join('') + '</div>';
-
-    // CT gain calibration (ct_cal): A_fs (clamp full-scale rating, amps) and
-    // zero_mv (measured zero-current offset, millivolts) per channel. NOT a
-    // Pico param id -- converts via safety_ct_cal_convert() into
-    // k_ct_v_per_a/zero_counts and posts straight to
-    // POST /api/safety/commissioning/ct_cal (safety_cfg_http.c), same as
-    // /safety/commissioning's own ct-cal-row Apply button. Kept as its own
-    // section with its own per-row Apply, not folded into "Stage & commit",
-    // for the same reason that screen keeps it separate: it does not ride
-    // the generic params[] staging pass.
-    var ctCalArr = (commissioning.ct_cal || []);
-    var ctCalRows = [0, 1, 2].map(function (ch) {
-      var c = ctCalArr[ch] || {};
-      var afsVal = c.has_value ? c.a_fs : '';
-      var zmvVal = c.has_value ? c.zero_mv : '';
-      var srcTxt = c.has_value ? (' (source: ' + window.kcEscapeHtml(String(c.source || 'unknown')) + ')') : ' (not calibrated yet)';
-      return '<div class="wfield ct-cal-row" data-ct-cal-ch="' + ch + '"><label>CT channel ' + ch + ' gain calibration' + srcTxt + '</label>' +
-        '<label>A_fs (clamp full-scale rating, A) <input type="number" step="any" min="0" class="ct-cal-afs" ' +
-        'value="' + window.kcEscapeHtml(String(afsVal)) + '" placeholder="e.g. 30"></label> ' +
-        '<label>zero_mv (measured zero-current offset, mV) <input type="number" step="any" class="ct-cal-zeromv" ' +
-        'value="' + window.kcEscapeHtml(String(zmvVal)) + '" placeholder="e.g. 0, 2.5"></label> ' +
-        '<button type="button" class="ct-cal-apply">Apply</button> <span class="ct-cal-result"></span> ' +
-        '<span class="cgc-live hint" data-live-ch="' + ch + '">live n/a</span> ' +
-        '<button type="button" class="cgc-open">Guided calibration (clamp meter)</button><div class="cgc-host"></div></div>';
-    }).join('');
-    html += '<div class="wfield" id="s7CtCalWrap"><label>CT gain calibration</label>' +
-      '<p class="hint">Converts a clamp\'s full-scale amp rating and a measured zero-current millivolt offset ' +
-      'into the safety processor\'s internal gain/offset counts. Each row commits on its own Apply -- these are ' +
-      'ESP-local inputs that write straight to the safety processor, not part of "Stage &amp; commit" above.' +
-      '</p>' + ctCalRows + '</div>';
+    html += '<div class="wfield" id="s7CtSetup" style="display:none"><label>CT setup (clamp meter)</label>' +
+      '<div id="s7CtSetupHost"></div></div>';
 
     html += '<div id="step7Err"></div><div id="step7Ok"></div><p id="step7Msg" class="hint"></p>';
     html += '<div class="gnav"><button type="button" id="step7Save">Stage &amp; commit</button></div>';
@@ -3273,28 +3166,23 @@ function renderStep7() {
     if (byId[265] && byId[265].set) setVal('s7CtInstalled', byId[265].value);
     var ctTopoLoaded = step7DerivedCtTopology(byId);
     if (ctTopoLoaded !== null) setVal('s7CtTopology', ctTopoLoaded);
-    if (byId[262] && byId[262].set) setVal('s7CtMap0', byId[262].value);
-    if (byId[263] && byId[263].set) setVal('s7CtMap1', byId[263].value);
-    if (byId[264] && byId[264].set) setVal('s7CtMap2', byId[264].value);
-
-    function refreshCtMapVisibility() {
-      var wrap = document.getElementById('s7CtMapWrap');
-      if (!wrap) return;
-      var installed = document.getElementById('s7CtInstalled').value === '1';
-      var perZone = document.getElementById('s7CtTopology').value === '0';
-      wrap.style.display = (installed && perZone) ? '' : 'none';
+    var ctInstalledCommitted = (byId[265] && byId[265].set) ? Number(byId[265].value) : null;
+    function ctStartBlocked() {
+      var inst = document.getElementById('s7CtInstalled').value;
+      var topo = document.getElementById('s7CtTopology').value;
+      if (inst !== String(ctInstalledCommitted) || (ctTopoLoaded !== null && topo !== String(ctTopoLoaded))) {
+        return 'Stage & commit the CT settings above first.';
+      }
+      return '';
     }
-    function refreshCtCalVisibility() {
-      var wrap = document.getElementById('s7CtCalWrap');
-      if (!wrap) return;
-      wrap.style.display = (document.getElementById('s7CtInstalled').value === '1') ? '' : 'none';
+    if (step7Cc) { step7Cc.stop(); step7Cc = null; }
+    if (ctInstalledCommitted === 1 && window.kcCtCommission) {
+      document.getElementById('s7CtSetup').style.display = '';
+      step7Cc = window.kcCtCommission.mount(document.getElementById('s7CtSetupHost'), { startBlocked: ctStartBlocked });
+      var redrawCc = function () { if (step7Cc) step7Cc.draw(); };
+      document.getElementById('s7CtInstalled').addEventListener('change', redrawCc);
+      document.getElementById('s7CtTopology').addEventListener('change', redrawCc);
     }
-    document.getElementById('s7CtInstalled').addEventListener('change', refreshCtMapVisibility);
-    document.getElementById('s7CtTopology').addEventListener('change', refreshCtMapVisibility);
-    document.getElementById('s7CtInstalled').addEventListener('change', refreshCtCalVisibility);
-    refreshCtMapVisibility();
-    refreshCtCalVisibility();
-    wireStep7CtCalButtons();
 
     document.getElementById('step7Save').addEventListener('click', function () {
       var errEl = document.getElementById('step7Err');
@@ -3311,7 +3199,6 @@ function renderStep7() {
       var tcTauRaw = document.getElementById('s7TcTau').value;
       var ctInstalledRaw = document.getElementById('s7CtInstalled').value;
       var ctTopologyRaw = document.getElementById('s7CtTopology').value;
-      var ctMapRaw = [0, 1, 2].map(function (ch) { return document.getElementById('s7CtMap' + ch).value; });
 
       var fields = {
         tcType: tcTypeRaw === '' ? -1 : parseInt(tcTypeRaw, 10),
@@ -3321,20 +3208,7 @@ function renderStep7() {
         tcSheathTauS: tcSheathRaw === 'tubed' ? (tcTauRaw === '' ? NaN : Number(tcTauRaw)) : 0,
         ctInstalled: ctInstalledRaw === '' ? -1 : parseInt(ctInstalledRaw, 10),
         ctTopology: ctTopologyRaw === '' ? -1 : parseInt(ctTopologyRaw, 10),
-        ctChannelMap: ctMapRaw.map(function (v) { return v === '' ? -1 : parseInt(v, 10); }),
       };
-      var ctMapNeeded = fields.ctInstalled === 1 && fields.ctTopology === 0;
-      var ctMapAnySet = fields.ctChannelMap.some(function (v) { return v >= 0; });
-      var ctMapAllSet = fields.ctChannelMap.every(function (v) { return v >= 0; });
-      if (ctMapNeeded && ctMapAnySet && !ctMapAllSet) {
-        renderErrList(errEl, ['Per-zone CT channel mapping is all-or-nothing -- set all three channels ' +
-          'together, or leave all three blank.']);
-        return;
-      }
-      if (ctMapNeeded && ctMapAllSet) {
-        var mapCheck = validateStep8(fields.ctInstalled, fields.ctTopology, 0x07, fields.ctChannelMap, 0, []);
-        if (!mapCheck.valid) { renderErrList(errEl, mapCheck.errors); return; }
-      }
       // Independent of what is being typed right now: does the sweep-
       // measured map (ctMask/ctZone) agree with what is already committed
       // on the safety processor (ctCommittedMask/ctCommittedZone)? A channel
@@ -3373,11 +3247,6 @@ function renderStep7() {
         ];
         if (fields.ctInstalled === 1 && step7ShouldPostCtTopology(ctTopoLoaded, fields.ctTopology)) {
           bodyPairs.push({ id: 799, name: 'ct_topology', value: fields.ctTopology });
-        }
-        if (ctMapNeeded && ctMapAllSet) {
-          bodyPairs.push({ id: 262, name: 'ct_channel_map[0]', value: fields.ctChannelMap[0] });
-          bodyPairs.push({ id: 263, name: 'ct_channel_map[1]', value: fields.ctChannelMap[1] });
-          bodyPairs.push({ id: 264, name: 'ct_channel_map[2]', value: fields.ctChannelMap[2] });
         }
 
         fetchJsonOr('/api/safety/commissioning', null).then(function (freshCommissioning) {
@@ -3468,8 +3337,7 @@ function gRenderStepDetail(stepId) {
   if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
   if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
   if (step8Poll) { step8StopPoll(); }
-  if (step7Cgc) { step7Cgc.stop(); step7Cgc = null; }
-  if (step7Live) { step7Live.stop(); step7Live = null; }
+  if (step7Cc) { step7Cc.stop(); step7Cc = null; }
   var renderPromise;
   if (stepId === 0) renderPromise = renderStep0();
   else if (stepId === 1) renderPromise = renderStep1();
