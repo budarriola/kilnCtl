@@ -3,8 +3,8 @@
  * guided cal (ct_guided_cal_http_internal.h).
  *
  * The engine is owned by the ct_gcal task. Handlers only read the published snapshot (portMUX) and post ONE command
- * into a mailbox; the task applies it. The GET reply is built into a static buffer guarded by its own mutex, which is
- * never held across a link call. The durable write runs on the task in COMMIT_READY with the relays off. */
+ * into a mailbox; the task applies it. The published snapshot (about 1.6 KB) and the GET reply buffer are each guarded
+ * by their own mutex (never a spinlock for the big copies), neither held across a link call. The durable write runs on the task in COMMIT_READY with the relays off. */
 
 #include "ct_guided_cal_http_internal.h"
 
@@ -31,7 +31,7 @@
 #include "zones_config_json.h"
 
 #define TAG "ct_commission"
-#define CTM_JSON_CAP 6144u
+#define CTM_JSON_CAP 8192u
 
 typedef enum { CMD_NONE = 0, CMD_HEAT, CMD_SKIP, CMD_AMPS, CMD_RETRY, CMD_NEXT, CMD_CONFIRM } ctm_cmd_t;
 
@@ -41,6 +41,7 @@ typedef struct {
     uint8_t zone_count;
     uint8_t relay_mask[CCE_MAX_ZONES];
     uint8_t fitted_mask;
+    int8_t zone_ct_old[4];        /* effective committed zone_ct_channel, -1 = none */
     bool valid;                   /* a CT setup run exists (active or last) */
 } ctm_pub_t;
 
@@ -54,17 +55,42 @@ EXT_RAM_BSS_ATTR static float s_cmd_amps;
 EXT_RAM_BSS_ATTR static uint8_t s_cmd_step;
 static StaticSemaphore_t s_json_mtx_buf;
 static SemaphoreHandle_t s_json_mtx;
+static StaticSemaphore_t s_pub_mtx_buf;
+static SemaphoreHandle_t s_pub_mtx;   /* guards s_pub; held only for a memcpy */
+
+static void pub_lock(void)
+{
+    if (s_pub_mtx) {
+        (void)xSemaphoreTake(s_pub_mtx, portMAX_DELAY);
+    }
+}
+
+static void pub_unlock(void)
+{
+    if (s_pub_mtx) {
+        (void)xSemaphoreGive(s_pub_mtx);
+    }
+}
 
 void ct_commission_http_init(void)
 {
     if (!s_json_mtx) {
         s_json_mtx = xSemaphoreCreateMutexStatic(&s_json_mtx_buf);
     }
+    if (!s_pub_mtx) {
+        s_pub_mtx = xSemaphoreCreateMutexStatic(&s_pub_mtx_buf);
+    }
 }
 
 bool ct_commission_http_wants_get(void)
 {
-    return ctg_mode() == CTG_MODE_COMMISSION;
+    if (ctg_mode() != CTG_MODE_COMMISSION) {
+        return false;
+    }
+    pub_lock();
+    bool v = s_pub.valid;
+    pub_unlock();
+    return v;
 }
 
 bool ct_commission_http_is_cs_action(const char *act)
@@ -87,8 +113,14 @@ static float c_pico_k(void *c, uint8_t ch)
 {
     (void)c;
     kilnlink_param_value_t kv;
-    if (ctg_pico_read_param((uint16_t)(0x0308u + ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val)) {
+    if (ctg_pico_read_param((uint16_t)(0x0308u + ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val) &&
+        kv.f32_val > 0.0f) {
         return kv.f32_val;
+    }
+    /* Pico unreadable: the committed ESP row, as ct_gain_write_apply falls back to it. 0 = unknown. */
+    safety_cfg_param_t row;
+    if (ctg_committed_row((uint16_t)(0x0308u + ch), &row) && isfinite(row.value.f32_val) && row.value.f32_val > 0.0f) {
+        return row.value.f32_val;
     }
     return 0.0f;
 }
@@ -111,15 +143,22 @@ static void publish(const ctc_commit_out_t *commit)
     local.zone_count = s_setup.zone_count;
     memcpy(local.relay_mask, s_setup.relay_mask, sizeof(local.relay_mask));
     local.fitted_mask = s_setup.fitted_mask;
+    {
+        uint8_t map[3];
+        bool summed = ct_topology_committed_summed(map, NULL);
+        for (unsigned z = 0; z < 4u; z++) {
+            local.zone_ct_old[z] = z < 3u ? (int8_t)(summed ? 2 : map[z]) : (int8_t)-1;
+        }
+    }
     local.valid = true;
-    portENTER_CRITICAL(ctg_mux());
+    pub_lock();
     if (commit) {
         local.commit = *commit;
     } else {
         local.commit = s_pub.commit;
     }
     s_pub = local;
-    portEXIT_CRITICAL(ctg_mux());
+    pub_unlock();
 }
 
 static void apply_cmd(ctm_cmd_t cmd, float amps, uint8_t step)
@@ -186,7 +225,19 @@ static void ctm_task(void *arg)
         if (s_e.state == CCE_COMMIT_READY && !committed) {
             committed = true;
             publish(NULL); /* the poll keeps seeing a live state while the write runs */
-            (void)ctc_commit(&s_e, ctg_link(), &C_HOOKS, s_setup.zone_count, &commit_out);
+            memset(&commit_out, 0, sizeof(commit_out));
+            bool k_known = true;
+            for (unsigned c = 0; c < CCE_CHANNELS; c++) {
+                if (s_e.rows[c].write && c_pico_k(NULL, (uint8_t)c) <= 0.0f) {
+                    k_known = false; /* neither the safety processor nor the committed row has the current gain */
+                }
+            }
+            if (!k_known) {
+                cce_commit_result(&s_e, false, CCE_FAIL_REJECTED,
+                                  "The current CT gain could not be read. Nothing was changed.");
+            } else {
+                (void)ctc_commit(&s_e, ctg_link(), &C_HOOKS, s_setup.zone_count, &commit_out);
+            }
             active = cce_is_active(&s_e);
             publish(&commit_out);
         } else {
@@ -238,10 +289,17 @@ static esp_err_t cs_start(httpd_req_t *req)
     }
     portENTER_CRITICAL(ctg_mux());
     s_cmd = CMD_NONE;
-    memset(&s_pub, 0, sizeof(s_pub));
     portEXIT_CRITICAL(ctg_mux());
+    pub_lock();
+    memset(&s_pub, 0, sizeof(s_pub));
+    pub_unlock();
     publish(NULL);
     if (!ctg_launch(ctm_task, CTG_MODE_COMMISSION)) {
+        /* ctg_launch already released every claim (ctg_start_abort); the published run must not outlive them */
+        pub_lock();
+        memset(&s_pub, 0, sizeof(s_pub));
+        pub_unlock();
+        cce_init(&s_e, &E_HOOKS);
         return ctg_refuse(req, "500 Internal Server Error", "failed to start CT setup task");
     }
     char tok[48];
@@ -268,9 +326,9 @@ static esp_err_t post_cmd(httpd_req_t *req, ctm_cmd_t cmd, float amps, uint8_t s
     static const cce_state_t k_next[] = {CCE_STEP_RESULT};
     static const cce_state_t k_conf[] = {CCE_REVIEW};
     static ctm_pub_t snap;
-    portENTER_CRITICAL(ctg_mux());
+    pub_lock();
     snap = s_pub;
-    portEXIT_CRITICAL(ctg_mux());
+    pub_unlock();
     if (!ctg_busy() || !snap.valid) {
         return ctg_refuse(req, "409 Conflict", "no CT setup is running");
     }
@@ -313,17 +371,22 @@ static esp_err_t post_cmd(httpd_req_t *req, ctm_cmd_t cmd, float amps, uint8_t s
 esp_err_t ct_commission_http_post(httpd_req_t *req, const char *act, const char *body)
 {
     char t[16] = {0};
-    /* A POST that carries the run token is a heartbeat too (the pagehide keepalive, a late button press). */
-    if (http_form_find_field(body, "token", t, sizeof(t)) >= 0) {
-        ctg_poll_with_token_value((uint32_t)strtoul(t, NULL, 10));
-    }
     if (strcmp(act, "cs_start") == 0) {
         return cs_start(req);
     }
-    if (strcmp(act, "cs_cancel") == 0) {
-        if (ctg_busy() && ctg_mode() == CTG_MODE_COMMISSION) {
-            ctg_request_cancel();
+    if (!ctg_busy() || ctg_mode() != CTG_MODE_COMMISSION) {
+        if (strcmp(act, "cs_cancel") == 0) {
+            return ok_reply(req); /* nothing to cancel */
         }
+        return ctg_refuse(req, "409 Conflict", "no CT setup is running");
+    }
+    /* Every other action needs this run's token (a second tab or page cannot steer it). A matching token is also a
+     * heartbeat (the pagehide keepalive, a late button press). */
+    if (http_form_find_field(body, "token", t, sizeof(t)) < 0 || !ctg_poll_with_token_value((uint32_t)strtoul(t, NULL, 10))) {
+        return ctg_refuse(req, "403 Forbidden", "This CT setup belongs to another page");
+    }
+    if (strcmp(act, "cs_cancel") == 0) {
+        ctg_request_cancel();
         return ok_reply(req);
     }
     if (strcmp(act, "cs_heat") == 0) {
@@ -430,7 +493,7 @@ static bool committed_map(uint8_t ch, int *out)
     return true;
 }
 
-static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], const float live_a[3])
+static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], const float live_a[3], bool own)
 {
     const cce_snapshot_t *s = &p->snap;
     jp(j, "{\"ok\":true,\"mode\":\"commission\",\"state\":\"%s\",\"reason\":", cce_state_name(s->state));
@@ -438,7 +501,12 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
     jp(j, ",\"fail_kind\":\"%s\",\"step\":%u,\"step_count\":%u,\"relays_on\":%s,\"on_left_s\":%u,\"wait_left_s\":%u,",
        s->fail_kind == CCE_FAIL_REJECTED ? "rejected" : s->fail_kind == CCE_FAIL_UNCONFIRMED ? "unconfirmed" : "",
        (unsigned)s->step_idx, (unsigned)s->step_count, s->relays_on ? "true" : "false",
-       (unsigned)((s->on_left_ms + 999u) / 1000u), (unsigned)((s->wait_left_ms + 999u) / 1000u));
+       (unsigned)((s->on_left_ms + 999u) / 1000u),
+       (unsigned)(((s->state == CCE_AWAIT_PLACE ? s->place_left_ms : s->wait_left_ms) + 999u) / 1000u));
+    jp(j, "\"own\":%s,\"amps_pending\":", own ? "true" : "false");
+    jnum(j, s->have_amps_pending ? s->amps_pending : NAN, 3);
+    jp(j, ",\"zone_ct_old\":[%d,%d,%d,%d],", (int)p->zone_ct_old[0], (int)p->zone_ct_old[1], (int)p->zone_ct_old[2],
+       (int)p->zone_ct_old[3]);
     jp(j, "\"topology\":\"%s\",\"fitted_mask\":%u,\"zero_mv\":", s->summed ? "summed" : "per_zone",
        (unsigned)p->fitted_mask);
     jarr3(j, s->zero_mv, 2);
@@ -455,10 +523,7 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
             snprintf(zn, sizeof(zn), "Zone %u", (unsigned)st->zone + 1u);
         }
         relay_label(rl, sizeof(rl), st->relay);
-        float old_a = NAN;
-        if (st->ch < CCE_CHANNELS && s->rows[st->ch].have_old) {
-            old_a = s->rows[st->ch].a_fs_old;
-        }
+        float old_a = st->have_a_fs_old ? st->a_fs_old : NAN;
         jp(j, "%s{\"zone\":%u,\"zone_name\":", i ? "," : "", (unsigned)st->zone + 1u);
         jstr(j, zn);
         jp(j, ",\"relay\":%u,\"relay_label\":", (unsigned)st->relay);
@@ -548,13 +613,13 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
 
 esp_err_t ct_commission_http_get(httpd_req_t *req)
 {
-    ctg_poll_with_token_query(req);
+    bool own = ctg_poll_with_token_query(req);
     if (!s_json_mtx || xSemaphoreTake(s_json_mtx, pdMS_TO_TICKS(2000)) != pdTRUE) {
         return ctg_refuse(req, "503 Service Unavailable", "status busy; try again");
     }
-    portENTER_CRITICAL(ctg_mux());
+    pub_lock();
     s_get_copy = s_pub;
-    portEXIT_CRITICAL(ctg_mux());
+    pub_unlock();
     float live_mv[3], live_a[3];
     ctg_sample(live_mv);
     safety_link_status_t st;
@@ -564,7 +629,7 @@ esp_err_t ct_commission_http_get(httpd_req_t *req)
         live_a[i] = have && isfinite(st.current_a[i]) ? st.current_a[i] : NAN;
     }
     jb_t j = {s_json, CTM_JSON_CAP, 0, false};
-    build_json(&j, &s_get_copy, live_mv, live_a);
+    build_json(&j, &s_get_copy, live_mv, live_a, own);
     esp_err_t err;
     if (j.ovf) {
         err = ctg_refuse(req, "500 Internal Server Error", "status reply too large");

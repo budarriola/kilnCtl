@@ -6,8 +6,7 @@
  *
  * While a relay is energized the run is supervised at CGCG_TEMP_POLL_MS: a lost heat grant, a stale browser poll,
  * a watched zone at its ceiling or with a lost thermocouple ends the run (the task cancels the engine, which forces
- * the relays off). While the relays are off nothing is supervised here (CT setup's relay-off poll dead-man lives in
- * the engine: cce_poll()). */
+ * the relays off). While the relays are off only the poll dead-man (CGC_POLL_OFF_DEADMAN_MS) applies, in both modes. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,7 +18,8 @@
 extern "C" {
 #endif
 
-#define CGC_POLL_DEADMAN_MS 15000u
+#define CGC_POLL_DEADMAN_MS 15000u      /* relays on */
+#define CGC_POLL_OFF_DEADMAN_MS 120000u /* relays off (operator thinking time) */
 
 /* What the supervisor needs to know about the running engine, whichever one it is. */
 typedef struct {

@@ -47,11 +47,13 @@ uint8_t ctg_watch_mask(const ctg_view_t *v, const ctg_sup_hooks_t *h)
 const char *ctg_supervise_step(ctg_supervise_t *sv, const ctg_view_t *v, const ctg_sup_hooks_t *h,
                                uint32_t last_poll_ms)
 {
+    uint32_t now = h->now_ms(h->ctx);
     if (!v->relays_on) {
         sv->armed = false;
-        return NULL;
+        /* The page must keep polling in every state: gone for 120 s with the heat off ends the run. */
+        return cgcg_poll_stale(now, last_poll_ms, CGC_POLL_OFF_DEADMAN_MS) ? "the page stopped responding; nothing was saved"
+                                                                           : NULL;
     }
-    uint32_t now = h->now_ms(h->ctx);
     if (sv->armed && (uint32_t)(now - sv->last_ms) < CGCG_TEMP_POLL_MS) {
         return NULL;
     }

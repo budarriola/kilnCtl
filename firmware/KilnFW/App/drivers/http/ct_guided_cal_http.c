@@ -261,6 +261,9 @@ static esp_err_t post_handler(httpd_req_t *req)
         return ct_commission_http_post(req, act, body);
     }
     if (strcmp(act, "cancel") == 0) {
+        if (ctg_busy() && ctg_mode() == CTG_MODE_COMMISSION) {
+            return refuse(req, "409 Conflict", "CT setup is running in the setup wizard");
+        }
         ctg_request_cancel();
         return send_json(req, NULL, "{\"ok\":true}");
     }

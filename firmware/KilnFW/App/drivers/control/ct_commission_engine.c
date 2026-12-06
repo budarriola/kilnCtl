@@ -43,6 +43,9 @@ bool cce_is_active(const cce_t *e)
 
 static void begin_window(cce_t *e, cce_state_t s)
 {
+    if (s == CCE_AWAIT_PLACE) {
+        e->have_pending = false; /* a provisional reading belongs to one heat of one step */
+    }
     e->state = s;
     e->t_state_ms = e->hooks.now_ms(e->hooks.ctx);
     e->n_samples = 0;
@@ -134,7 +137,7 @@ static void build_review(cce_t *e);
 /* Move on after the current step: next pending step, else REVIEW. */
 static void advance(cce_t *e)
 {
-    for (unsigned i = (unsigned)e->cur + 1u; i < e->step_count; i++) {
+    for (unsigned i = 0; i < e->step_count; i++) { /* first PENDING step from 0: a retried earlier step is found */
         if (e->steps[i].status == CCE_ST_PENDING) {
             e->cur = (uint8_t)i;
             begin_window(e, CCE_AWAIT_PLACE);
@@ -171,6 +174,9 @@ const char *cce_retry(cce_t *e, uint8_t idx)
     }
     if (idx >= e->step_count) {
         return "bad step";
+    }
+    if (e->state == CCE_AWAIT_AMPS && idx != e->cur) {
+        return "answer the clamp reading for this step first";
     }
     cce_step_t *s = &e->steps[idx];
     uint8_t zone = s->zone, relay = s->relay, rz = s->relay_zones;
@@ -215,13 +221,16 @@ const char *cce_submit_amps(cce_t *e, float i_ref_a)
     if (!isfinite(i_ref_a) || i_ref_a < CGC_I_REF_MIN_A || i_ref_a > CGC_I_REF_MAX_A) {
         return "amps out of range";
     }
+    if (e->state != CCE_STEP_RESULT && e->state != CCE_AWAIT_AMPS) {
+        e->amps_pending = i_ref_a; /* heat still running: provisional, the operator is asked again once it is off */
+        e->have_pending = true;
+        return NULL;
+    }
     cce_step_t *s = &e->steps[e->cur];
     s->i_ref_a = i_ref_a;
     s->have_amps = true;
-    if (e->state == CCE_STEP_RESULT || e->state == CCE_AWAIT_AMPS) {
-        compute_step(e);
-        begin_window(e, CCE_STEP_RESULT); /* amps answered / corrected: (re)start the bound */
-    }
+    compute_step(e);
+    begin_window(e, CCE_STEP_RESULT); /* amps answered / corrected: (re)start the bound */
     return NULL;
 }
 
@@ -278,8 +287,10 @@ static void accumulate(cce_t *e)
         }
     }
     if (!all_ok) {
-        return; /* a sample with an invalid fitted channel is dropped whole */
+        e->n_invalid++; /* a sample with an invalid fitted channel is dropped whole */
+        return;
     }
+    e->n_invalid = 0;
     for (unsigned c = 0; c < CCE_CHANNELS; c++) {
         e->acc_mv[c] += isfinite(mv[c]) ? (double)mv[c] : 0.0;
     }
@@ -335,12 +346,16 @@ static void end_on_window(cce_t *e)
     e->relays_on = false;
     e->t_last_off_ms = e->hooks.now_ms(e->hooks.ctx);
     attribute_step(e);
+    s->have_a_fs_old = false;
+    if (s->status == CCE_ST_OK && e->hooks.get_old) { /* relays are off: safe to read the Pico */
+        float z = 0.0f;
+        s->have_a_fs_old = e->hooks.get_old(e->hooks.ctx, s->ch, &s->a_fs_old, &z) && s->a_fs_old > 0.0f;
+    }
     if (s->status != CCE_ST_OK) {
         begin_window(e, CCE_STEP_RESULT);
         return;
     }
-    compute_step(e); /* no-op without amps */
-    begin_window(e, s->have_amps ? CCE_STEP_RESULT : CCE_AWAIT_AMPS);
+    begin_window(e, CCE_AWAIT_AMPS); /* heat off: ALWAYS ask the clamp reading (a typed one was only provisional) */
 }
 
 static void block(cce_t *e, const char *fmt, ...)
@@ -394,7 +409,10 @@ static void build_review(cce_t *e)
         if (s->status == CCE_ST_NO_CT && e->setup.summed) {
             block(e, "Relay %u showed no current on the summed CT. Retry it or skip it.", s->relay + 1u);
         }
-        if (s->status != CCE_ST_OK) {
+        if (s->status == CCE_ST_OK && !s->have_a_fs) {
+            block(e, "Relay %u: no clamp reading was confirmed. Retry it.", s->relay + 1u);
+        }
+        if (s->status != CCE_ST_OK || !s->have_a_fs) {
             continue;
         }
         unsigned c = s->ch;
@@ -557,6 +575,7 @@ bool cce_tick(cce_t *e)
                 return false;
             }
             e->relays_on = true;
+            e->n_invalid = 0;
             e->t_energized_ms = now;
             begin_window(e, CCE_ENERGIZED);
         } else if ((uint32_t)(now - e->t_state_ms) >= CCE_SAMPLE_MAX_MS) {
@@ -567,12 +586,20 @@ bool cce_tick(cce_t *e)
     }
     case CCE_ENERGIZED:
         accumulate(e);
+        if (e->n_invalid >= CCE_INVALID_MAX) {
+            finish(e, CCE_FAILED, "the CT readings were invalid; heat turned off");
+            return false;
+        }
         if ((uint32_t)(now - e->t_energized_ms) >= CGC_ENERGIZED_SETTLE_MS) {
             begin_window(e, CCE_SAMPLING_ON);
         }
         break;
     case CCE_SAMPLING_ON:
         accumulate(e);
+        if (e->n_invalid >= CCE_INVALID_MAX) {
+            finish(e, CCE_FAILED, "the CT readings were invalid; heat turned off");
+            return false;
+        }
         if (window_done(e, now, CGC_ON_SAMPLE_MS)) {
             end_on_window(e);
         }
@@ -629,10 +656,12 @@ void cce_snapshot(const cce_t *e, cce_snapshot_t *o)
     if (e->state == CCE_AWAIT_PLACE) {
         o->place_left_ms = left(now, e->t_state_ms, CCE_PLACE_MAX_MS);
     }
+    o->have_amps_pending = e->have_pending;
+    o->amps_pending = e->amps_pending;
     if (wait_state(e->state)) {
         o->wait_left_ms = left(now, e->t_state_ms, CGC_CONFIRM_MAX_MS);
     }
     if (e->relays_on) {
-        o->on_left_ms = left(now, e->t_energized_ms, CGC_ON_MAX_MS);
+        o->on_left_ms = left(now, e->t_energized_ms, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS);
     }
 }

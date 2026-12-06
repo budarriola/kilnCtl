@@ -277,8 +277,73 @@ static void check_gcal_snapshot_before_start(void)
     }
 }
 
+static void check_ct_setup_glue_contract(void)
+{
+    TEST_SECTION("CT setup glue: run token on every cs_* action, channel cancel refused, mutex-guarded snapshot, k_ct fallback");
+    char *post = body_of("http/ct_commission_http.c", "esp_err_t ct_commission_http_post(");
+    TEST_CHECK(post != NULL, "could not locate ct_commission_http_post body");
+    if (post) {
+        const char *start = strstr(post, "\"cs_start\"");
+        const char *tok = strstr(post, "ctg_poll_with_token_value(");
+        const char *heat = strstr(post, "\"cs_heat\"");
+        const char *cancel = strstr(post, "\"cs_cancel\"");
+        TEST_CHECK(start && tok && heat && start < tok && tok < heat, "the token check runs before every cs_* action except cs_start");
+        TEST_CHECK(cancel && strstr(post, "\"403 Forbidden\"") != NULL && strstr(post, "belongs to another page") != NULL,
+                   "a missing or wrong token is refused with the other-page text");
+        free(post);
+    }
+    char *cancel = body_of("http/ct_guided_cal_http.c", "static esp_err_t post_handler(");
+    TEST_CHECK(cancel != NULL, "could not locate post_handler body");
+    if (cancel) {
+        const char *c = strstr(cancel, "strcmp(act, \"cancel\")");
+        const char *r = c ? strstr(c, "CT setup is running in the setup wizard") : NULL;
+        const char *rc = c ? strstr(c, "ctg_request_cancel();") : NULL;
+        TEST_CHECK(r != NULL && rc != NULL && r < rc, "channel cancel is refused while a CT setup run is active, before it cancels");
+        free(cancel);
+    }
+    char *pub = body_of("http/ct_commission_http.c", "static void publish(");
+    TEST_CHECK(pub != NULL, "could not locate publish body");
+    if (pub) {
+        TEST_CHECK(strstr(pub, "portENTER_CRITICAL") == NULL && strstr(pub, "pub_lock();") != NULL,
+                   "the ~1.6 KB snapshot is copied under a mutex, not a spinlock");
+        free(pub);
+    }
+    char *get = body_of("http/ct_commission_http.c", "esp_err_t ct_commission_http_get(");
+    TEST_CHECK(get != NULL, "could not locate ct_commission_http_get body");
+    if (get) {
+        TEST_CHECK(strstr(get, "portENTER_CRITICAL") == NULL, "GET copies the snapshot under the mutex too");
+        TEST_CHECK(strstr(get, "bool own = ctg_poll_with_token_query(req);") != NULL, "GET reports whether it carried the run token");
+        free(get);
+    }
+    char *pk = body_of("http/ct_commission_http.c", "static float c_pico_k(");
+    TEST_CHECK(pk != NULL, "could not locate c_pico_k body");
+    if (pk) {
+        const char *rd = strstr(pk, "ctg_pico_read_param(");
+        const char *fb = strstr(pk, "ctg_committed_row(");
+        TEST_CHECK(rd != NULL && fb != NULL && rd < fb, "k_ct: Pico read first, committed ESP row as the fallback");
+        free(pk);
+    }
+    char *task = body_of("http/ct_commission_http.c", "static void ctm_task(");
+    TEST_CHECK(task != NULL, "could not locate ctm_task body");
+    if (task) {
+        const char *k = strstr(task, "c_pico_k(NULL");
+        const char *cm = strstr(task, "ctc_commit(");
+        TEST_CHECK(k != NULL && cm != NULL && k < cm, "an unknown k_ct fails the commit before anything is sent");
+        free(task);
+    }
+    char *cs = body_of("http/ct_commission_http.c", "static esp_err_t cs_start(");
+    TEST_CHECK(cs != NULL, "could not locate cs_start body");
+    if (cs) {
+        const char *l = strstr(cs, "ctg_launch(");
+        const char *inv = l ? strstr(l, "memset(&s_pub, 0, sizeof(s_pub));") : NULL;
+        TEST_CHECK(inv != NULL, "a failed launch invalidates the published run");
+        free(cs);
+    }
+}
+
 void run_test_lowlink_wiring(void)
 {
+    check_ct_setup_glue_contract();
     check_gcal_snapshot_before_start();
     check_gcal_live_conflict_and_heater_watch();
     check_estop_update_standdown();

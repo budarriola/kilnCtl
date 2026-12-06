@@ -34,6 +34,7 @@ extern "C" {
 #define CCE_POLL_DEADMAN_MS 120000u
 #define CCE_RUN_MAX_MS 1800000u
 #define CCE_SAMPLE_MAX_MS 15000u   /* a sampling window that cannot collect valid samples fails after this */
+#define CCE_INVALID_MAX 3u         /* consecutive invalid samples with relays on abort the heat */
 #define CCE_COMMIT_MAX_MS 60000u   /* COMMIT_READY must be answered by cce_commit_result() within this */
 #define CCE_AGREE_PCT 10.0f        /* same-CT readings (multi-relay zone / summed) must agree within this spread */
 #define CCE_NO_CH 0xFFu
@@ -92,6 +93,8 @@ typedef struct {
     float off_mv[3], on_mv[3], rise_mv[3];
     float i_ref_a, a_fs;
     bool have_amps, have_a_fs;
+    bool have_a_fs_old;                   /* committed cal of the winning CT, read when the step was attributed */
+    float a_fs_old;
     char why[64];
 } cce_step_t;
 
@@ -117,7 +120,9 @@ typedef struct {
     char block_reason[192];
     char reason[256];
     cce_fail_kind_t fail_kind;
-    uint32_t place_left_ms, wait_left_ms, on_left_ms;
+    uint32_t place_left_ms, wait_left_ms, on_left_ms; /* on_left: this heat window (settle + sample), not the cap */
+    bool have_amps_pending;               /* provisional reading typed during the heat (never used to compute) */
+    float amps_pending;
 } cce_snapshot_t;
 
 typedef struct {
@@ -137,6 +142,9 @@ typedef struct {
     char block_reason[192];
     char reason[256];
     cce_fail_kind_t fail_kind;
+    bool have_pending;                    /* amps typed during the heat of the current step: provisional only */
+    float amps_pending;
+    unsigned n_invalid;                   /* consecutive invalid CT samples while relays are on */
 } cce_t;
 
 void cce_init(cce_t *e, const cce_hooks_t *hooks);
@@ -146,9 +154,10 @@ const char *cce_start(cce_t *e, const cce_setup_t *setup);
 const char *cce_heat(cce_t *e);
 /* Skip the current step (AWAIT_PLACE or STEP_RESULT). NULL on accept. */
 const char *cce_skip(cce_t *e);
-/* Clamp-meter amps for the current step: SAMPLING_OFF..AWAIT_AMPS, and STEP_RESULT (recompute). NULL on accept. */
+/* Clamp-meter amps for the current step. During the heat (SAMPLING_OFF..SAMPLING_ON) the value is kept as a provisional
+ * pre-fill only; AWAIT_AMPS computes and moves to STEP_RESULT; STEP_RESULT recomputes (correction). NULL on accept. */
 const char *cce_submit_amps(cce_t *e, float i_ref_a);
-/* Re-run step `idx` (from AWAIT_AMPS / STEP_RESULT / REVIEW); goes back to AWAIT_PLACE for it. */
+/* Re-run step `idx` (STEP_RESULT / REVIEW: any step; AWAIT_AMPS: only the current step); back to AWAIT_PLACE for it. */
 const char *cce_retry(cce_t *e, uint8_t idx);
 /* Accept the step result (STEP_RESULT); moves to the next pending step or REVIEW. */
 const char *cce_next(cce_t *e);

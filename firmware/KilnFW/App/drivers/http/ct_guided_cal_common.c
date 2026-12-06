@@ -56,22 +56,25 @@ void ctg_view_set(const ctg_view_t *v) { s_view = *v; }
 uint32_t ctg_now_ms(void) { return (uint32_t)(hal_time_now_us() / 1000u); }
 void ctg_stamp_poll(void) { s_last_poll_ms = ctg_now_ms(); }
 
-void ctg_poll_with_token_value(uint32_t supplied)
+bool ctg_poll_with_token_value(uint32_t supplied)
 {
     if (cgcg_token_matches(s_token, supplied)) {
         ctg_stamp_poll();
+        return true;
     }
+    return false;
 }
 
 /* Only a poll that carries the run token is a heartbeat. The live-amps poller (zones page, wizard steps) sends no
  * token, so it can never keep a run alive after the page that started it is gone. */
-void ctg_poll_with_token_query(httpd_req_t *req)
+bool ctg_poll_with_token_query(httpd_req_t *req)
 {
     char q[40], tv[16];
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
         httpd_query_key_value(q, "token", tv, sizeof(tv)) == ESP_OK) {
-        ctg_poll_with_token_value((uint32_t)strtoul(tv, NULL, 10));
+        return ctg_poll_with_token_value((uint32_t)strtoul(tv, NULL, 10));
     }
+    return false;
 }
 
 float ctg_counts_to_mv(uint16_t counts, size_t ch)

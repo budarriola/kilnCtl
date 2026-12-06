@@ -388,20 +388,101 @@ void run_test_ct_commission_engine(void)
     drive_to(&f, &e, CCE_ENERGIZED);
     TEST_CHECK(f.gap_at_energize >= CGC_ENERGIZED_SETTLE_MS + CGC_OFF_SAMPLE_MS - 200u, "baseline starts only a settle after the last off");
 
-    /* Amps early -> straight to STEP_RESULT. */
+    /* Amps typed during the heat are provisional only: the engine still asks in AWAIT_AMPS. */
     fx_init(&f, &e);
     identity_rises(&f);
     starts(&f, &e, setup3());
     cce_heat(&e);
     run_ms(&f, &e, 100u);
-    TEST_CHECK(cce_submit_amps(&e, AMPS) == NULL, "amps accepted during SAMPLING_OFF");
-    drive_to(&f, &e, CCE_STEP_RESULT);
-    TEST_CHECK(e.state == CCE_STEP_RESULT && !f.relay_on, "early amps -> STEP_RESULT, no AWAIT_AMPS");
+    TEST_CHECK(cce_submit_amps(&e, 5.0f) == NULL, "amps accepted during SAMPLING_OFF");
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(sn.have_amps_pending && sn.amps_pending == 5.0f && !e.steps[0].have_amps, "provisional value kept, not applied");
+    drive_to(&f, &e, CCE_AWAIT_AMPS);
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(e.state == CCE_AWAIT_AMPS && !f.relay_on && !sn.steps[0].have_a_fs && sn.have_amps_pending && sn.amps_pending == 5.0f,
+               "early amps never skip AWAIT_AMPS; pending offered as pre-fill");
+    TEST_CHECK(cce_submit_amps(&e, AMPS) == NULL && e.state == CCE_STEP_RESULT, "AWAIT_AMPS answer computes");
+    cce_snapshot(&e, &sn);
+    TEST_CHECK_NEAR(sn.steps[0].a_fs, 1.41421356f * AMPS / 0.3f, 0.05f, "computed from the answer, not the provisional value");
     TEST_CHECK(cce_submit_amps(&e, 0.0f) != NULL, "amps out of range refused");
     TEST_CHECK(cce_submit_amps(&e, 4.0f) == NULL, "amps correctable in STEP_RESULT");
     cce_snapshot(&e, &sn);
     TEST_CHECK_NEAR(sn.steps[0].a_fs, 1.41421356f * 4.0f / 0.3f, 0.05f, "recomputed");
     TEST_CHECK(cce_retry(&e, 0) == NULL && e.state == CCE_AWAIT_PLACE, "retry returns to AWAIT_PLACE");
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(!sn.have_amps_pending, "pending cleared for the next heat");
+
+    /* Old cal of the winning CT is captured when the step is attributed; the heat countdown is the window, not the cap. */
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    cce_heat(&e);
+    drive_to(&f, &e, CCE_ENERGIZED);
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(sn.on_left_ms > 0u && sn.on_left_ms <= CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS, "on_left is this heat window, not the 60 s cap");
+    drive_to(&f, &e, CCE_AWAIT_AMPS);
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(sn.steps[0].have_a_fs_old && sn.steps[0].a_fs_old == 20.0f && sn.on_left_ms == 0u, "step carries a_fs_old at attribution");
+
+    /* AWAIT_AMPS: retry only the current step. */
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    one_step(&f, &e, AMPS);
+    cce_next(&e);
+    cce_heat(&e);
+    drive_to(&f, &e, CCE_AWAIT_AMPS);
+    TEST_CHECK(cce_retry(&e, 0) != NULL && e.state == CCE_AWAIT_AMPS, "AWAIT_AMPS: retry of another step refused");
+    TEST_CHECK(cce_retry(&e, 1) == NULL && e.state == CCE_AWAIT_PLACE, "AWAIT_AMPS: retry of the current step accepted");
+
+    /* Advance finds the first PENDING step from 0. */
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    one_step(&f, &e, AMPS);
+    cce_next(&e);
+    one_step(&f, &e, AMPS);
+    e.cur = 1;
+    e.steps[0].status = CCE_ST_PENDING; /* an earlier step is pending again */
+    e.steps[2].status = CCE_ST_OK;
+    TEST_CHECK(cce_next(&e) == NULL && e.state == CCE_AWAIT_PLACE && e.cur == 0, "advance goes to an earlier PENDING step");
+
+    /* A step OK without a computed a_fs cannot reach a written plan. */
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    one_step(&f, &e, AMPS);
+    e.steps[0].have_a_fs = false;
+    e.steps[1].status = CCE_ST_SKIPPED;
+    e.steps[2].status = CCE_ST_SKIPPED;
+    cce_next(&e);
+    cce_snapshot(&e, &sn);
+    TEST_CHECK(e.state == CCE_REVIEW && sn.blocked && !sn.rows[0].write && strstr(sn.block_reason, "no clamp reading"),
+               "OK step without a_fs is blocked and not counted");
+
+    /* Three consecutive invalid samples with relays on abort the heat. */
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    cce_heat(&e);
+    drive_to(&f, &e, CCE_ENERGIZED);
+    f.zero[1] = NAN;
+    run_ms(&f, &e, 200u);
+    TEST_CHECK(e.state == CCE_ENERGIZED && f.relay_on, "two invalid samples tolerated");
+    run_ms(&f, &e, 100u);
+    TEST_CHECK(e.state == CCE_FAILED && !f.relay_on && strstr(e.reason, "invalid"), "three invalid samples abort the heat");
+    fx_init(&f, &e);
+    identity_rises(&f);
+    starts(&f, &e, setup3());
+    cce_heat(&e);
+    drive_to(&f, &e, CCE_ENERGIZED);
+    f.zero[1] = NAN;
+    run_ms(&f, &e, 200u);
+    f.zero[1] = 11.0f;
+    run_ms(&f, &e, 100u);
+    f.zero[1] = NAN;
+    run_ms(&f, &e, 200u);
+    TEST_CHECK(e.state == CCE_ENERGIZED, "a valid sample resets the invalid run");
 
     /* Cancel from every state: force_off, never COMMIT_READY. */
     static const cce_state_t cs[] = {CCE_ZERO,        CCE_AWAIT_PLACE, CCE_SAMPLING_OFF, CCE_ENERGIZED, CCE_SAMPLING_ON,

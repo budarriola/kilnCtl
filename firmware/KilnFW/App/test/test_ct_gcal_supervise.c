@@ -70,6 +70,10 @@ void run_test_ct_gcal_supervise(void)
     memset(&v, 0, sizeof(v));
     TEST_CHECK(ctg_supervise_step(&sv, &v, &h, 0u) == NULL && f.reads == 0, "relays off: nothing supervised, nothing read");
 
+    TEST_CHECK(ctg_supervise_step(&sv, &v, &h, f.now - CGC_POLL_OFF_DEADMAN_MS + 1000u) == NULL, "relays off: a poll within 120 s passes");
+    TEST_CHECK(ctg_supervise_step(&sv, &v, &h, f.now - CGC_POLL_OFF_DEADMAN_MS - 1u) != NULL, "relays off: no poll for 120 s aborts (both modes)");
+    TEST_CHECK(ctg_supervise_step(&sv, &v, &h, f.now - CGC_POLL_DEADMAN_MS - 1u) == NULL, "relays off: 15 s silence is fine");
+
     v.relays_on = true; v.relay_mask = 0x02; v.zone_p1 = 2;
     TEST_CHECK(ctg_supervise_step(&sv, &v, &h, f.now) == NULL, "healthy relay-on step passes");
     TEST_CHECK(ctg_supervise_step(&sv, &v, &h, 0u) == NULL, "within the poll period nothing is re-read");

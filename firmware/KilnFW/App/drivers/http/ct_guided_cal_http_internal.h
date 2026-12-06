@@ -53,8 +53,8 @@ ctg_mode_t ctg_mode(void);           /* mode of the active run, or of the last o
 uint32_t ctg_token(void);
 void ctg_stamp_poll(void);
 uint32_t ctg_last_poll_ms(void);
-void ctg_poll_with_token_query(httpd_req_t *req);   /* GET ?token=: stamps the heartbeat when it matches */
-void ctg_poll_with_token_value(uint32_t supplied);
+bool ctg_poll_with_token_query(httpd_req_t *req);   /* GET ?token=: stamps the heartbeat when it matches; true = matched */
+bool ctg_poll_with_token_value(uint32_t supplied);  /* true = matched the run token */
 bool ctg_cancel_requested(void);
 void ctg_request_cancel(void);
 
