@@ -490,7 +490,11 @@ static void build_zone_temp_row(lv_obj_t *parent, uint8_t zone_index)
 
     lv_obj_t *temp = lv_label_create(row);
     lv_obj_set_style_text_color(temp, UI_THEME_COLOR_TEXT_PRIMARY, 0);
-    lv_label_set_text(temp, "-- C");
+    /* Placeholder until the first refresh_cb() tick, in the selected unit
+     * (owner 2026-12-05: the selected unit is used everywhere). */
+    char temp_buf[12];
+    snprintf(temp_buf, sizeof(temp_buf), "-- %s", unit_pref_suffix(unit_pref_get()));
+    lv_label_set_text(temp, temp_buf);
     s_zone[zone_index].temp_label = temp;
 }
 

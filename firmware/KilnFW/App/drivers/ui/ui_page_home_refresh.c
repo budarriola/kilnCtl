@@ -508,11 +508,19 @@ void ui_home_refresh_cb(lv_timer_t *timer)
              * no-scroll rule. */
             if (n == 1) {
                 const profile_exec_zone_status_t *z = &st->zones[idx[0]];
+                /* Rates in the selected unit (owner 2026-12-05: unit used
+                 * everywhere); a rate scales by 9/5 with no +32. */
+                unit_pref_t lag_unit = unit_pref_get();
+                const char *lag_sfx = unit_pref_suffix(lag_unit);
                 snprintf(notice_buf, sizeof(notice_buf),
-                         "%s lagging %lus: %ldC/hr cmd vs %ldC/hr actual",
+                         "%s lagging %lus: %ld%s/hr cmd vs %ld%s/hr actual",
                          zones_buf[0] ? zones_buf : "Zone", (unsigned long)lroundf(z->ramp_lag_held_s),
-                         lroundf(z->ramp_lag_commanded_rate_c_per_hr),
-                         lroundf(z->ramp_lag_achieved_rate_c_per_hr));
+                         lroundf(unit_pref_convert(z->ramp_lag_commanded_rate_c_per_hr, lag_unit,
+                                                   UNIT_PREF_KIND_RATE)),
+                         lag_sfx,
+                         lroundf(unit_pref_convert(z->ramp_lag_achieved_rate_c_per_hr, lag_unit,
+                                                   UNIT_PREF_KIND_RATE)),
+                         lag_sfx);
             } else {
                 snprintf(notice_buf, sizeof(notice_buf), "Waiting on %s to catch up -- setpoint paused",
                          zones_buf[0] ? zones_buf : "a zone");
