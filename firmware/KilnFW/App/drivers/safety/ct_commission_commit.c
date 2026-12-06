@@ -32,8 +32,8 @@ const char *ctc_build_setup(const ctc_cfg_in_t *in, cce_setup_t *out)
     }
     bool any = false;
     for (unsigned z = 0; z < in->zone_count && z < CTC_ZONES; z++) {
-        if (in->relay_mask[z] & 0xF8u) {
-            return "relay K4 (or a relay above it) cannot be used for CT setup";
+        if (in->relay_mask[z] & 0xF0u) {
+            return "a zone names a relay above relay 4; only heater relays 1-4 can be used for CT setup";
         }
         if (in->relay_mask[z] != 0u) {
             any = true;

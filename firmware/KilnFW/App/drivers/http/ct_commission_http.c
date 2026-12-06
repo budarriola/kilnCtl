@@ -474,7 +474,7 @@ static void relay_label(char *out, size_t cap, uint8_t relay)
 {
     char k[16];
     zones_config_json_relay_label((uint8_t)(relay + 1u), k, sizeof(k));
-    snprintf(out, cap, "Relay%u (%s)", (unsigned)relay, k);
+    snprintf(out, cap, "Relay %u (%s)", (unsigned)relay + 1u, k); /* 1-based, as the zones page numbers relays */
 }
 
 static bool committed_map(uint8_t ch, int *out)
@@ -540,7 +540,13 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
         bool first = true;
         for (unsigned z = 0; z < p->zone_count && z < CCE_MAX_ZONES; z++) {
             if (p->relay_mask[z] == 0u) {
-                jp(j, "%s{\"zone\":%u,\"why\":\"no relay assigned\"}", first ? "" : ",", z + 1u);
+                char zn[40] = {0};
+                if (!zones_config_get_name((uint8_t)z, zn, sizeof(zn)) || !zn[0]) {
+                    snprintf(zn, sizeof(zn), "Zone %u", z + 1u);
+                }
+                jp(j, "%s{\"zone\":%u,\"zone_name\":", first ? "" : ",", z + 1u);
+                jstr(j, zn);
+                jp(j, ",\"why\":\"no relay assigned\"}");
                 first = false;
             }
         }
@@ -554,11 +560,18 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
             const cce_row_t *r = &s->rows[c];
             int map_old = -1;
             (void)committed_map((uint8_t)c, &map_old);
-            char zones[32] = {0}, relays[96] = {0};
+            char zones[112] = {0}, relays[96] = {0};
             size_t zo = 0, ro = 0;
             for (unsigned z = 0; z < CCE_MAX_ZONES; z++) {
                 if (r->zones_mask & (1u << z)) {
-                    zo += (size_t)snprintf(zones + zo, sizeof(zones) - zo, "%s%u", zo ? ", " : "", z + 1u);
+                    char zn[24] = {0};
+                    if (!zones_config_get_name((uint8_t)z, zn, sizeof(zn)) || !zn[0]) {
+                        snprintf(zn, sizeof(zn), "Zone %u", z + 1u);
+                    }
+                    zo += (size_t)snprintf(zones + zo, sizeof(zones) - zo, "%s%u %s", zo ? ", " : "", z + 1u, zn);
+                    if (zo >= sizeof(zones)) {
+                        zo = sizeof(zones) - 1u;
+                    }
                 }
             }
             for (unsigned b = 0; b < 4; b++) {

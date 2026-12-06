@@ -79,10 +79,10 @@ const char *cce_start(cce_t *e, const cce_setup_t *setup)
     unsigned n = 0;
     for (unsigned z = 0; z < setup->zone_count; z++) {
         uint8_t m = setup->relay_mask[z];
-        if (m & 0xF8u) {
-            return "relay K4 (or a relay above it) cannot be used for CT setup";
+        if (m & 0xF0u) { /* heater relays 1-4 are bits 0..3 (as in ct_guided_cal_engine); K4 is the Pico's, never a zone bit */
+            return "a zone names a relay above relay 4; only heater relays 1-4 can be used for CT setup";
         }
-        for (unsigned b = 0; b < 3u; b++) {
+        for (unsigned b = 0; b < 4u; b++) {
             if (!((m >> b) & 1u)) {
                 continue;
             }
@@ -421,17 +421,18 @@ static void build_review(cce_t *e)
     for (unsigned i = 0; i < e->step_count; i++) {
         const cce_step_t *s = &e->steps[i];
         if (s->status == CCE_ST_AMBIGUOUS) {
-            block(e, "Relay %u: more than one CT saw current. Retry it with the meter on the right wire, or skip it.",
-                  s->relay + 1u);
+            block(e, "Zone %u, relay %u: more than one CT saw current. Retry it with the meter on the right wire, or skip it.",
+                  s->zone + 1u, s->relay + 1u);
         }
         if (s->status == CCE_ST_BAD) {
-            block(e, "Relay %u: the gain could not be computed. Retry it.", s->relay + 1u);
+            block(e, "Zone %u, relay %u: the gain could not be computed. Retry it.", s->zone + 1u, s->relay + 1u);
         }
         if (s->status == CCE_ST_NO_CT && e->setup.summed) {
-            block(e, "Relay %u showed no current on the summed CT. Retry it or skip it.", s->relay + 1u);
+            block(e, "Zone %u, relay %u showed no current on the summed CT. Retry it or skip it.", s->zone + 1u,
+                  s->relay + 1u);
         }
         if (s->status == CCE_ST_OK && !s->have_a_fs) {
-            block(e, "Relay %u: no clamp reading was confirmed. Retry it.", s->relay + 1u);
+            block(e, "Zone %u, relay %u: no clamp reading was confirmed. Retry it.", s->zone + 1u, s->relay + 1u);
         }
         if (s->status != CCE_ST_OK || !s->have_a_fs) {
             continue;

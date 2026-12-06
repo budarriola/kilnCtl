@@ -25,12 +25,12 @@ new vm.Script(sharedCode, { filename: 'commissioning_shared.js' }).runInContext(
 const C = sandbox.kcCtCommission;
 check(C && typeof C.view === 'function' && typeof C.mount === 'function', 'kcCtCommission exported');
 
-const STEP = (over) => Object.assign({ zone: 1, zone_name: 'Top', relay: 0, relay_label: 'Relay0 (K3/J8)', status: 'pending',
+const STEP = (over) => Object.assign({ zone: 1, zone_name: 'Top', relay: 0, relay_label: 'Relay 1 (K3/J8)', status: 'pending',
   ch: -1, rise_mv: [0, 0, 0], i_ref_a: null, a_fs: null, a_fs_old: null, note: '' }, over);
 function st(over) {
   return Object.assign({ mode: 'commission', state: 'idle', reason: '', fail_kind: '', step: 0, step_count: 2, relays_on: false,
     on_left_s: 0, wait_left_s: 0, topology: 'per_zone', fitted_mask: 7, zero_mv: [1650, 1651, 1652], live_mv: [1650, 1700, 1652],
-    live_a: [0, 0, 0], steps: [STEP({}), STEP({ zone: 2, zone_name: 'Mid', relay: 1, relay_label: 'Relay1 (K5/J11)' })],
+    live_a: [0, 0, 0], steps: [STEP({}), STEP({ zone: 2, zone_name: 'Mid', relay: 1, relay_label: 'Relay 2 (K5/J11)' })],
     unheated: [], review: [], zone_ct_new: [0, 1, 2, 3], blocked: false, block_reason: '', warnings: [] }, over);
 }
 
@@ -41,17 +41,17 @@ v = C.view(st({ state: 'zero' }));
 check(v.active && v.canCancel && /zero offset/.test(v.text) && v.liveRows && !v.canHeat, 'zero state');
 v = C.view(st({ state: 'await_place' }));
 check(v.canHeat && v.canSkip && v.canCancel && !v.canStart, 'await_place buttons');
-check(/Step 1 of 2/.test(v.text) && /zone 1 \(Top\)/.test(v.text) && /Relay0 \(K3\/J8\)/.test(v.text), 'await_place names step, zone, relay');
-check(/ONE wire leaving contactor K3\/J8/.test(v.text) && /HOLD\/MAX/.test(v.text) && /Heat zone 1 now/.test(v.text), 'await_place clamp text');
+check(/Step 1 of 2/.test(v.text) && /zone 1 \(Top\)/.test(v.text) && /Relay 1 \(K3\/J8\)/.test(v.text), 'await_place names step, zone, relay');
+check(/ONE wire leaving contactor K3\/J8/.test(v.text) && /HOLD\/MAX/.test(v.text) && /Heat zone 1 \(Top\) now/.test(v.text), 'await_place clamp text');
 v = C.view(st({ state: 'sampling_off' }));
 check(v.canAmps && v.canStop && !v.canHeat, 'sampling_off: amps optional, stop heat available');
 v = C.view(st({ state: 'energized', relays_on: true, on_left_s: 7 }));
-check(/Zone 1 is ON: 7s left\. Read the clamp meter now\./.test(v.text) && v.canAmps && v.canStop, 'energized countdown text + stop');
+check(/Zone 1 \(Top\) is ON: 7s left\. Read the clamp meter now\./.test(v.text) && v.canAmps && v.canStop, 'energized countdown text + stop');
 v = C.view(st({ state: 'sampling_on', relays_on: true, on_left_s: 2 }));
 check(/2s left/.test(v.text) && v.canAmps && v.canStop, 'sampling_on');
 const okStep = STEP({ status: 'ok', ch: 1, rise_mv: [3, 120, 4], i_ref_a: 8.2, a_fs: 31.5, a_fs_old: 30 });
 v = C.view(st({ state: 'await_amps', steps: [okStep, STEP({ zone: 2 })] }));
-check(/Heat is off\. CT 1 saw the current \(rise 120 mV\)\. What did the clamp meter read while zone 1 was on\?/.test(v.text) &&
+check(/Heat is off\. CT 1 saw the current \(rise 120 mV\)\. What did the clamp meter read while zone 1 \(Top\) was on\?/.test(v.text) &&
   v.canUse && v.canRetry && v.canCancel && v.canAmps && !v.canStop, 'await_amps question');
 for (const [status, re] of [['no_ct', /No CT saw enough current/], ['ambiguous', /More than one CT/], ['bad', /not usable/]]) {
   v = C.view(st({ state: 'step_result', steps: [STEP({ status }), STEP({ zone: 2 })] }));
@@ -60,17 +60,17 @@ for (const [status, re] of [['no_ct', /No CT saw enough current/], ['ambiguous',
   check(v.canRetry && !v.canSkip && !v.canNext && !v.canUse, 'await_amps variant ' + status + ': Retry only (no Skip, no Next)');
 }
 v = C.view(st({ state: 'step_result', steps: [okStep, STEP({ zone: 2 })] }));
-check(/Zone 1 is on CT 1\. Clamp 8\.20 A, rise 120 mV, full scale A per V RMS 30\.00 -> 31\.50\./.test(v.text) &&
+check(/Zone 1 \(Top\) is on CT 1\. Clamp 8\.20 A, rise 120 mV, full scale A per V RMS 30\.00 -> 31\.50\./.test(v.text) &&
   v.canRetry && v.canNext && v.nextLabel === 'Next', 'step_result text, Retry/Next');
 v = C.view(st({ state: 'step_result', step: 1, steps: [okStep, Object.assign({}, okStep, { zone: 2 })] }));
 check(v.nextLabel === 'Review', 'last step offers Review');
 
 const review = [
-  { ch: 0, map_old: 0, map_new: 0, a_fs_old: 30, a_fs_new: 31.5, zero_old: 1.5, zero_new: 1.6, change_pct: 5, write: true, zones: 'Top', relays: 'Relay0 (K3/J8)' },
-  { ch: 1, map_old: -1, map_new: 1, a_fs_old: null, a_fs_new: 29, zero_old: null, zero_new: 1.2, change_pct: null, write: false, zones: 'Mid', relays: 'Relay1 (K5/J11)' },
+  { ch: 0, map_old: 0, map_new: 0, a_fs_old: 30, a_fs_new: 31.5, zero_old: 1.5, zero_new: 1.6, change_pct: 5, write: true, zones: 'Top', relays: 'Relay 1 (K3/J8)' },
+  { ch: 1, map_old: -1, map_new: 1, a_fs_old: null, a_fs_new: 29, zero_old: null, zero_new: 1.2, change_pct: null, write: false, zones: 'Mid', relays: 'Relay 2 (K5/J11)' },
 ];
-const reviewSt = st({ state: 'review', review, unheated: [{ zone: 3, why: 'no relay' }],
-  steps: [okStep, STEP({ zone: 2, status: 'skipped', relay_label: 'Relay1 (K5/J11)' })] });
+const reviewSt = st({ state: 'review', review, unheated: [{ zone: 3, zone_name: 'Bottom', why: 'no relay' }],
+  steps: [okStep, STEP({ zone: 2, status: 'skipped', relay_label: 'Relay 2 (K5/J11)' })] });
 v = C.view(reviewSt);
 check(v.showTable && v.canConfirm && !v.blocked && v.skipped.length === 1 && v.unheated.length === 1, 'review: write enabled, skipped and unheated lists');
 v = C.view(Object.assign({}, reviewSt, { blocked: true, block_reason: 'Zone 3 has no CT.' }));
@@ -125,7 +125,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   server = st({ state: 'await_place' });
   await h.poll();
   check(/token=77$/.test(calls[calls.length - 1]), 'poll carries the run token');
-  check(!el.kids['.cc-heat'].hidden && /Heat zone 1 now/.test(el.kids['.cc-heat'].textContent) && el.kids['.cc-start'].hidden, 'await_place buttons shown');
+  check(!el.kids['.cc-heat'].hidden && /Heat zone 1 \(Top\) now/.test(el.kids['.cc-heat'].textContent) && el.kids['.cc-start'].hidden, 'await_place buttons shown');
   await el.kids['.cc-heat'].onclick();
   check(calls.some((c) => /action=cs_heat&token=77$/.test(c)), 'heat posts cs_heat');
   await el.kids['.cc-skip'].onclick();
@@ -163,8 +163,8 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   server = reviewSt;
   await h.poll();
   const tbl = el.kids['.cc-table'].innerHTML;
-  check(/30\.00 -> 31\.50/.test(tbl) && /\+5\.0%/.test(tbl) && /1\.5 -> 1\.6/.test(tbl) && /Top/.test(tbl) && /Relay0 \(K3\/J8\)/.test(tbl), 'review table old -> new');
-  check(/Not heated: zone 3 \(no relay\)/.test(el.kids['.cc-notes'].textContent) && /Skipped: zone 2/.test(el.kids['.cc-notes'].textContent), 'unheated and skipped lists');
+  check(/30\.00 -> 31\.50/.test(tbl) && /\+5\.0%/.test(tbl) && /1\.5 -> 1\.6/.test(tbl) && /Top/.test(tbl) && /Relay 1 \(K3\/J8\)/.test(tbl), 'review table old -> new');
+  check(/Not heated: zone 3 \(Bottom\): no relay/.test(el.kids['.cc-notes'].textContent) && /Skipped: zone 2/.test(el.kids['.cc-notes'].textContent), 'unheated and skipped lists');
   check(!el.kids['.cc-confirm'].hidden && el.kids['.cc-confirm'].disabled === false, 'Write enabled when not blocked');
   calls.length = 0;
   await el.kids['.cc-steps'].onclick({ target: { getAttribute: (n) => (n === 'data-redo' ? '1' : null) } });
@@ -242,7 +242,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   /* ---- firmware-shaped fake: token check, state gates, provisional amps, own flag (FX-C) ---- */
   function makeFw() {
     const fw = { run: false, state: 'idle', token: 5, step: 0, pending: null, relays: false, waitLeft: 0, posts: [], gets: [], log: [], steps: [
-      STEP({}), STEP({ zone: 2, zone_name: 'Mid', relay: 1, relay_label: 'Relay1 (K5/J11)' })] };
+      STEP({}), STEP({ zone: 2, zone_name: 'Mid', relay: 1, relay_label: 'Relay 2 (K5/J11)' })] };
     fw.snapshot = (tok) => {
       const s = st({ state: fw.state, step: fw.step, relays_on: fw.relays, steps: fw.steps, wait_left_s: fw.waitLeft,
         amps_pending: fw.pending, on_left_s: fw.relays ? 6 : 0 });

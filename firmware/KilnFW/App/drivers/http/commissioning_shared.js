@@ -518,6 +518,8 @@
     var m = /\(([^)]*)\)/.exec(String(label || ''));
     return m ? m[1] : String(label || '');
   }
+  /* "zone 3 (Bottom)": the number the zones page uses plus the owner's name for it. */
+  function ccZoneTxt(n, name) { return 'zone ' + n + (name && name !== ('Zone ' + n) ? ' (' + name + ')' : ''); }
   function ccMapTxt(m) { return (typeof m === 'number' && m >= 0) ? ('CT ' + m) : 'unset'; }
   /* Zone -> CT channel changes between the committed and the new mapping (arrays indexed by 0-based zone). */
   function ccZoneCtChanges(st) {
@@ -570,7 +572,8 @@
     v.ch = ch;
     var relay = cur ? cur.relay_label : '';
     var stepOf = 'Step ' + (v.step + 1) + ' of ' + v.stepCount;
-    var who = cur ? ('zone ' + zone + (cur.zone_name ? ' (' + cur.zone_name + ')' : '')) : 'this zone';
+    var who = cur ? ccZoneTxt(cur.zone, cur.zone_name) : 'this zone';
+    var Who = who.charAt(0).toUpperCase() + who.slice(1);
     v.liveRows = ph === 'zero' || ph === 'await_place' || !!CC_HEAT_STATES[ph] || ph === 'await_amps' || ph === 'step_result';
     var bad = cur && (cur.status === 'no_ct' || cur.status === 'ambiguous' || cur.status === 'bad');
     var riseTxt = (cur && ch >= 0 && cur.rise_mv && typeof cur.rise_mv[ch] === 'number') ? ccNum(cur.rise_mv[ch], 0) : 'n/a';
@@ -578,26 +581,26 @@
       v.text = 'Measuring each CT\'s zero offset with every heater off. Do not put the clamp meter on anything yet.';
     } else if (ph === 'await_place') {
       v.text = stepOf + ': ' + who + ', ' + relay + '. Put the clamp meter around ONE wire leaving contactor ' + ccContactor(relay) +
-        '. Use HOLD/MAX if your meter has it. Then press Heat zone ' + zone + ' now: the zone is on for about 12 s and switches off by itself.';
+        '. Use HOLD/MAX if your meter has it. Then press Heat ' + who + ' now: the zone is on for about 12 s and switches off by itself.';
       v.canHeat = true; v.canSkip = true;
     } else if (ph === 'sampling_off') {
-      v.text = 'Measuring with zone ' + zone + ' off. Keep the clamp meter in place. You may type the reading now; you will be asked to confirm it when the heat is off.';
+      v.text = 'Measuring with ' + who + ' off. Keep the clamp meter in place. You may type the reading now; you will be asked to confirm it when the heat is off.';
     } else if (ph === 'energized' || ph === 'sampling_on') {
-      v.text = 'Zone ' + zone + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + 's left. Read the clamp meter now. ' +
+      v.text = Who + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + 's left. Read the clamp meter now. ' +
         'You may type the reading now; you will be asked to confirm it when the heat is off.';
     } else if ((ph === 'await_amps' || ph === 'step_result') && bad) {
       var why = cur.note ? (' ' + cur.note) : '';
-      if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for zone ' + zone + '.' + why + ' Check the CT is clamped on the right wire, then Retry, or skip this relay.';
-      else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for zone ' + zone + '.' + why + ' Retry, or skip this relay.';
-      else v.text = 'Heat is off. The result for zone ' + zone + ' is not usable.' + why + ' Retry, or skip this relay.';
+      if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for ' + who + '.' + why + ' Check the CT is clamped on the right wire, then Retry, or skip this relay.';
+      else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for ' + who + '.' + why + ' Retry, or skip this relay.';
+      else v.text = 'Heat is off. The result for ' + who + ' is not usable.' + why + ' Retry, or skip this relay.';
       v.canRetry = true; v.canSkip = ph === 'step_result';
       v.canNext = ph === 'step_result' && cur.status === 'no_ct';
       v.retryStep = v.step;
     } else if (ph === 'await_amps') {
-      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while zone ' + zone + ' was on? Check the box and press Save reading.';
+      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while ' + who + ' was on? Check the box and press Save reading.';
       v.canUse = true; v.canRetry = true; v.retryStep = v.step;
     } else if (ph === 'step_result') {
-      v.text = 'Zone ' + zone + ' is on CT ' + ch + '. Clamp ' + ccNum(cur && cur.i_ref_a, 2) + ' A, rise ' + riseTxt +
+      v.text = Who + ' is on CT ' + ch + '. Clamp ' + ccNum(cur && cur.i_ref_a, 2) + ' A, rise ' + riseTxt +
         ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '. Wrong reading? Correct it and press Save reading.';
       v.canRetry = true; v.retryStep = v.step; v.canNext = true; v.canUse = true;
       v.nextLabel = (v.step + 1 >= v.stepCount) ? 'Review' : 'Next';
@@ -716,7 +719,7 @@
       start.hidden = v.active || v.phase === 'done' || v.foreign;
       start.disabled = !v.canStart || !!blockTxt;
       start.textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Start CT setup again' : 'Start CT setup';
-      var heat = q('.cc-heat'); heat.hidden = !v.canHeat; heat.textContent = 'Heat zone ' + (v.cur ? v.cur.zone : '') + ' now';
+      var heat = q('.cc-heat'); heat.hidden = !v.canHeat; heat.textContent = 'Heat ' + (v.cur ? ccZoneTxt(v.cur.zone, v.cur.zone_name) : 'zone') + ' now';
       q('.cc-use').hidden = !v.canUse;
       q('.cc-retry').hidden = !v.canRetry;
       var nx = q('.cc-next'); nx.hidden = !v.canNext; nx.textContent = v.nextLabel;
@@ -737,8 +740,8 @@
       q('.cc-steps').innerHTML = sh;
       var nh = '';
       if (v.showTable) {
-        if (v.unheated.length) nh += 'Not heated: ' + v.unheated.map(function (u) { return 'zone ' + u.zone + ' (' + u.why + ')'; }).join('; ') + '. ';
-        if (v.skipped.length) nh += 'Skipped: ' + v.skipped.map(function (s) { return 'zone ' + s.zone + ' ' + s.relay_label; }).join('; ') + '. ';
+        if (v.unheated.length) nh += 'Not heated: ' + v.unheated.map(function (u) { return ccZoneTxt(u.zone, u.zone_name) + ': ' + u.why; }).join('; ') + '. ';
+        if (v.skipped.length) nh += 'Skipped: ' + v.skipped.map(function (s) { return ccZoneTxt(s.zone, s.zone_name) + ', ' + s.relay_label; }).join('; ') + '. ';
       }
       if (v.phase === 'done' || v.phase === 'review') nh += (v.warnings || []).join(' ');
       q('.cc-notes').textContent = nh;

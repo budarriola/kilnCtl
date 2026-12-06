@@ -562,8 +562,14 @@ void run_test_ct_commission_engine(void)
     /* Refusals at start and wrong-state calls. */
     fx_init(&f, &e);
     cce_setup_t sk = setup3();
-    sk.relay_mask[0] = 0x08;
-    TEST_CHECK(cce_start(&e, &sk) != NULL && e.state == CCE_IDLE, "K4 refused");
+    sk.relay_mask[0] = 0x10;
+    TEST_CHECK(cce_start(&e, &sk) != NULL && e.state == CCE_IDLE, "relay bit 4 (no heater relay 5) refused");
+    fx_init(&f, &e);
+    sk = setup3();
+    sk.relay_mask[2] = 0x08; /* kiln 2026-12-06: Bottom zone on heater relay 4 was refused as "K4" */
+    TEST_CHECK(cce_start(&e, &sk) == NULL && e.step_count == 3 && e.steps[2].relay == 3 && e.steps[2].zone == 2,
+               "heater relay 4 (bit 3) accepted and stepped");
+    fx_init(&f, &e);
     sk = setup3();
     memset(sk.relay_mask, 0, sizeof(sk.relay_mask));
     TEST_CHECK(cce_start(&e, &sk) != NULL, "no step refused");

@@ -1732,8 +1732,10 @@ static void test_ct_commission_commit(void)
     TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "ct_installed=0 refused");
     in.ct_installed = true; in.relay_mask[0] = 0; in.relay_mask[1] = 0;
     TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "no zone with a relay refused");
+    in.relay_mask[0] = 0x10;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "relay bit 4 (no heater relay 5) refused");
     in.relay_mask[0] = 0x08;
-    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "relay bit 3 (K4) refused");
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.relay_mask[0] == 0x08, "heater relay 4 (bit 3) accepted");
     in.relay_mask[0] = 1;
     in.zone_count = 4; in.relay_mask[0] = 1; in.relay_mask[1] = 2; in.relay_mask[2] = 4; in.relay_mask[3] = 0;
     TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.zone_count == 3, "relay-less 4th zone accepted, plan covers zones 0-2");

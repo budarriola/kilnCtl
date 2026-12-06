@@ -80,7 +80,7 @@ typedef struct {
 typedef struct {
     bool summed;                          /* true: only CT channel 2 counts, all zones map to it */
     uint8_t zone_count;                   /* 1..CCE_MAX_ZONES */
-    uint8_t relay_mask[CCE_MAX_ZONES];    /* relays of each zone; bits 0..2 usable, bit 3 (K4) refused; 0 = unheated */
+    uint8_t relay_mask[CCE_MAX_ZONES];    /* relays of each zone; bits 0..3 = heater relays 1-4, higher bits refused; 0 = unheated */
     uint8_t fitted_mask;                  /* bit c = CT channel c is fitted */
 } cce_setup_t;
 
