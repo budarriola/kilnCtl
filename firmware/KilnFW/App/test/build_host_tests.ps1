@@ -120,6 +120,7 @@ try {
         (Join-Path $testDir "test_ct_leak_alarm.c"),
         (Join-Path $testDir "test_ct_guided_cal.c"),
         (Join-Path $testDir "test_ct_guided_cal_glue.c"),
+        (Join-Path $testDir "test_zone_ct_plan.c"),
         (Join-Path $testDir "test_kiln_cfg_store.c"),
         (Join-Path $testDir "test_iter_tune_store.c"),
         (Join-Path $testDir "test_firing_shadow.c"),
@@ -320,6 +321,7 @@ try {
         (Join-Path $driversDir "safety/ct_leak_alarm.c"),
         (Join-Path $driversDir "control/ct_guided_cal_engine.c"),
         (Join-Path $driversDir "control/ct_guided_cal_glue.c"),
+        (Join-Path $driversDir "control/zone_ct_plan.c"),
         (Join-Path $driversDir "net/time_sync_tz.c"),
         (Join-Path $driversDir "persist/log_store.c"),
         (Join-Path $driversDir "persist/cfg_fs.c"),
@@ -706,6 +708,7 @@ try {
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
             # the sweep's K4 energize binding (zone_sweep_hw_energize_k4) runs the guided-cal glue's sequence.
             "`"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_ct_plan.c')`" `"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`" " +
             # 2026-09-24 review of 81d71452: zones_current_sweep_start()
             # (zones_current_sweep_task.c, #included via test_zones_http.c)
             # now calls stack_margin_register() for the zone_sweep task --
@@ -863,7 +866,8 @@ try {
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" `"$(Join-Path $driversDir 'http/system_mode_gate_http.c')`" " +
             # ct_cal_post_locked() now writes through the shared ct_gain_write_apply() (k_ct + zero_counts + the
             # rescaled i_normal_a in one transaction); the pure rescale lives in ct_guided_cal_glue.c.
-            "`"$(Join-Path $driversDir 'safety/ct_gain_write.c')`" `"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`""
+            "`"$(Join-Path $driversDir 'safety/ct_gain_write.c')`" `"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`""
 
     Invoke-HostTestExe -Name "safety_cfg_http" -ExePath $exe3 -BuildCmd $cmd3
 

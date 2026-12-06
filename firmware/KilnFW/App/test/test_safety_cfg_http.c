@@ -18,6 +18,7 @@
 int g_test_failures = 0;
 int g_test_count = 0;
 
+#include "ct_param_unstage.h"
 #include "test_common.h"
 
 #include "esp_err.h"
@@ -595,6 +596,8 @@ static esp_err_t s_stub_commit_result = ESP_OK;
 static int s_stub_set_param_calls = 0;
 static uint16_t s_stub_staged_id[16];
 static float s_stub_staged_f32[16];
+static uint8_t s_stub_staged_u8[16];
+static int s_stub_set_param_fail_at = -1; // 1-based call number that returns ESP_FAIL; -1 = never
 static int s_stub_staged_n = 0;
 static int s_stub_commit_calls = 0;
 static bool s_stub_commit_rejected = false;
@@ -610,9 +613,13 @@ esp_err_t safety_link_send_set_param(SafetyLinkClass *link, uint16_t param_id, u
     if (s_stub_staged_n < 16) {
         s_stub_staged_id[s_stub_staged_n] = param_id;
         s_stub_staged_f32[s_stub_staged_n] = value.f32_val;
+        s_stub_staged_u8[s_stub_staged_n] = value.u8_val;
         s_stub_staged_n++;
     }
     s_stub_set_param_calls++;
+    if (s_stub_set_param_fail_at == s_stub_set_param_calls) {
+        return ESP_FAIL;
+    }
     s_stub_owner_seen_in_set_param = safety_cfg_writer_owner();
     return s_stub_set_param_result;
 }
@@ -869,6 +876,7 @@ static void reset_all(void)
     s_stub_set_param_result = ESP_OK;
     s_stub_commit_result = ESP_OK;
     s_stub_set_param_calls = 0;
+    s_stub_set_param_fail_at = -1;
     s_stub_staged_n = 0;
     s_stub_commit_calls = 0;
     s_stub_commit_rejected = false;
@@ -1426,6 +1434,91 @@ static void test_ct_gain_write_rescales_i_normal_in_same_transaction(void)
         if (s_stub_staged_id[i] == 0x031A) { saw = true; TEST_CHECK(s_stub_staged_f32[i] > 19.9f && s_stub_staged_f32[i] < 20.1f, "rescale uses the Pico k_old (0.40/0.20 = x2), not the stale store copy"); }
     }
     TEST_CHECK(ok && saw, "Pico-read k_old drives the i_normal rescale");
+}
+
+
+static void stub_row(size_t *n, uint16_t id, uint8_t type, bool set)
+{
+    s_stub_params[*n].param_id = id;
+    s_stub_params[*n].type = type;
+    s_stub_params[*n].set = set;
+    (*n)++;
+}
+
+// ct_param_unstage(): every listed id is re-staged to its committed value (or the fallback), also after a failure.
+static void test_ct_param_unstage_every_id_even_after_failure(void)
+{
+    TEST_SECTION("ct_param_unstage -- every id re-staged, also after a partial failure");
+    reset_all();
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    size_t n = 0;
+    stub_row(&n, 0x0320, KILNLINK_PARAM_TYPE_U8, true);  s_stub_params[0].value.u8_val = 1; // committed, valid
+    stub_row(&n, 0x0321, KILNLINK_PARAM_TYPE_U8, true);  s_stub_params[1].value.u8_val = 9; // committed but >= limit
+    stub_row(&n, 0x0322, KILNLINK_PARAM_TYPE_U8, false);                                     // never committed
+    stub_row(&n, 0x0308, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[3].value.f32_val = 0.25f;
+    ct_param_unstage_item_t items[5];
+    memset(items, 0, sizeof(items));
+    for (int i = 0; i < 3; i++) {
+        items[i].param_id = (uint16_t)(0x0320 + i);
+        items[i].type = KILNLINK_PARAM_TYPE_U8;
+        items[i].fallback.u8_val = (uint8_t)(i + 5);
+        items[i].u8_limit = 3;
+    }
+    items[3].param_id = 0x0308;
+    items[3].type = KILNLINK_PARAM_TYPE_F32;
+    items[3].fallback.f32_val = 7.0f;
+    items[4].param_id = 0x0106;
+    items[4].type = KILNLINK_PARAM_TYPE_U8;
+    items[4].fallback.u8_val = 0xFF;
+
+    s_stub_set_param_fail_at = 2; // second send fails
+    size_t failed = ct_param_unstage(&fake_link, items, 5);
+    TEST_CHECK(failed == 1, "one failed send is counted");
+    TEST_CHECK(s_stub_staged_n == 5, "all five ids were still attempted after the failure");
+    uint16_t want[5] = {0x0320, 0x0321, 0x0322, 0x0308, 0x0106};
+    for (int i = 0; i < 5 && i < s_stub_staged_n; i++) {
+        TEST_CHECK(s_stub_staged_id[i] == want[i], "ids are re-staged in list order");
+    }
+    TEST_CHECK(s_stub_staged_u8[0] == 1, "committed u8 value restored");
+    TEST_CHECK(s_stub_staged_u8[1] == 6, "committed value >= limit is distrusted: fallback used");
+    TEST_CHECK(s_stub_staged_u8[2] == 7, "never-committed id gets the fallback");
+    TEST_CHECK(s_stub_staged_f32[3] > 0.249f && s_stub_staged_f32[3] < 0.251f, "committed f32 restored");
+    TEST_CHECK(s_stub_staged_u8[4] == 0xFF, "absent row gets the fallback");
+    reset_all();
+    TEST_CHECK(ct_param_unstage(&fake_link, items, 5) == 0 && s_stub_staged_n == 5, "no failure: 0 reported");
+}
+
+// ct_gain_write_build_pairs(): i_normal only for zones whose channel did not move.
+static void test_ct_gain_write_build_pairs_moved_zone(void)
+{
+    TEST_SECTION("ct_gain_write_build_pairs -- a zone whose channel moved gets no i_normal pair");
+    reset_all();
+    size_t n = 0;
+    stub_row(&n, 0x031A, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[0].value.f32_val = 10.0f;
+    stub_row(&n, 0x031B, KILNLINK_PARAM_TYPE_F32, true); s_stub_params[1].value.f32_val = 20.0f;
+    stub_row(&n, 0x031C, KILNLINK_PARAM_TYPE_F32, false);
+    uint8_t oldm[CT_GAIN_WRITE_ZONES], newm[CT_GAIN_WRITE_ZONES];
+    memset(oldm, 0xFF, sizeof(oldm));
+    memset(newm, 0xFF, sizeof(newm));
+    oldm[0] = 1; newm[0] = 1; // zone 0 stays on channel 1
+    oldm[1] = 1; newm[1] = 2; // zone 1 moves off channel 1
+    oldm[2] = 1; newm[2] = 1; // zone 2 stays but has no valid i_normal
+    safety_cfg_post_pair_t pairs[2 + CT_GAIN_WRITE_ZONES];
+    size_t np = 0;
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2 + CT_GAIN_WRITE_ZONES, &np),
+               "built");
+    bool i0 = false, i1 = false, i2 = false;
+    for (size_t i = 0; i < np; i++) {
+        if (pairs[i].param_id == 0x031A) { i0 = true; TEST_CHECK(strncmp(pairs[i].value_text, "5", 1) == 0, "unmoved zone rescaled 10 -> 5 A"); }
+        if (pairs[i].param_id == 0x031B) i1 = true;
+        if (pairs[i].param_id == 0x031C) i2 = true;
+    }
+    TEST_CHECK(np == 3 && i0 && !i1 && !i2, "k_ct, zero and only the unmoved zone's i_normal");
+    TEST_CHECK(!ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2, &np),
+               "cap too small for the i_normal pair is an error, not a truncation");
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.0f, oldm, newm, pairs, 2, &np) && np == 2,
+               "no valid k_old: only k_ct and zero, cap 2 is enough");
 }
 
 static void test_apply_pairs_all_succeed_with_commit(void)
@@ -3466,6 +3559,8 @@ int main(void)
     test_stale_flag_reflects_crc_mismatch();
     test_apply_pairs_all_succeed_with_commit();
     test_ct_gain_write_rescales_i_normal_in_same_transaction();
+    test_ct_param_unstage_every_id_even_after_failure();
+    test_ct_gain_write_build_pairs_moved_zone();
     test_apply_pairs_estop_polarity_commit_clears_verification();
     test_apply_pairs_unrelated_commit_does_not_clear_verification();
     test_apply_pairs_unknown_id_is_refused_and_named();

@@ -65,6 +65,7 @@ void run_test_startup_faults(void);
 void run_test_ct_leak_alarm(void);
 void run_test_ct_guided_cal(void);
 void run_test_ct_guided_cal_glue(void);
+void test_zone_ct_plan(void);
 void run_test_readiness_ct_applicability(void);
 void run_test_readiness_ct_topology_applicability(void);
 void run_test_readiness_ct_installed_zero_reads_ok(void);
@@ -216,6 +217,7 @@ int main(void)
     run_test_ct_leak_alarm();
     run_test_ct_guided_cal();
     run_test_ct_guided_cal_glue();
+    test_zone_ct_plan();
     run_test_readiness_ct_applicability();
     run_test_readiness_ct_topology_applicability();
     run_test_readiness_ct_installed_zero_reads_ok();

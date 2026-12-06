@@ -19,6 +19,8 @@
 #include "safety_trip_words.h"
 #include "relay_authority.h"
 #include "ct_topology.h"
+#include "ct_param_unstage.h"
+#include "zone_ct_plan.h"
 #include "safety_cfg_store.h"
 #include "safety_cfg_writer_guard.h" /* single-flight vs http_async_job/kiln_cfg_swap/ceiling reconcile */
 #include "uart_task_ids.h" /* SAFETY_FLAG_* for zones_get_safety_wiring() */
@@ -623,31 +625,27 @@ static uint8_t s_zone_ct_staged_mask;
  * the committed value, or (never committed) the zone's own index, the identity answer the legacy arm already assumes. */
 static void zone_sweep_unstage_zone_ct_channels(char *note, size_t note_cap)
 {
+    if (!s_hw_safety) {
+        return;
+    }
+    ct_param_unstage_item_t items[ZONE_CT_CHANNEL_COUNT];
+    size_t n = 0;
     for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
-        if ((s_zone_ct_staged_mask & (1u << z)) == 0 || !s_hw_safety) {
+        if ((s_zone_ct_staged_mask & (1u << z)) == 0) {
             continue;
         }
-        uint8_t restore = z;
-        {
-            size_t count = safety_cfg_store_param_count();
-            for (size_t i = 0; i < count; i++) {
-                safety_cfg_param_t row;
-                memset(&row, 0, sizeof(row));
-                if (safety_cfg_store_get_by_index(i, &row) && row.param_id == ZONE_CT_CHANNEL_PARAM_ID(z) && row.set &&
-                    row.value.u8_val < ZONE_CT_CHANNEL_COUNT) {
-                    restore = row.value.u8_val;
-                }
-            }
-        }
-        kilnlink_param_value_t v;
-        memset(&v, 0, sizeof(v));
-        v.u8_val = restore;
-        if (safety_link_send_set_param(s_hw_safety, ZONE_CT_CHANNEL_PARAM_ID(z), KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
-            snprintf(note, note_cap,
-                     "zone CT channel staging failed, NOT backed out -- re-run the sweep "
-                     "before saving again");
-            return;
-        }
+        memset(&items[n], 0, sizeof(items[n]));
+        items[n].param_id = ZONE_CT_CHANNEL_PARAM_ID(z);
+        items[n].type = KILNLINK_PARAM_TYPE_U8;
+        items[n].fallback.u8_val = z; /* never committed: the zone's own index */
+        items[n].u8_limit = ZONE_CT_CHANNEL_COUNT;
+        n++;
+    }
+    if (ct_param_unstage(s_hw_safety, items, n) != 0) {
+        snprintf(note, note_cap,
+                 "zone CT channel staging failed, NOT backed out -- re-run the sweep "
+                 "before saving again");
+        return;
     }
     s_zone_ct_staged_mask = 0;
 }
@@ -658,22 +656,22 @@ static void zone_sweep_unstage_ct_channels(uint8_t staged_mask, char *note, size
     if (staged_mask == 0 || !s_hw_safety) {
         return;
     }
+    ct_param_unstage_item_t items[ZONE_CT_CHANNEL_COUNT];
+    size_t n = 0;
     for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
         if ((staged_mask & (1u << c)) == 0) {
             continue;
         }
-        uint8_t restore = ZONE_CT_MAP_IMPLAUSIBLE;
-        (void)zone_ct_map_committed_value(c, &restore);
-        kilnlink_param_value_t v;
-        memset(&v, 0, sizeof(v));
-        v.u8_val = restore;
-        if (safety_link_send_set_param(s_hw_safety, ZONE_CT_MAP_PARAM_ID(c),
-                                       KILNLINK_PARAM_TYPE_U8, v) != ESP_OK) {
-            snprintf(note, note_cap,
-                     "CT map staging failed, NOT backed out -- re-run the sweep "
-                     "before saving again");
-            return;
-        }
+        memset(&items[n], 0, sizeof(items[n]));
+        items[n].param_id = ZONE_CT_MAP_PARAM_ID(c);
+        items[n].type = KILNLINK_PARAM_TYPE_U8;
+        items[n].fallback.u8_val = ZONE_CT_MAP_IMPLAUSIBLE;
+        n++;
+    }
+    if (ct_param_unstage(s_hw_safety, items, n) != 0) {
+        snprintf(note, note_cap,
+                 "CT map staging failed, NOT backed out -- re-run the sweep "
+                 "before saving again");
     }
 }
 
@@ -744,73 +742,26 @@ static bool zone_sweep_confirm_ct_map_landed(uint8_t mask, char *reason, size_t 
  * own index, never commanded) and s_zone_ct_plan_needed says whether it has to be pushed. */
 static bool zone_sweep_plan_zone_ct_channel(char *note, size_t note_cap)
 {
-    s_zone_ct_plan_needed = false;
-    bool needed = false;
-    uint8_t zone_ch[ZONE_CT_CHANNEL_COUNT];
-    uint8_t zone_ch_count[ZONE_CT_CHANNEL_COUNT] = {0u, 0u, 0u};
-    for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
-        zone_ch[z] = z;
-    }
+    zone_ct_plan_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.derived_mask = s_ct_derive.derived_mask;
     for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
-        if ((s_ct_derive.derived_mask & (1u << c)) == 0) {
-            continue;
-        }
-        uint8_t z = s_ct_derive.zone_for_ch[c];
-        if (z >= ZONE_CT_CHANNEL_COUNT) {
-            continue; /* beyond the three zones the Pico models */
-        }
-        if (s_ct_derive.relay_for_ch[c] != c || z != c) {
-            needed = true;
-        }
-        if (zone_ch_count[z] == 0u) {
-            zone_ch[z] = c;
-        } else {
-            snprintf(note, note_cap, "zone %u spans CT %u and %u; S14 covers only one -- map not changed",
-                     (unsigned)z + 1u, (unsigned)zone_ch[z], (unsigned)c);
-            return false;
-        }
-        zone_ch_count[z]++;
+        in.relay_for_ch[c] = s_ct_derive.relay_for_ch[c];
+        in.zone_for_ch[c] = s_ct_derive.zone_for_ch[c];
     }
-    if (s_ct_derive.zone_multi_ch_mask != 0) {
-        needed = true; /* M-B: a zone with several relays on one clamp is never the identity pairing */
-    }
-    if (needed) {
-        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT && z < s_zones.cfg.thermo_count; z++) {
-            if (zone_ch_count[z] == 0u) {
-                snprintf(note, note_cap,
-                         "zone %u has no CT channel in this map; a remapped map needs one per zone -- map not changed",
-                         (unsigned)z + 1u);
-                return false;
-            }
-        }
-    }
-    if (needed) {
-        /* A zone that is not present (z >= thermo_count, or one that owns no channel) must not keep the default
-         * zone_ch[z]=z, which can equal a present zone's channel and arm S15 with a phantom member. Give it a
-         * channel no present zone uses. */
-        uint8_t used = 0;
-        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
-            if (zone_ch_count[z] != 0u) {
-                used |= (uint8_t)(1u << zone_ch[z]);
-            }
-        }
-        for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
-            if (zone_ch_count[z] != 0u) {
-                continue;
-            }
-            for (uint8_t c = 0; c < ZONE_CT_CHANNEL_COUNT; c++) {
-                if ((used & (1u << c)) == 0u) {
-                    zone_ch[z] = c;
-                    used |= (uint8_t)(1u << c);
-                    break;
-                }
-            }
-        }
+    in.zone_multi_ch_mask = s_ct_derive.zone_multi_ch_mask;
+    in.thermo_count = s_zones.cfg.thermo_count;
+    in.always_write = false;
+    zone_ct_plan_out_t out;
+    memset(&out, 0, sizeof(out));
+    if (!zone_ct_plan(&in, &out, note, note_cap)) {
+        s_zone_ct_plan_needed = false;
+        return false;
     }
     for (uint8_t z = 0; z < ZONE_CT_CHANNEL_COUNT; z++) {
-        s_zone_ct_plan[z] = zone_ch[z];
+        s_zone_ct_plan[z] = out.zone_ch[z];
     }
-    s_zone_ct_plan_needed = needed;
+    s_zone_ct_plan_needed = out.needed;
     return true;
 }
 
