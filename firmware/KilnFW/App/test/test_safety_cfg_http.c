@@ -19,6 +19,7 @@ int g_test_failures = 0;
 int g_test_count = 0;
 
 #include "ct_param_unstage.h"
+#include "ct_commission_commit.h"
 #include "test_common.h"
 
 #include "esp_err.h"
@@ -1488,6 +1489,184 @@ static void test_ct_param_unstage_every_id_even_after_failure(void)
     reset_all();
     TEST_CHECK(ct_param_unstage(&fake_link, items, 5) == 0 && s_stub_staged_n == 5, "no failure: 0 reported");
 }
+
+// ---------------------------------------------------------------------------
+// ct_commission_commit.c: the CT setup commit (one apply, retry, unstage, ESP side after DONE).
+// ---------------------------------------------------------------------------
+static int s_cc_set_cal_calls, s_cc_set_mask_calls, s_cc_save_calls, s_cc_delay_calls;
+static bool s_cc_set_cal_ok, s_cc_save_ok;
+static uint8_t s_cc_mask[8];
+static uint8_t s_cc_cal_ch[3];
+
+static uint32_t cc_now(void *c) { (void)c; return 0u; }
+static void cc_sample(void *c, float o[3]) { (void)c; o[0] = o[1] = o[2] = 0.0f; }
+static bool cc_energize(void *c, uint8_t m) { (void)c; (void)m; return true; }
+static void cc_off(void *c) { (void)c; }
+static const char *cc_gate(void *c) { (void)c; return NULL; }
+static bool cc_old(void *c, uint8_t ch, float *a, float *z) { (void)c; (void)ch; (void)a; (void)z; return false; }
+static float cc_gain(void *c, uint8_t ch) { (void)c; (void)ch; return 0.715f; }
+static float cc_pico_k(void *c, uint8_t ch) { (void)c; (void)ch; return 0.10f; }
+static bool cc_set_cal(void *c, uint8_t ch, float a, float z)
+{
+    (void)c; (void)a; (void)z;
+    if (s_cc_set_cal_calls < 3) s_cc_cal_ch[s_cc_set_cal_calls] = ch;
+    s_cc_set_cal_calls++;
+    return s_cc_set_cal_ok;
+}
+static bool cc_set_mask(void *c, uint8_t z, uint8_t m) { (void)c; s_cc_mask[z] = m; s_cc_set_mask_calls++; return true; }
+static bool cc_save(void *c) { (void)c; s_cc_save_calls++; return s_cc_save_ok; }
+static void cc_delay(void *c, uint32_t ms) { (void)c; (void)ms; s_cc_delay_calls++; }
+static const ctc_commit_hooks_t CC_HOOKS = {cc_gain, cc_pico_k, cc_set_cal, cc_set_mask, cc_save, cc_delay, NULL};
+
+static void cc_engine(cce_t *e, bool summed)
+{
+    cce_hooks_t h;
+    memset(&h, 0, sizeof(h));
+    h.now_ms = cc_now;
+    h.sample_mv = cc_sample;
+    h.energize = cc_energize;
+    h.force_off = cc_off;
+    h.gate_refusal = cc_gate;
+    h.get_old = cc_old;
+    cce_init(e, &h);
+    e->state = CCE_COMMIT_READY;
+    e->setup.summed = summed;
+    e->setup.zone_count = 3;
+    for (unsigned c = 0; c < 3; c++) {
+        e->rows[c].ch = (uint8_t)c;
+        e->rows[c].map_slot = (uint8_t)c;
+        e->rows[c].write = false;
+    }
+    e->rows[0].write = true; e->rows[0].a_fs_new = 20.0f; e->rows[0].zero_new = 1.0f;
+    e->rows[2].write = true; e->rows[2].a_fs_new = 30.0f; e->rows[2].zero_new = 2.0f;
+    e->zone_ct_new[0] = 0; e->zone_ct_new[1] = 1; e->zone_ct_new[2] = 2;
+}
+
+static void cc_reset(void)
+{
+    reset_all();
+    s_stub_lookup_type = KILNLINK_PARAM_TYPE_F32;
+    s_cc_set_cal_calls = s_cc_set_mask_calls = s_cc_save_calls = s_cc_delay_calls = 0;
+    s_cc_set_cal_ok = true;
+    s_cc_save_ok = true;
+    memset(s_cc_mask, 0, sizeof(s_cc_mask));
+    memset(s_cc_cal_ch, 0xEE, sizeof(s_cc_cal_ch));
+}
+
+/* Make the Pico read-back confirm exactly what the plan writes (the stub reads every id as f32). */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static void cc_mirror(const cce_t *e)
+{
+    cce_snapshot_t snap;
+    cce_snapshot((cce_t *)e, &snap);
+    uint8_t oldz[8], newz[8];
+    memset(oldz, 0xFF, 8);
+    memset(newz, 0xFF, 8);
+    for (int z = 0; z < 3; z++) newz[z] = snap.zone_ct_new[z];
+    safety_cfg_post_pair_t pp[CTC_MAX_PAIRS];
+    size_t np = 0;
+    char why[96];
+    (void)ctc_build_pairs(&snap, oldz, newz, &CC_HOOKS, pp, CTC_MAX_PAIRS, &np, why, sizeof(why));
+    for (size_t i = 0; i < np; i++) {
+        s_stub_params[i].param_id = pp[i].param_id;
+        s_stub_params[i].type = KILNLINK_PARAM_TYPE_F32;
+        s_stub_params[i].set = true;
+        s_stub_params[i].value.f32_val = strtof(pp[i].value_text, NULL);
+    }
+}
+
+static bool cc_staged(uint16_t id)
+{
+    for (int i = 0; i < s_stub_staged_n; i++) if (s_stub_staged_id[i] == id) return true;
+    return false;
+}
+
+/* noinline: its big locals must not inflate main()'s frame (the deep JSON tests share the 1 MB stack). */
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static void test_ct_commission_commit(void)
+{
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    cce_t e;
+    ctc_commit_out_t out;
+    bool ok;
+
+    TEST_SECTION("ctc_commit -- per_zone: one apply, map + zone_ct_channel + cal, ESP side after DONE");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && e.state == CCE_DONE, "engine DONE after a confirmed write");
+    TEST_CHECK(s_stub_commit_calls == 1, "exactly one commit");
+    TEST_CHECK(cc_staged(0x0106) && cc_staged(0x0107) && cc_staged(0x0108), "map 0x0106..8 staged");
+    TEST_CHECK(cc_staged(0x0320) && cc_staged(0x0321) && cc_staged(0x0322), "zone_ct_channel 0x0320..2 staged");
+    TEST_CHECK(!cc_staged(0x031F), "ct_topology 0x031F is never written");
+    TEST_CHECK(cc_staged(0x0308) && cc_staged(0x030A), "k_ct of the written channels");
+    TEST_CHECK(!cc_staged(0x0309), "an unwritten channel's k_ct is not staged");
+    TEST_CHECK(s_cc_set_cal_calls == 2 && s_cc_set_mask_calls == 3 && s_cc_save_calls == 1, "ESP side: 2 cal records, 3 masks, one save");
+    TEST_CHECK(s_cc_mask[0] == 0x01 && s_cc_mask[1] == 0x02 && s_cc_mask[2] == 0x04, "each zone gets its single-bit ct mask");
+
+    TEST_SECTION("ctc_commit -- Pico rejects: unstaged, never retried, ESP untouched, 'Nothing was changed'");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_REJECTED, "FAILED with kind rejected");
+    TEST_CHECK(strstr(e.reason, "rejected the values") && strstr(e.reason, "Nothing was changed."), "rejected message");
+    TEST_CHECK(s_stub_commit_calls == 1 && s_cc_delay_calls == 0, "a Pico refusal is not retried");
+    TEST_CHECK(s_stub_staged_n > 12, "every staged id was re-staged by the unstage pass");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_set_mask_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+
+    TEST_SECTION("ctc_commit -- link failure: retried CGC_COMMIT_TRIES times, then unconfirmed + unstaged");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_commit_result = ESP_FAIL;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_UNCONFIRMED, "FAILED with kind unconfirmed");
+    TEST_CHECK(strstr(e.reason, "did not confirm the write") && strstr(e.reason, "Re-read the safety settings"), "unconfirmed message");
+    TEST_CHECK(s_stub_commit_calls == (int)CGC_COMMIT_TRIES && s_cc_delay_calls == (int)CGC_COMMIT_TRIES - 1, "retried, with a delay between tries");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+
+    TEST_SECTION("ctc_commit -- ESP persist failure is a warning, the run still ends DONE");
+    cc_reset();
+    cc_engine(&e, false);
+    s_cc_set_cal_ok = false;
+    s_cc_save_ok = false;
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && e.state == CCE_DONE, "DONE despite the ESP-side failures");
+    TEST_CHECK(out.n_warn >= 2, "cal record and zone save failures are listed");
+
+    TEST_SECTION("ctc_commit -- an out-of-range calibration is rejected before any link traffic");
+    cc_reset();
+    cc_engine(&e, false);
+    s_stub_set_ct_cal_input_result = false; /* safety_ct_cal_convert refuses */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.fail_kind == CCE_FAIL_REJECTED && s_stub_staged_n == 0 && s_stub_commit_calls == 0,
+               "rejected, nothing staged, nothing to unstage");
+    s_stub_set_ct_cal_input_result = true;
+
+    TEST_SECTION("ctc_build_setup -- start refusals");
+    cce_setup_t su;
+    ctc_cfg_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.zone_count = 2; in.relay_mask[0] = 1; in.relay_mask[1] = 2; in.ct_installed = true;
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.fitted_mask == 0x07 && su.zone_count == 2, "valid config accepted");
+    in.ct_installed = false;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "ct_installed=0 refused");
+    in.ct_installed = true; in.relay_mask[0] = 0; in.relay_mask[1] = 0;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "no zone with a relay refused");
+    in.relay_mask[0] = 0x08;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "relay bit 3 (K4) refused");
+    in.relay_mask[0] = 1; in.zone_count = 4;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "more than 3 zones refused");
+}
+
 
 // ct_gain_write_build_pairs(): i_normal only for zones whose channel did not move.
 static void test_ct_gain_write_build_pairs_moved_zone(void)
@@ -3561,6 +3740,7 @@ int main(void)
     test_ct_gain_write_rescales_i_normal_in_same_transaction();
     test_ct_param_unstage_every_id_even_after_failure();
     test_ct_gain_write_build_pairs_moved_zone();
+    test_ct_commission_commit();
     test_apply_pairs_estop_polarity_commit_clears_verification();
     test_apply_pairs_unrelated_commit_does_not_clear_verification();
     test_apply_pairs_unknown_id_is_refused_and_named();

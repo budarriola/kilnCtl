@@ -148,7 +148,7 @@ $requiredNames = @(
     # of times per boot), registered under the same literal name as its own
     # FreeRTOS task name via &s_sweep.task, the slot it is already created
     # into and cleared back to NULL from when it self-deletes.
-    "ct_gcal",  # liveness: on-demand -- transient task ct_guided_cal_http.c creates per guided CT calibration start
+    "ct_gcal",  # liveness: on-demand -- transient task ct_guided_cal_common.c (ctg_launch) creates per guided CT calibration start
     # Pico OTA relay (ota_pico_relay.c): one-shot per update, now registered because its post-COMPLETE reboot step
     # runs safety_link_send_reboot()'s deep drain/dispatch chain on its own stack.
     "ota_pico_relay",  # liveness: on-demand -- transient task ota_pico_relay_start() creates per Pico update

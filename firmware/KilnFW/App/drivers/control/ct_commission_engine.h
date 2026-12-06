@@ -115,7 +115,7 @@ typedef struct {
     uint8_t zone_ct_new[CCE_MAX_ZONES];
     bool summed, blocked;
     char block_reason[192];
-    char reason[96];
+    char reason[256];
     cce_fail_kind_t fail_kind;
     uint32_t place_left_ms, wait_left_ms, on_left_ms;
 } cce_snapshot_t;
@@ -135,7 +135,7 @@ typedef struct {
     uint8_t zone_ct_new[CCE_MAX_ZONES];
     bool blocked;
     char block_reason[192];
-    char reason[96];
+    char reason[256];
     cce_fail_kind_t fail_kind;
 } cce_t;
 

@@ -229,6 +229,17 @@ def extract_local_macro(rel_path, define_pattern, usage_pattern):
     return int(m.group(1))
 
 
+def _ct_gcal_stack():
+    """ct_gcal's stack: the call site (ct_guided_cal_common.c) must use CTG_TASK_STACK, whose value is the
+    #define in ct_guided_cal_http_internal.h -- both read from source."""
+    if not re.search(r'xTaskCreate\(task_fn,\s*"ct_gcal",\s*CTG_TASK_STACK', _read("drivers/http/ct_guided_cal_common.c")):
+        raise ValueError("ct_guided_cal_common.c does not create ct_gcal with CTG_TASK_STACK")
+    m = re.search(r"#define CTG_TASK_STACK\s+(\d+)", _read("drivers/http/ct_guided_cal_http_internal.h"))
+    if not m:
+        raise ValueError("CTG_TASK_STACK #define not found in ct_guided_cal_http_internal.h")
+    return int(m.group(1))
+
+
 _SDKCONFIG_CACHE = {}
 
 # A real esp-idf sdkconfig carries on the order of 1500 CONFIG_ keys. Anything
@@ -862,10 +873,10 @@ TASKS = [
              r'#define OTA_PICO_RELAY_TASK_STACK\s+(\d+)',
              r'xTaskCreate\(relay_task_fn,\s*"ota_pico_relay",\s*OTA_PICO_RELAY_TASK_STACK')),
     dict(name="ct_gcal", root="cgc_task",
-         # Guided CT calibration (ct_guided_cal_http.c): on-demand task the POST handler creates per run; the
-         # engine hooks are called through function pointers this walk cannot follow, so the ceiling carries margin.
-         stack=lambda: extract_local_macro("drivers/http/ct_guided_cal_http.c",
-             r"#define CGC_TASK_STACK\s+(\d+)", r'"ct_gcal",\s*CGC_TASK_STACK')),
+         # Guided CT calibration + CT setup (ct_guided_cal_common.c creates the one task per run, either mode;
+         # the stack constant lives in ct_guided_cal_http_internal.h): the engine hooks are called through function
+         # pointers this walk cannot follow, so the ceiling carries margin.
+         stack=lambda: _ct_gcal_stack()),
     dict(name="zone_sweep", root="zone_sweep_task",
          # Added 2026-09-24 (review finding at 4ddad119, CLAUDE.md "Register
          # every new task for stack-margin reporting"): this one-shot,

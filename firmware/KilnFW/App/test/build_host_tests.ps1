@@ -120,6 +120,7 @@ try {
         (Join-Path $testDir "test_ct_leak_alarm.c"),
         (Join-Path $testDir "test_ct_guided_cal.c"),
         (Join-Path $testDir "test_ct_commission_engine.c"),
+        (Join-Path $testDir "test_ct_gcal_supervise.c"),
         (Join-Path $testDir "test_ct_guided_cal_glue.c"),
         (Join-Path $testDir "test_zone_ct_plan.c"),
         (Join-Path $testDir "test_kiln_cfg_store.c"),
@@ -322,6 +323,7 @@ try {
         (Join-Path $driversDir "safety/ct_leak_alarm.c"),
         (Join-Path $driversDir "control/ct_guided_cal_engine.c"),
         (Join-Path $driversDir "control/ct_commission_engine.c"),
+        (Join-Path $driversDir "control/ct_gcal_supervise.c"),
         (Join-Path $driversDir "control/ct_guided_cal_glue.c"),
         (Join-Path $driversDir "control/zone_ct_plan.c"),
         (Join-Path $driversDir "net/time_sync_tz.c"),
@@ -869,7 +871,9 @@ try {
             # ct_cal_post_locked() now writes through the shared ct_gain_write_apply() (k_ct + zero_counts + the
             # rescaled i_normal_a in one transaction); the pure rescale lives in ct_guided_cal_glue.c.
             "`"$(Join-Path $driversDir 'safety/ct_gain_write.c')`" `"$(Join-Path $driversDir 'control/ct_guided_cal_glue.c')`" " +
-            "`"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`""
+            "`"$(Join-Path $driversDir 'safety/ct_param_unstage.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/ct_commission_commit.c')`" `"$(Join-Path $driversDir 'control/ct_commission_engine.c')`" " +
+            "`"$(Join-Path $driversDir 'control/ct_guided_cal_engine.c')`""
 
     Invoke-HostTestExe -Name "safety_cfg_http" -ExePath $exe3 -BuildCmd $cmd3
 

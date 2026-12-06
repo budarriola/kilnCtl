@@ -227,38 +227,54 @@ static void check_estop_update_standdown(void)
 static void check_gcal_live_conflict_and_heater_watch(void)
 {
     TEST_SECTION("Guided CT cal: start refuses a live zone conflict; a heater sharing the relay is always watched");
-    char *fn = body_of("http/ct_guided_cal_http.c", "static esp_err_t start_locked(");
-    TEST_CHECK(fn != NULL, "could not locate start_locked body");
+    char *fn = body_of("http/ct_guided_cal_common.c", "esp_err_t ctg_start_preflight(");
+    TEST_CHECK(fn != NULL, "could not locate ctg_start_preflight body");
     if (fn) {
         TEST_CHECK(strstr(fn, "in.zone_live_conflict = zones_config_get_live_conflict(") != NULL,
-                   "start_locked must fill zone_live_conflict from zones_config_get_live_conflict");
+                   "ctg_start_preflight must fill zone_live_conflict from zones_config_get_live_conflict");
         free(fn);
     }
-    char *wm = body_of("http/ct_guided_cal_http.c", "static uint8_t watch_mask(void)");
-    TEST_CHECK(wm != NULL, "could not locate watch_mask body");
+    char *wm = body_of("control/ct_gcal_supervise.c", "uint8_t ctg_watch_mask(");
+    TEST_CHECK(wm != NULL, "could not locate ctg_watch_mask body");
     if (wm) {
-        TEST_CHECK(strstr(wm, "rm & s_cgc.relay_mask") != NULL,
-                   "watch_mask must add zones whose relay overlaps the energized relay");
-        TEST_CHECK(strstr(wm, "!zones_config_get_relay_mask(zi, &rm) ||") != NULL,
-                   "watch_mask must watch a zone whose relay mask is unreadable (fail closed)");
+        TEST_CHECK(strstr(wm, "rm & v->relay_mask") != NULL,
+                   "ctg_watch_mask must add zones whose relay overlaps the energized relay");
+        TEST_CHECK(strstr(wm, "!h->zone_relay_mask(h->ctx, zi, &rm) ||") != NULL,
+                   "ctg_watch_mask must watch a zone whose relay mask is unreadable (fail closed)");
         free(wm);
     }
 }
 
 static void check_gcal_snapshot_before_start(void)
 {
-    TEST_SECTION("Guided CT cal: config snapshot taken before cgc_start runs the gate");
+    TEST_SECTION("Guided CT cal: config snapshot taken before the engine start runs the gate");
+    /* The engine start calls the gate hook synchronously, which compares s_cfg_start with the live config: a
+     * snapshot taken after it refused every start (kiln 2026-11-29). Exactly one snapshot, in the shared preflight,
+     * and both start paths must run the preflight before their engine start. */
+    char *pre = body_of("http/ct_guided_cal_common.c", "esp_err_t ctg_start_preflight(");
+    TEST_CHECK(pre != NULL, "could not locate ctg_start_preflight body");
+    if (pre) {
+        const char *snap = strstr(pre, "ctg_cfg_snapshot(&s_cfg_start);");
+        TEST_CHECK(snap != NULL && strstr(snap + 1, "ctg_cfg_snapshot(&s_cfg_start);") == NULL,
+                   "exactly one start snapshot, taken inside the shared preflight");
+        free(pre);
+    }
     char *fn = body_of("http/ct_guided_cal_http.c", "static esp_err_t start_locked(");
     TEST_CHECK(fn != NULL, "could not locate start_locked body");
-    if (!fn) return;
-    /* cgc_start calls h_gate synchronously, which compares s_cfg_start with the live config: a snapshot taken
-     * after it refused every start (kiln 2026-11-29). Exactly one snapshot, and it must precede the start. */
-    const char *snap = strstr(fn, "cfg_snapshot(&s_cfg_start);");
-    const char *start = strstr(fn, "cgc_start(&s_cgc");
-    TEST_CHECK(snap != NULL && start != NULL && snap < start, "cfg_snapshot(&s_cfg_start) must come before cgc_start");
-    TEST_CHECK(snap == NULL || strstr(snap + 1, "cfg_snapshot(&s_cfg_start);") == NULL,
-               "only one start snapshot (a second one after cgc_start would be redundant or wrong)");
-    free(fn);
+    if (fn) {
+        const char *p = strstr(fn, "ctg_start_preflight(");
+        const char *st = strstr(fn, "cgc_start(&s_cgc");
+        TEST_CHECK(p != NULL && st != NULL && p < st, "single-channel: ctg_start_preflight must come before cgc_start");
+        free(fn);
+    }
+    char *cs = body_of("http/ct_commission_http.c", "static esp_err_t cs_start(");
+    TEST_CHECK(cs != NULL, "could not locate cs_start body");
+    if (cs) {
+        const char *p = strstr(cs, "ctg_start_preflight(");
+        const char *st = strstr(cs, "cce_start(&s_e");
+        TEST_CHECK(p != NULL && st != NULL && p < st, "commission: ctg_start_preflight must come before cce_start");
+        free(cs);
+    }
 }
 
 void run_test_lowlink_wiring(void)
