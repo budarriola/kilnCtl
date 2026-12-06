@@ -1772,7 +1772,7 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
 })();
 
 // FX-C P3: leaving step 8 with a live CT setup run asks first; Refresh/re-render never cancels.
-(function testLeavingCtSetupAsks() {
+const ctLeaveTest = (function testLeavingCtSetupAsks() {
   function setup(active, answer) {
     const ctx = loadPageScript(noopFetch, '#step=7');
     const rec = { asked: [], cancelled: 0, stopped: 0 };
@@ -1804,7 +1804,7 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   });
 })();
 
-secondSaveTest.then(() => {
+Promise.all([secondSaveTest, ctLeaveTest]).then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

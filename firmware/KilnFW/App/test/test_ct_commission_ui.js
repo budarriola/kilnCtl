@@ -241,7 +241,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
 
   /* ---- firmware-shaped fake: token check, state gates, provisional amps, own flag (FX-C) ---- */
   function makeFw() {
-    const fw = { run: false, state: 'idle', token: 5, step: 0, pending: null, relays: false, waitLeft: 0, posts: [], gets: [], steps: [
+    const fw = { run: false, state: 'idle', token: 5, step: 0, pending: null, relays: false, waitLeft: 0, posts: [], gets: [], log: [], steps: [
       STEP({}), STEP({ zone: 2, zone_name: 'Mid', relay: 1, relay_label: 'Relay1 (K5/J11)' })] };
     fw.snapshot = (tok) => {
       const s = st({ state: fw.state, step: fw.step, relays_on: fw.relays, steps: fw.steps, wait_left_s: fw.waitLeft,
@@ -253,7 +253,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     fw.fetch = (url, o) => {
       if (o && o.method === 'POST') {
         const f = {}; String(o.body).split('&').forEach((kv) => { const i = kv.indexOf('='); f[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
-        fw.posts.push(f);
+        fw.posts.push(f); fw.log.push('POST ' + f.action);
         const refuse = (e) => Promise.resolve({ json: () => Promise.resolve({ ok: false, error: e }) });
         const ok = (x) => Promise.resolve({ json: () => Promise.resolve(Object.assign({ ok: true }, x)) });
         if (f.action === 'cs_start') {
@@ -273,7 +273,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
         if (a === 'cs_cancel') { fw.state = 'cancelled'; fw.run = false; fw.relays = false; return ok({}); }
         return refuse('Not allowed in state ' + fw.state);
       }
-      fw.gets.push(url);
+      fw.gets.push(url); fw.log.push('GET');
       const m = /token=(\d+)/.exec(url);
       return Promise.resolve({ json: () => Promise.resolve(fw.snapshot(m ? Number(m[1]) : null)) });
     };
@@ -312,6 +312,18 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     check(!fw.posts.some((p) => p.action === 'cs_amps' && p.amps === '' ), 'empty box is never posted');
     m.stop();
   }
+  /* stale text never survives a step change, even outside await_place; pending pre-fills an untouched box */
+  {
+    const fw = makeFw(); const e = fakeEl();
+    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: memStore() }, noTimer));
+    await m.poll(); await e.kids['.cc-start'].onclick(); await e.kids['.cc-heat'].onclick();
+    fw.pending = 6; fw.heatDone(); await m.poll();
+    check(e.kids['.cc-amps'].value === '6', 'untouched box is pre-filled from amps_pending');
+    e.kids['.cc-amps'].value = '9';
+    fw.step = 1; fw.pending = null; await m.poll();
+    check(e.kids['.cc-amps'].value === '', 'step index change clears the box even in await_amps');
+    m.stop();
+  }
 
   /* P3/P4/P5: Refresh adopts the run, a foreign page is read-only and never cancels */
   {
@@ -320,7 +332,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     await m1.poll(); await e1.kids['.cc-start'].onclick();
     check(m1.isActive() && store.d.kcCtSetupToken === '5', 'token kept in sessionStorage storage');
     fw.posts.length = 0;
-    m1.stop(); winListeners.pagehide && winListeners.pagehide();
+    winListeners.pagehide(); m1.stop();
     check(!fw.posts.some((p) => p.action === 'cs_cancel') && fw.run, 'Refresh (stop + pagehide with the heat off) does not cancel the run');
     const e2 = fakeEl();
     const m2 = C.mount(e2, Object.assign({ fetchFn: fw.fetch, storage: store }, noTimer));
@@ -357,9 +369,9 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     fw.waitLeft = 41; await m.poll();
     check(/41 s left to answer\./.test(e.kids['.cc-text'].textContent) && /Keep this page open while CT setup runs/.test(e.kids['.cc-keep'].textContent), 'wait countdown and keep-open text');
     fw.state = 'review'; fw.run = true; await m.poll();
-    fw.gets.length = 0; fw.posts.length = 0;
+    fw.log.length = 0;
     await e.kids['.cc-confirm'].onclick();
-    check(fw.gets.length >= 1 && fw.posts.some((p) => p.action === 'cs_confirm'), 're-GETs before cs_confirm');
+    check(fw.log.indexOf('GET') >= 0 && fw.log.indexOf('GET') < fw.log.indexOf('POST cs_confirm'), 're-GETs before cs_confirm');
     fw.run = true; fw.state = 'review'; fw.posts.length = 0;
     await m.poll();
     const origGet = fw.snapshot;
