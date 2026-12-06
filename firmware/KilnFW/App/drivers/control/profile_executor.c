@@ -724,6 +724,33 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
     *rem_ms = (uint16_t)(ms % 1000u);
 }
 
+/* Heat-work estimate after the run left RUNNING (done/faulted/aborted/paused): keep integrating the natural
+ * cool until each zone is HEATWORK_COOL_STOP_BELOW_PEAK_C under its own peak (heatwork_estimator.h), then
+ * stop (hw_live = false). PAUSED is still a live run, so it keeps run_active = true. Caller holds s_exec.lock
+ * and passes the snapshot read BEFORE the lock (no producer call here). Observation only: no relay effect. */
+static void heatwork_cooling_tick(TickType_t now, const ThermoChannelSnapshot *snap)
+{
+    uint32_t dt_ms = ticks_to_ms(now - s_exec.hw_prev_tick);
+    s_exec.hw_prev_tick = now;
+    if (dt_ms == 0) dt_ms = PROFILE_EXECUTOR_TICK_MS;
+    if (dt_ms > 10000u) dt_ms = 10000u; /* a long stall must not credit minutes at one reading */
+    const float dt_s = (float)dt_ms / 1000.0f;
+    const bool run_active = (s_exec.state == PROFILE_EXEC_PAUSED);
+    bool any_live = false;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *zr = &s_exec.zones[zi];
+        if (!zr->active || zr->hw.frozen) continue;
+        uint8_t tmask = 0;
+        zones_config_get_thermo_mask(zi, &tmask);
+        bool valid = false;
+        float combined = thermo_combine(snap->raw_c, snap->ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
+        float cal_c = valid ? zones_config_apply_cal(zi, combined) : NAN;
+        heatwork_accumulate(&zr->hw, cal_c, valid, dt_s, run_active);
+        if (!zr->hw.frozen) any_live = true;
+    }
+    if (!any_live) s_exec.hw_live = false;
+}
+
 void executor_task_entry(void *arg)
 {
     (void)arg;
@@ -757,7 +784,9 @@ void executor_task_entry(void *arg)
          * !peek_running skip below) -- never runs it on a missing reading. */
         bool peek_running = (s_exec.state == PROFILE_EXEC_RUNNING);
         ThermoChannelSnapshot pre_lock_snap;
-        if (peek_running) {
+        /* Heat-work cooling tail needs the same pre-lock read after the run ended (hw_live, tolerated-race peek). */
+        const bool peek_hw_cool = !peek_running && s_exec.hw_live;
+        if (peek_running || peek_hw_cool) {
             thermo_channels_read(s_exec.thermo_bus, &pre_lock_snap);
         }
 
@@ -784,6 +813,9 @@ void executor_task_entry(void *arg)
         s_exec.last_tick_tick = now; /* guard 9 -- updated every iteration regardless of run state */
 
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
+            if (s_exec.hw_live && (peek_running || peek_hw_cool)) {
+                heatwork_cooling_tick(now, &pre_lock_snap);
+            }
             force_all_relays_off();
             /* honor_leave_on=false unconditionally: PAUSED, FAULTED and every
              * post-DONE tick land here, and none of those is the one clean
@@ -880,6 +912,7 @@ void executor_task_entry(void *arg)
             dt_ms = PROFILE_EXECUTOR_TICK_MS;
         }
         s_exec.prev_control_tick = now;
+        s_exec.hw_prev_tick = now;
         float dt_s = (float)dt_ms / 1000.0f;
         /* Real elapsed time for this run -- counts through a ramp-lock
          * stall (that's genuine wall-clock time passing while the plan's
@@ -1346,6 +1379,8 @@ void executor_task_entry(void *arg)
         s_exec.fs_target_max_c = isnan(s_exec.fs_target_max_c) ? s_exec.target_c : fmaxf(s_exec.fs_target_max_c, s_exec.target_c);
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
+            /* Heat work: every non-faulted zone with a temperature, monitor-only included. */
+            heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, dt_s, true);
             if (s_exec.zones[zi].monitor_only) continue; /* no setpoint tracking to score */
             firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
                                     s_exec.segment_index, dt_s);

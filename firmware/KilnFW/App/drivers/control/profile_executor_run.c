@@ -847,7 +847,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.ambient_c = FALLBACK_AMBIENT_C;
     s_exec.ambient_from_cj = false;
 
-    memset(s_exec.zones, 0, sizeof(s_exec.zones)); /* also zeros every zone's fs_* accumulator */
+    memset(s_exec.zones, 0, sizeof(s_exec.zones)); /* also zeros every zone's fs_* accumulator and hw state */
+    s_exec.hw_live = false; /* set again at the commit point below */
 
     /* PID_EXPANSION_PLAN.md Phase 7a: fresh firing-stats accumulator for
      * this run. fs_target_min_c/max_c start NAN (not 0) so the first
@@ -1359,6 +1360,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
     TickType_t now = xTaskGetTickCount();
     s_exec.prev_control_tick = now;
+    s_exec.hw_prev_tick = now;
+    s_exec.hw_live = true; /* heat-work estimate integrates from here through the cooling tail */
     s_exec.history_run_start_tick = now;
     s_exec.history_last_sample_tick = now;
     history_buf_ensure_alloc();

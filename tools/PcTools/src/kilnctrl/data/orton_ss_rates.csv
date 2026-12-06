@@ -1,0 +1,45 @@
+# Orton "Temperature Equivalent Chart for Orton Pyrometric Cones (F), Cone Numbers 022-14",
+# Self Supporting Cones, Regular column, heating rates 27 / 108 / 270 F/hour ("last 180 F of firing"),
+# as distributed at https://www.hotkilns.com/sites/default/files/pdf/cone-chart.pdf (downloaded 2026-12-05).
+# Temperatures in deg F. 27 F/hr is blank on the chart for 022, 021, 020. Half cones are 05.5 and 5.5
+# (firmware labels: "05HALF" / "5HALF"). The f108 column equals cone_table.c (checked by
+# tests/test_heatwork_kinetics_gen.py). Input of heatwork_kinetics_gen.py; one copy only.
+cone,f27,f108,f270
+022,,1087,1094
+021,,1112,1143
+020,,1159,1180
+019,1213,1252,1283
+018,1267,1319,1353
+017,1301,1360,1405
+016,1368,1422,1465
+015,1382,1456,1504
+014,1395,1485,1540
+013,1485,1539,1582
+012,1549,1582,1620
+011,1575,1607,1641
+010,1636,1657,1679
+09,1665,1688,1706
+08,1692,1728,1753
+07,1764,1789,1809
+06,1798,1828,1855
+05.5,1839,1859,1877
+05,1870,1888,1911
+04,1915,1945,1971
+03,1960,1987,2019
+02,1972,2016,2052
+01,1999,2046,2080
+1,2028,2079,2109
+2,2034,2088,2127
+3,2039,2106,2138
+4,2086,2124,2161
+5,2118,2167,2205
+5.5,2133,2197,2237
+6,2165,2232,2269
+7,2194,2262,2295
+8,2212,2280,2320
+9,2235,2300,2336
+10,2284,2345,2381
+11,2322,2361,2399
+12,2345,2383,2419
+13,2389,2428,2458
+14,2464,2489,2523

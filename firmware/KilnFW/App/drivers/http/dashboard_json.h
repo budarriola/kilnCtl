@@ -67,6 +67,9 @@
  * is 24B, plus the 8B value = 32B more, bringing the worst case to
  * 616+32 = 648B.
  *
+ * 2026-12-05: a per-zone ,"heatwork":{...} object (heatwork_estimator.h) adds
+ * ~110B worst case to this shape (701+110 = ~811B of the 1024 allowance).
+ *
  * HP-02 (2026-09-27) added "relay_starved_s" (%.1f, "-1234567.0" = 10B
  * value, 18B key+colon+comma) and "relay_denied_reason" (%u on a uint8_t,
  * "255" = 3B, 22B key+colon+comma) to BOTH shapes: 10+18+3+22 = 53B more,

@@ -53,6 +53,7 @@
 
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- s_exec.aux[] below (spare-relay WP-3) */
 #include "heater_output.h"
+#include "heatwork_estimator.h" /* zone_runtime_t::hw */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
 #include "zone_coupling_solve.h"
@@ -662,6 +663,11 @@ typedef struct {
      * (iter_tune_process_firing() is deliberately not wired in by this
      * change -- see the audit doc's recommendation). */
     float    fs_start_temp_c;
+    /* Heat-work (equivalent cone) estimate for this zone this run. Zeroed by
+     * profile_executor_run()'s memset(s_exec.zones, ...) = reset at firing
+     * start; ticked only while the run is RUNNING, so it freezes at DONE/
+     * FAULTED/abort and stays readable until the next start. RAM only. */
+    heatwork_state_t hw;
     float    fs_err_sum;             /* sum of (actual - target) over valid samples */
     float    fs_iae_raw_sum;         /* running integral(|error|)dt */
     float    fs_max_overshoot_c;
@@ -813,6 +819,12 @@ typedef struct {
     uint16_t segment_elapsed_rem_ms;
     uint16_t total_elapsed_rem_ms;
     TickType_t prev_control_tick; /* for the *measured* dt_s pid.c/heater_output.c want */
+    /* Heat-work estimate (zone_runtime_t::hw): true from the run's commit point until every zone's
+     * estimate has frozen (zone fell 150 C below its peak). While set, the not-RUNNING branch of
+     * executor_task_entry() keeps integrating the natural cool, using hw_prev_tick (stamped every
+     * RUNNING tick and every cooling tick) for dt. RAM only. */
+    bool hw_live;
+    TickType_t hw_prev_tick;
 
     /* The rate the profile is COMMANDING the setpoint to move at, degC/s,
      * signed, recomputed by the segment-stepping block each tick and 0

@@ -615,6 +615,21 @@ void profile_executor_get_status(profile_exec_status_t *out)
              * (that struct is also embedded in the persisted history blob). */
             zo->start_temp_c = z->fs_start_temp_c;
 
+            /* Heat-work estimate; target = hottest ZONE_RAMP segment target of
+             * the run's own profile copy (NaN = none). */
+            {
+                float max_t = NAN;
+                size_t sn = s_exec.profile.segment_count;
+                if (sn > PROFILE_MAX_SEGMENTS) sn = PROFILE_MAX_SEGMENTS;
+                for (size_t si = 0; si < sn; si++) {
+                    const profile_segment_t *sg = &s_exec.profile.segments[si];
+                    if (sg->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP || !isfinite(sg->target_c)) continue;
+                    if (isnan(max_t) || sg->target_c > max_t) max_t = sg->target_c;
+                }
+                heatwork_report(&z->hw, max_t, &zo->heatwork);
+                zo->heatwork.active = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED);
+            }
+
             /* PID_EXPANSION_PLAN.md sec 7.1/7.4: sustained-lag reporting,
              * ALWAYS (not gated on ramp_assist_enabled -- see profile_
              * executor.h's field comment). Commanded rate is this segment's

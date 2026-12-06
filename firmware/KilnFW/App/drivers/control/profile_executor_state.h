@@ -19,6 +19,7 @@
 
 #include "MAX31856.h"
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- profile_exec_status_t.aux[] */
+#include "heatwork_estimator.h" /* profile_exec_zone_status_t::heatwork */
 #include "kiln_io.h"
 #include "pid.h"
 #include "profiles_types.h"
@@ -300,6 +301,12 @@ typedef struct {
      * field is LIVE-ONLY (profile_executor_get_status(), /api/profile_exec)
      * and carries no persisted counterpart yet. */
     float    start_temp_c;
+
+    /* Heat-work estimate (heatwork_estimator.h), LIVE-ONLY, RAM-only; frozen
+     * once the run ends and kept until the next start. report.valid is false
+     * for a zone that has accumulated nothing (never started, or still cold):
+     * the JSON then omits the object. */
+    heatwork_report_t heatwork;
 
     /* PID_EXPANSION_PLAN.md sec 7.1/7.4: sustained-lag detection, reported
      * REGARDLESS of ramp_assist_enabled (dashboard_http.c's own field of

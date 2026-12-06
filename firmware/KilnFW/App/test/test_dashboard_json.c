@@ -50,6 +50,15 @@ static void fill_worst_case_zone(profile_exec_zone_status_t *z, uint8_t zi)
     z->actual_valid = true;
     z->relay_commanded_on = false;
     z->duty = -1.234f;               /* "%.3f" */
+    /* Heat-work object (~125 B worst case, /api/profile_exec shape only). */
+    z->heatwork.valid = true;
+    z->heatwork.cone = "05HALF";
+    z->heatwork.active = true;
+    z->heatwork.eq_valid = true;
+    z->heatwork.eq_c = -1234.5f;
+    z->heatwork.has_target = true;
+    z->heatwork.target_cone = "05HALF";
+    z->heatwork.pct = 100.0f;
     z->control_mode = 255;           /* "%u" on a uint8_t */
     z->faulted = true;
     /* Fault reason at its full 95-char capacity (96-byte buffer, see
@@ -248,6 +257,12 @@ static void test_exec_status_json_is_complete_and_well_formed_at_3_zones(void)
     json[o < sizeof(json) ? o : sizeof(json) - 1] = '\0';
 
     TEST_CHECK(json_looks_complete(json), "the rendered /api/profile_exec JSON must be complete");
+    {
+        int hw_objects = 0;
+        for (const char *p = json; (p = strstr(p, "\"heatwork\":{\"active\":true,\"cone\":\"05HALF\",\"target_cone\":\"05HALF\",\"pct\":100.0,\"eq_c\":-1234.5}")) != NULL; p += 20)
+            hw_objects++;
+        TEST_CHECK(hw_objects == 3, "every zone carries the heatwork object with the documented shape");
+    }
     TEST_CHECK(strstr(json, "\"ff_hold_used_matrix\"") != NULL, "must contain ff_hold_used_matrix");
     TEST_CHECK(strstr(json, "\"ff_hold_infeasible\"") != NULL, "must contain ff_hold_infeasible");
     TEST_CHECK(strstr(json, "\"ff_membership_change_count\"") != NULL, "must contain ff_membership_change_count");

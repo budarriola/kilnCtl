@@ -64,6 +64,13 @@
           padding: 0.7em 1em; margin-bottom: 0.5em; display: flex; justify-content: space-between;
           align-items: center; }
   .temp { font-size: 1.1em; font-weight: bold; }
+  /* Heat-work (equivalent cone) bar under a zone card's temperature row. Only a card that has one
+     wraps, so every other card keeps its single-row layout. */
+  .card.hw { flex-wrap: wrap; }
+  .hw-bar { flex: 1 0 100%; min-width: 0; margin-top: 0.4em; }
+  .hw-label { font-size: 0.8em; color: var(--muted); }
+  .hw-track { height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; margin-top: 0.2em; }
+  .hw-fill { height: 100%; background: var(--ok); }
   .fault { color: var(--bad); font-size: 0.85em; }
   .stale { color: var(--muted); font-size: 0.85em; }
   .empty { color: var(--muted); font-style: italic; }
@@ -1144,6 +1151,31 @@ function zoneLoadTagsHtml(data, st, zi) {
   return dutyTag + ampsTag + singleZoneCtTag(data, zonesCache.zones, zi);
 }
 
+// Heat-work bar for a zone card: hw is the zone's /api/profile_exec "heatwork" object (or null/undefined
+// = no bar). Pure string builder. eq_c stays Celsius on the wire; the tooltip shows it in the selected unit.
+// Fill = pct (fraction of the TARGET cone's heat work done, 0-100); no target = empty track.
+function hwConeLabel(l) { return String(l).replace('HALF', '\u00bd'); }
+function heatworkBarHtml(hw) {
+  if (!hw || typeof hw !== 'object') return '';
+  var pct = (hw.pct !== null && hw.pct !== undefined && isFinite(Number(hw.pct))) ? Math.max(0, Math.min(100, Number(hw.pct))) : null;
+  var hasTarget = hw.target_cone !== null && hw.target_cone !== undefined && pct !== null;
+  var text;
+  if (hw.cone === null || hw.cone === undefined) {
+    text = 'Heat work: below cone 022';
+  } else if (hasTarget) {
+    text = 'Heat work: cone ' + hwConeLabel(hw.cone) + ' reached, ' + Math.floor(pct) + '% of cone ' + hwConeLabel(hw.target_cone);
+  } else {
+    text = 'Heat work: cone ' + hwConeLabel(hw.cone) + ' reached';
+  }
+  var tip = (typeof hw.eq_c === 'number') ? 'Equivalent temperature ' + window.kcUnit.fmt(hw.eq_c, 0, 'abs') : '';
+  return '<div class="hw-bar" title="' + tip + '"><div class="hw-label">' + text + '</div>' +
+    '<div class="hw-track"><div class="hw-fill" style="width:' + (hasTarget ? pct : 0) + '%"></div></div></div>';
+}
+function zoneHeatworkHtml(st, zi) {
+  var zst = zi !== null && st ? (st.zones || []).filter(function (z) { return z.zone === zi; })[0] : null;
+  return zst ? heatworkBarHtml(zst.heatwork) : '';
+}
+
 // F5: a zone whose thermo_mask is exactly 8 (J7, the Pico's safety thermocouple) claims no
 // MAX31856 channel, so it has no row in data.channels. Give it its own temperature row, sourced
 // from the status JSON's safety_temp_c (the J7 reading). Returns an array of <div>s.
@@ -1173,6 +1205,8 @@ function j7ZoneRows(data, st) {
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(zi) + '"></span>' +
       '<span title="J7 (Pico safety thermocouple)">' + zoneName(zi) + '</span></span><span class="temp">' + t +
       zoneLoadTagsHtml(data, st, zi) + relayStatusHtml(3, data.relays) + '</span>';
+    var hwHtml = zoneHeatworkHtml(st, zi);
+    if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
     div.zoneIndex = zi;
     rows.push(div);
   });
@@ -1272,6 +1306,8 @@ function renderChannels(data, st) {
       : '<span title="Channel ' + ch.channel + '">' + zoneName(zi) + '</span>';
     div.innerHTML = '<span><span class="ch-swatch" style="background:' + chColor(ch.channel) + '"></span>' +
       label + '</span><span class="temp">' + detail + '</span>';
+    var hwHtml = zoneHeatworkHtml(st, zi);
+    if (hwHtml) { div.className = 'card hw'; div.innerHTML += hwHtml; }
     // Press-and-hold opens the PID popup -- only for a channel that IS a
     // zone (an unassigned channel has no PID to edit). Re-attached every
     // poll tick since renderChannels() rebuilds these <div>s from scratch

@@ -47,6 +47,7 @@ void run_test_heat_enable(void);
 void run_test_safety_cfg_persist_verdict(void);
 void run_test_thermo_combine(void);
 void run_test_cone_table(void);
+void run_test_heatwork_estimator(void);
 void run_test_profile_feasibility(void);
 void run_test_profile_plan_curve(void);
 // run_test_wifi_prov() moved to its own executable 2026-09-28 (see
@@ -200,6 +201,7 @@ int main(void)
     run_test_safety_cfg_persist_verdict();
     run_test_thermo_combine();
     run_test_cone_table();
+    run_test_heatwork_estimator();
     run_test_profile_feasibility();
     run_test_profile_plan_curve();
     run_test_backup_import();

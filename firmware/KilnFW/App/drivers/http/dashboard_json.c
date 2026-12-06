@@ -176,6 +176,27 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
              * (control_fields==false) per the sizing note in
              * dashboard_json.h -- /api/control stays tuning-focused. */
             const profile_exec_firing_stats_t *fs = &z->firing_stats;
+            /* Heat-work object (heatwork_estimator.h): omitted entirely until
+             * a firing has run since boot. cone/target_cone/pct/eq_c are null when
+             * not known. Worst case ~110 B. */
+            char hw_json[192];
+            hw_json[0] = '\0';
+            if (z->heatwork.valid) {
+                const heatwork_report_t *hw = &z->heatwork;
+                char cone_s[16], tgt_s[16], pct_s[12], eq_s[16];
+                if (hw->cone) snprintf(cone_s, sizeof(cone_s), "\"%.7s\"", hw->cone); else strcpy(cone_s, "null");
+                if (hw->has_target && hw->target_cone) {
+                    snprintf(tgt_s, sizeof(tgt_s), "\"%.7s\"", hw->target_cone);
+                    snprintf(pct_s, sizeof(pct_s), "%.1f", (double)hw->pct);
+                } else {
+                    strcpy(tgt_s, "null");
+                    strcpy(pct_s, "null");
+                }
+                if (hw->eq_valid) snprintf(eq_s, sizeof(eq_s), "%.1f", (double)hw->eq_c); else strcpy(eq_s, "null");
+                snprintf(hw_json, sizeof(hw_json),
+                         ",\"heatwork\":{\"active\":%s,\"cone\":%s,\"target_cone\":%s,\"pct\":%s,\"eq_c\":%s}",
+                         hw->active ? "true" : "false", cone_s, tgt_s, pct_s, eq_s);
+            }
             n = snprintf(json + o, cap - o,
                         "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"relay_on\":%s,"
                         "\"duty\":%.3f,\"control_mode\":%u,\"faulted\":%s,\"fault_reason\":\"%s\","
@@ -192,7 +213,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         "\"max_undershoot_segment\":%u,\"iae_raw_c_s\":%.2f,\"iae_normalized\":%.4f,"
                         "\"ramp_err_mean_c\":%.2f,\"ramp_err_max_c\":%.2f,\"dwell_err_mean_c\":%.2f,"
                         "\"dwell_err_max_c\":%.2f,\"sample_count\":%lu,\"excluded_sample_count\":%lu,"
-                        "\"duration_s\":%lu,\"start_temp_c\":%.2f}}",
+                        "\"duration_s\":%lu,\"start_temp_c\":%.2f}%s}",
                         first ? "" : ",", zi, (double)(z->actual_valid ? z->actual_c : 0.0f),
                         z->actual_valid ? "true" : "false", z->relay_commanded_on ? "true" : "false",
                         (double)z->duty, z->control_mode, z->faulted ? "true" : "false", reason_escaped,
@@ -211,7 +232,7 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                         (double)fs->ramp_err_mean_c, (double)fs->ramp_err_max_c,
                         (double)fs->dwell_err_mean_c, (double)fs->dwell_err_max_c,
                         (unsigned long)fs->sample_count, (unsigned long)fs->excluded_sample_count,
-                        (unsigned long)fs->duration_s, (double)z->start_temp_c);
+                        (unsigned long)fs->duration_s, (double)z->start_temp_c, hw_json);
         }
         if (n < 0 || (size_t)n >= cap - o) goto truncated;
         o += (size_t)n;
