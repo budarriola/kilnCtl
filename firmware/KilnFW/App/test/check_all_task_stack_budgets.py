@@ -1050,7 +1050,7 @@ CEILING_BYTES = {
     # 992 B / 24.2% an earlier draft of this comment claimed. Not over
     # budget; reported here per the standing instruction not to bump a
     # stack size just because a checker was newly wired up.
-    "pico_auto_update": 3296,  # 2026-11-29 re-measured on dev 6d9ca81c5: 3104 -> 3296 B (+192 B, boot-path push_action / relay_reboot_into_new_slot); honest free 4896 B (59.8%) of the 8192 B declared stack, no bump needed
+    "pico_auto_update": 3504,  # 2026-12-06 re-measured on dev 2f8961b7c (lower bound, INDETERMINATE): 3296 -> 3504 B (+208 B); new deepest path attempt_update_acquire -> check_interlocks_impl -> ota_interlock_check -> set_reason -> vsnprintf (newlib lock init on first use); honest free 4388 B (53.6%) of 8192 B, no bump needed. Already failing on 6ade6601a, not caused by CT setup work. Prev: 2026-11-29 re-measured on dev 6d9ca81c5: 3104 -> 3296 B (+192 B, boot-path push_action / relay_reboot_into_new_slot); honest free 4896 B (59.8%) of the 8192 B declared stack, no bump needed
     "update_fetch_wr": 3216,  # 2026-10-18 GP-01: measured against checkbuild_origin_kilnfw (wr_task + deepest io extra root); honest free 1904 B of 5120 B (declared raised 4096 -> 5120) before ~300 B unmodelled overhead and unresolved IDF dispatch
     "gpio_probe": 3376,
     "link_watchdog": 1200,  # 2026-10-10: re-measured 1200 B (was 1168 B); honest free 1572 B of 3072 B, stack unchanged
@@ -1141,7 +1141,7 @@ CEILING_BYTES = {
     # recovery_boot: same shape as the removed ota_rollback_reboot task (announce-reboot send + hal_wdt_reboot); not measured -- never run on hardware.
     "recovery_boot": 2208,
     "ota_pico_rollback": 2912,
-    "ota_confirm": 3872,  # 2026-11-28 re-measured 3872 B (was 3840 B, failing by 32 B); declared stack raised 5120 -> 5632 B (internal heap, +512 B), honest free 1460 B after UNMODELED_OVERHEAD_BYTES. Cause of +32 B: the check_interlocks_impl frame (ota_http.c) grew 320 -> 352 B from the pvc local and an 8th stack-passed argument to safety_link_get_j7_sample (a42b71c65, cf163ba78). Prev: 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
+    "ota_confirm": 3888,  # 2026-12-06 re-measured on dev 2f8961b7c (lower bound, INDETERMINATE): 3872 -> 3888 B (+16 B); same set_reason -> vsnprintf path under check_interlocks_impl; honest free 1444 B (25.6%) of 5632 B, no bump needed. Already failing on 6ade6601a, not caused by CT setup work. Prev: 2026-11-28 re-measured 3872 B (was 3840 B, failing by 32 B); declared stack raised 5120 -> 5632 B (internal heap, +512 B), honest free 1460 B after UNMODELED_OVERHEAD_BYTES. Cause of +32 B: the check_interlocks_impl frame (ota_http.c) grew 320 -> 352 B from the pvc local and an 8th stack-passed argument to safety_link_get_j7_sample (a42b71c65, cf163ba78). Prev: 2026-11-27 re-measured (identical at 3f16f7511, was failing by 32 B); honest free 19.1%. Prev: 2026-10-15 re-measured  # measured 2026-10-12 against a fresh target build (lower bound: indirect call)
     # 2026-09-25 fix-then-push review: the previous 2736 ceiling here was
     # WRONG -- it was borrowed from ota_pico_rollback on the assumption the
     # two tasks were a comparable shape, but ota_pico_rollback's OWN resolved
@@ -1326,7 +1326,7 @@ CEILING_BYTES = {
     # real hardware high-water-mark measurement before ruling this settled.
     "ota_pico_relay": 3984,  # 2026-11-29 re-measured on dev 6d9ca81c5 (lower bound, INDETERMINATE): 3920 -> 3984 B (+64 B); honest free 4208 B (51.4%) of 8192 B
     "zone_sweep": 3904,
-    "ct_gcal_commission": 5888,  # 2026-12-06 first measurement (lower bound, INDETERMINATE): ctm_task -> ctc_commit -> safety_cfg_write_apply_pairs -> refetch; honest free 2004 B (24.5%) of 8192 B after CTG_TASK_STACK 6144 -> 8192 (6144 left -44 B)
+    "ct_gcal_commission": 5904,  # 2026-12-06 re-measured on dev 2f8961b7c: 5888 -> 5904 B (+16 B, final FX-B commit code); honest free about 1988 B (24.3%) of 8192 B. Prev: 2026-12-06 first measurement (lower bound, INDETERMINATE): ctm_task -> ctc_commit -> safety_cfg_write_apply_pairs -> refetch; honest free 2004 B (24.5%) of 8192 B after CTG_TASK_STACK 6144 -> 8192 (6144 left -44 B)
     "ct_gcal": 2128,  # 2026-12-06 re-measured (lower bound, INDETERMINATE): 2016 -> 2128 B (CT setup engine hooks in the shared task); honest free 5764 B (70.4%) of 8192 B. Prev: 2026-11-29 re-measured (lower bound, INDETERMINATE): 1856 -> 2016 B (+160 B, K4 claimant / supervise / Pico old-cal read added to cgc_task); honest free 3828 B (62.3%) of 6144 B
     # Measured 2026-09-29 against a KilnCtrl.elf freshly built by build_kilnfw
     # in a clean worktree (C:\wt\stacktbl_4yfec2) minted at origin/main, right
