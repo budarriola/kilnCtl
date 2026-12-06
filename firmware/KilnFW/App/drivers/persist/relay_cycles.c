@@ -1195,14 +1195,14 @@ static hal_status_t persist_snapshot_now(TickType_t persist_lock_wait_ticks)
     return err;
 }
 
-void relay_cycles_maybe_persist(void)
+static void maybe_persist_every(int interval_s)
 {
     if (!ensure_lock()) {
         return;
     }
     xSemaphoreTake(s_rc.lock, portMAX_DELAY);
     bool due = s_rc.dirty &&
-               ((int64_t)hal_time_now_us() - s_rc.last_persist_us) >= (int64_t)RELAY_CYCLES_PERSIST_INTERVAL_S * 1000000;
+               ((int64_t)hal_time_now_us() - s_rc.last_persist_us) >= (int64_t)interval_s * 1000000;
     xSemaphoreGive(s_rc.lock);
 
     /* Non-blocking: if relay_cycles_flush() (executor stop / httpd Stop) is
@@ -1217,6 +1217,17 @@ void relay_cycles_maybe_persist(void)
     } else if (err != HAL_OK) {
         ESP_LOGW(TAG, "periodic persist failed: %s (counts kept in RAM, will retry)", hal_status_to_name(err));
     }
+}
+
+void relay_cycles_maybe_persist(void)
+{
+    maybe_persist_every(RELAY_CYCLES_PERSIST_INTERVAL_S);
+}
+
+/* No run active: wear counts are not time critical, so write at most every 2 h (owner 2026-12-06). */
+void relay_cycles_maybe_persist_idle(void)
+{
+    maybe_persist_every(RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S);
 }
 
 esp_err_t relay_cycles_flush(void)

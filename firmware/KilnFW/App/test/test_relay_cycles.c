@@ -1211,6 +1211,34 @@ static void test_cfg_write_failure_is_loud_and_rev_unadvanced(void)
     TEST_CHECK(valid && rev == 2 && s_rc.dirty,
                "the next tick does NOT retry (backoff): file still rev 2, still dirty");
 
+    /* Idle variant: 7200 s interval, same dirty gate. */
+    {
+        relay_cycles_blob_t r2; uint32_t rev2; bool v2;
+        const int64_t now = (int64_t)hal_time_now_us();
+        read_cycles_file(&r2, &rev2, &v2);
+        const uint32_t rev_before = rev2;
+        s_rc.counts[0] = 4;
+        s_rc.dirty = true;
+        s_rc.last_persist_us = now - (int64_t)RELAY_CYCLES_PERSIST_INTERVAL_S * 1000000 - 1; /* past 600 s, short of 7200 s */
+        relay_cycles_maybe_persist_idle();
+        read_cycles_file(&r2, &rev2, &v2);
+        TEST_CHECK(s_rc.dirty && rev2 == rev_before, "idle tick: dirty but < 7200 s since last persist -> no write");
+        s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S * 1000000 - 1;
+        relay_cycles_maybe_persist_idle();
+        read_cycles_file(&r2, &rev2, &v2);
+        TEST_CHECK(!s_rc.dirty && rev2 == rev_before + 1 && r2.counts[0] == 4, "idle tick: dirty and > 7200 s -> writes");
+        s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S * 1000000 - 1;
+        relay_cycles_maybe_persist_idle();
+        read_cycles_file(&r2, &rev2, &v2);
+        TEST_CHECK(rev2 == rev_before + 1, "idle tick: clean and > 7200 s -> never writes");
+        s_rc.counts[0] = 5;
+        s_rc.dirty = true;
+        s_rc.last_persist_us = (int64_t)hal_time_now_us() - (int64_t)RELAY_CYCLES_PERSIST_INTERVAL_S * 1000000 - 1;
+        relay_cycles_maybe_persist();
+        read_cycles_file(&r2, &rev2, &v2);
+        TEST_CHECK(!s_rc.dirty && rev2 == rev_before + 2, "RUNNING-tick persist still writes after 600 s");
+    }
+
     /* Pre-reboot flush (relay_cycles_flush_logged): persists dirty counts NOW, ignoring the 600 s interval
      * and the failure backoff; a failing write only logs, leaves the counts dirty and returns normally. */
     s_rc.counts[0] = 7;

@@ -39,6 +39,8 @@ extern "C" {
 
 /* At most one NVS write per this interval, per the flash-wear note above. */
 #define RELAY_CYCLES_PERSIST_INTERVAL_S 600
+/* Same, while no profile run is active (idle/paused/done ticks): 2 h. */
+#define RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S 7200
 
 /* A fifth counted slot, alongside the four heater relays (index 0..3 =
  * Relay1..Relay4), for the safety relay K4. RELAY_LIFE_BUDGET.md:
@@ -242,6 +244,9 @@ bool relay_cycles_restore_all(const uint32_t counts[RELAY_CYCLES_COUNT], uint8_t
 /* Writes to NVS if anything changed and the interval has elapsed. Cheap to
  * call every control tick. */
 void relay_cycles_maybe_persist(void);
+
+/* Same dirty gate, backoff and non-blocking behaviour, but with the idle (no run) interval. */
+void relay_cycles_maybe_persist_idle(void);
 
 /* Writes now if anything changed, ignoring the interval. */
 esp_err_t relay_cycles_flush(void);

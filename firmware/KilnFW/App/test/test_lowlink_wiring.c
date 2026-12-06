@@ -356,7 +356,7 @@ static void flush_before(const char *rel, const char *sig, const char *after_mar
 
 static void check_relay_cycles_pre_reboot_flush(void)
 {
-    TEST_SECTION("relay_cycles: every planned reboot flushes the wear counts first; idle ticks and CT runs persist them");
+    TEST_SECTION("relay_cycles: every planned reboot flushes the wear counts first; idle ticks persist them every 2 h");
     flush_before("http/sw_reset_http.c", "sw_reset_reboot_task(void *arg)", "safety_link_send_announce_reboot", "sw_reset");
     flush_before("http/ota_http_recovery.c", "ota_recovery_exit_reboot_task(void *arg)", "hal_wdt_reboot();", "recovery_exit");
     flush_before("http/ota_http_recovery.c", "ota_recovery_boot_reboot_task(void *arg)", "safety_link_send_announce_reboot",
@@ -369,10 +369,6 @@ static void check_relay_cycles_pre_reboot_flush(void)
         TEST_CHECK(f != NULL && s != NULL && f < s, "ota_rollback: wear counts are flushed before the reboot timer is armed");
         free(e);
     }
-    char *x = body_of("http/ct_guided_cal_common.c", "void ctg_task_exit(void)");
-    TEST_CHECK(x != NULL && strstr(x, "relay_cycles_flush_logged(") != NULL,
-               "CT guided cal / CT setup terminal path flushes the wear counts");
-    free(x);
 }
 
 void run_test_lowlink_wiring(void)

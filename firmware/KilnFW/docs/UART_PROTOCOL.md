@@ -791,7 +791,7 @@ for nothing: queued behind whatever flash-writing job the worker was already
 running, AND behind `s_exec.lock` itself, which `profile_executor`'s own 1 Hz
 tick holds for the length of a full tick — PID/feedforward/guard math for
 every active zone, plus an in-lock NVS write from
-`relay_cycles_maybe_persist()` whenever it's due (at most once per 600 s).
+`relay_cycles_maybe_persist()` whenever it's due (at most once per 600 s while running, 7200 s idle).
 Observed live: with three zones running, polling `GET_EXEC_STATUS` over
 UART/MCP timed out ("ACKed but no reply within 3.0 s") roughly 40% of the
 time, while the same data over HTTP (`GET /api/profile_exec`, which calls

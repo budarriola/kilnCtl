@@ -624,11 +624,21 @@ void relay_cycles_add(uint8_t relay_mask, uint32_t cycles)
  * s_exec.lock -- so calling it with s_exec.lock held deadlocks. Count calls
  * and record any made while a stub semaphore is held. */
 static int g_relay_cycles_persist_calls = 0;
+static int g_relay_cycles_persist_idle_calls = 0;
 static int g_relay_cycles_persist_under_lock = 0;
 static int g_relay_cycles_persist_last_give_count = 0;
 void relay_cycles_maybe_persist(void)
 {
     g_relay_cycles_persist_calls++;
+    g_relay_cycles_persist_last_give_count = g_test_stub_give_count;
+    if (g_test_stub_lock_depth > 0) {
+        g_relay_cycles_persist_under_lock++;
+    }
+}
+
+void relay_cycles_maybe_persist_idle(void)
+{
+    g_relay_cycles_persist_idle_calls++;
     g_relay_cycles_persist_last_give_count = g_test_stub_give_count;
     if (g_test_stub_lock_depth > 0) {
         g_relay_cycles_persist_under_lock++;
@@ -13262,11 +13272,13 @@ static void test_relay_cycles_persist_runs_on_idle_tick(void)
     monitor_only_tick_setup(false);
     s_exec.state = PROFILE_EXEC_IDLE;
     g_relay_cycles_persist_calls = 0;
+    g_relay_cycles_persist_idle_calls = 0;
     /* The stub lock depth is process-wide and other idle-path code leaves it nonzero, so the lock-free
      * ordering is checked by gives: s_exec.lock's Give must precede the persist call within the tick. */
     const int gives_before = g_test_stub_give_count;
     aux_test_run_task_ticks(1);
-    TEST_CHECK(g_relay_cycles_persist_calls >= 1, "idle tick calls relay_cycles_maybe_persist()");
+    TEST_CHECK(g_relay_cycles_persist_idle_calls >= 1, "idle tick calls relay_cycles_maybe_persist_idle()");
+    TEST_CHECK(g_relay_cycles_persist_calls == 0, "idle tick does not use the 600 s RUNNING persist");
     TEST_CHECK(g_relay_cycles_persist_last_give_count > gives_before,
                "idle-tick persist runs after s_exec.lock was given back (never under it)");
 }

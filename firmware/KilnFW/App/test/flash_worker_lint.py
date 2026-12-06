@@ -712,7 +712,7 @@ def scan_reentrancy(path: Path):
 HELD_LOCK_WRITE_RE = re.compile(
     r"\b(pref_cfg_fs_commit|pref_cfg_fs_save\w*|profiles_cfg_fs_save\w*|"
     r"zones_config_cfg_fs_save\w*|cfg_fs_write_atomic\w*|cfg_fs_delete\w*|"
-    r"uart_bridge_ext_run_on_flash_worker\w*|relay_cycles_maybe_persist|"
+    r"uart_bridge_ext_run_on_flash_worker\w*|relay_cycles_maybe_persist\w*|"
     r"relay_names_save\w*|zone_normals_save\w*)\s*\("
 )
 HELD_LOCK_TAKE_RE = re.compile(r"\bxSemaphoreTake(?:Recursive)?\s*\(\s*([^,]+?)\s*,")
