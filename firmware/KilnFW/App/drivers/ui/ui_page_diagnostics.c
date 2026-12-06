@@ -23,6 +23,7 @@
 #include "boot_history.h" /* 2026-09-15 MEDIUM fix: LCD acknowledge control, see Crash Report page below */
 #include "dashboard_http.h"
 #include "relay_cycles.h" /* RELAY_LIFE_BUDGET.md -- the Relay Life page below */
+#include "ct_topology.h"
 #include "safety_cfg_store.h" /* CT_COMMISSIONING_PLAN.md step 4 -- ct_topology (0x031F) */
 #include "safety_link.h" /* SAFETY_LINK_DIAG_STATE_*, SAFETY_LINK_STALE_MS */
 #include "safety_trip_words.h"
@@ -891,19 +892,7 @@ static void refresh_cb(lv_timer_t *timer)
      * "not fitted", never a fabricated 0.00A, when channel 2 (GPIO28, the
      * only wired channel in summed mode) is unreadable. No new color: the
      * whole row keeps using UI_THEME_ACCENT_3 like every other row here. */
-    bool ct_summed = false;
-    {
-        size_t count = safety_cfg_store_param_count();
-        for (size_t i = 0; i < count; i++) {
-            safety_cfg_param_t row;
-            memset(&row, 0, sizeof(row));
-            if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != 0x031Fu) {
-                continue;
-            }
-            ct_summed = row.set && row.value.u8_val != 0u;
-            break;
-        }
-    }
+    bool ct_summed = ct_topology_committed_summed(NULL, NULL);
     char power_buf[64];
     if (ds.power_valid) {
         snprintf(power_buf, sizeof(power_buf), "Power: %.0f W", (double)ds.power_w);

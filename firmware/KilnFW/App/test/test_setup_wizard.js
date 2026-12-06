@@ -1732,6 +1732,24 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   assert(calls >= 2 && n === calls, 'every step that submits a copy of its data copies the new generation back (' + n + '/' + calls + ')');
 })();
 
+(function testStep7DerivedCtTopology() {
+  const ctx = loadPageScript(noopFetch);
+  const m = (t, a, b2, c) => {
+    const o = {};
+    if (t !== undefined) o[799] = { set: true, value: t };
+    [a, b2, c].forEach((v, i) => { if (v !== undefined) o[800 + i] = { set: true, value: v }; });
+    return o;
+  };
+  assert(ctx.step7DerivedCtTopology(m(0, 0, 1, 2)) === 0, 'topo: identity map is per-zone');
+  assert(ctx.step7DerivedCtTopology(m(1, 1, 0, 2)) === 0, 'topo: permuted map (799 reads 1) is still per-zone');
+  assert(ctx.step7DerivedCtTopology(m(1, 2, 2, 2)) === 1, 'topo: {2,2,2} is summed');
+  assert(ctx.step7DerivedCtTopology(m(1)) === 1, 'topo: map unset falls back to 799');
+  assert(ctx.step7DerivedCtTopology(m(undefined, 2, 2)) === null, 'topo: nothing usable is unknown');
+  assert(ctx.step7ShouldPostCtTopology(0, '0') === false, 'topo: unchanged select does not post 799');
+  assert(ctx.step7ShouldPostCtTopology(0, '1') === true, 'topo: changed select posts 799');
+  assert(ctx.step7ShouldPostCtTopology(null, '0') === true, 'topo: previously unknown select posts 799');
+})();
+
 secondSaveTest.then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');

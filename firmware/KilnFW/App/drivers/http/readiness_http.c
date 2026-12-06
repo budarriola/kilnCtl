@@ -631,6 +631,8 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
         /* ctfx LOW-3: name the fitted-but-uncalibrated CT channel(s) that keep
          * the Pico's S9 warn-only. */
+        /* Derived topology (ct_topology.h): the Pico rewrites 0x031F from the map. */
+        ct_topology_value = ct_topology_committed_summed(NULL, NULL) ? 1u : 0u;
         uint8_t uncal_mask = readiness_uncalibrated_fitted_ct_mask(ct_installed_value, ct_topology_value,
                                                                    zone_ct_map_set, zone_ct_channel, k_ct_positive);
 

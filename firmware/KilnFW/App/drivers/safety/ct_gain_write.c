@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "ct_guided_cal_glue.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h"
 #include "safety_cfg_write.h"
 #include "zones_config_accessors.h"
@@ -12,7 +13,6 @@
 #define CGW_K_CT_ID(ch) ((uint16_t)(0x0308u + (ch)))
 #define CGW_ZERO_ID(ch) ((uint16_t)(0x0302u + (ch)))
 #define CGW_INORMAL_ID(zi) ((uint16_t)(0x031Au + (zi)))
-#define CGW_TOPOLOGY_ID 0x031Fu
 
 static bool committed_row(uint16_t id, safety_cfg_param_t *out)
 {
@@ -55,8 +55,7 @@ bool ct_gain_write_apply(SafetyLinkClass *link, uint8_t ch, float k_new, uint16_
         k_old = 0.0f;
     }
     if (k_old > 0.0f) {
-        safety_cfg_param_t topo;
-        bool summed = committed_row(CGW_TOPOLOGY_ID, &topo) && topo.value.u8_val != 0u;
+        bool summed = ct_topology_committed_summed(NULL, NULL);
         float amps[CGCG_ZONES] = {0};
         uint8_t plan = 0, affected = 0;
         uint8_t zones = zones_config_get_thermo_count();

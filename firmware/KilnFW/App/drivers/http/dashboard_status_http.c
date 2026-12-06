@@ -33,6 +33,7 @@
 #include "time_sync.h"
 #include "relay_cycles.h"
 #include "run_state.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h" /* CT_COMMISSIONING_PLAN.md step 4 -- ct_topology (0x031F) */
 #include "ct_leak_alarm.h"
 #include "safety_ceiling_sync.h" /* 2026-09-15 review (review_divergence_rework_c1d2c526_2026-09-15.md,
@@ -58,16 +59,7 @@
  * not logic worth a new header for. */
 static bool dashboard_ct_topology_is_summed(void)
 {
-    size_t count = safety_cfg_store_param_count();
-    for (size_t i = 0; i < count; i++) {
-        safety_cfg_param_t row;
-        memset(&row, 0, sizeof(row));
-        if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != 0x031Fu) {
-            continue;
-        }
-        return row.set && row.value.u8_val != 0u;
-    }
-    return false;
+    return ct_topology_committed_summed(NULL, NULL);
 }
 
 /* CT_COMMISSIONING_PLAN.md step 4 -- in summed-CT mode the single shared

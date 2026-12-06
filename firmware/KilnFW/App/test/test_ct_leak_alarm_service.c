@@ -176,6 +176,31 @@ int main(void)
     run_span(30000);
     CHECK(!ct_leak_alarm_is_active());
 
+    /* ct_topology.h derived topology (A1): summed == map {2,2,2}; 0x031F only when map unset. */
+    {
+        bool mv = false;
+        uint8_t mp[3];
+        fresh();
+        add_u8(0x031Fu, 1, true);
+        add_u8(0x0320u, 1, true); add_u8(0x0321u, 0, true); add_u8(0x0322u, 2, true); /* permuted */
+        CHECK(!ct_topology_committed_summed(mp, &mv));
+        CHECK(mv && mp[0] == 1 && mp[1] == 0 && mp[2] == 2);
+        fresh();
+        add_u8(0x031Fu, 1, true);
+        add_u8(0x0320u, 0, true); add_u8(0x0321u, 1, true); add_u8(0x0322u, 2, true); /* identity */
+        CHECK(!ct_topology_committed_summed(NULL, NULL));
+        fresh();
+        add_u8(0x031Fu, 0, true);
+        add_u8(0x0320u, 2, true); add_u8(0x0321u, 2, true); add_u8(0x0322u, 2, true);
+        CHECK(ct_topology_committed_summed(NULL, &mv) && mv);
+        fresh();
+        add_u8(0x031Fu, 1, true); /* map unset: fall back to 0x031F */
+        CHECK(ct_topology_committed_summed(NULL, &mv) && !mv);
+        fresh();
+        add_u8(0x031Fu, 1, false);
+        CHECK(!ct_topology_committed_summed(NULL, NULL));
+    }
+
     /* k_ct scales the floor (0.045 A * ref/k) */
     fresh();
     add_f32(CT_LEAK_PARAM_KCT(0), 0.25f); /* floor = 4x reference */

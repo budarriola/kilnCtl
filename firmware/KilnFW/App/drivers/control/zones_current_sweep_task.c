@@ -18,6 +18,7 @@
 #include "profile_executor.h"
 #include "safety_trip_words.h"
 #include "relay_authority.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h"
 #include "safety_cfg_writer_guard.h" /* single-flight vs http_async_job/kiln_cfg_swap/ceiling reconcile */
 #include "uart_task_ids.h" /* SAFETY_FLAG_* for zones_get_safety_wiring() */
@@ -88,16 +89,7 @@ static float s_ct_idle_a[ZONE_CT_CHANNEL_COUNT] = {0.0f, 0.0f, 0.0f};
  * (CONFIG_REFERENCE.md). */
 static uint8_t zone_cfg_committed_ct_topology(void)
 {
-    size_t count = safety_cfg_store_param_count();
-    for (size_t i = 0; i < count; i++) {
-        safety_cfg_param_t row;
-        memset(&row, 0, sizeof(row));
-        if (!safety_cfg_store_get_by_index(i, &row) || row.param_id != 0x031Fu) {
-            continue;
-        }
-        return row.set ? row.value.u8_val : 0u;
-    }
-    return 0u;
+    return ct_topology_committed_summed(NULL, NULL) ? 1u : 0u;
 }
 
 /* Same lookup as zone_cfg_committed_ct_topology() above, but reporting
@@ -108,6 +100,11 @@ static uint8_t zone_cfg_committed_ct_topology(void)
  * question instead and got it wrong. */
 static bool zone_cfg_ct_topology_row_set(void)
 {
+    bool map_valid = false;
+    (void)ct_topology_committed_summed(NULL, &map_valid);
+    if (map_valid) {
+        return true; /* a committed zone_ct_channel map decides the topology */
+    }
     size_t count = safety_cfg_store_param_count();
     for (size_t i = 0; i < count; i++) {
         safety_cfg_param_t row;

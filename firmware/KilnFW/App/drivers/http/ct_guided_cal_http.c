@@ -35,6 +35,7 @@
 #include "http_auth_http.h"
 #include "http_form.h"
 #include "relay_authority.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h"
 #include "safety_cfg_write.h"
 #include "safety_cfg_writer_guard.h"
@@ -295,8 +296,7 @@ static bool committed_row(uint16_t id, safety_cfg_param_t *out)
 /* committed ct_topology (param 0x031F, 0=per_zone, 1=summed); unset reads as per_zone, as everywhere else. */
 static bool topology_is_summed(void)
 {
-    safety_cfg_param_t row;
-    return committed_row(0x031Fu, &row) && row.value.u8_val != 0u;
+    return ct_topology_committed_summed(NULL, NULL);
 }
 
 static bool h_commit(void *c, uint8_t ch, float a_fs, float zero_mv, char *reason, unsigned cap)

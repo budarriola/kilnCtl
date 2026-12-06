@@ -19,6 +19,7 @@
 #include "hal_time.h"
 #include "kiln_io.h"
 #include "profile_executor.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h"
 #include "safety_link.h"
 #include "zones_config_accessors.h" /* zones_current_sweep_is_active() */
@@ -82,6 +83,7 @@ static void read_params(ct_leak_alarm_input_t *in)
     /* Only an operator-committed map (all three entries set) overrides the
      * topology rule; a partial map falls back to it. */
     in->fitted_map_valid = (map_seen == 0x7u);
+    in->summed = ct_topology_committed_summed(NULL, NULL);
 }
 
 void ct_leak_alarm_service(SafetyLinkClass *link)
