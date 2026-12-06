@@ -290,6 +290,14 @@ correct verdict for those zones is INCONCLUSIVE with the shared-channel reason,
 never PASS; what can still be verified there is that the shared channel responds
 to each member and that no non-member zone drives it.
 
+## Relationship to wizard CT setup
+
+Step 8's CT setup (`docs/SETUP_WIZARD.md` section 7a) assigns each relay to a CT by the highest mV rise during a
+10 s settle + 2 s sample of that one relay, with the operator's clamp-meter reading giving `A_fs`. It writes
+`zone_ct_channel`, `k_ct`, the zero and `i_normal` (only for zones whose CT did not move). This verification (step 9)
+then confirms the mapping under load; run it again for any zone whose CT moved. The `A_fs` entry rows in the wizard are
+gone; `/safety/commissioning` still has the per-channel manual rows, which feed the same clamp-ratio threshold below.
+
 ## The response threshold: clamp ratio, offset and gain trim (owner decision 3)
 
 The owner rejected both options this plan originally posed — neither the fixed

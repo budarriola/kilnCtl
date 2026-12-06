@@ -259,6 +259,13 @@ calibrate falls straight back to the read-only presentation above — the change
 only ever adds provenance and an escape hatch, never removes a way to set the
 field.
 
+**Wizard step 8 (current CT surface).** The setup wizard shows only `ct_installed` and a topology select (the derived
+value; `ct_topology` is posted only when changed), then a guided CT setup that measures the map, `k_ct`, zero and
+`i_normal` with the clamp meter (`docs/SETUP_WIZARD.md` section 7a). It has no typed `A_fs`/`zero_mv` rows and no per-zone
+map selects. Heat per relay is 10 s settle + 2 s sample, then off, then the page asks for the meter reading. Operator
+waits are bounded (300 s place, 120 s elsewhere). A failed write leaves a latch telling the operator to rerun CT setup or
+power-cycle the kiln. The zones page and `/safety/commissioning` surfaces below are unchanged.
+
 ### 2.3 Safety thermocouple and safety relay configuration — read-only on the zones page
 
 **Exactly which parameters move**, and where each surfaces:

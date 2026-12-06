@@ -373,6 +373,22 @@ document, do not solve.
    known load), and `ct_channel_map[0..2]` still unset -- the reason
    `safety_get_commissioning` still reports `commissioned=False`.
 
+## Operator surface: wizard step 8 CT setup
+
+The setup wizard no longer has typed `A_fs`/`zero_mv` rows or per-zone `zone_ct_channel` selects; step 8 runs a guided
+clamp-meter flow (`docs/SETUP_WIZARD.md` section 7a): zero all CTs, then one step per relay (clamp on the wire leaving
+that relay's contactor; 10 s settle + 2 s sample, heat off, then the page asks for the meter reading). The CT with the
+highest mV rise is attributed to that relay (needs >= 20 mV, others < 0.5x the winner). The commit writes
+`zone_ct_channel` (always, identity included, so an unused channel has no members and is unfitted), `k_ct`, the zero and
+a rescaled `i_normal` only for zones whose CT did not move, in one staged `COMMIT_CONFIG`. It never writes `ct_topology`
+(`0x031F`): "summed" is derived from `zone_ct_channel == {2,2,2}` (the `0x031F` value is used only while that group is
+unset). Zones whose CT moved lose `i_normal` (Pico rule) and need wizard step 9 again. `/safety/commissioning` keeps its
+manual per-channel `ct_cal` and selector rows.
+
+Staged values: any failure leaves staged values on the Pico unless the ESP unstages them. CT setup unstages every id it
+staged when the Pico rejected the write; after an ACKed commit it never unstages. If an unstage fails, the ESP refuses
+every other `COMMIT_CONFIG` writer until the Pico boot_id changes (power-cycle) or CT setup runs again.
+
 ## Legacy `ct_cal[3]` write surface removed (2026-09-08)
 
 The incident above ("not the separate legacy `ct_cal[3]`/`safety_set_ct_cal`

@@ -551,6 +551,12 @@ Before any threshold is trusted, run this and record the results:
    something is loading the hold node.
 5. Repeat for channels 2 and 3.
 
+**Wizard CT setup.** `k_ct_v_per_a` and `zero_counts` are written by wizard step 8's CT setup, not typed
+(`docs/SETUP_WIZARD.md` section 7a): zero all CTs, then per relay a 10 s settle + 2 s sample with the operator's clamp
+reading giving `A_fs`; the CT with the highest rise is attributed to that relay. The result is one staged `COMMIT_CONFIG`
+(map, `k_ct`, zero, `i_normal` for unmoved zones) read back from the Pico. If a failure leaves values staged, the ESP
+refuses other config writers until the Pico reboots or CT setup is rerun.
+
 ### 5.1 `k_ct_v_per_a` is calibrated by the ESP, not typed (2026-08-28, KilnFW M12b)
 
 Step 3 above asks for a number nobody has at commissioning time, on a page that
