@@ -599,12 +599,54 @@ function isZoneCommissioned(zone) {
 
 function kgR6(v) { if (v === undefined || v === null || v === '') return ''; var n = Number(v); return isFinite(n) ? parseFloat(n.toPrecision(6)) : ''; }
 
-/* Lossless save (copy of zones_page.html's helpers; test_zones_kgr6.js pins them identical): inputs show kgR6(raw) but remember the exact GET value; kgPost returns raw unless the user edited the field. */
+/* Lossless save for NON-temperature fields (copy of zones_page.html's helpers; test_zones_kgr6.js pins them identical; no wizard field uses them today). Every temperature field goes through window.kcUnit.inputAttrs/readInput instead (selected C/F unit, same lossless untouched-box rule). */
 function kgRawAttrs(v) { return (v === undefined || v === null || !isFinite(Number(v))) ? '' : ' data-raw="' + String(v) + '" data-disp="' + kgR6(v) + '"'; }
 function kgPost(el) { var r = el.getAttribute('data-raw'); return (r !== null && el.value === el.getAttribute('data-disp')) ? r : el.value; }
 
-function formatZoneLimitC(v) {
-  return (v === 0) ? 'NOT SET' : (kgR6(v) + '°C');
+/* Selected-unit display (owner 2026-12-05: every shown AND typed temperature uses the C/F unit the
+ * kiln is set to; the API, backups and every POST stay in C). kind: 'abs' | 'delta' | 'rate' (app.js kcUnit). */
+function kgTT(c, kind, sep) {
+  if (c === undefined || c === null || c === '' || isNaN(c)) return 'n/a';
+  return kgR6(window.kcUnit.toDisplay(c, kind || 'abs')) + (sep || '') + window.kcUnit.label();
+}
+function kgVText(t, a, b, kind, sfx) {
+  var u = window.kcUnit;
+  if (t === 'u') return u.label() + sfx;
+  if (t === 'r') return u.fmtRange(a, b, kind) + sfx;
+  if (t === 'z') return (a === 0 ? 'NOT SET' : kgTT(a, kind, '') + sfx);
+  return kgTT(a, kind, ' ') + sfx;
+}
+/* A span that re-renders itself on kcunitchange: t 'u' unit label (+sfx), 't' value, 'r' range, 'z' value or NOT SET. */
+function kgV(t, a, b, kind, sfx) {
+  sfx = sfx || '';
+  return '<span class="kcv" data-t="' + t + '" data-a="' + (a === undefined || a === null ? '' : a) + '" data-b="' +
+    (b === undefined || b === null ? '' : b) + '" data-kind="' + (kind || 'abs') + '" data-sfx="' + sfx + '">' +
+    kgVText(t, a, b, kind || 'abs', sfx) + '</span>';
+}
+function kgRefreshUnits() {
+  if (!document.querySelectorAll) return;
+  document.querySelectorAll('.kcv').forEach(function (sp) {
+    var a = sp.getAttribute('data-a'), b = sp.getAttribute('data-b');
+    sp.textContent = kgVText(sp.getAttribute('data-t'), a === '' ? null : Number(a), b === '' ? null : Number(b),
+      sp.getAttribute('data-kind'), sp.getAttribute('data-sfx') || '');
+  });
+  document.querySelectorAll('[data-minc]').forEach(function (e) {
+    e.setAttribute('min', window.kcUnit.inputText(Number(e.getAttribute('data-minc')), e.getAttribute('data-tkind')));
+    e.setAttribute('max', window.kcUnit.inputText(Number(e.getAttribute('data-maxc')), e.getAttribute('data-tkind')));
+  });
+  document.querySelectorAll('[data-phc]').forEach(function (e) {
+    e.setAttribute('placeholder', 'e.g. ' + kgTT(Number(e.getAttribute('data-phc')), e.getAttribute('data-tkind'), ''));
+  });
+}
+window.addEventListener('kcunitchange', kgRefreshUnits);
+/* min/max attributes for a bound input, given in C, shown in the selected unit; kgRefreshUnits keeps them current. */
+function kgMinMaxAttrs(minC, maxC, kind) {
+  var u = window.kcUnit;
+  return ' min="' + u.inputText(minC, kind) + '" max="' + u.inputText(maxC, kind) + '" data-minc="' + minC + '" data-maxc="' + maxC + '"';
+}
+
+function formatZoneLimitC(v, kind) {
+  return (v === 0) ? 'NOT SET' : kgTT(v, kind || 'abs', '');
 }
 
 // Step 1 (network/time/units) commit-time validator. Mirrors, at the
@@ -685,8 +727,8 @@ function validateStep3(thermoCount, zones, calMinC, calMaxC) {
     }
     if (typeof z.cal_offset_c !== 'number' || isNaN(z.cal_offset_c) ||
         z.cal_offset_c < calMinC || z.cal_offset_c > calMaxC) {
-      errors.push('Zone ' + (i + 1) + ' calibration offset must be a number between ' +
-        calMinC + ' and ' + calMaxC + ' °C.');
+      errors.push('Zone ' + (i + 1) + ' calibration offset must be a number from ' +
+        window.kcUnit.fmtRange(calMinC, calMaxC, 'delta') + '.');
     }
     if ('tc_sheath_tau_s' in z && (typeof z.tc_sheath_tau_s !== 'number' ||
         !isFinite(z.tc_sheath_tau_s) || Math.round(z.tc_sheath_tau_s) !== z.tc_sheath_tau_s ||
@@ -895,7 +937,7 @@ function validateStep4(zones) {
   zones.forEach(function (z, i) {
     if (z.zone_type !== 1) return;
     if (!(z.hyst_c >= 0.5 && z.hyst_c <= 25)) {
-      errors.push('Zone ' + (i + 1) + ' hysteresis must be between 0.5 and 25 °C.');
+      errors.push('Zone ' + (i + 1) + ' hysteresis must be between ' + window.kcUnit.fmtRange(0.5, 25, 'delta') + '.');
     }
     if (!(z.min_on_s >= 1 && z.min_on_s <= 3600)) {
       errors.push('Zone ' + (i + 1) + ' minimum ON time must be between 1 and 3600 s.');
@@ -997,13 +1039,13 @@ function validateStep6(zones, absMaxTempC) {
           ' -- a firing refuses to start until every zone has a real ceiling.');
       }
       if (z.zone_type !== 1 && !(z.max_ramp_c_per_hr > 0)) {
-        errors.push('Zone ' + (i + 1) + ' max ramp rate is ' + formatZoneLimitC(0) +
+        errors.push('Zone ' + (i + 1) + ' max ramp rate is ' + formatZoneLimitC(0, 'rate') +
           ' -- a firing refuses to start until every heater zone has one.');
       }
     }
     if (typeof absMaxTempC === 'number' && z.max_temp_c > 0 && kgR6(z.max_temp_c) > kgR6(absMaxTempC)) {
-      errors.push('Zone ' + (i + 1) + ' max temp (' + kgR6(z.max_temp_c) + ' °C) exceeds the safety ' +
-        'processor\'s abs_max_temp_c ceiling (' + absMaxTempC + ' °C). The Pico\'s ceiling is a ' +
+      errors.push('Zone ' + (i + 1) + ' max temp (' + kgTT(z.max_temp_c, 'abs', ' ') + ') exceeds the safety ' +
+        'processor\'s abs_max_temp_c ceiling (' + kgTT(absMaxTempC, 'abs', ' ') + '). The Pico\'s ceiling is a ' +
         'second set of eyes and must never be tighter than the ESP\'s -- lower this zone\'s max temp, or ' +
         'raise abs_max_temp_c in step 8 first. Refused, not clamped.');
     }
@@ -1026,7 +1068,7 @@ function step6LimitConfirmLines(priorZones, liveZones, thermoCount) {
       out.push(label + ' max temp: ' + formatZoneLimitC(was.max_temp_c) + ' -> ' + formatZoneLimitC(now.max_temp_c));
     }
     if (now.max_ramp_c_per_hr !== undefined && (was.max_ramp_c_per_hr || 0) !== (now.max_ramp_c_per_hr || 0)) {
-      out.push(label + ' max ramp: ' + formatZoneLimitC(was.max_ramp_c_per_hr) + '/hr -> ' + formatZoneLimitC(now.max_ramp_c_per_hr) + '/hr');
+      out.push(label + ' max ramp: ' + formatZoneLimitC(was.max_ramp_c_per_hr, 'rate') + '/hr -> ' + formatZoneLimitC(now.max_ramp_c_per_hr, 'rate') + '/hr');
     }
   }
   return out;
@@ -1743,7 +1785,7 @@ function validateStep7(fields, zoneMaxTemps) {
   if (fields.tcOffsetC !== '' && (!isFinite(fields.tcOffsetC) ||
       Math.abs(Number(fields.tcOffsetC)) > STEP7_TC_OFFSET_MAX_C)) {
     errors.push('Calibration offset (tc_offset_c) must be a finite number within +/-' +
-      STEP7_TC_OFFSET_MAX_C + ' °C (the safety processor refuses more).');
+      kgTT(STEP7_TC_OFFSET_MAX_C, 'delta', ' ') + ' (the safety processor refuses more).');
   }
   // tc_sheath_tau_s (id 267, 0x010B): bare = 0, tubed = a whole number of seconds 1..600.
   if (fields.tcSheath !== 'bare' && fields.tcSheath !== 'tubed') {
@@ -1756,13 +1798,13 @@ function validateStep7(fields, zoneMaxTemps) {
   }
   if (!(fields.absMaxTempC > 0) || fields.absMaxTempC > STEP7_ABS_MAX_TEMP_MAX_C) {
     errors.push('Enter the safety processor\'s absolute-maximum ceiling (abs_max_temp_c) -- a real ' +
-      'positive number up to ' + STEP7_ABS_MAX_TEMP_MAX_C + ' °C, no "unlimited" value.');
+      'positive number up to ' + kgTT(STEP7_ABS_MAX_TEMP_MAX_C, 'abs', ' ') + ', no "unlimited" value.');
   } else {
     var maxZone = (zoneMaxTemps || []).filter(function (v) { return v > 0; })
       .reduce(function (a, b) { return Math.max(a, b); }, 0);
     if (maxZone > 0 && kgR6(fields.absMaxTempC) < kgR6(maxZone)) {
-      errors.push('abs_max_temp_c (' + fields.absMaxTempC + ' °C) is BELOW the highest configured ' +
-        'zone max_temp_c (' + maxZone + ' °C). The Pico\'s ceiling is a second set of eyes and must ' +
+      errors.push('abs_max_temp_c (' + kgTT(fields.absMaxTempC, 'abs', ' ') + ') is BELOW the highest configured ' +
+        'zone max_temp_c (' + kgTT(maxZone, 'abs', ' ') + '). The Pico\'s ceiling is a second set of eyes and must ' +
         'never be tighter than the ESP\'s -- refused, not clamped. Raise abs_max_temp_c or lower that ' +
         'zone\'s max temp in step 7 first.');
     }
@@ -2172,8 +2214,8 @@ function step2ZoneRowHtml(i, z) {
     '<div class="wfield chanbits"><label>Thermocouple</label>' + bits + '</div>' +
     '<p class="hint">Live reading: <span class="livereading" data-zone="' + i + '">n/a</span> -- ' +
     'wiggle the probe now and confirm the right number moves, before saving.</p>' +
-    '<p class="hint">Commissioning limits (max temp ' + formatZoneLimitC(z.max_temp_c) + ', max ramp ' +
-    formatZoneLimitC(z.max_ramp_c_per_hr) + (z.max_ramp_c_per_hr === 0 ? '' : '/hr') +
+    '<p class="hint">Commissioning limits (max temp ' + kgV('z', z.max_temp_c, null, 'abs') + ', max ramp ' +
+    kgV('z', z.max_ramp_c_per_hr, null, 'rate', z.max_ramp_c_per_hr === 0 ? '' : '/hr') +
     ') are set in step 7, not here.</p></div>';
 }
 
@@ -2210,7 +2252,7 @@ function step2PollLive() {
       var i = parseInt(span.dataset.zone, 10);
       var z = st.zones[i];
       if (!z) { span.textContent = 'n/a'; return; }
-      span.textContent = z.actual_valid ? (z.actual_c.toFixed(1) + '°C') : 'no valid reading (fault or unassigned)';
+      span.textContent = z.actual_valid ? kgTT(Math.round(z.actual_c * 10) / 10, 'abs', '') : 'no valid reading (fault or unassigned)';
     });
   }).catch(function () {});
 }
@@ -2334,12 +2376,12 @@ function step3ZoneRowHtml(i, z) {
     (z.thermo_mask === 8
       // F3: J7 is the Pico's own thermocouple; type and cal are not set from here (cal must be 0).
       ? '<div class="wfield"><label>Thermocouple type</label><input type="text" class="s3type s3j7" data-zone="' + i + '" value="J7 (Pico)" readonly></div>' +
-        '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
+        '<div class="wfield"><label>Calibration offset (' + kgV('u') + ')</label>' +
         '<input type="text" class="s3cal s3j7" data-zone="' + i + '" value="J7 (Pico)" readonly></div>'
       : '<div class="wfield"><label>Thermocouple type</label><select class="s3type" data-zone="' + i + '">' +
         tcTypeOptionsHtml(z.tc_type) + '</select></div>' +
-        '<div class="wfield"><label>Calibration offset (&deg;C)</label>' +
-        '<input type="number" step="0.1" class="s3cal" data-zone="' + i + '"' + kgRawAttrs(z.cal_offset_c) + ' value="' + kgR6(z.cal_offset_c) + '"></div>') +
+        '<div class="wfield"><label>Calibration offset (' + kgV('u') + ')</label>' +
+        '<input type="number" step="any" class="s3cal" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.cal_offset_c, 'delta') + '></div>') +
     step3SheathHtml(i, z) +
     '<p class="hint">Verify: <span class="s3verify" data-zone="' + i + '">not yet checked</span></p></div>';
 }
@@ -2375,7 +2417,7 @@ function step3ReadCurrentZones(thermoCount, existingZones) {
     } else {
       row = {
         tc_type: parseInt(card.querySelector('.s3type').value, 10),
-        cal_offset_c: parseFloat(kgPost(card.querySelector('.s3cal'))),
+        cal_offset_c: window.kcUnit.readInput(card.querySelector('.s3cal'), 'delta'),
       };
     }
     var tube = card.querySelector('.s3tube');
@@ -2480,7 +2522,7 @@ function pollVerifyAfterWrite(thermoCount, attemptsLeft, delayMs) {
       var span = document.querySelector('.s3verify[data-zone="' + i + '"]');
       var z = st && st.zones ? st.zones[i] : null;
       var ok = !!(z && z.actual_valid);
-      if (span) span.textContent = ok ? 'converting (' + z.actual_c.toFixed(1) + '°C)' :
+      if (span) span.textContent = ok ? 'converting (' + kgTT(Math.round(z.actual_c * 10) / 10, 'abs', '') + ')' :
         'no valid reading yet' + (attemptsLeft > 1 ? ' -- retrying' : ' -- NOT VERIFIED');
       if (!ok) allOk = false;
     }
@@ -2513,8 +2555,8 @@ function step4ZoneRowHtml(i, z, hystDefault, minOnOffDefault) {
         '<option value="1"' + (failsafeOn ? ' selected' : '') + '>ON (energised on abort/fault/trip)</option>' +
       '</select><p class="hint">ON cannot be honoured if this device shares a K4-interlocked supply with ' +
       'the heaters -- the interlock still opens on a trip.</p></div>' +
-      '<div class="wfield"><label>Temperature hysteresis (&deg;C, 0.5-25, default ' + hystDefault + ')</label>' +
-      '<input type="number" step="0.1" min="0.5" max="25" class="s4hystc" data-zone="' + i + '" value="' + hystC + '"></div>' +
+      '<div class="wfield"><label>Temperature hysteresis (' + kgV('r', 0.5, 25, 'delta') + ', default ' + kgV('t', hystDefault, null, 'delta') + ')</label>' +
+      '<input type="number" step="any"' + kgMinMaxAttrs(0.5, 25, 'delta') + ' class="s4hystc" data-zone="' + i + '"' + window.kcUnit.inputAttrs(hystC, 'delta') + '></div>' +
       '<div class="wfield"><label>Minimum ON time (s, default ' + minOnOffDefault + ')</label>' +
       '<input type="number" step="1" min="1" max="3600" class="s4minons" data-zone="' + i + '" value="' + minOnS + '"></div>' +
       '<div class="wfield"><label>Minimum OFF time (s, default ' + minOnOffDefault + ')</label>' +
@@ -2568,7 +2610,7 @@ function renderStep4() {
         copy.zone_type = parseInt(card.querySelector('.s4type').value, 10);
         if (copy.zone_type === 1) {
           copy.failsafe_state = card.querySelector('.s4failsafe').value === '1';
-          copy.hyst_c = parseFloat(card.querySelector('.s4hystc').value);
+          copy.hyst_c = window.kcUnit.readInput(card.querySelector('.s4hystc'), 'delta');
           copy.min_on_s = parseInt(card.querySelector('.s4minons').value, 10);
           copy.min_off_s = parseInt(card.querySelector('.s4minoffs').value, 10);
         }
@@ -2807,17 +2849,17 @@ function renderStep5() {
  * min_temp_c) and the abs-max-vs-Pico-ceiling refusal. ---- */
 function step6ZoneRowHtml(i, z) {
   var rampField = (z.zone_type === 1) ? '' :
-    '<div class="wfield"><label>Max ramp rate (&deg;C/hr) -- required for a heater zone, 0 = NOT SET</label>' +
-    '<input type="number" step="1" class="s6ramp" data-zone="' + i + '"' + kgRawAttrs(z.max_ramp_c_per_hr || 0) + ' value="' + kgR6(z.max_ramp_c_per_hr || 0) + '"></div>';
+    '<div class="wfield"><label>Max ramp rate (' + kgV('u', null, null, 'rate', '/hr') + ') -- required for a heater zone, 0 = NOT SET</label>' +
+    '<input type="number" step="any" class="s6ramp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.max_ramp_c_per_hr || 0, 'rate') + '></div>';
   return '<div class="zonecard" data-zone="' + i + '">' +
     '<h4>Zone ' + (i + 1) + (z.name ? ' -- ' + window.kcEscapeHtml(z.name) : '') + '</h4>' +
-    '<div class="wfield"><label>Max temp (&deg;C) -- required, hard safety trip, no debounce, 0 = NOT SET</label>' +
-    '<input type="number" step="1" class="s6maxtemp" data-zone="' + i + '"' + kgRawAttrs(z.max_temp_c || 0) + ' value="' + kgR6(z.max_temp_c || 0) + '"></div>' +
+    '<div class="wfield"><label>Max temp (' + kgV('u') + ') -- required, hard safety trip, no debounce, 0 = NOT SET</label>' +
+    '<input type="number" step="any" class="s6maxtemp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.max_temp_c || 0, 'abs') + '></div>' +
     rampField +
-    '<div class="wfield"><label>Min temp (&deg;C) -- below this reads as a broken/disconnected sensor</label>' +
-    '<input type="number" step="1" class="s6mintemp" data-zone="' + i + '"' + kgRawAttrs(z.min_temp_c) + ' value="' + kgR6(z.min_temp_c) + '"></div>' +
-    '<p class="hint">Currently stored: max temp ' + formatZoneLimitC(z.max_temp_c) + ', max ramp ' +
-    formatZoneLimitC(z.max_ramp_c_per_hr) + (z.max_ramp_c_per_hr ? '/hr' : '') + '.</p></div>';
+    '<div class="wfield"><label>Min temp (' + kgV('u') + ') -- below this reads as a broken/disconnected sensor</label>' +
+    '<input type="number" step="any" class="s6mintemp" data-zone="' + i + '"' + window.kcUnit.inputAttrs(z.min_temp_c, 'abs') + '></div>' +
+    '<p class="hint">Currently stored: max temp ' + kgV('z', z.max_temp_c, null, 'abs') + ', max ramp ' +
+    kgV('z', z.max_ramp_c_per_hr, null, 'rate', z.max_ramp_c_per_hr ? '/hr' : '') + '.</p></div>';
 }
 
 function step6ReadLiveZones(el, zones, thermoCount) {
@@ -2825,10 +2867,10 @@ function step6ReadLiveZones(el, zones, thermoCount) {
   for (var i = 0; i < thermoCount; i++) {
     var card = el.querySelector('.zonecard[data-zone="' + i + '"]');
     var copy = Object.assign({}, zones[i] || {});
-    copy.max_temp_c = parseFloat(kgPost(card.querySelector('.s6maxtemp'))) || 0;
+    copy.max_temp_c = window.kcUnit.readInput(card.querySelector('.s6maxtemp'), 'abs') || 0;
     var rampInput = card.querySelector('.s6ramp');
-    if (rampInput) copy.max_ramp_c_per_hr = parseFloat(kgPost(rampInput)) || 0;
-    copy.min_temp_c = parseFloat(kgPost(card.querySelector('.s6mintemp')));
+    if (rampInput) copy.max_ramp_c_per_hr = window.kcUnit.readInput(rampInput, 'rate') || 0;
+    copy.min_temp_c = window.kcUnit.readInput(card.querySelector('.s6mintemp'), 'abs');
     out[i] = copy;
   }
   return out;
@@ -2839,9 +2881,9 @@ function step6RevertInputsOn(el, zones, thermoCount) {
     var card = el.querySelector('.zonecard[data-zone="' + i + '"]');
     var z = zones[i] || {};
     var maxTempInput = card.querySelector('.s6maxtemp');
-    if (maxTempInput) maxTempInput.value = kgR6(z.max_temp_c || 0);
+    if (maxTempInput) window.kcUnit.bindInput(maxTempInput, z.max_temp_c || 0, 'abs');
     var rampInput = card.querySelector('.s6ramp');
-    if (rampInput) rampInput.value = kgR6(z.max_ramp_c_per_hr || 0);
+    if (rampInput) window.kcUnit.bindInput(rampInput, z.max_ramp_c_per_hr || 0, 'rate');
   }
 }
 
@@ -2866,7 +2908,7 @@ function renderStep6() {
     }
     var absMaxTempC = getAbsMaxTempC(commissioning);
     var html = '<p class="hint">' + (typeof absMaxTempC === 'number' ?
-      'Safety processor ceiling (abs_max_temp_c): ' + absMaxTempC + ' °C. The Pico\'s ceiling is a second ' +
+      'Safety processor ceiling (abs_max_temp_c): ' + kgV('t', absMaxTempC, null, 'abs') + '. The Pico\'s ceiling is a second ' +
       'set of eyes and must never be tighter than the ESP\'s -- a zone max temp entered here ABOVE this ' +
       'ceiling is REFUSED, not clamped.' :
       'Safety processor ceiling (abs_max_temp_c) is not known yet -- step 8 commissions it. Once set there ' +
@@ -3081,8 +3123,8 @@ function renderStep7() {
       '(max31856_tc_type_verified() is not transmitted), so a successful commit is the best available proxy, ' +
       'not proof the physical chip is running that type.</p></div>';
 
-    html += '<div class="wfield"><label for="s7TcOffset">Calibration offset (tc_offset_c, &deg;C)</label>' +
-      '<input type="number" step="any" id="s7TcOffset" placeholder="0 = no correction">' +
+    html += '<div class="wfield"><label for="s7TcOffset">Calibration offset (tc_offset_c, ' + kgV('u') + ')</label>' +
+      '<input type="number" step="any" id="s7TcOffset"' + window.kcUnit.inputAttrs(null, 'delta') + ' placeholder="0 = no correction">' +
       '<p class="hint">Added to the safety board\'s own MAX31856 reading, before any guard sees it. ' +
       '0 means no correction.</p></div>';
 
@@ -3097,11 +3139,11 @@ function renderStep7() {
       'typical starting value for a tubed thermocouple; it has not been measured on this kiln. Bare = 0, no ' +
       'compensation.</p></div>';
 
-    html += '<div class="wfield"><label for="s7AbsMax">Absolute-maximum ceiling (abs_max_temp_c, &deg;C)</label>' +
-      '<input type="number" step="any" min="0.0001" id="s7AbsMax" placeholder="e.g. 1300">' +
+    html += '<div class="wfield"><label for="s7AbsMax">Absolute-maximum ceiling (abs_max_temp_c, ' + kgV('u') + ')</label>' +
+      '<input type="number" step="any" id="s7AbsMax"' + window.kcUnit.inputAttrs(null, 'abs') + ' data-phc="1300" placeholder="e.g. ' + kgTT(1300, 'abs', '') + '">' +
       '<p class="hint">The highest temperature this kiln\'s furniture/elements/brick can survive -- not the ' +
       'hottest firing you plan. Required, no "unlimited" value. Currently the highest configured zone ceiling ' +
-      'is ' + (highestZoneMax > 0 ? (highestZoneMax + ' °C') : 'not set yet (step 7)') + ' -- this value must ' +
+      'is ' + (highestZoneMax > 0 ? kgV('t', highestZoneMax, null, 'abs') : 'not set yet (step 7)') + ' -- this value must ' +
       'never be BELOW that: the Pico\'s ceiling is a second set of eyes and must never be tighter than the ' +
       'ESP\'s. Refused, not clamped, if it would be.</p></div>';
 
@@ -3195,8 +3237,8 @@ function renderStep7() {
 
     function setVal(id, v) { var e2 = document.getElementById(id); if (e2 && v !== undefined && v !== null) e2.value = String(v); }
     if (byId[261] && byId[261].set) setVal('s7TcType', byId[261].value);
-    if (byId[266] && byId[266].set) setVal('s7TcOffset', byId[266].value);
-    if (byId[260] && byId[260].set) setVal('s7AbsMax', byId[260].value);
+    if (byId[266] && byId[266].set) window.kcUnit.bindInput(document.getElementById('s7TcOffset'), Number(byId[266].value), 'delta');
+    if (byId[260] && byId[260].set) window.kcUnit.bindInput(document.getElementById('s7AbsMax'), Number(byId[260].value), 'abs');
     if (byId[267] && byId[267].set) {
       var tau267 = Number(byId[267].value);
       setVal('s7TcSheath', tau267 > 0 ? 'tubed' : 'bare');
@@ -3241,8 +3283,9 @@ function renderStep7() {
       msgEl.textContent = '';
 
       var tcTypeRaw = document.getElementById('s7TcType').value;
-      var tcOffsetRaw = document.getElementById('s7TcOffset').value;
-      var absMaxRaw = document.getElementById('s7AbsMax').value;
+      var tcOffsetEl = document.getElementById('s7TcOffset');
+      var tcOffsetRaw = tcOffsetEl.value;
+      var absMaxEl = document.getElementById('s7AbsMax');
       var tcSheathRaw = document.getElementById('s7TcSheath').value;
       var tcTauRaw = document.getElementById('s7TcTau').value;
       var ctInstalledRaw = document.getElementById('s7CtInstalled').value;
@@ -3251,8 +3294,8 @@ function renderStep7() {
 
       var fields = {
         tcType: tcTypeRaw === '' ? -1 : parseInt(tcTypeRaw, 10),
-        tcOffsetC: tcOffsetRaw === '' ? 0 : parseFloat(tcOffsetRaw),
-        absMaxTempC: parseFloat(absMaxRaw),
+        tcOffsetC: tcOffsetRaw === '' ? 0 : window.kcUnit.readInput(tcOffsetEl, 'delta'),
+        absMaxTempC: window.kcUnit.readInput(absMaxEl, 'abs'),
         tcSheath: tcSheathRaw,
         tcSheathTauS: tcSheathRaw === 'tubed' ? (tcTauRaw === '' ? NaN : Number(tcTauRaw)) : 0,
         ctInstalled: ctInstalledRaw === '' ? -1 : parseInt(ctInstalledRaw, 10),

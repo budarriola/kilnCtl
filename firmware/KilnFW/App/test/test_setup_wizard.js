@@ -91,6 +91,14 @@ function buildContext(fetchImpl, hash, documentOverride) {
     clearTimeout,
   };
   sandbox.window.document = document;
+  // Real app.js kcUnit (unit 'c' until a test switches it) so the page's temperature fields work.
+  const appSrc = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'app.js'), 'utf8');
+  const ks = appSrc.indexOf('window.kcUnit = (function () {');
+  const ke = appSrc.indexOf('\n  })();', ks) + '\n  })();'.length;
+  sandbox.Event = function (t) { this.type = t; };
+  sandbox.window.dispatchEvent = function () {};
+  vm.createContext(sandbox);
+  vm.runInContext(appSrc.slice(ks, ke), sandbox);
   sandbox.window.addEventListener = (type, fn) => { if (type === 'hashchange') hashListeners.push(fn); };
   sandbox.globalThis = sandbox;
   sandbox.__hashListeners = hashListeners;
@@ -1153,7 +1161,7 @@ function parseInputsFromHtml(html) {
     while ((a = are.exec(m[1]))) attrs[a[1]] = a[2];
     const cls = attrs['class'];
     let val = attrs.value;
-    inputs[cls] = { get value() { return val; }, set value(v) { val = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null) };
+    inputs[cls] = { get value() { return val; }, set value(v) { val = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = String(v); }, removeAttribute: (k) => { delete attrs[k]; } };
   }
   return inputs;
 }
@@ -1215,13 +1223,56 @@ function fakeStep6El(htmlByZone) {
   const inputs = parseInputsFromHtml(ctx.step3ZoneRowHtml(0, z));
   assert(inputs.s3cal.getAttribute('data-raw') === '0.100000024', 'step3: cal input carries data-raw');
   assert(String(inputs.s3cal.value) === '0.1', 'step3: cal input displays the rounded value');
-  assert(ctx.kgPost(inputs.s3cal) === '0.100000024', 'step3: unedited cal posts raw');
+  assert(ctx.window.kcUnit.readInput(inputs.s3cal) === 0.100000024, 'step3: unedited cal posts raw');
   const card = { querySelector: (cs) => (cs === '.s3type' ? { value: '3' } : inputs[cs.replace(/^\./, '')]) };
   const doc0 = ctx.document;
   ctx.document = Object.assign({}, doc0, { querySelector: () => card });
   assert(ctx.step3ReadCurrentZones(1, [{}])[0].cal_offset_c === 0.100000024, 'step3: unedited read-back keeps the raw cal');
   inputs.s3cal.value = '0.5';
   assert(ctx.step3ReadCurrentZones(1, [{}])[0].cal_offset_c === 0.5, 'step3: edited read-back uses the edited cal');
+})();
+
+// ---- Selected C/F unit (owner 2026-12-05): typed and shown temperatures follow the kiln's unit; API stays C. ----
+(function testWizardUnitFahrenheit() {
+  const ctx = loadPageScript(noopFetch);
+  const ku = ctx.window.kcUnit;
+  ku.updateFromStatus({ temp_unit: 'F' });
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  // Step 3 cal offset is a DELTA: 2 C shows 3.6 (no +32); typing 2 (F) posts 2*5/9 C.
+  const z = { tc_type: 3, cal_offset_c: 2 };
+  const html3 = ctx.step3ZoneRowHtml(0, z);
+  const in3 = parseInputsFromHtml(html3);
+  assert(String(in3.s3cal.value) === '3.6' && in3.s3cal.getAttribute('data-tkind') === 'delta', 'units step3: 2 C offset shows 3.6 F, no +32');
+  assert(/Calibration offset \(<span class="kcv"[^>]*>\u00b0F<\/span>\)/.test(html3), 'units step3: cal label shows F');
+  const card = { querySelector: (cs) => (cs === '.s3type' ? { value: '3' } : in3[cs.replace(/^\./, '')]) };
+  ctx.document = Object.assign({}, ctx.document, { querySelector: () => card });
+  assert(ctx.step3ReadCurrentZones(1, [{}])[0].cal_offset_c === 2, 'units step3: untouched box posts stored C exactly');
+  in3.s3cal.value = '2';
+  assert(near(ctx.step3ReadCurrentZones(1, [{}])[0].cal_offset_c, 10 / 9), 'units step3: typed 2 F posts 1.111 C');
+  assert(/from -90 to 90\s\u00b0F/.test(ctx.validateStep3(1, [{ tc_type: 3, cal_offset_c: 999 }], -50, 50).errors[0]),
+    'units step3: validation message shows the delta range in F (-90 to 90)');
+  // Step 6: abs limits get +32, the ramp rate is a rate (no +32), min temp abs.
+  const zz = { name: 'Z', zone_type: 0, max_temp_c: 1000, max_ramp_c_per_hr: 100, min_temp_c: -20 };
+  const el = fakeStep6El([ctx.step6ZoneRowHtml(0, zz)]);
+  assert(String(el.cards[0].s6maxtemp.value) === '1832' && String(el.cards[0].s6ramp.value) === '180' && String(el.cards[0].s6mintemp.value) === '-4',
+    'units step6: max 1832 F, ramp 180 F/hr (no +32), min -4 F');
+  assert(/Max ramp rate \(<span class="kcv"[^>]*>\u00b0F\/hr<\/span>\)/.test(ctx.step6ZoneRowHtml(0, zz)), 'units step6: ramp label shows F/hr');
+  let live = ctx.step6ReadLiveZones(el, [zz], 1)[0];
+  assert(live.max_temp_c === 1000 && live.max_ramp_c_per_hr === 100 && live.min_temp_c === -20, 'units step6: untouched boxes post stored C exactly');
+  el.cards[0].s6maxtemp.value = '2000'; el.cards[0].s6ramp.value = '90';
+  live = ctx.step6ReadLiveZones(el, [zz], 1)[0];
+  assert(near(live.max_temp_c, (2000 - 32) * 5 / 9) && near(live.max_ramp_c_per_hr, 50), 'units step6: typed F converts to C (abs -32, rate x5/9)');
+  assert(ctx.formatZoneLimitC(100, 'rate') === '212\u00b0F' ? false : ctx.formatZoneLimitC(100, 'rate') === '180\u00b0F', 'units: formatZoneLimitC rate has no +32');
+  // Step 4 hysteresis delta.
+  const in4 = parseInputsFromHtml(ctx.step4ZoneRowHtml(0, { zone_type: 1, hyst_c: 5 }, 5, 10));
+  assert(String(in4.s4hystc.value) === '9' && in4.s4hystc.getAttribute('data-tkind') === 'delta' && in4.s4hystc.getAttribute('min') === '0.9' && in4.s4hystc.getAttribute('max') === '45',
+    'units step4: hysteresis 5 C shows 9 F, min/max converted as delta');
+  assert(/0\.9 to 45\s\u00b0F/.test(ctx.validateStep4([{ zone_type: 1, hyst_c: 99, min_on_s: 5, min_off_s: 5 }]).errors[0]), 'units step4: hysteresis message in F');
+  // Step 7 offset delta, ceiling abs messages.
+  const msg7 = ctx.validateStep7({ tcType: 3, tcOffsetC: 99, absMaxTempC: 1000, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, []).errors.join('|');
+  assert(/within \+\/-90 \u00b0F/.test(msg7), 'units step7: offset limit 50 C delta shows as 90 F, not 122');
+  const msg7b = ctx.validateStep7({ tcType: 3, tcOffsetC: 0, absMaxTempC: 100, tcSheath: 'bare', tcSheathTauS: 0, ctInstalled: 0 }, [1000]).errors.join('|');
+  assert(/\(212 \u00b0F\) is BELOW the highest configured zone max_temp_c \(1832 \u00b0F\)/.test(msg7b), 'units step7: ceiling message in F');
 })();
 
 (function testKgR6CopiesIdenticalToZonesPage() {

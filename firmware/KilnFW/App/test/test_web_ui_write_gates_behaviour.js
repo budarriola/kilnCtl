@@ -78,7 +78,12 @@ function wizard(responder) {
   const calls = [];
   const win = { kcEscapeHtml: esc, location: { hash: '', pathname: '/' }, addEventListener() {}, kcIsAuthCancelled: () => false };
   win.document = doc;
+  win.dispatchEvent = () => {};
+  const appSrc = rd('app.js');
+  const ks = appSrc.indexOf('window.kcUnit = (function () {');
+  const ke = appSrc.indexOf('\n  })();', ks) + '\n  })();'.length;
   const sandbox = {
+    Event: function (t) { this.type = t; },
     document: doc, window: win, location: win.location, console: { log() {}, warn() {}, error() {} },
     localStorage: { getItem: () => null, setItem() {} },
     setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
@@ -86,6 +91,7 @@ function wizard(responder) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(appSrc.slice(ks, ke), sandbox);
   const html = rd('setup_wizard_page.html').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
   const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
   let m, best = null;
