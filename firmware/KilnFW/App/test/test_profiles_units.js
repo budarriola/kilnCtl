@@ -89,6 +89,13 @@ const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : nul
   lr.value = '36';
   ok(lctx.cInputVal(lr, 'rate') === 20, 'live page: edited 36 F/hr posts 20 C/hr');
 
+  /* collectSegmentParams posts C: untouched target, edited ramp (F/hr -> C/hr) */
+  const lrow = { dataset: { kind: '0' }, querySelector: (q) => ({ '.s-target': lt, '.s-ramp': lr, '.s-dwell': { value: '5' } })[q] || null };
+  vm.runInContext(extract(L, 'function collectSegmentParams('), lctx);
+  lctx.document = { getElementById: () => ({ querySelectorAll: () => [lrow] }) };
+  const lp = lctx.collectSegmentParams([]);
+  ok(lp.indexOf('seg0_target=1000') >= 0 && lp.indexOf('seg0_ramp=20') >= 0, 'live page posts C: ' + lp.join('&'));
+
   /* --- main page: lag banner rate text + limit warning --- */
   const M = rd('main_page.html');
   const mctx = { window: { kcEscapeHtml: esc, kcUnit }, LIMIT_LEVEL_LABEL: { exceeds: 'EXCEEDS', near_limit: 'near' },
