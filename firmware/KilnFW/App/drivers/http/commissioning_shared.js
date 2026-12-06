@@ -293,6 +293,17 @@
       v.text = (st && st.reason) ? st.reason : 'status unavailable';
       return v;
     }
+    if (st.mode && st.mode !== 'channel') {
+      /* A CT setup run (setup wizard) owns the route: busy-foreign. Never cancel it or render its results from here. */
+      var ccPh = String(st.state || 'idle');
+      if (CC_ACTIVE[ccPh]) {
+        v.phase = 'busy'; v.canStart = false; v.foreign = true;
+        v.text = 'CT setup is running in the setup wizard. Finish or cancel it there.';
+      } else {
+        v.text = 'Not running.';
+      }
+      return v;
+    }
     v.phase = String(st.state || 'idle');
     v.active = !!CGC_BUSY[v.phase];
     v.energized = !!st.energized;
@@ -495,8 +506,10 @@
    * ccView() is pure (texts and which buttons show per state); ccMount() reuses cgcPost, token and pagehide plumbing. */
   var CC_ACTIVE = { zero: 1, await_place: 1, sampling_off: 1, energized: 1, sampling_on: 1, await_amps: 1,
                     step_result: 1, review: 1, settling: 1, commit_ready: 1, committing: 1 };
-  var CC_AMPS_OK = { sampling_off: 1, energized: 1, sampling_on: 1, await_amps: 1 };
+  var CC_AMPS_OK = { sampling_off: 1, energized: 1, sampling_on: 1, await_amps: 1, step_result: 1 };
   var CC_HEAT_STATES = { sampling_off: 1, energized: 1, sampling_on: 1 };
+  var CC_WAIT_STATES = { await_place: 1, await_amps: 1, step_result: 1, review: 1 };
+  var CC_TOKEN_KEY = 'kcCtSetupToken';
   function ccEsc(x) {
     return String(x === undefined || x === null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -505,11 +518,22 @@
     var m = /\(([^)]*)\)/.exec(String(label || ''));
     return m ? m[1] : String(label || '');
   }
+  function ccMapTxt(m) { return (typeof m === 'number' && m >= 0) ? ('CT ' + m) : 'unset'; }
+  /* Zone -> CT channel changes between the committed and the new mapping (arrays indexed by 0-based zone). */
+  function ccZoneCtChanges(st) {
+    var o = (st && st.zone_ct_old) || null, n = (st && st.zone_ct_new) || [], out = [];
+    if (!o) return out;
+    for (var i = 0; i < n.length; i++) {
+      if (o[i] !== n[i]) out.push('zone ' + (i + 1) + ': ' + ccMapTxt(o[i]) + ' -> ' + ccMapTxt(n[i]));
+    }
+    return out;
+  }
   function ccView(st) {
-    var v = { phase: 'idle', active: false, text: '', detail: '', canStart: true, canAmps: false, canCancel: false,
+    var v = { phase: 'idle', active: false, foreign: false, text: '', detail: '', canStart: true, canAmps: false, canCancel: false,
       canStop: false, canHeat: false, canSkip: false, canRetry: false, canNext: false, nextLabel: 'Next',
       canUse: false, canConfirm: false, showTable: false, blocked: false, blockReason: '', warnings: [],
-      step: -1, stepCount: 0, cur: null, ch: -1, retryStep: -1, liveRows: false, review: [], steps: [], unheated: [], skipped: [] };
+      step: -1, stepCount: 0, cur: null, ch: -1, retryStep: -1, liveRows: false, review: [], steps: [], unheated: [], skipped: [],
+      zoneCtChanges: [], waitLeftS: 0, ampsPending: null, keepOpen: false };
     if (!st || st.ok === false || st.mode !== 'commission') {
       v.text = (st && st.ok === false && st.reason) ? String(st.reason) :
         'CT setup measures each heated relay\'s CT with your clamp meter, then writes every CT\'s gain and zero offset in one go. ' +
@@ -519,10 +543,6 @@
     var ph = String(st.state || 'idle');
     v.phase = ph;
     v.active = !!CC_ACTIVE[ph];
-    v.canStart = !v.active;
-    v.canCancel = v.active;
-    v.canAmps = !!CC_AMPS_OK[ph];
-    v.canStop = !!CC_HEAT_STATES[ph];
     v.steps = st.steps || [];
     v.stepCount = typeof st.step_count === 'number' ? st.step_count : v.steps.length;
     v.step = typeof st.step === 'number' ? st.step : -1;
@@ -530,6 +550,21 @@
     v.warnings = st.warnings || [];
     v.unheated = st.unheated || [];
     v.review = st.review || [];
+    v.waitLeftS = (CC_WAIT_STATES[ph] && typeof st.wait_left_s === 'number' && st.wait_left_s > 0) ? Math.ceil(st.wait_left_s) : 0;
+    v.ampsPending = (typeof st.amps_pending === 'number' && isFinite(st.amps_pending)) ? st.amps_pending : null;
+    v.zoneCtChanges = ccZoneCtChanges(st);
+    if (v.active && st.own === false) {
+      /* Another tab or page owns the run: read-only, no action buttons at all. */
+      v.foreign = true;
+      v.canStart = false;
+      v.text = 'CT setup is running in another tab or page. Finish or cancel it there.';
+      return v;
+    }
+    v.canStart = !v.active;
+    v.canCancel = v.active && ph !== 'settling' && ph !== 'commit_ready' && ph !== 'committing';
+    v.canAmps = !!CC_AMPS_OK[ph];
+    v.canStop = !!CC_HEAT_STATES[ph];
+    v.keepOpen = v.active;
     var reason = String(st.reason || '');
     var cur = v.cur, zone = cur ? cur.zone : '?', ch = cur && typeof cur.ch === 'number' ? cur.ch : -1;
     v.ch = ch;
@@ -546,23 +581,25 @@
         '. Use HOLD/MAX if your meter has it. Then press Heat zone ' + zone + ' now: the zone is on for about 12 s and switches off by itself.';
       v.canHeat = true; v.canSkip = true;
     } else if (ph === 'sampling_off') {
-      v.text = 'Measuring with zone ' + zone + ' off. Keep the clamp meter in place.';
+      v.text = 'Measuring with zone ' + zone + ' off. Keep the clamp meter in place. You may type the reading now; you will be asked to confirm it when the heat is off.';
     } else if (ph === 'energized' || ph === 'sampling_on') {
-      v.text = 'Zone ' + zone + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + 's left. Read the clamp meter now.';
+      v.text = 'Zone ' + zone + ' is ON: ' + (typeof st.on_left_s === 'number' ? st.on_left_s : '?') + 's left. Read the clamp meter now. ' +
+        'You may type the reading now; you will be asked to confirm it when the heat is off.';
     } else if ((ph === 'await_amps' || ph === 'step_result') && bad) {
       var why = cur.note ? (' ' + cur.note) : '';
       if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for zone ' + zone + '.' + why + ' Check the CT is clamped on the right wire, then Retry, or skip this relay.';
       else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for zone ' + zone + '.' + why + ' Retry, or skip this relay.';
       else v.text = 'Heat is off. The result for zone ' + zone + ' is not usable.' + why + ' Retry, or skip this relay.';
-      v.canRetry = true; v.canSkip = true; v.canNext = ph === 'step_result';
+      v.canRetry = true; v.canSkip = ph === 'step_result';
+      v.canNext = ph === 'step_result' && cur.status === 'no_ct';
       v.retryStep = v.step;
     } else if (ph === 'await_amps') {
-      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while zone ' + zone + ' was on?';
+      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while zone ' + zone + ' was on? Check the box and press Save reading.';
       v.canUse = true; v.canRetry = true; v.retryStep = v.step;
     } else if (ph === 'step_result') {
       v.text = 'Zone ' + zone + ' is on CT ' + ch + '. Clamp ' + ccNum(cur && cur.i_ref_a, 2) + ' A, rise ' + riseTxt +
-        ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '.';
-      v.canRetry = true; v.retryStep = v.step; v.canNext = true;
+        ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '. Wrong reading? Correct it and press Save reading.';
+      v.canRetry = true; v.retryStep = v.step; v.canNext = true; v.canUse = true;
       v.nextLabel = (v.step + 1 >= v.stepCount) ? 'Review' : 'Next';
     } else if (ph === 'review') {
       v.text = 'Review what will be written to the safety processor. Nothing is written until you press Write.';
@@ -582,32 +619,46 @@
     } else {
       v.text = ph;
     }
+    if (v.waitLeftS > 0) v.text += ' ' + v.waitLeftS + ' s left to answer.';
     return v;
   }
-  function ccReviewConfirmLines(rev) {
+  function ccReviewConfirmLines(rev, st) {
     var lines = [];
     (rev || []).forEach(function (r) {
       if (!r.write) return;
-      lines.push('CT ' + r.ch + ' (' + (r.zones || '') + ', ' + (r.relays || '') + '): full scale ' + ccNum(r.a_fs_old, 2) + ' -> ' +
-        ccNum(r.a_fs_new, 2) + ' A, zero ' + ccNum(r.zero_old, 1) + ' -> ' + ccNum(r.zero_new, 1) + ' mV');
+      var l = 'CT ' + r.ch + ' (' + (r.zones || '') + ', ' + (r.relays || '') + '): full scale ' + ccNum(r.a_fs_old, 2) + ' -> ' +
+        ccNum(r.a_fs_new, 2) + ' A, zero ' + ccNum(r.zero_old, 1) + ' -> ' + ccNum(r.zero_new, 1) + ' mV';
+      if (typeof r.map_new === 'number' && r.map_old !== r.map_new) l += ', mapping ' + ccMapTxt(r.map_old) + ' -> ' + ccMapTxt(r.map_new);
+      lines.push(l);
     });
+    ccZoneCtChanges(st).forEach(function (c) { lines.push('Zone CT channel, ' + c); });
     return lines;
+  }
+  function ccStorage(opts) {
+    if (opts.storage) return opts.storage;
+    try { return global.sessionStorage || null; } catch (e) { return null; }
   }
   function ccMount(el, opts) {
     opts = opts || {};
     var fetchFn = opts.fetchFn || global.fetch.bind(global);
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
-    var last = null, timer = null, msg = '', token = null, received = null, lastView = null;
+    var store = ccStorage(opts);
+    var last = null, timer = null, msg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null;
+    try { var tk = store && store.getItem(CC_TOKEN_KEY); if (tk !== null && tk !== undefined && tk !== '' && isFinite(Number(tk))) token = Number(tk); } catch (e) {}
+    function setToken(t) {
+      token = t;
+      try { if (store) { if (t === null) store.removeItem(CC_TOKEN_KEY); else store.setItem(CC_TOKEN_KEY, String(t)); } } catch (e) {}
+    }
     function visible() { return !(global.document && global.document.visibilityState === 'hidden'); }
-    el.innerHTML = '<div class="cc-text hint"></div><div class="cc-msg hint"></div><table class="cc-live"></table>' +
+    el.innerHTML = '<div class="cc-text hint"></div><div class="cc-keep hint"></div><div class="cc-msg hint"></div><table class="cc-live"></table>' +
       '<label class="cc-amps-wrap">Clamp meter reading (A) <input type="number" step="any" min="0.05" class="cc-amps" disabled></label> ' +
       '<button type="button" class="cc-start">Start CT setup</button> ' +
       '<button type="button" class="cc-heat" hidden>Heat now</button> ' +
-      '<button type="button" class="cc-use" hidden>Use this reading</button> ' +
+      '<button type="button" class="cc-use" hidden>Save reading</button> ' +
       '<button type="button" class="cc-retry" hidden>Retry</button> ' +
       '<button type="button" class="cc-next" hidden>Next</button> ' +
       '<button type="button" class="cc-skip" hidden>Skip</button> ' +
-      '<button type="button" class="cc-stop" hidden>Stop heat now</button> ' +
+      '<button type="button" class="cc-stop" hidden>Cancel CT setup (heat off)</button> ' +
       '<button type="button" class="cc-confirm" hidden>Write</button> ' +
       '<button type="button" class="cc-cancel" disabled>Cancel</button>' +
       '<div class="cc-table"></div><div class="cc-steps"></div><div class="cc-notes hint"></div>' +
@@ -615,26 +666,45 @@
     function q(c) { return el.querySelector(c); }
     function startBlock() { return typeof opts.startBlocked === 'function' ? (opts.startBlocked() || '') : ''; }
     function reviewHtml(v) {
-      var h = '<table><tr><th>CT</th><th>Zone / relay</th><th>Full scale A (change)</th><th>Zero mV</th><th>Will write</th></tr>';
+      var h = '<table><tr><th>CT</th><th>Zone / relay</th><th>Zone CT mapping</th><th>Full scale A (change)</th><th>Zero mV</th><th>Will write</th></tr>';
       v.review.forEach(function (r) {
-        h += '<tr><td>CT ' + ccEsc(r.ch) + '</td><td>' + ccEsc(r.zones) + ' / ' + ccEsc(r.relays) + '</td><td>' +
+        var mp = (typeof r.map_new === 'number') ? (r.map_old === r.map_new ? ccMapTxt(r.map_new) + ' (unchanged)' : ccMapTxt(r.map_old) + ' -> ' + ccMapTxt(r.map_new)) : 'n/a';
+        h += '<tr><td>CT ' + ccEsc(r.ch) + '</td><td>' + ccEsc(r.zones) + ' / ' + ccEsc(r.relays) + '</td><td>' + ccEsc(mp) + '</td><td>' +
           ccNum(r.a_fs_old, 2) + ' -> ' + ccNum(r.a_fs_new, 2) + ' (' + (typeof r.change_pct === 'number' ? (r.change_pct >= 0 ? '+' : '') + r.change_pct.toFixed(1) + '%' : 'n/a') +
           ')</td><td>' + ccNum(r.zero_old, 1) + ' -> ' + ccNum(r.zero_new, 1) + '</td><td>' + (r.write ? 'yes' : 'no') + '</td></tr>';
       });
-      return h + '</table>';
+      h += '</table>';
+      if (v.zoneCtChanges.length) h += '<div>Zone CT channel changes: ' + ccEsc(v.zoneCtChanges.join('; ')) + '.</div>';
+      return h;
+    }
+    function syncAmpsBox(v) {
+      var box = q('.cc-amps');
+      /* A new step, or the start of a fresh heat attempt, never inherits the previous reading. */
+      if (boxStep !== v.step || v.phase === 'await_place' || v.phase === 'sampling_off' || !v.active) {
+        box.value = ''; boxFill = null;
+      }
+      boxStep = v.step;
+      if (v.phase === 'await_amps' && boxFill !== 'a' + v.step && v.ampsPending !== null && box.value === '') {
+        box.value = String(v.ampsPending); boxFill = 'a' + v.step;
+      }
+      if (v.phase === 'step_result' && boxFill !== 'r' + v.step && v.cur && typeof v.cur.i_ref_a === 'number') {
+        box.value = String(v.cur.i_ref_a); boxFill = 'r' + v.step;
+      }
     }
     function draw() {
       var v = ccView(last); lastView = v;
       if (v.phase === 'idle' || v.phase === 'done' || v.phase === 'failed' || v.phase === 'cancelled' || v.phase === 'await_place') received = null;
+      syncAmpsBox(v);
       var blockTxt = (v.phase === 'idle' || v.canStart) ? startBlock() : '';
       var t = v.text;
       if (v.phase === 'idle' && blockTxt) t = blockTxt;
       if (v.phase === 'review' && v.blocked) t += ' Blocked: ' + v.blockReason;
       if (received !== null && v.canAmps) t += ' Reading received: ' + received + ' A.';
       q('.cc-text').textContent = t;
+      q('.cc-keep').textContent = (v.keepOpen && !v.foreign) ? 'Keep this page open while CT setup runs.' : '';
       q('.cc-msg').textContent = msg;
       var lh = '';
-      if (v.liveRows) {
+      if (v.liveRows && !v.foreign) {
         lh = '<tr><th>CT</th><th>Zero mV</th><th>Live mV</th><th>Live A</th></tr>';
         for (var c = 0; c < 3; c++) {
           lh += '<tr' + (c === v.ch ? ' class="cc-this"' : '') + '><td>CT ' + c + '</td><td>' + ccNum((last.zero_mv || [])[c], 1) + '</td><td>' +
@@ -643,7 +713,7 @@
       }
       q('.cc-live').innerHTML = lh;
       var start = q('.cc-start');
-      start.hidden = v.active || v.phase === 'done';
+      start.hidden = v.active || v.phase === 'done' || v.foreign;
       start.disabled = !v.canStart || !!blockTxt;
       start.textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Start CT setup again' : 'Start CT setup';
       var heat = q('.cc-heat'); heat.hidden = !v.canHeat; heat.textContent = 'Heat zone ' + (v.cur ? v.cur.zone : '') + ' now';
@@ -652,7 +722,8 @@
       var nx = q('.cc-next'); nx.hidden = !v.canNext; nx.textContent = v.nextLabel;
       q('.cc-skip').hidden = !v.canSkip;
       q('.cc-stop').hidden = !v.canStop;
-      var cf = q('.cc-confirm'); cf.hidden = v.phase !== 'review'; cf.disabled = !v.canConfirm;
+      var cf = q('.cc-confirm'); cf.hidden = v.phase !== 'review' || v.foreign; cf.disabled = !v.canConfirm;
+      q('.cc-cancel').hidden = !!v.foreign;
       q('.cc-cancel').disabled = !v.canCancel;
       q('.cc-amps').disabled = !v.canAmps;
       q('.cc-table').innerHTML = v.showTable ? reviewHtml(v) : '';
@@ -672,19 +743,33 @@
       if (v.phase === 'done' || v.phase === 'review') nh += (v.warnings || []).join(' ');
       q('.cc-notes').textContent = nh;
     }
+    function withToken(body) {
+      return (token !== null && !/^action=cs_start/.test(body)) ? body + '&token=' + encodeURIComponent(String(token)) : body;
+    }
     function act(body) {
       msg = '';
-      return cgcPost(fetchFn, body).then(function (j) {
-        if (j.ok && typeof j.token === 'number') token = j.token;
+      return cgcPost(fetchFn, withToken(body)).then(function (j) {
+        if (j.ok && typeof j.token === 'number') setToken(j.token);
         if (!j.ok) msg = 'Refused: ' + (j.error || j.reason || 'unknown');
         return poll();
       }).catch(function () { msg = 'Request failed.'; return poll(); });
     }
     function poll() {
+      /* The token is the firmware dead-man heartbeat. A hidden page withholds it only while the relays are on (the
+       * firmware then turns them off by itself); with the relays off it keeps sending it so the run survives. */
       var url = '/api/safety/commissioning/ct_guided_cal';
-      if (token !== null && visible()) url += '?token=' + encodeURIComponent(String(token));
+      var send = token !== null && (visible() || !(last && last.relays_on));
+      if (send) url += '?token=' + encodeURIComponent(String(token));
       return fetchFn(url).then(function (r) { return r.json(); })
-        .then(function (j) { last = j; if (ccView(j).phase === 'idle') token = null; draw(); }).catch(function () {});
+        .then(function (j) {
+          /* Without the token on the GET the firmware reports own:false for our own run; do not read that as foreign. */
+          if (!send && token !== null && j && j.own === false) j.own = undefined;
+          if (send && j && j.own === false) setToken(null);
+          last = j;
+          var ph = ccView(j).phase;
+          if (ph === 'idle' || ph === 'done' || ph === 'failed' || ph === 'cancelled') setToken(null);
+          draw();
+        }).catch(function () {});
     }
     function sendAmps() {
       var a = parseFloat(q('.cc-amps').value);
@@ -702,6 +787,10 @@
     q('.cc-cancel').onclick = function () { return act('action=cs_cancel'); };
     q('.cc-use').onclick = sendAmps;
     q('.cc-amps').onchange = sendAmps;
+    q('.cc-amps').onkeydown = function (ev) {
+      if (ev && (ev.key === 'Enter' || ev.keyCode === 13)) { if (ev.preventDefault) ev.preventDefault(); return sendAmps(); }
+      return undefined;
+    };
     q('.cc-steps').onclick = function (ev) {
       var tg = ev && ev.target;
       var i = tg && tg.getAttribute ? tg.getAttribute('data-redo') : null;
@@ -709,28 +798,48 @@
       return act('action=cs_retry&step=' + encodeURIComponent(String(i)));
     };
     q('.cc-confirm').onclick = function () {
-      var lines = ccReviewConfirmLines(last && last.review);
       var confirmFn = opts.confirmFn;
       var ask = global.kcConfirmConsequentialChange || confirmConsequentialChange;
-      return ask(lines, { confirmFn: confirmFn, skipBusyCheck: true,
-        confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- CT gain and zero calibration:' })
-        .then(function (ok) { if (!ok) { msg = 'Nothing was written.'; draw(); return null; } return act('action=cs_confirm'); });
+      /* Re-read the run first: what the operator reviews must be what is about to be written. */
+      return poll().then(function () {
+        var cv = ccView(last);
+        if (cv.phase !== 'review' || !cv.canConfirm) { msg = 'The review changed. Look at it again before writing.'; draw(); return null; }
+        var lines = ccReviewConfirmLines(last && last.review, last);
+        return ask(lines, { confirmFn: confirmFn, skipBusyCheck: true,
+          confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- CT gain and zero calibration:' })
+          .then(function (ok) { if (!ok) { msg = 'Nothing was written.'; draw(); return null; } return act('action=cs_confirm'); });
+      });
     };
     draw();
     poll();
     timer = setT(poll, opts.pollMs || 1000);
+    /* Closing the tab with the heat ON must not leave it on: send a keepalive cancel. With the heat off nothing is
+     * cancelled, so Refresh/reload re-mounts and adopts the run via the token in sessionStorage (the firmware
+     * dead-man turns the relays off by itself if the page never comes back). Only the page holding the token cancels. */
     function leaveCancel() {
-      if (timer && lastView && lastView.active) {
+      if (timer && token !== null && lastView && lastView.active && !lastView.foreign && last && last.relays_on) {
         try { fetchFn('/api/safety/commissioning/ct_guided_cal', { method: 'POST', keepalive: true,
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'action=cs_cancel' }).catch(function () {}); } catch (e) {}
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: withToken('action=cs_cancel') }).catch(function () {}); } catch (e) {}
       }
     }
     if (global.addEventListener) global.addEventListener('pagehide', leaveCancel);
-    return { poll: poll, draw: draw, leaveCancel: leaveCancel, stop: function () {
+    function stopTimers() {
       if (global.removeEventListener) global.removeEventListener('pagehide', leaveCancel);
-      if (timer) { clrT(timer); timer = null; if (lastView && lastView.active) { cgcPost(fetchFn, 'action=cs_cancel').catch(function () {}); } } },
+      if (timer) { clrT(timer); timer = null; }
+    }
+    return { poll: poll, draw: draw, leaveCancel: leaveCancel,
+      /* stop() only detaches this widget (a re-render or reload adopts the run again); it never cancels. */
+      stop: stopTimers,
+      /* True while this page holds a live run that leaving would abandon. */
+      isActive: function () { var v = ccView(last); return !!(token !== null && v.active && !v.foreign); },
+      /* Operator-confirmed leave: cancel the run this page owns (heat off), then detach. */
+      cancelRun: function () {
+        var v = ccView(last);
+        var p = (token !== null && v.active && !v.foreign) ? cgcPost(fetchFn, withToken('action=cs_cancel')).catch(function () {}) : Promise.resolve();
+        return p.then(function () { setToken(null); stopTimers(); });
+      },
       view: function () { return ccView(last); } };
   }
-  global.kcCtCommission = { view: ccView, mount: ccMount };
+  global.kcCtCommission = { view: ccView, mount: ccMount, leaveMessage: 'Leaving this step cancels CT setup. Leave?' };
 
 })(typeof window !== 'undefined' ? window : this);

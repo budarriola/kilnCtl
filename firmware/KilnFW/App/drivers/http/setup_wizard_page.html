@@ -1936,7 +1936,19 @@ function currentStepId() {
 // eye.
 var gRenderNavCount = 0;
 
+/* Leaving step 8 (index 7) while this page holds a live CT setup run abandons it: ask first. Yes = cancel the run
+ * (heat off) then navigate; No = stay on step 8. Refresh/reload never gets here (the widget adopts the run). */
+var gCtLeaveOk = false;
 function gRenderTarget(target) {
+  if (!gCtLeaveOk && target !== 7 && step7Cc && step7Cc.isActive() && window.kcConfirm) {
+    return window.kcConfirm(window.kcCtCommission.leaveMessage).then(function (ok) {
+      if (!ok) { window.location.hash = '#step=7'; return; }
+      return step7Cc.cancelRun().then(function () {
+        gCtLeaveOk = true;
+        try { gRenderTarget(target); } finally { gCtLeaveOk = false; }
+      });
+    });
+  }
   gRenderNavCount++;
   var overview = document.getElementById('gscreenOverview');
   var stepScreen = document.getElementById('gscreenStep');

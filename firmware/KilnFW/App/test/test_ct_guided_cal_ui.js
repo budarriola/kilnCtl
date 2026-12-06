@@ -208,5 +208,22 @@ function fetchFn(url, o) {
     delete sandbox.document;
   }
 
+  /* --- FX-C P5: a CT setup (commission mode) run owns the route: busy-foreign, never cancelled or rendered from here --- */
+  {
+    const fgn = { mode: 'commission', state: 'await_amps', step: 0, steps: [{ zone: 1, status: 'ok', ch: 1, i_ref_a: 5, a_fs: 30 }], review: [{ ch: 1 }] };
+    let fv = G.view(fgn, 1);
+    check(fv.foreign && !fv.canStart && !fv.active && !fv.canCancel && !fv.canAmps && !fv.canConfirm && fv.result === null &&
+      /setup wizard/.test(fv.text), 'commission-mode run: busy-foreign view, no actions, no result');
+    fv = G.view({ mode: 'commission', state: 'done' }, 1);
+    check(fv.canStart && !fv.foreign, 'a finished commission run is not busy');
+    const elF = fakeEl(); const reqsF = [];
+    const hF = G.mount(elF, { ch: 1, fetchFn: (u, o) => { reqsF.push(o || {}); return Promise.resolve({ json: () => Promise.resolve(fgn) }); },
+      setTimer: () => 1, clearTimer: () => {} });
+    await hF.poll(); reqsF.length = 0;
+    winListeners.pagehide(); hF.stop();
+    check(!reqsF.some((r) => r.method === 'POST'), 'zones widget never cancels a CT setup run (pagehide or stop)');
+    check(elF.kids['.cgc-start'].disabled === true && elF.kids['.cgc-cancel'].disabled === true, 'zones widget buttons disabled while CT setup runs');
+  }
+
   console.log('test_ct_guided_cal_ui: ' + passed + ' checks passed');
 })().catch((e) => { console.error('ASSERTION FAILED: ' + (e && e.stack || e)); process.exit(1); });

@@ -1771,6 +1771,39 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   assert(/Run after CT setup in step 8; re-run whenever CT setup is redone\./.test(src), 'ct-setup: step 9 intro says when to run');
 })();
 
+// FX-C P3: leaving step 8 with a live CT setup run asks first; Refresh/re-render never cancels.
+(function testLeavingCtSetupAsks() {
+  function setup(active, answer) {
+    const ctx = loadPageScript(noopFetch, '#step=7');
+    const rec = { asked: [], cancelled: 0, stopped: 0 };
+    ctx.window.kcConfirm = (m) => { rec.asked.push(m); return Promise.resolve(answer); };
+    ctx.window.kcCtCommission = { leaveMessage: 'Leaving this step cancels CT setup. Leave?' };
+    return runMicrotasks().then(() => {
+      ctx.step7Cc = { isActive: () => active, cancelRun: () => { rec.cancelled++; return Promise.resolve(); }, stop: () => { rec.stopped++; } };
+      return { ctx, rec };
+    });
+  }
+  return setup(true, false).then(({ ctx, rec }) => {
+    const before = ctx.gRenderNavCount;
+    return ctx.gRenderTarget('overview').then(() => {
+      assert(rec.asked.length === 1 && /Leaving this step cancels CT setup\. Leave\?/.test(rec.asked[0]), 'leaving step 8 with a live run asks the operator');
+      assert(rec.cancelled === 0 && ctx.gRenderNavCount === before && ctx.window.location.hash === '#step=7',
+        'answering No stays on step 8: nothing cancelled, nothing rendered, hash restored');
+    });
+  }).then(() => setup(true, true)).then(({ ctx, rec }) => {
+    const before = ctx.gRenderNavCount;
+    return ctx.gRenderTarget('overview').then(() => {
+      assert(rec.cancelled === 1 && ctx.gRenderNavCount === before + 1, 'answering Yes cancels the run (heat off) and navigates');
+    });
+  }).then(() => setup(true, true)).then(({ ctx, rec }) => {
+    ctx.gRenderTarget(7);
+    assert(rec.asked.length === 0 && rec.cancelled === 0, 're-rendering step 8 itself (reload, progress save) never asks or cancels');
+  }).then(() => setup(false, true)).then(({ ctx, rec }) => {
+    ctx.gRenderTarget('overview');
+    assert(rec.asked.length === 0, 'no live run: leaving step 8 does not ask');
+  });
+})();
+
 secondSaveTest.then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
