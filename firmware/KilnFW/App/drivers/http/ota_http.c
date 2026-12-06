@@ -459,7 +459,7 @@ static ota_interlock_result_t check_interlocks_impl(bool ack_no_safety_processor
     // pstat.zones[] itself is the WRONG source for temperature/heater-
     // commanded data.
     /* Heap, not a stack local: this runs on the httpd task (8192-byte
-     * stack, wifi_provision_http.c), and profile_exec_status_t is 1516
+     * stack, wifi_provision_http.c), and profile_exec_status_t is 1688
      * bytes -- same reasoning and pattern as safety_cfg_http.c's reads.
      * Freed right after the switch below; nothing past this point needs
      * more than the enum it already copied out. */

@@ -1265,6 +1265,7 @@ try {
     $cmd8 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaObjDir\\`" /Fe:`"$exe8`" " +
             "`"$(Join-Path $testDir 'test_ota_http.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
             "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
@@ -1351,6 +1352,7 @@ try {
     $cmd8b = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$otaObjDirB\\`" /Fe:`"$exe8b`" " +
             "`"$(Join-Path $testDir 'test_ota_http_refusals.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'net/ota_auth.c')`" `"$(Join-Path $driversDir 'net/ota_interlock.c')`" " +
             "`"$(Join-Path $driversDir 'persist/ota_record.c')`" `"$(Join-Path $driversDir 'http/ota_http_util.c')`" " +
             "`"$(Join-Path $driversDir 'persist/legacy_default_nvs.c')`" " +
