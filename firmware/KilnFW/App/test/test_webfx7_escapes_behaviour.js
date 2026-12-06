@@ -18,7 +18,7 @@ const EVIL = '<img src=x onerror=1>';
 /* every querySelector on a fake element answers "absent" (null): these tests only call pure render helpers */
 const detailsEl = makeEl('details', {});
 const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : null), getOwnPropertyDescriptor: () => ({ value: null, enumerable: true, configurable: true, writable: true }) });
-const kcUnit = { toDisplay: (x) => x, label: () => 'C', fmt: (x) => String(x), fromDisplay: (x) => x };
+const kcUnit = require('./_kcunit_loader.js').loadKcUnit();
 
 async function profilesPage() {
   const { sandbox, els } = runPageScript(rd('profiles_page.html'), {

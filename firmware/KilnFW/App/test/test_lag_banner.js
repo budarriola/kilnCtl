@@ -81,7 +81,7 @@ function makeContext() {
     },
     window: {
       kcEscapeHtml: function (s) { return String(s); },
-      kcUnit: { fmt: function (c) { return c.toFixed(1) + 'C'; } },
+      kcUnit: require('./_kcunit_loader.js').loadKcUnit(),
     },
     zonesCache: { zones: [] },
     console: console,

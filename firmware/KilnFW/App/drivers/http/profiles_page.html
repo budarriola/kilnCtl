@@ -597,7 +597,7 @@ function updateZoneCeiling() {
     el.textContent = 'Select at least one zone.';
   } else {
     el.textContent = ceiling > 0
-      ? 'Lowest max ramp rate ceiling among selected zones (Settings → Thermocouples & Zones): ' + ceiling + ' °C/hr.'
+      ? 'Lowest max ramp rate ceiling among selected zones (Settings → Thermocouples & Zones): ' + rateTxt(ceiling) + '.'
       : 'No max ramp rate set for the selected zone(s) yet -- ramp feasibility can\'t be checked until one is.';
   }
   document.getElementById('segments').querySelectorAll('.s-ramp').forEach(checkRamp);
@@ -609,7 +609,7 @@ function updateZoneCeiling() {
 // this shows. This just surfaces the same rule earlier, before a round trip.
 function checkRamp(input) {
   var ceiling = currentCeiling();
-  var rate = parseFloat(input.value) || 0;
+  var rate = window.kcUnit.readInput(input, 'rate') || 0; // C/hr
   input.classList.remove('near-ceiling', 'over-ceiling');
   // near-ceiling/over-ceiling are colour-only in the CSS above (border-color,
   // --warn vs --bad) -- WEB_UI_RESPONSIVE.md's colour-contrast audit
@@ -622,26 +622,44 @@ function checkRamp(input) {
   if (ceiling <= 0 || rate <= 0) return;
   if (rate > ceiling) {
     input.classList.add('over-ceiling');
-    input.title = 'Over the ' + ceiling + ' °C/hr ramp ceiling for the selected zone(s).';
+    input.title = 'Over the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
   } else if (rate > RAMP_WARN_FRACTION * ceiling) {
     input.classList.add('near-ceiling');
-    input.title = 'Near the ' + ceiling + ' °C/hr ramp ceiling for the selected zone(s).';
+    input.title = 'Near the ' + rateTxt(ceiling) + ' ramp ceiling for the selected zone(s).';
   }
 }
 
-// Deliberately NOT run through kcUnit here (UI_PLAN.md item 2's own
-// "conversion is display-only" rule): this is a user-entered/edited form
-// input whose raw value gets POSTed straight to /api/profile as seg*_target,
-// and profiles_http.c has always taken that number as Celsius. Converting
-// what's typed here without also converting it back before the POST would
-// silently double-apply a °F/°C error into a real firing setpoint -- exactly
-// the hazard the task called out. The label spells out "&deg;C" explicitly
-// so an operator with the toggle set to °F still knows what unit to type.
-// Ramp/dwell fields -- unchanged from before this pass, just factored out so
-// segmentRow() can pick between this and ioFieldsHtml() by kind.
+// Owner decision 2026-12-05: the selected C/F unit applies to every typed
+// temperature too. Target is an 'abs' input, Ramp a 'rate' input (deg/hr, no
+// +32); both are rendered with kcUnit.inputAttrs() and read back in C with
+// kcUnit.readInput() (an untouched box returns the stored C exactly), so the
+// POST to /api/profile stays in C. Labels carry a .kc-ul span that
+// refreshUnitLabels() rewrites on kcunitchange.
+function unitLabelText(kind) {
+  return window.kcUnit.label() + (kind === 'rate' ? '/hr' : '');
+}
+function unitLabelHtml(kind) {
+  return '<span class="kc-ul" data-ukind="' + kind + '">' + unitLabelText(kind) + '</span>';
+}
+function refreshUnitLabels() {
+  document.querySelectorAll('.kc-ul').forEach(function (el) {
+    el.textContent = unitLabelText(el.getAttribute('data-ukind'));
+  });
+}
+// "100 °C/hr" / "180 °F/hr" for a C/hr value.
+function rateTxt(cPerHr) {
+  return window.kcUnit.inputText(cPerHr, 'rate') + ' ' + unitLabelText('rate');
+}
+// Input value in C for the POST ('' when empty/invalid, as the raw .value was).
+function cFieldVal(el, kind) {
+  var v = window.kcUnit.readInput(el, kind);
+  return isNaN(v) ? '' : Math.round(v * 1000) / 1000;
+}
+// Ramp/dwell fields -- factored out so segmentRow() can pick between this and
+// ioFieldsHtml() by kind.
 function rampFieldsHtml(seg) {
-  return '<div><label>Target &deg;C</label><input type="number" step="1" class="s-target" value="' + (Number(seg.target_c) || 0) + '"></div>' +
-    '<div><label>Ramp &deg;C/hr (0=none)</label><input type="number" step="1" class="s-ramp" value="' + (Number(seg.ramp_c_per_hr) || 0) + '"></div>' +
+  return '<div><label>Target ' + unitLabelHtml('abs') + '</label><input type="number" step="1" class="s-target"' + window.kcUnit.inputAttrs(Number(seg.target_c) || 0, 'abs') + '></div>' +
+    '<div><label>Ramp ' + unitLabelHtml('rate') + ' (0=none)</label><input type="number" step="1" class="s-ramp"' + window.kcUnit.inputAttrs(Number(seg.ramp_c_per_hr) || 0, 'rate') + '></div>' +
     '<div><label>Dwell min</label><input type="number" step="1" class="s-dwell" value="' + (Number(seg.dwell_min) || 0) + '"></div>';
 }
 
@@ -834,8 +852,8 @@ function segRowToData(row) {
   var sDwellEl = row.querySelector('.s-dwell');
   return {
     kind: 0,
-    target_c: targetEl ? targetEl.value : undefined,
-    ramp_c_per_hr: rampEl ? rampEl.value : undefined,
+    target_c: targetEl ? window.kcUnit.readInput(targetEl, 'abs') : undefined,
+    ramp_c_per_hr: rampEl ? window.kcUnit.readInput(rampEl, 'rate') : undefined,
     dwell_min: sDwellEl ? sDwellEl.value : undefined,
   };
 }
@@ -895,7 +913,7 @@ function drawSegPreview(points) {
   });
   if (tMax <= tMin) tMax = tMin + 1; // degenerate (all-flat/zero-duration) -- keep the axes finite
   // Owner request 2026-09-28: never span less than 5 degrees vertically
-  // (this sketch labels in C, so 5 C) -- same rule as main_page.html's
+  // (computed in C, so 5 C; axis labels are converted for display) -- same rule as main_page.html's
   // widenRangeToMinSpan(); also covers the old flat-data case.
   if (vMax - vMin < 5) { var vMid = (vMax + vMin) / 2; vMin = vMid - 2.5; vMax = vMid + 2.5; }
 
@@ -906,8 +924,8 @@ function drawSegPreview(points) {
   ctx.strokeRect(padL, padT, plotW, plotH);
 
   ctx.fillStyle = muted; ctx.font = '9px sans-serif';
-  ctx.fillText(vMax.toFixed(0) + '°C', 2, padT + 8);
-  ctx.fillText(vMin.toFixed(0) + '°C', 2, padT + plotH);
+  ctx.fillText(window.kcUnit.fmt(vMax, 0), 2, padT + 8);
+  ctx.fillText(window.kcUnit.fmt(vMin, 0), 2, padT + plotH);
   ctx.fillText('0 min', padL, cssH - 3);
   ctx.fillText(tMax.toFixed(0) + ' min', cssW - padR - 30, cssH - 3);
 
@@ -1128,14 +1146,9 @@ function ooRuleFieldsHtml(r) {
         '<option value="1"' + (tempCmp === 1 ? ' selected' : '') + '>This zone\'s measured T is ABOVE</option>' +
         '<option value="2"' + (tempCmp === 2 ? ' selected' : '') + '>This zone\'s measured T is BELOW</option>' +
       '</select></div>' +
-      '<div><label>Threshold &deg;C</label>' +
-      /* Deliberately NOT run through kcUnit, matching rampFieldsHtml's own
-         "Target °C" input above (that field's comment: this editor's numeric
-         inputs are Celsius-only; only READ-ONLY previews (segmentTableHtml())
-         convert for display) -- one convention for every editable degree
-         field on this page, not two. */
-      '<input type="number" step="1" class="oo-tempval" value="' + tempC +
-      '"' + (tempCmp === 0 ? ' disabled' : '') + '></div>' +
+      '<div><label>Threshold ' + unitLabelHtml('abs') + '</label>' +
+      '<input type="number" step="1" class="oo-tempval"' + window.kcUnit.inputAttrs(tempC, 'abs') +
+      (tempCmp === 0 ? ' disabled' : '') + '></div>' +
     '</div>' +
     '<div class="oo-row2">' +
       '<div><label>Time window start (s into segment)</label>' +
@@ -1205,7 +1218,8 @@ function ooUpdateSummary(row) {
     dirNames.push(OO_DIR_NAMES[v]);
   });
   var tempCmp = parseInt(row.querySelector('.oo-tempcmp').value, 10);
-  var tempVal = row.querySelector('.oo-tempval').value;
+  var tempVal = window.kcUnit.inputText(window.kcUnit.readInput(row.querySelector('.oo-tempval'), 'abs')); // shown in the selected unit
+  var uLbl = window.kcUnit.label();
   var startS = parseInt(row.querySelector('.oo-start').value, 10) || 0;
   var stopS = parseInt(row.querySelector('.oo-stop').value, 10) || 0;
   var invert = row.querySelector('.oo-invert').checked;
@@ -1213,8 +1227,8 @@ function ooUpdateSummary(row) {
 
   var cond = 'during ' + (OO_PHASE_LABEL[phase] || 'any phase');
   cond += ' while ' + (dirNames.length ? dirNames.join(' or ') : 'any direction');
-  if (tempCmp === 1) cond += ', T ≥ ' + tempVal + '°C';
-  else if (tempCmp === 2) cond += ', T ≤ ' + tempVal + '°C';
+  if (tempCmp === 1) cond += ', T ≥ ' + tempVal + uLbl;
+  else if (tempCmp === 2) cond += ', T ≤ ' + tempVal + uLbl;
   if (startS > 0 || stopS > 0) {
     cond += ', ' + startS + '-' + (stopS > 0 ? stopS : 'end') + 's into the step';
   }
@@ -1276,7 +1290,7 @@ function ooRulesToParams() {
   rows.forEach(function (row, i) {
     var tempCmp = parseInt(row.querySelector('.oo-tempcmp').value, 10) || 0;
     var tempSource = tempCmp === 0 ? 0 : 1;
-    var tempC = tempCmp === 0 ? 0 : (parseFloat(row.querySelector('.oo-tempval').value) || 0); // Celsius-only input, see ooRuleFieldsHtml()
+    var tempC = tempCmp === 0 ? 0 : (cFieldVal(row.querySelector('.oo-tempval'), 'abs') || 0); // C via readInput
     var phase = 0;
     row.querySelectorAll('.oo-phase:checked').forEach(function (cb) { phase |= parseInt(cb.value, 10); });
     var dir = 0;
@@ -2003,13 +2017,9 @@ function ioSegmentText(seg) {
  * (owner request 2026-09-18 -- the two lists are meant to look the same, so
  * there is one builder, not two that drift apart).
  *
- * Ramp rate stays in raw °C/hr -- it is a RATE, not a temperature reading,
- * and this table's own header names the unit explicitly, so it is left out
- * of the °C/°F toggle (UI_PLAN.md item 7 is about temperatures, not every
- * number with a degree symbol in it anywhere). Target is a genuine
- * temperature and does convert. Neither is a live device reading, so no
- * kc-live-value here -- just unit-converted like every other on-screen °C
- * figure. */
+ * Ramp rate is a 'rate' (deg/hr: x9/5 in F, no +32), Target is 'abs'; both
+ * follow the selected unit and the header names it. Neither is a live device
+ * reading, so no kc-live-value here. */
 function segmentTableHtml(segments) {
   var rows = '';
   (segments || []).forEach(function (seg, i) {
@@ -2020,10 +2030,10 @@ function segmentTableHtml(segments) {
               window.kcEscapeHtml(ioSegmentText(seg)) + '</td></tr>';
       return;
     }
-    rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + rampText(seg.ramp_c_per_hr) +
+    rows += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + rampText(seg.ramp_c_per_hr > 0 ? window.kcUnit.inputText(seg.ramp_c_per_hr, 'rate') : 0) +
             '</td><td>' + window.kcUnit.toDisplay(seg.target_c).toFixed(0) + '</td><td>' + (Number(seg.dwell_min) || 0) + '</td></tr>';
   });
-  return '<table><tr><th>Step</th><th>Ramp &deg;C/hr</th><th>Target ' + window.kcUnit.label() + '</th>' +
+  return '<table><tr><th>Step</th><th>Ramp ' + window.kcUnit.label() + '/hr</th><th>Target ' + window.kcUnit.label() + '</th>' +
          '<th>Hold min</th></tr>' + rows + '</table>';
 }
 
@@ -2306,8 +2316,8 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       params.push('seg' + i + '_io_leave_on=' + (row.querySelector('.io-leave').checked ? '1' : '0'));
       params.push('seg' + i + '_dwell=' + row.querySelector('.io-dwell').value);
     } else {
-      params.push('seg' + i + '_target=' + row.querySelector('.s-target').value);
-      params.push('seg' + i + '_ramp=' + row.querySelector('.s-ramp').value);
+      params.push('seg' + i + '_target=' + cFieldVal(row.querySelector('.s-target'), 'abs'));
+      params.push('seg' + i + '_ramp=' + cFieldVal(row.querySelector('.s-ramp'), 'rate'));
       params.push('seg' + i + '_dwell=' + row.querySelector('.s-dwell').value);
     }
   });
@@ -2370,7 +2380,11 @@ loadZones().then(function () { resetEditor(); refreshAll(); });
 // re-reads window.kcUnit at render time, so a fresh build picks up the new
 // unit; any row expanded before the toggle just collapses back to unopened,
 // the same as it already did for the catalogue pre-combination.
-window.addEventListener('kcunitchange', function () { renderList(); renderFavorites(); renderRecent(); });
+window.addEventListener('kcunitchange', function () {
+  renderList(); renderFavorites(); renderRecent();
+  refreshUnitLabels(); updateZoneCeiling(); renderSegPreview();
+  document.querySelectorAll('#oorules .oorule').forEach(ooUpdateSummary);
+});
 
 document.getElementById('profileFilter').addEventListener('input', function (e) {
   filterQuery = e.target.value;

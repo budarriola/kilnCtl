@@ -74,7 +74,7 @@ function makeContext(zones) {
   elements.profileSelect = { value: '1' };
   const ctx = {
     document: { getElementById: function (id) { return elements[id] || null; } },
-    window: { kcEscapeHtml: function (s) { return String(s); } },
+    window: { kcEscapeHtml: function (s) { return String(s); }, kcUnit: require('./_kcunit_loader.js').loadKcUnit() },
     zonesCache: { zones: zones },
     profileFeasCache: {},
     profileTitleById: {},

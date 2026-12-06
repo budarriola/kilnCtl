@@ -1649,7 +1649,7 @@ function renderChartMeta(mode, opts) {
     items.push(chartLegendItem(SERIES_COLORS.plan, opts.planShown ? 'planned (dashed ahead of now)' : 'planned'));
     items.push(chartLegendItem(SERIES_COLORS.duty, opts.dutyLabel || 'duty'));
     if (opts.guardShown) items.push(chartLegendItem(SERIES_COLORS.guard, 'guard trip'));
-    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (0°C)', true));
+    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
     // tMin/actualMaxT are exactly the domain x() maps rows over below --
     // never the plan's own (possibly longer) horizon, so this can't overstate
     // how much real history is on screen.
@@ -1684,7 +1684,7 @@ function renderChartMeta(mode, opts) {
     (opts.zoneItems || []).forEach(function (it) { items.push(chartLegendItem(it.color, it.label)); });
     items.push(chartLegendItem(SERIES_COLORS.duty, 'commanded duty (right axis, %, stepped)'));
     if (opts.planShown) items.push(chartLegendItem(SERIES_COLORS.plan, 'planned profile (preview)', true));
-    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (0°C)', true));
+    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
     var phase = (st.sub_phase && AUTOTUNE_SUB_PHASE_LABEL[st.sub_phase]) ||
       AUTOTUNE_PHASE_LABEL[st.state] || st.state;
     note = 'Autotune: ' + phase + ' — ' + zoneName(st.zone) +
@@ -1715,7 +1715,7 @@ function renderChartMeta(mode, opts) {
       note += ' — dashed line previews the selected profile, 0–' +
         fmtTick(opts.planMaxT) + ', not started';
     }
-    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (0°C)', true));
+    if (opts.freezingShown) items.push(chartLegendItem(opts.faultColor || '#b00', 'freezing (' + window.kcUnit.fmt(0, 0).replace(' ', '') + ')', true));
   }
   document.getElementById('chartAxisNote').textContent = note;
   document.getElementById('chartLegend').innerHTML = items.join('');
@@ -2681,8 +2681,8 @@ function formatRichLagDetail(z) {
     return name;
   }
   return name + ' &mdash; ' + fmtDuration(Math.round(z.heldS)) + ': ' +
-    Math.round(z.commandedRate) + '°C/hr commanded vs ' +
-    Math.round(z.achievedRate) + '°C/hr achieved';
+    Math.round(window.kcUnit.toDisplay(z.commandedRate, 'rate')) + ' ' + window.kcUnit.label() + '/hr commanded vs ' +
+    Math.round(window.kcUnit.toDisplay(z.achievedRate, 'rate')) + ' ' + window.kcUnit.label() + '/hr achieved';
 }
 
 function renderLagBanner(st, data) {
@@ -2720,7 +2720,7 @@ function renderLagBanner(st, data) {
   // target was still not reached. Absent or <= 0 renders nothing (older firmware, or no shortfall).
   var shortfallNote = '';
   if (st && typeof st.target_shortfall_c === 'number' && st.target_shortfall_c > 0) {
-    shortfallNote = ' Target not reached by ' + Math.round(st.target_shortfall_c * 10) / 10 + '&deg;C.';
+    shortfallNote = ' Target not reached by ' + window.kcUnit.fmt(st.target_shortfall_c, 1, 'delta') + '.';
   }
   el.innerHTML = '<div class="banner lag"><h3>Kiln is falling behind schedule</h3>' +
     '<div class="row"><span>' + items.join('; ') + '</span></div>' +
@@ -2994,11 +2994,17 @@ function limitBodyHtml(summary) {
               'until a ceiling is set on the Thermocouples &amp; Zones page.</li>';
       return;
     }
-    var unit = it.kind === 'temp' ? 'C' : 'C/hr';
+    // Limits are C in the data: targets/limits are absolute temperatures, the
+    // headroom margin a delta (no +32), ramp rates a rate; shown in the selected unit.
+    var isTemp = it.kind === 'temp';
+    var unit = isTemp ? ' ' + window.kcUnit.label() : ' ' + window.kcUnit.label() + '/hr';
+    var dTarget = window.kcUnit.toDisplay(it.target, isTemp ? 'abs' : 'rate');
+    var dLimit = window.kcUnit.toDisplay(it.limit, isTemp ? 'abs' : 'rate');
+    var dMargin = window.kcUnit.toDisplay(it.margin, isTemp ? 'delta' : 'rate');
     var what = it.kind === 'temp' ? 'target' : 'ramp rate';
-    html += '<li>Segment ' + it.n + ' (' + zoneLabel + '): ' + what + ' ' + it.target.toFixed(1) + unit +
-            ' vs limit ' + it.limit.toFixed(1) + unit + ' -- <b>' + LIMIT_LEVEL_LABEL[it.level] + '</b>' +
-            (it.margin >= 0 ? ' (' + it.margin.toFixed(1) + unit + ' headroom)' : '') + '.</li>';
+    html += '<li>Segment ' + it.n + ' (' + zoneLabel + '): ' + what + ' ' + dTarget.toFixed(1) + unit +
+            ' vs limit ' + dLimit.toFixed(1) + unit + ' -- <b>' + LIMIT_LEVEL_LABEL[it.level] + '</b>' +
+            (it.margin >= 0 ? ' (' + dMargin.toFixed(1) + unit + ' headroom)' : '') + '.</li>';
   });
   html += '</ul>';
   html += '<p class="msg">The profile is not being changed -- these limits are the zone\'s own configuration ' +

@@ -165,6 +165,13 @@ function escapeHtml(s) {
 // copy yet) makes every row 'future' -- there is no running index to freeze
 // against.
 // ---------------------------------------------------------------------------
+// A bound temperature input's value in C for the POST ('' when empty/invalid,
+// as the raw .value was); untouched boxes return the stored C exactly.
+function cInputVal(el, kind) {
+  var v = window.kcUnit.readInput(el, kind);
+  return isNaN(v) ? '' : Math.round(v * 1000) / 1000;
+}
+
 function segmentEditableState(index, editableFromSegment) {
   if (typeof editableFromSegment !== 'number' || editableFromSegment < 0) return 'future';
   if (index < editableFromSegment) return 'frozen';
@@ -174,10 +181,13 @@ function segmentEditableState(index, editableFromSegment) {
 
 function segFieldsHtml(seg, editable) {
   var dis = editable ? '' : ' disabled';
-  return '<div><label>Target &deg;C</label><input type="number" step="1" class="s-target" value="' +
-    (Number(seg.target_c) || 0) + '"' + dis + '></div>' +
-    '<div><label>Ramp &deg;C/hr (0=none)</label><input type="number" step="1" class="s-ramp" value="' +
-    (Number(seg.ramp_c_per_hr) || 0) + '"' + dis + '></div>' +
+  // Selected C/F unit (owner decision 2026-12-05): Target is an 'abs' input,
+  // Ramp a 'rate' input; the POST reads them back in C via readInput().
+  // .kc-ul labels are rewritten on kcunitchange (bottom of the script).
+  return '<div><label>Target <span class="kc-ul" data-ukind="abs">' + window.kcUnit.label() + '</span></label><input type="number" step="1" class="s-target"' +
+    window.kcUnit.inputAttrs(Number(seg.target_c) || 0, 'abs') + dis + '></div>' +
+    '<div><label>Ramp <span class="kc-ul" data-ukind="rate">' + window.kcUnit.label() + '/hr</span> (0=none)</label><input type="number" step="1" class="s-ramp"' +
+    window.kcUnit.inputAttrs(Number(seg.ramp_c_per_hr) || 0, 'rate') + dis + '></div>' +
     '<div><label>Dwell min</label><input type="number" step="1" class="s-dwell" value="' +
     (Number(seg.dwell_min) || 0) + '"' + dis + '></div>';
 }
@@ -247,8 +257,8 @@ function collectSegmentParams(originalSegments) {
     var targetEl = row.querySelector('.s-target');
     var rampEl = row.querySelector('.s-ramp');
     var dwellEl = row.querySelector('.s-dwell');
-    params.push('seg' + i + '_target=' + (targetEl ? targetEl.value : (orig.target_c || 0)));
-    params.push('seg' + i + '_ramp=' + (rampEl ? rampEl.value : (orig.ramp_c_per_hr || 0)));
+    params.push('seg' + i + '_target=' + (targetEl ? cInputVal(targetEl, 'abs') : (orig.target_c || 0)));
+    params.push('seg' + i + '_ramp=' + (rampEl ? cInputVal(rampEl, 'rate') : (orig.ramp_c_per_hr || 0)));
     params.push('seg' + i + '_dwell=' + (dwellEl ? dwellEl.value : (orig.dwell_min || 0)));
   });
   return params;
@@ -271,6 +281,11 @@ function readJsonResult(r) {
 // working copy is (re)loaded, saved, or decided.
 var dirty = false;
 var editSeq = 0; // bumped by every real edit; a save only clears edits made before it was sent
+window.addEventListener('kcunitchange', function () {
+  document.querySelectorAll('.kc-ul').forEach(function (el) {
+    el.textContent = window.kcUnit.label() + (el.getAttribute('data-ukind') === 'rate' ? '/hr' : '');
+  });
+});
 document.getElementById('segments').addEventListener('input', function () { dirty = true; editSeq++; });
 window.addEventListener('beforeunload', function (e) {
   if (!dirty) return undefined;

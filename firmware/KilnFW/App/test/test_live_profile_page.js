@@ -58,6 +58,7 @@ function assert(cond, label) {
 
 const CODE =
   extractRange('function escapeHtml(s) {', '}') + '\n' +
+  extractRange('function cInputVal(el, kind) {', '}') + '\n' +
   extractRange('function segmentEditableState(index, editableFromSegment) {', '}') + '\n' +
   extractRange('function segFieldsHtml(seg, editable) {', '}') + '\n' +
   extractRange('function buildSegmentRow(seg, index, editableFromSegment) {', '}') + '\n' +
@@ -91,7 +92,7 @@ function makeFakeElement(tag) {
   };
 }
 
-function makeContext(rows) {
+function makeContext(rows, unit) {
   const segmentsEl = makeFakeElement('div');
   segmentsEl.querySelectorAll = function (sel) {
     if (sel === '.seg') return rows || [];
@@ -103,7 +104,7 @@ function makeContext(rows) {
   };
   const context = {
     document: document,
-    window: { kcEscapeHtml: (s) => String(s) },
+    window: { kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) },
     console: console,
   };
   vm.createContext(context);
@@ -185,9 +186,9 @@ function mkIo(target, state, blocking, leave, dwell) {
   const frozenRow = {
     dataset: { index: '0', kind: '0' },
     querySelector: function (sel) {
-      if (sel === '.s-target') return { value: '900' }; // disabled input, unedited value
-      if (sel === '.s-ramp') return { value: '0' };
-      if (sel === '.s-dwell') return { value: '10' };
+      if (sel === '.s-target') return { value: '900', getAttribute: () => null }; // disabled input, unedited value
+      if (sel === '.s-ramp') return { value: '0', getAttribute: () => null };
+      if (sel === '.s-dwell') return { value: '10', getAttribute: () => null };
       return null;
     },
   };
@@ -202,9 +203,9 @@ function mkIo(target, state, blocking, leave, dwell) {
   const editedRow = {
     dataset: { index: '2', kind: '0' },
     querySelector: function (sel) {
-      if (sel === '.s-target') return { value: '1200' };
-      if (sel === '.s-ramp') return { value: '60' };
-      if (sel === '.s-dwell') return { value: '0' };
+      if (sel === '.s-target') return { value: '1200', getAttribute: () => null };
+      if (sel === '.s-ramp') return { value: '60', getAttribute: () => null };
+      if (sel === '.s-dwell') return { value: '0', getAttribute: () => null };
       return null;
     },
   };

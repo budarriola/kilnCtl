@@ -63,6 +63,7 @@ function boot(file, marker, routes, extraOpts) {
     kcIsAuthCancelled: () => false,
     kcConfirm: () => Promise.resolve(true),
     kcEscapeHtml: (s) => String(s),
+    kcUnit: require('./_kcunit_loader.js').loadKcUnit(),
     matchMedia: () => ({ matches: false }),
     window: undefined,
   }, extraOpts && extraOpts.extra);
@@ -154,7 +155,7 @@ function boot(file, marker, routes, extraOpts) {
       '/api/profile': (init) => jsonResp({ ok: true, id: 3 }),
     }, { groups: { '.pzone-cb': [{ checked: true, value: '0' }] }, selectors: { details: makeEl('details') } });
     await flush();
-    const v = (x) => ({ value: x, checked: false });
+    const v = (x) => ({ value: x, checked: false, getAttribute: () => null });
     const rowEl = makeEl('row', { '.seg-kind': v('0'), '.s-target': v('100'), '.s-ramp': v('50'), '.s-dwell': v('10') });
     r.els.segments.querySelectorAll = (sel) => (sel === '.seg' ? [rowEl] : []);
     ok(r.hasGuard(), 'profiles: exactly one beforeunload guard registered');
@@ -250,7 +251,7 @@ function boot(file, marker, routes, extraOpts) {
   {
     for (const mode of ['fail', 'inflight']) {
       let release = null;
-      const v = (x) => ({ value: x, checked: false });
+      const v = (x) => ({ value: x, checked: false, getAttribute: () => null });
       const r = boot('profiles_page.html', 'function resetEditor', {
         '/api/profile': () => (mode === 'fail'
           ? { ok: false, status: 500, json: () => Promise.resolve({}), text: () => Promise.resolve('boom') }
