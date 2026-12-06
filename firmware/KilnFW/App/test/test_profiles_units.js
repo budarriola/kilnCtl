@@ -11,10 +11,10 @@ const { resolveDriversDir, resolveDriverFile } = require('./_drivers_layout.js')
 const { runPageScript, flush, makeEl } = require('./_page_vm.js');
 const { loadKcUnit } = require('./_kcunit_loader.js');
 const dir = resolveDriversDir(__dirname);
-const rd = (f) => fs.readFileSync(resolveDriverFile(dir, f), 'utf8');
+const rd = (f) => fs.readFileSync(resolveDriverFile(dir, f), 'utf8').replace(/\r\n/g, '\n');
 let failed = 0;
 function ok(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
-process.on('unhandledRejection', () => {});
+process.on('unhandledRejection', (e) => { console.log('FAIL: unhandled ' + (e && e.stack || e)); process.exit(1); });
 
 /* A fake <input> built from the page's own rendered HTML for class `cls`. */
 function inputFrom(html, cls) {
@@ -37,6 +37,7 @@ const anySel = new Proxy({}, { get: (t, k) => (k === 'details' ? detailsEl : nul
       kcIsAuthCancelled: () => false, fetch: () => Promise.resolve(jsonResp({})) },
   });
   await flush(5);
+  els.segments.children = [];
 
   /* --- segment fields: Target abs (+32), Ramp rate (x9/5, no +32) --- */
   const html = p.rampFieldsHtml({ target_c: 1000, ramp_c_per_hr: 100, dwell_min: 5 });
