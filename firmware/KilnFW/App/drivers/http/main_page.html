@@ -1214,13 +1214,13 @@ function renderChannels(data, st) {
   el.innerHTML = '';
   var chRows = [];
   data.channels.forEach(function (ch) {
+    // Channel not assigned to any zone (owner 2026-11-28): unused, not a fault.
+    // Owner 2026-12-05: unassigned channels do not appear on the dashboard at all.
+    if (ch.unassigned) return;
     const div = document.createElement('div');
     div.className = 'card';
     let detail;
-    if (ch.unassigned) {
-      // Channel not assigned to any zone (owner 2026-11-28): unused, not a fault.
-      detail = '<span class="stale">unused (not assigned to a zone)</span>';
-    } else if (ch.spi_failed) {
+    if (ch.spi_failed) {
       // Not a reading at all (the transport failed), so no kc-live-value --
       // dimming a "SPI read failed" fault label on disconnect would suggest
       // the fault itself might be stale/wrong, when it is exactly as current
@@ -3322,7 +3322,9 @@ function setupChart() {
 function drawIdleDots(data) {
   var g = setupChart();
   if (!g) return;
-  var channels = (data && data.thermo_ready) ? (data.channels || []) : [];
+  // Unassigned channels are not shown anywhere on the dashboard (owner 2026-12-05).
+  var channels = ((data && data.thermo_ready) ? (data.channels || []) : [])
+    .filter(function (c) { return !c.unassigned; });
   var vals = channels.filter(function (c) { return c.valid && !c.spi_failed; })
                      .map(function (c) { return c.temp_c; });
 
@@ -3842,7 +3844,7 @@ function sampleAutotuneZoneTemps(data) {
   if (t === null) return;
   var testedZone = lastAutotuneStatus.zone;
   data.channels.forEach(function (ch) {
-    if (!ch.valid || ch.spi_failed || ch.channel === testedZone) return;
+    if (ch.unassigned || !ch.valid || ch.spi_failed || ch.channel === testedZone) return;
     var arr = autotuneZoneSeries[ch.channel];
     if (!arr) { arr = autotuneZoneSeries[ch.channel] = []; }
     var last = arr[arr.length - 1];
@@ -3966,7 +3968,7 @@ function sampleFiringZoneTemps(data, st) {
   var repZone = zoneMaskLowestBit(st.zone_mask);
   var t = st.total_elapsed_s || 0;
   data.channels.forEach(function (ch) {
-    if (!ch.valid || ch.spi_failed || ch.channel === repZone) return;
+    if (ch.unassigned || !ch.valid || ch.spi_failed || ch.channel === repZone) return;
     var arr = firingZoneSeries[ch.channel];
     if (!arr) { arr = firingZoneSeries[ch.channel] = []; }
     var last = arr[arr.length - 1];

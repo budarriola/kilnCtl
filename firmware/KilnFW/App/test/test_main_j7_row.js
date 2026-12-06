@@ -57,7 +57,7 @@ assert(rz.length === 1 && /R1: ON/.test(rz[0].innerHTML) && !/R0/.test(rz[0].inn
 const dz = run([{ thermo_mask: 8, relay_mask: 2 }], { safety_temp_c: 412.3, relays: [{ relay: 2, on: false }] }, { state: 'running', zones: [{ zone: 0, duty: 0.5 }] });
 assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 row shows duty and relay off');
 // Item 3 with the live bench data: channel 0 is assigned to no zone (masks 4, 8, 2), valid=false,
-// fault_status=65, stale -- it must render neutral "unused", never as a red fault.
+// fault_status=65, stale -- it must not render at all (owner 2026-12-05), never as a red fault.
 {
   const els = {};
   const mk = () => ({ className: '', innerHTML: '', children: [], appendChild(c) { this.children.push(c); }, addEventListener() {}, dataset: {} });
@@ -80,12 +80,22 @@ assert(/duty 50%/.test(dz[0].innerHTML) && /R1: off/.test(dz[0].innerHTML), 'J7 
   try { vm.runInContext('renderChannels(data, null)', ctx); } catch (e) { err = e; }
   const kids = (els.channels && els.channels.children) || [];
   assert(!err && kids.length >= 2, 'renderChannels runs on the live-shaped data' + (err ? ': ' + err.message : ''));
-  const c0 = (kids.filter((k) => /Channel 0/.test(k.innerHTML))[0] || {}).innerHTML || '';
-  assert(/unused/.test(c0) && !/class="fault"/.test(c0), 'unassigned channel 0 renders as unused, not a fault');
-  // Owner 2026-11-29: rows follow the zones page order (zone index), J7 in its own slot, unassigned last.
-  // Bench: Zone 1 = TC2, Zone 2 = J7, Zone 3 = TC1, TC0 unassigned.
+  // Owner 2026-11-29: rows follow the zones page order (zone index), J7 in its own slot.
+  // Bench: Zone 1 = TC2, Zone 2 = J7, Zone 3 = TC1, TC0 unassigned (owner 2026-12-05: not shown).
   const order = kids.map((k) => (/Zone \d|Channel \d/.exec(k.innerHTML.replace(/title="[^"]*"/g, "")) || ['?'])[0]).join(',');
-  assert(order === 'Zone 1,Zone 2,Zone 3,Channel 0', 'dashboard rows in zone order, unassigned last (got ' + order + ')');
+  assert(order === 'Zone 1,Zone 2,Zone 3', 'dashboard rows in zone order, no unassigned row (got ' + order + ')');
+  // Owner 2026-12-05: an unassigned channel is not shown on the dashboard at all (no card,
+  // no "unused" placeholder, no fault), while the assigned channel 1 still renders.
+  const all = kids.map((k) => k.innerHTML).join('\n');
+  assert(!/Channel 0/.test(all) && !/unused/.test(all) && !/class="fault"/.test(all), 'unassigned channel 0 is not rendered');
+  assert(/Zone 3/.test(all) && /250\.0C/.test(all), 'assigned channel 1 still renders as its zone');
+}
+// Owner 2026-12-05: the idle chart, autotune and firing series skip unassigned channels too.
+{
+  const ds = extractFunction(SRC, 'drawIdleDots');
+  assert(/!c\.unassigned/.test(ds), 'drawIdleDots filters out unassigned channels');
+  const n = (SRC.match(/ch\.unassigned \|\| !ch\.valid/g) || []).length;
+  assert(n === 2, 'autotune and firing per-zone series skip unassigned channels (found ' + n + ')');
 }
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed) { console.log('Failures: ' + failures.join(', ')); process.exit(1); }
