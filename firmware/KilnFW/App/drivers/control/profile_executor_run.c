@@ -749,6 +749,16 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
+    /* A finished firing is recorded on the tick AFTER it ends (up to one tick period) and then saved outside
+     * the lock. Starting inside that window would wipe the per-run fields the record and adaptive tune still
+     * read (or skip the record entirely), so refuse until it is saved. Before done_snap: nothing to restore.
+     * (FAULTED is refused above until acknowledged; the acknowledging halt path finalizes it.) */
+    if (s_exec.run_end_busy || (s_exec.state == PROFILE_EXEC_DONE && !s_exec.fs_persisted)) {
+        xSemaphoreGive(s_exec.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "the last firing is still being saved -- try again in a few seconds");
+        return false;
+    }
+
     if (s_exec.state == PROFILE_EXEC_DONE) {
         done_snap = heap_caps_malloc(sizeof(s_exec), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         /* LOW-C: PSRAM only. An internal-RAM fallback could breach the 8 KB internal heap floor. */

@@ -862,6 +862,14 @@ typedef struct {
      * never produced a single tick of data. Reset false at profile_executor_
      * run(). */
     bool fs_persisted;
+    /* True from the moment a finished run's record is built (under the lock)
+     * until its trace flush, firing-stats persist and adaptive_tune_run_end()
+     * (all outside the lock) are done. profile_executor_run() refuses while it
+     * is set, and while a DONE run is not yet finalized: a start in that
+     * window would reset the per-run fields (stretch_total_s, finish_short_run,
+     * zone accumulators) that the run-end path still reads for the finished
+     * firing, or skip that firing's record entirely. */
+    bool run_end_busy;
 
     bool ramp_lock_held;
     uint8_t ramp_lock_lagging_mask;

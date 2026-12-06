@@ -496,12 +496,16 @@ static void test_register_fail_safe_to_format(void)
     TEST_CHECK(cfg_fs_mount_format_ever_started() && !cfg_fs_mount_format_confirmation_pending(),
                "garbage with no superblock is safe to format");
 
-    // elapsed while running = now - start (start_us is 0 until the task runs).
+    // elapsed while running = now - start. start_us is stamped by start_deferred_auto_format() itself, not by
+    // the low-priority task: boot uptime before the start (30 s here) must never show up as format time, even
+    // when GET /api/cfgfs lands before the task first runs.
     reset_all();
     s_register_result = ESP_ERR_INVALID_STATE;
+    fake_time_advance_ms(30000);
     (void)cfg_fs_mount_device();
     fake_time_advance_ms(1500);
-    TEST_CHECK(cfg_fs_mount_format_elapsed_ms() == 1500, "elapsed while in progress tracks the live clock");
+    TEST_CHECK(cfg_fs_mount_format_elapsed_ms() == 1500,
+               "elapsed while in progress counts from the start, not from boot (task not run yet)");
 
     // xTaskCreate failure.
     reset_all();
@@ -578,6 +582,7 @@ static void test_auto_format_task(void)
     s_auto_format_in_progress = true;
     s_dispatch_advance_ms = 250;
     fake_time_advance_ms(10);
+    s_auto_format_start_us = hal_time_now_us(); /* stamped by start_deferred_auto_format(), not the task */
     cfg_fs_auto_format_task(NULL);
     TEST_CHECK(cfg_fs_mount_format_result() == ESP_OK, "success result is ESP_OK");
     TEST_CHECK(cfg_fs_mount_format_completed() && !cfg_fs_mount_format_in_progress(), "success: completed");

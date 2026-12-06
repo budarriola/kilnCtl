@@ -4030,6 +4030,37 @@ static void test_run_refused_from_done_leaves_done_state_untouched(void)
     s_test_profiles_http_get_ok = false;
     s_test_zones_config_valid = false;
 }
+// Review 2026-12-05: a finished run is recorded on the tick AFTER it ends and saved outside s_exec.lock. A start
+// inside that window reset stretch_total_s / finish_short_run / the zone accumulators the run end still reads
+// (adaptive tune trained on the wrong run) or skipped the finished firing's record entirely.
+static void test_run_refused_while_last_firing_is_being_saved(void)
+{
+    char err[160];
+    TEST_SECTION("run-end window -- DONE but not yet finalized refuses and leaves the finished run untouched");
+    med2_arrange_done();
+    s_exec.fs_persisted = false;
+    err[0] = '\0';
+    bool ok = profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(!ok, "start refused while the DONE run is not yet recorded");
+    TEST_CHECK(strstr(err, "still being saved") != NULL, "refusal says the last firing is still being saved");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE && s_exec.profile_id == 7 && !s_exec.fs_persisted &&
+                   s_exec.total_elapsed_s == 1234.0f && s_exec.zones[1].active,
+               "the unrecorded DONE run is left for the tick loop to record");
+
+    TEST_SECTION("run-end window -- record built, save still running (run_end_busy) refuses even from IDLE");
+    med2_arrange_done();
+    s_exec.state = PROFILE_EXEC_IDLE;
+    s_exec.run_end_busy = true;
+    err[0] = '\0';
+    ok = profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(!ok && strstr(err, "still being saved") != NULL, "start refused while the run-end save is running");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && s_exec.run_end_busy, "refusal changes nothing");
+
+    s_exec.run_end_busy = false;
+    s_exec.state = PROFILE_EXEC_IDLE;
+    s_test_profiles_http_get_ok = false;
+    s_test_zones_config_valid = false;
+}
 // MED-A / MED-2 table: every late refusal site, from DONE and from a warm start with a skipped RELAY_IO ON.
 typedef struct {
     const char *name;
@@ -14036,6 +14067,7 @@ void run_test_profile_executor_prestart(void)
     test_run_refuses_when_zones_config_changes_during_start();
     test_run_refuses_when_factory_reset_in_flight();
     test_run_refused_from_done_leaves_done_state_untouched();
+    test_run_refused_while_last_firing_is_being_saved();
     test_med2_restore_at_every_refusal_site();
     test_apply_relay_samples_epoch_before_gate();
     test_med_a_refused_warm_start_leaves_relay_off_and_unclaimed();

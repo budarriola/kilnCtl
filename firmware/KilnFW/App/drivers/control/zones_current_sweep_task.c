@@ -2749,6 +2749,10 @@ zone_sweep_refusal_t zones_current_sweep_start(void)
     s_sweep.i_normal_pushed_mask = 0;
     s_sweep.i_normal_reason[0] = '\0';
     s_sweep.summed_unmeasured_mask = 0;
+    /* Written only when a sweep succeeds: without this a failed or aborted sweep
+     * would still report the previous sweep's nameplate advisory. */
+    s_sweep.nameplate_mismatch_mask = 0;
+    s_sweep.nameplate_reason[0] = '\0';
 
     dram_watch_log_task("zone_sweep", "before-create");
     BaseType_t created = dram_watch_task_after(

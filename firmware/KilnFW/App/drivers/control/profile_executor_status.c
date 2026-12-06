@@ -115,6 +115,9 @@ void profile_executor_halt(void)
     s_exec.fault_reason[0] = '\0';
     s_exec.pause_reason[0] = '\0';
     s_exec.fault_guard = THERMAL_GUARD_TRIP_NONE;
+    if (fs_need_persist) {
+        s_exec.run_end_busy = true; /* profile_executor_run() refuses until the run-end work below is done */
+    }
     xSemaphoreGive(s_exec.lock);
 
     if (fs_need_persist) {
@@ -128,6 +131,9 @@ void profile_executor_halt(void)
          * line is not reached at all -- see firing_stats_maybe_finalize()'s
          * fs_persisted guard). Never "true" from this call site. */
         adaptive_tune_run_end(&fs_rec, false);
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        s_exec.run_end_busy = false;
+        xSemaphoreGive(s_exec.lock);
     }
 
     /* An operator halt is a CLEAN end -- that is the whole point of recording

@@ -833,6 +833,11 @@ void executor_task_entry(void *arg)
                 fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
                 at_clean_run = (s_exec.state == PROFILE_EXEC_DONE);
             }
+            /* Set under the lock in the same section that built the record: profile_executor_run()
+             * refuses until the run-end work below has finished with this firing's fields. */
+            if (fs_need_persist) {
+                s_exec.run_end_busy = true;
+            }
             xSemaphoreGive(s_exec.lock);
             if (fs_need_persist) {
                 firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
@@ -844,6 +849,9 @@ void executor_task_entry(void *arg)
                  * that makes a mid-firing gain bump structurally
                  * impossible -- see adaptive_tune.c's top comment. */
                 adaptive_tune_run_end(&fs_rec, at_clean_run);
+                xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+                s_exec.run_end_busy = false;
+                xSemaphoreGive(s_exec.lock);
             }
             continue;
         }

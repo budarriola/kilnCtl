@@ -14158,8 +14158,14 @@ static void test_zones_current_sweep_start_wired_refusals(void)
     reset_sweep_state_for_test();
     s_zones_config_valid = true;
     s_zones.cfg.thermo_count = 1; s_zones.cfg.zones[0].thermo_mask = 1;
+    // Review 2026-12-05: the nameplate advisory is written only on success, so a previous sweep's value must
+    // be cleared at start or a failed/aborted sweep reports it as its own.
+    s_sweep.nameplate_mismatch_mask = 0x05;
+    strcpy((char *)s_sweep.nameplate_reason, "zone 0: stale advisory from the previous sweep");
     TEST_CHECK(zones_current_sweep_start() == ZONE_SWEEP_REFUSE_OK, "every refusal cleared -> starts cleanly");
     TEST_CHECK(s_sweep.active, "a started sweep is marked active");
+    TEST_CHECK(s_sweep.nameplate_mismatch_mask == 0 && s_sweep.nameplate_reason[0] == '\0',
+               "a new sweep clears the previous sweep's nameplate advisory");
 
     // And a second start while the first is still (per s_sweep.active)
     // running must be refused -- proves ALREADY_RUNNING really is checked
