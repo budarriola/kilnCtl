@@ -76,5 +76,96 @@ u.set('c');
 ok(dsb.fmtDeltaC(10) === '+10.0 °C', 'Celsius delta is unscaled');
 ok(dsb.fmtDeltaC(NaN) === 'n/a', 'NaN delta is n/a');
 
+// ---- Inputs in the selected unit (owner 2026-12-05: unit used everywhere) ----
+// Minimal element stand-in: value + attributes, all readInput/bindInput use.
+function El(attrs) {
+  this.attrs = {};
+  this.value = '';
+  for (const k in (attrs || {})) this.attrs[k] = attrs[k];
+  if ('value' in this.attrs) { this.value = this.attrs.value; delete this.attrs.value; }
+}
+El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+function parseAttrs(s) {
+  const o = {};
+  s.replace(/([a-z-]+)="([^"]*)"/g, (m, k, v) => { o[k] = v.replace(/&quot;/g, '"').replace(/&amp;/g, '&'); });
+  return o;
+}
+const NB = ' ';
+
+u.set('f');
+ok(near(u.toDisplay(-1, 'delta'), -1.8) && near(u.toDisplay(2, 'delta'), 3.6), 'delta: -1 C = -1.8 F, 2 C = 3.6 F (no +32)');
+ok(near(u.toDisplay(100, 'rate'), 180), 'rate: 100 C/hr = 180 F/hr (no +32)');
+ok(near(u.toDisplay(100, 'abs'), 212) && near(u.toDisplay(100), 212), 'abs is the default kind');
+ok(near(u.fromDisplay(212, 'abs'), 100) && near(u.fromDisplay(3.6, 'delta'), 2) && near(u.fromDisplay(180, 'rate'), 100),
+  'fromDisplay inverts each kind');
+ok(near(u.fromDisplay(2, 'delta'), 10 / 9), 'typing a 2 F offset stores 1.111 C, not 2 C');
+ok(isNaN(u.fromDisplay('', 'abs')) && isNaN(u.fromDisplay(null)), 'fromDisplay of nothing is NaN');
+ok(u.fmt(-1, 1, 'delta') === '-1.8' + NB + '°F', 'fmt of a delta has no +32 (got "' + u.fmt(-1, 1, 'delta') + '")');
+ok(u.inputText(1060) === '1940' && u.inputText(-1, 'delta') === '-1.8' && u.inputText(33.3, 'rate') === '59.94',
+  'inputText: 1940, -1.8, 59.94 (got ' + u.inputText(1060) + ', ' + u.inputText(-1, 'delta') + ', ' + u.inputText(33.3, 'rate') + ')');
+ok(u.inputText(null) === '' && u.inputText(NaN, 'delta') === '', 'inputText of nothing is an empty box');
+
+// Untouched box posts the stored C exactly, even when the F text is rounded.
+let a = parseAttrs(u.inputAttrs(1 / 3, 'delta'));
+let e = new El(a);
+ok(a['data-tkind'] === 'delta' && a['data-tunit'] === 'f' && e.value === '0.6', 'inputAttrs: value in F, kind and unit recorded (value "' + e.value + '")');
+ok(u.readInput(e) === 1 / 3, 'untouched input reads back the raw C exactly, no round-trip drift');
+e.value = '3.6';
+ok(near(u.readInput(e), 2), 'edited delta input: 3.6 F reads as 2 C');
+e = new El(parseAttrs(u.inputAttrs(1000, 'abs')));
+e.value = '212';
+ok(near(u.readInput(e), 100), 'edited abs input: 212 F reads as 100 C');
+e.value = '';
+ok(isNaN(u.readInput(e)), 'emptied input reads NaN');
+e.value = 'abc';
+ok(isNaN(u.readInput(e)), 'non-number input reads NaN');
+e = new El(parseAttrs(u.inputAttrs(null, 'abs')));
+ok(e.value === '' && e.getAttribute('data-raw') === null, 'missing C renders an empty box with no data-raw');
+e.value = '32';
+ok(near(u.readInput(e), 0), 'typed into an empty F box: 32 F reads as 0 C');
+ok(near(u.readInput(e, 'delta'), 32 * 5 / 9), 'explicit kind overrides data-tkind');
+
+// A box keeps the unit it was SHOWN in, whatever the selected unit is at Save.
+e = new El(parseAttrs(u.inputAttrs(null, 'abs', 'c')));
+u.set('f');
+e.value = '100';
+ok(near(u.readInput(e), 100), 'box rendered in C, unit since switched to F: typed 100 still means 100 C');
+
+// bindInput (DOM-built inputs) records the same attributes as inputAttrs.
+e = new El();
+u.bindInput(e, 2, 'delta');
+ok(e.value === '3.6' && e.getAttribute('data-tkind') === 'delta' && e.getAttribute('data-tunit') === 'f' && u.readInput(e) === 2,
+  'bindInput: shows 3.6 F, reads 2 C');
+u.bindInput(e, null, 'delta');
+ok(e.value === '' && e.getAttribute('data-raw') === null, 'bindInput of nothing clears data-raw');
+
+// convertInputs: untouched boxes keep raw C, edited ones carry their meaning.
+u.set('c');
+const e1 = new El(parseAttrs(u.inputAttrs(2, 'delta')));
+const e2 = new El(parseAttrs(u.inputAttrs(1000, 'abs')));
+e2.value = '500';
+const e3 = new El(parseAttrs(u.inputAttrs(null, 'rate')));
+const e4 = new El(parseAttrs(u.inputAttrs(1 / 3, 'abs')));
+const root = { querySelectorAll: () => [e1, e2, e3, e4] };
+u.set('f');
+u.convertInputs(root);
+ok(e1.value === '3.6' && e1.getAttribute('data-tunit') === 'f' && u.readInput(e1) === 2, 'convertInputs: untouched 2 C delta shows 3.6 F, reads 2 C');
+ok(e2.value === '932' && near(u.readInput(e2), 500), 'convertInputs: edited 500 C shows 932 F, reads 500 C');
+ok(e3.value === '' && e3.getAttribute('data-tunit') === 'f', 'convertInputs: empty box stays empty, unit tag updated');
+u.set('c');
+u.convertInputs(root);
+ok(u.readInput(e4) === 1 / 3 && e4.value === '0.333333', 'C->F->C on an untouched box keeps raw C exactly');
+ok(near(u.readInput(e2), 500), 'edited box survives F->C');
+u.set('f');
+ok(u.fmtRange(-50, 50, 'delta') === '-90 to 90' + NB + '°F', 'fmtRange in F for a delta (got "' + u.fmtRange(-50, 50, 'delta') + '")');
+u.set('c');
+ok(u.fmtRange(-50, 50, 'delta') === '-50 to 50' + NB + '°C', 'fmtRange in C');
+
+// The page-wide listener is registered right after the module.
+ok(/addEventListener\('kcunitchange', function \(\) \{ window\.kcUnit\.convertInputs\(\); \}\)/.test(APP),
+  'app.js converts bound inputs on every kcunitchange');
+
 console.log(failed ? failed + ' FAILED' : 'all passed');
 process.exit(failed ? 1 : 0);

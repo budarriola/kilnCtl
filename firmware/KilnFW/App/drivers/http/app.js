@@ -1436,13 +1436,27 @@
   // lives, and a page here reflects it rather than keeping its own
   // independent copy.
   //
-  // Conversion is display-only by construction: kcUnit.fmt()/toDisplay() take
-  // a Celsius number and hand back a STRING or NUMBER for reading, never
-  // something written into a form field's `value` or a POST body. Every
-  // input across every page (zones_page.html's maxtemp/mintemp, profiles
-  // segment targets, autotune setpoints, ...) still holds and sends whatever
-  // raw °C number it always did -- a setpoint posted in the wrong unit is a
-  // real hazard on a kiln, so this toggle touches rendered text only.
+  // Owner decision 2026-12-05: the selected unit is used EVERYWHERE, inputs
+  // included (it used to be display-only, with every input left in raw °C;
+  // an owner typing a 2 °C offset into a box on an °F kiln saw 3.6 °F).
+  // The board, its JSON API, backups and every POST body stay in °C: the
+  // conversion happens only between a page and the person using it.
+  //
+  // Three kinds of temperature number, the same three unit_pref.h's
+  // unit_pref_convert() uses for the LCD:
+  //   'abs'   a real temperature (reading, setpoint, limit): C*9/5+32
+  //   'delta' a difference (cal offset, margin, band, hysteresis): C*9/5
+  //   'rate'  a delta per time (°/hr, °/min): C*9/5
+  // A delta or rate converted with 'abs' gains a bogus +32, so a caller must
+  // always say which kind a number is.
+  //
+  // Inputs: render with inputAttrs(c, kind), read back with readInput(el).
+  // An input remembers the unit it was rendered in (data-tunit) and its raw
+  // °C value (data-raw): an untouched field posts the stored °C exactly (no
+  // C->F->C rounding drift), an edited one is converted from the unit it
+  // was SHOWN in -- never from whatever the unit is by the time Save is
+  // pressed. On a unit change, every such input on the page is converted in
+  // place (see the kcunitchange listener after this module).
   window.kcUnit = (function () {
     // In-memory cache of the device's last-known answer -- 'c' until the
     // first successful read, matching unit_pref.c's own shipped-default
@@ -1500,26 +1514,125 @@
         revert(prev);
       });
     }
-    // Celsius in, a plain number in the selected unit out. null/undefined/NaN
-    // pass through as null so callers can keep their own "n/a" handling.
-    function toDisplay(c) {
-      if (c === null || c === undefined || isNaN(c)) return null;
-      return get() === 'f' ? (c * 9 / 5 + 32) : c;
+    function isMissing(v) { return v === null || v === undefined || v === '' || isNaN(v); }
+    // Celsius -> `unit` ('c'/'f', default the selected one), by kind
+    // ('abs' default, 'delta', 'rate'). null/undefined/NaN pass through as
+    // null so callers can keep their own "n/a" handling.
+    function convert(c, kind, unit) {
+      if (isMissing(c)) return null;
+      c = Number(c);
+      if ((unit || get()) !== 'f') return c;
+      return kind === 'delta' || kind === 'rate' ? c * 9 / 5 : c * 9 / 5 + 32;
+    }
+    function toDisplay(c, kind) { return convert(c, kind); }
+    // Inverse: a number in `unit` (default the selected one) -> Celsius.
+    function fromDisplay(v, kind, unit) {
+      if (isMissing(v)) return NaN;
+      v = Number(v);
+      if ((unit || get()) !== 'f') return v;
+      return kind === 'delta' || kind === 'rate' ? v * 5 / 9 : (v - 32) * 5 / 9;
     }
     function label() { return get() === 'f' ? '°F' : '°C'; }
     // Format a Celsius value as a display string, e.g. "212.0 °F". Mirrors
     // the ".toFixed(1) + ' °C'" pattern every page used inline before this,
-    // so call sites are a near-mechanical swap.
-    function fmt(c, decimals) {
-      if (c === null || c === undefined || isNaN(c)) return 'n/a';
+    // so call sites are a near-mechanical swap. `kind` as convert().
+    function fmt(c, decimals, kind) {
+      if (isMissing(c)) return 'n/a';
       if (decimals === undefined) decimals = 1;
-      return toDisplay(c).toFixed(decimals) + ' ' + label();
+      return convert(c, kind).toFixed(decimals) + ' ' + label();
+    }
+    // The number an input box shows: 6 significant digits, trailing zeros
+    // dropped (same rule as the pages' kgR6), so -1 °C shows "-1.8" and
+    // 1060 °C shows "1940", not "1939.9999999".
+    function inputText(c, kind, unit) {
+      var d = convert(c, kind, unit);
+      return d === null ? '' : String(parseFloat(d.toPrecision(6)));
+    }
+    function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
+    // Attribute string for an <input type="number"> holding a Celsius value
+    // `c` of `kind`: ' value=".." data-tkind=".." data-tunit=".." data-raw=".."
+    // data-disp=".."'. A missing `c` renders an empty box (no data-raw).
+    function inputAttrs(c, kind, unit) {
+      kind = kind || 'abs';
+      unit = unit || get();
+      var t = inputText(c, kind, unit);
+      var s = ' value="' + escAttr(t) + '" data-tkind="' + kind + '" data-tunit="' + unit + '"';
+      if (!isMissing(c)) s += ' data-raw="' + escAttr(String(Number(c))) + '" data-disp="' + escAttr(t) + '"';
+      return s;
+    }
+    // Same as inputAttrs() for an element built with the DOM API.
+    function bindInput(el, c, kind, unit) {
+      kind = kind || 'abs';
+      unit = unit || get();
+      var t = inputText(c, kind, unit);
+      el.value = t;
+      el.setAttribute('data-tkind', kind);
+      el.setAttribute('data-tunit', unit);
+      if (isMissing(c)) {
+        el.removeAttribute('data-raw');
+        el.removeAttribute('data-disp');
+      } else {
+        el.setAttribute('data-raw', String(Number(c)));
+        el.setAttribute('data-disp', t);
+      }
+    }
+    // An input's value in Celsius. Untouched (still shows data-disp): the
+    // stored raw °C, exactly. Edited: converted from the unit the box was
+    // rendered in (data-tunit), never from whatever the unit is by the time
+    // Save is pressed. Empty or not a number: NaN, so the caller's own
+    // required/range check decides. `kind` overrides data-tkind.
+    function readInput(el, kind) {
+      if (!el) return NaN;
+      var raw = el.getAttribute('data-raw');
+      var v = String(el.value).trim();
+      if (raw !== null && v === el.getAttribute('data-disp')) return Number(raw);
+      if (v === '' || !isFinite(Number(v))) return NaN;
+      return fromDisplay(Number(v), kind || el.getAttribute('data-tkind') || 'abs',
+                         el.getAttribute('data-tunit') || 'c');
+    }
+    // Re-express every bound input under `root` (default document) in the
+    // selected unit, keeping what each one means in °C: an untouched box
+    // keeps its raw °C, an edited one carries its typed value across. An
+    // empty or invalid box only has its unit tag updated.
+    function convertInputs(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || !root.querySelectorAll) return;
+      var els = root.querySelectorAll('input[data-tkind]');
+      var unit = get();
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if ((el.getAttribute('data-tunit') || 'c') === unit) continue;
+        var kind = el.getAttribute('data-tkind') || 'abs';
+        var raw = el.getAttribute('data-raw');
+        var untouched = raw !== null && String(el.value).trim() === el.getAttribute('data-disp');
+        var c = readInput(el);
+        if (isNaN(c)) { el.setAttribute('data-tunit', unit); continue; }
+        if (untouched) {
+          bindInput(el, Number(raw), kind, unit);
+        } else {
+          el.value = inputText(c, kind, unit);
+          el.setAttribute('data-tunit', unit);
+          el.removeAttribute('data-raw');
+          el.removeAttribute('data-disp');
+        }
+      }
+    }
+    // "min to max <unit>" for a range check's message; both ends in Celsius.
+    function fmtRange(minC, maxC, kind) {
+      return inputText(minC, kind) + ' to ' + inputText(maxC, kind) + ' ' + label();
     }
     return {
-      get: get, set: set, toDisplay: toDisplay, label: label, fmt: fmt,
+      get: get, set: set, toDisplay: toDisplay, fromDisplay: fromDisplay, label: label, fmt: fmt,
+      inputText: inputText, inputAttrs: inputAttrs, bindInput: bindInput, readInput: readInput,
+      convertInputs: convertInputs, fmtRange: fmtRange,
       updateFromStatus: updateFromStatus,
     };
   })();
+  // A unit change (the settings toggle, a status poll, or the first
+  // /api/status read landing after a page already rendered its inputs in
+  // the °C default) converts every bound input in place, so what a box
+  // shows always matches the unit label beside it.
+  window.addEventListener('kcunitchange', function () { window.kcUnit.convertInputs(); });
 
   // The °C/°F toggle. Injected rather than written into twelve *_page.html
   // files -- same "app.js injects its own chrome" pattern used for the
