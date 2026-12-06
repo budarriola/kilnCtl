@@ -66,6 +66,7 @@ function boot(file, marker, routes, extraOpts) {
     kcUnit: require('./_kcunit_loader.js').loadKcUnit(),
     matchMedia: () => ({ matches: false }),
     window: undefined,
+    kcUnit: file === 'zones_page.html' ? require('./_kcunit_real.js').makeKcUnit('c') : undefined,
   }, extraOpts && extraOpts.extra);
   delete extra.window;
   const r = runPageScript(html, Object.assign({}, extraOpts, { extra }));

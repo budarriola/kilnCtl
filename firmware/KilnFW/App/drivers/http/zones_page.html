@@ -420,7 +420,7 @@ firing or autotune runs).</p>
 <div id="safetyWiring" class="hint"></div>
 
 <label>Safety processor ceiling (status)</label>
-<p class="hint">The safety processor's absolute temperature ceiling tracks your highest zone's max temp (+5&deg;C). If the safety processor can't be reached, a limit raise is refused rather than left unenforced.</p>
+<p class="hint">The safety processor's absolute temperature ceiling tracks your highest zone's max temp (+<span class="kgv" data-c="5" data-kind="delta" data-dec="0">5 &deg;C</span>). If the safety processor can't be reached, a limit raise is refused rather than left unenforced.</p>
 <div id="safetyCeiling" class="hint"></div>
 
 <div id="ctWarnings"></div>
@@ -454,8 +454,8 @@ firing or autotune runs).</p>
   <p class="hint">Enter your intended peak temperature and load below for a recommendation
   based on held-out test data where available.</p>
   <div class="card" id="tuningRecPanel">
-    <label>Intended peak temp (&deg;C):
-      <input type="number" id="tuningRecPeak" min="0" max="1400" step="1" placeholder="e.g. 1000"></label>
+    <label>Intended peak temp (<span class="kgu">&deg;C</span>):
+      <input type="number" id="tuningRecPeak" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" data-phc="1000" min="0" max="1400" step="1" placeholder="e.g. 1000"></label>
     <label style="margin-left:1em;">Load:
       <select id="tuningRecLoad">
         <option value="any">Unknown / not sure</option>
@@ -725,6 +725,56 @@ function kgR6(v) { if (v === undefined || v === null || v === '') return ''; var
 /* Lossless save: input shows kgR6(raw) but remembers the exact GET value; kgPost posts raw unless the user edited the field. */
 function kgRawAttrs(v) { return (v === undefined || v === null || !isFinite(Number(v))) ? '' : ' data-raw="' + String(v) + '" data-disp="' + kgR6(v) + '"'; }
 function kgPost(el) { var r = el.getAttribute('data-raw'); return (r !== null && el.value === el.getAttribute('data-disp')) ? r : el.value; }
+/* kg-units-begin
+   Owner decision 2026-12-05: every temperature, offset and rate on this page is shown and typed in the
+   selected C/F unit (window.kcUnit); the API, storage and every POST stay in C. kgT() renders a bound
+   input (value + data-raw so an untouched box posts the stored C exactly), kgPostC() reads it back in C (kgRawAttrs/kgPost above are the older raw-C helpers, kept
+   byte-identical to setup_wizard_page.html's copies for its drift pin),
+   kgU()/kgV() render unit text that kgApply() refreshes on kcunitchange. kind: 'abs' | 'delta' | 'rate'. */
+function kgRng(kind, mn, mx, st) {
+  var f = window.kcUnit.get() === 'f', s = '';
+  function d(v) { return String(parseFloat(Number(window.kcUnit.toDisplay(v, kind)).toPrecision(6))); }
+  if (mn != null) s += ' data-cmin="' + mn + '" min="' + d(mn) + '"';
+  if (mx != null) s += ' data-cmax="' + mx + '" max="' + d(mx) + '"';
+  if (st != null) s += ' data-cstep="' + st + '" step="' + (f ? 'any' : st) + '"';
+  return s;
+}
+function kgRangeTxt(a, b, kind) { return window.kcUnit.inputText(a, kind) + '-' + window.kcUnit.inputText(b, kind); }
+function kgT(c, kind, mn, mx, st) { return window.kcUnit.inputAttrs(c, kind) + kgRng(kind, mn, mx, st); }
+function kgU() { return '<span class="kgu">' + window.kcUnit.label() + '</span>'; }
+function kgV(c, kind, dec) {
+  return '<span class="kgv" data-c="' + c + '" data-kind="' + kind + '" data-dec="' + dec + '">' + window.kcUnit.fmt(c, dec, kind) + '</span>';
+}
+function kgPostC(el) {
+  var c = window.kcUnit.readInput(el);
+  return isNaN(c) ? el.value : String(parseFloat(c.toFixed(4)));
+}
+function kgApply(root) {
+  if (!window.kcUnit) return;
+  root = root || document;
+  var f = window.kcUnit.get() === 'f', i, el, kind;
+  var us = root.querySelectorAll('.kgu');
+  for (i = 0; i < us.length; i++) us[i].textContent = window.kcUnit.label();
+  var vs = root.querySelectorAll('.kgv');
+  for (i = 0; i < vs.length; i++) {
+    el = vs[i];
+    el.textContent = window.kcUnit.fmt(Number(el.getAttribute('data-c')), Number(el.getAttribute('data-dec')), el.getAttribute('data-kind'));
+  }
+  var rs = root.querySelectorAll('input[data-tkind]');
+  for (i = 0; i < rs.length; i++) {
+    el = rs[i]; kind = el.getAttribute('data-tkind');
+    ['min', 'max'].forEach(function (a) {
+      var c = el.getAttribute('data-c' + a);
+      if (c !== null) el.setAttribute(a, window.kcUnit.inputText(Number(c), kind));
+    });
+    var st = el.getAttribute('data-cstep');
+    if (st !== null) el.setAttribute('step', f ? 'any' : st);
+    var ph = el.getAttribute('data-phc');
+    if (ph !== null) el.setAttribute('placeholder', 'e.g. ' + window.kcUnit.inputText(Number(ph), kind));
+  }
+}
+/* kg-units-end */
+window.addEventListener('kcunitchange', function () { kgApply(document); });
 function kgEsc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -806,7 +856,7 @@ function kgChannelHealth(st, ch) {
   }
   if (!r.valid) return { state: 'bad', why: 'channel ' + ch + ' has no valid reading' };
   if (r.stale) return { state: 'warn', why: 'channel ' + ch + ' reading is stale (age ' + r.age_ms + ' ms)' };
-  return { state: 'ok', why: 'channel ' + ch + ' reads ' + r.temp_c + ' C' };
+  return { state: 'ok', why: 'channel ' + ch + ' reads ' + window.kcUnit.fmt(r.temp_c, 1) };
 }
 
 /* A clickable badge. Popup text travels in a data attribute so this stays
@@ -1269,7 +1319,7 @@ var FUZZY_RULE_TABLE_HTML =
 // wraps a key's text in the <details class="info"> disclosure; the field's
 // one-line label stays inline where it was.
 var INFO_HTML = {
-  coupling: '<p class="hint">Cross-zone coupling to feedforward: &deg;C per unit duty at the ' +
+  coupling: '<p class="hint">Cross-zone coupling to feedforward: ' + kgU() + ' per unit duty at the ' +
     'other zone\'s heater, measured, not a ratio -- 0 means no coupling measured/assumed. There ' +
     'is no per-pair autotune step yet, so this is an editable field: ' +
     'one number per other zone, diagonal omitted (self-gain is the identified plant model\'s job). ' +
@@ -1280,7 +1330,7 @@ var INFO_HTML = {
     '<p class="hint">Adjustment strength (0-100%) controls how far the fuzzy layer may move ' +
     'Kp/Ki/Kd away from the base gains above; 0 means the fuzzy layer has no effect and must ' +
     'reproduce the base gains exactly.</p>',
-  sanity: '<p class="hint">The dead-element check (&deg;C/min, 0 = firmware default 0.5). While ' +
+  sanity: '<p class="hint">The dead-element check (' + kgU() + '/min, 0 = firmware default 0.5). While ' +
     'the executor drives this zone below setpoint, its reading must rise at least this much per ' +
     'minute over the window below, or the zone trips as a detached thermocouple / dead element / ' +
     'open relay. Too HIGH false-trips a slow, well-insulated or lightly-loaded kiln that is ' +
@@ -1331,7 +1381,7 @@ var INFO_HTML = {
     'profile segment on the Profiles page, not here -- this page only sets what kind of device it ' +
     'is and its fail-safe/hysteresis/timing properties.</p>',
   couplingDiag: '<p class="hint">The coupling identification\'s own diagonal cell: this zone\'s ' +
-    'self-gain (&deg;C/duty), measured the same way the off-diagonal coupling cells above are, not ' +
+    'self-gain (' + kgU() + '/duty), measured the same way the off-diagonal coupling cells above are, not ' +
     'a ratio. 0 means unmeasured. This is a measured quantity like the coupling matrix -- omitting ' +
     'it from a save preserves its stored value, and it is never something one zone inherits from ' +
     'another\'s stored value.</p>',
@@ -1500,14 +1550,13 @@ function zoneBlock(z, i, relayCount, thermoCount) {
       if (cj === i) { continue; /* diagonal: not editable, always 0 -- model_k_dc's job */ }
       var cellVal = (z['coupling_c' + cj] != null) ? z['coupling_c' + cj] : 0;
       couplingHtml += '<div><label>from zone ' + (cj + 1) + '</label><input type="number" ' +
-        'class="couplingcell" data-neighbor="' + cj + '" min="0" step="0.01" value="' +
-        cellVal + '"></div>';
+        'class="couplingcell" data-neighbor="' + cj + '"' + kgT(cellVal, 'delta', 0, null, 0.01) + '></div>';
     }
     couplingHtml += '</div>';
   }
   var modelHtml = '<label>Identified plant model</label><p class="hint">' +
     (haveModel
-      ? 'K = ' + k.toFixed(1) + ' &deg;C/duty, tau = ' + tau.toFixed(0) + ' s, dead time = ' +
+      ? 'K = ' + window.kcUnit.toDisplay(k, 'delta').toFixed(1) + ' ' + kgU() + '/duty, tau = ' + tau.toFixed(0) + ' s, dead time = ' +
         dead.toFixed(0) + ' s'
       : 'not identified yet -- run Autotune below and accept the result') +
     '</p>';
@@ -1559,7 +1608,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     /* Calibration offset is per SENSOR and belongs to NO inheritance group
        (saveAll()'s own comment: "tc_type yes, cal offset no"), so it sits
        outside every frame and stays visible whatever the selects say. */
-    '<label>Calibration offset (&deg;C)</label><input type="number" step="0.1" class="cal"' + kgRawAttrs(z.cal_offset_c) + ' value="' + kgR6(z.cal_offset_c) + '">' +
+    '<label>Calibration offset (' + kgU() + ')</label><input type="number" class="cal"' + kgT(z.cal_offset_c, 'delta', null, null, 0.1) + '>' +
     /* Protection-tube lag tau: per SENSOR like the offset (applied after it,
        ESP control reading only), never mirrored. 0 = bare TC, off. min/max
        must match ZONE_TC_SHEATH_TAU_MIN_S/MAX_S (test_sheath_tau_client_bounds.py). */
@@ -1574,10 +1623,10 @@ function zoneBlock(z, i, relayCount, thermoCount) {
        above: it is per-zone and measured, never something one zone should
        copy from another's stored value via a group-inherit select. */
     '<details class="diaggain"><summary class="groupFrameTitle">Coupling diagnostic gain</summary>' +
-      '<label>Diagonal coupling gain (&deg;C/duty, measured) ' +
+      '<label>Diagonal coupling gain (' + kgU() + '/duty, measured) ' +
       infoDetailsHtml('couplingDiag', 'coupling diagnostic gain') +
       '</label>' +
-      '<input type="number" step="0.01" min="0" max="5000" class="couplingdiag" value="' + (z.coupling_diag_k_dc || 0) + '">' +
+      '<input type="number" class="couplingdiag"' + kgT(z.coupling_diag_k_dc || 0, 'delta', 0, 5000, 0.01) + '>' +
     '</details>' +
     /* Five controller bands/shaping fields, none of them guards despite
        sitting near the guards group in the C source's ZONES_CFG_VERSION
@@ -1592,17 +1641,17 @@ function zoneBlock(z, i, relayCount, thermoCount) {
       '<div class="row2">' +
         '<div><label>Ease-off window mult. (0.1-10, 0 = default)</label>' +
         '<input type="number" step="0.1" min="0" max="10" class="easeoffmult" value="' + (z.ease_off_window_mult || 0) + '"></div>' +
-        '<div><label>Approach-rate cap (&deg;C/hr, 1-1000, 0 = uncapped)</label>' +
-        '<input type="number" step="1" min="0" max="1000" class="approachratecap" value="' + (z.approach_rate_cap_c_per_hr || 0) + '"></div>' +
+        '<div><label>Approach-rate cap (' + kgU() + '/hr, ' + kgRangeTxt(1, 1000, 'rate') + ', 0 = uncapped)</label>' +
+        '<input type="number" class="approachratecap"' + kgT(z.approach_rate_cap_c_per_hr || 0, 'rate', 0, 1000, 1) + '></div>' +
       '</div>' +
       '<div class="row2">' +
-        '<div><label>Fuzzy error band (&deg;C, 1-100, 0 = default)</label>' +
-        '<input type="number" step="1" min="0" max="100" class="errorband" value="' + (z.error_band_c || 0) + '"></div>' +
-        '<div><label>Fuzzy rate band (&deg;C/s, 0.01-5, 0 = default)</label>' +
-        '<input type="number" step="0.01" min="0" max="5" class="rateband" value="' + (z.rate_band_c_per_s || 0) + '"></div>' +
+        '<div><label>Fuzzy error band (' + kgU() + ', ' + kgRangeTxt(1, 100, 'delta') + ', 0 = default)</label>' +
+        '<input type="number" class="errorband"' + kgT(z.error_band_c || 0, 'delta', 0, 100, 1) + '></div>' +
+        '<div><label>Fuzzy rate band (' + kgU() + '/s, ' + kgRangeTxt(0.01, 5, 'rate') + ', 0 = default)</label>' +
+        '<input type="number" class="rateband"' + kgT(z.rate_band_c_per_s || 0, 'rate', 0, 5, 0.01) + '></div>' +
       '</div>' +
-      '<label>Guard 1 progress/arrival band (&deg;C, 0.5-20, 0 = default)</label>' +
-      '<input type="number" step="0.1" min="0" max="20" class="progressband" value="' + (z.progress_band_c || 0) + '">' +
+      '<label>Guard 1 progress/arrival band (' + kgU() + ', ' + kgRangeTxt(0.5, 20, 'delta') + ', 0 = default)</label>' +
+      '<input type="number" class="progressband"' + kgT(z.progress_band_c || 0, 'delta', 0, 20, 0.1) + '>' +
     '</details>' +
     '<details class="groupFrame" data-group="control"><summary class="groupFrameTitle">Control (mode, Kp/Ki/Kd, fuzzy strength)</summary>' +
     '<div class="heaterOnly">' +
@@ -1613,13 +1662,13 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '</details>' +
     '<details class="groupFrame" data-group="limits"><summary class="groupFrameTitle">Limits (max/min temp, ramp, rise rate)</summary>' +
     '<div class="heaterOnly">' +
-    '<label>Max ramp rate (&deg;C/hr) -- user-entered feasibility ceiling for the Profiles page</label>' +
-    '<input type="number" step="1" class="ramp"' + kgRawAttrs(z.max_ramp_c_per_hr) + ' value="' + kgR6(z.max_ramp_c_per_hr) + '">' +
+    '<label>Max ramp rate (' + kgU() + '/hr) -- user-entered feasibility ceiling for the Profiles page</label>' +
+    '<input type="number" class="ramp"' + kgT(z.max_ramp_c_per_hr, 'rate', null, null, 1) + '>' +
     '</div>' +
-    '<label>Minimum rise rate (&deg;C/min, 0 = firmware default 0.5) ' +
+    '<label>Minimum rise rate (' + kgU() + '/min, 0 = firmware default ' + window.kcUnit.inputText(0.5, 'rate') + ') ' +
     infoDetailsHtml('sanity', 'minimum rise rate') +
     '</label>' +
-    '<input type="number" step="0.05" min="0" max="20" class="sanity"' + kgRawAttrs(z.sanity_rate_c_per_min || 0) + ' value="' + kgR6(z.sanity_rate_c_per_min || 0) + '">' +
+    '<input type="number" class="sanity"' + kgT(z.sanity_rate_c_per_min || 0, 'rate', 0, 20, 0.05) + '>' +
     '<label>Coil nameplate power, W (0 = split the safety page\'s whole-kiln nameplate ' +
     'evenly across every coil)</label>' +
     /* opus review finding 9: step must match ZONE_COIL_POWER_W_MIN (0.1W) --
@@ -1628,10 +1677,10 @@ function zoneBlock(z, i, relayCount, thermoCount) {
        smallest enterable override was 1W, a ~25% step) into invisibility. */
     '<input type="number" step="0.1" min="0" max="100000" class="coilpower" value="' + (z.coil_power_w || 0) + '">' +
     '<div class="row2">' +
-      '<div><label>Max temp &deg;C (0 = no ceiling) -- hard safety trip, no debounce</label>' +
-      '<input type="number" step="1" class="maxtemp"' + kgRawAttrs(z.max_temp_c || 0) + ' value="' + kgR6(z.max_temp_c || 0) + '"></div>' +
-      '<div><label>Min temp &deg;C -- below this reads as a broken/disconnected sensor</label>' +
-      '<input type="number" step="1" class="mintemp"' + kgRawAttrs(z.min_temp_c) + ' value="' + kgR6(z.min_temp_c) + '"></div>' +
+      '<div><label>Max temp ' + kgU() + ' (0 = no ceiling) -- hard safety trip, no debounce</label>' +
+      '<input type="number" class="maxtemp"' + kgT(z.max_temp_c || 0, 'abs', null, null, 1) + '></div>' +
+      '<div><label>Min temp ' + kgU() + ' -- below this reads as a broken/disconnected sensor</label>' +
+      '<input type="number" class="mintemp"' + kgT(z.min_temp_c, 'abs', null, null, 1) + '></div>' +
     '</div>' +
     '</details>' +
     '<details class="groupFrame" data-group="relaytiming"><summary class="groupFrameTitle">Relay timing (window/min-on/min-off)</summary>' +
@@ -1648,28 +1697,28 @@ function zoneBlock(z, i, relayCount, thermoCount) {
     '</details>' +
     '<details class="groupFrame" data-group="guards"><summary class="groupFrameTitle">Guards (the 8 thresholds + cross-zone)</summary>' +
     '<div class="heaterOnly">' +
-    '<label>Cross-zone plausibility (&deg;C, 0 = disabled) ' +
+    '<label>Cross-zone plausibility (' + kgU() + ', 0 = disabled) ' +
     infoDetailsHtml('crossZone', 'cross-zone plausibility') +
     '</label>' +
-    '<input type="number" step="5" class="xzone" value="' + (z.cross_zone_max_delta_c || 0) + '">' +
+    '<input type="number" class="xzone"' + kgT(z.cross_zone_max_delta_c || 0, 'delta', null, null, 5) + '>' +
     '</div>' +
     '<details class="advguards"><summary>Advanced guard thresholds (0 = firmware default -- ' +
     'leave alone unless you know why)</summary>' +
       '<div class="row2 heaterOnly">' +
         '<div><label>Wrong-direction window (s)</label>' +
         '<input type="number" step="10" class="wdwindow" value="' + (z.guard_wrong_dir_window_s || 0) + '"></div>' +
-        '<div><label>Wrong-direction rate (&deg;C/min)</label>' +
-        '<input type="number" step="0.1" class="wdrate" value="' + (z.guard_wrong_dir_rate_c_per_min || 0) + '"></div>' +
+        '<div><label>Wrong-direction rate (' + kgU() + '/min)</label>' +
+        '<input type="number" class="wdrate"' + kgT(z.guard_wrong_dir_rate_c_per_min || 0, 'rate', null, null, 0.1) + '></div>' +
       '</div>' +
       '<div class="row2 heaterOnly">' +
         '<div><label>Runaway off-settle (s)</label>' +
         '<input type="number" step="10" class="offsettle" value="' + (z.guard_off_settle_s || 0) + '"></div>' +
-        '<div><label>Runaway rate (&deg;C/min)</label>' +
-        '<input type="number" step="0.1" class="runrate" value="' + (z.guard_runaway_rate_c_per_min || 0) + '"></div>' +
+        '<div><label>Runaway rate (' + kgU() + '/min)</label>' +
+        '<input type="number" class="runrate"' + kgT(z.guard_runaway_rate_c_per_min || 0, 'rate', null, null, 0.1) + '></div>' +
       '</div>' +
       '<div class="row2 heaterOnly">' +
-        '<div><label>Runaway margin (&deg;C)</label>' +
-        '<input type="number" step="1" class="runmargin" value="' + (z.guard_runaway_margin_c || 0) + '"></div>' +
+        '<div><label>Runaway margin (' + kgU() + ')</label>' +
+        '<input type="number" class="runmargin"' + kgT(z.guard_runaway_margin_c || 0, 'delta', null, null, 1) + '></div>' +
         '<div><label>Drift period (s)</label>' +
         '<input type="number" step="10" class="driftperiod" value="' + (z.guard_drift_period_s || 0) + '"></div>' +
       '</div>' +
@@ -1726,8 +1775,8 @@ function zoneBlock(z, i, relayCount, thermoCount) {
       'processor trips -- e.g. a vent meant to dump heat. If this device is fed from the same K4-interlocked ' +
       'supply as the heaters, ON cannot actually be honoured on a safety trip -- the interlock still opens. ' +
       'Choosing ON requires confirming this.</p>' +
-      '<label>Temperature hysteresis (&deg;C, 0.5-25, default ' + onOffHystDefault + ')</label>' +
-      '<input type="number" step="0.1" min="0.5" max="25" class="hystc" value="' + hystC + '">' +
+      '<label>Temperature hysteresis (' + kgU() + ', ' + kgRangeTxt(0.5, 25, 'delta') + ', default ' + window.kcUnit.inputText(onOffHystDefault, 'delta') + ')</label>' +
+      '<input type="number" class="hystc"' + kgT(hystC, 'delta', 0.5, 25, 0.1) + '>' +
       '<div class="row2">' +
         '<div><label>Minimum ON time (s, default ' + onOffMinOnOffDefault + ')</label>' +
         '<input type="number" step="1" min="1" max="3600" class="minons" value="' + minOnS + '"></div>' +
@@ -2695,7 +2744,7 @@ function renderSafetyWiring(sw) {
   // the "Safety thermocouple" line, fault bits included; only a confirmed
   // BORROWED_ZONE/BOTH configuration renders as a plain relay line.
   if (window.kcSafetyTcIsSeparate(sw)) {
-    var tcText = sw.tc_temp_valid ? (sw.tc_temp_c.toFixed(1) + ' °C') : 'UNSET';
+    var tcText = sw.tc_temp_valid ? window.kcUnit.fmt(sw.tc_temp_c, 1) : 'UNSET';
     el.textContent = 'Safety thermocouple: ' + tcText + (sw.tc_fault ? ' (fault bits 0x' + sw.tc_fault.toString(16) + ')' : '') +
       '  |  Safety relay (K4): ' + relayText;
   } else {
@@ -2717,12 +2766,12 @@ function renderSafetyCeiling(sc) {
     el.textContent = 'No zone has a configured max temp yet -- nothing for the safety processor to track.';
     return;
   }
-  var target = sc.target_c.toFixed(1) + ' °C';
+  var target = window.kcUnit.fmt(sc.target_c, 1);
   if (!sc.pico_known) {
     el.textContent = 'Target: ' + target + '  |  Safety processor ceiling: not yet known (never fetched this boot)';
     return;
   }
-  var current = sc.pico_current_c.toFixed(1) + ' °C';
+  var current = window.kcUnit.fmt(sc.pico_current_c, 1);
   if (Math.abs(sc.pico_current_c - sc.target_c) < 0.05) {
     el.textContent = 'Safety processor ceiling: ' + current + ' (matches target)';
   } else if (sc.pico_current_c > sc.target_c) {
@@ -3161,7 +3210,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
        own div. */
     params.push('z' + i + '_zonetype=' + div.querySelector('.zonetype').value);
     params.push('z' + i + '_failsafe=' + div.querySelector('.failsafestate').value);
-    params.push('z' + i + '_hystc=' + div.querySelector('.hystc').value);
+    params.push('z' + i + '_hystc=' + kgPostC(div.querySelector('.hystc')));
     params.push('z' + i + '_minons=' + div.querySelector('.minons').value);
     params.push('z' + i + '_minoffs=' + div.querySelector('.minoffs').value);
 
@@ -3170,7 +3219,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
        docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs
        ("tc_type yes, cal offset no"). */
     /* A J7 zone (thermo_mask exactly 8) must post cal 0: the board refuses a nonzero offset (409). */
-    params.push('z' + i + '_cal=' + ((thermoMask === 8) ? '0' : kgPost(ownStack.querySelector('.cal'))));
+    params.push('z' + i + '_cal=' + ((thermoMask === 8) ? '0' : kgPostC(ownStack.querySelector('.cal'))));
     /* Sheath tau: omit-preserves on the board, so an empty field (GET had no
        value) is left out rather than posted as 0. */
     var sheathEl = ownStack.querySelector('.sheathtau');
@@ -3180,12 +3229,12 @@ document.getElementById('saveBtn').addEventListener('click', function () {
        just above -- read off ownStack, matching zones_http_post_parse.c's
        z%u_coupling_diag_k_dc/z%u_easeoffmult/z%u_approachratecap/
        z%u_errorband/z%u_rateband/z%u_progressband wire names. */
-    params.push('z' + i + '_coupling_diag_k_dc=' + ownStack.querySelector('.couplingdiag').value);
+    params.push('z' + i + '_coupling_diag_k_dc=' + kgPostC(ownStack.querySelector('.couplingdiag')));
     params.push('z' + i + '_easeoffmult=' + ownStack.querySelector('.easeoffmult').value);
-    params.push('z' + i + '_approachratecap=' + ownStack.querySelector('.approachratecap').value);
-    params.push('z' + i + '_errorband=' + ownStack.querySelector('.errorband').value);
-    params.push('z' + i + '_rateband=' + ownStack.querySelector('.rateband').value);
-    params.push('z' + i + '_progressband=' + ownStack.querySelector('.progressband').value);
+    params.push('z' + i + '_approachratecap=' + kgPostC(ownStack.querySelector('.approachratecap')));
+    params.push('z' + i + '_errorband=' + kgPostC(ownStack.querySelector('.errorband')));
+    params.push('z' + i + '_rateband=' + kgPostC(ownStack.querySelector('.rateband')));
+    params.push('z' + i + '_progressband=' + kgPostC(ownStack.querySelector('.progressband')));
     /* control group. */
     params.push('z' + i + '_kp=' + controlStack.querySelector('.kp').value);
     params.push('z' + i + '_ki=' + controlStack.querySelector('.ki').value);
@@ -3193,22 +3242,22 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     params.push('z' + i + '_mode=' + controlStack.querySelector('.mode').value);
     params.push('z' + i + '_fuzzy_strength=' + controlStack.querySelector('.fuzzystrength').value);
     /* limits group. */
-    params.push('z' + i + '_ramp=' + kgPost(limitsStack.querySelector('.ramp')));
-    params.push('z' + i + '_sanity=' + kgPost(limitsStack.querySelector('.sanity')));
+    params.push('z' + i + '_ramp=' + kgPostC(limitsStack.querySelector('.ramp')));
+    params.push('z' + i + '_sanity=' + kgPostC(limitsStack.querySelector('.sanity')));
     params.push('z' + i + '_coilpower=' + limitsStack.querySelector('.coilpower').value);
-    params.push('z' + i + '_maxtemp=' + kgPost(limitsStack.querySelector('.maxtemp')));
-    params.push('z' + i + '_mintemp=' + kgPost(limitsStack.querySelector('.mintemp')));
+    params.push('z' + i + '_maxtemp=' + kgPostC(limitsStack.querySelector('.maxtemp')));
+    params.push('z' + i + '_mintemp=' + kgPostC(limitsStack.querySelector('.mintemp')));
     /* relay timing group. */
     params.push('z' + i + '_window=' + relayTimingStack.querySelector('.window').value);
     params.push('z' + i + '_minon=' + relayTimingStack.querySelector('.minon').value);
     params.push('z' + i + '_minoff=' + relayTimingStack.querySelector('.minoff').value);
     /* guards group (the 8 thresholds + cross-zone plausibility). */
-    params.push('z' + i + '_xzone=' + guardsStack.querySelector('.xzone').value);
+    params.push('z' + i + '_xzone=' + kgPostC(guardsStack.querySelector('.xzone')));
     params.push('z' + i + '_wrongdirwindow=' + guardsStack.querySelector('.wdwindow').value);
-    params.push('z' + i + '_wrongdirrate=' + guardsStack.querySelector('.wdrate').value);
+    params.push('z' + i + '_wrongdirrate=' + kgPostC(guardsStack.querySelector('.wdrate')));
     params.push('z' + i + '_offsettle=' + guardsStack.querySelector('.offsettle').value);
-    params.push('z' + i + '_runawayrate=' + guardsStack.querySelector('.runrate').value);
-    params.push('z' + i + '_runawaymargin=' + guardsStack.querySelector('.runmargin').value);
+    params.push('z' + i + '_runawayrate=' + kgPostC(guardsStack.querySelector('.runrate')));
+    params.push('z' + i + '_runawaymargin=' + kgPostC(guardsStack.querySelector('.runmargin')));
     params.push('z' + i + '_driftperiod=' + guardsStack.querySelector('.driftperiod').value);
     params.push('z' + i + '_debounce=' + guardsStack.querySelector('.debounce').value);
     params.push('z' + i + '_frozenwindow=' + guardsStack.querySelector('.frozenwindow').value);
@@ -3243,7 +3292,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     var couplingCells = div.querySelectorAll('.couplingcell');
     for (var cc = 0; cc < couplingCells.length; cc++) {
       var ccEl = couplingCells[cc];
-      params.push('z' + i + '_coupling_c' + ccEl.dataset.neighbor + '=' + ccEl.value);
+      params.push('z' + i + '_coupling_c' + ccEl.dataset.neighbor + '=' + kgPostC(ccEl));
     }
     /* settings_source itself: this zone's OWN dropdown choice -- always sent
        explicitly, per zones_http.c's comment that an omission here must NOT
@@ -3470,7 +3519,7 @@ function auxValidate(v, thermoCount) {
     return 'thermocouple zone is out of range.';
   }
   if (!(v.hyst_c >= AUX_HYST_MIN && v.hyst_c <= AUX_HYST_MAX)) {
-    return 'hysteresis must be ' + AUX_HYST_MIN + '-' + AUX_HYST_MAX + ' \u00b0C.';
+    return 'hysteresis must be ' + window.kcUnit.fmtRange(AUX_HYST_MIN, AUX_HYST_MAX, 'delta') + '.';
   }
   if (!(v.min_on_s >= AUX_SECS_MIN && v.min_on_s <= AUX_SECS_MAX) || v.min_on_s !== Math.floor(v.min_on_s)) {
     return 'minimum on time must be ' + AUX_SECS_MIN + '-' + AUX_SECS_MAX + ' s.';
@@ -3520,9 +3569,8 @@ function auxRowHtml(relay, entry, zoneOwned, zoneNames, relayName) {
       '> Enabled as an aux output</label>' +
     '<label>Follow temperature of zone</label>' +
     '<select class="aux-tc">' + tcOpts + '</select>' +
-    '<label>Hysteresis (\u00b0C)</label>' +
-    '<input type="number" class="aux-hyst" min="' + AUX_HYST_MIN + '" max="' + AUX_HYST_MAX + '" step="0.1" value="' +
-      e.hyst_c + '">' +
+    '<label>Hysteresis (' + kgU() + ')</label>' +
+    '<input type="number" class="aux-hyst"' + kgT(e.hyst_c, 'delta', AUX_HYST_MIN, AUX_HYST_MAX, 0.1) + '>' +
     '<label>Minimum on time (s)</label>' +
     '<input type="number" class="aux-minon" min="' + AUX_SECS_MIN + '" max="' + AUX_SECS_MAX + '" step="1" value="' +
       e.min_on_s + '">' +
@@ -3577,7 +3625,7 @@ function renderAuxOutputs(preserve) {
     if (k && div.querySelector('.aux-enabled')) {
       div.querySelector('.aux-enabled').checked = !!k.enabled;
       div.querySelector('.aux-tc').value = String(k.tc_zone);
-      div.querySelector('.aux-hyst').value = isNaN(k.hyst_c) ? '' : k.hyst_c;
+      window.kcUnit.bindInput(div.querySelector('.aux-hyst'), k.hyst_c, 'delta');
       div.querySelector('.aux-minon').value = isNaN(k.min_on_s) ? '' : k.min_on_s;
       div.querySelector('.aux-minoff').value = isNaN(k.min_off_s) ? '' : k.min_off_s;
       div.querySelector('.aux-cycles').textContent = auxCyclesText(k.min_on_s, k.min_off_s);
@@ -3621,7 +3669,7 @@ function readAuxRow(div) {
     relay: parseInt(div.dataset.relay, 10),
     enabled: div.querySelector('.aux-enabled').checked ? 1 : 0,
     tc_zone: parseInt(div.querySelector('.aux-tc').value, 10),
-    hyst_c: parseFloat(div.querySelector('.aux-hyst').value),
+    hyst_c: window.kcUnit.readInput(div.querySelector('.aux-hyst'), 'delta'),
     min_on_s: parseFloat(div.querySelector('.aux-minon').value),
     min_off_s: parseFloat(div.querySelector('.aux-minoff').value)
   };
@@ -3744,7 +3792,7 @@ function pollAutotune() {
        cycle takes is the quantity being measured. */
     if (s.method === 'relay' && (s.state === 'relay_approach' || s.state === 'relay_cycling')) {
       line += ' Target ' + window.kcUnit.toDisplay(s.relay_setpoint_c).toFixed(0) + window.kcUnit.label() + ', d=' + s.relay_d.toFixed(2) +
-              ', h=±' + s.relay_h_c.toFixed(1) + '°C, ' + s.relay_cycles_seen + ' of ' +
+              ', h=±' + window.kcUnit.toDisplay(s.relay_h_c, 'delta').toFixed(1) + window.kcUnit.label() + ', ' + s.relay_cycles_seen + ' of ' +
               s.relay_cycles_target + ' cycles complete.';
     }
     /* PID_EXPANSION_PLAN.md dashboard follow-up, 2026-08-31: model_valid is
@@ -3831,15 +3879,11 @@ function pollAutotune() {
     atLastUnsettled = unsettled;
 
     if (s.state === 'done' && s.method === 'relay' && s.relay_valid) {
-      // relay_h_c is a hysteresis HALF-WIDTH (a delta/span, like the ramp
-      // rates elsewhere), not an absolute temperature reading, so it is left
-      // in raw °C -- converting a delta the same way as an absolute reading
-      // would silently change its meaning (a 2.0°C band is not "35.6" of
-      // anything in °F terms without also converting the *scale*, which
-      // would need deg-per-deg math this page doesn't otherwise do).
-      line += ' Measured Ku=' + s.relay_ku.toFixed(4) + ' duty/°C, Tu=' + s.relay_tu_s.toFixed(0) +
-              's (' + (s.relay_tu_s / 60).toFixed(1) + ' min), amplitude ±' + s.relay_amplitude_c.toFixed(1) +
-              '°C over ' + (Number(s.relay_cycles_used) || 0) + ' cycles. Proposed (' + window.kcEscapeHtml(String(s.rule)) + ') Kp=' +
+      // Owner decision 2026-12-05: deltas are shown in the selected unit too, with the
+      // delta rule (x9/5, no +32) -- kcUnit's 'delta' kind -- never the absolute rule.
+      line += ' Measured Ku=' + s.relay_ku.toFixed(4) + ' duty/' + window.kcUnit.label() + ', Tu=' + s.relay_tu_s.toFixed(0) +
+              's (' + (s.relay_tu_s / 60).toFixed(1) + ' min), amplitude ±' + window.kcUnit.toDisplay(s.relay_amplitude_c, 'delta').toFixed(1) +
+              window.kcUnit.label() + ' over ' + (Number(s.relay_cycles_used) || 0) + ' cycles. Proposed (' + window.kcEscapeHtml(String(s.rule)) + ') Kp=' +
               s.proposed_kp.toFixed(4) + ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
               '. No plant model measured -- accepting writes gains only. ' +
               '<a href="/api/autotune/trace.csv">Download trace CSV</a>';
@@ -3860,11 +3904,11 @@ function pollAutotune() {
          ', tau consistent ' + (s.model_tau_consistent ? 'yes' : 'no') + '.')
       : '';
     if (s.state === 'done' && modelFieldsVisible) {
-      line += ' Fitted K=' + s.k_gain_c_per_duty.toFixed(1) + '°C/duty, tau=' + s.tau_s.toFixed(0) +
-              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + s.baseline_c.toFixed(1) + '°C -> final ' +
-              s.final_c.toFixed(1) + '°C).' + confidenceLine + ' Proposed Kp=' + s.proposed_kp.toFixed(4) +
+      line += ' Fitted K=' + window.kcUnit.toDisplay(s.k_gain_c_per_duty, 'delta').toFixed(1) + window.kcUnit.label() + '/duty, tau=' + s.tau_s.toFixed(0) +
+              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + window.kcUnit.fmt(s.baseline_c, 1) + ' -> final ' +
+              window.kcUnit.fmt(s.final_c, 1) + ').' + confidenceLine + ' Proposed Kp=' + s.proposed_kp.toFixed(4) +
               ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
-              '. Predicted max ramp ≈ ' + s.predicted_max_ramp_c_per_hr.toFixed(0) + '°C/hr. ' +
+              '. Predicted max ramp ≈ ' + window.kcUnit.toDisplay(s.predicted_max_ramp_c_per_hr, 'rate').toFixed(0) + window.kcUnit.label() + '/hr. ' +
               '<a href="/api/autotune/trace.csv">Download trace CSV</a>';
       el.innerHTML = line;
     } else if (s.state === 'aborted' && modelFieldsVisible) {
@@ -3895,10 +3939,10 @@ function pollAutotune() {
       var reasonHtml = s.abort_reason
         ? ('<strong>REJECTED: ' + window.kcEscapeHtml(s.abort_reason) + '</strong> ')
         : '<strong>REJECTED.</strong> ';
-      line += ' Fitted K=' + s.k_gain_c_per_duty.toFixed(1) + '°C/duty, tau=' + s.tau_s.toFixed(0) +
-              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + s.baseline_c.toFixed(1) + '°C -> final ' +
-              s.final_c.toFixed(1) + '°C, raw rise ' + s.raw_rise_c.toFixed(1) + '°C, extrapolated rise ' +
-              s.rise_inf_c.toFixed(1) + '°C).' + confidenceLine +
+      line += ' Fitted K=' + window.kcUnit.toDisplay(s.k_gain_c_per_duty, 'delta').toFixed(1) + window.kcUnit.label() + '/duty, tau=' + s.tau_s.toFixed(0) +
+              's, L=' + s.dead_time_s.toFixed(0) + 's (baseline ' + window.kcUnit.fmt(s.baseline_c, 1) + ' -> final ' +
+              window.kcUnit.fmt(s.final_c, 1) + ', raw rise ' + window.kcUnit.fmt(s.raw_rise_c, 1, 'delta') + ', extrapolated rise ' +
+              window.kcUnit.fmt(s.rise_inf_c, 1, 'delta') + ').' + confidenceLine +
               ' Gains NOT written. <a href="/api/autotune/trace.csv">Download trace CSV</a>';
       el.innerHTML = reasonHtml + line;
     } else {
@@ -4039,9 +4083,8 @@ fetch('/api/tuning_recommendations').then(function (r) {
 
 function renderTuningRecommendation() {
   var el = document.getElementById('tuningRecResult');
-  var peakStr = document.getElementById('tuningRecPeak').value;
   var load = document.getElementById('tuningRecLoad').value;
-  var peak = peakStr === '' ? NaN : Number(peakStr);
+  var peak = window.kcUnit.readInput(document.getElementById('tuningRecPeak'), 'abs');
   if (!isFinite(peak)) {
     el.innerHTML = '<p class="empty">Enter a peak temperature above and click Recommend.</p>';
     return;
@@ -4066,21 +4109,21 @@ function renderTuningRecommendation() {
   if (result.confidence === 'indistinguishable') {
     html += 'The campaign could not tell <b>' + window.kcEscapeHtml(row.method) + '</b> and ' +
       '<b>' + window.kcEscapeHtml(row.runner_up || 'the runner-up method') + '</b> apart here' +
-      (typeof row.margin_c === 'number' ? (' (margin ' + row.margin_c.toFixed(2) + '°C, within noise)') : '') +
+      (typeof row.margin_c === 'number' ? (' (margin ' + window.kcUnit.fmt(row.margin_c, 2, 'delta') + ', within noise)') : '') +
       ' -- either is a reasonable starting point; this is not a coin the panel will flip for you.</p>';
   } else {
     html += 'Use <b>' + window.kcEscapeHtml(row.method) + '</b>' +
       (row.rule ? (' (' + window.kcEscapeHtml(row.rule) + ' rule)') : '') + '.</p>';
     if (result.confidence === 'extrapolated') {
       html += '<p class="hint">Past the simulator’s checked range' +
-        (typeof result.extrapolation_boundary_c === 'number' ? (' (' + result.extrapolation_boundary_c + '°C)') : '') +
+        (typeof result.extrapolation_boundary_c === 'number' ? (' (' + window.kcUnit.fmt(result.extrapolation_boundary_c, 0) + ')') : '') +
         ' -- this rests on assumed physics (emissivity, element power, insulation), not a held-out run. ' +
         'Treat it as a starting point, verify with a real firing.</p>';
     }
   }
   if (result.beyond_tested_range) {
     html += '<p class="hint" style="color:var(--warn);">That peak is above every temperature the ' +
-      'campaign simulated (highest tested here: ' + row.peak_temp_c_max + '&deg;C). Showing the ' +
+      'campaign simulated (highest tested here: ' + window.kcUnit.fmt(row.peak_temp_c_max, 0) + '). Showing the ' +
       'highest-range recommendation there is; it was not checked at your peak.</p>';
   }
   if (result.assumed_load) {
@@ -4313,14 +4356,14 @@ function renderTuningQuality(zones) {
         'gains changed since (manual edit, adaptive re-tune, or restore).</td></tr>';
       return;
     }
-    var deg = '°C';
-    var extrap = z.tuning_rise_inf_c - z.tuning_raw_rise_c;
+    var deg = window.kcUnit.label();
+    var extrap = window.kcUnit.toDisplay(z.tuning_rise_inf_c - z.tuning_raw_rise_c, 'delta');
     html += '<tr><td>Zone ' + (i + 1) + '</td>' +
       '<td>' + (TUNING_METHOD_NAMES[z.tuning_method] || 'unknown') + '</td>' +
       '<td>' + (TUNING_RULE_NAMES[z.tuning_rule] || 'unknown') + '</td>' +
       '<td>' + yesNo(z.tuning_settled) + ' / ' + yesNo(z.tuning_extrapolation_converged) + ' / ' +
         yesNo(z.tuning_tau_consistent) + '</td>' +
-      '<td class="num">' + z.tuning_baseline_c.toFixed(1) + ' / ' + z.tuning_step_ambient_c.toFixed(1) + ' ' + deg + '</td>' +
+      '<td class="num">' + window.kcUnit.toDisplay(z.tuning_baseline_c).toFixed(1) + ' / ' + window.kcUnit.toDisplay(z.tuning_step_ambient_c).toFixed(1) + ' ' + deg + '</td>' +
       '<td class="num">' + (extrap >= 0 ? '+' : '') + extrap.toFixed(2) + ' ' + deg + '</td>' +
       '<td class="num">' + z.tuning_seq + '</td></tr>';
   });
@@ -4372,7 +4415,7 @@ function renderFiringStatsTable(rows, caption, compact) {
     var deg = window.kcUnit ? window.kcUnit.label() : '°C';
     function d(c) {
       if (c === null || c === undefined || isNaN(c)) return 'n/a';
-      var v = window.kcUnit && window.kcUnit.get() === 'f' ? c * 9 / 5 : c;
+      var v = window.kcUnit ? window.kcUnit.toDisplay(c, 'delta') : c;
       return (v >= 0 ? '+' : '') + v.toFixed(2);
     }
     html += '<tr><td>Zone ' + (Number(r.zone) + 1) + '</td>' +
@@ -4509,7 +4552,7 @@ function pollCouplingMatrix() {
       for (var jj = 0; jj < n; jj++) {
         var c = byIJ[i + ',' + jj];
         if (c && c.valid) {
-          html += '<td' + (i === jj ? ' class="diag"' : '') + '>' + c.k.toFixed(1) + '&deg;C/duty<br>' +
+          html += '<td' + (i === jj ? ' class="diag"' : '') + '>' + window.kcUnit.toDisplay(c.k, 'delta').toFixed(1) + window.kcUnit.label() + '/duty<br>' +
                   '<span class="hint">&tau;=' + c.tau_s.toFixed(0) + 's L=' + c.dead_time_s.toFixed(0) + 's</span></td>';
         } else {
           // Not a value -- and must not read as one (a bare em-dash alone
@@ -4769,15 +4812,16 @@ document.getElementById('atAcceptBtn').addEventListener('click', function () {
 // Operator text for the accept response's ceiling_adoption. An unknown value must never read as
 // plain success (review 2026-10-10 L2: REFUSED_NOT_WRITTEN used to fall through to 'Accepted.').
 function atCeilingMessage(data) {
+  function rt(c) { return window.kcUnit.toDisplay(c, 'rate').toFixed(0) + ' ' + window.kcUnit.label() + '/hr'; }
   var msgs = {
-    ADOPTED: 'Accepted. Ramp ceiling adopted: ' + data.ceiling_old_c_per_hr + ' -> ' +
-             data.ceiling_new_c_per_hr + ' °C/hr.',
+    ADOPTED: 'Accepted. Ramp ceiling adopted: ' + rt(data.ceiling_old_c_per_hr) + ' -> ' +
+             rt(data.ceiling_new_c_per_hr) + '.',
     SKIPPED_NOT_REQUESTED: 'Accepted.',
     SKIPPED_RELAY_METHOD: 'Accepted. Ceiling not adopted -- a relay test measures no plant model.',
     SKIPPED_MODEL_NOT_PERSISTED: 'Accepted. Ceiling not adopted -- the plant model failed to persist.',
     SKIPPED_ZERO: 'Accepted. Ceiling not adopted -- no ramp rate could be predicted.',
     SKIPPED_WOULD_TIGHTEN: 'Accepted. Ceiling NOT adopted -- the new estimate is tighter than the ' +
-                            'stored ceiling (' + data.ceiling_old_c_per_hr + ' °C/hr); adopting it ' +
+                            'stored ceiling (' + rt(data.ceiling_old_c_per_hr) + '); adopting it ' +
                             'would silently restrict this zone further, so it was left unchanged.',
     REFUSED_NOT_WRITTEN: 'Accepted. Ceiling NOT adopted -- the store refused the write, so nothing was ' +
                         'written and the stored ceiling is unchanged.',
@@ -4786,9 +4830,9 @@ function atCeilingMessage(data) {
     SKIPPED_READ_FAILED: 'Accepted. Ceiling NOT adopted -- the currently stored ceiling could not be ' +
                           'read, so a new one was not written over an unknown value.',
     FAILED_TO_PERSIST: 'Accepted. Ceiling adoption FAILED to save -- new ceiling (' +
-                        data.ceiling_new_c_per_hr + ' °C/hr) is live in RAM for this boot but was ' +
-                        'not persisted; will revert to ' + data.ceiling_old_c_per_hr +
-                        ' °C/hr on reboot.',
+                        rt(data.ceiling_new_c_per_hr) + ') is live in RAM for this boot but was ' +
+                        'not persisted; will revert to ' + rt(data.ceiling_old_c_per_hr) +
+                        ' on reboot.',
   };
   return msgs[data.ceiling_adoption] || ('Accepted, but the ceiling result is unknown (' +
     data.ceiling_adoption + ') -- check the stored ceiling before relying on it.');

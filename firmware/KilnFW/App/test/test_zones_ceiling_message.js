@@ -14,7 +14,7 @@ const L = fs.readFileSync(resolveDriverFile(DIR, 'zones_page.html'), 'utf8').spl
 const i = L.findIndex((l) => l.startsWith('function atCeilingMessage'));
 if (i === -1) throw new Error('atCeilingMessage not found');
 const e = L.findIndex((l, k) => k >= i && l === '}');
-const sb = {};
+const sb = { window: { kcUnit: require('./_kcunit_real.js').makeKcUnit('c') } };
 vm.createContext(sb);
 vm.runInContext(L.slice(i, e + 1).join('\n'), sb);
 

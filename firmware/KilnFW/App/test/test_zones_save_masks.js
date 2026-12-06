@@ -46,7 +46,7 @@ function stub(value) {
     setInterval() { return 0; }, clearInterval() {},
     kcIsAuthCancelled: () => false, kcConfirm: () => Promise.resolve(true),
     kcEscapeHtml: (s) => String(s), matchMedia: () => ({ matches: false }),
-    addEventListener() {},
+    addEventListener() {}, kcUnit: require('./_kcunit_real.js').makeKcUnit('c'),
   };
   const sel = new Proxy({}, {
     has: () => true,

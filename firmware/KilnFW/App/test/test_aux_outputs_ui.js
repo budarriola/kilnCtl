@@ -47,8 +47,10 @@ const ZSRC = ['var AUX_COUNT', 'var AUX_HYST_MIN', 'var AUX_SECS_MIN', 'function
   'function readAuxRow']
   .map((p) => extract(Z, p)).join('\n');
 const zsb = { RELAY_NAMES: ['Relay 1', 'Relay 2', 'Relay 3', 'Relay 4'], window: { kcEscapeHtml: (x) => String(x) } };
+zsb.window.kcUnit = require('./_kcunit_real.js').makeKcUnit('c');
+zsb.kcUnit = zsb.window.kcUnit;
 vm.createContext(zsb);
-vm.runInContext(ZSRC, zsb);
+vm.runInContext(require('./_kcunit_real.js').kgUnitsSrc(Z.join('\n')) + '\n' + ZSRC, zsb);
 
 const good = { relay: 2, enabled: 1, tc_zone: 1, hyst_c: 2, min_on_s: 30, min_off_s: 30 };
 assert(zsb.auxValidate(good, 3) === '', 'a valid aux row passes client validation');
@@ -165,9 +167,13 @@ assert(/<option value="2" selected>3: \(no such thermocouple zone\)/.test(orphan
   'the orphan option shows the 1-based zone number');
 
 // (7) re-render with preserve keeps unsaved row edits.
+function attrEl(v) {
+  const a = {};
+  return { value: v, getAttribute: (k) => (k in a ? a[k] : null), setAttribute: (k, x) => { a[k] = String(x); }, removeAttribute: (k) => { delete a[k]; } };
+}
 function fakeRow(relay) {
   const f = {
-    '.aux-enabled': { checked: false }, '.aux-tc': { value: '-1' }, '.aux-hyst': { value: '2' },
+    '.aux-enabled': { checked: false }, '.aux-tc': { value: '-1' }, '.aux-hyst': attrEl('2'),
     '.aux-minon': { value: '30' }, '.aux-minoff': { value: '30' }, '.aux-cycles': { textContent: '' },
   };
   return { dataset: { relay: String(relay) }, className: '', set innerHTML(v) {}, querySelector: (q) => f[q] };
@@ -179,7 +185,7 @@ const auxEl = {
 };
 const rsb = {
   AUX_COUNT: 4, auxState: { loaded: true, quarantined: false, relays: [], enabledMask: 0 },
-  window: { kcEscapeHtml: (x) => String(x) }, current: { zones: [], relay_names: [] },
+  window: { kcEscapeHtml: (x) => String(x), kcUnit: zsb.window.kcUnit }, current: { zones: [], relay_names: [] },
   clientOwnedRelayMask: () => 0, applyAuxZoneGreying: () => {}, auxRowHtml: () => '', auxZoneNames: () => [],
   auxCyclesText: zsb.auxCyclesText, readAuxRow: zsb.readAuxRow, parseInt, parseFloat, isNaN, String, Array,
   document: {
@@ -194,12 +200,12 @@ rsb.document.createElement = () => fakeRow(0);
 rsb.renderAuxOutputs();
 const r2 = auxEl.rows[1];
 r2.querySelector('.aux-enabled').checked = true;
-r2.querySelector('.aux-hyst').value = '7.5';
+r2.querySelector('.aux-hyst').value = '7.5'; // typed, untouched data-raw absent -> readInput converts from tunit
 r2.querySelector('.aux-tc').value = '1';
 rsb.renderAuxOutputs(true);
 const r2b = auxEl.rows[1];
 assert(auxEl.rows.length === 4 && r2b.querySelector('.aux-enabled').checked === true &&
-  r2b.querySelector('.aux-hyst').value === 7.5 && r2b.querySelector('.aux-tc').value === '1',
+  r2b.querySelector('.aux-hyst').value === '7.5' && r2b.querySelector('.aux-tc').value === '1',
   'a preserving re-render keeps the unsaved enabled/hysteresis/zone edits of row 2');
 rsb.renderAuxOutputs();
 assert(auxEl.rows[1].querySelector('.aux-enabled').checked === false,
