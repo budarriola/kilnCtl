@@ -1645,7 +1645,43 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(/Thermocouple TC0 is assigned to zone 1 and zone 3/.test(v2.errors.join(' ')), 'F4: channel message is 1-based zones');
 })();
 
-Promise.resolve().then(() => {
+// ---- Second Save on the same page (owner report 2026-12-05: "save and mark done ... fails the
+// second time i hit it without refreshing the page"). Each zones POST bumps the board's
+// generation; submitZonesConfig must adopt the new one so the next Save sends it, not the stale
+// one its step's GET saw (which the board refuses 409 zones_config_stale).
+const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
+  let gen = 7;
+  const posted = [];
+  const ctx = loadPageScript(makeFetch((url, opts) => {
+    if (opts && opts.method === 'POST' && url === '/api/zones') {
+      const m = /expected_generation=(\d+)/.exec(opts.body);
+      posted.push(m ? Number(m[1]) : null);
+      if (m && Number(m[1]) !== gen) return { ok: false, status: 409, body: { error: 'zones_config_stale' } };
+      gen++;
+      return { ok: true, status: 200, body: {} };
+    }
+    if (url === '/api/zones') return { ok: true, status: 200, body: { generation: gen } };
+    return { ok: true, status: 200, body: {} };
+  }));
+  const data = {
+    thermo_count: 1, relay_count: 1, generation: 7, timing_profiles: [{ name: 'Profile 0' }],
+    zones: [{ name: 'Zone 1', relay_mask: 1, thermo_mask: 1, tc_type: 3, cal_offset_c: 0 }],
+  };
+  return ctx.submitZonesConfig(data, data.zones)
+    .then(() => ctx.submitZonesConfig(data, data.zones))
+    .then(() => {
+      assert(posted[0] === 7 && posted[1] === 8, 'second Save sends the post-save generation (posted ' + posted.join(',') + ')');
+      assert(data.generation === 9, 'data.generation tracks the board after each Save (got ' + data.generation + ')');
+    }, (e) => assert(false, 'second Save on the same page must not be refused: ' + (e && e.message)));
+})();
+(function testCopyPassingStepsAdoptGeneration() {
+  const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
+  const n = (wsrc.match(/submitZonesConfig\(dataCopy,[^\n]*\n\s*data\.generation = dataCopy\.generation;/g) || []).length;
+  const calls = (wsrc.match(/submitZonesConfig\(dataCopy,/g) || []).length;
+  assert(calls >= 2 && n === calls, 'every step that submits a copy of its data copies the new generation back (' + n + '/' + calls + ')');
+})();
+
+secondSaveTest.then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) {

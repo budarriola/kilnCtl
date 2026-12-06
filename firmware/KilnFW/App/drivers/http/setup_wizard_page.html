@@ -865,7 +865,15 @@ function submitZonesConfig(data, liveZones, extraParams) {
         throw new Error(t || ('http ' + r.status));
       });
     }
-    return r;
+    /* The save bumped the board's generation. Adopt the new one into `data` (without re-rendering
+       the step, which would throw away what is on screen) so a second Save on the same page is
+       not refused as "changed elsewhere" -- same re-GET zones_page.html does after its save.
+       Callers that passed a copy of their data copy .generation back. A failed re-GET leaves the
+       old generation: the next save is then refused with the reload message, never applied blind. */
+    return fetch('/api/zones').then(function (g) { return g && g.ok ? g.json() : null; }).then(function (d) {
+      if (d && d.generation !== undefined && d.generation !== null) data.generation = d.generation;
+      return r;
+    }, function () { return r; });
   });
 }
 
@@ -2292,6 +2300,7 @@ function renderStep2() {
       var unlock2 = lockSave('step2Save');
       if (!unlock2) return;
       submitZonesConfig(dataCopy, mergedZones).then(function () {
+        data.generation = dataCopy.generation; // adopt the post-save generation (submitZonesConfig)
         return postStepStateOrThrow(2, 'done');
       }).then(function () {
         armStepMessage(2, function () {
@@ -2778,6 +2787,7 @@ function renderStep5() {
       var unlock5 = lockSave('step5Save');
       if (!unlock5) return;
       submitZonesConfig(dataCopy, liveZones, relayNameParams).then(function () {
+        data.generation = dataCopy.generation; // adopt the post-save generation (submitZonesConfig)
         return postStepStateOrThrow(5, 'done');
       }).then(function () {
         armStepMessage(5, function () {
