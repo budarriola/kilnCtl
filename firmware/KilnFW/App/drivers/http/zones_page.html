@@ -3459,7 +3459,9 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     if (zonesEditSeq !== savedZonesEditSeq) {
       /* Typed while the save was in flight: a re-render would overwrite it. Keep it, keep the guard. */
       msg.textContent += ' You made further edits while saving -- they are not saved yet.';
-      return;
+      /* No re-render, but the save (and a safety TC commit) bumped the generation: adopt it, or the
+         next Save is refused as "changed elsewhere" (double-save bug class). */
+      return adoptGeneration();
     }
     zonesFormDirty = false;
     loadCurrent();

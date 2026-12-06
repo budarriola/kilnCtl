@@ -434,7 +434,11 @@ document.getElementById('save').addEventListener('click', function () {
     if (kcEditSeq !== savedEditSeq) {
       /* Typed while the save was in flight: a re-render would overwrite it. Keep it, keep the guard. */
       msg.textContent = 'Saved. You made further edits while saving -- they are not saved yet.';
-      return;
+      /* No re-render, but the save bumped the generation: adopt it, or the next Save is refused
+         as "changed elsewhere" (double-save bug class). */
+      return fetch('/api/zones').then(function (r2) { return r2.ok ? r2.json() : null; }).then(function (d) {
+        if (d && d.generation !== undefined && d.generation !== null) current.generation = d.generation;
+      }, function () { /* best effort */ });
     }
     kcDirty = false;
     msg.textContent = 'Saved.';

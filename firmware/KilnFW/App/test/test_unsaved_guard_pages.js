@@ -248,6 +248,41 @@ function boot(file, marker, routes, extraOpts) {
     }
   }
 
+  /* Double-save bug class: an edit typed during an in-flight save skips the re-render, but the
+   * save bumped the zones generation. The page must adopt it, or the next Save posts a stale
+   * expected_generation and the board refuses it 409 "changed elsewhere". */
+  for (const v of variants.filter((x) => x.route === '/api/zones')) {
+    let gen = 7;
+    let release = null;
+    const posted = [];
+    const routes = {
+      '/api/zones': (init) => {
+        if (init.method !== 'POST') return jsonResp(Object.assign({}, v.get, { generation: gen }));
+        const m = /(?:^|&)expected_generation=(\d+)/.exec(String(init.body || ''));
+        posted.push(m ? Number(m[1]) : null);
+        const stale = m && Number(m[1]) !== gen;
+        if (!stale) gen++;
+        const resp = stale ? jsonResp({ ok: false, error: 'zones_config_stale' }, 409) : jsonResp({ ok: true });
+        if (posted.length === 1) return new Promise((res) => { release = () => res(resp); });
+        return resp;
+      },
+    };
+    const oz = oneZoneOpts();
+    const r = boot(v.file, v.marker, routes, v.name === 'zones' ? oz.opts : undefined);
+    await flush();
+    if (v.name === 'zones') giveOneZone(r, oz.zdiv);
+    r.els[v.edit].fire(v.ev);
+    r.els[v.btn].fire('click');
+    await flush();
+    r.els[v.edit].fire(v.ev); // typed during flight
+    release();
+    await flush();
+    r.els[v.btn].fire('click');
+    await flush();
+    ok(posted.length === 2 && posted[0] === 7 && posted[1] === 8,
+      v.name + ': second save after an in-flight edit posts the bumped expected_generation (posted ' + JSON.stringify(posted) + ')');
+  }
+
   /* profiles: failed save + in-flight edit + resetEditor */
   {
     for (const mode of ['fail', 'inflight']) {
