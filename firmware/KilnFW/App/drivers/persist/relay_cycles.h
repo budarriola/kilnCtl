@@ -17,7 +17,8 @@
 // Flash wear: the counts are NOT written on every transition (that would
 // trade relay life for flash life). Callers accumulate freely and call
 // relay_cycles_maybe_persist() as often as they like; it writes at most once
-// per RELAY_CYCLES_PERSIST_INTERVAL_S, and only when something changed.
+// per RELAY_CYCLES_PERSIST_INTERVAL_S (RELAY_CYCLES_IDLE_PERSIST_INTERVAL_S via
+// relay_cycles_maybe_persist_idle() when no run is active), and only when something changed.
 // relay_cycles_flush() forces a write at a natural end point (a firing
 // stopping, an autotune finishing).
 #ifndef RELAY_CYCLES_H
