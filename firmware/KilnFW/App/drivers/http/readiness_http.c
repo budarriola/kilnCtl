@@ -28,6 +28,7 @@
 #include "profiles_http.h"
 #include "config_divergence.h"
 #include "readiness_gate.h"
+#include "ct_topology.h"
 #include "safety_cfg_store.h"
 #include "safety_ceiling_sync.h"
 #include "startup_faults.h"
