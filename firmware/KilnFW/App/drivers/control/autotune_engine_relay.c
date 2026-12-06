@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "unit_pref.h"
 
 /* RELAY method: the bang-bang law, the relay fit, autotune_engine_run_relay().
  * See autotune_engine_internal.h's top comment for the full five-way split
@@ -198,20 +199,24 @@ bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay
     float window_hi = max_temp_c - headroom;
     if (window_lo >= window_hi) {
         if (err_msg) {
+            unit_pref_t up_ = unit_pref_get();
             snprintf(err_msg, err_cap,
-                     "zone %u's span (%.0fC floor to %.0fC limit) is too narrow for a relay test -- "
+                     "zone %u's span (%.0f%s floor to %.0f%s limit) is too narrow for a relay test -- "
                      "no setpoint window exists",
-                     zone_index, (double)min_temp_c, (double)max_temp_c);
+                     zone_index, (double)unit_pref_convert(min_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(up_));
         }
         return false;
     }
     if (setpoint_c < window_lo || setpoint_c > window_hi) {
         if (err_msg) {
+            unit_pref_t up_ = unit_pref_get();
             snprintf(err_msg, err_cap,
-                     "relay setpoint must be between %.0fC and %.0fC for zone %u (floor %.0fC, limit %.0fC, "
-                     "%.0fC headroom each side)",
-                     (double)window_lo, (double)window_hi, zone_index, (double)min_temp_c, (double)max_temp_c,
-                     (double)headroom);
+                     "relay setpoint must be between %.0f%s and %.0f%s for zone %u (floor %.0f%s, limit %.0f%s, "
+                     "%.0f%s headroom each side)",
+                     (double)unit_pref_convert(window_lo, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (double)unit_pref_convert(window_hi, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_),
+                     zone_index, (double)unit_pref_convert(min_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(up_), (double)unit_pref_convert(headroom, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
         }
         return false;
     }
@@ -233,11 +238,14 @@ bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay
      * temperature stops climbing. */
     if (setpoint_c + h >= max_temp_c || setpoint_c - h <= min_temp_c) {
         if (err_msg) {
+            unit_pref_t up_ = unit_pref_get();
             snprintf(err_msg, err_cap,
-                     "relay band %.1fC..%.1fC (setpoint %.1fC +/- %.1fC) reaches zone %u's guard limits "
-                     "(floor %.0fC, limit %.0fC) -- lower the hysteresis or move the setpoint",
-                     (double)(setpoint_c - h), (double)(setpoint_c + h), (double)setpoint_c, (double)h,
-                     zone_index, (double)min_temp_c, (double)max_temp_c);
+                     "relay band %.1f%s..%.1f%s (setpoint %.1f%s +/- %.1f%s) reaches zone %u's guard limits "
+                     "(floor %.0f%s, limit %.0f%s) -- lower the hysteresis or move the setpoint",
+                     (double)unit_pref_convert((setpoint_c - h), up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (double)unit_pref_convert((setpoint_c + h), up_, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(up_), (double)unit_pref_convert(setpoint_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (double)unit_pref_convert(h, up_, UNIT_PREF_KIND_RATE),
+                     unit_pref_suffix(up_), zone_index, (double)unit_pref_convert(min_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_),
+                     (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_));
         }
         return false;
     }

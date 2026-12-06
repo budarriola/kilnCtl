@@ -1545,9 +1545,11 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 }
                 float ceiling = post_import_ramp_ceiling[zi];
                 if (rate > ceiling) {
+                    unit_pref_t up_ = unit_pref_get();
                     snprintf(err_msg, err_cap,
-                            "profile entry %u, segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            (unsigned)candidate_count, (unsigned)(i + 1), (double)rate, zi, (double)ceiling);
+                            "profile entry %u, segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            (unsigned)candidate_count, (unsigned)(i + 1), (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi,
+                            (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     return false;
                 }
             }

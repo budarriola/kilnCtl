@@ -26,6 +26,7 @@
 #include "nvs_key_check.h"
 
 #include "MAX31856.h"
+#include "unit_pref.h"
 #include "http_form.h"
 #include "kiln_io.h"
 #include "live_profile.h" /* live_edit_name_collides() -- profiles_http_save() dup-name refusal */
@@ -1861,9 +1862,11 @@ bool profile_exceeds_zone_ceiling(const profile_t *p, char *note, size_t note_ca
             }
             if (target > zone_max_c) {
                 if (note && note_cap > 0) {
+                    unit_pref_t up_ = unit_pref_get();
                     snprintf(note, note_cap,
-                            "segment %u: target %.1fC exceeds zone %u's %.1fC limit -- cannot run here",
-                            i + 1, (double)target, zi, (double)zone_max_c);
+                            "segment %u: target %.1f%s exceeds zone %u's %.1f%s limit -- cannot run here",
+                            i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                            unit_pref_suffix(up_));
                 }
                 return true;
             }
@@ -1996,8 +1999,9 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
             float ceiling = 0.0f;
             zones_config_get_max_ramp(zi, &ceiling);
             if (rate > ceiling) {
-                snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                        i + 1, (double)rate, zi, (double)ceiling);
+                unit_pref_t up_ = unit_pref_get();
+                snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                        i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                 return false;
             }
             if (rate > PROFILE_RAMP_WARN_FRACTION * ceiling) {

@@ -5712,6 +5712,7 @@ static void test_validate_candidate_hard_mode_refuses_target_above_zone_ceiling(
     TEST_CHECK(strstr(warn, "80") != NULL, "ADVISORY mode must still surface the condition as a warning");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
 static void test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling(void)
 {
     TEST_SECTION("profiles_validate_candidate HARD -- a ramp rate above the zone's max_ramp_c_per_hr "
@@ -5731,6 +5732,28 @@ static void test_validate_candidate_hard_mode_refuses_ramp_above_zone_ceiling(vo
     char err[224] = "";
     bool ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
     TEST_CHECK(!ok, "150 C/hr against a 100 C/hr ceiling must be refused in HARD mode");
+    TEST_CHECK(strstr(err, "ramp rate 150.0 C/hr exceeds zone 0's 100.0 C/hr ceiling") != NULL,
+               "refusal text pins the Celsius message when the unit preference is C");
+
+    /* Selected unit F: the rate and ceiling are scaled by 9/5 (no +32 -- they are rates) and the
+     * label becomes F/hr. 150 C/hr = 270 F/hr, 100 C/hr = 180 F/hr. */
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    err[0] = '\0';
+    ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(!ok, "still refused with the unit set to F");
+    TEST_CHECK(strstr(err, "ramp rate 270.0 F/hr exceeds zone 0's 180.0 F/hr ceiling") != NULL,
+               "refusal text prints rates in F/hr without the +32 offset");
+
+    /* Target above the zone ceiling is an ABSOLUTE temperature: 250 C -> 482 F, 200 C -> 392 F. */
+    p.segments[0].target_c = 250.0f;
+    p.segments[0].ramp_c_per_hr = 50.0f;
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    err[0] = '\0';
+    ok = profiles_validate_candidate(&p, PROFILE_VALIDATE_HARD, NULL, 0, err, sizeof(err));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(!ok && strstr(err, "target 482.0 F exceeds zone 0's 392.0 F ceiling") != NULL,
+               "absolute temperatures in the refusal text get the +32 offset in F");
 }
 
 static void test_validate_candidate_hard_mode_refuses_uncommissioned_zone(void)

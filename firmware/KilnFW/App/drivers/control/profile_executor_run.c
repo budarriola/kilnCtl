@@ -16,6 +16,7 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "unit_pref.h"
 #include "danger_mode.h"
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28
                                     * A4 review follow-up A */
@@ -523,9 +524,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                                  "commission the zone in Settings > Zones before firing it",
                                  zi);
                     } else {
+                        unit_pref_t up_ = unit_pref_get();
                         snprintf(err_msg, err_cap,
-                                 "segment %u: ramp rate %.1f C/hr exceeds zone %u's current %.1f C/hr ceiling",
-                                 i + 1, (double)rate, zi, (double)ceiling);
+                                 "segment %u: ramp rate %.1f %s/hr exceeds zone %u's current %.1f %s/hr ceiling",
+                                 i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ceiling, up_, UNIT_PREF_KIND_RATE),
+                                 unit_pref_suffix(up_));
                     }
                 }
                 return false;
@@ -567,10 +570,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             if (target > zone_max_c) {
                 xSemaphoreGive(s_exec.lock);
                 if (err_msg) {
+                    unit_pref_t up_ = unit_pref_get();
                     snprintf(err_msg, err_cap,
-                             "segment %u: target %.1fC exceeds zone %u's current %.1fC limit -- refused, "
+                             "segment %u: target %.1f%s exceeds zone %u's current %.1f%s limit -- refused, "
                              "not clamped",
-                             i + 1, (double)target, zi, (double)zone_max_c);
+                             i + 1, (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(zone_max_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                             unit_pref_suffix(up_));
                 }
                 return false;
             }
@@ -1269,8 +1274,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
             s_exec.warm_started = true;
             snprintf(s_exec.warm_start_reason, sizeof(s_exec.warm_start_reason),
-                     "starting at segment %u -- kiln already at %.1f C",
-                     (unsigned)plan.entry_segment_index + 1, (double)warm_start_coolest_c);
+                     "starting at segment %u -- kiln already at %.1f %s",
+                     (unsigned)plan.entry_segment_index + 1,
+                     (double)unit_pref_convert(warm_start_coolest_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(unit_pref_get()));
             ESP_LOGI(PE_TAG, "warm start: %s (dwelling=%d, entry target %.1fC, %lus into the entry segment)",
                      s_exec.warm_start_reason, (int)plan.entry_dwelling, (double)plan.entry_target_c,
                      (unsigned long)plan.entry_segment_elapsed_s);

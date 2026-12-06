@@ -9,6 +9,7 @@
 #include "esp_log.h"
 
 #include "MAX31856.h"
+#include "unit_pref.h"
 #include "http_form.h"
 #include "live_profile.h" /* live_edit_name_collides() -- profile_post_handler()'s dup-name refusal */
 #include "profiles_builtin.h"
@@ -397,8 +398,9 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
                     return false;
                 }
                 if (target > max_temp_c) {
-                    snprintf(err_msg, err_cap, "segment %u: target %.1f C exceeds zone %u's %.1f C ceiling", i + 1,
-                            (double)target, zi, (double)max_temp_c);
+                    unit_pref_t up_ = unit_pref_get();
+                    snprintf(err_msg, err_cap, "segment %u: target %.1f %s exceeds zone %u's %.1f %s ceiling", i + 1,
+                            (double)unit_pref_convert(target, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_));
                     return false;
                 }
             }
@@ -406,18 +408,19 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
             if (rate <= 0.0f) {
                 continue; /* no ramp-rate constraint on this segment (TODO.md section 5) */
             }
+            unit_pref_t up_ = unit_pref_get();
             float ramp_ceiling = 0.0f;
             zones_config_get_max_ramp(zi, &ramp_ceiling); /* zone already validated < thermo_count */
             if (rate > ramp_ceiling) {
                 if (mode == PROFILE_VALIDATE_HARD) {
-                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     return false;
                 }
                 if (have_warn_buf) {
                     char text[96];
-                    snprintf(text, sizeof(text), "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(text, sizeof(text), "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
                 }
                 /* ADVISORY mode historically refused this exact condition
@@ -427,15 +430,15 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
                  * (unlike the temp ceiling) was never made portable/advisory
                  * by the 2026-09-02 owner correction below. */
                 if (mode == PROFILE_VALIDATE_ADVISORY) {
-                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f C/hr exceeds zone %u's %.1f C/hr ceiling",
-                            i + 1, (double)rate, zi, (double)ramp_ceiling);
+                    snprintf(err_msg, err_cap, "segment %u: ramp rate %.1f %s/hr exceeds zone %u's %.1f %s/hr ceiling",
+                            i + 1, (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                     return false;
                 }
             } else if (rate > PROFILE_RAMP_WARN_FRACTION * ramp_ceiling && have_warn_buf) {
                 char text[96];
                 snprintf(text, sizeof(text),
-                        "segment %u: ramp rate %.1f C/hr is within 20%% of zone %u's %.1f C/hr ceiling", i + 1,
-                        (double)rate, zi, (double)ramp_ceiling);
+                        "segment %u: ramp rate %.1f %s/hr is within 20%% of zone %u's %.1f %s/hr ceiling", i + 1,
+                        (double)unit_pref_convert(rate, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_), zi, (double)unit_pref_convert(ramp_ceiling, up_, UNIT_PREF_KIND_RATE), unit_pref_suffix(up_));
                 append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
             }
         }

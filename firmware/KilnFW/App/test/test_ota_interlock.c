@@ -265,6 +265,8 @@ static void test_temperature_ceiling(void)
                "a zone above the ceiling refuses");
     TEST_CHECK(strstr(reason, "zone 1") != NULL, "reason names zone 1 (0-based index) specifically");
     TEST_CHECK(strstr(reason, "340") != NULL, "reason states the actual temperature, not a vague message");
+    TEST_CHECK(strstr(reason, "zone 1 is at 340 C") != NULL, "reason pins the Celsius text under the C unit");
+
 
     // Exactly at the ceiling refuses too (>=, not >) -- "below a configured
     // ceiling" per UPDATE_PROTOCOL.md section 1 means strictly below.

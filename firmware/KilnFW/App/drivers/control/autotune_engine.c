@@ -1,4 +1,5 @@
 #include "autotune_engine_internal.h"
+#include "unit_pref.h"
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- 2026-09-28
                                     * A4 review follow-up A */
 #include "heat_enable.h"
@@ -767,8 +768,9 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * relay's phase is known. */
         if (s_at.elapsed_s >= AUTOTUNE_RELAY_APPROACH_MAX_S) {
             char msg[96];
-            snprintf(msg, sizeof(msg), "did not reach %.0fC within %us -- setpoint out of reach",
-                     (double)s_at.relay_setpoint_c, (unsigned)AUTOTUNE_RELAY_APPROACH_MAX_S);
+            unit_pref_t up_ = unit_pref_get();
+            snprintf(msg, sizeof(msg), "did not reach %.0f%s within %us -- setpoint out of reach",
+                     (double)unit_pref_convert(s_at.relay_setpoint_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_), (unsigned)AUTOTUNE_RELAY_APPROACH_MAX_S);
             abort_locked(msg);
             ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
             return;
@@ -1712,8 +1714,9 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
      * either constant cannot silently reopen the gap. */
     if (max_temp_c > 0.0f && target_c >= max_temp_c - AUTOTUNE_ENGINE_TARGET_CEILING_MARGIN_C) {
         if (err_msg) {
-            snprintf(err_msg, err_cap, "target %.1fC too close to zone ceiling %.1fC", (double)target_c,
-                     (double)max_temp_c);
+            unit_pref_t up_ = unit_pref_get();
+            snprintf(err_msg, err_cap, "target %.1f%s too close to zone ceiling %.1f%s", (double)unit_pref_convert(target_c, up_, UNIT_PREF_KIND_ABSOLUTE),
+                     unit_pref_suffix(up_), (double)unit_pref_convert(max_temp_c, up_, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up_));
         }
         return false;
     }

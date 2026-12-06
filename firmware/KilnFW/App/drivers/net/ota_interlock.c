@@ -1,5 +1,6 @@
 // ota_interlock.c -- see ota_interlock.h.
 #include "ota_interlock.h"
+#include "unit_pref.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -108,16 +109,16 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
             }
             any_working = true;
             if (zones[i].actual_c >= snap->temp_ceiling_c) {
-                set_reason(reason_out, reason_cap, "zone %u is at %.0f C", (unsigned)i,
-                            (double)zones[i].actual_c);
+                set_reason(reason_out, reason_cap, "zone %u is at %.0f %s", (unsigned)i,
+                            (double)unit_pref_convert(zones[i].actual_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
                 return OTA_INTERLOCK_REFUSED;
             }
         }
         if (snap->j7_valid) {
             any_working = true;
             if (snap->j7_c >= snap->temp_ceiling_c) {
-                set_reason(reason_out, reason_cap, "safety thermocouple is at %.0f C",
-                            (double)snap->j7_c);
+                set_reason(reason_out, reason_cap, "safety thermocouple is at %.0f %s",
+                            (double)unit_pref_convert(snap->j7_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
                 return OTA_INTERLOCK_REFUSED;
             }
         }
@@ -141,8 +142,8 @@ ota_interlock_result_t ota_interlock_check(const ota_interlock_snapshot_t *snap,
             return OTA_INTERLOCK_REFUSED;
         }
         if (zones[i].actual_c >= snap->temp_ceiling_c) {
-            set_reason(reason_out, reason_cap, "zone %u is at %.0f C", (unsigned)i,
-                        (double)zones[i].actual_c);
+            set_reason(reason_out, reason_cap, "zone %u is at %.0f %s", (unsigned)i,
+                            (double)unit_pref_convert(zones[i].actual_c, unit_pref_get(), UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(unit_pref_get()));
             return OTA_INTERLOCK_REFUSED;
         }
     }

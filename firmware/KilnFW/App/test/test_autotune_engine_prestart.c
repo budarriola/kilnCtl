@@ -6470,6 +6470,7 @@ static void test_run_to_target_default_refused_when_max_temp_c_is_zero(void)
     TEST_CHECK(ok, "an EXPLICIT target must still be accepted with no ceiling configured");
 }
 
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
 static void test_run_to_target_explicit_target_refused_too_close_to_ceiling(void)
 {
     TEST_SECTION("autotune_engine_run_to_target() refuses an explicit target within the required margin "
@@ -6480,6 +6481,15 @@ static void test_run_to_target_explicit_target_refused_too_close_to_ceiling(void
     TEST_CHECK(!ok, "76C is inside the 5C margin under an 80C ceiling -- must refuse");
     TEST_CHECK(strstr(err, "ceiling") != NULL, "err_msg must name the ceiling as the reason");
     TEST_CHECK(!s_at.target_mode, "a refused call must not have started a run -- validated before any heating");
+    TEST_CHECK(strstr(err, "target 76.0C too close to zone ceiling 80.0C") != NULL,
+               "refusal text pins the Celsius message under the C unit");
+    // Selected unit F: both temperatures are ABSOLUTE readings (76 C = 168.8 F, 80 C = 176.0 F).
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    err[0] = '\0';
+    ok = call_run_to_target(80.0f, /*target_c=*/76.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(!ok && strstr(err, "target 168.8F too close to zone ceiling 176.0F") != NULL,
+               "refusal text prints both temperatures converted to F with the +32 offset");
 
     // Sanity: comfortably clear of the margin must be accepted.
     ok = call_run_to_target(80.0f, /*target_c=*/74.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
