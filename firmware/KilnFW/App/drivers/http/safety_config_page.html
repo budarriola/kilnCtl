@@ -141,25 +141,30 @@ var msg = document.getElementById('msg');
    default in the label matters -- a box showing 0 otherwise reads as "no
    protection", when it actually means the firmware's own number is in
    force. */
+/* Owner decision 2026-12-05: a temperature box uses the selected C/F unit. Entries
+   with a 7th element ('delta') are temperature DIFFERENCES: their label carries
+   a %U token for the unit, the box is rendered/read through kcUnit (C*9/5, no
+   +32) and posts C exactly as before. The stored C of an untouched box is
+   posted bit-for-bit (kcUnit.readInput). */
 var FIELDS = [
   ['pduty', 'guard_progress_duty_min', 'progressduty',
    'Guard 1 arms above this commanded duty (0-1)', '0.05', '0.5'],
   ['pwindow', 'guard_progress_window_s', 'progresswindow',
    'Guard 1: heat commanded this long with no rise = failed element (s)', '10', '300'],
   ['dhyst', 'guard_drift_hysteresis_c', 'drifthyst',
-   'Guard 4: how far off setpoint counts as drifting (°C)', '1', '25'],
+   'Guard 4: how far off setpoint counts as drifting (%U)', '1', '25', 'delta'],
   ['feps', 'guard_frozen_eps_c', 'frozeneps',
-   'Guard 7: movement smaller than this reads as a stuck sensor (°C)', '0.01', '0.05'],
+   'Guard 7: movement smaller than this reads as a stuck sensor (%U)', '0.01', '0.05', 'delta'],
   ['xperiod', 'guard_cross_zone_period_s', 'xzoneperiod',
    'Guard 8: zones may disagree this long before tripping (s)', '30', '600'],
   ['bbhyst', 'bangbang_hysteresis_c', 'bbhyst',
-   'Bang-bang switching band (°C)', '0.5', '2'],
+   'Bang-bang switching band (%U)', '0.5', '2', 'delta'],
   ['cmargin', 'cooling_limited_margin_c', 'coolmargin',
-   'Counts as "cannot cool fast enough" this far above target (°C)', '0.5', '2'],
+   'Counts as "cannot cool fast enough" this far above target (%U)', '0.5', '2', 'delta'],
   ['chold', 'cooling_limited_hold_s', 'coolhold',
    '...sustained for this long (s)', '10', '60'],
   ['rlock', 'ramp_lock_band_c', 'ramplock',
-   'Ramp holds if a zone falls this far behind the target (°C)', '1', '25'],
+   'Ramp holds if a zone falls this far behind the target (%U)', '1', '25', 'delta'],
 ];
 
 /* Fields this page does NOT show but must repost unchanged, or the server's
@@ -206,6 +211,30 @@ function esc(s) {
   return window.kcEscapeHtml(s);
 }
 
+function fieldLabel(f) {
+  return f[3].replace('%U', window.kcUnit.label());
+}
+function fieldHint(f) {
+  var d = f.length > 6 ? window.kcUnit.inputText(parseFloat(f[5]), f[6]) + ' ' + window.kcUnit.label() : f[5];
+  return '0 = firmware default (' + d + ')';
+}
+/* Unit toggled: relabel, restate the defaults and rescale each step (the boxes
+   themselves are converted in place by app.js's kcunitchange handler). */
+window.addEventListener('kcunitchange', function () {
+  document.querySelectorAll('#profiles .flab').forEach(function (el) {
+    var f = FIELDS[parseInt(el.getAttribute('data-fi'), 10)];
+    if (f) el.textContent = fieldLabel(f);
+  });
+  document.querySelectorAll('#profiles .fhint').forEach(function (el) {
+    var f = FIELDS[parseInt(el.getAttribute('data-fi'), 10)];
+    if (f) el.textContent = fieldHint(f);
+  });
+  document.querySelectorAll('#profiles input[data-tkind]').forEach(function (el) {
+    var f = FIELDS.filter(function (x) { return el.classList.contains(x[0]); })[0];
+    if (f) el.setAttribute('step', window.kcUnit.toDisplay(parseFloat(f[4]), f[6]));
+  });
+});
+
 function renderProfiles() {
   var host = document.getElementById('profiles');
   host.innerHTML = '';
@@ -229,11 +258,13 @@ function renderProfiles() {
                   Save, and the box comes back reading "Fast bi". Two copies
                   of one number, and this is the copy the operator sees. */
                '<input type="text" class="tpname" maxlength="7" value="' + esc(p.name || '') + '">';
-    FIELDS.forEach(function (f) {
-      html += '<label>' + f[3] + '</label>' +
-              '<input type="number" step="' + f[4] + '" min="0" class="' + f[0] +
-              '" value="' + (p[f[1]] || 0) + '">' +
-              '<p class="hint">0 = firmware default (' + f[5] + ')</p>';
+    FIELDS.forEach(function (f, fi) {
+      var isT = f.length > 6;
+      var stepAttr = isT ? window.kcUnit.toDisplay(parseFloat(f[4]), f[6]) : f[4];
+      html += '<label class="flab" data-fi="' + fi + '">' + fieldLabel(f) + '</label>' +
+              '<input type="number" step="' + stepAttr + '" min="0" class="' + f[0] + '"' +
+              (isT ? window.kcUnit.inputAttrs(p[f[1]] || 0, f[6]) : ' value="' + (p[f[1]] || 0) + '"') + '>' +
+              '<p class="hint fhint" data-fi="' + fi + '">' + fieldHint(f) + '</p>';
     });
     div.innerHTML = html;
     host.appendChild(div);
@@ -359,9 +390,9 @@ document.getElementById('save').addEventListener('click', function () {
     params.push('tp' + idx + '_name=' + encodeURIComponent(nameEl.value));
     FIELDS.forEach(function (f) {
       var el = div.querySelector('.' + f[0]);
-      var v = parseFloat(el.value);
+      var v = f.length > 6 ? window.kcUnit.readInput(el, f[6]) : parseFloat(el.value);
       if (!isFinite(v) || v < 0) { ok = false; }
-      params.push('tp' + idx + '_' + f[2] + '=' + el.value);
+      params.push('tp' + idx + '_' + f[2] + '=' + (f.length > 6 ? String(v) : el.value));
     });
   });
 

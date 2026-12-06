@@ -148,6 +148,8 @@ function buildContext(fetchImpl) {
     document,
     window: {
       kcEscapeHtml: (s) => String(s),
+      addEventListener() {},
+      kcUnit: require('./_kcunit_loader.js').loadKcUnit(),
     },
     fetch: fetchImpl,
     localStorage: {

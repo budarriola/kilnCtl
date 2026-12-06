@@ -340,7 +340,7 @@ processor is never told and does not enforce it. The safety relay does not offer
     <label for="gAbsMax">What is the highest temperature this kiln may ever reach?</label>
     <p class="hint">The highest temperature the kiln's furniture, elements and brick can survive --
     not the hottest firing you plan to do. Required. No "unlimited" option.</p>
-    <input type="number" step="any" min="0.0001" id="gAbsMax" placeholder="°C, e.g. 1300">
+    <input type="number" step="any" id="gAbsMax" data-tkind="abs" data-tunit="c" placeholder="C, e.g. 1300">
     <p class="hint" id="gAbsMaxTcHint"></p>
 
     <label for="gMainsSelect">Mains supply voltage</label>
@@ -419,12 +419,13 @@ The four questions above already cover the fields most commissioning passes need
  *   type     - 'f32' | 'u16' | 'u8' | 'enum' | 'bool' -- drives the input
  *              widget and value coercion on save. u8 with an `enum` list
  *              renders as a <select>; a bare 'u8'/'u16'/'f32' is a number
- *              box. Every temperature field stays in raw Celsius input per
- *              this repo's kcUnit convention (see app.js's comment on
- *              window.kcUnit) -- kcUnit is used for DISPLAY of the live
- *              telemetry-derived text only, never for what gets typed into
- *              or posted from a form field.
- *   unit     - display suffix only, never affects the posted value
+ *              box. Temperature fields (those with a `tkind`) are shown and
+ *              typed in the SELECTED C/F unit (owner decision 2026-12-05, see
+ *              app.js's comment on window.kcUnit) and always POSTED in C;
+ *              an untouched box posts its stored C bit-for-bit.
+ *   tkind    - 'abs' | 'delta' | 'rate': how kcUnit converts this field
+ *   unit     - display suffix only, never affects the posted value (a field
+ *              with a tkind shows the selected unit instead, see tUnitText)
  *   risk     - 'dangerous' | 'nuisance' | 'cosmetic', CONFIG_REFERENCE.md's
  *              legend (🔴/🟠/⚪ badges)
  *   guards   - array of guard names this field affects, for the
@@ -466,9 +467,9 @@ var GROUPS = [
     // 257/258/259 (tc_source, borrowed_zone_index, tc_placement_mode) are deprecated 2026-11-19: not rendered,
     // always sent as fixed 0 by DEPRECATED_TC_PAIRS because the Pico commissioning gate still needs their fields_set bits.
     fields: [
-      { id: 260, name: 'abs_max_temp_c', type: 'f32', risk: 'dangerous', unit: '°C', noDefault: true,
+      { id: 260, name: 'abs_max_temp_c', tkind: 'abs', type: 'f32', risk: 'dangerous', unit: '°C', noDefault: true,
         guards: ['S1'], prefillFromTcMax: true,
-        note: 'In CHAMBER_AGREED: what the furniture/elements survive (~1300 for cone 10). ' +
+        note: 'In CHAMBER_AGREED: what the furniture/elements survive (~{a:1300} for cone 10). ' +
           'In EXTERNAL_OVERHEAT: what that location must never exceed -- unrelated to any ' +
           'firing temperature. Must be a real positive ceiling -- there is no "no limit" ' +
           'value any more; 0 is refused by the safety processor at commit exactly like NaN, ' +
@@ -486,7 +487,7 @@ var GROUPS = [
           'a different, physically separate sensor from any zone thermocouple on the main ' +
           'board. A mismatch reads plausible and wrong, usually low.',
         confirmOnChange: true },
-      { id: 266, name: 'tc_offset_c', type: 'f32', risk: 'dangerous', unit: '°C', def: 0,
+      { id: 266, name: 'tc_offset_c', tkind: 'delta', type: 'f32', risk: 'dangerous', unit: '°C', def: 0,
         guards: ['every guard that reads the safety processor\'s own thermocouple'],
         confirmOnChange: true,
         note: 'A calibration correction ADDED to the safety board\'s own MAX31856 reading, ' +
@@ -494,7 +495,7 @@ var GROUPS = [
           'below, which only ever compare against a zone reading and never change what the ' +
           'safety processor believes its own sensor says. 0 means no correction. A wrong value ' +
           'here silently shifts every reading the independent over-temperature protection relies ' +
-          'on. The safety processor refuses NaN/Infinity and any |offset| above 50 C; ' +
+          'on. The safety processor refuses NaN/Infinity and any |offset| above {d:50}; ' +
           'a smaller but wrong correction is your own responsibility to cross-check, the same as ' +
           'this page\'s sibling tc_expected_offset_c field.' },
       { id: 267, name: 'tc_sheath_tau_s', type: 'u16', risk: 'dangerous', unit: 's', def: 0, min: 0, max: 600,
@@ -537,14 +538,14 @@ var GROUPS = [
     ] },
 
   { title: '2. Temperature guards', fields: [
-      { id: 513, name: 'firing_margin_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 100,
+      { id: 513, name: 'firing_margin_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 100,
         guards: ['S1'], note: 'Inert: the firing-ceiling tightening was retired 2026-09-24; S1 always uses abs_max_temp_c.' },
-      { id: 514, name: 'overshoot_margin_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 75,
+      { id: 514, name: 'overshoot_margin_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 75,
         guards: ['S2'], note: 'Generous on purpose -- ramp-end overshoot and TC placement spread ' +
           'both live inside this.' },
       { id: 515, name: 'overshoot_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 120,
         guards: ['S2'], note: 'Two minutes of sustained excess, not a transient.' },
-      { id: 516, name: 'max_rate_c_per_min', type: 'f32', risk: 'nuisance', unit: '°C/min', def: 0,
+      { id: 516, name: 'max_rate_c_per_min', tkind: 'rate', type: 'f32', risk: 'nuisance', unit: '°C/min', def: 0,
         guards: ['S8'], offColor: 0,
         note: 'Ships disabled (0). Enable only after logging a real full-power ramp; set at ' +
           '~2x the measured maximum.' },
@@ -554,16 +555,16 @@ var GROUPS = [
           'wiggle, short enough that a whole firing cannot run blind.' },
       { id: 519, name: 'frozen_window_s', type: 'u16', risk: 'nuisance', unit: 's', def: 600,
         guards: ['S11'], note: 'Only armed while heat is happening.' },
-      { id: 520, name: 'tc_disagreement_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 200,
+      { id: 520, name: 'tc_disagreement_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 200,
         guards: ['S10'], note: 'Vs the nearest valid zone, not the mean. CHAMBER_AGREED only.' },
       { id: 521, name: 'tc_disagreement_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 300, guards: ['S10'] },
-      { id: 522, name: 'tc_expected_offset_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 0,
+      { id: 522, name: 'tc_expected_offset_c', tkind: 'delta', type: 'f32', risk: 'nuisance', unit: '°C', def: 0,
         guards: ['S10'], note: 'Optional captured steady-state offset; compares the change, not ' +
           'the raw difference.' },
-      { id: 523, name: 'cj_warn_c', type: 'f32', risk: 'cosmetic', unit: '°C', def: 60,
+      { id: 523, name: 'cj_warn_c', tkind: 'abs', type: 'f32', risk: 'cosmetic', unit: '°C', def: 60,
         guards: ['S12'], note: 'Enclosure warning.' },
-      { id: 524, name: 'cj_max_c', type: 'f32', risk: 'nuisance', unit: '°C', def: 85,
-        guards: ['S12'], note: 'Well inside the MAX31856\'s +-125 °C limit.' },
+      { id: 524, name: 'cj_max_c', tkind: 'abs', type: 'f32', risk: 'nuisance', unit: '°C', def: 85,
+        guards: ['S12'], note: 'Well inside the MAX31856\'s +-{d:125} limit.' },
       { id: 525, name: 'cj_time_s', type: 'u16', risk: 'nuisance', unit: 's', def: 60, guards: ['S12'] },
       { id: 526, name: 'borrowed_stale_s', type: 'u16', risk: 'dangerous', unit: 's', def: 10,
         guards: ['S13'], note: 'sample_counter not advancing => reading treated as invalid. ' +
@@ -830,12 +831,12 @@ function checkTcMaxContradiction() {
   if (!tcTypeSel || !maxInput) return null; // fields not rendered -- nothing to check
   if (tcTypeSel.value === '' || maxInput.value === '') return null;  // neither is being submitted
   var tcType = parseInt(tcTypeSel.value, 10);
-  var maxVal = parseFloat(maxInput.value);
+  var maxVal = tCOf(maxInput);
   var limit = TC_MAX_C_BY_TYPE[tcType];
   if (limit === undefined || isNaN(maxVal)) return null; // unrecognised code or unparsable -- let the Pico judge
-  if (maxVal > limit) {
-    return 'abs_max_temp_c (' + maxVal + ' °C) exceeds the selected thermocouple type\'s own maximum ' +
-      '(' + limit + ' °C) -- the kiln ceiling cannot exceed what the sensor itself can report.';
+  if (maxVal > limit + 1e-6) {
+    return 'abs_max_temp_c (' + tTxt(maxVal, 'abs') + ') exceeds the selected thermocouple type\'s own maximum ' +
+      '(' + tTxt(limit, 'abs') + ') -- the kiln ceiling cannot exceed what the sensor itself can report.';
   }
   return null;
 }
@@ -859,8 +860,8 @@ function checkFieldRanges(bodyPairs) {
       return (f.name || ('id ' + pair.id)) + ' must be a number, not "' + pair.value + '".';
     }
     if ((f.min !== undefined && v < f.min) || (f.max !== undefined && v > f.max)) {
-      return (f.name || ('id ' + pair.id)) + ' (' + pair.value + ') is outside the accepted range ' +
-        f.min + ' to ' + f.max + ' -- refused. Correct the value; it will not be defaulted for you.';
+      return (f.name || ('id ' + pair.id)) + ' (' + (f.tkind ? tTxt(v, f.tkind) : pair.value) + ') is outside the accepted range ' +
+        (f.tkind ? window.kcUnit.fmtRange(f.min, f.max, f.tkind) : f.min + ' to ' + f.max) + ' -- refused. Correct the value; it will not be defaulted for you.';
     }
   }
   return null;
@@ -869,6 +870,66 @@ function checkFieldRanges(bodyPairs) {
 /* Flat lookup by id, built once, used by both the render pass and the save
  * pass so the two never iterate the GROUPS tree independently and risk
  * disagreeing about a field's shape. */
+/* Owner decision 2026-12-05: temperature fields use the selected C/F unit.
+   tTxt/tNote/tUnitText build display text; the posted value stays in C. */
+function tTxt(c, kind) { return window.kcUnit.inputText(c, kind) + ' ' + window.kcUnit.label(); }
+/* {a:N} (absolute) and {d:N} (difference) tokens in prose are given in C. */
+function tNote(text) {
+  return String(text).replace(/\{([ad]):(-?[0-9.]+)\}/g, function (m, k, n) {
+    return tTxt(Number(n), k === 'a' ? 'abs' : 'delta');
+  });
+}
+function tUnitText(f) {
+  if (!f.tkind) return f.unit;
+  return window.kcUnit.label() + (f.tkind === 'rate' ? '/min' : '');
+}
+function tDefText(f) {
+  return f.tkind ? window.kcUnit.inputText(f.def, f.tkind) : String(f.def);
+}
+function unitSpanHtml(f) {
+  if (!f.unit) return '';
+  return ' <span class="hint ulab" data-fid="' + f.id + '">(' + window.kcEscapeHtml(tUnitText(f)) + ')</span>';
+}
+/* A typed temperature box in C, rounded to 4 places when it was edited (so
+   212 F posts 100, not 100.00000000000001); untouched it is the stored C. */
+function tCOf(el) {
+  var c = window.kcUnit.readInput(el);
+  if (isFinite(c) && (el.getAttribute('data-raw') === null ||
+      String(el.value).trim() !== el.getAttribute('data-disp'))) c = Math.round(c * 1e4) / 1e4;
+  return c;
+}
+function tPlaceholder(f, tcMax) {
+  if (tcMax !== undefined) return 'not set -- ' + tTxt(tcMax, 'abs') + ' is the selected thermocouple\'s own limit';
+  return 'not set' + (f.def !== undefined ? ' -- firmware default ' + tDefText(f) + (f.tkind ? ' ' + tUnitText(f) : '') : '');
+}
+var tBannerData = null;
+/* Unit toggled: relabel everything that names a temperature unit. The boxes
+   are converted in place by app.js. */
+function refreshUnitText() {
+  document.querySelectorAll('#fields .ulab').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f) el.textContent = '(' + tUnitText(f) + ')';
+  });
+  document.querySelectorAll('#fields .fnote').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f && f.note) el.textContent = tNote(f.note);
+  });
+  document.querySelectorAll('#fields .fdef').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-fid')];
+    if (f) el.textContent = 'Firmware default: ' + tDefText(f);
+  });
+  document.querySelectorAll('#fields input[data-tkind]').forEach(function (el) {
+    var f = FIELD_BY_ID[el.getAttribute('data-id')];
+    if (!f) return;
+    var mc = el.getAttribute('data-maxc');
+    if (mc !== null) el.setAttribute('max', window.kcUnit.toDisplay(Number(mc), f.tkind));
+    if (el.getAttribute('data-raw') === null) el.setAttribute('placeholder', tPlaceholder(f, mc !== null ? Number(mc) : undefined));
+  });
+  if (tBannerData) renderTcOffsetBanner(tBannerData);
+  if (typeof gOnUnitChange === 'function') gOnUnitChange();
+}
+window.addEventListener('kcunitchange', refreshUnitText);
+
 var FIELD_BY_ID = {};
 GROUPS.forEach(function (g) { g.fields.forEach(function (f) { FIELD_BY_ID[f.id] = f; }); });
 
@@ -1108,6 +1169,13 @@ function fieldInputHtml(f, paramsById) {
   var tcMax = f.prefillFromTcMax ? tcTypeMaxFor(paramsById) : undefined;
   var valueAttr = isSet ? (' value="' + window.kcEscapeHtml(val) + '"') : '';
   var maxAttr = (tcMax !== undefined) ? (' max="' + tcMax + '"') : '';
+  if (f.tkind) {
+    // Selected-unit box (kcUnit tags it with its kind/unit/stored C so an untouched
+    // box posts the stored C exactly); an unset box still carries the tags.
+    valueAttr = window.kcUnit.inputAttrs(isSet ? val : undefined, f.tkind);
+    maxAttr = (tcMax !== undefined)
+      ? (' max="' + window.kcUnit.toDisplay(tcMax, f.tkind) + '" data-maxc="' + tcMax + '"') : '';
+  }
   // A field may declare its own accepted range (f.min/f.max). The browser
   // then refuses an out-of-range entry before checkFieldRanges() does, the
   // same belt-and-braces shape the tcMax `max` above uses -- neither is the
@@ -1115,10 +1183,7 @@ function fieldInputHtml(f, paramsById) {
   // this can never emit two `max` attributes for one input.
   var rangeAttr = (f.min !== undefined ? ' min="' + f.min + '"' : '') +
     ((f.max !== undefined && tcMax === undefined) ? ' max="' + f.max + '"' : '');
-  var placeholder = isSet ? ''
-    : (tcMax !== undefined
-        ? (' placeholder="not set -- ' + tcMax + ' is the selected thermocouple\'s own limit"')
-        : (' placeholder="not set' + (f.def !== undefined ? ' -- firmware default ' + f.def : '') + '"'));
+  var placeholder = isSet ? '' : (' placeholder="' + window.kcEscapeHtml(tPlaceholder(f, tcMax)) + '"');
   return '<input type="number" step="' + step + '" data-id="' + f.id + '" data-type="' + f.type + '"' +
     valueAttr + maxAttr + rangeAttr + placeholder + '>';
 }
@@ -1153,21 +1218,19 @@ function fieldBlock(f, paramsById) {
   var bodyHtml;
   if (f.type === 'bool' && !f.readonly) {
     headHtml = '<label class="bool-label">' + fieldInputHtml(f, paramsById) +
-      '<span>' + window.kcEscapeHtml(f.name) +
-      (f.unit ? ' <span class="hint">(' + window.kcEscapeHtml(f.unit) + ')</span>' : '') +
+      '<span>' + window.kcEscapeHtml(f.name) + unitSpanHtml(f) +
       '</span></label>' +
       '<span class="risk-badge risk-' + f.risk + '">' + RISK_BADGE[f.risk] + '</span>';
     bodyHtml = '';
   } else {
-    headHtml = '<label for="f' + f.id + '">' + window.kcEscapeHtml(f.name) +
-      (f.unit ? ' <span class="hint">(' + window.kcEscapeHtml(f.unit) + ')</span>' : '') + '</label>' +
+    headHtml = '<label for="f' + f.id + '">' + window.kcEscapeHtml(f.name) + unitSpanHtml(f) + '</label>' +
       '<span class="risk-badge risk-' + f.risk + '">' + RISK_BADGE[f.risk] + '</span>';
     bodyHtml = fieldInputHtml(f, paramsById);
   }
 
-  var noteHtml = f.note ? '<p class="note">' + window.kcEscapeHtml(f.note) + '</p>' : '';
+  var noteHtml = f.note ? '<p class="note fnote" data-fid="' + f.id + '">' + window.kcEscapeHtml(tNote(f.note)) + '</p>' : '';
   if (f.def !== undefined && isSet) {
-    noteHtml += '<p class="note">Firmware default: ' + window.kcEscapeHtml(f.def) + '</p>';
+    noteHtml += '<p class="note fdef" data-fid="' + f.id + '">Firmware default: ' + window.kcEscapeHtml(tDefText(f)) + '</p>';
   }
 
   var guardHtml = '';
@@ -1590,6 +1653,7 @@ function renderCrcLine(data) {
 // old to report it reliably (unset_reporting_reliable:false) -- an unknown
 // value must never be rendered as "no correction".
 function renderTcOffsetBanner(data) {
+  tBannerData = data;
   var el = document.getElementById('tcOffsetBanner');
   if (!el) return;
   var p = (data.params || []).filter(function (pp) { return pp.id === 266; })[0];
@@ -1599,8 +1663,8 @@ function renderTcOffsetBanner(data) {
     return;
   }
   el.hidden = false;
-  el.textContent = 'Safety thermocouple calibration offset is currently ' + window.kcEscapeHtml(p.value) +
-    ' °C (non-zero) -- every reading from the safety processor\'s own sensor is shifted by ' +
+  el.textContent = 'Safety thermocouple calibration offset is currently ' + window.kcEscapeHtml(tTxt(p.value, 'delta')) +
+    ' (non-zero) -- every reading from the safety processor\'s own sensor is shifted by ' +
     'this amount before any guard sees it. Clear it on the Advanced panel below if this was left ' +
     'over from a prior calibration pass.';
 }
@@ -1778,6 +1842,12 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     var id = el.dataset.id, type = el.dataset.type, v;
     if (type === 'bool') { v = el.checked ? 1 : 0; }
     else if (el.value === '') { return; }
+    else if (el.getAttribute('data-tkind')) {
+      // Temperature box: typed in the selected unit, posted in C.
+      var tc = tCOf(el);
+      if (!isFinite(tc)) { return; }
+      v = String(tc);
+    }
     else { v = el.value; }
     body.push('id=' + encodeURIComponent(id) + '&value=' + encodeURIComponent(v));
   });
@@ -1956,7 +2026,7 @@ function gRenderStepper() {
 
 function gValidateScreen1() {
   var msg = document.getElementById('g1msg');
-  var v = parseFloat(document.getElementById('gAbsMax').value);
+  var v = tCOf(document.getElementById('gAbsMax'));
   if (!isFinite(v) || v <= 0) {
     msg.textContent = 'Enter the kiln\'s highest survivable temperature -- a positive number, no unlimited option.';
     return false;
@@ -1994,7 +2064,8 @@ function gMainsValue() {
 }
 
 function gBuildAnswers() {
-  var absMax = document.getElementById('gAbsMax').value;
+  var absMaxC = tCOf(document.getElementById('gAbsMax'));
+  var absMax = isFinite(absMaxC) ? String(absMaxC) : '';
   var power = document.getElementById('gPower').value;
   var mains = gMainsValue();
   var pairs = [];
@@ -2026,7 +2097,7 @@ function gUpdateAbsMaxTcHint() {
   }
   var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
   el.textContent = (limit !== undefined)
-    ? ('The currently-configured thermocouple type tops out at ' + limit + ' °C -- ' +
+    ? ('The currently-configured thermocouple type tops out at ' + tTxt(limit, 'abs') + ' -- ' +
        'this value cannot exceed that.')
     : '';
 }
@@ -2036,24 +2107,39 @@ function gRenderReview() {
   var pairs = gBuildAnswers();
   var html = '';
   pairs.forEach(function (p) {
+    var shown = (p.id === G_IDS.ABS_MAX) ? tTxt(Number(p.value), 'abs') : String(p.value);
     html += '<div class="review-row"><span>' + window.kcEscapeHtml(p.label) + '</span>' +
-      '<span class="rv">' + window.kcEscapeHtml(String(p.value)) + '</span></div>';
+      '<span class="rv">' + window.kcEscapeHtml(shown) + '</span></div>';
   });
   if (!html) html = '<p class="empty">Nothing answered yet -- go back and fill in the questions.</p>';
   // Same tc_type cross-check the Advanced view enforces server-side too
   // (checkTcMaxContradiction's comment) -- shown here as information, not
   // as a blocker, since tc_type itself is not one of the four questions.
   var tcTypeParam = latest && (latest.params || []).filter(function (p) { return p.id === 261; })[0];
-  var absMaxVal = parseFloat(document.getElementById('gAbsMax').value);
+  var absMaxVal = tCOf(document.getElementById('gAbsMax'));
   if (tcTypeParam && tcTypeParam.set && isFinite(absMaxVal)) {
     var limit = TC_MAX_C_BY_TYPE[Number(tcTypeParam.value)];
-    if (limit !== undefined && absMaxVal > limit) {
-      html += '<p class="note guard-disabled">Warning: ' + absMaxVal + ' °C exceeds the ' +
-        'currently-configured thermocouple type\'s own maximum (' + limit + ' °C) -- the kiln ' +
+    if (limit !== undefined && absMaxVal > limit + 1e-6) {
+      html += '<p class="note guard-disabled">Warning: ' + tTxt(absMaxVal, 'abs') + ' exceeds the ' +
+        'currently-configured thermocouple type\'s own maximum (' + tTxt(limit, 'abs') + ') -- the kiln ' +
         'ceiling cannot exceed what the sensor can report. Fix this before committing.</p>';
     }
   }
   el.innerHTML = html;
+}
+
+var gAbsMaxTcMax;
+/* Unit toggled (also run after the prefill): the abs-max box's own max,
+   placeholder, and the texts that quote a temperature. */
+function gOnUnitChange() {
+  var el = document.getElementById('gAbsMax');
+  if (!el) return;
+  if (gAbsMaxTcMax !== undefined) el.setAttribute('max', window.kcUnit.toDisplay(gAbsMaxTcMax, 'abs'));
+  el.setAttribute('placeholder', (gAbsMaxTcMax !== undefined
+    ? window.kcUnit.label() + ' -- ' + tTxt(gAbsMaxTcMax, 'abs') + ' is the selected thermocouple\'s own limit'
+    : window.kcUnit.label() + ', e.g. ' + window.kcUnit.inputText(1300, 'abs')));
+  gUpdateAbsMaxTcHint();
+  gRenderReview();
 }
 
 function gPrefill(data) {
@@ -2081,12 +2167,13 @@ function gPrefill(data) {
   // gValidateScreen1()'s own "a positive number" check is what then stops
   // them skipping it (screen 1 will not advance on an empty field),
   // rather than a silent default sliding through.
-  if (tcMax !== undefined) gAbsMaxEl.max = tcMax;
+  gAbsMaxTcMax = tcMax;
   if (absMax && absMax.set) {
-    gAbsMaxEl.value = absMax.value;
-  } else if (tcMax !== undefined) {
-    gAbsMaxEl.placeholder = '°C -- ' + tcMax + ' is the selected thermocouple\'s own limit';
+    window.kcUnit.bindInput(gAbsMaxEl, absMax.value, 'abs');
+  } else {
+    window.kcUnit.bindInput(gAbsMaxEl, undefined, 'abs');
   }
+  gOnUnitChange();
   gUpdateAbsMaxTcHint();
   document.getElementById('gAbsMax').addEventListener('input', gUpdateAbsMaxTcHint);
 

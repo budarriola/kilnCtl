@@ -84,7 +84,7 @@ function makeDocument(fields) {
 }
 
 function makeFieldEl(id, type, value) {
-  return { dataset: { id: String(id), type: type }, value: String(value), checked: false };
+  return { dataset: { id: String(id), type: type }, value: String(value), checked: false, getAttribute() { return null; } };
 }
 
 function makeFetch(responder) {
@@ -106,8 +106,10 @@ function loadContext({ fetchImpl, confirmImpl, fields }) {
     clearTimeout,
     matchMedia: () => ({ matches: false }),
     localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener() {},
   };
   sandbox.window = sandbox;
+  sandbox.kcUnit = require('./_kcunit_loader.js').loadKcUnit();
   sandbox.window.document = document;
   sandbox.window.kcEscapeHtml = (s) => String(s);
   // Themed kcConfirm (a Promise), never the native window.confirm -- which
