@@ -168,6 +168,12 @@ void cce_commit_result(cce_t *e, bool ok, cce_fail_kind_t kind, const char *why)
 /* Heartbeat from the browser poll. Relays off and no poll for CCE_POLL_DEADMAN_MS -> CANCELLED. */
 void cce_poll(cce_t *e);
 uint32_t cce_last_poll_ms(const cce_t *e);
+/* Current k_ct for a channel: the safety processor's value when readable and > 0, else the committed ESP row
+ * when valid and > 0, else 0 (unknown). */
+float cce_pick_k_ct(bool pico_ok, float pico_k, bool row_ok, float row_k);
+/* True when a channel the review will write has no known current k_ct (k[ch] <= 0 or not finite): the commit must
+ * not be sent, because unmoved zones' i_normal could not be rescaled. */
+bool cce_k_ct_missing(const cce_t *e, const float k[CCE_CHANNELS]);
 void cce_cancel(cce_t *e);
 /* Drive the machine; call every ~100 ms. Returns true while still active. */
 bool cce_tick(cce_t *e);

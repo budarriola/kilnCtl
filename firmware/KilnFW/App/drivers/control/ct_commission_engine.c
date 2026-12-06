@@ -269,6 +269,27 @@ uint32_t cce_last_poll_ms(const cce_t *e)
     return e->t_poll_ms;
 }
 
+float cce_pick_k_ct(bool pico_ok, float pico_k, bool row_ok, float row_k)
+{
+    if (pico_ok && isfinite(pico_k) && pico_k > 0.0f) {
+        return pico_k;
+    }
+    if (row_ok && isfinite(row_k) && row_k > 0.0f) {
+        return row_k;
+    }
+    return 0.0f;
+}
+
+bool cce_k_ct_missing(const cce_t *e, const float k[CCE_CHANNELS])
+{
+    for (unsigned c = 0; c < CCE_CHANNELS; c++) {
+        if (e->rows[c].write && !(isfinite(k[c]) && k[c] > 0.0f)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void cce_cancel(cce_t *e)
 {
     e->cancel_requested = true;

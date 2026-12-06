@@ -113,16 +113,11 @@ static float c_pico_k(void *c, uint8_t ch)
 {
     (void)c;
     kilnlink_param_value_t kv;
-    if (ctg_pico_read_param((uint16_t)(0x0308u + ch), KILNLINK_PARAM_TYPE_F32, &kv) && isfinite(kv.f32_val) &&
-        kv.f32_val > 0.0f) {
-        return kv.f32_val;
-    }
+    bool pico_ok = ctg_pico_read_param((uint16_t)(0x0308u + ch), KILNLINK_PARAM_TYPE_F32, &kv);
     /* Pico unreadable: the committed ESP row, as ct_gain_write_apply falls back to it. 0 = unknown. */
     safety_cfg_param_t row;
-    if (ctg_committed_row((uint16_t)(0x0308u + ch), &row) && isfinite(row.value.f32_val) && row.value.f32_val > 0.0f) {
-        return row.value.f32_val;
-    }
-    return 0.0f;
+    bool row_ok = ctg_committed_row((uint16_t)(0x0308u + ch), &row);
+    return cce_pick_k_ct(pico_ok, pico_ok ? kv.f32_val : 0.0f, row_ok, row_ok ? row.value.f32_val : 0.0f);
 }
 static bool c_set_cal(void *c, uint8_t ch, float a, float z)
 {
@@ -226,13 +221,12 @@ static void ctm_task(void *arg)
             committed = true;
             publish(NULL); /* the poll keeps seeing a live state while the write runs */
             memset(&commit_out, 0, sizeof(commit_out));
-            bool k_known = true;
+            float k_now[CCE_CHANNELS];
             for (unsigned c = 0; c < CCE_CHANNELS; c++) {
-                if (s_e.rows[c].write && c_pico_k(NULL, (uint8_t)c) <= 0.0f) {
-                    k_known = false; /* neither the safety processor nor the committed row has the current gain */
-                }
+                k_now[c] = s_e.rows[c].write ? c_pico_k(NULL, (uint8_t)c) : 0.0f;
             }
-            if (!k_known) {
+            /* neither the safety processor nor the committed row has the current gain */
+            if (cce_k_ct_missing(&s_e, k_now)) {
                 cce_commit_result(&s_e, false, CCE_FAIL_REJECTED,
                                   "The current CT gain could not be read. Nothing was changed.");
             } else {

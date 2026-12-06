@@ -572,4 +572,21 @@ void run_test_ct_commission_engine(void)
     sk.relay_mask[2] = 0;
     TEST_CHECK(cce_start(&e, &sk) == NULL && e.step_count == 1 && e.steps[0].relay_zones == 3, "shared relay stepped once, note kept");
     TEST_CHECK(cce_confirm(&e) != NULL && cce_next(&e) != NULL && cce_heat(&e) != NULL, "wrong-state calls refused");
+
+    /* Current k_ct: Pico first, committed row as fallback, unknown blocks the commit. */
+    TEST_CHECK(cce_pick_k_ct(true, 5.0f, true, 7.0f) == 5.0f, "k_ct: Pico value preferred");
+    TEST_CHECK(cce_pick_k_ct(false, 0.0f, true, 7.0f) == 7.0f, "k_ct: Pico unreadable falls back to the committed row");
+    TEST_CHECK(cce_pick_k_ct(true, 0.0f, true, 7.0f) == 7.0f, "k_ct: Pico zero falls back to the committed row");
+    TEST_CHECK(cce_pick_k_ct(true, NAN, false, 0.0f) == 0.0f, "k_ct: nothing valid is unknown (0)");
+    TEST_CHECK(cce_pick_k_ct(false, 0.0f, true, -1.0f) == 0.0f, "k_ct: negative row is unknown");
+    fx_init(&f, &e);
+    e.rows[0].write = true;
+    e.rows[1].write = false;
+    e.rows[2].write = true;
+    float kk[CCE_CHANNELS] = {5.0f, 0.0f, 6.0f};
+    TEST_CHECK(!cce_k_ct_missing(&e, kk), "k_ct known for every written channel: commit allowed");
+    kk[2] = 0.0f;
+    TEST_CHECK(cce_k_ct_missing(&e, kk), "k_ct unknown on a written channel blocks the commit");
+    kk[2] = NAN;
+    TEST_CHECK(cce_k_ct_missing(&e, kk), "k_ct NaN on a written channel blocks the commit");
 }
