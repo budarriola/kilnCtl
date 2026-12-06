@@ -279,11 +279,12 @@
    * and /settings/zones (zone given, relay resolved from relay_mask + ct_mask). The firmware owns every
    * safety rule (admin, gates, on-time cap, de-energize before commit); this is only the operator UI.
    * cgcView() is pure so the flow states, live rows and wrong-channel flag are unit-testable. */
-  var CGC_BUSY = { sampling_off: 1, await_amps: 1, sampling_on: 1, confirm: 1, settling: 1, committing: 1 };
+  var CGC_BUSY = { sampling_off: 1, energized: 1, sampling_on: 1, await_amps: 1, confirm: 1, settling: 1, committing: 1 };
+  var CGC_AMPS_OK = { sampling_off: 1, energized: 1, sampling_on: 1, await_amps: 1, confirm: 1 };
   function cgcFmt(v, d) { return (typeof v === 'number' && isFinite(v)) ? v.toFixed(d) : 'n/a'; }
 
   var CGC_SETTLE_S = 10; /* mirrors CGC_ENERGIZED_SETTLE_MS: min energized time before the ON window */
-  /* extra: { energizedForS (seconds energized as seen by this UI), submitted (amps already sent) } */
+  /* extra: { energizedForS (seconds energized as seen by this UI) } */
   function cgcView(st, ch, extra) {
     extra = extra || {};
     var v = { phase: 'idle', active: false, canStart: true, canAmps: false, canCancel: false,
@@ -296,7 +297,7 @@
     v.active = !!CGC_BUSY[v.phase];
     v.energized = !!st.energized;
     v.canStart = !v.active;
-    v.canAmps = v.phase === 'await_amps';
+    v.canAmps = !!CGC_AMPS_OK[v.phase];
     v.canConfirm = v.phase === 'confirm';
     v.canCancel = v.active;
     v.reason = String(st.reason || '');
@@ -337,22 +338,19 @@
       v.result = { oldAfs: st.old_a_fs, newAfs: st.new_a_fs, oldZero: st.old_zero_mv, newZero: st.new_zero_mv,
                    errPct: st.old_err_pct, changePct: st.change_pct, iRef: st.i_ref_a };
     }
-    var T = { idle: 'Not running.', sampling_off: 'Reading the CT off (zero-current) voltage...',
-      await_amps: 'Relay is ON. Read the current with your clamp meter and enter it below. Keep this page open and visible while reading the meter.',
-      sampling_on: 'Sampling the on voltage...',
-      confirm: 'Relay is OFF. Check the old and new values below and press Confirm to save them (nothing is written until you do), or Cancel.',
-      settling: 'Relay turned OFF. Waiting for the safety processor...',
+    var T = { idle: 'Not running.', sampling_off: 'Measuring the CT with the heater off...',
+      energized: 'Heater ON for ' + CGC_SETTLE_S + ' s. Read the current on your clamp meter now and type it below.',
+      sampling_on: 'Measuring with the heater on...',
+      await_amps: 'Heater is OFF. Enter the current your clamp meter showed while the heater was on.',
+      confirm: 'Heater is OFF. Check the old and new values below and press Confirm to save them (nothing is written until you do), or Cancel. You can still change the clamp meter reading below.',
+      settling: 'Heater turned OFF. Waiting for the safety processor...',
       committing: 'Saving the calibration...', done: 'Calibration saved.', failed: 'Failed: ' + v.reason,
-      cancelled: 'Cancelled. Relay is off.' };
+      cancelled: 'Cancelled. Heater is off.' };
     v.text = T[v.phase] || v.phase;
     v.settleLeftS = 0;
-    if (v.phase === 'await_amps' && typeof extra.energizedForS === 'number') {
+    if (v.phase === 'energized' && typeof extra.energizedForS === 'number') {
       v.settleLeftS = Math.max(0, Math.ceil(CGC_SETTLE_S - extra.energizedForS));
-      if (extra.submitted && v.settleLeftS > 0) {
-        v.text = 'Reading received. Letting the sensor settle: sampling starts in ' + v.settleLeftS + ' s (relay stays ON).';
-      } else if (v.settleLeftS > 0) {
-        v.text += ' The sensor needs ' + v.settleLeftS + ' s more to settle before sampling can start.';
-      }
+      v.text = 'Heater ON for ' + CGC_SETTLE_S + ' s (' + v.settleLeftS + ' s left). Read the current on your clamp meter now and type it below.';
     }
     return v;
   }
@@ -390,12 +388,11 @@
   function cgcMount(el, opts) {
     var fetchFn = opts.fetchFn || global.fetch.bind(global);
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
-    var ch = opts.ch, last = null, timer = null, msg = '', energizedAt = null, submitted = false, token = null;
+    var ch = opts.ch, last = null, timer = null, msg = '', energizedAt = null, received = null, token = null;
     function visible() { return !(global.document && global.document.visibilityState === 'hidden'); }
     var nowFn = opts.nowFn || function () { return Date.now(); };
     el.innerHTML = '<div class="cgc-text hint"></div><table class="cgc-rows"></table><div class="cgc-result hint"></div>' +
       '<label>Clamp meter reading (A) <input type="number" step="any" min="0.05" class="cgc-amps" disabled></label> ' +
-      '<button type="button" class="cgc-send" disabled>Use this reading</button> ' +
       '<button type="button" class="cgc-confirm" disabled>Confirm and save</button> ' +
       '<button type="button" class="cgc-start">Start guided calibration</button> ' +
       '<button type="button" class="cgc-cancel" disabled>Cancel</button>';
@@ -403,9 +400,11 @@
     function draw() {
       var en = last && last.energized;
       if (en && energizedAt === null) energizedAt = nowFn();
-      if (!en) { energizedAt = null; submitted = false; }
-      var v = cgcView(last, ch, { energizedForS: energizedAt === null ? undefined : (nowFn() - energizedAt) / 1000, submitted: submitted });
+      if (!en) { energizedAt = null; }
+      var v = cgcView(last, ch, { energizedForS: energizedAt === null ? undefined : (nowFn() - energizedAt) / 1000 });
+      if (v.phase === 'idle' || v.phase === 'done' || v.phase === 'failed' || v.phase === 'cancelled') received = null;
       var t = msg || v.text;
+      if (received !== null && !msg && v.canAmps) t += ' Reading received: ' + received + ' A.';
       if (v.wrong) t += ' WRONG CHANNEL: the current shows on CT ' + v.wrongCh + ', not CT ' + ch + '.';
       if (v.ownUncalibrated) t += ' (This CT has no committed calibration yet, so its live amps read 0 and the wrong-channel check cannot run until the result is computed.)';
       q('.cgc-text').textContent = t;
@@ -421,7 +420,6 @@
       q('.cgc-confirm').disabled = !v.canConfirm;
       q('.cgc-cancel').disabled = !v.canCancel;
       q('.cgc-amps').disabled = !v.canAmps;
-      q('.cgc-send').disabled = !v.canAmps;
     }
     function poll() {
       /* Only a poll that carries the run token is a heartbeat for the firmware dead-man. While the page is hidden
@@ -441,12 +439,13 @@
       return cgcPost(fetchFn, 'action=confirm').then(function (j) { if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } return poll(); });
     };
     q('.cgc-cancel').onclick = function () { return cgcPost(fetchFn, 'action=cancel').then(poll); };
-    q('.cgc-send').onclick = function () {
+    /* No send button: the reading is submitted when the field changes (Enter or leaving the field). */
+    q('.cgc-amps').onchange = function () {
       var a = parseFloat(q('.cgc-amps').value);
-      if (!(a > 0)) { msg = 'Enter the clamp meter reading in amps first.'; draw(); return Promise.resolve(); }
+      if (!(a > 0)) { msg = 'Enter the clamp meter reading in amps.'; draw(); return Promise.resolve(); }
       msg = '';
       return cgcPost(fetchFn, 'action=amps&amps=' + encodeURIComponent(String(a)))
-        .then(function (j) { if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } else { submitted = true; } return poll(); });
+        .then(function (j) { if (!j.ok) { msg = 'Refused: ' + cgcExplain(j.reason || 'unknown'); } else { received = a; } return poll(); });
     };
     draw();
     poll();

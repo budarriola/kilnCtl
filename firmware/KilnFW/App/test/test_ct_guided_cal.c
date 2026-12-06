@@ -109,7 +109,7 @@ void run_test_ct_guided_cal(void)
     f.mv_on[1] = 11.0f + 400.0f; /* +400 mV on the watched CT */
     f.have_old = true; f.old_a_fs = 28.2843f; f.old_zero = 11.0f;
     to_await(&f, &e);
-    TEST_CHECK(e.state == CGC_AWAIT_AMPS && f.relay_on, "energized after off sampling");
+    TEST_CHECK(e.state == CGC_ENERGIZED && f.relay_on, "energized after off sampling");
     TEST_CHECK(fabsf(e.off_mv[1] - 11.0f) < 0.01f, "off voltage averaged");
     f.now += 100u; cgc_tick(&e);
     f.mv_on[1] = 411.0f;
@@ -117,7 +117,7 @@ void run_test_ct_guided_cal(void)
     TEST_CHECK(fabsf(e.live_mv[1] - 411.0f) < 0.01f, "live mV tracks while energized");
     TEST_CHECK(cgc_submit_amps(&e, 8.0f) == NULL, "amps accepted");
     run_ms(&f, &e, 2000u);
-    TEST_CHECK(f.relay_on && e.state == CGC_AWAIT_AMPS, "amps submitted early: held energized, no ON window yet");
+    TEST_CHECK(f.relay_on && e.state == CGC_ENERGIZED, "amps submitted early: held energized, no ON window yet");
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 300u);
     TEST_CHECK(!f.relay_on && e.state == CGC_CONFIRM, "de-energized after on sample, waiting for the operator to confirm");
     TEST_CHECK(f.commit_calls == 0, "no commit before confirmation");
@@ -148,11 +148,61 @@ void run_test_ct_guided_cal(void)
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 400u);
     TEST_CHECK(fabsf(e.old_err_pct - 25.0f) < 0.1f, "old cal read 25 percent high");
 
-    /* On-time cap auto-off with no operator action. */
+    /* No amps ever entered: the relay is off right after the on window; the run waits (relays off) then times out. */
     fx_init(&f, &e);
     f.mv_on[1] = 411.0f;
     to_await(&f, &e);
-    run_ms(&f, &e, CGC_ON_MAX_MS + 500u);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS / 2u);
+    TEST_CHECK(e.state == CGC_ENERGIZED && f.relay_on, "relay on during the automatic settle");
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS);
+    TEST_CHECK(e.state == CGC_AWAIT_AMPS && !f.relay_on && f.off_calls >= 1, "no amps: relay off after the on window, awaiting amps");
+    {
+        uint32_t on_ms = e.t_state_ms - e.t_energized_ms; /* t_state_ms = moment the on window ended */
+        TEST_CHECK(on_ms >= CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS && on_ms < CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS + 500u,
+                   "relay on-time about 12 s, not open-ended");
+    }
+    TEST_CHECK(cgc_confirm(&e) != NULL, "confirm refused while awaiting amps");
+    run_ms(&f, &e, CGC_CONFIRM_MAX_MS + 500u);
+    TEST_CHECK(e.state == CGC_CANCELLED && strstr(e.reason, "no clamp meter") && !f.relay_on && f.commit_calls == 0,
+               "awaiting-amps timeout cancels, nothing written");
+
+    /* Amps arrive while relays are off in AWAIT_AMPS: straight to CONFIRM. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + CGC_ON_SAMPLE_MS);
+    TEST_CHECK(e.state == CGC_AWAIT_AMPS && !f.relay_on, "awaiting amps with relays off");
+    TEST_CHECK(cgc_submit_amps(&e, 8.0f) == NULL, "amps accepted while awaiting");
+    run_ms(&f, &e, 300u);
+    TEST_CHECK(e.state == CGC_CONFIRM && e.have_result && !f.relay_on && fabsf(e.a_fs_new - 28.2843f) < 0.01f, "late amps compute and go to CONFIRM");
+
+    /* Amps entered during the energized phase and during the ON window: straight to CONFIRM at window end. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS + 500u);
+    TEST_CHECK(e.state == CGC_SAMPLING_ON && f.relay_on, "in the ON window");
+    TEST_CHECK(cgc_submit_amps(&e, 8.0f) == NULL, "amps accepted during the ON window");
+    run_ms(&f, &e, CGC_ON_SAMPLE_MS);
+    TEST_CHECK(e.state == CGC_CONFIRM && !f.relay_on, "amps during ON window: CONFIRM, relays off");
+
+    /* Amps resubmitted in CONFIRM recompute and need a fresh confirm; a bad value is refused and keeps the result. */
+    TEST_CHECK(cgc_confirm(&e) == NULL, "confirm requested");
+    TEST_CHECK(cgc_submit_amps(&e, 16.0f) == NULL, "amps accepted in CONFIRM");
+    TEST_CHECK(fabsf(e.a_fs_new - 56.5685f) < 0.02f, "result recomputed with the new amps");
+    run_ms(&f, &e, 300u);
+    TEST_CHECK(e.state == CGC_CONFIRM && f.commit_calls == 0, "earlier confirm cleared by the new reading");
+    TEST_CHECK(cgc_submit_amps(&e, -1.0f) != NULL && fabsf(e.a_fs_new - 56.5685f) < 0.02f, "bad amps in CONFIRM refused, result kept");
+    TEST_CHECK(cgc_confirm(&e) == NULL, "re-confirm");
+    run_ms(&f, &e, CGC_SETTLE_MS + 600u);
+    TEST_CHECK(e.state == CGC_DONE && fabsf(f.c_a_fs - 56.5685f) < 0.02f, "committed the recomputed value");
+
+    /* On-time backstop still fails closed. */
+    fx_init(&f, &e);
+    f.mv_on[1] = 411.0f;
+    to_await(&f, &e);
+    e.t_energized_ms = f.now - (CGC_ON_MAX_MS - 150u);
+    run_ms(&f, &e, 300u);
     TEST_CHECK(e.state == CGC_FAILED && !f.relay_on && f.commit_calls == 0, "on-time cap de-energizes and fails");
 
     /* Cancel while energized. */
@@ -258,7 +308,7 @@ void run_test_ct_guided_cal(void)
     to_await(&f, &e);
     cgc_submit_amps(&e, 8.0f);
     run_ms(&f, &e, CGC_ENERGIZED_SETTLE_MS - 2000u);
-    TEST_CHECK(e.state == CGC_AWAIT_AMPS && f.relay_on, "no ON window before the energized settle has elapsed");
+    TEST_CHECK(e.state == CGC_ENERGIZED && f.relay_on, "no ON window before the energized settle has elapsed");
 
     /* Realistic mis-map: the CT the operator watches (CT1) sees 10 mV (crosstalk) while another CT (CT2, which really
      * carries the relay) sees ~1x I_ref. Both channels have committed calibrations. Must be refused, nothing written. */

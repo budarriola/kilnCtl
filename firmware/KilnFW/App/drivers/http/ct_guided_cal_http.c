@@ -706,7 +706,8 @@ static esp_err_t post_handler(httpd_req_t *req)
         portENTER_CRITICAL(&s_mux);
         snap = s_snap;
         portEXIT_CRITICAL(&s_mux);
-        if (snap.state != CGC_AWAIT_AMPS) {
+        if (snap.state != CGC_SAMPLING_OFF && snap.state != CGC_ENERGIZED && snap.state != CGC_SAMPLING_ON &&
+            snap.state != CGC_AWAIT_AMPS && snap.state != CGC_CONFIRM) {
             return refuse(req, "409 Conflict", "not waiting for a current reading");
         }
         s_cmd_amps = a;

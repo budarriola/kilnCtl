@@ -35,9 +35,15 @@ function st(over) {
 let v = G.view(st({}), 1);
 check(v.canStart && !v.canAmps && !v.canCancel, 'idle: start only');
 v = G.view(st({ state: 'sampling_off' }), 1);
-check(!v.canStart && v.canCancel && !v.canAmps, 'sampling_off: cancel only');
-v = G.view(st({ state: 'await_amps', energized: true }), 1);
-check(v.canAmps && v.canCancel && !v.canStart && /clamp meter/.test(v.text), 'await_amps: amps + cancel');
+check(!v.canStart && v.canCancel && v.canAmps && /heater off/.test(v.text), 'sampling_off: cancel, amps may be entered early');
+v = G.view(st({ state: 'energized', energized: true }), 1, { energizedForS: 3 });
+check(v.canAmps && v.canCancel && !v.canStart && v.settleLeftS === 7 && /Heater ON for 10 s \(7 s left\)/.test(v.text), 'energized: amps + countdown');
+v = G.view(st({ state: 'sampling_on', energized: true }), 1);
+check(v.canAmps && /heater on/.test(v.text), 'sampling_on: amps allowed');
+v = G.view(st({ state: 'await_amps', energized: false }), 1);
+check(v.canAmps && v.canCancel && !v.canStart && /Heater is OFF\. Enter the current/.test(v.text), 'await_amps: relays off, amps + cancel');
+v = G.view(st({ state: 'confirm' }), 1);
+check(v.canAmps && /still change/.test(v.text), 'confirm: amps can still be changed');
 v = G.view(st({ state: 'settling' }), 1);
 check(!v.canAmps && v.canCancel && /OFF/.test(v.text), 'settling: relay off, cancel allowed');
 v = G.view(st({ state: 'failed', reason: 'trip latched' }), 1);
@@ -48,13 +54,13 @@ v = G.view({ ok: false, reason: 'admin login required' }, 1);
 check(v.canStart && /admin/.test(v.text), 'error body surfaced');
 
 /* live per-CT rows + expected highlight */
-v = G.view(st({ live_a: [0.1, 7.9, 0.0], live_mv: [10, 400, 12], state: 'await_amps', energized: true }), 1);
+v = G.view(st({ live_a: [0.1, 7.9, 0.0], live_mv: [10, 400, 12], state: 'energized', energized: true }), 1);
 check(v.rows.length === 3 && v.rows[1].expected && !v.rows[0].expected, 'expected CT highlighted');
 check(v.rows[1].a === 7.9 && v.rows[1].mv === 400, 'live amps and mV carried');
 check(!v.wrong, 'no wrong-channel flag when the expected CT carries the current');
 
 /* wrong channel */
-v = G.view(st({ live_a: [0, 0.3, 8.0], state: 'await_amps', energized: true }), 1);
+v = G.view(st({ live_a: [0, 0.3, 8.0], state: 'energized', energized: true }), 1);
 check(v.wrong && v.wrongCh === 2 && v.rows[2].flag, 'live wrong-channel flagged');
 v = G.view(st({ live_a: [0, 0, 8.0], state: 'failed', energized: false, dominant_ch: 2,
   reason: 'current appears on CT 2, not CT 1: wrong CT assignment' }), 1);
@@ -73,7 +79,7 @@ function fakeEl() {
   const el = {
     set innerHTML(h) {
       this._h = h;
-      for (const c of ['.cgc-text', '.cgc-rows', '.cgc-result', '.cgc-amps', '.cgc-send', '.cgc-start', '.cgc-cancel', '.cgc-confirm']) {
+      for (const c of ['.cgc-text', '.cgc-rows', '.cgc-result', '.cgc-amps', '.cgc-start', '.cgc-cancel', '.cgc-confirm']) {
         kids[c] = { textContent: '', innerHTML: '', disabled: false, value: '' };
       }
     },
@@ -88,8 +94,8 @@ let serverState = st({});
 function fetchFn(url, o) {
   calls.push((o && o.method ? 'POST ' : 'GET ') + url + (o && o.body ? ' ' + o.body : ''));
   if (o && o.method === 'POST') {
-    if (/action=start/.test(o.body)) serverState = st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] });
-    if (/action=amps/.test(o.body)) serverState = st({ state: 'settling' });
+    if (/action=start/.test(o.body)) serverState = st({ state: 'energized', energized: true, live_a: [0, 8, 0] });
+    if (/action=amps/.test(o.body)) serverState = st({ state: 'energized', energized: true, live_a: [0, 8, 0] });
     if (/action=cancel/.test(o.body)) serverState = st({ state: 'cancelled' });
     return Promise.resolve({ json: () => Promise.resolve({ ok: true }) });
   }
@@ -104,19 +110,21 @@ function fetchFn(url, o) {
   check(/CT 1 \(this one\)/.test(el.kids['.cgc-rows'].innerHTML), 'live table lists the expected CT');
   await el.kids['.cgc-start'].onclick();
   check(calls.some((c) => c === 'POST /api/safety/commissioning/ct_guided_cal action=start&ch=1&zone=2'), 'start posts ch and zone');
-  check(el.kids['.cgc-amps'].disabled === false && el.kids['.cgc-send'].disabled === false, 'amps input enabled when relay on');
+  check(el.kids['.cgc-amps'].disabled === false && !el.kids['.cgc-send'], 'amps input enabled, no send button element');
+  check(!/cgc-send|Use this reading/.test(el.innerHTML), 'no Use this reading button in the markup');
   el.kids['.cgc-amps'].value = '';
-  await el.kids['.cgc-send'].onclick();
+  await el.kids['.cgc-amps'].onchange();
   check(!calls.some((c) => /action=amps/.test(c)), 'empty amps never posted');
   el.kids['.cgc-amps'].value = '7.5';
-  await el.kids['.cgc-send'].onclick();
-  check(calls.some((c) => /action=amps&amps=7\.5$/.test(c)), 'amps posted');
+  await el.kids['.cgc-amps'].onchange();
+  check(calls.some((c) => /action=amps&amps=7\.5$/.test(c)), 'change event posts amps');
+  check(/Reading received: 7\.5 A/.test(el.kids['.cgc-text'].textContent), 'reading-received confirmation shown');
   check(typeof tick === 'function', 'poll timer armed');
-  serverState = st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] });
+  serverState = st({ state: 'energized', energized: true, live_a: [0, 8, 0] });
   await h.poll();
   await el.kids['.cgc-cancel'].onclick();
   check(calls.some((c) => /action=cancel/.test(c)), 'cancel posts');
-  serverState = st({ state: 'await_amps', energized: true });
+  serverState = st({ state: 'energized', energized: true });
   await h.poll();
   calls.length = 0;
   h.stop();
@@ -139,13 +147,11 @@ function fetchFn(url, o) {
   check(/step7Cgc\.stop\(\)/.test(wizardHtml), 'wizard stops (cancels) the guided cal when leaving the step');
 
   /* --- review fixes --- */
-  /* settle countdown */
-  v = G.view(st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] }), 1, { energizedForS: 3, submitted: true });
-  check(v.settleLeftS === 7 && /sampling starts in 7 s/.test(v.text), 'settle countdown after amps submitted');
-  v = G.view(st({ state: 'await_amps', energized: true, live_a: [0, 8, 0] }), 1, { energizedForS: 12, submitted: true });
+  /* countdown is client-side from when energized was first seen */
+  v = G.view(st({ state: 'energized', energized: true, live_a: [0, 8, 0] }), 1, { energizedForS: 12 });
   check(v.settleLeftS === 0, 'no countdown after 10 s');
   /* uncalibrated own CT (0 A) cannot be compared: no false wrong-channel flag */
-  v = G.view(st({ live_a: [0, 0, 8.0], state: 'await_amps', energized: true }), 1);
+  v = G.view(st({ live_a: [0, 0, 8.0], state: 'energized', energized: true }), 1);
   check(!v.wrong && v.ownUncalibrated, 'own CT at 0 A (uncalibrated) does not raise a wrong-channel flag');
   /* refusal explanations */
   check(/step 8/.test(G.explain('set and commit the per-relay CT channel mapping in setup step 8 first')) &&
@@ -154,7 +160,7 @@ function fetchFn(url, o) {
   /* leaving the page cancels with keepalive */
   const el3 = fakeEl();
   const reqs = [];
-  const h3 = G.mount(el3, { ch: 1, fetchFn: (u, o) => { reqs.push(o || {}); return Promise.resolve({ json: () => Promise.resolve(st({ state: 'await_amps', energized: true })) }); },
+  const h3 = G.mount(el3, { ch: 1, fetchFn: (u, o) => { reqs.push(o || {}); return Promise.resolve({ json: () => Promise.resolve(st({ state: 'energized', energized: true })) }); },
     setTimer: () => 1, clearTimer: () => {} });
   await h3.poll();
   check(typeof winListeners.pagehide === 'function', 'pagehide handler registered');
@@ -174,18 +180,17 @@ function fetchFn(url, o) {
   v = G.view(st({ state: 'confirm', new_a_fs: 20, new_zero_mv: 11, old_a_fs: 25, old_zero_mv: 11, old_err_pct: 25, change_pct: -20, i_ref_a: 8 }), 1);
   check(v.canConfirm && v.canCancel && !v.canStart && /Confirm/.test(v.text), 'confirm phase offers confirm and cancel');
   check(/-20\.0%/.test(G.resultText(v.result, 1)) && /25\.00 -> 20\.00/.test(G.resultText(v.result, 1)), 'confirm shows old, new and percent change');
-  v = G.view(st({ live_a: [0, 0.2, 8.0], live_mv: [10, 20, 400], state: 'await_amps', energized: true }), 1);
+  v = G.view(st({ live_a: [0, 0.2, 8.0], live_mv: [10, 20, 400], state: 'energized', energized: true }), 1);
   check(v.wrong && v.wrongCh === 2, 'neighbour at ~1x I_ref with own CT near zero is flagged');
-  v = G.view(st({ live_a: [0, 0, 0], live_mv: [10, 20, 400], state: 'await_amps', energized: true }), 1);
+  v = G.view(st({ live_a: [0, 0, 0], live_mv: [10, 20, 400], state: 'energized', energized: true }), 1);
   check(v.wrong && v.wrongCh === 2, 'uncalibrated own CT: mV rise on a neighbour flagged');
-  check(/open and visible/.test(G.view(st({ state: 'await_amps', energized: true }), 1).text), 'keep-visible instruction shown');
-  {
+    {
     const urls = [];
     const elT = fakeEl();
     let vis = 'visible';
     sandbox.document = { visibilityState: 'visible' };
     sandbox.document.__defineGetter__('visibilityState', () => vis);
-    const hT = G.mount(elT, { ch: 1, fetchFn: (u, o) => { urls.push(u); return Promise.resolve({ json: () => Promise.resolve(o && o.method ? { ok: true, token: 4242 } : st({ state: 'await_amps', energized: true })) }); },
+    const hT = G.mount(elT, { ch: 1, fetchFn: (u, o) => { urls.push(u); return Promise.resolve({ json: () => Promise.resolve(o && o.method ? { ok: true, token: 4242 } : st({ state: 'energized', energized: true })) }); },
       setTimer: () => 1, clearTimer: () => {} });
     await elT.kids['.cgc-start'].onclick();
     urls.length = 0;

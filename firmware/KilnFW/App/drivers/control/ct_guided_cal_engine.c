@@ -25,7 +25,7 @@ void cgc_init(cgc_t *e, const cgc_hooks_t *hooks)
 
 const char *cgc_state_name(cgc_state_t s)
 {
-    static const char *const n[] = {"idle", "sampling_off", "await_amps", "sampling_on", "confirm", "settling",
+    static const char *const n[] = {"idle", "sampling_off", "energized", "sampling_on", "await_amps", "confirm", "settling",
                                     "committing", "done", "failed", "cancelled"};
     return (unsigned)s < sizeof(n) / sizeof(n[0]) ? n[s] : "?";
 }
@@ -66,9 +66,12 @@ const char *cgc_start(cgc_t *e, uint8_t ch, uint8_t relay_mask)
     return NULL;
 }
 
+static void compute_result(cgc_t *e);
+
 const char *cgc_submit_amps(cgc_t *e, float i_ref_a)
 {
-    if (e->state != CGC_AWAIT_AMPS) {
+    if (e->state != CGC_SAMPLING_OFF && e->state != CGC_ENERGIZED && e->state != CGC_SAMPLING_ON &&
+        e->state != CGC_AWAIT_AMPS && e->state != CGC_CONFIRM) {
         return "not waiting for amps";
     }
     if (!isfinite(i_ref_a) || i_ref_a < CGC_I_REF_MIN_A || i_ref_a > CGC_I_REF_MAX_A) {
@@ -76,6 +79,11 @@ const char *cgc_submit_amps(cgc_t *e, float i_ref_a)
     }
     e->i_ref_a = i_ref_a;
     e->amps_submitted = true;
+    if (e->state == CGC_CONFIRM) {
+        /* operator corrected the reading: recompute, restart the confirm timer, require a fresh confirm */
+        e->confirm_requested = false;
+        compute_result(e);
+    }
     return NULL;
 }
 
@@ -153,12 +161,23 @@ static void window_avg(const cgc_t *e, float out[CGC_CHANNELS])
     }
 }
 
-static void finish_on_window(cgc_t *e)
+/* End of the on window: de-energize IMMEDIATELY, before any maths or write. */
+static void end_on_window(cgc_t *e)
 {
     window_avg(e, e->on_mv);
-    /* de-energize IMMEDIATELY after the on sample, before any maths or write */
     e->hooks.force_off(e->hooks.ctx);
     e->relays_on = false;
+    if (e->amps_submitted) {
+        compute_result(e);
+    } else {
+        begin_window(e, CGC_AWAIT_AMPS); /* relays off, waiting for the clamp-meter reading */
+    }
+}
+
+/* Wrong-channel check + maths on the stored off/on averages and i_ref; relays are already off. */
+static void compute_result(cgc_t *e)
+{
+    e->have_result = false;
     /* wrong-channel check. The CT being calibrated is by definition carrying i_ref, so any OTHER channel that also
      * rose appreciably means the relay is mapped to the wrong CT (or the cable runs past it). Judged in amps through
      * the other channel's committed A_fs when it has one (peak-hold mV: amps = dV/1000 * A_fs / sqrt2), as a
@@ -242,21 +261,29 @@ bool cgc_tick(cgc_t *e)
             }
             e->relays_on = true;
             e->t_energized_ms = now;
-            e->state = CGC_AWAIT_AMPS;
+            e->state = CGC_ENERGIZED;
             e->t_state_ms = now;
         }
         break;
-    case CGC_AWAIT_AMPS:
+    case CGC_ENERGIZED:
         accumulate(e); /* keeps live_mv fresh; the window itself is discarded */
-        /* hold until the Pico's peak-hold envelope has settled after energizing */
-        if (e->amps_submitted && (uint32_t)(now - e->t_energized_ms) >= CGC_ENERGIZED_SETTLE_MS) {
+        /* automatic: hold until the Pico's peak-hold envelope has settled after energizing */
+        if ((uint32_t)(now - e->t_energized_ms) >= CGC_ENERGIZED_SETTLE_MS) {
             begin_window(e, CGC_SAMPLING_ON);
+        }
+        break;
+    case CGC_AWAIT_AMPS:
+        if (e->amps_submitted) {
+            compute_result(e);
+        } else if ((uint32_t)(now - e->t_state_ms) >= CGC_CONFIRM_MAX_MS) {
+            finish(e, CGC_CANCELLED, "no clamp meter reading entered in time; nothing was saved");
+            return false;
         }
         break;
     case CGC_SAMPLING_ON:
         accumulate(e);
         if (window_done(e, now, CGC_ON_SAMPLE_MS)) {
-            finish_on_window(e);
+            end_on_window(e);
         }
         break;
     case CGC_CONFIRM:

@@ -4,9 +4,11 @@
 /* Guided CT calibration -- pure, tick-driven state machine (no ESP-IDF, host-testable).
  *
  * Flow: start -> sample OFF voltage (averaged, relays off) -> energize ONE relay (the one the CT
- * watches) -> AWAIT_AMPS (live mV shown, hard on-time cap) -> operator submits clamp-meter amps ->
- * sample ON voltage (averaged, still energized) -> force relays off -> CONFIRM (operator sees old vs new
- * and accepts, bounded wait) -> settle (K4/heat off) -> commit (durable Pico write) -> DONE.  The commit hook is NEVER called while relays are on.
+ * watches) -> ENERGIZED (live mV, automatic ~10 s settle) -> sample ON voltage (averaged) -> force relays
+ * off -> (AWAIT_AMPS, relays off, only if the operator's clamp-meter amps are not in yet) -> CONFIRM
+ * (operator sees old vs new and accepts, bounded wait; amps may still be corrected) -> settle (K4/heat off)
+ * -> commit (durable Pico write) -> DONE.  Amps are accepted any time from SAMPLING_OFF through CONFIRM.
+ * Relays are on only for the settle + on window.  The commit hook is NEVER called while relays are on.
  *
  * Maths (CURRENT_SENSE.md model, same as safety_ct_cal_convert()): a_fs [A per probe volt] =
  * sqrt2 * I_ref / ((on_mv - off_mv)/1000) (mV are peak-hold, A_fs is per V RMS); zero_mv = off_mv.  The glue converts a_fs/zero_mv to
@@ -42,8 +44,9 @@ extern "C" {
 typedef enum {
     CGC_IDLE = 0,
     CGC_SAMPLING_OFF,
-    CGC_AWAIT_AMPS,      /* energized, live display, waiting for the operator's amps */
-    CGC_SAMPLING_ON,     /* energized, averaging the on voltage */
+    CGC_ENERGIZED,       /* relay ON, live display, automatic settle, window discarded */
+    CGC_SAMPLING_ON,     /* energized, averaging the on voltage; relays off the moment it ends */
+    CGC_AWAIT_AMPS,      /* relays OFF, on window done, waiting for the operator's clamp-meter amps */
     CGC_CONFIRM,         /* relays OFF, result computed, waiting for the operator to confirm old vs new */
     CGC_SETTLING,        /* relays commanded off, waiting out the Pico's write window */
     CGC_COMMITTING,
@@ -90,7 +93,7 @@ typedef struct {
 void cgc_init(cgc_t *e, const cgc_hooks_t *hooks);
 /* Begin. Returns NULL on accept, else a refusal reason (state unchanged). */
 const char *cgc_start(cgc_t *e, uint8_t ch, uint8_t relay_mask);
-/* Operator's clamp-meter reading; valid only in AWAIT_AMPS. NULL on accept. */
+/* Operator's clamp-meter reading; valid SAMPLING_OFF..CONFIRM (recomputes in CONFIRM). NULL on accept. */
 const char *cgc_submit_amps(cgc_t *e, float i_ref_a);
 /* Operator accepts the computed result; valid only in CONFIRM. NULL on accept. */
 const char *cgc_confirm(cgc_t *e);
