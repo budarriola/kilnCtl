@@ -1750,6 +1750,12 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   assert(ctx.step7ShouldPostCtTopology(null, '0') === true, 'topo: previously unknown select posts 799');
 })();
 
+(function testStep7PostsTopologyOnlyWhenChanged() {
+  const wsrc = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/step7ShouldPostCtTopology\(ctTopoLoaded, fields\.ctTopology\)\)\s*\{\s*bodyPairs\.push\(\{ id: 799/.test(wsrc),
+    'topo: Stage & commit pushes the 799 pair only behind step7ShouldPostCtTopology');
+})();
+
 secondSaveTest.then(() => {
   console.log('');
   console.log((passed + failed) + ' assertions, ' + passed + ' passed, ' + failed + ' failed');
