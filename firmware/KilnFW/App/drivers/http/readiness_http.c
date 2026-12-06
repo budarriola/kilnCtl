@@ -29,6 +29,7 @@
 #include "config_divergence.h"
 #include "readiness_gate.h"
 #include "ct_topology.h"
+#include "safety_cfg_write.h" // ct staged latch
 #include "safety_cfg_store.h"
 #include "safety_ceiling_sync.h"
 #include "startup_faults.h"
@@ -632,7 +633,10 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         }
         /* ctfx LOW-3: name the fitted-but-uncalibrated CT channel(s) that keep
          * the Pico's S9 warn-only. */
-        /* Derived topology (ct_topology.h): the Pico rewrites 0x031F from the map. */
+        /* Which CT channels are fitted uses the derived topology (ct_topology.h). Whether the map is REQUIRED mirrors
+         * the Pico (config_params_all_required_set): the raw committed 0x031F, not the derived value -- e.g. map
+         * {0,0,0} reads 0x031F=1 on the Pico (not identity) yet is not "summed" for fitted channels. */
+        uint8_t raw_topology_value = ct_topology_value;
         ct_topology_value = ct_topology_committed_summed(NULL, NULL) ? 1u : 0u;
         uint8_t uncal_mask = readiness_uncalibrated_fitted_ct_mask(ct_installed_value, ct_topology_value,
                                                                    zone_ct_map_set, zone_ct_channel, k_ct_positive);
@@ -645,7 +649,7 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
             if (!safety_cfg_store_get_by_index(i, &p)) {
                 continue;
             }
-            if (!readiness_param_required_for_commissioning(p.param_id, ct_installed_value, ct_topology_value)) {
+            if (!readiness_param_required_for_commissioning(p.param_id, ct_installed_value, raw_topology_value)) {
                 excluded++;
                 continue;
             }
@@ -1031,6 +1035,18 @@ static esp_err_t api_readiness_get_handler(httpd_req_t *req)
         size_t before_o = o;
         o = append_item(json, item_cap, o, first, "ct_leak_alarm", "No current with relays off", st, leak_detail,
                         "/safety", &dropped);
+        if (o != before_o) {
+            first = false;
+        }
+    }
+
+    /* 15a2. CT values left staged on the safety processor by a failed CT setup (advisory, only listed while
+     * latched): the next commit from any writer would commit them, so writers are refused until the kiln is
+     * power-cycled or CT setup runs again. */
+    if (safety_cfg_write_ct_staged_latched()) {
+        size_t before_o = o;
+        o = append_item(json, item_cap, o, first, "ct_staged", "CT values staged on the safety processor",
+                        READY_CANNOT_YET, safety_cfg_write_ct_staged_latch_text(), "/safety", &dropped);
         if (o != before_o) {
             first = false;
         }

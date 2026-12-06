@@ -27,13 +27,14 @@ extern "C" {
 
 #define CTC_ZONES 3u        /* zone_ct_channel[] entries the Pico has */
 #define CTC_MAX_PAIRS 20u   /* 3 map + 3 zone_ct + 3 x (k_ct + zero) + 3 i_normal = 15, with slack */
+#define CTC_CFG_ZONES 8u    /* ESP zones a start request carries (CT setup uses zones 0-2) */
 #define CTC_MAX_WARN 4u
 #define CTC_WARN_LEN 120u
 
 /* ---- start --------------------------------------------------------------- */
 typedef struct {
     uint8_t zone_count;                         /* ESP thermo_count */
-    uint8_t relay_mask[CCE_MAX_ZONES];          /* committed relay mask per zone */
+    uint8_t relay_mask[CTC_CFG_ZONES];          /* committed relay mask per zone (all ESP zones, not only 0-2) */
     bool summed;                                /* derived topology (ct_topology.h) */
     bool ct_installed;                          /* committed ct_installed (unset reads as installed) */
 } ctc_cfg_in_t;

@@ -256,7 +256,7 @@ static esp_err_t cs_start(httpd_req_t *req)
     ctc_cfg_in_t in;
     memset(&in, 0, sizeof(in));
     in.zone_count = zones_config_get_thermo_count();
-    for (uint8_t z = 0; z < in.zone_count && z < CCE_MAX_ZONES; z++) {
+    for (uint8_t z = 0; z < in.zone_count && z < CTC_CFG_ZONES; z++) {
         uint8_t m = 0;
         (void)zones_config_get_relay_mask(z, &m);
         in.relay_mask[z] = m;
@@ -601,6 +601,16 @@ static void build_json(jb_t *j, const ctm_pub_t *p, const float live_mv[3], cons
     for (unsigned i = 0; i < p->commit.n_warn && i < CTC_MAX_WARN; i++) {
         jp(j, i ? "," : "");
         jstr(j, p->commit.warnings[i]);
+    }
+    if (safety_cfg_write_ct_staged_latched()) {
+        bool listed = false;
+        for (unsigned i = 0; i < p->commit.n_warn && i < CTC_MAX_WARN; i++) {
+            listed = listed || strcmp(p->commit.warnings[i], safety_cfg_write_ct_staged_latch_text()) == 0;
+        }
+        if (!listed) {
+            jp(j, p->commit.n_warn ? "," : "");
+            jstr(j, safety_cfg_write_ct_staged_latch_text());
+        }
     }
     jp(j, "]}");
 }

@@ -25,6 +25,11 @@ typedef struct {
 /* Attempts EVERY item even after a failure. Returns the number of items whose SET_PARAM failed (0 = all backed out). */
 size_t ct_param_unstage(SafetyLinkClass *link, const ct_param_unstage_item_t *items, size_t n);
 
+/* Same, and *no_row_out (may be NULL) receives how many items had NO committed value (the fallback was staged
+ * instead): the Pico has no "unset" write, so for those the staged edit may stay staged and be committed by the next
+ * COMMIT_CONFIG from any writer. */
+size_t ct_param_unstage_ex(SafetyLinkClass *link, const ct_param_unstage_item_t *items, size_t n, size_t *no_row_out);
+
 #ifdef __cplusplus
 }
 #endif

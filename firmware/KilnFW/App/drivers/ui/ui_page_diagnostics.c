@@ -892,7 +892,17 @@ static void refresh_cb(lv_timer_t *timer)
      * "not fitted", never a fabricated 0.00A, when channel 2 (GPIO28, the
      * only wired channel in summed mode) is unreadable. No new color: the
      * whole row keeps using UI_THEME_ACCENT_3 like every other row here. */
-    bool ct_summed = ct_topology_committed_summed(NULL, NULL);
+    /* The scan walks the whole cached store; recompute it only when a refetch has landed (cache generation). */
+    static uint32_t s_ct_summed_gen;
+    static bool s_ct_summed_valid;
+    static bool s_ct_summed;
+    uint32_t ct_gen = safety_cfg_store_cache_generation();
+    if (!s_ct_summed_valid || ct_gen != s_ct_summed_gen) {
+        s_ct_summed = ct_topology_committed_summed(NULL, NULL);
+        s_ct_summed_gen = ct_gen;
+        s_ct_summed_valid = true;
+    }
+    bool ct_summed = s_ct_summed;
     char power_buf[64];
     if (ds.power_valid) {
         snprintf(power_buf, sizeof(power_buf), "Power: %.0f W", (double)ds.power_w);

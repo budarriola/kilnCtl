@@ -12,6 +12,7 @@
 
 #define CGW_K_CT_ID(ch) ((uint16_t)(0x0308u + (ch)))
 #define CGW_ZERO_ID(ch) ((uint16_t)(0x0302u + (ch)))
+#define CGW_INORMAL_ZONES 3u /* the Pico has i_normal for zones 0-2 only: 0x031A-0x031C */
 #define CGW_INORMAL_ID(zi) ((uint16_t)(0x031Au + (zi)))
 #define CGW_NO_CH 0xFFu
 _Static_assert(CT_GAIN_WRITE_ZONES == CGCG_ZONES, "ct_gain_write zone count must match the glue");
@@ -55,7 +56,7 @@ bool ct_gain_write_build_pairs(uint8_t ch, float k_new, uint16_t zero_counts, fl
     if (k_old > 0.0f) {
         float amps[CGCG_ZONES] = {0};
         uint8_t plan = 0, affected = 0;
-        for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
+        for (uint8_t zi = 0; zi < CGW_INORMAL_ZONES; zi++) {
             /* Only a zone whose effective channel is unchanged AND is this channel: the Pico clears i_normal when a
              * zone's channel moves (config_params.c), so a pair for it would fail read-back. */
             if (old_zone_ct[zi] != ch || new_zone_ct[zi] != ch) {
@@ -69,7 +70,7 @@ bool ct_gain_write_build_pairs(uint8_t ch, float k_new, uint16_t zero_counts, fl
             }
         }
         uint8_t done = cgcg_rescale_i_normal(amps, plan, affected, k_old, k_new);
-        for (uint8_t zi = 0; zi < CGCG_ZONES; zi++) {
+        for (uint8_t zi = 0; zi < CGW_INORMAL_ZONES; zi++) {
             if (done & (1u << zi)) {
                 if (np >= cap) {
                     return false;

@@ -488,6 +488,50 @@ static safety_ceiling_refusal_class_t reject_reason_to_refusal_class(uint8_t rea
  * before this ESP can prove which polarity it was against. */
 #define SAFETY_PARAM_ID_ESTOP_ACTIVE_LEVEL 0x0212u
 
+
+/* CT setup "staged values left on the Pico" latch. The link has no discard-staged command, and an unstage of a param
+ * the Pico never committed cannot restore "unset" (SET_PARAM of the 0xFF placeholder is refused). When CT setup
+ * cannot back out its staged values, every other COMMIT_CONFIG writer would commit them, so they are refused until
+ * the Pico's boot_id changes (the Pico also drops its staging on a new ESP session). CT setup itself may run again:
+ * it restages every id of its plan and a successful commit consumes whatever was staged, clearing the latch. */
+static const SafetyLinkClass *s_ct_latch_link;
+static uint8_t s_ct_latch_boot_id;
+static bool s_ct_latch_set;
+
+void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link)
+{
+    if (!link) {
+        return;
+    }
+    s_ct_latch_link = link;
+    s_ct_latch_boot_id = link->pico_boot_id;
+    s_ct_latch_set = true;
+}
+
+void safety_cfg_write_ct_staged_latch_clear(void)
+{
+    s_ct_latch_set = false;
+    s_ct_latch_link = NULL;
+}
+
+bool safety_cfg_write_ct_staged_latched(void)
+{
+    if (!s_ct_latch_set) {
+        return false;
+    }
+    if (s_ct_latch_link && s_ct_latch_link->pico_boot_id != s_ct_latch_boot_id) {
+        safety_cfg_write_ct_staged_latch_clear();
+        return false;
+    }
+    return true;
+}
+
+const char *safety_cfg_write_ct_staged_latch_text(void)
+{
+    return "CT values are still staged on the safety processor. Run CT setup again, or power-cycle the kiln to "
+           "discard them.";
+}
+
 /* `out_class` (may be NULL) receives the machine-readable refusal
  * classification whenever this returns false -- 2026-09-10 opus review
  * finding, same contract as confirm_commit_landed()'s own out_class.
@@ -517,15 +561,24 @@ static safety_ceiling_refusal_class_t reject_reason_to_refusal_class(uint8_t rea
  * swap.c's swap-transaction callers (routed through safety_cfg_http_set_
  * and_confirm_f32_volatile()/apply_package_and_confirm(..., true, ...))
  * pass true. */
-static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
-                            bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
-                            safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch)
+static bool apply_pairs_core(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                              bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                              safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch, bool ct_setup,
+                              bool *acked_out)
 {
     if (out_class) {
         *out_class = SAFETY_CEILING_REFUSAL_OTHER;
     }
+    if (acked_out) {
+        *acked_out = false;
+    }
     if (!link) {
         snprintf(reason_out, reason_cap, "safety link not available on this board");
+        return false;
+    }
+    if (commit && !ct_setup && safety_cfg_write_ct_staged_latched()) {
+        /* Nothing is staged by this call: a commit now would also commit the CT values left staged. */
+        snprintf(reason_out, reason_cap, "%s", safety_cfg_write_ct_staged_latch_text());
         return false;
     }
     for (int i = 0; i < n_pairs; i++) {
@@ -575,6 +628,9 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
                                               "(%s) -- values were staged but NOT written",
                      esp_err_to_name(err));
             return false;
+        }
+        if (acked_out && !rejected) {
+            *acked_out = true; /* from here the Pico may have applied it: a later failure is "unconfirmed" */
         }
         if (rejected) {
             if (out_class) {
@@ -635,8 +691,27 @@ static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *
     if (out_class) {
         *out_class = SAFETY_CEILING_REFUSAL_NONE;
     }
+    if (commit) {
+        safety_cfg_write_ct_staged_latch_clear(); /* a landed commit consumed everything that was staged */
+    }
     reason_out[0] = '\0';
     return true;
+}
+
+static bool apply_pairs_ex(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                            bool commit, bool volatile_install, char *reason_out, size_t reason_cap,
+                            safety_ceiling_refusal_class_t *out_class, bool nonblocking_refetch)
+{
+    return apply_pairs_core(link, pairs, n_pairs, commit, volatile_install, reason_out, reason_cap, out_class,
+                            nonblocking_refetch, /*ct_setup=*/false, NULL);
+}
+
+bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                                           char *reason_out, size_t reason_cap,
+                                           safety_ceiling_refusal_class_t *out_class, bool *acked_out)
+{
+    return apply_pairs_core(link, pairs, n_pairs, /*commit=*/true, /*volatile_install=*/false, reason_out, reason_cap,
+                            out_class, /*nonblocking_refetch=*/false, /*ct_setup=*/true, acked_out);
 }
 
 /* Every httpd-worker call site in this file calls THIS wrapper, unchanged --

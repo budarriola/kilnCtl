@@ -60,6 +60,21 @@ bool safety_cfg_write_apply_pairs(SafetyLinkClass *link, const safety_cfg_post_p
                                    bool commit, char *reason_out, size_t reason_cap,
                                    safety_ceiling_refusal_class_t *out_class);
 
+/* CT setup's write: like safety_cfg_write_apply_pairs(commit=true) but not refused by the staged latch below.
+ * *acked_out (may be NULL) is true once the Pico ACKed the commit without rejecting it -- from then on a failure
+ * means "not confirmed", and the values must NOT be unstaged. */
+bool safety_cfg_write_apply_pairs_ct_setup(SafetyLinkClass *link, const safety_cfg_post_pair_t *pairs, int n_pairs,
+                                           char *reason_out, size_t reason_cap,
+                                           safety_ceiling_refusal_class_t *out_class, bool *acked_out);
+
+/* "CT values staged on the safety processor" latch: set by CT setup when it could not back out values it staged.
+ * While latched (until the Pico boot_id changes, or a CT setup commit lands) every other COMMIT_CONFIG /
+ * volatile-install writer is refused. */
+void safety_cfg_write_ct_staged_latch_set(SafetyLinkClass *link);
+void safety_cfg_write_ct_staged_latch_clear(void);
+bool safety_cfg_write_ct_staged_latched(void);
+const char *safety_cfg_write_ct_staged_latch_text(void);
+
 /* Stages, commits, and CONFIRMS-BY-READBACK a single f32 safety-cfg
  * parameter on the Pico -- the same machinery every commissioning write
  * uses, so safety_ceiling_sync.c never needs a second implementation of

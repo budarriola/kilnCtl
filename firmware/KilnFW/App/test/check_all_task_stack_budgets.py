@@ -876,6 +876,9 @@ TASKS = [
          # Guided CT calibration + CT setup (ct_guided_cal_common.c creates the one task per run, either mode;
          # the stack constant lives in ct_guided_cal_http_internal.h): the engine hooks are called through function
          # pointers this walk cannot follow, so the ceiling carries margin.
+         # ctm_task (ct_commission_http.c) is the commission-mode entry the same task runs; it reaches ctc_commit
+         # -> safety_cfg_write_apply_pairs -> refetch, so it is a second root of this row.
+         extra_roots=[("ctm_task", "ct_commission_http.c")],
          stack=lambda: _ct_gcal_stack()),
     dict(name="zone_sweep", root="zone_sweep_task",
          # Added 2026-09-24 (review finding at 4ddad119, CLAUDE.md "Register

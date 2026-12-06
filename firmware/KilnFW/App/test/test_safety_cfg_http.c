@@ -1540,6 +1540,7 @@ static void cc_engine(cce_t *e, bool summed)
     e->rows[0].write = true; e->rows[0].a_fs_new = 20.0f; e->rows[0].zero_new = 1.0f;
     e->rows[2].write = true; e->rows[2].a_fs_new = 30.0f; e->rows[2].zero_new = 2.0f;
     e->zone_ct_new[0] = 0; e->zone_ct_new[1] = 1; e->zone_ct_new[2] = 2;
+    e->setup.relay_mask[0] = 1; e->setup.relay_mask[1] = 2; e->setup.relay_mask[2] = 4;
 }
 
 static void cc_reset(void)
@@ -1617,10 +1618,72 @@ static void test_ct_commission_commit(void)
     s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
     ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
     TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_REJECTED, "FAILED with kind rejected");
-    TEST_CHECK(strstr(e.reason, "rejected the values") && strstr(e.reason, "Nothing was changed."), "rejected message");
+    TEST_CHECK(strstr(e.reason, "rejected the values"), "rejected message");
     TEST_CHECK(s_stub_commit_calls == 1 && s_cc_delay_calls == 0, "a Pico refusal is not retried");
     TEST_CHECK(s_stub_staged_n > 12, "every staged id was re-staged by the unstage pass");
     TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_set_mask_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+    TEST_CHECK(strstr(e.reason, "Nothing was changed.") == NULL && strstr(e.reason, "still staged") != NULL,
+               "first run (no committed rows): values stay staged, so no 'Nothing was changed'");
+    TEST_CHECK(safety_cfg_write_ct_staged_latched(), "first-run failure latches 'CT values staged'");
+    TEST_CHECK(out.n_warn >= 1 && strstr(out.warnings[0], "still staged on the safety processor"), "warning names the latch");
+    {
+        safety_cfg_post_pair_t other = {0x0104, "1000"};
+        char why2[160] = "";
+        safety_ceiling_refusal_class_t c2;
+        int commits = s_stub_commit_calls;
+        s_stub_commit_rejected = false;
+        TEST_CHECK(!safety_cfg_write_apply_pairs(&fake_link, &other, 1, true, why2, sizeof(why2), &c2) &&
+                       strstr(why2, "still staged") != NULL && s_stub_commit_calls == commits,
+                   "another COMMIT_CONFIG writer is refused while latched, nothing sent");
+        TEST_CHECK(safety_cfg_write_apply_pairs(&fake_link, &other, 1, false, why2, sizeof(why2), &c2) || 1,
+                   "stage-only call is not the latch's concern");
+        fake_link.pico_boot_id ^= 0x5A; /* the Pico restarted: its staging is gone */
+        TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "a Pico boot_id change clears the latch");
+        fake_link.pico_boot_id ^= 0x5A;
+    }
+    safety_cfg_write_ct_staged_latch_clear();
+
+    TEST_SECTION("ctc_commit -- Pico rejects with every id committed: all backed out, 'Nothing was changed', no latch");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.fail_kind == CCE_FAIL_REJECTED && strstr(e.reason, "Nothing was changed."), "rejected, nothing changed");
+    TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "no latch when every value was restored");
+
+    TEST_SECTION("ctc_commit -- unstage link failure latches and drops 'Nothing was changed'");
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    s_stub_commit_rejected = true;
+    s_stub_commit_reject_reason = KILNLINK_COMMIT_CONFIG_REJECT_RANGE;
+    s_stub_set_param_fail_at = 11; /* first unstage send (the plan itself staged 10) */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && strstr(e.reason, "Nothing was changed.") == NULL && safety_cfg_write_ct_staged_latched(),
+               "a failed unstage send latches and the text no longer claims nothing changed");
+    safety_cfg_write_ct_staged_latch_clear();
+
+    TEST_SECTION("ctc_commit -- ACKed but read-back mismatch: never unstaged, never retried, unconfirmed");
+    cc_reset();
+    cc_engine(&e, false); /* no cc_mirror: the read-back does not match what was sent */
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(!ok && e.state == CCE_FAILED && e.fail_kind == CCE_FAIL_UNCONFIRMED, "unconfirmed after an ACK");
+    TEST_CHECK(s_stub_commit_calls == 1 && s_cc_delay_calls == 0, "an ACKed commit is not retried");
+    TEST_CHECK(s_stub_staged_n == 10, "exactly the plan was staged: nothing was re-staged over it");
+    TEST_CHECK(strstr(e.reason, "did not confirm the write") && strstr(e.reason, "Re-read the safety settings"), "re-read text");
+    TEST_CHECK(!safety_cfg_write_ct_staged_latched(), "an ACKed commit does not latch");
+    TEST_CHECK(s_cc_set_cal_calls == 0 && s_cc_save_calls == 0, "no ESP write on failure");
+
+    TEST_SECTION("ctc_commit -- a successful commit consumes the latch")
+    ;
+    safety_cfg_write_ct_staged_latch_set(&fake_link);
+    cc_reset();
+    cc_engine(&e, false);
+    cc_mirror(&e);
+    ok = ctc_commit(&e, &fake_link, &CC_HOOKS, 3, &out);
+    TEST_CHECK(ok && !safety_cfg_write_ct_staged_latched(), "CT setup may run again while latched; success clears it");
 
     TEST_SECTION("ctc_commit -- link failure: retried CGC_COMMIT_TRIES times, then unconfirmed + unstaged");
     cc_reset();
@@ -1663,8 +1726,13 @@ static void test_ct_commission_commit(void)
     TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "no zone with a relay refused");
     in.relay_mask[0] = 0x08;
     TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "relay bit 3 (K4) refused");
-    in.relay_mask[0] = 1; in.zone_count = 4;
-    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "more than 3 zones refused");
+    in.relay_mask[0] = 1;
+    in.zone_count = 4; in.relay_mask[0] = 1; in.relay_mask[1] = 2; in.relay_mask[2] = 4; in.relay_mask[3] = 0;
+    TEST_CHECK(ctc_build_setup(&in, &su) == NULL && su.zone_count == 3, "relay-less 4th zone accepted, plan covers zones 0-2");
+    in.relay_mask[3] = 1;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "4th zone with a relay refused");
+    in.zone_count = 8; in.relay_mask[3] = 0; in.relay_mask[7] = 1;
+    TEST_CHECK(ctc_build_setup(&in, &su) != NULL, "8th zone with a relay refused");
 }
 
 
@@ -1698,6 +1766,26 @@ static void test_ct_gain_write_build_pairs_moved_zone(void)
                "cap too small for the i_normal pair is an error, not a truncation");
     TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.0f, oldm, newm, pairs, 2, &np) && np == 2,
                "no valid k_old: only k_ct and zero, cap 2 is enough");
+
+    // Zones 3.. have no i_normal id: 0x031D..0x0322 are ct_topology/zone_ct_channel, never i_normal.
+    reset_all();
+    n = 0;
+    for (uint16_t id = 0x031A; id <= 0x0322; id++) {
+        stub_row(&n, id, KILNLINK_PARAM_TYPE_F32, true);
+        s_stub_params[n - 1].value.f32_val = 10.0f;
+    }
+    for (size_t z = 0; z < CT_GAIN_WRITE_ZONES; z++) { oldm[z] = 1; newm[z] = 1; }
+    np = 0;
+    TEST_CHECK(ct_gain_write_build_pairs(1, 0.20f, 2048u, 0.10f, oldm, newm, pairs, 2 + CT_GAIN_WRITE_ZONES, &np),
+               "built with every zone on the channel");
+    bool collide = false;
+    size_t inormal = 0;
+    for (size_t i = 0; i < np; i++) {
+        if (pairs[i].param_id >= 0x031D && pairs[i].param_id <= 0x0322) collide = true;
+        if (pairs[i].param_id >= 0x031A && pairs[i].param_id <= 0x031C) inormal++;
+    }
+    TEST_CHECK(!collide, "no pair lands on 0x031D..0x0322 (topology / zone_ct_channel ids)");
+    TEST_CHECK(inormal == 3, "i_normal emitted for zones 0-2 only");
 }
 
 static void test_apply_pairs_all_succeed_with_commit(void)
