@@ -885,6 +885,10 @@ void executor_task_entry(void *arg)
                 s_exec.run_end_busy = false;
                 xSemaphoreGive(s_exec.lock);
             }
+            /* Idle/paused/done ticks too: wear counts from non-firing activity (K4 arming, CT setup/guided
+             * cal heat windows, manual relay tests) used to persist only if a firing ticked. Outside
+             * s_exec.lock (released above), same rule as the RUNNING-tick call; still rate limited. */
+            relay_cycles_maybe_persist();
             continue;
         }
 

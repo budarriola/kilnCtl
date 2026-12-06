@@ -24,6 +24,7 @@
                                       * for why this route does not trust
                                       * http_auth_caller_is_admin() alone */
 #include "esp_log.h"
+#include "relay_cycles.h"
 #include "esp_ota_ops.h"
 #include "boot_partition_verify.h"
 #include "esp_partition.h"
@@ -851,6 +852,8 @@ esp_err_t ota_esp_rollback_post_handler(httpd_req_t *req)
     // the timer fires after 500 ms before rebooting, so the response still goes out
     // first, but a creation failure is now reported as 500 instead of an
     // "ok / rebooting" the board will never act on.
+    /* On this httpd task, not the esp_timer callback (small stack, must not block); the timer then reboots 500 ms later. */
+    relay_cycles_flush_logged("ota_rollback");
     bool task_started = ota_rollback_reboot_schedule() == ESP_OK;
     if (!task_started) {
         ESP_LOGE(OTA_HTTP_TAG, "OTA esp rollback from %s: failed to arm the reboot timer -- "

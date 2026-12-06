@@ -1,4 +1,5 @@
 #include "sw_reset_http.h"
+#include "relay_cycles.h"
 #include "http_auth_http.h" // kiln_http_register() -- WEB_AUTH_PLAN.md section 5
 
 #include <stdbool.h>
@@ -209,6 +210,8 @@ static void sw_reset_reboot_task(void *arg)
         ESP_LOGW(TAG, "sw_reset: reboot task armed-flag never set after %d ms -- rebooting anyway",
                  kArmWaitMs);
     }
+
+    relay_cycles_flush_logged("sw_reset"); /* before the announce: its S6b window must not be spent on a flash write */
 
     if (s_safety) {
         esp_err_t announce_err = safety_link_send_announce_reboot(s_safety);
@@ -457,9 +460,9 @@ static esp_err_t sw_reset_post_handler(httpd_req_t *req)
     //
     // 2026-08-22-style PSRAM-stack note: sw_reset_reboot_task() only
     // vTaskDelay()s, sends one fire-and-forget UART frame and calls
-    // hal_wdt_reboot() -- no flash access on this task's own stack, so
-    // unlike factory_reset.c's erase path there is no flash-worker dispatch
-    // needed here.
+    // hal_wdt_reboot() -- no flash access on this task's own stack: the one
+    // relay_cycles_flush_logged() before the announce dispatches its write to
+    // the flash worker (persist_snapshot_now()), never writes from this PSRAM stack.
     sw_reset_reboot_ctx_t *ctx = (sw_reset_reboot_ctx_t *)heap_caps_malloc(
         sizeof(sw_reset_reboot_ctx_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!ctx) {

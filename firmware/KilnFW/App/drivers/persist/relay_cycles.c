@@ -1244,6 +1244,15 @@ esp_err_t relay_cycles_flush(void)
     return ESP_OK;
 }
 
+void relay_cycles_flush_logged(const char *why)
+{
+    esp_err_t err = relay_cycles_flush();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "flush (%s) failed: %s -- continuing, newer wear counts stay dirty in RAM",
+                 why ? why : "?", esp_err_to_name(err));
+    }
+}
+
 /* GET /api/cfgfs dual-write picture -- see relay_cycles.h's doc comment.
  * Same shape as unit_pref_get_dualwrite_status()/display_power_cfg_get_
  * dualwrite_status(): reads the file side via pref_cfg_fs_load_raw() (no

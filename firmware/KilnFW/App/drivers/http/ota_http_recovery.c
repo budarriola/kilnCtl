@@ -13,6 +13,7 @@
 #include "esp_app_desc.h"
 #include "esp_app_format.h" /* esp_image_header_t, ESP_IMAGE_HEADER_MAGIC -- section 3's pre-esp_ota_begin() check */
 #include "esp_log.h"
+#include "relay_cycles.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_rom_crc.h" /* esp_rom_crc32_le() -- section 4's Pico-image running CRC32, see ota_pico_do_stage() */
@@ -101,6 +102,7 @@ static void ota_recovery_exit_reboot_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(300));
+    relay_cycles_flush_logged("recovery_exit");
     ESP_LOGW(OTA_HTTP_TAG, "recovery-mode exit requested over HTTP -- rebooting now");
     hal_wdt_reboot(); /* esp_restart() under the hood on this backend; never returns -- see hal_wdt.h.
                         * Same internal-RAM-stack requirement as before: esp_restart() disables the
@@ -243,6 +245,7 @@ static void ota_recovery_boot_reboot_task(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(500));
+    relay_cycles_flush_logged("recovery_boot"); /* before the announce, see sw_reset */
     // Best-effort, same as ota_rollback_reboot_task(): a failed send only
     // means SaftyFW's S6b may nuisance-trip, which is the expected outcome
     // of leaving the application anyway.

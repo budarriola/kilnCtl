@@ -246,6 +246,12 @@ void relay_cycles_maybe_persist(void);
 /* Writes now if anything changed, ignoring the interval. */
 esp_err_t relay_cycles_flush(void);
 
+/* Flush with a logged (never blocking) failure. Call from the reboot task of every PLANNED reboot that keeps settings (sw_reset, recovery entry/exit,
+ * ESP OTA rollback) BEFORE announcing the reboot to the Pico and before the reboot itself, never under a
+ * module lock. Bounded wait; a failure is logged and the reboot proceeds (never blocks it). Not for
+ * factory reset (it erases). Without this, counts newer than the last 600 s persist were lost on reboot. */
+void relay_cycles_flush_logged(const char *why);
+
 /* GET /api/cfgfs dual-write picture for this bridge -- 2026-09-08, moving
  * this item's reporting out of cfg_fs_status.c's stale "nvs_only" hardcoded
  * list (docs/FILESYSTEM_USER_DATA.md's relay-cycles bridge, step 6,

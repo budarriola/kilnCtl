@@ -638,6 +638,11 @@ esp_err_t relay_cycles_flush(void)
     return ESP_OK;
 }
 
+void relay_cycles_flush_logged(const char *why)
+{
+    (void)why;
+}
+
 esp_err_t run_state_init(void)
 {
     return ESP_OK;
@@ -13248,6 +13253,21 @@ static void test_relay_cycles_persist_runs_after_lock_give(void)
     profile_executor_halt();
 }
 
+/* Relay wear counts from non-firing activity (K4 arming, CT setup heat windows, manual tests) were only
+ * persisted by RUNNING ticks. An IDLE tick must call relay_cycles_maybe_persist() too, outside the lock. */
+static void test_relay_cycles_persist_runs_on_idle_tick(void)
+{
+    monitor_only_tick_setup(false);
+    s_exec.state = PROFILE_EXEC_IDLE;
+    g_test_stub_lock_depth = 0;
+    g_relay_cycles_persist_calls = 0;
+    g_relay_cycles_persist_under_lock = 0;
+    aux_test_run_task_ticks(1);
+    TEST_CHECK(g_relay_cycles_persist_calls >= 1, "idle tick calls relay_cycles_maybe_persist()");
+    TEST_CHECK(g_relay_cycles_persist_under_lock == 0, "idle-tick persist is never called with s_exec.lock held");
+    TEST_CHECK(g_test_stub_lock_depth == 0, "idle tick leaves no lock held");
+}
+
 /* Run-start baseline / warm-start pick must ignore a monitor-only zone
  * (HEATER, relay_mask==0). Zone 0 is monitor-only and is the LOWEST zone in
  * the mask, so a first_active that does not skip it would seed the run from
@@ -13805,6 +13825,7 @@ static void run_test_aux_wp3(void)
     test_guard_trip_tick_never_writes_relay_on_first();
     test_elapsed_accumulates_ms_without_rounding_loss();
     test_relay_cycles_persist_runs_after_lock_give();
+    test_relay_cycles_persist_runs_on_idle_tick();
     test_run_refuses_when_link_drops_before_commit();
     test_monitor_only_zone_does_not_drive_run_start_baseline();
     test_monitor_only_zone_does_not_drive_warm_start_pick();

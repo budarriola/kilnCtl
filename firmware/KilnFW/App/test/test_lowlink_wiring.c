@@ -341,6 +341,34 @@ static void check_ct_setup_glue_contract(void)
     }
 }
 
+static void flush_before(const char *rel, const char *sig, const char *after_marker, const char *label)
+{
+    char *b = body_of(rel, sig);
+    TEST_CHECK(b != NULL, "could not locate reboot function body");
+    if (!b) return;
+    const char *f = strstr(b, "relay_cycles_flush_logged(");
+    const char *m = strstr(b, after_marker);
+    char msg[160];
+    snprintf(msg, sizeof msg, "%s: relay wear counts are flushed before the reboot step", label);
+    TEST_CHECK(f != NULL && m != NULL && f < m, msg);
+    free(b);
+}
+
+static void check_relay_cycles_pre_reboot_flush(void)
+{
+    TEST_SECTION("relay_cycles: every planned reboot flushes the wear counts first; idle ticks and CT runs persist them");
+    flush_before("http/sw_reset_http.c", "sw_reset_reboot_task(void *arg)", "safety_link_send_announce_reboot", "sw_reset");
+    flush_before("http/ota_http_recovery.c", "ota_recovery_exit_reboot_task(void *arg)", "hal_wdt_reboot();", "recovery_exit");
+    flush_before("http/ota_http_recovery.c", "ota_recovery_boot_reboot_task(void *arg)", "safety_link_send_announce_reboot",
+                 "recovery_boot");
+    flush_before("http/ota_http_esp.c", "ota_rollback_reboot_schedule() == ESP_OK", "ota_rollback_reboot_schedule() == ESP_OK",
+                 "ota_rollback");
+    char *x = body_of("http/ct_guided_cal_common.c", "void ctg_task_exit(void)");
+    TEST_CHECK(x != NULL && strstr(x, "relay_cycles_flush_logged(") != NULL,
+               "CT guided cal / CT setup terminal path flushes the wear counts");
+    free(x);
+}
+
 void run_test_lowlink_wiring(void)
 {
     check_ct_setup_glue_contract();
@@ -354,4 +382,5 @@ void run_test_lowlink_wiring(void)
     check_bw01();
     check_bw02();
     check_bw03();
+    check_relay_cycles_pre_reboot_flush();
 }

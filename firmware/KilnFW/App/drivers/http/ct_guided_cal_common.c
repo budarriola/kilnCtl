@@ -19,6 +19,7 @@
 #include "kilnlink/kilnlink_param.h"
 #include "hal_time.h"
 #include "relay_authority.h"
+#include "relay_cycles.h"
 #include "safety_cfg_writer_guard.h"
 #include "stack_margin.h"
 #include "system_mode_gate.h"
@@ -441,6 +442,9 @@ bool ctg_launch(void (*task_fn)(void *), ctg_mode_t mode)
 void ctg_task_exit(void)
 {
     ctg_off(); /* belt and braces: the terminal state already forced off; also drops the K4 claim */
+    /* Terminal path of both a CT guided cal and a CT setup run: persist the relay wear counts their heat windows
+     * added (outside any lock; bounded wait; failure only logged). */
+    relay_cycles_flush_logged("ct_run_end");
     /* Handle first, claims second: a start that wins a released claim must never see (or clobber) this task. */
     stack_margin_task_exit(&s_task);
     s_task = NULL;

@@ -210,6 +210,10 @@ char g_stub_local_ip[48] = "";
 // ---------------------------------------------------------------------------
 void esp_restart(void) {}
 
+// relay_cycles.c is not linked here; the reboot tasks that call this never run in this file (see above).
+// Their flush-before-reboot ordering is pinned by test_lowlink_wiring.c's source-text checks.
+void relay_cycles_flush_logged(const char *why) { (void)why; }
+
 // ---------------------------------------------------------------------------
 // hal_wdt.h -- HAL Phase 3 item 7 migrated factory_reset.c's reboot_task()
 // and ota_http_recovery.c's ota_recovery_exit_reboot_task() off esp_restart()

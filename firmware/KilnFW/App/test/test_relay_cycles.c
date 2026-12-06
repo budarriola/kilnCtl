@@ -1210,6 +1210,20 @@ static void test_cfg_write_failure_is_loud_and_rev_unadvanced(void)
     read_cycles_file(&raw, &rev, &valid);
     TEST_CHECK(valid && rev == 2 && s_rc.dirty,
                "the next tick does NOT retry (backoff): file still rev 2, still dirty");
+
+    /* Pre-reboot flush (relay_cycles_flush_logged): persists dirty counts NOW, ignoring the 600 s interval
+     * and the failure backoff; a failing write only logs, leaves the counts dirty and returns normally. */
+    s_rc.counts[0] = 7;
+    s_rc.dirty = true;
+    s_rc.last_persist_us = (int64_t)hal_time_now_us(); /* interval NOT elapsed */
+    pref_cfg_fs_set_write_fn(rc_failing_write_fn);
+    relay_cycles_flush_logged("test");
+    pref_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(s_rc.dirty, "failed pre-reboot flush returns and leaves the counts dirty");
+    relay_cycles_flush_logged("test");
+    read_cycles_file(&raw, &rev, &valid);
+    TEST_CHECK(valid && raw.counts[0] == 7 && !s_rc.dirty,
+               "pre-reboot flush persists the dirty count immediately although the interval has not elapsed");
 }
 
 static void test_cfg_fs_reset_all_composes_with_migration_never_loses_counts(void)
