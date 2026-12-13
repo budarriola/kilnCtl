@@ -650,6 +650,13 @@
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
     var store = ccStorage(opts);
     var last = null, timer = null, msg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null, busy = false;
+    /* The firmware takes one action at a time: a POST only queues it and the CT task applies it on its next tick
+     * (~100 ms, longer while it samples). A second action before that is refused "still being applied". So each
+     * chained action waits for the poll to show its effect, a busy refusal is retried for a bounded time, and a
+     * reading already sent (the box's change event fires before the button's click) is not sent twice. */
+    var sleepFn = opts.sleepFn || function (ms) { return new Promise(function (r) { global.setTimeout(r, ms); }); };
+    var applyWaitMs = opts.applyWaitMs || 10000, applyPollMs = opts.applyPollMs || 250;
+    var lastSent = null;
     try { var tk = store && store.getItem(CC_TOKEN_KEY); if (tk !== null && tk !== undefined && tk !== '' && isFinite(Number(tk))) token = Number(tk); } catch (e) {}
     function setToken(t) {
       token = t;
@@ -696,7 +703,7 @@
     }
     function draw() {
       var v = ccView(last); lastView = v;
-      if (v.phase === 'idle' || v.phase === 'done' || v.phase === 'failed' || v.phase === 'cancelled' || v.phase === 'await_place') received = null;
+      if (v.phase === 'idle' || v.phase === 'done' || v.phase === 'failed' || v.phase === 'cancelled' || v.phase === 'await_place') { received = null; lastSent = null; }
       syncAmpsBox(v);
       var blockTxt = (v.phase === 'idle' || v.canStart) ? startBlock() : '';
       var t = v.text;
@@ -748,13 +755,35 @@
       return (token !== null && !/^action=cs_start/.test(body)) ? body + '&token=' + encodeURIComponent(String(token)) : body;
     }
     function act(body) {
-      msg = '';
-      return cgcPost(fetchFn, withToken(body)).then(function (j) {
-        if (j.ok && typeof j.token === 'number') setToken(j.token);
-        if (!j.ok) msg = 'Refused: ' + (j.error || j.reason || 'unknown');
-        return poll();
-      }).catch(function () { msg = 'Request failed.'; return poll(); });
+      var until = Date.now() + applyWaitMs;
+      function once() {
+        msg = '';
+        return cgcPost(fetchFn, withToken(body)).then(function (j) {
+          if (j.ok && typeof j.token === 'number') setToken(j.token);
+          var why = j.ok ? '' : String(j.error || j.reason || 'unknown');
+          if (!j.ok && /still being applied/i.test(why) && Date.now() < until) {
+            return sleepFn(applyPollMs).then(poll).then(once);
+          }
+          if (!j.ok) msg = 'Refused: ' + why;
+          return poll();
+        }).catch(function () { msg = 'Request failed.'; return poll(); });
+      }
+      return once();
     }
+    /* Poll until pred(view, raw) holds; false (with a message) if the firmware has not got there in time. */
+    function waitFor(pred) {
+      var until = Date.now() + applyWaitMs;
+      function check() {
+        if (pred(ccView(last), last)) return Promise.resolve(true);
+        if (Date.now() >= until) {
+          msg = 'The kiln has not applied that yet. Press Save and continue again.'; draw();
+          return Promise.resolve(false);
+        }
+        return sleepFn(applyPollMs).then(poll).then(check);
+      }
+      return check();
+    }
+    function sameAmps(x, a) { return typeof x === 'number' && Math.abs(x - a) <= 0.005 + a * 1e-4; }
     function poll() {
       /* The token is the firmware dead-man heartbeat. A hidden page withholds it only while the relays are on (the
        * firmware then turns them off by itself); with the relays off it keeps sending it so the run survives. */
@@ -775,8 +804,14 @@
     function sendAmps() {
       var a = parseFloat(q('.cc-amps').value);
       if (!(a > 0)) { msg = 'Enter the clamp meter reading in amps.'; draw(); return Promise.resolve(); }
+      var v = lastView || ccView(last);
+      /* provisional (typed while heating) and final readings are different answers; the same one is sent once */
+      var key = v.step + ':' + (CC_HEAT_STATES[v.phase] ? 'p' : 'f') + ':' + a;
+      if (lastSent === key) return Promise.resolve();
+      lastSent = key;
       return act('action=cs_amps&amps=' + encodeURIComponent(String(a))).then(function () {
-        if (!msg) { received = a; draw(); }
+        if (msg) { lastSent = null; return; }
+        received = a; draw();
       });
     }
     q('.cc-start').onclick = function () { return act('action=cs_start'); };
@@ -811,9 +846,12 @@
     }
     /* Accept this step and move on; when the next screen is the review, go straight to the write prompt. */
     function next() {
+      var from = ccView(last).step;
       return act('action=cs_next').then(function () {
-        if (msg) return null;
-        return ccView(last).phase === 'review' ? write() : null;
+        if (msg) return false;
+        return waitFor(function (nv) { return nv.phase !== 'step_result' || nv.step !== from; });
+      }).then(function (moved) {
+        return (moved && ccView(last).phase === 'review') ? write() : null;
       });
     }
     /* Save and continue: one button per step. Saves the clamp reading (when new or corrected), accepts the step,
@@ -830,11 +868,17 @@
         p = next();
       } else {
         var a = parseFloat(q('.cc-amps').value);
-        var saved = v.phase === 'step_result' && v.cur && typeof v.cur.i_ref_a === 'number' && a === v.cur.i_ref_a;
+        var step = v.step;
+        var saved = v.phase === 'step_result' && v.cur && sameAmps(v.cur.i_ref_a, a);
         p = (saved ? Promise.resolve() : sendAmps()).then(function () {
-          if (msg) return null;
+          if (msg || !(a > 0)) return false;
+          /* wait until the firmware has computed the result for THIS reading (it may have been sent by the box's
+           * change event a moment ago, not by this press) */
+          return waitFor(function (nv) { return nv.phase === 'step_result' && nv.step === step && nv.cur && sameAmps(nv.cur.i_ref_a, a); });
+        }).then(function (ready) {
+          if (!ready) return null;
           var nv = ccView(last);
-          if (nv.phase !== 'step_result' || !nv.cur || nv.cur.status !== 'ok') return null;
+          if (!nv.cur || nv.cur.status !== 'ok') return null;
           return next();
         });
       }

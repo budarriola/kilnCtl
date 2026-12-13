@@ -115,7 +115,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
 (async () => {
   const el = fakeEl();
   let tick = null, cleared = 0, blocked = 'Stage & commit the CT settings above first.';
-  const h = C.mount(el, { fetchFn, startBlocked: () => blocked, confirmFn: () => Promise.resolve(true),
+  const h = C.mount(el, { fetchFn, startBlocked: () => blocked, confirmFn: () => Promise.resolve(true), sleepFn: () => Promise.resolve(), applyWaitMs: 50,
     setTimer: (f) => { tick = f; return 1; }, clearTimer: () => { cleared++; } });
   await h.poll();
   check(el.kids['.cc-start'].disabled && /Stage & commit the CT settings above first\./.test(el.kids['.cc-text'].textContent), 'Start disabled with stage-first text');
@@ -280,18 +280,25 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
         }
         if (!fw.run || Number(f.token) !== fw.token) return refuse('This CT setup belongs to another page');
         const a = f.action;
-        if (a === 'cs_heat' && fw.state === 'await_place') { fw.state = 'energized'; fw.relays = true; return ok({}); }
-        if (a === 'cs_amps' && (fw.state === 'energized' || fw.state === 'sampling_on' || fw.state === 'sampling_off')) { fw.pending = Number(f.amps); return ok({}); }
+        if (a !== 'cs_cancel' && fw.queued) return refuse('the previous action is still being applied; try again');
+        /* like ct_commission_http.c: the gate is checked now, the effect lands on the task's next tick */
+        const okq = (x, fn) => { fw.queued = fn; return ok(x); };
+        if (a === 'cs_heat' && fw.state === 'await_place') return okq({}, () => { fw.state = 'energized'; fw.relays = true; });
+        if (a === 'cs_amps' && (fw.state === 'energized' || fw.state === 'sampling_on' || fw.state === 'sampling_off')) return okq({}, () => { fw.pending = Number(f.amps); });
         if (a === 'cs_amps' && (fw.state === 'await_amps' || fw.state === 'step_result')) {
-          fw.steps[fw.step] = STEP(Object.assign({}, fw.steps[fw.step], { status: fw.bad ? 'bad' : 'ok', ch: 1, rise_mv: [0, 100, 0], i_ref_a: Number(f.amps), a_fs: 30 + Number(f.amps) }));
-          fw.state = 'step_result'; return ok({});
+          return okq({}, () => {
+            fw.steps[fw.step] = STEP(Object.assign({}, fw.steps[fw.step], { status: fw.bad ? 'bad' : 'ok', ch: 1, rise_mv: [0, 100, 0], i_ref_a: Number(f.amps), a_fs: 30 + Number(f.amps) }));
+            fw.state = 'step_result';
+          });
         }
-        if (a === 'cs_next' && fw.state === 'step_result') { if (fw.step + 1 < fw.steps.length) { fw.step++; fw.pending = null; fw.state = 'await_place'; } else fw.state = 'review'; return ok({}); }
-        if (a === 'cs_confirm' && fw.state === 'review') { fw.state = 'done'; fw.run = false; return ok({}); }
+        if (a === 'cs_next' && fw.state === 'step_result') return okq({}, () => { if (fw.step + 1 < fw.steps.length) { fw.step++; fw.pending = null; fw.state = 'await_place'; } else fw.state = 'review'; });
+        if (a === 'cs_confirm' && fw.state === 'review') return okq({}, () => { fw.state = 'done'; fw.run = false; });
         if (a === 'cs_cancel') { fw.state = 'cancelled'; fw.run = false; fw.relays = false; return ok({}); }
         return refuse('Not allowed in state ' + fw.state);
       }
       fw.gets.push(url); fw.log.push('GET');
+      if (fw.queued && fw.holdGets > 0) fw.holdGets--;
+      else if (fw.queued) { const q = fw.queued; fw.queued = null; q(); }
       const m = /token=(\d+)/.exec(url);
       return Promise.resolve({ json: () => Promise.resolve(fw.snapshot(m ? Number(m[1]) : null)) });
     };
@@ -299,7 +306,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     return fw;
   }
   function memStore() { const d = {}; return { getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => { d[k] = String(v); }, removeItem: (k) => { delete d[k]; }, d }; }
-  const noTimer = { setTimer: () => 1, clearTimer: () => {} };
+  const noTimer = { setTimer: () => 1, clearTimer: () => {}, sleepFn: () => Promise.resolve(), applyWaitMs: 300 };
 
   /* P1/P2: amps box lifecycle, Save and continue chains reading -> next step -> write on the last step, Enter, correction */
   {
@@ -345,7 +352,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     fw.steps[1] = STEP(Object.assign({}, fw.steps[1], { status: 'ok', ch: 1, i_ref_a: 5, a_fs: 35 }));
     await m.poll();
     check(e.kids['.cc-amps'].value === '5', 'step_result box shows the saved reading');
-    fw.posts.length = 0;
+    fw.posts.length = 0; fw.holdGets = 2; /* the task takes a few polls to apply cs_next */
     await e.kids['.cc-save'].onclick();
     check(fw.posts.map((p) => p.action).join(',') === 'cs_next' && fw.state === 'review', 'unchanged reading: only cs_next, then the prompt');
     check(/Nothing was written\./.test(e.kids['.cc-msg'].textContent) && !e.kids['.cc-save'].hidden && !e.kids['.cc-save'].disabled,
@@ -363,6 +370,34 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     check(fw.posts.map((p) => p.action).join(',') === 'cs_amps' && fw.state === 'step_result' && fw.step === 0,
       'bad result: no cs_next after the reading');
     check(!e.kids['.cc-retry'].hidden && !e.kids['.cc-skip'].hidden && e.kids['.cc-save'].hidden, 'bad result: Repeat and Skip, no Save and continue');
+    m.stop();
+  }
+  /* kiln 2026-12-13: typing the reading and clicking Save and continue fires the box's change event and then the click;
+   * the firmware queues one action at a time. One reading is posted, nothing is refused, and the flow moves on. */
+  {
+    const fw = makeFw(); const e = fakeEl();
+    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: memStore(), confirmFn: () => Promise.resolve(true) }, noTimer));
+    await m.poll(); await e.kids['.cc-start'].onclick(); await e.kids['.cc-heat'].onclick(); fw.heatDone(); await m.poll();
+    fw.posts.length = 0;
+    e.kids['.cc-amps'].value = '6.4';
+    const pc = e.kids['.cc-amps'].onchange();   /* not awaited: the click follows at once */
+    const pk = e.kids['.cc-save'].onclick();
+    await Promise.all([pc, pk]);
+    const acts = fw.posts.map((p) => p.action).join(',');
+    check(acts === 'cs_amps,cs_next' && fw.step === 1 && fw.state === 'await_place' && fw.steps[0].i_ref_a === 6.4,
+      'change + click: one cs_amps, then cs_next once applied (got ' + acts + ')');
+    check(!/Refused/.test(e.kids['.cc-msg'].textContent), 'no "still being applied" refusal shown');
+    /* the box's change posted 7 and the task has not applied it yet; the operator corrects to 7.2 and clicks: the
+     * firmware refuses "still being applied", the page retries once the 7 has landed, and 7.2 wins */
+    await e.kids['.cc-heat'].onclick(); fw.heatDone(); await m.poll();
+    fw.posts.length = 0; fw.holdGets = 2;
+    e.kids['.cc-amps'].value = '7';
+    await e.kids['.cc-amps'].onchange();
+    e.kids['.cc-amps'].value = '7.2';
+    await e.kids['.cc-save'].onclick();
+    const acts2 = fw.posts.map((p) => p.action + (p.amps ? '=' + p.amps : '')).join(',');
+    check(/^cs_amps=7,(cs_amps=7\.2,){2,}cs_next,cs_confirm$/.test(acts2) && fw.steps[1].i_ref_a === 7.2 && fw.state === 'done',
+      'busy refusal retried after the earlier reading landed; the corrected reading is kept (got ' + acts2 + ')');
     m.stop();
   }
   /* stale text never survives a step change, even outside await_place; pending pre-fills an untouched box */
