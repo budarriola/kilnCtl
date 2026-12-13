@@ -1,5 +1,6 @@
 /* Node-only test for the CT setup widget (kcCtCommission in commissioning_shared.js): texts and buttons per
- * state from fake GET JSON, review table, Write disabled while blocked, amps posted on change (also while the zone is
+ * state from fake GET JSON, review table, Save and continue (one button: save reading, next step, write on the
+ * last step), Repeat, Cancel, Save and continue disabled while blocked, amps posted on change (also while the zone is
  * on), cs_cancel on pagehide, teardown.
  * Run: node firmware/KilnFW/App/test/test_ct_commission_ui.js */
 'use strict';
@@ -51,19 +52,22 @@ v = C.view(st({ state: 'sampling_on', relays_on: true, on_left_s: 2 }));
 check(/2s left/.test(v.text) && v.canAmps && v.canStop, 'sampling_on');
 const okStep = STEP({ status: 'ok', ch: 1, rise_mv: [3, 120, 4], i_ref_a: 8.2, a_fs: 31.5, a_fs_old: 30 });
 v = C.view(st({ state: 'await_amps', steps: [okStep, STEP({ zone: 2 })] }));
-check(/Heat is off\. CT 1 saw the current \(rise 120 mV\)\. What did the clamp meter read while zone 1 \(Top\) was on\?/.test(v.text) &&
-  v.canUse && v.canRetry && v.canCancel && v.canAmps && !v.canStop, 'await_amps question');
+check(/Heat is off\. CT 1 saw the current \(rise 120 mV\)\. What did the clamp meter read while zone 1 \(Top\) was on\? Check the box and press Save and continue\.$/.test(v.text) &&
+  v.canSave && v.saveKind === 'amps' && v.canRetry && v.canCancel && v.canAmps && !v.canStop, 'await_amps question, not the last step');
 for (const [status, re] of [['no_ct', /No CT saw enough current/], ['ambiguous', /More than one CT/], ['bad', /not usable/]]) {
   v = C.view(st({ state: 'step_result', steps: [STEP({ status }), STEP({ zone: 2 })] }));
-  check(re.test(v.text) && v.canRetry && v.canSkip && v.canNext === (status === 'no_ct') && !v.canUse, 'variant ' + status + ': Next only for no_ct');
+  check(re.test(v.text) && /Repeat, or skip this relay\./.test(v.text) && v.canRetry && v.canSkip &&
+    v.canSave === (status === 'no_ct') && v.saveKind === (status === 'no_ct' ? 'next' : ''), 'variant ' + status + ': continue only for no_ct');
   v = C.view(st({ state: 'await_amps', steps: [STEP({ status }), STEP({ zone: 2 })] }));
-  check(v.canRetry && !v.canSkip && !v.canNext && !v.canUse, 'await_amps variant ' + status + ': Retry only (no Skip, no Next)');
+  check(v.canRetry && !v.canSkip && !v.canSave, 'await_amps variant ' + status + ': Repeat only (no Skip, no Save and continue)');
 }
 v = C.view(st({ state: 'step_result', steps: [okStep, STEP({ zone: 2 })] }));
 check(/Zone 1 \(Top\) is on CT 1\. Clamp 8\.20 A, rise 120 mV, full scale A per V RMS 30\.00 -> 31\.50\./.test(v.text) &&
-  v.canRetry && v.canNext && v.nextLabel === 'Next', 'step_result text, Retry/Next');
+  /Correct it, then press Save and continue\.$/.test(v.text) && v.canRetry && v.canSave && v.saveKind === 'amps' && !v.lastStep, 'step_result text, Repeat / Save and continue');
 v = C.view(st({ state: 'step_result', step: 1, steps: [okStep, Object.assign({}, okStep, { zone: 2 })] }));
-check(v.nextLabel === 'Review', 'last step offers Review');
+check(v.lastStep && /This is the last step: Save and continue then writes the calibration to the safety processor\./.test(v.text), 'last step says Save and continue writes');
+v = C.view(st({ state: 'await_amps', step: 1, steps: [okStep, Object.assign({}, okStep, { zone: 2 })] }));
+check(v.lastStep && /last step: Save and continue then writes/.test(v.text), 'last step await_amps says it writes');
 
 const review = [
   { ch: 0, map_old: 0, map_new: 0, a_fs_old: 30, a_fs_new: 31.5, zero_old: 1.5, zero_new: 1.6, change_pct: 5, write: true, zones: 'Top', relays: 'Relay 1 (K3/J8)' },
@@ -72,9 +76,10 @@ const review = [
 const reviewSt = st({ state: 'review', review, unheated: [{ zone: 3, zone_name: 'Bottom', why: 'no relay' }],
   steps: [okStep, STEP({ zone: 2, status: 'skipped', relay_label: 'Relay 2 (K5/J11)' })] });
 v = C.view(reviewSt);
-check(v.showTable && v.canConfirm && !v.blocked && v.skipped.length === 1 && v.unheated.length === 1, 'review: write enabled, skipped and unheated lists');
+check(v.showTable && v.canSave && v.saveKind === 'write' && !v.blocked && v.skipped.length === 1 && v.unheated.length === 1 &&
+  /Nothing is written until you press Save and continue\./.test(v.text), 'review: write enabled, skipped and unheated lists');
 v = C.view(Object.assign({}, reviewSt, { blocked: true, block_reason: 'Zone 3 has no CT.' }));
-check(v.blocked && !v.canConfirm && v.blockReason === 'Zone 3 has no CT.', 'review blocked: Write disabled');
+check(v.blocked && !v.canSave && v.blockReason === 'Zone 3 has no CT.', 'review blocked: Save and continue disabled');
 for (const s of ['settling', 'commit_ready', 'committing']) {
   v = C.view(st({ state: s }));
   check(/Heat is off\. Writing\.\.\./.test(v.text), s + ' shows writing');
@@ -89,8 +94,8 @@ check(/cancelled/.test(v.text) && /Heat is off\./.test(v.text) && v.canStart, 'c
 /* ---- mount with a fake DOM ---- */
 function fakeEl() {
   const kids = {};
-  const sel = ['.cc-text', '.cc-msg', '.cc-live', '.cc-amps', '.cc-start', '.cc-heat', '.cc-use', '.cc-retry', '.cc-next',
-    '.cc-skip', '.cc-stop', '.cc-keep', '.cc-confirm', '.cc-cancel', '.cc-table', '.cc-steps', '.cc-notes'];
+  const sel = ['.cc-text', '.cc-msg', '.cc-live', '.cc-amps', '.cc-start', '.cc-heat', '.cc-save', '.cc-retry',
+    '.cc-skip', '.cc-keep', '.cc-cancel', '.cc-table', '.cc-steps', '.cc-notes'];
   return {
     set innerHTML(h) { this._h = h; for (const c of sel) kids[c] = { textContent: '', innerHTML: '', disabled: false, hidden: false, value: '' }; },
     get innerHTML() { return this._h; },
@@ -115,6 +120,8 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   await h.poll();
   check(el.kids['.cc-start'].disabled && /Stage & commit the CT settings above first\./.test(el.kids['.cc-text'].textContent), 'Start disabled with stage-first text');
   check(/Advanced commissioning \(\/safety\/commissioning\)/.test(el.innerHTML), 'advanced commissioning link present');
+  check(/>Save and continue</.test(el.innerHTML) && />Repeat</.test(el.innerHTML) && />Cancel</.test(el.innerHTML) &&
+    !/cc-use|cc-next|cc-confirm|cc-stop|>Write<|>Next<|Save reading/.test(el.innerHTML), 'CT steps offer Save and continue, Repeat, Cancel; no separate Write/Next/Save reading');
   blocked = '';
   h.draw();
   check(!el.kids['.cc-start'].disabled, 'Start enabled once selects match committed values');
@@ -134,7 +141,8 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   /* amps posted on change, also while the zone is on */
   server = st({ state: 'energized', relays_on: true, on_left_s: 5 });
   await h.poll();
-  check(el.kids['.cc-amps'].disabled === false && !el.kids['.cc-stop'].hidden, 'amps input and Stop enabled while on');
+  check(el.kids['.cc-amps'].disabled === false && !el.kids['.cc-cancel'].hidden && !el.kids['.cc-cancel'].disabled &&
+    el.kids['.cc-cancel'].textContent === 'Cancel (heat off)', 'amps input and Cancel (heat off) enabled while on');
   el.kids['.cc-amps'].value = '';
   await el.kids['.cc-amps'].onchange();
   check(!calls.some((c) => /action=cs_amps/.test(c)), 'empty amps never posted');
@@ -142,22 +150,31 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   await el.kids['.cc-amps'].onchange();
   check(calls.some((c) => /action=cs_amps&amps=7\.5&token=77$/.test(c)), 'amps posted on change during energized');
   check(/Reading received: 7\.5 A/.test(el.kids['.cc-text'].textContent), 'reading-received confirmation shown');
-  await el.kids['.cc-stop'].onclick();
+  await el.kids['.cc-cancel'].onclick();
   check(calls.filter((c) => /action=cs_cancel&token=77$/.test(c)).length === 1, 'Cancel CT setup (heat off) posts cs_cancel');
 
   server = st({ state: 'await_amps', steps: [okStep, STEP({ zone: 2 })] });
   await h.poll();
   calls.length = 0;
   el.kids['.cc-amps'].value = '8.1';
-  await el.kids['.cc-use'].onclick();
-  check(calls.some((c) => /action=cs_amps&amps=8\.1&token=77$/.test(c)), 'Use this reading posts cs_amps');
+  check(el.kids['.cc-cancel'].textContent === 'Cancel', 'Cancel label without heat');
+  await el.kids['.cc-save'].onclick();
+  check(calls.some((c) => /action=cs_amps&amps=8\.1&token=77$/.test(c)), 'Save and continue posts the reading (cs_amps)');
+  check(!calls.some((c) => /cs_next/.test(c)), 'no cs_next while the firmware has not computed a usable result');
   await el.kids['.cc-retry'].onclick();
-  check(calls.some((c) => /action=cs_retry&step=0&token=77$/.test(c)), 'Retry posts cs_retry with step index');
+  check(calls.some((c) => /action=cs_retry&step=0&token=77$/.test(c)), 'Repeat posts cs_retry with step index');
 
   server = st({ state: 'step_result', steps: [okStep, STEP({ zone: 2 })] });
   await h.poll();
-  await el.kids['.cc-next'].onclick();
-  check(calls.some((c) => /action=cs_next&token=77$/.test(c)), 'Next posts cs_next');
+  calls.length = 0;
+  await el.kids['.cc-save'].onclick();
+  check(calls.some((c) => /action=cs_next&token=77$/.test(c)) && !calls.some((c) => /cs_amps/.test(c)),
+    'Save and continue on an unchanged result posts only cs_next');
+  server = st({ state: 'step_result', steps: [STEP({ status: 'no_ct' }), STEP({ zone: 2 })] });
+  await h.poll();
+  calls.length = 0;
+  await el.kids['.cc-save'].onclick();
+  check(calls.some((c) => /action=cs_next&token=77$/.test(c)) && !calls.some((c) => /cs_amps/.test(c)), 'no_ct: Save and continue moves on');
 
   /* review table and Write */
   server = reviewSt;
@@ -165,26 +182,27 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   const tbl = el.kids['.cc-table'].innerHTML;
   check(/30\.00 -> 31\.50/.test(tbl) && /\+5\.0%/.test(tbl) && /1\.5 -> 1\.6/.test(tbl) && /Top/.test(tbl) && /Relay 1 \(K3\/J8\)/.test(tbl), 'review table old -> new');
   check(/Not heated: zone 3 \(Bottom\): no relay/.test(el.kids['.cc-notes'].textContent) && /Skipped: zone 2/.test(el.kids['.cc-notes'].textContent), 'unheated and skipped lists');
-  check(!el.kids['.cc-confirm'].hidden && el.kids['.cc-confirm'].disabled === false, 'Write enabled when not blocked');
+  check(!el.kids['.cc-save'].hidden && el.kids['.cc-save'].disabled === false, 'Save and continue enabled in review when not blocked');
   calls.length = 0;
   await el.kids['.cc-steps'].onclick({ target: { getAttribute: (n) => (n === 'data-redo' ? '1' : null) } });
   check(calls.some((c) => /action=cs_retry&step=1&token=77$/.test(c)), 'Redo per step posts cs_retry');
   calls.length = 0;
-  await el.kids['.cc-confirm'].onclick();
-  check(calls.some((c) => /action=cs_confirm&token=77$/.test(c)), 'Write posts cs_confirm after the confirm prompt');
+  await el.kids['.cc-save'].onclick();
+  check(calls.some((c) => /action=cs_confirm&token=77$/.test(c)), 'Save and continue in review posts cs_confirm after the confirm prompt');
   /* declined prompt writes nothing */
   const savedPh = winListeners.pagehide;
   const el4 = fakeEl();
   const h4 = C.mount(el4, { fetchFn, confirmFn: () => Promise.resolve(false), setTimer: () => 1, clearTimer: () => {} });
   server = reviewSt; await h4.poll(); calls.length = 0;
-  await el4.kids['.cc-confirm'].onclick();
+  await el4.kids['.cc-save'].onclick();
   check(!calls.some((c) => /cs_confirm/.test(c)), 'declined confirm does not post cs_confirm');
   h4.stop();
   winListeners.pagehide = savedPh;
   /* blocked review */
   server = Object.assign({}, reviewSt, { blocked: true, block_reason: 'Zone 3 has no CT.' });
   await h.poll();
-  check(el.kids['.cc-confirm'].disabled === true && /Zone 3 has no CT\./.test(el.kids['.cc-text'].textContent), 'Write disabled while blocked, reason shown');
+  check(!el.kids['.cc-save'].hidden && el.kids['.cc-save'].disabled === true && /Zone 3 has no CT\./.test(el.kids['.cc-text'].textContent),
+    'Save and continue shown but disabled while blocked, reason shown');
 
   /* terminal states */
   server = st({ state: 'done', warnings: ['Zones 2 moved CT: run step 9 again'] });
@@ -265,7 +283,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
         if (a === 'cs_heat' && fw.state === 'await_place') { fw.state = 'energized'; fw.relays = true; return ok({}); }
         if (a === 'cs_amps' && (fw.state === 'energized' || fw.state === 'sampling_on' || fw.state === 'sampling_off')) { fw.pending = Number(f.amps); return ok({}); }
         if (a === 'cs_amps' && (fw.state === 'await_amps' || fw.state === 'step_result')) {
-          fw.steps[fw.step] = STEP(Object.assign({}, fw.steps[fw.step], { status: 'ok', ch: 1, rise_mv: [0, 100, 0], i_ref_a: Number(f.amps), a_fs: 30 + Number(f.amps) }));
+          fw.steps[fw.step] = STEP(Object.assign({}, fw.steps[fw.step], { status: fw.bad ? 'bad' : 'ok', ch: 1, rise_mv: [0, 100, 0], i_ref_a: Number(f.amps), a_fs: 30 + Number(f.amps) }));
           fw.state = 'step_result'; return ok({});
         }
         if (a === 'cs_next' && fw.state === 'step_result') { if (fw.step + 1 < fw.steps.length) { fw.step++; fw.pending = null; fw.state = 'await_place'; } else fw.state = 'review'; return ok({}); }
@@ -283,10 +301,10 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
   function memStore() { const d = {}; return { getItem: (k) => (k in d ? d[k] : null), setItem: (k, v) => { d[k] = String(v); }, removeItem: (k) => { delete d[k]; }, d }; }
   const noTimer = { setTimer: () => 1, clearTimer: () => {} };
 
-  /* P1/P2: amps box lifecycle, Save reading, Enter, correction */
+  /* P1/P2: amps box lifecycle, Save and continue chains reading -> next step -> write on the last step, Enter, correction */
   {
-    const fw = makeFw(); const store = memStore(); const e = fakeEl();
-    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: store, confirmFn: () => Promise.resolve(true) }, noTimer));
+    const fw = makeFw(); const store = memStore(); const e = fakeEl(); const prompts = [];
+    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: store, confirmFn: (t) => { prompts.push(t); return Promise.resolve(true); } }, noTimer));
     await m.poll();
     await e.kids['.cc-start'].onclick();
     check(e.kids['.cc-amps'].value === '' && e.kids['.cc-amps'].disabled, 'amps box empty at await_place');
@@ -296,20 +314,55 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     await e.kids['.cc-amps'].onchange();
     check(fw.pending === 7.5 && fw.state === 'energized', 'amps typed during heat are only provisional (firmware kept it as pending)');
     fw.heatDone(); await m.poll();
-    check(e.kids['.cc-amps'].value === '7.5' && /class="cc-use" hidden>Save reading</.test(e.innerHTML) && !e.kids['.cc-use'].hidden, 'await_amps pre-fills the box from amps_pending, Save reading shown');
+    check(e.kids['.cc-amps'].value === '7.5' && !e.kids['.cc-save'].hidden && !e.kids['.cc-retry'].hidden, 'await_amps pre-fills the box from amps_pending, Save and continue shown');
     check(e.kids['.cc-skip'].hidden, 'no Skip in await_amps');
-    await e.kids['.cc-use'].onclick();
-    check(fw.state === 'step_result' && fw.steps[0].i_ref_a === 7.5, 'Save reading posts even though the value is unchanged and computes the step');
-    check(!e.kids['.cc-use'].hidden && e.kids['.cc-amps'].disabled === false, 'step_result allows a correction');
-    e.kids['.cc-amps'].value = '8';
-    await e.kids['.cc-amps'].onkeydown({ key: 'Enter', preventDefault() {} });
-    check(fw.steps[0].i_ref_a === 8, 'Enter submits the correction in step_result');
-    await e.kids['.cc-next'].onclick();
-    check(fw.step === 1 && e.kids['.cc-amps'].value === '', 'a new step starts with an empty amps box');
+    await e.kids['.cc-save'].onclick();
+    check(fw.steps[0].i_ref_a === 7.5 && fw.step === 1 && fw.state === 'await_place', 'Save and continue saves the reading (even unchanged) and moves to the next step');
+    check(e.kids['.cc-amps'].value === '', 'a new step starts with an empty amps box');
     await e.kids['.cc-heat'].onclick(); fw.heatDone(); await m.poll();
     check(e.kids['.cc-amps'].value === '', 'await_amps without a provisional reading stays empty (no stale value)');
-    await e.kids['.cc-use'].onclick();
-    check(!fw.posts.some((p) => p.action === 'cs_amps' && p.amps === '' ), 'empty box is never posted');
+    await e.kids['.cc-save'].onclick();
+    check(!fw.posts.some((p) => p.action === 'cs_amps' && p.amps === '') && fw.state === 'await_amps' &&
+      /Enter the clamp meter reading/.test(e.kids['.cc-msg'].textContent), 'empty box is never posted, nothing advances');
+    e.kids['.cc-amps'].value = '8';
+    await e.kids['.cc-amps'].onkeydown({ key: 'Enter', preventDefault() {} });
+    check(fw.steps[1].i_ref_a === 8 && fw.state === 'step_result', 'Enter only saves the reading; it does not advance or write');
+    e.kids['.cc-amps'].value = '9';
+    fw.posts.length = 0;
+    await e.kids['.cc-save'].onclick();
+    const acts = fw.posts.map((p) => p.action).join(',');
+    check(fw.steps[1].i_ref_a === 9 && acts === 'cs_amps,cs_next,cs_confirm' && fw.state === 'done',
+      'last step: a corrected reading is saved, then the review is written in one press (got ' + acts + ')');
+    check(prompts.length === 1 && /RP2040\) FLASH -- CT gain and zero calibration/.test(prompts[0]), 'the write still asks the RP2040 flash confirm first');
+    m.stop();
+  }
+  /* declining the write prompt leaves the run in review with Save and continue to try again */
+  {
+    const fw = makeFw(); const e = fakeEl();
+    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: memStore(), confirmFn: () => Promise.resolve(false) }, noTimer));
+    await m.poll(); await e.kids['.cc-start'].onclick();
+    fw.step = 1; fw.state = 'step_result';
+    fw.steps[1] = STEP(Object.assign({}, fw.steps[1], { status: 'ok', ch: 1, i_ref_a: 5, a_fs: 35 }));
+    await m.poll();
+    check(e.kids['.cc-amps'].value === '5', 'step_result box shows the saved reading');
+    fw.posts.length = 0;
+    await e.kids['.cc-save'].onclick();
+    check(fw.posts.map((p) => p.action).join(',') === 'cs_next' && fw.state === 'review', 'unchanged reading: only cs_next, then the prompt');
+    check(/Nothing was written\./.test(e.kids['.cc-msg'].textContent) && !e.kids['.cc-save'].hidden && !e.kids['.cc-save'].disabled,
+      'declined: nothing written, Save and continue offered again');
+    m.stop();
+  }
+  /* an unusable reading stops at the result with Repeat and Skip; nothing advances */
+  {
+    const fw = makeFw(); const e = fakeEl();
+    const m = C.mount(e, Object.assign({ fetchFn: fw.fetch, storage: memStore() }, noTimer));
+    await m.poll(); await e.kids['.cc-start'].onclick(); await e.kids['.cc-heat'].onclick(); fw.heatDone(); await m.poll();
+    fw.bad = true; e.kids['.cc-amps'].value = '3';
+    fw.posts.length = 0;
+    await e.kids['.cc-save'].onclick();
+    check(fw.posts.map((p) => p.action).join(',') === 'cs_amps' && fw.state === 'step_result' && fw.step === 0,
+      'bad result: no cs_next after the reading');
+    check(!e.kids['.cc-retry'].hidden && !e.kids['.cc-skip'].hidden && e.kids['.cc-save'].hidden, 'bad result: Repeat and Skip, no Save and continue');
     m.stop();
   }
   /* stale text never survives a step change, even outside await_place; pending pre-fills an untouched box */
@@ -355,7 +408,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     await m3.poll(); fw.posts.length = 0;
     check(/running in another tab or page\. Finish or cancel it there\./.test(e3.kids['.cc-text'].textContent), 'foreign page: read-only message');
     check(e3.kids['.cc-start'].hidden && e3.kids['.cc-heat'].hidden && e3.kids['.cc-skip'].hidden && e3.kids['.cc-cancel'].hidden &&
-      e3.kids['.cc-stop'].hidden && e3.kids['.cc-use'].hidden && e3.kids['.cc-amps'].disabled, 'foreign page: no action buttons');
+      e3.kids['.cc-save'].hidden && e3.kids['.cc-retry'].hidden && e3.kids['.cc-amps'].disabled, 'foreign page: no action buttons');
     winListeners.pagehide && winListeners.pagehide(); m3.stop();
     check(fw.posts.length === 0 && fw.run, 'foreign page never cancels (pagehide or stop)');
     check(fw.fetch('x', { method: 'POST', body: 'action=cs_cancel' }) && fw.run, 'firmware fake refuses a tokenless cancel');
@@ -370,13 +423,15 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     check(/41 s left to answer\./.test(e.kids['.cc-text'].textContent) && /Keep this page open while CT setup runs/.test(e.kids['.cc-keep'].textContent), 'wait countdown and keep-open text');
     fw.state = 'review'; fw.run = true; await m.poll();
     fw.log.length = 0;
-    await e.kids['.cc-confirm'].onclick();
+    await e.kids['.cc-save'].onclick();
     check(fw.log.indexOf('GET') >= 0 && fw.log.indexOf('GET') < fw.log.indexOf('POST cs_confirm'), 're-GETs before cs_confirm');
-    fw.run = true; fw.state = 'review'; fw.posts.length = 0;
+    /* the write above ended the run and the page dropped its token: start a fresh run this page owns */
+    fw.run = false; fw.state = 'idle'; await m.poll(); await e.kids['.cc-start'].onclick();
+    fw.state = 'review'; fw.posts.length = 0;
     await m.poll();
     const origGet = fw.snapshot;
     fw.snapshot = (t) => Object.assign(origGet(t), { state: 'step_result' });
-    await e.kids['.cc-confirm'].onclick();
+    await e.kids['.cc-save'].onclick();
     check(!fw.posts.some((p) => p.action === 'cs_confirm') && /review changed/.test(e.kids['.cc-msg'].textContent), 'no cs_confirm when the fresh GET is no longer review');
     m.stop();
   }
@@ -391,7 +446,7 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
       storage: memStore(), confirmFn: (t) => { asked.push(t); return Promise.resolve(false); } }, noTimer));
     await m.poll();
     check(/unset -&gt; CT 0/.test(e.kids['.cc-table'].innerHTML) && /Zone CT channel changes: zone 1: unset -&gt; CT 0/.test(e.kids['.cc-table'].innerHTML), 'review table shows mapping old -> new');
-    await e.kids['.cc-confirm'].onclick();
+    await e.kids['.cc-save'].onclick();
     check(asked.length === 1 && /mapping unset -> CT 0/.test(asked[0]) && /Zone CT channel, zone 1: unset -> CT 0/.test(asked[0]), 'confirm prompt lists the mapping changes');
     m.stop();
   }

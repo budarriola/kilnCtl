@@ -532,8 +532,8 @@
   }
   function ccView(st) {
     var v = { phase: 'idle', active: false, foreign: false, text: '', detail: '', canStart: true, canAmps: false, canCancel: false,
-      canStop: false, canHeat: false, canSkip: false, canRetry: false, canNext: false, nextLabel: 'Next',
-      canUse: false, canConfirm: false, showTable: false, blocked: false, blockReason: '', warnings: [],
+      canStop: false, canHeat: false, canSkip: false, canRetry: false, canSave: false, saveKind: '', lastStep: false,
+      showTable: false, blocked: false, blockReason: '', warnings: [],
       step: -1, stepCount: 0, cur: null, ch: -1, retryStep: -1, liveRows: false, review: [], steps: [], unheated: [], skipped: [],
       zoneCtChanges: [], waitLeftS: 0, ampsPending: null, keepOpen: false };
     if (!st || st.ok === false || st.mode !== 'commission') {
@@ -567,6 +567,7 @@
     v.canAmps = !!CC_AMPS_OK[ph];
     v.canStop = !!CC_HEAT_STATES[ph];
     v.keepOpen = v.active;
+    v.lastStep = v.stepCount > 0 && v.step + 1 >= v.stepCount;
     var reason = String(st.reason || '');
     var cur = v.cur, zone = cur ? cur.zone : '?', ch = cur && typeof cur.ch === 'number' ? cur.ch : -1;
     v.ch = ch;
@@ -590,25 +591,27 @@
         'You may type the reading now; you will be asked to confirm it when the heat is off.';
     } else if ((ph === 'await_amps' || ph === 'step_result') && bad) {
       var why = cur.note ? (' ' + cur.note) : '';
-      if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for ' + who + '.' + why + ' Check the CT is clamped on the right wire, then Retry, or skip this relay.';
-      else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for ' + who + '.' + why + ' Retry, or skip this relay.';
-      else v.text = 'Heat is off. The result for ' + who + ' is not usable.' + why + ' Retry, or skip this relay.';
+      if (cur.status === 'no_ct') v.text = 'Heat is off. No CT saw enough current for ' + who + '.' + why + ' Check the CT is clamped on the right wire, then Repeat, or skip this relay.';
+      else if (cur.status === 'ambiguous') v.text = 'Heat is off. More than one CT saw current for ' + who + '.' + why + ' Repeat, or skip this relay.';
+      else v.text = 'Heat is off. The result for ' + who + ' is not usable.' + why + ' Repeat, or skip this relay.';
       v.canRetry = true; v.canSkip = ph === 'step_result';
-      v.canNext = ph === 'step_result' && cur.status === 'no_ct';
+      /* no_ct is a finished answer (this relay has no CT): continuing records it as such. */
+      if (ph === 'step_result' && cur.status === 'no_ct') { v.canSave = true; v.saveKind = 'next'; }
       v.retryStep = v.step;
     } else if (ph === 'await_amps') {
-      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while ' + who + ' was on? Check the box and press Save reading.';
-      v.canUse = true; v.canRetry = true; v.retryStep = v.step;
+      v.text = 'Heat is off. CT ' + ch + ' saw the current (rise ' + riseTxt + ' mV). What did the clamp meter read while ' + who + ' was on? Check the box and press Save and continue.' +
+        (v.lastStep ? ' This is the last step: Save and continue then writes the calibration to the safety processor.' : '');
+      v.canSave = true; v.saveKind = 'amps'; v.canRetry = true; v.retryStep = v.step;
     } else if (ph === 'step_result') {
       v.text = Who + ' is on CT ' + ch + '. Clamp ' + ccNum(cur && cur.i_ref_a, 2) + ' A, rise ' + riseTxt +
-        ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '. Wrong reading? Correct it and press Save reading.';
-      v.canRetry = true; v.retryStep = v.step; v.canNext = true; v.canUse = true;
-      v.nextLabel = (v.step + 1 >= v.stepCount) ? 'Review' : 'Next';
+        ' mV, full scale A per V RMS ' + ccNum(cur && cur.a_fs_old, 2) + ' -> ' + ccNum(cur && cur.a_fs, 2) + '. Wrong reading? Correct it, then press Save and continue.' +
+        (v.lastStep ? ' This is the last step: Save and continue then writes the calibration to the safety processor.' : '');
+      v.canRetry = true; v.retryStep = v.step; v.canSave = true; v.saveKind = 'amps';
     } else if (ph === 'review') {
-      v.text = 'Review what will be written to the safety processor. Nothing is written until you press Write.';
+      v.text = 'Review what will be written to the safety processor. Nothing is written until you press Save and continue.';
       v.showTable = true;
       v.blocked = !!st.blocked; v.blockReason = String(st.block_reason || '');
-      v.canConfirm = !v.blocked;
+      v.canSave = !v.blocked; v.saveKind = 'write';
       v.skipped = v.steps.filter(function (s) { return s.status === 'skipped'; });
     } else if (ph === 'settling' || ph === 'commit_ready' || ph === 'committing') {
       v.text = 'Heat is off. Writing...';
@@ -646,7 +649,7 @@
     var fetchFn = opts.fetchFn || global.fetch.bind(global);
     var setT = opts.setTimer || global.setInterval, clrT = opts.clearTimer || global.clearInterval;
     var store = ccStorage(opts);
-    var last = null, timer = null, msg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null;
+    var last = null, timer = null, msg = '', token = null, received = null, lastView = null, boxStep = null, boxFill = null, busy = false;
     try { var tk = store && store.getItem(CC_TOKEN_KEY); if (tk !== null && tk !== undefined && tk !== '' && isFinite(Number(tk))) token = Number(tk); } catch (e) {}
     function setToken(t) {
       token = t;
@@ -657,12 +660,9 @@
       '<label class="cc-amps-wrap">Clamp meter reading (A) <input type="number" step="any" min="0.05" class="cc-amps" disabled></label> ' +
       '<button type="button" class="cc-start">Start CT setup</button> ' +
       '<button type="button" class="cc-heat" hidden>Heat now</button> ' +
-      '<button type="button" class="cc-use" hidden>Save reading</button> ' +
-      '<button type="button" class="cc-retry" hidden>Retry</button> ' +
-      '<button type="button" class="cc-next" hidden>Next</button> ' +
+      '<button type="button" class="cc-save" hidden>Save and continue</button> ' +
+      '<button type="button" class="cc-retry" hidden>Repeat</button> ' +
       '<button type="button" class="cc-skip" hidden>Skip</button> ' +
-      '<button type="button" class="cc-stop" hidden>Cancel CT setup (heat off)</button> ' +
-      '<button type="button" class="cc-confirm" hidden>Write</button> ' +
       '<button type="button" class="cc-cancel" disabled>Cancel</button>' +
       '<div class="cc-table"></div><div class="cc-steps"></div><div class="cc-notes hint"></div>' +
       '<p class="hint">Prefer to type values by hand? Use <a href="/safety/commissioning">Advanced commissioning (/safety/commissioning)</a>.</p>';
@@ -720,21 +720,19 @@
       start.disabled = !v.canStart || !!blockTxt;
       start.textContent = (v.phase === 'failed' || v.phase === 'cancelled') ? 'Start CT setup again' : 'Start CT setup';
       var heat = q('.cc-heat'); heat.hidden = !v.canHeat; heat.textContent = 'Heat ' + (v.cur ? ccZoneTxt(v.cur.zone, v.cur.zone_name) : 'zone') + ' now';
-      q('.cc-use').hidden = !v.canUse;
+      /* Save and continue stays visible (disabled) on a blocked review, so the operator sees why nothing can be written. */
+      var sv = q('.cc-save'); sv.hidden = !(v.canSave || (v.phase === 'review' && !v.foreign)); sv.disabled = !v.canSave || busy;
       q('.cc-retry').hidden = !v.canRetry;
-      var nx = q('.cc-next'); nx.hidden = !v.canNext; nx.textContent = v.nextLabel;
       q('.cc-skip').hidden = !v.canSkip;
-      q('.cc-stop').hidden = !v.canStop;
-      var cf = q('.cc-confirm'); cf.hidden = v.phase !== 'review' || v.foreign; cf.disabled = !v.canConfirm;
-      q('.cc-cancel').hidden = !!v.foreign;
-      q('.cc-cancel').disabled = !v.canCancel;
+      var cn = q('.cc-cancel'); cn.hidden = !!v.foreign; cn.disabled = !v.canCancel;
+      cn.textContent = v.canStop ? 'Cancel (heat off)' : 'Cancel';
       q('.cc-amps').disabled = !v.canAmps;
       q('.cc-table').innerHTML = v.showTable ? reviewHtml(v) : '';
       var sh = '';
       if (v.showTable) {
         v.steps.forEach(function (s, i) {
           sh += '<div>Zone ' + ccEsc(s.zone) + ' ' + ccEsc(s.relay_label) + ': ' + ccEsc(s.status) +
-            ' <button type="button" class="cc-redo" data-redo="' + i + '">Redo</button></div>';
+            ' <button type="button" class="cc-redo" data-redo="' + i + '">Repeat</button></div>';
         });
       }
       q('.cc-steps').innerHTML = sh;
@@ -784,11 +782,8 @@
     q('.cc-start').onclick = function () { return act('action=cs_start'); };
     q('.cc-heat').onclick = function () { return act('action=cs_heat'); };
     q('.cc-skip').onclick = function () { return act('action=cs_skip'); };
-    q('.cc-next').onclick = function () { return act('action=cs_next'); };
     q('.cc-retry').onclick = function () { return act('action=cs_retry&step=' + (lastView ? lastView.retryStep : 0)); };
-    q('.cc-stop').onclick = function () { return act('action=cs_cancel'); };
     q('.cc-cancel').onclick = function () { return act('action=cs_cancel'); };
-    q('.cc-use').onclick = sendAmps;
     q('.cc-amps').onchange = sendAmps;
     q('.cc-amps').onkeydown = function (ev) {
       if (ev && (ev.key === 'Enter' || ev.keyCode === 13)) { if (ev.preventDefault) ev.preventDefault(); return sendAmps(); }
@@ -800,19 +795,52 @@
       if (i === null || i === undefined || i === '') return Promise.resolve();
       return act('action=cs_retry&step=' + encodeURIComponent(String(i)));
     };
-    q('.cc-confirm').onclick = function () {
+    /* Write the reviewed calibration: re-read the run first, so what the operator is asked about is what is written. */
+    function write() {
       var confirmFn = opts.confirmFn;
       var ask = global.kcConfirmConsequentialChange || confirmConsequentialChange;
-      /* Re-read the run first: what the operator reviews must be what is about to be written. */
       return poll().then(function () {
         var cv = ccView(last);
-        if (cv.phase !== 'review' || !cv.canConfirm) { msg = 'The review changed. Look at it again before writing.'; draw(); return null; }
+        if (cv.phase !== 'review') { msg = 'The review changed. Look at it again before writing.'; draw(); return null; }
+        if (!cv.canSave) { draw(); return null; }
         var lines = ccReviewConfirmLines(last && last.review, last);
         return ask(lines, { confirmFn: confirmFn, skipBusyCheck: true,
           confirmPrefix: 'This WRITES THE SAFETY PROCESSOR\'S (RP2040) FLASH -- CT gain and zero calibration:' })
           .then(function (ok) { if (!ok) { msg = 'Nothing was written.'; draw(); return null; } return act('action=cs_confirm'); });
       });
-    };
+    }
+    /* Accept this step and move on; when the next screen is the review, go straight to the write prompt. */
+    function next() {
+      return act('action=cs_next').then(function () {
+        if (msg) return null;
+        return ccView(last).phase === 'review' ? write() : null;
+      });
+    }
+    /* Save and continue: one button per step. Saves the clamp reading (when new or corrected), accepts the step,
+     * and on the last step writes -- there is no separate Write button to miss. A reading that turns out
+     * unusable stops here, showing why, with Repeat and Skip. */
+    function saveAndContinue() {
+      var v = lastView || ccView(last);
+      if (!v.canSave || busy) return Promise.resolve();
+      busy = true; draw();
+      var p;
+      if (v.saveKind === 'write') {
+        p = write();
+      } else if (v.saveKind === 'next') {
+        p = next();
+      } else {
+        var a = parseFloat(q('.cc-amps').value);
+        var saved = v.phase === 'step_result' && v.cur && typeof v.cur.i_ref_a === 'number' && a === v.cur.i_ref_a;
+        p = (saved ? Promise.resolve() : sendAmps()).then(function () {
+          if (msg) return null;
+          var nv = ccView(last);
+          if (nv.phase !== 'step_result' || !nv.cur || nv.cur.status !== 'ok') return null;
+          return next();
+        });
+      }
+      return p.then(function () { busy = false; draw(); }, function () { busy = false; draw(); });
+    }
+    q('.cc-save').onclick = saveAndContinue;
     draw();
     poll();
     timer = setT(poll, opts.pollMs || 1000);

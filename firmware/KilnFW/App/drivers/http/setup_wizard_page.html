@@ -3202,6 +3202,13 @@ function renderStep7() {
       var msgEl = document.getElementById('step7Msg');
       okEl.innerHTML = '';
       msgEl.textContent = '';
+      /* A running CT setup owns the safety processor's config writer until it finishes, so this save would only be
+       * refused with "another commissioning operation is running". Say what to do instead (kiln 2026-12-13). */
+      if (step7Cc && step7Cc.view().active) {
+        renderErrList(errEl, ['CT setup is still running. Finish it first: press Save and continue (or Cancel) in the ' +
+          'CT setup box, then Stage & commit.']);
+        return;
+      }
 
       var tcTypeRaw = document.getElementById('s7TcType').value;
       var tcOffsetEl = document.getElementById('s7TcOffset');

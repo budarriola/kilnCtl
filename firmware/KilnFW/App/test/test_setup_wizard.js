@@ -1769,6 +1769,9 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   assert(/if \(step7Cc\) \{ step7Cc\.stop\(\); step7Cc = null; \}/.test(detail.slice(0, detail.indexOf('renderPromise'))),
     'ct-setup: gRenderStepDetail stops the widget (poll timer and pagehide) when leaving step 8');
   assert(/Run after CT setup in step 8; re-run whenever CT setup is redone\./.test(src), 'ct-setup: step 9 intro says when to run');
+  const save = src.slice(src.indexOf("getElementById('step7Save').addEventListener"), src.indexOf("var tcTypeRaw = document.getElementById('s7TcType')"));
+  assert(/if \(step7Cc && step7Cc\.view\(\)\.active\) \{[^}]*CT setup is still running\. Finish it first: press Save and continue \(or Cancel\)[^}]*return;\s*\}/.test(save),
+    'ct-setup: Stage & commit refuses with a what-to-do message while CT setup runs (it holds the config writer)');
 })();
 
 // FX-C P3: leaving step 8 with a live CT setup run asks first; Refresh/re-render never cancels.
