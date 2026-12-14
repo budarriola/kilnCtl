@@ -284,7 +284,7 @@ zone's learned offset `L_z`):
 - `d0` inside the interval: **no change**, the offset in use stays `d0` (record only);
 - interval wholly above `d0` (cones further behind): **lengthen**, new dT = the interval's **lower**
   end, the smallest lag the cones allow and so the least lengthening (the under-fire side; it mirrors
-  the upper-end rule for shortening; WP2e 36);
+  the upper-end rule for shortening; WP2e 37);
 - interval wholly below `d0` (cones further ahead): **shorten**, new dT = the interval's upper end,
   the least-ahead reading the cones allow (a hold cut too short cannot be put back).
 
@@ -293,7 +293,7 @@ estimate (it absorbs centre lag, TC calibration and model error), so the learned
 counted twice; the UI says "cones are about 14 C behind the estimate", never "the centre is 14 C
 colder". Observations taken while not `dwelling` are flagged ramp-time.
 
-**All-Upright (WP2e 39).** Three Upright cones give only a lower bound (a half-open interval). That
+**All-Upright (WP2e 40).** Three Upright cones give only a lower bound (a half-open interval). That
 observation is answered "Look again nearer the top" (the 3.6 pattern): no correction (the offset in use
 stays), no learning, `look_again` set in the inference result and `WITNESS_NOTE_LOOK_AGAIN` for the caller.
 
@@ -323,7 +323,7 @@ side, WP3 stops and reports (sec 10).
   peak, where, **only for a zone that is finish-short latched or stall-detected** (a solve input,
   `witness_zone_in_t.stalled`) and **only for the firing-cone forecast (`r_need`), never for the guard cap
   (`r_cap`)**, it is the lower of that and (recent mean + trim still to slew in), so a stalled zone is
-  forecast at what it actually holds (WP2e 38). A trim slew is stepped as a ramp at the trim rate (sec 4.8) and runs INSIDE the peak hold (the
+  forecast at what it actually holds (WP2e 39). A trim slew is stepped as a ramp at the trim rate (sec 4.8) and runs INSIDE the peak hold (the
   dwell timer runs during it): while dwelling it starts at goal - (trim_final - trim_now) and any gap
   to the zone temperature is a jump; it takes min(slew time, hold) of the hold, the rest holds at the
   goal. Ramp steps are by temperature (about 2 C, at most 60 s) and capped at 2000 per segment.
@@ -339,7 +339,7 @@ side, WP3 stops and reports (sec 10).
   never relaxes a cap.
 - **Rule.** `r_now` = remaining hold as scheduled (peak `dwell_min` - dwell elapsed, or the whole
   `dwell_min` before the peak dwell). A hold at or past its end is "nothing to correct" only while
-  dwelling in the peak; a 0 min peak hold that has not started dwelling is correctable (WP2e 37).
+  dwelling in the peak; a 0 min peak hold that has not started dwelling is correctable (WP2e 38).
   - `r_need` = max over driving sets of the smallest `r` with firing-cone `F_end(r) >= 1` (0 if
     already down);
   - `r_cap` = min over capping zones of the `r` at which the guard cone's `F_end` reaches 1;
@@ -356,7 +356,7 @@ side, WP3 stops and reports (sec 10).
     is "no change" (record only). The clamp after rounding keeps the result inside the diff check.
   - `limited_by` names the bound that bound (`guard_cap`, `corr_60`, `firing_120`, `half`,
     `elapsed`, `dwell_max`, `none`), and the preview adds "cones may still be under-fired" (the plan's
-    `meets` flag is false: it does not reach F = 1 on every driving set; the plan is still valid, WP2e 35) or
+    `meets` flag is false: it does not reach F = 1 on every driving set; the plan is still valid, WP2e 36) or
     "observe again before the hold ends". When `r_need > r_cap` it names both zones ("Zone 2 needs 25
     more min, but zone 1's guard cone would go down after 12 min."); unpinned sets forecast to end
     short are named too.
@@ -415,7 +415,7 @@ is unaffected.
 Corrections are allowed while latched. The latch lasts for the remaining dwell, so a lengthening keeps
 guard 1 relaxed on that zone for at most the caps; a shortening ends it sooner. Its clear conditions
 (drop over 10 C, duty under 0.5, segment change), guards 2 and 7 and all Pico guards are unchanged.
-The forecast uses the stalled temperature (sec 4.4) and the preview says "Kiln is holding at 1205 C,
+The firing-cone forecast (never a guard cone) uses the stalled temperature (sec 4.4), when the zone is finish-short latched or the executor's EA C3 stall detector (`profile_executor_internal.h`) flags it; WP7 sets `witness_zone_in_t.stalled` from either. The preview says "Kiln is holding at 1205 C,
 below the 1222 C target; the time is computed at that temperature."
 
 ### 4.8 Per-zone peak trim
@@ -482,12 +482,12 @@ WP). Per zone, the resolver feeds:
   relay-driving zone, the smallest negative trim on that zone that removes the cap. A driving set that is
   **ahead** and whose own guard cone is forecast at F >= 1 on the current schedule gets a negative trim
   even when it caps nothing: the first value down in 0.5 C steps that brings the guard below 1 with its
-  firing cone still at F >= 1, else the lowest value that keeps the firing cone at F >= 1 (WP2e 40). Hold unchanged.
+  firing cone still at F >= 1, else the lowest value that keeps the firing cone at F >= 1 (WP2e 41). Hold unchanged.
 - **Trim + hold**: trims at their bounds, then the Hold rule for the rest.
 Every plan obeys the guard cap. For neighbour forecasts a trim `t` on zone z raises neighbour j by
 `g_jz * t`, `g_jz = coupling(j)[z] / ff_k_dc(z)` clamped to [0, 1], or 0.5 when unidentified (a
 controlled neighbour usually rises less, so this is conservative).
-**Recommended:** a plan that meets every driving set beats one that does not (WP2e 35); among those, or
+**Recommended:** a plan that meets every driving set beats one that does not (WP2e 36); among those, or
 among all valid plans when none meets, the order is: Trim when it meets every driving set and at least one other set or capping zone is
 forecast down on the current schedule (the problem is spread, not time); Hold when the driving sets'
 dT spread is under 5 C or no trim is allowed; Trim + hold otherwise.
@@ -659,9 +659,9 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
 - **Update, one step per zone per firing:** on every confirmed non-anchoring apply that observed the
   zone, `L_z = L_z0 + clamp(D - L_z0)`, with `D` the learning target of the latest observation
   (sec 4.3) and `L_z0` the value at run start; `D` comes from the intersection of this firing's widened
-  intervals for the zone, else the latest one (`witness_learn_target_from_intervals`, WP2e 41). **WP7/WP9
+  intervals for the zone, else the latest one (`witness_learn_target_from_intervals`, WP2e 42). **WP7/WP9
   caller note:** the record keeps every observation's widened `[dt_lo, dt_hi]` per zone for the firing
-  (cleared at run start) and passes them all; an all-Upright (`look_again`) observation learns nothing. So repeated identical applies (two browsers) cannot
+  (cleared at run start) and passes them all; an all-Upright (`look_again`) observation is neither recorded here nor applied: its learning target is NaN, so `witness_learn_step` changes nothing (a caller that fed `L_z0` would undo an earlier step of this firing and loosen an unobserved set's cap). So repeated identical applies (two browsers) cannot
   walk it. Clamp, the **soft limits**: |step| <= 3 C (1.5 C when the latest observation was
   ramp-time) and |`L_z`| <= max(25 C, |`L_z0`|); `learn_big=1` lifts both; the **hard limit** |`L_z`| <= 50 C is
   never passed. `n_z` += 1 once per firing (first update). Persisted on each change.
@@ -999,7 +999,7 @@ shortening (it would otherwise block `observe_all` forever); an inference BAD_IN
 22. A pinned set with a faulted zone is `zone_invalid` before `pinned_unobserved`. 23. A
 zone exactly 100 C below the peak target is allowed; more is `too_early` (gate on the observed sets
 only). 24. `limited_by` ties name the earlier of guard_cap, corr_60, firing_120; `elapsed` is unreachable
-for a rule result (r >= 0) and exists only as the defensive floor; a hold already at or past its scheduled end (elapsed >= dwell_min) while dwelling in the peak returns ok with no change (amended WP2e: a 0 min hold not yet dwelling is correctable, 37); a non-finite elapsed is not ok. An inference BAD_INPUT is `bad_input` (400), a caller bug, never a cone-number hint. A NaN zone temperature is `too_early`. WP9 note: the route checks `added_min` <= headroom before applying. 25. The solve has no pre-check that
+for a rule result (r >= 0) and exists only as the defensive floor; a hold already at or past its scheduled end (elapsed >= dwell_min) while dwelling in the peak returns ok with no change (amended WP2e: a 0 min hold not yet dwelling is correctable, 38); a non-finite elapsed is not ok. An inference BAD_INPUT is `bad_input` (400), a caller bug, never a cone-number hint. A NaN zone temperature is `too_early`. WP9 note: the route checks `added_min` <= headroom before applying. 25. The solve has no pre-check that
 `witness_seg` is the peak; `witness_refusal_eval` (`peak_changed`) does. 26. `shorten_trim_first` is an
 input for WP2c (a driving set ahead beside a positive trim holds the shortening). 27. Not in WP2a:
 the preview's "unpinned sets forecast to end short" naming (needs the caller's per-set results).
@@ -1016,10 +1016,10 @@ set in it (fail closed on missing inputs) (no hold, trim or learning), an apply 
 correction; a zone with no anchored set caps with the largest anchored `t_x`, NaN on a hot start with none anchored (lengthening refused), 0 when not a hot start.
 
 WP2c technical readings (2026-12-14; safer under-fire reading where ambiguous; new files `witness_trim.c/.h`):
-30. A coupling neighbour rise is `g * max(0, total trim of the neighbour)` (a negative trim's cooling is never credited), on guard-cone forecasts only, never a set's firing forecast, for every plan including Hold (the trims already in place count). Coupling 0 means "not measured": gain 0.5. The lengthening is cut (rounded down) to the tightest neighbour-rise cap judged against the INTEGER hold, and every plan (Hold and Trim + hold) obeys the guard cap: each capping zone's guard F at the final integer hold is below 1, or was already 1 or more at the current schedule's remaining hold and is not worse. Validity of a Hold plan is the guard check on the integer hold; whether it reaches `r_need` is only the `meets` flag (amended WP2e, 35). 31. The raise limits (ceiling less 10 C, finish-short latch, duty 0 <= duty < 0.85, `ff_k_dc` model duty 0.95 on max(new, new - now)) bind every raise (new > now), whatever the sign of the trim; a reduction is exempt. Resolution, 25 C, 10 C step and eligibility always apply. NaN or negative duty refuses a raise. 32. Trim plan: smallest raise per driving set behind; for a driving set ahead beside a positive trim, a reduction (at most 10 C, smallest sufficient value, at least 0); a negative trim on a relay-driving capping zone that is not raised, until its guard F is below 1; valid only if it changes a trim, every driving set still reaches F = 1 on its final trim and the spread bound holds. Trim + hold: raises at their bound, the zone that limits the hold at its lowest, spread shrunk in 0.5 C steps, then the hold rule on own trims with the lengthening cut to the neighbour-rise guard cap (rounded down, never above the earlier clamp); valid if it changes a trim and the guard cap holds on the final integer hold; `meets` (the integer hold reaches every driving set's `r_need`) is a flag only (amended WP2e, 35). 33. Recommendation: "another set or zone down" = a driving set not behind already down, or the hold capped (`r_cap < r_need`) by a zone not behind; fallback order Hold, Trim + hold, Trim. 34. `shorten_trim_first` is computed inside the trim solve (a driving set ahead with trim > 0) and overrides the `witness_solve_in_t` field. 35. `profile_t` has no trim fields until WP5a: `witness_candidate_diff_trims_ok()` takes the trims and `trim_seg` beside the profile (the candidate's own fields, n = `MAX31856_CHANNEL_COUNT`) and `cross_zone_max_delta_c`; `trim_seg` moves only with a trim change, a non-zero trim needs `trim_seg == witness_seg`, all-zero trims allow `witness_seg` or 0xFF.
+30. A coupling neighbour rise is `g * max(0, total trim of the neighbour)` (a negative trim's cooling is never credited), on guard-cone forecasts only, never a set's firing forecast, for every plan including Hold (the trims already in place count). Coupling 0 means "not measured": gain 0.5. The lengthening is cut (rounded down) to the tightest neighbour-rise cap judged against the INTEGER hold, and every plan (Hold and Trim + hold) obeys the guard cap: each capping zone's guard F at the final integer hold is below 1, or was already 1 or more at the current schedule's remaining hold and is not worse. Validity of a Hold plan is the guard check on the integer hold; whether it reaches `r_need` is only the `meets` flag (amended WP2e, 36). 31. The raise limits (ceiling less 10 C, finish-short latch, duty 0 <= duty < 0.85, `ff_k_dc` model duty 0.95 on max(new, new - now)) bind every raise (new > now), whatever the sign of the trim; a reduction is exempt. Resolution, 25 C, 10 C step and eligibility always apply. NaN or negative duty refuses a raise. 32. Trim plan: smallest raise per driving set behind; for a driving set ahead beside a positive trim, a reduction (at most 10 C, smallest sufficient value, at least 0); a negative trim on a relay-driving capping zone that is not raised, until its guard F is below 1 (a driving set ahead with its own guard at F >= 1 also gets one, reading 41); valid only if it changes a trim, every driving set still reaches F = 1 on its final trim and the spread bound holds. Trim + hold: raises at their bound, the zone that limits the hold at its lowest, spread shrunk in 0.5 C steps, then the hold rule on own trims with the lengthening cut to the neighbour-rise guard cap (rounded down, never above the earlier clamp); valid if it changes a trim and the guard cap holds on the final integer hold; `meets` (the integer hold reaches every driving set's `r_need`) is a flag only (amended WP2e, 36). 33. Recommendation: "another set or zone down" = a driving set not behind already down, or the hold capped (`r_cap < r_need`) by a zone not behind; fallback order Hold, Trim + hold, Trim. 34. `shorten_trim_first` is computed inside the trim solve (a driving set ahead with trim > 0) and overrides the `witness_solve_in_t` field. 35. `profile_t` has no trim fields until WP5a: `witness_candidate_diff_trims_ok()` takes the trims and `trim_seg` beside the profile (the candidate's own fields, n = `MAX31856_CHANNEL_COUNT`) and `cross_zone_max_delta_c`; `trim_seg` moves only with a trim change, a non-zero trim needs `trim_seg == witness_seg`, all-zero trims allow `witness_seg` or 0xFF.
 
 WP2e (2026-12-14, from the WP3 sim diagnosis; each errs on the under-fire side):
-35. B1: a capped or deadband Hold (and Trim + hold) is a valid plan; `witness_plan_t.meets` flags "reaches F = 1 on every driving set" and drives the "cones may still be under-fired" note. Reading of 4.8: "a plan that meets every set beats one that does not; otherwise the 4.8 order": the recommendation is first the 4.8 order over the valid plans that meet (the Trim plan always meets), and only when none meets, the same order over all valid plans. The guard check on the final integer hold is unchanged. 36. Lengthening takes the interval's LOWER end as the new offset (smallest lag, least lengthening), mirroring the upper end for shortening; the 1.5 C widening and every other rule stay; the learning target still uses the midpoint. 37. B2: the early return for `r_now <= 0` applies only while dwelling in the peak segment; a 0 min peak hold observed in the final ramp lengthens. 38. C5: the stalled temperature enters the firing forecast only when the zone's `stalled` input is set (finish-short latched or stall-detected), and never the guard cap; otherwise the planned setpoint. 39. C4: an all-Upright observation is `look_again`: no correction, no learning. 40. C7: reading of "smallest negative trim": the smallest reduction (first value down in 0.5 C steps) that brings the guard below 1 while the firing cone stays at F >= 1; when no value does, the most negative value that keeps the firing cone at F >= 1. 41. C6: learning target from the intersection of this firing's widened intervals, latest interval if empty. The guard cap threshold stays at guard F_end = 1 (pending an owner decision). Owner decisions 1-18 are unaffected.
+36. B1: a capped or deadband Hold (and Trim + hold) is a valid plan; `witness_plan_t.meets` flags "reaches F = 1 on every driving set" and drives the "cones may still be under-fired" note. Reading of 4.8: "a plan that meets every set beats one that does not; otherwise the 4.8 order": the recommendation is first the 4.8 order over the valid plans that meet (the Trim plan always meets), and only when none meets, the same order over all valid plans. The guard check on the final integer hold is unchanged; a Hold with no driving set stays invalid. 37. Lengthening takes the interval's LOWER end as the new offset (smallest lag, least lengthening), mirroring the upper end for shortening; the 1.5 C widening and every other rule stay; the learning target still uses the midpoint. 38. B2: the early return for `r_now <= 0` applies only while dwelling in the peak segment; a 0 min peak hold observed in the final ramp lengthens. 39. C5: the stalled temperature enters the firing-cone forecast only when the zone's `stalled` input is set (finish-short latched or the executor's stall detector, EA C3), never a guard cone or `r_cap`; otherwise the planned setpoint. WP7 sets `witness_zone_in_t.stalled`, not `fc.stalled_peak`. 40. C4: an all-Upright observation is `look_again`: no correction, no learning (`learn_target` is NaN, so `witness_learn_step` changes nothing), and its interval is not recorded for the C6 intersection. 41. C7: reading of "smallest negative trim": the smallest reduction (first value down in 0.5 C steps) that brings the guard below 1 while the firing cone stays at F >= 1; when no value does, the most negative value that keeps the firing cone at F >= 1. A C7 reduction that breaks the spread bound removes an otherwise valid raise-only Trim plan (under-fire side; pinned, see reading 32). 42. C6: learning target from the intersection of this firing's widened intervals, latest interval if empty. 43. H1: the guard check on a final hold at or past its end runs with remaining hold 0 (trims in place, the cooling that follows); when the solve took the "nothing to correct" early return (dwelling in the peak, hold at or past its end), no Trim or Trim + hold plan is offered. The guard cap threshold stays at guard F_end = 1 (pending an owner decision). Owner decisions 1-18 are unaffected.
 
 Former open question, now decided as decision 15:
 

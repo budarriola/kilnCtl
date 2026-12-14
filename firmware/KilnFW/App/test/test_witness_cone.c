@@ -889,6 +889,7 @@ static void test_inference(void)
         TEST_CHECK(ceil(r_need) == 9.0, "lengthening pin: the 0 min hold would become dwell_min 9");
         TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN), 37.93, 0.6,
                         "lengthening pin: guard cap at the set's dT 37.9 min");
+        TEST_CHECK_NEAR(ref_hold_min_to_f(c7, o.dt_new, 1.0), 37.93, 0.1, "lengthening pin: 1 s re-integration also gives the 37.9 min guard cap");
         TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN), 20.0, 0.5,
                         "lengthening pin: the same guard at the bare TC 20.0 min");
         in.peak_hold_min = 8.0f;
@@ -924,8 +925,9 @@ static void test_inference(void)
         witness_infer(fit, up, 0.0, 3.0, &o);
         TEST_CHECK(o.status == WITNESS_INF_OK && o.look_again && isfinite(o.dt_lo) && o.dt_lo > 0.0 && o.dt_hi == INFINITY,
                    "C4: all Upright: half-open interval with only a lower bound, look_again");
-        TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 0.0 && o.learn_target == 3.0,
-                   "C4: all Upright: no correction (offset in use stays d0), learning target stays L_z0 (no learning)");
+        TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 0.0 && isnan(o.learn_target),
+                   "C4: all Upright: no correction (offset in use stays d0), learning target NaN (no learning)");
+        TEST_CHECK(isnan(o.learn_target), "M2: look_again: learn_target is NaN (witness_learn_step then changes nothing)");
         witness_infer(fit, up, o.dt_lo + 5.0, 3.0, &o);
         TEST_CHECK(o.look_again && o.action == WITNESS_ACT_NONE, "C4: d0 inside the half-open interval: look again too");
         const witness_state_t gdu2[3] = {WITNESS_DOWN, WITNESS_STARTING, WITNESS_UPRIGHT};
@@ -1205,10 +1207,18 @@ static void test_hold_solve(void)
     s.dwelling = true;
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 0, "B2: dwelling in the peak with a 0 min hold: scheduled end reached, no change");
-    s.dwelling = false;
-    s.seg_idx = 1; // not the peak segment: the same ramp-time state is not a peak dwell either
+    // Both halves of "dwelling in the peak": dwelling in an EARLIER segment (peak is segment 1) is no peak dwell,
+    // so the 0 min hold is still correctable; and ramping in the peak segment (not dwelling) likewise (above).
+    s.dwelling = true;
+    s.seg_idx = 0;
+    s.witness_seg = 1;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.ok && o.r_now == 0.0, "B2: r_now stays 0 before the peak dwell");
+    TEST_CHECK(o.ok && !o.nothing_to_correct && o.changed && o.new_dwell_min == 18 && o.r_now == 0.0,
+               "B2: dwelling in a segment BEFORE the peak is not a peak dwell: a 0 min peak hold still lengthens to 18");
+    s.dwelling = true;
+    s.seg_idx = 1;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && o.nothing_to_correct && !o.changed, "B2: dwelling in the peak segment itself: nothing to correct");
 
     // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard 8 min nearer Down: cap 12 min).
     z[0] = set_zone(&x, 0, true, 25.0);

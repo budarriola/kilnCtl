@@ -16,7 +16,8 @@ extern "C" {
 // latest last: lo[i] <= hi[i], +-INFINITY = open). D comes from the INTERSECTION of all n; when that is empty,
 // from the latest interval alone (index n-1). The target of one interval is the 4.3 rule (witness_cone.h
 // witness_learn_target_interval): l_z0 when inside it, else the midpoint of a two-sided interval, the finite
-// end of a half-open one; so n == 1 gives exactly today's result. Returns l_z0 for n <= 0 or bad input.
+// end of a half-open one; so n == 1 gives exactly today's result. Only intervals of applied observations belong
+// here: a look_again (all-Upright) observation is neither recorded nor applied (its learn_target is NaN). Returns l_z0 for n <= 0 or bad input.
 double witness_learn_target_from_intervals(const double *lo, const double *hi, int n, double l_z0);
 
 typedef struct {

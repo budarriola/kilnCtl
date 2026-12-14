@@ -270,6 +270,7 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
     for (int i = 0; i < c->n; i++) {
         if (!c->cap[i]) continue;
         witness_fc_in_t f = fcs[i];
+        f.stalled_peak = false; // WP2e C5: guard paths never use the stalled temperature
         f.trim_final_c = (float)(t[i] + nb_for(c, i, t));
         const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, WITNESS_F_DOWN);
         if (isnan(r)) { h->ok = false; return; }
@@ -292,8 +293,8 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
 static bool guards_hold(const ctx_t *c, const double *t, const double *t0, const witness_hold_out_t *h)
 {
     const int nf = h->changed ? h->new_dwell_min : c->in->solve.dwell_min_old;
-    const double rem = (double)nf - h->elapsed_min;
-    if (!(rem > 0.0)) return true;
+    double rem = (double)nf - h->elapsed_min;
+    if (!(rem > 0.0)) rem = 0.0; // WP2e H1: a hold at or past its end still has its guard cones checked (trims in place, the cooling)
     for (int i = 0; i < c->n; i++)
         if (c->cap[i] && !guard_ok(c, i, t, rem, t0)) return false;
     return true;
@@ -398,7 +399,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     out->trim.hold.added_min = 0;
     out->trim.hold.limited_by = WITNESS_LIM_NONE;
     out->trim.hold.r = base.r_now;
-    if (base.note != WITNESS_NOTE_NO_DRIVER && build_trims(&c, out->trim.new_trim_c)) {
+    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && build_trims(&c, out->trim.new_trim_c)) {
         out->trim.trims_changed = changed_trims(&c, out->trim.new_trim_c);
         out->trim.valid = out->trim.trims_changed &&
                           witness_trim_spread_ok(in->trim_zone, out->trim.new_trim_c, c.n, in->cross_zone_max_delta_c);
@@ -408,7 +409,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     // Trim + hold plan: trims at their bounds, then the hold rule for the rest.
     plan_clear(&out->trim_hold, &c);
     out->trim_hold.hold = base;
-    if (base.note != WITNESS_NOTE_NO_DRIVER) {
+    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct) {
         double t[WITNESS_TRIM_ZONES];
         // Raise-bound trims need not meet the set on their own: the hold finishes the job.
         bool ok_t = true;

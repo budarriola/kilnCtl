@@ -115,9 +115,9 @@ typedef struct {
                           // runs during it, sec 4.8): it starts at goal - (trim_final - trim_now) (any gap to the
                           // zone temperature is a jump) and takes min(slew time, hold); the rest holds at the goal.
     bool stalled_peak;    // WP2e C5: while dwelling in the peak, forecast at the stalled temperature (start_c + trim still to slew
-                          // in) when that is below the planned setpoint. Set only for a zone that is finish-short latched or
-                          // stall-detected, and only for a firing-cone forecast (r_need); never for the guard cap (r_cap).
-                          // false: the planned setpoint (target + trim), as the plan text of sec 4.4.
+                          // in) when that is below the planned setpoint; false: the planned setpoint (target + trim).
+                          // The SOLVES set this per forecast from witness_zone_in_t.stalled (firing cone only, never a guard
+                          // cone): callers of witness_hold_solve / witness_trim_solve set `stalled` and leave this false.
     float fast_rate_c_hr; // climb rate for a rising rate-0 segment; <= 0 or non-finite: 60 C/hr (over-predicts F,
                           // so the error is on the under-fire side). WP7 passes the zone's achievable rate.
 } witness_fc_in_t;
@@ -208,8 +208,9 @@ typedef struct {
     witness_action_t action;
     double dt_lo, dt_hi;  // intersected interval, widened by WITNESS_OBS_WIDEN_C each side; +-INFINITY = open
     double dt_new;        // offset in use afterwards (d0 for NONE)
-    double learn_target;  // learning target D against l_z0 (sec 7.1)
-    bool look_again;      // WP2e C4: all three Upright (only a lower bound): no correction, no learning ("Look again nearer the top")
+    double learn_target;  // learning target D against l_z0 (sec 7.1); NaN when look_again (learn_step then changes nothing)
+    bool look_again;      // WP2e C4: all three Upright (only a lower bound): no correction, no learning ("Look again nearer the top").
+                          // Its dt_lo/dt_hi must NOT be recorded for the C6 intersection (the caller skips them).
 } witness_inference_t;
 
 // fit[0..2] = {guide, firing, guard}, states the observed states. A cone with F < 1e-6 constrains
@@ -283,7 +284,8 @@ typedef struct {
     bool pinned;
     bool relay_driving;        // heats a relay (a capping zone even without a set)
     bool zone_ok;              // active and not faulted
-    bool stalled;              // WP2e C5: finish-short latched or stall-detected: the firing forecast uses the stalled temperature
+    bool stalled;              // WP2e C5: finish-short latched OR stall-detected (the executor's EA C3 stall detector,
+                               // profile_executor_internal.h): the FIRING-cone forecast uses the stalled temperature, never a guard cone
     double f_fire, s_fire;     // firing cone estimate at dT 0 (has_set)
     double f_guard, s_guard;   // guard cone estimate at dT 0
     double dt_in_use;          // offset in use (observed)
@@ -333,6 +335,7 @@ typedef struct {
     int added_min;               // max(0, new - old) when changed (spends the firing headroom)
     witness_limited_by_t limited_by;
     witness_note_t note;
+    bool nothing_to_correct;     // WP2e H1: the dwell in the peak is at or past its scheduled end (the early return): no trim plan either
 } witness_hold_out_t;
 
 // Dwell elapsed in minutes: segment_elapsed_s/60 only while dwelling in the peak segment, else 0 (the counter

@@ -687,6 +687,102 @@ static void test_wp2e(void)
     TEST_CHECK(x.out.hold.hold.r_need > 14.0, "C5: stalled: clearly longer than the planned 12 min");
     TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 30.0, 0.05, "C5: stalled: r_cap is unchanged (the guard cap never uses the stalled temperature)");
 
+    // B1: no driving set: the Hold plan is not valid (nothing to plan), whatever the guards say.
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.z[0].observed = false;
+    solve(&x);
+    TEST_CHECK(x.out.ok && x.out.hold.hold.note == WITNESS_NOTE_NO_DRIVER && !x.out.hold.valid && x.out.recommended == WITNESS_PLAN_NONE,
+               "B1: a NO_DRIVER Hold is invalid and nothing is recommended");
+
+    // m02/C5: a caller-set fc.stalled_peak never reaches a guard forecast. Ahead zone sitting 30 C under target; its guard
+    // cone is at F >= 1 at the planned 1222 C (1 + 0.25 k) but would be under 1 at 1192 C. C7 must still see the planned one.
+    fx_init(&x, 1, f0_needing(c6, -1.25));
+    x.fc[0].start_c = T_PEAK - 30.0f;
+    x.fc[0].stalled_peak = true; // caller mistake: the solve owns this flag
+    x.z[0].f_guard = 1.0 - 0.75 * k600(c7);
+    TEST_CHECK(arr_ratio(c7, -30.0) < 0.75, "precondition: 30 C under target the guard gains less than 0.75 k");
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] < 0.0, "C5: a guard forecast ignores a caller-set stalled_peak (C7 still lowers)");
+
+    // m01/C5: the Trim plan's own firing forecast uses the stalled temperature for a stalled zone. Fires with margin at the
+    // planned 1222 C (1 + 0.2 k) but not at 1192 C (10 min): ahead when not stalled, behind when stalled.
+    fx_init(&x, 1, 1.0 - 0.8 * k600(c6));
+    x.fc[0].start_c = T_PEAK - 30.0f;
+    TEST_CHECK(arr_ratio(c6, -30.0) < 0.8, "precondition: 30 C under target the firing cone gains less than 0.8 k");
+    solve(&x);
+    TEST_CHECK(!x.out.trim_hold.trims_changed || x.out.trim_hold.new_trim_c[0] == 0.0, "C5: not stalled: the set is ahead, no trim raise");
+    x.z[0].stalled = true;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.trims_changed && x.out.trim_hold.new_trim_c[0] == 10.0, "C5: stalled: the set is behind, Trim + hold raises to +10");
+
+    // m03/C5: shorten-trim-first uses the stalled forecast. Trim +5 in place, 30 C under its setpoint. Planned: needs 7 min
+    // of 10 (ahead, trim comes first); stalled: needs 7 * ratio(5)/ratio(-25) = longer than the 10 min hold, so not ahead.
+    fx_init(&x, 1, 1.0 - 0.7 * arr_ratio(c6, 5.0) * k600(c6));
+    fx_trim_now(&x, 0, 5.0f);
+    x.fc[0].start_c = T_PEAK + 5.0f - 30.0f;
+    TEST_CHECK(0.7 * arr_ratio(c6, 5.0) / arr_ratio(c6, -25.0) > 1.0, "precondition: the stalled need exceeds the 10 min hold");
+    solve(&x);
+    TEST_CHECK(x.out.shorten_trim_first, "C5: not stalled: ahead beside a positive trim, trim first");
+    x.z[0].stalled = true;
+    solve(&x);
+    TEST_CHECK(!x.out.shorten_trim_first, "C5: stalled: not ahead, no trim-first");
+
+    // H1: a 0 min peak hold observed in the final ramp (B2), then a counted controlled cool. A +10 C trim on zone 0
+    // would raise zone 1's guard cone and zone 0's own; the guard check must still run with 0 min of hold left.
+    {
+        static witness_seg_t seg2[2];
+        for (int variant = 0; variant < 4; variant += 2) { // slew 0 only: a slew inside a 0 min hold never applies, so a raise changes nothing
+            fx_init(&x, 2, 0.0);
+            seg2[0] = (witness_seg_t){T_PEAK, 60.0f, 0.0f};
+            seg2[1] = (witness_seg_t){1100.0f, 150.0f, 0.0f};
+            for (int i = 0; i < 2; i++) {
+                x.fc[i].seg = seg2; x.fc[i].n = 2; x.fc[i].dwelling_peak = false; x.fc[i].peak_hold_min = 0.0f; x.fc[i].start_c = 1215.0f;
+            }
+            x.in.solve.dwell_min_old = 0;
+            x.in.solve.dwelling = false;
+            x.z[1].dt_in_use = (variant & 2) ? 6.0 : 0.0; // variant 2: spread >= 5 C
+            witness_fc_in_t g0 = x.fc[0], g1 = x.fc[0];
+            g1.trim_final_c = 10.0f;
+            const double gf0 = witness_forecast_f(c7, 0.0, 1.0, 0.0, &g0), gf10 = witness_forecast_f(c7, 0.0, 1.0, 0.0, &g1);
+            witness_fc_in_t h0 = x.fc[0], h1 = x.fc[0];
+            h1.trim_final_c = 10.0f;
+            const double ff0 = witness_forecast_f(c6, 0.0, 1.0, 0.0, &h0), ff10 = witness_forecast_f(c6, 0.0, 1.0, 0.0, &h1);
+            // Fire cone ends at 1 half-way between the trim-0 and trim-10 forecasts: zones are "behind" (a trim helps).
+            // Guard cone likewise: F_guard(trim 0) < 1 < F_guard(trim +10) on the current schedule.
+            x.z[0].f_guard = x.z[1].f_guard = 1.0 - 0.5 * (gf0 + gf10);
+            x.z[0].f_fire = x.z[1].f_fire = 1.0 - 0.5 * (ff0 + ff10);
+            x.z[0].s_guard = x.z[1].s_guard = x.z[0].s_fire = x.z[1].s_fire = 1.0;
+            solve(&x);
+            TEST_CHECK(x.out.ok && gf10 > gf0 && ff10 > ff0, "H1: the +10 C trim raises both forecasts (precondition)");
+            TEST_CHECK(!x.out.trim_hold.valid, "H1: a raise whose guard cone ends over F = 1 with 0 min of hold left is not valid");
+            TEST_CHECK(!x.out.trim.valid, "H1: likewise the Trim plan");
+            TEST_CHECK(x.out.recommended != WITNESS_PLAN_TRIM_HOLD && x.out.recommended != WITNESS_PLAN_TRIM,
+                       "H1: no trim plan is recommended on a 0 min hold");
+        }
+    }
+    // H1 (dwelling past the end): the early return offers no Trim or Trim + hold plan at all.
+    fx_init(&x, 2, f0_needing(c6, 6.25));
+    x.in.solve.segment_elapsed_s = 600.0f; // dwelling in the peak, the 10 min hold has run out
+    x.z[1].f_fire = 1.2;
+    solve(&x);
+    TEST_CHECK(x.out.ok && x.out.hold.hold.nothing_to_correct && !x.out.trim.valid && !x.out.trim_hold.valid &&
+                   !x.out.trim.trims_changed && !x.out.trim_hold.trims_changed,
+               "H1: dwell at its scheduled end: nothing to correct, no trim plans");
+    TEST_CHECK(x.out.hold.valid && x.out.recommended == WITNESS_PLAN_HOLD, "H1: the (unchanged) Hold remains the recommendation");
+
+    // C7 vs spread (reading 41): lowering the ahead zone 1 by C7 puts the spread over the bound and removes an otherwise valid
+    // raise-only Trim plan of zone 0 (the under-fire side). Zone 0 needs 6.25 C (-> +6.5); zone 1 ahead, guard over the cap
+    // until -0.5 C. Spread 6.5 + 0.5 = 7 vs cross_zone_max_delta_c 11.75 - 5 = 6.75; the raise alone (6.5) is inside.
+    fx_init(&x, 2, f0_needing(c6, 6.25));
+    x.z[1].f_fire = f0_needing(c6, -1.25);
+    x.z[1].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7);
+    x.in.cross_zone_max_delta_c = 11.75f;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "C7/spread: the C7 reduction of zone 1 breaks the spread bound and removes the Trim plan");
+    x.z[1].f_guard = 0.2; // control: guard under the cap, no C7 reduction, the raise-only plan stands inside the spread
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0, "C7/spread: control: raise-only plan is valid");
+
     // C7: a driving set that is AHEAD (fires even at -1.25 C) whose guard cone is forecast at F >= 1 on the current
     // schedule gets a negative trim although it caps no lengthening. The guard F at hold 10 and trim e is
     // f_guard + ratio(c7, e) * k600(c7).

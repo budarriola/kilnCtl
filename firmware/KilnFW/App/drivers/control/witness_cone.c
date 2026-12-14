@@ -503,7 +503,7 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
         out->look_again = true;
         out->action = WITNESS_ACT_NONE;
         out->dt_new = d0;
-        out->learn_target = l_z0;
+        out->learn_target = NAN; // M2: never learn from it (witness_learn_step treats a NaN D as no change); not recorded for the C6 intersection
         return;
     }
     if (d0 >= lo && d0 <= hi) {
@@ -630,6 +630,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     const bool in_peak_dwell = in->dwelling && in->seg_idx == in->witness_seg;
     if (in_peak_dwell && !(r_now > 0.0)) { // the dwell is already at or past its scheduled end: nothing to correct
         out->ok = true;
+        out->nothing_to_correct = true;
         return;
     }
 

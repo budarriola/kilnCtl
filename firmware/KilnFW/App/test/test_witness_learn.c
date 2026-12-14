@@ -85,6 +85,17 @@ void run_test_witness_learn(void)
     o = run(NAN, 4.0f, 9.0f, false, true, true, 2);
     TEST_CHECK(!o.changed && o.l_new == 4.0f && !o.exceeds_soft, "NaN L_z0: l_new = l_cur");
 
+    // M2: a look_again observation hands NaN as D: no change, even when an earlier step moved L_z off L_z0.
+    o = run(0.0f, -3.0f, NAN, false, false, false, 2);
+    TEST_CHECK(!o.changed && o.l_new == -3.0f && o.n_new == 2, "M2: NaN D (look_again) keeps an earlier step of this firing");
+    {   // NaN or inverted intervals never move D off L_z0
+        double lo[1] = {NAN}, hi[1] = {5.0};
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 2.0), 2.0, 1e-12, "M2: a NaN interval yields L_z0");
+        lo[0] = 9.0; hi[0] = 5.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 2.0), 2.0, 1e-12, "C6: an inverted interval (lo > hi) yields L_z0");
+        double lo2[2] = {10.0, 9.0}, hi2[2] = {20.0, 3.0};
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo2, hi2, 2, 2.0), 2.0, 1e-12, "C6: an inverted latest interval is not used (L_z0)");
+    }
     // WP2e C6: learning target D from the intersection of this firing's widened intervals (hand values).
     {
         const double INF = INFINITY;
