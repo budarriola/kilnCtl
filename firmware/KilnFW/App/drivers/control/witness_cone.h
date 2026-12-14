@@ -158,6 +158,8 @@ long witness_forecast_step_count(const witness_fc_in_t *in);
 // Chart point = the temperature where the firing cone's model F first reaches 1 on a pure ramp from 20 C at a FIXED
 // 60 C/hr (independent of the profile and zone), dT 0, no hold. NaN for a bad cone or when the ramp never gets there.
 double witness_guard_limit_f(int firing, int guard);
+// The pure part: min(1, guard_f_chart + WITNESS_GUARD_MARGIN_F); NaN for a non-finite input.
+double witness_guard_limit_from_f(double guard_f_chart);
 
 // ---- WP1b: cone set (sec 3.4) ----
 

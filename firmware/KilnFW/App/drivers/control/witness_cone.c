@@ -422,6 +422,13 @@ bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_
     return true;
 }
 
+double witness_guard_limit_from_f(double guard_f_chart)
+{
+    if (!isfinite(guard_f_chart)) return NAN;
+    const double l = guard_f_chart + WITNESS_GUARD_MARGIN_F;
+    return l < WITNESS_F_DOWN ? l : WITNESS_F_DOWN;
+}
+
 double witness_guard_limit_f(int firing, int guard)
 {
     // Fixed 60 C/hr chart reference (the kinetics fits extrapolate outside 15-150 C/hr and the limit would exceed 1).
@@ -432,9 +439,7 @@ double witness_guard_limit_f(int firing, int guard)
     if (!(t_s >= 0.0) || !isfinite(t_s)) return NAN;
     sg.target_c = (float)(20.0 + 60.0 * t_s / 3600.0);
     const double g = witness_forecast_f(guard, 0.0, 0.0, 0.0, &in);
-    if (!isfinite(g)) return NAN;
-    const double l = g + WITNESS_GUARD_MARGIN_F;
-    return l < WITNESS_F_DOWN ? l : WITNESS_F_DOWN;
+    return witness_guard_limit_from_f(g);
 }
 
 // ---- inference (sec 4.3) ----

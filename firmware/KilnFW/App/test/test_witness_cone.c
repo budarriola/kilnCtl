@@ -1188,6 +1188,9 @@ static void test_hold_solve(void)
             if (!(l <= 1.0) || !(fabs(l - (r < 1.0 ? r : 1.0)) < 0.004)) bad++;
         }
         TEST_CHECK(n >= 30 && bad == 0, "guard limit: every valid firing cone is min(1, chart-point guard F + 0.10) at the fixed 60 C/hr, never above 1");
+        TEST_CHECK(fabs(witness_guard_limit_from_f(0.533) - 0.633) < 1e-12 && witness_guard_limit_from_f(0.95) == 1.0 &&
+                       witness_guard_limit_from_f(1.2) == 1.0 && witness_guard_limit_from_f(0.9) == 1.0 && isnan(witness_guard_limit_from_f(NAN)),
+                   "guard limit: chart-point F + 0.10, capped at 1 (0.533 -> 0.633, 0.95 -> 1, 1.2 -> 1)");
         TEST_CHECK(witness_guard_limit_f(-1, 0) != witness_guard_limit_f(-1, 0), "guard limit: a bad cone gives NaN");
     }
     TEST_CHECK_NEAR(x.glim, ref_guard_limit(x.c6, x.c7), 0.003, "fixture: the guard limit is the 1 s chart-point reference (0.633)");
