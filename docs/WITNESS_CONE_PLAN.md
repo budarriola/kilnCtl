@@ -960,7 +960,6 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
-19. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`, and the pre-update `n_z`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
@@ -975,6 +974,9 @@ for a rule result (r >= 0) and exists only as the defensive floor; a hold alread
 `witness_seg` is the peak; `witness_refusal_eval` (`peak_changed`) does. 26. `shorten_trim_first` is an
 input for WP2c (a driving set ahead beside a positive trim holds the shortening). 27. Not in WP2a:
 the preview's "unpinned sets forecast to end short" naming (needs the caller's per-set results).
+
+WP2b technical readings (2026-12-14):
+28. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`, and the pre-update `n_z`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
 
 Former open question, now decided as decision 15:
 
