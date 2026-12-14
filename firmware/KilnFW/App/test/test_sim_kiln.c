@@ -1711,8 +1711,11 @@ static void test_substep_ring_continuity(void)
     sim_kiln_reset(&st, &c);
     float full_duty[1] = {1.0f};
     float prev = sim_kiln_reading_c(&st, &c, 0), worst_drop = 0.0f, peak = prev;
+    bool one_sample_per_tick = true;
     for (int k = 0; k < 4000; k++) {
+        int len0 = st.zone[0].delay_len;
         sim_kiln_step(&st, &c, full_duty, 5.0f);
+        if (len0 < SIM_PLANT_DELAY_MAX_STEPS && st.zone[0].delay_len != len0 + 1) one_sample_per_tick = false;
         float r = sim_kiln_reading_c(&st, &c, 0);
         if (prev - r > worst_drop) worst_drop = prev - r;
         if (r > peak) peak = r;
@@ -1722,6 +1725,7 @@ static void test_substep_ring_continuity(void)
     if (getenv("KILN_SIM_TABLE")) printf("RING peak %.1f worst backward step %.4f\n", peak, worst_drop);
     TEST_CHECK(peak > 1000.0f, "the cold heat-up crosses the n changes (reaches 1000 C+)");
     TEST_CHECK(worst_drop < 0.05f, "no backward reading step across sub-step count changes (delay ring is not re-spaced)");
+    TEST_CHECK(one_sample_per_tick, "the delay ring takes exactly one sample per outer tick however many thermal sub-steps ran");
     TEST_CHECK(!st.substep_capped, "the sub-step cap is never hit on a small kiln");
 }
 
