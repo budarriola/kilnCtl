@@ -326,7 +326,7 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
         const double b = witness_forecast_f(cone, f_now, s_now, dt_c, &w);
         if (f_target <= b) {
             double lo = 0.0, hi = sm;
-            for (int i = 0; i < 40; i++) {
+            for (int i = 0; i < 26; i++) { // 2^-26 of the slew span, below float resolution of the hold
                 const double mid = 0.5 * (lo + hi);
                 w.peak_hold_min = (float)mid;
                 if (witness_forecast_f(cone, f_now, s_now, dt_c, &w) < f_target) lo = mid; else hi = mid;
@@ -378,6 +378,14 @@ int witness_pick_closest(const double *f, int n)
     return best;
 }
 
+bool witness_cone_set_eligible(double f_guide, double f_firing, double f_guard)
+{
+    // ln 4 clause: the firing cone is within a factor of 4 of F = 1. Bracket clause: guide down, guard not.
+    // For monotone fits the bracket follows from the firing cone being closest to 1; it backstops non-monotone ones.
+    if (!(f_firing > 0.0) || !(fabs(log(f_firing)) <= log(WITNESS_CONE_SET_F_RATIO_MAX))) return false;
+    return f_guide >= 1.0 && f_guard < 1.0;
+}
+
 bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_hr, witness_cone_set_t *out)
 {
     if (!out) return false;
@@ -401,8 +409,10 @@ bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_
     // Beyond the chart the per-cone fits extrapolate wildly: eligible only when the set brackets F = 1
     // (guide down, guard not) and the firing cone is within a factor of 4 of it.
     const int guide = witness_neighbour_cone(firing, -1), guard = witness_neighbour_cone(firing, 1);
-    if (guide < 0 || guard < 0 || !(best_err <= log(WITNESS_CONE_SET_F_RATIO_MAX)) || !(f_firing > 0.0)) return false;
-    if (!(witness_forecast_f(guide, 0.0, 0.0, 0.0, &in) >= 1.0) || !(witness_forecast_f(guard, 0.0, 0.0, 0.0, &in) < 1.0)) return false;
+    if (guide < 0 || guard < 0) return false;
+    if (!witness_cone_set_eligible(witness_forecast_f(guide, 0.0, 0.0, 0.0, &in), f_firing,
+                                   witness_forecast_f(guard, 0.0, 0.0, 0.0, &in)))
+        return false;
     out->firing = firing;
     out->guide = guide;
     out->guard = guard;

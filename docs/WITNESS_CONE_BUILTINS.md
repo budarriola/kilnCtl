@@ -1,8 +1,8 @@
-# Builtin profiles: rated cone vs computed witness firing cone
+﻿# Builtin profiles: rated cone vs computed witness firing cone
 
 Pure data for the owner (docs/WITNESS_CONE_PLAN.md sec 3.4, 9.1). The computed cone is the witness firing cone: the cone whose heat-work forecast F at the end of the planned schedule is closest to 1 (dT 0, no trims, from 20 C, rising rate-0 segments climbing at 60 C/hr). The rated cone is the catalogue's own `.cone` field, which the witness ignores. Peak = the highest-target segment: its target, the ramp rate that reaches it (0 = no limit) and its hold.
 
-Generated from the `BUILTIN_ROW` lines printed by `test_witness_cone.c` (host test output); regenerate by running the host tests.
+Regenerate with ``tools/gen_witness_builtins.ps1`` (runs the host test and takes its ``BUILTIN_ROW`` lines).
 
 | Code | Rated cone | Computed firing cone | Peak C | Peak ramp C/hr | Peak hold min |
 |---|---|---|---|---|---|
@@ -35,4 +35,4 @@ Generated from the `BUILTIN_ROW` lines printed by `test_witness_cone.c` (host te
 | PLC6DS | 6 | 6 | 1204 | 60 | 10 |
 | QICA | Unrated | 6 | 1204 | 55 | 15 |
 
-9 of 18 rated entries equal the computed cone. The others differ by a cone or two or a half cone (hold time, fast ramps and the 5.5 half cone move the computed cone); entries marked Unrated carry no cone in the catalogue.
+9 of 18 rated entries equal the computed cone. The others differ by a cone or two or a half cone; entries marked Unrated carry no cone in the catalogue.

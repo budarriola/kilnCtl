@@ -143,7 +143,7 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
                              double f_target);
 
 // Integration steps one cone's forecast of this schedule takes (for budgeting: cone-set selection costs
-// 3 * 38 forecasts of this size at most), -1 for bad input.
+// 38 + 2 = 40 forecasts of this size), -1 for bad input.
 long witness_forecast_step_count(const witness_fc_in_t *in);
 
 // ---- WP1b: cone set (sec 3.4) ----
@@ -168,6 +168,9 @@ typedef struct {
 // schedule; guide and guard its neighbours. Returns false (indices -1, reason "cone_range") when the
 // schedule is empty, the firing cone is not a valid firing cone (018 to 13), or the set fails the
 // eligibility rule above. fast_rate_c_hr as in witness_fc_in_t.
+// The eligibility rule on its own (testable): |ln F_firing| <= ln 4 and F_guide >= 1 > F_guard.
+bool witness_cone_set_eligible(double f_guide, double f_firing, double f_guard);
+
 bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_hr, witness_cone_set_t *out);
 
 // ---- WP1b: inference (sec 4.3) ----

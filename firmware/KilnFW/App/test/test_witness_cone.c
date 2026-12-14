@@ -584,6 +584,16 @@ static void test_forecast(void)
         const long steps = witness_forecast_step_count(&isl);
         TEST_CHECK(steps > 0 && steps <= 2000, "0.01 C/hr ramp: at most 2000 steps, never unbounded");
         TEST_CHECK(isfinite(fc(c6, 0.0, &isl)), "0.01 C/hr ramp still forecasts");
+        // 15 C/hr from 20 to 1222 C is 4808 one-minute steps: capped to 2000, still within 0.5 % of 1 s re-integration.
+        {
+            const witness_seg_t slow15[1] = {{1222.0f, 15.0f, 0.0f}};
+            witness_fc_in_t i15 = {.seg = slow15, .n = 1, .start_c = 20.0f, .peak_idx = 0};
+            heatwork_state_t r15;
+            heatwork_reset(&r15);
+            ref_run(&r15, slow15, 1, 20.0f, 0.0);
+            TEST_CHECK(witness_forecast_step_count(&i15) == 2000, "15 C/hr to 1222 C hits the 2000 step cap");
+            TEST_CHECK(rel_err(fc(c6, 0.0, &i15), r15.f[c6]) < 0.005, "capped 15 C/hr forecast within 0.5 % of re-integration");
+        }
         long counts[4];
         static const float rates[4] = {15.0f, 60.0f, 150.0f, 1000.0f};
         for (int i = 0; i < 4; i++) {
@@ -717,6 +727,13 @@ static void test_cone_set(void)
                "pick closest to F = 1 by |ln F|, tie to the cooler cone");
     const double tie3[3] = {0.5, 2.0, 1.0}, tie4[2] = {0.5, 2.0};
     TEST_CHECK(witness_pick_closest(tie3, 3) == 2 && witness_pick_closest(tie4, 2) == 0, "tie pick");
+    // Each clause of the eligibility rule on its own (synthetic F).
+    TEST_CHECK(witness_cone_set_eligible(3.0, 1.1, 0.5), "eligible: bracketed and near 1");
+    TEST_CHECK(!witness_cone_set_eligible(40.0, 5.0, 0.5), "only the ln 4 clause refuses: F_firing 5, bracket holds");
+    TEST_CHECK(!witness_cone_set_eligible(0.8, 1.1, 0.5), "only the bracket refuses (guide not down), F_firing within ln 4");
+    TEST_CHECK(!witness_cone_set_eligible(3.0, 1.1, 1.2), "only the bracket refuses (guard down), F_firing within ln 4");
+    TEST_CHECK(witness_cone_set_eligible(3.0, 4.0, 0.5) && witness_cone_set_eligible(3.0, 0.25, 0.1) && !witness_cone_set_eligible(3.0, 0.2, 0.1),
+               "ln 4 boundary both sides");
     printf("   cone set: %d chart points checked\n", checked);
     test_builtin_table();
 }

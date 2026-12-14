@@ -173,7 +173,7 @@ other sets carry on.
   segment, dwelling, dwell elapsed. Mapping to states is a pure function.
 - **JSON fill, preview, apply** (httpd task, outside `s_exec.lock`, on the snapshot): inference,
   forecast, solve. Holds are closed form (`k_c(T)*r`, hold needed `r = (1 - F_start)/k`); ramps
-  stepped in 60 s float steps. Buffers on the heap (PSRAM), never on the 8 KB httpd stack.
+  stepped in float steps (<= 2 C and <= 60 s, at most 2000 steps per segment). Buffers on the heap (PSRAM), never on the 8 KB httpd stack.
 - **Browser:** drawing and form handling only.
 
 ### 3.6 Hot start: unknown until the user looks
@@ -299,7 +299,7 @@ side, WP3 stops and reports (sec 10).
   (sec 4.8) ever change; no segment is inserted or removed, no `target_c` or rate touched.
 - **Forecast** `F_end(r)` for a zone at offset dT, with `r` minutes of peak hold remaining:
   `F_c(dT)` now, plus every remaining planned segment at that zone, shifted down by dT: the rest of
-  the current ramp and later ramps stepped (60 s) from the zone's recent mean at the planned rate;
+  the current ramp and later ramps stepped (<= 2 C and <= 60 s, at most 2000 steps per segment) from the zone's recent mean at the planned rate;
   holds closed form; a downward segment with rate 0 (free cool) and non-ZONE_RAMP segments count as
   zero time, while a rising rate-0 ZONE_RAMP segment (no ramp-rate limit, `profiles_types.h`) climbs
   at the caller-supplied achievable rate of the zone, 60 C/hr when none is known (over-predicts F, so
