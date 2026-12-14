@@ -295,6 +295,15 @@ static void supply_walk_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg,
     state->supply_mult = m;
 }
 
+/* Kahan-compensated v += d (carry c). */
+static void kahan_add(float *v, float *c, float d)
+{
+    float y = d - *c;
+    float t = *v + y;
+    *c = (t - *v) - y;
+    *v = t;
+}
+
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
     float d_temp_c[SIM_KILN_MAX_ZONES] = {0};
@@ -404,11 +413,19 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
     /* Pass 2: apply, then run each zone's sensor pipeline against whatever
      * that zone's thermocouple is actually in contact with. */
     for (int i = 0; i < cfg->zone_count; i++) {
-        state->zone[i].element_c += d_temp_c[i];
         bool three = (cfg->zone[i].plant.node_model == SIM_NODE_THREE);
-        if (three) {
-            state->zone[i].load_c += d_load_c[i];
-            state->zone[i].sensor_node_c += d_sens_c[i];
+        if (cfg->compensated_accumulation) {
+            kahan_add(&state->zone[i].element_c, &state->comp[i][0], d_temp_c[i]);
+            if (three) {
+                kahan_add(&state->zone[i].load_c, &state->comp[i][1], d_load_c[i]);
+                kahan_add(&state->zone[i].sensor_node_c, &state->comp[i][2], d_sens_c[i]);
+            }
+        } else {
+            state->zone[i].element_c += d_temp_c[i];
+            if (three) {
+                state->zone[i].load_c += d_load_c[i];
+                state->zone[i].sensor_node_c += d_sens_c[i];
+            }
         }
 
         /* A SIM_NODE_THREE zone's thermocouple sits on the sensor node S, not
@@ -697,6 +714,79 @@ static float gt_slowest_tau(int dim, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KI
     return (float)fabs(lam);
 }
 
+bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty)
+{
+    double t[SIM_KILN_MAX_ZONES];
+    if (!gt_newton(cfg, state, duty, t)) return false;
+    memset(state->comp, 0, sizeof(state->comp));
+    for (int i = 0; i < cfg->zone_count; i++) {
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        sim_plant_state_t *z = &state->zone[i];
+        double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
+        double l = (gel + gla) > 0.0 ? (gel * t[i] + gla * (double)p->ambient_c) / (gel + gla) : t[i];
+        double src = t[i];
+        z->element_c = (float)t[i];
+        if (p->node_model == SIM_NODE_THREE) {
+            z->load_c = (float)l;
+            src = gt_reading(cfg, i, t[i]);
+            z->sensor_node_c = (float)src;
+        }
+        for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = (float)src;
+        z->delay_len = SIM_PLANT_DELAY_MAX_STEPS;
+        z->delay_head = 0;
+        z->sensor_c = (float)src;
+    }
+    return true;
+}
+
+/* Apparent FOPDT of zone j's reading for a small own-duty step: simulate the
+ * step from the exact hold steady state, then pid_autotune.c's 28.3/63.2%
+ * two-point fit. */
+static bool gt_step_fit(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *hold, int j,
+                        double t_end_s, float *l_out, float *l_raw_out, float *tau_out)
+{
+    const float dt = 5.0f;
+    sim_kiln_cfg_t c = *cfg;
+    c.compensated_accumulation = true;
+    c.supply_walk_amp = 0.0f;
+    c.sensor_noise_c = 0.0f;
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    if (state) {
+        memcpy(st.fault, state->fault, sizeof(st.fault));
+        memcpy(st.weak_fraction, state->weak_fraction, sizeof(st.weak_fraction));
+    }
+    if (!sim_kiln_set_steady(&st, &c, hold)) return false;
+    float d[SIM_KILN_MAX_ZONES];
+    for (int k = 0; k < c.zone_count; k++) d[k] = hold[k];
+    d[j] += (hold[j] <= 0.9f) ? 0.02f : -0.02f;
+    int n = (int)(t_end_s / dt);
+    if (n < 10) n = 10;
+    if (n > 400000) n = 400000;
+    double r0 = st.zone[j].sensor_c;
+    /* two passes: first to the end value, second to the crossings */
+    sim_kiln_state_t st2 = st;
+    for (int k = 0; k < n; k++) sim_kiln_step(&st, &c, d, dt);
+    if (st.zone[j].delay_truncated) return false;
+    double rise = (double)st.zone[j].sensor_c - r0;
+    if (!(fabs(rise) > 1e-3)) return false;
+    double t28 = -1.0, t63 = -1.0, prev = 0.0;
+    for (int k = 0; k < n; k++) {
+        sim_kiln_step(&st2, &c, d, dt);
+        double y = ((double)st2.zone[j].sensor_c - r0) / rise, tk = (double)(k + 1) * dt;
+        if (t28 < 0.0 && y >= 0.283) t28 = tk - dt + dt * (0.283 - prev) / (y - prev);
+        if (t63 < 0.0 && y >= 0.632) { t63 = tk - dt + dt * (0.632 - prev) / (y - prev); break; }
+        prev = y;
+    }
+    if (t28 < 0.0 || t63 < 0.0) return false;
+    double tau = 1.5 * (t63 - t28), l = t63 - tau;
+    *l_raw_out = (float)l;
+    if (l < 0.0) l = 0.0;
+    *l_out = (float)l;
+    *tau_out = (float)tau;
+    return true;
+}
+
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out)
 {
@@ -746,10 +836,11 @@ bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
         for (int k = 0; k < dim; k++) keep[k] = 0;
         keep[i] = 1;
         if (l_index[i] >= 0) keep[l_index[i]] = 1;
-        out->tau_iso_s[i] = gt_slowest_tau(dim, a, keep);
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
-        out->dead_time_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
+        out->transport_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
                               ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
+        if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i]))
+            return false;
     }
     return true;
 }

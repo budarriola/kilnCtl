@@ -20,9 +20,12 @@
  * internal conductance g_el = 4 x the effective linear loss, element-side
  *   loss share 0.3, element/load capacity split 15/85: stylised, picked so the
  *   fast (element-load) pole is well separated from the soak pole.
- * coupling ratio weak / medium / strong = 0.1 / 0.5 / 1.5: my choice; spans
- *   a few-percent to tens-of-percent neighbour response (S4 must show the
- *   verdict is not specific to one value). Adjacent zones only (0-1, 1-2).
+ * coupling ratio weak / medium / strong / vstrong = 0.1 / 0.5 / 1.5 / 10: my
+ *   choice (S4 must show the verdict is not specific to one value). Adjacent
+ *   zones only (0-1, 1-2). Estimate behind vstrong: an open chamber radiating
+ *   across ~0.5 m2 of interface at 1100 C (eps ~0.5) exchanges ~150-240 W/K
+ *   versus ~7.4 W/K incremental loss per zone, i.e. r ~ 20-30 for fully open;
+ *   r = 10 is a conservative "nearly one volume" case where G is near singular.
  * Everything here is a modelling choice, not a measurement. */
 #define BIG_AMBIENT_C 20.0f
 #define BIG_HOLD_DUTY 0.55
@@ -90,6 +93,7 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
     memset(out, 0, sizeof(*out));
     out->zone_count = 3;
     out->coupling_mode = SIM_COUPLING_EXCHANGE;
+    out->compensated_accumulation = true; /* float32 Euler sticks ~0.1-0.6 C short at 1100 C otherwise */
     for (int i = 0; i < 3; i++) {
         sim_plant_cfg_t *z = &out->zone[i].plant;
         z->ambient_c = (float)amb;
@@ -149,11 +153,16 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
     sim_kiln_big_params_t p;
     sim_kiln_big_params_default(&p);
+    /* Every variant except the uncoupled base ("big_rad30") is built on MEDIUM
+     * coupling so zones interact (an independent-kiln variant cannot separate
+     * M1 from the ISO baseline). */
+    if (strcmp(name, "big_rad30") != 0) p.coupling_ratio = 0.5f;
     if (strcmp(name, "big_rad30") == 0) { p.rad_share = 0.30f; }
     else if (strcmp(name, "big_rad60") == 0) { p.rad_share = 0.60f; }
     else if (strcmp(name, "big_coupling_weak") == 0) { p.coupling_ratio = 0.1f; }
     else if (strcmp(name, "big_coupling_medium") == 0) { p.coupling_ratio = 0.5f; }
     else if (strcmp(name, "big_coupling_strong") == 0) { p.coupling_ratio = 1.5f; }
+    else if (strcmp(name, "big_coupling_vstrong") == 0) { p.coupling_ratio = 10.0f; }
     else if (strcmp(name, "big_underpowered_top") == 0) { p.underpowered_top = true; }
     else if (strcmp(name, "big_uneven_power70") == 0) { p.zone_power_frac[0] = 0.7f; }
     else if (strcmp(name, "big_top_loss_x1p5") == 0) { p.top_loss_mult = 1.5f; }

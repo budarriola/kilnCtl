@@ -817,32 +817,184 @@ static void test_ground_truth(void)
     }
     /* secant from zero drive differs from incremental under radiation but both are finite */
     TEST_CHECK(lin.g_sec[0][0] > 0.0f && lin.g_sec[0][0] > lin.g_inc[0][0] * 0.9f, "secant gain is at least about the incremental gain under radiation");
+}
 
-    /* (b) a big-kiln three-node preset. */
-    sim_kiln_cfg_t b;
-    TEST_CHECK(sim_kiln_preset_by_name("big_coupling_medium", &b), "preset big_coupling_medium builds");
-    float hb[3] = {0.55f, 0.55f, 0.55f};
-    TEST_CHECK(sim_kiln_linearise(&b, NULL, hb, &lin), "linearise converges (big kiln)");
-    float dtb = 5.0f;
-    float fdb[3];
-    {
-        float rd[2][3];
-        for (int s = 0; s < 2; s++) {
-            float d[3] = {hb[0], hb[1], hb[2]};
-            d[1] += s ? 0.025f : -0.025f;
-            sim_kiln_state_t st;
-            sim_kiln_reset(&st, &b);
-            run_to_steady(&st, &b, d, dtb, 20000 * 3); /* ~ 83 h sim >> 8 tau */
-            for (int i = 0; i < 3; i++) rd[s][i] = sim_kiln_reading_c(&st, &b, i);
-            TEST_CHECK(!st.zone[1].delay_truncated, "big-kiln delay fits the ring at dt=5");
+static const char *k_big_names[] = {"big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+    "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top", "big_uneven_power70",
+    "big_top_loss_x1p5", "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x"};
+#define N_BIG ((int)(sizeof(k_big_names) / sizeof(k_big_names[0])))
+
+/* All 9 G cells of every big preset against a long-run finite difference of
+ * the plant, at dt=1 and dt=5. Starts from the exact hold steady state. */
+static void test_big_all_cells(void)
+{
+    for (int n = 0; n < N_BIG; n++) {
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_by_name(k_big_names[n], &c);
+        float hold[3] = {0.55f, 0.55f, 0.55f};
+        sim_kiln_linearisation_t lin;
+        if (!sim_kiln_linearise(&c, NULL, hold, &lin)) {
+            TEST_CHECK(false, k_big_names[n]);
+            continue;
         }
-        for (int i = 0; i < 3; i++) fdb[i] = (rd[1][i] - rd[0][i]) / 0.05f;
+        for (int dti = 0; dti < 2; dti++) {
+            float dt = dti ? 5.0f : 1.0f;
+            if (dti == 0 && c.zone[1].plant.sensor_delay_s / dt > 127.0f) continue; /* ring capacity: x3 preset needs dt >= 3 */
+            int steps = (int)(9.0f * lin.tau_dom_s / dt);
+            for (int j = 0; j < 3; j++) {
+                float rd[2][3];
+                for (int sgn = 0; sgn < 2; sgn++) {
+                    float d[3] = {hold[0], hold[1], hold[2]};
+                    d[j] += sgn ? 0.025f : -0.025f;
+                    sim_kiln_state_t st;
+                    sim_kiln_reset(&st, &c);
+                    sim_kiln_set_steady(&st, &c, hold);
+                    run_to_steady(&st, &c, d, dt, steps);
+                    for (int i = 0; i < 3; i++) rd[sgn][i] = st.zone[i].sensor_c;
+                }
+                for (int i = 0; i < 3; i++) {
+                    float fd = (rd[1][i] - rd[0][i]) / 0.05f;
+                    TEST_CHECK(rel_err(lin.g_inc[i][j], fd) < 0.01f,
+                               "big-kiln incremental G cell matches long-run finite difference within 1% (all 9 cells, dt 1 and 5)");
+                }
+            }
+        }
     }
-    for (int i = 0; i < 3; i++)
-        TEST_CHECK(rel_err(lin.g_inc[i][1], fdb[i]) < 0.01f, "big-kiln incremental G column matches long-run finite difference within 1%");
-    TEST_CHECK(fabsf(lin.t_reading_c[1] - SIM_KILN_BIG_T_TEST_C) < 15.0f, "big kiln at 55% duty sits near T_test");
-    TEST_CHECK(lin.tau_dom_s > 7200.0f && lin.tau_dom_s < 14400.0f, "big-kiln dominant tau is within 2-4 h");
-    TEST_CHECK_NEAR(lin.dead_time_s[0], 180.0f, 0.5f, "big-kiln lumped dead time = delay + TC sheath lag");
+}
+
+/* Plant approaches its Newton steady state to within 0.05 C from below and
+ * from above (float32 Euler used to stick 0.1-0.6 C short). */
+static void test_big_approach(void)
+{
+    sim_kiln_cfg_t c;
+    sim_kiln_preset_by_name("big_coupling_medium", &c);
+    float hold[3] = {0.55f, 0.55f, 0.55f}, ref[3];
+    sim_kiln_linearisation_t lin;
+    TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (approach test)");
+    TEST_CHECK(sim_kiln_steady_state(&c, NULL, hold, NULL, ref), "newton (approach test)");
+    for (int dti = 0; dti < 2; dti++) {
+        float dt = dti ? 5.0f : 1.0f;
+        int steps = (int)(13.0f * lin.tau_dom_s / dt);
+        for (int from_above = 0; from_above < 2; from_above++) {
+            sim_kiln_state_t st;
+            sim_kiln_reset(&st, &c);
+            if (from_above) {
+                float hi[3] = {1.0f, 1.0f, 1.0f};
+                sim_kiln_set_steady(&st, &c, hi);
+            }
+            run_to_steady(&st, &c, hold, dt, steps);
+            for (int i = 0; i < 3; i++)
+                TEST_CHECK_NEAR(st.zone[i].sensor_c, ref[i], 0.05f, "steady state approached within 0.05 C of Newton (below and above, dt 1 and 5)");
+        }
+    }
+}
+
+/* Simulated-step two-point fit, written independently of the library's. */
+static bool test_two_point_fit(const sim_kiln_cfg_t *cfg, const float *hold, int j, float *l, float *tau)
+{
+    sim_kiln_cfg_t c = *cfg;
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    sim_kiln_set_steady(&st, &c, hold);
+    float d[3] = {hold[0], hold[1], hold[2]};
+    d[j] += 0.03f;
+    float r0 = st.zone[j].sensor_c;
+    enum { N = 30000 };
+    static float y[N];
+    for (int k = 0; k < N; k++) { sim_kiln_step(&st, &c, d, 5.0f); y[k] = st.zone[j].sensor_c - r0; }
+    float rise = y[N - 1];
+    float t28 = -1, t63 = -1;
+    for (int k = 1; k < N; k++) {
+        if (t28 < 0 && y[k] >= 0.283f * rise) t28 = 5.0f * (float)(k + 1);
+        if (t63 < 0 && y[k] >= 0.632f * rise) { t63 = 5.0f * (float)(k + 1); break; }
+    }
+    if (t28 < 0 || t63 < 0) return false;
+    *tau = 1.5f * (t63 - t28);
+    *l = t63 - *tau;
+    return true;
+}
+
+static void test_apparent_fopdt(void)
+{
+    const char *names[] = {"big_rad30", "big_rad60", "big_coupling_medium"};
+    for (int n = 0; n < 3; n++) {
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_by_name(names[n], &c);
+        float hold[3] = {0.55f, 0.55f, 0.55f};
+        sim_kiln_linearisation_t lin;
+        TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (apparent FOPDT)");
+        TEST_CHECK_NEAR(lin.transport_s[0], 180.0f, 0.5f, "transport dead time = delay + TC sheath lag, reported separately");
+        float l, tau;
+        TEST_CHECK(test_two_point_fit(&c, hold, 0, &l, &tau), "independent two-point fit of a long simulated step");
+        TEST_CHECK(fabsf(lin.l_raw_s[0] - l) < 0.05f * tau + 5.0f, "ground-truth apparent L (raw t63 - tau) matches a fit of a long simulated step");
+        TEST_CHECK(fabsf(lin.l_apparent_s[0] - fmaxf(l, 0.0f)) < 0.05f * tau + 5.0f, "clamped apparent L matches the fit, not the 180 s transport");
+        TEST_CHECK(fabsf(lin.tau_iso_s[0] - tau) < 0.05f * tau + 10.0f && lin.tau_iso_s[0] < lin.tau_dom_s, "ground-truth apparent tau matches a fit of a long simulated step");
+    }
+}
+
+/* Solve per-zone duties that put every reading at T_test (damped Newton). */
+static bool solve_hold(const sim_kiln_cfg_t *c, float *d, float *rd_out)
+{
+    float t = SIM_KILN_BIG_T_TEST_C;
+    for (int i = 0; i < 3; i++) d[i] = 0.55f;
+    for (int it = 0; it < 40; it++) {
+        float r[3];
+        if (!sim_kiln_steady_state(c, NULL, d, NULL, r)) return false;
+        float e[3] = {t - r[0], t - r[1], t - r[2]};
+        if (fabsf(e[0]) + fabsf(e[1]) + fabsf(e[2]) < 0.01f) { memcpy(rd_out, r, sizeof(float) * 3); return true; }
+        double J[3][3];
+        for (int j = 0; j < 3; j++) {
+            float dd[3] = {d[0], d[1], d[2]}, rr[3];
+            dd[j] += 0.005f;
+            sim_kiln_steady_state(c, NULL, dd, NULL, rr);
+            for (int i = 0; i < 3; i++) J[i][j] = (rr[i] - r[i]) / 0.005;
+        }
+        double det = J[0][0]*(J[1][1]*J[2][2]-J[1][2]*J[2][1]) - J[0][1]*(J[1][0]*J[2][2]-J[1][2]*J[2][0]) + J[0][2]*(J[1][0]*J[2][1]-J[1][1]*J[2][0]);
+        if (fabs(det) < 1e-9) return false;
+        double dx[3];
+        for (int k = 0; k < 3; k++) {
+            double M[3][3];
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) M[i][j] = (j == k) ? e[i] : J[i][j];
+            double dk = M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1]) - M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0]) + M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+            dx[k] = dk / det;
+        }
+        for (int k = 0; k < 3; k++) d[k] += (float)dx[k];
+    }
+    return false;
+}
+
+/* Every variant is coupled (medium or stronger), T_test is reachable below
+ * saturation with margin, and G has real off-diagonals. */
+static void test_big_variants(void)
+{
+    for (int n = 0; n < N_BIG; n++) {
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_by_name(k_big_names[n], &c);
+        float d[3], r[3];
+        bool ok = solve_hold(&c, d, r);
+        TEST_CHECK(ok, "T_test reachable on every big preset (hold duties solved)");
+        if (ok) {
+            for (int i = 0; i < 3; i++)
+                TEST_CHECK(d[i] > 0.2f && d[i] < 0.98f, "hold duty at T_test within (0.2, 0.98) on every zone of every big preset");
+#ifdef SIM_PRESET_TABLE
+            printf("PRESET_TABLE %-24s duty %.3f %.3f %.3f\n", k_big_names[n], d[0], d[1], d[2]);
+#endif
+        }
+        float hold[3] = {0.55f, 0.55f, 0.55f};
+        sim_kiln_linearisation_t lin;
+        TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (variant coupling)");
+        if (strcmp(k_big_names[n], "big_rad30") != 0) {
+            TEST_CHECK(lin.g_inc[0][1] > 0.02f * lin.g_inc[0][0] && lin.g_inc[2][1] > 0.02f * lin.g_inc[2][2],
+                       "every variant except the uncoupled base has nonzero off-diagonal G (adjacent zones coupled)");
+        } else {
+            TEST_CHECK(fabsf(lin.g_inc[0][1]) < 1e-3f * lin.g_inc[0][0], "the base preset is uncoupled");
+        }
+#ifdef SIM_PRESET_TABLE
+        printf("PRESET_G %-24s tau_dom %.0f L_raw %.0f %.0f %.0f tau_iso %.0f cond-ish offdiag01/diag %.3f 02/diag %.3f\n", k_big_names[n],
+               lin.tau_dom_s, lin.l_raw_s[0], lin.l_raw_s[1], lin.l_raw_s[2], lin.tau_iso_s[0],
+               lin.g_inc[0][1] / lin.g_inc[0][0], lin.g_inc[0][2] / lin.g_inc[0][0]);
+#endif
+    }
 }
 
 static void test_s1_faults_and_walk(void)
@@ -883,7 +1035,7 @@ static void test_s1_faults_and_walk(void)
 static void test_presets(void)
 {
     static const char *names[] = {"big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
-        "big_coupling_strong", "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
+        "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
         "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x", "bench_source"};
     for (size_t n = 0; n < sizeof(names) / sizeof(names[0]); n++) {
         sim_kiln_cfg_t c;
@@ -960,6 +1112,10 @@ void run_test_sim_kiln(void)
     test_source_pin();
     test_exchange_conservation();
     test_ground_truth();
+    test_big_all_cells();
+    test_big_approach();
+    test_apparent_fopdt();
+    test_big_variants();
     test_s1_faults_and_walk();
     test_presets();
 }

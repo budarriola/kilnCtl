@@ -36,6 +36,8 @@ typedef struct {
     bool  underpowered_top;   /* zone 2 power cut so full power cannot hold 150 C/h at 1000 C */
 } sim_kiln_big_params_t;
 
+/* Every big preset except "big_rad30" (the uncoupled base) uses medium
+ * coupling (ratio 0.5); every big preset sets compensated_accumulation. */
 /* Defaults: rad_share 0.30, no coupling, load 1x, all multipliers 1. */
 void sim_kiln_big_params_default(sim_kiln_big_params_t *p);
 
@@ -43,7 +45,7 @@ void sim_kiln_big_params_default(sim_kiln_big_params_t *p);
 bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out);
 
 /* Named presets (zero-initialises *out first). Names: "big_rad30", "big_rad60",
- * "big_coupling_weak", "big_coupling_medium", "big_coupling_strong",
+ * "big_coupling_weak", "big_coupling_medium", "big_coupling_strong", "big_coupling_vstrong",
  * "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
  * "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x",
  * "bench_source" (small-kiln sanity case only, logged data). Returns false for

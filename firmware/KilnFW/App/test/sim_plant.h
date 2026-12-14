@@ -297,6 +297,13 @@ typedef struct {
      * sensor-noise one. */
     float supply_walk_amp;
     uint32_t supply_walk_seed;         /* 0 selects a fixed default seed */
+    /* Opt-in Kahan-compensated accumulation of the E/L/S node states in
+     * sim_kiln_step(). float32 Euler sticks short of steady state at kiln
+     * temperatures (the per-step change falls below half an ulp near 1100 C:
+     * ~0.1-0.6 C error, ~1 C per unit duty in finite-difference gains), which
+     * is a plant artefact, not physics. Default false keeps the pre-S1 path
+     * bit-identical; every big-kiln preset sets it. */
+    bool compensated_accumulation;
 } sim_kiln_cfg_t;
 
 typedef struct {
@@ -313,6 +320,7 @@ typedef struct {
     float             weak_fraction[SIM_KILN_MAX_ZONES]; /* SIM_ZONE_FAULT_ELEMENT_WEAK: delivered power fraction */
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
     uint32_t          supply_rng;
+    float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
 } sim_kiln_state_t;
 
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
@@ -370,15 +378,34 @@ typedef struct {
      * secant gain from zero drive in column j up to the hold. Falls back to
      * g_inc when hold_j == 0. */
     float g_sec[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
-    /* tau_iso: zone's own element/load time constant with neighbour
-     * temperatures frozen (dominant pole of its own 1- or 2-state block).
-     * tau_dom: slowest time constant of the whole coupled thermal system.
-     * dead_time_s: sensor_delay + sensor_lag + (three-node) sensor_tau, the
-     * lumped FOPDT L seen at the reading. All linearised at the hold. */
+    /* Apparent FOPDT of the zone's own reading for a small step in its own
+     * duty with every neighbour's DUTY held (neighbour temperatures respond
+     * through the coupling, as they would in a one-zone-at-a-time step).
+     * Obtained by simulating that step (dt 5 s, compensated accumulation,
+     * supply walk off) from the exact steady state at the hold and applying
+     * the same 28.3% / 63.2% two-point fit pid_autotune.c uses:
+     * tau = 1.5*(t63-t28), L = t63 - tau. This is what a step/relay
+     * identification actually sees, INCLUDING the element-load fast pole,
+     * which is NOT a clean FOPDT on a three-node kiln: the fast element-load pole
+     * (~24% of the step) makes t28 early, so the two-point L can clamp to 0 while
+     * tau_iso_s sits below tau_dom_s. tau_iso_s is that apparent tau.
+     * transport_s = sensor_delay + sensor_lag (+ three-node tip tau): the
+     * pure dead-time part only, reported separately.
+     * tau_dom_s = slowest pole of the whole coupled thermal system
+     * (eigen-analysis of the linearised states). */
     float tau_iso_s[SIM_KILN_MAX_ZONES];
+    float l_apparent_s[SIM_KILN_MAX_ZONES];   /* clamped at 0 exactly as pid_autotune.c does */
+    float l_raw_s[SIM_KILN_MAX_ZONES];        /* t63 - tau before the clamp; negative when the fast element-load pole
+                                               * makes the early rise look like gain rather than delay */
+    float transport_s[SIM_KILN_MAX_ZONES];
     float tau_dom_s;
-    float dead_time_s[SIM_KILN_MAX_ZONES];
 } sim_kiln_linearisation_t;
+
+/* Puts the plant exactly on its steady state for constant duty[] (element,
+ * load, tip, sensor and delay ring), clearing Kahan carries. False if the
+ * steady state does not converge. For starting approach/step tests at a hold
+ * without simulating a multi-tau warm-up. */
+bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty);
 
 /* Fills *out at the hold duty[] (cfg->zone_count zones). False if the steady
  * state does not converge. */
