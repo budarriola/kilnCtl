@@ -1,8 +1,8 @@
 // adaptive_tune.c -- PID_EXPANSION_PLAN.md Phase 7d: refine a zone's
 // steady-state gain (K_dc) from the settled DWELLS every ordinary firing
 // already produces, and, if the operator has opted in, quietly recompute
-// that zone's PID gains from the refined model through the SAME SIMC path
-// autotune's Accept uses (pid_autotune_tune_from_fopdt()). See adaptive_
+// that zone's PID gains by the K ratio (Kp, Ki, Kd all x k_old/k_new), keeping
+// the accepted tuning rule (C2). See adaptive_
 // tune.h for the full scope note.
 //
 // 2026-09-01 split (see adaptive_tune_internal.h's own top comment for the

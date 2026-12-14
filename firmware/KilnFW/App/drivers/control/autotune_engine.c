@@ -756,6 +756,13 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             }
         }
     } else if (s_at.state == AUTOTUNE_ENGINE_RELAY_APPROACH) {
+        /* C2: the first valid reading is the run's start temperature; it only counts as "rested" when
+         * it sits near ambient (the relay path has no settling phase to prove it any other way). */
+        if (!s_at.relay_t0_captured && s_at.actual_valid) {
+            const float amb = isnan(cj_c) ? AUTOTUNE_FALLBACK_AMBIENT_C : cj_c;
+            s_at.relay_t0_captured = true;
+            s_at.relay_t0_c = (fabsf(s_at.actual_c - amb) <= AUTOTUNE_RELAY_T0_AMBIENT_TOL_C) ? s_at.actual_c : NAN;
+        }
         /* Nothing is recorded here. The kiln is climbing (or falling) to
          * the setpoint under the relay's high (or low) branch, and that
          * transit is a step response at best and a half-cycle of nothing
@@ -794,8 +801,22 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * treated as the success it is. */
         if (relay_edge && s_at.relay_cycles_seen < UINT16_MAX) {
             s_at.relay_cycles_seen++;
+            if (s_at.relay_sum_n > 0u) { /* C2: close the whole cycle that just ended */
+                const unsigned slot = s_at.relay_cycles_closed % 4u;
+                s_at.relay_cyc_t[slot] = s_at.relay_sum_t / (float)s_at.relay_sum_n;
+                s_at.relay_cyc_u[slot] = s_at.relay_sum_u / (float)s_at.relay_sum_n;
+                s_at.relay_cycles_closed++;
+            }
+            s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
+            s_at.relay_sum_n = 0u;
             ESP_LOGI(AT_TAG, "autotune zone %u: relay cycle %u of %u complete", s_at.zone_index,
                      (unsigned)s_at.relay_cycles_seen, (unsigned)AUTOTUNE_RELAY_TARGET_CYCLES);
+        }
+
+        if (s_at.actual_valid) { /* C2: per-tick sums for the whole-cycle means (branch duty, not PWM state) */
+            s_at.relay_sum_t += s_at.actual_c;
+            s_at.relay_sum_u += want_duty;
+            s_at.relay_sum_n++;
         }
 
         if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) {
@@ -1469,6 +1490,16 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.model = (fopdt_model_t){0};
     s_at.relay = (relay_model_t){0};
     s_at.relay_cycles_seen = 0;
+    s_at.relay_t0_captured = false;
+    s_at.relay_t0_c = NAN;
+    s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
+    s_at.relay_sum_n = 0u;
+    s_at.relay_cycles_closed = 0u;
+    memset(s_at.relay_cyc_t, 0, sizeof(s_at.relay_cyc_t));
+    memset(s_at.relay_cyc_u, 0, sizeof(s_at.relay_cyc_u));
+    s_at.relay_model_ok = false;
+    s_at.relay_fopdt = (fopdt_model_t){0};
+    s_at.relay_model_note[0] = '\0';
     /* And the gains those results produce, for the same reason one step
      * further out: /api/autotune serializes proposed_gains.refusal and
      * .refusal_reason (2026-08-30), and unlike kp/ki/kd those have no

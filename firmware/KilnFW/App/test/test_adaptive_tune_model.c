@@ -271,9 +271,54 @@ static void test_refinement_improves_gain_estimate_on_known_plant(void)
     TEST_CHECK(fabsf(s_fake_zone_cfg[2].k_dc - true_k3) < fabsf(30.0f - true_k3),
                "zone 3's refined estimate must be closer to the true gain than the prior was");
 
-    // PID gains must also have moved (SIMC recomputed from the new K) --
+    // PID gains must also have moved (rescaled by k_old/k_new, C2) --
     // not just the model triple.
     TEST_CHECK(s_fake_zone_cfg[1].kp > 0.0f, "zone 1 should have gotten nonzero recomputed PID gains");
+}
+
+// C2: adaptive keeps the accepted tuning rule. Gains TL/ZN-style (Ti = Kp/Ki = 80 s, Td = Kd/Kp = 15 s,
+// neither related to tau = 200 s) must keep Ti and Td exactly; Kp scales by k_old/k_new.
+static void test_adaptive_apply_keeps_accepted_rule_ratios(void)
+{
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    s_fake_zone_cfg[1].kp = 3.0f;
+    s_fake_zone_cfg[1].ki = 3.0f / 80.0f;
+    s_fake_zone_cfg[1].kd = 3.0f * 15.0f;
+    const float ambient = 22.3f, true_k = 15.0f;
+    const float duties[4] = {0.20f, 0.50f, 0.80f, 0.35f};
+    for (int i = 0; i < 4; i++) {
+        feed_settled_dwell(1, ambient + true_k * duties[i], ambient, duties[i], SETTLE_TICKS, DT_S);
+    }
+    profile_firing_run_record_t rec = make_clean_record(11, 1, 900);
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(adaptive_tune_zones[1].has_applied, "C2: refinement should have applied");
+    const float k_new = s_fake_zone_cfg[1].k_dc;
+    TEST_CHECK(k_new > 10.0f, "C2: K moved up");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kp, 3.0f * 10.0f / k_new, 1e-4, "C2: Kp scales by exactly k_old/k_new");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kp / s_fake_zone_cfg[1].ki, 80.0f, 1e-2, "C2: Ti = Kp/Ki unchanged (not re-derived to tau)");
+    TEST_CHECK_NEAR(s_fake_zone_cfg[1].kd / s_fake_zone_cfg[1].kp, 15.0f, 1e-3, "C2: Td = Kd/Kp unchanged");
+}
+
+static void test_adaptive_apply_refuses_zero_kp(void)
+{
+    reset_module_state();
+    adaptive_tune_zones[1].enabled = true;
+    s_fake_zone_cfg[1].k_dc = 10.0f;
+    s_fake_zone_cfg[1].kp = 0.0f;
+    s_fake_zone_cfg[1].ki = 0.01f;
+    const float ambient = 22.3f, true_k = 15.0f;
+    const float duties[4] = {0.20f, 0.50f, 0.80f, 0.35f};
+    for (int i = 0; i < 4; i++) {
+        feed_settled_dwell(1, ambient + true_k * duties[i], ambient, duties[i], SETTLE_TICKS, DT_S);
+    }
+    profile_firing_run_record_t rec = make_clean_record(12, 1, 900);
+    adaptive_tune_run_end(&rec, true);
+    TEST_CHECK(!adaptive_tune_zones[1].has_applied, "C2: zero Kp must refuse");
+    TEST_CHECK(s_fake_zone_cfg[1].k_dc == 10.0f, "C2: refusal writes no model");
+    TEST_CHECK(s_fake_zone_cfg[1].kp == 0.0f && s_fake_zone_cfg[1].ki == 0.01f, "C2: refusal writes no gains");
+    TEST_CHECK(strstr(adaptive_tune_zones[1].last_refusal_reason, "Kp") != NULL, "C2: refusal names Kp");
 }
 
 static void test_per_run_move_is_bounded_even_with_many_dwells(void)

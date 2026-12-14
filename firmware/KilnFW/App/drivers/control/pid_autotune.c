@@ -992,3 +992,44 @@ autotune_rga_t pid_autotune_rga(const float *k, const bool *k_valid, int n)
     r.status = AUTOTUNE_RGA_OK;
     return r;
 }
+
+bool pid_autotune_fopdt_from_relay_cycles(const float cycle_mean_t_c[4], const float cycle_mean_duty[4], float t0_c,
+                                          float ku, float tu_s, fopdt_model_t *out, char *reason, size_t reason_cap)
+{
+#define RELAY_MODEL_REFUSE(...) do { if (reason && reason_cap) snprintf(reason, reason_cap, __VA_ARGS__); return false; } while (0)
+    if (!cycle_mean_t_c || !cycle_mean_duty || !out) RELAY_MODEL_REFUSE("missing input");
+    if (!isfinite(t0_c) || !isfinite(ku) || !isfinite(tu_s) || !(ku > 0.0f) || !(tu_s > 0.0f)) {
+        RELAY_MODEL_REFUSE("start temperature, Ku or Tu missing or non-finite");
+    }
+    float t_sum = 0.0f, u_sum = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        if (!isfinite(cycle_mean_t_c[i]) || !isfinite(cycle_mean_duty[i])) RELAY_MODEL_REFUSE("cycle means non-finite");
+        t_sum += cycle_mean_t_c[i];
+        u_sum += cycle_mean_duty[i];
+    }
+    const float t_mean = t_sum / 4.0f, u_mean = u_sum / 4.0f;
+    if (!(u_mean > 0.0f)) RELAY_MODEL_REFUSE("mean duty %.4f not positive", (double)u_mean);
+    const float rise = t_mean - t0_c;
+    if (!(rise > 0.0f)) RELAY_MODEL_REFUSE("mean temperature %.2f not above start %.2f", (double)t_mean, (double)t0_c);
+    const float drift = fabsf(0.5f * (cycle_mean_t_c[2] + cycle_mean_t_c[3]) - 0.5f * (cycle_mean_t_c[0] + cycle_mean_t_c[1]));
+    if (drift > 0.02f * rise) {
+        RELAY_MODEL_REFUSE("not at quasi-steady state: cycle-mean drift %.2fC > 2%% of %.2fC", (double)drift, (double)rise);
+    }
+    const double k = (double)rise / (double)u_mean;
+    const double kku = k * (double)ku;
+    if (!(kku > 1.0)) RELAY_MODEL_REFUSE("K*Ku = %.3f <= 1", kku);
+    const double w = 2.0 * 3.14159265358979323846 / (double)tu_s;
+    const double tau = sqrt(kku * kku - 1.0) / w;
+    const double dead = (3.14159265358979323846 - atan(w * tau)) / w;
+    if (!isfinite(tau) || !(tau > 0.0) || !isfinite(dead) || !(dead > 0.0)) RELAY_MODEL_REFUSE("derived tau/L not positive");
+    *out = (fopdt_model_t){0};
+    out->k_gain_c_per_duty = (float)k;
+    out->tau_s = (float)tau;
+    out->dead_time_s = (float)dead;
+    out->valid = true;
+    out->settled = true;
+    out->tau_consistent_with_gain = true;
+    out->extrapolation_converged = true;
+    return true;
+#undef RELAY_MODEL_REFUSE
+}

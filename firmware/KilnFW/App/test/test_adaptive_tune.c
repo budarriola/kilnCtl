@@ -435,6 +435,7 @@ static void reset_module_state(void)
     for (int i = 0; i < TEST_MAX_ZONES; i++) {
         s_fake_zone_cfg[i].tau_s = 200.0f;
         s_fake_zone_cfg[i].dead_time_s = 20.0f;
+        s_fake_zone_cfg[i].kp = 2.0f; // C2: adaptive rescales the live gains, so a fixture needs a positive Kp
     }
     memset(adaptive_tune_joint_ring, 0, sizeof(adaptive_tune_joint_ring));
     adaptive_tune_joint_ring_count = 0;
@@ -597,6 +598,8 @@ void run_test_adaptive_tune(void)
 
     TEST_SECTION("adaptive_tune: refinement improves the estimate");
     test_refinement_improves_gain_estimate_on_known_plant();
+    test_adaptive_apply_keeps_accepted_rule_ratios();
+    test_adaptive_apply_refuses_zero_kp();
     test_repeated_accepted_refinements_stay_within_baseline_envelope();
     test_adversarial_refinement_sequences_stay_within_baseline_envelope();
 

@@ -301,6 +301,15 @@ typedef struct {
 relay_model_t pid_autotune_fit_relay(const autotune_sample_t *samples, int sample_count,
                                      float relay_amplitude_duty, float hysteresis_c);
 
+/* C2: FOPDT matched at the relay's ultimate point. Inputs are the mean temperature and mean duty of the
+ * last 4 WHOLE relay cycles (oldest first), the rested start temperature t0_c, and the fitted Ku/Tu.
+ *   K = (T_mean - T0) / u_mean;  w = 2*pi/Tu;  tau = sqrt((K*Ku)^2 - 1)/w;  L = (pi - atan(w*tau))/w.
+ * Refuses (false, reason filled, *out untouched) on any non-finite input, u_mean <= 0, T_mean <= T0,
+ * K*Ku <= 1, L <= 0, or when the mean temperature of the last two cycles differs from the two before
+ * by more than 2% of (T_mean - T0) (not at quasi-steady state). */
+bool pid_autotune_fopdt_from_relay_cycles(const float cycle_mean_t_c[4], const float cycle_mean_duty[4], float t0_c,
+                                          float ku, float tu_s, fopdt_model_t *out, char *reason, size_t reason_cap);
+
 /* Tuning rules that need an ultimate gain/period, i.e. the ones the FOPDT
  * path rejects. AUTOTUNE_RULE_SIMC is a model-based rule and has no
  * definition in terms of (Ku, Tu) alone, so asking for it here returns

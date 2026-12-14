@@ -237,6 +237,8 @@ typedef struct {
  * ten-plus minutes of a kiln oscillating at temperature, so this is a
  * deliberate floor rather than "collect as much as the budget allows". */
 #define AUTOTUNE_RELAY_TARGET_CYCLES 5u
+/* C2: a relay start counts as rested for the derived plant model only within this of ambient. */
+#define AUTOTUNE_RELAY_T0_AMBIENT_TOL_C 5.0f
 
 /* Guard 5 trips on an absolute ceiling, and a relay test is *designed* to
  * overshoot its band -- by however much the dead time allows, which is exactly

@@ -33,7 +33,7 @@
 
 // Returns true only on the happy path where zones_config_set_model()/
 // set_pid() actually ran -- i.e. Kp/Ki/Kd were just rewritten this run from
-// the SIMC recompute. adaptive_tune_run_end() uses this to decide whether
+// the gain rescale. adaptive_tune_run_end() uses this to decide whether
 // adaptive_tune_refine_ki_locked() may run this same run -- see that call site's own
 // comment (D5).
 //
@@ -219,23 +219,22 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
         return false;
     }
 
-    // Recompute PID gains through the SAME rule autotune's Accept path
-    // uses (pid_autotune.c's pid_autotune_tune_from_fopdt(), SIMC, default
-    // lambda) -- never a second, looser tuning formula. tau_s/dead_time_s
-    // are carried over UNCHANGED: dwell data cannot inform dynamics (see
-    // adaptive_tune.h's scope note), only the gain.
-    fopdt_model_t model = {
-        .k_gain_c_per_duty = k_blended,
-        .tau_s = tau_s,
-        .dead_time_s = dead_time_s,
-        .valid = true,
-        .settled = true,
-        .tau_consistent_with_gain = true,
-        .extrapolation_converged = true,
-    };
-    autotune_gains_t gains = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
-    if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
-        adaptive_tune_set_refusal(z, "SIMC refused the refined model: %s", gains.refusal_reason);
+    // C2: keep the accepted tuning rule. Kp goes as 1/K under every rule and Ti/Td are
+    // unchanged, so Kp, Ki = Kp/Ti and Kd = Kp*Td all scale by r = k_old / k_blended.
+    // tau_s/dead_time_s are carried over UNCHANGED (dwell data cannot inform dynamics).
+    float cur_kp = 0.0f, cur_ki = 0.0f, cur_kd = 0.0f;
+    if (!zones_config_get_pid(zi, &cur_kp, &cur_ki, &cur_kd)) {
+        adaptive_tune_set_refusal(z, "current PID gains unreadable; cannot rescale them");
+        return false;
+    }
+    if (!isfinite(cur_kp) || !(cur_kp > 0.0f) || !isfinite(cur_ki) || !isfinite(cur_kd)) {
+        adaptive_tune_set_refusal(z, "current Kp %.4f is not a positive finite gain; cannot rescale", (double)cur_kp);
+        return false;
+    }
+    const float rescale = k_dc / k_blended;
+    struct { float kp, ki, kd; } gains = {cur_kp * rescale, cur_ki * rescale, cur_kd * rescale};
+    if (!isfinite(gains.kp) || !(gains.kp > 0.0f) || !isfinite(gains.ki) || !isfinite(gains.kd)) {
+        adaptive_tune_set_refusal(z, "rescaled gains are not finite");
         return false;
     }
 

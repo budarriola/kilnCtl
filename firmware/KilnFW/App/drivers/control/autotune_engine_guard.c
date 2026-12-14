@@ -554,8 +554,13 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
         float pk = 0.0f, pt = 0.0f, pd = 0.0f;
         had_model_before = zones_config_get_model(zone, &pk, &pt, &pd) && pk > 0.0f;
     }
+    /* C2: a relay Accept writes a model too when the run produced a trustworthy one. */
+    const bool relay_model_ok = (method == AUTOTUNE_METHOD_RELAY) && s_at.relay_model_ok;
+    if (relay_model_ok) {
+        m = s_at.relay_fopdt;
+    }
     zones_set_result_t pid_result =
-        (method == AUTOTUNE_METHOD_RELAY)
+        (method == AUTOTUNE_METHOD_RELAY && !relay_model_ok)
             ? zones_config_set_pid_checked(zone, g.kp, g.ki, g.kd)
             : zones_config_set_model_and_pid_checked(zone, m.k_gain_c_per_duty, m.tau_s, m.dead_time_s, g.kp, g.ki,
                                                      g.kd, NULL, ZONE_MODEL_SOURCE_ISOLATED /* C1: single-zone step fit */);

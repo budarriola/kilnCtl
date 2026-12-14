@@ -674,6 +674,17 @@ typedef struct {
     bool     relay_on;
     uint16_t relay_cycles_seen;
     relay_model_t relay;
+    /* C2: what a relay Accept needs to also write a plant model. Per-tick sums close into a ring
+     * of the last 4 whole cycles' mean temperature/duty at each on->off edge. */
+    bool     relay_t0_captured;     /* first valid approach tick seen */
+    float    relay_t0_c;            /* start temperature, NAN unless the start looked rested (near ambient) */
+    float    relay_sum_t, relay_sum_u;
+    uint32_t relay_sum_n;
+    uint16_t relay_cycles_closed;   /* whole cycles closed so far (ring holds the last 4) */
+    float    relay_cyc_t[4], relay_cyc_u[4];
+    bool     relay_model_ok;        /* relay_fopdt below is a usable model */
+    fopdt_model_t relay_fopdt;
+    char     relay_model_note[72];  /* why no model, or empty */
 
     TickType_t phase_start_tick;
     TickType_t last_sample_tick;

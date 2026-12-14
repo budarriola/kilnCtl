@@ -107,6 +107,25 @@ void finalize_relay_fit(void)
     }
 
     s_at.proposed_gains = pid_autotune_tune_from_relay(&s_at.relay, s_at.relay_rule);
+    /* C2: also derive a plant model for Accept, from the last 4 whole cycles (oldest first). */
+    s_at.relay_model_ok = false;
+    if (s_at.relay_cycles_closed >= 4u) {
+        float ct[4], cu[4];
+        for (unsigned i = 0; i < 4u; i++) {
+            const unsigned slot = (s_at.relay_cycles_closed - 4u + i) % 4u;
+            ct[i] = s_at.relay_cyc_t[slot];
+            cu[i] = s_at.relay_cyc_u[slot];
+        }
+        s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(ct, cu, s_at.relay_t0_c, s_at.relay.ku,
+                                                                   s_at.relay.tu_s, &s_at.relay_fopdt,
+                                                                   s_at.relay_model_note, sizeof(s_at.relay_model_note));
+    } else {
+        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "fewer than 4 whole cycles recorded");
+    }
+    if (!s_at.relay_model_ok) {
+        ESP_LOGW(AT_TAG, "autotune zone %u relay: no plant model written on Accept (%s)", s_at.zone_index,
+                 s_at.relay_model_note);
+    }
     force_relays_off();
     if (autotune_reject_if_blocked_during_measure() || autotune_reject_if_gains_refused()) {
         return;

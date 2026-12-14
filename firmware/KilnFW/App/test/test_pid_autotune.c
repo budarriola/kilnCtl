@@ -14,10 +14,12 @@
  * file. */
 static void run_test_pid_autotune_relay(void);
 static void run_test_pid_autotune_magnitude_aware_convergence(void);
+static void run_test_pid_autotune_relay_cycle_model(void);
 
 void run_test_pid_autotune(void)
 {
     TEST_SECTION("pid_autotune");
+    run_test_pid_autotune_relay_cycle_model();
 
     /* Pure first-order plant (no sensor delay/lag) so the fitted K/tau/L can
      * be checked against exact ground truth: tau_true = thermal_mass/loss,
@@ -1021,4 +1023,52 @@ static void run_test_pid_autotune_relay(void)
         relay_model_t r_short = pid_autotune_fit_relay(samples, 4, d, h);
         TEST_CHECK(!r_short.valid, "a trace too short to contain any cycle is rejected");
     }
+}
+
+/* C2: FOPDT matched at the relay's ultimate point. A known (K, tau, L) gives Ku/Tu analytically; the helper
+ * must recover tau and L from them (plus the cycle means) within 1e-4 relative. */
+static void run_test_pid_autotune_relay_cycle_model(void)
+{
+    const double pi = 3.14159265358979323846;
+    const double k = 20.0, tau = 300.0, dead = 40.0, t0 = 22.0, u = 0.5;
+    /* ultimate frequency: w*L + atan(w*tau) = pi (bisection; the left side is increasing) */
+    double lo = 1e-6, hi = 1.0;
+    for (int i = 0; i < 200; i++) {
+        double mid = 0.5 * (lo + hi);
+        if (mid * dead + atan(mid * tau) < pi) lo = mid; else hi = mid;
+    }
+    const double w = 0.5 * (lo + hi);
+    const float ku = (float)(sqrt(1.0 + w * tau * w * tau) / k);
+    const float tu = (float)(2.0 * pi / w);
+    const float means_t[4] = {(float)(t0 + k * u), (float)(t0 + k * u), (float)(t0 + k * u), (float)(t0 + k * u)};
+    const float means_u[4] = {(float)u, (float)u, (float)u, (float)u};
+    fopdt_model_t m;
+    char why[96];
+    TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, ku, tu, &m, why, sizeof(why)), "relay cycle model: known plant accepted");
+    TEST_CHECK_NEAR(m.k_gain_c_per_duty / k, 1.0, 1e-4, "relay cycle model: K recovered");
+    TEST_CHECK_NEAR(m.tau_s / tau, 1.0, 1e-4, "relay cycle model: tau recovered");
+    TEST_CHECK_NEAR(m.dead_time_s / dead, 1.0, 1e-4, "relay cycle model: L recovered");
+
+    /* refusals leave *out untouched */
+    fopdt_model_t keep = {.tau_s = 123.0f};
+    fopdt_model_t r = keep;
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, NAN, ku, tu, &r, why, sizeof(why)), "relay cycle model: NaN T0 refused");
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, ku, NAN, &r, why, sizeof(why)), "relay cycle model: NaN Tu refused");
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, 0.5f / (float)k, tu, &r, why, sizeof(why)), "relay cycle model: K*Ku <= 1 refused");
+    const float zero_u[4] = {0, 0, 0, 0};
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, zero_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: zero duty refused");
+    /* L <= 0: huge K*Ku with a tiny tau*w gives atan -> pi/2 ... use ku so that w*tau > pi is not reachable;
+     * instead a Tu so long that (pi - atan(w tau))/w stays positive is always true, so L<=0 is only reachable
+     * via non-finite; assert the guard text path with an infinite Ku. */
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, INFINITY, tu, &r, why, sizeof(why)), "relay cycle model: infinite Ku refused");
+    /* quasi-steady-state: second pair 3% of the rise above the first pair */
+    const float drift = (float)(0.03 * k * u);
+    const float drift_t[4] = {means_t[0], means_t[1], means_t[2] + drift, means_t[3] + drift};
+    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(drift_t, means_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: drifting cycle means refused (not steady state)");
+    TEST_CHECK(strstr(why, "steady") != NULL, "relay cycle model: refusal names the steady-state test");
+    TEST_CHECK(r.tau_s == 123.0f, "relay cycle model: refusals leave the output untouched");
+    /* 1% drift (well under 2%) is accepted */
+    const float ok_drift = (float)(0.01 * k * u);
+    const float ok_t[4] = {means_t[0], means_t[1], means_t[2] + ok_drift, means_t[3] + ok_drift};
+    TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(ok_t, means_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: 1% drift accepted");
 }
