@@ -80,6 +80,13 @@ extern "C" {
 // counts against each other so this cannot happen again silently.
 #define SETUP_WIZARD_STEP_COUNT 11
 
+// Step-numbering layout the page and POST /api/setup/progress agree on. Every progress POST must carry
+// `layout=<this>`; a missing or different value (a tab opened before a step renumbering) is refused with 409, so a
+// stale page can never mark the wrong step. Bump it with every change that renumbers steps (equal to
+// SETUP_WIZARD_PROGRESS_VERSION today, but a separate constant: the page mirrors it as SETUP_WIZARD_LAYOUT and
+// setup_wizard_step_count_mirror_drift_check.py pins the two).
+#define SETUP_WIZARD_LAYOUT 6
+
 /* cfg_fs relative path of the progress file (kiln-scope factory reset names it). */
 #define SETUP_WIZARD_PROGRESS_FILE_PATH "setup_wiz.bin"
 

@@ -534,6 +534,8 @@ def _case_rdy04(ctx: dict) -> CaseResult:
 # ---------------------------------------------------------------------------
 
 _WIZ_STEP_COUNT = 11
+#: setup_wizard_progress.h SETUP_WIZARD_LAYOUT: every progress POST must carry it (409 otherwise).
+_WIZ_LAYOUT = "6"
 _WIZ_STATES = ("pending", "done", "skipped")
 #: setup_wizard_page.html WIZARD_STEPS readinessKeys, by step id.
 _WIZ_READINESS_KEYS = {
@@ -810,7 +812,7 @@ def _case_wiz10(ctx: dict) -> CaseResult:
     try:
         for step, state, note in (("9", "done", ""), ("10", "skipped", "optional, deferred")):
             written.append(step)
-            s, b = _post_json(ctx, "/api/setup/progress", {"step": step, "state": state, "note": note})
+            s, b = _post_json(ctx, "/api/setup/progress", {"layout": _WIZ_LAYOUT, "step": step, "state": state, "note": note})
             if s == 503:
                 cfg_unmounted = True
                 break
@@ -825,7 +827,7 @@ def _case_wiz10(ctx: dict) -> CaseResult:
         restore_bad: List[str] = []
         for step in written:
             s, b = _post_json(ctx, "/api/setup/progress",
-                              {"step": step, "state": before[step]["state"], "note": before[step]["note"]})
+                              {"layout": _WIZ_LAYOUT, "step": step, "state": before[step]["state"], "note": before[step]["note"]})
             if not _ok_json(s, b) and not (cfg_unmounted and s == 503):
                 restore_bad.append(f"step {step} restore POST not ok (status {s})")
         p, _ = _progress(ctx)

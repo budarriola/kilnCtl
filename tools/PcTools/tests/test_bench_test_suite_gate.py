@@ -39,7 +39,7 @@ EXEMPT_WRITERS = {
 _PRE_GATE_GETS = {
     "/api/safety/commissioning": {"relay_type": "contactor"},
     "/api/status": {"temp_unit": "C", "time_tz": "UTC0"},
-    "/api/setup/progress": {"version": 1, "steps": {"10": {"state": "todo"}, "11": {"state": "todo"}}},
+    "/api/setup/progress": {"version": 1, "steps": {"9": {"state": "todo"}, "10": {"state": "todo"}}},
     "/api/settings/display_power": {"brightness_percent": 50, "timeout_setting": 0,
                                     "keep_on_while_firing": True, "display_on_error": True},
     "/api/kiln_configs": {"configs": [], "max_count": 10, "active_id": 0},

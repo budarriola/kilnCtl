@@ -1843,7 +1843,7 @@ def _run_setup_wizard_step1(row: Row, host: str, screenshot_dir: str, cookie: st
         route has no field for it and always stamps the write time), so
         this only round-trips state/note -- see the docstring's "THIRD
         WRITE" section."""
-        restore_fields = {"step": "1", "state": orig_step1_state}
+        restore_fields = {"layout": "6", "step": "1", "state": orig_step1_state}  # layout: setup_wizard_progress.h SETUP_WIZARD_LAYOUT
         if orig_step1_note:
             restore_fields["note"] = orig_step1_note
         prog_status, prog_body = _post_form_with_cookie(host, progress_path, cookie, restore_fields)

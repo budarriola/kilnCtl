@@ -1461,7 +1461,7 @@ def test_setup_wizard_step1_full_flow_passes(monkeypatch):
     ok, msg = wcr._run_setup_wizard_step1(wcr.ROWS["W50"], "192.0.2.1", "/tmp/whatever", "fake-cookie")
     assert ok, msg
     assert "restored" in msg
-    assert post_calls == [("/api/setup/progress", {"step": "1", "state": "pending"})]
+    assert post_calls == [("/api/setup/progress", {"layout": "6", "step": "1", "state": "pending"})]
 
 
 class _FakeProcWithNetwork:
@@ -1790,7 +1790,7 @@ def test_setup_wizard_step1_restores_progress_state_to_its_pre_run_value(monkeyp
 
     ok, msg = wcr._run_setup_wizard_step1(wcr.ROWS["W50"], "192.0.2.1", "/tmp/whatever", "fake-cookie")
     assert ok, msg
-    assert post_calls == [("/api/setup/progress", {"step": "1", "state": "done", "note": "ran for real"})]
+    assert post_calls == [("/api/setup/progress", {"layout": "6", "step": "1", "state": "done", "note": "ran for real"})]
 
 
 def test_setup_wizard_step1_fails_loud_if_progress_restore_post_is_refused(monkeypatch):
@@ -1904,7 +1904,7 @@ def test_setup_wizard_step1_fails_loud_if_the_progress_note_is_not_restored(monk
     assert "restore by hand" in msg
     # The note WAS sent -- the failure is that the board did not keep it.
     assert post_calls == [("/api/setup/progress",
-                           {"step": "1", "state": "done", "note": "skipped: no CT fitted"})]
+                           {"layout": "6", "step": "1", "state": "done", "note": "skipped: no CT fitted"})]
 
 
 # ---------------------------------------------------------------------------

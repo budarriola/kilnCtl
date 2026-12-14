@@ -150,13 +150,45 @@ static void reset(void)
     s_fail_malloc = 0;
 }
 
-static void post(const char *body)
+static void post_raw(const char *body)
 {
     httpd_req_t req;
     memset(&req, 0, sizeof(req));
     s_recv_body = body;
     req.content_len = (long long)strlen(body);
     TEST_CHECK(api_setup_progress_post_handler(&req) == ESP_OK, "POST always returns ESP_OK");
+}
+
+/* The current page always sends layout=SETUP_WIZARD_LAYOUT. */
+static void post(const char *body)
+{
+    static char full[256];
+    snprintf(full, sizeof(full), "layout=%d&%s", (int)SETUP_WIZARD_LAYOUT, body);
+    post_raw(full);
+}
+
+static void test_layout_gate(void)
+{
+    TEST_SECTION("POST -- a missing or different layout is refused 409 before anything is written");
+    static const char *const stale[] = {
+        "step=1&state=done",                 /* old page: no layout at all */
+        "layout=5&step=1&state=done",        /* page built for the previous numbering */
+        "layout=7&step=1&state=done",        /* newer than this firmware */
+        "layout=&step=1&state=done",
+        "layout=6x&step=1&state=done",
+        "layout=abc&step=1&state=done",
+    };
+    for (size_t i = 0; i < sizeof(stale) / sizeof(stale[0]); i++) {
+        reset();
+        post_raw(stale[i]);
+        TEST_CHECK(s_status_code == 409, "stale/missing layout: 409");
+        TEST_CHECK(s_set_calls == 0, "stale/missing layout: store untouched");
+        TEST_CHECK(strstr(s_body, "out of date; reload it") != NULL && strstr(s_body, "\"ok\":false") != NULL,
+                   "stale/missing layout: clear message");
+    }
+    reset();
+    post("step=1&state=done");
+    TEST_CHECK(s_status_code == 200 && s_set_calls == 1, "current layout is accepted");
 }
 
 static void test_unmounted(void)
@@ -295,6 +327,7 @@ int main(void)
 {
     test_unmounted();
     test_body_bounds();
+    test_layout_gate();
     test_validation();
     test_success_and_failure();
     test_get();

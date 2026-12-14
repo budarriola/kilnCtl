@@ -182,7 +182,7 @@
   .wok { color: var(--ok); font-weight: bold; margin: 0.4em 0; }
   .crashbanner { background: var(--bad); color: #fff; border-radius: var(--ui-radius);
     padding: 0.7em 1em; margin: 0.6em 0; font-weight: bold; }
-  /* ---- Step 9's heat-required warning reuses .crashbanner's exact visual
+  /* ---- The Verify CT mapping section's (step 8) heat-required warning reuses .crashbanner's exact visual
      weight (same --bad token) -- no new colour, just a semantic alias for
      the one other class of banner this wizard needs: "this is about to
      apply heat", not "something already went wrong". ---- */
@@ -372,6 +372,11 @@ var WIZARD_STEPS = [
   { id: 10, title: 'Authentication (optional)', readinessKeys: [], safety: false },
 ];
 
+// Step-numbering layout this page was built for; every progress POST carries it and the board refuses a different
+// one with 409 (a stale tab must not mark the wrong step). Mirrors SETUP_WIZARD_LAYOUT in setup_wizard_progress.h
+// (pinned by setup_wizard_step_count_mirror_drift_check.py).
+var SETUP_WIZARD_LAYOUT = 6;
+
 // WZ-03: headings show id+1, so every user-visible step number goes through this.
 function stepLabel(id) { return id + 1; }
 
@@ -408,9 +413,9 @@ function computeStepState(step, storedStep, readinessByKey) {
   // back to an empty item list, or readiness_http.c's own checklist got
   // truncated and dropped exactly this step's key(s)) must never fall
   // through to trusting the stored blob -- absence of data is not absence
-  // of problems. Steps that legitimately declare no readinessKeys (0
-  // and 11, "Welcome / preflight" and "Authentication (optional)" as of
-  // the 2026-09-19 step-count reduction to 12 -- step 8 has
+  // of problems. Steps that legitimately declare no readinessKeys (ids 0
+  // and 10, "Welcome / preflight" and "Authentication (optional)" as of
+  // the 2026-12-13 reduction to 11 steps -- step id 7 also has
   // 'ct_attribution' with docs/CT_ATTRIBUTION_VERIFICATION.md, which is
   // exactly what lets this file's existing regression machinery refuse a
   // stale 'done' there; see the comment above WIZARD_STEPS) are unaffected:
@@ -1080,8 +1085,9 @@ function step6LimitConfirmLines(priorZones, liveZones, thermoCount) {
 }
 
 /* ==========================================================================
- * Steps 8-10 (this pass): CT setup, CT mapping verification (HEAT), PID
- * gains (autotune or hand-entered; step 10 also carries the cross-zone
+ * Steps 8-10 (displayed numbers; ids 7-9): CT setup + CT mapping verification
+ * (HEAT, merged into step 8 on 2026-12-13), PID
+ * gains (autotune or hand-entered; step 9 also carries the cross-zone
  * coupling summary, see couplingSummaryHtml() -- the former standalone step
  * 11 was removed 2026-09-19, see the comment above WIZARD_STEPS). Step 7
  * (safety processor commissioning) is a different pass's territory and is
@@ -1262,8 +1268,13 @@ function ctVerifySweepVerdict(st) {
 
 // Start-button state of the Verify CT mapping section. The sweep energizes relays one group at a time and the CT setup
 // widget (clamp meter run) owns the same relays and the safety processor's config writer while it runs, so Start is
-// disabled for as long as a CT setup run is active, whatever the presence checkbox says. Pure; unit-tested.
+// disabled for as long as a CT setup run is active (or its state is not known yet), whatever the presence checkbox
+// says. ctSetupActive is true / false / null (unknown). Pure; unit-tested.
 function ctVerifyStartState(ackChecked, ctSetupActive) {
+  if (ctSetupActive === null || ctSetupActive === undefined) {
+    // The CT setup widget has not reported its state yet: never enable Start on a guess.
+    return { disabled: true, hint: 'Checking CT setup status...' };
+  }
   if (ctSetupActive) {
     return { disabled: true, hint: 'CT setup is running above. Finish it (Save and continue) or cancel it before ' +
       'running the verification sweep.' };
@@ -1273,10 +1284,14 @@ function ctVerifyStartState(ackChecked, ctSetupActive) {
 
 // Step 7's completion rule after "Stage & commit": the step is only done once nothing is left to verify. That is when
 // CTs are not fitted (ct_installed=0 is a complete answer, not a deferral) or when the board's readiness item
-// ct_attribution already reads ok (an earlier sweep resolved it). Otherwise the save is recorded on the board but the
+// ct_attribution already reads ok (an earlier sweep resolved it) and this commit did not change ct_installed or
+// ct_topology (ctChanged). Otherwise the save is recorded on the board but the
 // step stays pending until CT setup and the Verify CT mapping sweep are done. Pure; unit-tested.
-function ctStep7ShouldPostDone(committedCtInstalled, readiness) {
+function ctStep7ShouldPostDone(committedCtInstalled, readiness, ctChanged) {
   if (committedCtInstalled === 0) return true;
+  // This commit changed ct_installed or ct_topology: the readiness read now may still describe the OLD wiring, so an
+  // "ok" proves nothing about the new one. Verify again.
+  if (ctChanged) return false;
   var items = (readiness && readiness.items) || [];
   for (var i = 0; i < items.length; i++) {
     if (items[i].key === 'ct_attribution') return items[i].status === 'ok';
@@ -1306,14 +1321,16 @@ function ctMapSourceTexts(ch, m, byId) {
   return { sweep: 'Verification sweep: ' + sweepTxt, sp: 'Safety processor: ' + spTxt, gain: gainTxt };
 }
 
-// Wires the Verify CT mapping section (markup built by renderStep7) once it is in the DOM. `ccActiveFn()` says whether the
-// CT setup widget has a run in progress; Start is refused while it does (see ctVerifyStartState()). Returns { refresh }
-// so the CT setup widget can re-evaluate Start whenever its own state changes.
-function ctVerifyWire(ccActiveFn) {
+// Wires the Verify CT mapping section (markup built by renderStep7) once it is in the DOM. The CT setup widget feeds
+// its view to the returned onView(v) on every redraw; Start follows the LAST view it gave (v.active) and stays
+// disabled until the first one arrives. With no widget on the page (hasCtWidget false) there is no CT setup run
+// to wait for. Returns { onView, refresh }.
+function ctVerifyWire(hasCtWidget) {
   var ackBox = document.getElementById('s7VerifyAck');
   var startBtn = document.getElementById('s7VerifyStart');
+  var ccActive = hasCtWidget ? null : false;
   function refresh() {
-    var s = ctVerifyStartState(ackBox.checked, !!ccActiveFn());
+    var s = ctVerifyStartState(ackBox.checked, ccActive);
     startBtn.disabled = s.disabled;
     var hintEl = document.getElementById('s7VerifyHint');
     if (hintEl) hintEl.textContent = s.hint;
@@ -1377,7 +1394,8 @@ function ctVerifyWire(ccActiveFn) {
   startBtn.addEventListener('click', function () {
     var errEl = document.getElementById('s7VerifyErr');
     renderErrList(errEl, []);
-    if (ccActiveFn()) { refresh(); renderErrList(errEl, [ctVerifyStartState(true, true).hint]); return; }
+    var gate = ctVerifyStartState(true, ccActive);
+    if (gate.disabled) { refresh(); renderErrList(errEl, [gate.hint]); return; }
     if (!ackBox.checked) { renderErrList(errEl, ['Confirm you are present and it is safe to heat first.']); return; }
     ctVerifyCheckBusy().then(function (busyReason) {
       if (busyReason) { renderErrList(errEl, [busyReason]); return; }
@@ -1403,7 +1421,7 @@ function ctVerifyWire(ccActiveFn) {
       return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
     });
   });
-  return { refresh: refresh };
+  return { refresh: refresh, onView: function (v) { ccActive = !!(v && v.active); refresh(); } };
 }
 
 /* ---- Step 9 (PID gains: autotune or hand-entered; renumbered from 10 on 2026-12-13). Requirement 1: hand-
@@ -1998,7 +2016,7 @@ function gGoto(target) {
  * (gRenderStepDetail) and when a step's progress save succeeds (postStepState). */
 var kcDirty = false;
 var kcEditSeq = 0; /* bumped by every real edit: a save clears the guard only for edits made before it was sent */
-[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].forEach(function (id) {
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (id) {
   var body = document.getElementById('stepBody' + id);
   if (!body) return;
   body.addEventListener('input', function () { kcDirty = true; kcEditSeq++; });
@@ -2017,7 +2035,7 @@ window.addEventListener('beforeunload', function (e) {
 // reflect the board's own merged verdict rather than an optimistic local guess.
 function postStepState(stepId, state, note) {
   var seqAtSend = kcEditSeq;
-  var body = 'step=' + stepId + '&state=' + encodeURIComponent(state) +
+  var body = 'layout=' + SETUP_WIZARD_LAYOUT + '&step=' + stepId + '&state=' + encodeURIComponent(state) +
     (note ? ('&note=' + encodeURIComponent(note)) : '');
   return fetch('/api/setup/progress', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body,
@@ -3231,12 +3249,12 @@ function renderStep7() {
     var verifyCtl = null;
     if (ctInstalledCommitted === 1) {
       document.getElementById('s7Verify').style.display = '';
-      verifyCtl = ctVerifyWire(function () { return !!(step7Cc && step7Cc.view().active); });
+      verifyCtl = ctVerifyWire(!!window.kcCtCommission);
     }
     if (ctInstalledCommitted === 1 && window.kcCtCommission) {
       document.getElementById('s7CtSetup').style.display = '';
       step7Cc = window.kcCtCommission.mount(document.getElementById('s7CtSetupHost'), { startBlocked: ctStartBlocked,
-        onView: function () { if (verifyCtl) verifyCtl.refresh(); } });
+        onView: function (v) { if (verifyCtl) verifyCtl.onView(v); } });
       var redrawCc = function () { if (step7Cc) step7Cc.draw(); };
       document.getElementById('s7CtInstalled').addEventListener('change', redrawCc);
       document.getElementById('s7CtTopology').addEventListener('change', redrawCc);
@@ -3328,7 +3346,9 @@ function renderStep7() {
               /* Done only when nothing is left to verify: no CT fitted, or the board already reads ct_attribution ok.
                * Otherwise the save stands but the step stays pending until CT setup + Verify CT mapping finish. */
               fetchJsonOr('/api/readiness', null).then(function (readiness) {
-                if (ctStep7ShouldPostDone(fields.ctInstalled, readiness)) {
+                var ctChanged = (fields.ctInstalled !== ctInstalledCommitted) ||
+                  (fields.ctInstalled === 1 && fields.ctTopology !== ctTopoLoaded);
+                if (ctStep7ShouldPostDone(fields.ctInstalled, readiness, ctChanged)) {
                   return postStepState(7, 'done').then(function (r) {
                     if (stepSaveFailed(r)) return;
                     armStepMessage(7, function () {

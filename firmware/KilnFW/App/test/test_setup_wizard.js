@@ -909,7 +909,13 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(ctx.ctStep7ShouldPostDone(1, readinessOf([item('ct_attribution', 'ok')])) === true,
     'step7: ct_installed=1 with attribution already ok posts done');
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/if \(ctStep7ShouldPostDone\(fields\.ctInstalled, readiness\)\) \{\s*return postStepState\(7, 'done'\)/.test(html),
+  assert(ctx.ctStep7ShouldPostDone(1, readinessOf([item('ct_attribution', 'ok')]), true) === false,
+    'step7: this commit changed ct_installed/ct_topology -> a stale attribution ok must not mark done');
+  assert(ctx.ctStep7ShouldPostDone(0, readinessOf([item('ct_attribution', 'not_done')]), true) === true,
+    'step7: ct_installed=0 is done even when the commit changed it');
+  assert(/var ctChanged = \(fields\.ctInstalled !== ctInstalledCommitted\) \|\|\s*\(fields\.ctInstalled === 1 && fields\.ctTopology !== ctTopoLoaded\);/.test(html),
+    'step7: ctChanged compares the commit against the values the screen loaded');
+  assert(/if \(ctStep7ShouldPostDone\(fields\.ctInstalled, readiness, ctChanged\)\) \{\s*return postStepState\(7, 'done'\)/.test(html),
     'step7: the Stage & commit success path posts done only through ctStep7ShouldPostDone()');
   assert(/Saved\. Next: run CT setup below, then Verify CT mapping\./.test(html), 'step7: the pending-save message names the next actions');
 })();
@@ -924,10 +930,44 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   const ok = ctx.ctVerifyStartState(true, false);
   assert(ok.disabled === false && ok.hint === '', 'verify: Start enabled when present and CT setup idle');
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/ctVerifyStartState\(ackBox\.checked, !!ccActiveFn\(\)\)/.test(html), 'verify: the Start state always consults the CT setup activity');
-  assert(/ctVerifyWire\(function \(\) \{ return !!\(step7Cc && step7Cc\.view\(\)\.active\); \}\)/.test(html),
-    'verify: the CT setup activity comes from step7Cc.view().active');
-  assert(/onView: function \(\) \{ if \(verifyCtl\) verifyCtl\.refresh\(\); \}/.test(html), 'verify: Start is re-evaluated on every CT setup redraw');
+  assert(ctx.ctVerifyStartState(true, null).disabled === true && ctx.ctVerifyStartState(true, undefined).disabled === true,
+    'verify: Start disabled while the CT setup state is unknown');
+  // Behaviour: drive ctVerifyWire() with the views the CT setup widget would hand its onView hook.
+  const ctx2 = loadPageScript(noopFetch);
+  const ack = ctx2.document.getElementById('s7VerifyAck');
+  const startBtn = ctx2.document.getElementById('s7VerifyStart');
+  const ctl = ctx2.ctVerifyWire(true);
+  assert(startBtn.disabled === true, 'verify: Start starts disabled');
+  ack.checked = true; ctl.refresh();
+  assert(startBtn.disabled === true, 'verify: presence box checked but no CT setup view yet -> still disabled');
+  ctl.onView({ active: true });
+  assert(startBtn.disabled === true, 'verify: CT setup active -> disabled');
+  ctl.onView({ active: false });
+  assert(startBtn.disabled === false, 'verify: CT setup idle and presence confirmed -> enabled');
+  ctl.onView({ active: true });
+  assert(startBtn.disabled === true, 'verify: CT setup run starts -> disabled again');
+  ctl.onView({ active: false }); ack.checked = false; ctl.refresh();
+  assert(startBtn.disabled === true, 'verify: presence box cleared -> disabled');
+  const ctx3 = loadPageScript(noopFetch);
+  const noWidget = ctx3.ctVerifyWire(false);
+  ctx3.document.getElementById('s7VerifyAck').checked = true; noWidget.refresh();
+  assert(ctx3.document.getElementById('s7VerifyStart').disabled === false, 'verify: no CT widget on the page -> nothing to wait for');
+  assert(/verifyCtl = ctVerifyWire\(!!window\.kcCtCommission\)/.test(html) && /onView: function \(v\) \{ if \(verifyCtl\) verifyCtl\.onView\(v\); \}/.test(html),
+    'verify: renderStep7 passes the widget view to the section');
+})();
+
+// Every progress POST carries the layout the page was built for (the board refuses a stale tab with 409).
+(function testProgressPostCarriesLayout() {
+  const bodies = [];
+  const ctx = loadPageScript(makeFetch((url, opts) => {
+    if (opts && opts.method === 'POST') bodies.push(String(opts.body));
+    return { ok: true, status: 200, body: { items: [] } };
+  }));
+  return ctx.postStepState(3, 'done', 'n').then(() => {
+    assert(bodies.length === 1 && /^layout=6&step=3&state=done&note=n$/.test(bodies[0]),
+      'progress POST carries layout=6 first, got ' + bodies[0]);
+    assert(ctx.SETUP_WIZARD_LAYOUT === 6, 'page layout constant is 6');
+  });
 })();
 
 // Three-source CT mapping rows spell out each source explicitly.

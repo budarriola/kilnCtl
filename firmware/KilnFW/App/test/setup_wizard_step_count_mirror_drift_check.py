@@ -32,6 +32,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _drivers_layout import DriverFileError, resolve_driver_file  # noqa: E402
 
 STEP_COUNT_RE = re.compile(r"#define\s+SETUP_WIZARD_STEP_COUNT\s+(\d+)")
+LAYOUT_H_RE = re.compile(r"#define\s+SETUP_WIZARD_LAYOUT\s+(\d+)")
+LAYOUT_PAGE_RE = re.compile(r"var\s+SETUP_WIZARD_LAYOUT\s*=\s*(\d+)\s*;")
 
 # Matches each `{ id: <N>, ... }` entry inside the WIZARD_STEPS array literal.
 # Deliberately anchored on `id:` rather than counting commas/braces generally,
@@ -88,6 +90,18 @@ def main() -> int:
         print("  These must agree -- a mismatch means the page offers a step the firmware's")
         print("  persisted-progress store cannot record (GET/POST /api/setup/progress reject it),")
         print("  or the firmware reserves a slot the page never populates.")
+        return 1
+
+    lh = LAYOUT_H_RE.search(progress_h_text)
+    lp = LAYOUT_PAGE_RE.search(page_html_text)
+    if not lh or not lp:
+        print("SETUP WIZARD STEP COUNT MIRROR DRIFT CHECK: FAILED (extraction)")
+        print("  Could not find '#define SETUP_WIZARD_LAYOUT <N>' in the header and/or 'var SETUP_WIZARD_LAYOUT = <N>;' in the page")
+        return 1
+    if int(lh.group(1)) != int(lp.group(1)):
+        print("SETUP WIZARD STEP COUNT MIRROR DRIFT CHECK: FAILED (layout)")
+        print(f"  header SETUP_WIZARD_LAYOUT = {lh.group(1)}, page SETUP_WIZARD_LAYOUT = {lp.group(1)}")
+        print("  The page would be refused (409) by every progress POST, or a stale page would be accepted.")
         return 1
 
     print(f"SETUP WIZARD STEP COUNT MIRROR DRIFT CHECK: OK (both sides agree: {firmware_count} steps)")

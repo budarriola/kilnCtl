@@ -1046,16 +1046,16 @@ NEEDS OWNER ids: WEB-SAF-03, WEB-COMM-03, WEB-COMM-06
 
 #### WEB-WIZ-08 — Step 9 sweep: Start gated by presence checkbox
 - **Intent:** The step 8 Verify CT mapping sweep's Start button (`s7VerifyStart`, presence checkbox `s7VerifyAck`) stays disabled until the presence checkbox is ticked. The sweep is never started (same as WEB-ZONE-10).
-- **Class:** READ-ONLY (static plus a fixed INCONCLUSIVE) — this is current id 8, displayed as "9". The plan uses the old 13-step numbering, and the page now has 12 steps (`setup_wizard_progress.h:76`).
+- **Class:** READ-ONLY (static plus a fixed INCONCLUSIVE) — this is the "Verify CT mapping" section of step id 7 (displayed 8), merged in 2026-12-13 from the former separate step 9. The plan uses the old 13-step numbering, and the page now has 11 steps (`setup_wizard_progress.h:76`).
 - **Observable / route:** Static, in the served script text of `/setup`:
-  - `id="step8Ack"` (`setup_wizard_page.html:1137-1138`).
-  - `id="step8Start"` with `disabled` (`:1144`), enabled by the ack change listener (`:1151`).
+  - `id="s7VerifyAck"` (`setup_wizard_page.html:1137-1138`).
+  - `id="s7VerifyStart"` with `disabled` (`:1144`), enabled by `ctVerifyWire()` only when the box is checked and no CT setup run is active.
   - The Start handler re-checks ack (`:1191`) before POSTing `/api/zones/current_sweep/start` (`:1194`). The harness never POSTs it.
   - Input: `GET /api/safety/commissioning` `ct_installed` (`:1112`), tier ADMIN (`route_tier_table.h:296`).
 - **PASS:** Never on this fixture. Starting the sweep needs heat with the owner present.
 - **FAIL:** A marker is missing, the Start markup lacks `disabled`, or the handler has no ack re-check.
-- **INCONCLUSIVE:** Always, when the static markers are present: "sweep not started by policy". The same applies when `ct_installed==0`, where the page renders only the skip button (`:1112-1131`).
-- **Fake-board test:** positive: HTML containing all markers gives INCONCLUSIVE. Negative: HTML where `step8Start` has no `disabled` must give FAIL.
+- **INCONCLUSIVE:** Always, when the static markers are present: "sweep not started by policy". The same applies when `ct_installed==0`, where the page does not render the Verify CT mapping section at all.
+- **Fake-board test:** positive: HTML containing all markers gives INCONCLUSIVE. Negative: HTML where `s7VerifyStart` has no `disabled` must give FAIL.
 
 #### WEB-WIZ-09 — Step 10 save gains (alias)
 - **Intent:** Step 9 (id 8) saves PID gains. The plan defines this as `= WEB-ZONE-05`.

@@ -136,7 +136,7 @@ static esp_err_t api_setup_progress_get_handler(httpd_req_t *req)
     return send_err;
 }
 
-/* POST /api/setup/progress -- form body "step=<0-12>&state=pending|done|skipped[&note=...]",
+/* POST /api/setup/progress -- form body "layout=<SETUP_WIZARD_LAYOUT>&step=<0-10>&state=pending|done|skipped[&note=...]",
  * same bounded-body-then-validate-then-commit shape as every other settings
  * POST in this codebase (settings_http.c's settings_tz_post_handler). One
  * step per call, matching docs/SETUP_WIZARD.md section 5 point 6:
@@ -169,6 +169,18 @@ static esp_err_t api_setup_progress_post_handler(httpd_req_t *req)
         received += (size_t)ret;
     }
     body[received] = '\0';
+
+    /* A page opened before a step renumbering must not mark the wrong step: require the layout it was built for. */
+    char layout_val[8];
+    int layout_len = http_form_find_field(body, "layout", layout_val, sizeof(layout_val));
+    char *lend = NULL;
+    long layout_num = (layout_len > 0) ? strtol(layout_val, &lend, 10) : -1;
+    if (layout_len <= 0 || lend == layout_val || *lend != '\0' || layout_num != SETUP_WIZARD_LAYOUT) {
+        /* Set explicitly: esp_http_server has no HTTPD_409_CONFLICT enumerator (same as kiln_cfg_http.c). */
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"This page is out of date; reload it.\"}");
+    }
 
     char step_val[8];
     int step_len = http_form_find_field(body, "step", step_val, sizeof(step_val));
