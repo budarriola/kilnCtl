@@ -65,7 +65,12 @@ float relay_law_tick(bool sensor_ok, float meas_c, bool *edge_on_to_off)
  * Fills relay_model_ok / relay_fopdt / relay_model_note; must be called with s_at.lock held. */
 /* noinline: keeps this frame (cycle means, DFT locals) off finalize_relay_fit's own frame, which already
  * sits under pid_autotune_fit_relay() on the deepest autotune_engine stack path. */
-__attribute__((noinline)) static void relay_derive_model(const autotune_sample_t *trace)
+#if defined(_MSC_VER)
+#define AUTOTUNE_RELAY_NOINLINE /* cl.exe host tests: no GCC attribute syntax; stack depth only matters on target */
+#else
+#define AUTOTUNE_RELAY_NOINLINE __attribute__((noinline))
+#endif
+AUTOTUNE_RELAY_NOINLINE static void relay_derive_model(const autotune_sample_t *trace)
 {
     s_at.relay_model_ok = false;
     s_at.relay_model_note[0] = '\0';
