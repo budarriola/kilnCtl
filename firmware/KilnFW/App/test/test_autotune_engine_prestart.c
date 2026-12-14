@@ -6445,7 +6445,8 @@ static void test_a0a_guard_setpoint_and_scale_clamp(void)
     if (!text) {
         TEST_CHECK(false, "could not read autotune_engine.c");
     } else {
-        TEST_CHECK(strstr(text, "autotune_step_guard_setpoint_c(s_at.zone_baseline_c[s_at.zone_index]") != NULL,
+        TEST_CHECK(strstr(text, "autotune_step_guard_setpoint_c(s_at.zone_baseline_c[s_at.zone_index]") != NULL &&
+                       strstr(text, ": (s_at.target_mode && s_at.zone_baseline_valid[s_at.zone_index])") != NULL,
                    "the tick feeds the guard the target-mode setpoint");
         free(text);
     }
