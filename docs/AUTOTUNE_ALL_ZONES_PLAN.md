@@ -626,6 +626,40 @@ reaches peak and time to peak, dwell-entry overshoot, ramp RMS, zone spread on r
 to ±2 C, relay cycles, energy. All scored on the readings, never on `load_c`. S3 also verifies the
 bootstrap PI (section 2.1) and the checkpoint gain switch.
 
+**Implemented (S3, `test/sim_firing_eval.c/.h`, `test_sim_firing_eval.c`, own host-test executable
+`sim_firing_eval`, default run about 10 s).** `sfe_run(cfg, &result)`: `sfe_cfg_t` holds the `sim_kiln_cfg_t`, per
+zone `{pid_cfg, FF model k/tau/L, coupling row, coupling diagonal}`, a segment list (ramp rate, target, hold),
+fidelity switches (taper, Phase-3b correction, bumpless re-seed on neighbour-set change; firmware defaults on),
+an optional ramp lock (25 C, one-sided, as `profile_executor.c`), a per-tick trace callback, and the checkpoint
+hook (`cp.t_cp_c`; when the MEAN reading first reaches it, the zone set is replaced by `cp.after` and/or edited by
+`cp.cb(ctx, info, zones)`, then each zone is re-seeded bumpless). It links the real `zone_runtime_t`/`s_exec`
+(`profile_executor_internal.h`), `zone_feedforward()`, `zone_taper_climb_rate()`, `pid_update_terms()`. Metrics
+are on the quantised readings: reached peak and time to peak (smoothed 300 s reading within 2 C), ramp max err
+and RMS, entry overshoot per hold, zone spread on ramp and hold, settle to 2 C, relay cycles, energy, max rate,
+FF infeasible ticks and which FF path ran, `firing_score` sub-scores. The big presets' raw reading ripples
++-25 C at high duty (54 s element pole, bias 0.83, 60 s PWM window), so peak and bound checks use the smoothed
+reading and raw numbers carry that ripple for every arm equally.
+- **Sweep reproduction.** `sfe_cfg_sweep_compat()` (no taper, no 3b, no re-seed) reproduces three
+  `sim_wide_temp_sweep` scenarios (BASELINE 60 C, the 90 C infeasible extrapolation, the 110 C power_scale 5
+  radiative run): ticks, per-zone ramp_max_err, dwell_offset, low_T_overshoot, ff_hold, max rate, infeasible tick
+  count and first tick all equal the sweep exe's printed values (2 decimals).
+- **FF path.** Measured diagonal: coupled matrix on every tick, hold duty equals an independent 3x3 solve (2e-4);
+  diagonal not persisted: `MIXED_PROVENANCE`, duty `(T-Tamb)/K`; one zone: `NO_NEIGHBORS`, 1x1.
+- **Checkpoint switch** (one-node plant, K 1200 C, tau 1500 s, hand-computed SIMC gains): fires on the first
+  tick the reading reaches T_cp, identical to the bootstrap run before it, FF hold `(T-20)/1200` and climb
+  `rate tau/K = 0.052083` after it, post-switch tracking RMS 4.8 C vs 14.7 C on bootstrap.
+- **Bootstrap PI** on the M1 bring-up to T_cp = 834 C (candle, 150 C/h, 45 min hold), ramp lock 25 C, on
+  `big_uncoupled`, `big_coupling_medium`, `big_dead_time_x2` (`KILN_SIM_FULL` adds six more): finishes in 10.5 h
+  with 2.8-3.0 h of ramp lock, no run-away (smoothed overshoot <= 12 C, raw <= 19 C over T_cp), 20 C/min max
+  rate, within 14 C of T_cp at the end. **The 25 C band is NOT kept by the gains:** smoothed lag peaks at
+  31-32 C (raw 47 C) because Kp is 0.0078 per C and Ti 1 h; only the ramp lock holds it. Bootstrap alone does
+  not reach a 1000 C peak within a 90 min dwell (21 C short), so the checkpoint switch is not optional.
+- **S4 wiring.** Build one `sfe_cfg_t` per arm; for the checkpoint set `cp.t_cp_c` and either `cp.after` (a
+  precomputed set) or `cp.cb`, which gets the T_cp reading and can use a trace collected by `trace` to run the
+  S2a checkpoint fit and return gains plus FF model. Score with `r.ramp_rms_c`, `final_entry_overshoot_c`,
+  `ramp_spread_max_c`/`hold_spread_max_c`, `relay_cycles`, `reached_peak`; the sweep scenarios are the
+  falsifiability anchor.
+
 ### 7.4 Decision gate (S4: `test/sim_autotune_ab.c`, run and check scripts)
 
 - **Arms**, each mapped to the config the firmware would hold, then fired in S3:
@@ -721,7 +755,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | S1 GT **(implemented)** | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |
-| S3 | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |
+| S3 **(implemented)** | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |
 | S4 | A/B harness with ORACLE, size sweep (S4 must pull the small pwr/bias variants into its sweep; the FULL conditioning run is opt-in), scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
 | C3 | two-term loss model persisted, `zone_model_at(T_c)` consumers, version bump | FF and feasibility error at 600 C within 5% on rad30/rad60 | ignore T_c -> 600 C test fails |
 | E1 | `s_at` per-zone runtime refactor | prestart tests; golden unchanged; stack budget green | mis-index `zr[]` -> prestart tests fail |
