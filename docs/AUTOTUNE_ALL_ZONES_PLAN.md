@@ -342,7 +342,7 @@ by `D_k = R/K_k`:
   cycle edge times) the Fourier sums at w of the delivered relay state (on-ticks per 10 s trace sample, one
   byte a sample) and of the stored temperature trace give G = Y1/U1, KN = K/|G|, tau = sqrt(KN^2-1)/w,
   L = (-arg G - atan(w tau))/w, arg G unwrapped into (-2 pi, 0]. Exact for any waveform, hysteresis or duty
-  split (sim, delta 0.3/0.43/0.5: K 0%, tau <= 1%, L <= 1%). Refused: arg G outside (-3 pi/2, -pi/4) (not a
+  split (sim, delta 0.3/0.43/0.5: K 0%, tau and L within 1%; engine test tau/L within 2%). Refused: arg G outside (-3 pi/2, -pi/4) (not a
   relay limit cycle), KN <= 1, L <= 0, cycle-mean temperature or duty drift above 2%, K/tau/L beyond the zones
   bounds. A model the store rejects still lands the gains. Written ISOLATED with fit context, adaptive
   baseline K and coupling diag K; the C6 adaptive auto-enable stays STEP-only.

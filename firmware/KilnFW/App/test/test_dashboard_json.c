@@ -713,6 +713,44 @@ static void test_autotune_status_json_reports_relay_model_fields(void)
                "an unset T0 (NaN) is written as 0.0, never a bare nan");
 }
 
+// /api/autotune worst case: every free-text field at full length and made of quotes (each escapes to two bytes),
+// every number at its widest. Must fit DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE, the cap the handler allocates, and still
+// end as a closed document.
+static void test_autotune_status_json_worst_case_fits_buffer(void)
+{
+    TEST_SECTION("dashboard_format_autotune_status_json() -- worst-case render fits DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE");
+    static autotune_engine_status_t st;
+    static char json[4096];
+    memset(&st, 0, sizeof(st));
+    st.state = AUTOTUNE_ENGINE_ABORTED;
+    st.method = AUTOTUNE_METHOD_RELAY;
+    st.zone_index = 7; st.elapsed_s = 4294967295u; st.sample_count = 65535u;
+    st.actual_c = -1234.56f; st.actual_valid = true; st.duty = 1.0f;
+    memset(st.abort_reason, '"', sizeof(st.abort_reason) - 1);
+    memset(st.relay.invalid_reason, '"', sizeof(st.relay.invalid_reason) - 1);
+    memset(st.proposed_gains.refusal_reason, '"', sizeof(st.proposed_gains.refusal_reason) - 1);
+    memset(st.relay_model_note, '"', sizeof(st.relay_model_note) - 1);
+    st.model.valid = st.model.settled = st.model.extrapolation_converged = st.model.tau_consistent_with_gain = true;
+    st.model.k_gain_c_per_duty = -99999.999f; st.model.tau_s = -99999.9f; st.model.dead_time_s = -99999.9f;
+    st.model.baseline_c = st.model.final_c = st.model.raw_rise_c = st.model.rise_inf_c = -1234.56f;
+    st.step_ambient_c = -1234.56f;
+    st.proposed_gains.kp = st.proposed_gains.ki = st.proposed_gains.kd = -99999.99999f;
+    st.predicted_max_ramp_c_per_hr = -99999.9f;
+    st.relay_setpoint_c = -1234.5f; st.relay_amplitude_duty = -1.0f; st.relay_hysteresis_c = -20.0f;
+    st.relay_cycles_seen = st.relay_cycles_target = 65535u;
+    st.relay.valid = true; st.relay.ku = -99999.99999f; st.relay.tu_s = -99999.9f; st.relay.amplitude_c = -1234.56f;
+    st.relay.cycles_used = -2147483647;
+    st.relay_model_ok = st.relay_model_needs_confirm = true; st.relay_t0_c = -1234.5f;
+    st.external_write_reserved = true; st.external_write_reserved_zone = 255;
+    int n = dashboard_format_autotune_status_json(json, sizeof(json), &st);
+    printf("  /api/autotune worst case: %d of %d bytes\n", n, (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE);
+    TEST_CHECK(n > 0 && n < (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE, "worst-case document fits the handler's buffer with the NUL");
+    TEST_CHECK(n > 2 && json[n - 1] == '}' && json[n - 2] == '"', "and is closed (the escaped note is the last field)");
+    char small[256];
+    int n2 = dashboard_format_autotune_status_json(small, sizeof(small), &st);
+    TEST_CHECK(n2 > 0 && strlen(small) < sizeof(small), "a too-small buffer is truncated safely, never overrun");
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/status worst-case render -- opus review, "the ~100B headroom
 // figure everyone has been reasoning from was a one-off manual measurement,
@@ -1528,6 +1566,7 @@ static void run_test_dashboard_json(void)
     test_firing_history_json_is_complete_and_well_formed_at_full_depth();
     test_autotune_status_json_reports_sub_phase_distinctly();
     test_autotune_status_json_reports_relay_model_fields();
+    test_autotune_status_json_worst_case_fits_buffer();
     test_status_json_worst_case_render_fits_documented_buffer();
     test_status_json_mutation_shrink_buffer_goes_red();
     test_status_json_mutation_field_creep_goes_red();

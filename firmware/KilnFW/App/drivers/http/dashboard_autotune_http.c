@@ -34,10 +34,10 @@
  * buffer itself lives -- see the handler's own comment below. */
 esp_err_t autotune_status_get_handler(httpd_req_t *req)
 {
-    /* st (sizeof ~472 B) stays on the stack -- only the 1300 B json[] moves
+    /* st (sizeof ~550 B after C2's relay-model fields, +~80 B) stays on the stack -- only the 1300 B json[] moves
      * to HEAP: this runs on the same httpd_worker task as every handler in
-     * this file (measured at 64 bytes free of 8192 live, see
-     * autotune_matrix_get_handler() above) and 1300 B of locals adds to the
+     * this file (a past live measurement left ~64 bytes of 8192, so
+     * re-run the stack budget check after any growth here; see autotune_matrix_get_handler() above) and 1300 B of locals adds to the
      * same high-water mark those handlers do. Freed on every return path. */
     autotune_engine_status_t st;
     autotune_engine_get_status(&st);
@@ -46,7 +46,7 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
      * _zone fields added to this JSON shrank an already-thin margin. Heap,
      * not stack, so sizing up costs nothing on the 8 KB httpd_worker stack
      * this handler's own comment above is about. */
-    enum { JSON_CAP = 1700 };
+    enum { JSON_CAP = DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE };
     char *json = heap_caps_malloc(JSON_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (json == NULL) {
         ESP_LOGE(DASH_TAG, "GET /api/autotune: malloc(%d) failed for the response buffer", JSON_CAP);

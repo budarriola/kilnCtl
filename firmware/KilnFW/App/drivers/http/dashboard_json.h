@@ -273,6 +273,8 @@ size_t json_append_clamped(char *json, size_t cap, size_t o, const char *fmt, ..
  * on an encoding error, or the would-be length -- the caller decides how to
  * clamp that for httpd_resp_send(), same as the original code did). `json`
  * must be at least `cap` bytes; this never writes past `cap`. */
+/* Heap buffer the /api/autotune handler allocates (PSRAM); test_dashboard_json.c renders the worst case against it. */
+#define DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE 2048
 int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune_engine_status_t *st);
 
 /* GET /api/firing_history?profile_id=N's whole response body: up to

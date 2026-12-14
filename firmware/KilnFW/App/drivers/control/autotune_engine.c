@@ -88,6 +88,13 @@ static AUTOTUNE_ENGINE_NOINLINE float autotune_zone_climb_window_floor_s(uint8_t
     return thermal_guard_derive_climb_window_floor_s(model_tau_s, model_dead_time_s, model_valid);
 }
 
+/* The trace's own clock in seconds: sample i sits at (i+1)*period, and time since the last sample is added. Relay cycle
+ * edges are stamped on it (not on elapsed_s) so they and the samples never drift apart. */
+static float relay_trace_clock_s(TickType_t now)
+{
+    return (float)s_at.trace_count * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S + (float)at_ticks_to_s(now - s_at.last_sample_tick);
+}
+
 static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lock_snap)
 {
     TickType_t now = xTaskGetTickCount();
@@ -792,7 +799,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.trace_count = 0;
             s_at.relay_cycles_seen = 0;
             s_at.relay_last_edge_s = 0.0f; /* the cycling phase's own clock starts here */
-            s_at.relay_u_acc = 0u;
+            s_at.relay_u_acc = s_at.relay_u_n = 0u;
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
                 s_at.zone_last_valid_c[z] = ok_by_zone[z] ? zones_config_apply_cal(z, raw_by_zone[z]) : NAN;
             }
@@ -812,10 +819,10 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                 s_at.relay_ring.t_c[slot] = s_at.relay_sum_t / n;
                 s_at.relay_ring.duty[slot] = s_at.relay_sum_u / n;
                 s_at.relay_cyc_start_s[slot] = s_at.relay_last_edge_s;
-                s_at.relay_cyc_end_s[slot] = (float)s_at.elapsed_s;
+                s_at.relay_cyc_end_s[slot] = relay_trace_clock_s(now);
                 s_at.relay_cycles_closed++;
             }
-            s_at.relay_last_edge_s = (float)s_at.elapsed_s;
+            s_at.relay_last_edge_s = relay_trace_clock_s(now);
             s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
             s_at.relay_sum_n = 0u;
             ESP_LOGI(AT_TAG, "autotune zone %u: relay cycle %u of %u complete", s_at.zone_index,
@@ -826,31 +833,43 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             /* C2: per-tick sums for the whole-cycle means. The duty summed is what the heater ACTUALLY
              * received (the relay state autotune_apply_relay() was handed: 0 or 1), not the commanded
              * branch duty -- heater_output's minimum-on floor turns the 0.15 low branch into 0, so the
-             * commanded value would overstate the delivered mean. The same on-ticks are counted per trace
-             * sample (relay_u_acc) for the Fourier sums. */
+             * commanded value would overstate the delivered mean. */
             const float delivered = want_relay_on ? 1.0f : 0.0f;
             s_at.relay_sum_t += s_at.actual_c;
             s_at.relay_sum_u += delivered;
-            if (want_relay_on && s_at.relay_u_acc < UINT8_MAX) s_at.relay_u_acc++;
             s_at.relay_sum_n++;
         }
 
-        if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) {
-            s_at.last_sample_tick = now;
-            /* Same rule as the step path: the shared index only advances on
+        if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S && s_at.actual_valid) {
+            /* A sample due on a tick with no valid reading is NOT consumed: it stays due and is taken on the
+             * next valid tick, so sample i keeps its place on the trace clock (the sample after a gap covers the
+             * on-ticks since the previous sample, normalised by their count). The clock is anchored: last_sample_tick
+             * advances by exactly one period (or to now after a long dropout), never to "now" on a late sample.
+             * Same rule as the step path: the shared index only advances on
              * a valid reading of the tested zone, so its row never contains
              * a hole. For a relay run that also protects Tu, since t_s is
              * implicit in the sample index -- a recorded gap would show up
              * as a shortened period rather than as missing data. A dropout
              * long enough to matter trips guard 6 and ends the run anyway. */
-            if (s_at.actual_valid) {
+            const TickType_t period_ticks = pdMS_TO_TICKS(AUTOTUNE_ENGINE_SAMPLE_PERIOD_S * 1000u);
+            s_at.last_sample_tick = (now - s_at.last_sample_tick < 2u * period_ticks) ? s_at.last_sample_tick + period_ticks : now;
+            {
                 const uint16_t sample_idx = s_at.trace_count;
                 record_trace_sample(raw_by_zone, ok_by_zone);
                 if (s_at.trace_count > sample_idx && sample_idx < AUTOTUNE_ENGINE_MAX_SAMPLES) {
-                    s_at.relay_u_on[sample_idx] = s_at.relay_u_acc;
+                    /* delivered fraction of the interval since the previous sample, 0..255 */
+                    s_at.relay_u_on[sample_idx] = s_at.relay_u_n
+                        ? (uint8_t)((255u * (uint32_t)s_at.relay_u_acc + s_at.relay_u_n / 2u) / s_at.relay_u_n) : 0u;
                 }
                 s_at.relay_u_acc = 0u;
+                s_at.relay_u_n = 0u;
             }
+        }
+        /* After the sample block: this tick's relay state belongs to the NEXT sample interval (the sample taken
+         * above sits at the end of the interval whose ticks were counted before it). */
+        if (s_at.actual_valid) {
+            if (s_at.relay_u_n < UINT16_MAX) s_at.relay_u_n++;
+            if (want_relay_on && s_at.relay_u_acc < UINT16_MAX) s_at.relay_u_acc++;
         }
 
         /* Enough cycles, or the trace buffer is full (which at 10s
@@ -1522,7 +1541,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     memset(s_at.relay_cyc_end_s, 0, sizeof(s_at.relay_cyc_end_s));
     s_at.relay_last_edge_s = 0.0f;
     memset(s_at.relay_u_on, 0, sizeof(s_at.relay_u_on));
-    s_at.relay_u_acc = 0u;
+    s_at.relay_u_acc = s_at.relay_u_n = 0u;
     s_at.relay_model_ok = false;
     s_at.relay_model_warm = false;
     s_at.relay_fopdt = (fopdt_model_t){0};

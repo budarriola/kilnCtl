@@ -70,9 +70,9 @@ async function poll(p, s) {
   await flush(5);
   ok(p.posts.length === 2 && /save_warm_model=1/.test(p.posts[1].body), 'checked: Accept posts save_warm_model=1');
 
-  await poll(p, relayDone({ relay_model_ok: false, relay_model_note: 'K*F1/a = 0.800 <= 1' }));
+  await poll(p, relayDone({ relay_model_ok: false, relay_model_note: 'K/|G| = 0.800 <= 1' }));
   ok(p.els.atWarmLabel.style.display === 'none' && p.els.atSaveWarmModel.checked === false, 'no model: the box is hidden and cleared');
-  ok(p.els.atStatus.innerHTML.indexOf('No plant model derived') >= 0 && p.els.atStatus.innerHTML.indexOf('K*F1/a') >= 0,
+  ok(p.els.atStatus.innerHTML.indexOf('No plant model derived') >= 0 && p.els.atStatus.innerHTML.indexOf('K/|G|') >= 0,
     'no model: the refusal note is shown');
 
   await poll(p, relayDone({ state: 'running', relay_model_needs_confirm: true, relay_t0_c: 63 }));

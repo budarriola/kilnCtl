@@ -690,7 +690,7 @@ typedef struct {
      * at the measured Tu are EXACT over stored data; Tu is unknown until the run ends, so per-tick accumulation
      * at a running estimate would not be. */
     uint8_t  relay_u_on[AUTOTUNE_ENGINE_MAX_SAMPLES];
-    uint8_t  relay_u_acc;
+    uint16_t relay_u_acc, relay_u_n; /* on-ticks / valid ticks since the previous sample */
     bool     relay_model_ok;        /* relay_fopdt below is a usable model (saved by default only if !warm) */
     bool     relay_model_warm;      /* T0 >= AUTOTUNE_RELAY_MODEL_MAX_START_C: saved only with the override */
     fopdt_model_t relay_fopdt;

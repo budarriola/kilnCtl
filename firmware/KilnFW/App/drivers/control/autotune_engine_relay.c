@@ -87,7 +87,7 @@ static void relay_derive_model(const autotune_sample_t *trace)
      * zero-duty equilibrium, so T0 would understate K's reference rise). */
     const float t_ref_c = s_at.relay_model_warm ? s_at.relay_amb_c : s_at.relay_t0_c;
     s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(
-        &c, t_ref_c, trace, s_at.relay_u_on, (int)s_at.trace_count, (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+        &c, t_ref_c, trace, s_at.relay_u_on, (int)s_at.trace_count, 255,
         (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, win_start_s, win_end_s, ZONE_MODEL_K_MAX, ZONE_MODEL_TIME_MAX_S,
         &s_at.relay_fopdt, s_at.relay_model_note, sizeof(s_at.relay_model_note));
 }
@@ -97,8 +97,9 @@ static void relay_derive_model(const autotune_sample_t *trace)
  * The asymmetry with autotune_finalize_fit(): a step test measures a plant MODEL;
  * a relay test measures one point of the frequency response (Ku, Tu). Gains come
  * from that point. C2 additionally derives an ISOLATED FOPDT model for Accept
- * from the delivered-duty cycle means (pid_autotune_fopdt_from_relay_cycles(),
- * needs 5 closed cycles, the first dropped as transient; saved by default only
+ * from the delivered-duty cycle means plus a measured Fourier frequency-response
+ * point (pid_autotune_fopdt_from_relay_cycles(), needs 5 closed cycles, the first
+ * dropped as transient; saved by default only
  * for a start below AUTOTUNE_RELAY_MODEL_MAX_START_C). There is still no
  * ramp-ceiling estimate (that needs a measured tau) and no coupling-matrix row.
  *

@@ -636,8 +636,8 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
         /* A relay test measures ONE point of the frequency response: the gain
          * and period at which the loop's phase is -180 degrees. It does not
          * measure K, tau or L from (Ku, Tu) alone. C2: K comes from the whole-cycle
-         * means of the DELIVERED duty at quasi-steady state, tau/L are matched at the
-         * ultimate point (pid_autotune_fopdt_from_relay_cycles()); that model was written
+         * means of the DELIVERED duty at quasi-steady state, tau/L come from a measured Fourier
+         * frequency-response point at the cycle frequency (pid_autotune_fopdt_from_relay_cycles()); that model was written
          * above with the gains when the start was cold (or the warm override was given).
          * Otherwise only the gains were written and any earlier model is left untouched.
          *

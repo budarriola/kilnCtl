@@ -3277,6 +3277,8 @@ static void start_relay_approach_run(float max_temp_c, float setpoint_c)
 
 // Closed loop through the real tick: a FOPDT plant (K degC per FULL delivered duty, tau, dead time) driven by the
 // relay state the engine actually applied that tick (s_at.duty > 0), not the commanded branch duty.
+static uint32_t s_plant_tick_ms = 1000u; /* effective tick length; 1010 models a slow scheduler */
+static int s_plant_invalid_tick = -1;    /* tick index at which the sensor reads invalid, or -1 */
 static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double amb_c, double start_c, int max_ticks)
 {
     static double hist[20000];
@@ -3290,7 +3292,8 @@ static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double
             xSemaphoreGive(s_at.lock);
             break;
         }
-        g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * 1000u); /* 1 s per tick, so elapsed_s and the trace sampler run */
+        g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * s_plant_tick_ms); /* so elapsed_s and the trace sampler run */
+        s_stub_ch0_ok = (i != s_plant_invalid_tick);
         s_stub_ch0_temp_c = (float)temp;
         s_at.other_zone_profile_active_hint = other_zone_active_hint;
         autotune_engine_tick_locked();
@@ -3299,6 +3302,9 @@ static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double
         temp += (amb_c + k * hist[i] - temp) / tau_s;
     }
     g_test_stub_tick = 0; /* the rest of this file relies on the frozen clock */
+    s_stub_ch0_ok = true;
+    s_plant_tick_ms = 1000u;
+    s_plant_invalid_tick = -1;
 }
 
 static void relay_model_test_reset_stubs(void)
@@ -3347,7 +3353,7 @@ static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_w
     TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05,
                     "K matches the plant's gain per DELIVERED duty (summing the commanded branch duty would miss it: the heater floor drops the low branch)");
     TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1200.0, 1.0, 0.05, "tau within 5% of the plant's (measured response point, no describing function)");
-    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.05, "L within 5% of the plant's (120 s)");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.01, "L within 1% of the plant's (120 s): the delivered-duty samples sit on the trace's clock");
 
     {
         autotune_engine_status_t st;
@@ -3377,6 +3383,35 @@ static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_w
     TEST_CHECK(s_at.relay_cycles_closed == 0u && s_at.relay_ring.t_c[0] == 0.0f && !s_at.relay_model_ok &&
                    !s_at.relay_t0_captured && s_at.relay_u_on[3] == 0,
                "begin_run resets the cycle ring, counters and model flags");
+    relay_model_test_reset_stubs();
+}
+
+static void test_relay_run_model_survives_invalid_tick_and_tick_jitter(void)
+{
+    TEST_SECTION("C2 relay: one invalid-sensor tick mid-run keeps every sample on its slot, and a 1.01 s effective tick "
+                 "(cycle edges stamped on the trace clock) still recovers the plant");
+    relay_model_test_reset_stubs();
+    start_relay_approach_run(500.0f, 60.0f);
+    s_plant_invalid_tick = 7000;
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "invalid tick: run done with a model");
+    printf("  relay model (1 invalid tick): K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
+           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
+    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05, "invalid tick: K");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1200.0, 1.0, 0.05, "invalid tick: tau");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.03, "invalid tick: L");
+    relay_model_test_reset_stubs();
+
+    start_relay_approach_run(500.0f, 60.0f);
+    s_plant_tick_ms = 1010u;
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, 25.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.relay_model_ok, "jitter: run done with a model");
+    printf("  relay model (1.01 s tick): K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
+           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
+    /* the plant steps per tick, so in seconds tau = 1200*1.01 and L = 120*1.01 */
+    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05, "jitter: K");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1212.0, 1.0, 0.05, "jitter: tau");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 121.2, 1.0, 0.05, "jitter: L");
     relay_model_test_reset_stubs();
 }
 
@@ -8073,6 +8108,7 @@ void run_test_autotune_engine_prestart(void)
     test_relay_run_guard2_downswing_scenario_does_not_trip();
     test_relay_run_guard1_large_hysteresis_scenario_does_not_trip();
     test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes();
+    test_relay_run_model_survives_invalid_tick_and_tick_jitter();
     test_relay_run_warm_start_needs_the_override_to_save_the_model();
     test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry();
 

@@ -1043,15 +1043,29 @@ bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_
     }
     if (n < 16) RELAY_MODEL_REFUSE("only %d samples in the 4 whole cycles", n);
     const double ym = ysum / n, um = usum / n;
+    /* Phasor recurrence: one sincos for the step, then a complex multiply per sample (t advances by the sample
+     * period), renormalised every 256 samples. The phasor starts at the first in-window sample's time. */
     double yr = 0.0, yi = 0.0, ur = 0.0, ui = 0.0;
+    const double dt = (double)sample_period_s;
+    const double hr = cos(0.5 * w * dt), hi = sin(0.5 * w * dt);
+    const double sr = cos(w * dt), si = -sin(w * dt); /* e^{-jw dt} */
+    double pr = 0.0, pi_ = 0.0; /* e^{-jw t_i} */
+    int first = 1, since = 0;
     for (int i = 0; i < n_samples; i++) {
-        const double t = (double)sample_period_s * (double)(i + 1);
+        const double t = dt * (double)(i + 1);
         if (t < (double)win_start_s || t >= (double)win_end_s) continue;
+        if (first) { pr = cos(w * t); pi_ = -sin(w * t); first = 0; since = 0; }
+        else {
+            const double nr = pr * sr - pi_ * si, ni = pr * si + pi_ * sr;
+            pr = nr; pi_ = ni;
+            if (++since >= 256) { const double m = sqrt(pr * pr + pi_ * pi_); pr /= m; pi_ /= m; since = 0; }
+        }
+        if (!isfinite(samples[i].measurement_c)) continue;
         const double y = (double)samples[i].measurement_c - ym;
         const double u = (double)u_on[i] / (double)period_ticks - um;
-        const double tu_mid = t - 0.5 * (double)sample_period_s;
-        yr += y * cos(w * t); yi -= y * sin(w * t);
-        ur += u * cos(w * tu_mid); ui -= u * sin(w * tu_mid);
+        yr += y * pr; yi += y * pi_;
+        /* the output is centred half a sample earlier: shift its phasor by e^{+jw dt/2} */
+        ur += u * (pr * hr - pi_ * hi); ui += u * (pr * hi + pi_ * hr);
     }
     const double ymag = sqrt(yr * yr + yi * yi), umag = sqrt(ur * ur + ui * ui);
     if (!(umag > 0.0) || !(ymag > 0.0) || !isfinite(ymag) || !isfinite(umag)) RELAY_MODEL_REFUSE("no oscillation at the cycle frequency");
