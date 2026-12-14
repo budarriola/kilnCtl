@@ -459,6 +459,14 @@ static void test_solve_pins(void)
         solve(&x);
         TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && !x.out.hold.valid, "existing trims: the Hold plan sees A's rise on B's guard");
         TEST_CHECK_NEAR(x.out.hold.hold.r, 14.0 / arr_ratio(c7, 6.0), 0.4, "existing trims: Hold plan cap is 14 / ratio(6 C)");
+        // M1: lowering the ahead zone 1 (trim 3, needs 2.25) for its guard (room 4 C: v + 3.25 < 4) would drop it to 0.5,
+        // where it no longer reaches F = 1: the plan must not claim it meets every set.
+        fx_init(&x, 2, f0_needing(c6, 6.25));
+        fx_trim_now(&x, 1, 3.0f);
+        x.z[1].f_fire = f0_needing(c6, 2.25);
+        x.z[1].f_guard = FG_CAP(10.0, 4.0);
+        solve(&x);
+        TEST_CHECK(!x.out.trim.valid, "M1: a guard lowering that takes a driving set below F = 1 invalidates the Trim plan");
 #undef FG_CAP
     }
 
