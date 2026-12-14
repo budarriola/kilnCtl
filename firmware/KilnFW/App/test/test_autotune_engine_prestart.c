@@ -6981,6 +6981,7 @@ static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
 // Rest window of 30 samples (noise + optional one-sample glitch) measured with the real rest-noise code, then the step
 // driven through the real tick on a sim preset. Returns the samples run; fills the measured sigma.
 static float s_h1_sigma_c = 0.0f;
+static bool s_h1_ready = false;
 static int h1_run_preset(const char *name, float duty, uint32_t seed, float noise_c, float spike_c, int n_max)
 {
     sim_kiln_cfg_t c;
@@ -7001,6 +7002,14 @@ static int h1_run_preset(const char *name, float duty, uint32_t seed, float nois
     s_at.trace_count = 30;
     autotune_rest_measure_noise_locked();
     s_h1_sigma_c = s_at.step_noise_sigma_c;
+    {
+        float raw_[MAX31856_CHANNEL_COUNT] = {0};
+        bool ok_[MAX31856_CHANNEL_COUNT] = {false};
+        char why_[96] = "";
+        raw_[0] = base_c;
+        ok_[0] = true;
+        s_h1_ready = check_thermal_readiness_locked(raw_, ok_, why_, sizeof(why_));
+    }
     s_at.trace_count = 0; /* the trace restarts at the step, as the engine does */
     float d[SIM_KILN_MAX_ZONES] = {0};
     d[0] = duty;
@@ -7030,7 +7039,7 @@ static void test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop(void
     };
     static const float k_spike[4] = {0.0f, 5.0f, 10.0f, 20.0f};
     s_a0a_noise_c = 0.3f;
-    int total = 0, onset_ok = 0, slow = 0, sigma_ok = 0, settled = 0;
+    int total = 0, onset_ok = 0, slow = 0, sigma_ok = 0, settled = 0, ready_ok = 0;
     for (int si = 0; si < 4; si++) {
         int row_onset = 0, row_slow = 0, row_n = 0;
         float sig_max = 0.0f;
@@ -7044,6 +7053,7 @@ static void test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop(void
             slow += is_slow ? 1 : 0;
             row_slow += is_slow ? 1 : 0;
             sigma_ok += (s_h1_sigma_c < 0.5f) ? 1 : 0;
+            ready_ok += s_h1_ready ? 1 : 0;
             if (s_h1_sigma_c > sig_max) sig_max = s_h1_sigma_c;
             settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
         }
@@ -7051,6 +7061,7 @@ static void test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop(void
                (double)k_spike[si], (double)sig_max, row_onset, row_n, row_slow, row_n);
     }
     TEST_CHECK(sigma_ok == total, "the rest sigma stays under 0.5 C whatever the glitch (a mean/variance estimator read 1.9 C at 20 C)");
+    TEST_CHECK(ready_ok == total, "the rested check passes on a rest window holding a glitch (the rest trace is despiked before the drift check)");
     TEST_CHECK(onset_ok == total, "onset is seen on every big-preset run, glitch or not");
     TEST_CHECK(slow == total, "every run ends with the slow-kiln stop (the kiln is never heated for the whole phase)");
     TEST_CHECK(settled == 0, "none ends settled");
