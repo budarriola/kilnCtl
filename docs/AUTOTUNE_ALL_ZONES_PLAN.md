@@ -312,10 +312,10 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
 1. **Bring-up, through the normal firing machinery.** A built-in, RAM-only profile runs in the profile
    executor on every tuned zone. Ramp lock, thermal guards, the load cap, the mode gate and max_ramp
    apply unchanged. adaptive_tune learning is suppressed for this run. Zones with accepted gains run
-   them; zones never tuned run bootstrap PI, RAM-only, Ti = 1 h, Kd = 0, with `pid_range_c` widened to
-   10 x (max_temp - 20) and Kp = 1/(0.04 (max_temp - 20)) per C (0.0195 on 1300 C; section 10, found by S3: the
-   first-written Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles, because the duty at the range
-   edge is below the hold duty and pid.c clears the integral outside the range). E3 implements this. The schedule:
+   them; zones never tuned run bootstrap PI, RAM-only: Kp = 1/(0.1 (max_temp - 20)) per C, Ti = 1 h,
+   Kd = 0, pid_range_c 25 C as first written. **S3 found this limit-cycles** (the duty at the range edge is
+   below the hold duty and pid.c clears the integral outside the range); the bootstrap fix is **decision pending
+   coordinator**, options and numbers in section 10. The schedule:
    - **Candle.** 80 C/h to 120 C, then hold 60 min. Skipped when every tuned zone is above 120 C.
    - **Ramp** at `min(150 C/h, every tuned zone's max_ramp)`, and the achievable rate from k' with
      margin if the owner agrees (section 12, Q3). No slow-down at 573 C.
@@ -664,7 +664,7 @@ not plant ripple: a PID range narrower than the error the hold duty needs clears
   (a) wide range only 25 / 27 (32 on rad60, load_3x) / 12-16 C (integral windup);
   (b) re-seed on range re-entry: same as (a) where the error never leaves the range, -23 C short and 28 C lag on
   `big_uneven_power70`; (c) Kp 1/25 with the 25 C range: lag <= 25 C but 33-48 C p-p; (e) (a) + Kp 1/25: 37-52 C p-p;
-  **(d) chosen: (a) + Kp = 1/(0.04 span): lag <= 14, overshoot <= 15 (16.5 FULL), p-p <= 7 C, ends within 15 C of
+  **(d) recommended (decision pending): (a) + Kp = 1/(0.04 span): lag <= 14, overshoot <= 15 (16.5 FULL), p-p <= 7 C, ends within 15 C of
   T_cp, no ramp lock needed, 7.8 h, max rate 14 C/min.** Bootstrap alone is not meant to hold a hot peak: the
   checkpoint switch takes over.
 - **S4 wiring.** Build one `sfe_cfg_t` per arm. For the checkpoint use `SFE_CP_END_OF_HOLD` with `hold_seg` = the
@@ -800,10 +800,10 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - M1 runs with one tuned zone, so the slow-kiln stop always has somewhere to send the user.
 - Identification constants are scaled to the measured kiln (section 1.3); the size class is reported,
   never asked.
-- Bootstrap PI for never-tuned zones (S3, 2026-12-14): Ti 1 h, Kd 0, `pid_range_c` = 10 x (max_temp - 20) and
-  Kp = 1/(0.04 (max_temp - 20)). The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
-  (pid.c clears the integral outside the range); three alternatives were measured (section 7.3) and this one is
-  the best on every metric on every preset. Worst case over the four default presets (`big_uncoupled`,
+- Bootstrap PI for never-tuned zones (S3, 2026-12-14): **DECISION PENDING COORDINATOR.** Measured options below;
+  S3 recommends (d): `pid_range_c` = 10 x (max_temp - 20) and Kp = 1/(0.04 (max_temp - 20)), Ti 1 h, Kd 0. The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
+  (pid.c clears the integral outside the range); options were measured (the evaluator runs each through `sfe_bootstrap_zone_ex`); (d) scores best on every
+  metric on every preset. Worst case over the four default presets (`big_uncoupled`,
   `big_dead_time_x2`, `big_top_loss_x1p5`, `big_uneven_power70`), T_cp 834 C, ramp lock 25 C; lag and overshoot are
   smoothed/raw (C), p-p and offset over the last 30 min of the 45 min hold:
 
@@ -814,7 +814,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
   | (b) re-seed on re-entry | 27.7 / 34.5 | 23.7 / 25.3 | 29.8 | +20 (-23 end, uneven) | 1% | 2.0 h | 9.8 h | 19.2 |
   | (c) Kp 1/25, range 25 | 24.9 / 40.0 | 10.2 / 26.3 | 47.5 | -8.5 | 12% | 1.7 h | 9.5 h | 18.8 |
   | (e) (a) + Kp 1/25 | 16.9 / 31.9 | 13.8 / 32.4 | 51.7 | +5 | 5% | 0.6 h | 8.4 h | 18.8 |
-  | **(d) (a) + Kp 1/(0.04 span)** | **13.9 / 18.8** | **12.9 / 14.0** | **6.1** | **+10** | **0%** | **0.0 h** | **7.8 h** | **14.1** |
+  | **(d) (a) + Kp 1/(0.04 span)** (recommended) | **13.9 / 18.8** | **12.9 / 14.0** | **6.1** | **+10** | **0%** | **0.0 h** | **7.8 h** | **14.1** |
   | (f) (d) + re-seed on re-entry | same as (d) | | | | | | | |
 
   (a) and (b) leave the integral windup (Ti 1 h against a 5 h ramp at a P-only lag of 22 C); (c) and (e) use too

@@ -484,7 +484,7 @@ static void test_guards_and_defaults(void)
 // the range edge is 0.195, BELOW the hold duty (0.5-0.8), and pid.c clears the integral outside the range (CL-04),
 // so the integral never builds: the loop limit-cycles (42 C peak-to-peak at the 834 C hold, 34% of ticks out of
 // band, -19 C mean offset). The same gains with a wide range show 2.4 C p-p and no offset. Three fixes were
-// measured (printed below); the plan adopts (d): a widened pid_range_c AND Kp = 1/(0.04 span).
+// measured (printed below); (d), a widened pid_range_c AND Kp = 1/(0.04 span).
 //
 // MEASURED on the default set (big_uncoupled, big_dead_time_x2, big_top_loss_x1p5, big_uneven_power70; the last two are
 // asymmetric), T_cp 834 C; lag = worst smoothed lag, over = worst smoothed overshoot, p-p = reading swing in the last
@@ -497,9 +497,9 @@ static void test_guards_and_defaults(void)
 //   (c) Kp 1/25, range 25 C       lag <= 25 C, no windup, but p-p 33-48 C (too much gain for a 60 s window + delay)
 //   (e) wide range + Kp 1/25      p-p 37-52 C (same too-high-gain limit cycle)
 //   (d) wide range + Kp 1/(0.04 span) = 1/51 per C: lag <= 14 C, overshoot <= 15 C, p-p <= 7 C, end error <= 15 C.
-// (d) is chosen: the plan's two constants changed (range, Kp), nothing in pid.c or the executor. E3 implements it.
+// (d) is RECOMMENDED (decision pending coordinator, plan sec 10): two constants changed (range, Kp), nothing in pid.c.
 //
-// "Safely" for the chosen bootstrap: smoothed lag inside the 25 C band, no run-away (smoothed overshoot <= 20 C, no raw
+// "Safely" for the default (provisional) bootstrap: smoothed lag inside the 25 C band, no run-away (smoothed overshoot <= 20 C, no raw
 // reading more than 20 C over T_cp), tick-to-tick rate below the S8 guard default (33.3 C/min), finishes inside the
 // 16 h cap, ends within 20 C of T_cp (smoothed), hold peak-to-peak <= 10 C. Thermal guards are not linked here (S4
 // links thermal_guard.c, plan sec 7.4).
@@ -580,7 +580,7 @@ static void bootstrap_check(const char *name, const boot_res_t *b)
 
 static void test_bootstrap_pi(void)
 {
-    TEST_SECTION("bootstrap PI up to T_cp = 834 C: the three fixes for the pid_range_c limit cycle, then the chosen one");
+    TEST_SECTION("bootstrap PI up to T_cp = 834 C: the three fixes for the pid_range_c limit cycle, then the provisional default");
     static const char *k_vn[] = { "plan(25C)", "a:wide", "b:reseed", "c:Kp1/25", "d:wide+50", "e:wide+25", "f:reseed+50" };
     static const char *k_default_set[] = { "big_uncoupled", "big_dead_time_x2", "big_top_loss_x1p5", "big_uneven_power70" };
     static const char *k_full_set[] = { "big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong", "big_underpowered_top" };
