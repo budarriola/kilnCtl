@@ -38,6 +38,9 @@ extern "C" {
 
 typedef struct {
     double f[HEATWORK_KINETICS_COUNT]; // per-cone heat-work integral, >= 1 means down
+    // Per-cone offset sensitivity S_c = integral of k_c(T)*E_c/(R*T^2) dt_h = -dF_c/d(dT) at dT = 0
+    // (docs/WITNESS_CONE_PLAN.md sec 3.1). F_c(dT) ~= F_c*exp(-dT*S_c/F_c) for cones dT colder than the TC.
+    double s[HEATWORK_KINETICS_COUNT];
     float  peak_c;                     // hottest valid sample this firing
     double cool_s;                     // seconds integrated after the run ended
     bool   seen;                       // true once any sample reached this state

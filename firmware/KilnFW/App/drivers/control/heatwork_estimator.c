@@ -12,7 +12,7 @@
 void heatwork_reset(heatwork_state_t *s)
 {
     if (!s) return;
-    for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++) s->f[i] = 0.0;
+    for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++) { s->f[i] = 0.0; s->s[i] = 0.0; }
     s->peak_c = 0.0f;
     s->cool_s = 0.0;
     s->seen = false;
@@ -41,7 +41,9 @@ void heatwork_accumulate(heatwork_state_t *s, float temp_c, bool valid, float dt
     const double dt_h = (double)dt_s / 3600.0;
     for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++) {
         const heatwork_kinetics_t *k = &HEATWORK_KINETICS[i];
-        s->f[i] += exp(k->ln_a_per_hr - k->e_j_mol / (HW_R_J_MOL_K * t_k)) * dt_h;
+        const double inc = exp(k->ln_a_per_hr - k->e_j_mol / (HW_R_J_MOL_K * t_k)) * dt_h;
+        s->f[i] += inc;
+        s->s[i] += inc * k->e_j_mol / (HW_R_J_MOL_K * t_k * t_k);
     }
     s->accum = true;
 }
