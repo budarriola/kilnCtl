@@ -17,19 +17,21 @@
  * sensor: delay 120 s ("L 60-300 s", plan sec 7.1) plus a 60 s TC sheath
  *   lag as the tip node's own tau; bias 5/6 = the "5x closer to the elements"
  *   interpretation already documented in sim_plant.h.
- * internal conductance g_el = 8 x the effective linear loss; element-side
- *   linear-loss share 0.9 (the hot face loses, the soaked mass barely does),
- *   so at a hold the load sits only ~14 C below the element and ~12 C below
- *   the reading at T_test (the ware ends near the reading): stylised.
+ * internal conductance g_el = 20 x the TOTAL incremental loss at T_test
+ *   (independent of the radiation share). Linear loss is mostly wall/soak
+ *   side: 30% leaves the element node (g_ea), 70% the soak mass (g_la); the
+ *   radiative term acts on the element (hot face). The load node L is the
+ *   SOAK mass (refractory + ware), not the ware alone; at a hold it sits
+ *   roughly 15-30 C below the reading at T_test: stylised, not measured.
  * capacity split at 1x (empty-ish kiln with its own furniture): element 10%,
  *   refractory/structure 65% (NOT scaled by load_mass_mult), ware+furniture
  *   25% (scaled by load_mass_mult). So "furniture 1.5x" adds 12.5% and "full
  *   3x" adds 50% to total mass (target 30-60% for a full load). The 25% share
  *   is my engineering estimate (shelves + ware roughly a quarter to a third
  *   of the heated mass in a fully loaded studio kiln); not a measurement.
- * total capacity is scaled per preset (3 passes of tau_dom feedback at
- *   uniform 55% duty, load multiplier 1x) so the slowest pole is
- *   BIG_TAU_S = 3 h (plan sec 7.1 "tau 2-4 h"); load presets then grow tau
+ * total capacity is scaled per preset (one exact pass: tau_dom is linear in
+ *   total capacity for a fixed split) so the slowest pole at uniform 55% duty
+ *   and load multiplier 1x is BIG_TAU_S = 3 h (plan sec 7.1 "tau 2-4 h"); load presets then grow tau
  *   with their added mass.
  * coupling ratio weak / medium / strong / vstrong = 0.1 / 0.5 / 1.5 / 10: my
  *   choice (S4 must show the verdict is not specific to one value). Adjacent
@@ -45,8 +47,8 @@
 #define BIG_SENSOR_TAU_S 60.0f
 #define BIG_SENSOR_C_J_PER_C 200.0f
 #define BIG_SENSOR_BIAS 0.8333333f
-#define BIG_GEL_OVER_GEFF 8.0
-#define BIG_GEA_OVER_GEFF 0.9
+#define BIG_GEL_OVER_GINC 20.0
+#define BIG_GEA_OVER_GLIN 0.3
 #define BIG_CE_SHARE 0.10
 #define BIG_LOAD_FIXED_SHARE 0.65
 #define BIG_LOAD_FURN_SHARE 0.25
@@ -77,33 +79,29 @@ static double rad_k_term(double t_c, double amb_c)
 static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c_tot_used, sim_kiln_cfg_t *out)
 {
     if (!p || !out || !(p->rad_share >= 0.0f && p->rad_share < 1.0f) || !(p->t_test_c > BIG_AMBIENT_C)) return false;
-    const double amb = BIG_AMBIENT_C;
-    /* T_test is the READING temperature (tip node S). The element runs hotter
-     * than the load; solve the element temperature that makes S = T_test:
-     * S = bias*E + (1-bias)*L, L = amb + (1-f)(E-amb), f = g_la/(g_el+g_la). */
-    const double gx = (1.0 - BIG_GEA_OVER_GEFF);
-    const double gla_r = gx * BIG_GEL_OVER_GEFF / (BIG_GEL_OVER_GEFF - gx);   /* g_la / g_eff */
-    const double f_gap = gla_r / (BIG_GEL_OVER_GEFF + gla_r);                 /* (E-L)/(E-amb) */
-    const double tt = amb + (p->t_test_c - amb) / (1.0 - (1.0 - (double)BIG_SENSOR_BIAS) * f_gap);
-    const double dT = tt - amb;
-
-    /* Reference zone loss at T_test: hold duty x P_max = Q. Choose Q first
-     * (4950 W/zone, so P_max = 9 kW/zone and a ~27 kW 3-zone kiln, typical
-     * large electric kiln), then P_max = Q / hold duty. */
-    const double q_w = 4950.0; /* per-zone loss at T_test, W */
+    const double amb = BIG_AMBIENT_C, q_w = 4950.0; /* per-zone loss at T_test, W */
     const double pmax = q_w / BIG_HOLD_DUTY;
-    const double g_lin = (1.0 - p->rad_share) * q_w / dT;               /* linear loss at T_test, W/C */
-    const double k_rad = p->rad_share * q_w / rad_k_term(tt, amb);      /* W/K^4 */
-    const double tk = tt + 273.15;
-    const double g_inc = g_lin + 4.0 * k_rad * tk * tk * tk;            /* incremental loss at T_test */
+    /* T_test is the READING temperature (tip node S). The element runs hotter
+     * than the soak mass; S = bias*E + (1-bias)*L with L = amb + (1-f)(E-amb),
+     * f = g_la/(g_el+g_la). g_el is tied to the TOTAL incremental loss (so it
+     * does not move with the radiation share) and the linear loss is mostly
+     * wall/soak-side (g_la), which makes f depend on E: fixed-point iterate. */
+    double tt = p->t_test_c, dT = 0.0, g_lin = 0.0, k_rad = 0.0, g_inc = 0.0, g_el = 0.0, g_ea = 0.0, g_la = 0.0;
+    for (int it = 0; it < 12; it++) {
+        dT = tt - amb;
+        g_lin = (1.0 - p->rad_share) * q_w / dT;                        /* effective linear loss at T_test, W/C */
+        k_rad = p->rad_share * q_w / rad_k_term(tt, amb);               /* W/K^4 */
+        double tk = tt + 273.15;
+        g_inc = g_lin + 4.0 * k_rad * tk * tk * tk;                     /* incremental loss at T_test */
+        g_el = BIG_GEL_OVER_GINC * g_inc;
+        g_ea = BIG_GEA_OVER_GLIN * g_lin;
+        double x = g_lin - g_ea;                                        /* = g_el*g_la/(g_el+g_la) */
+        g_la = x * g_el / (g_el - x);
+        double f_gap = g_la / (g_el + g_la);
+        tt = amb + (p->t_test_c - amb) / (1.0 - (1.0 - (double)BIG_SENSOR_BIAS) * f_gap);
+    }
     const double c_tot = (c_tot_in > 0.0) ? c_tot_in : BIG_TAU_S * g_inc;
     if (c_tot_used) *c_tot_used = c_tot;
-
-    const double g_eff = g_lin;
-    const double g_el = BIG_GEL_OVER_GEFF * g_eff;
-    const double g_ea = BIG_GEA_OVER_GEFF * g_eff;
-    const double x = g_eff - g_ea;                  /* = g_el*g_la/(g_el+g_la) */
-    const double g_la = x * g_el / (g_el - x);
 
     memset(out, 0, sizeof(*out));
     out->zone_count = 3;
@@ -153,7 +151,7 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
     p1.load_mass_mult = 1.0f;
     double c = 0.0;
     if (!build_big(&p1, 0.0, &c, out)) return false;
-    for (int pass = 0; pass < 6; pass++) {
+    for (int pass = 0; pass < 2; pass++) { /* 1 exact pass + 1 polish for float rounding */
         float hold[3] = {0.55f, 0.55f, 0.55f}, tau = 0.0f;
         if (!sim_kiln_slowest_tau(out, NULL, hold, &tau) || !(tau > 0.0f)) return false;
         c *= BIG_TAU_S / (double)tau;
@@ -185,11 +183,12 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
     sim_kiln_big_params_t p;
     sim_kiln_big_params_default(&p);
-    /* Every variant except the uncoupled base ("big_rad30") is built on MEDIUM
+    /* Every variant except the uncoupled control ("big_uncoupled") is built on MEDIUM
      * coupling so zones interact (an independent-kiln variant cannot separate
      * M1 from the ISO baseline). */
-    if (strcmp(name, "big_rad30") != 0) p.coupling_ratio = 0.5f;
-    if (strcmp(name, "big_rad30") == 0) { p.rad_share = 0.30f; }
+    if (strcmp(name, "big_uncoupled") != 0) p.coupling_ratio = 0.5f;
+    if (strcmp(name, "big_uncoupled") == 0) { p.rad_share = 0.30f; p.coupling_ratio = 0.0f; }
+    else if (strcmp(name, "big_rad30") == 0) { p.rad_share = 0.30f; }
     else if (strcmp(name, "big_rad60") == 0) { p.rad_share = 0.60f; }
     else if (strcmp(name, "big_coupling_weak") == 0) { p.coupling_ratio = 0.1f; }
     else if (strcmp(name, "big_coupling_medium") == 0) { p.coupling_ratio = 0.5f; }

@@ -480,7 +480,7 @@ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone)
 static float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 
 /* Effective duty of zone j for steady-state purposes: faults and the weak fraction
- * fraction applied (supply multiplier is applied by the caller). */
+ * applied (supply multiplier is applied by the caller). */
 static float gt_eff_duty(const sim_kiln_state_t *state, const float *duty, int j)
 {
     float u = clamp01(duty ? duty[j] : 0.0f);
@@ -739,13 +739,14 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         sim_plant_state_t *z = &state->zone[i];
         double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
         double l = (gel + gla) > 0.0 ? (gel * t[i] + gla * (double)p->ambient_c) / (gel + gla) : t[i];
-        double src = t[i];
         z->element_c = (float)t[i];
         if (p->node_model == SIM_NODE_THREE) {
             z->load_c = (float)l;
-            src = gt_reading(cfg, state, i, t[i]);
-            z->sensor_node_c = (float)src;
+            /* tip node from the undetached formula; a detached TC only changes
+             * what the sensor pipeline is fed (below), never the tip node */
+            z->sensor_node_c = (float)((double)p->sensor_bias_p * t[i] + (1.0 - (double)p->sensor_bias_p) * l);
         }
+        double src = gt_reading(cfg, state, i, t[i]); /* pipeline source: detached-aware on every zone */
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = (float)src;
         z->delay_len = SIM_PLANT_DELAY_MAX_STEPS;
         z->delay_head = 0;
@@ -802,6 +803,223 @@ static bool gt_step_fit(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
     return true;
 }
 
+/* ------------- exact frequency-response truth (see header) --------------- */
+
+typedef struct { double r, i; } cx_t;
+static cx_t cx_mul(cx_t a, cx_t b) { cx_t o = {a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r}; return o; }
+static cx_t cx_div(cx_t a, cx_t b)
+{
+    double d = b.r * b.r + b.i * b.i;
+    cx_t o = {(a.r * b.r + a.i * b.i) / d, (a.i * b.r - a.r * b.i) / d};
+    return o;
+}
+
+typedef struct {
+    int n, dim;
+    double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
+    double b[2 * SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    double c[SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
+    double tip[SIM_KILN_MAX_ZONES], lag[SIM_KILN_MAX_ZONES], delay[SIM_KILN_MAX_ZONES];
+} fr_model_t;
+
+static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, int dim,
+                     double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES], const int *l_index, fr_model_t *m)
+{
+    int n = cfg->zone_count;
+    memset(m, 0, sizeof(*m));
+    m->n = n;
+    m->dim = dim;
+    for (int r = 0; r < dim; r++) for (int k = 0; k < dim; k++) m->a[r][k] = a[r][k];
+    double sup = (state && cfg->supply_walk_amp > 0.0f) ? (double)state->supply_mult : 1.0;
+    for (int i = 0; i < n; i++) {
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        double cap_e = (p->node_model == SIM_NODE_THREE) ? (double)p->c_e_j_per_c : (double)p->thermal_mass_j_per_c;
+        for (int j = 0; j < n; j++) {
+            const sim_plant_cfg_t *pj = &cfg->zone[j].plant;
+            double gain = (double)pj->heater_power_w * sup * (double)weak_scale(state, j);
+            if (state && (state->fault[j] == SIM_ZONE_FAULT_ELEMENT_DEAD || state->fault[j] == SIM_ZONE_FAULT_RELAY_WELDED))
+                gain = 0.0; /* duty has no effect on a dead or welded element */
+            if (j == i) m->b[i][j] = gain / cap_e;
+            else if (cfg->coupling_mode != SIM_COUPLING_EXCHANGE)
+                m->b[i][j] = (double)cfg->coupling_w_per_c[i][j] * sup * (double)weak_scale(state, j) *
+                             (gain == 0.0 ? 0.0 : 1.0) / cap_e;
+        }
+        double det = (state && state->fault[i] == SIM_ZONE_FAULT_TC_DETACHED) ? (double)DETACHED_TC_COUPLING : 1.0;
+        if (p->node_model == SIM_NODE_THREE) {
+            m->c[i][i] = det * (double)p->sensor_bias_p;
+            m->c[i][l_index[i]] = det * (1.0 - (double)p->sensor_bias_p);
+            m->tip[i] = p->sensor_tau_s;
+        } else {
+            m->c[i][i] = det;
+        }
+        m->lag[i] = p->sensor_lag_tau_s;
+        m->delay[i] = p->sensor_delay_s;
+    }
+}
+
+/* Y[i][j] = reading i from duty j at angular frequency w. */
+static void fr_eval(const fr_model_t *m, double w, cx_t y[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES])
+{
+    int d = m->dim, n = m->n;
+    cx_t mat[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES + SIM_KILN_MAX_ZONES];
+    for (int r = 0; r < d; r++) {
+        for (int k = 0; k < d; k++) { mat[r][k].r = -m->a[r][k]; mat[r][k].i = 0.0; }
+        mat[r][r].i += w;
+        for (int j = 0; j < n; j++) { mat[r][d + j].r = m->b[r][j]; mat[r][d + j].i = 0.0; }
+    }
+    for (int col = 0; col < d; col++) {
+        int piv = col;
+        for (int r = col + 1; r < d; r++)
+            if (mat[r][col].r * mat[r][col].r + mat[r][col].i * mat[r][col].i >
+                mat[piv][col].r * mat[piv][col].r + mat[piv][col].i * mat[piv][col].i) piv = r;
+        if (piv != col) for (int k = 0; k < d + n; k++) { cx_t t = mat[col][k]; mat[col][k] = mat[piv][k]; mat[piv][k] = t; }
+        for (int r = col + 1; r < d; r++) {
+            cx_t f = cx_div(mat[r][col], mat[col][col]);
+            for (int k = col; k < d + n; k++) {
+                cx_t pr = cx_mul(f, mat[col][k]);
+                mat[r][k].r -= pr.r; mat[r][k].i -= pr.i;
+            }
+        }
+    }
+    cx_t x[2 * SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    for (int j = 0; j < n; j++) {
+        for (int r = d - 1; r >= 0; r--) {
+            cx_t s = mat[r][d + j];
+            for (int k = r + 1; k < d; k++) { cx_t pr = cx_mul(mat[r][k], x[k][j]); s.r -= pr.r; s.i -= pr.i; }
+            x[r][j] = cx_div(s, mat[r][r]);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        cx_t filt = {1.0, 0.0};
+        cx_t tipf = {1.0, w * m->tip[i]}, lagf = {1.0, w * m->lag[i]};
+        double th = -w * m->delay[i];
+        cx_t del = {cos(th), sin(th)};
+        filt = cx_div(del, cx_mul(tipf, lagf));
+        for (int j = 0; j < n; j++) {
+            cx_t s = {0.0, 0.0};
+            for (int k = 0; k < d; k++) { s.r += m->c[i][k] * x[k][j].r; s.i += m->c[i][k] * x[k][j].i; }
+            y[i][j] = cx_mul(s, filt);
+        }
+    }
+}
+
+typedef enum { FR_OWN, FR_COMMON_MEAN, FR_ZONE_COMMON } fr_mode_t;
+
+static cx_t fr_scalar(const fr_model_t *m, double w, fr_mode_t mode, int idx)
+{
+    cx_t y[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES], s = {0.0, 0.0};
+    fr_eval(m, w, y);
+    int n = m->n;
+    if (mode == FR_OWN) return y[idx][idx];
+    for (int i = 0; i < n; i++) {
+        if (mode == FR_ZONE_COMMON && i != idx) continue;
+        for (int j = 0; j < n; j++) { s.r += y[i][j].r; s.i += y[i][j].i; }
+    }
+    if (mode == FR_COMMON_MEAN) { s.r /= n; s.i /= n; }
+    return s;
+}
+
+static double wrap_pi(double x)
+{
+    while (x > 3.14159265358979323846) x -= 2.0 * 3.14159265358979323846;
+    while (x < -3.14159265358979323846) x += 2.0 * 3.14159265358979323846;
+    return x;
+}
+
+#define FR_W0 1.0e-6
+#define FR_RATIO 1.003
+/* Unwrapped phase at w_target (walks a log grid from FR_W0); if stop_at_pi,
+ * instead stops at the first -180 deg crossing and returns that wu. */
+static bool fr_phase(const fr_model_t *m, fr_mode_t mode, int idx, double w_target, bool stop_at_pi,
+                     double *w_out, double *phase_out, double *mag_out)
+{
+    double w = FR_W0;
+    cx_t f = fr_scalar(m, w, mode, idx);
+    double arg = atan2(f.i, f.r), ph = arg;
+    for (int k = 0; k < 20000; k++) {
+        double wn = w * FR_RATIO;
+        if (!stop_at_pi && wn > w_target) wn = w_target;
+        if (wn > 5.0) return false;
+        cx_t fn = fr_scalar(m, wn, mode, idx);
+        double argn = atan2(fn.i, fn.r);
+        double phn = ph + wrap_pi(argn - arg);
+        if (stop_at_pi && phn <= -3.14159265358979323846) {
+            double lo = w, hi = wn;
+            for (int it = 0; it < 60; it++) {
+                double mid = 0.5 * (lo + hi);
+                cx_t fm = fr_scalar(m, mid, mode, idx);
+                double pm = ph + wrap_pi(atan2(fm.i, fm.r) - arg);
+                if (pm > -3.14159265358979323846) lo = mid; else hi = mid;
+            }
+            cx_t fu = fr_scalar(m, 0.5 * (lo + hi), mode, idx);
+            *w_out = 0.5 * (lo + hi);
+            *phase_out = -3.14159265358979323846;
+            *mag_out = sqrt(fu.r * fu.r + fu.i * fu.i);
+            return true;
+        }
+        w = wn; arg = argn; ph = phn;
+        if (!stop_at_pi && w >= w_target) { *w_out = w; *phase_out = ph; *mag_out = sqrt(fn.r * fn.r + fn.i * fn.i); return true; }
+    }
+    return false;
+}
+
+static void fr_matched(const fr_model_t *m, fr_mode_t mode, int idx, float *k_out, float *kuk, float *tu, float *tau,
+                       float *l, double *wu_out)
+{
+    *k_out = *kuk = *tu = *tau = *l = NAN;
+    if (wu_out) *wu_out = NAN;
+    double wu, ph, mag;
+    cx_t k0 = fr_scalar(m, 1e-9, mode, idx);
+    *k_out = (float)k0.r;
+    if (!fr_phase(m, mode, idx, 0.0, true, &wu, &ph, &mag)) return;
+    double kk = k0.r / mag;
+    *kuk = (float)kk;
+    *tu = (float)(2.0 * 3.14159265358979323846 / wu);
+    if (wu_out) *wu_out = wu;
+    if (kk > 1.0) {
+        double ta = sqrt(kk * kk - 1.0) / wu;
+        *tau = (float)ta;
+        *l = (float)((3.14159265358979323846 - atan(wu * ta)) / wu);
+    }
+}
+
+static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *hold, int dim,
+                     double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES], const int *l_index,
+                     sim_kiln_linearisation_t *out)
+{
+    (void)hold;
+    fr_model_t m;
+    fr_build(cfg, state, dim, a, l_index, &m);
+    int n = cfg->zone_count;
+    double wc = NAN;
+    for (int i = 0; i < n; i++)
+        fr_matched(&m, FR_OWN, i, &out->k_own[i], &out->ku_k_own[i], &out->tu_own_s[i], &out->tau_u_own_s[i],
+                   &out->l_u_own_s[i], NULL);
+    fr_matched(&m, FR_COMMON_MEAN, 0, &out->k_common, &out->ku_k_common, &out->tu_common_s, &out->tau_u_common_s,
+               &out->l_u_common_s, &wc);
+    out->wc_common_rad_s = (float)wc;
+    double kc_sum = 0.0;
+    for (int i = 0; i < n; i++) {
+        out->phase_wc_rad[i] = NAN;
+        if (isfinite(wc)) {
+            double w2, ph, mag;
+            if (fr_phase(&m, FR_ZONE_COMMON, i, wc, false, &w2, &ph, &mag)) out->phase_wc_rad[i] = (float)ph;
+        }
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        double cap = (p->node_model == SIM_NODE_THREE)
+                         ? (double)p->c_e_j_per_c +
+                               (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? (double)p->load_mass_mult : 1.0) +
+                               (double)p->c_l_fixed_j_per_c
+                         : (double)p->thermal_mass_j_per_c;
+        double kp = m.b[i][i] * (double)((p->node_model == SIM_NODE_THREE) ? p->c_e_j_per_c : p->thermal_mass_j_per_c) / cap;
+        out->k_climb_c_per_s[i] = (float)kp;
+        out->tau_climb_own_s[i] = (kp > 0.0) ? out->k_own[i] / (float)kp : NAN;
+        kc_sum += kp;
+    }
+    double kc = kc_sum / n;
+    out->tau_climb_common_s = (kc > 0.0) ? (float)(out->k_common / kc) : NAN;
+}
+
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out)
 {
@@ -813,8 +1031,8 @@ bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
     for (int i = 0; i < n; i++) hold[i] = clamp01(duty ? duty[i] : 0.0f);
 
     double base[SIM_KILN_MAX_ZONES], t[SIM_KILN_MAX_ZONES];
-    if (!gt_readings(cfg, state, hold, base)) return false;
     if (!gt_newton(cfg, state, hold, t)) return false;
+    for (int i = 0; i < n; i++) base[i] = gt_reading(cfg, state, i, t[i]);
     for (int i = 0; i < n; i++) out->t_reading_c[i] = (float)base[i];
 
     for (int j = 0; j < n; j++) {
@@ -847,15 +1065,16 @@ bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
     int keep[2 * SIM_KILN_MAX_ZONES];
     for (int k = 0; k < dim; k++) keep[k] = 1;
     out->tau_dom_s = gt_slowest_tau(dim, a, keep);
+    if (!isfinite(out->tau_dom_s)) return false;
+    fr_truth(cfg, state, hold, dim, a, l_index, out);
     for (int i = 0; i < n; i++) {
-        for (int k = 0; k < dim; k++) keep[k] = 0;
-        keep[i] = 1;
-        if (l_index[i] >= 0) keep[l_index[i]] = 1;
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
         out->transport_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
                               ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
-        if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i]))
-            return false;
+        if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i])) {
+            /* a zone whose own step does nothing (dead/welded/weak 0) has no fit: NaN, not a failed call */
+            out->l_apparent_s[i] = out->l_raw_s[i] = out->tau_iso_s[i] = NAN;
+        }
     }
     return true;
 }

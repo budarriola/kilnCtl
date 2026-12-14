@@ -325,7 +325,7 @@ static void run_replay(const tick_t *ticks, int n, float sim_reading[][NZ])
         zcfg.model_k_dc = g_k_dc[z];
         zcfg.model_tau_s = g_tau_s[z];
         zcfg.model_dead_time_s = g_dead_time_s[z];
-        sim_plant_cfg_t pcfg;
+        sim_plant_cfg_t pcfg = {0};
         if (!sim_plant_from_zone_cfg(&zcfg, ambient_c, &pcfg)) {
             fprintf(stderr, "sim_plant_from_zone_cfg failed for zone %d\n", z);
             exit(2);

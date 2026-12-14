@@ -823,7 +823,7 @@ static void test_ground_truth(void)
     TEST_CHECK(lin.g_sec[0][0] > 0.0f && lin.g_sec[0][0] > lin.g_inc[0][0] * 0.9f, "secant gain is at least about the incremental gain under radiation");
 }
 
-static const char *k_big_names[] = {"big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+static const char *k_big_names[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
     "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top", "big_uneven_power70",
     "big_top_loss_x1p5", "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x"};
 #define N_BIG ((int)(sizeof(k_big_names) / sizeof(k_big_names[0])))
@@ -920,6 +920,7 @@ static bool test_two_point_fit(const sim_kiln_cfg_t *cfg, const float *hold, int
     return true;
 }
 
+/* DIAGNOSTIC only: the two-point fit is not a truth for this plant (see sim_kiln_linearisation_t). */
 static void test_apparent_fopdt(void)
 {
     const char *names[] = {"big_rad30", "big_rad60", "big_coupling_medium"};
@@ -990,22 +991,27 @@ static void test_big_variants(void)
         sim_kiln_linearisation_t lin;
         TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (variant coupling)");
         if (strstr(k_big_names[n], "load") == NULL) {
-            TEST_CHECK(lin.tau_dom_s > 7200.0f && lin.tau_dom_s < 14400.0f, "tau_dom within the plan's 2-4 h on every non-load big preset");
+            TEST_CHECK(fabsf(lin.tau_dom_s - 10800.0f) < 216.0f, "tau_dom is 3 h within 2% on every non-load big preset");
         }
         {
-            /* ware settles near the reading at a hold */
+            /* the soak mass (refractory + ware) settles below, but not far below, the reading at a hold */
             sim_kiln_state_t st;
             sim_kiln_reset(&st, &c);
             sim_kiln_set_steady(&st, &c, hold);
             float off = st.zone[1].sensor_node_c - st.zone[1].load_c;
-            TEST_CHECK(off > 0.0f && off < 25.0f, "at a hold the load sits within 25 C below the reading");
+            TEST_CHECK(off > 0.0f && off < 40.0f, "at a hold the soak-mass node sits within 40 C below the reading");
         }
-        if (strcmp(k_big_names[n], "big_rad30") != 0) {
+        if (strcmp(k_big_names[n], "big_uncoupled") != 0) {
             TEST_CHECK(lin.g_inc[0][1] > 0.02f * lin.g_inc[0][0] && lin.g_inc[2][1] > 0.02f * lin.g_inc[2][2],
-                       "every variant except the uncoupled base has nonzero off-diagonal G (adjacent zones coupled)");
+                       "every preset except the uncoupled control has nonzero off-diagonal G (adjacent zones coupled)");
         } else {
-            TEST_CHECK(fabsf(lin.g_inc[0][1]) < 1e-3f * lin.g_inc[0][0], "the base preset is uncoupled");
+            TEST_CHECK(fabsf(lin.g_inc[0][1]) < 1e-3f * lin.g_inc[0][0], "the uncoupled control preset has zero off-diagonal G");
         }
+#ifdef SIM_PRESET_TABLE
+        printf("PRESET_F %-22s own0 KuK %.1f Tu %.0f tau %.0f L %.0f | common KuK %.1f Tu %.0f tau %.0f L %.0f | tauclimb own %.0f com %.0f\n", k_big_names[n],
+               lin.ku_k_own[0], lin.tu_own_s[0], lin.tau_u_own_s[0], lin.l_u_own_s[0], lin.ku_k_common, lin.tu_common_s,
+               lin.tau_u_common_s, lin.l_u_common_s, lin.tau_climb_own_s[0], lin.tau_climb_common_s);
+#endif
 #ifdef SIM_PRESET_TABLE
         printf("PRESET_G %-24s tau_dom %.0f L_raw %.0f %.0f %.0f tau_iso %.0f cond-ish offdiag01/diag %.3f 02/diag %.3f\n", k_big_names[n],
                lin.tau_dom_s, lin.l_raw_s[0], lin.l_raw_s[1], lin.l_raw_s[2], lin.tau_iso_s[0],
@@ -1053,22 +1059,134 @@ static void test_weak_independent_and_threenode(void)
     TEST_CHECK(sim_kiln_steady_state(&c, &sd, duty, NULL, rd), "steady state with a detached TC");
     TEST_CHECK_NEAR(rd[0], sim_kiln_reading_c(&sd, &c, 0), 0.1f, "ground truth honours TC_DETACHED");
 
-    /* three-node weak + supply walk == the same plant with halved power */
+    /* three-node weak + supply walk: arm b is driven with the power arm a's
+     * weak element and walking supply deliver (P * weak * m_k, m_k read from
+     * a's state each step), so dropping the (m-1) term of the own-power
+     * adjustment in the three-node path makes the arms diverge. */
     sim_kiln_cfg_t a, b;
     sim_kiln_preset_by_name("big_rad30", &a);
     b = a;
     a.zone_count = b.zone_count = 1;
-    a.supply_walk_amp = b.supply_walk_amp = 0.02f;
-    a.supply_walk_seed = b.supply_walk_seed = 9u;
-    b.zone[0].plant.heater_power_w *= 0.5f;
+    a.supply_walk_amp = 0.02f;
+    a.supply_walk_seed = 9u;
+    b.supply_walk_amp = 0.0f;
+    const float p0 = a.zone[0].plant.heater_power_w;
     sim_kiln_state_t sa, sb;
     sim_kiln_reset(&sa, &a);
     sim_kiln_reset(&sb, &b);
     sim_kiln_inject_element_weak(&sa, &a, 0, 0.5f);
     float u1[1] = {0.8f};
-    for (int k = 0; k < 20000; k++) { sim_kiln_step(&sa, &a, u1, 3.0f); sim_kiln_step(&sb, &b, u1, 3.0f); }
-    TEST_CHECK_NEAR(sim_kiln_element_c(&sa, 0), sim_kiln_element_c(&sb, 0), 0.05f, "three-node weak (with supply walk) equals the same zone at the scaled power");
+    for (int k = 0; k < 20000; k++) {
+        b.zone[0].plant.heater_power_w = p0 * 0.5f * sa.supply_mult;
+        sim_kiln_step(&sa, &a, u1, 3.0f);
+        sim_kiln_step(&sb, &b, u1, 3.0f);
+    }
+    TEST_CHECK_NEAR(sim_kiln_element_c(&sa, 0), sim_kiln_element_c(&sb, 0), 0.05f, "three-node weak and supply walk equal the same zone driven at P*weak*m_k");
     TEST_CHECK(sim_kiln_element_c(&sa, 0) > 100.0f, "the three-node weak path actually heated (non-vacuous)");
+}
+
+/* Reviewer's reference model (big_coupling_medium before the g_el rework):
+ * 3 zones, three-node, exchange-coupled, hold 55%. Values from an independent
+ * Python (scipy) frequency-response analysis. */
+static sim_kiln_cfg_t reference_medium(void)
+{
+    sim_kiln_cfg_t c = {0};
+    c.zone_count = 3;
+    c.coupling_mode = SIM_COUPLING_EXCHANGE;
+    c.compensated_accumulation = true;
+    for (int i = 0; i < 3; i++) {
+        sim_plant_cfg_t *z = &c.zone[i].plant;
+        z->ambient_c = 20.0f; z->node_model = SIM_NODE_THREE; z->heater_power_w = 9000.0f;
+        z->c_e_j_per_c = 6651.4f; z->c_l_j_per_c = 59862.9f; z->load_mass_mult = 1.0f;
+        z->g_el_w_per_c = 25.4952f; z->g_ea_w_per_c = 2.8682f; z->g_la_w_per_c = 0.3227f;
+        z->c_s_j_per_c = 200.0f; z->sensor_tau_s = 60.0f; z->sensor_bias_p = 0.8333333f;
+        z->sensor_delay_s = 120.0f;
+        c.zone[i].radiative_coeff_w_per_k4 = 4.097999e-10f;
+    }
+    c.exchange_w_per_c[0][1] = c.exchange_w_per_c[1][0] = c.exchange_w_per_c[1][2] = c.exchange_w_per_c[2][1] = 3.7494f;
+    return c;
+}
+
+static int near_rel(float a, float b, float rel) { return fabsf(a - b) <= rel * fabsf(b); }
+
+static void test_frequency_truth(void)
+{
+    sim_kiln_cfg_t c = reference_medium();
+    float hold[3] = {0.55f, 0.55f, 0.55f};
+    sim_kiln_linearisation_t lin;
+    TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (reference medium)");
+    TEST_CHECK(near_rel(lin.ku_k_own[0], 12.3f, 0.02f), "own loop Ku*K matches the independent analysis (12.3)");
+    TEST_CHECK(near_rel(lin.tu_own_s[0], 542.0f, 0.02f), "own loop ultimate period matches (542 s)");
+    TEST_CHECK(near_rel(lin.tau_u_own_s[0], 1057.0f, 0.02f), "own loop matched tau matches (1057 s)");
+    TEST_CHECK(near_rel(lin.l_u_own_s[0], 143.0f, 0.02f), "own loop matched L matches (143 s)");
+    TEST_CHECK(near_rel(lin.ku_k_common, 16.1f, 0.02f), "common-mode Ku*K matches (16.1)");
+    TEST_CHECK(near_rel(lin.tu_common_s, 552.0f, 0.02f), "common-mode ultimate period matches (552 s)");
+    TEST_CHECK(near_rel(lin.tau_u_common_s, 1412.0f, 0.02f), "common-mode matched tau matches (1412 s)");
+    TEST_CHECK(near_rel(lin.l_u_common_s, 143.0f, 0.02f), "common-mode matched L matches (143 s)");
+    TEST_CHECK(near_rel(lin.k_climb_c_per_s[0], 0.1353f, 0.01f), "climb rate k' matches (0.1353 C/s per duty)");
+    TEST_CHECK(near_rel(lin.tau_climb_common_s, 8852.0f, 0.02f), "common climb tau matches (8852 s)");
+    TEST_CHECK(near_rel(lin.tau_climb_own_s[0], 6491.0f, 0.02f), "own climb tau matches (6491 s)");
+    TEST_CHECK(near_rel(lin.k_own[0], lin.g_inc[0][0], 0.005f), "frequency-response DC gain equals the Newton finite-difference gain");
+    for (int i = 0; i < 3; i++)
+        TEST_CHECK(lin.phase_wc_rad[i] < 0.0f && lin.phase_wc_rad[i] > -3.5f, "phase at wc is a sensible lag, wrapped-free");
+
+    /* the x3 dead-time zone has the larger L */
+    sim_kiln_cfg_t x3;
+    sim_kiln_preset_by_name("big_dead_time_x3", &x3);
+    TEST_CHECK(sim_kiln_linearise(&x3, NULL, hold, &lin), "linearise (x3 dead time)");
+    TEST_CHECK(lin.l_u_own_s[1] > lin.l_u_own_s[0] + 100.0f, "x3 dead-time zone has a larger matched L");
+}
+
+/* Zone whose own step does nothing: NaN fit for that zone, not a failed call. */
+static void test_dead_zone_linearise(void)
+{
+    sim_kiln_cfg_t c;
+    sim_kiln_preset_by_name("big_coupling_medium", &c);
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    sim_kiln_inject_element_weak(&st, &c, 1, 0.0f);
+    float hold[3] = {0.55f, 0.55f, 0.55f};
+    sim_kiln_linearisation_t lin;
+    TEST_CHECK(sim_kiln_linearise(&c, &st, hold, &lin), "linearise survives a dead zone");
+    TEST_CHECK(isnan(lin.tau_iso_s[1]) && !isnan(lin.tau_iso_s[0]), "the dead zone's own-step fit is NaN, the others are not");
+}
+
+/* set_steady with a detached TC: the pipeline is fed the detached reading, the
+ * tip node keeps the undetached formula, and nothing drifts. */
+static void test_set_steady_detached(void)
+{
+    sim_kiln_cfg_t c;
+    sim_kiln_preset_by_name("big_coupling_medium", &c);
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    sim_kiln_inject_fault(&st, &c, 1, SIM_ZONE_FAULT_TC_DETACHED);
+    float hold[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(sim_kiln_set_steady(&st, &c, hold), "set_steady with a detached TC");
+    float r0 = sim_kiln_reading_c(&st, &c, 1);
+    float tip = st.zone[1].sensor_node_c, el = st.zone[1].element_c;
+    TEST_CHECK_NEAR(r0, 20.0f + 0.05f * (el - 20.0f), 0.05f, "detached zone reading is the detached formula");
+    TEST_CHECK(tip > 0.9f * el, "tip node keeps the undetached steady value");
+    run_to_steady(&st, &c, hold, 5.0f, 2000);
+    TEST_CHECK_NEAR(sim_kiln_reading_c(&st, &c, 1), r0, 0.05f, "detached reading does not drift after set_steady");
+}
+
+/* Source-text guards for two review fixes that have no runtime signature on
+ * the host: the uninitialised sim_plant_cfg_t in the credibility gates (garbage
+ * c_l_fixed_j_per_c in three-node mode) and the ring-size gate. */
+static void test_source_guards(void)
+{
+    static const char *files[] = {"sim_credibility_gate.c", "sim_credibility_gate_closedloop.c"};
+    for (int i = 0; i < 2; i++) {
+        char *t = test_read_source_anchored(__FILE__, files[i], NULL, 0);
+        TEST_CHECK(t != NULL, "credibility gate source readable");
+        if (!t) continue;
+        TEST_CHECK(strstr(t, "sim_plant_cfg_t pcfg = {0};") != NULL && strstr(t, "sim_plant_cfg_t pcfg;") == NULL,
+                   "credibility gate zero-initialises its sim_plant_cfg_t");
+        free(t);
+    }
+    char *h = test_read_source_anchored(__FILE__, "sim_plant.h", NULL, 0);
+    TEST_CHECK(h != NULL && strstr(h, "#if !defined(ESP_PLATFORM)") != NULL, "delay ring gate is ESP_PLATFORM, not _WIN32");
+    free(h);
 }
 
 static void test_s1_faults_and_walk(void)
@@ -1126,7 +1244,7 @@ static void test_s1_faults_and_walk(void)
 
 static void test_presets(void)
 {
-    static const char *names[] = {"big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+    static const char *names[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
         "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
         "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x", "bench_source"};
     for (size_t n = 0; n < sizeof(names) / sizeof(names[0]); n++) {
@@ -1208,6 +1326,10 @@ void run_test_sim_kiln(void)
     test_big_approach();
     test_apparent_fopdt();
     test_big_variants();
+    test_frequency_truth();
+    test_dead_zone_linearise();
+    test_set_steady_detached();
+    test_source_guards();
     test_load_scaling();
     test_weak_independent_and_threenode();
     test_s1_faults_and_walk();

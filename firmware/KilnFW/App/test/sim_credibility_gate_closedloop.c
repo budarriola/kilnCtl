@@ -454,7 +454,7 @@ static void run_closedloop_replay(const tick_t *ticks, int n, const gain_set_t *
         zcfg.model_k_dc = g_k_dc[z];
         zcfg.model_tau_s = g_tau_s[z];
         zcfg.model_dead_time_s = g_dead_time_s[z];
-        sim_plant_cfg_t pcfg;
+        sim_plant_cfg_t pcfg = {0};
         if (!sim_plant_from_zone_cfg(&zcfg, ambient_c, &pcfg)) { fprintf(stderr, "sim_plant_from_zone_cfg failed\n"); exit(2); }
         kcfg.zone[z].plant = pcfg;
         kcfg.zone[z].radiative_coeff_w_per_k4 = 0.0f;

@@ -29,13 +29,13 @@ extern "C" {
  * See sim_plant_state_t::delay_truncated below -- the fix is not just the
  * larger capacity, it's making any remaining truncation loud rather than
  * silent. */
-/* Host (MSVC) builds get a 512-step ring so 1 s harness steps cover a 360 s
+/* Host builds (anything but ESP-IDF, ESP_PLATFORM undefined) get a 512-step ring so 1 s harness steps cover a 360 s
  * dead time (S1 big-kiln x3 preset); the target firmware build (this file is
  * compiled into CONFIG_KILNCTL_SIM_PLANT) keeps 128 so no RAM is added.
  * Truncation stays loud via sim_plant_state_t::delay_truncated, which tests
  * and drivers must check. */
 #ifndef SIM_PLANT_DELAY_MAX_STEPS
-#if defined(_WIN32)
+#if !defined(ESP_PLATFORM)
 #define SIM_PLANT_DELAY_MAX_STEPS 512
 #else
 #define SIM_PLANT_DELAY_MAX_STEPS 128
@@ -112,7 +112,7 @@ typedef struct {
     /* SIM_NODE_THREE only. Always initialized to ambient_c by
      * sim_plant_reset() regardless of node_model (harmless under
      * SIM_NODE_LEGACY, which never reads them). */
-    float load_c;          /* bulk load node L -- ground truth no real installation can see */
+    float load_c;          /* soak-mass node L (refractory + ware) -- ground truth no real installation can see */
     float sensor_node_c;   /* sensor tip node S, BEFORE the transport delay/lag pipeline below is applied */
 } sim_plant_state_t;
 
@@ -373,8 +373,9 @@ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone);
  * current supply multiplier (state may be NULL: no faults, multiplier 1) are
  * honoured (TC_DETACHED reads ambient + 5% of the element rise, as the plant
  * does; a three-node zone with sensor_tau_s == 0 has a frozen tip node in the
- * plant, which ground truth does NOT model: use sensor_tau_s > 0). "Reading" = what the zone's thermocouple settles to (E for a
- * legacy zone, S for a three-node zone), before sensor_map / noise.
+ * plant, which ground truth does NOT model: use sensor_tau_s > 0).
+ * "Reading" = what the zone's thermocouple settles to (E for a legacy zone,
+ * S for a three-node zone), before sensor_map / noise.
  * ------------------------------------------------------------------------ */
 
 /* Steady-state element and reading temperatures for constant duty[] (Newton
@@ -415,6 +416,39 @@ typedef struct {
                                                * makes the early rise look like gain rather than delay */
     float transport_s[SIM_KILN_MAX_ZONES];
     float tau_dom_s;
+
+    /* ---- Exact, method-independent truth (frequency response) ----
+     * The two-point fields above (tau_iso_s, l_apparent_s, l_raw_s) are a
+     * DIAGNOSTIC of what a 28.3/63.2% step fit sees on this non-FOPDT plant
+     * (l_raw is large and negative); do not gate an identification on them.
+     * The fields below come from the linearised thermal model at the hold:
+     * G_ij(s) = C (sI - A)^-1 B_j * tip filter * e^(-s*delay) (reading i from
+     * duty j), no simulation. "Own loop" = G_ii; "common mode" = the mean
+     * over zones of the reading response to ALL duties moved together.
+     *   k_*          steady gain (own: G_ii(0); common: mean_i sum_j G_ij(0))
+     *   ku_k_*       Ku*K, K times the ultimate gain (phase -180 deg point)
+     *   tu_*_s       ultimate period 2*pi/wu
+     *   tau_u_*, l_u_*  FOPDT matched at wu: tau = sqrt((K*Ku)^2-1)/wu,
+     *                L = (pi - atan(wu*tau))/wu  (NaN if K*Ku < 1)
+     *   phase_wc_rad[i]  unwrapped phase of zone i's response to the common
+     *                input at the common-mode ultimate frequency wc
+     *   k_climb[i]   initial no-loss climb rate per unit duty,
+     *                P_i/(C_e + C_load total) in C/s; tau_climb_* = K/k' */
+    float k_own[SIM_KILN_MAX_ZONES];
+    float ku_k_own[SIM_KILN_MAX_ZONES];
+    float tu_own_s[SIM_KILN_MAX_ZONES];
+    float tau_u_own_s[SIM_KILN_MAX_ZONES];
+    float l_u_own_s[SIM_KILN_MAX_ZONES];
+    float k_common;
+    float ku_k_common;
+    float tu_common_s;
+    float tau_u_common_s;
+    float l_u_common_s;
+    float wc_common_rad_s;
+    float phase_wc_rad[SIM_KILN_MAX_ZONES];
+    float k_climb_c_per_s[SIM_KILN_MAX_ZONES];
+    float tau_climb_own_s[SIM_KILN_MAX_ZONES];
+    float tau_climb_common_s;
 } sim_kiln_linearisation_t;
 
 /* Slowest pole time constant of the whole coupled thermal system at the hold
