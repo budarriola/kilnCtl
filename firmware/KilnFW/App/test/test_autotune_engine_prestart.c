@@ -6962,6 +6962,17 @@ static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
         }
         TEST_CHECK(s_at.step_onset_seen, "a 0.02 C/s ramp is an onset at every measured noise level");
     }
+    /* a 0.008 C/s ramp (0.08 C per sample) is under the old fixed 0.009 but over the derived quantum-level threshold (0.0068) */
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_noise_sigma_c = 0.0f;
+    for (int i = 0; i < 120; i++) {
+        const float v = 25.0f + ((i > 20) ? 0.08f * (float)(i - 20) : 0.0f);
+        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+        s_at.trace_count = (uint16_t)(i + 1);
+        (void)step_settle_check_locked();
+    }
+    TEST_CHECK(s_at.step_onset_seen, "a 0.008 C/s ramp is an onset at quantum-level noise (the threshold is derived, not the old fixed 0.009)");
     /* noise alone (sigma 0.3, 400 samples, no ramp) is never an onset */
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
