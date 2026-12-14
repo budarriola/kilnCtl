@@ -107,6 +107,14 @@ we know it is a large kiln and stop early?" Yes:
   reading above target + margin aborts. In target mode the STEP guard setpoint becomes target + margin,
   not `max_temp_c`. Clamp the `autotune_scale_threshold_c()` ratio to [0.25, 4]. Replace the wrong
   "est max" refusal with the slow-kiln message when the probe tau test fires.
+  *A0a as built (safer readings).* Estimator: `pid_autotune_slow_kiln_update()`, slope sigma from each window's own LS
+  residual (no fixed sigma), threshold = phase budget / 3. Big presets stop at onset + 45-55 min in the sim. "Zero
+  stops" is asserted on every sweep point whose measured tau at 300 C is <= threshold/1.2; small_tau60's measured
+  tau_est is the median over runs (single estimates scatter up to 3x). The 75% projection uses the latest tau_est even
+  before three estimates agree, corrects the LS mid-window slope to the window end, and does nothing without any
+  estimate. A reading above target + margin ends the run with its own "target overrun" message. The probe tau test uses
+  tau_est, else the stored model tau. The provisional-fit `L_raw < -0.05 tau` stop is NOT built here: L_raw arrives with
+  A0b (the stop above is the only tau stop until then).
 
 **A0b, settle, slope and L fixes.**
 - Settle by remaining rise: LS slope over the last max(20% of tau_fit, 10 min) times tau_fit is at most
@@ -571,7 +579,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 |---|---|---|---|
 | S1 | **implemented** (`C:\wt\wps1_6d7g8h`): plant, presets, linearisation | land on dev | as built |
 | S1b (implemented; the FULL run `KILN_SIM_FULL=1` is manual, opt-in) | size generator + small-kiln presets (section 7.1) | generator points hit tau_dom = size x 3 h within 2% at every size; A0 presets hit their tau at 300 C within 2%; soak mass within 40 C of the reading | swap the area/volume exponents -> tau test fails |
-| A0a (must add the small_tau30/60 pwr0p7/pwr1p5 and small_tau15_b20 / small_tau30_b50 variants it relies on to its default set, or run them itself) | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
+| A0a **(implemented)** (must add the small_tau30/60 pwr0p7/pwr1p5 and small_tau15_b20 / small_tau30_b50 variants it relies on to its default set, or run them itself) | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |

@@ -6310,6 +6310,166 @@ static void test_probe_done_computes_identify_duty_and_rewinds_to_settling(void)
               "probe_k_rough must be a plausible estimate of the true K=41, not garbage");
 }
 
+// ---------------------------------------------------------------------------
+// A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln stop, target-mode 75% checkpoint, overrun abort,
+// target-mode guard setpoint, scale clamp, probe fast-path test. Synthetic exponential traces fed one sample
+// at a time to the real per-sample seam, like the settle-detector tests above.
+// ---------------------------------------------------------------------------
+static char *autotune_engine_read_source(void);
+static int a0a_feed_exponential(float baseline_c, float k_total_c, float tau_s, int n_max, bool target_mode,
+                                float target_c, int *checkpoint_n)
+{
+    for (int n = 1; n <= n_max; n++) {
+        float t_s = (float)((n - 1) * (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+        float v = baseline_c + k_total_c * (1.0f - expf(-t_s / tau_s));
+        s_at.zone_trace[0][n - 1] = (int16_t)lroundf(v * 10.0f);
+        s_at.trace_count = (uint16_t)n;
+        s_at.actual_c = v;
+        s_at.actual_valid = true;
+        s_at.elapsed_s = (uint32_t)t_s;
+        if (n == 8) {
+            s_at.step_onset_seen = true;
+            s_at.step_onset_trace_count = 8;
+        }
+        if (target_mode && checkpoint_n && !*checkpoint_n && (v - baseline_c) >= 0.75f * (target_c - baseline_c)) {
+            *checkpoint_n = n;
+        }
+        if (autotune_slow_kiln_check_locked()) return n;
+    }
+    return 0;
+}
+
+static void a0a_start_run(void)
+{
+    reset_owner_recorder();
+    start_stepping_run(/*max_temp_c=*/0.0f, /*step_duty=*/1.0f);
+    s_at.zone_baseline_c[0] = 25.0f;
+    s_at.zone_baseline_valid[0] = true;
+}
+
+static void test_a0a_big_kiln_is_stopped_with_relays_off_and_the_message(void)
+{
+    TEST_SECTION("A0a: a 6 h kiln step is stopped by onset + 75 min, relays off, slow-kiln message");
+    a0a_start_run();
+    int stop_n = a0a_feed_exponential(25.0f, 2000.0f, 21600.0f, 1000, false, 0.0f, NULL);
+    TEST_CHECK(stop_n > 0, "the slow-kiln stop fires on a tau = 6 h plant");
+    TEST_CHECK(stop_n > 0 && stop_n <= 8 + 75 * 60 / (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, "...by onset + 75 min");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "state is ABORTED");
+    TEST_CHECK(strstr(s_at.abort_reason, "kiln too slow for a one-zone test (time constant about") != NULL &&
+                   strstr(s_at.abort_reason, "use the all-zones autotune") != NULL,
+               "the abort reason is the slow-kiln message");
+    TEST_CHECK(strstr(s_at.abort_reason, "about 6.") != NULL || strstr(s_at.abort_reason, "about 5.") != NULL,
+               "the message names the measured time constant in hours (about 6 h)");
+    TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason), "the message fits its 96-byte buffer");
+    TEST_CHECK(s_release_calls == 1, "relays released (force_relays_off) exactly once");
+}
+
+static void test_a0a_small_kiln_is_never_stopped(void)
+{
+    TEST_SECTION("A0a: a 40 min kiln step is never stopped over 3 h");
+    a0a_start_run();
+    int stop_n = a0a_feed_exponential(25.0f, 300.0f, 2400.0f, 1080, false, 0.0f, NULL);
+    TEST_CHECK(stop_n == 0, "no slow-kiln stop on a tau = 40 min plant");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "still STEPPING");
+    TEST_CHECK(s_at.slow_kiln.estimates > 3, "estimates were taken");
+    TEST_CHECK(s_at.slow_kiln.tau_est_s > 0.0f || s_at.slow_kiln.estimates > 0, "the estimator ran");
+}
+
+static void test_a0a_target_checkpoint_projects_an_overrun(void)
+{
+    TEST_SECTION("A0a: target mode, the 75% checkpoint projects T_inf = T + slope * tau_est and stops on an overrun");
+    int cp = 0;
+    a0a_start_run();
+    s_at.target_mode = true;
+    s_at.probe_phase = false;
+    s_at.target_c = 325.0f;
+    int stop_n = a0a_feed_exponential(25.0f, 400.0f, 3000.0f, 1000, true, 325.0f, &cp); /* asymptote 425 C vs target 325 */
+    TEST_CHECK(cp > 0 && stop_n == cp, "stops at the 75% checkpoint, no earlier or later");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow") != NULL,
+               "same slow-kiln message");
+    TEST_CHECK(s_at.step_checkpoint_done, "checkpoint latched");
+
+    a0a_start_run();
+    s_at.target_mode = true;
+    s_at.probe_phase = false;
+    s_at.target_c = 325.0f;
+    cp = 0;
+    stop_n = a0a_feed_exponential(25.0f, 300.0f, 3000.0f, 1000, true, 325.0f, &cp); /* asymptote = target */
+    TEST_CHECK(cp > 0 && stop_n == 0, "an on-target plant is not stopped at the checkpoint");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "still STEPPING after the checkpoint");
+    TEST_CHECK(s_at.step_checkpoint_done, "checkpoint was evaluated");
+
+    /* a small, fast kiln (tau 15 min) heading exactly to target must not be projected into an overrun */
+    a0a_start_run();
+    s_at.target_mode = true;
+    s_at.probe_phase = false;
+    s_at.target_c = 325.0f;
+    cp = 0;
+    stop_n = a0a_feed_exponential(25.0f, 300.0f, 900.0f, 600, true, 325.0f, &cp);
+    TEST_CHECK(stop_n == 0, "no false projection abort on a tau = 15 min plant that lands on target");
+}
+
+static void test_a0a_target_overrun_reading_aborts(void)
+{
+    TEST_SECTION("A0a: target mode, a reading above target + margin aborts at once; margin = max(10 C, 5% of the rise)");
+    TEST_CHECK_NEAR(autotune_target_margin_c(100.0f), 10.0f, 1e-4f, "margin floor 10 C");
+    TEST_CHECK_NEAR(autotune_target_margin_c(400.0f), 20.0f, 1e-4f, "margin 5% of a 400 C rise");
+    a0a_start_run();
+    s_at.target_mode = true;
+    s_at.probe_phase = false;
+    s_at.target_c = 425.0f; /* rise 400, margin 20 */
+    s_at.actual_valid = true;
+    s_at.actual_c = 444.0f;
+    TEST_CHECK(!autotune_target_overrun_check_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
+               "inside the margin: keeps running");
+    s_at.actual_c = 446.0f;
+    TEST_CHECK(autotune_target_overrun_check_locked(), "above target + margin: aborts");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "target overrun") != NULL,
+               "ABORTED with the overrun reason");
+    TEST_CHECK(s_release_calls == 1, "relays released");
+    a0a_start_run();
+    s_at.target_mode = false;
+    s_at.target_c = 425.0f;
+    s_at.actual_valid = true;
+    s_at.actual_c = 900.0f;
+    TEST_CHECK(!autotune_target_overrun_check_locked(), "a plain duty step has no target to overrun");
+}
+
+static void test_a0a_guard_setpoint_and_scale_clamp(void)
+{
+    TEST_SECTION("A0a: target-mode STEP guard setpoint is target + margin; scale ratio clamped to [0.25, 4]");
+    TEST_CHECK_NEAR(autotune_step_guard_setpoint_c(25.0f, 125.0f, true), 135.0f, 1e-4f, "target + 10 C margin");
+    TEST_CHECK_NEAR(autotune_step_guard_setpoint_c(25.0f, 425.0f, true), 445.0f, 1e-4f, "target + 5% margin");
+    TEST_CHECK(isnan(autotune_step_guard_setpoint_c(25.0f, 125.0f, false)), "plain step keeps the ceiling fallback");
+    char *text = autotune_engine_read_source();
+    if (!text) {
+        TEST_CHECK(false, "could not read autotune_engine.c");
+    } else {
+        TEST_CHECK(strstr(text, "autotune_step_guard_setpoint_c(s_at.zone_baseline_c[s_at.zone_index]") != NULL,
+                   "the tick feeds the guard the target-mode setpoint");
+        free(text);
+    }
+    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 1.0e6f), 20.0f, 1e-3f, "ratio clamped at 4");
+    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 0.001f), 1.25f, 1e-4f, "ratio clamped at 0.25");
+    TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, AUTOTUNE_REFERENCE_K_C_PER_DUTY * 2.0f), 10.0f, 1e-3f,
+                    "in range, unchanged");
+}
+
+static void test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message(void)
+{
+    TEST_SECTION("A0a: a probe tau under a tenth of the expected tau replaces the unreachable 'est max' refusal");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    write_synthetic_fopdt_trace_for_zone(0, 30.0f, 5.0f, 200.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
+    s_at.target_c = 45.0f;
+    s_at.slow_kiln.tau_est_s = 7200.0f; /* a 2 h estimate against a 200 s probe fit */
+    handle_probe_done_locked();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow") != NULL,
+               "slow-kiln message");
+    TEST_CHECK(strstr(s_at.abort_reason, "unreachable") == NULL, "not the wrong 'est max' refusal");
+    TEST_CHECK(strstr(s_at.abort_reason, "about 2.0 h") != NULL, "names the expected tau (2.0 h)");
+}
+
 static void test_probe_done_refuses_unreachable_target(void)
 {
     TEST_SECTION("handle_probe_done_locked() -- refuses (does not silently clamp) a target the zone "
@@ -8044,6 +8204,12 @@ void run_test_autotune_engine_prestart(void)
     test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_converge();
     test_finalize_fit_skips_a_valid_fit_with_out_of_range_gain();
     test_finalize_fit_persists_nothing_on_an_invalid_direct_fit();
+    test_a0a_big_kiln_is_stopped_with_relays_off_and_the_message();
+    test_a0a_small_kiln_is_never_stopped();
+    test_a0a_target_checkpoint_projects_an_overrun();
+    test_a0a_target_overrun_reading_aborts();
+    test_a0a_guard_setpoint_and_scale_clamp();
+    test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message();
     test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted();
     test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau();
     test_settle_detector_never_fires_on_a_perfectly_flat_trace();

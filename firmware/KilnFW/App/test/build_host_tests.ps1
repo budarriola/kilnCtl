@@ -67,6 +67,7 @@ try {
         (Join-Path $testDir "test_pid_fuzzy.c"),
         (Join-Path $testDir "test_pid_fuzzy_confidence.c"),
         (Join-Path $testDir "test_sim_kiln.c"),
+        (Join-Path $testDir "test_autotune_slow_kiln.c"),
         (Join-Path $testDir "test_sim_plant_three_node.c"),
         (Join-Path $testDir "test_ota_auth.c"),
         (Join-Path $testDir "test_login_backoff.c"),

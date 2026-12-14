@@ -611,6 +611,8 @@ extern const char *AT_TAG;
  * positive gain) only ever shrinks the threshold toward zero, it can never
  * blow it up or crash. */
 #define AUTOTUNE_REFERENCE_K_C_PER_DUTY 41.7f
+#define AUTOTUNE_SCALE_RATIO_MIN 0.25f /* A0a clamp of autotune_scale_threshold_c()'s ratio */
+#define AUTOTUNE_SCALE_RATIO_MAX 4.0f
 
 
 /* ---- threshold scaling (autotune_engine_guard.c) -- shared by the tick
@@ -831,6 +833,10 @@ typedef struct {
      * zone_baseline_c, is the right reference for "can this zone reach
      * max_temp_c at all". */
     float    step_ambient_c;
+    /* A0a (AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln tau estimator state and the target-mode 75%
+     * checkpoint latch. Reset at every SETTLING->STEPPING transition (s_at lives in PSRAM). */
+    slow_kiln_state_t slow_kiln;
+    bool     step_checkpoint_done;
 
     fopdt_model_t    model;
     autotune_gains_t proposed_gains;
@@ -915,6 +921,14 @@ void autotune_dispatch_coupling_persist(coupling_persist_job_t *job);
  * target-mode probe handling (autotune_engine_step_identify.c) -- called
  * from the tick loop (autotune_engine.c). */
 float autotune_step_guard_sanity_rate(float configured_rate_c_per_min, float step_duty);
+/* A0a: target-mode overrun margin, max(10 C, 5% of the rise), and the STEP guard setpoint it implies. */
+float autotune_target_margin_c(float rise_c);
+float autotune_step_guard_setpoint_c(float baseline_c, float target_c, bool target_mode);
+/* A0a: slow-kiln phase budget / 3 (the stop threshold), the message abort, and the per-sample / per-tick checks. */
+float autotune_slow_kiln_threshold_s(void);
+void autotune_abort_slow_kiln_locked(float tau_s);
+bool autotune_slow_kiln_check_locked(void);   /* per recorded STEPPING sample; true = aborted */
+bool autotune_target_overrun_check_locked(void); /* every tick; true = aborted */
 void autotune_finalize_fit(void);
 void handle_probe_done_locked(void);
 void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone);

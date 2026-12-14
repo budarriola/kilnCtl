@@ -27,7 +27,12 @@ float autotune_scale_threshold_c(float base_c, float probe_k_rough)
     if (!(probe_k_rough > 0.0f)) {
         return base_c;
     }
-    return base_c * (probe_k_rough / AUTOTUNE_REFERENCE_K_C_PER_DUTY);
+    /* A0a: the ratio is clamped so a huge or tiny gain (big kilns, x24 unclamped) cannot push a
+     * threshold arbitrarily far from its designed value. */
+    float ratio = probe_k_rough / AUTOTUNE_REFERENCE_K_C_PER_DUTY;
+    if (ratio < AUTOTUNE_SCALE_RATIO_MIN) ratio = AUTOTUNE_SCALE_RATIO_MIN;
+    if (ratio > AUTOTUNE_SCALE_RATIO_MAX) ratio = AUTOTUNE_SCALE_RATIO_MAX;
+    return base_c * ratio;
 }
 
 bool state_is_running(autotune_engine_state_t s)

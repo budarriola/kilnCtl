@@ -383,6 +383,11 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         }
     }
 
+    /* A0a: target mode, a reading above target + margin ends the run at once. */
+    if (autotune_target_overrun_check_locked()) {
+        return;
+    }
+
     /* Review blocker 4's own fix, see autotune_step_guard_sanity_rate()'s
      * comment -- a per-tick LOCAL copy of s_at.guard_cfg, same pattern as
      * profile_executor.c's guard_cfg_this_tick: the zone's own stored
@@ -514,6 +519,9 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                           ? s_at.relay_setpoint_c
                           : (s_at.state == AUTOTUNE_ENGINE_SETTLING)
                                 ? raw_c
+                          : (s_at.target_mode && s_at.zone_baseline_valid[s_at.zone_index])
+                                ? autotune_step_guard_setpoint_c(s_at.zone_baseline_c[s_at.zone_index],
+                                                                 s_at.target_c, true) /* A0a: target + margin */
                           : (s_at.guard_cfg.max_temp_c > 0.0f ? s_at.guard_cfg.max_temp_c
                                                                : raw_c + step_test_guard_headroom_c),
         /* STEP has no real setpoint at any state -- setpoint_c above is
@@ -709,6 +717,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.step_below_death_floor_ticks = 0u;
             s_at.probe_last_k_c_per_duty = 0.0f;
             s_at.probe_stable_checks = 0u;
+            memset(&s_at.slow_kiln, 0, sizeof(s_at.slow_kiln));
+            s_at.step_checkpoint_done = false;
             s_at.step_ambient_c = ambient_c_now;
             heater_output_reset(&s_at.heater_state);
             ESP_LOGI(AT_TAG, "autotune zone %u: settled at %.1fC, stepping duty to %.2f", s_at.zone_index,
@@ -751,6 +761,9 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
              * evaluated while probing; the identify phase is unaffected --
              * probe_gain_converged_locked() is not even called for it, so
              * its dwell counters never advance on real identification data. */
+            if (autotune_slow_kiln_check_locked()) {
+                return;
+            }
             bool probe_converged = probing && probe_gain_converged_locked();
             if (step_settle_check_locked() || probe_converged) {
                 s_at.step_settled = true;

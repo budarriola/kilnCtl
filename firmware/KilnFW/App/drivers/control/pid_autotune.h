@@ -454,6 +454,35 @@ typedef struct {
  * as a firing that will not hold a cone. */
 autotune_rga_t pid_autotune_rga(const float *k, const bool *k_valid, int n);
 
+/* ---- A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): slow-kiln tau estimator ----
+ * Pure, no allocation. Works directly on the engine's packed trace (0.1 degC int16, one sample per
+ * period_s). After response onset it waits out the fast path (15 min), then every 5 min takes the LS
+ * slope of two adjacent windows of W = max(10 min, 60 samples): tau_est = W / ln(s_old / s_new). The
+ * slope noise comes from each window's own LS residual (no fixed sigma). A kiln counts as slow when
+ * the 1-sigma LOWER bound of tau_est exceeds threshold_s on three consecutive estimates. A flat or
+ * plateaued new window (slope under 4 sigma) is never "slow". */
+#define SLOW_KILN_AGREE_COUNT 3u
+typedef struct {
+    uint32_t next_eval_n;  /* trace count at which the next estimate is due; 0 = not armed yet */
+    uint8_t  agree;        /* consecutive estimates with lower bound above the threshold */
+    uint8_t  estimates;    /* estimates taken (saturating) */
+    float    tau_est_s;    /* latest estimate, capped at SLOW_KILN_TAU_CAP_S; 0 = none yet */
+    float    tau_lower_s;  /* latest 1-sigma lower bound */
+} slow_kiln_state_t;
+#define SLOW_KILN_TAU_CAP_S 3.6e5f /* 100 h: a flat slope reports this, never inf/NaN */
+
+/* The stop threshold: a third of the phase budget (80 min at the 4 h budget). */
+float pid_autotune_slow_kiln_threshold_s(float phase_budget_s);
+
+/* Call once per newly recorded sample (n = trace count including it, onset_n = trace count at response
+ * onset). Returns true when the slow-kiln stop has fired (the caller aborts). invalid is the trace's
+ * invalid-sample sentinel. */
+bool pid_autotune_slow_kiln_update(slow_kiln_state_t *st, const int16_t *dc, uint32_t n, uint32_t onset_n,
+                                   uint32_t period_s, int16_t invalid, float threshold_s);
+/* LS slope (degC/s) of the last window_n samples ending at trace count n; false if too short or invalid. */
+bool pid_autotune_ls_slope(const int16_t *dc, uint32_t n, uint32_t window_n, uint32_t period_s, int16_t invalid,
+                           float *slope_c_per_s);
+
 #ifdef __cplusplus
 }
 #endif

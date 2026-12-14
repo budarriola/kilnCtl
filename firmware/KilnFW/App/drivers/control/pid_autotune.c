@@ -1096,3 +1096,94 @@ bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_
     return true;
 #undef RELAY_MODEL_REFUSE
 }
+
+/* ---- A0a slow-kiln estimator (see pid_autotune.h) ---- */
+typedef struct { double slope_per_sample; double sigma_per_sample; bool ok; } ls_window_t;
+
+static ls_window_t ls_window(const int16_t *dc, uint32_t first, uint32_t w, int16_t invalid)
+{
+    ls_window_t r = {0.0, 0.0, false};
+    if (w < 3u) return r;
+    double sy = 0.0, sxy = 0.0, syy = 0.0;
+    const double y0 = (double)dc[first] / 10.0;
+    for (uint32_t i = 0; i < w; i++) {
+        if (dc[first + i] == invalid) return r;
+        const double y = (double)dc[first + i] / 10.0 - y0;
+        sy += y;
+        sxy += (double)i * y;
+        syy += y * y;
+    }
+    const double wn = (double)w;
+    const double xm = (wn - 1.0) / 2.0;
+    const double sxx = wn * (wn * wn - 1.0) / 12.0;
+    const double cxy = sxy - xm * sy;
+    const double cyy = syy - sy * sy / wn;
+    double ss = cyy - cxy * cxy / sxx;
+    if (ss < 0.0) ss = 0.0;
+    double sig = sqrt(ss / (wn - 2.0));
+    const double quant = 0.1 / 3.4641016; /* the trace's own 0.1 degC resolution: sigma floor */
+    if (sig < quant) sig = quant;
+    r.slope_per_sample = cxy / sxx;
+    r.sigma_per_sample = sig / sqrt(sxx);
+    r.ok = true;
+    return r;
+}
+
+float pid_autotune_slow_kiln_threshold_s(float phase_budget_s)
+{
+    return phase_budget_s / 3.0f;
+}
+
+bool pid_autotune_ls_slope(const int16_t *dc, uint32_t n, uint32_t window_n, uint32_t period_s, int16_t invalid,
+                           float *slope_c_per_s)
+{
+    if (!dc || !slope_c_per_s || window_n < 3u || n < window_n || period_s == 0u) return false;
+    ls_window_t w = ls_window(dc, n - window_n, window_n, invalid);
+    if (!w.ok) return false;
+    *slope_c_per_s = (float)(w.slope_per_sample / (double)period_s);
+    return true;
+}
+
+bool pid_autotune_slow_kiln_update(slow_kiln_state_t *st, const int16_t *dc, uint32_t n, uint32_t onset_n,
+                                   uint32_t period_s, int16_t invalid, float threshold_s)
+{
+    if (!st || !dc || period_s == 0u || !(threshold_s > 0.0f) || onset_n == 0u) return false;
+    uint32_t w = (600u + period_s - 1u) / period_s;
+    if (w < 60u) w = 60u;
+    const uint32_t wait_n = (900u + period_s - 1u) / period_s;
+    const uint32_t step_n = (300u + period_s - 1u) / period_s;
+    if (st->next_eval_n == 0u) st->next_eval_n = onset_n + wait_n + 2u * w;
+    if (n < st->next_eval_n) return false;
+    st->next_eval_n = n + step_n;
+    ls_window_t so = ls_window(dc, n - 2u * w, w, invalid);
+    ls_window_t sn = ls_window(dc, n - w, w, invalid);
+    if (st->estimates < UINT8_MAX) st->estimates++;
+    if (!so.ok || !sn.ok || !(sn.slope_per_sample > 4.0 * sn.sigma_per_sample)) {
+        st->agree = 0u; /* plateaued or unreadable: not slow */
+        st->tau_est_s = 0.0f;
+        return false;
+    }
+    const double wsec = (double)w * (double)period_s;
+    double l = 0.0, lu = 1e30;
+    if (so.slope_per_sample > 0.0) {
+        l = log(so.slope_per_sample / sn.slope_per_sample);
+        const double a = so.sigma_per_sample / so.slope_per_sample;
+        const double b = sn.sigma_per_sample / sn.slope_per_sample;
+        lu = l + sqrt(a * a + b * b);
+    } else {
+        l = -1.0; /* old window not rising at all: slope grew, so no decay seen */
+        lu = -1.0;
+    }
+    double tau = (l > 0.0) ? wsec / l : (double)SLOW_KILN_TAU_CAP_S;
+    double lower = (lu > 0.0) ? wsec / lu : (double)SLOW_KILN_TAU_CAP_S;
+    if (tau > (double)SLOW_KILN_TAU_CAP_S) tau = (double)SLOW_KILN_TAU_CAP_S;
+    if (lower > (double)SLOW_KILN_TAU_CAP_S) lower = (double)SLOW_KILN_TAU_CAP_S;
+    st->tau_est_s = (float)tau;
+    st->tau_lower_s = (float)lower;
+    if (lower > (double)threshold_s) {
+        if (st->agree < UINT8_MAX) st->agree++;
+    } else {
+        st->agree = 0u;
+    }
+    return st->agree >= SLOW_KILN_AGREE_COUNT;
+}
