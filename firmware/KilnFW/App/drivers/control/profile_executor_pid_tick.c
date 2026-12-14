@@ -109,6 +109,11 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * "only while an active ramp is actually advancing" -- explicit
          * rather than implicit in one arm's arithmetic. */
         float ff_rate = s_exec.target_rate_c_per_s;
+        /* C3: K/tau at this zone's commanded setpoint (loss-model zones only), BEFORE the taper and the feedforward
+         * read them, so one tick uses one K/tau throughout. (profile_executor.c also refreshes every active zone
+         * once ahead of the control pass, so the coupled solve sees neighbours at the same instant; this call is
+         * idempotent and keeps direct callers of this function consistent.) */
+        zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(z, zi));
         /* ROADMAP.md M15 B4: pretaper rate captured before the taper below
          * can touch it -- read-only, see zone_duty_breakdown_t's comment. */
         z->duty_breakdown.ff_rate_pretaper_c_per_s = ff_rate;
@@ -132,7 +137,6 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * rate() just above -- the feedforward's hold term is computed
          * against THIS zone's own commanded setpoint, not the shared
          * destination every zone used to share unconditionally. */
-        zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(z, zi)); /* C3: K at the setpoint, loss-model zones only */
         float u_ff = zone_feedforward(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, &ff_hold);
         /* Opus review, blocker 2: the coupled system's MEMBERSHIP (which
          * zones are in it, or whether this zone qualifies at all) can change

@@ -24,6 +24,7 @@
 
 #include "test_common.h"
 #include "sim_firing_eval.h"
+#include "../drivers/control/profile_executor_internal.h" /* s_exec (the real one sim_firing_eval.c defines) */
 #include "sim_kiln_presets.h"
 #include "sim_measured_zone_constants.h"
 #include "../drivers/control/zone_coupling_solve.h"
@@ -941,6 +942,165 @@ static void test_c3_loss_model_ff_at_600(void)
     c3_ff_case("big_rad60");
 }
 
+// ---- C3 review fix 3: non-circular accuracy ------------------------------------------------------------------------
+// The plumbing test above fits the loss model from the plant's own two-term law, so it can only prove wiring. These
+// tests fit alpha/beta from NOISY hold duties at two temperatures and evaluate the production zone_cfg_model_at() at
+// other temperatures (including above the fitted range, up to max_temp_c), and against a plant whose loss law is NOT
+// two-term (an added T^3 term). Errors are in the hold duty (T - amb) / K the model implies vs the truth.
+typedef struct {
+    const sim_kiln_cfg_t *plant;
+    double amb;
+    double cubic_g; /* 0: the plant's own law; else add g * (T_K^3 - amb_K^3) (non two-term) */
+} c3_truth_t;
+
+static double c3_truth_u(const c3_truth_t *t, double T)
+{
+    double u = (double)slt_truth_u_hold(t->plant, (float)T);
+    if (t->cubic_g != 0.0) {
+        const double tk = T + 273.15, ak = t->amb + 273.15;
+        u += t->cubic_g * (tk * tk * tk - ak * ak * ak);
+    }
+    return u;
+}
+
+/* Fit from (t1, u1*(1+n1)) and (t2, u2*(1+n2)), store with K at t2, return the signed relative duty error at t_eval. */
+static double c3_acc_err(const c3_truth_t *t, double t1, double t2, double n1, double n2, double t_eval, double max_temp_c)
+{
+    const double amb = t->amb;
+    const double u1 = c3_truth_u(t, t1) * (1.0 + n1), u2 = c3_truth_u(t, t2) * (1.0 + n2);
+    const double d1 = t1 - amb, d2 = t2 - amb, q1 = slt_q(t1, amb), q2 = slt_q(t2, amb);
+    const double det = d1 * q2 - d2 * q1;
+    const double alpha = (u1 * q2 - u2 * q1) / det, beta = (d1 * u2 - d2 * u1) / det;
+    zone_cfg_t zc;
+    memset(&zc, 0, sizeof(zc));
+    zc.model_k_dc = (float)(d2 / u2); zc.model_tau_s = 3000.0f; zc.model_dead_time_s = 60.0f;
+    zc.model_fit_temp_c = (float)t2; zc.model_fit_ambient_c = (float)amb;
+    zc.max_temp_c = (float)max_temp_c;
+    zc.loss_source = 1; zc.loss_alpha = (float)alpha; zc.loss_beta = (float)beta;
+    zc.loss_t_amb_c = (float)amb; zc.loss_t_lo_c = (float)t1; zc.loss_t_hi_c = (float)t2;
+    if (!zone_loss_params_valid(zc.loss_source, zc.loss_alpha, zc.loss_beta, zc.loss_t_amb_c, zc.loss_t_lo_c, zc.loss_t_hi_c)) {
+        return 1e9;
+    }
+    float k = 0, tau = 0, dt = 0;
+    zone_cfg_model_at(&zc, (float)t_eval, &k, &tau, &dt);
+    const double u_pred = (t_eval - amb) / (double)k, u_true = c3_truth_u(t, t_eval);
+    return (u_pred - u_true) / u_true;
+}
+
+static double c3_worst_err(const c3_truth_t *t, double t1, double t2, double noise, double t_eval, double max_temp_c)
+{
+    const double sg[4][2] = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+    double worst = 0.0;
+    for (int i = 0; i < (noise > 0.0 ? 4 : 1); i++) {
+        const double e = c3_acc_err(t, t1, t2, sg[i][0] * noise, sg[i][1] * noise, t_eval, max_temp_c);
+        if (fabs(e) > fabs(worst)) worst = e;
+    }
+    return worst;
+}
+
+static void test_c3_noncircular_accuracy(void)
+{
+    TEST_SECTION("C3: noisy (+-2%) two-point fit evaluated at a third temperature, and extrapolation above the fit");
+    static const char *presets[] = { "big_rad30", "big_rad60" };
+    /* Measured worst case over the four +-2% sign combinations (this run printed them); bound = measured + margin. */
+    static const double bound_far[] = { 0.07, 0.08 };      /* fit 829/1105, eval 600  */
+    static const double bound_close[] = { 0.15, 0.18 };      /* fit 900/1000, eval 600  */
+    static const double bound_extrap[] = { 0.10, 0.09 };    /* fit 750/1000, eval 1250 (max_temp 1300): extrapolated */
+    for (int pi = 0; pi < 2; pi++) {
+        sim_kiln_cfg_t plant;
+        TEST_CHECK(sim_kiln_preset_by_name(presets[pi], &plant), "preset exists");
+        plant.zone_count = 1;
+        const c3_truth_t t = { &plant, (double)plant.zone[0].plant.ambient_c, 0.0 };
+        const double e0 = c3_worst_err(&t, 829.0, 1105.0, 0.0, 600.0, 1300.0);
+        const double e_far = c3_worst_err(&t, 829.0, 1105.0, 0.02, 600.0, 1300.0);
+        const double e_close = c3_worst_err(&t, 900.0, 1000.0, 0.02, 600.0, 1300.0);
+        const double e_ext = c3_worst_err(&t, 750.0, 1000.0, 0.02, 1250.0, 1300.0);
+        const double e_ext0 = c3_worst_err(&t, 750.0, 1000.0, 0.0, 1250.0, 1300.0);
+        const double e_clamp = c3_worst_err(&t, 750.0, 1000.0, 0.0, 1250.0, 1100.0); /* eval above max_temp_c: clamped */
+        printf("  C3 accuracy %s: noise-free 829/1105 @600 %+.1f%%; +-2%% far 829/1105 @600 %+.1f%%; close 900/1000 @600 %+.1f%%; "
+               "extrapolated 750/1000 @1250 %+.1f%% (noise-free %+.1f%%); clamped at max_temp 1100 %+.1f%%\n",
+               presets[pi], 100.0 * e0, 100.0 * e_far, 100.0 * e_close, 100.0 * e_ext, 100.0 * e_ext0, 100.0 * e_clamp);
+        TEST_CHECK(fabs(e0) < 0.02, "noise-free two-point fit of the plant's own law: <2% at a third temperature");
+        TEST_CHECK(fabs(e_far) < bound_far[pi], "+-2% noise, far-apart fit points: bounded error at 600 C");
+        TEST_CHECK(fabs(e_close) < bound_close[pi], "+-2% noise, close fit points: the (larger) bounded error at 600 C");
+        TEST_CHECK(fabs(e_ext) < bound_extrap[pi], "extrapolation above the fitted range (no single-K fallback): bounded error");
+    }
+}
+
+static void test_c3_non_two_term_plant(void)
+{
+    TEST_SECTION("C3: a plant whose loss law is NOT two-term (extra T^3 term, 40% of the duty at 1105 C): model error reported");
+    for (int pi = 0; pi < 2; pi++) {
+        const char *name = pi == 0 ? "big_rad30" : "big_rad60";
+        sim_kiln_cfg_t plant;
+        TEST_CHECK(sim_kiln_preset_by_name(name, &plant), "preset exists");
+        plant.zone_count = 1;
+        c3_truth_t t = { &plant, (double)plant.zone[0].plant.ambient_c, 0.0 };
+        const double tk = 1105.0 + 273.15, ak = t.amb + 273.15;
+        t.cubic_g = 0.40 * c3_truth_u(&t, 1105.0) / (tk * tk * tk - ak * ak * ak);
+        const double e600 = c3_worst_err(&t, 829.0, 1105.0, 0.0, 600.0, 1300.0);
+        const double e300 = c3_worst_err(&t, 829.0, 1105.0, 0.0, 300.0, 1300.0);
+        const double e1250 = c3_worst_err(&t, 750.0, 1000.0, 0.0, 1250.0, 1300.0);
+        printf("  C3 non-two-term %s: fit 829/1105 -> 600 C %+.1f%%, 300 C %+.1f%%; fit 750/1000 -> 1250 C %+.1f%%\n", name,
+               100.0 * e600, 100.0 * e300, 100.0 * e1250);
+        TEST_CHECK(fabs(e600) < 0.05 && fabs(e300) < 0.12, "T^3 plant: error at 600 C / 300 C bounded (reported above)");
+        TEST_CHECK(fabs(e1250) < 0.05, "T^3 plant: extrapolated error at 1250 C bounded (reported above)");
+    }
+}
+
+// C3 review fix 7: zone_load_model() evaluates the model at actual_c, so for a loss-model zone the evaluated K moves with the
+// reading. Its "model changed" verdict (which triggers a bumpless re-seed on a config reload) must compare the STORED
+// parameters, not that evaluated K.
+static void test_c3_load_model_change_is_about_stored_parameters(void)
+{
+    TEST_SECTION("C3: zone_load_model -- a config reload at another temperature is not a model change; a stored parameter change is");
+    memset(&s_exec, 0, sizeof(s_exec));
+    zone_cfg_t zc;
+    memset(&zc, 0, sizeof(zc));
+    zc.model_k_dc = 1500.0f; zc.model_tau_s = 3000.0f; zc.model_dead_time_s = 60.0f;
+    zc.model_fit_temp_c = 800.0f; zc.model_fit_ambient_c = 20.0f; zc.max_temp_c = 1300.0f;
+    zc.loss_source = 1; zc.loss_alpha = 4.0e-4f; zc.loss_beta = 1.5e-13f;
+    zc.loss_t_amb_c = 20.0f; zc.loss_t_lo_c = 300.0f; zc.loss_t_hi_c = 1000.0f;
+    sfe_fake_zone_cfg_set(0, &zc);
+    s_exec.zones[0].actual_c = 300.0f;
+    TEST_CHECK(zone_load_model(0), "first load: feedforward switches on (a change)");
+    const float k_cold = s_exec.zones[0].ff_k_dc;
+    s_exec.zones[0].actual_c = 900.0f;
+    TEST_CHECK(!zone_load_model(0), "reload with the same stored model at a different reading: NOT a change");
+    TEST_CHECK(fabsf(s_exec.zones[0].ff_k_dc - k_cold) > 0.2f * k_cold, "setup: the evaluated K did move with the reading");
+    zc.loss_alpha = 4.4e-4f;
+    sfe_fake_zone_cfg_set(0, &zc);
+    TEST_CHECK(zone_load_model(0), "a changed stored loss parameter IS a change");
+    zc.model_k_dc = 1400.0f;
+    sfe_fake_zone_cfg_set(0, &zc);
+    TEST_CHECK(zone_load_model(0), "a changed stored single K IS a change");
+    sfe_fake_zone_cfg_clear();
+}
+
+// C3 review fix 7: the K/tau refresh must run before the taper and the feedforward read them, and once for every zone
+// before any zone's tick (neighbours in the coupled solve). Both are about call ORDER inside the tick, so pin the source.
+static void test_c3_refresh_precedes_taper_and_zone_pass(void)
+{
+    TEST_SECTION("C3: zone_refresh_ff_model_at runs before zone_taper_climb_rate (tick) and before the control pass (executor)");
+    char *p1 = test_resolve_from_here(__FILE__, "../drivers/control/profile_executor_pid_tick.c");
+    char *p2 = test_resolve_from_here(__FILE__, "../drivers/control/profile_executor.c");
+    TEST_CHECK(p1 && p2, "resolve sources");
+    static char a[600000], b[600000];
+    size_t na = 0, nb = 0;
+    FILE *f = p1 ? fopen(p1, "rb") : NULL;
+    if (f) { na = fread(a, 1, sizeof(a) - 1, f); fclose(f); }
+    f = p2 ? fopen(p2, "rb") : NULL;
+    if (f) { nb = fread(b, 1, sizeof(b) - 1, f); fclose(f); }
+    free(p1); free(p2);
+    a[na] = '\0'; b[nb] = '\0';
+    const char *r1 = strstr(a, "zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(z, zi));");
+    const char *t1 = strstr(a, "ff_rate = zone_taper_climb_rate(");
+    TEST_CHECK(r1 && t1 && r1 < t1, "pid tick: the refresh comes before the taper call");
+    const char *r2 = strstr(b, "zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(&s_exec.zones[zi], zi));");
+    const char *c2 = strstr(b, "pass 1: decide, don't apply yet");
+    TEST_CHECK(r2 && c2 && r2 < c2, "executor: every zone is refreshed before the per-zone control pass");
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -954,6 +1114,10 @@ int main(void)
     test_bootstrap_pi();
     test_adaptation();
     test_c3_loss_model_ff_at_600();
+    test_c3_noncircular_accuracy();
+    test_c3_non_two_term_plant();
+    test_c3_load_model_change_is_about_stored_parameters();
+    test_c3_refresh_precedes_taper_and_zone_pass();
     if (getenv("KILN_SIM_BOOT_TABLE")) test_boot_table();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

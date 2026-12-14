@@ -2997,17 +2997,24 @@ static void test_c3_zone_model_at_uses_t_c_with_loss(void)
                "K falls monotonically with temperature: near ambient > 400 C > the K at 1105 C");
     TEST_CHECK(zone_model_at(0, 5.0f, &k, &tau, &dt) && zone_model_at(0, 25.0f, &klow, &tau, &dt) && k == klow,
                "below ambient + 5 C the model is evaluated at ambient + 5 C (no 0/0)");
-    /* Outside the trusted range: the stored single K. */
-    float ks, ts, ds;
+    /* Above loss_t_hi_c the model EXTRAPOLATES (to the zone's max_temp_c, 1300 in this baseline); it never falls
+     * back to the stored single K. Beyond max_temp_c the evaluation clamps. */
+    float ks, ts, ds, kx, kclamp, kmax;
     TEST_CHECK(zones_config_get_model(0, &ks, &ts, &ds), "stored triple");
-    TEST_CHECK(zone_model_at(0, 1105.5f, &k, &tau, &dt) && k == ks && tau == ts && dt == ds,
-               "above loss_t_hi_c: the stored single K (no extrapolation upward)");
+    const double want1250 = k_fit * ((1250.0 - amb) / c3_ref_u_hold(alpha, beta, amb, 1250.0)) /
+                            ((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    TEST_CHECK(zone_model_at(0, 1250.0f, &kx, &tau, &dt) && fabs((double)kx - want1250) < 1e-3 * want1250 && kx != ks,
+               "above loss_t_hi_c: the two-term law extrapolated (independent reference), not the stored single K");
+    TEST_CHECK(zone_model_at(0, 1300.0f, &kmax, &tau, &dt) && zone_model_at(0, 1400.0f, &kclamp, &tau, &dt) && kclamp == kmax,
+               "beyond max_temp_c the evaluation is clamped at max_temp_c");
     TEST_CHECK(zone_model_at(0, NAN, &k, &tau, &dt) && k == ks && tau == ts, "a NaN T_c answers the stored single K");
-    /* Fit temperature unknown: the shape has no anchor. */
-    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN),
-               "fit context set to the sentinel");
-    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && k == ks && tau == ts,
-               "no recorded fit temperature: the stored single K (the curve has no anchor)");
+    /* Fit temperature unknown: refused (the shape has no anchor), setter and validator. */
+    TEST_CHECK(!zones_config_set_model_fit_context_no_save(0, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN),
+               "moving the fit temperature to the unknown sentinel under a loss model is refused");
+    TEST_CHECK(!zones_config_set_model_fit_context_no_save(0, 1200.0f, 20.0f),
+               "...and so is moving it above loss_t_hi_c");
+    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && fabs((double)k - want600) < 1e-3 * want600,
+               "the refused writes left the curve in place");
     /* Zone 1 has no loss model and is unaffected. */
     TEST_CHECK(zone_model_at(1, 600.0f, &k, &tau, &dt), "zone 1 answers");
 }
@@ -3017,6 +3024,19 @@ static void test_c3_loss_model_setter_validation(void)
     TEST_SECTION("zones_config_set_loss_model (C3) -- garbage refused, nothing written; clear needs all zeros");
     seed_two_zone_pid_baseline();
     const uint8_t C = ZONE_LOSS_SOURCE_CHECKPOINT;
+    /* No model / fit temperature yet: a loss model has no anchor and is refused; so is one whose range excludes it. */
+    TEST_CHECK(!zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "no model stored: refused");
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN);
+    TEST_CHECK(!zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature unknown: refused, not silently ignored");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 1200.0f, 20.0f) &&
+                   !zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature above t_hi: refused");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 22.0f, 20.0f) &&
+                   !zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f),
+               "fit temperature within 5 C of ambient: refused");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, 1000.0f, 20.0f), "fit temperature set inside the range");
     TEST_CHECK(zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "valid model accepted");
     uint8_t src; float a, b, ta, tl, th;
     TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == C && a == 2.0e-4f && b == 1.0e-13f &&
@@ -3098,6 +3118,13 @@ static void test_c3_validate_loss_model_and_round_trips(void)
                "a source with all-zero parameters is refused");
     v.zones[0].loss_alpha = 2.0e-4f; v.zones[0].loss_beta = 1.0e-13f; v.zones[0].loss_t_amb_c = 20.0f;
     v.zones[0].loss_t_lo_c = 300.0f; v.zones[0].loss_t_hi_c = 1100.0f;
+    v.zones[0].model_fit_temp_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_fit_temp_c") != NULL,
+               "a loss model with an unknown fit temperature is refused");
+    v.zones[0].model_fit_temp_c = 1200.0f;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_fit_temp_c") != NULL,
+               "a fit temperature above loss_t_hi_c is refused");
+    v.zones[0].model_fit_temp_c = 1000.0f;
     TEST_CHECK(zones_config_json_validate(&v, &why), "a plausible loss model validates");
     v.zones[0].loss_beta = NAN;
     TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "loss model") != NULL, "NaN beta refused");
@@ -3167,7 +3194,7 @@ static void test_c3_zones_diag_emits_loss_model_post_carries_it(void)
     TEST_CHECK(strstr(s_last_resp_body, "\"loss_source\":0,\"loss_alpha\":0,") != NULL, "a zone without one emits source 0 and zeros");
     /* A whole-page POST that leaves the model numbers alone must not wipe the loss model; one that changes them clears it. */
     zone_cfg_t current = make_stored_zone();
-    current.model_k_dc = 31.0f; current.model_tau_s = 400.0f; current.model_dead_time_s = 40.0f;
+    current.model_k_dc = 31.0f; current.model_tau_s = 400.04f; current.model_dead_time_s = 40.04f;
     current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
     current.loss_source = ZONE_LOSS_SOURCE_CHECKPOINT; current.loss_alpha = 2.5e-4f; current.loss_beta = 1.25e-13f;
     current.loss_t_amb_c = 21.0f; current.loss_t_lo_c = 310.0f; current.loss_t_hi_c = 1120.0f;
@@ -3175,8 +3202,10 @@ static void test_c3_zones_diag_emits_loss_model_post_carries_it(void)
                                "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
                                "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
     struct { const char *extra; bool keep; const char *msg; } cases[] = {
-        {"&z0_k=31&z0_tau=400&z0_deadtime=40", true, "model re-posted unchanged: the loss model is carried"},
-        {"&z0_k=33&z0_tau=400&z0_deadtime=40", false, "a typed (changed) model clears the loss model"},
+        {"&z0_k=31&z0_tau=400.04&z0_deadtime=40.04", true, "model re-posted unchanged: the loss model is carried"},
+        {"&z0_k=31&z0_tau=400.0&z0_deadtime=40.0", true,
+         "a legacy 1-decimal re-post (within the 0.1 rounding the provenance rule tolerates): the loss model is carried"},
+        {"&z0_k=33&z0_tau=400.04&z0_deadtime=40.04", false, "a typed (changed) model clears the loss model"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char body[640];

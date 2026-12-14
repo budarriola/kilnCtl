@@ -1272,6 +1272,12 @@ bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float 
     *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
     return true;
 }
+/* C3: the zone's max_temp_c (the loss model's evaluation ceiling); a fixed value in this harness. */
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index)
+{
+    (void)zone_index;
+    return 1300.0f;
+}
 bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
 {
     (void)zone_index;

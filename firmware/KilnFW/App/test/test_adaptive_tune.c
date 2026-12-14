@@ -124,19 +124,30 @@ static void run_setter_hook(void (**hook)(void))
 /* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
 static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
 /* C3: no loss model, no fit context in this harness (adaptive_tune_model.c only normalises when both exist). */
+static uint8_t s_c3_loss_source = 0;
+static float s_c3_loss_alpha = 0.0f, s_c3_loss_beta = 0.0f, s_c3_loss_amb = 0.0f, s_c3_loss_lo = 0.0f, s_c3_loss_hi = 0.0f;
+static float s_c3_fit_temp = -273.15f, s_c3_fit_amb = -273.15f;
+static float s_c3_max_temp = 1300.0f;
 bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
                                  float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
 {
     (void)zone_index;
-    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    *out_source = s_c3_loss_source; *out_alpha = s_c3_loss_alpha; *out_beta = s_c3_loss_beta;
+    *out_t_amb_c = s_c3_loss_amb; *out_t_lo_c = s_c3_loss_lo; *out_t_hi_c = s_c3_loss_hi;
     return true;
 }
 
 bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
 {
     (void)zone_index;
-    *out_fit_temp_c = -273.15f; *out_fit_ambient_c = -273.15f;
+    *out_fit_temp_c = s_c3_fit_temp; *out_fit_ambient_c = s_c3_fit_amb;
     return true;
+}
+
+float zones_config_peek_slot_max_temp_c(uint8_t zone_index)
+{
+    (void)zone_index;
+    return s_c3_max_temp;
 }
 
 bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
@@ -440,6 +451,8 @@ static float q1(float c) { return roundf(c * 10.0f) / 10.0f; }
 
 static void reset_module_state(void)
 {
+    s_c3_loss_source = 0; s_c3_loss_alpha = s_c3_loss_beta = s_c3_loss_amb = s_c3_loss_lo = s_c3_loss_hi = 0.0f;
+    s_c3_fit_temp = s_c3_fit_amb = -273.15f; s_c3_max_temp = 1300.0f;
     memset(adaptive_tune_zones, 0, sizeof(adaptive_tune_zones));
     memset(s_fake_zone_cfg, 0, sizeof(s_fake_zone_cfg));
     memset(s_fake_adaptive_enabled, 0, sizeof(s_fake_adaptive_enabled));
@@ -614,6 +627,7 @@ void run_test_adaptive_tune(void)
 
     TEST_SECTION("adaptive_tune: refinement improves the estimate");
     test_refinement_improves_gain_estimate_on_known_plant();
+    test_c3_dwell_rise_normalised_to_the_fit_temperature();
     test_adaptive_apply_keeps_accepted_rule_ratios();
     test_adaptive_apply_refuses_zero_kp();
     test_repeated_accepted_refinements_stay_within_baseline_envelope();

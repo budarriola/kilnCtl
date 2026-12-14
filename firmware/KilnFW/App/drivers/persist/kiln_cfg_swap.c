@@ -147,9 +147,56 @@ static uint32_t pending_crc(const kiln_cfg_swap_pending_t *p)
  * caller deciding whether to alarm: an operator's evidence of an
  * interrupted swap must not be silently reinterpreted as "nothing
  * happened" just because it could not be read. */
+/* Frozen version-1 on-flash record (before rec_version, ZONES_CONFIG_BLOB_MAX_SIZE 896). Every board that ever applied a
+ * kiln config holds one of these (a "nothing pending" record after each completed swap). Never edit; it must keep
+ * the exact bytes written by the old firmware. */
+typedef struct {
+    uint32_t crc32;
+    uint8_t marker;
+    int32_t target_id;
+    int32_t previous_active_id;
+    uint16_t rollback_blob_len;
+    uint8_t rollback_blob[896];
+    kiln_pkg_safety_t rollback_pico;
+} kiln_cfg_swap_pending_v1_t;
+
+_Static_assert(offsetof(kiln_cfg_swap_pending_t, target_id) == offsetof(kiln_cfg_swap_pending_v1_t, target_id),
+               "rec_version must live in v1 padding");
+_Static_assert(sizeof(kiln_cfg_swap_pending_v1_t) != sizeof(kiln_cfg_swap_pending_t),
+               "v1 and current records are told apart by size");
+_Static_assert(sizeof(kiln_cfg_swap_pending_v1_t) == 1688u, "the frozen v1 record layout changed (kiln_pkg_safety_t grew?)");
+
+static uint32_t pending_v1_crc(const kiln_cfg_swap_pending_v1_t *p)
+{
+    const uint8_t *base = (const uint8_t *)p;
+    size_t off = offsetof(kiln_cfg_swap_pending_v1_t, marker);
+    return esp_crc32_le(0, base + off, (uint32_t)(sizeof(*p) - off));
+}
+
+/* Converts a v1 record to the current layout. A v1 record whose own CRC fails keeps a deliberately wrong CRC so the
+ * caller's integrity check still reports it corrupt (never laundered into a valid record). */
+static void convert_pending_v1(const kiln_cfg_swap_pending_v1_t *v1, kiln_cfg_swap_pending_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->marker = v1->marker;
+    out->rec_version = KILN_CFG_SWAP_REC_VERSION;
+    out->target_id = v1->target_id;
+    out->previous_active_id = v1->previous_active_id;
+    out->rollback_blob_len = v1->rollback_blob_len;
+    memcpy(out->rollback_blob, v1->rollback_blob, sizeof(v1->rollback_blob));
+    out->rollback_pico = v1->rollback_pico;
+    const uint32_t good = pending_crc(out);
+    out->crc32 = (pending_v1_crc(v1) == v1->crc32) ? good : ~good;
+}
+
+/* Set by load_pending_ex() when the record it returned was converted from the v1 layout (boot recovery then rewrites
+ * a converted NONE record in the current layout). */
+static bool s_loaded_legacy_v1 = false;
+
 static bool load_pending_ex(kiln_cfg_swap_pending_t *out, bool *out_existed_but_unreadable)
 {
     memset(out, 0, sizeof(*out));
+    s_loaded_legacy_v1 = false;
     if (out_existed_but_unreadable) {
         *out_existed_but_unreadable = false;
     }
@@ -163,6 +210,21 @@ static bool load_pending_ex(kiln_cfg_swap_pending_t *out, bool *out_existed_but_
     if (err == HAL_NOT_FOUND) {
         memset(out, 0, sizeof(*out));
         return false; /* the ordinary "never attempted a swap" case */
+    }
+    if (err == HAL_OK && len == sizeof(kiln_cfg_swap_pending_v1_t)) {
+        /* Version-1 record (the buffer holds its bytes at the start). */
+        kiln_cfg_swap_pending_v1_t *v1 = persist_scratch_alloc(sizeof(*v1));
+        if (v1 != NULL) {
+            memcpy(v1, out, sizeof(*v1));
+            convert_pending_v1(v1, out);
+            free(v1);
+            s_loaded_legacy_v1 = true;
+            return true;
+        }
+        err = HAL_IO; /* no memory to convert: present but unreadable */
+    }
+    if (err == HAL_OK && len == sizeof(*out) && out->rec_version != KILN_CFG_SWAP_REC_VERSION) {
+        err = HAL_IO; /* current size but an unknown record version */
     }
     if (err != HAL_OK || len != sizeof(*out)) {
         memset(out, 0, sizeof(*out));
@@ -249,13 +311,15 @@ static bool save_pending(const kiln_cfg_swap_pending_t *p)
 
 static bool clear_pending(void)
 {
-    /* Heap, not stack: the pending record embeds two ZONES_CONFIG_BLOB_MAX_SIZE blobs (C3 grew it 96 B and put
-     * kiln_cfg_swap over its stack ceiling). Transient: freed before return. */
-    kiln_cfg_swap_pending_t *none = (kiln_cfg_swap_pending_t *)calloc(1, sizeof(*none));
+    /* Scratch (PSRAM-first, so not internal RAM: 8 KB floor), not stack: the pending record embeds two
+     * ZONES_CONFIG_BLOB_MAX_SIZE blobs. Transient: freed before return. */
+    kiln_cfg_swap_pending_t *none = (kiln_cfg_swap_pending_t *)persist_scratch_alloc(sizeof(*none));
     if (none == NULL) {
         return false;
     }
+    memset(none, 0, sizeof(*none));
     none->marker = KILN_CFG_SWAP_MARKER_NONE;
+    none->rec_version = KILN_CFG_SWAP_REC_VERSION;
     none->target_id = KILN_CFG_NO_ACTIVE_ID;
     none->previous_active_id = KILN_CFG_NO_ACTIVE_ID;
     none->crc32 = pending_crc(none);
@@ -780,6 +844,7 @@ static bool kiln_cfg_swap_apply_impl(int32_t target_id, bool ack_no_safety_proce
     /* step 2: snapshot R and persist it, marker=STAGED. */
     kiln_cfg_swap_pending_t *p = &scratch->p;
     memset(p, 0, sizeof(*p));
+    p->rec_version = KILN_CFG_SWAP_REC_VERSION;
     p->target_id = target_id;
     kiln_cfg_store_lock();
     p->previous_active_id = kiln_cfg_store_get_active_id();
@@ -1369,6 +1434,13 @@ static void kiln_cfg_swap_boot_recover_impl(kiln_cfg_swap_pending_t *p)
     reason[0] = '\0';
     switch ((kiln_cfg_swap_marker_t)p->marker) {
     case KILN_CFG_SWAP_MARKER_NONE:
+        if (s_loaded_legacy_v1) {
+            /* Version-1 "nothing pending" record: rewrite it in the current layout (best effort -- a failed
+             * rewrite just converts again next boot). */
+            if (!clear_pending()) {
+                ESP_LOGW(TAG, "boot: could not rewrite the version-1 swap record in the current layout");
+            }
+        }
         return;
     case KILN_CFG_SWAP_MARKER_STAGED:
         /* Crashed before PICO_OPEN was persisted. Both sides' config is

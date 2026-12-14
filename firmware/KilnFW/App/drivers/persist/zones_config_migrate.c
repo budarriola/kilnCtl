@@ -645,10 +645,11 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
             zones_config_json_apply_model_fit_defaults(out);
         }
 
-        /* model_source backfill (ZONES_CFG_VERSION 27->28): the v27 step sets it itself; every
-         * tail version (<= 26) predates the field, so an autotune-accepted model reads ISOLATED
-         * (pre-C1 behaviour unchanged), anything else NONE. */
-        if (version < ZONES_CFG_VERSION - 1) {
+        /* model_source backfill (field added at ZONES_CFG_VERSION 28): every source version below 28
+         * predates it, so an autotune-accepted model reads ISOLATED (pre-C1 behaviour unchanged),
+         * anything else NONE. Literal 28, not derived from ZONES_CFG_VERSION, so the next bump cannot
+         * silently widen it. */
+        if (version < 28) {
             for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
                 out->zones[i].model_source = (out->zones[i].model_k_dc > 0.0f)
                                                  ? ZONE_MODEL_SOURCE_ISOLATED

@@ -9,6 +9,7 @@
 #include "profile_executor_internal.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "esp_log.h"
 
@@ -94,21 +95,35 @@ bool zone_load_model(uint8_t zi)
                 k_dc > 0.0f && tau_s > 0.0f && dead_time_s > 0.0f;
 
     bool was_enabled = z->ff_enabled;
-    float was_k = z->ff_k_dc, was_tau = z->ff_tau_s, was_dead_time = z->ff_dead_time_s;
+    float stored[10] = {0};
 
     {
         uint8_t loss_src = ZONE_LOSS_SOURCE_NONE;
-        float la, lb, lta, ltl, lth;
-        z->ff_loss_active = have && zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &ltl, &lth) &&
-                            loss_src != ZONE_LOSS_SOURCE_NONE;
+        float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f;
+        const bool has_loss = have && zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &ltl, &lth) &&
+                              loss_src != ZONE_LOSS_SOURCE_NONE;
+        z->ff_loss_active = has_loss;
+        if (have) {
+            /* Change detection compares what is STORED, not the K evaluated at actual_c (see ff_stored). */
+            float sk = 0.0f, st = 0.0f, sd = 0.0f, probe_k = 0.0f, probe_t = 0.0f, probe_d = 0.0f;
+            (void)zone_model_at(zi, NAN, &sk, &st, &sd); /* NaN: the stored single-K triple */
+            stored[0] = sk; stored[1] = st; stored[2] = sd;
+            if (has_loss) {
+                /* K at a fixed probe temperature moves with the fit temperature and the loss parameters. */
+                (void)zone_model_at(zi, lth, &probe_k, &probe_t, &probe_d);
+                stored[3] = probe_k; stored[4] = (float)loss_src; stored[5] = la; stored[6] = lb;
+                stored[7] = lta; stored[8] = ltl; stored[9] = lth;
+            }
+        }
     }
     z->ff_enabled = have;
     z->ff_k_dc = have ? k_dc : 0.0f;
     z->ff_tau_s = have ? tau_s : 0.0f;
     z->ff_dead_time_s = have ? dead_time_s : 0.0f;
+    const bool params_changed = memcmp(stored, z->ff_stored, sizeof(stored)) != 0;
+    memcpy(z->ff_stored, stored, sizeof(stored));
 
-    return (z->ff_enabled != was_enabled) || (z->ff_k_dc != was_k) || (z->ff_tau_s != was_tau) ||
-           (z->ff_dead_time_s != was_dead_time);
+    return (z->ff_enabled != was_enabled) || params_changed;
 }
 
 /* C3: gain and time constant at the commanded setpoint for a zone with a loss model. The model cached by

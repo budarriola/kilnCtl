@@ -1623,7 +1623,7 @@ static void test_frozen_v1_v2_blobs_migrate_to_v3(void)
 }
 
 // docs/CONFIG_MIGRATION_CHAIN.md sec 5: the one D1 step (kiln store v3 -> v4, ZONES_CFG_VERSION 28->29 widened the
-// zones blob 896 -> 992) against a real byte image of the v3 layout, cfg_blobs/kiln_cfg_v3.bin (see its .md).
+// zones blob 896 -> 1152) against a real byte image of the v3 layout, cfg_blobs/kiln_cfg_v3.bin (see its .md).
 // KILNCTL_REGEN_KILN_CFG_V3_FIXTURE=1 rewrites the fixture from the frozen v3 types (never from the current ones).
 static void kiln_v3_fill(kiln_cfg_store_blob_v3_t *b)
 {

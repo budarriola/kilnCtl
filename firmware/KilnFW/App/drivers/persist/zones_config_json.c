@@ -589,6 +589,10 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             *err_reason = "zone loss model out of range";
             return false;
         }
+        if (!zone_loss_fit_temp_ok(z->loss_source, z->loss_t_amb_c, z->loss_t_hi_c, z->model_fit_temp_c)) {
+            *err_reason = "zone loss model needs a model_fit_temp_c inside [ambient + 5, loss_t_hi_c]";
+            return false;
+        }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {
             *err_reason = "zone pid_kp out of range";
             return false;

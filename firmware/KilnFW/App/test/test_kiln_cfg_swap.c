@@ -79,7 +79,7 @@ typedef struct {
 
 #define SAFETY_PARAM_ID_ABS_MAX_TEMP_C 0x0104u
 
-#define ZONES_CONFIG_BLOB_MAX_SIZE 896
+#define ZONES_CONFIG_BLOB_MAX_SIZE 1152
 
 static uint8_t s_slot_blob[ZONES_CONFIG_BLOB_MAX_SIZE];
 static uint16_t s_slot_blob_len = 32;
@@ -637,6 +637,7 @@ static void test_save_pending_hops_from_psram_stack(void)
     flash_hop_stub_reset();
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     kiln_cfg_swap_pending_t q;
 
     g_flash_hop_stub_fail = true;
@@ -653,6 +654,122 @@ static void test_save_pending_hops_from_psram_stack(void)
     TEST_CHECK(g_flash_hop_stub_dispatches == 1, "exactly one dispatch");
     TEST_CHECK(load_pending(&q), "the pending record persisted and loads back");
     flash_hop_stub_reset();
+}
+
+static bool put_raw_record(const void *data, size_t len)
+{
+    hal_kv_handle_t h;
+    if (hal_kv_open(&h, NVS_NAMESPACE_SWAP, HAL_KV_MODE_READ_WRITE, KILN_NVS_PARTITION_SWAP) != HAL_OK) {
+        return false;
+    }
+    hal_status_t e = hal_kv_set_blob(&h, NVS_KEY_SWAP_PENDING, data, len);
+    if (e == HAL_OK) {
+        e = hal_kv_commit(&h);
+    }
+    hal_kv_close(&h);
+    return e == HAL_OK;
+}
+
+static size_t stored_record_len(void)
+{
+    hal_kv_handle_t h;
+    size_t len = 0;
+    if (hal_kv_open(&h, NVS_NAMESPACE_SWAP, HAL_KV_MODE_READ_ONLY, KILN_NVS_PARTITION_SWAP) != HAL_OK) {
+        return 0;
+    }
+    if (hal_kv_get_blob(&h, NVS_KEY_SWAP_PENDING, NULL, &len) != HAL_OK) {
+        len = 0;
+    }
+    hal_kv_close(&h);
+    return len;
+}
+
+static void test_legacy_v1_record_converts(void)
+{
+    TEST_SECTION("swap record version 1 (rollback_blob[896], shipped before the zones blob grew) loads and converts; "
+                 "a v1 NONE record rewrites in the current layout without a boot fault");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static kiln_cfg_swap_pending_v1_t v1;
+    memset(&v1, 0, sizeof(v1));
+    v1.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
+    v1.target_id = 7;
+    v1.previous_active_id = 3;
+    v1.rollback_blob_len = 896;
+    for (size_t i = 0; i < sizeof(v1.rollback_blob); i++) {
+        v1.rollback_blob[i] = (uint8_t)(i * 7u + 1u);
+    }
+    v1.rollback_pico = s_current_pico_snapshot;
+    v1.crc32 = pending_v1_crc(&v1);
+    TEST_CHECK(put_raw_record(&v1, sizeof(v1)), "a version-1 record is stored as the old firmware wrote it");
+    TEST_CHECK(stored_record_len() == sizeof(v1) && sizeof(v1) != sizeof(kiln_cfg_swap_pending_t),
+               "stored record has the old size");
+    static kiln_cfg_swap_pending_t q;
+    bool unreadable = true;
+    TEST_CHECK(load_pending_ex(&q, &unreadable) && !unreadable, "a version-1 record with a valid CRC loads");
+    TEST_CHECK(pending_crc(&q) == q.crc32, "converted record carries a valid current-layout CRC");
+    TEST_CHECK(q.marker == KILN_CFG_SWAP_MARKER_ESP_DONE && q.target_id == 7 && q.previous_active_id == 3 &&
+                   q.rollback_blob_len == 896 && q.rec_version == KILN_CFG_SWAP_REC_VERSION,
+               "converted scalar fields and rec_version");
+    TEST_CHECK(memcmp(q.rollback_blob, v1.rollback_blob, 896) == 0, "the real rollback blob carries over byte for byte");
+    bool tail_zero = true;
+    for (size_t i = 896; i < sizeof(q.rollback_blob); i++) {
+        tail_zero = tail_zero && q.rollback_blob[i] == 0;
+    }
+    TEST_CHECK(tail_zero, "the widened tail of the rollback blob is zero");
+    TEST_CHECK(memcmp(&q.rollback_pico, &v1.rollback_pico, sizeof(v1.rollback_pico)) == 0, "Pico rollback half carries over");
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_ESP_DONE, "get_marker reads the old record");
+
+    /* v1 NONE record (every board that completed a swap): no fault, rewritten in the new layout. */
+    memset(&v1, 0, sizeof(v1));
+    v1.marker = KILN_CFG_SWAP_MARKER_NONE;
+    v1.target_id = KILN_CFG_NO_ACTIVE_ID;
+    v1.previous_active_id = KILN_CFG_NO_ACTIVE_ID;
+    v1.crc32 = pending_v1_crc(&v1);
+    TEST_CHECK(put_raw_record(&v1, sizeof(v1)), "a version-1 NONE record is stored");
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(!kiln_cfg_swap_get_boot_fault(NULL), "a version-1 NONE record raises no boot fault");
+    TEST_CHECK(stored_record_len() == sizeof(kiln_cfg_swap_pending_t), "the NONE record was rewritten in the current layout");
+    TEST_CHECK(load_pending(&q) && q.marker == KILN_CFG_SWAP_MARKER_NONE && pending_crc(&q) == q.crc32,
+               "and reads back as a valid NONE record");
+}
+
+static void test_legacy_v1_record_bad_crc_and_garbage_stay_unreadable(void)
+{
+    TEST_SECTION("swap record: a v1 record with a bad CRC, an unknown record version, and wrong sizes still alarm");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static kiln_cfg_swap_pending_v1_t v1;
+    memset(&v1, 0, sizeof(v1));
+    v1.marker = KILN_CFG_SWAP_MARKER_PICO_OPEN;
+    v1.target_id = 7;
+    v1.crc32 = pending_v1_crc(&v1) ^ 0x1u;
+    TEST_CHECK(put_raw_record(&v1, sizeof(v1)), "a corrupt version-1 record is stored");
+    kiln_cfg_swap_boot_recover();
+    kiln_cfg_swap_boot_fault_t fault;
+    TEST_CHECK(kiln_cfg_swap_get_boot_fault(&fault) && fault.kind == KILN_CFG_SWAP_BOOT_FAULT_UNREADABLE,
+               "a version-1 record failing its own CRC latches UNREADABLE (not laundered into a valid record)");
+
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static kiln_cfg_swap_pending_t cur;
+    memset(&cur, 0, sizeof(cur));
+    cur.marker = KILN_CFG_SWAP_MARKER_NONE;
+    cur.rec_version = 9;
+    cur.crc32 = pending_crc(&cur);
+    TEST_CHECK(put_raw_record(&cur, sizeof(cur)), "a current-size record with an unknown version is stored");
+    bool unreadable = false;
+    static kiln_cfg_swap_pending_t q;
+    TEST_CHECK(!load_pending_ex(&q, &unreadable) && unreadable, "unknown record version at the current size is unreadable");
+
+    uint8_t garbage[100];
+    memset(garbage, 0xA5, sizeof(garbage));
+    TEST_CHECK(put_raw_record(garbage, sizeof(garbage)), "a 100-byte garbage record is stored");
+    unreadable = false;
+    TEST_CHECK(!load_pending_ex(&q, &unreadable) && unreadable, "a record of an unknown size is unreadable");
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(kiln_cfg_swap_get_boot_fault(&fault) && fault.kind == KILN_CFG_SWAP_BOOT_FAULT_UNREADABLE,
+               "garbage latches UNREADABLE at boot");
 }
 
 static void test_clean_swap_applies_both_halves(void)
@@ -698,6 +815,7 @@ static void test_boot_recovery_esp_done_normalised_slot_confirms(void)
     s_import_normalises = true;
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -919,6 +1037,7 @@ static void test_boot_recovery_staged_discards(void)
     reset_state();
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_STAGED;
     p.target_id = 7;
     p.previous_active_id = KILN_CFG_NO_ACTIVE_ID;
@@ -935,6 +1054,7 @@ static void test_boot_recovery_pico_done_reapplies_rollback(void)
     kiln_cfg_swap_set_link(&s_fake_link);
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_PICO_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -965,6 +1085,7 @@ static void test_boot_recovery_corrupt_marker_stays_alarmed(void)
     memset(&s_boot_fault, 0, sizeof(s_boot_fault));
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_PICO_OPEN;
     p.target_id = 7;
     p.crc32 = pending_crc(&p);
@@ -1003,6 +1124,7 @@ static void test_boot_recovery_fault_latches_first_only(void)
     // First failure: an unreadable pending record.
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_PICO_OPEN;
     p.target_id = 7;
     p.crc32 = pending_crc(&p);
@@ -1021,6 +1143,7 @@ static void test_boot_recovery_fault_latches_first_only(void)
     fake_kv_reset_all();
     hal_kv_init_partition(KILN_NVS_PARTITION_SWAP);
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_PICO_DONE;
     p.target_id = 9;
     p.crc32 = pending_crc(&p);
@@ -1233,6 +1356,7 @@ static void test_boot_recovery_esp_done_both_match_finishes(void)
 
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -1263,6 +1387,7 @@ static void test_boot_recovery_esp_done_esp_mismatch_stays_alarmed(void)
 
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -1299,6 +1424,7 @@ static void test_boot_recovery_esp_done_pico_mismatch_stays_alarmed(void)
 
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -1351,6 +1477,7 @@ static void test_finish_esp_done_latches_fault_when_malloc_fails(void)
 
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -1390,6 +1517,7 @@ static void test_boot_recover_latches_unreadable_when_malloc_fails(void)
     memset(&s_boot_fault, 0, sizeof(s_boot_fault));
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = KILN_CFG_SWAP_MARKER_STAGED;
     p.target_id = 7;
     p.previous_active_id = KILN_CFG_NO_ACTIVE_ID;
@@ -1529,6 +1657,7 @@ static void test_save_pending_read_back_catches_silent_write(void)
     reset_state();
     kiln_cfg_swap_pending_t a;
     memset(&a, 0, sizeof(a));
+    a.rec_version = KILN_CFG_SWAP_REC_VERSION;
     a.marker = KILN_CFG_SWAP_MARKER_STAGED;
     a.target_id = 5;
     a.crc32 = pending_crc(&a);
@@ -1601,6 +1730,7 @@ static kiln_cfg_swap_pending_t make_pending(kiln_cfg_swap_marker_t marker)
 {
     kiln_cfg_swap_pending_t p;
     memset(&p, 0, sizeof(p));
+    p.rec_version = KILN_CFG_SWAP_REC_VERSION;
     p.marker = (uint8_t)marker;
     p.target_id = 7;
     p.previous_active_id = 3;
@@ -1860,6 +1990,8 @@ int main(void)
     test_swap_to_slot_with_j7_tc_link_reads_back_normalised();
     test_boot_recovery_esp_done_normalised_slot_confirms();
     test_save_pending_hops_from_psram_stack();
+    test_legacy_v1_record_converts();
+    test_legacy_v1_record_bad_crc_and_garbage_stay_unreadable();
     test_successful_apply_not_diverged_despite_zeroed_cache_crc();
     test_apply_autosave_targets_incoming_slot_not_outgoing();
     test_pico_failure_leaves_esp_untouched();

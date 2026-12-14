@@ -2801,6 +2801,13 @@ bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, flo
         return false; /* refuse while a run holds the heat claim, like every model setter */
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    /* The model is anchored at model_fit_temp_c: unknown or outside [ambient + 5, t_hi] is refused, not ignored
+     * (write the model and its fit context first, then the loss model). */
+    if (!zone_loss_fit_temp_ok(source, t_amb_c, t_hi_c, z->model_fit_temp_c) ||
+        (source != ZONE_LOSS_SOURCE_NONE && !(z->model_k_dc > 0.0f))) {
+        zones_cfg_unlock();
+        return false;
+    }
     z->loss_alpha = alpha;
     z->loss_beta = beta;
     z->loss_t_amb_c = t_amb_c;
@@ -2967,6 +2974,12 @@ bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_te
         return false; /* dev review 9 fix-review F5: refuse while a run holds the heat claim */
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    /* A stored loss model needs its anchor inside its range: moving the fit temperature out of it would make the
+     * config invalid on the next load (the validator refuses that pair). */
+    if (!zone_loss_fit_temp_ok(z->loss_source, z->loss_t_amb_c, z->loss_t_hi_c, fit_temp_c)) {
+        zones_cfg_unlock();
+        return false;
+    }
     z->model_fit_temp_c = fit_temp_c;
     z->model_fit_ambient_c = fit_ambient_c;
     s_config_generation++;

@@ -2479,6 +2479,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                             (unsigned)zone_candidate_count);
                     return false;
                 }
+                if ((unsigned)dls != ZONE_LOSS_SOURCE_NONE &&
+                    (!zc->has_model_fit_context ||
+                     !zone_loss_fit_temp_ok((unsigned)dls, (float)dlta, (float)dlth, zc->model_fit_temp_c))) {
+                    snprintf(err_msg, err_cap,
+                             "zone tuning entry %u: a loss model needs a model_fit_temp_c inside [ambient + 5, loss_t_hi_c]",
+                             (unsigned)zone_candidate_count);
+                    return false;
+                }
                 zc->has_loss_model = true;
                 zc->loss_source = (uint8_t)dls;
                 zc->loss_alpha = (float)dla;

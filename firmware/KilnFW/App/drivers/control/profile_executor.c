@@ -1513,6 +1513,14 @@ void executor_task_entry(void *arg)
             z->effective_target_c += delta_c;
         }
 
+        /* C3: refresh every active zone's feedforward K/tau at its commanded setpoint (loss-model zones only) once,
+         * before any zone's control tick, so the coupled-neighbour solve and each zone's own taper/feedforward all
+         * read the same K/tau this tick. */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
+            zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(&s_exec.zones[zi], zi));
+        }
+
         /* --- Control mode, per active zone (pass 1: decide, don't apply yet)
          * -------------------------------------------------------------------
          * Split from the apply+guard pass below so the load cap (TODO.md

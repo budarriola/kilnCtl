@@ -81,15 +81,40 @@ static inline bool zone_loss_params_valid(unsigned source, float alpha, float be
     return k_hi >= ZONE_LOSS_K_MIN && k_hi <= ZONE_LOSS_K_MAX;
 }
 
-/* Effective gain at t_c. Trusted from ambient up to t_hi_c only (above, or for a non-finite t_c, the
- * fit has no support: false, and the caller keeps the stored single K). Returns false for NONE. */
-static inline bool zone_loss_k_at(unsigned source, float alpha, float beta, float t_amb_c, float t_hi_c, float t_c,
+/* Highest temperature the model is evaluated at: the zone's max_temp_c when it is above the fitted range (the
+ * model extrapolates up to the zone's own safety ceiling, never beyond it), else t_hi_c. Extrapolating the two
+ * physical terms (conduction + radiation) stays within ~12% to 1285 C; falling back to the single K above t_hi
+ * is 10-50% off and jumps at t_hi (C3 review). */
+static inline float zone_loss_eval_cap(float t_hi_c, float max_temp_c)
+{
+    if (isfinite(max_temp_c) && max_temp_c > t_hi_c) {
+        return max_temp_c < ZONE_LOSS_T_MAX_C ? max_temp_c : ZONE_LOSS_T_MAX_C;
+    }
+    return t_hi_c;
+}
+
+/* A stored loss model is usable only with a known fit temperature inside [ambient + MIN_RISE, t_hi] (the
+ * model_k_dc anchor). NONE needs nothing. Shared by the setter, the config validator and backup import. */
+static inline bool zone_loss_fit_temp_ok(unsigned source, float t_amb_c, float t_hi_c, float fit_temp_c)
+{
+    if (source == ZONE_LOSS_SOURCE_NONE) {
+        return true;
+    }
+    return isfinite(fit_temp_c) && fit_temp_c >= t_amb_c + ZONE_LOSS_MIN_RISE_C && fit_temp_c <= t_hi_c;
+}
+
+/* Effective gain at t_c. t_c is clamped into [ambient + MIN_RISE, t_cap_c] (zone_loss_eval_cap); above the fitted
+ * t_hi the model extrapolates. False for NONE or a non-finite t_c (the caller keeps the single K). */
+static inline bool zone_loss_k_at(unsigned source, float alpha, float beta, float t_amb_c, float t_cap_c, float t_c,
                                   float *out_k)
 {
-    if (source == ZONE_LOSS_SOURCE_NONE || !isfinite(t_c) || t_c > t_hi_c) {
+    if (source == ZONE_LOSS_SOURCE_NONE || !isfinite(t_c)) {
         return false;
     }
     float t = t_c;
+    if (t > t_cap_c) {
+        t = t_cap_c;
+    }
     if (t < t_amb_c + ZONE_LOSS_MIN_RISE_C) {
         t = t_amb_c + ZONE_LOSS_MIN_RISE_C;
     }
@@ -108,16 +133,16 @@ static inline bool zone_loss_k_at(unsigned source, float alpha, float beta, floa
 /* The gain the stored single K implies at t_c: model_k_dc is the effective gain AT t_ref_c (the fit
  * temperature), the loss model supplies the shape between temperatures:
  *     K(T) = model_k_dc * S(T) / S(t_ref),   S(T) = (T - T_amb) / u_hold(T)
- * so a later change to model_k_dc (adaptive_tune ageing) rescales the whole curve. Needs a real
- * t_ref_c inside [ambient + MIN_RISE, t_hi] (the sentinel ZONE_MODEL_FIT_TEMP_UNKNOWN is below
- * ambient) and t_c inside the trusted range; false otherwise and the caller keeps the single K. */
+ * so a later change to model_k_dc (adaptive_tune ageing) rescales the whole curve. Needs t_ref_c inside
+ * [ambient + MIN_RISE, t_hi] (zone_loss_fit_temp_ok; the sentinel ZONE_MODEL_FIT_TEMP_UNKNOWN is below ambient);
+ * t_c is evaluated per zone_loss_k_at (extrapolated up to t_cap_c). False otherwise and the caller keeps the single K. */
 static inline bool zone_loss_scaled_k(unsigned source, float alpha, float beta, float t_amb_c, float t_hi_c,
-                                      float model_k_dc, float t_ref_c, float t_c, float *out_k)
+                                      float t_cap_c, float model_k_dc, float t_ref_c, float t_c, float *out_k)
 {
     float s_ref = 0.0f, s_t = 0.0f;
-    if (!isfinite(t_ref_c) || t_ref_c < t_amb_c + ZONE_LOSS_MIN_RISE_C || !(model_k_dc > 0.0f) ||
+    if (!zone_loss_fit_temp_ok(source, t_amb_c, t_hi_c, t_ref_c) || !(model_k_dc > 0.0f) ||
         !zone_loss_k_at(source, alpha, beta, t_amb_c, t_hi_c, t_ref_c, &s_ref) ||
-        !zone_loss_k_at(source, alpha, beta, t_amb_c, t_hi_c, t_c, &s_t)) {
+        !zone_loss_k_at(source, alpha, beta, t_amb_c, t_cap_c, t_c, &s_t)) {
         return false;
     }
     const float k = model_k_dc * (s_t / s_ref);

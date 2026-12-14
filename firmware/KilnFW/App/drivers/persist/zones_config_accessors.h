@@ -986,15 +986,17 @@ bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k
  *
  * zone_model_at() with C3: a zone WITHOUT a loss model (loss_source NONE, every board before v29) is an
  * exact passthrough, bit-identical to zones_config_get_model(), T_c ignored. A zone WITH one returns,
- * for a finite T_c inside the trusted range [ambient, loss_t_hi_c]:
+ * for a finite T_c (clamped into [ambient + 5, the zone's max_temp_c]; above the fitted loss_t_hi_c it
+ * EXTRAPOLATES the two-term law, never falls back to the single K):
  *   k_dc = model_k_dc * S(T_c) / S(model_fit_temp_c),  S(T) = (T - T_amb) / u_hold(T)
  *          model_k_dc is the effective gain at its fit temperature; the loss model gives the shape
  *          (zone_loss_scaled_k), so adaptive_tune moving model_k_dc rescales the whole curve.
  *   tau  = model_tau_s * k_dc / model_k_dc   (tau = K / k', and the climb rate k' does not move with
  *                                            temperature, so tau scales with K)
  *   dead_time unchanged.
- * Above loss_t_hi_c, for a non-finite T_c, or when the fit temperature is unknown / outside the
- * trusted range, it falls back to the stored single-K model (the pre-v29 answer). Callers pass the temperature the gain is wanted AT:
+ * For a non-finite T_c, or when the fit temperature is unknown / outside [ambient + 5, loss_t_hi_c] (a loss
+ * model with such a fit temperature is refused by the setter and the validator), it returns the stored
+ * single-K model (the pre-v29 answer). Callers pass the temperature the gain is wanted AT:
  * feedforward the commanded setpoint, feasibility the segment target. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s);
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT]);
@@ -1818,11 +1820,11 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c);
  * kiln_cfg_store.c entries already on a board's flash keep their old
  * (smaller) blob size until re-saved, same discipline as every prior
  * ZONES_CFG_VERSION migration. */
-/* 896 -> 992 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3): the per-zone loss model
+/* 896 -> 1152 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3): the per-zone loss model
  * (five floats + one byte, 24 bytes with alignment) appended to zone_cfg_t adds 24 bytes per zone across
- * MAX31856_CHANNEL_COUNT (3) zones = 72 bytes -> 968 bytes; the cap is the next multiple of 32. Existing
+ * MAX31856_CHANNEL_COUNT (3) zones = 72 bytes -> 968 bytes; the cap is 1152 (owner/coordinator 2026-12-14) to leave headroom for E3/E5. Existing
  * kiln_cfg_store.c entries on a board's flash keep their old (smaller) blob size until re-saved. */
-#define ZONES_CONFIG_BLOB_MAX_SIZE 992
+#define ZONES_CONFIG_BLOB_MAX_SIZE 1152
 
 /* Runtime size of the internal zones_cfg_t struct THIS firmware build
  * stores -- what zones_config_export_blob() below actually writes, and the

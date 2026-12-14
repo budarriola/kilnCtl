@@ -838,8 +838,10 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * whole-page save must not wipe it, the same reset-one-side hazard as autotune_baseline_k_dc above) -- unless
      * this save changed the stored single-K model, which supersedes the loss model fitted around the old one
      * (same rule as zones_config_set_model_no_save_checked()). */
-    if (z->model_k_dc > 0.0f && z->model_k_dc == current_z->model_k_dc && z->model_tau_s == current_z->model_tau_s &&
-        z->model_dead_time_s == current_z->model_dead_time_s) {
+    if (z->model_k_dc > 0.0f &&
+        zones_config_model_triple_unchanged(current_z->model_k_dc, current_z->model_tau_s, current_z->model_dead_time_s,
+                                            current_z->model_source, z->model_k_dc, z->model_tau_s,
+                                            z->model_dead_time_s)) {
         z->loss_alpha = current_z->loss_alpha;
         z->loss_beta = current_z->loss_beta;
         z->loss_t_amb_c = current_z->loss_t_amb_c;

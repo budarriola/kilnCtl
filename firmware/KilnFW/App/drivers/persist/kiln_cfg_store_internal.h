@@ -38,7 +38,7 @@ extern "C" {
  * 1/2/12 raised KILN_CFG_MAX_COUNT 8 -> 10 and added each entry's Pico-half
  * package (pico_populated/pkg_schema/pkg_hash/pico below) alongside the
  * pre-existing ESP-only blob. Version 4 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) is the
- * same layout with every entry's blob array widened 896 -> 992 (ZONES_CONFIG_BLOB_MAX_SIZE); the frozen v3
+ * same layout with every entry's blob array widened 896 -> 1152 (ZONES_CONFIG_BLOB_MAX_SIZE); the frozen v3
  * layout lives in kiln_cfg_store.c. */
 #define KILN_CFG_STORE_VERSION 4
 

@@ -80,16 +80,17 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
     // model each observation's rise is carried to the stored model's reference temperature (its fit temperature)
     // by the shape ratio S(T_ref)/S(T_i), S(T) = (T - T_amb)/u_hold(T). The fit then measures the gain at T_ref,
     // the same quantity model_k_dc holds, so the K_old/K_new gain rescale below stays like for like. Observations
-    // outside the model's trusted range (above t_hi) are left as measured; without a loss model nothing changes.
+    // above t_hi follow the model's extrapolation (up to the zone's max_temp_c); without a loss model nothing changes.
     {
         uint8_t ls = ZONE_LOSS_SOURCE_NONE;
         float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f, t_ref = 0.0f, t_ref_amb = 0.0f, s_ref = 0.0f;
         if (zones_config_get_loss_model(zi, &ls, &la, &lb, &lta, &ltl, &lth) && ls != ZONE_LOSS_SOURCE_NONE &&
-            zones_config_get_model_fit_context(zi, &t_ref, &t_ref_amb) && t_ref >= lta + ZONE_LOSS_MIN_RISE_C &&
+            zones_config_get_model_fit_context(zi, &t_ref, &t_ref_amb) && zone_loss_fit_temp_ok(ls, lta, lth, t_ref) &&
             zone_loss_k_at(ls, la, lb, lta, lth, t_ref, &s_ref)) {
+            const float t_cap = zone_loss_eval_cap(lth, zones_config_peek_slot_max_temp_c(zi));
             for (uint32_t i = 0; i < z->ring_count; i++) {
                 float s_i = 0.0f;
-                if (zone_loss_k_at(ls, la, lb, lta, lth, lta + rise[i], &s_i)) {
+                if (zone_loss_k_at(ls, la, lb, lta, t_cap, lta + rise[i], &s_i)) {
                     rise[i] *= s_ref / s_i;
                 }
             }

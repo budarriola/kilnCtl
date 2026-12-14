@@ -1001,7 +1001,7 @@ typedef struct {
      * at a temperature. loss_source (ZONE_LOSS_SOURCE_*) 0 = no loss model, and then alpha, beta,
      * t_amb, t_lo, t_hi are all 0 and every consumer behaves exactly as before v29.
      * loss_t_lo_c/loss_t_hi_c: the reading range the fit covered (provenance; the model is trusted
-     * from ambient up to loss_t_hi_c only, see zone_model_at()). Appended at the tail of the zone
+     * from ambient up to loss_t_hi_c; above it zone_model_at() extrapolates to max_temp_c). Appended at the tail of the zone
      * element: 248 -> 272 bytes. Producers (checkpoint / dwell fit) are plan packages E3/E5. */
     float loss_alpha;
     float loss_beta;
@@ -1015,9 +1015,9 @@ _Static_assert(offsetof(zone_cfg_t, model_source) == 213, "model_source must occ
 _Static_assert(offsetof(zone_cfg_t, loss_alpha) == 248, "the loss model must start where the v28 zone element ended");
 
 /* The whole body of zone_model_at() (zones_config_accessors.h) on a zone record: the stored single-K model,
- * replaced for a finite T_c inside the loss model's trusted range by the K / tau scaled to T_c. Header-inline so
- * the host tests that fake the config store run the SAME code as the firmware. No loss model, no fit
- * temperature, or T_c outside the range: the stored triple, bit-identical to zones_config_get_model(). */
+ * replaced for a finite T_c by the K / tau scaled to T_c (extrapolated above the fitted range up to the zone's max_temp_c). Header-inline so
+ * the host tests that fake the config store run the SAME code as the firmware. No loss model, or no valid fit
+ * temperature: the stored triple, bit-identical to zones_config_get_model(). */
 static inline void zone_cfg_model_at(const zone_cfg_t *z, float T_c, float *out_k_dc, float *out_tau_s,
                                      float *out_dead_time_s)
 {
@@ -1029,7 +1029,8 @@ static inline void zone_cfg_model_at(const zone_cfg_t *z, float T_c, float *out_
     }
     float k_at = 0.0f;
     if (zone_loss_scaled_k(z->loss_source, z->loss_alpha, z->loss_beta, z->loss_t_amb_c, z->loss_t_hi_c,
-                           z->model_k_dc, z->model_fit_temp_c, T_c, &k_at)) {
+                           zone_loss_eval_cap(z->loss_t_hi_c, z->max_temp_c), z->model_k_dc,
+                           z->model_fit_temp_c, T_c, &k_at)) {
         *out_tau_s = z->model_tau_s * (k_at / z->model_k_dc);
         *out_k_dc = k_at;
     }

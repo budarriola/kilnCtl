@@ -510,6 +510,34 @@ static void test_zones_v26_fixture_migrates_through_the_step(void)
  * none, and byte 213 of every zone (the padding model_source now occupies) is stray 0x7F. */
 #define ZBG_V27_FIXTURE_REL "cfg_blobs/zones_v27.bin"
 
+/* C3 review fix 6: the model_source backfill (field added at ZONES_CFG_VERSION 28) is gated on the LITERAL source
+ * version 28, not on ZONES_CFG_VERSION - 1 (which silently widens at every bump). The behaviour at 27/28 is covered by
+ * the v27/v28 fixtures above; the only thing a bump would change is the expression, so pin the source text. */
+static void test_model_source_backfill_gate_is_a_literal(void)
+{
+    TEST_SECTION("zones migrate -- the model_source backfill gate is the literal 28");
+    char *path = test_resolve_from_here(__FILE__, "../drivers/persist/zones_config_migrate.c");
+    TEST_CHECK(path != NULL, "resolve zones_config_migrate.c");
+    if (!path) {
+        return;
+    }
+    FILE *f = fopen(path, "rb");
+    free(path);
+    TEST_CHECK(f != NULL, "open zones_config_migrate.c");
+    if (!f) {
+        return;
+    }
+    static char src[400000];
+    size_t n = fread(src, 1, sizeof(src) - 1, f);
+    fclose(f);
+    src[n] = '\0';
+    const char *anchor = strstr(src, "model_source backfill");
+    TEST_CHECK(anchor != NULL, "the backfill block exists");
+    const char *gate = anchor ? strstr(anchor, "if (version < ") : NULL;
+    TEST_CHECK(gate != NULL && strncmp(gate, "if (version < 28) {", 19) == 0,
+               "the backfill is gated on `version < 28` (literal), not a ZONES_CFG_VERSION expression");
+}
+
 static void test_zones_v27_fixture_migrates_through_the_step(void)
 {
     char *path = test_resolve_from_here(__FILE__, ZBG_V27_FIXTURE_REL);
@@ -795,6 +823,7 @@ void run_test_zones_blob_golden(void)
     test_zones_blob_golden_matches_firmware_layout();
     test_zones_v26_fixture_migrates_through_the_step();
     test_zones_v27_fixture_migrates_through_the_step();
+    test_model_source_backfill_gate_is_a_literal();
     test_zones_v28_fixture_migrates_through_the_step();
     test_real_pre_c1_kiln_packages_verify_through_the_real_canonicalisers();
     test_real_canonical_forms_of_a_v26_blob_with_tau_padding();

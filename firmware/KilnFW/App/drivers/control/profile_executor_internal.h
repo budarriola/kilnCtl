@@ -409,6 +409,10 @@ typedef struct {
      * re-derived at the commanded setpoint every tick (zone_refresh_ff_model_at). false -> the model cached
      * by zone_load_model() is used untouched, exactly as before v29. */
     bool  ff_loss_active;
+    /* C3: the STORED model parameters (single-K triple, fit temperature, loss model) zone_load_model() last saw,
+     * zero-filled when feedforward is off. zone_load_model() reports a change by comparing these, never the K
+     * evaluated at actual_c (that moves with the reading, so every config reload would look like a model change). */
+    float ff_stored[10]; /* k, tau, dead, K at t_hi, loss source, alpha, beta, t_amb, t_lo, t_hi */
 
     /* ADAPTIVE_FUZZY_EVALUATION.md sec 3, N3: the in-firing error
      * zero-crossing oscillation backstop's per-zone state. Reset at every

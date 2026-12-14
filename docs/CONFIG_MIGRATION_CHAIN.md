@@ -438,10 +438,36 @@ nobody — the first version to fall into "too old to consume". At 29 (C3: per-z
 loss model, appended at the zone tail) the step is `zones_cfg_step_v28_to_v29`,
 v27 and v26 are tail cases, the expiry floor (version - 8) moves to 21 and tail
 case 20 is deleted. The kiln-config slot store went 3 -> 4 with it
-(`ZONES_CONFIG_BLOB_MAX_SIZE` 896 -> 992 sizes the persisted slot blob; frozen
-v3 fixture `cfg_blobs/kiln_cfg_v3.bin`, zones fixture `cfg_blobs/zones_v28.bin`). Every version is
+(`ZONES_CONFIG_BLOB_MAX_SIZE` 896 -> 1152, headroom for E3/E5, sizes the persisted slot blob; frozen
+v3 fixture `cfg_blobs/kiln_cfg_v3.bin`, zones fixture `cfg_blobs/zones_v28.bin`).
+D2 consequence: deleting tail case 20 makes any saved kiln-config slot or backup that holds a v20 zones blob
+unusable (it is refused as too old, never partially trusted); a board that old must be re-configured by hand. Every version is
 claimed by exactly one owner or explicitly by none, enforced by §5's check
 rather than by reading.
+
+### 4.1a The kiln-config swap record (`swap_pend`, `kiln_cfg` namespace of `kiln_nvs`)
+
+Not a governed store (no `*_VERSION` symbol the check tracks), but it embeds a `ZONES_CONFIG_BLOB_MAX_SIZE` array
+(`rollback_blob`), so every bump of that constant changes its size, and **every board that ever applied a kiln config
+holds a "nothing pending" record** (written by each completed swap). A size change is therefore a boot-fault hazard,
+not a theoretical one: the loader used to treat any size mismatch as unreadable and latch
+`KILN_CFG_SWAP_BOOT_FAULT_UNREADABLE` (web + LCD alarm until a config is applied again), which breaks "an update ends
+ready to use". Rules:
+
+- The record has a `rec_version` byte (in what was struct padding, so no offset moves). Version 1 is the original
+  record (no version field, `rollback_blob[896]`), frozen as `kiln_cfg_swap_pending_v1_t` in `kiln_cfg_swap.c` with a
+  static size assertion; it is recognised **by size**.
+- Load converts a v1 record (CRC checked against the frozen v1 layout; a bad v1 CRC stays bad after conversion and
+  still latches UNREADABLE). A v1 "none" record is rewritten in the current layout at boot (best effort; a failed
+  rewrite converts again next boot). A v1 pending record is converted in memory and rewritten by the normal marker flow.
+- A record of the current size with an unknown `rec_version`, or any other size, is unreadable (alarm), as before.
+- **The next time `ZONES_CONFIG_BLOB_MAX_SIZE` grows** (or `kiln_pkg_safety_t` changes): freeze the then-current struct
+  as `_v2_t`, add a size case to `load_pending_ex()`, bump `KILN_CFG_SWAP_REC_VERSION`, extend
+  `test_kiln_cfg_swap.c`'s legacy-record tests with that layout. Tests today: v1 pending record with a real rollback
+  blob, v1 none record, v1 bad CRC, unknown version, garbage size.
+- Downgrade: older firmware (record size 1688 B) reading a newer, larger record sees a size mismatch and latches
+  UNREADABLE until a kiln config is applied again (the apply rewrites the record in the old layout). Old firmware
+  cannot be taught otherwise; this exposure is the same accepted rollback exposure every non-governed store has.
 
 ### 4.2 D2, settled: steps expire past a fixed age
 
