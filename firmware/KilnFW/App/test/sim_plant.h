@@ -244,11 +244,26 @@ typedef enum {
     SIM_ZONE_FAULT_TC_DETACHED,   /* electrically fine, physically out of the kiln body -- guard 1/8 */
     SIM_ZONE_FAULT_TC_FROZEN,     /* answers SPI, stopped converting -- guard 7 */
     SIM_ZONE_FAULT_TC_OPEN,       /* reads NaN, i.e. THERMO_FAULT_OPEN -- guard 6 */
+    SIM_ZONE_FAULT_ELEMENT_WEAK,  /* S1: element delivers only a fraction of its power (aged/partly failed);
+                                   * fraction in sim_kiln_state_t::weak_fraction, set via
+                                   * sim_kiln_inject_element_weak() */
 } sim_zone_fault_t;
+
+/* S1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.1). SOURCE (0) is the default and
+ * the ORIGINAL model, bit-identical to before S1: coupling_w_per_c[i][j] is W
+ * into zone i per unit of zone j's duty. EXCHANGE reads exchange_w_per_c[i][j]
+ * as a conductance on (T_j - T_i): power into zone i's element is
+ * exchange_w_per_c[i][j] * (T_j - T_i) summed over j (conserves energy when the
+ * matrix is symmetric; coupling_w_per_c is ignored in this mode). */
+typedef enum {
+    SIM_COUPLING_SOURCE = 0,
+    SIM_COUPLING_EXCHANGE = 1,
+} sim_coupling_mode_t;
 
 typedef struct {
     sim_plant_cfg_t plant;             /* per-zone element mass/power/loss/sensor delay+lag */
     float radiative_coeff_w_per_k4;    /* extra loss = coeff * ((T+273.15)^4 - (Tamb+273.15)^4); 0 disables */
+    float extra_loss_w_per_c;          /* S1: additional linear lid/top loss on the element, W per C above ambient; 0 disables */
 } sim_kiln_zone_cfg_t;
 
 typedef struct {
@@ -271,6 +286,17 @@ typedef struct {
      * map is all zeroes. */
     int   sensor_map[SIM_KILN_MAX_ZONES];
     float sensor_noise_c;              /* peak-to-peak deterministic noise added at read time; 0 disables */
+    /* ---- S1 additions; all-zero == pre-S1 behaviour ---- */
+    sim_coupling_mode_t coupling_mode; /* SIM_COUPLING_SOURCE (default) or SIM_COUPLING_EXCHANGE */
+    float exchange_w_per_c[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES]; /* EXCHANGE only; [i][i] ignored */
+    /* Supply-power random walk: a common multiplier m on every element's
+     * delivered power, starting at 1, stepping by a seeded deterministic
+     * Gaussian-ish increment with std amp*sqrt(dt/3600) (so std = amp after
+     * 1 h), clamped to [1-2*amp, 1+2*amp]. amp = 0 disables (default);
+     * 0.02 is the plan's +-2% at 1 h scale. Uses its own RNG, never the
+     * sensor-noise one. */
+    float supply_walk_amp;
+    uint32_t supply_walk_seed;         /* 0 selects a fixed default seed */
 } sim_kiln_cfg_t;
 
 typedef struct {
@@ -283,6 +309,10 @@ typedef struct {
      * channel twice and got two different numbers would be modeling a bug
      * this sim does not have). */
     uint32_t          rng;
+    /* S1 */
+    float             weak_fraction[SIM_KILN_MAX_ZONES]; /* SIM_ZONE_FAULT_ELEMENT_WEAK: delivered power fraction */
+    float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
+    uint32_t          supply_rng;
 } sim_kiln_state_t;
 
 void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
@@ -290,6 +320,11 @@ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
 /* Injects (or with SIM_ZONE_FAULT_NONE, clears) a fault on one physical
  * zone, latching the current reading for TC_FROZEN. */
 void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, sim_zone_fault_t fault);
+
+/* S1: ELEMENT_WEAK -- the element delivers only `fraction` (clamped to [0,1])
+ * of its power, both into its own zone and into neighbours via source-gain
+ * coupling. */
+void sim_kiln_inject_element_weak(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, float fraction);
 
 /* Advances every zone one step. duty[] is one commanded duty per zone, in
  * [0,1] -- what the controller *commanded*, before fault injection rewrites
@@ -307,6 +342,48 @@ float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
 /* True element temperature of a physical zone -- the ground truth a real
  * controller never gets to see. For assertions only. */
 float sim_kiln_element_c(const sim_kiln_state_t *state, int zone);
+
+/* ------------------------------------------------------------------------
+ * S1 ground truth. These read the plant's own equations (not a fit), so a
+ * tuner's identification can be scored against them. Zones may be legacy
+ * one-node or SIM_NODE_THREE (E,L eliminated analytically at steady state);
+ * radiative loss, extra lid loss, both coupling modes, faults and the
+ * current supply multiplier (state may be NULL: no faults, multiplier 1) are
+ * honoured. "Reading" = what the zone's thermocouple settles to (E for a
+ * legacy zone, S for a three-node zone), before sensor_map / noise.
+ * ------------------------------------------------------------------------ */
+
+/* Steady-state element and reading temperatures for constant duty[] (Newton
+ * with a finite-difference Jacobian and backtracking). Returns false if it
+ * does not converge (e.g. an unreachable runaway) -- outputs are then
+ * unspecified. Either output pointer may be NULL. */
+bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                           float *element_c_out, float *reading_c_out);
+
+typedef struct {
+    int   n;
+    float t_reading_c[SIM_KILN_MAX_ZONES];                          /* steady reading at the hold */
+    /* G_inc[i][j] = d reading_i / d duty_j at the hold (central difference
+     * of the steady state, step 0.01 clamped into [0,1]). */
+    float g_inc[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    /* G_sec[i][j] = (reading_i(hold) - reading_i(hold with duty_j = 0)) / hold_j: the
+     * secant gain from zero drive in column j up to the hold. Falls back to
+     * g_inc when hold_j == 0. */
+    float g_sec[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
+    /* tau_iso: zone's own element/load time constant with neighbour
+     * temperatures frozen (dominant pole of its own 1- or 2-state block).
+     * tau_dom: slowest time constant of the whole coupled thermal system.
+     * dead_time_s: sensor_delay + sensor_lag + (three-node) sensor_tau, the
+     * lumped FOPDT L seen at the reading. All linearised at the hold. */
+    float tau_iso_s[SIM_KILN_MAX_ZONES];
+    float tau_dom_s;
+    float dead_time_s[SIM_KILN_MAX_ZONES];
+} sim_kiln_linearisation_t;
+
+/* Fills *out at the hold duty[] (cfg->zone_count zones). False if the steady
+ * state does not converge. */
+bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                        sim_kiln_linearisation_t *out);
 
 /* ------------------------------------------------------------------------
  * G1 (ITER_TUNE_REDESIGN.md sec 6.1/6.2) -- build a sim_plant_cfg_t from

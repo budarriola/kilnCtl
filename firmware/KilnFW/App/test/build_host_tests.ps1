@@ -245,6 +245,7 @@ try {
         (Join-Path $testDir "test_sim_mistune.c"),
         (Join-Path $testDir "test_sim_factorial_design.c"),
         (Join-Path $testDir "sim_plant.c"),
+        (Join-Path $testDir "sim_kiln_presets.c"),
         (Join-Path $testDir "sim_high_temp.c"),
         (Join-Path $testDir "sim_mistune.c"),
         (Join-Path $testDir "sim_factorial_design.c"),

@@ -15,13 +15,16 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "test_common.h"
 #include "../drivers/control/pid_autotune.h"
 #include "../drivers/control/thermal_guard.h"
 #include "sim_plant.h"
+#include "sim_kiln_presets.h"
 
 #define DT_S 10.0f
+#define SIM_PIN_WANT 0x43d4147eu, 0x437d09dau, 0x43a06319u, 0x43d424fcu, 0x437cf313u, 0x4382fa21u
 
 /* Equilibrium at duty 1 for an isolated zone: ambient + power/loss = 420C.
  * tau = mass/loss = 10000s, so a full firing simulates in a few thousand
@@ -669,6 +672,283 @@ static void test_rga(void)
     }
 }
 
+
+/* S1 pin: SOURCE-mode output must stay bit-identical to the pre-S1 plant.
+ * Scenario touches legacy + three-node zones, radiative loss, coupling,
+ * noise and a welded relay. Expected bits captured before any S1 change. */
+static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+static void source_pin_run(uint32_t out[6])
+{
+    sim_kiln_cfg_t c = {0};
+    c.zone_count = 3;
+    for (int i = 0; i < 3; i++) c.zone[i].plant = base_plant();
+    c.zone[1].radiative_coeff_w_per_k4 = 2.0e-9f;
+    c.zone[2].plant.node_model = SIM_NODE_THREE;
+    c.zone[2].plant.c_e_j_per_c = 20000.0f; c.zone[2].plant.c_l_j_per_c = 40000.0f;
+    c.zone[2].plant.c_s_j_per_c = 500.0f;
+    c.zone[2].plant.g_el_w_per_c = 6.0f; c.zone[2].plant.g_ea_w_per_c = 2.0f;
+    c.zone[2].plant.g_la_w_per_c = 3.0f; c.zone[2].plant.sensor_tau_s = 40.0f;
+    c.zone[2].plant.sensor_bias_p = 0.5f; c.zone[2].plant.load_mass_mult = 1.5f;
+    c.coupling_w_per_c[0][1] = 300.0f; c.coupling_w_per_c[1][0] = 200.0f;
+    c.coupling_w_per_c[2][0] = 150.0f; c.coupling_w_per_c[1][2] = 100.0f;
+    c.sensor_noise_c = 0.4f;
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    sim_kiln_inject_fault(&st, &c, 1, SIM_ZONE_FAULT_NONE);
+    for (int k = 0; k < 3000; k++) {
+        float d[3] = {0.9f, (k % 7) < 3 ? 1.0f : 0.2f, 0.6f};
+        if (k == 1500) sim_kiln_inject_fault(&st, &c, 0, SIM_ZONE_FAULT_RELAY_WELDED);
+        sim_kiln_step(&st, &c, d, DT_S);
+    }
+    for (int i = 0; i < 3; i++) {
+        out[i] = fbits(sim_kiln_element_c(&st, i));
+        out[3 + i] = fbits(sim_kiln_reading_c(&st, &c, i));
+    }
+}
+
+static void test_source_pin(void)
+{
+    uint32_t got[6];
+    source_pin_run(got);
+#ifdef SIM_PIN_CAPTURE
+    printf("PIN_CAPTURE %08x %08x %08x %08x %08x %08x\n", got[0], got[1], got[2], got[3], got[4], got[5]);
+#endif
+    static const uint32_t want[6] = {SIM_PIN_WANT};
+    for (int i = 0; i < 6; i++) {
+        TEST_CHECK(got[i] == want[i], "SOURCE mode output is bit-identical to the pre-S1 plant");
+    }
+}
+
+/* ---------------------------- S1 tests ---------------------------------- */
+
+/* Exchange conserves energy: with no ambient loss, symmetric exchange moves
+ * heat between equal-mass zones without creating or destroying it, so the
+ * mean temperature is invariant and the zones converge to it. */
+static void test_exchange_conservation(void)
+{
+    sim_kiln_cfg_t c = {0};
+    c.zone_count = 3;
+    for (int i = 0; i < 3; i++) {
+        c.zone[i].plant = base_plant();
+        c.zone[i].plant.loss_coeff_w_per_c = 0.0f;
+    }
+    c.coupling_mode = SIM_COUPLING_EXCHANGE;
+    c.exchange_w_per_c[0][1] = c.exchange_w_per_c[1][0] = 8.0f;
+    c.exchange_w_per_c[1][2] = c.exchange_w_per_c[2][1] = 5.0f;
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    st.zone[0].element_c = 300.0f; st.zone[1].element_c = 100.0f; st.zone[2].element_c = 200.0f;
+    float duty[3] = {0, 0, 0};
+    for (int k = 0; k < 20000; k++) sim_kiln_step(&st, &c, duty, DT_S);
+    float mean = (sim_kiln_element_c(&st, 0) + sim_kiln_element_c(&st, 1) + sim_kiln_element_c(&st, 2)) / 3.0f;
+    TEST_CHECK_NEAR(mean, 200.0f, 0.05f, "exchange conserves total heat (mean temperature invariant)");
+    for (int i = 0; i < 3; i++)
+        TEST_CHECK_NEAR(sim_kiln_element_c(&st, i), 200.0f, 0.5f, "exchange equalises zone temperatures");
+
+    /* Equilibrium with drive and losses: delivered power == lost power (the
+     * exchange term itself must sum to zero across zones). */
+    sim_kiln_cfg_t d = {0};
+    d.zone_count = 3;
+    for (int i = 0; i < 3; i++) d.zone[i].plant = base_plant();
+    d.zone[1].radiative_coeff_w_per_k4 = 1.0e-9f;
+    d.zone[2].extra_loss_w_per_c = 2.0f;
+    d.coupling_mode = SIM_COUPLING_EXCHANGE;
+    d.exchange_w_per_c[0][1] = d.exchange_w_per_c[1][0] = 12.0f;
+    d.exchange_w_per_c[1][2] = d.exchange_w_per_c[2][1] = 7.0f;
+    float u[3] = {0.8f, 0.3f, 0.6f}, el[3];
+    TEST_CHECK(sim_kiln_steady_state(&d, NULL, u, el, NULL), "steady state converges");
+    double p_in = 0.0, p_out = 0.0;
+    for (int i = 0; i < 3; i++) {
+        p_in += (double)u[i] * 2000.0;
+        double t = el[i], tk = t + 273.15, ak = 293.15;
+        p_out += 5.0 * (t - 20.0) + (double)d.zone[i].extra_loss_w_per_c * (t - 20.0) +
+                 (double)d.zone[i].radiative_coeff_w_per_k4 * (tk * tk * tk * tk - ak * ak * ak * ak);
+    }
+    TEST_CHECK_NEAR((float)(p_in / p_out), 1.0f, 1e-4f, "exchange equilibrium: total power in equals total loss");
+}
+
+static void run_to_steady(sim_kiln_state_t *st, sim_kiln_cfg_t *cfg, const float *duty, float dt, int steps)
+{
+    for (int k = 0; k < steps; k++) sim_kiln_step(st, cfg, duty, dt);
+}
+
+static float rel_err(float a, float b) { return fabsf(a - b) / fmaxf(fabsf(b), 1e-6f); }
+
+/* Ground truth vs a long-run finite difference of the plant itself. */
+static void test_ground_truth(void)
+{
+    /* (a) legacy zones, exchange + radiation + lid loss. */
+    sim_kiln_cfg_t c = {0};
+    c.zone_count = 2;
+    c.zone[0].plant = base_plant();
+    c.zone[1].plant = base_plant();
+    c.zone[1].plant.thermal_mass_j_per_c = 90000.0f;
+    c.zone[0].radiative_coeff_w_per_k4 = 3.0e-9f;
+    c.zone[1].extra_loss_w_per_c = 1.5f;
+    c.coupling_mode = SIM_COUPLING_EXCHANGE;
+    c.exchange_w_per_c[0][1] = c.exchange_w_per_c[1][0] = 4.0f;
+    float hold[2] = {0.5f, 0.4f};
+    sim_kiln_linearisation_t lin;
+    TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise converges (legacy exchange)");
+    float fd[2][2];
+    for (int j = 0; j < 2; j++) {
+        float rd[2][2];
+        for (int s = 0; s < 2; s++) {
+            float d[2] = {hold[0], hold[1]};
+            d[j] += s ? 0.025f : -0.025f;
+            sim_kiln_state_t st;
+            sim_kiln_reset(&st, &c);
+            run_to_steady(&st, &c, d, DT_S, 12000);
+            for (int i = 0; i < 2; i++) rd[s][i] = sim_kiln_reading_c(&st, &c, i);
+        }
+        for (int i = 0; i < 2; i++) fd[i][j] = (rd[1][i] - rd[0][i]) / 0.05f;
+    }
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+            TEST_CHECK(rel_err(lin.g_inc[i][j], fd[i][j]) < 0.01f, "incremental G matches long-run finite difference within 1% (legacy)");
+    /* the sim's own steady state matches Newton */
+    {
+        sim_kiln_state_t st;
+        sim_kiln_reset(&st, &c);
+        run_to_steady(&st, &c, hold, DT_S, 12000);
+        for (int i = 0; i < 2; i++)
+            TEST_CHECK_NEAR(sim_kiln_reading_c(&st, &c, i), lin.t_reading_c[i], 0.1f, "Newton steady state matches the long-run plant");
+    }
+    /* secant from zero drive differs from incremental under radiation but both are finite */
+    TEST_CHECK(lin.g_sec[0][0] > 0.0f && lin.g_sec[0][0] > lin.g_inc[0][0] * 0.9f, "secant gain is at least about the incremental gain under radiation");
+
+    /* (b) a big-kiln three-node preset. */
+    sim_kiln_cfg_t b;
+    TEST_CHECK(sim_kiln_preset_by_name("big_coupling_medium", &b), "preset big_coupling_medium builds");
+    float hb[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(sim_kiln_linearise(&b, NULL, hb, &lin), "linearise converges (big kiln)");
+    float dtb = 5.0f;
+    float fdb[3];
+    {
+        float rd[2][3];
+        for (int s = 0; s < 2; s++) {
+            float d[3] = {hb[0], hb[1], hb[2]};
+            d[1] += s ? 0.025f : -0.025f;
+            sim_kiln_state_t st;
+            sim_kiln_reset(&st, &b);
+            run_to_steady(&st, &b, d, dtb, 20000 * 3); /* ~ 83 h sim >> 8 tau */
+            for (int i = 0; i < 3; i++) rd[s][i] = sim_kiln_reading_c(&st, &b, i);
+            TEST_CHECK(!st.zone[1].delay_truncated, "big-kiln delay fits the ring at dt=5");
+        }
+        for (int i = 0; i < 3; i++) fdb[i] = (rd[1][i] - rd[0][i]) / 0.05f;
+    }
+    for (int i = 0; i < 3; i++)
+        TEST_CHECK(rel_err(lin.g_inc[i][1], fdb[i]) < 0.01f, "big-kiln incremental G column matches long-run finite difference within 1%");
+    TEST_CHECK(fabsf(lin.t_reading_c[1] - SIM_KILN_BIG_T_TEST_C) < 15.0f, "big kiln at 55% duty sits near T_test");
+    TEST_CHECK(lin.tau_dom_s > 7200.0f && lin.tau_dom_s < 14400.0f, "big-kiln dominant tau is within 2-4 h");
+    TEST_CHECK_NEAR(lin.dead_time_s[0], 180.0f, 0.5f, "big-kiln lumped dead time = delay + TC sheath lag");
+}
+
+static void test_s1_faults_and_walk(void)
+{
+    sim_kiln_cfg_t c = two_zone_cfg(0.0f);
+    float duty[2] = {1.0f, 1.0f};
+    sim_kiln_state_t a, w;
+    sim_kiln_reset(&a, &c);
+    sim_kiln_reset(&w, &c);
+    sim_kiln_inject_element_weak(&w, &c, 0, 0.5f);
+    run_to_steady(&a, &c, duty, DT_S, 6000);
+    run_to_steady(&w, &c, duty, DT_S, 6000);
+    float rise_a = sim_kiln_element_c(&a, 0) - 20.0f, rise_w = sim_kiln_element_c(&w, 0) - 20.0f;
+    TEST_CHECK_NEAR(rise_w / rise_a, 0.5f, 0.01f, "ELEMENT_WEAK(0.5) halves the zone's rise");
+    TEST_CHECK_NEAR(sim_kiln_element_c(&w, 1), sim_kiln_element_c(&a, 1), 1e-3f, "ELEMENT_WEAK leaves the other zone alone");
+    float sw[2];
+    TEST_CHECK(sim_kiln_steady_state(&c, &w, duty, sw, NULL), "steady state with a weak element converges");
+    TEST_CHECK_NEAR(sw[0] - 20.0f, rise_w, 0.5f, "ground truth honours ELEMENT_WEAK");
+
+    /* supply walk: seeded determinism, bounded, actually moves */
+    sim_kiln_cfg_t s1 = two_zone_cfg(0.0f), s2 = two_zone_cfg(0.0f), s3 = two_zone_cfg(0.0f);
+    s1.supply_walk_amp = s2.supply_walk_amp = s3.supply_walk_amp = 0.02f;
+    s1.supply_walk_seed = s2.supply_walk_seed = 77u;
+    s3.supply_walk_seed = 78u;
+    sim_kiln_state_t x1, x2, x3;
+    sim_kiln_reset(&x1, &s1); sim_kiln_reset(&x2, &s2); sim_kiln_reset(&x3, &s3);
+    float lo = 9.0f, hi = 0.0f;
+    for (int k = 0; k < 3600; k++) {
+        sim_kiln_step(&x1, &s1, duty, 1.0f); sim_kiln_step(&x2, &s2, duty, 1.0f); sim_kiln_step(&x3, &s3, duty, 1.0f);
+        if (x1.supply_mult < lo) lo = x1.supply_mult;
+        if (x1.supply_mult > hi) hi = x1.supply_mult;
+    }
+    TEST_CHECK(x1.supply_mult == x2.supply_mult && sim_kiln_element_c(&x1, 0) == sim_kiln_element_c(&x2, 0), "supply walk is deterministic for a seed");
+    TEST_CHECK(x1.supply_mult != x3.supply_mult, "a different seed gives a different walk");
+    TEST_CHECK(lo >= 0.96f - 1e-6f && hi <= 1.04f + 1e-6f && hi > lo, "supply walk moves and stays within +-2*amp");
+}
+
+static void test_presets(void)
+{
+    static const char *names[] = {"big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+        "big_coupling_strong", "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
+        "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x", "bench_source"};
+    for (size_t n = 0; n < sizeof(names) / sizeof(names[0]); n++) {
+        sim_kiln_cfg_t c;
+        TEST_CHECK(sim_kiln_preset_by_name(names[n], &c), "every named preset builds");
+        float hold[3] = {0.5f, 0.5f, 0.5f};
+        float r[3];
+        TEST_CHECK(sim_kiln_steady_state(&c, NULL, hold, NULL, r), "every preset has a steady state at 50% duty");
+    }
+    sim_kiln_cfg_t c;
+    TEST_CHECK(!sim_kiln_preset_by_name("nope", &c), "unknown preset name is refused");
+
+    /* radiation share: at T_test the radiative loss share matches the request */
+    for (int k = 0; k < 2; k++) {
+        float share = k ? 0.60f : 0.30f;
+        sim_kiln_cfg_t b;
+        sim_kiln_preset_by_name(k ? "big_rad60" : "big_rad30", &b);
+        float hd[3] = {0.55f, 0.55f, 0.55f}, eh[3];
+        TEST_CHECK(sim_kiln_steady_state(&b, NULL, hd, eh, NULL), "big preset steady state at hold duty");
+        double tk = eh[0] + 273.15, ak = 293.15;
+        double rad = (double)b.zone[0].radiative_coeff_w_per_k4 * (tk * tk * tk * tk - ak * ak * ak * ak);
+        TEST_CHECK_NEAR((float)(rad / 4950.0), share, 0.002f, "radiation share at T_test matches the preset");
+    }
+
+    /* uneven power / top loss / dead time visible in the config */
+    sim_kiln_cfg_t base, u, t, d;
+    sim_kiln_preset_by_name("big_rad30", &base);
+    sim_kiln_preset_by_name("big_uneven_power70", &u);
+    sim_kiln_preset_by_name("big_top_loss_x1p5", &t);
+    sim_kiln_preset_by_name("big_dead_time_x3", &d);
+    TEST_CHECK_NEAR(u.zone[0].plant.heater_power_w / base.zone[0].plant.heater_power_w, 0.7f, 1e-4f, "uneven preset: zone 0 at 70% power");
+    TEST_CHECK(t.zone[2].extra_loss_w_per_c > 0.0f && t.zone[0].extra_loss_w_per_c == 0.0f, "top-loss preset adds lid loss to the top only");
+    TEST_CHECK_NEAR(d.zone[1].plant.sensor_delay_s, 3.0f * base.zone[1].plant.sensor_delay_s, 1e-3f, "dead-time preset: zone 1 x3");
+
+    /* underpowered top: from a hold at 1000 C, full power gains < 150 C/h; the base kiln gains more. */
+    for (int k = 0; k < 2; k++) {
+        sim_kiln_cfg_t c1;
+        sim_kiln_preset_by_name(k ? "big_underpowered_top" : "big_rad30", &c1);
+        sim_kiln_cfg_t z = {0};
+        z.zone_count = 1;
+        z.zone[0] = c1.zone[2];
+        /* find the duty that holds 1000 C, then start there and slam to full power */
+        float lo_d = 0.0f, hi_d = 1.0f, el = 0.0f;
+        for (int it = 0; it < 40; it++) {
+            float m = 0.5f * (lo_d + hi_d);
+            sim_kiln_steady_state(&z, NULL, &m, &el, NULL);
+            if (el < 1000.0f) lo_d = m; else hi_d = m;
+        }
+        float hold_d = 0.5f * (lo_d + hi_d);
+        sim_kiln_state_t st;
+        sim_kiln_reset(&st, &z);
+        sim_kiln_steady_state(&z, NULL, &hold_d, &el, NULL);
+        const sim_plant_cfg_t *p = &z.zone[0].plant;
+        double l = (p->g_el_w_per_c * el + p->g_la_w_per_c * p->ambient_c) / (p->g_el_w_per_c + p->g_la_w_per_c);
+        st.zone[0].element_c = el;
+        st.zone[0].load_c = (float)l;
+        st.zone[0].sensor_node_c = (float)(p->sensor_bias_p * el + (1.0 - p->sensor_bias_p) * l);
+        float full = 1.0f;
+        float s0 = st.zone[0].sensor_node_c;
+        for (int s = 0; s < 720; s++) sim_kiln_step(&st, &z, &full, 5.0f);
+        float rate_per_h = st.zone[0].sensor_node_c - s0; /* 1 h */
+        if (k) TEST_CHECK(rate_per_h < 150.0f, "underpowered top cannot ramp 150 C/h at 1000 C at full power");
+        else TEST_CHECK(rate_per_h > 150.0f, "the base kiln can ramp 150 C/h at 1000 C");
+    }
+}
+
 void run_test_sim_kiln(void)
 {
     TEST_SECTION("sim_kiln (coupled multi-zone plant + injected faults)");
@@ -677,4 +957,9 @@ void run_test_sim_kiln(void)
     test_guard_provocations();
     test_cross_gain_matrix();
     test_rga();
+    test_source_pin();
+    test_exchange_conservation();
+    test_ground_truth();
+    test_s1_faults_and_walk();
+    test_presets();
 }

@@ -248,6 +248,9 @@ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg)
     for (int i = 0; i < cfg->zone_count; i++) {
         sim_plant_reset(&state->zone[i], &cfg->zone[i].plant);
     }
+    state->supply_mult = 1.0f;
+    state->supply_rng = cfg->supply_walk_seed ? cfg->supply_walk_seed : 0x5eed1234u;
+    for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) state->weak_fraction[i] = 1.0f;
 }
 
 void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, sim_zone_fault_t fault)
@@ -257,6 +260,39 @@ void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, i
     if (fault == SIM_ZONE_FAULT_TC_FROZEN) {
         state->frozen_c[zone] = state->zone[zone].sensor_c;
     }
+}
+
+void sim_kiln_inject_element_weak(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, float fraction)
+{
+    if (zone < 0 || zone >= cfg->zone_count) return;
+    if (!(fraction >= 0.0f)) fraction = 0.0f;
+    if (fraction > 1.0f) fraction = 1.0f;
+    state->fault[zone] = SIM_ZONE_FAULT_ELEMENT_WEAK;
+    state->weak_fraction[zone] = fraction;
+}
+
+/* Power fraction a zone's commanded duty is scaled by (S1). 1.0 unless the
+ * zone is ELEMENT_WEAK, so the SOURCE path multiplies nothing. */
+static float weak_scale(const sim_kiln_state_t *state, int i)
+{
+    return (state && state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) ? state->weak_fraction[i] : 1.0f;
+}
+
+/* Supply-walk advance: one call per sim_kiln_step(), own RNG. */
+static void supply_walk_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float dt_s)
+{
+    float amp = cfg->supply_walk_amp;
+    if (!(amp > 0.0f)) return;
+    float sum = 0.0f;
+    for (int k = 0; k < 4; k++) {
+        state->supply_rng = state->supply_rng * 1664525u + 1013904223u;
+        sum += (float)((state->supply_rng >> 8) & 0xffffu) / 65535.0f;
+    }
+    float z = (sum - 2.0f) * 1.7320508f; /* var(sum of 4 U) = 1/3 -> unit variance */
+    float m = state->supply_mult + amp * sqrtf(dt_s / 3600.0f) * z;
+    if (m < 1.0f - 2.0f * amp) m = 1.0f - 2.0f * amp;
+    if (m > 1.0f + 2.0f * amp) m = 1.0f + 2.0f * amp;
+    state->supply_mult = m;
 }
 
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
@@ -279,6 +315,14 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         float t_i = state->zone[i].element_c;
         float power_in_w = u * p->heater_power_w;
         float power_loss_w = p->loss_coeff_w_per_c * (t_i - p->ambient_c);
+        /* S1 (all guarded so the default path is untouched bit-for-bit). */
+        if (state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) power_in_w *= state->weak_fraction[i];
+        if (cfg->supply_walk_amp > 0.0f) power_in_w *= state->supply_mult;
+        float extra_loss_w = 0.0f;
+        if (cfg->zone[i].extra_loss_w_per_c != 0.0f) {
+            extra_loss_w = cfg->zone[i].extra_loss_w_per_c * (t_i - p->ambient_c);
+            power_loss_w += extra_loss_w;
+        }
 
         /* Radiative loss: the reason a kiln's plant gain collapses at cone
          * temperature and a tuning fitted at 200C is wrong at 1200C
@@ -319,7 +363,16 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
             if (u_j > 1.0f) u_j = 1.0f;
             if (state->fault[j] == SIM_ZONE_FAULT_ELEMENT_DEAD) u_j = 0.0f;
             if (state->fault[j] == SIM_ZONE_FAULT_RELAY_WELDED) u_j = 1.0f;
-            power_couple_w += cfg->coupling_w_per_c[i][j] * u_j;
+            if (cfg->coupling_mode == SIM_COUPLING_EXCHANGE) {
+                power_couple_w += cfg->exchange_w_per_c[i][j] * (state->zone[j].element_c - t_i);
+            } else {
+                float w = 1.0f;
+                if (state->fault[j] == SIM_ZONE_FAULT_ELEMENT_WEAK) w *= state->weak_fraction[j];
+                float term = cfg->coupling_w_per_c[i][j] * u_j;
+                if (w != 1.0f) term *= w;
+                if (cfg->supply_walk_amp > 0.0f) term *= state->supply_mult;
+                power_couple_w += term;
+            }
         }
 
         if (p->node_model == SIM_NODE_THREE) {
@@ -336,7 +389,12 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
                 rad_w = (float)((double)cfg->zone[i].radiative_coeff_w_per_k4 *
                                 (t_k3 * t_k3 * t_k3 * t_k3 - amb_k3 * amb_k3 * amb_k3 * amb_k3));
             }
-            three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w, dt_s,
+            /* S1: extra lid loss and weak/supply scaling of the own-duty term
+             * are folded into the extra input; zero-valued on the default path. */
+            float own_adj_w = 0.0f;
+            if (state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) own_adj_w += (state->weak_fraction[i] - 1.0f) * u * p->heater_power_w;
+            if (cfg->supply_walk_amp > 0.0f) own_adj_w += (state->supply_mult - 1.0f) * (u * p->heater_power_w + own_adj_w);
+            three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w - extra_loss_w + own_adj_w, dt_s,
                               &d_temp_c[i], &d_load_c[i], &d_sens_c[i]);
         } else {
             d_temp_c[i] = (power_in_w - power_loss_w + power_couple_w) / p->thermal_mass_j_per_c * dt_s;
@@ -365,6 +423,7 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
 
     /* One LCG advance per tick -- see sim_kiln_state_t.rng's comment. */
     state->rng = state->rng * 1664525u + 1013904223u;
+    supply_walk_step(state, cfg, dt_s);
 }
 
 float sim_kiln_reading_c(const sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone)
@@ -397,6 +456,302 @@ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone)
 {
     if (zone < 0 || zone >= SIM_KILN_MAX_ZONES) return NAN;
     return state->zone[zone].element_c;
+}
+
+/* ------------------------- S1 ground truth ------------------------------ */
+
+static float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
+
+/* Effective duty of zone j for steady-state purposes: faults and ELEMENT_WEAK
+ * fraction applied (supply multiplier is applied by the caller). */
+static float gt_eff_duty(const sim_kiln_state_t *state, const float *duty, int j)
+{
+    float u = clamp01(duty ? duty[j] : 0.0f);
+    if (state) {
+        if (state->fault[j] == SIM_ZONE_FAULT_ELEMENT_DEAD) u = 0.0f;
+        if (state->fault[j] == SIM_ZONE_FAULT_RELAY_WELDED) u = 1.0f;
+    }
+    return u * weak_scale(state, j);
+}
+
+static double gt_rad(const sim_kiln_cfg_t *cfg, int i, double t)
+{
+    double k = cfg->zone[i].radiative_coeff_w_per_k4;
+    if (!(k > 0.0)) return 0.0;
+    double tk = t + 273.15, ak = (double)cfg->zone[i].plant.ambient_c + 273.15;
+    return k * (tk * tk * tk * tk - ak * ak * ak * ak);
+}
+
+/* Linear loss conductance on the element with the load node eliminated at
+ * steady state (three-node), else loss_coeff; plus extra lid loss. */
+static double gt_lin_loss(const sim_kiln_cfg_t *cfg, int i)
+{
+    const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+    double g;
+    if (p->node_model == SIM_NODE_THREE) {
+        double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
+        g = (double)p->g_ea_w_per_c + ((gel + gla) > 0.0 ? gel * gla / (gel + gla) : 0.0);
+    } else {
+        g = p->loss_coeff_w_per_c;
+    }
+    return g + (double)cfg->zone[i].extra_loss_w_per_c;
+}
+
+/* Net power into zone i's element at element temperatures t[] (double). */
+static double gt_net_w(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                       const double *t, int i)
+{
+    const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+    double m = (state && cfg->supply_walk_amp > 0.0f) ? (double)state->supply_mult : 1.0;
+    double net = (double)gt_eff_duty(state, duty, i) * (double)p->heater_power_w * m;
+    for (int j = 0; j < cfg->zone_count; j++) {
+        if (j == i) continue;
+        if (cfg->coupling_mode == SIM_COUPLING_EXCHANGE) {
+            net += (double)cfg->exchange_w_per_c[i][j] * (t[j] - t[i]);
+        } else {
+            net += (double)cfg->coupling_w_per_c[i][j] * (double)gt_eff_duty(state, duty, j) * m;
+        }
+    }
+    net -= gt_lin_loss(cfg, i) * (t[i] - (double)p->ambient_c);
+    net -= gt_rad(cfg, i, t[i]);
+    return net;
+}
+
+static bool gt_solve(int n, double a[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES], double *b)
+{
+    for (int c = 0; c < n; c++) {
+        int piv = c;
+        for (int r = c + 1; r < n; r++) if (fabs(a[r][c]) > fabs(a[piv][c])) piv = r;
+        if (fabs(a[piv][c]) < 1e-300) return false;
+        if (piv != c) {
+            for (int k = 0; k < n; k++) { double t = a[c][k]; a[c][k] = a[piv][k]; a[piv][k] = t; }
+            double t = b[c]; b[c] = b[piv]; b[piv] = t;
+        }
+        for (int r = c + 1; r < n; r++) {
+            double f = a[r][c] / a[c][c];
+            for (int k = c; k < n; k++) a[r][k] -= f * a[c][k];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int r = n - 1; r >= 0; r--) {
+        double s = b[r];
+        for (int k = r + 1; k < n; k++) s -= a[r][k] * b[k];
+        b[r] = s / a[r][r];
+    }
+    return true;
+}
+
+static double gt_resid_norm(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, const double *t)
+{
+    double s = 0.0;
+    for (int i = 0; i < cfg->zone_count; i++) { double f = gt_net_w(cfg, state, duty, t, i); s += f * f; }
+    return sqrt(s);
+}
+
+static bool gt_newton(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, double *t)
+{
+    int n = cfg->zone_count;
+    if (n < 1 || n > SIM_KILN_MAX_ZONES) return false;
+    for (int i = 0; i < n; i++) t[i] = (double)cfg->zone[i].plant.ambient_c;
+    double r = gt_resid_norm(cfg, state, duty, t);
+    for (int it = 0; it < 200 && r > 1e-7; it++) {
+        double jac[SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES], f[SIM_KILN_MAX_ZONES], dx[SIM_KILN_MAX_ZONES];
+        for (int i = 0; i < n; i++) f[i] = gt_net_w(cfg, state, duty, t, i);
+        for (int j = 0; j < n; j++) {
+            double h = 1e-3 * (1.0 + fabs(t[j])), save = t[j];
+            t[j] = save + h;
+            for (int i = 0; i < n; i++) jac[i][j] = (gt_net_w(cfg, state, duty, t, i) - f[i]) / h;
+            t[j] = save;
+        }
+        for (int i = 0; i < n; i++) dx[i] = -f[i];
+        if (!gt_solve(n, jac, dx)) return false;
+        double step = 1.0, trial[SIM_KILN_MAX_ZONES], rt = r;
+        bool ok = false;
+        for (int bt = 0; bt < 40; bt++) {
+            for (int i = 0; i < n; i++) trial[i] = t[i] + step * dx[i];
+            rt = gt_resid_norm(cfg, state, duty, trial);
+            if (isfinite(rt) && rt < r) { ok = true; break; }
+            step *= 0.5;
+        }
+        if (!ok) break;
+        for (int i = 0; i < n; i++) t[i] = trial[i];
+        r = rt;
+    }
+    return r < 1e-3;
+}
+
+static double gt_reading(const sim_kiln_cfg_t *cfg, int i, double e)
+{
+    const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+    if (p->node_model != SIM_NODE_THREE) return e;
+    double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
+    double l = (gel + gla) > 0.0 ? (gel * e + gla * (double)p->ambient_c) / (gel + gla) : e;
+    double pb = p->sensor_bias_p;
+    return pb * e + (1.0 - pb) * l;
+}
+
+bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                           float *element_c_out, float *reading_c_out)
+{
+    double t[SIM_KILN_MAX_ZONES];
+    if (!gt_newton(cfg, state, duty, t)) return false;
+    for (int i = 0; i < cfg->zone_count; i++) {
+        if (element_c_out) element_c_out[i] = (float)t[i];
+        if (reading_c_out) reading_c_out[i] = (float)gt_reading(cfg, i, t[i]);
+    }
+    return true;
+}
+
+/* Reading vector for a duty vector, double precision. */
+static bool gt_readings(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, double *rd)
+{
+    double t[SIM_KILN_MAX_ZONES];
+    if (!gt_newton(cfg, state, duty, t)) return false;
+    for (int i = 0; i < cfg->zone_count; i++) rd[i] = gt_reading(cfg, i, t[i]);
+    return true;
+}
+
+/* Thermal-state Jacobian A (dx/dt = A x) over states: E_i for every zone,
+ * then L_i for each three-node zone. Built analytically at temperatures t[]. */
+static int gt_jacobian(const sim_kiln_cfg_t *cfg, const double *t, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES],
+                       int *l_index)
+{
+    int n = cfg->zone_count, dim = n;
+    for (int i = 0; i < n; i++) l_index[i] = -1;
+    for (int i = 0; i < n; i++) if (cfg->zone[i].plant.node_model == SIM_NODE_THREE) l_index[i] = dim++;
+    for (int r = 0; r < dim; r++) for (int c = 0; c < dim; c++) a[r][c] = 0.0;
+    for (int i = 0; i < n; i++) {
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        double rad_d = 0.0;
+        if (cfg->zone[i].radiative_coeff_w_per_k4 > 0.0f) {
+            double tk = t[i] + 273.15;
+            rad_d = 4.0 * (double)cfg->zone[i].radiative_coeff_w_per_k4 * tk * tk * tk;
+        }
+        double ex_self = 0.0;
+        for (int j = 0; j < n; j++) {
+            if (j == i || cfg->coupling_mode != SIM_COUPLING_EXCHANGE) continue;
+            ex_self += cfg->exchange_w_per_c[i][j];
+        }
+        if (p->node_model == SIM_NODE_THREE) {
+            double ce = p->c_e_j_per_c;
+            double cl = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0);
+            int li = l_index[i];
+            a[i][i] = -(p->g_el_w_per_c + p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / ce;
+            a[i][li] = p->g_el_w_per_c / ce;
+            a[li][i] = p->g_el_w_per_c / cl;
+            a[li][li] = -(p->g_el_w_per_c + p->g_la_w_per_c) / cl;
+        } else {
+            a[i][i] = -(p->loss_coeff_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / p->thermal_mass_j_per_c;
+        }
+        for (int j = 0; j < n; j++) {
+            if (j == i || cfg->coupling_mode != SIM_COUPLING_EXCHANGE) continue;
+            double cap = (p->node_model == SIM_NODE_THREE) ? p->c_e_j_per_c : p->thermal_mass_j_per_c;
+            a[i][j] += cfg->exchange_w_per_c[i][j] / cap;
+        }
+    }
+    return dim;
+}
+
+/* Slowest decay time constant of A (real negative eigenvalues expected):
+ * inverse power iteration, tau = 1/|lambda_min|. When mask_zone >= 0, only
+ * that zone's own block (E_i, and L_i) is used. */
+static float gt_slowest_tau(int dim, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES],
+                            const int *keep /* keep[k] != 0 */)
+{
+    int idx[2 * SIM_KILN_MAX_ZONES], m = 0;
+    for (int k = 0; k < dim; k++) if (keep[k]) idx[m++] = k;
+    if (m == 0) return NAN;
+    double v[2 * SIM_KILN_MAX_ZONES], lam = 0.0;
+    for (int k = 0; k < m; k++) v[k] = 1.0 + 0.1 * k;
+    for (int it = 0; it < 400; it++) {
+        /* m <= 2*MAX_ZONES but gt_solve is sized MAX_ZONES: local Gauss instead */
+        double big[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES], rhs[2 * SIM_KILN_MAX_ZONES];
+        for (int r = 0; r < m; r++) { rhs[r] = v[r]; for (int c = 0; c < m; c++) big[r][c] = a[idx[r]][idx[c]]; }
+        for (int c = 0; c < m; c++) {
+            int piv = c;
+            for (int r = c + 1; r < m; r++) if (fabs(big[r][c]) > fabs(big[piv][c])) piv = r;
+            if (fabs(big[piv][c]) < 1e-300) return NAN;
+            if (piv != c) {
+                for (int k = 0; k < m; k++) { double t = big[c][k]; big[c][k] = big[piv][k]; big[piv][k] = t; }
+                double t = rhs[c]; rhs[c] = rhs[piv]; rhs[piv] = t;
+            }
+            for (int r = c + 1; r < m; r++) {
+                double f = big[r][c] / big[c][c];
+                for (int k = c; k < m; k++) big[r][k] -= f * big[c][k];
+                rhs[r] -= f * rhs[c];
+            }
+        }
+        for (int r = m - 1; r >= 0; r--) {
+            double s = rhs[r];
+            for (int k = r + 1; k < m; k++) s -= big[r][k] * rhs[k];
+            rhs[r] = s / big[r][r];
+        }
+        /* rhs = A^-1 v; Rayleigh-style estimate of 1/lambda */
+        double nrm = 0.0, dot = 0.0, vv = 0.0;
+        for (int k = 0; k < m; k++) { nrm += rhs[k] * rhs[k]; dot += rhs[k] * v[k]; vv += v[k] * v[k]; }
+        nrm = sqrt(nrm);
+        if (!(nrm > 0.0)) return NAN;
+        lam = dot / vv; /* ~ 1/lambda_slowest (negative) */
+        for (int k = 0; k < m; k++) v[k] = rhs[k] / nrm;
+    }
+    return (float)fabs(lam);
+}
+
+bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                        sim_kiln_linearisation_t *out)
+{
+    int n = cfg->zone_count;
+    if (n < 1 || n > SIM_KILN_MAX_ZONES || !out) return false;
+    memset(out, 0, sizeof(*out));
+    out->n = n;
+    float hold[SIM_KILN_MAX_ZONES];
+    for (int i = 0; i < n; i++) hold[i] = clamp01(duty ? duty[i] : 0.0f);
+
+    double base[SIM_KILN_MAX_ZONES], t[SIM_KILN_MAX_ZONES];
+    if (!gt_readings(cfg, state, hold, base)) return false;
+    if (!gt_newton(cfg, state, hold, t)) return false;
+    for (int i = 0; i < n; i++) out->t_reading_c[i] = (float)base[i];
+
+    for (int j = 0; j < n; j++) {
+        float lo = hold[j] - 0.01f, hi = hold[j] + 0.01f;
+        if (lo < 0.0f) lo = 0.0f;
+        if (hi > 1.0f) hi = 1.0f;
+        float du[SIM_KILN_MAX_ZONES], dl[SIM_KILN_MAX_ZONES];
+        for (int k = 0; k < n; k++) { du[k] = hold[k]; dl[k] = hold[k]; }
+        du[j] = hi; dl[j] = lo;
+        double rh[SIM_KILN_MAX_ZONES], rl[SIM_KILN_MAX_ZONES];
+        if (!gt_readings(cfg, state, du, rh) || !gt_readings(cfg, state, dl, rl)) return false;
+        for (int i = 0; i < n; i++) {
+            out->g_inc[i][j] = (hi > lo) ? (float)((rh[i] - rl[i]) / (double)(hi - lo)) : 0.0f;
+        }
+        if (hold[j] > 0.0f) {
+            float dz[SIM_KILN_MAX_ZONES];
+            for (int k = 0; k < n; k++) dz[k] = hold[k];
+            dz[j] = 0.0f;
+            double rz[SIM_KILN_MAX_ZONES];
+            if (!gt_readings(cfg, state, dz, rz)) return false;
+            for (int i = 0; i < n; i++) out->g_sec[i][j] = (float)((base[i] - rz[i]) / (double)hold[j]);
+        } else {
+            for (int i = 0; i < n; i++) out->g_sec[i][j] = out->g_inc[i][j];
+        }
+    }
+
+    double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
+    int l_index[SIM_KILN_MAX_ZONES];
+    int dim = gt_jacobian(cfg, t, a, l_index);
+    int keep[2 * SIM_KILN_MAX_ZONES];
+    for (int k = 0; k < dim; k++) keep[k] = 1;
+    out->tau_dom_s = gt_slowest_tau(dim, a, keep);
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < dim; k++) keep[k] = 0;
+        keep[i] = 1;
+        if (l_index[i] >= 0) keep[l_index[i]] = 1;
+        out->tau_iso_s[i] = gt_slowest_tau(dim, a, keep);
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        out->dead_time_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
+                              ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
+    }
+    return true;
 }
 
 /* --------------------------------- G1 ------------------------------------ */
