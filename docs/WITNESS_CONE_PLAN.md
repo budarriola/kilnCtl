@@ -919,7 +919,7 @@ WP9.
 | **WP1a Sensitivity and states** (landed, 8e981f585) | `S_c` in `heatwork_accumulate()` (`heatwork_estimator.c/.h`); new `witness_cone.c/.h` with the sec 4 constants, state table, bend, monotone clamp; new `test_witness_cone.c` + `build_host_tests.ps1` entry; `test_heatwork_estimator.c` additions | none | 9.1 sensitivity, states, hot-start threshold, hold-rate record; negtests 1a |
 | **WP1b Forecast, cone set, inference** (implemented) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
 | **WP2a Hold solve** (implemented) | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
-| **WP2b Learning** | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
+| **WP2b Learning** (implemented) | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
 | **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
 | **WP3 Sim** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
@@ -959,6 +959,7 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
+19. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
