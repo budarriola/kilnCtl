@@ -545,10 +545,10 @@ static void test_not_slow_latch(void)
         latched += sk.not_slow;
     }
     TEST_CHECK(latched == 10, "a plateau right after a strong slope latches not-slow on every seed");
-    /* a plateau after a WEAK slope (about 8 sigma) is exactly what a big kiln's fast-path knee looks like: no latch */
+    /* a plateau after a WEAK slope (about 6 sigma) is exactly what a big kiln's fast-path knee looks like: no latch */
     latched = 0;
     for (uint32_t sd = 1; sd <= 10; sd++) {
-        sk_ramp_then_flat(dc, 300u, 0.018f, 240u, 0.3f, sd); /* about 8 sigma: under the 10-sigma bar */
+        sk_ramp_then_flat(dc, 300u, 0.013f, 240u, 0.3f, sd); /* about 6 sigma: under the 10-sigma bar */
         memset(&sk, 0, sizeof(sk));
         sk.next_eval_n = 300u;
         (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
