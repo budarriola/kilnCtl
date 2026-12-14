@@ -226,7 +226,7 @@ static void walk(wk_t *w, const witness_fc_in_t *in)
             // Holding already: a stalled zone holds at what it actually reaches (sec 4.4); the slew starts at
             // goal - (tf - tn), any other gap to the zone temperature is a jump.
             const double reach = (double)in->start_c + (tf - tn);
-            if (reach < goal) goal = reach;
+            if (in->stalled_peak && reach < goal) goal = reach;
             t = goal - (tf - tn);
         } else {
             wk_ramp_to(w, &t, (double)sg->target_c + tn, sg->rate_c_hr, fast);
@@ -436,6 +436,13 @@ static bool dt_at_f(const witness_cone_fit_t *c, double f_th, double *dt)
 
 static const double K_STATE_LO[4] = {0.0, WITNESS_F_STARTING, WITNESS_F_HALF, WITNESS_F_DOWN};
 
+double witness_learn_target_interval(double lo, double hi, double l_z0)
+{
+    if (l_z0 >= lo && l_z0 <= hi) return l_z0;
+    if (isfinite(lo) && isfinite(hi)) return 0.5 * (lo + hi);
+    return isfinite(lo) ? lo : hi;
+}
+
 void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                    double d0, double l_z0, witness_inference_t *out)
 {
@@ -446,6 +453,7 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
     out->dt_hi = INFINITY;
     out->dt_new = d0;
     out->learn_target = l_z0;
+    out->look_again = false;
     if (!fit || !states || !isfinite(d0) || !isfinite(l_z0)) return;
     for (int i = 0; i < WITNESS_SET_CONES; i++)
         if (fit[i].cone < 0 || fit[i].cone >= HEATWORK_KINETICS_COUNT || (int)states[i] < 0 || (int)states[i] > WITNESS_DOWN)
@@ -488,16 +496,22 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
     out->dt_lo = lo;
     out->dt_hi = hi;
     // Learning target against the run-start offset.
-    if (l_z0 >= lo && l_z0 <= hi) out->learn_target = l_z0;
-    else if (isfinite(lo) && isfinite(hi)) out->learn_target = 0.5 * (lo + hi);
-    else out->learn_target = isfinite(lo) ? lo : hi;
+    out->learn_target = witness_learn_target_interval(lo, hi, l_z0);
     out->status = WITNESS_INF_OK;
+    if (states[0] == WITNESS_UPRIGHT && states[1] == WITNESS_UPRIGHT && states[2] == WITNESS_UPRIGHT) {
+        // C4: all Upright gives only a lower bound: look again nearer the top, no correction, no learning.
+        out->look_again = true;
+        out->action = WITNESS_ACT_NONE;
+        out->dt_new = d0;
+        out->learn_target = l_z0;
+        return;
+    }
     if (d0 >= lo && d0 <= hi) {
         out->action = WITNESS_ACT_NONE;
         out->dt_new = d0;
     } else if (lo > d0) {
         out->action = WITNESS_ACT_LENGTHEN;
-        out->dt_new = isfinite(hi) ? 0.5 * (lo + hi) : lo;
+        out->dt_new = lo; // WP2e: the interval's LOWER end, the smallest lag, the least lengthening (under-fire side)
     } else {
         out->action = WITNESS_ACT_SHORTEN;
         out->dt_new = hi;
@@ -612,7 +626,9 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     const double r_now = (double)old - elapsed;
     out->elapsed_min = elapsed;
     out->r_now = r_now;
-    if (!(r_now > 0.0)) { // the hold is already at or past its scheduled end: nothing to correct
+    // WP2e B2: a 0 min peak hold that has not started dwelling is observed during the final ramp and is correctable.
+    const bool in_peak_dwell = in->dwelling && in->seg_idx == in->witness_seg;
+    if (in_peak_dwell && !(r_now > 0.0)) { // the dwell is already at or past its scheduled end: nothing to correct
         out->ok = true;
         return;
     }
@@ -629,7 +645,9 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         const witness_zone_in_t *z = &in->zones[i];
         if (!zone_drives(z, any_pinned)) continue;
         if (!z->fc) return;
-        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, z->dt_in_use, z->fc, WITNESS_F_DOWN);
+        witness_fc_in_t fcn = *z->fc;
+        fcn.stalled_peak = z->stalled; // C5: only the firing forecast, only for a stalled zone
+        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, z->dt_in_use, &fcn, WITNESS_F_DOWN);
         if (isnan(r)) return;
         if (n_drive == 0 || r > r_need) {
             r_need = r;
@@ -650,7 +668,9 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         const witness_zone_in_t *z = &in->zones[i];
         if (!z->zone_ok || !(z->relay_driving || z->has_set)) continue;
         if (!z->fc) return;
-        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), z->fc, WITNESS_F_DOWN);
+        witness_fc_in_t fcg = *z->fc;
+        fcg.stalled_peak = false; // C5: the guard cap never uses the stalled temperature
+        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), &fcg, WITNESS_F_DOWN);
         if (isnan(r)) return;
         if (r < r_cap) {
             r_cap = r;

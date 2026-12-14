@@ -91,6 +91,7 @@ static witness_fc_in_t fc_with(const witness_fc_in_t *base, double rn, double tr
     witness_fc_in_t f = *base;
     f.peak_hold_min = (float)rn;
     f.trim_final_c = (float)trim_final;
+    f.stalled_peak = false; // WP2e C5: guard forecasts never use the stalled temperature; fire_f sets it per zone
     return f;
 }
 
@@ -113,7 +114,8 @@ typedef struct {
 static double fire_f(const ctx_t *c, int i, double trim_total)
 {
     const witness_zone_in_t *z = &c->in->solve.zones[i];
-    const witness_fc_in_t f = fc_with(z->fc, c->rn, trim_total);
+    witness_fc_in_t f = fc_with(z->fc, c->rn, trim_total);
+    f.stalled_peak = z->stalled;
     return witness_forecast_f(c->in->solve.fire_cone, z->f_fire, z->s_fire, z->dt_in_use, &f);
 }
 
@@ -193,6 +195,28 @@ static bool build_trims(const ctx_t *c, double *t)
             if (now > 0.0) {
                 for (double v = lo > 0.0 ? lo : 0.0; v < now - EPS; v += WITNESS_TRIM_RES_C) {
                     if (witness_trim_check(&tz[i], v) == WITNESS_TRIM_OK && fire_met(c, i, v)) { t[i] = v; break; }
+                }
+            }
+            // WP2e C7: a driving set that is ahead whose own guard cone is forecast at or past the cap (F >= 1 at the
+            // current schedule) gets a negative trim even when it does not cap a lengthening: the first value going
+            // down in 0.5 C steps that brings the guard below 1 with the firing cone still at F >= 1; when none does,
+            // the lowest value that keeps the firing cone at F >= 1 (never an increase of the guard).
+            if (c->cap[i] && c->in->solve.zones[i].relay_driving && c->in->solve.zones[i].has_set) {
+                const double g = guard_f(c, i, t, c->rn);
+                if (!isnan(g) && g >= WITNESS_F_DOWN) {
+                    const double keep = t[i];
+                    double lowest = keep;
+                    bool found = false;
+                    for (double v = keep - WITNESS_TRIM_RES_C; v >= lo - EPS; v -= WITNESS_TRIM_RES_C) {
+                        if (witness_trim_check(&tz[i], v) != WITNESS_TRIM_OK || !fire_met(c, i, v)) break; // F falls with the trim
+                        lowest = v;
+                        t[i] = v;
+                        const double gv = guard_f(c, i, t, c->rn);
+                        t[i] = keep;
+                        if (!isnan(gv) && gv < WITNESS_F_DOWN) { found = true; break; }
+                    }
+                    if (lowest < keep) t[i] = lowest;
+                    (void)found;
                 }
             }
             continue;
@@ -288,6 +312,21 @@ static void count_drivers(ctx_t *c)
     }
 }
 
+// The 4.8 recommendation over the valid plans (meeting_only: only those that also meet every driving set).
+static witness_plan_kind_t recommend(const witness_trim_out_t *o, bool other_down, bool meeting_only)
+{
+    const bool vh = o->hold.valid && (!meeting_only || o->hold.meets);
+    const bool vt = o->trim.valid && (!meeting_only || o->trim.meets);
+    const bool vth = o->trim_hold.valid && (!meeting_only || o->trim_hold.meets);
+    const bool trim_possible = vt || vth;
+    if (vt && other_down) return WITNESS_PLAN_TRIM;
+    if ((o->dt_spread_c < (double)WITNESS_RECOMMEND_SPREAD_C || !trim_possible) && vh) return WITNESS_PLAN_HOLD;
+    if (vth) return WITNESS_PLAN_TRIM_HOLD;
+    if (vh) return WITNESS_PLAN_HOLD;
+    if (vt) return WITNESS_PLAN_TRIM;
+    return WITNESS_PLAN_NONE;
+}
+
 void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -323,7 +362,9 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         if (nd == 0 || d > dmax) dmax = d;
         nd++;
         const witness_zone_in_t *z = &in->solve.zones[i];
-        const double r = witness_hold_min_to_f(s.fire_cone, z->f_fire, z->s_fire, z->dt_in_use, z->fc, WITNESS_F_DOWN);
+        witness_fc_in_t fcz = *z->fc;
+        fcz.stalled_peak = z->stalled;
+        const double r = witness_hold_min_to_f(s.fire_cone, z->f_fire, z->s_fire, z->dt_in_use, &fcz, WITNESS_F_DOWN);
         if (r < base.r_now && in->trim_zone[i].trim_now_c > 0.0f) out->shorten_trim_first = true;
     }
     out->dt_spread_c = nd ? dmax - dmin : 0.0;
@@ -339,7 +380,11 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         for (int i = 0; i < c.n; i++) fcs0[i] = *in->solve.zones[i].fc;
         apply_guard_cap(&c, t0, fcs0, in->solve.zones, &out->hold.hold);
     }
-    out->hold.valid = hold_meets(&c, &out->hold.hold) && guards_hold(&c, t0, t0, &out->hold.hold);
+    // WP2e B1 (4.4): a capped or deadband Hold is a valid plan (it never cuts the scheduled hold); `meets` only says
+    // it reaches F = 1 on every driving set (else the preview notes "cones may still be under-fired").
+    out->hold.meets = hold_meets(&c, &out->hold.hold);
+    out->hold.valid = out->hold.hold.ok && out->hold.hold.note != WITNESS_NOTE_NO_DRIVER &&
+                      guards_hold(&c, t0, t0, &out->hold.hold);
     bool behind[WITNESS_TRIM_ZONES] = {false};
     for (int i = 0; i < c.n; i++)
         if (c.drive[i] && !fire_met(&c, i, t0[i])) { behind[i] = true; }
@@ -357,6 +402,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         out->trim.trims_changed = changed_trims(&c, out->trim.new_trim_c);
         out->trim.valid = out->trim.trims_changed &&
                           witness_trim_spread_ok(in->trim_zone, out->trim.new_trim_c, c.n, in->cross_zone_max_delta_c);
+        out->trim.meets = out->trim.valid; // build_trims returns true only when every driving set reaches F = 1
     }
 
     // Trim + hold plan: trims at their bounds, then the hold rule for the rest.
@@ -416,7 +462,8 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
             witness_hold_solve(&s2, &out->trim_hold.hold);
             witness_hold_out_t *h = &out->trim_hold.hold;
             apply_guard_cap(&c, t, fcs, zs, h);
-            out->trim_hold.valid = out->trim_hold.trims_changed && hold_meets(&c, h) && guards_hold(&c, t, t0, h);
+            out->trim_hold.meets = hold_meets(&c, h);
+            out->trim_hold.valid = out->trim_hold.trims_changed && h->ok && guards_hold(&c, t, t0, h); // WP2e B1
             for (int i = 0; i < c.n; i++) // defence in depth: every zone's trim (stored ones too) must itself pass
                 if (witness_trim_check(&in->trim_zone[i], t[i]) != WITNESS_TRIM_OK) out->trim_hold.valid = false;
         }
@@ -432,14 +479,10 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         for (int i = 0; i < c.n; i++)
             if (in->solve.zones[i].zone == base.r_cap_zone && !behind[i]) other_down = true;
     }
-    const bool trim_possible = out->trim.valid || out->trim_hold.valid;
-    witness_plan_kind_t rec = WITNESS_PLAN_NONE;
-    if (out->trim.valid && other_down) rec = WITNESS_PLAN_TRIM;
-    else if ((out->dt_spread_c < (double)WITNESS_RECOMMEND_SPREAD_C || !trim_possible) && out->hold.valid) rec = WITNESS_PLAN_HOLD;
-    else if (out->trim_hold.valid) rec = WITNESS_PLAN_TRIM_HOLD;
-    else if (out->hold.valid) rec = WITNESS_PLAN_HOLD;
-    else if (out->trim.valid) rec = WITNESS_PLAN_TRIM;
-    out->recommended = rec;
+    // WP2e B1: a plan that meets every driving set beats one that does not; the 4.8 order applies within the
+    // meeting plans, and over all valid plans when none meets.
+    out->recommended = recommend(out, other_down, true);
+    if (out->recommended == WITNESS_PLAN_NONE) out->recommended = recommend(out, other_down, false);
 }
 
 // ---- diff check ----

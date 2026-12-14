@@ -14,6 +14,7 @@
 #include "../drivers/http/profiles_http_internal.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -405,7 +406,8 @@ static void test_solve_pins(void)
         x.z[1].f_guard = FG_CAP(12.5, 5.0);
         x.tz[1].eligible = false;
         solve(&x);
-        TEST_CHECK(!x.out.trim_hold.valid && x.out.trim_hold.hold.limited_by == WITNESS_LIM_GUARD_CAP, "guard: the lengthening is cut to the neighbour-rise cap, plan invalid");
+        TEST_CHECK(x.out.trim_hold.valid && !x.out.trim_hold.meets && x.out.trim_hold.hold.limited_by == WITNESS_LIM_GUARD_CAP,
+                   "guard: the lengthening is cut to the neighbour-rise cap; the plan is valid (WP2e B1) but does not meet the set");
         TEST_CHECK_NEAR(x.out.trim_hold.hold.r, 12.5, 0.4, "guard: Trim + hold hold.r is the 12.5 min cap");
         // Lowering the zone that limits the hold: zone 1 caps at 12 min on its own; at -10 C (net -5 with the rise) it lasts 14.6.
         fx_init(&x, 2, f0_needing(c6, 18.25));
@@ -431,6 +433,7 @@ static void test_solve_pins(void)
         fx_init(&x, 2, f0_needing(c6, 6.25));
         x.z[1].f_fire = 1.2;
         x.z[1].f_guard = 0.9; // F at 10 min is 0.9 + 0.224 > 1
+        x.z[1].observed = false; // WP2e C7: an observed ahead set would now be lowered (own pin below); this zone only caps
         x.in.coupling[1][0] = 1e-9f;
         x.tz[0].ff_k_dc = 1000.0f;
         solve(&x);
@@ -457,7 +460,8 @@ static void test_solve_pins(void)
         x.z[1].f_fire = 1.2;
         x.z[1].f_guard = FG_CAP(14.0, 0.0);
         solve(&x);
-        TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && !x.out.hold.valid, "existing trims: the Hold plan sees A's rise on B's guard");
+        TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && x.out.hold.valid && !x.out.hold.meets,
+                   "existing trims: the Hold plan sees A's rise on B's guard (valid, capped, does not meet)");
         TEST_CHECK_NEAR(x.out.hold.hold.r, 14.0 / arr_ratio(c7, 6.0), 0.4, "existing trims: Hold plan cap is 14 / ratio(6 C)");
         // M1: lowering the ahead zone 1 (trim 3, needs 2.25) for its guard (room 4 C: v + 3.25 < 4) would drop it to 0.5,
         // where it no longer reaches F = 1: the plan must not claim it meets every set.
@@ -475,7 +479,8 @@ static void test_solve_pins(void)
         x.z[1].observed = false;
         x.z[1].f_guard = FG_CAP(13.6, 2.0);
         solve(&x);
-        TEST_CHECK(x.out.hold.hold.new_dwell_min <= 13 && !x.out.hold.valid, "H-1 A: the Hold plan is not left at 14 min past zone 1's 13.6 min guard cap");
+        TEST_CHECK(x.out.hold.hold.new_dwell_min <= 13 && x.out.hold.valid && !x.out.hold.meets,
+                   "H-1 A: the Hold plan is not left at 14 min past zone 1's 13.6 min guard cap (valid, not meeting)");
         TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && x.out.hold.hold.r <= x.out.hold.hold.r_need + 1e-9, "H-1 A: limited by the guard cap, r never raised");
         // H-1 case B (Trim + hold): +10 / -10; zone 1's guard (-10 + 5 rise = -5 C) reaches 1 at 13.6 min; hold 13.3 -> 14.
         fx_init(&x, 2, 1.0 - 1.33 * arr_ratio(c6, 10.0) * k600(c6));
@@ -483,7 +488,8 @@ static void test_solve_pins(void)
         x.z[1].observed = false;
         x.z[1].f_guard = FG_CAP(13.6, -5.0);
         solve(&x);
-        TEST_CHECK(x.out.trim_hold.hold.new_dwell_min <= 13 && !x.out.trim_hold.valid, "H-1 B: Trim + hold is not valid at 14 min past the neighbour-rise guard cap");
+        TEST_CHECK(x.out.trim_hold.hold.new_dwell_min <= 13 && x.out.trim_hold.valid && !x.out.trim_hold.meets,
+                   "H-1 B: Trim + hold is cut to 13 min at the neighbour-rise guard cap (valid, not meeting)");
         // L-3: a stored trim above 25 C on a zone that is not driving: the plan is invalid, however good the rest is.
         fx_init(&x, 2, f0_needing(c6, 18.25));
         x.z[0].has_set = false;
@@ -623,6 +629,90 @@ static void test_diff(void)
     free(c);
 }
 
+// WP2e: B1 plan validity and recommendation, C5 stalled input, C7 guard trim for an ahead set.
+static void test_wp2e(void)
+{
+    fx_t x;
+    const int c6 = widx_t("6"), c7 = widx_t("7");
+#undef FG_CAP
+#define FG_CAP(cap_min, e) (1.0 - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
+
+    // B1: a Hold capped by zone 1's guard (zone 1: relay only, no set, cap 14 min) while zone 0 needs 16 min is valid
+    // (never cuts the scheduled hold, rounds the cap DOWN to 14), does not meet the set, and is the only plan.
+    fx_init(&x, 2, 1.0 - 1.6 * k600(c6));
+    x.z[1].has_set = false;
+    x.z[1].observed = false;
+    x.z[1].f_guard = FG_CAP(14.5, 0.0);
+    x.tz[1].eligible = false;
+    solve(&x);
+    TEST_CHECK_NEAR(x.out.hold.hold.r_need, 16.0, 0.05, "B1: zone 0 needs 16 min");
+    TEST_CHECK(x.out.hold.valid && !x.out.hold.meets && x.out.hold.hold.changed && x.out.hold.hold.new_dwell_min == 14 &&
+                   x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP,
+               "B1: the capped Hold (10 -> 14, cap 14.5 rounded down) is valid but does not meet the set");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD || x.out.recommended == WITNESS_PLAN_TRIM_HOLD || x.out.recommended == WITNESS_PLAN_TRIM,
+               "B1: a plan is recommended even though none meets every set");
+    if (!x.out.trim.valid && !x.out.trim_hold.valid) TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "B1: only the capped Hold is valid: recommended");
+    // Deadband: a hold that would change by 2 min (cap 12) is valid, unchanged and not meeting.
+    fx_init(&x, 2, 1.0 - 1.6 * k600(c6));
+    x.z[1].has_set = false;
+    x.z[1].observed = false;
+    x.z[1].f_guard = FG_CAP(12.0, 0.0);
+    x.tz[1].eligible = false;
+    solve(&x);
+    TEST_CHECK(x.out.hold.valid && !x.out.hold.meets && !x.out.hold.hold.changed, "B1: a deadband Hold (+2 min) is valid, unchanged and not meeting");
+    // Recommendation: a plan that meets beats one that does not. Zone 0 needs 18.25 C of trim; zone 1 (ahead, 1.2)
+    // caps the hold at 12 min on its own (hold 10 -> 12 is deadband, not meeting) but is lowered to -10 by Trim + hold,
+    // which meets (the existing "zone that limits the hold" pin). Equal offsets (spread 0 < 5 C) would otherwise
+    // recommend the Hold plan.
+    fx_init(&x, 2, f0_needing(c6, 18.25));
+    x.z[1].f_fire = 1.2;
+    x.z[1].f_guard = FG_CAP(12.0, 0.0);
+    solve(&x);
+    TEST_CHECK(x.out.hold.valid && !x.out.hold.meets && x.out.trim_hold.valid && x.out.trim_hold.meets && x.out.dt_spread_c < 5.0,
+               "B1: Hold valid but not meeting, Trim + hold meeting, spread under 5 C");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_TRIM_HOLD, "B1: the plan that meets every set beats the Hold the 4.8 order alone would pick");
+
+    // C5: the stalled temperature enters r_need only for a stalled zone, never r_cap. The zone sits 10 C under its
+    // 1222 C target while dwelling. Planned: r_need = 12 min (F0 = 1 - 1.2 * k600). Stalled: the rate at 1212 C is
+    // 1/ratio(c6, -10) of the rate at 1222 C, so r_need = 12 / arr_ratio(c6, -10).
+    fx_init(&x, 1, 1.0 - 1.2 * k600(c6));
+    x.fc[0].start_c = T_PEAK - 10.0f;
+    x.z[0].f_guard = FG_CAP(30.0, 0.0);
+    solve(&x);
+    TEST_CHECK_NEAR(x.out.hold.hold.r_need, 12.0, 0.05, "C5: not stalled: r_need at the planned setpoint, 12 min");
+    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 30.0, 0.05, "C5: not stalled: r_cap 30 min");
+    x.z[0].stalled = true;
+    solve(&x);
+    TEST_CHECK_NEAR(x.out.hold.hold.r_need, 12.0 / arr_ratio(c6, -10.0), 0.05, "C5: stalled: r_need at the stalled temperature (12 / ratio(-10 C))");
+    TEST_CHECK(x.out.hold.hold.r_need > 14.0, "C5: stalled: clearly longer than the planned 12 min");
+    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 30.0, 0.05, "C5: stalled: r_cap is unchanged (the guard cap never uses the stalled temperature)");
+
+    // C7: a driving set that is AHEAD (fires even at -1.25 C) whose guard cone is forecast at F >= 1 on the current
+    // schedule gets a negative trim although it caps no lengthening. The guard F at hold 10 and trim e is
+    // f_guard + ratio(c7, e) * k600(c7).
+    fx_init(&x, 1, f0_needing(c6, -1.25));
+    x.z[0].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7); // F_guard(-0.25) = 1 exactly: -0.5 is the first value below 1
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -0.5, "C7: smallest negative trim that brings the guard below 1: -0.5 C");
+    TEST_CHECK(x.out.trim.new_trim_c[0] >= -1.0, "C7: the firing cone keeps F >= 1 (needs only -1.25 C)");
+    // Guard needing more than the firing cone allows: the lowest trim that keeps the firing cone at F >= 1 (-1.0 on the grid).
+    fx_init(&x, 1, f0_needing(c6, -1.25));
+    x.z[0].f_guard = 1.0 - arr_ratio(c7, -3.0) * k600(c7);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -1.0, "C7: the guard cannot be reached: the lowest trim with the firing cone at F >= 1 (-1.0 C)");
+    // Control: guard below 1 on the current schedule: no trim.
+    fx_init(&x, 1, f0_needing(c6, -1.25));
+    x.z[0].f_guard = 0.2;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.0, "C7: control: guard under the cap: no trim plan");
+    // Control: a non-relay-driving ahead zone is not lowered.
+    fx_init(&x, 1, f0_needing(c6, -1.25));
+    x.z[0].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7);
+    x.z[0].relay_driving = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[0] == 0.0, "C7: control: a zone that is not relay-driving is not lowered");
+}
+
 void run_test_witness_trim(void)
 {
     TEST_SECTION("witness_trim");
@@ -630,4 +720,5 @@ void run_test_witness_trim(void)
     test_gain_spread();
     test_solve_pins();
     test_diff();
+    test_wp2e();
 }

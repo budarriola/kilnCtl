@@ -28,6 +28,7 @@
 #include "heatwork_chart_points.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../drivers/http/profiles_http_internal.h"
@@ -478,11 +479,21 @@ static void test_forecast(void)
     }
 
     // Dwelling in the peak. Stalled 10 C under the target: held at what it reaches.
-    witness_fc_in_t id = {.seg = peak1, .n = 1, .start_c = 1190.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 30.0f};
+    witness_fc_in_t id = {.seg = peak1, .n = 1, .start_c = 1190.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 30.0f,
+                          .stalled_peak = true};
     heatwork_state_t hr;
     heatwork_reset(&hr);
     for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&hr, 1190.0f, true, 1.0f, true);
     TEST_CHECK(rel_err(fc(c6, 0.0, &id), hr.f[c6]) < 0.001, "stalled dwell holds at the reached temperature");
+    {   // WP2e C5: without the stalled input the same zone is forecast at the planned setpoint (1200 C, 10 C hotter)
+        witness_fc_in_t in2 = id;
+        in2.stalled_peak = false;
+        heatwork_state_t h2;
+        heatwork_reset(&h2);
+        for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&h2, 1200.0f, true, 1.0f, true);
+        TEST_CHECK(rel_err(fc(c6, 0.0, &in2), h2.f[c6]) < 0.001, "C5: not stalled: a dwelling zone below target is forecast at the target");
+        TEST_CHECK(fc(c6, 0.0, &in2) > fc(c6, 0.0, &id) * 1.15, "C5: the planned setpoint forecasts clearly more F than the stalled one");
+    }
     // Overshooting zone (1210 C, target 1200 C) with the trim slewing at 60 C/hr: the slew starts at 1200 C
     // (a jump down, zero time, not a ramp), takes 10 min to 1210, then holds 20 min.
     id.start_c = 1210.0f;
@@ -752,6 +763,21 @@ static witness_cone_fit_t fit_at(int cone, double te_k, double x, double f_th)
     return o;
 }
 
+// Independent 1 s re-integration (WP2e pins): minutes of hold at 1222 C - dt after the 60 C/hr ramp (also at dt) until
+// the cone's F reaches `f_target`; -1 if not within 3 h.
+static double ref_hold_min_to_f(int cone, double dt, double f_target)
+{
+    heatwork_state_t r;
+    heatwork_reset(&r);
+    const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+    ref_run(&r, ramp, 1, 20.0f, dt);
+    for (int k = 0; k < 3 * 3600; k++) {
+        if (r.f[cone] >= f_target) return k / 60.0;
+        heatwork_accumulate(&r, (float)(1222.0 - dt), true, 1.0f, true);
+    }
+    return -1.0;
+}
+
 static witness_cone_fit_t fit_none(int cone) { witness_cone_fit_t o = {cone, 0.0, 0.0}; return o; }
 
 static void test_inference(void)
@@ -767,7 +793,7 @@ static void test_inference(void)
                "interval is [uX - 1.5, gX + 1.5] (widened 1.5 C each side)");
     TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 5.0, "d0 inside the interval: no change, offset in use stays d0");
     witness_infer(f3, gdu, 0.4, 0.4, &o);
-    TEST_CHECK(o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - 6.0) < 1e-6, "interval wholly above d0: lengthen, midpoint");
+    TEST_CHECK(o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - 0.5) < 1e-6, "interval wholly above d0: lengthen, LOWER end (WP2e)");
     witness_infer(f3, gdu, 20.0, 20.0, &o);
     TEST_CHECK(o.action == WITNESS_ACT_SHORTEN && fabs(o.dt_new - 11.5) < 1e-6, "interval wholly below d0: shorten, upper end");
     witness_infer(f3, gdu, 11.5 + 1e-3, 0.0, &o);
@@ -822,7 +848,7 @@ static void test_inference(void)
     f3[0] = fit_at(c5, 1500.0, 60.0, 1.0);
     f3[2] = fit_at(c7, 1500.0, 55.0, 0.5);
     witness_infer(f3, gdu, 0.0, 0.0, &o);
-    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new - 57.5) < 1e-6, "|dT| > 50 C: implausible");
+    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new - 53.5) < 1e-6, "|dT| > 50 C: implausible (lower end 55 - 1.5)");
     f3[0] = fit_at(c5, 1500.0, -55.0, 1.0);
     f3[2] = fit_at(c7, 1500.0, -60.0, 0.5);
     witness_infer(f3, gdu, 0.0, 0.0, &o);
@@ -850,35 +876,64 @@ static void test_inference(void)
         TEST_CHECK(o.status == WITNESS_INF_OK && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: lengthen");
         TEST_CHECK_NEAR(o.dt_lo, 8.5, 0.3, "lengthening pin: interval low end 8.5 C");
         TEST_CHECK_NEAR(o.dt_hi, 20.1, 0.3, "lengthening pin: interval high end 20.1 C");
-        TEST_CHECK_NEAR(o.dt_new, 14.3, 0.3, "lengthening pin: dT 14.3 C");
+        // WP2e: a lengthening takes the interval's LOWER end (smallest lag, least lengthening): dT 8.5 C, not the
+        // 14.3 C midpoint. The hand values below are 1 s re-integrations at dT 8.5 C (ref_hold_min_to_f); the
+        // earlier midpoint values (14.3 C: r_need 17.5, guard cap 54.5) are the over-lengthening this avoids.
+        TEST_CHECK(o.dt_new == o.dt_lo, "lengthening pin: dT is the lower end");
+        TEST_CHECK_NEAR(o.dt_new, 8.5, 0.3, "lengthening pin: dT 8.5 C");
         witness_fc_in_t in = {.seg = ramp, .n = 1, .start_c = 20.0f, .peak_idx = 0};
         const double r_need = witness_hold_min_to_f(c6, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN);
-        TEST_CHECK_NEAR(r_need, 17.5, 0.5, "lengthening pin: r_need 17.5 min");
-        TEST_CHECK(ceil(r_need) == 18.0, "lengthening pin: 10 min hold -> dwell_min 18");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN), 54.5, 1.0,
-                        "lengthening pin: guard cap at the set's dT 54.5 min");
+        const double r_ref = ref_hold_min_to_f(c6, o.dt_new, WITNESS_F_DOWN);
+        TEST_CHECK_NEAR(r_ref, 8.78, 0.05, "lengthening pin: 1 s re-integration at dT 8.5 C gives r_need 8.78 min");
+        TEST_CHECK_NEAR(r_need, 8.78, 0.3, "lengthening pin: r_need 8.8 min (was 17.5 at the midpoint)");
+        TEST_CHECK(ceil(r_need) == 9.0, "lengthening pin: the 0 min hold would become dwell_min 9");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN), 37.93, 0.6,
+                        "lengthening pin: guard cap at the set's dT 37.9 min");
         TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN), 20.0, 0.5,
                         "lengthening pin: the same guard at the bare TC 20.0 min");
-        in.peak_hold_min = 10.0f;
-        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 10 min is not enough");
-        in.peak_hold_min = 18.0f;
-        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) >= 1.0, "lengthening pin: 18 min is");
+        in.peak_hold_min = 8.0f;
+        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 8 min is not enough");
+        in.peak_hold_min = 9.0f;
+        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) >= 1.0, "lengthening pin: 9 min is");
 
         // 0 min hold variant. Derivation: the observation moment is the end of the 60 C/hr ramp whatever the
-        // scheduled hold, so F5/F6/F7 (4.907, 1.034, 0.552), the widened interval [8.5, 20.1], dT 14.3 C and
-        // r_need 17.5 min are the same as above; only r_now differs (0 instead of 10), so the correction is
-        // +17.5 min, dwell_min ceil(0 + 17.5) = 18 (a hold from 0 to 18). Time to Down from the observation
-        // (state = the end of the ramp, cones 14.3 C behind): 17.5 min = 1050 s into the hold, so a scheduled
-        // hold of 0 or 10 min never reaches it (-1) and one of 20 min does.
+        // scheduled hold, so F5/F6/F7 (4.907, 1.034, 0.552), the widened interval [8.5, 20.1], dT 8.5 C (lower
+        // end) and r_need 8.8 min are the same as above; only r_now differs (0 instead of 10), so the correction
+        // is +8.8 min, dwell_min ceil(0 + 8.78) = 9 (a hold from 0 to 9). Time to Down from the observation
+        // (state = the end of the ramp, cones 8.5 C behind): 8.78 min = 527 s into the hold, so a scheduled
+        // hold of 0 or 5 min never reaches it (-1) and one of 10 min does.
         const witness_seg_t at_peak0[1] = {{1222.0f, 60.0f, 0.0f}};
         witness_fc_in_t ia = {.seg = at_peak0, .n = 1, .start_c = 1222.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
         TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down with the 0 min hold");
+        ia.peak_hold_min = 5.0f;
+        TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down within 5 min");
         ia.peak_hold_min = 10.0f;
-        TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down within 10 min");
-        ia.peak_hold_min = 20.0f;
-        TEST_CHECK_NEAR(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia), 1050.0, 40.0, "0 min variant: down 17.5 min into a 20 min hold");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, b.f[c6], b.s[c6], o.dt_new, &ia, WITNESS_F_DOWN), 17.5, 0.5,
-                        "0 min variant: r_need from the observation state is the same 17.5 min");
+        TEST_CHECK_NEAR(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia), 527.0, 25.0, "0 min variant: down 8.8 min into a 10 min hold");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, b.f[c6], b.s[c6], o.dt_new, &ia, WITNESS_F_DOWN), 8.78, 0.3,
+                        "0 min variant: r_need from the observation state is the same 8.8 min");
+    }
+
+    // WP2e C4: an all-Upright observation gives only a lower bound: look again, no correction, no learning.
+    {
+        heatwork_state_t b;
+        heatwork_reset(&b);
+        const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+        ref_run(&b, ramp, 1, 20.0f, 0.0);
+        const witness_cone_fit_t fit[3] = {{c5, b.f[c5], b.s[c5]}, {c6, b.f[c6], b.s[c6]}, {c7, b.f[c7], b.s[c7]}};
+        const witness_state_t up[3] = {WITNESS_UPRIGHT, WITNESS_UPRIGHT, WITNESS_UPRIGHT};
+        witness_infer(fit, up, 0.0, 3.0, &o);
+        TEST_CHECK(o.status == WITNESS_INF_OK && o.look_again && isfinite(o.dt_lo) && o.dt_lo > 0.0 && o.dt_hi == INFINITY,
+                   "C4: all Upright: half-open interval with only a lower bound, look_again");
+        TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 0.0 && o.learn_target == 3.0,
+                   "C4: all Upright: no correction (offset in use stays d0), learning target stays L_z0 (no learning)");
+        witness_infer(fit, up, o.dt_lo + 5.0, 3.0, &o);
+        TEST_CHECK(o.look_again && o.action == WITNESS_ACT_NONE, "C4: d0 inside the half-open interval: look again too");
+        const witness_state_t gdu2[3] = {WITNESS_DOWN, WITNESS_STARTING, WITNESS_UPRIGHT};
+        witness_infer(fit, gdu2, 0.0, 0.0, &o);
+        TEST_CHECK(!o.look_again && o.action == WITNESS_ACT_LENGTHEN, "C4: control: one bent cone is a normal lengthening");
+        const witness_state_t dd[3] = {WITNESS_DOWN, WITNESS_DOWN, WITNESS_DOWN};
+        witness_infer(fit, dd, 0.0, 0.0, &o);
+        TEST_CHECK(!o.look_again, "C4: control: all Down is not look_again");
     }
 
     // Shortening pin: 60 C/hr to 1215 C (cone 6 estimate Half, F 0.786), set reads Down/Down/Upright.
@@ -1137,6 +1192,23 @@ static void test_hold_solve(void)
         witness_hold_solve(&cs, &o);
         TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 100, "elapsed past dwell_min: ok, no change");
     }
+    // WP2e B2: a 0 min peak hold observed in the final ramp (not yet dwelling) is correctable: the fixture's hand
+    // values (dT 14.3 C: r_need 17.5 min, cap 54.5) give dwell_min 0 -> 18. Once dwelling at elapsed 0 with a 0 min
+    // hold the scheduled end is reached: nothing to correct.
+    z[0] = set_zone(&x, 0, true, 14.3);
+    s = solve_in(&x, z, 1, 0);
+    s.dwelling = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN && o.new_dwell_min == 18 && o.added_min == 18,
+               "B2: a 0 min hold observed in the ramp lengthens to 18 (r_need 17.5)");
+    TEST_CHECK_NEAR(o.r_need, 17.5, 0.5, "B2: r_need 17.5 min from the ramp");
+    s.dwelling = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 0, "B2: dwelling in the peak with a 0 min hold: scheduled end reached, no change");
+    s.dwelling = false;
+    s.seg_idx = 1; // not the peak segment: the same ramp-time state is not a peak dwell either
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && o.r_now == 0.0, "B2: r_now stays 0 before the peak dwell");
 
     // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard 8 min nearer Down: cap 12 min).
     z[0] = set_zone(&x, 0, true, 25.0);

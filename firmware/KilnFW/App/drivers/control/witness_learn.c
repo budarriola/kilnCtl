@@ -40,3 +40,16 @@ void witness_learn_step(const witness_learn_in_t *in, witness_learn_out_t *out)
     out->undo_value = in->l_cur;
     out->n_new = in->first_update ? in->n_z + 1 : in->n_z;
 }
+
+double witness_learn_target_from_intervals(const double *lo, const double *hi, int n, double l_z0)
+{
+    if (!lo || !hi || n <= 0 || !isfinite(l_z0)) return l_z0;
+    double ilo = -INFINITY, ihi = INFINITY;
+    for (int i = 0; i < n; i++) {
+        if (isnan(lo[i]) || isnan(hi[i]) || lo[i] > hi[i]) return l_z0; // bad interval: no learning change
+        if (lo[i] > ilo) ilo = lo[i];
+        if (hi[i] < ihi) ihi = hi[i];
+    }
+    if (ilo <= ihi) return witness_learn_target_interval(ilo, ihi, l_z0);
+    return witness_learn_target_interval(lo[n - 1], hi[n - 1], l_z0);
+}

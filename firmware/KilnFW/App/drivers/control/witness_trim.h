@@ -72,7 +72,10 @@ typedef enum {
 } witness_plan_kind_t;
 
 typedef struct {
-    bool valid;                // meets every bound and every driving set, guard cap obeyed
+    bool valid;                // meets every bound, guard cap obeyed on the final integer hold (WP2e: a capped or deadband
+                               // Hold / Trim + hold is valid even when it does not reach F = 1 on every driving set)
+    bool meets;                // the plan reaches F = 1 on every driving set (judged on the integer hold); when valid but
+                               // not meeting, the preview says "cones may still be under-fired"; drives the recommendation
     bool trims_changed;        // any new_trim differs from trim_now
     double new_trim_c[WITNESS_TRIM_ZONES]; // trim per zone position after the plan
     witness_hold_out_t hold;   // the hold outcome (Hold: as solved; Trim: hold unchanged; Trim + hold: after trims)

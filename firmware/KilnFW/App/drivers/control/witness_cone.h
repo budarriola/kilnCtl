@@ -114,6 +114,10 @@ typedef struct {
     float trim_slew_c_hr; // <= 0: the trim steps in at once. The slew runs INSIDE the peak hold (the dwell timer
                           // runs during it, sec 4.8): it starts at goal - (trim_final - trim_now) (any gap to the
                           // zone temperature is a jump) and takes min(slew time, hold); the rest holds at the goal.
+    bool stalled_peak;    // WP2e C5: while dwelling in the peak, forecast at the stalled temperature (start_c + trim still to slew
+                          // in) when that is below the planned setpoint. Set only for a zone that is finish-short latched or
+                          // stall-detected, and only for a firing-cone forecast (r_need); never for the guard cap (r_cap).
+                          // false: the planned setpoint (target + trim), as the plan text of sec 4.4.
     float fast_rate_c_hr; // climb rate for a rising rate-0 segment; <= 0 or non-finite: 60 C/hr (over-predicts F,
                           // so the error is on the under-fire side). WP7 passes the zone's achievable rate.
 } witness_fc_in_t;
@@ -205,12 +209,18 @@ typedef struct {
     double dt_lo, dt_hi;  // intersected interval, widened by WITNESS_OBS_WIDEN_C each side; +-INFINITY = open
     double dt_new;        // offset in use afterwards (d0 for NONE)
     double learn_target;  // learning target D against l_z0 (sec 7.1)
+    bool look_again;      // WP2e C4: all three Upright (only a lower bound): no correction, no learning ("Look again nearer the top")
 } witness_inference_t;
 
 // fit[0..2] = {guide, firing, guard}, states the observed states. A cone with F < 1e-6 constrains
 // nothing. d0 = the offset in use, l_z0 = the zone's learned offset at run start. Fills *out always.
 void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                    double d0, double l_z0, witness_inference_t *out);
+
+// Learning target of one interval [lo, hi] (sec 4.3/7.1): l_z0 when inside it, else the midpoint of a two-sided
+// interval, the finite end of a half-open one. witness_infer's learn_target and
+// witness_learn_target_from_intervals both use it, so one interval gives the same result either way.
+double witness_learn_target_interval(double lo, double hi, double l_z0);
 
 // ---- WP2a: refusals (sec 4.2, the pure part) ----
 
@@ -273,6 +283,7 @@ typedef struct {
     bool pinned;
     bool relay_driving;        // heats a relay (a capping zone even without a set)
     bool zone_ok;              // active and not faulted
+    bool stalled;              // WP2e C5: finish-short latched or stall-detected: the firing forecast uses the stalled temperature
     double f_fire, s_fire;     // firing cone estimate at dT 0 (has_set)
     double f_guard, s_guard;   // guard cone estimate at dT 0
     double dt_in_use;          // offset in use (observed)
@@ -307,6 +318,7 @@ typedef enum {
     WITNESS_NOTE_OBSERVE_ALL, // shortening held: unobserved placed set(s), none pinned
     WITNESS_NOTE_TRIM_FIRST,  // shortening held: trims reduce first (WP2c)
     WITNESS_NOTE_NO_DRIVER,   // no driving set
+    WITNESS_NOTE_LOOK_AGAIN,  // WP2e C4: all-Upright observation, caller answers "Look again nearer the top" (never set by the solve)
 } witness_note_t;
 
 typedef struct {

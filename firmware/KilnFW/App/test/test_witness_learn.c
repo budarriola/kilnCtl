@@ -84,4 +84,40 @@ void run_test_witness_learn(void)
     TEST_CHECK(!o.changed && !o.exceeds_soft && o.l_new == 0.0f && o.n_new == 2, "NaN D: no change");
     o = run(NAN, 4.0f, 9.0f, false, true, true, 2);
     TEST_CHECK(!o.changed && o.l_new == 4.0f && !o.exceeds_soft, "NaN L_z0: l_new = l_cur");
+
+    // WP2e C6: learning target D from the intersection of this firing's widened intervals (hand values).
+    {
+        const double INF = INFINITY;
+        double lo[3], hi[3];
+        lo[0] = 10.0; hi[0] = 20.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 0.0), 15.0, 1e-12, "C6: one interval [10, 20], L_z0 0: the midpoint 15");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 12.0), 12.0, 1e-12, "C6: one interval containing L_z0: L_z0");
+        TEST_CHECK_NEAR(witness_learn_target_interval(10.0, 20.0, 0.0), 15.0, 1e-12, "C6: the single-interval rule is the 4.3 rule");
+        lo[0] = 10.0; hi[0] = INF;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 0.0), 10.0, 1e-12, "C6: half-open [10, inf): the finite end");
+        lo[0] = -INF; hi[0] = 5.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 8.0), 5.0, 1e-12, "C6: half-open (-inf, 5]: the finite end");
+        // Two observations: the latest [-5, 12] contains L_z0 = 0, the intersection [10, 12] does not: D = 11, not 0.
+        lo[0] = 10.0; hi[0] = 20.0;
+        lo[1] = -5.0; hi[1] = 12.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 11.0, 1e-12,
+                        "C6: intersection [10, 12] excludes L_z0 0 though the latest interval contains it: D 11, not reset to L_z0");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo + 1, hi + 1, 1, 0.0), 0.0, 1e-12,
+                        "C6: control: the latest interval alone would give L_z0 0 (the old behaviour)");
+        // Empty intersection: the latest interval decides.
+        lo[1] = -5.0; hi[1] = 5.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 0.0, 1e-12, "C6: empty intersection: the latest interval [-5, 5] holds L_z0 0");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 8.0), 0.0, 1e-12, "C6: empty intersection: the latest interval's midpoint 0 for L_z0 8");
+        // Intersection inside L_z0: L_z0. Open ends: [10, inf) and (-inf, 12] meet in [10, 12].
+        lo[0] = -2.0; hi[0] = 20.0;
+        lo[1] = -5.0; hi[1] = 12.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 0.0, 1e-12, "C6: intersection [-2, 12] holds L_z0: L_z0");
+        lo[0] = 10.0; hi[0] = INF;
+        lo[1] = -INF; hi[1] = 12.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 11.0, 1e-12, "C6: half-open pair meets in [10, 12]: 11");
+        lo[2] = 11.5; hi[2] = 30.0;
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 3, 0.0), 11.75, 1e-12, "C6: three observations: [11.5, 12] midpoint 11.75");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 0, 3.0), 3.0, 1e-12, "C6: no observation: L_z0");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(NULL, hi, 2, 3.0), 3.0, 1e-12, "C6: NULL input: L_z0");
+    }
 }
