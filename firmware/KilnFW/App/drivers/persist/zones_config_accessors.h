@@ -76,6 +76,12 @@ extern "C" {
 #define ZONE_MODEL_K_MAX 5000.0f
 #define ZONE_MODEL_TIME_MAX_S 86400.0f
 
+/* zone_cfg_t::model_source (ZONES_CFG_VERSION 27->28, docs/AUTOTUNE_ALL_ZONES_PLAN.md C1): who produced
+ * model_k_dc/tau/dead_time. Consumers add the coupling row to k_dc only for ISOLATED. */
+#define ZONE_MODEL_SOURCE_NONE 0u      /* no model / unknown */
+#define ZONE_MODEL_SOURCE_ISOLATED 1u  /* single-zone step test: coupling row NOT included */
+#define ZONE_MODEL_SOURCE_EFFECTIVE 2u /* adaptive_tune / all-zones fit: coupling already included */
+
 /* Sentinel for zone_cfg_t::model_fit_temp_c/model_fit_ambient_c (ZONES_CFG_
  * VERSION 23->24, docs/audits/high_temperature_transfer_analysis_2026-09-08.md):
  * "no operating point recorded for this fit". Deliberately NOT 0.0f -- 0 degC
@@ -830,11 +836,13 @@ typedef enum {
     ZONES_SET_STALE_PRIOR   /* expected prior gains no longer live, nothing written */
 } zones_set_result_t;
 zones_set_result_t zones_config_set_pid_checked(uint8_t zone_index, float kp, float ki, float kd);
-/* Model + gains in one lock section, one claim check (all-or-nothing). expect_prior_pid (nullable,
+/* model_source (ZONE_MODEL_SOURCE_*, C1): provenance written atomically with the model; coerced to
+ * NONE when k_dc == 0, REJECTED when above ZONE_MODEL_SOURCE_EFFECTIVE.
+ * Model + gains in one lock section, one claim check (all-or-nothing). expect_prior_pid (nullable,
  * {kp,ki,kd}) makes the live-gains-unchanged check atomic with the write -> ZONES_SET_STALE_PRIOR. */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid);
+                                                          const float *expect_prior_pid, uint8_t model_source);
 /* Adaptive tuner's coupling-cell write: refuses (false) while a profile/autotune claim is held. */
 bool zones_config_set_coupling_cell_if_idle(uint8_t zone_index, uint8_t neighbor_index, float coeff, float tau_s,
                                             float dead_time_s);
@@ -898,6 +906,11 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s);
 
 bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s);
+/* C1 model provenance (zone_cfg_t::model_source, ZONE_MODEL_SOURCE_*). The set_model* setters above
+ * default it to ISOLATED (k > 0) / NONE (cleared); this overrides it afterwards (backup import).
+ * Refused for an unknown code or a nonzero source on a zone without a model. */
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source);
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source);
 
 /* model_fit_temp_c/model_fit_ambient_c getter/setter (ZONES_CFG_VERSION
  * 23->24) -- the operating point a model was fitted at, deliberately kept
@@ -1912,6 +1925,8 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
 /* Same as above but in the pre-v27 canonical form (no tc_sheath_tau_s per zone), which is what
  * a package exported before ZONES_CFG_VERSION 27 hashed (BW-06 follow-up). Verification only. */
 bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v28 canonical form (no model_source per zone). Verification only. */
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Inverse of the above. `out` is memset(0) FIRST, unconditionally, before any
  * field is written -- H1's "zero-fill on reconstruction" requirement, so a

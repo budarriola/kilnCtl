@@ -546,6 +546,14 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
     return true;
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (out_dead_time_s) *out_dead_time_s = 0.0f;
@@ -2860,6 +2868,43 @@ static void test_rate_guard_gather_measured_offdiag_with_diag_k_dc_is_proven(voi
                "-- if it does, board_coupling_provenance_ok is not actually distinguishing the two");
 }
 
+// C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the S8 basis adds the other zones' coupling row to
+// k_dc ONLY for an ISOLATED single-zone fit; an EFFECTIVE (adaptive / all-zones) model already
+// contains it and must not be counted twice, and unknown provenance is not guessed at. MUST GO RED
+// if rate_guard_gather_and_estimate() adds the row regardless of model_source.
+static void test_rate_guard_gather_coupling_row_only_for_isolated_source(void)
+{
+    TEST_SECTION("rate_guard_gather_and_estimate -- coupling row added only for model_source == ISOLATED");
+    struct { uint8_t src; float want; const char *msg; } cases[] = {
+        {ZONE_MODEL_SOURCE_ISOLATED, 32.5f, "ISOLATED: (20 + 5) / 60 * 60 * 1.3 = 32.5 C/min"},
+        {ZONE_MODEL_SOURCE_EFFECTIVE, 26.0f, "EFFECTIVE: 20 / 60 * 60 * 1.3 = 26.0, the row is NOT added again"},
+        {ZONE_MODEL_SOURCE_NONE, 26.0f, "NONE: provenance unknown, no row"},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_all();
+        reset_rate_guard_stubs();
+        s_stub_thermo_count = 2;
+        for (uint8_t z = 0; z < 2; z++) {
+            s_stub_zone_has_model[z] = true;
+            s_stub_zone_k_dc[z] = 20.0f;
+            s_stub_zone_tau_s[z] = 60.0f;
+            s_stub_zone_has_fit_ctx[z] = true;
+            s_stub_zone_fit_temp_c[z] = 20.0f;
+            s_stub_zone_has_coupling[z] = true;
+            s_stub_zone_coupling_row[z][1 - z] = 5.0f;
+            s_stub_zone_has_coupling_diag_k_dc[z] = true; /* proven matrix: coupled 1.3x margin */
+            s_stub_zone_coupling_diag_k_dc[z] = 20.0f;
+            s_c1_model_source[z] = cases[i].src;
+        }
+        float out = -1.0f;
+        s8_rate_guard_estimate_reason_t r = rate_guard_gather_and_estimate(&out);
+        TEST_CHECK(r == S8_RATE_GUARD_ESTIMATE_OK && fabsf(out - cases[i].want) < 1e-2f, cases[i].msg);
+    }
+    for (uint8_t z = 0; z < 2; z++) {
+        s_c1_model_source[z] = ZONE_MODEL_SOURCE_ISOLATED; /* restore the file-wide default */
+    }
+}
+
 static void test_rate_guard_gather_missing_fit_context_disqualifies_zone(void)
 {
     TEST_SECTION("rate_guard_gather_and_estimate -- a model with NO recorded fit context is not a "
@@ -3800,6 +3845,7 @@ int main(void)
     test_rate_guard_gather_picks_coldest_identified_zone();
     test_rate_guard_gather_measured_offdiag_without_diag_k_dc_is_unproven();
     test_rate_guard_gather_measured_offdiag_with_diag_k_dc_is_proven();
+    test_rate_guard_gather_coupling_row_only_for_isolated_source();
     test_rate_guard_gather_missing_fit_context_disqualifies_zone();
     test_rate_guard_current_value_reads_0x0204_by_id_not_position();
     test_rate_guard_current_value_dormant_reports_unset();

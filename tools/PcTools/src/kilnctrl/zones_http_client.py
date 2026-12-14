@@ -636,6 +636,10 @@ _ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
 #: model_k_dc/hyst_c/coil_power_w) and is emitted raw. Same read-only class
 #: as the tuning_*/model_fit_* records above.
 _ZONE_AUTOTUNE_BASELINE_READONLY_KEYS = {"autotune_baseline_k_dc"}
+#: ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES_PLAN.md C1): who produced model_k_dc/tau/
+#: dead_time (0 none, 1 isolated step fit, 2 effective/all-zones). Emitted by GET /api/zones, never
+#: posted: zones_http_post_parse.c derives it (unchanged model keeps it, a typed model is isolated).
+_ZONE_MODEL_SOURCE_READONLY_KEYS = {"model_source"}
 #: GAP 2, docs/audits/observability_gaps_closed_2026-09-14.md: whether THIS
 #: zone's fuzzy layer can actually run right now, independent of whether it
 #: is configured to (fuzzy_strength_pct > 0) -- derived server-side
@@ -649,6 +653,7 @@ _ZONE_FUZZY_MODEL_VALID_READONLY_KEYS = {"fuzzy_model_valid"}
 _ZONE_READONLY_KEYS = ({"index", "normal_current_measured", "normal_current_a"}
                        | _ZONE_TUNING_READONLY_KEYS | _ZONE_MODEL_FIT_READONLY_KEYS
                        | _ZONE_AUTOTUNE_BASELINE_READONLY_KEYS
+                       | _ZONE_MODEL_SOURCE_READONLY_KEYS
                        | _ZONE_FUZZY_MODEL_VALID_READONLY_KEYS)
 
 _TIMING_PROFILE_FIELD_FORM_KEY = {
@@ -1070,7 +1075,7 @@ _PRESET_ZONE_KNOWN_IGNORED_FIELDS = {
     "model_fit_temp_c", "model_fit_ambient_c",
     # No POST key: fuzzy_model_valid is computed per GET (zones_http_get.c), and
     # autotune_baseline_k_dc is copied from current_z by zones_http_post_parse.c:505.
-    "fuzzy_model_valid", "autotune_baseline_k_dc",
+    "fuzzy_model_valid", "autotune_baseline_k_dc", "model_source",
 }
 
 

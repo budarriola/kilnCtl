@@ -69,6 +69,11 @@ static uint8_t s_thermo_count;
 void test_stub_zones_set_coupling(uint8_t zone_index, bool answers,
                                   const float row[MAX31856_CHANNEL_COUNT]);
 
+/* C1: zones_config_get_model_source()'s only definition in this binary lives in test_backup_import.c
+ * (same arrangement as the coupling getter above); this sets what it answers. Default is ISOLATED, the
+ * pre-C1 meaning, so every older test here keeps adding the coupling row. */
+void test_stub_zones_set_model_source(uint8_t zone_index, uint8_t source);
+
 static void stub_zone_coupling_clear(uint8_t zi)
 {
     const float zero[MAX31856_CHANNEL_COUNT] = { 0 };
@@ -138,6 +143,7 @@ static void stub_zone_tuned(uint8_t zi)
     s_zones[zi].max_ramp_c_per_hr = 100000.0f;
     stub_zone_coupling_clear(zi);
     stub_zone_ambient(zi, true, true, 20.0f);
+    test_stub_zones_set_model_source(zi, ZONE_MODEL_SOURCE_ISOLATED);
 }
 
 /* The "never autotuned" state zones_http.c documents: zeros in all three
@@ -887,6 +893,54 @@ static void test_coupling_raises_ceiling_in_mask(void)
                "a cooling segment's verdict is identical with and without coupling");
 }
 
+// C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the coupling row is added to k_dc ONLY for an
+// ISOLATED single-zone fit. An EFFECTIVE model (adaptive_tune / all-zones autotune) already holds
+// the neighbours' contribution, so adding the row again double counts; unknown (NONE) is not
+// guessed at. MUST GO RED if effective_k_dc() ignores model_source (the plan's negtest target).
+static void test_model_source_gates_the_coupling_row(void)
+{
+    TEST_SECTION("effective_k_dc adds the coupling row only when model_source == ISOLATED "
+                 "(EFFECTIVE and NONE models are taken as stored)");
+    stub_reset();
+    s_thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++) {
+        s_zones[z].k_dc = 32.0f; // solo ceiling 52 C, threshold 47 C; with a 20 C row 72 C / 67 C
+    }
+    const float row0[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    const float row1[MAX31856_CHANNEL_COUNT] = { 20.0f, 0.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0);
+    test_stub_zones_set_coupling(1, true, row1);
+    const profile_segment_t segs[] = { seg_of(60.0f, 5.0f) };
+    profile_t p = profile_of(0x03, segs, 1);
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_ISOLATED);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_OK,
+               "ISOLATED: 32 + 20 = 52 C gain, a 60 C target is reachable");
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_EFFECTIVE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "EFFECTIVE: the stored 32 C already includes the neighbours, the row is NOT added again");
+    TEST_CHECK(profile_feasibility_segment_in_mask(0, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_UNREACHABLE,
+               "EFFECTIVE through the segment-level entry point too");
+
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_NONE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_NONE);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "NONE (unknown provenance): no row added");
+
+    // Per zone: zone 0 isolated (gets 52 -> OK for itself), zone 1 effective (32 -> not reachable).
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    TEST_CHECK(profile_feasibility_segment_in_mask(0, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_OK,
+               "mixed: the ISOLATED zone still gets its row");
+    TEST_CHECK(profile_feasibility_segment_in_mask(1, 0x03, 20.0f, &segs[0]) == PROFILE_SEG_UNREACHABLE,
+               "mixed: the EFFECTIVE zone does not");
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_ISOLATED);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_ISOLATED);
+}
+
 // ---------------------------------------------------------------------------
 // 15. A zone-agnostic builtin (mask 0) must be judged SOLO per zone, not
 // against the resolved all-zones coupling mask -- review finding on 96bcc43.
@@ -1131,6 +1185,7 @@ void run_test_profile_feasibility(void)
     test_ceiling_test_gated_to_rising_segments();
     test_flat_segment_above_ceiling_is_unreachable();
     test_coupling_raises_ceiling_in_mask();
+    test_model_source_gates_the_coupling_row();
     test_mask_zero_is_judged_coupled_across_configured_zones();
     test_segment_in_mask_zone_not_in_mask_is_unknown();
     test_persisted_ambient_raises_ceiling();

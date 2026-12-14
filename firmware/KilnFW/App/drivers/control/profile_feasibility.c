@@ -185,6 +185,13 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
  * the sustained rate a segment needs. Same reasoning as dead_time_s below. */
 static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, float t_c)
 {
+    /* C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): only an ISOLATED single-zone fit needs the
+     * neighbours' coupling row added. An EFFECTIVE model (adaptive_tune, all-zones autotune)
+     * already contains it, and an unknown provenance is not guessed at: no row, k_dc as stored. */
+    uint8_t model_source = ZONE_MODEL_SOURCE_NONE;
+    if (!zones_config_get_model_source(zone_index, &model_source) || model_source != ZONE_MODEL_SOURCE_ISOLATED) {
+        return k_dc;
+    }
     float row[MAX31856_CHANNEL_COUNT];
     /* coupling_at() seam (docs/audits/high_temperature_transfer_analysis_
      * 2026-09-08.md item 2) -- passthrough to zones_config_get_coupling()

@@ -563,6 +563,11 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             *err_reason = "zone tc_sheath_tau_s out of range";
             return false;
         }
+        /* ZONES_CFG_VERSION 27->28: model provenance, 0..2. */
+        if (z->model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+            *err_reason = "zone model_source out of range";
+            return false;
+        }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {
             *err_reason = "zone pid_kp out of range";
             return false;

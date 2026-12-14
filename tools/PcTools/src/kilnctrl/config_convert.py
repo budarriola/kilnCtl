@@ -77,7 +77,7 @@ ZONES_CFG_T / KILN_PACKAGE (landed 2026-09-24, see the "zones_blob store" and
 "kiln_package store" section comments below for the full derivation):
   - "zones_blob" (kind "kilnctl_zones_blob"): the ESP's raw zones_cfg_t
     NVS/blob record (firmware/KilnFW/App/drivers/persist/
-    zones_config_json.h, ZONES_CFG_VERSION, currently 27). STAGE 1:
+    zones_config_json.h, ZONES_CFG_VERSION, currently 28). STAGE 1:
     decodes/encodes the CURRENT version byte-exactly (offsets cross-checked
     against zone_cfg_v25_t's real `_Static_assert`s, and pinned field by
     field by a firmware-generated golden: KilnFW's host test
@@ -998,7 +998,7 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # and v1..v6 predate crc32).
 # ---------------------------------------------------------------------------
 
-ZONES_CFG_VERSION = 27  # zones_config_json.h ZONES_CFG_VERSION
+ZONES_CFG_VERSION = 28  # zones_config_json.h ZONES_CFG_VERSION
 ZONE_NAME_MAX_LEN = 15  # zones_config_accessors.h ZONE_NAME_MAX_LEN
 TIMING_PROFILE_NAME_MAX_LEN = 7  # zones_config_accessors.h TIMING_PROFILE_NAME_MAX_LEN
 SRC_GROUP_COUNT = 5  # zones_config_accessors.h SRC_GROUP_COUNT
@@ -1028,7 +1028,8 @@ _ZONE_V21_FMT = (
     "5f"                           # coupling_diag_k_dc, ease_off_window_mult, approach_rate_cap_c_per_hr,
                                     # error_band_c, rate_band_c_per_s
     "B"                            # relay_type
-    "3x"                           # pad to 4-byte-align progress_band_c (v21 ends here, 216 bytes)
+    "B"                            # model_source (v28; padding on v21..v27, see _ZONE_PAD_FIELDS)
+    "2x"                           # pad to 4-byte-align progress_band_c (v21 ends here, 216 bytes)
 )
 # Tail appends, one entry per schema bump (stage 2): every hop v21->v26 is a
 # pure tail append, so zone_cfg_vN_t is a byte-for-byte prefix of the next.
@@ -1056,7 +1057,7 @@ def _zone_struct_for_version(version: int) -> "struct.Struct":
 
 # Fields a later bump placed into existing padding: (field, version that added it).
 # A blob older than that version carries padding there, so the field reads 0.
-_ZONE_PAD_FIELDS = (("tc_sheath_tau_s", 27),)
+_ZONE_PAD_FIELDS = (("tc_sheath_tau_s", 27), ("model_source", 28))
 
 
 def _zone_added_fields_after(version: int) -> "list[str]":
@@ -1069,7 +1070,7 @@ def _zone_added_fields_after(version: int) -> "list[str]":
 _ZONE_CFG_STRUCT = struct.Struct(_ZONE_CFG_FMT)
 assert _ZONE_CFG_STRUCT.size == 248, f"zone_cfg_t layout must be 248 bytes, computed {_ZONE_CFG_STRUCT.size}"
 # Frozen historical zone sizes (zones_config_json.h _Static_asserts).
-_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248}
+_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248, 28: 248}
 for _v, _sz in _ZONE_SIZE_BY_VERSION.items():
     assert _zone_struct_for_version(_v).size == _sz, f"zone_cfg_v{_v}_t must be {_sz} bytes"
 
@@ -1139,6 +1140,7 @@ def _decode_zone_cfg(raw: bytes) -> dict:
               "error_band_c", "rate_band_c_per_s"):
         out[f] = vals.pop(0)
     out["relay_type"] = vals.pop(0)
+    out["model_source"] = vals.pop(0)
     out["progress_band_c"] = vals.pop(0)
     out["zone_type"] = vals.pop(0)
     out["failsafe_state"] = vals.pop(0)
@@ -1169,7 +1171,7 @@ def _encode_zone_cfg(z: dict) -> bytes:
     args += [z["tuning_seq"], z["adaptive_tune_enabled"]]
     args += [z[f] for f in ("coupling_diag_k_dc", "ease_off_window_mult", "approach_rate_cap_c_per_hr",
                              "error_band_c", "rate_band_c_per_s")]
-    args += [z["relay_type"], z["progress_band_c"], z["zone_type"], z["failsafe_state"], z["tc_sheath_tau_s"]]
+    args += [z["relay_type"], z["model_source"], z["progress_band_c"], z["zone_type"], z["failsafe_state"], z["tc_sheath_tau_s"]]
     args += [z["hyst_c"], z["min_on_s"], z["min_off_s"], z["model_fit_temp_c"], z["model_fit_ambient_c"],
              z["coil_power_w"], z["autotune_baseline_k_dc"]]
     return _ZONE_CFG_STRUCT.pack(*args)
@@ -1252,6 +1254,10 @@ def _decode_zones_blob_any(blob: bytes) -> "tuple[int, dict, list]":
         for f, added in _ZONE_PAD_FIELDS:
             if version < added:
                 z[f] = 0  # padding before this version, like firmware's migration
+        if version < 28:
+            # zones_config_json_decode_blob()'s model_source backfill: any identified model is an
+            # isolated single-zone fit (the pre-v28 meaning), no model has no source.
+            z["model_source"] = 1 if z["model_k_dc"] > 0.0 else 0
         zones.append(z)
         off += zst.size
     (timing_profile_count,) = _ZONES_TAIL_STRUCT.unpack_from(blob, off)

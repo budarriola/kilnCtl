@@ -1946,6 +1946,40 @@ static void test_parse_zone_fields_sheath_tau(void)
     }
 }
 
+/* C1: the whole-page POST builds z field by field, so model_source must be carried through it: a
+ * save that leaves the three model numbers alone keeps the provenance, a typed model is ISOLATED
+ * (pre-C1 meaning), a cleared model has none. MUST GO RED if parse_zone_fields drops the carry. */
+static void test_parse_zone_fields_model_source(void)
+{
+    TEST_SECTION("parse_zone_fields -- model_source carried: unchanged model keeps it, typed model ISOLATED, cleared NONE");
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f;
+    current.model_tau_s = 150.0f;
+    current.model_dead_time_s = 9.0f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    struct { const char *extra; uint8_t want; const char *msg; } cases[] = {
+        {"", ZONE_MODEL_SOURCE_EFFECTIVE, "model keys omitted: provenance preserved"},
+        {"&z0_k=31&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_EFFECTIVE, "model re-posted unchanged: provenance preserved"},
+        {"&z0_k=40&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_ISOLATED, "typed model: ISOLATED"},
+        {"&z0_k=0&z0_tau=0&z0_deadtime=0", ZONE_MODEL_SOURCE_NONE, "cleared model: NONE"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, cases[i].extra);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        bool ok = zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason);
+        TEST_CHECK(ok, "model_source case parses");
+        if (ok) {
+            TEST_CHECK(out.model_source == cases[i].want, cases[i].msg);
+        }
+    }
+}
+
 /* Mode gate: a sheath tau change rides the same POST /api/zones and is
  * refused 409 while a firing or autotune runs, like every other zone field. */
 static void test_zones_post_sheath_tau_refused_while_running(void)
@@ -2764,7 +2798,7 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
 {
     TEST_SECTION("zones_config_set_model_and_pid_checked -- atomic pair, stale-prior detection; F5 writers refuse mid-run");
     seed_two_zone_pid_baseline();
-    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL) == ZONES_SET_OK,
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL, ZONE_MODEL_SOURCE_ISOLATED) == ZONES_SET_OK,
                "idle combined write succeeds");
     float k = 0, t = 0, d = 0, kp = 0, ki = 0, kd = 0;
     TEST_CHECK(zones_config_get_model(0, &k, &t, &d) && zones_config_get_pid(0, &kp, &ki, &kd), "readable");
@@ -2773,7 +2807,8 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
     // mid-pair BUSY: a claim held at the call -> NEITHER model nor gains change (no mixed state).
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 0) s_test_profile_status.state = PROFILE_EXEC_RUNNING; else s_test_autotune_active = true;
-        TEST_CHECK(zones_config_set_model_and_pid_checked(0, 22.0f, 222.0f, 9.0f, 0.9f, 0.009f, 0.9f, NULL) ==
+        TEST_CHECK(zones_config_set_model_and_pid_checked(0, 22.0f, 222.0f, 9.0f, 0.9f, 0.009f, 0.9f, NULL,
+                                                          ZONE_MODEL_SOURCE_ISOLATED) ==
                        ZONES_SET_BUSY_RUNNING, "combined write BUSY while a run holds the claim");
         TEST_CHECK(!zones_config_set_coupling_cell_if_idle(0, 1, 0.3f, 50.0f, 5.0f), "F5: cell write refuses mid-run");
         TEST_CHECK(!zones_config_set_autotune_baseline_k_dc_no_save(0, 5.0f), "F5: baseline write refuses mid-run");
@@ -2795,12 +2830,47 @@ static void test_zones_fix_review9_atomic_pair_and_claim_gated_writers(void)
     // stale prior: another writer changed the gains after the planner's snapshot.
     const float expect[3] = {0.4f, 0.002f, 0.7f};
     TEST_CHECK(zones_config_set_pid_checked(0, 0.5f, 0.003f, 0.8f) == ZONES_SET_OK, "external writer");
-    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 33.0f, 333.0f, 7.0f, 0.6f, 0.004f, 0.9f, expect) ==
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 33.0f, 333.0f, 7.0f, 0.6f, 0.004f, 0.9f, expect,
+                                                          ZONE_MODEL_SOURCE_ISOLATED) ==
                    ZONES_SET_STALE_PRIOR, "gains changed since plan -> STALE_PRIOR");
     TEST_CHECK(zones_config_get_model(0, &k, &t, &d), "readable");
     TEST_CHECK_NEAR(k, 11.0, 1e-6, "STALE_PRIOR wrote nothing (model unchanged)");
     // idle positive controls for the F5 writers.
     TEST_CHECK(zones_config_set_coupling_cell_if_idle(0, 1, 0.3f, 50.0f, 5.0f), "idle cell write succeeds");
+}
+
+/* C1: model provenance written atomically with the model; defaults and refusals. MUST GO RED if the
+ * and_pid setter stops writing the source, if set_model stops defaulting it, or if a bad code lands. */
+static void test_zones_model_source_setters(void)
+{
+    TEST_SECTION("zones_config model_source (C1) -- written with the model, defaulted by set_model, refusals");
+    seed_two_zone_pid_baseline();
+    uint8_t src = 99;
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK,
+               "effective write succeeds");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "and_pid write stores EFFECTIVE with the model");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 12.0f, 112.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL, 3) ==
+                   ZONES_SET_REJECTED,
+               "source 3 refused");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "refused write leaves the source (and model) alone");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 0.0f, 0.0f, 0.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK,
+               "clearing write succeeds");
+    TEST_CHECK(zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_NONE,
+               "a cleared model (k = 0) has no source whatever the caller passed");
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_ISOLATED,
+               "set_model without provenance defaults to ISOLATED (pre-C1 meaning)");
+    TEST_CHECK(zones_config_set_model_source_no_save(0, ZONE_MODEL_SOURCE_EFFECTIVE) &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "set_model_source_no_save overrides");
+    TEST_CHECK(!zones_config_set_model_source_no_save(0, 3), "set_model_source_no_save refuses 3");
+    TEST_CHECK(zones_config_set_model_checked(1, 0.0f, 0.0f, 0.0f) == ZONES_SET_OK &&
+                   !zones_config_set_model_source_no_save(1, ZONE_MODEL_SOURCE_ISOLATED),
+               "a source on a modelless zone is refused");
 }
 
 static void test_zones_pid_post_accepts_while_idle(void)
@@ -5945,41 +6015,6 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
 
 
 
-static void corpus_migrate_case_v19(void)
-{
-    zones_cfg_v19_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 19;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v19 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v19 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v19 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v19 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v19 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v19 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v19 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v19 zones[0].max_temp_c survives migration");
-    }
-}
-
 static void corpus_migrate_case_v20(void)
 {
     zones_cfg_v20_t src;
@@ -6228,6 +6263,7 @@ static void corpus_migrate_case_v26(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_k_dc = 10.0f; /* identified model: C1 backfill must label it ISOLATED */
     src.timing_profile_count = 1;
     /* v26 offset 222 is struct padding: firmware that wrote it never
      * initialized it, so the migration must zero tc_sheath_tau_s rather
@@ -6260,11 +6296,60 @@ static void corpus_migrate_case_v26(void)
                         "v26 zones[0].max_temp_c survives migration");
         TEST_CHECK(out.zones[0].tc_sheath_tau_s == 0 && out.zones[1].tc_sheath_tau_s == 0,
                    "v26 -> v27: padding garbage at the new tc_sheath_tau_s offset is zeroed (tau off)");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED &&
+                       out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v26 -> v28 (tail case): identified model backfills ISOLATED, no model NONE");
     }
+}
+
+/* C1: the one D1 step, v27 -> v28. model_source lands in v27's padding at offset 213: stray bytes
+ * there must never be adopted; an identified model (model_k_dc > 0) becomes ISOLATED, none NONE. */
+static void corpus_migrate_case_v27(void)
+{
+    zones_cfg_v27_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 27;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_k_dc = 31.96f;
+    src.zones[0].model_tau_s = 166.9f;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    memset((uint8_t *)&src.zones[0] + 213, 0x7F, 1);
+    memset((uint8_t *)&src.zones[1] + 213, 0x02, 1); /* stray value that looks like a valid EFFECTIVE */
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v27_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v27 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v27 migrated result stamped current version");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED,
+                   "v27 -> v28: an identified model migrates to ISOLATED (stray padding 0x7F not adopted)");
+        TEST_CHECK(out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v27 -> v28: no model migrates to NONE (stray padding 0x02 not adopted)");
+        TEST_CHECK(out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f &&
+                       strcmp(out.zones[0].name, "ZoneA") == 0,
+                   "v27 -> v28: the real v27 fields (tc_sheath_tau_s, gains, name) are carried");
+    }
+    /* A flipped byte fails the v27 CRC gate. */
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v27 blob with a flipped byte fails the v27 CRC gate");
 }
 
 /* D2 expiry (docs/CONFIG_MIGRATION_CHAIN.md sec 4.2): ZONES_CFG_VERSION 27
  * put ZONES_CFG_MIGRATION_EXPIRY_FLOOR at 19 and deleted the v1..v18 tail
+ * converters; the 27->28 bump moved it to 20 and deleted v19
  * converters (and the per-version migration tests that went with them). Each
  * of those versions, at its own correct length, is now refused as too old to
  * consume, never migrated and never treated as a fresh default. */
@@ -6290,10 +6375,9 @@ static void corpus_expired_versions_refused(void)
 static void test_zones_config_migration_corpus_every_historical_version_forward(void)
 {
     TEST_SECTION("zones_config_json_decode_blob -- release-hardening corpus: every historical "
-                 "zones_cfg version v19..v26 migrates (v1..v18 refused) forward to current cleanly, not just the "
+                 "zones_cfg version v20..v27 migrates (v1..v19 refused) forward to current cleanly, not just the "
                  "individually-named versions other tests exercise");
     corpus_expired_versions_refused();
-    corpus_migrate_case_v19();
     corpus_migrate_case_v20();
     corpus_migrate_case_v21();
     corpus_migrate_case_v22();
@@ -6301,12 +6385,13 @@ static void test_zones_config_migration_corpus_every_historical_version_forward(
     corpus_migrate_case_v24();
     corpus_migrate_case_v25();
     corpus_migrate_case_v26();
+    corpus_migrate_case_v27();
 
     /* This corpus must actually track ZONES_CFG_VERSION rather than silently
      * going stale the next time it bumps: fail loudly, at test-run time, the
      * day a v26 (or later) historical layout exists and this file has not
      * been extended to cover it. */
-    _Static_assert(ZONES_CFG_VERSION == 27,
+    _Static_assert(ZONES_CFG_VERSION == 28,
                    "a new zones_cfg version was added -- extend this corpus with a new "
                    "corpus_migrate_case_vN() for the version that just became historical, then "
                    "update this assert to the new ZONES_CFG_VERSION");
@@ -8988,98 +9073,6 @@ static void test_approach_rate_cap_accessor_get_set_and_range(void)
 // not garbage from the memset boundary, AND resolve through the accessor to
 // bit-identical 20.0/0.5" proof, alongside every pre-existing v18 field
 // surviving completely unchanged.
-
-static void test_nvs_load_from_v19_blob_defaults_relay_type_to_ssr(void)
-{
-    TEST_SECTION("nvs_load_from -- a v19 blob upconverts to v20: every zone's new "
-                 "relay_type lands on the 0 (ssr) sentinel -- while error_band_c/rate_band_c_per_s/"
-                 "approach_rate_cap_c_per_hr/model_k_dc/settings_source/etc survive unchanged");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v19_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 19;
-    src.thermo_count = 3;
-    src.relay_count = 3;
-    src.continue_on_zone_trip = 1;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].model_k_dc = 20.969f;
-    src.zones[0].error_band_c = 15.0f; /* a REAL, non-default per-zone fuzzy band -- must survive */
-    src.zones[0].rate_band_c_per_s = 0.8f;
-    src.zones[0].approach_rate_cap_c_per_hr = 30.0f;
-    src.zones[0].settings_source = 1; /* real link to zone 1 -- not self-referencing, so normalize_settings_source_cycles() cannot silently mask a fan-out bug the way the CUSTOM/0 sentinel could for zone 0 */
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    src.zones[1].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.zones[2].relay_mask = 0x04;
-    src.zones[2].thermo_mask = 0x04;
-    src.zones[2].max_temp_c = 1200.0f;
-    src.zones[2].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.crc32 = 0; // v19's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v19 blob must migrate to a valid current (v20) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    // THE thing this test is really about: relay_type must land at the legal
-    // 0 (ssr) sentinel on EVERY zone (v19 never stored this field at all) --
-    // which is also, per RELAY_LIFE_BUDGET.md's design, exactly the
-    // correct answer for every existing board's EE2-12NUH heater relays.
-    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
-        TEST_CHECK(out_cfg.zones[j].relay_type == 0,
-                  "v19 has no relay_type -- every migrated zone lands on the 0 (ssr) sentinel");
-    }
-
-    // Pre-existing v19 fields, including a REAL, non-default per-zone
-    // error_band_c/rate_band_c_per_s pair, must survive the upgrade
-    // completely unchanged.
-    TEST_CHECK(out_cfg.thermo_count == 3 && out_cfg.relay_count == 3, "counts carried through");
-    TEST_CHECK_NEAR(out_cfg.pc_link_abort_silence_ms, 45000.0f, 1e-6, "pc_link_abort_silence_ms carried through");
-    TEST_CHECK(out_cfg.zones[0].relay_mask == 0x01 && out_cfg.zones[1].relay_mask == 0x02 &&
-              out_cfg.zones[2].relay_mask == 0x04, "relay_mask must NOT be shifted for any zone");
-    TEST_CHECK_NEAR(out_cfg.zones[0].model_k_dc, 20.969f, 1e-6, "zones[0].model_k_dc survives");
-    TEST_CHECK_NEAR(out_cfg.zones[0].error_band_c, 15.0f, 1e-6,
-                    "zones[0]'s REAL, non-default error_band_c survives the v19->v20 hop");
-    TEST_CHECK_NEAR(out_cfg.zones[0].rate_band_c_per_s, 0.8f, 1e-6,
-                    "zones[0]'s REAL, non-default rate_band_c_per_s survives the v19->v20 hop");
-    TEST_CHECK_NEAR(out_cfg.zones[0].approach_rate_cap_c_per_hr, 30.0f, 1e-6,
-                    "zones[0].approach_rate_cap_c_per_hr survives the v19->v20 hop");
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        char ss_msg[96];
-        snprintf(ss_msg, sizeof(ss_msg), "zones[0].settings_source group %u carried through verbatim (Opus "
-                "review of 5672719, item 1: the prefix+tail helper's fan-out must reach every group, not "
-                "just LIMITS)", (unsigned)g);
-        TEST_CHECK(out_cfg.zones[0].settings_source[g] == 1, ss_msg);
-    }
-
-    // relay_cycles_set_type() push: nvs_load() (not nvs_load_from() directly,
-    // which this test calls to isolate the migration itself) is the call
-    // site that pushes relay_type out to relay_cycles.c -- covered by
-    // zones_config_push_relay_type_pushes_to_relay_cycles below, which
-    // exercises s_zones.cfg + the push helper directly rather than
-    // duplicating the full nvs_load() path here.
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
 
 // docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs, ZONES_CFG_VERSION 20->21: the single whole-zone
 // settings_source byte becomes settings_source[SRC_GROUP_COUNT]. THE thing
@@ -16494,6 +16487,7 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
         zc->error_band_c = 2.5f + (float)z;
         zc->rate_band_c_per_s = 0.5f + (float)z;
         zc->relay_type = 1;
+        zc->model_source = (uint8_t)(z % 3); /* v28: a real field now, no longer padding */
         zc->progress_band_c = 3.5f + (float)z;
         zc->zone_type = 0;
         zc->failsafe_state = 0;
@@ -17150,6 +17144,8 @@ void run_test_zones_http(void)
     test_zones_pid_post_accepts_while_idle();
     test_zones_post_refused_by_mode_gate_before_interlock();
     test_parse_zone_fields_sheath_tau();
+    test_parse_zone_fields_model_source();
+    test_zones_model_source_setters();
     test_zones_post_sheath_tau_refused_while_running();
     test_zones_pid_post_refuses_embedded_nul();
     test_zones_pid_post_bumps_generation();
@@ -17262,7 +17258,6 @@ void run_test_zones_http(void)
     test_zones_config_set_pid_invalidates_tuning_quality();
     test_ease_off_window_mult_accessor_get_set_and_range();
     test_approach_rate_cap_accessor_get_set_and_range();
-    test_nvs_load_from_v19_blob_defaults_relay_type_to_ssr();
     test_fuzzy_bands_accessor_get_set_and_range();
     test_progress_band_c_accessor_get_set_and_range();
     test_NEGATIVE_wrong_zone_progress_band_read_is_caught();

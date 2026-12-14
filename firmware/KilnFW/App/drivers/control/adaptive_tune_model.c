@@ -251,6 +251,12 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
                                                                 // no worse than not having one
     const bool have_prior = zones_config_get_pid(zi, &prior_kp, &prior_ki, &prior_kd);
     adaptive_tune_capture_revert_locked(z, prior_kp, prior_ki, prior_kd, k_dc, tau_s, dead_time_s);
+    // C1: a revert restores the prior model, so it must restore the prior provenance with it.
+    uint8_t prior_source = ZONE_MODEL_SOURCE_ISOLATED;
+    if (!zones_config_get_model_source(zi, &prior_source)) {
+        prior_source = ZONE_MODEL_SOURCE_ISOLATED;
+    }
+    z->revert_model_source = prior_source;
     plan->have_prior = have_prior;
     plan->prior_kp = prior_kp;
     plan->prior_ki = prior_ki;
@@ -282,7 +288,7 @@ void adaptive_tune_apply_zone_plan(uint8_t zi, adaptive_tune_zone_plan_t *plan)
     const float expect[3] = {plan->prior_kp, plan->prior_ki, plan->prior_kd};
     zones_set_result_t r = zones_config_set_model_and_pid_checked(
         zi, plan->k_blended, plan->tau_s, plan->dead_time_s, plan->kp, plan->ki, plan->kd,
-        plan->have_prior ? expect : NULL);
+        plan->have_prior ? expect : NULL, ZONE_MODEL_SOURCE_EFFECTIVE /* C1: adaptive fits are effective gains */);
     switch (r) {
     case ZONES_SET_OK:
         plan->model_ok = plan->pid_ok = true;

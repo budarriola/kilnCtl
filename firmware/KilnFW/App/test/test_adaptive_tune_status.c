@@ -555,6 +555,7 @@ static void test_revert_restores_exact_prior_gains_and_ki_baseline(void)
     s_fake_zone_cfg[1].kd = 0.4f;
     adaptive_tune_zones[1].ki_baseline_valid = true;
     adaptive_tune_zones[1].ki_baseline = 0.03f; // matches the prior Ki, a plausible pre-existing baseline
+    s_c1_model_source[1] = ZONE_MODEL_SOURCE_ISOLATED; // C1: the prior model is a single-zone step fit
 
     const float true_k = 15.0f, ambient = 22.3f;
     const float duties[4] = {0.20f, 0.50f, 0.80f, 0.35f};
@@ -565,6 +566,8 @@ static void test_revert_restores_exact_prior_gains_and_ki_baseline(void)
     adaptive_tune_run_end(&rec, true);
 
     TEST_CHECK(adaptive_tune_zones[1].has_applied, "setup: the refinement must genuinely apply");
+    TEST_CHECK(s_c1_model_source[1] == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "C1: an adaptive_tune model write is labelled EFFECTIVE (so feasibility/S8 do not add the coupling row again)");
     float k_after = s_fake_zone_cfg[1].k_dc, kp_after = s_fake_zone_cfg[1].kp, ki_after = s_fake_zone_cfg[1].ki,
           kd_after = s_fake_zone_cfg[1].kd;
     TEST_CHECK(fabsf(k_after - 10.0f) > 1e-3f, "setup: K_dc must have genuinely moved");
@@ -576,6 +579,8 @@ static void test_revert_restores_exact_prior_gains_and_ki_baseline(void)
     TEST_CHECK(r == ADAPTIVE_TUNE_REVERT_OK, "revert of a real applied change must succeed");
 
     TEST_CHECK_NEAR(s_fake_zone_cfg[1].k_dc, 10.0f, 1e-5, "revert must restore K_dc EXACTLY, not approximately");
+    TEST_CHECK(s_c1_model_source[1] == ZONE_MODEL_SOURCE_ISOLATED,
+               "C1: a revert restores the prior model AND its prior provenance (ISOLATED), not EFFECTIVE");
     TEST_CHECK_NEAR(s_fake_zone_cfg[1].kp, 2.0f, 1e-5, "revert must restore Kp EXACTLY");
     TEST_CHECK_NEAR(s_fake_zone_cfg[1].ki, 0.03f, 1e-5, "revert must restore Ki EXACTLY");
     TEST_CHECK_NEAR(s_fake_zone_cfg[1].kd, 0.4f, 1e-5, "revert must restore Kd EXACTLY");

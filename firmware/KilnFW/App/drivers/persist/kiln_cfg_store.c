@@ -2429,16 +2429,25 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (!kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico, &recomputed)) {
         IMPORT_REFUSE("internal error: hash computation failed");
     }
-    if (recomputed != declared_hash && s->cand.version < 27) {
+    if (recomputed != declared_hash && s->cand.version < 28) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
-         * tc_sheath_tau_s. Verify against that form, then re-hash in the current form. */
+         * tc_sheath_tau_s, and before v28 without model_source. Verify against that form, then
+         * re-hash in the current form. The padding bytes those fields now occupy are not settings
+         * in an older package: tau is zeroed, model_source is derived from the model like the
+         * 27->28 migration step does. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
-        if (zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len) &&
+        const bool pre27 = s->cand.version < 27;
+        if ((pre27 ? zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
+                   : zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)) &&
             kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
             legacy == declared_hash) {
             for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
-                s->cand.zones[zi].tc_sheath_tau_s = 0; /* v26 padding bytes, not a setting */
+                if (pre27) {
+                    s->cand.zones[zi].tc_sheath_tau_s = 0; /* v26 padding bytes, not a setting */
+                }
+                s->cand.zones[zi].model_source =
+                    (s->cand.zones[zi].model_k_dc > 0.0f) ? ZONE_MODEL_SOURCE_ISOLATED : ZONE_MODEL_SOURCE_NONE;
             }
             if (!zones_config_export_canonical(&s->cand, s->canonical, sizeof(s->canonical), &canonical_len) ||
                 !kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico,

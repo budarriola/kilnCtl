@@ -818,6 +818,18 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
             z->model_dead_time_s = current_z->model_dead_time_s;
         }
     }
+    /* C1 (ZONES_CFG_VERSION 27->28): z is built field-by-field, so provenance must be carried
+     * explicitly. No POST key: a model whose three numbers are unchanged keeps its provenance; a
+     * model typed through this endpoint is an isolated fit (the pre-C1 meaning); a cleared model
+     * has none. */
+    if (z->model_k_dc <= 0.0f) {
+        z->model_source = ZONE_MODEL_SOURCE_NONE;
+    } else if (z->model_k_dc == current_z->model_k_dc && z->model_tau_s == current_z->model_tau_s &&
+               z->model_dead_time_s == current_z->model_dead_time_s && current_z->model_source != ZONE_MODEL_SOURCE_NONE) {
+        z->model_source = current_z->model_source;
+    } else {
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
+    }
     /* PID_EXPANSION_PLAN.md Phase 2/4 (2026-08-30): the fuzzy-PID and
      * cross-zone-coupling fields. OPTIONAL, same "older clients must not
      * start getting 400s for a field they've never heard of" reasoning as

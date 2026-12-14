@@ -626,6 +626,11 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
                                 (double)progress_band_c, (unsigned)zone_type);
             backup_stream_printf(&s, "\"model_fit_temp_c\":%.9g,\"model_fit_ambient_c\":%.9g,",
                                 (double)model_fit_temp_c, (double)model_fit_ambient_c);
+            /* ZONES_CFG_VERSION 27->28 (C1): model provenance. An older backup omits the key and the
+             * import leaves the default zones_config_set_model() gave (ISOLATED when a model exists). */
+            uint8_t model_source = 0;
+            zones_config_get_model_source(zi, &model_source);
+            backup_stream_printf(&s, "\"model_source\":%u,", (unsigned)model_source);
             /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3: these
              * four also have public getter+setter pairs added this pass
              * (zones_config_accessors.h) but previously round-tripped

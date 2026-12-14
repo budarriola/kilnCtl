@@ -643,6 +643,9 @@ esp_err_t zones_get_handler(httpd_req_t *req)
          * same small-gain-zone concern. Always emitted, same always-emit
          * convention as model_k_dc/model_fit_temp_c above. */
         APPEND("\"autotune_baseline_k_dc\":%.4f,", (double)z->autotune_baseline_k_dc);
+        /* ZONES_CFG_VERSION 27->28 (C1): provenance of model_k_dc (0 none, 1 isolated step, 2
+         * effective/all-zones). Always emitted; read-back clients must not need to know it. */
+        APPEND("\"model_source\":%u,", (unsigned)z->model_source);
         /* ZONES_CFG_VERSION 24->25's coil_power_w -- per-coil nameplate
          * wattage override, 0 meaning "not overridden, use an equal share
          * of the whole-kiln max_expected_power_w nameplate sum" (see that

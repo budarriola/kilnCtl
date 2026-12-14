@@ -670,6 +670,8 @@ typedef struct {
     float cal_offset_c;
     bool set_sheath_called;
     float tc_sheath_tau_s;
+    bool set_model_source_called;
+    uint8_t model_source; /* C1 (zones v28) */
     bool set_ramp_called;
     float max_ramp_c_per_hr;
     bool set_sanity_called;
@@ -1748,6 +1750,24 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
     if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_writes[zone_index].thermo_mask)) return false; /* real setter: J7 has no cal */
     s_writes[zone_index].set_cal_called = true;
     s_writes[zone_index].cal_offset_c = cal_offset_c;
+    g_total_write_calls++;
+    return true;
+}
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= STUB_ZONE_COUNT) return false;
+    *out_source = s_writes[zone_index].model_source;
+    return true;
+}
+void test_stub_zones_set_model_source(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index < STUB_ZONE_COUNT) s_writes[zone_index].model_source = source;
+}
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index >= STUB_ZONE_COUNT || source > ZONE_MODEL_SOURCE_EFFECTIVE) return false;
+    s_writes[zone_index].set_model_source_called = true;
+    s_writes[zone_index].model_source = source;
     g_total_write_calls++;
     return true;
 }
@@ -4157,6 +4177,44 @@ static void test_j7_merged_cal_and_share_text(void)
     TEST_CHECK(g_total_write_calls == 0, "LOW-5: refused before any write");
 }
 
+/* ZONES_CFG v28 (C1): model_source is optional on import (an older backup has none, so the
+ * set_model default stands), committed after the model when present, refused outside 0..2 with
+ * nothing written. */
+static void test_model_source_optional_and_bounded(void)
+{
+    TEST_SECTION("backup_import_apply -- model_source optional, committed after the model, 0..2");
+    static const char fmt[] =
+        "{\"kind\":\"kilnctl_backup\",\"version\":2,\"profiles\":[],"
+        "\"zones\":[{\"index\":0,\"pid_kp\":1.5,\"pid_ki\":0.2,\"pid_kd\":0.05,"
+        "\"model_k_dc\":31.5,\"model_tau_s\":120,\"model_dead_time_s\":10,%s"
+        "\"name\":\"Top\",\"relay_mask\":1,\"thermo_mask\":1,"
+        "\"cal_offset_c\":0,\"max_ramp_c_per_hr\":100,\"sanity_rate_c_per_min\":0,\"control_mode\":0,"
+        "\"max_temp_c\":1300,\"min_temp_c\":-20,\"heater_window_ms\":1000,"
+        "\"heater_min_on_ms\":0,\"heater_min_off_ms\":0,"
+        "\"guard_wrong_dir_window_s\":0,\"guard_wrong_dir_rate_c_per_min\":0,\"guard_off_settle_s\":0,"
+        "\"guard_runaway_rate_c_per_min\":0,\"guard_runaway_margin_c\":0,\"guard_drift_period_s\":0,"
+        "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
+        "\"cross_zone_max_delta_c\":0}]}";
+    const char *cases[] = {"", "\"model_source\":2,", "\"model_source\":1,", "\"model_source\":3,",
+                           "\"model_source\":-1,"};
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_stub_state();
+        char body[1600];
+        snprintf(body, sizeof(body), fmt, cases[i]);
+        char err[160] = "";
+        bool ok = test_backup_import_apply(body, err, sizeof(err));
+        if (i == 0) {
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "absent model_source imports and leaves the set_model default alone");
+        } else if (i == 1 || i == 2) {
+            TEST_CHECK(ok && s_writes[0].set_model_source_called && s_writes[0].model_source == (i == 1 ? 2 : 1),
+                       "in-range model_source is committed exactly");
+        } else {
+            TEST_CHECK(!ok && g_total_write_calls == 0, "out-of-range model_source refused with nothing written");
+        }
+    }
+}
+
 /* ZONES_CFG v27: tc_sheath_tau_s is optional on import (older backups have
  * none and leave the live value alone), committed when present, and refused
  * out of range (0..600 s) before anything is written. */
@@ -6140,6 +6198,8 @@ static void test_export_round_trips_through_import_to_identical_config(void)
     zones_config_set_ct_mask(1, 0x02);
     zones_config_set_cal_offset(1, 0.75f);
     s_writes[1].tc_sheath_tau_s = 180.0f; /* protection tube, ZONES_CFG v27 */
+    test_stub_zones_set_model(1, 40.0f, 200.0f, 8.0f);
+    s_writes[1].model_source = ZONE_MODEL_SOURCE_EFFECTIVE; /* C1: provenance must survive the round trip */
     test_stub_zones_set_max_ramp(1, true, 150.0f);
     zones_config_set_sanity_rate(1, 2.5f);
     zones_config_set_control_mode(1, 3);
@@ -6185,6 +6245,8 @@ static void test_export_round_trips_through_import_to_identical_config(void)
     TEST_CHECK(s_writes[1].relay_mask == 0x02 && s_writes[1].thermo_mask == 0x02 && s_writes[1].ct_mask == 0x02,
               "masks round-trip");
     TEST_CHECK_NEAR(s_writes[1].cal_offset_c, 0.75, 1e-6, "cal_offset_c round-trips");
+    TEST_CHECK(s_writes[1].set_model_source_called && s_writes[1].model_source == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "model_source round-trips through export->import (C1)");
     TEST_CHECK(s_writes[1].set_sheath_called, "tc_sheath_tau_s is committed on import");
     TEST_CHECK_NEAR(s_writes[1].tc_sheath_tau_s, 180.0, 1e-6, "tc_sheath_tau_s round-trips");
     TEST_CHECK_NEAR(s_writes[1].sanity_rate_c_per_min, 2.5, 1e-6, "sanity_rate_c_per_min round-trips");
@@ -9322,6 +9384,7 @@ void run_test_backup_import(void)
     test_overlong_zone_name_rejected();
     test_v2_body_without_sentinel_imports();
     test_sheath_tau_optional_and_bounded();
+    test_model_source_optional_and_bounded();
     test_j7_thermo_mask_import();
     test_ot01_backup_thermo_count_zero_refused();
     test_backup_only_one_count_key_refused();

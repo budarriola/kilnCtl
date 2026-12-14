@@ -334,6 +334,8 @@ typedef struct {
     float coil_power_w;
     bool has_autotune_baseline_k_dc;
     float autotune_baseline_k_dc;
+    bool has_model_source; /* C1 (zones v28): absent in older backups */
+    uint8_t model_source;
     bool has_adaptive_tune_enabled;
     bool adaptive_tune_enabled;
     /* tuning_* provenance family -- bundled as a whole (mirrors
@@ -2434,6 +2436,15 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         if (zc->has_autotune_baseline_k_dc) {
             zc->autotune_baseline_k_dc = (float)dautobase;
         }
+        double dmodelsrc;
+        if (!backup_json_field_opt_num(ze, "model_source", 0, (double)ZONE_MODEL_SOURCE_EFFECTIVE, &dmodelsrc,
+                               &zc->has_model_source, "model_source", err_msg, err_cap,
+                               (unsigned)zone_candidate_count)) {
+            return false;
+        }
+        if (zc->has_model_source) {
+            zc->model_source = (uint8_t)dmodelsrc;
+        }
         /* Booleans as 0/1 -- see backup_export.c's matching comment. */
         double dadaptive;
         if (!backup_json_field_opt_num(ze, "adaptive_tune_enabled", 0, 1, &dadaptive,
@@ -3307,6 +3318,14 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_model_fit_context_no_save(zc->index, zc->model_fit_temp_c, zc->model_fit_ambient_c)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting model fit context",
+                    (unsigned)i, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
+        /* After set_model above (which defaults the provenance): restore the exported value. */
+        if (zc->has_model_source && zc->has_model && !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit setting model_source",
                     (unsigned)i, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;

@@ -882,7 +882,7 @@ bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
  * rather than overwritten), and writes model and gains together. */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: no RAM change while the stored config is undecided */
         return ZONES_SET_REJECTED;
@@ -897,6 +897,9 @@ zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, fl
     }
     if (!isfinite(kp) || !isfinite(ki) || !isfinite(kd) || kp < 0.0f || ki < 0.0f || kd < 0.0f ||
         kp > ZONE_PID_GAIN_MAX || ki > ZONE_PID_GAIN_MAX || kd > ZONE_PID_GAIN_MAX) {
+        return ZONES_SET_REJECTED;
+    }
+    if (model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
         return ZONES_SET_REJECTED;
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
@@ -919,6 +922,7 @@ zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, fl
     z->model_k_dc = k_dc;
     z->model_tau_s = tau_s;
     z->model_dead_time_s = dead_time_s;
+    z->model_source = (k_dc > 0.0f) ? model_source : (uint8_t)ZONE_MODEL_SOURCE_NONE; /* no model, no provenance */
     z->pid_kp = kp;
     z->pid_ki = ki;
     z->pid_kd = kd;
@@ -2708,6 +2712,34 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
     return true;
 }
 
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= s_zones.cfg.thermo_count) {
+        return false;
+    }
+    *out_source = s_zones.cfg.zones[zone_index].model_source;
+    return true;
+}
+
+/* Overrides the provenance zones_config_set_model_no_save_checked() just defaulted (backup import
+ * restores the exported value). Refused for an unknown code or for a source on a zone with no
+ * model. Same lock/undecided discipline as the other *_no_save setters. */
+bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
+{
+    if (zone_index >= s_zones.cfg.thermo_count || source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_is_undecided() || (source != ZONE_MODEL_SOURCE_NONE && s_zones.cfg.zones[zone_index].model_k_dc <= 0.0f)) {
+        zones_cfg_unlock();
+        return false;
+    }
+    s_zones.cfg.zones[zone_index].model_source = source;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
 zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
@@ -2743,6 +2775,11 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
     z->model_k_dc = k_dc;
     z->model_tau_s = tau_s;
     z->model_dead_time_s = dead_time_s;
+    /* C1: a model written without provenance (UART/HTTP/import commit paths) keeps the pre-C1 meaning,
+     * an isolated fit whose coupling row consumers add; a cleared model has no source. The
+     * provenance-aware writers are zones_config_set_model_and_pid_checked() and
+     * zones_config_set_model_source_no_save(). */
+    z->model_source = (k_dc > 0.0f) ? (uint8_t)ZONE_MODEL_SOURCE_ISOLATED : (uint8_t)ZONE_MODEL_SOURCE_NONE;
     /* Bumped before the NVS write for the same reason set_pid does it: the
      * model is live for the next control tick regardless of whether it
      * reaches flash, and a feedforward term computed from a stale K while a
@@ -3303,6 +3340,7 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     F(F32, error_band_c, 1)                                              \
     F(F32, rate_band_c_per_s, 1)                                         \
     F(U8, relay_type, 1)                                                 \
+    F(U8, model_source, 1)                                               \
     F(F32, progress_band_c, 1)                                           \
     F(U8, zone_type, 1)                                                  \
     F(U8, failsafe_state, 1)                                             \
@@ -3628,11 +3666,12 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     return true;
 }
 
-bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+/* Encodes the canonical form with the listed per-zone fields removed: encode once as-is, once with
+ * those fields bit-flipped, and keep only the bytes that agree (exactly the flipped fields' bytes
+ * differ, since nothing else changed). */
+static bool export_canonical_without(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len, bool drop_tau,
+                                     bool drop_model_source)
 {
-    /* The v26 canonical form is today's minus every zone's tc_sheath_tau_s (2 bytes each). Rather
-     * than a second field table, encode twice -- once as-is, once with every tau bit-flipped -- and
-     * drop the bytes that differ (exactly the tau bytes, since nothing else changed). */
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
     }
@@ -3645,7 +3684,12 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     }
     memcpy(flipped, cfg, sizeof(*flipped));
     for (size_t i = 0; i < sizeof(flipped->zones) / sizeof(flipped->zones[0]); i++) {
-        flipped->zones[i].tc_sheath_tau_s ^= 0xFFFFu;
+        if (drop_tau) {
+            flipped->zones[i].tc_sheath_tau_s ^= 0xFFFFu;
+        }
+        if (drop_model_source) {
+            flipped->zones[i].model_source ^= 0xFFu;
+        }
     }
     uint8_t *p = out;
     encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
@@ -3662,6 +3706,19 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     free(other);
     *out_len = kept;
     return true;
+}
+
+bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v26 canonical form is today's minus every zone's tc_sheath_tau_s (2 bytes each) and
+     * model_source (v28, 1 byte each). */
+    return export_canonical_without(cfg, out, out_cap, out_len, true, true);
+}
+
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v27 canonical form is today's minus every zone's model_source. */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, true);
 }
 
 bool zones_config_import_canonical(const uint8_t *buf, size_t len, void *out)

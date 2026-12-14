@@ -2228,7 +2228,14 @@ static s8_rate_guard_estimate_reason_t rate_guard_gather_and_estimate(float *out
          * estimate.c's isfinite() check on the summed total). */
         float coupling_row[MAX31856_CHANNEL_COUNT] = {0};
         float coupling_sum = 0.0f;
-        if (zones_config_get_coupling(i, coupling_row)) {
+        /* C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): the coupling row is added ONLY on top of an
+         * isolated single-zone fit. An effective (adaptive/all-zones) model's k_dc already carries
+         * the neighbours' contribution, so adding the row would count it twice; unknown provenance
+         * is not guessed at (no row). */
+        uint8_t model_source = ZONE_MODEL_SOURCE_NONE;
+        const bool add_coupling_row =
+            zones_config_get_model_source(i, &model_source) && model_source == ZONE_MODEL_SOURCE_ISOLATED;
+        if (add_coupling_row && zones_config_get_coupling(i, coupling_row)) {
             for (uint8_t j = 0; j < thermo_count && j < MAX31856_CHANNEL_COUNT; j++) {
                 if (j == i) {
                     continue;

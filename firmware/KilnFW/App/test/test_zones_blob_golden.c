@@ -62,11 +62,12 @@
 #define ZBG_REGEN_ENV "KILNCTL_REGEN_CONFIG_CONVERT_GOLDENS"
 
 /* Padding bytes natural C alignment puts in zones_cfg_t today: 2 after the
- * 6-byte header, 9 per zone_cfg_t (3+3+3; the old 2-byte hole before
- * hyst_c became tc_sheath_tau_s in v27), 3 after timing_profile_count.
+ * 6-byte header, 8 per zone_cfg_t (3+3+2; the old 2-byte hole before
+ * hyst_c became tc_sheath_tau_s in v27, one byte of the hole after relay_type
+ * became model_source in v28), 3 after timing_profile_count.
  * A field added to the struct but not to the fill below would show up as
  * extra "padding" here, so this is also the "every field was set" check. */
-#define ZBG_EXPECTED_PAD_BYTES (2u + 9u * MAX31856_CHANNEL_COUNT + 3u)
+#define ZBG_EXPECTED_PAD_BYTES (2u + 8u * MAX31856_CHANNEL_COUNT + 3u)
 
 static char s_text[64 * 1024];
 static size_t s_text_len;
@@ -222,6 +223,7 @@ static void zbg_fill_zone(zones_cfg_t *c, int zi)
     ZF(error_band_c);
     ZF(rate_band_c_per_s);
     ZB(relay_type);
+    ZB(model_source);
     ZF(progress_band_c);
     ZB(zone_type);
     ZB(failsafe_state);
@@ -432,8 +434,9 @@ static void test_zones_blob_golden_matches_firmware_layout(void)
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
 }
 
-/* docs/CONFIG_MIGRATION_CHAIN.md sec 5: the one D1 step (v26 -> v27) must be
- * exercised against a captured v26 blob. cfg_blobs/zones_v26.bin is a
+/* v26 is a tail case since the 27->28 bump (the one D1 step is v27 -> v28, tested by
+ * zones_v27.bin below); this fixture keeps proving the v26 path against a real-CRC blob.
+ * Original note: the v26 -> v27 conversion was exercised against a captured v26 blob. cfg_blobs/zones_v26.bin is a
  * minimal valid v26 config (2 zones, "ZoneA", kp 3.5, max 1150 C, relay
  * mask 1, real v26 CRC) with 0x1234/0x1235/0x1236 written into each zone's
  * offset-222 bytes: on v26 those
@@ -496,6 +499,58 @@ static void test_zones_v26_fixture_migrates_through_the_step(void)
     blob[30] ^= 0x01u;
 }
 
+/* docs/CONFIG_MIGRATION_CHAIN.md sec 5: the one D1 step (v27 -> v28, C1 model_source) against a
+ * real-CRC v27 blob (cfg_blobs/zones_v27.bin, see its .md): zone 0 has an identified model, zone 1
+ * none, and byte 213 of every zone (the padding model_source now occupies) is stray 0x7F. */
+#define ZBG_V27_FIXTURE_REL "cfg_blobs/zones_v27.bin"
+
+static void test_zones_v27_fixture_migrates_through_the_step(void)
+{
+    char *path = test_resolve_from_here(__FILE__, ZBG_V27_FIXTURE_REL);
+    TEST_CHECK(path != NULL, "zones v27 fixture: resolve path");
+    if (!path) {
+        return;
+    }
+    static uint8_t blob[sizeof(zones_cfg_t) + 16];
+    size_t len = 0;
+    FILE *f = fopen(path, "rb");
+    TEST_CHECK(f != NULL, "zones v27 fixture: cfg_blobs/zones_v27.bin opens");
+    if (f) {
+        len = fread(blob, 1, sizeof(blob), f);
+        fclose(f);
+    }
+    free(path);
+    TEST_CHECK(len == sizeof(zones_cfg_v27_t), "zones v27 fixture: length is sizeof(zones_cfg_v27_t)");
+    TEST_CHECK(blob[0] == 27, "zones v27 fixture: version byte is 27");
+    if (len != sizeof(zones_cfg_v27_t)) {
+        return;
+    }
+    TEST_CHECK(((const zones_cfg_v27_t *)blob)->zones[0].tc_sheath_tau_s == 90 && blob[8 + 213] == 0x7F,
+               "zones v27 fixture: carries tau 90 and the stray model_source padding byte");
+
+    static zones_cfg_t out;
+    const char *reason = NULL;
+    zones_decode_result_t r = zones_config_json_decode_blob(blob, len, &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "zones v27 fixture: decodes (migrated through zones_cfg_step_v27_to_v28)");
+    if (r != ZONES_DECODE_OK) {
+        printf("  reason: %s\n", reason ? reason : "(null)");
+        return;
+    }
+    TEST_CHECK(out.version == ZONES_CFG_VERSION, "zones v27 fixture: migrated struct is current version");
+    TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED,
+               "zones v27 fixture: identified model -> ISOLATED (stray 0x7F not adopted)");
+    TEST_CHECK(out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+               "zones v27 fixture: no model -> NONE (stray 0x7F not adopted)");
+    TEST_CHECK(out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].model_k_dc == 31.96f &&
+                   strcmp(out.zones[0].name, "ZoneA") == 0 && out.zones[0].pid_kp == 3.5f,
+               "zones v27 fixture: real v27 fields carried unchanged");
+
+    blob[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(blob, len, &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "zones v27 fixture: a flipped byte fails the v27 CRC gate");
+    blob[30] ^= 0x01u;
+}
+
 /* D2 expiry: a version below ZONES_CFG_MIGRATION_EXPIRY_FLOOR is refused as
  * too old to consume, at its own correct length, never migrated. */
 static void test_zones_below_expiry_floor_refused(void)
@@ -506,9 +561,9 @@ static void test_zones_below_expiry_floor_refused(void)
     blob[0] = (uint8_t)(ZONES_CFG_MIGRATION_EXPIRY_FLOOR - 1);
     static zones_cfg_t out;
     const char *reason = NULL;
-    TEST_CHECK(blob[0] == 18, "zones expiry: floor - 1 is v18 at ZONES_CFG_VERSION 27");
+    TEST_CHECK(blob[0] == 19, "zones expiry: floor - 1 is v19 at ZONES_CFG_VERSION 28");
     zones_decode_result_t r = zones_config_json_decode_blob(blob, sizeof(zones_cfg_v18_t), &out, &reason);
-    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "zones expiry: v18 blob refused");
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "zones expiry: v19 blob refused");
     TEST_CHECK(reason && strstr(reason, "expiry floor") != NULL, "zones expiry: reason names the expiry floor");
 }
 
@@ -516,5 +571,6 @@ void run_test_zones_blob_golden(void)
 {
     test_zones_blob_golden_matches_firmware_layout();
     test_zones_v26_fixture_migrates_through_the_step();
+    test_zones_v27_fixture_migrates_through_the_step();
     test_zones_below_expiry_floor_refused();
 }

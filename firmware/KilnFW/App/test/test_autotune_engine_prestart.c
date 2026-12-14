@@ -216,6 +216,14 @@ void adaptive_tune_clear_ki_baseline(uint8_t zone_index)
 /* ELEMENT_AGING C6: autotune_engine_accept() switches adaptive tune on for a zone's FIRST accepted STEP
  * model. Prior-model stub (k_dc 0 = no model) plus enable-flag fakes with a call counter. */
 static float s_stub_prior_model_k_dc = 0.0f;
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     (void)zone_index;
@@ -4915,10 +4923,14 @@ static void test_autotune_engine_accept_writes_coupling_diag_k_dc_on_step_succes
     s_stub_set_coupling_diag_k_dc_call_count = 0;
     s_stub_set_coupling_diag_k_dc_zone = 0xFF;
     s_stub_set_coupling_diag_k_dc_value = 0.0f;
+    s_c1_model_source[1] = 99; /* poison: the accept must overwrite it */
 
     bool accepted = autotune_engine_accept(NULL, NULL);
 
     TEST_CHECK(accepted, "a fully clean STEP fit accepts");
+    TEST_CHECK(s_c1_model_source[1] == ZONE_MODEL_SOURCE_ISOLATED,
+               "C1: a single-zone step Accept writes its model with model_source = ISOLATED");
+    s_c1_model_source[1] = ZONE_MODEL_SOURCE_ISOLATED;
     TEST_CHECK(s_stub_set_coupling_diag_k_dc_call_count == 1,
               "zones_config_set_coupling_diag_k_dc() is called exactly once on a successful STEP accept");
     TEST_CHECK(s_stub_set_coupling_diag_k_dc_zone == 1, "written for the zone under test, not a hardcoded index");
@@ -8142,8 +8154,9 @@ int main(void)
 static bool s_stub_claim_busy = false; /* models the real setter's in-lock heat-claim re-check */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
+    if (zone_index < 8) s_c1_model_source[zone_index] = model_source;
     if (s_stub_claim_busy || s_stub_set_pid_busy) {
         return ZONES_SET_BUSY_RUNNING;
     }

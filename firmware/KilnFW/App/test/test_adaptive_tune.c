@@ -121,6 +121,14 @@ static void run_setter_hook(void (**hook)(void))
     if (h) h();
 }
 
+/* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
+static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
+{
+    if (!out_source || zone_index >= 8) return false;
+    *out_source = s_c1_model_source[zone_index];
+    return true;
+}
 bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     if (zone_index >= TEST_MAX_ZONES) return false;
@@ -931,8 +939,9 @@ int main(void)
 static bool s_stub_claim_busy = false; /* models the real setter's in-lock heat-claim re-check */
 zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, float k_dc, float tau_s,
                                                           float dead_time_s, float kp, float ki, float kd,
-                                                          const float *expect_prior_pid)
+                                                          const float *expect_prior_pid, uint8_t model_source)
 {
+    if (zone_index < 8) s_c1_model_source[zone_index] = model_source;
     if (s_stub_claim_busy) {
         return ZONES_SET_BUSY_RUNNING;
     }

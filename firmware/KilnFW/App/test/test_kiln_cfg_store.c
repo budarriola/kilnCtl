@@ -285,6 +285,16 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     return true;
 }
 
+// Pre-v28 canonical form stub (drops model_source in the real one): same trick, two bytes shorter.
+bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 2) {
+        return false;
+    }
+    *out_len -= 2;
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // 2026-09-14 follow-up (docs/KILN_PROFILES_PLAN.md items 3/4/14, "finish
 // upload/download"): kiln_cfg_store_import_package_json() also calls

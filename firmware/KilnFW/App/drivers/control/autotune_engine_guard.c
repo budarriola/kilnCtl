@@ -558,7 +558,7 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
         (method == AUTOTUNE_METHOD_RELAY)
             ? zones_config_set_pid_checked(zone, g.kp, g.ki, g.kd)
             : zones_config_set_model_and_pid_checked(zone, m.k_gain_c_per_duty, m.tau_s, m.dead_time_s, g.kp, g.ki,
-                                                     g.kd, NULL);
+                                                     g.kd, NULL, ZONE_MODEL_SOURCE_ISOLATED /* C1: single-zone step fit */);
     if (pid_result != ZONES_SET_OK) {
         autotune_engine_release_zone_for_external_write(zone);
         if (pid_result == ZONES_SET_BUSY_RUNNING && out != NULL) {

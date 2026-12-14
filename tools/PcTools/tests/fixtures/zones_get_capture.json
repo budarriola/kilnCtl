@@ -109,6 +109,7 @@
       "rate_band_c_per_s": 0.0,
       "progress_band_c": 0.0,
       "autotune_baseline_k_dc": 0.0,
+      "model_source": 0,
       "coil_power_w": 0.0,
       "settings_source_groups": {
         "limits": 255,
@@ -189,6 +190,7 @@
       "rate_band_c_per_s": 0.0,
       "progress_band_c": 0.0,
       "autotune_baseline_k_dc": 0.0,
+      "model_source": 0,
       "coil_power_w": 0.0,
       "settings_source_groups": {
         "limits": 255,
@@ -269,6 +271,7 @@
       "rate_band_c_per_s": 0.0,
       "progress_band_c": 0.0,
       "autotune_baseline_k_dc": 0.0,
+      "model_source": 0,
       "coil_power_w": 0.0,
       "settings_source_groups": {
         "limits": 255,

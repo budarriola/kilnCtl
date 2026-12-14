@@ -299,3 +299,20 @@ def test_mirror_detects_mutated_size():
     text = HEADER.read_text(encoding="utf-8").replace("sizeof(zone_cfg_v24_t) == 240", "sizeof(zone_cfg_v24_t) == 244")
     sizes = {int(v): int(n) for v, n in re.findall(r"sizeof\(zone_cfg_v(\d+)_t\)\s*==\s*(\d+)", text)}
     assert sizes[24] != cc._ZONE_SIZE_BY_VERSION[24]
+
+
+@pytest.mark.parametrize("version", [26, 27])
+def test_pre_v28_blob_backfills_model_source_like_firmware(cur, version):
+    """C1: model_source (v28) is padding before v28. The converter mirrors the firmware backfill:
+    any identified model (model_k_dc > 0) -> 1 (isolated step fit), no model -> 0; the golden's
+    sentinel byte in that padding is never adopted."""
+    _, cfields = cc.decode_zones_blob(cur)
+    assert all(z["model_source"] not in (0, 1) for z in cfields["zones"]), "golden carries a sentinel"
+    blob = bytearray(_downgrade(cur, version)[:-4])
+    k_off = 16 + 20 * 4  # name + 20 floats: model_k_dc
+    for zi, k in enumerate((31.96, 0.0, 12.5)):
+        base = HDR + zi * ZSZ + k_off
+        blob[base: base + 4] = struct.pack("<f", k)
+    src, fields = cc.decode_zones_blob(_stamp(bytes(blob)))
+    assert src == version
+    assert [z["model_source"] for z in fields["zones"]] == [1, 0, 1]

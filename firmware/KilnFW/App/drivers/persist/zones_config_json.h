@@ -61,7 +61,7 @@ extern "C" {
  * value. Shared because both files must agree on what "the current version"
  * means: nvs_save() writes it, decode_zones_blob() decides whether a stored
  * blob needs migrating against it. */
-#define ZONES_CFG_VERSION 27
+#define ZONES_CFG_VERSION 28
 
 /* Zone thermo_mask bit 3: the Pico's own J7 safety thermocouple as the zone's sensor
  * (docs/ZONE_SENSOR_RELAY_FLEX_PLAN.md A1). Define only (WP-0): validators still refuse bit 3
@@ -826,6 +826,14 @@ typedef struct {
      * memset, which is already today's real, correct answer for every
      * existing board's heater relays. */
     uint8_t relay_type;
+    /* ZONES_CFG_VERSION 27->28 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5, C1): provenance of
+     * model_k_dc/tau/dead_time. ZONE_MODEL_SOURCE_NONE (0) unknown, _ISOLATED (1) a single-zone
+     * step test (coupling row must be added on top for the effective gain), _EFFECTIVE (2) an
+     * all-zones / adaptive_tune fit that already includes the neighbours' coupling. Consumers
+     * add the coupling row only for 1. LAYOUT: one byte in the alignment padding after
+     * relay_type, so sizeof(zone_cfg_t) and every other offset are unchanged from v27; the 27->28
+     * step sets it explicitly (those bytes were padding on v27). */
+    uint8_t model_source;
     /* ---- ZONES_CFG_VERSION 21->22 (2026-09-06, docs/audits/
      * consumer_without_producer_2026-09-06.md finding 1): thermal_guard_
      * cfg_t::progress_band_c was read by thermal_guard.c's effective_f()
@@ -987,12 +995,91 @@ typedef struct {
     float autotune_baseline_k_dc;
 } zone_cfg_t;
 
+_Static_assert(offsetof(zone_cfg_t, model_source) == 213, "model_source must occupy v27's padding at 213");
+
 /* v27 placed tc_sheath_tau_s in v26's padding: nothing else may move. */
 _Static_assert(sizeof(zone_cfg_t) == 248, "zone_cfg_t size must stay 248 bytes (tc_sheath_tau_s uses padding)");
 _Static_assert(offsetof(zone_cfg_t, tc_sheath_tau_s) == 222, "tc_sheath_tau_s must occupy v26's padding at 222");
 _Static_assert(offsetof(zone_cfg_t, hyst_c) == 224, "hyst_c must stay at byte offset 224");
 _Static_assert(offsetof(zone_cfg_t, autotune_baseline_k_dc) == 244,
                "autotune_baseline_k_dc must stay at byte offset 244");
+
+/* Frozen v27 zone layout -- what zone_cfg_t looked like immediately before THIS pass
+ * (ZONES_CFG_VERSION 27->28): predates model_source, which v28 put in the padding after
+ * relay_type. Same size as v28. */
+typedef struct {
+    char name[ZONE_NAME_MAX_LEN + 1];
+    float cal_offset_c;
+    float pid_kp;
+    float pid_ki;
+    float pid_kd;
+    float max_ramp_c_per_hr;
+    float sanity_rate_c_per_min;
+    float max_temp_c;
+    float min_temp_c;
+    float heater_window_ms;
+    float heater_min_on_ms;
+    float heater_min_off_ms;
+    float guard_wrong_dir_window_s;
+    float guard_wrong_dir_rate_c_per_min;
+    float guard_off_settle_s;
+    float guard_runaway_rate_c_per_min;
+    float guard_runaway_margin_c;
+    float guard_drift_period_s;
+    float guard_sensor_fault_debounce_ticks;
+    float guard_frozen_window_s;
+    float cross_zone_max_delta_c;
+    float model_k_dc;
+    float model_tau_s;
+    float model_dead_time_s;
+    float fuzzy_strength_pct;
+    float coupling_coeff[MAX31856_CHANNEL_COUNT];
+    float coupling_tau_s[MAX31856_CHANNEL_COUNT];
+    float coupling_dead_time_s[MAX31856_CHANNEL_COUNT];
+    uint8_t relay_mask;
+    uint8_t control_mode;
+    uint8_t tc_type;
+    uint8_t thermo_mask;
+    uint8_t ct_mask;
+    uint8_t timing_profile;
+    uint8_t settings_source[SRC_GROUP_COUNT];
+    uint8_t  tuning_valid;
+    uint8_t  tuning_method;
+    uint8_t  tuning_rule;
+    uint8_t  tuning_settled;
+    uint8_t  tuning_extrapolation_converged;
+    uint8_t  tuning_tau_consistent;
+    float    tuning_baseline_c;
+    float    tuning_step_ambient_c;
+    float    tuning_raw_rise_c;
+    float    tuning_rise_inf_c;
+    uint32_t tuning_seq;
+    uint8_t  adaptive_tune_enabled;
+    float coupling_diag_k_dc;
+    float ease_off_window_mult;
+    float approach_rate_cap_c_per_hr;
+    float error_band_c;
+    float rate_band_c_per_s;
+    uint8_t relay_type;
+    float progress_band_c;
+    uint8_t zone_type;
+    uint8_t failsafe_state;
+    uint16_t tc_sheath_tau_s;
+    float hyst_c;
+    uint16_t min_on_s;
+    uint16_t min_off_s;
+    float model_fit_temp_c;
+    float model_fit_ambient_c;
+    float coil_power_w;
+    float autotune_baseline_k_dc;
+} zone_cfg_v27_t;
+
+_Static_assert(sizeof(zone_cfg_v27_t) == 248,
+               "zone_cfg_v27_t must match the on-flash v27 layout byte-for-byte (248 bytes)");
+_Static_assert(offsetof(zone_cfg_v27_t, tc_sheath_tau_s) == 222,
+               "zone_cfg_v27_t::tc_sheath_tau_s must stay at byte offset 222");
+_Static_assert(offsetof(zone_cfg_v27_t, autotune_baseline_k_dc) == 244,
+               "zone_cfg_v27_t::autotune_baseline_k_dc must stay at byte offset 244");
 
 /* Frozen v26 zone layout -- what zone_cfg_t looked like immediately before
  * THIS pass (ZONES_CFG_VERSION 26->27): predates tc_sheath_tau_s, which
@@ -3378,6 +3465,22 @@ typedef struct {
     uint32_t crc32;
 } zones_cfg_v24_t; /* v24 -- what zones_cfg_t looked like immediately before v24->25;
                      * predates coil_power_w. */
+
+/* Frozen v27 layout -- what zones_cfg_t looked like immediately before THIS pass
+ * (ZONES_CFG_VERSION 27->28): zones[] is zone_cfg_v27_t (predates model_source). */
+typedef struct {
+    uint8_t version;
+    uint8_t thermo_count;
+    uint8_t relay_count;
+    uint8_t max_simultaneous_relays;
+    uint8_t continue_on_zone_trip;
+    uint8_t safety_tc_type;
+    zone_cfg_v27_t zones[MAX31856_CHANNEL_COUNT];
+    uint8_t timing_profile_count;
+    zone_timing_profile_t timing_profiles[MAX31856_CHANNEL_COUNT];
+    float pc_link_abort_silence_ms;
+    uint32_t crc32;
+} zones_cfg_v27_t; /* v27 -- predates model_source. */
 
 /* Frozen v26 layout -- what zones_cfg_t looked like immediately before THIS
  * pass (ZONES_CFG_VERSION 26->27): zones[] is zone_cfg_v26_t (predates

@@ -1400,6 +1400,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     z->write_in_flight = true;
     float kp = z->revert_kp, ki = z->revert_ki, kd = z->revert_kd;
     float k_dc = z->revert_k_dc, tau_s = z->revert_tau_s, dead_time_s = z->revert_dead_time_s;
+    const uint8_t revert_model_source = z->revert_model_source;
     bool base_valid = z->revert_ki_baseline_valid;
     float base_val = z->revert_ki_baseline;
     const float expect[3] = {z->revert_expect_kp, z->revert_expect_ki, z->revert_expect_kd};
@@ -1414,7 +1415,7 @@ adaptive_tune_revert_result_t adaptive_tune_revert(uint8_t zone_index, char *rea
     // F1/F3: one atomic model + gains write (single claim check, single lock section). The expected
     // prior is the adaptive-applied pair, so a writer landing since the check above is detected.
     zones_set_result_t wr = zones_config_set_model_and_pid_checked(zone_index, k_dc, tau_s, dead_time_s, kp, ki, kd,
-                                                                   expect);
+                                                                   expect, revert_model_source);
     bool ok = (wr == ZONES_SET_OK || wr == ZONES_SET_SAVE_FAILED);
     if (!ok) {
         xSemaphoreTake(adaptive_tune_lock, portMAX_DELAY);

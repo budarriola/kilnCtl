@@ -149,7 +149,7 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     "coupling_tau_c", "coupling_dead_time_c", "coupling_diag_k_dc", "settings_source_g",
     "ease_off_window_mult", "approach_rate_cap_c_per_hr", "error_band_c", "rate_band_c_per_s",
     "relay_type", "progress_band_c", "zone_type", "model_fit_temp_c", "model_fit_ambient_c",
-    "coil_power_w", "autotune_baseline_k_dc", "tc_sheath_tau_s", "adaptive_tune_enabled", "tuning_valid",
+    "coil_power_w", "autotune_baseline_k_dc", "tc_sheath_tau_s", "model_source", "adaptive_tune_enabled", "tuning_valid",
     "tuning_method", "tuning_rule", "tuning_settled", "tuning_extrapolation_converged",
     "tuning_tau_consistent", "tuning_baseline_c", "tuning_step_ambient_c", "tuning_raw_rise_c",
     "tuning_rise_inf_c", "normal_current_a", "safety_i_normal_a",
