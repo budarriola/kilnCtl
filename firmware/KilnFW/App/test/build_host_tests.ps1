@@ -3325,6 +3325,19 @@ try {
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/pid_fuzzy.c')`""
     Invoke-HostTestExe -Name "sim_fuzzy_closedloop" -ExePath $exeFuzzyCl -BuildCmd $cmdFuzzyCl
 
+    # ---- sim_witness.exe: docs/WITNESS_CONE_PLAN.md sec 9.3 (WP3): whole-firing witness-cone simulations on the S1 big-kiln plant.
+    # Runs automatically and gates the build: it exits non-zero on any failed criterion (a printed verdict alone is not a pass).
+    # KILN_SIM_FULL=1 runs the full grids; the default run is a representative subset.
+    $exeSimWitness = Join-Path $outDir "kilnctl_sim_witness.exe"
+    $cmdSimWitness = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$outDir\\`" /Fe:`"$exeSimWitness`" `"$(Join-Path $testDir 'sim_witness.c')`" " +
+            "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+            "`"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" " +
+            "`"$(Join-Path $driversDir 'control/witness_trim.c')`""
+    Invoke-HostTestExe -Name "sim_witness" -ExePath $exeSimWitness -BuildCmd $cmdSimWitness
+
     # ---- sim_scenarios.exe: docs/SCENARIO_SIMULATION.md WI-4/5/6/7
     # (runner, scenario table S0-S12, arm selection, all six arms; see
     # sim_scenarios.c's own top comment for exactly what is and is not real
@@ -3823,7 +3836,8 @@ try {
     # 109 -> 110: diag_bundle_http (FD-01 DB-09)
     # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
     # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
-    $totalExpected = 112
+    # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
+    $totalExpected = 113
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
