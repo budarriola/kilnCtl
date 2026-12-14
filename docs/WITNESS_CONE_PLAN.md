@@ -146,7 +146,7 @@ other sets carry on. Exception: a PINNED set whose zone faulted refuses `zone_in
 - **Firing cone:** the cone whose forecast F at the end of the planned schedule is closest to 1,
   measured as |ln F|, ties to the cooler cone. **Half cones (`05HALF`, `5HALF`) are never the firing cone**
   (owner 2026-12-14, decision 45): the choice is among whole cones only, so a half cone that is the forecast-closest
-  match is skipped for the nearest whole cone. Forecast: every planned segment from ambient (20 C) at
+  match is skipped for the nearest whole cone. A schedule that used to land on a half cone therefore now lands on a whole cone, and a hold may be shortened toward the cooler whole cone (the under-fire side); `witness_firing_cone_valid` rejects half cones too. Forecast: every planned segment from ambient (20 C) at
   the planned rates (sec 4.4 forecast rules), dT 0, no learned offset, no trims. A 0 min hold gives
   the chart-closest cone at the peak ramp rate; a long hold picks a hotter cone. Builtin profiles'
   rated cone names are ignored. This rule is for the witness only; the zone card bar is unchanged.
@@ -157,7 +157,7 @@ other sets carry on. Exception: a PINNED set whose zone faulted refuses `zone_in
   are 5, 6, 7"; Change sets recomputes.
 - **Guide and guard:** the neighbouring cones in `cone_table.c` order, skipping `05HALF`/`5HALF` as
   neighbours (never the firing cone either, decision 45). The guard is always the next-hotter cone, also for firing
-  cones 1 and 2 (owner 2026-12-13): the guard cap there is tight (guard only 5-10 C hotter) and accepted; no special case in code.
+  cones 1 and 2 (owner 2026-12-13): the guard cap there is tight and accepted; no special case in code. Room for extra hold at dT 0, 60 C/hr (0.10 over the guard's F rate): cones 1 and 2 about 3 min, cones 012, 8, 10, 11 about 3.4-3.8, cone 6 4.6, cone 06 31 min.
 - **Eligibility:** the set must also bracket F = 1 at the end of the schedule (F_guide >= 1 > F_guard)
   with |ln F_firing| <= ln 4; above the chart range the per-cone fits extrapolate wildly (at 1500 C
   cone 10 would read closest), so such a peak is ineligible (`cone_range`). Cone 13 at 1340 C stays
@@ -344,13 +344,13 @@ side, WP3 stops and reports (sec 10).
   - `r_need` = max over driving sets of the smallest `r` with firing-cone `F_end(r) >= 1` (0 if
     already down);
   - `r_cap` = min over capping zones of the `r` at which the guard cone's `F_end` reaches the **guard limit**
-    `F_guard_chart + 0.10` (owner 2026-12-14, decision 44). `F_guard_chart` is the guard cone's F at the firing cone's
-    chart point: the model temperature where the firing cone's F first reaches 1 on a pure ramp from 20 C at the peak
-    segment's ramp rate (rate 0: the zone's achievable rate, else 60 C/hr), dT 0, no hold (sec 9.3's criterion).
-    One helper, `witness_guard_limit_f(firing, guard, rate)`, serves every use below. At 60 C/hr (1 s
-    re-integration) the limits are 0.63 for firing cone 6 / guard 7 (guard F 0.533 at the chart point), 0.75 for
-    cone 7 and 0.85 for cones 1 and 2; the range over cones 018 to 13 is 0.13 (cone 06) to 0.86 (cone 2), and for the cones
-    06 to 04 it is only 0.13-0.27 because the guard (the next whole cone) is 40-50 C hotter and the +0.10 is most of the limit. The guard cone state "Down" (F >= 1, sec 3.2) and eligibility (decision 18) are unchanged;
+    `min(1, F_guard_chart + 0.10)` (owner 2026-12-14, decisions 44 and 44a). `F_guard_chart` is the guard cone's F at the firing
+    cone's chart point: the model temperature where the firing cone's F first reaches 1 on a pure ramp from 20 C at a FIXED
+    60 C/hr (independent of the profile and zone: the kinetics fits extrapolate outside 15-150 C/hr and the limit would exceed 1
+    there), dT 0, no hold (sec 9.3's criterion). One helper, `witness_guard_limit_f(firing, guard)`, computed once per cone set,
+    serves every use below. 1 s re-integration: 0.633 for firing cone 6 / guard 7 (guard F 0.533 at the chart point), 0.745
+    for cone 7, 0.845 / 0.861 for cones 1 / 2; the range over cones 018 to 13 is 0.13 (cone 06) to 0.86 (cone 2). Room for
+    extra hold is the tightest for cones 1/2, 012, 8, 10, 11 and 6 (3-5 min) and the largest for the cones 06 to 04 (13-31 min). The guard cone state "Down" (F >= 1, sec 3.2) and eligibility (decision 18) are unchanged;
   - lengthening (`r_need > r_now`): `r = min(r_need, max(r_cap, r_now), r_now + 60, r_now +
     headroom)`; the cap limits added time only, it never cuts the scheduled hold;
   - shortening (`r_need < r_now`): only when every driving set is ahead (its own smallest `r` is
@@ -1033,6 +1033,7 @@ WP2e (2026-12-14, from the WP3 sim diagnosis; each errs on the under-fire side):
 
 Owner decisions 2026-12-14 (WP2f):
 44. (owner 2026-12-14) Guard cap at the chart-point guard F + 0.10: a lengthening stops where the guard cone's forecast F_end reaches `F_guard_chart + 0.10` (sec 4.4), not F = 1; the same limit in the guard checks (the "already at the limit and not worse" baseline), the neighbour-rise cap and C7. Guard cone states and eligibility keep F = 1. One helper: `witness_guard_limit_f`.
+44a. (technical reading of 44, coordinator 2026-12-14) The guard limit uses a FIXED 60 C/hr chart reference, independent of the profile and zone, and is capped at F = 1: `min(1, guard F at the firing cone's chart point + 0.10)`. Reason: the per-cone kinetics fits extrapolate outside 15-150 C/hr, where F_guard + 0.10 would exceed 1 (cone 3 1.08 at 500 C/hr, cone 1 1.09 at 5-10 C/hr) and loosen the cap. Computed once per cone set.
 45. (owner 2026-12-14) Half cones are never the firing cone (3.4); a half cone that is the forecast-closest match yields the nearest whole cone. Guide and guard still skip them.
 
 Former open question, now decided as decision 15:

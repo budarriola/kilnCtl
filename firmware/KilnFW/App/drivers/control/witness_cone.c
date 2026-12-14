@@ -86,6 +86,7 @@ bool witness_firing_cone_valid(int idx)
         if (strcmp(l, WITNESS_FIRING_CONE_MIN_LABEL) == 0) lo = i;
         if (strcmp(l, WITNESS_FIRING_CONE_MAX_LABEL) == 0) hi = i;
     }
+    if (idx >= 0 && idx < cone_table_count() && strstr(cone_table_get(idx)->cone_label, "HALF")) return false; // decision 45
     return lo >= 0 && hi >= lo && idx >= lo && idx <= hi;
 }
 
@@ -421,24 +422,19 @@ bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_
     return true;
 }
 
-double witness_guard_limit_f(int firing, int guard, double rate_c_hr)
+double witness_guard_limit_f(int firing, int guard)
 {
-    const double rate = (isfinite(rate_c_hr) && rate_c_hr > 0.0) ? rate_c_hr : 60.0;
-    witness_seg_t sg = {.target_c = 2000.0f, .rate_c_hr = (float)rate, .hold_min = 0.0f};
+    // Fixed 60 C/hr chart reference (the kinetics fits extrapolate outside 15-150 C/hr and the limit would exceed 1).
+    // Walk the ramp from 20 C until the firing cone's F reaches 1 (the model chart point), then the guard cone's F there.
+    witness_seg_t sg = {.target_c = 2000.0f, .rate_c_hr = 60.0f, .hold_min = 0.0f};
     witness_fc_in_t in = {.seg = &sg, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
     const double t_s = witness_time_to_f_s(firing, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN);
     if (!(t_s >= 0.0) || !isfinite(t_s)) return NAN;
-    sg.target_c = (float)(20.0 + rate * t_s / 3600.0);
+    sg.target_c = (float)(20.0 + 60.0 * t_s / 3600.0);
     const double g = witness_forecast_f(guard, 0.0, 0.0, 0.0, &in);
-    return isfinite(g) ? g + WITNESS_GUARD_MARGIN_F : NAN;
-}
-
-double witness_guard_limit_for_fc(int firing, int guard, const witness_fc_in_t *fc)
-{
-    if (!fc || !fc->seg || fc->peak_idx < 0 || fc->peak_idx >= fc->n) return NAN;
-    double rate = fc->seg[fc->peak_idx].rate_c_hr;
-    if (!(rate > 0.0)) rate = fc->fast_rate_c_hr;
-    return witness_guard_limit_f(firing, guard, rate);
+    if (!isfinite(g)) return NAN;
+    const double l = g + WITNESS_GUARD_MARGIN_F;
+    return l < WITNESS_F_DOWN ? l : WITNESS_F_DOWN;
 }
 
 // ---- inference (sec 4.3) ----
@@ -686,10 +682,10 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
 
     // r_cap: min over capping zones of the hold at which the guard cone reaches the guard limit (decision 44).
     double r_cap = INFINITY;
-    double glim = NAN;
+    double glim = NAN; // per cone set: computed once, only when some zone caps
     for (int i = 0; i < in->n_zones && isnan(glim); i++) {
         const witness_zone_in_t *z = &in->zones[i];
-        if (z->zone_ok && (z->relay_driving || z->has_set) && z->fc) glim = witness_guard_limit_for_fc(in->fire_cone, in->guard_cone, z->fc);
+        if (z->zone_ok && (z->relay_driving || z->has_set)) glim = witness_guard_limit_f(in->fire_cone, in->guard_cone);
     }
     for (int i = 0; i < in->n_zones; i++) {
         const witness_zone_in_t *z = &in->zones[i];

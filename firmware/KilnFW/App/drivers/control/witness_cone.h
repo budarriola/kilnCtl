@@ -84,7 +84,7 @@ void witness_set_states(const double f[WITNESS_SET_CONES], witness_state_t state
 // True when `first_reading_c` (the zone's first valid reading of the run) marks a hot start.
 bool witness_reading_is_hot_start(float first_reading_c);
 
-// True when cone_table.c index `idx` is a valid firing cone (018 to 13 inclusive).
+// True when cone_table.c index `idx` is a valid firing cone (018 to 13 inclusive, never a half cone).
 bool witness_firing_cone_valid(int idx);
 
 // ---- WP1b: forecast (plan sec 4.4) ----
@@ -154,13 +154,10 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
 // 38 + 2 = 40 forecasts of this size), -1 for bad input.
 long witness_forecast_step_count(const witness_fc_in_t *in);
 
-// The guard cap (sec 4.4, decision 44): the guard cone's F at the firing cone's chart point + WITNESS_GUARD_MARGIN_F.
-// Chart point = the temperature where the firing cone's model F first reaches 1 on a pure ramp from 20 C at
-// rate_c_hr (rate <= 0 or non-finite: 60 C/hr), dT 0, no hold. NaN for a bad cone or when the ramp never gets there.
-double witness_guard_limit_f(int firing, int guard, double rate_c_hr);
-// The same at the peak segment's rate of `fc` (seg[peak_idx].rate_c_hr; rate 0 climbs at fc->fast_rate_c_hr). NaN when
-// fc has no peak.
-double witness_guard_limit_for_fc(int firing, int guard, const witness_fc_in_t *fc);
+// The guard cap (sec 4.4, decisions 44/44a): min(1, the guard cone's F at the firing cone's chart point + WITNESS_GUARD_MARGIN_F).
+// Chart point = the temperature where the firing cone's model F first reaches 1 on a pure ramp from 20 C at a FIXED
+// 60 C/hr (independent of the profile and zone), dT 0, no hold. NaN for a bad cone or when the ramp never gets there.
+double witness_guard_limit_f(int firing, int guard);
 
 // ---- WP1b: cone set (sec 3.4) ----
 

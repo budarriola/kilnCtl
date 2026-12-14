@@ -35,8 +35,8 @@ Regenerate with ``tools/gen_witness_builtins.ps1`` (runs the host test and takes
 | PLC6DS | 6 | 6 | 1204 | 60 | 10 |
 | QICA | Unrated | 6 | 1204 | 55 | 15 |
 
-14 of 18 rated entries equal the computed cone. The others differ by a cone or two or a half cone; entries marked Unrated carry no cone in the catalogue.
+14 of 18 rated entries equal the computed cone. The others differ by a cone or two; entries marked Unrated carry no cone in the catalogue.
 
 ## Known problem (owner 2026-12-14)
 
-9 of the 18 rated builtins did not match their computed cone (e.g. BQ1000 is cone 06 on Orton's chart, not 05). Names are left as they are for now, and the witness feature ignores them. Five of the nine were `5HALF` computed cones; since half cones are never the firing cone (decision 45) they now compute as the whole cone and 14 of 18 match, leaving the four above that differ. `tools/gen_witness_builtins.ps1` rewrites the whole file: re-add this section after regenerating.
+9 of the 18 rated builtins did not match their computed cone (e.g. BQ1000 is cone 06 on Orton's chart, not 05). Names are left as they are for now, and the witness feature ignores them. Five of the nine were `5HALF` computed cones; since half cones are never the firing cone (decision 45) they now compute as the whole cone and 14 of 18 match.

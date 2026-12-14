@@ -20,6 +20,8 @@ try {
         $md += "| $($f[0]) | $($f[1]) | $($f[2]) | $($f[3]) | $($f[4]) | $($f[5]) |"
         if ($f[1] -ne 'Unrated') { $tot++; if ($f[1] -eq $f[2]) { $match++ } }
     }
-    $md += ''; $md += "$match of $tot rated entries equal the computed cone. The others differ by a cone or two or a half cone; entries marked Unrated carry no cone in the catalogue."
+    $md += ''; $md += "$match of $tot rated entries equal the computed cone. The others differ by a cone or two; entries marked Unrated carry no cone in the catalogue."
+    $md += ''; $md += '## Known problem (owner 2026-12-14)'; $md += ''
+    $md += '9 of the 18 rated builtins did not match their computed cone (e.g. BQ1000 is cone 06 on Orton''s chart, not 05). Names are left as they are for now, and the witness feature ignores them. Five of the nine were `5HALF` computed cones; since half cones are never the firing cone (decision 45) they now compute as the whole cone and 14 of 18 match.'
     Set-Content -Path (Join-Path $root 'docs\WITNESS_CONE_BUILTINS.md') -Value $md -Encoding utf8
 } finally { Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue }

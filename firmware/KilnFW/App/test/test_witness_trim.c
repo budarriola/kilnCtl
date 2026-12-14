@@ -737,7 +737,7 @@ static void test_wp2e(void)
                "B1: a NO_DRIVER Hold is invalid and nothing is recommended");
 
     // m02/C5: a caller-set fc.stalled_peak never reaches a guard forecast. Ahead zone sitting 30 C under target; its guard
-    // cone is at F >= 1 at the planned 1222 C (1 + 0.25 k) but would be under 1 at 1192 C. C7 must still see the planned one.
+    // cone is at F >= 1 at the planned 1222 C (1 + 0.25 k) but would be under the limit at 1192 C. C7 must still see the planned one.
     fx_init(&x, 1, f0_needing(c6, -1.25));
     x.fc[0].start_c = T_PEAK - 30.0f;
     x.fc[0].stalled_peak = true; // caller mistake: the solve owns this flag
@@ -796,7 +796,7 @@ static void test_wp2e(void)
             x.z[0].s_guard = x.z[1].s_guard = x.z[0].s_fire = x.z[1].s_fire = 1.0;
             solve(&x);
             TEST_CHECK(x.out.ok && gf10 > gf0 && ff10 > ff0, "H1: the +10 C trim raises both forecasts (precondition)");
-            TEST_CHECK(!x.out.trim_hold.valid, "H1: a raise whose guard cone ends over F = 1 with 0 min of hold left is not valid");
+            TEST_CHECK(!x.out.trim_hold.valid, "H1: a raise whose guard cone ends over the guard limit with 0 min of hold left is not valid");
             TEST_CHECK(!x.out.trim.valid, "H1: likewise the Trim plan");
             TEST_CHECK(x.out.recommended != WITNESS_PLAN_TRIM_HOLD && x.out.recommended != WITNESS_PLAN_TRIM,
                        "H1: no trim plan is recommended on a 0 min hold");
@@ -828,20 +828,20 @@ static void test_wp2e(void)
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0, "C7/spread: control: raise-only plan is valid");
 
-    // C7: a driving set that is AHEAD (fires even at -1.25 C) whose guard cone is forecast at F >= 1 on the current
+    // C7: a driving set that is AHEAD (fires even at -1.25 C) whose guard cone is forecast at or over the guard limit on the current
     // schedule gets a negative trim although it caps no lengthening. The guard F at hold 10 and trim e is
     // f_guard + ratio(c7, e) * k600(c7).
     fx_init(&x, 1, f0_needing(c6, -1.25));
-    x.z[0].f_guard = G_LIM - arr_ratio(c7, -0.25) * k600(c7); // F_guard(-0.25) = 1 exactly: -0.5 is the first value below 1
+    x.z[0].f_guard = G_LIM - arr_ratio(c7, -0.25) * k600(c7); // F_guard(-0.25) = the limit exactly: -0.5 is the first value below it
     solve(&x);
-    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -0.5, "C7: smallest negative trim that brings the guard below 1: -0.5 C");
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -0.5, "C7: smallest negative trim that brings the guard below the limit: -0.5 C");
     TEST_CHECK(x.out.trim.new_trim_c[0] >= -1.0, "C7: the firing cone keeps F >= 1 (needs only -1.25 C)");
     // Guard needing more than the firing cone allows: the lowest trim that keeps the firing cone at F >= 1 (-1.0 on the grid).
     fx_init(&x, 1, f0_needing(c6, -1.25));
     x.z[0].f_guard = G_LIM - arr_ratio(c7, -3.0) * k600(c7);
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -1.0, "C7: the guard cannot be reached: the lowest trim with the firing cone at F >= 1 (-1.0 C)");
-    // Control: guard below 1 on the current schedule: no trim.
+    // Control: guard below the limit on the current schedule: no trim.
     fx_init(&x, 1, f0_needing(c6, -1.25));
     x.z[0].f_guard = 0.2;
     solve(&x);

@@ -146,7 +146,7 @@ static double guard_f(const ctx_t *c, int i, const double *t, double rn)
     return witness_forecast_f(c->in->solve.guard_cone, z->f_guard, z->s_guard, cap_dt_of(z), &f);
 }
 
-// Guard cap obeyed for capping zone i: F < 1 at rn, or already >= 1 on the unchanged trims on the CURRENT schedule
+// Guard cap obeyed for capping zone i: F < the guard limit at rn, or already at or above it on the unchanged trims on the CURRENT schedule
 // (c->rn, not the longer final hold) and not worse.
 static bool guard_ok(const ctx_t *c, int i, const double *t, double rn, const double *t0)
 {
@@ -198,9 +198,9 @@ static bool build_trims(const ctx_t *c, double *t)
                     if (witness_trim_check(&tz[i], v) == WITNESS_TRIM_OK && fire_met(c, i, v)) { t[i] = v; break; }
                 }
             }
-            // WP2e C7: a driving set that is ahead whose own guard cone is forecast at or past the cap (F >= 1 at the
+            // WP2e C7: a driving set that is ahead whose own guard cone is forecast at or past the cap (F >= the guard limit at the
             // current schedule) gets a negative trim even when it does not cap a lengthening: the first value going
-            // down in 0.5 C steps that brings the guard below 1 with the firing cone still at F >= 1; when none does,
+            // down in 0.5 C steps that brings the guard below the limit with the firing cone still at F >= 1; when none does,
             // the lowest value that keeps the firing cone at F >= 1 (never an increase of the guard).
             if (c->in->solve.zones[i].relay_driving) { // a driving zone always has a set, is zone_ok and so is a capping zone
                 const double g = guard_f(c, i, t, c->rn);
@@ -273,7 +273,7 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
         witness_fc_in_t f = fcs[i];
         f.stalled_peak = false; // WP2e C5: guard paths never use the stalled temperature
         f.trim_final_c = (float)(t[i] + nb_for(c, i, t));
-            const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, c->glim);
+        const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, c->glim);
         if (isnan(r)) { h->ok = false; return; }
         if (r < r_capn) r_capn = r;
     }
@@ -356,7 +356,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     c.glim = WITNESS_F_DOWN; // unused without a capping zone
     for (int i = 0; i < c.n; i++)
         if (in->solve.zones[i].zone_ok && (in->solve.zones[i].relay_driving || in->solve.zones[i].has_set)) {
-            c.glim = witness_guard_limit_for_fc(in->solve.fire_cone, in->solve.guard_cone, in->solve.zones[i].fc);
+            c.glim = witness_guard_limit_f(in->solve.fire_cone, in->solve.guard_cone);
             if (isnan(c.glim)) { out->ok = false; return; }
             break;
         }

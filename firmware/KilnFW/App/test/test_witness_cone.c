@@ -954,7 +954,7 @@ static void test_inference(void)
         // dT 8.5 C, 20.0 -> 3.67 min at the bare TC.
         const double glim = ref_guard_limit(c6, c7);
         TEST_CHECK_NEAR(glim, 0.633, 0.002, "lengthening pin: guard limit 0.633 (chart-point guard F 0.533 + 0.10)");
-        TEST_CHECK_NEAR(witness_guard_limit_f(c6, c7, 60.0), glim, 0.002, "lengthening pin: witness_guard_limit_f matches the 1 s reference");
+        TEST_CHECK_NEAR(witness_guard_limit_f(c6, c7), glim, 0.002, "lengthening pin: witness_guard_limit_f matches the 1 s reference");
         TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, glim), 15.23, 0.5,
                         "lengthening pin: guard cap at the set's dT 15.2 min");
         TEST_CHECK_NEAR(ref_hold_after(c7, o.dt_new, 0, glim), 15.1, 0.15, "lengthening pin: 1 s re-integration also gives the 15.1 min guard cap");
@@ -1043,7 +1043,7 @@ typedef struct {
     heatwork_state_t b0, b8, bfar; // end of the ramp; the same ramp read 12 C behind (b8: a bare guard capping at 13.2 min); 30 C behind (bfar)
     witness_seg_t seg[1];
     witness_fc_in_t fc;
-    double glim; // witness_guard_limit_f(6, 7, 60)
+    double glim; // witness_guard_limit_f(6, 7)
 } wp2a_fix_t;
 
 static void fix_init(wp2a_fix_t *x)
@@ -1058,7 +1058,7 @@ static void fix_init(wp2a_fix_t *x)
     heatwork_reset(&x->bfar);
     ref_run(&x->bfar, ramp, 1, 20.0f, 30.0);
     x->seg[0] = (witness_seg_t){1222.0f, 60.0f, 10.0f};
-    x->glim = witness_guard_limit_f(x->c6, x->c7, 60.0);
+    x->glim = witness_guard_limit_f(x->c6, x->c7);
     x->fc = (witness_fc_in_t){.seg = x->seg, .n = 1, .start_c = 1222.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
 }
 
@@ -1178,6 +1178,18 @@ static void test_hold_solve(void)
     TEST_CHECK_NEAR(witness_hold_min_to_f(x.c6, x.b0.f[x.c6], x.b0.s[x.c6], 25.0, &x.fc, 1.0), 39.9, 1.0, "fixture: r_need at dT 25 is 39.9 min");
     TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b0.f[x.c7], x.b0.s[x.c7], 25.0, &x.fc, x.glim), 53.0, 1.0, "fixture: own guard cap at dT 25 is 53.0 min (limit 0.633)");
     TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], 0.0, &x.fc, x.glim), 13.2, 0.7, "fixture: bare guard of a ramp read 12 C behind caps at 13.2 min");
+    {   // Decision 44a: fixed 60 C/hr reference, never above 1, equal to min(1, 1 s chart-point guard F + 0.10) for every valid firing cone.
+        int n = 0, bad = 0;
+        for (int c = 0; c < cone_table_count(); c++) {
+            if (!witness_firing_cone_valid(c)) continue;
+            const int g = witness_neighbour_cone(c, 1);
+            const double l = witness_guard_limit_f(c, g), r = ref_guard_limit(c, g);
+            n++;
+            if (!(l <= 1.0) || !(fabs(l - (r < 1.0 ? r : 1.0)) < 0.004)) bad++;
+        }
+        TEST_CHECK(n >= 30 && bad == 0, "guard limit: every valid firing cone is min(1, chart-point guard F + 0.10) at the fixed 60 C/hr, never above 1");
+        TEST_CHECK(witness_guard_limit_f(-1, 0) != witness_guard_limit_f(-1, 0), "guard limit: a bad cone gives NaN");
+    }
     TEST_CHECK_NEAR(x.glim, ref_guard_limit(x.c6, x.c7), 0.003, "fixture: the guard limit is the 1 s chart-point reference (0.633)");
     TEST_CHECK_NEAR(ref_hold_after(x.c7, 25.0, 0, x.glim), 53.0, 0.1, "fixture: 1 s re-integration gives the dT 25 cap 53.0");
     TEST_CHECK_NEAR(ref_hold_after(x.c7, 0.0, 0, x.glim), 3.67, 0.1, "fixture: 1 s re-integration gives the bare cap 3.67 (old limit 1: 20.05)");
@@ -1556,7 +1568,8 @@ void run_test_witness_cone(void)
     TEST_SECTION("witness_cone");
     TEST_CHECK(witness_firing_cone_valid(widx("018")) && witness_firing_cone_valid(widx("13")) &&
                    witness_firing_cone_valid(widx("6")) && !witness_firing_cone_valid(widx("019")) &&
-                   !witness_firing_cone_valid(widx("14")) && !witness_firing_cone_valid(-1),
+                   !witness_firing_cone_valid(widx("14")) && !witness_firing_cone_valid(-1) &&
+                   !witness_firing_cone_valid(widx("5HALF")) && !witness_firing_cone_valid(widx("05HALF")),
                "valid firing cones 018 to 13");
     test_sensitivity();
     test_states();
