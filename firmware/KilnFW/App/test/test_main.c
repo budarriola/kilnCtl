@@ -51,6 +51,7 @@ void run_test_heatwork_estimator(void);
 void run_test_witness_cone(void);
 void run_test_witness_learn(void);
 void run_test_witness_hotstart(void);
+void run_test_witness_trim(void);
 void run_test_profile_feasibility(void);
 void run_test_profile_plan_curve(void);
 // run_test_wifi_prov() moved to its own executable 2026-09-28 (see
@@ -211,6 +212,7 @@ int main(void)
     run_test_witness_cone();
     run_test_witness_learn();
     run_test_witness_hotstart();
+    run_test_witness_trim();
     run_test_profile_feasibility();
     run_test_profile_plan_curve();
     run_test_backup_import();

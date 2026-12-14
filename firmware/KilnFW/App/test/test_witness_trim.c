@@ -1,0 +1,574 @@
+// WP2c tests (docs/WITNESS_CONE_PLAN.md sec 9.1, trim solve and diff-check trim items).
+//
+// Pins are derived independently of witness_trim.c: the model rate at 1222 C is measured by 1 s re-integration
+// of heatwork_accumulate (linear in the hold), and a trim t changes it by the Arrhenius ratio
+// exp((E/R)*(1/Tk - 1/(Tk+t))) (Tk = 1495.15 K, E from HEATWORK_KINETICS). A scenario "needing X C of trim" is built
+// by choosing the starting F so that  F0 + ratio(X) * k * 600 s = 1  (cone 6, 10 min hold at 1222 C); the smallest
+// 0.5 C grid trim at or above X is then the expected answer. Nothing below calls an internal of the solver to
+// derive an expectation.
+#include "test_common.h"
+#include "../drivers/control/cone_table.h"
+#include "../drivers/control/heatwork_estimator.h"
+#include "../drivers/control/witness_trim.h"
+#include "../drivers/hw/MAX31856.h"
+#include "../drivers/http/profiles_http_internal.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+_Static_assert(WITNESS_TRIM_ZONES >= MAX31856_CHANNEL_COUNT, "trim zones cover the hardware channels");
+
+#define T_PEAK 1222.0f
+#define T_K (1222.0 + 273.15)
+
+static int widx_t(const char *label)
+{
+    for (int i = 0; i < cone_table_count(); i++)
+        if (strcmp(cone_table_get(i)->cone_label, label) == 0) return i;
+    return -1;
+}
+
+// Model F gained by cone c in 600 s at 1222 C (1 s re-integration).
+static double k600(int c)
+{
+    heatwork_state_t s;
+    heatwork_reset(&s);
+    for (int i = 0; i < 600; i++) heatwork_accumulate(&s, T_PEAK, true, 1.0f, true);
+    return s.f[c];
+}
+
+static double arr_ratio(int c, double trim)
+{
+    return exp((HEATWORK_KINETICS[c].e_j_mol / HEATWORK_R_J_MOL_K) * (1.0 / T_K - 1.0 / (T_K + trim)));
+}
+
+// Starting F so that the cone needs exactly `need_c` C of total trim to reach F = 1 within the 10 min hold.
+static double g_hold_min = 10.0; // peak hold of the fixtures (a shorter one keeps F0 positive for large trims)
+static double f0_needing(int c, double need_c) { return 1.0 - arr_ratio(c, need_c) * k600(c) * g_hold_min / 10.0; }
+
+typedef struct {
+    int c6, c7;
+    witness_seg_t seg[1];
+    witness_fc_in_t fc[WITNESS_TRIM_ZONES];
+    witness_zone_in_t z[WITNESS_TRIM_ZONES];
+    witness_trim_zone_t tz[WITNESS_TRIM_ZONES];
+    witness_trim_in_t in;
+    witness_trim_out_t out;
+} fx_t;
+
+static void fx_init(fx_t *x, int n, double f0_fire)
+{
+    memset(x, 0, sizeof(*x));
+    x->c6 = widx_t("6");
+    x->c7 = widx_t("7");
+    x->seg[0] = (witness_seg_t){T_PEAK, 60.0f, (float)g_hold_min};
+    for (int i = 0; i < n; i++) {
+        x->fc[i] = (witness_fc_in_t){.seg = x->seg, .n = 1, .start_c = T_PEAK, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = (float)g_hold_min};
+        x->z[i].zone = i;
+        x->z[i].has_set = true;
+        x->z[i].observed = true;
+        x->z[i].relay_driving = true;
+        x->z[i].zone_ok = true;
+        x->z[i].f_fire = f0_fire;
+        x->z[i].s_fire = 1.0;
+        x->z[i].f_guard = 0.2;
+        x->z[i].s_guard = 1.0;
+        x->z[i].fc = &x->fc[i];
+        x->tz[i] = (witness_trim_zone_t){.eligible = true, .heating = true, .duty = 0.5f, .ff_k_dc = 0.0f,
+                                         .max_temp_c = 1300.0f, .target_c = T_PEAK, .mean_c = T_PEAK};
+        for (int j = 0; j < WITNESS_TRIM_ZONES; j++) x->in.coupling[i][j] = NAN;
+    }
+    x->in.solve = (witness_solve_in_t){.zones = x->z, .n_zones = n, .fire_cone = x->c6, .guard_cone = x->c7,
+                                       .dwell_min_old = (int)g_hold_min, .seg_idx = 0, .witness_seg = 0, .dwelling = true,
+                                       .segment_elapsed_s = 0.0f, .headroom_min = 120};
+    x->in.trim_zone = x->tz;
+}
+
+static void fx_trim_now(fx_t *x, int i, float t)
+{
+    x->tz[i].trim_now_c = t;
+    x->tz[i].trim_applied_c = t;
+    x->fc[i].trim_now_c = t;
+    x->fc[i].trim_final_c = t;
+    x->fc[i].start_c = T_PEAK + t; // the zone is already at the trimmed setpoint
+}
+
+static void solve(fx_t *x) { witness_trim_solve(&x->in, &x->out); }
+
+static void test_check_bounds(void)
+{
+    witness_trim_zone_t z = {.eligible = true, .heating = true, .duty = 0.5f, .max_temp_c = 1300.0f, .target_c = T_PEAK};
+    // step 10 C per correction, resolution 0.5 C
+    TEST_CHECK(witness_trim_check(&z, 10.0) == WITNESS_TRIM_OK, "trim: +10 C in one step allowed");
+    TEST_CHECK(witness_trim_check(&z, 10.5) == WITNESS_TRIM_STEP, "trim: +10.5 C in one step refused");
+    TEST_CHECK(witness_trim_check(&z, 15.0) == WITNESS_TRIM_STEP, "trim: +15 C in one step refused");
+    TEST_CHECK(witness_trim_check(&z, -10.0) == WITNESS_TRIM_OK, "trim: -10 C in one step allowed");
+    TEST_CHECK(witness_trim_check(&z, -10.5) == WITNESS_TRIM_STEP, "trim: -10.5 C in one step refused");
+    TEST_CHECK(witness_trim_check(&z, 0.25) == WITNESS_TRIM_NOT_RES, "trim: 0.25 C off the 0.5 C grid refused");
+    TEST_CHECK(witness_trim_check(&z, 0.5) == WITNESS_TRIM_OK, "trim: 0.5 C allowed");
+    // |trim| <= 25 C
+    z.trim_now_c = 20.0f;
+    TEST_CHECK(witness_trim_check(&z, 25.0) == WITNESS_TRIM_OK, "trim: 25 C allowed");
+    TEST_CHECK(witness_trim_check(&z, 25.5) == WITNESS_TRIM_MAX, "trim: 25.5 C refused");
+    z.trim_now_c = -20.0f;
+    TEST_CHECK(witness_trim_check(&z, -25.0) == WITNESS_TRIM_OK, "trim: -25 C allowed");
+    TEST_CHECK(witness_trim_check(&z, -25.5) == WITNESS_TRIM_MAX, "trim: -25.5 C refused");
+    z.trim_now_c = 0.0f;
+    // ceiling less 10 C: target 1222, max 1240 -> trim <= 8
+    z.max_temp_c = 1240.0f;
+    TEST_CHECK(witness_trim_check(&z, 8.0) == WITNESS_TRIM_OK, "trim: exactly ceiling less 10 C allowed");
+    TEST_CHECK(witness_trim_check(&z, 8.5) == WITNESS_TRIM_CEILING, "trim: 0.5 C above ceiling less 10 C refused");
+    TEST_CHECK(witness_trim_check(&z, -10.0) == WITNESS_TRIM_OK, "trim: a negative trim is not bound by the ceiling");
+    z.max_temp_c = 1300.0f;
+    // duty 0.85
+    z.duty = 0.849f;
+    TEST_CHECK(witness_trim_check(&z, 2.0) == WITNESS_TRIM_OK, "trim: duty 0.849 allows a positive trim");
+    z.duty = 0.85f;
+    TEST_CHECK(witness_trim_check(&z, 2.0) == WITNESS_TRIM_FULL_POWER, "trim: duty 0.85 refuses a positive trim");
+    z.duty = 0.95f;
+    TEST_CHECK(witness_trim_check(&z, 2.0) == WITNESS_TRIM_FULL_POWER, "trim: duty 0.95 refuses a positive trim");
+    TEST_CHECK(witness_trim_check(&z, -2.0) == WITNESS_TRIM_OK, "trim: full power still allows a negative trim");
+    z.duty = NAN;
+    TEST_CHECK(witness_trim_check(&z, 2.0) == WITNESS_TRIM_FULL_POWER, "trim: unknown duty refuses a positive trim (fail closed)");
+    TEST_CHECK(witness_trim_check(&z, -2.0) == WITNESS_TRIM_OK, "trim: unknown duty still allows a negative trim");
+    z.duty = 0.5f;
+    // model duty: duty + trim/ff_k_dc <= 0.95: 0.5 + 18/40 = 0.95
+    z.ff_k_dc = 40.0f;
+    z.trim_now_c = 10.0f;
+    TEST_CHECK(witness_trim_check(&z, 18.0) == WITNESS_TRIM_OK, "trim: model duty exactly 0.95 allowed");
+    TEST_CHECK(witness_trim_check(&z, 18.5) == WITNESS_TRIM_MODEL_DUTY, "trim: model duty 0.9625 refused");
+    z.ff_k_dc = 0.0f;
+    TEST_CHECK(witness_trim_check(&z, 18.5) == WITNESS_TRIM_OK, "trim: ff_k_dc 0 disables the model-duty limit");
+    z.trim_now_c = 0.0f;
+    // finish-short latch: no raise; a reduction passes
+    z.finish_short = true;
+    TEST_CHECK(witness_trim_check(&z, 2.0) == WITNESS_TRIM_FINISH_SHORT, "trim: finish-short latch refuses a positive trim");
+    z.trim_now_c = 5.0f;
+    TEST_CHECK(witness_trim_check(&z, 3.0) == WITNESS_TRIM_OK, "trim: finish-short latch allows reducing a trim");
+    TEST_CHECK(witness_trim_check(&z, 5.5) == WITNESS_TRIM_FINISH_SHORT, "trim: finish-short latch refuses raising a trim");
+    z.finish_short = false;
+    z.duty = 0.9f;
+    TEST_CHECK(witness_trim_check(&z, 3.0) == WITNESS_TRIM_OK, "trim: full power allows reducing a positive trim");
+    z.duty = 0.5f;
+    z.trim_now_c = 0.0f;
+    // raising a NEGATIVE trim is a raise too (M2)
+    z.trim_now_c = -5.0f;
+    z.duty = 0.85f;
+    TEST_CHECK(witness_trim_check(&z, -3.0) == WITNESS_TRIM_FULL_POWER, "trim: raising a negative trim at duty 0.85 refused");
+    TEST_CHECK(witness_trim_check(&z, -7.0) == WITNESS_TRIM_OK, "trim: lowering a negative trim at duty 0.85 allowed");
+    z.duty = 0.5f;
+    z.finish_short = true;
+    TEST_CHECK(witness_trim_check(&z, -3.0) == WITNESS_TRIM_FINISH_SHORT, "trim: raising a negative trim under the finish-short latch refused");
+    z.finish_short = false;
+    z.ff_k_dc = 10.0f;
+    z.trim_now_c = -8.0f; // the increase is 6 C: 0.5 + 6/10 = 1.1
+    TEST_CHECK(witness_trim_check(&z, -2.0) == WITNESS_TRIM_MODEL_DUTY, "trim: model duty counts the actual increase of a negative trim");
+    TEST_CHECK(witness_trim_check(&z, -4.0) == WITNESS_TRIM_OK, "trim: model duty 0.5 + 4/10 = 0.9 allowed");
+    z.ff_k_dc = 0.0f;
+    z.duty = -0.1f;
+    TEST_CHECK(witness_trim_check(&z, -4.0) == WITNESS_TRIM_FULL_POWER, "trim: a negative duty refuses a raise");
+    z.duty = 0.5f;
+    z.trim_now_c = 0.0f;
+    // eligibility
+    z.eligible = false;
+    TEST_CHECK(witness_trim_check(&z, 1.0) == WITNESS_TRIM_NOT_ELIGIBLE, "trim: a monitor-only/ineligible zone takes no trim");
+    TEST_CHECK(witness_trim_check(&z, 0.0) == WITNESS_TRIM_OK, "trim: an unchanged zero trim passes on an ineligible zone");
+    z.eligible = true;
+    // non-finite fails closed
+    TEST_CHECK(witness_trim_check(&z, NAN) == WITNESS_TRIM_BAD_INPUT && witness_trim_check(&z, INFINITY) == WITNESS_TRIM_BAD_INPUT &&
+                   witness_trim_check(NULL, 1.0) == WITNESS_TRIM_BAD_INPUT,
+               "trim: NaN/Inf/NULL fail closed");
+    z.max_temp_c = NAN;
+    TEST_CHECK(witness_trim_check(&z, 1.0) == WITNESS_TRIM_BAD_INPUT, "trim: NaN ceiling fails closed");
+    z.max_temp_c = 1300.0f;
+    z.target_c = NAN;
+    TEST_CHECK(witness_trim_check(&z, 1.0) == WITNESS_TRIM_BAD_INPUT, "trim: NaN target fails closed");
+
+    // range: each bound
+    witness_trim_zone_t r = {.eligible = true, .duty = 0.5f, .max_temp_c = 1240.0f, .target_c = T_PEAK};
+    double lo, hi;
+    witness_trim_range(&r, &lo, &hi);
+    TEST_CHECK(lo == -10.0 && hi == 8.0, "range: step -10, ceiling 8");
+    r.max_temp_c = 1300.0f;
+    r.trim_now_c = 20.0f;
+    witness_trim_range(&r, &lo, &hi);
+    TEST_CHECK(lo == 10.0 && hi == 25.0, "range: 20 -> [10, 25]");
+    r.duty = 0.85f;
+    witness_trim_range(&r, &lo, &hi);
+    TEST_CHECK(hi == 20.0, "range: full power allows no raise");
+    r.trim_now_c = NAN;
+    witness_trim_range(&r, &lo, &hi);
+    TEST_CHECK(lo == 0.0 && hi == 0.0, "range: bad input gives nothing");
+}
+
+static void test_gain_spread(void)
+{
+    TEST_CHECK_NEAR(witness_trim_coupling_gain(0.3, 0.5), 0.6, 1e-12, "gain: coupling/ff_k_dc");
+    TEST_CHECK(witness_trim_coupling_gain(2.0, 1.0) == 1.0, "gain: clamped to 1");
+    TEST_CHECK(witness_trim_coupling_gain(-1.0, 1.0) == 0.5, "gain: a negative coupling is unidentified (0.5)");
+    TEST_CHECK(witness_trim_coupling_gain(0.0, 1.0) == 0.5, "gain: coupling 0 means not measured (0.5)");
+    TEST_CHECK_NEAR(witness_trim_coupling_gain(1e-3, 1.0), 1e-3, 1e-12, "gain: a small identified coupling stays small");
+    TEST_CHECK(witness_trim_coupling_gain(NAN, 1.0) == 0.5 && witness_trim_coupling_gain(0.3, 0.0) == 0.5 &&
+                   witness_trim_coupling_gain(0.3, NAN) == 0.5,
+               "gain: unidentified is 0.5");
+    witness_trim_zone_t z[3];
+    memset(z, 0, sizeof(z));
+    const float means[3] = {1200.0f, 1210.0f, 1220.0f};
+    for (int i = 0; i < 3; i++) { z[i].heating = true; z[i].mean_c = means[i]; }
+    double t[3] = {5.0, 0.0, -5.0}; // 1205, 1210, 1215: spread 10
+    TEST_CHECK_NEAR(witness_trim_spread(z, t, 3), 10.0, 1e-9, "spread: max - min of mean + dtrim");
+    TEST_CHECK(witness_trim_spread_ok(z, t, 3, 15.0), "spread: exactly cross_zone_max_delta_c - 5 allowed");
+    TEST_CHECK(!witness_trim_spread_ok(z, t, 3, 14.5), "spread: 0.5 C over refused");
+    TEST_CHECK(witness_trim_spread_ok(z, t, 3, 0.0), "spread: cross_zone_max_delta_c 0 is off");
+    z[2].trim_applied_c = -5.0f; // dtrim = new - applied: 1220 + 0
+    t[2] = -5.0;
+    TEST_CHECK_NEAR(witness_trim_spread(z, t, 3), 15.0, 1e-9, "spread: dtrim is against trim_applied");
+    z[2].heating = false;
+    TEST_CHECK_NEAR(witness_trim_spread(z, t, 3), 5.0, 1e-9, "spread: a non-heating zone is excluded");
+    t[0] = NAN;
+    TEST_CHECK(!witness_trim_spread_ok(z, t, 3, 50.0) && isnan(witness_trim_spread(z, t, 3)), "spread: non-finite fails closed");
+}
+
+static void test_solve_pins(void)
+{
+    fx_t x;
+    const int c6 = widx_t("6");
+    const int c7 = widx_t("7");
+    printf("  trim pin: k600(6)=%.5f k600(7)=%.5f ratio6(6.25)=%.4f\n", k600(c6), k600(c7), arr_ratio(c6, 6.25));
+
+    // Smallest trim: needs 6.25 C -> 6.5 on the 0.5 grid; the hold plan lengthens; the trim plan leaves the hold.
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    solve(&x);
+    TEST_CHECK(x.out.ok, "pin: solve ok");
+    TEST_CHECK(x.out.trim.valid && x.out.trim.trims_changed && x.out.trim.new_trim_c[0] == 6.5, "pin: smallest trim for a set needing 6.25 C is 6.5");
+    TEST_CHECK(!x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 10, "pin: the Trim plan leaves the hold unchanged");
+    TEST_CHECK(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_LENGTHEN &&
+                   x.out.hold.new_trim_c[0] == 0.0,
+               "pin: the Hold plan lengthens and trims nothing");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "pin: one driving set (spread 0) recommends Hold");
+    fx_init(&x, 1, f0_needing(c6, 6.75));
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[0] == 7.0, "pin: needing 6.75 C -> 7.0");
+    fx_init(&x, 1, f0_needing(c6, 0.25));
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.5, "pin: needing 0.25 C -> 0.5");
+
+    // Bounds at the solve level. Needing 18.25 C: more than the 10 C step, so Trim alone fails; Trim + hold takes 10.
+    fx_init(&x, 1, f0_needing(c6, 18.25));
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "step: a set needing 18.25 C has no Trim plan (10 C per correction)");
+    TEST_CHECK(x.out.trim_hold.valid && x.out.trim_hold.new_trim_c[0] == 10.0 && x.out.trim_hold.hold.changed, "step: Trim + hold takes 10 C and lengthens");
+    // 25 C limit: trim_now 20, needing 24.75 -> 25 valid; 25.25 -> none.
+    g_hold_min = 3.0;
+    fx_init(&x, 1, f0_needing(c6, 24.75));
+    fx_trim_now(&x, 0, 20.0f);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 25.0, "25 C limit: 20 -> 25 reaches a set needing 24.75 C");
+    fx_init(&x, 1, f0_needing(c6, 25.25));
+    fx_trim_now(&x, 0, 20.0f);
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "25 C limit: a set needing 25.25 C has no Trim plan");
+    g_hold_min = 10.0;
+    // ceiling less 10 C: need 6.25 -> trim 6.5 needs max_temp >= 1238.5
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].max_temp_c = 1238.5f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5, "ceiling: 6.5 C at exactly ceiling less 10 C");
+    x.tz[0].max_temp_c = 1238.0f;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "ceiling: 0.5 C lower ceiling removes the Trim plan");
+    TEST_CHECK(x.out.hold.valid, "ceiling: the Hold plan remains");
+    // duty 0.85
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].duty = 0.849f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid, "duty: 0.849 allows the Trim plan");
+    x.tz[0].duty = 0.85f;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && !x.out.trim_hold.valid && x.out.recommended == WITNESS_PLAN_HOLD, "duty: 0.85 leaves Hold only");
+    // model duty: ff_k_dc 20: 0.5 + 6.5/20 = 0.825 ok; duty 0.7: 1.025 refused
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].ff_k_dc = 20.0f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid, "model duty: 0.825 allowed");
+    x.tz[0].duty = 0.7f;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "model duty: 1.025 refused");
+    // finish-short and ineligible zones
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].finish_short = true;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.recommended == WITNESS_PLAN_HOLD, "finish-short latch: no positive trim, Hold");
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].eligible = false;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.recommended == WITNESS_PLAN_HOLD, "ineligible zone: no trim, Hold");
+
+    // Two zones: zone 0 behind (needs 6.25 C), zone 1 ahead (already down). Unidentified coupling gain 0.5, so
+    // zone 0's +6.5 C lifts zone 1 by 3.25 C. Zone 1's guard cone sits just under 1 without the lift and over it
+    // with: its trim goes negative until e* = 2.05 C of total effect: v < 2.05 - 3.25 = -1.2 -> -1.5.
+    fx_init(&x, 2, f0_needing(c6, 6.25));
+    x.z[1].f_fire = 1.2;
+    x.z[1].f_guard = 1.0 - arr_ratio(c7, 2.05) * k600(c7);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == -1.5,
+               "coupling: the neighbour rise 0.5*6.5 puts the guard cone over; its zone trims -1.5 C");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_TRIM, "recommend: Trim when another set is already down");
+    // coupling identified as 2.0/10 -> gain 0.2 -> rise 1.3 < 2.05: no negative trim needed
+    x.in.coupling[1][0] = 2.0f;
+    x.tz[0].ff_k_dc = 10.0f;
+    x.tz[0].duty = 0.0f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0,
+               "coupling: gain 0.2 (rise 1.3 C) needs no negative trim");
+    x.tz[0].ff_k_dc = 0.0f;
+    x.tz[0].duty = 0.5f;
+    x.in.coupling[1][0] = NAN;
+    // cross-zone spread: +6.5 and -1.5 -> 8 C apart; allowed while cross_zone_max_delta_c - 5 >= 8
+    x.in.cross_zone_max_delta_c = 13.0f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid, "spread: 8 C apart is inside cross_zone_max_delta_c 13 - 5");
+    x.in.cross_zone_max_delta_c = 12.5f;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "spread: 8 C apart is outside cross_zone_max_delta_c 12.5 - 5");
+
+    // Trim-before-shorten: the set is ahead (needs 2.25 C total, trim 5 applied). Shortening is held and the trim
+    // reduces to 2.5 (needs >= 2.25); with trim 0 the hold shortens to the half-of-remaining rule.
+    fx_init(&x, 1, f0_needing(c6, 2.25));
+    fx_trim_now(&x, 0, 5.0f);
+    solve(&x);
+    TEST_CHECK(x.out.shorten_trim_first, "shorten: a set ahead beside a positive trim holds the shortening");
+    TEST_CHECK(!x.out.hold.hold.changed && x.out.hold.hold.note == WITNESS_NOTE_TRIM_FIRST, "shorten: the Hold plan notes trim first and does not change");
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 2.5, "shorten: the trim reduces from 5 to the 2.5 C still needed");
+    fx_init(&x, 1, f0_needing(c6, -1.25)); // fires with margin even at -1.25 C: the reduction stops at 0, not below
+    fx_trim_now(&x, 0, 5.0f);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.0, "shorten: a reduction stops at 0 C");
+    fx_init(&x, 1, f0_needing(c6, 3.0));
+    fx_trim_now(&x, 0, 20.0f);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 10.0, "shorten: a reduction is at most 10 C (20 -> 10)");
+    fx_init(&x, 1, 1.0 - 0.2 * k600(c6)); // needs 2 min of the 10 min hold, no trim: ahead
+    solve(&x);
+    TEST_CHECK(!x.out.shorten_trim_first && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN &&
+                   x.out.hold.hold.new_dwell_min == 5,
+               "shorten: no trim, the hold shortens to half of 10 min");
+    fx_init(&x, 1, f0_needing(c6, 3.25));
+    fx_trim_now(&x, 0, 3.5f); // 0.25 C of slack: 3.0 is not enough, so the reduction cannot go lower
+    solve(&x);
+    TEST_CHECK(x.out.shorten_trim_first && !x.out.trim.valid, "shorten: a trim still needed is kept (no reduction plan)");
+
+    // Recommendation: spread of the driving sets' offsets.
+    fx_init(&x, 2, f0_needing(c6, 6.25));
+    x.z[0].f_guard = x.z[1].f_guard = 0.0; // a roomy guard: the neighbour rise of two +10 C trims must not bind
+    x.z[1].dt_in_use = 6.0;
+    solve(&x);
+    TEST_CHECK_NEAR(x.out.dt_spread_c, 6.0, 1e-12, "recommend: dT spread 6 C");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_TRIM_HOLD && x.out.trim_hold.valid && x.out.trim_hold.new_trim_c[0] == 10.0,
+               "recommend: spread 6 C >= 5 C, no other zone down: Trim + hold");
+    x.z[1].dt_in_use = 4.0;
+    solve(&x);
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "recommend: spread 4 C < 5 C: Hold");
+    x.z[1].dt_in_use = 5.0;
+    solve(&x);
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_TRIM_HOLD, "recommend: spread exactly 5 C: Trim + hold");
+    x.z[1].dt_in_use = 6.0;
+    x.tz[0].eligible = x.tz[1].eligible = false;
+    solve(&x);
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "recommend: no trim allowed: Hold");
+
+    // An unobserved set neither drives nor takes a trim.
+    fx_init(&x, 2, f0_needing(c6, 6.25));
+    x.z[1].f_fire = f0_needing(c6, 15.0); // far behind, but never observed
+    x.z[1].observed = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[1] == 0.0, "drive: an unobserved set neither drives nor takes a trim");
+
+    // ---- fix round: guard cap on Trim + hold and Hold, existing trims, gaps ----
+    {
+        // cap_min: the guard cone reaches 1 after cap_min min of hold at an effective trim of e C.
+#define FG_CAP(cap_min, e) (1.0 - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
+        // H2: zone 1 (guard only through its set, not relay-driving, ineligible) can take 2.05 C of rise, not 5.
+        fx_init(&x, 2, f0_needing(c6, 6.25));
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = FG_CAP(10.0, 2.05);
+        x.z[1].relay_driving = false;
+        x.tz[1].eligible = false;
+        solve(&x);
+        TEST_CHECK(!x.out.trim_hold.valid && !x.out.trim.valid && x.out.recommended != WITNESS_PLAN_TRIM_HOLD && x.out.recommended != WITNESS_PLAN_TRIM,
+                   "guard: a +10 C trim whose neighbour rise (5 C) puts zone 1's guard over is not valid, even inside the deadband");
+        // H2 lengthening: zone 1 (relay-driving, no set) caps at 12.5 min with the rise (about 15 without it).
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[1].has_set = false;
+        x.z[1].observed = false;
+        x.z[1].f_guard = FG_CAP(12.5, 5.0);
+        x.tz[1].eligible = false;
+        solve(&x);
+        TEST_CHECK(!x.out.trim_hold.valid && x.out.trim_hold.hold.limited_by == WITNESS_LIM_GUARD_CAP, "guard: the lengthening is cut to the neighbour-rise cap, plan invalid");
+        TEST_CHECK_NEAR(x.out.trim_hold.hold.r, 12.5, 0.4, "guard: Trim + hold hold.r is the 12.5 min cap");
+        // Lowering the zone that limits the hold: zone 1 caps at 12 min on its own; at -10 C (net -5 with the rise) it lasts 14.6.
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = FG_CAP(12.0, 0.0);
+        solve(&x);
+        TEST_CHECK(x.out.trim_hold.valid && x.out.trim_hold.new_trim_c[0] == 10.0 && x.out.trim_hold.new_trim_c[1] == -10.0,
+                   "trim+hold: the zone that limits the hold is lowered to its bound (-10) and the plan is valid");
+        // Spread shrink: zone 0 +10 against zone 1 at 0 is 10 C apart; cross_zone_max_delta_c 10 allows 5.
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[1].f_fire = 1.2;
+        x.in.cross_zone_max_delta_c = 10.0f;
+        solve(&x);
+        TEST_CHECK(x.out.trim_hold.valid && x.out.trim_hold.new_trim_c[0] == 5.0, "trim+hold: spread shrinks the +10 C trim to 5 C");
+        // Not relay-driving: a negative trim is not an option even where the check would allow it.
+        fx_init(&x, 2, f0_needing(c6, 6.25));
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = FG_CAP(10.0, 2.05);
+        x.z[1].relay_driving = false;
+        solve(&x);
+        TEST_CHECK(!x.out.trim.valid, "trim: a guard-capped zone that is not relay-driving cannot be lowered");
+        // Guard already over and not made worse (gain 1e-12): the plan stands; zone 1 stays at 0.
+        fx_init(&x, 2, f0_needing(c6, 6.25));
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = 0.9; // F at 10 min is 0.9 + 0.224 > 1
+        x.in.coupling[1][0] = 1e-9f;
+        x.tz[0].ff_k_dc = 1000.0f;
+        solve(&x);
+        TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0,
+                   "guard: a guard already at 1 and not made worse does not block the plan");
+        // The hold is capped by zone 1 (not behind, unobserved); the Trim plan lowers it: Trim is recommended.
+        fx_init(&x, 2, f0_needing(c6, 8.25));
+        x.z[1].observed = false;
+        x.z[1].f_guard = FG_CAP(11.5, 0.0);
+        solve(&x);
+        TEST_CHECK(x.out.trim.valid && x.out.recommended == WITNESS_PLAN_TRIM, "recommend: a hold capped by a zone that is not behind recommends Trim");
+        // H3: existing trims A +6.5 (needs 8.25 in all), B -1.5 (guard room 2.05). A -> 8.5 puts 4.25 on B: B -> -2.5.
+        fx_init(&x, 2, f0_needing(c6, 8.25));
+        fx_trim_now(&x, 0, 6.5f);
+        fx_trim_now(&x, 1, -1.5f);
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = FG_CAP(10.0, 2.05);
+        solve(&x);
+        TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 8.5 && x.out.trim.new_trim_c[1] == -2.5,
+                   "existing trims: the neighbour rise is g * the TOTAL trim (4.25 on B), so B goes to -2.5");
+        // H3 Hold plan: A +12 in place lifts B by 6; B (guard at 14 min on its own) caps the lengthening at 11.0 min.
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        fx_trim_now(&x, 0, 12.0f);
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = FG_CAP(14.0, 0.0);
+        solve(&x);
+        TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && !x.out.hold.valid, "existing trims: the Hold plan sees A's rise on B's guard");
+        TEST_CHECK_NEAR(x.out.hold.hold.r, 14.0 / arr_ratio(c7, 6.0), 0.4, "existing trims: Hold plan cap is 14 / ratio(6 C)");
+#undef FG_CAP
+    }
+
+    // Non-finite and bad inputs fail closed.
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.in.cross_zone_max_delta_c = NAN;
+    solve(&x);
+    TEST_CHECK(!x.out.ok && x.out.recommended == WITNESS_PLAN_NONE && !x.out.trim.valid, "fail closed: NaN cross_zone_max_delta_c");
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.z[0].f_fire = NAN;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.recommended != WITNESS_PLAN_TRIM && x.out.recommended != WITNESS_PLAN_TRIM_HOLD,
+               "fail closed: NaN firing F gives no trim plan");
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].duty = NAN;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.recommended == WITNESS_PLAN_HOLD, "fail closed: NaN duty gives no positive trim");
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.tz[0].max_temp_c = NAN;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "fail closed: NaN ceiling");
+    witness_trim_solve(NULL, &x.out);
+    TEST_CHECK(!x.out.ok && x.out.recommended == WITNESS_PLAN_NONE, "fail closed: NULL input");
+}
+
+static void test_diff(void)
+{
+    witness_trim_zone_t tz[3];
+    for (int i = 0; i < 3; i++)
+        tz[i] = (witness_trim_zone_t){.eligible = true, .duty = 0.5f, .max_temp_c = 1300.0f, .target_c = T_PEAK};
+    float o[3] = {0, 0, 0}, n[3] = {0, 0, 0};
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 0xFF, 2, 0.0), "diff: no trims, no change");
+    n[0] = 10.0f;
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 0.0), "diff: +10 C on the peak segment allowed");
+    n[0] = 10.5f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 0.0), "diff: +10.5 C step refused");
+    n[0] = 15.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 0.0), "diff: +15 C step refused");
+    n[0] = 10.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 1, 2, 0.0), "diff: trim_seg other than witness_seg refused");
+    n[1] = -25.5f;
+    o[1] = -20.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: -25.5 C refused");
+    n[1] = -25.0f;
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: -25 C allowed");
+    n[1] = -20.0f;
+    o[0] = 0.0f;
+    n[0] = 0.25f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: off-grid trim refused");
+    n[0] = 5.0f;
+    tz[0].duty = 0.85f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: positive trim at duty 0.85 refused");
+    tz[0].duty = 0.5f;
+    tz[0].eligible = false;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: trim on an ineligible zone refused");
+    tz[0].eligible = true;
+    tz[0].max_temp_c = 1226.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: trim over ceiling less 10 C refused");
+    tz[0].max_temp_c = 1300.0f;
+    n[0] = NAN;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 2, 2, 2, 0.0), "diff: NaN trim refused");
+    // cross-zone spread in the diff check (M3)
+    for (int i = 0; i < 3; i++) { tz[i].heating = true; tz[i].mean_c = T_PEAK; }
+    o[0] = o[1] = o[2] = 0.0f;
+    n[0] = 10.0f; n[1] = n[2] = 0.0f;
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 15.0), "diff: spread 10 C inside cross_zone_max_delta_c 15 - 5");
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 14.5), "diff: spread 10 C outside cross_zone_max_delta_c 14.5 - 5");
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, NAN), "diff: NaN cross_zone_max_delta_c fails closed");
+    for (int i = 0; i < 3; i++) tz[i].heating = false;
+    // unchanged trims: trim_seg must not move
+    o[0] = o[1] = o[2] = 0.0f;
+    n[0] = n[1] = n[2] = 0.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 0.0), "diff: trim_seg moves with no trim change: refused");
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 0xFF, 2, 0.0), "diff: all-zero trims keep none");
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 1, 2, 0.0), "diff: all-zero trims on a non-peak seg refused");
+    TEST_CHECK(!witness_trim_diff_ok(NULL, o, n, 3, 0xFF, 0xFF, 2, 0.0), "diff: NULL fails closed");
+
+    // combined with the dwell check
+    profile_t *w = calloc(1, sizeof(*w)), *c = calloc(1, sizeof(*c));
+    TEST_CHECK(w && c, "diff: profile alloc");
+    if (w && c) {
+        w->segment_count = 1;
+        w->zone_mask = 1;
+        w->segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+        w->segments[0].target_c = T_PEAK;
+        w->segments[0].dwell_min = 10;
+        *c = *w;
+        o[0] = 0.0f;
+        n[0] = 6.5f;
+        TEST_CHECK(witness_candidate_diff_trims_ok(w, c, 0, 0.0, tz, o, n, 3, 0xFF, 0, 0.0), "diff: unchanged profile with a legal trim passes");
+        n[0] = 15.0f;
+        TEST_CHECK(!witness_candidate_diff_trims_ok(w, c, 0, 0.0, tz, o, n, 3, 0xFF, 0, 0.0), "diff: legal profile, illegal trim refused");
+        n[0] = 6.5f;
+        c->segments[0].target_c = 1230.0f;
+        TEST_CHECK(!witness_candidate_diff_trims_ok(w, c, 0, 0.0, tz, o, n, 3, 0xFF, 0, 0.0), "diff: legal trim, changed target refused");
+        c->segments[0].target_c = T_PEAK;
+        c->segments[0].dwell_min = 70;
+        TEST_CHECK(witness_candidate_diff_trims_ok(w, c, 0, 0.0, tz, o, n, 3, 0xFF, 0, 0.0), "diff: +60 min with a trim passes");
+        c->segments[0].dwell_min = 71;
+        TEST_CHECK(!witness_candidate_diff_trims_ok(w, c, 0, 0.0, tz, o, n, 3, 0xFF, 0, 0.0), "diff: +61 min with a trim refused");
+    }
+    free(w);
+    free(c);
+}
+
+void run_test_witness_trim(void)
+{
+    TEST_SECTION("witness_trim");
+    test_check_bounds();
+    test_gain_spread();
+    test_solve_pins();
+    test_diff();
+}

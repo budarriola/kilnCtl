@@ -336,7 +336,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
 
 // True when `cand` equals `working` field by field except segments[witness_seg].dwell_min, which moves by at
 // most WITNESS_CORR_MAX_MIN and ends within [ceil(elapsed_min), WITNESS_DWELL_MAX_MIN]. witness_seg must be a
-// ZONE_RAMP segment of both. (Trims join with WP5a/WP2c.)
+// ZONE_RAMP segment of both. (Trims: witness_trim.h, witness_candidate_diff_trims_ok.)
 bool witness_candidate_diff_ok(const profile_t *working, const profile_t *cand, int witness_seg, double elapsed_min);
 
 #ifdef __cplusplus
