@@ -6396,6 +6396,12 @@ static void test_a0a_tick_stops_a_big_kiln(void)
                "the message names a real time constant, never the cap, and fits its buffer");
     TEST_CHECK(s_release_calls == 1, "relays released (force_relays_off) exactly once");
     TEST_CHECK(!s_at.pending_coupling_valid, "nothing is queued for persistence");
+    {
+        thermal_guard_state_t zero;
+        memset(&zero, 0, sizeof(zero));
+        thermal_guard_reset(&zero);
+        TEST_CHECK(memcmp(&s_at.guard_state, &zero, sizeof(zero)) == 0, "the guard state is cleared on the abort (same path as abort_locked)");
+    }
 }
 
 static void test_a0a_tick_never_stops_a_small_kiln(void)

@@ -322,9 +322,50 @@ static void test_checkpoint_sweep(void)
     }
 }
 
+/* An accelerating slope (an S-curve start: l <= 0) carries no decay information and must never count toward the stop,
+ * and a single dip inside an agreeing run must not reset it. */
+static void test_estimator_rules(void)
+{
+    static int16_t dc[SK_MAX_SAMPLES];
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    slow_kiln_state_t sk;
+    memset(&sk, 0, sizeof(sk));
+    bool stopped = false;
+    for (uint32_t n = 1; n <= 600u; n++) {
+        float t = (float)((n - 1u) * SK_PERIOD_S);
+        dc[n - 1] = (int16_t)lroundf((25.0f + 0.0000008f * t * t + 0.02f * t) * 10.0f); /* slope grows with time */
+        if (pid_autotune_slow_kiln_update(&sk, dc, n, 8u, SK_PERIOD_S, INT16_MIN, thr)) stopped = true;
+    }
+    TEST_CHECK(sk.estimates >= 3u, "the accelerating trace was evaluated at least three times");
+    TEST_CHECK(!stopped && sk.agree == 0u, "an accelerating slope never counts toward the stop");
+    /* a clean slow exponential (tau 6 h) stops, with a median-of-lower-bounds report in the right range */
+    memset(&sk, 0, sizeof(sk));
+    stopped = false;
+    for (uint32_t n = 1; n <= 600u && !stopped; n++) {
+        float t = (float)((n - 1u) * SK_PERIOD_S);
+        dc[n - 1] = (int16_t)lroundf((25.0f + 2000.0f * (1.0f - expf(-t / 21600.0f))) * 10.0f);
+        stopped = pid_autotune_slow_kiln_update(&sk, dc, n, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    }
+    TEST_CHECK(stopped && sk.tau_report_s > 0.8f * 21600.0f && sk.tau_report_s < 1.1f * 21600.0f, "a 6 h exponential stops and reports about 6 h");
+    /* one dip below the threshold between agreeing estimates keeps the run alive; two in a row reset it */
+    memset(&sk, 0, sizeof(sk));
+    sk.agree = 2u;
+    sk.misses = 0u;
+    for (uint32_t n = 1; n <= 400u; n++) {
+        float t = (float)((n - 1u) * SK_PERIOD_S);
+        dc[n - 1] = (int16_t)lroundf((25.0f + 300.0f * (1.0f - expf(-t / 1500.0f))) * 10.0f); /* a fast kiln: every estimate dips */
+    }
+    sk.next_eval_n = 300u;
+    bool s1 = pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(!s1 && sk.agree == 2u && sk.misses == 1u, "a single dip keeps the agreeing run");
+    bool s2 = pid_autotune_slow_kiln_update(&sk, dc, 330u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(!s2 && sk.agree == 0u, "a second dip in a row resets it");
+}
+
 void run_test_autotune_slow_kiln(void)
 {
     TEST_SECTION("A0a slow-kiln stop and checkpoint on sim traces");
+    test_estimator_rules();
     test_big_presets_stop();
     test_small_kilns_never_stop();
     test_checkpoint_sweep();
