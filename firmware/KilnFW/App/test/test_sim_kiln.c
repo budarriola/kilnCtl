@@ -1270,12 +1270,18 @@ static void test_presets(void)
         TEST_CHECK_NEAR((float)(rad / 4950.0), share, 0.002f, "radiation share at T_test matches the preset");
     }
 
-    {
-        sim_kiln_cfg_t r30, r60;
-        sim_kiln_preset_by_name("big_rad30", &r30);
-        sim_kiln_preset_by_name("big_rad60", &r60);
-        TEST_CHECK(near_rel(r30.zone[0].plant.g_el_w_per_c, r60.zone[0].plant.g_el_w_per_c, 0.01f),
-                   "internal conductance does not move with the radiation share (rad30 and rad60 differ only in radiation)");
+    for (int k = 0; k < 2; k++) {
+        /* internal conductance is 20x the TOTAL incremental loss at T_test (linear + radiative slope at the element temperature) */
+        sim_kiln_cfg_t r;
+        sim_kiln_preset_by_name(k ? "big_rad60" : "big_rad30", &r);
+        float hd[3] = {0.55f, 0.55f, 0.55f}, eh[3];
+        sim_kiln_steady_state(&r, NULL, hd, eh, NULL);
+        const sim_plant_cfg_t *z = &r.zone[0].plant;
+        double tk = eh[0] + 273.15;
+        double g_inc = (double)z->g_ea_w_per_c + (double)z->g_el_w_per_c * z->g_la_w_per_c / (z->g_el_w_per_c + z->g_la_w_per_c) +
+                       4.0 * (double)r.zone[0].radiative_coeff_w_per_k4 * tk * tk * tk;
+        TEST_CHECK(near_rel(z->g_el_w_per_c, (float)(20.0 * g_inc), 0.01f),
+                   "internal conductance is tied to the total incremental loss, not the linear loss alone");
     }
 
     /* uneven power / top loss / dead time visible in the config */
