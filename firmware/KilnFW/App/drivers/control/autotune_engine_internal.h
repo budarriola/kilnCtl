@@ -251,13 +251,9 @@ extern const char *AT_TAG;
  * to the AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S backstop instead, and
  * autotune_finalize_fit() marks that fit NOT settled (fopdt_model_t::settled) rather
  * than accepting it as steady state -- see autotune_finalize_fit()'s own comment. */
-#define SETTLE_CHECK_SAMPLES 6u
-#define SETTLE_RELATIVE_SLOPE_FRAC 0.04f       /* recent slope <= 4% of this run's peak slope */
-/* 0.1 degC trace quantum / 50s recent-slope window = 0.002 degC/s per
- * quantum step; 1.5x that margin makes a single quantum step over the
- * window (a real, if minimal, floor-clearing event) actually reachable,
- * where the old 0.0008 constant never was -- see item (5) above. */
-#define SETTLE_ABS_SLOPE_FLOOR_C_PER_S 0.003f
+/* A0b: the fixed 6-sample / 0.003 C/s / 4%-of-peak settle rule is gone. Settle is by remaining rise (see
+ * autotune_settle_by_remaining_locked): LS slope over max(20% tau_fit, 10 min) times tau_fit at most 2% of the
+ * rise, and elapsed >= 3 tau_fit. */
 #define MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK 12u /* don't even look until well past the dead-time region */
 /* Peak-slope search window and its onset anchor -- see item (4b) above.
  * PEAK_SLOPE_WINDOW_SAMPLES-sized window (same filtering as "recent slope",
@@ -271,18 +267,11 @@ extern const char *AT_TAG;
  * where "early" actually is for THIS run. */
 #define PEAK_SLOPE_WINDOW_SAMPLES 6u
 #define PEAK_SLOPE_SEARCH_SAMPLES 30u
-/* Response-onset threshold: the windowed slope must clear this before the
- * peak search window even starts. Set to 3x SETTLE_ABS_SLOPE_FLOOR_C_PER_S
- * (0.009 degC/s) specifically so that TWO coincidental quantization ticks
- * landing in one PEAK_SLOPE_WINDOW_SAMPLES window during dead time (0.1+0.1
- * degC / 50s = 0.004 degC/s -- the exact sub-case item (4b) names) cannot
- * false-trigger onset: 0.004 < 0.009 with margin to spare. A genuine FOPDT
- * response's slope right after dead time is expected to be far larger than
- * this on any kiln zone with a working element (see AUTOTUNE_MIN_RISE_*'s
- * own reasoning for the scale of rise this whole detector is built around),
- * so this threshold is conservative in the direction of NOT missing a real
- * onset, while still ruling out a 2-tick noise coincidence specifically. */
-#define RESPONSE_ONSET_SLOPE_C_PER_S (3.0f * SETTLE_ABS_SLOPE_FLOOR_C_PER_S)
+/* Response onset (A0b): the windowed slope must clear autotune_onset_slope_c_per_s() before the peak search window
+ * starts: 4 sigma of the LS slope over PEAK_SLOPE_WINDOW_SAMPLES (sigma = the TC noise measured on the rest
+ * window, floored at the 0.1 C quantum) plus two quanta over the window span, so two coincident quantization
+ * ticks in dead time (0.004 C/s) never count. */
+
 
 /* (B) Minimum-excursion requirement -- a fit is refused (same abort-reason
  * channel as every other autotune_finalize_fit() refusal, see that function) if the
@@ -763,8 +752,8 @@ typedef struct {
      * STEPPING transition, read/written only from autotune_engine_tick_
      * locked() while STEPPING. See SETTLE_RELATIVE_SLOPE_FRAC's comment for
      * what these drive. */
-    float    step_peak_slope_c_per_s;    /* max |slope| seen so far this STEPPING phase */
-    uint32_t step_peak_slope_at_s;       /* elapsed_s at which that peak was recorded */
+    float    step_peak_slope_c_per_s;    /* max |slope| seen so far this STEPPING phase (diagnostic only since A0b: settle uses the remaining rise) */
+    float    step_noise_sigma_c;         /* A0b: TC noise sigma measured on the rest window before heat (0 = not measured); sizes the onset test and the spread limit */
     bool     step_settled;               /* true only if the detector genuinely fired -- see autotune_finalize_fit() */
     /* Latched true once this STEPPING phase's cumulative rise from baseline
      * has crossed AUTOTUNE_ELEMENT_ALIVE_RISE_C (a small ABSOLUTE alive
@@ -940,6 +929,11 @@ void autotune_finalize_fit(void);
 void handle_probe_done_locked(void);
 void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone);
 bool step_settle_check_locked(void);
+float autotune_onset_slope_c_per_s(void);     /* A0b: 4 sigma onset threshold from the measured rest noise */
+bool autotune_settle_by_remaining_locked(void); /* A0b: settle by remaining rise (needs onset) */
+bool autotune_rest_ready_locked(void);         /* A0b: SETTLING may end (window resolves the drift limit) */
+void autotune_rest_measure_noise_locked(void); /* A0b: sets step_noise_sigma_c from the rest trace */
+bool autotune_slow_kiln_lraw_check_locked(void); /* A0b: provisional L_raw stop; true = aborted */
 bool probe_gain_converged_locked(void);
 bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_zone, char *reason,
                                     size_t reason_cap);

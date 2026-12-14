@@ -203,7 +203,7 @@ static bool run_firing(const sim_scenario_t *sc, sim_arm_t arm, const float *sta
     model.tau_consistent_with_gain = true;
     model.extrapolation_converged = true;
 
-    autotune_gains_t gains = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t gains = pid_autotune_tune_simc_pid(&model, 0.0f);
     if (gains.refusal != AUTOTUNE_REFUSAL_OK) {
         snprintf(out->refusal_reason, sizeof(out->refusal_reason),
                  "pid_autotune_tune_from_fopdt() refused: %s", gains.refusal_reason);
@@ -307,7 +307,7 @@ static bool run_firing(const sim_scenario_t *sc, sim_arm_t arm, const float *sta
             seg_model.settled = true;
             seg_model.tau_consistent_with_gain = true;
             seg_model.extrapolation_converged = true;
-            autotune_gains_t seg_gains = pid_autotune_tune_from_fopdt(&seg_model, AUTOTUNE_RULE_SIMC, 0.0f);
+            autotune_gains_t seg_gains = pid_autotune_tune_simc_pid(&seg_model, 0.0f);
             if (seg_gains.refusal != AUTOTUNE_REFUSAL_OK) {
                 snprintf(out->refusal_reason, sizeof(out->refusal_reason),
                          "S11 per-segment retune refused at start_temp=%.1f: %s",

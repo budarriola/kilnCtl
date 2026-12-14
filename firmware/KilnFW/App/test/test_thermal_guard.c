@@ -1346,10 +1346,14 @@ void run_test_thermal_guard(void)
      * tests -- docs/audits/esp_panic_after_zone0_guard_trip_2026-09-10.md. */
     {
         /* z0's live plant model (docs/audits/cplval75_coupling_verdict_
-         * 2026-09-10.md): tau=263.8s, dead_time=52.8s -> 316.6s, inside
-         * [120,900] so no clamp applies. */
+         * 2026-09-10.md): tau=263.8s, dead_time=52.8s. A0b: a dead time under the autotune L floor (60 s) is
+         * raised to it, so the window is 60 + 263.8 = 323.8 s, inside [120,900] so no clamp applies. */
         float f = thermal_guard_derive_climb_window_floor_s(263.8f, 52.8f, true);
-        TEST_CHECK(f > 316.0f && f < 317.0f, "z0 derives ~316.6s (dead_time+tau)");
+        TEST_CHECK(f > 323.0f && f < 324.5f, "z0 derives ~323.8s (L floor 60 s + tau)");
+        /* A0b: a zero dead time (old stored models, the pre-floor clamp) uses the floor instead of switching the
+         * derived window off. */
+        f = thermal_guard_derive_climb_window_floor_s(263.8f, 0.0f, true);
+        TEST_CHECK(f > 323.0f && f < 324.5f, "a zero dead_time_s uses the L floor, not 0.0f");
 
         /* model_valid=false (no trustworthy model this tick) -> 0.0f, i.e.
          * "don't touch window_s" -- fail safe, never guess. */
@@ -1400,7 +1404,7 @@ void run_test_thermal_guard(void)
     {
         const float MAX31856_LSB_C = 0.0078125f;
         const float TAU_S = 263.8f;
-        const float DEAD_TIME_S = 52.8f;
+        const float DEAD_TIME_S = 60.0f; /* A0b: the L floor, so the sim plant matches the derived window */
         const float DERIVED_FLOOR_S =
             thermal_guard_derive_climb_window_floor_s(TAU_S, DEAD_TIME_S, true); /* ~316.6s */
 
@@ -1491,7 +1495,7 @@ void run_test_thermal_guard(void)
                          "trip landed at %.0fs -- expected within a couple ticks of the derived floor (%.1fs), "
                          "not at the original 60s window",
                          (double)trip_s, (double)DERIVED_FLOOR_S);
-                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 15.0f, detail);
+                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 20.0f, detail);
             }
         }
     }

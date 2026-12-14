@@ -1,5 +1,7 @@
 #include "thermal_guard.h"
 
+#include "pid_autotune.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits now carry (A0b) */
+
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -74,8 +76,13 @@ float thermal_guard_derive_climb_window_floor_s(float tau_s, float dead_time_s, 
      * (a dead-time or tau of zero or less is not physically meaningful and
      * would make the derived floor collapse toward the very failure mode
      * this function exists to prevent). */
-    if (!isfinite(tau_s) || !isfinite(dead_time_s) || tau_s <= 0.0f || dead_time_s <= 0.0f) {
+    if (!isfinite(tau_s) || !isfinite(dead_time_s) || tau_s <= 0.0f || dead_time_s < 0.0f) {
         return 0.0f;
+    }
+    /* A0b: a dead time under the autotune L floor (a stored model from before the floor, or a zero) is raised to it
+     * instead of switching the derived floor off: a zero L is a fit artifact, never a real plant. */
+    if (dead_time_s < AUTOTUNE_L_FLOOR_MIN_S) {
+        dead_time_s = AUTOTUNE_L_FLOOR_MIN_S;
     }
 
     /* A first-order-plus-dead-time plant cannot show ANY response before

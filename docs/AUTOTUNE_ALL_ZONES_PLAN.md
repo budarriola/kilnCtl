@@ -182,7 +182,7 @@ we know it is a large kiln and stop early?" Yes:
     target + margin, fixed duty 1.0 on the fastest kiln; within the margin on the realistic chain) instead of 28-66 C
     over. The probe K is fixed by
     the later packages (A0b / S2 as scheduled), not here.
-  - NOT built: the provisional-fit `L_raw < -0.05 tau` stop (`L_raw` arrives with A0b).
+  - The provisional-fit `L_raw < -0.05 tau` stop arrived with A0b (below).
 
 **A0b, settle, slope and L fixes.**
 - Settle by remaining rise: LS slope over the last max(20% of tau_fit, 10 min) times tau_fit is at most
@@ -195,6 +195,36 @@ we know it is a large kiln and stop early?" Yes:
   resolve that drift (about 10 min at 0.3 C on a 3 h kiln; today's 180 s cannot). Spread limit fixed at
   max(5 C, 10 sigma).
 - SIMC default becomes PI (Kd = 0). S4 tests PID with Td = tau2 and filter Td/8 as an arm.
+
+*A0b as built (safer readings).*
+- Settle (`autotune_settle_by_remaining_locked`, identify and probe, onset required, not while the A0a latch holds): elapsed
+  (trace samples x period, not the tick clock) >= 3 tau_fit and |LS slope over max(20% tau_fit, 10 min)| x tau_fit <= 2% of
+  the rise (the strict end of 2-3%). tau_fit and the rise are the asymptote-corrected fit's; a packed-trace two-point
+  prefilter (twice the bound) keeps the heap fit off most samples. The old 6-sample / 0.003 C/s / 4%-of-peak rule is gone, so a
+  budget-end fit is `settled = false` and Accept needs the ack. Peak-slope tracking stays as a diagnostic only. Finalize
+  refuses tau_fit > budget/3 with the slow-kiln message. Sim consequence: the 600 s window makes small kilns settle later
+  than A0a's 50 s rule (small_tau15 onset + 50 min, small_tau30 63, small_tau60 114, size_20min_1z 69, duty 0.5 and 0.2
+  runs 90-111); `size_45min_2z` (tau300 5.7-7.6 ks) never settles inside 4 h and is offered unsettled.
+- L: tangent L over an LS window of max(6 samples, tau_fit/6) (not of the trace length), floored at max(60 s, 2 sample
+  periods) (`pid_autotune_l_floor_s`). The "transport estimate" has no firmware source yet, so the floor is the plan's
+  stated minimum. L_raw = t63 - tau of the final rise estimate; < -0.05 tau is refused as a fast pole ("not first order").
+  The lambda = tau fallback is gone: SIMC with L <= 0 and no explicit lambda is refused. SIMC is PI (Kd = 0); the old PID is
+  `pid_autotune_tune_simc_pid` (explicit arm for S4 and the sim scenarios, with the old L = 0 fallback). thermal_guard's
+  climb window raises a dead time under 60 s to the floor; a negative or non-finite one still disables it.
+- Provisional L_raw stop (the A0a deferral): at each new tau estimate, a packed-trace two-point fit; L_raw < -0.05 tau with a
+  rise past max(5 C, 10 sigma) on two looks in a row stops with the slow-kiln message.
+- Asymptote slope: LS over max(6, 15% of the trace), evaluated at the END of the window (`slope x exp(-half_window / tau)`,
+  because an LS slope over a long window is the slope at its centre; without it K ran 3-5% high on truncated traces).
+- Rested: the SETTLING phase records its samples into the trace; the check judges the LS drift over the whole rest trace
+  against drift x tau_expected <= 2% of the expected rise (stored model K x duty and tau, else the run's probe K and
+  budget/3/1.2, never under the minimum rise). SETTLING lasts at least the 180 s hold and is extended until the LS slope
+  sigma is at most limit/3 (noise from adjacent-sample differences, floored at the 0.1 C quantum), capped at a twelfth of
+  the phase budget (20 min); at the cap the point estimate is judged. Spread limit max(5 C, 10 sigma). Onset = 4 sigma of
+  the 6-sample LS slope plus two quanta over its span (sigma = the rest noise).
+- Not done in A0b: the probe K for target mode (the plan assigns it to "A0b / S2 as scheduled"; A0b's own bullet list does
+  not, so it is left for S2), the probe-ends-on-A0a-test and 3% K stability change, the fixed 15 min fast-path wait,
+  the relay cycle caps, trace decimation for tau over 6 h, and the min-rise (B) refusal (still 15% of span: only the
+  cross-zone spread limit was replaced).
 
 A0 needs S1's presets plus the size generator (section 1.3). It changes today's firmware but not its
 persisted format.
@@ -648,7 +678,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | S1 | **implemented** (`C:\wt\wps1_6d7g8h`): plant, presets, linearisation | land on dev | as built |
 | S1b (implemented; the FULL run `KILN_SIM_FULL=1` is manual, opt-in) | size generator + small-kiln presets (section 7.1) | generator points hit tau_dom = size x 3 h within 2% at every size; A0 presets hit their tau at 300 C within 2%; soak mass within 40 C of the reading | swap the area/volume exponents -> tau test fails |
 | A0a **(implemented)** (must add the small_tau30/60 pwr0p7/pwr1p5 and small_tau15_b20 / small_tau30_b50 variants it relies on to its default set, or run them itself) | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
-| A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
+| A0b **(implemented)** | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
 | S1 GT | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |

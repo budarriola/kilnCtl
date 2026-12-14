@@ -142,7 +142,14 @@ typedef struct {
     float final_c;     /* samples[sample_count-1].measurement_c */
     float raw_rise_c;  /* final_c - baseline_c, pid_autotune.c's raw_rise */
     float rise_inf_c;  /* extrapolated asymptote rise actually used for k_gain_c_per_duty */
+    float l_raw_s;     /* A0b: t63 - tau of the final rise estimate before any floor; < -0.05 tau is refused */
 } fopdt_model_t;
+
+/* A0b: L is the max-slope tangent L floored at the transport estimate, never under 60 s or two sample periods.
+ * L_raw (t63 - tau) below -0.05 tau means a fast pole in front of a slow one: refused, not clamped. */
+#define AUTOTUNE_L_FLOOR_MIN_S 60.0f
+#define AUTOTUNE_L_RAW_MIN_FRAC (-0.05f)
+float pid_autotune_l_floor_s(float period_s);
 
 /* Fits a FOPDT model from a monotonic step-response trace using the
  * two-point method (28.3%/63.2% of the total rise), which is what TODO.md
@@ -466,6 +473,8 @@ typedef struct {
     uint32_t next_eval_n;  /* trace count at which the next estimate is due; 0 = not armed yet */
     uint8_t  agree;        /* consecutive estimates with lower bound above the threshold */
     uint8_t  estimates;    /* estimates taken (saturating) */
+    uint8_t  lraw_eval_est; /* A0b: the estimate count the provisional L_raw stop last looked at */
+    uint8_t  lraw_hits;     /* A0b: consecutive looks with L_raw < -0.05 tau */
     float    tau_est_s;    /* latest estimate, capped at SLOW_KILN_TAU_CAP_S; 0 = none yet */
     float    tau_lower_s;  /* latest 1-sigma lower bound */
     uint8_t  not_slow;     /* LATCH: a 1-sigma UPPER bound of tau is under threshold/1.2 (see update); never cleared in a run */
@@ -495,6 +504,39 @@ float pid_autotune_overrun_coast_s(uint32_t onset_n, uint32_t period_s);
 bool pid_autotune_overrun_anticipated(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid, float reading_c,
                                       float limit_c, uint32_t onset_n);
 #define SLOW_KILN_TAU_CAP_S 3.6e5f /* 100 h: a flat slope reports this, never inf/NaN */
+
+/* SIMC with the derivative term back (Td = L/2): the pre-A0b default, kept as an explicit PID arm for the S4 / sim
+ * scenario comparisons. pid_autotune_tune_from_fopdt(SIMC) is PI (Kd = 0) from A0b on. */
+autotune_gains_t pid_autotune_tune_simc_pid(const fopdt_model_t *model, float lambda_s);
+
+/* ---- A0b: settle by remaining rise, provisional L_raw, noise, rested check (packed trace, no allocation) ---- */
+#define AUTOTUNE_SETTLE_TAU_MULT 3.0f          /* elapsed >= 3 tau_fit */
+#define AUTOTUNE_SETTLE_REMAINING_FRAC 0.02f   /* slope * tau_fit <= 2% of the rise (plan: 2-3%, the stricter end) */
+#define AUTOTUNE_SETTLE_WINDOW_TAU_FRAC 0.20f  /* LS window: max(20% of tau_fit, 10 min) */
+#define AUTOTUNE_SETTLE_WINDOW_MIN_S 600u
+#define AUTOTUNE_REST_DRIFT_FRAC 0.02f         /* rested: drift * tau_expected <= 2% of the expected rise */
+#define AUTOTUNE_REST_SLOPE_RESOLVE 3.0f       /* window resolves the limit when slope sigma <= limit / 3 */
+/* Two-point tau / L_raw / rise of the trace so far (rise taken from the LS tail value). False when the trace has
+ * not reached 63.2% of its own rise yet. Cheap prefilter for the settle test and the provisional L_raw stop. */
+typedef struct { float tau_s; float l_raw_s; float rise_c; } pid_autotune_prov_t;
+bool pid_autotune_provisional(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid, float baseline_c,
+                              pid_autotune_prov_t *out);
+/* Settled by remaining rise: elapsed >= 3 tau_fit AND |LS slope over max(20% tau_fit, 10 min)| * tau_fit <= 2% of
+ * rise_c. False when the window does not fit the trace or holds an invalid sample. */
+bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                       float elapsed_s, float tau_fit_s, float rise_c);
+/* Residual sigma (degC) of an LS line over the whole packed window, floored at the 0.1 C quantum's sigma. */
+float pid_autotune_residual_sigma(const int16_t *dc, uint32_t n, int16_t invalid);
+/* Samples an LS window needs so its slope sigma is at most limit_c_per_s / 3, for noise sigma_c. 0 = limit <= 0. */
+uint32_t pid_autotune_rest_window_n(float sigma_c, float limit_c_per_s, uint32_t period_s);
+/* Slope sigma (degC/s) of an LS window of w samples. */
+float pid_autotune_slope_sigma(float sigma_c, uint32_t w, uint32_t period_s);
+/* Rest drift limit: 2% of the expected rise over tau_expected. */
+float pid_autotune_rest_drift_limit(float expected_rise_c, float tau_expected_s);
+/* Spread limit: max(5 C, 10 sigma). */
+float pid_autotune_spread_limit_c(float sigma_c);
+/* Onset slope threshold over a w-sample window: 4 sigma of the LS slope plus two quanta over the window span. */
+float pid_autotune_onset_slope(float sigma_c, uint32_t w, uint32_t period_s);
 
 /* Target-mode overrun margin: max(10 C, 5% of the rise); a rise at or under 0 counts as 0. */
 float pid_autotune_target_margin_c(float rise_c);

@@ -51,7 +51,10 @@ static bool find_crossing_time(const autotune_sample_t *samples, int n, float ta
  * ASYMPTOTE_SLOPE_WINDOW_SAMPLES points pulling on the fit, not the entire
  * measurement. Clamped to sample_count when the trace is shorter than
  * this. */
-#define ASYMPTOTE_SLOPE_WINDOW_SAMPLES 6
+#define ASYMPTOTE_SLOPE_MIN_SAMPLES 6
+/* A0b: the asymptote slope is an LS over max(6 samples, 15% of the trace), so a long (big-kiln) trace averages
+ * its noise over a window that grows with it instead of staying at 50 s. */
+#define ASYMPTOTE_SLOPE_TRACE_FRACTION 0.15f
 
 /* The firmware trace's packed resolution -- unpack_zone_trace() (autotune_
  * engine.c) stores each sample as (float)dc/10.0f, i.e. this file receives
@@ -125,6 +128,50 @@ static bool find_crossing_time(const autotune_sample_t *samples, int n, float ta
  * A trace that genuinely reached steady state has slope(t_end) ~= 0, so the
  * very first candidate already equals the raw rise and the loop converges
  * immediately -- this fix is a no-op on a fully-settled trace. */
+/* Max-slope tangent L: slide an LS window of max(6 samples, tau/6) along the trace, take the steepest, and
+ * intersect its tangent (through the window's mean point) with the baseline. noinline: it must not widen the
+ * caller's frame. */
+#if defined(_MSC_VER)
+#define AT_FIT_NOINLINE __declspec(noinline)
+#else
+#define AT_FIT_NOINLINE __attribute__((noinline))
+#endif
+AT_FIT_NOINLINE static float autotune_tangent_l_s(const autotune_sample_t *s, int n, float baseline_c, float rise_sign,
+                                                  float tau_s)
+{
+    /* Window = a sixth of the fitted tau (not of the trace, so L does not move with how long the trace ran), never
+     * under 6 samples. */
+    const float period_s = (s[n - 1].t_s - s[0].t_s) / (float)(n - 1);
+    int w = (period_s > 0.0f) ? (int)ceilf(tau_s / 6.0f / period_s) : 6;
+    if (w < 6) w = 6;
+    if (w > n) w = n;
+    float best_slope = 0.0f, best_t = 0.0f, best_y = baseline_c;
+    for (int i = 0; i + w <= n; i++) {
+        float tm = 0.0f, ym = 0.0f;
+        for (int j = i; j < i + w; j++) { tm += s[j].t_s; ym += s[j].measurement_c; }
+        tm /= (float)w;
+        ym /= (float)w;
+        float sxy = 0.0f, sxx = 0.0f;
+        for (int j = i; j < i + w; j++) {
+            const float dt = s[j].t_s - tm;
+            sxy += dt * (s[j].measurement_c - ym);
+            sxx += dt * dt;
+        }
+        if (!(sxx > 1e-6f)) continue;
+        const float slope = rise_sign * (sxy / sxx);
+        if (slope > best_slope) { best_slope = slope; best_t = tm; best_y = ym; }
+    }
+    if (!(best_slope > 1e-9f)) return 0.0f;
+    const float l = best_t - rise_sign * (best_y - baseline_c) / best_slope;
+    return (l > 0.0f) ? l : 0.0f;
+}
+
+float pid_autotune_l_floor_s(float period_s)
+{
+    float f = 2.0f * ((period_s > 0.0f) ? period_s : 0.0f);
+    return (f > AUTOTUNE_L_FLOOR_MIN_S) ? f : AUTOTUNE_L_FLOOR_MIN_S;
+}
+
 fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sample_count, float baseline_c,
                                      float duty_step)
 {
@@ -150,6 +197,7 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
      * caller returns invalid_model() before either is ever read in that
      * case. */
     float tau, dead_time;
+    float t63_fit = 0.0f; /* the 63.2% crossing of the LAST accepted rise estimate: L_raw = t63_fit - tau */
     {
         float target28 = baseline_c + 0.283f * raw_rise;
         float target63 = baseline_c + 0.632f * raw_rise;
@@ -162,6 +210,7 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
                 "trace never reaches 63.2% of the total rise -- run longer or closer to steady state");
         }
         tau = 1.5f * (t63 - t28);
+        t63_fit = t63;
         dead_time = t63 - tau;
         if (dead_time < 0.0f) {
             dead_time = 0.0f; /* noise can push this slightly negative; a real plant's L can't be */
@@ -189,8 +238,9 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
     float window_span_s = 0.0f;
     bool have_slope_end = false;
     {
-        int window_span = (sample_count < ASYMPTOTE_SLOPE_WINDOW_SAMPLES) ? sample_count
-                                                                           : ASYMPTOTE_SLOPE_WINDOW_SAMPLES;
+        int window_span = (int)ceilf(ASYMPTOTE_SLOPE_TRACE_FRACTION * (float)sample_count);
+        if (window_span < ASYMPTOTE_SLOPE_MIN_SAMPLES) window_span = ASYMPTOTE_SLOPE_MIN_SAMPLES;
+        if (window_span > sample_count) window_span = sample_count;
         if (window_span >= 2) {
             int window_first = sample_count - window_span;
             int window_last = sample_count - 1;
@@ -261,7 +311,11 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
          * refusal rate on trace-quantization noise alone). */
         extrapolation_converged = false;
         for (int iter = 0; iter < MAX_EXTRAPOLATION_ITERATIONS; iter++) {
-            float candidate = raw_rise + tau * slope_end;
+            /* A0b: an LS slope over a long window is the slope at the window's CENTRE; the asymptote needs the slope at
+             * the END. For the exponential tail this fit assumes, slope(end) = slope(centre) * exp(-half_window/tau),
+             * so the 15%-of-trace window no longer over-corrects K. */
+            const float slope_at_end = slope_end * expf(-0.5f * window_span_s / tau);
+            float candidate = raw_rise + tau * slope_at_end;
             /* Sanity floor: the extrapolated rise must not reverse sign (a
              * slope opposite the overall rise -- e.g. thermal noise right
              * at the end of a genuinely flat trace -- would otherwise
@@ -361,6 +415,7 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
                 if (refit_tau > 0.0f) {
                     tau = refit_tau;
                     dead_time = refit_dead;
+                    t63_fit = t63;
                     refit_ok = true;
                 }
             }
@@ -378,10 +433,26 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
         }
     }
 
+    /* A0b: L_raw = t63 - tau of the final rise estimate, BEFORE any clamp. A fast pole in front of a slow one (a
+     * big kiln's element/load node) puts t63 far under 1.5 t63 - 1.5 t28, i.e. L_raw well below zero: the trace is
+     * not first order and no FOPDT gain set would be honest. Refused, never clamped to 0. */
+    const float l_raw = t63_fit - tau;
+    if (l_raw < AUTOTUNE_L_RAW_MIN_FRAC * tau) {
+        return invalid_model("not first order: L_raw < -0.05 tau (a fast pole is present)");
+    }
+    /* L = the max-slope tangent's intercept, floored at the transport estimate (never less than 60 s and two
+     * sample periods). No lambda = tau fallback downstream: L is always positive. */
+    (void)dead_time;
+    const float period_s = (samples[sample_count - 1].t_s - samples[0].t_s) / (float)(sample_count - 1);
+    dead_time = autotune_tangent_l_s(samples, sample_count, baseline_c, rise_sign, tau);
+    const float l_floor = pid_autotune_l_floor_s(period_s);
+    if (!(dead_time > l_floor)) dead_time = l_floor;
+
     fopdt_model_t m;
     m.k_gain_c_per_duty = rise_inf / duty_step;
     m.tau_s = tau;
     m.dead_time_s = dead_time;
+    m.l_raw_s = l_raw;
     m.valid = true;
     m.settled = false; /* caller's to set -- see fopdt_model_t's own comment */
     m.tau_consistent_with_gain = tau_consistent_with_gain;
@@ -490,25 +561,43 @@ autotune_gains_t pid_autotune_tune_from_fopdt(const fopdt_model_t *model, autotu
         return g;
     }
 
-    float lambda = (lambda_s > 0.0f) ? lambda_s : 3.0f * model->dead_time_s;
-    if (lambda <= 0.0f) {
-        lambda = model->tau_s > 0.0f ? model->tau_s : 1.0f; /* degenerate L==0 fallback: use tau itself */
+    /* A0b: no lambda = tau fallback. L comes out of the fit floored (pid_autotune_l_floor_s), so a model with
+     * L <= 0 with no explicit lambda is a stale or hand-built model: refused rather than answered with an arbitrarily
+     * conservative tau. (An explicit lambda keeps SIMC well defined at L = 0.) */
+    if (!(model->dead_time_s > 0.0f) && !(lambda_s > 0.0f)) {
+        g.refusal = AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL;
+        snprintf(g.refusal_reason, sizeof(g.refusal_reason), "SIMC needs a positive dead time; this fit has L = %.3f s",
+                 (double)model->dead_time_s);
+        return g;
     }
+    float lambda = (lambda_s > 0.0f) ? lambda_s : 3.0f * model->dead_time_s;
 
-    /* SIMC (Skogestad): Kc = tau / (K*(lambda+L)), Ti = min(tau, 4*(lambda+L)), Td = L/2. */
+    /* SIMC (Skogestad): Kc = tau / (K*(lambda+L)), Ti = min(tau, 4*(lambda+L)). A0b: PI by default (Td = 0,
+     * Kd = 0): the L/2 derivative term sat on a floored, noisy L and a 30 s D filter that does not scale. */
     float kc = model->tau_s / (model->k_gain_c_per_duty * (lambda + model->dead_time_s));
     float ti = model->tau_s;
     float ti_cap = 4.0f * (lambda + model->dead_time_s);
     if (ti_cap < ti) {
         ti = ti_cap;
     }
-    float td = model->dead_time_s / 2.0f;
+    float td = 0.0f;
 
     /* Convert series (Kc, Ti, Td) form to pid.c's parallel form:
      * Kp = Kc, Ki = Kc/Ti, Kd = Kc*Td. */
     g.kp = kc;
     g.ki = (ti > 0.0f) ? kc / ti : 0.0f;
     g.kd = kc * td;
+    return g;
+}
+
+autotune_gains_t pid_autotune_tune_simc_pid(const fopdt_model_t *model, float lambda_s)
+{
+    /* The pre-A0b arm also keeps the old L = 0 fallback (lambda = tau) that the production path no longer has. */
+    if (!(model->dead_time_s > 0.0f) && !(lambda_s > 0.0f) && model->tau_s > 0.0f) lambda_s = model->tau_s;
+    autotune_gains_t g = pid_autotune_tune_from_fopdt(model, AUTOTUNE_RULE_SIMC, lambda_s);
+    if (g.refusal == AUTOTUNE_REFUSAL_OK) {
+        g.kd = g.kp * model->dead_time_s / 2.0f; /* series Td = L/2 -> parallel Kd = Kc * Td */
+    }
     return g;
 }
 
@@ -1297,4 +1386,134 @@ bool pid_autotune_overrun_anticipated(const int16_t *dc, uint32_t n, uint32_t pe
         return false;
     }
     return reading_c + slope * pid_autotune_overrun_coast_s(onset_n, period_s) > limit_c;
+}
+
+/* ---- A0b helpers (see pid_autotune.h) ---- */
+#if defined(_MSC_VER)
+#define AT_PROV_NOINLINE __declspec(noinline)
+#else
+#define AT_PROV_NOINLINE __attribute__((noinline))
+#endif
+
+/* First crossing of level_c on the packed trace, linearly interpolated; time in seconds. */
+AT_PROV_NOINLINE static bool dc_crossing_s(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                           float level_c, float *out_t)
+{
+    for (uint32_t i = 1; i < n; i++) {
+        if (dc[i] == invalid || dc[i - 1] == invalid) continue;
+        const float a = (float)dc[i - 1] / 10.0f, b = (float)dc[i] / 10.0f;
+        if (a <= level_c && b >= level_c) {
+            const float span = b - a;
+            float f = (span > 1e-6f) ? (level_c - a) / span : 0.0f;
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            *out_t = ((float)(i - 1) + f) * (float)period_s;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* LS line value at the END of the last w samples (and the window's mean), false on an invalid sample. */
+AT_PROV_NOINLINE static bool dc_tail_value(const int16_t *dc, uint32_t n, uint32_t w, int16_t invalid, float *out_end_c)
+{
+    if (w < 3u || n < w) return false;
+    ls_window_t lw = ls_window(dc, n - w, w, invalid);
+    if (!lw.ok) return false;
+    double sy = 0.0;
+    for (uint32_t i = 0; i < w; i++) sy += (double)dc[n - w + i] / 10.0;
+    *out_end_c = (float)(sy / (double)w + lw.slope_per_sample * ((double)(w - 1) / 2.0));
+    return true;
+}
+
+AT_PROV_NOINLINE bool pid_autotune_provisional(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                               float baseline_c, pid_autotune_prov_t *out)
+{
+    if (!dc || !out || period_s == 0u || n < 12u) return false;
+    uint32_t w = (uint32_t)ceilf(ASYMPTOTE_SLOPE_TRACE_FRACTION * (float)n);
+    if (w < (uint32_t)ASYMPTOTE_SLOPE_MIN_SAMPLES) w = (uint32_t)ASYMPTOTE_SLOPE_MIN_SAMPLES;
+    float end_c = 0.0f;
+    if (!dc_tail_value(dc, n, w, invalid, &end_c)) return false;
+    const float rise = end_c - baseline_c;
+    if (!(rise >= 0.5f)) return false;
+    float t28 = 0.0f, t63 = 0.0f;
+    if (!dc_crossing_s(dc, n, period_s, invalid, baseline_c + 0.283f * rise, &t28)) return false;
+    if (!dc_crossing_s(dc, n, period_s, invalid, baseline_c + 0.632f * rise, &t63)) return false;
+    const float tau = 1.5f * (t63 - t28);
+    if (!(tau > 0.0f)) return false;
+    out->tau_s = tau;
+    out->l_raw_s = t63 - tau;
+    out->rise_c = rise;
+    return true;
+}
+
+AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s,
+                                                        int16_t invalid, float elapsed_s, float tau_fit_s, float rise_c)
+{
+    if (!dc || period_s == 0u || !(tau_fit_s > 0.0f) || !(rise_c > 0.0f)) return false;
+    if (!(elapsed_s >= AUTOTUNE_SETTLE_TAU_MULT * tau_fit_s)) return false;
+    float win_s = AUTOTUNE_SETTLE_WINDOW_TAU_FRAC * tau_fit_s;
+    if (win_s < (float)AUTOTUNE_SETTLE_WINDOW_MIN_S) win_s = (float)AUTOTUNE_SETTLE_WINDOW_MIN_S;
+    uint32_t w = (uint32_t)ceilf(win_s / (float)period_s);
+    if (w < 6u) w = 6u;
+    float slope = 0.0f;
+    if (!pid_autotune_ls_slope(dc, n, w, period_s, invalid, &slope)) return false;
+    return fabsf(slope) * tau_fit_s <= AUTOTUNE_SETTLE_REMAINING_FRAC * rise_c;
+}
+
+float pid_autotune_residual_sigma(const int16_t *dc, uint32_t n, int16_t invalid)
+{
+    /* First-difference estimator: sigma = sd(diff) / sqrt(2). A slow drift or curvature on the rest trace adds
+     * almost nothing to adjacent-sample differences, so a kiln still cooling does not read as a noisy sensor. */
+    const double quant = 0.1 / 3.4641016; /* the 0.1 C quantum's own sigma: the floor */
+    if (!dc || n < 4u) return (float)quant;
+    double sum = 0.0, sum2 = 0.0;
+    uint32_t m = 0u;
+    for (uint32_t i = 1; i < n; i++) {
+        if (dc[i] == invalid || dc[i - 1] == invalid) continue;
+        const double d = ((double)dc[i] - (double)dc[i - 1]) / 10.0;
+        sum += d;
+        sum2 += d * d;
+        m++;
+    }
+    if (m < 3u) return (float)quant;
+    const double mean = sum / (double)m;
+    double var = (sum2 - (double)m * mean * mean) / (double)(m - 1u);
+    if (var < 0.0) var = 0.0;
+    const double sig = sqrt(var / 2.0);
+    return (float)((sig > quant) ? sig : quant);
+}
+
+float pid_autotune_slope_sigma(float sigma_c, uint32_t w, uint32_t period_s)
+{
+    if (w < 3u || period_s == 0u) return 1e9f;
+    const double wn = (double)w;
+    return (float)((double)sigma_c / ((double)period_s * sqrt(wn * (wn * wn - 1.0) / 12.0)));
+}
+
+uint32_t pid_autotune_rest_window_n(float sigma_c, float limit_c_per_s, uint32_t period_s)
+{
+    if (!(limit_c_per_s > 0.0f) || period_s == 0u) return 0u;
+    /* slope sigma = sigma / (dt * sqrt(w^3 / 12)) <= limit / 3  ->  w >= (12^0.5 * 3 sigma / (dt limit))^(2/3) */
+    const double need = 3.4641016 * (double)AUTOTUNE_REST_SLOPE_RESOLVE * (double)sigma_c / ((double)period_s * (double)limit_c_per_s);
+    const double w = pow(need, 2.0 / 3.0);
+    return (w < 6.0) ? 6u : (uint32_t)ceil(w);
+}
+
+float pid_autotune_rest_drift_limit(float expected_rise_c, float tau_expected_s)
+{
+    if (!(expected_rise_c > 0.0f) || !(tau_expected_s > 0.0f)) return 0.0f;
+    return AUTOTUNE_REST_DRIFT_FRAC * expected_rise_c / tau_expected_s;
+}
+
+float pid_autotune_spread_limit_c(float sigma_c)
+{
+    const float s = 10.0f * sigma_c;
+    return (s > 5.0f) ? s : 5.0f;
+}
+
+float pid_autotune_onset_slope(float sigma_c, uint32_t w, uint32_t period_s)
+{
+    if (w < 3u || period_s == 0u) return 1e9f;
+    return 4.0f * pid_autotune_slope_sigma(sigma_c, w, period_s) + 0.2f / ((float)(w - 1u) * (float)period_s);
 }

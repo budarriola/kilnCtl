@@ -18,7 +18,7 @@
 
 static void test_matched_reproduces_direct_call_bit_for_bit(void)
 {
-    TEST_SECTION("SIM_MISTUNE_MATCHED reproduces a direct pid_autotune_tune_from_fopdt() call, bit-for-bit");
+    TEST_SECTION("SIM_MISTUNE_MATCHED reproduces a direct pid_autotune_tune_simc_pid() call, bit-for-bit");
 
     autotune_gains_t via_helper = sim_mistune_tune(TRUE_K, TRUE_TAU, TRUE_L, SIM_MISTUNE_MATCHED);
 
@@ -27,7 +27,7 @@ static void test_matched_reproduces_direct_call_bit_for_bit(void)
     direct_model.tau_s = TRUE_TAU;
     direct_model.dead_time_s = TRUE_L;
     direct_model.valid = true;
-    autotune_gains_t direct = pid_autotune_tune_from_fopdt(&direct_model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t direct = pid_autotune_tune_simc_pid(&direct_model, 0.0f);
 
     TEST_CHECK(via_helper.refusal == AUTOTUNE_REFUSAL_OK, "matched tune must not be refused");
     TEST_CHECK(via_helper.kp == direct.kp, "MATCHED kp must equal the direct call's kp bit-for-bit");

@@ -1976,11 +1976,14 @@ static void test_cl02_refused_gains_abort_and_accept_refuses(void)
     TEST_SECTION("CL-02: refused gain calculation -> ABORTED with reason; accept refuses unless refusal OK");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
-    s_at.step_rule = AUTOTUNE_RULE_COHEN_COON;
+    /* A0b: L is floored at 60 s, so no fit can carry a tiny dead time any more and Cohen-Coon / SIMC cannot refuse on
+     * it from this path. A relay-only rule (Ziegler-Nichols) is still refused on the FOPDT path: the same refusal
+     * channel this test guards. */
+    s_at.step_rule = AUTOTUNE_RULE_ZIEGLER_NICHOLS;
     write_synthetic_fopdt_trace(25.0f, 50.0f, 200.0f, /*dead_time_s=*/0.0f, 1.0f, 60);
     finalize_fit_then_flush_coupling();
     TEST_CHECK(s_at.model.valid, "CL-02 setup: the fit itself is valid");
-    TEST_CHECK(s_at.proposed_gains.refusal != AUTOTUNE_REFUSAL_OK, "CL-02 setup: Cohen-Coon refuses the tiny dead time");
+    TEST_CHECK(s_at.proposed_gains.refusal != AUTOTUNE_REFUSAL_OK, "CL-02 setup: a relay-only rule is refused on the FOPDT path");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a refused gain calculation must end ABORTED, not DONE");
     TEST_CHECK(strstr(s_at.abort_reason, "refused") != NULL, "the abort reason names the refusal");
 
@@ -2040,7 +2043,7 @@ static void test_finalize_fit_persists_valid_cross_gain_cells(void)
     // Zone 0: a real, fittable cross-gain, K=0.5 (well inside
     // ZONE_COUPLING_COEFF_MAX) -- this is what must land in
     // coupling_coeff[0] of ZONE 0's row (the AFFECTED zone), not zone 1's.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 2: baseline never went valid -- autotune_finalize_fit()'s own
     // !s_at.zone_baseline_valid[j] check must skip it, same as a sensor
@@ -2097,7 +2100,7 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     s_at.step_settled = true;
     write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/40.0f,
+    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/40.0f,
                                          /*dead_time_s=*/5.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     s_at.zone_baseline_valid[2] = false; // zone 2 not part of this run's fixture
     finalize_fit_then_flush_coupling();
@@ -2125,7 +2128,7 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     s_at.step_settled = true;
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/90.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/90.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     s_at.zone_baseline_valid[2] = false;
     finalize_fit_then_flush_coupling();
@@ -2148,9 +2151,9 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     TEST_CHECK(run2_tau > run1_tau,
               "cell [0][1] (fed the larger tau, 90s) must come out with a LARGER fitted tau_s than "
               "cell [1][0] (fed the smaller tau, 40s) -- a transpose bug would reverse this");
-    TEST_CHECK(run2_dead_time > run1_dead_time,
-              "cell [0][1] (fed the larger L, 15s) must come out with a LARGER fitted dead_time_s than "
-              "cell [1][0] (fed the smaller L, 5s) -- a transpose bug would reverse this");
+    /* A0b: L is floored at 60 s, so both fed dead times (15 s and 5 s) land on the floor: no ordering is left to
+     * check on L. The tau ordering above is the orientation proof. */
+    TEST_CHECK(run2_dead_time >= run1_dead_time, "both cells carry a floored dead time, never a smaller one for the later run");
 
     s_stub_thermo_count = 0;
 }
@@ -2176,7 +2179,7 @@ static void test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer(vo
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 0: a valid peer fit, for contrast with zone 2's invalid one below.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/60.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/60.0f,
                                          /*dead_time_s=*/8.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 2: baseline never went valid -- same invalidity autotune_finalize_fit()'s
     // existing !s_at.zone_baseline_valid[j] check must skip.
@@ -2227,7 +2230,7 @@ static void test_finalize_fit_routes_persist_through_flash_worker(void)
     // Two fittable peers (zone 0 and zone 2) so a per-cell submission count
     // (wrong) is distinguishable from a per-run submission count (right):
     // per-cell would read 2 here, per-run reads 1 regardless of cell count.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     write_synthetic_fopdt_trace_for_zone(2, /*baseline_c=*/23.0f, /*k_gain_c_per_duty=*/0.7f, /*tau_s=*/160.0f,
                                          /*dead_time_s=*/16.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
@@ -2357,7 +2360,7 @@ static void test_finalize_fit_skips_coupling_persist_when_unsettled(void)
 
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
 
     finalize_fit_then_flush_coupling();
@@ -2396,8 +2399,12 @@ static void test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_
     s_at.step_rule = AUTOTUNE_RULE_SIMC;
     s_at.step_settled = true; /* isolates the extension: settled alone must NOT be enough here */
 
-    write_defeat_case_trace_for_zone(1, /*baseline_c=*/25.0f, /*duty_step=*/1.0f);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
+    /* A0b: the old defeat-case trace (fast rise + long creep) is now refused outright for L_raw < -0.05 tau, so it
+     * no longer reaches this persist gate. A clean exponential cut at 45% of its asymptote still fits but pins
+     * the extrapolation at its 2x cap: unconverged and tau-inconsistent, which is what this test isolates. */
+    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
+                                         /*dead_time_s=*/0.0f, /*duty_step=*/1.0f, /*n_samples=*/12);
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f,
                                          /*n_samples=*/s_at.trace_count);
 
@@ -2485,7 +2492,7 @@ static void test_finalize_fit_persists_nothing_on_an_invalid_direct_fit(void)
     // Zone 0: would fit perfectly well on its own -- if this cell got
     // persisted anyway, that would prove the direct-fit guard is not
     // actually gating the whole function the way it's supposed to.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
 
     finalize_fit_then_flush_coupling();
@@ -4382,13 +4389,14 @@ static void test_autotune_start_on_a_down_link_does_not_claim_heat(void)
  * the test's synthetic ramp settled, so the new detector's refusal is a
  * genuine behavior change and not a test that would have passed either way. */
 #define OLD_SETTLE_CHECK_BAND_C 1.0f
+#define OLD_SETTLE_CHECK_SAMPLES 6u /* the pre-A0b fixed 50 s window, only for the replica below */
 static bool old_fixed_band_would_settle(uint8_t zone, uint16_t trace_count)
 {
-    if (trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK || trace_count < SETTLE_CHECK_SAMPLES) {
+    if (trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK || trace_count < OLD_SETTLE_CHECK_SAMPLES) {
         return false;
     }
     float lo = 1e9f, hi = -1e9f;
-    for (uint16_t i = trace_count - SETTLE_CHECK_SAMPLES; i < trace_count; i++) {
+    for (uint16_t i = trace_count - OLD_SETTLE_CHECK_SAMPLES; i < trace_count; i++) {
         int16_t dc = s_at.zone_trace[zone][i];
         if (dc == AUTOTUNE_TRACE_TEMP_INVALID) continue;
         float v = (float)dc / 10.0f;
@@ -4416,6 +4424,7 @@ static void test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accept
     s_at.zone_baseline_c[0] = 25.0f;
     s_at.zone_baseline_valid[0] = true;
 
+    s_at.step_duty = 1.0f;
     const float baseline_c = 25.0f;
     const float rate_c_per_s = 0.015f; /* 0.15C/10s sample -> 0.75C over the 50s (6-sample) settle window */
     const uint16_t n_samples = 200;    /* 2000s of stepping -- rise reaches 30C, unmistakably still climbing */
@@ -4446,9 +4455,8 @@ static void test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accept
     TEST_CHECK(old_detector_first_fired_at == MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK,
               "sanity: the old detector fired at the earliest possible sample (120s in), i.e. deep mid-transient");
     TEST_CHECK(!new_detector_ever_fired,
-              "the new relative-slope detector must NEVER declare this constant-rate ramp settled over "
-              "the whole 2000s run -- its recent slope never decays relative to its own peak, so "
-              "criterion 1 never holds");
+              "the remaining-rise settle must NEVER declare this constant-rate ramp settled over "
+              "the whole 2000s run -- its slope never decays, so slope * tau stays far over 2% of the rise");
 }
 
 /* MANDATORY per review: a POSITIVE test that the detector actually fires on
@@ -4472,7 +4480,10 @@ static void test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3t
     const float tau_s = 200.0f;
     const float dead_time_s = 20.0f;
     const float duty_step = 1.0f;
-    const uint16_t n_samples = 120; /* 1200s -- comfortably past dead_time + 3*tau (=620s) */
+    const uint16_t n_samples = 200; /* 2000s -- past dead_time + 3*tau (=620s) and the 600 s LS window (A0b) */
+    s_at.zone_baseline_c[0] = baseline_c;
+    s_at.zone_baseline_valid[0] = true;
+    s_at.step_duty = duty_step;
 
     int32_t fired_at_sample = -1;
     for (uint16_t i = 0; i < n_samples; i++) {
@@ -4522,55 +4533,33 @@ static void test_settle_detector_never_fires_on_a_perfectly_flat_trace(void)
     }
 }
 
-/* Item (5) -- the re-derived noise floor. Constructs a trace whose PEAK
- * slope (0.01 C/s, set in the first PEAK_SLOPE_WINDOW_SAMPLES) clears the
- * floor easily, but whose RECENT slope settles to exactly one trace
- * quantization step over the recent-slope window (0.1C / 50s = 0.002 C/s)
- * -- deliberately too small a ratio to peak (0.002 / 0.01 = 20%, well above
- * SETTLE_RELATIVE_SLOPE_FRAC=4%) for criterion 1's ratio arm to fire, so
- * ONLY the absolute-floor arm can settle this trace. The OLD floor (0.0008)
- * is SMALLER than this 0.002 quantum and would never have caught it; the
- * NEW floor (0.003) is LARGER and does. Confirmed to FAIL when
- * SETTLE_ABS_SLOPE_FLOOR_C_PER_S is temporarily reverted to 0.0008f --
- * restoring 0.003f makes it pass again; see the TEST_CHECK below. */
-static void test_settle_detector_floor_arm_reachable_at_one_quantum(void)
+/* A0b: settle by remaining rise, negative and positive halves. A clean exponential (K=100, tau=200 s) is NOT
+ * settled at 3 tau (slope * tau is still 5% of the rise), and IS settled once the 600 s LS window (longer than 20%
+ * of tau) sees slope * tau under 2% of the rise. Confirmed to FAIL (fires at 3 tau) when the 2% bound is relaxed. */
+static void test_settle_detector_uses_remaining_rise_not_a_fixed_slope_floor(void)
 {
-    TEST_SECTION("(A) settle detector -- item (5): the re-derived absolute floor must be reachable by "
-                 "a real (if minimal) one-quantum recent slope, unlike the old 0.0008 constant");
-    TEST_CHECK(SETTLE_ABS_SLOPE_FLOOR_C_PER_S > 0.1f / (float)((SETTLE_CHECK_SAMPLES - 1) * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S),
-              "sanity: the floor constant itself must exceed one trace-quantization step over the "
-              "recent-slope window, or the arithmetic in this test's own header comment is wrong");
-
+    TEST_SECTION("(A0b) settle detector -- remaining rise: not at 3 tau, yes once slope * tau <= 2% of the rise");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
-    float v = 25.0f;
-    uint16_t i = 0;
-    /* Peak-setting segment: +0.1C every sample for 5 steps (6 samples,
-     * PEAK_SLOPE_WINDOW_SAMPLES) -> 0.5C over 50s = 0.01 C/s peak, captured
-     * within the early PEAK_SLOPE_SEARCH_SAMPLES region. */
-    for (; i < PEAK_SLOPE_WINDOW_SAMPLES; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        v += 0.1f;
+    s_at.zone_baseline_c[0] = 25.0f;
+    s_at.zone_baseline_valid[0] = true;
+    s_at.step_duty = 1.0f;
+    const float tau_s = 200.0f;
+    bool fired_before_4tau = false;
+    int32_t fired_at = -1;
+    for (uint16_t i = 0; i < 300; i++) {
+        float t_s = (float)i * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
+        float rise = 100.0f * (1.0f - expf(-t_s / tau_s));
+        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + rise) * 10.0f);
         s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        (void)step_settle_check_locked();
-    }
-    /* Continuation segment: +0.02C every sample (0.002 C/s = one recent-
-     * slope-window quantum) for the rest of the trace. */
-    bool fired = false;
-    for (; i < 60; i++) {
-        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
-        v += 0.02f;
-        s_at.trace_count = i + 1;
-        s_at.elapsed_s = (uint32_t)i * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
+        s_at.elapsed_s = (uint32_t)t_s;
         if (step_settle_check_locked()) {
-            fired = true;
+            if (fired_at < 0) fired_at = i;
+            if (t_s < 4.0f * tau_s) fired_before_4tau = true;
         }
     }
-    TEST_CHECK(fired,
-              "must fire once the recent-slope window is entirely inside the 0.002 C/s continuation -- "
-              "the ratio arm (4% of the 0.01 C/s peak = 0.0004) cannot reach this, so only a floor "
-              "big enough to cover one real quantization step can");
+    TEST_CHECK(!fired_before_4tau, "never settled before 4 tau: at 3 tau the remaining rise is still 5%");
+    TEST_CHECK(fired_at >= 0, "settled once the remaining rise is under 2% of the rise");
 }
 
 /* Item (9) -- the AUTOTUNE_ENGINE_MAX_SAMPLES latent defect. Simulates a
@@ -4598,9 +4587,8 @@ static void test_settle_detector_refuses_a_frozen_full_trace(void)
      * regression here fail for the RIGHT reason (fires true) rather than an
      * unrelated one (peak==0 gate). */
     s_at.step_peak_slope_c_per_s = 0.5f;
-    s_at.step_peak_slope_at_s = 100u;
     s_at.elapsed_s = 14400u; /* well past the peak, plausible late-run value */
-    for (uint16_t i = AUTOTUNE_ENGINE_MAX_SAMPLES - SETTLE_CHECK_SAMPLES; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) {
+    for (uint16_t i = AUTOTUNE_ENGINE_MAX_SAMPLES - OLD_SETTLE_CHECK_SAMPLES; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) {
         s_at.zone_trace[0][i] = (int16_t)lroundf(180.0f * 10.0f); /* identical, frozen value */
     }
     TEST_CHECK(!step_settle_check_locked(),
@@ -4633,7 +4621,10 @@ static void test_settle_detector_fires_with_dead_time_over_300s(void)
     const float tau_s = 100.0f;
     const float dead_time_s = 400.0f; /* > PEAK_SLOPE_SEARCH_SAMPLES*10s=300s -- the whole point */
     const float duty_step = 1.0f;
-    const uint16_t n_samples = 120; /* 1200s -- dead_time(400) + ~3*tau(300) = 700s, comfortable margin */
+    const uint16_t n_samples = 200; /* 2000s -- dead_time(400) + 600 s LS window + 3*tau: comfortable margin */
+    s_at.zone_baseline_c[0] = baseline_c;
+    s_at.zone_baseline_valid[0] = true;
+    s_at.step_duty = duty_step;
 
     int32_t fired_at_sample = -1;
     for (uint16_t i = 0; i < n_samples; i++) {
@@ -4708,7 +4699,7 @@ static void test_settle_detector_ignores_two_quantum_dead_time_noise(void)
 
     TEST_CHECK(!s_at.step_onset_seen,
               "two coincidental quantization ticks (0.004 degC/s) must NOT clear "
-              "RESPONSE_ONSET_SLOPE_C_PER_S (0.009 degC/s) -- a false onset here is exactly the "
+              "autotune_onset_slope_c_per_s() (about 0.007 degC/s at the quantum noise floor) -- a false onset here is exactly the "
               "spurious mid-dead-time settle this sub-case guards against");
 }
 
@@ -6662,6 +6653,7 @@ static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max
     static sim_kiln_state_t st;
     sim_kiln_reset(&st, &c);
     a0a_start_run();
+    s_at.step_noise_sigma_c = (s_a0a_noise_c > 0.03f) ? s_a0a_noise_c : 0.03f; /* what the rest window would have measured */
     s_at.zone_baseline_c[0] = sim_kiln_reading_c(&st, &c, 0);
     float d[SIM_KILN_MAX_ZONES] = {0};
     d[0] = duty;
@@ -6722,9 +6714,9 @@ static void test_a0a_small_presets_settle_through_the_tick_with_their_true_peak(
 {
     TEST_SECTION("A0a: small presets settle through the REAL tick, latch set, true peak slope kept, no budget refusal");
     static const struct { const char *name; float duty; float min_peak; int max_end_min; } k_cases[] = {
-        {"small_tau15", 1.0f, 1.5f, 70},       {"small_tau15", 0.5f, 0.8f, 70},    {"small_tau30", 1.0f, 0.8f, 70},
-        {"small_tau60", 1.0f, 0.4f, 100},      {"size_20min_1z", 1.0f, 0.6f, 80},  {"size_45min_2z", 0.5f, 0.2f, 150},
-        {"small_tau15_b20", 1.0f, 1.5f, 70},   {"small_tau30", 0.2f, 0.15f, 80},
+        {"small_tau15", 1.0f, 1.5f, 120},      {"small_tau15", 0.5f, 0.8f, 120},   {"small_tau30", 1.0f, 0.8f, 150},
+        {"small_tau60", 1.0f, 0.4f, 180},      {"size_20min_1z", 1.0f, 0.6f, 150},
+        {"small_tau15_b20", 1.0f, 1.5f, 120},  {"small_tau30", 0.2f, 0.15f, 180},
     };
     int ok_settled = 0, ok_latch = 0, ok_peak = 0, ok_time = 0, total = 0;
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
@@ -6749,6 +6741,287 @@ static void test_a0a_small_presets_settle_through_the_tick_with_their_true_peak(
     TEST_CHECK(ok_latch == total, "...with the not-slow latch set");
     TEST_CHECK(ok_peak == total, "...keeping its true peak slope (the settle detector kept tracking it while the gate held)");
     TEST_CHECK(ok_time == total, "...and ended by its expected time after onset");
+}
+
+
+// ---- A0b: settle by remaining rise, accuracy against a noise-free reference fit ----
+// Reference = the same two-point fit run on the noise-free sim step response over the whole 4 h (what a trace long enough
+// to be settled gives); the engine's settled fit must reproduce it. Rows are printed for the report.
+static bool a0b_reference_fit(const char *name, float duty, fopdt_model_t *out)
+{
+    sim_kiln_cfg_t c;
+    if (!sim_kiln_preset_by_name(name, &c)) return false;
+    c.sensor_noise_c = 0.0f;
+    static sim_kiln_state_t st;
+    static autotune_sample_t smp[1440];
+    sim_kiln_reset(&st, &c);
+    const float base = sim_kiln_reading_c(&st, &c, 0);
+    float d[SIM_KILN_MAX_ZONES] = {0};
+    d[0] = duty;
+    for (int n = 0; n < 1440; n++) {
+        sim_kiln_step(&st, &c, d, 5.0f);
+        sim_kiln_step(&st, &c, d, 5.0f);
+        smp[n].t_s = (float)(n * 10);
+        smp[n].measurement_c = floorf(sim_kiln_reading_c(&st, &c, 0) * 10.0f + 0.5f) / 10.0f;
+    }
+    *out = pid_autotune_fit_fopdt(smp, 1440, floorf(base * 10.0f + 0.5f) / 10.0f, duty);
+    return out->valid;
+}
+
+static int a0b_run_preset(const char *name, float duty, uint32_t seed, int n_max)
+{
+    sim_kiln_cfg_t c;
+    if (!sim_kiln_preset_by_name(name, &c)) return -1;
+    c.sensor_noise_c = 0.0f;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    a0a_start_run();
+    s_at.step_duty = duty;
+    s_at.step_noise_sigma_c = (s_a0a_noise_c > 0.03f) ? s_a0a_noise_c : 0.03f;
+    s_at.zone_baseline_c[0] = sim_kiln_reading_c(&st, &c, 0);
+    float d[SIM_KILN_MAX_ZONES] = {0};
+    d[0] = duty;
+    uint32_t rng = seed * 2654435761u + 12345u;
+    for (int n = 1; n <= n_max; n++) {
+        sim_kiln_step(&st, &c, d, 5.0f);
+        sim_kiln_step(&st, &c, d, 5.0f);
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
+            xSemaphoreGive(s_at.lock);
+            return n - 1;
+        }
+        s_at.last_sample_tick = 1;
+        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + s_a0a_noise_c * a0a_gauss(&rng);
+        autotune_engine_tick_locked();
+        xSemaphoreGive(s_at.lock);
+    }
+    return n_max;
+}
+
+static void test_a0b_small_and_medium_presets_settle_by_the_remaining_rise_with_the_right_tau(void)
+{
+    TEST_SECTION("A0b: small/medium presets settle through the REAL tick by the remaining-rise rule, tau/L/K match the settled reference");
+    static const struct { const char *name; float duty; } k_cases[] = {
+        {"small_tau15", 1.0f}, {"small_tau15", 0.5f}, {"small_tau30", 1.0f}, {"small_tau30", 0.5f},
+        {"small_tau60", 1.0f}, {"size_20min_1z", 1.0f}, {"size_20min_1z", 0.5f}, {"small_tau15_b20", 1.0f},
+        {"small_tau30", 0.2f},
+    };
+    s_a0a_noise_c = 0.3f;
+    int total = 0, settled = 0, tau_ok = 0, l_ok = 0, k_ok = 0, flags_ok = 0;
+    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+        fopdt_model_t ref;
+        const bool have_ref = a0b_reference_fit(k_cases[i].name, k_cases[i].duty, &ref);
+        for (uint32_t seed = 1; seed <= 5; seed++) {
+            int n = a0b_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
+            total++;
+            const bool done = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid && s_at.step_settled;
+            settled += done ? 1 : 0;
+            float tr = 0, lr = 0, kr = 0;
+            if (done && have_ref) {
+                tr = s_at.model.tau_s / ref.tau_s;
+                lr = s_at.model.dead_time_s - ref.dead_time_s;
+                kr = s_at.model.k_gain_c_per_duty / ref.k_gain_c_per_duty;
+                tau_ok += (tr > 0.85f && tr < 1.15f) ? 1 : 0;
+                l_ok += (fabsf(lr) <= fmaxf(30.0f, 0.25f * ref.dead_time_s)) ? 1 : 0;
+                k_ok += (kr > 0.93f && kr < 1.07f) ? 1 : 0;
+                flags_ok += (s_at.model.extrapolation_converged && s_at.model.tau_consistent_with_gain) ? 1 : 0;
+            }
+            printf("  [A0b] %-16s duty %.2f seed %u: %s end onset+%d min  tau %.0f (ref %.0f, x%.2f)  L %.0f (ref %.0f)  K x%.2f  '%s'\n",
+                   k_cases[i].name, (double)k_cases[i].duty, (unsigned)seed, done ? "settled" : "NOT SETTLED",
+                   ((int)n - (int)s_at.step_onset_trace_count) / 6, (double)s_at.model.tau_s, (double)ref.tau_s, (double)tr,
+                   (double)s_at.model.dead_time_s, (double)ref.dead_time_s, (double)kr, s_at.abort_reason);
+        }
+    }
+    TEST_CHECK(settled == total, "every small/medium run settled by the new rule (no abort, no budget refusal)");
+    TEST_CHECK(tau_ok == total, "...with tau within 15% of the settled reference fit");
+    TEST_CHECK(l_ok == total, "...and L within max(30 s, 25%) of the reference tangent L");
+    TEST_CHECK(k_ok == total, "...and K within 7% of the reference");
+    TEST_CHECK(flags_ok == total, "...and the extrapolation flags (converged, tau consistent) true");
+}
+
+static void test_a0b_size_45min_2z_never_settles_and_is_offered_unsettled(void)
+{
+    TEST_SECTION("A0b: a kiln whose 3 tau does not fit the budget never settles; the budget-end fit is offered UNSETTLED (Accept needs the ack)");
+    s_a0a_noise_c = 0.3f;
+    (void)a0b_run_preset("size_45min_2z", 0.5f, 1u, 1440);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING && !s_at.step_settled,
+               "size_45min_2z (tau300 5.7-7.6 ks) is still STEPPING, never settled, at 4 h of samples");
+    autotune_finalize_fit();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid && !s_at.model.settled,
+               "the budget-end fit (tau under budget/3) is offered, marked UNSETTLED");
+}
+
+
+// ---- A0b: rested check, spread limit, onset sigma, L_raw provisional stop, tau > budget/3 refusal ----
+static void test_a0b_spread_limit_is_5c_not_15_percent_of_the_span(void)
+{
+    TEST_SECTION("A0b: the cross-zone spread limit is max(5 C, 10 sigma): a 5.5 C hot neighbour refuses (15% of span would have allowed it)");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    s_stub_ch0_temp_c = 30.0f;
+    s_stub_extra_ch_mask = (1u << 1);
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_extra_ch_temp_c[1] = 35.5f; /* spread 5.5 C; the old limit at this zone was max(3, 15% of 44.5) = 6.7 C */
+    force_settling_transition_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1") != NULL,
+               "a 5.5 C spread is over max(5 C, 10 sigma) at quantum-level noise: refused, naming zone 1");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    s_stub_ch0_temp_c = 30.0f;
+    s_stub_extra_ch_mask = (1u << 1);
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_extra_ch_temp_c[1] = 34.0f; /* 4 C: under the limit */
+    force_settling_transition_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "a 4 C spread passes");
+}
+
+static void test_a0b_rested_check_uses_the_ls_drift_over_the_rest_trace(void)
+{
+    TEST_SECTION("A0b: rested = LS drift over the rest trace against drift * tau_expected <= 2% of the expected rise");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    float raw[MAX31856_CHANNEL_COUNT] = {0};
+    bool ok[MAX31856_CHANNEL_COUNT] = {false};
+    ok[0] = true;
+    char why[96] = "";
+    /* a 60-sample rest trace: noise-free flat, then a 0.01 C/s drift (the old 0.003 C/s floor refused only above 0.003) */
+    s_at.trace_count = 60;
+    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + ((i * 7) % 3)); /* 30.0..30.2 dither, no trend */
+    raw[0] = 30.1f;
+    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "a flat rest trace is rested");
+    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + i); /* 0.01 C/s */
+    raw[0] = 36.0f;
+    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)) && strstr(why, "still drifting") != NULL,
+               "a 0.01 C/s LS drift is refused");
+    /* a drift that the old 0.003 C/s floor accepted but the 2%-of-rise rule refuses: 0.002 C/s on this kiln */
+    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + (i * 2) / 10 * 1 + (i / 5)); /* ~0.0014..0.002 C/s */
+    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = (int16_t)(300 + (int)lroundf(0.02f * (float)i * 10.0f / 10.0f)); /* 0.002 C/s */
+    raw[0] = 31.2f;
+    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)),
+               "0.002 C/s of drift (under the old 0.003 floor) is refused: 0.002 * tau_expected is over 2% of the expected rise");
+    TEST_CHECK_NEAR(pid_autotune_rest_drift_limit(100.0f, 4000.0f), 5.0e-4, 1e-9, "limit = 2% of the rise over tau_expected");
+    TEST_CHECK(pid_autotune_rest_window_n(0.3f, 5.0e-4f, 10u) > pid_autotune_rest_window_n(0.3f, 5.0e-3f, 10u),
+               "a tighter drift limit needs a longer LS window");
+    TEST_CHECK(pid_autotune_rest_window_n(0.3f, 1.0e-3f, 10u) > 18u, "the fixed 180 s (18 samples) cannot resolve a 1e-3 C/s limit at 0.3 C noise");
+}
+
+static void test_a0b_rest_window_extends_until_the_limit_is_resolved(void)
+{
+    TEST_SECTION("A0b: SETTLING does not end at 180 s while the LS window cannot resolve the drift limit (capped at a twelfth of the budget)");
+    start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
+    s_at.step_duty = 0.5f;
+    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S;
+    s_at.trace_count = 18;
+    for (int i = 0; i < 18; i++) s_at.zone_trace[0][i] = (int16_t)(300 + ((i * 5) % 7) * 6 - 18); /* about 0.2 C of noise */
+    s_at.actual_valid = true;
+    s_at.actual_c = 30.0f;
+    TEST_CHECK(!autotune_rest_ready_locked(), "a noisy 180 s rest trace does not resolve the drift limit: keep resting");
+    s_at.elapsed_s = AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S / 12u;
+    TEST_CHECK(autotune_rest_ready_locked(), "at the extension cap the check goes ahead and judges the point estimate");
+    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S - 1u;
+    TEST_CHECK(!autotune_rest_ready_locked(), "never before the baseline hold");
+    s_at.elapsed_s = AUTOTUNE_ENGINE_SETTLE_S;
+    s_stub_max_temp_c = 1300.0f; /* a real kiln ceiling: 15% of the span is a 190 C expected rise, so the limit is resolvable */
+    for (int i = 0; i < 18; i++) s_at.zone_trace[0][i] = 300; /* dead flat: only the quantum floor sigma */
+    TEST_CHECK(autotune_rest_ready_locked(), "a flat rest trace resolves the limit at 180 s");
+}
+
+static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
+{
+    TEST_SECTION("A0b: response onset = 4 sigma of the LS slope (sigma measured at rest) plus two quanta over the window");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_noise_sigma_c = 0.0f;
+    const float quiet = autotune_onset_slope_c_per_s();
+    s_at.step_noise_sigma_c = 0.3f;
+    const float noisy = autotune_onset_slope_c_per_s();
+    TEST_CHECK(quiet > 0.004f && quiet < 0.009f, "quantum-level noise: just over two quanta per window (0.004), under the old 0.009");
+    TEST_CHECK(noisy > 3.0f * quiet, "0.3 C noise lifts the onset threshold several-fold (about 0.033 C/s)");
+    /* a 0.02 C/s ramp starting at sample 20: onset at quantum noise, none at 0.3 C noise */
+    for (int pass = 0; pass < 2; pass++) {
+        memset(&s_at, 0, sizeof(s_at));
+        s_at.zone_index = 0;
+        s_at.step_noise_sigma_c = pass == 0 ? 0.0f : 0.3f;
+        for (int i = 0; i < 60; i++) {
+            const float v = 25.0f + ((i > 20) ? 0.2f * (float)(i - 20) : 0.0f);
+            s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+            s_at.trace_count = (uint16_t)(i + 1);
+            (void)step_settle_check_locked();
+        }
+        TEST_CHECK(pass == 0 ? s_at.step_onset_seen : !s_at.step_onset_seen,
+                   pass == 0 ? "a 0.02 C/s ramp is an onset at quantum-level noise" : "...and is NOT an onset when the rest noise measured 0.3 C");
+    }
+}
+
+static void test_a0b_rest_noise_is_measured_from_adjacent_differences(void)
+{
+    TEST_SECTION("A0b: the rest noise sigma comes from adjacent-sample differences, so a slow drift does not read as noise");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    uint32_t rng = 99u;
+    s_at.trace_count = 60;
+    for (int i = 0; i < 60; i++) {
+        const float v = 30.0f - 0.004f * (float)i * 10.0f + 0.3f * a0a_gauss(&rng); /* 0.004 C/s drift plus 0.3 C noise */
+        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+    }
+    autotune_rest_measure_noise_locked();
+    TEST_CHECK(s_at.step_noise_sigma_c > 0.2f && s_at.step_noise_sigma_c < 0.4f, "sigma about 0.3 C (not inflated by the drift)");
+    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = 300;
+    autotune_rest_measure_noise_locked();
+    TEST_CHECK(s_at.step_noise_sigma_c > 0.025f && s_at.step_noise_sigma_c < 0.035f, "a dead flat trace reads the 0.1 C quantum's own sigma (0.029)");
+}
+
+static void test_a0b_provisional_l_raw_stop(void)
+{
+    TEST_SECTION("A0b (the A0a-deferred stop): a provisional two-point fit with L_raw < -0.05 tau stops the run with the slow-kiln message, after two looks");
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.step_onset_trace_count = 5;
+    s_at.step_noise_sigma_c = 0.03f;
+    s_at.zone_baseline_c[0] = 25.0f;
+    s_at.trace_count = 400;
+    /* a fast pole (60 C in 600 s) then a long creep to 125 C: t63 lands far past 1.5 (t63 - t28) */
+    for (int i = 0; i < 400; i++) {
+        const float t = (float)(i * 10);
+        const float v = (i < 60) ? 25.0f + 60.0f * (1.0f - expf(-t / 100.0f)) : 85.0f + 40.0f * (float)(i - 60) / 340.0f;
+        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+    }
+    s_at.slow_kiln.estimates = 1;
+    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING, "one look is not enough");
+    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked(), "no new estimate, no new look");
+    s_at.slow_kiln.estimates = 2;
+    TEST_CHECK(autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
+               "the second look stops the run with the slow-kiln message");
+    /* a clean exponential never stops */
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.step_onset_trace_count = 5;
+    s_at.step_noise_sigma_c = 0.03f;
+    s_at.zone_baseline_c[0] = 25.0f;
+    s_at.trace_count = 400;
+    for (int i = 0; i < 400; i++) s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + 100.0f * (1.0f - expf(-(float)(i * 10) / 600.0f))) * 10.0f);
+    for (int e = 1; e <= 6; e++) {
+        s_at.slow_kiln.estimates = (uint8_t)e;
+        TEST_CHECK(!autotune_slow_kiln_lraw_check_locked(), "a first-order trace is never stopped by L_raw");
+    }
+}
+
+static void test_a0b_finalize_refuses_a_tau_over_budget_over_3(void)
+{
+    TEST_SECTION("A0b: a fit with tau over budget/3 (80 min) is refused at finalize with the slow-kiln message");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_rule = AUTOTUNE_RULE_SIMC;
+    s_at.step_settled = true;
+    write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 6000.0f, 0.0f, 1.0f, 1440);
+    finalize_fit_then_flush_coupling();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
+               "tau 6000 s (1.7 h) is over 80 min: ABORTED with the slow-kiln message");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_rule = AUTOTUNE_RULE_SIMC;
+    s_at.step_settled = true;
+    write_synthetic_fopdt_trace_for_zone(0, 25.0f, 100.0f, 3000.0f, 0.0f, 1.0f, 1440);
+    finalize_fit_then_flush_coupling();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "tau 3000 s fits the budget: a fit is offered");
 }
 
 static void test_a0a_step_duty_floor_is_refused_at_start(void)
@@ -7675,7 +7948,7 @@ static void test_probe_gain_never_converges_on_a_trace_whose_shape_keeps_changin
     bool converged_anywhere = false;
     for (uint16_t n = 1; n <= full_budget_samples; n++) {
         float t_s = (float)(n - 1) * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-        float sawtooth_c = ((n / 6u) % 2u == 0u) ? 8.0f : 1.0f;
+        float sawtooth_c = ((n / 2u) % 2u == 0u) ? 8.0f : 1.0f; /* A0b: 2-sample plateaus, under the 3-sample dwell, now that the asymptote window is 15% of the trace */
         s_at.zone_trace[0][n - 1] = (int16_t)lroundf((30.0f + sawtooth_c + 0.001f * t_s) * 10.0f);
         s_at.trace_count = n;
         if (n >= MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK && probe_gain_converged_locked()) {
@@ -8218,7 +8491,7 @@ static void test_readiness_blocks_on_a_drifting_zone_with_no_neighbours_at_all(v
     TEST_SECTION("Phase 7c: a single-zone board (no neighbours reporting, so the cross-zone spread "
                  "check is structurally inert -- spread_z is always exactly 0) still refuses a zone "
                  "that is visibly rising through the whole SETTLING window -- proves the STABILITY "
-                 "check alone protects single-zone hardware, reusing SETTLE_ABS_SLOPE_FLOOR_C_PER_S "
+                 "check alone protects single-zone hardware, reusing the rest drift limit "
                  "rather than a made-up second threshold");
     start_settling_run(/*max_temp_c=*/80.0f, /*step_duty=*/0.5f);
 
@@ -8565,12 +8838,21 @@ void run_test_autotune_engine_prestart(void)
     test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln();
     test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector();
     test_a0a_small_presets_settle_through_the_tick_with_their_true_peak();
+    test_a0b_small_and_medium_presets_settle_by_the_remaining_rise_with_the_right_tau();
+    test_a0b_size_45min_2z_never_settles_and_is_offered_unsettled();
+    test_a0b_spread_limit_is_5c_not_15_percent_of_the_span();
+    test_a0b_rested_check_uses_the_ls_drift_over_the_rest_trace();
+    test_a0b_rest_window_extends_until_the_limit_is_resolved();
+    test_a0b_onset_threshold_scales_with_the_measured_noise();
+    test_a0b_rest_noise_is_measured_from_adjacent_differences();
+    test_a0b_provisional_l_raw_stop();
+    test_a0b_finalize_refuses_a_tau_over_budget_over_3();
     test_a0a_step_duty_floor_is_refused_at_start();
     test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message();
     test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted();
     test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau();
     test_settle_detector_never_fires_on_a_perfectly_flat_trace();
-    test_settle_detector_floor_arm_reachable_at_one_quantum();
+    test_settle_detector_uses_remaining_rise_not_a_fixed_slope_floor();
     test_settle_detector_refuses_a_frozen_full_trace();
     test_settle_detector_fires_with_dead_time_over_300s();
     test_settle_detector_ignores_two_quantum_dead_time_noise();

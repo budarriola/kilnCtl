@@ -510,7 +510,7 @@ static bool run_chain(const sim_scenario_t *sc, bool fuzzy_at, float *out_final_
         .k_gain_c_per_duty = sc->model_k_dc, .tau_s = sc->model_tau_s, .dead_time_s = sc->model_dead_time_s,
         .valid = true, .settled = true, .tau_consistent_with_gain = true, .extrapolation_converged = true,
     };
-    autotune_gains_t gains0 = pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    autotune_gains_t gains0 = pid_autotune_tune_simc_pid(&model, 0.0f);
     if (gains0.refusal != AUTOTUNE_REFUSAL_OK) {
         printf("SCENARIO_REFUSED %s %s: initial SIMC tune refused: %s\n", sc->id,
                fuzzy_at ? "A_FUZZY_AT" : "A_PID_AT", gains0.refusal_reason);

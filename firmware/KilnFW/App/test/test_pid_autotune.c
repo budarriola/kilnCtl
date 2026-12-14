@@ -4,6 +4,8 @@
 #include "test_common.h"
 #include "../drivers/control/pid_autotune.h"
 #include "sim_plant.h"
+#include "sim_kiln_presets.h"
+#include <math.h>
 #include <string.h>
 
 #define MAX_SAMPLES 4096
@@ -15,11 +17,13 @@
 static void run_test_pid_autotune_relay(void);
 static void run_test_pid_autotune_magnitude_aware_convergence(void);
 static void run_test_pid_autotune_relay_cycle_model(void);
+static void run_test_pid_autotune_a0b(void);
 
 void run_test_pid_autotune(void)
 {
     TEST_SECTION("pid_autotune");
     run_test_pid_autotune_relay_cycle_model();
+    run_test_pid_autotune_a0b();
 
     /* Pure first-order plant (no sensor delay/lag) so the fitted K/tau/L can
      * be checked against exact ground truth: tau_true = thermal_mass/loss,
@@ -62,7 +66,8 @@ void run_test_pid_autotune(void)
     TEST_CHECK(model.valid, "fit succeeds on a clean first-order step response");
     TEST_CHECK_NEAR(model.k_gain_c_per_duty, k_true, k_true * 0.02, "fitted K within 2% of sim's true gain");
     TEST_CHECK_NEAR(model.tau_s, tau_true, tau_true * 0.05, "fitted tau within 5% of sim's true time constant");
-    TEST_CHECK(model.dead_time_s < 20.0f, "fitted dead time near 0 for a plant with no real dead time");
+    TEST_CHECK(model.dead_time_s >= 60.0f && model.dead_time_s < 80.0f,
+               "fitted dead time sits on the 60 s L floor for a plant with no real dead time (A0b)");
     /* Item (4), round-3 review, positive case: a trace already at (near)
      * steady state has slope_end ~= 0, so the very first candidate is
      * already within EXTRAPOLATION_CONVERGE_EPS_C of raw_rise and the loop
@@ -289,7 +294,10 @@ void run_test_pid_autotune(void)
         float duty_step5 = 1.0f;
         float raw_rise5 = samples5[n5 - 1].measurement_c - baseline5_c;
         fopdt_model_t model5 = pid_autotune_fit_fopdt(samples5, n5, baseline5_c, duty_step5);
-        TEST_CHECK(model5.valid, "the defeat-case trace still fits (crossings are reached)");
+        /* A0b: a fast rise followed by a long creep has t63 far past 1.5 (t63 - t28)'s mirror: L_raw < -0.05 tau, the
+         * fast-pole shape a big kiln shows. It is refused outright now, which is stronger than the cap below. */
+        TEST_CHECK(!model5.valid && strstr(model5.invalid_reason, "L_raw") != NULL,
+                   "the defeat-case trace (fast rise, long creep) is refused for L_raw < -0.05 tau");
         if (model5.valid) {
             TEST_CHECK(model5.tau_s > 500.0f,
                       "sanity: this trace really does inflate tau into the hundreds-to-thousands of "
@@ -375,10 +383,10 @@ void run_test_pid_autotune(void)
         float ti_expect = m.tau_s;
         float ti_cap = 4.0f * (lambda + m.dead_time_s);
         if (ti_cap < ti_expect) ti_expect = ti_cap;
-        float td_expect = m.dead_time_s / 2.0f;
+        float td_expect = 0.0f; /* A0b: PI by default */
         TEST_CHECK_NEAR(g.kp, kc_expect, 1e-6, "SIMC Kp matches Kc formula");
         TEST_CHECK_NEAR(g.ki, kc_expect / ti_expect, 1e-6, "SIMC Ki == Kc/Ti (parallel-form conversion)");
-        TEST_CHECK_NEAR(g.kd, kc_expect * td_expect, 1e-6, "SIMC Kd == Kc*Td (parallel-form conversion)");
+        TEST_CHECK_NEAR(g.kd, kc_expect * td_expect, 1e-6, "SIMC Kd == 0: PI by default (A0b)");
     }
 
     /* An invalid model, or a non-SIMC rule (relay-test rules aren't
@@ -750,7 +758,7 @@ static void run_test_pid_autotune_magnitude_aware_convergence(void)
      * slope_end's sign survived the outlier. */
     {
         static autotune_sample_t window_samples[6];
-        float t0 = 500.0f; /* arbitrary offset -- LSQ is computed relative to the window's own mean t_s */
+        float t0 = 11.0f * dt_s; /* just after the 10-sample prefix, so L_raw stays sane; the offset is arbitrary otherwise -- LSQ is computed relative to the window's own mean t_s */
         float window_vals[6] = {100.0f, 120.0f, 140.0f, 160.0f, 180.0f, 95.0f};
         for (int i = 0; i < 6; i++) {
             window_samples[i].t_s = t0 + (float)i * dt_s;
@@ -1156,4 +1164,181 @@ static void run_test_pid_autotune_relay_cycle_model(void)
     TEST_CHECK(!relay_model_test_derive(&bad, (float)t0, 0, 0, &r, why, sizeof(why)) && strstr(why, "duty drift"),
                "relay cycle model: flat temperature with drifting delivered duty refused");
     TEST_CHECK(r.tau_s == 123.0f, "relay cycle model: refusals leave the output untouched");
+}
+
+/* ---- A0b: settle by remaining rise, L floor, L_raw refusal, PI default, on S1 traces ---- */
+static float a0b_gauss(uint32_t *st)
+{
+    float a = 0.0f;
+    for (int i = 0; i < 12; i++) {
+        *st = *st * 1664525u + 1013904223u;
+        a += (float)(*st >> 8) / 16777216.0f;
+    }
+    return a - 6.0f;
+}
+
+/* Packed trace of one sim preset under a constant duty on zone 0: 10 s samples of the reading plus noise, quantised to
+ * 0.1 C like the engine's trace. Returns the baseline (first reading, quantised). */
+#define A0B_N 1440
+static int16_t s_a0b_dc[A0B_N];
+static autotune_sample_t s_a0b_smp[A0B_N];
+static float a0b_trace(const char *name, float duty, float noise_c, uint32_t seed)
+{
+    sim_kiln_cfg_t c;
+    if (!sim_kiln_preset_by_name(name, &c)) return NAN;
+    c.sensor_noise_c = 0.0f;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    const float base = floorf(sim_kiln_reading_c(&st, &c, 0) * 10.0f + 0.5f) / 10.0f;
+    float d[SIM_KILN_MAX_ZONES] = {0};
+    d[0] = duty;
+    uint32_t rng = seed * 2654435761u + 12345u;
+    for (int n = 0; n < A0B_N; n++) {
+        sim_kiln_step(&st, &c, d, 5.0f);
+        sim_kiln_step(&st, &c, d, 5.0f);
+        const float v = sim_kiln_reading_c(&st, &c, 0) + noise_c * a0b_gauss(&rng);
+        s_a0b_dc[n] = (int16_t)lroundf(v * 10.0f);
+        s_a0b_smp[n].t_s = (float)(n * 10);
+        s_a0b_smp[n].measurement_c = (float)s_a0b_dc[n] / 10.0f;
+    }
+    return base;
+}
+
+/* Peak sensitivity of the PI loop C(s) G(s), G = K e^{-Ls}/(tau s + 1), over a log frequency sweep. */
+static float a0b_ms(const fopdt_model_t *m, const autotune_gains_t *g)
+{
+    float ms = 0.0f;
+    for (int i = 0; i < 2000; i++) {
+        const double w = (0.01 / (double)m->tau_s) * pow(1000.0 * (double)m->tau_s / (double)(m->dead_time_s + 1.0f), (double)i / 1999.0) * 1.0;
+        const double wl = w * (double)m->dead_time_s;
+        const double cr = (double)g->kp, ci = -(double)g->ki / w;               /* kp + ki/(jw) */
+        const double gr0 = (double)m->k_gain_c_per_duty * cos(wl), gi0 = -(double)m->k_gain_c_per_duty * sin(wl);
+        const double den = 1.0 + w * w * (double)m->tau_s * (double)m->tau_s;
+        const double gr = (gr0 + gi0 * w * (double)m->tau_s) / den, gi = (gi0 - gr0 * w * (double)m->tau_s) / den;
+        const double lr = cr * gr - ci * gi, li = cr * gi + ci * gr;
+        const double mag = sqrt((1.0 + lr) * (1.0 + lr) + li * li);
+        if (mag > 1e-9 && (float)(1.0 / mag) > ms) ms = (float)(1.0 / mag);
+    }
+    return ms;
+}
+
+static void run_test_pid_autotune_a0b(void)
+{
+    TEST_SECTION("pid_autotune A0b: settle by remaining rise, L floor and L_raw refusal, PI default");
+    TEST_CHECK_NEAR(pid_autotune_l_floor_s(10.0f), 60.0f, 1e-3, "L floor: 60 s at a 10 s sample");
+    TEST_CHECK_NEAR(pid_autotune_l_floor_s(40.0f), 80.0f, 1e-3, "L floor: two samples when that is longer than 60 s");
+
+    /* PI default: SIMC returns Kd = 0; the explicit PID arm keeps Td = L/2; no lambda = tau fallback for L <= 0. */
+    {
+        fopdt_model_t m = {.k_gain_c_per_duty = 400.0f, .tau_s = 1000.0f, .dead_time_s = 80.0f, .valid = true};
+        autotune_gains_t g = pid_autotune_tune_from_fopdt(&m, AUTOTUNE_RULE_SIMC, 0.0f);
+        TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_OK && g.kd == 0.0f && g.kp > 0.0f && g.ki > 0.0f, "SIMC default is PI: Kd == 0");
+        autotune_gains_t gp = pid_autotune_tune_simc_pid(&m, 0.0f);
+        TEST_CHECK_NEAR(gp.kd, gp.kp * 40.0f, 1e-6, "the explicit PID arm keeps Td = L/2");
+        m.dead_time_s = 0.0f;
+        g = pid_autotune_tune_from_fopdt(&m, AUTOTUNE_RULE_SIMC, 0.0f);
+        TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL && g.kp == 0.0f,
+                   "L = 0 is refused, never answered with lambda = tau");
+    }
+
+    /* settled_by_remaining on a clean exponential (K 100, tau 200 s): the rule needs elapsed >= 3 tau AND slope * tau
+     * under 2% of the rise over a window of max(20% tau, 10 min). */
+    {
+        static int16_t dc[300];
+        for (int i = 0; i < 300; i++) dc[i] = (int16_t)lroundf(10.0f * (25.0f + 100.0f * (1.0f - expf(-(float)(i * 10) / 200.0f))));
+        TEST_CHECK(!pid_autotune_settled_by_remaining(dc, 60, 10, INT16_MIN, 600.0f, 200.0f, 100.0f),
+                   "not settled at 3 tau: the window still sees the rise");
+        TEST_CHECK(!pid_autotune_settled_by_remaining(dc, 300, 10, INT16_MIN, 500.0f, 200.0f, 100.0f),
+                   "not settled before 3 tau elapsed, however flat the tail");
+        TEST_CHECK(pid_autotune_settled_by_remaining(dc, 300, 10, INT16_MIN, 3000.0f, 200.0f, 100.0f),
+                   "settled once past 3 tau with the tail under 2% of the rise");
+        TEST_CHECK(pid_autotune_settled_by_remaining(dc, 130, 10, INT16_MIN, 1300.0f, 200.0f, 100.0f),
+                   "settled at 6.5 tau on a 100 C rise (remaining about 0.7 C, under 2% = 2 C)");
+        TEST_CHECK(!pid_autotune_settled_by_remaining(dc, 130, 10, INT16_MIN, 1300.0f, 200.0f, 10.0f),
+                   "...and judged against the RISE: the same tail on a 10 C rise (limit 0.2 C) is not settled");
+        static int16_t ramp[300];
+        for (int i = 0; i < 300; i++) ramp[i] = (int16_t)lroundf(10.0f * (25.0f + 0.015f * (float)(i * 10)));
+        TEST_CHECK(!pid_autotune_settled_by_remaining(ramp, 300, 10, INT16_MIN, 3000.0f, 200.0f, 45.0f),
+                   "a constant-rate ramp is never settled");
+    }
+
+    /* Asymptote slope window = max(6, 15% of the trace): a 4 h trace of a 3 h kiln at 0.3 C noise. A 6-sample (50 s) LS slope
+     * has sigma 0.0072 C/s, which times a 3 h tau is tens of degrees of K error; the 15% window (216 samples) keeps it well
+     * under 5%. */
+    {
+        static autotune_sample_t smp[1440];
+        uint32_t rng = 777u;
+        for (int i = 0; i < 1440; i++) {
+            smp[i].t_s = (float)(i * 10);
+            smp[i].measurement_c = floorf((25.0f + 100.0f * (1.0f - expf(-(float)(i * 10) / 10800.0f)) + 0.3f * a0b_gauss(&rng)) * 10.0f + 0.5f) / 10.0f;
+        }
+        fopdt_model_t m = pid_autotune_fit_fopdt(smp, 1440, 25.0f, 1.0f);
+        TEST_CHECK(m.valid, "long noisy 3 h-tau trace fits");
+        TEST_CHECK_NEAR(m.k_gain_c_per_duty / 100.0f, 1.0, 0.06, "K within 6% of truth with the 15%-of-trace asymptote window");
+        TEST_CHECK_NEAR(m.tau_s / 10800.0f, 1.0, 0.15, "tau within 15% of truth");
+        printf("  [A0b long] K %.1f tau %.0f L %.0f (true 100 / 10800 / 0)\n", (double)m.k_gain_c_per_duty, (double)m.tau_s, (double)m.dead_time_s);
+    }
+
+    /* Big presets (S1, 0.3 C noise): no truncation point of the trace may end settled with all flags true. */
+    {
+        static const char *k_big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+                                      "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top",
+                                      "big_uneven_power70", "big_top_loss_x1p5", "big_dead_time_x2", "big_load_1x",
+                                      "big_load_1p5x", "big_load_3x"};
+        int bad = 0, points = 0, valid_fits = 0;
+        for (size_t b = 0; b < sizeof(k_big) / sizeof(k_big[0]); b++) {
+            for (uint32_t seed = 1; seed <= 2; seed++) {
+                const float base = a0b_trace(k_big[b], 0.5f, 0.3f, seed);
+                if (!(base == base)) continue;
+                for (int n = 90; n <= A0B_N; n += 45) {
+                    fopdt_model_t fit = pid_autotune_fit_fopdt(s_a0b_smp, n, base, 0.5f);
+                    points++;
+                    if (!fit.valid) continue;
+                    valid_fits++;
+                    const bool flags = fit.extrapolation_converged && fit.tau_consistent_with_gain;
+                    const bool in_budget = fit.tau_s <= pid_autotune_slow_kiln_threshold_s(4.0f * 3600.0f);
+                    if (flags && in_budget &&
+                        pid_autotune_settled_by_remaining(s_a0b_dc, (uint32_t)n, 10, INT16_MIN, (float)(n * 10), fit.tau_s,
+                                                          fabsf(fit.rise_inf_c))) {
+                        bad++;
+                        printf("  [A0b big] %s seed %u settled at n=%d: tau %.0f L %.0f K %.0f\n", k_big[b], (unsigned)seed, n,
+                               (double)fit.tau_s, (double)fit.dead_time_s, (double)fit.k_gain_c_per_duty);
+                    }
+                }
+            }
+        }
+        printf("  [A0b big] %d truncation points, %d valid fits, %d ended settled with all flags true\n", points, valid_fits, bad);
+        TEST_CHECK(points > 0 && bad == 0, "no big preset ends settled with all flags true (any truncation point)");
+    }
+
+    /* Small kilns still tune: the settled fit matches the whole-trace fit, and SIMC PI on it has Ms <= 1.7 against the fit. */
+    {
+        static const struct { const char *name; float duty; } k_small[] = {
+            {"small_tau15", 1.0f}, {"small_tau30", 1.0f}, {"small_tau60", 1.0f}, {"size_20min_1z", 1.0f}};
+        for (size_t i = 0; i < sizeof(k_small) / sizeof(k_small[0]); i++) {
+            const float base = a0b_trace(k_small[i].name, k_small[i].duty, 0.3f, 1u);
+            fopdt_model_t ref = pid_autotune_fit_fopdt(s_a0b_smp, A0B_N, base, k_small[i].duty);
+            int settled_n = 0;
+            fopdt_model_t fit = {0};
+            for (int n = 90; n <= A0B_N && !settled_n; n++) {
+                fit = pid_autotune_fit_fopdt(s_a0b_smp, n, base, k_small[i].duty);
+                if (fit.valid && pid_autotune_settled_by_remaining(s_a0b_dc, (uint32_t)n, 10, INT16_MIN, (float)(n * 10), fit.tau_s,
+                                                                   fabsf(fit.rise_inf_c))) {
+                    settled_n = n;
+                }
+            }
+            TEST_CHECK(ref.valid && settled_n > 0, "small preset: settles by the rule within 4 h");
+            if (!(ref.valid && settled_n > 0)) continue;
+            printf("  [A0b small] %s settled at %d min: tau %.0f (ref %.0f) L %.0f (ref %.0f) K %.1f (ref %.1f)\n", k_small[i].name,
+                   settled_n / 6, (double)fit.tau_s, (double)ref.tau_s, (double)fit.dead_time_s, (double)ref.dead_time_s,
+                   (double)fit.k_gain_c_per_duty, (double)ref.k_gain_c_per_duty);
+            TEST_CHECK_NEAR(fit.tau_s / ref.tau_s, 1.0, 0.10, "small preset: settled tau within 10% of the whole-trace fit");
+            TEST_CHECK_NEAR(fit.k_gain_c_per_duty / ref.k_gain_c_per_duty, 1.0, 0.05, "small preset: settled K within 5%");
+            autotune_gains_t g = pid_autotune_tune_from_fopdt(&fit, AUTOTUNE_RULE_SIMC, 0.0f);
+            TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_OK, "small preset: SIMC accepts the fit");
+            const float ms = a0b_ms(&fit, &g);
+            printf("  [A0b small] %s Ms %.2f\n", k_small[i].name, (double)ms);
+            TEST_CHECK(ms > 0.0f && ms <= 1.7f, "small preset: Ms of the SIMC PI gains on the fit is at most 1.7");
+        }
+    }
 }

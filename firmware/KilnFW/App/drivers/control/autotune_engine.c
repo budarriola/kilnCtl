@@ -664,13 +664,21 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * target mode's probe->identify re-settle), regardless of how far
          * elapsed_s still has to go. */
         if (!s_at.readiness_start_captured) {
+            s_at.last_sample_tick = now;
+            s_at.trace_count = 0; /* A0b: the rest window is recorded into the trace, which restarts at the step */
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
                 s_at.readiness_start_valid[z] = ok_by_zone[z];
                 s_at.readiness_start_c[z] = ok_by_zone[z] ? zones_config_apply_cal(z, raw_by_zone[z]) : 0.0f;
             }
             s_at.readiness_start_captured = true;
         }
-        if (s_at.elapsed_s >= AUTOTUNE_ENGINE_SETTLE_S) {
+        if (at_ticks_to_s(now - s_at.last_sample_tick) >= AUTOTUNE_ENGINE_SAMPLE_PERIOD_S) {
+            /* A0b: the rest window is sampled like the step so its LS slope and noise can be measured. */
+            s_at.last_sample_tick = now;
+            if (s_at.actual_valid) record_trace_sample(raw_by_zone, ok_by_zone);
+        }
+        if (autotune_rest_ready_locked()) {
+            autotune_rest_measure_noise_locked(); /* before the trace restarts: the rest sigma sizes onset/spread */
             /* Ambient reference for step_ambient_c / autotune_finalize_fit()'s
              * physical-plausibility check further down -- NOT used by the
              * readiness check just below any more (see check_thermal_
@@ -701,7 +709,6 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.last_sample_tick = now;
             s_at.trace_count = 0;
             s_at.step_peak_slope_c_per_s = 0.0f;
-            s_at.step_peak_slope_at_s = 0u;
             s_at.step_settled = false;
             s_at.step_onset_seen = false;
             s_at.step_onset_trace_count = 0u;

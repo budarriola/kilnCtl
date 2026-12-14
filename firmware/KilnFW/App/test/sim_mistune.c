@@ -28,5 +28,5 @@ autotune_gains_t sim_mistune_tune(float true_k_c_per_duty, float true_tau_s, flo
     model.dead_time_s = true_l_s * f.mismatch_l;
     model.valid = true;
 
-    return pid_autotune_tune_from_fopdt(&model, AUTOTUNE_RULE_SIMC, 0.0f);
+    return pid_autotune_tune_simc_pid(&model, 0.0f);
 }

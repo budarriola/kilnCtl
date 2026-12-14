@@ -95,6 +95,12 @@ void autotune_finalize_fit(void)
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }
+    /* A0b: a time constant over budget/3 cannot be identified inside the phase budget (3 tau must fit): the same
+     * slow-kiln refusal the estimator uses, never a fit. */
+    if (s_at.model.tau_s > autotune_slow_kiln_threshold_s()) {
+        autotune_abort_slow_kiln_locked(s_at.model.tau_s);
+        return;
+    }
     /* Review finding: "no post-hoc check that the identification step
      * landed anywhere near target_c, and status exposes no achieved-vs-
      * requested value." target_achieved_c is what THIS fit says the step
@@ -641,6 +647,32 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
     return true;
 }
 
+/* A0b (the A0a-deferred stop): at each new tau estimate, a provisional two-point fit of the trace so far. L_raw
+ * (t63 - tau) under -0.05 tau means a fast pole in front of a slow one, which is what a big kiln's fast path
+ * looks like: stop with the slow-kiln message. Needs a rise past the spread limit (max(5 C, 10 sigma)) so
+ * noise cannot make the shape, and two looks in a row so one noisy estimate cannot stop a small kiln. Only in
+ * the identify/duty step; the probe is left to its own tau test. */
+AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_lraw_check_locked(void)
+{
+    slow_kiln_state_t *st = &s_at.slow_kiln;
+    if (!s_at.step_onset_seen || (s_at.target_mode && s_at.probe_phase) || st->estimates == st->lraw_eval_est) {
+        return false;
+    }
+    st->lraw_eval_est = st->estimates;
+    pid_autotune_prov_t prov;
+    if (!pid_autotune_provisional(s_at.zone_trace[s_at.zone_index], s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+                                  AUTOTUNE_TRACE_TEMP_INVALID, s_at.zone_baseline_c[s_at.zone_index], &prov) ||
+        !(prov.rise_c >= pid_autotune_spread_limit_c(s_at.step_noise_sigma_c)) ||
+        !(prov.l_raw_s < AUTOTUNE_L_RAW_MIN_FRAC * prov.tau_s)) {
+        st->lraw_hits = 0u;
+        return false;
+    }
+    if (st->lraw_hits < UINT8_MAX) st->lraw_hits++;
+    if (st->lraw_hits < 2u) return false;
+    autotune_abort_slow_kiln_locked(prov.tau_s);
+    return true;
+}
+
 /* Per recorded STEPPING sample (STEP method). Slow-kiln stop from the tau estimator, then, in target
  * mode's identify phase, the 75% checkpoint: a fresh local estimate gives the CONSERVATIVE lower bound of
  * T_inf = T + slope * tau; the step ends only when even that exceeds target + margin. The checkpoint
@@ -654,6 +686,9 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
                                       AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
                                       autotune_slow_kiln_threshold_s())) {
         autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_report_s);
+        return true;
+    }
+    if (autotune_slow_kiln_lraw_check_locked()) {
         return true;
     }
     if (s_at.target_mode && !s_at.probe_phase && !s_at.step_checkpoint_done && s_at.actual_valid &&
@@ -903,6 +938,56 @@ void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone)
     s_at.trace_count++;
 }
 
+/* A0b: onset = the windowed slope clears 4 sigma of the LS slope at the window used (sigma = the TC noise
+ * measured on the rest window, floored at the 0.1 C quantum) plus two quanta over the window span. */
+AUTOTUNE_STEP_NOINLINE float autotune_onset_slope_c_per_s(void)
+{
+    const float quant_sigma = 0.1f / 3.4641016f;
+    float sigma = s_at.step_noise_sigma_c;
+    if (!(sigma > quant_sigma)) sigma = quant_sigma;
+    return pid_autotune_onset_slope(sigma, PEAK_SLOPE_WINDOW_SAMPLES, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+}
+
+/* Time since the step, taken from the trace itself (sample count x period): the settle test must not depend on the tick
+ * clock, which the host harness freezes. */
+static float autotune_trace_elapsed_s(void)
+{
+    return (float)s_at.trace_count * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
+}
+
+/* A0b settle: elapsed >= 3 tau_fit and (LS slope over max(20% tau_fit, 10 min)) * tau_fit <= 2% of the rise,
+ * tau_fit from the real asymptote-corrected fit. A cheap packed-trace prefilter (two-point tau, twice the
+ * remaining-rise bound) keeps the heap fit off most samples. A fit with tau_fit above budget/3 never settles:
+ * finalize refuses it as a slow kiln. */
+AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
+{
+    autotune_sample_t *scratch = autotune_unpack_zone_trace(s_at.zone_index, s_at.trace_count);
+    if (!scratch) return false; /* OOM: not settled, the budget remains the backstop */
+    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, s_at.trace_count, s_at.zone_baseline_c[s_at.zone_index],
+                                               s_at.step_duty);
+    free(scratch);
+    if (!fit.valid) return false;
+    return pid_autotune_settled_by_remaining(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
+                                             AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
+                                             autotune_trace_elapsed_s(), fit.tau_s, fabsf(fit.rise_inf_c));
+}
+
+AUTOTUNE_STEP_NOINLINE bool autotune_settle_by_remaining_locked(void)
+{
+    pid_autotune_prov_t prov;
+    const int16_t *dc = s_at.zone_trace[s_at.zone_index];
+    if (!pid_autotune_provisional(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
+                                  s_at.zone_baseline_c[s_at.zone_index], &prov)) {
+        return false;
+    }
+    if (!pid_autotune_settled_by_remaining(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+                                           AUTOTUNE_TRACE_TEMP_INVALID, autotune_trace_elapsed_s(), prov.tau_s,
+                                           prov.rise_c * 2.0f)) {
+        return false;
+    }
+    return autotune_settle_confirm_fit_locked();
+}
+
 /* (A) Peak-slope tracking + the honest settle check, run once per newly-
  * recorded STEPPING sample (s_at.trace_count-1 is that sample's index,
  * s_at.elapsed_s its stepping-relative time). Factored out of
@@ -970,7 +1055,7 @@ bool step_settle_check_locked(void)
              * all of them -- it only changes behavior for a falling
              * response, which was never a genuine step-response case this
              * detector was built to recognize. */
-            if (!s_at.step_onset_seen && slope > RESPONSE_ONSET_SLOPE_C_PER_S) {
+            if (!s_at.step_onset_seen && slope > autotune_onset_slope_c_per_s()) {
                 s_at.step_onset_seen = true;
                 s_at.step_onset_trace_count = s_at.trace_count;
             }
@@ -978,50 +1063,64 @@ bool step_settle_check_locked(void)
                 s_at.trace_count <= (uint32_t)s_at.step_onset_trace_count + PEAK_SLOPE_SEARCH_SAMPLES &&
                 aslope > s_at.step_peak_slope_c_per_s) {
                 s_at.step_peak_slope_c_per_s = aslope;
-                s_at.step_peak_slope_at_s = s_at.elapsed_s;
             }
         }
     }
 
-    /* Item (9), a latent defect found in review: once trace_count reaches
-     * AUTOTUNE_ENGINE_MAX_SAMPLES, record_trace_sample() stops appending
-     * (buffer full) but this function would otherwise keep re-reading the
-     * SAME frozen trailing SETTLE_CHECK_SAMPLES window every subsequent
-     * tick -- recent_slope goes to exactly 0 (no new data, not genuine
-     * settling) and the detector would fire true on a trace that may still
-     * have been climbing the instant it got truncated. Today the 4h
-     * max-duration backstop happens to win the race first for every current
-     * constant combination, but that is a coincidence of timing, not a
-     * guarantee -- explicit here so a future change to AUTOTUNE_ENGINE_
-     * SAMPLE_PERIOD_S or AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S cannot
-     * silently reopen this. A full trace is handed to the max-duration path
-     * instead (return false -> autotune_finalize_fit() is reached via the elapsed_s
-     * check in the caller, which correctly marks step_settled=false). */
+    /* Item (9): a full trace stops appending; never call that settled (the budget path finalizes it). */
     if (s_at.trace_count >= AUTOTUNE_ENGINE_MAX_SAMPLES) {
         return false;
     }
-    if (s_at.trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK || s_at.trace_count < SETTLE_CHECK_SAMPLES ||
-        s_at.step_peak_slope_c_per_s <= SETTLE_ABS_SLOPE_FLOOR_C_PER_S) {
+    /* A0b: settle by remaining rise (see autotune_settle_by_remaining_locked). While the A0a latch holds the
+     * verdict is ignored by the caller anyway, so the fit is not even attempted. */
+    if (!s_at.step_onset_seen || s_at.trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK ||
+        autotune_slow_kiln_hold_locked()) {
         return false;
     }
-    int16_t dc_first = s_at.zone_trace[s_at.zone_index][s_at.trace_count - SETTLE_CHECK_SAMPLES];
-    int16_t dc_last = s_at.zone_trace[s_at.zone_index][s_at.trace_count - 1];
-    if (dc_first == AUTOTUNE_TRACE_TEMP_INVALID || dc_last == AUTOTUNE_TRACE_TEMP_INVALID) {
-        return false;
-    }
-    float v_first = (float)dc_first / 10.0f;
-    float v_last = (float)dc_last / 10.0f;
-    float window_s = (float)((SETTLE_CHECK_SAMPLES - 1) * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
-    float recent_slope = fabsf((v_last - v_first) / window_s);
+    return autotune_settle_by_remaining_locked();
+}
 
-    /* The single settle criterion: recent slope has decayed to a small
-     * fraction of this run's (early-region, filtered) peak, or is itself
-     * below the absolute noise floor -- a plant that has genuinely stopped
-     * moving. See this function's header comment for why the "elapsed time
-     * >= N*tau" criterion this used to also require was removed rather than
-     * kept as decoration: it was algebraically implied by this one. */
-    return (recent_slope <= SETTLE_RELATIVE_SLOPE_FRAC * s_at.step_peak_slope_c_per_s) ||
-           (recent_slope <= SETTLE_ABS_SLOPE_FLOOR_C_PER_S);
+/* A0b rested check. Drift limit for zone z: drift * tau_expected <= 2% of the expected rise. tau_expected and the
+ * expected rise come from the zone's stored model (K * duty), else from the run (probe K) and the slow-kiln
+ * threshold / 1.2 (the largest tau the latch lets through); never under the minimum rise. */
+AUTOTUNE_STEP_NOINLINE static float autotune_rest_drift_limit_z(uint8_t z, float baseline_c)
+{
+    float k = 0.0f, tau = 0.0f, l = 0.0f;
+    float tau_exp = autotune_slow_kiln_threshold_s() / 1.2f;
+    float rise_exp = 0.0f;
+    float max_temp_z = 0.0f, min_temp_z = -20.0f;
+    zones_config_get_temp_limits(z, &max_temp_z, &min_temp_z);
+    if (zones_config_get_model(z, &k, &tau, &l) && tau > 0.0f && k > 0.0f) {
+        tau_exp = tau;
+        rise_exp = k * s_at.step_duty;
+    } else if (s_at.probe_k_rough > 0.0f) {
+        rise_exp = s_at.probe_k_rough * s_at.step_duty;
+    }
+    const float min_rise = autotune_min_rise_c(baseline_c, max_temp_z, s_at.probe_k_rough);
+    if (!(rise_exp > min_rise)) rise_exp = min_rise;
+    return pid_autotune_rest_drift_limit(rise_exp, tau_exp);
+}
+
+/* SETTLING ends once at least AUTOTUNE_ENGINE_SETTLE_S has passed AND the rest trace is long enough for its LS
+ * slope to resolve the tested zone's drift limit (slope sigma <= limit / 3, sigma measured on the trace), or the
+ * extension cap (a twelfth of the phase budget) is reached; the check then judges the point estimate. */
+AUTOTUNE_STEP_NOINLINE bool autotune_rest_ready_locked(void)
+{
+    if (s_at.elapsed_s < AUTOTUNE_ENGINE_SETTLE_S) return false;
+    const uint32_t n = s_at.trace_count;
+    if (n < 6u) return true; /* no rest trace (direct test drives): the fixed window stands */
+    const int16_t *dc = s_at.zone_trace[s_at.zone_index];
+    const float limit = autotune_rest_drift_limit_z(s_at.zone_index, s_at.actual_valid ? s_at.actual_c : 0.0f);
+    const float sigma = pid_autotune_residual_sigma(dc, n, AUTOTUNE_TRACE_TEMP_INVALID);
+    const uint32_t need = pid_autotune_rest_window_n(sigma, limit, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+    if (need == 0u || n >= need) return true;
+    return s_at.elapsed_s >= (AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S / 12u);
+}
+
+void autotune_rest_measure_noise_locked(void)
+{
+    s_at.step_noise_sigma_c = pid_autotune_residual_sigma(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
+                                                          AUTOTUNE_TRACE_TEMP_INVALID);
 }
 
 /* Target-mode PHASE 1 (probe) self-termination -- see AUTOTUNE_PROBE_GAIN_
@@ -1211,14 +1310,26 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
         }
         float baseline_z_c = zones_config_apply_cal(z, raw_by_zone[z]);
 
-        /* (1) STABILITY -- primary, no sensor-geometry dependency. */
-        if (s_at.readiness_start_valid[z]) {
-            float slope_z = (baseline_z_c - s_at.readiness_start_c[z]) / (float)AUTOTUNE_ENGINE_SETTLE_S;
-            if (fabsf(slope_z) > SETTLE_ABS_SLOPE_FLOOR_C_PER_S) {
+        /* (1) STABILITY -- primary, no sensor-geometry dependency. A0b: the LS slope over the whole rest trace
+         * (the window the rest phase sized to resolve the limit), judged against the drift limit
+         * drift * tau_expected <= 2% of the expected rise. Without a rest trace (direct test drives) the old
+         * start/end two-point slope over the fixed window stands, against the same limit. */
+        {
+            float slope_z = 0.0f;
+            bool have_slope = false;
+            if (s_at.trace_count >= 6u) {
+                have_slope = pid_autotune_ls_slope(s_at.zone_trace[z], s_at.trace_count, s_at.trace_count,
+                                                   AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
+                                                   &slope_z);
+            }
+            if (!have_slope && s_at.readiness_start_valid[z]) {
+                slope_z = (baseline_z_c - s_at.readiness_start_c[z]) / (float)AUTOTUNE_ENGINE_SETTLE_S;
+                have_slope = true;
+            }
+            if (have_slope && fabsf(slope_z) > autotune_rest_drift_limit_z(z, baseline_z_c)) {
                 if (reason) {
-                    snprintf(reason, reason_cap,
-                             "zone %u is still drifting %.4fC/s (above %.4fC/s) -- not settled yet",
-                             (unsigned)z, (double)slope_z, (double)SETTLE_ABS_SLOPE_FLOOR_C_PER_S);
+                    snprintf(reason, reason_cap, "zone %u is still drifting %.4fC/s -- not settled yet", (unsigned)z,
+                             (double)slope_z);
                 }
                 return false;
             }
@@ -1234,7 +1345,10 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
              * the zone under test's own measured plant. 0.0f falls back to
              * the original unscaled constants (see autotune_min_rise_c()'s
              * own comment). */
-            float min_rise_z = autotune_min_rise_c(baseline_z_c, max_temp_z, 0.0f);
+            (void)max_temp_z;
+            (void)min_temp_z;
+            /* A0b: the spread limit is max(5 C, 10 sigma) of the measured rest noise, not 15% of the span. */
+            float min_rise_z = pid_autotune_spread_limit_c(s_at.step_noise_sigma_c);
             float spread_z = baseline_z_c - min_baseline_c;
             if (spread_z > min_rise_z) {
                 /* ONE unbounded runtime float substitution (spread_z), not
