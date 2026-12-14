@@ -112,16 +112,260 @@ void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *o
     float kp = 1.0f / (0.1f * span);
     float range = PID_FUNCTIONAL_RANGE_C;
     if (v == SFE_BOOT_HIGH_KP) kp = 1.0f / PID_FUNCTIONAL_RANGE_C; // full duty at the range edge
-    if (v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_RESEED_KP50) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
+    if (v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_RESEED_KP50 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
     if (v == SFE_BOOT_WIDE_KP25) kp = 1.0f / 25.0f;
-    if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25) range = 10.0f * span;          // integral never cleared by the range gate
+    if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) range = 10.0f * span;          // integral never cleared by the range gate
     out->pid = (pid_cfg_t){ .kp = kp, .ki = kp / 3600.0f, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f,
                             .pid_range_c = range };
+}
+
+void sfe_bootstrap_apply(sfe_cfg_t *cfg, float max_temp_c, sfe_boot_variant_t v)
+{
+    for (int i = 0; i < cfg->plant.zone_count && i < SFE_MAX_ZONES; i++) sfe_bootstrap_zone_ex(max_temp_c, v, &cfg->zone[i]);
+    cfg->reseed_on_range_reentry = (v == SFE_BOOT_RESEED || v == SFE_BOOT_RESEED_KP50);
+    memset(&cfg->adapt, 0, sizeof(cfg->adapt));
+    if (v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) {
+        sfe_adapt_defaults(&cfg->adapt);
+        cfg->adapt.flags = SFE_AD_TANGENT | SFE_AD_UNWIND;
+        cfg->adapt.horizon_s = (v == SFE_BOOT_ADAPT) ? 300.0f : 450.0f;
+        cfg->adapt.unwind_frac = (v == SFE_BOOT_ADAPT) ? 1.0f : 0.3f;
+    }
 }
 
 void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out)
 {
     sfe_bootstrap_zone_ex(max_temp_c, SFE_BOOT_DEFAULT, out);
+}
+
+// ---- online gain adaptation (sfe_adapt_t) --------------------------------------------------------------------
+void sfe_adapt_defaults(sfe_adapt_t *a)
+{
+    memset(a, 0, sizeof(*a));
+    a->horizon_s = 300.0f;
+    a->ti_s = 3600.0f;
+    a->up_step_max = 1.5f;
+    a->lag_c = 10.0f; a->lag_min_s = 1200.0f; a->lag_step = 1.25f;
+    a->osc_pp_c = 6.0f; a->osc_kp_cut = 0.6f; a->osc_ti_grow = 1.3f;
+    a->rate_limit_c_per_min = 33.3f; a->rate_margin = 0.8f;
+    a->kick_duty = 0.2f; a->kick_rise_c = 6.0f; a->unwind_frac = 1.0f;
+}
+
+#define AD_BLK_S 60.0f
+#define AD_NB 64
+#define AD_L 5
+#define AD_NS 40
+typedef struct {
+    double acc_q, acc_u, acc_e, acc_du;
+    int    acc_n;
+    bool   acc_bad;
+    float  m[AD_NB], u[AD_NB], e[AD_NB];
+    bool   bad[AD_NB];
+    long   nb;
+    float  su[AD_NS], sr[AD_NS];
+    int    ns, ns_head;
+    double o_ruu, o_ru;
+    long   o_n;
+    float  k_est, k_tan;
+    bool   tan_done, first_up_set;
+    bool   kick_on, kick_seen_lo, first_assign;
+    float  kick_q0, kick_on_s, kick_on_s_lo, kick_t_s, kick_lo_rise;
+    float  kp_start, kp_min, kp_max, kp, ti;
+    float  osc_scale, ti_scale, boost_scale;
+    long   last_cut_nb, lag_blocks;
+    float  clamp, clamp_cooldown_s;
+    float  qh[8];
+    int    qn;
+} adapt_t;
+
+static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z)
+{
+    memset(a, 0, sizeof(*a));
+    a->kp_start = (c->kp_start > 0.0f) ? c->kp_start : z->pid_cfg.kp;
+    a->kp_min = (c->kp_min > 0.0f) ? c->kp_min : a->kp_start / 30.0f;
+    a->kp_max = (c->kp_max > 0.0f) ? c->kp_max : a->kp_start;
+    a->ti = c->ti_s;
+    a->kp = a->kp_start;
+    a->osc_scale = a->ti_scale = a->boost_scale = 1.0f;
+    a->clamp = 1.0f;
+    a->last_cut_nb = -1000;
+    a->kick_on = (c->flags & SFE_AD_KICK) != 0;
+    a->first_assign = a->kick_on;
+    z->pid_cfg.kp = a->kp;
+    z->pid_cfg.ki = a->kp / a->ti;
+}
+
+static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, uint8_t i, float wall_s, sfe_result_t *out)
+{
+    float target = a->kp_start;
+    if (a->k_est > 0.0f && (c->flags & (SFE_AD_TANGENT | SFE_AD_RUNNING))) target = 1.0f / (a->k_est * c->horizon_s);
+    {
+        // The lag boost is a restoring term only: it can bring Kp back up to what the k' estimate says is safe
+        // (never above it, and not at all before k' is known: the fixed start gain is the only value known safe).
+        float boost = (a->k_est > 0.0f) ? a->boost_scale : 1.0f;
+        float base = target;
+        target *= boost * a->osc_scale;
+        if (a->k_est > 0.0f && target > 1.5f * base) target = 1.5f * base;   // measured bound, see plan sec 11
+    }
+    if (target > a->kp_max) target = a->kp_max;
+    if (target < a->kp_min) target = a->kp_min;
+    if (!a->first_assign && target > a->kp * c->up_step_max) target = a->kp * c->up_step_max;  /* sfe_run rejects up_step_max < 1 */
+    a->first_assign = false;
+    float ti = c->ti_s * a->ti_scale;
+    if (fabsf(target / a->kp - 1.0f) < 0.05f && fabsf(ti / a->ti - 1.0f) < 0.05f) return;
+    if (target > a->kp && !a->first_up_set) { a->first_up_set = true; out->adapt_kp_first_up_s[i] = wall_s; }
+    a->kp = target;
+    a->ti = ti;
+    z->pid_cfg.kp = a->kp;
+    z->pid_cfg.ki = a->kp / a->ti;
+    out->adapt_kp_changes++;
+    seed_bumpless_with_ff(z, i, z->duty);
+}
+
+static void adapt_block_close(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, uint8_t i, float ambient_c, float wall_s, sfe_result_t *out)
+{
+    const long j = a->nb % AD_NB;
+    const bool sat = (a->acc_du / a->acc_n) >= 0.98;
+    a->m[j] = (float)(a->acc_q / a->acc_n);
+    a->u[j] = (float)(a->acc_u / a->acc_n);
+    a->e[j] = (float)(a->acc_e / a->acc_n);
+    a->bad[j] = a->acc_bad || sat;
+    if (sat && a->e[j] < -10.0f) out->adapt_power_limited_ticks += (long)(AD_BLK_S);
+    a->acc_q = a->acc_u = a->acc_e = a->acc_du = 0.0; a->acc_n = 0; a->acc_bad = false;
+    a->nb++;
+
+    if (a->nb > AD_L) {
+        const long jo = (a->nb - 1 - AD_L) % AD_NB;
+        const float r = (a->m[j] - a->m[jo]) / (AD_L * AD_BLK_S);
+        float ubar = 0.0f;
+        bool any_bad = false;
+        for (int k = 0; k <= AD_L; k++) {
+            long jk = (a->nb - 1 - k) % AD_NB;
+            if (a->bad[jk]) any_bad = true;
+            if (k < AD_L) ubar += a->u[jk];
+        }
+        ubar /= (float)AD_L;
+        if (!any_bad && ubar > 0.004f) {
+            if (a->m[j] - ambient_c < 100.0f) { a->o_ruu += (double)ubar * ubar; a->o_ru += (double)ubar * r; a->o_n++; }
+            a->su[a->ns_head] = ubar; a->sr[a->ns_head] = r;
+            a->ns_head = (a->ns_head + 1) % AD_NS;
+            if (a->ns < AD_NS) a->ns++;
+        }
+    }
+
+    bool changed = false;
+    if ((c->flags & (SFE_AD_TANGENT | SFE_AD_RUNNING)) && (a->nb % 5) == 0) {
+        float k_before = a->k_est;
+        if (a->kick_on) {
+            /* the kick owns the first estimate */
+        } else if (!a->tan_done) {
+            if (a->o_n >= 4 && a->o_ruu > 0.0) { float k = (float)(a->o_ru / a->o_ruu); if (k > 1.0e-4f) a->k_est = k; }
+            if (a->m[j] - ambient_c >= 100.0f && a->k_est > 0.0f) a->tan_done = true;
+        } else if ((c->flags & SFE_AD_RUNNING) && a->ns >= 20) {
+            double mu = 0, mr = 0;
+            for (int k = 0; k < a->ns; k++) { mu += a->su[k]; mr += a->sr[k]; }
+            mu /= a->ns; mr /= a->ns;
+            double cov = 0, var = 0;
+            for (int k = 0; k < a->ns; k++) { cov += (a->su[k] - mu) * (a->sr[k] - mr); var += (a->su[k] - mu) * (a->su[k] - mu); }
+            if (var / a->ns >= 0.04 * 0.04) {
+                float k = (float)(cov / var);
+                if (a->k_tan <= 0.0f) a->k_tan = a->k_est;   /* the cold-start tangent anchors the running estimate */
+                if (k < 0.6f * a->k_tan) k = 0.6f * a->k_tan;
+                if (k > 1.6f * a->k_tan) k = 1.6f * a->k_tan;
+                a->k_est += 0.3f * (k - a->k_est);
+            }
+        }
+        if (a->k_est != k_before) changed = true;
+    }
+    if (c->flags & SFE_AD_LAGBOOST) {
+        if (a->e[j] < -c->lag_c && !a->bad[j]) a->lag_blocks++;
+        else if (a->e[j] >= -0.5f * c->lag_c) a->lag_blocks = 0;
+        if ((float)a->lag_blocks * AD_BLK_S >= c->lag_min_s && a->boost_scale < 8.0f && a->kp < a->kp_max) {
+            a->boost_scale *= c->lag_step;
+            a->lag_blocks = 0;
+            out->adapt_lag_boosts++;
+            changed = true;
+        }
+    }
+    if ((c->flags & SFE_AD_OSC) && a->nb >= 30 && (a->nb % 10) == 0 && a->nb - a->last_cut_nb >= 30) {
+        bool ok = true;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (int k = 0; k < 30; k++) {
+            long jk = (a->nb - 30 + k) % AD_NB;
+            if (a->bad[jk]) ok = false;
+            sx += k; sy += a->e[jk]; sxx += (double)k * k; sxy += (double)k * a->e[jk];
+        }
+        if (ok) {
+            double den = 30 * sxx - sx * sx, sl = (30 * sxy - sx * sy) / den, ic = (sy - sl * sx) / 30;
+            float mn = 1e9f, mx = -1e9f; int cross = 0, prev = 0;
+            for (int k = 0; k < 30; k++) {
+                long jk = (a->nb - 30 + k) % AD_NB;
+                float res = (float)(a->e[jk] - (ic + sl * k));
+                if (res < mn) mn = res;
+                if (res > mx) mx = res;
+                int sg = (res > 1.0f) ? 1 : ((res < -1.0f) ? -1 : 0);
+                if (sg != 0) { if (prev != 0 && sg != prev) cross++; prev = sg; }
+            }
+            if (mx - mn > c->osc_pp_c && cross >= 3) {
+                a->osc_scale *= c->osc_kp_cut;
+                a->ti_scale *= c->osc_ti_grow;
+                a->last_cut_nb = a->nb;
+                out->adapt_osc_cuts++;
+                changed = true;
+            }
+        }
+    }
+    if (changed) adapt_gains_apply(a, c, z, i, wall_s, out);
+}
+
+// Cold-start kick (SFE_AD_KICK): the controller output is forced to kick_duty until the reading has risen kick_rise_c; k' is
+// the rise per relay-on second between the first quarter of that rise and the full rise (so a sensor delay cancels).
+static void adapt_kick_tick(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, uint8_t i, float q, bool relay_on, float dt_s,
+                            float wall_s, float ramp_rate_c_per_s, sfe_result_t *out)
+{
+    if (!a->kick_on) return;
+    if (a->kick_t_s == 0.0f) a->kick_q0 = z->actual_c;
+    a->kick_t_s += dt_s;
+    if (relay_on) a->kick_on_s += dt_s;
+    const float rise = q - a->kick_q0;
+    if (!a->kick_seen_lo && rise >= 0.25f * c->kick_rise_c) {
+        a->kick_seen_lo = true;
+        a->kick_on_s_lo = a->kick_on_s;
+        a->kick_lo_rise = rise;
+    }
+    const bool done = a->kick_seen_lo && rise >= c->kick_rise_c;
+    if (!done && a->kick_t_s < 1800.0f) return;
+    a->kick_on = false;
+    float k = 0.0f;
+    if (done) {
+        float span = a->kick_on_s - a->kick_on_s_lo;
+        k = (span > 1.0f) ? (rise - a->kick_lo_rise) / span : rise / fmaxf(a->kick_on_s, 1.0f);
+    }
+    if (k > 1.0e-4f) {
+        a->k_est = k;
+        a->tan_done = true;
+        z->duty = fminf(fmaxf(ramp_rate_c_per_s / k, 0.0f), 1.0f);   // the duty the ramp needs: the PI takes over from here
+    }
+    adapt_gains_apply(a, c, z, i, wall_s, out);
+    seed_bumpless_with_ff(z, i, z->duty);
+}
+
+// rate limiter bookkeeping, every tick
+static void adapt_rate_tick(adapt_t *a, const sfe_adapt_t *c, float q, float dt_s, sfe_result_t *out)
+{
+    for (int k = 7; k > 0; k--) a->qh[k] = a->qh[k - 1];
+    a->qh[0] = q;
+    if (a->qn < 8) a->qn++;
+    if (a->clamp_cooldown_s > 0.0f) a->clamp_cooldown_s -= dt_s;
+    if (a->qn > 5) {
+        float rate = fabsf(a->qh[0] - a->qh[5]) / (5.0f * dt_s) * 60.0f;
+        if (rate > c->rate_margin * c->rate_limit_c_per_min && a->clamp_cooldown_s <= 0.0f) {
+            a->clamp = fmaxf(0.02f, a->clamp * 0.8f);
+            a->clamp_cooldown_s = 30.0f;
+        } else if (a->clamp < 1.0f) {
+            a->clamp = fminf(1.0f, a->clamp + 0.0003f * dt_s);
+        }
+    }
+    if (a->clamp < 1.0f) out->adapt_rate_clamp_ticks++;
 }
 
 // ---- the run -----------------------------------------------------------------------------------------------
@@ -171,6 +415,8 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     out->settle_s = -1.0f;
     if (cfg_in->plant.zone_count < 1 || cfg_in->plant.zone_count > SFE_MAX_ZONES) return false;
     if (cfg_in->n_seg < 1 || cfg_in->n_seg > SFE_MAX_SEGS) return false;
+    if (cfg_in->adapt.flags != 0 && (!(cfg_in->adapt.horizon_s > 0.0f) || !(cfg_in->adapt.ti_s > 0.0f) || !(cfg_in->adapt.up_step_max >= 1.0f)))
+        return false; // call sfe_adapt_defaults() first
     const int NZ = cfg_in->plant.zone_count;
     out->zone_count = NZ;
 
@@ -237,6 +483,11 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         pid_reset(&z->pid_state);
     }
     // zones past NZ stay inactive: they never qualify as FF neighbours.
+    adapt_t ad[SFE_MAX_ZONES];
+    memset(ad, 0, sizeof(ad));
+    const bool adapt_on = (cfg.adapt.flags != 0);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
+    if (adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&ad[i], &cfg.adapt, &s_exec.zones[i]);
 
     float last_reading[SFE_MAX_ZONES];
     for (int i = 0; i < SFE_MAX_ZONES; i++) last_reading[i] = ambient_c;
@@ -314,6 +565,16 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = tr_rd[i]; view.duty[i] = tr_du[i]; }
                 cp_apply(&cfg, out, NZ, (float)t * dt_s, s_exec.target_c, last_reading, &view);
             }
+            if (adapt_on && (cfg.adapt.flags & SFE_AD_UNWIND) && cur_phase >= 0 && ph[cur_phase].ramp && !P->ramp) {
+                // ramp -> hold: the integral carries the climb duty r/k'; take it out (floor 0, as pid.c's own floor)
+                for (int i = 0; i < NZ; i++) {
+                    zone_runtime_t *z = &s_exec.zones[i];
+                    if (ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
+                        z->pid_state.integral -= cfg.adapt.unwind_frac * (fabsf(ph[cur_phase].rate_c_per_s) / ad[i].k_est) / z->pid_cfg.ki;
+                        if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
+                    }
+                }
+            }
             cur_phase = p;
             if (!P->ramp && P->seg == cfg.cp.hold_seg) cp_hold_begin = t;
             s_exec.segment_index = (uint8_t)p;
@@ -384,6 +645,9 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff, ff_hold);
             }
             float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL);
+
+            if (adapt_on && (cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, ad[i].clamp);
+            if (adapt_on && ad[i].kick_on) duty = cfg.adapt.kick_duty;
             z->duty = duty;
             duty_out[i] = duty;
             relay_cmd[i] = heater_output_duty(&hs[i], &hcfg, duty, dt_ms);
@@ -429,6 +693,14 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 float tin = tt - hold_start_s;
                 if (tin < fminf(hold_len_s, 1200.0f) && err > hold_entry_max[i]) hold_entry_max[i] = err;
                 if (fabsf(err) > SFE_SETTLE_BAND_C) { last_out_s = tt; hold_any_out = true; }
+            }
+            if (adapt_on) {
+                adapt_t *a = &ad[i];
+                a->acc_q += q; a->acc_u += relay_state[i] ? 1.0 : 0.0; a->acc_e += err; a->acc_du += duty_out[i]; a->acc_n++;
+                if (locked_prev && !(cfg.adapt.flags & SFE_AD_EST_IN_LOCK)) a->acc_bad = true;
+                if (cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &cfg.adapt, q, dt_s, out);
+                if (a->kick_on) adapt_kick_tick(a, &cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
+                if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
             }
             firing_score_seg_tick(&fseg[i], &captured[i], sp, q, duty_out[i] >= 0.98f, dt_s);
             sp_arr[i] = sp;
@@ -493,6 +765,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         out->ramp_rms_c[i] = (ramp_n > 0) ? (float)sqrt(ramp_sumsq[i] / (double)ramp_n) : 0.0f;
     }
     for (int i = 0; i < NZ; i++) out->final_smoothed_err_c[i] = ema_err[i];
+    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = ad[i].k_est; out->adapt_kp_final[i] = ad[i].kp; }
     out->plant_substep_capped = sim.substep_capped;
     g_cur = NULL;
     return true;

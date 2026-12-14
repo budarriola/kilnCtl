@@ -103,6 +103,46 @@ typedef struct {
     void      *ctx;
 } sfe_checkpoint_t;
 
+/* Online gain adaptation for the bootstrap PI (plan sec 11, decision B). ONE algorithm: the same code and constants
+ * run on every kiln; nothing branches on kiln size or tau. Flags select which parts are active so the candidates can be
+ * scored with and without each part. The evaluator only models the algorithm; the firmware does not have it yet.
+ *  TANGENT   one-shot k' (C/s per unit relay duty) from the cold-start warm-up (origin ratio while the reading is
+ *            within 100 C of ambient), then frozen. Kp = clamp(1/(k' horizon_s), kp_min, kp_max) once, bumpless.
+ *  RUNNING   the warm-up value above, then continuously re-estimated (least squares of the 5 min reading rate against
+ *            the 5 min mean relay duty, with intercept, over the last 40 samples; accepted only with enough duty
+ *            excitation and never from saturated or ramp-locked blocks), driving the same Kp mapping. Gains move
+ *            both ways, from early in the bring-up.
+ *  LAGBOOST  raises Kp by lag_step when the block-mean error stays below -lag_c for lag_min_s with an unsaturated duty
+ *            (a zone at full duty that still lags is power-limited, counted separately, never boosted).
+ *  UNWIND    at a ramp to hold transition subtracts the climb duty r/k' from the integral.
+ *  OSC       cuts Kp (x osc_kp_cut) and lengthens Ti (x osc_ti_grow) when the detrended 30 min error of the 60 s block
+ *            means swings more than osc_pp_c peak to peak with >= 3 zero crossings; floored at kp_min.
+ *  RATE      duty clamp that backs off while the 5 s reading rate exceeds rate_margin x rate_limit_c_per_min.
+ * Gains are re-seeded bumpless (seed_bumpless_with_ff) at every change. */
+#define SFE_AD_TANGENT   0x01u
+#define SFE_AD_RUNNING   0x02u
+#define SFE_AD_LAGBOOST  0x04u
+#define SFE_AD_UNWIND    0x08u
+#define SFE_AD_OSC       0x10u
+#define SFE_AD_RATE      0x20u
+#define SFE_AD_EST_IN_LOCK 0x40u  /* estimate k' (and boost) also from ramp-locked blocks: the plant is physical while the schedule is frozen */
+#define SFE_AD_KICK      0x80u  /* cold start: fixed duty kick_duty until the reading has risen kick_rise_c, then k' = rise per relay-on second; hand over to the PI bumpless at the duty the ramp needs (r/k') */
+typedef struct {
+    unsigned flags;
+    float kp_start;        /* 0 = keep each zone's own pid.kp as the start value */
+    float kp_min, kp_max;  /* bounds on every adapted Kp (kp_max 0 = the start value) */
+    float horizon_s;       /* Kp = 1/(k' horizon_s) */
+    float ti_s;            /* Ki = Kp / Ti */
+    float up_step_max;     /* a single Kp change never raises Kp by more than this factor (default 1.5) */
+    float lag_c, lag_min_s, lag_step;
+    float osc_pp_c, osc_kp_cut, osc_ti_grow;
+    float rate_limit_c_per_min, rate_margin;
+    float kick_duty, kick_rise_c;  /* SFE_AD_KICK: 0.2 (above the 1/6 relay minimum on 10 s in 60 s) and 6 C */
+    float unwind_frac;             /* SFE_AD_UNWIND removes unwind_frac x r/k' from the integral (default 1) */
+} sfe_adapt_t;
+/* The constants shared by every candidate (a candidate overrides flags and the bounds only). */
+void sfe_adapt_defaults(sfe_adapt_t *a);
+
 /* Optional per-tick trace (after the plant step): setpoint and reading are what the controller saw/was told,
  * duty is the PID output, relay is the relay state applied to the plant. S4/S2a use it to fit a model. */
 typedef void (*sfe_trace_cb)(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES],
@@ -135,6 +175,7 @@ typedef struct {
      * so every arm of an A/B is scored through the same window. */
     float          score_dead_time_s, score_tau_s;
     sfe_checkpoint_t cp;
+    sfe_adapt_t    adapt;       /* flags 0 = no adaptation (fixed gains) */
     sfe_trace_cb   trace;
     void          *trace_ctx;
 } sfe_cfg_t;
@@ -191,6 +232,11 @@ typedef struct {
     /* Proof the firmware paths ran: ticks on which the taper reduced the FF rate, ticks with a non-zero Phase-3b
      * coupling correction, bumpless re-seeds on a neighbour-set change / on pid-range re-entry. */
     long   taper_ticks, phase3b_ticks, membership_reseeds, range_reseeds;
+    /* Adaptation (sfe_adapt_t): final per-zone k' estimate (0 = never estimated), final Kp, time of the first Kp
+     * increase (-1 none); counts of Kp changes, oscillation cuts, lag boosts, ticks the rate clamp was below 1, and
+     * zone-ticks a zone lagged more than 10 C at saturated duty (power-limited, not gain-limited). */
+    float  adapt_k_est[SFE_MAX_ZONES], adapt_kp_final[SFE_MAX_ZONES], adapt_kp_first_up_s[SFE_MAX_ZONES];
+    long   adapt_kp_changes, adapt_osc_cuts, adapt_lag_boosts, adapt_rate_clamp_ticks, adapt_power_limited_ticks;
     long   locked_ff_climb_ticks;  /* zone-ticks with a ramp-locked schedule AND a non-zero FF climb term (must be 0) */
 } sfe_result_t;
 
@@ -210,9 +256,14 @@ typedef enum {
     SFE_BOOT_HIGH_KP,       /* (c) Kp = 1/25 per C: full duty at the range edge */
     SFE_BOOT_WIDE_KP50,     /* (d) RECOMMENDED (decision pending coordinator): (a) plus Kp = 1/(0.04 span) (about 1/51 per C on 1300 C) */
     SFE_BOOT_WIDE_KP25,     /* (e) (a) plus Kp = 1/25 per C */
-    SFE_BOOT_RESEED_KP50    /* (f) range 25 C + re-seed on re-entry + Kp = 1/(0.04 span) (caller sets the cfg flag) */
+    SFE_BOOT_RESEED_KP50,   /* (f) range 25 C + re-seed on re-entry + Kp = 1/(0.04 span) (caller sets the cfg flag) */
+    SFE_BOOT_ADAPT,         /* coordinator decision A (plan sec 10): (d) start gains, then Kp = min(Kp_d, 1/(k' 300 s)) from the warm-up tangent, full unwind r/k' at ramp to hold */
+    SFE_BOOT_ADAPT_REC      /* S3 recommendation on top of A (plan sec 11): horizon 450 s, unwind 0.3 x r/k' (k' estimate is biased low) */
 } sfe_boot_variant_t;
-#define SFE_BOOT_DEFAULT SFE_BOOT_WIDE_KP50 /* provisional: what sfe_bootstrap_zone() builds; plan sec 10 */
+#define SFE_BOOT_DEFAULT SFE_BOOT_ADAPT /* what sfe_bootstrap_apply() builds; coordinator decision A, plan sec 10 */
+/* Fills cfg->zone[0..zone_count) with the bootstrap zones of variant v and, for the SFE_BOOT_ADAPT* variants, cfg->adapt (the
+ * tangent/unwind adaptation). Call after cfg->plant is set. */
+void sfe_bootstrap_apply(sfe_cfg_t *cfg, float max_temp_c, sfe_boot_variant_t v);
 void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *out);
 void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out);
 
