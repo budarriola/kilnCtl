@@ -29,6 +29,7 @@
 
 #include <math.h>
 #include <string.h>
+#include <time.h>
 
 #define WDT_S 10.0f
 
@@ -336,28 +337,42 @@ static void test_hold_rate_record(void)
 // ---- WP1b: forecast, cone set, inference ----
 
 // Reference: whole schedule re-integrated in 1 s steps through heatwork_accumulate at temperature - dt_c.
+// Ramp temperatures are a + i*step in double (no float drift); every segment rate must be > 0.
 static void ref_run(heatwork_state_t *s, const witness_seg_t *seg, int n, float start_c, double dt_c)
 {
-    float t = start_c;
+    double t = start_c;
     for (int i = 0; i < n; i++) {
-        const float step = seg[i].rate_c_hr / 3600.0f;
-        if (seg[i].rate_c_hr > 0.0f) {
-            while (t < seg[i].target_c) {
-                heatwork_accumulate(s, (float)(t - dt_c), true, 1.0f, true);
-                t += step;
-            }
-            while (t > seg[i].target_c) {
-                heatwork_accumulate(s, (float)(t - dt_c), true, 1.0f, true);
-                t -= step;
-            }
-        }
-        t = seg[i].target_c;
+        const double step = seg[i].rate_c_hr / 3600.0, to = seg[i].target_c, a = t;
+        const double dir = to >= a ? 1.0 : -1.0;
+        for (long k = 0; dir * (a + dir * (double)k * step) < dir * to; k++)
+            heatwork_accumulate(s, (float)(a + dir * (double)k * step - dt_c), true, 1.0f, true);
+        t = to;
         for (float m = 0.0f; m < seg[i].hold_min * 60.0f - 0.5f; m += 1.0f)
             heatwork_accumulate(s, (float)(t - dt_c), true, 1.0f, true);
     }
 }
 
 static double rel_err(double a, double ref) { return fabs(a - ref) / ref; }
+
+static double fc(int c, double dt, const witness_fc_in_t *in) { return witness_forecast_f(c, 0.0, 0.0, dt, in); }
+
+// Seconds along the reference (1 s steps from the state at t_c, then sg's ramp and hold) until F of cone c
+// reaches f_th; -1 if not within max_s.
+static double ref_time_to(heatwork_state_t s, int c, double f_th, double t_c, const witness_seg_t *sg, double max_s)
+{
+    double t = t_c, sec = 0.0;
+    const double step = sg->rate_c_hr / 3600.0;
+    while (s.f[c] < f_th && sec < max_s) {
+        if (t < sg->target_c) {
+            heatwork_accumulate(&s, (float)t, true, 1.0f, true);
+            t += step;
+        } else {
+            heatwork_accumulate(&s, sg->target_c, true, 1.0f, true);
+        }
+        sec += 1.0;
+    }
+    return s.f[c] >= f_th ? sec : -1.0;
+}
 
 static void test_forecast(void)
 {
@@ -376,8 +391,7 @@ static void test_forecast(void)
             heatwork_state_t ref;
             heatwork_reset(&ref);
             ref_run(&ref, sched, 2, 20.0f, dts[di]);
-            const double fc = witness_forecast_f(c, 0.0, 0.0, dts[di], &in);
-            const double e = rel_err(fc, ref.f[c]);
+            const double e = rel_err(fc(c, dts[di], &in), ref.f[c]);
             if (e > worst) worst = e;
             TEST_CHECK(e < 0.005, "forecast from ambient equals 1 s re-integration within 0.5 %");
             cases++;
@@ -389,8 +403,7 @@ static void test_forecast(void)
             for (float t = 1000.0f; t < 1100.0f; t += 100.0f / 3600.0f) heatwork_accumulate(&mid, t, true, 1.0f, true);
             const witness_seg_t rest[1] = {{1200.0f, 100.0f, 20.0f}};
             witness_fc_in_t in2 = {.seg = rest, .n = 1, .start_c = 1100.0f, .peak_idx = 0, .peak_hold_min = 20.0f};
-            const double fm = witness_forecast_f(c, mid.f[c], mid.s[c], dts[di], &in2);
-            const double em = rel_err(fm, ref.f[c]);
+            const double em = rel_err(witness_forecast_f(c, mid.f[c], mid.s[c], dts[di], &in2), ref.f[c]);
             if (em > worst) worst = em;
             TEST_CHECK(em < 0.015, "forecast from a mid-ramp state within 1.5 % of the full re-integration");
             cases++;
@@ -400,51 +413,251 @@ static void test_forecast(void)
 
     const int c6 = widx("6");
     witness_fc_in_t base = {.seg = sched, .n = 2, .start_c = 20.0f, .peak_idx = 1, .peak_hold_min = 20.0f};
-    const double f0 = witness_forecast_f(c6, 0.0, 0.0, 0.0, &base);
-    // Zero-time segments: a trailing free cool and a non-ramp segment add nothing.
+    const double f0 = fc(c6, 0.0, &base);
+    // Free cool (falling rate 0) takes zero time.
     const witness_seg_t zt[4] = {{1000.0f, 60.0f, 60.0f}, {1200.0f, 100.0f, 20.0f}, {500.0f, 0.0f, 0.0f}, {20.0f, 0.0f, 0.0f}};
     witness_fc_in_t inz = base;
     inz.seg = zt;
     inz.n = 4;
-    TEST_CHECK_NEAR(witness_forecast_f(c6, 0.0, 0.0, 0.0, &inz), f0, 1e-12, "free-cool / zero-time segments count as no time");
+    TEST_CHECK_NEAR(fc(c6, 0.0, &inz), f0, 1e-12, "free-cool (falling rate 0) segments count as no time");
 
-    // Trim slew stepped as a ramp at the trim rate: equals the explicit two-segment schedule.
+    // Rising rate 0 = no ramp-rate limit: climbs at fast_rate_c_hr, 60 C/hr when that is unset or invalid.
+    {
+        const witness_seg_t r0[2] = {{1000.0f, 0.0f, 0.0f}, {1200.0f, 60.0f, 10.0f}};
+        const witness_seg_t r60[2] = {{1000.0f, 60.0f, 0.0f}, {1200.0f, 60.0f, 10.0f}};
+        const witness_seg_t r200[2] = {{1000.0f, 200.0f, 0.0f}, {1200.0f, 60.0f, 10.0f}};
+        witness_fc_in_t i0 = {.seg = r0, .n = 2, .start_c = 20.0f, .peak_idx = 1, .peak_hold_min = 10.0f};
+        witness_fc_in_t i60 = {.seg = r60, .n = 2, .start_c = 20.0f, .peak_idx = 1, .peak_hold_min = 10.0f};
+        witness_fc_in_t i200 = {.seg = r200, .n = 2, .start_c = 20.0f, .peak_idx = 1, .peak_hold_min = 10.0f};
+        TEST_CHECK_NEAR(fc(c6, 0.0, &i0), fc(c6, 0.0, &i60), 1e-12, "rising rate 0, no fast rate: 60 C/hr");
+        i0.fast_rate_c_hr = NAN;
+        TEST_CHECK_NEAR(fc(c6, 0.0, &i0), fc(c6, 0.0, &i60), 1e-12, "non-finite fast rate: 60 C/hr");
+        i0.fast_rate_c_hr = 200.0f;
+        TEST_CHECK_NEAR(fc(c6, 0.0, &i0), fc(c6, 0.0, &i200), 1e-12, "rising rate 0 climbs at the caller's fast rate");
+        heatwork_state_t ref;
+        heatwork_reset(&ref);
+        ref_run(&ref, r200, 2, 20.0f, 0.0);
+        TEST_CHECK(rel_err(fc(c6, 0.0, &i0), ref.f[c6]) < 0.005, "fast-rate ramp matches 1 s re-integration");
+        TEST_CHECK(fc(c6, 0.0, &i0) < fc(c6, 0.0, &i60), "a faster climb gives less heat work");
+        const witness_seg_t fall0[3] = {{1000.0f, 60.0f, 0.0f}, {600.0f, 0.0f, 0.0f}, {1000.0f, 0.0f, 5.0f}};
+        const witness_seg_t fall1[3] = {{1000.0f, 60.0f, 0.0f}, {600.0f, 0.0f, 0.0f}, {1000.0f, 120.0f, 5.0f}};
+        witness_fc_in_t ifl = {.seg = fall0, .n = 3, .start_c = 20.0f, .peak_idx = -1, .fast_rate_c_hr = 120.0f};
+        witness_fc_in_t ifl1 = ifl;
+        ifl1.seg = fall1;
+        TEST_CHECK_NEAR(fc(c6, 0.0, &ifl), fc(c6, 0.0, &ifl1), 1e-12, "free cool, then a rising rate 0 climb at the fast rate");
+    }
+
+    // Trim slew INSIDE the peak hold (the dwell timer runs during it, sec 4.8): a 12 C slew at 60 C/hr takes 12 of
+    // the 30 hold minutes, the other 18 are held at the goal. Equals the explicit ramp, slew, shorter hold.
     const witness_seg_t peak1[1] = {{1200.0f, 60.0f, 0.0f}};
     witness_fc_in_t it = {.seg = peak1, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 30.0f,
                           .trim_now_c = 0.0f, .trim_final_c = 12.0f, .trim_slew_c_hr = 60.0f};
-    const witness_seg_t expl[2] = {{1200.0f, 60.0f, 0.0f}, {1212.0f, 60.0f, 30.0f}};
-    witness_fc_in_t ie = {.seg = expl, .n = 2, .start_c = 20.0f, .peak_idx = -1};
-    TEST_CHECK_NEAR(witness_forecast_f(c6, 0.0, 0.0, 5.0, &it), witness_forecast_f(c6, 0.0, 0.0, 5.0, &ie), 1e-12,
-                    "trim slew equals the explicit ramp then hold");
-    it.trim_slew_c_hr = 0.0f; // steps in at once: no slew time
-    const witness_seg_t expz[2] = {{1200.0f, 60.0f, 0.0f}, {1212.0f, 0.0f, 30.0f}};
-    witness_fc_in_t iz = {.seg = expz, .n = 2, .start_c = 20.0f, .peak_idx = -1};
-    TEST_CHECK_NEAR(witness_forecast_f(c6, 0.0, 0.0, 5.0, &it), witness_forecast_f(c6, 0.0, 0.0, 5.0, &iz), 1e-12,
-                    "an instant trim jumps with no slew time");
+    {
+        const witness_seg_t expl[2] = {{1200.0f, 60.0f, 0.0f}, {1212.0f, 60.0f, 18.0f}};
+        witness_fc_in_t ie = {.seg = expl, .n = 2, .start_c = 20.0f, .peak_idx = -1};
+        TEST_CHECK_NEAR(fc(c6, 5.0, &it), fc(c6, 5.0, &ie), 1e-12, "trim slew runs inside the hold: 30 min = 12 slewing + 18 at the goal");
+        const witness_seg_t outside[2] = {{1200.0f, 60.0f, 0.0f}, {1212.0f, 60.0f, 30.0f}};
+        witness_fc_in_t io = {.seg = outside, .n = 2, .start_c = 20.0f, .peak_idx = -1};
+        TEST_CHECK(fc(c6, 5.0, &it) < fc(c6, 5.0, &io) - 1e-6, "the slew is not added on top of the hold");
+        it.peak_hold_min = 6.0f; // hold ends mid-slew
+        const witness_seg_t part[2] = {{1200.0f, 60.0f, 0.0f}, {1206.0f, 60.0f, 0.0f}};
+        witness_fc_in_t ip = {.seg = part, .n = 2, .start_c = 20.0f, .peak_idx = -1};
+        TEST_CHECK_NEAR(fc(c6, 5.0, &it), fc(c6, 5.0, &ip), 1e-12, "hold shorter than the slew ends mid-slew at 1206 C");
+        it.peak_hold_min = 30.0f;
+        it.trim_slew_c_hr = 0.0f; // steps in at once: no slew time, the whole hold at the goal
+        heatwork_state_t r;
+        heatwork_reset(&r);
+        const witness_seg_t up[1] = {{1200.0f, 60.0f, 0.0f}};
+        ref_run(&r, up, 1, 20.0f, 5.0);
+        for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&r, 1212.0f - 5.0f, true, 1.0f, true);
+        TEST_CHECK(rel_err(fc(c6, 5.0, &it), r.f[c6]) < 0.005, "an instant trim holds the whole hold at the goal");
+        it.trim_slew_c_hr = 60.0f;
+    }
 
-    // Dwelling in the peak while stalled 10 C under the target: held at what it reaches.
+    // Dwelling in the peak. Stalled 10 C under the target: held at what it reaches.
     witness_fc_in_t id = {.seg = peak1, .n = 1, .start_c = 1190.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 30.0f};
     heatwork_state_t hr;
     heatwork_reset(&hr);
     for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&hr, 1190.0f, true, 1.0f, true);
-    TEST_CHECK(rel_err(witness_forecast_f(c6, 0.0, 0.0, 0.0, &id), hr.f[c6]) < 0.001, "stalled dwell holds at the reached temperature");
-    id.start_c = 1210.0f; // above the target: held at the target
+    TEST_CHECK(rel_err(fc(c6, 0.0, &id), hr.f[c6]) < 0.001, "stalled dwell holds at the reached temperature");
+    // Overshooting zone (1210 C, target 1200 C) with the trim slewing at 60 C/hr: the slew starts at 1200 C
+    // (a jump down, zero time, not a ramp), takes 10 min to 1210, then holds 20 min.
+    id.start_c = 1210.0f;
+    id.trim_final_c = 10.0f;
+    id.trim_slew_c_hr = 60.0f;
+    {
+        const witness_seg_t ex[2] = {{1200.0f, 60.0f, 0.0f}, {1210.0f, 60.0f, 20.0f}};
+        witness_fc_in_t ie = {.seg = ex, .n = 2, .start_c = 1200.0f, .peak_idx = -1};
+        TEST_CHECK_NEAR(fc(c6, 0.0, &id), fc(c6, 0.0, &ie), 1e-12,
+                        "overshooting dwelling zone: slew starts at goal - trim step, the gap is a jump");
+    }
+    // Stalled under the target with a trim to slew in: the slew starts at the zone temperature.
+    id.start_c = 1190.0f;
+    {
+        const witness_seg_t ex[2] = {{1190.0f, 60.0f, 0.0f}, {1200.0f, 60.0f, 20.0f}};
+        witness_fc_in_t ie = {.seg = ex, .n = 2, .start_c = 1190.0f, .peak_idx = -1};
+        TEST_CHECK_NEAR(fc(c6, 0.0, &id), fc(c6, 0.0, &ie), 1e-12, "stalled dwelling zone slews from where it is to what it reaches");
+    }
+    // Above the target with no trim: held at the target.
+    id.start_c = 1210.0f;
+    id.trim_final_c = 0.0f;
     heatwork_reset(&hr);
     for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&hr, 1200.0f, true, 1.0f, true);
-    TEST_CHECK(rel_err(witness_forecast_f(c6, 0.0, 0.0, 0.0, &id), hr.f[c6]) < 0.001, "dwell above the target holds at the target");
+    TEST_CHECK(rel_err(fc(c6, 0.0, &id), hr.f[c6]) < 0.001, "dwell above the target holds at the target");
+    id.peak_idx = 1;
+    TEST_CHECK(isnan(fc(c6, 0.0, &id)), "dwelling_peak with peak_idx != 0 is bad input");
 
-    // Hold minutes to Half / Down: exact (linear in the hold), ordered, 0 when already there, INFINITY when cold.
+    // f_now > 0 with no sensitivity: kept at dT 0, unknown otherwise.
+    {
+        witness_fc_in_t in0 = {.seg = peak1, .n = 1, .start_c = 1200.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
+        TEST_CHECK_NEAR(witness_forecast_f(c6, 0.7, 0.0, 0.0, &in0), 0.7, 1e-12, "F kept at dT 0 even with S = 0");
+        TEST_CHECK(isnan(witness_forecast_f(c6, 0.7, 0.0, 5.0, &in0)), "F at an offset without S is NaN");
+    }
+
+    // Hold minutes to Half / Down: exact (linear in the hold at the goal), 0 when already there, INFINITY when cold.
     witness_fc_in_t ih = {.seg = peak1, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
-    const double dn = witness_down_in(c6, 0.0, 0.0, 0.0, &ih), hf = witness_half_in(c6, 0.0, 0.0, 0.0, &ih);
+    const double dn = witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &ih, WITNESS_F_DOWN);
+    const double hf = witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &ih, WITNESS_F_HALF);
     ih.peak_hold_min = (float)dn;
-    TEST_CHECK(dn > 0.0 && isfinite(dn) && hf >= 0.0 && hf < dn, "half_in < down_in, both finite");
-    TEST_CHECK_NEAR(witness_forecast_f(c6, 0.0, 0.0, 0.0, &ih), 1.0, 1e-5, "forecast at down_in minutes is F = 1");
-    TEST_CHECK(witness_down_in(c6, 5.0, 1.0, 0.0, &ih) == 0.0, "already down: 0 min");
+    TEST_CHECK(dn > 0.0 && isfinite(dn) && hf >= 0.0 && hf < dn, "hold to Half < hold to Down, both finite");
+    TEST_CHECK_NEAR(fc(c6, 0.0, &ih), 1.0, 1e-3, "forecast at the hold minutes is F = 1");
+    TEST_CHECK(witness_hold_min_to_f(c6, 5.0, 1.0, 0.0, &ih, 1.0) == 0.0, "already down: 0 min");
     const witness_seg_t cold[1] = {{350.0f, 60.0f, 0.0f}};
     witness_fc_in_t ic = {.seg = cold, .n = 1, .start_c = 20.0f, .peak_idx = 0};
-    TEST_CHECK(isinf(witness_down_in(c6, 0.0, 0.0, 0.0, &ic)), "no heat work at the hold temperature: INFINITY");
+    TEST_CHECK(isinf(witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &ic, 1.0)), "no heat work at the hold temperature: INFINITY");
     TEST_CHECK(isnan(witness_forecast_f(-1, 0.0, 0.0, 0.0, &ic)) && isnan(witness_forecast_f(c6, 0.0, 0.0, 0.0, NULL)),
                "bad input is NaN");
+    // With a slew inside the hold F is not linear in the hold: a target reached mid-slew and one after it.
+    {
+        witness_fc_in_t is = {.seg = peak1, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 0.0f,
+                              .trim_final_c = 12.0f, .trim_slew_c_hr = 60.0f}; // the slew takes 12 min
+        const double a = fc(c6, 0.0, &is);
+        is.peak_hold_min = 6.0f;
+        const double mid_f = fc(c6, 0.0, &is);
+        is.peak_hold_min = 30.0f;
+        const double late_f = fc(c6, 0.0, &is);
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &is, mid_f), 6.0, 0.01, "hold to an F reached mid-slew");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &is, late_f), 30.0, 0.01, "hold to an F reached after the slew");
+        TEST_CHECK(witness_hold_min_to_f(c6, 0.0, 0.0, 0.0, &is, a) == 0.0, "hold to the F already there is 0");
+    }
+
+    // Time from now to Half / Down along the schedule (half_in / down_in), against 1 s re-integration.
+    {
+        heatwork_state_t st;
+        heatwork_reset(&st);
+        const witness_seg_t ramp1000[1] = {{1000.0f, 60.0f, 0.0f}};
+        ref_run(&st, ramp1000, 1, 20.0f, 0.0); // now: at 1000 C
+        const witness_seg_t go[1] = {{1250.0f, 60.0f, 10.0f}};
+        witness_fc_in_t ig = {.seg = go, .n = 1, .start_c = 1000.0f, .peak_idx = 0, .peak_hold_min = 10.0f};
+        const double want_d = ref_time_to(st, c6, 1.0, 1000.0, &go[0], 40000.0);
+        const double want_h = ref_time_to(st, c6, 0.7, 1000.0, &go[0], 40000.0);
+        const double got_d = witness_down_in(c6, st.f[c6], st.s[c6], 0.0, &ig);
+        const double got_h = witness_half_in(c6, st.f[c6], st.s[c6], 0.0, &ig);
+        printf("   time to Half/Down mid-ramp: %.0f/%.0f s (reference %.0f/%.0f)\n", got_h, got_d, want_h, want_d);
+        TEST_CHECK(want_d > 0.0 && fabs(got_d - want_d) < 30.0 && fabs(got_h - want_h) < 30.0, "mid-ramp crossing within 30 s of re-integration");
+        TEST_CHECK(got_h < got_d, "Half before Down");
+        // Crossing inside the hold: 1210 C, 2 h hold.
+        heatwork_state_t s2;
+        heatwork_reset(&s2);
+        const witness_seg_t r1100[1] = {{1100.0f, 60.0f, 0.0f}};
+        ref_run(&s2, r1100, 1, 20.0f, 0.0);
+        const witness_seg_t hold1150[1] = {{1210.0f, 60.0f, 120.0f}};
+        witness_fc_in_t ihd = {.seg = hold1150, .n = 1, .start_c = 1100.0f, .peak_idx = 0, .peak_hold_min = 120.0f};
+        const double want = ref_time_to(s2, c6, 1.0, 1100.0, &hold1150[0], 30000.0);
+        const double got = witness_down_in(c6, s2.f[c6], s2.s[c6], 0.0, &ihd);
+        printf("   time to Down inside a hold: %.0f s (reference %.0f)\n", got, want);
+        TEST_CHECK(want > 6600.0 + 60.0 && fabs(got - want) < 0.005 * want, "crossing inside the hold within 0.5 % of re-integration");
+        // Already there, never reached, bad input.
+        TEST_CHECK(witness_down_in(c6, 1.5, 1.0, 0.0, &ihd) == 0.0 && witness_half_in(c6, 1.5, 1.0, 0.0, &ihd) == 0.0, "already there: 0 s");
+        const witness_seg_t lowp[1] = {{900.0f, 60.0f, 60.0f}};
+        witness_fc_in_t il = {.seg = lowp, .n = 1, .start_c = 900.0f, .peak_idx = 0, .peak_hold_min = 60.0f};
+        TEST_CHECK(witness_down_in(c6, 0.1, 1.0, 0.0, &il) == -1.0, "not reached before the schedule ends: -1");
+        TEST_CHECK(isnan(witness_down_in(-1, 0.0, 0.0, 0.0, &il)) && isnan(witness_down_in(c6, 0.0, 0.0, 0.0, NULL)), "bad input: NaN");
+        const double behind = witness_down_in(c6, st.f[c6], st.s[c6], 14.3, &ig);
+        TEST_CHECK(behind > got_d || behind == -1.0, "cones behind the estimate reach Down later (or not at all)");
+    }
+
+    // Step budget: a ramp is stepped by temperature (<= 2 C, <= 60 s) and capped per segment.
+    {
+        const witness_seg_t slow[1] = {{1200.0f, 0.01f, 0.0f}};
+        witness_fc_in_t isl = {.seg = slow, .n = 1, .start_c = 20.0f, .peak_idx = 0};
+        const long steps = witness_forecast_step_count(&isl);
+        TEST_CHECK(steps > 0 && steps <= 2000, "0.01 C/hr ramp: at most 2000 steps, never unbounded");
+        TEST_CHECK(isfinite(fc(c6, 0.0, &isl)), "0.01 C/hr ramp still forecasts");
+        long counts[4];
+        static const float rates[4] = {15.0f, 60.0f, 150.0f, 1000.0f};
+        for (int i = 0; i < 4; i++) {
+            const witness_seg_t sg[1] = {{1222.0f, rates[i], 0.0f}};
+            witness_fc_in_t in = {.seg = sg, .n = 1, .start_c = 20.0f, .peak_idx = 0};
+            counts[i] = witness_forecast_step_count(&in);
+        }
+        printf("   step count to 1222 C: 15 C/hr %ld, 60 C/hr %ld, 150 C/hr %ld, 1000 C/hr %ld steps per cone\n", counts[0], counts[1],
+               counts[2], counts[3]);
+    }
+}
+
+static void cone_label_enc(int cone, char *buf, size_t n)
+{
+    if (cone == -128) snprintf(buf, n, "Unrated");
+    else if (cone < 0) snprintf(buf, n, "0%d", -cone);
+    else snprintf(buf, n, "%d", cone);
+}
+
+// Parses the shipped builtin catalogue (profiles_builtin_table.inc) as text: code, rated cone, segments, and
+// prints one BUILTIN_ROW line per entry (the source of docs/WITNESS_CONE_BUILTINS.md).
+static void test_builtin_table(void)
+{
+    char *path = test_resolve_from_here(__FILE__, "../drivers/persist/profiles_builtin_table.inc");
+    char *text = path ? test_read_whole_file(path) : NULL;
+    free(path);
+    TEST_CHECK(text != NULL, "builtin catalogue source found");
+    if (!text) return;
+    int entries = 0, ok_sets = 0, rated_match = 0, rated = 0;
+    const clock_t t0 = clock();
+    char *p = text;
+    while ((p = strstr(p, ".code = \"")) != NULL) {
+        char *end = strstr(p + 8, ".code = \"");
+        char code[32] = {0};
+        sscanf(p, ".code = \"%31[^\"]\"", code);
+        witness_seg_t seg[16];
+        int n = 0, cone = -128;
+        char *cp = strstr(p, ".cone = ");
+        if (cp && (!end || cp < end) && strncmp(cp + 8, "PROFILES_BUILTIN_CONE_UNRATED", 29) != 0) cone = atoi(cp + 8);
+        char *sp = p;
+        while ((sp = strstr(sp, ".target_c = ")) != NULL && (!end || sp < end) && n < 16) {
+            float tc = 0.0f, rate = 0.0f;
+            unsigned dwell = 0;
+            if (sscanf(sp, ".target_c = %ff, .ramp_c_per_hr = %ff, .dwell_min = %u", &tc, &rate, &dwell) == 3) {
+                seg[n].target_c = tc;
+                seg[n].rate_c_hr = rate;
+                seg[n].hold_min = (float)dwell;
+                n++;
+            }
+            sp += 10;
+        }
+        entries++;
+        const int pk = witness_peak_index(seg, n);
+        witness_cone_set_t cs;
+        const bool el = n > 0 && witness_select_cone_set(seg, n, 0.0f, &cs);
+        char rb[16];
+        cone_label_enc(cone, rb, sizeof rb);
+        const char *comp = el ? cone_table_get(cs.firing)->cone_label : "ineligible";
+        if (el) ok_sets++;
+        if (el && cone != -128) {
+            rated++;
+            if (strcmp(rb, comp) == 0) rated_match++;
+        }
+        printf("   BUILTIN_ROW|%s|%s|%s|%.0f|%.0f|%.0f\n", code, rb, comp, pk >= 0 ? (double)seg[pk].target_c : 0.0,
+               pk >= 0 ? (double)seg[pk].rate_c_hr : 0.0, pk >= 0 ? (double)seg[pk].hold_min : 0.0);
+        if (!end) break;
+        p = end;
+    }
+    const double ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+    printf("   builtin catalogue: %d entries, %d eligible sets, %d/%d rated cones equal the computed firing cone; %.2f ms per cone-set selection\n",
+           entries, ok_sets, rated_match, rated, entries ? ms / entries : 0.0);
+    TEST_CHECK(entries >= 25, "builtin catalogue parsed (>= 25 entries)");
+    TEST_CHECK(ok_sets > 0, "some builtin has an eligible cone set");
+    free(text);
 }
 
 static void test_cone_set(void)
@@ -452,43 +665,50 @@ static void test_cone_set(void)
     const int lo = widx("018"), hi = widx("13"), c6 = widx("6");
     int checked = 0, miss = 0;
     for (int i = 0; i < HEATWORK_CHART_POINT_COUNT; i++) {
-        const int fc = HEATWORK_CHART_POINTS[i].cone_index;
-        if (fc < lo || fc > hi || HEATWORK_CHART_POINTS[i].rate_c_hr != 60.0f) continue;
-        const witness_seg_t sg[1] = {{HEATWORK_CHART_POINTS[i].temp_c, 60.0f, 0.0f}};
+        const int fcone = HEATWORK_CHART_POINTS[i].cone_index;
+        if (fcone < lo || fcone > hi) continue;
+        const float rate = HEATWORK_CHART_POINTS[i].rate_c_hr;
+        const witness_seg_t sg[1] = {{HEATWORK_CHART_POINTS[i].temp_c, rate, 0.0f}};
         witness_cone_set_t cs;
-        const bool ok = witness_select_cone_set(sg, 1, &cs);
+        const bool ok = witness_select_cone_set(sg, 1, 0.0f, &cs);
         checked++;
-        if (!ok || cs.firing != fc || cs.guide != witness_neighbour_cone(fc, -1) || cs.guard != witness_neighbour_cone(fc, 1)) {
+        if (!ok || cs.firing != fcone || cs.guide != witness_neighbour_cone(fcone, -1) || cs.guard != witness_neighbour_cone(fcone, 1)) {
             miss++;
-            printf("   cone-set miss: chart cone %s -> firing %d\n", cone_table_get(fc)->cone_label, ok ? cs.firing : -1);
+            printf("   cone-set miss: chart cone %s at %.0f C/hr -> firing %d\n", cone_table_get(fcone)->cone_label, rate, ok ? cs.firing : -1);
         }
     }
-    TEST_CHECK(checked > 10, "cone-set chart points checked");
-    TEST_CHECK(miss == 0, "0 min hold: firing cone is the chart-closest cone at the peak rate");
+    TEST_CHECK(checked > 30, "cone-set chart points checked (15, 60 and 150 C/hr)");
+    TEST_CHECK(miss == 0, "0 min hold: firing cone is the chart-closest cone at the peak rate (15, 60, 150 C/hr)");
 
     // A long hold picks a hotter cone; the chart cone for the peak temperature stays the same.
     const float t6 = chart_temp(c6, 60.0f);
     const witness_seg_t lng[2] = {{t6, 60.0f, 120.0f}, {t6 - 100.0f, 0.0f, 0.0f}};
     witness_cone_set_t cs;
-    TEST_CHECK(witness_select_cone_set(lng, 1, &cs) && cs.firing > c6, "120 min hold at the cone 6 chart temperature picks a hotter cone");
-    TEST_CHECK(witness_select_cone_set(lng, 2, &cs) && cs.firing > c6, "a free cool after the peak does not change it");
+    TEST_CHECK(witness_select_cone_set(lng, 1, 0.0f, &cs) && cs.firing > c6, "120 min hold at the cone 6 chart temperature picks a hotter cone");
+    TEST_CHECK(witness_select_cone_set(lng, 2, 0.0f, &cs) && cs.firing > c6, "a free cool after the peak does not change it");
     const witness_seg_t two[2] = {{900.0f, 60.0f, 30.0f}, {t6, 60.0f, 0.0f}};
-    TEST_CHECK(witness_select_cone_set(two, 2, &cs) && cs.firing == c6 && cs.guide == widx("5") && cs.guard == widx("7"),
+    TEST_CHECK(witness_select_cone_set(two, 2, 0.0f, &cs) && cs.firing == c6 && cs.guide == widx("5") && cs.guard == widx("7"),
                "cone 6: guide 5 (5HALF skipped), guard 7");
 
-    // Out of range is ineligible and clears the indices.
-    const witness_seg_t low[1] = {{500.0f, 60.0f, 0.0f}}, high[1] = {{1390.0f, 60.0f, 0.0f}};
-    TEST_CHECK(!witness_select_cone_set(low, 1, &cs) && cs.firing == -1, "peak far below cone 018: ineligible");
-    TEST_CHECK(!witness_select_cone_set(high, 1, &cs) && cs.guard == -1, "peak above cone 13: ineligible");
-    TEST_CHECK(!witness_select_cone_set(low, 0, &cs) && !witness_select_cone_set(NULL, 1, &cs), "empty schedule: ineligible");
+    // Ineligible: far below, empty, and above the chart range (the fits extrapolate: cone 10 would read closest
+    // at 1500 C, F 2932; the |ln F| <= ln 4 rule refuses it). 1340 C is cone 13 and still eligible.
+    const witness_seg_t low[1] = {{500.0f, 60.0f, 0.0f}}, high[1] = {{1500.0f, 60.0f, 0.0f}}, c13[1] = {{1340.0f, 60.0f, 0.0f}};
+    TEST_CHECK(!witness_select_cone_set(low, 1, 0.0f, &cs) && cs.firing == -1, "peak far below cone 018: ineligible");
+    TEST_CHECK(!witness_select_cone_set(high, 1, 0.0f, &cs) && cs.guard == -1, "peak 1500 C: ineligible (cone_range)");
+    TEST_CHECK(witness_select_cone_set(c13, 1, 0.0f, &cs) && cs.firing == widx("13") && cs.guard == widx("14"),
+               "peak 1340 C: cone 13 set, still eligible");
+    TEST_CHECK(!witness_select_cone_set(low, 0, 0.0f, &cs) && !witness_select_cone_set(NULL, 1, 0.0f, &cs), "empty schedule: ineligible");
 
     // Guard is always the next-hotter cone, also for firing cones 1 and 2 (owner 2026-12-13).
     TEST_CHECK(witness_neighbour_cone(widx("1"), 1) == widx("2") && witness_neighbour_cone(widx("2"), 1) == widx("3") &&
                    witness_neighbour_cone(widx("1"), -1) == widx("01"),
                "neighbours of cones 1 and 2");
-    TEST_CHECK(witness_neighbour_cone(widx("05"), 1) == widx("04") && witness_neighbour_cone(0, -1) == -1 &&
-                   witness_neighbour_cone(cone_table_count() - 1, 1) == -1 && witness_neighbour_cone(3, 0) == -1,
-               "half cones skipped, ends -1");
+    // 05HALF sits between 06 and 05; 5HALF between 5 and 6.
+    TEST_CHECK(witness_neighbour_cone(widx("06"), 1) == widx("05") && witness_neighbour_cone(widx("05"), -1) == widx("06") &&
+                   witness_neighbour_cone(widx("5"), 1) == widx("6") && witness_neighbour_cone(widx("6"), -1) == widx("5") &&
+                   witness_neighbour_cone(0, -1) == -1 && witness_neighbour_cone(cone_table_count() - 1, 1) == -1 &&
+                   witness_neighbour_cone(3, 0) == -1,
+               "half cones skipped as neighbours, ends -1");
 
     // |ln F| ties go to the cooler cone; non-positive F skipped.
     const double tie1[3] = {0.5, 2.0, 4.0}, tie2[2] = {2.0, 0.5}, near1[2] = {0.5, 0.9}, none[2] = {0.0, -1.0};
@@ -498,6 +718,7 @@ static void test_cone_set(void)
     const double tie3[3] = {0.5, 2.0, 1.0}, tie4[2] = {0.5, 2.0};
     TEST_CHECK(witness_pick_closest(tie3, 3) == 2 && witness_pick_closest(tie4, 2) == 0, "tie pick");
     printf("   cone set: %d chart points checked\n", checked);
+    test_builtin_table();
 }
 
 // A cone fit whose F at offset x equals f_th, with effective temperature te_k (so the dT boundary for
@@ -540,10 +761,16 @@ static void test_inference(void)
     witness_infer(f3, gdu, 5.0, -8.0, &o);
     TEST_CHECK(fabs(o.learn_target - 6.0) < 1e-6, "learning target: midpoint of a two-sided interval outside L_z0");
 
-    // Intervals 3 C apart meet, 3.5 C apart are a contradiction.
+    // Intervals 3 C apart meet (exactly 3.0 too), 3.5 C apart are a contradiction.
     f3[2] = fit_at(c7, 1500.0, 12.9, 0.5);
     witness_infer(f3, gdu, 5.0, 0.0, &o);
     TEST_CHECK(o.status == WITNESS_INF_OK && o.dt_lo <= o.dt_hi, "intervals just under 3 C apart meet");
+    f3[2] = fit_at(c7, 1500.0, 13.0, 0.5);
+    witness_infer(f3, gdu, 5.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_lo - o.dt_hi) < 1e-6, "intervals exactly 3.0 C apart meet at a point");
+    f3[2] = fit_at(c7, 1500.0, 13.01, 0.5);
+    witness_infer(f3, gdu, 5.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_CONTRADICTION, "intervals 3.01 C apart contradict");
     f3[2] = fit_at(c7, 1500.0, 13.5, 0.5);
     witness_infer(f3, gdu, 5.0, 0.0, &o);
     TEST_CHECK(o.status == WITNESS_INF_CONTRADICTION, "intervals 3.5 C apart contradict");
@@ -601,19 +828,37 @@ static void test_inference(void)
         const witness_state_t st[3] = {WITNESS_DOWN, WITNESS_STARTING, WITNESS_UPRIGHT};
         witness_infer(fit, st, 0.0, 0.0, &o);
         TEST_CHECK(o.status == WITNESS_INF_OK && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: lengthen");
-        TEST_CHECK_NEAR(o.dt_lo, 8.5, 0.4, "lengthening pin: interval low end 8.5 C");
-        TEST_CHECK_NEAR(o.dt_hi, 20.1, 0.4, "lengthening pin: interval high end 20.1 C");
+        TEST_CHECK_NEAR(o.dt_lo, 8.5, 0.3, "lengthening pin: interval low end 8.5 C");
+        TEST_CHECK_NEAR(o.dt_hi, 20.1, 0.3, "lengthening pin: interval high end 20.1 C");
         TEST_CHECK_NEAR(o.dt_new, 14.3, 0.3, "lengthening pin: dT 14.3 C");
         witness_fc_in_t in = {.seg = ramp, .n = 1, .start_c = 20.0f, .peak_idx = 0};
-        const double r_need = witness_down_in(c6, 0.0, 0.0, o.dt_new, &in);
+        const double r_need = witness_hold_min_to_f(c6, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN);
         TEST_CHECK_NEAR(r_need, 17.5, 0.5, "lengthening pin: r_need 17.5 min");
         TEST_CHECK(ceil(r_need) == 18.0, "lengthening pin: 10 min hold -> dwell_min 18");
-        TEST_CHECK_NEAR(witness_down_in(c7, 0.0, 0.0, o.dt_new, &in), 54.5, 1.0, "lengthening pin: guard cap at the set's dT 54.5 min");
-        TEST_CHECK_NEAR(witness_down_in(c7, 0.0, 0.0, 0.0, &in), 20.0, 0.5, "lengthening pin: the same guard at the bare TC 20.0 min");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN), 54.5, 1.0,
+                        "lengthening pin: guard cap at the set's dT 54.5 min");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN), 20.0, 0.5,
+                        "lengthening pin: the same guard at the bare TC 20.0 min");
         in.peak_hold_min = 10.0f;
         TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 10 min is not enough");
         in.peak_hold_min = 18.0f;
         TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) >= 1.0, "lengthening pin: 18 min is");
+
+        // 0 min hold variant. Derivation: the observation moment is the end of the 60 C/hr ramp whatever the
+        // scheduled hold, so F5/F6/F7 (4.907, 1.034, 0.552), the widened interval [8.5, 20.1], dT 14.3 C and
+        // r_need 17.5 min are the same as above; only r_now differs (0 instead of 10), so the correction is
+        // +17.5 min, dwell_min ceil(0 + 17.5) = 18 (a hold from 0 to 18). Time to Down from the observation
+        // (state = the end of the ramp, cones 14.3 C behind): 17.5 min = 1050 s into the hold, so a scheduled
+        // hold of 0 or 10 min never reaches it (-1) and one of 20 min does.
+        const witness_seg_t at_peak0[1] = {{1222.0f, 60.0f, 0.0f}};
+        witness_fc_in_t ia = {.seg = at_peak0, .n = 1, .start_c = 1222.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
+        TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down with the 0 min hold");
+        ia.peak_hold_min = 10.0f;
+        TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down within 10 min");
+        ia.peak_hold_min = 20.0f;
+        TEST_CHECK_NEAR(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia), 1050.0, 40.0, "0 min variant: down 17.5 min into a 20 min hold");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, b.f[c6], b.s[c6], o.dt_new, &ia, WITNESS_F_DOWN), 17.5, 0.5,
+                        "0 min variant: r_need from the observation state is the same 17.5 min");
     }
 
     // Shortening pin: 60 C/hr to 1215 C (cone 6 estimate Half, F 0.786), set reads Down/Down/Upright.
@@ -633,7 +878,7 @@ static void test_inference(void)
         TEST_CHECK_NEAR(o.dt_hi, -4.65, 0.2, "shortening pin: interval high end -4.65 C");
         TEST_CHECK(o.dt_new == o.dt_hi, "shortening pin: dT is the upper end");
         witness_fc_in_t in = {.seg = ramp, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 30.0f};
-        const double r_need = witness_down_in(c6, 0.0, 0.0, o.dt_new, &in);
+        const double r_need = witness_hold_min_to_f(c6, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN);
         TEST_CHECK_NEAR(r_need, 1.54, 0.2, "shortening pin: r_need 1.54 min of the 30 min hold");
         TEST_CHECK(r_need < 30.0, "shortening pin: well under the scheduled hold");
     }

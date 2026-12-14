@@ -157,6 +157,10 @@ other sets carry on.
   neighbours (allowed as firing cone). The guard is always the next-hotter cone, also for firing
   cones 1 and 2 (owner 2026-12-13): the guard cap there is tight (guard only 5-10 C hotter, about 7-9
   min of extra hold) and accepted; no special case in code.
+- **Eligibility:** the set must also bracket F = 1 at the end of the schedule (F_guide >= 1 > F_guard)
+  with |ln F_firing| <= ln 4; above the chart range the per-cone fits extrapolate wildly (at 1500 C
+  cone 10 would read closest), so such a peak is ineligible (`cone_range`). Cone 13 at 1340 C stays
+  eligible.
 - **Valid firing cones 018 to 13** (all three cones then have 3-point fits). Otherwise the icon is
   ineligible: "No witness set for this peak temperature" (`reason` `"cone_range"`).
 - Orton self-supporting cones only, labelled as such.
@@ -254,7 +258,7 @@ run-start values `L_z0`.
 | An observed set's zone faulted or inactive | 409 | `zone_invalid` | "Zone N has no valid reading. Record the other sets or change sets." |
 | States out of order (hotter cone more bent) | 400 | `order` | "A cone cannot be more bent than the cone below it. Check the order." |
 | No dT fits all 3 observations | 400 | `contradiction` | "These cone positions contradict each other. Check the cone numbers." |
-| \|dT\| > 50 C | 400 | `implausible` | "The cones differ from the estimate by more than 50 C. Check the cone numbers and zone." |
+| New \|dT\| > 50 C (checked on the new offset in use, so an interval [40, 70] is refused) | 400 | `implausible` | "The cones differ from the estimate by more than 50 C. Check the cone numbers and zone." |
 | An observed set's zone more than 100 C below the peak target | 409 on apply; preview answers with `blocked:"too_early"` | `too_early` | "Too early to judge. Observe again nearer the top." |
 | Pinned set not observed this firing (and not in this request) | 409 on apply; preview `blocked:"pinned_unobserved"` | `pinned_unobserved` | "Record the cones at zone N first." |
 | Shortening with more than one set, none pinned, a placed set never observed | no refusal: the solve keeps the hold | `note_code:"observe_all"` | "Observe zone 3's cones before shortening." |
@@ -297,10 +301,15 @@ side, WP3 stops and reports (sec 10).
   `F_c(dT)` now, plus every remaining planned segment at that zone, shifted down by dT: the rest of
   the current ramp and later ramps stepped (60 s) from the zone's recent mean at the planned rate;
   holds closed form; a downward segment with rate 0 (free cool) and non-ZONE_RAMP segments count as
-  zero time; the uncontrolled cool after DONE is not counted (as in Orton's chart). The peak hold
+  zero time, while a rising rate-0 ZONE_RAMP segment (no ramp-rate limit, `profiles_types.h`) climbs
+  at the caller-supplied achievable rate of the zone, 60 C/hr when none is known (over-predicts F, so
+  the error falls on the under-fire side); the uncontrolled cool after DONE is not counted (as in Orton's chart). The peak hold
   temperature is the zone's own planned setpoint (`target_c` + trim), except while dwelling in the
   peak, where it is the lower of that and (recent mean + trim still to slew in), so a stalled zone is
-  forecast at what it actually holds. A trim slew is stepped as a ramp at the trim rate (sec 4.8).
+  forecast at what it actually holds. A trim slew is stepped as a ramp at the trim rate (sec 4.8) and runs INSIDE the peak hold (the
+  dwell timer runs during it): while dwelling it starts at goal - (trim_final - trim_now) and any gap
+  to the zone temperature is a jump; it takes min(slew time, hold) of the hold, the rest holds at the
+  goal. Ramp steps are by temperature (about 2 C, at most 60 s) and capped at 2000 per segment.
   The hold is assumed to run to its nominal end (credit suppressed, sec 4.6); arrival waits and
   too-hot restarts only add heat work the forecast ignores (the preview says "Hold timer is waiting
   for zones" when one is active).
@@ -693,7 +702,7 @@ calling the code under test.
 - **Cone set:** 0 min hold equals the chart-closest cone at the peak rate; a long hold picks the
   hotter cone; |ln F| tie goes cooler; out of range ineligible; frozen at setup and unmoved by a
   witness change. WP1b also writes (not a test) a table of builtins whose rated name differs from the
-  computed cone, for the owner.
+  computed cone, for the owner (`docs/WITNESS_CONE_BUILTINS.md`, printed by the test).
 - **Inference:** order and |dT| > 50 refused; intervals 3 C apart meet, 3.5 C apart refused; `d0`
   inside gives no change; midpoint for lengthening, upper end for shortening, finite end for
   half-open; `F_c < 1e-6` cone unconstrained; learning target against `L_z0`.
@@ -845,6 +854,7 @@ read-only in the selected unit; Clear trims sends `clear_trims=1`.
 | 1b | inference | flip the sign of dT | 9.1 lengthening pin |
 | 1b | shorten inference | midpoint instead of the upper end | 9.1 shortening pin |
 | 1b | direction first | skip the "`d0` inside the interval" rule | 9.1 inference |
+| 1b | trim slew | add the slew time outside the hold (on top of it) | 9.1 forecast |
 | 1b | closest cone | chart temperature at the peak rate instead of the end-of-schedule forecast | 9.1 cone-set long hold |
 | 2a | per-correction cap | remove the 60 min cap | 9.1 bounds, W3 |
 | 2a | rounding clamp | clamp before rounding | 9.1 bounds (60 after rounding) |
@@ -907,7 +917,7 @@ WP9.
 | WP | Content and files | Depends | Acceptance |
 |---|---|---|---|
 | **WP1a Sensitivity and states** (landed, 8e981f585) | `S_c` in `heatwork_accumulate()` (`heatwork_estimator.c/.h`); new `witness_cone.c/.h` with the sec 4 constants, state table, bend, monotone clamp; new `test_witness_cone.c` + `build_host_tests.ps1` entry; `test_heatwork_estimator.c` additions | none | 9.1 sensitivity, states, hot-start threshold, hold-rate record; negtests 1a |
-| **WP1b Forecast, cone set, inference** (implemented, awaiting review) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
+| **WP1b Forecast, cone set, inference** (implemented) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
 | **WP2a Hold solve** | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
 | **WP2b Learning** | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
 | **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
@@ -945,7 +955,10 @@ in the forked profile (4.8). 11. Saved profiles keep trims, read-only with Clear
 12. Trim bounds 10 C / 25 C / ceiling less 10 C / no positive trim at duty 0.85 (4.8). 13. Orton
 cone states (3.2). 14. Hot start re-anchors on the next observation; caps from the origin (3.6).
 15. Stale saved trims: option (a) below (decided 2026-12-13). 16. The guard is always the next-hotter
-cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4).
+cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4). 17. A rising rate-0
+segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
+decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
+|ln F_firing| <= ln 4 (3.4).
 
 Former open question, now decided as decision 15:
 

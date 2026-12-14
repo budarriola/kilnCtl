@@ -85,46 +85,66 @@ bool witness_firing_cone_valid(int idx);
 
 // ---- WP1b: forecast (plan sec 4.4) ----
 
-// One planned segment, as the caller flattens the profile (only ZONE_RAMP segments carry time):
-// `rate_c_hr` > 0 climbs or descends to target_c at that rate (direction from the current temperature);
-// rate <= 0 (free cool, non-ZONE_RAMP) takes zero time and the temperature jumps to target_c.
+// One planned segment, as the caller flattens the profile. Only ZONE_RAMP segments are listed: the
+// caller omits non-ZONE_RAMP (relay/IO) segments, which take no heating time. `rate_c_hr` > 0 moves to
+// target_c at that rate (up or down). Rate 0 means "no ramp-rate limit" (profiles_types.h): rising, the
+// zone climbs at witness_fc_in_t::fast_rate_c_hr; falling, it is a free cool and takes zero time (the
+// temperature just becomes target_c).
 typedef struct {
     float target_c;
     float rate_c_hr;
     float hold_min; // hold after arrival (>= 0)
 } witness_seg_t;
 
-// Remaining schedule for one zone. seg[0] is the segment in progress (or the first one); the caller
-// supplies a segment already holding as {target = temperature, rate = 0 or start_c == target, hold = rest}.
+// Remaining schedule for one zone. seg[0] is the segment in progress (or the first one); a segment
+// already holding is passed as {target = temperature, rate = its ramp rate, hold = rest} with
+// start_c == target_c.
 typedef struct {
     const witness_seg_t *seg;
     int n;
     float start_c;        // zone temperature now (recent mean); 20 for a whole-schedule forecast
-    int peak_idx;         // index in seg[] of the peak segment, -1 none
-    bool dwelling_peak;   // seg[peak_idx] is already holding: no ramp, hold temperature per sec 4.4
+    int peak_idx;         // index in seg[] of the peak segment (witness_peak_index over ZONE_RAMP segments), -1 none
+    bool dwelling_peak;   // seg[peak_idx] is already holding: no ramp. Requires peak_idx == 0 (else NaN)
     float peak_hold_min;  // peak hold remaining (replaces seg[peak_idx].hold_min)
     float trim_now_c;     // trim already applied
     float trim_final_c;   // trim at the end of its slew (the peak setpoint offset)
-    float trim_slew_c_hr; // <= 0: the trim steps in at once
+    float trim_slew_c_hr; // <= 0: the trim steps in at once. The slew runs INSIDE the peak hold (the dwell timer
+                          // runs during it, sec 4.8): it starts at goal - (trim_final - trim_now) (any gap to the
+                          // zone temperature is a jump) and takes min(slew time, hold); the rest holds at the goal.
+    float fast_rate_c_hr; // climb rate for a rising rate-0 segment; <= 0 or non-finite: 60 C/hr (over-predicts F,
+                          // so the error is on the under-fire side). WP7 passes the zone's achievable rate.
 } witness_fc_in_t;
 
-// Index of the highest target (the later one on a tie), -1 if n <= 0.
+// Index of the highest target (the later one on a tie), -1 if n <= 0. Pass only ZONE_RAMP segments.
 int witness_peak_index(const witness_seg_t *seg, int n);
 
 // F at the end of the schedule for kinetics/cone index `cone`, at uniform offset dt_c (> 0 = cones
 // colder than the TC): F_c(dT) from (f_now, s_now) plus every remaining segment shifted down by dT.
-// Ramps and the trim slew are stepped at 60 s, holds are closed form; samples under
-// HEATWORK_MIN_TEMP_C add nothing (as the estimator). Returns NAN for a bad cone or input.
+// Ramps and the trim slew are stepped by temperature (<= 2 C and <= 60 s per step, at most 2000 steps per
+// segment, coarser past that, never failing); holds are closed form; samples under HEATWORK_MIN_TEMP_C add
+// nothing (as the estimator). Float inside the per-step exp, double accumulators. Returns NAN for a bad
+// cone or input (f_now > 0 with s_now <= 0 is NaN unless dt_c == 0).
 double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
 
-// Minutes of peak hold (in->peak_hold_min is ignored) after which the forecast F reaches f_target:
-// 0 when already there, INFINITY when the hold never gets there, NAN for bad input. The hold is
-// linear in F, so this is exact.
-double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
-                             double f_target);
-// witness_hold_min_to_f for F = WITNESS_F_HALF and WITNESS_F_DOWN.
+// Seconds FROM NOW along the schedule (in->peak_hold_min as scheduled) until the cone's F first reaches
+// f_target: 0 if already there, -1 if the schedule ends first, NAN for bad input.
+double witness_time_to_f_s(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                           double f_target);
+// witness_time_to_f_s for F = WITNESS_F_HALF and WITNESS_F_DOWN: the "Look again around" times
+// (half_in_s / down_in_s, plan sec 5.1).
 double witness_half_in(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
 double witness_down_in(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
+
+// Minutes of PEAK HOLD (in->peak_hold_min is ignored) after which the forecast F reaches f_target: 0 when
+// already there, INFINITY when the hold never gets there, NAN for bad input. The hold at the goal
+// temperature is linear in F; the trim slew inside the hold is not, so it is solved separately. This is
+// the r_need / r_cap primitive of the hold solve (sec 4.4).
+double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                             double f_target);
+
+// Integration steps one cone's forecast of this schedule takes (for budgeting: cone-set selection costs
+// 3 * 38 forecasts of this size at most), -1 for bad input.
+long witness_forecast_step_count(const witness_fc_in_t *in);
 
 // ---- WP1b: cone set (sec 3.4) ----
 
@@ -140,10 +160,15 @@ typedef struct {
     int guide, firing, guard; // cone_table.c indices, cooler to hotter
 } witness_cone_set_t;
 
+// A set is eligible only when F_guide >= 1 > F_guard and |ln F_firing| <= ln(this) (peaks above the chart
+// range extrapolate wildly and fail it).
+#define WITNESS_CONE_SET_F_RATIO_MAX 4.0
+
 // Firing cone = forecast-closest cone (all cones, dT 0, no trims, from 20 C) at the end of the planned
-// schedule; guide and guard its neighbours. Returns false (indices -1) when the schedule is empty or
-// the firing cone is not a valid firing cone (018 to 13), i.e. "cone_range".
-bool witness_select_cone_set(const witness_seg_t *seg, int n, witness_cone_set_t *out);
+// schedule; guide and guard its neighbours. Returns false (indices -1, reason "cone_range") when the
+// schedule is empty, the firing cone is not a valid firing cone (018 to 13), or the set fails the
+// eligibility rule above. fast_rate_c_hr as in witness_fc_in_t.
+bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_hr, witness_cone_set_t *out);
 
 // ---- WP1b: inference (sec 4.3) ----
 
