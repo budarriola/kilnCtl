@@ -589,8 +589,10 @@ static void test_bootstrap_pi(void)
         for (int v = SFE_BOOT_WIDE_RANGE; v <= SFE_BOOT_WIDE_KP25; v++) {
             boot_res_t b = bootstrap_run(k_default_set[c], (sfe_boot_variant_t)v, 834.0f);
             bootstrap_print(k_default_set[c], k_vn[v], &b);
-            if (v == (int)SFE_BOOT_DEFAULT) bootstrap_check(k_default_set[c], &b);
         }
+        boot_res_t d = bootstrap_run(k_default_set[c], SFE_BOOT_DEFAULT, 834.0f);   // what sfe_bootstrap_zone() builds
+        bootstrap_print(k_default_set[c], "DEFAULT", &d);
+        bootstrap_check(k_default_set[c], &d);
     }
     if (getenv("KILN_SIM_FULL")) {
         for (size_t c = 0; c < sizeof(k_full_set) / sizeof(k_full_set[0]); c++) {
