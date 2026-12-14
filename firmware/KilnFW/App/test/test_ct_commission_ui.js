@@ -84,8 +84,8 @@ for (const s of ['settling', 'commit_ready', 'committing']) {
   v = C.view(st({ state: s }));
   check(/Heat is off\. Writing\.\.\./.test(v.text), s + ' shows writing');
 }
-v = C.view(st({ state: 'done', warnings: ['Zones 2 moved CT: run step 9 again'] }));
-check(/CT setup written\. Next: run step 9 CT mapping verification\./.test(v.text) && !v.active, 'done text');
+v = C.view(st({ state: 'done', warnings: ['Zones 2 moved CT: Verify CT mapping again'] }));
+check(/CT setup written\. Next: Verify CT mapping below\./.test(v.text) && !v.active, 'done text');
 v = C.view(st({ state: 'failed', reason: 'The safety processor rejected the values (x). Nothing was changed.' }));
 check(/rejected the values/.test(v.text) && /Heat is off\./.test(v.text) && v.canStart, 'failed text + restart');
 v = C.view(st({ state: 'cancelled', reason: 'cancelled by operator' }));
@@ -205,9 +205,9 @@ const POST = '/api/safety/commissioning/ct_guided_cal';
     'Save and continue shown but disabled while blocked, reason shown');
 
   /* terminal states */
-  server = st({ state: 'done', warnings: ['Zones 2 moved CT: run step 9 again'] });
+  server = st({ state: 'done', warnings: ['Zones 2 moved CT: Verify CT mapping again'] });
   await h.poll();
-  check(/Next: run step 9/.test(el.kids['.cc-text'].textContent) && /moved CT/.test(el.kids['.cc-notes'].textContent), 'done shows text and warnings');
+  check(/Next: Verify CT mapping below/.test(el.kids['.cc-text'].textContent) && /moved CT/.test(el.kids['.cc-notes'].textContent), 'done shows text and warnings');
 
   /* pagehide keepalive cancel while the heat is on (token held by this page) */
   server = { mode: 'channel', state: 'idle' };

@@ -46,8 +46,13 @@
 // install & calibrate") was folded into step 7 (safety processor
 // commissioning), which now also carries the CT channel-mapping and gain
 // calibration fields, and every step after old 8 shifts down by one more
-// slot -- SETUP_WIZARD_STEP_COUNT is now 12. An old blob's real per-step
-// state survives both shifts (see setup_wizard_progress.c's
+// slot -- SETUP_WIZARD_STEP_COUNT was then 12. Version 6 (current, 2026-12-13)
+// folds the v5 step 8 ("CT mapping verification") into step 7 as well (the
+// "Verify CT mapping" section of the safety/CT screen) and shifts every step
+// after it down once more -- SETUP_WIZARD_STEP_COUNT is now 11. The merged
+// step is DONE only if the old verification step was done (see
+// setup_wizard_progress.c's merge_ct_verify_into_step7()). An old blob's real per-step
+// state survives all the shifts (see setup_wizard_progress.c's
 // remap_drop_index() and the version-specific migrate functions built on
 // it); only whatever was recorded for a removed step itself is discarded,
 // never anything else.
@@ -64,8 +69,8 @@
 extern "C" {
 #endif
 
-// One row per docs/SETUP_WIZARD.md section 3's table (steps 0..12 as of
-// 2026-09-19's removal of the former step 11, "Coupling matrix (optional)").
+// One row per docs/SETUP_WIZARD.md section 3's table (steps 0..10 as of
+// 2026-12-13's merge of CT mapping verification into step 7).
 // Kept in lockstep with setup_wizard_page.html's WIZARD_STEPS array -- the
 // two used to drift silently (WIZARD_STEPS grew a 14th entry, step 13
 // "Authentication (optional)", for the web-auth work while this constant
@@ -73,7 +78,7 @@ extern "C" {
 // rejected it with "step out of range"; found 2026-09-18 against the live
 // bench board). setup_wizard_step_count_mirror_drift_check.py pins these two
 // counts against each other so this cannot happen again silently.
-#define SETUP_WIZARD_STEP_COUNT 12
+#define SETUP_WIZARD_STEP_COUNT 11
 
 /* cfg_fs relative path of the progress file (kiln-scope factory reset names it). */
 #define SETUP_WIZARD_PROGRESS_FILE_PATH "setup_wiz.bin"
@@ -209,7 +214,7 @@ bool setup_wizard_progress_note_from_form(const char *body, char *out, size_t ou
 esp_err_t setup_wizard_progress_set_step(uint8_t step_index, setup_wizard_step_state_t state, const char *note);
 
 // Read-only dual-write status for GET /api/cfgfs; same contract as
-// unit_pref_get_dualwrite_status(). The NVS side is the legacy v5-layout record
+// unit_pref_get_dualwrite_status(). The NVS side is the legacy current-layout (v6) record
 // only. Any output pointer may be NULL.
 void setup_wizard_progress_get_dualwrite_status(bool *file_valid, uint32_t *file_rev, bool *nvs_valid,
                                                 uint32_t *nvs_rev, bool *diverged);

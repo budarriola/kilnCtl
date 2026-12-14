@@ -163,22 +163,22 @@ time zone (`/api/settings/tz`), units (`/api/unit_pref`), display power
 | 5 | Relays: count, per-zone mask, names, type, `max_simultaneous_relays` ◆ | 2, 4 | `POST /api/zones`, `zones_config_set_relay_name()` | Uses `/api/diagnostics/danger/relay` to click one relay at a time so the owner can *hear* which is which — dry contacts, heat disabled |
 | 6 | Zone commissioning limits ▲ | 2, 4 | `POST /api/zones` (`max_temp_c`, `min_temp_c`, `max_ramp_c_per_hr`, `sanity_rate_c_per_min`, `cross_zone_max_delta_c`) | **0 = uncommissioned, refuse to start.** Must render as NOT SET, never 0 |
 | 7 | Safety processor commissioning ▲◆ | 3, 6 | existing `/api/safety/commissioning` guided flow — **embed/link, do not reimplement** | Pico `abs_max_temp_c` ≥ ESP `max(max_temp_c)`; requires the ~60 s post-boot GRACE window and a power-cycle. Asks whether the Pico TC is bare (tau 0) or in a protection tube (`tc_sheath_tau_s` id 267, default 60 s, 1..600) |
-| 8 | Current sensing: `ct_installed`, `ct_topology`, guided CT setup (clamp meter) ▲🔥 | 5, 7 | `/api/safety/commissioning`, `/api/safety/commissioning/ct_guided_cal` | CT setup heats one relay at a time with all others off (Â§7a). Answering "not installed" is a legitimate finish (S3/S4/S9/S14 report off) |
-| 9 | CT mapping verification 🔥◆ | 8 | `/api/zones/current_sweep/start` + `/status` | Energises one relay group at a time and watches the CT. Needs load. Explicit heat warning + abort button |
-| 10 | PID gains — autotune or by hand 🔥◆ | 2,3,5,6,7 | `/api/autotune/start`, `/matrix`, `/accept`; `POST /api/zones/pid` | **Multi-hour, one zone at a time.** Needs a *rested* kiln (all zones at ambient, not just the one under test). Refusals to surface verbatim from `autotune_engine.c`: no relay mask, no thermo mask, on/off zone, zone active in a firing, sweep active, OTA in progress, relay authority blocked, invalid zones cfg |
-| 11 | First profile saved + final readiness gate | all | read-only + `/api/readiness` | Refuses "complete" while any item is `not_done` (§5) |
+| 8 | Current sensing: `ct_installed`, `ct_topology`, guided CT setup (clamp meter), then Verify CT mapping ▲🔥◆ | 5, 7 | `/api/safety/commissioning`, `/api/safety/commissioning/ct_guided_cal` | CT setup heats one relay at a time with all others off (Â§7a). Answering "not installed" is a legitimate finish (S3/S4/S9/S14 report off) **Verify CT mapping** (2026-12-13: the former separate step 9, merged into this screen): `/api/zones/current_sweep/start` + `/status` energises one relay group at a time and watches the CT; needs load; explicit heat warning, presence checkbox and abort button; Start is disabled while the CT setup run is active. Step 8 is done only when the safety processor is commissioned and `ct_attribution` is ok (or CTs are not fitted). |
+| 9 | PID gains — autotune or by hand 🔥◆ | 2,3,5,6,7 | `/api/autotune/start`, `/matrix`, `/accept`; `POST /api/zones/pid` | **Multi-hour, one zone at a time.** Needs a *rested* kiln (all zones at ambient, not just the one under test). Refusals to surface verbatim from `autotune_engine.c`: no relay mask, no thermo mask, on/off zone, zone active in a firing, sweep active, OTA in progress, relay authority blocked, invalid zones cfg |
+| 10 | First profile saved + final readiness gate | all | read-only + `/api/readiness` | Refuses "complete" while any item is `not_done` (§5) |
 
 Step "Coupling matrix (optional)" (formerly numbered 11 here) was removed
 2026-09-19: nothing on that screen could be triggered from the wizard itself
 (owner report), and the matrix is only ever populated as a by-product of a
-zone's PID autotune (step 10). Its summary — "N of M pairs measured" — now
-lives as one line inside step 10's own screen, linking out to
+zone's PID autotune (step 9). Its summary — "N of M pairs measured" — now
+lives as one line inside step 9's own screen, linking out to
 `/settings/zones` where the full matrix already displays
 (`GET /api/autotune/matrix`, unchanged). Steps after it were renumbered down
 by one; `setup_wizard_progress.c`'s versioned NVS migration keeps an old
 board's real per-step state intact across the shift (see that file's schema
-history comment). This table does not separately list the authentication
-step (step 12, WEB_AUTH_PLAN.md §11) added later — see that plan document.
+history comment). 2026-12-13: "CT mapping verification" (formerly step 9) was merged into step 8 and
+every later step moved down one more (saved-progress layout v6, 11 steps). This table does not separately list the authentication
+step (step 11, WEB_AUTH_PLAN.md §11) added later — see that plan document.
 
 Dependency rules the implementer must enforce (each is already enforced
 somewhere in firmware — the wizard only *explains* it earlier):
@@ -303,7 +303,7 @@ cs_retry|cs_next|cs_confirm|cs_cancel`; engine `ct_commission_engine.c`, HTTP `c
    rerun), or one CT heard two zones. Confirm writes `zone_ct_channel` (always, identity included), `k_ct` and zero, and a
    rescaled `i_normal` for zones whose CT did not move, in one staged commit read back from the Pico. Unused channels are
    measured and shown but not written. Summed topology uses channel 2 only. CT setup never writes `0x031F`.
-6. **Zones whose CT moved lose their `i_normal`;** the result says so and step 9 must be run again for them.
+6. **Zones whose CT moved lose their `i_normal`;** the result says so and Verify CT mapping (step 8) must be run again for them.
 
 Bounds: relay-on supervision is a 15 s poll dead-man, grant loss, the temperature ceiling and a 60 s energized cap; with
 relays off the poll dead-man is 120 s (both modes) and cancels the run. Operator waits are bounded (place 300 s; amps,

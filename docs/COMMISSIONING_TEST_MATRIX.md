@@ -768,8 +768,8 @@ equivalent -- Testable on bench vs hardware-gated -- Result.
 | Apply channel/relay count (`s2rebuild`/`s5rebuild`) | `POST /api/zones` (channel/relay count fields) | ADMIN | none direct | -- | Testable | |
 | CT verification sweep (`step8Start`/`step8Abort`/`step8Skip`/`step8SkipLater`) | `POST /api/zones/current_sweep/start`/`abort` | ADMIN | `zone_current_sweep_start`/`_abort` | -- | **Hardware-gated** start (same as zones-page sweep); abort/skip testable | |
 | CT calibration Apply (`.ct-cal-apply`) | `POST /api/safety/commissioning/ct_cal` | ADMIN | `safety_set_commissioning_fields` | -- | Testable | |
-| Save gains per zone (`s10save`) | `POST /api/zones/pid` | ADMIN | `control_set_zone_pid` | -- | Testable | |
-| Save credentials & policy (`step11Save`) / Skip (`step11Skip`) | `POST /api/auth/security` / `POST /api/setup/progress` | ADMIN | none direct | -- | Testable | |
+| Save gains per zone (`s9save`) | `POST /api/zones/pid` | ADMIN | `control_set_zone_pid` | -- | Testable | |
+| Save credentials & policy (`step10Save`) / Skip (`step10Skip`) | `POST /api/auth/security` / `POST /api/setup/progress` | ADMIN | none direct | -- | Testable | |
 | Stage & commit (`step7Save`) | `POST /api/safety/commissioning` | ADMIN | `safety_set_commissioning_fields` | -- | Testable | |
 
 ### `/`, `/wifi`, `/status`, `/scan`, `/provision`, `/networks`, `/forget`, `/ip_config` -- Wi-Fi provisioning (`wifi_provision_page.html`, AP-mode index)

@@ -989,7 +989,7 @@ NEEDS OWNER ids: WEB-SAF-03, WEB-COMM-03, WEB-COMM-06
 - **Intent:** Pressing Resume on the wizard overview opens the first step that is not finished.
 - **Class:** READ-ONLY — the click is JS-only (`gResume` `setup_wizard_page.html:2990-2997`), so the case judges the inputs `pickResumeStep` uses (`:536-544`).
 - **Observable / route:** `GET /api/setup/progress` → `version`, `steps."0".."11".{state,ts,note}` (emitter `setup_progress_http.c:92,104-106`; consumer `setup_wizard_page.html:3002`); `GET /api/readiness` (consumer `:3001`). Tiers: progress ADMIN (`route_tier_table.h:258`), readiness OPEN (`:162`). Static: `id="resumeBtn"` and `onclick="gResume()"` (`:255`), and `function pickResumeStep` present.
-- **PASS:** `version==1`; keys 0..11 all present (`SETUP_WIZARD_STEP_COUNT 12`, `setup_wizard_progress.h:76`); every state is in {pending, done, skipped} (`setup_wizard_progress.h:95-110`). The case recomputes `computeStepState` (`:390-453`) and `pickResumeStep` in Python, records the resume id (or null when complete), and the static markers are present.
+- **PASS:** `version==1`; keys 0..10 all present (`SETUP_WIZARD_STEP_COUNT 11`, `setup_wizard_progress.h:76`); every state is in {pending, done, skipped} (`setup_wizard_progress.h:95-110`). The case recomputes `computeStepState` (`:390-453`) and `pickResumeStep` in Python, records the resume id (or null when complete), and the static markers are present.
 - **FAIL:** A key is missing, a state is unknown, `version!=1`, or a static marker is absent.
 - **INCONCLUSIVE:** None. A null resume id (wizard complete) is still PASS, with the reason recorded.
 - **Fake-board test:** positive: steps 0-1 done, 2 pending, so the resume id is 2. Negative: `steps` with only keys 0..10 must give FAIL.
@@ -1045,7 +1045,7 @@ NEEDS OWNER ids: WEB-SAF-03, WEB-COMM-03, WEB-COMM-06
 - **Fake-board test:** positive: a ctx stash with WEB-COMM-03 PASS. Negative: a stash with FAIL must give FAIL. If there is no stash, the result is NOT_RUN. WEB-COMM-03 currently has no case function, so the runner records `not_implemented` (`runner.py:541`).
 
 #### WEB-WIZ-08 — Step 9 sweep: Start gated by presence checkbox
-- **Intent:** The step 9 CT sweep's Start button stays disabled until the presence checkbox is ticked. The sweep is never started (same as WEB-ZONE-10).
+- **Intent:** The step 8 Verify CT mapping sweep's Start button (`s7VerifyStart`, presence checkbox `s7VerifyAck`) stays disabled until the presence checkbox is ticked. The sweep is never started (same as WEB-ZONE-10).
 - **Class:** READ-ONLY (static plus a fixed INCONCLUSIVE) — this is current id 8, displayed as "9". The plan uses the old 13-step numbering, and the page now has 12 steps (`setup_wizard_progress.h:76`).
 - **Observable / route:** Static, in the served script text of `/setup`:
   - `id="step8Ack"` (`setup_wizard_page.html:1137-1138`).
@@ -1058,30 +1058,30 @@ NEEDS OWNER ids: WEB-SAF-03, WEB-COMM-03, WEB-COMM-06
 - **Fake-board test:** positive: HTML containing all markers gives INCONCLUSIVE. Negative: HTML where `step8Start` has no `disabled` must give FAIL.
 
 #### WEB-WIZ-09 — Step 10 save gains (alias)
-- **Intent:** Step 10 saves PID gains. The plan defines this as `= WEB-ZONE-05`.
-- **Class:** OBSERVER (depends_on WEB-ZONE-05) — alias with no duplicate write. This is current id 9. `renderStep9` (`setup_wizard_page.html:1274-1369`) POSTs `/api/zones/pid` `zone=&kp=&ki=&kd=` (`:1341-1343`) and reads it back (`:1351-1356`). That is WEB-ZONE-05's write.
-- **Observable / route:** WEB-ZONE-05's stashed verdict. Static: `function renderStep9` and the `/api/zones/pid` string are present. Tier ADMIN (`route_tier_table.h:234`).
+- **Intent:** Step 9 (id 8) saves PID gains. The plan defines this as `= WEB-ZONE-05`.
+- **Class:** OBSERVER (depends_on WEB-ZONE-05) — alias with no duplicate write. This is current id 8. `renderStep8` (`setup_wizard_page.html:1274-1369`) POSTs `/api/zones/pid` `zone=&kp=&ki=&kd=` (`:1341-1343`) and reads it back (`:1351-1356`). That is WEB-ZONE-05's write.
+- **Observable / route:** WEB-ZONE-05's stashed verdict. Static: `function renderStep8` and the `/api/zones/pid` string are present. Tier ADMIN (`route_tier_table.h:234`).
 - **PASS:** WEB-ZONE-05 passed and the static markers are present.
 - **FAIL:** WEB-ZONE-05 failed, or a marker is missing.
 - **INCONCLUSIVE:** WEB-ZONE-05 was INCONCLUSIVE.
-- **Note:** The page's save also calls `postStepState(9,'done')` when the values match and kp>0 (`:1357-1359`). The alias must not reproduce that progress write. WIZ-10 covers progress writes.
+- **Note:** The page's save also calls `postStepState(8,'done')` when the values match and kp>0 (`:1357-1359`). The alias must not reproduce that progress write. WIZ-10 covers progress writes.
 - **Fake-board test:** positive: a stash with PASS. Negative: a stash with FAIL must give FAIL. With no stash the result is NOT_RUN (WEB-ZONE-05 has no case function yet).
 
 #### WEB-WIZ-10 — Mark-done / skip write progress, then revert
 - **Intent:** The wizard's mark-done and skip actions write setup progress. The case reverts by re-posting the saved progress.
-- **Class:** MUTATING — writes only `POST /api/setup/progress`. It never touches step 11's Save, which writes `/api/auth/security` credentials (forbidden). It uses the page's own skip payload (`step11Skip` `setup_wizard_page.html:1512-1514`; `postStepState` form `:1704-1712`).
+- **Class:** MUTATING — writes only `POST /api/setup/progress`. It never touches step id 10's Save, which writes `/api/auth/security` credentials (forbidden). It uses the page's own skip payload (`step10Skip` `setup_wizard_page.html:1512-1514`; `postStepState` form `:1704-1712`).
 - **Observable / route:** `POST /api/setup/progress` `step=&state=&note=` → `{"ok":true}` (`setup_progress_http.c:137-208`, reply `:207`). It returns 400 for a bad step or state (`:182-193`) and 503 when cfg is unmounted (`:150`). Tier ADMIN (`route_tier_table.h:257`). Read-back is `GET` (`:258`, emitter `:92,104-106`).
-- **PASS:** Step 10 state=done reads back done. Step 11 state=skipped, note=`optional, deferred` reads back skipped with the same note. After restore, each step's state and note equal the snapshot.
+- **PASS:** Step id 9 state=done reads back done. Step id 10 state=skipped, note=`optional, deferred` reads back skipped with the same note. After restore, each step's state and note equal the snapshot.
 - **FAIL:** A write is not ok, a read-back disagrees, or a restore mismatch in state or note (unconditional). `ts` cannot be restored: `set_step` stamps seconds since boot (`setup_wizard_progress.c:583-607`, `.h:124`), so `ts` is excluded from the comparison.
 - **INCONCLUSIVE:** The POST returns 503 (cfg not mounted).
 - **Mutation / gate / restore:** Run only in a mutating suite with `/api/profile_exec` `state=="idle"`. Snapshot the GET first. In `finally`, re-post each touched step's snapshot state and note. An empty note clears, which matches the snapshot when the snapshot note was empty (`setup_wizard_progress.c:583-607`). Verify by GET.
-- **Fake-board test:** positive: a FakeHttp that stores the posts. Negative: after the restore post, GET still shows step 11 `skipped` when the snapshot was `pending`, which must give FAIL.
+- **Fake-board test:** positive: a FakeHttp that stores the posts. Negative: after the restore post, GET still shows step id 10 `skipped` when the snapshot was `pending`, which must give FAIL.
 
 #### WEB-WIZ-11 — Progress persists across sw_reset_esp
 - **Intent:** Setup progress survives the ESP software reset (OT-B01).
 - **Class:** OBSERVER (depends_on OT-B01) — no second reset. Progress is persisted to a cfg file (`setup_wizard_progress.h:16-26`).
 - **Observable / route:** `GET /api/setup/progress` (`setup_progress_http.c:80-135`, tier ADMIN `route_tier_table.h:258`), compared before and after the reset. The reset facts come from `ctx["_otb01"]` (`cases_ota.py:418-428`): `esp_restart_confirmed`, `outcome`.
-- **PASS:** The reset is confirmed and, for every step 0..11, the post-reset state and note equal the pre-reset snapshot.
+- **PASS:** The reset is confirmed and, for every step 0..10, the post-reset state and note equal the pre-reset snapshot.
 - **FAIL:** The reset is confirmed and any state or note differs. `ts` is ignored, because it is seconds since boot and is expected to change.
 - **INCONCLUSIVE:** `esp_restart_confirmed` is false (same rule as SP-04, `cases_safety.py:117-133`), or no pre-reset snapshot exists.
 - **NOT_RUN:** `ctx["_otb01"]` is absent.

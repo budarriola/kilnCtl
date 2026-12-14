@@ -230,8 +230,8 @@ static void test_success_and_failure(void)
 {
     TEST_SECTION("POST -- success passes exact args; store failure is never ok");
     reset();
-    post("step=11&state=skipped&note=no%20ct");
-    TEST_CHECK(s_set_calls == 1 && s_set_step == 11 && s_set_state == SETUP_WIZ_STEP_SKIPPED, "last step, skipped");
+    post("step=10&state=skipped&note=no%20ct");
+    TEST_CHECK(s_set_calls == 1 && s_set_step == 10 && s_set_state == SETUP_WIZ_STEP_SKIPPED, "last step, skipped");
     TEST_CHECK(!s_set_note_null, "note passed through");
     TEST_CHECK(strcmp(s_body, "{\"ok\":true}") == 0 && s_status_code == 200, "ok:true");
     reset();
@@ -270,7 +270,7 @@ static void test_get(void)
                "prefix and step 0");
     TEST_CHECK(strstr(s_body, "\"1\":{\"state\":\"skipped\",\"ts\":4294967295,\"note\":\"a\\\"b\\\\c\"}") != NULL,
                "step 1 with escaped note and max ts");
-    TEST_CHECK(strstr(s_body, "\"11\":{\"state\":\"pending\"") != NULL, "last step present");
+    TEST_CHECK(strstr(s_body, "\"10\":{\"state\":\"pending\"") != NULL, "last step present");
     size_t len = strlen(s_body);
     TEST_CHECK(len > 2 && strcmp(s_body + len - 2, "}}") == 0, "closed document");
     reset();

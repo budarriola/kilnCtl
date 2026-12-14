@@ -123,14 +123,14 @@ async function wizStep11(user, pass, adminUser, enable) {
     if (url === '/api/auth/config') return jsonResp(200, { web_enabled: false, admin_password_set: true, admin_username: adminUser });
     return jsonResp(200, { ok: true });
   });
-  await w.sandbox.renderStep11();
-  w.doc.getElementById('s11User').value = user;
-  w.doc.getElementById('s11Pass').value = pass;
-  w.doc.getElementById('step11Enable').checked = !!enable;
+  await w.sandbox.renderStep10();
+  w.doc.getElementById('s10User').value = user;
+  w.doc.getElementById('s10Pass').value = pass;
+  w.doc.getElementById('step10Enable').checked = !!enable;
   const before = w.calls.length;
-  w.doc.getElementById('step11Save').fire('click');
+  w.doc.getElementById('step10Save').fire('click');
   await flush();
-  return { err: w.doc.getElementById('step11Err').innerHTML, posts: w.calls.slice(before).filter((c) => c.init && c.init.method === 'POST') };
+  return { err: w.doc.getElementById('step10Err').innerHTML, posts: w.calls.slice(before).filter((c) => c.init && c.init.method === 'POST') };
 }
 
 (async () => {

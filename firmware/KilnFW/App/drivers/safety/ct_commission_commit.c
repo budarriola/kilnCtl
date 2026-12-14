@@ -164,7 +164,7 @@ static void esp_side(const cce_snapshot_t *snap, const uint8_t old_zone_ct[8], c
         warn(out, "The zone CT assignment was written to the safety processor, but this controller could not save it.", 0u);
     }
     if (mo > 0 && out->n_warn < CTC_MAX_WARN) {
-        snprintf(out->warnings[out->n_warn++], CTC_WARN_LEN, "Zone %s moved to a different CT: run step 9 again.", moved);
+        snprintf(out->warnings[out->n_warn++], CTC_WARN_LEN, "Zone %s moved to a different CT: Verify CT mapping again.", moved);
     }
 }
 

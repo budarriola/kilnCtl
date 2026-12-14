@@ -500,7 +500,7 @@
   global.kcCtGuidedCal = { view: cgcView, resultText: cgcResultText, mount: cgcMount, liveAmps: cgcLiveAmps,
                            liveText: cgcLiveText, explain: cgcExplain };
 
-  /* ---- CT setup (wizard step 8): one guided run over every heated relay, same route, mode "commission" ----
+  /* ---- CT setup (wizard step 8, id 7; its Verify CT mapping section follows it on the same screen): one guided run over every heated relay, same route, mode "commission" ----
    * Contract: POST cs_start|cs_heat|cs_skip|cs_amps(+amps)|cs_retry(+step)|cs_next|cs_confirm|cs_cancel; GET returns
    * mode:"commission" while a run exists. The firmware owns every safety rule; this is only the operator UI.
    * ccView() is pure (texts and which buttons show per state); ccMount() reuses cgcPost, token and pagehide plumbing. */
@@ -616,7 +616,7 @@
     } else if (ph === 'settling' || ph === 'commit_ready' || ph === 'committing') {
       v.text = 'Heat is off. Writing...';
     } else if (ph === 'done') {
-      v.text = 'CT setup written. Next: run step 9 CT mapping verification.';
+      v.text = 'CT setup written. Next: Verify CT mapping below.';
     } else if (ph === 'failed') {
       v.text = 'CT setup failed: ' + (reason || 'unknown reason') + ' Heat is off.';
       v.canStart = true;
@@ -703,6 +703,7 @@
     }
     function draw() {
       var v = ccView(last); lastView = v;
+      if (typeof opts.onView === 'function') { try { opts.onView(v); } catch (e) {} }
       if (v.phase === 'idle' || v.phase === 'done' || v.phase === 'failed' || v.phase === 'cancelled' || v.phase === 'await_place') { received = null; lastSent = null; }
       syncAmpsBox(v);
       var blockTxt = (v.phase === 'idle' || v.canStart) ? startBlock() : '';

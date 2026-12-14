@@ -533,13 +533,13 @@ def _case_rdy04(ctx: dict) -> CaseResult:
 # 4.5 Setup wizard
 # ---------------------------------------------------------------------------
 
-_WIZ_STEP_COUNT = 12
+_WIZ_STEP_COUNT = 11
 _WIZ_STATES = ("pending", "done", "skipped")
 #: setup_wizard_page.html WIZARD_STEPS readinessKeys, by step id.
 _WIZ_READINESS_KEYS = {
     0: [], 1: ["network"], 2: ["thermo_count"], 3: ["calibration"], 4: ["control_mode"],
-    5: ["relays_assigned"], 6: ["guard_max_temp", "guard_cross_zone"], 7: ["safety_commissioned"],
-    8: ["ct_attribution"], 9: ["autotune"], 10: ["profile_saved", "storage"], 11: [],
+    5: ["relays_assigned"], 6: ["guard_max_temp", "guard_cross_zone"],
+    7: ["safety_commissioned", "ct_attribution"], 8: ["autotune"], 9: ["profile_saved", "storage"], 10: [],
 }
 
 
@@ -778,17 +778,17 @@ def _case_wiz08(ctx: dict) -> CaseResult:
     html, err = _page(ctx, "/setup")
     if html is None:
         return _r(FAIL, err or "no /setup page")
-    miss = _missing(html, ['id="step8Ack"', 'id="step8Start"', "/api/zones/current_sweep/start", "ackBox.checked"])
+    miss = _missing(html, ['id="s7VerifyAck"', 'id="s7VerifyStart"', "/api/zones/current_sweep/start", "ackBox.checked"])
     if miss:
         return _r(FAIL, f"static markers missing: {miss}")
-    start = _tag(html, "step8Start")
+    start = _tag(html, "s7VerifyStart")
     if start is None or not _has_attr(start, "disabled"):
-        return _r(FAIL, "step8Start markup lacks the disabled attribute", tag=start)
+        return _r(FAIL, "s7VerifyStart markup lacks the disabled attribute", tag=start)
     return _r(INCONC, "sweep not started by policy (needs heat with the owner present); static gating verified")
 
 
 def _case_wiz09(ctx: dict) -> CaseResult:
-    return _alias(ctx, "WEB-ZONE-05", "/setup", ["function renderStep9", "/api/zones/pid"])
+    return _alias(ctx, "WEB-ZONE-05", "/setup", ["function renderStep8", "/api/zones/pid"])
 
 
 def _case_wiz10(ctx: dict) -> CaseResult:
@@ -796,19 +796,19 @@ def _case_wiz10(ctx: dict) -> CaseResult:
     if snap is None:
         return _r(INCONC, f"cannot read setup progress ({err}); no write attempted")
     steps0 = snap.get("steps")
-    if not isinstance(steps0, dict) or "10" not in steps0 or "11" not in steps0:
-        return _r(INCONC, "progress snapshot lacks steps 10/11; no write attempted")
+    if not isinstance(steps0, dict) or "9" not in steps0 or "10" not in steps0:
+        return _r(INCONC, "progress snapshot lacks steps 9/10; no write attempted")
     gate = _mutating_gate(ctx)
     if gate is not None:
         return gate
-    touched = ("10", "11")
+    touched = ("9", "10")
     before = {k: {"state": steps0[k].get("state"), "note": steps0[k].get("note") or ""} for k in touched}
     obs: Dict[str, Any] = {"before": before}
     fail: List[str] = []
     cfg_unmounted = False
     written: List[str] = []
     try:
-        for step, state, note in (("10", "done", ""), ("11", "skipped", "optional, deferred")):
+        for step, state, note in (("9", "done", ""), ("10", "skipped", "optional, deferred")):
             written.append(step)
             s, b = _post_json(ctx, "/api/setup/progress", {"step": step, "state": state, "note": note})
             if s == 503:

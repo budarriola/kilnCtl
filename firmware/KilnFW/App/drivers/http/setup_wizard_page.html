@@ -266,7 +266,7 @@ from the board (<code>GET /api/readiness</code>), never trusted from memory alon
   <!-- Steps 0-3 (implementation steps 4-5 of SETUP_WIZARD.md section 8):
        real content, wired to the same endpoints/validation the existing
        settings pages already use -- see the per-step render*/commit*
-       functions below. Every step 0-11 now has its own real body. -->
+       functions below. Every step 0-10 now has its own real body. -->
   <div id="stepBody0" hidden></div>
   <div id="stepBody1" hidden></div>
   <div id="stepBody2" hidden></div>
@@ -283,18 +283,18 @@ from the board (<code>GET /api/readiness</code>), never trusted from memory alon
        implementation of confirm-and-verify. This step also covers
        current-sensing (CT) install, topology, per-zone channel mapping and
        gain calibration, folded in 2026-09-19 so the same one screen and
-       write path own the whole safety-processor commissioning surface. -->
+       write path own the whole safety-processor commissioning surface. The
+       former step 9 "CT mapping verification" (heat sweep) was merged into
+       this same screen 2026-12-13 as its "Verify CT mapping" section. -->
   <div id="stepBody7" hidden></div>
-  <!-- Steps 8-11 (this pass): CT mapping verification (heat), PID gains
-       (autotune or hand-entered; the cross-zone coupling summary is folded
-       into this step's own render, see renderStep9), final gate,
-       authentication. Persisted-state compatibility for every step
+  <!-- Steps 8-10: PID gains (autotune or hand-entered; the cross-zone
+       coupling summary is folded into this step's own render, see
+       renderStep8), final gate, authentication. Persisted-state compatibility for every step
        removal/renumber is handled server-side by
        setup_wizard_progress.c's versioned migration chain, not by a gap. -->
   <div id="stepBody8" hidden></div>
   <div id="stepBody9" hidden></div>
   <div id="stepBody10" hidden></div>
-  <div id="stepBody11" hidden></div>
 
   <div class="gnav">
     <button type="button" onclick="gGoto('overview')">Back to overview</button>
@@ -347,9 +347,14 @@ var WIZARD_STEPS = [
   // parameter in the safety processor's config set, including the CT mapping
   // and calibration fields, so it reflects this step's now-larger scope with
   // no separate key needed.
-  { id: 7, title: 'Safety processor & current-sensing commissioning', readinessKeys: ['safety_commissioned'], safety: true },
-  { id: 8, title: 'CT mapping verification', readinessKeys: ['ct_attribution'], safety: true },
-  { id: 9, title: 'PID gains (autotune or by hand)', readinessKeys: ['autotune'], safety: false },
+  //
+  // 2026-12-13: the former step 9 "CT mapping verification" (readiness item
+  // ct_attribution) was merged into this step as its "Verify CT mapping"
+  // section, so this step is done only when BOTH the safety-processor
+  // commissioning and the CT attribution read ok (ct_attribution reads
+  // deliberately_off when no CT is fitted).
+  { id: 7, title: 'Safety processor & current-sensing commissioning', readinessKeys: ['safety_commissioned', 'ct_attribution'], safety: true },
+  { id: 8, title: 'PID gains (autotune or by hand)', readinessKeys: ['autotune'], safety: false },
   // Former steps "Coupling matrix (optional)" and "Current sensing: install
   // & calibrate" were both removed from the numbered list 2026-09-19 -- the
   // first because nothing on that screen could be triggered from the wizard
@@ -363,8 +368,8 @@ var WIZARD_STEPS = [
   // only whatever was stored for a step that was actually removed is
   // discarded, matching computeStepState()'s existing "absence of data is
   // not absence of problems" discipline for content that is no longer read.
-  { id: 10, title: 'First profile & final readiness gate', readinessKeys: ['profile_saved', 'storage'], safety: false },
-  { id: 11, title: 'Authentication (optional)', readinessKeys: [], safety: false },
+  { id: 9, title: 'First profile & final readiness gate', readinessKeys: ['profile_saved', 'storage'], safety: false },
+  { id: 10, title: 'Authentication (optional)', readinessKeys: [], safety: false },
 ];
 
 // WZ-03: headings show id+1, so every user-visible step number goes through this.
@@ -1198,20 +1203,18 @@ function ctZoneAssignmentHtml(mapMask, zoneForCh, ctTopology) {
 }
 var ZONE_CT_CHANNEL_COUNT_JS = 3; // mirrors ZONE_CT_CHANNEL_COUNT (zones_config_accessors.h)
 
-/* ---- Step 8 (CT mapping verification, applies HEAT). Requirement 3: this
- * is one of only two steps in the whole wizard that heats the kiln (the
- * other is step 9's autotune) -- the screen must not be walkable into
- * unaware, must clearly say heat + owner presence are required, and must
- * remain skippable/resumable. Reuses /api/zones/current_sweep/{start,
- * status,abort} verbatim -- no second sweep
- * implementation. Busy refusal mirrors the existing safety-commissioning
- * page's own busy check: poll /api/profile_exec + /api/autotune,
- * refuse when either is actually running, never block on a failed fetch. */
-var step8Poll = null;
+/* ---- CT mapping verification (applies HEAT), a section of step 7 since 2026-12-13 (it was a separate step 9).
+ * Requirement 3: this is one of only two places in the whole wizard that heat the kiln (the other is PID step 9's
+ * autotune) -- the section must not be walked into unaware, must clearly say heat + owner presence are required, and
+ * stays optional to run (the step simply stays pending until a sweep resolves). Reuses /api/zones/current_sweep/
+ * {start,status,abort} verbatim -- no second sweep implementation. Busy refusal mirrors the existing
+ * safety-commissioning page's own busy check: poll /api/profile_exec + /api/autotune, refuse when either is actually
+ * running, never block on a failed fetch. */
+var ctVerifyPoll = null;
 
-function step8StopPoll() { if (step8Poll) { clearInterval(step8Poll); step8Poll = null; } }
+function ctVerifyStopPoll() { if (ctVerifyPoll) { clearInterval(ctVerifyPoll); ctVerifyPoll = null; } }
 
-function step8CheckBusy() {
+function ctVerifyCheckBusy() {
   return Promise.all([
     fetchJsonOr('/api/profile_exec', null),
     fetchJsonOr('/api/autotune', null),
@@ -1233,13 +1236,13 @@ function step8CheckBusy() {
   });
 }
 
-// Step 9's verdict, kept top-level so it is testable on its own
+// The verification sweep's verdict, kept top-level so it is testable on its own
 // (test_setup_wizard.js). A finished sweep is a pass for the wizard only if
 // the firmware actually attributed a CT channel to every zone it swept:
 // ct_map_derived_mask carries one bit per resolved CT channel. Everything
 // else -- no zones swept, a partial mask, a missing mask -- is INCONCLUSIVE,
 // and an inconclusive run must never render or persist a green verdict.
-function step8SweepVerdict(st) {
+function ctVerifySweepVerdict(st) {
   if (!st || st.state !== 'done') {
     return { resolved: false, text: 'The CT verification sweep did not finish.' };
   }
@@ -1257,139 +1260,153 @@ function step8SweepVerdict(st) {
     ' This step is not complete -- the result is inconclusive, not a pass.' };
 }
 
-function renderStep8() {
-  var el = document.getElementById('stepBody8');
-  step8StopPoll();
-  el.innerHTML = '<p class="hint">Loading&hellip;</p>';
-  return fetchJsonOr('/api/safety/commissioning', null).then(function (commissioning) {
-    var ctInstalled = getCommissioningParam(commissioning, 'ct_installed');
-    if (ctInstalled === 0) {
-      // ct_installed=0 is a COMPLETE answer, not a deferral -- same
-      // precedent as step 8's own ct_installed=0 handling (:869) and as
-      // `deliberately_off` in computeCompleteness(). Posting 'skipped' here
-      // used to permanently block completion (WIZARD_STEPS marks step 9
-      // safety:true unconditionally, and computeCompleteness() treats any
-      // skipped safety step as an outstanding reason forever) even though
-      // this screen tells the operator skipping is the legitimate finish --
-      // a CT-less kiln (the normal state of this bench, see
-      // project_no_cts_fitted_guard_coverage) could never reach "complete".
-      // Posting 'done' instead makes the two screens agree, and matches the
-      // one-word fix the review recommended over making `safety` a
-      // predicate over live ct_installed.
-      el.innerHTML = '<p class="hint">No CT installed (step 8) -- there is nothing to verify. This is a ' +
-        'legitimate finish, not a deferral.</p><div class="gnav"><button type="button" id="step8Skip">No CT ' +
-        'installed &amp; mark done</button></div>';
-      document.getElementById('step8Skip').addEventListener('click', function () {
-        postStepState(8, 'done', 'ct_installed=0, no check').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
-      });
-      return;
-    }
-    var html = '<p class="hint">Run after CT setup in step 8; re-run whenever CT setup is redone.</p>';
-    html += '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
-      'time to verify the CT reads the right zone. The owner must be physically present for the whole run. ' +
-      '<b>Closing this browser tab does NOT stop it</b> -- use the Abort button below, or ' +
-      '<a href="/settings/zones">/settings/zones</a>, to actually stop heating.</div>';
-    html += '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;"><input type="checkbox" ' +
-      'id="step8Ack"> I am present and the kiln is safe to heat right now.</label>';
-    html += '<div id="step8Busy" class="hint"></div>';
-    html += '<div id="step8Status" class="hint">Not running.</div>';
-    html += '<div id="step8Err"></div><div id="step8Ok"></div>';
-    html += '<p class="hint">Skipping stays pending: this step is safety-relevant, so "Skip for now" leaves ' +
-      'it outstanding and permanently blocks "setup complete" until you come back and finish it.</p>';
-    html += '<div class="gnav"><button type="button" id="step8Start" disabled>Start CT verification sweep</button>' +
-      '<button type="button" id="step8Abort">Abort</button>' +
-      '<button type="button" id="step8SkipLater">Skip for now</button></div>';
-    el.innerHTML = html;
-
-    var ackBox = document.getElementById('step8Ack');
-    var startBtn = document.getElementById('step8Start');
-    ackBox.addEventListener('change', function () { startBtn.disabled = !ackBox.checked; });
-
-    function renderSweepStatus(st) {
-      var statusEl = document.getElementById('step8Status');
-      if (!st) { statusEl.textContent = 'Could not read sweep status.'; return; }
-      statusEl.textContent = 'State: ' + st.state + ' -- zone ' + (st.zone_index + 1) + ', ' + st.zones_done +
-        ' of ' + st.zones_total + ' zones done.' + (st.reason ? ' (' + st.reason + ')' : '') +
-        (st.ct_map_reason ? ' CT mapping: ' + st.ct_map_reason : '');
-      if (st.state === 'done') {
-        step8StopPoll();
-        var v = step8SweepVerdict(st);
-        var okEl = document.getElementById('step8Ok');
-        if (!v.resolved) {
-          // A sweep that RAN is not a sweep that RESOLVED anything. The
-          // firmware reports which CT channels it could actually attribute
-          // (ct_map_derived_mask); if it could not attribute every zone the
-          // run is INCONCLUSIVE and must not print or persist a green
-          // verdict. Nothing is posted, so the step stays PENDING -- posting
-          // 'skipped' would make computeCompleteness() treat this safety step
-          // as an outstanding reason forever.
-          okEl.innerHTML = '<p class="werr">' + v.text + '</p>';
-          loadAll();
-          return;
-        }
-        okEl.innerHTML = '<p class="wok">' + v.text + '</p>';
-        postStepState(8, 'done').then(function (r) {
-          if (stepSaveFailed(r)) return;
-          armStepMessage(9, function () {
-            var ok2 = document.getElementById('step8Ok');
-            if (ok2) ok2.innerHTML = '<p class="wok">' + v.text + '</p>';
-          });
-          loadAll();
-        });
-      } else if (st.state === 'failed' || st.state === 'aborted') {
-        step8StopPoll();
-      }
-    }
-
-    /* L-5: a sweep already running (page reload, or coming back to this step) must not read
-       "Not running." -- show it and resume polling. Only a running sweep is rendered here, so a
-       finished one is never re-posted as done on a mere visit. */
-    fetchJsonOr('/api/zones/current_sweep/status', null).then(function (st0) {
-      if (!st0 || st0.state !== 'running' || !document.getElementById('step8Status')) return;
-      renderSweepStatus(st0);
-      step8StopPoll();
-      step8Poll = setInterval(function () {
-        fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-      }, 2000);
-    });
-
-    document.getElementById('step8Start').addEventListener('click', function () {
-      var errEl = document.getElementById('step8Err');
-      renderErrList(errEl, []);
-      if (!ackBox.checked) { renderErrList(errEl, ['Confirm you are present and it is safe to heat first.']); return; }
-      step8CheckBusy().then(function (busyReason) {
-        if (busyReason) { renderErrList(errEl, [busyReason]); return; }
-        fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) {
-          return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, body: j }; });
-        }).then(function (res) {
-          if (!res.body || res.body.ok !== true) {
-            // Rejection text rendered verbatim, exactly as the firmware
-            // phrases it (zone_sweep_refusal_str()) -- never paraphrased.
-            renderErrList(errEl, [res.body && res.body.reason ? res.body.reason : 'sweep refused to start']);
-            return;
-          }
-          step8StopPoll();
-          step8Poll = setInterval(function () {
-            fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-          }, 2000);
-        });
-      });
-    });
-
-    document.getElementById('step8Abort').addEventListener('click', function () {
-      fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function () {
-        return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
-      });
-    });
-
-    document.getElementById('step8SkipLater').addEventListener('click', function () {
-      step8StopPoll();
-      postStepState(8, 'skipped', 'deferred, needs heat + owner').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
-    });
-  });
+// Start-button state of the Verify CT mapping section. The sweep energizes relays one group at a time and the CT setup
+// widget (clamp meter run) owns the same relays and the safety processor's config writer while it runs, so Start is
+// disabled for as long as a CT setup run is active, whatever the presence checkbox says. Pure; unit-tested.
+function ctVerifyStartState(ackChecked, ctSetupActive) {
+  if (ctSetupActive) {
+    return { disabled: true, hint: 'CT setup is running above. Finish it (Save and continue) or cancel it before ' +
+      'running the verification sweep.' };
+  }
+  return { disabled: !ackChecked, hint: '' };
 }
 
-/* ---- Step 10 (PID gains: autotune or hand-entered). Requirement 1: hand-
+// Step 7's completion rule after "Stage & commit": the step is only done once nothing is left to verify. That is when
+// CTs are not fitted (ct_installed=0 is a complete answer, not a deferral) or when the board's readiness item
+// ct_attribution already reads ok (an earlier sweep resolved it). Otherwise the save is recorded on the board but the
+// step stays pending until CT setup and the Verify CT mapping sweep are done. Pure; unit-tested.
+function ctStep7ShouldPostDone(committedCtInstalled, readiness) {
+  if (committedCtInstalled === 0) return true;
+  var items = (readiness && readiness.items) || [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].key === 'ct_attribution') return items[i].status === 'ok';
+  }
+  return false;
+}
+
+// The three CT mapping sources for one channel, spelled out so none reads like the other's absence:
+//   sweep   -- zone mapping measured by the verification sweep (GET /api/zones/ct_channel_map mask/relay[])
+//   sp      -- zone mapping committed on the safety processor (committed_mask/committed_relay[])
+//   gain    -- the sweep's k when k_mask has the bit, else the gain CT setup committed on the safety processor
+//              (GET /api/safety/commissioning params 776/777/778 = k_ct_v_per_a[0..2], V per A)
+// Pure; unit-tested.
+var CT_GAIN_PARAM_IDS = [776, 777, 778];
+function ctMapSourceTexts(ch, m, byId) {
+  var sweepTxt = (m.mask & (1 << ch)) ? ctRelayLabel((m.relay || [])[ch]) : 'not run yet';
+  var spTxt = (m.committedMask & (1 << ch)) ? ctRelayLabel((m.committedRelay || [])[ch]) : 'not set';
+  var gainTxt;
+  var sp = byId && byId[CT_GAIN_PARAM_IDS[ch]];
+  if (m.kMask & (1 << ch)) {
+    gainTxt = 'Gain k=' + (m.k || [])[ch] + ' (verification sweep)';
+  } else if (sp && sp.set && isFinite(Number(sp.value))) {
+    gainTxt = 'Gain ' + Number(sp.value) + ' V/A (CT setup)';
+  } else {
+    gainTxt = 'no gain yet';
+  }
+  return { sweep: 'Verification sweep: ' + sweepTxt, sp: 'Safety processor: ' + spTxt, gain: gainTxt };
+}
+
+// Wires the Verify CT mapping section (markup built by renderStep7) once it is in the DOM. `ccActiveFn()` says whether the
+// CT setup widget has a run in progress; Start is refused while it does (see ctVerifyStartState()). Returns { refresh }
+// so the CT setup widget can re-evaluate Start whenever its own state changes.
+function ctVerifyWire(ccActiveFn) {
+  var ackBox = document.getElementById('s7VerifyAck');
+  var startBtn = document.getElementById('s7VerifyStart');
+  function refresh() {
+    var s = ctVerifyStartState(ackBox.checked, !!ccActiveFn());
+    startBtn.disabled = s.disabled;
+    var hintEl = document.getElementById('s7VerifyHint');
+    if (hintEl) hintEl.textContent = s.hint;
+  }
+  ackBox.addEventListener('change', refresh);
+  refresh();
+
+  function renderSweepStatus(st) {
+    var statusEl = document.getElementById('s7VerifyStatus');
+    if (!statusEl) { ctVerifyStopPoll(); return; } // the screen was left or re-rendered: nothing to update
+    if (!st) { statusEl.textContent = 'Could not read sweep status.'; return; }
+    statusEl.textContent = 'State: ' + st.state + ' -- zone ' + (st.zone_index + 1) + ', ' + st.zones_done +
+      ' of ' + st.zones_total + ' zones done.' + (st.reason ? ' (' + st.reason + ')' : '') +
+      (st.ct_map_reason ? ' CT mapping: ' + st.ct_map_reason : '');
+    if (st.state === 'done') {
+      ctVerifyStopPoll();
+      var v = ctVerifySweepVerdict(st);
+      var okEl = document.getElementById('s7VerifyOk');
+      if (!v.resolved) {
+        // A sweep that RAN is not a sweep that RESOLVED anything. The
+        // firmware reports which CT channels it could actually attribute
+        // (ct_map_derived_mask); if it could not attribute every zone the
+        // run is INCONCLUSIVE and must not print or persist a green
+        // verdict. Nothing is posted, so the step stays PENDING -- posting
+        // 'skipped' would make computeCompleteness() treat this safety step
+        // as an outstanding reason forever.
+        if (okEl) okEl.innerHTML = '<p class="werr">' + v.text + '</p>';
+        armStepMessage(7, function () {
+          var ok3 = document.getElementById('s7VerifyOk');
+          if (ok3) ok3.innerHTML = '<p class="werr">' + v.text + '</p>';
+        });
+        loadAll();
+        return;
+      }
+      if (okEl) okEl.innerHTML = '<p class="wok">' + v.text + '</p>';
+      postStepState(7, 'done').then(function (r) {
+        if (stepSaveFailed(r)) return;
+        armStepMessage(7, function () {
+          var ok2 = document.getElementById('s7VerifyOk');
+          if (ok2) ok2.innerHTML = '<p class="wok">' + v.text + '</p>';
+        });
+        loadAll();
+      });
+    } else if (st.state === 'failed' || st.state === 'aborted') {
+      ctVerifyStopPoll();
+    }
+  }
+
+  /* L-5: a sweep already running (page reload, or coming back to this step) must not read
+     "Not running." -- show it and resume polling. Only a running sweep is rendered here, so a
+     finished one is never re-posted as done on a mere visit. */
+  fetchJsonOr('/api/zones/current_sweep/status', null).then(function (st0) {
+    if (!st0 || st0.state !== 'running' || !document.getElementById('s7VerifyStatus')) return;
+    renderSweepStatus(st0);
+    ctVerifyStopPoll();
+    ctVerifyPoll = setInterval(function () {
+      fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+    }, 2000);
+  });
+
+  startBtn.addEventListener('click', function () {
+    var errEl = document.getElementById('s7VerifyErr');
+    renderErrList(errEl, []);
+    if (ccActiveFn()) { refresh(); renderErrList(errEl, [ctVerifyStartState(true, true).hint]); return; }
+    if (!ackBox.checked) { renderErrList(errEl, ['Confirm you are present and it is safe to heat first.']); return; }
+    ctVerifyCheckBusy().then(function (busyReason) {
+      if (busyReason) { renderErrList(errEl, [busyReason]); return; }
+      fetch('/api/zones/current_sweep/start', { method: 'POST' }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, body: j }; });
+      }).then(function (res) {
+        if (!res.body || res.body.ok !== true) {
+          // Rejection text rendered verbatim, exactly as the firmware
+          // phrases it (zone_sweep_refusal_str()) -- never paraphrased.
+          renderErrList(errEl, [res.body && res.body.reason ? res.body.reason : 'sweep refused to start']);
+          return;
+        }
+        ctVerifyStopPoll();
+        ctVerifyPoll = setInterval(function () {
+          fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+        }, 2000);
+      });
+    });
+  });
+
+  document.getElementById('s7VerifyAbort').addEventListener('click', function () {
+    fetch('/api/zones/current_sweep/abort', { method: 'POST' }).then(function () {
+      return fetchJsonOr('/api/zones/current_sweep/status', null).then(renderSweepStatus);
+    });
+  });
+  return { refresh: refresh };
+}
+
+/* ---- Step 9 (PID gains: autotune or hand-entered; renumbered from 10 on 2026-12-13). Requirement 1: hand-
  * entered gains COUNT as complete -- autotune is not mandatory, and this
  * screen says so explicitly (not a silently-tolerated loophole). Both
  * paths are offered side by side; autotune links out to the existing
@@ -1439,8 +1456,8 @@ function couplingSummaryHtml(matrix, zones) {
     ' pair(s) measured (populated by autotune). <a href="/settings/zones">View matrix &rarr;</a></p>';
 }
 
-function renderStep9() {
-  var el = document.getElementById('stepBody9');
+function renderStep8() {
+  var el = document.getElementById('stepBody8');
   el.innerHTML = '<p class="hint">Loading zones&hellip;</p>';
   return Promise.all([
     fetchJsonOr('/api/zones', null),
@@ -1478,31 +1495,31 @@ function renderStep9() {
           'one zone at a time, needs a rested kiln at ambient -- the linked page shows the full warning and ' +
           'every other real-time refusal from the engine).</p>';
       }
-      html += '<div class="wfield"><label>Kp</label><input type="number" step="0.0001" class="s10kp" data-zone="' +
+      html += '<div class="wfield"><label>Kp</label><input type="number" step="0.0001" class="s9kp" data-zone="' +
         i + '" value="' + (z.pid_kp || 0) + '"></div>';
-      html += '<div class="wfield"><label>Ki</label><input type="number" step="0.0001" class="s10ki" data-zone="' +
+      html += '<div class="wfield"><label>Ki</label><input type="number" step="0.0001" class="s9ki" data-zone="' +
         i + '" value="' + (z.pid_ki || 0) + '"></div>';
-      html += '<div class="wfield"><label>Kd</label><input type="number" step="0.0001" class="s10kd" data-zone="' +
+      html += '<div class="wfield"><label>Kd</label><input type="number" step="0.0001" class="s9kd" data-zone="' +
         i + '" value="' + (z.pid_kd || 0) + '"></div>';
-      html += '<button type="button" class="s10save" data-zone="' + i + '">Save gains for zone ' + (i + 1) + '</button>';
-      html += '<span class="s10result" data-zone="' + i + '"></span></div>';
+      html += '<button type="button" class="s9save" data-zone="' + i + '">Save gains for zone ' + (i + 1) + '</button>';
+      html += '<span class="s9result" data-zone="' + i + '"></span></div>';
     }
     html += couplingSummaryHtml(matrix, zones);
     html += '<p class="hint">Status: ' + window.kcEscapeHtml(
-      (latestMerged.filter(function (m) { return m.id === 9; })[0] || {}).detail || '') + '</p>';
+      (latestMerged.filter(function (m) { return m.id === 8; })[0] || {}).detail || '') + '</p>';
     el.innerHTML = html;
 
-    el.querySelectorAll('.s10save').forEach(function (btn) {
+    el.querySelectorAll('.s9save').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var zi = parseInt(this.dataset.zone, 10);
         var card = el.querySelector('.zonecard[data-zone="' + zi + '"]');
-        var kp = parseFloat(card.querySelector('.s10kp').value);
-        var ki = parseFloat(card.querySelector('.s10ki').value);
-        var kd = parseFloat(card.querySelector('.s10kd').value);
-        var resultEl = card.querySelector('.s10result');
+        var kp = parseFloat(card.querySelector('.s9kp').value);
+        var ki = parseFloat(card.querySelector('.s9ki').value);
+        var kd = parseFloat(card.querySelector('.s9kd').value);
+        var resultEl = card.querySelector('.s9result');
         if (!(kp >= 0 && kp <= 1000) || !(ki >= 0 && ki <= 1000) || !(kd >= 0 && kd <= 1000)) {
           resultEl.textContent = 'Kp/Ki/Kd must each be between 0 and 1000.';
-          resultEl.className = 's10result werr';
+          resultEl.className = 's9result werr';
           return;
         }
         resultEl.textContent = 'Applying…';
@@ -1521,24 +1538,25 @@ function renderStep9() {
             var matched = !!stored && pidReadbackMatches(kp, stored.pid_kp) &&
               pidReadbackMatches(ki, stored.pid_ki) && pidReadbackMatches(kd, stored.pid_kd);
             resultEl.textContent = matched ? 'Stored.' : 'WARNING: board reports different gains than sent.';
-            resultEl.className = matched ? 's10result wok' : 's10result werr';
+            resultEl.className = matched ? 's9result wok' : 's9result werr';
             var allKp = matched && cfg2.zones.slice(0, thermoCount).every(function (zz) { return zz && zz.pid_kp > 0; });
             if (allKp) {
-              postStepState(9, 'done').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
+              postStepState(8, 'done').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
             }
           });
         }).catch(function (e) {
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(e)) return;
           resultEl.textContent = 'Not applied: ' + e.message;
-          resultEl.className = 's10result werr';
+          resultEl.className = 's9result werr';
         });
       });
     });
   });
 }
 
-/* ---- Step 11 (first profile + final readiness gate, renumbered from 12 on
- * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed).
+/* ---- Step 10 (first profile + final readiness gate, renumbered from 12 on
+ * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed, then
+ * to 11 and, 2026-12-13, to 10 when CT mapping verification merged into step 7).
  * Requirement 4: the completion gate itself is NOT reimplemented here --
  * computeCompleteness() (already landed, already tested) is the single
  * source of truth and is rendered on the OVERVIEW screen's gate banner;
@@ -1549,8 +1567,8 @@ function renderStep9() {
  * design (plan section 5: the wizard stores no config value and no
  * completion flag; the only authority is /api/readiness, read fresh every
  * time). */
-function renderStep10() {
-  var el = document.getElementById('stepBody10');
+function renderStep9() {
+  var el = document.getElementById('stepBody9');
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
   return fetchJsonOr('/api/profiles', null).then(function (profiles) {
     var gate = computeCompleteness(latestMerged, latestReadiness);
@@ -1565,7 +1583,7 @@ function renderStep10() {
   });
 }
 
-/* ---- Step 11 (WEB_AUTH_PLAN.md section 11; renumbered from 13 to 12 on
+/* ---- Step 11 here is displayed number, id 10 (WEB_AUTH_PLAN.md section 11; renumbered from 13 to 12 on
  * 2026-09-19 when former step 11 "Coupling matrix (optional)" was removed,
  * then from 12 to 11 later the same day when the standalone CT step was
  * folded into step 7): "the setup wizard should recommend enabling it. It
@@ -1581,8 +1599,8 @@ function renderStep10() {
  * (same "no wizard-owned copy of a config value" rule every other step
  * follows). readinessKeys: [] -- like step 0, this step is optional and
  * never blocks the final completeness gate. */
-function renderStep11() {
-  var el = document.getElementById('stepBody11');
+function renderStep10() {
+  var el = document.getElementById('stepBody10');
   el.innerHTML = '<p class="hint">Loading&hellip;</p>';
   // Reads/writes the real routes directly (GET /api/auth/config, POST
   // /api/auth/security) -- credentials are staged in this form's own inputs
@@ -1604,23 +1622,23 @@ function renderStep11() {
       'firing or change a safety limit -- the OTA/factory-reset/system-reset routes are open too ' +
       'while login is off.</p>' +
       statusLine +
-      '<div class="wfield"><label for="s11User">Administrator username</label>' +
-      '<input type="text" id="s11User" autocomplete="username" value="' + window.kcEscapeHtml(adminUser) + '"></div>' +
-      '<div class="wfield"><label for="s11Pass">Administrator password</label>' +
-      '<input type="password" id="s11Pass" autocomplete="new-password" placeholder="leave blank to keep current"></div>' +
+      '<div class="wfield"><label for="s10User">Administrator username</label>' +
+      '<input type="text" id="s10User" autocomplete="username" value="' + window.kcEscapeHtml(adminUser) + '"></div>' +
+      '<div class="wfield"><label for="s10Pass">Administrator password</label>' +
+      '<input type="password" id="s10Pass" autocomplete="new-password" placeholder="leave blank to keep current"></div>' +
       '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;">' +
-      '<input type="checkbox" id="step11Enable"' + (webOn ? ' checked' : '') + '> Require this login for the web UI</label>' +
-      '<div id="step11Err"></div><p id="step11Msg" class="hint"></p>' +
-      '<div class="gnav"><button type="button" id="step11Save">Save credentials &amp; policy</button>' +
-      '<button type="button" id="step11Skip">Skip (optional) &amp; mark done</button></div>';
+      '<input type="checkbox" id="step10Enable"' + (webOn ? ' checked' : '') + '> Require this login for the web UI</label>' +
+      '<div id="step10Err"></div><p id="step10Msg" class="hint"></p>' +
+      '<div class="gnav"><button type="button" id="step10Save">Save credentials &amp; policy</button>' +
+      '<button type="button" id="step10Skip">Skip (optional) &amp; mark done</button></div>';
     el.innerHTML = html;
-    var errEl = document.getElementById('step11Err');
-    var msgEl = document.getElementById('step11Msg');
-    document.getElementById('step11Save').addEventListener('click', function () {
+    var errEl = document.getElementById('step10Err');
+    var msgEl = document.getElementById('step10Msg');
+    document.getElementById('step10Save').addEventListener('click', function () {
       msgEl.textContent = '';
-      var username = document.getElementById('s11User').value.trim();
-      var password = document.getElementById('s11Pass').value;
-      var wantEnable = document.getElementById('step11Enable').checked;
+      var username = document.getElementById('s10User').value.trim();
+      var password = document.getElementById('s10Pass').value;
+      var wantEnable = document.getElementById('step10Enable').checked;
       if (wantEnable && !username) {
         renderErrList(errEl, ['Enter an administrator username before requiring login.']);
         return;
@@ -1640,8 +1658,8 @@ function renderStep11() {
         return;
       }
       renderErrList(errEl, []);
-      var unlock11 = lockSave('step11Save');
-      if (!unlock11) return;
+      var unlock10 = lockSave('step10Save');
+      if (!unlock10) return;
       var chain = Promise.resolve();
       var pwSaved = false;
       if (username && password) {
@@ -1689,7 +1707,7 @@ function renderStep11() {
         });
       }).then(function (r) {
         if (!r.ok) {
-          renderErrList(errEl, [step11FailureText(pwSaved, (r.body && r.body.error) || 'Save refused -- see status above and try again.')]);
+          renderErrList(errEl, [step10FailureText(pwSaved, (r.body && r.body.error) || 'Save refused -- see status above and try again.')]);
           return;
         }
         // Re-read the policy: the text below reports what the board says, not what was sent.
@@ -1700,14 +1718,14 @@ function renderStep11() {
         }).then(function (cfg) {
           msgEl.textContent = wizardLoginReadBackText(wantEnable, cfg);
           if (!cfg || typeof cfg.web_enabled === 'undefined' || !!cfg.web_enabled !== !!wantEnable) {
-            renderErrList(errEl, ['The board does not report the requested login setting. Step 12 is NOT marked done -- check and save again.']);
+            renderErrList(errEl, ['The board does not report the requested login setting. Step 11 is NOT marked done -- check and save again.']);
             return null;
           }
-          return postStepState(11, 'done');
+          return postStepState(10, 'done');
         }, function (rbErr) {
           if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(rbErr)) throw rbErr;
           msgEl.textContent = wizardLoginReadBackText(wantEnable, null);
-          renderErrList(errEl, ['Could not read the setting back to confirm it. Step 12 is NOT marked done -- try again.']);
+          renderErrList(errEl, ['Could not read the setting back to confirm it. Step 11 is NOT marked done -- try again.']);
           return null;
         }).then(function (r) { if (r && !stepSaveFailed(r)) loadAll(); });
       }).catch(function (err) {
@@ -1715,17 +1733,17 @@ function renderStep11() {
           renderErrList(errEl, ['Sign-in cancelled.']);
           return;
         }
-        renderErrList(errEl, [step11FailureText(pwSaved, (err && err.message) ||
+        renderErrList(errEl, [step10FailureText(pwSaved, (err && err.message) ||
           'Could not reach the board to save this -- try again once it answers.')]);
-      }).then(unlock11);
+      }).then(unlock10);
     });
-    document.getElementById('step11Skip').addEventListener('click', function () {
-      postStepState(11, 'skipped', 'optional, deferred').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
+    document.getElementById('step10Skip').addEventListener('click', function () {
+      postStepState(10, 'skipped', 'optional, deferred').then(function (r) { if (!stepSaveFailed(r)) loadAll(); });
     });
   });
 }
 
-/* Step 11 read-back text. cfg = parsed GET /api/auth/config, or null when it could not be read
+/* Step 11 (id 10) read-back text. cfg = parsed GET /api/auth/config, or null when it could not be read
  * (401, network): then only "sent" is claimed. Pure; unit-tested. */
 function wizardLoginReadBackText(wantEnable, cfg) {
   if (!cfg || typeof cfg.web_enabled === 'undefined') {
@@ -1936,7 +1954,7 @@ function currentStepId() {
 // eye.
 var gRenderNavCount = 0;
 
-/* Leaving step 8 (index 7) while this page holds a live CT setup run abandons it: ask first. Yes = cancel the run
+/* Leaving step 8 (id 7) while this page holds a live CT setup run abandons it: ask first. Yes = cancel the run
  * (heat off) then navigate; No = stay on step 8. Refresh/reload never gets here (the widget adopts the run). */
 var gCtLeaveOk = false;
 function gRenderTarget(target) {
@@ -2045,7 +2063,7 @@ function step3SettleThenVerify(thermoCount) {
 }
 
 // WZ-13: if the password write succeeded but the policy write did not, say so.
-function step11FailureText(passwordSaved, msg) {
+function step10FailureText(passwordSaved, msg) {
   if (!passwordSaved) return msg;
   return 'The administrator login details WERE saved, but the login setting change was not applied: ' + msg;
 }
@@ -3033,6 +3051,7 @@ var step7Cc = null;
 
 function renderStep7() {
   var el = document.getElementById('stepBody7');
+  ctVerifyStopPoll();
   el.innerHTML = '<p class="hint">Loading safety processor status&hellip;</p>';
   return Promise.all([
     fetchJsonOr('/api/safety/commissioning', null),
@@ -3139,17 +3158,20 @@ function renderStep7() {
     var ctCommittedMask = (ctMapData && ctMapData.committed_mask) || 0;
     var ctCommittedZone = (ctMapData && (ctMapData.committed_relay || ctMapData.committed_zone)) || [];
     // k_mask/k[] are a third, independent source: per-channel measured/
-    // calibrated gain (A per volt) presence and value, distinct from BOTH
-    // the sweep-measured zone mapping and the committed zone mapping above --
-    // a channel can be zone-mapped with no gain measured yet, or vice versa.
+    // calibrated gain presence and value. Each source is spelled out explicitly
+    // ("not run yet" / "not set" / "no gain yet") so a channel CT setup just
+    // wrote is never described as "not measured": CT setup commits its gain
+    // and zone mapping to the safety processor, which is a different source
+    // from the verification sweep's own measurement. ctMapSourceTexts().
     var ctKMask = (ctMapData && ctMapData.k_mask) || 0;
     var ctK = (ctMapData && ctMapData.k) || [];
     var ctMapRows = '';
     for (var mch = 0; mch < 3; mch++) {
-      var measuredTxt = (ctMask & (1 << mch)) ? (ctRelayLabel(ctZone[mch]) + ' (measured by current-sweep)') : 'not measured yet';
-      var committedTxt = (ctCommittedMask & (1 << mch)) ? (ctRelayLabel(ctCommittedZone[mch]) + ' (set on the safety processor)') : 'not set on the safety processor';
-      var kTxt = (ctKMask & (1 << mch)) ? ('k=' + ctK[mch]) : 'no gain measured';
-      ctMapRows += '<div class="review-row"><span>CT' + mch + '</span><span class="rv">' + measuredTxt + ' -- ' + committedTxt + ' -- ' + kTxt + '</span></div>';
+      var srcTxt = ctMapSourceTexts(mch, { mask: ctMask, relay: ctZone, committedMask: ctCommittedMask,
+        committedRelay: ctCommittedZone, kMask: ctKMask, k: ctK }, byId);
+      ctMapRows += '<div class="review-row"><span>CT' + mch + '</span><span class="rv">' +
+        window.kcEscapeHtml(srcTxt.sweep) + ' | ' + window.kcEscapeHtml(srcTxt.sp) + ' | ' +
+        window.kcEscapeHtml(srcTxt.gain) + '</span></div>';
     }
     html += '<div class="wfield"><label>Current CT channel mapping (three sources)</label>' + ctMapRows + '</div>';
 
@@ -3158,6 +3180,24 @@ function renderStep7() {
 
     html += '<div id="step7Err"></div><div id="step7Ok"></div><p id="step7Msg" class="hint"></p>';
     html += '<div class="gnav"><button type="button" id="step7Save">Stage &amp; commit</button></div>';
+
+    // Verify CT mapping (heat sweep) -- the former step 9, merged into this screen 2026-12-13. Shown only once the
+    // board's COMMITTED ct_installed is 1 (a CT-less kiln has nothing to verify).
+    html += '<div class="wfield" id="s7Verify" style="display:none"><label>Verify CT mapping</label>' +
+      '<p class="hint">Run after CT setup above; re-run whenever CT setup is redone.</p>' +
+      '<div class="crashbanner heatwarn">THIS STEP APPLIES HEAT and energizes relays one group at a ' +
+      'time to verify the CT reads the right zone. The owner must be physically present for the whole run. ' +
+      '<b>Closing this browser tab does NOT stop it</b> -- use the Abort button below, or ' +
+      '<a href="/settings/zones">/settings/zones</a>, to actually stop heating.</div>' +
+      '<label style="display:flex;align-items:center;gap:0.5em;min-height:32px;"><input type="checkbox" ' +
+      'id="s7VerifyAck"> I am present and the kiln is safe to heat right now.</label>' +
+      '<p id="s7VerifyHint" class="hint"></p>' +
+      '<div id="s7VerifyStatus" class="hint">Not running.</div>' +
+      '<div id="s7VerifyErr"></div><div id="s7VerifyOk"></div>' +
+      '<p class="hint">This step stays pending until a verification sweep resolves a CT channel for every zone; ' +
+      'it is safety-relevant, so leaving it pending blocks "setup complete".</p>' +
+      '<div class="gnav"><button type="button" id="s7VerifyStart" disabled>Start CT verification sweep</button>' +
+      '<button type="button" id="s7VerifyAbort">Abort</button></div></div>';
     el.innerHTML = html;
 
     function setVal(id, v) { var e2 = document.getElementById(id); if (e2 && v !== undefined && v !== null) e2.value = String(v); }
@@ -3188,9 +3228,15 @@ function renderStep7() {
       return '';
     }
     if (step7Cc) { step7Cc.stop(); step7Cc = null; }
+    var verifyCtl = null;
+    if (ctInstalledCommitted === 1) {
+      document.getElementById('s7Verify').style.display = '';
+      verifyCtl = ctVerifyWire(function () { return !!(step7Cc && step7Cc.view().active); });
+    }
     if (ctInstalledCommitted === 1 && window.kcCtCommission) {
       document.getElementById('s7CtSetup').style.display = '';
-      step7Cc = window.kcCtCommission.mount(document.getElementById('s7CtSetupHost'), { startBlocked: ctStartBlocked });
+      step7Cc = window.kcCtCommission.mount(document.getElementById('s7CtSetupHost'), { startBlocked: ctStartBlocked,
+        onView: function () { if (verifyCtl) verifyCtl.refresh(); } });
       var redrawCc = function () { if (step7Cc) step7Cc.draw(); };
       document.getElementById('s7CtInstalled').addEventListener('change', redrawCc);
       document.getElementById('s7CtTopology').addEventListener('change', redrawCc);
@@ -3278,13 +3324,26 @@ function renderStep7() {
           }).then(function (res) {
             msgEl.textContent = res.message;
             if (res.ok) {
-              postStepState(7, 'done').then(function (r) {
-                if (stepSaveFailed(r)) return;
-                var savedMsg = res.message;
+              var savedMsg = res.message;
+              /* Done only when nothing is left to verify: no CT fitted, or the board already reads ct_attribution ok.
+               * Otherwise the save stands but the step stays pending until CT setup + Verify CT mapping finish. */
+              fetchJsonOr('/api/readiness', null).then(function (readiness) {
+                if (ctStep7ShouldPostDone(fields.ctInstalled, readiness)) {
+                  return postStepState(7, 'done').then(function (r) {
+                    if (stepSaveFailed(r)) return;
+                    armStepMessage(7, function () {
+                      var ok2 = document.getElementById('step7Ok');
+                      var msg2 = document.getElementById('step7Msg');
+                      if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+                      if (msg2) msg2.textContent = savedMsg;
+                    });
+                    loadAll();
+                  });
+                }
                 armStepMessage(7, function () {
                   var ok2 = document.getElementById('step7Ok');
                   var msg2 = document.getElementById('step7Msg');
-                  if (ok2) ok2.innerHTML = '<p class="wok">Saved.</p>';
+                  if (ok2) ok2.innerHTML = '<p class="wok">Saved. Next: run CT setup below, then Verify CT mapping.</p>';
                   if (msg2) msg2.textContent = savedMsg;
                 });
                 loadAll();
@@ -3349,13 +3408,13 @@ function gRenderStepDetail(stepId) {
 
   // Dispatch to this step's real content. Only one body div is ever visible
   // at a time.
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].forEach(function (id) {
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(function (id) {
     var body = document.getElementById('stepBody' + id);
     if (body) body.hidden = (stepId !== id);
   });
   if (step2Poll) { clearInterval(step2Poll); step2Poll = null; }
   if (step3PollTimer) { clearTimeout(step3PollTimer); step3PollTimer = null; }
-  if (step8Poll) { step8StopPoll(); }
+  ctVerifyStopPoll();
   if (step7Cc) { step7Cc.stop(); step7Cc = null; }
   var renderPromise;
   if (stepId === 0) renderPromise = renderStep0();
@@ -3369,7 +3428,6 @@ function gRenderStepDetail(stepId) {
   else if (stepId === 8) renderPromise = renderStep8();
   else if (stepId === 9) renderPromise = renderStep9();
   else if (stepId === 10) renderPromise = renderStep10();
-  else if (stepId === 11) renderPromise = renderStep11();
   // Apply a save confirmation armed for THIS step (see armStepMessage()
   // above) only after this step's own render has actually finished
   // rebuilding the DOM -- applying it any earlier would just get overwritten

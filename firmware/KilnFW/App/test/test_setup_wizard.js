@@ -288,14 +288,14 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   // removed from WIZARD_STEPS 2026-09-19 -- its info is now folded into step
   // 10's own render -- so it can no longer stand in here: mergeAllSteps()
   // only iterates the live WIZARD_STEPS table, and a stray progress.steps['11']
-  // is simply never read, which would make this assertion vacuous. Step 11
-  // (authentication, renumbered 13 -> 12 -> 11 across the two 2026-09-19
-  // changes) is the same shape -- safety:false, no readinessKeys.)
+  // is simply never read, which would make this assertion vacuous. Step id 10
+  // (authentication, renumbered 13 -> 12 -> 11 -> 10 across three changes)
+  // is the same shape -- safety:false, no readinessKeys.)
   const nonSafetySkippedProgress = JSON.parse(JSON.stringify(allDoneProgress));
-  nonSafetySkippedProgress.steps['11'] = { state: 'skipped', note: 'not needed' };
+  nonSafetySkippedProgress.steps['10'] = { state: 'skipped', note: 'not needed' };
   const mergedNonSafetySkipped = ctx.mergeAllSteps(nonSafetySkippedProgress, allOkReadiness);
   const gateNonSafetyOk = ctx.computeCompleteness(mergedNonSafetySkipped, allOkReadiness);
-  assert(gateNonSafetyOk.complete === true, 'skipping a non-safety step (12: authentication) does not block completion');
+  assert(gateNonSafetyOk.complete === true, 'skipping a non-safety step (id 10: authentication) does not block completion');
 })();
 
 // ---- Owner decision 2026-09-09: /api/readiness is now a REAL firing gate
@@ -762,13 +762,13 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(r3.valid, 'step8: a committed map value of 3 (relay K1/J3) is valid and round-trips');
 })();
 
-// ---- Step 8: heat-required marking is not silently walkable past -------
-(function testStep9HeatWarningPresent() {
+// ---- Verify CT mapping (section of step 7): heat-required marking is not silently walkable past ----
+(function testVerifyHeatWarningPresent() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/APPLIES HEAT/.test(html), 'step8: the page source names the heat warning verbatim');
-  assert(/step8Ack/.test(html), 'step8: an explicit presence/safety acknowledgement checkbox gates the start button');
-  assert(/step8SkipLater/.test(html), 'step8: the step offers an explicit skip-for-later control');
-  assert(/does NOT stop it/.test(html), 'step8: closing the tab not stopping a running sweep is stated, not implied');
+  assert(/APPLIES HEAT/.test(html), 'verify: the page source names the heat warning verbatim');
+  assert(/s7VerifyAck/.test(html), 'verify: an explicit presence/safety acknowledgement checkbox gates the start button');
+  assert(/does NOT stop it/.test(html), 'verify: closing the tab not stopping a running sweep is stated, not implied');
+  assert(!/id: 8, title: 'CT mapping verification'/.test(html), 'verify: CT mapping verification is no longer a separate step');
 })();
 
 // Step 8 used to print "Verification complete." and post state 'done' for
@@ -780,7 +780,7 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
 (function testStep9VerdictRefusesGreenWhenNothingResolved() {
   const ctx = loadPageScript(noopFetch);
 
-  const nothing = ctx.step8SweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0,
+  const nothing = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0,
     ct_map_reason: 'no channel above the respond floor' });
   assert(nothing.resolved === false, 'step8 verdict: a done sweep that resolved NO channel is not a pass');
   assert(/NOT resolved/.test(nothing.text), 'step8 verdict: the inconclusive text says so plainly');
@@ -789,45 +789,44 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
   assert(/no channel above the respond floor/.test(nothing.text),
     'step8 verdict: the firmware reason is carried through, not swallowed');
 
-  const partial = ctx.step8SweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0x3 });
+  const partial = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0x3 });
   assert(partial.resolved === false, 'step8 verdict: 2 of 3 zones resolved is still not a pass');
 
-  const all = ctx.step8SweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0x7 });
+  const all = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 3, ct_map_derived_mask: 0x7 });
   assert(all.resolved === true, 'step8 verdict: a channel resolved for every zone is a pass');
 
-  const noZones = ctx.step8SweepVerdict({ state: 'done', zones_total: 0, ct_map_derived_mask: 0 });
+  const noZones = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 0, ct_map_derived_mask: 0 });
   assert(noZones.resolved === false, 'step8 verdict: a sweep over zero zones proves nothing');
 
-  const missing = ctx.step8SweepVerdict({ state: 'done', zones_total: 3 });
+  const missing = ctx.ctVerifySweepVerdict({ state: 'done', zones_total: 3 });
   assert(missing.resolved === false,
     'step8 verdict: an absent ct_map_derived_mask is inconclusive, never a pass');
 
-  const running = ctx.step8SweepVerdict({ state: 'running', zones_total: 3, ct_map_derived_mask: 0x7 });
+  const running = ctx.ctVerifySweepVerdict({ state: 'running', zones_total: 3, ct_map_derived_mask: 0x7 });
   assert(running.resolved === false, 'step8 verdict: only a finished sweep can be a pass');
 })();
 
-(function testStep9InconclusiveDoesNotPersistDone() {
+(function testVerifyInconclusiveDoesNotPersistDone() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(!/document\.getElementById\('step8Ok'\)\.innerHTML = '<p class="wok">Verification complete\.<\/p>'/.test(html),
-    'step8: the unconditional green verdict on state=done is gone');
-  assert(/if \(!v\.resolved\)[\s\S]{0,800}?postStepState\(8, 'done'\)/.test(html),
-    'step8: postStepState(8, done) is reached only after the resolved check');
-  // The only legitimate 'skipped' post for step 8 is the operator's own
-  // explicit "Skip for now" button. An inconclusive SWEEP must leave the step
-  // PENDING instead: computeCompleteness() treats a skipped safety step as an
-  // outstanding reason forever, so posting skipped from the result path would
-  // trade one wrong verdict for another.
-  const skipped = html.match(/postStepState\(8, 'skipped'/g) || [];
-  assert(skipped.length === 1, 'step8: exactly one skipped post exists (the explicit operator button)');
-  assert(/postStepState\(8, 'skipped', 'deferred/.test(html),
-    'step8: that one skipped post is the deferred/Skip-for-now path, not a sweep result');
+  assert(!/document\.getElementById\('s7VerifyOk'\)\.innerHTML = '<p class="wok">Verification complete\.<\/p>'/.test(html),
+    'verify: the unconditional green verdict on state=done is gone');
+  assert(/if \(!v\.resolved\)[\s\S]{0,1200}?postStepState\(7, 'done'\)/.test(html),
+    'verify: postStepState(7, done) is reached only after the resolved check');
+  // An inconclusive SWEEP must leave step 7 PENDING: computeCompleteness()
+  // treats a skipped safety step as an outstanding reason forever, so posting
+  // skipped from the result path would trade one wrong verdict for another.
+  assert(!/postStepState\(7, 'skipped'/.test(html), 'verify: step 7 never posts skipped (a sweep result stays pending)');
+  const ni = html.indexOf('if (!v.resolved) {');
+  const nd = html.indexOf("postStepState(7, 'done')", ni);
+  assert(ni > 0 && !/postStepState/.test(html.slice(ni, html.indexOf('return;', ni))),
+    'verify: the inconclusive branch posts nothing');
 })();
 
 // The state strings below are the ones the firmware actually emits --
 // exec_state_name() (dashboard_exec_http.c) and autotune_state_name()
 // (dashboard_json.c) are both lowercase. The original version of this test
 // fed 'RUNNING'/'IDLE', which the firmware never sends, so it passed against
-// a step8CheckBusy() that could not refuse a real firing (idealized-test-
+// a ctVerifyCheckBusy() that could not refuse a real firing (idealized-test-
 // input class). Do not "fix" a failure here by re-uppercasing the fixture.
 (function testStep9CheckBusy() {
   const ctx = loadPageScript(makeFetch((url) => {
@@ -835,9 +834,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     if (url === '/api/autotune') return { ok: true, status: 200, body: { state: 'idle' } };
     return { ok: true, status: 200, body: {} };
   }));
-  return ctx.step8CheckBusy().then((reason) => {
+  return ctx.ctVerifyCheckBusy().then((reason) => {
     assert(typeof reason === 'string' && /firing is currently running/.test(reason),
-      'step8CheckBusy: a running firing refuses the CT verification sweep');
+      'ctVerifyCheckBusy: a running firing refuses the CT verification sweep');
   });
 })();
 
@@ -847,9 +846,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     if (url === '/api/autotune') return { ok: true, status: 200, body: { state: 'idle' } };
     return { ok: true, status: 200, body: {} };
   }));
-  return ctx.step8CheckBusy().then((reason) => {
+  return ctx.ctVerifyCheckBusy().then((reason) => {
     assert(typeof reason === 'string' && /firing is currently running/.test(reason),
-      'step8CheckBusy: a PAUSED firing still refuses the sweep (relays are still owned)');
+      'ctVerifyCheckBusy: a PAUSED firing still refuses the sweep (relays are still owned)');
   });
 })();
 
@@ -859,9 +858,9 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     if (url === '/api/autotune') return { ok: true, status: 200, body: { state: 'stepping' } };
     return { ok: true, status: 200, body: {} };
   }));
-  return ctx.step8CheckBusy().then((reason) => {
+  return ctx.ctVerifyCheckBusy().then((reason) => {
     assert(typeof reason === 'string' && /autotune is currently running/.test(reason),
-      'step8CheckBusy: a running autotune refuses the sweep');
+      'ctVerifyCheckBusy: a running autotune refuses the sweep');
   });
 })();
 
@@ -871,32 +870,82 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     if (url === '/api/autotune') return { ok: true, status: 200, body: { state: 'done' } };
     return { ok: true, status: 200, body: {} };
   }));
-  return ctx.step8CheckBusy().then((reason) => {
+  return ctx.ctVerifyCheckBusy().then((reason) => {
     assert(reason === null,
-      'step8CheckBusy: a FINISHED firing/autotune (state "done") does not block the sweep forever');
+      'ctVerifyCheckBusy: a FINISHED firing/autotune (state "done") does not block the sweep forever');
   });
 })();
 
 (function testStep9CheckBusyNeverBlocksOnFailedFetch() {
   const ctx = loadPageScript(function () { return Promise.reject(new Error('network down')); });
-  return ctx.step8CheckBusy().then((reason) => {
-    assert(reason === null, 'step8CheckBusy: a failed fetch never blocks the start (matches ' +
+  return ctx.ctVerifyCheckBusy().then((reason) => {
+    assert(reason === null, 'ctVerifyCheckBusy: a failed fetch never blocks the start (matches ' +
       'checkFiringOrAutotuneRunning()\'s own rule)');
   });
 })();
 
 // §4: a CT-less kiln (this bench's normal state -- project_no_cts_fitted_
-// guard_coverage) must be able to reach "setup complete". Step 8's own copy
-// posted 'skipped' for ct_installed=0 while WIZARD_STEPS marks step 8
-// safety:true unconditionally, so computeCompleteness() blocked forever.
-// The fix posts 'done' instead -- same precedent step 8 already sets for
-// ct_installed=0 (:869) and the same treatment `deliberately_off` gets.
+// guard_coverage) must be able to reach "setup complete". Step 7's Stage & commit
+// posts 'done' for ct_installed=0 (a complete answer, never a deferral) -- the old
+// separate "No CT installed & mark done" button on the verification step is gone.
 (function testCtSkipPostsDoneNotSkipped() {
   const html = fs.readFileSync(PAGE_PATH, 'utf8');
-  assert(/postStepState\(8, 'done', 'ct_installed=0, no check'\)/.test(html),
-    'step8: the no-CT exit posts done (a complete answer), not skipped (which blocks forever)');
-  assert(!/postStepState\(8, 'skipped', 'ct_installed=0, nothing to verify'\)/.test(html),
-    'step8: the old skipped-forever call is gone');
+  assert(!/ct_installed=0, no check/.test(html), 'step7: the old no-CT mark-done button is gone (Stage & commit covers it)');
+  const ctx = loadPageScript(noopFetch);
+  assert(ctx.ctStep7ShouldPostDone(0, null) === true, 'step7: committed ct_installed=0 posts done without any readiness data');
+  assert(ctx.ctStep7ShouldPostDone(0, readinessOf([item('ct_attribution', 'deliberately_off')])) === true,
+    'step7: ct_installed=0 posts done');
+})();
+
+// Stage & commit with CTs fitted must NOT mark the step done until the board's ct_attribution item reads ok.
+(function testStep7StageCommitDoneRule() {
+  const ctx = loadPageScript(noopFetch);
+  assert(ctx.ctStep7ShouldPostDone(1, readinessOf([item('ct_attribution', 'not_done')])) === false,
+    'step7: ct_installed=1 with attribution not_done leaves the step pending');
+  assert(ctx.ctStep7ShouldPostDone(1, readinessOf([item('ct_attribution', 'cannot_yet')])) === false,
+    'step7: ct_installed=1 with attribution cannot_yet leaves the step pending');
+  assert(ctx.ctStep7ShouldPostDone(1, null) === false, 'step7: ct_installed=1 with unreadable readiness leaves the step pending');
+  assert(ctx.ctStep7ShouldPostDone(1, readinessOf([])) === false, 'step7: ct_installed=1 with no attribution item leaves the step pending');
+  assert(ctx.ctStep7ShouldPostDone(1, readinessOf([item('ct_attribution', 'ok')])) === true,
+    'step7: ct_installed=1 with attribution already ok posts done');
+  const html = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/if \(ctStep7ShouldPostDone\(fields\.ctInstalled, readiness\)\) \{\s*return postStepState\(7, 'done'\)/.test(html),
+    'step7: the Stage & commit success path posts done only through ctStep7ShouldPostDone()');
+  assert(/Saved\. Next: run CT setup below, then Verify CT mapping\./.test(html), 'step7: the pending-save message names the next actions');
+})();
+
+// The Verify CT mapping Start button is disabled while the CT setup widget has a run in progress.
+(function testVerifyStartDisabledWhileCtSetupActive() {
+  const ctx = loadPageScript(noopFetch);
+  const act = ctx.ctVerifyStartState(true, true);
+  assert(act.disabled === true && /CT setup is running/.test(act.hint), 'verify: Start disabled (with a hint) while CT setup is active even with the presence box checked');
+  assert(ctx.ctVerifyStartState(false, true).disabled === true, 'verify: Start disabled while CT setup is active and unchecked');
+  assert(ctx.ctVerifyStartState(false, false).disabled === true, 'verify: Start disabled until the presence box is checked');
+  const ok = ctx.ctVerifyStartState(true, false);
+  assert(ok.disabled === false && ok.hint === '', 'verify: Start enabled when present and CT setup idle');
+  const html = fs.readFileSync(PAGE_PATH, 'utf8');
+  assert(/ctVerifyStartState\(ackBox\.checked, !!ccActiveFn\(\)\)/.test(html), 'verify: the Start state always consults the CT setup activity');
+  assert(/ctVerifyWire\(function \(\) \{ return !!\(step7Cc && step7Cc\.view\(\)\.active\); \}\)/.test(html),
+    'verify: the CT setup activity comes from step7Cc.view().active');
+  assert(/onView: function \(\) \{ if \(verifyCtl\) verifyCtl\.refresh\(\); \}/.test(html), 'verify: Start is re-evaluated on every CT setup redraw');
+})();
+
+// Three-source CT mapping rows spell out each source explicitly.
+(function testCtMapSourceTexts() {
+  const ctx = loadPageScript(noopFetch);
+  const none = ctx.ctMapSourceTexts(0, { mask: 0, relay: [], committedMask: 0, committedRelay: [], kMask: 0, k: [] }, {});
+  assert(none.sweep === 'Verification sweep: not run yet' && none.sp === 'Safety processor: not set' && none.gain === 'no gain yet',
+    'ct rows: nothing known -> not run yet / not set / no gain yet');
+  const byId = { 776: { set: true, value: 0.0425 }, 777: { set: false, value: 0 } };
+  const afterSetup = ctx.ctMapSourceTexts(0, { mask: 0, relay: [], committedMask: 1, committedRelay: [2], kMask: 0, k: [] }, byId);
+  assert(/^Safety processor: Relay2/.test(afterSetup.sp), 'ct rows: committed mapping names the relay');
+  assert(afterSetup.gain === 'Gain 0.0425 V/A (CT setup)', 'ct rows: committed safety-processor gain shown when the sweep has none');
+  assert(afterSetup.sweep === 'Verification sweep: not run yet', 'ct rows: a CT-setup-only channel still reads "not run yet" for the sweep');
+  const unsetGain = ctx.ctMapSourceTexts(1, { mask: 0, relay: [], committedMask: 0, committedRelay: [], kMask: 0, k: [] }, byId);
+  assert(unsetGain.gain === 'no gain yet', 'ct rows: an unset gain param reads no gain yet');
+  const swept = ctx.ctMapSourceTexts(0, { mask: 1, relay: [1], committedMask: 0, committedRelay: [], kMask: 1, k: [12.5] }, byId);
+  assert(/^Verification sweep: Relay1/.test(swept.sweep) && /^Gain k=12\.5/.test(swept.gain),
+    'ct rows: the sweep value wins the gain slot when k_mask has the bit');
 })();
 
 (function testCtSkipDoneAllowsCompletion() {
@@ -908,13 +957,12 @@ const noopFetch = makeFetch(() => ({ ok: true, status: 200, body: { items: [] } 
     version: 1,
     steps: Object.fromEntries(ctx.WIZARD_STEPS.map((s) => [String(s.id), { state: 'done' }])),
   };
-  // Step 8 stored 'done' via the CT-less exit, exactly like the fixed code
-  // now posts -- must NOT read as a blocking skip.
-  allDoneProgress.steps['8'] = { state: 'done', note: 'ct_installed=0, nothing to verify' };
+  // Step 7 stored 'done' via Stage & commit with ct_installed=0 -- must NOT read as a blocking skip.
+  allDoneProgress.steps['7'] = { state: 'done', note: '' };
   const merged = ctx.mergeAllSteps(allDoneProgress, allOkReadiness);
   const gate = ctx.computeCompleteness(merged, allOkReadiness);
   assert(gate.complete === true,
-    'a CT-less kiln that finished step 8 via the no-CT exit (state done) can reach setup complete');
+    'a CT-less kiln that finished step 7 via the Stage & commit no-CT path (state done) can reach setup complete');
 })();
 
 // §5: step 7's abs-max comparison must slice to thermo_count, matching step
@@ -1493,37 +1541,37 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 // at stake." This is a shape assertion on the real WIZARD_STEPS table (not a
 // second, hand-maintained copy of it) so a future edit that renames/removes
 // this step without updating the plan's own acceptance line is caught here,
-// not just by eye. Step id renumbered 13 -> 12 -> 11 (2026-09-19, two
+// not just by eye. Step id renumbered 13 -> 12 -> 11 -> 10 (2026-09-19 twice, then 2026-12-13 when CT mapping verification merged into step 7; first two
 // passes: former step 11 "Coupling matrix (optional)" removed first, then
 // the standalone CT install/calibrate step folded into safety commissioning
 // (step 7), each shifting everything after it down by one) -- this test
 // follows both renumberings. It intentionally does NOT drive the DOM-only
-// renderStep11() (fetch/document-heavy, same class as the other untested
-// optional-step renderers 8-10) -- see the file header's extraction
+// renderStep10() (fetch/document-heavy, same class as the other untested
+// optional-step renderers 8-9) -- see the file header's extraction
 // rationale for why this suite only reaches the page's pure/state functions.
-(function testStep11AuthWizardStepExistsAndIsOptional() {
+(function testStep10AuthWizardStepExistsAndIsOptional() {
   const ctx = loadPageScript(noopFetch);
-  const step11 = ctx.WIZARD_STEPS.filter((s) => s.id === 11)[0];
-  assert(!!step11, 'WIZARD_STEPS declares a step 11 (section 11\'s authentication step)');
-  assert(/auth/i.test(step11.title), 'step 11 is titled about authentication, not a generic placeholder');
-  assert(step11.safety === false, 'step 11 is not safety-relevant (skipping it must never block the gate)');
-  assert(step11.readinessKeys.length === 0,
-    'step 11 declares no readiness keys -- it is purely optional/recommend-only, per plan section 11');
+  const step10 = ctx.WIZARD_STEPS.filter((s) => s.id === 10)[0];
+  assert(!!step10, 'WIZARD_STEPS declares a step 10 (displayed 11) (section 11\'s authentication step)');
+  assert(/auth/i.test(step10.title), 'step 10 (displayed 11) is titled about authentication, not a generic placeholder');
+  assert(step10.safety === false, 'step 10 (displayed 11) is not safety-relevant (skipping it must never block the gate)');
+  assert(step10.readinessKeys.length === 0,
+    'step 10 (displayed 11) declares no readiness keys -- it is purely optional/recommend-only, per plan section 11');
 
   // Confirm the "never blocks completion" half end-to-end through the real
   // gate function, the same way testGateBlocksOnUnmappedFiringGateItem()
   // above proves the opposite direction for a real blocking item.
   const allDoneProgress = {
     version: 1,
-    steps: Object.fromEntries(ctx.WIZARD_STEPS.filter((s) => s.id !== 11).map((s) => [String(s.id), { state: 'done' }])),
+    steps: Object.fromEntries(ctx.WIZARD_STEPS.filter((s) => s.id !== 10).map((s) => [String(s.id), { state: 'done' }])),
   };
-  allDoneProgress.steps['11'] = { state: 'skipped', note: 'left off' };
+  allDoneProgress.steps['10'] = { state: 'skipped', note: 'left off' };
   const stepKeyItems = ctx.WIZARD_STEPS.reduce((acc, s) => acc.concat(s.readinessKeys.map((k) => item(k, 'ok'))), []);
   const readiness = readinessOf(stepKeyItems);
   const merged = ctx.mergeAllSteps(allDoneProgress, readiness);
   const gate = ctx.computeCompleteness(merged, readiness);
   assert(gate.complete === true,
-    'skipping step 11 (authentication, non-safety) does not block "Setup complete" -- same precedent as ' +
+    'skipping step 10 (displayed 11) (authentication, non-safety) does not block "Setup complete" -- same precedent as ' +
     'testGateAllowsSkippedNonSafetyStep\'s non-safety-skip assertion above');
 })();
 
@@ -1566,7 +1614,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
   assert(!/xzone/.test(ctx.zoneToPostParams({ name: 'a' }, 0).join('&')), 'WZ-12: missing xzone is omitted');
   assert(/z0_xzone=0/.test(ctx.zoneToPostParams({ cross_zone_max_delta_c: 0 }, 0).join('&')), 'WZ-12: stored 0 is echoed');
   // WZ-13
-  assert(/WERE saved/.test(ctx.step11FailureText(true, 'nope')) && ctx.step11FailureText(false, 'nope') === 'nope',
+  assert(/WERE saved/.test(ctx.step10FailureText(true, 'nope')) && ctx.step10FailureText(false, 'nope') === 'nope',
     'WZ-13: policy failure after a saved password says so');
   // WZ-09: plain-text 400 reason survives.
   return ctx.ctCalResponseBody({ text: () => Promise.resolve('a_fs out of range') }).then((j) => {
@@ -1578,7 +1626,7 @@ function loadCommissioningShared(fetchImpl, confirmImpl) {
 // WZ-04/08/10/11: source-level pins for DOM-only behaviour.
 (function testWizardDomPins() {
   const src = fs.readFileSync(PAGE_PATH, 'utf8').replace(/\r\n/g, '\n');
-  assert(/return m\.id === 9; \}\)\[0\] \|\| \{\}\)\.detail/.test(src), 'WZ-04: step 9 status reads step 9 detail');
+  assert(/return m\.id === 8; \}\)\[0\] \|\| \{\}\)\.detail/.test(src), 'WZ-04: PID step (id 8) status reads its own detail');
   assert(/lockSave\('step3Save'\)/.test(src), 'WZ-11: step 3 Save is locked');
   assert(/return step3SettleThenVerify\(thermoCount\)/.test(src), 'WZ-10: step 3 verify waits to settle first');
   assert(/zz\.pid_kp > 0/.test(src), 'WZ-05: step 9 done requires every zone kp > 0');
@@ -1767,8 +1815,15 @@ const secondSaveTest = (function testSecondSaveAdoptsNewGeneration() {
   assert(/kcCtCommission\.mount\(/.test(src), 'ct-setup: widget mounted via kcCtCommission');
   const detail = src.slice(src.indexOf('function gRenderStepDetail'));
   assert(/if \(step7Cc\) \{ step7Cc\.stop\(\); step7Cc = null; \}/.test(detail.slice(0, detail.indexOf('renderPromise'))),
-    'ct-setup: gRenderStepDetail stops the widget (poll timer and pagehide) when leaving step 8');
-  assert(/Run after CT setup in step 8; re-run whenever CT setup is redone\./.test(src), 'ct-setup: step 9 intro says when to run');
+    'ct-setup: gRenderStepDetail stops the widget (poll timer and pagehide) when leaving step 8 (id 7)');
+  assert(/Run after CT setup above; re-run whenever CT setup is redone\./.test(src), 'verify: the section intro says when to run');
+  assert(/id="s7Verify" style="display:none"/.test(src) && /if \(ctInstalledCommitted === 1\) \{\s*document\.getElementById\('s7Verify'\)\.style\.display = '';/.test(src),
+    'verify: section hidden unless committed ct_installed=1');
+  assert(/ctVerifyStopPoll\(\);/.test(detail.slice(0, detail.indexOf('renderPromise'))) &&
+    /function renderStep7\(\) \{\s*var el = document\.getElementById\('stepBody7'\);\s*ctVerifyStopPoll\(\);/.test(src),
+    'verify: the sweep poll timer is stopped on every step re-render and on leaving the step');
+  assert(!/title: 'CT mapping verification'/.test(src) && /readinessKeys: \['safety_commissioned', 'ct_attribution'\]/.test(src),
+    'verify: step 7 carries both readiness keys; no separate id 8 CT step');
   const save = src.slice(src.indexOf("getElementById('step7Save').addEventListener"), src.indexOf("var tcTypeRaw = document.getElementById('s7TcType')"));
   assert(/if \(step7Cc && step7Cc\.view\(\)\.active\) \{[^}]*CT setup is still running\. Finish it first: press Save and continue \(or Cancel\)[^}]*return;\s*\}/.test(save),
     'ct-setup: Stage & commit refuses with a what-to-do message while CT setup runs (it holds the config writer)');
