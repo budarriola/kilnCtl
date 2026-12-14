@@ -323,3 +323,21 @@ def test_topology_keys_kept_at_v7_dropped_below():
     out, report = cfg_convert.convert(doc, 6)
     assert "thermo_count" not in out and "relay_count" not in out
     assert any(o.field == "thermo_count" and o.outcome == "dropped" for o in report.outcomes)
+
+
+def test_ramp_assist_stretch_max_pct_kept_and_validated():
+    base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
+    for pct in (0, 100, 300):
+        doc = dict(base, ramp_assist_stretch_max_pct=pct)
+        for target in (1, 4, int(doc["version"])):
+            out, _ = cfg_convert.convert(doc, target)
+            assert out["ramp_assist_stretch_max_pct"] == pct, (pct, target)
+    out, _ = cfg_convert.convert(dict(base), 4)
+    assert "ramp_assist_stretch_max_pct" not in out  # older input: not fabricated
+    for bad in (301, -1, "100", True, 1.5):
+        with pytest.raises(cfg_convert.CfgConvertError):
+            cfg_convert.convert(dict(base, ramp_assist_stretch_max_pct=bad), 4)
+
+
+def test_relay_not_a_known_zone_key():
+    assert "relay" not in cfg_convert.KNOWN_ADDITIVE_ZONE_KEYS

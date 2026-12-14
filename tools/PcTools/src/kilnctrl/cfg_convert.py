@@ -143,7 +143,13 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 # correctly -- it just cannot explain that one key's fate, which is exactly
 # what the mirror-drift check is for).
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
-                           "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores")
+                           "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
+                           "ramp_assist_stretch_max_pct")
+
+# ELEMENT_AGING C2 (firmware d77dd32d3): ramp-assist stretch cap in percent, firmware range 0..300
+# (RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT), firmware default 100. Top-level, additive, absent in older
+# backups (firmware then keeps its own default, so it is never fabricated here).
+RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT = 300
 
 KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     "coupling_tau_c", "coupling_dead_time_c", "coupling_diag_k_dc", "settings_source_g",
@@ -169,7 +175,7 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # backup_export.c's own comment on the CT-channel-to-different-board
     # wiring hazard): the informational CT map/gain arrays and their
     # per-entry field names.
-    "ct_map_informational_only", "k_ct_v_per_a_informational_only", "zone", "relay", "ct_channel",
+    "ct_map_informational_only", "k_ct_v_per_a_informational_only", "zone", "ct_channel",
     "k_v_per_a",
     # Profile segment/rule vocabulary now in backup profiles[] (additive, no version bump; the
     # drift check cannot tell a profiles[] key from a zone key). Absent on older backups.
@@ -188,6 +194,8 @@ KNOWN_ADDITIVE_ZONE_KEYS = frozenset({
     # v7 block in convert() (not per zone); listed here only because the
     # mirror-drift check's extraction regex sees them as emitted keys.
     "thermo_count", "relay_count",
+    # ELEMENT_AGING C2 top-level int 0..300 (see RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT).
+    "ramp_assist_stretch_max_pct",
 })
 
 # Calibration fields this module will NEVER fabricate, default, or derive.
@@ -490,6 +498,11 @@ def convert(doc: dict, target_version: int) -> "tuple[dict, ConversionReport]":
     # Additive optional top-level keys (relay_cycles wear counters and the
     # preference block backup_export_prefs() writes): never version-gated,
     # carried through unchanged when present.
+    if "ramp_assist_stretch_max_pct" in doc:
+        v = doc["ramp_assist_stretch_max_pct"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT:
+            raise CfgConvertError(
+                f"ramp_assist_stretch_max_pct must be an integer 0..{RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT}, got {v!r}")
     for key in ADDITIVE_TOP_LEVEL_KEYS:
         if key in doc:
             out[key] = copy.deepcopy(doc[key])
