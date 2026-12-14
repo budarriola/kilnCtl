@@ -55,8 +55,8 @@ static void zone_cfg_migrate_prefix_and_tail(zone_cfg_t *d, const void *src_zone
  * of the padding bytes v27 had after relay_type, so zones_cfg_v27_t and
  * zones_cfg_t have the same size and every other offset. Field copy, then the
  * new field is set EXPLICITLY (v27 padding is not guaranteed zero): an
- * autotune-accepted model (tuning_valid) was an isolated single-zone step fit
- * -> ZONE_MODEL_SOURCE_ISOLATED, else NONE. A model adaptive_tune already
+ * identified model (model_k_dc > 0) was an isolated single-zone step fit
+ * -> ZONE_MODEL_SOURCE_ISOLATED, else NONE. The test is model_k_dc > 0, NOT the tuning_valid flag. A model adaptive_tune already
  * moved is still labelled ISOLATED here: no earlier version recorded who wrote
  * it, and ISOLATED is the pre-C1 behaviour (coupling row added) unchanged.
  * The caller has already checked the v27 blob's own CRC. */

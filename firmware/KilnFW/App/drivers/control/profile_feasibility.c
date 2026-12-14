@@ -189,7 +189,8 @@ static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, f
      * neighbours' coupling row added. An EFFECTIVE model (adaptive_tune, all-zones autotune)
      * already contains it, and an unknown provenance is not guessed at: no row, k_dc as stored. */
     uint8_t model_source = ZONE_MODEL_SOURCE_NONE;
-    if (!zones_config_get_model_source(zone_index, &model_source) || model_source != ZONE_MODEL_SOURCE_ISOLATED) {
+    if (!zones_config_get_model_source(zone_index, &model_source) ||
+        (model_source != ZONE_MODEL_SOURCE_ISOLATED && model_source != ZONE_MODEL_SOURCE_EFFECTIVE)) {
         return k_dc;
     }
     float row[MAX31856_CHANNEL_COUNT];
@@ -199,6 +200,25 @@ static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, f
      * and is unused. */
     if (!coupling_at(zone_index, t_c, row)) {
         return k_dc;
+    }
+    if (model_source == ZONE_MODEL_SOURCE_EFFECTIVE) {
+        /* An EFFECTIVE gain was fitted with EVERY zone driven, so it already contains every neighbour's
+         * row share. When this run drives only some zones, take back the contribution of the zones outside
+         * the mask (otherwise a one-zone profile is promised heat from neighbours that stay off):
+         *
+         *   k_eff = k_dc - sum over j not in mask, j != i, of max(c[i][j], 0)
+         *
+         * With no usable coupling cells (getter failed above, or every cell <= 0/non-finite) the
+         * subtraction is zero and k_dc is returned as stored: the same optimistic behaviour as before,
+         * not a guess. A result <= 0 (cells larger than the fitted gain) is not trusted either: k_dc. */
+        float k_solo_run = k_dc;
+        for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+            if (j == zone_index || (zone_mask & (1u << j)) || !isfinite(row[j]) || row[j] <= 0.0f) {
+                continue;
+            }
+            k_solo_run -= row[j];
+        }
+        return k_solo_run > 0.0f ? k_solo_run : k_dc;
     }
     float k_eff = k_dc;
     for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {

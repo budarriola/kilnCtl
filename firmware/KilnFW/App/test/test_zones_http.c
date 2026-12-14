@@ -1319,6 +1319,7 @@ static zone_cfg_t make_stored_zone(void)
     z.cross_zone_max_delta_c = 40.0f;
     z.tc_type = 3;
     z.model_k_dc = 12.0f;
+    z.model_source = ZONE_MODEL_SOURCE_ISOLATED;
     z.model_tau_s = 300.0f;
     z.model_dead_time_s = 30.0f;
     return z;
@@ -1965,6 +1966,7 @@ static void test_parse_zone_fields_model_source(void)
         {"&z0_k=31&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_EFFECTIVE, "model re-posted unchanged: provenance preserved"},
         {"&z0_k=40&z0_tau=150&z0_deadtime=9", ZONE_MODEL_SOURCE_ISOLATED, "typed model: ISOLATED"},
         {"&z0_k=0&z0_tau=0&z0_deadtime=0", ZONE_MODEL_SOURCE_NONE, "cleared model: NONE"},
+        {"&z0_k=31&z0_tau=150&z0_deadtime=9.04", ZONE_MODEL_SOURCE_ISOLATED, "dead time off the stored value: ISOLATED"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char body[640];
@@ -1976,6 +1978,45 @@ static void test_parse_zone_fields_model_source(void)
         TEST_CHECK(ok, "model_source case parses");
         if (ok) {
             TEST_CHECK(out.model_source == cases[i].want, cases[i].msg);
+        }
+    }
+}
+
+/* Review fix (C1): GET prints tau/dead time %.9g now, but an older 1-decimal client re-posts the ROUNDED value; a
+ * step-fit tau is off the 0.1 grid, so exact equality used to relabel an EFFECTIVE model ISOLATED. */
+static void test_parse_zone_fields_non_grid_tau_keeps_source(void)
+{
+    TEST_SECTION("parse_zone_fields -- a non-grid tau (271.3456) re-posted exactly or rounded to 1 decimal keeps "
+                 "EFFECTIVE and the stored values; a real edit does not");
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f;
+    current.model_tau_s = 271.3456f;
+    current.model_dead_time_s = 9.04f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    char exact[128], rounded[128], edited[128];
+    snprintf(exact, sizeof(exact), "&z0_k=31&z0_tau=%.9g&z0_deadtime=%.9g", (double)current.model_tau_s,
+             (double)current.model_dead_time_s);
+    snprintf(rounded, sizeof(rounded), "&z0_k=31&z0_tau=%.1f&z0_deadtime=%.1f", (double)current.model_tau_s,
+             (double)current.model_dead_time_s);
+    snprintf(edited, sizeof(edited), "&z0_k=31&z0_tau=271.5&z0_deadtime=9.0");
+    const char *extras[3] = { exact, rounded, edited };
+    for (int i = 0; i < 3; i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, extras[i]);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason), "parses");
+        if (i < 2) {
+            TEST_CHECK(out.model_source == ZONE_MODEL_SOURCE_EFFECTIVE &&
+                           (i == 1 || (out.model_tau_s == current.model_tau_s &&
+                                       out.model_dead_time_s == current.model_dead_time_s)),
+                       i == 0 ? "exact re-post keeps EFFECTIVE and the exact values" : "1-decimal re-post keeps EFFECTIVE");
+        } else {
+            TEST_CHECK(out.model_source == ZONE_MODEL_SOURCE_ISOLATED, "a genuine tau edit relabels ISOLATED");
         }
     }
 }
@@ -2871,6 +2912,24 @@ static void test_zones_model_source_setters(void)
     TEST_CHECK(zones_config_set_model_checked(1, 0.0f, 0.0f, 0.0f) == ZONES_SET_OK &&
                    !zones_config_set_model_source_no_save(1, ZONE_MODEL_SOURCE_ISOLATED),
                "a source on a modelless zone is refused");
+    /* Review fix: NONE on a model is refused (setter), and a re-send of the stored triple keeps the source. */
+    TEST_CHECK(!zones_config_set_model_source_no_save(0, ZONE_MODEL_SOURCE_NONE) &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "NONE on a zone with a model is refused, source unchanged");
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "re-sending the stored model through set_model keeps EFFECTIVE (not relabelled ISOLATED)");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 11.0f, 271.3456f, 6.04f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zones_config_set_model_checked(0, 11.0f, 271.3f, 6.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_EFFECTIVE,
+               "a non-grid tau re-sent rounded to 1 decimal keeps EFFECTIVE");
+    float gk = 0, gt = 0, gd = 0;
+    TEST_CHECK(zones_config_get_model(0, &gk, &gt, &gd) && gt == 271.3456f && gd == 6.04f,
+               "...and the exact stored tau/dead time were not overwritten by the rounded values");
+    TEST_CHECK(zones_config_set_model_checked(0, 11.0f, 272.0f, 6.0f) == ZONES_SET_OK &&
+                   zones_config_get_model_source(0, &src) && src == ZONE_MODEL_SOURCE_ISOLATED,
+               "a genuinely different model is ISOLATED");
 }
 
 static void test_zones_pid_post_accepts_while_idle(void)
@@ -5641,6 +5700,7 @@ static void test_nvs_save_load_round_trip_current_version(void)
         z->pid_kp = 2.0f + i;
         z->max_temp_c = 1200.0f + 10.0f * i;
         z->model_k_dc = 12.0f + i;
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
         z->timing_profile = (uint8_t)(i % 2); // exercise both profiles, not just 0
     }
     zones_cfg_t saved_copy = s_zones.cfg; // captured before nvs_save() stamps version/crc32 in place
@@ -7371,9 +7431,9 @@ static void test_post_then_get_round_trips_model_across_an_omitting_save(void)
     TEST_CHECK(strstr(s_last_resp_body, "\"model_k_dc\":42.730999") != NULL,
               "GET after the omitting save must still report the ORIGINAL model_k_dc -- this is "
               "the exact assertion that would have caught the live incident before it happened");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.6") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_tau_s\":255.600006") != NULL,
               "GET after the omitting save must still report the original model_tau_s");
-    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.3") != NULL,
+    TEST_CHECK(strstr(s_last_resp_body, "\"model_dead_time_s\":40.2999992") != NULL,
               "GET after the omitting save must still report the original model_dead_time_s");
     TEST_CHECK(strstr(s_last_resp_body, "\"pid_kp\":2,") != NULL,
               "the field POST 2 actually changed (pid_kp) did take effect -- proves this is a real "
@@ -7602,6 +7662,7 @@ static void test_get_emits_fuzzy_model_valid(void)
     s_zones.cfg.zones[0].fuzzy_strength_pct = 75.0f;
     /* Zone 1: a real fit. */
     s_zones.cfg.zones[1].model_k_dc = 42.0f;
+    s_zones.cfg.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     s_zones.cfg.zones[1].model_tau_s = 260.0f;
     s_zones.cfg.zones[1].fuzzy_strength_pct = 75.0f;
 
@@ -7663,6 +7724,7 @@ static void test_get_fuzzy_model_valid_single_sourced_past_thermo_count(void)
      * control tick's zone_model_at() call) refuses any zone_index >=
      * thermo_count regardless of what is stored. */
     s_zones.cfg.zones[2].model_k_dc = 42.0f;
+    s_zones.cfg.zones[2].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     s_zones.cfg.zones[2].model_tau_s = 260.0f;
     s_zones.cfg.zones[2].fuzzy_strength_pct = 75.0f;
 
@@ -7800,6 +7862,7 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->guard_frozen_window_s = ZONE_GUARD_TIME_S_MAX;
         z->cross_zone_max_delta_c = ZONE_CROSS_ZONE_DELTA_C_MAX;
         z->model_k_dc = ZONE_MODEL_K_MAX;
+        z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
         z->model_tau_s = ZONE_MODEL_TIME_MAX_S;
         z->model_dead_time_s = ZONE_MODEL_TIME_MAX_S;
         z->tc_type = 255;
@@ -16571,8 +16634,22 @@ static void test_canonical_pre_v28_ignores_model_source_padding(void)
                "legacy forms export");
     TEST_CHECK(l28 < la && l27 < l28, "pre_v28 form is shorter than canonical; pre_v27 shorter still");
     const char *why = "";
-    c.zones[0].model_source = 0x7F;
-    TEST_CHECK(!zones_config_json_validate(&c, &why), "validate refuses a v28 blob with model_source 0x7F");
+    zones_cfg_t v;
+    make_minimal_valid_cfg(&v);
+    v.version = ZONES_CFG_VERSION;
+    v.zones[0].model_k_dc = 10.0f;
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_ISOLATED;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "control: a valid v28 cfg with a sourced model validates");
+    v.zones[0].model_source = 0x7F;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "out of range") != NULL,
+               "validate refuses a v28 blob with model_source 0x7F");
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_NONE;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_source") != NULL,
+               "validate refuses a v28 zone with a model (k>0) and source NONE");
+    v.version = 27;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "an older-version candidate (padding normalised to 0) is not refused");
 }
 
 static void test_canonical_round_trip_byte_identical_and_hash_stable(void)
@@ -17197,6 +17274,7 @@ void run_test_zones_http(void)
     test_zones_post_refused_by_mode_gate_before_interlock();
     test_parse_zone_fields_sheath_tau();
     test_parse_zone_fields_model_source();
+    test_parse_zone_fields_non_grid_tau_keeps_source();
     test_zones_model_source_setters();
     test_zones_post_sheath_tau_refused_while_running();
     test_zones_pid_post_refuses_embedded_nul();

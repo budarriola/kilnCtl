@@ -568,6 +568,12 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             *err_reason = "zone model_source out of range";
             return false;
         }
+        /* A model has a source (v28 blobs only: an older blob's padding was normalised to 0 and is relabelled
+         * by the migration/backfill). */
+        if (cand->version >= ZONES_CFG_VERSION && z->model_k_dc > 0.0f && z->model_source == ZONE_MODEL_SOURCE_NONE) {
+            *err_reason = "zone has a model but model_source is none";
+            return false;
+        }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {
             *err_reason = "zone pid_kp out of range";
             return false;

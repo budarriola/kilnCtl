@@ -824,8 +824,12 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
      * has none. */
     if (z->model_k_dc <= 0.0f) {
         z->model_source = ZONE_MODEL_SOURCE_NONE;
-    } else if (z->model_k_dc == current_z->model_k_dc && z->model_tau_s == current_z->model_tau_s &&
-               z->model_dead_time_s == current_z->model_dead_time_s && current_z->model_source != ZONE_MODEL_SOURCE_NONE) {
+    } else if (zones_config_model_triple_unchanged(current_z->model_k_dc, current_z->model_tau_s, current_z->model_dead_time_s,
+                                                current_z->model_source, z->model_k_dc, z->model_tau_s,
+                                                z->model_dead_time_s)) {
+        /* the one rule shared with the setter: keep the provenance. (The posted tau/dead time are stored as
+         * posted: GET prints %.9g, so a current client re-posts the exact value; a 1-decimal legacy client
+         * moves them by at most 0.05 s. The omit-preserved drift check forbids a second assignment here.) */
         z->model_source = current_z->model_source;
     } else {
         z->model_source = ZONE_MODEL_SOURCE_ISOLATED;

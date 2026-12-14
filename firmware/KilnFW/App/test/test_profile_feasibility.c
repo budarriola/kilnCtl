@@ -941,6 +941,34 @@ static void test_model_source_gates_the_coupling_row(void)
     test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_ISOLATED);
 }
 
+// C1 review fix: an EFFECTIVE gain (fitted with every zone driven) must not over-promise a run that drives
+// only some zones: the rows of zones outside the mask are subtracted. With no coupling cells it stays as stored.
+static void test_effective_gain_loses_undriven_neighbours(void)
+{
+    TEST_SECTION("effective_k_dc for an EFFECTIVE model subtracts the coupling rows of zones outside the mask");
+    stub_reset();
+    s_thermo_count = 2;
+    for (uint8_t z = 0; z < 2; z++) {
+        s_zones[z].k_dc = 52.0f; // effective: 32 solo + 20 from the neighbour; ceiling 72 C, threshold 67 C
+    }
+    const float row0[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    const float row1[MAX31856_CHANNEL_COUNT] = { 20.0f, 0.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0);
+    test_stub_zones_set_coupling(1, true, row1);
+    test_stub_zones_set_model_source(0, ZONE_MODEL_SOURCE_EFFECTIVE);
+    test_stub_zones_set_model_source(1, ZONE_MODEL_SOURCE_EFFECTIVE);
+    const profile_segment_t segs[] = { seg_of(60.0f, 5.0f) };
+    profile_t p_all = profile_of(0x03, segs, 1);
+    profile_t p_one = profile_of(0x01, segs, 1);
+    TEST_CHECK(profile_feasibility_profile_mask(0x03, &p_all, NULL, 0) == PROFILE_SEG_OK,
+               "all-zones profile: the effective 52 C gain is all delivered, 60 C is reachable");
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "one-zone profile: zone 1 stays off, k_eff = 52 - 20 = 32 C, 60 C is NOT reachable");
+    test_stub_zones_set_coupling(0, false, row0);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_OK,
+               "no coupling cells: the gain stays as stored (documented optimistic fallback)");
+}
+
 // ---------------------------------------------------------------------------
 // 15. A zone-agnostic builtin (mask 0) must be judged SOLO per zone, not
 // against the resolved all-zones coupling mask -- review finding on 96bcc43.
@@ -1186,6 +1214,7 @@ void run_test_profile_feasibility(void)
     test_flat_segment_above_ceiling_is_unreachable();
     test_coupling_raises_ceiling_in_mask();
     test_model_source_gates_the_coupling_row();
+    test_effective_gain_loses_undriven_neighbours();
     test_mask_zero_is_judged_coupled_across_configured_zones();
     test_segment_in_mask_zone_not_in_mask_is_unknown();
     test_persisted_ambient_raises_ceiling();

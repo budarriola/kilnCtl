@@ -100,6 +100,7 @@ static void fill_valid_cfg(zones_cfg_t *cfg, const char *tag, float kp)
     z->pid_kp = kp;
     z->max_temp_c = 1200.0f;
     z->model_k_dc = 12.0f;
+    z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
 }
 
 static void stage(const char *tag, float kp)
@@ -314,11 +315,13 @@ static void test_coupling_matrix_and_gains_round_trip_through_dual_write(void)
     s_zones.cfg.zones[1].thermo_mask = 0x02;
     s_zones.cfg.zones[1].max_temp_c = 1200.0f;
     s_zones.cfg.zones[1].model_k_dc = 31.9669f;
+    s_zones.cfg.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     snprintf(s_zones.cfg.zones[2].name, sizeof(s_zones.cfg.zones[2].name), "z2");
     s_zones.cfg.zones[2].relay_mask = 0x04;
     s_zones.cfg.zones[2].thermo_mask = 0x04;
     s_zones.cfg.zones[2].max_temp_c = 1200.0f;
     s_zones.cfg.zones[2].model_k_dc = 31.6810f;
+    s_zones.cfg.zones[2].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     TEST_CHECK(nvs_save() == ESP_OK, "base 3-zone config saves");
 
     // Real-shaped values: §2's adopted coupling matrix (affected][stepped])
@@ -986,6 +989,7 @@ static void test_file_cycle_is_normalized_in_ram_and_on_writeback(void)
     cyc.zones[1].thermo_mask = 0x02;
     cyc.zones[1].max_temp_c = 1200.0f;
     cyc.zones[1].model_k_dc = 12.0f;
+    cyc.zones[1].model_source = ZONE_MODEL_SOURCE_ISOLATED;
     for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
         cyc.zones[0].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
         cyc.zones[1].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;

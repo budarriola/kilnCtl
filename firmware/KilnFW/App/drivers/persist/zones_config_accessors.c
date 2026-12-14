@@ -2730,13 +2730,39 @@ bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
         return false;
     }
     zones_cfg_lock();
-    if (zones_config_is_undecided() || (source != ZONE_MODEL_SOURCE_NONE && s_zones.cfg.zones[zone_index].model_k_dc <= 0.0f)) {
+    /* A model has a source and a non-model has none (review fix): NONE with k>0 and a source without a model
+     * are both refused. */
+    if (zones_config_is_undecided() ||
+        (source != ZONE_MODEL_SOURCE_NONE) != (s_zones.cfg.zones[zone_index].model_k_dc > 0.0f)) {
         zones_cfg_unlock();
         return false;
     }
     s_zones.cfg.zones[zone_index].model_source = source;
     s_config_generation++;
     zones_cfg_unlock();
+    return true;
+}
+
+/* The one "unchanged model" rule (review fix, C1): a posted/commanded k/tau/dead-time triple that equals the stored
+ * one is a re-send of the current model (a GET-merge-POST save, a UART re-send, a backup restore) and must keep
+ * both the stored values and the provenance. k compares exactly (GET prints it %.9g, lossless). tau and dead time
+ * also match when they equal the stored value rounded the way GET prints it on a 1-decimal client (%.1f): a
+ * step-fit tau is off that grid, and exact float equality would relabel an effective model ISOLATED. */
+bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
+                                         float k_dc, float tau_s, float dead_time_s)
+{
+    if (cur_source == ZONE_MODEL_SOURCE_NONE || !(cur_k_dc > 0.0f) || k_dc != cur_k_dc) {
+        return false;
+    }
+    const float cur_t[2] = {cur_tau_s, cur_dead_time_s};
+    const float new_t[2] = {tau_s, dead_time_s};
+    for (int i = 0; i < 2; i++) {
+        char b[24];
+        snprintf(b, sizeof(b), "%.1f", (double)cur_t[i]);
+        if (new_t[i] != cur_t[i] && new_t[i] != (float)strtod(b, NULL)) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -2772,14 +2798,17 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
         zones_cfg_unlock();
         return ZONES_SET_BUSY_RUNNING;
     }
-    z->model_k_dc = k_dc;
-    z->model_tau_s = tau_s;
-    z->model_dead_time_s = dead_time_s;
-    /* C1: a model written without provenance (UART/HTTP/import commit paths) keeps the pre-C1 meaning,
-     * an isolated fit whose coupling row consumers add; a cleared model has no source. The
-     * provenance-aware writers are zones_config_set_model_and_pid_checked() and
-     * zones_config_set_model_source_no_save(). */
-    z->model_source = (k_dc > 0.0f) ? (uint8_t)ZONE_MODEL_SOURCE_ISOLATED : (uint8_t)ZONE_MODEL_SOURCE_NONE;
+    /* C1: a re-send of the stored model keeps it (values and provenance). Any other model written without
+     * provenance (UART/HTTP/import commit paths) keeps the pre-C1 meaning, an isolated fit whose coupling row
+     * consumers add; a cleared model has no source. The provenance-aware writers are
+     * zones_config_set_model_and_pid_checked() and zones_config_set_model_source_no_save(). */
+    if (!zones_config_model_triple_unchanged(z->model_k_dc, z->model_tau_s, z->model_dead_time_s, z->model_source, k_dc,
+                                                tau_s, dead_time_s)) {
+        z->model_k_dc = k_dc;
+        z->model_tau_s = tau_s;
+        z->model_dead_time_s = dead_time_s;
+        z->model_source = (k_dc > 0.0f) ? (uint8_t)ZONE_MODEL_SOURCE_ISOLATED : (uint8_t)ZONE_MODEL_SOURCE_NONE;
+    }
     /* Bumped before the NVS write for the same reason set_pid does it: the
      * model is live for the next control tick regardless of whether it
      * reaches flash, and a feedforward term computed from a stale K while a

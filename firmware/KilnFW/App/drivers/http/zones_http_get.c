@@ -466,7 +466,7 @@ esp_err_t zones_get_handler(httpd_req_t *req)
              * (control_set_zone_limits/_type/_coupling); %.9g is lossless
              * for a float32 (see zones_config_export_canonical()'s own
              * "%.9g" precedent, test_zones_http.c). */
-            "\"model_k_dc\":%.9g,\"model_tau_s\":%.1f,\"model_dead_time_s\":%.1f,"
+            "\"model_k_dc\":%.9g,\"model_tau_s\":%.9g,\"model_dead_time_s\":%.9g,"
             /* tc_type is CONFIG, not a live reading, so it deliberately does
              * NOT go anywhere near kc-live-value on the page -- see
              * zones_page.html's rendering of this field. */

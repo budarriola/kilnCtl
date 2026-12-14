@@ -344,12 +344,16 @@ by `D_k = R/K_k`:
   (`zones_config_accessors.c:2887`) to feedforward, feasibility and adaptive_tune.
 - **Consumer basis fix (C1, implemented).** `model_source`: 0 unknown, 1 isolated step, 2 effective. All-
   zones Accept and adaptive writes set 2; `effective_k_dc()` and the S8 estimate add the coupling row
-  only for 1.
+  only for 1. Feasibility subtracts undriven neighbours from an EFFECTIVE gain, floored at
+  0.5 x `model_k_dc`. A model always has a source: the setter and validate refuse NONE with k > 0, and a
+  backup `"model_source":0` on a model is coerced to ISOLATED. Re-sending the stored k/tau/dead-time
+  triple keeps its source (one rule, `zones_config_model_triple_unchanged`).
 - **adaptive_tune keeps the accepted rule (C2).** It rescales the current gains by K_old/K_new (Kp goes
   as 1/K under every rule; Ti, Td unchanged) instead of re-deriving SIMC.
 - **Coupling provenance.** `coupling_source` (same codes) and `coupling_t_op_c`. QUICK leaves any matrix
   alone; a later single-zone Accept writes that zone only, `model_source = 1`.
-- **Migration.** C1 is `ZONES_CFG_VERSION` 27 -> 28. C3 and coupling provenance take the next version
+- **Migration.** C1 is `ZONES_CFG_VERSION` 27 -> 28; the migration and tail-version backfill label a
+  zone ISOLATED when `model_k_dc > 0`, else NONE (not keyed on `tuning_valid`). C3 and coupling provenance take the next version
   through the chain, with backup export/import and `/api/zones`.
 
 ## 6. HTTP, web UI, wizard, LCD

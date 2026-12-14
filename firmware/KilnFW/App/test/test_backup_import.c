@@ -4196,7 +4196,8 @@ static void test_model_source_optional_and_bounded(void)
         "\"guard_sensor_fault_debounce_ticks\":0,\"guard_frozen_window_s\":0,"
         "\"cross_zone_max_delta_c\":0}]}";
     const char *cases[] = {"", "\"model_source\":2,", "\"model_source\":1,", "\"model_source\":3,",
-                           "\"model_source\":-1,"};
+                           "\"model_source\":-1,",
+                           "\"model_source\":0,"};
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
         char body[1600];
@@ -4209,6 +4210,11 @@ static void test_model_source_optional_and_bounded(void)
         } else if (i == 1 || i == 2) {
             TEST_CHECK(ok && s_writes[0].set_model_source_called && s_writes[0].model_source == (i == 1 ? 2 : 1),
                        "in-range model_source is committed exactly");
+        } else if (i == 5) {
+            /* review fix: NONE on a model (k>0) is incoherent -> coerced, i.e. not applied over set_model's
+             * ISOLATED default (the real setter refuses NONE with k>0) */
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "model_source 0 on a model is coerced: the NONE override is never applied");
         } else {
             TEST_CHECK(!ok && g_total_write_calls == 0, "out-of-range model_source refused with nothing written");
         }

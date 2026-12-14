@@ -3323,7 +3323,10 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             return false;
         }
         /* After set_model above (which defaults the provenance): restore the exported value. */
-        if (zc->has_model_source && zc->has_model && !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
+        /* A NONE label on a model (k>0) is incoherent: coerced, not refused -- set_model above already labelled
+         * it ISOLATED (the pre-C1 meaning), so the NONE override is skipped. */
+        if (zc->has_model_source && zc->has_model && zc->model_source != ZONE_MODEL_SOURCE_NONE &&
+            !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting model_source",
                     (unsigned)i, (unsigned)zc->index + 1u);

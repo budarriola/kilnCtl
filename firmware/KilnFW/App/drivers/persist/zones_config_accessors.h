@@ -911,6 +911,9 @@ bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s,
  * Refused for an unknown code or a nonzero source on a zone without a model. */
 bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source);
 bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source);
+/* The single "re-send of the stored model" rule shared by the setter and the zones POST parse. */
+bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
+                                         float k_dc, float tau_s, float dead_time_s);
 
 /* model_fit_temp_c/model_fit_ambient_c getter/setter (ZONES_CFG_VERSION
  * 23->24) -- the operating point a model was fitted at, deliberately kept
