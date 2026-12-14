@@ -1405,26 +1405,36 @@ static float tu_sens_vs(const sim_kiln_linearisation_t *a, const sim_kiln_cfg_t 
     sim_kiln_cfg_t c2 = *c;
     for (int i = 0; i < c->zone_count; i++) if (zone < 0 || zone == i) c2.zone[i].plant.sensor_delay_s *= factor;
     sim_kiln_linearisation_t b;
-    if (!sim_kiln_linearise(&c2, NULL, hold, &b)) return INFINITY;
+    if (!sim_kiln_linearise_truth(&c2, NULL, hold, NULL, &b)) return INFINITY;
     float worst = fabsf(logf(b.tu_common_s / a->tu_common_s));
+    if (isnan(worst)) return INFINITY; /* a NaN must never be masked by a later finite value */
     for (int i = 0; i < c->zone_count; i++) {
         float v = fabsf(logf(b.tu_own_s[i] / a->tu_own_s[i]));
-        if (!(v <= worst)) worst = v;
+        if (isnan(v)) return INFINITY;
+        if (v > worst) worst = v;
     }
     return worst / fabsf(logf(factor));
 }
 
-/* +-2% on all delays, then +-2% on each zone alone: the worst of them. (The fold under the old x3 preset
- * moved Tu only when the middle delay went DOWN: the sign matters.) */
+/* +-2% on all delays, then each zone alone at -8/-4/+4/+8% (all of +-2/4/6/8% with KILN_SIM_FULL): the worst of them. The fold
+ * under the old x3 preset moved Tu only when the middle delay dropped 4% or more (sens 8.7; 0.9 for
+ * drops of 1-3.5%), so a +-2% probe would pass it: the scan must reach +-8%. */
 static float tu_delay_sensitivity(const sim_kiln_cfg_t *c, const float *hold)
 {
+    /* the first four (-8, -4, +4, +8%) by default, all eight with KILN_SIM_FULL */
+    static const float k_scan[8] = {0.92f, 0.96f, 1.04f, 1.08f, 0.94f, 0.98f, 1.02f, 1.06f};
+    const int nscan = getenv("KILN_SIM_FULL") ? 8 : 4;
     sim_kiln_linearisation_t a;
-    if (!sim_kiln_linearise(c, NULL, hold, &a)) return INFINITY;
-    float worst = 0.0f;
-    for (int z = -1; z < c->zone_count; z++)
-        for (int sg = 0; sg < 2; sg++) {
-            float v = tu_sens_vs(&a, c, hold, sg ? 0.98f : 1.02f, z);
-            if (!(v <= worst)) worst = v;
+    if (!sim_kiln_linearise_truth(c, NULL, hold, NULL, &a)) return INFINITY;
+    float worst = tu_sens_vs(&a, c, hold, 0.98f, -1);
+    float up = tu_sens_vs(&a, c, hold, 1.02f, -1);
+    if (isnan(worst) || isnan(up)) return INFINITY;
+    if (up > worst) worst = up;
+    for (int z = 0; z < c->zone_count; z++)
+        for (int k = 0; k < nscan; k++) {
+            float v = tu_sens_vs(&a, c, hold, k_scan[k], z);
+            if (isnan(v)) return INFINITY;
+            if (v > worst) worst = v;
         }
     return worst;
 }
@@ -1433,6 +1443,7 @@ static float tu_delay_sensitivity(const sim_kiln_cfg_t *c, const float *hold)
  * Tu insensitive to the delay). */
 static void test_phase_margin_all(void)
 {
+    clock_t t0 = clock();
     float hold[3] = {0.55f, 0.55f, 0.55f};
     for (int n = 0; n < N_BIG; n++) {
         sim_kiln_cfg_t c;
@@ -1446,7 +1457,7 @@ static void test_phase_margin_all(void)
                        "big preset: own-loop phase margin to -pi before wu >= 0.2 rad");
         float sens = tu_delay_sensitivity(&c, hold);
         if (getenv("KILN_SIM_TABLE")) printf("COND %-24s dlnTu/dlnL %.2f\n", k_big_names[n], sens);
-        TEST_CHECK(sens <= COND_BOUND, "big preset: |dln Tu / dln L| <= 3 for +2% on all delays and on each zone alone (well conditioned)");
+        TEST_CHECK(sens <= COND_BOUND, "big preset: |dln Tu / dln L| <= 3 for +-2% on all delays and +-2..8% on each zone alone (well conditioned)");
     }
     {
         sim_kiln_big_params_t bp;
@@ -1455,17 +1466,9 @@ static void test_phase_margin_all(void)
         bp.dead_time_mult[1] = 3.0f;
         sim_kiln_cfg_t old;
         TEST_CHECK(sim_kiln_preset_big(&bp, &old), "old x3 builds");
-        /* the fold jumps the common-mode Tu when the middle delay drops 3-4% */
-        sim_kiln_linearisation_t a0;
-        float worst = 0.0f;
-        TEST_CHECK(sim_kiln_linearise(&old, NULL, hold, &a0), "old x3 linearises");
-        for (int k = 2; k <= 16; k++) {
-            float sv = tu_sens_vs(&a0, &old, hold, 1.0f - 0.005f * (float)k, 1);
-            if (getenv("KILN_SIM_TABLE")) printf("OLDX3 middle delay -%.1f%% sens %.2f\n", 0.5f * (float)k, sv);
-            if (sv > worst) worst = sv;
-        }
-        TEST_CHECK(worst > COND_BOUND, "the old x3 delays (on the fold) are flagged by the sensitivity measure at some middle-zone delay drop 1-8% (non-vacuous)");
+        TEST_CHECK(tu_delay_sensitivity(&old, hold) > COND_BOUND, "the old x3 delays (on the fold) fail the production sensitivity check (non-vacuous)");
     }
+    if (getenv("KILN_SIM_TABLE")) printf("SECTION phase_margin_all %.1f s\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
 }
 
 /* Item 2: common mode with per-zone input weights u_j = w_j u_c. */
@@ -1562,6 +1565,7 @@ static int size_point_index(const char *name)
 
 static void test_size_generator(void)
 {
+    clock_t t0 = clock();
     const int np = sim_kiln_size_point_count();
     TEST_CHECK(np == 25, "size generator has exactly 25 points (sweep, knob variations, A0 presets and their variants)");
     for (int k = 0; k < np; k++) {
@@ -1583,19 +1587,20 @@ static void test_size_generator(void)
         TEST_CHECK(sim_kiln_linearise(&c, NULL, d, &lin), "linearise a size point at its hold");
         float target = sim_kiln_size_tau_target_s(&sp);
         if (sp.load_mass_mult == 1.0f && sp.tau300_target_s == 0.0f) {
-            /* Holding the element pole at 54 s on a small kiln leaves a finite internal conductance
-             * (g_el/g_inc ~ 20 x size), which makes the slow pole up to ~10% slower than size x 3 h
-             * at size 0.11; from size 0.5 up it is within 2%. */
-            TEST_CHECK(fabsf(lin.tau_dom_s - target) < (sp.size < 0.25f ? 0.12f : 0.10f) * target, "tau_dom hits size x 3 h within 10% (12% below size 0.25)");
-            if (sp.size >= 0.5f)
-                TEST_CHECK(fabsf(lin.tau_dom_s - target) < 0.02f * target, "tau_dom hits size x 3 h within 2% from size 0.5 up (calibration at the hold duty 0.55/mult)");
+            TEST_CHECK(fabsf(lin.tau_dom_s - target) < 0.10f * target, "tau_dom hits size x 3 h within 10%");
+            TEST_CHECK(fabsf(lin.tau_dom_s - target) < 0.02f * target, "tau_dom hits size x 3 h within 2% at every size (calibration at the hold duty 0.55/mult)");
         } else if (sp.load_mass_mult != 1.0f) {
             TEST_CHECK(lin.tau_dom_s > 1.2f * target && lin.tau_dom_s < 1.7f * target, "a full load grows tau_dom by its added mass share");
         }
+        const bool full = getenv("KILN_SIM_FULL") != NULL;
+        const bool deep = full || (strncmp(name, "small_tau", 9) == 0 && strlen(name) <= 11) || strcmp(name, "size_20min_1z") == 0 || strcmp(name, "size_6h_3z") == 0;
         float t300 = 0.0f, t600 = 0.0f;
-        TEST_CHECK(sim_kiln_size_tau_at_s(&sp, 300.0f, &t300) && sim_kiln_size_tau_at_s(&sp, 600.0f, &t600), "local tau at 300 C and 600 C");
-        TEST_CHECK(isfinite(t300) && isfinite(t600) && t300 > t600 && t600 > lin.tau_dom_s,
-                   "cold plant is slower: tau(300 C) > tau(600 C) > tau at T_test");
+        TEST_CHECK(sim_kiln_size_tau_at_s(&sp, 300.0f, &t300), "local tau at 300 C");
+        TEST_CHECK(isfinite(t300) && t300 > lin.tau_dom_s, "cold plant is slower: tau(300 C) > tau at T_test");
+        if (full) {
+            TEST_CHECK(sim_kiln_size_tau_at_s(&sp, 600.0f, &t600), "local tau at 600 C");
+            TEST_CHECK(isfinite(t600) && t300 > t600 && t600 > lin.tau_dom_s, "tau(300 C) > tau(600 C) > tau at T_test");
+        }
         if (sp.tau300_target_s > 0.0f)
             TEST_CHECK(fabsf(t300 - sp.tau300_target_s) < 0.02f * sp.tau300_target_s, "A0 preset: local tau at 300 C equals its label within 2%");
         bool fin = isfinite(lin.ku_k_common) && isfinite(lin.tu_common_s) && isfinite(lin.tau_u_common_s) &&
@@ -1607,21 +1612,25 @@ static void test_size_generator(void)
         TEST_CHECK(lin.phase_margin_common_rad >= 0.2f, "size point common-mode truth is well conditioned (margin >= 0.2 rad)");
         for (int i = 0; i < sp.zones; i++)
             TEST_CHECK(lin.phase_margin_own_rad[i] >= 0.2f, "size point own-loop truth is well conditioned (margin >= 0.2 rad)");
-        float sens = tu_delay_sensitivity(&c, d);
-        TEST_CHECK(sens <= COND_BOUND, "size point: |dln Tu / dln L| <= 3 (own and common)");
-        /* element pole held at its size-1 value in seconds */
-        sim_kiln_size_params_t one = sp;
-        one.size = 1.0f;
-        one.zones = 3;
-        sim_kiln_cfg_t c1;
-        TEST_CHECK(sim_kiln_preset_sized(&one, &c1), "size-1 twin builds");
+        float sens = deep ? tu_delay_sensitivity(&c, d) : 0.0f;
+        if (deep) TEST_CHECK(sens <= COND_BOUND, "size point: |dln Tu / dln L| <= 3 (own and common, +-2..8% scan)");
+        /* the soak mass sits within 40 C below the reading at the hold (g_el follows the loss, not the element mass) */
+        float gap = 0.0f;
+        {
+            sim_kiln_state_t sg;
+            sim_kiln_reset(&sg, &c);
+            TEST_CHECK(sim_kiln_set_steady(&sg, &c, d), "set_steady at the size point hold");
+            for (int i = 0; i < sp.zones; i++) {
+                float gi = sim_kiln_reading_c(&sg, &c, i) - sg.zone[i].load_c;
+                if (gi > gap) gap = gi;
+                TEST_CHECK(gi > 0.0f && gi < 40.0f, "at the hold the soak-mass node sits within 40 C below the reading (every size point zone)");
+            }
+        }
         float pole = c.zone[0].plant.c_e_j_per_c / c.zone[0].plant.g_el_w_per_c;
-        float pole1 = c1.zone[0].plant.c_e_j_per_c / c1.zone[0].plant.g_el_w_per_c;
-        TEST_CHECK(near_rel(pole, pole1, 0.01f) && pole > 10.0f, "element pole C_e/g_el equals its size-1 value (>= 10 s sample) at every size");
         if (getenv("KILN_SIM_TABLE"))
-            printf("SIZE_TABLE %-20s size %.3f zones %d tau_dom %6.0f (label %6.0f) tau300 %6.0f tau600 %6.0f own KuK %.1f common KuK %.1f Tu_own %.0f Tu_c %.0f L_u_own %.0f L_u_c %.0f margin %.2f/%.2f dlnTu/dlnL %.2f e-pole %.0f s duty %.3f %.3f %.3f\n",
+            printf("SIZE_TABLE %-20s size %.3f zones %d tau_dom %6.0f (label %6.0f) tau300 %6.0f tau600 %6.0f own KuK %.1f common KuK %.1f Tu_own %.0f Tu_c %.0f L_u_own %.0f L_u_c %.0f margin %.2f/%.2f dlnTu/dlnL %.2f e-pole %.1f s hold-gap %.1f C duty %.3f %.3f %.3f\n",
                    name, sp.size, sp.zones, lin.tau_dom_s, target, t300, t600, lin.ku_k_own[0], lin.ku_k_common, lin.tu_own_s[0],
-                   lin.tu_common_s, lin.l_u_own_s[0], lin.l_u_common_s, lin.phase_margin_common_rad, lin.phase_margin_own_rad[0], sens, pole, d[0], d[1], d[2]);
+                   lin.tu_common_s, lin.l_u_own_s[0], lin.l_u_common_s, lin.phase_margin_common_rad, lin.phase_margin_own_rad[0], sens, pole, gap, d[0], d[1], d[2]);
     }
     /* A0 presets by name, labels 15 / 30 / 60 min at 300 C */
     static const char *a0[3] = {"small_tau15", "small_tau30", "small_tau60"};
@@ -1656,6 +1665,7 @@ static void test_size_generator(void)
     TEST_CHECK(near_rel(c2z.exchange_w_per_c[0][1] / c3z.exchange_w_per_c[0][1], 1.5f, 0.01f) &&
                near_rel(c2z.zone[0].plant.g_ea_w_per_c / c3z.zone[0].plant.g_ea_w_per_c, 1.5f, 0.01f),
                "exchange conductance follows the zone's loss share (r is relative to the zone's own loss)");
+    if (getenv("KILN_SIM_TABLE")) printf("SECTION size_generator %.1f s\n", (double)(clock() - t0) / CLOCKS_PER_SEC);
     sim_kiln_size_params_t bad = a;
     bad.zones = 4;
     TEST_CHECK(!sim_kiln_preset_sized(&bad, &ca), "more than 3 zones is refused");
@@ -1664,6 +1674,29 @@ static void test_size_generator(void)
     float hw[3] = {0.55f, 0.55f, 0.55f}, wn[3] = {1.0f, NAN, 1.0f};
     sim_kiln_preset_by_name("big_rad30", &cw);
     TEST_CHECK(!sim_kiln_linearise_weighted(&cw, NULL, hw, wn, &lw), "non-finite weights are rejected");
+}
+
+/* The integrator sub-steps when dt exceeds half the element pole: a 15 min kiln has a ~2 s pole and the
+ * 5 s step fit would sit past the Euler stability limit (dt/tau > 2) without it. A perturbed element
+ * must decay under dt = 5 s steps instead of blowing up. */
+static void test_substepping(void)
+{
+    sim_kiln_cfg_t c;
+    TEST_CHECK(sim_kiln_preset_by_name("small_tau15", &c), "small_tau15 builds");
+    const sim_plant_cfg_t *p = &c.zone[0].plant;
+    float pole = p->c_e_j_per_c / p->g_el_w_per_c;
+    if (getenv("KILN_SIM_TABLE")) printf("SUBSTEP pole %.2f s\n", pole);
+    TEST_CHECK(pole < 2.5f, "small_tau15 has an element pole below half the 5 s step (the case sub-stepping exists for)");
+    float hold[3] = {0.55f, 0.55f, 0.55f};
+    sim_kiln_state_t a;
+    sim_kiln_reset(&a, &c);
+    TEST_CHECK(sim_kiln_set_steady(&a, &c, hold), "set_steady (small_tau15)");
+    float e0 = a.zone[0].element_c;
+    a.zone[0].element_c += 50.0f;
+    for (int k = 0; k < 20; k++) sim_kiln_step(&a, &c, hold, 5.0f);
+    if (getenv("KILN_SIM_TABLE")) printf("SUBSTEP dev after 100 s %.3f\n", a.zone[0].element_c - e0);
+    TEST_CHECK(isfinite(a.zone[0].element_c) && fabsf(a.zone[0].element_c - e0) < 10.0f,
+               "a 50 C element perturbation decays under 5 s steps on a ~2 s pole (no Euler blow-up)");
 }
 
 void run_test_sim_kiln(void)
@@ -1695,5 +1728,6 @@ void run_test_sim_kiln(void)
     test_detached_frequency_truth();
     test_common_climb_additive();
     test_size_generator();
-    if (getenv("KILN_SIM_TABLE")) printf("SIM_KILN_SECTION_RUNTIME %.1f s\n", (double)(clock() - t_start) / CLOCKS_PER_SEC);
+    test_substepping();
+    if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("SIM_KILN_SECTION_RUNTIME %.1f s\n", (double)(clock() - t_start) / CLOCKS_PER_SEC);
 }

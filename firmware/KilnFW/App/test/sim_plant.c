@@ -304,7 +304,27 @@ static void kahan_add(float *v, float *c, float d)
     *v = t;
 }
 
+static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s);
+
+/* Explicit Euler on the element node is stable for dt < 2 C_e/(g_el + g_ea + 4 k T^3); sub-step when
+ * dt exceeds half of the smallest such time constant (a small kiln's element pole can be a few seconds).
+ * A plant whose poles are all >= 2 dt takes exactly one sub-step: bit-identical to before. */
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
+{
+    double tau_min = 1e30;
+    for (int i = 0; i < cfg->zone_count; i++) {
+        const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        if (p->node_model != SIM_NODE_THREE || !(p->c_e_j_per_c > 0.0f)) continue;
+        double tk = (double)state->zone[i].element_c + 273.15;
+        double g = (double)p->g_el_w_per_c + (double)p->g_ea_w_per_c + 4.0 * (double)cfg->zone[i].radiative_coeff_w_per_k4 * tk * tk * tk;
+        if (g > 0.0 && (double)p->c_e_j_per_c / g < tau_min) tau_min = (double)p->c_e_j_per_c / g;
+    }
+    int n = (dt_s > 0.5 * tau_min) ? (int)ceil((double)dt_s / (0.5 * tau_min)) : 1;
+    if (n > 64) n = 64;
+    for (int k = 0; k < n; k++) sim_kiln_step_once(state, cfg, duty, n == 1 ? dt_s : dt_s / (float)n);
+}
+
+static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
     float d_temp_c[SIM_KILN_MAX_ZONES] = {0};
     float d_load_c[SIM_KILN_MAX_ZONES] = {0};
@@ -933,7 +953,7 @@ static double wrap_pi(double x)
     return x;
 }
 
-#define FR_W0 1.0e-6
+#define FR_W0 2.0e-5 /* below every pole of the kilns here (slowest tau <~ 9 h): phase is still well inside (-pi, 0] */
 #define FR_RATIO 1.003
 /* Unwrapped phase at w_target (walks a log grid from FR_W0); if stop_at_pi,
  * instead stops at the first -180 deg crossing and returns that wu. */
@@ -1000,7 +1020,7 @@ static void fr_matched(const fr_model_t *m, fr_mode_t mode, int idx, float *k_ou
     }
 }
 
-static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *weights, int dim,
+static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *weights, bool full, int dim,
                      double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES], const int *l_index,
                      sim_kiln_linearisation_t *out)
 {
@@ -1018,7 +1038,7 @@ static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, c
     double kc_sum = 0.0;
     for (int i = 0; i < n; i++) {
         out->phase_wc_rad[i] = NAN;
-        if (isfinite(wc)) {
+        if (isfinite(wc) && full) {
             double w2, ph, mag;
             if (fr_phase(&m, FR_ZONE_COMMON, i, wc, false, &w2, &ph, &mag, NULL)) out->phase_wc_rad[i] = (float)ph;
         }
@@ -1049,8 +1069,23 @@ bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
     return sim_kiln_linearise_weighted(cfg, state, duty, NULL, out);
 }
 
+static bool linearise_impl(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                           const float *weights, sim_kiln_linearisation_t *out, bool full);
+
 bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                                  const float *weights, sim_kiln_linearisation_t *out)
+{
+    return linearise_impl(cfg, state, duty, weights, out, true);
+}
+
+bool sim_kiln_linearise_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                              const float *weights, sim_kiln_linearisation_t *out)
+{
+    return linearise_impl(cfg, state, duty, weights, out, false);
+}
+
+static bool linearise_impl(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                           const float *weights, sim_kiln_linearisation_t *out, bool full)
 {
     int n = cfg->zone_count;
     if (n < 1 || n > SIM_KILN_MAX_ZONES || !out) return false;
@@ -1065,7 +1100,7 @@ bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state
     for (int i = 0; i < n; i++) base[i] = gt_reading(cfg, state, i, t[i]);
     for (int i = 0; i < n; i++) out->t_reading_c[i] = (float)base[i];
 
-    for (int j = 0; j < n; j++) {
+    for (int j = 0; j < n && full; j++) {
         float lo = hold[j] - 0.01f, hi = hold[j] + 0.01f;
         if (lo < 0.0f) lo = 0.0f;
         if (hi > 1.0f) hi = 1.0f;
@@ -1096,9 +1131,10 @@ bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state
     for (int k = 0; k < dim; k++) keep[k] = 1;
     out->tau_dom_s = gt_slowest_tau(dim, a, keep);
     if (!isfinite(out->tau_dom_s)) return false;
-    fr_truth(cfg, state, weights, dim, a, l_index, out);
+    fr_truth(cfg, state, weights, full, dim, a, l_index, out);
     for (int i = 0; i < n; i++) {
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+        if (!full) break; /* truth-only: frequency response + tau_dom, no simulated step fits or G cells */
         out->transport_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
                               ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
         if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i])) {

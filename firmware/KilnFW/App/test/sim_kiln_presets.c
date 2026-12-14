@@ -83,10 +83,9 @@ typedef struct {
     double q_w;        /* per-zone loss at T_test, W */
     double power_mult; /* installed power = q_w / BIG_HOLD_DUTY * power_mult */
     float  bias;       /* sensor_bias_p */
-    double ce_fixed_s; /* >0 (and c_tot_in > 0): element time constant C_e/g_el held at this many seconds; 0: g_el = 20 g_inc */
 } big_geom_t;
 
-static const big_geom_t k_big_geom = {3, 4950.0, 1.0, BIG_SENSOR_BIAS, 0.0};
+static const big_geom_t k_big_geom = {3, 4950.0, 1.0, BIG_SENSOR_BIAS};
 
 /* c_tot_in <= 0: initial one-node guess; else use it as the 1x total capacity. */
 static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, double c_tot_in, double *c_tot_used,
@@ -108,9 +107,10 @@ static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, doubl
         k_rad = p->rad_share * q_w / rad_k_term(tt, amb);               /* W/K^4 */
         double tk = tt + 273.15;
         g_inc = g_lin + 4.0 * k_rad * tk * tk * tk;                     /* incremental loss at T_test */
-        g_el = (g->ce_fixed_s > 0.0 && c_tot_in > 0.0) ? BIG_CE_SHARE * c_tot_in / g->ce_fixed_s : BIG_GEL_OVER_GINC * g_inc;
+        g_el = BIG_GEL_OVER_GINC * g_inc;
         g_ea = BIG_GEA_OVER_GLIN * g_lin;
         double x = g_lin - g_ea;                                        /* = g_el*g_la/(g_el+g_la) */
+        if (!(g_el > x)) return false;
         g_la = x * g_el / (g_el - x);
         double f_gap = g_la / (g_el + g_la);
         tt = amb + (p->t_test_c - amb) / (1.0 - (1.0 - (double)g->bias) * f_gap);
@@ -238,10 +238,6 @@ bool sim_kiln_preset_sized(const sim_kiln_size_params_t *sp, sim_kiln_cfg_t *out
     const double share = 3.0 / (double)sp->zones; /* per-zone share of the walls and the mass */
     big_geom_t g = ref;
     g.zones = sp->zones;
-    /* The element pole C_e/g_el stays at its size-1 value in seconds (54 s): scaling it with tau
-     * would put it below the 10 s sample on small kilns. C_e stays 10% of the mass (it cannot be more),
-     * so the internal conductance g_el follows C_e (~size^3) rather than the loss (~size^2). */
-    g.ce_fixed_s = (double)out->zone[0].plant.c_e_j_per_c / (double)out->zone[0].plant.g_el_w_per_c;
     g.q_w = k_big_geom.q_w * pow((double)sp->size, SIZE_AREA_EXP) * share;
     return build_big(&bp, &g, c_ref * pow((double)sp->size, SIZE_VOLUME_EXP) * share, NULL, out);
 }
@@ -251,7 +247,7 @@ bool sim_kiln_size_tau_at_s(const sim_kiln_size_params_t *sp, float t_reading_c,
     sim_kiln_cfg_t c;
     if (!tau_s || !sim_kiln_preset_sized(sp, &c) || !(t_reading_c > BIG_AMBIENT_C)) return false;
     float lo = 0.0f, hi = 1.0f, d[3], r[3];
-    for (int it = 0; it < 50; it++) {
+    for (int it = 0; it < 28; it++) {
         float m = 0.5f * (lo + hi);
         for (int i = 0; i < 3; i++) d[i] = m;
         if (!sim_kiln_steady_state(&c, NULL, d, NULL, r)) return false;
@@ -266,7 +262,7 @@ bool sim_kiln_size_tau_at_s(const sim_kiln_size_params_t *sp, float t_reading_c,
 static bool solve_size_for_tau300(sim_kiln_size_params_t *sp, float target_s)
 {
     sp->size = target_s / 2.0f / (float)BIG_TAU_S; /* tau at 300 C is about 2x the one at T_test */
-    for (int it = 0; it < 8; it++) {
+    for (int it = 0; it < 6; it++) {
         float tau;
         if (!sim_kiln_size_tau_at_s(sp, SIM_KILN_TAU_COLD_C, &tau)) return false;
         sp->size *= target_s / tau;

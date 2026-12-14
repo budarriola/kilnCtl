@@ -99,7 +99,9 @@ we know it is a large kiln and stop early?" Yes:
   show zero stops on small and medium kilns. **Which tau.** A0a measures tau_est early in a cold-start
   step, where radiation is weak and the plant is 1.7-2.3x slower than at T_test (about 5x at rad 60%).
   The generator's size labels are tau at T_test; the A0a truth is the local linearisation at 300 C
-  (`sim_kiln_size_tau_at_s`), and the A0 presets `small_tau15/30/60` are labelled by that value.
+  (`sim_kiln_size_tau_at_s`), and the A0 presets `small_tau15/30/60` are labelled by that value. A0a's
+  own test must assert on the tau_est it MEASURES for small_tau60 (for example <= threshold/1.2), not
+  lean on the label: the powered step's local tau is smaller than the hold linearisation's.
 - **Target mode checkpoint.** At 75% of the target rise, project T_inf = T + s * tau_est. If it exceeds
   target + margin (max(10 C, 5% of the rise)), end the step with the same message. At any time a
   reading above target + margin aborts. In target mode the STEP guard setpoint becomes target + margin,
@@ -142,7 +144,7 @@ tangent), and the running tau_est. Today's constants and their replacements:
 | onset 0.009 C/s, `RESPONSE_ONSET_SLOPE_C_PER_S` | small/noisy | 4 sigma of the LS slope at the window used |
 | 180 s rest window, `AUTOTUNE_ENGINE_SETTLE_S` | big: cannot resolve the drift limit | window from sigma and tau_expected |
 | 600 s probe, `AUTOTUNE_ENGINE_PROBE_DURATION_S`; 3% K stability | big: fast plateau | probe ends on the A0a tau test, not K stability |
-| 4 h phase budget, `AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S` | big: too short; small: too long | min(run cap, 5 tau_est); A0a stop when 3 tau_est exceeds the cap |
+| 4 h phase budget, `AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S` | big: too short; small: too long | min(run cap, 5 tau_est) (tau_est = the early-step value, see Size class); A0a stop when 3 tau_est exceeds the cap |
 | 15% of span spread, `AUTOTUNE_MIN_RISE_FRACTION_OF_SPAN` | big: 192 C never refuses | max(5 C, 10 sigma) |
 | K_ref 41.7 C/duty scaling, `AUTOTUNE_REFERENCE_K_C_PER_DUTY` | big: unclamped x24 | thresholds from the measured rise, ratio clamped |
 | 30 s D filter, `PID_D_FILTER_TAU_S` | everywhere with Td | PI default; if PID, filter Td/8 |
@@ -150,8 +152,10 @@ tangent), and the running tau_est. Today's constants and their replacements:
 | 10 s sample, 1440-sample trace | tau 6 h | decimate to keep >= 100 samples per tau |
 | M1 fixed 30 min windows, 15 min full-duty timer | small/big | fractions of tau_est and L (sections 2.1, 4) |
 
-**Size class.** From k' and tau_est after warm-up start, refined at the checkpoint: small (tau about
-10-30 min), medium (1-2 h), large (3 h+). The class picks method and budgets: a small single-zone kiln
+**Size class.** From k' and tau_est after warm-up start, refined at the checkpoint. The bounds are the
+EARLY-step tau (cold plant, about 300 C): small about 15-60 min (about 8-30 min at T_test), medium 1-2 h,
+large 3 h+. Tau at temperature is about 2.3x smaller (radiation), so M1 re-estimates tau at the
+checkpoint before it sizes its windows. The class picks method and budgets: a small single-zone kiln
 uses the classic step or relay, which is fast and fine there; a large kiln uses all-zones with the
 checkpoint and the relay at temperature. The class is reported to the user, never asked.
 
@@ -433,8 +437,11 @@ depend on it), power-to-mass, coupling (relative to the zone's own loss), load a
 - **Labels.** The size labels are tau at T_test (1105 C). Local tau is larger when cold
   (`sim_kiln_size_tau_at_s`: 1.7-2.3x at 300 C for rad 30%). A0a's truth is the 300 C value, so the A0
   presets `small_tau15/30/60` (and pwr 0.7/1.5, bias 0.2/0.5 variants) are labelled by tau at 300 C.
-- **Fast-pole share.** The element pole C_e/g_el is held at its size-1 value (54 s) across sizes, so it
-  never drops below the 10 s sample; `sensor_bias` (0.2 / 0.5 / 0.83) is the only share knob.
+- **Fast-pole share.** The internal conductance stays g_el = 20 g_inc at every size (area-proportional),
+  so the element pole C_e/g_el shrinks with size (about 3-5 s on the 15 min kilns, below the 10 s sample);
+  `sim_kiln_step` sub-steps when dt exceeds half the pole (big presets, 54 s pole, take one sub-step, bit
+  identical). `sensor_bias` (0.2 / 0.5 / 0.83) is the only fast-pole-share knob. At every hold the soak
+  mass sits within 40 C below the reading.
 - **Conditioning.** Every preset and size point has own and common phase margin >= 0.2 rad before the
   crossing and |d ln Tu / d ln L| <= 3 for a +2% delay change.
 - Common mode accepts per-zone input weights (`sim_kiln_linearise_weighted`) for M1's u_i = w_i u_c.
@@ -561,8 +568,8 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | WP | Content | Acceptance | Negtest target |
 |---|---|---|---|
 | S1 | **implemented** (`C:\wt\wps1_6d7g8h`): plant, presets, linearisation | land on dev | as built |
-| S1b (implemented) | size generator + small-kiln presets (section 7.1) | generator points hit their tau within 2%; A0 presets hit their tau at 300 C within 2% | swap the area/volume exponents -> tau test fails |
-| A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
+| S1b (implemented) | size generator + small-kiln presets (section 7.1) | generator points hit tau_dom = size x 3 h within 2% at every size; A0 presets hit their tau at 300 C within 2%; soak mass within 40 C of the reading | swap the area/volume exponents -> tau test fails |
+| A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |

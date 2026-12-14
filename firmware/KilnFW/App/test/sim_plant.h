@@ -476,6 +476,12 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out);
 
+/* Frequency-response truth only (tau_dom, t_reading, the exact Ku/Tu/L/phase/climb fields): skips the
+ * G_inc/G_sec finite differences and the simulated step fits, so it is ~10x cheaper. Same weights as
+ * sim_kiln_linearise_weighted (NULL = all 1). */
+bool sim_kiln_linearise_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                              const float *weights, sim_kiln_linearisation_t *out);
+
 /* As sim_kiln_linearise, but the common mode drives zone j with weights[j] * u_c (the M1
  * relay's u_i = w_i u_c, balance weights from the hold duties) instead of all zones equally.
  * Affects k_common, ku_k_common, tu_common_s, tau_u/l_u_common, phase_wc_rad, phase_margin_common_rad

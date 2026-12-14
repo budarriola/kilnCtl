@@ -53,9 +53,9 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out);
  * The size labels are tau at T_test (1105 C), where radiation makes the plant fastest: the local
  * tau at 300 C (what A0a's early cold-start step sees) is 1.7-2.3x larger at rad 30% (about 5x at 60%);
  * sim_kiln_size_tau_at_s() gives the local value, and the A0 presets small_tau* are labelled by it.
- * The element pole C_e/g_el is held at its size-1 value in seconds across sizes (the loss and the
- * mass follow the scaling laws, g_el follows the element mass); sensor_bias is the ONLY
- * fast-pole-share knob. coupling_ratio is relative to the zone's own incremental loss, and a zone's
+ * The internal conductance stays g_el = 20 x g_inc (area-proportional) at every size, so the element
+ * pole C_e/g_el shrinks with size (about 4.5 s on a 15 min kiln); sim_kiln_step sub-steps when dt
+ * exceeds half of it. sensor_bias is the ONLY fast-pole-share knob. coupling_ratio is relative to the zone's own incremental loss, and a zone's
  * share of walls and mass grows as 3/zones, so the exchange conductance grows with it too. */
 typedef struct {
     float size;               /* linear size factor; 1 = reference (tau 3 h); tau_dom ~ size at load 1x */
