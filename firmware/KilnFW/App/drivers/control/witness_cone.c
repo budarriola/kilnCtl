@@ -503,3 +503,259 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
     }
     if (!(fabs(out->dt_new) <= (double)WITNESS_DT_HARD_C)) out->status = WITNESS_INF_IMPLAUSIBLE;
 }
+
+// ---- WP2a: refusals (sec 4.2) ----
+
+const char *witness_refusal_code(witness_refusal_t r)
+{
+    switch (r) {
+    case WITNESS_REF_NOT_RUNNING: return "not_running";
+    case WITNESS_REF_NO_SET: return "no_set";
+    case WITNESS_REF_PEAK_CHANGED: return "peak_changed";
+    case WITNESS_REF_PAST_PEAK: return "past_peak";
+    case WITNESS_REF_ZONE_INVALID: return "zone_invalid";
+    case WITNESS_REF_ORDER: return "order";
+    case WITNESS_REF_CONTRADICTION: return "contradiction";
+    case WITNESS_REF_IMPLAUSIBLE: return "implausible";
+    case WITNESS_REF_TOO_EARLY: return "too_early";
+    case WITNESS_REF_PINNED_UNOBSERVED: return "pinned_unobserved";
+    default: return "";
+    }
+}
+
+int witness_refusal_http(witness_refusal_t r)
+{
+    switch (r) {
+    case WITNESS_REF_NONE: return 0;
+    case WITNESS_REF_ORDER:
+    case WITNESS_REF_CONTRADICTION:
+    case WITNESS_REF_IMPLAUSIBLE: return 400;
+    default: return 409;
+    }
+}
+
+witness_refusal_t witness_refusal_eval(const witness_ref_in_t *in)
+{
+    if (!in || (in->n_sets > 0 && !in->sets)) return WITNESS_REF_NO_SET;
+    if (!in->running) return WITNESS_REF_NOT_RUNNING;
+    if (in->n_sets <= 0) return WITNESS_REF_NO_SET;
+    if (in->peak_seg_now != in->witness_seg) return WITNESS_REF_PEAK_CHANGED;
+    if (in->seg_idx > in->witness_seg) return WITNESS_REF_PAST_PEAK;
+    for (int i = 0; i < in->n_sets; i++) {
+        const witness_ref_set_t *s = &in->sets[i];
+        if ((s->in_request || s->pinned) && !s->zone_ok) return WITNESS_REF_ZONE_INVALID;
+    }
+    bool order = false, contra = false, impl = false;
+    for (int i = 0; i < in->n_sets; i++) {
+        const witness_ref_set_t *s = &in->sets[i];
+        if (!s->in_request) continue;
+        if (s->inf == WITNESS_INF_ORDER) order = true;
+        else if (s->inf == WITNESS_INF_CONTRADICTION || s->inf == WITNESS_INF_BAD_INPUT) contra = true;
+        else if (s->inf == WITNESS_INF_IMPLAUSIBLE) impl = true;
+    }
+    if (order) return WITNESS_REF_ORDER;
+    if (contra) return WITNESS_REF_CONTRADICTION;
+    if (impl) return WITNESS_REF_IMPLAUSIBLE;
+    for (int i = 0; i < in->n_sets; i++) {
+        const witness_ref_set_t *s = &in->sets[i];
+        if (s->in_request && s->zone_temp_c < in->peak_target_c - WITNESS_GATE_BELOW_PEAK_C)
+            return WITNESS_REF_TOO_EARLY;
+    }
+    for (int i = 0; i < in->n_sets; i++) {
+        const witness_ref_set_t *s = &in->sets[i];
+        if (s->pinned && !s->observed_before && !s->in_request) return WITNESS_REF_PINNED_UNOBSERVED;
+    }
+    return WITNESS_REF_NONE;
+}
+
+// ---- WP2a: hold solve (sec 4.4) ----
+
+double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, float segment_elapsed_s)
+{
+    if (!dwelling || seg_idx != witness_seg || !(segment_elapsed_s > 0.0f)) return 0.0;
+    return (double)segment_elapsed_s / 60.0;
+}
+
+static int imax(int a, int b) { return a > b ? a : b; }
+static int imin(int a, int b) { return a < b ? a : b; }
+
+static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
+{
+    return z->has_set && z->observed && z->zone_ok && (!any_pinned || z->pinned);
+}
+
+// Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is
+// unobserved (the learned offset never loosens a cap), 0 (bare TC) with no set. Pinning never relaxes a cap.
+static double cap_dt(const witness_zone_in_t *z)
+{
+    if (z->has_set && z->observed) return z->dt_in_use;
+    if (z->has_set) return z->l_z < 0.0 ? z->l_z : 0.0;
+    return 0.0;
+}
+
+void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->r_need_zone = out->r_cap_zone = -1;
+    out->r_cap = INFINITY;
+    out->new_dwell_min = in ? in->dwell_min_old : 0;
+    if (!in || !in->zones || in->n_zones <= 0 || in->dwell_min_old < 0) return;
+
+    const int old = in->dwell_min_old;
+    const double elapsed = witness_dwell_elapsed_min(in->seg_idx, in->witness_seg, in->dwelling, in->segment_elapsed_s);
+    const double r_now = (double)old - elapsed;
+    out->elapsed_min = elapsed;
+    out->r_now = r_now;
+
+    bool any_pinned = false;
+    for (int i = 0; i < in->n_zones; i++)
+        if (in->zones[i].has_set && in->zones[i].zone_ok && in->zones[i].pinned) any_pinned = true;
+
+    // r_need: max over driving sets of the smallest r with the firing cone's F_end >= 1. Tracked while
+    // iterating (no per-set arrays).
+    int n_drive = 0;
+    double r_need = 0.0;
+    for (int i = 0; i < in->n_zones; i++) {
+        const witness_zone_in_t *z = &in->zones[i];
+        if (!zone_drives(z, any_pinned)) continue;
+        if (!z->fc) return;
+        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, z->dt_in_use, z->fc, WITNESS_F_DOWN);
+        if (isnan(r)) return;
+        if (n_drive == 0 || r > r_need) {
+            r_need = r;
+            out->r_need_zone = z->zone;
+        }
+        n_drive++;
+    }
+    out->r_need = r_need;
+    if (n_drive == 0) {
+        out->ok = true;
+        out->note = WITNESS_NOTE_NO_DRIVER;
+        return;
+    }
+
+    // r_cap: min over capping zones of the hold at which the guard cone reaches 1.
+    double r_cap = INFINITY;
+    for (int i = 0; i < in->n_zones; i++) {
+        const witness_zone_in_t *z = &in->zones[i];
+        if (!z->zone_ok || !(z->relay_driving || z->has_set)) continue;
+        if (!z->fc) return;
+        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), z->fc, WITNESS_F_DOWN);
+        if (isnan(r)) return;
+        if (r < r_cap) {
+            r_cap = r;
+            out->r_cap_zone = z->zone;
+        }
+    }
+    out->r_cap = r_cap;
+    out->ok = true;
+
+    double r = r_now;
+    witness_limited_by_t by = WITNESS_LIM_NONE;
+    witness_action_t act = WITNESS_ACT_NONE;
+    if (r_need > r_now) {
+        // Lengthening: the cap limits added time only, never the scheduled hold.
+        act = WITNESS_ACT_LENGTHEN;
+        r = r_need;
+        const double capv = r_cap > r_now ? r_cap : r_now;
+        if (capv < r) { r = capv; by = WITNESS_LIM_GUARD_CAP; }
+        if (r_now + WITNESS_CORR_MAX_MIN < r) { r = r_now + WITNESS_CORR_MAX_MIN; by = WITNESS_LIM_CORR_60; }
+        const double head = in->headroom_min > 0 ? (double)in->headroom_min : 0.0;
+        if (r_now + head < r) { r = r_now + head; by = WITNESS_LIM_FIRING_120; }
+    } else if (r_need < r_now) {
+        // Shortening (every driving set is ahead: r_need is the max over them). Held when an unobserved placed
+        // set exists with several sets and none pinned, or when WP2c reduces a trim first.
+        bool all_observed = true;
+        int placed = 0;
+        for (int i = 0; i < in->n_zones; i++) {
+            const witness_zone_in_t *z = &in->zones[i];
+            if (!z->has_set || !z->zone_ok) continue; // a faulted set no longer takes part
+            placed++;
+            if (!z->observed) all_observed = false;
+        }
+        if (placed > 1 && !any_pinned && !all_observed) {
+            out->note = WITNESS_NOTE_OBSERVE_ALL;
+            out->r = r_now;
+            return;
+        }
+        if (in->shorten_trim_first) {
+            out->note = WITNESS_NOTE_TRIM_FIRST;
+            out->r = r_now;
+            return;
+        }
+        act = WITNESS_ACT_SHORTEN;
+        r = r_need;
+        const double half = r_now * WITNESS_SHORTEN_MAX_FRAC;
+        if (half > r) { r = half; by = WITNESS_LIM_HALF; }
+        if (r_now - WITNESS_CORR_MAX_MIN > r) { r = r_now - WITNESS_CORR_MAX_MIN; by = WITNESS_LIM_CORR_60; }
+    }
+    out->r = r;
+
+    // Round up, then clamp the integer (the clamp after rounding keeps float noise inside the diff check).
+    const int el_ceil = (int)ceil(elapsed);
+    double x = ceil(elapsed + r);
+    int n = x > 1.0e6 ? 1000000 : (int)x;
+    const int hi = imin(old + WITNESS_CORR_MAX_MIN, WITNESS_DWELL_MAX_MIN);
+    int lo = imax(old - WITNESS_CORR_MAX_MIN, el_ceil);
+    if (lo > hi) lo = hi;
+    if (n > hi) {
+        by = (hi == WITNESS_DWELL_MAX_MIN && hi < old + WITNESS_CORR_MAX_MIN) ? WITNESS_LIM_DWELL_MAX : WITNESS_LIM_CORR_60;
+        n = hi;
+    }
+    if (n < lo) {
+        by = (lo == el_ceil && el_ceil > old - WITNESS_CORR_MAX_MIN) ? WITNESS_LIM_ELAPSED : WITNESS_LIM_CORR_60;
+        n = lo;
+    }
+    out->limited_by = by;
+    const int d = n - old;
+    if (d >= WITNESS_DEADBAND_MIN || -d >= WITNESS_DEADBAND_MIN) {
+        out->changed = true;
+        out->action = d > 0 ? WITNESS_ACT_LENGTHEN : WITNESS_ACT_SHORTEN;
+        out->new_dwell_min = n;
+        out->added_min = d > 0 ? d : 0;
+    } else {
+        (void)act;
+        out->new_dwell_min = old;
+    }
+}
+
+// ---- WP2a: diff check (sec 4.5) ----
+
+static bool seg_equal(const profile_segment_t *a, const profile_segment_t *b, bool with_dwell)
+{
+    return a->target_c == b->target_c && a->ramp_c_per_hr == b->ramp_c_per_hr &&
+           (!with_dwell || a->dwell_min == b->dwell_min) && a->seg_kind == b->seg_kind &&
+           a->io_target == b->io_target && a->io_state == b->io_state && a->io_blocking == b->io_blocking &&
+           a->io_leave_on_at_end == b->io_leave_on_at_end;
+}
+
+static bool rule_equal(const profile_on_off_rule_t *a, const profile_on_off_rule_t *b)
+{
+    return a->segment_index == b->segment_index && a->zone_index == b->zone_index && a->enable == b->enable &&
+           a->phase_mask == b->phase_mask && a->direction_mask == b->direction_mask &&
+           a->temp_source == b->temp_source && a->temp_ref_zone == b->temp_ref_zone &&
+           a->temp_cmp == b->temp_cmp && a->temp_threshold_c == b->temp_threshold_c &&
+           a->time_start_s == b->time_start_s && a->time_stop_s == b->time_stop_s && a->invert == b->invert;
+}
+
+bool witness_candidate_diff_ok(const profile_t *working, const profile_t *cand, int witness_seg, double elapsed_min)
+{
+    if (!working || !cand || !isfinite(elapsed_min) || elapsed_min < 0.0) return false;
+    if (witness_seg < 0 || witness_seg >= working->segment_count || witness_seg >= PROFILE_MAX_SEGMENTS) return false;
+    if (working->segment_count != cand->segment_count || working->zone_mask != cand->zone_mask ||
+        working->on_off_rule_count != cand->on_off_rule_count)
+        return false;
+    if (memcmp(working->name, cand->name, sizeof(working->name)) != 0) return false;
+    for (int i = 0; i < PROFILE_MAX_SEGMENTS; i++)
+        if (!seg_equal(&working->segments[i], &cand->segments[i], i != witness_seg)) return false;
+    for (int i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++)
+        if (!rule_equal(&working->on_off_rules[i], &cand->on_off_rules[i])) return false;
+    const profile_segment_t *w = &working->segments[witness_seg];
+    const profile_segment_t *c = &cand->segments[witness_seg];
+    if (w->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return false;
+    const long wd = (long)w->dwell_min, cd = (long)c->dwell_min;
+    if (cd > WITNESS_DWELL_MAX_MIN) return false;
+    if (cd - wd > WITNESS_CORR_MAX_MIN || wd - cd > WITNESS_CORR_MAX_MIN) return false;
+    if ((double)cd < ceil(elapsed_min)) return false;
+    return true;
+}

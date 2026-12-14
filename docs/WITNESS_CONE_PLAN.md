@@ -918,7 +918,7 @@ WP9.
 |---|---|---|---|
 | **WP1a Sensitivity and states** (landed, 8e981f585) | `S_c` in `heatwork_accumulate()` (`heatwork_estimator.c/.h`); new `witness_cone.c/.h` with the sec 4 constants, state table, bend, monotone clamp; new `test_witness_cone.c` + `build_host_tests.ps1` entry; `test_heatwork_estimator.c` additions | none | 9.1 sensitivity, states, hot-start threshold, hold-rate record; negtests 1a |
 | **WP1b Forecast, cone set, inference** (implemented) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
-| **WP2a Hold solve** | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
+| **WP2a Hold solve** (implemented) | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
 | **WP2b Learning** | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
 | **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
@@ -959,6 +959,20 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
+
+WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
+19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
+dwelling in the peak segment). 20. `new dwell_min` is `ceil(elapsed + r)` then clamped as integers to old
++-60, at least `ceil(elapsed)`, at most 1440, so float noise cannot exceed the diff check; the 3 min
+deadband is applied after that clamp. 21. A faulted placed set neither drives, caps nor blocks a
+shortening (it would otherwise block `observe_all` forever); an inference BAD_INPUT is refused as
+`contradiction`. 22. A pinned set with a faulted zone is `zone_invalid` before `pinned_unobserved`. 23. A
+zone exactly 100 C below the peak target is allowed; more is `too_early` (gate on the observed sets
+only). 24. `limited_by` ties name the earlier of guard_cap, corr_60, firing_120; `elapsed` is unreachable
+for a rule result (r >= 0) and exists only as the defensive floor. 25. The solve has no pre-check that
+`witness_seg` is the peak; `witness_refusal_eval` (`peak_changed`) does. 26. `shorten_trim_first` is an
+input for WP2c (a driving set ahead beside a positive trim holds the shortening). 27. Not in WP2a:
+the preview's "unpinned sets forecast to end short" naming (needs the caller's per-set results).
 
 Former open question, now decided as decision 15:
 

@@ -3,11 +3,14 @@
 // No FreeRTOS, no I/O, no globals, no allocation. WP1a part: the sec 4 constants, the offset
 // sensitivity mapping, the cone state table, bend, and the monotone clamp across a set's adjacent
 // cones. WP1b part: forecast (sec 4.4), forecast-closest cone set (3.4), inference (4.3), half_in and
-// down_in. The correction rules and the hold solve arrive in later work packages.
+// down_in. WP2a part: refusals (4.2), the hold solve (4.4) and the dwell_min diff check (4.5). Trims,
+// learning and hot start arrive in later work packages.
 #ifndef WITNESS_CONE_H
 #define WITNESS_CONE_H
 
 #include <stdbool.h>
+
+#include "profiles_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -208,6 +211,132 @@ typedef struct {
 // nothing. d0 = the offset in use, l_z0 = the zone's learned offset at run start. Fills *out always.
 void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                    double d0, double l_z0, witness_inference_t *out);
+
+// ---- WP2a: refusals (sec 4.2, the pure part) ----
+
+#define WITNESS_DWELL_MAX_MIN 1440 // PROFILE_DWELL_MIN_MAX (profiles_http_internal.h)
+
+typedef enum {
+    WITNESS_REF_NONE = 0,
+    WITNESS_REF_NOT_RUNNING,
+    WITNESS_REF_NO_SET,
+    WITNESS_REF_PEAK_CHANGED,
+    WITNESS_REF_PAST_PEAK,
+    WITNESS_REF_ZONE_INVALID,
+    WITNESS_REF_ORDER,
+    WITNESS_REF_CONTRADICTION,
+    WITNESS_REF_IMPLAUSIBLE,
+    WITNESS_REF_TOO_EARLY,
+    WITNESS_REF_PINNED_UNOBSERVED,
+} witness_refusal_t;
+// The `stale` and live-edit `core` refusals are decided by the route (generation, expectations, the core)
+// and are not here.
+
+// "not_running", "no_set", ... (the error_code strings of sec 4.2); "" for NONE.
+const char *witness_refusal_code(witness_refusal_t r);
+// 409 or 400 as sec 4.2; 0 for NONE.
+int witness_refusal_http(witness_refusal_t r);
+
+typedef struct {
+    bool in_request;          // this set has an observation in the request
+    bool pinned;
+    bool observed_before;     // observed earlier this firing
+    bool zone_ok;             // zone active and not faulted
+    float zone_temp_c;        // recent mean temperature of the set's zone
+    witness_inf_status_t inf; // witness_infer status of this request's observation (in_request only)
+} witness_ref_set_t;
+
+typedef struct {
+    bool running;             // RUNNING or PAUSED
+    int seg_idx;              // current segment index of the working copy
+    int witness_seg;          // frozen at setup
+    int peak_seg_now;         // peak segment of the working copy now, as a profile segment index
+    float peak_target_c;      // target_c of the peak segment
+    const witness_ref_set_t *sets;
+    int n_sets;               // placed sets
+} witness_ref_in_t;
+
+// First refusal in the sec 4.2 order, else WITNESS_REF_NONE. too_early and pinned_unobserved are returned
+// for apply; a preview reports them as `blocked`. Passes: no set / peak / phase, then zone validity, then
+// order, contradiction, implausible (each over every set), then too_early, then pinned_unobserved. An
+// inference BAD_INPUT is refused as a contradiction (fail closed). A zone exactly 100 C below the peak target
+// is allowed.
+witness_refusal_t witness_refusal_eval(const witness_ref_in_t *in);
+
+// ---- WP2a: hold solve (sec 4.4) ----
+
+typedef struct {
+    int zone;
+    bool has_set;              // a set is placed on this zone
+    bool observed;             // that set was observed this firing
+    bool pinned;
+    bool relay_driving;        // heats a relay (a capping zone even without a set)
+    bool zone_ok;              // active and not faulted
+    double f_fire, s_fire;     // firing cone estimate at dT 0 (has_set)
+    double f_guard, s_guard;   // guard cone estimate at dT 0
+    double dt_in_use;          // offset in use (observed)
+    double l_z;                // learned offset of the zone
+    const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
+} witness_zone_in_t;
+
+typedef struct {
+    const witness_zone_in_t *zones;
+    int n_zones;
+    int fire_cone, guard_cone; // frozen cone set (cone_table.c indices)
+    int dwell_min_old;         // working copy's peak dwell_min
+    int seg_idx, witness_seg;
+    bool dwelling;
+    float segment_elapsed_s;   // counts during the ramp too: used only while dwelling in the peak
+    int headroom_min;          // 120 - added so far (>= 0)
+    bool shorten_trim_first;   // WP2c: a driving set that is ahead sits beside a positive trim: no shortening here
+} witness_solve_in_t;
+
+typedef enum {
+    WITNESS_LIM_NONE = 0,
+    WITNESS_LIM_GUARD_CAP,
+    WITNESS_LIM_CORR_60,
+    WITNESS_LIM_FIRING_120,
+    WITNESS_LIM_HALF,
+    WITNESS_LIM_ELAPSED,
+    WITNESS_LIM_DWELL_MAX,
+} witness_limited_by_t;
+
+typedef enum {
+    WITNESS_NOTE_NONE = 0,
+    WITNESS_NOTE_OBSERVE_ALL, // shortening held: unobserved placed set(s), none pinned
+    WITNESS_NOTE_TRIM_FIRST,  // shortening held: trims reduce first (WP2c)
+    WITNESS_NOTE_NO_DRIVER,   // no driving set
+} witness_note_t;
+
+typedef struct {
+    bool ok;                     // false: bad input or a NaN forecast (nothing computed)
+    bool changed;                // new_dwell_min differs from the old by >= WITNESS_DEADBAND_MIN
+    witness_action_t action;     // LENGTHEN/SHORTEN when changed, else NONE
+    double elapsed_min;
+    double r_now, r_need, r_cap; // minutes; r_need and r_cap may be INFINITY
+    int r_need_zone, r_cap_zone; // zones that set them (-1 none)
+    double r;                    // chosen remaining hold
+    int new_dwell_min;           // == dwell_min_old when not changed
+    int added_min;               // max(0, new - old) when changed (spends the firing headroom)
+    witness_limited_by_t limited_by;
+    witness_note_t note;
+} witness_hold_out_t;
+
+// Dwell elapsed in minutes: segment_elapsed_s/60 only while dwelling in the peak segment, else 0 (the counter
+// also runs during the ramp, sec 4.1).
+double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, float segment_elapsed_s);
+
+// The rule of sec 4.4, whole. Driving sets: observed this firing, or only the pinned one. Capping zones:
+// zone_ok and (relay_driving or has_set); the guard cone is forecast at the set's offset in use when observed,
+// min(L_z, 0) when its set is unobserved, 0 with no set. Fills *out always.
+void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
+
+// ---- WP2a: diff check (sec 4.5) ----
+
+// True when `cand` equals `working` field by field except segments[witness_seg].dwell_min, which moves by at
+// most WITNESS_CORR_MAX_MIN and ends within [ceil(elapsed_min), WITNESS_DWELL_MAX_MIN]. witness_seg must be a
+// ZONE_RAMP segment of both. (Trims join with WP5a/WP2c.)
+bool witness_candidate_diff_ok(const profile_t *working, const profile_t *cand, int witness_seg, double elapsed_min);
 
 #ifdef __cplusplus
 }

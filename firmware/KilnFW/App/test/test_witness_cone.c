@@ -28,6 +28,7 @@
 #include "heatwork_chart_points.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -901,6 +902,457 @@ static void test_inference(void)
     }
 }
 
+// ---- WP2a: refusals, hold solve, diff check (plan sec 4.2, 4.4, 4.5, 9.1) ----
+//
+// Fixture: 60 C/hr from 20 C to 1222 C, observed at the end of the ramp (F5 4.907, F6 1.033, F7 0.551) with the
+// firing cone 6 / guard 7 at dwell elapsed 0. From the WP1b lengthening pin: dT 14.3 C gives r_need 17.5 min and
+// a guard cap of 54.5 min at the set's dT, 20.0 min at the bare TC. The pins at other dT (r_need / own cap / bare
+// cap in min: dT 25: 39.9 / 97.5 / 20.0; dT 40: 92.5 / 201.3 / 20.0) are from an independent scratch run of
+// witness_hold_min_to_f, the closed form the WP1b pin already checks against 1 s re-integration (tolerance 1 min).
+
+typedef struct {
+    int c6, c7;
+    heatwork_state_t b0, b8; // end of the ramp; and 8 min of hold later (its bare guard is 8 min nearer Down)
+    witness_seg_t seg[1];
+    witness_fc_in_t fc;
+} wp2a_fix_t;
+
+static void fix_init(wp2a_fix_t *x)
+{
+    x->c6 = widx("6");
+    x->c7 = widx("7");
+    heatwork_reset(&x->b0);
+    const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+    ref_run(&x->b0, ramp, 1, 20.0f, 0.0);
+    x->b8 = x->b0;
+    for (int i = 0; i < 8 * 60; i++) heatwork_accumulate(&x->b8, 1222.0f, true, 1.0f, true);
+    x->seg[0] = (witness_seg_t){1222.0f, 60.0f, 10.0f};
+    x->fc = (witness_fc_in_t){.seg = x->seg, .n = 1, .start_c = 1222.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
+}
+
+static witness_zone_in_t set_zone(const wp2a_fix_t *x, int zone, bool observed, double dt)
+{
+    witness_zone_in_t z;
+    memset(&z, 0, sizeof(z));
+    z.zone = zone;
+    z.has_set = true;
+    z.observed = observed;
+    z.relay_driving = true;
+    z.zone_ok = true;
+    z.f_fire = x->b0.f[x->c6];
+    z.s_fire = x->b0.s[x->c6];
+    z.f_guard = x->b0.f[x->c7];
+    z.s_guard = x->b0.s[x->c7];
+    z.dt_in_use = dt;
+    z.fc = &x->fc;
+    return z;
+}
+
+static witness_solve_in_t solve_in(const wp2a_fix_t *x, const witness_zone_in_t *z, int n, int old)
+{
+    witness_solve_in_t s;
+    memset(&s, 0, sizeof(s));
+    s.zones = z;
+    s.n_zones = n;
+    s.fire_cone = x->c6;
+    s.guard_cone = x->c7;
+    s.dwell_min_old = old;
+    s.headroom_min = 120;
+    s.dwelling = true; // segment 0 is the peak (seg_idx == witness_seg == 0), elapsed 0 s
+    return s;
+}
+
+static void test_refusals(void)
+{
+    witness_ref_set_t s[3];
+    memset(s, 0, sizeof(s));
+    s[0] = (witness_ref_set_t){.in_request = true, .zone_ok = true, .zone_temp_c = 1200.0f, .inf = WITNESS_INF_OK};
+    witness_ref_in_t in = {.running = true, .seg_idx = 2, .witness_seg = 2, .peak_seg_now = 2, .peak_target_c = 1222.0f, .sets = s, .n_sets = 1};
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "refusals: a clean request passes");
+    in.running = false;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NOT_RUNNING, "refusal not_running");
+    in.n_sets = 0;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NOT_RUNNING, "refusal order: not_running before no_set");
+    in.running = true;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NO_SET, "refusal no_set");
+    in.n_sets = 1;
+    in.peak_seg_now = 3;
+    in.seg_idx = 5;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_PEAK_CHANGED, "refusal peak_changed (outranks past_peak)");
+    in.peak_seg_now = 2;
+    in.seg_idx = 3;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_PAST_PEAK, "refusal past_peak: segment index > witness_seg");
+    in.seg_idx = 2;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "refusal past_peak: the peak segment itself is allowed");
+    in.seg_idx = 0;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "refusal past_peak: before the peak is allowed");
+    s[0].zone_ok = false;
+    s[0].inf = WITNESS_INF_ORDER;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_ZONE_INVALID, "refusal zone_invalid (outranks order)");
+    s[0].zone_ok = true;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_ORDER, "refusal order");
+    s[1] = (witness_ref_set_t){.in_request = true, .zone_ok = true, .zone_temp_c = 1200.0f, .inf = WITNESS_INF_IMPLAUSIBLE};
+    in.n_sets = 2;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_ORDER, "refusal order: order outranks implausible of another set");
+    s[0].inf = WITNESS_INF_CONTRADICTION;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_CONTRADICTION, "refusal contradiction (outranks implausible)");
+    s[0].inf = WITNESS_INF_BAD_INPUT;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_CONTRADICTION, "refusal: bad inference input fails closed as contradiction");
+    s[0].inf = WITNESS_INF_OK;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_IMPLAUSIBLE, "refusal implausible");
+    s[1].inf = WITNESS_INF_OK;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "refusals: two clean sets pass");
+    // the 100 C gate: exactly 100 below is allowed, more is too_early
+    s[1].zone_temp_c = 1122.0f;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "100 C gate: exactly 100 C below the peak target is allowed");
+    s[1].zone_temp_c = 1121.9f;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_TOO_EARLY, "100 C gate: more than 100 C below is too_early");
+    s[1].in_request = false;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "100 C gate: only the observed sets are gated");
+    s[1].pinned = true;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_PINNED_UNOBSERVED, "refusal pinned_unobserved");
+    s[1].observed_before = true;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "pinned set observed earlier: no refusal");
+    s[1].observed_before = false;
+    s[1].in_request = true;
+    s[1].zone_temp_c = 1200.0f;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "pinned set in this request: no refusal");
+    s[1].in_request = false;
+    s[1].zone_ok = false;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_ZONE_INVALID, "pinned set with a faulted zone: zone_invalid");
+    TEST_CHECK(strcmp(witness_refusal_code(WITNESS_REF_PEAK_CHANGED), "peak_changed") == 0 &&
+                   strcmp(witness_refusal_code(WITNESS_REF_PINNED_UNOBSERVED), "pinned_unobserved") == 0 &&
+                   strcmp(witness_refusal_code(WITNESS_REF_NONE), "") == 0,
+               "refusal codes");
+    TEST_CHECK(witness_refusal_http(WITNESS_REF_NOT_RUNNING) == 409 && witness_refusal_http(WITNESS_REF_TOO_EARLY) == 409 &&
+                   witness_refusal_http(WITNESS_REF_ORDER) == 400 && witness_refusal_http(WITNESS_REF_CONTRADICTION) == 400 &&
+                   witness_refusal_http(WITNESS_REF_IMPLAUSIBLE) == 400 && witness_refusal_http(WITNESS_REF_NONE) == 0,
+               "refusal HTTP statuses");
+}
+
+static void test_hold_solve(void)
+{
+    wp2a_fix_t x;
+    fix_init(&x);
+    witness_hold_out_t o;
+    witness_zone_in_t z[3];
+    witness_solve_in_t s;
+
+    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c6, x.b0.f[x.c6], x.b0.s[x.c6], 25.0, &x.fc, 1.0), 39.9, 1.0, "fixture: r_need at dT 25 is 39.9 min");
+    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b0.f[x.c7], x.b0.s[x.c7], 25.0, &x.fc, 1.0), 97.5, 1.5, "fixture: own guard cap at dT 25 is 97.5 min");
+    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], 0.0, &x.fc, 1.0), 12.0, 0.7, "fixture: bare guard 8 min later caps at 12 min");
+
+    // Lengthening pin: 10 min hold, dT 14.3 -> dwell_min 18, nothing binding.
+    z[0] = set_zone(&x, 0, true, 14.3);
+    s = solve_in(&x, z, 1, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: changed, lengthen");
+    TEST_CHECK_NEAR(o.r_need, 17.5, 0.5, "lengthening pin: r_need 17.5");
+    TEST_CHECK_NEAR(o.r_cap, 54.5, 1.0, "lengthening pin: guard cap 54.5 not binding");
+    TEST_CHECK(o.new_dwell_min == 18 && o.added_min == 8 && o.limited_by == WITNESS_LIM_NONE, "lengthening pin: dwell_min 18, +8, limited_by none");
+    TEST_CHECK(o.r_need_zone == 0 && o.r_cap_zone == 0 && o.note == WITNESS_NOTE_NONE, "lengthening pin: zones named, no note");
+    s = solve_in(&x, z, 1, 18);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 18 && o.action == WITNESS_ACT_NONE, "repeat after the correction is a no-op");
+    s = solve_in(&x, z, 1, 16); // need 17.5 -> ceil 18, +2
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.changed && o.new_dwell_min == 16, "deadband: +2 min is no change");
+    s = solve_in(&x, z, 1, 15); // 18, +3
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 18, "deadband: +3 min is a change");
+
+    // 60 min per correction (dT 40: need 92.5, own cap 201): 10 -> 70.
+    z[0] = set_zone(&x, 0, true, 40.0);
+    s = solve_in(&x, z, 1, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_CORR_60 && o.added_min == 60, "bounds: 60 min per correction (10 -> 70)");
+    s.dwell_min_old = 30;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 90 && o.limited_by == WITNESS_LIM_CORR_60, "bounds: 30 -> 90 (need 92.5)");
+    s = solve_in(&x, z, 1, 10);
+    s.headroom_min = 30;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: headroom 30 limits to +30");
+    s.headroom_min = 60;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_CORR_60, "bounds: headroom 60 ties the 60 min cap");
+    s.headroom_min = 0;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.changed && o.new_dwell_min == 10 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: no headroom, no lengthening");
+    s.headroom_min = -5;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.changed && o.new_dwell_min == 10, "bounds: negative headroom is none");
+
+    // Rounding clamp: float noise in elapsed + (old - elapsed) + 60 never lands above old + 60 (the diff check
+    // would refuse it). A cold schedule (peak 700 C) needs "forever", so every apply is 60-bound.
+    {
+        const witness_seg_t cold_seg[1] = {{700.0f, 60.0f, 10.0f}};
+        witness_fc_in_t cold = {.seg = cold_seg, .n = 1, .start_c = 700.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
+        witness_zone_in_t cz = set_zone(&x, 0, true, 14.3);
+        cz.f_fire = 0.9;
+        cz.s_fire = x.b0.s[x.c6];
+        cz.fc = &cold;
+        witness_solve_in_t cs = solve_in(&x, &cz, 1, 100);
+        int bad = 0, cnt = 0;
+        for (int sec = 1; sec < 6000; sec += 7) {
+            cs.segment_elapsed_s = (float)sec;
+            witness_hold_solve(&cs, &o);
+            cnt++;
+            if (!o.ok || o.new_dwell_min > 100 + 60 || o.new_dwell_min < 100) bad++;
+        }
+        TEST_CHECK(cnt > 800 && bad == 0, "bounds: 60 min holds after rounding for every elapsed time (clamp after the ceil)");
+        cs = solve_in(&x, &cz, 1, 1400);
+        witness_hold_solve(&cs, &o);
+        TEST_CHECK(o.new_dwell_min == WITNESS_DWELL_MAX_MIN && o.limited_by == WITNESS_LIM_DWELL_MAX, "bounds: dwell_min never above 1440");
+    }
+
+    // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard 8 min nearer Down: cap 12 min).
+    z[0] = set_zone(&x, 0, true, 25.0);
+    z[1] = set_zone(&x, 1, false, 0.0);
+    z[1].has_set = false;
+    z[1].f_guard = x.b8.f[x.c7];
+    z[1].s_guard = x.b8.s[x.c7];
+    s = solve_in(&x, z, 2, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min >= 12 && o.new_dwell_min <= 13 && o.r_cap_zone == 1,
+               "guard cap: zone 1's bare guard caps the lengthening at ~12 min (need 39.9)");
+    TEST_CHECK(o.r_need > o.r_cap && o.r_need_zone == 0, "guard cap: r_need exceeds the cap (both zones named)");
+    s = solve_in(&x, z, 2, 20);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.changed && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap never cuts the hold: stays at 20, not 12");
+    // observed zone alone: capped at its own dT (97.5), not at the bare TC (20): need 39.9 -> 40
+    s = solve_in(&x, z, 1, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_NONE, "cap source: an observed zone is capped at its own dT (not the bare 20 min)");
+
+    // Cap source of an unobserved set: min(L_z, 0): a positive learned offset never loosens it.
+    z[1] = set_zone(&x, 1, false, 0.0);
+    z[1].f_guard = x.b8.f[x.c7];
+    z[1].s_guard = x.b8.s[x.c7];
+    z[1].l_z = 30.0;
+    s = solve_in(&x, z, 2, 2);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min >= 12 && o.new_dwell_min <= 13 && o.r_cap_zone == 1,
+               "cap source: an unobserved set with L_z +30 is capped at the bare TC (12 min)");
+    z[1].l_z = -10.0;
+    const double neg = witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], -10.0, &x.fc, 1.0);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(neg < 11.0 && o.r_cap_zone == 1 && fabs(o.r_cap - neg) < 1e-9, "cap source: a negative L_z tightens the cap");
+    z[1].zone_ok = false;
+    z[1].l_z = 0.0;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.r_cap_zone == 0, "a faulted zone no longer caps");
+
+    // Multi-set drive: max over the driving sets, not the first.
+    z[0] = set_zone(&x, 0, true, 14.3);
+    z[1] = set_zone(&x, 1, true, 25.0);
+    s = solve_in(&x, z, 2, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && o.r_need_zone == 1, "multi-set: drives from the set needing the most (zone 1, 40)");
+    z[0].pinned = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: pinned zone 0 alone drives (18, not 40)");
+    z[0].pinned = false;
+    z[1].pinned = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && o.r_need_zone == 1, "multi-set: pinned zone 1 alone drives (40)");
+    z[1].pinned = false;
+    z[1].observed = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: an unobserved set does not drive");
+    z[1].observed = true;
+    z[1].zone_ok = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: a faulted set stops driving");
+    z[0].observed = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && !o.changed && o.note == WITNESS_NOTE_NO_DRIVER && o.new_dwell_min == 10, "no driving set: no change");
+
+    // Shortening (hold 40, need 17.5, dT 14.3): at most half the remaining hold: 20.
+    z[0] = set_zone(&x, 0, true, 14.3);
+    s = solve_in(&x, z, 1, 40);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.action == WITNESS_ACT_SHORTEN && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_HALF && o.added_min == 0,
+               "shorten: half of the remaining hold (40 -> 20), limited_by half");
+    s.dwell_min_old = 30;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 18 && o.limited_by == WITNESS_LIM_NONE, "shorten: need above half (30 -> 18)");
+    s.dwell_min_old = 200;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 140 && o.limited_by == WITNESS_LIM_CORR_60, "shorten: 60 min per correction (200 -> 140)");
+    // Dwell elapsed: 10 min into the peak hold of 40 (state 10 min later).
+    {
+        heatwork_state_t b10 = x.b0;
+        for (int i = 0; i < 600; i++) heatwork_accumulate(&b10, 1222.0f, true, 1.0f, true);
+        witness_zone_in_t zd = set_zone(&x, 0, true, 14.3);
+        zd.f_fire = b10.f[x.c6];
+        zd.s_fire = b10.s[x.c6];
+        zd.f_guard = b10.f[x.c7];
+        zd.s_guard = b10.s[x.c7];
+        witness_solve_in_t sd = solve_in(&x, &zd, 1, 40);
+        sd.segment_elapsed_s = 600.0f;
+        witness_hold_solve(&sd, &o);
+        TEST_CHECK_NEAR(o.elapsed_min, 10.0, 1e-6, "elapsed: 600 s while dwelling in the peak is 10 min");
+        TEST_CHECK(o.r_now == 30.0 && o.new_dwell_min == 25 && o.limited_by == WITNESS_LIM_HALF,
+                   "elapsed: 10 min in, 30 left, half 15 -> dwell_min 25");
+        sd.dwelling = false; // ramping: the counter runs too but the dwell has not started
+        witness_hold_solve(&sd, &o);
+        TEST_CHECK(o.elapsed_min == 0.0 && o.r_now == 40.0 && o.new_dwell_min == 20, "elapsed: 0 while ramping (hold 40, half 20)");
+        TEST_CHECK(witness_dwell_elapsed_min(2, 2, false, 600.0f) == 0.0 && witness_dwell_elapsed_min(2, 2, true, 600.0f) == 10.0 &&
+                       witness_dwell_elapsed_min(1, 2, true, 600.0f) == 0.0 && witness_dwell_elapsed_min(2, 2, true, 0.0f) == 0.0,
+                   "elapsed: only while dwelling in the peak segment");
+        sd.dwelling = true;
+        sd.seg_idx = 0;
+        sd.witness_seg = 3; // before the peak: the counter belongs to another segment
+        witness_hold_solve(&sd, &o);
+        TEST_CHECK(o.elapsed_min == 0.0, "elapsed: before the peak segment is 0");
+    }
+    // Several sets, none pinned, a placed one never observed: held with observe_all.
+    z[0] = set_zone(&x, 0, true, 14.3);
+    z[1] = set_zone(&x, 1, false, 0.0);
+    s = solve_in(&x, z, 2, 40);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.ok && !o.changed && o.note == WITNESS_NOTE_OBSERVE_ALL && o.new_dwell_min == 40, "multi-set shorten: an unobserved placed set holds the hold (observe_all)");
+    z[0].pinned = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 20 && o.note == WITNESS_NOTE_NONE, "multi-set shorten: a pinned set shortens alone");
+    z[0].pinned = false;
+    z[1].observed = true;
+    z[1].dt_in_use = 14.3;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 20, "multi-set shorten: all observed shortens");
+    z[1].observed = false;
+    z[1].zone_ok = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 20 && o.note == WITNESS_NOTE_NONE, "multi-set shorten: a faulted placed set does not block");
+    z[1] = set_zone(&x, 1, false, 0.0);
+    s = solve_in(&x, z, 2, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 18, "lengthening with an unobserved set still applies");
+    s = solve_in(&x, z, 1, 40);
+    s.shorten_trim_first = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.changed && o.note == WITNESS_NOTE_TRIM_FIRST && o.new_dwell_min == 40, "shorten held while trims reduce first");
+    s = solve_in(&x, z, 0, 40);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!o.ok && !o.changed, "bad input: not ok");
+    witness_hold_solve(NULL, &o);
+    TEST_CHECK(!o.ok, "NULL input: not ok");
+}
+
+static profile_t *mk_profile(void)
+{
+    profile_t *p = (profile_t *)calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    memcpy(p->name, "wp2a", 5);
+    p->zone_mask = 3;
+    p->segment_count = 3;
+    p->segments[0] = (profile_segment_t){.target_c = 200.0f, .ramp_c_per_hr = 100.0f, .dwell_min = 5, .seg_kind = PROFILE_SEG_KIND_ZONE_RAMP};
+    p->segments[1] = (profile_segment_t){.target_c = 1222.0f, .ramp_c_per_hr = 60.0f, .dwell_min = 30, .seg_kind = PROFILE_SEG_KIND_ZONE_RAMP};
+    p->segments[2] = (profile_segment_t){.target_c = 100.0f, .ramp_c_per_hr = 0.0f, .dwell_min = 0, .seg_kind = PROFILE_SEG_KIND_ZONE_RAMP};
+    p->on_off_rule_count = 1;
+    p->on_off_rules[0].segment_index = 1;
+    p->on_off_rules[0].zone_index = 2;
+    p->on_off_rules[0].enable = 1;
+    return p;
+}
+
+static void test_diff_check(void)
+{
+    profile_t *w = mk_profile(), *c = mk_profile();
+    TEST_CHECK(w && c, "diff check: profiles allocated");
+    if (!w || !c) { free(w); free(c); return; }
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: identical profiles pass");
+    c->segments[1].dwell_min = 55;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell +25 passes");
+    c->segments[1].dwell_min = 90;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell +60 (at the limit) passes");
+    c->segments[1].dwell_min = 91;
+    TEST_CHECK(!witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell +61 refused");
+    c->segments[1].dwell_min = 0;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell -30 passes");
+    w->segments[1].dwell_min = 61;
+    TEST_CHECK(!witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell -61 refused");
+    w->segments[1].dwell_min = 60;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: dwell -60 (at the limit) passes");
+    w->segments[1].dwell_min = 30;
+    c->segments[1].dwell_min = 10;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 10.0), "diff check: new == elapsed (10.0) passes");
+    TEST_CHECK(!witness_candidate_diff_ok(w, c, 1, 10.2), "diff check: new 10 < ceil(10.2) = 11 refused");
+    c->segments[1].dwell_min = 11;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 10.2), "diff check: new 11 >= ceil(10.2) passes");
+    w->segments[1].dwell_min = 1400;
+    c->segments[1].dwell_min = 1440;
+    TEST_CHECK(witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: 1440 passes");
+    c->segments[1].dwell_min = 1441;
+    TEST_CHECK(!witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: 1441 refused");
+    w->segments[1].dwell_min = 30;
+    c->segments[1].dwell_min = 30;
+
+    // each other field changed one at a time (with a legal dwell change on the witness segment) is refused
+    int rejected = 0, tried = 0;
+#define MUT(expr)                                                  \
+    do {                                                           \
+        profile_t *p = mk_profile();                               \
+        p->segments[1].dwell_min = 40;                             \
+        expr;                                                      \
+        tried++;                                                   \
+        if (!witness_candidate_diff_ok(w, p, 1, 0.0)) rejected++;  \
+        free(p);                                                   \
+    } while (0)
+    MUT(p->segments[1].target_c += 1.0f);
+    MUT(p->segments[1].ramp_c_per_hr += 1.0f);
+    MUT(p->segments[1].seg_kind = PROFILE_SEG_KIND_RELAY_IO);
+    MUT(p->segments[1].io_target = 3);
+    MUT(p->segments[1].io_state = 1);
+    MUT(p->segments[1].io_blocking = 1);
+    MUT(p->segments[1].io_leave_on_at_end = 1);
+    MUT(p->segments[0].target_c += 1.0f);
+    MUT(p->segments[0].ramp_c_per_hr += 1.0f);
+    MUT(p->segments[0].dwell_min += 1);
+    MUT(p->segments[0].seg_kind = PROFILE_SEG_KIND_RELAY_IO);
+    MUT(p->segments[0].io_target = 3);
+    MUT(p->segments[0].io_state = 1);
+    MUT(p->segments[0].io_blocking = 1);
+    MUT(p->segments[0].io_leave_on_at_end = 1);
+    MUT(p->segments[2].dwell_min += 1);
+    MUT(p->segments[2].target_c += 1.0f);
+    MUT(p->segments[3].target_c = 5.0f);
+    MUT(p->segments[11].dwell_min = 5);
+    MUT(p->segment_count = 2);
+    MUT(p->zone_mask = 1);
+    MUT(p->name[0] = 'X');
+    MUT(p->on_off_rule_count = 0);
+    MUT(p->on_off_rules[0].segment_index = 0);
+    MUT(p->on_off_rules[0].zone_index = 1);
+    MUT(p->on_off_rules[0].enable = 0);
+    MUT(p->on_off_rules[0].phase_mask = 1);
+    MUT(p->on_off_rules[0].direction_mask = 1);
+    MUT(p->on_off_rules[0].temp_source = 1);
+    MUT(p->on_off_rules[0].temp_ref_zone = 1);
+    MUT(p->on_off_rules[0].temp_cmp = 1);
+    MUT(p->on_off_rules[0].temp_threshold_c = 5.0f);
+    MUT(p->on_off_rules[0].time_start_s = 5);
+    MUT(p->on_off_rules[0].time_stop_s = 5);
+    MUT(p->on_off_rules[0].invert = 1);
+    MUT(p->on_off_rules[7].enable = 1);
+#undef MUT
+    TEST_CHECK(tried == 36 && rejected == tried, "diff check: every other field changed one at a time is refused");
+    {
+        profile_t *p = mk_profile();
+        p->segments[1].dwell_min = 40;
+        TEST_CHECK(witness_candidate_diff_ok(w, p, 1, 0.0), "diff check: the legal dwell change alone passes (control for the mutations)");
+        TEST_CHECK(!witness_candidate_diff_ok(w, p, 0, 0.0), "diff check: dwell change on a segment other than witness_seg refused");
+        TEST_CHECK(!witness_candidate_diff_ok(w, p, 3, 0.0) && !witness_candidate_diff_ok(w, p, -1, 0.0), "diff check: witness_seg out of range refused");
+        free(p);
+    }
+    w->segments[1].seg_kind = c->segments[1].seg_kind = PROFILE_SEG_KIND_RELAY_IO;
+    TEST_CHECK(!witness_candidate_diff_ok(w, c, 1, 0.0), "diff check: witness_seg must be a ZONE_RAMP segment");
+    TEST_CHECK(!witness_candidate_diff_ok(NULL, c, 1, 0.0) && !witness_candidate_diff_ok(w, c, 1, NAN), "diff check: NULL and NaN refused");
+    free(w);
+    free(c);
+}
+
 void run_test_witness_cone(void)
 {
     TEST_SECTION("witness_cone");
@@ -915,4 +1367,7 @@ void run_test_witness_cone(void)
     test_forecast();
     test_cone_set();
     test_inference();
+    test_refusals();
+    test_hold_solve();
+    test_diff_check();
 }
