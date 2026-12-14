@@ -615,16 +615,12 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
     if (method == AUTOTUNE_METHOD_RELAY) {
         /* A relay test measures ONE point of the frequency response: the gain
          * and period at which the loop's phase is -180 degrees. It does not
-         * measure K, tau or L, and no combination of (Ku, Tu) recovers them --
-         * infinitely many FOPDT plants share any given ultimate gain and
-         * period. So there is nothing to write through zones_config_set_model()
-         * here, and equally importantly nothing to OVERWRITE: if a previous
-         * step test measured this zone's model, that model is still the best
-         * (and only) thing 6A.2's feedforward and the ramp-ceiling estimate
-         * have to work from. Clearing it, or synthesising one from Ku, would
-         * trade a measurement for a guess and would do it silently.
-         *
-         * The gains above are the entire result of this run. */
+         * measure K, tau or L from (Ku, Tu) alone. C2: when the run also
+         * recorded whole-cycle mean temperature/duty from a rested start at
+         * quasi-steady state, K comes from those and tau/L are matched at the
+         * ultimate point (pid_autotune_fopdt_from_relay_cycles()); that model
+         * was written above with the gains. Otherwise only the gains were
+         * written and any earlier step-test model is left untouched. */
         xSemaphoreTake(s_at.lock, portMAX_DELAY);
         /* AUDIT_CONTROL_EXECUTOR MED-4: only finish what this accept still owns. A start on another
          * zone during the unlocked setter window has replaced the state; leave it alone. */
@@ -633,8 +629,8 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
             s_at.state = AUTOTUNE_ENGINE_IDLE;
         }
         xSemaphoreGive(s_at.lock);
-        ESP_LOGI(AT_TAG, "autotune zone %u: relay-test gains accepted (no plant model written -- a relay test "
-                      "measures none; any model from a previous step test is left untouched)", zone);
+        ESP_LOGI(AT_TAG, "autotune zone %u: relay-test gains accepted (%s)", zone,
+                 relay_model_ok ? "plant model written too" : "no plant model written; any earlier model untouched");
         if (adopt_ceiling && out) out->adoption = AUTOTUNE_CEILING_SKIPPED_RELAY_METHOD;
         autotune_engine_release_zone_for_external_write(zone);
         return true;

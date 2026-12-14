@@ -65,9 +65,9 @@ the 4 W bench fixture is gone (section 8).
   11/18/30% per row (docs/audits/cplval75_coupling_verdict_2026-09-10.md sec 2).
 - **`model_k_dc` has two meanings.** Autotune writes the isolated step gain; adaptive_tune writes the
   effective dwell gain. C1 adds `model_source` so consumers stop double-counting coupling.
-- **adaptive_tune replaces the rule.** It always re-derives SIMC (`adaptive_tune_model.c:227-236`), so
-  accepted TL gains are replaced at the first adaptive move. A relay Accept writes gains only
-  (`autotune_engine_guard.c:557-560`), leaving a stale model.
+- **adaptive_tune replaces the rule (fixed by C2).** It used to re-derive SIMC, replacing accepted TL gains
+  at the first adaptive move; it now rescales Kp/Ki/Kd by K_old/K_new. A relay Accept used to write gains
+  only, leaving a stale model; it now also writes an ISOLATED model when the run supports one.
 - **No bring-up gains exist.** Untuned zones have kp = 0 (readiness treats that as untuned,
   `readiness_http.c:524`). Outside the 25 C band pid.c is bang-bang (`pid.c:131`).
 - **ramp_ident.c is a parked experiment.** This plan does not use it.
@@ -537,8 +537,8 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | S1b | size generator + small-kiln presets (section 7.1) | generator points hit their tau within 10% | swap the area/volume exponents -> tau test fails |
 | A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
-| C1 | **implemented** (`C:\wt\wpc1_ijmgxd`): `model_source`, 27->28, consumers | land on dev | as built |
-| C2 | adaptive_tune rescales gains by K_old/K_new; every Accept persists tau = K/k' and a valid L | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
+| C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
+| C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle means, tau/L matched at Ku/Tu) when quasi-steady | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
 | S1 GT | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |
