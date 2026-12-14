@@ -2932,6 +2932,19 @@ static void test_zones_model_source_setters(void)
                "a genuinely different model is ISOLATED");
 }
 
+/* Review fix (pre-existing): the in-lock undecided path returned `false`, i.e. ZONES_SET_OK, so a caller took a
+ * model that was never written as written. */
+static void test_set_model_and_pid_undecided_is_rejected_not_ok(void)
+{
+    TEST_SECTION("zones_config_set_model_and_pid_checked -- an undecided stored config answers REJECTED, never OK");
+    seed_two_zone_pid_baseline();
+    zones_cfg_mark_undecided("test: cannot decide", true);
+    zones_set_result_t r = zones_config_set_model_and_pid_checked(0, 11.0f, 111.0f, 6.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                                  ZONE_MODEL_SOURCE_EFFECTIVE);
+    zones_config_load_fault_reset_for_test();
+    TEST_CHECK(r == ZONES_SET_REJECTED, "undecided: REJECTED (a ZONES_SET_OK here would claim a write that never happened)");
+}
+
 static void test_zones_pid_post_accepts_while_idle(void)
 {
     TEST_SECTION("POST /api/zones/pid -- positive control: still accepted while nothing is running");
@@ -7863,8 +7876,9 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->cross_zone_max_delta_c = ZONE_CROSS_ZONE_DELTA_C_MAX;
         z->model_k_dc = ZONE_MODEL_K_MAX;
         z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
-        z->model_tau_s = ZONE_MODEL_TIME_MAX_S;
-        z->model_dead_time_s = ZONE_MODEL_TIME_MAX_S;
+        /* non-grid and just under the cap: %.9g prints the full 10 characters (the cap itself prints 5) */
+        z->model_tau_s = 86399.9922f;
+        z->model_dead_time_s = 86399.9922f;
         z->tc_type = 255;
         z->ct_mask = 255;
         z->timing_profile = 255;
@@ -16648,8 +16662,39 @@ static void test_canonical_pre_v28_ignores_model_source_padding(void)
     why = "";
     TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_source") != NULL,
                "validate refuses a v28 zone with a model (k>0) and source NONE");
+    v.zones[0].model_k_dc = 0.0f;
+    v.zones[0].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    why = "";
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "model_source") != NULL,
+               "validate refuses a v28 zone with a source but no model (k == 0)");
+    TEST_CHECK(zones_config_json_validate_load_tolerant(&v, &why),
+               "the load-tolerant validator does not refuse over it (the load path coerces instead)");
     v.version = 27;
+    v.zones[0].model_source = 0;
+    v.zones[0].model_k_dc = 10.0f;
     TEST_CHECK(zones_config_json_validate(&v, &why), "an older-version candidate (padding normalised to 0) is not refused");
+
+    /* Load path (review fix): a stored v28 config with NONE on a model, or a source on no model, is coerced
+     * (ISOLATED / NONE) rather than quarantined. */
+    {
+        zones_cfg_t src;
+        make_minimal_valid_cfg(&src);
+        src.version = ZONES_CFG_VERSION;
+        src.thermo_count = 2;
+        src.zones[0].model_k_dc = 12.0f;
+        src.zones[0].model_source = ZONE_MODEL_SOURCE_NONE;
+        src.zones[1].model_k_dc = 0.0f;
+        src.zones[1].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+        src.crc32 = zones_config_json_compute_crc(&src);
+        zones_cfg_t out;
+        const char *reason = "";
+        zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+        TEST_CHECK(r == ZONES_DECODE_OK, "load: NONE-on-a-model / source-without-model is not a corrupt config");
+        if (r == ZONES_DECODE_OK) {
+            TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED, "load: NONE on a model coerces to ISOLATED");
+            TEST_CHECK(out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE, "load: a source with no model coerces to NONE");
+        }
+    }
 }
 
 static void test_canonical_round_trip_byte_identical_and_hash_stable(void)
@@ -17276,6 +17321,7 @@ void run_test_zones_http(void)
     test_parse_zone_fields_model_source();
     test_parse_zone_fields_non_grid_tau_keeps_source();
     test_zones_model_source_setters();
+    test_set_model_and_pid_undecided_is_rejected_not_ok();
     test_zones_post_sheath_tau_refused_while_running();
     test_zones_pid_post_refuses_embedded_nul();
     test_zones_pid_post_bumps_generation();

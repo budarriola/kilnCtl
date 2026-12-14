@@ -906,7 +906,7 @@ zones_set_result_t zones_config_set_model_and_pid_checked(uint8_t zone_index, fl
     zones_cfg_lock();
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
-        return false;
+        return ZONES_SET_REJECTED; /* was `false`, i.e. ZONES_SET_OK: callers took an unwritten model as written */
     }
     if (zones_config_run_claimed_locked()) {
         zones_cfg_unlock();
@@ -2747,7 +2747,9 @@ bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source)
  * one is a re-send of the current model (a GET-merge-POST save, a UART re-send, a backup restore) and must keep
  * both the stored values and the provenance. k compares exactly (GET prints it %.9g, lossless). tau and dead time
  * also match when they equal the stored value rounded the way GET prints it on a 1-decimal client (%.1f): a
- * step-fit tau is off that grid, and exact float equality would relabel an effective model ISOLATED. */
+ * step-fit tau is off that grid, and exact float equality would relabel an effective model ISOLATED.
+ * Known quirk, deliberately left: a genuine edit that lands exactly on the stored value's 1-decimal rounding
+ * (271.3456 -> 271.3) is treated as a re-send and keeps the old provenance; the effect is below 0.05 s of tau. */
 bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
                                          float k_dc, float tau_s, float dead_time_s)
 {
@@ -2789,7 +2791,26 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
         return ZONES_SET_REJECTED;
     }
     zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
-    zones_cfg_lock();
+    /* The unchanged-triple rule formats floats (snprintf/strtod), far too slow for the critical section the
+     * config lock is on target: snapshot under the lock, decide outside it, re-lock and re-check that nothing
+     * moved (generation), retrying a few times. */
+    bool unchanged = false;
+    for (int attempt = 0;; attempt++) {
+        zones_cfg_lock();
+        const uint32_t gen_before = s_config_generation;
+        const float sk = z->model_k_dc, st = z->model_tau_s, sd = z->model_dead_time_s;
+        const uint8_t ss = z->model_source;
+        zones_cfg_unlock();
+        unchanged = zones_config_model_triple_unchanged(sk, st, sd, ss, k_dc, tau_s, dead_time_s);
+        zones_cfg_lock();
+        if (s_config_generation == gen_before) {
+            break; /* still holding the lock */
+        }
+        zones_cfg_unlock();
+        if (attempt >= 3) {
+            return ZONES_SET_BUSY_RUNNING; /* the config kept moving under us: nothing written, retry later */
+        }
+    }
     if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
         zones_cfg_unlock();
         return ZONES_SET_REJECTED;
@@ -2802,8 +2823,7 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
      * provenance (UART/HTTP/import commit paths) keeps the pre-C1 meaning, an isolated fit whose coupling row
      * consumers add; a cleared model has no source. The provenance-aware writers are
      * zones_config_set_model_and_pid_checked() and zones_config_set_model_source_no_save(). */
-    if (!zones_config_model_triple_unchanged(z->model_k_dc, z->model_tau_s, z->model_dead_time_s, z->model_source, k_dc,
-                                                tau_s, dead_time_s)) {
+    if (!unchanged) {
         z->model_k_dc = k_dc;
         z->model_tau_s = tau_s;
         z->model_dead_time_s = dead_time_s;

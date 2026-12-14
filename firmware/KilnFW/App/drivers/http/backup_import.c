@@ -2444,6 +2444,12 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         if (zc->has_model_source) {
             zc->model_source = (uint8_t)dmodelsrc;
+            /* A source on a zone with no model (k == 0, or no model keys at all) cannot be applied: the real
+             * setter refuses it at commit, after pass 1 accepted the file. Coerce it away here instead. A NONE
+             * on a model is coerced at commit (set_model's ISOLATED default stands). */
+            if (!zc->has_model || !(zc->k_dc > 0.0f)) {
+                zc->has_model_source = false;
+            }
         }
         /* Booleans as 0/1 -- see backup_export.c's matching comment. */
         double dadaptive;

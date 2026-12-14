@@ -4197,14 +4197,21 @@ static void test_model_source_optional_and_bounded(void)
         "\"cross_zone_max_delta_c\":0}]}";
     const char *cases[] = {"", "\"model_source\":2,", "\"model_source\":1,", "\"model_source\":3,",
                            "\"model_source\":-1,",
-                           "\"model_source\":0,"};
+                           "\"model_source\":0,", "\"model_source\":2,"};
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_stub_state();
         char body[1600];
         snprintf(body, sizeof(body), fmt, cases[i]);
+        if (i == 6) {
+            char *kp = strstr(body, "\"model_k_dc\":31.5");
+            if (kp) memcpy(kp, "\"model_k_dc\":0.00", 17); /* a source on a zone whose model k is 0 */
+        }
         char err[160] = "";
         bool ok = test_backup_import_apply(body, err, sizeof(err));
-        if (i == 0) {
+        if (i == 6) {
+            TEST_CHECK(ok && !s_writes[0].set_model_source_called,
+                       "model_source 2 on a zone with k == 0 is coerced away in pass 1 (the setter would refuse it at commit)");
+        } else if (i == 0) {
             TEST_CHECK(ok && !s_writes[0].set_model_source_called,
                        "absent model_source imports and leaves the set_model default alone");
         } else if (i == 1 || i == 2) {

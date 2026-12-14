@@ -570,8 +570,15 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
         }
         /* A model has a source (v28 blobs only: an older blob's padding was normalised to 0 and is relabelled
          * by the migration/backfill). */
-        if (cand->version >= ZONES_CFG_VERSION && z->model_k_dc > 0.0f && z->model_source == ZONE_MODEL_SOURCE_NONE) {
+        if (cand->version >= ZONES_CFG_VERSION && z->model_k_dc > 0.0f && z->model_source == ZONE_MODEL_SOURCE_NONE &&
+            strict) {
             *err_reason = "zone has a model but model_source is none";
+            return false;
+        }
+        /* ...and a source needs a model (the setter refuses it too). Strict only, same reasoning. */
+        if (cand->version >= ZONES_CFG_VERSION && !(z->model_k_dc > 0.0f) && z->model_source != ZONE_MODEL_SOURCE_NONE &&
+            strict) {
+            *err_reason = "zone has a model_source but no model";
             return false;
         }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {

@@ -2445,14 +2445,36 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
          * tc_sheath_tau_s, and before v28 without model_source. Verify against that form, then
          * re-hash in the current form. The padding bytes those fields now occupy are not settings in an
          * older package: they were zeroed before validation, and the canonical form is version-keyed, so
-         * import, store, boot rehash and export all hash the same bytes. */
+         * import, store, boot rehash and export all hash the same bytes.
+         *
+         * A v26 slot has THREE possible historical forms: pre-v27 (no tau, no model_source), and the
+         * pre-C1 v27 firmware's own form (boot rehash and export of ANY slot used the v27 canonical form:
+         * the raw tc_sheath_tau_s padding bytes included, no model_source). The third is computed from the
+         * RAW package bytes, because s->cand has had that padding zeroed above. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
         const bool pre27 = s->cand.version < 27;
+        bool matched = false;
         if ((pre27 ? zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
                    : zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)) &&
             kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
             legacy == declared_hash) {
+            matched = true;
+        }
+        if (!matched && pre27) {
+            zones_cfg_t *raw = persist_scratch_alloc(sizeof(*raw));
+            if (raw) {
+                memset(raw, 0, sizeof(*raw));
+                memcpy(raw, s->esp_blob, esp_blob_len);
+                if (zones_config_export_canonical_pre_v28(raw, s->canonical, sizeof(s->canonical), &legacy_len) &&
+                    kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
+                    legacy == declared_hash) {
+                    matched = true;
+                }
+                free(raw);
+            }
+        }
+        if (matched) {
             if (!zones_config_export_canonical(&s->cand, s->canonical, sizeof(s->canonical), &canonical_len) ||
                 !kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico,
                                            &recomputed)) {

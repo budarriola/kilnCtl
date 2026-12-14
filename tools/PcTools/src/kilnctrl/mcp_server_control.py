@@ -1209,8 +1209,8 @@ def control_set_zone_relay_mask(
 # bare "coupling_cN" key.
 #
 # GET-merge-POST rounding, and what this tool strips to avoid it: GET
-# /api/zones prints most floats at %.4f (model_tau_s/model_dead_time_s at
-# %.1f), so a GET-merge-POST re-posts every field at GET's rounded precision.
+# /api/zones prints most floats at %.4f (model_tau_s/model_dead_time_s are
+# %.9g since C1, %.1f before), so a GET-merge-POST re-posts every field at GET's rounded precision.
 # 2026-09-28: pid_kp/ki/kd, model_k_dc, coupling_diag_k_dc and coupling_c%u
 # moved to %.9g (zones_http_get.c/backup_export.c) specifically because this
 # rounding was silently zeroing a tuned Ki like 0.000034 on every narrow

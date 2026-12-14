@@ -964,6 +964,23 @@ static void test_effective_gain_loses_undriven_neighbours(void)
                "all-zones profile: the effective 52 C gain is all delivered, 60 C is reachable");
     TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_UNREACHABLE,
                "one-zone profile: zone 1 stays off, k_eff = 52 - 20 = 32 C, 60 C is NOT reachable");
+    // Continuity: a cell larger than the gain it supposedly sits inside cannot drive k_eff to ~0; it is
+    // floored at half the stored gain (26 C -> ceiling 46 C, a 60 C target is unreachable, a 40 C one is OK).
+    const float row0_big[MAX31856_CHANNEL_COUNT] = { 0.0f, 51.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0_big);
+    const profile_segment_t segs40[] = { seg_of(40.0f, 5.0f) };
+    profile_t p_one40 = profile_of(0x01, segs40, 1);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one40, NULL, 0) == PROFILE_SEG_OK,
+               "a huge cell is floored at 0.5 * k_dc (ceiling 46 C), not driven to ~1 C: 40 C stays reachable");
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_UNREACHABLE,
+               "...and 60 C is still unreachable on the floored gain");
+    // A stale cell for a zone past thermo_count is ignored.
+    s_thermo_count = 1;
+    const float row0_stale[MAX31856_CHANNEL_COUNT] = { 0.0f, 20.0f, 0.0f };
+    test_stub_zones_set_coupling(0, true, row0_stale);
+    TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_OK,
+               "a cell for zone 1 with thermo_count 1 is stale and not subtracted (k_eff stays 52, 60 C reachable)");
+    s_thermo_count = 2;
     test_stub_zones_set_coupling(0, false, row0);
     TEST_CHECK(profile_feasibility_profile_mask(0x01, &p_one, NULL, 0) == PROFILE_SEG_OK,
                "no coupling cells: the gain stays as stored (documented optimistic fallback)");

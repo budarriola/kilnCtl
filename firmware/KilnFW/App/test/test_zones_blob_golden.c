@@ -567,10 +567,154 @@ static void test_zones_below_expiry_floor_refused(void)
     TEST_CHECK(reason && strstr(reason, "expiry floor") != NULL, "zones expiry: reason names the expiry floor");
 }
 
+
+/* C1 review fix: the packages of a REAL pre-C1 backup (cfg_blobs/kiln_pre_c1_packages.jsonl, see its .md) must
+ * verify through the REAL canonicalisers, the same decision kiln_cfg_store.c's import makes (the host exe that
+ * tests the import stubs the canonicaliser, so this is where the real hash forms are pinned). A v26 slot
+ * was hashed by the pre-C1 firmware in the v27 form (raw tau padding, no model_source): neither the current
+ * form nor pre_v27 matches it, only pre_v28 of the RAW bytes. */
+static uint32_t zbg_pkg_hash(uint16_t schema, const uint8_t *esp, size_t esp_len, const uint8_t *pico, uint16_t n)
+{
+    static uint8_t buf[4096];
+    size_t off = 0;
+    buf[off++] = (uint8_t)schema;
+    buf[off++] = (uint8_t)(schema >> 8);
+    buf[off++] = (uint8_t)esp_len;
+    buf[off++] = (uint8_t)(esp_len >> 8);
+    memcpy(buf + off, esp, esp_len);
+    off += esp_len;
+    buf[off++] = (uint8_t)n;
+    buf[off++] = (uint8_t)(n >> 8);
+    memcpy(buf + off, pico, (size_t)n * 8u);
+    off += (size_t)n * 8u;
+    return esp_crc32_le(0, buf, (uint32_t)off);
+}
+
+static void test_real_pre_c1_kiln_packages_verify_through_the_real_canonicalisers(void)
+{
+    TEST_SECTION("kiln package hashes -- the three packages of a real pre-C1 backup verify through the REAL "
+                 "canonical / pre_v27 / pre_v28 forms (v26 slots need pre_v28 of the raw bytes)");
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/kiln_pre_c1_packages.jsonl");
+    TEST_CHECK(path != NULL, "fixture path resolves");
+    if (!path) {
+        return;
+    }
+    FILE *f = fopen(path, "rb");
+    free(path);
+    TEST_CHECK(f != NULL, "fixture opens");
+    if (!f) {
+        return;
+    }
+    static char line[8192];
+    int slots = 0, v26_slots = 0;
+    while (fgets(line, sizeof(line), f)) {
+        const char *h = strstr(line, "\"esp_blob_hex\":\"");
+        const char *sc = strstr(line, "\"pkg_schema\":");
+        const char *ph = strstr(line, "\"pkg_hash\":\"0x");
+        const char *pi = strstr(line, "\"pico\":[");
+        if (!h || !sc || !ph || !pi) {
+            continue;
+        }
+        h += strlen("\"esp_blob_hex\":\"");
+        static uint8_t raw_bytes[sizeof(zones_cfg_t) + 8];
+        size_t raw_len = 0;
+        while (h[0] && h[1] && h[0] != '"' && raw_len < sizeof(raw_bytes)) {
+            char hx[3] = {h[0], h[1], 0};
+            raw_bytes[raw_len++] = (uint8_t)strtoul(hx, NULL, 16);
+            h += 2;
+        }
+        const uint16_t schema = (uint16_t)strtoul(sc + strlen("\"pkg_schema\":"), NULL, 10);
+        const uint32_t declared = (uint32_t)strtoul(ph + strlen("\"pkg_hash\":\"0x"), NULL, 16);
+        static uint8_t pico[1024 * 8];
+        uint16_t pn = 0;
+        const char *e = pi;
+        while ((e = strstr(e, "{\"id\":")) != NULL && pn < 1024) {
+            unsigned id = 0, type = 0, flags = 0;
+            unsigned long long bits = 0;
+            if (sscanf(e, "{\"id\":%u,\"type\":%u,\"flags\":%u,\"value_bits\":%llu}", &id, &type, &flags, &bits) != 4) {
+                break;
+            }
+            uint8_t *q = &pico[pn * 8u];
+            q[0] = (uint8_t)id; q[1] = (uint8_t)(id >> 8); q[2] = (uint8_t)type; q[3] = (uint8_t)flags;
+            q[4] = (uint8_t)bits; q[5] = (uint8_t)(bits >> 8); q[6] = (uint8_t)(bits >> 16); q[7] = (uint8_t)(bits >> 24);
+            pn++;
+            e += 6;
+        }
+        TEST_CHECK(raw_len == sizeof(zones_cfg_t) && pn > 0, "fixture package decodes");
+        if (raw_len != sizeof(zones_cfg_t) || pn == 0) {
+            continue;
+        }
+        static zones_cfg_t raw, cand;
+        static uint8_t form[ZONES_CONFIG_BLOB_MAX_SIZE];
+        memcpy(&raw, raw_bytes, sizeof(raw));
+        cand = raw;
+        const uint8_t ver = raw.version;
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            cand.zones[z].model_source = 0;
+            if (ver < 27) {
+                cand.zones[z].tc_sheath_tau_s = 0;
+            }
+        }
+        size_t l = 0;
+        bool cur = zones_config_export_canonical(&cand, form, sizeof(form), &l) &&
+                   zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        bool p27 = zones_config_export_canonical_pre_v27(&cand, form, sizeof(form), &l) &&
+                   zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        bool p28 = zones_config_export_canonical_pre_v28(&cand, form, sizeof(form), &l) &&
+                   zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        bool p28raw = zones_config_export_canonical_pre_v28(&raw, form, sizeof(form), &l) &&
+                      zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        slots++;
+        if (ver == 26) {
+            v26_slots++;
+            TEST_CHECK(!cur && !p27 && p28raw,
+                       "v26 slot (hashed by the pre-C1 v27 firmware): only pre_v28 of the RAW bytes reproduces its hash");
+        } else {
+            TEST_CHECK(!cur && p28 && p28raw, "v27 slot: pre_v28 reproduces its hash (current form differs)");
+        }
+    }
+    fclose(f);
+    TEST_CHECK(slots == 3 && v26_slots == 2, "fixture holds the three slots (one v27, two v26)");
+}
+
+/* The kiln_cfg_store host tests stub the canonicaliser; this pins the properties that stub relies on, against the
+ * REAL functions: for a v26 blob with non-zero tau padding the current form ignores that padding, while
+ * pre_v27 / pre_v28(raw) / current are pairwise different. */
+static void test_real_canonical_forms_of_a_v26_blob_with_tau_padding(void)
+{
+    TEST_SECTION("canonical forms of a v26 blob with tau padding: current ignores it, the legacy forms differ");
+    static zones_cfg_t a, b;
+    memset(&a, 0, sizeof(a));
+    a.version = 26;
+    a.thermo_count = 1;
+    a.zones[0].tc_sheath_tau_s = 0x1234;
+    a.zones[0].model_source = 0x7F;
+    b = a;
+    b.zones[0].tc_sheath_tau_s = 0;
+    b.zones[0].model_source = 0;
+    static uint8_t fa[ZONES_CONFIG_BLOB_MAX_SIZE], fb[ZONES_CONFIG_BLOB_MAX_SIZE], p27[ZONES_CONFIG_BLOB_MAX_SIZE],
+        p28[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t la = 0, lb = 0, l27 = 0, l28 = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, fa, sizeof(fa), &la) &&
+                   zones_config_export_canonical(&b, fb, sizeof(fb), &lb) && la == lb && memcmp(fa, fb, la) == 0,
+               "current canonical of a v26 blob ignores tau and model_source padding");
+    TEST_CHECK(zones_config_export_canonical_pre_v27(&a, p27, sizeof(p27), &l27) &&
+                   zones_config_export_canonical_pre_v28(&a, p28, sizeof(p28), &l28) && l27 < l28 && l28 < la,
+               "pre_v27 < pre_v28 < current in length");
+    TEST_CHECK(!(l28 == la && memcmp(p28, fa, la) == 0), "pre_v28(raw) is not the current form");
+    static uint8_t p28b[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l28b = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(&b, p28b, sizeof(p28b), &l28b) &&
+                   (l28b != l28 || memcmp(p28, p28b, l28) != 0),
+               "pre_v28 of the RAW blob keeps the tau padding (differs from pre_v28 of a zeroed-tau copy)");
+}
+
 void run_test_zones_blob_golden(void)
 {
     test_zones_blob_golden_matches_firmware_layout();
     test_zones_v26_fixture_migrates_through_the_step();
     test_zones_v27_fixture_migrates_through_the_step();
+    test_real_pre_c1_kiln_packages_verify_through_the_real_canonicalisers();
+    test_real_canonical_forms_of_a_v26_blob_with_tau_padding();
     test_zones_below_expiry_floor_refused();
 }

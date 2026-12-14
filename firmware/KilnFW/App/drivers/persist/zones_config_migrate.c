@@ -763,6 +763,21 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
      * parse_zone_fields()'s refusal. */
     raise_heater_timing_to_floors(out);
 
+    /* C1 review fix: a model always has a source and a non-model has none. A stored config that says
+     * otherwise (NONE on a model, a source on no model) is coerced here, not quarantined over: the
+     * model numbers are intact and ISOLATED is the pre-C1 meaning. (Out-of-range codes still refuse.) */
+    for (uint8_t i = 0; i < MAX31856_CHANNEL_COUNT; i++) {
+        zone_cfg_t *zc = &out->zones[i];
+        if (zc->model_source > ZONE_MODEL_SOURCE_EFFECTIVE) {
+            continue;
+        }
+        if (zc->model_k_dc > 0.0f && zc->model_source == ZONE_MODEL_SOURCE_NONE) {
+            zc->model_source = ZONE_MODEL_SOURCE_ISOLATED;
+        } else if (!(zc->model_k_dc > 0.0f)) {
+            zc->model_source = ZONE_MODEL_SOURCE_NONE;
+        }
+    }
+
     const char *validate_reason = "invalid stored config";
     if (!zones_config_json_validate_load_tolerant(out, &validate_reason)) {
         memset(out, 0, sizeof(*out));

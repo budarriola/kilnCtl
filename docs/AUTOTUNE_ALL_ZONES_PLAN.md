@@ -344,7 +344,8 @@ by `D_k = R/K_k`:
   (`zones_config_accessors.c:2887`) to feedforward, feasibility and adaptive_tune.
 - **Consumer basis fix (C1, implemented).** `model_source`: 0 unknown, 1 isolated step, 2 effective. All-
   zones Accept and adaptive writes set 2; `effective_k_dc()` and the S8 estimate add the coupling row
-  only for 1. Feasibility subtracts undriven neighbours from an EFFECTIVE gain, floored at
+  only for 1. Feasibility subtracts the rows of configured zones outside the profile mask from an
+  EFFECTIVE gain, floored at
   0.5 x `model_k_dc`. A model always has a source: the setter and validate refuse NONE with k > 0, and a
   backup `"model_source":0` on a model is coerced to ISOLATED. Re-sending the stored k/tau/dead-time
   triple keeps its source (one rule, `zones_config_model_triple_unchanged`).

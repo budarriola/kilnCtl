@@ -296,6 +296,11 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     if (n >= sizeof(zones_cfg_t) && ((const zones_cfg_t *)cfg)->version < 28) {
         for (size_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
             out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, model_source)] = 0;
+            if (((const zones_cfg_t *)cfg)->version < 27) {
+                /* ...and the tc_sheath_tau_s padding of a pre-v27 blob (version-keyed like the real one) */
+                memset(&out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) +
+                            offsetof(zone_cfg_t, tc_sheath_tau_s)], 0, sizeof(((zone_cfg_t *)0)->tc_sheath_tau_s));
+            }
         }
     }
     *out_len = n;
@@ -316,10 +321,17 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 // Pre-v28 canonical form stub (drops model_source in the real one): same trick, two bytes shorter.
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
-    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 2) {
+    /* The real pre-v28 form is the v27 canonical form: raw tc_sheath_tau_s kept, no model_source. */
+    if (!cfg || !out || !out_len || s_stub_blob_size < 2 || s_stub_blob_size > out_cap) {
         return false;
     }
-    *out_len -= 2;
+    memcpy(out, cfg, s_stub_blob_size);
+    if (s_stub_blob_size >= sizeof(zones_cfg_t)) {
+        for (size_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, model_source)] = 0;
+        }
+    }
+    *out_len = s_stub_blob_size - 2;
     return true;
 }
 
@@ -2709,7 +2721,7 @@ static void test_export_import_new_slot_round_trip(void)
 // C1 review fix: a v27 package (padding byte where model_source now lives, hash computed by the old
 // firmware WITHOUT that field) must import, hash identically to the stored/rehashed slot, and survive
 // re-export + re-import. Stray padding (0x7F) must neither refuse the import nor change the identity.
-static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
+static void pre_v28_package_round_trip_case(uint8_t version, uint16_t sheath_tau_padding)
 {
     TEST_SECTION("kiln package: pre-v28 padding at model_source -- import, boot rehash, re-export, re-import "
                  "all agree on one identity (no CREATE on a v27 backup restore)");
@@ -2717,10 +2729,12 @@ static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
     test_stub_zones_set_thermo_count(1);
     s_stub_blob_size = sizeof(zones_cfg_t);
     memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
-    s_stub_export_content[offsetof(zones_cfg_t, version)] = 27;
+    s_stub_export_content[offsetof(zones_cfg_t, version)] = version;
     s_stub_export_content[offsetof(zones_cfg_t, thermo_count)] = 1;
     const size_t ms_off = offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, model_source);
-    s_stub_export_content[ms_off] = 0x7F; /* stray padding byte on a v27 blob */
+    s_stub_export_content[ms_off] = 0x7F; /* stray padding byte on a pre-v28 blob */
+    memcpy(&s_stub_export_content[offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, tc_sheath_tau_s)],
+           &sheath_tau_padding, sizeof(sheath_tau_padding)); /* pre-C1 v27 firmware hashed these raw */
 
     int32_t id1 = -1;
     char reason[160] = {0};
@@ -2785,6 +2799,18 @@ static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
     free(cfg);
     free(legacy);
     test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
+{
+    pre_v28_package_round_trip_case(27, 0);
+}
+
+// C1 review fix: a v26 slot's package as the PRE-C1 (v27) firmware exported it: hashed in the v27 form (raw
+// tc_sheath_tau_s padding included, no model_source). Neither pre_v27 nor the current form matches it.
+static void test_v26_package_hashed_by_pre_c1_firmware_imports(void)
+{
+    pre_v28_package_round_trip_case(26, 0x1234);
 }
 
 // ---------------------------------------------------------------------------
@@ -4993,6 +5019,7 @@ void run_test_kiln_cfg_store(void)
 
     test_export_import_new_slot_round_trip();
     test_v27_package_hash_is_padding_independent_and_round_trips();
+    test_v26_package_hashed_by_pre_c1_firmware_imports();
     test_export_package_json_never_contains_or_disturbs_credential();
     test_import_refuses_malformed();
     test_import_refuses_thermo_count_zero();

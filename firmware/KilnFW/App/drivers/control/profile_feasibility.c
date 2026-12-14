@@ -183,6 +183,7 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
  * (zones_config_get_coupling_tau()) describes how fast a neighbour's heat
  * arrives, which shifts the transient, while this module's only question is
  * the sustained rate a segment needs. Same reasoning as dead_time_s below. */
+#define EFFECTIVE_K_FLOOR_FRACTION 0.5f
 static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, float t_c)
 {
     /* C1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 5): only an ISOLATED single-zone fit needs the
@@ -208,17 +209,26 @@ static float effective_k_dc(uint8_t zone_index, uint8_t zone_mask, float k_dc, f
          *
          *   k_eff = k_dc - sum over j not in mask, j != i, of max(c[i][j], 0)
          *
+         * Only configured zones count (j < thermo_count: cells left over from a shrunk config are stale).
          * With no usable coupling cells (getter failed above, or every cell <= 0/non-finite) the
          * subtraction is zero and k_dc is returned as stored: the same optimistic behaviour as before,
-         * not a guess. A result <= 0 (cells larger than the fitted gain) is not trusted either: k_dc. */
+         * not a guess.
+         *
+         * The result is floored at EFFECTIVE_K_FLOOR_FRACTION of k_dc. The effective gain is a blend
+         * (adaptive's k_blended is mostly the isolated value after one run) and a fitting firing may have
+         * driven only some zones, so the cells need not add up to what the gain contains; an unfloored
+         * subtraction would swing from ~0 to the full k_dc on small cell changes. The floor keeps the
+         * verdict continuous in the cells: a solo run is judged on at least half the stored gain. */
+        const uint8_t zones_n = zones_config_get_thermo_count();
         float k_solo_run = k_dc;
-        for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT && j < zones_n; j++) {
             if (j == zone_index || (zone_mask & (1u << j)) || !isfinite(row[j]) || row[j] <= 0.0f) {
                 continue;
             }
             k_solo_run -= row[j];
         }
-        return k_solo_run > 0.0f ? k_solo_run : k_dc;
+        const float k_floor = k_dc * EFFECTIVE_K_FLOOR_FRACTION;
+        return k_solo_run > k_floor ? k_solo_run : k_floor;
     }
     float k_eff = k_dc;
     for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
