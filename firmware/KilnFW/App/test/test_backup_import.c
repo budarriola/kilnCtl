@@ -1631,6 +1631,10 @@ bool zones_config_set_model_no_save(uint8_t zone_index, float k_dc, float tau_s,
     g_total_write_calls++;
     return true;
 }
+zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
+{
+    return zones_config_set_model_no_save(zone_index, k_dc, tau_s, dead_time_s) ? ZONES_SET_OK : ZONES_SET_REJECTED;
+}
 bool zones_config_set_tc_type(uint8_t zone_index, uint8_t tc_type)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;

@@ -2463,7 +2463,10 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         }
         if (!matched && pre27) {
             zones_cfg_t *raw = persist_scratch_alloc(sizeof(*raw));
-            if (raw) {
+            if (!raw) {
+                IMPORT_REFUSE("out of memory verifying the package hash -- retry");
+            }
+            {
                 memset(raw, 0, sizeof(*raw));
                 memcpy(raw, s->esp_blob, esp_blob_len);
                 if (zones_config_export_canonical_pre_v28(raw, s->canonical, sizeof(s->canonical), &legacy_len) &&

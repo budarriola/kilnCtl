@@ -2945,6 +2945,39 @@ static void test_set_model_and_pid_undecided_is_rejected_not_ok(void)
     TEST_CHECK(r == ZONES_SET_REJECTED, "undecided: REJECTED (a ZONES_SET_OK here would claim a write that never happened)");
 }
 
+/* Review follow-up: the setter formats floats outside the config lock and re-checks the generation after
+ * re-locking. A change in between is retried; a config that keeps moving gives up BUSY with nothing written. */
+static int s_gen_bump_remaining;
+static void gen_bump_hook(void)
+{
+    if (s_gen_bump_remaining != 0) {
+        if (s_gen_bump_remaining > 0) {
+            s_gen_bump_remaining--;
+        }
+        s_config_generation++;
+    }
+}
+static void test_set_model_generation_retry_path(void)
+{
+    TEST_SECTION("zones_config_set_model_no_save_checked -- a generation change between snapshot and re-lock is "
+                 "retried (OK, model written); a config that never settles answers BUSY and writes nothing");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_model_checked(0, 20.0f, 200.0f, 5.0f) == ZONES_SET_OK, "setup: model 20/200/5");
+    float k = 0, t = 0, d = 0;
+    s_zones_cfg_unlock_test_hook = gen_bump_hook;
+    s_gen_bump_remaining = 1;
+    TEST_CHECK(zones_config_set_model_checked(0, 30.0f, 300.0f, 7.0f) == ZONES_SET_OK &&
+                   zones_config_get_model(0, &k, &t, &d) && k == 30.0f && t == 300.0f && d == 7.0f,
+               "one concurrent generation bump: retried, written");
+    s_gen_bump_remaining = -1; /* bump on every unlock */
+    zones_set_result_t r = zones_config_set_model_no_save_checked(0, 40.0f, 400.0f, 9.0f);
+    s_gen_bump_remaining = 0;
+    s_zones_cfg_unlock_test_hook = NULL;
+    TEST_CHECK(r == ZONES_SET_BUSY_RUNNING, "a config that keeps changing gives up with BUSY");
+    TEST_CHECK(zones_config_get_model(0, &k, &t, &d) && k == 30.0f && t == 300.0f && d == 7.0f,
+               "...and the model is unchanged");
+}
+
 static void test_zones_pid_post_accepts_while_idle(void)
 {
     TEST_SECTION("POST /api/zones/pid -- positive control: still accepted while nothing is running");
@@ -7876,9 +7909,9 @@ static void test_zones_get_handler_max_width_response_fits_json_cap(void)
         z->cross_zone_max_delta_c = ZONE_CROSS_ZONE_DELTA_C_MAX;
         z->model_k_dc = ZONE_MODEL_K_MAX;
         z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
-        /* non-grid and just under the cap: %.9g prints the full 10 characters (the cap itself prints 5) */
-        z->model_tau_s = 86399.9922f;
-        z->model_dead_time_s = 86399.9922f;
+        /* widest %.9g a float can print: FLT_MIN is "1.17549435e-38" (14 characters; the 86400 cap prints 5) */
+        z->model_tau_s = 1.17549435e-38f;
+        z->model_dead_time_s = 1.17549435e-38f;
         z->tc_type = 255;
         z->ct_mask = 255;
         z->timing_profile = 255;
@@ -17322,6 +17355,7 @@ void run_test_zones_http(void)
     test_parse_zone_fields_non_grid_tau_keeps_source();
     test_zones_model_source_setters();
     test_set_model_and_pid_undecided_is_rejected_not_ok();
+    test_set_model_generation_retry_path();
     test_zones_post_sheath_tau_refused_while_running();
     test_zones_pid_post_refuses_embedded_nul();
     test_zones_pid_post_bumps_generation();

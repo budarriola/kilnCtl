@@ -158,7 +158,7 @@ static void control_handle_message(void *vargs)
                 float dead_time_s = uart_bridge_ext_f32_le(&msg.payload[10]);
                 zones_set_result_t r = zones_config_set_model_checked(zi, k_dc, tau_s, dead_time_s);
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_CONTROL, subcmd, r == ZONES_SET_OK,
-                                             r == ZONES_SET_BUSY_RUNNING ? "run active" : NULL);
+                                             r == ZONES_SET_BUSY_RUNNING ? "busy, retry (run active or config changing)" : NULL);
                 break;
             }
             case CONTROL_CMD_GET_UNIT_PREF: {

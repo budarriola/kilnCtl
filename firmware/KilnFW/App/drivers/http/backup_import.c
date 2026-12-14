@@ -3075,11 +3075,21 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
-        if (zc->has_model && !zones_config_set_model_no_save(zc->index, zc->k_dc, zc->tau_s, zc->dead_time_s)) {
-            snprintf(err_msg, err_cap,
-                    "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- value "
-                    "outside this firmware's sanity bounds",
-                    (unsigned)i, (unsigned)zc->index + 1u);
+        zones_set_result_t model_r = ZONES_SET_OK;
+        if (zc->has_model &&
+            (model_r = zones_config_set_model_no_save_checked(zc->index, zc->k_dc, zc->tau_s, zc->dead_time_s)) !=
+                ZONES_SET_OK) {
+            if (model_r == ZONES_SET_BUSY_RUNNING) {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- busy, retry "
+                        "(a run is active or the config was changing)",
+                        (unsigned)i, (unsigned)zc->index + 1u);
+            } else {
+                snprintf(err_msg, err_cap,
+                        "zone tuning entry %u (zone %u) rejected at commit setting the plant model -- value "
+                        "outside this firmware's sanity bounds",
+                        (unsigned)i, (unsigned)zc->index + 1u);
+            }
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
