@@ -303,39 +303,50 @@ bool aaz_loss_two_point(double t_amb_c, double t1_c, double u1, double t2_c, dou
 double aaz_mismatch(double predicted, double measured) { return fabs(measured - predicted) / fabs(measured); }
 bool aaz_mismatch_flag(double predicted, double measured) { return !(aaz_mismatch(predicted, measured) <= AAZ_MISMATCH_TOL); }
 
-void aaz_checkpoint_plan(const double *u_pred, const bool *has_pred, int nz, double run_est_s, double run_cap_s, bool pred_converged,
-                         double margin, aaz_cp_plan_t *out)
+void aaz_checkpoint_plan(const double *u_meas, int nz, double run_est_s, double run_cap_s, bool hold_converged, aaz_cp_plan_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->worst_u = -INFINITY;
-    out->unconverged = !pred_converged;
+    out->unconverged = !hold_converged;
     bool stop = false;
-    const double thr = AAZ_STOP_HOLD_DUTY * (1.0 + margin);
     for (int i = 0; i < nz; i++) {
-        if (has_pred && !has_pred[i]) { out->no_pred = true; continue; } /* no curve: nothing to act on */
-        if (!isfinite(u_pred[i])) { out->stop = true, out->worst_zone = i, out->worst_u = u_pred[i]; return; } /* fail closed */
-        if (u_pred[i] > out->worst_u) out->worst_u = u_pred[i], out->worst_zone = i;
-        if (u_pred[i] >= thr) stop = true;
+        if (!isfinite(u_meas[i])) { out->stop = true, out->worst_zone = i, out->worst_u = u_meas[i]; return; } /* fail closed */
+        if (u_meas[i] > out->worst_u) out->worst_u = u_meas[i], out->worst_zone = i;
+        if (u_meas[i] >= AAZ_HEADROOM_DUTY) stop = true;
     }
     if (run_cap_s > 0.0 && (run_est_s > run_cap_s || !isfinite(run_est_s))) stop = true;
-    if (pred_converged) out->stop = stop; /* unconverged: flagged only */
+    out->stop = stop;
 }
 
-bool aaz_lowered_t_test(const aaz_loss_t *loss, int nz, double t_lo_c, double t_hi_c, double margin_u, double *t_out)
+bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double *u_deliv, const double *u_cmd, int n, double dt_s,
+                       double kprime, double rate_cmd_c_s, double *metric_out)
 {
-    if (!loss || !t_out || nz < 1 || !(t_hi_c >= t_lo_c)) return false;
-    double lo = t_lo_c, hi = t_hi_c;
-    for (int i = 0; i < nz; i++) if (!loss[i].ok) return false;
-    for (int it = 0; it < 60; it++) {
-        double mid = 0.5 * (lo + hi), worst = 0.0;
-        for (int i = 0; i < nz; i++) { double u = aaz_loss_u(&loss[i], mid) * (1.0 + margin_u); if (!(u <= worst)) worst = u; }
-        if (worst <= AAZ_LOWER_HOLD_DUTY) lo = mid; else hi = mid;
+    if (metric_out) *metric_out = NAN;
+    if (!cfg || !temp || !u_cmd || n < 4 || !(dt_s > 0.0)) return true; /* fail closed */
+    aaz_hr_kind_t kind = cfg->kind;
+    if (kind == AAZ_HR_HOLD_EST && (!u_deliv || !(kprime > 0.0) || !isfinite(kprime))) kind = AAZ_HR_SAT_DUTY; /* no k': the plain saturation test */
+    if (kind == AAZ_HR_RATE_SHORT && !(rate_cmd_c_s > 0.0)) kind = AAZ_HR_SAT_DUTY;
+    double mc = 0.0;
+    for (int k = 0; k < n; k++) mc += u_cmd[k];
+    mc /= n;
+    if (!isfinite(mc)) return true;
+    if (kind == AAZ_HR_SAT_DUTY) {
+        if (metric_out) *metric_out = mc;
+        return mc >= cfg->sat_duty;
     }
-    double w = 0.0;
-    for (int i = 0; i < nz; i++) { double u = aaz_loss_u(&loss[i], lo) * (1.0 + margin_u); if (!(u <= w)) w = u; }
-    if (!(w <= AAZ_LOWER_HOLD_DUTY)) return false;
-    *t_out = lo;
-    return true;
+    double r = aaz_ls_slope(temp, n, dt_s);
+    if (!isfinite(r)) return true;
+    if (kind == AAZ_HR_RATE_SHORT) {
+        if (metric_out) *metric_out = r / rate_cmd_c_s;
+        return mc >= cfg->sat_duty && r < cfg->rate_frac * rate_cmd_c_s;
+    }
+    double mu = 0.0;
+    for (int k = 0; k < n; k++) mu += u_deliv[k];
+    mu /= n;
+    double ue = mu - r / kprime; /* the hold duty at the window's own temperature: what the zone would need standing still */
+    if (metric_out) *metric_out = ue;
+    if (!isfinite(ue)) return true;
+    return ue >= cfg->hold_duty;
 }
 
 bool aaz_tangent_l(const double *temp, int n, double dt_s, double baseline_c, int win, double *l_out, double *slope_out)

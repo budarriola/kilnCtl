@@ -36,12 +36,8 @@ extern "C" {
 /* The plan's own tolerances. */
 #define AAZ_STATIONARY_TOL 0.02       /* two consecutive 0.3 tau_z windows move less than 2% */
 #define AAZ_STATIONARY_WIN_OF_TAU 0.3 /* window length as a fraction of tau_z */
-#define AAZ_STOP_HOLD_DUTY 0.95       /* predicted u_hold(T_test) at or above (x (1 + margin)): stop at the checkpoint */
-#define AAZ_STOP_MARGIN_CT 0.15       /* coordinator 2026-12-14: prediction margin with a per-zone CT */
-#define AAZ_STOP_MARGIN_NOCT 0.30     /* ... and without */
-#define AAZ_LOWER_HOLD_DUTY 0.85      /* decision 8: the lowered T_test keeps pred x (1 + margin_u) at or under this */
-#define AAZ_LOWER_MARGIN_CT 0.12
-#define AAZ_LOWER_MARGIN_NOCT 0.27
+#define AAZ_SAT_DUTY 0.95             /* a ramp / zone at or above this duty is saturated (no k', no relay) */
+#define AAZ_HEADROOM_DUTY 0.85        /* owner 2026-12-14: the highest T_test keeps every zone's measured hold at or under this */
 #define AAZ_MISMATCH_TOL 0.15         /* measured vs predicted hold duty at T_test: "model mismatch" */
 #define AAZ_RELAY_MIN_D 0.1           /* relay amplitude below this is skipped */
 #define AAZ_RELAY_AMP_OVER_H 3.0      /* relay amplitude a >= 3 h */
@@ -130,20 +126,27 @@ double aaz_mismatch(double predicted, double measured);
 bool aaz_mismatch_flag(double predicted, double measured);
 
 typedef struct {
-    bool stop;        /* converged prediction at or above 0.95 (1 + margin) in some zone, or the run estimate over the cap */
-    bool unconverged; /* the checkpoint hold had not converged: the prediction is only flagged, never acted on */
-    bool no_pred;     /* some zone had no hold curve (sign check refused it): that zone never stops the run */
+    bool stop;        /* some zone's MEASURED checkpoint hold duty is at or over AAZ_HEADROOM_DUTY, or the run estimate is over the cap */
+    bool unconverged; /* the checkpoint hold had not converged (u_inf not stable within 2%): the stop is flagged, not certain */
     int worst_zone;
     double worst_u;
 } aaz_cp_plan_t;
-/* has_pred[i]: zone i has a hold-curve prediction. pred_converged: every zone's checkpoint hold u_inf converged (2% across
- * successive fits). margin: AAZ_STOP_MARGIN_CT / _NOCT. Stop only when converged AND pred >= 0.95 (1 + margin); an
- * unconverged prediction or a zone without a curve never stops (owner 2026-12-14); a NaN prediction WITH has_pred fails
- * closed (stop). The relay skip is not decided here: it is decided at T_test from the measured hold (d_max < 0.1). */
-void aaz_checkpoint_plan(const double *u_pred, const bool *has_pred, int nz, double run_est_s, double run_cap_s, bool pred_converged,
-                         double margin, aaz_cp_plan_t *out);
-/* Decision 8: the highest T in [t_lo, t_hi] where max_i u_hold,i(T) (1 + margin_u) <= 0.85. False when even t_lo fails. */
-bool aaz_lowered_t_test(const aaz_loss_t *loss, int nz, double t_lo_c, double t_hi_c, double margin_u, double *t_out);
+/* Owner decision 2026-12-14 ("find it while climbing"): no prediction decides the stop or T_test. u_meas[i] is zone i's
+ * measured hold duty (delivered, exp fit u_inf) at the checkpoint hold. Stop at the checkpoint only when headroom is already
+ * gone there. A NaN measurement fails closed (stop). The prediction feeds only the run-time estimate. The relay skip is
+ * decided at T_test from the measured hold (d_max < 0.1). */
+void aaz_checkpoint_plan(const double *u_meas, int nz, double run_est_s, double run_cap_s, bool hold_converged, aaz_cp_plan_t *out);
+
+/* ---- headroom detector while climbing past the checkpoint (owner 2026-12-14, candidates measured in the S2a harness) ----
+ * Evaluated every tick on the trailing window of the ramp for each zone; the climb ends at the first zone that reports gone and
+ * the mean reading there becomes T_test. kind HOLD_EST: u_hold_est = mean(u_delivered) - r / k'_ramp (r = LS slope of the window,
+ * k' the ramp's own k' from the checkpoint) >= hold_duty; SAT_DUTY: mean commanded duty over the window >= sat_duty;
+ * RATE_SHORT: mean commanded duty >= sat_duty AND the measured rate r < rate_frac x the commanded ramp rate. HOLD_EST without a
+ * valid k' (and RATE_SHORT without a commanded rate) degrades to SAT_DUTY. NaN inputs fail closed (gone). */
+typedef enum { AAZ_HR_HOLD_EST = 0, AAZ_HR_SAT_DUTY = 1, AAZ_HR_RATE_SHORT = 2 } aaz_hr_kind_t;
+typedef struct { aaz_hr_kind_t kind; double hold_duty, sat_duty, rate_frac; } aaz_hr_cfg_t;
+bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double *u_deliv, const double *u_cmd, int n, double dt_s,
+                       double kprime, double rate_cmd_c_s, double *metric_out);
 
 /* ---- tangent L at the cold start ---- */
 /* temp[j] after a duty step at index 0 (the baseline is baseline_c), LS slope over `win` samples; the tangent through the
