@@ -922,11 +922,15 @@ bool zones_current_sweep_is_active(void)
 static bool s_stub_set_model_result = false;
 static int s_stub_set_model_call_count = 0;
 static bool s_stub_atomic_reject = false; /* F1: combined model+gains setter refuses */
+static float s_stub_set_model_last_k = 0.0f, s_stub_set_model_last_tau = 0.0f, s_stub_set_model_last_dead = 0.0f;
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
     s_stub_set_model_call_count++;
     s_zones_write_total++;
-    (void)zone_index; (void)k_dc; (void)tau_s; (void)dead_time_s;
+    s_stub_set_model_last_k = k_dc;
+    s_stub_set_model_last_tau = tau_s;
+    s_stub_set_model_last_dead = dead_time_s;
+    (void)zone_index;
     return s_stub_set_model_result;
 }
 
@@ -3241,6 +3245,214 @@ static void test_relay_run_guard1_large_hysteresis_scenario_does_not_trip(void)
 
     TEST_CHECK(!s_at.guard_state.is_tripped,
                "a healthy large-hysteresis cycle must not trip guard 1 for spending half its time cooling");
+}
+
+// ---------------------------------------------------------------------------
+// C2: relay Accept writes a plant model derived from the DELIVERED relay cycles.
+// ---------------------------------------------------------------------------
+
+static bool s_stub_claim_busy; /* defined with its initializer near the end of this file */
+
+// Starts a relay run (state RELAY_APPROACH, so T0 is captured by the real approach code) on zone 0.
+static void start_relay_approach_run(float max_temp_c, float setpoint_c)
+{
+    static MAX31856BusClass bus;
+    static SafetyLinkClass safety;
+    memset(&s_at, 0, sizeof(s_at));
+    memset(&bus, 0, sizeof(bus));
+    memset(&safety, 0, sizeof(safety));
+    bus.initialized = true;
+    s_at.thermo_bus = &bus;
+    s_at.safety = &safety;
+    s_at.lock = xSemaphoreCreateMutex();
+    TEST_CHECK(s_at.lock != NULL, "test setup: lock must be creatable");
+    s_stub_max_temp_c = max_temp_c;
+    s_stub_min_temp_c = 0.0f;
+    s_stub_ch0_ok = true;
+    s_stub_ch0_cj_c = 25.0f;
+    char errbuf[96] = {0};
+    TEST_CHECK(autotune_engine_run_relay(0, setpoint_c, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf)),
+               "test setup: relay run must start");
+}
+
+// Closed loop through the real tick: a FOPDT plant (K degC per FULL delivered duty, tau, dead time) driven by the
+// relay state the engine actually applied that tick (s_at.duty > 0), not the commanded branch duty.
+static void run_relay_fopdt_plant(double k, double tau_s, int dead_ticks, double amb_c, double start_c, int max_ticks)
+{
+    static double hist[20000];
+    TEST_CHECK(max_ticks + dead_ticks <= (int)(sizeof(hist) / sizeof(hist[0])), "test bug: hist[] too small");
+    for (int i = 0; i < dead_ticks; i++) hist[i] = 0.0;
+    double temp = start_c;
+    for (int i = 0; i < max_ticks; i++) {
+        bool other_zone_active_hint = any_other_zone_profile_active(s_at.zone_index);
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        if (!state_is_running(s_at.state)) {
+            xSemaphoreGive(s_at.lock);
+            break;
+        }
+        g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * 1000u); /* 1 s per tick, so elapsed_s and the trace sampler run */
+        s_stub_ch0_temp_c = (float)temp;
+        s_at.other_zone_profile_active_hint = other_zone_active_hint;
+        autotune_engine_tick_locked();
+        hist[dead_ticks + i] = (s_at.duty > 0.0f) ? 1.0 : 0.0;
+        xSemaphoreGive(s_at.lock);
+        temp += (amb_c + k * hist[i] - temp) / tau_s;
+    }
+    g_test_stub_tick = 0; /* the rest of this file relies on the frozen clock */
+}
+
+static void relay_model_test_reset_stubs(void)
+{
+    s_stub_set_pid_result = true;
+    s_stub_set_model_result = true;
+    s_stub_atomic_reject = false;
+    s_stub_set_pid_busy = false;
+    s_stub_claim_busy = false;
+    s_stub_set_model_call_count = 0;
+    s_stub_set_model_last_k = s_stub_set_model_last_tau = s_stub_set_model_last_dead = 0.0f;
+    s_stub_set_model_fit_context_call_count = 0;
+    s_stub_set_autotune_baseline_k_dc_call_count = 0;
+    s_stub_set_coupling_diag_k_dc_call_count = 0;
+    s_c1_model_source[0] = ZONE_MODEL_SOURCE_EFFECTIVE;
+}
+
+static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes(void)
+{
+    TEST_SECTION("C2 relay: a cold start through the real tick loop -> 5+ closed cycles, relay_model_ok, Accept writes an "
+                 "ISOLATED model from the DELIVERED duty plus the step path's paired writes; begin_run resets the ring");
+    relay_model_test_reset_stubs();
+    start_relay_approach_run(/*max_temp_c=*/500.0f, /*setpoint_c=*/60.0f);
+    run_relay_fopdt_plant(/*k=*/100.0, /*tau=*/1200.0, /*dead_ticks=*/120, /*amb=*/25.0, /*start=*/25.0, /*max=*/19000);
+
+    if (s_at.state != AUTOTUNE_ENGINE_DONE) {
+        printf("  diag: state=%d abort='%s' seen=%u closed=%u elapsed=%us temp=%.1f\n", (int)s_at.state, s_at.abort_reason,
+               (unsigned)s_at.relay_cycles_seen, (unsigned)s_at.relay_cycles_closed, (unsigned)s_at.elapsed_s, (double)s_at.actual_c);
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the run reached DONE");
+    TEST_CHECK(s_at.relay_t0_captured && fabsf(s_at.relay_t0_c - 25.0f) < 0.01f, "T0 is the first approach reading");
+    TEST_CHECK(!s_at.relay_model_warm, "a 25 C start is below the 40 C cut -- not warm");
+    TEST_CHECK(s_at.relay_cycles_closed >= 5u, "at least 5 whole cycles closed (the first is dropped)");
+    TEST_CHECK(s_at.relay_model_ok, "relay_model_ok set from the last 4 whole cycles");
+    if (!s_at.relay_model_ok) printf("  note: %s\n", s_at.relay_model_note);
+    {
+        const unsigned slot = (s_at.relay_cycles_closed - 1u) % 4u;
+        TEST_CHECK(s_at.relay_ring.delta[slot] > 0.05f && s_at.relay_ring.delta[slot] < 0.95f, "ring holds the closed cycle's high-branch fraction");
+        TEST_CHECK(s_at.relay_ring.u_hi[slot] > s_at.relay_ring.u_lo[slot], "ring holds delivered branch means (high above low)");
+    }
+    printf("  relay engine model: K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
+           (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
+    TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05,
+                    "K matches the plant's gain per DELIVERED duty (summing the commanded branch duty would miss it: the heater floor drops the low branch)");
+    TEST_CHECK(s_at.relay_fopdt.tau_s > 0.0f && s_at.relay_fopdt.dead_time_s > 0.0f, "tau and L positive");
+
+    {
+        autotune_engine_status_t st;
+        autotune_engine_get_status(&st);
+        TEST_CHECK(st.relay_model_ok && !st.relay_model_needs_confirm, "status: model ok, no confirmation needed for a cold start");
+        TEST_CHECK_NEAR(st.relay_t0_c, 25.0, 0.01, "status: relay_t0_c");
+    }
+    TEST_CHECK(autotune_engine_accept(NULL, NULL), "relay accept succeeds");
+    TEST_CHECK(s_stub_set_model_call_count == 1, "the model was written");
+    TEST_CHECK(s_c1_model_source[0] == ZONE_MODEL_SOURCE_ISOLATED, "the model is written as ISOLATED");
+    TEST_CHECK_NEAR(s_stub_set_model_last_k, s_at.relay_fopdt.k_gain_c_per_duty, 1e-3, "the setter got the relay K");
+    TEST_CHECK(s_stub_set_model_fit_context_call_count == 1 && s_stub_set_autotune_baseline_k_dc_call_count == 1 &&
+                   s_stub_set_coupling_diag_k_dc_call_count == 1,
+               "H4: fit context, adaptive baseline K and coupling diag K are written with the model");
+    TEST_CHECK_NEAR(s_stub_set_model_fit_context_ambient_c, 25.0, 0.01, "fit-context reference temperature is T0 for a cold start");
+    TEST_CHECK(s_stub_set_model_fit_context_temp_c > 25.5f, "fit-context temperature is the cycle-mean temperature");
+    TEST_CHECK_NEAR(s_stub_set_autotune_baseline_k_dc_value, s_at.relay_fopdt.k_gain_c_per_duty, 1e-3, "baseline K = the model K");
+
+    /* begin_run resets the ring (a fresh run must not see the last run's cycles) */
+    s_at.relay_cycles_closed = 7u;
+    s_at.relay_ring.t_c[0] = 123.0f;
+    char errbuf[96] = {0};
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf)),
+               "a new relay run starts");
+    TEST_CHECK(s_at.relay_cycles_closed == 0u && s_at.relay_ring.t_c[0] == 0.0f && !s_at.relay_model_ok &&
+                   !s_at.relay_t0_captured && s_at.relay_n_hi == 0u,
+               "begin_run resets the cycle ring, counters and model flags");
+    relay_model_test_reset_stubs();
+}
+
+static void test_relay_run_warm_start_needs_the_override_to_save_the_model(void)
+{
+    TEST_SECTION("C2 relay (owner 2026-12-13): a start at or above 40 C derives a model but Accept saves it only with "
+                 "save_warm_model; the K reference is then the cold-junction ambient; the status says why");
+    relay_model_test_reset_stubs();
+    start_relay_approach_run(500.0f, 60.0f);
+    run_relay_fopdt_plant(100.0, 1200.0, 120, 25.0, /*start=*/63.0, 19000);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the warm run reached DONE");
+    TEST_CHECK(s_at.relay_model_warm, "a 63 C start is warm");
+    if (!s_at.relay_model_ok) printf("  note: %s\n", s_at.relay_model_note);
+    TEST_CHECK(s_at.relay_model_ok, "a model was still derived (with the ambient reference)");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.baseline_c, 25.0, 0.01, "the K reference is the cold-junction ambient, not the 63 C start");
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    TEST_CHECK(st.relay_model_ok && st.relay_model_needs_confirm, "status: model derived and needs confirmation");
+    TEST_CHECK_NEAR(st.relay_t0_c, 63.0, 0.01, "status: relay_t0_c is the warm start");
+    TEST_CHECK(strstr(st.relay_model_note, "63") != NULL && strstr(st.relay_model_note, "40") != NULL &&
+                   strstr(st.relay_model_note, "not saved unless confirmed") != NULL,
+               "status note names the start temperature, the cut and the confirmation");
+    TEST_CHECK(autotune_engine_accept(NULL, NULL), "accept without the override succeeds (gains)");
+    TEST_CHECK(s_stub_set_model_call_count == 0, "no model written without save_warm_model");
+    TEST_CHECK(s_stub_set_model_fit_context_call_count == 0 && s_stub_set_autotune_baseline_k_dc_call_count == 0 &&
+                   s_stub_set_coupling_diag_k_dc_call_count == 0,
+               "and none of the paired writes either");
+    s_at.state = AUTOTUNE_ENGINE_DONE; /* the first accept returned the engine to IDLE; offer the same result again */
+    TEST_CHECK(autotune_engine_accept(&(autotune_accept_opts_t){.save_warm_model = true}, NULL), "accept with the override succeeds");
+    TEST_CHECK(s_stub_set_model_call_count == 1 && s_c1_model_source[0] == ZONE_MODEL_SOURCE_ISOLATED, "the model is written, ISOLATED");
+    TEST_CHECK(s_stub_set_model_fit_context_call_count == 1 && s_stub_set_autotune_baseline_k_dc_call_count == 1 &&
+                   s_stub_set_coupling_diag_k_dc_call_count == 1,
+               "with the paired writes");
+    TEST_CHECK_NEAR(s_stub_set_model_fit_context_ambient_c, 25.0, 0.01, "fit-context reference is the ambient");
+    relay_model_test_reset_stubs();
+}
+
+static void relay_model_test_arm_done(bool warm)
+{
+    static MAX31856BusClass bus;
+    static SafetyLinkClass safety;
+    memset(&s_at, 0, sizeof(s_at));
+    memset(&bus, 0, sizeof(bus));
+    memset(&safety, 0, sizeof(safety));
+    s_at.lock = xSemaphoreCreateMutex();
+    s_at.state = AUTOTUNE_ENGINE_DONE;
+    s_at.method = AUTOTUNE_METHOD_RELAY;
+    s_at.zone_index = 0;
+    s_at.relay.valid = true;
+    s_at.relay_model_ok = true;
+    s_at.relay_model_warm = warm;
+    s_at.relay_fopdt = (fopdt_model_t){.k_gain_c_per_duty = 80.0f, .tau_s = 900.0f, .dead_time_s = 90.0f,
+                                       .baseline_c = 25.0f, .final_c = 60.0f, .valid = true};
+    relay_model_test_reset_stubs();
+}
+
+static void test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry(void)
+{
+    TEST_SECTION("C2 relay Accept: a model the zones store REJECTS still lands the gains (gains-only retry, no paired "
+                 "writes); BUSY is refused with no retry; a warm override flag is ignored for a cold result");
+    relay_model_test_arm_done(false);
+    s_stub_atomic_reject = true;
+    int pid_calls_before = s_fake_set_pid_call_count;
+    TEST_CHECK(autotune_engine_accept(NULL, NULL), "accept still succeeds when the model is rejected");
+    TEST_CHECK(s_fake_set_pid_call_count > pid_calls_before, "the gains were written by the retry");
+    TEST_CHECK(s_stub_set_model_call_count == 0, "no model landed");
+    TEST_CHECK(s_stub_set_model_fit_context_call_count == 0 && s_stub_set_autotune_baseline_k_dc_call_count == 0 &&
+                   s_stub_set_coupling_diag_k_dc_call_count == 0,
+               "no paired write for a model that did not land");
+
+    relay_model_test_arm_done(false);
+    s_stub_set_pid_busy = true;
+    pid_calls_before = s_fake_set_pid_call_count;
+    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "BUSY refuses the accept");
+    TEST_CHECK(s_fake_set_pid_call_count == pid_calls_before, "BUSY is not retried gains-only");
+    s_stub_set_pid_busy = false;
+
+    relay_model_test_arm_done(false);
+    TEST_CHECK(autotune_engine_accept(&(autotune_accept_opts_t){.save_warm_model = true}, NULL), "accept ok");
+    TEST_CHECK(s_stub_set_model_call_count == 1, "a cold result saves the model with or without the flag");
+    relay_model_test_reset_stubs();
 }
 
 // ---------------------------------------------------------------------------
@@ -7855,6 +8067,9 @@ void run_test_autotune_engine_prestart(void)
     test_relay_run_healthy_limit_cycle_does_not_spuriously_trip();
     test_relay_run_guard2_downswing_scenario_does_not_trip();
     test_relay_run_guard1_large_hysteresis_scenario_does_not_trip();
+    test_relay_run_cold_start_accept_writes_isolated_model_with_paired_writes();
+    test_relay_run_warm_start_needs_the_override_to_save_the_model();
+    test_relay_accept_model_rejection_keeps_gains_and_busy_does_not_retry();
 
     // Ownership tests (TODO.md 6A.6) -- order-independent relative to the
     // guard tests above (each calls start_stepping_run(), which re-zeroes

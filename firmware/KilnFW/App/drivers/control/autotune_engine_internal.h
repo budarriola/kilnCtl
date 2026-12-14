@@ -677,12 +677,15 @@ typedef struct {
     /* C2: what a relay Accept needs to also write a plant model. Per-tick sums close into a ring
      * of the last 4 whole cycles' mean temperature/duty at each on->off edge. */
     bool     relay_t0_captured;     /* first valid approach tick seen */
-    float    relay_t0_c;            /* start temperature, NAN unless the start looked rested (near ambient) */
-    float    relay_sum_t, relay_sum_u;
-    uint32_t relay_sum_n;
+    float    relay_t0_c;            /* start temperature T0: the first valid approach reading */
+    float    relay_amb_c;           /* cold-junction ambient at that tick (zero-duty reference if T0 is warm) */
+    float    relay_sum_t, relay_sum_u;   /* per-tick sums over the open cycle: temperature, DELIVERED duty */
+    float    relay_sum_hi, relay_sum_lo; /* delivered duty summed over the high / low branch ticks */
+    uint32_t relay_sum_n, relay_n_hi, relay_n_lo;
     uint16_t relay_cycles_closed;   /* whole cycles closed so far (ring holds the last 4) */
-    float    relay_cyc_t[4], relay_cyc_u[4];
-    bool     relay_model_ok;        /* relay_fopdt below is a usable model */
+    relay_cycle_means_t relay_ring; /* last 4 closed cycles, slot = closed % 4 (not oldest-first) */
+    bool     relay_model_ok;        /* relay_fopdt below is a usable model (saved by default only if !warm) */
+    bool     relay_model_warm;      /* T0 >= AUTOTUNE_RELAY_MODEL_MAX_START_C: saved only with the override */
     fopdt_model_t relay_fopdt;
     char     relay_model_note[72];  /* why no model, or empty */
 

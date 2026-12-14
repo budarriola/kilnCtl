@@ -112,8 +112,8 @@ static void test_ki_baseline_survives_reboot_not_relatched_from_grown_ki(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately not SIMC-consistent -- guarantees a genuine SIMC
-                                    // recompute and a fresh baseline latch this run
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately off the accepted-rule ratio -- guarantees a genuine rescaled
+                                    // write and a fresh baseline latch this run
 
     feed_settled_dwell(0, 22.0f + 10.5f * 0.30f, 22.0f, 0.30f, SETTLE_TICKS, DT_S);
     feed_settled_dwell(0, 22.0f + 10.5f * 0.50f, 22.0f, 0.50f, SETTLE_TICKS, DT_S);
@@ -356,7 +356,7 @@ static void test_halt_path_run_end_does_not_reenter_worker(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT SIMC-consistent, so this run's recompute
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT what the rescale of an accepted rule gives, so this run
                                     // is guaranteed to write a genuinely different Ki and latch
                                     // a fresh baseline -- see test_model_refine_relatches_ki_
                                     // baseline_to_fresh_simc_ki() below for the same recipe.
@@ -406,8 +406,8 @@ static void test_model_refine_relatches_ki_baseline_to_fresh_simc_ki(void)
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 120.0f;
     s_fake_zone_cfg[0].dead_time_s = 15.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT SIMC-consistent with k_dc/tau/dead_time, so this run's
-                                    // recompute is guaranteed to write a genuinely different Ki
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately NOT what the rescale of an accepted rule gives, so this run's
+                                    // rescale is guaranteed to write a genuinely different Ki
 
     TEST_CHECK(!adaptive_tune_zones[0].ki_baseline_valid, "setup: zone starts with no baseline latched at all");
 
@@ -425,7 +425,7 @@ static void test_model_refine_relatches_ki_baseline_to_fresh_simc_ki(void)
 
     TEST_CHECK(adaptive_tune_zones[0].has_applied, "setup: the model refine must genuinely apply this run");
     float fresh_ki = s_fake_zone_cfg[0].ki;
-    TEST_CHECK(fabsf(fresh_ki - 0.01f) > 1e-6f, "setup: the SIMC recompute must have genuinely rewritten Ki");
+    TEST_CHECK(fabsf(fresh_ki - 0.01f) > 1e-6f, "setup: the C2 gain rescale must have genuinely rewritten Ki");
 
     TEST_CHECK(adaptive_tune_zones[0].ki_baseline_valid,
                "Q4: the model refine must latch a baseline even though adaptive_tune_refine_ki_locked() never ran this "
@@ -497,7 +497,7 @@ static void test_ki_diagnosis_never_ratchets_with_fuzzy_and_adaptive_tune_concur
     s_fake_zone_cfg[0].k_dc = 10.0f;
     s_fake_zone_cfg[0].tau_s = 200.0f;
     s_fake_zone_cfg[0].dead_time_s = 20.0f;
-    s_fake_zone_cfg[0].ki = 0.01f; // deliberately not SIMC-consistent -- guarantees the SIMC refine
+    s_fake_zone_cfg[0].ki = 0.01f; // deliberately off the accepted-rule ratio -- guarantees the rescaling refine
                                     // genuinely fires and writes a different Ki at least once
 
     float initial_ki = s_fake_zone_cfg[0].ki;

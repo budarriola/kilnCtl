@@ -489,6 +489,11 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
     autotune_method_t method = s_at.method;
     autotune_gains_t g = s_at.proposed_gains;
     fopdt_model_t m = s_at.model;
+    /* M1: the relay model is read under the same lock hold as g and m; s_at is never read for it after
+     * the give below (a new run can already be starting by then). */
+    const bool relay_model_ok = (method == AUTOTUNE_METHOD_RELAY) && s_at.relay_model_ok;
+    const bool relay_model_warm = s_at.relay_model_warm;
+    const fopdt_model_t relay_fopdt = s_at.relay_fopdt;
     /* Captured here, under the same lock as everything else above, for the
      * tuning-quality record written below -- see zones_config_set_tuning_
      * quality()'s own comment (zones_http.h) for why this belongs alongside
@@ -546,7 +551,8 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
     /* Fix-review F1/F3: a step-method Accept writes model + gains as ONE atomic zones_config
      * section (single claim check; the adaptive run-end apply uses the same setter and its
      * plan-time stale check lives inside that section, so neither can interleave with the other).
-     * A relay Accept has no model to write and stays gains-only. */
+     * A relay Accept writes the same way when the run produced a model that may be saved (below), and
+     * is gains-only otherwise. */
     /* ELEMENT_AGING C6: remember whether this zone had a plant model BEFORE this Accept, for the
      * first-model auto opt-in below. */
     bool had_model_before = false;
@@ -554,16 +560,30 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
         float pk = 0.0f, pt = 0.0f, pd = 0.0f;
         had_model_before = zones_config_get_model(zone, &pk, &pt, &pd) && pk > 0.0f;
     }
-    /* C2: a relay Accept writes a model too when the run produced a trustworthy one. */
-    const bool relay_model_ok = (method == AUTOTUNE_METHOD_RELAY) && s_at.relay_model_ok;
-    if (relay_model_ok) {
-        m = s_at.relay_fopdt;
+    /* C2 (owner 2026-12-13): a relay Accept writes a model too when the run produced one and the kiln
+     * started cold (T0 < AUTOTUNE_RELAY_MODEL_MAX_START_C); a warm start needs save_warm_model. Every
+     * other refusal (drift, KN, L, bounds) already left relay_model_ok false. */
+    const bool relay_write_model = relay_model_ok && (!relay_model_warm || effective_opts.save_warm_model);
+    if (relay_write_model) {
+        m = relay_fopdt;
     }
-    zones_set_result_t pid_result =
-        (method == AUTOTUNE_METHOD_RELAY && !relay_model_ok)
-            ? zones_config_set_pid_checked(zone, g.kp, g.ki, g.kd)
-            : zones_config_set_model_and_pid_checked(zone, m.k_gain_c_per_duty, m.tau_s, m.dead_time_s, g.kp, g.ki,
-                                                     g.kd, NULL, ZONE_MODEL_SOURCE_ISOLATED /* C1: single-zone step fit */);
+    bool model_written = false; /* the plant model landed together with the gains */
+    zones_set_result_t pid_result;
+    if (method == AUTOTUNE_METHOD_RELAY && !relay_write_model) {
+        pid_result = zones_config_set_pid_checked(zone, g.kp, g.ki, g.kd);
+    } else {
+        pid_result = zones_config_set_model_and_pid_checked(zone, m.k_gain_c_per_duty, m.tau_s, m.dead_time_s, g.kp,
+                                                            g.ki, g.kd, NULL,
+                                                            ZONE_MODEL_SOURCE_ISOLATED /* C1: single-zone fit */);
+        if (pid_result == ZONES_SET_REJECTED && method == AUTOTUNE_METHOD_RELAY) {
+            /* M2: the model was refused (bounds); the gains must not be lost with it. Not retried on BUSY:
+             * a busy refusal means writes are refused altogether. */
+            ESP_LOGW(AT_TAG, "autotune zone %u: relay model rejected by the zones store -- writing gains only", zone);
+            pid_result = zones_config_set_pid_checked(zone, g.kp, g.ki, g.kd);
+        } else {
+            model_written = (pid_result == ZONES_SET_OK);
+        }
+    }
     if (pid_result != ZONES_SET_OK) {
         autotune_engine_release_zone_for_external_write(zone);
         if (pid_result == ZONES_SET_BUSY_RUNNING && out != NULL) {
@@ -615,12 +635,29 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
     if (method == AUTOTUNE_METHOD_RELAY) {
         /* A relay test measures ONE point of the frequency response: the gain
          * and period at which the loop's phase is -180 degrees. It does not
-         * measure K, tau or L from (Ku, Tu) alone. C2: when the run also
-         * recorded whole-cycle mean temperature/duty from a rested start at
-         * quasi-steady state, K comes from those and tau/L are matched at the
-         * ultimate point (pid_autotune_fopdt_from_relay_cycles()); that model
-         * was written above with the gains. Otherwise only the gains were
-         * written and any earlier step-test model is left untouched. */
+         * measure K, tau or L from (Ku, Tu) alone. C2: K comes from the whole-cycle
+         * means of the DELIVERED duty at quasi-steady state, tau/L are matched at the
+         * ultimate point (pid_autotune_fopdt_from_relay_cycles()); that model was written
+         * above with the gains when the start was cold (or the warm override was given).
+         * Otherwise only the gains were written and any earlier model is left untouched.
+         *
+         * The step path's paired writes follow the model, so the zone's records agree
+         * (reset-one-side bug class): fit context, adaptive baseline K and coupling
+         * diagonal K. Not tuning quality (no settling evidence) and not the C6 adaptive
+         * auto-enable: owner rule 2026-12-13 ties that to a STEP model, so a relay-run
+         * first model leaves adaptive tune as it was. */
+        if (model_written) {
+            if (!zones_config_set_model_fit_context(zone, m.final_c, m.baseline_c)) {
+                ESP_LOGW(AT_TAG, "autotune zone %u: relay model persisted but its fit context was rejected", zone);
+            }
+            if (!zones_config_set_autotune_baseline_k_dc(zone, m.k_gain_c_per_duty)) {
+                ESP_LOGW(AT_TAG, "autotune zone %u: relay model persisted but its adaptive baseline K was rejected",
+                         zone);
+            }
+            if (!zones_config_set_coupling_diag_k_dc(zone, m.k_gain_c_per_duty)) {
+                ESP_LOGW(AT_TAG, "autotune zone %u: relay model persisted but coupling_diag_k_dc was rejected", zone);
+            }
+        }
         xSemaphoreTake(s_at.lock, portMAX_DELAY);
         /* AUDIT_CONTROL_EXECUTOR MED-4: only finish what this accept still owns. A start on another
          * zone during the unlocked setter window has replaced the state; leave it alone. */
@@ -630,7 +667,7 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
         }
         xSemaphoreGive(s_at.lock);
         ESP_LOGI(AT_TAG, "autotune zone %u: relay-test gains accepted (%s)", zone,
-                 relay_model_ok ? "plant model written too" : "no plant model written; any earlier model untouched");
+                 model_written ? "plant model written too" : "no plant model written; any earlier model untouched");
         if (adopt_ceiling && out) out->adoption = AUTOTUNE_CEILING_SKIPPED_RELAY_METHOD;
         autotune_engine_release_zone_for_external_write(zone);
         return true;
@@ -688,9 +725,9 @@ bool autotune_engine_accept(const autotune_accept_opts_t *opts, autotune_accept_
          * `else` branch): that call already re-latches the Ki-diagnosis side
          * of this same "a fresh autotune result landed" contract every time
          * gains are accepted; this call re-latches the K_dc side every time a
-         * MODEL is accepted (a strict subset -- relay-method runs write gains
-         * but no model, see this function's own comment above, so they
-         * correctly clear Ki's baseline without touching this one). Letting
+         * MODEL is accepted (a strict subset -- a relay-method run that wrote
+         * gains only leaves this baseline alone; one that wrote a model
+         * re-anchors it in the relay branch above). Letting
          * only one of the two re-anchor would leave the other comparing
          * future refinements against a now-stale reference from before this
          * autotune -- exactly the "reset one side of a pair" bug class this

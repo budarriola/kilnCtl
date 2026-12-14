@@ -222,6 +222,9 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
     // C2: keep the accepted tuning rule. Kp goes as 1/K under every rule and Ti/Td are
     // unchanged, so Kp, Ki = Kp/Ti and Kd = Kp*Td all scale by r = k_old / k_blended.
     // tau_s/dead_time_s are carried over UNCHANGED (dwell data cannot inform dynamics).
+    // M5: the gains are read ONCE; the same values are the rescale input and the stale-prior snapshot
+    // handed to the setter, so an Accept landing after this read is caught by its STALE_PRIOR check
+    // instead of being rescaled from one read and compared against another.
     float cur_kp = 0.0f, cur_ki = 0.0f, cur_kd = 0.0f;
     if (!zones_config_get_pid(zi, &cur_kp, &cur_ki, &cur_kd)) {
         adaptive_tune_set_refusal(z, "current PID gains unreadable; cannot rescale them");
@@ -239,16 +242,13 @@ bool adaptive_tune_plan_zone_locked(uint8_t zi, uint8_t profile_id, adaptive_tun
     }
 
     // U1: snapshot exactly what is about to be overwritten -- the PRE-change
-    // Kp/Ki/Kd (fetched fresh; nothing above this point has read them yet),
+    // Kp/Ki/Kd (the single read made for the rescale above),
     // the prior K_dc/tau/dead_time already in hand as k_dc/tau_s/dead_time_s,
     // and the current ki_baseline state (still whatever it was before THIS
     // call's own re-latch below) -- see adaptive_tune_capture_revert_
     // locked()'s own comment for why this exact instant is the right one.
-    float prior_kp = 0.0f, prior_ki = 0.0f, prior_kd = 0.0f;
-    zones_config_get_pid(zi, &prior_kp, &prior_ki, &prior_kd); // best-effort -- an unreadable prior PID
-                                                                // just leaves the revert snapshot at 0s,
-                                                                // no worse than not having one
-    const bool have_prior = zones_config_get_pid(zi, &prior_kp, &prior_ki, &prior_kd);
+    const float prior_kp = cur_kp, prior_ki = cur_ki, prior_kd = cur_kd; // the read above (it succeeded)
+    const bool have_prior = true;
     adaptive_tune_capture_revert_locked(z, prior_kp, prior_ki, prior_kd, k_dc, tau_s, dead_time_s);
     // C1: a revert restores the prior model, so it must restore the prior provenance with it.
     uint8_t prior_source = ZONE_MODEL_SOURCE_ISOLATED;
@@ -388,7 +388,7 @@ bool adaptive_tune_commit_zone_locked(uint8_t zi, const adaptive_tune_zone_plan_
     z->last_applied_unix_s = (uint32_t)time(NULL);
 
     // Q4: re-latch the Ki-diagnosis baseline (adaptive_tune_ki.c) to the Ki
-    // this SIMC recompute just wrote -- see adaptive_tune_refine_ki_locked()'s own
+    // this k_old/k_new gain rescale just wrote -- see adaptive_tune_refine_ki_locked()'s own
     // comment on ki_baseline for the full "which layer is the more
     // authoritative reference" reasoning. This is the ONLY setter this
     // module writes gains.ki through, so this is the one place a fresh SIMC

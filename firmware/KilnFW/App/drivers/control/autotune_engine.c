@@ -756,12 +756,15 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             }
         }
     } else if (s_at.state == AUTOTUNE_ENGINE_RELAY_APPROACH) {
-        /* C2: the first valid reading is the run's start temperature; it only counts as "rested" when
-         * it sits near ambient (the relay path has no settling phase to prove it any other way). */
+        /* C2: the first valid reading is the run's start temperature T0. The relay path has no settling
+         * phase to prove the kiln rested, so the owner rule (2026-12-13) is a fixed cut: below
+         * AUTOTUNE_RELAY_MODEL_MAX_START_C the model is saved by default (K referenced to T0); at or above
+         * it only with the explicit override (K then referenced to the cold-junction ambient). */
         if (!s_at.relay_t0_captured && s_at.actual_valid) {
-            const float amb = isnan(cj_c) ? AUTOTUNE_FALLBACK_AMBIENT_C : cj_c;
             s_at.relay_t0_captured = true;
-            s_at.relay_t0_c = (fabsf(s_at.actual_c - amb) <= AUTOTUNE_RELAY_T0_AMBIENT_TOL_C) ? s_at.actual_c : NAN;
+            s_at.relay_t0_c = s_at.actual_c;
+            s_at.relay_amb_c = isnan(cj_c) ? AUTOTUNE_FALLBACK_AMBIENT_C : cj_c;
+            s_at.relay_model_warm = s_at.actual_c >= AUTOTUNE_RELAY_MODEL_MAX_START_C;
         }
         /* Nothing is recorded here. The kiln is climbing (or falling) to
          * the setpoint under the relay's high (or low) branch, and that
@@ -803,19 +806,39 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.relay_cycles_seen++;
             if (s_at.relay_sum_n > 0u) { /* C2: close the whole cycle that just ended */
                 const unsigned slot = s_at.relay_cycles_closed % 4u;
-                s_at.relay_cyc_t[slot] = s_at.relay_sum_t / (float)s_at.relay_sum_n;
-                s_at.relay_cyc_u[slot] = s_at.relay_sum_u / (float)s_at.relay_sum_n;
+                const float n = (float)s_at.relay_sum_n;
+                s_at.relay_ring.t_c[slot] = s_at.relay_sum_t / n;
+                s_at.relay_ring.duty[slot] = s_at.relay_sum_u / n;
+                /* A branch with no tick in the cycle contributes its mean as 0; delta then makes that
+                 * degenerate case fail the helper's F1 test rather than invent a swing. */
+                s_at.relay_ring.u_hi[slot] = s_at.relay_n_hi ? s_at.relay_sum_hi / (float)s_at.relay_n_hi : 0.0f;
+                s_at.relay_ring.u_lo[slot] = s_at.relay_n_lo ? s_at.relay_sum_lo / (float)s_at.relay_n_lo : 0.0f;
+                s_at.relay_ring.delta[slot] = (float)s_at.relay_n_hi / n;
                 s_at.relay_cycles_closed++;
             }
             s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
-            s_at.relay_sum_n = 0u;
+            s_at.relay_sum_hi = s_at.relay_sum_lo = 0.0f;
+            s_at.relay_sum_n = s_at.relay_n_hi = s_at.relay_n_lo = 0u;
             ESP_LOGI(AT_TAG, "autotune zone %u: relay cycle %u of %u complete", s_at.zone_index,
                      (unsigned)s_at.relay_cycles_seen, (unsigned)AUTOTUNE_RELAY_TARGET_CYCLES);
         }
 
-        if (s_at.actual_valid) { /* C2: per-tick sums for the whole-cycle means (branch duty, not PWM state) */
+        if (s_at.actual_valid) {
+            /* C2: per-tick sums for the whole-cycle means. The duty summed is what the heater ACTUALLY
+             * received (the relay state autotune_apply_relay() was handed: 0 or 1), not the commanded
+             * branch duty -- heater_output's minimum-on floor turns the 0.15 low branch into 0, so the
+             * commanded value would overstate the delivered mean. Branch means and the high-branch time
+             * fraction feed the describing function of the delivered square wave. */
+            const float delivered = want_relay_on ? 1.0f : 0.0f;
             s_at.relay_sum_t += s_at.actual_c;
-            s_at.relay_sum_u += want_duty;
+            s_at.relay_sum_u += delivered;
+            if (s_at.relay_on) {
+                s_at.relay_sum_hi += delivered;
+                s_at.relay_n_hi++;
+            } else {
+                s_at.relay_sum_lo += delivered;
+                s_at.relay_n_lo++;
+            }
             s_at.relay_sum_n++;
         }
 
@@ -1492,12 +1515,14 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.relay_cycles_seen = 0;
     s_at.relay_t0_captured = false;
     s_at.relay_t0_c = NAN;
+    s_at.relay_amb_c = NAN;
     s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
-    s_at.relay_sum_n = 0u;
+    s_at.relay_sum_hi = s_at.relay_sum_lo = 0.0f;
+    s_at.relay_sum_n = s_at.relay_n_hi = s_at.relay_n_lo = 0u;
     s_at.relay_cycles_closed = 0u;
-    memset(s_at.relay_cyc_t, 0, sizeof(s_at.relay_cyc_t));
-    memset(s_at.relay_cyc_u, 0, sizeof(s_at.relay_cyc_u));
+    memset(&s_at.relay_ring, 0, sizeof(s_at.relay_ring));
     s_at.relay_model_ok = false;
+    s_at.relay_model_warm = false;
     s_at.relay_fopdt = (fopdt_model_t){0};
     s_at.relay_model_note[0] = '\0';
     /* And the gains those results produce, for the same reason one step
@@ -1827,6 +1852,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->relay_hysteresis_c = s_at.relay_h;
     out->relay_cycles_seen = s_at.relay_cycles_seen;
     out->relay_cycles_target = AUTOTUNE_RELAY_TARGET_CYCLES;
+    out->relay_t0_c = (s_at.method == AUTOTUNE_METHOD_RELAY && s_at.relay_t0_captured) ? s_at.relay_t0_c : NAN;
     /* Target mode's own progress, visible in every state (not just DONE) for
      * the same reason the relay fields above are: while probing/identifying
      * this is the only way a caller can show WHICH phase is running and WHY
@@ -1883,6 +1909,11 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     if (s_at.state == AUTOTUNE_ENGINE_DONE || s_at.state == AUTOTUNE_ENGINE_ABORTED) {
         out->model = s_at.model;
         out->relay = s_at.relay;
+        if (s_at.method == AUTOTUNE_METHOD_RELAY) {
+            out->relay_model_ok = s_at.relay_model_ok;
+            out->relay_model_needs_confirm = s_at.relay_model_ok && s_at.relay_model_warm;
+            memcpy(out->relay_model_note, s_at.relay_model_note, sizeof(out->relay_model_note));
+        }
         out->proposed_gains = s_at.proposed_gains;
         out->predicted_max_ramp_c_per_hr = s_at.predicted_max_ramp_c_per_hr;
         out->predicted_max_ramp_ambient_c_per_hr = s_at.predicted_max_ramp_ambient_c_per_hr;

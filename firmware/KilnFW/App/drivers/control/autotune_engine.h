@@ -99,6 +99,13 @@ typedef struct {
     float    relay_hysteresis_c;    /* h, HALF-width of the switching band */
     uint16_t relay_cycles_seen;     /* complete cycles recorded so far */
     uint16_t relay_cycles_target;   /* how many are needed before a fit is attempted */
+    /* C2 relay plant model, meaningful from DONE (and ABORTED for the note). relay_model_ok: a model was
+     * derived; relay_model_needs_confirm: T0 was >= AUTOTUNE_RELAY_MODEL_MAX_START_C, so it is saved only
+     * with save_warm_model; relay_model_note: why there is no model, or the warm-start reason. */
+    bool     relay_model_ok;
+    bool     relay_model_needs_confirm;
+    float    relay_t0_c;            /* start temperature, NAN before the first valid reading */
+    char     relay_model_note[72];
 
     /* Target-temperature step mode (autotune_engine_run_to_target()), STEP
      * method only. Meaningful in every state, not just DONE -- see
@@ -145,7 +152,8 @@ typedef struct {
      *
      * Exactly one of model.valid / relay.valid is ever true, and which one
      * depends on `method`: a step test yields a FOPDT model, a relay test
-     * yields a single frequency-response point and no model at all. See
+     * yields a single frequency-response point (model.valid stays false; C2's Accept-time
+     * plant model is the separate relay_model_* fields above). See
      * autotune_engine_accept() for why that difference reaches all the way
      * out to what gets written to NVS. */
     fopdt_model_t    model;            /* step method only */
@@ -237,8 +245,10 @@ typedef struct {
  * ten-plus minutes of a kiln oscillating at temperature, so this is a
  * deliberate floor rather than "collect as much as the budget allows". */
 #define AUTOTUNE_RELAY_TARGET_CYCLES 5u
-/* C2: a relay start counts as rested for the derived plant model only within this of ambient. */
-#define AUTOTUNE_RELAY_T0_AMBIENT_TOL_C 5.0f
+/* C2 (owner 2026-12-13): a relay Accept saves the derived plant model by default only when the kiln's start
+ * temperature T0 (first approach tick) is below this fixed value; a warmer start needs the explicit
+ * save_warm_model override, and then K is referenced to the cold-junction ambient instead of T0. */
+#define AUTOTUNE_RELAY_MODEL_MAX_START_C 40.0f
 
 /* Guard 5 trips on an absolute ceiling, and a relay test is *designed* to
  * overshoot its band -- by however much the dead time allows, which is exactly
@@ -384,6 +394,10 @@ bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms);
 typedef struct {
     bool ack_unsettled;  /* see autotune_engine_accept()'s doc comment on the three fit-confidence signals */
     bool adopt_ceiling;  /* see autotune_engine_accept()'s doc comment on ceiling adoption */
+    /* RELAY only (owner 2026-12-13): the kiln started at or above AUTOTUNE_RELAY_MODEL_MAX_START_C, so by
+     * default Accept writes gains only; true saves the relay-derived model too (K referenced to the
+     * cold-junction ambient). HTTP only -- the UART accept has no override. */
+    bool save_warm_model;
 } autotune_accept_opts_t;
 
 /* Outcome of the ceiling-adoption attempt inside autotune_engine_accept()

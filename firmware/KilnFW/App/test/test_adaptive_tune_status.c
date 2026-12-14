@@ -550,7 +550,7 @@ static void test_revert_restores_exact_prior_gains_and_ki_baseline(void)
     reset_module_state();
     adaptive_tune_zones[1].enabled = true;
     s_fake_zone_cfg[1].k_dc = 10.0f;         // prior -- true gain 15, see test_refinement_improves_...
-    s_fake_zone_cfg[1].kp = 2.0f;            // prior PID -- deliberately NOT what SIMC will compute
+    s_fake_zone_cfg[1].kp = 2.0f;            // prior PID -- deliberately NOT what the C2 rescale will compute
     s_fake_zone_cfg[1].ki = 0.03f;
     s_fake_zone_cfg[1].kd = 0.4f;
     adaptive_tune_zones[1].ki_baseline_valid = true;

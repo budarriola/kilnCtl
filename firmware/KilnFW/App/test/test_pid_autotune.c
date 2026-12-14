@@ -1025,50 +1025,206 @@ static void run_test_pid_autotune_relay(void)
     }
 }
 
-/* C2: FOPDT matched at the relay's ultimate point. A known (K, tau, L) gives Ku/Tu analytically; the helper
- * must recover tau and L from them (plus the cycle means) within 1e-4 relative. */
-static void run_test_pid_autotune_relay_cycle_model(void)
+/* ultimate frequency of a FOPDT behind a relay with hysteresis phase `phase`: w*L + atan(w*tau) = pi - phase */
+static double relay_model_test_w(double tau, double dead, double phase)
 {
     const double pi = 3.14159265358979323846;
-    const double k = 20.0, tau = 300.0, dead = 40.0, t0 = 22.0, u = 0.5;
-    /* ultimate frequency: w*L + atan(w*tau) = pi (bisection; the left side is increasing) */
     double lo = 1e-6, hi = 1.0;
     for (int i = 0; i < 200; i++) {
         double mid = 0.5 * (lo + hi);
-        if (mid * dead + atan(mid * tau) < pi) lo = mid; else hi = mid;
+        if (mid * dead + atan(mid * tau) < pi - phase) lo = mid; else hi = mid;
     }
-    const double w = 0.5 * (lo + hi);
-    const float ku = (float)(sqrt(1.0 + w * tau * w * tau) / k);
-    const float tu = (float)(2.0 * pi / w);
-    const float means_t[4] = {(float)(t0 + k * u), (float)(t0 + k * u), (float)(t0 + k * u), (float)(t0 + k * u)};
-    const float means_u[4] = {(float)u, (float)u, (float)u, (float)u};
+    return 0.5 * (lo + hi);
+}
+
+static relay_cycle_means_t relay_model_test_means(double t_mean, double u_mean, double u_hi, double u_lo, double delta)
+{
+    relay_cycle_means_t c;
+    for (int i = 0; i < 4; i++) {
+        c.t_c[i] = (float)t_mean; c.duty[i] = (float)u_mean; c.u_hi[i] = (float)u_hi; c.u_lo[i] = (float)u_lo;
+        c.delta[i] = (float)delta;
+    }
+    return c;
+}
+
+/* A FOPDT plant (K, tau, L) under a hysteretic relay (switch at sp +- h, branches u_hi/u_lo), simulated at 1 s.
+ * Fills the cycle means of the last 4 whole cycles plus the measured amplitude a and period Tu. */
+static bool relay_model_test_simulate(double k, double tau, double dead, double t0, double sp, double h,
+                                      double u_hi_cmd, double u_lo_cmd, relay_cycle_means_t *c, double *a_out,
+                                      double *a_fund_out, double *tu_out)
+{
+    enum { N = 60000, MAXC = 64 };
+    static double hist[N];
+    double temp = t0;
+    bool high = true;
+    int edge_idx[MAXC];
+    int edges = 0;
+    static double tr[N];
+    for (int i = 0; i < N; i++) {
+        if (temp < sp - h) high = true;
+        else if (temp > sp + h) {
+            if (high && edges < MAXC) edge_idx[edges++] = i;
+            high = false;
+        }
+        const double u = high ? u_hi_cmd : u_lo_cmd;
+        hist[i] = u;
+        tr[i] = temp;
+        const double u_delayed = (i >= (int)dead) ? hist[i - (int)dead] : 0.0;
+        temp += (t0 + k * u_delayed - temp) / tau;
+    }
+    if (edges < 7) return false;
+    double asum = 0.0, psum = 0.0;
+    for (int q = 0; q < 4; q++) {
+        const int s = edge_idx[edges - 5 + q], e = edge_idx[edges - 4 + q];
+        double ts = 0.0, us = 0.0, hs = 0.0, ls = 0.0, mx = -1e9, mn = 1e9;
+        int nh = 0, nl = 0;
+        for (int i = s; i < e; i++) {
+            ts += tr[i];
+            const bool hi = hist[i] == u_hi_cmd;
+            us += hist[i];
+            if (hi) { hs += hist[i]; nh++; } else { ls += hist[i]; nl++; }
+            if (tr[i] > mx) mx = tr[i];
+            if (tr[i] < mn) mn = tr[i];
+        }
+        const int n = e - s;
+        c->t_c[q] = (float)(ts / n); c->duty[q] = (float)(us / n);
+        c->u_hi[q] = (float)(nh ? hs / nh : 0.0); c->u_lo[q] = (float)(nl ? ls / nl : 0.0);
+        c->delta[q] = (float)((double)nh / n);
+        asum += 0.5 * (mx - mn);
+        psum += n;
+    }
+    *a_out = asum / 4.0;
+    *tu_out = psum / 4.0;
+    /* amplitude of the temperature's FUNDAMENTAL over the same 4 cycles (a DFT bin at 1/Tu) */
+    {
+        const int s0 = edge_idx[edges - 5], e0 = edge_idx[edges - 1], m = e0 - s0;
+        const double w = 2.0 * 3.14159265358979323846 / *tu_out;
+        double mean = 0.0, re = 0.0, im = 0.0;
+        for (int i = s0; i < e0; i++) mean += tr[i];
+        mean /= m;
+        for (int i = s0; i < e0; i++) {
+            re += (tr[i] - mean) * cos(w * (i - s0));
+            im += (tr[i] - mean) * sin(w * (i - s0));
+        }
+        *a_fund_out = 2.0 / m * sqrt(re * re + im * im);
+    }
+    return true;
+}
+
+/* C2: FOPDT matched at the relay's ultimate point from the DELIVERED relay output's first harmonic, with the
+ * hysteresis phase asin(h/a). */
+static void run_test_pid_autotune_relay_cycle_model(void)
+{
+    const double pi = 3.14159265358979323846;
     fopdt_model_t m;
     char why[96];
-    TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, ku, tu, &m, why, sizeof(why)), "relay cycle model: known plant accepted");
-    TEST_CHECK_NEAR(m.k_gain_c_per_duty / k, 1.0, 1e-4, "relay cycle model: K recovered");
-    TEST_CHECK_NEAR(m.tau_s / tau, 1.0, 1e-4, "relay cycle model: tau recovered");
-    TEST_CHECK_NEAR(m.dead_time_s / dead, 1.0, 1e-4, "relay cycle model: L recovered");
 
-    /* refusals leave *out untouched */
-    fopdt_model_t keep = {.tau_s = 123.0f};
-    fopdt_model_t r = keep;
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, NAN, ku, tu, &r, why, sizeof(why)), "relay cycle model: NaN T0 refused");
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, ku, NAN, &r, why, sizeof(why)), "relay cycle model: NaN Tu refused");
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, 0.5f / (float)k, tu, &r, why, sizeof(why)), "relay cycle model: K*Ku <= 1 refused");
-    const float zero_u[4] = {0, 0, 0, 0};
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, zero_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: zero duty refused");
-    /* L <= 0: huge K*Ku with a tiny tau*w gives atan -> pi/2 ... use ku so that w*tau > pi is not reachable;
-     * instead a Tu so long that (pi - atan(w tau))/w stays positive is always true, so L<=0 is only reachable
-     * via non-finite; assert the guard text path with an infinite Ku. */
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(means_t, means_u, (float)t0, INFINITY, tu, &r, why, sizeof(why)), "relay cycle model: infinite Ku refused");
-    /* quasi-steady-state: second pair 3% of the rise above the first pair */
-    const float drift = (float)(0.03 * k * u);
-    const float drift_t[4] = {means_t[0], means_t[1], means_t[2] + drift, means_t[3] + drift};
-    TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(drift_t, means_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: drifting cycle means refused (not steady state)");
-    TEST_CHECK(strstr(why, "steady") != NULL, "relay cycle model: refusal names the steady-state test");
-    TEST_CHECK(r.tau_s == 123.0f, "relay cycle model: refusals leave the output untouched");
-    /* 1% drift (well under 2%) is accepted */
-    const float ok_drift = (float)(0.01 * k * u);
-    const float ok_t[4] = {means_t[0], means_t[1], means_t[2] + ok_drift, means_t[3] + ok_drift};
-    TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(ok_t, means_u, (float)t0, ku, tu, &r, why, sizeof(why)), "relay cycle model: 1% drift accepted");
+    /* Analytic case, hysteresis h/a = 0.2 and a high-branch fraction delta = 0.4: built from the exact
+     * describing-function relations, must be recovered within 1e-4. */
+    {
+        const double k = 20.0, tau = 300.0, dead = 40.0, t0 = 22.0, a = 0.5, h = 0.1, delta = 0.4, u_lo = 0.05;
+        const double w = relay_model_test_w(tau, dead, asin(h / a));
+        const double f1 = a * sqrt(1.0 + w * tau * w * tau) / k;
+        const double u_hi = u_lo + f1 * pi / (2.0 * sin(pi * delta));
+        TEST_CHECK(u_hi <= 1.0, "relay cycle model: analytic case is physically deliverable (u_hi <= 1)");
+        const double u_mean = delta * u_hi + (1.0 - delta) * u_lo;
+        relay_cycle_means_t c = relay_model_test_means(t0 + k * u_mean, u_mean, u_hi, u_lo, delta);
+        TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a, (float)h, (float)(2.0 * pi / w),
+                                                        0.0f, 0.0f, &m, why, sizeof(why)),
+                   "relay cycle model: analytic hysteretic case accepted");
+        TEST_CHECK_NEAR(m.k_gain_c_per_duty / k, 1.0, 1e-4, "relay cycle model: K recovered");
+        TEST_CHECK_NEAR(m.tau_s / tau, 1.0, 1e-4, "relay cycle model: tau recovered (hysteresis + delta != 0.5)");
+        TEST_CHECK_NEAR(m.dead_time_s / dead, 1.0, 1e-4, "relay cycle model: L recovered (asin(h/a) phase term)");
+        TEST_CHECK(m.baseline_c == (float)t0 && m.valid, "relay cycle model: baseline_c is the reference used, model valid");
+
+        /* refusals leave *out untouched */
+        fopdt_model_t keep = {.tau_s = 123.0f};
+        fopdt_model_t r = keep;
+        const float tu = (float)(2.0 * pi / w);
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, NAN, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: NaN reference refused");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a, (float)h, NAN, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: NaN Tu refused");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)h, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: h >= a refused");
+        TEST_CHECK(strstr(why, "hysteresis") != NULL, "relay cycle model: h >= a refusal names the hysteresis");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)(a * 40.0), (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: KN <= 1 refused (amplitude far above what the delivered swing explains)");
+        relay_cycle_means_t flat = relay_model_test_means(t0 + k * u_mean, u_mean, u_mean, u_mean, delta);
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&flat, (float)t0, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: no delivered swing (u_hi == u_lo) refused");
+        relay_cycle_means_t zero = relay_model_test_means(t0 + k * u_mean, 0.0, 0.0, 0.0, delta);
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&zero, (float)t0, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: zero delivered duty refused");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a, (float)h, INFINITY, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: infinite Tu refused");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a, (float)h, tu, 10.0f, 0, &r, why, sizeof(why)),
+                   "relay cycle model: K above the storable limit refused (M2)");
+        TEST_CHECK(strstr(why, "limit") != NULL, "relay cycle model: bound refusal names the limit");
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a, (float)h, tu, 0, 100.0f, &r, why, sizeof(why)),
+                   "relay cycle model: tau above the storable limit refused (M2)");
+        TEST_CHECK(r.tau_s == 123.0f, "relay cycle model: refusals leave the output untouched");
+
+        /* L <= 0 is unreachable analytically (asin(h/a) < pi/2 and atan() < pi/2 sum to < pi), so the guard is
+         * float-safety only; the nearest case (h/a -> 1, huge KN) must still give a small POSITIVE L. */
+        {
+            const double h2 = a * 0.9999;
+            const double w2 = relay_model_test_w(tau, dead, asin(h2 / a));
+            const double f2 = a * sqrt(1.0 + w2 * tau * w2 * tau) / k;
+            const double hi2 = u_lo + f2 * pi / (2.0 * sin(pi * delta));
+            if (hi2 <= 1.0) {
+                const double um2 = delta * hi2 + (1.0 - delta) * u_lo;
+                relay_cycle_means_t c2 = relay_model_test_means(t0 + k * um2, um2, hi2, u_lo, delta);
+                TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(&c2, (float)t0, (float)a, (float)h2, (float)(2.0 * pi / w2),
+                                                                0, 0, &r, why, sizeof(why)) && r.dead_time_s > 0.0f,
+                           "relay cycle model: near h/a = 1 the dead time stays positive");
+            }
+        }
+
+        /* quasi-steady-state, TEMPERATURE: second pair 3% of the rise above the first pair */
+        const float drift = (float)(0.03 * k * u_mean);
+        relay_cycle_means_t dt = c;
+        dt.t_c[2] += drift; dt.t_c[3] += drift;
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&dt, (float)t0, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: drifting cycle-mean temperature refused");
+        TEST_CHECK(strstr(why, "steady") != NULL, "relay cycle model: refusal names the steady-state test");
+        relay_cycle_means_t okt = c;
+        okt.t_c[2] += (float)(0.01 * k * u_mean); okt.t_c[3] += (float)(0.01 * k * u_mean);
+        TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(&okt, (float)t0, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: 1% temperature drift accepted");
+        /* quasi-steady-state, DUTY: flat temperature, delivered duty drifting 5% -- the temperature test alone
+         * cannot see it */
+        relay_cycle_means_t du = c;
+        du.duty[2] *= 1.05f; du.duty[3] *= 1.05f;
+        TEST_CHECK(!pid_autotune_fopdt_from_relay_cycles(&du, (float)t0, (float)a, (float)h, tu, 0, 0, &r, why, sizeof(why)),
+                   "relay cycle model: flat temperature with drifting delivered duty refused");
+        TEST_CHECK(strstr(why, "duty drift") != NULL, "relay cycle model: the duty-drift refusal says so");
+    }
+
+    /* Simulated loop: a FOPDT with dead time under a hysteretic relay whose high branch is ~43% of the cycle
+     * (delta != 0.5). Tu and the temperature's fundamental amplitude are measured off the simulated trace, not
+     * given. With the true fundamental the describing-function model recovers the plant to a few percent. */
+    {
+        const double k = 20.0, tau = 300.0, dead = 100.0, t0 = 22.0, sp = 30.5, h = 0.3;
+        relay_cycle_means_t c;
+        double a_pk = 0.0, a_fu = 0.0, tu = 0.0;
+        TEST_CHECK(relay_model_test_simulate(k, tau, dead, t0, sp, h, 0.9, 0.1, &c, &a_pk, &a_fu, &tu),
+                   "relay cycle model sim: the loop settles into at least 7 cycles");
+        TEST_CHECK(c.delta[3] > 0.38f && c.delta[3] < 0.47f, "relay cycle model sim: the high branch is not half the cycle (delta != 0.5)");
+        TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a_fu, (float)h, (float)tu, 0, 0, &m, why, sizeof(why)),
+                   "relay cycle model sim: model derived from the simulated cycles");
+        printf("relay model sim: K=%.3f tau=%.1f L=%.1f (true 20 / 300 / 100) a_fund=%.3f a_peak=%.3f Tu=%.1f delta=%.3f\n",
+               (double)m.k_gain_c_per_duty, (double)m.tau_s, (double)m.dead_time_s, a_fu, a_pk, tu, (double)c.delta[3]);
+        TEST_CHECK_NEAR(m.k_gain_c_per_duty / k, 1.0, 0.01, "relay cycle model sim: K within 1%");
+        TEST_CHECK_NEAR(m.tau_s / tau, 1.0, 0.03, "relay cycle model sim: tau within 3%");
+        TEST_CHECK_NEAR(m.dead_time_s / dead, 1.0, 0.05, "relay cycle model sim: L within 5%");
+        /* The firmware feeds the peak-based relay.amplitude_c, which overstates the fundamental of a
+         * non-sinusoidal swing: tau comes out low (a known describing-function limit, same family as Ku's), so
+         * this only pins that it stays in the right region. */
+        fopdt_model_t mp;
+        TEST_CHECK(pid_autotune_fopdt_from_relay_cycles(&c, (float)t0, (float)a_pk, (float)h, (float)tu, 0, 0, &mp, why, sizeof(why)) &&
+                   mp.tau_s > 0.6f * (float)tau && mp.tau_s < 1.1f * (float)tau && mp.dead_time_s > 0.7f * (float)dead &&
+                   mp.dead_time_s < 1.3f * (float)dead,
+                   "relay cycle model sim: with the peak amplitude tau/L stay within -40%/+30% of the plant");
+    }
 }

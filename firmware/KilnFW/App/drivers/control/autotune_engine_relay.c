@@ -61,11 +61,13 @@ float relay_law_tick(bool sensor_ok, float meas_c, bool *edge_on_to_off)
 
 /* End of a relay run: fit (Ku, Tu) and propose gains, or abort.
  *
- * The asymmetry with autotune_finalize_fit() is the point of the whole method. A step
- * test produces a plant MODEL; a relay test produces one point of the
- * frequency response and nothing else -- no K, no tau, no L. So there is no
- * model to propose here, no ramp-ceiling estimate to derive (that needs tau),
- * and no coupling-matrix row to fill.
+ * The asymmetry with autotune_finalize_fit(): a step test measures a plant MODEL;
+ * a relay test measures one point of the frequency response (Ku, Tu). Gains come
+ * from that point. C2 additionally derives an ISOLATED FOPDT model for Accept
+ * from the delivered-duty cycle means (pid_autotune_fopdt_from_relay_cycles(),
+ * needs 5 closed cycles, the first dropped as transient; saved by default only
+ * for a start below AUTOTUNE_RELAY_MODEL_MAX_START_C). There is still no
+ * ramp-ceiling estimate (that needs a measured tau) and no coupling-matrix row.
  *
  * Must be called with s_at.lock held. */
 void finalize_relay_fit(void)
@@ -107,20 +109,38 @@ void finalize_relay_fit(void)
     }
 
     s_at.proposed_gains = pid_autotune_tune_from_relay(&s_at.relay, s_at.relay_rule);
-    /* C2: also derive a plant model for Accept, from the last 4 whole cycles (oldest first). */
+    /* C2: also derive a plant model for Accept from the last 4 whole cycles (oldest first). The first
+     * cycle after the approach is always dropped as transient, so 5 closed cycles are needed -- also when
+     * the run ended on its time budget. */
     s_at.relay_model_ok = false;
-    if (s_at.relay_cycles_closed >= 4u) {
-        float ct[4], cu[4];
+    s_at.relay_model_note[0] = '\0';
+    if (s_at.relay_cycles_closed >= 5u) {
+        relay_cycle_means_t c;
         for (unsigned i = 0; i < 4u; i++) {
             const unsigned slot = (s_at.relay_cycles_closed - 4u + i) % 4u;
-            ct[i] = s_at.relay_cyc_t[slot];
-            cu[i] = s_at.relay_cyc_u[slot];
+            c.t_c[i] = s_at.relay_ring.t_c[slot];
+            c.duty[i] = s_at.relay_ring.duty[slot];
+            c.u_hi[i] = s_at.relay_ring.u_hi[slot];
+            c.u_lo[i] = s_at.relay_ring.u_lo[slot];
+            c.delta[i] = s_at.relay_ring.delta[slot];
         }
-        s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(ct, cu, s_at.relay_t0_c, s_at.relay.ku,
-                                                                   s_at.relay.tu_s, &s_at.relay_fopdt,
+        /* K reference: T0 for a cold start; the cold-junction ambient when the kiln started warm (it was
+         * not at its zero-duty equilibrium, so T0 would understate K's reference rise). */
+        const float t_ref_c = s_at.relay_model_warm ? s_at.relay_amb_c : s_at.relay_t0_c;
+        s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(&c, t_ref_c, s_at.relay.amplitude_c, s_at.relay_h,
+                                                                   s_at.relay.tu_s, ZONE_MODEL_K_MAX,
+                                                                   ZONE_MODEL_TIME_MAX_S, &s_at.relay_fopdt,
                                                                    s_at.relay_model_note, sizeof(s_at.relay_model_note));
     } else {
-        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "fewer than 4 whole cycles recorded");
+        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "fewer than 5 whole cycles recorded");
+    }
+    if (s_at.relay_model_ok && s_at.relay_model_warm) {
+        const unit_pref_t up = unit_pref_get();
+        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note),
+                 "kiln started at %.0f%s (above %.0f%s); model not saved unless confirmed",
+                 (double)unit_pref_convert(s_at.relay_t0_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
+                 (double)unit_pref_convert(AUTOTUNE_RELAY_MODEL_MAX_START_C, up, UNIT_PREF_KIND_ABSOLUTE),
+                 unit_pref_suffix(up));
     }
     if (!s_at.relay_model_ok) {
         ESP_LOGW(AT_TAG, "autotune zone %u relay: no plant model written on Accept (%s)", s_at.zone_index,

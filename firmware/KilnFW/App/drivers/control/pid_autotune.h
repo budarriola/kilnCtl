@@ -301,14 +301,33 @@ typedef struct {
 relay_model_t pid_autotune_fit_relay(const autotune_sample_t *samples, int sample_count,
                                      float relay_amplitude_duty, float hysteresis_c);
 
-/* C2: FOPDT matched at the relay's ultimate point. Inputs are the mean temperature and mean duty of the
- * last 4 WHOLE relay cycles (oldest first), the rested start temperature t0_c, and the fitted Ku/Tu.
- *   K = (T_mean - T0) / u_mean;  w = 2*pi/Tu;  tau = sqrt((K*Ku)^2 - 1)/w;  L = (pi - atan(w*tau))/w.
- * Refuses (false, reason filled, *out untouched) on any non-finite input, u_mean <= 0, T_mean <= T0,
- * K*Ku <= 1, L <= 0, or when the mean temperature of the last two cycles differs from the two before
- * by more than 2% of (T_mean - T0) (not at quasi-steady state). */
-bool pid_autotune_fopdt_from_relay_cycles(const float cycle_mean_t_c[4], const float cycle_mean_duty[4], float t0_c,
-                                          float ku, float tu_s, fopdt_model_t *out, char *reason, size_t reason_cap);
+/* C2: per-cycle means of the last 4 WHOLE relay cycles (oldest first). All duties are DELIVERED duties: the
+ * fraction of ticks the heater was actually on (0 or 1 per tick), not the commanded branch duty -- the
+ * heater minimum-on floor can turn a 0.15 low branch into 0. u_hi/u_lo are the delivered means over the
+ * high/low branch, delta the fraction of the cycle spent on the high branch. */
+typedef struct {
+    float t_c[4];
+    float duty[4];
+    float u_hi[4];
+    float u_lo[4];
+    float delta[4];
+} relay_cycle_means_t;
+
+/* C2: FOPDT matched at the relay's ultimate point by the describing function of the DELIVERED relay output.
+ * The relay switches at sp +- h, so its output lags the temperature by asin(h/a); the fundamental of the
+ * delivered square wave is F1 = (2*(u_hi - u_lo)/pi) * sin(pi*delta), so
+ *   |G(jw)| = a/F1,  phase = -pi + asin(h/a),  w = 2*pi/Tu,  K = (T_mean - t_ref_c)/u_mean (the SECANT
+ *   gain from the absolute rise, the same convention as the step path -- not a slope),
+ *   KN = K*F1/a,  tau = sqrt(KN^2 - 1)/w,  L = (pi - asin(h/a) - atan(w*tau))/w.
+ * a_c is relay.amplitude_c (half peak-to-peak), h_c the half-width of the switching band.
+ * Refuses (false, reason filled, *out untouched) on any non-finite input, u_mean <= 0, T_mean <= t_ref_c,
+ * h >= a, F1 <= 0, KN <= 1, L <= 0, K > max_k or tau/L > max_time_s (a limit <= 0 or non-finite means no
+ * limit), or when the cycle-mean TEMPERATURE or DUTY of the last two cycles differs from the two before by
+ * more than 2% of (T_mean - t_ref_c) or of u_mean (not at quasi-steady state). On success out->baseline_c =
+ * t_ref_c and out->final_c = T_mean. */
+bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_ref_c, float a_c, float h_c,
+                                          float tu_s, float max_k, float max_time_s, fopdt_model_t *out,
+                                          char *reason, size_t reason_cap);
 
 /* Tuning rules that need an ultimate gain/period, i.e. the ones the FOPDT
  * path rejects. AUTOTUNE_RULE_SIMC is a model-based rule and has no
