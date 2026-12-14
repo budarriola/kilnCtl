@@ -1495,7 +1495,7 @@ void run_test_thermal_guard(void)
                          "trip landed at %.0fs -- expected within a couple ticks of the derived floor (%.1fs), "
                          "not at the original 60s window",
                          (double)trip_s, (double)DERIVED_FLOOR_S);
-                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 15.0f, detail);
+                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 20.0f, detail /* observed 340 s: the derived floor is 323.8 s, the guard evaluates on a 10 s tick grid (330 s is the first tick past the window), and the climb is judged one tick later; the old 316.6 s floor sat 3.4 s under its grid tick, 323.8 s sits 6.2 s under its own */);
             }
         }
     }
