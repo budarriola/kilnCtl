@@ -567,16 +567,28 @@ void autotune_finalize_fit(void)
 
 float autotune_target_margin_c(float rise_c)
 {
-    float m = 0.05f * rise_c;
-    return (m > 10.0f) ? m : 10.0f;
+    return pid_autotune_target_margin_c(rise_c);
 }
 
-float autotune_step_guard_setpoint_c(float baseline_c, float target_c, bool target_mode)
+/* Target + margin, never above the zone's configured ceiling (max_temp_c 0 = no ceiling). */
+float autotune_target_limit_c(float baseline_c, float target_c, float max_temp_c)
 {
-    /* Target mode: the guard's placeholder setpoint is the target plus the overrun margin, not max_temp_c.
-     * Anything else (plain duty step) keeps the caller's ceiling fallback: signalled by returning NAN. */
-    if (!target_mode) return NAN;
-    return target_c + autotune_target_margin_c(target_c - baseline_c);
+    float lim = target_c + autotune_target_margin_c(target_c - baseline_c);
+    return (max_temp_c > 0.0f && max_temp_c < lim) ? max_temp_c : lim;
+}
+
+/* The setpoint handed to thermal_guard each tick (see the long comment at the call site in
+ * autotune_engine_tick_locked_impl for what a STEP "setpoint" means). Relay: the real setpoint. SETTLING:
+ * the reading itself. Target mode STEPPING: target + margin, capped at the ceiling. Otherwise the ceiling,
+ * or the reading plus a positive headroom. */
+AUTOTUNE_STEP_NOINLINE float autotune_guard_setpoint_c(float raw_c, float headroom_c)
+{
+    if (s_at.method == AUTOTUNE_METHOD_RELAY) return s_at.relay_setpoint_c;
+    if (s_at.state == AUTOTUNE_ENGINE_SETTLING) return raw_c;
+    if (s_at.target_mode && s_at.zone_baseline_valid[s_at.zone_index]) {
+        return autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c, s_at.guard_cfg.max_temp_c);
+    }
+    return (s_at.guard_cfg.max_temp_c > 0.0f) ? s_at.guard_cfg.max_temp_c : raw_c + headroom_c;
 }
 
 /* Stop threshold: 3 tau_est above the run's phase budget (4 h today) means the budget cannot hold 3 tau. */
@@ -585,22 +597,31 @@ float autotune_slow_kiln_threshold_s(void)
     return pid_autotune_slow_kiln_threshold_s((float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S);
 }
 
+/* Same terminal path as abort_locked() (relays off, block cleared, guard cleared) with the message built in
+ * place: a 96-byte local would sit on the 2960 B task stack. */
 AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s)
 {
     float h10 = tau_s / 360.0f; /* tenths of an hour */
-    unsigned tenths = (!(h10 > 0.0f)) ? 0u : (h10 > 999.0f) ? 999u : (unsigned)(h10 + 0.5f);
+    unsigned tenths = (!(h10 > 0.0f)) ? 0u : (h10 > 240.0f) ? 241u : (unsigned)(h10 + 0.5f);
     force_relays_off();
+    clear_block_if_any();
+    thermal_guard_clear(&s_at.guard_state);
     s_at.state = AUTOTUNE_ENGINE_ABORTED;
-    snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
-             "kiln too slow for a one-zone test (time constant about %u.%u h); use the all-zones autotune",
-             (tenths / 10u) % 100u, tenths % 10u);
+    if (tenths > 240u) {
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "kiln too slow for a one-zone test (time constant over 24 h); use the all-zones autotune");
+    } else {
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "kiln too slow for a one-zone test (time constant about %u.%u h); use the all-zones autotune",
+                 (tenths / 10u) % 100u, tenths % 10u);
+    }
     ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
 }
 
 /* Per recorded STEPPING sample (STEP method). Slow-kiln stop from the tau estimator, then, in target
- * mode's identify phase, the 75% checkpoint: project T_inf = T + slope * tau_est and stop when it
- * exceeds target + margin. Safer reading of the plan: the checkpoint uses the latest tau_est even
- * before three estimates agree; with no estimate yet it cannot project and does nothing. */
+ * mode's identify phase, the 75% checkpoint: a fresh local estimate gives the CONSERVATIVE lower bound of
+ * T_inf = T + slope * tau; the step ends only when even that exceeds target + margin. The checkpoint
+ * latches only once a projection has actually been computed (it is retried every sample until then). */
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
 {
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING) return false;
@@ -609,7 +630,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
         pid_autotune_slow_kiln_update(&s_at.slow_kiln, dc, s_at.trace_count, s_at.step_onset_trace_count,
                                       AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
                                       autotune_slow_kiln_threshold_s())) {
-        autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_est_s);
+        autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_report_s);
         return true;
     }
     if (s_at.target_mode && !s_at.probe_phase && !s_at.step_checkpoint_done && s_at.actual_valid &&
@@ -617,20 +638,12 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
         const float baseline_c = s_at.zone_baseline_c[s_at.zone_index];
         const float rise_c = s_at.target_c - baseline_c;
         if (rise_c > 0.0f && (s_at.actual_c - baseline_c) >= 0.75f * rise_c) {
-            s_at.step_checkpoint_done = true;
-            float slope = 0.0f;
-            uint32_t w = (600u + AUTOTUNE_ENGINE_SAMPLE_PERIOD_S - 1u) / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
-            if (w < 60u) w = 60u;
-            if (w > s_at.trace_count) w = s_at.trace_count;
-            if (s_at.slow_kiln.tau_est_s > 0.0f &&
-                pid_autotune_ls_slope(dc, s_at.trace_count, w, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
-                                      AUTOTUNE_TRACE_TEMP_INVALID, &slope) &&
-                slope > 0.0f) {
-                /* the LS slope is the slope at the window's middle; carry it to the end for an exponential */
-                slope *= expf(-0.5f * (float)(w - 1u) * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S / s_at.slow_kiln.tau_est_s);
-                const float t_inf = s_at.actual_c + slope * s_at.slow_kiln.tau_est_s;
-                if (t_inf > s_at.target_c + autotune_target_margin_c(rise_c)) {
-                    autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_est_s);
+            float t_inf_lower = 0.0f, tau_lower = 0.0f;
+            if (pid_autotune_project_t_inf_lower(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+                                                 AUTOTUNE_TRACE_TEMP_INVALID, &t_inf_lower, &tau_lower)) {
+                s_at.step_checkpoint_done = true;
+                if (t_inf_lower > autotune_target_limit_c(baseline_c, s_at.target_c, s_at.guard_cfg.max_temp_c)) {
+                    autotune_abort_slow_kiln_locked(tau_lower);
                     return true;
                 }
             }
@@ -640,16 +653,16 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
 }
 
 /* Every tick: target mode (STEPPING, probe included) aborts the moment a reading is above
- * target + margin. */
+ * target + margin (capped at the ceiling). No rise precondition: a target at or under the baseline has
+ * margin 10 C and a reading above it still ends the run. */
 AUTOTUNE_STEP_NOINLINE bool autotune_target_overrun_check_locked(void)
 {
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !s_at.target_mode ||
         !s_at.actual_valid || !s_at.zone_baseline_valid[s_at.zone_index]) {
         return false;
     }
-    const float rise_c = s_at.target_c - s_at.zone_baseline_c[s_at.zone_index];
-    if (!(rise_c > 0.0f)) return false;
-    if (s_at.actual_c > s_at.target_c + autotune_target_margin_c(rise_c)) {
+    if (s_at.actual_c > autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c,
+                                                s_at.guard_cfg.max_temp_c)) {
         abort_locked("target overrun: the reading went above the target plus its margin");
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return true;
@@ -657,16 +670,14 @@ AUTOTUNE_STEP_NOINLINE bool autotune_target_overrun_check_locked(void)
     return false;
 }
 
-/* A probe whose fitted tau is under a tenth of the expected tau saw only the fast path. Expected tau is
- * the running tau_est, else the stored model tau. Returns the expected tau when the test fires, else 0. */
+/* A probe whose fitted tau is under a tenth of the zone's STORED model tau saw only the fast path. The
+ * running tau_est cannot serve here: the 600 s probe ends long before any estimate exists, so a first-ever
+ * run (no stored model) still gets the "est max" refusal. Returns the stored tau when the test fires. */
 AUTOTUNE_STEP_NOINLINE static float probe_fast_path_expected_tau_s(float probe_tau_s)
 {
-    float expected = s_at.slow_kiln.tau_est_s;
-    if (!(expected > 0.0f)) {
-        float k = 0.0f, tau = 0.0f, l = 0.0f;
-        if (zones_config_get_model(s_at.zone_index, &k, &tau, &l) && tau > 0.0f) expected = tau;
-    }
-    return (expected > 0.0f && probe_tau_s > 0.0f && probe_tau_s < 0.1f * expected) ? expected : 0.0f;
+    float k = 0.0f, tau = 0.0f, l = 0.0f;
+    if (!zones_config_get_model(s_at.zone_index, &k, &tau, &l) || !(tau > 0.0f)) return 0.0f;
+    return (probe_tau_s > 0.0f && probe_tau_s < 0.1f * tau) ? tau : 0.0f;
 }
 
 /* Target-temperature mode only: called instead of autotune_finalize_fit() when

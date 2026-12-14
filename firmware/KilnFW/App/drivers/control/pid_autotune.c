@@ -1129,6 +1129,12 @@ static ls_window_t ls_window(const int16_t *dc, uint32_t first, uint32_t w, int1
     return r;
 }
 
+float pid_autotune_target_margin_c(float rise_c)
+{
+    float m = 0.05f * ((rise_c > 0.0f) ? rise_c : 0.0f);
+    return (m > 10.0f) ? m : 10.0f;
+}
+
 float pid_autotune_slow_kiln_threshold_s(float phase_budget_s)
 {
     return phase_budget_s / 3.0f;
@@ -1144,46 +1150,116 @@ bool pid_autotune_ls_slope(const int16_t *dc, uint32_t n, uint32_t window_n, uin
     return true;
 }
 
+uint32_t pid_autotune_slow_kiln_window_n(uint32_t period_s)
+{
+    if (period_s == 0u) return SLOW_KILN_WINDOW_MIN_SAMPLES;
+    uint32_t w = (SLOW_KILN_WINDOW_MIN_S + period_s - 1u) / period_s;
+    return (w < SLOW_KILN_WINDOW_MIN_SAMPLES) ? SLOW_KILN_WINDOW_MIN_SAMPLES : w;
+}
+
+/* Two adjacent windows ending at n -> decay of the LS slope. Shared by the stop and the projection. */
+typedef struct { ls_window_t so, sn; double wsec, l, dl; bool ok; } slow_pair_t;
+
+static slow_pair_t slow_pair(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid, uint32_t w)
+{
+    slow_pair_t r;
+    memset(&r, 0, sizeof(r));
+    if (w < 3u || n < 2u * w) return r;
+    r.so = ls_window(dc, n - 2u * w, w, invalid);
+    r.sn = ls_window(dc, n - w, w, invalid);
+    r.wsec = (double)w * (double)period_s;
+    if (!r.so.ok || !r.sn.ok || !(r.sn.slope_per_sample > 4.0 * r.sn.sigma_per_sample) ||
+        !(r.so.slope_per_sample > 0.0)) {
+        return r;
+    }
+    r.l = log(r.so.slope_per_sample / r.sn.slope_per_sample);
+    const double a = r.so.sigma_per_sample / r.so.slope_per_sample;
+    const double b = r.sn.sigma_per_sample / r.sn.slope_per_sample;
+    r.dl = sqrt(a * a + b * b);
+    r.ok = true;
+    return r;
+}
+
 bool pid_autotune_slow_kiln_update(slow_kiln_state_t *st, const int16_t *dc, uint32_t n, uint32_t onset_n,
                                    uint32_t period_s, int16_t invalid, float threshold_s)
 {
     if (!st || !dc || period_s == 0u || !(threshold_s > 0.0f) || onset_n == 0u) return false;
-    uint32_t w = (600u + period_s - 1u) / period_s;
-    if (w < 60u) w = 60u;
+    const uint32_t w = pid_autotune_slow_kiln_window_n(period_s);
     const uint32_t wait_n = (900u + period_s - 1u) / period_s;
     const uint32_t step_n = (300u + period_s - 1u) / period_s;
     if (st->next_eval_n == 0u) st->next_eval_n = onset_n + wait_n + 2u * w;
     if (n < st->next_eval_n) return false;
     st->next_eval_n = n + step_n;
-    ls_window_t so = ls_window(dc, n - 2u * w, w, invalid);
-    ls_window_t sn = ls_window(dc, n - w, w, invalid);
     if (st->estimates < UINT8_MAX) st->estimates++;
-    if (!so.ok || !sn.ok || !(sn.slope_per_sample > 4.0 * sn.sigma_per_sample)) {
-        st->agree = 0u; /* plateaued or unreadable: not slow */
+    slow_pair_t p = slow_pair(dc, n, period_s, invalid, w);
+    if (!p.ok) { /* plateaued, unreadable, or the slope is not falling at all: not slow */
+        st->agree = 0u;
+        st->misses = 0u;
         st->tau_est_s = 0.0f;
+        st->tau_lower_s = 0.0f;
         return false;
     }
-    const double wsec = (double)w * (double)period_s;
-    double l = 0.0, lu = 1e30;
-    if (so.slope_per_sample > 0.0) {
-        l = log(so.slope_per_sample / sn.slope_per_sample);
-        const double a = so.sigma_per_sample / so.slope_per_sample;
-        const double b = sn.sigma_per_sample / sn.slope_per_sample;
-        lu = l + sqrt(a * a + b * b);
-    } else {
-        l = -1.0; /* old window not rising at all: slope grew, so no decay seen */
-        lu = -1.0;
+    if (!(p.l > 0.0)) { /* accelerating slope (S-curve start): carries no decay information */
+        st->agree = 0u;
+        st->misses = 0u;
+        st->tau_est_s = 0.0f;
+        st->tau_lower_s = 0.0f;
+        return false;
     }
-    double tau = (l > 0.0) ? wsec / l : (double)SLOW_KILN_TAU_CAP_S;
-    double lower = (lu > 0.0) ? wsec / lu : (double)SLOW_KILN_TAU_CAP_S;
+    double tau = p.wsec / p.l;
+    double lower = p.wsec / (p.l + p.dl);
     if (tau > (double)SLOW_KILN_TAU_CAP_S) tau = (double)SLOW_KILN_TAU_CAP_S;
     if (lower > (double)SLOW_KILN_TAU_CAP_S) lower = (double)SLOW_KILN_TAU_CAP_S;
     st->tau_est_s = (float)tau;
     st->tau_lower_s = (float)lower;
     if (lower > (double)threshold_s) {
+        st->hist[0] = st->hist[1];
+        st->hist[1] = st->hist[2];
+        st->hist[2] = (float)lower;
         if (st->agree < UINT8_MAX) st->agree++;
+        st->misses = 0u;
+    } else if (st->agree > 0u && st->misses == 0u) {
+        st->misses = 1u; /* a single dip between agreeing estimates does not reset the run */
     } else {
         st->agree = 0u;
+        st->misses = 0u;
     }
-    return st->agree >= SLOW_KILN_AGREE_COUNT;
+    if (st->agree >= SLOW_KILN_AGREE_COUNT) {
+        /* median of the last three agreeing lower bounds */
+        float a = st->hist[0], b = st->hist[1], c = st->hist[2];
+        float lo = (a < b) ? a : b, hi = (a < b) ? b : a;
+        st->tau_report_s = (c < lo) ? lo : (c > hi) ? hi : c;
+        return true;
+    }
+    return false;
+}
+
+bool pid_autotune_project_t_inf_lower(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                      float *t_inf_lower_c, float *tau_lower_s)
+{
+    if (!dc || !t_inf_lower_c || period_s == 0u || n == 0u || dc[n - 1u] == invalid) return false;
+    uint32_t w = pid_autotune_slow_kiln_window_n(period_s);
+    slow_pair_t p = slow_pair(dc, n, period_s, invalid, w);
+    if (!p.ok || !(p.l > 0.0)) return false;
+    /* A fast kiln (tau under 8 windows) is re-measured with windows of tau/8: the long windows lag the local
+     * tau, and the plant gets faster as it heats (radiation), which over-projects T_inf. */
+    const double tau1 = p.wsec / p.l;
+    if (tau1 < SLOW_KILN_PROJ_WINDOW_DIV * p.wsec) {
+        uint32_t w2 = (uint32_t)(tau1 / (SLOW_KILN_PROJ_WINDOW_DIV * (double)period_s));
+        if (w2 < SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES) w2 = SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES;
+        if (w2 < w) {
+            w = w2;
+            p = slow_pair(dc, n, period_s, invalid, w);
+            if (!p.ok || !(p.l > 0.0)) return false;
+        }
+    }
+    const double tau_lo = p.wsec / (p.l + SLOW_KILN_PROJ_SIGMA * p.dl); /* lower bound of the local tau */
+    double s = p.sn.slope_per_sample - SLOW_KILN_PROJ_SIGMA * p.sn.sigma_per_sample; /* lower bound of the slope, per sample */
+    if (s < 0.0) s = 0.0;
+    /* the LS slope belongs to the window middle: carry it to the end for an exponential at the lower tau */
+    s *= exp(-0.5 * (double)(w - 1u) * (double)period_s / tau_lo);
+    const double t_last = (double)dc[n - 1u] / 10.0;
+    *t_inf_lower_c = (float)(t_last + s / (double)period_s * tau_lo);
+    if (tau_lower_s) *tau_lower_s = (float)tau_lo;
+    return true;
 }

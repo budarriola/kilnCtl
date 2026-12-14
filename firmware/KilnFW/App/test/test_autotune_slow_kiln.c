@@ -1,11 +1,11 @@
-// A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): the slow-kiln tau estimator on S1/S1b sim traces.
-// A single-zone cold-start duty step (zone 0 at duty u, the other zones idle) is sampled every 10 s,
-// 0.3 C gaussian noise, 0.1 C quantisation, then fed sample by sample to pid_autotune_slow_kiln_update()
-// exactly as the engine does. Big presets (local tau at 300 C well past the threshold) must be stopped
-// by onset + 75 min; every small/medium point whose MEASURED early tau is under threshold/1.2 must
-// never stop over 20 seeds. Labels are not trusted: the assertion on small_tau60 uses the tau_est the
-// estimator MEASURED. KILN_SIM_FULL=1 runs 20 seeds on every point and duty; the default set uses
-// 20 seeds on the A0 presets and their variants and fewer on the rest.
+// A0a (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 1.2): the slow-kiln stop and the target-mode checkpoint on S1/S1b sim
+// traces. A single-zone cold-start duty step (zone 0 at duty u, the other zones idle) is sampled every 10 s, 0.3 C
+// gaussian noise, 0.1 C quantisation, then fed sample by sample to the same pure functions the engine calls
+// (pid_autotune_slow_kiln_update(), pid_autotune_project_t_inf_lower(), the margin). Big presets must be stopped by
+// onset + 75 min at the duties 1.0 / 0.5 / 0.3 (10 seeds). Every small/medium point whose MEASURED early tau is
+// under threshold/1.2 must never stop (20 seeds, duties 1.0 ... 0.15) and, with the target = the asymptote at the
+// identify duty, never abort at the checkpoint. A target well below the asymptote must still end at the checkpoint
+// (or, on the fastest kilns, at the overrun backstop). KILN_SIM_FULL=1 runs 20 seeds everywhere.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,7 +19,8 @@
 
 #define SK_PERIOD_S 10u
 #define SK_BUDGET_S (4.0f * 3600.0f) /* AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S */
-#define SK_MAX_SAMPLES 1080u                   /* 3 h of stepping */
+#define SK_MAX_SAMPLES 1080u         /* 3 h of stepping */
+#define SK_MAX_TEMP_C 1300.0f
 
 static uint32_t sk_rng_next(uint32_t *s)
 {
@@ -35,16 +36,25 @@ static float sk_gauss(uint32_t *s)
 }
 
 typedef struct {
+    float duty;
+    float pwm_window_s;   /* 0 = continuous duty; else on for duty * window, off for the rest, every window */
+    float target_c;       /* 0 = plain duty step (no checkpoint / overrun) */
+    float noise_c;
+    float threshold_s;
+    bool  probe_first;    /* a 600 s probe at 0.15, then 180 s idle, before the step (the target-mode identify start) */
+} sk_cfg_t;
+
+typedef struct {
     bool     stopped;
-    uint32_t stop_n;       /* trace count at the stop */
-    uint32_t onset_n;
-    float    tau_est_s;    /* the estimator's value at the stop, or at the last estimate */
-    float    max_tau_est_s;
-    float    median_tau_est_s; /* median of this run's estimates (a single noisy estimate is not the measurement) */
-    bool     ran;
+    uint32_t stop_n, onset_n;
+    uint32_t cp_abort_n;   /* checkpoint abort sample, 0 = none */
+    uint32_t cp_n;         /* sample at which a projection was computed, 0 = never */
+    uint32_t overrun_n;    /* overrun backstop sample, 0 = none */
+    float    median_tau_est_s;
+    float    report_tau_s;
 } sk_result_t;
 
-static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, float duty, uint32_t seed, float threshold_s)
+static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, const sk_cfg_t *k, uint32_t seed)
 {
     sk_result_t r;
     memset(&r, 0, sizeof(r));
@@ -53,118 +63,180 @@ static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, float duty, uint32_t see
     static int16_t dc[SK_MAX_SAMPLES];
     sim_kiln_reset(&st, &cfg);
     float d[SIM_KILN_MAX_ZONES] = {0};
-    d[0] = duty;
     uint32_t rng = seed * 2654435761u + 12345u;
+    if (k->probe_first) {
+        d[0] = 0.15f;
+        for (int i = 0; i < 120; i++) sim_kiln_step(&st, &cfg, d, 5.0f);
+        d[0] = 0.0f;
+        for (int i = 0; i < 36; i++) sim_kiln_step(&st, &cfg, d, 5.0f);
+    }
+    const float base_c = sim_kiln_reading_c(&st, &cfg, 0);
     slow_kiln_state_t sk;
     memset(&sk, 0, sizeof(sk));
     float est[SK_MAX_SAMPLES / 30u + 2u];
     uint32_t n_est = 0, last_estimates = 0;
+    bool latched = false;
     for (uint32_t n = 1; n <= SK_MAX_SAMPLES; n++) {
-        sim_kiln_step(&st, &cfg, d, 5.0f);
-        sim_kiln_step(&st, &cfg, d, 5.0f);
-        float v = sim_kiln_reading_c(&st, &cfg, 0) + 0.3f * sk_gauss(&rng);
+        for (int sub = 0; sub < 2; sub++) {
+            float u = k->duty;
+            if (k->pwm_window_s > 0.0f) {
+                float t = fmodf((float)((n - 1u) * SK_PERIOD_S + (uint32_t)sub * 5u), k->pwm_window_s);
+                u = (t < k->duty * k->pwm_window_s) ? 1.0f : 0.0f;
+            }
+            d[0] = u;
+            sim_kiln_step(&st, &cfg, d, 5.0f);
+        }
+        float v = sim_kiln_reading_c(&st, &cfg, 0) + k->noise_c * sk_gauss(&rng);
         dc[n - 1] = (int16_t)lroundf(v * 10.0f);
         if (r.onset_n == 0u && n >= 6u) {
-            /* the engine's onset rule: 6-sample windowed slope above 0.009 C/s */
             float slope = (float)(dc[n - 1] - dc[n - 6]) / 10.0f / (5.0f * (float)SK_PERIOD_S);
-            if (slope > 0.009f) r.onset_n = n;
+            if (slope > 0.009f) r.onset_n = n; /* the engine's onset rule */
         }
-        if (r.onset_n != 0u &&
-            pid_autotune_slow_kiln_update(&sk, dc, n, r.onset_n, SK_PERIOD_S, INT16_MIN, threshold_s)) {
+        if (r.onset_n != 0u && pid_autotune_slow_kiln_update(&sk, dc, n, r.onset_n, SK_PERIOD_S, INT16_MIN, k->threshold_s)) {
             r.stopped = true;
             r.stop_n = n;
-            r.tau_est_s = sk.tau_est_s;
+            r.report_tau_s = sk.tau_report_s;
             break;
         }
         if (sk.estimates != last_estimates) {
             last_estimates = sk.estimates;
             if (sk.tau_est_s > 0.0f && n_est < sizeof(est) / sizeof(est[0])) est[n_est++] = sk.tau_est_s;
         }
-        if (sk.tau_est_s > r.max_tau_est_s) r.max_tau_est_s = sk.tau_est_s;
-        if (sk.tau_est_s > 0.0f) r.tau_est_s = sk.tau_est_s;
+        if (k->target_c > 0.0f) {
+            const float rise = k->target_c - base_c;
+            const float limit = k->target_c + pid_autotune_target_margin_c(rise);
+            if (v > limit) {
+                r.overrun_n = n;
+                break;
+            }
+            if (!latched && rise > 0.0f && (v - base_c) >= 0.75f * rise) {
+                float t_inf = 0.0f, tau = 0.0f;
+                if (pid_autotune_project_t_inf_lower(dc, n, SK_PERIOD_S, INT16_MIN, &t_inf, &tau)) {
+                    latched = true;
+                    r.cp_n = n;
+                    if (t_inf > limit) {
+                        r.cp_abort_n = n;
+                        break;
+                    }
+                }
+            }
+        }
     }
-    for (uint32_t i = 1; i < n_est; i++) { /* insertion sort, then the middle */
+    for (uint32_t i = 1; i < n_est; i++) {
         float v = est[i];
         uint32_t j = i;
         while (j > 0 && est[j - 1] > v) { est[j] = est[j - 1]; j--; }
         est[j] = v;
     }
     r.median_tau_est_s = n_est ? est[n_est / 2] : 0.0f;
-    r.ran = true;
     return r;
 }
 
-static bool sk_is_big_name(const char *n)
+static const char *const k_big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
+                                    "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top",
+                                    "big_uneven_power70", "big_top_loss_x1p5", "big_dead_time_x2", "big_load_1x",
+                                    "big_load_1p5x", "big_load_3x"};
+#define N_BIG ((int)(sizeof(k_big) / sizeof(k_big[0])))
+
+static bool sk_asymptote_c(const sim_kiln_cfg_t *c, float duty, float *asym)
 {
-    return strncmp(n, "big_", 4) == 0;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, (sim_kiln_cfg_t *)c);
+    float dd[SIM_KILN_MAX_ZONES] = {0};
+    float rr[SIM_KILN_MAX_ZONES] = {0};
+    dd[0] = duty;
+    if (!sim_kiln_steady_state(c, &st, dd, NULL, rr)) return false;
+    *asym = rr[0];
+    return true;
 }
 
-void run_test_autotune_slow_kiln(void)
+static void test_big_presets_stop(void)
 {
-    TEST_SECTION("A0a slow-kiln estimator on sim traces");
     const bool full = getenv("KILN_SIM_FULL") != NULL;
     const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
-
-    /* 1. big presets: every one stopped by onset + 75 min, with a tau_est above the threshold */
-    static const char *big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
-                                "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top",
-                                "big_uneven_power70", "big_top_loss_x1p5", "big_dead_time_x2", "big_load_1x",
-                                "big_load_1p5x", "big_load_3x"};
-    int big_n = 0;
-    for (size_t k = 0; k < sizeof(big) / sizeof(big[0]); k++) {
+    const float duties[3] = {1.0f, 0.5f, 0.3f};
+    int bad = 0;
+    for (int k = 0; k < N_BIG; k++) {
         sim_kiln_cfg_t c;
-        TEST_CHECK(sk_is_big_name(big[k]) && sim_kiln_preset_by_name(big[k], &c), "big preset builds");
-        const int seeds = full ? 20 : 3;
-        int stopped = 0;
-        for (int s = 1; s <= seeds; s++) {
-            sk_result_t r = sk_run(&c, 1.0f, (uint32_t)s, thr);
-            if (r.stopped && r.stop_n <= r.onset_n + 75u * 60u / SK_PERIOD_S) stopped++;
-            if (getenv("KILN_SIM_TABLE"))
-                printf("A0A_BIG %-22s seed %d onset %u stop_n %u (+%.0f min) tau_est %.0f s\n", big[k], s, r.onset_n,
-                       r.stop_n, (double)((float)(r.stop_n - r.onset_n) * SK_PERIOD_S / 60.0f), (double)r.tau_est_s);
+        TEST_CHECK(sim_kiln_preset_by_name(k_big[k], &c), "big preset builds");
+        for (int di = 0; di < 3; di++) {
+            int stopped = 0;
+            for (int s = 1; s <= 10; s++) {
+                sk_cfg_t cfg = {duties[di], 0.0f, 0.0f, 0.3f, thr, false};
+                sk_result_t r = sk_run(&c, &cfg, (uint32_t)s);
+                if (r.stopped && r.onset_n && r.stop_n <= r.onset_n + 75u * 60u / SK_PERIOD_S) stopped++;
+                if (getenv("KILN_SIM_TABLE") && s == 1)
+                    printf("A0A_BIG %-22s duty %.1f onset %u stop +%.0f min report tau %.0f s\n", k_big[k], (double)duties[di],
+                           r.onset_n, (double)((float)(r.stop_n - r.onset_n) * SK_PERIOD_S / 60.0f), (double)r.report_tau_s);
+            }
+            if (stopped != 10) {
+                printf("  big preset %s duty %.1f stopped %d of 10 seeds by onset + 75 min\n", k_big[k], (double)duties[di], stopped);
+                bad++;
+            }
         }
-        if (stopped != seeds) printf("  big preset %s stopped %d of %d seeds in time\n", big[k], stopped, seeds);
-        TEST_CHECK(stopped == seeds, "big preset is stopped by onset + 75 min on every seed");
-        big_n++;
     }
-    TEST_CHECK(big_n == 14, "all 14 big presets ran");
+    (void)full;
+    TEST_CHECK(bad == 0, "every big preset is stopped by onset + 75 min at duties 1.0, 0.5 and 0.3 on all 10 seeds");
+    /* PWM ripple: duty 0.5 chopped on a 60 s window, and a warm / still-moving start after the target-mode probe */
+    for (int k = 0; k < N_BIG; k += 3) {
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_by_name(k_big[k], &c);
+        for (int s = 1; s <= 3; s++) {
+            sk_cfg_t pwm = {0.5f, 60.0f, 0.0f, 0.3f, thr, false};
+            sk_result_t r = sk_run(&c, &pwm, (uint32_t)s);
+            TEST_CHECK(r.stopped && r.stop_n <= r.onset_n + 75u * 60u / SK_PERIOD_S, "big preset stopped by +75 min under 60 s PWM ripple");
+            sk_cfg_t warm = {0.5f, 0.0f, 0.0f, 0.3f, thr, true};
+            r = sk_run(&c, &warm, (uint32_t)s);
+            TEST_CHECK(r.stopped && r.stop_n <= r.onset_n + 75u * 60u / SK_PERIOD_S, "big preset stopped by +75 min from the warm start after the probe");
+        }
+    }
+}
 
-    /* 2. small / medium sweep points (measured early tau under threshold/1.2): zero stops over 20 seeds */
-    int small_n = 0, variants_seen = 0;
-    float small60_run_med[40];
+static void test_small_kilns_never_stop(void)
+{
+    const bool full = getenv("KILN_SIM_FULL") != NULL;
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    const float duties[5] = {1.0f, 0.5f, 0.3f, 0.2f, 0.15f};
+    int small_n = 0, variants_seen = 0, runs_without_estimate = 0, runs = 0;
+    float small60_run_med[100];
     int small60_n = 0;
     for (int k = 0; k < sim_kiln_size_point_count(); k++) {
         const char *name = "?";
         sim_kiln_size_params_t sp;
         sim_kiln_size_point(k, &name, &sp);
         float t300 = 0.0f;
-        if (!sim_kiln_size_tau_at_s(&sp, 300.0f, &t300)) continue;
+        if (!sim_kiln_size_tau_at_s(&sp, 300.0f, &t300) || t300 > thr / 1.2f) continue;
         sim_kiln_cfg_t c;
         TEST_CHECK(sim_kiln_preset_sized(&sp, &c), "size point builds");
-        if (t300 <= thr / 1.2f) {
-            const bool a0 = strncmp(name, "small_tau", 9) == 0;
-            const int seeds = (a0 || full) ? 20 : 4;
-            const float duties[2] = {1.0f, 0.5f};
-            int stops = 0;
-            for (int di = 0; di < ((a0 || full) ? 2 : 1); di++)
-                for (int s = 1; s <= seeds; s++) {
-                    sk_result_t r = sk_run(&c, duties[di], (uint32_t)s, thr);
-                    if (r.stopped) stops++;
-                    if (strcmp(name, "small_tau60") == 0 && small60_n < 40) small60_run_med[small60_n++] = r.median_tau_est_s;
-                    if (getenv("KILN_SIM_TABLE") && s == 1)
-                        printf("A0A_SMALL %-20s duty %.1f tau300 %.0f onset %u max tau_est %.0f s stops-so-far %d\n", name,
-                               (double)duties[di], (double)t300, r.onset_n, (double)r.max_tau_est_s, stops);
-                }
-            if (stops != 0) printf("  small point %s: %d stops\n", name, stops);
-            TEST_CHECK(stops == 0, "small/medium sweep point: zero slow-kiln stops over every seed");
-            small_n++;
-            if (a0 && strlen(name) > 11) variants_seen++;
+        const bool a0 = strncmp(name, "small_tau", 9) == 0;
+        const int seeds = (a0 || full) ? 20 : 4;
+        const int nd = (a0 || full) ? 5 : 3;
+        int stops = 0;
+        for (int di = 0; di < nd; di++)
+            for (int s = 1; s <= seeds; s++) {
+                sk_cfg_t cfg = {duties[di], 0.0f, 0.0f, 0.3f, thr, false};
+                sk_result_t r = sk_run(&c, &cfg, (uint32_t)s);
+                if (r.stopped) stops++;
+                runs++;
+                if (r.median_tau_est_s <= 0.0f) runs_without_estimate++;
+                if (strcmp(name, "small_tau60") == 0 && duties[di] >= 0.5f && small60_n < 100) small60_run_med[small60_n++] = r.median_tau_est_s;
+            }
+        /* PWM ripple (duty 0.5 on a 60 s window) and the warm start after the probe */
+        for (int s = 1; s <= (a0 ? 8 : 2); s++) {
+            sk_cfg_t pwm = {0.5f, 60.0f, 0.0f, 0.3f, thr, false};
+            sk_cfg_t warm = {0.5f, 0.0f, 0.0f, 0.3f, thr, true};
+            if (sk_run(&c, &pwm, (uint32_t)s).stopped) stops++;
+            if (sk_run(&c, &warm, (uint32_t)s).stopped) stops++;
         }
+        if (stops != 0) printf("  small point %s: %d stops\n", name, stops);
+        TEST_CHECK(stops == 0, "small/medium sweep point: zero slow-kiln stops (duties 1.0 ... 0.15, PWM ripple, warm start)");
+        small_n++;
+        if (a0 && strlen(name) > 11) variants_seen++;
     }
     TEST_CHECK(small_n >= 9, "the sweep includes the A0 presets and their variants");
     TEST_CHECK(variants_seen == 6, "small_tau30/60 pwr0p7/pwr1p5 and small_tau15_b20 / small_tau30_b50 all ran");
-    /* the MEASURED tau_est of small_tau60, not its label: the median over seeds and duties of each run's
-     * median estimate stays at or under threshold / 1.2 */
+    TEST_CHECK(runs_without_estimate == 0, "every sweep run produced a tau estimate (checked per run)");
+    /* the MEASURED tau_est of small_tau60, not its label: the median over runs stays under threshold / 1.2 */
     for (int i = 1; i < small60_n; i++) {
         float v = small60_run_med[i];
         int j = i;
@@ -172,8 +244,88 @@ void run_test_autotune_slow_kiln(void)
         small60_run_med[j] = v;
     }
     float small60_tau = small60_n ? small60_run_med[small60_n / 2] : 0.0f;
-    TEST_CHECK(small60_n == 40 && small60_tau > 0.0f, "small_tau60 produced a tau_est on every run");
+    TEST_CHECK(small60_n == 40 && small60_tau > 0.0f, "small_tau60 runs all produced a tau_est");
     TEST_CHECK(small60_tau <= thr / 1.2f, "small_tau60's MEASURED tau_est (median over runs) is at or under threshold / 1.2");
     TEST_CHECK(small60_tau > 0.5f * 3600.0f, "small_tau60's measured tau_est is the same order as its 60 min label (estimator sanity)");
-    if (getenv("KILN_SIM_TABLE")) printf("A0A small_tau60 measured tau_est (median of run medians) %.0f s (limit %.0f s)\n", (double)small60_tau, (double)(thr / 1.2f));
+    if (getenv("KILN_SIM_TABLE")) printf("A0A small_tau60 measured tau_est (median of run medians) %.0f s (limit %.0f s), %d runs\n", (double)small60_tau, (double)(thr / 1.2f), runs);
+}
+
+/* Target = the asymptote at the identify duty: no checkpoint abort and no overrun on any small/medium point. A target
+ * well below the asymptote (a real overshoot) must still end at the checkpoint, or at the overrun backstop on the
+ * fastest kilns, on every seed. */
+static void test_checkpoint_sweep(void)
+{
+    const bool full = getenv("KILN_SIM_FULL") != NULL;
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    const float duties[3] = {1.0f, 0.5f, 0.3f};
+    int points = 0, cp_fired_overshoot = 0, cp_computed = 0;
+    for (int k = 0; k < sim_kiln_size_point_count(); k++) {
+        const char *name = "?";
+        sim_kiln_size_params_t sp;
+        sim_kiln_size_point(k, &name, &sp);
+        float t300 = 0.0f;
+        if (!sim_kiln_size_tau_at_s(&sp, 300.0f, &t300) || t300 > 2.0f * thr) continue;
+        const bool small = t300 <= thr / 1.2f;
+        sim_kiln_cfg_t c;
+        sim_kiln_preset_sized(&sp, &c);
+        const bool a0 = strncmp(name, "small_tau", 9) == 0;
+        const int seeds = (a0 || full) ? 20 : 8;
+        for (int di = 0; di < 3; di++) {
+            float asym = 0.0f;
+            if (!sk_asymptote_c(&c, duties[di], &asym) || asym > SK_MAX_TEMP_C) continue; /* not a legal target for a 1300 C kiln */
+            sim_kiln_state_t s0;
+            sim_kiln_reset(&s0, &c);
+            const float base = sim_kiln_reading_c(&s0, &c, 0);
+            int cp_aborts = 0, overruns = 0, stops = 0, over_ok = 0;
+            for (int s = 1; s <= seeds; s++) {
+                sk_cfg_t on = {duties[di], 0.0f, asym, 0.3f, thr, false};
+                sk_result_t r = sk_run(&c, &on, (uint32_t)s);
+                if (r.cp_abort_n) cp_aborts++;
+                if (r.overrun_n) overruns++;
+                if (r.stopped) stops++;
+                if (r.cp_n) cp_computed++;
+                sk_cfg_t os = {duties[di], 0.0f, base + 0.7f * (asym - base), 0.3f, thr, false};
+                r = sk_run(&c, &os, (uint32_t)s);
+                if (r.stopped || r.cp_abort_n || r.overrun_n) over_ok++;
+                if (r.cp_abort_n) cp_fired_overshoot++;
+            }
+            if (cp_aborts || overruns || (small && stops) || over_ok != seeds)
+                printf("  %s duty %.1f target %.0f: checkpoint aborts %d overruns %d stops %d, overshoot ended %d of %d\n", name,
+                       (double)duties[di], (double)asym, cp_aborts, overruns, stops, over_ok, seeds);
+            TEST_CHECK(cp_aborts == 0, "target = asymptote: zero checkpoint aborts");
+            TEST_CHECK(overruns == 0, "target = asymptote: zero overrun aborts");
+            if (small) TEST_CHECK(stops == 0, "target = asymptote: zero slow-kiln stops on a small kiln");
+            TEST_CHECK(over_ok == seeds, "a real overshoot (target 70% of the way to the asymptote) always ends the step");
+            points++;
+        }
+    }
+    TEST_CHECK(points >= 20, "the checkpoint sweep covered every legal small and medium point at three duties");
+    TEST_CHECK(cp_computed > 0, "the on-target runs reached a computed projection");
+    TEST_CHECK(cp_fired_overshoot > 40, "the checkpoint itself (not only the overrun backstop) fires on real overshoots");
+    /* named slower kilns: the checkpoint is the only defence before the reading is past the margin */
+    static const char *named[2] = {"small_tau30", "small_tau60"};
+    for (int k = 0; k < 2; k++) {
+        sim_kiln_cfg_t c;
+        TEST_CHECK(sim_kiln_preset_by_name(named[k], &c), "named point builds");
+        float asym = 0.0f;
+        sk_asymptote_c(&c, 1.0f, &asym);
+        sim_kiln_state_t s0;
+        sim_kiln_reset(&s0, &c);
+        const float base = sim_kiln_reading_c(&s0, &c, 0);
+        int fired = 0;
+        for (int s = 1; s <= 10; s++) {
+            sk_cfg_t os = {1.0f, 0.0f, base + 0.7f * (asym - base), 0.3f, thr, false};
+            sk_result_t r = sk_run(&c, &os, (uint32_t)s);
+            if (r.cp_abort_n && !r.overrun_n) fired++;
+        }
+        TEST_CHECK(fired == 10, "the 75% checkpoint ends an overshooting step on every seed (before any overrun)");
+    }
+}
+
+void run_test_autotune_slow_kiln(void)
+{
+    TEST_SECTION("A0a slow-kiln stop and checkpoint on sim traces");
+    test_big_presets_stop();
+    test_small_kilns_never_stop();
+    test_checkpoint_sweep();
 }

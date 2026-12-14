@@ -468,8 +468,25 @@ typedef struct {
     uint8_t  estimates;    /* estimates taken (saturating) */
     float    tau_est_s;    /* latest estimate, capped at SLOW_KILN_TAU_CAP_S; 0 = none yet */
     float    tau_lower_s;  /* latest 1-sigma lower bound */
+    uint8_t  misses;       /* 1 after a single dip below the threshold inside an agreeing run */
+    float    hist[3];      /* the last three agreeing lower bounds */
+    float    tau_report_s; /* median of the agreeing lower bounds once the stop fires: what the message names */
 } slow_kiln_state_t;
+#define SLOW_KILN_WINDOW_MIN_S 600u         /* W = max(10 min, 60 samples) */
+#define SLOW_KILN_WINDOW_MIN_SAMPLES 60u
+#define SLOW_KILN_PROJ_WINDOW_DIV 8.0   /* a kiln with tau under 8 windows is re-measured with windows of tau/8 */
+#define SLOW_KILN_PROJ_SIGMA 2.0        /* the projection uses 2-sigma lower bounds of slope and tau */
+#define SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES 12u /* floor of the shortened projection window (noise, not time) */
+uint32_t pid_autotune_slow_kiln_window_n(uint32_t period_s);
+/* Checkpoint projection: a FRESH two-window estimate ending now, then the CONSERVATIVE lower bound of
+ * T_inf = T + slope * tau (1-sigma lower bounds of both slope and tau). False when it cannot be computed
+ * (too short, plateaued, accelerating): the caller retries on the next sample. */
+bool pid_autotune_project_t_inf_lower(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                      float *t_inf_lower_c, float *tau_lower_s);
 #define SLOW_KILN_TAU_CAP_S 3.6e5f /* 100 h: a flat slope reports this, never inf/NaN */
+
+/* Target-mode overrun margin: max(10 C, 5% of the rise); a rise at or under 0 counts as 0. */
+float pid_autotune_target_margin_c(float rise_c);
 
 /* The stop threshold: a third of the phase budget (80 min at the 4 h budget). */
 float pid_autotune_slow_kiln_threshold_s(float phase_budget_s);

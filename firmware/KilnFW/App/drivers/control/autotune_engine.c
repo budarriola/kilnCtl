@@ -515,15 +515,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * STEPPING (and RELAY, which always has a genuine relay_setpoint_c)
          * are completely unaffected -- this only changes the value fed
          * while SETTLING. */
-        .setpoint_c = (s_at.method == AUTOTUNE_METHOD_RELAY)
-                          ? s_at.relay_setpoint_c
-                          : (s_at.state == AUTOTUNE_ENGINE_SETTLING)
-                                ? raw_c
-                          : (s_at.target_mode && s_at.zone_baseline_valid[s_at.zone_index])
-                                ? autotune_step_guard_setpoint_c(s_at.zone_baseline_c[s_at.zone_index],
-                                                                 s_at.target_c, true) /* A0a: target + margin */
-                          : (s_at.guard_cfg.max_temp_c > 0.0f ? s_at.guard_cfg.max_temp_c
-                                                               : raw_c + step_test_guard_headroom_c),
+        .setpoint_c = autotune_guard_setpoint_c(raw_c, step_test_guard_headroom_c),
         /* STEP has no real setpoint at any state -- setpoint_c above is
          * purely a placeholder to keep guard 1's error sign positive (or, in
          * SETTLING, pinned harmlessly at 0; see that comment block above).

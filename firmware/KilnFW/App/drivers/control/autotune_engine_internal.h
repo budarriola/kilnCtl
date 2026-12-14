@@ -923,7 +923,8 @@ void autotune_dispatch_coupling_persist(coupling_persist_job_t *job);
 float autotune_step_guard_sanity_rate(float configured_rate_c_per_min, float step_duty);
 /* A0a: target-mode overrun margin, max(10 C, 5% of the rise), and the STEP guard setpoint it implies. */
 float autotune_target_margin_c(float rise_c);
-float autotune_step_guard_setpoint_c(float baseline_c, float target_c, bool target_mode);
+float autotune_target_limit_c(float baseline_c, float target_c, float max_temp_c);
+float autotune_guard_setpoint_c(float raw_c, float headroom_c);
 /* A0a: slow-kiln phase budget / 3 (the stop threshold), the message abort, and the per-sample / per-tick checks. */
 float autotune_slow_kiln_threshold_s(void);
 void autotune_abort_slow_kiln_locked(float tau_s);
