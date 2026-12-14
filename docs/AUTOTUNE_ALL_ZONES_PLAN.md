@@ -20,7 +20,7 @@ Owner input (2026-12-13):
 
 Answer: add an all-zones mode (M1, section 2) beside the single-zone autotune, which stays and is made
 safe by A0. The host simulation (section 7) decides between M1, the older open-loop method M2, and an
-oracle before any engine work. It also decides whether the coupling-matrix add-on (Phase B) is built.
+oracle before any engine work. The coupling-matrix add-on (Phase B) was dropped by owner decision 12 (section 11a).
 The owner's answers are in section 11; open questions are in section 12.
 
 Scope: the run is started and watched from the web UI only, with no new LCD screens (owner). The UART
@@ -424,31 +424,15 @@ furniture and full.
 fit. The probe extrapolates K about 10x and an open-loop settle takes about 3 tau, so it is weak on a
 big kiln. It stays an S4 arm and is built only if it beats M1.
 
-### 2.3 Phase B, optional coupling matrix (build only if the S4 build gate passes)
+### 2.3 Phase B (coupling matrix): dropped
 
-Start from the M1 dwell. Freeze every duty at `u_hold` (open loop), then bump one zone at a time upward
-by `D_k = R/K_k`:
-
-- **Safe bound.** Self-rise per bump `R g_kk/K_k <= R`; cumulative rise about `R sum_k g_ik/K_k`
-  (0.9-1.2 R on the old bench matrix). Refuse at start unless `T_test + N R <= max_temp - h`, h the relay
-  headroom. Guard 5 stays the backstop. At 1105 C on 1300 C with R = 15 C the peak is 1150 C against
-  1250 C.
-- **Up-only bumps** keep every zone monotone (down-bumps trip guard 2).
-- **No per-bump settle wait.** Fixed segments of about 2 tau_local, then one joint multi-input fit per
-  zone with a per-zone drift term (record kept in PSRAM, decimated to 30 s).
-- **Supply drift** (2% sag is about 15-20 C at 800 C) is modelled in S1, sized against R in S2, and
-  removed with CT power `u (I/I_ref)^2` where available.
-- **Secant map.** `G_sec = diag(s) G_inc`, `s_i = dT_i/(G_inc u_hold)_i`. S2 reports the error at
-  `T_test` ± 200 C. Offer the matrix only if `cond(G_sec) < 1e4` and `adaptive_tune_matrix_plausible()`
-  (static today: expose it).
-- **Rejected:** simultaneous equal steps, doublets, PRBS.
+Superseded by owner decision 12 (section 11a): autotune measures each zone's own response only (M1). The measured result is in section "S2b result (not adopted)".
 
 ## 3. Run sequence and engine changes
 
-- **Orchestrator.** `autotune_engine_run_all(t_test_c, scope /*QUICK|FULL*/, err, cap)`. It starts the
+- **Orchestrator.** `autotune_engine_run_all(t_test_c, err, cap)`. It starts the
   built-in profile through the executor's normal start, watches it, runs the checkpoint (RAM-only gain
-  and feedforward override for the rest of the profile), reads the dwell, then starts the relay (and
-  Phase B for FULL). Executor calls are made without `s_at.lock` (order s_exec before s_at). The relay
+  and feedforward override for the rest of the profile), reads the dwell, then starts the relay. Executor calls are made without `s_at.lock` (order s_exec before s_at). The relay
   starts within a few seconds of the dwell end through a hand-over entry that skips the rested check and
   keeps every other refusal; if another claimant wins the gap, the run ends with the Quick result.
 - **Handover to the hold (find it while climbing, section 11).** Past the checkpoint the engine keeps climbing to the nominal
@@ -463,31 +447,31 @@ by `D_k = R/K_k`:
 - **Tuned set.** Heater zones with relays, exactly one TC (J7 allowed), PID or PID_FUZZY. Excluded with
   reasons: on/off zones, monitor-only aux zones (TC still logged), OFF and BANGBANG zones. One tuned zone
   is enough: M1 then degenerates to a single-zone tune at temperature (w = 1, no coupling).
-- **States.** Bring-up shows as the firing; relay uses RELAY_APPROACH/RELAY_CYCLING; Phase B STEPPING.
-  New fields `scope`, `az_phase {BRINGUP, CHECKPOINT, DWELL, RELAY, BUMP}`, `bump_index`, `size_class`.
+- **States.** Bring-up shows as the firing; relay uses RELAY_APPROACH/RELAY_CYCLING.
+  New fields `az_phase {BRINGUP, CHECKPOINT, DWELL, RELAY}`, `size_class`.
   `is_active_on_zone(z)` is true for every tuned zone from hand-over on.
 - **Per-zone runtime.** Heater, guard, element-proof, death-check, onset, `blocked_during_measure`,
   `cycles_reported` and baseline fields move to `s_at.zr[MAX31856_CHANNEL_COUNT]`. Single-zone runs use
   `zr[zone_index]`; outside the A0 changes they stay bit-identical (E1 golden, captured after A0).
 - **Relays and load cap.** One combined relay-mask command per tick with `relay_authority_zone_blocked()`
   per zone. Under a cap below the tuned count, phase-offset by cumulative duty
-  (`offset_k = W sum_{j<k} u_j`, through `heater_output_seed_phase()`). Refuse the relay or Phase B if
+  (`offset_k = W sum_{j<k} u_j`, through `heater_output_seed_phase()`). Refuse the relay if
   `sum u` at the high branch exceeds the cap. Never defer duty silently during identification.
 - **Trace.** Decimated so tau fits (section 1.3); per-zone duty and a segment marker in `trace.csv`. The
   8 KB internal RAM floor is unaffected.
 - **Budgets.** Bring-up bounded by its schedule plus the checkpoint and dwell caps; relay by cycle
-  count with a Tu-scaled timeout; Phase B segments about 2 tau, capped at 3 h. Whole run 16 h (owner).
+  count with a Tu-scaled timeout. Whole run 16 h (owner).
 - **Stack.** Task stays 4608 B on PSRAM; fits run one at a time; persistence only through the flash
   worker or the Accept caller.
 
 ## 4. Safety and abort
 
 - **Nothing is loosened.** Pico ceilings, S-trips and thermal guards unchanged. Bring-up keeps the
-  firing's guards; relay and Phase B have per-zone guard state.
+  firing's guards; relay has per-zone guard state.
 - **Abort all.** Any guard trip on any zone aborts and forces every tuned relay off. No result.
 - **Start refusals** (before heat, naming the zone): the existing begin-run checks for every zone; every
-  tuned zone below `T_test - 100 C`; `T_test` above the kiln max temperature (not the Pico ceiling),
-  plus the Phase B margin for FULL; run estimate over 16 h; schedule feasibility; the load cap.
+  tuned zone below `T_test - 100 C`; `T_test` above the kiln max temperature (not the Pico ceiling);
+  run estimate over 16 h; schedule feasibility; the load cap.
 - **Climb rate** stays below the active Pico S8 threshold with margin.
 - **Weak or dead element** (replaces the "u = 1 for 15 min" rule, which both misses a dead zone held up
   by its neighbours and false-trips an underpowered top that legitimately runs at 1):
@@ -495,8 +479,7 @@ by `D_k = R/K_k`:
     `k'_i (u_i - u_hold,i(T))` for max(10 min, 3 L). Before the checkpoint k' comes from the cold
     start tangent; after it, from the checkpoint.
   - Checkpoint, dwell and relay: abort on any `u_i >= 0.95` sustained for max(10 min, 0.1 tau_est).
-  - CT current confirms the zone where configured. Phase B: running-peak death check on the bumped
-    zone; drift-tolerant floor on frozen peers.
+  - CT current confirms the zone where configured.
   - Message "zone i or a neighbour: element weak or dead, or TC out of place". A detached TC that reads
     low drives full duty and hits the same abort; the Pico all-TC check is the backstop.
 - **Mid-run.** Any profile start is refused while an all-zones run is active (new board-wide check).
@@ -511,9 +494,11 @@ by `D_k = R/K_k`:
 ## 5. What gets persisted (on Accept only)
 
 - **All-or-nothing for the set.** `_no_save` setters, then one save: model, gains, fit context
-  (`fit_temp_c = T_test`), `autotune_baseline_k_dc = K_i`, the C6 adaptive enable; FULL also
-  `coupling_diag_k_dc` and every cell with tau and L. `ack_unsettled` and `adopt_ceiling` apply to the
-  set. Coupling cells are not persisted at finalize for this mode.
+  (`fit_temp_c = T_test`), `autotune_baseline_k_dc = K_i`, the C6 adaptive enable. `ack_unsettled` and
+  `adopt_ceiling` apply to the set. Accept also CLEARS the tuned set's coupling cells and diagonal
+  (E5, decision 12 note): `zone_coupling_solve_hold/climb` use `coupling_diag_k_dc` and the cells with no
+  `model_source` check, so a stale matrix from older STEP coupling runs would override the new effective K
+  (11-30% hold under-prediction, cplval75 audit).
 - **Every Accept persists a valid model.** tau = K_i/k'_i and a valid L, also for relay Accepts.
 - **Single-zone relay model (C2).** Over the last 4 whole cycles (the first after the approach is always
   dropped, so 5 are needed): K = (T_mean - T_ref)/u_mean from the DC means, the secant gain from the absolute
@@ -547,24 +532,24 @@ by `D_k = R/K_k`:
   triple keeps its source (one rule, `zones_config_model_triple_unchanged`).
 - **adaptive_tune keeps the accepted rule (C2).** It rescales the current gains by K_old/K_new (Kp goes
   as 1/K under every rule; Ti, Td unchanged) instead of re-deriving SIMC.
-- **Coupling provenance.** `coupling_source` (same codes) and `coupling_t_op_c`. QUICK leaves any matrix
-  alone; a later single-zone Accept writes that zone only, `model_source = 1`.
+- **Coupling provenance.** `coupling_source` (same codes) and `coupling_t_op_c`. The all-zones Accept clears
+  the tuned set's cells and diagonal (above); a later single-zone Accept writes that zone only, `model_source = 1`.
 - **Migration.** C1 is `ZONES_CFG_VERSION` 27 -> 28; the migration and tail-version backfill label a
   zone ISOLATED when `model_k_dc > 0`, else NONE (not keyed on `tuning_valid`). C3 and coupling provenance take the next version
   through the chain, with backup export/import and `/api/zones`.
 
 ## 6. HTTP, web UI, wizard, LCD
 
-- **API.** `POST /api/autotune/start`: `scope=all_quick|all_full`, `t_test_c`, checkpoint fraction,
+- **API.** `POST /api/autotune/start`: `scope=all`, `t_test_c`, checkpoint fraction,
   candle and rate settings, in °C on the wire. `GET /api/autotune`: `scope`, `az_phase`, `size_class`,
-  `bump_index`/`bump_count`, `est_remaining_s`, checkpoint predictions, and `zones[]` (actual, duty,
+  `est_remaining_s`, checkpoint predictions, and `zones[]` (actual, duty,
   `w_i`, model, gains, flags, `excluded_reason`); legacy fields describe the first tuned zone.
-  `GET /api/autotune/matrix`: `source`, `t_op_c`. `POST /api/autotune/accept`: the whole set.
+  `POST /api/autotune/accept`: the whole set.
   `trace.csv`: a column per tuned zone, `duty_z*`, `segment`. Refusals name the zone in `unit_pref`.
-- **Zones page.** "Autotune all zones" card: included and excluded zones with reasons; Quick or Full;
+- **Zones page.** "Autotune all zones" card: included and excluded zones with reasons;
   `T_test`, checkpoint fraction, candle, rate cap in the user's unit; the estimate; the aux option; the
   note "every element heats together like a firing; furniture only, no ware"; per-zone status, the size
-  class, checkpoint predictions, Abort, results with `w_i` and gains, matrix (Full), Accept all. Fix the
+  class, checkpoint predictions, Abort, results with `w_i` and gains, Accept all. Fix the
   stale hint "Not persisted or used by the controller".
 - **Wizard step 10.** Recommend all zones on 2+ heater zones and on any large-class kiln.
 - **LCD.** No new screens. Regressions only: screen_idle stays awake, the relay-refusal text for every
@@ -623,12 +608,11 @@ depend on it), power-to-mass, coupling (relative to the zone's own loss), load a
   manual opt-in env `KILN_SIM_FULL`, which nothing sets: default section about 40 s, full about 90 s).
 - Common mode accepts per-zone input weights (`sim_kiln_linearise_weighted`) for M1's u_i = w_i u_c.
 
-### 7.2 Identification as pure production functions (S2a: M1, checkpoint, M2; S2b: Phase B)
+### 7.2 Identification as pure production functions (S2a: M1, checkpoint, M2)
 
 Functions in `drivers/control/autotune_allzones_ident.c`: the u(t) dwell fit and K_i/w_i; the
 checkpoint k', hold curve, two-term loss fit and predictions; the relay-on-mean fit with per-zone
-describing-function gains and phases; tangent L; the M2 balance and fit; the Phase B joint fit and row
-scaling. Tested in `test_autotune_allzones_ident.c` on scripted `sim_kiln` runs, at least 5 seeds,
+describing-function gains and phases; tangent L; the M2 balance and fit. Tested in `test_autotune_allzones_ident.c` on scripted `sim_kiln` runs, at least 5 seeds,
 0.3 C noise, quantisation and supply walk; seed spread reported with every number.
 
 | Estimate | Truth (S1) | Gate |
@@ -642,8 +626,6 @@ scaling. Tested in `test_autotune_allzones_ident.c` on scripted `sim_kiln` runs,
 | L_i (relay phase or tangent) | L_u; tangent L also against transport + tip | <= max(30 s, 25%) |
 | tau | tau_u, tau_climb | reported, no gate |
 | Proposed gains on the exact linearisation (own loops and common mode) | n/a | Ms <= 1.7 (or GM >= 2) |
-| Phase B cells >= 20% of diagonal / smaller | g_inc | <= 15% relative / <= 0.05 x diagonal |
-| Phase B `G_sec u_hold` vs dT | steady state | <= 1 C at T_test; ± 200 C reported |
 
 Every gate is run across the size sweep. The sensitivity sweep (noise, supply walk, R) picks the
 default R.
@@ -789,7 +771,9 @@ not plant ripple: a PID range narrower than the error the hold duty needs clears
   - ORACLE: the same rule on the exact linearisation (the reference)
   - M1-SIMC with L = tangent L + tau_fast/2; M1-SIMC half-rule; M1-TL from the relay; M1 climb only;
     M1 PID with Td = tau2, filter Td/8 (A6)
-  - M1+B; M2
+  - M2
+  - ORACLE-B: M1 plus the exact `G_sec` from the sim truth (one arm; closes decision 4's build gate formally;
+    expected to fail, per the S2b research)
   - ISO, today's and after A0 (informational)
 - **Prior from the review** (linear check, fast share 0.24, L 180 s): SIMC on climb k' PI 44% overshoot;
   PID Td 90 s 13%; TL relay PI 6%, 31 min; SIMC half-rule L = 322 s PI 2%, 60 min. Sweep sensor_bias
@@ -821,13 +805,13 @@ not plant ripple: a PID range narrower than the error the hold duty needs clears
 - **Falsifiability.** Negative control on `big_uncoupled` with equal power: M1 within s of ORACLE, and
   the own-loop and common-mode oracles agree within s; a "win" there voids the gate. Unequal dead
   times: reported, no guard trip.
-- **Phase B build gate.** M1+B beats M1 by more than s on spread or overshoot in the strong-coupling
-  presets, else Phase B is not built.
+- **Phase B build gate (decision 4, dropped by decision 12).** ORACLE-B must beat M1 by more than s on spread or
+  overshoot in the strong-coupling presets; the S2b consumer check says it will not, so this arm only closes the gate.
 - **Load sensitivity.** Tuned with furniture, fired empty, furniture and full.
 - **Outputs.** `docs/audits/autotune_all_zones_sim_<date>.md`; `check_sim_autotune_ab.ps1` runs a fixed
   4-scenario subset fast enough for `-Fast`.
 
-### 7.5 Engine-in-the-loop (`test/sim_autotune_engine.c`; E2 builds it, E3/E4 add cases)
+### 7.5 Engine-in-the-loop (`test/sim_autotune_engine.c`; E2 builds it, E3 adds cases)
 
 Real `autotune_engine*.c` with stubs extracted to `autotune_engine_host_stubs.h`; `MAX31856_read_all`
 reads `sim_kiln`; relay writes through the real `heater_output.c`; fake tick; the executor faked at its
@@ -835,14 +819,14 @@ start, status and stop API. Cases:
 
 1. A single-zone STEP and target run match the post-A0 golden; A0a stops every big preset and no small
    one; target mode aborts on projected overrun and on reading > target + margin.
-2. M1 Quick and Full meet the 7.2 gates on each preset; a one-zone kiln runs M1 cleanly.
+2. M1 meets the 7.2 gates on each preset; a one-zone kiln runs M1 cleanly.
 3. Hand-over within 5 s; a claimant in the gap ends the run with the Quick result.
 4. Checkpoint: `big_underpowered_top` stops at the checkpoint with a flagged result; an estimate over
    16 h stops there; checkpoint gains are RAM-only and never persisted on abort; a forced 20% loss
    change after the checkpoint raises the mismatch flag at `T_test`.
 5. Dead element in zone 1 aborts naming zone 1, relays off, nothing persisted; an underpowered top at
    u = 1 still rising does not abort; 50% weak completes or is refused/stopped with the reachable max.
-6. Element dies mid-relay and mid-bump: abort with the per-zone block.
+6. Element dies mid-relay: abort with the per-zone block.
 7. TC open, frozen or detached mid-run: guard 6/7 or the rate-test abort.
 8. On/off and monitor-only aux zones excluded, relays never written, aux TC logged.
 9. A J7 zone is tuned; the Pico link drops: sensor-invalid abort.
@@ -850,14 +834,14 @@ start, status and stop API. Cases:
 11. User abort in each phase: relays off within 1 tick, no persist; after the dwell, the Quick result.
 12. Pico trip or heat block while measuring aborts, no result.
 13. Reboot: IDLE, no hand-over, nothing persisted.
-14. `T_test` above the kiln max or an estimate over 16 h is refused before heat; a forced Phase B
-    misprediction trips guard 5.
+14. `T_test` above the kiln max or an estimate over 16 h is refused before heat.
 15. Load cap below the zone count: cumulative offsets never exceed the cap, duty within 1%; `sum u` over
     the cap refused.
 16. Update while running refused; start during an update refused.
 17. Unit F: every refusal and abort temperature in F.
 18. Accept with an injected persist failure on zone 2 commits nothing.
-19. Single-zone accept after all-zones leaves the matrix, sets `model_source = 1`.
+19. All-zones Accept clears the tuned set's coupling cells and diagonal (stale matrix seeded first; hold feedforward
+    uses the new effective K); single-zone accept after all-zones writes that zone only, `model_source = 1`.
 20. Aux-on option: rules followed, dwell window restarted on change, result flagged; off: never written.
 
 ## 8. Validation
@@ -872,7 +856,7 @@ start, status and stop API. Cases:
 
 Each package is one Sonnet agent, lands on dev with targeted checks, and negative-tests every new check
 with `tools/negtest.ps1`. **E-packages start only after S4 passes.** Order: S1 land, S1b, A0a, A0b (same
-files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
+files, sequential), C1 land, C2, S1 ground truth, S2a, S2b (measured, not adopted), S3, S4, C3, E1-E9 (E4 dropped).
 
 | WP | Content | Acceptance | Negtest target |
 |---|---|---|---|
@@ -884,15 +868,15 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
 | S1 GT **(implemented)** | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a **(implemented)** | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
-| S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |
+| S2b | **measured, not adopted (owner 2026-12-14, decision 12).** Result: section "S2b result (not adopted)"; code not landed | n/a | n/a |
 | S3 **(implemented)** | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |
-| S4 | A/B harness with ORACLE, size sweep (S4 must pull the small pwr/bias variants into its sweep; the FULL conditioning run is opt-in), scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
+| S4 | A/B harness with ORACLE and one ORACLE-B arm (M1 + exact `G_sec`; no M1+B), size sweep (S4 must pull the small pwr/bias variants into its sweep; the FULL conditioning run is opt-in), scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
 | C3 | two-term loss model persisted, `zone_model_at(T_c)` consumers, version bump | FF and feasibility error at 600 C within 5% on rad30/rad60 | ignore T_c -> 600 C test fails |
 | E1 | `s_at` per-zone runtime refactor | prestart tests; golden unchanged; stack budget green | mis-index `zr[]` -> prestart tests fail |
 | E2 | engine-in-the-loop harness, stubs, golden | golden stable over 3 runs | perturb the fit input -> golden fails |
-| E3 | M1 orchestrator: bring-up with bootstrap PI, checkpoint, dwell fit, hand-over, relay sizing, rate-test and u >= 0.95 aborts, board-wide profile refusal, offsets | 7.5 cases 2 (Quick), 3-5, 7-17, 20 | remove the board-wide profile refusal -> case 10 fails |
-| E4 | Phase B (only if the build gate passes) | 7.5 cases 2 (Full), 6, 14 | drop the drift term -> accuracy fails |
-| E5 | atomic Accept, no finalize persist, single-after-all rule | 7.5 cases 18-19 | non-atomic write -> case 18 fails |
+| E3 | M1 orchestrator: bring-up with bootstrap PI, checkpoint, dwell fit, hand-over, relay sizing, rate-test and u >= 0.95 aborts, board-wide profile refusal, offsets | 7.5 cases 2, 3-5, 6-17, 20 | remove the board-wide profile refusal -> case 10 fails |
+| E4 | **dropped (owner 2026-12-14, decision 12)**: Phase B orchestration | n/a | n/a |
+| E5 | atomic Accept, no finalize persist, single-after-all rule, **Accept clears the tuned set's coupling cells and diagonal** (new test seeds a stale matrix and asserts cells/diagonal are cleared and the hold feedforward uses the new K) | 7.5 cases 18-19 | non-atomic write -> case 18 fails; skip the clear (tools/negtest.ps1) -> case 19 fails |
 | E6 | HTTP (start/status/matrix/accept/trace.csv, 409s, units) | `test_dashboard_autotune_http_*` extended | drop the mode-gate check -> 409 test fails |
 | E7 | zones-page card, wizard step 10, stale hint | JS tests (`test_autotune_poll_gating.js` pattern); UI sweep green | break the `az_phase` parse -> JS test fails |
 | E8 | LCD regressions | host tests of those predicates | make `is_active_on_zone` single-zone -> refusal test fails |
@@ -906,7 +890,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - A user abort or time-out after the dwell offers the Quick result; a guard trip offers nothing.
 - No resume after a reboot in v1.
 - Under a load cap: cumulative-duty offsets, refuse when `sum u` exceeds the cap, never defer silently.
-- A single-zone re-tune writes that zone only and leaves the matrix.
+- A single-zone re-tune writes that zone only.
 - M1 runs with one tuned zone, so the slow-kiln stop always has somewhere to send the user.
 - Identification constants are scaled to the measured kiln (section 1.3); the size class is reported,
   never asked.
@@ -1128,7 +1112,45 @@ No owner questions are open.
     or a run estimate over the cap stops at the checkpoint. A kiln whose hold is over 0.85 but unconverged climbs on; the headroom
     detector and the `T_test` hold decide (the stop-short count is `cp_deferred_stop`, by design).
 
+12. **Drop Phase B (decision 4 closed).** Owner 2026-12-14: drop Phase B (FULL / coupling-matrix mode) from all-zones
+    autotune. Autotune measures each zone's own response only (M1). S2b is recorded as measured, not adopted.
+    Reason: S2b missed every 7.2 gate on all 39 presets (big-cell error median 48 / worst 115 gate units with CT,
+    204 / 381 without; the uncoupled control fitted off/diagonal 1.5 / 7.2, truth 0); research found the limit is a
+    common multiplicative duty error no design removes (best reachable about 25% per cell with a CT, 75% without);
+    the real S3 evaluator with the exact matrix never beat M1 beyond seed spread (worse by 4.6 C on
+    `top_loss_x1p5`); any design adds 9-12 h to M1's 12-15.5 h, over the 16 h cap (decision 3). Section "S2b result
+    (not adopted)". S4 keeps one ORACLE-B arm to close decision 4's gate. E5: the all-zones Accept clears the tuned
+    set's coupling cells and diagonal (stale matrices would override the new K in the hold feedforward).
+
 No other owner questions are open.
+
+## S2b result (not adopted)
+
+Owner 2026-12-14 dropped Phase B (decision 12). S2b built a joint fit on an open-loop staircase (bumps `D_k = R/K_k`,
+R 15 C, segment min(2 tau, 3 h), per-row fit with a drift term and one lag). Code not landed. Results (gate units, 7.2):
+
+| Result | Value |
+|---|---|
+| Big-cell error, all 39 presets, median / worst | 48 / 115 with CT; 204 / 381 without (every 7.2 gate missed) |
+| Uncoupled negative control, off/diagonal fitted (truth 0) | 1.5 with CT; 7.2 without |
+
+Research designs (8 presets, 5 seeds; median / worst gate units, CT | no CT; time on the 3 h kiln):
+
+| Design | CT | no CT | Time |
+|---|---|---|---|
+| OL staircase + drift, R15 | 22.5 / 72 | 92 / 279 | 9.3 h |
+| OL rotating, R45 | 7.0 / 18 | 26 / 60 | 12.3 h |
+| Closed-loop rotating (PI holds all zones, one zone setpoint +R per segment), R15 | 30 / 979 | 37 / 481 | |
+| Closed-loop rotating, R45 | 4.3 / 19 | 17 / 81 | |
+| Closed-loop rotating, R90 | 1.6 / 14 | 4.9 / 28 | 12.3 h |
+| Closed-loop rotating, exact power (clean) | 0.45 / 1.9 | | |
+| Open-loop steps to steady state | | | 27-45 h (infeasible) |
+
+Findings:
+- The drift term is collinear with a monotone staircase: exact-duty 90 min / 3 h / 6 h kilns give 7.7 / 8.9 / 10.0 gate units with it, 2.0 / 2.9 / 4.3 without.
+- The real limit is a common multiplicative error in the duty regressor (CT ADC-reference drift about 0.6 %/sqrt(h), or the +-2% supply walk with no CT). Best reachable: about 25% per cell with a CT (R 90), about 75% without.
+- Consumer check (real S3 evaluator and `zone_feedforward`, 7 presets, 3 seeds): with the plan's secant row scaling and one shared setpoint the coupled hold solve reduces to M1's effective-K diagonal. Even the exact matrix never beat M1 beyond seed spread (hold spread M1 vs exact, C: medium 0.53/0.75, strong 0.37/0.55, vstrong 0.47/0.48, uneven_power70 1.27/1.35, top_loss_x1p5 1.51/6.11, dead_time_x2 2.19/2.49, underpowered_top 1.39/1.39); cell errors up to +-50% were indistinguishable from exact. The 15% gate was not derived from need.
+- Time: any Phase B design adds 9-12 h to M1's 12-15.5 h on a big kiln, over the 16 h cap (decision 3).
 
 ## S2a round 3 (coordinator decisions and measurements, 2026-12-14)
 
