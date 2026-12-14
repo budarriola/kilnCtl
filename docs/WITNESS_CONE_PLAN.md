@@ -185,6 +185,9 @@ The estimator starts at F = 0, so a firing started hot misses heat work the cone
   zone's first valid reading of the run is above **400 C**. (Verified for this plan: at 400 C the
   missed history on a 15 C/hr ramp is about 1e-9 F for cone 018 and far below 0.02 F for every cone
   019 to 14; WP1a pins it.)
+- **After a restart:** the estimator and the witness record are RAM only, so a restart mid-firing is a
+  `warm_started` entry (hot start): every set is unanchored again and cone adjustments stay disabled
+  until the user next gives a cone status (owner 2026-12-13). Pure code: `witness_hotstart.c`.
 - **While a set is unanchored:** its icon group shows "?"; preview answers "Record your cones first;
   this observation sets the estimate"; no hold or trim correction and no learning from it.
 - **Anchoring** (first observation of each set): the missing history is modelled as `t_x` minutes at
@@ -921,7 +924,7 @@ WP9.
 | **WP1b Forecast, cone set, inference** (implemented) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
 | **WP2a Hold solve** (implemented) | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
 | **WP2b Learning** (implemented) | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
-| **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
+| **WP2d Hot start** (implemented, `witness_hotstart.c/.h`, `test_witness_hotstart.c`) | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
 | **WP3 Sim** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
 | **WP4 Core move** (implemented) | sec 4.5 move and rename with every listed reference | none | renamed test passes unchanged; LCD admin-gate and malloc-caps checks green; negtests 4; target build green |
@@ -960,6 +963,12 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
+19. WP2d readings (conservative, 2026-12-14): `t_x` is solved by the 4.3 interval rule with the 1.5 C
+widening applied to the offset in use (lower bound at d0 - 1.5, upper at d0 + 1.5), `t_x` in [0, 10080]
+min; an order violation counts as a contradiction; all three cones Upright, or no bent cone, leaves
+the set unanchored (look again); a request that includes any unanchored set is anchoring-only for every
+set in it (no hold, trim or learning), an apply whose requested sets are all anchored is a normal
+correction; a zone with no anchored set caps with the largest anchored `t_x`, 0 when none is anchored.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
