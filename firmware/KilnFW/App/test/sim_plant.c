@@ -820,6 +820,8 @@ typedef struct {
     double b[2 * SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
     double c[SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
     double tip[SIM_KILN_MAX_ZONES], lag[SIM_KILN_MAX_ZONES], delay[SIM_KILN_MAX_ZONES];
+    double det[SIM_KILN_MAX_ZONES]; /* reading gain of a detached TC (1 when attached) */
+    double w[SIM_KILN_MAX_ZONES];   /* per-zone input weights of the common mode (u_j = w_j u_c) */
 } fr_model_t;
 
 static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, int dim,
@@ -829,6 +831,7 @@ static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, i
     memset(m, 0, sizeof(*m));
     m->n = n;
     m->dim = dim;
+    for (int i = 0; i < n; i++) m->w[i] = 1.0;
     for (int r = 0; r < dim; r++) for (int k = 0; k < dim; k++) m->a[r][k] = a[r][k];
     double sup = (state && cfg->supply_walk_amp > 0.0f) ? (double)state->supply_mult : 1.0;
     for (int i = 0; i < n; i++) {
@@ -844,12 +847,16 @@ static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, i
                 m->b[i][j] = (double)cfg->coupling_w_per_c[i][j] * sup * (double)weak_scale(state, j) *
                              (gain == 0.0 ? 0.0 : 1.0) / cap_e;
         }
-        double det = (state && state->fault[i] == SIM_ZONE_FAULT_TC_DETACHED) ? (double)DETACHED_TC_COUPLING : 1.0;
-        if (p->node_model == SIM_NODE_THREE) {
-            m->c[i][i] = det * (double)p->sensor_bias_p;
-            m->c[i][l_index[i]] = det * (1.0 - (double)p->sensor_bias_p);
+        bool detached = state && state->fault[i] == SIM_ZONE_FAULT_TC_DETACHED;
+        double det = detached ? (double)DETACHED_TC_COUPLING : 1.0;
+        m->det[i] = det;
+        if (p->node_model == SIM_NODE_THREE && !detached) {
+            m->c[i][i] = (double)p->sensor_bias_p;
+            m->c[i][l_index[i]] = 1.0 - (double)p->sensor_bias_p;
             m->tip[i] = p->sensor_tau_s;
         } else {
+            /* A detached TC feeds the sensor pipeline amb + det*(E - amb) directly (gt_reading,
+             * sim_kiln_step): no tip node, no load-node term, whatever the node model. */
             m->c[i][i] = det;
         }
         m->lag[i] = p->sensor_lag_tau_s;
@@ -913,7 +920,7 @@ static cx_t fr_scalar(const fr_model_t *m, double w, fr_mode_t mode, int idx)
     if (mode == FR_OWN) return y[idx][idx];
     for (int i = 0; i < n; i++) {
         if (mode == FR_ZONE_COMMON && i != idx) continue;
-        for (int j = 0; j < n; j++) { s.r += y[i][j].r; s.i += y[i][j].i; }
+        for (int j = 0; j < n; j++) { s.r += m->w[j] * y[i][j].r; s.i += m->w[j] * y[i][j].i; }
     }
     if (mode == FR_COMMON_MEAN) { s.r /= n; s.i /= n; }
     return s;
@@ -931,11 +938,13 @@ static double wrap_pi(double x)
 /* Unwrapped phase at w_target (walks a log grid from FR_W0); if stop_at_pi,
  * instead stops at the first -180 deg crossing and returns that wu. */
 static bool fr_phase(const fr_model_t *m, fr_mode_t mode, int idx, double w_target, bool stop_at_pi,
-                     double *w_out, double *phase_out, double *mag_out)
+                     double *w_out, double *phase_out, double *mag_out, double *dip_out)
 {
     double w = FR_W0;
     cx_t f = fr_scalar(m, w, mode, idx);
     double arg = atan2(f.i, f.r), ph = arg;
+    bool falling = false;
+    if (dip_out) *dip_out = 0.0;
     for (int k = 0; k < 20000; k++) {
         double wn = w * FR_RATIO;
         if (!stop_at_pi && wn > w_target) wn = w_target;
@@ -943,6 +952,11 @@ static bool fr_phase(const fr_model_t *m, fr_mode_t mode, int idx, double w_targ
         cx_t fn = fr_scalar(m, wn, mode, idx);
         double argn = atan2(fn.i, fn.r);
         double phn = ph + wrap_pi(argn - arg);
+        /* a local minimum of the unwrapped phase before the crossing = an earlier near-miss of -pi */
+        if (dip_out) {
+            if (phn < ph) falling = true;
+            else if (falling && phn > ph) { if (ph < *dip_out) *dip_out = ph; falling = false; }
+        }
         if (stop_at_pi && phn <= -3.14159265358979323846) {
             double lo = w, hi = wn;
             for (int it = 0; it < 60; it++) {
@@ -964,14 +978,17 @@ static bool fr_phase(const fr_model_t *m, fr_mode_t mode, int idx, double w_targ
 }
 
 static void fr_matched(const fr_model_t *m, fr_mode_t mode, int idx, float *k_out, float *kuk, float *tu, float *tau,
-                       float *l, double *wu_out)
+                       float *l, double *wu_out, float *dip_margin_out)
 {
+    if (dip_margin_out) *dip_margin_out = NAN;
     *k_out = *kuk = *tu = *tau = *l = NAN;
     if (wu_out) *wu_out = NAN;
     double wu, ph, mag;
     cx_t k0 = fr_scalar(m, 1e-9, mode, idx);
     *k_out = (float)k0.r;
-    if (!fr_phase(m, mode, idx, 0.0, true, &wu, &ph, &mag)) return;
+    double dip = 0.0;
+    if (!fr_phase(m, mode, idx, 0.0, true, &wu, &ph, &mag, &dip)) return;
+    if (dip_margin_out) *dip_margin_out = (float)(3.14159265358979323846 + dip);
     double kk = k0.r / mag;
     *kuk = (float)kk;
     *tu = (float)(2.0 * 3.14159265358979323846 / wu);
@@ -983,27 +1000,27 @@ static void fr_matched(const fr_model_t *m, fr_mode_t mode, int idx, float *k_ou
     }
 }
 
-static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *hold, int dim,
+static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *weights, int dim,
                      double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES], const int *l_index,
                      sim_kiln_linearisation_t *out)
 {
-    (void)hold;
     fr_model_t m;
     fr_build(cfg, state, dim, a, l_index, &m);
     int n = cfg->zone_count;
+    if (weights) for (int i = 0; i < n; i++) m.w[i] = (double)weights[i];
     double wc = NAN;
     for (int i = 0; i < n; i++)
         fr_matched(&m, FR_OWN, i, &out->k_own[i], &out->ku_k_own[i], &out->tu_own_s[i], &out->tau_u_own_s[i],
-                   &out->l_u_own_s[i], NULL);
+                   &out->l_u_own_s[i], NULL, NULL);
     fr_matched(&m, FR_COMMON_MEAN, 0, &out->k_common, &out->ku_k_common, &out->tu_common_s, &out->tau_u_common_s,
-               &out->l_u_common_s, &wc);
+               &out->l_u_common_s, &wc, &out->phase_margin_common_rad);
     out->wc_common_rad_s = (float)wc;
     double kc_sum = 0.0;
     for (int i = 0; i < n; i++) {
         out->phase_wc_rad[i] = NAN;
         if (isfinite(wc)) {
             double w2, ph, mag;
-            if (fr_phase(&m, FR_ZONE_COMMON, i, wc, false, &w2, &ph, &mag)) out->phase_wc_rad[i] = (float)ph;
+            if (fr_phase(&m, FR_ZONE_COMMON, i, wc, false, &w2, &ph, &mag, NULL)) out->phase_wc_rad[i] = (float)ph;
         }
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
         double cap = (p->node_model == SIM_NODE_THREE)
@@ -1011,10 +1028,16 @@ static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, c
                                (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? (double)p->load_mass_mult : 1.0) +
                                (double)p->c_l_fixed_j_per_c
                          : (double)p->thermal_mass_j_per_c;
-        double kp = m.b[i][i] * (double)((p->node_model == SIM_NODE_THREE) ? p->c_e_j_per_c : p->thermal_mass_j_per_c) / cap;
+        double cap_e = (double)((p->node_model == SIM_NODE_THREE) ? p->c_e_j_per_c : p->thermal_mass_j_per_c);
+        /* the reading climbs at det * (element climb): a detached TC scales K and k' alike */
+        double kp = m.det[i] * m.b[i][i] * cap_e / cap;
         out->k_climb_c_per_s[i] = (float)kp;
         out->tau_climb_own_s[i] = (kp > 0.0) ? out->k_own[i] / (float)kp : NAN;
-        kc_sum += kp;
+        /* common-mode climb of zone i's reading: every input moves (u_j = w_j u_c), so the additive
+         * neighbour power b[i][j] counts too (EXCHANGE mode has none: b[i][j] = 0 there) */
+        double kcz = 0.0;
+        for (int j = 0; j < n; j++) kcz += m.w[j] * m.b[i][j];
+        kc_sum += m.det[i] * kcz * cap_e / cap;
     }
     double kc = kc_sum / n;
     out->tau_climb_common_s = (kc > 0.0) ? (float)(out->k_common / kc) : NAN;
@@ -1022,6 +1045,12 @@ static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, c
 
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out)
+{
+    return sim_kiln_linearise_weighted(cfg, state, duty, NULL, out);
+}
+
+bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                                 const float *weights, sim_kiln_linearisation_t *out)
 {
     int n = cfg->zone_count;
     if (n < 1 || n > SIM_KILN_MAX_ZONES || !out) return false;
@@ -1066,13 +1095,19 @@ bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
     for (int k = 0; k < dim; k++) keep[k] = 1;
     out->tau_dom_s = gt_slowest_tau(dim, a, keep);
     if (!isfinite(out->tau_dom_s)) return false;
-    fr_truth(cfg, state, hold, dim, a, l_index, out);
+    fr_truth(cfg, state, weights, dim, a, l_index, out);
     for (int i = 0; i < n; i++) {
         const sim_plant_cfg_t *p = &cfg->zone[i].plant;
         out->transport_s[i] = p->sensor_delay_s + p->sensor_lag_tau_s +
                               ((p->node_model == SIM_NODE_THREE) ? p->sensor_tau_s : 0.0f);
         if (!gt_step_fit(cfg, state, hold, i, 10.0 * (double)out->tau_dom_s, &out->l_apparent_s[i], &out->l_raw_s[i], &out->tau_iso_s[i])) {
-            /* a zone whose own step does nothing (dead/welded/weak 0) has no fit: NaN, not a failed call */
+            /* NaN only for a zone whose own duty has no effect (dead, welded, weak 0): it has no step to
+             * fit. A truncated delay ring or a step that never reaches 63% on a live zone is a real
+             * failure of the plant or the window, so the call fails rather than hide it. */
+            double own_gain = (double)cfg->zone[i].plant.heater_power_w * (double)weak_scale(state, i);
+            if (state && (state->fault[i] == SIM_ZONE_FAULT_ELEMENT_DEAD || state->fault[i] == SIM_ZONE_FAULT_RELAY_WELDED))
+                own_gain = 0.0;
+            if (own_gain != 0.0) return false;
             out->l_apparent_s[i] = out->l_raw_s[i] = out->tau_iso_s[i] = NAN;
         }
     }

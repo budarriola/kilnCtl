@@ -75,12 +75,26 @@ static double rad_k_term(double t_c, double amb_c)
     return tk * tk * tk * tk - ak * ak * ak * ak;
 }
 
+/* Geometry the big builder is parameterised on. The big presets use the
+ * reference (3 zones, 4950 W per-zone loss, bias 5/6, power margin 1); the
+ * size generator (sim_kiln_preset_sized) scales q_w and the capacity. */
+typedef struct {
+    int    zones;      /* 1..3 */
+    double q_w;        /* per-zone loss at T_test, W */
+    double power_mult; /* installed power = q_w / BIG_HOLD_DUTY * power_mult */
+    float  bias;       /* sensor_bias_p */
+} big_geom_t;
+
+static const big_geom_t k_big_geom = {3, 4950.0, 1.0, BIG_SENSOR_BIAS};
+
 /* c_tot_in <= 0: initial one-node guess; else use it as the 1x total capacity. */
-static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c_tot_used, sim_kiln_cfg_t *out)
+static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, double c_tot_in, double *c_tot_used,
+                      sim_kiln_cfg_t *out)
 {
-    if (!p || !out || !(p->rad_share >= 0.0f && p->rad_share < 1.0f) || !(p->t_test_c > BIG_AMBIENT_C)) return false;
-    const double amb = BIG_AMBIENT_C, q_w = 4950.0; /* per-zone loss at T_test, W */
-    const double pmax = q_w / BIG_HOLD_DUTY;
+    if (!p || !g || !out || !(p->rad_share >= 0.0f && p->rad_share < 1.0f) || !(p->t_test_c > BIG_AMBIENT_C)) return false;
+    if (g->zones < 1 || g->zones > 3 || !(g->bias >= 0.0f && g->bias <= 1.0f)) return false;
+    const double amb = BIG_AMBIENT_C, q_w = g->q_w; /* per-zone loss at T_test, W */
+    const double pmax = q_w / BIG_HOLD_DUTY * g->power_mult;
     /* T_test is the READING temperature (tip node S). The element runs hotter
      * than the soak mass; S = bias*E + (1-bias)*L with L = amb + (1-f)(E-amb),
      * f = g_la/(g_el+g_la). g_el is tied to the TOTAL incremental loss (so it
@@ -98,16 +112,16 @@ static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c
         double x = g_lin - g_ea;                                        /* = g_el*g_la/(g_el+g_la) */
         g_la = x * g_el / (g_el - x);
         double f_gap = g_la / (g_el + g_la);
-        tt = amb + (p->t_test_c - amb) / (1.0 - (1.0 - (double)BIG_SENSOR_BIAS) * f_gap);
+        tt = amb + (p->t_test_c - amb) / (1.0 - (1.0 - (double)g->bias) * f_gap);
     }
     const double c_tot = (c_tot_in > 0.0) ? c_tot_in : BIG_TAU_S * g_inc;
     if (c_tot_used) *c_tot_used = c_tot;
 
     memset(out, 0, sizeof(*out));
-    out->zone_count = 3;
+    out->zone_count = g->zones;
     out->coupling_mode = SIM_COUPLING_EXCHANGE;
     out->compensated_accumulation = true; /* float32 Euler sticks ~0.1-0.6 C short at 1100 C otherwise */
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < g->zones; i++) {
         sim_plant_cfg_t *z = &out->zone[i].plant;
         z->ambient_c = (float)amb;
         z->node_model = SIM_NODE_THREE;
@@ -121,15 +135,15 @@ static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c
         z->g_la_w_per_c = (float)g_la;
         z->c_s_j_per_c = BIG_SENSOR_C_J_PER_C;
         z->sensor_tau_s = BIG_SENSOR_TAU_S;
-        z->sensor_bias_p = BIG_SENSOR_BIAS;
+        z->sensor_bias_p = g->bias;
         z->sensor_delay_s = BIG_SENSOR_DELAY_S * p->dead_time_mult[i];
         z->sensor_lag_tau_s = 0.0f;
         out->zone[i].radiative_coeff_w_per_k4 = (float)k_rad;
     }
-    if (p->top_loss_mult > 1.0f) {
+    if (p->top_loss_mult > 1.0f && g->zones == 3) {
         out->zone[2].extra_loss_w_per_c = (float)((p->top_loss_mult - 1.0f) * q_w / dT);
     }
-    if (p->underpowered_top) {
+    if (p->underpowered_top && g->zones == 3) {
         /* Power needed to hold 150 C/h at 1000 C = loss there + c_tot * rate.
          * Cut the top zone's installed power to 85% of that. */
         double loss_ramp = g_lin * (BIG_RAMP_TEMP_C - amb) + k_rad * rad_k_term(BIG_RAMP_TEMP_C, amb);
@@ -138,26 +152,144 @@ static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c
     }
     if (p->coupling_ratio > 0.0f) {
         float ex = (float)(p->coupling_ratio * g_inc);
-        out->exchange_w_per_c[0][1] = out->exchange_w_per_c[1][0] = ex;
-        out->exchange_w_per_c[1][2] = out->exchange_w_per_c[2][1] = ex;
+        for (int i = 0; i + 1 < g->zones; i++) out->exchange_w_per_c[i][i + 1] = out->exchange_w_per_c[i + 1][i] = ex;
     }
+    return true;
+}
+
+/* Total capacity per zone that makes the slowest pole at the uniform duty hold_duty and
+ * load 1x equal tau_target_s for geometry g (one exact pass: tau is linear in
+ * capacity for a fixed split, plus one polish for float rounding). */
+static bool calibrate_c(const sim_kiln_big_params_t *p, const big_geom_t *g, double tau_target_s, double hold_duty,
+                        double *c_out, sim_kiln_cfg_t *scratch)
+{
+    sim_kiln_big_params_t p1 = *p;
+    p1.load_mass_mult = 1.0f;
+    double c = 0.0;
+    if (!build_big(&p1, g, 0.0, &c, scratch)) return false;
+    for (int pass = 0; pass < 2; pass++) {
+        float hold[3] = {(float)hold_duty, (float)hold_duty, (float)hold_duty}, tau = 0.0f;
+        if (!sim_kiln_slowest_tau(scratch, NULL, hold, &tau) || !(tau > 0.0f)) return false;
+        c *= tau_target_s / (double)tau;
+        if (!build_big(&p1, g, c, NULL, scratch)) return false;
+    }
+    *c_out = c;
     return true;
 }
 
 bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
 {
     if (!p || !out) return false;
-    sim_kiln_big_params_t p1 = *p;
-    p1.load_mass_mult = 1.0f;
     double c = 0.0;
-    if (!build_big(&p1, 0.0, &c, out)) return false;
-    for (int pass = 0; pass < 2; pass++) { /* 1 exact pass + 1 polish for float rounding */
-        float hold[3] = {0.55f, 0.55f, 0.55f}, tau = 0.0f;
-        if (!sim_kiln_slowest_tau(out, NULL, hold, &tau) || !(tau > 0.0f)) return false;
-        c *= BIG_TAU_S / (double)tau;
-        if (!build_big(&p1, c, NULL, out)) return false;
+    if (!calibrate_c(p, &k_big_geom, BIG_TAU_S, 0.55, &c, out)) return false;
+    return build_big(p, &k_big_geom, c, NULL, out);
+}
+
+/* ---- size generator (plan sec 1.3 / 7.1) ----
+ * Scaling laws, relative to the reference big kiln (size 1, 3 zones, tau 3 h):
+ *   capacity ~ size^SIZE_VOLUME_EXP   (volume)
+ *   loss     ~ size^SIZE_AREA_EXP     (wall area) -> per-zone q_w, g_*, radiative k
+ *   sensor delay and TC tip stay fixed (BIG_SENSOR_DELAY_S, BIG_SENSOR_TAU_S)
+ * so tau_dom ~ size^(VOLUME-AREA) = size. A kiln with fewer zones gives each zone
+ * a larger share of the walls and the mass (factor 3/zones on both), so tau does
+ * not depend on the zone count. The reference capacity is calibrated ONCE, at
+ * size 1 with this point's own bias/radiation/power/coupling at its own hold duty (0.55/power mult), and then scaled by
+ * the volume law only: the size sweep tests the scaling laws, not a per-point fit.
+ * Installed power = loss/0.55 * power_to_mass_mult (loss follows area, mass follows
+ * volume, so power-to-mass falls ~1/size at a fixed multiplier). */
+#define SIZE_VOLUME_EXP 3.0
+#define SIZE_AREA_EXP 2.0
+
+void sim_kiln_size_params_default(sim_kiln_size_params_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    p->size = 1.0f;
+    p->zones = 3;
+    p->sensor_bias = BIG_SENSOR_BIAS;
+    p->power_to_mass_mult = 1.0f;
+    p->coupling_ratio = 0.5f;
+    p->load_mass_mult = 1.0f;
+    p->rad_share = 0.30f;
+}
+
+float sim_kiln_size_tau_target_s(const sim_kiln_size_params_t *p)
+{
+    return (float)(BIG_TAU_S * (double)p->size);
+}
+
+bool sim_kiln_preset_sized(const sim_kiln_size_params_t *sp, sim_kiln_cfg_t *out)
+{
+    if (!sp || !out || !(sp->size > 0.0f) || sp->zones < 1 || sp->zones > 3 || !(sp->power_to_mass_mult > 0.0f))
+        return false;
+    sim_kiln_big_params_t bp;
+    sim_kiln_big_params_default(&bp);
+    bp.rad_share = sp->rad_share;
+    bp.coupling_ratio = sp->coupling_ratio;
+    bp.load_mass_mult = sp->load_mass_mult;
+    big_geom_t ref = k_big_geom;
+    ref.bias = sp->sensor_bias;
+    ref.power_mult = sp->power_to_mass_mult;
+    double c_ref = 0.0;
+    if (!calibrate_c(&bp, &ref, BIG_TAU_S, BIG_HOLD_DUTY / (double)sp->power_to_mass_mult, &c_ref, out)) return false;
+    const double share = 3.0 / (double)sp->zones; /* per-zone share of the walls and the mass */
+    big_geom_t g = ref;
+    g.zones = sp->zones;
+    g.q_w = k_big_geom.q_w * pow((double)sp->size, SIZE_AREA_EXP) * share;
+    return build_big(&bp, &g, c_ref * pow((double)sp->size, SIZE_VOLUME_EXP) * share, NULL, out);
+}
+
+/* Named generator points: sweep (size) plus one-knob-at-a-time variations. */
+typedef struct {
+    const char *name;
+    float size;
+    int zones;
+    float bias, power_mult, coupling, load, rad;
+} size_point_t;
+
+#define SZ_TAU(min) ((float)((min) * 60.0 / BIG_TAU_S))
+static const size_point_t k_size_points[] = {
+    /* name              size            zones bias   pwr   coup  load rad  */
+    {"size_20min_1z",    SZ_TAU(20),     1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_45min_2z",    SZ_TAU(45),     2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_90min_3z",    SZ_TAU(90),     3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z",       1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_6h_3z",       2.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_6h_2z",       2.0f,           2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_1h_1z_b20",   SZ_TAU(60),     1, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_1h_3z_b50",   SZ_TAU(60),     3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z_b20",   1.0f,           3, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z_b50",   1.0f,           3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z_pwr0p7", 1.0f,          3, 0.83f, 0.7f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z_pwr1p5", 1.0f,          3, 0.83f, 1.5f, 0.5f, 1.0f, 0.30f},
+    {"size_3h_3z_c0p1",  1.0f,           3, 0.83f, 1.0f, 0.1f, 1.0f, 0.30f},
+    {"size_3h_3z_c1p5",  1.0f,           3, 0.83f, 1.0f, 1.5f, 1.0f, 0.30f},
+    {"size_3h_3z_rad60", 1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.60f},
+    {"size_6h_3z_load3x", 2.0f,          3, 0.83f, 1.0f, 0.5f, 3.0f, 0.30f},
+    /* A0 presets: small and medium kilns the "too slow for one zone" detection must NOT stop */
+    {"small_tau15",      SZ_TAU(15),     1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"small_tau30",      SZ_TAU(30),     2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    {"small_tau60",      SZ_TAU(60),     3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+};
+#define N_SIZE_POINTS ((int)(sizeof(k_size_points) / sizeof(k_size_points[0])))
+
+int sim_kiln_size_point_count(void) { return N_SIZE_POINTS; }
+
+bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p)
+{
+    if (idx < 0 || idx >= N_SIZE_POINTS) return false;
+    const size_point_t *q = &k_size_points[idx];
+    if (name) *name = q->name;
+    if (p) {
+        sim_kiln_size_params_default(p);
+        p->size = q->size;
+        p->zones = q->zones;
+        p->sensor_bias = q->bias;
+        p->power_to_mass_mult = q->power_mult;
+        p->coupling_ratio = q->coupling;
+        p->load_mass_mult = q->load;
+        p->rad_share = q->rad;
     }
-    return build_big(p, c, NULL, out);
+    return true;
 }
 
 bool sim_kiln_preset_bench_source(sim_kiln_cfg_t *out)
@@ -181,6 +313,13 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
 {
     if (!name || !out) return false;
     if (strcmp(name, "bench_source") == 0) return sim_kiln_preset_bench_source(out);
+    for (int k = 0; k < N_SIZE_POINTS; k++) {
+        if (strcmp(name, k_size_points[k].name) == 0) {
+            sim_kiln_size_params_t sp;
+            sim_kiln_size_point(k, NULL, &sp);
+            return sim_kiln_preset_sized(&sp, out);
+        }
+    }
     sim_kiln_big_params_t p;
     sim_kiln_big_params_default(&p);
     /* Every variant except the uncoupled control ("big_uncoupled") is built on MEDIUM
@@ -188,7 +327,7 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
      * M1 from the ISO baseline). */
     if (strcmp(name, "big_uncoupled") != 0) p.coupling_ratio = 0.5f;
     if (strcmp(name, "big_uncoupled") == 0) { p.rad_share = 0.30f; p.coupling_ratio = 0.0f; }
-    else if (strcmp(name, "big_rad30") == 0) { p.rad_share = 0.30f; }
+    else if (strcmp(name, "big_rad30") == 0) { p.rad_share = 0.30f; } /* == big_coupling_medium (both rad 30%, r 0.5): kept as the rad-share baseline */
     else if (strcmp(name, "big_rad60") == 0) { p.rad_share = 0.60f; }
     else if (strcmp(name, "big_coupling_weak") == 0) { p.coupling_ratio = 0.1f; }
     else if (strcmp(name, "big_coupling_medium") == 0) { p.coupling_ratio = 0.5f; }
@@ -197,7 +336,7 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
     else if (strcmp(name, "big_underpowered_top") == 0) { p.underpowered_top = true; }
     else if (strcmp(name, "big_uneven_power70") == 0) { p.zone_power_frac[0] = 0.7f; }
     else if (strcmp(name, "big_top_loss_x1p5") == 0) { p.top_loss_mult = 1.5f; }
-    else if (strcmp(name, "big_dead_time_x3") == 0) { p.dead_time_mult[1] = 3.0f; }
+    else if (strcmp(name, "big_dead_time_x3") == 0) { p.dead_time_mult[1] = 2.0f; }
     else if (strcmp(name, "big_load_1x") == 0) { p.load_mass_mult = 1.0f; }
     else if (strcmp(name, "big_load_1p5x") == 0) { p.load_mass_mult = 1.5f; }
     else if (strcmp(name, "big_load_3x") == 0) { p.load_mass_mult = 3.0f; }

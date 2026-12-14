@@ -432,8 +432,12 @@ typedef struct {
      *                L = (pi - atan(wu*tau))/wu  (NaN if K*Ku < 1)
      *   phase_wc_rad[i]  unwrapped phase of zone i's response to the common
      *                input at the common-mode ultimate frequency wc
-     *   k_climb[i]   initial no-loss climb rate per unit duty,
-     *                P_i/(C_e + C_load total) in C/s; tau_climb_* = K/k' */
+     *   k_climb[i]   initial no-loss climb rate of the READING per unit own duty,
+     *                P_i/(C_e + C_load total) in C/s (x0.05 for a detached TC);
+     *                tau_climb_own = K_own/k'; tau_climb_common = K_common/mean_i k'_common,i
+     *                where k'_common,i adds the additive neighbour power. NOTE the additive
+     *                coupling b[i][j] is taken as zero when zone j's duty has no effect
+     *                (dead, welded, weak 0), which is exactly what the plant does there. */
     float k_own[SIM_KILN_MAX_ZONES];
     float ku_k_own[SIM_KILN_MAX_ZONES];
     float tu_own_s[SIM_KILN_MAX_ZONES];
@@ -449,6 +453,11 @@ typedef struct {
     float k_climb_c_per_s[SIM_KILN_MAX_ZONES];
     float tau_climb_own_s[SIM_KILN_MAX_ZONES];
     float tau_climb_common_s;
+    /* pi + the deepest local minimum of the unwrapped common-mode phase BEFORE the -180 deg crossing
+     * (a "fold": phase dips close to -pi, recovers, and crosses later, so a few % of delay change
+     * moves Tu by tens of %). pi when the phase falls monotonically to -pi. An ill-conditioned
+     * truth has margin < 0.2 rad. */
+    float phase_margin_common_rad;
 } sim_kiln_linearisation_t;
 
 /* Slowest pole time constant of the whole coupled thermal system at the hold
@@ -465,6 +474,14 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
  * state does not converge. */
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out);
+
+/* As sim_kiln_linearise, but the common mode drives zone j with weights[j] * u_c (the M1
+ * relay's u_i = w_i u_c, balance weights from the hold duties) instead of all zones equally.
+ * Affects k_common, ku_k_common, tu_common_s, tau_u/l_u_common, phase_wc_rad, phase_margin_common_rad
+ * and tau_climb_common_s (k'_i = sum_j w_j b_ij cap_e/cap, additive neighbour power included).
+ * weights NULL = all 1. Own-loop fields are unaffected. */
+bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
+                                 const float *weights, sim_kiln_linearisation_t *out);
 
 /* ------------------------------------------------------------------------
  * G1 (ITER_TUNE_REDESIGN.md sec 6.1/6.2) -- build a sim_plant_cfg_t from

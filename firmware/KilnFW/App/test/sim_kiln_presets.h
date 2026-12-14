@@ -45,10 +45,34 @@ void sim_kiln_big_params_default(sim_kiln_big_params_t *p);
 /* Builds the big-kiln plant (EXCHANGE mode) from params. */
 bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out);
 
+/* ---- Size generator (S1b; plan sec 1.3 / 7.1) ----
+ * Scaling laws relative to the reference big kiln (size 1 = 3 zones, tau_dom 3 h):
+ * capacity ~ size^3, loss ~ size^2, sensor delay and TC tip fixed, so
+ * tau_dom ~ size. Independent knobs below. tau is NOT fitted per point. */
+typedef struct {
+    float size;               /* linear size factor; 1 = reference (tau 3 h); tau_dom ~ size at load 1x */
+    int   zones;              /* 1..3 (hardware max 3); each zone's wall/mass share is 3/zones, so tau is zone-count independent */
+    float sensor_bias;        /* fast-pole share of the reading (tip weight on the element node): 0.2 / 0.5 / 0.83 */
+    float power_to_mass_mult; /* 1: installed power = loss/0.55 (hold duty ~0.55); >1 more power, hold duty ~ 0.55/mult */
+    float coupling_ratio;     /* adjacent-zone exchange / zone incremental loss; 0 = none */
+    float load_mass_mult;     /* as sim_kiln_big_params_t */
+    float rad_share;          /* radiative share of loss at T_test, [0,1) */
+} sim_kiln_size_params_t;
+
+void sim_kiln_size_params_default(sim_kiln_size_params_t *p); /* size 1, 3 zones, bias 5/6, power 1, r 0.5, load 1x, rad 30% */
+bool sim_kiln_preset_sized(const sim_kiln_size_params_t *p, sim_kiln_cfg_t *out);
+/* Design tau_dom (load 1x) for the point: 10800 s * size. */
+float sim_kiln_size_tau_target_s(const sim_kiln_size_params_t *p);
+/* Named generator points (also reachable through sim_kiln_preset_by_name): a size sweep
+ * 20 min 1-zone ... 6 h 3-zone, one-knob variations (bias, power, coupling, load, radiation),
+ * and the A0 presets small_tau15 / small_tau30 / small_tau60. */
+int sim_kiln_size_point_count(void);
+bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p);
+
 /* Named presets (zero-initialises *out first). Names: "big_uncoupled" (control, rad 30%), "big_rad30", "big_rad60",
  * "big_coupling_weak", "big_coupling_medium", "big_coupling_strong", "big_coupling_vstrong",
  * "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
- * "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x",
+ * "big_dead_time_x3" (zone delays 120/240/120 s), "big_load_1x", "big_load_1p5x", "big_load_3x",
  * "bench_source" (small-kiln sanity case only, logged data). Returns false for
  * an unknown name. */
 bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out);
