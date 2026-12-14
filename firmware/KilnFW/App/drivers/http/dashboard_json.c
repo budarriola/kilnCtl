@@ -425,13 +425,17 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
         (double)(isfinite(st->relay_t0_c) ? st->relay_t0_c : 0.0f),
         st->external_write_reserved ? "true" : "false", (unsigned)st->external_write_reserved_zone);
     /* The free-text note goes last and is escaped straight into the output (no second stack buffer); n is the
-     * length the snprintf WOULD have written, so a truncated document is returned as-is. */
+     * length the snprintf WOULD have written, so a truncated document is returned as-is (n >= cap). */
     if (n >= 0 && (size_t)n + 4 < cap) {
         json_escape(st->relay_model_note, json + n, cap - (size_t)n - 3);
         n += (int)strlen(json + n);
         json[n++] = '"';
         json[n++] = '}';
         json[n] = '\0';
+    } else if (n >= 0) {
+        /* The fixed part fit but left no room for the note and its closing "} -- report it as truncated so
+         * the caller never sends a document that ends inside the note string. */
+        return (int)cap;
     }
     return n;
 }

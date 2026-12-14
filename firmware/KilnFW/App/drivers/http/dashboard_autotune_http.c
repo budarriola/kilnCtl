@@ -28,21 +28,21 @@
  * response body itself moved to dashboard_json.c's
  * dashboard_format_autotune_status_json() (2026-08-31 dashboard-split pass)
  * -- pure formatting with no httpd/hardware dependency, so it can be host-
- * tested the same way append_zone_status_json() already is. Same buffer size
- * (1300, unchanged) and same snprintf-into-a-buffer shape as before; only
+ * tested the same way append_zone_status_json() already is. Buffer size is
+ * DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE (2048) with the same snprintf-into-a-buffer shape as before; only
  * where the formatting code is DEFINED changed, and (2026-09-23) where the
  * buffer itself lives -- see the handler's own comment below. */
 esp_err_t autotune_status_get_handler(httpd_req_t *req)
 {
-    /* st (sizeof ~550 B after C2's relay-model fields, +~80 B) stays on the stack -- only the 1300 B json[] moves
+    /* st (sizeof ~550 B after C2's relay-model fields, +~80 B) stays on the stack -- only the DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE json[] moves
      * to HEAP: this runs on the same httpd_worker task as every handler in
      * this file (a past live measurement left ~64 bytes of 8192, so
-     * re-run the stack budget check after any growth here; see autotune_matrix_get_handler() above) and 1300 B of locals adds to the
+     * re-run the stack budget check after any growth here; see autotune_matrix_get_handler() above) and that many bytes of locals would add to the
      * same high-water mark those handlers do. Freed on every return path. */
     autotune_engine_status_t st;
     autotune_engine_get_status(&st);
 
-    /* 1300 -> 1400 (opus review, 2026-09-23): the external_write_reserved/
+    /* 1300 -> 1400 (opus review, 2026-09-23), then 2048 (C2 relay-model fields, worst case 1740 B): the external_write_reserved/
      * _zone fields added to this JSON shrank an already-thin margin. Heap,
      * not stack, so sizing up costs nothing on the 8 KB httpd_worker stack
      * this handler's own comment above is about. */

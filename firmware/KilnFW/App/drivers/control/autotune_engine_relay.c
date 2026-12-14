@@ -63,7 +63,9 @@ float relay_law_tick(bool sensor_ok, float meas_c, bool *edge_on_to_off)
  * frequency-response point from the stored trace and delivered relay state. The first cycle after the approach is
  * always dropped as transient, so 5 closed cycles are needed -- also when the run ended on its time budget.
  * Fills relay_model_ok / relay_fopdt / relay_model_note; must be called with s_at.lock held. */
-static void relay_derive_model(const autotune_sample_t *trace)
+/* noinline: keeps this frame (cycle means, DFT locals) off finalize_relay_fit's own frame, which already
+ * sits under pid_autotune_fit_relay() on the deepest autotune_engine stack path. */
+__attribute__((noinline)) static void relay_derive_model(const autotune_sample_t *trace)
 {
     s_at.relay_model_ok = false;
     s_at.relay_model_note[0] = '\0';
