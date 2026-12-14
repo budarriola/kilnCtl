@@ -545,10 +545,10 @@ static void test_not_slow_latch(void)
         latched += sk.not_slow;
     }
     TEST_CHECK(latched == 10, "a plateau right after a strong slope latches not-slow on every seed");
-    /* a plateau after a WEAK slope (under 10 sigma) is exactly what a big kiln's fast-path knee looks like: no latch */
+    /* a plateau after a WEAK slope (about 8 sigma) is exactly what a big kiln's fast-path knee looks like: no latch */
     latched = 0;
     for (uint32_t sd = 1; sd <= 10; sd++) {
-        sk_ramp_then_flat(dc, 300u, 0.004f, 240u, 0.3f, sd);
+        sk_ramp_then_flat(dc, 300u, 0.018f, 240u, 0.3f, sd); /* about 8 sigma: under the 10-sigma bar */
         memset(&sk, 0, sizeof(sk));
         sk.next_eval_n = 300u;
         (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
@@ -570,6 +570,18 @@ static void test_not_slow_latch(void)
     TEST_CHECK(sk.estimates == 3u && sk.not_slow == 0, "the third estimate does not latch");
     (void)pid_autotune_slow_kiln_update(&sk, dc, 330u, 8u, SK_PERIOD_S, INT16_MIN, thr);
     TEST_CHECK(sk.estimates == 4u && sk.not_slow == 1, "the fourth estimate of a 25 min kiln latches");
+    /* the bound is the UPPER one: a 73 min kiln (its lower bound is under the threshold, its upper bound is far over)
+     * must not latch, however many seeds */
+    int any_mid = 0;
+    for (uint32_t sd = 1; sd <= 10; sd++) {
+        sk_exp_trace(dc, 400u, 60.0f, 4400.0f, 0.3f, sd);
+        memset(&sk, 0, sizeof(sk));
+        sk.estimates = 3u;
+        sk.next_eval_n = 330u;
+        (void)pid_autotune_slow_kiln_update(&sk, dc, 330u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+        any_mid += sk.not_slow;
+    }
+    TEST_CHECK(any_mid == 0, "a tau = 4400 s kiln (lower bound under threshold/1.2, upper bound over) never latches");
     /* a 6 h kiln never latches over a whole phase */
     sk_exp_trace(dc, SK_MAX_SAMPLES, 2000.0f, 21600.0f, 0.3f, 3u);
     memset(&sk, 0, sizeof(sk));
