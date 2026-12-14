@@ -2814,6 +2814,14 @@ static void test_group_a_pass1_range_checks(void)
                                    "\"model_fit_ambient_c\":20", "model_fit"), "model_fit_temp_c 1e300 refused");
     TEST_CHECK(backup_zone_refused("\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":500,"
                                    "\"model_fit_ambient_c\":5000", "model_fit"), "model_fit_ambient_c 5000 refused");
+    /* C3: a loss model needs a fit temperature inside [ambient + 5, loss_t_hi_c], refused in pass 1 (the commit cannot fail). */
+    const char *loss = "\"loss_source\":1,\"loss_alpha\":0.0002,\"loss_beta\":1e-13,\"loss_t_amb_c\":20,"
+                       "\"loss_t_lo_c\":300,\"loss_t_hi_c\":1100";
+    char lt[700];
+    snprintf(lt, sizeof(lt), "\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,%s", loss);
+    TEST_CHECK(backup_zone_refused(lt, "model_fit_temp_c"), "a loss model with no model fit context is refused");
+    snprintf(lt, sizeof(lt), "\"pid_kp\":1,\"pid_ki\":0,\"pid_kd\":0,\"model_fit_temp_c\":1200,\"model_fit_ambient_c\":20,%s", loss);
+    TEST_CHECK(backup_zone_refused(lt, "model_fit_temp_c"), "a loss model whose fit temperature is above loss_t_hi_c is refused");
 }
 
 static void test_group_a_prefs_bool_exact(void)
