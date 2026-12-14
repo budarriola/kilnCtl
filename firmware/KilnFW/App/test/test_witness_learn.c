@@ -1,5 +1,6 @@
 // WP2b tests (docs/WITNESS_CONE_PLAN.md sec 9.1 learning): the sec 7.1 update rule.
 #include "test_common.h"
+#include <math.h>
 #include "../drivers/control/witness_cone.h"
 #include "../drivers/control/witness_learn.h"
 
@@ -67,4 +68,20 @@ void run_test_witness_learn(void)
     TEST_CHECK(!o.far, "not far with n < 2");
     o = run(0, 5.0f, 20.0f, false, false, false, 5);
     TEST_CHECK(!o.far, "not far at exactly 15");
+    o = run(0, 3.0f, 2.0f, false, false, false, 1);
+    TEST_CHECK_NEAR(o.l_new, 2.0f, 1e-4, "step from L_z0, not L_z: D 2 from L_z0 0 gives 2 even with L_z 3");
+    o = run(0, 3.0f, -9.0f, false, false, false, 1);
+    TEST_CHECK_NEAR(o.l_new, -3.0f, 1e-4, "step from L_z0: D -9 gives -3");
+    TEST_CHECK_NEAR(o.undo_value, 3.0f, 1e-6, "undo value is L_z before the change (not L_z0)");
+    o = run(-24.0f, -24.0f, -40.0f, false, false, false, 3);
+    TEST_CHECK_NEAR(o.l_new, -25.0f, 1e-4, "negative total limited to -25 C");
+    o = run(24.0f, 24.0f, 40.0f, false, false, false, 3);
+    TEST_CHECK(o.exceeds_soft, "exceeds_soft from the 25 C total alone (step 1 C only)");
+    o = run(40.0f, 40.0f, 30.0f, false, false, false, 3);
+    TEST_CHECK_NEAR(o.l_new, 37.0f, 1e-4, "inward move past 25 C steps 3 C");
+    TEST_CHECK(o.exceeds_soft, "inward move past 25 C asks for the confirm");
+    o = run(0, 0, NAN, false, true, true, 2);
+    TEST_CHECK(!o.changed && !o.exceeds_soft && o.l_new == 0.0f && o.n_new == 2, "NaN D: no change");
+    o = run(NAN, 4.0f, 9.0f, false, true, true, 2);
+    TEST_CHECK(!o.changed && o.l_new == 4.0f && !o.exceeds_soft, "NaN L_z0: l_new = l_cur");
 }

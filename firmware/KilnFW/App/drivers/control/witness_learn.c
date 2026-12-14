@@ -11,6 +11,15 @@ static float clampf(float v, float lo, float hi)
 
 void witness_learn_step(const witness_learn_in_t *in, witness_learn_out_t *out)
 {
+    if (!isfinite(in->l_z0) || !isfinite(in->l_cur) || !isfinite(in->d)) {
+        out->l_new = in->l_cur;
+        out->changed = false;
+        out->exceeds_soft = false;
+        out->far = false;
+        out->undo_value = in->l_cur;
+        out->n_new = in->n_z;
+        return;
+    }
     const float step_lim = in->ramp_time ? WITNESS_LEARN_STEP_RAMP_C : WITNESS_LEARN_STEP_C;
     const float delta = in->d - in->l_z0;
 

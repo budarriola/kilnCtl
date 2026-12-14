@@ -635,8 +635,9 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
   zone, `L_z = L_z0 + clamp(D - L_z0)`, with `D` the learning target of the latest observation
   (sec 4.3) and `L_z0` the value at run start. So repeated identical applies (two browsers) cannot
   walk it. Clamp, the **soft limits**: |step| <= 3 C (1.5 C when the latest observation was
-  ramp-time) and |`L_z`| <= 25 C; `learn_big=1` lifts both; the **hard limit** |`L_z`| <= 50 C is
+  ramp-time) and |`L_z`| <= max(25 C, |`L_z0`|); `learn_big=1` lifts both; the **hard limit** |`L_z`| <= 50 C is
   never passed. `n_z` += 1 once per firing (first update). Persisted on each change.
+- **Route notes (WP9, no code change here):** every apply steps from `L_z0`, so a later apply in the same firing without `learn_big` drops a confirmed big step back to 3 C and raises `exceeds_soft` again even when the hard-limited result equals the current `L_z`. Undo, `reset_learned` and invalidation mid-firing must also reset `L_z0`, or the next apply overwrites them. The confirm wording uses the current `L_z` -> hard-limited result.
 - **Misread protection:** contradiction, order and 50 C refusals learn nothing; the soft step keeps
   a misread small unless the user confirms a big step; `far` is set when |D - `L_z`| > 15 C and
   `n_z` >= 2, and then the big-step confirm defaults to No; one-level Undo recovers a misread noticed
@@ -959,7 +960,7 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
-19. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
+19. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`, and the pre-update `n_z`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
