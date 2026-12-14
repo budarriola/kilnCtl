@@ -1238,21 +1238,24 @@ bool pid_autotune_project_t_inf_lower(const int16_t *dc, uint32_t n, uint32_t pe
                                       float *t_inf_lower_c, float *tau_lower_s)
 {
     if (!dc || !t_inf_lower_c || period_s == 0u || n == 0u || dc[n - 1u] == invalid) return false;
-    uint32_t w = pid_autotune_slow_kiln_window_n(period_s);
-    slow_pair_t p = slow_pair(dc, n, period_s, invalid, w);
-    if (!p.ok || !(p.l > 0.0)) return false;
-    /* A fast kiln (tau under 8 windows) is re-measured with windows of tau/8: the long windows lag the local
-     * tau, and the plant gets faster as it heats (radiation), which over-projects T_inf. */
-    const double tau1 = p.wsec / p.l;
-    if (tau1 < SLOW_KILN_PROJ_WINDOW_DIV * p.wsec) {
-        uint32_t w2 = (uint32_t)(tau1 / (SLOW_KILN_PROJ_WINDOW_DIV * (double)period_s));
-        if (w2 < SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES) w2 = SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES;
-        if (w2 < w) {
-            w = w2;
-            p = slow_pair(dc, n, period_s, invalid, w);
-            if (!p.ok || !(p.l > 0.0)) return false;
-        }
+    const uint32_t w_full = pid_autotune_slow_kiln_window_n(period_s);
+    /* Start with the short window (a fast kiln is measured after 2 x 12 samples, and a window of about tau/8 is
+     * the right one for it: the plant gets faster as it heats, so long windows lag the local tau and over-project
+     * T_inf) and double it, up to the full window, while the estimate is not yet informative: l must be known to
+     * within a factor of two (dl <= l / 2). A slow kiln therefore ends on the long windows, where its slope has
+     * actually moved. */
+    uint32_t w = SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES;
+    if (w > w_full) w = w_full;
+    slow_pair_t p;
+    for (;;) {
+        p = slow_pair(dc, n, period_s, invalid, w);
+        const bool informative = p.ok && p.l > 0.0 && p.dl <= SLOW_KILN_PROJ_INFORMATIVE * p.l;
+        if (informative || w >= w_full) break;
+        uint32_t w2 = (w * 2u > w_full) ? w_full : w * 2u;
+        if (n < 2u * w2) return false; /* not informative yet and no data for a longer pair: retry next sample */
+        w = w2;
     }
+    if (!p.ok || !(p.l > 0.0)) return false;
     const double tau_lo = p.wsec / (p.l + SLOW_KILN_PROJ_SIGMA * p.dl); /* lower bound of the local tau */
     double s = p.sn.slope_per_sample - SLOW_KILN_PROJ_SIGMA * p.sn.sigma_per_sample; /* lower bound of the slope, per sample */
     if (s < 0.0) s = 0.0;
@@ -1262,4 +1265,20 @@ bool pid_autotune_project_t_inf_lower(const int16_t *dc, uint32_t n, uint32_t pe
     *t_inf_lower_c = (float)(t_last + s / (double)period_s * tau_lo);
     if (tau_lower_s) *tau_lower_s = (float)tau_lo;
     return true;
+}
+
+float pid_autotune_overrun_coast_s(uint32_t onset_n, uint32_t period_s)
+{
+    const float t = (float)onset_n * (float)period_s;
+    return (t > SLOW_KILN_OVERRUN_COAST_MIN_S) ? t : SLOW_KILN_OVERRUN_COAST_MIN_S;
+}
+
+bool pid_autotune_overrun_anticipated(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid, float reading_c,
+                                      float limit_c, uint32_t onset_n)
+{
+    float slope = 0.0f;
+    if (!pid_autotune_ls_slope(dc, n, SLOW_KILN_OVERRUN_SLOPE_SAMPLES, period_s, invalid, &slope) || !(slope > 0.0f)) {
+        return false;
+    }
+    return reading_c + slope * pid_autotune_overrun_coast_s(onset_n, period_s) > limit_c;
 }

@@ -929,6 +929,8 @@ float autotune_guard_setpoint_c(float raw_c, float headroom_c);
 float autotune_slow_kiln_threshold_s(void);
 void autotune_abort_slow_kiln_locked(float tau_s);
 bool autotune_slow_kiln_check_locked(void);   /* per recorded STEPPING sample; true = aborted */
+bool autotune_slow_kiln_hold_locked(void);          /* identify step must not settle/finalize yet */
+bool autotune_slow_kiln_budget_refuse_locked(void); /* budget ended on a slow kiln; true = aborted */
 bool autotune_target_overrun_check_locked(void); /* every tick; true = aborted */
 void autotune_finalize_fit(void);
 void handle_probe_done_locked(void);

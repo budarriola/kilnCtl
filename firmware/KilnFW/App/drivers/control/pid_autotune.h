@@ -474,7 +474,7 @@ typedef struct {
 } slow_kiln_state_t;
 #define SLOW_KILN_WINDOW_MIN_S 600u         /* W = max(10 min, 60 samples) */
 #define SLOW_KILN_WINDOW_MIN_SAMPLES 60u
-#define SLOW_KILN_PROJ_WINDOW_DIV 8.0   /* a kiln with tau under 8 windows is re-measured with windows of tau/8 */
+#define SLOW_KILN_PROJ_INFORMATIVE 0.5  /* a projection window is long enough once dl <= 0.5 * l (tau known within 2x) */
 #define SLOW_KILN_PROJ_SIGMA 2.0        /* the projection uses 2-sigma lower bounds of slope and tau */
 #define SLOW_KILN_PROJ_WINDOW_MIN_SAMPLES 12u /* floor of the shortened projection window (noise, not time) */
 uint32_t pid_autotune_slow_kiln_window_n(uint32_t period_s);
@@ -483,6 +483,15 @@ uint32_t pid_autotune_slow_kiln_window_n(uint32_t period_s);
  * (too short, plateaued, accelerating): the caller retries on the next sample. */
 bool pid_autotune_project_t_inf_lower(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
                                       float *t_inf_lower_c, float *tau_lower_s);
+/* Anticipatory target overrun: a kiln keeps rising after the heat is cut (element + load lag), so the reading
+ * plus its recent rise carried over the coast horizon must stay under the limit. The slope is the LS slope of
+ * the last SLOW_KILN_OVERRUN_SLOPE_SAMPLES samples (rising only); the horizon is the MEASURED onset delay
+ * (onset_n samples), never under SLOW_KILN_OVERRUN_COAST_MIN_S. */
+#define SLOW_KILN_OVERRUN_SLOPE_SAMPLES 8u
+#define SLOW_KILN_OVERRUN_COAST_MIN_S 180.0f
+float pid_autotune_overrun_coast_s(uint32_t onset_n, uint32_t period_s);
+bool pid_autotune_overrun_anticipated(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid, float reading_c,
+                                      float limit_c, uint32_t onset_n);
 #define SLOW_KILN_TAU_CAP_S 3.6e5f /* 100 h: a flat slope reports this, never inf/NaN */
 
 /* Target-mode overrun margin: max(10 C, 5% of the rise); a rise at or under 0 counts as 0. */

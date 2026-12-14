@@ -618,6 +618,32 @@ AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s)
     ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
 }
 
+/* H-A: the identify step may not settle (or be finalized) until the estimator has ruled the kiln "not slow":
+ * four estimates taken and the latest tau_est (0 on a plateau) under threshold/1.2. Otherwise the old settle
+ * detector wins the race on a big kiln and saves a fast-path model (model.settled = true on a fast-path trace).
+ * Only when an onset was seen (the estimator is armed by it) and not in the probe phase. */
+AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_hold_locked(void)
+{
+    if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !s_at.step_onset_seen ||
+        (s_at.target_mode && s_at.probe_phase)) {
+        return false;
+    }
+    if (s_at.slow_kiln.estimates < SLOW_KILN_AGREE_COUNT + 1u) return true;
+    return s_at.slow_kiln.tau_est_s >= autotune_slow_kiln_threshold_s() / 1.2f;
+}
+
+/* H-A: the phase budget ended. A kiln whose latest tau_est is still within 1.2x of the threshold is refused
+ * with the slow-kiln message instead of fitting a truncated trace. True = aborted. */
+AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
+{
+    if (s_at.method != AUTOTUNE_METHOD_STEP || !s_at.step_onset_seen ||
+        !(s_at.slow_kiln.tau_est_s >= autotune_slow_kiln_threshold_s() / 1.2f)) {
+        return false;
+    }
+    autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_est_s);
+    return true;
+}
+
 /* Per recorded STEPPING sample (STEP method). Slow-kiln stop from the tau estimator, then, in target
  * mode's identify phase, the 75% checkpoint: a fresh local estimate gives the CONSERVATIVE lower bound of
  * T_inf = T + slope * tau; the step ends only when even that exceeds target + margin. The checkpoint
@@ -653,17 +679,26 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
 }
 
 /* Every tick: target mode (STEPPING, probe included) aborts the moment a reading is above
- * target + margin (capped at the ceiling). No rise precondition: a target at or under the baseline has
- * margin 10 C and a reading above it still ends the run. */
+ * target + margin (capped at the ceiling), or the reading plus its recent rise carried over the coast
+ * horizon would be (T + max(0, 8-sample LS slope) * t_coast > limit, see pid_autotune_overrun_anticipated). No rise precondition: a target at or
+ * under the baseline has margin 10 C and a reading above it still ends the run. */
 AUTOTUNE_STEP_NOINLINE bool autotune_target_overrun_check_locked(void)
 {
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !s_at.target_mode ||
         !s_at.actual_valid || !s_at.zone_baseline_valid[s_at.zone_index]) {
         return false;
     }
-    if (s_at.actual_c > autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c,
-                                                s_at.guard_cfg.max_temp_c)) {
+    const float limit_c = autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c,
+                                                  s_at.guard_cfg.max_temp_c);
+    if (s_at.actual_c > limit_c) {
         abort_locked("target overrun: the reading went above the target plus its margin");
+        ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
+        return true;
+    }
+    if (pid_autotune_overrun_anticipated(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
+                                         AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID, s_at.actual_c,
+                                         limit_c, s_at.step_onset_trace_count)) {
+        abort_locked("target overrun: the reading is rising too fast to stop at the target plus its margin");
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return true;
     }

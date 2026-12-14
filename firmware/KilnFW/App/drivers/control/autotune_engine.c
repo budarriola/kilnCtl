@@ -730,7 +730,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         if (s_at.elapsed_s >= phase_budget_s) {
             if (probing) {
                 handle_probe_done_locked();
-            } else {
+            } else if (!autotune_slow_kiln_budget_refuse_locked()) {
                 autotune_finalize_fit(); /* attempt a fit on whatever we have; ABORTED if it doesn't fit */
             }
             return;
@@ -757,7 +757,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                 return;
             }
             bool probe_converged = probing && probe_gain_converged_locked();
-            if (step_settle_check_locked() || probe_converged) {
+            if ((!autotune_slow_kiln_hold_locked() && step_settle_check_locked()) || probe_converged) {
                 s_at.step_settled = true;
                 if (probing) {
                     handle_probe_done_locked();

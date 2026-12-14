@@ -37,6 +37,21 @@
 int g_test_failures = 0;
 int g_test_count = 0;
 
+// A0a: records the setpoint the engine hands thermal_guard each tick (then calls the real guard). Function-like
+// macro: the parenthesised (thermal_guard_tick) call inside the spy is not expanded.
+#include "thermal_guard.h"
+static float s_a0a_guard_setpoint_c = -1.0f;
+static unsigned s_a0a_guard_calls = 0;
+static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cfg_t *cfg, const thermal_guard_input_t *in)
+{
+    s_a0a_guard_setpoint_c = in->setpoint_c;
+    s_a0a_guard_calls++;
+    return (thermal_guard_tick)(st, cfg, in);
+}
+#define thermal_guard_tick(...) a0a_spy_guard_tick(__VA_ARGS__)
+#include "sim_plant.h"
+#include "sim_kiln_presets.h"
+
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -6420,7 +6435,10 @@ static void test_a0a_tick_aborts_on_target_overrun(void)
     int n = a0a_tick_run(a0a_temp_ramp_overrun, 200);
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "target overrun") != NULL,
                "ABORTED with the overrun reason");
-    TEST_CHECK(n >= 110 && n <= 112, "ended on the first reading above 135 C (sample 111), not before");
+    /* 0.1 C/s x 180 s = 18 C of coast: the anticipatory check ends it when 25 + n + 18 > 135 (sample 93), well before
+     * the reading itself reaches 135 C (sample 111). */
+    TEST_CHECK(n >= 90 && n <= 96, "ended by the anticipated coast overrun (sample ~93), before the reading reaches the limit");
+    TEST_CHECK(strstr(s_at.abort_reason, "rising too fast") != NULL, "...with the anticipatory reason");
     TEST_CHECK(s_release_calls == 1, "relays released");
     a0a_start_target_run(125.0f);
     n = a0a_tick_run(a0a_temp_ramp_ok, 200);
@@ -6481,19 +6499,19 @@ static void test_a0a_target_checkpoint_projects_an_overrun(void)
 static void test_a0a_checkpoint_is_not_latched_before_a_projection_exists(void)
 {
     TEST_SECTION("A0a: crossing 75% before the first projection is possible does not skip the checkpoint");
-    a0a_start_target_run(125.0f); /* rise 100: 75 C reached after ~13 samples, long before 2 windows of data */
+    a0a_start_target_run(125.0f); /* rise 100: 75 C reached after ~13 samples, before two 12-sample windows exist (24) */
     int cp = 0;
-    int stop_n = a0a_feed_exponential(25.0f, 400.0f, 600.0f, 60, &cp);
-    TEST_CHECK(cp > 0 && cp < 30 && stop_n == 0, "the 75% point passed early and nothing could be projected yet");
+    int stop_n = a0a_feed_exponential(25.0f, 400.0f, 600.0f, 20, &cp);
+    TEST_CHECK(cp > 0 && cp < 20 && stop_n == 0, "the 75% point passed early and nothing could be projected yet");
     TEST_CHECK(!s_at.step_checkpoint_done, "the checkpoint is NOT latched without a projection");
     /* more data arrives: the first computable sample projects (asymptote 425 C against a 125 C target) and aborts */
-    for (int n = 61; n <= 200 && s_at.state == AUTOTUNE_ENGINE_STEPPING; n++) {
+    for (int n = 21; n <= 200 && s_at.state == AUTOTUNE_ENGINE_STEPPING; n++) {
         float v = a0a_exp(25.0f, 400.0f, 600.0f, n);
         s_at.zone_trace[0][n - 1] = (int16_t)lroundf(v * 10.0f);
         s_at.trace_count = (uint16_t)n;
         s_at.actual_c = v;
         if (autotune_slow_kiln_check_locked()) {
-            TEST_CHECK(n >= 120 && n <= 125, "aborted at the first sample with two windows of data");
+            TEST_CHECK(n >= 24 && n <= 30, "aborted at the first sample with two short (12-sample) windows of data");
             break;
         }
     }
@@ -6522,18 +6540,166 @@ static void test_a0a_guard_setpoint_and_scale_clamp(void)
     s_at.method = AUTOTUNE_METHOD_RELAY;
     s_at.relay_setpoint_c = 777.0f;
     TEST_CHECK_NEAR(autotune_guard_setpoint_c(60.0f, 5.0f), 777.0f, 1e-4f, "relay: its real setpoint");
-    char *text = autotune_engine_read_source();
-    if (!text) {
-        TEST_CHECK(false, "could not read autotune_engine.c");
-    } else {
-        TEST_CHECK(strstr(text, ".setpoint_c = autotune_guard_setpoint_c(raw_c, step_test_guard_headroom_c)") != NULL,
-                   "the tick takes the guard setpoint from autotune_guard_setpoint_c()");
-        free(text);
-    }
     TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 1.0e6f), 20.0f, 1e-3f, "ratio clamped at 4");
     TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, 0.001f), 1.25f, 1e-4f, "ratio clamped at 0.25");
     TEST_CHECK_NEAR(autotune_scale_threshold_c(5.0f, AUTOTUNE_REFERENCE_K_C_PER_DUTY * 2.0f), 10.0f, 1e-3f,
                     "in range, unchanged");
+}
+
+static void test_a0a_tick_hands_thermal_guard_the_target_limit(void)
+{
+    TEST_SECTION("A0a: the REAL tick hands thermal_guard target + margin (capped at the ceiling) as its setpoint");
+    a0a_start_target_run(125.0f); /* baseline 25: rise 100, margin 10 */
+    s_at.guard_cfg.max_temp_c = 0.0f;
+    s_a0a_guard_calls = 0;
+    s_a0a_guard_setpoint_c = -1.0f;
+    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
+    TEST_CHECK(s_a0a_guard_calls == 1, "the tick called thermal_guard_tick once");
+    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 135.0f, 1e-3f, "target mode, no ceiling: setpoint 135 C");
+    a0a_start_target_run(125.0f);
+    s_at.guard_cfg.max_temp_c = 130.0f;
+    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
+    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 130.0f, 1e-3f, "capped at the zone ceiling");
+    a0a_start_run();
+    s_at.guard_cfg.max_temp_c = 800.0f;
+    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
+    TEST_CHECK_NEAR(s_a0a_guard_setpoint_c, 800.0f, 1e-3f, "plain duty step: the ceiling");
+}
+
+static void test_a0a_coast_horizon_is_the_measured_onset_delay(void)
+{
+    TEST_SECTION("A0a: anticipatory overrun horizon = max(180 s, measured onset delay)");
+    TEST_CHECK_NEAR(pid_autotune_overrun_coast_s(5u, 10u), 180.0f, 1e-3f, "a 50 s onset delay: the 180 s floor");
+    TEST_CHECK_NEAR(pid_autotune_overrun_coast_s(30u, 10u), 300.0f, 1e-3f, "a 300 s onset delay is used as measured");
+}
+
+static void test_a0a_hold_and_budget_refusal_rules(void)
+{
+    TEST_SECTION("A0a H-A: the identify step may not settle until the estimator ruled the kiln not slow");
+    const float thr = autotune_slow_kiln_threshold_s();
+    a0a_start_run();
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "no onset seen yet: the old detector (which latches onset) runs");
+    s_at.step_onset_seen = true;
+    s_at.slow_kiln.estimates = 3;
+    s_at.slow_kiln.tau_est_s = 100.0f;
+    TEST_CHECK(autotune_slow_kiln_hold_locked(), "three estimates are not enough to rule it out");
+    s_at.slow_kiln.estimates = 4;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "four estimates and a small tau_est: released");
+    s_at.slow_kiln.tau_est_s = 0.0f;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "a plateau (tau_est 0): released");
+    s_at.slow_kiln.tau_est_s = thr / 1.2f - 1.0f;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "just under threshold/1.2: released");
+    s_at.slow_kiln.tau_est_s = thr / 1.2f;
+    TEST_CHECK(autotune_slow_kiln_hold_locked(), "at threshold/1.2: held");
+    s_at.target_mode = true;
+    s_at.probe_phase = true;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "the probe phase is never held");
+    s_at.probe_phase = false;
+    s_at.method = AUTOTUNE_METHOD_RELAY;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "relay runs are not held");
+
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.slow_kiln.tau_est_s = thr / 1.2f - 1.0f;
+    TEST_CHECK(!autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
+               "budget end under threshold/1.2: the fit goes ahead");
+    s_at.slow_kiln.tau_est_s = thr / 1.2f + 10.0f;
+    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
+               "budget end at threshold/1.2 or above: refused with the slow-kiln message, no fit");
+}
+
+static void test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln(void)
+{
+    TEST_SECTION("A0a H-A: the REAL tick, 4 h phase budget over: a still-slow tau_est is refused, never fitted");
+    const float thr = autotune_slow_kiln_threshold_s();
+    const TickType_t budget_ticks = (TickType_t)(AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S * configTICK_RATE_HZ);
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.slow_kiln.estimates = 20;
+    s_at.slow_kiln.tau_est_s = thr; /* well inside the "not ruled out" band */
+    s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
+    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
+               "budget end with tau_est at the threshold: ABORTED with the slow-kiln message");
+    TEST_CHECK(!s_at.model.valid, "no fit was offered");
+    TEST_CHECK(s_release_calls >= 1, "relays released");
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.slow_kiln.estimates = 20;
+    s_at.slow_kiln.tau_est_s = 500.0f; /* a normal kiln */
+    s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
+    (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
+    TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_STEPPING && strstr(s_at.abort_reason, "kiln too slow") == NULL,
+               "budget end on a normal kiln: the fit is attempted (not the slow-kiln refusal)");
+}
+
+// H-A: noisy S1 big-preset traces through the REAL tick. The old settle detector used to end the step 9-22 min
+// after onset on these (and finalize saved a fast-path model with settled = true); the gate must hand every one
+// of them to the slow-kiln stop instead.
+static float a0a_gauss(uint32_t *s)
+{
+    float a = 0.0f;
+    for (int i = 0; i < 12; i++) {
+        *s = *s * 1664525u + 1013904223u;
+        a += (float)(*s >> 8) / 16777216.0f;
+    }
+    return a - 6.0f;
+}
+
+static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max)
+{
+    sim_kiln_cfg_t c;
+    if (!sim_kiln_preset_by_name(name, &c)) return -1;
+    c.sensor_noise_c = 0.0f;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    a0a_start_run();
+    s_at.zone_baseline_c[0] = sim_kiln_reading_c(&st, &c, 0);
+    float d[SIM_KILN_MAX_ZONES] = {0};
+    d[0] = duty;
+    uint32_t rng = seed * 2654435761u + 12345u;
+    for (int n = 1; n <= n_max; n++) {
+        sim_kiln_step(&st, &c, d, 5.0f);
+        sim_kiln_step(&st, &c, d, 5.0f);
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
+            xSemaphoreGive(s_at.lock);
+            return n - 1;
+        }
+        s_at.last_sample_tick = 1;
+        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + 0.3f * a0a_gauss(&rng);
+        autotune_engine_tick_locked();
+        xSemaphoreGive(s_at.lock);
+    }
+    return n_max;
+}
+
+static void test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector(void)
+{
+    TEST_SECTION("A0a H-A: noisy big-preset traces end in the slow-kiln message, never a settled fit");
+    static const struct { const char *name; float duty; } k_cases[] = {
+        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_load_3x", 0.3f},
+        {"big_rad60", 0.3f},            {"big_uneven_power70", 0.3f},   {"big_coupling_strong", 0.3f},
+        {"big_uncoupled", 0.3f},        {"big_dead_time_x2", 0.3f},
+    };
+    int slow = 0, total = 0, settled = 0;
+    for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+        for (uint32_t seed = 1; seed <= 3; seed++) {
+            int n = a0a_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
+            total++;
+            const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                                 strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
+            slow += is_slow ? 1 : 0;
+            settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
+            if (!is_slow) {
+                printf("  [A0a H-A] %s duty %.2f seed %u: state %d after %d samples, reason '%s'\n", k_cases[i].name,
+                       (double)k_cases[i].duty, (unsigned)seed, (int)s_at.state, n, s_at.abort_reason);
+            }
+        }
+    }
+    TEST_CHECK(slow == total, "every noisy big-preset run ended with the slow-kiln message");
+    TEST_CHECK(settled == 0, "no run was ever marked settled (no fast-path fit saved)");
 }
 
 static void test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message(void)
@@ -8310,6 +8476,11 @@ void run_test_autotune_engine_prestart(void)
     test_a0a_target_checkpoint_projects_an_overrun();
     test_a0a_checkpoint_is_not_latched_before_a_projection_exists();
     test_a0a_guard_setpoint_and_scale_clamp();
+    test_a0a_tick_hands_thermal_guard_the_target_limit();
+    test_a0a_coast_horizon_is_the_measured_onset_delay();
+    test_a0a_hold_and_budget_refusal_rules();
+    test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln();
+    test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector();
     test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message();
     test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted();
     test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau();

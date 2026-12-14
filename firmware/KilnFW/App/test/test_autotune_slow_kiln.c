@@ -52,6 +52,7 @@ typedef struct {
     uint32_t overrun_n;    /* overrun backstop sample, 0 = none */
     float    median_tau_est_s;
     float    report_tau_s;
+    float    peak_over_limit_c; /* after an overrun / checkpoint end: the coast peak minus (target + margin) */
 } sk_result_t;
 
 static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, const sk_cfg_t *k, uint32_t seed)
@@ -105,7 +106,7 @@ static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, const sk_cfg_t *k, uint3
         if (k->target_c > 0.0f) {
             const float rise = k->target_c - base_c;
             const float limit = k->target_c + pid_autotune_target_margin_c(rise);
-            if (v > limit) {
+            if (v > limit || pid_autotune_overrun_anticipated(dc, n, SK_PERIOD_S, INT16_MIN, v, limit, r.onset_n)) {
                 r.overrun_n = n;
                 break;
             }
@@ -129,6 +130,16 @@ static sk_result_t sk_run(const sim_kiln_cfg_t *cfg_in, const sk_cfg_t *k, uint3
         est[j] = v;
     }
     r.median_tau_est_s = n_est ? est[n_est / 2] : 0.0f;
+    if ((r.overrun_n || r.cp_abort_n) && k->target_c > 0.0f) { /* heat off: how far does the reading coast? */
+        float peak = sim_kiln_reading_c(&st, &cfg, 0);
+        d[0] = 0.0f;
+        for (int i = 0; i < 2160; i++) {
+            sim_kiln_step(&st, &cfg, d, 5.0f);
+            const float rd = sim_kiln_reading_c(&st, &cfg, 0);
+            if (rd > peak) peak = rd;
+        }
+        r.peak_over_limit_c = peak - (k->target_c + pid_autotune_target_margin_c(k->target_c - base_c));
+    }
     return r;
 }
 
@@ -259,6 +270,7 @@ static void test_checkpoint_sweep(void)
     const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
     const float duties[3] = {1.0f, 0.5f, 0.3f};
     int points = 0, cp_fired_overshoot = 0, cp_computed = 0;
+    float worst_coast = -1.0e9f, worst_coast_low = -1.0e9f;
     for (int k = 0; k < sim_kiln_size_point_count(); k++) {
         const char *name = "?";
         sim_kiln_size_params_t sp;
@@ -287,7 +299,12 @@ static void test_checkpoint_sweep(void)
                 sk_cfg_t os = {duties[di], 0.0f, base + 0.7f * (asym - base), 0.3f, thr, false};
                 r = sk_run(&c, &os, (uint32_t)s);
                 if (r.stopped || r.cp_abort_n || r.overrun_n) over_ok++;
+                if ((r.cp_abort_n || r.overrun_n) && r.peak_over_limit_c > worst_coast) worst_coast = r.peak_over_limit_c;
                 if (r.cp_abort_n) cp_fired_overshoot++;
+                /* a LOW target at fixed duty: the heat stays on far past the target, the worst coast case */
+                sk_cfg_t lo = {duties[di], 0.0f, base + 0.3f * (asym - base), 0.3f, thr, false};
+                r = sk_run(&c, &lo, (uint32_t)s);
+                if ((r.cp_abort_n || r.overrun_n) && r.peak_over_limit_c > worst_coast_low) worst_coast_low = r.peak_over_limit_c;
             }
             if (cp_aborts || overruns || (small && stops) || over_ok != seeds)
                 printf("  %s duty %.1f target %.0f: checkpoint aborts %d overruns %d stops %d, overshoot ended %d of %d\n", name,
@@ -301,6 +318,10 @@ static void test_checkpoint_sweep(void)
     }
     TEST_CHECK(points >= 20, "the checkpoint sweep covered every legal small and medium point at three duties");
     TEST_CHECK(cp_computed > 0, "the on-target runs reached a computed projection");
+    if (getenv("KILN_SIM_TABLE")) printf("A0A_COAST worst peak over target+margin, 70%% targets: %+.1f C\n", (double)worst_coast);
+    TEST_CHECK(worst_coast <= 15.0f, "after the abort the coast peak stays within 15 C of target + margin (70% targets, every point)");
+    if (getenv("KILN_SIM_TABLE")) printf("A0A_COAST worst peak over target+margin, 30%% targets: %+.1f C\n", (double)worst_coast_low);
+    TEST_CHECK(worst_coast_low <= 15.0f, "...and with the target at 30% of the rise (heat on far past it) the coast peak stays within 15 C");
     TEST_CHECK(cp_fired_overshoot > 40, "the checkpoint itself (not only the overrun backstop) fires on real overshoots");
     /* named slower kilns: the checkpoint is the only defence before the reading is past the margin */
     static const char *named[2] = {"small_tau30", "small_tau60"};
@@ -320,6 +341,34 @@ static void test_checkpoint_sweep(void)
         }
         TEST_CHECK(fired == 10, "the 75% checkpoint ends an overshooting step on every seed (before any overrun)");
     }
+}
+
+/* The worst coast case: the fastest kiln at fixed duty 1.0 with a low target (30% of a 1516 C asymptote). The
+ * heat is on far past the target, so only the anticipatory overrun (measured slope x coast horizon) keeps the peak
+ * near target + margin; before it the peak was 286 C over. */
+static void test_fast_kiln_low_target_coast(void)
+{
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    sim_kiln_cfg_t c;
+    TEST_CHECK(sim_kiln_preset_by_name("small_tau15", &c), "small_tau15 builds");
+    float asym = 0.0f;
+    sk_asymptote_c(&c, 1.0f, &asym);
+    sim_kiln_state_t s0;
+    sim_kiln_reset(&s0, &c);
+    const float base = sim_kiln_reading_c(&s0, &c, 0);
+    float worst = -1.0e9f;
+    int ended = 0;
+    for (int s = 1; s <= 10; s++) {
+        sk_cfg_t lo = {1.0f, 0.0f, base + 0.3f * (asym - base), 0.3f, thr, false};
+        sk_result_t r = sk_run(&c, &lo, (uint32_t)s);
+        if (r.overrun_n || r.cp_abort_n) {
+            ended++;
+            if (r.peak_over_limit_c > worst) worst = r.peak_over_limit_c;
+        }
+    }
+    if (getenv("KILN_SIM_TABLE")) printf("A0A_COAST small_tau15 duty 1.0 target 30%%: ended %d of 10, worst peak over target+margin %+.1f C\n", ended, (double)worst);
+    TEST_CHECK(ended == 10, "every seed ends (anticipatory overrun)");
+    TEST_CHECK(worst <= 15.0f, "the coast peak stays within 15 C of target + margin on the fastest kiln at fixed duty 1.0");
 }
 
 /* An accelerating slope (an S-curve start: l <= 0) carries no decay information and must never count toward the stop,
@@ -362,11 +411,122 @@ static void test_estimator_rules(void)
     TEST_CHECK(!s2 && sk.agree == 0u, "a second dip in a row resets it");
 }
 
+/* ---- A0a round 3 (M-B): the pure estimator and projection against analytic truth ---- */
+static void sk_exp_trace(int16_t *dc, uint32_t n, float k_c, float tau_s, float noise_c, uint32_t seed)
+{
+    uint32_t rng = seed * 2654435761u + 99u;
+    for (uint32_t i = 0; i < n; i++) {
+        float t = (float)(i * SK_PERIOD_S);
+        float v = 25.0f + k_c * (1.0f - expf(-t / tau_s)) + ((noise_c > 0.0f) ? noise_c * sk_gauss(&rng) : 0.0f);
+        dc[i] = (int16_t)lroundf(v * 10.0f);
+    }
+}
+
+/* The conservative T_inf lower bound against the analytic T_inf = 425 C (exponential, K 400 C, tau 900 / 3000 /
+ * 6000 s) at the 75% point of the rise. Two layers:
+ *  - the band: never above T_inf (at most 5% of noisy seeds a hair above, none by more than 10% of the
+ *    remaining rise), and the median noisy bound within half the remaining rise of T_inf;
+ *  - a pin of the measured deficit (T_inf - bound) / remaining on the noise-free trace and its mean over 40 noisy
+ *    seeds: the bound must be conservative (2-sigma, mid-window slope carried to the window end, short window
+ *    first), and these tolerances fail when any of those is removed or its constant is changed (the sigma
+ *    multiplier, the 12-sample floor, the slope lower bound, the carry). Re-measure them when the design changes. */
+static void test_t_inf_lower_against_analytic(void)
+{
+    static int16_t dc[SK_MAX_SAMPLES];
+    const float taus[3] = {900.0f, 3000.0f, 6000.0f};
+    const float pin_nf[3] = {0.159f, 0.402f, 0.227f};   /* noise-free deficit / remaining */
+    const float pin_mean[3] = {0.351f, 0.393f, 0.460f}; /* mean noisy deficit / remaining, seeds 1..40 */
+    const float k_c = 400.0f, t_inf = 425.0f;
+    for (int ti = 0; ti < 3; ti++) {
+        const float tau = taus[ti];
+        const uint32_t n = (uint32_t)(1.386f * tau / (float)SK_PERIOD_S) + 1u;
+        sk_exp_trace(dc, n, k_c, tau, 0.0f, 1u);
+        float lo = 0.0f, tl = 0.0f;
+        TEST_CHECK(pid_autotune_project_t_inf_lower(dc, n, SK_PERIOD_S, INT16_MIN, &lo, &tl), "noise-free: a projection exists");
+        float rem = t_inf - (float)dc[n - 1] / 10.0f;
+        const float nf = (t_inf - lo) / rem;
+        if (getenv("KILN_SIM_TABLE")) printf("A0A_TINF tau %.0f noise-free deficit/remaining %.3f\n", (double)tau, (double)nf);
+        TEST_CHECK(nf >= 0.0f && nf <= 0.45f, "noise-free: the bound lies in [T_inf - 0.45 * remaining, T_inf]");
+        TEST_CHECK(fabsf(nf - pin_nf[ti]) <= 0.03f, "noise-free: the deficit matches the designed conservatism (+-0.03)");
+        float sum = 0.0f, defs[40];
+        int above = 0, way_above = 0, cnt = 0;
+        for (int sd = 1; sd <= 40; sd++) {
+            sk_exp_trace(dc, n, k_c, tau, 0.3f, (uint32_t)sd);
+            if (!pid_autotune_project_t_inf_lower(dc, n, SK_PERIOD_S, INT16_MIN, &lo, &tl)) continue;
+            rem = t_inf - (float)dc[n - 1] / 10.0f;
+            const float df = (t_inf - lo) / rem;
+            defs[cnt++] = df;
+            sum += df;
+            if (df < 0.0f) above++;
+            if (df < -0.1f) way_above++;
+        }
+        for (int i = 1; i < cnt; i++) {
+            float v = defs[i];
+            int j = i;
+            while (j > 0 && defs[j - 1] > v) { defs[j] = defs[j - 1]; j--; }
+            defs[j] = v;
+        }
+        const float mean = sum / (float)cnt, median = defs[cnt / 2];
+        if (getenv("KILN_SIM_TABLE")) printf("A0A_TINF tau %.0f noisy: n %d mean %.3f median %.3f above %d\n", (double)tau, cnt, (double)mean, (double)median, above);
+        TEST_CHECK(cnt == 40, "noisy: every seed produced a projection");
+        TEST_CHECK(above <= 2 && way_above == 0, "noisy: the bound is under the analytic T_inf (at most 5% of seeds a hair over, none by 10% of the remaining rise)");
+        TEST_CHECK(median <= 0.5f, "noisy: the median bound lies within half the remaining rise of T_inf");
+        TEST_CHECK(fabsf(mean - pin_mean[ti]) <= 0.03f, "noisy: the mean deficit matches the designed conservatism (+-0.03)");
+    }
+}
+
+/* Rules that only a synthetic trace can pin: the third agreeing estimate is needed, an l <= 0 estimate during an
+ * agreeing run resets it (it is not a tolerated dip), and the report is the MEDIAN of the last three bounds. */
+static void test_estimator_synthetic_rules(void)
+{
+    static int16_t dc[SK_MAX_SAMPLES];
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    sk_exp_trace(dc, 300u, 2000.0f, 21600.0f, 0.0f, 1u);
+    slow_kiln_state_t sk;
+    memset(&sk, 0, sizeof(sk));
+    sk.next_eval_n = 300u;
+    sk.agree = 1u;
+    bool stop = pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(!stop && sk.agree == 2u, "two agreeing estimates are not enough to stop (three are needed)");
+    sk.next_eval_n = 300u;
+    stop = pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(stop && sk.agree == 3u, "the third agreeing estimate stops");
+    /* the median of the last three lower bounds, not the last one */
+    memset(&sk, 0, sizeof(sk));
+    sk.next_eval_n = 300u;
+    sk.agree = 1u;
+    pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr); /* learn this trace's bound X */
+    const float x = sk.hist[2];
+    memset(&sk, 0, sizeof(sk));
+    sk.next_eval_n = 300u;
+    sk.agree = 2u;
+    sk.hist[1] = 0.6f * x; /* history 0.6 X, 0.8 X, then X: the median is 0.8 X, the last estimate is X */
+    sk.hist[2] = 0.8f * x;
+    stop = pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(stop && fabsf(sk.tau_report_s - 0.8f * x) < 0.01f * x, "the report is the median of the last three bounds, not the last");
+    /* an accelerating slope (l <= 0) inside an agreeing run RESETS it: it is not a dip */
+    for (uint32_t n = 1; n <= 300u; n++) {
+        float t = (float)((n - 1u) * SK_PERIOD_S);
+        dc[n - 1] = (int16_t)lroundf((25.0f + 0.0000008f * t * t + 0.02f * t) * 10.0f);
+    }
+    memset(&sk, 0, sizeof(sk));
+    sk.next_eval_n = 300u;
+    sk.agree = 2u;
+    sk.misses = 0u;
+    sk.hist[1] = sk.hist[2] = 20000.0f;
+    stop = pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(!stop && sk.agree == 0u && sk.misses == 0u && sk.tau_est_s == 0.0f,
+               "an l <= 0 estimate during agreement resets the run (no tolerated dip, no stop)");
+}
+
 void run_test_autotune_slow_kiln(void)
 {
     TEST_SECTION("A0a slow-kiln stop and checkpoint on sim traces");
     test_estimator_rules();
+    test_estimator_synthetic_rules();
+    test_t_inf_lower_against_analytic();
     test_big_presets_stop();
     test_small_kilns_never_stop();
     test_checkpoint_sweep();
+    test_fast_kiln_low_target_coast();
 }

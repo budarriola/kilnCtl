@@ -1053,7 +1053,7 @@ try {
     $cmd5 = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$aeObjDir\\`" /Fe:`"$exe5`" " +
             "`"$(Join-Path $testDir 'test_autotune_engine_prestart.c')`" " +
-            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +

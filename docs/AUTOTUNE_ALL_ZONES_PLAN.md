@@ -109,15 +109,27 @@ we know it is a large kiln and stop early?" Yes:
   "est max" refusal with the slow-kiln message when the probe tau test fires.
   *A0a as built (safer readings).*
   - Estimator: `pid_autotune_slow_kiln_update()`; slope sigma from each window's own LS residual (no fixed sigma);
-    threshold = phase budget / 3. Stop: three agreeing lower bounds, one dip between agreeing estimates is
-    tolerated, an accelerating slope (l <= 0) or a plateau resets. The message names the median of the agreeing
-    lower bounds ("over 24 h" past a day).
+    threshold = phase budget / 3. Stop: three agreeing lower bounds; between any two agreeing estimates exactly one
+    dip (an estimate whose lower bound is under the threshold) is tolerated, a second dip in a row resets, and so does
+    a plateau or an accelerating slope (l <= 0, never a tolerated dip). Zero false stops in the 50-seed spot check.
+    The message names the median of the last three agreeing lower bounds ("over 24 h" past a day).
+  - Deviation: the fast-path wait is a fixed 15 min after onset, not "extended until the slope stops falling faster
+    than a single pole". It errs toward no-stop (residual fast-path curvature biases tau_est low), and it is one of the
+    fixed constants named in the exceptions below.
   - Stop numbers (sim, 10 seeds, 0.3 C noise): all 14 big presets stop by onset + 75 min at duty 1.0, 0.5 and 0.3
     (45-65 min). Lower duty is slower: at 0.2 only `big_coupling_vstrong` misses (6/10 by +75, 9/10 by +125); at
     0.15 vstrong 4/10 by +75; at 0.1 eleven presets stop on 5-9 of 10 by +75 (most reach 10/10 by +125), vstrong on none; at 0.05
     most do not stop (the slow mode barely shows in the slope). The engine and the UI accept any duty in (0, 1]
-    (UI default 0.5), so the asserted bound is duty >= 0.3 by +75 min; a run below that falls to the 4 h phase
-    budget and A0b's settle/refusal rules, which is safe, only slow.
+    (UI default 0.5), so the asserted bound is duty >= 0.3 by +75 min. Below that the estimator is slower, but the
+    old settle detector can no longer win the race (next bullet), so a slow big kiln is stopped late, never fitted fast.
+  - Settle gate (round 3, H-A): in STEP mode (identify phase; the probe phase and relay runs are untouched) the old
+    settle detector is skipped, and so is finalize, until the estimator has ruled the kiln not slow: four estimates
+    taken AND the latest tau_est (0 on a plateau) under threshold/1.2. When the 4 h phase budget ends while
+    tau_est >= threshold/1.2 the run is refused with the slow-kiln message and no fit is offered (`autotune_slow_kiln_
+    hold_locked`, `..._budget_refuse_locked`). Before the gate, `big_coupling_vstrong` at duty 0.5 / 0.3 and
+    `big_load_3x` at 0.3 settled first 10/10 (9-22 min after onset) and finalize saved `model.settled = true` on a
+    fast-path trace. Cost: a settled small kiln now finalizes at about onset + 50 min (four estimates), not at the
+    old detector's first hit. No duty floor.
   - Small/medium: zero stops on every point with measured tau at 300 C <= threshold/1.2, 20 seeds at duties
     1.0 / 0.5 / 0.3 / 0.2 / 0.15, under 60 s PWM ripple and from the warm start after the probe. The points above
     that (`size_45min_2z`, `size_1h_*`, tau300 5.7-7.6 ks) are stopped by design. small_tau60's measured tau_est is
@@ -128,15 +140,30 @@ we know it is a large kiln and stop early?" Yes:
     small_tau15 because tau shrinks as the kiln heats (radiation) and the windows lag it. Final sweep (target = the
     asymptote at the identify duty, duties 1.0/0.5/0.3, 20 seeds, every small/medium point whose asymptote is
     <= 1300 C): zero checkpoint aborts, zero overruns; a target at 70% of the way to the asymptote ends on every
-    seed (the checkpoint itself on the slower kilns, the overrun backstop on the fastest). The median of agreeing
-    estimates was not needed (it carries the same lag, worse). It latches only after a projection is computed, and
-    does nothing before two windows of data exist; the overrun abort is the backstop.
+    seed (the checkpoint itself on the slower kilns, the anticipatory overrun on the fastest). The median of agreeing
+    estimates was not needed (it carries the same lag, worse). The projection starts on 12-sample windows (24 samples
+    of data) and doubles the window up to the full 60 samples while the estimate is not informative (dl > l / 2), so a
+    fast kiln is projected after 4 min and a slow one on the long windows. It latches only after a projection is
+    computed. The 12-sample start is an exception to the "no fixed constants" rule of section 1.3: the window growth
+    is derived from the measured per-window sigma, and 12 is the minimum below which an LS slope pair has too few
+    degrees of freedom to trust the sigma itself.
   - Overrun: any reading above min(target + margin, max_temp_c) aborts ("target overrun"), margin = max(10 C,
-    5% of max(rise, 0)), no rise precondition. The target-mode guard setpoint is the same limit.
+    5% of max(rise, 0)), no rise precondition. The target-mode guard setpoint is the same limit. Anticipatory
+    (round 3, M-A): it also aborts when T + max(0, 8-sample LS slope) * t_coast > limit, t_coast = max(180 s,
+    measured onset delay) (`pid_autotune_overrun_anticipated`). The kiln coasts about 120-190 s after the heat is cut,
+    so a bare "reading above the limit" ended the run 28-66 C (realistic chain) to 286 C (fixed duty 1.0, low target)
+    too late. 180 s rather than 120 s and 8 rather than 12 samples were chosen from the sweep (12/120 left +94 C on
+    the fastest kiln). Sim table (size points and A0 `small_tau*`, target at 50-95% of the asymptote at duties
+    1.0/0.5/0.3, plus the probe-first realistic chain; 10 seeds), coast peak minus (target + margin), worst case:
+    fixed duty before +229 C / after -0.4 C (the 95% targets at asymptote x 0.95 end earlier, 49 more aborts of 1285);
+    low-target fixed-duty before +286 C / after +10.7 C (`small_tau15` at duty 1.0, target 469 C, asymptote 1516 C);
+    realistic chain before +66 C / after -17 C. Target = asymptote: zero aborts of either kind.
   - Probe tau test: only the zone's STORED model tau can feed it (the 600 s probe ends before any tau_est exists),
     so a first-ever run, or a zone with no stored model, still shows the "est max" refusal.
   - Known limitation (M4): in target mode the probe K_rough comes out low on small kilns, so the identify duty is
-    too high and the run ends in "target overrun". That follows the spec and fails safe; the probe K is fixed by
+    too high and the run ends in "target overrun". That follows the spec; the run now ends before the reading passes the margin (worst coast peak +10.7 C over
+    target + margin, fixed duty 1.0 on the fastest kiln; within the margin on the realistic chain) instead of 28-66 C
+    over. The probe K is fixed by
     the later packages (A0b / S2 as scheduled), not here.
   - NOT built: the provisional-fit `L_raw < -0.05 tau` stop (`L_raw` arrives with A0b).
 
