@@ -468,10 +468,12 @@ typedef struct {
     uint8_t  estimates;    /* estimates taken (saturating) */
     float    tau_est_s;    /* latest estimate, capped at SLOW_KILN_TAU_CAP_S; 0 = none yet */
     float    tau_lower_s;  /* latest 1-sigma lower bound */
+    uint8_t  not_slow;     /* LATCH: a 1-sigma UPPER bound of tau is under threshold/1.2 (see update); never cleared in a run */
     uint8_t  misses;       /* 1 after a single dip below the threshold inside an agreeing run */
     float    hist[3];      /* the last three agreeing lower bounds */
     float    tau_report_s; /* median of the agreeing lower bounds once the stop fires: what the message names */
 } slow_kiln_state_t;
+#define SLOW_KILN_PLATEAU_SIGNIF 10.0 /* plateau path: the old window slope must be this many sigma above noise */
 #define SLOW_KILN_WINDOW_MIN_S 600u         /* W = max(10 min, 60 samples) */
 #define SLOW_KILN_WINDOW_MIN_SAMPLES 60u
 #define SLOW_KILN_PROJ_INFORMATIVE 0.5  /* a projection window is long enough once dl <= 0.5 * l (tau known within 2x) */

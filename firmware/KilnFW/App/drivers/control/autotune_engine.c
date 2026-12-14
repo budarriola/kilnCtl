@@ -383,7 +383,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         }
     }
 
-    /* A0a: target mode, a reading above target + margin ends the run at once. */
+    /* A0a: target mode (probe included), a reading above target + margin, or one that would pass it within the
+     * coast horizon at its present rate (look-ahead, see pid_autotune_overrun_anticipated), ends the run at once. */
     if (autotune_target_overrun_check_locked()) {
         return;
     }
@@ -757,7 +758,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                 return;
             }
             bool probe_converged = probing && probe_gain_converged_locked();
-            if ((!autotune_slow_kiln_hold_locked() && step_settle_check_locked()) || probe_converged) {
+            const bool settle_hit = step_settle_check_locked(); /* always runs: it tracks the peak slope */
+            if ((settle_hit && !autotune_slow_kiln_hold_locked()) || probe_converged) {
                 s_at.step_settled = true;
                 if (probing) {
                     handle_probe_done_locked();
@@ -1676,7 +1678,22 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     return true;
 }
 
+/* The public STEP entry: the duty floor (AUTOTUNE_STEP_MIN_DUTY) lives here. */
 bool autotune_engine_run(uint8_t zone_index, float step_duty, autotune_rule_t rule, char *err_msg, size_t err_cap)
+{
+    if (step_duty > 0.0f && step_duty < AUTOTUNE_STEP_MIN_DUTY) {
+        if (err_msg) {
+            snprintf(err_msg, err_cap, "step duty below %.2f is refused: a low-power step cannot tell a big kiln from a small one",
+                     (double)AUTOTUNE_STEP_MIN_DUTY);
+        }
+        return false;
+    }
+    return autotune_engine_run_unfloored(zone_index, step_duty, rule, err_msg, err_cap);
+}
+
+/* Everything autotune_engine_run() did before the floor existed. Host tests that exercise the thermal guards at
+ * low duties (0.15 and below) start their runs here; production only reaches it through autotune_engine_run(). */
+bool autotune_engine_run_unfloored(uint8_t zone_index, float step_duty, autotune_rule_t rule, char *err_msg, size_t err_cap)
 {
     if (!(step_duty > 0.0f) || step_duty > 1.0f) {
         if (err_msg) snprintf(err_msg, err_cap, "step_duty must be in (0, 1]");

@@ -601,6 +601,8 @@ float autotune_slow_kiln_threshold_s(void)
  * place: a 96-byte local would sit on the 2960 B task stack. */
 AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s)
 {
+    const float thr_s = autotune_slow_kiln_threshold_s();
+    if (!(tau_s >= thr_s)) tau_s = thr_s; /* no usable estimate (or a small one): the budget ran out, name the threshold */
     float h10 = tau_s / 360.0f; /* tenths of an hour */
     unsigned tenths = (!(h10 > 0.0f)) ? 0u : (h10 > 240.0f) ? 241u : (unsigned)(h10 + 0.5f);
     force_relays_off();
@@ -618,28 +620,23 @@ AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s)
     ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
 }
 
-/* H-A: the identify step may not settle (or be finalized) until the estimator has ruled the kiln "not slow":
- * four estimates taken and the latest tau_est (0 on a plateau) under threshold/1.2. Otherwise the old settle
- * detector wins the race on a big kiln and saves a fast-path model (model.settled = true on a fast-path trace).
- * Only when an onset was seen (the estimator is armed by it) and not in the probe phase. */
+/* H-A: the identify step may not settle (or be finalized) until the estimator has LATCHED "not slow": a
+ * 1-sigma upper bound of tau under threshold/1.2 (4th or later estimate), or a true small-kiln plateau (see
+ * pid_autotune_slow_kiln_update). The latest tau_est alone never opens it: a plateau or one noisy estimate would
+ * let the old settle detector save a fast-path fit on a big kiln. Only in an identify/duty step with an onset. */
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_hold_locked(void)
 {
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !s_at.step_onset_seen ||
         (s_at.target_mode && s_at.probe_phase)) {
         return false;
     }
-    if (s_at.slow_kiln.estimates < SLOW_KILN_AGREE_COUNT + 1u) return true;
-    return s_at.slow_kiln.tau_est_s >= autotune_slow_kiln_threshold_s() / 1.2f;
+    return !s_at.slow_kiln.not_slow;
 }
 
-/* H-A: the phase budget ended. A kiln whose latest tau_est is still within 1.2x of the threshold is refused
- * with the slow-kiln message instead of fitting a truncated trace. True = aborted. */
+/* H-A: the phase budget ended without the latch: refused with the slow-kiln message, no fit. True = aborted. */
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
 {
-    if (s_at.method != AUTOTUNE_METHOD_STEP || !s_at.step_onset_seen ||
-        !(s_at.slow_kiln.tau_est_s >= autotune_slow_kiln_threshold_s() / 1.2f)) {
-        return false;
-    }
+    if (s_at.method != AUTOTUNE_METHOD_STEP || !s_at.step_onset_seen || s_at.slow_kiln.not_slow) return false;
     autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_est_s);
     return true;
 }
@@ -832,6 +829,16 @@ void handle_probe_done_locked(void)
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
                  "identify duty %.4f for target %.1fC is below the 0.01 floor guard 1/2 need to arm",
                  (double)reach, (double)s_at.target_c);
+        ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
+        return;
+    }
+
+    if (reach < AUTOTUNE_STEP_MIN_DUTY) {
+        force_relays_off();
+        s_at.state = AUTOTUNE_ENGINE_ABORTED;
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "target too low for a target-mode tune (duty %.2f under %.2f); raise it or use a step tune",
+                 (double)reach, (double)AUTOTUNE_STEP_MIN_DUTY);
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }

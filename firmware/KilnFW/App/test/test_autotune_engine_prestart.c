@@ -1510,7 +1510,7 @@ static void start_stepping_run_rule(float max_temp_c, float step_duty, autotune_
     s_stub_ch0_ok = true;
 
     char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, step_duty, rule, errbuf, sizeof(errbuf));
+    bool ok = autotune_engine_run_unfloored(0, step_duty, rule, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "autotune_engine_run() must accept a step test on zone 0");
 
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
@@ -1552,7 +1552,7 @@ static void start_settling_run(float max_temp_c, float step_duty)
     reset_extra_channel_stubs();
 
     char errbuf[96] = {0};
-    bool ok = autotune_engine_run(0, step_duty, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
+    bool ok = autotune_engine_run_unfloored(0, step_duty, AUTOTUNE_RULE_SIMC, errbuf, sizeof(errbuf));
     TEST_CHECK(ok, "autotune_engine_run() must accept a step test on zone 0");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "test setup: a fresh run starts in SETTLING");
 }
@@ -6575,24 +6575,23 @@ static void test_a0a_coast_horizon_is_the_measured_onset_delay(void)
 
 static void test_a0a_hold_and_budget_refusal_rules(void)
 {
-    TEST_SECTION("A0a H-A: the identify step may not settle until the estimator ruled the kiln not slow");
-    const float thr = autotune_slow_kiln_threshold_s();
+    TEST_SECTION("A0a H-A: the identify step may not settle until the estimator LATCHED not-slow; the budget end refuses without it");
     a0a_start_run();
     TEST_CHECK(!autotune_slow_kiln_hold_locked(), "no onset seen yet: the old detector (which latches onset) runs");
     s_at.step_onset_seen = true;
-    s_at.slow_kiln.estimates = 3;
-    s_at.slow_kiln.tau_est_s = 100.0f;
-    TEST_CHECK(autotune_slow_kiln_hold_locked(), "three estimates are not enough to rule it out");
-    s_at.slow_kiln.estimates = 4;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "four estimates and a small tau_est: released");
+    s_at.slow_kiln.estimates = 40;
+    s_at.slow_kiln.tau_est_s = 100.0f; /* a small, noisy latest estimate is NOT enough */
+    s_at.slow_kiln.not_slow = 0;
+    TEST_CHECK(autotune_slow_kiln_hold_locked(), "many estimates and a small latest tau_est, but no latch: held");
     s_at.slow_kiln.tau_est_s = 0.0f;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "a plateau (tau_est 0): released");
-    s_at.slow_kiln.tau_est_s = thr / 1.2f - 1.0f;
-    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "just under threshold/1.2: released");
-    s_at.slow_kiln.tau_est_s = thr / 1.2f;
-    TEST_CHECK(autotune_slow_kiln_hold_locked(), "at threshold/1.2: held");
+    TEST_CHECK(autotune_slow_kiln_hold_locked(), "a plateau (tau_est 0) does not open the gate");
+    s_at.slow_kiln.not_slow = 1;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "latched: released");
+    s_at.slow_kiln.tau_est_s = 1.0e6f;
+    TEST_CHECK(!autotune_slow_kiln_hold_locked(), "the latch is not undone by a later estimate");
     s_at.target_mode = true;
     s_at.probe_phase = true;
+    s_at.slow_kiln.not_slow = 0;
     TEST_CHECK(!autotune_slow_kiln_hold_locked(), "the probe phase is never held");
     s_at.probe_phase = false;
     s_at.method = AUTOTUNE_METHOD_RELAY;
@@ -6600,38 +6599,45 @@ static void test_a0a_hold_and_budget_refusal_rules(void)
 
     a0a_start_run();
     s_at.step_onset_seen = true;
-    s_at.slow_kiln.tau_est_s = thr / 1.2f - 1.0f;
+    s_at.slow_kiln.not_slow = 1;
     TEST_CHECK(!autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
-               "budget end under threshold/1.2: the fit goes ahead");
-    s_at.slow_kiln.tau_est_s = thr / 1.2f + 10.0f;
+               "budget end with the latch: the fit goes ahead");
+    s_at.slow_kiln.not_slow = 0;
+    s_at.slow_kiln.estimates = 2;
+    s_at.slow_kiln.tau_est_s = 500.0f;
     TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
                    strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "budget end at threshold/1.2 or above: refused with the slow-kiln message, no fit");
+               "budget end without the latch (fewer than 4 estimates): refused with the slow-kiln message");
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.slow_kiln.estimates = 30;
+    s_at.slow_kiln.tau_est_s = 0.0f;
+    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && strstr(s_at.abort_reason, "time constant about 1.3 h") != NULL,
+               "budget end with tau_est 0 and no latch: refused, naming the threshold rather than 0 h");
 }
 
 static void test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln(void)
 {
-    TEST_SECTION("A0a H-A: the REAL tick, 4 h phase budget over: a still-slow tau_est is refused, never fitted");
-    const float thr = autotune_slow_kiln_threshold_s();
+    TEST_SECTION("A0a H-A: the REAL tick, 4 h phase budget over: no latch is refused, never fitted");
     const TickType_t budget_ticks = (TickType_t)(AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S * configTICK_RATE_HZ);
     a0a_start_run();
     s_at.step_onset_seen = true;
     s_at.slow_kiln.estimates = 20;
-    s_at.slow_kiln.tau_est_s = thr; /* well inside the "not ruled out" band */
+    s_at.slow_kiln.tau_est_s = 0.0f; /* a plateau reading: the old gate would have opened here */
     s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
     (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
-               "budget end with tau_est at the threshold: ABORTED with the slow-kiln message");
+               "budget end without the latch: ABORTED with the slow-kiln message");
     TEST_CHECK(!s_at.model.valid, "no fit was offered");
     TEST_CHECK(s_release_calls >= 1, "relays released");
     a0a_start_run();
     s_at.step_onset_seen = true;
     s_at.slow_kiln.estimates = 20;
-    s_at.slow_kiln.tau_est_s = 500.0f; /* a normal kiln */
+    s_at.slow_kiln.not_slow = 1;
     s_at.phase_start_tick = (TickType_t)0 - budget_ticks;
     (void)a0a_tick_run(a0a_temp_ramp_ok, 1);
     TEST_CHECK(s_at.state != AUTOTUNE_ENGINE_STEPPING && strstr(s_at.abort_reason, "kiln too slow") == NULL,
-               "budget end on a normal kiln: the fit is attempted (not the slow-kiln refusal)");
+               "budget end with the latch: the fit is attempted (not the slow-kiln refusal)");
 }
 
 // H-A: noisy S1 big-preset traces through the REAL tick. The old settle detector used to end the step 9-22 min
@@ -6647,6 +6653,7 @@ static float a0a_gauss(uint32_t *s)
     return a - 6.0f;
 }
 
+static float s_a0a_noise_c = 0.3f;
 static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max)
 {
     sim_kiln_cfg_t c;
@@ -6668,7 +6675,7 @@ static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max
             return n - 1;
         }
         s_at.last_sample_tick = 1;
-        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + 0.3f * a0a_gauss(&rng);
+        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + s_a0a_noise_c * a0a_gauss(&rng);
         autotune_engine_tick_locked();
         xSemaphoreGive(s_at.lock);
     }
@@ -6677,29 +6684,82 @@ static int a0a_run_preset(const char *name, float duty, uint32_t seed, int n_max
 
 static void test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector(void)
 {
-    TEST_SECTION("A0a H-A: noisy big-preset traces end in the slow-kiln message, never a settled fit");
+    TEST_SECTION("A0a H-A: noisy big-preset traces end in the slow-kiln message, never a settled fit (duties 0.3 and the 0.2 floor)");
     static const struct { const char *name; float duty; } k_cases[] = {
-        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_load_3x", 0.3f},
-        {"big_rad60", 0.3f},            {"big_uneven_power70", 0.3f},   {"big_coupling_strong", 0.3f},
-        {"big_uncoupled", 0.3f},        {"big_dead_time_x2", 0.3f},
+        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_coupling_vstrong", 0.2f},
+        {"big_load_3x", 0.3f},          {"big_load_3x", 0.2f},          {"big_rad60", 0.3f},
+        {"big_rad60", 0.2f},            {"big_uneven_power70", 0.3f},   {"big_uneven_power70", 0.2f},
+        {"big_coupling_strong", 0.2f},  {"big_uncoupled", 0.2f},        {"big_dead_time_x2", 0.2f},
     };
+    static const float k_noise[2] = {0.3f, 0.05f};
     int slow = 0, total = 0, settled = 0;
+    for (int ni = 0; ni < 2; ni++) {
+        s_a0a_noise_c = k_noise[ni];
+        for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+            for (uint32_t seed = 1; seed <= 3; seed++) {
+                int n = a0a_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
+                total++;
+                const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                                     strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
+                slow += is_slow ? 1 : 0;
+                settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
+                if (!is_slow) {
+                    printf("  [A0a H-A] %s duty %.2f noise %.2f seed %u: state %d after %d samples, reason '%s'\n",
+                           k_cases[i].name, (double)k_cases[i].duty, (double)s_a0a_noise_c, (unsigned)seed,
+                           (int)s_at.state, n, s_at.abort_reason);
+                }
+            }
+        }
+    }
+    s_a0a_noise_c = 0.3f;
+    TEST_CHECK(slow == total, "every noisy big-preset run ended with the slow-kiln message");
+    TEST_CHECK(settled == 0, "no run was ever marked settled (no fast-path fit saved)");
+}
+
+// Small kilns must still settle (the latch must open for them) and keep their TRUE peak slope (the settle detector
+// runs, and tracks the peak, while the gate holds). small_tau15 at duty 1.0 plateaus before the first estimate.
+static void test_a0a_small_presets_settle_through_the_tick_with_their_true_peak(void)
+{
+    TEST_SECTION("A0a: small presets settle through the REAL tick, latch set, true peak slope kept, no budget refusal");
+    static const struct { const char *name; float duty; float min_peak; int max_end_min; } k_cases[] = {
+        {"small_tau15", 1.0f, 1.5f, 70},       {"small_tau15", 0.5f, 0.8f, 70},    {"small_tau30", 1.0f, 0.8f, 70},
+        {"small_tau60", 1.0f, 0.4f, 100},      {"size_20min_1z", 1.0f, 0.6f, 80},  {"size_45min_2z", 0.5f, 0.2f, 150},
+        {"small_tau15_b20", 1.0f, 1.5f, 70},   {"small_tau30", 0.2f, 0.15f, 80},
+    };
+    int ok_settled = 0, ok_latch = 0, ok_peak = 0, ok_time = 0, total = 0;
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
         for (uint32_t seed = 1; seed <= 3; seed++) {
             int n = a0a_run_preset(k_cases[i].name, k_cases[i].duty, seed, 1440);
             total++;
-            const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
-                                 strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
-            slow += is_slow ? 1 : 0;
-            settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
-            if (!is_slow) {
-                printf("  [A0a H-A] %s duty %.2f seed %u: state %d after %d samples, reason '%s'\n", k_cases[i].name,
-                       (double)k_cases[i].duty, (unsigned)seed, (int)s_at.state, n, s_at.abort_reason);
+            const bool settled = s_at.step_settled && s_at.state != AUTOTUNE_ENGINE_STEPPING &&
+                                 !(s_at.state == AUTOTUNE_ENGINE_ABORTED);
+            ok_settled += settled ? 1 : 0;
+            ok_latch += s_at.slow_kiln.not_slow ? 1 : 0;
+            ok_peak += (s_at.step_peak_slope_c_per_s >= k_cases[i].min_peak) ? 1 : 0;
+            const int end_min = ((int)n - (int)s_at.step_onset_trace_count) / 6;
+            ok_time += (end_min <= k_cases[i].max_end_min) ? 1 : 0;
+            if (!settled || !s_at.slow_kiln.not_slow || s_at.step_peak_slope_c_per_s < k_cases[i].min_peak || end_min > k_cases[i].max_end_min) {
+                printf("  [A0a small] %s duty %.2f seed %u: state %d settled %d latch %d peak %.3f end onset+%d min '%s'\n",
+                       k_cases[i].name, (double)k_cases[i].duty, (unsigned)seed, (int)s_at.state, (int)s_at.step_settled,
+                       (int)s_at.slow_kiln.not_slow, (double)s_at.step_peak_slope_c_per_s, end_min, s_at.abort_reason);
             }
         }
     }
-    TEST_CHECK(slow == total, "every noisy big-preset run ended with the slow-kiln message");
-    TEST_CHECK(settled == 0, "no run was ever marked settled (no fast-path fit saved)");
+    TEST_CHECK(ok_settled == total, "every small preset run settled (no budget refusal, no abort)");
+    TEST_CHECK(ok_latch == total, "...with the not-slow latch set");
+    TEST_CHECK(ok_peak == total, "...keeping its true peak slope (the settle detector kept tracking it while the gate held)");
+    TEST_CHECK(ok_time == total, "...and ended by its expected time after onset");
+}
+
+static void test_a0a_step_duty_floor_is_refused_at_start(void)
+{
+    TEST_SECTION("A0a: a STEP tune below the 0.2 duty floor is refused at start with a message naming the floor");
+    char err[160] = "";
+    TEST_CHECK(!autotune_engine_run(0, 0.1f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "duty 0.1 is refused");
+    TEST_CHECK(strstr(err, "0.20") != NULL && strstr(err, "below") != NULL, "the message names the floor");
+    err[0] = '\0';
+    TEST_CHECK(!autotune_engine_run(0, 0.19f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "duty 0.19 is refused too");
+    TEST_CHECK(strstr(err, "step_duty must be in") == NULL, "...by the floor check, not the range check");
 }
 
 static void test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message(void)
@@ -6820,6 +6880,29 @@ static void test_probe_done_accepts_identify_duty_above_the_progress_duty_min_fl
                                                        "rewind to SETTLING for phase 2, unaffected");
     TEST_CHECK(s_at.step_duty > AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST, "sanity: duty is genuinely above "
                                                                           "the floor");
+}
+
+// A0a round 4: the identify duty floor (AUTOTUNE_STEP_MIN_DUTY). Below it a big kiln cannot be told from a small one.
+static void test_probe_done_refuses_identify_duty_below_the_step_floor(void)
+{
+    TEST_SECTION("A0a: target mode refuses (never raises) an identify duty under the 0.2 floor, naming the fix");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    const float baseline_c = 30.0f;
+    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
+    s_at.target_c = baseline_c + 5.0f; /* reach ~ 0.12: above the 0.01 arming floor, under 0.2 */
+    handle_probe_done_locked();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "target too low for a target-mode tune") != NULL &&
+                   strstr(s_at.abort_reason, "0.20") != NULL && strstr(s_at.abort_reason, "step tune") != NULL,
+               "identify duty 0.12 is refused with the target-too-low message naming the floor");
+    TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason) - 1u, "the message fits its 96 B buffer untruncated");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
+    s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24 */
+    handle_probe_done_locked();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.step_duty >= AUTOTUNE_STEP_MIN_DUTY,
+               "identify duty 0.24 is accepted, at the duty the target needs");
 }
 
 static void test_probe_done_propagates_probe_fit_failure(void)
@@ -8481,6 +8564,8 @@ void run_test_autotune_engine_prestart(void)
     test_a0a_hold_and_budget_refusal_rules();
     test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln();
     test_a0a_big_presets_reach_the_slow_kiln_stop_not_the_settle_detector();
+    test_a0a_small_presets_settle_through_the_tick_with_their_true_peak();
+    test_a0a_step_duty_floor_is_refused_at_start();
     test_a0a_probe_that_saw_only_the_fast_path_gets_the_slow_kiln_message();
     test_settle_detector_rejects_a_slow_constant_ramp_the_old_one_accepted();
     test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3tau();
@@ -8597,6 +8682,7 @@ void run_test_autotune_engine_prestart(void)
     test_probe_done_refuses_target_not_above_baseline();
     test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor();
     test_probe_done_accepts_identify_duty_above_the_progress_duty_min_floor();
+    test_probe_done_refuses_identify_duty_below_the_step_floor();
     test_probe_done_propagates_probe_fit_failure();
     test_relay_setpoint_narrow_rig_span_now_has_a_usable_window();
     test_relay_setpoint_wide_span_keeps_the_full_50c_headroom();

@@ -519,12 +519,75 @@ static void test_estimator_synthetic_rules(void)
                "an l <= 0 estimate during agreement resets the run (no tolerated dip, no stop)");
 }
 
+/* The not-slow LATCH (round 4): a 1-sigma upper bound of tau under threshold/1.2 on the 4th or later estimate, or a
+ * true plateau whose preceding window was strongly sloped. A plateau after a weak slope, and a big kiln, never latch. */
+static void sk_ramp_then_flat(int16_t *dc, uint32_t n, float slope_c_per_sample, uint32_t ramp_end, float noise_c, uint32_t seed)
+{
+    uint32_t rng = seed * 2654435761u + 7u;
+    for (uint32_t i = 0; i < n; i++) {
+        float v = 25.0f + slope_c_per_sample * (float)((i < ramp_end) ? i : ramp_end) + noise_c * sk_gauss(&rng);
+        dc[i] = (int16_t)lroundf(v * 10.0f);
+    }
+}
+
+static void test_not_slow_latch(void)
+{
+    static int16_t dc[SK_MAX_SAMPLES];
+    const float thr = pid_autotune_slow_kiln_threshold_s(SK_BUDGET_S);
+    slow_kiln_state_t sk;
+    /* a true small-kiln plateau: ramp at 0.2 C/sample, flat from sample 240; the first estimate at 300 */
+    int latched = 0;
+    for (uint32_t sd = 1; sd <= 10; sd++) {
+        sk_ramp_then_flat(dc, 300u, 0.2f, 240u, 0.3f, sd);
+        memset(&sk, 0, sizeof(sk));
+        sk.next_eval_n = 300u;
+        (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+        latched += sk.not_slow;
+    }
+    TEST_CHECK(latched == 10, "a plateau right after a strong slope latches not-slow on every seed");
+    /* a plateau after a WEAK slope (under 10 sigma) is exactly what a big kiln's fast-path knee looks like: no latch */
+    latched = 0;
+    for (uint32_t sd = 1; sd <= 10; sd++) {
+        sk_ramp_then_flat(dc, 300u, 0.004f, 240u, 0.3f, sd);
+        memset(&sk, 0, sizeof(sk));
+        sk.next_eval_n = 300u;
+        (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+        latched += sk.not_slow;
+    }
+    TEST_CHECK(latched == 0, "a plateau after a weak slope never latches");
+    /* a flat trace (no slope anywhere) never latches */
+    sk_ramp_then_flat(dc, 300u, 0.0f, 0u, 0.3f, 1u);
+    memset(&sk, 0, sizeof(sk));
+    sk.next_eval_n = 300u;
+    (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(sk.not_slow == 0, "a flat trace does not latch");
+    /* the regular path needs the 4th estimate */
+    sk_exp_trace(dc, 400u, 400.0f, 1500.0f, 0.0f, 1u);
+    memset(&sk, 0, sizeof(sk));
+    sk.estimates = 2u;
+    sk.next_eval_n = 300u;
+    (void)pid_autotune_slow_kiln_update(&sk, dc, 300u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(sk.estimates == 3u && sk.not_slow == 0, "the third estimate does not latch");
+    (void)pid_autotune_slow_kiln_update(&sk, dc, 330u, 8u, SK_PERIOD_S, INT16_MIN, thr);
+    TEST_CHECK(sk.estimates == 4u && sk.not_slow == 1, "the fourth estimate of a 25 min kiln latches");
+    /* a 6 h kiln never latches over a whole phase */
+    sk_exp_trace(dc, SK_MAX_SAMPLES, 2000.0f, 21600.0f, 0.3f, 3u);
+    memset(&sk, 0, sizeof(sk));
+    int any = 0;
+    for (uint32_t n = 1; n <= SK_MAX_SAMPLES; n++) {
+        (void)pid_autotune_slow_kiln_update(&sk, dc, n, 8u, SK_PERIOD_S, INT16_MIN, thr);
+        any |= sk.not_slow;
+    }
+    TEST_CHECK(!any, "a 6 h kiln never latches not-slow");
+}
+
 void run_test_autotune_slow_kiln(void)
 {
     TEST_SECTION("A0a slow-kiln stop and checkpoint on sim traces");
     test_estimator_rules();
     test_estimator_synthetic_rules();
     test_t_inf_lower_against_analytic();
+    test_not_slow_latch();
     test_big_presets_stop();
     test_small_kilns_never_stop();
     test_checkpoint_sweep();

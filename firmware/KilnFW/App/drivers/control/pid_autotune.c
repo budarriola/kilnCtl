@@ -1193,6 +1193,19 @@ bool pid_autotune_slow_kiln_update(slow_kiln_state_t *st, const int16_t *dc, uin
     if (st->estimates < UINT8_MAX) st->estimates++;
     slow_pair_t p = slow_pair(dc, n, period_s, invalid, w);
     if (!p.ok) { /* plateaued, unreadable, or the slope is not falling at all: not slow */
+        /* A plateau whose preceding window was strongly sloped is a TRUE small-kiln plateau, not a big kiln's
+         * fast-path knee: the slope fell from >= 10 sigma to under 4 sigma inside one window, so a 1-sigma upper
+         * bound on tau (new slope taken as at least 1 sigma) is itself measured. That latches "not slow". A
+         * plateau with a weak old slope never latches. */
+        if (p.so.ok && p.sn.ok && p.so.slope_per_sample > SLOW_KILN_PLATEAU_SIGNIF * p.so.sigma_per_sample &&
+            p.sn.sigma_per_sample > 0.0) {
+            const double sn = (p.sn.slope_per_sample > p.sn.sigma_per_sample) ? p.sn.slope_per_sample : p.sn.sigma_per_sample;
+            const double l = log(p.so.slope_per_sample / sn);
+            const double a = p.so.sigma_per_sample / p.so.slope_per_sample;
+            const double b = p.sn.sigma_per_sample / sn;
+            const double dl = sqrt(a * a + b * b);
+            if (l > dl && p.wsec / (l - dl) < (double)threshold_s / 1.2) st->not_slow = 1u;
+        }
         st->agree = 0u;
         st->misses = 0u;
         st->tau_est_s = 0.0f;
@@ -1212,6 +1225,9 @@ bool pid_autotune_slow_kiln_update(slow_kiln_state_t *st, const int16_t *dc, uin
     if (lower > (double)SLOW_KILN_TAU_CAP_S) lower = (double)SLOW_KILN_TAU_CAP_S;
     st->tau_est_s = (float)tau;
     st->tau_lower_s = (float)lower;
+    if (p.l > p.dl && st->estimates >= SLOW_KILN_AGREE_COUNT + 1u && p.wsec / (p.l - p.dl) < (double)threshold_s / 1.2) {
+        st->not_slow = 1u; /* 1-sigma UPPER bound of tau under threshold/1.2, on the 4th or later estimate */
+    }
     if (lower > (double)threshold_s) {
         st->hist[0] = st->hist[1];
         st->hist[1] = st->hist[2];
