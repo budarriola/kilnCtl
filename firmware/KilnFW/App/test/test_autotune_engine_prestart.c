@@ -7244,6 +7244,23 @@ static void test_a0b_provisional_l_raw_stop(void)
     TEST_CHECK(autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
                    strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
                "the second look stops the run with the slow-kiln message");
+    /* the same fast-pole shape at a 1.2 C rest noise: a 100 C rise is under the 100-sigma floor (120 C), so L_raw is not judged */
+    a0a_start_run();
+    s_at.step_onset_seen = true;
+    s_at.step_onset_trace_count = 5;
+    s_at.step_noise_sigma_c = 1.2f;
+    s_at.zone_baseline_c[0] = 25.0f;
+    s_at.trace_count = 400;
+    for (int i = 0; i < 400; i++) {
+        const float t = (float)(i * 10);
+        const float v = (i < 60) ? 25.0f + 60.0f * (1.0f - expf(-t / 100.0f)) : 85.0f + 40.0f * (float)(i - 60) / 340.0f;
+        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+    }
+    s_at.slow_kiln.estimates = 1;
+    (void)autotune_slow_kiln_lraw_check_locked();
+    s_at.slow_kiln.estimates = 2;
+    TEST_CHECK(!autotune_slow_kiln_lraw_check_locked() && s_at.state == AUTOTUNE_ENGINE_STEPPING,
+               "a rise under 100 sigma is not judged for L_raw: no stop at 1.2 C noise");
     /* a clean exponential never stops */
     a0a_start_run();
     s_at.step_onset_seen = true;
