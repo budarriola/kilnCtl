@@ -79,40 +79,33 @@ static void report(bool ok, const char *tag, const char *fmt, ...)
 
 // Known misses (reported to the coordinator): a case id whose criterion is expected NOT to hold. The case's
 // aggregate `ok` is recorded through criterion(); a listed case that passes fails the run.
-// Expected-fail cases, each with its reason tag (wp3diag2): D1 edge bias (inference interval, least-correction point), D2 setless cap,
-// D3 learning stall (L stops at the interval edge), D4 withdraw (witness lengthening never withdrawn), pending guard cap (WP2f not on dev).
-//   T1@C: D1 edge bias
-//   T1@L: pending guard cap
-//   T2@C: pending guard cap
-//   T2@L: pending guard cap
-//   T2u@C: pending guard cap
-//   T2u@L: pending guard cap
-//   T4@C: pending guard cap
-//   T4@L: D2 setless cap
-//   T7@C: pending guard cap
-//   T8: pending guard cap
-//   T9@C: D1 edge bias
-//   T9@L: D2 setless cap
-//   W10: pending guard cap
-//   W11@C: D3 learning stall
-//   W11@L: D3 learning stall
-//   W11b@C: D3 learning stall
-//   W11b@L: D3 learning stall
-//   W13@C: D3 learning stall
-//   W13@L: D3 learning stall
-//   W14@C: D1 edge bias
-//   W14@L: D1 edge bias
-//   W2: D1 edge bias
-//   W3: D1 edge bias
-//   W4@C: pending guard cap
-//   W4b@C: pending guard cap
-//   W4c@L: D1 edge bias
-//   W5@C: pending guard cap
-//   W5@L: pending guard cap
-//   W8@C: D1 edge bias
-//   W9@C: D1 edge bias
-//   W9@L: D1 edge bias
-static const char *const K_MISS[] = {"T1@C", "T1@L", "T2@C", "T2@L", "T2u@C", "T2u@L", "T4@C", "T4@L", "T7@C", "T8", "T9@C", "T9@L", "W10", "W11@C", "W11@L", "W11b@C", "W11b@L", "W13@C", "W13@L", "W14@C", "W14@L", "W2", "W3", "W4@C", "W4b@C", "W4c@L", "W5@C", "W5@L", "W8@C", "W9@C", "W9@L", NULL};
+// Expected-fail cases with the cause class: H harness, P production, D design question (owner decides); no P entries after WP2g.
+//   T1@C  D: middle 15 C cold needs about 120 min, guard caps of the hot neighbours stop the hold at 36 (fire 0.613)
+//   T1@L  D: same cap-limited hold (fire 0.623, hold-only plan dwell 54 not better)
+//   T4@C  D: healthy-zone guard caps stop the hold, guard +0.004 over by a hair, F 0.45
+//   T4@L  D: healthy-zone guard caps, guard +0.002 over by a hair, F 0.54
+//   T8  D: 54 over-fire cells, setless zones capped at the median observed offset (a cold middle set inflates the hot zones cap)
+//   T9@C  D: top 10 C hot: trim -10 chosen but 10 min hold cannot slew it, guard +0.014
+//   T9@L  D: top zone -30 C: trim -20 chosen, a 10 min hold cannot slew it in, F 1.58 guard +0.22
+//   W10  D: observer thresholds shifted 0.15 F bias the midpoint, 22 over-fire cells (the edge rule used to absorb it)
+//   W11@C  D: soft step 3 C per firing: L 6.45 of 8.7 after 6 firings, corrections do not fall, per-firing criterion under-fires
+//   W11@L  D: soft step 3 C per firing: L 17.6 of 20.9, +35 min every firing (corrections do not fall)
+//   W11b@C  D: L reaches the target (6.78) at once, but the firing criterion fails on the cone node in firings 1-3 (under-fire)
+//   W13@C  D: noisy and noise-free runs agree (L 6.45) but the cone-node firings under-fire (criterion 1/8)
+//   W14@C  D: hot start over-lengthens (dwell 78, guard +0.028 / +0.021 after anchoring)
+//   W15  D: hold-rate /2 /3 and E +-20% model error: 13 over-fire cells from the midpoint over-lengthening
+//   W2  D: load 3.0 cells under-fire (min F 0.88): midpoint of an 11-22 C interval under-lengthens when the truth sits high in it
+//   W3  D: load-node load 1.5 over-fires by +0.011 after +45 min (4 corrections): midpoint over-lengthens by a few C
+//   W4@C  D: decision 47, a single observed set (the cold middle, dT 29) becomes the median for the setless hot zones: r_cap 108 > r_need, hot zones +0.391
+//   W4@L  D: decision 47, the cold middle set offset caps the setless hot zones: guard +0.155
+//   W4c@L  D: set 2 observed all-000 (+12 C), under-fire F 0.75 on the load node
+//   W5@C  H: stepper has no finish-short latch, the 25 C arrival gate holds the setpoint 12000 s for the stalled middle and the healthy zones soak (F 2.5, guard +0.70)
+//   W5@L  H: same, arrival gate wait without the finish-short latch (guard +0.262)
+//   W7  D: rate-150 cells over-fire (hold 10: F 1.69, guard +0.27): midpoint of a wide interval at a fast rate, with dT decaying over the hold
+//   W8@L  H/D: -35 C offset needs a -25 trim (trim range 25 C), 3 corrections (> 2), cones stay 16 C ahead (F 1.80, guard +0.467)
+//   W9@C  D: decision 46, the true follow-up contradicts the misread interval, empty intersection is refused, a misread cannot be undone inside one firing
+//   W9@L  D: same: contradiction refusal after the misread, F 0.50
+static const char *const K_MISS[] = {"T1@C", "T1@L", "T4@C", "T4@L", "T8", "T9@C", "T9@L", "W10", "W11@C", "W11@L", "W11b@C", "W13@C", "W14@C", "W15", "W2", "W3", "W4@C", "W4@L", "W4c@L", "W5@C", "W5@L", "W7", "W8@L", "W9@C", "W9@L", NULL};
 
 static const char *g_id_sfx = ""; // "@C" / "@L": the single-run cases run once per observer node, each with its own K_MISS entry
 
@@ -834,7 +827,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             for (int z = 0; z < NZ; z++) {
                 if (!(req & (1u << z)) || !w.placed[z]) continue;
                 const double d0 = w.observed[z] ? w.dt_use[z] : L->l[z];
-                witness_infer(fit[z], st[z], d0, w.lz0[z], &inf[z]);
+                // Decision 46: this firing's earlier non-look-again intervals intersect with the new one; the offset in use is the midpoint.
+                witness_infer_firing(fit[z], st[z], ilo[z], ihi[z], nint[z], d0, w.lz0[z], &inf[z]);
             }
             // ---- refusals ----
             witness_ref_set_t rs[NZ];
@@ -877,7 +871,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                 memset(&zi[z], 0, sizeof zi[z]);
                 zi[z].zone = z;
                 zi[z].has_set = w.placed[z];
-                zi[z].observed = w.observed[z] || ((req & (1u << z)) != 0 && w.placed[z]);
+                zi[z].observed = w.observed[z] || ((req & (1u << z)) != 0 && w.placed[z] && !inf[z].look_again); // decision 47: an all-Upright-only set is not observed
                 zi[z].pinned = c->pinned_zone == z && w.placed[z];
                 zi[z].relay_driving = true;
                 // EA C3 stall emulation: dwelling in the peak while the reading sits well below the (trimmed) setpoint.
@@ -910,7 +904,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             ti.solve = (witness_solve_in_t){.zones = zi, .n_zones = NZ, .fire_cone = cs.firing, .guard_cone = cs.guard,
                                             .dwell_min_old = dwell_min, .seg_idx = seg, .witness_seg = PEAK_SEG,
                                             .dwelling = dwelling, .segment_elapsed_s = (float)(dwelling ? elapsed_s : 0.0),
-                                            .headroom_min = w.headroom0 - w.added, .shorten_trim_first = false};
+                                            .headroom_min = w.headroom0 - w.added, .shorten_trim_first = false,
+                                            .scheduled_dwell_min = r->dwell_origin}; // decision 49: the profile's scheduled hold
             ti.trim_zone = tz;
             ti.cross_zone_max_delta_c = c->cross_zone_max_delta_c;
             for (int j = 0; j < NZ; j++)
@@ -966,8 +961,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                 if (!(req & (1u << z)) || !w.placed[z]) continue;
                 w.dt_use[z] = inf[z].dt_new;
                 lg->dt[z] = inf[z].dt_new;
-                lg->observed_zone[z] = true;
-                w.observed[z] = true;
+                lg->observed_zone[z] = !inf[z].look_again;
+                if (!inf[z].look_again) w.observed[z] = true;
                 double tgt = NAN; // look-again: no learning (learn_step changes nothing on NaN)
                 if (!inf[z].look_again) {
                     if (nint[z] < 16) {
@@ -1002,6 +997,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             memset(w.observed, 0, sizeof w.observed);
             memset(w.d_f, 0, sizeof w.d_f);
             memset(w.d_s, 0, sizeof w.d_s);
+            memset(nint, 0, sizeof nint);
             for (int z = 0; z < NZ; z++) w.dt_use[z] = L->l[z];
         }
 
