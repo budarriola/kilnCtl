@@ -504,7 +504,7 @@ static void test_guards_and_defaults(void)
 // 16 h cap, ends within 20 C of T_cp (smoothed), hold peak-to-peak <= 10 C. Thermal guards are not linked here (S4
 // links thermal_guard.c, plan sec 7.4).
 typedef struct {
-    float under_sm, over_sm, over_peak, rate, total_h, lock_h, end_err[SFE_MAX_ZONES], hold_pp, hold_out_frac, hold_mean_err;
+    float raw_lag, raw_over, under_sm, over_sm, over_peak, rate, total_h, lock_h, end_err[SFE_MAX_ZONES], hold_pp, hold_out_frac, hold_mean_err;
     bool ok, timed_out;
     int nz;
 } boot_res_t;
@@ -517,7 +517,7 @@ static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_
     sfe_cfg_default(&cfg);
     TEST_CHECK(sim_kiln_preset_by_name(name, &cfg.plant), "preset exists");
     for (int i = 0; i < cfg.plant.zone_count; i++) sfe_bootstrap_zone_ex(SIM_KILN_BIG_MAX_TEMP_C, v, &cfg.zone[i]);
-    cfg.reseed_on_range_reentry = (v == SFE_BOOT_RESEED);
+    cfg.reseed_on_range_reentry = (v == SFE_BOOT_RESEED || v == SFE_BOOT_RESEED_KP50);
     cfg.n_seg = 2;
     cfg.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
     cfg.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = t_cp, .hold_s = 2700.0f };
@@ -529,6 +529,8 @@ static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_
     TEST_CHECK(!g_tr.overflow, "trace buffer large enough (TRACE_MAX)");
     b.nz = r.zone_count;
     b.under_sm = r.max_under_smoothed_c;
+    b.raw_lag = r.max_under_setpoint_c;
+    b.raw_over = r.max_over_setpoint_c;
     b.over_sm = r.max_over_smoothed_c;
     b.over_peak = -1e9f;
     for (int i = 0; i < r.zone_count; i++) if (r.max_reading_c[i] - t_cp > b.over_peak) b.over_peak = r.max_reading_c[i] - t_cp;
@@ -559,8 +561,8 @@ static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_
 
 static void bootstrap_print(const char *name, const char *vn, const boot_res_t *b)
 {
-    printf("  %-20s %-10s total %.1f h lock %.1f h | lag %.1f over %.1f above T_cp %.1f | rate %.1f | hold p-p %.1f out-of-band %.0f%% mean err %.1f | end err %.1f\n",
-           name, vn, (double)b->total_h, (double)b->lock_h, (double)b->under_sm, (double)b->over_sm, (double)b->over_peak,
+    printf("  %-20s %-10s total %.1f h lock %.1f h | lag %.1f/raw %.1f over %.1f/raw %.1f above T_cp %.1f | rate %.1f | hold p-p %.1f out-of-band %.0f%% mean err %.1f | end err %.1f\n",
+           name, vn, (double)b->total_h, (double)b->lock_h, (double)b->under_sm, (double)b->raw_lag, (double)b->over_sm, (double)b->raw_over, (double)b->over_peak,
            (double)b->rate, (double)b->hold_pp, (double)(100.0f * b->hold_out_frac), (double)b->hold_mean_err, (double)b->end_err[0]);
 }
 
@@ -579,14 +581,14 @@ static void bootstrap_check(const char *name, const boot_res_t *b)
 static void test_bootstrap_pi(void)
 {
     TEST_SECTION("bootstrap PI up to T_cp = 834 C: the three fixes for the pid_range_c limit cycle, then the chosen one");
-    static const char *k_vn[] = { "plan(25C)", "a:wide", "b:reseed", "c:Kp1/25", "d:wide+50", "e:wide+25" };
+    static const char *k_vn[] = { "plan(25C)", "a:wide", "b:reseed", "c:Kp1/25", "d:wide+50", "e:wide+25", "f:reseed+50" };
     static const char *k_default_set[] = { "big_uncoupled", "big_dead_time_x2", "big_top_loss_x1p5", "big_uneven_power70" };
     static const char *k_full_set[] = { "big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong", "big_underpowered_top" };
     boot_res_t plan_res = bootstrap_run("big_top_loss_x1p5", SFE_BOOT_PLAN, 834.0f);
     bootstrap_print("big_top_loss_x1p5", k_vn[0], &plan_res);
     TEST_CHECK(plan_res.hold_pp > 25.0f && plan_res.hold_out_frac > 0.1f, "the plan's 25 C range limit-cycles (this is why a fix is needed)");
     for (size_t c = 0; c < sizeof(k_default_set) / sizeof(k_default_set[0]); c++) {
-        for (int v = SFE_BOOT_WIDE_RANGE; v <= SFE_BOOT_WIDE_KP25; v++) {
+        for (int v = SFE_BOOT_WIDE_RANGE; v <= SFE_BOOT_RESEED_KP50; v++) {
             boot_res_t b = bootstrap_run(k_default_set[c], (sfe_boot_variant_t)v, 834.0f);
             bootstrap_print(k_default_set[c], k_vn[v], &b);
         }

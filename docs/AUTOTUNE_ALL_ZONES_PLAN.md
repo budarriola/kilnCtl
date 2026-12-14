@@ -803,7 +803,26 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - Bootstrap PI for never-tuned zones (S3, 2026-12-14): Ti 1 h, Kd 0, `pid_range_c` = 10 x (max_temp - 20) and
   Kp = 1/(0.04 (max_temp - 20)). The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
   (pid.c clears the integral outside the range); three alternatives were measured (section 7.3) and this one is
-  the only one without a limit cycle on every preset.
+  the best on every metric on every preset. Worst case over the four default presets (`big_uncoupled`,
+  `big_dead_time_x2`, `big_top_loss_x1p5`, `big_uneven_power70`), T_cp 834 C, ramp lock 25 C; lag and overshoot are
+  smoothed/raw (C), p-p and offset over the last 30 min of the 45 min hold:
+
+  | Option | lag | overshoot | hold p-p | offset | out of band | lock | time to T_cp | max rate |
+  |---|---|---|---|---|---|---|---|---|
+  | plan (25 C range, Kp 0.0078) | 38 / 55 | 10 / 11 | 44.5 | -3 | 17% | 4.3 h | 12.0 h | 19.7 |
+  | (a) wide range | 24.5 / 25.5 | 26.6 / 28.2 | 16.1 | +21 | 14% | 0.1 h | 7.9 h | 10.8 |
+  | (b) re-seed on re-entry | 27.7 / 34.5 | 23.7 / 25.3 | 29.8 | +20 (-23 end, uneven) | 1% | 2.0 h | 9.8 h | 19.2 |
+  | (c) Kp 1/25, range 25 | 24.9 / 40.0 | 10.2 / 26.3 | 47.5 | -8.5 | 12% | 1.7 h | 9.5 h | 18.8 |
+  | (e) (a) + Kp 1/25 | 16.9 / 31.9 | 13.8 / 32.4 | 51.7 | +5 | 5% | 0.6 h | 8.4 h | 18.8 |
+  | **(d) (a) + Kp 1/(0.04 span)** | **13.9 / 18.8** | **12.9 / 14.0** | **6.1** | **+10** | **0%** | **0.0 h** | **7.8 h** | **14.1** |
+  | (f) (d) + re-seed on re-entry | same as (d) | | | | | | | |
+
+  (a) and (b) leave the integral windup (Ti 1 h against a 5 h ramp at a P-only lag of 22 C); (c) and (e) use too
+  much gain for a 60 s PWM window plus sensor delay and swing 40-50 C; (d) is the only option inside the 25 C
+  band on both smoothed and raw lag with no limit cycle. Re-entry re-seed never fires once the range is wide
+  (f = d), so it is not built. The remaining +10 C hold offset is windup still decaying; the checkpoint switch
+  takes over at the end of the hold. FULL set (`big_rad60`, `big_load_3x`, `big_coupling_vstrong`,
+  `big_coupling_medium`, `big_underpowered_top`) with (d): lag <= 14.3, overshoot <= 15.5, p-p <= 5.0, 7.8 h.
 
 ## 11. Owner decisions 2026-12-13
 

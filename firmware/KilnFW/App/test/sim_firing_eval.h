@@ -209,7 +209,8 @@ typedef enum {
     SFE_BOOT_RESEED,        /* (b) range 25 C + cfg.reseed_on_range_reentry (caller sets the cfg flag) */
     SFE_BOOT_HIGH_KP,       /* (c) Kp = 1/25 per C: full duty at the range edge */
     SFE_BOOT_WIDE_KP50,     /* (d) CHOSEN: (a) plus Kp = 1/(0.04 span) (about 1/51 per C on 1300 C) */
-    SFE_BOOT_WIDE_KP25      /* (e) (a) plus Kp = 1/25 per C */
+    SFE_BOOT_WIDE_KP25,     /* (e) (a) plus Kp = 1/25 per C */
+    SFE_BOOT_RESEED_KP50    /* (f) range 25 C + re-seed on re-entry + Kp = 1/(0.04 span) (caller sets the cfg flag) */
 } sfe_boot_variant_t;
 #define SFE_BOOT_DEFAULT SFE_BOOT_WIDE_KP50 /* the variant sfe_bootstrap_zone() builds; see plan sec 2.1/10 */
 void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *out);

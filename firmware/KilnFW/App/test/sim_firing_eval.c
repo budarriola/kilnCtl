@@ -112,7 +112,7 @@ void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *o
     float kp = 1.0f / (0.1f * span);
     float range = PID_FUNCTIONAL_RANGE_C;
     if (v == SFE_BOOT_HIGH_KP) kp = 1.0f / PID_FUNCTIONAL_RANGE_C; // full duty at the range edge
-    if (v == SFE_BOOT_WIDE_KP50) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
+    if (v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_RESEED_KP50) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
     if (v == SFE_BOOT_WIDE_KP25) kp = 1.0f / 25.0f;
     if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25) range = 10.0f * span;          // integral never cleared by the range gate
     out->pid = (pid_cfg_t){ .kp = kp, .ki = kp / 3600.0f, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f,
