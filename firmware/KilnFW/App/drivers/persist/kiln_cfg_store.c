@@ -2381,6 +2381,17 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     }
     memset(&s->cand, 0, sizeof(s->cand));
     memcpy(&s->cand, s->esp_blob, esp_blob_len);
+    if (s->cand.version < ZONES_CFG_VERSION) {
+        /* C1 review fix: padding of an older blob where model_source/tc_sheath_tau_s now live is not a
+         * setting; zero it before validation (a stray byte must not be refused as out of range). The
+         * canonical form ignores it too, so the stored raw blob and this candidate hash identically. */
+        for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
+            s->cand.zones[zi].model_source = 0;
+            if (s->cand.version < 27) {
+                s->cand.zones[zi].tc_sheath_tau_s = 0;
+            }
+        }
+    }
     const char *val_err = NULL;
     /* OT-01: at least one zone is required. A zero-zone package is refused with KILN_CFG_REASON_NO_ZONES only AFTER the
      * hash and Pico-half checks below, so a corrupt package is reported as corrupt, not as a skippable one; on that
@@ -2432,9 +2443,9 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (recomputed != declared_hash && s->cand.version < 28) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
          * tc_sheath_tau_s, and before v28 without model_source. Verify against that form, then
-         * re-hash in the current form. The padding bytes those fields now occupy are not settings
-         * in an older package: tau is zeroed, model_source is derived from the model like the
-         * 27->28 migration step does. */
+         * re-hash in the current form. The padding bytes those fields now occupy are not settings in an
+         * older package: they were zeroed before validation, and the canonical form is version-keyed, so
+         * import, store, boot rehash and export all hash the same bytes. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
         const bool pre27 = s->cand.version < 27;
@@ -2442,13 +2453,6 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
                    : zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)) &&
             kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
             legacy == declared_hash) {
-            for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
-                if (pre27) {
-                    s->cand.zones[zi].tc_sheath_tau_s = 0; /* v26 padding bytes, not a setting */
-                }
-                s->cand.zones[zi].model_source =
-                    (s->cand.zones[zi].model_k_dc > 0.0f) ? ZONE_MODEL_SOURCE_ISOLATED : ZONE_MODEL_SOURCE_NONE;
-            }
             if (!zones_config_export_canonical(&s->cand, s->canonical, sizeof(s->canonical), &canonical_len) ||
                 !kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico,
                                            &recomputed)) {

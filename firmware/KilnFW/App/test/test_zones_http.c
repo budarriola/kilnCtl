@@ -6175,6 +6175,8 @@ static void corpus_migrate_case_v24(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.timing_profile_count = 1;
     {
         static const uint8_t zero4[sizeof(uint32_t)] = {0};
@@ -6192,6 +6194,8 @@ static void corpus_migrate_case_v24(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v24 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v24 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v24 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v24 top-level thermo_count/relay_count survive migration");
@@ -6223,6 +6227,8 @@ static void corpus_migrate_case_v25(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.timing_profile_count = 1;
     {
         static const uint8_t zero4[sizeof(uint32_t)] = {0};
@@ -6240,6 +6246,8 @@ static void corpus_migrate_case_v25(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v25 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v25 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v25 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v25 top-level thermo_count/relay_count survive migration");
@@ -6263,6 +6271,8 @@ static void corpus_migrate_case_v26(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.zones[0].model_k_dc = 10.0f; /* identified model: C1 backfill must label it ISOLATED */
     src.timing_profile_count = 1;
     /* v26 offset 222 is struct padding: firmware that wrote it never
@@ -6286,6 +6296,8 @@ static void corpus_migrate_case_v26(void)
     }
     TEST_CHECK(r == ZONES_DECODE_OK, msg);
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v26 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v26 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v26 migrated result stamped current version");
         TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
                   "v26 top-level thermo_count/relay_count survive migration");
@@ -6316,6 +6328,8 @@ static void corpus_migrate_case_v27(void)
     src.zones[0].relay_mask = 0x01;
     src.zones[0].pid_kp = 3.5f;
     src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
     src.zones[0].model_k_dc = 31.96f;
     src.zones[0].model_tau_s = 166.9f;
     src.zones[0].tc_sheath_tau_s = 90;
@@ -6332,6 +6346,8 @@ static void corpus_migrate_case_v27(void)
     zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
     TEST_CHECK(r == ZONES_DECODE_OK, "v27 blob must migrate forward through the D1 step cleanly");
     if (r == ZONES_DECODE_OK) {
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v27 -> current: the REAL model_fit_temp_c survives (not the UNKNOWN sentinel)");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_ambient_c, 23.5f, 1e-6, "v27 -> current: the REAL model_fit_ambient_c survives");
         TEST_CHECK(out.version == ZONES_CFG_VERSION, "v27 migrated result stamped current version");
         TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_ISOLATED,
                    "v27 -> v28: an identified model migrates to ISOLATED (stray padding 0x7F not adopted)");
@@ -16523,6 +16539,42 @@ static void make_fully_populated_cfg(zones_cfg_t *cfg)
     make_fully_populated_cfg_poisoned(cfg, 0x00);
 }
 
+/* C1 review fix: the canonical form of a pre-v28 blob depends only on its REAL fields. Padding at the
+ * model_source offset (0x7F, a stale value) must not reach the hash, and a v28 blob's real model_source must. */
+static void test_canonical_pre_v28_ignores_model_source_padding(void)
+{
+    TEST_SECTION("zones_config_export_canonical -- a pre-v28 blob canonicalises model_source to 0 whatever its "
+                 "padding held; pre_v27/pre_v28 legacy forms stay shorter; validate refuses a v28 0x7F");
+    zones_cfg_t a, b;
+    make_fully_populated_cfg(&a);
+    a.version = 27;
+    a.zones[0].model_source = 0x7F;
+    b = a;
+    b.zones[0].model_source = 0;
+    uint8_t ba[ZONES_CONFIG_BLOB_MAX_SIZE], bb[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t la = 0, lb = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, ba, sizeof(ba), &la) &&
+                   zones_config_export_canonical(&b, bb, sizeof(bb), &lb),
+               "both exports succeed");
+    TEST_CHECK(la == lb && memcmp(ba, bb, la) == 0, "v27 canonical is independent of padding byte 213 (0x7F == 0)");
+    zones_cfg_t c = a;
+    c.version = 28;
+    c.zones[0].model_source = 2;
+    uint8_t bc[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t lc = 0;
+    TEST_CHECK(zones_config_export_canonical(&c, bc, sizeof(bc), &lc), "v28 export succeeds");
+    TEST_CHECK(lc != la || memcmp(ba, bc, la) != 0, "a v28 blob's real model_source reaches the canonical form");
+    uint8_t p27[ZONES_CONFIG_BLOB_MAX_SIZE], p28[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l27 = 0, l28 = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v27(&a, p27, sizeof(p27), &l27) &&
+                   zones_config_export_canonical_pre_v28(&a, p28, sizeof(p28), &l28),
+               "legacy forms export");
+    TEST_CHECK(l28 < la && l27 < l28, "pre_v28 form is shorter than canonical; pre_v27 shorter still");
+    const char *why = "";
+    c.zones[0].model_source = 0x7F;
+    TEST_CHECK(!zones_config_json_validate(&c, &why), "validate refuses a v28 blob with model_source 0x7F");
+}
+
 static void test_canonical_round_trip_byte_identical_and_hash_stable(void)
 {
     TEST_SECTION("zones_config_export_canonical/_import_canonical -- serialize -> deserialize -> "
@@ -17462,6 +17514,7 @@ void run_test_zones_http(void)
     test_reconcile_on_link_up_raises_when_pico_ceiling_is_unknown();
 
     test_canonical_round_trip_byte_identical_and_hash_stable();
+    test_canonical_pre_v28_ignores_model_source_padding();
     test_canonical_import_zero_fills_even_when_buf_shorter_than_a_poisoned_struct();
     test_canonical_negative_MEMCPY_INSTEAD_OF_CANONICAL_breaks_the_round_trip();
     test_canonical_flushes_negative_zero_to_positive_zero();

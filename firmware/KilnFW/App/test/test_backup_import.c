@@ -5906,6 +5906,91 @@ static void test_kiln_configs_absent_key_is_a_no_op(void)
     TEST_CHECK(found, "this test's own slot is exactly as it was named -- untouched, not renamed");
 }
 
+// C1 review fix: restoring a backup taken by a pre-v28 firmware (kiln package hashed WITHOUT model_source,
+// stale padding in the blob) after the update must match the board's slot by identity -- no CREATE.
+extern void test_stub_kiln_cfg_export_content_make_v27_padded(void);
+extern void test_stub_kiln_cfg_export_content_restore(void);
+static void test_kiln_configs_pre_v28_package_restore_matches_identity(void)
+{
+    TEST_SECTION("backup_import_apply -- a v27 kiln package (legacy pkg_hash, stray model_source padding) "
+                 "matches the board's slot by identity: nothing is CREATEd or renamed");
+    reset_stub_state();
+    test_stub_zones_set_thermo_count(1);
+    test_stub_kiln_cfg_export_content_make_v27_padded();
+    int32_t id1 = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("V27Restore", -1, &id1, reason, sizeof(reason)), "setup: v27 slot");
+    kiln_cfg_summary_t tmp[KILN_CFG_MAX_COUNT];
+    uint8_t n_before = kiln_cfg_store_list(tmp, KILN_CFG_MAX_COUNT);
+
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    uint16_t schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0) &&
+                   kiln_cfg_store_get_package_identity(id1, NULL, &schema, NULL),
+               "setup: read slot");
+    uint8_t legacy[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(blob, legacy, sizeof(legacy), &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "setup: old-firmware hash");
+
+    /* Minimal backup holding only this slot's package: the cross-test stub canonicaliser depends on the
+     * global stub blob size, so other tests' (16-byte) slots cannot be validated while it is 896. */
+    char *pkg = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    char *body = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN + 256);
+    TEST_CHECK(pkg && body, "scratch alloc");
+    if (!pkg || !body) {
+        free(pkg);
+        free(body);
+        return;
+    }
+    size_t pkg_len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, pkg, KILN_CFG_EXPORT_JSON_MAX_LEN, &pkg_len, reason,
+                                                  sizeof(reason)),
+               "export the slot's package");
+    char *hp = strstr(pkg, "\"pkg_hash\":\"0x");
+    TEST_CHECK(hp != NULL, "found the package's pkg_hash");
+    if (hp) {
+        char hex[9];
+        snprintf(hex, sizeof(hex), "%08x", (unsigned)legacy_hash);
+        memcpy(hp + strlen("\"pkg_hash\":\"0x"), hex, 8);
+    }
+    snprintf(body, KILN_CFG_EXPORT_JSON_MAX_LEN + 256,
+             "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":1,\"relay_count\":4,\"profiles\":[],"
+             "\"zones\":[],\"kiln_configs\":[{\"id\":%d,\"name\":\"V27Restore\",\"is_active\":false,\"package\":%s}]}",
+             (int)id1, pkg);
+    free(pkg);
+    char import_err[256] = {0};
+    bool ok = test_backup_import_apply(body, import_err, sizeof(import_err));
+    if (!ok) printf("    import error: %s\n", import_err);
+    TEST_CHECK(ok, "the v27 backup restores");
+    kiln_cfg_summary_t after[KILN_CFG_MAX_COUNT];
+    uint8_t n_after = kiln_cfg_store_list(after, KILN_CFG_MAX_COUNT);
+    TEST_CHECK(n_after == n_before, "identity matched: no kiln config CREATEd (slot count unchanged)");
+    int renamed = 0;
+    for (uint8_t i = 0; i < n_after; i++) {
+        if (strstr(after[i].name, "V27Restore") != NULL && strcmp(after[i].name, "V27Restore") != 0) renamed++;
+    }
+    TEST_CHECK(renamed == 0, "no renamed duplicate of the slot appeared");
+    free(body);
+    {
+        char areason[96];
+        (void)kiln_cfg_store_set_active_id_raw(KILN_CFG_NO_ACTIVE_ID, areason, sizeof(areason));
+    }
+    /* Remove this test's v27-shaped slot(s): later tests run with the 16-byte stub blob and could not
+     * re-validate them. */
+    for (uint8_t i = 0; i < n_after; i++) {
+        if (strcmp(after[i].name, "V27Restore") == 0) {
+            char dreason[96];
+            (void)kiln_cfg_store_delete(after[i].id, true, dreason, sizeof(dreason));
+        }
+    }
+    test_stub_kiln_cfg_export_content_restore();
+}
+
 static void test_kiln_configs_present_empty_merge_is_a_no_op(void)
 {
     TEST_SECTION("backup_import_apply -- \"kiln_configs\":[] (present but empty) under MERGE mode makes "
@@ -9459,6 +9544,7 @@ void run_test_backup_import(void)
     test_backup_export_kiln_config_package_present();
     test_kiln_configs_absent_key_is_a_no_op();
     test_kiln_configs_present_empty_merge_is_a_no_op();
+    test_kiln_configs_pre_v28_package_restore_matches_identity();
     test_kiln_configs_malformed_entry_refuses_whole_restore();
     test_kiln_configs_restore_create_leaves_autosave_targeting_the_prior_active_slot();
     test_export_emits_live_pico_tc_type_not_stale_esp_cache();

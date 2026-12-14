@@ -162,6 +162,27 @@ void test_stub_kiln_cfg_export_content_set_zone_mask(uint8_t z, uint8_t mask)
     s_stub_export_content[off] = mask;
 }
 
+/* C1 review fix: a v27-shaped live export (version byte 27, stale 0x7F in zone 0's model_source padding,
+ * full-size blob, one zone) for the cross-file backup identity test. */
+static uint8_t s_saved_export_content[ZONES_CONFIG_BLOB_MAX_SIZE];
+static size_t s_saved_blob_size;
+void test_stub_kiln_cfg_export_content_restore(void)
+{
+    memcpy(s_stub_export_content, s_saved_export_content, sizeof(s_stub_export_content));
+    s_stub_blob_size = s_saved_blob_size;
+}
+
+void test_stub_kiln_cfg_export_content_make_v27_padded(void)
+{
+    memcpy(s_saved_export_content, s_stub_export_content, sizeof(s_saved_export_content));
+    s_saved_blob_size = s_stub_blob_size;
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_blob_size = sizeof(zones_cfg_t);
+    s_stub_export_content[offsetof(zones_cfg_t, version)] = 27;
+    s_stub_export_content[offsetof(zones_cfg_t, thermo_count)] = 1;
+    s_stub_export_content[offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, model_source)] = 0x7F;
+}
+
 void test_stub_kiln_cfg_export_content_reset(void)
 {
     memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
@@ -270,6 +291,13 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     }
     size_t n = s_stub_blob_size <= out_cap ? s_stub_blob_size : out_cap;
     memcpy(out, cfg, n);
+    /* Mirrors the real canonical form (C1 review fix): a pre-v28 blob's model_source bytes are padding and
+     * canonicalise to 0 whatever they held. (The real function is exercised in test_zones_http.c.) */
+    if (n >= sizeof(zones_cfg_t) && ((const zones_cfg_t *)cfg)->version < 28) {
+        for (size_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            out[offsetof(zones_cfg_t, zones) + z * sizeof(zone_cfg_t) + offsetof(zone_cfg_t, model_source)] = 0;
+        }
+    }
     *out_len = n;
     return true;
 }
@@ -2678,6 +2706,87 @@ static void test_export_import_new_slot_round_trip(void)
     free(json);
 }
 
+// C1 review fix: a v27 package (padding byte where model_source now lives, hash computed by the old
+// firmware WITHOUT that field) must import, hash identically to the stored/rehashed slot, and survive
+// re-export + re-import. Stray padding (0x7F) must neither refuse the import nor change the identity.
+static void test_v27_package_hash_is_padding_independent_and_round_trips(void)
+{
+    TEST_SECTION("kiln package: pre-v28 padding at model_source -- import, boot rehash, re-export, re-import "
+                 "all agree on one identity (no CREATE on a v27 backup restore)");
+    reset_state();
+    test_stub_zones_set_thermo_count(1);
+    s_stub_blob_size = sizeof(zones_cfg_t);
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    s_stub_export_content[offsetof(zones_cfg_t, version)] = 27;
+    s_stub_export_content[offsetof(zones_cfg_t, thermo_count)] = 1;
+    const size_t ms_off = offsetof(zones_cfg_t, zones) + offsetof(zone_cfg_t, model_source);
+    s_stub_export_content[ms_off] = 0x7F; /* stray padding byte on a v27 blob */
+
+    int32_t id1 = -1;
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current("V27a", -1, &id1, reason, sizeof(reason)), "setup: save v27 slot");
+    uint16_t schema = 0;
+    uint32_t hash1 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id1, NULL, &schema, &hash1), "identity of the saved slot");
+
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    TEST_CHECK(json != NULL, "scratch alloc");
+    size_t len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "export");
+    /* Re-stamp pkg_hash the way the OLD firmware computed it (canonical form without model_source). */
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0), "read slot");
+    zones_cfg_t *cfg = (zones_cfg_t *)calloc(1, sizeof(*cfg));
+    uint8_t *legacy = (uint8_t *)malloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    TEST_CHECK(cfg && legacy, "scratch alloc");
+    memcpy(cfg, blob, blen);
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v28(cfg, legacy, ZONES_CONFIG_BLOB_MAX_SIZE, &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "old-firmware (pre-v28) hash computed");
+    TEST_CHECK(legacy_hash != hash1, "the legacy-form hash differs from the current-form one (test is not vacuous)");
+    char *hp = strstr(json, "\"pkg_hash\":\"0x");
+    TEST_CHECK(hp != NULL, "found pkg_hash");
+    char *nm = strstr(json, "\"name\":\"V27a\"");
+    TEST_CHECK(nm != NULL, "found name");
+    if (hp && nm) {
+        char hex[9];
+        snprintf(hex, sizeof(hex), "%08x", (unsigned)legacy_hash);
+        memcpy(hp + strlen("\"pkg_hash\":\"0x"), hex, 8);
+        nm[strlen("\"name\":\"V27")] = 'b';
+    }
+    int32_t id2 = -1;
+    reason[0] = '\0';
+    bool ok = kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason));
+    if (!ok) printf("    refusal: %s\n", reason);
+    TEST_CHECK(ok, "a v27 package (legacy hash, stray padding 0x7F) imports");
+    uint32_t hash2 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id2, NULL, NULL, &hash2) && hash2 == hash1,
+               "imported slot identity == the original's (backup restore matches identity, no CREATE)");
+    rehash_all_slots_in_ram();
+    uint32_t hash3 = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id2, NULL, NULL, &hash3) && hash3 == hash1,
+               "boot rehash of the raw stored blob keeps the identity");
+    /* Re-export the imported slot and import again (renamed): must be accepted, no hash mismatch. */
+    len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id2, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "re-export");
+    nm = strstr(json, "\"name\":\"V27b\"");
+    if (nm) nm[strlen("\"name\":\"V27")] = 'c';
+    int32_t id3 = -1;
+    reason[0] = '\0';
+    TEST_CHECK(kiln_cfg_store_import_package_json(json, &id3, reason, sizeof(reason)),
+               "re-importing a just-uploaded v27 package before any reboot is accepted");
+    free(json);
+    free(cfg);
+    free(legacy);
+    test_stub_kiln_cfg_export_content_reset();
+}
+
 // ---------------------------------------------------------------------------
 // docs/WEB_AUTH_PLAN.md item 12b: "the config package" (per-slot
 // export/import via kiln_cfg_store_export_package_json()/
@@ -4883,6 +4992,7 @@ void run_test_kiln_cfg_store(void)
     test_persmed_older_file_migrates_and_clear_keeps_copy();
 
     test_export_import_new_slot_round_trip();
+    test_v27_package_hash_is_padding_independent_and_round_trips();
     test_export_package_json_never_contains_or_disturbs_credential();
     test_import_refuses_malformed();
     test_import_refuses_thermo_count_zero();

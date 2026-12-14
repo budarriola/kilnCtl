@@ -735,7 +735,11 @@ zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len
          * old record with a real, previously-fitted model_k_dc/tau/dead_time
          * honestly reads its fit context as unknown rather than inventing a
          * plausible-looking temperature nobody ever measured. */
-        zones_config_json_apply_model_fit_defaults(out);
+        /* Review fix (C1): v24..v27 blobs carry REAL fit context (the v24 step copied it); only a
+         * source version that predates the field (< 24) lands on the UNKNOWN sentinel. */
+        if (version < 24) {
+            zones_config_json_apply_model_fit_defaults(out);
+        }
 
         /* model_source backfill (ZONES_CFG_VERSION 27->28): the v27 step sets it itself; every
          * tail version (<= 26) predates the field, so an autotune-accepted model reads ISOLATED

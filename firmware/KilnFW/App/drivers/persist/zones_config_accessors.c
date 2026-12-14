@@ -3660,9 +3660,29 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
     }
+    const zones_cfg_t *src = (const zones_cfg_t *)cfg;
+    zones_cfg_t *norm = NULL;
+    if (src->version < ZONES_CFG_VERSION) {
+        /* C1 review fix: a pre-v28 blob's bytes where model_source (v28) / tc_sheath_tau_s (v27) now
+         * live are PADDING, not settings. Canonicalise them to 0 so the hash depends only on real
+         * fields and import validation, boot rehash and export all agree whatever the padding held. */
+        norm = persist_scratch_alloc(sizeof(*norm));
+        if (!norm) {
+            return false;
+        }
+        memcpy(norm, src, sizeof(*norm));
+        for (size_t i = 0; i < sizeof(norm->zones) / sizeof(norm->zones[0]); i++) {
+            norm->zones[i].model_source = 0;
+            if (src->version < 27) {
+                norm->zones[i].tc_sheath_tau_s = 0;
+            }
+        }
+        src = norm;
+    }
     uint8_t *p = out;
-    encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
+    encode_zones_cfg(&p, src);
     *out_len = (size_t)(p - out);
+    free(norm);
     return true;
 }
 
