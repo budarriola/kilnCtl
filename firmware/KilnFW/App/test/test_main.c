@@ -50,6 +50,7 @@ void run_test_thermo_combine(void);
 void run_test_cone_table(void);
 void run_test_heatwork_estimator(void);
 void run_test_witness_cone(void);
+void run_test_autotune_allzones_ident(void);
 void run_test_witness_learn(void);
 void run_test_witness_hotstart(void);
 void run_test_witness_trim(void);
@@ -212,6 +213,7 @@ int main(void)
     run_test_cone_table();
     run_test_heatwork_estimator();
     run_test_witness_cone();
+    run_test_autotune_allzones_ident();
     run_test_witness_learn();
     run_test_witness_hotstart();
     run_test_witness_trim();
