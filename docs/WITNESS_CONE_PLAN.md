@@ -968,12 +968,6 @@ cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4)
 segment is forecast at a caller-supplied achievable rate, 60 C/hr when unknown (4.4; technical
 decision, error on the under-fire side). 18. A set is eligible only when F_guide >= 1 > F_guard and
 |ln F_firing| <= ln 4 (3.4).
-19. WP2d readings (conservative, 2026-12-14): `t_x` is solved by the 4.3 interval rule with the 1.5 C
-widening applied to the offset in use (lower bound at d0 - 1.5, upper at d0 + 1.5), `t_x` in [0, 10080]
-min; an order violation is its own result (`WITNESS_TX_ORDER`, 400 `order`); lo = hi = 0 gives t_x = 0 (conservative); all three cones Upright, or no bent cone, leaves
-the set unanchored (look again); a request that includes any unanchored set, or whose correction is driven by one, is anchoring-only for every
-set in it (fail closed on missing inputs) (no hold, trim or learning), an apply whose requested sets are all anchored is a normal
-correction; a zone with no anchored set caps with the largest anchored `t_x`, NaN on a hot start with none anchored (lengthening refused), 0 when not a hot start.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
@@ -991,6 +985,14 @@ the preview's "unpinned sets forecast to end short" naming (needs the caller's p
 
 WP2b technical readings (2026-12-14):
 28. WP2b learning (technical, conservative readings, `witness_learn.c`): the 25 C soft total never forces a step larger than the step limit, so its bound is max(25, |L_z0|) (a zone already beyond 25 C after a confirmed big step cannot move further out without `learn_big`); the 50 C hard limit clamps the result (the 50 C refusal of an implausible dT lives in inference, which learns nothing); `far` uses the current `L_z`, not `L_z0`, and the pre-update `n_z`; `exceeds_soft` (asks for the second confirm) is set when the hard-limited result differs from the soft-limited one; `n_z` is passed in and returned incremented once, on the first update of the firing.
+
+WP2d technical readings (2026-12-14):
+29. WP2d readings (conservative, 2026-12-14): `t_x` is solved by the 4.3 interval rule with the 1.5 C
+widening applied to the offset in use (lower bound at d0 - 1.5, upper at d0 + 1.5), `t_x` in [0, 10080]
+min; an order violation is its own result (`WITNESS_TX_ORDER`, 400 `order`); lo = hi = 0 gives t_x = 0 (conservative); all three cones Upright, or no bent cone, leaves
+the set unanchored (look again); a request that includes any unanchored set, or whose correction is driven by one, is anchoring-only for every
+set in it (fail closed on missing inputs) (no hold, trim or learning), an apply whose requested sets are all anchored is a normal
+correction; a zone with no anchored set caps with the largest anchored `t_x`, NaN on a hot start with none anchored (lengthening refused), 0 when not a hot start.
 
 Former open question, now decided as decision 15:
 
