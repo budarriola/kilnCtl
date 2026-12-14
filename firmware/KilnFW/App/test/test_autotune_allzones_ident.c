@@ -390,6 +390,33 @@ typedef struct {
     double fired_t, fired_metric;
 } ramp_t;
 #define RAMP_LOCK_C 25.0
+/* The climb detector (S2c, owner 2026-12-14): the online two-node grey-box detector (b') of the production module, one aaz_gb_zone_t per zone fed
+ * from the trace (a catch-up before every judgement: the firmware feeds each control sample). A zone with no usable fit falls back to the
+ * detector (i) (rp->det) for that zone. KILN_SIM_DETECT=i|ii|iii selects the old detectors for comparison only. */
+static aaz_gb_zone_t g_gbz[NZ_MAX];
+static int g_gb_fed, g_gb_last_fit;
+static bool g_gb_on, g_det_b = true;
+static unsigned g_gb_nofit_mask; /* test knob: bit i set = zone i never collects bins (no fit: the (i) fallback must carry it) */
+static long g_gb_n_fits, g_gb_n_fails, g_gb_n_fallback, g_gb_n_judged;
+static void gb_feed(const env_t *e)
+{
+    for (; g_gb_fed < e->tr->n; g_gb_fed++)
+        for (int i = 0; i < e->nz; i++) aaz_gb_tick(&g_gbz[i], e->tr->T[i][g_gb_fed], e->tr->C[i][g_gb_fed]); /* COMMANDED duty */
+}
+static void gb_setup(const env_t *e, int nz, double t_amb, double t_cp, int win)
+{
+    for (int i = 0; i < nz; i++) {
+        /* a failed init leaves an unusable zone: it has no model and the (i) fallback carries it (counted, gated to zero) */
+        (void)aaz_gb_init(&g_gbz[i], DT_S, 30, win, t_amb, ((g_gb_nofit_mask >> i) & 1u) ? 1e9 : t_amb + 0.3 * (t_cp - t_amb), 0.33);
+    }
+    g_gb_fed = 0;
+    gb_feed(e);
+    for (int i = 0; i < nz; i++) {
+        bool ok = aaz_gb_refit(&g_gbz[i]);
+        if (getenv("KILN_SIM_GBDBG")) printf("GB zone %d ticks %ld bins %d overflow %d started %d bad %d fit %d tau %.0f\n", i, g_gbz[i].ticks, g_gbz[i].nbins, g_gbz[i].decim, g_gbz[i].started, g_gbz[i].bad, ok, g_gbz[i].fit.tau_s);
+    }
+    g_gb_last_fit = e->tr->n;
+}
 static void ramp_to(env_t *e, const pi_t *p, double *sp, double target, ramp_t *rp)
 {
     int cnt = 0;
@@ -417,7 +444,28 @@ static void ramp_to(env_t *e, const pi_t *p, double *sp, double target, ramp_t *
             if (cap < 0.2 * rp->rate0) cap = 0.2 * rp->rate0;
             if (cap < rp->rate) rp->rate = cap;
         }
-        if (rp->det && e->tr->n - rp->det_start_n >= 2 * rp->det_win) {
+        if (rp->det && g_gb_on && e->tr->n - rp->det_start_n >= 2 * rp->det_win) {
+            gb_feed(e);
+            const int n = e->tr->n, w = rp->det_win;
+            if (n - g_gb_last_fit >= 60) { /* the 10 min refit cadence */
+                for (int i = 0; i < e->nz; i++) aaz_gb_refit(&g_gbz[i]) ? g_gb_n_fits++ : g_gb_n_fails++;
+                g_gb_last_fit = n;
+            }
+            for (int i = 0; i < e->nz && !rp->fired; i++) {
+                double m;
+                bool gone;
+                g_gb_n_judged++;
+                if (aaz_gb_metric(&g_gbz[i], &m)) gone = !(m < rp->det->hold_duty); /* NaN fires: fail closed */
+                else { /* no model for this zone: the detector (i) carries it */
+                    double kp = rp->kp_zone ? rp->kp_zone[i] : 0.0;
+                    g_gb_n_fallback++;
+                    if (rp->det->kind == AAZ_HR_HOLD_EST && !(kp > 0.0)) rp->kp_missing = true;
+                    gone = aaz_headroom_gone(rp->det, e->tr->T[i] + n - w, e->tr->U[i] + n - w, e->tr->C[i] + n - w, w, DT_S, kp, rp->rate, &m);
+                }
+                if (gone) rp->fired = true, rp->fired_t = e->tr->T[i][n - 1], rp->fired_metric = m; /* the FIRED zone's reading, not the mean */
+            }
+            if (rp->fired) return;
+        } else if (rp->det && e->tr->n - rp->det_start_n >= 2 * rp->det_win) {
             int n = e->tr->n, w = rp->det_win;
             for (int i = 0; i < e->nz && !rp->fired; i++) {
                 double kp = rp->kp_zone ? rp->kp_zone[i] : 0.0, m;
@@ -598,6 +646,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
     env_ct_init(&e, opt->ct);
     const int nz = e.nz;
     res->ran = true;
+    g_gb_on = false;
 
     pi_t pi;
     {
@@ -783,6 +832,8 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
     /* find it while climbing: continue past the checkpoint to the nominal T_test; the first zone the detector calls out of power
      * ends the climb and the mean reading there becomes T_test */
     const int ck0 = trace->n;
+    g_gb_on = g_det_b;
+    if (g_gb_on) gb_setup(&e, nz, tr->t_amb, tr->t_cp, g_hr_win);
     ramp_t ramp2 = {ramp.rate0, ramp1_scale, 0.0, kramp, (all_pred && kramp > 0.0 && !g_nocap) ? loss : NULL, has_pred,
                     &g_hr, kp_use, g_hr_win, ck0 + g_hr_delay, false, false, 0.0, 0.0};
     ramp_to(&e, &pi, &sp, tr->t_nom, &ramp2);
@@ -1057,6 +1108,7 @@ static const known_miss_t k_miss[] = {
    {"big_uneven_power70", "u_hold_pred", KM_MISS, 0, 0.2243}, /* worst 0.1869 */
    {"big_uneven_power70", "L_tangent", KM_MISS, 1, 1.2432}, /* worst 1.0360 */
    {"big_top_loss_x1p5", "k'_cp", KM_MISS, 0, 0.1947}, /* worst 0.1622 */
+   {"big_top_loss_x1p5", "k'_dwell", KM_MISS, 0, 0.1527}, /* worst 0.1272 */
    {"big_top_loss_x1p5", "u_hold_pred", KM_MISS, 0, 0.1371}, /* worst 0.1142 */
    {"big_dead_time_x2", "u_hold_pred", KM_MISS, 0, 0.2361}, /* worst 0.1967 */
    {"big_dead_time_x2", "L_tangent", KM_MISS, 1, 1.2502}, /* worst 1.0418 */
@@ -1071,58 +1123,60 @@ static const known_miss_t k_miss[] = {
    {"hold_0p80", "k'_dwell", KM_MISS, 0, 0.4669}, /* worst 0.3891 */
    {"hold_0p80", "u_hold_pred", KM_NOMEAS, 0, 0.0},
    {"hold_0p80", "L_tangent", KM_MISS, 1, 1.3309}, /* worst 1.1091 */
-   {"hold_0p86", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"hold_0p86", "k'_dwell", KM_MISS, 0, 0.1474}, /* worst 0.1228 */
    {"hold_0p86", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"hold_0p86", "Tu_c", KM_MISS, 0, 0.1731}, /* worst 0.1442 */
-   {"hold_0p86", "Ku_vs_exact", KM_MISS, 0, 0.2095}, /* worst 0.1746 */
+   {"hold_0p86", "Tu_c", KM_MISS, 0, 0.1641}, /* worst 0.1367 */
+   {"hold_0p86", "Ku_vs_exact", KM_MISS, 0, 0.1865}, /* worst 0.1554 */
    {"hold_0p86", "L_tangent", KM_MISS, 1, 1.3526}, /* worst 1.1272 */
-   {"hold_0p90", "hr_early", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"hold_0p90", "hr_late", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"hold_0p90", "k'_dwell", KM_MISS, 0, 0.2103}, /* worst 0.1752 */
+   {"hold_0p90", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_0p90", "u_hold_pred", KM_NOMEAS, 0, 0.0},
+   {"hold_0p90", "Tu_c", KM_MISS, 0, 0.1838}, /* worst 0.1531 */
+   {"hold_0p90", "Ku_vs_exact", KM_MISS, 0, 0.2527}, /* worst 0.2106 */
    {"hold_0p90", "L_tangent", KM_MISS, 1, 1.3760}, /* worst 1.1467 */
-   {"hold_0p94", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_0p94", "hr_late", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"hold_0p94", "u_hold_pred", KM_NOMEAS, 0, 0.0},
    {"hold_0p94", "L_tangent", KM_MISS, 1, 1.4024}, /* worst 1.1687 */
-   {"hold_1p10", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
-   {"hold_1p10", "refit_refused", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"hold_1p10", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p10", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"hold_1p10", "Ku_vs_exact", KM_MISS, 0, 0.1673}, /* worst 0.1394 */
+   {"hold_1p10", "Tu_c", KM_MISS, 0, 0.2009}, /* worst 0.1673 */
+   {"hold_1p10", "Ku_vs_exact", KM_MISS, 0, 0.3722}, /* worst 0.3101 */
    {"hold_1p10", "L_tangent", KM_MISS, 1, 1.4882}, /* worst 1.2402 */
-   {"hold_1p20", "hr_early", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"hold_1p20", "refit_refused", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
+   {"hold_1p20", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"hold_1p20", "refit_refused", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p20", "k'_cp", KM_MISS, 0, 0.3049}, /* worst 0.2540 */
-   {"hold_1p20", "Ku_vs_exact", KM_MISS, 0, 0.1207}, /* worst 0.1005 */
+   {"hold_1p20", "Tu_c", KM_MISS, 0, 0.1800}, /* worst 0.1500 */
+   {"hold_1p20", "Ku_vs_exact", KM_MISS, 0, 0.2469}, /* worst 0.2057 */
    {"hold_1p20", "L_tangent", KM_MISS, 1, 1.5082}, /* worst 1.2568 */
    {"hold_1p50", "cp_deferred_stop", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"hold_1p50", "hr_over", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"hold_1p50", "u_hold_pred", KM_NOMEAS, 0, 0.0},
    {"hold_1p50", "L_tangent", KM_MISS, 1, 1.5865}, /* worst 1.3221 */
-   {"hold_1p10_6h", "hr_early", KM_MISS, 0, 5.0000}, /* worst 4.0000 */
+   {"hold_1p10_6h", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p10_6h", "refit_refused", KM_MISS, 0, 6.0000}, /* worst 5.0000 */
-   {"hold_1p10_6h", "K_i", KM_MISS, 0, 0.0652}, /* worst 0.0543 */
-   {"hold_1p10_6h", "u_hold_pred", KM_MISS, 0, 0.4544}, /* worst 0.3786 */
-   {"hold_1p10_6h", "Tu_c", KM_MISS, 0, 0.3276}, /* worst 0.2729 */
-   {"hold_1p10_6h", "Ku_c", KM_MISS, 0, 0.1378}, /* worst 0.1148 */
-   {"hold_1p10_6h", "L_i", KM_MISS, 0, 1.3914}, /* worst 1.1594 */
-   {"hold_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.4104}, /* worst 0.3420 */
+   {"hold_1p10_6h", "K_i", KM_MISS, 0, 0.0745}, /* worst 0.0620 */
+   {"hold_1p10_6h", "u_hold_pred", KM_MISS, 0, 0.4549}, /* worst 0.3791 */
+   {"hold_1p10_6h", "Tu_c", KM_MISS, 0, 0.3035}, /* worst 0.2529 */
+   {"hold_1p10_6h", "L_i", KM_MISS, 0, 1.2547}, /* worst 1.0456 */
+   {"hold_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.3945}, /* worst 0.3287 */
    {"hold_1p10_6h", "L_tangent", KM_MISS, 1, 2.4664}, /* worst 2.0553 */
+   {"asym_1p10", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"asym_1p10", "k'_cp", KM_MISS, 0, 0.3384}, /* worst 0.2820 */
-   {"asym_1p10", "k'_dwell", KM_MISS, 0, 0.1925}, /* worst 0.1603 */
+   {"asym_1p10", "k'_dwell", KM_MISS, 0, 0.1406}, /* worst 0.1171 */
    {"asym_1p10", "L_tangent", KM_MISS, 1, 1.5064}, /* worst 1.2553 */
-   {"asym_1p30", "refit_refused", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
+   {"asym_1p30", "hr_late", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
+   {"asym_1p30", "refit_refused", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"asym_1p30", "k'_dwell", KM_MISS, 0, 0.3723}, /* worst 0.3102 */
    {"asym_1p30", "u_hold_pred", KM_NOMEAS, 0, 0.0},
    {"asym_1p30", "L_tangent", KM_MISS, 1, 1.6328}, /* worst 1.3606 */
-   {"asym_1p10_6h", "hr_early", KM_MISS, 0, 5.0000}, /* worst 4.0000 */
-   {"asym_1p10_6h", "refit_refused", KM_MISS, 0, 5.0000}, /* worst 4.0000 */
-   {"asym_1p10_6h", "K_i", KM_MISS, 0, 0.0987}, /* worst 0.0822 */
-   {"asym_1p10_6h", "w_i", KM_MISS, 0, 0.0533}, /* worst 0.0444 */
-   {"asym_1p10_6h", "k'_dwell", KM_MISS, 0, 1.4536}, /* worst 1.2113 */
+   {"asym_1p10_6h", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"asym_1p10_6h", "refit_refused", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
+   {"asym_1p10_6h", "K_i", KM_MISS, 0, 0.1057}, /* worst 0.0880 */
+   {"asym_1p10_6h", "w_i", KM_MISS, 0, 0.0525}, /* worst 0.0437 */
+   {"asym_1p10_6h", "k'_dwell", KM_MISS, 0, 2.1795}, /* worst 1.8162 */
    {"asym_1p10_6h", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"asym_1p10_6h", "Tu_c", KM_MISS, 0, 0.1538}, /* worst 0.1281 */
-   {"asym_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.1449}, /* worst 0.1207 */
+   {"asym_1p10_6h", "Tu_c", KM_MISS, 0, 0.3240}, /* worst 0.2699 */
+   {"asym_1p10_6h", "L_i", KM_MISS, 0, 1.6665}, /* worst 1.3887 */
+   {"asym_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.5676}, /* worst 0.4730 */
    {"asym_1p10_6h", "L_tangent", KM_MISS, 1, 2.5310}, /* worst 2.1091 */
     {NULL, NULL, KM_MISS, 0, 0.0},
 };
@@ -1156,9 +1210,9 @@ static const known_miss_t k_miss_noct[] = {
    {"size_3h_3z_b50", "L_tangent", KM_MISS, 1, 1.3416}, /* worst 1.1179 */
    {"size_3h_3z_pwr0p7", "k'_dwell", KM_MISS, 0, 0.2848}, /* worst 0.2373 */
    {"size_3h_3z_pwr0p7", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"size_3h_3z_pwr0p7", "Tu_c", KM_MISS, 0, 0.1632}, /* worst 0.1359 */
+   {"size_3h_3z_pwr0p7", "Tu_c", KM_MISS, 0, 0.2119}, /* worst 0.1766 */
    {"size_3h_3z_pwr0p7", "Ku_c", KM_MISS, 0, 0.1352}, /* worst 0.1126 */
-   {"size_3h_3z_pwr0p7", "Ku_vs_exact", KM_MISS, 0, 0.1767}, /* worst 0.1472 */
+   {"size_3h_3z_pwr0p7", "Ku_vs_exact", KM_MISS, 0, 0.3351}, /* worst 0.2792 */
    {"size_3h_3z_pwr0p7", "L_tangent", KM_MISS, 1, 1.3107}, /* worst 1.0922 */
    {"size_3h_3z_pwr1p5", "k'_dwell", KM_MISS, 0, 0.1589}, /* worst 0.1324 */
    {"size_3h_3z_pwr1p5", "u_hold_pred", KM_MISS, 0, 0.2831}, /* worst 0.2359 */
@@ -1223,15 +1277,14 @@ static const known_miss_t k_miss_noct[] = {
    {"big_coupling_vstrong", "k'_dwell", KM_MISS, 0, 0.1902}, /* worst 0.1585 */
    {"big_coupling_vstrong", "u_hold_pred", KM_MISS, 0, 0.2436}, /* worst 0.2030 */
    {"big_coupling_vstrong", "L_tangent", KM_MISS, 1, 1.2272}, /* worst 1.0227 */
-   {"big_underpowered_top", "k'_dwell", KM_MISS, 0, 0.3625}, /* worst 0.3021 */
-   {"big_underpowered_top", "u_hold_pred", KM_MISS, 0, 0.2082}, /* worst 0.1734 */
+   {"big_underpowered_top", "k'_dwell", KM_MISS, 0, 0.3244}, /* worst 0.2703 */
+   {"big_underpowered_top", "u_hold_pred", KM_MISS, 0, 0.2113}, /* worst 0.1761 */
    {"big_underpowered_top", "L_tangent", KM_MISS, 1, 1.2473}, /* worst 1.0394 */
    {"big_uneven_power70", "k'_dwell", KM_MISS, 0, 0.2232}, /* worst 0.1860 */
    {"big_uneven_power70", "u_hold_pred", KM_MISS, 0, 0.2096}, /* worst 0.1747 */
    {"big_uneven_power70", "L_tangent", KM_MISS, 1, 1.2477}, /* worst 1.0397 */
-   {"big_top_loss_x1p5", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
-   {"big_top_loss_x1p5", "k'_dwell", KM_MISS, 0, 0.5180}, /* worst 0.4316 */
-   {"big_top_loss_x1p5", "u_hold_pred", KM_MISS, 0, 0.2528}, /* worst 0.2106 */
+   {"big_top_loss_x1p5", "k'_dwell", KM_MISS, 0, 0.5122}, /* worst 0.4268 */
+   {"big_top_loss_x1p5", "u_hold_pred", KM_MISS, 0, 0.2524}, /* worst 0.2103 */
    {"big_dead_time_x2", "u_hold_pred", KM_MISS, 0, 0.2322}, /* worst 0.1935 */
    {"big_load_1x", "k'_dwell", KM_MISS, 0, 0.1871}, /* worst 0.1559 */
    {"big_load_1x", "u_hold_pred", KM_MISS, 0, 0.2435}, /* worst 0.2029 */
@@ -1247,66 +1300,67 @@ static const known_miss_t k_miss_noct[] = {
    {"hold_0p80", "Tu_c", KM_MISS, 0, 0.1342}, /* worst 0.1118 */
    {"hold_0p80", "Ku_vs_exact", KM_MISS, 0, 0.1729}, /* worst 0.1441 */
    {"hold_0p80", "L_tangent", KM_MISS, 1, 1.3070}, /* worst 1.0892 */
-   {"hold_0p86", "hr_early", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"hold_0p86", "k'_dwell", KM_MISS, 0, 0.1282}, /* worst 0.1068 */
    {"hold_0p86", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"hold_0p86", "Tu_c", KM_MISS, 0, 0.1731}, /* worst 0.1442 */
-   {"hold_0p86", "Ku_c", KM_MISS, 0, 0.1233}, /* worst 0.1027 */
-   {"hold_0p86", "Ku_vs_exact", KM_MISS, 0, 0.1907}, /* worst 0.1589 */
+   {"hold_0p86", "Tu_c", KM_MISS, 0, 0.2750}, /* worst 0.2291 */
+   {"hold_0p86", "Ku_vs_exact", KM_MISS, 0, 0.5259}, /* worst 0.4382 */
    {"hold_0p86", "L_tangent", KM_MISS, 1, 1.3223}, /* worst 1.1019 */
-   {"hold_0p86", "relay_centred", KM_MISS, 0, 1.2000}, /* worst 1.0000 */
    {"hold_0p90", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
-   {"hold_0p90", "K_i", KM_MISS, 0, 0.0608}, /* worst 0.0506 */
-   {"hold_0p90", "Tu_c", KM_MISS, 0, 0.1574}, /* worst 0.1312 */
-   {"hold_0p90", "Ku_vs_exact", KM_MISS, 0, 0.2453}, /* worst 0.2044 */
+   {"hold_0p90", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"hold_0p90", "Tu_c", KM_MISS, 0, 0.2170}, /* worst 0.1808 */
+   {"hold_0p90", "Ku_vs_exact", KM_MISS, 0, 0.3472}, /* worst 0.2893 */
    {"hold_0p90", "L_tangent", KM_MISS, 1, 1.3314}, /* worst 1.1094 */
-   {"hold_0p94", "hr_early", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
+   {"hold_0p94", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_0p94", "refit_refused", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"hold_0p94", "k'_dwell", KM_MISS, 0, 0.1927}, /* worst 0.1605 */
    {"hold_0p94", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"hold_0p94", "Tu_c", KM_MISS, 0, 0.1990}, /* worst 0.1658 */
-   {"hold_0p94", "Ku_c", KM_MISS, 0, 0.1271}, /* worst 0.1059 */
-   {"hold_0p94", "Ku_vs_exact", KM_MISS, 0, 0.2552}, /* worst 0.2126 */
+   {"hold_0p94", "Tu_c", KM_MISS, 0, 0.1960}, /* worst 0.1633 */
+   {"hold_0p94", "Ku_c", KM_MISS, 0, 0.1216}, /* worst 0.1013 */
+   {"hold_0p94", "Ku_vs_exact", KM_MISS, 0, 0.2711}, /* worst 0.2259 */
    {"hold_0p94", "L_tangent", KM_MISS, 1, 1.3427}, /* worst 1.1189 */
-   {"hold_1p10", "hr_early", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
+   {"hold_0p94", "relay_centred", KM_MISS, 0, 1.2000}, /* worst 1.0000 */
+   {"hold_1p10", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"hold_1p10", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p10", "u_hold_pred", KM_NOMEAS, 0, 0.0},
-   {"hold_1p10", "Tu_c", KM_MISS, 0, 0.1922}, /* worst 0.1601 */
-   {"hold_1p10", "Ku_vs_exact", KM_MISS, 0, 0.2985}, /* worst 0.2487 */
+   {"hold_1p10", "Tu_c", KM_MISS, 0, 0.2793}, /* worst 0.2327 */
+   {"hold_1p10", "Ku_vs_exact", KM_MISS, 0, 0.4723}, /* worst 0.3935 */
    {"hold_1p10", "L_tangent", KM_MISS, 1, 1.4648}, /* worst 1.2207 */
-   {"hold_1p20", "hr_early", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
-   {"hold_1p20", "refit_refused", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
+   {"hold_1p20", "refit_refused", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p20", "k'_cp", KM_MISS, 0, 0.1967}, /* worst 0.1639 */
-   {"hold_1p20", "Tu_c", KM_MISS, 0, 0.1442}, /* worst 0.1201 */
-   {"hold_1p20", "Ku_vs_exact", KM_MISS, 0, 0.1440}, /* worst 0.1200 */
+   {"hold_1p20", "Tu_c", KM_MISS, 0, 0.3041}, /* worst 0.2534 */
+   {"hold_1p20", "Ku_c", KM_MISS, 0, 0.1406}, /* worst 0.1171 */
+   {"hold_1p20", "L_i", KM_MISS, 0, 1.2347}, /* worst 1.0289 */
+   {"hold_1p20", "Ku_vs_exact", KM_MISS, 0, 0.5721}, /* worst 0.4767 */
    {"hold_1p20", "L_tangent", KM_MISS, 1, 1.5005}, /* worst 1.2504 */
    {"hold_1p50", "cp_deferred_stop", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"hold_1p50", "hr_over", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
    {"hold_1p50", "L_tangent", KM_MISS, 1, 1.4780}, /* worst 1.2317 */
-   {"hold_1p10_6h", "hr_early", KM_MISS, 0, 5.0000}, /* worst 4.0000 */
+   {"hold_1p10_6h", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
    {"hold_1p10_6h", "refit_refused", KM_MISS, 0, 6.0000}, /* worst 5.0000 */
-   {"hold_1p10_6h", "K_i", KM_MISS, 0, 0.0953}, /* worst 0.0794 */
-   {"hold_1p10_6h", "u_hold_pred", KM_MISS, 0, 0.1692}, /* worst 0.1410 */
-   {"hold_1p10_6h", "Tu_c", KM_MISS, 0, 0.5267}, /* worst 0.4389 */
-   {"hold_1p10_6h", "L_i", KM_MISS, 0, 2.1600}, /* worst 1.7999 */
-   {"hold_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 1.3723}, /* worst 1.1436 */
+   {"hold_1p10_6h", "K_i", KM_MISS, 0, 0.0989}, /* worst 0.0824 */
+   {"hold_1p10_6h", "u_hold_pred", KM_MISS, 0, 0.1581}, /* worst 0.1317 */
+   {"hold_1p10_6h", "Tu_c", KM_MISS, 0, 0.5334}, /* worst 0.4445 */
+   {"hold_1p10_6h", "L_i", KM_MISS, 0, 2.2666}, /* worst 1.8888 */
+   {"hold_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 1.3139}, /* worst 1.0948 */
    {"hold_1p10_6h", "L_tangent", KM_MISS, 1, 1.7215}, /* worst 1.4345 */
-   {"asym_1p10", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
-   {"asym_1p10", "refit_refused", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"asym_1p10", "k'_dwell", KM_MISS, 0, 0.4639}, /* worst 0.3865 */
-   {"asym_1p10", "Tu_c", KM_MISS, 0, 0.2835}, /* worst 0.2362 */
-   {"asym_1p10", "Ku_vs_exact", KM_MISS, 0, 0.4520}, /* worst 0.3767 */
+   {"asym_1p10", "refit_refused", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"asym_1p10", "K_i", KM_MISS, 0, 0.0633}, /* worst 0.0527 */
+   {"asym_1p10", "k'_dwell", KM_MISS, 0, 0.5311}, /* worst 0.4425 */
    {"asym_1p10", "L_tangent", KM_MISS, 1, 1.3006}, /* worst 1.0838 */
-   {"asym_1p30", "refit_refused", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
-   {"asym_1p30", "K_i", KM_MISS, 0, 0.0727}, /* worst 0.0605 */
-   {"asym_1p30", "k'_dwell", KM_MISS, 0, 0.4601}, /* worst 0.3834 */
+   {"asym_1p10", "relay_ran", KM_MISS, 0, 1.2000}, /* worst 1.0000 */
+   {"asym_1p30", "hr_late", KM_MISS, 0, 3.0000}, /* worst 2.0000 */
+   {"asym_1p30", "refit_refused", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"asym_1p30", "k'_dwell", KM_MISS, 0, 0.5272}, /* worst 0.4393 */
    {"asym_1p30", "u_hold_pred", KM_NOMEAS, 0, 0.0},
    {"asym_1p30", "L_tangent", KM_MISS, 1, 1.4079}, /* worst 1.1732 */
    {"asym_1p30", "relay_ran", KM_MISS, 0, 1.2000}, /* worst 1.0000 */
-   {"asym_1p10_6h", "hr_early", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
-   {"asym_1p10_6h", "refit_refused", KM_MISS, 0, 5.0000}, /* worst 4.0000 */
-   {"asym_1p10_6h", "k'_dwell", KM_MISS, 0, 0.1953}, /* worst 0.1627 */
-   {"asym_1p10_6h", "Tu_c", KM_MISS, 0, 0.1299}, /* worst 0.1082 */
-   {"asym_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.1516}, /* worst 0.1263 */
+   {"asym_1p10_6h", "hr_early", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"asym_1p10_6h", "hr_late", KM_MISS, 0, 2.0000}, /* worst 1.0000 */
+   {"asym_1p10_6h", "refit_refused", KM_MISS, 0, 4.0000}, /* worst 3.0000 */
+   {"asym_1p10_6h", "K_i", KM_MISS, 0, 0.0687}, /* worst 0.0572 */
+   {"asym_1p10_6h", "w_i", KM_MISS, 0, 0.0433}, /* worst 0.0360 */
+   {"asym_1p10_6h", "k'_dwell", KM_MISS, 0, 0.7411}, /* worst 0.6175 */
+   {"asym_1p10_6h", "Tu_c", KM_MISS, 0, 0.2428}, /* worst 0.2023 */
+   {"asym_1p10_6h", "L_i", KM_MISS, 0, 2.0823}, /* worst 1.7352 */
+   {"asym_1p10_6h", "Ku_vs_exact", KM_MISS, 0, 0.2687}, /* worst 0.2239 */
    {"asym_1p10_6h", "L_tangent", KM_MISS, 1, 1.6026}, /* worst 1.3354 */
     {NULL, NULL, KM_MISS, 0, 0.0},
 };
@@ -1469,7 +1523,28 @@ static void check_gate(const char *preset, const char *metric, const stat_t *s, 
     }
 }
 
-static const char *hr_kind_name(void) { return g_hr.kind == AAZ_HR_HOLD_EST ? "i:hold_est" : g_hr.kind == AAZ_HR_SAT_DUTY ? "ii:sat_duty" : "iii:rate_short"; }
+/* The detector's outcome pooled over the sweep (the categories of the S2c research summary): per supply case, "nominal" kilns (the true limit is
+ * the nominal T_test: any stop more than 20 C short is a FALSE TRIGGER), hold-limited fast/medium kilns and the 6 h hold-limited kilns. */
+typedef struct { int n, early, late; double sabs, ssum, hmax; } sum_cat_t;
+static sum_cat_t g_sum[2][3];
+static int g_sum_false_trig[2], g_sum_runs[2];
+static void sum_add(ct_mode_t ct, const char *name, const truth_t *tr, const res_t *r)
+{
+    const int c = ct == CT_MODEL ? 0 : 1;
+    g_sum_runs[c]++;
+    if (!isfinite(r->t_err) || !strcmp(name, "hold_1p50")) return;
+    int cat = -1;
+    if (fabs(tr->t_star - tr->t_nom) < 0.5) { if (r->t_err < -HR_TOL_C) g_sum_false_trig[c]++; return; }
+    if (tr->t_star < tr->t_nom - 0.5) cat = (!strcmp(name, "hold_1p10_6h") || !strcmp(name, "asym_1p10_6h")) ? 2 : 1;
+    if (cat < 0) return;
+    sum_cat_t *k = &g_sum[c][cat];
+    k->n++, k->sabs += fabs(r->t_err), k->ssum += r->t_err;
+    if (r->t_err < -HR_TOL_C) k->early++;
+    if (r->t_err > HR_TOL_C) k->late++;
+    if (isfinite(r->u_true_max) && r->u_true_max > k->hmax) k->hmax = r->u_true_max;
+}
+
+static const char *hr_kind_name(void) { return g_det_b ? "b-prime:grey-box" : g_hr.kind == AAZ_HR_HOLD_EST ? "i:hold_est" : g_hr.kind == AAZ_HR_SAT_DUTY ? "ii:sat_duty" : "iii:rate_short"; }
 
 static agg_t sweep_preset(const char *name, const sim_kiln_cfg_t *cfg, trace_t *trace, bool table, bool do_m2, ct_mode_t ct, totals_t *tot)
 {
@@ -1483,9 +1558,12 @@ static agg_t sweep_preset(const char *name, const sim_kiln_cfg_t *cfg, trace_t *
     TEST_CHECK(ok, msg);
     if (!ok) return a;
     opt_t opt = {0.02, true, do_m2, true, ct};
-    for (uint32_t s = 1; s <= N_SEEDS; s++) {
+    for (uint32_t s = getenv("KILN_SIM_SEED0") ? (uint32_t)atoi(getenv("KILN_SIM_SEED0")) : 1; s <= (getenv("KILN_SIM_SEED1") ? (uint32_t)atoi(getenv("KILN_SIM_SEED1")) : N_SEEDS); s++) {
         res_t r;
         run_scenario(cfg, &tr, s, &opt, trace, &r);
+        sum_add(ct, name, &tr, &r);
+        if (getenv("KILN_SIM_KRS")) /* one line per run, the format of the S2c research summary (summ.py) */
+            printf("KRS %s %s %u tstar %.1f tnom %.1f cpmax %.3f cpstop %d conv %d fired %d test %d teststop %d terr %.1f utrue %.3f soaked %d relay %d skip %d kperr %.3f climb %.0f extra %.0f metric %.3f\n", ct == CT_MODEL ? "CT" : "NOCT", name, (unsigned)s, tr.t_star, tr.t_nom, tr.u_cp_max, r.cp_stop, r.cp_conv, r.hr_fired, r.reached_test, r.test_stop, r.t_err, r.u_true_max, r.soaked_all, r.relay_ran, r.relay_skipped, r.kp_anch_err, r.climb_min, 0.0, r.hr_metric);
         if (getenv("KILN_SIM_SEEDS"))
             printf("S2A   %s seed %u: cp %d conv %d stop %d unconv %d test %d soaked %d relay %d skip %d n %d ramp %.0f kp %d facerr %.4f\n", name, (unsigned)s, r.reached_cp, r.cp_conv, r.cp_stop,
                    r.plan_unconverged, r.reached_test, r.soaked_all, r.relay_ran, r.relay_skipped, trace->n, r.ramp_cph, r.kp_cp_state, r.fac_err);
@@ -1824,6 +1902,125 @@ static void test_supply_normalisation(trace_t *trace)
     TEST_CHECK(n >= 4 && miss_none >= 1, "no CT (factor 1): K_i misses its gate on some seed under a 5% walk (an uncommissioned CT is not enough)");
 }
 
+/* ---- the online grey-box detector (b') as pure functions: synthetic records (S2c) ---- */
+#define GBS_TA 20.0
+/* A rising record T_k = Ta + 780 (1 - exp(-t / 30000 s)) and the duty u = a1 x1 + a2 x2 + a3 r + a4 Y_tau_true built from it per sample. */
+static void gb_synth(aaz_gb_zone_t *z, int n, double tau_true, const double a[4], double *u_last_mean, int mean_n)
+{
+    double lp = 0.0;
+    *u_last_mean = 0.0;
+    for (int k = 0; k < n; k++) {
+        double t = k * 10.0, tk = GBS_TA + 780.0 * (1.0 - exp(-t / 30000.0)), rate = 780.0 / 30000.0 * exp(-t / 30000.0);
+        if (k == 0) lp = tk;
+        lp += (1.0 - exp(-10.0 / tau_true)) * (tk - lp);
+        double k4 = (tk + 273.15) * (tk + 273.15) * (tk + 273.15) * (tk + 273.15), k4a = (GBS_TA + 273.15) * (GBS_TA + 273.15) * (GBS_TA + 273.15) * (GBS_TA + 273.15);
+        double u = a[0] * (tk - GBS_TA) + a[1] * (k4 - k4a) * 1e-9 + a[2] * rate + a[3] * (tk - lp);
+        if (k >= n - mean_n) *u_last_mean += u / mean_n;
+        aaz_gb_tick(z, tk, u);
+    }
+}
+
+static void test_gb_units(void)
+{
+    TEST_SECTION("online grey-box headroom detector (b') pure functions");
+    aaz_gb_zone_t *z = calloc(1, sizeof *z);
+    TEST_CHECK(z != NULL, "grey-box zone allocates");
+    if (!z) return;
+    TEST_CHECK(!aaz_gb_init(z, 0.0, 30, 60, GBS_TA, 100.0, 0.33), "init: dt 0 refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, AAZ_GB_MAX_WIN + 1, GBS_TA, 100.0, 0.33), "init: a window over the ring refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, NAN, 100.0, 0.33), "init: a NaN ambient refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.0), "init: a zero tau cap refused");
+    double m = 0.0;
+    TEST_CHECK(!aaz_gb_metric(z, &m) && isnan(m), "an unusable zone has no metric (the (i) fallback carries it)");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init: valid arguments");
+    TEST_CHECK(!aaz_gb_refit(z) && !aaz_gb_metric(z, &m), "no samples: no fit, no metric");
+
+    /* a record built from the model with a SLOW soak mode (tau 21600 s) over 18000 s: the cap (0.33 x 18000 = 5940 s) must hold the tau under it */
+    const double at[4] = {1e-4, 1e-4, 10.0, 0.003};
+    double ulast;
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the capped record");
+    gb_synth(z, 1800, 21600.0, at, &ulast, 60);
+    bool ok = aaz_gb_refit(z);
+    printf("S2C gb capped record: ok %d tau %.0f a %.5f %.5f %.3f %.5f bins %d\n", ok, z->fit.tau_s, z->fit.a[0], z->fit.a[1], z->fit.a[2], z->fit.a[3], z->nbins);
+    TEST_CHECK(ok, "the model fits the synthetic record");
+    TEST_CHECK(ok && z->fit.tau_s <= 0.33 * 1800 * 10.0 + 1e-9, "tau is capped at a third of the record (a longer tau is not identifiable)");
+    TEST_CHECK(ok && z->fit.a[0] >= 0.0 && z->fit.a[1] >= 0.0 && z->fit.a[3] >= 0.0 && z->fit.a[2] > 0.0, "signs: a1, a2, a4 >= 0 and a3 > 0");
+    /* the metric is the window mean of the MEASURED duty minus the rate and soak terms, recomputed here from the same samples */
+    if (ok) {
+        double mm, yc = 0.0, rr, uc = 0.0, T[60];
+        int j = z->fit.tau_idx;
+        for (int k = 0; k < 60; k++) {
+            int p = (z->rpos + k) % 60;
+            uc += z->rc[p] / 60.0, yc += z->ry[j][p] / 60.0, T[k] = z->rt[p];
+        }
+        rr = aaz_ls_slope(T, 60, 10.0);
+        TEST_CHECK(aaz_gb_metric(z, &mm), "the metric exists once a fit exists");
+        TEST_CHECK(fabs(mm - (uc - z->fit.a[2] * rr - z->fit.a[3] * yc)) < 1e-6, "metric = mean measured duty - a3 r - a4 mean(Y)");
+        TEST_CHECK(fabs(uc - ulast) < 1e-4, "the window's duty is the duty the zone was commanded (measured, not predicted)");
+        TEST_CHECK(mm <= uc + 1e-9, "the metric never exceeds the measured duty on a rising reading: a zone under the threshold cannot fire");
+        /* the per-bin Y is the MEAN of the per-sample Y: recompute it from an independent lowpass */
+        double lp = 0.0, al = 1.0 - exp(-10.0 / z->fit.tau_s), ys = 0.0;
+        int bin0 = 0, b = 5; /* the sixth bin; bins start at the first sample >= t_start (100 C) */
+        for (int k = 0; k < 1800; k++) {
+            double tk = GBS_TA + 780.0 * (1.0 - exp(-k * 10.0 / 30000.0));
+            if (k == 0) lp = tk;
+            lp += al * (tk - lp);
+            if (!bin0 && tk >= 100.0) bin0 = k;
+            if (bin0 && k >= bin0 + b * 30 && k < bin0 + (b + 1) * 30) ys += (tk - lp) / 30.0;
+        }
+        printf("S2C gb bin Y: stored %.4f recomputed %.4f\n", (double)z->yb[z->fit.tau_idx][b], ys);
+        TEST_CHECK(fabs((double)z->yb[z->fit.tau_idx][b] - ys) < 1e-2, "the bin's Y is the mean of the per-sample Y (not the lowpass of the bin means)");
+    }
+    /* a record with u falling as T rises can only be fitted with a3 < 0: no fit (a3 > 0 is a constraint) */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the negative-a3 record");
+    const double an[4] = {0.0, 0.0, -10.0, 0.0};
+    gb_synth(z, 1800, 3600.0, an, &ulast, 60);
+    ok = aaz_gb_refit(z);
+    TEST_CHECK(!ok && !z->fit.ok, "a record that needs a3 < 0 gives no fit (a3 > 0 is required)");
+    TEST_CHECK(!aaz_gb_metric(z, &m) && isnan(m), "...and no metric (the zone falls back to (i))");
+    /* a NaN sample ends the model for the run */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the NaN record");
+    gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+    TEST_CHECK(aaz_gb_refit(z) && aaz_gb_metric(z, &m), "a clean record fits");
+    aaz_gb_tick(z, NAN, 0.5);
+    TEST_CHECK(!aaz_gb_refit(z) && !aaz_gb_metric(z, &m), "a NaN sample: no refit, no metric (fail closed to (i), which fires on NaN)");
+    /* bins full: neighbours merge exactly (the merged slope is the LS slope over the merged samples) */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, -1000.0, -1000.0, 0.33), "init for the decimation record");
+    {
+        double tt[30 * AAZ_GB_MAX_BINS + 40];
+        for (int k = 0; k < 30 * AAZ_GB_MAX_BINS + 10; k++) { tt[k] = 100.0 + 0.001 * k * 10.0 + 2e-6 * k * k; aaz_gb_tick(z, tt[k], 0.5); }
+        TEST_CHECK(z->decim == 1 && z->nbins == AAZ_GB_MAX_BINS / 2 && z->blen == 60, "a full bin store merges neighbours into 10 min bins");
+        double want = aaz_ls_slope(tt, 60, 10.0), mean0 = 0.0;
+        for (int k = 0; k < 60; k++) mean0 += tt[k] / 60.0;
+        TEST_CHECK(fabs((double)z->rb[0] - want) < 1e-5 * fabs(want) + 1e-9 && fabs((double)z->tb[0] - mean0) < 1e-3, "the merged bin has the exact mean and LS slope of its 60 samples");
+    }
+    free(z);
+}
+
+/* A zone with no fit must be carried by the detector (i): the grey-box zones never collect bins (the harness knob), and every seed of a hold-limited
+ * kiln must still end its climb through the (i) fallback, near where (i) ends it. */
+static void test_gb_fallback(trace_t *trace)
+{
+    TEST_SECTION("grey-box detector: a zone with no fit falls back to the detector (i)");
+    sim_kiln_cfg_t c;
+    truth_t tr;
+    TEST_CHECK(hold_cfg(1.10, 1.0, &c) && truth_build(&c, &tr), "hold 1.10 builds");
+    opt_t opt = {0.02, true, false, true, CT_MODEL};
+    const long fb0 = g_gb_n_fallback, ok0 = g_gb_n_fits;
+    int fired = 0, near = 0;
+    g_gb_nofit_mask = 7u;
+    for (uint32_t sd = 1; sd <= N_SEEDS; sd++) {
+        res_t r;
+        run_scenario(&c, &tr, sd, &opt, trace, &r);
+        fired += r.hr_fired, near += (isfinite(r.t_err) && fabs(r.t_err) <= 40.0);
+    }
+    g_gb_nofit_mask = 0u;
+    printf("S2C no-fit fallback (hold 1.10, all zones without bins): fired %d/%d, within 40 C of the limit %d, fallback judgements %ld, grey-box fits %ld\n", fired, N_SEEDS, near, g_gb_n_fallback - fb0, g_gb_n_fits - ok0);
+    TEST_CHECK(g_gb_n_fallback - fb0 > 0 && g_gb_n_fits == ok0, "every judgement without a model went through the fallback");
+    TEST_CHECK(fired == N_SEEDS, "the (i) fallback ends the climb on every seed (a zone with no fit never silently never fires)");
+    TEST_CHECK(near >= N_SEEDS - 1, "...at the limit the detector (i) finds (within 40 C)");
+}
+
 /* The T_test stop path (owner 2026-12-14: a zone pinned at full command at T_test stops the run). Deterministic: the headroom detector is
  * disabled (hold threshold 9) on a kiln whose hold at the nominal T_test is 1.05, so the climb reaches T_test, no zone can get in band
  * pinned at full command, and the run must END THERE (test_stop), never at the checkpoint and never reach a dwell. 1.05 because the
@@ -1883,19 +2080,55 @@ static void sweep_all(trace_t *trace, bool full, bool table, ct_mode_t ct, total
     }
 }
 
+/* The pooled outcome of the grey-box detector over the sweeps (both supply cases): gated, never loosened. Bounds are 1.2 x the measured value
+ * (rounded up) at N_SEEDS seeds; the 20-seed research numbers (KILN_SIM_SEED1=20 KILN_SIM_KRS=1, summ.py) are in the plan, section "S2c". */
+static void test_gb_summary(void)
+{
+    TEST_SECTION("grey-box detector: pooled outcome over the sweep");
+    static const char *const cn[2] = {"CT model", "no CT"};
+    for (int c = 0; c < 2; c++)
+        for (int k = 1; k < 3; k++) {
+            const sum_cat_t *s = &g_sum[c][k];
+            printf("S2C %s %s: n %d MAE %.1f mean %+.1f early %d late %d hold at T_test max %.3f\n", cn[c], k == 1 ? "fast/medium hold-limited" : "6 h hold-limited", s->n, s->n ? s->sabs / s->n : 0.0,
+                   s->n ? s->ssum / s->n : 0.0, s->early, s->late, s->hmax);
+        }
+    printf("S2C false triggers (a kiln that reaches nominal stopped > 20 C short): CT %d, no CT %d; fallbacks to (i) %ld, refits failed %ld\n", g_sum_false_trig[0], g_sum_false_trig[1], g_gb_n_fallback, g_gb_n_fails);
+    /* bounds: MAE, mean, early/late counts at N_SEEDS = 5 seeds (measured x 1.2 rounded up; counts measured + 1); the hold at the chosen T_test never above 0.91 */
+    static const double mae_b[2][2] = {{14.1, 14.8}, {13.0, 15.6}}, mean_lo[2][2] = {{-1.0, -4.6}, {-1.0, -6.9}}, mean_hi[2][2] = {{5.4, 1.0}, {4.4, 1.0}};
+    static const int early_b[2][2] = {{1, 2}, {3, 3}}, late_b[2][2] = {{9, 2}, {6, 2}};
+    for (int c = 0; c < 2; c++)
+        for (int k = 0; k < 2; k++) {
+            const sum_cat_t *t = &g_sum[c][k + 1];
+            char msg[200];
+            snprintf(msg, sizeof msg, "grey-box %s %s: runs measured (n %d)", cn[c], k ? "6 h kilns" : "fast/medium kilns", t->n);
+            TEST_CHECK(t->n > 0, msg);
+            if (t->n == 0) continue;
+            snprintf(msg, sizeof msg, "grey-box %s %s: MAE %.1f C within %.1f", cn[c], k ? "6 h kilns" : "fast/medium kilns", t->sabs / t->n, mae_b[c][k]);
+            TEST_CHECK(t->sabs / t->n <= mae_b[c][k], msg);
+            snprintf(msg, sizeof msg, "grey-box %s %s: mean error %+.1f C within [%.1f, %.1f]", cn[c], k ? "6 h kilns" : "fast/medium kilns", t->ssum / t->n, mean_lo[c][k], mean_hi[c][k]);
+            TEST_CHECK(t->ssum / t->n >= mean_lo[c][k] && t->ssum / t->n <= mean_hi[c][k], msg);
+            snprintf(msg, sizeof msg, "grey-box %s %s: early %d (<= %d), late %d (<= %d), hold at the chosen T_test %.3f (<= 0.91)", cn[c], k ? "6 h kilns" : "fast/medium kilns", t->early, early_b[c][k], t->late, late_b[c][k], t->hmax);
+            TEST_CHECK(t->early <= early_b[c][k] && t->late <= late_b[c][k] && t->hmax <= 0.91, msg);
+        }
+    TEST_CHECK(g_sum_false_trig[0] == 0 && g_sum_false_trig[1] == 0, "grey-box detector: no false trigger on any kiln that reaches the nominal T_test (CT and no CT)");
+    TEST_CHECK(g_gb_n_fallback == 0 && g_gb_n_fails == 0, "grey-box detector: every zone had a fit at every refit and no judgement fell back to (i) in the sweeps");
+}
+
 void run_test_autotune_allzones_ident(void)
 {
     TEST_SECTION("autotune_allzones_ident (S2a)");
     test_units();
-    printf("S2A sizeof aaz_dwell_t %zu aaz_relay_fit_t %zu aaz_loss_t %zu; trace buffer %zu\n", sizeof(aaz_dwell_t), sizeof(aaz_relay_fit_t), sizeof(aaz_loss_t), sizeof(trace_t));
+    test_gb_units();
+    printf("S2A sizeof aaz_dwell_t %zu aaz_relay_fit_t %zu aaz_loss_t %zu aaz_gb_zone_t %zu (x3 zones %zu); trace buffer %zu\n", sizeof(aaz_dwell_t), sizeof(aaz_relay_fit_t), sizeof(aaz_loss_t),
+           sizeof(aaz_gb_zone_t), 3 * sizeof(aaz_gb_zone_t), sizeof(trace_t));
     trace_t *trace = calloc(1, sizeof(trace_t));
     TEST_CHECK(trace != NULL, "trace buffer");
     if (!trace) return;
     /* the full sweep (every size point and big preset, both supply cases, about 30 s) is the default; KILN_SIM_QUICK runs the subset */
     const bool full = getenv("KILN_SIM_QUICK") == NULL, table = getenv("KILN_SIM_TABLE") != NULL;
     {
-        const char *dt = getenv("KILN_SIM_DETECT"); /* i | ii | iii: the headroom detector candidate (default: the provisional one) */
-        if (dt) g_hr.kind = !strcmp(dt, "ii") ? AAZ_HR_SAT_DUTY : !strcmp(dt, "iii") ? AAZ_HR_RATE_SHORT : AAZ_HR_HOLD_EST;
+        const char *dt = getenv("KILN_SIM_DETECT"); /* i | ii | iii: the OLD headroom detectors, comparison only (default: the grey-box detector b') */
+        if (dt) g_det_b = false, g_hr.kind = !strcmp(dt, "ii") ? AAZ_HR_SAT_DUTY : !strcmp(dt, "iii") ? AAZ_HR_RATE_SHORT : AAZ_HR_HOLD_EST;
         if (getenv("KILN_SIM_HR_WIN")) g_hr_win = atoi(getenv("KILN_SIM_HR_WIN")) / (int)DT_S;
         if (getenv("KILN_SIM_HR_THR")) g_hr.hold_duty = atof(getenv("KILN_SIM_HR_THR"));
         if (getenv("KILN_SIM_HR_DELAY")) g_hr_delay = atoi(getenv("KILN_SIM_HR_DELAY")) / (int)DT_S;
@@ -1906,7 +2139,10 @@ void run_test_autotune_allzones_ident(void)
     totals_t tn = {0, getenv("KILN_SIM_REPORT") != NULL, k_miss_noct};
     if (table) printf("S2A ---- no per-zone CT (supply factor 1), gated against k_miss_noct ----\n");
     sweep_all(trace, full, table, CT_NONE, &tn); /* gated: owner 2026-12-14, silent factor 1 */
+    printf("S2A grey-box detector over both sweeps: refits ok %ld failed %ld, zone judgements %ld, fallbacks to (i) %ld\n", g_gb_n_fits, g_gb_n_fails, g_gb_n_judged, g_gb_n_fallback);
+    test_gb_summary();
     test_supply_normalisation(trace);
     test_ttest_stop(trace);
+    test_gb_fallback(trace);
     free(trace);
 }

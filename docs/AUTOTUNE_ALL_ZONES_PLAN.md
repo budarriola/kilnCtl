@@ -329,7 +329,8 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
      kiln). Skipped when `T_cp` is within 100 C of the candle or of the start temperature.
    - **Ramp** on toward the nominal `T_test` (default 85% of the kiln max temperature, the lowest tuned zone's
      `max_temp_c`) and **find it while climbing** (owner 2026-12-14, section 11): the first zone whose power headroom runs
-     out ends the climb, the mean reading there is `T_test`; then **dwell** (step 2).
+     out ends the climb, judged by the online two-node grey-box detector (b') (owner 2026-12-14, section 11, "S2c"), the reading
+     of that zone is `T_test`; then **dwell** (step 2).
 
    `profile_feasibility` checks the schedule before heat. Every schedule value is editable in the start
    card (owner, section 11).
@@ -437,9 +438,14 @@ Superseded by owner decision 12 (section 11a): autotune measures each zone's own
   keeps every other refusal; if another claimant wins the gap, the run ends with the Quick result.
 - **Handover to the hold (find it while climbing, section 11).** Past the checkpoint the engine keeps climbing to the nominal
   `T_test`, with the 25 C ramp lock applied unchanged (the setpoint waits while any zone lags it by more than 25 C). Every tick, once
-  two 10 min windows of the climb exist, the headroom detector (section 10) runs per zone on a trailing 10 min window; each zone
-  keeps a 10 minute window buffer of temperature, delivered duty and commanded duty (60 samples at 10 s x 3 arrays, about 1.5 KB
-  per zone in double; flat arrays, a ring buffer is unrolled first). When one zone reports "gone" the engine rewrites the REMAINING
+  two 10 min windows of the climb exist, the climb detector (owner 2026-12-14, section 11; record in section 10) runs per zone: the online
+  two-node grey-box detector (b'): `u = a1 (T - Ta) + a2 (T^4 - Ta^4) + a3 r + a4 Y_tau` refitted every 10 min on 5 min bins from 30% of
+  the way to `T_cp` through ramp 1, the checkpoint hold and the climb so far, judged only at the current reading (no forward prediction):
+  gone when `mean(u_commanded, 10 min) - a3 r - a4 mean(Y) >= 0.85`. Every control sample is fed to `aaz_gb_tick` (about 15 lowpass updates
+  per zone, cheap); `aaz_gb_refit` (about 70 k flops per zone) runs every 10 min on the autotune worker OUTSIDE the control tick and never
+  on the 2960 B `autotune_engine` stack. State per zone `aaz_gb_zone_t`, about 18 kB (float bins 192 x 18 = 13.8 kB, ring 60 x 17 floats = 4.1 kB; three zones
+  about 55 kB), allocated once in PSRAM. A zone without a usable fit uses the detector (i) for that zone (`aaz_headroom_gone`; its flat 10 min
+  windows of temperature, delivered duty and commanded duty are unrolled from the caller's ring buffer). When one zone reports "gone" the engine rewrites the REMAINING
   ramp into a hold, RAM-only (nothing persisted), for ALL zones at once: the setpoint becomes that zone's reading, which is `T_test`
   (the fired zone's reading, not the mean of the zones), and the profile holds there. The PI then falls from saturation to the hold
   and the dwell begins. If no zone fires the climb ends at the nominal `T_test`; a zone then pinned at full command (mean command
@@ -869,6 +875,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b (measured, not adopte
 | S1 GT **(implemented)** | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a **(implemented)** | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | **measured, not adopted (owner 2026-12-14, decision 12).** Result: section "S2b result (not adopted)"; code not landed | n/a | n/a |
+| S2c **(implemented)** | the climb detector (b') (`aaz_gb_*`, owner 2026-12-14, section 11): per-sample lowpass bank, 5 min bins, 10 min refit, measured-duty metric, (i) as the no-fit fallback; sweep gates, regenerated k_miss tables | pooled sweep outcome (false triggers 0, MAE, mean, early/late, hold at `T_test` <= 0.91), no fallback in the sweeps, the (i) fallback test | drop the tau cap, Y as lowpass of bin means, drop a3 > 0, fire on predicted duty, never fall back to (i) -> tests fail |
 | S3 **(implemented)** | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |
 | S4 | A/B harness with ORACLE and one ORACLE-B arm (M1 + exact `G_sec`; no M1+B), size sweep (S4 must pull the small pwr/bias variants into its sweep; the FULL conditioning run is opt-in), scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
 | C3 | two-term loss model persisted, `zone_model_at(T_c)` consumers, version bump | FF and feasibility error at 600 C within 5% on rad30/rad60 | ignore T_c -> 600 C test fails |
@@ -937,7 +944,10 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b (measured, not adopte
   takes over at the end of the hold. FULL set (`big_rad60`, `big_load_3x`, `big_coupling_vstrong`,
   `big_coupling_medium`, `big_underpowered_top`) with (d): lag <= 14.3, overshoot <= 15.5, p-p <= 5.0, 7.8 h.
 
-- **Climb headroom detector (decided, coordinator 2026-12-14): (i) HOLD_EST is the default.** `u_hold_est = mean(u_delivered) - r / k'_ramp`
+- **Climb headroom detector (owner 2026-12-14, S2c): the online two-node grey-box detector (b') replaces (i) as the default; (i) stays selectable
+  (`KILN_SIM_DETECT=i`) for comparison and is the per-zone no-fit fallback.** Definition, numbers, risks and open choices: "S2c" at the end. Record of the
+  round-4 choice that (b') replaces:
+- **Climb headroom detector (round 4, coordinator 2026-12-14; superseded by (b') above): (i) HOLD_EST was the default.** `u_hold_est = mean(u_delivered) - r / k'_ramp`
   over a 10 min window, gone at >= 0.85 (`AAZ_HEADROOM_DUTY`), k' from the last window of ramp 1 against the measured checkpoint hold; no k'
   (NaN or <= 0) falls back to (ii), the saturation test. Round-4 table (40 kilns that reach nominal, 200 runs; 7 / 8 hold-limited kilns, CT / no CT):
   (i) 0 / 0 false triggers, mean T_test - T* -10.6 / -16.8 C [-110..+37], 11 / 16 early, 4 / 0 late, max true hold at T_test 0.90 / 0.97;
@@ -994,6 +1004,13 @@ only if headroom is already gone there (measured at the checkpoint hold). Works 
 prediction no longer drives the stop or decision 8; it feeds only the run-time estimate. The relay skip stays decided at T_test
 from the measured hold (d_max < 0.1). Built (S2a round 4): `aaz_checkpoint_plan` stops on the measured hold only; the margins m
 and m_u and `aaz_lowered_t_test` are removed; `aaz_headroom_gone` is the detector (candidates and numbers: section "S2a round 4").
+
+### Owner decision 2026-12-14 (climb detector): the online two-node grey-box detector (b') replaces (i)
+
+Replace the climb headroom detector (i) (`u - r/k' >= 0.85`) with the online two-node grey-box detector (b'). The owner accepted that slow kilns
+climb about 2.5-3 h longer after the checkpoint (to land near the real limit) and fast/medium kilns 5-20 min longer. No probe holds. The detector judges
+only at the current reading (no forward prediction). Built in S2c (section "S2c"): `aaz_gb_init/tick/refit/metric`, default in the harness; (i) stays selectable for
+comparison only and as the per-zone fallback while a zone has no fit.
 
 ### Owner decision 2026-12-14 (decision B): bootstrap on every kiln size
 
@@ -1112,6 +1129,9 @@ No owner questions are open.
     or a run estimate over the cap stops at the checkpoint. A kiln whose hold is over 0.85 but unconverged climbs on; the headroom
     detector and the `T_test` hold decide (the stop-short count is `cp_deferred_stop`, by design).
 
+*Note 2026-12-14 (S2c):* the detector named in the note above is now the grey-box detector (b') (section 11, "S2c"); the rule is unchanged: the measured
+checkpoint stop applies to converged holds only, and `T_test` is the fired zone's reading.
+
 12. **Drop Phase B (decision 4 closed).** Owner 2026-12-14: drop Phase B (FULL / coupling-matrix mode) from all-zones
     autotune. Autotune measures each zone's own response only (M1). S2b is recorded as measured, not adopted.
     Reason: S2b missed every 7.2 gate on all 39 presets (big-cell error median 48 / worst 115 gate units with CT,
@@ -1192,6 +1212,8 @@ Measured, pending coordinator:
 - Known-miss table sizes: 138 entries (CT), 121 (no CT), each with a 1.2 x worst bound.
 
 ## S2a round 4 (2026-12-14): find it while climbing, harness fixes
+
+*(2026-12-14, S2c: the default detector below, (i), is replaced by the grey-box detector (b'); the tables in this section are the (i) / (ii) / (iii) comparison and stay as the record.)*
 
 **Owner decision implemented** (section 11, replaces decision 8). `aaz_checkpoint_plan(u_meas, nz, run_est, run_cap, converged)`
 stops at the checkpoint only on a MEASURED hold >= 0.85 (`AAZ_HEADROOM_DUTY`) in some zone or a run estimate over the cap; NaN
@@ -1276,6 +1298,8 @@ that measurement setting.
 
 ## S2a round 5 (2026-12-14): owner-rule fixes, handover presets, count bounds
 
+*(2026-12-14, S2c: the known-miss table counts below are superseded by the S2c regeneration, `k_miss` 149 / `k_miss_noct` 179.)*
+
 1. **Owner decision restored.** An unconverged checkpoint hold never stops (`aaz_checkpoint_plan` stops only on a converged hold >= 0.85, a NaN
    measurement, nz < 1, a NULL array, or an over-cap run estimate). `cp_missed_stop` is renamed `cp_deferred_stop` (by design).
 2. **Plan text.** Decision 11 is restored verbatim with a dated note; sections 2 and 7.2 and the header comment say the measured stop applies to
@@ -1287,3 +1311,57 @@ that measurement setting.
 5. **Code.** NaN `hold_duty` / `sat_duty` / `rate_frac` config fails closed (gone). A NaN k' falls back to (ii). E3 note: window arrays are flat, a
    ring buffer must be unrolled first.
 6. **Tables.** Regenerated after the harness changes: `k_miss` 146 entries (CT), `k_miss_noct` 179.
+
+## S2c (2026-12-14): the online two-node grey-box climb detector (b')
+
+**Owner decision** (section 11): (b') replaces (i). Slow kilns climb about 2.5-3 h longer after the checkpoint, fast/medium kilns +5-20 min, no probe holds,
+no forward prediction (only the current reading is judged).
+
+**Definition (per zone).** Every 10 min refit on 5 min bins (30 samples) from 30% of the way from `T_amb` to `T_cp` through ramp 1, the checkpoint hold and the
+climb so far: `u = a1 (T - Ta) + a2 (T^4 - Ta^4) + a3 r + a4 Y_tau`, `Y = T - lowpass_tau(T)`. `r` is the bin's LS slope, `T^4` in K x 1e-9. Constraints
+`a1, a2, a4 >= 0`, `a3 > 0` (active set: drop the most negative of a1, a2, a4 and refit; no fit when a3 <= 0). `tau` from the grid 10 min, 15, 22.5, 30, 45,
+60, 90, 120, 180, 240, 360, 480, 720, 1080, 1620 min (10 min .. 27 h), **capped at 0.33 x the record length** (the record = samples since the autotune start;
+without the cap one seed lands +90 C and the hold reads 0.985); the tau with the smallest residual wins. `Y` per bin is the MEAN of the per-sample
+`T - lowpass(T)`, never a lowpass of the bin means (that reads +25 C late). `u` is the COMMANDED duty (the CT-delivered duty changes units at the checkpoint latch and was
+worse). Fire (per zone, every tick once two climb windows exist): `mean(u, 10 min) - a3 r - a4 mean(Y) >= 0.85` over the last 10 min. The metric is at most the measured
+duty on a rising reading, so a zone below 0.85 cannot fire. No fit (no bins yet, no usable fit, a NaN sample): that zone uses (i) (0 times in 24 936 research refits; 0
+of 24 867 refits and 0 of 1 456 456 judgements in the gated sweeps). The old (i) false triggers (5 of 600 no-CT runs over 20 seeds) are gone.
+
+**Code.** `aaz_gb_zone_t` (state kept by the caller, one per zone): per-sample lowpass bank (15 double states), the 10 min window ring (T, commanded duty, 15 Y per
+sample, floats), the bin store (float mean T, mean u, LS slope, 15 mean Y per bin, 192 bins), the current fit. `aaz_gb_init` (bad arguments refused), `aaz_gb_tick` (every control sample),
+`aaz_gb_refit` (every 10 min), `aaz_gb_metric` (false = no model, the caller falls back to (i)). Float storage, double lowpass states and accumulators. When the 192 bins
+are full neighbouring bins merge exactly (mean, mean, LS slope of the merged samples): a 6 h kiln's record at the checkpoint is already about 24 h, so the bins are 5 min up to
+16 h, 10 min to 32 h, 20 min after (the research used 5 min bins without a limit; see open choices). The harness (`test_autotune_allzones_ident.c`) feeds the trace through
+`aaz_gb_tick` per sample and refits every 60 samples; `KILN_SIM_DETECT=i|ii|iii` selects the old detectors, `KILN_SIM_SEED0/SEED1` the seed range (research: 20 seeds), `KILN_SIM_KRS=1` prints one
+`KRS` line per run for the research summary script.
+
+**E3 notes.** `sizeof(aaz_gb_zone_t)` is 18 440 B (the S2a test prints it): three zones 55 kB in PSRAM, allocated once, never on the 2960 B `autotune_engine` stack. `aaz_gb_tick` costs about 15 lowpass
+updates per zone per sample and may run in the control tick; `aaz_gb_refit` (about 15 taus x 192 bins x a 4 x 4 solve, ~70 k flops per zone, ~210 k for three zones every 10 min) and
+`aaz_gb_metric` run on the autotune worker, outside the control tick. Feed EVERY control sample from the autotune start (the lowpass bank must be warm and the tau cap counts the record).
+
+**Numbers (20 seeds, CT model / no CT; categories as in the research summary).** Research (cand.inc) vs the production functions in the harness:
+
+| | research (b') | production (b') |
+|---|---|---|
+| false triggers, 40 nominal kilns x 20 seeds | 0 / 0 | 0 / 0 |
+| fast/medium hold-limited (160 runs): MAE, mean | 15.7, -2.0 / 15.6, -2.1 | 16.0, -2.0 / 15.7, -2.2 |
+| 6 h hold-limited (40 runs): MAE, mean, worst | 13.5, -2.7, -34 / 12.4, -1.2, -48 | 13.9, -2.1, -34 / 13.3, -3.4, -48 |
+| max true hold at the chosen `T_test` | 0.902 / 0.903 | 0.902 / 0.904 |
+| (i) for comparison: fast/medium MAE, 6 h MAE | 16.3, 69.2 / 22.1, 59.2 | |
+
+(The small differences: float storage, bins aligned from the first bin start instead of the record end, merged bins on the long records.) Gated at 5 seeds (both supply cases):
+false triggers 0, MAE (fast/medium 11.7 / 10.8, 6 h 12.3 / 13.0) and mean within 1.2 x measured, early/late counts measured + 1, hold at the chosen `T_test` <= 0.91, no fallback and no failed refit in the sweeps; plus a
+test that forces every zone to have no fit and requires the (i) fallback to end the climb on every seed (hold 1.10, within 40 C).
+Known-miss tables regenerated (value bounds 1.2 x the measured worst, counts measured + 1): `k_miss` 149 entries (was 146), `k_miss_noct` 179 (was 179).
+
+**Risks (real kiln versus the fit window).** The fit sees the whole record from 30% of the way to `T_cp`; anything that makes the early part of the record unlike the late part biases the
+metric: water loss (drying) and burnout in the ware at low temperature (extra power that is not a hold loss), the 573 C quartz inversion (heat absorption), open vents or a door (a loss that changes mid-run),
+element ageing (R(T) moves the delivered power for a given commanded duty; the harness has R(T) in the plant), and a supply sag (the commanded duty then buys less power: the metric reads higher and the climb ends earlier, the SAFE side). The
+tau cap and the sign constraints are the guards; a fit that cannot satisfy them gives no model and the (i) fallback carries the zone. None of these are in the sim plant except R(T) and supply walk.
+
+**Open choices (pending coordinator, most conservative picked).**
+1. 192-bin limit: a full store MERGES neighbours (exact) instead of disabling the model (an earlier build disabled the model on a full store: 6 h kilns then fell back to (i), MAE 66 C, 30 of 40 early). Alternative: 512 fixed 5 min bins = 3 x 37 kB more PSRAM. Pending coordinator.
+2. The tau cap fraction is the research's 0.33 (the owner text says record/3).
+3. `u` is the commanded duty, so a CT-less and a CT kiln run the same metric; the CT only matters to the rest of the identification.
+4. NaN sample: no model for the rest of the run (the (i) fallback fails closed on NaN).
+5. The tau grid, the 30-sample bin, the 10 min window and the 0.3 start fraction are literals chosen by the research; section 1.3's "no fixed constants" rule is not applied to them (the grid is a fit domain, not a tolerance). Pending coordinator.

@@ -354,6 +354,165 @@ bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double
     return ue >= cfg->hold_duty;
 }
 
+/* ---- online two-node grey-box headroom detector (b') ---- see the header ---- */
+static const double k_gb_taus[AAZ_GB_NTAU] = {600, 900, 1350, 1800, 2700, 3600, 5400, 7200, 10800, 14400, 21600, 28800, 43200, 64800, 97200};
+
+static double gb_k4(double t_c)
+{
+    double k = t_c + 273.15;
+    return k * k * k * k;
+}
+
+bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac)
+{
+    if (!z) return false;
+    memset(z, 0, sizeof *z);
+    if (!(dt_s > 0.0) || bin_n < 2 || win_n < 4 || win_n > AAZ_GB_MAX_WIN || !isfinite(t_amb_c) || !isfinite(t_start_c) || !(tau_cap_frac > 0.0)) return false;
+    z->bin_n = bin_n, z->win_n = win_n, z->dt_s = dt_s, z->t_amb_c = t_amb_c, z->t_start_c = t_start_c, z->tau_cap_frac = tau_cap_frac;
+    for (int j = 0; j < AAZ_GB_NTAU; j++) z->al[j] = 1.0 - exp(-dt_s / k_gb_taus[j]);
+    z->cfg_ok = true;
+    return true;
+}
+
+/* Bins full: merge neighbours pairwise (exact: the means average, the slope combines from the two slopes and the step between the means). */
+static void gb_merge(aaz_gb_zone_t *z)
+{
+    const double l = z->blen, sxx_h = l * (l * l - 1.0) / 12.0, sxx = 2.0 * l * (4.0 * l * l - 1.0) / 12.0;
+    for (int b = 0; b < AAZ_GB_MAX_BINS / 2; b++) {
+        const int a = 2 * b, c = 2 * b + 1;
+        double m1 = z->tb[a], m2 = z->tb[c];
+        double sxy = (z->rb[a] + z->rb[c]) * sxx_h * z->dt_s + 0.5 * l * l * (m2 - m1);
+        z->tb[b] = (float)(0.5 * (m1 + m2)), z->ub[b] = (float)(0.5 * ((double)z->ub[a] + z->ub[c])), z->rb[b] = (float)(sxy / sxx / z->dt_s);
+        for (int j = 0; j < AAZ_GB_NTAU; j++) z->yb[j][b] = (float)(0.5 * ((double)z->yb[j][a] + z->yb[j][c]));
+    }
+    z->nbins = AAZ_GB_MAX_BINS / 2, z->blen *= 2, z->decim++;
+}
+
+void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd)
+{
+    if (!z || !z->cfg_ok) return;
+    if (!isfinite(t_c) || !isfinite(u_cmd)) { z->bad = true; return; } /* fail closed: no model for the rest of the run */
+    if (z->ticks == 0)
+        for (int j = 0; j < AAZ_GB_NTAU; j++) z->lp[j] = t_c;
+    z->ticks++;
+    double y[AAZ_GB_NTAU];
+    for (int j = 0; j < AAZ_GB_NTAU; j++) {
+        z->lp[j] += z->al[j] * (t_c - z->lp[j]);
+        y[j] = t_c - z->lp[j];
+    }
+    int p = z->rpos;
+    z->rt[p] = (float)t_c, z->rc[p] = (float)u_cmd;
+    for (int j = 0; j < AAZ_GB_NTAU; j++) z->ry[j][p] = (float)y[j];
+    z->rpos = (p + 1) % z->win_n;
+    if (z->rn < z->win_n) z->rn++;
+    if (!z->started && t_c >= z->t_start_c) z->started = true;
+    if (!z->started) return;
+    z->s_t += t_c, z->s_u += u_cmd, z->s_kt += (double)z->in_bin * t_c;
+    for (int j = 0; j < AAZ_GB_NTAU; j++) z->s_y[j] += y[j];
+    if (!z->blen) z->blen = z->bin_n;
+    if (++z->in_bin < z->blen) return;
+    const double n = z->blen, kbar = 0.5 * (n - 1.0), sxx = n * (n * n - 1.0) / 12.0;
+    int b = z->nbins++;
+    z->tb[b] = (float)(z->s_t / n), z->ub[b] = (float)(z->s_u / n);
+    z->rb[b] = (float)((z->s_kt - kbar * z->s_t) / sxx / z->dt_s);
+    for (int j = 0; j < AAZ_GB_NTAU; j++) z->yb[j][b] = (float)(z->s_y[j] / n); /* the mean of the per-sample Y */
+    z->in_bin = 0, z->s_t = z->s_u = z->s_kt = 0.0;
+    for (int j = 0; j < AAZ_GB_NTAU; j++) z->s_y[j] = 0.0;
+    if (z->nbins == AAZ_GB_MAX_BINS) gb_merge(z);
+}
+
+/* One tau: the sign-constrained least squares over the bins (active-set: drop the most negative of a1, a2, a4 and refit). */
+static bool gb_solve(const aaz_gb_zone_t *z, int j, double a[4], double *sse_out)
+{
+    const int nb = z->nbins;
+    const double ta = z->t_amb_c, ta4 = gb_k4(ta);
+    double g[4][4] = {{0}}, h[4] = {0};
+    for (int b = 0; b < nb; b++) {
+        double tb = z->tb[b], x[4] = {tb - ta, (gb_k4(tb) - ta4) * 1e-9, z->rb[b], z->yb[j][b]}, y = z->ub[b];
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) g[r][c] += x[r] * x[c];
+            h[r] += x[r] * y;
+        }
+    }
+    bool act[4] = {true, true, true, true};
+    bool ok = false;
+    for (int it = 0; it < 4; it++) {
+        double sc[4], m[4][5];
+        int idx[4], q = 0;
+        for (int c = 0; c < 4; c++) if (act[c]) idx[q++] = c;
+        for (int r = 0; r < q; r++) sc[r] = g[idx[r]][idx[r]] > 0.0 ? 1.0 / sqrt(g[idx[r]][idx[r]]) : 1.0;
+        for (int r = 0; r < q; r++) {
+            for (int c = 0; c < q; c++) m[r][c] = g[idx[r]][idx[c]] * sc[r] * sc[c];
+            m[r][q] = h[idx[r]] * sc[r];
+        }
+        bool sing = false;
+        for (int c = 0; c < q && !sing; c++) {
+            int pv = c;
+            for (int r = c + 1; r < q; r++) if (fabs(m[r][c]) > fabs(m[pv][c])) pv = r;
+            if (fabs(m[pv][c]) < 1e-12) { sing = true; break; }
+            for (int k = 0; k <= q; k++) { double t = m[c][k]; m[c][k] = m[pv][k]; m[pv][k] = t; }
+            for (int r = 0; r < q; r++) if (r != c) { double f = m[r][c] / m[c][c]; for (int k = c; k <= q; k++) m[r][k] -= f * m[c][k]; }
+        }
+        if (sing) break;
+        for (int c = 0; c < 4; c++) a[c] = 0.0;
+        for (int r = 0; r < q; r++) a[idx[r]] = m[r][q] / m[r][r] * sc[r];
+        int worst_j = -1;
+        double wv = 0.0;
+        const int cj[3] = {0, 1, 3};
+        for (int k = 0; k < 3; k++) { int c = cj[k]; if (act[c] && a[c] < wv) wv = a[c], worst_j = c; }
+        if (worst_j < 0) { ok = a[2] > 0.0; break; }
+        act[worst_j] = false;
+    }
+    if (!ok) return false;
+    double sse = 0.0;
+    for (int b = 0; b < nb; b++) {
+        double tb = z->tb[b], e = z->ub[b] - (a[0] * (tb - ta) + a[1] * (gb_k4(tb) - ta4) * 1e-9 + a[2] * z->rb[b] + a[3] * z->yb[j][b]);
+        sse += e * e;
+    }
+    *sse_out = sse;
+    return isfinite(sse);
+}
+
+bool aaz_gb_refit(aaz_gb_zone_t *z)
+{
+    if (!z || !z->cfg_ok || z->bad || z->nbins < 8) return false;
+    const double tau_cap = z->tau_cap_frac * (double)z->ticks * z->dt_s;
+    aaz_gb_fit_t best;
+    memset(&best, 0, sizeof best);
+    for (int j = 0; j < AAZ_GB_NTAU; j++) {
+        double a[4], sse;
+        if (k_gb_taus[j] > tau_cap) continue;
+        if (!gb_solve(z, j, a, &sse)) continue;
+        if (!best.ok || sse < best.rms) {
+            best.ok = true, best.tau_idx = j, best.tau_s = k_gb_taus[j], best.rms = sse, best.nb = z->nbins;
+            for (int c = 0; c < 4; c++) best.a[c] = a[c];
+        }
+    }
+    if (!best.ok) return false;
+    best.rms = sqrt(best.rms / z->nbins);
+    z->fit = best;
+    return true;
+}
+
+bool aaz_gb_metric(const aaz_gb_zone_t *z, double *metric_out)
+{
+    if (metric_out) *metric_out = NAN;
+    if (!z || !z->cfg_ok || z->bad || !z->fit.ok || z->rn < z->win_n) return false;
+    const int w = z->win_n, j = z->fit.tau_idx;
+    double uc = 0.0, yc = 0.0, tm = 0.0, sxt = 0.0;
+    const double xm = 0.5 * (w - 1);
+    for (int k = 0; k < w; k++) { /* oldest first: the ring is full, rpos is the oldest sample */
+        int p = (z->rpos + k) % w;
+        uc += z->rc[p], yc += z->ry[j][p], tm += z->rt[p], sxt += (k - xm) * z->rt[p];
+    }
+    uc /= w, yc /= w, tm /= w;
+    const double r = sxt / ((double)w * ((double)w * w - 1.0) / 12.0) / z->dt_s; /* LS slope of the reading, C/s */
+    if (!isfinite(tm)) return false;
+    double m = uc - z->fit.a[2] * r - z->fit.a[3] * yc;
+    if (metric_out) *metric_out = m;
+    return true;
+}
+
 bool aaz_tangent_l(const double *temp, int n, double dt_s, double baseline_c, int win, double *l_out, double *slope_out)
 {
     if (!temp || !l_out || win < 3 || n < win || !(dt_s > 0.0)) return false;
