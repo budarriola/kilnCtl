@@ -18,12 +18,14 @@ static void run_test_pid_autotune_relay(void);
 static void run_test_pid_autotune_magnitude_aware_convergence(void);
 static void run_test_pid_autotune_relay_cycle_model(void);
 static void run_test_pid_autotune_a0b(void);
+static void run_test_pid_autotune_a0b_truth(void);
 
 void run_test_pid_autotune(void)
 {
     TEST_SECTION("pid_autotune");
     run_test_pid_autotune_relay_cycle_model();
     run_test_pid_autotune_a0b();
+    run_test_pid_autotune_a0b_truth();
 
     /* Pure first-order plant (no sensor delay/lag) so the fitted K/tau/L can
      * be checked against exact ground truth: tau_true = thermal_mass/loss,
@@ -1222,6 +1224,102 @@ static float a0b_ms(const fopdt_model_t *m, const autotune_gains_t *g)
     return ms;
 }
 
+/* Ms of the PI loop against a TRUE plant G = K e^{-Ls} [ (1 - a)/(tau1 s + 1) + a/(tau2 s + 1) ] (a = 0: first order),
+ * independent of the fit that produced the gains (the fit-against-itself form could never fail). */
+static float a0b_ms_truth(float k, float l, float tau1, float tau2, float a, const autotune_gains_t *g)
+{
+    float ms = 0.0f;
+    for (int i = 0; i < 4000; i++) {
+        const double w = (0.01 / (double)tau1) * pow(1000.0 * (double)tau1 / (double)(l + 1.0f), (double)i / 3999.0);
+        const double wl = w * (double)l;
+        const double cr = (double)g->kp, ci = -(double)g->ki / w;
+        /* (1-a)/(1+j w tau1) + a/(1+j w tau2) */
+        const double d1 = 1.0 + w * w * tau1 * tau1, d2 = 1.0 + w * w * tau2 * tau2;
+        const double pr = (1.0 - a) / d1 + a / d2;
+        const double pi_ = -(1.0 - a) * w * tau1 / d1 - a * w * tau2 / d2;
+        const double gr0 = (double)k * (pr * cos(wl) + pi_ * sin(wl));
+        const double gi0 = (double)k * (pi_ * cos(wl) - pr * sin(wl));
+        const double lr = cr * gr0 - ci * gi0, li = cr * gi0 + ci * gr0;
+        const double mag = sqrt((1.0 + lr) * (1.0 + lr) + li * li);
+        if (mag > 1e-9 && (float)(1.0 / mag) > ms) ms = (float)(1.0 / mag);
+    }
+    return ms;
+}
+
+/* A0b review (M2): the L_raw peer, the tangent L pinned to a hand-derived value, and Ms against a TRUE plant. */
+static void run_test_pid_autotune_a0b_truth(void)
+{
+    TEST_SECTION("pid_autotune A0b (review): tangent L pinned analytically, Ms against a true two-pole plant");
+    /* Analytic FOPDT K 100, tau 1000, L 100 (noise-free, exact): the maximum-slope tangent of a delayed exponential
+     * crosses the baseline at exactly L, so the tangent L is 100 (the two-point L = t63 - tau is 100 too, but a second
+     * pole changes only one of them: see the next case). */
+    {
+        static autotune_sample_t smp[1440];
+        for (int i = 0; i < 1440; i++) {
+            const float t = (float)(i * 10);
+            const float y = (t > 100.0f) ? 100.0f * (1.0f - expf(-(t - 100.0f) / 1000.0f)) : 0.0f;
+            smp[i].t_s = t;
+            smp[i].measurement_c = 25.0f + y;
+        }
+        fopdt_model_t m = pid_autotune_fit_fopdt(smp, 1440, 25.0f, 1.0f);
+        TEST_CHECK(m.valid, "analytic FOPDT fits");
+        TEST_CHECK_NEAR(m.dead_time_s, 100.0, 10.0, "tangent L of an exact FOPDT (L = 100 s): the tangent intercept");
+        TEST_CHECK_NEAR(m.tau_s, 1000.0, 40.0, "tau 1000 s");
+        /* the same plant with a 10% second pole at tau 120 s: the sum of two exponentials has t63 - tau shifted but the
+         * tangent at the steepest point still intercepts near L; derived: the steepest slope sits at t = L + small, so
+         * the intercept stays within 30 s of L, while t63 - tau moves by more than 30 s from the exact value. */
+        for (int i = 0; i < 1440; i++) {
+            const float t = (float)(i * 10);
+            const float u = t - 100.0f;
+            const float y = (u > 0.0f) ? 100.0f * (1.0f - (0.9f * expf(-u / 1000.0f) + 0.1f * expf(-u / 120.0f))) : 0.0f;
+            smp[i].measurement_c = 25.0f + y;
+        }
+        fopdt_model_t m2 = pid_autotune_fit_fopdt(smp, 1440, 25.0f, 1.0f);
+        TEST_CHECK(m2.valid, "FOPDT plus a 10% fast pole fits");
+        TEST_CHECK(fabsf(m2.dead_time_s - 100.0f) <= 15.0f, "tangent L with a fast second pole stays within 15 s of the transport (the two-point L is 79 s off)");
+        printf("  [A0b L] FOPDT+fast pole: tangent L %.1f, two-point L_raw %.1f (transport 100)\n", (double)m2.dead_time_s, (double)m2.l_raw_s);
+        TEST_CHECK(fabsf(m2.dead_time_s - m2.l_raw_s) > 8.0f,
+                   "...and is not the two-point t63 - tau value");
+    }
+    /* Cohen-Coon with a tiny L: real fits are floored at 60 s, so the refusal is reachable only for a stored or hand-built
+     * model; it stays (the formulae divide by L) and is tested here. */
+    {
+        fopdt_model_t m = {.k_gain_c_per_duty = 100.0f, .tau_s = 500.0f, .dead_time_s = 0.2f, .valid = true};
+        autotune_gains_t g = pid_autotune_tune_from_fopdt(&m, AUTOTUNE_RULE_COHEN_COON, 0.0f);
+        TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_DEAD_TIME_TOO_SMALL && g.kp == 0.0f, "Cohen-Coon refuses a dead time under 0.5 s");
+        m.dead_time_s = 60.0f;
+        g = pid_autotune_tune_from_fopdt(&m, AUTOTUNE_RULE_COHEN_COON, 0.0f);
+        TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_OK && g.kp > 0.0f, "...and accepts the 60 s floor");
+    }
+    /* Ms on a true plant: K 100, tau 1000, L 90, plus a 100 s sensor lag (a = 0 second pole folded into a product is
+     * approximated by the two-pole sum with the lag as the fast pole): gains designed on the fit of its own step. */
+    {
+        static autotune_sample_t smp[1440];
+        const float k = 100.0f, l = 90.0f, tau1 = 1000.0f, tau2 = 100.0f, a = 0.1f;
+        for (int i = 0; i < 1440; i++) {
+            const float t = (float)(i * 10);
+            const float u = t - l;
+            const float y = (u > 0.0f) ? k * (1.0f - ((1.0f - a) * expf(-u / tau1) + a * expf(-u / tau2))) : 0.0f;
+            smp[i].t_s = t;
+            smp[i].measurement_c = 25.0f + y;
+        }
+        fopdt_model_t m = pid_autotune_fit_fopdt(smp, 1440, 25.0f, 1.0f);
+        TEST_CHECK(m.valid, "plant with a 10% fast pole fits");
+        autotune_gains_t g = pid_autotune_tune_from_fopdt(&m, AUTOTUNE_RULE_SIMC, 0.0f);
+        TEST_CHECK(g.refusal == AUTOTUNE_REFUSAL_OK, "SIMC accepts the fit");
+        const float ms_true = a0b_ms_truth(k, l, tau1, tau2, a, &g);
+        const float ms_fit = a0b_ms(&m, &g);
+        printf("  [A0b Ms truth] K %.1f tau %.0f L %.0f -> Ms on the true plant %.2f (on the fit itself %.2f)\n", (double)m.k_gain_c_per_duty,
+               (double)m.tau_s, (double)m.dead_time_s, (double)ms_true, (double)ms_fit);
+        TEST_CHECK(ms_true > 0.0f && ms_true <= 1.7f, "Ms of the SIMC PI gains on the TRUE plant is at most 1.7");
+        /* the gate can fail: PI gains twice as hot on the same plant break it */
+        autotune_gains_t hot = g;
+        hot.kp *= 2.5f;
+        hot.ki *= 2.5f;
+        TEST_CHECK(a0b_ms_truth(k, l, tau1, tau2, a, &hot) > 1.7f, "the gate can fail: 2.5x hotter gains exceed Ms 1.7 on the true plant");
+    }
+}
+
 static void run_test_pid_autotune_a0b(void)
 {
     TEST_SECTION("pid_autotune A0b: settle by remaining rise, L floor and L_raw refusal, PI default");
@@ -1311,6 +1409,26 @@ static void run_test_pid_autotune_a0b(void)
         TEST_CHECK(points > 0 && bad == 0, "no big preset ends settled with all flags true (any truncation point)");
     }
 
+
+    /* The settle window must be long enough for the noise: a 2400 s kiln (rise 300 C, 0.3 C noise). On the noise-free
+     * trace the rule settles at some sample n_clean; with the 600 s window the noisy trace settles within about 10 min of
+     * it, with a 50 s window the slope noise (about 7e-3 C/s against a 2.5e-3 C/s bound) settles it long before. */
+    {
+        static int16_t dn[A0B_N], dcl[A0B_N];
+        uint32_t rng = 4321u;
+        for (int i = 0; i < A0B_N; i++) {
+            const float y = 300.0f * (1.0f - expf(-(float)(i * 10) / 3600.0f));
+            dcl[i] = (int16_t)lroundf((25.0f + y) * 10.0f);
+            dn[i] = (int16_t)lroundf((25.0f + y + 0.3f * a0b_gauss(&rng)) * 10.0f);
+        }
+        int n_clean = -1, n_noisy = -1;
+        for (int n = 60; n <= A0B_N; n++) {
+            if (n_clean < 0 && pid_autotune_settled_by_remaining(dcl, (uint32_t)n, 10, INT16_MIN, (float)(n * 10), 2400.0f, 300.0f)) n_clean = n;
+            if (n_noisy < 0 && pid_autotune_settled_by_remaining(dn, (uint32_t)n, 10, INT16_MIN, (float)(n * 10), 2400.0f, 300.0f)) n_noisy = n;
+        }
+        printf("  [A0b window] noise-free settles at n=%d, noisy at n=%d\n", n_clean, n_noisy);
+        TEST_CHECK(n_clean > 0 && n_noisy > 0 && n_noisy >= n_clean - 60, "the noisy trace does not settle early (window long enough for the slope noise)");
+    }
     /* Small kilns still tune: the settled fit matches the whole-trace fit, and SIMC PI on it has Ms <= 1.7 against the fit. */
     {
         static const struct { const char *name; float duty; } k_small[] = {

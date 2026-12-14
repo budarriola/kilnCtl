@@ -24,6 +24,7 @@
 #ifndef PID_AUTOTUNE_H
 #define PID_AUTOTUNE_H
 
+#include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S (shared with thermal_guard) */
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -147,7 +148,7 @@ typedef struct {
 
 /* A0b: L is the max-slope tangent L floored at the transport estimate, never under 60 s or two sample periods.
  * L_raw (t63 - tau) below -0.05 tau means a fast pole in front of a slow one: refused, not clamped. */
-#define AUTOTUNE_L_FLOOR_MIN_S 60.0f
+
 #define AUTOTUNE_L_RAW_MIN_FRAC (-0.05f)
 float pid_autotune_l_floor_s(float period_s);
 
@@ -525,8 +526,16 @@ bool pid_autotune_provisional(const int16_t *dc, uint32_t n, uint32_t period_s, 
  * rise_c. False when the window does not fit the trace or holds an invalid sample. */
 bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
                                        float elapsed_s, float tau_fit_s, float rise_c);
+/* Same, with the slope term judged at max(tau_fit, tau_tail_cap_s) (the run cap) on the slope's 1-sigma upper bound. */
+bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                           float elapsed_s, float tau_fit_s, float rise_c, float tau_tail_cap_s);
 /* Residual sigma (degC) of an LS line over the whole packed window, floored at the 0.1 C quantum's sigma. */
 float pid_autotune_residual_sigma(const int16_t *dc, uint32_t n, int16_t invalid);
+/* Same robust estimator on a sample array (the fit's own noise). */
+float pid_autotune_sample_sigma(const autotune_sample_t *samples, uint32_t n);
+/* L_raw is judged only on a rise of at least AUTOTUNE_L_RAW_RISE_SIGMAS sigma (quantum floor): below it the shape is noise. */
+#define AUTOTUNE_L_RAW_RISE_SIGMAS 100.0f
+float pid_autotune_l_raw_rise_floor_c(float sigma_c);
 /* Samples an LS window needs so its slope sigma is at most limit_c_per_s / 3, for noise sigma_c. 0 = limit <= 0. */
 uint32_t pid_autotune_rest_window_n(float sigma_c, float limit_c_per_s, uint32_t period_s);
 /* Slope sigma (degC/s) of an LS window of w samples. */
@@ -537,6 +546,8 @@ float pid_autotune_rest_drift_limit(float expected_rise_c, float tau_expected_s)
 float pid_autotune_spread_limit_c(float sigma_c);
 /* Onset slope threshold over a w-sample window: 4 sigma of the LS slope plus two quanta over the window span. */
 float pid_autotune_onset_slope(float sigma_c, uint32_t w, uint32_t period_s);
+/* Samples of the LS window the onset test uses: grows with sigma so the noise term stays under a third of the alive rise (6..60). */
+uint32_t pid_autotune_onset_window_n(float sigma_c, float alive_rise_c);
 
 /* Target-mode overrun margin: max(10 C, 5% of the rise); a rise at or under 0 counts as 0. */
 float pid_autotune_target_margin_c(float rise_c);

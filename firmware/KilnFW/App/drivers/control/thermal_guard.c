@@ -1,6 +1,6 @@
 #include "thermal_guard.h"
 
-#include "pid_autotune.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits now carry (A0b) */
+#include "ident_floor.h" /* AUTOTUNE_L_FLOOR_MIN_S: the dead-time floor the fits carry (A0b); leaf header, no autotune dependency */
 
 #include <math.h>
 #include <stdarg.h>

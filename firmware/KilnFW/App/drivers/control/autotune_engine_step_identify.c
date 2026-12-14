@@ -98,7 +98,7 @@ void autotune_finalize_fit(void)
     /* A0b: a time constant over budget/3 cannot be identified inside the phase budget (3 tau must fit): the same
      * slow-kiln refusal the estimator uses, never a fit. */
     if (s_at.model.tau_s > autotune_slow_kiln_threshold_s()) {
-        autotune_abort_slow_kiln_locked(s_at.model.tau_s);
+        autotune_abort_slow_kiln_locked(s_at.model.tau_s, false);
         return;
     }
     /* Review finding: "no post-hoc check that the identification step
@@ -135,7 +135,7 @@ void autotune_finalize_fit(void)
         ESP_LOGW(AT_TAG, "autotune zone %u: fit accepted from an UNSETTLED trace (ended by the %us max-"
                       "duration backstop, not genuine settling) -- treat K=%.2f tau=%.1fs L=%.1fs as "
                       "low-confidence",
-                 s_at.zone_index, (unsigned)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S,
+                 s_at.zone_index, (unsigned)autotune_phase_budget_s(),
                  (double)s_at.model.k_gain_c_per_duty, (double)s_at.model.tau_s, (double)s_at.model.dead_time_s);
     }
 
@@ -605,19 +605,24 @@ float autotune_slow_kiln_threshold_s(void)
 
 /* Same terminal path as abort_locked() (relays off, block cleared, guard cleared) with the message built in
  * place: a 96-byte local would sit on the 2960 B task stack. */
-AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s)
+AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s, bool fast_pole)
 {
-    const float thr_s = autotune_slow_kiln_threshold_s();
-    if (!(tau_s >= thr_s)) tau_s = thr_s; /* no usable estimate (or a small one): the budget ran out, name the threshold */
-    float h10 = tau_s / 360.0f; /* tenths of an hour */
+    /* Says what was measured: the estimate (tenths of an hour) when there is one, else that none could be made. */
+    float h10 = tau_s / 360.0f;
     unsigned tenths = (!(h10 > 0.0f)) ? 0u : (h10 > 240.0f) ? 241u : (unsigned)(h10 + 0.5f);
     force_relays_off();
     clear_block_if_any();
     thermal_guard_clear(&s_at.guard_state);
     s_at.state = AUTOTUNE_ENGINE_ABORTED;
-    if (tenths > 240u) {
+    if (!(tau_s > 0.0f)) {
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "kiln too slow for a one-zone test (time constant not measurable); use the all-zones autotune");
+    } else if (tenths > 240u) {
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
                  "kiln too slow for a one-zone test (time constant over 24 h); use the all-zones autotune");
+    } else if (fast_pole) {
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "kiln too slow for a one-zone test (fast pole, then a slow tail); use the all-zones autotune");
     } else {
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
                  "kiln too slow for a one-zone test (time constant about %u.%u h); use the all-zones autotune",
@@ -642,8 +647,10 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_hold_locked(void)
 /* H-A: the phase budget ended without the latch: refused with the slow-kiln message, no fit. True = aborted. */
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
 {
-    if (s_at.method != AUTOTUNE_METHOD_STEP || !s_at.step_onset_seen || s_at.slow_kiln.not_slow) return false;
-    autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_est_s);
+    if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.slow_kiln.not_slow) return false;
+    /* No onset by the budget end: the response could not be told from noise (or never came). Fail closed: refuse, no
+     * fit, never a fit of an unlatched trace. */
+    autotune_abort_slow_kiln_locked(s_at.step_onset_seen ? s_at.slow_kiln.tau_est_s : 0.0f, false);
     return true;
 }
 
@@ -663,13 +670,14 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_lraw_check_locked(void)
     if (!pid_autotune_provisional(s_at.zone_trace[s_at.zone_index], s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
                                   AUTOTUNE_TRACE_TEMP_INVALID, s_at.zone_baseline_c[s_at.zone_index], &prov) ||
         !(prov.rise_c >= pid_autotune_spread_limit_c(s_at.step_noise_sigma_c)) ||
+        !(prov.rise_c >= pid_autotune_l_raw_rise_floor_c(s_at.step_noise_sigma_c)) ||
         !(prov.l_raw_s < AUTOTUNE_L_RAW_MIN_FRAC * prov.tau_s)) {
         st->lraw_hits = 0u;
         return false;
     }
     if (st->lraw_hits < UINT8_MAX) st->lraw_hits++;
     if (st->lraw_hits < 2u) return false;
-    autotune_abort_slow_kiln_locked(prov.tau_s);
+    autotune_abort_slow_kiln_locked(prov.tau_s, true);
     return true;
 }
 
@@ -685,7 +693,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
         pid_autotune_slow_kiln_update(&s_at.slow_kiln, dc, s_at.trace_count, s_at.step_onset_trace_count,
                                       AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
                                       autotune_slow_kiln_threshold_s())) {
-        autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_report_s);
+        autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_report_s, false);
         return true;
     }
     if (autotune_slow_kiln_lraw_check_locked()) {
@@ -701,7 +709,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
                                                  AUTOTUNE_TRACE_TEMP_INVALID, &t_inf_lower, &tau_lower)) {
                 s_at.step_checkpoint_done = true;
                 if (t_inf_lower > autotune_target_limit_c(baseline_c, s_at.target_c, s_at.guard_cfg.max_temp_c)) {
-                    autotune_abort_slow_kiln_locked(tau_lower);
+                    autotune_abort_slow_kiln_locked(tau_lower, false);
                     return true;
                 }
             }
@@ -788,7 +796,7 @@ void handle_probe_done_locked(void)
         /* A0a: a probe that saw only the fast path (replaces the wrong "est max" refusal below). */
         float expected_tau_s = probe_fast_path_expected_tau_s(probe.tau_s);
         if (expected_tau_s > 0.0f) {
-            autotune_abort_slow_kiln_locked(expected_tau_s);
+            autotune_abort_slow_kiln_locked(expected_tau_s, false);
             return;
         }
     }
@@ -938,14 +946,74 @@ void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone)
     s_at.trace_count++;
 }
 
-/* A0b: onset = the windowed slope clears 4 sigma of the LS slope at the window used (sigma = the TC noise
- * measured on the rest window, floored at the 0.1 C quantum) plus two quanta over the window span. */
-AUTOTUNE_STEP_NOINLINE float autotune_onset_slope_c_per_s(void)
+/* A0b onset. The test statistic is the LS slope over a window of w samples, and the threshold is 4 sigma of that same
+ * statistic (sigma = the robust TC noise measured on the rest window, floored at the 0.1 C quantum) plus two quanta
+ * over the window span. w grows with sigma (pid_autotune_onset_window_n) so a noisy sensor is judged over a longer
+ * window instead of a fixed 6 samples. */
+AUTOTUNE_STEP_NOINLINE static float autotune_onset_sigma(void)
 {
     const float quant_sigma = 0.1f / 3.4641016f;
-    float sigma = s_at.step_noise_sigma_c;
-    if (!(sigma > quant_sigma)) sigma = quant_sigma;
-    return pid_autotune_onset_slope(sigma, PEAK_SLOPE_WINDOW_SAMPLES, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+    return (s_at.step_noise_sigma_c > quant_sigma) ? s_at.step_noise_sigma_c : quant_sigma;
+}
+
+AUTOTUNE_STEP_NOINLINE uint32_t autotune_onset_window_samples(void)
+{
+    return pid_autotune_onset_window_n(autotune_onset_sigma(),
+                                       autotune_scale_threshold_c(AUTOTUNE_ELEMENT_ALIVE_RISE_C, s_at.probe_k_rough));
+}
+
+AUTOTUNE_STEP_NOINLINE float autotune_onset_slope_c_per_s(void)
+{
+    return pid_autotune_onset_slope(autotune_onset_sigma(), autotune_onset_window_samples(),
+                                    AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+}
+
+/* Median of three packed samples; INVALID if any is invalid. */
+static int16_t autotune_med3(const int16_t *p)
+{
+    int16_t a = p[0], b = p[1], c = p[2], t;
+    if (a == AUTOTUNE_TRACE_TEMP_INVALID || b == AUTOTUNE_TRACE_TEMP_INVALID || c == AUTOTUNE_TRACE_TEMP_INVALID) {
+        return AUTOTUNE_TRACE_TEMP_INVALID;
+    }
+    if (a > b) { t = a; a = b; b = t; }
+    if (b > c) { t = b; b = c; c = t; }
+    if (a > b) { b = a; }
+    return b;
+}
+
+/* True once this sample is the response onset: the LS slope clears the threshold AND the window's last-three median
+ * is above its first-three median by half the threshold's rise (a single glitch moves the slope but not the medians);
+ * or, when the sensor is too noisy for any window to resolve a slope, the cumulative rise fallback: the last three
+ * samples all sit above the baseline by min(element-alive rise, spread limit). */
+AUTOTUNE_STEP_NOINLINE bool autotune_onset_detect_locked(void)
+{
+    const int16_t *dc = s_at.zone_trace[s_at.zone_index];
+    const uint32_t n = s_at.trace_count;
+    const uint32_t w = autotune_onset_window_samples();
+    float slope = 0.0f;
+    if (n >= w && w >= 6u && pid_autotune_ls_slope(dc, n, w, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID, &slope)) {
+        const float thr = pid_autotune_onset_slope(autotune_onset_sigma(), w, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+        if (slope > thr) {
+            const int16_t m_new = autotune_med3(&dc[n - 3u]);
+            const int16_t m_old = autotune_med3(&dc[n - w]);
+            if (m_new != AUTOTUNE_TRACE_TEMP_INVALID && m_old != AUTOTUNE_TRACE_TEMP_INVALID &&
+                (float)(m_new - m_old) / 10.0f > 0.5f * thr * (float)((w - 1u) * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S)) {
+                return true;
+            }
+        }
+    }
+    if (n >= 3u && s_at.zone_baseline_valid[s_at.zone_index]) {
+        float bar = autotune_scale_threshold_c(AUTOTUNE_ELEMENT_ALIVE_RISE_C, s_at.probe_k_rough);
+        const float spread = pid_autotune_spread_limit_c(s_at.step_noise_sigma_c);
+        if (spread < bar) bar = spread;
+        const int16_t lo = (int16_t)((s_at.zone_baseline_c[s_at.zone_index] + bar) * 10.0f);
+        bool all = true;
+        for (uint32_t i = n - 3u; i < n; i++) {
+            if (dc[i] == AUTOTUNE_TRACE_TEMP_INVALID || dc[i] < lo) all = false;
+        }
+        if (all) return true;
+    }
+    return false;
 }
 
 /* Time since the step, taken from the trace itself (sample count x period): the settle test must not depend on the tick
@@ -959,6 +1027,15 @@ static float autotune_trace_elapsed_s(void)
  * tau_fit from the real asymptote-corrected fit. A cheap packed-trace prefilter (two-point tau, twice the
  * remaining-rise bound) keeps the heap fit off most samples. A fit with tau_fit above budget/3 never settles:
  * finalize refuses it as a slow kiln. */
+/* M1: the tau the settle test trusts is never smaller than what the A0a estimator currently reads from the tail. A
+ * two-pole kiln whose fast pole finished looks settled to a first-order fit (K low, tau short) while the slow pole's
+ * slope still shows in the estimator. */
+AUTOTUNE_STEP_NOINLINE static float autotune_settle_tau_s(float tau_fit_s)
+{
+    const float est = s_at.slow_kiln.tau_est_s;
+    return (est > tau_fit_s) ? est : tau_fit_s;
+}
+
 AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
 {
     autotune_sample_t *scratch = autotune_unpack_zone_trace(s_at.zone_index, s_at.trace_count);
@@ -967,11 +1044,14 @@ AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
                                                s_at.step_duty);
     free(scratch);
     if (!fit.valid) return false;
-    return pid_autotune_settled_by_remaining(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
+    return pid_autotune_settled_by_remaining_cap(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
                                              AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
-                                             autotune_trace_elapsed_s(), fit.tau_s, fabsf(fit.rise_inf_c));
+                                             autotune_trace_elapsed_s(), autotune_settle_tau_s(fit.tau_s),
+                                             fabsf(fit.rise_inf_c), (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S);
 }
 
+/* The heap fit and tangent scan are the expensive part: after the cheap packed-trace prefilter passes they run once per
+ * minute (every 6th sample, from the trace count so no state is added), not on every sample under the lock. */
 AUTOTUNE_STEP_NOINLINE bool autotune_settle_by_remaining_locked(void)
 {
     pid_autotune_prov_t prov;
@@ -980,11 +1060,13 @@ AUTOTUNE_STEP_NOINLINE bool autotune_settle_by_remaining_locked(void)
                                   s_at.zone_baseline_c[s_at.zone_index], &prov)) {
         return false;
     }
-    if (!pid_autotune_settled_by_remaining(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
-                                           AUTOTUNE_TRACE_TEMP_INVALID, autotune_trace_elapsed_s(), prov.tau_s,
-                                           prov.rise_c * 2.0f)) {
+    if (!pid_autotune_settled_by_remaining_cap(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+                                           AUTOTUNE_TRACE_TEMP_INVALID, autotune_trace_elapsed_s(),
+                                           autotune_settle_tau_s(prov.tau_s), prov.rise_c * 2.0f,
+                                           (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S)) {
         return false;
     }
+    if ((s_at.trace_count % AUTOTUNE_SETTLE_CONFIRM_EVERY_N) != 0u) return false;
     return autotune_settle_confirm_fit_locked();
 }
 
@@ -1055,7 +1137,7 @@ bool step_settle_check_locked(void)
              * all of them -- it only changes behavior for a falling
              * response, which was never a genuine step-response case this
              * detector was built to recognize. */
-            if (!s_at.step_onset_seen && slope > autotune_onset_slope_c_per_s()) {
+            if (!s_at.step_onset_seen && autotune_onset_detect_locked()) {
                 s_at.step_onset_seen = true;
                 s_at.step_onset_trace_count = s_at.trace_count;
             }
@@ -1121,6 +1203,21 @@ void autotune_rest_measure_noise_locked(void)
 {
     s_at.step_noise_sigma_c = pid_autotune_residual_sigma(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
                                                           AUTOTUNE_TRACE_TEMP_INVALID);
+    /* H1: a one-sample glitch at rest must not poison the drift check: replace an interior sample that sits more than
+     * max(8 sigma, 0.5 C) from the median of itself and its neighbours by that median (the rest trace is discarded at
+     * the step, so nothing recorded for the fit changes). */
+    float lim_c = 8.0f * s_at.step_noise_sigma_c;
+    if (lim_c < 0.5f) lim_c = 0.5f;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        int16_t *dc = s_at.zone_trace[z];
+        for (uint32_t i = 1; i + 1u < s_at.trace_count; i++) {
+            const int16_t m = autotune_med3(&dc[i - 1u]);
+            if (m != AUTOTUNE_TRACE_TEMP_INVALID && dc[i] != AUTOTUNE_TRACE_TEMP_INVALID &&
+                fabsf((float)(dc[i] - m)) / 10.0f > lim_c) {
+                dc[i] = m;
+            }
+        }
+    }
 }
 
 /* Target-mode PHASE 1 (probe) self-termination -- see AUTOTUNE_PROBE_GAIN_
@@ -1291,6 +1388,22 @@ bool probe_gain_converged_locked(void)
 bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_zone, char *reason,
                                            size_t reason_cap)
 {
+    /* H1: a sensor too noisy to identify through. The smallest rise this run accepts is min_rise (15% of the span); the
+     * fit needs the spread limit (10 sigma) well inside it, so refuse when 10 sigma exceeds HALF of min_rise: the other
+     * half is the headroom the settle test (2% of the rise) and the L/tau shape tests need to resolve anything. */
+    if (s_at.step_noise_sigma_c > 0.0f && ok_by_zone[s_at.zone_index]) {
+        float max_t = 0.0f, min_t = -20.0f;
+        zones_config_get_temp_limits(s_at.zone_index, &max_t, &min_t);
+        const float base_t = zones_config_apply_cal(s_at.zone_index, raw_by_zone[s_at.zone_index]);
+        const float need_c = autotune_min_rise_c(base_t, max_t, s_at.probe_k_rough);
+        if (10.0f * s_at.step_noise_sigma_c > 0.5f * need_c) {
+            if (reason) {
+                snprintf(reason, reason_cap, "zone %u: thermocouple too noisy (%.2fC) to identify a rise of this size",
+                         (unsigned)s_at.zone_index, (double)s_at.step_noise_sigma_c);
+            }
+            return false;
+        }
+    }
     /* Pass 1: coolest currently-valid zone this tick -- the reference (2)
      * compares every zone against, in place of ambient. */
     float min_baseline_c = 0.0f;
@@ -1372,4 +1485,16 @@ bool check_thermal_readiness_locked(const float *raw_by_zone, const bool *ok_by_
         }
     }
     return true;
+}
+
+/* Identify phase budget (plan 1.3): min(run cap, 5 tau_est). tau_est is the A0a estimator's reading once the
+ * not-slow latch has fired (before that the run cap stands: the estimator has not yet shown the kiln is small); a
+ * kiln whose 5 tau fits well inside the cap is not held for the full 4 h. The cap itself is unchanged, and so is the
+ * budget refusal (a latch that never fires still ends at the cap). */
+AUTOTUNE_STEP_NOINLINE uint32_t autotune_phase_budget_s(void)
+{
+    const uint32_t cap = AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S;
+    if (s_at.method != AUTOTUNE_METHOD_STEP || !s_at.slow_kiln.not_slow || !(s_at.slow_kiln.tau_est_s > 0.0f)) return cap;
+    const float b = (float)AUTOTUNE_PHASE_BUDGET_TAU_MULT * s_at.slow_kiln.tau_est_s;
+    return (b < (float)cap) ? (uint32_t)b : cap;
 }

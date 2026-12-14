@@ -268,6 +268,8 @@ typedef struct {
  * let-it heat, which is why the UI says to attend the run. */
 #define AUTOTUNE_RELAY_APPROACH_MAX_S (4u * 3600u)
 #define AUTOTUNE_RELAY_CYCLE_MAX_S (4u * 3600u)
+/* Plan 1.3: past two closed cycles the cycling timeout is k x the measured period, k = 2 x the target cycle count. */
+#define AUTOTUNE_RELAY_TIMEOUT_TU_FACTOR (2u * AUTOTUNE_RELAY_TARGET_CYCLES)
 
 /* Packed per-sample trace storage, one row per channel. The unpacked
  * {float t_s; float measurement_c} form (autotune_sample_t, still what

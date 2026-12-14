@@ -437,7 +437,8 @@ fopdt_model_t pid_autotune_fit_fopdt(const autotune_sample_t *samples, int sampl
      * big kiln's element/load node) puts t63 far under 1.5 t63 - 1.5 t28, i.e. L_raw well below zero: the trace is
      * not first order and no FOPDT gain set would be honest. Refused, never clamped to 0. */
     const float l_raw = t63_fit - tau;
-    if (l_raw < AUTOTUNE_L_RAW_MIN_FRAC * tau) {
+    if (fabsf(rise_inf) >= pid_autotune_l_raw_rise_floor_c(pid_autotune_sample_sigma(samples, (uint32_t)sample_count)) &&
+        l_raw < AUTOTUNE_L_RAW_MIN_FRAC * tau) {
         return invalid_model("not first order: L_raw < -0.05 tau (a fast pole is present)");
     }
     /* L = the max-slope tangent's intercept, floored at the transport estimate (never less than 60 s and two
@@ -1447,8 +1448,9 @@ AT_PROV_NOINLINE bool pid_autotune_provisional(const int16_t *dc, uint32_t n, ui
     return true;
 }
 
-AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s,
-                                                        int16_t invalid, float elapsed_s, float tau_fit_s, float rise_c)
+AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, uint32_t n, uint32_t period_s,
+                                                            int16_t invalid, float elapsed_s, float tau_fit_s,
+                                                            float rise_c, float tau_tail_cap_s)
 {
     if (!dc || period_s == 0u || !(tau_fit_s > 0.0f) || !(rise_c > 0.0f)) return false;
     if (!(elapsed_s >= AUTOTUNE_SETTLE_TAU_MULT * tau_fit_s)) return false;
@@ -1456,32 +1458,107 @@ AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining(const int16_t *dc, uint3
     if (win_s < (float)AUTOTUNE_SETTLE_WINDOW_MIN_S) win_s = (float)AUTOTUNE_SETTLE_WINDOW_MIN_S;
     uint32_t w = (uint32_t)ceilf(win_s / (float)period_s);
     if (w < 6u) w = 6u;
-    float slope = 0.0f;
-    if (!pid_autotune_ls_slope(dc, n, w, period_s, invalid, &slope)) return false;
-    return fabsf(slope) * tau_fit_s <= AUTOTUNE_SETTLE_REMAINING_FRAC * rise_c;
+    if (n < w) return false;
+    const ls_window_t lw = ls_window(dc, n - w, w, invalid);
+    if (!lw.ok) return false;
+    double slope = fabs(lw.slope_per_sample) / (double)period_s;
+    double tau_use = (double)tau_fit_s;
+    if (tau_tail_cap_s > tau_fit_s) {
+        /* M1: the rise still to come is at most slope x (the slowest tail the run could still be hiding). tau_fit is a
+         * first-order fit of the whole trace and cannot see a slow pole behind a finished fast one, so the slope term
+         * is judged at the run's own cap (a tail slower than the run cap cannot be identified by this run at all)
+         * and with the slope's own 1-sigma upper bound: a trace that cannot show its remaining rise under 2% at
+         * that tau is not settled, it is offered unsettled at the budget end. */
+        tau_use = (double)tau_tail_cap_s;
+        slope += lw.sigma_per_sample / (double)period_s;
+    }
+    return slope * tau_use <= (double)AUTOTUNE_SETTLE_REMAINING_FRAC * (double)rise_c;
+}
+
+AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s,
+                                                        int16_t invalid, float elapsed_s, float tau_fit_s, float rise_c)
+{
+    return pid_autotune_settled_by_remaining_cap(dc, n, period_s, invalid, elapsed_s, tau_fit_s, rise_c, 0.0f);
+}
+
+/* Robust first-difference noise sigma: sigma = median(|diff|) / 0.6745 / sqrt(2), diffs in 0.1 C units. Adjacent
+ * differences cancel a slow drift (a kiln still cooling is not a noisy sensor), and the median ignores a glitch: one
+ * 20 C thermocouple spike moves two differences, not the estimate. The median is found by bisection over the integer
+ * |diff| so no scratch array sits on the engine task's stack; the bin is interpolated to undo the quantisation.
+ * `at` returns sample i in 0.1 C units, or INT32_MIN when invalid. */
+typedef int32_t (*dsig_at_fn)(const void *p, uint32_t i);
+
+static float robust_diff_sigma(const void *p, uint32_t n, dsig_at_fn at)
+{
+    const double quant = 0.1 / 3.4641016; /* the 0.1 C quantum's own sigma: the floor */
+    if (!p || n < 4u) return (float)quant;
+    uint32_t m = 0u;
+    for (uint32_t i = 1; i < n; i++) {
+        if (at(p, i) != INT32_MIN && at(p, i - 1u) != INT32_MIN) m++;
+    }
+    if (m < 3u) return (float)quant;
+    uint32_t lo = 0u, hi = 200000u; /* smallest t with count(|d| <= t) >= m/2 */
+    while (lo < hi) {
+        const uint32_t mid = (lo + hi) / 2u;
+        uint32_t c = 0u;
+        for (uint32_t i = 1; i < n; i++) {
+            const int32_t a = at(p, i), b = at(p, i - 1u);
+            if (a == INT32_MIN || b == INT32_MIN) continue;
+            const int32_t d = (a > b) ? a - b : b - a;
+            if ((uint32_t)d <= mid) c++;
+        }
+        if (2u * c >= m) hi = mid; else lo = mid + 1u;
+    }
+    uint32_t below = 0u, in_bin = 0u;
+    for (uint32_t i = 1; i < n; i++) {
+        const int32_t a = at(p, i), b = at(p, i - 1u);
+        if (a == INT32_MIN || b == INT32_MIN) continue;
+        const int32_t d = (a > b) ? a - b : b - a;
+        if ((uint32_t)d < lo) below++;
+        else if ((uint32_t)d == lo) in_bin++;
+    }
+    double med = (double)lo;
+    if (in_bin > 0u) {
+        med = (double)lo - 0.5 + (0.5 * (double)m - (double)below) / (double)in_bin; /* interpolate inside the bin */
+        if (med < 0.0) med = 0.0;
+    }
+    const double sig = (med / 10.0) / 0.6744898 / 1.4142136;
+    return (float)((sig > quant) ? sig : quant);
+}
+
+typedef struct { const int16_t *dc; int16_t invalid; } dsig_dc_t;
+static int32_t dsig_at_dc(const void *p, uint32_t i)
+{
+    const dsig_dc_t *d = (const dsig_dc_t *)p;
+    return (d->dc[i] == d->invalid) ? INT32_MIN : (int32_t)d->dc[i];
+}
+static int32_t dsig_at_sample(const void *p, uint32_t i)
+{
+    const float t = ((const autotune_sample_t *)p)[i].measurement_c;
+    return isfinite(t) ? (int32_t)lroundf(t * 10.0f) : INT32_MIN;
 }
 
 float pid_autotune_residual_sigma(const int16_t *dc, uint32_t n, int16_t invalid)
 {
-    /* First-difference estimator: sigma = sd(diff) / sqrt(2). A slow drift or curvature on the rest trace adds
-     * almost nothing to adjacent-sample differences, so a kiln still cooling does not read as a noisy sensor. */
-    const double quant = 0.1 / 3.4641016; /* the 0.1 C quantum's own sigma: the floor */
-    if (!dc || n < 4u) return (float)quant;
-    double sum = 0.0, sum2 = 0.0;
-    uint32_t m = 0u;
-    for (uint32_t i = 1; i < n; i++) {
-        if (dc[i] == invalid || dc[i - 1] == invalid) continue;
-        const double d = ((double)dc[i] - (double)dc[i - 1]) / 10.0;
-        sum += d;
-        sum2 += d * d;
-        m++;
-    }
-    if (m < 3u) return (float)quant;
-    const double mean = sum / (double)m;
-    double var = (sum2 - (double)m * mean * mean) / (double)(m - 1u);
-    if (var < 0.0) var = 0.0;
-    const double sig = sqrt(var / 2.0);
-    return (float)((sig > quant) ? sig : quant);
+    dsig_dc_t d = { dc, invalid };
+    return robust_diff_sigma(dc ? &d : NULL, n, dsig_at_dc);
+}
+
+float pid_autotune_sample_sigma(const autotune_sample_t *samples, uint32_t n)
+{
+    /* the last quarter of the trace (at least 12 samples): the response there is slow, so its adjacent differences are
+     * the noise and not the rise */
+    uint32_t off = (n > 12u) ? n - ((n / 4u > 12u) ? n / 4u : 12u) : 0u;
+    return robust_diff_sigma(samples ? samples + off : NULL, n - off, dsig_at_sample);
+}
+
+float pid_autotune_l_raw_rise_floor_c(float sigma_c)
+{
+    /* L_raw = t63 - 1.5 (t63 - t28) carries the two crossing-time errors, each about sigma * tau / (0.37 rise), so its
+     * relative error is about 5 sigma / rise; keeping that under the 0.05 tau refusal margin's half needs
+     * rise >= 200 sigma at worst, 100 sigma where the crossings average over a few samples. */
+    const float q = 0.1f / 3.4641016f;
+    return AUTOTUNE_L_RAW_RISE_SIGMAS * ((sigma_c > q) ? sigma_c : q);
 }
 
 float pid_autotune_slope_sigma(float sigma_c, uint32_t w, uint32_t period_s)
@@ -1516,4 +1593,17 @@ float pid_autotune_onset_slope(float sigma_c, uint32_t w, uint32_t period_s)
 {
     if (w < 3u || period_s == 0u) return 1e9f;
     return 4.0f * pid_autotune_slope_sigma(sigma_c, w, period_s) + 0.2f / ((float)(w - 1u) * (float)period_s);
+}
+
+uint32_t pid_autotune_onset_window_n(float sigma_c, float alive_rise_c)
+{
+    /* The noise term of the onset test, 4 * sqrt(12) * sigma / sqrt(w) degC over the window, must stay under a third of
+     * the element-alive rise: w >= (4 sqrt(12) * 3 * sigma / alive)^2. Capped at 60 samples; a sensor noisier than that
+     * covers is handled by the cumulative-rise fallback in the engine, not by an ever longer window. */
+    if (!(sigma_c > 0.0f) || !(alive_rise_c > 0.0f)) return 6u;
+    const double x = 4.0 * 3.4641016 * 3.0 * (double)sigma_c / (double)alive_rise_c;
+    const double w = x * x;
+    if (w <= 6.0) return 6u;
+    if (w >= 60.0) return 60u;
+    return (uint32_t)ceil(w);
 }

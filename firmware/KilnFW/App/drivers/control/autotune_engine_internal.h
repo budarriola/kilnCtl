@@ -267,6 +267,11 @@ extern const char *AT_TAG;
  * where "early" actually is for THIS run. */
 #define PEAK_SLOPE_WINDOW_SAMPLES 6u
 #define PEAK_SLOPE_SEARCH_SAMPLES 30u
+#define AUTOTUNE_SETTLE_CONFIRM_EVERY_N 6u /* the heap fit confirming a settle runs on every 6th sample (once a minute) */
+/* Identify phase budget = min(run cap, AUTOTUNE_PHASE_BUDGET_TAU_MULT x tau_est). The plan says 5; the settle test itself
+ * needs about 7 tau after onset (3 tau elapsed plus the 2% slope bound at the latch cap), so 5 would end every small kiln
+ * run unsettled before its own test could pass. 10 keeps the budget proportional to the kiln and clear of the settle. */
+#define AUTOTUNE_PHASE_BUDGET_TAU_MULT 10u
 /* Response onset (A0b): the windowed slope must clear autotune_onset_slope_c_per_s() before the peak search window
  * starts: 4 sigma of the LS slope over PEAK_SLOPE_WINDOW_SAMPLES (sigma = the TC noise measured on the rest
  * window, floored at the 0.1 C quantum) plus two quanta over the window span, so two coincident quantization
@@ -916,7 +921,7 @@ float autotune_target_limit_c(float baseline_c, float target_c, float max_temp_c
 float autotune_guard_setpoint_c(float raw_c, float headroom_c);
 /* A0a: slow-kiln phase budget / 3 (the stop threshold), the message abort, and the per-sample / per-tick checks. */
 float autotune_slow_kiln_threshold_s(void);
-void autotune_abort_slow_kiln_locked(float tau_s);
+void autotune_abort_slow_kiln_locked(float tau_s, bool fast_pole);
 bool autotune_slow_kiln_check_locked(void);   /* per recorded STEPPING sample; true = aborted */
 /* Lowest identify duty a STEP / target-mode tune accepts: below it a big kiln's slow mode is too weak against sensor
  * noise for the slow-kiln estimator to rule it out (docs/AUTOTUNE_ALL_ZONES_PLAN.md, A0a settle gate). */
@@ -929,7 +934,10 @@ void autotune_finalize_fit(void);
 void handle_probe_done_locked(void);
 void record_trace_sample(const float *raw_by_zone, const bool *ok_by_zone);
 bool step_settle_check_locked(void);
-float autotune_onset_slope_c_per_s(void);     /* A0b: 4 sigma onset threshold from the measured rest noise */
+float autotune_onset_slope_c_per_s(void);     /* A0b: onset threshold (4 sigma of the LS slope at the window used) */
+uint32_t autotune_onset_window_samples(void); /* A0b: onset LS window, grows with the measured noise */
+bool autotune_onset_detect_locked(void);      /* A0b: this sample is the response onset */
+uint32_t autotune_phase_budget_s(void);        /* min(run cap, 5 tau_est) once the not-slow latch has fired */
 bool autotune_settle_by_remaining_locked(void); /* A0b: settle by remaining rise (needs onset) */
 bool autotune_rest_ready_locked(void);         /* A0b: SETTLING may end (window resolves the drift limit) */
 void autotune_rest_measure_noise_locked(void); /* A0b: sets step_noise_sigma_c from the rest trace */

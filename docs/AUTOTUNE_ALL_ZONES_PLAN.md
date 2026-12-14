@@ -181,7 +181,7 @@ we know it is a large kiln and stop early?" Yes:
     too high and the run ends in "target overrun". That follows the spec; the run now ends before the reading passes the margin (worst coast peak +10.7 C over
     target + margin, fixed duty 1.0 on the fastest kiln; within the margin on the realistic chain) instead of 28-66 C
     over. The probe K is fixed by
-    the later packages (A0b / S2 as scheduled), not here.
+    S2, not A0b or here.
   - The provisional-fit `L_raw < -0.05 tau` stop arrived with A0b (below).
 
 **A0b, settle, slope and L fixes.**
@@ -218,13 +218,48 @@ we know it is a large kiln and stop early?" Yes:
 - Rested: the SETTLING phase records its samples into the trace; the check judges the LS drift over the whole rest trace
   against drift x tau_expected <= 2% of the expected rise (stored model K x duty and tau, else the run's probe K and
   budget/3/1.2, never under the minimum rise). SETTLING lasts at least the 180 s hold and is extended until the LS slope
-  sigma is at most limit/3 (noise from adjacent-sample differences, floored at the 0.1 C quantum), capped at a twelfth of
-  the phase budget (20 min); at the cap the point estimate is judged. Spread limit max(5 C, 10 sigma). Onset = 4 sigma of
-  the 6-sample LS slope plus two quanta over its span (sigma = the rest noise).
-- Not done in A0b: the probe K for target mode (the plan assigns it to "A0b / S2 as scheduled"; A0b's own bullet list does
-  not, so it is left for S2), the probe-ends-on-A0a-test and 3% K stability change, the fixed 15 min fast-path wait,
-  the relay cycle caps, trace decimation for tau over 6 h, and the min-rise (B) refusal (still 15% of span: only the
-  cross-zone spread limit was replaced).
+  sigma is at most limit/3, capped at a twelfth of the phase budget (20 min); at the cap the point estimate is judged.
+  Exceptions to the no-fixed-constants rule, recorded: the 180 s minimum is the pre-existing hold
+  (`AUTOTUNE_ENGINE_SETTLE_S`), kept because a rest window under three samples at the 10 s period cannot measure noise at
+  all; the budget/12 cap is the longest the operator is made to wait for a window that still cannot resolve the limit
+  (at which point the point estimate is judged, never silently passed).
+- Noise (review fix H1): sigma = median(|first difference|) / 0.6745 / sqrt(2) (a robust estimator: one 20 C glitch moves
+  two differences, not the median), floored at the 0.1 C quantum's own sigma. The rest trace is despiked before the drift
+  check (a sample more than max(8 sigma, 0.5 C) from the median of itself and its neighbours is replaced by that median).
+  The run is refused ("thermocouple too noisy") when 10 sigma exceeds HALF the smallest rise the run accepts (min rise,
+  15% of span): 10 sigma is the spread limit, the other half is the headroom the 2% settle test and the shape tests need.
+  Spread limit max(5 C, 10 sigma).
+- Onset: the statistic is the LS slope over a window of w samples and the threshold is 4 sigma of that same statistic plus two
+  quanta over the span; w grows with sigma (w >= (4 sqrt(12) x 3 sigma / alive_rise)^2, 6..60 samples: the noise term stays
+  under a third of the element-alive rise) and must be confirmed by the medians of the window's last and first three samples (a
+  glitch moves the slope, not the medians). Fallback for a sensor too noisy for any window: the last three samples all above the
+  baseline by min(element-alive rise, spread limit). The budget end with no onset refuses (fails closed, "could not
+  measure"). The slow-kiln messages say what was measured (the estimate, "fast pole, then a slow tail", or "not measurable"),
+  never the threshold.
+- Settle with a tail (review fix M1): a first-order fit of a two-pole trace reads a low K once the fast pole is done (a 30%
+  slow pole of 5 h: K 0.76 of true at 55 min). The tau the settle test trusts is max(tau_fit, tau_est of the A0a
+  estimator) for the 3 tau term, and the slope term is judged at the run cap (4 h: a tail slower than the run cap cannot be
+  identified by this run at all) on the slope's 1-sigma upper bound: remaining rise <= (slope + sigma_slope) x 4 h <= 2% of the
+  rise. A trace that cannot show that is not settled and is offered unsettled (Accept needs the ack) at the budget end, or is
+  stopped as slow by the A0a estimator. Consequence, measured: small kilns settle later (small_tau15 50 min, small_tau30 duty 1
+  113, small_tau60 204, size_20min_1z 103 after onset), and a noisy trace on a small rise (under about 150 C at 0.3 C noise)
+  stays unsettled. The 3 tau term is subsumed by the cap bound (the cap bound implies about 6 tau for every tau the budget
+  admits); it stays as the unit-level rule. The confirming heap fit runs on every 6th sample only (once a minute, after
+  the packed prefilter), not every sample under the lock; its 11.5 KB block is allocated and freed per confirm (holding it for the
+  whole phase would cost more RAM than a malloc a minute).
+- L_raw is judged only on a rise of at least 100 sigma (sigma of the trace tail, floored at the quantum sigma; 2.9 C at the
+  quantum): L_raw carries two crossing-time errors of about sigma tau / (0.37 rise) each, so below that the shape is noise (a 5-quanta
+  peer step is no longer refused as "not first order"). The provisional stop uses the same floor on top of the spread limit.
+- Phase budget (plan 1.3, review fix M3): min(run cap, 10 tau_est) once the not-slow latch has fired (before it the 4 h run cap
+  stands); the A0a budget refusal and the budget/3 stop are unchanged. Relay cycling timeout: after two closed cycles
+  k x the measured cycle period with k = 2 x `AUTOTUNE_RELAY_TARGET_CYCLES`, still under the 4 h cap that applies
+  before a period exists. The multiplier is 10, not the plan's 5: the settle test needs about 7 tau after onset, so 5 tau_est would end
+  every small kiln unsettled before its own test could pass. The relay approach cap (4 h, a reach-the-setpoint timeout, not a cycle count) is unchanged.
+- thermal_guard takes the 60 s dead-time floor from the leaf header `ident_floor.h` (no dependency on pid_autotune).
+- Left to S2 (explicitly, no A0b/S2 ambiguity): the probe K for target mode, the probe ending on the A0a tau test with the 3%
+  K stability change, and the fixed 15 min fast-path wait. Not done in A0b: trace decimation for tau over 6 h, and the
+  min-rise (B) refusal (still 15% of span: only the cross-zone spread limit was replaced). The Cohen-Coon tiny-L path was
+  not touched.
 
 A0 needs S1's presets plus the size generator (section 1.3). It changes today's firmware but not its
 persisted format.

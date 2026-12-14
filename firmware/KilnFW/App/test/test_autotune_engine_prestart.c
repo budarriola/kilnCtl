@@ -2043,7 +2043,7 @@ static void test_finalize_fit_persists_valid_cross_gain_cells(void)
     // Zone 0: a real, fittable cross-gain, K=0.5 (well inside
     // ZONE_COUPLING_COEFF_MAX) -- this is what must land in
     // coupling_coeff[0] of ZONE 0's row (the AFFECTED zone), not zone 1's.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 2: baseline never went valid -- autotune_finalize_fit()'s own
     // !s_at.zone_baseline_valid[j] check must skip it, same as a sensor
@@ -2100,8 +2100,8 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     s_at.step_settled = true;
     write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/40.0f,
-                                         /*dead_time_s=*/5.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
+    write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/40.0f,
+                                         /*dead_time_s=*/80.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     s_at.zone_baseline_valid[2] = false; // zone 2 not part of this run's fixture
     finalize_fit_then_flush_coupling();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "run 1 (zone 0 stepped) direct fit must succeed");
@@ -2128,8 +2128,8 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     s_at.step_settled = true;
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/90.0f,
-                                         /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/90.0f,
+                                         /*dead_time_s=*/160.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     s_at.zone_baseline_valid[2] = false;
     finalize_fit_then_flush_coupling();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "run 2 (zone 1 stepped) direct fit must succeed");
@@ -2151,9 +2151,7 @@ static void test_finalize_fit_persists_cross_gain_tau_dead_time_in_correct_orien
     TEST_CHECK(run2_tau > run1_tau,
               "cell [0][1] (fed the larger tau, 90s) must come out with a LARGER fitted tau_s than "
               "cell [1][0] (fed the smaller tau, 40s) -- a transpose bug would reverse this");
-    /* A0b: L is floored at 60 s, so both fed dead times (15 s and 5 s) land on the floor: no ordering is left to
-     * check on L. The tau ordering above is the orientation proof. */
-    TEST_CHECK(run2_dead_time >= run1_dead_time, "both cells carry a floored dead time, never a smaller one for the later run");
+    TEST_CHECK(run2_dead_time > run1_dead_time, "cell [0][1] (fed the larger L, 160 s vs 80 s, both over the 60 s floor: the order is real) must come out with a LARGER fitted dead_time_s");
 
     s_stub_thermo_count = 0;
 }
@@ -2179,7 +2177,7 @@ static void test_finalize_fit_does_not_persist_tau_dead_time_for_invalid_peer(vo
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 0: a valid peer fit, for contrast with zone 2's invalid one below.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/60.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/60.0f,
                                          /*dead_time_s=*/8.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     // Zone 2: baseline never went valid -- same invalidity autotune_finalize_fit()'s
     // existing !s_at.zone_baseline_valid[j] check must skip.
@@ -2230,7 +2228,7 @@ static void test_finalize_fit_routes_persist_through_flash_worker(void)
     // Two fittable peers (zone 0 and zone 2) so a per-cell submission count
     // (wrong) is distinguishable from a per-run submission count (right):
     // per-cell would read 2 here, per-run reads 1 regardless of cell count.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
     write_synthetic_fopdt_trace_for_zone(2, /*baseline_c=*/23.0f, /*k_gain_c_per_duty=*/0.7f, /*tau_s=*/160.0f,
                                          /*dead_time_s=*/16.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
@@ -2360,7 +2358,7 @@ static void test_finalize_fit_skips_coupling_persist_when_unsettled(void)
 
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/50.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
 
     finalize_fit_then_flush_coupling();
@@ -2404,7 +2402,7 @@ static void test_finalize_fit_skips_coupling_persist_when_extrapolation_did_not_
      * the extrapolation at its 2x cap: unconverged and tau-inconsistent, which is what this test isolates. */
     write_synthetic_fopdt_trace_for_zone(1, /*baseline_c=*/25.0f, /*k_gain_c_per_duty=*/100.0f, /*tau_s=*/200.0f,
                                          /*dead_time_s=*/0.0f, /*duty_step=*/1.0f, /*n_samples=*/12);
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f,
                                          /*n_samples=*/s_at.trace_count);
 
@@ -2492,7 +2490,7 @@ static void test_finalize_fit_persists_nothing_on_an_invalid_direct_fit(void)
     // Zone 0: would fit perfectly well on its own -- if this cell got
     // persisted anyway, that would prove the direct-fit guard is not
     // actually gating the whole function the way it's supposed to.
-    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/8.0f, /*tau_s=*/150.0f,
+    write_synthetic_fopdt_trace_for_zone(0, /*baseline_c=*/22.0f, /*k_gain_c_per_duty=*/0.5f, /*tau_s=*/150.0f,
                                          /*dead_time_s=*/15.0f, /*duty_step=*/1.0f, /*n_samples=*/60);
 
     finalize_fit_then_flush_coupling();
@@ -4480,7 +4478,7 @@ static void test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3t
     const float tau_s = 200.0f;
     const float dead_time_s = 20.0f;
     const float duty_step = 1.0f;
-    const uint16_t n_samples = 200; /* 2000s -- past dead_time + 3*tau (=620s) and the 600 s LS window (A0b) */
+    const uint16_t n_samples = 400; /* 4000 s: past 3 tau and the 600 s LS window, and the run-cap tail bound (A0b) */
     s_at.zone_baseline_c[0] = baseline_c;
     s_at.zone_baseline_valid[0] = true;
     s_at.step_duty = duty_step;
@@ -4509,6 +4507,18 @@ static void test_settle_detector_fires_on_a_clean_exponential_no_earlier_than_3t
                   "must not fire earlier than dead_time + 3*tau (620s) -- firing on a genuine "
                   "exponential before the response has actually decayed enough would be exactly the "
                   "original mid-transient-settle defect, just with a real trace instead of a ramp");
+        /* Pin the engine-level time to the 2% rule: the 600 s window slope of the exact exponential carried at the run cap
+         * (the tail bound) must be at most 2% of the rise. A 5% bound would fire about 0.9 tau (180 s) earlier; the 3 tau
+         * term alone (620 s) would fire 3000 s earlier. */
+        float t_2pct = -1.0f, t_5pct = -1.0f;
+        for (float t = 700.0f; t < 4000.0f && (t_2pct < 0.0f || t_5pct < 0.0f); t += 10.0f) {
+            const float sl = k_gain_c_per_duty * (expf(-(t - 600.0f - dead_time_s) / tau_s) - expf(-(t - dead_time_s) / tau_s)) / 600.0f;
+            if (t_5pct < 0.0f && sl * (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S <= 0.05f * k_gain_c_per_duty) t_5pct = t;
+            if (t_2pct < 0.0f && sl * (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S <= 0.02f * k_gain_c_per_duty) t_2pct = t;
+        }
+        TEST_CHECK(t_2pct > 0.0f && t_5pct > 0.0f && t_5pct < t_2pct - 100.0f, "sanity: the 5% and 2% bounds are 100+ s apart on this trace");
+        TEST_CHECK(fired_at_t_s >= t_2pct - 40.0f && fired_at_t_s <= t_2pct + 120.0f,
+                   "fires within [-40 s, +120 s] of the analytic 2% time (a 5% remaining bound fires about 180 s earlier)");
     }
 }
 
@@ -6603,8 +6613,8 @@ static void test_a0a_hold_and_budget_refusal_rules(void)
     s_at.step_onset_seen = true;
     s_at.slow_kiln.estimates = 30;
     s_at.slow_kiln.tau_est_s = 0.0f;
-    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && strstr(s_at.abort_reason, "time constant about 1.3 h") != NULL,
-               "budget end with tau_est 0 and no latch: refused, naming the threshold rather than 0 h");
+    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && strstr(s_at.abort_reason, "time constant not measurable") != NULL,
+               "budget end with tau_est 0 and no latch: refused, saying the constant could not be measured (not naming the threshold)");
 }
 
 static void test_a0a_tick_refuses_at_the_budget_end_on_a_slow_kiln(void)
@@ -6714,9 +6724,9 @@ static void test_a0a_small_presets_settle_through_the_tick_with_their_true_peak(
 {
     TEST_SECTION("A0a: small presets settle through the REAL tick, latch set, true peak slope kept, no budget refusal");
     static const struct { const char *name; float duty; float min_peak; int max_end_min; } k_cases[] = {
-        {"small_tau15", 1.0f, 1.5f, 120},      {"small_tau15", 0.5f, 0.8f, 120},   {"small_tau30", 1.0f, 0.8f, 150},
-        {"small_tau60", 1.0f, 0.4f, 180},      {"size_20min_1z", 1.0f, 0.6f, 150},
-        {"small_tau15_b20", 1.0f, 1.5f, 120},  {"small_tau30", 0.2f, 0.15f, 180},
+        {"small_tau15", 1.0f, 1.5f, 60},      {"small_tau15", 0.5f, 0.8f, 85},   {"small_tau30", 1.0f, 0.8f, 138},
+        {"small_tau60", 1.0f, 0.4f, 240},     {"size_20min_1z", 1.0f, 0.6f, 125}, /* observed + 20%, A0b review round */
+        {"small_tau15_b20", 1.0f, 1.5f, 60},  {"small_tau30", 0.2f, 0.15f, 225},
     };
     int ok_settled = 0, ok_latch = 0, ok_peak = 0, ok_time = 0, total = 0;
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
@@ -6925,29 +6935,223 @@ static void test_a0b_rest_window_extends_until_the_limit_is_resolved(void)
 
 static void test_a0b_onset_threshold_scales_with_the_measured_noise(void)
 {
-    TEST_SECTION("A0b: response onset = 4 sigma of the LS slope (sigma measured at rest) plus two quanta over the window");
+    TEST_SECTION("A0b: onset = 4 sigma of the LS slope at the window used; the window grows with the measured noise");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
     s_at.step_noise_sigma_c = 0.0f;
     const float quiet = autotune_onset_slope_c_per_s();
+    const uint32_t w_quiet = autotune_onset_window_samples();
     s_at.step_noise_sigma_c = 0.3f;
-    const float noisy = autotune_onset_slope_c_per_s();
+    const uint32_t w_mid = autotune_onset_window_samples();
+    s_at.step_noise_sigma_c = 1.5f;
+    const uint32_t w_noisy = autotune_onset_window_samples();
     TEST_CHECK(quiet > 0.004f && quiet < 0.009f, "quantum-level noise: just over two quanta per window (0.004), under the old 0.009");
-    TEST_CHECK(noisy > 3.0f * quiet, "0.3 C noise lifts the onset threshold several-fold (about 0.033 C/s)");
-    /* a 0.02 C/s ramp starting at sample 20: onset at quantum noise, none at 0.3 C noise */
-    for (int pass = 0; pass < 2; pass++) {
+    TEST_CHECK(w_quiet == 6u && w_mid >= 14u && w_mid <= 20u && w_noisy == 60u,
+               "the onset window is 6 samples at the quantum floor, about 17 at 0.3 C and capped at 60 at 1.5 C");
+    /* a 0.02 C/s ramp starting at sample 20 is an onset at every noise level (noise-free trace here); the verdict must
+     * not depend on a fixed 6-sample window */
+    for (int pass = 0; pass < 3; pass++) {
         memset(&s_at, 0, sizeof(s_at));
         s_at.zone_index = 0;
-        s_at.step_noise_sigma_c = pass == 0 ? 0.0f : 0.3f;
-        for (int i = 0; i < 60; i++) {
+        s_at.step_noise_sigma_c = (pass == 0) ? 0.0f : (pass == 1) ? 0.3f : 1.5f;
+        for (int i = 0; i < 120; i++) {
             const float v = 25.0f + ((i > 20) ? 0.2f * (float)(i - 20) : 0.0f);
             s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
             s_at.trace_count = (uint16_t)(i + 1);
             (void)step_settle_check_locked();
         }
-        TEST_CHECK(pass == 0 ? s_at.step_onset_seen : !s_at.step_onset_seen,
-                   pass == 0 ? "a 0.02 C/s ramp is an onset at quantum-level noise" : "...and is NOT an onset when the rest noise measured 0.3 C");
+        TEST_CHECK(s_at.step_onset_seen, "a 0.02 C/s ramp is an onset at every measured noise level");
     }
+    /* noise alone (sigma 0.3, 400 samples, no ramp) is never an onset */
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_noise_sigma_c = 0.3f;
+    uint32_t rng = 5u;
+    for (int i = 0; i < 400; i++) {
+        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + 0.3f * a0a_gauss(&rng)) * 10.0f);
+        s_at.trace_count = (uint16_t)(i + 1);
+        (void)step_settle_check_locked();
+    }
+    TEST_CHECK(!s_at.step_onset_seen, "0.3 C noise with no ramp is not an onset");
+}
+
+// ---- A0b review round: H1 (a glitch at rest must not disable onset and with it the slow-kiln stop), M1 (a slow tail
+// behind a settled-looking fast pole) ----
+
+// Rest window of 30 samples (noise + optional one-sample glitch) measured with the real rest-noise code, then the step
+// driven through the real tick on a sim preset. Returns the samples run; fills the measured sigma.
+static float s_h1_sigma_c = 0.0f;
+static int h1_run_preset(const char *name, float duty, uint32_t seed, float noise_c, float spike_c, int n_max)
+{
+    sim_kiln_cfg_t c;
+    if (!sim_kiln_preset_by_name(name, &c)) return -1;
+    c.sensor_noise_c = 0.0f;
+    static sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    a0a_start_run();
+    s_at.step_duty = duty;
+    const float base_c = sim_kiln_reading_c(&st, &c, 0);
+    s_at.zone_baseline_c[0] = base_c;
+    uint32_t rng = seed * 2654435761u + 12345u;
+    memset(s_at.zone_trace, 0, sizeof(s_at.zone_trace));
+    for (int i = 0; i < 30; i++) {
+        const float v = base_c + noise_c * a0a_gauss(&rng) + ((i == 12) ? spike_c : 0.0f);
+        s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
+    }
+    s_at.trace_count = 30;
+    autotune_rest_measure_noise_locked();
+    s_h1_sigma_c = s_at.step_noise_sigma_c;
+    s_at.trace_count = 0; /* the trace restarts at the step, as the engine does */
+    float d[SIM_KILN_MAX_ZONES] = {0};
+    d[0] = duty;
+    for (int n = 1; n <= n_max; n++) {
+        sim_kiln_step(&st, &c, d, 5.0f);
+        sim_kiln_step(&st, &c, d, 5.0f);
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        if (s_at.state != AUTOTUNE_ENGINE_STEPPING) {
+            xSemaphoreGive(s_at.lock);
+            return n - 1;
+        }
+        s_at.last_sample_tick = 1;
+        s_stub_ch0_temp_c = sim_kiln_reading_c(&st, &c, 0) + noise_c * a0a_gauss(&rng);
+        autotune_engine_tick_locked();
+        xSemaphoreGive(s_at.lock);
+    }
+    return n_max;
+}
+
+static void test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop(void)
+{
+    TEST_SECTION("A0b H1: one 5/10/20 C glitch in the rest window leaves sigma, onset and the slow-kiln stop intact (big presets, duty 0.3 and 0.5)");
+    static const struct { const char *name; float duty; } k_cases[] = {
+        {"big_coupling_vstrong", 0.5f}, {"big_coupling_vstrong", 0.3f}, {"big_load_3x", 0.5f}, {"big_load_3x", 0.3f},
+        {"big_rad60", 0.5f},            {"big_rad60", 0.3f},            {"big_uneven_power70", 0.5f},
+        {"big_uneven_power70", 0.3f},
+    };
+    static const float k_spike[4] = {0.0f, 5.0f, 10.0f, 20.0f};
+    s_a0a_noise_c = 0.3f;
+    int total = 0, onset_ok = 0, slow = 0, sigma_ok = 0, settled = 0;
+    for (int si = 0; si < 4; si++) {
+        int row_onset = 0, row_slow = 0, row_n = 0;
+        float sig_max = 0.0f;
+        for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
+            (void)h1_run_preset(k_cases[i].name, k_cases[i].duty, 1u, 0.3f, k_spike[si], 1440);
+            const bool is_slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                                 strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL;
+            total++; row_n++;
+            onset_ok += s_at.step_onset_seen ? 1 : 0;
+            row_onset += s_at.step_onset_seen ? 1 : 0;
+            slow += is_slow ? 1 : 0;
+            row_slow += is_slow ? 1 : 0;
+            sigma_ok += (s_h1_sigma_c < 0.5f) ? 1 : 0;
+            if (s_h1_sigma_c > sig_max) sig_max = s_h1_sigma_c;
+            settled += (s_at.step_settled || s_at.model.settled) ? 1 : 0;
+        }
+        printf("  [A0b H1] glitch %4.0f C: rest sigma max %.3f C, onset seen %d/%d, slow-kiln stop %d/%d\n",
+               (double)k_spike[si], (double)sig_max, row_onset, row_n, row_slow, row_n);
+    }
+    TEST_CHECK(sigma_ok == total, "the rest sigma stays under 0.5 C whatever the glitch (a mean/variance estimator read 1.9 C at 20 C)");
+    TEST_CHECK(onset_ok == total, "onset is seen on every big-preset run, glitch or not");
+    TEST_CHECK(slow == total, "every run ends with the slow-kiln stop (the kiln is never heated for the whole phase)");
+    TEST_CHECK(settled == 0, "none ends settled");
+}
+
+static void test_a0b_h1_noisy_tc_is_refused_and_the_onset_has_a_fallback(void)
+{
+    TEST_SECTION("A0b H1: a TC too noisy to identify is refused at start; the onset has a cumulative-rise fallback; no onset at the budget end fails closed");
+    start_settling_run(/*max_temp_c=*/300.0f, /*step_duty=*/1.0f);
+    float raw[MAX31856_CHANNEL_COUNT] = {0};
+    bool ok[MAX31856_CHANNEL_COUNT] = {false};
+    ok[0] = true;
+    raw[0] = 25.0f;
+    char why[96] = "";
+    s_at.trace_count = 0;
+    s_at.step_noise_sigma_c = 0.3f;
+    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "0.3 C noise on a 300 C ceiling (min rise 41 C) is fine");
+    s_at.step_noise_sigma_c = 2.0f; /* 10 sigma = 20 C, under half of 41 C */
+    TEST_CHECK(check_thermal_readiness_locked(raw, ok, why, sizeof(why)), "2 C noise: 10 sigma is under half the minimum rise");
+    s_at.step_noise_sigma_c = 2.2f; /* 22 C over half of 41.25 C */
+    TEST_CHECK(!check_thermal_readiness_locked(raw, ok, why, sizeof(why)) && strstr(why, "too noisy") != NULL,
+               "2.2 C noise: 10 sigma exceeds half the minimum rise: refused 'thermocouple too noisy'");
+
+    /* fallback: sigma 3 C makes every window blind (60 samples cannot resolve a slope), a 0.1 C/s ramp is still an onset */
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_noise_sigma_c = 3.0f;
+    s_at.zone_baseline_valid[0] = true;
+    s_at.zone_baseline_c[0] = 25.0f;
+    for (int i = 0; i < 60; i++) {
+        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + ((i > 5) ? 1.0f * (float)(i - 5) : 0.0f)) * 10.0f);
+        s_at.trace_count = (uint16_t)(i + 1);
+        (void)step_settle_check_locked();
+    }
+    TEST_CHECK(s_at.step_onset_seen && s_at.step_onset_trace_count < 20u,
+               "very noisy sensor: the cumulative-rise fallback (last three samples above baseline + 3 C) latches onset on a real ramp");
+    /* ...and a lone 20 C glitch is no onset through either path */
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    s_at.step_noise_sigma_c = 0.1f;
+    s_at.zone_baseline_valid[0] = true;
+    s_at.zone_baseline_c[0] = 25.0f;
+    for (int i = 0; i < 80; i++) {
+        s_at.zone_trace[0][i] = (int16_t)lroundf((25.0f + ((i == 40) ? 20.0f : 0.0f)) * 10.0f);
+        s_at.trace_count = (uint16_t)(i + 1);
+        (void)step_settle_check_locked();
+    }
+    TEST_CHECK(!s_at.step_onset_seen, "a one-sample 20 C glitch is not an onset");
+
+    /* no onset at the budget end: refuse, never fit */
+    a0a_start_run();
+    s_at.step_onset_seen = false;
+    TEST_CHECK(autotune_slow_kiln_budget_refuse_locked() && s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                   strstr(s_at.abort_reason, "kiln too slow for a one-zone test") != NULL,
+               "budget end with no onset ever seen: refused (fail closed), not fitted");
+}
+
+// A two-pole kiln: a fast pole carrying (1 - a) of the rise and a slow pole carrying a. The first-order settle must
+// not call a fit taken while the slow pole is still climbing settled.
+static float s_two_a = 0.3f, s_two_tf = 600.0f, s_two_ts = 18000.0f, s_two_r = 400.0f;
+static uint32_t s_two_rng = 1u;
+static float two_pole_temp(int n)
+{
+    const float t = (float)(n * 10) - 60.0f; /* 60 s of dead time */
+    const float y = (t > 0.0f) ? s_two_r * ((1.0f - s_two_a) * (1.0f - expf(-t / s_two_tf)) +
+                                            s_two_a * (1.0f - expf(-t / s_two_ts))) : 0.0f;
+    return 25.0f + y + 0.3f * a0a_gauss(&s_two_rng);
+}
+
+static void test_a0b_m1_a_two_pole_kiln_is_never_settled_with_a_low_gain(void)
+{
+    TEST_SECTION("A0b M1: 600 s main pole plus a 5 h slow pole at 30/20/10%: stays open, stops as slow, or is offered unsettled; never settled with K under 0.95 of true");
+    static const float k_a[3] = {0.3f, 0.2f, 0.1f};
+    static const float k_ts[2] = {18000.0f, 7200.0f};
+    int bad = 0, total = 0;
+    for (int ai = 0; ai < 3; ai++) {
+        for (int ti = 0; ti < 2; ti++) {
+            for (uint32_t seed = 1; seed <= 3; seed++) {
+                s_two_a = k_a[ai];
+                s_two_ts = k_ts[ti];
+                s_two_rng = seed * 2654435761u + 5u;
+                a0a_start_run();
+                s_at.step_duty = 1.0f;
+                s_at.step_noise_sigma_c = 0.3f;
+                s_at.zone_baseline_c[0] = 25.0f;
+                const int n = a0a_tick_run(two_pole_temp, 1440);
+                const bool slow = s_at.state == AUTOTUNE_ENGINE_ABORTED &&
+                                  strstr(s_at.abort_reason, "kiln too slow") != NULL;
+                if (s_at.state == AUTOTUNE_ENGINE_STEPPING) autotune_finalize_fit(); /* the budget-end fit */
+                const bool done = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.model.valid;
+                const float kr = done ? s_at.model.k_gain_c_per_duty / s_two_r : 0.0f;
+                const bool settled = done && s_at.model.settled;
+                total++;
+                if (settled && kr < 0.95f) bad++;
+                printf("  [A0b M1] a %.1f tau_slow %.0f seed %u: %s, end %d min, K/true %.3f, %s\n", (double)s_two_a,
+                       (double)s_two_ts, (unsigned)seed, slow ? "stopped as slow" : done ? (settled ? "SETTLED" : "offered unsettled") : "refused",
+                       n / 6, (double)kr, s_at.abort_reason);
+            }
+        }
+    }
+    TEST_CHECK(total == 18 && bad == 0, "no two-pole case ends settled with K under 0.95 of the true gain");
 }
 
 static void test_a0b_rest_noise_is_measured_from_adjacent_differences(void)
@@ -6956,16 +7160,66 @@ static void test_a0b_rest_noise_is_measured_from_adjacent_differences(void)
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
     uint32_t rng = 99u;
-    s_at.trace_count = 60;
-    for (int i = 0; i < 60; i++) {
+    s_at.trace_count = 600;
+    for (int i = 0; i < 600; i++) {
         const float v = 30.0f - 0.004f * (float)i * 10.0f + 0.3f * a0a_gauss(&rng); /* 0.004 C/s drift plus 0.3 C noise */
         s_at.zone_trace[0][i] = (int16_t)lroundf(v * 10.0f);
     }
     autotune_rest_measure_noise_locked();
-    TEST_CHECK(s_at.step_noise_sigma_c > 0.2f && s_at.step_noise_sigma_c < 0.4f, "sigma about 0.3 C (not inflated by the drift)");
-    for (int i = 0; i < 60; i++) s_at.zone_trace[0][i] = 300;
+    TEST_CHECK(s_at.step_noise_sigma_c > 0.27f && s_at.step_noise_sigma_c < 0.33f, "sigma about 0.3 C within 10% over 600 samples (a /sqrt(2) slip reads 0.42, a mean-square estimator reads the drift)");
+    /* a 20 C glitch every 100 samples (6 of 600) does not move the robust estimate */
+    for (int i = 50; i < 600; i += 100) s_at.zone_trace[0][i] = (int16_t)(s_at.zone_trace[0][i] + 200);
+    autotune_rest_measure_noise_locked();
+    TEST_CHECK(s_at.step_noise_sigma_c < 0.33f, "...and six 20 C glitches in the window leave it under 0.33 C");
+    for (int i = 0; i < 600; i++) s_at.zone_trace[0][i] = 300;
     autotune_rest_measure_noise_locked();
     TEST_CHECK(s_at.step_noise_sigma_c > 0.025f && s_at.step_noise_sigma_c < 0.035f, "a dead flat trace reads the 0.1 C quantum's own sigma (0.029)");
+}
+
+// ---- A0b review round: layering, the phase budget, the relay timeout, the slow-kiln messages ----
+static void test_a0b_review_layering_budget_relay_and_messages(void)
+{
+    TEST_SECTION("A0b review: thermal_guard does not include pid_autotune; phase budget min(cap, k tau_est); relay timeout k x Tu; messages say what was measured");
+    {
+        static const char *const cand[] = {"../drivers/control/thermal_guard.c", "App/drivers/control/thermal_guard.c",
+                                           "firmware/KilnFW/App/drivers/control/thermal_guard.c"};
+        char *tg = test_read_source_anchored(__FILE__, "../drivers/control/thermal_guard.c", cand, sizeof(cand) / sizeof(cand[0]));
+        TEST_CHECK(tg != NULL, "thermal_guard.c is readable for the layering scan");
+        if (tg) {
+            TEST_CHECK(strstr(tg, "#include \"pid_autotune.h\"") == NULL,
+                       "thermal_guard.c does not include pid_autotune.h (the dead-time floor lives in the leaf header ident_floor.h)");
+            TEST_CHECK(strstr(tg, "#include \"ident_floor.h\"") != NULL, "...it takes the floor from ident_floor.h");
+            free(tg);
+        }
+    }
+    /* phase budget */
+    a0a_start_run();
+    TEST_CHECK(autotune_phase_budget_s() == AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S, "no latch: the run cap");
+    s_at.slow_kiln.not_slow = 1;
+    s_at.slow_kiln.tau_est_s = 300.0f;
+    TEST_CHECK(autotune_phase_budget_s() == 3000u, "latched with tau_est 300 s: 10 tau_est = 3000 s");
+    s_at.slow_kiln.tau_est_s = 3000.0f;
+    TEST_CHECK(autotune_phase_budget_s() == AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S, "latched with tau_est 3000 s: 10 tau_est is over the cap, the cap stands");
+    /* relay timeout: k x the measured cycle period once two cycles are closed */
+    memset(&s_at, 0, sizeof(s_at));
+    TEST_CHECK(autotune_relay_cycle_timeout_s() == (float)AUTOTUNE_RELAY_CYCLE_MAX_S, "no closed cycle: the 4 h cap");
+    s_at.relay_cycles_closed = 3;
+    s_at.relay_cyc_end_s[2] = 900.0f; /* three cycles closed by t = 900 s: Tu = 300 s */
+    TEST_CHECK_NEAR(autotune_relay_cycle_timeout_s(), (double)AUTOTUNE_RELAY_TIMEOUT_TU_FACTOR * 300.0, 1e-3,
+                    "three closed cycles by 900 s: timeout = k x 300 s");
+    s_at.relay_cyc_end_s[2] = 40000.0f; /* a 4 h-ish period: k x Tu is past the cap */
+    TEST_CHECK(autotune_relay_cycle_timeout_s() == (float)AUTOTUNE_RELAY_CYCLE_MAX_S, "...and never beyond the cap");
+    /* messages */
+    a0a_start_run();
+    autotune_abort_slow_kiln_locked(0.0f, false);
+    TEST_CHECK(strstr(s_at.abort_reason, "not measurable") != NULL && strstr(s_at.abort_reason, "1.3") == NULL,
+               "no estimate: 'time constant not measurable', no threshold named");
+    a0a_start_run();
+    autotune_abort_slow_kiln_locked(2000.0f, false);
+    TEST_CHECK(strstr(s_at.abort_reason, "time constant about 0.6 h") != NULL, "a small estimate is reported as measured (0.6 h), not clamped up to the threshold");
+    a0a_start_run();
+    autotune_abort_slow_kiln_locked(900.0f, true);
+    TEST_CHECK(strstr(s_at.abort_reason, "fast pole, then a slow tail") != NULL, "the L_raw stop names the shape it measured");
 }
 
 static void test_a0b_provisional_l_raw_stop(void)
@@ -8845,6 +9099,10 @@ void run_test_autotune_engine_prestart(void)
     test_a0b_rest_window_extends_until_the_limit_is_resolved();
     test_a0b_onset_threshold_scales_with_the_measured_noise();
     test_a0b_rest_noise_is_measured_from_adjacent_differences();
+    test_a0b_h1_a_glitch_at_rest_keeps_onset_and_the_slow_kiln_stop();
+    test_a0b_h1_noisy_tc_is_refused_and_the_onset_has_a_fallback();
+    test_a0b_m1_a_two_pole_kiln_is_never_settled_with_a_low_gain();
+    test_a0b_review_layering_budget_relay_and_messages();
     test_a0b_provisional_l_raw_stop();
     test_a0b_finalize_refuses_a_tau_over_budget_over_3();
     test_a0a_step_duty_floor_is_refused_at_start();

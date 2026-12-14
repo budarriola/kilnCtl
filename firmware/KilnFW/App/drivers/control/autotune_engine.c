@@ -95,6 +95,19 @@ static float relay_trace_clock_s(TickType_t now)
     return (float)s_at.trace_count * (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S + (float)at_ticks_to_s(now - s_at.last_sample_tick);
 }
 
+/* Relay cycling timeout (plan 1.3): k x the measured cycle period, not a fixed 4 h. After two closed cycles the period
+ * is the mean cycle length so far; the run is cut at k = 2 x TARGET_CYCLES periods (twice the time the target count
+ * needs), still never past AUTOTUNE_RELAY_CYCLE_MAX_S, which stays the cap before a period can be measured. */
+static float autotune_relay_cycle_timeout_s(void)
+{
+    if (s_at.relay_cycles_closed < 2u) return (float)AUTOTUNE_RELAY_CYCLE_MAX_S;
+    const unsigned last = (unsigned)((s_at.relay_cycles_closed - 1u) % 4u);
+    const float tu = s_at.relay_cyc_end_s[last] / (float)s_at.relay_cycles_closed;
+    const float t = (float)AUTOTUNE_RELAY_TIMEOUT_TU_FACTOR * tu;
+    return (tu > 0.0f && t < (float)AUTOTUNE_RELAY_CYCLE_MAX_S) ? t : (float)AUTOTUNE_RELAY_CYCLE_MAX_S;
+}
+
+
 static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lock_snap)
 {
     TickType_t now = xTaskGetTickCount();
@@ -734,7 +747,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * transition, so nothing from the probe phase leaks into the real
          * fit's own settle detection. */
         bool probing = s_at.target_mode && s_at.probe_phase;
-        uint32_t phase_budget_s = probing ? AUTOTUNE_ENGINE_PROBE_DURATION_S : AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S;
+        uint32_t phase_budget_s = probing ? AUTOTUNE_ENGINE_PROBE_DURATION_S : autotune_phase_budget_s();
         if (s_at.elapsed_s >= phase_budget_s) {
             if (probing) {
                 handle_probe_done_locked();
@@ -890,7 +903,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * sampling is the 4h budget by another name) -- fit. */
         if (s_at.relay_cycles_seen >= AUTOTUNE_RELAY_TARGET_CYCLES ||
             s_at.trace_count >= AUTOTUNE_ENGINE_MAX_SAMPLES ||
-            s_at.elapsed_s >= AUTOTUNE_RELAY_CYCLE_MAX_S) {
+            s_at.elapsed_s >= AUTOTUNE_RELAY_CYCLE_MAX_S ||
+            relay_trace_clock_s(now) >= autotune_relay_cycle_timeout_s()) {
             /* On budget expiry this still attempts the fit rather than
              * aborting outright, exactly as the step path does: the fit is
              * the thing that decides whether the data is usable, and
