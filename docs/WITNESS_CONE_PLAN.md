@@ -286,7 +286,7 @@ contradictory observation) and the new dT is the **midpoint** of the intersectio
 (keep `d0` if inside, else the nearest edge, WP2e 37), which biased 6-11 C toward "no change". Against the
 offset in use `d0`: a midpoint above it lengthens, below it shortens, equal changes nothing. A half-open
 intersection has no midpoint and keeps the least-correction rule (`d0` when inside, else the finite end)
-(**pending coordinator**: the spec says only "midpoint"). An all-Upright interval wholly beyond 50 C is
+(coordinator decision, reading 46). An all-Upright interval wholly beyond 50 C is
 `implausible` before the look-again answer (decision 50).
 
 The new dT becomes the set's offset in use. dT is always the **total** offset from the raw TC
@@ -352,10 +352,12 @@ side, WP3 stops and reports (sec 10).
     for cone 7, 0.845 / 0.861 for cones 1 / 2; the range over cones 018 to 13 is 0.13 (cone 06) to 0.86 (cone 2). Room for
     extra hold is the tightest for cones 1/2, 012, 8, 10, 11 and 6 (3-5 min) and the largest for the cones 06 to 04 (13-31 min). The guard cone state "Down" (F >= 1, sec 3.2) and eligibility (decision 18) are unchanged;
   - Decision 47: a capping zone **without a set** uses the **median** of the observed sets' offsets (zones ok;
-    two sets: their mean, **pending coordinator**) as its guard-cone dT, not the bare TC; none observed: bare TC. Hold solve and trim guard paths.
-  - Decision 49: when `r_cap` is below the hold the firing has and `r_need` is above it, a re-observation may **withdraw
-    witness-added minutes**: new dwell = max(scheduled hold, min(current dwell, cap)); the scheduled hold is the
-    current dwell less the minutes added so far (120 less the headroom); never below it;
+    two sets: their mean; a set observed only all-Upright is not observed) as its guard-cone dT, not the bare TC; none observed: bare TC. Hold solve and trim guard paths.
+  - Decision 49: whenever witness-added minutes exist (dwell above the **scheduled hold**, an explicit input
+    `scheduled_dwell_min` that the executor record owns; unset or <= 0 never withdraws) and `r_cap < r_now`, a re-observation
+    **withdraws** them: the new dwell is at most max(scheduled hold, min(current dwell, floor(elapsed + r_cap))), a ceiling
+    applied after the normal path whatever `r_need` is, so observe_all, trim-first and the half-hold limit cannot keep added
+    minutes over the cap; never below the scheduled hold;
   - lengthening (`r_need > r_now`): `r = min(r_need, max(r_cap, r_now), r_now + 60, r_now +
     headroom)`; the cap limits added time only, it never cuts the scheduled hold;
   - shortening (`r_need < r_now`): only when every driving set is ahead (its own smallest `r` is
@@ -974,7 +976,7 @@ WP9.
 | **WP5c Profile v5 outward** | export/import, backup profiles section, PcTools `profiles.py`, `profile_edit_http_client.py`, `profile_live_http_client.py` and their pytest | WP5a | 9.2 outward codecs; PcTools pytest |
 | **WP6a Per-zone setpoint: control** | `trim_applied_c` and slew, resolver, PID/FF, coupled solve with a per-zone setpoint array, own-setpoint neighbour term; `target_c` audit list committed | WP5a | 9.2 executor control items; zero trims bit-identical; negtests 6a; size and stack budgets |
 | **WP6b Per-zone setpoint: consumers** | arrival and `target_reached`, too-hot restart, finish-short, guard 1, firing stats, adaptive tune, status/zone card setpoint, link own setpoint; Pico S2 host test | WP6a | 9.2 remaining executor items and link; negtests 6b |
-| **WP7 Executor record, JSON, events** | witness record and executor API (sec 7), `hot_start` at run start, `s_exec.witness_seg` and credit suppression, 300 s duty mean, snapshot, `witness` JSON (`dashboard_json.c`), event codes 7-9 and decoder | WP2a-d, WP3, WP6b | 9.2 credit; 9.5 JSON and events; negtests 7 |
+| **WP7 Executor record, JSON, events** | witness record and executor API (sec 7), per-observation intervals for `witness_infer_firing`, `scheduled_dwell_min` (decision 49), `hot_start` at run start, `s_exec.witness_seg` and credit suppression, 300 s duty mean, snapshot, `witness` JSON (`dashboard_json.c`), event codes 7-9 and decoder | WP2a-d, WP3, WP6b | 9.2 credit; 9.5 JSON and events; negtests 7 |
 | **WP8 Learned-offset store** | `witness_offsets_store.c/.h`, invalidation hook, factory-reset list, backup export/import | WP2b, WP7 | 9.5 store and backup; negtests 8 |
 | **WP9 HTTP route** | `profiles_live_witness_http.c` (all actions on the WP4 core), shared `LIVE_GEN_STALE_MSG`, route tier row | WP4, WP5b, WP8 | 9.2 route; URI cap and tier checks; negtests 9 |
 | **WP10 Web UI** | icon, dialog, sentences, plans, confirms, look-again time, hot-start "?", stale clear, end-prompt line, zone-card trims, read-only trims with Clear on the live-edit page and profile view; `test_main_witness.js`, `test_live_profile_page.js` | WP9 | 9.4 and UI checks; headless web sweep at 360 and 480 px with 1 and 3 sets, no clipping under the graph; negtest 10 |
@@ -1043,7 +1045,7 @@ Owner decisions 2026-12-14 (WP2f):
 
 46. (owner 2026-12-14, D1) Offset inference: intersect the widened intervals of all of the firing's non-look-again observations of a set, take the midpoint; replaces the edge rule (37). Empty intersection is a contradiction. 47. (owner 2026-12-14, D2) Setless zones cap at the median of the observed sets' offsets (none: bare TC). 48. (owner 2026-12-14, D3) Learning target is the midpoint of the intersection, still soft-step and hard-limit bounded. 49. (owner 2026-12-14, D4) A re-observation may withdraw witness-added minutes: new dwell = max(scheduled hold, min(current dwell, new cap)).
 
-WP2g technical readings (2026-12-14): 50. An all-Upright observation whose interval lies wholly beyond 50 C is refused as implausible before the look-again return. 51. In `witness_trim.c` `hold_meets`, a shortfall under the 3 min deadband counts as meeting (no +10 C Trim + hold for a 1.3 min shortfall). Open design choices, **pending coordinator**: half-open interval keeps least-correction; an even median is the mean of the two middle values; the median counts only observed, ok-zone sets; the scheduled hold for decision 49 is derived from the headroom (no new input).
+WP2g technical readings (2026-12-14): 50. An all-Upright observation whose interval lies wholly beyond 50 C is refused as implausible before the look-again return. 51. In `witness_trim.c` `hold_meets`, a shortfall under the 3 min deadband counts as meeting (no +10 C Trim + hold for a 1.3 min shortfall). Reading of 51 (coordinator): the deadband tolerance applies only when the shortfall is purely the deadband (`!changed` and `r_need - r_now` under 3 min); a guard-cap cut stays "not meeting" (36). Readings 46-49, decided by the coordinator: (1) a half-open intersection keeps least-correction (d0 / L_z0 when inside, else the finite end); (2) an even-count median is the mean of the two middle values; (3) only observed sets in ok zones count, and a set observed only all-Upright (look-again) is not observed; (4) the scheduled hold is an explicit input; (5) the withdrawal runs before observe_all / trim-first and is cap-driven; (6) P1 keeps LENGTHEN and `dt_new = lo` on the refusal, `learn_target` NaN. WP7 notes: record the interval of every non-look-again observation and call `witness_infer_firing`; own `scheduled_dwell_min`; a recommended Trim keeps the dwell by definition, so witness-added minutes over the cap stay under a Trim plan (4.8).
 
 Former open question, now decided as decision 15:
 

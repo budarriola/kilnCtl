@@ -169,8 +169,10 @@ static bool hold_meets(const ctx_t *c, const witness_hold_out_t *h)
 {
     if (!h->ok || h->note == WITNESS_NOTE_NO_DRIVER) return false;
     const int nf = h->changed ? h->new_dwell_min : c->in->solve.dwell_min_old;
-    // Decision 51: a shortfall under the deadband counts as meeting (the solve leaves such a hold unchanged).
-    return (double)nf - h->elapsed_min >= h->r_need - (double)WITNESS_DEADBAND_MIN - EPS;
+    if ((double)nf - h->elapsed_min >= h->r_need - EPS) return true;
+    // Decision 51 (reading): a shortfall that is purely the deadband (the solve left the hold unchanged because the
+    // needed change is under it) meets. A guard-cap cut keeps "not meeting" (decision 36).
+    return !h->changed && h->limited_by != WITNESS_LIM_GUARD_CAP && h->r_need - h->r_now < (double)WITNESS_DEADBAND_MIN;
 }
 
 // Trim plan: smallest raise per driving zone behind, trim reduction for driving zones ahead with a positive

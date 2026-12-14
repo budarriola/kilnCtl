@@ -234,8 +234,8 @@ void witness_infer_firing(const witness_cone_fit_t fit[WITNESS_SET_CONES], const
                           const double *prev_lo, const double *prev_hi, int n_prev, double d0, double l_z0,
                           witness_inference_t *out);
 
-// Learning target of one interval [lo, hi] (sec 4.3/7.1): l_z0 when inside it, else the midpoint of a two-sided
-// interval, the finite end of a half-open one. witness_infer's learn_target and
+// Learning target of one interval [lo, hi] (sec 4.3/7.1, decision 48): the midpoint of a two-sided interval; a
+// half-open one has no midpoint: l_z0 when inside it, else the finite end. witness_infer's learn_target and
 // witness_learn_target_from_intervals both use it, so one interval gives the same result either way.
 double witness_learn_target_interval(double lo, double hi, double l_z0);
 
@@ -318,6 +318,8 @@ typedef struct {
     bool dwelling;
     float segment_elapsed_s;   // counts during the ramp too: used only while dwelling in the peak
     int headroom_min;          // 120 - added so far (>= 0)
+    int scheduled_dwell_min;   // decision 49: the profile's scheduled peak hold (the executor record owns it, WP7). <= 0 or
+                               // unset (zero-initialised): no withdrawal of witness-added minutes (fail closed)
     bool shorten_trim_first;   // WP2c: a driving set that is ahead sits beside a positive trim: no shortening here
 } witness_solve_in_t;
 
@@ -364,7 +366,9 @@ double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i);
 
 // The rule of sec 4.4, whole. Driving sets: observed this firing, or only the pinned one. Capping zones:
 // zone_ok and (relay_driving or has_set); the guard cone is forecast at the set's offset in use when observed,
-// min(L_z, 0) when its set is unobserved, 0 with no set. Fills *out always.
+// min(L_z, 0) when its set is unobserved, the MEDIAN of the observed sets' offsets with no set (decision 47). Decision
+// 49: when the dwell is above in->scheduled_dwell_min (witness-added minutes) and the guard cap is below the remaining
+// hold, the new dwell never exceeds max(scheduled, min(dwell, cap)), whatever r_need says. Fills *out always.
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
 
 // ---- WP2a: diff check (sec 4.5) ----

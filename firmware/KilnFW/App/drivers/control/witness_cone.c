@@ -536,6 +536,7 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
             out->status = WITNESS_INF_IMPLAUSIBLE;
             out->action = WITNESS_ACT_LENGTHEN;
             out->dt_new = lo;
+            out->learn_target = NAN; // a refusal never learns
             return;
         }
         // C4: all Upright gives only a lower bound: look again nearer the top, no correction, no learning.
@@ -677,14 +678,15 @@ static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
     return z->has_set && z->observed && z->zone_ok && (!any_pinned || z->pinned);
 }
 
-// Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is
-// unobserved (the learned offset never loosens a cap), 0 (bare TC) with no set. Pinning never relaxes a cap.
 static int cmp_dbl(const void *a, const void *b)
 {
     const double x = *(const double *)a, y = *(const double *)b;
     return (x > y) - (x < y);
 }
 
+// Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is unobserved (the
+// learned offset never loosens a cap), and for a zone without a set the median of the observed sets' offsets
+// (decision 47), bare TC when none. Pinning never relaxes a cap.
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i)
 {
     const witness_zone_in_t *z = &zones[i];
@@ -778,21 +780,16 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     double r = r_now;
     witness_limited_by_t by = WITNESS_LIM_NONE;
     witness_action_t act = WITNESS_ACT_NONE;
-    // Decision 49: a re-observation whose guard cap now binds (below the hold the firing has) withdraws witness-added
-    // minutes: new dwell = max(scheduled hold, min(current dwell, cap)). The scheduled hold is the current one less
-    // the minutes added so far (WITNESS_FIRING_ADD_MAX_MIN less the headroom).
-    const int added_so_far = imax(0, WITNESS_FIRING_ADD_MAX_MIN - imax(0, in->headroom_min));
-    int withdraw_n = -1;
-    if (added_so_far > 0 && isfinite(r_cap) && r_cap < r_now && r_need > r_cap) {
-        const int capn = (int)floor(elapsed + r_cap + 1e-9);
-        const int w = imax(old - added_so_far, imin(old, capn));
-        if (w < old) withdraw_n = w;
+    // Decision 49: whenever witness-added minutes exist (dwell above the explicit scheduled hold) and the guard cap
+    // is below the remaining hold, the new dwell is at most max(scheduled hold, min(dwell, cap)), whatever r_need is
+    // and whichever branch below runs (a ceiling after the normal path). scheduled_dwell_min <= 0 (unset) or above
+    // the dwell: no withdrawal (fail closed).
+    int wceil = -1;
+    if (in->scheduled_dwell_min > 0 && old > in->scheduled_dwell_min && isfinite(r_cap) && r_cap < r_now) {
+        const int w = imax(in->scheduled_dwell_min, imin(old, (int)floor(elapsed + r_cap + 1e-9)));
+        if (w < old) wceil = w;
     }
-    if (withdraw_n >= 0) {
-        act = WITNESS_ACT_SHORTEN;
-        r = (double)withdraw_n - elapsed;
-        by = WITNESS_LIM_GUARD_CAP;
-    } else if (r_need > r_now) {
+    if (r_need > r_now) {
         // Lengthening: the cap limits added time only, never the scheduled hold.
         act = WITNESS_ACT_LENGTHEN;
         r = r_need;
@@ -812,21 +809,18 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
             placed++;
             if (!z->observed) all_observed = false;
         }
-        if (placed > 1 && !any_pinned && !all_observed) {
-            out->note = WITNESS_NOTE_OBSERVE_ALL;
+        const bool hold_observe = placed > 1 && !any_pinned && !all_observed;
+        if (hold_observe || in->shorten_trim_first) {
+            out->note = hold_observe ? WITNESS_NOTE_OBSERVE_ALL : WITNESS_NOTE_TRIM_FIRST;
             out->r = r_now;
-            return;
+            if (wceil < 0) return; // nothing to withdraw: the hold stays
+        } else {
+            act = WITNESS_ACT_SHORTEN;
+            r = r_need;
+            const double half = r_now * WITNESS_SHORTEN_MAX_FRAC;
+            if (half > r) { r = half; by = WITNESS_LIM_HALF; }
+            if (r_now - WITNESS_CORR_MAX_MIN > r) { r = r_now - WITNESS_CORR_MAX_MIN; by = WITNESS_LIM_CORR_60; }
         }
-        if (in->shorten_trim_first) {
-            out->note = WITNESS_NOTE_TRIM_FIRST;
-            out->r = r_now;
-            return;
-        }
-        act = WITNESS_ACT_SHORTEN;
-        r = r_need;
-        const double half = r_now * WITNESS_SHORTEN_MAX_FRAC;
-        if (half > r) { r = half; by = WITNESS_LIM_HALF; }
-        if (r_now - WITNESS_CORR_MAX_MIN > r) { r = r_now - WITNESS_CORR_MAX_MIN; by = WITNESS_LIM_CORR_60; }
     }
     out->r = r;
 
@@ -834,7 +828,6 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     const int el_ceil = (int)ceil(elapsed);
     double x = ceil(elapsed + r);
     int n = x > 1.0e6 ? 1000000 : (int)x;
-    if (withdraw_n >= 0) n = withdraw_n;
     int hi = imin(old + WITNESS_CORR_MAX_MIN, WITNESS_DWELL_MAX_MIN);
     int hi_head = old + WITNESS_CORR_MAX_MIN; // lengthening: the firing headroom bounds the integer too
     if (act == WITNESS_ACT_LENGTHEN) {
@@ -847,6 +840,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
             if (n > capn) { n = capn; by = WITNESS_LIM_GUARD_CAP; }
         }
     }
+    if (wceil >= 0 && n > wceil) { n = wceil; by = WITNESS_LIM_GUARD_CAP; } // decision 49 ceiling
     int lo = imax(old - WITNESS_CORR_MAX_MIN, el_ceil);
     if (lo > hi) lo = hi;
     if (n > hi) {

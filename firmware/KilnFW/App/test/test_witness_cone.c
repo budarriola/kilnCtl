@@ -1239,6 +1239,7 @@ static void test_wp2g(void)
         witness_cone_fit_t g[3] = {fit_at(c5, 1500.0, 60.0, 0.5), fit_none(c6), fit_none(c7)};
         witness_infer(g, up, 0.0, 0.0, &o);
         TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && !o.look_again, "P1: all Upright with lower bound 58.5 C: implausible");
+        TEST_CHECK(isnan(o.learn_target) && o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - o.dt_lo) < 1e-9, "P1: the refusal learns nothing (NaN) and keeps LENGTHEN, dt_new = lo");
         g[0] = fit_at(c5, 1500.0, 40.0, 0.5);
         witness_infer(g, up, 0.0, 0.0, &o);
         TEST_CHECK(o.status == WITNESS_INF_OK && o.look_again, "P1: all Upright with lower bound 38.5 C: still look again");
@@ -1290,14 +1291,15 @@ static void test_wp2g(void)
         const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0, x.glim);
         TEST_CHECK(capref > 13.0 && capref < 39.0, "withdraw fixture: the cap (between the scheduled 10 and the dwell 40)");
         s = solve_in(&x, z, 2, 40);
-        s.headroom_min = 120 - 30; // 30 min added so far: scheduled hold 10
+        s.scheduled_dwell_min = 10; // 30 min added so far (headroom is not consulted: a shortening never refunds it)
+        s.headroom_min = 0;
         witness_hold_solve(&s, &ho);
         TEST_CHECK(ho.changed && ho.action == WITNESS_ACT_SHORTEN && ho.limited_by == WITNESS_LIM_GUARD_CAP &&
                        ho.new_dwell_min >= (int)floor(capref) - 1 && ho.new_dwell_min <= (int)floor(capref) + 1,
                    "withdraw: 40 min dwell (10 scheduled + 30 added) goes back to the cap");
         // A cap below the scheduled hold stops at the scheduled hold.
         s = solve_in(&x, z, 2, 40);
-        s.headroom_min = 120 - 30;
+        s.scheduled_dwell_min = 10;
         z[1].f_guard = x.bfar.f[x.c7]; z[1].s_guard = x.bfar.s[x.c7]; // far behind: no tight cap; use ahead variant below
         heatwork_state_t hot;
         heatwork_reset(&hot);
@@ -1307,10 +1309,50 @@ static void test_wp2g(void)
         witness_hold_solve(&s, &ho);
         TEST_CHECK(ho.changed && ho.new_dwell_min == 10 && ho.action == WITNESS_ACT_SHORTEN,
                    "withdraw: floors at the scheduled hold (10), never below");
-        // Nothing added: the cap never cuts the scheduled hold (stays 40).
+        // Nothing added (scheduled hold = dwell): the cap never cuts the scheduled hold.
         s = solve_in(&x, z, 2, 40);
+        s.scheduled_dwell_min = 40;
         witness_hold_solve(&s, &ho);
         TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "no added minutes: nothing to withdraw, hold stays");
+        // Fail closed: a zero-initialised (unset) scheduled hold never withdraws; nor a negative one.
+        s = solve_in(&x, z, 2, 40);
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "scheduled_dwell_min unset (0): no withdrawal");
+        s.scheduled_dwell_min = -5;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "scheduled_dwell_min negative: no withdrawal");
+        // Reviewer case: scheduled 10 + 30 added = 40. First withdrawal to the cap (loose fixture), then a second
+        // observation with a tight cap from that dwell: floors at 10, never below, with headroom 0 and 90 alike.
+        z[1].f_guard = ah.f[x.c7]; z[1].s_guard = ah.s[x.c7];
+        s = solve_in(&x, z, 2, 40);
+        s.scheduled_dwell_min = 10;
+        s.headroom_min = 90;
+        witness_hold_solve(&s, &ho);
+        const int first = ho.new_dwell_min;
+        TEST_CHECK(first < 40 && first > 10, "reviewer case: first withdrawal lands between scheduled and dwell");
+        z[1].f_guard = hot.f[x.c7]; z[1].s_guard = hot.s[x.c7];
+        s = solve_in(&x, z, 2, first);
+        s.scheduled_dwell_min = 10;
+        s.headroom_min = 0;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 10, "reviewer case: the second, tight-cap observation floors at the scheduled 10 min");
+        // Decision 49 is cap-driven, whatever r_need says: dwell 40, cap tight, r_need small (zone 0 ahead at dT 14.3).
+        z[0] = set_zone(&x, 0, true, 14.3);
+        s = solve_in(&x, z, 2, 40);
+        s.scheduled_dwell_min = 0;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.r_need < 40.0 && ho.r_cap < 10.0 && ho.new_dwell_min == 20, "control: without a scheduled hold the shortening is the normal half-limited 20");
+        s.scheduled_dwell_min = 10;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 10 && ho.limited_by == WITNESS_LIM_GUARD_CAP,
+                   "withdraw: r_now 40, r_cap < 10, r_need small: the cap ceiling beats the half-hold limit (10)");
+        // observe_all hold: an unobserved placed set holds shortening, but added minutes over the cap still come off.
+        z[1].has_set = true;
+        z[1].observed = false;
+        s = solve_in(&x, z, 2, 40);
+        s.scheduled_dwell_min = 10;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.note == WITNESS_NOTE_OBSERVE_ALL && ho.new_dwell_min == 10, "withdraw: observe_all does not keep added minutes over the cap");
     }
 }
 
