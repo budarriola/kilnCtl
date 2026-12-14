@@ -114,7 +114,7 @@ we know it is a large kiln and stop early?" Yes:
     lower bounds ("over 24 h" past a day).
   - Stop numbers (sim, 10 seeds, 0.3 C noise): all 14 big presets stop by onset + 75 min at duty 1.0, 0.5 and 0.3
     (45-65 min). Lower duty is slower: at 0.2 only `big_coupling_vstrong` misses (6/10 by +75, 9/10 by +125); at
-    0.15 vstrong 4/10 by +75; at 0.1 six presets stop on 5-9 of 10 by +75 (vstrong never, no stop at all); at 0.05
+    0.15 vstrong 4/10 by +75; at 0.1 eleven presets stop on 5-9 of 10 by +75 (most reach 10/10 by +125), vstrong on none; at 0.05
     most do not stop (the slow mode barely shows in the slope). The engine and the UI accept any duty in (0, 1]
     (UI default 0.5), so the asserted bound is duty >= 0.3 by +75 min; a run below that falls to the 4 h phase
     budget and A0b's settle/refusal rules, which is safe, only slow.
