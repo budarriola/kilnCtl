@@ -201,7 +201,7 @@ static bool build_trims(const ctx_t *c, double *t)
             // current schedule) gets a negative trim even when it does not cap a lengthening: the first value going
             // down in 0.5 C steps that brings the guard below 1 with the firing cone still at F >= 1; when none does,
             // the lowest value that keeps the firing cone at F >= 1 (never an increase of the guard).
-            if (c->cap[i] && c->in->solve.zones[i].relay_driving && c->in->solve.zones[i].has_set) {
+            if (c->in->solve.zones[i].relay_driving) { // a driving zone always has a set, is zone_ok and so is a capping zone
                 const double g = guard_f(c, i, t, c->rn);
                 if (!isnan(g) && g >= WITNESS_F_DOWN) {
                     const double keep = t[i];

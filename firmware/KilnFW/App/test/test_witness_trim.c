@@ -409,6 +409,16 @@ static void test_solve_pins(void)
         TEST_CHECK(x.out.trim_hold.valid && !x.out.trim_hold.meets && x.out.trim_hold.hold.limited_by == WITNESS_LIM_GUARD_CAP,
                    "guard: the lengthening is cut to the neighbour-rise cap; the plan is valid (WP2e B1) but does not meet the set");
         TEST_CHECK_NEAR(x.out.trim_hold.hold.r, 12.5, 0.4, "guard: Trim + hold hold.r is the 12.5 min cap");
+        // C5: the same cap with zone 1 sitting 30 C under its setpoint: the neighbour-rise cap still uses the planned setpoint.
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[1].has_set = false;
+        x.z[1].observed = false;
+        x.z[1].f_guard = FG_CAP(12.5, 5.0);
+        x.tz[1].eligible = false;
+        x.fc[1].start_c = T_PEAK - 30.0f;
+        solve(&x);
+        TEST_CHECK(x.out.trim_hold.valid && x.out.trim_hold.hold.limited_by == WITNESS_LIM_GUARD_CAP, "C5: stalled-looking guard zone: cut to the guard cap");
+        TEST_CHECK_NEAR(x.out.trim_hold.hold.r, 12.5, 0.4, "C5: the neighbour-rise cap is computed at the planned setpoint (12.5 min), not the stalled one");
         // Lowering the zone that limits the hold: zone 1 caps at 12 min on its own; at -10 C (net -5 with the rise) it lasts 14.6.
         fx_init(&x, 2, f0_needing(c6, 18.25));
         x.z[1].f_fire = 1.2;
@@ -764,6 +774,9 @@ static void test_wp2e(void)
     fx_init(&x, 2, f0_needing(c6, 6.25));
     x.in.solve.segment_elapsed_s = 600.0f; // dwelling in the peak, the 10 min hold has run out
     x.z[1].f_fire = 1.2;
+    solve(&x);
+    x.z[0].f_fire = 2.0; // zone 0 ahead with its guard over the cap: C7 would lower it on a live hold, not at the scheduled end
+    x.z[0].f_guard = 1.1;
     solve(&x);
     TEST_CHECK(x.out.ok && x.out.hold.hold.nothing_to_correct && !x.out.trim.valid && !x.out.trim_hold.valid &&
                    !x.out.trim.trims_changed && !x.out.trim_hold.trims_changed,
