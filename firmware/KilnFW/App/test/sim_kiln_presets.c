@@ -17,9 +17,20 @@
  * sensor: delay 120 s ("L 60-300 s", plan sec 7.1) plus a 60 s TC sheath
  *   lag as the tip node's own tau; bias 5/6 = the "5x closer to the elements"
  *   interpretation already documented in sim_plant.h.
- * internal conductance g_el = 4 x the effective linear loss, element-side
- *   loss share 0.3, element/load capacity split 15/85: stylised, picked so the
- *   fast (element-load) pole is well separated from the soak pole.
+ * internal conductance g_el = 8 x the effective linear loss; element-side
+ *   linear-loss share 0.9 (the hot face loses, the soaked mass barely does),
+ *   so at a hold the load sits only ~14 C below the element and ~12 C below
+ *   the reading at T_test (the ware ends near the reading): stylised.
+ * capacity split at 1x (empty-ish kiln with its own furniture): element 10%,
+ *   refractory/structure 65% (NOT scaled by load_mass_mult), ware+furniture
+ *   25% (scaled by load_mass_mult). So "furniture 1.5x" adds 12.5% and "full
+ *   3x" adds 50% to total mass (target 30-60% for a full load). The 25% share
+ *   is my engineering estimate (shelves + ware roughly a quarter to a third
+ *   of the heated mass in a fully loaded studio kiln); not a measurement.
+ * total capacity is scaled per preset (3 passes of tau_dom feedback at
+ *   uniform 55% duty, load multiplier 1x) so the slowest pole is
+ *   BIG_TAU_S = 3 h (plan sec 7.1 "tau 2-4 h"); load presets then grow tau
+ *   with their added mass.
  * coupling ratio weak / medium / strong / vstrong = 0.1 / 0.5 / 1.5 / 10: my
  *   choice (S4 must show the verdict is not specific to one value). Adjacent
  *   zones only (0-1, 1-2). Estimate behind vstrong: an open chamber radiating
@@ -35,8 +46,10 @@
 #define BIG_SENSOR_C_J_PER_C 200.0f
 #define BIG_SENSOR_BIAS 0.8333333f
 #define BIG_GEL_OVER_GEFF 8.0
-#define BIG_GEA_OVER_GEFF 0.3
-#define BIG_CE_SHARE 0.15
+#define BIG_GEA_OVER_GEFF 0.9
+#define BIG_CE_SHARE 0.10
+#define BIG_LOAD_FIXED_SHARE 0.65
+#define BIG_LOAD_FURN_SHARE 0.25
 #define BIG_RAMP_C_PER_H 150.0
 #define BIG_RAMP_TEMP_C 1000.0
 #define BIG_UNDERPOWER_FACTOR 0.85
@@ -60,7 +73,8 @@ static double rad_k_term(double t_c, double amb_c)
     return tk * tk * tk * tk - ak * ak * ak * ak;
 }
 
-bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
+/* c_tot_in <= 0: initial one-node guess; else use it as the 1x total capacity. */
+static bool build_big(const sim_kiln_big_params_t *p, double c_tot_in, double *c_tot_used, sim_kiln_cfg_t *out)
 {
     if (!p || !out || !(p->rad_share >= 0.0f && p->rad_share < 1.0f) || !(p->t_test_c > BIG_AMBIENT_C)) return false;
     const double amb = BIG_AMBIENT_C;
@@ -74,15 +88,16 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
     const double dT = tt - amb;
 
     /* Reference zone loss at T_test: hold duty x P_max = Q. Choose Q first
-     * (arbitrary scale 5400 W/zone -> a ~27 kW 3-zone kiln, typical large
-     * electric kiln), then P_max = Q / hold duty. */
+     * (4950 W/zone, so P_max = 9 kW/zone and a ~27 kW 3-zone kiln, typical
+     * large electric kiln), then P_max = Q / hold duty. */
     const double q_w = 4950.0; /* per-zone loss at T_test, W */
     const double pmax = q_w / BIG_HOLD_DUTY;
     const double g_lin = (1.0 - p->rad_share) * q_w / dT;               /* linear loss at T_test, W/C */
     const double k_rad = p->rad_share * q_w / rad_k_term(tt, amb);      /* W/K^4 */
     const double tk = tt + 273.15;
     const double g_inc = g_lin + 4.0 * k_rad * tk * tk * tk;            /* incremental loss at T_test */
-    const double c_tot = BIG_TAU_S * g_inc;
+    const double c_tot = (c_tot_in > 0.0) ? c_tot_in : BIG_TAU_S * g_inc;
+    if (c_tot_used) *c_tot_used = c_tot;
 
     const double g_eff = g_lin;
     const double g_el = BIG_GEL_OVER_GEFF * g_eff;
@@ -100,7 +115,8 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
         z->node_model = SIM_NODE_THREE;
         z->heater_power_w = (float)(pmax * p->zone_power_frac[i]);
         z->c_e_j_per_c = (float)(BIG_CE_SHARE * c_tot);
-        z->c_l_j_per_c = (float)((1.0 - BIG_CE_SHARE) * c_tot);
+        z->c_l_j_per_c = (float)(BIG_LOAD_FURN_SHARE * c_tot);
+        z->c_l_fixed_j_per_c = (float)(BIG_LOAD_FIXED_SHARE * c_tot);
         z->load_mass_mult = p->load_mass_mult;
         z->g_el_w_per_c = (float)g_el;
         z->g_ea_w_per_c = (float)g_ea;
@@ -128,6 +144,22 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
         out->exchange_w_per_c[1][2] = out->exchange_w_per_c[2][1] = ex;
     }
     return true;
+}
+
+bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out)
+{
+    if (!p || !out) return false;
+    sim_kiln_big_params_t p1 = *p;
+    p1.load_mass_mult = 1.0f;
+    double c = 0.0;
+    if (!build_big(&p1, 0.0, &c, out)) return false;
+    for (int pass = 0; pass < 6; pass++) {
+        float hold[3] = {0.55f, 0.55f, 0.55f}, tau = 0.0f;
+        if (!sim_kiln_slowest_tau(out, NULL, hold, &tau) || !(tau > 0.0f)) return false;
+        c *= BIG_TAU_S / (double)tau;
+        if (!build_big(&p1, c, NULL, out)) return false;
+    }
+    return build_big(p, c, NULL, out);
 }
 
 bool sim_kiln_preset_bench_source(sim_kiln_cfg_t *out)

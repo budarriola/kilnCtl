@@ -722,6 +722,11 @@ static void test_source_pin(void)
 
 /* ---------------------------- S1 tests ---------------------------------- */
 
+static void run_to_steady(sim_kiln_state_t *st, sim_kiln_cfg_t *cfg, const float *duty, float dt, int steps)
+{
+    for (int k = 0; k < steps; k++) sim_kiln_step(st, cfg, duty, dt);
+}
+
 /* Exchange conserves energy: with no ambient loss, symmetric exchange moves
  * heat between equal-mass zones without creating or destroying it, so the
  * mean temperature is invariant and the zones converge to it. */
@@ -758,19 +763,18 @@ static void test_exchange_conservation(void)
     d.exchange_w_per_c[1][2] = d.exchange_w_per_c[2][1] = 7.0f;
     float u[3] = {0.8f, 0.3f, 0.6f}, el[3];
     TEST_CHECK(sim_kiln_steady_state(&d, NULL, u, el, NULL), "steady state converges");
+    sim_kiln_state_t sd;
+    sim_kiln_reset(&sd, &d);
+    run_to_steady(&sd, &d, u, DT_S, 14000);
     double p_in = 0.0, p_out = 0.0;
     for (int i = 0; i < 3; i++) {
+        double t = sim_kiln_element_c(&sd, i), tk = t + 273.15, ak = 293.15;
+        TEST_CHECK_NEAR((float)t, el[i], 0.1f, "plant long-run element temperature matches Newton (exchange equilibrium)");
         p_in += (double)u[i] * 2000.0;
-        double t = el[i], tk = t + 273.15, ak = 293.15;
         p_out += 5.0 * (t - 20.0) + (double)d.zone[i].extra_loss_w_per_c * (t - 20.0) +
                  (double)d.zone[i].radiative_coeff_w_per_k4 * (tk * tk * tk * tk - ak * ak * ak * ak);
     }
-    TEST_CHECK_NEAR((float)(p_in / p_out), 1.0f, 1e-4f, "exchange equilibrium: total power in equals total loss");
-}
-
-static void run_to_steady(sim_kiln_state_t *st, sim_kiln_cfg_t *cfg, const float *duty, float dt, int steps)
-{
-    for (int k = 0; k < steps; k++) sim_kiln_step(st, cfg, duty, dt);
+    TEST_CHECK_NEAR((float)(p_in / p_out), 1.0f, 2e-3f, "exchange equilibrium: total power in equals total loss");
 }
 
 static float rel_err(float a, float b) { return fabsf(a - b) / fmaxf(fabsf(b), 1e-6f); }
@@ -839,7 +843,6 @@ static void test_big_all_cells(void)
         }
         for (int dti = 0; dti < 2; dti++) {
             float dt = dti ? 5.0f : 1.0f;
-            if (dti == 0 && c.zone[1].plant.sensor_delay_s / dt > 127.0f) continue; /* ring capacity: x3 preset needs dt >= 3 */
             int steps = (int)(9.0f * lin.tau_dom_s / dt);
             for (int j = 0; j < 3; j++) {
                 float rd[2][3];
@@ -850,7 +853,10 @@ static void test_big_all_cells(void)
                     sim_kiln_reset(&st, &c);
                     sim_kiln_set_steady(&st, &c, hold);
                     run_to_steady(&st, &c, d, dt, steps);
-                    for (int i = 0; i < 3; i++) rd[sgn][i] = st.zone[i].sensor_c;
+                    for (int i = 0; i < 3; i++) {
+                        rd[sgn][i] = st.zone[i].sensor_c;
+                        TEST_CHECK(!st.zone[i].delay_truncated, "no preset truncates the delay ring at dt 1 or 5 (incl. x3 dead time at dt=1)");
+                    }
                 }
                 for (int i = 0; i < 3; i++) {
                     float fd = (rd[1][i] - rd[0][i]) / 0.05f;
@@ -983,6 +989,17 @@ static void test_big_variants(void)
         float hold[3] = {0.55f, 0.55f, 0.55f};
         sim_kiln_linearisation_t lin;
         TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (variant coupling)");
+        if (strstr(k_big_names[n], "load") == NULL) {
+            TEST_CHECK(lin.tau_dom_s > 7200.0f && lin.tau_dom_s < 14400.0f, "tau_dom within the plan's 2-4 h on every non-load big preset");
+        }
+        {
+            /* ware settles near the reading at a hold */
+            sim_kiln_state_t st;
+            sim_kiln_reset(&st, &c);
+            sim_kiln_set_steady(&st, &c, hold);
+            float off = st.zone[1].sensor_node_c - st.zone[1].load_c;
+            TEST_CHECK(off > 0.0f && off < 25.0f, "at a hold the load sits within 25 C below the reading");
+        }
         if (strcmp(k_big_names[n], "big_rad30") != 0) {
             TEST_CHECK(lin.g_inc[0][1] > 0.02f * lin.g_inc[0][0] && lin.g_inc[2][1] > 0.02f * lin.g_inc[2][2],
                        "every variant except the uncoupled base has nonzero off-diagonal G (adjacent zones coupled)");
@@ -995,6 +1012,63 @@ static void test_big_variants(void)
                lin.g_inc[0][1] / lin.g_inc[0][0], lin.g_inc[0][2] / lin.g_inc[0][0]);
 #endif
     }
+}
+
+static void test_load_scaling(void)
+{
+    sim_kiln_cfg_t a, b, f;
+    sim_kiln_preset_by_name("big_load_1x", &a);
+    sim_kiln_preset_by_name("big_load_3x", &b);
+    sim_kiln_preset_by_name("big_load_1p5x", &f);
+    const sim_plant_cfg_t *pa = &a.zone[0].plant, *pb = &b.zone[0].plant, *pf = &f.zone[0].plant;
+    float ma = pa->c_e_j_per_c + pa->c_l_fixed_j_per_c + pa->c_l_j_per_c * pa->load_mass_mult;
+    float mb = pb->c_e_j_per_c + pb->c_l_fixed_j_per_c + pb->c_l_j_per_c * pb->load_mass_mult;
+    float mf = pf->c_e_j_per_c + pf->c_l_fixed_j_per_c + pf->c_l_j_per_c * pf->load_mass_mult;
+    TEST_CHECK(mb / ma > 1.3f && mb / ma < 1.6f, "a full load (3x) adds 30-60% to total mass, not 200%");
+    TEST_CHECK(mf / ma > 1.05f && mf / ma < mb / ma, "furniture (1.5x) adds a smaller share");
+    float hold[3] = {0.55f, 0.55f, 0.55f}, ta, tb;
+    TEST_CHECK(sim_kiln_slowest_tau(&a, NULL, hold, &ta) && sim_kiln_slowest_tau(&b, NULL, hold, &tb), "tau for load presets");
+    TEST_CHECK(tb / ta > 1.3f && tb / ta < 1.6f, "load multiplier scales tau_dom by the added mass share");
+}
+
+/* Weak element is independent of the fault slot; TC_DETACHED ground truth;
+ * three-node weak/supply paths. */
+static void test_weak_independent_and_threenode(void)
+{
+    sim_kiln_cfg_t c = two_zone_cfg(0.0f);
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    sim_kiln_inject_element_weak(&st, &c, 0, 0.5f);
+    sim_kiln_inject_fault(&st, &c, 0, SIM_ZONE_FAULT_TC_FROZEN);
+    TEST_CHECK(st.weak_fraction[0] == 0.5f && st.fault[0] == SIM_ZONE_FAULT_TC_FROZEN, "a TC fault does not clear a weak element");
+    sim_kiln_inject_fault(&st, &c, 0, SIM_ZONE_FAULT_NONE);
+    TEST_CHECK(st.weak_fraction[0] == 0.5f, "clearing the fault slot does not heal a weak element");
+
+    /* TC_DETACHED ground truth equals the plant */
+    sim_kiln_state_t sd;
+    sim_kiln_reset(&sd, &c);
+    sim_kiln_inject_fault(&sd, &c, 0, SIM_ZONE_FAULT_TC_DETACHED);
+    float duty[2] = {1.0f, 0.5f}, rd[2];
+    run_to_steady(&sd, &c, duty, DT_S, 12000);
+    TEST_CHECK(sim_kiln_steady_state(&c, &sd, duty, NULL, rd), "steady state with a detached TC");
+    TEST_CHECK_NEAR(rd[0], sim_kiln_reading_c(&sd, &c, 0), 0.1f, "ground truth honours TC_DETACHED");
+
+    /* three-node weak + supply walk == the same plant with halved power */
+    sim_kiln_cfg_t a, b;
+    sim_kiln_preset_by_name("big_rad30", &a);
+    b = a;
+    a.zone_count = b.zone_count = 1;
+    a.supply_walk_amp = b.supply_walk_amp = 0.02f;
+    a.supply_walk_seed = b.supply_walk_seed = 9u;
+    b.zone[0].plant.heater_power_w *= 0.5f;
+    sim_kiln_state_t sa, sb;
+    sim_kiln_reset(&sa, &a);
+    sim_kiln_reset(&sb, &b);
+    sim_kiln_inject_element_weak(&sa, &a, 0, 0.5f);
+    float u1[1] = {0.8f};
+    for (int k = 0; k < 20000; k++) { sim_kiln_step(&sa, &a, u1, 3.0f); sim_kiln_step(&sb, &b, u1, 3.0f); }
+    TEST_CHECK_NEAR(sim_kiln_element_c(&sa, 0), sim_kiln_element_c(&sb, 0), 0.05f, "three-node weak (with supply walk) equals the same zone at the scaled power");
+    TEST_CHECK(sim_kiln_element_c(&sa, 0) > 100.0f, "the three-node weak path actually heated (non-vacuous)");
 }
 
 static void test_s1_faults_and_walk(void)
@@ -1030,6 +1104,24 @@ static void test_s1_faults_and_walk(void)
     TEST_CHECK(x1.supply_mult == x2.supply_mult && sim_kiln_element_c(&x1, 0) == sim_kiln_element_c(&x2, 0), "supply walk is deterministic for a seed");
     TEST_CHECK(x1.supply_mult != x3.supply_mult, "a different seed gives a different walk");
     TEST_CHECK(lo >= 0.96f - 1e-6f && hi <= 1.04f + 1e-6f && hi > lo, "supply walk moves and stays within +-2*amp");
+    {
+        double sum = 0.0, sum2 = 0.0;
+        const int seeds = 60;
+        for (int sd = 1; sd <= seeds; sd++) {
+            sim_kiln_cfg_t w = two_zone_cfg(0.0f);
+            w.zone_count = 1;
+            w.supply_walk_amp = 0.02f;
+            w.supply_walk_seed = (uint32_t)(1000 + 7919 * sd);
+            sim_kiln_state_t ws;
+            sim_kiln_reset(&ws, &w);
+            float d1[1] = {0.5f};
+            for (int k = 0; k < 3600; k++) sim_kiln_step(&ws, &w, d1, 1.0f);
+            double dv = (double)ws.supply_mult - 1.0;
+            sum += dv; sum2 += dv * dv;
+        }
+        double mean = sum / seeds, sd1 = sqrt(sum2 / seeds - mean * mean);
+        TEST_CHECK(sd1 > 0.016 && sd1 < 0.024, "supply walk std at 1 h is 1.6-2.4% across seeds");
+    }
 }
 
 static void test_presets(void)
@@ -1116,6 +1208,8 @@ void run_test_sim_kiln(void)
     test_big_approach();
     test_apparent_fopdt();
     test_big_variants();
+    test_load_scaling();
+    test_weak_independent_and_threenode();
     test_s1_faults_and_walk();
     test_presets();
 }

@@ -126,6 +126,7 @@ static void three_node_deltas(const sim_plant_state_t *state, const sim_plant_cf
     float Tamb = cfg->ambient_c;
 
     float c_l = cfg->c_l_j_per_c * ((cfg->load_mass_mult > 0.0f) ? cfg->load_mass_mult : 1.0f);
+    if (cfg->c_l_fixed_j_per_c > 0.0f) c_l += cfg->c_l_fixed_j_per_c;
 
     float g_s = (cfg->sensor_tau_s > 0.0f) ? (cfg->c_s_j_per_c / cfg->sensor_tau_s) : 0.0f;
     float g_se = g_s * cfg->sensor_bias_p;
@@ -267,15 +268,14 @@ void sim_kiln_inject_element_weak(sim_kiln_state_t *state, const sim_kiln_cfg_t 
     if (zone < 0 || zone >= cfg->zone_count) return;
     if (!(fraction >= 0.0f)) fraction = 0.0f;
     if (fraction > 1.0f) fraction = 1.0f;
-    state->fault[zone] = SIM_ZONE_FAULT_ELEMENT_WEAK;
     state->weak_fraction[zone] = fraction;
 }
 
 /* Power fraction a zone's commanded duty is scaled by (S1). 1.0 unless the
- * zone is ELEMENT_WEAK, so the SOURCE path multiplies nothing. */
+ * zone is weak (weak_fraction < 1), so the SOURCE path multiplies nothing. */
 static float weak_scale(const sim_kiln_state_t *state, int i)
 {
-    return (state && state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) ? state->weak_fraction[i] : 1.0f;
+    return state ? state->weak_fraction[i] : 1.0f;
 }
 
 /* Supply-walk advance: one call per sim_kiln_step(), own RNG. */
@@ -325,7 +325,7 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         float power_in_w = u * p->heater_power_w;
         float power_loss_w = p->loss_coeff_w_per_c * (t_i - p->ambient_c);
         /* S1 (all guarded so the default path is untouched bit-for-bit). */
-        if (state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) power_in_w *= state->weak_fraction[i];
+        if (state->weak_fraction[i] != 1.0f) power_in_w *= state->weak_fraction[i];
         if (cfg->supply_walk_amp > 0.0f) power_in_w *= state->supply_mult;
         float extra_loss_w = 0.0f;
         if (cfg->zone[i].extra_loss_w_per_c != 0.0f) {
@@ -376,7 +376,7 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
                 power_couple_w += cfg->exchange_w_per_c[i][j] * (state->zone[j].element_c - t_i);
             } else {
                 float w = 1.0f;
-                if (state->fault[j] == SIM_ZONE_FAULT_ELEMENT_WEAK) w *= state->weak_fraction[j];
+                if (state->weak_fraction[j] != 1.0f) w *= state->weak_fraction[j];
                 float term = cfg->coupling_w_per_c[i][j] * u_j;
                 if (w != 1.0f) term *= w;
                 if (cfg->supply_walk_amp > 0.0f) term *= state->supply_mult;
@@ -401,7 +401,7 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
             /* S1: extra lid loss and weak/supply scaling of the own-duty term
              * are folded into the extra input; zero-valued on the default path. */
             float own_adj_w = 0.0f;
-            if (state->fault[i] == SIM_ZONE_FAULT_ELEMENT_WEAK) own_adj_w += (state->weak_fraction[i] - 1.0f) * u * p->heater_power_w;
+            if (state->weak_fraction[i] != 1.0f) own_adj_w += (state->weak_fraction[i] - 1.0f) * u * p->heater_power_w;
             if (cfg->supply_walk_amp > 0.0f) own_adj_w += (state->supply_mult - 1.0f) * (u * p->heater_power_w + own_adj_w);
             three_node_deltas(&state->zone[i], p, u, power_couple_w - rad_w - extra_loss_w + own_adj_w, dt_s,
                               &d_temp_c[i], &d_load_c[i], &d_sens_c[i]);
@@ -479,7 +479,7 @@ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone)
 
 static float clamp01(float u) { return u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u); }
 
-/* Effective duty of zone j for steady-state purposes: faults and ELEMENT_WEAK
+/* Effective duty of zone j for steady-state purposes: faults and the weak fraction
  * fraction applied (supply multiplier is applied by the caller). */
 static float gt_eff_duty(const sim_kiln_state_t *state, const float *duty, int j)
 {
@@ -597,9 +597,11 @@ static bool gt_newton(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, 
     return r < 1e-3;
 }
 
-static double gt_reading(const sim_kiln_cfg_t *cfg, int i, double e)
+static double gt_reading(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, int i, double e)
 {
     const sim_plant_cfg_t *p = &cfg->zone[i].plant;
+    if (state && state->fault[i] == SIM_ZONE_FAULT_TC_DETACHED)
+        return (double)p->ambient_c + (double)DETACHED_TC_COUPLING * (e - (double)p->ambient_c);
     if (p->node_model != SIM_NODE_THREE) return e;
     double gel = p->g_el_w_per_c, gla = p->g_la_w_per_c;
     double l = (gel + gla) > 0.0 ? (gel * e + gla * (double)p->ambient_c) / (gel + gla) : e;
@@ -614,7 +616,7 @@ bool sim_kiln_steady_state(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *st
     if (!gt_newton(cfg, state, duty, t)) return false;
     for (int i = 0; i < cfg->zone_count; i++) {
         if (element_c_out) element_c_out[i] = (float)t[i];
-        if (reading_c_out) reading_c_out[i] = (float)gt_reading(cfg, i, t[i]);
+        if (reading_c_out) reading_c_out[i] = (float)gt_reading(cfg, state, i, t[i]);
     }
     return true;
 }
@@ -624,7 +626,7 @@ static bool gt_readings(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state
 {
     double t[SIM_KILN_MAX_ZONES];
     if (!gt_newton(cfg, state, duty, t)) return false;
-    for (int i = 0; i < cfg->zone_count; i++) rd[i] = gt_reading(cfg, i, t[i]);
+    for (int i = 0; i < cfg->zone_count; i++) rd[i] = gt_reading(cfg, state, i, t[i]);
     return true;
 }
 
@@ -651,7 +653,8 @@ static int gt_jacobian(const sim_kiln_cfg_t *cfg, const double *t, double a[2 * 
         }
         if (p->node_model == SIM_NODE_THREE) {
             double ce = p->c_e_j_per_c;
-            double cl = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0);
+            double cl = (double)p->c_l_j_per_c * ((p->load_mass_mult > 0.0f) ? p->load_mass_mult : 1.0) +
+                        (double)p->c_l_fixed_j_per_c;
             int li = l_index[i];
             a[i][i] = -(p->g_el_w_per_c + p->g_ea_w_per_c + (double)cfg->zone[i].extra_loss_w_per_c + rad_d + ex_self) / ce;
             a[i][li] = p->g_el_w_per_c / ce;
@@ -670,8 +673,8 @@ static int gt_jacobian(const sim_kiln_cfg_t *cfg, const double *t, double a[2 * 
 }
 
 /* Slowest decay time constant of A (real negative eigenvalues expected):
- * inverse power iteration, tau = 1/|lambda_min|. When mask_zone >= 0, only
- * that zone's own block (E_i, and L_i) is used. */
+ * inverse power iteration, tau = 1/|lambda_min|, over the states with
+ * keep[k] != 0. */
 static float gt_slowest_tau(int dim, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES],
                             const int *keep /* keep[k] != 0 */)
 {
@@ -714,6 +717,18 @@ static float gt_slowest_tau(int dim, double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KI
     return (float)fabs(lam);
 }
 
+bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, float *tau_out)
+{
+    double t[SIM_KILN_MAX_ZONES];
+    if (!gt_newton(cfg, state, duty, t)) return false;
+    double a[2 * SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
+    int l_index[SIM_KILN_MAX_ZONES], keep[2 * SIM_KILN_MAX_ZONES];
+    int dim = gt_jacobian(cfg, t, a, l_index);
+    for (int k = 0; k < dim; k++) keep[k] = 1;
+    *tau_out = gt_slowest_tau(dim, a, keep);
+    return isfinite(*tau_out);
+}
+
 bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty)
 {
     double t[SIM_KILN_MAX_ZONES];
@@ -728,7 +743,7 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         z->element_c = (float)t[i];
         if (p->node_model == SIM_NODE_THREE) {
             z->load_c = (float)l;
-            src = gt_reading(cfg, i, t[i]);
+            src = gt_reading(cfg, state, i, t[i]);
             z->sensor_node_c = (float)src;
         }
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = (float)src;

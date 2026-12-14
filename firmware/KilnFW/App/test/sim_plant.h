@@ -29,7 +29,18 @@ extern "C" {
  * See sim_plant_state_t::delay_truncated below -- the fix is not just the
  * larger capacity, it's making any remaining truncation loud rather than
  * silent. */
+/* Host (MSVC) builds get a 512-step ring so 1 s harness steps cover a 360 s
+ * dead time (S1 big-kiln x3 preset); the target firmware build (this file is
+ * compiled into CONFIG_KILNCTL_SIM_PLANT) keeps 128 so no RAM is added.
+ * Truncation stays loud via sim_plant_state_t::delay_truncated, which tests
+ * and drivers must check. */
+#ifndef SIM_PLANT_DELAY_MAX_STEPS
+#if defined(_WIN32)
+#define SIM_PLANT_DELAY_MAX_STEPS 512
+#else
 #define SIM_PLANT_DELAY_MAX_STEPS 128
+#endif
+#endif
 
 /* SCENARIO_SIMULATION.md WI-1: opt-in three-node model (element / bulk
  * load / sensor tip), selected per-plant via sim_plant_cfg_t::node_model.
@@ -75,6 +86,9 @@ typedef struct {
                            * not a measurement (sec 2.1). p=0 is the
                            * centre-mounted reference case (sensor sees only
                            * the bulk). */
+    float c_l_fixed_j_per_c; /* S1: load-node capacity NOT scaled by load_mass_mult
+                              * (refractory/structure), added to c_l_j_per_c*mult.
+                              * 0 (default) keeps the pre-S1 arithmetic bit-identical. */
     float load_mass_mult; /* multiplies c_l_j_per_c only (sec 2.2); a value
                             * of <= 0 is treated as 1.0 (unset), so a caller
                             * building a SIM_NODE_THREE cfg that does not
@@ -244,10 +258,10 @@ typedef enum {
     SIM_ZONE_FAULT_TC_DETACHED,   /* electrically fine, physically out of the kiln body -- guard 1/8 */
     SIM_ZONE_FAULT_TC_FROZEN,     /* answers SPI, stopped converting -- guard 7 */
     SIM_ZONE_FAULT_TC_OPEN,       /* reads NaN, i.e. THERMO_FAULT_OPEN -- guard 6 */
-    SIM_ZONE_FAULT_ELEMENT_WEAK,  /* S1: element delivers only a fraction of its power (aged/partly failed);
-                                   * fraction in sim_kiln_state_t::weak_fraction, set via
-                                   * sim_kiln_inject_element_weak() */
 } sim_zone_fault_t;
+/* S1: a weak element is NOT a fault-slot value: sim_kiln_state_t::weak_fraction[]
+ * is independent of fault[], so it coexists with (and survives) any fault
+ * injection, e.g. a later TC fault. See sim_kiln_inject_element_weak(). */
 
 /* S1 (docs/AUTOTUNE_ALL_ZONES_PLAN.md sec 7.1). SOURCE (0) is the default and
  * the ORIGINAL model, bit-identical to before S1: coupling_w_per_c[i][j] is W
@@ -317,7 +331,7 @@ typedef struct {
      * this sim does not have). */
     uint32_t          rng;
     /* S1 */
-    float             weak_fraction[SIM_KILN_MAX_ZONES]; /* SIM_ZONE_FAULT_ELEMENT_WEAK: delivered power fraction */
+    float             weak_fraction[SIM_KILN_MAX_ZONES]; /* delivered power fraction, 1.0 = healthy; independent of fault[] */
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */
@@ -329,9 +343,9 @@ void sim_kiln_reset(sim_kiln_state_t *state, sim_kiln_cfg_t *cfg);
  * zone, latching the current reading for TC_FROZEN. */
 void sim_kiln_inject_fault(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, sim_zone_fault_t fault);
 
-/* S1: ELEMENT_WEAK -- the element delivers only `fraction` (clamped to [0,1])
- * of its power, both into its own zone and into neighbours via source-gain
- * coupling. */
+/* S1: ELEMENT_WEAK -- the element delivers only `fraction` (clamped to [0,1],
+ * 1 = healthy) of its power, both into its own zone and into neighbours via
+ * source-gain coupling. Independent of the fault slot. */
 void sim_kiln_inject_element_weak(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, int zone, float fraction);
 
 /* Advances every zone one step. duty[] is one commanded duty per zone, in
@@ -357,7 +371,9 @@ float sim_kiln_element_c(const sim_kiln_state_t *state, int zone);
  * one-node or SIM_NODE_THREE (E,L eliminated analytically at steady state);
  * radiative loss, extra lid loss, both coupling modes, faults and the
  * current supply multiplier (state may be NULL: no faults, multiplier 1) are
- * honoured. "Reading" = what the zone's thermocouple settles to (E for a
+ * honoured (TC_DETACHED reads ambient + 5% of the element rise, as the plant
+ * does; a three-node zone with sensor_tau_s == 0 has a frozen tip node in the
+ * plant, which ground truth does NOT model: use sensor_tau_s > 0). "Reading" = what the zone's thermocouple settles to (E for a
  * legacy zone, S for a three-node zone), before sensor_map / noise.
  * ------------------------------------------------------------------------ */
 
@@ -400,6 +416,10 @@ typedef struct {
     float transport_s[SIM_KILN_MAX_ZONES];
     float tau_dom_s;
 } sim_kiln_linearisation_t;
+
+/* Slowest pole time constant of the whole coupled thermal system at the hold
+ * (cheap: no step simulation). */
+bool sim_kiln_slowest_tau(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty, float *tau_out);
 
 /* Puts the plant exactly on its steady state for constant duty[] (element,
  * load, tip, sensor and delay ring), clearing Kahan carries. False if the

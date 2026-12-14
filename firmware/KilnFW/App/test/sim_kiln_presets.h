@@ -9,8 +9,9 @@
 // sim_kiln_presets.c. Zone index 0 = bottom, 1 = middle, 2 = top.
 //
 // dt note: preset sensor delays reach 360 s (unequal-dead-time preset); the
-// plant delay ring holds SIM_PLANT_DELAY_MAX_STEPS = 128 steps, so drive the
-// big-kiln presets with dt_s >= 3 and check state.zone[i].delay_truncated.
+// host plant delay ring holds SIM_PLANT_DELAY_MAX_STEPS = 512 steps (128 in a
+// target SIM_PLANT build), so 1 s steps are fine on the host; still check
+// state.zone[i].delay_truncated.
 #ifndef SIM_KILN_PRESETS_H
 #define SIM_KILN_PRESETS_H
 
@@ -29,7 +30,7 @@ typedef struct {
     float t_test_c;           /* temperature the plant is sized at (power, radiation share) */
     float rad_share;          /* radiative share of the zone's loss at t_test_c, [0,1) */
     float coupling_ratio;     /* adjacent-zone exchange conductance / zone incremental loss at t_test_c; 0 = none */
-    float load_mass_mult;     /* multiplies the bulk load capacity: 1 empty, 1.5 furniture, 3 full */
+    float load_mass_mult;     /* multiplies the ware+furniture share (25%) of total capacity only; refractory is fixed: 1 = as designed, 1.5 = +12.5% mass, 3 = +50% mass (full) */
     float zone_power_frac[SIM_KILN_MAX_ZONES]; /* per-zone multiplier on installed power */
     float top_loss_mult;      /* extra lid loss on zone 2 so its total loss at t_test_c is x this (1 = none) */
     float dead_time_mult[SIM_KILN_MAX_ZONES];  /* multiplies each zone's sensor delay */
