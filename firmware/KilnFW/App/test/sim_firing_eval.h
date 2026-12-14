@@ -1,0 +1,188 @@
+// sim_firing_eval -- S3 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.3).
+//
+// Closed-loop firing evaluator: an N-zone (1..3) loop around the S1 `sim_kiln`
+// plant using the REAL pid.c, heater_output.c, zone_coupling_solve.c and
+// profile_executor_feedforward.c (zone_feedforward() / zone_taper_climb_rate(),
+// reached through the firmware's own zone_runtime_t / s_exec, not a mirror).
+// S4 maps each autotune arm to one sfe_cfg_t and calls sfe_run().
+//
+// Everything is scored on the READINGS (quantised MAX31856 codes), never on
+// the plant's load_c / element node.
+//
+// NOT re-entrant: the zones_config_* fakes the production FF code calls read a
+// file-static pointer to the cfg of the run in progress.
+//
+// Linking (own executable, see build_host_tests.ps1 "sim_firing_eval"):
+//   sim_firing_eval.c sim_plant.c sim_kiln_presets.c pid.c heater_output.c
+//   zone_coupling_solve.c profile_executor_feedforward.c firing_score.c
+#ifndef SIM_FIRING_EVAL_H
+#define SIM_FIRING_EVAL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "sim_plant.h"
+#include "../drivers/control/firing_score.h"
+#include "../drivers/control/heater_output.h"
+#include "../drivers/control/pid.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SFE_MAX_ZONES SIM_KILN_MAX_ZONES
+#define SFE_MAX_SEGS 8
+/* Settling band for the settle metric: firing_score.h's FIRING_SCORE_SETTLE_BAND_C (2 C). */
+#define SFE_SETTLE_BAND_C FIRING_SCORE_SETTLE_BAND_C
+/* Time constant of the smoothed reading used for the peak test and the smoothed over/under metrics. The big
+ * presets have a fast element pole (about 54 s, sensor_bias 0.83) under a 60 s PWM window, so a raw reading
+ * ripples by tens of degrees at high duty on ANY controller; the smoothed numbers separate that plant ripple
+ * from the controller. */
+#define SFE_SMOOTH_TAU_S 300.0f
+
+/* What the firmware would hold for one zone. */
+typedef struct {
+    pid_cfg_t pid;
+    /* Feedforward model (zone_load_model() result). ff_enabled false = a zone that was never tuned. */
+    bool  ff_enabled;
+    float ff_k_dc, ff_tau_s, ff_dead_time_s;
+    /* zones_config coupling row: measured degC at this zone per unit duty of zone j (0 = unmeasured). */
+    float coupling_row[SFE_MAX_ZONES];
+    /* coupling_diag_k_dc: the coupling run's own diagonal; false = never persisted (the provenance gate
+     * then refuses a matrix that has measured off-diagonals). */
+    bool  diag_measured;
+    float diag_k_dc;
+} sfe_zone_t;
+
+/* One profile segment: ramp from the previous target (ambient for the first) to target_c at rate_c_per_hr,
+ * then hold_s seconds at target_c (hold_s 0 = no hold phase). */
+typedef struct {
+    float rate_c_per_hr;
+    float target_c;
+    float hold_s;
+} sfe_seg_t;
+
+/* Checkpoint gain switch hook. When the MEAN reading of the zones first reaches t_cp_c: (1) if have_after,
+ * zones[] is replaced by `after`; (2) cb (if any) may edit zones[] in place (gains, FF model, coupling).
+ * Each zone then continues with the new pid cfg / FF model, bumpless (pid_seed_bumpless at the zone's last
+ * duty). Fires at most once per run. The evaluator knows nothing about HOW the new set was obtained. */
+typedef struct {
+    float t_s;
+    float setpoint_c;
+    int   zone_count;
+    float reading_c[SFE_MAX_ZONES];
+} sfe_cp_info_t;
+typedef void (*sfe_cp_cb)(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[SFE_MAX_ZONES]);
+typedef struct {
+    bool       enabled;
+    float      t_cp_c;
+    bool       have_after;
+    sfe_zone_t after[SFE_MAX_ZONES];
+    sfe_cp_cb  cb;
+    void      *ctx;
+} sfe_checkpoint_t;
+
+/* Optional per-tick trace (after the plant step): setpoint and reading are what the controller saw/was told,
+ * duty is the PID output, relay is the relay state applied to the plant. S4/S2a use it to fit a model. */
+typedef void (*sfe_trace_cb)(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES],
+                             const float reading_c[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
+                             const bool relay[SFE_MAX_ZONES]);
+
+typedef struct {
+    sim_kiln_cfg_t plant;        /* zone_count 1..3 */
+    sfe_zone_t     zone[SFE_MAX_ZONES];
+    heater_output_cfg_t heater;  /* window_ms 0 -> {60000, 10000, 2000} */
+    float          relay_lag_s;  /* G3 actuation lag; the sweep uses 0.5 */
+    float          dt_s;         /* controller tick; 0 -> 1 s */
+    sfe_seg_t      seg[SFE_MAX_SEGS];
+    int            n_seg;
+    /* Fidelity switches. sfe_cfg_default() sets the FIRMWARE behaviour (all true). */
+    bool           use_taper;               /* terminal ease-off on the FF rate (zone_taper_climb_rate) */
+    bool           use_phase3b;             /* cross-zone coupling correction + neighbour low-pass in zone_feedforward */
+    bool           seed_on_membership;      /* pid_seed_bumpless when the FF neighbour set changes */
+    /* Ramp lock band (profile executor: schedule frozen while any zone reads this far below the setpoint on a
+     * ramp). 0 = off (the sweep does not model it); PROFILE_EXECUTOR_RAMP_LOCK_BAND_C is 25 C. The run is cut
+     * off at 3x the schedule length (timed_out). */
+    float          ramp_lock_band_c;
+    /* firing_score.c sizes its dwell-entry window from L + 2 tau. Fixed here (not taken from the zone's FF model)
+     * so every arm of an A/B is scored through the same window. */
+    float          score_dead_time_s, score_tau_s;
+    sfe_checkpoint_t cp;
+    sfe_trace_cb   trace;
+    void          *trace_ctx;
+} sfe_cfg_t;
+
+typedef struct {
+    int    zone_count;
+    long   ticks;
+    float  total_s;              /* wall time run */
+    float  ramp_lock_s;          /* wall time the schedule was frozen by the ramp lock */
+    bool   timed_out;            /* did not finish the schedule within 3x its length */
+    float  ambient_c;
+    float  peak_target_c;        /* highest segment target */
+    /* Reaching the peak: every zone's SMOOTHED reading (tau SFE_SMOOTH_TAU_S) within SFE_SETTLE_BAND_C of the peak
+     * target at some tick. */
+    bool   reached_peak;
+    float  time_to_peak_s;       /* first tick at which all zones are within the band; -1 if never */
+    float  max_reading_c[SFE_MAX_ZONES];
+    float  max_over_setpoint_c;  /* worst (reading - setpoint) over the whole run, any zone */
+    float  max_under_setpoint_c; /* worst (setpoint - reading), ramps included */
+    float  max_over_smoothed_c;  /* same on the smoothed (tau 300 s) reading error */
+    float  max_under_smoothed_c;
+    float  final_smoothed_err_c[SFE_MAX_ZONES]; /* smoothed (reading - setpoint) at the end of the run */
+    /* Ramps (all ramp phases). */
+    float  ramp_max_err_c[SFE_MAX_ZONES];   /* max |reading - setpoint| (the sweep's ramp_max_err) */
+    float  ramp_rms_c[SFE_MAX_ZONES];       /* RMS of (reading - setpoint) */
+    float  ramp_spread_max_c;               /* max over ramp ticks of (max - min reading across zones) */
+    /* Holds. */
+    float  entry_overshoot_c[SFE_MAX_ZONES];       /* max over holds of the worst (reading - target) in the first min(hold, 1200 s) */
+    float  final_entry_overshoot_c[SFE_MAX_ZONES]; /* same, last hold only (dwell-entry overshoot at the peak) */
+    float  hold_spread_max_c;               /* max zone spread over the second half of any hold */
+    float  settle_s;                        /* last hold: time until every zone stays within +-2 C; -1 never */
+    float  dwell_offset_c[SFE_MAX_ZONES];   /* final setpoint - final reading (the sweep's dwell_offset) */
+    float  low_t_overshoot_c[SFE_MAX_ZONES];/* max (reading - setpoint) while setpoint < 150 C (the sweep's) */
+    /* Actuation. */
+    uint32_t relay_cycles;                  /* relay (commanded) off->on edges summed over zones */
+    uint32_t relay_cycles_zone[SFE_MAX_ZONES];
+    double energy_kwh;                      /* sum of delivered relay-on time x installed element power */
+    float  max_rate_c_per_min;              /* max tick-to-tick reading rate */
+    /* Feedforward path diagnostics (from the production zone_feedforward()). */
+    long   infeasible_ticks;                /* ticks with any zone's hold or climb solve clamped */
+    long   first_infeasible_tick;           /* -1 if none */
+    bool   ff_used_matrix[SFE_MAX_ZONES];   /* last tick: the coupled matrix solve was used */
+    uint8_t ff_hold_reason[SFE_MAX_ZONES];  /* last tick: coupling_solve_reason_t */
+    long   matrix_ticks[SFE_MAX_ZONES];     /* ticks on which the hold solve used the matrix */
+    float  last_ff_hold[SFE_MAX_ZONES];
+    float  last_ff_climb[SFE_MAX_ZONES];
+    /* firing_score.c sub-scores per (zone, segment class), scored on readings. */
+    firing_score_set_t score;
+    /* Checkpoint hook. */
+    bool   cp_triggered;
+    float  cp_time_s;
+    float  cp_reading_c[SFE_MAX_ZONES];
+    bool   plant_substep_capped;
+} sfe_result_t;
+
+/* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
+ * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */
+void sfe_cfg_default(sfe_cfg_t *cfg);
+
+/* Plan sec 7.3 profile: 150 C/h to 600 C, 30 min hold, 300 C/h to peak_c, 15 min hold. */
+void sfe_profile_standard(sfe_cfg_t *cfg, float peak_c);
+
+/* Bootstrap PI (plan sec 2.1): Kp = 1/(0.1 (max_temp_c - 20)) per C, Ti = 1 h (Ki = Kp/3600), Kd = 0; the
+ * firmware's own d filter (30 s), b = 1 and PID_FUNCTIONAL_RANGE_C (25 C). No feedforward model. */
+void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out);
+
+/* Makes the sweep-compat configuration: no taper, no 3b correction, no bumpless re-seed (what
+ * sim_wide_temp_sweep.c's run_firing2() does). */
+void sfe_cfg_sweep_compat(sfe_cfg_t *cfg);
+
+/* Runs the firing. Returns false on a bad cfg (zone_count, segments). Not re-entrant. */
+bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SIM_FIRING_EVAL_H */

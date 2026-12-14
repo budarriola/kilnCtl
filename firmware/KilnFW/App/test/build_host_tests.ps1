@@ -1936,6 +1936,26 @@ try {
 
     Invoke-HostTestExe -Name "zone_coupling_solve" -ExePath $exe20 -BuildCmd $cmd20
 
+    # ---- test_sim_firing_eval.c: its own separate executable ---------------
+    # AUTOTUNE_ALL_ZONES_PLAN.md S3 (sec 7.3): the closed-loop firing evaluator
+    # (sim_firing_eval.c). Own executable: it defines s_exec and the
+    # zones_config_*/zone_model_at/coupling_at fakes the real
+    # profile_executor_feedforward.c needs, which would multiply-define
+    # against the main executable. Links the production pid.c, heater_output.c,
+    # zone_coupling_solve.c, profile_executor_feedforward.c and firing_score.c.
+    # Default run takes seconds; KILN_SIM_FULL adds more big presets.
+    $exeSfe = Join-Path $outDir "kilnctl_host_tests_sim_firing_eval.exe"
+    $sfeObjDir = Join-Path $outDir "sfe"
+    New-Item -ItemType Directory -Force -Path $sfeObjDir | Out-Null
+    $cmdSfe = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$sfeObjDir\\`" /Fe:`"$exeSfe`" `"$(Join-Path $testDir 'test_sim_firing_eval.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`""
+
+    Invoke-HostTestExe -Name "sim_firing_eval" -ExePath $exeSfe -BuildCmd $cmdSfe
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -3776,7 +3796,8 @@ try {
     # 107 -> 108: telemetry_time_sync (FQ-05)
     # 108 -> 109: firing_trace (FD-02)
     # 109 -> 110: diag_bundle_http (FD-01 DB-09)
-    $totalExpected = 110
+    # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
+    $totalExpected = 111
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
