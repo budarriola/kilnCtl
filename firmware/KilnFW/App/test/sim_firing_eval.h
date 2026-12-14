@@ -25,6 +25,7 @@
 #include "../drivers/control/firing_score.h"
 #include "../drivers/control/heater_output.h"
 #include "../drivers/control/pid.h"
+#include "../drivers/persist/zones_config_json.h" /* zone_cfg_t for the C3 fake-zone-record hook */
 
 #ifdef __cplusplus
 extern "C" {
@@ -290,6 +291,13 @@ void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out);
 /* Makes the sweep-compat configuration: no taper, no 3b correction, no bumpless re-seed (what
  * sim_wide_temp_sweep.c's run_firing2() does). */
 void sfe_cfg_sweep_compat(sfe_cfg_t *cfg);
+
+/* C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the fake zone record behind the harness's zone_model_at() /
+ * zones_config_get_loss_model(). Tests set model_k_dc, model_tau_s, model_dead_time_s, model_fit_temp_c and the
+ * loss_* fields; the production zone_cfg_model_at() and zone_refresh_ff_model_at() then run unchanged.
+ * Default (never set / cleared): no model. */
+void sfe_fake_zone_cfg_set(int zone_index, const zone_cfg_t *cfg);
+void sfe_fake_zone_cfg_clear(void);
 
 /* Runs the firing. Returns false on a bad cfg (zone_count, segments). Not re-entrant. */
 bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);

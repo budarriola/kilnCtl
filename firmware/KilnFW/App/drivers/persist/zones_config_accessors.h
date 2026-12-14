@@ -82,6 +82,8 @@ extern "C" {
 #define ZONE_MODEL_SOURCE_ISOLATED 1u  /* single-zone step test: coupling row NOT included */
 #define ZONE_MODEL_SOURCE_EFFECTIVE 2u /* adaptive_tune / all-zones fit: coupling already included */
 
+#include "zone_loss_model.h" /* ZONE_LOSS_SOURCE_*, zone_loss_params_valid(), zone_loss_k_at() (C3) */
+
 /* Sentinel for zone_cfg_t::model_fit_temp_c/model_fit_ambient_c (ZONES_CFG_
  * VERSION 23->24, docs/audits/high_temperature_transfer_analysis_2026-09-08.md):
  * "no operating point recorded for this fit". Deliberately NOT 0.0f -- 0 degC
@@ -915,6 +917,19 @@ bool zones_config_set_model_source_no_save(uint8_t zone_index, uint8_t source);
 bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float cur_dead_time_s, uint8_t cur_source,
                                          float k_dc, float tau_s, float dead_time_s);
 
+/* C3 two-term loss model (zone_cfg_t::loss_*, ZONES_CFG_VERSION 28->29; math in zone_loss_model.h).
+ * get: false for a bad index / NULL; source NONE (all zeros) when no loss model is stored.
+ * set: validation only, no producer (checkpoint / dwell fits that write it are plan packages E3/E5).
+ * source NONE with all-zero parameters clears it. Refused (false, nothing written) for invalid
+ * parameters (zone_loss_params_valid), while the config is undecided, or while a run holds the heat
+ * claim. set_* saves to NVS; set_*_no_save is the batch (backup import) form. */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c);
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c);
+bool zones_config_set_loss_model(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                 float t_lo_c, float t_hi_c);
+
 /* model_fit_temp_c/model_fit_ambient_c getter/setter (ZONES_CFG_VERSION
  * 23->24) -- the operating point a model was fitted at, deliberately kept
  * separate from zones_config_get/set_model() itself rather than widening
@@ -965,18 +980,22 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc);
 
 bool zones_config_set_autotune_baseline_k_dc_no_save(uint8_t zone_index, float k_dc);
 
-/* zone_model_at()/coupling_at() -- HIGH_TEMPERATURE_TRANSFER_ANALYSIS's
- * "cheap seam" (item 2): every control-path reader of a zone's plant model
- * or coupling row goes through here instead of calling zones_config_get_
- * model()/zones_config_get_coupling() directly. Today T_c is accepted and
- * ignored -- these are exact passthroughs to today's constant reads, bit-
- * identical to calling the underlying getter directly -- so a later
- * temperature-dependent implementation (the gain schedule the analysis
- * argues ki, not Kp, will need) touches this one function instead of every
- * call site that reads a model or coupling row. Deliberately NOT
- * implemented as a schedule this pass -- see that doc's own conclusion:
- * scheduling now, on the single unrecorded operating point every existing
- * fit was taken at, would be fitting noise. */
+/* zone_model_at()/coupling_at() -- HIGH_TEMPERATURE_TRANSFER_ANALYSIS's "cheap seam" (item 2): every
+ * control-path reader of a zone's plant model or coupling row goes through here instead of calling
+ * zones_config_get_model()/zones_config_get_coupling() directly.
+ *
+ * zone_model_at() with C3: a zone WITHOUT a loss model (loss_source NONE, every board before v29) is an
+ * exact passthrough, bit-identical to zones_config_get_model(), T_c ignored. A zone WITH one returns,
+ * for a finite T_c inside the trusted range [ambient, loss_t_hi_c]:
+ *   k_dc = model_k_dc * S(T_c) / S(model_fit_temp_c),  S(T) = (T - T_amb) / u_hold(T)
+ *          model_k_dc is the effective gain at its fit temperature; the loss model gives the shape
+ *          (zone_loss_scaled_k), so adaptive_tune moving model_k_dc rescales the whole curve.
+ *   tau  = model_tau_s * k_dc / model_k_dc   (tau = K / k', and the climb rate k' does not move with
+ *                                            temperature, so tau scales with K)
+ *   dead_time unchanged.
+ * Above loss_t_hi_c, for a non-finite T_c, or when the fit temperature is unknown / outside the
+ * trusted range, it falls back to the stored single-K model (the pre-v29 answer). Callers pass the temperature the gain is wanted AT:
+ * feedforward the commanded setpoint, feasibility the segment target. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s);
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT]);
 
@@ -1799,7 +1818,11 @@ float zones_config_apply_cal(uint8_t zone_index, float raw_c);
  * kiln_cfg_store.c entries already on a board's flash keep their old
  * (smaller) blob size until re-saved, same discipline as every prior
  * ZONES_CFG_VERSION migration. */
-#define ZONES_CONFIG_BLOB_MAX_SIZE 896
+/* 896 -> 992 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3): the per-zone loss model
+ * (five floats + one byte, 24 bytes with alignment) appended to zone_cfg_t adds 24 bytes per zone across
+ * MAX31856_CHANNEL_COUNT (3) zones = 72 bytes -> 968 bytes; the cap is the next multiple of 32. Existing
+ * kiln_cfg_store.c entries on a board's flash keep their old (smaller) blob size until re-saved. */
+#define ZONES_CONFIG_BLOB_MAX_SIZE 992
 
 /* Runtime size of the internal zones_cfg_t struct THIS firmware build
  * stores -- what zones_config_export_blob() below actually writes, and the
@@ -1930,6 +1953,8 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
 bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 /* Same, in the pre-v28 canonical form (no model_source per zone). Verification only. */
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+/* Same, in the pre-v29 canonical form (no loss model per zone). Verification only. */
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Inverse of the above. `out` is memset(0) FIRST, unconditionally, before any
  * field is written -- H1's "zero-fill on reconstruction" requirement, so a

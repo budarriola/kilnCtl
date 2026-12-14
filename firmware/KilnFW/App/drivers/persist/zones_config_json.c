@@ -581,6 +581,14 @@ static bool zones_config_json_validate_impl(const zones_cfg_t *cand, const char 
             *err_reason = "zone has a model_source but no model";
             return false;
         }
+        /* ZONES_CFG_VERSION 28->29: two-term loss model (C3). NONE needs all zeros; a model needs sane
+         * finite non-negative parameters (zone_loss_params_valid). Always checked, any candidate version:
+         * the migration leaves older candidates at NONE/zeros. */
+        if (!zone_loss_params_valid(z->loss_source, z->loss_alpha, z->loss_beta, z->loss_t_amb_c, z->loss_t_lo_c,
+                                    z->loss_t_hi_c)) {
+            *err_reason = "zone loss model out of range";
+            return false;
+        }
         if (!isfinite(z->pid_kp) || z->pid_kp < 0.0f || z->pid_kp > 1000.0f) {
             *err_reason = "zone pid_kp out of range";
             return false;

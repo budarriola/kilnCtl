@@ -405,6 +405,10 @@ typedef struct {
      * See zone_taper_climb_rate()'s doc comment. */
     float ff_dead_time_s;
     bool  ff_enabled;
+    /* C3 (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the zone has a two-term loss model, so ff_k_dc/ff_tau_s are
+     * re-derived at the commanded setpoint every tick (zone_refresh_ff_model_at). false -> the model cached
+     * by zone_load_model() is used untouched, exactly as before v29. */
+    bool  ff_loss_active;
 
     /* ADAPTIVE_FUZZY_EVALUATION.md sec 3, N3: the in-firing error
      * zero-crossing oscillation backstop's per-zone state. Reset at every
@@ -1200,6 +1204,9 @@ typedef struct {
 
 /* ---- feedforward / cross-zone coupling (profile_executor_feedforward.c) --- */
 bool zone_load_model(uint8_t zi);
+/* C3: for a zone with a loss model, re-reads K/tau at setpoint_c (zone_model_at) into ff_k_dc/ff_tau_s;
+ * a no-op otherwise. Called each tick before zone_feedforward(). s_exec.lock held. */
+void zone_refresh_ff_model_at(uint8_t zi, float setpoint_c);
 void coupling_filter_tick(zone_runtime_t *zn, bool actual_valid_now, float dt_s);
 uint8_t count_qualifying_coupling_neighbors(uint8_t zi);
 float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, float rate_c_per_s,

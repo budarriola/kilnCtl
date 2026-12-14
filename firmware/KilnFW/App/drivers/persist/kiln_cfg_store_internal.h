@@ -34,11 +34,13 @@ extern "C" {
 
 /* Bump whenever kiln_cfg_store_blob_t's on-flash layout changes -- see
  * kiln_cfg_store.c's fuller comment (the version-1/2/3 migration chain lives
- * there, not here). Version 3 is current: docs/KILN_PROFILES_PLAN.md items
+ * there, not here). Version 3 (superseded by v4 below): docs/KILN_PROFILES_PLAN.md items
  * 1/2/12 raised KILN_CFG_MAX_COUNT 8 -> 10 and added each entry's Pico-half
  * package (pico_populated/pkg_schema/pkg_hash/pico below) alongside the
- * pre-existing ESP-only blob. */
-#define KILN_CFG_STORE_VERSION 3
+ * pre-existing ESP-only blob. Version 4 (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) is the
+ * same layout with every entry's blob array widened 896 -> 992 (ZONES_CONFIG_BLOB_MAX_SIZE); the frozen v3
+ * layout lives in kiln_cfg_store.c. */
+#define KILN_CFG_STORE_VERSION 4
 
 /* One saved kiln config slot. blob/blob_len hold whatever
  * zones_config_export_blob() produced at save time -- an opaque byte string

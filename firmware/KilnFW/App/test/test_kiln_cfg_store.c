@@ -318,6 +318,16 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
     return true;
 }
 
+// Pre-v29 canonical form stub (drops the loss model in the real one): same trick, three bytes shorter.
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!zones_config_export_canonical(cfg, out, out_cap, out_len) || *out_len < 3) {
+        return false;
+    }
+    *out_len -= 3;
+    return true;
+}
+
 // Pre-v28 canonical form stub (drops model_source in the real one): same trick, two bytes shorter.
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
@@ -1609,6 +1619,92 @@ static void test_frozen_v1_v2_blobs_migrate_to_v3(void)
     TEST_CHECK(nvs_load_store(), "frozen v2 loads");
     check_frozen_migration(false);
 
+    fake_kv_reset_all();
+}
+
+// docs/CONFIG_MIGRATION_CHAIN.md sec 5: the one D1 step (kiln store v3 -> v4, ZONES_CFG_VERSION 28->29 widened the
+// zones blob 896 -> 992) against a real byte image of the v3 layout, cfg_blobs/kiln_cfg_v3.bin (see its .md).
+// KILNCTL_REGEN_KILN_CFG_V3_FIXTURE=1 rewrites the fixture from the frozen v3 types (never from the current ones).
+static void kiln_v3_fill(kiln_cfg_store_blob_v3_t *b)
+{
+    memset(b, 0, sizeof(*b));
+    b->version = 3;
+    b->active_id = 2;
+    b->next_id = 6;
+    for (int e = 0; e < 3; e++) {
+        kiln_cfg_entry_v3_t *en = &b->entries[e * 4];
+        en->in_use = 1;
+        en->id = e + 1;
+        snprintf(en->name, sizeof(en->name), "V3 slot %d", e);
+        en->blob_len = (uint16_t)(e == 1 ? KILN_CFG_STORE_BLOB_MAX_SIZE_V3 : 300 + e);
+        for (size_t i = 0; i < en->blob_len; i++) {
+            en->blob[i] = (uint8_t)(0x30 + e * 7 + i * 13);
+        }
+        en->pico_populated = (uint8_t)(e != 0);
+        en->pkg_schema = (uint16_t)(e ? 1 : 0);
+        en->pkg_hash = e ? 0xC0FFEE00u + (uint32_t)e : 0u;
+    }
+}
+
+static void test_frozen_v3_blob_migrates_to_v4(void)
+{
+    TEST_SECTION("frozen byte-exact v3 blob (cfg_blobs/kiln_cfg_v3.bin) migrates to v4: blob arrays widened, nothing lost");
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/kiln_cfg_v3.bin");
+    TEST_CHECK(path != NULL, "kiln v3 fixture: resolve path");
+    if (!path) {
+        return;
+    }
+    static kiln_cfg_store_blob_v3_t expect;
+    kiln_v3_fill(&expect);
+    if (getenv("KILNCTL_REGEN_KILN_CFG_V3_FIXTURE") != NULL) {
+        FILE *w = fopen(path, "wb");
+        if (w) {
+            fwrite(&expect, 1, sizeof(expect), w);
+            fclose(w);
+        }
+    }
+    static uint8_t raw[sizeof(kiln_cfg_store_blob_v3_t) + 16];
+    size_t len = 0;
+    FILE *f = fopen(path, "rb");
+    TEST_CHECK(f != NULL, "kiln v3 fixture: cfg_blobs/kiln_cfg_v3.bin opens");
+    if (f) {
+        len = fread(raw, 1, sizeof(raw), f);
+        fclose(f);
+    }
+    free(path);
+    TEST_CHECK(len == sizeof(kiln_cfg_store_blob_v3_t), "kiln v3 fixture: length is sizeof(kiln_cfg_store_blob_v3_t)");
+    TEST_CHECK(sizeof(kiln_cfg_store_blob_v3_t) != sizeof(kiln_cfg_store_blob_t), "v3 and v4 sizes differ (size-based detection)");
+    TEST_CHECK(len == sizeof(expect) && memcmp(raw, &expect, len) == 0 && raw[0] == 3,
+               "kiln v3 fixture: bytes equal the frozen v3 layout filled deterministically");
+    if (len != sizeof(kiln_cfg_store_blob_v3_t)) {
+        return;
+    }
+
+    stage_raw_store_blob(raw, len);
+    TEST_CHECK(nvs_load_store(), "kiln v3 fixture: loads (migrated through migrate_store_v3_to_v4)");
+    TEST_CHECK(s_store.version == KILN_CFG_STORE_VERSION && s_store.active_id == 2 && s_store.next_id == 6,
+               "kiln v3 fixture: version, active_id and next_id carried");
+    for (int e = 0; e < 3; e++) {
+        const kiln_cfg_entry_t *en = &s_store.entries[e * 4];
+        const kiln_cfg_entry_v3_t *ex = &expect.entries[e * 4];
+        TEST_CHECK(en->in_use == 1 && en->id == ex->id && strcmp(en->name, ex->name) == 0 && en->blob_len == ex->blob_len &&
+                       memcmp(en->blob, ex->blob, ex->blob_len) == 0 && en->pico_populated == ex->pico_populated &&
+                       en->pkg_schema == ex->pkg_schema && en->pkg_hash == ex->pkg_hash,
+                   "kiln v3 fixture: entry migrated field for field (blob bytes, Pico half, package identity)");
+        bool tail_zero = true;
+        for (size_t i = ex->blob_len; i < sizeof(en->blob); i++) {
+            tail_zero = tail_zero && en->blob[i] == 0;
+        }
+        TEST_CHECK(tail_zero, "kiln v3 fixture: the widened blob tail is zeroed");
+    }
+    TEST_CHECK(s_store.entries[1].in_use == 0, "kiln v3 fixture: untouched slots stay empty");
+
+    // A flipped version byte in a v3-SIZED blob is quarantined, not migrated.
+    raw[0] ^= 0x5A;
+    stage_raw_store_blob(raw, len);
+    char reason[160];
+    TEST_CHECK(!nvs_load_store() && kiln_cfg_store_is_quarantined(reason, sizeof(reason)),
+               "kiln v3 fixture: a v3-sized blob with a wrong version byte is quarantined");
     fake_kv_reset_all();
 }
 
@@ -4995,6 +5091,7 @@ void run_test_kiln_cfg_store(void)
     test_nvs_load_store_migrates_v2_blob_at_full_size();
     test_v2_blob_never_blindly_reinterpreted_as_v3();
     test_frozen_v1_v2_blobs_migrate_to_v3();
+    test_frozen_v3_blob_migrates_to_v4();
     test_frozen_blobs_with_corrupted_byte_rejected();
     test_nvs_load_store_second_call_does_not_see_first_calls_data();
     test_nvs_load_store_v1_migration_malloc_failure_leaves_defaults();

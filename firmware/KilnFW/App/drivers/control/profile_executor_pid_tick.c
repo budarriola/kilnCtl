@@ -132,6 +132,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
          * rate() just above -- the feedforward's hold term is computed
          * against THIS zone's own commanded setpoint, not the shared
          * destination every zone used to share unconditionally. */
+        zone_refresh_ff_model_at(zi, zone_commanded_setpoint_c(z, zi)); /* C3: K at the setpoint, loss-model zones only */
         float u_ff = zone_feedforward(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, &ff_hold);
         /* Opus review, blocker 2: the coupled system's MEMBERSHIP (which
          * zones are in it, or whether this zone qualifies at all) can change

@@ -123,6 +123,22 @@ bool zone_is_monitor_only(uint8_t zone_index)
 
 /* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
 static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+/* C3: no loss model, no fit context in this harness (adaptive_tune_model.c only normalises when both exist). */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    (void)zone_index;
+    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    return true;
+}
+
+bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
+{
+    (void)zone_index;
+    *out_fit_temp_c = -273.15f; *out_fit_ambient_c = -273.15f;
+    return true;
+}
+
 bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
 {
     if (!out_source || zone_index >= 8) return false;

@@ -672,6 +672,9 @@ typedef struct {
     float tc_sheath_tau_s;
     bool set_model_source_called;
     uint8_t model_source; /* C1 (zones v28) */
+    bool set_loss_called;  /* C3 (zones v29) */
+    uint8_t loss_source;
+    float loss_alpha, loss_beta, loss_t_amb_c, loss_t_lo_c, loss_t_hi_c;
     bool set_ramp_called;
     float max_ramp_c_per_hr;
     bool set_sanity_called;
@@ -1754,6 +1757,32 @@ bool zones_config_set_cal_offset_no_save(uint8_t zone_index, float cal_offset_c)
     if (cal_offset_c != 0.0f && zones_thermo_mask_is_safety_tc(s_writes[zone_index].thermo_mask)) return false; /* real setter: J7 has no cal */
     s_writes[zone_index].set_cal_called = true;
     s_writes[zone_index].cal_offset_c = cal_offset_c;
+    g_total_write_calls++;
+    return true;
+}
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    if (zone_index >= STUB_ZONE_COUNT) return false;
+    *out_source = s_writes[zone_index].loss_source;
+    *out_alpha = s_writes[zone_index].loss_alpha;
+    *out_beta = s_writes[zone_index].loss_beta;
+    *out_t_amb_c = s_writes[zone_index].loss_t_amb_c;
+    *out_t_lo_c = s_writes[zone_index].loss_t_lo_c;
+    *out_t_hi_c = s_writes[zone_index].loss_t_hi_c;
+    return true;
+}
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c)
+{
+    if (zone_index >= STUB_ZONE_COUNT || !zone_loss_params_valid(source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) return false;
+    s_writes[zone_index].set_loss_called = true;
+    s_writes[zone_index].loss_source = source;
+    s_writes[zone_index].loss_alpha = alpha;
+    s_writes[zone_index].loss_beta = beta;
+    s_writes[zone_index].loss_t_amb_c = t_amb_c;
+    s_writes[zone_index].loss_t_lo_c = t_lo_c;
+    s_writes[zone_index].loss_t_hi_c = t_hi_c;
     g_total_write_calls++;
     return true;
 }

@@ -77,7 +77,7 @@ ZONES_CFG_T / KILN_PACKAGE (landed 2026-09-24, see the "zones_blob store" and
 "kiln_package store" section comments below for the full derivation):
   - "zones_blob" (kind "kilnctl_zones_blob"): the ESP's raw zones_cfg_t
     NVS/blob record (firmware/KilnFW/App/drivers/persist/
-    zones_config_json.h, ZONES_CFG_VERSION, currently 28). STAGE 1:
+    zones_config_json.h, ZONES_CFG_VERSION, currently 29). STAGE 1:
     decodes/encodes the CURRENT version byte-exactly (offsets cross-checked
     against zone_cfg_v25_t's real `_Static_assert`s, and pinned field by
     field by a firmware-generated golden: KilnFW's host test
@@ -965,10 +965,10 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # transitively against v24/v23/v22/v16's own asserts, which agree at every
 # offset they share) before being typed in here; autotune_baseline_k_dc
 # itself lands at 244 (no padding needed, 244 is already 4-byte aligned) and
-# sizeof(zone_cfg_t) == 248. The zones_cfg_t container's own layout
+# sizeof(zone_cfg_t) == 272 (248 through v28; v29 appended the loss model). The zones_cfg_t container's own layout
 # (version/thermo_count/.../zones[]/timing_profile_count/timing_profiles[]/
 # pc_link_abort_silence_ms/crc32) was computed the same way, by hand, from
-# natural alignment rules, 896 bytes total. (zones_config_accessors.h's
+# natural alignment rules, 968 bytes total (896 through v28). (zones_config_accessors.h's
 # ZONES_CONFIG_BLOB_MAX_SIZE is also 896 today, but firmware only asserts
 # sizeof(zones_cfg_t) <= that macro, so the equality alone proves nothing.)
 #
@@ -998,17 +998,17 @@ def convert_safety_config_blob(blob: bytes, target_version: int) -> "tuple[bytes
 # and v1..v6 predate crc32).
 # ---------------------------------------------------------------------------
 
-ZONES_CFG_VERSION = 28  # zones_config_json.h ZONES_CFG_VERSION
+ZONES_CFG_VERSION = 29  # zones_config_json.h ZONES_CFG_VERSION
 ZONE_NAME_MAX_LEN = 15  # zones_config_accessors.h ZONE_NAME_MAX_LEN
 TIMING_PROFILE_NAME_MAX_LEN = 7  # zones_config_accessors.h TIMING_PROFILE_NAME_MAX_LEN
 SRC_GROUP_COUNT = 5  # zones_config_accessors.h SRC_GROUP_COUNT
 THERMO_CHANNEL_COUNT = 3  # uart_task_ids.h THERMO_CHANNEL_COUNT (== MAX31856_CHANNEL_COUNT)
-ZONES_CONFIG_BLOB_MAX_SIZE = 896  # zones_config_accessors.h ZONES_CONFIG_BLOB_MAX_SIZE
+ZONES_CONFIG_BLOB_MAX_SIZE = 992  # zones_config_accessors.h ZONES_CONFIG_BLOB_MAX_SIZE
 
 _ZONE_NAME_LEN = ZONE_NAME_MAX_LEN + 1  # 16
 _TIMING_PROFILE_NAME_LEN = TIMING_PROFILE_NAME_MAX_LEN + 1  # 8
 
-# zone_cfg_t, 248 bytes. Field order and every 'x' pad byte below is
+# zone_cfg_t, 272 bytes (v29). Field order and every 'x' pad byte below is
 # transcribed from the module comment's byte-by-byte derivation above.
 _ZONE_V21_FMT = (
     "<"
@@ -1043,6 +1043,8 @@ _ZONE_TAIL_SEGMENTS = (
     (24, "ff", ("model_fit_temp_c", "model_fit_ambient_c")),
     (25, "f", ("coil_power_w",)),
     (26, "f", ("autotune_baseline_k_dc",)),
+    # v29 (C3): per-zone two-term loss model; five floats, the provenance byte and 3 pad bytes.
+    (29, "fffffB3x", ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source")),
 )
 _ZONE_CFG_FMT = _ZONE_V21_FMT + "".join(seg[1] for seg in _ZONE_TAIL_SEGMENTS)
 # Oldest zones_cfg_t version this module can decode (stage 2). v20 and older
@@ -1068,9 +1070,9 @@ def _zone_added_fields_after(version: int) -> "list[str]":
             out.extend(names)
     return out
 _ZONE_CFG_STRUCT = struct.Struct(_ZONE_CFG_FMT)
-assert _ZONE_CFG_STRUCT.size == 248, f"zone_cfg_t layout must be 248 bytes, computed {_ZONE_CFG_STRUCT.size}"
+assert _ZONE_CFG_STRUCT.size == 272, f"zone_cfg_t layout must be 272 bytes, computed {_ZONE_CFG_STRUCT.size}"
 # Frozen historical zone sizes (zones_config_json.h _Static_asserts).
-_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248, 28: 248}
+_ZONE_SIZE_BY_VERSION = {21: 216, 22: 220, 23: 232, 24: 240, 25: 244, 26: 248, 27: 248, 28: 248, 29: 272}
 for _v, _sz in _ZONE_SIZE_BY_VERSION.items():
     assert _zone_struct_for_version(_v).size == _sz, f"zone_cfg_v{_v}_t must be {_sz} bytes"
 
@@ -1112,8 +1114,8 @@ _ZONES_CFG_TOTAL_SIZE = (
     + _TIMING_PROFILE_STRUCT.size * THERMO_CHANNEL_COUNT
     + _ZONES_FOOTER_STRUCT.size
 )
-assert _ZONES_CFG_TOTAL_SIZE == ZONES_CONFIG_BLOB_MAX_SIZE, (
-    f"computed sizeof(zones_cfg_t) {_ZONES_CFG_TOTAL_SIZE} != ZONES_CONFIG_BLOB_MAX_SIZE "
+assert _ZONES_CFG_TOTAL_SIZE == 968 and _ZONES_CFG_TOTAL_SIZE <= ZONES_CONFIG_BLOB_MAX_SIZE, (
+    f"computed sizeof(zones_cfg_t) {_ZONES_CFG_TOTAL_SIZE} is not 968 or exceeds ZONES_CONFIG_BLOB_MAX_SIZE "
     f"{ZONES_CONFIG_BLOB_MAX_SIZE} -- see this module's zones_blob section comment"
 )
 
@@ -1152,6 +1154,8 @@ def _decode_zone_cfg(raw: bytes) -> dict:
     out["model_fit_ambient_c"] = vals.pop(0)
     out["coil_power_w"] = vals.pop(0)
     out["autotune_baseline_k_dc"] = vals.pop(0)
+    for f in ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source"):
+        out[f] = vals.pop(0)
     assert not vals
     return out
 
@@ -1174,6 +1178,7 @@ def _encode_zone_cfg(z: dict) -> bytes:
     args += [z["relay_type"], z["model_source"], z["progress_band_c"], z["zone_type"], z["failsafe_state"], z["tc_sheath_tau_s"]]
     args += [z["hyst_c"], z["min_on_s"], z["min_off_s"], z["model_fit_temp_c"], z["model_fit_ambient_c"],
              z["coil_power_w"], z["autotune_baseline_k_dc"]]
+    args += [z.get(f, 0) for f in ("loss_alpha", "loss_beta", "loss_t_amb_c", "loss_t_lo_c", "loss_t_hi_c", "loss_source")]
     return _ZONE_CFG_STRUCT.pack(*args)
 
 

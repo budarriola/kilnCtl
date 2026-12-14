@@ -834,6 +834,19 @@ bool zones_http_parse_zone_fields(const char *body, uint8_t i, uint8_t thermo_co
     } else {
         z->model_source = ZONE_MODEL_SOURCE_ISOLATED;
     }
+    /* C3 (ZONES_CFG_VERSION 28->29): the loss model has no POST key and is carried from the stored zone (the
+     * whole-page save must not wipe it, the same reset-one-side hazard as autotune_baseline_k_dc above) -- unless
+     * this save changed the stored single-K model, which supersedes the loss model fitted around the old one
+     * (same rule as zones_config_set_model_no_save_checked()). */
+    if (z->model_k_dc > 0.0f && z->model_k_dc == current_z->model_k_dc && z->model_tau_s == current_z->model_tau_s &&
+        z->model_dead_time_s == current_z->model_dead_time_s) {
+        z->loss_alpha = current_z->loss_alpha;
+        z->loss_beta = current_z->loss_beta;
+        z->loss_t_amb_c = current_z->loss_t_amb_c;
+        z->loss_t_lo_c = current_z->loss_t_lo_c;
+        z->loss_t_hi_c = current_z->loss_t_hi_c;
+        z->loss_source = current_z->loss_source;
+    }
     /* PID_EXPANSION_PLAN.md Phase 2/4 (2026-08-30): the fuzzy-PID and
      * cross-zone-coupling fields. OPTIONAL, same "older clients must not
      * start getting 400s for a field they've never heard of" reasoning as

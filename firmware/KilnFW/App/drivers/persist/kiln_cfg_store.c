@@ -110,6 +110,14 @@ NVS_KEY_LEN_CHECK(NVS_KEY_STORE_REV);
  * written with -- never re-derived from a macro that keeps changing. */
 #define KILN_CFG_STORE_V1_COUNT 8u
 #define KILN_CFG_STORE_V2_COUNT 8u
+#define KILN_CFG_STORE_V3_COUNT 10u
+
+/* v2 and v3 blob ceiling: 896. ZONES_CONFIG_BLOB_MAX_SIZE was widened 896 -> 992 at ZONES_CFG_VERSION 28->29 (the
+ * per-zone loss model, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) and, exactly as the 512 -> 640 widening above did, that
+ * macro sizes a member of the PERSISTED struct, so the kiln-config store went v3 -> v4 with it. The frozen v2 and v3
+ * layouts hardcode the 896 they were written with; they must never track the live macro again. */
+#define KILN_CFG_STORE_BLOB_MAX_SIZE_V2 896u
+#define KILN_CFG_STORE_BLOB_MAX_SIZE_V3 896u
 
 /* ---- Frozen v1 on-flash layout -------------------------------------------
  * Used ONLY to reinterpret a stored v1 blob during migration. Never grown,
@@ -146,7 +154,7 @@ typedef struct {
     int32_t id;
     char name[KILN_CFG_NAME_MAX_LEN + 1];
     uint16_t blob_len;
-    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint8_t blob[KILN_CFG_STORE_BLOB_MAX_SIZE_V2];
 } kiln_cfg_entry_v2_t;
 
 typedef struct {
@@ -155,6 +163,29 @@ typedef struct {
     int32_t next_id;
     kiln_cfg_entry_v2_t entries[KILN_CFG_STORE_V2_COUNT];
 } kiln_cfg_store_blob_v2_t;
+
+/* ---- Frozen v3 on-flash layout --------------------------------------------
+ * This WAS kiln_cfg_entry_t / kiln_cfg_store_blob_t until the v3 -> v4 bump (ZONES_CFG_VERSION 28->29 grew the zones
+ * blob past 896 bytes). 10 slots, ESP blob ceiling 896, Pico half and package identity. Frozen field for field,
+ * hardcoded 10 slots / 896 bytes, purely so a v3 store already on a board's flash can still be read and migrated. */
+typedef struct {
+    uint8_t in_use;
+    int32_t id;
+    char name[KILN_CFG_NAME_MAX_LEN + 1];
+    uint16_t blob_len;
+    uint8_t blob[KILN_CFG_STORE_BLOB_MAX_SIZE_V3];
+    uint8_t pico_populated;
+    uint16_t pkg_schema;
+    uint32_t pkg_hash;
+    kiln_pkg_safety_t pico;
+} kiln_cfg_entry_v3_t;
+
+typedef struct {
+    uint8_t version;
+    int32_t active_id;
+    int32_t next_id;
+    kiln_cfg_entry_v3_t entries[KILN_CFG_STORE_V3_COUNT];
+} kiln_cfg_store_blob_v3_t;
 
 /* Budget guard: kiln_cfg_store_blob_t is a permanent member of s_store
  * (static, BSS-resident); the v1/v2 frozen structs are heap-allocated only
@@ -176,7 +207,8 @@ typedef struct {
  * necessarily invoked in C11 mode. A negative array size is a hard error in
  * every C standard this file has ever been built under. */
 typedef char kiln_cfg_store_blob_budget_check
-    [(sizeof(kiln_cfg_store_blob_t) + sizeof(kiln_cfg_store_blob_v1_t) + sizeof(kiln_cfg_store_blob_v2_t) < 40000)
+    [(sizeof(kiln_cfg_store_blob_t) + sizeof(kiln_cfg_store_blob_v1_t) + sizeof(kiln_cfg_store_blob_v2_t) +
+       sizeof(kiln_cfg_store_blob_v3_t) < 64000)
          ? 1
          : -1];
 
@@ -226,15 +258,15 @@ static void migrate_store_v1_to_v2(const kiln_cfg_store_blob_v1_t *src, kiln_cfg
  * not-in-use, same as any other never-used slot. Lossless for every v2
  * field: a user's existing 8 saved kiln configs, their names, ids, and
  * active_id/next_id all survive this migration untouched. */
-static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_t *dst)
+static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_v3_t *dst)
 {
     memset(dst, 0, sizeof(*dst));
-    dst->version = KILN_CFG_STORE_VERSION;
+    dst->version = 3;
     dst->active_id = src->active_id;
     dst->next_id = src->next_id;
-    for (size_t i = 0; i < KILN_CFG_STORE_V2_COUNT && i < KILN_CFG_MAX_COUNT; i++) {
+    for (size_t i = 0; i < KILN_CFG_STORE_V2_COUNT && i < KILN_CFG_STORE_V3_COUNT; i++) {
         const kiln_cfg_entry_v2_t *se = &src->entries[i];
-        kiln_cfg_entry_t *de = &dst->entries[i];
+        kiln_cfg_entry_v3_t *de = &dst->entries[i];
         de->in_use = se->in_use;
         de->id = se->id;
         memcpy(de->name, se->name, sizeof(de->name));
@@ -244,6 +276,50 @@ static void migrate_store_v2_to_v3(const kiln_cfg_store_blob_v2_t *src, kiln_cfg
         /* pico_populated/pkg_schema/pkg_hash/pico already zeroed by the
          * memset above -- explicitly NOT set here. */
     }
+}
+
+/* Migrates a v3 store into the current (v4) layout (ZONES_CFG_VERSION 28->29, docs/AUTOTUNE_ALL_ZONES_PLAN.md C3: the
+ * zones blob grew to 968 bytes, so every entry's blob array widened 896 -> 992). Every field copied by name, the
+ * shorter blob copied into the wider array and the remainder left zeroed (blob_len still says how much is real, and
+ * the zones decoder migrates the 896-byte v28 bytes inside it when the slot is applied). Lossless. */
+static void migrate_store_v3_to_v4(const kiln_cfg_store_blob_v3_t *src, kiln_cfg_store_blob_t *dst)
+{
+    memset(dst, 0, sizeof(*dst));
+    dst->version = KILN_CFG_STORE_VERSION;
+    dst->active_id = src->active_id;
+    dst->next_id = src->next_id;
+    for (size_t i = 0; i < KILN_CFG_STORE_V3_COUNT && i < KILN_CFG_MAX_COUNT; i++) {
+        const kiln_cfg_entry_v3_t *se = &src->entries[i];
+        kiln_cfg_entry_t *de = &dst->entries[i];
+        de->in_use = se->in_use;
+        de->id = se->id;
+        memcpy(de->name, se->name, sizeof(de->name));
+        de->name[sizeof(de->name) - 1] = '\0';
+        uint16_t n = se->blob_len;
+        if (n > KILN_CFG_STORE_BLOB_MAX_SIZE_V3) {
+            n = KILN_CFG_STORE_BLOB_MAX_SIZE_V3; /* stored length can never exceed v3's own array */
+        }
+        de->blob_len = n;
+        memcpy(de->blob, se->blob, n);
+        de->pico_populated = se->pico_populated;
+        de->pkg_schema = se->pkg_schema;
+        de->pkg_hash = se->pkg_hash;
+        de->pico = se->pico;
+    }
+}
+
+/* v2 -> current (v4): through the frozen v3 shape. The v3 intermediate is ~8.8 KiB, so it is heap/PSRAM scratch, never the
+ * stack. Returns false (dst untouched) when the scratch cannot be allocated. */
+static bool migrate_store_v2_to_current(const kiln_cfg_store_blob_v2_t *src, kiln_cfg_store_blob_t *dst)
+{
+    kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+    if (!v3) {
+        return false;
+    }
+    migrate_store_v2_to_v3(src, v3);
+    migrate_store_v3_to_v4(v3, dst);
+    free(v3);
+    return true;
 }
 
 /* Topology override (review 14 LOW-4): owned by the task that installed it.
@@ -447,8 +523,13 @@ static bool nvs_load_store(void)
         }
         migrate_store_v1_to_v2(v1, v2);
         free(v1);
-        migrate_store_v2_to_v3(v2, &s_store);
+        const bool chained = migrate_store_v2_to_current(v2, &s_store);
         free(v2);
+        if (!chained) {
+            ESP_LOGW(TAG, "kiln_cfg_store v1->v%u migration buffer alloc failed -- defaults stand",
+                     (unsigned)KILN_CFG_STORE_VERSION);
+            return false;
+        }
         ESP_LOGI(TAG, "kiln_cfg_store migrated v1 -> v%u (blob ceiling %u -> %u, %u -> %u slots); saved "
                       "kiln configs kept, no Pico half (never captured by v1-era firmware)",
                  (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_BLOB_MAX_SIZE_V1,
@@ -491,14 +572,59 @@ static bool nvs_load_store(void)
             free(v2);
             return false;
         }
-        migrate_store_v2_to_v3(v2, &s_store);
+        const bool chained = migrate_store_v2_to_current(v2, &s_store);
         free(v2);
+        if (!chained) {
+            ESP_LOGW(TAG, "kiln_cfg_store v2->v%u migration buffer alloc failed -- defaults stand",
+                     (unsigned)KILN_CFG_STORE_VERSION);
+            return false;
+        }
         ESP_LOGI(TAG, "kiln_cfg_store migrated v2 -> v%u (%u -> %u slots, Pico half added); saved kiln "
                       "configs kept, no Pico half on migrated slots until re-saved",
                  (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_V2_COUNT, (unsigned)KILN_CFG_MAX_COUNT);
         hal_status_t save_err = nvs_save_store();
         if (save_err != HAL_OK) {
             ESP_LOGW(TAG, "kiln_cfg_store v2->v%u rewrite failed: %s -- will re-migrate next boot",
+                     (unsigned)KILN_CFG_STORE_VERSION, hal_status_to_name(save_err));
+        }
+        return true;
+    }
+
+    if (stored_len == sizeof(kiln_cfg_store_blob_v3_t)) {
+        /* A board saved before ZONES_CFG_VERSION 29 widened the zones blob (v3: 10 slots, 896-byte ESP blob).
+         * Same heap-not-BSS reasoning as the branches above; runs at most once per board. */
+        kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+        if (!v3) {
+            hal_kv_close(&h);
+            ESP_LOGW(TAG, "kiln_cfg_store v3 migration buffer alloc failed -- defaults stand");
+            return false;
+        }
+        size_t v3_len = sizeof(*v3);
+        err = hal_kv_get_blob(&h, NVS_KEY_STORE, v3, &v3_len);
+        hal_kv_close(&h);
+        if (err != HAL_OK || v3_len != sizeof(*v3)) {
+            set_quarantine("a v3-sized kiln config blob existed but could not be fully re-read (truncated "
+                           "or corrupted on flash)");
+            free(v3);
+            return false;
+        }
+        if (v3->version != 3) {
+            char msg[128];
+            snprintf(msg, sizeof(msg),
+                     "kiln config blob is v3-SIZED but claims version %u, which is not a v3 blob",
+                     (unsigned)v3->version);
+            set_quarantine(msg);
+            free(v3);
+            return false;
+        }
+        migrate_store_v3_to_v4(v3, &s_store);
+        free(v3);
+        ESP_LOGI(TAG, "kiln_cfg_store migrated v3 -> v%u (blob ceiling %u -> %u); saved kiln configs kept",
+                 (unsigned)KILN_CFG_STORE_VERSION, (unsigned)KILN_CFG_STORE_BLOB_MAX_SIZE_V3,
+                 (unsigned)ZONES_CONFIG_BLOB_MAX_SIZE);
+        hal_status_t save_err = nvs_save_store();
+        if (save_err != HAL_OK) {
+            ESP_LOGW(TAG, "kiln_cfg_store v3->v%u rewrite failed: %s -- will re-migrate next boot",
                      (unsigned)KILN_CFG_STORE_VERSION, hal_status_to_name(save_err));
         }
         return true;
@@ -620,6 +746,9 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
     if (4 + sizeof(kiln_cfg_store_blob_v2_t) > cap) {
         cap = 4 + sizeof(kiln_cfg_store_blob_v2_t);
     }
+    if (4 + sizeof(kiln_cfg_store_blob_v3_t) > cap) {
+        cap = 4 + sizeof(kiln_cfg_store_blob_v3_t);
+    }
     uint8_t *raw = persist_scratch_alloc(cap);
     if (!raw) {
         return MIGRATE_TRANSIENT;
@@ -644,8 +773,8 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
         if (v1 && v2) {
             memcpy(v1, blob, sizeof(*v1));
             migrate_store_v1_to_v2(v1, v2);
-            migrate_store_v2_to_v3(v2, &s_store);
-            ok = true;
+            ok = migrate_store_v2_to_current(v2, &s_store);
+            alloc_failed = !ok;
         } else {
             alloc_failed = true;
         }
@@ -655,12 +784,22 @@ static kcs_migrate_result_t migrate_older_cfg_file(uint32_t *out_rev)
         kiln_cfg_store_blob_v2_t *v2 = persist_scratch_alloc(sizeof(*v2));
         if (v2) {
             memcpy(v2, blob, sizeof(*v2));
-            migrate_store_v2_to_v3(v2, &s_store);
-            ok = true;
+            ok = migrate_store_v2_to_current(v2, &s_store);
+            alloc_failed = !ok;
         } else {
             alloc_failed = true;
         }
         free(v2);
+    } else if (blen == sizeof(kiln_cfg_store_blob_v3_t) && blob[0] == 3) {
+        kiln_cfg_store_blob_v3_t *v3 = persist_scratch_alloc(sizeof(*v3));
+        if (v3) {
+            memcpy(v3, blob, sizeof(*v3));
+            migrate_store_v3_to_v4(v3, &s_store);
+            ok = true;
+        } else {
+            alloc_failed = true;
+        }
+        free(v3);
     }
     if (!ok && !alloc_failed) {
         (void)kiln_cfg_store_cfg_fs_preserve_bad(raw, len);
@@ -2386,7 +2525,9 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
          * setting; zero it before validation (a stray byte must not be refused as out of range). The
          * canonical form ignores it too, so the stored raw blob and this candidate hash identically. */
         for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
-            s->cand.zones[zi].model_source = 0;
+            if (s->cand.version < 28) {
+                s->cand.zones[zi].model_source = 0;
+            }
             if (s->cand.version < 27) {
                 s->cand.zones[zi].tc_sheath_tau_s = 0;
             }
@@ -2440,7 +2581,7 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (!kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico, &recomputed)) {
         IMPORT_REFUSE("internal error: hash computation failed");
     }
-    if (recomputed != declared_hash && s->cand.version < 28) {
+    if (recomputed != declared_hash && s->cand.version < 29) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
          * tc_sheath_tau_s, and before v28 without model_source. Verify against that form, then
          * re-hash in the current form. The padding bytes those fields now occupy are not settings in an
@@ -2455,8 +2596,14 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         uint32_t legacy = 0;
         const bool pre27 = s->cand.version < 27;
         bool matched = false;
-        if ((pre27 ? zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
-                   : zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)) &&
+        /* v29 (C3): a v28 package's canonical form is the current one minus the loss model; v27 is
+         * minus model_source too; v26 and older also minus tc_sheath_tau_s. */
+        const bool ok_legacy =
+            pre27 ? zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
+            : (s->cand.version < 28)
+                ? zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
+                : zones_config_export_canonical_pre_v29(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len);
+        if (ok_legacy &&
             kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
             legacy == declared_hash) {
             matched = true;

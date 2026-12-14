@@ -1263,6 +1263,22 @@ bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNE
     return true;
 }
 
+/* C3 (zones v29): profile_executor_feedforward.c reads the loss model / fit context; this harness has none
+ * (every zone "no loss model"), so the FF cache path is exactly the pre-v29 one. */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    (void)zone_index;
+    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    return true;
+}
+bool zones_config_get_model_fit_context(uint8_t zone_index, float *out_fit_temp_c, float *out_fit_ambient_c)
+{
+    (void)zone_index;
+    *out_fit_temp_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
+    *out_fit_ambient_c = ZONE_MODEL_FIT_TEMP_UNKNOWN;
+    return true;
+}
 /* zone_model_at()/coupling_at() -- the passthrough seam
  * (docs/audits/high_temperature_transfer_analysis_2026-09-08.md item 2)
  * profile_executor_feedforward.c now calls instead of zones_config_get_

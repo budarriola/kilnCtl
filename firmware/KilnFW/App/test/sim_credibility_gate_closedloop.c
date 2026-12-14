@@ -189,6 +189,15 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
     return false; // "never identified on hardware" per control_get_zones() this session -- matches live board
 }
 
+/* C3 (zones v29): profile_executor_feedforward.c reads the loss model / fit context; this harness has none
+ * (every zone "no loss model"), so the FF cache path is exactly the pre-v29 one. */
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    (void)zone_index;
+    *out_source = 0; *out_alpha = 0.0f; *out_beta = 0.0f; *out_t_amb_c = 0.0f; *out_t_lo_c = 0.0f; *out_t_hi_c = 0.0f;
+    return true;
+}
 // zone_model_at()/coupling_at() (5d3bc854's schedule seam): only reachable
 // here via zone_load_model() (never called by this file -- ff_k_dc/tau_s/
 // dead_time_s are set directly from g_k_dc/g_tau_s/g_dead_time_s below) and

@@ -336,6 +336,10 @@ typedef struct {
     float autotune_baseline_k_dc;
     bool has_model_source; /* C1 (zones v28): absent in older backups */
     uint8_t model_source;
+    /* C3 (zones v29) two-term loss model: a bundle, all six keys together or none (older backups). */
+    bool has_loss_model;
+    uint8_t loss_source;
+    float loss_alpha, loss_beta, loss_t_amb_c, loss_t_lo_c, loss_t_hi_c;
     bool has_adaptive_tune_enabled;
     bool adaptive_tune_enabled;
     /* tuning_* provenance family -- bundled as a whole (mirrors
@@ -2451,6 +2455,39 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
                 zc->has_model_source = false;
             }
         }
+        {
+            /* C3 loss model bundle (zones v29): refused here, in pass 1, when malformed or implausible, so
+             * the commit below cannot fail on it. */
+            double dls, dla, dlb, dlta, dltl, dlth;
+            const bool h1 = backup_json_field_num(ze, "loss_source", &dls);
+            const bool h2 = backup_json_field_num(ze, "loss_alpha", &dla);
+            const bool h3 = backup_json_field_num(ze, "loss_beta", &dlb);
+            const bool h4 = backup_json_field_num(ze, "loss_t_amb_c", &dlta);
+            const bool h5 = backup_json_field_num(ze, "loss_t_lo_c", &dltl);
+            const bool h6 = backup_json_field_num(ze, "loss_t_hi_c", &dlth);
+            if (h1 || h2 || h3 || h4 || h5 || h6) {
+                if (!(h1 && h2 && h3 && h4 && h5 && h6)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: the loss_* keys must all be present together",
+                            (unsigned)zone_candidate_count);
+                    return false;
+                }
+                if (!isfinite(dls) || dls < 0.0 || dls > (double)ZONE_LOSS_SOURCE_MAX || dls != floor(dls) ||
+                    !isfinite(dla) || !isfinite(dlb) || !isfinite(dlta) || !isfinite(dltl) || !isfinite(dlth) ||
+                    fabs(dla) > 1e6 || fabs(dlb) > 1e6 || fabs(dlta) > 1e6 || fabs(dltl) > 1e6 || fabs(dlth) > 1e6 ||
+                    !zone_loss_params_valid((unsigned)dls, (float)dla, (float)dlb, (float)dlta, (float)dltl, (float)dlth)) {
+                    snprintf(err_msg, err_cap, "zone tuning entry %u: loss model out of range",
+                            (unsigned)zone_candidate_count);
+                    return false;
+                }
+                zc->has_loss_model = true;
+                zc->loss_source = (uint8_t)dls;
+                zc->loss_alpha = (float)dla;
+                zc->loss_beta = (float)dlb;
+                zc->loss_t_amb_c = (float)dlta;
+                zc->loss_t_lo_c = (float)dltl;
+                zc->loss_t_hi_c = (float)dlth;
+            }
+        }
         /* Booleans as 0/1 -- see backup_export.c's matching comment. */
         double dadaptive;
         if (!backup_json_field_opt_num(ze, "adaptive_tune_enabled", 0, 1, &dadaptive,
@@ -3345,6 +3382,16 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             !zones_config_set_model_source_no_save(zc->index, zc->model_source)) {
             snprintf(err_msg, err_cap,
                     "zone tuning entry %u (zone %u) rejected at commit setting model_source",
+                    (unsigned)i, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
+        /* After set_model above (a changed model clears the loss model): restore the exported one. */
+        if (zc->has_loss_model &&
+            !zones_config_set_loss_model_no_save(zc->index, zc->loss_source, zc->loss_alpha, zc->loss_beta,
+                                                 zc->loss_t_amb_c, zc->loss_t_lo_c, zc->loss_t_hi_c)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit setting the loss model",
                     (unsigned)i, (unsigned)zc->index + 1u);
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;

@@ -28,6 +28,8 @@
 #include "sim_measured_zone_constants.h"
 #include "../drivers/control/zone_coupling_solve.h"
 #include "sim_boot_table.h"
+#include "sim_loss_truth.h"
+#include "../drivers/persist/zones_config_json.h"
 
 int g_test_failures = 0;
 int g_test_count = 0;
@@ -885,6 +887,60 @@ static void test_boot_table(void)
     bt_table(cs, nc, rows);
 }
 
+
+// ---- C3: two-term loss model, feedforward hold duty at 600 C vs the plant's own truth ---------------------------
+// alpha/beta fitted from two plant hold points (~75% of the test temperature and the test temperature), stored with
+// model_k_dc = gain at the fit temperature, served through the production zone_cfg_model_at() and
+// zone_refresh_ff_model_at(); the hold duty the production zone_feedforward() emits at 600 C must be within 5% of the
+// duty the plant needs there. The single effective K (what C1 keeps today) is shown for comparison.
+static void c3_ff_case(const char *preset)
+{
+    sfe_cfg_t cfg;
+    sfe_cfg_default(&cfg);
+    TEST_CHECK(sim_kiln_preset_by_name(preset, &cfg.plant), "preset exists");
+    cfg.plant.zone_count = 1;
+    const float amb = cfg.plant.zone[0].plant.ambient_c;
+    const float t_fit = SIM_KILN_BIG_T_TEST_C, t_cp = 0.75f * SIM_KILN_BIG_T_TEST_C, t_eval = 600.0f;
+    double alpha = 0, beta = 0;
+    TEST_CHECK(slt_fit(&cfg.plant, t_cp, t_fit, &alpha, &beta) && alpha >= 0.0 && beta >= 0.0, "two-point fit from the plant");
+    const float u_true = slt_truth_u_hold(&cfg.plant, t_eval);
+    const float u_fit = slt_truth_u_hold(&cfg.plant, t_fit);
+    TEST_CHECK(u_true > 0.0f && u_fit > 0.0f, "plant truth available");
+    const float k_fit = (t_fit - amb) / u_fit; /* the single effective K, measured at the checkpoint */
+
+    zone_cfg_t zc;
+    memset(&zc, 0, sizeof(zc));
+    zc.model_k_dc = k_fit; zc.model_tau_s = 3000.0f; zc.model_dead_time_s = 60.0f;
+    zc.model_fit_temp_c = t_fit; zc.model_fit_ambient_c = amb;
+    zc.loss_source = 1; zc.loss_alpha = (float)alpha; zc.loss_beta = (float)beta;
+    zc.loss_t_amb_c = amb; zc.loss_t_lo_c = t_cp; zc.loss_t_hi_c = t_fit;
+    sfe_fake_zone_cfg_set(0, &zc);
+
+    cfg.n_seg = 1;
+    cfg.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 600.0f, .target_c = t_eval, .hold_s = 600.0f };
+    cfg.zone[0].ff_enabled = true;
+    cfg.zone[0].ff_k_dc = k_fit; cfg.zone[0].ff_tau_s = 3000.0f; cfg.zone[0].ff_dead_time_s = 60.0f;
+    sfe_result_t r;
+    TEST_CHECK(sfe_run(&cfg, &r), "run with the loss model");
+    const float err_loss = (r.last_ff_hold[0] - u_true) / u_true;
+    sfe_fake_zone_cfg_clear();
+    sfe_result_t r1;
+    TEST_CHECK(sfe_run(&cfg, &r1), "run with the single K");
+    const float err_single = (r1.last_ff_hold[0] - u_true) / u_true;
+    printf("  C3 %s: plant hold duty at 600 C = %.4f; loss model %.4f (%+.1f%%); single K %.4f (%+.1f%%)\n", preset,
+           (double)u_true, (double)r.last_ff_hold[0], (double)(100.0f * err_loss), (double)r1.last_ff_hold[0],
+           (double)(100.0f * err_single));
+    TEST_CHECK(fabsf(err_loss) < 0.05f, "FF hold duty at 600 C within 5% of the plant truth with the loss model");
+    TEST_CHECK(fabsf(err_single) > 0.15f, "the single effective K is far off (the problem C3 removes)");
+}
+
+static void test_c3_loss_model_ff_at_600(void)
+{
+    TEST_SECTION("C3: loss model feedforward hold duty at 600 C within 5% of the plant (big_rad30, big_rad60)");
+    c3_ff_case("big_rad30");
+    c3_ff_case("big_rad60");
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -897,6 +953,7 @@ int main(void)
     test_guards_and_defaults();
     test_bootstrap_pi();
     test_adaptation();
+    test_c3_loss_model_ff_at_600();
     if (getenv("KILN_SIM_BOOT_TABLE")) test_boot_table();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

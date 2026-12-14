@@ -2768,6 +2768,62 @@ bool zones_config_model_triple_unchanged(float cur_k_dc, float cur_tau_s, float 
     return true;
 }
 
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    if (!out_source || !out_alpha || !out_beta || !out_t_amb_c || !out_t_lo_c || !out_t_hi_c ||
+        zone_index >= s_zones.cfg.thermo_count) {
+        return false;
+    }
+    const zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    *out_source = z->loss_source;
+    *out_alpha = z->loss_alpha;
+    *out_beta = z->loss_beta;
+    *out_t_amb_c = z->loss_t_amb_c;
+    *out_t_lo_c = z->loss_t_lo_c;
+    *out_t_hi_c = z->loss_t_hi_c;
+    return true;
+}
+
+bool zones_config_set_loss_model_no_save(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                         float t_lo_c, float t_hi_c)
+{
+    if (zone_index >= s_zones.cfg.thermo_count || !zone_loss_params_valid(source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) {
+        return false;
+    }
+    zones_cfg_lock();
+    if (zones_config_is_undecided()) { /* persfx3 LOW-5: the stored config is undecided -- no RAM change */
+        zones_cfg_unlock();
+        return false;
+    }
+    if (zones_config_run_claimed_locked()) {
+        zones_cfg_unlock();
+        return false; /* refuse while a run holds the heat claim, like every model setter */
+    }
+    zone_cfg_t *z = &s_zones.cfg.zones[zone_index];
+    z->loss_alpha = alpha;
+    z->loss_beta = beta;
+    z->loss_t_amb_c = t_amb_c;
+    z->loss_t_lo_c = t_lo_c;
+    z->loss_t_hi_c = t_hi_c;
+    z->loss_source = source;
+    s_config_generation++;
+    zones_cfg_unlock();
+    return true;
+}
+
+bool zones_config_set_loss_model(uint8_t zone_index, uint8_t source, float alpha, float beta, float t_amb_c,
+                                 float t_lo_c, float t_hi_c)
+{
+    if (zones_config_is_undecided()) {
+        return false;
+    }
+    if (!zones_config_set_loss_model_no_save(zone_index, source, alpha, beta, t_amb_c, t_lo_c, t_hi_c)) {
+        return false;
+    }
+    return nvs_save() == ESP_OK;
+}
+
 zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
     if (zone_index >= s_zones.cfg.thermo_count) {
@@ -2828,6 +2884,16 @@ zones_set_result_t zones_config_set_model_no_save_checked(uint8_t zone_index, fl
         z->model_tau_s = tau_s;
         z->model_dead_time_s = dead_time_s;
         z->model_source = (k_dc > 0.0f) ? (uint8_t)ZONE_MODEL_SOURCE_ISOLATED : (uint8_t)ZONE_MODEL_SOURCE_NONE;
+        /* C3: a new single-K model supersedes the loss model fitted around the old one (its shape was
+         * anchored at the old model's fit temperature): reset both sides of the pair. The producers (E3/E5
+         * Accept) write the new loss model after this. zones_config_set_model_and_pid_checked() (adaptive_tune)
+         * deliberately keeps it: it only rescales K, the curve scales with it (zone_model_at). */
+        z->loss_alpha = 0.0f;
+        z->loss_beta = 0.0f;
+        z->loss_t_amb_c = 0.0f;
+        z->loss_t_lo_c = 0.0f;
+        z->loss_t_hi_c = 0.0f;
+        z->loss_source = ZONE_LOSS_SOURCE_NONE;
     }
     /* Bumped before the NVS write for the same reason set_pid does it: the
      * model is live for the next control tick regardless of whether it
@@ -2967,13 +3033,15 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
     return nvs_save() == ESP_OK;
 }
 
-/* Passthrough seams -- see their own header comment (zones_config_accessors.h)
- * for why T_c is accepted but not yet used. (void)-cast rather than an
- * unnamed parameter so the seam's future consumer is easy to grep for. */
+/* zone_model_at(): see its header comment (zones_config_accessors.h). Reads zone config without the
+ * lock, like zones_config_get_model() itself (the control tick calls it every tick). */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)T_c;
-    return zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s);
+    if (!zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s)) {
+        return false;
+    }
+    zone_cfg_model_at(&s_zones.cfg.zones[zone_index], T_c, out_k_dc, out_tau_s, out_dead_time_s);
+    return true;
 }
 
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT])
@@ -3400,7 +3468,13 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
     F(F32, model_fit_temp_c, 1)                                          \
     F(F32, model_fit_ambient_c, 1)                                       \
     F(F32, coil_power_w, 1)                                              \
-    F(F32, autotune_baseline_k_dc, 1)
+    F(F32, autotune_baseline_k_dc, 1)                                    \
+    F(F32, loss_alpha, 1)                                                \
+    F(F32, loss_beta, 1)                                                 \
+    F(F32, loss_t_amb_c, 1)                                              \
+    F(F32, loss_t_lo_c, 1)                                               \
+    F(F32, loss_t_hi_c, 1)                                               \
+    F(U8, loss_source, 1)
 
 /* zones_cfg_t's own top-level fields, verbatim declaration order. `zones`
  * and `timing_profiles` are arrays of the two structs above and are encoded
@@ -3721,7 +3795,10 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
         }
         memcpy(norm, src, sizeof(*norm));
         for (size_t i = 0; i < sizeof(norm->zones) / sizeof(norm->zones[0]); i++) {
-            norm->zones[i].model_source = 0;
+            if (src->version < 28) {
+                norm->zones[i].model_source = 0;
+            }
+            memset(&norm->zones[i].loss_alpha, 0, sizeof(norm->zones[i]) - offsetof(zone_cfg_t, loss_alpha)); /* v29 tail: absent on older blobs */
             if (src->version < 27) {
                 norm->zones[i].tc_sheath_tau_s = 0;
             }
@@ -3733,6 +3810,15 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     *out_len = (size_t)(p - out);
     free(norm);
     return true;
+}
+
+/* Inverts every bit of a float so each of its four encoded bytes differs from the original. */
+static void flip_f32_bits(float *f)
+{
+    uint32_t u;
+    memcpy(&u, f, sizeof(u));
+    u = ~u;
+    memcpy(f, &u, sizeof(u));
 }
 
 /* Encodes the canonical form with the listed per-zone fields removed: encode once as-is, once with
@@ -3759,6 +3845,13 @@ static bool export_canonical_without(const void *cfg, uint8_t *out, size_t out_c
         if (drop_model_source) {
             flipped->zones[i].model_source ^= 0xFFu;
         }
+        /* The loss model (v29) is dropped from EVERY pre-v29 form, including pre-v27 and pre-v28. */
+        flip_f32_bits(&flipped->zones[i].loss_alpha);
+        flip_f32_bits(&flipped->zones[i].loss_beta);
+        flip_f32_bits(&flipped->zones[i].loss_t_amb_c);
+        flip_f32_bits(&flipped->zones[i].loss_t_lo_c);
+        flip_f32_bits(&flipped->zones[i].loss_t_hi_c);
+        flipped->zones[i].loss_source ^= 0xFFu;
     }
     uint8_t *p = out;
     encode_zones_cfg(&p, (const zones_cfg_t *)cfg);
@@ -3786,8 +3879,14 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
-    /* The v27 canonical form is today's minus every zone's model_source. */
+    /* The v27 canonical form is today's minus every zone's model_source and loss model. */
     return export_canonical_without(cfg, out, out_cap, out_len, false, true);
+}
+
+bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    /* The v28 canonical form is today's minus every zone's loss model (v29). */
+    return export_canonical_without(cfg, out, out_cap, out_len, false, false);
 }
 
 bool zones_config_import_canonical(const uint8_t *buf, size_t len, void *out)

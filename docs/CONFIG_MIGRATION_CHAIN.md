@@ -434,7 +434,12 @@ implementation:
 
 At `ZONES_CFG_VERSION` 27 the step's input is v26 and the tail still covers
 1..25, leaving **no gap**. At 28 the step's input is v27 and v26 belongs to
-nobody — the first version to fall into "too old to consume". Every version is
+nobody — the first version to fall into "too old to consume". At 29 (C3: per-zone
+loss model, appended at the zone tail) the step is `zones_cfg_step_v28_to_v29`,
+v27 and v26 are tail cases, the expiry floor (version - 8) moves to 21 and tail
+case 20 is deleted. The kiln-config slot store went 3 -> 4 with it
+(`ZONES_CONFIG_BLOB_MAX_SIZE` 896 -> 992 sizes the persisted slot blob; frozen
+v3 fixture `cfg_blobs/kiln_cfg_v3.bin`, zones fixture `cfg_blobs/zones_v28.bin`). Every version is
 claimed by exactly one owner or explicitly by none, enforced by §5's check
 rather than by reading.
 

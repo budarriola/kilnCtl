@@ -96,6 +96,12 @@ bool zone_load_model(uint8_t zi)
     bool was_enabled = z->ff_enabled;
     float was_k = z->ff_k_dc, was_tau = z->ff_tau_s, was_dead_time = z->ff_dead_time_s;
 
+    {
+        uint8_t loss_src = ZONE_LOSS_SOURCE_NONE;
+        float la, lb, lta, ltl, lth;
+        z->ff_loss_active = have && zones_config_get_loss_model(zi, &loss_src, &la, &lb, &lta, &ltl, &lth) &&
+                            loss_src != ZONE_LOSS_SOURCE_NONE;
+    }
     z->ff_enabled = have;
     z->ff_k_dc = have ? k_dc : 0.0f;
     z->ff_tau_s = have ? tau_s : 0.0f;
@@ -103,6 +109,24 @@ bool zone_load_model(uint8_t zi)
 
     return (z->ff_enabled != was_enabled) || (z->ff_k_dc != was_k) || (z->ff_tau_s != was_tau) ||
            (z->ff_dead_time_s != was_dead_time);
+}
+
+/* C3: gain and time constant at the commanded setpoint for a zone with a loss model. The model cached by
+ * zone_load_model() was read at the temperature the run started from (or a config reload); the hold duty the
+ * feedforward needs is the one AT the setpoint, which on a two-term loss model is not the same effective K.
+ * A result the same validity test as zone_load_model()'s rejects leaves the cached values in place. */
+void zone_refresh_ff_model_at(uint8_t zi, float setpoint_c)
+{
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (!z->ff_loss_active) {
+        return;
+    }
+    float k_dc = 0.0f, tau_s = 0.0f, dead_time_s = 0.0f;
+    if (zone_model_at(zi, setpoint_c, &k_dc, &tau_s, &dead_time_s) && isfinite(k_dc) && isfinite(tau_s) &&
+        k_dc > 0.0f && tau_s > 0.0f) {
+        z->ff_k_dc = k_dc;
+        z->ff_tau_s = tau_s;
+    }
 }
 
 /* Cross-zone coupling/feedforward math (Gaussian elimination, the coupled

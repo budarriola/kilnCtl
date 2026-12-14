@@ -54,7 +54,7 @@ def _zone_bytes(blob: bytes, i: int, size: int) -> bytes:
 @pytest.fixture(scope="module")
 def cur():
     b = _golden_blob()
-    assert len(b) == 896 and b[0] == cc.ZONES_CFG_VERSION
+    assert len(b) == 968 and b[0] == cc.ZONES_CFG_VERSION
     return b
 
 
@@ -83,6 +83,13 @@ def test_old_version_upgrades_and_preserves_prefix_fields(cur, version):
         for k in cc._zone_added_fields_after(version):
             if k.startswith("model_fit"):
                 continue
+            if k == "model_source":
+                # backfilled like firmware: an identified model is an isolated fit (the golden's signs decide)
+                assert fields["zones"][zi][k] == (1 if fields["zones"][zi]["model_k_dc"] > 0.0 else 0), (version, k)
+                continue
+            if k.startswith("loss_"):
+                assert fields["zones"][zi][k] == 0, (version, k)
+                continue
             assert fields["zones"][zi][k] == 0, (version, k)
 
 
@@ -108,8 +115,8 @@ def test_v24_v25_model_fit_preserved_and_reported(cur, version):
 @pytest.mark.parametrize("version", [21, 22, 23, 24, 25])
 def test_convert_output_is_valid_current_blob(cur, version):
     out, report = cc.convert_zones_blob(_downgrade(cur, version), cc.ZONES_CFG_VERSION)
-    assert len(out) == 896 and out[0] == cc.ZONES_CFG_VERSION
-    assert cc._zones_crc32_n(out) == struct.unpack_from("<I", out, 892)[0]
+    assert len(out) == 968 and out[0] == cc.ZONES_CFG_VERSION
+    assert cc._zones_crc32_n(out) == struct.unpack_from("<I", out, len(out) - 4)[0]
     assert report.source_version == version and report.target_version == cc.ZONES_CFG_VERSION
     assert cc.decode_zones_blob(out)[0] == cc.ZONES_CFG_VERSION
 
@@ -186,7 +193,7 @@ def test_kiln_package_with_old_blob_converts(cur):
     }
     out, report = cc.convert_document(doc, cc.ZONES_CFG_VERSION)
     new_blob = bytes.fromhex(out["esp_blob_hex"])
-    assert len(new_blob) == 896 and report.source_version == 24
+    assert len(new_blob) == 968 and report.source_version == 24
     assert int(out["pkg_hash"], 16) == cc._kiln_pkg_compute_hash(1, new_blob, pico)
 
 
@@ -217,7 +224,7 @@ def test_backup_kiln_configs_two_packages_both_converted(cur):
     assert len(out["kiln_configs"]) == 2
     for entry, want_src in zip(out["kiln_configs"], (21, 24)):
         blob = bytes.fromhex(entry["package"]["esp_blob_hex"])
-        assert len(blob) == 896 and blob[0] == cc.ZONES_CFG_VERSION
+        assert len(blob) == 968 and blob[0] == cc.ZONES_CFG_VERSION
         assert int(entry["package"]["pkg_hash"], 16) == cc._kiln_pkg_compute_hash(1, blob, [])
         assert entry["is_active"] in (True, False)
     # the unconverted input is untouched (no aliasing)
@@ -311,7 +318,7 @@ def test_pre_v28_blob_backfills_model_source_like_firmware(cur, version):
     blob = bytearray(_downgrade(cur, version)[:-4])
     k_off = 16 + 20 * 4  # name + 20 floats: model_k_dc
     for zi, k in enumerate((31.96, 0.0, 12.5)):
-        base = HDR + zi * ZSZ + k_off
+        base = HDR + zi * cc._ZONE_SIZE_BY_VERSION[version] + k_off
         blob[base: base + 4] = struct.pack("<f", k)
     src, fields = cc.decode_zones_blob(_stamp(bytes(blob)))
     assert src == version

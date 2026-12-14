@@ -631,6 +631,17 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
             uint8_t model_source = 0;
             zones_config_get_model_source(zi, &model_source);
             backup_stream_printf(&s, "\"model_source\":%u,", (unsigned)model_source);
+            /* ZONES_CFG_VERSION 28->29 (C3): the two-term loss model. A backup without the keys leaves the
+             * zone's loss model as the model write left it. */
+            {
+                uint8_t ls = 0;
+                float la = 0.0f, lb = 0.0f, lta = 0.0f, ltl = 0.0f, lth = 0.0f;
+                zones_config_get_loss_model(zi, &ls, &la, &lb, &lta, &ltl, &lth);
+                backup_stream_printf(&s,
+                                     "\"loss_source\":%u,\"loss_alpha\":%.9g,\"loss_beta\":%.9g,"
+                                     "\"loss_t_amb_c\":%.9g,\"loss_t_lo_c\":%.9g,\"loss_t_hi_c\":%.9g,",
+                                     (unsigned)ls, (double)la, (double)lb, (double)lta, (double)ltl, (double)lth);
+            }
             /* 2026-09-16 backup-round-trip-gap closure, group 1/2/3: these
              * four also have public getter+setter pairs added this pass
              * (zones_config_accessors.h) but previously round-tripped

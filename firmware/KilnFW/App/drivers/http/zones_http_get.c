@@ -731,7 +731,7 @@ truncated:
  * history behind that rule). */
 esp_err_t zones_diag_get_handler(httpd_req_t *req)
 {
-    const size_t json_cap = 1024; /* measured worst case (MAX31856_CHANNEL_COUNT=3
+    const size_t json_cap = 2048; /* C3 (loss model, 6 keys/zone) widened 1024 -> 2048; measured worst case (MAX31856_CHANNEL_COUNT=3
                       * zones, every coupling_tau_c%u/coupling_dead_time_c%u/
                       * model_fit_temp_c/model_fit_ambient_c pinned at its
                       * documented MAX bound) is confirmed by
@@ -784,8 +784,15 @@ esp_err_t zones_diag_get_handler(httpd_req_t *req)
         /* model_fit_temp_c/model_fit_ambient_c: -273.15 (ZONE_MODEL_FIT_
          * TEMP_UNKNOWN) still means "no operating point recorded", emitted
          * verbatim, same sentinel convention as before the move. */
-        APPEND("\"model_fit_temp_c\":%.2f,\"model_fit_ambient_c\":%.2f}",
+        APPEND("\"model_fit_temp_c\":%.2f,\"model_fit_ambient_c\":%.2f,",
                (double)z->model_fit_temp_c, (double)z->model_fit_ambient_c);
+        /* ZONES_CFG_VERSION 28->29 (C3): the two-term loss model, read-only like the fit context above (no POST
+         * key; the whole-page POST carries it over). loss_source 0 = none, with every parameter 0. %.9g: a float
+         * round-trips. Lives here, not on /api/zones, so the zones page response keeps its headroom. */
+        APPEND("\"loss_source\":%u,\"loss_alpha\":%.9g,\"loss_beta\":%.9g,\"loss_t_amb_c\":%.9g,"
+               "\"loss_t_lo_c\":%.9g,\"loss_t_hi_c\":%.9g}",
+               (unsigned)z->loss_source, (double)z->loss_alpha, (double)z->loss_beta, (double)z->loss_t_amb_c,
+               (double)z->loss_t_lo_c, (double)z->loss_t_hi_c);
     }
     APPEND("]}");
 

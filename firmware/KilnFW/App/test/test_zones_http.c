@@ -2932,6 +2932,267 @@ static void test_zones_model_source_setters(void)
                "a genuinely different model is ISOLATED");
 }
 
+
+static void make_minimal_valid_cfg(zones_cfg_t *cfg);
+static void make_fully_populated_cfg(zones_cfg_t *cfg);
+
+/* ---- C3: two-term loss model (docs/AUTOTUNE_ALL_ZONES_PLAN.md C3) ------------------------------------------- */
+
+/* Independent reference for the model, in double (powf-free of the firmware's float path). */
+static double c3_ref_u_hold(double alpha, double beta, double t_amb, double t)
+{
+    double tk = t + 273.15, ak = t_amb + 273.15;
+    return alpha * (t - t_amb) + beta * (tk * tk * tk * tk - ak * ak * ak * ak);
+}
+
+static void c3_store_model_with_loss(uint8_t zi, float k, float tau, float dead, float fit_t, float fit_amb)
+{
+    TEST_CHECK(zones_config_set_model_checked(zi, k, tau, dead) == ZONES_SET_OK, "c3: model stored");
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(zi, fit_t, fit_amb), "c3: fit context stored");
+}
+
+static void test_c3_zone_model_at_without_loss_is_bit_identical(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- with NO loss model every T_c answers the stored triple, bit for bit");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.96f, 166.9f, 12.5f, 1105.0f, 20.0f);
+    uint8_t src = 9;
+    float a, b, t, d;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &t, &d, &d) && src == ZONE_LOSS_SOURCE_NONE && a == 0.0f &&
+                   b == 0.0f && t == 0.0f && d == 0.0f,
+               "a zone that was never given a loss model reads NONE with every parameter 0");
+    float k0, tau0, dt0;
+    TEST_CHECK(zones_config_get_model(0, &k0, &tau0, &dt0), "stored model reads");
+    const float temps[] = {NAN, -50.0f, 0.0f, 20.0f, 25.0f, 300.0f, 600.0f, 1105.0f, 5000.0f, INFINITY};
+    for (size_t i = 0; i < sizeof(temps) / sizeof(temps[0]); i++) {
+        float k, tau, dt;
+        TEST_CHECK(zone_model_at(0, temps[i], &k, &tau, &dt) && memcmp(&k, &k0, sizeof(k)) == 0 &&
+                       memcmp(&tau, &tau0, sizeof(tau)) == 0 && memcmp(&dt, &dt0, sizeof(dt)) == 0,
+                   "zone_model_at without a loss model equals zones_config_get_model() bit-identically at every T_c");
+    }
+}
+
+static void test_c3_zone_model_at_uses_t_c_with_loss(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- with a loss model K follows T_c; ignoring T_c would fail this");
+    seed_two_zone_pid_baseline();
+    const double alpha = 2.0e-4, beta = 1.0e-13, amb = 20.0, t_fit = 1105.0, t_hi = 1105.0;
+    const float k_fit = (float)((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    c3_store_model_with_loss(0, k_fit, 600.0f, 60.0f, (float)t_fit, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, (float)alpha, (float)beta, (float)amb, 300.0f,
+                                                   (float)t_hi),
+               "valid loss model stored");
+    float k, tau, dt;
+    TEST_CHECK(zone_model_at(0, (float)t_fit, &k, &tau, &dt) && fabsf(k - k_fit) < 1e-3f * k_fit && fabsf(tau - 600.0f) < 0.6f,
+               "at the fit temperature the answer is the stored model (K and tau)");
+    const double want600 = k_fit * ((600.0 - amb) / c3_ref_u_hold(alpha, beta, amb, 600.0)) /
+                           ((t_fit - amb) / c3_ref_u_hold(alpha, beta, amb, t_fit));
+    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && fabs((double)k - want600) < 1e-3 * want600,
+               "at 600 C K is the loss model's gain there (independent double reference)");
+    TEST_CHECK(fabs((double)tau - 600.0 * want600 / (double)k_fit) < 0.6 && dt == 60.0f,
+               "tau scales with K (tau = K/k', the climb rate does not move), dead time unchanged");
+    TEST_CHECK(want600 > 1.2 * k_fit, "the model gain at 600 C really differs from the single K (the point of C3)");
+    float klow, kmid;
+    TEST_CHECK(zone_model_at(0, 25.0f, &klow, &tau, &dt) && zone_model_at(0, 400.0f, &kmid, &tau, &dt) && klow > kmid && kmid > k,
+               "K falls monotonically with temperature: near ambient > 400 C > the K at 1105 C");
+    TEST_CHECK(zone_model_at(0, 5.0f, &k, &tau, &dt) && zone_model_at(0, 25.0f, &klow, &tau, &dt) && k == klow,
+               "below ambient + 5 C the model is evaluated at ambient + 5 C (no 0/0)");
+    /* Outside the trusted range: the stored single K. */
+    float ks, ts, ds;
+    TEST_CHECK(zones_config_get_model(0, &ks, &ts, &ds), "stored triple");
+    TEST_CHECK(zone_model_at(0, 1105.5f, &k, &tau, &dt) && k == ks && tau == ts && dt == ds,
+               "above loss_t_hi_c: the stored single K (no extrapolation upward)");
+    TEST_CHECK(zone_model_at(0, NAN, &k, &tau, &dt) && k == ks && tau == ts, "a NaN T_c answers the stored single K");
+    /* Fit temperature unknown: the shape has no anchor. */
+    TEST_CHECK(zones_config_set_model_fit_context_no_save(0, ZONE_MODEL_FIT_TEMP_UNKNOWN, ZONE_MODEL_FIT_TEMP_UNKNOWN),
+               "fit context set to the sentinel");
+    TEST_CHECK(zone_model_at(0, 600.0f, &k, &tau, &dt) && k == ks && tau == ts,
+               "no recorded fit temperature: the stored single K (the curve has no anchor)");
+    /* Zone 1 has no loss model and is unaffected. */
+    TEST_CHECK(zone_model_at(1, 600.0f, &k, &tau, &dt), "zone 1 answers");
+}
+
+static void test_c3_loss_model_setter_validation(void)
+{
+    TEST_SECTION("zones_config_set_loss_model (C3) -- garbage refused, nothing written; clear needs all zeros");
+    seed_two_zone_pid_baseline();
+    const uint8_t C = ZONE_LOSS_SOURCE_CHECKPOINT;
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "valid model accepted");
+    uint8_t src; float a, b, ta, tl, th;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == C && a == 2.0e-4f && b == 1.0e-13f &&
+                   ta == 20.0f && tl == 300.0f && th == 1100.0f,
+               "getter returns exactly what was set");
+    struct { uint8_t s; float a, b, ta, tl, th; const char *why; } bad[] = {
+        {C, -1e-4f, 1e-13f, 20, 300, 1100, "negative alpha"},
+        {C, 2e-4f, -1e-13f, 20, 300, 1100, "negative beta"},
+        {C, 0.0f, 0.0f, 20, 300, 1100, "alpha and beta both zero"},
+        {C, NAN, 1e-13f, 20, 300, 1100, "NaN alpha"},
+        {C, 2e-4f, INFINITY, 20, 300, 1100, "infinite beta"},
+        {C, 0.9f, 1e-13f, 20, 300, 1100, "alpha above the plausibility ceiling"},
+        {C, 2e-4f, 1e-8f, 20, 300, 1100, "beta above the plausibility ceiling"},
+        {C, 2e-4f, 1e-13f, 200, 300, 1100, "ambient above its range"},
+        {C, 2e-4f, 1e-13f, -80, 300, 1100, "ambient below its range"},
+        {C, 2e-4f, 1e-13f, 20, 1100, 1100, "t_hi not above t_lo"},
+        {C, 2e-4f, 1e-13f, 20, 300, 1600, "t_hi above the 1500 C ceiling"},
+        {C, 2e-4f, 1e-13f, 20, 300, 22, "t_hi within 5 C of ambient"},
+        {C, 1e-9f, 1e-15f, 20, 300, 1100, "gain at t_hi above the model_k_dc ceiling"},
+        {C, 0.4f, 1e-9f, 20, 300, 1100, "gain at t_hi below 1 C per duty"},
+        {3, 2e-4f, 1e-13f, 20, 300, 1100, "unknown source code"},
+        {ZONE_LOSS_SOURCE_NONE, 2e-4f, 1e-13f, 20, 300, 1100, "source NONE carrying parameters"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_CHECK(!zones_config_set_loss_model_no_save(0, bad[i].s, bad[i].a, bad[i].b, bad[i].ta, bad[i].tl, bad[i].th), bad[i].why);
+        TEST_CHECK(zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == C && a == 2.0e-4f && th == 1100.0f,
+                   "a refused write leaves the stored loss model untouched");
+    }
+    TEST_CHECK(!zones_config_set_loss_model_no_save(7, C, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "bad zone index refused");
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_NONE, 0, 0, 0, 0, 0) &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == 0 && a == 0 && b == 0 && th == 0,
+               "an all-zero NONE clears the loss model");
+}
+
+static void test_c3_set_model_supersedes_loss_model_adaptive_keeps_it(void)
+{
+    TEST_SECTION("zones_config (C3) -- a changed single-K model clears the loss model, a re-send keeps it, adaptive keeps it");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_DWELL, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "loss stored");
+    uint8_t src = 0; float a, b, ta, tl, th;
+    TEST_CHECK(zones_config_set_model_checked(0, 30.0f, 500.0f, 50.0f) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL,
+               "re-sending the stored triple keeps the loss model");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 27.0f, 500.0f, 50.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL && a == 2.0e-4f,
+               "adaptive_tune's model+gains write rescales K and keeps the loss model (the curve scales with K)");
+    TEST_CHECK(zones_config_set_model_checked(0, 35.0f, 400.0f, 40.0f) == ZONES_SET_OK &&
+                   zones_config_get_loss_model(0, &src, &a, &b, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_NONE && a == 0.0f && th == 0.0f,
+               "a different single-K model (new Accept / hand edit) clears the loss model fitted around the old one");
+}
+
+static void test_c3_zone_model_at_ratio_survives_adaptive_k_move(void)
+{
+    TEST_SECTION("zone_model_at (C3) -- adaptive_tune moving model_k_dc rescales the whole curve by the same factor");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 30.0f, 500.0f, 50.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, 2.0e-4f, 1.0e-13f, 20.0f, 300.0f, 1100.0f), "loss stored");
+    float k1, k2, t, d;
+    TEST_CHECK(zone_model_at(0, 600.0f, &k1, &t, &d), "answer before");
+    TEST_CHECK(zones_config_set_model_and_pid_checked(0, 24.0f, 500.0f, 50.0f, 0.4f, 0.002f, 0.7f, NULL,
+                                                      ZONE_MODEL_SOURCE_EFFECTIVE) == ZONES_SET_OK &&
+                   zone_model_at(0, 600.0f, &k2, &t, &d),
+               "model_k_dc 30 -> 24 (x0.8)");
+    TEST_CHECK(fabsf(k2 / k1 - 0.8f) < 1e-4f, "the gain at 600 C moved by the same factor");
+}
+
+static void test_c3_validate_loss_model_and_round_trips(void)
+{
+    TEST_SECTION("zones_cfg (C3) -- validator refuses a bad loss model; canonical, NVS and blob round-trips carry it");
+    zones_cfg_t v;
+    make_minimal_valid_cfg(&v);
+    v.version = ZONES_CFG_VERSION;
+    const char *why = "";
+    TEST_CHECK(zones_config_json_validate(&v, &why), "control: a config with no loss model validates");
+    v.zones[0].loss_source = ZONE_LOSS_SOURCE_CHECKPOINT;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "loss model") != NULL,
+               "a source with all-zero parameters is refused");
+    v.zones[0].loss_alpha = 2.0e-4f; v.zones[0].loss_beta = 1.0e-13f; v.zones[0].loss_t_amb_c = 20.0f;
+    v.zones[0].loss_t_lo_c = 300.0f; v.zones[0].loss_t_hi_c = 1100.0f;
+    TEST_CHECK(zones_config_json_validate(&v, &why), "a plausible loss model validates");
+    v.zones[0].loss_beta = NAN;
+    TEST_CHECK(!zones_config_json_validate(&v, &why) && strstr(why, "loss model") != NULL, "NaN beta refused");
+    v.zones[0].loss_beta = 1.0e-13f; v.zones[0].loss_alpha = -1.0f;
+    TEST_CHECK(!zones_config_json_validate(&v, &why), "negative alpha refused");
+    v.zones[0].loss_alpha = 2.0e-4f; v.zones[0].loss_source = 0;
+    TEST_CHECK(!zones_config_json_validate(&v, &why), "parameters with source NONE refused");
+
+    /* Canonical form (kiln packages / hash): every field of the loss model survives a round trip, and an older
+     * (pre-v29) form drops it. */
+    zones_cfg_t a;
+    make_fully_populated_cfg(&a);
+    a.version = ZONES_CFG_VERSION;
+    uint8_t buf[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, buf, sizeof(buf), &len), "canonical export");
+    zones_cfg_t a2 = a;
+    a2.zones[1].loss_alpha += 1.0e-5f;
+    uint8_t buf2[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t len2 = 0;
+    TEST_CHECK(zones_config_export_canonical(&a2, buf2, sizeof(buf2), &len2) && len2 == len && memcmp(buf, buf2, len) != 0,
+               "a changed loss_alpha reaches the canonical form (the kiln package hash covers it)");
+    uint8_t p29[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l29 = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(&a, p29, sizeof(p29), &l29) && len > l29 && (len - l29) % 21u == 0,
+               "the pre-v29 canonical form is exactly the current one minus 21 bytes per zone (five floats + source)");
+    zones_cfg_t b = a;
+    b.zones[1].loss_alpha = 7.0e-4f; b.zones[2].loss_source = 0; b.zones[2].loss_alpha = 0; b.zones[2].loss_beta = 0;
+    b.zones[2].loss_t_amb_c = 0; b.zones[2].loss_t_lo_c = 0; b.zones[2].loss_t_hi_c = 0;
+    uint8_t p29b[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l29b = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(&b, p29b, sizeof(p29b), &l29b) && l29b == l29 && memcmp(p29, p29b, l29) == 0,
+               "the pre-v29 form ignores the loss model entirely");
+
+    /* NVS round trip through the real save/load path. */
+    nvs_test_enable(true);
+    nvs_test_clear();
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.0f, 400.0f, 40.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_DWELL, 2.5e-4f, 1.25e-13f, 21.0f, 310.0f, 1120.0f),
+               "loss set");
+    TEST_CHECK(nvs_save() == ESP_OK, "nvs_save");
+    memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+    bool found = false, valid = false;
+    TEST_CHECK(nvs_load(&found, &valid) == ESP_OK && found && valid, "reload succeeds");
+    uint8_t src; float al, be, ta, tl, th;
+    TEST_CHECK(zones_config_get_loss_model(0, &src, &al, &be, &ta, &tl, &th) && src == ZONE_LOSS_SOURCE_DWELL &&
+                   al == 2.5e-4f && be == 1.25e-13f && ta == 21.0f && tl == 310.0f && th == 1120.0f,
+               "the loss model survives a real NVS save and reload, bit-identical");
+    nvs_test_enable(false);
+    nvs_test_clear();
+}
+
+static void test_c3_zones_diag_emits_loss_model_post_carries_it(void)
+{
+    TEST_SECTION("GET /api/zones_diag (C3) -- emits the loss model; a whole-page POST carries it");
+    seed_two_zone_pid_baseline();
+    c3_store_model_with_loss(0, 31.0f, 400.0f, 40.0f, 1000.0f, 20.0f);
+    TEST_CHECK(zones_config_set_loss_model_no_save(0, ZONE_LOSS_SOURCE_CHECKPOINT, 2.5e-4f, 1.25e-13f, 21.0f, 310.0f, 1120.0f),
+               "loss set");
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    TEST_CHECK(zones_diag_get_handler(&req) == ESP_OK, "diag handler ok");
+    TEST_CHECK(strstr(s_last_resp_body, "\"loss_source\":1,\"loss_alpha\":") != NULL &&
+                   strstr(s_last_resp_body, "\"loss_t_amb_c\":21,\"loss_t_lo_c\":310,\"loss_t_hi_c\":1120") != NULL,
+               "zone 0's loss model is emitted");
+    TEST_CHECK(strstr(s_last_resp_body, "\"loss_source\":0,\"loss_alpha\":0,") != NULL, "a zone without one emits source 0 and zeros");
+    /* A whole-page POST that leaves the model numbers alone must not wipe the loss model; one that changes them clears it. */
+    zone_cfg_t current = make_stored_zone();
+    current.model_k_dc = 31.0f; current.model_tau_s = 400.0f; current.model_dead_time_s = 40.0f;
+    current.model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    current.loss_source = ZONE_LOSS_SOURCE_CHECKPOINT; current.loss_alpha = 2.5e-4f; current.loss_beta = 1.25e-13f;
+    current.loss_t_amb_c = 21.0f; current.loss_t_lo_c = 310.0f; current.loss_t_hi_c = 1120.0f;
+    static const char base[] = "z0_name=Top&z0_tctype=2&z0_relay_mask=1&z0_thermo_mask=1&z0_timingprofile=0&"
+                               "z0_cal=1.5&z0_kp=2.0&z0_ki=0.3&z0_kd=0.05&z0_ramp=120&z0_sanity=5&z0_mode=2&"
+                               "z0_maxtemp=1300&z0_mintemp=-10&z0_window=60000&z0_minon=0&z0_minoff=0";
+    struct { const char *extra; bool keep; const char *msg; } cases[] = {
+        {"&z0_k=31&z0_tau=400&z0_deadtime=40", true, "model re-posted unchanged: the loss model is carried"},
+        {"&z0_k=33&z0_tau=400&z0_deadtime=40", false, "a typed (changed) model clears the loss model"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char body[640];
+        snprintf(body, sizeof(body), "%s%s", base, cases[i].extra);
+        zone_cfg_t out;
+        memset(&out, 0, sizeof(out));
+        const char *err_reason = "unset";
+        TEST_CHECK(zones_http_parse_zone_fields(body, 0, 1, 4, 1, &current, &out, &err_reason), "POST parses");
+        const bool kept = out.loss_source == ZONE_LOSS_SOURCE_CHECKPOINT && out.loss_alpha == 2.5e-4f &&
+                          out.loss_beta == 1.25e-13f && out.loss_t_amb_c == 21.0f && out.loss_t_lo_c == 310.0f &&
+                          out.loss_t_hi_c == 1120.0f;
+        const bool cleared = out.loss_source == 0 && out.loss_alpha == 0.0f && out.loss_t_hi_c == 0.0f;
+        TEST_CHECK(cases[i].keep ? kept : cleared, cases[i].msg);
+    }
+}
+
 /* Review fix (pre-existing): the in-lock undecided path returned `false`, i.e. ZONES_SET_OK, so a caller took a
  * model that was never written as written. */
 static void test_set_model_and_pid_undecided_is_rejected_not_ok(void)
@@ -6121,41 +6382,6 @@ static void test_validate_rejects_out_of_range_v8_fields(void)
 
 
 
-static void corpus_migrate_case_v20(void)
-{
-    zones_cfg_v20_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 20;
-    src.thermo_count = 2;
-    src.relay_count = 2;
-    src.max_simultaneous_relays = 2;
-    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].pid_kp = 3.5f;
-    src.zones[0].max_temp_c = 1150.0f;
-    src.timing_profile_count = 1;
-    zones_cfg_t out;
-    const char *reason = "";
-    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
-    char msg[192];
-    snprintf(msg, sizeof(msg), "v20 blob must migrate forward to current cleanly (decode_blob "
-             "reason if not: %s)", reason);
-    if (r != ZONES_DECODE_OK) {
-        printf("    v20 decode reason: %s\n", reason);
-    }
-    TEST_CHECK(r == ZONES_DECODE_OK, msg);
-    if (r == ZONES_DECODE_OK) {
-        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v20 migrated result stamped current version");
-        TEST_CHECK(out.thermo_count == 2 && out.relay_count == 2,
-                  "v20 top-level thermo_count/relay_count survive migration");
-        TEST_CHECK(strcmp(out.zones[0].name, "ZoneA") == 0, "v20 zone name survives migration");
-        TEST_CHECK(out.zones[0].relay_mask == 0x01, "v20 zones[0].relay_mask survives migration");
-        TEST_CHECK_NEAR(out.zones[0].pid_kp, 3.5f, 1e-6, "v20 zones[0].pid_kp survives migration");
-        TEST_CHECK_NEAR(out.zones[0].max_temp_c, 1150.0f, 1e-6,
-                        "v20 zones[0].max_temp_c survives migration");
-    }
-}
-
 static void corpus_migrate_case_v21(void)
 {
     zones_cfg_v21_t src;
@@ -6469,9 +6695,55 @@ static void corpus_migrate_case_v27(void)
     TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v27 blob with a flipped byte fails the v27 CRC gate");
 }
 
+static void corpus_migrate_case_v28(void)
+{
+    zones_cfg_v28_t src;
+    memset(&src, 0, sizeof(src));
+    src.version = 28;
+    src.thermo_count = 2;
+    src.relay_count = 2;
+    src.max_simultaneous_relays = 2;
+    snprintf(src.zones[0].name, sizeof(src.zones[0].name), "ZoneA");
+    src.zones[0].relay_mask = 0x01;
+    src.zones[0].pid_kp = 3.5f;
+    src.zones[0].max_temp_c = 1150.0f;
+    src.zones[0].model_fit_temp_c = 812.5f;
+    src.zones[0].model_fit_ambient_c = 23.5f;
+    src.zones[0].model_k_dc = 31.96f;
+    src.zones[0].model_tau_s = 166.9f;
+    src.zones[0].model_source = ZONE_MODEL_SOURCE_EFFECTIVE;
+    src.zones[0].tc_sheath_tau_s = 90;
+    src.timing_profile_count = 1;
+    {
+        static const uint8_t zero4[sizeof(uint32_t)] = {0};
+        uint32_t crc = esp_crc32_le(0, (const uint8_t *)&src, offsetof(zones_cfg_v28_t, crc32));
+        src.crc32 = esp_crc32_le(crc, zero4, sizeof(zero4));
+    }
+    zones_cfg_t out;
+    const char *reason = "";
+    zones_decode_result_t r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_OK, "v28 blob must migrate forward through the D1 step cleanly");
+    if (r == ZONES_DECODE_OK) {
+        TEST_CHECK(out.version == ZONES_CFG_VERSION, "v28 migrated result stamped current version");
+        TEST_CHECK(out.zones[0].model_source == ZONE_MODEL_SOURCE_EFFECTIVE && out.zones[1].model_source == ZONE_MODEL_SOURCE_NONE,
+                   "v28 -> v29: the real v28 model_source values are kept");
+        TEST_CHECK_NEAR(out.zones[0].model_fit_temp_c, 812.5f, 1e-6, "v28 -> current: the REAL model_fit_temp_c survives");
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            TEST_CHECK(out.zones[z].loss_source == ZONE_LOSS_SOURCE_NONE && out.zones[z].loss_alpha == 0.0f &&
+                           out.zones[z].loss_beta == 0.0f && out.zones[z].loss_t_hi_c == 0.0f,
+                       "v28 -> v29: no zone has a loss model");
+        }
+        TEST_CHECK(out.zones[0].tc_sheath_tau_s == 90 && out.zones[0].pid_kp == 3.5f && strcmp(out.zones[0].name, "ZoneA") == 0,
+                   "v28 -> v29: the real v28 fields are carried");
+    }
+    ((uint8_t *)&src)[30] ^= 0x01u;
+    r = zones_config_json_decode_blob(&src, sizeof(src), &out, &reason);
+    TEST_CHECK(r == ZONES_DECODE_CORRUPT, "v28 blob with a flipped byte fails the v28 CRC gate");
+}
+
 /* D2 expiry (docs/CONFIG_MIGRATION_CHAIN.md sec 4.2): ZONES_CFG_VERSION 27
  * put ZONES_CFG_MIGRATION_EXPIRY_FLOOR at 19 and deleted the v1..v18 tail
- * converters; the 27->28 bump moved it to 20 and deleted v19
+ * converters; the 27->28 bump moved it to 20 and deleted v19; the 28->29 bump moved it to 21 and deleted v20
  * converters (and the per-version migration tests that went with them). Each
  * of those versions, at its own correct length, is now refused as too old to
  * consume, never migrated and never treated as a fresh default. */
@@ -6497,10 +6769,9 @@ static void corpus_expired_versions_refused(void)
 static void test_zones_config_migration_corpus_every_historical_version_forward(void)
 {
     TEST_SECTION("zones_config_json_decode_blob -- release-hardening corpus: every historical "
-                 "zones_cfg version v20..v27 migrates (v1..v19 refused) forward to current cleanly, not just the "
+                 "zones_cfg version v21..v28 migrates (v1..v20 refused) forward to current cleanly, not just the "
                  "individually-named versions other tests exercise");
     corpus_expired_versions_refused();
-    corpus_migrate_case_v20();
     corpus_migrate_case_v21();
     corpus_migrate_case_v22();
     corpus_migrate_case_v23();
@@ -6508,12 +6779,13 @@ static void test_zones_config_migration_corpus_every_historical_version_forward(
     corpus_migrate_case_v25();
     corpus_migrate_case_v26();
     corpus_migrate_case_v27();
+    corpus_migrate_case_v28();
 
     /* This corpus must actually track ZONES_CFG_VERSION rather than silently
      * going stale the next time it bumps: fail loudly, at test-run time, the
      * day a v26 (or later) historical layout exists and this file has not
      * been extended to cover it. */
-    _Static_assert(ZONES_CFG_VERSION == 28,
+    _Static_assert(ZONES_CFG_VERSION == 29,
                    "a new zones_cfg version was added -- extend this corpus with a new "
                    "corpus_migrate_case_vN() for the version that just became historical, then "
                    "update this assert to the new ZONES_CFG_VERSION");
@@ -8073,6 +8345,13 @@ static void test_zones_diag_get_handler_max_width_response_fits_json_cap(void)
         }
         z->model_fit_temp_c = ZONE_MAX_TEMP_C_MAX;
         z->model_fit_ambient_c = ZONE_MAX_TEMP_C_MAX;
+        /* C3 loss model at its widest rendering (%.9g of a long mantissa and a negative exponent). */
+        z->loss_source = ZONE_LOSS_SOURCE_MAX;
+        z->loss_alpha = 0.123456789f;
+        z->loss_beta = 1.23456789e-13f;
+        z->loss_t_amb_c = -12.3456789f;
+        z->loss_t_lo_c = -12.3456789f;
+        z->loss_t_hi_c = 1234.56789f;
     }
 
     httpd_req_t req;
@@ -8083,7 +8362,7 @@ static void test_zones_diag_get_handler_max_width_response_fits_json_cap(void)
     TEST_CHECK(err == ESP_OK, "zones_diag_get_handler must return ESP_OK even at max field width");
     /* json_cap itself (zones_http_get.c, zones_diag_get_handler()) -- kept in
      * sync by hand, same discipline as the /api/zones sibling test above. */
-    const size_t json_cap = 1024;
+    const size_t json_cap = 2048;
     char headroom_msg[500];
     snprintf(headroom_msg, sizeof(headroom_msg),
              "max-width GET /api/zones_diag must fit inside its json_cap without hitting the "
@@ -9199,82 +9478,6 @@ static void test_approach_rate_cap_accessor_get_set_and_range(void)
 // not garbage from the memset boundary, AND resolve through the accessor to
 // bit-identical 20.0/0.5" proof, alongside every pre-existing v18 field
 // surviving completely unchanged.
-
-// docs/ARCHITECTURE_DECISIONS.md#zones-page-clean-up-info-disclosure-schema-v20-v21-chartjs, ZONES_CFG_VERSION 20->21: the single whole-zone
-// settings_source byte becomes settings_source[SRC_GROUP_COUNT]. THE thing
-// this test is about: a v20 blob with settings_source=1 must migrate to
-// FIVE 1s (one per group), not a fresh CUSTOM on four of the five -- a board
-// mid-firing with zone 1 set to "same as zone 0" must keep behaving
-// identically on every group after this upgrade.
-static void test_nvs_load_from_v20_blob_fans_out_settings_source_to_every_group(void)
-{
-    TEST_SECTION("nvs_load_from -- a v20 blob upconverts to v21: settings_source=1 fans out to "
-                 "all SRC_GROUP_COUNT groups, and CUSTOM (0xFF) does the same");
-    nvs_test_enable(true);
-    nvs_test_clear();
-
-    zones_cfg_v20_t src;
-    memset(&src, 0, sizeof(src));
-    src.version = 20;
-    src.thermo_count = 3;
-    src.relay_count = 3;
-    src.continue_on_zone_trip = 1;
-    src.safety_tc_type = 3;
-    src.pc_link_abort_silence_ms = 45000.0f;
-    src.timing_profile_count = 1;
-    snprintf(src.timing_profiles[0].name, sizeof(src.timing_profiles[0].name), "Default");
-
-    src.zones[0].relay_mask = 0x01;
-    src.zones[0].thermo_mask = 0x01;
-    src.zones[0].max_temp_c = 1300.0f;
-    src.zones[0].settings_source = 1; // "copies zone 1" -- must land as 1 on all five groups
-
-    src.zones[1].relay_mask = 0x02;
-    src.zones[1].thermo_mask = 0x02;
-    src.zones[1].max_temp_c = 1250.0f;
-    src.zones[1].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.zones[2].relay_mask = 0x04;
-    src.zones[2].thermo_mask = 0x04;
-    src.zones[2].max_temp_c = 1200.0f;
-    src.zones[2].settings_source = ZONE_SETTINGS_SOURCE_CUSTOM;
-
-    src.crc32 = 0; // v20's own CRC is not checked on the old-version path
-
-    stage_zones_blob(&src, sizeof(src));
-
-    zones_cfg_t out_cfg;
-    bool found = false, valid = false;
-    esp_err_t err = nvs_load_from("kiln_nvs", &out_cfg, &found, &valid);
-
-    TEST_CHECK(err == ESP_OK, "no NVS error");
-    TEST_CHECK(found && valid, "a well-formed v20 blob must migrate to a valid current (v21) config");
-    TEST_CHECK(out_cfg.version == ZONES_CFG_VERSION, "migrated config is stamped the current version");
-
-    // THE assertion: all five groups, not just one.
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        char msg[96];
-        snprintf(msg, sizeof(msg), "zone 0's old scalar (1) fanned out to group %u", (unsigned)g);
-        TEST_CHECK(out_cfg.zones[0].settings_source[g] == 1, msg);
-    }
-    for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
-        TEST_CHECK(out_cfg.zones[1].settings_source[g] == ZONE_SETTINGS_SOURCE_CUSTOM,
-                  "zone 1's CUSTOM sentinel fanned out to every group too");
-    }
-
-    // A field from BEFORE settings_source (relay_mask, prefix) and a field
-    // from AFTER it (tuning_valid onward has nothing set here, but
-    // max_temp_c sits in the prefix too) must both still land correctly --
-    // proves the split copy (prefix, then fanned-out settings_source, then
-    // tail) did not corrupt either side of the widened field.
-    TEST_CHECK(out_cfg.zones[0].relay_mask == 0x01 && out_cfg.zones[1].relay_mask == 0x02 &&
-              out_cfg.zones[2].relay_mask == 0x04, "relay_mask (prefix field) must NOT be shifted for any zone");
-    TEST_CHECK_NEAR(out_cfg.zones[0].max_temp_c, 1300.0f, 1e-6, "max_temp_c (prefix field) survives");
-    TEST_CHECK(out_cfg.zones[0].tuning_valid == 0, "tuning_valid (tail field, v20 never set it) defaults false");
-
-    nvs_test_enable(false);
-    nvs_test_clear();
-}
 
 // Per-group resolution is cycle-safe INDEPENDENTLY per group: zone 0 -> zone
 // 1 on LIMITS while zone 1 -> zone 0 on CONTROL must be accepted (each
@@ -16625,6 +16828,12 @@ static void make_fully_populated_cfg_poisoned(zones_cfg_t *cfg, uint8_t poison)
         zc->model_fit_ambient_c = 20.0f + (float)z;
         zc->coil_power_w = 1500.0f + (float)z;
         zc->autotune_baseline_k_dc = 6.5f + (float)z;
+        zc->loss_alpha = 2.0e-4f + 1.0e-5f * (float)z; /* v29 loss model: valid, distinct per zone */
+        zc->loss_beta = 1.0e-13f + 1.0e-14f * (float)z;
+        zc->loss_t_amb_c = 20.0f + (float)z;
+        zc->loss_t_lo_c = 100.0f + (float)z;
+        zc->loss_t_hi_c = 1100.0f + (float)z;
+        zc->loss_source = (uint8_t)(1 + (z % 2));
     }
     for (uint8_t t = 0; t < MAX31856_CHANNEL_COUNT; t++) {
         zone_timing_profile_t *tp = &cfg->timing_profiles[t];
@@ -17354,6 +17563,13 @@ void run_test_zones_http(void)
     test_parse_zone_fields_model_source();
     test_parse_zone_fields_non_grid_tau_keeps_source();
     test_zones_model_source_setters();
+    test_c3_zone_model_at_without_loss_is_bit_identical();
+    test_c3_zone_model_at_uses_t_c_with_loss();
+    test_c3_loss_model_setter_validation();
+    test_c3_set_model_supersedes_loss_model_adaptive_keeps_it();
+    test_c3_zone_model_at_ratio_survives_adaptive_k_move();
+    test_c3_validate_loss_model_and_round_trips();
+    test_c3_zones_diag_emits_loss_model_post_carries_it();
     test_set_model_and_pid_undecided_is_rejected_not_ok();
     test_set_model_generation_retry_path();
     test_zones_post_sheath_tau_refused_while_running();
@@ -17462,7 +17678,6 @@ void run_test_zones_http(void)
     test_coupling_single_cell_setter_preserves_other_cells();
     test_coupling_matrix_2026_09_02_adopted_orientation_not_transposed();
     test_settings_source_setter_round_trip_and_bounds();
-    test_nvs_load_from_v20_blob_fans_out_settings_source_to_every_group();
     test_settings_source_per_group_resolution_is_independent();
     test_tuning_quality_round_trip_asymmetric_per_zone();
     test_zones_config_set_pid_invalidates_tuning_quality();

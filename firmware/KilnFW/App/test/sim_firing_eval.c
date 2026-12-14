@@ -40,10 +40,36 @@ bool zones_config_get_coupling_diag_k_dc(uint8_t zone_index, float *out_k_dc)
     return true;
 }
 
+// C3: a fake zone record per zone, served through the REAL zone_cfg_model_at() (the firmware's zone_model_at body)
+// and the loss-model getter, so the production zone_refresh_ff_model_at() runs unchanged. Default: no model
+// (zone_load_model() is never called here: ff fields are set directly from sfe_zone_t).
+static zone_cfg_t g_fake_cfg[SFE_MAX_ZONES];
+
+void sfe_fake_zone_cfg_set(int zone_index, const zone_cfg_t *cfg)
+{
+    if (zone_index >= 0 && zone_index < SFE_MAX_ZONES) g_fake_cfg[zone_index] = *cfg;
+}
+
+void sfe_fake_zone_cfg_clear(void)
+{
+    memset(g_fake_cfg, 0, sizeof(g_fake_cfg));
+}
+
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)zone_index; (void)T_c; (void)out_k_dc; (void)out_tau_s; (void)out_dead_time_s;
-    return false; // zone_load_model() is never called here: ff fields are set directly from sfe_zone_t
+    if (zone_index >= SFE_MAX_ZONES || g_fake_cfg[zone_index].model_k_dc <= 0.0f) return false;
+    zone_cfg_model_at(&g_fake_cfg[zone_index], T_c, out_k_dc, out_tau_s, out_dead_time_s);
+    return true;
+}
+
+bool zones_config_get_loss_model(uint8_t zone_index, uint8_t *out_source, float *out_alpha, float *out_beta,
+                                 float *out_t_amb_c, float *out_t_lo_c, float *out_t_hi_c)
+{
+    if (zone_index >= SFE_MAX_ZONES) return false;
+    const zone_cfg_t *z = &g_fake_cfg[zone_index];
+    *out_source = z->loss_source; *out_alpha = z->loss_alpha; *out_beta = z->loss_beta;
+    *out_t_amb_c = z->loss_t_amb_c; *out_t_lo_c = z->loss_t_lo_c; *out_t_hi_c = z->loss_t_hi_c;
+    return true;
 }
 
 bool coupling_at(uint8_t zone_index, float T_c, float out_row[MAX31856_CHANNEL_COUNT])
@@ -492,6 +518,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         z->faulted = false;
         z->heat_blocked = false;
         apply_zone_to_runtime(z, &cfg.zone[i]);
+        z->ff_loss_active = g_fake_cfg[i].loss_source != 0; /* zone_load_model()'s rule */
         pid_reset(&z->pid_state);
     }
     // zones past NZ stay inactive: they never qualify as FF neighbours.
@@ -634,6 +661,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 if (ff_rate != rate_now) out->taper_ticks++;
             }
             float ff_hold = 0.0f;
+            zone_refresh_ff_model_at((uint8_t)i, sp); /* what profile_executor_pid_tick.c does before zone_feedforward */
             float u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
             if (z->ff_hold_infeasible || z->ff_climb_infeasible) {
                 infeasible_this_tick = true;

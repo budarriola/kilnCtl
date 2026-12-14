@@ -896,7 +896,7 @@ def _make_zones_fields(**overrides):
 def test_zones_blob_encode_decode_round_trip():
     fields = _make_zones_fields()
     blob = cc.encode_zones_blob(fields)
-    assert len(blob) == cc.ZONES_CONFIG_BLOB_MAX_SIZE
+    assert len(blob) == cc._ZONES_CFG_TOTAL_SIZE
     version, decoded = cc.decode_zones_blob(blob)
     assert version == cc.ZONES_CFG_VERSION
     assert decoded["zones"][0]["coil_power_w"] == 1500.0

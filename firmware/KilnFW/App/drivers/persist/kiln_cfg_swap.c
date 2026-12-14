@@ -249,13 +249,19 @@ static bool save_pending(const kiln_cfg_swap_pending_t *p)
 
 static bool clear_pending(void)
 {
-    kiln_cfg_swap_pending_t none;
-    memset(&none, 0, sizeof(none));
-    none.marker = KILN_CFG_SWAP_MARKER_NONE;
-    none.target_id = KILN_CFG_NO_ACTIVE_ID;
-    none.previous_active_id = KILN_CFG_NO_ACTIVE_ID;
-    none.crc32 = pending_crc(&none);
-    if (!save_pending(&none)) {
+    /* Heap, not stack: the pending record embeds two ZONES_CONFIG_BLOB_MAX_SIZE blobs (C3 grew it 96 B and put
+     * kiln_cfg_swap over its stack ceiling). Transient: freed before return. */
+    kiln_cfg_swap_pending_t *none = (kiln_cfg_swap_pending_t *)calloc(1, sizeof(*none));
+    if (none == NULL) {
+        return false;
+    }
+    none->marker = KILN_CFG_SWAP_MARKER_NONE;
+    none->target_id = KILN_CFG_NO_ACTIVE_ID;
+    none->previous_active_id = KILN_CFG_NO_ACTIVE_ID;
+    none->crc32 = pending_crc(none);
+    const bool saved = save_pending(none);
+    free(none);
+    if (!saved) {
         return false;
     }
     s_id_unsaved_target = KILN_CFG_NO_ACTIVE_ID;

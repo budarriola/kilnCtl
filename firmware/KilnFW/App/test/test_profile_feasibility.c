@@ -19,6 +19,8 @@
 #include <string.h>
 
 #include "test_common.h"
+#include "sim_loss_truth.h"
+#include "../drivers/persist/zones_config_json.h"
 
 #include "../drivers/control/profile_feasibility.h"
 #include "../drivers/persist/zones_config_accessors.h"
@@ -57,6 +59,9 @@ typedef struct {
     float ambient_step_ambient_c;
     float ambient_raw_rise_c;
     float ambient_rise_inf_c;
+    /* C3: a two-term loss model served through the real zone_cfg_model_at() */
+    bool loss_on;
+    zone_cfg_t loss_cfg;
 } stub_zone_t;
 
 static stub_zone_t s_zones[STUB_MAX_ZONES];
@@ -192,7 +197,18 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
  * provide. */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
-    (void)T_c;
+    if (zone_index < STUB_MAX_ZONES && s_zones[zone_index].model_getter_answers && s_zones[zone_index].loss_on) {
+        zone_cfg_t z = s_zones[zone_index].loss_cfg; /* loss fields + fit context; the model triple is the stub's */
+        z.model_k_dc = s_zones[zone_index].k_dc;
+        z.model_tau_s = s_zones[zone_index].tau_s;
+        z.model_dead_time_s = s_zones[zone_index].dead_time_s;
+        float k, tau, dt;
+        zone_cfg_model_at(&z, T_c, &k, &tau, &dt);
+        if (out_k_dc) *out_k_dc = k;
+        if (out_tau_s) *out_tau_s = tau;
+        if (out_dead_time_s) *out_dead_time_s = dt;
+        return true;
+    }
     return zones_config_get_model(zone_index, out_k_dc, out_tau_s, out_dead_time_s);
 }
 
@@ -1214,6 +1230,57 @@ static void test_per_zone_ambient_is_independent(void)
 // test_per_zone_ambient_is_independent() go red, then restore it.
 // ---------------------------------------------------------------------------
 
+
+// ---------------------------------------------------------------------------
+// C3: the loss model moves the 600 C verdict boundary to where the plant has it.
+// ---------------------------------------------------------------------------
+static void c3_feasibility_case(const char *preset)
+{
+    sim_kiln_cfg_t plant;
+    TEST_CHECK(sim_kiln_preset_by_name(preset, &plant), "preset exists");
+    plant.zone_count = 1;
+    const float amb = plant.zone[0].plant.ambient_c;
+    const float t_fit = SIM_KILN_BIG_T_TEST_C, t_cp = 0.75f * SIM_KILN_BIG_T_TEST_C;
+    double alpha = 0, beta = 0;
+    TEST_CHECK(slt_fit(&plant, t_cp, t_fit, &alpha, &beta), "two-point fit from the plant");
+    const float u600 = slt_truth_u_hold(&plant, 600.0f), ufit = slt_truth_u_hold(&plant, t_fit);
+    const float k_fit = (t_fit - amb) / ufit;
+    /* The same plant with the element power scaled so the TRUE hold duty at 600 C is d: 0.95 is reachable, 1.05 is not. */
+    const float d_cases[2] = { 0.95f, 1.05f };
+    for (int c = 0; c < 2; c++) {
+        const float f = u600 / d_cases[c];
+        for (int with_loss = 0; with_loss < 2; with_loss++) {
+            stub_reset();
+            s_zones[0].k_dc = f * k_fit;
+            s_zones[0].tau_s = 3000.0f;
+            if (with_loss) {
+                s_zones[0].loss_on = true;
+                zone_cfg_t *z = &s_zones[0].loss_cfg;
+                memset(z, 0, sizeof(*z));
+                z->model_fit_temp_c = t_fit; z->model_fit_ambient_c = amb;
+                z->loss_source = 1; z->loss_alpha = (float)(alpha / f); z->loss_beta = (float)(beta / f);
+                z->loss_t_amb_c = amb; z->loss_t_lo_c = t_cp; z->loss_t_hi_c = t_fit;
+            }
+            stub_zone_ambient(0, true, true, amb);
+            profile_segment_t seg = seg_of(600.0f, 0.0f);
+            const bool unreachable = profile_feasibility_segment(0, amb, &seg) == PROFILE_SEG_UNREACHABLE;
+            const bool truth_unreachable = d_cases[c] > 1.0f;
+            printf("  C3 %s: true duty at 600 C %.2f, %s: %s\n", preset, (double)d_cases[c], with_loss ? "loss model" : "single K ",
+                   unreachable ? "UNREACHABLE" : "reachable");
+            if (with_loss) {
+                TEST_CHECK(unreachable == truth_unreachable, "loss model: the 600 C verdict matches the plant");
+            }
+        }
+    }
+}
+
+static void test_c3_loss_model_feasibility_at_600(void)
+{
+    TEST_SECTION("C3: feasibility verdict at 600 C follows the plant with a loss model (big_rad30, big_rad60)");
+    c3_feasibility_case("big_rad30");
+    c3_feasibility_case("big_rad60");
+}
+
 void run_test_profile_feasibility(void)
 {
     test_no_model_is_never_ok_and_never_red();
@@ -1237,4 +1304,5 @@ void run_test_profile_feasibility(void)
     test_persisted_ambient_raises_ceiling();
     test_no_persisted_ambient_falls_back_to_20();
     test_per_zone_ambient_is_independent();
+    test_c3_loss_model_feasibility_at_600();
 }

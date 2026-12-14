@@ -280,11 +280,11 @@ static profile_seg_verdict_t segment_verdict(uint8_t zone_index, uint8_t zone_ma
     }
 
     float k_dc = 0.0f, tau_s = 0.0f, dead_time_s = 0.0f;
-    /* zone_model_at() seam -- see effective_k_dc()'s own comment below;
-     * passthrough to zones_config_get_model() today, bit-identical, start_c
-     * (this segment's own starting temperature, not the setpoint) is a
-     * placeholder for a future gain schedule and is unused. */
-    if (!zone_model_at(zone_index, start_c, &k_dc, &tau_s, &dead_time_s)) {
+    /* zone_model_at() seam -- see effective_k_dc()'s own comment below. C3: the temperature the gain is wanted AT
+     * is the segment's TARGET, the worst point of the segment (see the physics block below): for a zone with a
+     * loss model K(target) makes both the ceiling test (u_hold(target) < 1) and the rate headroom exact; without
+     * one zone_model_at() ignores the temperature and answers the stored single K, bit-identical to before. */
+    if (!zone_model_at(zone_index, seg->target_c, &k_dc, &tau_s, &dead_time_s)) {
         return PROFILE_SEG_UNKNOWN; /* getter could not answer at all */
     }
     /* zones_http.c documents all-zeros as the "no model identified" encoding,
