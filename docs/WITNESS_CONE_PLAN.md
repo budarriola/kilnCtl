@@ -1,7 +1,7 @@
 # Witness cones on the web dashboard: plan
 
 Status 2026-12-13: **plan only, nothing built.** Owner answers of 2026-12-13 are folded in (sec 11);
-Q8 and Q9 are still open. Branch point: origin/dev `6a767abe7`. Paths below are under
+one question is open (Q10). Branch point: origin/dev `6a767abe7`. Paths below are under
 `firmware/KilnFW/App/` unless they start with `tools/` or `docs/`.
 
 Owner request, paraphrased:
@@ -11,13 +11,14 @@ Owner request, paraphrased:
 > sets which cones are bent (as seen through the spy hole), confirms, and the profile is altered to
 > allow more time for the centre of the kiln to reach temperature.
 
-Interpretation: a standard Orton witness set, made of a guide cone (one below), the firing cone and
-a guard cone (one above). The icon draws the firmware's **predicted** bend of each cone from
-accumulated heat work at a zone the user names. The user records the **observed** bend. If the cones
-are behind the estimate, the peak hold of the running firing is lengthened; if they are ahead, it is
-shortened (owner 2026-12-13). Both go through the existing live-edit path, behind a preview and a
-confirm. Each confirmed observation also teaches a stored per-zone offset that later predictions
-start from (sec 7.1).
+Interpretation: standard Orton witness sets, each a guide cone (one below), the firing cone and a
+guard cone (one above). The user places one set, or up to one per zone, and names the zone each set
+sits beside. The icon draws the firmware's **predicted** bend of each cone from accumulated heat work
+at that zone. The user records the **observed** bend. The peak hold of the running firing is then
+lengthened or shortened (owner 2026-12-13) so every set's firing cone comes down and no guard cone
+does (sec 4.4), through the existing live-edit path, behind a preview and a confirm. Each confirmed
+observation also updates a stored per-zone offset at once, which the current and later predictions
+use (sec 7.1).
 
 ---
 
@@ -41,27 +42,34 @@ No witness-cone UI exists anywhere.
 ## 2. User flow
 
 1. A firing is RUNNING or PAUSED. Under the history graph, at the right of the legend row, the
-   dashboard shows a 3-cone icon. Every viewer sees it, including unauthenticated dashboard viewers.
-2. **No zone is chosen at run start** (owner 2026-12-13). The icon shows three neutral cones with a
-   "?" and the text "Cones: choose zone". An admin who taps it gets the setup step: "Cones sit beside:"
-   (a required zone choice, no preselection), the fixed cone set ("Place cones 5, 6, 7", sec 3.4) and
-   the zone's learned offset with a Reset link (sec 7.1). Saving makes the predictions appear for
-   every viewer. A non-admin who taps gets "An admin has not chosen the cone zone yet."
-3. With a zone chosen, each cone is drawn at its predicted state. A non-admin tap opens a read-only
-   panel: predicted states, cone numbers, zone, recorded observations, and "Sign in as admin to record
-   cones".
-4. An admin tap opens the in-page dialog: per cone a 4-way choice (Upright / Starting / Half / Down,
-   each with a small cone drawing, the prediction marked), a "Change zone" link back to the setup
-   step, and **Preview**. The server computes the change and the dialog shows it verbatim, e.g.
-   "Cones are behind the estimate. Peak hold (segment 4, 1222 C): 10 min -> 25 min. The firing ends
-   about 15 min later.", "Cones are ahead of the estimate. Peak hold: 30 min -> 18 min. The firing
-   ends about 12 min sooner. Observe again before the hold ends.", or "Cones match the estimate. No
-   change."
-5. **Apply** opens the shared in-page confirm (`kcConfirm`) repeating the exact sentence. On confirm
-   the server recomputes, refuses if the answer moved (sec 5.2), applies through the live-edit core
-   (sec 4.5) and logs the observation. The executor picks the change up on its next tick.
-6. The icon then shows the last observation (a dot per cone) and the net minutes changed. The user
-   may observe again; each observation is computed afresh and bounded (sec 4).
+   dashboard shows the cone icon. Every viewer sees it, including unauthenticated dashboard viewers.
+2. **No set is placed at run start** (owner 2026-12-13: no default zone). The icon shows three
+   neutral cones with a "?" and "Cones: choose zone". An admin who taps it gets the setup step:
+   "Cone sets sit beside:" (one tick box per zone, none preselected, at least one required), the
+   fixed cones ("Place cones 5, 6, 7 in each set", sec 3.4), each ticked zone's learned offset with
+   Undo and Reset links (sec 7.1), and "Hold time follows: all sets (recommended) / the set at zone N"
+   (sec 4.4). Saving makes the predictions appear for every viewer. A non-admin who taps gets "An
+   admin has not chosen where the cones are yet."
+3. With sets placed, the icon shows one small 3-cone group per set, labelled by zone, each drawn at
+   its predicted state. A non-admin tap opens a read-only panel: per set the predicted states, zone,
+   offset in use and recorded observations, and "Sign in as admin to record cones".
+4. An admin tap opens the observation step: one tab per set (ticked once observed this firing), per
+   cone a 4-way choice (Upright / Starting / Half / Down, each with a small cone drawing, the
+   prediction marked), a "Change sets" link back to setup, and **Preview**. The user records any or
+   all sets. The server computes the change and the dialog shows it verbatim, e.g.
+   "Zone 2's cones are 12 C behind the estimate. Peak hold (segment 4, 1222 C): 10 min -> 25 min.
+   The firing ends about 15 min later. Learned offset for zone 2: +4 C -> +7 C.",
+   "All sets are ahead of the estimate. Peak hold: 30 min -> 18 min. Observe again before the hold
+   ends.", "Zone 2 needs 25 more min, but zone 1's guard cone would go down after 12 min. Peak hold
+   +12 min only.", or "Cones match the estimate. No change."
+5. **Apply** opens the shared in-page confirm (`kcConfirm`) repeating the exact sentence. If the
+   learned-offset update goes past a soft limit (sec 7.1), a second confirm names it ("Change the
+   learned offset for zone 2 by +9 C, more than the usual 3 C?"); declining applies the change with
+   the update held to 3 C. The server recomputes, refuses if the answer moved (sec 5.2), applies
+   through the live-edit core (sec 4.5), updates the offset and logs the observation. The executor
+   picks the change up on its next tick.
+6. The icon then shows the last observation per set (a dot per cone) and the net minutes changed. The
+   user may observe again; each observation is computed afresh and bounded (sec 4).
 7. At the end, the existing live-edit prompt offers Save as / Overwrite / Discard. The web prompt
    gains one line naming the cone corrections ("Includes cone corrections: peak hold +15 min"), because
    that time is specific to this load. The LCD "Keep?" page is unchanged.
@@ -130,23 +138,25 @@ The firmware also sends `bend` (0..1000) within the state so the icon moves smoo
 
 ### 3.3 Which temperature drives it
 
-The estimate is per zone; the hold is shared by all zones. **The user picks the zone each firing
-(owner 2026-12-13); there is no default and no prediction until then.** Any active, non-faulted zone
-is offered, including monitor-only zones (a monitor-only TC beside the cones is the best witness the
-hardware can give; the setup step says so). The choice lives in the RAM witness record (sec 7), is
-cleared at run start, and is not stored per profile. If the chosen zone faults, the object becomes
-ineligible with the reason "Zone N thermocouple fault: choose another zone".
+The estimate is per zone; the hold is shared by all zones. **The user places one set, or up to one
+set per zone, and picks each set's zone every firing (owner 2026-12-13); there is no default and no
+prediction until then.** Any active, non-faulted zone is offered, including monitor-only zones (a
+monitor-only TC beside the cones is the best witness the hardware can give; the setup step says so).
+With `THERMO_CHANNEL_COUNT` = 3 that is at most 3 sets. The choice lives in the RAM witness record
+(sec 7), is cleared at run start, and is not stored per profile. If a set's zone faults, that set
+becomes read-only with "Zone N thermocouple fault" and stops driving or capping the hold; the other
+sets carry on.
 
 ### 3.4 Which cones (fixed set, owner 2026-12-13)
 
 Always one guide (one below), the firing cone, one guard (one above); the user cannot change them in
 v1.
-- **Firing cone:** the builtin's rated `cone` (`profiles_builtin.h`) when the running profile or its
-  live origin is a rated builtin; otherwise the cone whose chart temperature is **closest** to the
-  peak target, read at the peak segment's ramp rate (interpolated in log rate between Orton's
-  27/108/270 F/hr columns, clamped to that range), so a slow finish is not mapped one cone low. This
-  replaces the estimator's "hottest at or below on the 108 column" rule for the witness only; the zone
-  card bar is unchanged.
+- **Firing cone, every profile (owner, builtin rated cone names ignored):** the cone whose chart
+  temperature is **closest** to the peak target, read at the peak segment's ramp rate (interpolated in
+  log rate between Orton's 27/108/270 F/hr columns, clamped to that range), so a slow finish is not
+  mapped one cone low. This replaces the estimator's "hottest at or below on the 108 column" rule for
+  the witness only; the zone card bar is unchanged. A live edit that changes the peak target or rate
+  recomputes the set; the panel then says "Cones changed to 5, 6, 7 after the schedule edit".
 - **Guide and guard** are the neighbouring whole cones (`05HALF`/`5HALF` skipped as neighbours,
   allowed as firing cone).
 - **Valid firing cones: 018 to 13**, so all three cones have 3-point fits (022, 021 and 020 have only
@@ -158,7 +168,7 @@ v1.
 
 - **Control tick:** the `S_c` multiply-add. Nothing else.
 - **Status read** (`profile_executor_status.c`, under the lock, by copy): `F`, `S` of the 3 cones for
-  the witness zone, mapped by a pure function to states and `bend`.
+  each set's zone, mapped by a pure function to states and `bend`.
 - **Preview/apply** (httpd task, outside `s_exec.lock`, on a snapshot): inference, forecast in 60 s
   float steps (at most about 1500 exp per zone forecast), solve. Buffers on the heap (PSRAM), never on
   the 8 KB httpd stack.
@@ -172,23 +182,24 @@ One pure module, `drivers/control/witness_cone.c/.h` (no FreeRTOS, no I/O), host
 
 ### 4.1 Inputs
 
-Observed states, witness zone snapshot (`F_c`, `S_c`, 3 cones), every heating zone's `F` and `S` for
-its own guard cone (sec 4.4 guard cap), the running profile, segment index, dwelling flag, elapsed
-time in the segment, the witness zone's recent mean (mean of the filled `settle_ring` buckets, current
-reading if none), the finish-short latch, the witness record, and the zone's learned offset.
+Observed states per observed set, each set zone's snapshot (`F_c`, `S_c`, 3 cones), every heating
+zone's `F` and `S` for the guard cone (sec 4.4 guard cap), the running profile, segment index,
+dwelling flag, elapsed time in the segment, each set zone's recent mean (mean of the filled
+`settle_ring` buckets, current reading if none), the finish-short latch, the witness record (sets,
+controlling set, each set's offset in use), and the learned offsets.
 
 ### 4.2 Refusals, checked first, shown verbatim
 
 | Condition | Code | Message (draft) |
 |---|---|---|
 | Not RUNNING/PAUSED (incl. FAULTED, DONE) | 409 | "No firing is running." |
-| Zone not chosen | 409 | "Choose the zone the cones sit beside first." |
-| Witness zone faulted or inactive | 409 | "Zone N has no valid reading. Choose another zone." |
+| No set placed | 409 | "Choose where the cones sit first." |
+| An observed set's zone faulted or inactive | 409 | "Zone N has no valid reading. Record the other sets or change sets." |
 | Past the peak hold (segment index > peak index) | 409 | "The peak hold has finished. Use Edit firing to change the schedule." |
-| Witness zone more than 100 C below the peak target (Orton: the last 100 C sets the cone) | 409 (preview still answers) | "Too early to judge. Observe again nearer the top." |
+| An observed set's zone more than 100 C below the peak target (Orton: the last 100 C sets the cone) | 409 (preview still answers) | "Too early to judge. Observe again nearer the top." |
 | States out of order (a hotter cone more bent than a cooler one) | 400 | "A cone cannot be more bent than the cone below it. Check the order." |
 | No dT fits all 3 observations | 400 | "These cone positions contradict each other. Check the cone numbers." |
-| \|dT\| > 50 C | 400 | "The cones differ from the estimate by more than 50 C. Check the cone numbers and zone." |
+| \|dT\| > 50 C (hard limit, also the learned-offset ceiling) | 400 | "The cones differ from the estimate by more than 50 C. Check the cone numbers and zone." |
 | Stale seq, live generation or `expect_dwell_min` | 409 | `LIVE_GEN_STALE_MSG`, or "The estimate changed. Review again." |
 | Live-edit core refusal (no free slot to fork, cfg unmounted 503, restore in flight, window) | as the core | the core's text |
 
@@ -204,8 +215,9 @@ intersected (empty: refused). The chosen dT is:
 
 dT absorbs every source of mismatch (centre lag, TC calibration, model error), so the UI says "cones
 are about 12 C behind the estimate", never "the centre is 12 C colder". dT is always the **total**
-offset from the raw TC estimate; the zone's learned offset (sec 7.1, frozen at run start) only shifts
-what the icon predicts, so it is never counted twice.
+offset from the raw TC estimate, so the learned offset (sec 7.1) is never counted twice. Each set's
+**offset in use** is its latest dT this firing, or the zone's learned offset before its first
+observation; predictions, forecasts and guard caps use it.
 
 **Ramp versus hold.** Centre lag is about ramp rate times a time constant, so it is largest late in
 the ramp and shrinks during the hold. A dT inferred during the ramp therefore overstates the hold
@@ -219,17 +231,31 @@ is added to WP2 before WP5 starts.
 - **Peak segment:** the ZONE_RAMP segment at or after the current index with the highest `target_c`
   (later wins a tie). Only its `dwell_min` ever changes. No segment is inserted or removed, no target
   or rate is touched, later segments (drop-and-hold, controlled cooling) run unchanged.
-- **Goal:** the firing cone at the witness zone, shifted by dT, reaches F = 1 by the end of the
-  schedule (cooling tail after DONE not counted, as in Orton's chart).
-- **Forecast:** `F_end = F_c(dT)` now plus the integral over the remaining planned path shifted by dT.
-  The hold temperature is the lower of `target_c` and the witness zone's recent mean when dwelling, so
-  a stalled or lagging zone is forecast at what it actually holds. The hold is assumed to run to its
-  nominal end (credit is suppressed, sec 4.6). Arrival waits and too-hot restarts only add heat work
-  the forecast does not count; the preview says "Hold timer is waiting for zones" when one is active.
-- **Lengthen** when `F_end < 1`: `x_h = (1 - F_end) / k_c(T_h - dT)` hours; new `dwell_min` =
-  current + `ceil(x_h * 60)`.
-- **Shorten** when `F_end > 1`: the smallest remaining hold `r` with forecast F = 1 at the end; new
-  `dwell_min` = elapsed minutes + `r`, rounded up.
+- **Forecast per set:** `F_end(r)` = `F_c(dT)` now plus the integral over the remaining planned path
+  shifted by dT, with `r` minutes of peak hold left. The hold temperature is the lower of `target_c`
+  and the set zone's recent mean when dwelling, so a stalled or lagging zone is forecast at what it
+  actually holds. The hold is assumed to run to its nominal end (credit is suppressed, sec 4.6).
+  Arrival waits and too-hot restarts only add heat work the forecast does not count; the preview says
+  "Hold timer is waiting for zones" when one is active. Cooling tail after DONE not counted, as in
+  Orton's chart.
+- **Decision rule (one set or several; owner 2026-12-13):** the new remaining hold is the shortest
+  that brings the driving sets' firing cones down, never longer than the point where any guard cone
+  would go down:
+  - `r_need` = max over **driving** sets of the smallest `r` with firing `F_end(r) >= 1`. Driving sets
+    are the sets observed this firing, or only the pinned set when the user pinned one. A set never
+    observed this firing does not drive: the schedule follows the user's eyes, not the prior.
+  - `r_cap` = min over **all** sets (offset in use) and all heating zones (own TC, unshifted, Q8
+    decided) of the `r` at which the guard cone's `F_end` reaches 1. Pinning never relaxes the caps.
+  - with `r_now` the remaining hold as scheduled: a lengthening (`r_need > r_now`) goes to
+    min(`r_need`, max(`r_cap`, `r_now`)); a shortening (`r_need < r_now`) goes to `r_need`. The cap
+    limits added time only (owner Q8: "cap extensions"); it never cuts the scheduled hold by itself.
+    New `dwell_min` = elapsed minutes + new remaining, rounded up (a shortening errs long).
+  - So the set furthest behind drives a lengthening, the set furthest ahead caps it, and a shortening
+    happens only when every driving set is ahead. With more than one set placed and none pinned, a
+    shortening also needs every placed set observed this firing ("Observe zone 3's cones before
+    shortening").
+  - When `r_need > r_cap` the preview names both: "Zone 2 needs 25 more min, but zone 1's guard cone
+    would go down after 12 min." Unpinned sets that will end short are named too.
 - **Bounds** (pure code, repeated in the diff check, sec 4.5):
   - deadband: a change under 3 min is "no change";
   - per correction: at most 60 min either way (owner);
@@ -239,10 +265,8 @@ is added to WP2 before WP5 starts.
   - never below the elapsed minutes: the dwell then completes on the next tick and the schedule
     continues normally, cooling segments included;
   - at most `PROFILE_DWELL_MIN_MAX` (1440);
-  - **guard cap (Q8):** a lengthening is cut so that no heating zone's own forecast guard cone (its own
-    TC, unshifted) reaches F = 1. Uneven kilns put the cost of a cold spot on the hot zones; over-fire
-    cannot be undone, so the preview says "Limited: zone 2's guard cone would go down" and the user can
-    still Edit firing by hand.
+  - the guard cap above (owner: yes). Uneven kilns put the cost of a cold spot on the hot zones;
+    over-fire cannot be undone, and Edit firing remains for a deliberate override;
   - when a bound binds, the preview says which one and adds "cones may still be under-fired" or
     "observe again before the hold ends".
 - **Idempotence:** each computation forecasts against the working copy, which already holds earlier
@@ -294,6 +318,26 @@ for at most the caps; a shortening ends it sooner. Its clear conditions (drop ov
 stalled temperature, and the preview says "Kiln is holding at 1205 C, below the 1222 C target; the
 time is computed at that temperature."
 
+### 4.8 Per-zone setpoint trim: not in v1 (Q10)
+
+When one set is behind and the others are on track, raising only that zone's setpoint a few degrees
+would even out heat work instead of lengthening the hold for every zone. It is the better lever
+physically, but not for v1:
+- There is nothing to edit. A profile has one shared `target_c` per segment and no per-zone offset, so
+  a trim needs a profile format bump and an executor change to per-zone setpoints, and the live-edit
+  core cannot carry it today. Zone-config writes are refused while running (owner 2026-09-25).
+- Zones are coupled: a trimmed zone heats its neighbours, which can push their guard cones down, and
+  it interacts with ramp lock, guard 1 and the cross-zone delta guard. Our coupling identification is
+  weak on the bench (4 W fixture), so the sizing would be guesswork until real multi-set firings exist.
+- v1 multi-set observations and per-zone learned offsets record exactly the imbalance a trim would
+  correct, so they give the data to design it.
+
+Later design sketch: a bounded per-zone trim (at most +10 C, never above the kiln max temp, HARD
+validated) on the peak segment only, through the same core, preview and confirm. Sim cases then:
+3-zone coupled `sim_kiln` with the middle zone 15 C cold, trim versus hold extension compared on hot
+zones' true guard F and total firing time; a trim that drives a neighbour's guard cone down must be
+capped; a trim near the kiln max refused; cross-zone delta and guard 1 never trip.
+
 ---
 
 ## 5. API and JSON
@@ -305,41 +349,48 @@ Omitted until a firing has run since boot. Example:
 ```json
 "witness": {
   "eligible": true, "reason": null,
-  "zone": 1, "zones_ok": [0, 1, 3],
-  "set": ["5", "6", "7"], "set_source": "builtin|closest",
-  "learned_c": 6.0, "learned_n": 4,
-  "cones": [ {"f": 1.912, "state": 3, "bend": 1000},
-             {"f": 0.846, "state": 2, "bend": 230},
-             {"f": 0.401, "state": 0, "bend": 0} ],
+  "zones_ok": [0, 1, 2], "control": null,
+  "cone_set": ["5", "6", "7"],
   "peak_segment": 4, "net_min": 15, "added_min": 15, "seq": 2,
-  "last_obs": {"uptime_s": 41230, "states": [3, 1, 0], "dt_c": 12.5}
+  "sets": [
+    {"zone": 1, "ok": true, "offset_c": 12.5, "offset_src": "obs",
+     "learned_c": 7.0, "learned_n": 5, "learned_undo": true,
+     "cones": [ {"f": 1.912, "state": 3, "bend": 1000},
+                {"f": 0.846, "state": 2, "bend": 230},
+                {"f": 0.401, "state": 0, "bend": 0} ],
+     "last_obs": {"uptime_s": 41230, "states": [3, 1, 0], "dt_c": 12.5}}
+  ]
 }
 ```
 
-- Before a zone is chosen: `"zone": null`, `"cones": null`, `"eligible": false`,
-  `"reason": "zone_not_chosen"`. `zones_ok` lists the zones the setup step may offer.
-- `reason` names any sec 4.2 refusal so the icon can say why it is read-only.
+- Before any set is placed: `"sets": []`, `"eligible": false`, `"reason": "no_set"`. `zones_ok`
+  lists the zones setup may offer. `control` is null (all sets) or the pinned zone.
+- `offset_src` is `obs` (latest dT this firing) or `learned` (no observation yet).
+- `reason` (run level or per set) names any sec 4.2 refusal so the icon can say why it is read-only.
 - Temperatures in C on the wire. Field caps go into `dashboard_json.c`'s buffer budget (WP5 measures).
 
 ### 5.2 `POST /api/profile/live/witness` (ADMIN, one route for the URI cap)
 
 ```
-action=setup          zone=<n>                                    bumps seq
-action=preview        s=<g>,<f>,<u>  seq=<n>
-action=apply          s=<g>,<f>,<u>  seq=<n>  gen=<n>  expect_dwell_min=<n>
+action=setup          zones=<n>[,<n>...]  control=all|<n>                        bumps seq
+action=preview        obs=<zone>:<g>,<f>,<u>[;...]  seq=<n>
+action=apply          obs=...  seq=<n>  gen=<n>  expect_dwell_min=<n>  learn_big=0|1
+action=learn_undo     zone=<n>
 action=reset_learned  zone=<n>|all
 ```
 
-- **setup** stores the zone in the witness record (RAM). Changing it later is allowed and bumps
-  `seq`, so open previews go stale. There is no cone parameter (sec 3.4).
-- **reset_learned** clears learned offsets (sec 7.1); allowed any time, takes effect from the next
-  run start.
+- **setup** stores the sets and the controlling choice in the witness record (RAM). Changing them
+  later is allowed and bumps `seq`, so open previews go stale. There is no cone parameter (sec 3.4).
 - **preview** has no side effects. Returns `{ok, change, direction, segment, target_c, dwell_old_min,
-  dwell_new_min, end_shift_min, dt_c, limited_by, hold_c, finish_short, other_zones:[{zone,
-  guard_f_end}], seq, gen, note}`.
+  dwell_new_min, end_shift_min, driving_zone, limited_by, capping_zone, hold_c, finish_short,
+  sets:[{zone, dt_c, weight, guard_f_end, firing_f_end, learn_from_c, learn_to_c, learn_big}],
+  seq, gen, note}`. `learn_big` per set says the full update passes a soft limit (sec 7.1).
 - **apply** recomputes and never trusts preview numbers; a recomputed `dwell_new_min` more than 1 min
-  from `expect_dwell_min` is 409 "The estimate changed. Review again." It records the observation
-  every time, change or not.
+  from `expect_dwell_min` is 409 "The estimate changed. Review again." `learn_big=1` (sent only after
+  the second confirm) lets the learned offsets pass the soft limits; otherwise they are held to them.
+  It records the observations and updates the learned offsets every time, change or not.
+- **learn_undo** restores a zone's learned offset to its value before the last update (one level).
+  **reset_learned** clears it. Both take effect at once for sets not yet observed this firing.
 - Refusals are `{"ok":false,"error":"..."}` like the other live-edit routes.
 - `route_tier_table.h` ADMIN row in the same change; `check_route_tier_coverage.ps1` and
   `check_uri_handler_cap.ps1` pass.
@@ -352,18 +403,23 @@ action=reset_learned  zone=<n>|all
 
 - **Placement.** `#chartMeta` (today axis note + legend) becomes a flex row with
   `<button id="witnessConeIcon" type="button" hidden aria-label="...">` on the right, visible while
-  `witness` is present. Touch target at least 44 px high (icon about 56x44).
-- **Icon.** Three cones on a base line; each upper part rotates with `bend`/`state`: 8 degrees upright
-  (mount lean), about 90 at Half, about 160 at Down. Cone numbers beneath via `hwConeLabel()`. Zone not
-  chosen: neutral cones and "?". Last observation: a dot per cone, filled when it matched the
-  prediction. `aria-label` e.g. "Estimated cones at zone 2: 5 down, 6 half, 7 upright". Theme
-  variables only.
+  `witness` is present. One button holds every set, so it is one tap target, at least 44 px high.
+- **Icon.** Per set a compact 3-cone group (about 40x44 px) with its zone label ("Z2") beneath; up to
+  3 groups side by side. The controlling set, when pinned, is outlined. Each cone's upper part rotates
+  with `bend`/`state`: 8 degrees upright (mount lean), about 90 at Half, about 160 at Down. Cone
+  numbers appear once in the dialog via `hwConeLabel()`, not under each group. No set placed: one
+  neutral group and "?". Last observation: a dot per cone, filled when it matched the prediction.
+  `aria-label` e.g. "Estimated cones 5, 6, 7. Zone 2: down, half, upright. Zone 3: down, starting,
+  upright". Below 400 px width the button moves to its own line under the legend. Theme variables
+  only.
 - **Dialog.** The existing popup pattern (`#feasPopupOverlay` / `.pid-popup` with `kcModalStack`).
-  Setup step (zone `<select>` with no preselection, the fixed cone numbers, the learned offset with a
-  Reset link that opens `kcConfirm`); observation step (one
-  row of 4 buttons per cone, each a cone drawing plus Upright / Starting / Half / Down; fits 360 px);
-  Preview, Apply, Cancel. Apply is enabled only by a fresh preview; it opens `kcConfirm()` with the
-  preview sentence. A refusal is shown verbatim and clears the preview.
+  Setup step (zone tick boxes with none preselected, the fixed cone numbers, per zone the learned
+  offset with Undo and Reset links that open `kcConfirm`, the "Hold time follows" choice);
+  observation step (one tab per set; per cone a row of 4 buttons, each a cone drawing plus Upright /
+  Starting / Half / Down; fits 360 px); Preview, Apply, Cancel. Apply is enabled only by a fresh
+  preview; it opens `kcConfirm()` with the preview sentence, then the soft-limit confirm when
+  `learn_big` (sec 2 step 5). Ramp-time observations show "counts half for learning (taken while
+  heating)". A refusal is shown verbatim and clears the preview.
 - Rules that apply: no native dialogs (`check_no_native_dialogs_in_ui.ps1`), every server string
   through `window.kcEscapeHtml` (`check_html_escape_helpers.ps1`), no bench text
   (`check_no_bench_text_in_ui.ps1`).
@@ -376,44 +432,47 @@ action=reset_learned  zone=<n>|all
 
 ## 7. Persistence and logging
 
-- **Witness record** (in `s_exec`, PSRAM): zone, cone set and source, the learned offset frozen at
-  run start, `witness_seg`, `net_min`, `added_min`, `seq`, last 8 observations (uptime, states, dT,
-  phase, old and new dwell). Reset at run start, readable after the run until the next start. An ESP
+- **Witness record** (in `s_exec`, PSRAM): cone set, controlling choice, per set (zone, offset in
+  use and its source, last 8 observations: uptime, states, dT, phase), `witness_seg`, `net_min`,
+  `added_min`, `seq`, last 8 applies (old and new dwell). Reset at run start, readable after the run until the next start. An ESP
   reboot ends a firing (`run_state.h`: no auto-resume across an ESP reboot), so RAM is enough.
 - **Profile change:** the live-edit working copy and its `live_edit_v1` record, as every live edit.
-- **Event log:** `EVENT_CODE_FIRING_WITNESS = 7` (next free firing code), `zone` = witness zone,
-  `arg = (new_min << 16) | old_min`, note e.g. `c6 3/1/0 dT+12`, on every apply, record-only
-  included. `EVENT_CODE_FIRING_WITNESS_LEARN = 8` at run end: `arg` = new offset in 0.1 C, note e.g.
-  `z2 +0.8 n5` or `z2 rejected`. `tools/PcTools/src/kilnctrl/event_log_decoder.py` learns both.
+- **Event log:** `EVENT_CODE_FIRING_WITNESS = 7` (next free firing code), one per observed set per
+  apply, `zone` = set zone, `arg = (new_min << 16) | old_min`, note e.g. `c6 3/1/0 dT+12`,
+  record-only included. `EVENT_CODE_FIRING_WITNESS_LEARN = 8` per learned-offset change (update, undo,
+  reset): `arg` = new offset in 0.1 C, note e.g. `z2 +3.0 n5`, `z2 +9.0 big` or `z2 undo`.
+  `tools/PcTools/src/kilnctrl/event_log_decoder.py` learns both.
 - **Firing trace and firing-history blob: unchanged.** The event log is the per-firing audit trail.
 
 ### 7.1 Learned offset (owner 2026-12-13: learn in v1)
 
-- **What:** per zone `z`, an offset `L_z` in C (positive: cones behind the TC estimate) and a count
-  `n_z` of firings that taught it. Per zone, not one per kiln, because the user picks a different zone
-  in different firings and a centre zone and a top zone differ (Q9).
-- **Use:** at run start the chosen zone's `L_z` is frozen into the witness record and the icon
-  predicts `F_c(L_z)`; the setup step and panel say "includes learned offset +6 C (4 firings)". It
-  changes predictions only: **the schedule is never changed without an observation and a confirm.**
-- **Staging:** every confirmed apply (record-only included) above the 100 C gate stages its total dT.
-  Nothing is written during the firing. Within one firing observations are correlated and a misread
-  is often followed by a correcting observation, so the firing contributes one update.
-- **Update at run end** (any end state, if anything was staged): `D` = the last staged in-hold dT,
-  else the last ramp dT at half weight. Half-open intervals count only when `L_z` lies outside them,
-  and then pull towards the bound. `L_z += clamp(w * (D - L_z), -3 C, +3 C)` with `w = 0.3`;
-  `|L_z| <= 25 C`; `n_z += 1`.
-- **Misread limits:** the 3 C per-firing clamp; the 25 C total clamp; half weight for ramp
-  observations (lag-biased, sec 4.3); outlier rejection once `n_z >= 2`: `|D - L_z| > 15 C` is not
-  learned and logged as rejected.
+- **What:** per zone `z` (owner: per zone), an offset `L_z` in C (positive: cones behind the TC
+  estimate), a count `n_z` of observations that taught it, and the previous value for one-level undo.
+- **Use:** a set never observed this firing predicts `F_c(L_z)`; the panel says "includes learned
+  offset +6 C (5 observations)". After an observation the set uses its own dT (sec 4.3). Predictions
+  only: **the schedule is never changed without an observation and a confirm.**
+- **Update as the firing goes (owner):** every confirmed apply (record-only included) above the 100 C
+  gate updates `L_z` of each observed set at once and persists it. Proposed step = `D - L_z` (the full
+  gap to this observation's total dT `D`), held to the **soft limits**: at most 3 C per update
+  (1.5 C for a ramp-time observation, lag-biased, sec 4.3) and `|L_z| <= 25 C`. Passing a soft limit
+  needs the extra confirm naming the size (`learn_big=1`); the **hard limit** `|L_z| <= 50 C` is
+  never passed. A half-open interval only moves `L_z` when `L_z` lies outside it, and then to the
+  bound. `n_z += 1`.
+- **Misread protection inside that frame:** the contradiction and out-of-order refusals and the 50 C
+  plausibility refusal (sec 4.2) learn nothing; the 3 C soft step means a misread moves the offset
+  little unless the user confirms a big step; the preview shows each set's step, weight and
+  "far from 5 earlier observations" when `|D - L_z| > 15 C` and `n_z >= 2`, where the big-step confirm
+  defaults to No; one-level Undo recovers a misread noticed later.
 - **Invalidation:** a change to a zone's thermocouple mask, TC type or calibration offset clears that
   zone's `L_z` (the offset partly learned the old calibration; keeping it would double-correct).
 - **Persistence:** one small versioned file in the `cfg` partition, cfg only like the live-edit record
-  (no NVS copy), written once per firing at run end through the flash worker from the same place
-  firing stats persist, validated on read (bad file = no offsets, logged). Added to the kiln-scope
-  factory reset list (`kiln_scope_cfg_files.c`).
+  (no NVS copy), written on each change (a few per firing) by the httpd handler through the flash
+  worker, never under `s_exec.lock`, validated on read (bad file = no offsets, logged). A failed write
+  keeps the RAM value for this firing and says "Learned offset not saved" in the apply answer. Added
+  to the kiln-scope factory reset list (`kiln_scope_cfg_files.c`).
 - **Backup:** top-level `witness_offsets` in `backup_export.c`/`backup_import.c` (per zone `l`, `n`);
-  import range-checks and refuses out-of-range values.
-- **Reset:** ADMIN `action=reset_learned` (sec 5.2) per zone or all, from the setup step.
+  import range-checks against the 50 C hard limit and refuses out-of-range values.
+- **Undo and reset:** ADMIN `learn_undo` and `reset_learned` (sec 5.2), from the setup step.
 
 ---
 
@@ -424,12 +483,13 @@ action=reset_learned  zone=<n>|all
   temp enforcement unchanged and server-side.
 - **Pico untouched.** No path to any Pico parameter; `abs_max`, S1/S2 and every guard unchanged. The
   only relaxation that can last longer is the existing finish-short latch, by at most the caps.
-- **Over-fire** is bounded by the 60/120 min caps and the guard cap (no heating zone's guard cone
-  forecast down).
-- **Under-fire** from a shortening is bounded by the colder-end inference, the half-of-remaining cap
-  and the elapsed floor; later segments, including controlled cooling, always run.
-- **Learned offset** moves predictions only, by at most 3 C per firing and 25 C in total, and never
-  changes a schedule by itself.
+- **Over-fire** is bounded by the 60/120 min caps and the guard cap (no set's and no heating zone's
+  guard cone forecast down).
+- **Under-fire** from a shortening is bounded by the colder-end inference, the half-of-remaining cap,
+  the elapsed floor and the all-sets-ahead rule; later segments, including controlled cooling, always
+  run.
+- **Learned offset** moves predictions only, 3 C per update and 25 C in total unless the user confirms
+  more, never past 50 C, and never changes a schedule by itself.
 - **Mode gate, update gate, fuzzy strength 0:** unaffected; this uses the sanctioned mutation path.
 - **Auth:** ADMIN, like every live-edit route.
 
@@ -445,11 +505,17 @@ action=reset_learned  zone=<n>|all
 - State table against the chart: at every `HEATWORK_CHART_POINTS` moment for firing cones 018 to 13,
   guide is Down and guard is not Down (at most Starting except cones 1 and 2 at the slow rate).
   Monotone display clamp on a cone-3/4 long hold.
-- Cone set: closest-cone pins (exact chart value, midway, slow and fast final ramps, out of range);
-  a table over every builtin listing rated cone versus closest cone, recorded for review.
-- Learning rule: hand pins for the update, the 3 C and 25 C clamps, half weight, outlier rejection
-  only from `n >= 2`, last in-hold observation wins, nothing staged means no update, frozen value used
-  all firing, calibration change clears the zone.
+- Cone set: closest-cone pins (exact chart value, midway, slow and fast final ramps, out of range,
+  recompute after a peak edit). For the owner's information only, WP1 also writes a table of builtins
+  whose rated name differs from the computed cone (not a test).
+- Learning rule: hand pins for the full-gap step, the 3 C soft step (1.5 C ramp), the 25 C soft total,
+  `learn_big` passing both, the 50 C hard limit never passed even with `learn_big`, half-open bound
+  rule, "far from" flag only from `n >= 2`, undo restores the previous value, refusals learn nothing,
+  calibration change clears the zone.
+- Multi-set rule: `r_need` is the max over driving sets, `r_cap` the min over all sets and heating
+  zones; the cap never cuts the scheduled hold; shortening refused while any placed set is unobserved
+  or any driving set is behind; pinning changes `r_need` only; an unobserved set never drives; a
+  faulted set neither drives nor caps.
 - Hold rate: model minutes to bring the guard from its chart-point F to 1, cones 010 to 10, written
   into the header next to Orton's 1-2 h rule (record, not a pass/fail).
 - Inference: **independently hand-computed pins** from E/lnA/R, not by calling the code under test
@@ -473,8 +539,8 @@ action=reset_learned  zone=<n>|all
   `test_profiles_live_http.c` is untouched.
 - Witness apply goes through `profiles_validate_candidate(HARD)` (negtest skips it: must fail).
 - A refused witness apply leaves no pending working copy; a record-only apply never forks but logs the
-  event; window refusal; stale generation; stale `expect_dwell_min` 409; setup bumps `seq` and stales
-  a preview; zone-not-chosen 409.
+  event and updates the offset; window refusal; stale generation; stale `expect_dwell_min` 409; setup
+  bumps `seq` and stales a preview; no-set 409; `learn_big=0` holds the step to 3 C; undo and reset.
 - Pickup: raising and lowering `dwell_min` while dwelling keeps `segment_elapsed_s` and `dwelling`;
   lowering it to the elapsed time completes the dwell on the next tick and enters the next segment
   (pure `profile_executor_live_pickup` tests).
@@ -496,15 +562,19 @@ the end** (firing cone down, guard not down), no cell over max temp.
 | W1 matched | load_mass_mult 1, cone 6, 60 C/hr finish, 10 min hold | observation matches, no change, criterion met |
 | W2 cold centre | load_mass_mult 2x and 4x; observations at the start of the hold and in the last 30 min of the ramp | criterion met after the corrections |
 | W3 repeated | as W2, observed again at 50 % and 90 % of the corrected hold | caps hold, criterion met |
-| W4 multi-zone | `sim_kiln` 3-zone coupled plant, middle zone 20 C cold, witness = middle | guard cap binds for the hot zones; hot-zone true guard F < 1.0 |
+| W4 multi-zone, one set | `sim_kiln` 3-zone coupled plant, middle zone 20 C cold, set at the middle | guard cap binds for the hot zones; hot-zone true guard F < 1.0 |
+| W4b multi-set | as W4 with a set at each zone, all observed | the middle set drives, a hot set caps; every set's true guard F < 1.0; where feasible every firing F >= 0.95, else the preview named the conflict |
+| W4c multi-set shorten | all zones 10 C hot (TC reads low); one set left unobserved, then observed | no shortening until every set is observed and ahead; criterion met at every set |
+| W4d pinned | as W4b, top set pinned | hold follows the top set; caps from all sets still hold; the middle set is reported as ending short |
 | W5 aged kiln | element power cut so the zone stalls 15 C short (finish-short path) | correction computed at the stalled temperature, caps bind, no guard-1 trip, latch clears on segment change |
 | W6 wrong cones | cone set 2 cones off | refused by the 50 C rule |
 | W7 factorial | load mass {1, 2, 3, 4}x, finish rate {30, 60, 150} C/hr, hold {0, 10, 30} min, observation in ramp and in hold | at least 90 % of cells meet the criterion; distribution in the sim log |
 | W8 cones ahead | TC reads 15 C low (calibration error), 30 min hold | hold shortened in at most two corrections, criterion met, cooling segment still runs |
 | W9 misread | observer reports the firing cone Down while true state is Half | one correction cuts at most half the remaining hold; a following true observation restores the criterion |
 | W10 threshold error | observer uses Starting/Half thresholds shifted by 0.15 F | at least 80 % of W7 cells still meet the criterion; no true guard F >= 1.0 |
-| W11 learning | 10 consecutive firings, load_mass_mult 3x, one in-hold observation each | `L` moves monotonically towards the true offset, never overshoots it, and the number of corrections per firing falls; criterion met in every firing |
-| W12 learning misread | as W11 with one firing's observation misread by two states | `L` moves at most 3 C that firing (or is rejected), recovers within 3 firings |
+| W11 learning | 10 consecutive firings, load_mass_mult 3x, 2 observations each (ramp and hold), big steps declined | `L` moves towards the true offset without overshooting it, corrections per firing fall, criterion met in every firing |
+| W11b big step | as W11, first observation's big step accepted | `L` reaches the observed offset at once, stays within 50 C, criterion met |
+| W12 learning misread | as W11 with one observation misread by two states, big step declined | `L` moves at most 3 C; undo restores it; without undo it recovers within 3 firings |
 | W13 noisy observer | as W11, each reported state off by one band with probability 0.2 | `L` ends within 5 C of the noise-free run; criterion met in at least 90 % of firings |
 
 The sim drives `witness_cone.c` with the snapshots the executor would hand it and applies results to
@@ -513,17 +583,21 @@ its own schedule copy through `witness_candidate_diff_ok`. HTTP is covered by 9.
 ### 9.4 JS: `test_main_witness.js` (node, picked up by `check_page_js_tests.ps1`)
 
 Real functions extracted from `main_page.html` (the `test_main_heatwork.js` pattern): icon hidden when
-`witness` absent; "?" state when `zone` is null; angles monotone in `bend`; ½ labels; aria text;
-observation dots; setup step has no preselected zone and no cone choice; learned-offset line and
-Reset confirm; Apply disabled until a fresh preview; preview
+`witness` absent; "?" state when `sets` is empty; one labelled group per set, pinned set outlined;
+angles monotone in `bend`; ½ labels; aria text; observation dots; setup has no preselected zone and
+no cone choice; learned-offset line with Undo and Reset confirms; the soft-limit second confirm
+appears only for `learn_big` and declining sends `learn_big=0`; Apply disabled until a fresh preview;
+preview
 sentence through `kcUnit` (F fake converts values and `dt_c` as a delta); an `<img onerror>` refusal
 shown escaped; non-admin gets the read-only panel with no setup or Apply; request bodies match 5.2.
 
 ### 9.5 Other
 
-- `test_dashboard_json.c`: `witness` present, zone-not-chosen, ineligible, buffer worst case.
+- `test_dashboard_json.c`: `witness` present, no set, one and three sets, ineligible set, buffer
+  worst case (three sets with 8 observations each).
 - `test_event_log.c`: codes 7 and 8 round trip; PcTools pytest for the decoder names.
-- Learned-offset store: file round trip, bad file ignored, one write per firing, factory-reset kiln
+- Learned-offset store: file round trip, bad file ignored, write failure keeps RAM and reports it,
+  one write per change, never under `s_exec.lock`, factory-reset kiln
   scope deletes it (`test_zone_normals_cfg_fs.c` list check), backup export/import round trip and
   out-of-range import refused.
 - Must stay green: route tier coverage, URI cap, no native dialogs, HTML escape, no bench text, page
@@ -544,10 +618,13 @@ shown escaped; non-admin gets the read-only panel with no setup or Apply; reques
 | staleness | ignore `expect_dwell_min` | 9.2 |
 | record-only | call the core when there is no change | 9.2 no-fork case |
 | zone gate | default to zone 0 when none chosen | 9.2, 9.4 |
+| multi-set drive | use the first set instead of the max | 9.1 multi-set pins, W4b |
+| multi-set shorten | allow shortening with an unobserved set | 9.1 multi-set pins, W4c |
+| cap cuts hold | let `r_cap` shorten the scheduled hold | 9.1 multi-set pins |
 | credit suppression | drop the `witness_seg` test | 9.2 prestart pin |
 | state table | swap 0.5 and 0.8 | 9.1 chart case |
-| learning clamp | remove the 3 C per-firing clamp | 9.1 learning pins, W12 |
-| outlier rejection | remove it | 9.1 learning pins, W12 |
+| learning soft step | ignore `learn_big=0` (full step always) | 9.1 learning pins, 9.2, W12 |
+| learning hard limit | allow \|L\| > 50 with `learn_big` | 9.1 learning pins |
 | calibration clear | keep `L` across a calibration change | 9.1 learning pins |
 | backup | omit `witness_offsets` from export | 9.5 round trip |
 | JS escape | bypass `kcEscapeHtml` | 9.4 |
@@ -561,14 +638,15 @@ One Sonnet implementer each, landed on dev in order unless noted.
 | WP | Content | Depends | Acceptance |
 |---|---|---|---|
 | **WP1 Estimator + states + inference + cone set** | `S_c` in `heatwork_accumulate()`; `witness_cone.c/.h` state table, `bend`, monotone clamp, closest-cone set, inference; `build_host_tests.ps1` entry | none | 9.1 estimator, state, cone-set, hold-rate record and inference items; negtests inference sign, shorten inference, state table |
-| **WP2 Correction solve + learning rule** | forecast, lengthen and shorten, all bounds incl. guard cap, `witness_candidate_diff_ok`; pure learned-offset update | WP1 | rest of 9.1; negtests for caps, floor, guard cap, diff check, learning clamp, outlier |
-| **WP3 Sim** | `sim_witness.c` W1 to W13 | WP2 | 9.3 passes; distribution committed in the sim log; a miss stops the work and is reported before WP5 (dT decay, thresholds or learning weights revisited) |
+| **WP2a Correction solve** | per-set forecast, multi-set decision rule, lengthen and shorten, all bounds incl. guard cap, `witness_candidate_diff_ok` | WP1 | 9.1 correction and multi-set items; negtests for caps, floor, guard cap, diff check, multi-set |
+| **WP2b Learning rule** | pure learned-offset step: soft and hard limits, `learn_big`, half-open rule, undo | WP1 (parallel with WP2a) | 9.1 learning pins; learning negtests |
+| **WP3 Sim** | `sim_witness.c` W1 to W13 incl. W4b-d and W11b | WP2a, WP2b | 9.3 passes; distribution committed in the sim log; a miss stops the work and is reported before WP5 (dT decay, thresholds or learning steps revisited) |
 | **WP4 Core move** | `ui_edit_firing_apply.c` -> `drivers/http/live_edit_apply.c` with renames; LCD page and test follow | none (parallel) | moved test passes unchanged; target build green |
-| **WP5 Executor, status, JSON, events** | witness record, `witness_seg` suppression, status fill, `witness` JSON, event codes 7 and 8 + decoder | WP2, WP3 green | 9.2 credit pin and pickup tests, 9.5; size and stack budgets; no internal-RAM growth |
-| **WP6 Learned-offset store** | cfg file, run-end write, calibration-change clear, factory-reset list, backup export/import | WP5 | 9.5 store and backup items; backup and calibration-clear negtests |
-| **WP7 HTTP route** | `POST /api/profile/live/witness` setup/preview/apply/reset_learned on the WP4 core; route tier row | WP4, WP6 | 9.2; URI cap and tier checks; staleness, HARD, record-only, zone-gate negtests |
-| **WP8 Web UI** | icon, setup and observation dialog, end-prompt line; `test_main_witness.js` | WP7 | 9.4 and the UI checks; headless web sweep at 360 and 480 px, no wrap under the graph |
-| **WP9 (optional) Tooling** | PcTools MCP `profile_live_witness(setup\|preview\|apply\|reset_learned)`; bench case WEB-WIT-01 (read-only icon) | WP7 | pytest; no hardware without the owner |
+| **WP5 Executor, status, JSON, events** | witness record with sets, `witness_seg` suppression, status fill, `witness` JSON, event codes 7 and 8 + decoder | WP2a, WP3 green | 9.2 credit pin and pickup tests, 9.5; size and stack budgets; no internal-RAM growth |
+| **WP6 Learned-offset store** | cfg file, write per change via flash worker, undo slot, calibration-change clear, factory-reset list, backup export/import | WP2b, WP5 | 9.5 store and backup items; backup and calibration-clear negtests |
+| **WP7 HTTP route** | `POST /api/profile/live/witness` setup/preview/apply/learn_undo/reset_learned on the WP4 core; route tier row | WP4, WP6 | 9.2; URI cap and tier checks; staleness, HARD, record-only, zone-gate, soft-step negtests |
+| **WP8 Web UI** | multi-set icon, setup and observation dialog, soft-limit confirm, end-prompt line; `test_main_witness.js` | WP7 | 9.4 and the UI checks; headless web sweep at 360 and 480 px with 1 and 3 sets, no clipping under the graph |
+| **WP9 (optional) Tooling** | PcTools MCP `profile_live_witness(setup\|preview\|apply\|learn_undo\|reset_learned)`; bench case WEB-WIT-01 (read-only icon) | WP7 | pytest; no hardware without the owner |
 
 Bench verification, owner-approved: a real cone-6 or cone-10 firing with a witness set at the spy
 hole, recording predictions, observations, corrections and the cones on unloading.
@@ -577,19 +655,25 @@ hole, recording predictions, observations, corrections and the cones on unloadin
 
 ## 11. Owner decisions and open questions
 
-Decided 2026-12-13: (1) cones ahead shorten the hold, same preview and confirm, bounded as in sec 4.4;
-(2) 60 min per correction, 120 min added per firing; (3) corrections allowed while finish-short is
-latched; (4) no default zone: the user picks it each firing before any prediction is shown, not
-remembered; (5) learn an offset in v1 that later predictions use (sec 7.1); (6) self-supporting cones
-only; (7) fixed set of one guide, the firing cone and one guard, closest cone when the target is not
-exact, no user choice (sec 3.4).
+Decided 2026-12-13:
+1. Cones ahead shorten the hold, same preview and confirm, bounded as in sec 4.4.
+2. 60 min per correction, 120 min added per firing.
+3. Corrections allowed while finish-short is latched.
+4. No default zone: the user places each set and picks its zone every firing; not remembered.
+5. Learn in v1, updated as the firing goes; 3 C per update and 25 C total are soft limits that need
+   an extra confirm naming the size; 50 C is the hard limit (sec 7.1).
+6. Self-supporting cones only.
+7. Fixed set: one guide, the firing cone, one guard; the firing cone is always the closest cone to
+   the peak target at the peak ramp rate, builtin rated names ignored (sec 3.4).
+8. Lengthenings are capped so no set's and no heating zone's guard cone is forecast down.
+9. Learned offset per zone. Up to one set per zone; the hold follows all sets by the sec 4.4 rule,
+   or one set the user pins.
 
-Open, each with a recommendation:
+Open:
 
-8. **Cap a lengthening where another zone's guard cone would go down?** Yes (sec 4.4 guard cap): a
-   cold spot then stays under-fired rather than the hot zones over-firing, which cannot be undone; the
-   preview names the limit and Edit firing remains for a deliberate override. The alternative is a
-   warning only.
-9. **Learned offset per zone or one per kiln?** Per zone (sec 7.1): the cones sit beside a different
-   zone in different firings, and a centre zone and a top zone need different offsets. One kiln-wide
-   value would average them into a number that is right for neither.
+10. **Per-zone setpoint trim (sec 4.8): v1 or later?** Options: (a) later, designed from v1's
+    multi-set observations and per-zone offsets; (b) v1, adding a per-zone peak offset to the profile
+    format and a per-zone setpoint path in the executor. **Recommendation: (a) later.** It needs a
+    profile format bump, an executor change and a decision against the running-firing zone-write
+    gate, and its coupling effects cannot be sized on the 4 W bench; v1's hold rule with the guard cap
+    already keeps hot zones safe.
