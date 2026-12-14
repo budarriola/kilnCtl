@@ -25,6 +25,7 @@ extern "C" {
 
 #define SIM_KILN_BIG_MAX_TEMP_C 1300.0f
 #define SIM_KILN_BIG_T_TEST_C 1105.0f /* 85% of max */
+#define SIM_KILN_TAU_COLD_C 300.0f    /* reading temperature at which A0a-style early-step tau is defined */
 
 typedef struct {
     float t_test_c;           /* temperature the plant is sized at (power, radiation share) */
@@ -48,7 +49,14 @@ bool sim_kiln_preset_big(const sim_kiln_big_params_t *p, sim_kiln_cfg_t *out);
 /* ---- Size generator (S1b; plan sec 1.3 / 7.1) ----
  * Scaling laws relative to the reference big kiln (size 1 = 3 zones, tau_dom 3 h):
  * capacity ~ size^3, loss ~ size^2, sensor delay and TC tip fixed, so
- * tau_dom ~ size. Independent knobs below. tau is NOT fitted per point. */
+ * tau_dom ~ size. Independent knobs below. tau is NOT fitted per point.
+ * The size labels are tau at T_test (1105 C), where radiation makes the plant fastest: the local
+ * tau at 300 C (what A0a's early cold-start step sees) is 1.7-2.3x larger at rad 30% (about 5x at 60%);
+ * sim_kiln_size_tau_at_s() gives the local value, and the A0 presets small_tau* are labelled by it.
+ * The element pole C_e/g_el is held at its size-1 value in seconds across sizes (the loss and the
+ * mass follow the scaling laws, g_el follows the element mass); sensor_bias is the ONLY
+ * fast-pole-share knob. coupling_ratio is relative to the zone's own incremental loss, and a zone's
+ * share of walls and mass grows as 3/zones, so the exchange conductance grows with it too. */
 typedef struct {
     float size;               /* linear size factor; 1 = reference (tau 3 h); tau_dom ~ size at load 1x */
     int   zones;              /* 1..3 (hardware max 3); each zone's wall/mass share is 3/zones, so tau is zone-count independent */
@@ -57,11 +65,15 @@ typedef struct {
     float coupling_ratio;     /* adjacent-zone exchange / zone incremental loss; 0 = none */
     float load_mass_mult;     /* as sim_kiln_big_params_t */
     float rad_share;          /* radiative share of loss at T_test, [0,1) */
+    float tau300_target_s;    /* informational, set by sim_kiln_size_point for the A0 presets: size was solved for this local tau at 300 C */
 } sim_kiln_size_params_t;
 
 void sim_kiln_size_params_default(sim_kiln_size_params_t *p); /* size 1, 3 zones, bias 5/6, power 1, r 0.5, load 1x, rad 30% */
 bool sim_kiln_preset_sized(const sim_kiln_size_params_t *p, sim_kiln_cfg_t *out);
-/* Design tau_dom (load 1x) for the point: 10800 s * size. */
+/* Local dominant tau of the whole coupled plant linearised at the (uniform) duty that holds the
+ * reading at t_reading_c. False if unreachable. */
+bool sim_kiln_size_tau_at_s(const sim_kiln_size_params_t *p, float t_reading_c, float *tau_s);
+/* Design tau_dom (load 1x) at T_test for the point: 10800 s * size. */
 float sim_kiln_size_tau_target_s(const sim_kiln_size_params_t *p);
 /* Named generator points (also reachable through sim_kiln_preset_by_name): a size sweep
  * 20 min 1-zone ... 6 h 3-zone, one-knob variations (bias, power, coupling, load, radiation),
@@ -72,7 +84,7 @@ bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p);
 /* Named presets (zero-initialises *out first). Names: "big_uncoupled" (control, rad 30%), "big_rad30", "big_rad60",
  * "big_coupling_weak", "big_coupling_medium", "big_coupling_strong", "big_coupling_vstrong",
  * "big_underpowered_top", "big_uneven_power70", "big_top_loss_x1p5",
- * "big_dead_time_x3" (zone delays 120/240/120 s), "big_load_1x", "big_load_1p5x", "big_load_3x",
+ * "big_dead_time_x2" (zone delays 120/240/120 s; "big_dead_time_x3" kept as an alias), "big_load_1x", "big_load_1p5x", "big_load_3x",
  * "bench_source" (small-kiln sanity case only, logged data). Returns false for
  * an unknown name. */
 bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out);

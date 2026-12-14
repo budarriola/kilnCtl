@@ -458,6 +458,7 @@ typedef struct {
      * moves Tu by tens of %). pi when the phase falls monotonically to -pi. An ill-conditioned
      * truth has margin < 0.2 rad. */
     float phase_margin_common_rad;
+    float phase_margin_own_rad[SIM_KILN_MAX_ZONES]; /* same for each zone's own loop */
 } sim_kiln_linearisation_t;
 
 /* Slowest pole time constant of the whole coupled thermal system at the hold

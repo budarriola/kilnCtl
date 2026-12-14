@@ -1011,7 +1011,7 @@ static void fr_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, c
     double wc = NAN;
     for (int i = 0; i < n; i++)
         fr_matched(&m, FR_OWN, i, &out->k_own[i], &out->ku_k_own[i], &out->tu_own_s[i], &out->tau_u_own_s[i],
-                   &out->l_u_own_s[i], NULL, NULL);
+                   &out->l_u_own_s[i], NULL, &out->phase_margin_own_rad[i]);
     fr_matched(&m, FR_COMMON_MEAN, 0, &out->k_common, &out->ku_k_common, &out->tu_common_s, &out->tau_u_common_s,
                &out->l_u_common_s, &wc, &out->phase_margin_common_rad);
     out->wc_common_rad_s = (float)wc;
@@ -1054,6 +1054,7 @@ bool sim_kiln_linearise_weighted(const sim_kiln_cfg_t *cfg, const sim_kiln_state
 {
     int n = cfg->zone_count;
     if (n < 1 || n > SIM_KILN_MAX_ZONES || !out) return false;
+    if (weights) for (int i = 0; i < n; i++) if (!isfinite(weights[i])) return false;
     memset(out, 0, sizeof(*out));
     out->n = n;
     float hold[SIM_KILN_MAX_ZONES];

@@ -83,9 +83,10 @@ typedef struct {
     double q_w;        /* per-zone loss at T_test, W */
     double power_mult; /* installed power = q_w / BIG_HOLD_DUTY * power_mult */
     float  bias;       /* sensor_bias_p */
+    double ce_fixed_s; /* >0 (and c_tot_in > 0): element time constant C_e/g_el held at this many seconds; 0: g_el = 20 g_inc */
 } big_geom_t;
 
-static const big_geom_t k_big_geom = {3, 4950.0, 1.0, BIG_SENSOR_BIAS};
+static const big_geom_t k_big_geom = {3, 4950.0, 1.0, BIG_SENSOR_BIAS, 0.0};
 
 /* c_tot_in <= 0: initial one-node guess; else use it as the 1x total capacity. */
 static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, double c_tot_in, double *c_tot_used,
@@ -107,7 +108,7 @@ static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, doubl
         k_rad = p->rad_share * q_w / rad_k_term(tt, amb);               /* W/K^4 */
         double tk = tt + 273.15;
         g_inc = g_lin + 4.0 * k_rad * tk * tk * tk;                     /* incremental loss at T_test */
-        g_el = BIG_GEL_OVER_GINC * g_inc;
+        g_el = (g->ce_fixed_s > 0.0 && c_tot_in > 0.0) ? BIG_CE_SHARE * c_tot_in / g->ce_fixed_s : BIG_GEL_OVER_GINC * g_inc;
         g_ea = BIG_GEA_OVER_GLIN * g_lin;
         double x = g_lin - g_ea;                                        /* = g_el*g_la/(g_el+g_la) */
         g_la = x * g_el / (g_el - x);
@@ -151,6 +152,8 @@ static bool build_big(const sim_kiln_big_params_t *p, const big_geom_t *g, doubl
             (float)(BIG_UNDERPOWER_FACTOR * (loss_ramp + c_tot * BIG_RAMP_C_PER_H / 3600.0));
     }
     if (p->coupling_ratio > 0.0f) {
+        /* r is relative to THIS zone's incremental loss (g_inc of the per-zone q_w): with fewer zones each zone
+         * owns 3/zones of the walls, so its exchange conductance grows with its loss (tested). */
         float ex = (float)(p->coupling_ratio * g_inc);
         for (int i = 0; i + 1 < g->zones; i++) out->exchange_w_per_c[i][i + 1] = out->exchange_w_per_c[i + 1][i] = ex;
     }
@@ -210,6 +213,7 @@ void sim_kiln_size_params_default(sim_kiln_size_params_t *p)
     p->coupling_ratio = 0.5f;
     p->load_mass_mult = 1.0f;
     p->rad_share = 0.30f;
+    p->tau300_target_s = 0.0f;
 }
 
 float sim_kiln_size_tau_target_s(const sim_kiln_size_params_t *p)
@@ -234,8 +238,41 @@ bool sim_kiln_preset_sized(const sim_kiln_size_params_t *sp, sim_kiln_cfg_t *out
     const double share = 3.0 / (double)sp->zones; /* per-zone share of the walls and the mass */
     big_geom_t g = ref;
     g.zones = sp->zones;
+    /* The element pole C_e/g_el stays at its size-1 value in seconds (54 s): scaling it with tau
+     * would put it below the 10 s sample on small kilns. C_e stays 10% of the mass (it cannot be more),
+     * so the internal conductance g_el follows C_e (~size^3) rather than the loss (~size^2). */
+    g.ce_fixed_s = (double)out->zone[0].plant.c_e_j_per_c / (double)out->zone[0].plant.g_el_w_per_c;
     g.q_w = k_big_geom.q_w * pow((double)sp->size, SIZE_AREA_EXP) * share;
     return build_big(&bp, &g, c_ref * pow((double)sp->size, SIZE_VOLUME_EXP) * share, NULL, out);
+}
+
+bool sim_kiln_size_tau_at_s(const sim_kiln_size_params_t *sp, float t_reading_c, float *tau_s)
+{
+    sim_kiln_cfg_t c;
+    if (!tau_s || !sim_kiln_preset_sized(sp, &c) || !(t_reading_c > BIG_AMBIENT_C)) return false;
+    float lo = 0.0f, hi = 1.0f, d[3], r[3];
+    for (int it = 0; it < 50; it++) {
+        float m = 0.5f * (lo + hi);
+        for (int i = 0; i < 3; i++) d[i] = m;
+        if (!sim_kiln_steady_state(&c, NULL, d, NULL, r)) return false;
+        if (r[0] < t_reading_c) lo = m; else hi = m;
+    }
+    for (int i = 0; i < 3; i++) d[i] = 0.5f * (lo + hi);
+    if (hi >= 1.0f) return false; /* T_reading not reachable */
+    return sim_kiln_slowest_tau(&c, NULL, d, tau_s);
+}
+
+/* Size whose local tau at 300 C equals target_s (tau is ~linear in size). */
+static bool solve_size_for_tau300(sim_kiln_size_params_t *sp, float target_s)
+{
+    sp->size = target_s / 2.0f / (float)BIG_TAU_S; /* tau at 300 C is about 2x the one at T_test */
+    for (int it = 0; it < 8; it++) {
+        float tau;
+        if (!sim_kiln_size_tau_at_s(sp, SIM_KILN_TAU_COLD_C, &tau)) return false;
+        sp->size *= target_s / tau;
+    }
+    sp->tau300_target_s = target_s;
+    return true;
 }
 
 /* Named generator points: sweep (size) plus one-knob-at-a-time variations. */
@@ -244,31 +281,39 @@ typedef struct {
     float size;
     int zones;
     float bias, power_mult, coupling, load, rad;
+    float tau300_min; /* >0: size is solved so the local tau at 300 C is this many minutes (A0 presets) */
 } size_point_t;
 
 #define SZ_TAU(min) ((float)((min) * 60.0 / BIG_TAU_S))
 static const size_point_t k_size_points[] = {
-    /* name              size            zones bias   pwr   coup  load rad  */
-    {"size_20min_1z",    SZ_TAU(20),     1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_45min_2z",    SZ_TAU(45),     2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_90min_3z",    SZ_TAU(90),     3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z",       1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_6h_3z",       2.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_6h_2z",       2.0f,           2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_1h_1z_b20",   SZ_TAU(60),     1, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_1h_3z_b50",   SZ_TAU(60),     3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z_b20",   1.0f,           3, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z_b50",   1.0f,           3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z_pwr0p7", 1.0f,          3, 0.83f, 0.7f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z_pwr1p5", 1.0f,          3, 0.83f, 1.5f, 0.5f, 1.0f, 0.30f},
-    {"size_3h_3z_c0p1",  1.0f,           3, 0.83f, 1.0f, 0.1f, 1.0f, 0.30f},
-    {"size_3h_3z_c1p5",  1.0f,           3, 0.83f, 1.0f, 1.5f, 1.0f, 0.30f},
-    {"size_3h_3z_rad60", 1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.60f},
-    {"size_6h_3z_load3x", 2.0f,          3, 0.83f, 1.0f, 0.5f, 3.0f, 0.30f},
-    /* A0 presets: small and medium kilns the "too slow for one zone" detection must NOT stop */
-    {"small_tau15",      SZ_TAU(15),     1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"small_tau30",      SZ_TAU(30),     2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
-    {"small_tau60",      SZ_TAU(60),     3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f},
+    /* name              size            zones bias   pwr   coup  load rad   tau300 (min) */
+    {"size_20min_1z",    SZ_TAU(20),     1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_45min_2z",    SZ_TAU(45),     2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_90min_3z",    SZ_TAU(90),     3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z",       1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_6h_3z",       2.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_6h_2z",       2.0f,           2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_1h_1z_b20",   SZ_TAU(60),     1, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_1h_3z_b50",   SZ_TAU(60),     3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_b20",   1.0f,           3, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_b50",   1.0f,           3, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_pwr0p7", 1.0f,          3, 0.83f, 0.7f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_pwr1p5", 1.0f,          3, 0.83f, 1.5f, 0.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_c0p1",  1.0f,           3, 0.83f, 1.0f, 0.1f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_c1p5",  1.0f,           3, 0.83f, 1.0f, 1.5f, 1.0f, 0.30f, 0},
+    {"size_3h_3z_rad60", 1.0f,           3, 0.83f, 1.0f, 0.5f, 1.0f, 0.60f, 0},
+    {"size_6h_3z_load3x", 2.0f,          3, 0.83f, 1.0f, 0.5f, 3.0f, 0.30f, 0},
+    /* A0 presets, labelled by the LOCAL tau at 300 C (what A0a's early cold-start step sees), not by tau at T_test:
+     * the kilns the "too slow for one zone" detection must NOT stop */
+    {"small_tau15",      0,              1, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 15},
+    {"small_tau30",      0,              2, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 30},
+    {"small_tau60",      0,              3, 0.83f, 1.0f, 0.5f, 1.0f, 0.30f, 60},
+    {"small_tau30_pwr0p7", 0,            2, 0.83f, 0.7f, 0.5f, 1.0f, 0.30f, 30},
+    {"small_tau30_pwr1p5", 0,            2, 0.83f, 1.5f, 0.5f, 1.0f, 0.30f, 30},
+    {"small_tau60_pwr0p7", 0,            3, 0.83f, 0.7f, 0.5f, 1.0f, 0.30f, 60},
+    {"small_tau60_pwr1p5", 0,            3, 0.83f, 1.5f, 0.5f, 1.0f, 0.30f, 60},
+    {"small_tau15_b20",  0,              1, 0.20f, 1.0f, 0.5f, 1.0f, 0.30f, 15},
+    {"small_tau30_b50",  0,              2, 0.50f, 1.0f, 0.5f, 1.0f, 0.30f, 30},
 };
 #define N_SIZE_POINTS ((int)(sizeof(k_size_points) / sizeof(k_size_points[0])))
 
@@ -288,6 +333,7 @@ bool sim_kiln_size_point(int idx, const char **name, sim_kiln_size_params_t *p)
         p->coupling_ratio = q->coupling;
         p->load_mass_mult = q->load;
         p->rad_share = q->rad;
+        if (q->tau300_min > 0.0f && !solve_size_for_tau300(p, q->tau300_min * 60.0f)) return false;
     }
     return true;
 }
@@ -336,7 +382,7 @@ bool sim_kiln_preset_by_name(const char *name, sim_kiln_cfg_t *out)
     else if (strcmp(name, "big_underpowered_top") == 0) { p.underpowered_top = true; }
     else if (strcmp(name, "big_uneven_power70") == 0) { p.zone_power_frac[0] = 0.7f; }
     else if (strcmp(name, "big_top_loss_x1p5") == 0) { p.top_loss_mult = 1.5f; }
-    else if (strcmp(name, "big_dead_time_x3") == 0) { p.dead_time_mult[1] = 2.0f; }
+    else if (strcmp(name, "big_dead_time_x2") == 0 || strcmp(name, "big_dead_time_x3") == 0 /* old name */) { p.dead_time_mult[1] = 2.0f; }
     else if (strcmp(name, "big_load_1x") == 0) { p.load_mass_mult = 1.0f; }
     else if (strcmp(name, "big_load_1p5x") == 0) { p.load_mass_mult = 1.5f; }
     else if (strcmp(name, "big_load_3x") == 0) { p.load_mass_mult = 3.0f; }

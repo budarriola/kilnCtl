@@ -96,7 +96,10 @@ we know it is a large kiln and stop early?" Yes:
   Drift biases it high by about d/s (ambient or supply drift d against slope s); 0.002 C/s against a
   small kiln's 0.03 C/s slope is 7%. A small kiln at tau 60 min sits 1.33x below the threshold. The
   lower-bound requirement and the three-estimate run cover noise. The size sweep (section 1.3) must
-  show zero stops on small and medium kilns.
+  show zero stops on small and medium kilns. **Which tau.** A0a measures tau_est early in a cold-start
+  step, where radiation is weak and the plant is 1.7-2.3x slower than at T_test (about 5x at rad 60%).
+  The generator's size labels are tau at T_test; the A0a truth is the local linearisation at 300 C
+  (`sim_kiln_size_tau_at_s`), and the A0 presets `small_tau15/30/60` are labelled by that value.
 - **Target mode checkpoint.** At 75% of the target rise, project T_inf = T + s * tau_est. If it exceeds
   target + margin (max(10 C, 5% of the rise)), end the step with the same message. At any time a
   reading above target + margin aborts. In target mode the STEP guard setpoint becomes target + margin,
@@ -404,7 +407,7 @@ two-point fit), transport_s and tau_dom. Big presets in `sim_kiln_presets.c`: 3 
 3 h, ware 25% of capacity, element-side loss 0.9, sensor delay 120 s + 60 s tip, sensor_bias 0.833,
 medium coupling (r = 0.5) on every variant, vstrong r = 10; names `big_uncoupled` (control), `big_rad30`,
 `big_rad60`, `big_coupling_weak/medium/strong/vstrong`, `big_underpowered_top`, `big_uneven_power70`,
-`big_top_loss_x1p5`, `big_dead_time_x3`, `big_load_1x/1p5x/3x`. `bench_source` is a sim sanity case only,
+`big_top_loss_x1p5`, `big_dead_time_x2` (zone delays 120/240/120 s, off the phase fold the x3 delays sat on; `big_dead_time_x3` kept as an alias), `big_load_1x/1p5x/3x`. `bench_source` is a sim sanity case only,
 never an acceptance target.
 
 **In progress (S1 ground truth, from the linearised plant's exact frequency response, A + tip filter +
@@ -423,10 +426,18 @@ diagnostic only.
 **Load node.** `load_c` is the soak mass (refractory plus ware), not ware temperature. S3 must not score
 it as ware.
 
-**Still to add (S1b):** a size generator (section 1.3) parameterised by a size factor (capacity ~
-size^3, loss ~ size^2, delay fixed), with independent knobs for fast-pole share and sensor_bias,
-power-to-mass, zone count 1-3 and coupling. It spans a small 1-zone test kiln (tau about 20 min) to a
-very large kiln (tau about 6 h). It also provides the small-kiln presets A0 needs (tau 15/30/60 min).
+**Implemented (S1b):** `sim_kiln_preset_sized` in `sim_kiln_presets.c`: capacity ~ size^3, loss ~ size^2,
+sensor delay and tip fixed, zone count 1-3 (each zone owns 3/zones of walls and mass, so tau does not
+depend on it), power-to-mass, coupling (relative to the zone's own loss), load and radiation knobs.
+25 named points span a 20 min 1-zone kiln to a 6 h kiln.
+- **Labels.** The size labels are tau at T_test (1105 C). Local tau is larger when cold
+  (`sim_kiln_size_tau_at_s`: 1.7-2.3x at 300 C for rad 30%). A0a's truth is the 300 C value, so the A0
+  presets `small_tau15/30/60` (and pwr 0.7/1.5, bias 0.2/0.5 variants) are labelled by tau at 300 C.
+- **Fast-pole share.** The element pole C_e/g_el is held at its size-1 value (54 s) across sizes, so it
+  never drops below the 10 s sample; `sensor_bias` (0.2 / 0.5 / 0.83) is the only share knob.
+- **Conditioning.** Every preset and size point has own and common phase margin >= 0.2 rad before the
+  crossing and |d ln Tu / d ln L| <= 3 for a +2% delay change.
+- Common mode accepts per-zone input weights (`sim_kiln_linearise_weighted`) for M1's u_i = w_i u_c.
 
 ### 7.2 Identification as pure production functions (S2a: M1, checkpoint, M2; S2b: Phase B)
 
@@ -550,7 +561,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | WP | Content | Acceptance | Negtest target |
 |---|---|---|---|
 | S1 | **implemented** (`C:\wt\wps1_6d7g8h`): plant, presets, linearisation | land on dev | as built |
-| S1b | size generator + small-kiln presets (section 7.1) | generator points hit their tau within 10% | swap the area/volume exponents -> tau test fails |
+| S1b (implemented) | size generator + small-kiln presets (section 7.1) | generator points hit their tau within 2%; A0 presets hit their tau at 300 C within 2% | swap the area/volume exponents -> tau test fails |
 | A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
