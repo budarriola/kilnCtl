@@ -568,6 +568,8 @@ Reference, `big_coupling_medium`: own loop Ku K 12.3, Tu 542 s, tau 1057 s, L 14
 rad60, load_3x and vstrong: Tu 480-580 s, tau 0.8-1.4 ks, L 127-153 s. The two-point step fit is
 diagnostic only.
 
+**S1 GT checks (`test_sim_kiln.c`).** `test_frequency_truth` pins the reference numbers above (2%). `test_fopdt_analytic_truth`: one-node plant K 400, tau 1000 s, L 100 s gives Tu 385.0 s, Ku K 16.351 (hand solution of atan(w tau) + w L = pi), matched tau/L recover 1000/100. `test_sine_sweep_vs_truth`: a 0.01-duty sine at the truth Tu in the nonlinear sim (mean+drift+sin+cos fit) returns gain K/(Ku K) within 6% and phase -pi within 0.10 rad; measured 2-3% and 0.03-0.04 rad on reference_medium and the FOPDT; `KILN_SIM_FULL` adds every zone of big_coupling_medium, big_rad60, big_load_3x, big_coupling_vstrong, big_dead_time_x2 (all within 3.2%, 0.03 rad).
+
 **Load node.** `load_c` is the soak mass (refractory plus ware), not ware temperature. S3 must not score
 it as ware.
 
@@ -716,7 +718,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | A0b **(implemented)** | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
-| S1 GT | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
+| S1 GT **(implemented)** | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |
 | S3 | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |

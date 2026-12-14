@@ -1176,6 +1176,115 @@ static void test_frequency_truth(void)
     }
 }
 
+/* ---- S1 GT: independent checks of the frequency-response truth ---- */
+
+/* Hand-computable pure FOPDT: one-node plant, K = P/loss, tau = C/loss, delay L, no lag, no radiation.
+ * Ultimate point solved here by bisection on wu*(tau+L)-ish phase: wu tau + wu L = pi (atan form), Ku K = sqrt(1+(wu tau)^2). */
+static void test_fopdt_analytic_truth(void)
+{
+    sim_kiln_cfg_t c = {0};
+    c.zone_count = 1;
+    c.zone[0].plant.ambient_c = 20.0f;
+    c.zone[0].plant.thermal_mass_j_per_c = 5000.0f;
+    c.zone[0].plant.heater_power_w = 2000.0f;
+    c.zone[0].plant.loss_coeff_w_per_c = 5.0f;
+    c.zone[0].plant.sensor_delay_s = 100.0f;
+    const double K = 2000.0 / 5.0, tau = 5000.0 / 5.0, L = 100.0, pi = 3.14159265358979323846;
+    double lo = 1e-6, hi = pi / L;
+    for (int i = 0; i < 100; i++) {   /* atan(w tau) + w L = pi, monotone in w */
+        double w = 0.5 * (lo + hi);
+        if (atan(w * tau) + w * L < pi) lo = w; else hi = w;
+    }
+    const double wu = 0.5 * (lo + hi), tu = 2.0 * pi / wu, kuk = sqrt(1.0 + wu * tau * wu * tau);
+    float hold[1] = {0.5f};
+    sim_kiln_linearisation_t lin;
+    TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (pure FOPDT)");
+    if (getenv("KILN_SIM_TABLE")) printf("FOPDT analytic Tu %.2f KuK %.4f; sim Tu %.2f KuK %.4f K %.3f tau_u %.1f L_u %.1f\n", tu, kuk, (double)lin.tu_own_s[0], (double)lin.ku_k_own[0], (double)lin.k_own[0], (double)lin.tau_u_own_s[0], (double)lin.l_u_own_s[0]);
+    TEST_CHECK(fabs(lin.k_own[0] - K) < 0.01 * K, "FOPDT DC gain = P/loss (400 C/duty)");
+    TEST_CHECK(fabs(lin.tu_own_s[0] - tu) < 0.01 * tu, "FOPDT Tu matches the hand solution of atan(w tau) + w L = pi");
+    TEST_CHECK(fabs(lin.ku_k_own[0] - kuk) < 0.01 * kuk, "FOPDT Ku*K = sqrt(1 + (wu tau)^2)");
+    TEST_CHECK(fabs(lin.tau_u_own_s[0] - tau) < 0.02 * tau, "matched tau recovers the true tau of a pure FOPDT");
+    TEST_CHECK(fabs(lin.l_u_own_s[0] - L) < 0.02 * L, "matched L recovers the true delay of a pure FOPDT");
+}
+
+/* Drives zone z's duty with hold + a sin(w t) from the exact steady state, fits mean + drift + sin + cos to z's reading over the
+ * last n_fit periods, and returns |G|/K-free gain (C per duty) and phase (rad, response relative to the input sine). */
+static void sine_response(const sim_kiln_cfg_t *c, const float *hold, int z, float amp, float w, int periods, float *gain, float *phase)
+{
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, (sim_kiln_cfg_t *)c);
+    sim_kiln_set_steady(&st, c, hold);
+    const float dt = 5.0f;
+    const double period = 6.28318530717958647692 / (double)w;
+    const int n = (int)(period * periods / dt);
+    const int n0 = (int)(period * 2.0 / dt);   /* skip two periods of start-up for the fit */
+    double ata[4][4] = {{0}}, atb[4] = {0};
+    float d[SIM_KILN_MAX_ZONES];
+    for (int k = 0; k < n; k++) {
+        double t = (double)k * dt;
+        for (int j = 0; j < c->zone_count; j++) d[j] = hold[j];
+        d[z] = hold[z] + amp * (float)sin((double)w * t);
+        sim_kiln_step(&st, c, d, dt);
+        if (k >= n0) {
+            double tt = (double)(k + 1) * dt, y = (double)sim_kiln_reading_c(&st, c, z);
+            double r[4] = {1.0, tt / period, sin((double)w * tt), cos((double)w * tt)};
+            for (int a = 0; a < 4; a++) { atb[a] += r[a] * y; for (int b = 0; b < 4; b++) ata[a][b] += r[a] * r[b]; }
+        }
+    }
+    for (int a = 0; a < 4; a++) {   /* Gauss-Jordan, no pivoting needed on this well-conditioned system */
+        for (int r = 0; r < 4; r++) {
+            if (r == a) continue;
+            double f = ata[r][a] / ata[a][a];
+            for (int b = 0; b < 4; b++) ata[r][b] -= f * ata[a][b];
+            atb[r] -= f * atb[a];
+        }
+    }
+    double A = atb[2] / ata[2][2], B = atb[3] / ata[3][3];
+    *gain = (float)(sqrt(A * A + B * B) / (double)amp);
+    *phase = (float)atan2(B, A);
+}
+
+/* The exact own-loop point (|G(j wu)| = K/(Ku K), phase -pi) against a small-amplitude sine in the NONLINEAR sim. */
+static void check_sine_vs_truth(const char *name, const sim_kiln_cfg_t *c, const float *hold, int zone, int periods)
+{
+    sim_kiln_linearisation_t lin;
+    if (!sim_kiln_linearise(c, NULL, hold, &lin)) { TEST_CHECK(0, "linearise for the sine sweep"); return; }
+    const float w = 6.28318530717958647692f / lin.tu_own_s[zone];
+    float g, ph;
+    sine_response(c, hold, zone, 0.01f, w, periods, &g, &ph);
+    const float g_true = lin.k_own[zone] / lin.ku_k_own[zone];
+    float dph = fabsf(ph - (-3.14159265f));
+    if (dph > 3.14159265f) dph = fabsf(dph - 6.28318531f);
+    if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("SINE %s z%d Tu %.0f gain %.3f vs %.3f  phase err %.3f rad\n", name, zone, (double)lin.tu_own_s[zone], (double)g, (double)g_true, (double)dph);
+    char msg[128];
+    snprintf(msg, sizeof msg, "%s zone %d: sine gain at the truth Tu within 6%% of K/(Ku K)", name, zone);
+    TEST_CHECK(near_rel(g, g_true, 0.06f), msg);
+    snprintf(msg, sizeof msg, "%s zone %d: sine phase at the truth Tu within 0.10 rad of -pi", name, zone);
+    TEST_CHECK(dph < 0.10f, msg);
+}
+
+static void test_sine_sweep_vs_truth(void)
+{
+    float hold[3] = {0.55f, 0.55f, 0.55f};
+    sim_kiln_cfg_t c = reference_medium();
+    check_sine_vs_truth("reference_medium", &c, hold, 0, 8);
+    /* single-node analytic plant too (exact linear sim: tight) */
+    sim_kiln_cfg_t f = {0};
+    f.zone_count = 1;
+    f.zone[0].plant.ambient_c = 20.0f; f.zone[0].plant.thermal_mass_j_per_c = 5000.0f;
+    f.zone[0].plant.heater_power_w = 2000.0f; f.zone[0].plant.loss_coeff_w_per_c = 5.0f; f.zone[0].plant.sensor_delay_s = 100.0f;
+    float h1[1] = {0.5f};
+    check_sine_vs_truth("fopdt", &f, h1, 0, 8);
+    if (getenv("KILN_SIM_FULL")) {
+        static const char *names[] = {"big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong", "big_dead_time_x2"};
+        for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) {
+            sim_kiln_cfg_t p;
+            if (!sim_kiln_preset_by_name(names[n], &p)) { TEST_CHECK(0, "preset exists for the sine sweep"); continue; }
+            for (int z = 0; z < p.zone_count; z++) check_sine_vs_truth(names[n], &p, hold, z, 10);
+        }
+    }
+}
+
 /* Zone whose own step does nothing: NaN fit for that zone, not a failed call. */
 static void test_dead_zone_linearise(void)
 {
@@ -1746,6 +1855,8 @@ void run_test_sim_kiln(void)
     test_apparent_fopdt();
     test_big_variants();
     test_frequency_truth();
+    test_fopdt_analytic_truth();
+    test_sine_sweep_vs_truth();
     test_dead_zone_linearise();
     test_set_steady_detached();
     test_source_guards();
