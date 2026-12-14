@@ -1140,8 +1140,7 @@ static void test_frequency_truth(void)
     TEST_CHECK(near_rel(lin.tau_climb_common_s, 8852.0f, 0.02f), "common climb tau matches (8852 s)");
     TEST_CHECK(near_rel(lin.tau_climb_own_s[0], 6491.0f, 0.02f), "own climb tau matches (6491 s)");
     TEST_CHECK(near_rel(lin.k_own[0], lin.g_inc[0][0], 0.005f), "frequency-response DC gain equals the Newton finite-difference gain");
-    for (int i = 0; i < 3; i++)
-        TEST_CHECK(lin.phase_wc_rad[i] < 0.0f && lin.phase_wc_rad[i] > -3.5f, "phase at wc is a sensible lag, wrapped-free");
+    /* per-zone phase at wc: checked against a sine sweep of the nonlinear sim in test_sine_sweep_vs_truth */
 
     /* the x3 dead-time zone has the larger L */
     sim_kiln_cfg_t x3;
@@ -1178,9 +1177,9 @@ static void test_frequency_truth(void)
 
 /* ---- S1 GT: independent checks of the frequency-response truth ---- */
 
-/* Hand-computable pure FOPDT: one-node plant, K = P/loss, tau = C/loss, delay L, no lag, no radiation.
- * Ultimate point solved here by bisection on wu*(tau+L)-ish phase: wu tau + wu L = pi (atan form), Ku K = sqrt(1+(wu tau)^2). */
-static void test_fopdt_analytic_truth(void)
+/* Hand-computable FOPDT (+ optional sensor lag): one-node plant, K = P/loss, tau = C/loss, delay L, no radiation.
+ * Ultimate point solved here by bisection: atan(w tau) + atan(w lag) + w L = pi, Ku K = sqrt(1+(w tau)^2) sqrt(1+(w lag)^2). */
+static sim_kiln_cfg_t fopdt_cfg(float lag_s)
 {
     sim_kiln_cfg_t c = {0};
     c.zone_count = 1;
@@ -1189,59 +1188,103 @@ static void test_fopdt_analytic_truth(void)
     c.zone[0].plant.heater_power_w = 2000.0f;
     c.zone[0].plant.loss_coeff_w_per_c = 5.0f;
     c.zone[0].plant.sensor_delay_s = 100.0f;
-    const double K = 2000.0 / 5.0, tau = 5000.0 / 5.0, L = 100.0, pi = 3.14159265358979323846;
-    double lo = 1e-6, hi = pi / L;
-    for (int i = 0; i < 100; i++) {   /* atan(w tau) + w L = pi, monotone in w */
-        double w = 0.5 * (lo + hi);
-        if (atan(w * tau) + w * L < pi) lo = w; else hi = w;
-    }
-    const double wu = 0.5 * (lo + hi), tu = 2.0 * pi / wu, kuk = sqrt(1.0 + wu * tau * wu * tau);
-    float hold[1] = {0.5f};
-    sim_kiln_linearisation_t lin;
-    TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (pure FOPDT)");
-    if (getenv("KILN_SIM_TABLE")) printf("FOPDT analytic Tu %.2f KuK %.4f; sim Tu %.2f KuK %.4f K %.3f tau_u %.1f L_u %.1f\n", tu, kuk, (double)lin.tu_own_s[0], (double)lin.ku_k_own[0], (double)lin.k_own[0], (double)lin.tau_u_own_s[0], (double)lin.l_u_own_s[0]);
-    TEST_CHECK(fabs(lin.k_own[0] - K) < 0.01 * K, "FOPDT DC gain = P/loss (400 C/duty)");
-    TEST_CHECK(fabs(lin.tu_own_s[0] - tu) < 0.01 * tu, "FOPDT Tu matches the hand solution of atan(w tau) + w L = pi");
-    TEST_CHECK(fabs(lin.ku_k_own[0] - kuk) < 0.01 * kuk, "FOPDT Ku*K = sqrt(1 + (wu tau)^2)");
-    TEST_CHECK(fabs(lin.tau_u_own_s[0] - tau) < 0.02 * tau, "matched tau recovers the true tau of a pure FOPDT");
-    TEST_CHECK(fabs(lin.l_u_own_s[0] - L) < 0.02 * L, "matched L recovers the true delay of a pure FOPDT");
+    c.zone[0].plant.sensor_lag_tau_s = lag_s;
+    return c;
 }
 
-/* Drives zone z's duty with hold + a sin(w t) from the exact steady state, fits mean + drift + sin + cos to z's reading over the
- * last n_fit periods, and returns |G|/K-free gain (C per duty) and phase (rad, response relative to the input sine). */
-static void sine_response(const sim_kiln_cfg_t *c, const float *hold, int z, float amp, float w, int periods, float *gain, float *phase)
+static void fopdt_hand_solution(double lag, double *tu, double *kuk)
+{
+    const double tau = 1000.0, L = 100.0, pi = 3.14159265358979323846;
+    double lo = 1e-6, hi = pi / L;
+    for (int i = 0; i < 100; i++) {
+        double w = 0.5 * (lo + hi);
+        if (atan(w * tau) + atan(w * lag) + w * L < pi) lo = w; else hi = w;
+    }
+    const double wu = 0.5 * (lo + hi);
+    *tu = 2.0 * pi / wu;
+    *kuk = sqrt(1.0 + wu * tau * wu * tau) * sqrt(1.0 + wu * lag * wu * lag);
+}
+
+static void test_fopdt_analytic_truth(void)
+{
+    const double K = 400.0, tau = 1000.0, L = 100.0;
+    float hold[1] = {0.5f};
+    for (int with_lag = 0; with_lag < 2; with_lag++) {
+        const double lag = with_lag ? 30.0 : 0.0;
+        sim_kiln_cfg_t c = fopdt_cfg((float)lag);
+        double tu, kuk;
+        fopdt_hand_solution(lag, &tu, &kuk);
+        sim_kiln_linearisation_t lin;
+        TEST_CHECK(sim_kiln_linearise(&c, NULL, hold, &lin), "linearise (FOPDT)");
+        if (getenv("KILN_SIM_TABLE")) printf("FOPDT lag %.0f analytic Tu %.2f KuK %.4f; sim Tu %.2f KuK %.4f K %.3f tau_u %.1f L_u %.1f\n", lag, tu, kuk, (double)lin.tu_own_s[0], (double)lin.ku_k_own[0], (double)lin.k_own[0], (double)lin.tau_u_own_s[0], (double)lin.l_u_own_s[0]);
+        TEST_CHECK(fabs(lin.k_own[0] - K) < 0.01 * K, "FOPDT DC gain = P/loss (400 C/duty)");
+        if (!with_lag) {
+            TEST_CHECK(fabs(lin.tu_own_s[0] - tu) < 0.01 * tu, "FOPDT Tu matches the hand solution of atan(w tau) + w L = pi");
+            TEST_CHECK(fabs(lin.ku_k_own[0] - kuk) < 0.01 * kuk, "FOPDT Ku*K = sqrt(1 + (wu tau)^2)");
+            TEST_CHECK(fabs(lin.tau_u_own_s[0] - tau) < 0.02 * tau, "matched tau recovers the true tau of a pure FOPDT");
+            TEST_CHECK(fabs(lin.l_u_own_s[0] - L) < 0.02 * L, "matched L recovers the true delay of a pure FOPDT");
+        } else {
+            TEST_CHECK(fabs(lin.tu_own_s[0] - tu) < 0.01 * tu, "lagged FOPDT Tu matches the hand solution of atan(w tau) + atan(w lag) + w L = pi");
+            TEST_CHECK(fabs(lin.ku_k_own[0] - kuk) < 0.01 * kuk, "lagged FOPDT Ku*K matches the hand product of magnitudes");
+        }
+    }
+}
+
+/* Drives every zone j at hold[j] + wts[j]*amp*sin(w t) from the exact steady state (dt 1 s, input sampled at the step midpoint),
+ * fits mean + drift + sin + cos to each zone's reading and to their mean over the last periods-2 periods.
+ * Outputs index 0..n-1 per zone and index n for the mean reading: gain (C per unit of the common input) and phase (rad,
+ * response relative to the input sine). */
+static void sine_fit(const sim_kiln_cfg_t *c, const float *hold, const float *wts, float amp, float w, int periods, float *gain, float *phase)
 {
     sim_kiln_state_t st;
     sim_kiln_reset(&st, (sim_kiln_cfg_t *)c);
     sim_kiln_set_steady(&st, c, hold);
-    const float dt = 5.0f;
+    const float dt = 1.0f;
+    const int n = c->zone_count;
     const double period = 6.28318530717958647692 / (double)w;
-    const int n = (int)(period * periods / dt);
-    const int n0 = (int)(period * 2.0 / dt);   /* skip two periods of start-up for the fit */
-    double ata[4][4] = {{0}}, atb[4] = {0};
+    const int steps = (int)(period * periods / dt);
+    const int n0 = (int)(period * 2.0 / dt);
+    double ata[4][4] = {{0}}, atb[SIM_KILN_MAX_ZONES + 1][4] = {{0}};
     float d[SIM_KILN_MAX_ZONES];
-    for (int k = 0; k < n; k++) {
+    for (int k = 0; k < steps; k++) {
         double t = (double)k * dt;
-        for (int j = 0; j < c->zone_count; j++) d[j] = hold[j];
-        d[z] = hold[z] + amp * (float)sin((double)w * t);
+        for (int j = 0; j < n; j++) d[j] = hold[j] + (wts ? wts[j] : 1.0f) * amp * (float)sin((double)w * (t + 0.5 * dt));
         sim_kiln_step(&st, c, d, dt);
         if (k >= n0) {
-            double tt = (double)(k + 1) * dt, y = (double)sim_kiln_reading_c(&st, c, z);
+            double tt = (double)(k + 1) * dt;
             double r[4] = {1.0, tt / period, sin((double)w * tt), cos((double)w * tt)};
-            for (int a = 0; a < 4; a++) { atb[a] += r[a] * y; for (int b = 0; b < 4; b++) ata[a][b] += r[a] * r[b]; }
+            double y[SIM_KILN_MAX_ZONES + 1], sum = 0.0;
+            for (int j = 0; j < n; j++) { y[j] = (double)sim_kiln_reading_c(&st, c, j); sum += y[j]; }
+            y[n] = sum / n;
+            for (int a = 0; a < 4; a++) {
+                for (int ch = 0; ch <= n; ch++) atb[ch][a] += r[a] * y[ch];
+                for (int b = 0; b < 4; b++) ata[a][b] += r[a] * r[b];
+            }
         }
     }
-    for (int a = 0; a < 4; a++) {   /* Gauss-Jordan, no pivoting needed on this well-conditioned system */
-        for (int r = 0; r < 4; r++) {
-            if (r == a) continue;
-            double f = ata[r][a] / ata[a][a];
-            for (int b = 0; b < 4; b++) ata[r][b] -= f * ata[a][b];
-            atb[r] -= f * atb[a];
+    for (int ch = 0; ch <= n; ch++) {
+        double m[4][5];
+        for (int a = 0; a < 4; a++) { for (int b = 0; b < 4; b++) m[a][b] = ata[a][b]; m[a][4] = atb[ch][a]; }
+        for (int a = 0; a < 4; a++) {   /* Gauss-Jordan, no pivoting needed on this well-conditioned system */
+            for (int r = 0; r < 4; r++) {
+                if (r == a) continue;
+                double f = m[r][a] / m[a][a];
+                for (int b = a; b < 5; b++) m[r][b] -= f * m[a][b];
+            }
         }
+        double A = m[2][4] / m[2][2], B = m[3][4] / m[3][3];
+        gain[ch] = (float)(sqrt(A * A + B * B) / (double)amp);
+        phase[ch] = (float)atan2(B, A);
     }
-    double A = atb[2] / ata[2][2], B = atb[3] / ata[3][3];
-    *gain = (float)(sqrt(A * A + B * B) / (double)amp);
-    *phase = (float)atan2(B, A);
+}
+
+static float wrap_diff(float a, float b)
+{
+    const float tp = 6.28318531f;
+    float d = fmodf(a - b, tp);
+    if (d > 3.14159265f) d -= tp;
+    if (d < -3.14159265f) d += tp;
+    return fabsf(d);
 }
 
 /* The exact own-loop point (|G(j wu)| = K/(Ku K), phase -pi) against a small-amplitude sine in the NONLINEAR sim. */
@@ -1250,17 +1293,41 @@ static void check_sine_vs_truth(const char *name, const sim_kiln_cfg_t *c, const
     sim_kiln_linearisation_t lin;
     if (!sim_kiln_linearise(c, NULL, hold, &lin)) { TEST_CHECK(0, "linearise for the sine sweep"); return; }
     const float w = 6.28318530717958647692f / lin.tu_own_s[zone];
-    float g, ph;
-    sine_response(c, hold, zone, 0.01f, w, periods, &g, &ph);
+    float e[SIM_KILN_MAX_ZONES] = {0}, g[SIM_KILN_MAX_ZONES + 1], ph[SIM_KILN_MAX_ZONES + 1];
+    e[zone] = 1.0f;
+    sine_fit(c, hold, e, 0.01f, w, periods, g, ph);
     const float g_true = lin.k_own[zone] / lin.ku_k_own[zone];
-    float dph = fabsf(ph - (-3.14159265f));
-    if (dph > 3.14159265f) dph = fabsf(dph - 6.28318531f);
-    if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("SINE %s z%d Tu %.0f gain %.3f vs %.3f  phase err %.3f rad\n", name, zone, (double)lin.tu_own_s[zone], (double)g, (double)g_true, (double)dph);
+    const float dph = wrap_diff(ph[zone], -3.14159265f);
+    if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("SINE %s z%d Tu %.0f gain %.3f vs %.3f  phase err %.4f rad\n", name, zone, (double)lin.tu_own_s[zone], (double)g[zone], (double)g_true, (double)dph);
     char msg[128];
-    snprintf(msg, sizeof msg, "%s zone %d: sine gain at the truth Tu within 6%% of K/(Ku K)", name, zone);
-    TEST_CHECK(near_rel(g, g_true, 0.06f), msg);
-    snprintf(msg, sizeof msg, "%s zone %d: sine phase at the truth Tu within 0.10 rad of -pi", name, zone);
-    TEST_CHECK(dph < 0.10f, msg);
+    snprintf(msg, sizeof msg, "%s zone %d: sine gain at the truth Tu within 1.5%% of K/(Ku K)", name, zone);
+    TEST_CHECK(near_rel(g[zone], g_true, 0.015f), msg);
+    snprintf(msg, sizeof msg, "%s zone %d: sine phase at the truth Tu within 0.02 rad of -pi", name, zone);
+    TEST_CHECK(dph < 0.02f, msg);
+}
+
+/* Common mode: every zone driven at hold_i + w_i*u_c at the common-mode ultimate frequency wc. Each zone's phase must match
+ * phase_wc_rad[i] (mod 2 pi), the mean reading must show gain k_common/ku_k_common and phase -pi. */
+static void check_common_vs_truth(const char *name, const sim_kiln_cfg_t *c, const float *hold, const float *wts, int periods)
+{
+    sim_kiln_linearisation_t lin;
+    if (!sim_kiln_linearise_weighted(c, NULL, hold, wts, &lin)) { TEST_CHECK(0, "linearise_weighted for the common sine sweep"); return; }
+    float g[SIM_KILN_MAX_ZONES + 1], ph[SIM_KILN_MAX_ZONES + 1];
+    sine_fit(c, hold, wts, 0.01f, lin.wc_common_rad_s, periods, g, ph);
+    const int n = c->zone_count;
+    char msg[128];
+    for (int i = 0; i < n; i++) {
+        const float dp = wrap_diff(ph[i], lin.phase_wc_rad[i]);
+        if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("COMMON %s z%d phase %.4f vs %.4f err %.4f\n", name, i, (double)ph[i], (double)lin.phase_wc_rad[i], (double)dp);
+        snprintf(msg, sizeof msg, "%s common mode zone %d: sine phase at wc within 0.02 rad of phase_wc_rad", name, i);
+        TEST_CHECK(dp < 0.02f, msg);
+    }
+    const float g_true = lin.k_common / lin.ku_k_common;
+    if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("COMMON %s mean gain %.3f vs %.3f phase err %.4f\n", name, (double)g[n], (double)g_true, (double)wrap_diff(ph[n], -3.14159265f));
+    snprintf(msg, sizeof msg, "%s common mode: mean-reading gain within 1.5%% of k_common/ku_k_common", name);
+    TEST_CHECK(near_rel(g[n], g_true, 0.015f), msg);
+    snprintf(msg, sizeof msg, "%s common mode: mean-reading phase within 0.02 rad of -pi", name);
+    TEST_CHECK(wrap_diff(ph[n], -3.14159265f) < 0.02f, msg);
 }
 
 static void test_sine_sweep_vs_truth(void)
@@ -1268,19 +1335,27 @@ static void test_sine_sweep_vs_truth(void)
     float hold[3] = {0.55f, 0.55f, 0.55f};
     sim_kiln_cfg_t c = reference_medium();
     check_sine_vs_truth("reference_medium", &c, hold, 0, 8);
-    /* single-node analytic plant too (exact linear sim: tight) */
-    sim_kiln_cfg_t f = {0};
-    f.zone_count = 1;
-    f.zone[0].plant.ambient_c = 20.0f; f.zone[0].plant.thermal_mass_j_per_c = 5000.0f;
-    f.zone[0].plant.heater_power_w = 2000.0f; f.zone[0].plant.loss_coeff_w_per_c = 5.0f; f.zone[0].plant.sensor_delay_s = 100.0f;
+    check_common_vs_truth("reference_medium", &c, hold, NULL, 8);
+    sim_kiln_cfg_t x2;
+    TEST_CHECK(sim_kiln_preset_by_name("big_dead_time_x2", &x2), "preset big_dead_time_x2");
+    for (int z = 0; z < 3; z++) check_sine_vs_truth("big_dead_time_x2", &x2, hold, z, 8);
+    check_common_vs_truth("big_dead_time_x2", &x2, hold, NULL, 8);
+    {
+        const float wts[3] = {1.0f, 0.8f, 1.2f};
+        check_common_vs_truth("big_dead_time_x2 weighted", &x2, hold, wts, 8);
+    }
+    /* analytic one-node plants (exact linear sim), with and without sensor lag */
     float h1[1] = {0.5f};
+    sim_kiln_cfg_t f = fopdt_cfg(0.0f), fl = fopdt_cfg(30.0f);
     check_sine_vs_truth("fopdt", &f, h1, 0, 8);
+    check_sine_vs_truth("fopdt lag 30 s", &fl, h1, 0, 8);
     if (getenv("KILN_SIM_FULL")) {
-        static const char *names[] = {"big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong", "big_dead_time_x2"};
+        static const char *names[] = {"big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong"};
         for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) {
             sim_kiln_cfg_t p;
             if (!sim_kiln_preset_by_name(names[n], &p)) { TEST_CHECK(0, "preset exists for the sine sweep"); continue; }
             for (int z = 0; z < p.zone_count; z++) check_sine_vs_truth(names[n], &p, hold, z, 10);
+            check_common_vs_truth(names[n], &p, hold, NULL, 10);
         }
     }
 }
