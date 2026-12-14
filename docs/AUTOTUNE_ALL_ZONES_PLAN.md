@@ -933,7 +933,11 @@ What the numbers say (one algorithm, same constants, every size):
   chosen differently; the in-loop k' estimate scatters 0.36-1.6x of the true k' (measured per kiln, not a constant
   bias), so the full r/k' unwind over-subtracts when it lands low (`big_dead_time_x2` p-p 24.7 C) and 0.3 is what the
   smallest ratio (0.36) allows; T 300 s is too aggressive for the fastest kilns.
-- **Measured, not decided: ramp feedforward u_ff += 0.5 x r/k' (`SFE_BOOT_ADAPT_DEC_FF`, owner wants a faster rise).**
+- **Not adopted (coordinator 2026-12-14): ramp feedforward u_ff += 0.5 x r/k' (`SFE_BOOT_ADAPT_DEC_FF`, measured
+  only).** It shortens the gain-limited lag on big kilns but fails more sec-10 bounds (5 big kilns vs 1, small cost
+  16.3 vs 13.9), adds a 0.11 duty step at switch-on, and big kilns already keep schedule without it (their remaining
+  lag is under the 25 C lock and costs no time; `size_6h_3z_load3x` is power-limited). Revisit in S4 if the firing
+  scores show lag costing time.
   Small mean cost 16.3 (vs 13.9), big 0.8 (vs 0.2: `size_6h_3z_load3x` goes to 30 C raw lag). `size_6h_3z`: smoothed
   lag 19.6 -> 14.8 C, gain-limited lag time 167 -> 37 min, overshoot 10.7 -> 2.4 C. Worst gain-limited lag time over
   the BIG kilns 167 -> 97 min; small kilns unchanged (207 vs 208 min, limited by the 25 C lock band, not the gains).
