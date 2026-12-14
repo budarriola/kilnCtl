@@ -143,13 +143,14 @@ static double guard_f(const ctx_t *c, int i, const double *t, double rn)
     return witness_forecast_f(c->in->solve.guard_cone, z->f_guard, z->s_guard, cap_dt_of(z), &f);
 }
 
-// Guard cap obeyed for capping zone i: F < 1 at rn, or already >= 1 on the unchanged trims and not worse.
+// Guard cap obeyed for capping zone i: F < 1 at rn, or already >= 1 on the unchanged trims on the CURRENT schedule
+// (c->rn, not the longer final hold) and not worse.
 static bool guard_ok(const ctx_t *c, int i, const double *t, double rn, const double *t0)
 {
     const double g = guard_f(c, i, t, rn);
     if (isnan(g)) return false;
     if (g < WITNESS_F_DOWN) return true;
-    const double g0 = guard_f(c, i, t0, rn);
+    const double g0 = guard_f(c, i, t0, c->rn);
     return !isnan(g0) && g0 >= WITNESS_F_DOWN && g <= g0 + EPS;
 }
 
@@ -167,9 +168,12 @@ static bool changed_trims(const ctx_t *c, const double *t)
     return false;
 }
 
-static bool hold_meets(const witness_hold_out_t *h)
+// Judged on the integer hold (the one that would be written), not the continuous r.
+static bool hold_meets(const ctx_t *c, const witness_hold_out_t *h)
 {
-    return h->ok && h->note != WITNESS_NOTE_NO_DRIVER && h->r >= h->r_need - EPS;
+    if (!h->ok || h->note == WITNESS_NOTE_NO_DRIVER) return false;
+    const int nf = h->changed ? h->new_dwell_min : c->in->solve.dwell_min_old;
+    return (double)nf - h->elapsed_min >= h->r_need - EPS;
 }
 
 // Trim plan: smallest raise per driving zone behind, trim reduction for driving zones ahead with a positive
@@ -247,9 +251,9 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
         if (isnan(r)) { h->ok = false; return; }
         if (r < r_capn) r_capn = r;
     }
-    if (!(r_capn < h->r)) return;
+    if (!(r_capn < (double)h->new_dwell_min - h->elapsed_min)) return; // compare with the INTEGER hold
     const double rr = r_capn > h->r_now ? r_capn : h->r_now;
-    h->r = rr;
+    if (rr < h->r) h->r = rr;
     int n = (int)floor(h->elapsed_min + rr + 1e-9);
     if (n > h->new_dwell_min) n = h->new_dwell_min;
     if (n < old) n = old;
@@ -295,8 +299,10 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     memset(&c, 0, sizeof(c));
     c.in = in;
     c.n = in->solve.n_zones;
-    for (int i = 0; i < c.n; i++)
-        if (!in->solve.zones[i].fc) return;
+    for (int i = 0; i < c.n; i++) {
+        const witness_trim_zone_t *q = &in->trim_zone[i];
+        if (!in->solve.zones[i].fc || !wt_finite(q->trim_now_c) || !wt_finite(q->trim_applied_c) || !wt_finite(q->mean_c)) return;
+    }
 
     witness_solve_in_t s = in->solve;
     s.shorten_trim_first = false;
@@ -333,7 +339,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         for (int i = 0; i < c.n; i++) fcs0[i] = *in->solve.zones[i].fc;
         apply_guard_cap(&c, t0, fcs0, in->solve.zones, &out->hold.hold);
     }
-    out->hold.valid = hold_meets(&out->hold.hold);
+    out->hold.valid = hold_meets(&c, &out->hold.hold) && guards_hold(&c, t0, t0, &out->hold.hold);
     bool behind[WITNESS_TRIM_ZONES] = {false};
     for (int i = 0; i < c.n; i++)
         if (c.drive[i] && !fire_met(&c, i, t0[i])) { behind[i] = true; }
@@ -410,7 +416,9 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
             witness_hold_solve(&s2, &out->trim_hold.hold);
             witness_hold_out_t *h = &out->trim_hold.hold;
             apply_guard_cap(&c, t, fcs, zs, h);
-            out->trim_hold.valid = out->trim_hold.trims_changed && hold_meets(h) && guards_hold(&c, t, t0, h);
+            out->trim_hold.valid = out->trim_hold.trims_changed && hold_meets(&c, h) && guards_hold(&c, t, t0, h);
+            for (int i = 0; i < c.n; i++) // defence in depth: every zone's trim (stored ones too) must itself pass
+                if (witness_trim_check(&in->trim_zone[i], t[i]) != WITNESS_TRIM_OK) out->trim_hold.valid = false;
         }
     }
 
@@ -453,6 +461,7 @@ bool witness_trim_diff_ok(const witness_trim_zone_t *tz, const float *old_t, con
         z.trim_now_c = old_t[i];
         if (witness_trim_check(&z, (double)new_t[i]) != WITNESS_TRIM_OK) return false;
     }
+    if (!changed) return true; // a Hold-only change is not refused for a spread the trims already have
     double nt[WITNESS_TRIM_ZONES];
     for (int i = 0; i < n; i++) nt[i] = (double)new_t[i];
     return witness_trim_spread_ok(tz, nt, n, cross_zone_max_delta_c);

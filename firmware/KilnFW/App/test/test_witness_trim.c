@@ -467,6 +467,51 @@ static void test_solve_pins(void)
         x.z[1].f_guard = FG_CAP(10.0, 4.0);
         solve(&x);
         TEST_CHECK(!x.out.trim.valid, "M1: a guard lowering that takes a driving set below F = 1 invalidates the Trim plan");
+        // H-1 case A (Hold): +4 C in place on zone 0, which needs 13.3 min; zone 1 (relay only) sees 2 C of rise and its
+        // guard cone reaches 1 at 13.6 min. The integer hold 14 would overrun it: cut to 13 (below r_need 13.3: invalid).
+        fx_init(&x, 2, 1.0 - 1.33 * arr_ratio(c6, 4.0) * k600(c6));
+        fx_trim_now(&x, 0, 4.0f);
+        x.z[1].has_set = false;
+        x.z[1].observed = false;
+        x.z[1].f_guard = FG_CAP(13.6, 2.0);
+        solve(&x);
+        TEST_CHECK(x.out.hold.hold.new_dwell_min <= 13 && !x.out.hold.valid, "H-1 A: the Hold plan is not left at 14 min past zone 1's 13.6 min guard cap");
+        TEST_CHECK(x.out.hold.hold.limited_by == WITNESS_LIM_GUARD_CAP && x.out.hold.hold.r <= x.out.hold.hold.r_need + 1e-9, "H-1 A: limited by the guard cap, r never raised");
+        // H-1 case B (Trim + hold): +10 / -10; zone 1's guard (-10 + 5 rise = -5 C) reaches 1 at 13.6 min; hold 13.3 -> 14.
+        fx_init(&x, 2, 1.0 - 1.33 * arr_ratio(c6, 10.0) * k600(c6));
+        x.z[1].has_set = false;
+        x.z[1].observed = false;
+        x.z[1].f_guard = FG_CAP(13.6, -5.0);
+        solve(&x);
+        TEST_CHECK(x.out.trim_hold.hold.new_dwell_min <= 13 && !x.out.trim_hold.valid, "H-1 B: Trim + hold is not valid at 14 min past the neighbour-rise guard cap");
+        // L-3: a stored trim above 25 C on a zone that is not driving: the plan is invalid, however good the rest is.
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[0].has_set = false;
+        x.z[0].observed = false;
+        x.z[0].relay_driving = false;
+        fx_trim_now(&x, 0, 26.0f);
+        x.z[1].f_fire = f0_needing(c6, 18.25);
+        solve(&x);
+        TEST_CHECK(!x.out.trim_hold.valid, "L-3: a stored trim of 26 C (above 25) invalidates Trim + hold");
+        fx_init(&x, 2, f0_needing(c6, 18.25));
+        x.z[0].has_set = false;
+        x.z[0].observed = false;
+        x.z[0].relay_driving = false;
+        solve(&x);
+        TEST_CHECK(x.out.trim_hold.valid, "L-3 control: the same scenario with a normal stored trim is valid");
+        // L-2: non-finite zone state fails closed up front.
+        fx_init(&x, 1, f0_needing(c6, 6.25));
+        x.tz[0].trim_applied_c = NAN;
+        solve(&x);
+        TEST_CHECK(!x.out.ok && x.out.recommended == WITNESS_PLAN_NONE, "L-2: NaN trim_applied_c fails closed");
+        fx_init(&x, 1, f0_needing(c6, 6.25));
+        x.tz[0].mean_c = INFINITY;
+        solve(&x);
+        TEST_CHECK(!x.out.ok, "L-2: infinite mean_c fails closed");
+        fx_init(&x, 1, f0_needing(c6, 6.25));
+        x.tz[0].trim_now_c = NAN;
+        solve(&x);
+        TEST_CHECK(!x.out.ok, "L-2: NaN trim_now_c fails closed");
 #undef FG_CAP
     }
 
@@ -535,6 +580,12 @@ static void test_diff(void)
     TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 15.0), "diff: spread 10 C inside cross_zone_max_delta_c 15 - 5");
     TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 14.5), "diff: spread 10 C outside cross_zone_max_delta_c 14.5 - 5");
     TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, NAN), "diff: NaN cross_zone_max_delta_c fails closed");
+    // M-1: a Hold-only change (no trim change) is not refused for a spread the trims already have
+    tz[0].mean_c = 1200.0f; tz[1].mean_c = 1230.0f; tz[2].mean_c = 1215.0f;
+    o[0] = o[1] = o[2] = 0.0f; n[0] = n[1] = n[2] = 0.0f;
+    TEST_CHECK(witness_trim_diff_ok(tz, o, n, 3, 0xFF, 0xFF, 2, 20.0), "diff: unchanged trims pass a natural spread of 30 C over the 15 C bound");
+    n[2] = 1.0f;
+    TEST_CHECK(!witness_trim_diff_ok(tz, o, n, 3, 0xFF, 2, 2, 20.0), "diff: a trim change with that spread is refused");
     for (int i = 0; i < 3; i++) tz[i].heating = false;
     // unchanged trims: trim_seg must not move
     o[0] = o[1] = o[2] = 0.0f;
