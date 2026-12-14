@@ -334,8 +334,22 @@ by `D_k = R/K_k`:
   (`fit_temp_c = T_test`), `autotune_baseline_k_dc = K_i`, the C6 adaptive enable; FULL also
   `coupling_diag_k_dc` and every cell with tau and L. `ack_unsettled` and `adopt_ceiling` apply to the
   set. Coupling cells are not persisted at finalize for this mode.
-- **Every Accept persists a valid model.** tau = K_i/k'_i and a valid L, also for relay Accepts (today
-  relay writes gains only).
+- **Every Accept persists a valid model.** tau = K_i/k'_i and a valid L, also for relay Accepts.
+- **Single-zone relay model (C2).** From the last 4 whole cycles (the first after the approach is always
+  dropped, so 5 are needed): K = (T_mean - T_ref)/u_mean, the secant gain from the absolute rise, with
+  u the DELIVERED duty (ticks the heater was on; the min-on floor makes the 0.15 branch 0). Describing
+  function of the delivered wave: F1 = 2(u_hi-u_lo)/pi sin(pi delta), |G| = a/F1, phase -pi + asin(h/a),
+  tau = sqrt((K F1/a)^2 - 1)/w, L = (pi - asin(h/a) - atan(w tau))/w. Refused: h >= a, K F1/a <= 1,
+  L <= 0, cycle-mean temperature or duty drift above 2%, K/tau/L beyond the zones bounds. A model the
+  store rejects still lands the gains. Written ISOLATED with fit context, adaptive baseline K and
+  coupling diag K; the C6 adaptive auto-enable stays STEP-only.
+  Owner 2026-12-13: saved by default only when T0 (first approach reading) < 40 C
+  (`AUTOTUNE_RELAY_MODEL_MAX_START_C`), T_ref = T0. From 40 C up Accept writes gains only unless the
+  HTTP accept carries `save_warm_model=1` (zones page box "Save the model anyway (kiln was warm at
+  start)", unchecked, never gates Accept); K is then referenced to the cold-junction ambient. Status:
+  `relay_model_ok`, `relay_model_needs_confirm`, `relay_t0_c`, `relay_model_note`. The UART accept has
+  no override. The first-harmonic form is exact only for a near-sinusoidal swing; with the peak
+  `relay.amplitude_c` tau reads low (about -20%), L within about +20%.
 - **`model_k_dc` is the effective gain** (technical decision): adaptive_tune already writes it there.
   The old claim that a single effective K is "the safe direction" for other temperatures is wrong: it
   over-predicts hold duty at lower temperatures (+27% at 600 C on rad30, +72% on rad60), and adaptive
@@ -538,7 +552,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
-| C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle means, tau/L matched at Ku/Tu) when quasi-steady | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
+| C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from the hysteresis/delta describing function, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
 | S1 GT | frequency-response ground truth (section 7.1) | reference numbers reproduced | perturb the delay term -> Tu test fails |
 | S2a | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |

@@ -371,6 +371,9 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
     char relay_reason_escaped[sizeof(st->relay.invalid_reason) * 2 + 1];
     json_escape(st->relay.invalid_reason, relay_reason_escaped, sizeof(relay_reason_escaped));
 
+    char relay_note_escaped[sizeof(st->relay_model_note) * 2 + 1];
+    json_escape(st->relay_model_note, relay_note_escaped, sizeof(relay_note_escaped));
+
     /* proposed_gains is a zero-initialized struct whenever no tune has run
      * yet (state IDLE), so refusal/refusal_reason read AUTOTUNE_REFUSAL_OK /
      * "" in that case too -- exactly "empty string, not stale", since there
@@ -400,6 +403,7 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
         "\"relay_cycles_seen\":%u,\"relay_cycles_target\":%u,"
         "\"relay_valid\":%s,\"relay_ku\":%.5f,\"relay_tu_s\":%.1f,\"relay_amplitude_c\":%.2f,"
         "\"relay_cycles_used\":%d,\"relay_reason\":\"%s\","
+        "\"relay_model_ok\":%s,\"relay_model_needs_confirm\":%s,\"relay_model_max_start_c\":%.1f,\"relay_t0_c\":%.1f,\"relay_model_note\":\"%s\","
         "\"external_write_reserved\":%s,\"external_write_reserved_zone\":%u}",
         autotune_state_name(st->state), autotune_sub_phase_name(st),
         st->method == AUTOTUNE_METHOD_RELAY ? "relay" : "step", st->zone_index,
@@ -420,6 +424,8 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
         st->relay_cycles_seen, st->relay_cycles_target,
         st->relay.valid ? "true" : "false", (double)st->relay.ku, (double)st->relay.tu_s,
         (double)st->relay.amplitude_c, st->relay.cycles_used, relay_reason_escaped,
+        st->relay_model_ok ? "true" : "false", st->relay_model_needs_confirm ? "true" : "false", (double)AUTOTUNE_RELAY_MODEL_MAX_START_C,
+        (double)(isfinite(st->relay_t0_c) ? st->relay_t0_c : 0.0f), relay_note_escaped,
         st->external_write_reserved ? "true" : "false", (unsigned)st->external_write_reserved_zone);
     return n;
 }

@@ -56,13 +56,14 @@ bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotun
     return f_run_result;
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
-static bool f_accept_result, f_acc_ack, f_acc_adopt;
+static bool f_accept_result, f_acc_ack, f_acc_adopt, f_acc_warm;
 static autotune_accept_result_t f_acc_out;
 bool autotune_engine_accept(const autotune_accept_opts_t *o, autotune_accept_result_t *out)
 {
     f_accept_calls++;
     f_acc_ack = o->ack_unsettled;
     f_acc_adopt = o->adopt_ceiling;
+    f_acc_warm = o->save_warm_model;
     *out = f_acc_out;
     return f_accept_result;
 }
@@ -140,7 +141,7 @@ static void reset(void)
     f_run_result = true; f_run_err = "";
     f_danger = false;
     f_zone = 0xEE; f_duty = -1; f_sp = f_d = f_h = -1; f_rule = (autotune_rule_t)99;
-    f_accept_result = true; f_acc_ack = f_acc_adopt = false;
+    f_accept_result = true; f_acc_ack = f_acc_adopt = f_acc_warm = false;
     memset(&f_acc_out, 0, sizeof(f_acc_out));
 }
 #define NO_START() (f_run_calls == 0 && f_relay_calls == 0)
@@ -264,6 +265,14 @@ static void test_abort_accept(void)
     TEST_CHECK(f_acc_ack && f_acc_adopt, "'true' accepted for both flags");
     post_ok(autotune_accept_post_handler, "ack_unsettled=0&adopt_ceiling=yes");
     TEST_CHECK(!f_acc_ack && !f_acc_adopt, "0 / yes do not opt in");
+    post_ok(autotune_accept_post_handler, "ack_unsettled=0&adopt_ceiling=0&save_warm_model=1");
+    TEST_CHECK(f_acc_warm && !f_acc_ack && !f_acc_adopt, "save_warm_model=1 opts in to the warm-start model save, alone");
+    post_ok(autotune_accept_post_handler, "save_warm_model=true");
+    TEST_CHECK(f_acc_warm, "'true' accepted for save_warm_model");
+    post_ok(autotune_accept_post_handler, "ack_unsettled=1&save_warm_model=0");
+    TEST_CHECK(!f_acc_warm && f_acc_ack, "save_warm_model=0 does not opt in");
+    post_ok(autotune_accept_post_handler, "ack_unsettled=1");
+    TEST_CHECK(!f_acc_warm, "an omitted save_warm_model defaults to false (older clients)");
     /* HR-04: oversized body and failed read -> 400, engine never reached. */
     reset();
     {

@@ -497,6 +497,14 @@ firing or autotune runs).</p>
        visible error. -->
   <span id="atUnsettledReason">This fit is not fully trustworthy -- accept it anyway?</span>
 </label>
+<!-- Owner 2026-12-13: a RELAY run that started warm (relay_model_needs_confirm) derives a plant model
+     but Accept saves it only with this box ticked (POST save_warm_model=1). Unlike the unsettled box
+     above it does NOT gate Accept: unticked, Accept still writes the gains. Unchecked by default. -->
+<label id="atWarmLabel" class="verdict-bad" style="display:none;">
+  <input type="checkbox" id="atSaveWarmModel"/>
+  <span id="atWarmReason"></span>
+  <span>Save the model anyway (kiln was warm at start)</span>
+</label>
 <!-- TODO.md 6A.4: the predicted ramp ceiling (shown above as "Predicted max
      ramp") is opt-in to adopt, same as ack_unsettled above -- unchecked by
      default so an operator who just wants the gains sees today's behavior.
@@ -3768,6 +3776,18 @@ function updateAcceptButtonEnabled() {
                         (atLastUnsettled && !ackBox.checked);
 }
 
+// What a relay Accept will do about the plant model (owner 2026-12-13), from the status fields.
+function atRelayModelSentence(s) {
+  if (s.relay_model_ok === true && s.relay_model_needs_confirm === true) {
+    return 'A plant model was derived, but accepting writes gains only unless you confirm below.';
+  }
+  if (s.relay_model_ok === true) {
+    return 'Accepting also saves the plant model derived from the cycles.';
+  }
+  var note = s.relay_model_note ? ' (' + window.kcEscapeHtml(String(s.relay_model_note)) + ')' : '';
+  return 'No plant model derived' + note + ' -- accepting writes gains only.';
+}
+
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {
     var el = document.getElementById('atStatus');
@@ -3875,6 +3895,20 @@ function pollAutotune() {
     // finding). unsettled is unaffected: it is already gated to
     // `s.method !== 'relay'` above, so a relay result is never held back by
     // the ack_unsettled checkbox either.
+    // Warm-start relay model override (owner 2026-12-13). Shown only for a DONE relay result whose model
+    // exists but needs confirming; the reason is built here (not taken from the firmware note) so its
+    // temperatures follow the selected unit at display time. It never gates Accept.
+    var warmLabel = document.getElementById('atWarmLabel');
+    var warmBox = document.getElementById('atSaveWarmModel');
+    if (s.state === 'done' && s.method === 'relay' && s.relay_model_needs_confirm === true) {
+      document.getElementById('atWarmReason').textContent =
+        'Kiln started at ' + window.kcUnit.fmt(s.relay_t0_c, 0) + ' (above ' +
+        window.kcUnit.fmt(s.relay_model_max_start_c, 0) + '); the plant model is not saved unless confirmed.';
+      warmLabel.style.display = '';
+    } else {
+      warmLabel.style.display = 'none';
+      warmBox.checked = false;
+    }
     atLastDoneModelValid = (s.state === 'done') &&
                            (s.method === 'relay' ? s.relay_valid : s.model_valid);
     atLastRefused = refused;
@@ -3887,7 +3921,7 @@ function pollAutotune() {
               's (' + (s.relay_tu_s / 60).toFixed(1) + ' min), amplitude ±' + window.kcUnit.toDisplay(s.relay_amplitude_c, 'delta').toFixed(1) +
               window.kcUnit.label() + ' over ' + (Number(s.relay_cycles_used) || 0) + ' cycles. Proposed (' + window.kcEscapeHtml(String(s.rule)) + ') Kp=' +
               s.proposed_kp.toFixed(4) + ' Ki=' + s.proposed_ki.toFixed(5) + ' Kd=' + s.proposed_kd.toFixed(4) +
-              '. No plant model measured -- accepting writes gains only. ' +
+              '. ' + atRelayModelSentence(s) + ' ' +
               '<a href="/api/autotune/trace.csv">Download trace CSV</a>';
       el.innerHTML = line;
       updateAcceptButtonEnabled();
@@ -4792,10 +4826,11 @@ document.getElementById('atAckUnsettled').addEventListener('change', function ()
 document.getElementById('atAcceptBtn').addEventListener('click', function () {
   var ackUnsettled = document.getElementById('atAckUnsettled').checked;
   var adoptCeiling = document.getElementById('atAdoptCeiling').checked;
+  var saveWarmModel = document.getElementById('atSaveWarmModel').checked;
   fetch('/api/autotune/accept', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'ack_unsettled=' + (ackUnsettled ? '1' : '0') + '&adopt_ceiling=' + (adoptCeiling ? '1' : '0'),
+    body: 'ack_unsettled=' + (ackUnsettled ? '1' : '0') + '&adopt_ceiling=' + (adoptCeiling ? '1' : '0') + '&save_warm_model=' + (saveWarmModel ? '1' : '0'),
   }).then(function (r) {
     if (!r.ok) { document.getElementById('atStatus').textContent = 'Accept failed.'; return; }
     reloadUnlessDirty('The tuned gains were accepted');

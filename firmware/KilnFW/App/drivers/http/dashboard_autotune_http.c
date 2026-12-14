@@ -46,7 +46,7 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
      * _zone fields added to this JSON shrank an already-thin margin. Heap,
      * not stack, so sizing up costs nothing on the 8 KB httpd_worker stack
      * this handler's own comment above is about. */
-    enum { JSON_CAP = 1400 };
+    enum { JSON_CAP = 1700 };
     char *json = heap_caps_malloc(JSON_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (json == NULL) {
         ESP_LOGE(DASH_TAG, "GET /api/autotune: malloc(%d) failed for the response buffer", JSON_CAP);
@@ -447,6 +447,8 @@ esp_err_t autotune_accept_post_handler(httpd_req_t *req)
      * "adopt" does and does not overwrite. */
     bool ack_unsettled = false;
     bool adopt_ceiling = false;
+    /* Owner 2026-12-13: a relay run that started warm saves its model only on an explicit "1"/"true". */
+    bool save_warm_model = false;
     if (req->content_len >= 96) {
         /* HR-04: an oversized body is a broken request; it must not change state with defaults. */
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "request body too large");
@@ -480,10 +482,14 @@ esp_err_t autotune_accept_post_handler(httpd_req_t *req)
             char ceiling_val[8];
             int ceiling_len = http_form_find_field(body, "adopt_ceiling", ceiling_val, sizeof(ceiling_val));
             adopt_ceiling = (ceiling_len > 0) && (strcmp(ceiling_val, "1") == 0 || strcmp(ceiling_val, "true") == 0);
+            char warm_val[8];
+            int warm_len = http_form_find_field(body, "save_warm_model", warm_val, sizeof(warm_val));
+            save_warm_model = (warm_len > 0) && (strcmp(warm_val, "1") == 0 || strcmp(warm_val, "true") == 0);
         }
     }
 
-    autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = adopt_ceiling};
+    autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = adopt_ceiling,
+                                         .save_warm_model = save_warm_model};
     autotune_accept_result_t accept_result = {0};
     if (!autotune_engine_accept(&accept_opts, &accept_result)) {
         if (accept_result.refused_by_mode_gate) {

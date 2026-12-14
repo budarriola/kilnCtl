@@ -687,6 +687,32 @@ static void test_autotune_status_json_reports_sub_phase_distinctly(void)
               "sub_phase must read empty outside STEPPING, even for a target-mode run that just finished");
 }
 
+// C2 (owner 2026-12-13): the relay plant-model status fields.
+static void test_autotune_status_json_reports_relay_model_fields(void)
+{
+    TEST_SECTION("dashboard_format_autotune_status_json() -- relay_model_ok / relay_model_needs_confirm / relay_t0_c / "
+                 "relay_model_note, finite even before T0 exists");
+    autotune_engine_status_t st;
+    char json[2048];
+    memset(&st, 0, sizeof(st));
+    st.state = AUTOTUNE_ENGINE_DONE;
+    st.method = AUTOTUNE_METHOD_RELAY;
+    st.relay_model_ok = true;
+    st.relay_model_needs_confirm = true;
+    st.relay_t0_c = 63.0f;
+    snprintf(st.relay_model_note, sizeof(st.relay_model_note), "kiln started at 63C (above 40C); model not saved unless confirmed");
+    dashboard_format_autotune_status_json(json, sizeof(json), &st);
+    TEST_CHECK(strstr(json, "\"relay_model_ok\":true") && strstr(json, "\"relay_model_needs_confirm\":true") &&
+                   strstr(json, "\"relay_t0_c\":63.0") && strstr(json, "\"relay_model_max_start_c\":40.0") &&
+                   strstr(json, "model not saved unless confirmed"),
+               "model ok + needs confirm + T0 + cut + note are on the wire");
+    memset(&st, 0, sizeof(st));
+    st.relay_t0_c = NAN;
+    dashboard_format_autotune_status_json(json, sizeof(json), &st);
+    TEST_CHECK(strstr(json, "nan") == NULL && strstr(json, "\"relay_model_ok\":false") && strstr(json, "\"relay_t0_c\":0.0"),
+               "an unset T0 (NaN) is written as 0.0, never a bare nan");
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/status worst-case render -- opus review, "the ~100B headroom
 // figure everyone has been reasoning from was a one-off manual measurement,
@@ -1501,6 +1527,7 @@ static void run_test_dashboard_json(void)
     test_heap_allocated_worst_case_render_matches_stack_sizing();
     test_firing_history_json_is_complete_and_well_formed_at_full_depth();
     test_autotune_status_json_reports_sub_phase_distinctly();
+    test_autotune_status_json_reports_relay_model_fields();
     test_status_json_worst_case_render_fits_documented_buffer();
     test_status_json_mutation_shrink_buffer_goes_red();
     test_status_json_mutation_field_creep_goes_red();
