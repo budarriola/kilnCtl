@@ -305,14 +305,17 @@ bool aaz_mismatch_flag(double predicted, double measured) { return !(aaz_mismatc
 
 void aaz_checkpoint_plan(const double *u_meas, int nz, double run_est_s, double run_cap_s, bool hold_converged, aaz_cp_plan_t *out)
 {
+    if (!out) return;
     memset(out, 0, sizeof(*out));
     out->worst_u = -INFINITY;
     out->unconverged = !hold_converged;
     bool stop = false;
+    if (!u_meas || nz < 1) { out->stop = true, out->worst_zone = -1, out->worst_u = NAN; return; } /* nothing measured: fail closed */
     for (int i = 0; i < nz; i++) {
         if (!isfinite(u_meas[i])) { out->stop = true, out->worst_zone = i, out->worst_u = u_meas[i]; return; } /* fail closed */
         if (u_meas[i] > out->worst_u) out->worst_u = u_meas[i], out->worst_zone = i;
-        if (u_meas[i] >= AAZ_HEADROOM_DUTY) stop = true;
+        /* owner: an unconverged checkpoint prediction is flagged and can never trigger the stop; only a converged hold does */
+        if (hold_converged && u_meas[i] >= AAZ_HEADROOM_DUTY) stop = true;
     }
     if (run_cap_s > 0.0 && (run_est_s > run_cap_s || !isfinite(run_est_s))) stop = true;
     out->stop = stop;
@@ -324,6 +327,8 @@ bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double
     if (metric_out) *metric_out = NAN;
     if (!cfg || !temp || !u_cmd || n < 4 || !(dt_s > 0.0)) return true; /* fail closed */
     aaz_hr_kind_t kind = cfg->kind;
+    if (!isfinite(cfg->hold_duty) || !isfinite(cfg->sat_duty) || (kind == AAZ_HR_RATE_SHORT && !isfinite(cfg->rate_frac))) return true; /* bad config: fail closed */
+    /* a NaN or non-positive k' falls back to the (ii) saturation test */
     if (kind == AAZ_HR_HOLD_EST && (!u_deliv || !(kprime > 0.0) || !isfinite(kprime))) kind = AAZ_HR_SAT_DUTY; /* no k': the plain saturation test */
     if (kind == AAZ_HR_RATE_SHORT && !(rate_cmd_c_s > 0.0)) kind = AAZ_HR_SAT_DUTY;
     double mc = 0.0;

@@ -346,14 +346,16 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
      anchored curve at the window's own temperature (B9). Flagged unreliable when r/k' is under 3x the curve's rms.
    - Predicted `u_hold,i(T_test)`, remaining climb time (stretch included) and run time.
    - **Unconverged checkpoint (owner 2026-12-14).** When the hold reached the cap without converging (kilns whose tau_z
-     exceeds the cap), the checkpoint stop is flagged unconverged (the fitted `u_inf` is an extrapolation: 2 false stops
-     of 5 on hold_1p10_6h); a failed curve fit costs only the run-time estimate.
+     exceeds the cap), the fitted `u_inf` is an extrapolation: the checkpoint prediction is flagged unconverged and can never
+     trigger the stop or the relay skip (decision 11, section 11a; a round-4 draft let it stop, 2 false stops of 5 on
+     hold_1p10_6h, and was corrected 2026-12-14 round 5). A failed curve fit costs only the run-time estimate.
 
    Uses:
    - **First-estimate gains.** Zones on bootstrap gains switch to gains from the checkpoint model,
      RAM-only, for the rest of the climb. Every zone's feedforward uses the predicted hold curve.
    - **Stop with a result.** Only when headroom is already gone at the checkpoint: some zone's MEASURED hold duty there
-     (the fitted `u_inf`, flagged when unconverged) is >= 0.85, or the run estimate exceeds the 16 h cap. Stop with relays
+     (the fitted `u_inf` of a CONVERGED hold; an unconverged one is flagged and never stops) is >= 0.85, or the run estimate
+     exceeds the 16 h cap. A NaN measurement, no zones or no measurement fail closed (stop). Stop with relays
      off and offer a flagged checkpoint result: K_i at `T_cp`, k'_i, the loss model, gains. No prediction decides the stop or
      `T_test` (owner 2026-12-14, section 11); the prediction feeds only the run-time estimate.
    - **Relay planning.** The relay skip is decided at `T_test` from the measured hold (d_max < 0.1); a hold above about 0.9
@@ -449,6 +451,15 @@ by `D_k = R/K_k`:
   Phase B for FULL). Executor calls are made without `s_at.lock` (order s_exec before s_at). The relay
   starts within a few seconds of the dwell end through a hand-over entry that skips the rested check and
   keeps every other refusal; if another claimant wins the gap, the run ends with the Quick result.
+- **Handover to the hold (find it while climbing, section 11).** Past the checkpoint the engine keeps climbing to the nominal
+  `T_test`, with the 25 C ramp lock applied unchanged (the setpoint waits while any zone lags it by more than 25 C). Every tick, once
+  two 10 min windows of the climb exist, the headroom detector (section 10) runs per zone on a trailing 10 min window; each zone
+  keeps a 10 minute window buffer of temperature, delivered duty and commanded duty (60 samples at 10 s x 3 arrays, about 1.5 KB
+  per zone in double; flat arrays, a ring buffer is unrolled first). When one zone reports "gone" the engine rewrites the REMAINING
+  ramp into a hold, RAM-only (nothing persisted), for ALL zones at once: the setpoint becomes that zone's reading, which is `T_test`
+  (the fired zone's reading, not the mean of the zones), and the profile holds there. The PI then falls from saturation to the hold
+  and the dwell begins. If no zone fires the climb ends at the nominal `T_test`; a zone then pinned at full command (mean command
+  >= 0.99 over 10 min and out of band) ends the run at `T_test` (test_stop, tested).
 - **Tuned set.** Heater zones with relays, exactly one TC (J7 allowed), PID or PID_FUZZY. Excluded with
   reasons: on/off zones, monitor-only aux zones (TC still logged), OFF and BANGBANG zones. One tuned zone
   is enough: M1 then degenerates to a single-zone tune at temperature (w = 1, no coupling).
@@ -675,8 +686,8 @@ Deviations from the text above, from the sim (pending coordinator unless the own
   Neither reports "not soaked" on the 6 h kilns within the 4 h cap. Recommendation: the climb tau. Pending coordinator.
 - **Checkpoint hold.** 20-60 min, until u_inf is stable within 2% across fits and 2 fitted tau_u have passed (the
   turning-point detector is not built). Cap kept (owner 2026-12-14). Round 4: the stop at the checkpoint is decided on the
-  MEASURED hold (>= 0.85); an unconverged hold (6 h kilns, load 3x, rad60) still decides but is flagged (hold_1p10_6h: 2 false
-  stops of 5 with the CT model).
+  MEASURED hold (>= 0.85) of a CONVERGED hold; an unconverged hold (6 h kilns, load 3x, rad60) is flagged and never stops (owner,
+  decision 11; round 5; the round-4 draft let it stop: hold_1p10_6h 2 false stops of 5). Counted as `cp_deferred_stop` (by design).
 - **Small-kiln k'.** The reliability flag (r/k' >= 3x the curve rms) flagged nothing and was removed: du/rms is 20-50 on
   the small kilns that miss by 15-60% (the error is the anchor offset, not the fit rms). The alternative named by the fix
   list, the cold-start tangent k' (plan 1.3), agrees with k'(T_test) with a median error of 200% (worst 620%) on this
@@ -942,6 +953,15 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
   takes over at the end of the hold. FULL set (`big_rad60`, `big_load_3x`, `big_coupling_vstrong`,
   `big_coupling_medium`, `big_underpowered_top`) with (d): lag <= 14.3, overshoot <= 15.5, p-p <= 5.0, 7.8 h.
 
+- **Climb headroom detector (decided, coordinator 2026-12-14): (i) HOLD_EST is the default.** `u_hold_est = mean(u_delivered) - r / k'_ramp`
+  over a 10 min window, gone at >= 0.85 (`AAZ_HEADROOM_DUTY`), k' from the last window of ramp 1 against the measured checkpoint hold; no k'
+  (NaN or <= 0) falls back to (ii), the saturation test. Round-4 table (40 kilns that reach nominal, 200 runs; 7 / 8 hold-limited kilns, CT / no CT):
+  (i) 0 / 0 false triggers, mean T_test - T* -10.6 / -16.8 C [-110..+37], 11 / 16 early, 4 / 0 late, max true hold at T_test 0.90 / 0.97;
+  (ii) 10 / 10 false triggers (big_underpowered_top, big_uneven_power70 stop 226-230 C short), -49 / -40 C, 23 / 25 early, 0 late;
+  (iii) 0 / 0 false triggers, +7.6 / +9.4 C, 5 / 5 early, 15 / 15 late, hold 0.92 at T_test (edge of the relay skip). Full per-preset table in
+  "S2a round 4". Known bounded miss of (i): the 6 h kiln with hold 1.10 (hold_1p10_6h) fires early with a true hold of 0.71-0.80, up to about
+  100 C below `T*`; this is on the safe side (a lower `T_test`, never a saturated hold) and stays in the known-miss tables. Cheap fixes tried by
+  the round-4 reviewer did not help: caps or floors on k', arming delays, a longer window, a confirmation window.
 - S2a hold-duty curve: free-constant bins anchored on the soaked checkpoint hold, not `u - r/k'` per bin (section 2.1
   step 2; numbers in section 7.2). Pending coordinator confirmation.
 - Pending coordinator (S2a measured alternatives, not decided): stationarity window floor on the checkpoint tau (built) vs
@@ -1099,8 +1119,14 @@ No owner questions are open.
 10. **No commissioned CT.** A zone without a commissioned per-zone CT runs silently with supply factor 1 (nominal), with no
     refusal and no accuracy flag. A kiln with one CT for the whole kiln and several zones has a safety-only CT: every zone
     uses factor 1, a zone factor is never derived from it. The identification functions take the factor as an input.
-11. **Checkpoint cap.** The 60 min checkpoint hold cap (decision 7) stays. (The prediction-based stop of this item is replaced
-    by the measured stop of "find it while climbing", section 11.)
+11. **Checkpoint cap.** The 60 min checkpoint hold cap (decision 7) stays. An unconverged checkpoint prediction is flagged and
+    can never trigger the stop or the relay skip; the `T_test` hold decides later.
+
+    *Note 2026-12-14 (coordinator, not owner text):* with "find it while climbing" (section 11) the checkpoint stop is decided on
+    the MEASURED hold, not a prediction. The rule of this item is kept and applies to it: a measured hold that had not converged
+    (cap reached, `u_inf` an extrapolation) is flagged and never stops the run. Only a converged hold >= 0.85, a NaN measurement,
+    or a run estimate over the cap stops at the checkpoint. A kiln whose hold is over 0.85 but unconverged climbs on; the headroom
+    detector and the `T_test` hold decide (the stop-short count is `cp_deferred_stop`, by design).
 
 No other owner questions are open.
 
@@ -1193,8 +1219,8 @@ known-miss tables.
 checkpoint hold. It is the only candidate that is both unbiased (-11 C mean, hold at T_test 0.85) and free of false triggers; (iii)
 has no false triggers either but sits 25-50 C late (hold 0.90-0.92, at the edge of the relay skip) and (ii) false-triggers on the two
 rate-limited big presets. Cost of (i): needs a measured k' per zone (when ramp 1 gave none, e.g. r <= 0, it degrades to (ii)'s
-saturation test: 1 run on this sweep, no CT hold_0p94). **Provisional default in the harness and the function selection: (i), pending
-coordinator.** Open: a zero-fire kiln (hold <= 0.85 at the nominal T_test) climbs to the nominal and pays the full climb; the
+saturation test: 1 run on this sweep, no CT hold_0p94). **Default in the harness and the function selection: (i) (decided by the coordinator
+2026-12-14, section 10).** Open: a zero-fire kiln (hold <= 0.85 at the nominal T_test) climbs to the nominal and pays the full climb; the
 climb after the checkpoint costs 177 min on the 40 kilns that reach nominal.
 
 **Fixes (B).**
@@ -1217,7 +1243,25 @@ climb after the checkpoint costs 177 min on the 40 kilns that reach nominal.
 7. Stale text fixed: the "CONSTANT rate" comment and the unused `freeze_above_c` (gone), `kp_cp_state` states, run time (30 s), the
    as-built ramp cap and CT model paragraphs of section 7.2.
 
-**Known-miss tables:** `k_miss` 129 entries (CT), `k_miss_noct` 159 (was 138 / 121). New kinds of entry: `hr_early`, `hr_late`, `hr_over`,
-`cp_false_stop`, `cp_missed_stop`, `refit_refused` (counts, bound 1.2 x the measured count). Full default sweep about 30 s.
+**Known-miss tables:** `k_miss` 129 entries (CT), `k_miss_noct` 159 (was 138 / 121; round 5: see below). New kinds of entry: `hr_early`, `hr_late`, `hr_over`,
+`cp_false_stop`, `cp_missed_stop` (renamed `cp_deferred_stop` in round 5), `refit_refused` (counts). Full default sweep about 30 s.
 Note: the T_test-stop path of the harness (`test_stop`: a zone pinned at full command when it cannot reach `T_test`) is not
 exercised by any preset now that the climb ends where headroom ends.
+Note (round 5, 2026-12-14): the `T_test` stop path IS exercised now: `test_ttest_stop` (detector off, hold 1.05 at the nominal `T_test`)
+asserts `test_stop` on 5 of 5 seeds with no checkpoint stop and no dwell. With the 25 C ramp lock a kiln whose hold at `T_test` is 1.08
+or more and with the detector off stalls its climb below `T_test` and has no outcome; the detector ends such runs, so it only occurs in
+that measurement setting.
+
+## S2a round 5 (2026-12-14): owner-rule fixes, handover presets, count bounds
+
+1. **Owner decision restored.** An unconverged checkpoint hold never stops (`aaz_checkpoint_plan` stops only on a converged hold >= 0.85, a NaN
+   measurement, nz < 1, a NULL array, or an over-cap run estimate). `cp_missed_stop` is renamed `cp_deferred_stop` (by design).
+2. **Plan text.** Decision 11 is restored verbatim with a dated note; sections 2 and 7.2 and the header comment say the measured stop applies to
+   converged holds only.
+3. **Multi-zone handover.** Uneven hold-limited presets `asym_1p10`, `asym_1p30`, `asym_1p10_6h` (zone 0 alone at 1.10 / 1.30, the rest at 0.80);
+   the harness ramp has the 25 C lock; `T_test` is the fired zone's reading (was the mean of the zones). Description in section 3.
+4. **Counts.** `hr_over` excludes checkpoint stops. Count-type known-miss bounds are measured + 1 (1.2 x of at most 5 seeds could never fail);
+   value bounds stay 1.2 x the measured worst.
+5. **Code.** NaN `hold_duty` / `sat_duty` / `rate_frac` config fails closed (gone). A NaN k' falls back to (ii). E3 note: window arrays are flat, a
+   ring buffer must be unrolled first.
+6. **Tables.** Regenerated after the harness changes: `k_miss` 146 entries (CT), `k_miss_noct` 179.

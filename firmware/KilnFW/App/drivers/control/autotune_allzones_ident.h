@@ -127,13 +127,15 @@ bool aaz_mismatch_flag(double predicted, double measured);
 
 typedef struct {
     bool stop;        /* some zone's MEASURED checkpoint hold duty is at or over AAZ_HEADROOM_DUTY, or the run estimate is over the cap */
-    bool unconverged; /* the checkpoint hold had not converged (u_inf not stable within 2%): the stop is flagged, not certain */
+    bool unconverged; /* the checkpoint hold had not converged (u_inf not stable within 2%): the prediction is flagged and never stops (owner) */
     int worst_zone;
     double worst_u;
 } aaz_cp_plan_t;
 /* Owner decision 2026-12-14 ("find it while climbing"): no prediction decides the stop or T_test. u_meas[i] is zone i's
  * measured hold duty (delivered, exp fit u_inf) at the checkpoint hold. Stop at the checkpoint only when headroom is already
- * gone there. A NaN measurement fails closed (stop). The prediction feeds only the run-time estimate. The relay skip is
+ * gone there, AND only when that hold converged (owner: an unconverged checkpoint prediction is flagged and can never trigger
+ * the stop or the relay skip; 2026-12-14 note: the measured stop applies to converged holds only). A NaN measurement, nz < 1 or
+ * a NULL u_meas fails closed (stop); so does an over-cap run estimate. The prediction feeds only the run-time estimate. The relay skip is
  * decided at T_test from the measured hold (d_max < 0.1). */
 void aaz_checkpoint_plan(const double *u_meas, int nz, double run_est_s, double run_cap_s, bool hold_converged, aaz_cp_plan_t *out);
 
@@ -142,7 +144,8 @@ void aaz_checkpoint_plan(const double *u_meas, int nz, double run_est_s, double 
  * the mean reading there becomes T_test. kind HOLD_EST: u_hold_est = mean(u_delivered) - r / k'_ramp (r = LS slope of the window,
  * k' the ramp's own k' from the checkpoint) >= hold_duty; SAT_DUTY: mean commanded duty over the window >= sat_duty;
  * RATE_SHORT: mean commanded duty >= sat_duty AND the measured rate r < rate_frac x the commanded ramp rate. HOLD_EST without a
- * valid k' (and RATE_SHORT without a commanded rate) degrades to SAT_DUTY. NaN inputs fail closed (gone). */
+ * valid k' (NaN, <= 0) (and RATE_SHORT without a commanded rate) degrades to SAT_DUTY. NaN inputs and NaN config duties fail closed
+ * (gone). E3 note: n-sample windows are FLAT arrays; a ring buffer must be unrolled to a flat window first. */
 typedef enum { AAZ_HR_HOLD_EST = 0, AAZ_HR_SAT_DUTY = 1, AAZ_HR_RATE_SHORT = 2 } aaz_hr_kind_t;
 typedef struct { aaz_hr_kind_t kind; double hold_duty, sat_duty, rate_frac; } aaz_hr_cfg_t;
 bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double *u_deliv, const double *u_cmd, int n, double dt_s,
