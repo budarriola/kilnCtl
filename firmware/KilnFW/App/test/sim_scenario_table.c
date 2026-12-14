@@ -51,20 +51,20 @@ static sim_plant_cfg_t legacy_bench_plant(void)
 //     independent of G_el/C_e entirely. Setting Pmax=BENCH_K_DC and
 //     G_la=1.0 reproduces legacy's DC gain (heater_power_w/loss_coeff_w_per_c
 //     = K_dc/1.0) exactly, bit for bit at steady state.
-//   - c_e_j_per_c = 13.0, g_el_w_per_c = 1.0: this makes the element node's
-//     own relaxation time C_e/G_el = 13 s, roughly 20x faster than the
+//   - c_e_j_per_c = 3.0, g_el_w_per_c = 1.0: this makes the element node's
+//     own relaxation time C_e/G_el = 3 s, roughly 88x faster than the
 //     load's C_l/G_la = BENCH_TAU_S (~264 s on zone 0). By the standard
 //     singular-perturbation argument, when the fast state (E) is much
 //     faster than the slow state (L), E quasi-instantly satisfies
 //     0 = u*Pmax - G_el*(E-L) (with g_ea=0), i.e. E = L + u*Pmax/G_el, and
 //     substituting into dL/dt collapses the two-node system to EXACTLY
 //     legacy's dL/dt = (u*Pmax - G_la*(L-Tamb))/C_l, to the extent the
-//     separation holds (~20x here -- not exact, hence "within materiality,"
+//     separation holds (~88x here -- not exact, hence "within materiality,"
 //     not "bit-identical," which is the whole point of this being a
 //     SEPARATE code path from S1's legacy step per sim_plant.h's own
-//     bit-identical-default contract). 13 s is also comfortably above the
+//     bit-identical-default contract). 3 s is above the
 //     dt_s = 1.0 s this suite runs at (forward-Euler stability wants the
-//     fast mode's own tau well above dt; 13x margin is ample).
+//     fast mode's own tau well above dt; 3x margin, and sim_kiln_step sub-steps below that).
 //   - sensor_bias_p = 0.0: the sensor sees ONLY the load (G_se=0), so its
 //     placement contributes nothing here -- this scenario isolates "is the
 //     three-node CODE PATH itself a confound," not sensor placement, which

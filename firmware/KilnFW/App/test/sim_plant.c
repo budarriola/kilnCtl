@@ -304,11 +304,15 @@ static void kahan_add(float *v, float *c, float d)
     *v = t;
 }
 
-static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s);
+static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s);
+static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float dt_s);
 
 /* Explicit Euler on the element node is stable for dt < 2 C_e/(g_el + g_ea + 4 k T^3); sub-step when
  * dt exceeds half of the smallest such time constant (a small kiln's element pole can be a few seconds).
- * A plant whose poles are all >= 2 dt takes exactly one sub-step: bit-identical to before. */
+ * Only the thermal deltas and their apply are sub-stepped; the sensor pipeline (delay ring), the rng
+ * and the supply walk run ONCE per outer tick with the full dt_s, so a change of n during a heat-up
+ * cannot re-space the delay ring. A plant whose poles are all >= 2 dt takes exactly one sub-step:
+ * bit-identical to before. A stiffness needing more than 64 sub-steps sets state->substep_capped. */
 void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
     double tau_min = 1e30;
@@ -317,14 +321,17 @@ void sim_kiln_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const flo
         if (p->node_model != SIM_NODE_THREE || !(p->c_e_j_per_c > 0.0f)) continue;
         double tk = (double)state->zone[i].element_c + 273.15;
         double g = (double)p->g_el_w_per_c + (double)p->g_ea_w_per_c + 4.0 * (double)cfg->zone[i].radiative_coeff_w_per_k4 * tk * tk * tk;
+        if (cfg->coupling_mode == SIM_COUPLING_EXCHANGE)
+            for (int j = 0; j < cfg->zone_count; j++) if (j != i) g += (double)cfg->exchange_w_per_c[i][j]; /* element-node exchange terms */
         if (g > 0.0 && (double)p->c_e_j_per_c / g < tau_min) tau_min = (double)p->c_e_j_per_c / g;
     }
     int n = (dt_s > 0.5 * tau_min) ? (int)ceil((double)dt_s / (0.5 * tau_min)) : 1;
-    if (n > 64) n = 64;
-    for (int k = 0; k < n; k++) sim_kiln_step_once(state, cfg, duty, n == 1 ? dt_s : dt_s / (float)n);
+    if (n > 64) { n = 64; state->substep_capped = true; }
+    for (int k = 0; k < n; k++) sim_kiln_thermal_step(state, cfg, duty, n == 1 ? dt_s : dt_s / (float)n);
+    sim_kiln_sensor_step(state, cfg, dt_s);
 }
 
-static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
+static void sim_kiln_thermal_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, const float *duty, float dt_s)
 {
     float d_temp_c[SIM_KILN_MAX_ZONES] = {0};
     float d_load_c[SIM_KILN_MAX_ZONES] = {0};
@@ -430,8 +437,7 @@ static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
         }
     }
 
-    /* Pass 2: apply, then run each zone's sensor pipeline against whatever
-     * that zone's thermocouple is actually in contact with. */
+    /* Pass 2: apply. */
     for (int i = 0; i < cfg->zone_count; i++) {
         bool three = (cfg->zone[i].plant.node_model == SIM_NODE_THREE);
         if (cfg->compensated_accumulation) {
@@ -447,7 +453,15 @@ static void sim_kiln_step_once(sim_kiln_state_t *state, const sim_kiln_cfg_t *cf
                 state->zone[i].sensor_node_c += d_sens_c[i];
             }
         }
+    }
+}
 
+/* Each zone's sensor pipeline against whatever that zone's thermocouple is actually in contact
+ * with, then the once-per-tick rng and supply walk. */
+static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, float dt_s)
+{
+    for (int i = 0; i < cfg->zone_count; i++) {
+        bool three = (cfg->zone[i].plant.node_model == SIM_NODE_THREE);
         /* A SIM_NODE_THREE zone's thermocouple sits on the sensor node S, not
          * the element (same contract as sim_plant_three_node_step()). */
         float source_c = three ? state->zone[i].sensor_node_c : state->zone[i].element_c;
@@ -953,7 +967,7 @@ static double wrap_pi(double x)
     return x;
 }
 
-#define FR_W0 2.0e-5 /* below every pole of the kilns here (slowest tau <~ 9 h): phase is still well inside (-pi, 0] */
+#define FR_W0 2.0e-5 /* below every pole of the kilns here (slowest tau <~ 10 h, size_6h_3z_load3x ~ 9 h): fr_phase refuses a start below -pi/2 */
 #define FR_RATIO 1.003
 /* Unwrapped phase at w_target (walks a log grid from FR_W0); if stop_at_pi,
  * instead stops at the first -180 deg crossing and returns that wu. */
@@ -963,6 +977,7 @@ static bool fr_phase(const fr_model_t *m, fr_mode_t mode, int idx, double w_targ
     double w = FR_W0;
     cx_t f = fr_scalar(m, w, mode, idx);
     double arg = atan2(f.i, f.r), ph = arg;
+    if (ph < -1.5707963267948966) return false; /* FR_W0 is not below the plant's poles: the unwrapped start would be ambiguous */
     bool falling = false;
     if (dip_out) *dip_out = 0.0;
     for (int k = 0; k < 20000; k++) {
@@ -1092,6 +1107,12 @@ static bool linearise_impl(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *st
     if (weights) for (int i = 0; i < n; i++) if (!isfinite(weights[i])) return false;
     memset(out, 0, sizeof(*out));
     out->n = n;
+    if (!full) { /* truth-only: the skipped fields are NaN, never a plausible 0 */
+        for (int i = 0; i < SIM_KILN_MAX_ZONES; i++) {
+            for (int j = 0; j < SIM_KILN_MAX_ZONES; j++) out->g_inc[i][j] = out->g_sec[i][j] = NAN;
+            out->transport_s[i] = out->l_apparent_s[i] = out->l_raw_s[i] = out->tau_iso_s[i] = NAN;
+        }
+    }
     float hold[SIM_KILN_MAX_ZONES];
     for (int i = 0; i < n; i++) hold[i] = clamp01(duty ? duty[i] : 0.0f);
 

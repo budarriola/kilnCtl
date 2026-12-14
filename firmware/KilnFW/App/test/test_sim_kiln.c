@@ -1699,6 +1699,32 @@ static void test_substepping(void)
                "a 50 C element perturbation decays under 5 s steps on a ~2 s pole (no Euler blow-up)");
 }
 
+/* Sub-stepping changes n as the element heats (the 4kT^3 term grows): the sensor pipeline must not
+ * notice. Heat a small kiln from cold at full power across several n changes; the reading must never
+ * step backwards (no noise configured, so any drop is a replayed delay-ring history). */
+static void test_substep_ring_continuity(void)
+{
+    sim_kiln_cfg_t c;
+    TEST_CHECK(sim_kiln_preset_by_name("small_tau15", &c), "small_tau15 builds (ring continuity)");
+    c.zone_count = 1;
+    sim_kiln_state_t st;
+    sim_kiln_reset(&st, &c);
+    float full_duty[1] = {1.0f};
+    float prev = sim_kiln_reading_c(&st, &c, 0), worst_drop = 0.0f, peak = prev;
+    for (int k = 0; k < 4000; k++) {
+        sim_kiln_step(&st, &c, full_duty, 5.0f);
+        float r = sim_kiln_reading_c(&st, &c, 0);
+        if (prev - r > worst_drop) worst_drop = prev - r;
+        if (r > peak) peak = r;
+        prev = r;
+        if (r > 1100.0f) break;
+    }
+    if (getenv("KILN_SIM_TABLE")) printf("RING peak %.1f worst backward step %.4f\n", peak, worst_drop);
+    TEST_CHECK(peak > 1000.0f, "the cold heat-up crosses the n changes (reaches 1000 C+)");
+    TEST_CHECK(worst_drop < 0.05f, "no backward reading step across sub-step count changes (delay ring is not re-spaced)");
+    TEST_CHECK(!st.substep_capped, "the sub-step cap is never hit on a small kiln");
+}
+
 void run_test_sim_kiln(void)
 {
     clock_t t_start = clock();
@@ -1729,5 +1755,6 @@ void run_test_sim_kiln(void)
     test_common_climb_additive();
     test_size_generator();
     test_substepping();
+    test_substep_ring_continuity();
     if (getenv("KILN_SIM_TABLE") || getenv("KILN_SIM_FULL")) printf("SIM_KILN_SECTION_RUNTIME %.1f s\n", (double)(clock() - t_start) / CLOCKS_PER_SEC);
 }

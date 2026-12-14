@@ -330,6 +330,7 @@ typedef struct {
      * channel twice and got two different numbers would be modeling a bug
      * this sim does not have). */
     uint32_t          rng;
+    bool              substep_capped;   /* sim_kiln_step needed more than 64 sub-steps (stiffness estimate): the result is not trustworthy */
     /* S1 */
     float             weak_fraction[SIM_KILN_MAX_ZONES]; /* delivered power fraction, 1.0 = healthy; independent of fault[] */
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
@@ -476,8 +477,10 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
 bool sim_kiln_linearise(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                         sim_kiln_linearisation_t *out);
 
-/* Frequency-response truth only (tau_dom, t_reading, the exact Ku/Tu/L/phase/climb fields): skips the
- * G_inc/G_sec finite differences and the simulated step fits, so it is ~10x cheaper. Same weights as
+/* Frequency-response truth only (tau_dom, t_reading, the exact Ku/Tu/L/climb fields): skips the
+ * G_inc/G_sec finite differences, the simulated step fits and phase_wc_rad, so it is much cheaper.
+ * The skipped fields g_inc, g_sec, transport_s, l_apparent_s, l_raw_s, tau_iso_s and phase_wc_rad
+ * are NaN. Same weights as
  * sim_kiln_linearise_weighted (NULL = all 1). */
 bool sim_kiln_linearise_truth(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, const float *duty,
                               const float *weights, sim_kiln_linearisation_t *out);

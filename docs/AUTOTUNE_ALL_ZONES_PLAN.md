@@ -438,12 +438,14 @@ depend on it), power-to-mass, coupling (relative to the zone's own loss), load a
   (`sim_kiln_size_tau_at_s`: 1.7-2.3x at 300 C for rad 30%). A0a's truth is the 300 C value, so the A0
   presets `small_tau15/30/60` (and pwr 0.7/1.5, bias 0.2/0.5 variants) are labelled by tau at 300 C.
 - **Fast-pole share.** The internal conductance stays g_el = 20 g_inc at every size (area-proportional),
-  so the element pole C_e/g_el shrinks with size (about 3-5 s on the 15 min kilns, below the 10 s sample);
+  so the element pole C_e/g_el shrinks with size (about 2 s on the 15 min A0 kiln, 9 s on the 60 min one, below the 10 s sample);
   `sim_kiln_step` sub-steps when dt exceeds half the pole (big presets, 54 s pole, take one sub-step, bit
   identical). `sensor_bias` (0.2 / 0.5 / 0.83) is the only fast-pole-share knob. At every hold the soak
   mass sits within 40 C below the reading.
 - **Conditioning.** Every preset and size point has own and common phase margin >= 0.2 rad before the
-  crossing and |d ln Tu / d ln L| <= 3 for a +2% delay change.
+  crossing and |d ln Tu / d ln L| <= 3 for +-2% on all delays and +-2..8% on each zone alone (default run:
+  -8/-4/+4/+8% per zone, and the full per-point scan, tau at 600 C and every point's scan only with the
+  manual opt-in env `KILN_SIM_FULL`, which nothing sets: default section about 40 s, full about 90 s).
 - Common mode accepts per-zone input weights (`sim_kiln_linearise_weighted`) for M1's u_i = w_i u_c.
 
 ### 7.2 Identification as pure production functions (S2a: M1, checkpoint, M2; S2b: Phase B)
@@ -568,8 +570,8 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | WP | Content | Acceptance | Negtest target |
 |---|---|---|---|
 | S1 | **implemented** (`C:\wt\wps1_6d7g8h`): plant, presets, linearisation | land on dev | as built |
-| S1b (implemented) | size generator + small-kiln presets (section 7.1) | generator points hit tau_dom = size x 3 h within 2% at every size; A0 presets hit their tau at 300 C within 2%; soak mass within 40 C of the reading | swap the area/volume exponents -> tau test fails |
-| A0a | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
+| S1b (implemented; the FULL run `KILN_SIM_FULL=1` is manual, opt-in) | size generator + small-kiln presets (section 7.1) | generator points hit tau_dom = size x 3 h within 2% at every size; A0 presets hit their tau at 300 C within 2%; soak mass within 40 C of the reading | swap the area/volume exponents -> tau test fails |
+| A0a (must add the small_tau30/60 pwr0p7/pwr1p5 and small_tau15_b20 / small_tau30_b50 variants it relies on to its default set, or run them itself) | tau estimator, slow-kiln stop (STEP, target, probe), target 75% projection, overrun abort, target-mode guard setpoint, scale clamp | big presets stopped by onset + 75 min, relays off, message; small/medium sweep points 20 seeds, zero stops, asserting on the measured tau_est of small_tau60 (<= threshold/1.2), not its label; target overrun cases | threshold / 30 -> small-kiln no-stop test fails; disable stop -> big-preset test fails |
 | A0b | settle by remaining rise, flags, tangent L + floor, refuse L_raw < -0.05 tau, no lambda = tau, thermal_guard floor, LS asymptote window, rested check, PI default, the scaled constants of section 1.3 | `test_pid_autotune.c` on S1 traces: no big preset ends settled with all flags true; small kilns still tune; Ms gate on the result | restore the 50 s window -> big-preset settle test fails |
 | C1 | **landed** 4504e4c75: `model_source`, 27->28, consumers | land on dev | as built |
 | C2 | **implemented**: adaptive_tune rescales gains by K_old/K_new; relay Accept writes an ISOLATED model (K from whole-cycle DELIVERED-duty means, tau/L from a measured Fourier frequency-response point, duty and temperature drift gate, paired writes, saved by default only below 40 C start, override above) | adaptive keeps TL gains; relay Accept writes a model | re-derive SIMC -> rule-kept test fails |
@@ -577,7 +579,7 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 | S2a | M1, checkpoint and M2 pure functions + tests | 7.2 M1 and checkpoint gates over the size sweep | commanded instead of delivered duty; drop the hold centring -> gates fail |
 | S2b | Phase B joint fit, row scaling, plausibility export | 7.2 Phase B gates | drop the drift term -> gates fail |
 | S3 | `sim_firing_eval.c/.h`, bootstrap PI check | reproduces `sim_wide_temp_sweep` within float noise; FF path matches the provenance gate | force the 1x1 path -> selection test fails |
-| S4 | A/B harness with ORACLE, size sweep, scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
+| S4 | A/B harness with ORACLE, size sweep (S4 must pull the small pwr/bias variants into its sweep; the FULL conditioning run is opt-in), scripts, audit doc | verdict with exit code; negative control passes | make the control show a win -> check fails on a doctored CSV |
 | C3 | two-term loss model persisted, `zone_model_at(T_c)` consumers, version bump | FF and feasibility error at 600 C within 5% on rad30/rad60 | ignore T_c -> 600 C test fails |
 | E1 | `s_at` per-zone runtime refactor | prestart tests; golden unchanged; stack budget green | mis-index `zr[]` -> prestart tests fail |
 | E2 | engine-in-the-loop harness, stubs, golden | golden stable over 3 runs | perturb the fit input -> golden fails |
