@@ -139,7 +139,7 @@ not remembered, not stored per profile). Offered zones: every active, non-faulte
 including monitor-only (setup notes a monitor-only TC beside the cones is the best witness; such a
 set gets hold changes only, never a trim). `THERMO_CHANNEL_COUNT` = 3, so at most 3 sets. If a set's
 zone faults, that set becomes read-only ("Zone N thermocouple fault"), stops driving and capping; the
-other sets carry on.
+other sets carry on. Exception: a PINNED set whose zone faulted refuses `zone_invalid` (the safe reading: no silent fallback to unpinned driving); the message tells the user to use Change sets to pick another set.
 
 ### 3.4 The cone set (fixed)
 
@@ -333,8 +333,8 @@ side, WP3 stops and reports (sec 10).
     no change); while any driving set that is ahead sits beside a positively trimmed zone, the plans
     reduce that trim instead (sec 4.8) and the hold is not shortened in the same apply;
     `r = max(r_need, r_now * 0.5, r_now - 60)`;
-  - new `dwell_min` = ceil(dwell elapsed in min + `r`), then clamped to old `dwell_min` +-60, to at
-    least ceil(dwell elapsed) and to at most `PROFILE_DWELL_MIN_MAX` (1440). A change of under 3 min
+  - new `dwell_min` = ceil(dwell elapsed in min + `r`) (a lengthening at the guard cap rounds DOWN: floor(elapsed + `r_cap`), never below the old hold), then clamped to old `dwell_min` +-60, to at
+    least ceil(dwell elapsed) and to at most `PROFILE_DWELL_MIN_MAX` (1440), and a lengthening to at most old + headroom. A change of under 3 min
     is "no change" (record only). The clamp after rounding keeps the result inside the diff check.
   - `limited_by` names the bound that bound (`guard_cap`, `corr_60`, `firing_120`, `half`,
     `elapsed`, `dwell_max`, `none`), and the preview adds "cones may still be under-fired" or
@@ -962,14 +962,14 @@ decision, error on the under-fire side). 18. A set is eligible only when F_guide
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless
-dwelling in the peak segment). 20. `new dwell_min` is `ceil(elapsed + r)` then clamped as integers to old
-+-60, at least `ceil(elapsed)`, at most 1440, so float noise cannot exceed the diff check; the 3 min
+dwelling in the peak segment). 20. `new dwell_min` is `ceil(elapsed + r)` (lengthening at the guard cap: `floor(elapsed + r_cap)`, never below old, so the guard is not held past F = 1) then clamped as integers to old
++-60, at least `ceil(elapsed)`, at most 1440 and, lengthening, at most old + headroom (the ceil could otherwise beat the 120 min limit by 1 min), so float noise cannot exceed the diff check; the 3 min
 deadband is applied after that clamp. 21. A faulted placed set neither drives, caps nor blocks a
-shortening (it would otherwise block `observe_all` forever); an inference BAD_INPUT is refused as
-`contradiction`. 22. A pinned set with a faulted zone is `zone_invalid` before `pinned_unobserved`. 23. A
+shortening (it would otherwise block `observe_all` forever); an inference BAD_INPUT is refused as `bad_input` (see 24).
+22. A pinned set with a faulted zone is `zone_invalid` before `pinned_unobserved`. 23. A
 zone exactly 100 C below the peak target is allowed; more is `too_early` (gate on the observed sets
 only). 24. `limited_by` ties name the earlier of guard_cap, corr_60, firing_120; `elapsed` is unreachable
-for a rule result (r >= 0) and exists only as the defensive floor. 25. The solve has no pre-check that
+for a rule result (r >= 0) and exists only as the defensive floor; a hold already at or past its scheduled end (elapsed >= dwell_min) returns ok with no change; a non-finite elapsed is not ok. An inference BAD_INPUT is `bad_input` (400), a caller bug, never a cone-number hint. A NaN zone temperature is `too_early`. WP9 note: the route checks `added_min` <= headroom before applying. 25. The solve has no pre-check that
 `witness_seg` is the peak; `witness_refusal_eval` (`peak_changed`) does. 26. `shorten_trim_first` is an
 input for WP2c (a driving set ahead beside a positive trim holds the shortening). 27. Not in WP2a:
 the preview's "unpinned sets forecast to end short" naming (needs the caller's per-set results).

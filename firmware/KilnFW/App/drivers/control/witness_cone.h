@@ -226,6 +226,7 @@ typedef enum {
     WITNESS_REF_ORDER,
     WITNESS_REF_CONTRADICTION,
     WITNESS_REF_IMPLAUSIBLE,
+    WITNESS_REF_BAD_INPUT, // inference input invalid: a caller bug, refused (400), never shown as a cone-number hint
     WITNESS_REF_TOO_EARLY,
     WITNESS_REF_PINNED_UNOBSERVED,
 } witness_refusal_t;

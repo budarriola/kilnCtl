@@ -30,6 +30,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../drivers/http/profiles_http_internal.h"
+_Static_assert(WITNESS_DWELL_MAX_MIN == PROFILE_DWELL_MIN_MAX, "witness dwell max follows the profile limit");
 #include <time.h>
 
 #define WDT_S 10.0f
@@ -997,7 +999,7 @@ static void test_refusals(void)
     s[0].inf = WITNESS_INF_CONTRADICTION;
     TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_CONTRADICTION, "refusal contradiction (outranks implausible)");
     s[0].inf = WITNESS_INF_BAD_INPUT;
-    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_CONTRADICTION, "refusal: bad inference input fails closed as contradiction");
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_BAD_INPUT, "refusal: bad inference input fails closed with its own code (bad_input)");
     s[0].inf = WITNESS_INF_OK;
     TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_IMPLAUSIBLE, "refusal implausible");
     s[1].inf = WITNESS_INF_OK;
@@ -1009,6 +1011,10 @@ static void test_refusals(void)
     TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_TOO_EARLY, "100 C gate: more than 100 C below is too_early");
     s[1].in_request = false;
     TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_NONE, "100 C gate: only the observed sets are gated");
+    s[1].in_request = true;
+    s[1].zone_temp_c = NAN;
+    TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_TOO_EARLY, "100 C gate: a NaN zone temperature is too_early");
+    s[1].in_request = false;
     s[1].pinned = true;
     TEST_CHECK(witness_refusal_eval(&in) == WITNESS_REF_PINNED_UNOBSERVED, "refusal pinned_unobserved");
     s[1].observed_before = true;
@@ -1024,7 +1030,8 @@ static void test_refusals(void)
                    strcmp(witness_refusal_code(WITNESS_REF_PINNED_UNOBSERVED), "pinned_unobserved") == 0 &&
                    strcmp(witness_refusal_code(WITNESS_REF_NONE), "") == 0,
                "refusal codes");
-    TEST_CHECK(witness_refusal_http(WITNESS_REF_NOT_RUNNING) == 409 && witness_refusal_http(WITNESS_REF_TOO_EARLY) == 409 &&
+    TEST_CHECK(witness_refusal_http(WITNESS_REF_BAD_INPUT) == 400 && strcmp(witness_refusal_code(WITNESS_REF_BAD_INPUT), "bad_input") == 0 &&
+                   witness_refusal_http(WITNESS_REF_NOT_RUNNING) == 409 && witness_refusal_http(WITNESS_REF_TOO_EARLY) == 409 &&
                    witness_refusal_http(WITNESS_REF_ORDER) == 400 && witness_refusal_http(WITNESS_REF_CONTRADICTION) == 400 &&
                    witness_refusal_http(WITNESS_REF_IMPLAUSIBLE) == 400 && witness_refusal_http(WITNESS_REF_NONE) == 0,
                "refusal HTTP statuses");
@@ -1104,6 +1111,31 @@ static void test_hold_solve(void)
         cs = solve_in(&x, &cz, 1, 1400);
         witness_hold_solve(&cs, &o);
         TEST_CHECK(o.new_dwell_min == WITNESS_DWELL_MAX_MIN && o.limited_by == WITNESS_LIM_DWELL_MAX, "bounds: dwell_min never above 1440");
+        // The firing headroom holds after rounding too (a +1 from the ceil would beat the 120 min limit).
+        cs = solve_in(&x, &cz, 1, 100);
+        cs.headroom_min = 30;
+        int hbad = 0, hcnt = 0;
+        for (int sec = 1; sec < 6000; sec += 7) {
+            cs.segment_elapsed_s = (float)sec;
+            witness_hold_solve(&cs, &o);
+            hcnt++;
+            if (!o.ok || o.new_dwell_min != 130 || o.added_min != 30 || o.limited_by != WITNESS_LIM_FIRING_120) hbad++;
+        }
+        TEST_CHECK(hcnt > 800 && hbad == 0, "bounds: headroom 30 holds after rounding for every elapsed time");
+        // Non-finite elapsed time is refused; a hold already past its end is ok with no change.
+        cs = solve_in(&x, &cz, 1, 100);
+        cs.segment_elapsed_s = NAN;
+        witness_hold_solve(&cs, &o);
+        TEST_CHECK(!o.ok && !o.changed, "NaN elapsed: not ok");
+        cs.segment_elapsed_s = INFINITY;
+        witness_hold_solve(&cs, &o);
+        TEST_CHECK(!o.ok && !o.changed, "infinite elapsed: not ok");
+        cs.segment_elapsed_s = 6000.0f; // exactly the scheduled end
+        witness_hold_solve(&cs, &o);
+        TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 100, "elapsed == dwell_min: ok, no change");
+        cs.segment_elapsed_s = 6600.0f; // past the scheduled end
+        witness_hold_solve(&cs, &o);
+        TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 100, "elapsed past dwell_min: ok, no change");
     }
 
     // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard 8 min nearer Down: cap 12 min).
@@ -1112,10 +1144,10 @@ static void test_hold_solve(void)
     z[1].has_set = false;
     z[1].f_guard = x.b8.f[x.c7];
     z[1].s_guard = x.b8.s[x.c7];
-    s = solve_in(&x, z, 2, 10);
+    s = solve_in(&x, z, 2, 9);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min >= 12 && o.new_dwell_min <= 13 && o.r_cap_zone == 1,
-               "guard cap: zone 1's bare guard caps the lengthening at ~12 min (need 39.9)");
+    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min == 12 && o.r_cap_zone == 1,
+               "guard cap: zone 1's bare guard caps the lengthening at floor(12.04) = 12, not ceil 13 (need 39.9)");
     TEST_CHECK(o.r_need > o.r_cap && o.r_need_zone == 0, "guard cap: r_need exceeds the cap (both zones named)");
     s = solve_in(&x, z, 2, 20);
     witness_hold_solve(&s, &o);

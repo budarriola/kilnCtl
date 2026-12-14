@@ -1,6 +1,7 @@
 #include "witness_cone.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "cone_table.h"
@@ -516,6 +517,7 @@ const char *witness_refusal_code(witness_refusal_t r)
     case WITNESS_REF_ZONE_INVALID: return "zone_invalid";
     case WITNESS_REF_ORDER: return "order";
     case WITNESS_REF_CONTRADICTION: return "contradiction";
+    case WITNESS_REF_BAD_INPUT: return "bad_input";
     case WITNESS_REF_IMPLAUSIBLE: return "implausible";
     case WITNESS_REF_TOO_EARLY: return "too_early";
     case WITNESS_REF_PINNED_UNOBSERVED: return "pinned_unobserved";
@@ -528,6 +530,7 @@ int witness_refusal_http(witness_refusal_t r)
     switch (r) {
     case WITNESS_REF_NONE: return 0;
     case WITNESS_REF_ORDER:
+    case WITNESS_REF_BAD_INPUT:
     case WITNESS_REF_CONTRADICTION:
     case WITNESS_REF_IMPLAUSIBLE: return 400;
     default: return 409;
@@ -545,20 +548,22 @@ witness_refusal_t witness_refusal_eval(const witness_ref_in_t *in)
         const witness_ref_set_t *s = &in->sets[i];
         if ((s->in_request || s->pinned) && !s->zone_ok) return WITNESS_REF_ZONE_INVALID;
     }
-    bool order = false, contra = false, impl = false;
+    bool order = false, contra = false, impl = false, bad = false;
     for (int i = 0; i < in->n_sets; i++) {
         const witness_ref_set_t *s = &in->sets[i];
         if (!s->in_request) continue;
         if (s->inf == WITNESS_INF_ORDER) order = true;
-        else if (s->inf == WITNESS_INF_CONTRADICTION || s->inf == WITNESS_INF_BAD_INPUT) contra = true;
+        else if (s->inf == WITNESS_INF_CONTRADICTION) contra = true;
+        else if (s->inf == WITNESS_INF_BAD_INPUT) bad = true;
         else if (s->inf == WITNESS_INF_IMPLAUSIBLE) impl = true;
     }
+    if (bad) return WITNESS_REF_BAD_INPUT; // caller bug, refused (fail closed) before any user-facing refusal
     if (order) return WITNESS_REF_ORDER;
     if (contra) return WITNESS_REF_CONTRADICTION;
     if (impl) return WITNESS_REF_IMPLAUSIBLE;
     for (int i = 0; i < in->n_sets; i++) {
         const witness_ref_set_t *s = &in->sets[i];
-        if (s->in_request && s->zone_temp_c < in->peak_target_c - WITNESS_GATE_BELOW_PEAK_C)
+        if (s->in_request && !(s->zone_temp_c >= in->peak_target_c - WITNESS_GATE_BELOW_PEAK_C))
             return WITNESS_REF_TOO_EARLY;
     }
     for (int i = 0; i < in->n_sets; i++) {
@@ -601,11 +606,16 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     out->new_dwell_min = in ? in->dwell_min_old : 0;
     if (!in || !in->zones || in->n_zones <= 0 || in->dwell_min_old < 0) return;
 
+    if (!isfinite(in->segment_elapsed_s)) return; // (int) of NaN/INF below is undefined
     const int old = in->dwell_min_old;
     const double elapsed = witness_dwell_elapsed_min(in->seg_idx, in->witness_seg, in->dwelling, in->segment_elapsed_s);
     const double r_now = (double)old - elapsed;
     out->elapsed_min = elapsed;
     out->r_now = r_now;
+    if (!(r_now > 0.0)) { // the hold is already at or past its scheduled end: nothing to correct
+        out->ok = true;
+        return;
+    }
 
     bool any_pinned = false;
     for (int i = 0; i < in->n_zones; i++)
@@ -695,11 +705,24 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     const int el_ceil = (int)ceil(elapsed);
     double x = ceil(elapsed + r);
     int n = x > 1.0e6 ? 1000000 : (int)x;
-    const int hi = imin(old + WITNESS_CORR_MAX_MIN, WITNESS_DWELL_MAX_MIN);
+    int hi = imin(old + WITNESS_CORR_MAX_MIN, WITNESS_DWELL_MAX_MIN);
+    int hi_head = old + WITNESS_CORR_MAX_MIN; // lengthening: the firing headroom bounds the integer too
+    if (act == WITNESS_ACT_LENGTHEN) {
+        hi_head = old + imax(0, in->headroom_min);
+        hi = imin(hi, hi_head);
+        // Round DOWN at the guard cap: rounding up would hold up to a minute past the guard's F = 1. Never
+        // below the scheduled hold (the cap never cuts it).
+        if (isfinite(r_cap) && r_cap < 1.0e6) {
+            const int capn = imax(old, (int)floor(elapsed + r_cap + 1e-9));
+            if (n > capn) { n = capn; by = WITNESS_LIM_GUARD_CAP; }
+        }
+    }
     int lo = imax(old - WITNESS_CORR_MAX_MIN, el_ceil);
     if (lo > hi) lo = hi;
     if (n > hi) {
-        by = (hi == WITNESS_DWELL_MAX_MIN && hi < old + WITNESS_CORR_MAX_MIN) ? WITNESS_LIM_DWELL_MAX : WITNESS_LIM_CORR_60;
+        if (hi == WITNESS_DWELL_MAX_MIN && hi < old + WITNESS_CORR_MAX_MIN && hi < hi_head) by = WITNESS_LIM_DWELL_MAX;
+        else if (hi_head < old + WITNESS_CORR_MAX_MIN) by = WITNESS_LIM_FIRING_120;
+        else by = WITNESS_LIM_CORR_60;
         n = hi;
     }
     if (n < lo) {
@@ -753,7 +776,7 @@ bool witness_candidate_diff_ok(const profile_t *working, const profile_t *cand, 
     const profile_segment_t *w = &working->segments[witness_seg];
     const profile_segment_t *c = &cand->segments[witness_seg];
     if (w->seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return false;
-    const long wd = (long)w->dwell_min, cd = (long)c->dwell_min;
+    const int64_t wd = (int64_t)w->dwell_min, cd = (int64_t)c->dwell_min;
     if (cd > WITNESS_DWELL_MAX_MIN) return false;
     if (cd - wd > WITNESS_CORR_MAX_MIN || wd - cd > WITNESS_CORR_MAX_MIN) return false;
     if ((double)cd < ceil(elapsed_min)) return false;
