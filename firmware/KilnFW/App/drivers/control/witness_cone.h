@@ -2,7 +2,8 @@
 //
 // No FreeRTOS, no I/O, no globals, no allocation. WP1a part: the sec 4 constants, the offset
 // sensitivity mapping, the cone state table, bend, and the monotone clamp across a set's adjacent
-// cones. Forecast, cone set, inference and the correction rules arrive in later work packages.
+// cones. WP1b part: forecast (sec 4.4), forecast-closest cone set (3.4), inference (4.3), half_in and
+// down_in. The correction rules and the hold solve arrive in later work packages.
 #ifndef WITNESS_CONE_H
 #define WITNESS_CONE_H
 
@@ -81,6 +82,104 @@ bool witness_reading_is_hot_start(float first_reading_c);
 
 // True when cone_table.c index `idx` is a valid firing cone (018 to 13 inclusive).
 bool witness_firing_cone_valid(int idx);
+
+// ---- WP1b: forecast (plan sec 4.4) ----
+
+// One planned segment, as the caller flattens the profile (only ZONE_RAMP segments carry time):
+// `rate_c_hr` > 0 climbs or descends to target_c at that rate (direction from the current temperature);
+// rate <= 0 (free cool, non-ZONE_RAMP) takes zero time and the temperature jumps to target_c.
+typedef struct {
+    float target_c;
+    float rate_c_hr;
+    float hold_min; // hold after arrival (>= 0)
+} witness_seg_t;
+
+// Remaining schedule for one zone. seg[0] is the segment in progress (or the first one); the caller
+// supplies a segment already holding as {target = temperature, rate = 0 or start_c == target, hold = rest}.
+typedef struct {
+    const witness_seg_t *seg;
+    int n;
+    float start_c;        // zone temperature now (recent mean); 20 for a whole-schedule forecast
+    int peak_idx;         // index in seg[] of the peak segment, -1 none
+    bool dwelling_peak;   // seg[peak_idx] is already holding: no ramp, hold temperature per sec 4.4
+    float peak_hold_min;  // peak hold remaining (replaces seg[peak_idx].hold_min)
+    float trim_now_c;     // trim already applied
+    float trim_final_c;   // trim at the end of its slew (the peak setpoint offset)
+    float trim_slew_c_hr; // <= 0: the trim steps in at once
+} witness_fc_in_t;
+
+// Index of the highest target (the later one on a tie), -1 if n <= 0.
+int witness_peak_index(const witness_seg_t *seg, int n);
+
+// F at the end of the schedule for kinetics/cone index `cone`, at uniform offset dt_c (> 0 = cones
+// colder than the TC): F_c(dT) from (f_now, s_now) plus every remaining segment shifted down by dT.
+// Ramps and the trim slew are stepped at 60 s, holds are closed form; samples under
+// HEATWORK_MIN_TEMP_C add nothing (as the estimator). Returns NAN for a bad cone or input.
+double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
+
+// Minutes of peak hold (in->peak_hold_min is ignored) after which the forecast F reaches f_target:
+// 0 when already there, INFINITY when the hold never gets there, NAN for bad input. The hold is
+// linear in F, so this is exact.
+double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                             double f_target);
+// witness_hold_min_to_f for F = WITNESS_F_HALF and WITNESS_F_DOWN.
+double witness_half_in(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
+double witness_down_in(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
+
+// ---- WP1b: cone set (sec 3.4) ----
+
+// cone_table.c index of the neighbouring real cone (dir -1 cooler, +1 hotter), skipping 05HALF/5HALF;
+// -1 off the end. The guard is always the next-hotter cone, also for firing cones 1 and 2 (owner 2026-12-13).
+int witness_neighbour_cone(int idx, int dir);
+
+// Index in [0, n) of the F closest to 1 by |ln F| (F <= 0 or non-finite skipped), a near tie
+// (within 1e-12) to the lower index; -1 if none.
+int witness_pick_closest(const double *f, int n);
+
+typedef struct {
+    int guide, firing, guard; // cone_table.c indices, cooler to hotter
+} witness_cone_set_t;
+
+// Firing cone = forecast-closest cone (all cones, dT 0, no trims, from 20 C) at the end of the planned
+// schedule; guide and guard its neighbours. Returns false (indices -1) when the schedule is empty or
+// the firing cone is not a valid firing cone (018 to 13), i.e. "cone_range".
+bool witness_select_cone_set(const witness_seg_t *seg, int n, witness_cone_set_t *out);
+
+// ---- WP1b: inference (sec 4.3) ----
+
+// One observed cone: kinetics index and its estimate (F, S) at dT 0.
+typedef struct {
+    int cone;
+    double f;
+    double s;
+} witness_cone_fit_t;
+
+typedef enum {
+    WITNESS_INF_OK = 0,
+    WITNESS_INF_ORDER,         // hotter cone more bent than a cooler one (400 order)
+    WITNESS_INF_CONTRADICTION, // no dT fits all three (400 contradiction)
+    WITNESS_INF_IMPLAUSIBLE,   // new |dT| > WITNESS_DT_HARD_C (400 implausible)
+    WITNESS_INF_BAD_INPUT,
+} witness_inf_status_t;
+
+typedef enum {
+    WITNESS_ACT_NONE = 0, // d0 inside the interval: record only
+    WITNESS_ACT_LENGTHEN, // interval wholly above d0 (cones further behind)
+    WITNESS_ACT_SHORTEN,  // interval wholly below d0 (cones further ahead)
+} witness_action_t;
+
+typedef struct {
+    witness_inf_status_t status;
+    witness_action_t action;
+    double dt_lo, dt_hi;  // intersected interval, widened by WITNESS_OBS_WIDEN_C each side; +-INFINITY = open
+    double dt_new;        // offset in use afterwards (d0 for NONE)
+    double learn_target;  // learning target D against l_z0 (sec 7.1)
+} witness_inference_t;
+
+// fit[0..2] = {guide, firing, guard}, states the observed states. A cone with F < 1e-6 constrains
+// nothing. d0 = the offset in use, l_z0 = the zone's learned offset at run start. Fills *out always.
+void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
+                   double d0, double l_z0, witness_inference_t *out);
 
 #ifdef __cplusplus
 }

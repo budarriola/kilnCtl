@@ -96,11 +96,12 @@ dT(F_th) = T_e - 1/(1/T_e - (R/E_c) * ln(F_th/F_c))      // closed-form inverse 
 `F*exp(-dT*S/F)` drops the T/(T-dT) factor, always over-predicts F and biases the inferred offset
 by about +dT^2/T, so it is not used.) Measured against exact re-integration: |ln err| <= 0.0014 at
 30 C and 0.0039 at 50 C on ramps and holds, <= 0.0054 at 50 C on drop-and-hold, slow-cool and
-two-step schedules; inverse dT error <= 0.06 C. Tests pin 0.05 to 30 C and 0.01 at 50 C.
+two-step schedules; inverse dT error <= 0.06 C. Tests pin |ln err| <= 0.01 for every dT and the
+inverse round trip within 0.2 C.
 
-dT > 0 means the cones are colder than the TC estimate. 38 doubles per zone more in `heatwork_state_t`; it stays in PSRAM and is never copied onto a
-task stack (status copies take only the 3 cones per set, sec 3.5). A cone with `F_c < 1e-6` gives no
-constraint in inference (sec 4.3).
+dT > 0 means the cones are colder than the TC estimate. 38 doubles per zone more in
+`heatwork_state_t`; it stays in PSRAM and is never copied onto a task stack (status copies take only
+the 3 cones per set, sec 3.5). A cone with `F_c < 1e-6` gives no constraint in inference (sec 4.3).
 
 **Hold extrapolation is the weak point.** The fits span 27 to 270 F/hr; Orton publishes no hold data.
 At 1222 C the model takes guard cone 7 from its chart-point F to Down in about 20 min; Orton's rule
@@ -153,7 +154,9 @@ other sets carry on.
   would pick another cone, the icon panel says "The schedule now aims at cone 7; the cones placed
   are 5, 6, 7"; Change sets recomputes.
 - **Guide and guard:** the neighbouring cones in `cone_table.c` order, skipping `05HALF`/`5HALF` as
-  neighbours (allowed as firing cone).
+  neighbours (allowed as firing cone). The guard is always the next-hotter cone, also for firing
+  cones 1 and 2 (owner 2026-12-13): the guard cap there is tight (guard only 5-10 C hotter, about 7-9
+  min of extra hold) and accepted; no special case in code.
 - **Valid firing cones 018 to 13** (all three cones then have 3-point fits). Otherwise the icon is
   ineligible: "No witness set for this peak temperature" (`reason` `"cone_range"`).
 - Orton self-supporting cones only, labelled as such.
@@ -673,11 +676,11 @@ General: every new test or check is negtested with `tools/negtest.ps1` (sec 9.6 
 mutations). Inference and solve pins are **independently hand-computed** from E, lnA, R, not by
 calling the code under test.
 
-### 9.1 Pure module: `test_witness_cone.c` (new host exe) and `test_heatwork_estimator.c`
+### 9.1 Pure module: `test_witness_cone.c` (inside the main host test exe) and `test_heatwork_estimator.c`
 
 - **Sensitivity:** `S_c` against exact re-integration, ramps at 15/60/150 C/hr to the chart point of
-  cones 010, 04, 6, 10, then holds of 0/15/30/60 min, dT -20 to +50 C: |ln error| of `F_c(dT)` <= 0.05
-  for |dT| <= 30 C; error at 50 C recorded.
+  cones 010, 04, 6, 10, then holds of 0/15/30/60 min, dT -20 to +50 C: |ln error| of `F_c(dT)` <= 0.01
+  for every dT (measured worst 0.0054), and the closed-form inverse round-trips dT within 0.2 C.
 - **States:** at every `HEATWORK_CHART_POINTS` moment (`test/heatwork_chart_points.h`) for firing
   cones 018 to 13, guide Down and guard not Down (guards that read Half listed in the test header).
   Thresholds 0.50/0.70; bend values per sec 3.2; monotone clamp on synthetic crossed F values.
@@ -838,6 +841,7 @@ read-only in the selected unit; Clear trims sends `clear_trims=1`.
 |---|---|---|---|
 | 1a | state table | swap 0.50 and 0.70 | 9.1 states |
 | 1a | hot-start threshold | raise `WITNESS_HOT_START_C` to 700 | 9.1 hot-start threshold |
+| 1a | offset mapping | first-order F*exp(-dT*S/F) | 9.1 sensitivity |
 | 1b | inference | flip the sign of dT | 9.1 lengthening pin |
 | 1b | shorten inference | midpoint instead of the upper end | 9.1 shortening pin |
 | 1b | direction first | skip the "`d0` inside the interval" rule | 9.1 inference |
@@ -902,8 +906,8 @@ WP9.
 
 | WP | Content and files | Depends | Acceptance |
 |---|---|---|---|
-| **WP1a Sensitivity and states** | `S_c` in `heatwork_accumulate()` (`heatwork_estimator.c/.h`); new `witness_cone.c/.h` with the sec 4 constants, state table, bend, monotone clamp; new `test_witness_cone.c` + `build_host_tests.ps1` entry; `test_heatwork_estimator.c` additions | none | 9.1 sensitivity, states, hot-start threshold, hold-rate record; negtests 1a |
-| **WP1b Forecast, cone set, inference** | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
+| **WP1a Sensitivity and states** (landed, 8e981f585) | `S_c` in `heatwork_accumulate()` (`heatwork_estimator.c/.h`); new `witness_cone.c/.h` with the sec 4 constants, state table, bend, monotone clamp; new `test_witness_cone.c` + `build_host_tests.ps1` entry; `test_heatwork_estimator.c` additions | none | 9.1 sensitivity, states, hot-start threshold, hold-rate record; negtests 1a |
+| **WP1b Forecast, cone set, inference** (implemented, awaiting review) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
 | **WP2a Hold solve** | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
 | **WP2b Learning** | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
 | **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
@@ -940,7 +944,8 @@ alone; a declined big step still applies the hold change (4.4, 7.1). 10. Per-zon
 in the forked profile (4.8). 11. Saved profiles keep trims, read-only with Clear trims (4.8, 6).
 12. Trim bounds 10 C / 25 C / ceiling less 10 C / no positive trim at duty 0.85 (4.8). 13. Orton
 cone states (3.2). 14. Hot start re-anchors on the next observation; caps from the origin (3.6).
-15. Stale saved trims: option (a) below (decided 2026-12-13).
+15. Stale saved trims: option (a) below (decided 2026-12-13). 16. The guard is always the next-hotter
+cone, also for firing cones 1 and 2; the tight guard cap there is accepted (3.4).
 
 Former open question, now decided as decision 15:
 
