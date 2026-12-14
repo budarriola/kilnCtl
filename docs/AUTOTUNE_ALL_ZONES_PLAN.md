@@ -13,7 +13,7 @@ Owner input (2026-12-13):
 Answer: add an all-zones mode beside the single-zone autotune, which stays. M1 (section 2) is the
 primary candidate. The host simulation (section 7) decides between M1, the older open-loop method M2,
 and today's one-zone-at-a-time method (ISO) before any engine work. It also decides whether the
-coupling-matrix add-on (Phase B) is built at all.
+coupling-matrix add-on (Phase B) is built at all. The owner's answers are in section 11.
 
 Scope: the run is started and watched from the web UI only, with no new LCD screens (owner). The UART
 bridge (13) and kilnlink (17) protocols do not change. Every temperature and rate the user sees or
@@ -91,9 +91,11 @@ enters follows the C/F unit setting. Storage and the API stay in °C.
    default set, which is the same on every zone. adaptive_tune learning is suppressed for this run,
    because results are proposed, never applied. The schedule:
    - **Candle.** 80 C/h to 120 C, then hold 60 min to drive moisture out of bricks, shelves and posts.
-     Skipped when every tuned zone is already above 120 C at start. Defaults are an owner question.
+     Skipped when every tuned zone is already above 120 C at start.
    - **Ramp.** At `min(150 C/h, every tuned zone's max_ramp_c_per_hr)`, up to `T_test`. There is no
-     separate slow-down at 573 C by default (Q2 explains why).
+     slow-down at 573 C.
+   - **Defaults.** `T_test` is 85% of the kiln max temperature, which is the lowest tuned zone's
+     `max_temp_c`. Every schedule value is editable in the start card (owner, section 11).
    - **Dwell at `T_test`** until every zone's duty is stationary: the mean delivered duty over
      consecutive 30 min windows moves less than 2%. Default 90 min minimum, 4 h maximum. If the
      maximum is reached first, the result is flagged "not soaked".
@@ -107,34 +109,58 @@ enters follows the C/F unit setting. Storage and the API stay in °C.
    `w_i = u_i / mean(u)` needs no new field: the feedforward `(T_sp - T_amb)/K_i` is exactly w_i times
    the common hold duty. This is the owner's "find how much they differ".
 3. **Dynamics at temperature, two candidates (S4 picks one or both).**
-   - **Climb estimate (no extra time).** During the ramp-locked part of the last ramp,
-     `u_i(T) ≈ (T - T_amb)/K_i + r*tau_i/K_i`, so `tau_i ≈ K_i*(u_i - (T - T_amb)/K_i)/r`. This is a
-     new pure function that averages over the tracked stretch. It is not ramp_ident. It includes the
-     soak, which is exactly what `ff_climb` needs.
+   - **Climb estimate (no extra time).** During the ramp-locked part of the last ramp, the climb duty
+     above the hold duty gives the initial slope: `k'_i = r / (u_i(T) - u_hold,i(T))`. This is a new
+     pure function that averages over the tracked stretch. It is not ramp_ident. k' is about P/C and
+     does not depend on losses. It includes the soak, which is exactly what `ff_climb` needs.
    - **Relay on the mean.** The engine takes over at dwell end. It drives `u_i = w_i*u_c`, with
      `u_c = u_hold,c ± d` on the mean of the tuned zones' temperatures. The relay is centred on the
      measured hold rather than 0.5, because an off-centre relay biases Ku.
      - Outputs: `Ku_c`, `Tu_c`, plus each zone's phase lag at `Tu_c`, which gives a per-zone L_i.
-     - With `K_c`, the describing-function relation gives the FOPDT tau and L. That is also a new
-       pure function.
+     - `Ku_c`, `Tu_c` and the climb k' give the incremental gain, tau and L. That is also a new pure
+       function.
+     - Do not use the secant `K_i` for this step. At 85% of max temperature, radiation puts the
+       incremental gain well below the secant gain, and the relay sees the incremental plant.
      - On a big kiln Tu is about 4L, roughly 10-30 min, so 5 cycles take about 1-2.5 h.
+     - **When the relay is skipped.** The result then takes L from the current value, and it is
+       flagged. Two conditions skip it:
+       - `T_test` is above the relay's setpoint headroom (`max_temp - 50 C`, or `0.25 × span` on small
+         spans). On the bench this includes the 85% default: 68 C is above its 60 C relay maximum.
+       - `d = min(0.35, 1 - u_hold, u_hold)` is below 0.05, which happens when the hold duty at
+         `T_test` is near 0 or near 1.
 4. **Result per zone.**
    - Model: `K_i`, `tau_i`, `L_i`.
-   - Gains: per-zone SIMC on that model, or TL from `Ku_i = w_i*Ku_c`; S4 decides.
+   - Gains: per-zone SIMC on that model, `Kp = 1/(4 k'_i L_i)` with `Ti = min(tau_inc, 16 L_i)`, or TL
+     from `Ku_i = w_i*Ku_c`; S4 decides.
    - A user abort or time-out after the dwell still yields the Quick result: K from the dwell, tau from
      the climb, and L from the relay if it ran, otherwise the current value. That result is flagged.
 
-**Run time, big kiln (tau 2-4 h, T_test about 850 C):**
+**Run time, big kiln (1300 C max, so T_test = 1105 C; tau 2-4 h):**
 
 | Step | Time |
 |---|---|
-| Candle | about 2 h |
-| Ramp at 150 C/h | about 5 h |
+| Candle (to 120 C at 80 C/h, hold 60 min) | about 2.3 h |
+| Ramp, 120 to 1105 C at 150 C/h | about 6.6 h, plus 0.5-1.5 h if the kiln cannot hold 150 C/h near the top |
 | Dwell | 1.5-4 h |
 | Relay | 1-2.5 h |
-| **Total** | **about 10-13 h, then one cooldown** |
+| **Total** | **about 11.5-17 h, then one cooldown** |
+
+The upper end exceeds the 16 h cap. The estimate uses the dwell maximum and the stretch that the
+feasibility check predicts. When the estimate is over the cap, the start card offers a lower `T_test`,
+a shorter dwell maximum, or skipping the relay, instead of only refusing.
 
 ISO by comparison is N × (at least 4 h + about 1 day of cooldown), and it is unsettled on such a kiln.
+
+**What 85% changes elsewhere:**
+- **Hold duty is high.** Weak zones are more likely to be refused before heat by the feasibility check
+  (reachable maximum named), or aborted mid-run by the full-duty-lag rule (section 4).
+- **The load cap binds more often,** because `sum u` is larger at the hold.
+- **Supply drift and radiation are larger,** which matters for Phase B.
+- **The guard margin is about 15% of the span:** 195 C on a 1300 C kiln, but only 12 C on the bench.
+  Dwell-entry overshoot (bench history about 5 C) stays below guard 5 there. The start card warns when
+  `T_test` is within 50 C of the kiln max temperature.
+- **The Pico ceilings are never needed.** `T_test` cannot exceed the kiln max temperature, which sits at
+  or below the Pico abs_max. The Pico ceilings stay the backstop only.
 
 **Tuning load.** The result describes the kiln as it was loaded, which per the owner is furniture, a
 partial load. adaptive_tune later moves K toward the real ware load from firing dwells. It does not
@@ -164,7 +190,10 @@ by `D_k = R/K_k`. Findings from review:
 - **Safe bound.** The self-rise per bump is `R*g_kk/K_k <= R`, because `g_kk <= K_k`. On the bench
   matrix it is about 0.45-0.65 R, and lower again under radiation (incremental gain is below secant
   gain). The cumulative rise of zone i is about `R * sum_k g_ik/K_k`, which is 0.9-1.2 R on the bench
-  matrix, not 2R. Refuse at start unless `T_test + N*R <= ceiling - 50 C`; guard 5 stays the backstop.
+  matrix, not 2R. Refuse at start unless `T_test + N*R <= max_temp - h`, where h is the relay headroom
+  (50 C, or `0.25 Ã— span` on small spans). Guard 5 stays the backstop. At 1105 C on a 1300 C kiln, with
+  R = 15 C, the peak is 1150 C against a 1250 C limit. On the bench, Full needs its own lower `T_test`
+  (at most about 50 C with R = 3 C); the 85% default leaves no room.
 - **Up-only bumps** keep every zone monotone, so the step-guard semantics hold. Down-bumps would trip
   guard 2.
 - **No per-bump settle wait.** A 5-10 C bump on a big kiln never reaches the 0.009 C/s onset slope, and
@@ -222,7 +251,8 @@ by `D_k = R/K_k`. Findings from review:
   is unaffected.
 - **Budgets.** The bring-up is bounded by its schedule plus the dwell cap. The relay uses
   `AUTOTUNE_RELAY_CYCLE_MAX_S`. Each Phase B segment is about 2 tau, capped at 3 h. Status shows the
-  estimated remaining time. The whole-run cap is Q3.
+  estimated remaining time. The whole-run cap is 16 h (owner); the start is refused when the
+  estimate exceeds it (section 2.1).
 - **Stack.** Task stays 4608 B on PSRAM; fits run one at a time; the per-task stack-budget check stays
   green. Persistence goes only through the flash worker or the Accept caller's stack.
 
@@ -238,7 +268,9 @@ by `D_k = R/K_k`. Findings from review:
   - the existing begin-run checks for every zone: relay mask, heat blocked or E-stop, OTA/update,
     current sweep, mode gate, external-write reservation
   - every tuned zone below `T_test - 100 C`
-  - `T_test` at most `ceiling - 100 C`; for FULL, also the Phase B margin in section 2.3
+  - `T_test` at most the kiln max temperature, the lowest tuned zone's `max_temp_c` (owner). The limit
+    is not the Pico shutdown ceiling. For FULL, the Phase B margin in section 2.3 also applies.
+  - the run-time estimate within the 16 h cap
   - feasibility of the built-in schedule
   - the load cap, as in section 3
 - **Climb rate.** The bring-up ramp is rate-limited by the schedule. Before start, check that the ramp
@@ -264,8 +296,12 @@ by `D_k = R/K_k`. Findings from review:
   - **Blocked heat.** A Pico trip or heat block while measuring sets `blocked_during_measure` and
     aborts.
   - **Sensors.** TC open or frozen trips guard 6 or 7 and aborts.
-- **Vents, fans and aux outputs** are held OFF for the whole run, because a vent that changes state
-  changes the plant.
+- **Vents, fans and aux outputs** are OFF by default, because a vent that changes state changes the
+  plant. A start-card option leaves them on their normal rules (owner). Then:
+  - they count toward the load cap as in a firing
+  - each state change is a trace segment marker
+  - a change during the dwell restarts the stationarity window
+  - the result is flagged "taken with aux outputs on"
 - **Reboot.** The run state is RAM-only, so the engine comes back IDLE with relays off and nothing
   persisted. Verify in E3 that the bring-up profile cannot resume on its own; if it can, it must not
   hand over. There is no resume in v1.
@@ -315,7 +351,8 @@ by `D_k = R/K_k`. Findings from review:
   - Quick or Full
   - `T_test`, candle temperature and time, and the rate cap, all in the user's unit
   - the estimate shown at start
-  - the note "every element heats together like a firing; furniture only, no ware; vents closed"
+  - the "leave vents/fans/aux on normal rules" option (default off)
+  - the note "every element heats together like a firing; furniture only, no ware"
   - one status row per zone, Abort, the results with `w_i` and the gains, the matrix (Full), and
     Accept all
 
@@ -346,9 +383,11 @@ are TEST_CHECK executables. These sims have been wrong in both directions on mag
   - secant and incremental G at a hold (finite difference)
   - the local linearisation (tau, L) at `T_test`
 - **Presets.**
-  - bench: the measured matrix, as SOURCE and as an EXCHANGE fit
-  - big kiln: three-node with soak, tau 2-4 h, L 60-300 s plus TC sheath lag, 1300 C max, radiation
-    share 5% or 30%
+  - bench: the measured matrix, as SOURCE and as an EXCHANGE fit, with `T_test` of 68 C (the 85%
+    default, relay skipped) and 55 C (relay runs)
+  - big kiln: three-node with soak, tau 2-4 h, L 60-300 s plus TC sheath lag, 1300 C max,
+    `T_test` 1105 C (85%), radiation share at `T_test` of 30% or 60%
+  - underpowered top: full power cannot hold 150 C/h above 1000 C (stretch, run-time estimate)
   - coupling: weak, medium or strong
   - uneven power: one zone at 70%
   - top zone with ×1.5 loss
@@ -386,7 +425,7 @@ The sensitivity sweep (noise, supply drift, R) picks the default R.
 An N-zone loop built from the real `pid.c`, `heater_output.c`, `zone_coupling_solve.c` and
 `profile_executor_feedforward.c`, following the `sim_credibility_gate_closedloop.c` fakes. It takes the
 feedforward path the firmware would take. The profile is 150 C/h to 600 C with a 30 min hold, then
-300 C/h to the peak (bench: 60 C scaled; big kiln: 1000 C) with a 15 min hold. Metrics, from
+300 C/h to the peak (bench: 60 C scaled; big kiln: 1000 C and 1220 C, around `T_test`) with a 15 min hold. Metrics, from
 `firing_score.c` plus additions:
 
 - reaches peak (y/n) and time to peak
@@ -457,8 +496,9 @@ stop API. TEST_CHECK cases:
     result is offered.
 11. A Pico trip or heat block while measuring: `blocked_during_measure` aborts, no result.
 12. Reboot: the engine is IDLE, no hand-over, nothing persisted.
-13. `T_test` too close to the ceiling is refused before heat. A forced misprediction in Phase B trips
-    guard 5.
+13. `T_test` above the kiln max temperature, or a run-time estimate over 16 h, is refused before heat.
+    At 85% on the bench, the relay is skipped and the result is flagged. A forced misprediction in
+    Phase B trips guard 5.
 14. Load cap below the zone count: cumulative-duty offsets never exceed the cap and deliver duty within
     1%. A `sum u` over the cap is refused.
 15. An update while running is refused; a start during an update is refused.
@@ -466,10 +506,13 @@ stop API. TEST_CHECK cases:
 17. Accept with an injected persist failure on zone 2 commits nothing.
 18. A single-zone accept after an all-zones accept leaves the matrix untouched and sets
     `model_source = 1`.
+19. Aux-on option: aux relays follow their rules, a change during the dwell restarts the window, and
+    the result is flagged. With the option off, aux relays are never written.
 
 ## 8. Bench and kiln validation (needs an owner go-ahead; current grant is web/backend only, heaters unplugged)
 
-- **V1, bench (4 W fixture, 80 C ceiling).** Run M1 at about 52 C. Compare each `K_i` with the cplval75
+- **V1, bench (4 W fixture, 80 C max).** Run M1 at the 85% default (68 C, relay skipped), then at
+  55 C so the relay runs. Compare each `K_i` with the cplval75
   settled hold points at the same rise (logs/coupling/cplval75_20260910_settled_hold_points.tsv,
   ambient-corrected): within 5%. Then fire one standard bench profile with the accepted set: no worse
   than the S4 bars against the last recorded firing of that profile.
@@ -492,7 +535,7 @@ negative-tested with `tools/negtest.ps1`. **E-packages start only after S4 passe
 | S4 | A/B harness, run/check scripts, audit doc | verdict printed with its exit code; negative control passes | relax a bar, or make the negative control show a win -> check fails on a doctored CSV |
 | E1 | `s_at` per-zone runtime refactor | prestart tests pass; golden unchanged; stack budget green | mis-index `zr[]` -> prestart tests fail |
 | E2 | engine-in-the-loop harness + stub extraction + golden | golden stable over 3 runs | perturb the fit input -> golden fails |
-| E3 | M1 orchestrator: built-in profile, dwell read, hand-over, relay on the mean, full-duty-lag abort, board-wide profile refusal, cumulative-duty offsets | 7.5 cases 2 (Quick), 3-4, 6-16 | remove the board-wide profile refusal -> case 9 fails |
+| E3 | M1 orchestrator: built-in profile, dwell read, hand-over, relay on the mean, full-duty-lag abort, board-wide profile refusal, cumulative-duty offsets | 7.5 cases 2 (Quick), 3-4, 6-16, 19 | remove the board-wide profile refusal -> case 9 fails |
 | E4 | Phase B (only if the build gate passes) | 7.5 cases 2 (Full), 5, 13 | drop the drift term -> accuracy fails |
 | E5 | batched atomic Accept, coupling not persisted at finalize for this mode, single-after-all rule | 7.5 cases 17-18 | non-atomic write -> case 17 fails |
 | E6 | HTTP (start/status/matrix/accept/trace.csv, 409s, units) | `test_dashboard_autotune_http_*` extended | drop the mode-gate check -> 409 test fails |
@@ -510,24 +553,22 @@ negative-tested with `tools/negtest.ps1`. **E-packages start only after S4 passe
   `sum u` exceeds the cap. It never defers silently.
 - A single-zone re-tune writes that zone only and leaves the matrix.
 
-## 11. Owner questions (recommendation first)
+## 11. Owner decisions 2026-12-13
 
-1. **`T_test` default.** Recommend 65% of the lowest tuned zone's max_temp (your 60-70% range),
-   editable, and refused above `ceiling - 100 C`.
-2. **Bring-up schedule defaults.** Recommend:
+1. **`T_test`.** Default 85% of the kiln max temperature, which is the lowest tuned zone's
+   `max_temp_c`. Editable. Refused above the kiln max temperature, which is not the Pico shutdown
+   ceiling. The 85% consequences are in section 2.1.
+2. **Warm-up.**
    - candle at 80 C/h to 120 C, hold 60 min
-   - then 150 C/h, or the lowest configured max_ramp if that is lower
-   - no extra slow-down at 573 C
+   - then 150 C/h, or the slowest tuned zone's max_ramp if lower
+   - no slow-down at 573 C
+   - all values editable
+3. **Run cap.** 16 h. The estimate is shown at start, and the run is refused when the estimate is over
+   the cap.
+4. **Full mode (coupling matrix)** is built only if the S4 build gate proves it.
+5. **Vents, fans and aux outputs.** Optional, default off. A start-card option leaves them on their
+   normal rules, and the result is then flagged.
+6. **If S4 shows only a time or reach-temperature win,** proceed, provided no firing metric is worse
+   than ISO beyond the seed spread.
 
-   Quartz inversion threatens ware containing free silica, mostly on cooling. Pre-fired kiln furniture
-   is made to cycle through it, and the run carries no ware, so a slow-down only costs time. All of
-   these values are editable in the start card.
-3. **Whole-run cap and supervision.** Recommend a 16 h cap, with the estimate shown at start and the
-   run refused when the estimate exceeds the cap. Supervision would be the same as for a firing: about
-   10-13 h on a big kiln, furniture only.
-4. **Coupling matrix (Full).** Recommend building it only if the S4 build gate passes; otherwise ship
-   Quick only.
-5. **If S4 shows only a time or reach-temperature win** (no firing-metric win): recommend proceeding,
-   provided no metric is worse than ISO beyond the seed spread.
-6. **Vents, fans and aux outputs.** Recommend holding them OFF for the whole run, stated in the start
-   card.
+No owner questions are open.
