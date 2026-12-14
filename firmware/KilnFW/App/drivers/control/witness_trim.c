@@ -95,13 +95,6 @@ static witness_fc_in_t fc_with(const witness_fc_in_t *base, double rn, double tr
     return f;
 }
 
-static double cap_dt_of(const witness_zone_in_t *z)
-{
-    if (z->has_set && z->observed) return z->dt_in_use;
-    if (z->has_set) return z->l_z < 0.0 ? z->l_z : 0.0;
-    return 0.0;
-}
-
 typedef struct {
     const witness_trim_in_t *in;
     int n;
@@ -143,7 +136,7 @@ static double guard_f(const ctx_t *c, int i, const double *t, double rn)
     const witness_zone_in_t *z = &c->in->solve.zones[i];
     const double nb = nb_for(c, i, t);
     const witness_fc_in_t f = fc_with(z->fc, rn, t[i] + nb);
-    return witness_forecast_f(c->in->solve.guard_cone, z->f_guard, z->s_guard, cap_dt_of(z), &f);
+    return witness_forecast_f(c->in->solve.guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt(c->in->solve.zones, c->n, i), &f);
 }
 
 // Guard cap obeyed for capping zone i: F < the guard limit at rn, or already at or above it on the unchanged trims on the CURRENT schedule
@@ -176,7 +169,8 @@ static bool hold_meets(const ctx_t *c, const witness_hold_out_t *h)
 {
     if (!h->ok || h->note == WITNESS_NOTE_NO_DRIVER) return false;
     const int nf = h->changed ? h->new_dwell_min : c->in->solve.dwell_min_old;
-    return (double)nf - h->elapsed_min >= h->r_need - EPS;
+    // Decision 51: a shortfall under the deadband counts as meeting (the solve leaves such a hold unchanged).
+    return (double)nf - h->elapsed_min >= h->r_need - (double)WITNESS_DEADBAND_MIN - EPS;
 }
 
 // Trim plan: smallest raise per driving zone behind, trim reduction for driving zones ahead with a positive
@@ -273,7 +267,7 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
         witness_fc_in_t f = fcs[i];
         f.stalled_peak = false; // WP2e C5: guard paths never use the stalled temperature
         f.trim_final_c = (float)(t[i] + nb_for(c, i, t));
-        const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, c->glim);
+        const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, witness_zone_cap_dt(zs, c->n, i), &f, c->glim);
         if (isnan(r)) { h->ok = false; return; }
         if (r < r_capn) r_capn = r;
     }

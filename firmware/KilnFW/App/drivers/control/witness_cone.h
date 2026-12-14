@@ -216,7 +216,7 @@ typedef struct {
     witness_action_t action;
     double dt_lo, dt_hi;  // intersected interval, widened by WITNESS_OBS_WIDEN_C each side; +-INFINITY = open
     double dt_new;        // offset in use afterwards (d0 for NONE)
-    double learn_target;  // learning target D against l_z0 (sec 7.1); NaN when look_again (learn_step then changes nothing)
+    double learn_target;  // learning target D against l_z0 (sec 7.1, midpoint of the interval); NaN when look_again (learn_step then changes nothing)
     bool look_again;      // WP2e C4: all three Upright (only a lower bound): no correction, no learning ("Look again nearer the top").
                           // Its dt_lo/dt_hi must NOT be recorded for the C6 intersection (the caller skips them).
 } witness_inference_t;
@@ -225,6 +225,14 @@ typedef struct {
 // nothing. d0 = the offset in use, l_z0 = the zone's learned offset at run start. Fills *out always.
 void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                    double d0, double l_z0, witness_inference_t *out);
+
+// Decision 46 (owner 2026-12-14): one firing's observations of one zone's set. Runs witness_infer, then intersects its
+// widened interval with the earlier non-look-again observations' [prev_lo, prev_hi] (n_prev of them) and puts the offset
+// in use at the midpoint (the finite end of a half-open intersection). An empty intersection is WITNESS_INF_CONTRADICTION
+// like a single contradictory observation; a look_again observation is returned as witness_infer gives it.
+void witness_infer_firing(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
+                          const double *prev_lo, const double *prev_hi, int n_prev, double d0, double l_z0,
+                          witness_inference_t *out);
 
 // Learning target of one interval [lo, hi] (sec 4.3/7.1): l_z0 when inside it, else the midpoint of a two-sided
 // interval, the finite end of a half-open one. witness_infer's learn_target and
@@ -349,6 +357,10 @@ typedef struct {
 // Dwell elapsed in minutes: segment_elapsed_s/60 only while dwelling in the peak segment, else 0 (the counter
 // also runs during the ramp, sec 4.1).
 double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, float segment_elapsed_s);
+
+// Guard-cone offset of capping zone i: its own dT when observed, min(L_z, 0) when its set is unobserved, and for a
+// zone without a set the MEDIAN of the observed sets' offsets (decision 47; bare TC, 0, when none is observed).
+double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i);
 
 // The rule of sec 4.4, whole. Driving sets: observed this firing, or only the pinned one. Capping zones:
 // zone_ok and (relay_driving or has_set); the guard cone is forecast at the set's offset in use when observed,

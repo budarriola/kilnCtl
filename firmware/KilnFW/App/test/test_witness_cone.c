@@ -853,11 +853,14 @@ static void test_inference(void)
     witness_infer(f3, gdu, 5.0, 5.0, &o);
     TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_lo - 0.5) < 1e-6 && fabs(o.dt_hi - 11.5) < 1e-6,
                "interval is [uX - 1.5, gX + 1.5] (widened 1.5 C each side)");
-    TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 5.0, "d0 inside the interval: no change, offset in use stays d0");
+    // Decision 46 (owner 2026-12-14): the offset in use is the interval MIDPOINT, d0 inside or not: (0.5 + 11.5) / 2 = 6.
+    TEST_CHECK(o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - 6.0) < 1e-6, "d0 5 inside [0.5, 11.5]: the midpoint 6 (no d0-kept rule)");
+    witness_infer(f3, gdu, 6.0, 6.0, &o);
+    TEST_CHECK(o.action == WITNESS_ACT_NONE && o.dt_new == 6.0, "d0 at the midpoint: no change");
     witness_infer(f3, gdu, 0.4, 0.4, &o);
-    TEST_CHECK(o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - 0.5) < 1e-6, "interval wholly above d0: lengthen, LOWER end (WP2e)");
+    TEST_CHECK(o.action == WITNESS_ACT_LENGTHEN && fabs(o.dt_new - 6.0) < 1e-6, "interval above d0: lengthen to the midpoint 6");
     witness_infer(f3, gdu, 20.0, 20.0, &o);
-    TEST_CHECK(o.action == WITNESS_ACT_SHORTEN && fabs(o.dt_new - 11.5) < 1e-6, "interval wholly below d0: shorten, upper end");
+    TEST_CHECK(o.action == WITNESS_ACT_SHORTEN && fabs(o.dt_new - 6.0) < 1e-6, "interval below d0: shorten to the midpoint 6");
     witness_infer(f3, gdu, 11.5 + 1e-3, 0.0, &o);
     TEST_CHECK(o.action == WITNESS_ACT_SHORTEN, "just above the interval shortens");
     witness_infer(f3, gdu, 0.5 - 1e-3, 0.0, &o);
@@ -865,7 +868,7 @@ static void test_inference(void)
 
     // Learning target against L_z0: inside gives L_z0, otherwise the midpoint.
     witness_infer(f3, gdu, 20.0, 5.0, &o);
-    TEST_CHECK(fabs(o.learn_target - 5.0) < 1e-12, "learning target: L_z0 inside the interval");
+    TEST_CHECK(fabs(o.learn_target - 6.0) < 1e-12, "learning target: the midpoint 6 even with L_z0 5 inside the interval (decision 48)");
     witness_infer(f3, gdu, 5.0, -8.0, &o);
     TEST_CHECK(fabs(o.learn_target - 6.0) < 1e-6, "learning target: midpoint of a two-sided interval outside L_z0");
 
@@ -910,11 +913,11 @@ static void test_inference(void)
     f3[0] = fit_at(c5, 1500.0, 60.0, 1.0);
     f3[2] = fit_at(c7, 1500.0, 55.0, 0.5);
     witness_infer(f3, gdu, 0.0, 0.0, &o);
-    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new - 53.5) < 1e-6, "|dT| > 50 C: implausible (lower end 55 - 1.5)");
+    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new - 57.5) < 1e-6, "|dT| > 50 C: implausible (midpoint of [53.5, 61.5])");
     f3[0] = fit_at(c5, 1500.0, -55.0, 1.0);
     f3[2] = fit_at(c7, 1500.0, -60.0, 0.5);
     witness_infer(f3, gdu, 0.0, 0.0, &o);
-    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new + 53.5) < 1e-6, "|dT| > 50 C the other way: implausible");
+    TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && fabs(o.dt_new + 57.5) < 1e-6, "|dT| > 50 C the other way: implausible (midpoint of [-61.5, -53.5])");
     f3[0] = fit_at(c5, 1500.0, 49.0, 1.0);
     f3[2] = fit_at(c7, 1500.0, 48.0, 0.5);
     witness_infer(f3, gdu, 0.0, 0.0, &o);
@@ -938,33 +941,32 @@ static void test_inference(void)
         TEST_CHECK(o.status == WITNESS_INF_OK && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: lengthen");
         TEST_CHECK_NEAR(o.dt_lo, 8.5, 0.3, "lengthening pin: interval low end 8.5 C");
         TEST_CHECK_NEAR(o.dt_hi, 20.1, 0.3, "lengthening pin: interval high end 20.1 C");
-        // WP2e: a lengthening takes the interval's LOWER end (smallest lag, least lengthening): dT 8.5 C, not the
-        // 14.3 C midpoint. The hand values below are 1 s re-integrations at dT 8.5 C (ref_hold_min_to_f); the
-        // earlier midpoint values (14.3 C: r_need 17.5, guard cap 54.5) are the over-lengthening this avoids.
-        TEST_CHECK(o.dt_new == o.dt_lo, "lengthening pin: dT is the lower end");
-        TEST_CHECK_NEAR(o.dt_new, 8.5, 0.3, "lengthening pin: dT 8.5 C");
+        // Decision 46 (2026-12-14): the interval MIDPOINT again (14.3 C, the pre-WP2e value; exactly (lo + hi) / 2 of the
+        // computed interval). The values below are 1 s re-integrations at that dT (ref_hold_min_to_f, ref_hold_after).
+        TEST_CHECK(fabs(o.dt_new - 0.5 * (o.dt_lo + o.dt_hi)) < 1e-9, "lengthening pin: dT is the midpoint");
+        TEST_CHECK_NEAR(o.dt_new, 14.3, 0.3, "lengthening pin: dT 14.3 C");
         witness_fc_in_t in = {.seg = ramp, .n = 1, .start_c = 20.0f, .peak_idx = 0};
         const double r_need = witness_hold_min_to_f(c6, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN);
         const double r_ref = ref_hold_min_to_f(c6, o.dt_new, WITNESS_F_DOWN);
-        TEST_CHECK_NEAR(r_ref, 8.78, 0.05, "lengthening pin: 1 s re-integration at dT 8.5 C gives r_need 8.78 min");
-        TEST_CHECK_NEAR(r_need, 8.78, 0.3, "lengthening pin: r_need 8.8 min (was 17.5 at the midpoint)");
-        TEST_CHECK(ceil(r_need) == 9.0, "lengthening pin: the 0 min hold would become dwell_min 9");
+        TEST_CHECK_NEAR(r_ref, 17.35, 0.1, "lengthening pin: 1 s re-integration at the midpoint dT gives r_need 17.35 min");
+        TEST_CHECK_NEAR(r_need, r_ref, 0.3, "lengthening pin: r_need matches the 1 s re-integration");
+        TEST_CHECK(ceil(r_need) == 18.0, "lengthening pin: the 0 min hold would become dwell_min 18");
         // Decision 44 (2026-12-14): the guard cap is the guard's F at the firing cone's chart point + 0.10 (cone 7 at
-        // cone 6's 60 C/hr chart point 0.533, limit 0.633 by 1 s re-integration), not F = 1: 37.93 -> 15.23 min at
-        // dT 8.5 C, 20.0 -> 3.67 min at the bare TC.
+        // cone 6's 60 C/hr chart point 0.533, limit 0.633 by 1 s re-integration), not F = 1: 37.93 -> 25.4 min at
+        // the midpoint dT, 20.0 -> 3.67 min at the bare TC.
         const double glim = ref_guard_limit(c6, c7);
         TEST_CHECK_NEAR(glim, 0.633, 0.002, "lengthening pin: guard limit 0.633 (chart-point guard F 0.533 + 0.10)");
         TEST_CHECK_NEAR(witness_guard_limit_f(c6, c7), glim, 0.002, "lengthening pin: witness_guard_limit_f matches the 1 s reference");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, glim), 15.23, 0.5,
-                        "lengthening pin: guard cap at the set's dT 15.2 min");
-        TEST_CHECK_NEAR(ref_hold_after(c7, o.dt_new, 0, glim), 15.1, 0.15, "lengthening pin: 1 s re-integration also gives the 15.1 min guard cap");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, glim), ref_hold_after(c7, o.dt_new, 0, glim), 0.5,
+                        "lengthening pin: guard cap at the set's dT matches the 1 s re-integration");
+        TEST_CHECK_NEAR(ref_hold_after(c7, o.dt_new, 0, glim), 25.4, 0.2, "lengthening pin: 1 s re-integration gives the 25.4 min guard cap");
         TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, glim), 3.67, 0.3,
                         "lengthening pin: the same guard at the bare TC 3.7 min");
         TEST_CHECK_NEAR(ref_hold_after(c7, 0.0, 0, glim), 3.67, 0.1, "lengthening pin: 1 s re-integration bare cap 3.67 min");
-        in.peak_hold_min = 8.0f;
-        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 8 min is not enough");
-        in.peak_hold_min = 9.0f;
-        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) >= 1.0, "lengthening pin: 9 min is");
+        in.peak_hold_min = 17.0f;
+        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 17 min is not enough");
+        in.peak_hold_min = 18.0f;
+        TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) >= 1.0, "lengthening pin: 18 min is");
 
         // 0 min hold variant. Derivation: the observation moment is the end of the 60 C/hr ramp whatever the
         // scheduled hold, so F5/F6/F7 (4.907, 1.034, 0.552), the widened interval [8.5, 20.1], dT 8.5 C (lower
@@ -978,9 +980,11 @@ static void test_inference(void)
         ia.peak_hold_min = 5.0f;
         TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down within 5 min");
         ia.peak_hold_min = 10.0f;
-        TEST_CHECK_NEAR(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia), 527.0, 25.0, "0 min variant: down 8.8 min into a 10 min hold");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, b.f[c6], b.s[c6], o.dt_new, &ia, WITNESS_F_DOWN), 8.78, 0.3,
-                        "0 min variant: r_need from the observation state is the same 8.8 min");
+        TEST_CHECK(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia) == -1.0, "0 min variant: not down within a 10 min hold");
+        ia.peak_hold_min = 20.0f;
+        TEST_CHECK_NEAR(witness_down_in(c6, b.f[c6], b.s[c6], o.dt_new, &ia), 1041.0, 25.0, "0 min variant: down 17.35 min into a 20 min hold");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c6, b.f[c6], b.s[c6], o.dt_new, &ia, WITNESS_F_DOWN), r_ref,
+                        0.3, "0 min variant: r_need from the observation state is the same 17.35 min");
     }
 
     // WP2e C4: an all-Upright observation gives only a lower bound: look again, no correction, no learning.
@@ -1022,10 +1026,23 @@ static void test_inference(void)
         TEST_CHECK(o.status == WITNESS_INF_OK && o.action == WITNESS_ACT_SHORTEN, "shortening pin: shorten");
         TEST_CHECK_NEAR(o.dt_lo, -6.09, 0.2, "shortening pin: interval low end -6.09 C");
         TEST_CHECK_NEAR(o.dt_hi, -4.65, 0.2, "shortening pin: interval high end -4.65 C");
-        TEST_CHECK(o.dt_new == o.dt_hi, "shortening pin: dT is the upper end");
+        TEST_CHECK(fabs(o.dt_new - 0.5 * (o.dt_lo + o.dt_hi)) < 1e-9, "shortening pin: dT is the midpoint");
+        TEST_CHECK_NEAR(o.dt_new, -5.37, 0.2, "shortening pin: dT -5.37 C");
         witness_fc_in_t in = {.seg = ramp, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 30.0f};
         const double r_need = witness_hold_min_to_f(c6, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN);
-        TEST_CHECK_NEAR(r_need, 1.54, 0.2, "shortening pin: r_need 1.54 min of the 30 min hold");
+        {
+            // 1 s re-integration: the ramp read at dT (cones ahead by 5.37 C), then the hold at 1215 + 5.37 until F6 = 1.
+            heatwork_state_t r;
+            heatwork_reset(&r);
+            ref_run(&r, to_peak, 1, 20.0f, o.dt_new);
+            double ref = -1.0;
+            for (int k = 0; k < 3600; k++) {
+                if (r.f[c6] >= 1.0) { ref = k / 60.0; break; }
+                heatwork_accumulate(&r, (float)(1215.0 - o.dt_new), true, 1.0f, true);
+            }
+            TEST_CHECK_NEAR(ref, 0.79, 0.1, "shortening pin: 1 s re-integration at the midpoint dT gives r_need 0.79 min");
+            TEST_CHECK_NEAR(r_need, ref, 0.2, "shortening pin: r_need matches the 1 s re-integration");
+        }
         TEST_CHECK(r_need < 30.0, "shortening pin: well under the scheduled hold");
     }
 }
@@ -1165,6 +1182,136 @@ static void test_refusals(void)
                    witness_refusal_http(WITNESS_REF_ORDER) == 400 && witness_refusal_http(WITNESS_REF_CONTRADICTION) == 400 &&
                    witness_refusal_http(WITNESS_REF_IMPLAUSIBLE) == 400 && witness_refusal_http(WITNESS_REF_NONE) == 0,
                "refusal HTTP statuses");
+}
+
+// Minutes of hold at `hold_c` after a ramp read at dT `ramp_dt` until the guard cone's F reaches `f_target`
+// (1 s re-integration): the cap of a zone whose guard state came from that ramp and whose offset applies to the hold only.
+static double ref_cap_after_ramp(int cone, double ramp_dt, double hold_c, double f_target)
+{
+    heatwork_state_t r;
+    heatwork_reset(&r);
+    const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+    ref_run(&r, ramp, 1, 20.0f, ramp_dt);
+    for (int k = 0; k < 3 * 3600; k++) {
+        if (r.f[cone] >= f_target) return k / 60.0;
+        heatwork_accumulate(&r, (float)hold_c, true, 1.0f, true);
+    }
+    return -1.0;
+}
+
+// Decisions 46-51 (owner 2026-12-14).
+static void test_wp2g(void)
+{
+    const int c5 = widx("5"), c6 = widx("6"), c7 = widx("7");
+    const witness_state_t gdu[3] = {WITNESS_DOWN, WITNESS_HALF, WITNESS_UPRIGHT};
+    witness_inference_t o;
+    witness_cone_fit_t f[3];
+
+    // Decision 46: one firing's observations intersect. Hand intervals (gX + 1.5 upper, uX - 1.5 lower):
+    // obs 1 [0.5, 11.5], obs 2 [3.5, 15.5], obs 3 [2.5, 10.5].
+    f[0] = fit_at(c5, 1500.0, 14.0, 1.0); f[1] = fit_none(c6); f[2] = fit_at(c7, 1500.0, 5.0, 0.5);
+    const double plo[1] = {0.5}, phi[1] = {11.5};
+    witness_infer_firing(f, gdu, plo, phi, 1, 0.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_lo - 3.5) < 1e-6 && fabs(o.dt_hi - 11.5) < 1e-6 && fabs(o.dt_new - 7.5) < 1e-6 &&
+                   o.action == WITNESS_ACT_LENGTHEN,
+               "firing intersection of 2 observations [0.5,11.5] and [3.5,15.5]: [3.5, 11.5], midpoint 7.5");
+    TEST_CHECK(fabs(o.learn_target - 7.5) < 1e-6, "firing intersection: learning target is the intersection midpoint");
+    f[0] = fit_at(c5, 1500.0, 9.0, 1.0); f[2] = fit_at(c7, 1500.0, 4.0, 0.5);
+    const double plo2[2] = {0.5, 3.5}, phi2[2] = {11.5, 15.5};
+    witness_infer_firing(f, gdu, plo2, phi2, 2, 0.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_lo - 3.5) < 1e-6 && fabs(o.dt_hi - 10.5) < 1e-6 && fabs(o.dt_new - 7.0) < 1e-6,
+               "firing intersection of 3 observations: [3.5, 10.5], midpoint 7");
+    f[0] = fit_at(c5, 1500.0, 20.0, 1.0); f[2] = fit_at(c7, 1500.0, 15.0, 0.5); // [13.5, 21.5]: disjoint from [0.5, 11.5]
+    witness_infer_firing(f, gdu, plo, phi, 1, 0.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_CONTRADICTION, "firing intersection empty: contradiction");
+    witness_infer_firing(f, gdu, plo, phi, 0, 5.0, 0.0, &o);
+    TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_new - 17.5) < 1e-6, "firing with no earlier observation = single interval midpoint 17.5");
+    {   // touching once widened (3 C apart) still meets
+        const double tlo[1] = {0.5}, thi[1] = {11.5};
+        f[0] = fit_at(c5, 1500.0, 20.0, 1.0); f[2] = fit_at(c7, 1500.0, 13.0, 0.5); // [11.5, 21.5]
+        witness_infer_firing(f, gdu, tlo, thi, 1, 0.0, 0.0, &o);
+        TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_new - 11.5) < 1e-6, "firing intersection touching at one point: that point");
+    }
+
+    // Decision 50 (P1): an all-Upright interval wholly beyond 50 C is implausible, not look-again.
+    {
+        const witness_state_t up[3] = {WITNESS_UPRIGHT, WITNESS_UPRIGHT, WITNESS_UPRIGHT};
+        witness_cone_fit_t g[3] = {fit_at(c5, 1500.0, 60.0, 0.5), fit_none(c6), fit_none(c7)};
+        witness_infer(g, up, 0.0, 0.0, &o);
+        TEST_CHECK(o.status == WITNESS_INF_IMPLAUSIBLE && !o.look_again, "P1: all Upright with lower bound 58.5 C: implausible");
+        g[0] = fit_at(c5, 1500.0, 40.0, 0.5);
+        witness_infer(g, up, 0.0, 0.0, &o);
+        TEST_CHECK(o.status == WITNESS_INF_OK && o.look_again, "P1: all Upright with lower bound 38.5 C: still look again");
+        g[0] = fit_at(c5, 1500.0, 51.5, 0.5); // lower bound exactly 50.0 is not beyond it
+        witness_infer(g, up, 0.0, 0.0, &o);
+        TEST_CHECK(o.status == WITNESS_INF_OK && o.look_again, "P1: lower bound 50 C is not beyond the limit");
+    }
+
+    // Decision 47: median cap dT of a setless zone over 1, 2, 3 observed sets (hand values).
+    {
+        witness_zone_in_t z[5];
+        memset(z, 0, sizeof(z));
+        for (int i = 0; i < 5; i++) { z[i].zone = i; z[i].zone_ok = true; }
+        z[0].has_set = z[0].observed = true; z[0].dt_in_use = 8.0;
+        z[1].has_set = z[1].observed = true; z[1].dt_in_use = 20.0;
+        z[2].has_set = z[2].observed = true; z[2].dt_in_use = 11.0;
+        const witness_zone_in_t one[2] = {z[0], z[4]};
+        TEST_CHECK(witness_zone_cap_dt(one, 2, 1) == 8.0, "median of one observed set: its value 8");
+        const witness_zone_in_t two[3] = {z[0], z[1], z[4]};
+        TEST_CHECK(fabs(witness_zone_cap_dt(two, 3, 2) - 14.0) < 1e-12, "median of two observed sets (8, 20): 14");
+        const witness_zone_in_t three[4] = {z[0], z[1], z[2], z[4]};
+        TEST_CHECK(witness_zone_cap_dt(three, 4, 3) == 11.0, "median of three observed sets (8, 20, 11): 11");
+        witness_zone_in_t un = z[3];
+        un.has_set = true; un.observed = false; un.l_z = -4.0; un.dt_in_use = 99.0;
+        const witness_zone_in_t mix[4] = {z[0], z[1], un, z[4]};
+        TEST_CHECK(fabs(witness_zone_cap_dt(mix, 4, 3) - 14.0) < 1e-12, "an unobserved set does not count toward the median");
+        TEST_CHECK(witness_zone_cap_dt(mix, 4, 2) == -4.0, "an unobserved set itself keeps min(L_z, 0)");
+        TEST_CHECK(witness_zone_cap_dt(mix, 4, 0) == 8.0, "an observed set keeps its own dT");
+    }
+
+    // Decision 49: a re-observation withdraws witness-added minutes down to max(scheduled hold, cap).
+    {
+        wp2a_fix_t x;
+        fix_init(&x);
+        witness_hold_out_t ho;
+        witness_zone_in_t z[2];
+        witness_solve_in_t s;
+        // Zone 0 observed at dT 25 (own guard cap 53.0 min, r_need 39.9). Hold 10 scheduled + 30 added = dwell 40,
+        // but the guard cap of zone 1 (setless, guard read 12 C ahead, median offset 25 -> 13 C behind) now binds.
+        heatwork_state_t ah;
+        heatwork_reset(&ah);
+        const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+        ref_run(&ah, ramp, 1, 20.0f, -12.0);
+        z[0] = set_zone(&x, 0, true, 25.0);
+        z[1] = set_zone(&x, 1, false, 0.0);
+        z[1].has_set = false;
+        z[1].f_guard = ah.f[x.c7];
+        z[1].s_guard = ah.s[x.c7];
+        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0, x.glim);
+        TEST_CHECK(capref > 13.0 && capref < 39.0, "withdraw fixture: the cap (between the scheduled 10 and the dwell 40)");
+        s = solve_in(&x, z, 2, 40);
+        s.headroom_min = 120 - 30; // 30 min added so far: scheduled hold 10
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.changed && ho.action == WITNESS_ACT_SHORTEN && ho.limited_by == WITNESS_LIM_GUARD_CAP &&
+                       ho.new_dwell_min >= (int)floor(capref) - 1 && ho.new_dwell_min <= (int)floor(capref) + 1,
+                   "withdraw: 40 min dwell (10 scheduled + 30 added) goes back to the cap");
+        // A cap below the scheduled hold stops at the scheduled hold.
+        s = solve_in(&x, z, 2, 40);
+        s.headroom_min = 120 - 30;
+        z[1].f_guard = x.bfar.f[x.c7]; z[1].s_guard = x.bfar.s[x.c7]; // far behind: no tight cap; use ahead variant below
+        heatwork_state_t hot;
+        heatwork_reset(&hot);
+        ref_run(&hot, ramp, 1, 20.0f, -40.0); // 40 C ahead: even with the 25 C median it is 15 C ahead: cap < 10 min
+        z[1].f_guard = hot.f[x.c7]; z[1].s_guard = hot.s[x.c7];
+        TEST_CHECK(ref_cap_after_ramp(x.c7, -15.0, 1222.0 - 25.0, x.glim) < 10.0, "withdraw fixture: the cap is below the scheduled hold of 10");
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.changed && ho.new_dwell_min == 10 && ho.action == WITNESS_ACT_SHORTEN,
+                   "withdraw: floors at the scheduled hold (10), never below");
+        // Nothing added: the cap never cuts the scheduled hold (stays 40).
+        s = solve_in(&x, z, 2, 40);
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "no added minutes: nothing to withdraw, hold stays");
+    }
 }
 
 static void test_hold_solve(void)
@@ -1311,20 +1458,42 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && o.nothing_to_correct && !o.changed, "B2: dwelling in the peak segment itself: nothing to correct");
 
-    // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard read 12 C behind: cap 13.22 min).
+    // Guard cap from another zone (zone 1: no set, relay-driving). Decision 47 (2026-12-14): it is forecast at the MEDIAN
+    // of the observed sets' offsets (zone 0's 25 C), not the bare TC. The guard read 12 C ahead of the TC reading
+    // (ramp at dT -12) plus the 25 C median offset is a state 13 C behind the schedule holding at 1222 - 25 C: 1 s re-integration cap.
     z[0] = set_zone(&x, 0, true, 25.0);
     z[1] = set_zone(&x, 1, false, 0.0);
     z[1].has_set = false;
-    z[1].f_guard = x.b8.f[x.c7];
-    z[1].s_guard = x.b8.s[x.c7];
-    s = solve_in(&x, z, 2, 9);
-    witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min == 13 && o.r_cap_zone == 1,
-               "guard cap: zone 1's bare guard caps the lengthening at floor(13.22) = 13, not ceil 14 (need 39.9)");
-    TEST_CHECK(o.r_need > o.r_cap && o.r_need_zone == 0, "guard cap: r_need exceeds the cap (both zones named)");
-    s = solve_in(&x, z, 2, 20);
-    witness_hold_solve(&s, &o);
-    TEST_CHECK(!o.changed && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap never cuts the hold: stays at 20, not 13");
+    {
+        heatwork_state_t ah;
+        heatwork_reset(&ah);
+        const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+        ref_run(&ah, ramp, 1, 20.0f, -12.0);
+        z[1].f_guard = ah.f[x.c7];
+        z[1].s_guard = ah.s[x.c7];
+        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0, x.glim);
+        s = solve_in(&x, z, 2, 9);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_cap_zone == 1 && o.new_dwell_min >= (int)floor(capref) - 1 &&
+                       o.new_dwell_min <= (int)floor(capref) + 1 && o.new_dwell_min > 9,
+                   "guard cap: a setless zone caps at the median offset (25 C, one observed set), not the bare TC");
+        TEST_CHECK(o.r_need > o.r_cap && o.r_need_zone == 0, "guard cap: r_need exceeds the cap (both zones named)");
+        // Mutation anchor: at the bare TC the same guard (12 C ahead) is capped far lower (decision 47 removed this).
+        const double bare = ref_cap_after_ramp(x.c7, -12.0, 1222.0, x.glim);
+        TEST_CHECK(bare < capref - 5.0, "guard cap: the bare-TC cap would be much tighter than the median-offset cap");
+        // No observed set: bare TC again (zone 0 unobserved is a driver-less case, so give it an own observed twin: none).
+        z[0].observed = false;
+        z[0].l_z = 0.0;
+        TEST_CHECK(witness_zone_cap_dt(z, 2, 1) == 0.0, "median cap dt: no observed set -> bare TC (0)");
+        z[0].observed = true;
+        s = solve_in(&x, z, 2, 20);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.changed && o.new_dwell_min >= (int)floor(capref) - 1 && o.new_dwell_min <= (int)floor(capref) + 1,
+                   "cap: the hold of 20 is below the cap and still lengthens to it");
+        s = solve_in(&x, z, 2, 30);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.new_dwell_min >= 30 && o.limited_by != WITNESS_LIM_ELAPSED, "cap never cuts the scheduled hold");
+    }
     // observed zone alone: capped at its own dT (53.0), not at the bare TC (3.7): need 39.9 -> 40
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
@@ -1583,5 +1752,6 @@ void run_test_witness_cone(void)
     test_inference();
     test_refusals();
     test_hold_solve();
+    test_wp2g();
     test_diff_check();
 }

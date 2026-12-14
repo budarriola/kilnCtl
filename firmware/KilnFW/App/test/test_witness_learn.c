@@ -59,6 +59,18 @@ void run_test_witness_learn(void)
     o = run(0.0f, 3.0f, 9.0f, false, false, false, 1);
     TEST_CHECK(!o.changed, "repeat apply is a no-op");
 
+    // Decision 48: the midpoint target is still soft-step bounded. [10, 20] and [-5, 12] intersect in [10, 12]: 11.
+    {
+        const double lo2[2] = {10.0, -5.0}, hi2[2] = {20.0, 12.0};
+        const float d = (float)witness_learn_target_from_intervals(lo2, hi2, 2, 0.0);
+        TEST_CHECK_NEAR(d, 11.0f, 1e-4, "decision 48: learning target 11 (intersection midpoint)");
+        o = run(0, 0, d, false, false, true, 0);
+        TEST_CHECK_NEAR(o.l_new, 3.0f, 1e-4, "decision 48: midpoint 11 is soft-step limited to 3 C");
+        TEST_CHECK(o.exceeds_soft, "decision 48: the soft step asks for the confirm");
+        o = run(0, 0, d, false, true, true, 0);
+        TEST_CHECK_NEAR(o.l_new, 11.0f, 1e-4, "decision 48: learn_big takes the midpoint 11");
+    }
+
     o = run(0, 0, 0.0f, false, false, true, 0);
     TEST_CHECK(!o.changed && o.n_new == 1, "D equal to L: no change");
 
@@ -102,7 +114,8 @@ void run_test_witness_learn(void)
         double lo[3], hi[3];
         lo[0] = 10.0; hi[0] = 20.0;
         TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 0.0), 15.0, 1e-12, "C6: one interval [10, 20], L_z0 0: the midpoint 15");
-        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 12.0), 12.0, 1e-12, "C6: one interval containing L_z0: L_z0");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 17.0), 15.0, 1e-12, "decision 48: L_z0 17 inside [10, 20] still gets the midpoint 15");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 12.0), 15.0, 1e-12, "decision 48: one interval containing L_z0 12: the midpoint 15 (was L_z0)");
         TEST_CHECK_NEAR(witness_learn_target_interval(10.0, 20.0, 0.0), 15.0, 1e-12, "C6: the single-interval rule is the 4.3 rule");
         lo[0] = 10.0; hi[0] = INF;
         TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 1, 0.0), 10.0, 1e-12, "C6: half-open [10, inf): the finite end");
@@ -113,8 +126,8 @@ void run_test_witness_learn(void)
         lo[1] = -5.0; hi[1] = 12.0;
         TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 11.0, 1e-12,
                         "C6: intersection [10, 12] excludes L_z0 0 though the latest interval contains it: D 11, not reset to L_z0");
-        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo + 1, hi + 1, 1, 0.0), 0.0, 1e-12,
-                        "C6: control: the latest interval alone would give L_z0 0 (the old behaviour)");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo + 1, hi + 1, 1, 0.0), 3.5, 1e-12,
+                        "C6: control: the latest interval alone [-5, 12] gives its midpoint 3.5 (not the intersection's 11)");
         // Empty intersection: the latest interval decides.
         lo[1] = -5.0; hi[1] = 5.0;
         TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 0.0, 1e-12, "C6: empty intersection: the latest interval [-5, 5] holds L_z0 0");
@@ -122,7 +135,7 @@ void run_test_witness_learn(void)
         // Intersection inside L_z0: L_z0. Open ends: [10, inf) and (-inf, 12] meet in [10, 12].
         lo[0] = -2.0; hi[0] = 20.0;
         lo[1] = -5.0; hi[1] = 12.0;
-        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 0.0, 1e-12, "C6: intersection [-2, 12] holds L_z0: L_z0");
+        TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 5.0, 1e-12, "decision 48: intersection [-2, 12] holds L_z0 0: the midpoint 5");
         lo[0] = 10.0; hi[0] = INF;
         lo[1] = -INF; hi[1] = 12.0;
         TEST_CHECK_NEAR(witness_learn_target_from_intervals(lo, hi, 2, 0.0), 11.0, 1e-12, "C6: half-open pair meets in [10, 12]: 11");

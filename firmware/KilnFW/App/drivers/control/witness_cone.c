@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cone_table.h"
@@ -458,12 +459,22 @@ static bool dt_at_f(const witness_cone_fit_t *c, double f_th, double *dt)
 
 static const double K_STATE_LO[4] = {0.0, WITNESS_F_STARTING, WITNESS_F_HALF, WITNESS_F_DOWN};
 
-double witness_learn_target_interval(double lo, double hi, double l_z0)
+// Decision 46/48 (owner 2026-12-14): the midpoint of a two-sided interval (the edge rule is gone). A half-open interval
+// has no midpoint and keeps the least-correction rule: `keep` (d0 or L_z0) when inside it, else the finite end. Shared by
+// the offset in use and the learning target.
+static double interval_point(double lo, double hi, double keep)
 {
-    if (l_z0 >= lo && l_z0 <= hi) return l_z0;
     if (isfinite(lo) && isfinite(hi)) return 0.5 * (lo + hi);
+    if (keep >= lo && keep <= hi) return keep;
     return isfinite(lo) ? lo : hi;
 }
+
+double witness_learn_target_interval(double lo, double hi, double l_z0)
+{
+    return interval_point(lo, hi, l_z0);
+}
+
+static void apply_point(witness_inference_t *out, double d0);
 
 void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                    double d0, double l_z0, witness_inference_t *out)
@@ -521,6 +532,12 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
     out->learn_target = witness_learn_target_interval(lo, hi, l_z0);
     out->status = WITNESS_INF_OK;
     if (states[0] == WITNESS_UPRIGHT && states[1] == WITNESS_UPRIGHT && states[2] == WITNESS_UPRIGHT) {
+        if (lo > (double)WITNESS_DT_HARD_C) { // WP2g P1 (decision 50): wholly beyond the plausibility limit, refused before look-again
+            out->status = WITNESS_INF_IMPLAUSIBLE;
+            out->action = WITNESS_ACT_LENGTHEN;
+            out->dt_new = lo;
+            return;
+        }
         // C4: all Upright gives only a lower bound: look again nearer the top, no correction, no learning.
         out->look_again = true;
         out->action = WITNESS_ACT_NONE;
@@ -528,17 +545,52 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
         out->learn_target = NAN; // M2: never learn from it (witness_learn_step treats a NaN D as no change); not recorded for the C6 intersection
         return;
     }
-    if (d0 >= lo && d0 <= hi) {
+    apply_point(out, d0);
+}
+
+// Decision 46: the offset in use is the midpoint of the (intersected) interval, replacing the edge rule.
+static void apply_point(witness_inference_t *out, double d0)
+{
+    out->dt_new = interval_point(out->dt_lo, out->dt_hi, d0);
+    if (fabs(out->dt_new - d0) < 1e-9) {
         out->action = WITNESS_ACT_NONE;
         out->dt_new = d0;
-    } else if (lo > d0) {
-        out->action = WITNESS_ACT_LENGTHEN;
-        out->dt_new = lo; // WP2e: the interval's LOWER end, the smallest lag, the least lengthening (under-fire side)
     } else {
-        out->action = WITNESS_ACT_SHORTEN;
-        out->dt_new = hi;
+        out->action = out->dt_new > d0 ? WITNESS_ACT_LENGTHEN : WITNESS_ACT_SHORTEN;
     }
     if (!(fabs(out->dt_new) <= (double)WITNESS_DT_HARD_C)) out->status = WITNESS_INF_IMPLAUSIBLE;
+}
+
+void witness_infer_firing(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
+                          const double *prev_lo, const double *prev_hi, int n_prev, double d0, double l_z0,
+                          witness_inference_t *out)
+{
+    witness_infer(fit, states, d0, l_z0, out);
+    if (!out || out->status != WITNESS_INF_OK || out->look_again || n_prev <= 0) return;
+    if (!prev_lo || !prev_hi) {
+        out->status = WITNESS_INF_BAD_INPUT;
+        return;
+    }
+    double lo = out->dt_lo, hi = out->dt_hi;
+    for (int i = 0; i < n_prev; i++) {
+        if (isnan(prev_lo[i]) || isnan(prev_hi[i]) || prev_lo[i] > prev_hi[i]) {
+            out->status = WITNESS_INF_BAD_INPUT;
+            return;
+        }
+        if (prev_lo[i] > lo) lo = prev_lo[i];
+        if (prev_hi[i] < hi) hi = prev_hi[i];
+    }
+    out->dt_lo = lo;
+    out->dt_hi = hi;
+    if (lo > hi + 1e-9) { // the observations of one firing contradict each other
+        out->status = WITNESS_INF_CONTRADICTION;
+        return;
+    }
+    if (lo > hi) lo = hi = 0.5 * (lo + hi);
+    out->dt_lo = lo;
+    out->dt_hi = hi;
+    out->learn_target = witness_learn_target_interval(lo, hi, l_z0);
+    apply_point(out, d0);
 }
 
 // ---- WP2a: refusals (sec 4.2) ----
@@ -627,11 +679,25 @@ static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
 
 // Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is
 // unobserved (the learned offset never loosens a cap), 0 (bare TC) with no set. Pinning never relaxes a cap.
-static double cap_dt(const witness_zone_in_t *z)
+static int cmp_dbl(const void *a, const void *b)
 {
+    const double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i)
+{
+    const witness_zone_in_t *z = &zones[i];
     if (z->has_set && z->observed) return z->dt_in_use;
     if (z->has_set) return z->l_z < 0.0 ? z->l_z : 0.0;
-    return 0.0;
+    // Decision 47: a zone without a set uses the median of the observed sets' offsets (lag); none observed: bare TC.
+    double v[32];
+    int m = 0;
+    for (int k = 0; k < n && m < 32; k++)
+        if (zones[k].has_set && zones[k].observed && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = zones[k].dt_in_use;
+    if (m == 0) return 0.0;
+    qsort(v, (size_t)m, sizeof(v[0]), cmp_dbl);
+    return (m & 1) ? v[m / 2] : 0.5 * (v[m / 2 - 1] + v[m / 2]);
 }
 
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
@@ -699,7 +765,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         witness_fc_in_t fcg = *z->fc;
         fcg.stalled_peak = false; // C5: the guard cap never uses the stalled temperature
         if (isnan(glim)) return;
-        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), &fcg, glim);
+        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt(in->zones, in->n_zones, i), &fcg, glim);
         if (isnan(r)) return;
         if (r < r_cap) {
             r_cap = r;
@@ -712,7 +778,21 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     double r = r_now;
     witness_limited_by_t by = WITNESS_LIM_NONE;
     witness_action_t act = WITNESS_ACT_NONE;
-    if (r_need > r_now) {
+    // Decision 49: a re-observation whose guard cap now binds (below the hold the firing has) withdraws witness-added
+    // minutes: new dwell = max(scheduled hold, min(current dwell, cap)). The scheduled hold is the current one less
+    // the minutes added so far (WITNESS_FIRING_ADD_MAX_MIN less the headroom).
+    const int added_so_far = imax(0, WITNESS_FIRING_ADD_MAX_MIN - imax(0, in->headroom_min));
+    int withdraw_n = -1;
+    if (added_so_far > 0 && isfinite(r_cap) && r_cap < r_now && r_need > r_cap) {
+        const int capn = (int)floor(elapsed + r_cap + 1e-9);
+        const int w = imax(old - added_so_far, imin(old, capn));
+        if (w < old) withdraw_n = w;
+    }
+    if (withdraw_n >= 0) {
+        act = WITNESS_ACT_SHORTEN;
+        r = (double)withdraw_n - elapsed;
+        by = WITNESS_LIM_GUARD_CAP;
+    } else if (r_need > r_now) {
         // Lengthening: the cap limits added time only, never the scheduled hold.
         act = WITNESS_ACT_LENGTHEN;
         r = r_need;
@@ -754,6 +834,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     const int el_ceil = (int)ceil(elapsed);
     double x = ceil(elapsed + r);
     int n = x > 1.0e6 ? 1000000 : (int)x;
+    if (withdraw_n >= 0) n = withdraw_n;
     int hi = imin(old + WITNESS_CORR_MAX_MIN, WITNESS_DWELL_MAX_MIN);
     int hi_head = old + WITNESS_CORR_MAX_MIN; // lengthening: the firing headroom bounds the integer too
     if (act == WITNESS_ACT_LENGTHEN) {

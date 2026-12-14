@@ -280,14 +280,14 @@ Unanchored sets after a hot start are not a refusal: the apply anchors (sec 3.6)
 
 Each observed state is an F interval (sec 3.2), mapped through `F_c(dT)` to a dT interval, widened by
 1.5 C on both sides, then the three are intersected (empty, i.e. more than 3 C apart: refused as
-contradictory). Then, against the set's **offset in use** `d0` (its latest dT this firing, else the
-zone's learned offset `L_z`):
-- `d0` inside the interval: **no change**, the offset in use stays `d0` (record only);
-- interval wholly above `d0` (cones further behind): **lengthen**, new dT = the interval's **lower**
-  end, the smallest lag the cones allow and so the least lengthening (the under-fire side; it mirrors
-  the upper-end rule for shortening; WP2e 37);
-- interval wholly below `d0` (cones further ahead): **shorten**, new dT = the interval's upper end,
-  the least-ahead reading the cones allow (a hold cut too short cannot be put back).
+contradictory). Decision 46 (owner 2026-12-14): the widened intervals of **all of this firing's non-look-again
+observations** of the set (`witness_infer_firing`) are intersected (empty: contradiction, refused like a single
+contradictory observation) and the new dT is the **midpoint** of the intersection. This replaces the edge rule
+(keep `d0` if inside, else the nearest edge, WP2e 37), which biased 6-11 C toward "no change". Against the
+offset in use `d0`: a midpoint above it lengthens, below it shortens, equal changes nothing. A half-open
+intersection has no midpoint and keeps the least-correction rule (`d0` when inside, else the finite end)
+(**pending coordinator**: the spec says only "midpoint"). An all-Upright interval wholly beyond 50 C is
+`implausible` before the look-again answer (decision 50).
 
 The new dT becomes the set's offset in use. dT is always the **total** offset from the raw TC
 estimate (it absorbs centre lag, TC calibration and model error), so the learned offset is never
@@ -300,8 +300,8 @@ stays), no learning, `look_again` set in the inference result and `WITNESS_NOTE_
 
 **Learning target `D`** (sec 7.1) is taken against `L_z0` from the **intersection of this firing's
 widened intervals for the zone** (one per observation); when that is empty, from the latest
-observation's interval. Per interval: `L_z0` inside gives `D = L_z0`; otherwise the midpoint of a
-two-sided interval, the finite end of a half-open one (one interval gives exactly that result).
+observation's interval. Decision 48: `D` is the midpoint of the intersection even when `L_z0` is inside it (a
+half-open one: `L_z0` when inside, else the finite end); the soft step and hard limit of 7.1 still bound the step.
 
 **Ramp versus hold.** Centre lag is largest late in the ramp, so a ramp-time dT overstates the hold
 offset (extensions long, shortenings short). The 100 C gate, the caps and re-observation bound it;
@@ -351,6 +351,11 @@ side, WP3 stops and reports (sec 10).
     serves every use below. 1 s re-integration: 0.633 for firing cone 6 / guard 7 (guard F 0.533 at the chart point), 0.745
     for cone 7, 0.845 / 0.861 for cones 1 / 2; the range over cones 018 to 13 is 0.13 (cone 06) to 0.86 (cone 2). Room for
     extra hold is the tightest for cones 1/2, 012, 8, 10, 11 and 6 (3-5 min) and the largest for the cones 06 to 04 (13-31 min). The guard cone state "Down" (F >= 1, sec 3.2) and eligibility (decision 18) are unchanged;
+  - Decision 47: a capping zone **without a set** uses the **median** of the observed sets' offsets (zones ok;
+    two sets: their mean, **pending coordinator**) as its guard-cone dT, not the bare TC; none observed: bare TC. Hold solve and trim guard paths.
+  - Decision 49: when `r_cap` is below the hold the firing has and `r_need` is above it, a re-observation may **withdraw
+    witness-added minutes**: new dwell = max(scheduled hold, min(current dwell, cap)); the scheduled hold is the
+    current dwell less the minutes added so far (120 less the headroom); never below it;
   - lengthening (`r_need > r_now`): `r = min(r_need, max(r_cap, r_now), r_now + 60, r_now +
     headroom)`; the cap limits added time only, it never cuts the scheduled hold;
   - shortening (`r_need < r_now`): only when every driving set is ahead (its own smallest `r` is
@@ -668,7 +673,7 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
   changes without an observation and a confirm.**
 - **Update, one step per zone per firing:** on every confirmed non-anchoring apply that observed the
   zone, `L_z = L_z0 + clamp(D - L_z0)`, with `D` the learning target of the latest observation
-  (sec 4.3) and `L_z0` the value at run start; `D` comes from the intersection of this firing's widened
+  (sec 4.3) and `L_z0` the value at run start; `D` (the midpoint, decision 48) comes from the intersection of this firing's widened
   intervals for the zone, else the latest one (`witness_learn_target_from_intervals`, WP2e 42). **WP7/WP9
   caller note:** the record keeps every observation's widened `[dt_lo, dt_hi]` per zone for the firing
   (cleared at run start) and passes them all; an all-Upright (`look_again`) observation is neither recorded here nor applied: its learning target is NaN, so `witness_learn_step` changes nothing (a caller that fed `L_z0` would undo an earlier step of this firing and loosen an unobserved set's cap). So repeated identical applies (two browsers) cannot
@@ -1035,6 +1040,10 @@ Owner decisions 2026-12-14 (WP2f):
 44. (owner 2026-12-14) Guard cap at the chart-point guard F + 0.10: a lengthening stops where the guard cone's forecast F_end reaches `F_guard_chart + 0.10` (sec 4.4), not F = 1; the same limit in the guard checks (the "already at the limit and not worse" baseline), the neighbour-rise cap and C7. Guard cone states and eligibility keep F = 1. One helper: `witness_guard_limit_f`.
 44a. (technical reading of 44, coordinator 2026-12-14) The guard limit uses a FIXED 60 C/hr chart reference, independent of the profile and zone, and is capped at F = 1: `min(1, guard F at the firing cone's chart point + 0.10)`. Reason: the per-cone kinetics fits extrapolate outside 15-150 C/hr, where F_guard + 0.10 would exceed 1 (cone 3 1.08 at 500 C/hr, cone 1 1.09 at 5-10 C/hr) and loosen the cap. Computed once per cone set.
 45. (owner 2026-12-14) Half cones are never the firing cone (3.4); a half cone that is the forecast-closest match yields the nearest whole cone. Guide and guard still skip them.
+
+46. (owner 2026-12-14, D1) Offset inference: intersect the widened intervals of all of the firing's non-look-again observations of a set, take the midpoint; replaces the edge rule (37). Empty intersection is a contradiction. 47. (owner 2026-12-14, D2) Setless zones cap at the median of the observed sets' offsets (none: bare TC). 48. (owner 2026-12-14, D3) Learning target is the midpoint of the intersection, still soft-step and hard-limit bounded. 49. (owner 2026-12-14, D4) A re-observation may withdraw witness-added minutes: new dwell = max(scheduled hold, min(current dwell, new cap)).
+
+WP2g technical readings (2026-12-14): 50. An all-Upright observation whose interval lies wholly beyond 50 C is refused as implausible before the look-again return. 51. In `witness_trim.c` `hold_meets`, a shortfall under the 3 min deadband counts as meeting (no +10 C Trim + hold for a 1.3 min shortfall). Open design choices, **pending coordinator**: half-open interval keeps least-correction; an even median is the mean of the two middle values; the median counts only observed, ok-zone sets; the scheduled hold for decision 49 is derived from the headroom (no new input).
 
 Former open question, now decided as decision 15:
 
