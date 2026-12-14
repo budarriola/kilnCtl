@@ -823,6 +823,8 @@ static void test_ground_truth(void)
     TEST_CHECK(lin.g_sec[0][0] > 0.0f && lin.g_sec[0][0] > lin.g_inc[0][0] * 0.9f, "secant gain is at least about the incremental gain under radiation");
 }
 
+static int near_rel(float a, float b, float rel) { return fabsf(a - b) <= rel * fabsf(b); }
+
 static const char *k_big_names[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_weak", "big_coupling_medium",
     "big_coupling_strong", "big_coupling_vstrong", "big_underpowered_top", "big_uneven_power70",
     "big_top_loss_x1p5", "big_dead_time_x3", "big_load_1x", "big_load_1p5x", "big_load_3x"};
@@ -1107,7 +1109,6 @@ static sim_kiln_cfg_t reference_medium(void)
     return c;
 }
 
-static int near_rel(float a, float b, float rel) { return fabsf(a - b) <= rel * fabsf(b); }
 
 static void test_frequency_truth(void)
 {
@@ -1267,6 +1268,14 @@ static void test_presets(void)
         double tk = eh[0] + 273.15, ak = 293.15;
         double rad = (double)b.zone[0].radiative_coeff_w_per_k4 * (tk * tk * tk * tk - ak * ak * ak * ak);
         TEST_CHECK_NEAR((float)(rad / 4950.0), share, 0.002f, "radiation share at T_test matches the preset");
+    }
+
+    {
+        sim_kiln_cfg_t r30, r60;
+        sim_kiln_preset_by_name("big_rad30", &r30);
+        sim_kiln_preset_by_name("big_rad60", &r60);
+        TEST_CHECK(near_rel(r30.zone[0].plant.g_el_w_per_c, r60.zone[0].plant.g_el_w_per_c, 0.01f),
+                   "internal conductance does not move with the radiation share (rad30 and rad60 differ only in radiation)");
     }
 
     /* uneven power / top loss / dead time visible in the config */
