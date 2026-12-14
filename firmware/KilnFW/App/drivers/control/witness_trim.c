@@ -107,6 +107,7 @@ typedef struct {
     int n;
     bool any_pinned;
     double rn;
+    double glim; // guard limit F (decision 44)
     bool drive[WITNESS_TRIM_ZONES];
     bool cap[WITNESS_TRIM_ZONES];
 } ctx_t;
@@ -151,9 +152,9 @@ static bool guard_ok(const ctx_t *c, int i, const double *t, double rn, const do
 {
     const double g = guard_f(c, i, t, rn);
     if (isnan(g)) return false;
-    if (g < WITNESS_F_DOWN) return true;
+    if (g < c->glim) return true;
     const double g0 = guard_f(c, i, t0, c->rn);
-    return !isnan(g0) && g0 >= WITNESS_F_DOWN && g <= g0 + EPS;
+    return !isnan(g0) && g0 >= c->glim && g <= g0 + EPS;
 }
 
 static void plan_clear(witness_plan_t *p, const ctx_t *c)
@@ -203,7 +204,7 @@ static bool build_trims(const ctx_t *c, double *t)
             // the lowest value that keeps the firing cone at F >= 1 (never an increase of the guard).
             if (c->in->solve.zones[i].relay_driving) { // a driving zone always has a set, is zone_ok and so is a capping zone
                 const double g = guard_f(c, i, t, c->rn);
-                if (!isnan(g) && g >= WITNESS_F_DOWN) {
+                if (!isnan(g) && g >= c->glim) {
                     const double keep = t[i];
                     double lowest = keep;
                     bool found = false;
@@ -213,7 +214,7 @@ static bool build_trims(const ctx_t *c, double *t)
                         t[i] = v;
                         const double gv = guard_f(c, i, t, c->rn);
                         t[i] = keep;
-                        if (!isnan(gv) && gv < WITNESS_F_DOWN) { found = true; break; }
+                        if (!isnan(gv) && gv < c->glim) { found = true; break; }
                     }
                     if (lowest < keep) t[i] = lowest;
                     (void)found;
@@ -228,7 +229,7 @@ static bool build_trims(const ctx_t *c, double *t)
         }
         if (!found) met_all = false;
     }
-    // Guard caps: lower a non-raised relay-driving capping zone's trim until its guard cone is below 1.
+    // Guard caps: lower a non-raised relay-driving capping zone's trim until its guard cone is below the guard limit.
     double t0[WITNESS_TRIM_ZONES];
     for (int i = 0; i < c->n; i++) t0[i] = (double)tz[i].trim_now_c;
     for (int i = 0; i < c->n; i++) {
@@ -272,7 +273,7 @@ static void apply_guard_cap(const ctx_t *c, const double *t, const witness_fc_in
         witness_fc_in_t f = fcs[i];
         f.stalled_peak = false; // WP2e C5: guard paths never use the stalled temperature
         f.trim_final_c = (float)(t[i] + nb_for(c, i, t));
-        const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, WITNESS_F_DOWN);
+            const double r = witness_hold_min_to_f(c->in->solve.guard_cone, zs[i].f_guard, zs[i].s_guard, cap_dt_of(&zs[i]), &f, c->glim);
         if (isnan(r)) { h->ok = false; return; }
         if (r < r_capn) r_capn = r;
     }
@@ -352,6 +353,13 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     out->ok = true;
     count_drivers(&c);
     c.rn = base.r_now;
+    c.glim = WITNESS_F_DOWN; // unused without a capping zone
+    for (int i = 0; i < c.n; i++)
+        if (in->solve.zones[i].zone_ok && (in->solve.zones[i].relay_driving || in->solve.zones[i].has_set)) {
+            c.glim = witness_guard_limit_for_fc(in->solve.fire_cone, in->solve.guard_cone, in->solve.zones[i].fc);
+            if (isnan(c.glim)) { out->ok = false; return; }
+            break;
+        }
 
     // Driving sets' offset spread and trim-before-shorten.
     double dmin = 0.0, dmax = 0.0;

@@ -20,6 +20,7 @@ extern "C" {
 #define WITNESS_F_STARTING 0.50          // F where the tip first moves
 #define WITNESS_F_HALF 0.70              // F where it passes about 45 degrees
 #define WITNESS_F_DOWN 1.00              // F where the tip reaches the top of the base
+#define WITNESS_GUARD_MARGIN_F 0.10      // guard cap: the guard cone's F at the firing cone's chart point + this (4.4, decision 44)
 #define WITNESS_OBS_WIDEN_C 1.5f         // interval widening each side (4.3)
 #define WITNESS_DT_HARD_C 50.0f          // |dT| refusal and learned-offset hard limit (4.2, 7.1)
 #define WITNESS_GATE_BELOW_PEAK_C 100.0f // (4.2)
@@ -152,6 +153,14 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
 // Integration steps one cone's forecast of this schedule takes (for budgeting: cone-set selection costs
 // 38 + 2 = 40 forecasts of this size), -1 for bad input.
 long witness_forecast_step_count(const witness_fc_in_t *in);
+
+// The guard cap (sec 4.4, decision 44): the guard cone's F at the firing cone's chart point + WITNESS_GUARD_MARGIN_F.
+// Chart point = the temperature where the firing cone's model F first reaches 1 on a pure ramp from 20 C at
+// rate_c_hr (rate <= 0 or non-finite: 60 C/hr), dT 0, no hold. NaN for a bad cone or when the ramp never gets there.
+double witness_guard_limit_f(int firing, int guard, double rate_c_hr);
+// The same at the peak segment's rate of `fc` (seg[peak_idx].rate_c_hr; rate 0 climbs at fc->fast_rate_c_hr). NaN when
+// fc has no peak.
+double witness_guard_limit_for_fc(int firing, int guard, const witness_fc_in_t *fc);
 
 // ---- WP1b: cone set (sec 3.4) ----
 

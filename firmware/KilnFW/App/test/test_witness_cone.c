@@ -691,6 +691,7 @@ static void test_cone_set(void)
     for (int i = 0; i < HEATWORK_CHART_POINT_COUNT; i++) {
         const int fcone = HEATWORK_CHART_POINTS[i].cone_index;
         if (fcone < lo || fcone > hi) continue;
+        if (strstr(cone_table_get(fcone)->cone_label, "HALF")) continue; // decision 45: a half cone is never the firing cone (below)
         const float rate = HEATWORK_CHART_POINTS[i].rate_c_hr;
         const witness_seg_t sg[1] = {{HEATWORK_CHART_POINTS[i].temp_c, rate, 0.0f}};
         witness_cone_set_t cs;
@@ -704,6 +705,38 @@ static void test_cone_set(void)
     TEST_CHECK(checked > 30, "cone-set chart points checked (15, 60 and 150 C/hr)");
     TEST_CHECK(miss == 0, "0 min hold: firing cone is the chart-closest cone at the peak rate (15, 60, 150 C/hr)");
 
+    // Decision 45 (owner 2026-12-14): a half cone is never the firing cone. At each half cone's own chart temperature
+    // the half cone's F is within 0.883..1.043 of 1 and would be the forecast-closest by |ln F| in every case below;
+    // the whole cone nearest 1 must be chosen instead. Hand values: 5HALF at 60 C/hr (F 0.999, a hair under the
+    // chart point): cone 5 (F 2.03, the whole cone nearest 1 by |ln F|, cone 6 is at 0.4); 5HALF at 15 C/hr: cone 5.
+    {
+        int halfs = 0, bad = 0;
+        for (int i = 0; i < HEATWORK_CHART_POINT_COUNT; i++) {
+            const int hc = HEATWORK_CHART_POINTS[i].cone_index;
+            if (!strstr(cone_table_get(hc)->cone_label, "HALF")) continue;
+            const witness_seg_t sg[1] = {{HEATWORK_CHART_POINTS[i].temp_c, HEATWORK_CHART_POINTS[i].rate_c_hr, 0.0f}};
+            const witness_fc_in_t fin = {.seg = sg, .n = 1, .start_c = 20.0f, .peak_idx = 0};
+            const double fh = witness_forecast_f(hc, 0.0, 0.0, 0.0, &fin);
+            double fbest = 1e9;
+            for (int c = 0; c < HEATWORK_KINETICS_COUNT; c++)
+                if (!strstr(cone_table_get(c)->cone_label, "HALF")) {
+                    const double f = witness_forecast_f(c, 0.0, 0.0, 0.0, &fin);
+                    if (fabs(log(f)) < fabs(log(fbest))) fbest = f;
+                }
+            if (!(fabs(log(fh)) < fabs(log(fbest)))) continue; // the half cone is not the closest here
+            witness_cone_set_t hs;
+            const bool ok = witness_select_cone_set(sg, 1, 0.0f, &hs);
+            halfs++;
+            if (ok && (strstr(cone_table_get(hs.firing)->cone_label, "HALF") || strstr(cone_table_get(hs.guard)->cone_label, "HALF") ||
+                       strstr(cone_table_get(hs.guide)->cone_label, "HALF")))
+                bad++;
+        }
+        TEST_CHECK(halfs >= 5 && bad == 0, "half cone is the closest forecast match: a whole cone is chosen (never a half firing cone)");
+        const witness_seg_t h60[1] = {{chart_temp(widx("5HALF"), 60.0f), 60.0f, 0.0f}};
+        witness_cone_set_t hs;
+        TEST_CHECK(witness_select_cone_set(h60, 1, 0.0f, &hs) && hs.firing == widx("5") && hs.guard == widx("6") && hs.guide == widx("4"),
+                   "5HALF chart temperature at 60 C/hr: firing cone 5 (not 5HALF), guide 4, guard 6");
+    }
     // A long hold picks a hotter cone; the chart cone for the peak temperature stays the same.
     const float t6 = chart_temp(c6, 60.0f);
     const witness_seg_t lng[2] = {{t6, 60.0f, 120.0f}, {t6 - 100.0f, 0.0f, 0.0f}};
@@ -771,6 +804,35 @@ static double ref_hold_min_to_f(int cone, double dt, double f_target)
     heatwork_reset(&r);
     const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
     ref_run(&r, ramp, 1, 20.0f, dt);
+    for (int k = 0; k < 3 * 3600; k++) {
+        if (r.f[cone] >= f_target) return k / 60.0;
+        heatwork_accumulate(&r, (float)(1222.0 - dt), true, 1.0f, true);
+    }
+    return -1.0;
+}
+
+// Independent guard limit (decision 44): 1 s steps of a 60 C/hr ramp from 20 C at dT 0 until the firing cone's F
+// reaches 1 (the model chart point); the guard cone's F there + 0.10.
+static double ref_guard_limit(int firing, int guard)
+{
+    heatwork_state_t r;
+    heatwork_reset(&r);
+    const double step = 60.0 / 3600.0;
+    for (long k = 0; k < 4000000L; k++) {
+        if (r.f[firing] >= 1.0) return r.f[guard] + 0.10;
+        heatwork_accumulate(&r, (float)(20.0 + (double)k * step), true, 1.0f, true);
+    }
+    return -1.0;
+}
+
+// Minutes of extra hold after `pre_min` min of hold (ramp at dT, hold at 1222 - dT) until F of cone reaches f_target.
+static double ref_hold_after(int cone, double dt, double pre_min, double f_target)
+{
+    heatwork_state_t r;
+    heatwork_reset(&r);
+    const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+    ref_run(&r, ramp, 1, 20.0f, dt);
+    for (int k = 0; k < (int)(pre_min * 60.0 + 0.5); k++) heatwork_accumulate(&r, (float)(1222.0 - dt), true, 1.0f, true);
     for (int k = 0; k < 3 * 3600; k++) {
         if (r.f[cone] >= f_target) return k / 60.0;
         heatwork_accumulate(&r, (float)(1222.0 - dt), true, 1.0f, true);
@@ -887,11 +949,18 @@ static void test_inference(void)
         TEST_CHECK_NEAR(r_ref, 8.78, 0.05, "lengthening pin: 1 s re-integration at dT 8.5 C gives r_need 8.78 min");
         TEST_CHECK_NEAR(r_need, 8.78, 0.3, "lengthening pin: r_need 8.8 min (was 17.5 at the midpoint)");
         TEST_CHECK(ceil(r_need) == 9.0, "lengthening pin: the 0 min hold would become dwell_min 9");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, WITNESS_F_DOWN), 37.93, 0.6,
-                        "lengthening pin: guard cap at the set's dT 37.9 min");
-        TEST_CHECK_NEAR(ref_hold_min_to_f(c7, o.dt_new, 1.0), 37.93, 0.1, "lengthening pin: 1 s re-integration also gives the 37.9 min guard cap");
-        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN), 20.0, 0.5,
-                        "lengthening pin: the same guard at the bare TC 20.0 min");
+        // Decision 44 (2026-12-14): the guard cap is the guard's F at the firing cone's chart point + 0.10 (cone 7 at
+        // cone 6's 60 C/hr chart point 0.533, limit 0.633 by 1 s re-integration), not F = 1: 37.93 -> 15.23 min at
+        // dT 8.5 C, 20.0 -> 3.67 min at the bare TC.
+        const double glim = ref_guard_limit(c6, c7);
+        TEST_CHECK_NEAR(glim, 0.633, 0.002, "lengthening pin: guard limit 0.633 (chart-point guard F 0.533 + 0.10)");
+        TEST_CHECK_NEAR(witness_guard_limit_f(c6, c7, 60.0), glim, 0.002, "lengthening pin: witness_guard_limit_f matches the 1 s reference");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, o.dt_new, &in, glim), 15.23, 0.5,
+                        "lengthening pin: guard cap at the set's dT 15.2 min");
+        TEST_CHECK_NEAR(ref_hold_after(c7, o.dt_new, 0, glim), 15.1, 0.15, "lengthening pin: 1 s re-integration also gives the 15.1 min guard cap");
+        TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 0.0, 0.0, &in, glim), 3.67, 0.3,
+                        "lengthening pin: the same guard at the bare TC 3.7 min");
+        TEST_CHECK_NEAR(ref_hold_after(c7, 0.0, 0, glim), 3.67, 0.1, "lengthening pin: 1 s re-integration bare cap 3.67 min");
         in.peak_hold_min = 8.0f;
         TEST_CHECK(witness_forecast_f(c6, 0.0, 0.0, o.dt_new, &in) < 1.0, "lengthening pin: 8 min is not enough");
         in.peak_hold_min = 9.0f;
@@ -971,9 +1040,10 @@ static void test_inference(void)
 
 typedef struct {
     int c6, c7;
-    heatwork_state_t b0, b8; // end of the ramp; and 8 min of hold later (its bare guard is 8 min nearer Down)
+    heatwork_state_t b0, b8, bfar; // end of the ramp; the same ramp read 12 C behind (b8: a bare guard capping at 13.2 min); 30 C behind (bfar)
     witness_seg_t seg[1];
     witness_fc_in_t fc;
+    double glim; // witness_guard_limit_f(6, 7, 60)
 } wp2a_fix_t;
 
 static void fix_init(wp2a_fix_t *x)
@@ -983,9 +1053,12 @@ static void fix_init(wp2a_fix_t *x)
     heatwork_reset(&x->b0);
     const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
     ref_run(&x->b0, ramp, 1, 20.0f, 0.0);
-    x->b8 = x->b0;
-    for (int i = 0; i < 8 * 60; i++) heatwork_accumulate(&x->b8, 1222.0f, true, 1.0f, true);
+    heatwork_reset(&x->b8);
+    ref_run(&x->b8, ramp, 1, 20.0f, 12.0);
+    heatwork_reset(&x->bfar);
+    ref_run(&x->bfar, ramp, 1, 20.0f, 30.0);
     x->seg[0] = (witness_seg_t){1222.0f, 60.0f, 10.0f};
+    x->glim = witness_guard_limit_f(x->c6, x->c7, 60.0);
     x->fc = (witness_fc_in_t){.seg = x->seg, .n = 1, .start_c = 1222.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
 }
 
@@ -1103,8 +1176,11 @@ static void test_hold_solve(void)
     witness_solve_in_t s;
 
     TEST_CHECK_NEAR(witness_hold_min_to_f(x.c6, x.b0.f[x.c6], x.b0.s[x.c6], 25.0, &x.fc, 1.0), 39.9, 1.0, "fixture: r_need at dT 25 is 39.9 min");
-    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b0.f[x.c7], x.b0.s[x.c7], 25.0, &x.fc, 1.0), 97.5, 1.5, "fixture: own guard cap at dT 25 is 97.5 min");
-    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], 0.0, &x.fc, 1.0), 12.0, 0.7, "fixture: bare guard 8 min later caps at 12 min");
+    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b0.f[x.c7], x.b0.s[x.c7], 25.0, &x.fc, x.glim), 53.0, 1.0, "fixture: own guard cap at dT 25 is 53.0 min (limit 0.633)");
+    TEST_CHECK_NEAR(witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], 0.0, &x.fc, x.glim), 13.2, 0.7, "fixture: bare guard of a ramp read 12 C behind caps at 13.2 min");
+    TEST_CHECK_NEAR(x.glim, ref_guard_limit(x.c6, x.c7), 0.003, "fixture: the guard limit is the 1 s chart-point reference (0.633)");
+    TEST_CHECK_NEAR(ref_hold_after(x.c7, 25.0, 0, x.glim), 53.0, 0.1, "fixture: 1 s re-integration gives the dT 25 cap 53.0");
+    TEST_CHECK_NEAR(ref_hold_after(x.c7, 0.0, 0, x.glim), 3.67, 0.1, "fixture: 1 s re-integration gives the bare cap 3.67 (old limit 1: 20.05)");
 
     // Lengthening pin: 10 min hold, dT 14.3 -> dwell_min 18, nothing binding.
     z[0] = set_zone(&x, 0, true, 14.3);
@@ -1112,7 +1188,7 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: changed, lengthen");
     TEST_CHECK_NEAR(o.r_need, 17.5, 0.5, "lengthening pin: r_need 17.5");
-    TEST_CHECK_NEAR(o.r_cap, 54.5, 1.0, "lengthening pin: guard cap 54.5 not binding");
+    TEST_CHECK_NEAR(o.r_cap, 25.73, 0.7, "lengthening pin: guard cap 25.7 (was 54.5 at F = 1) not binding");
     TEST_CHECK(o.new_dwell_min == 18 && o.added_min == 8 && o.limited_by == WITNESS_LIM_NONE, "lengthening pin: dwell_min 18, +8, limited_by none");
     TEST_CHECK(o.r_need_zone == 0 && o.r_cap_zone == 0 && o.note == WITNESS_NOTE_NONE, "lengthening pin: zones named, no note");
     s = solve_in(&x, z, 1, 18);
@@ -1125,7 +1201,7 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.changed && o.new_dwell_min == 18, "deadband: +3 min is a change");
 
-    // 60 min per correction (dT 40: need 92.5, own cap 201): 10 -> 70.
+    // 60 min per correction (dT 40: need 92.5, own cap 118.9 at the 0.633 limit): 10 -> 70.
     z[0] = set_zone(&x, 0, true, 40.0);
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
@@ -1195,7 +1271,7 @@ static void test_hold_solve(void)
         TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 100, "elapsed past dwell_min: ok, no change");
     }
     // WP2e B2: a 0 min peak hold observed in the final ramp (not yet dwelling) is correctable: the fixture's hand
-    // values (dT 14.3 C: r_need 17.5 min, cap 54.5) give dwell_min 0 -> 18. Once dwelling at elapsed 0 with a 0 min
+    // values (dT 14.3 C: r_need 17.5 min, cap 25.7) give dwell_min 0 -> 18. Once dwelling at elapsed 0 with a 0 min
     // hold the scheduled end is reached: nothing to correct.
     z[0] = set_zone(&x, 0, true, 14.3);
     s = solve_in(&x, z, 1, 0);
@@ -1220,7 +1296,7 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && o.nothing_to_correct && !o.changed, "B2: dwelling in the peak segment itself: nothing to correct");
 
-    // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard 8 min nearer Down: cap 12 min).
+    // Guard cap from another zone (zone 1: no set, relay-driving, bare TC, guard read 12 C behind: cap 13.22 min).
     z[0] = set_zone(&x, 0, true, 25.0);
     z[1] = set_zone(&x, 1, false, 0.0);
     z[1].has_set = false;
@@ -1228,16 +1304,16 @@ static void test_hold_solve(void)
     z[1].s_guard = x.b8.s[x.c7];
     s = solve_in(&x, z, 2, 9);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min == 12 && o.r_cap_zone == 1,
-               "guard cap: zone 1's bare guard caps the lengthening at floor(12.04) = 12, not ceil 13 (need 39.9)");
+    TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min == 13 && o.r_cap_zone == 1,
+               "guard cap: zone 1's bare guard caps the lengthening at floor(13.22) = 13, not ceil 14 (need 39.9)");
     TEST_CHECK(o.r_need > o.r_cap && o.r_need_zone == 0, "guard cap: r_need exceeds the cap (both zones named)");
     s = solve_in(&x, z, 2, 20);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(!o.changed && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap never cuts the hold: stays at 20, not 12");
-    // observed zone alone: capped at its own dT (97.5), not at the bare TC (20): need 39.9 -> 40
+    TEST_CHECK(!o.changed && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap never cuts the hold: stays at 20, not 13");
+    // observed zone alone: capped at its own dT (53.0), not at the bare TC (3.7): need 39.9 -> 40
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_NONE, "cap source: an observed zone is capped at its own dT (not the bare 20 min)");
+    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_NONE, "cap source: an observed zone is capped at its own dT (not the bare 3.7 min)");
 
     // Cap source of an unobserved set: min(L_z, 0): a positive learned offset never loosens it.
     z[1] = set_zone(&x, 1, false, 0.0);
@@ -1246,10 +1322,10 @@ static void test_hold_solve(void)
     z[1].l_z = 30.0;
     s = solve_in(&x, z, 2, 2);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min >= 12 && o.new_dwell_min <= 13 && o.r_cap_zone == 1,
-               "cap source: an unobserved set with L_z +30 is capped at the bare TC (12 min)");
+    TEST_CHECK(o.limited_by == WITNESS_LIM_GUARD_CAP && o.new_dwell_min == 13 && o.r_cap_zone == 1,
+               "cap source: an unobserved set with L_z +30 is capped at the bare TC (floor 13.22 = 13 min)");
     z[1].l_z = -10.0;
-    const double neg = witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], -10.0, &x.fc, 1.0);
+    const double neg = witness_hold_min_to_f(x.c7, x.b8.f[x.c7], x.b8.s[x.c7], -10.0, &x.fc, x.glim);
     witness_hold_solve(&s, &o);
     TEST_CHECK(neg < 11.0 && o.r_cap_zone == 1 && fabs(o.r_cap - neg) < 1e-9, "cap source: a negative L_z tightens the cap");
     z[1].zone_ok = false;
@@ -1262,16 +1338,20 @@ static void test_hold_solve(void)
     z[1] = set_zone(&x, 1, true, 25.0);
     s = solve_in(&x, z, 2, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.r_need_zone == 1, "multi-set: drives from the set needing the most (zone 1, 40)");
+    // Zone 1 (dT 25) needs 39.9 min but zone 0's own guard (dT 14.3) caps at 25.73 at the 0.633 limit: floor 25.
+    TEST_CHECK(o.new_dwell_min == 25 && o.r_need_zone == 1 && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_cap_zone == 0,
+               "multi-set: drives from the set needing the most (zone 1, need 40), capped by zone 0's guard at 25");
     z[0].pinned = true;
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: pinned zone 0 alone drives (18, not 40)");
     z[0].pinned = false;
     z[1].pinned = true;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.r_need_zone == 1, "multi-set: pinned zone 1 alone drives (40)");
+    TEST_CHECK(o.new_dwell_min == 25 && o.r_need_zone == 1, "multi-set: pinned zone 1 alone drives (need 40, capped at 25 by zone 0's guard)");
     z[1].pinned = false;
     z[1].observed = false;
+    z[1].f_guard = x.bfar.f[x.c7]; // its bare guard (dT min(L_z, 0) = 0) must not cap here: read 30 C behind
+    z[1].s_guard = x.bfar.s[x.c7];
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: an unobserved set does not drive");
     z[1].observed = true;
@@ -1324,6 +1404,8 @@ static void test_hold_solve(void)
     // Several sets, none pinned, a placed one never observed: held with observe_all.
     z[0] = set_zone(&x, 0, true, 14.3);
     z[1] = set_zone(&x, 1, false, 0.0);
+    z[1].f_guard = x.bfar.f[x.c7]; // the bare guard must not cap the shortening fixtures
+    z[1].s_guard = x.bfar.s[x.c7];
     s = solve_in(&x, z, 2, 40);
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && !o.changed && o.note == WITNESS_NOTE_OBSERVE_ALL && o.new_dwell_min == 40, "multi-set shorten: an unobserved placed set holds the hold (observe_all)");
@@ -1340,6 +1422,8 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.changed && o.new_dwell_min == 20 && o.note == WITNESS_NOTE_NONE, "multi-set shorten: a faulted placed set does not block");
     z[1] = set_zone(&x, 1, false, 0.0);
+    z[1].f_guard = x.bfar.f[x.c7];
+    z[1].s_guard = x.bfar.s[x.c7];
     s = solve_in(&x, z, 2, 10);
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.changed && o.new_dwell_min == 18, "lengthening with an unobserved set still applies");

@@ -45,6 +45,20 @@ static double arr_ratio(int c, double trim)
 }
 
 // Starting F so that the cone needs exactly `need_c` C of total trim to reach F = 1 within the 10 min hold.
+// Guard limit of the set 6 / 7 at 60 C/hr (decision 44): cone 7's F when cone 6 first reaches 1 on a 60 C/hr ramp
+// from 20 C (1 s re-integration, independent of witness_cone.c) + 0.10 = 0.633.
+static double ref_guard_limit_67(void)
+{
+    heatwork_state_t r;
+    heatwork_reset(&r);
+    const int a = widx_t("6"), b = widx_t("7");
+    for (long k = 0; k < 4000000L; k++) {
+        if (r.f[a] >= 1.0) return r.f[b] + 0.10;
+        heatwork_accumulate(&r, (float)(20.0 + (double)k * (60.0 / 3600.0)), true, 1.0f, true);
+    }
+    return -1.0;
+}
+#define G_LIM (ref_guard_limit_67())
 static double g_hold_min = 10.0; // peak hold of the fixtures (a shorter one keeps F0 positive for large trims)
 static double f0_needing(int c, double need_c) { return 1.0 - arr_ratio(c, need_c) * k600(c) * g_hold_min / 10.0; }
 
@@ -73,7 +87,7 @@ static void fx_init(fx_t *x, int n, double f0_fire)
         x->z[i].zone_ok = true;
         x->z[i].f_fire = f0_fire;
         x->z[i].s_fire = 1.0;
-        x->z[i].f_guard = 0.2;
+        x->z[i].f_guard = 0.0; // roomy: at the 0.633 limit a guard at 0 has room for 28 min of hold (was 0.2 at the old limit 1)
         x->z[i].s_guard = 1.0;
         x->z[i].fc = &x->fc[i];
         x->tz[i] = (witness_trim_zone_t){.eligible = true, .heating = true, .duty = 0.5f, .ff_k_dc = 0.0f,
@@ -311,7 +325,7 @@ static void test_solve_pins(void)
     // with: its trim goes negative until e* = 2.05 C of total effect: v < 2.05 - 3.25 = -1.2 -> -1.5.
     fx_init(&x, 2, f0_needing(c6, 6.25));
     x.z[1].f_fire = 1.2;
-    x.z[1].f_guard = 1.0 - arr_ratio(c7, 2.05) * k600(c7);
+    x.z[1].f_guard = G_LIM - arr_ratio(c7, 2.05) * k600(c7);
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == -1.5,
                "coupling: the neighbour rise 0.5*6.5 puts the guard cone over; its zone trims -1.5 C");
@@ -389,7 +403,7 @@ static void test_solve_pins(void)
     // ---- fix round: guard cap on Trim + hold and Hold, existing trims, gaps ----
     {
         // cap_min: the guard cone reaches 1 after cap_min min of hold at an effective trim of e C.
-#define FG_CAP(cap_min, e) (1.0 - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
+#define FG_CAP(cap_min, e) (G_LIM - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
         // H2: zone 1 (guard only through its set, not relay-driving, ineligible) can take 2.05 C of rise, not 5.
         fx_init(&x, 2, f0_needing(c6, 6.25));
         x.z[1].f_fire = 1.2;
@@ -449,6 +463,24 @@ static void test_solve_pins(void)
         solve(&x);
         TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0,
                    "guard: a guard already at 1 and not made worse does not block the plan");
+        // Decision 44: the baseline is the guard LIMIT (0.633), not F = 1. Guard F at the 10 min hold = 0.576 + 0.224 = 0.80:
+        // over the limit, under 1, and not made worse: the plan stands (the old F >= 1 baseline test would refuse it).
+        fx_init(&x, 2, f0_needing(c6, 6.25));
+        x.z[1].f_fire = 1.2;
+        x.z[1].f_guard = 0.80 - k600(c7);
+        x.z[1].observed = false;
+        x.in.coupling[1][0] = 1e-9f;
+        x.tz[0].ff_k_dc = 1000.0f;
+        solve(&x);
+        TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 0.0,
+                   "guard: a guard already over the 0.633 limit (F 0.80, under 1) and not made worse does not block the plan");
+        // Same guard made worse by a real neighbour rise (gain 1, +6.5 C: ratio 1.14 -> F 0.576 + 0.255 = 0.83 > 0.80): refused.
+        x.in.coupling[1][0] = 1.0f;
+        x.tz[0].ff_k_dc = 1.0f;
+        x.tz[0].duty = 0.0f;
+        solve(&x);
+        TEST_CHECK(!x.out.trim.valid || x.out.trim.new_trim_c[1] < 0.0 || x.out.trim.new_trim_c[0] < 6.5,
+                   "guard: a guard over the limit and made worse by the raise is not left alone");
         // The hold is capped by zone 1 (not behind, unobserved); the Trim plan lowers it: Trim is recommended.
         fx_init(&x, 2, f0_needing(c6, 8.25));
         x.z[1].observed = false;
@@ -645,7 +677,7 @@ static void test_wp2e(void)
     fx_t x;
     const int c6 = widx_t("6"), c7 = widx_t("7");
 #undef FG_CAP
-#define FG_CAP(cap_min, e) (1.0 - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
+#define FG_CAP(cap_min, e) (G_LIM - arr_ratio(c7, (e)) * k600(c7) * (cap_min) / 10.0)
 
     // B1: a Hold capped by zone 1's guard (zone 1: relay only, no set, cap 14 min) while zone 0 needs 16 min is valid
     // (never cuts the scheduled hold, rounds the cap DOWN to 14), does not meet the set, and is the only plan.
@@ -687,15 +719,15 @@ static void test_wp2e(void)
     // 1/ratio(c6, -10) of the rate at 1222 C, so r_need = 12 / arr_ratio(c6, -10).
     fx_init(&x, 1, 1.0 - 1.2 * k600(c6));
     x.fc[0].start_c = T_PEAK - 10.0f;
-    x.z[0].f_guard = FG_CAP(30.0, 0.0);
+    x.z[0].f_guard = FG_CAP(20.0, 0.0); // 30 min is no longer reachable: the limit 0.633 / 0.0224 per min caps at 28.3 min even from F 0
     solve(&x);
     TEST_CHECK_NEAR(x.out.hold.hold.r_need, 12.0, 0.05, "C5: not stalled: r_need at the planned setpoint, 12 min");
-    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 30.0, 0.05, "C5: not stalled: r_cap 30 min");
+    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 20.0, 0.1, "C5: not stalled: r_cap 20 min");
     x.z[0].stalled = true;
     solve(&x);
     TEST_CHECK_NEAR(x.out.hold.hold.r_need, 12.0 / arr_ratio(c6, -10.0), 0.05, "C5: stalled: r_need at the stalled temperature (12 / ratio(-10 C))");
     TEST_CHECK(x.out.hold.hold.r_need > 14.0, "C5: stalled: clearly longer than the planned 12 min");
-    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 30.0, 0.05, "C5: stalled: r_cap is unchanged (the guard cap never uses the stalled temperature)");
+    TEST_CHECK_NEAR(x.out.hold.hold.r_cap, 20.0, 0.1, "C5: stalled: r_cap is unchanged (the guard cap never uses the stalled temperature)");
 
     // B1: no driving set: the Hold plan is not valid (nothing to plan), whatever the guards say.
     fx_init(&x, 1, f0_needing(c6, 6.25));
@@ -709,7 +741,7 @@ static void test_wp2e(void)
     fx_init(&x, 1, f0_needing(c6, -1.25));
     x.fc[0].start_c = T_PEAK - 30.0f;
     x.fc[0].stalled_peak = true; // caller mistake: the solve owns this flag
-    x.z[0].f_guard = 1.0 - 0.75 * k600(c7);
+    x.z[0].f_guard = G_LIM - 0.75 * k600(c7);
     TEST_CHECK(arr_ratio(c7, -30.0) < 0.75, "precondition: 30 C under target the guard gains less than 0.75 k");
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] < 0.0, "C5: a guard forecast ignores a caller-set stalled_peak (C7 still lowers)");
@@ -759,7 +791,7 @@ static void test_wp2e(void)
             const double ff0 = witness_forecast_f(c6, 0.0, 1.0, 0.0, &h0), ff10 = witness_forecast_f(c6, 0.0, 1.0, 0.0, &h1);
             // Fire cone ends at 1 half-way between the trim-0 and trim-10 forecasts: zones are "behind" (a trim helps).
             // Guard cone likewise: F_guard(trim 0) < 1 < F_guard(trim +10) on the current schedule.
-            x.z[0].f_guard = x.z[1].f_guard = 1.0 - 0.5 * (gf0 + gf10);
+            x.z[0].f_guard = x.z[1].f_guard = G_LIM - 0.5 * (gf0 + gf10);
             x.z[0].f_fire = x.z[1].f_fire = 1.0 - 0.5 * (ff0 + ff10);
             x.z[0].s_guard = x.z[1].s_guard = x.z[0].s_fire = x.z[1].s_fire = 1.0;
             solve(&x);
@@ -788,7 +820,7 @@ static void test_wp2e(void)
     // until -0.5 C. Spread 6.5 + 0.5 = 7 vs cross_zone_max_delta_c 11.75 - 5 = 6.75; the raise alone (6.5) is inside.
     fx_init(&x, 2, f0_needing(c6, 6.25));
     x.z[1].f_fire = f0_needing(c6, -1.25);
-    x.z[1].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7);
+    x.z[1].f_guard = G_LIM - arr_ratio(c7, -0.25) * k600(c7);
     x.in.cross_zone_max_delta_c = 11.75f;
     solve(&x);
     TEST_CHECK(!x.out.trim.valid, "C7/spread: the C7 reduction of zone 1 breaks the spread bound and removes the Trim plan");
@@ -800,13 +832,13 @@ static void test_wp2e(void)
     // schedule gets a negative trim although it caps no lengthening. The guard F at hold 10 and trim e is
     // f_guard + ratio(c7, e) * k600(c7).
     fx_init(&x, 1, f0_needing(c6, -1.25));
-    x.z[0].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7); // F_guard(-0.25) = 1 exactly: -0.5 is the first value below 1
+    x.z[0].f_guard = G_LIM - arr_ratio(c7, -0.25) * k600(c7); // F_guard(-0.25) = 1 exactly: -0.5 is the first value below 1
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -0.5, "C7: smallest negative trim that brings the guard below 1: -0.5 C");
     TEST_CHECK(x.out.trim.new_trim_c[0] >= -1.0, "C7: the firing cone keeps F >= 1 (needs only -1.25 C)");
     // Guard needing more than the firing cone allows: the lowest trim that keeps the firing cone at F >= 1 (-1.0 on the grid).
     fx_init(&x, 1, f0_needing(c6, -1.25));
-    x.z[0].f_guard = 1.0 - arr_ratio(c7, -3.0) * k600(c7);
+    x.z[0].f_guard = G_LIM - arr_ratio(c7, -3.0) * k600(c7);
     solve(&x);
     TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == -1.0, "C7: the guard cannot be reached: the lowest trim with the firing cone at F >= 1 (-1.0 C)");
     // Control: guard below 1 on the current schedule: no trim.
@@ -816,7 +848,7 @@ static void test_wp2e(void)
     TEST_CHECK(!x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.0, "C7: control: guard under the cap: no trim plan");
     // Control: a non-relay-driving ahead zone is not lowered.
     fx_init(&x, 1, f0_needing(c6, -1.25));
-    x.z[0].f_guard = 1.0 - arr_ratio(c7, -0.25) * k600(c7);
+    x.z[0].f_guard = G_LIM - arr_ratio(c7, -0.25) * k600(c7);
     x.z[0].relay_driving = false;
     solve(&x);
     TEST_CHECK(x.out.trim.new_trim_c[0] == 0.0, "C7: control: a zone that is not relay-driving is not lowered");

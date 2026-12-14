@@ -399,6 +399,7 @@ bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_
     int firing = -1;
     double best_err = 0.0, f_firing = 0.0;
     for (int c = 0; c < HEATWORK_KINETICS_COUNT; c++) {
+        if (is_half_cone(c)) continue; // owner 2026-12-14 (decision 45): a half cone is never the firing cone
         const double f = witness_forecast_f(c, 0.0, 0.0, 0.0, &in);
         if (closer(f, firing, best_err)) {
             firing = c;
@@ -418,6 +419,26 @@ bool witness_select_cone_set(const witness_seg_t *seg, int n, float fast_rate_c_
     out->guide = guide;
     out->guard = guard;
     return true;
+}
+
+double witness_guard_limit_f(int firing, int guard, double rate_c_hr)
+{
+    const double rate = (isfinite(rate_c_hr) && rate_c_hr > 0.0) ? rate_c_hr : 60.0;
+    witness_seg_t sg = {.target_c = 2000.0f, .rate_c_hr = (float)rate, .hold_min = 0.0f};
+    witness_fc_in_t in = {.seg = &sg, .n = 1, .start_c = 20.0f, .peak_idx = 0, .peak_hold_min = 0.0f};
+    const double t_s = witness_time_to_f_s(firing, 0.0, 0.0, 0.0, &in, WITNESS_F_DOWN);
+    if (!(t_s >= 0.0) || !isfinite(t_s)) return NAN;
+    sg.target_c = (float)(20.0 + rate * t_s / 3600.0);
+    const double g = witness_forecast_f(guard, 0.0, 0.0, 0.0, &in);
+    return isfinite(g) ? g + WITNESS_GUARD_MARGIN_F : NAN;
+}
+
+double witness_guard_limit_for_fc(int firing, int guard, const witness_fc_in_t *fc)
+{
+    if (!fc || !fc->seg || fc->peak_idx < 0 || fc->peak_idx >= fc->n) return NAN;
+    double rate = fc->seg[fc->peak_idx].rate_c_hr;
+    if (!(rate > 0.0)) rate = fc->fast_rate_c_hr;
+    return witness_guard_limit_f(firing, guard, rate);
 }
 
 // ---- inference (sec 4.3) ----
@@ -663,15 +684,21 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         return;
     }
 
-    // r_cap: min over capping zones of the hold at which the guard cone reaches 1.
+    // r_cap: min over capping zones of the hold at which the guard cone reaches the guard limit (decision 44).
     double r_cap = INFINITY;
+    double glim = NAN;
+    for (int i = 0; i < in->n_zones && isnan(glim); i++) {
+        const witness_zone_in_t *z = &in->zones[i];
+        if (z->zone_ok && (z->relay_driving || z->has_set) && z->fc) glim = witness_guard_limit_for_fc(in->fire_cone, in->guard_cone, z->fc);
+    }
     for (int i = 0; i < in->n_zones; i++) {
         const witness_zone_in_t *z = &in->zones[i];
         if (!z->zone_ok || !(z->relay_driving || z->has_set)) continue;
         if (!z->fc) return;
         witness_fc_in_t fcg = *z->fc;
         fcg.stalled_peak = false; // C5: the guard cap never uses the stalled temperature
-        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), &fcg, WITNESS_F_DOWN);
+        if (isnan(glim)) return;
+        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, cap_dt(z), &fcg, glim);
         if (isnan(r)) return;
         if (r < r_cap) {
             r_cap = r;
@@ -731,7 +758,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     if (act == WITNESS_ACT_LENGTHEN) {
         hi_head = old + imax(0, in->headroom_min);
         hi = imin(hi, hi_head);
-        // Round DOWN at the guard cap: rounding up would hold up to a minute past the guard's F = 1. Never
+        // Round DOWN at the guard cap: rounding up would hold up to a minute past the guard limit. Never
         // below the scheduled hold (the cap never cuts it).
         if (isfinite(r_cap) && r_cap < 1.0e6) {
             const int capn = imax(old, (int)floor(elapsed + r_cap + 1e-9));
