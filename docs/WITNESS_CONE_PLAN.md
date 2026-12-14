@@ -1,7 +1,7 @@
 # Witness cones on the web dashboard: plan
 
 Status 2026-12-13: **plan only, nothing built.** Owner answers of 2026-12-13 are folded in (sec 11);
-Q11 and Q12 are open. Branch point: origin/dev `6a767abe7`. Paths below are under
+no owner questions are open. Branch point: origin/dev `6a767abe7`. Paths below are under
 `firmware/KilnFW/App/` unless they start with `tools/` or `docs/`.
 
 Owner request, paraphrased:
@@ -299,7 +299,7 @@ and no behaviour change.
 
 Witness apply: `live_edit_load()` -> set the peak `dwell_min` and/or `zone_trim_c[]`/`trim_seg` (sec
 4.8) -> `witness_candidate_diff_ok(working, candidate, seg, elapsed_min)` (byte-equal except those
-fields; dwell change within 60 min and not below elapsed; trim step within 5 C, total within 15 C,
+fields; dwell change within 60 min and not below elapsed; trim step within 10 C, total within 25 C,
 `trim_seg` only the peak segment) -> `live_edit_apply()`. A record-only apply (no change) never calls the core, so it
 never forks. The executor's pickup re-validation stays the final gate; a pickup refusal is shown from
 the existing live status (`has_refusal` for that generation), as the LCD page does.
@@ -351,21 +351,27 @@ that rate is 0), so no zone setpoint ever steps. It feeds, per zone:
   setpoint. Absolute limits do not move: zone `max_temp_c`, guard 5 and every Pico ceiling and guard
   are unchanged.
 - Unchanged on the shared value: the ramp-lock advance of the shared setpoint (each zone's band is
-  measured against its own setpoint), the arrival gate and `target_reached` (they ask "has the kiln
-  reached the schedule's temperature", so a trim never delays the hold timer).
+  measured against its own setpoint).
+- The arrival gate and `target_reached` compare each zone with min(shared target, own setpoint): a
+  positive trim never delays the hold timer, and a negative trim (up to 25 C, more than the arrival
+  band) neither holds the timer forever nor reads as a stall that latches finish-short.
 - WP6 checks whether any link frame to the Pico carries a setpoint; if one does it carries the zone's
   own setpoint, which is always below the ESP ceiling and so below the Pico's (`abs_max` is never
   tighter than the ESP ceiling).
 
 **Bounds** (pure code, the diff check, and `profiles_validate_candidate(HARD)` for any profile):
-- per correction at most 5 C per zone; total `|zone_trim_c|` at most 15 C;
+- per correction at most 10 C per zone; total `|zone_trim_c|` at most 25 C (owner);
 - `target_c + zone_trim_c[z] <= max_temp_c(z) - 10 C`, so a trim never runs a zone into its own
   ceiling's overshoot trip; HARD refuses it like any target over the ceiling;
 - with the cross-zone delta guard on, the commanded spread plus the measured spread stays 5 C inside
   `cross_zone_max_delta_c`;
 - only zones in `zone_mask` that drive relays; a set beside a monitor-only TC gets hold changes only;
 - no positive trim for a zone whose finish-short latch is set or whose recent mean duty is 0.85 or
-  more: "Zone 2 is near full power and cannot go hotter. Longer hold only.";
+  more: "Zone 2 is near full power and cannot go hotter. Longer hold only."; when the zone's model
+  is identified, a positive trim is also limited to what keeps its predicted hold duty (trim over
+  `ff_k_dc` added to today's duty) at 0.95 or less, because a 25 C trim needs real headroom;
+- the ceiling-less-10 C rule binds often near the top of a kiln's range (a cone-10 peak 15 C under
+  the ceiling leaves 5 C of positive trim); that is intended, and the preview names it.
 - only on the peak segment, while it is running or still to come.
 
 **Which option the preview offers.** The solver builds up to three plans and the preview lists every
@@ -378,7 +384,9 @@ plan that meets its bounds, marking one as recommended:
 Recommended: **Trim** when at least one other set or heating zone is forecast down on the current
 schedule (the problem is spread, not time) and Trim meets every driving set; **Hold** when every
 driving set is behind by a similar amount (spread under 5 C of dT) or no trim is allowed; **Trim +
-hold** otherwise. Every plan obeys the guard cap. For neighbour forecasts the cap assumes a trim
+hold** otherwise. Every plan obeys the guard cap. With trims up to 25 C the neighbours' rise is
+large (gain 0.6 gives 15 C), so the cap's coupling term is the main limit on big trims. For neighbour
+forecasts the cap assumes a trim
 raises each coupled neighbour by the identified coupling gain times the trim, or by half the trim when
 no coupling model is identified.
 
@@ -390,7 +398,7 @@ which the estimate already integrates, so learning is unaffected. Learned offset
 by themselves.
 
 **End of firing and storage.** The working copy carries the trims, so Save as / Overwrite keeps them
-in the saved profile (Q11) and the prompt line names them ("peak hold +15 min, zone 2 +6 C"). Every
+in the saved profile (owner) and the prompt line names them ("peak hold +15 min, zone 2 +6 C"). Every
 profile codec moves to version 5 in the same change: firmware decode/encode and migration, profile
 JSON parse/emit, profile export/import, backup (profiles section), and the PcTools profile tools
 (`profiles.py`, `profile_edit_http_client.py`, `profile_live_http_client.py`). Old exports and backups
@@ -488,7 +496,7 @@ action=reset_learned  zone=<n>|all
   observations show "counts half for learning (taken while heating)". A refusal is shown verbatim and
   clears the preview.
 - **Trims elsewhere.** Zone cards show a trimmed setpoint as "1228 C (+6)". The live-edit page and
-  the profile view show a profile's trims read-only with a "Clear trims" action (Q11); they are
+  the profile view show a profile's trims read-only with a "Clear trims" action (owner); they are
   created only by the witness dialog.
 - Rules that apply: no native dialogs (`check_no_native_dialogs_in_ui.ps1`), every server string
   through `window.kcEscapeHtml` (`check_html_escape_helpers.ps1`), no bench text
@@ -553,7 +561,7 @@ action=reset_learned  zone=<n>|all
   then the same HARD validator and window check as live edit (which now also checks
   `target_c + trim` against each zone's ceiling less 10 C), then executor pickup re-validation. No
   `target_c`, rate or ceiling changes; max temp enforcement stays server-side. Trims ramp in and out,
-  never step, and are bounded at 5 C per correction and 15 C in total.
+  never step, and are bounded at 10 C per correction and 25 C in total.
 - **Pico untouched.** No path to any Pico parameter; `abs_max`, S1/S2 and every guard unchanged. The
   only relaxation that can last longer is the existing finish-short latch, by at most the caps.
 - **Over-fire** is bounded by the 60/120 min caps, the trim bounds, and the guard cap (no set's and
@@ -590,7 +598,7 @@ action=reset_learned  zone=<n>|all
   or any driving set is behind; pinning changes `r_need` only; an unobserved set never drives; a
   faulted set neither drives nor caps.
 - Trim solve: plan offering and recommendation rule (spread versus uniform deficit), smallest trims
-  meeting the driving sets, the 5/15 C bounds, ceiling less 10 C, cross-zone delta margin, duty and
+  meeting the driving sets, the 10/25 C bounds, the model-duty limit, ceiling less 10 C, cross-zone delta margin, duty and
   finish-short exclusions, monitor-only sets get no trim, negative cap-relief trim, coupled-neighbour
   rise in the guard cap (identified gain and the half-trim fallback), trim reduced before shortening.
 - Hold rate: model minutes to bring the guard from its chart-point F to 1, cones 010 to 10, written
@@ -622,12 +630,13 @@ action=reset_learned  zone=<n>|all
   lowering it to the elapsed time completes the dwell on the next tick and enters the next segment
   (pure `profile_executor_live_pickup` tests).
 - Profile v5: migration from v4 gives zero trims and 0xFF; HARD refuses `target + trim` above the
-  ceiling less 10 C, `|trim|` over 15 C, a trim on a monitor-only zone or on a non-peak segment; the
+  ceiling less 10 C, `|trim|` over 25 C, a trim on a monitor-only zone or on a non-peak segment; the
   window check refuses trims on a finished peak; codec round trips (NVS, cfg file, JSON, export,
   backup, PcTools) and v4 import; the LCD Edit firing apply keeps trims byte for byte.
 - Executor per-zone setpoint: the trim ramps in and out at the peak rate (setpoint change per tick
   never above the rate), the too-hot restart compares each zone with its own setpoint, arrival and
-  `target_reached` use the shared target, feedforward receives per-zone setpoints, firing-stats error
+  `target_reached` use min(shared target, own setpoint) (a -25 C trim neither holds the dwell timer
+  nor latches finish-short), feedforward receives per-zone setpoints, firing-stats error
   uses the zone's own setpoint, zero trims are bit-identical to today.
 - Credit suppression: with `witness_seg` set, `total_spend_s` is 0 and the dwell ends at nominal
   (`test_profile_executor_prestart.c`, next to the dwell-credit pins).
@@ -657,14 +666,15 @@ the end** (firing cone down, guard not down), no cell over max temp.
 | W8 cones ahead | TC reads 15 C low (calibration error), 30 min hold | hold shortened in at most two corrections, criterion met, cooling segment still runs |
 | W9 misread | observer reports the firing cone Down while true state is Half | one correction cuts at most half the remaining hold; a following true observation restores the criterion |
 | W10 threshold error | observer uses Starting/Half thresholds shifted by 0.15 F | at least 80 % of W7 cells still meet the criterion; no true guard F >= 1.0 |
-| T1 trim, spread | 3-zone coupled `sim_kiln`, middle zone 15 C cold, a set at each zone | Trim recommended; criterion at every set; total firing time below the Hold plan's; neighbours' measured rise within the forecast |
-| T2 strong coupling | as T1 with coupling gain 0.6 | guard cap with coupling keeps every neighbour's true guard F < 1.0 |
+| T1 trim, spread | 3-zone coupled `sim_kiln`, middle zone 25 C cold, a set at each zone (needs two corrections and the 25 C total) | Trim recommended; criterion at every set; total firing time below the Hold plan's; neighbours' measured rise within the forecast |
+| T2 strong coupling | as T1 with coupling gain 0.6 (a 25 C trim lifts neighbours about 15 C), and once with no identified model (half-trim fallback) | guard cap with coupling keeps every neighbour's true guard F < 1.0; the forecast neighbour rise is within 3 C of the sim's |
 | T3 near ceiling | peak target 8 C below the middle zone's ceiling | no positive trim offered; Hold only |
 | T4 full power | middle zone element weakened to mean duty 0.95 at the peak | no positive trim; Hold offered |
-| T5 cross-zone guard | `cross_zone_max_delta_c` 20 C | trims stay inside the margin; the guard never trips |
+| T5 cross-zone guard | `cross_zone_max_delta_c` 30 C with the middle 25 C cold | the 5 C margin binds before the 25 C total; the guard never trips |
 | T6 trim then ahead | as T1, middle set observed ahead after the trim | trim reduced before any shortening; no setpoint step leaving the peak segment |
 | T7 cap relief | top zone 10 C hot caps the Hold for a cold middle | negative top trim lets the hold proceed; top true firing F >= 0.95 |
-| T8 factorial | W7 grid with the middle zone {0, 10, 20} C cold, recommended plan always taken | at least 90 % of cells meet the criterion at every set |
+| T8 factorial | W7 grid with the middle zone {0, 10, 20, 30} C cold and coupling gain {0.2, 0.6}, recommended plan always taken | at least 90 % of cells meet the criterion at every set |
+| T9 negative trim | top zone 20 C hot, -20 C trim chosen | hold timer starts on time, no finish-short latch, no guard-1 trip, top true firing F >= 0.95 |
 | W11 learning | 10 consecutive firings, load_mass_mult 3x, 2 observations each (ramp and hold), big steps declined | `L` moves towards the true offset without overshooting it, corrections per firing fall, criterion met in every firing |
 | W11b big step | as W11, first observation's big step accepted | `L` reaches the observed offset at once, stays within 50 C, criterion met |
 | W12 learning misread | as W11 with one observation misread by two states, big step declined | `L` moves at most 3 C; undo restores it; without undo it recovers within 3 firings |
@@ -717,7 +727,10 @@ shown escaped; non-admin gets the read-only panel with no setup or Apply; reques
 | credit suppression | drop the `witness_seg` test | 9.2 prestart pin |
 | state table | swap 0.5 and 0.8 | 9.1 chart case |
 | trim ceiling | drop the ceiling-less-10 C check from HARD | 9.2 profile v5, T3 |
-| trim bounds | remove the 15 C total | 9.1 trim pins |
+| trim bounds | remove the 25 C total | 9.1 trim pins, T1 |
+| trim step | allow 15 C in one correction | 9.1 trim pins |
+| trim duty model | skip the model-duty limit | 9.1 trim pins, T4 |
+| arrival with negative trim | compare with the shared target | 9.2 executor pins, T9 |
 | trim ramp | apply the trim as a step | 9.2 executor pins, T6 |
 | own-setpoint too-hot | compare with the shared target | 9.2 executor pins |
 | trim coupling | drop the neighbour rise from the guard cap | 9.1 trim pins, T2 |
@@ -742,7 +755,7 @@ One Sonnet implementer each, landed on dev in order unless noted.
 | **WP2a Hold solve** | per-set forecast, multi-set decision rule, lengthen and shorten, all bounds incl. guard cap, `witness_candidate_diff_ok` for `dwell_min` | WP1 | 9.1 correction and multi-set items; negtests for caps, floor, guard cap, diff check, multi-set |
 | **WP2b Learning rule** | pure learned-offset step: soft and hard limits, `learn_big`, half-open rule, undo | WP1 (parallel with WP2a) | 9.1 learning pins; learning negtests |
 | **WP2c Trim solve** | plan builder (Hold / Trim / Trim + hold), recommendation rule, trim bounds, coupled guard cap; diff check extended to trims | WP2a | 9.1 trim pins; trim bounds, coupling and full-power negtests |
-| **WP3 Sim** | `sim_witness.c` W1 to W13 (incl. W4b-d, W11b) and T1 to T8; the sim controller takes per-zone setpoints | WP2a-c | 9.3 passes; distribution committed in the sim log; a miss stops the work and is reported before WP5 (dT decay, thresholds, learning steps or trim rule revisited) |
+| **WP3 Sim** | `sim_witness.c` W1 to W13 (incl. W4b-d, W11b) and T1 to T9; the sim controller takes per-zone setpoints | WP2a-c | 9.3 passes; distribution committed in the sim log; a miss stops the work and is reported before WP5 (dT decay, thresholds, learning steps or trim rule revisited) |
 | **WP4 Core move** | `ui_edit_firing_apply.c` -> `drivers/http/live_edit_apply.c` with renames; LCD page and test follow | none (parallel) | moved test passes unchanged; target build green |
 | **WP5 Profile v5** | `zone_trim_c[]`/`trim_seg`, `PROFILE_VERSION` 5 and migration, every codec (NVS, cfg, JSON, export/import, backup, PcTools), HARD and window checks, LCD apply keeps trims | WP3 green (parallel with WP4) | 9.2 profile v5 items; ceiling, migration and LCD negtests; v4 backups import |
 | **WP6 Executor per-zone setpoint** | `trim_applied_c` ramp, per-zone setpoint into PID, feedforward, too-hot restart, stats and status; link-frame setpoint check | WP5 | 9.2 executor items; zero trims bit-identical; trim-ramp and too-hot negtests; size and stack budgets |
@@ -775,16 +788,8 @@ Decided 2026-12-13:
    the others observed; a declined big learning step still applies the hold change, with the step
    held to the soft limit.
 10. Per-zone peak trim in v1, carried in the forked profile (sec 4.8).
+11. Saved profiles keep their trims, shown read-only with a "Clear trims" action.
+12. Trim bounds: 10 C per correction, 25 C total per zone, setpoint at most the zone ceiling less
+    10 C, no positive trim at 0.85 mean duty or more (sec 4.8).
 
-Open:
-
-11. **Does a saved profile keep the zone trims?** Options: (a) keep them, shown read-only on the
-    profile view and live-edit page with a "Clear trims" action, so the next firing of that profile
-    starts evened out; (b) strip them on Save as / Overwrite, so trims only ever live in one firing;
-    (c) keep them and make them editable in the profile editor too. **Recommendation: (a).** A trim
-    that evened out one kiln's zones is usually right for the next firing of the same load, the
-    prompt line names it before saving, and Clear is one tap; (c) adds a general per-zone offset
-    editor nobody asked for.
-12. **Trim bounds.** Recommendation: 5 C per correction, 15 C total per zone, setpoint never above
-    the zone ceiling less 10 C, positive trims only below 0.85 mean duty (sec 4.8). Larger trims
-    start to fight the coupling and the cross-zone guard; the hold remains for the rest.
+No owner questions are open.
