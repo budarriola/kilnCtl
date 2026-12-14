@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cone_table.h"
+#include "heatwork_estimator.h"
 
 witness_state_t witness_state_from_f(double f)
 {
@@ -35,10 +36,27 @@ int witness_bend_from_f(double f)
     }
 }
 
-double witness_f_at_offset(double f, double s, double dt_c)
+static bool effective_te(double f, double s, double e, double *te)
 {
-    if (!(f > 0.0) || !isfinite(f) || !isfinite(s) || !isfinite(dt_c)) return 0.0;
-    return f * exp(-dt_c * s / f);
+    if (!(f > 0.0) || !(s > 0.0) || !(e > 0.0) || !isfinite(f) || !isfinite(s) || !isfinite(e)) return false;
+    *te = sqrt(e * f / (HEATWORK_R_J_MOL_K * s));
+    return isfinite(*te) && *te > 0.0;
+}
+
+double witness_f_at_offset(double f, double s, double e_j_mol, double dt_c)
+{
+    double te;
+    if (!effective_te(f, s, e_j_mol, &te) || !isfinite(dt_c) || !(dt_c < te)) return 0.0;
+    return f * exp(-(e_j_mol / HEATWORK_R_J_MOL_K) * (1.0 / (te - dt_c) - 1.0 / te));
+}
+
+double witness_offset_for_f(double f, double s, double e_j_mol, double f_th)
+{
+    double te;
+    if (!effective_te(f, s, e_j_mol, &te) || !(f_th > 0.0) || !isfinite(f_th)) return NAN;
+    const double d = 1.0 / te - (HEATWORK_R_J_MOL_K / e_j_mol) * log(f_th / f);
+    if (!(d > 0.0)) return NAN;
+    return te - 1.0 / d;
 }
 
 void witness_set_states(const double f[WITNESS_SET_CONES], witness_state_t state_out[WITNESS_SET_CONES],

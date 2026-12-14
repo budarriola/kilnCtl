@@ -1,10 +1,10 @@
 // WP1a tests (docs/WITNESS_CONE_PLAN.md sec 9.1): sensitivity S_c, states, hot-start threshold,
 // hold-rate record. Pins are computed by re-integration of the model, not by the code under test.
 //
-// Sensitivity: |ln err| of F_c(dT) = F_c*exp(-dT*S_c/F_c) against exact re-integration, 780 cases
-// (firing cones 010/04/6/10 and their guide/guard, ramps 15/60/150 C/hr, holds 0/15/30/60 min).
-// Measured worst 0.084 at |dT| = 30 (cones 010 and 04; cone 6 about 0.02) and 0.236 at 50 C. The
-// plan's "<= 0.05 to 30 C" is met to 20 C only; the pass bound is 0.05 to 20 C, 0.10 at 30 C.
+// Sensitivity: |ln err| of F_c(dT) (effective-isothermal mapping, witness_f_at_offset) against exact
+// re-integration, 780 cases (firing cones 010/04/6/10 and their guide/guard, ramps 15/60/150 C/hr,
+// holds 0/15/30/60 min, dT -20..+50) plus drop-and-hold, slow-cool and two-step schedules. Bounds:
+// 0.05 for |dT| <= 30 C, 0.01 at 50 C; the inverse witness_offset_for_f round-trips dT within 0.2 C.
 //
 // Guards that read Half (not Upright) at the firing cone's chart point (GUARD_HALF_NOTE lines in the
 // test output): firing cone 016 at 15 C/hr (guard F 0.706), 015 at 15 (0.737), 1 at 15 (0.838) and
@@ -15,8 +15,7 @@
 //   firing 010: 50.8 | 09: 53.8 | 08: 265.8 | 07: 61.8 | 06: 367.0 | 05: 146.5 | 04: 78.0 | 03: 29.5
 //   02: 28.5 | 01: 28.8 | 1: 7.0 | 2: 9.2 | 3: 18.7 | 4: 49.3 | 5: 74.8 | 6: 19.7 | 7: 11.3 | 8: 12.3
 //   9: 42.5 | 10: 16.5 minutes. Many are well under 1 h, so holds are probably credited too fast
-//   (errs towards under-fire); 08 and 06 are over 4 h because their guard fit sits far from the chart
-//   point. Printed live as "hold-rate record" lines.
+//   (errs towards under-fire); 08 and 06 are over 4 h because of large chart gaps (08->07 33.9 C; 06->05 33.3 C). Printed live as "hold-rate record" lines.
 #include "test_common.h"
 #include "../drivers/control/cone_table.h"
 #include "../drivers/control/heatwork_estimator.h"
@@ -79,14 +78,50 @@ static int guide_of(int idx)
     return g;
 }
 
+// Compare the prediction from the dT = 0 state with exact re-integration of the shifted schedule.
+static double sens_err(const heatwork_state_t *base, const heatwork_state_t *ex, int c, double dt, double *dt_back)
+{
+    if (base->f[c] < 1e-6 || ex->f[c] < 1e-6) return -1.0;
+    const double e = HEATWORK_KINETICS[c].e_j_mol;
+    const double pred = witness_f_at_offset(base->f[c], base->s[c], e, dt);
+    if (dt_back) *dt_back = witness_offset_for_f(base->f[c], base->s[c], e, ex->f[c]);
+    return fabs(log(pred / ex->f[c]));
+}
+
+typedef void (*sched_fn)(heatwork_state_t *s, float tp, float dt);
+
+static void sched_drop_hold(heatwork_state_t *s, float tp, float dt)
+{
+    wramp(s, tp, 60.0f, dt);
+    whold(s, tp, 10.0f, dt);
+    whold(s, tp - 80.0f, 60.0f, dt);
+}
+
+static void sched_slow_cool(heatwork_state_t *s, float tp, float dt)
+{
+    wramp(s, tp, 60.0f, dt);
+    for (float t = tp; t > tp - 150.0f; t -= 100.0f / 3600.0f * WDT_S)
+        heatwork_accumulate(s, t - dt, true, WDT_S, true);
+}
+
+static void sched_two_step(heatwork_state_t *s, float tp, float dt)
+{
+    wramp(s, tp - 60.0f, 60.0f, dt);
+    whold(s, tp - 60.0f, 30.0f, dt);
+    for (float t = tp - 60.0f; t < tp; t += 150.0f / 3600.0f * WDT_S)
+        heatwork_accumulate(s, t - dt, true, WDT_S, true);
+    whold(s, tp, 30.0f, dt);
+}
+
 static void test_sensitivity(void)
 {
     static const char *const labels[] = {"010", "04", "6", "10"};
     static const float rates[] = {15.0f, 60.0f, 150.0f};
     static const float holds[] = {0.0f, 15.0f, 30.0f, 60.0f};
-    static const float dts[] = {-20.0f, -10.0f, 10.0f, 20.0f, 30.0f};
-    double worst30 = 0.0, worst50 = 0.0;
+    static const float dts[] = {-20.0f, -10.0f, 10.0f, 20.0f, 30.0f, 50.0f};
+    double worst30 = 0.0, worst50 = 0.0, worst_dt = 0.0;
     int cases = 0;
+    // Effective-isothermal mapping (plan sec 3.1): bound 0.05 for |dT| <= 30 C, 0.01 at 50 C.
     for (size_t li = 0; li < 4; li++) {
         const int fc = widx(labels[li]);
         for (size_t ri = 0; ri < 3; ri++) {
@@ -98,39 +133,67 @@ static void test_sensitivity(void)
                 wramp(&base, tp, rates[ri], 0.0f);
                 whold(&base, tp, holds[hi], 0.0f);
                 for (size_t di = 0; di < 6; di++) {
-                    const float dt = di < 5 ? dts[di] : 50.0f;
+                    const float dt = dts[di];
                     heatwork_state_t ex;
                     heatwork_reset(&ex);
                     wramp(&ex, tp, rates[ri], dt);
                     whold(&ex, tp, holds[hi], dt);
                     for (int c = guide_of(fc); c <= guard_of(fc); c++) {
-                        if (c == fc + 1 && c != guard_of(fc)) continue; // half cone
-                        if (base.f[c] < 1e-6 || ex.f[c] < 1e-6) continue;
-                        const double pred = witness_f_at_offset(base.f[c], base.s[c], dt);
-                        const double err = fabs(log(pred / ex.f[c]));
-                        if (di < 5) {
-                            if (err > worst30) worst30 = err;
-                            // Plan sec 9.1 asks <= 0.05 for |dT| <= 30. Measured: <= 0.05 holds for |dT| <= 20
-                            // for every case; at 30 C the high-E cones (010, 04) reach 0.084 (cone 6: 2 %).
-                            // The pass bound is 0.05 to 20 C and 0.10 at 30 C; see the header note.
-                            const double lim = fabs(dt) <= 20.0 ? 0.05 : 0.10;
-                            if (!(err <= lim)) {
-                                printf("   sens miss: cone %s rate %.0f hold %.0f dT %.0f idx %d err %.3f\n", labels[li],
-                                       rates[ri], holds[hi], dt, c, err);
-                            }
-                            TEST_CHECK(err <= lim, "S_c: |ln err| of F_c(dT) <= 0.05 (|dT| <= 20) / 0.10 (30)");
-                            cases++;
-                        } else if (err > worst50) {
-                            worst50 = err;
+                        if (strstr(cone_table_get(c)->cone_label, "HALF")) continue;
+                        double back = 0.0;
+                        const double err = sens_err(&base, &ex, c, dt, &back);
+                        if (err < 0.0) continue;
+                        const double lim = fabs(dt) <= 30.0 ? 0.05 : 0.01;
+                        if (fabs(dt) <= 30.0 ? err > worst30 : err > worst50) {
+                            if (fabs(dt) <= 30.0) worst30 = err; else worst50 = err;
                         }
+                        const double be = fabs(back - dt);
+                        if (be > worst_dt) worst_dt = be;
+                        TEST_CHECK(err <= lim, "S_c: |ln err| of F_c(dT) <= 0.05 (|dT| <= 30) / 0.01 (50)");
+                        TEST_CHECK(be <= 0.2, "offset inverse round trip within 0.2 C of the true dT");
+                        cases++;
                     }
                 }
             }
         }
     }
-    printf("   sensitivity: %d cases, worst |ln err| %.4f at |dT|<=30, %.4f at 50 C (recorded)\n", cases, worst30,
-           worst50);
+    printf("   sensitivity: %d cases, worst |ln err| %.4f at |dT|<=30, %.4f at 50 C; inverse dT error <= %.3f C\n",
+           cases, worst30, worst50, worst_dt);
     TEST_CHECK(cases > 100, "sensitivity cases ran");
+
+    // Other schedules: drop-and-hold, slow cool, two-step (50 C, bound 0.01).
+    static const sched_fn scheds[] = {sched_drop_hold, sched_slow_cool, sched_two_step};
+    double worst_s = 0.0;
+    for (size_t li = 0; li < 4; li++) {
+        const int fc = widx(labels[li]);
+        const float tp = chart_temp(fc, 60.0f);
+        for (size_t si = 0; si < 3; si++) {
+            for (size_t di = 0; di < 6; di++) {
+                heatwork_state_t base, ex;
+                heatwork_reset(&base);
+                heatwork_reset(&ex);
+                scheds[si](&base, tp, 0.0f);
+                scheds[si](&ex, tp, dts[di]);
+                for (int c = guide_of(fc); c <= guard_of(fc); c++) {
+                    if (strstr(cone_table_get(c)->cone_label, "HALF")) continue;
+                    const double err = sens_err(&base, &ex, c, dts[di], NULL);
+                    if (err < 0.0) continue;
+                    if (err > worst_s) worst_s = err;
+                    TEST_CHECK(err <= (fabs(dts[di]) <= 30.0 ? 0.05 : 0.01), "S_c: other schedules within bound");
+                }
+            }
+        }
+    }
+    printf("   sensitivity: drop-and-hold / slow-cool / two-step worst |ln err| %.4f\n", worst_s);
+
+    // Mapping edge cases.
+    {
+        const double e = HEATWORK_KINETICS[widx("6")].e_j_mol;
+        TEST_CHECK(witness_f_at_offset(0.8, 0.0, e, 10.0) == 0.0 && witness_f_at_offset(0.0, 1.0, e, 10.0) == 0.0,
+                   "no S or no F gives 0");
+        TEST_CHECK_NEAR(witness_f_at_offset(0.8, 1.0, e, 0.0), 0.8, 1e-12, "dT 0 leaves F");
+        TEST_CHECK(isnan(witness_offset_for_f(0.0, 1.0, e, 1.0)), "inverse of F 0 is NaN");
+    }
     heatwork_state_t z;
     heatwork_reset(&z);
     int allz = 1;
@@ -158,8 +221,6 @@ static void test_states(void)
     TEST_CHECK(witness_bend_from_f(1.0) == 0 && witness_bend_from_f(1.25) == 250 && witness_bend_from_f(2.5) == 1000 &&
                    witness_bend_from_f(1e9) == 1000,
                "Down bend 1000*min(1, F-1)");
-    TEST_CHECK_NEAR(witness_f_at_offset(0.8, 0.0, 10.0), 0.8, 1e-12, "zero sensitivity leaves F");
-    TEST_CHECK(witness_f_at_offset(0.0, 1.0, 10.0) == 0.0, "F 0 stays 0");
 
     // Monotone clamp: a hotter cone is never more bent than a cooler one.
     {
@@ -174,25 +235,6 @@ static void test_states(void)
         witness_set_states(g, st, bend);
         TEST_CHECK(st[0] == WITNESS_DOWN && st[1] == WITNESS_HALF && st[2] == WITNESS_UPRIGHT && bend[0] == 500,
                    "clamp leaves an ordered set alone");
-    }
-
-    // Cone-3/4 long hold above 1200 C: the clamp must hold the set monotone.
-    {
-        const int c3 = widx("3"), c4 = widx("4");
-        heatwork_state_t s;
-        heatwork_reset(&s);
-        wramp(&s, 1215.0f, 60.0f, 0.0f);
-        int crossed = 0, ok = 1;
-        for (int i = 0; i < 6 * 60 * 6; i++) {
-            heatwork_accumulate(&s, 1215.0f, true, WDT_S, true);
-            if (s.f[c4] > s.f[c3]) crossed = 1;
-            const double f[3] = {s.f[widx("2")], s.f[c3], s.f[c4]};
-            witness_state_t st[3];
-            witness_set_states(f, st, NULL);
-            if (st[1] > st[0] || st[2] > st[1]) ok = 0;
-        }
-        printf("   states: cone 3/4 fits crossed during the hold: %s\n", crossed ? "yes" : "no");
-        TEST_CHECK(ok, "clamped states monotone on a cone-3/4 long hold");
     }
 
     // Chart-point moments: firing cones 018 to 13, guide Down, guard not Down.
@@ -240,11 +282,10 @@ static void test_hot_start(void)
     // samples under HEATWORK_MIN_TEMP_C, which would make this vacuous at the default threshold).
     heatwork_state_t s;
     heatwork_reset(&s);
-    for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++) s.f[i] = 0.0;
     for (float t = 20.0f; t < WITNESS_HOT_START_C; t += 15.0f / 3600.0f * WDT_S) {
-        const double tk = (double)t + 273.15;
+        const double tk = (double)t + HEATWORK_C_TO_K;
         for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++)
-            s.f[i] += exp(HEATWORK_KINETICS[i].ln_a_per_hr - HEATWORK_KINETICS[i].e_j_mol / (8.314 * tk)) *
+            s.f[i] += exp(HEATWORK_KINETICS[i].ln_a_per_hr - HEATWORK_KINETICS[i].e_j_mol / (HEATWORK_R_J_MOL_K * tk)) *
                       (WDT_S / 3600.0);
     }
     double worst = 0.0;

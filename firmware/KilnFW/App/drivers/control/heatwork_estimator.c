@@ -5,8 +5,8 @@
 
 #include "cone_table.h"
 
-#define HW_R_J_MOL_K 8.314
-#define HW_C_TO_K 273.15
+#define HW_R_J_MOL_K HEATWORK_R_J_MOL_K
+#define HW_C_TO_K HEATWORK_C_TO_K
 #define HW_EQ_BETA_K_PER_HR 60.0 // Orton reference rate for eq_c, 60 C/hr
 
 void heatwork_reset(heatwork_state_t *s)
@@ -39,11 +39,12 @@ void heatwork_accumulate(heatwork_state_t *s, float temp_c, bool valid, float dt
     if (temp_c < HEATWORK_MIN_TEMP_C) return;
     const double t_k = (double)temp_c + HW_C_TO_K;
     const double dt_h = (double)dt_s / 3600.0;
+    const double inv_rt2 = 1.0 / (HW_R_J_MOL_K * t_k * t_k);
     for (int i = 0; i < HEATWORK_KINETICS_COUNT; i++) {
         const heatwork_kinetics_t *k = &HEATWORK_KINETICS[i];
         const double inc = exp(k->ln_a_per_hr - k->e_j_mol / (HW_R_J_MOL_K * t_k)) * dt_h;
         s->f[i] += inc;
-        s->s[i] += inc * k->e_j_mol / (HW_R_J_MOL_K * t_k * t_k);
+        s->s[i] += inc * (k->e_j_mol * inv_rt2);
     }
     s->accum = true;
 }

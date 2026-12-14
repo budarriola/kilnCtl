@@ -60,9 +60,16 @@ witness_state_t witness_state_from_f(double f);
 // Down 1000*min(1, F-1).
 int witness_bend_from_f(double f);
 
-// F of a cone at a uniform offset dT (C, > 0 = cones colder than the TC estimate):
-// F*exp(-dT*S/F). F <= 0 or non-finite input returns 0.
-double witness_f_at_offset(double f, double s, double dt_c);
+// F of a cone at a uniform offset dT (C, > 0 = cones colder than the TC estimate), by the effective
+// isothermal mapping (plan sec 3.1): T_e = sqrt(E*F/(R*S)) K, F(dT) = F*exp(-(E/R)*(1/(T_e-dT) - 1/T_e)).
+// e_j_mol = the cone's activation energy (HEATWORK_KINETICS[c].e_j_mol). F <= 0, S <= 0, non-finite
+// input, or dT >= T_e returns 0.
+double witness_f_at_offset(double f, double s, double e_j_mol, double dt_c);
+
+// Closed-form inverse: the dT at which this cone's F equals f_th:
+// dT = T_e - 1/(1/T_e - (R/E)*ln(f_th/F)). Returns NaN for non-positive/non-finite input or when no
+// finite offset gives f_th.
+double witness_offset_for_f(double f, double s, double e_j_mol, double f_th);
 
 // F values for {guide, firing, guard} -> clamped so a hotter cone is never more bent than a cooler
 // one (f_eff[i] = min(f[i], f_eff[i-1])), then state and bend per cone. Any output may be NULL.

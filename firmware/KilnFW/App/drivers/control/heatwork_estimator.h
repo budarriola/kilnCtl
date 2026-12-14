@@ -29,6 +29,10 @@
 extern "C" {
 #endif
 
+// Shared physical constants (also used by witness_cone.c).
+#define HEATWORK_R_J_MOL_K 8.314
+#define HEATWORK_C_TO_K 273.15
+
 // Samples colder than this contribute nothing measurable and are skipped.
 #define HEATWORK_MIN_TEMP_C 400.0f
 // Integration stops once the zone has fallen this far below its peak.
@@ -39,7 +43,8 @@ extern "C" {
 typedef struct {
     double f[HEATWORK_KINETICS_COUNT]; // per-cone heat-work integral, >= 1 means down
     // Per-cone offset sensitivity S_c = integral of k_c(T)*E_c/(R*T^2) dt_h = -dF_c/d(dT) at dT = 0
-    // (docs/WITNESS_CONE_PLAN.md sec 3.1). F_c(dT) ~= F_c*exp(-dT*S_c/F_c) for cones dT colder than the TC.
+    // (docs/WITNESS_CONE_PLAN.md sec 3.1). Offset mapping: witness_f_at_offset() (effective isothermal
+    // T_e = sqrt(E*F/(R*S)), then F*exp(-(E/R)*(1/(T_e-dT) - 1/T_e)); dT > 0 = cones colder than the TC).
     double s[HEATWORK_KINETICS_COUNT];
     float  peak_c;                     // hottest valid sample this firing
     double cool_s;                     // seconds integrated after the run ended

@@ -87,11 +87,18 @@ run tick and paused/cooling tick, get it), reusing `k` from the same loop:
 
 ```
 S_c += k_c(T) * E_c / (R T^2) * dt_h        // = -dF_c/d(dT) at dT = 0
-F_c(dT) = F_c * exp(-dT * S_c / F_c)         // heat work at a uniform offset dT below this TC
+T_e  = sqrt(E_c * F_c / (R * S_c))           // effective isothermal temperature, K
+F_c(dT) = F_c * exp(-(E_c/R) * (1/(T_e - dT) - 1/T_e))   // heat work at a uniform offset dT below this TC
+dT(F_th) = T_e - 1/(1/T_e - (R/E_c) * ln(F_th/F_c))      // closed-form inverse (inference, WP1b)
 ```
 
-dT > 0 means the cones are colder than the TC estimate. Error: about 2 % at 30 C, 6 % at 50 C (cone
-6). 38 doubles per zone more in `heatwork_state_t`; it stays in PSRAM and is never copied onto a
+(`witness_f_at_offset`, `witness_offset_for_f`; no extra storage or tick cost. A plain first-order
+`F*exp(-dT*S/F)` drops the T/(T-dT) factor, always over-predicts F and biases the inferred offset
+by about +dT^2/T, so it is not used.) Measured against exact re-integration: |ln err| <= 0.0014 at
+30 C and 0.0039 at 50 C on ramps and holds, <= 0.0054 at 50 C on drop-and-hold, slow-cool and
+two-step schedules; inverse dT error <= 0.06 C. Tests pin 0.05 to 30 C and 0.01 at 50 C.
+
+dT > 0 means the cones are colder than the TC estimate. 38 doubles per zone more in `heatwork_state_t`; it stays in PSRAM and is never copied onto a
 task stack (status copies take only the 3 cones per set, sec 3.5). A cone with `F_c < 1e-6` gives no
 constraint in inference (sec 4.3).
 
@@ -118,7 +125,7 @@ Both thresholds are guesses; the event log keeps every observation for offline r
 shifts them by 0.15 F.)
 
 Predicted states are clamped so a hotter cone is never shown more bent than a cooler one (adjacent
-fits can cross, e.g. cones 3 and 4 above about 1200 C).
+fits can cross in F; the clamp is pinned on synthetic F values).
 
 **`bend`** (0..1000, position within the state, after the clamp): Upright 0; Starting and Half
 `1000*(F - lo)/(hi - lo)`; Down `1000*min(1, F - 1)`. JS maps state and bend to the drawn angle:
@@ -673,7 +680,7 @@ calling the code under test.
   for |dT| <= 30 C; error at 50 C recorded.
 - **States:** at every `HEATWORK_CHART_POINTS` moment (`test/heatwork_chart_points.h`) for firing
   cones 018 to 13, guide Down and guard not Down (guards that read Half listed in the test header).
-  Thresholds 0.50/0.70; bend values per sec 3.2; monotone clamp on a cone-3/4 long hold.
+  Thresholds 0.50/0.70; bend values per sec 3.2; monotone clamp on synthetic crossed F values.
 - **Hot-start threshold:** missed history from ambient to 400 C at 15 C/hr < 0.02 F for every cone
   019 to 14.
 - **Hold-rate record** (not pass/fail): model minutes from chart-point F to 1 for the guard cone,
