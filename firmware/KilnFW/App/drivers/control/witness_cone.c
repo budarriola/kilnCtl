@@ -487,6 +487,8 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
     out->dt_new = d0;
     out->learn_target = l_z0;
     out->look_again = false;
+    out->dt_cap = d0;
+    out->replaced_prev = false;
     if (!fit || !states || !isfinite(d0) || !isfinite(l_z0)) return;
     for (int i = 0; i < WITNESS_SET_CONES; i++)
         if (fit[i].cone < 0 || fit[i].cone >= HEATWORK_KINETICS_COUNT || (int)states[i] < 0 || (int)states[i] > WITNESS_DOWN)
@@ -553,6 +555,8 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
 static void apply_point(witness_inference_t *out, double d0)
 {
     out->dt_new = interval_point(out->dt_lo, out->dt_hi, d0);
+    out->dt_cap = out->dt_new;
+    if (isfinite(out->dt_lo) && out->dt_lo < out->dt_cap) out->dt_cap = out->dt_lo; // decision 52: cautious lower edge
     if (fabs(out->dt_new - d0) < 1e-9) {
         out->action = WITNESS_ACT_NONE;
         out->dt_new = d0;
@@ -581,12 +585,12 @@ void witness_infer_firing(const witness_cone_fit_t fit[WITNESS_SET_CONES], const
         if (prev_lo[i] > lo) lo = prev_lo[i];
         if (prev_hi[i] < hi) hi = prev_hi[i];
     }
-    out->dt_lo = lo;
-    out->dt_hi = hi;
-    if (lo > hi + 1e-9) { // the observations of one firing contradict each other
-        out->status = WITNESS_INF_CONTRADICTION;
+    if (lo > hi + 1e-9) { // decision 55: the observations of one firing contradict each other: the latest look replaces the earlier ones
+        out->replaced_prev = true; // out still holds this look's own interval, midpoint and learning target (witness_infer)
         return;
     }
+    out->dt_lo = lo;
+    out->dt_hi = hi;
     if (lo > hi) lo = hi = 0.5 * (lo + hi);
     out->dt_lo = lo;
     out->dt_hi = hi;
@@ -678,6 +682,12 @@ static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
     return z->has_set && z->observed && z->zone_ok && (!any_pinned || z->pinned);
 }
 
+// Decision 56: before any look (no placed, ok set observed), a set whose zone has a learned offset drives at dt = L_z.
+static bool zone_drives_learned(const witness_zone_in_t *z, bool any_pinned)
+{
+    return z->has_set && !z->observed && z->zone_ok && isfinite(z->l_z) && z->l_z != 0.0 && (!any_pinned || z->pinned);
+}
+
 static int cmp_dbl(const void *a, const void *b)
 {
     const double x = *(const double *)a, y = *(const double *)b;
@@ -687,19 +697,48 @@ static int cmp_dbl(const void *a, const void *b)
 // Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is unobserved (the
 // learned offset never loosens a cap), and for a zone without a set the median of the observed sets' offsets
 // (decision 47), bare TC when none. Pinning never relaxes a cap.
+static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cautious);
+
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i)
 {
+    return zone_cap_dt(zones, n, i, false);
+}
+
+double witness_zone_cap_dt_cautious(const witness_zone_in_t *zones, int n, int i)
+{
+    return zone_cap_dt(zones, n, i, true);
+}
+
+// Decision 52: an observed set's cautious offset is min(dt_cap, dt_in_use) when it carries one.
+static double observed_cap_dt(const witness_zone_in_t *z, bool cautious)
+{
+    if (cautious && z->has_dt_cap && isfinite(z->dt_cap) && z->dt_cap < z->dt_in_use) return z->dt_cap;
+    return z->dt_in_use;
+}
+
+static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cautious)
+{
     const witness_zone_in_t *z = &zones[i];
-    if (z->has_set && z->observed) return z->dt_in_use;
+    if (z->has_set && z->observed) return observed_cap_dt(z, cautious);
     if (z->has_set) return z->l_z < 0.0 ? z->l_z : 0.0;
     // Decision 47: a zone without a set uses the median of the observed sets' offsets (lag); none observed: bare TC.
     double v[32];
     int m = 0;
     for (int k = 0; k < n && m < 32; k++)
-        if (zones[k].has_set && zones[k].observed && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = zones[k].dt_in_use;
+        if (zones[k].has_set && zones[k].observed && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = observed_cap_dt(&zones[k], cautious);
     if (m == 0) return 0.0;
     qsort(v, (size_t)m, sizeof(v[0]), cmp_dbl);
     return (m & 1) ? v[m / 2] : 0.5 * (v[m / 2 - 1] + v[m / 2]);
+}
+
+int witness_withdraw_ceiling(const witness_solve_in_t *in, double elapsed_min, double r_now, double r_cap)
+{
+    if (!in || !isfinite(elapsed_min) || !isfinite(r_now)) return -1;
+    if (in->scheduled_dwell_min > 0 && in->dwell_min_old > in->scheduled_dwell_min && isfinite(r_cap) && r_cap < r_now) {
+        const int w = imax(in->scheduled_dwell_min, imin(in->dwell_min_old, (int)floor(elapsed_min + r_cap + 1e-9)));
+        if (w < in->dwell_min_old) return w;
+    }
+    return -1;
 }
 
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
@@ -730,15 +769,19 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
 
     // r_need: max over driving sets of the smallest r with the firing cone's F_end >= 1. Tracked while
     // iterating (no per-set arrays).
+    bool any_observed = false;
+    for (int i = 0; i < in->n_zones; i++)
+        if (in->zones[i].has_set && in->zones[i].zone_ok && in->zones[i].observed) any_observed = true;
     int n_drive = 0;
     double r_need = 0.0;
     for (int i = 0; i < in->n_zones; i++) {
         const witness_zone_in_t *z = &in->zones[i];
-        if (!zone_drives(z, any_pinned)) continue;
+        const bool learned = !any_observed && zone_drives_learned(z, any_pinned);
+        if (!zone_drives(z, any_pinned) && !learned) continue;
         if (!z->fc) return;
         witness_fc_in_t fcn = *z->fc;
         fcn.stalled_peak = z->stalled; // C5: only the firing forecast, only for a stalled zone
-        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, z->dt_in_use, &fcn, WITNESS_F_DOWN);
+        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, learned ? z->l_z : z->dt_in_use, &fcn, WITNESS_F_DOWN);
         if (isnan(r)) return;
         if (n_drive == 0 || r > r_need) {
             r_need = r;
@@ -767,7 +810,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         witness_fc_in_t fcg = *z->fc;
         fcg.stalled_peak = false; // C5: the guard cap never uses the stalled temperature
         if (isnan(glim)) return;
-        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt(in->zones, in->n_zones, i), &fcg, glim);
+        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt_cautious(in->zones, in->n_zones, i), &fcg, glim);
         if (isnan(r)) return;
         if (r < r_cap) {
             r_cap = r;
@@ -784,18 +827,14 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     // is below the remaining hold, the new dwell is at most max(scheduled hold, min(dwell, cap)), whatever r_need is
     // and whichever branch below runs (a ceiling after the normal path). scheduled_dwell_min <= 0 (unset) or above
     // the dwell: no withdrawal (fail closed).
-    int wceil = -1;
-    if (in->scheduled_dwell_min > 0 && old > in->scheduled_dwell_min && isfinite(r_cap) && r_cap < r_now) {
-        const int w = imax(in->scheduled_dwell_min, imin(old, (int)floor(elapsed + r_cap + 1e-9)));
-        if (w < old) wceil = w;
-    }
+    const int wceil = witness_withdraw_ceiling(in, elapsed, r_now, r_cap);
     if (r_need > r_now) {
         // Lengthening: the cap limits added time only, never the scheduled hold.
         act = WITNESS_ACT_LENGTHEN;
         r = r_need;
         const double capv = r_cap > r_now ? r_cap : r_now;
         if (capv < r) { r = capv; by = WITNESS_LIM_GUARD_CAP; }
-        if (r_now + WITNESS_CORR_MAX_MIN < r) { r = r_now + WITNESS_CORR_MAX_MIN; by = WITNESS_LIM_CORR_60; }
+        if (r_now + WITNESS_ADD_MAX_MIN < r) { r = r_now + WITNESS_ADD_MAX_MIN; by = WITNESS_LIM_ADD_30; } // decision 53
         const double head = in->headroom_min > 0 ? (double)in->headroom_min : 0.0;
         if (r_now + head < r) { r = r_now + head; by = WITNESS_LIM_FIRING_120; }
     } else if (r_need < r_now) {
@@ -832,7 +871,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     int hi_head = old + WITNESS_CORR_MAX_MIN; // lengthening: the firing headroom bounds the integer too
     if (act == WITNESS_ACT_LENGTHEN) {
         hi_head = old + imax(0, in->headroom_min);
-        hi = imin(hi, hi_head);
+        hi = imin(hi, imin(hi_head, old + WITNESS_ADD_MAX_MIN)); // decision 53: at most 30 min per correction
         // Round DOWN at the guard cap: rounding up would hold up to a minute past the guard limit. Never
         // below the scheduled hold (the cap never cuts it).
         if (isfinite(r_cap) && r_cap < 1.0e6) {
@@ -844,9 +883,10 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     int lo = imax(old - WITNESS_CORR_MAX_MIN, el_ceil);
     if (lo > hi) lo = hi;
     if (n > hi) {
-        if (hi == WITNESS_DWELL_MAX_MIN && hi < old + WITNESS_CORR_MAX_MIN && hi < hi_head) by = WITNESS_LIM_DWELL_MAX;
-        else if (hi_head < old + WITNESS_CORR_MAX_MIN) by = WITNESS_LIM_FIRING_120;
-        else by = WITNESS_LIM_CORR_60;
+        const int add_hi = act == WITNESS_ACT_LENGTHEN ? old + WITNESS_ADD_MAX_MIN : old + WITNESS_CORR_MAX_MIN;
+        if (hi == WITNESS_DWELL_MAX_MIN && hi < add_hi && hi < hi_head) by = WITNESS_LIM_DWELL_MAX;
+        else if (hi_head < add_hi) by = WITNESS_LIM_FIRING_120;
+        else by = act == WITNESS_ACT_LENGTHEN ? WITNESS_LIM_ADD_30 : WITNESS_LIM_CORR_60;
         n = hi;
     }
     if (n < lo) {

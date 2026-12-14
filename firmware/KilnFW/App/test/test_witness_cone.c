@@ -1223,7 +1223,9 @@ static void test_wp2g(void)
                "firing intersection of 3 observations: [3.5, 10.5], midpoint 7");
     f[0] = fit_at(c5, 1500.0, 20.0, 1.0); f[2] = fit_at(c7, 1500.0, 15.0, 0.5); // [13.5, 21.5]: disjoint from [0.5, 11.5]
     witness_infer_firing(f, gdu, plo, phi, 1, 0.0, 0.0, &o);
-    TEST_CHECK(o.status == WITNESS_INF_CONTRADICTION, "firing intersection empty: contradiction");
+    TEST_CHECK(o.status == WITNESS_INF_OK && o.replaced_prev && fabs(o.dt_lo - 13.5) < 1e-6 && fabs(o.dt_hi - 21.5) < 1e-6 &&
+                   fabs(o.dt_new - 17.5) < 1e-6 && fabs(o.dt_cap - 13.5) < 1e-6 && fabs(o.learn_target - 17.5) < 1e-6,
+               "firing intersection empty (decision 55): the latest look replaces the earlier ones, status OK");
     witness_infer_firing(f, gdu, plo, phi, 0, 5.0, 0.0, &o);
     TEST_CHECK(o.status == WITNESS_INF_OK && fabs(o.dt_new - 17.5) < 1e-6, "firing with no earlier observation = single interval midpoint 17.5");
     {   // touching once widened (3 C apart) still meets
@@ -1356,6 +1358,152 @@ static void test_wp2g(void)
     }
 }
 
+// Decisions 52-56 (owner 2026-12-14, third round). Pins are 1 s re-integrations (ref_hold_after / ref_cap_after_ramp).
+static void test_wp2h(void)
+{
+    wp2a_fix_t x;
+    fix_init(&x);
+    witness_hold_out_t o;
+    witness_solve_in_t s;
+    witness_zone_in_t z[2];
+    const int c5 = widx("5"), c6 = x.c6, c7 = x.c7;
+
+    // ---- 52: the cautious cap. dT in use 25 (midpoint): r_need 39.9; the cautious edge 14.3 caps the guard at 25.4 min (1 s
+    // re-integration at 14.3), the midpoint's own cap is 53.0. The need keeps the midpoint.
+    const double cap_mid = ref_hold_after(c7, 25.0, 0, x.glim), cap_low = ref_hold_after(c7, 14.3, 0, x.glim);
+    TEST_CHECK(cap_mid > 50.0 && cap_low > 24.0 && cap_low < 27.0, "52 fixture: 1 s re-integration caps 53.0 (dT 25) and 25.4 (dT 14.3)");
+    z[0] = set_zone(&x, 0, true, 25.0);
+    s = solve_in(&x, z, 1, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40, "52 control: no cautious offset: 10 -> 40 (r_need 39.9)");
+    z[0].has_dt_cap = true;
+    z[0].dt_cap = 14.3;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == (int)floor(cap_low) && o.limited_by == WITNESS_LIM_GUARD_CAP, "52: the cautious edge caps the lengthening (floor of 25.4 = 25)");
+    TEST_CHECK(fabs(o.r_cap - cap_low) < 0.5 && fabs(o.r_need - ref_hold_min_to_f(c6, 25.0, WITNESS_F_DOWN)) < 0.5,
+               "52: r_cap from the cautious offset, r_need still from the midpoint");
+    z[0].dt_cap = 40.0; // above the offset in use: never loosens
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && fabs(o.r_cap - cap_mid) < 0.5, "52: a cautious offset above dt_in_use is ignored");
+    TEST_CHECK(witness_zone_cap_dt(z, 1, 0) == 25.0 && witness_zone_cap_dt_cautious(z, 1, 0) == 25.0, "52: dt_cap above dt_in_use changes neither cap offset");
+    z[0].dt_cap = 14.3;
+    TEST_CHECK(witness_zone_cap_dt(z, 1, 0) == 25.0 && witness_zone_cap_dt_cautious(z, 1, 0) == 14.3,
+               "52: only the cautious accessor (the hold solve) sees dt_cap; witness_zone_cap_dt keeps the midpoint");
+    {   // a setless zone's median uses the cautious offsets in the hold solve: (3, 5) -> 4, midpoints (8, 20) -> 14
+        witness_zone_in_t m[3];
+        memset(m, 0, sizeof(m));
+        for (int i = 0; i < 3; i++) { m[i].zone = i; m[i].zone_ok = true; }
+        m[0].has_set = m[0].observed = true; m[0].dt_in_use = 8.0; m[0].has_dt_cap = true; m[0].dt_cap = 3.0;
+        m[1].has_set = m[1].observed = true; m[1].dt_in_use = 20.0; m[1].has_dt_cap = true; m[1].dt_cap = 5.0;
+        TEST_CHECK(fabs(witness_zone_cap_dt_cautious(m, 3, 2) - 4.0) < 1e-12 && fabs(witness_zone_cap_dt(m, 3, 2) - 14.0) < 1e-12,
+                   "52: setless median: cautious (3, 5) = 4, midpoint (8, 20) = 14");
+    }
+    {   // witness_infer(_firing) reports dt_cap = min(dt_new, finite lower edge)
+        const witness_state_t gdu[3] = {WITNESS_DOWN, WITNESS_HALF, WITNESS_UPRIGHT};
+        witness_inference_t oi;
+        witness_cone_fit_t f[3] = {fit_at(c5, 1500.0, 14.0, 1.0), fit_none(c6), fit_at(c7, 1500.0, 5.0, 0.5)};
+        const double plo[1] = {0.5}, phi[1] = {11.5};
+        witness_infer_firing(f, gdu, plo, phi, 1, 0.0, 0.0, &oi); // intersection [3.5, 11.5], midpoint 7.5
+        TEST_CHECK(fabs(oi.dt_new - 7.5) < 1e-6 && fabs(oi.dt_cap - 3.5) < 1e-6, "52: dt_cap is the lower edge 3.5 of the intersection (midpoint 7.5)");
+        const witness_state_t half_open[3] = {WITNESS_DOWN, WITNESS_HALF, WITNESS_HALF};
+        witness_cone_fit_t g[3] = {fit_at(c5, 1500.0, 14.0, 1.0), fit_none(c6), fit_none(c7)};
+        witness_infer(g, half_open, 0.0, 0.0, &oi);
+        TEST_CHECK(oi.status == WITNESS_INF_OK && !isfinite(oi.dt_lo) && oi.dt_cap == oi.dt_new, "52: no finite lower edge: dt_cap = dt_new");
+    }
+
+    // ---- 53: one correction adds at most 30 min; a shortening keeps 60.
+    z[0] = set_zone(&x, 0, true, 40.0); // r_need 92.5
+    s = solve_in(&x, z, 1, 10);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 40 && o.added_min == 30 && o.limited_by == WITNESS_LIM_ADD_30, "53: need 92.5 adds 30 (10 -> 40), not 60");
+    s = solve_in(&x, z, 1, 40);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_ADD_30, "53: a later correction adds 30 more (40 -> 70)");
+    z[0] = set_zone(&x, 0, true, 14.3);
+    s = solve_in(&x, z, 1, 100); // need 17.5: the shortening is bounded by half and by 60: 100 -> 50
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 50 && o.limited_by == WITNESS_LIM_HALF, "53: a shortening keeps its own bounds (half of 100)");
+    s = solve_in(&x, z, 1, 400);
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 340 && o.limited_by == WITNESS_LIM_CORR_60, "53: a shortening still removes up to 60 (400 -> 340)");
+
+    // ---- 55: the latest look wins on an empty intersection (a misread, then the true reading).
+    {
+        const witness_state_t gdu[3] = {WITNESS_DOWN, WITNESS_HALF, WITNESS_UPRIGHT};
+        witness_inference_t oi;
+        witness_cone_fit_t mis[3] = {fit_at(c5, 1500.0, 9.0, 1.0), fit_none(c6), fit_at(c7, 1500.0, 4.0, 0.5)};   // misread: [2.5, 10.5]
+        witness_cone_fit_t tru[3] = {fit_at(c5, 1500.0, 30.0, 1.0), fit_none(c6), fit_at(c7, 1500.0, 25.0, 0.5)}; // true: [23.5, 31.5]
+        witness_infer_firing(mis, gdu, NULL, NULL, 0, 0.0, 0.0, &oi);
+        TEST_CHECK(oi.status == WITNESS_INF_OK && !oi.replaced_prev && fabs(oi.dt_new - 6.5) < 1e-6, "55: the first look alone, midpoint 6.5");
+        const double plo[1] = {oi.dt_lo}, phi[1] = {oi.dt_hi};
+        witness_infer_firing(tru, gdu, plo, phi, 1, oi.dt_new, 0.0, &oi);
+        TEST_CHECK(oi.status == WITNESS_INF_OK && oi.replaced_prev && fabs(oi.dt_new - 27.5) < 1e-6 && fabs(oi.dt_lo - 23.5) < 1e-6 &&
+                       fabs(oi.dt_hi - 31.5) < 1e-6 && fabs(oi.dt_cap - 23.5) < 1e-6 && oi.action == WITNESS_ACT_LENGTHEN,
+                   "55: the true reading replaces the misread one: [23.5, 31.5], midpoint 27.5, cautious 23.5");
+        TEST_CHECK(fabs(oi.learn_target - 27.5) < 1e-6, "55: the learning target is the replacing look's midpoint");
+        const double qlo[1] = {oi.dt_lo}, qhi[1] = {oi.dt_hi}; // the caller restarts its list from the replacing look
+        witness_cone_fit_t t3[3] = {fit_at(c5, 1500.0, 33.0, 1.0), fit_none(c6), fit_at(c7, 1500.0, 26.0, 0.5)}; // [24.5, 34.5]
+        witness_infer_firing(t3, gdu, qlo, qhi, 1, oi.dt_new, 0.0, &oi);
+        TEST_CHECK(oi.status == WITNESS_INF_OK && !oi.replaced_prev && fabs(oi.dt_lo - 24.5) < 1e-6 && fabs(oi.dt_hi - 31.5) < 1e-6, "55: a consistent third look intersects with the replacing one");
+        // A single contradictory look is still a contradiction (witness_infer).
+        witness_cone_fit_t bad[3] = {fit_at(c5, 1500.0, 9.0, 1.0), fit_none(c6), fit_at(c7, 1500.0, 25.0, 0.5)};
+        witness_infer(bad, gdu, 0.0, 0.0, &oi);
+        TEST_CHECK(oi.status == WITNESS_INF_CONTRADICTION && !oi.replaced_prev, "55: one look that contradicts itself is still refused");
+    }
+
+    // ---- 56: a learned offset adjusts the planned hold before any look.
+    {
+        const double need143 = ref_hold_min_to_f(c6, 14.3, WITNESS_F_DOWN); // 17.5
+        TEST_CHECK(need143 > 17.0 && need143 < 18.0, "56 fixture: 1 s re-integration r_need at dT 14.3 is 17.5");
+        // Shortening: L 14.3 on the only set, hold 30 -> ceil(17.5) = 18 (single set: observe_all does not apply).
+        z[0] = set_zone(&x, 0, false, 0.0);
+        z[0].l_z = 14.3;
+        s = solve_in(&x, z, 1, 30);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.ok && o.note == WITNESS_NOTE_NONE && o.changed && o.new_dwell_min == (int)ceil(need143) && fabs(o.r_need - need143) < 0.5,
+                   "56: before any look L 14.3 shortens the 30 min hold to 18");
+        // Without a learned offset nothing drives.
+        z[0].l_z = 0.0;
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.note == WITNESS_NOTE_NO_DRIVER && !o.changed && o.new_dwell_min == 30, "56 control: L = 0 and no look: no driver, hold unchanged");
+        // Lengthening is bounded by the guard cap (the unobserved set caps at min(L, 0) = 0: the guard read 12 C behind: 13.2 min).
+        const double cap_bare = ref_cap_after_ramp(c7, 12.0, 1222.0, x.glim);
+        z[0].l_z = 14.3;
+        z[0].f_guard = x.b8.f[c7];
+        z[0].s_guard = x.b8.s[x.c7];
+        s = solve_in(&x, z, 1, 10);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(cap_bare > 12.0 && cap_bare < 15.0 && o.changed && o.new_dwell_min == (int)floor(cap_bare) && o.limited_by == WITNESS_LIM_GUARD_CAP,
+                   "56: lengthening 10 -> need 18 is cut to the guard cap (floor 13.2 = 13)");
+        // Bounded by 30 min: L 40 on a cold 1150 C hold with an empty guard (a roomy cap, well past r_now + 30).
+        {
+            const witness_seg_t cold_seg[1] = {{1150.0f, 60.0f, 10.0f}};
+            const witness_fc_in_t cold = {.seg = cold_seg, .n = 1, .start_c = 1150.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
+            z[0].l_z = 40.0;
+            z[0].f_guard = 0.0;
+            z[0].s_guard = 1.0;
+            z[0].fc = &cold;
+            witness_hold_solve(&s, &o);
+            TEST_CHECK(o.r_need > 41.0 && o.r_cap > 41.0 && o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30,
+                       "56: bounded by the 30 min per-correction limit (10 -> 40), need and cap both past it");
+            z[0].fc = &x.fc;
+        }
+        // After a look the learned offset no longer drives: only the observed set does.
+        z[0].l_z = 14.3;
+        z[0].f_guard = x.b0.f[c7];
+        z[0].s_guard = x.b0.s[c7];
+        z[1] = set_zone(&x, 1, true, 14.3);
+        s = solve_in(&x, z, 2, 30);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.r_need_zone == 1, "56: once a set is observed, the unobserved zone's L does not drive");
+        // Two unobserved sets: shortening still waits for every set to be observed (observe_all).
+        z[1] = set_zone(&x, 1, false, 0.0);
+        z[1].l_z = 14.3;
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.note == WITNESS_NOTE_OBSERVE_ALL && !o.changed && o.new_dwell_min == 30, "56: several unobserved sets: the learned shortening is held (observe_all)");
+    }
+}
+
 static void test_hold_solve(void)
 {
     wp2a_fix_t x;
@@ -1405,21 +1553,21 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.changed && o.new_dwell_min == 18, "deadband: +3 min is a change");
 
-    // 60 min per correction (dT 40: need 92.5, own cap 118.9 at the 0.633 limit): 10 -> 70.
+    // Decision 53: 30 min added per correction (dT 40: need 92.5, own cap 118.9 at the 0.633 limit): 10 -> 40.
     z[0] = set_zone(&x, 0, true, 40.0);
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_CORR_60 && o.added_min == 60, "bounds: 60 min per correction (10 -> 70)");
+    TEST_CHECK(o.changed && o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30 && o.added_min == 30, "bounds: 30 min added per correction (10 -> 40, decision 53)");
     s.dwell_min_old = 30;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 90 && o.limited_by == WITNESS_LIM_CORR_60, "bounds: 30 -> 90 (need 92.5)");
+    TEST_CHECK(o.new_dwell_min == 60 && o.limited_by == WITNESS_LIM_ADD_30, "bounds: 30 -> 60 (need 92.5)");
     s = solve_in(&x, z, 1, 10);
+    s.headroom_min = 20;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 30 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: headroom 20 limits to +20");
     s.headroom_min = 30;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: headroom 30 limits to +30");
-    s.headroom_min = 60;
-    witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_CORR_60, "bounds: headroom 60 ties the 60 min cap");
+    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30, "bounds: headroom 30 ties the 30 min cap");
     s.headroom_min = 0;
     witness_hold_solve(&s, &o);
     TEST_CHECK(!o.changed && o.new_dwell_min == 10 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: no headroom, no lengthening");
@@ -1442,23 +1590,23 @@ static void test_hold_solve(void)
             cs.segment_elapsed_s = (float)sec;
             witness_hold_solve(&cs, &o);
             cnt++;
-            if (!o.ok || o.new_dwell_min > 100 + 60 || o.new_dwell_min < 100) bad++;
+            if (!o.ok || o.new_dwell_min > 100 + WITNESS_ADD_MAX_MIN || o.new_dwell_min < 100) bad++;
         }
-        TEST_CHECK(cnt > 800 && bad == 0, "bounds: 60 min holds after rounding for every elapsed time (clamp after the ceil)");
-        cs = solve_in(&x, &cz, 1, 1400);
+        TEST_CHECK(cnt > 800 && bad == 0, "bounds: 30 min holds after rounding for every elapsed time (clamp after the ceil)");
+        cs = solve_in(&x, &cz, 1, 1420);
         witness_hold_solve(&cs, &o);
         TEST_CHECK(o.new_dwell_min == WITNESS_DWELL_MAX_MIN && o.limited_by == WITNESS_LIM_DWELL_MAX, "bounds: dwell_min never above 1440");
         // The firing headroom holds after rounding too (a +1 from the ceil would beat the 120 min limit).
         cs = solve_in(&x, &cz, 1, 100);
-        cs.headroom_min = 30;
+        cs.headroom_min = 20;
         int hbad = 0, hcnt = 0;
         for (int sec = 1; sec < 6000; sec += 7) {
             cs.segment_elapsed_s = (float)sec;
             witness_hold_solve(&cs, &o);
             hcnt++;
-            if (!o.ok || o.new_dwell_min != 130 || o.added_min != 30 || o.limited_by != WITNESS_LIM_FIRING_120) hbad++;
+            if (!o.ok || o.new_dwell_min != 120 || o.added_min != 20 || o.limited_by != WITNESS_LIM_FIRING_120) hbad++;
         }
-        TEST_CHECK(hcnt > 800 && hbad == 0, "bounds: headroom 30 holds after rounding for every elapsed time");
+        TEST_CHECK(hcnt > 800 && hbad == 0, "bounds: headroom 20 holds after rounding for every elapsed time");
         // Non-finite elapsed time is refused; a hold already past its end is ok with no change.
         cs = solve_in(&x, &cz, 1, 100);
         cs.segment_elapsed_s = NAN;
@@ -1795,5 +1943,6 @@ void run_test_witness_cone(void)
     test_refusals();
     test_hold_solve();
     test_wp2g();
+    test_wp2h();
     test_diff_check();
 }

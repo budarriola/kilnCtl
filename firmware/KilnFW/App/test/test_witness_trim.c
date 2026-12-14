@@ -876,6 +876,53 @@ static void test_wp2e(void)
     TEST_CHECK(x.out.trim.new_trim_c[0] == 0.0, "C7: control: a zone that is not relay-driving is not lowered");
 }
 
+// Readings 57 and 58 (coordinator 2026-12-14). Guard room in minutes: F_guard = limit - k600(c7) * cap / 10 (dT 0, 1 s re-integration).
+static void test_wp2h(void)
+{
+    fx_t x;
+    const int c6 = widx_t("6");
+    const double saved = g_hold_min;
+
+    // 57: the decision-49 ceiling also binds a Trim and a Trim + hold plan. Scheduled hold 10 + 30 added = dwell 40; the guard
+    // cap is 20.5 min; zone 0 is behind (needs +5 C), so the plain Hold plan, the Trim plan and the Trim + hold plan all exist.
+    g_hold_min = 40.0;
+    fx_init(&x, 1, f0_needing(c6, 5.0));
+    x.z[0].f_guard = G_LIM - k600(widx_t("7")) * 20.5 / 10.0;
+    x.in.solve.scheduled_dwell_min = 10;
+    solve(&x);
+    TEST_CHECK(x.out.ok && x.out.hold.hold.changed && x.out.hold.hold.new_dwell_min == 20, "57: Hold plan: 40 -> floor(20.5) = 20 (the ceiling beats the need)");
+    TEST_CHECK(x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 20 && x.out.trim.hold.action == WITNESS_ACT_SHORTEN &&
+                   x.out.trim.hold.limited_by == WITNESS_LIM_GUARD_CAP,
+               "57: Trim plan: the ceiling withdraws the added minutes too (40 -> 20)");
+    TEST_CHECK(x.out.trim_hold.hold.ok && x.out.trim_hold.hold.new_dwell_min < 40 &&
+                   x.out.trim_hold.hold.new_dwell_min <= (int)floor(x.out.trim_hold.hold.r_cap + 1e-9),
+               "57: Trim + hold plan never keeps more than its own ceiling (floor of its cap)");
+    // Cap below the scheduled hold: floors at the scheduled 10.
+    x.z[0].f_guard = G_LIM - k600(widx_t("7")) * 4.5 / 10.0;
+    solve(&x);
+    TEST_CHECK(x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 10, "57: a cap below the scheduled hold floors the Trim plan at 10");
+    // Control: no scheduled hold known: no withdrawal under any plan (fail closed).
+    x.in.solve.scheduled_dwell_min = 0;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 40, "57 control: scheduled_dwell_min unset: the Trim plan keeps the dwell");
+    // Control: nothing added (scheduled = dwell): nothing to withdraw.
+    x.in.solve.scheduled_dwell_min = 40;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 40, "57 control: no added minutes: the Trim plan keeps the dwell");
+    g_hold_min = saved;
+
+    // 58: every driving set is ahead, the Hold plan shortens, and the guard-at-limit rule (C7) also finds a negative Trim valid and
+    // meeting: Hold is recommended (the trim solver used to pick the negative Trim and leave the hold at 30).
+    g_hold_min = 30.0;
+    fx_init(&x, 1, 1.0); // F already at 1: ahead
+    x.z[0].f_guard = G_LIM - 0.01;
+    solve(&x);
+    TEST_CHECK(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN, "58: the Hold plan shortens the hold");
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] < 0.0, "58 fixture: a negative Trim plan is valid too (the old recommendation)");
+    TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "58: every driving set ahead and the Hold shortens: Hold is recommended");
+    g_hold_min = saved;
+}
+
 void run_test_witness_trim(void)
 {
     TEST_SECTION("witness_trim");
@@ -884,4 +931,5 @@ void run_test_witness_trim(void)
     test_solve_pins();
     test_diff();
     test_wp2e();
+    test_wp2h();
 }

@@ -6,6 +6,7 @@
 #define EPS 1e-9
 
 static bool wt_finite(double v) { return isfinite(v) != 0; }
+static int imax_i(int a, int b) { return a > b ? a : b; }
 
 witness_trim_reason_t witness_trim_check(const witness_trim_zone_t *z, double new_trim_c)
 {
@@ -403,6 +404,20 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     out->trim.hold.added_min = 0;
     out->trim.hold.limited_by = WITNESS_LIM_NONE;
     out->trim.hold.r = base.r_now;
+    {   // Reading 57 (decision 49 "whatever r_need is"): the withdrawal ceiling applies under a Trim plan too.
+        const int w = witness_withdraw_ceiling(&in->solve, base.elapsed_min, base.r_now, base.r_cap);
+        if (w >= 0 && base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct) {
+            const int old = in->solve.dwell_min_old;
+            int n = imax_i(w, imax_i(old - WITNESS_CORR_MAX_MIN, (int)ceil(base.elapsed_min)));
+            if (n < old && old - n >= WITNESS_DEADBAND_MIN) {
+                out->trim.hold.changed = true;
+                out->trim.hold.action = WITNESS_ACT_SHORTEN;
+                out->trim.hold.new_dwell_min = n;
+                out->trim.hold.limited_by = WITNESS_LIM_GUARD_CAP;
+                out->trim.hold.r = (double)n - base.elapsed_min;
+            }
+        }
+    }
     if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && build_trims(&c, out->trim.new_trim_c)) {
         out->trim.trims_changed = changed_trims(&c, out->trim.new_trim_c);
         out->trim.valid = out->trim.trims_changed &&
@@ -488,6 +503,17 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     // meeting plans, and over all valid plans when none meets.
     out->recommended = recommend(out, other_down, true);
     if (out->recommended == WITNESS_PLAN_NONE) out->recommended = recommend(out, other_down, false);
+    // Reading 58: every driving set is ahead (r_need < r_now, so the Hold plan shortens) and the shortening is valid: recommend Hold.
+    if (out->hold.valid && out->hold.hold.changed && out->hold.hold.action == WITNESS_ACT_SHORTEN && base.r_need < base.r_now) {
+        bool all_ahead = true;
+        int nd2 = 0;
+        for (int i = 0; i < c.n; i++) {
+            if (!c.drive[i]) continue;
+            nd2++;
+            if (behind[i]) all_ahead = false;
+        }
+        if (all_ahead && nd2 > 0) out->recommended = WITNESS_PLAN_HOLD;
+    }
 }
 
 // ---- diff check ----

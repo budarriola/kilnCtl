@@ -26,7 +26,8 @@ extern "C" {
 #define WITNESS_GATE_BELOW_PEAK_C 100.0f // (4.2)
 #define WITNESS_HOT_START_C 400.0f       // first valid reading above this = hot start (3.6)
 #define WITNESS_DEADBAND_MIN 3           // minutes (4.4)
-#define WITNESS_CORR_MAX_MIN 60          // minutes either way per correction (4.4)
+#define WITNESS_CORR_MAX_MIN 60          // minutes either way per correction (4.4); a SHORTENING (and the diff check) keeps 60
+#define WITNESS_ADD_MAX_MIN 30           // minutes one correction adds to the hold (4.4, decision 53; a later look can add more)
 #define WITNESS_FIRING_ADD_MAX_MIN 120   // minutes added per firing (3.6, 4.4)
 #define WITNESS_SHORTEN_MAX_FRAC 0.5     // of the remaining hold per correction (4.4)
 #define WITNESS_LEARN_STEP_C 3.0f        // (7.1)
@@ -217,6 +218,10 @@ typedef struct {
     double dt_lo, dt_hi;  // intersected interval, widened by WITNESS_OBS_WIDEN_C each side; +-INFINITY = open
     double dt_new;        // offset in use afterwards (d0 for NONE)
     double learn_target;  // learning target D against l_z0 (sec 7.1, midpoint of the interval); NaN when look_again (learn_step then changes nothing)
+    double dt_cap;        // decision 52: the cautious offset for the guard cap = min(dt_new, finite lower edge of the intersection); the caller
+                          // copies it to witness_zone_in_t.dt_cap (has_dt_cap) while this intersection stands
+    bool replaced_prev;   // decision 55 (witness_infer_firing only): this look contradicted the earlier ones and replaced them (latest look wins);
+                          // the caller restarts its recorded intervals of the zone from this one
     bool look_again;      // WP2e C4: all three Upright (only a lower bound): no correction, no learning ("Look again nearer the top").
                           // Its dt_lo/dt_hi must NOT be recorded for the C6 intersection (the caller skips them).
 } witness_inference_t;
@@ -228,8 +233,10 @@ void witness_infer(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witnes
 
 // Decision 46 (owner 2026-12-14): one firing's observations of one zone's set. Runs witness_infer, then intersects its
 // widened interval with the earlier non-look-again observations' [prev_lo, prev_hi] (n_prev of them) and puts the offset
-// in use at the midpoint (the finite end of a half-open intersection). An empty intersection is WITNESS_INF_CONTRADICTION
-// like a single contradictory observation; a look_again observation is returned as witness_infer gives it.
+// in use at the midpoint (the finite end of a half-open intersection). Decision 55 (owner 2026-12-14): an intersection with
+// the earlier looks that is empty is NOT a contradiction: the latest look replaces the earlier ones (status OK, the result of
+// this look alone, replaced_prev set). A single contradictory observation (witness_infer) still is WITNESS_INF_CONTRADICTION.
+// A look_again observation is returned as witness_infer gives it.
 void witness_infer_firing(const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES],
                           const double *prev_lo, const double *prev_hi, int n_prev, double d0, double l_z0,
                           witness_inference_t *out);
@@ -305,6 +312,8 @@ typedef struct {
     double f_fire, s_fire;     // firing cone estimate at dT 0 (has_set)
     double f_guard, s_guard;   // guard cone estimate at dT 0
     double dt_in_use;          // offset in use (observed)
+    bool has_dt_cap;           // decision 52: dt_cap is set (zero-initialised: off). Only witness_hold_solve's guard cap reads it
+    double dt_cap;             // cautious offset (witness_inference_t.dt_cap): the guard cap of an observed set uses min(dt_cap, dt_in_use)
     double l_z;                // learned offset of the zone
     const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
 } witness_zone_in_t;
@@ -331,6 +340,7 @@ typedef enum {
     WITNESS_LIM_HALF,
     WITNESS_LIM_ELAPSED,
     WITNESS_LIM_DWELL_MAX,
+    WITNESS_LIM_ADD_30, // decision 53: one correction adds at most WITNESS_ADD_MAX_MIN
 } witness_limited_by_t;
 
 typedef enum {
@@ -363,13 +373,24 @@ double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, fl
 // Guard-cone offset of capping zone i: its own dT when observed, min(L_z, 0) when its set is unobserved, and for a
 // zone without a set the MEDIAN of the observed sets' offsets (decision 47; bare TC, 0, when none is observed).
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i);
+// Decision 52: the same with the cautious (lower-edge) offsets, min(dt_cap, dt_in_use) where has_dt_cap. Used ONLY by
+// witness_hold_solve's r_cap; the trim guard checks keep witness_zone_cap_dt (the midpoint).
+double witness_zone_cap_dt_cautious(const witness_zone_in_t *zones, int n, int i);
 
 // The rule of sec 4.4, whole. Driving sets: observed this firing, or only the pinned one. Capping zones:
 // zone_ok and (relay_driving or has_set); the guard cone is forecast at the set's offset in use when observed,
 // min(L_z, 0) when its set is unobserved, the MEDIAN of the observed sets' offsets with no set (decision 47). Decision
 // 49: when the dwell is above in->scheduled_dwell_min (witness-added minutes) and the guard cap is below the remaining
-// hold, the new dwell never exceeds max(scheduled, min(dwell, cap)), whatever r_need says. Fills *out always.
+// hold, the new dwell never exceeds max(scheduled, min(dwell, cap)), whatever r_need says. Decision 52: r_cap uses the cautious
+// offsets (witness_zone_cap_dt_cautious) while r_need keeps the midpoint. Decision 53: a lengthening adds at most
+// WITNESS_ADD_MAX_MIN. Decision 56: while NO set with a placed zone has been observed, a set whose zone has a learned offset L_z != 0
+// drives at dt = L_z (the cap stays min(L_z, 0), so a learned offset never loosens it). Fills *out always.
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
+
+// Decision 49 ceiling (the part of witness_hold_solve that withdraws witness-added minutes): max(scheduled hold, min(dwell,
+// floor(elapsed + r_cap))) when in->scheduled_dwell_min > 0, the dwell is above it and r_cap < r_now and that is below the dwell,
+// else -1. Reading 57: witness_trim_solve applies it to Trim and Trim + hold plans too.
+int witness_withdraw_ceiling(const witness_solve_in_t *in, double elapsed_min, double r_now, double r_cap);
 
 // ---- WP2a: diff check (sec 4.5) ----
 
