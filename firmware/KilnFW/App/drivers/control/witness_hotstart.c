@@ -5,9 +5,10 @@
 
 #include "heatwork_estimator.h"
 
-bool witness_hot_start_decide(bool warm_started, bool live_edit_copy, const float *first_reading_c, int n)
+bool witness_hot_start_decide(bool warm_started, bool live_edit_copy, bool prev_unfinished,
+                              const float *first_reading_c, int n)
 {
-    if (warm_started || live_edit_copy) return true;
+    if (warm_started || live_edit_copy || prev_unfinished) return true;
     if (!first_reading_c) return false;
     for (int i = 0; i < n; i++)
         if (isfinite(first_reading_c[i]) && witness_reading_is_hot_start(first_reading_c[i])) return true;
@@ -54,7 +55,7 @@ static double tx_reaching(const witness_cone_fit_t *ft, double f_th, double mean
     double hi = WITNESS_TX_MAX_MIN;
     if (!(f_anchored(ft, hi, mean_c, dt) >= f_th)) return INFINITY;
     double lo = 0.0;
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 30; i++) {
         const double mid = 0.5 * (lo + hi);
         if (f_anchored(ft, mid, mean_c, dt) >= f_th) hi = mid;
         else lo = mid;
@@ -78,7 +79,7 @@ void witness_anchor_solve(const witness_cone_fit_t fit[WITNESS_SET_CONES],
             return;
     for (int i = 1; i < WITNESS_SET_CONES; i++) {
         if (states[i] > states[i - 1]) {
-            out->status = WITNESS_TX_CONTRADICTION;
+            out->status = WITNESS_TX_ORDER;
             return;
         }
     }
@@ -106,30 +107,36 @@ void witness_anchor_solve(const witness_cone_fit_t fit[WITNESS_SET_CONES],
     out->status = WITNESS_TX_OK;
 }
 
-witness_apply_gate_t witness_apply_gate(bool hot_start, int n, const bool in_request[], const bool anchored[])
+witness_apply_gate_t witness_apply_gate(bool hot_start, int n, const bool in_request[], const bool anchored[],
+                                        const bool drives[])
 {
     witness_apply_gate_t g = {false, true, true, true, false};
-    if (!hot_start || !in_request || !anchored) return g;
-    for (int i = 0; i < n && i < WITNESS_SETS_MAX; i++) {
-        if (in_request[i] && !anchored[i]) {
-            g.anchoring_only = true;
-            g.allow_hold_change = false;
-            g.allow_trim = false;
-            g.allow_learn = false;
-            g.preview_record_first = true;
-            break;
-        }
+    if (!hot_start) return g;
+    bool closed = !in_request || !anchored || !drives || n <= 0;
+    for (int i = 0; !closed && i < n && i < WITNESS_SETS_MAX; i++)
+        if ((in_request[i] || drives[i]) && !anchored[i]) closed = true;
+    if (closed) {
+        g.anchoring_only = true;
+        g.allow_hold_change = false;
+        g.allow_trim = false;
+        g.allow_learn = false;
+        g.preview_record_first = true;
     }
     return g;
 }
 
-double witness_cap_tx_min(bool zone_set_anchored, double zone_tx_min, int n_sets, const bool anchored[],
-                          const double tx_min[])
+double witness_cap_tx_min(bool hot_start, bool zone_set_anchored, double zone_tx_min, int n_sets,
+                          const bool anchored[], const double tx_min[])
 {
+    if (!hot_start) return 0.0;
     if (zone_set_anchored) return (isfinite(zone_tx_min) && zone_tx_min > 0.0) ? zone_tx_min : 0.0;
     double m = 0.0;
-    if (!anchored || !tx_min) return m;
-    for (int i = 0; i < n_sets && i < WITNESS_SETS_MAX; i++)
-        if (anchored[i] && isfinite(tx_min[i]) && tx_min[i] > m) m = tx_min[i];
-    return m;
+    bool any = false;
+    if (anchored && tx_min)
+        for (int i = 0; i < n_sets && i < WITNESS_SETS_MAX; i++)
+            if (anchored[i]) {
+                any = true;
+                if (isfinite(tx_min[i]) && tx_min[i] > m) m = tx_min[i];
+            }
+    return any ? m : (double)NAN;
 }

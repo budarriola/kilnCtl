@@ -181,13 +181,18 @@ other sets carry on. Exception: a PINNED set whose zone faulted refuses `zone_in
 The estimator starts at F = 0, so a firing started hot misses heat work the cones already took.
 
 - **`hot_start`** (run level, set at run start): `s_exec.warm_started` (entry past segment 0,
-  `profile_executor_start.c`), or the run's profile is a live-edit working copy, or any active
+  `profile_executor_start.c`), or the previous boot's run_state breadcrumb (loaded at start in
+  `profile_executor_firing_stats.c`) says the last firing was not cleanly ended, or the run's profile is a live-edit working copy, or any active
   zone's first valid reading of the run is above **400 C**. (Verified for this plan: at 400 C the
   missed history on a 15 C/hr ramp is about 1e-9 F for cone 018 and far below 0.02 F for every cone
   019 to 14; WP1a pins it.)
-- **After a restart:** the estimator and the witness record are RAM only, so a restart mid-firing is a
-  `warm_started` entry (hot start): every set is unanchored again and cone adjustments stay disabled
-  until the user next gives a cone status (owner 2026-12-13). Pure code: `witness_hotstart.c`.
+- **After a restart:** the estimator and the witness record are RAM only, and an ESP reboot ends the
+  firing with no auto-resume (`profile_executor.h`). A restart at segment 0 never sets `warm_started`
+  (only entries past segment 0 do), and the kiln may have cooled below 400 C, so the fourth input
+  (previous firing not cleanly ended) is what makes it a hot start: every set is unanchored again and
+  cone adjustments stay disabled until the user next gives a cone status (owner 2026-12-13). Pure
+  code: `witness_hotstart.c`. WP7 re-evaluates `hot_start` when any active zone gets its late first
+  valid reading, and only ever upgrades false to true.
 - **While a set is unanchored:** its icon group shows "?"; preview answers "Record your cones first;
   this observation sets the estimate"; no hold or trim correction and no learning from it.
 - **Anchoring** (first observation of each set): the missing history is modelled as `t_x` minutes at
@@ -689,7 +694,7 @@ General: every new test or check is negtested with `tools/negtest.ps1` (sec 9.6 
 mutations). Inference and solve pins are **independently hand-computed** from E, lnA, R, not by
 calling the code under test.
 
-### 9.1 Pure module: `test_witness_cone.c` (inside the main host test exe) and `test_heatwork_estimator.c`
+### 9.1 Pure modules: `test_witness_cone.c`, `test_witness_hotstart.c` (inside the main host test exe) and `test_heatwork_estimator.c`
 
 - **Sensitivity:** `S_c` against exact re-integration, ramps at 15/60/150 C/hr to the chart point of
   cones 010, 04, 6, 10, then holds of 0/15/30/60 min, dT -20 to +50 C: |ln error| of `F_c(dT)` <= 0.01
@@ -722,7 +727,7 @@ calling the code under test.
   bound of sec 4.4 (incl. 60 min after rounding, headroom from the origin dwell, `limited_by`,
   immediate repeat a no-op, pre-peak targets the future peak, finish-short temperature, dwell elapsed
   0 while ramping and following arrival-gate and too-hot rewinds); the three cap sources and "cap
-  never cuts the hold"; driving/pinned/unobserved/faulted set roles; every hot-start rule of sec 3.6;
+  never cuts the hold"; driving/pinned/unobserved/faulted set roles; every hot-start rule of sec 3.6 (four-input decision, driving-set gate, fail-closed gate, NaN cap with nothing anchored);
   every learning rule of sec 7.1 (**ten identical applies move `L_z` exactly one step**); every trim
   bound, plan and recommendation case of sec 4.8.
 - **`witness_candidate_diff_ok`:** each other segment field, segment count, zone mask, name and
@@ -877,7 +882,7 @@ read-only in the selected unit; Clear trims sends `clear_trims=1`.
 | 2b | learning hard limit | allow \|L\| > 50 with `learn_big` | 9.1 learning |
 | 2b | learning walk | step from current `L_z` instead of `L_z0` | 9.1 ten-applies pin |
 | 2b | ramp-time step | 3 C for a ramp-time observation | 9.1 learning |
-| 2d | hot-start gate | allow a correction before anchoring | 9.1 hot start, W14 |
+| 2d | hot-start gate | allow a correction before anchoring | 9.1 hot start (`test_witness_hotstart.c` gate tests) |
 | 2d | anchoring-only | let an anchoring apply also correct another set | 9.1 hot start |
 | 2c | trim bounds | remove the 25 C limit | 9.1 trim, T1 |
 | 2c | trim step | allow 15 C in one correction | 9.1 trim |
@@ -924,7 +929,7 @@ WP9.
 | **WP1b Forecast, cone set, inference** (implemented) | `witness_cone.c`: forecast (sec 4.4 rules, closed-form holds, stepped ramps and trim slew), forecast-closest cone set (sec 3.4), inference with offset in use and learning target (sec 4.3), `half_in`/`down_in` | WP1a | 9.1 forecast, cone set, inference, lengthening and shortening pins; negtests 1b |
 | **WP2a Hold solve** (implemented) | refusal evaluation (sec 4.2, pure part), driving/capping sets, guard-cap sources, rule and bounds with rounding clamp, headroom, `limited_by`/`note_code`, `witness_candidate_diff_ok` for `dwell_min` | WP1b | 9.1 hold rule, bounds, multi-set, diff check; negtests 2a |
 | **WP2b Learning** (implemented) | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
-| **WP2d Hot start** (implemented, `witness_hotstart.c/.h`, `test_witness_hotstart.c`) | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
+| **WP2d Hot start** (implemented, `witness_hotstart.c/.h`, `test_witness_hotstart.c`) | `hot_start` decision from its four inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
 | **WP3 Sim** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
 | **WP4 Core move** (implemented) | sec 4.5 move and rename with every listed reference | none | renamed test passes unchanged; LCD admin-gate and malloc-caps checks green; negtests 4; target build green |
@@ -965,10 +970,10 @@ decision, error on the under-fire side). 18. A set is eligible only when F_guide
 |ln F_firing| <= ln 4 (3.4).
 19. WP2d readings (conservative, 2026-12-14): `t_x` is solved by the 4.3 interval rule with the 1.5 C
 widening applied to the offset in use (lower bound at d0 - 1.5, upper at d0 + 1.5), `t_x` in [0, 10080]
-min; an order violation counts as a contradiction; all three cones Upright, or no bent cone, leaves
-the set unanchored (look again); a request that includes any unanchored set is anchoring-only for every
-set in it (no hold, trim or learning), an apply whose requested sets are all anchored is a normal
-correction; a zone with no anchored set caps with the largest anchored `t_x`, 0 when none is anchored.
+min; an order violation is its own result (`WITNESS_TX_ORDER`, 400 `order`); lo = hi = 0 gives t_x = 0 (conservative); all three cones Upright, or no bent cone, leaves
+the set unanchored (look again); a request that includes any unanchored set, or whose correction is driven by one, is anchoring-only for every
+set in it (fail closed on missing inputs) (no hold, trim or learning), an apply whose requested sets are all anchored is a normal
+correction; a zone with no anchored set caps with the largest anchored `t_x`, NaN on a hot start with none anchored (lengthening refused), 0 when not a hot start.
 
 WP2a technical readings (2026-12-14; where the text was ambiguous the safer, under-fire reading was taken):
 19. The `r_now` and every forecast read dwell elapsed through `witness_dwell_elapsed_min` (0 unless

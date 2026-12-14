@@ -16,12 +16,16 @@ extern "C" {
 // Largest t_x the anchoring will consider (minutes): one week of missing history.
 #define WITNESS_TX_MAX_MIN 10080.0
 
-// hot_start (run level, set once at run start): the executor's warm_started flag (entry past segment 0,
-// which also covers a restart mid-firing: the estimator is RAM only, so every set is unanchored again and
-// cone adjustments stay off until the user next gives a cone status), or the run's profile is a live-edit
-// working copy, or any active zone's first valid reading of the run is above WITNESS_HOT_START_C.
-// first_reading_c[i] is NaN when zone i has no valid first reading yet (ignored).
-bool witness_hot_start_decide(bool warm_started, bool live_edit_copy, const float *first_reading_c, int n);
+// hot_start (run level, set once at run start): the executor's warm_started flag (entry past segment 0), or
+// prev_unfinished (the previous boot's run_state breadcrumb, loaded at start in profile_executor_firing_stats.c,
+// says the last firing was not cleanly ended: an ESP reboot ends the firing with no auto-resume, and a restart
+// at segment 0 never sets warm_started, so this input is what makes a restart a hot start; every set is then
+// unanchored and cone adjustments stay off until the user next gives a cone status), or the run's profile is a
+// live-edit working copy, or any active zone's first valid reading of the run is above WITNESS_HOT_START_C.
+// first_reading_c[i] is NaN when zone i has no valid first reading yet (ignored). The caller (WP7) should
+// re-evaluate on any active zone's late first valid reading, only ever upgrading false to true.
+bool witness_hot_start_decide(bool warm_started, bool live_edit_copy, bool prev_unfinished,
+                              const float *first_reading_c, int n);
 
 typedef enum {
     WITNESS_ANCHOR_NA = 0,  // not a hot start: nothing to anchor, the estimate started at F = 0
@@ -43,6 +47,7 @@ typedef enum {
     WITNESS_TX_OK = 0,        // t_x chosen, set may be anchored
     WITNESS_TX_LOOK_AGAIN,    // every cone Upright: t_x bounded only from above; stays unanchored ("Look again nearer the top")
     WITNESS_TX_CONTRADICTION, // no t_x fits all three observations
+    WITNESS_TX_ORDER,         // hotter cone more bent than a cooler one (400 `order`, WITNESS_INF_ORDER)
     WITNESS_TX_BAD_INPUT,
 } witness_tx_status_t;
 
@@ -56,7 +61,9 @@ typedef struct {
 // offset, else 0): fit[i] = {cone, F, S} at the zone's recorded estimate, mean_c the zone's recent mean.
 // Each state is an F interval, widened by WITNESS_OBS_WIDEN_C (lower bound reached at d0 - 1.5, upper at
 // d0 + 1.5), mapped to t_x through the anchored F_c; intersected; t_x = midpoint of a two-sided interval,
-// the finite end of a half-open one. An order violation (hotter cone more bent) is a CONTRADICTION.
+// the finite end of a half-open one. An order violation (hotter cone more bent) is WITNESS_TX_ORDER.
+// Degenerate case: lo = hi = 0 (the observation fits t_x = 0 only) gives t_x = 0, i.e. anchored with no missing
+// history: the conservative reading.
 void witness_anchor_solve(const witness_cone_fit_t fit[WITNESS_SET_CONES],
                           const witness_state_t states[WITNESS_SET_CONES], double d0, double mean_c,
                           witness_tx_result_t *out);
@@ -72,18 +79,22 @@ typedef struct {
 } witness_apply_gate_t;
 
 // n sets (<= WITNESS_SETS_MAX); in_request[i] = set i is observed in this request; anchored[i] its flag
-// before the request. Not a hot start: anchoring_only false, everything allowed. Hot start: if any
-// requested set is unanchored the apply is anchoring-only (and the preview says record first); an apply
-// whose requested sets are all anchored is a normal correction.
+// before the request; drives[i] = set i drives the correction (observed this firing, or pinned, or in the
+// request, sec 4.4). Not a hot start: anchoring_only false, everything allowed. Hot start: if ANY requested or
+// driving set is unanchored the apply is anchoring-only (and the preview says record first). Hot start with a
+// NULL array or n <= 0 fails closed (anchoring-only).
 #define WITNESS_SETS_MAX 3
-witness_apply_gate_t witness_apply_gate(bool hot_start, int n, const bool in_request[], const bool anchored[]);
+witness_apply_gate_t witness_apply_gate(bool hot_start, int n, const bool in_request[], const bool anchored[],
+                                        const bool drives[]);
 
 // ---- caps for zones without an anchored set (sec 3.6, 4.4) ----
 
 // t_x to add to a capping zone's guard-cone F and S: its own anchored set's t_x, else the largest anchored
-// t_x of the run (0 when no set is anchored). Adding t_x >= 0 only raises F, so it only tightens caps.
-double witness_cap_tx_min(bool zone_set_anchored, double zone_tx_min, int n_sets, const bool anchored[],
-                          const double tx_min[]);
+// t_x of the run. Adding t_x >= 0 only raises F, so it only tightens caps. Returns 0 when not a hot start (no
+// missing history). On a hot start with nothing anchored it returns NaN: there is no basis for a cap, callers
+// must refuse lengthening (the gate also refuses correction while nothing is anchored).
+double witness_cap_tx_min(bool hot_start, bool zone_set_anchored, double zone_tx_min, int n_sets,
+                          const bool anchored[], const double tx_min[]);
 
 #ifdef __cplusplus
 }

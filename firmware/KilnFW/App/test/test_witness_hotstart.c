@@ -20,13 +20,14 @@ static int hidx(const char *label)
 static void test_decide(void)
 {
     const float cold[2] = {25.0f, 399.9f}, hot[2] = {25.0f, 400.5f}, nan2[2] = {NAN, NAN};
-    TEST_CHECK(!witness_hot_start_decide(false, false, cold, 2), "hot start: cold run is not hot");
-    TEST_CHECK(witness_hot_start_decide(true, false, cold, 2), "hot start: warm_started alone");
-    TEST_CHECK(witness_hot_start_decide(false, true, cold, 2), "hot start: live-edit working copy alone");
-    TEST_CHECK(witness_hot_start_decide(false, false, hot, 2), "hot start: a zone above 400 C alone");
-    TEST_CHECK(!witness_hot_start_decide(false, false, nan2, 2), "hot start: no valid reading is not hot");
-    TEST_CHECK(!witness_hot_start_decide(false, false, NULL, 0), "hot start: no readings, no flags");
-    TEST_CHECK(witness_hot_start_decide(true, false, nan2, 2), "hot start: restart (warm_started) unanchored even without readings");
+    TEST_CHECK(!witness_hot_start_decide(false, false, false, cold, 2), "hot start: cold run is not hot");
+    TEST_CHECK(witness_hot_start_decide(true, false, false, cold, 2), "hot start: warm_started alone");
+    TEST_CHECK(witness_hot_start_decide(false, true, false, cold, 2), "hot start: live-edit working copy alone");
+    TEST_CHECK(witness_hot_start_decide(false, false, false, hot, 2), "hot start: a zone above 400 C alone");
+    TEST_CHECK(!witness_hot_start_decide(false, false, false, nan2, 2), "hot start: no valid reading is not hot");
+    TEST_CHECK(!witness_hot_start_decide(false, false, false, NULL, 0), "hot start: no readings, no flags");
+    TEST_CHECK(witness_hot_start_decide(true, false, false, nan2, 2), "hot start: restart (warm_started) unanchored even without readings");
+    TEST_CHECK(witness_hot_start_decide(false, false, true, cold, 2), "hot start: previous firing unfinished (restart) alone");
     TEST_CHECK(witness_anchor_state(false, false) == WITNESS_ANCHOR_NA, "anchor state: not hot -> n/a");
     TEST_CHECK(witness_anchor_state(true, false) == WITNESS_UNANCHORED, "anchor state: hot, not anchored");
     TEST_CHECK(witness_anchor_state(true, true) == WITNESS_ANCHORED, "anchor state: hot, anchored");
@@ -96,7 +97,7 @@ static void test_anchor(void)
     // Order violation and a contradiction (cone 5 Upright while a hotter cone is Down is an order error).
     const witness_state_t bad[3] = {WITNESS_UPRIGHT, WITNESS_DOWN, WITNESS_UPRIGHT};
     witness_anchor_solve(fit, bad, 0.0, 1222.0, &r);
-    TEST_CHECK(r.status == WITNESS_TX_CONTRADICTION, "anchoring: crossed order is refused");
+    TEST_CHECK(r.status == WITNESS_TX_ORDER, "anchoring: crossed order is its own result (400 order)");
     // Unreachable Down at a cold mean temperature: no t_x fits.
     const witness_state_t down3[3] = {WITNESS_DOWN, WITNESS_DOWN, WITNESS_DOWN};
     witness_cone_fit_t cold[3] = {{c5, 0.0, 0.0}, {c6, 0.0, 0.0}, {c7, 0.0, 0.0}};
@@ -106,11 +107,30 @@ static void test_anchor(void)
     witness_anchor_solve(cold, down3, 0.0, 1222.0, &r);
     TEST_CHECK(r.status == WITNESS_TX_OK && !isfinite(r.tx_hi_min) && r.tx_min == r.tx_lo_min,
                "anchoring: half-open takes the finite end");
+
+    // Independent hand pin: F = S = 0 at mean T so T_e = T. One cone (cone 6) x3, all HALF: lo reaches
+    // F = 0.70 at d = -1.5, hi reaches F = 1.00 at d = +1.5; F(tx, d) = k*(tx/60)*g(d),
+    // g(d) = exp(-(E/R)(1/(T-d) - 1/T)). t_x = midpoint of the two.
+    {
+        const double tc = 1100.0, tkk = tc + 273.15, ee = HEATWORK_KINETICS[c6].e_j_mol;
+        const double kk = exp(HEATWORK_KINETICS[c6].ln_a_per_hr - ee / (8.314 * tkk));
+        const double glo = exp(-(ee / 8.314) * (1.0 / (tkk + 1.5) - 1.0 / tkk));
+        const double ghi = exp(-(ee / 8.314) * (1.0 / (tkk - 1.5) - 1.0 / tkk));
+        const double lo_exp = 60.0 * 0.70 / (kk * glo), hi_exp = 60.0 * 1.00 / (kk * ghi);
+        const witness_cone_fit_t z3[3] = {{c6, 0.0, 0.0}, {c6, 0.0, 0.0}, {c6, 0.0, 0.0}};
+        const witness_state_t half3[3] = {WITNESS_HALF, WITNESS_HALF, WITNESS_HALF};
+        witness_tx_result_t rp;
+        witness_anchor_solve(z3, half3, 0.0, tc, &rp);
+        TEST_CHECK(rp.status == WITNESS_TX_OK, "t_x solve pin: status OK");
+        TEST_CHECK_NEAR(rp.tx_lo_min, lo_exp, lo_exp * 1e-4, "t_x solve pin: lower end");
+        TEST_CHECK_NEAR(rp.tx_hi_min, hi_exp, hi_exp * 1e-4, "t_x solve pin: upper end");
+        TEST_CHECK_NEAR(rp.tx_min, 0.5 * (lo_exp + hi_exp), 0.5 * (lo_exp + hi_exp) * 1e-4, "t_x solve pin: midpoint");
+    }
     // Offset in use shifts t_x (cones colder -> more missing history needed).
     witness_tx_result_t r0, r20;
     witness_anchor_solve(fit, st, 0.0, 1222.0, &r0);
     witness_anchor_solve(fit, st, 20.0, 1222.0, &r20);
-    TEST_CHECK(r0.status == WITNESS_TX_OK && (r20.status != WITNESS_TX_OK || r20.tx_min >= r0.tx_min),
+    TEST_CHECK(r0.status == WITNESS_TX_OK && r20.status == WITNESS_TX_OK && r20.tx_min >= r0.tx_min,
                "anchoring: a positive offset in use needs at least as much t_x");
 }
 
@@ -118,32 +138,49 @@ static void test_apply_gate(void)
 {
     const bool in_a[3] = {true, false, false}, anch_no[3] = {false, false, false}, anch_a[3] = {true, false, false};
     const bool in_both[3] = {true, true, false}, anch_one[3] = {true, false, false};
-    witness_apply_gate_t g = witness_apply_gate(false, 3, in_a, anch_no);
+    const bool drv_a[3] = {true, false, false}, drv_ab[3] = {true, true, false};
+    witness_apply_gate_t g = witness_apply_gate(false, 3, in_a, anch_no, drv_a);
     TEST_CHECK(!g.anchoring_only && g.allow_hold_change && g.allow_trim && g.allow_learn && !g.preview_record_first,
                "apply gate: not a hot start is a normal apply");
-    g = witness_apply_gate(true, 3, in_a, anch_no);
+    g = witness_apply_gate(true, 3, in_a, anch_no, drv_a);
     TEST_CHECK(g.anchoring_only && !g.allow_hold_change && !g.allow_trim && !g.allow_learn && g.preview_record_first,
                "apply gate: unanchored set -> anchoring-only, nothing else");
-    g = witness_apply_gate(true, 3, in_a, anch_a);
+    g = witness_apply_gate(true, 3, in_a, anch_a, drv_a);
     TEST_CHECK(!g.anchoring_only && g.allow_hold_change && g.allow_learn, "apply gate: anchored set corrects normally");
-    g = witness_apply_gate(true, 3, in_both, anch_one);
+    g = witness_apply_gate(true, 3, in_both, anch_one, drv_ab);
     TEST_CHECK(g.anchoring_only && !g.allow_hold_change && !g.allow_trim && !g.allow_learn,
                "apply gate: anchoring one set never also corrects the other (anchored) set");
+    // M1: request names only the anchored set, but an unanchored set drives the correction.
+    g = witness_apply_gate(true, 3, in_a, anch_a, drv_ab);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change && !g.allow_trim && !g.allow_learn,
+               "apply gate: an unanchored driving set makes the apply anchoring-only");
+    // M2: fail closed on a hot start.
+    g = witness_apply_gate(true, 3, NULL, anch_a, drv_a);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change, "apply gate: NULL in_request fails closed");
+    g = witness_apply_gate(true, 3, in_a, NULL, drv_a);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change, "apply gate: NULL anchored fails closed");
+    g = witness_apply_gate(true, 3, in_a, anch_a, NULL);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change, "apply gate: NULL drives fails closed");
+    g = witness_apply_gate(true, 0, in_a, anch_a, drv_a);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change, "apply gate: n = 0 fails closed");
+    g = witness_apply_gate(true, -1, in_a, anch_a, drv_a);
+    TEST_CHECK(g.anchoring_only && !g.allow_hold_change, "apply gate: n < 0 fails closed");
 }
 
 static void test_caps(void)
 {
     const bool an[3] = {true, true, false};
     const double tx[3] = {12.0, 30.0, 0.0};
-    TEST_CHECK_NEAR(witness_cap_tx_min(true, 12.0, 3, an, tx), 12.0, 1e-12, "caps: anchored zone uses its own t_x");
-    TEST_CHECK_NEAR(witness_cap_tx_min(false, 0.0, 3, an, tx), 30.0, 1e-12, "caps: unanchored zone gets the largest anchored t_x");
+    TEST_CHECK_NEAR(witness_cap_tx_min(true, true, 12.0, 3, an, tx), 12.0, 1e-12, "caps: anchored zone uses its own t_x");
+    TEST_CHECK_NEAR(witness_cap_tx_min(true, false, 0.0, 3, an, tx), 30.0, 1e-12, "caps: unanchored zone gets the largest anchored t_x");
     const bool none[3] = {false, false, false};
-    TEST_CHECK_NEAR(witness_cap_tx_min(false, 0.0, 3, none, tx), 0.0, 1e-12, "caps: nothing anchored, no extra");
+    TEST_CHECK(isnan(witness_cap_tx_min(true, false, 0.0, 3, none, tx)), "caps: hot start, nothing anchored -> NaN (refuse lengthening)");
+    TEST_CHECK(witness_cap_tx_min(false, false, 0.0, 3, none, tx) == 0.0, "caps: not a hot start, no extra");
     // Only tightens: the guard cone's F with the extra t_x is never lower.
     const int c7 = hidx("7");
     double f = 0.3, s = 0.5;
     const double f0 = f;
-    witness_anchor_add(c7, witness_cap_tx_min(false, 0.0, 3, an, tx), 1200.0, &f, &s);
+    witness_anchor_add(c7, witness_cap_tx_min(true, false, 0.0, 3, an, tx), 1200.0, &f, &s);
     TEST_CHECK(f >= f0, "caps: unanchored zone's cap only tightens");
 }
 
