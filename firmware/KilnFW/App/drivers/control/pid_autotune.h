@@ -301,33 +301,28 @@ typedef struct {
 relay_model_t pid_autotune_fit_relay(const autotune_sample_t *samples, int sample_count,
                                      float relay_amplitude_duty, float hysteresis_c);
 
-/* C2: per-cycle means of the last 4 WHOLE relay cycles (oldest first). All duties are DELIVERED duties: the
- * fraction of ticks the heater was actually on (0 or 1 per tick), not the commanded branch duty -- the
- * heater minimum-on floor can turn a 0.15 low branch into 0. u_hi/u_lo are the delivered means over the
- * high/low branch, delta the fraction of the cycle spent on the high branch. */
+/* C2: per-cycle means of the last 4 WHOLE relay cycles (oldest first): temperature and DELIVERED duty (the
+ * fraction of ticks the heater was actually on -- the min-on floor can turn a 0.15 branch into 0). */
 typedef struct {
     float t_c[4];
     float duty[4];
-    float u_hi[4];
-    float u_lo[4];
-    float delta[4];
 } relay_cycle_means_t;
 
-/* C2: FOPDT matched at the relay's ultimate point by the describing function of the DELIVERED relay output.
- * The relay switches at sp +- h, so its output lags the temperature by asin(h/a); the fundamental of the
- * delivered square wave is F1 = (2*(u_hi - u_lo)/pi) * sin(pi*delta), so
- *   |G(jw)| = a/F1,  phase = -pi + asin(h/a),  w = 2*pi/Tu,  K = (T_mean - t_ref_c)/u_mean (the SECANT
- *   gain from the absolute rise, the same convention as the step path -- not a slope),
- *   KN = K*F1/a,  tau = sqrt(KN^2 - 1)/w,  L = (pi - asin(h/a) - atan(w*tau))/w.
- * a_c is relay.amplitude_c (half peak-to-peak), h_c the half-width of the switching band.
- * Refuses (false, reason filled, *out untouched) on any non-finite input, u_mean <= 0, T_mean <= t_ref_c,
- * h >= a, F1 <= 0, KN <= 1, L <= 0, K > max_k or tau/L > max_time_s (a limit <= 0 or non-finite means no
- * limit), or when the cycle-mean TEMPERATURE or DUTY of the last two cycles differs from the two before by
- * more than 2% of (T_mean - t_ref_c) or of u_mean (not at quasi-steady state). On success out->baseline_c =
- * t_ref_c and out->final_c = T_mean. */
-bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_ref_c, float a_c, float h_c,
-                                          float tu_s, float max_k, float max_time_s, fopdt_model_t *out,
-                                          char *reason, size_t reason_cap);
+/* C2: FOPDT from a MEASURED frequency-response point over the last 4 whole relay cycles, no describing function.
+ *   K = (T_mean - t_ref_c)/u_mean from the DC means (the SECANT gain from the absolute rise, as the step path).
+ *   w = 2*pi/Tu with Tu = (win_end_s - win_start_s)/4. Discrete Fourier sums at w over the samples inside the
+ *   window (sample i is at t = (i+1)*sample_period_s; its temperature is samples[i].measurement_c; its delivered
+ *   output is u_on[i]/period_ticks, on-ticks since the previous sample, centred half a sample earlier):
+ *   G = Y1/U1, KN = K/|G|, tau = sqrt(KN^2-1)/w, L = (-arg(G) - atan(w*tau))/w with arg(G) unwrapped into
+ *   (-2*pi, 0]. Exact for any waveform, hysteresis or duty split.
+ * Refuses (false, reason filled, *out untouched) on non-finite input, u_mean <= 0, T_mean <= t_ref_c, fewer than
+ * 16 samples, cycle-mean temperature or duty drift above 2% (not quasi-steady), arg(G) outside (-3*pi/2, -pi/4)
+ * (not a relay limit cycle), KN <= 1, L <= 0, K > max_k or tau/L > max_time_s (a limit <= 0 means none).
+ * On success out->baseline_c = t_ref_c and out->final_c = T_mean. */
+bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_ref_c, const autotune_sample_t *samples,
+                                          const uint8_t *u_on, int n_samples, int period_ticks, float sample_period_s,
+                                          float win_start_s, float win_end_s, float max_k, float max_time_s,
+                                          fopdt_model_t *out, char *reason, size_t reason_cap);
 
 /* Tuning rules that need an ultimate gain/period, i.e. the ones the FOPDT
  * path rejects. AUTOTUNE_RULE_SIMC is a model-based rule and has no

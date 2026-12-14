@@ -3336,14 +3336,18 @@ static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_w
     if (!s_at.relay_model_ok) printf("  note: %s\n", s_at.relay_model_note);
     {
         const unsigned slot = (s_at.relay_cycles_closed - 1u) % 4u;
-        TEST_CHECK(s_at.relay_ring.delta[slot] > 0.05f && s_at.relay_ring.delta[slot] < 0.95f, "ring holds the closed cycle's high-branch fraction");
-        TEST_CHECK(s_at.relay_ring.u_hi[slot] > s_at.relay_ring.u_lo[slot], "ring holds delivered branch means (high above low)");
+        TEST_CHECK(s_at.relay_cyc_end_s[slot] > s_at.relay_cyc_start_s[slot] && s_at.relay_cyc_start_s[slot] > 0.0f,
+                   "ring holds the closed cycle's edge times");
+        unsigned on_total = 0;
+        for (unsigned i = 0; i < s_at.trace_count; i++) on_total += s_at.relay_u_on[i];
+        TEST_CHECK(on_total > 0, "the delivered relay state is stored per trace sample");
     }
     printf("  relay engine model: K=%.2f tau=%.1f L=%.1f\n", (double)s_at.relay_fopdt.k_gain_c_per_duty,
            (double)s_at.relay_fopdt.tau_s, (double)s_at.relay_fopdt.dead_time_s);
     TEST_CHECK_NEAR(s_at.relay_fopdt.k_gain_c_per_duty / 100.0, 1.0, 0.05,
                     "K matches the plant's gain per DELIVERED duty (summing the commanded branch duty would miss it: the heater floor drops the low branch)");
-    TEST_CHECK(s_at.relay_fopdt.tau_s > 0.0f && s_at.relay_fopdt.dead_time_s > 0.0f, "tau and L positive");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.tau_s / 1200.0, 1.0, 0.05, "tau within 5% of the plant's (measured response point, no describing function)");
+    TEST_CHECK_NEAR(s_at.relay_fopdt.dead_time_s / 120.0, 1.0, 0.05, "L within 5% of the plant's (120 s)");
 
     {
         autotune_engine_status_t st;
@@ -3365,12 +3369,13 @@ static void test_relay_run_cold_start_accept_writes_isolated_model_with_paired_w
     /* begin_run resets the ring (a fresh run must not see the last run's cycles) */
     s_at.relay_cycles_closed = 7u;
     s_at.relay_ring.t_c[0] = 123.0f;
+    s_at.relay_u_on[3] = 7;
     char errbuf[96] = {0};
     s_at.state = AUTOTUNE_ENGINE_IDLE;
     TEST_CHECK(autotune_engine_run_relay(0, 60.0f, 0.0f, 0.0f, AUTOTUNE_RULE_TYREUS_LUYBEN, errbuf, sizeof(errbuf)),
                "a new relay run starts");
     TEST_CHECK(s_at.relay_cycles_closed == 0u && s_at.relay_ring.t_c[0] == 0.0f && !s_at.relay_model_ok &&
-                   !s_at.relay_t0_captured && s_at.relay_n_hi == 0u,
+                   !s_at.relay_t0_captured && s_at.relay_u_on[3] == 0,
                "begin_run resets the cycle ring, counters and model flags");
     relay_model_test_reset_stubs();
 }

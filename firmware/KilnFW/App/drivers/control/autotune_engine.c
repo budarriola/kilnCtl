@@ -791,6 +791,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.last_sample_tick = now;
             s_at.trace_count = 0;
             s_at.relay_cycles_seen = 0;
+            s_at.relay_last_edge_s = 0.0f; /* the cycling phase's own clock starts here */
+            s_at.relay_u_acc = 0u;
             for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
                 s_at.zone_last_valid_c[z] = ok_by_zone[z] ? zones_config_apply_cal(z, raw_by_zone[z]) : NAN;
             }
@@ -809,16 +811,13 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                 const float n = (float)s_at.relay_sum_n;
                 s_at.relay_ring.t_c[slot] = s_at.relay_sum_t / n;
                 s_at.relay_ring.duty[slot] = s_at.relay_sum_u / n;
-                /* A branch with no tick in the cycle contributes its mean as 0; delta then makes that
-                 * degenerate case fail the helper's F1 test rather than invent a swing. */
-                s_at.relay_ring.u_hi[slot] = s_at.relay_n_hi ? s_at.relay_sum_hi / (float)s_at.relay_n_hi : 0.0f;
-                s_at.relay_ring.u_lo[slot] = s_at.relay_n_lo ? s_at.relay_sum_lo / (float)s_at.relay_n_lo : 0.0f;
-                s_at.relay_ring.delta[slot] = (float)s_at.relay_n_hi / n;
+                s_at.relay_cyc_start_s[slot] = s_at.relay_last_edge_s;
+                s_at.relay_cyc_end_s[slot] = (float)s_at.elapsed_s;
                 s_at.relay_cycles_closed++;
             }
+            s_at.relay_last_edge_s = (float)s_at.elapsed_s;
             s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
-            s_at.relay_sum_hi = s_at.relay_sum_lo = 0.0f;
-            s_at.relay_sum_n = s_at.relay_n_hi = s_at.relay_n_lo = 0u;
+            s_at.relay_sum_n = 0u;
             ESP_LOGI(AT_TAG, "autotune zone %u: relay cycle %u of %u complete", s_at.zone_index,
                      (unsigned)s_at.relay_cycles_seen, (unsigned)AUTOTUNE_RELAY_TARGET_CYCLES);
         }
@@ -827,18 +826,12 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             /* C2: per-tick sums for the whole-cycle means. The duty summed is what the heater ACTUALLY
              * received (the relay state autotune_apply_relay() was handed: 0 or 1), not the commanded
              * branch duty -- heater_output's minimum-on floor turns the 0.15 low branch into 0, so the
-             * commanded value would overstate the delivered mean. Branch means and the high-branch time
-             * fraction feed the describing function of the delivered square wave. */
+             * commanded value would overstate the delivered mean. The same on-ticks are counted per trace
+             * sample (relay_u_acc) for the Fourier sums. */
             const float delivered = want_relay_on ? 1.0f : 0.0f;
             s_at.relay_sum_t += s_at.actual_c;
             s_at.relay_sum_u += delivered;
-            if (s_at.relay_on) {
-                s_at.relay_sum_hi += delivered;
-                s_at.relay_n_hi++;
-            } else {
-                s_at.relay_sum_lo += delivered;
-                s_at.relay_n_lo++;
-            }
+            if (want_relay_on && s_at.relay_u_acc < UINT8_MAX) s_at.relay_u_acc++;
             s_at.relay_sum_n++;
         }
 
@@ -851,7 +844,12 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
              * as a shortened period rather than as missing data. A dropout
              * long enough to matter trips guard 6 and ends the run anyway. */
             if (s_at.actual_valid) {
+                const uint16_t sample_idx = s_at.trace_count;
                 record_trace_sample(raw_by_zone, ok_by_zone);
+                if (s_at.trace_count > sample_idx && sample_idx < AUTOTUNE_ENGINE_MAX_SAMPLES) {
+                    s_at.relay_u_on[sample_idx] = s_at.relay_u_acc;
+                }
+                s_at.relay_u_acc = 0u;
             }
         }
 
@@ -1517,10 +1515,14 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.relay_t0_c = NAN;
     s_at.relay_amb_c = NAN;
     s_at.relay_sum_t = s_at.relay_sum_u = 0.0f;
-    s_at.relay_sum_hi = s_at.relay_sum_lo = 0.0f;
-    s_at.relay_sum_n = s_at.relay_n_hi = s_at.relay_n_lo = 0u;
+    s_at.relay_sum_n = 0u;
     s_at.relay_cycles_closed = 0u;
     memset(&s_at.relay_ring, 0, sizeof(s_at.relay_ring));
+    memset(s_at.relay_cyc_start_s, 0, sizeof(s_at.relay_cyc_start_s));
+    memset(s_at.relay_cyc_end_s, 0, sizeof(s_at.relay_cyc_end_s));
+    s_at.relay_last_edge_s = 0.0f;
+    memset(s_at.relay_u_on, 0, sizeof(s_at.relay_u_on));
+    s_at.relay_u_acc = 0u;
     s_at.relay_model_ok = false;
     s_at.relay_model_warm = false;
     s_at.relay_fopdt = (fopdt_model_t){0};

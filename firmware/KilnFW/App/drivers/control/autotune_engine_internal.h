@@ -680,10 +680,17 @@ typedef struct {
     float    relay_t0_c;            /* start temperature T0: the first valid approach reading */
     float    relay_amb_c;           /* cold-junction ambient at that tick (zero-duty reference if T0 is warm) */
     float    relay_sum_t, relay_sum_u;   /* per-tick sums over the open cycle: temperature, DELIVERED duty */
-    float    relay_sum_hi, relay_sum_lo; /* delivered duty summed over the high / low branch ticks */
-    uint32_t relay_sum_n, relay_n_hi, relay_n_lo;
+    uint32_t relay_sum_n;
     uint16_t relay_cycles_closed;   /* whole cycles closed so far (ring holds the last 4) */
     relay_cycle_means_t relay_ring; /* last 4 closed cycles, slot = closed % 4 (not oldest-first) */
+    float    relay_cyc_start_s[4], relay_cyc_end_s[4]; /* each ring cycle's edge times (elapsed_s in the cycling phase) */
+    float    relay_last_edge_s;     /* elapsed_s of the previous edge (0 = start of cycling) */
+    /* Delivered relay state per trace sample: heater-on ticks since the previous sample (normally 10 of
+     * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S ticks). One byte a sample (1.4 KB) next to the trace, so the Fourier sums
+     * at the measured Tu are EXACT over stored data; Tu is unknown until the run ends, so per-tick accumulation
+     * at a running estimate would not be. */
+    uint8_t  relay_u_on[AUTOTUNE_ENGINE_MAX_SAMPLES];
+    uint8_t  relay_u_acc;
     bool     relay_model_ok;        /* relay_fopdt below is a usable model (saved by default only if !warm) */
     bool     relay_model_warm;      /* T0 >= AUTOTUNE_RELAY_MODEL_MAX_START_C: saved only with the override */
     fopdt_model_t relay_fopdt;

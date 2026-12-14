@@ -59,6 +59,39 @@ float relay_law_tick(bool sensor_ok, float meas_c, bool *edge_on_to_off)
     return AUTOTUNE_RELAY_CENTER_DUTY + (s_at.relay_on ? s_at.relay_d : -s_at.relay_d);
 }
 
+/* C2: derive the plant model for Accept from the last 4 whole cycles (oldest first) plus a MEASURED
+ * frequency-response point from the stored trace and delivered relay state. The first cycle after the approach is
+ * always dropped as transient, so 5 closed cycles are needed -- also when the run ended on its time budget.
+ * Fills relay_model_ok / relay_fopdt / relay_model_note; must be called with s_at.lock held. */
+static void relay_derive_model(const autotune_sample_t *trace)
+{
+    s_at.relay_model_ok = false;
+    s_at.relay_model_note[0] = '\0';
+    if (!s_at.relay.valid) {
+        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "relay fit not valid");
+        return;
+    }
+    if (s_at.relay_cycles_closed < 5u) {
+        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "fewer than 5 whole cycles recorded");
+        return;
+    }
+    relay_cycle_means_t c;
+    for (unsigned i = 0; i < 4u; i++) {
+        const unsigned slot = (s_at.relay_cycles_closed - 4u + i) % 4u;
+        c.t_c[i] = s_at.relay_ring.t_c[slot];
+        c.duty[i] = s_at.relay_ring.duty[slot];
+    }
+    const float win_start_s = s_at.relay_cyc_start_s[(s_at.relay_cycles_closed - 4u) % 4u];
+    const float win_end_s = s_at.relay_cyc_end_s[(s_at.relay_cycles_closed - 1u) % 4u];
+    /* K reference: T0 for a cold start; the cold-junction ambient when the kiln started warm (it was not at its
+     * zero-duty equilibrium, so T0 would understate K's reference rise). */
+    const float t_ref_c = s_at.relay_model_warm ? s_at.relay_amb_c : s_at.relay_t0_c;
+    s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(
+        &c, t_ref_c, trace, s_at.relay_u_on, (int)s_at.trace_count, (int)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+        (float)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, win_start_s, win_end_s, ZONE_MODEL_K_MAX, ZONE_MODEL_TIME_MAX_S,
+        &s_at.relay_fopdt, s_at.relay_model_note, sizeof(s_at.relay_model_note));
+}
+
 /* End of a relay run: fit (Ku, Tu) and propose gains, or abort.
  *
  * The asymmetry with autotune_finalize_fit(): a step test measures a plant MODEL;
@@ -91,6 +124,7 @@ void finalize_relay_fit(void)
         return;
     }
     s_at.relay = pid_autotune_fit_relay(scratch, s_at.trace_count, s_at.relay_d, s_at.relay_h);
+    relay_derive_model(scratch); /* needs the unpacked trace; leaves relay_model_ok false unless the fit is valid */
     free(scratch);
 
     if (!s_at.relay.valid) {
@@ -109,31 +143,6 @@ void finalize_relay_fit(void)
     }
 
     s_at.proposed_gains = pid_autotune_tune_from_relay(&s_at.relay, s_at.relay_rule);
-    /* C2: also derive a plant model for Accept from the last 4 whole cycles (oldest first). The first
-     * cycle after the approach is always dropped as transient, so 5 closed cycles are needed -- also when
-     * the run ended on its time budget. */
-    s_at.relay_model_ok = false;
-    s_at.relay_model_note[0] = '\0';
-    if (s_at.relay_cycles_closed >= 5u) {
-        relay_cycle_means_t c;
-        for (unsigned i = 0; i < 4u; i++) {
-            const unsigned slot = (s_at.relay_cycles_closed - 4u + i) % 4u;
-            c.t_c[i] = s_at.relay_ring.t_c[slot];
-            c.duty[i] = s_at.relay_ring.duty[slot];
-            c.u_hi[i] = s_at.relay_ring.u_hi[slot];
-            c.u_lo[i] = s_at.relay_ring.u_lo[slot];
-            c.delta[i] = s_at.relay_ring.delta[slot];
-        }
-        /* K reference: T0 for a cold start; the cold-junction ambient when the kiln started warm (it was
-         * not at its zero-duty equilibrium, so T0 would understate K's reference rise). */
-        const float t_ref_c = s_at.relay_model_warm ? s_at.relay_amb_c : s_at.relay_t0_c;
-        s_at.relay_model_ok = pid_autotune_fopdt_from_relay_cycles(&c, t_ref_c, s_at.relay.amplitude_c, s_at.relay_h,
-                                                                   s_at.relay.tu_s, ZONE_MODEL_K_MAX,
-                                                                   ZONE_MODEL_TIME_MAX_S, &s_at.relay_fopdt,
-                                                                   s_at.relay_model_note, sizeof(s_at.relay_model_note));
-    } else {
-        snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note), "fewer than 5 whole cycles recorded");
-    }
     if (s_at.relay_model_ok && s_at.relay_model_warm) {
         const unit_pref_t up = unit_pref_get();
         snprintf(s_at.relay_model_note, sizeof(s_at.relay_model_note),

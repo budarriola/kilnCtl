@@ -993,31 +993,25 @@ autotune_rga_t pid_autotune_rga(const float *k, const bool *k_valid, int n)
     return r;
 }
 
-bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_ref_c, float a_c, float h_c,
-                                          float tu_s, float max_k, float max_time_s, fopdt_model_t *out,
-                                          char *reason, size_t reason_cap)
+bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_ref_c, const autotune_sample_t *samples,
+                                          const uint8_t *u_on, int n_samples, int period_ticks, float sample_period_s,
+                                          float win_start_s, float win_end_s, float max_k, float max_time_s,
+                                          fopdt_model_t *out, char *reason, size_t reason_cap)
 {
 #define RELAY_MODEL_REFUSE(...) do { if (reason && reason_cap) snprintf(reason, reason_cap, __VA_ARGS__); return false; } while (0)
     const double pi = 3.14159265358979323846;
-    if (!c || !out) RELAY_MODEL_REFUSE("missing input");
-    if (!isfinite(t_ref_c) || !isfinite(a_c) || !isfinite(h_c) || !isfinite(tu_s) || !(tu_s > 0.0f) || !(a_c > 0.0f) ||
-        !(h_c >= 0.0f)) {
-        RELAY_MODEL_REFUSE("reference temperature, amplitude, hysteresis or Tu missing or non-finite");
+    if (!c || !out || !samples || !u_on) RELAY_MODEL_REFUSE("missing input");
+    if (!isfinite(t_ref_c) || !isfinite(sample_period_s) || !(sample_period_s > 0.0f) || period_ticks <= 0 ||
+        !isfinite(win_start_s) || !isfinite(win_end_s) || !(win_end_s > win_start_s)) {
+        RELAY_MODEL_REFUSE("reference temperature or cycle window missing or non-finite");
     }
-    float t_sum = 0.0f, u_sum = 0.0f, hi_sum = 0.0f, lo_sum = 0.0f, d_sum = 0.0f;
+    float t_sum = 0.0f, u_sum = 0.0f;
     for (int i = 0; i < 4; i++) {
-        if (!isfinite(c->t_c[i]) || !isfinite(c->duty[i]) || !isfinite(c->u_hi[i]) || !isfinite(c->u_lo[i]) ||
-            !isfinite(c->delta[i])) {
-            RELAY_MODEL_REFUSE("cycle means non-finite");
-        }
+        if (!isfinite(c->t_c[i]) || !isfinite(c->duty[i])) RELAY_MODEL_REFUSE("cycle means non-finite");
         t_sum += c->t_c[i];
         u_sum += c->duty[i];
-        hi_sum += c->u_hi[i];
-        lo_sum += c->u_lo[i];
-        d_sum += c->delta[i];
     }
     const float t_mean = t_sum / 4.0f, u_mean = u_sum / 4.0f;
-    const double u_hi = hi_sum / 4.0, u_lo = lo_sum / 4.0, delta = d_sum / 4.0;
     if (!(u_mean > 0.0f)) RELAY_MODEL_REFUSE("mean delivered duty %.4f not positive", (double)u_mean);
     const float rise = t_mean - t_ref_c;
     if (!(rise > 0.0f)) RELAY_MODEL_REFUSE("mean temperature %.2f not above reference %.2f", (double)t_mean, (double)t_ref_c);
@@ -1029,17 +1023,48 @@ bool pid_autotune_fopdt_from_relay_cycles(const relay_cycle_means_t *c, float t_
     if (udrift > 0.02f * u_mean) {
         RELAY_MODEL_REFUSE("not at quasi-steady state: cycle-mean duty drift %.3f > 2%% of %.3f", (double)udrift, (double)u_mean);
     }
-    if (!(h_c < a_c)) RELAY_MODEL_REFUSE("hysteresis %.2f not below amplitude %.2f", (double)h_c, (double)a_c);
-    const double f1 = (2.0 * (u_hi - u_lo) / pi) * sin(pi * delta);
-    if (!isfinite(f1) || !(f1 > 0.0)) RELAY_MODEL_REFUSE("delivered relay swing has no fundamental (F1 %.4f)", f1);
     const double k = (double)rise / (double)u_mean;
     if (max_k > 0.0f && isfinite(max_k) && k > (double)max_k) RELAY_MODEL_REFUSE("K %.1f above the storable limit %.0f", k, (double)max_k);
-    const double kn = k * f1 / (double)a_c;
-    if (!(kn > 1.0)) RELAY_MODEL_REFUSE("K*F1/a = %.3f <= 1", kn);
-    const double w = 2.0 * pi / (double)tu_s;
-    const double phase = asin((double)h_c / (double)a_c);
+
+    /* Measured frequency-response point over the same 4 whole cycles: discrete Fourier sums at w = 2*pi/Tu of the
+     * delivered relay output (on-ticks per sample / period_ticks, centred half a sample earlier) and of the
+     * temperature (mean removed). Exact for any waveform, hysteresis or duty split. */
+    const double tu = ((double)win_end_s - (double)win_start_s) / 4.0;
+    const double w = 2.0 * pi / tu;
+    int n = 0;
+    double ysum = 0.0, usum = 0.0;
+    for (int i = 0; i < n_samples; i++) {
+        const double t = (double)sample_period_s * (double)(i + 1);
+        if (t < (double)win_start_s || t >= (double)win_end_s) continue;
+        if (!isfinite(samples[i].measurement_c)) continue;
+        ysum += samples[i].measurement_c;
+        usum += (double)u_on[i] / (double)period_ticks;
+        n++;
+    }
+    if (n < 16) RELAY_MODEL_REFUSE("only %d samples in the 4 whole cycles", n);
+    const double ym = ysum / n, um = usum / n;
+    double yr = 0.0, yi = 0.0, ur = 0.0, ui = 0.0;
+    for (int i = 0; i < n_samples; i++) {
+        const double t = (double)sample_period_s * (double)(i + 1);
+        if (t < (double)win_start_s || t >= (double)win_end_s) continue;
+        const double y = (double)samples[i].measurement_c - ym;
+        const double u = (double)u_on[i] / (double)period_ticks - um;
+        const double tu_mid = t - 0.5 * (double)sample_period_s;
+        yr += y * cos(w * t); yi -= y * sin(w * t);
+        ur += u * cos(w * tu_mid); ui -= u * sin(w * tu_mid);
+    }
+    const double ymag = sqrt(yr * yr + yi * yi), umag = sqrt(ur * ur + ui * ui);
+    if (!(umag > 0.0) || !(ymag > 0.0) || !isfinite(ymag) || !isfinite(umag)) RELAY_MODEL_REFUSE("no oscillation at the cycle frequency");
+    double arg = atan2(yi, yr) - atan2(ui, ur);
+    while (arg > 0.0) arg -= 2.0 * pi;
+    while (arg <= -2.0 * pi) arg += 2.0 * pi;
+    if (!(arg > -1.5 * pi && arg < -0.25 * pi)) {
+        RELAY_MODEL_REFUSE("phase %.2f rad at the cycle frequency is not a relay limit cycle", arg);
+    }
+    const double kn = k / (ymag / umag);
+    if (!(kn > 1.0)) RELAY_MODEL_REFUSE("K/|G| = %.3f <= 1", kn);
     const double tau = sqrt(kn * kn - 1.0) / w;
-    const double dead = (pi - phase - atan(w * tau)) / w;
+    const double dead = (-arg - atan(w * tau)) / w;
     if (!isfinite(tau) || !(tau > 0.0) || !isfinite(dead) || !(dead > 0.0)) RELAY_MODEL_REFUSE("derived tau/L not positive");
     if (max_time_s > 0.0f && isfinite(max_time_s) && (tau > (double)max_time_s || dead > (double)max_time_s)) {
         RELAY_MODEL_REFUSE("tau %.0fs or L %.0fs above the storable limit %.0fs", tau, dead, (double)max_time_s);
