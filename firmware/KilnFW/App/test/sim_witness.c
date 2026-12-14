@@ -79,13 +79,35 @@ static void report(bool ok, const char *tag, const char *fmt, ...)
 
 // Known misses (reported to the coordinator): a case id whose criterion is expected NOT to hold. The case's
 // aggregate `ok` is recorded through criterion(); a listed case that passes fails the run.
-static const char *const K_MISS[] = {"W1", "W2", "W3", "W4", "W4b", "W4c", "W5", "W6", "W7", "W8", "W9", "W10", "W11", "W11b", "W13", "W14", "W15", "T1", "T2", "T2u", "T4", "T7", "T8", "T9", NULL};
+static const char *const K_MISS[] = {"W2", "W3", "W4", "W4b", "W4c", "W5", "W6", "W7", "W8", "W9", "W10", "W11", "W11b", "W13", "W14", "W15", "T1", "T2", "T2u", "T4", "T7", "T8", "T9", NULL};
 
 static bool is_known_miss(const char *id)
 {
     for (int i = 0; K_MISS[i]; i++)
         if (strcmp(K_MISS[i], id) == 0) return true;
     return false;
+}
+
+// Informational accumulator: every verdict() since the last criterion() call (one case) feeds the summary line printed with it.
+static struct {
+    int n, strict, obs, over;
+    double fire[600];
+} g_acc;
+
+static int cmp_dbl(const void *a, const void *b)
+{
+    const double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : (x > y);
+}
+
+static void acc_print(const char *id)
+{
+    if (!g_acc.n) return;
+    const int n = g_acc.n < 600 ? g_acc.n : 600;
+    qsort(g_acc.fire, (size_t)n, sizeof g_acc.fire[0], cmp_dbl);
+    printf("  info [%s] strict both-nodes pass %d/%d, observer-node pass %d/%d; firing F min %.3f median %.3f max %.3f; over-fire cells %d\n", id,
+           g_acc.strict, g_acc.n, g_acc.obs, g_acc.n, g_acc.fire[0], g_acc.fire[n / 2], g_acc.fire[n - 1], g_acc.over);
+    memset(&g_acc, 0, sizeof g_acc);
 }
 
 // One case-level criterion verdict (`ok` = the plan's pass criterion held).
@@ -97,6 +119,7 @@ static void criterion(const char *id, bool ok, const char *fmt, ...)
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     g_checks++;
+    acc_print(id);
     if (is_known_miss(id)) {
         if (ok) {
             g_fail++;
@@ -272,6 +295,8 @@ typedef struct {
     int states[NZ][3];         // reported states per requested zone (guide, firing, guard)
     double f_seen[NZ][3];      // truth F the observer read
     bool trim_possible;        // a Trim or Trim + hold plan was valid
+    double l_after[NZ], l_target[NZ]; // L right after this observation's learning step, and its target
+    bool hold_valid;           // the Hold plan was valid (offered)
     bool fallback_bounded;     // nothing recommended: the bounded (guard-capped / 60 min) Hold lengthening was applied
     bool dwelling;
 } obs_log_t;
@@ -855,16 +880,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             if (c->force_plan) kind = c->force_plan_kind;
             const witness_plan_t *plan = kind == 0 ? &to.hold : (kind == 1 ? &to.trim : (kind == 2 ? &to.trim_hold : NULL));
             if (!to.ok || !plan || !plan->valid) kind = -1;
-            // The solver offers (recommends) only plans that fully meet every driving set. A lengthening that the guard cap, the
-            // 60 min or the firing headroom bound stops short is not "valid" there, but sec 4.4 applies it with limited_by naming the bound
-            // ("cones may still be under-fired"): the harness applies that bounded Hold when nothing else is recommended.
-            if (kind < 0 && !c->force_plan && to.ok && to.hold.hold.ok && to.hold.hold.changed &&
-                to.hold.hold.action == WITNESS_ACT_LENGTHEN && to.hold.hold.limited_by != WITNESS_LIM_NONE) {
-                kind = 0;
-                plan = &to.hold;
-                lg->fallback_bounded = true;
-            }
             lg->plan = kind;
+            lg->hold_valid = to.hold.valid;
             lg->recommended = (int)to.recommended;
             lg->trim_possible = to.trim.valid || to.trim_hold.valid;
             // ---- apply ----
@@ -913,6 +930,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                 if (lo.changed) L->undo[z] = lo.undo_value;
                 L->l[z] = lo.l_new;
                 L->n[z] = lo.n_new;
+                lg->l_after[z] = L->l[z];
+                lg->l_target[z] = inf[z].learn_target;
                 w.l_updated[z] = true;
             }
             first_obs_done = true;
@@ -1056,7 +1075,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
         r->f_est_fire[z] = hw[z].f[cs.firing] + w.d_f[z][1];
         r->dt_true_end[z] = witness_offset_for_f(hw[z].f[cs.firing] + w.d_f[z][1], hw[z].s[cs.firing] + w.d_s[z][1],
                                                  HEATWORK_KINETICS[cs.firing].e_j_mol, r->f_fire[z][0]);
-        r->nb_rise[z] = ring_mean(rg.rd[z], &rg, 300) - peak;
+        r->nb_rise[z] = ring_mean(rg.rd[z], &rg, 300) - peak - trim_app[z];
     }
 }
 
@@ -1164,6 +1183,11 @@ static cv_t verdict(const fres_t *r, const fcfg_t *c, unsigned fmask, unsigned g
         if ((gmask & (1u << z)) && r->f_guard[z][on] - gl > v.guard_obs) v.guard_obs = r->f_guard[z][on] - gl;
     }
     v.pass_obs = !(fmask && v.fire_obs < 0.95) && !(gmask && v.guard_obs > 0.0) && !r->over_ceiling;
+    if (g_acc.n < 600) g_acc.fire[g_acc.n] = v.fire_min < 1e8 ? v.fire_min : 9.999;
+    g_acc.n++;
+    g_acc.strict += v.pass;
+    g_acc.obs += v.pass_obs;
+    g_acc.over += v.over;
     return v;
 }
 
@@ -1249,7 +1273,7 @@ static void case_w2_w3(bool w3)
     printf("%s %s: loads 1.5x and 3x, observed at hold start and in the last 30 min of the ramp\n", id,
            w3 ? "repeated (and again at 50% and 90% of the corrected hold)" : "cold centre");
     const float loads[2] = {1.5f, 3.0f};
-    const int nodes_n = full_run() ? 2 : 1;
+    const int nodes_n = 2;
     bool all = true;
     char worst[200] = "";
     double worst_fire = 1e9, worst_g = -1e9;
@@ -1310,6 +1334,9 @@ static void case_w4(void)
     const bool capped = r.nlog > 0 && r.log[0].r_cap < r.log[0].r_need;
     printf("    middle (set) fire F C/L %.3f/%.3f, added %+d min, r_need %.1f r_cap %.1f (zone %d)\n", r.f_fire[1][0], r.f_fire[1][1],
            r.added_min, r.nlog ? r.log[0].r_need : -1.0, r.nlog ? r.log[0].r_cap : -1.0, r.nlog ? r.log[0].r_cap_zone : -1);
+    // Invariant independent of the MISS listing: a lengthening never goes past the guard cap (dwell <= origin + floor(r_cap) of the first plan).
+    report(r.nlog >= 1 && r.dwell_final <= (r.log[0].dwell_old > (int)floor(r.log[0].r_cap + 1e-9) ? r.log[0].dwell_old : (int)floor(r.log[0].r_cap + 1e-9)),
+           "W4", "dwell %d within the guard cap (r_cap %.1f, origin dwell %d)", r.dwell_final, r.nlog ? r.log[0].r_cap : -1.0, r.nlog ? r.log[0].dwell_old : 0);
     criterion("W4", capped && !v.over && v.ran, "guard cap binds for the hot zones (r_cap<r_need: %d); hot zones guard excess %+.3f (<=0)", capped,
               v.guard_exc);
 }
@@ -1379,7 +1406,23 @@ static void case_w5(void)
     fcfg_t c;
     base_cfg(&c);
     const double peak = design_peak(c.design_cone, c.finish_rate, c.hold_min);
-    c.weak[1] = weak_for_shortfall(get_cfg(c.load_mult, c.coupling_ratio), peak, 15.0);
+    {
+        // Closed-loop calibration: bisect the weak fraction so the unobserved firing ends 15 C short of the peak.
+        fcfg_t cc = c;
+        cc.nev = 0;
+        double lo = 0.4, hi = 1.0;
+        for (int it = 0; it < 9; it++) {
+            cc.weak[1] = (float)(0.5 * (lo + hi));
+            learned_t L0;
+            memset(&L0, 0, sizeof L0);
+            static fres_t r0;
+            run_firing(&cc, &L0, &r0);
+            const double stall = r0.peak_c - r0.node_end[1][4];
+            if (stall > 15.0) lo = cc.weak[1]; else hi = cc.weak[1];
+        }
+        c.weak[1] = cc.weak[1];
+    }
+    (void)peak;
     obs_plan(&c, 2, 0x2);
     learned_t L;
     memset(&L, 0, sizeof L);
@@ -1387,7 +1430,7 @@ static void case_w5(void)
     run_firing(&c, &L, &r);
     if (verbose()) dump("W5", &c, &r);
     const cv_t v = verdict(&r, &c, 0x2, 0x7, NODES_CL);
-    printf("    weak fraction %.3f; middle reading at end %.1f vs peak %.1f; added %+d\n", c.weak[1], r.node_end[1][4], r.peak_c, r.added_min);
+    printf("    weak fraction %.3f (closed-loop calibrated to a 15 C end stall without observations); middle reading at end %.1f vs peak %.1f; added %+d\n", c.weak[1], r.node_end[1][4], r.peak_c, r.added_min);
     criterion("W5", v.pass, "stalled middle: fire F min %.3f, guard excess %+.3f (stall %.1f C short, correction at the stalled temperature)", v.fire_min,
               v.guard_exc, r.peak_c - r.node_end[1][4]);
 }
@@ -1464,6 +1507,9 @@ static void cell_cfg(fcfg_t *c, const cell_t *cl)
 // W7 / W10 / W15 / T8 share this runner. `mod` lets the caller change each cell's config.
 typedef void (*mod_fn)(fcfg_t *c, const cell_t *cl, int variant);
 
+static bool g_reobs;     // info-only variant: re-observe at 50% and 90% of the hold
+static int g_stride = 1; // info-only variant: every g_stride-th cell
+
 static void run_grid(const char *id, mod_fn mod, int nvar, bool small, double req_frac, bool under_only, bool all_sets_flag,
                      unsigned fire_mask_override)
 {
@@ -1474,11 +1520,15 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, double re
     int guard_viol = 0;
     int over_fire_fail = 0;
     for (int v = 0; v < nvar; v++)
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n; i += g_stride) {
             fcfg_t c;
             cell_cfg(&c, &g[i]);
             if (all_sets_flag) all_sets(&c), obs_plan(&c, g[i].plan == 0 ? 0 : 1, 0x7);
             if (mod) mod(&c, &g[i], v);
+            if (g_reobs) {
+                add_ev(&c, EV_HOLD_FRAC, 0.5, all_sets_flag ? 0x7 : 0x2);
+                add_ev(&c, EV_HOLD_FRAC, 0.9, all_sets_flag ? 0x7 : 0x2);
+            }
             learned_t L;
             memset(&L, 0, sizeof L);
             static fres_t r;
@@ -1492,6 +1542,11 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, double re
                        g[i].plan ? "hold" : "ramp", cv.fire_min, cv.guard_exc, cv.pass ? "pass" : "FAIL", cv.over ? " (over-fire)" : "");
         }
     dist_print(id, &d);
+    if (g_reobs) {
+        printf("  info [%s] re-observation variant (50%% and 90%% of the hold, not gating): strict %d/%d, observer-node %d/%d\n", id, d.pass, d.n, d.pass_obs, d.n);
+        memset(&g_acc, 0, sizeof g_acc);
+        return;
+    }
     const bool frac_ok = dist_frac(&d) >= req_frac;
     bool unders_ok = true;
     if (under_only) unders_ok = d.over == 0;
@@ -1655,6 +1710,15 @@ static void case_w11(void)
     }
     const bool falling = t.added[nf - 1] < t.added[0] || t.added[0] == 0;
     const bool moves = t.l[nf - 1] > 0.5;
+    // Invariant independent of the MISS listing: observing a cold-reading load must move L at the first apply (learning is alive).
+    {
+        learned_t Lf;
+        memset(&Lf, 0, sizeof Lf);
+        fcfg_t c0 = b;
+        static fres_t rf;
+        run_firing(&c0, &Lf, &rf);
+        report(rf.nlog >= 1 && fabs(rf.log[0].l_after[1]) > 0.5, "W11", "L moves at the first apply (L after %.2f)", rf.nlog ? rf.log[0].l_after[1] : 0.0);
+    }
     criterion("W11", no_overshoot && monotone && falling && moves && all_crit,
               "L moves towards the true offset %.1f C without overshooting (%d), monotone (%d), L moved (%d: %.1f), corrections fall (%d: %+d -> %+d min), criterion every firing (%d)",
               dt_true, no_overshoot, monotone, moves, t.l[nf - 1], falling, t.added[0], t.added[nf - 1], all_crit);
@@ -1671,15 +1735,18 @@ static void case_w11(void)
     static fres_t r1;
     run_firing(&c1, &L0, &r1);
     const double d_first = r1.nlog ? r1.log[0].dt[1] : 0.0;
-    const bool reaches = fabs(L0.l[1] - d_first) <= 1.0 || fabs(L0.l[1]) >= WITNESS_DT_HARD_C - 1e-3;
+    // Right after the first apply (not the end of the firing): L should be at the observer's target.
+    const double l_first = r1.nlog ? r1.log[0].l_after[1] : 0.0;
+    const double tgt_first = r1.nlog ? r1.log[0].l_target[1] : NAN;
+    const bool reaches = isfinite(tgt_first) ? fabs(l_first - tgt_first) <= 1.0 || fabs(l_first) >= WITNESS_DT_HARD_C - 1e-3 : false;
     const bool within = fabs(L0.l[1]) <= WITNESS_DT_HARD_C;
     bool all_crit_b = true;
     for (int k = 0; k < 3; k++)
         if (!tb.crit[k]) all_crit_b = false;
     printf("    W11b: first observed dT %.2f C; L after firing 1 %.2f (soft run: %.2f); fire/guard criteria per firing: %d %d %d\n", d_first, L0.l[1],
            t.l[0], (int)tb.crit[0], (int)tb.crit[1], (int)tb.crit[2]);
-    criterion("W11b", reaches && within && all_crit_b, "L reaches the observed offset at once (|L - dT| = %.2f), within 50 C (%d), criterion firings 1-3 (%d)",
-              fabs(L0.l[1] - d_first), within, all_crit_b);
+    criterion("W11b", reaches && within && all_crit_b, "L reaches the learn target at once after the first apply (L %.2f, target %.2f), within 50 C (%d), criterion firings 1-3 (%d)",
+              l_first, tgt_first, within, all_crit_b);
 }
 
 static void case_w12_w13(void)
@@ -1730,6 +1797,8 @@ static void case_w14(void)
         c.origin_hold_min = 10; // working copy already +30: headroom 90
         obs_plan(&c, 0, 0x2);
         add_ev(&c, EV_HOLD_FRAC, 0.0, 0x2);
+        add_ev(&c, EV_HOLD_FRAC, 0.25, 0x2);
+        add_ev(&c, EV_HOLD_FRAC, 0.5, 0x2);
         learned_t L;
         memset(&L, 0, sizeof L);
         static fres_t r;
@@ -1836,7 +1905,6 @@ static void case_t3_t4(void)
         fcfg_t c;
         base_cfg(&c);
         all_sets(&c);
-        c.tc_off[1] = 25.0f;
         const double peak = design_peak(c.design_cone, c.finish_rate, c.hold_min);
         const sim_kiln_cfg_t *cfg = get_cfg(c.load_mult, c.coupling_ratio);
         sim_kiln_state_t st;
@@ -1856,7 +1924,7 @@ static void case_t3_t4(void)
         bool trim_raised = r.trim_final[1] > 0.0;
         bool hold_offered = false;
         for (int i = 0; i < r.nlog; i++)
-            if (r.log[i].plan == 0 || r.log[i].recommended == 0) hold_offered = true;
+            if (r.log[i].plan == 0 || r.log[i].hold_valid) hold_offered = true;
         const cv_t v = verdict(&r, &c, 0x7, 0x7, NODES_CL);
         criterion("T4", !trim_raised && hold_offered && v.pass, "no positive trim at duty 0.95 (trim %.1f), Hold offered (%d), criterion fire %.3f guard %+.3f (weak %.3f)",
                   r.trim_final[1], hold_offered, v.fire_min, v.guard_exc, c.weak[1]);
@@ -1918,12 +1986,10 @@ static void case_t6_t7_t9(void)
         base_cfg(&c);
         c.tc_off[1] = 20.0f;
         c.tc_off[2] = -10.0f;
-        c.nsets = 2;
-        c.set_zone[0] = 1;
-        c.set_zone[1] = 2;
+        all_sets(&c);
         c.nev = 0;
-        add_ev(&c, EV_RAMP, 30.0, 0x6);
-        add_ev(&c, EV_HOLD_FRAC, 0.0, 0x6);
+        add_ev(&c, EV_RAMP, 30.0, 0x7);
+        add_ev(&c, EV_HOLD_FRAC, 0.0, 0x7);
         learned_t L;
         memset(&L, 0, sizeof L);
         static fres_t r;
@@ -1998,22 +2064,34 @@ int main(void)
     case_w5();
     case_w6();
     printf("W7 factorial (load x finish rate x hold x observation point)\n");
-    run_grid("W7", mod_node, full_run() ? 2 : 1, !full_run(), 0.90, false, false, 0);
+    run_grid("W7", mod_node, 2, !full_run(), 0.90, false, false, 0);
+    g_reobs = true; g_stride = full_run() ? 1 : 6;
+    run_grid("W7+reobs", mod_node, 2, !full_run(), 0.90, false, false, 0);
+    g_reobs = false; g_stride = 1;
     case_w8();
     case_w9();
     printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");
     run_grid("W10", mod_shift, 2, true, 0.80, false, false, 0);
+    g_reobs = true; g_stride = full_run() ? 1 : 6;
+    run_grid("W10+reobs", mod_shift, 2, true, 0.80, false, false, 0);
+    g_reobs = false; g_stride = 1;
     case_w11();
     case_w12_w13();
     case_w14();
     printf("W15 model error: W7 grid under hold rate /2, /3 and E -20%%, +20%%\n");
     run_grid("W15", mod_pert, 4, true, 0.80, true, false, 0);
+    g_reobs = true; g_stride = full_run() ? 1 : 6;
+    run_grid("W15+reobs", mod_pert, 4, true, 0.80, true, false, 0);
+    g_reobs = false; g_stride = 1;
     case_t1_t2();
     case_t3_t4();
     case_t5();
     case_t6_t7_t9();
     printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone\n");
     run_grid("T8", mod_t8, 8, true, 0.90, false, true, 0);
+    g_reobs = true; g_stride = full_run() ? 1 : 6;
+    run_grid("T8+reobs", mod_t8, 8, true, 0.90, false, true, 0);
+    g_reobs = false; g_stride = 1;
     printf("sim_witness: %d checks, %d failed, %d known MISS(es) reported, %d resolved-but-listed, %.1f s\n", g_checks, g_fail, g_miss, g_miss_resolved,
            (double)(clock() - t0) / CLOCKS_PER_SEC);
     return g_fail ? 1 : 0;
