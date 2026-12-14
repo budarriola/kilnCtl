@@ -327,8 +327,9 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
      margin if the owner agrees (section 12, Q3). No slow-down at 573 C.
    - **Checkpoint** at `T_cp = T_amb + f (T_test - T_amb)`, f = 0.75 by default (834 C on a 1300 C
      kiln). Skipped when `T_cp` is within 100 C of the candle or of the start temperature.
-   - **Ramp** on to `T_test` (default 85% of the kiln max temperature, the lowest tuned zone's
-     `max_temp_c`), then **dwell** (step 2).
+   - **Ramp** on toward the nominal `T_test` (default 85% of the kiln max temperature, the lowest tuned zone's
+     `max_temp_c`) and **find it while climbing** (owner 2026-12-14, section 11): the first zone whose power headroom runs
+     out ends the climb, the mean reading there is `T_test`; then **dwell** (step 2).
 
    `profile_feasibility` checks the schedule before heat. Every schedule value is editable in the start
    card (owner, section 11).
@@ -345,17 +346,18 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
      anchored curve at the window's own temperature (B9). Flagged unreliable when r/k' is under 3x the curve's rms.
    - Predicted `u_hold,i(T_test)`, remaining climb time (stretch included) and run time.
    - **Unconverged checkpoint (owner 2026-12-14).** When the hold reached the cap without converging (kilns whose tau_z
-     exceeds the cap), or no curve could be fitted, the prediction is flagged and can never trigger the stop or the relay
-     skip; the `T_test` hold decides later (>= 0.95 at `T_test` stops there).
+     exceeds the cap), the checkpoint stop is flagged unconverged (the fitted `u_inf` is an extrapolation: 2 false stops
+     of 5 on hold_1p10_6h); a failed curve fit costs only the run-time estimate.
 
    Uses:
    - **First-estimate gains.** Zones on bootstrap gains switch to gains from the checkpoint model,
      RAM-only, for the rest of the climb. Every zone's feedforward uses the predicted hold curve.
-   - **Stop with a result.** If any zone's predicted `u_hold(T_test)` is >= 0.95, or the run estimate
-     exceeds the 16 h cap, stop at the checkpoint with relays off and offer a flagged checkpoint result:
-     K_i at `T_cp`, k'_i, the loss model, gains, and the predicted reachable maximum per zone
-     (section 12, Q2 covers continuing to a lower `T_test` instead).
-   - **Relay planning.** A predicted `u_hold` above 0.85 means the relay will be skipped (d < 0.1).
+   - **Stop with a result.** Only when headroom is already gone at the checkpoint: some zone's MEASURED hold duty there
+     (the fitted `u_inf`, flagged when unconverged) is >= 0.85, or the run estimate exceeds the 16 h cap. Stop with relays
+     off and offer a flagged checkpoint result: K_i at `T_cp`, k'_i, the loss model, gains. No prediction decides the stop or
+     `T_test` (owner 2026-12-14, section 11); the prediction feeds only the run-time estimate.
+   - **Relay planning.** The relay skip is decided at `T_test` from the measured hold (d_max < 0.1); a hold above about 0.9
+     skips it.
    - **Check at `T_test`.** Compare the measured hold duty with the prediction. A difference above 15%
      is flagged "model mismatch", and the loss model is refitted exactly from the two hold points.
 3. **Dwell at `T_test` and balance.** Fit `u_i(t) = u_inf + B e^(-t/tau_z)`; stationarity (consecutive
@@ -638,18 +640,19 @@ default R.
 *S2a as built (`autotune_allzones_ident.c/.h`, `test_autotune_allzones_ident.c`).* Pure double functions on caller
 arrays: `aaz_exp_fit` (u_inf + B e^(-t/tau), optional prior tau), `aaz_dwell_balance` (K_i, w_i, stationarity with a window
 floor), `aaz_hold_curve_fit_offset` (sign-checked, with rms) + `aaz_loss_anchor` + `aaz_kprime`,
-`aaz_loss_two_point` (T_test refit), `aaz_checkpoint_plan` (stop when converged and pred >= 0.95 x (1 + m), m 0.15 with a per-zone CT, 0.30 without; per-zone has-prediction input, a zone with no curve never stops the run; NaN with a prediction stops), `aaz_lowered_t_test` (decision 8: highest T with pred x (1 + m_u) <= 0.85, m_u 0.12 / 0.27), `aaz_tangent_l`, `aaz_relay_levels` (centred on the measured hold) / `aaz_relay_next_d` / `aaz_relay_fit`,
-`aaz_fopdt_from_ku_tu`, `aaz_fopdt_at_w`, `aaz_ultimate_point`, `aaz_step_fit` + `aaz_m2_balance_duties` (M2). Duty is
+`aaz_loss_two_point` (T_test refit), `aaz_checkpoint_plan` (round 4: stops only when a MEASURED checkpoint hold is >= 0.85 or the run estimate is over the cap; NaN stops), `aaz_headroom_gone` (the find-it-while-climbing detector, three selectable candidates, section S2a round 4), `aaz_fopdt_from_ku_tu`, `aaz_fopdt_at_w`, `aaz_ultimate_point`, `aaz_step_fit` + `aaz_m2_balance_duties` (M2). Duty is
 DELIVERED duty (`aaz_delivered_duty`: commanded x supply factor, the factor is an input). Harness: scripted `sim_kiln` runs
-(rest, duty step with tangent L, PI ramp to T_cp at min(150 C/h, 0.72 k'_cold) with a ramp-lock backoff, checkpoint hold
-20-60 min, ramp to T_test, dwell >= 90 min until stationary and converged, relay on the mean), 0.3 C noise, MAX31856
-quantisation, +-2% supply walk, 5 seeds, all 25 size points, 14 big presets and 3 chosen-hold presets (the full sweep is the default, about 21 s for both supply cases; `KILN_SIM_QUICK` runs a subset; `KILN_SIM_TABLE` prints every row, `KILN_SIM_SEEDS` every seed,
+(rest, duty step with tangent L, PI ramp to T_cp at 150 C/h with a duty backoff (x0.85 per 5 min while the mean duty is above 0.85, floor 25%), checkpoint hold
+20-60 min, climb past it until the headroom detector ends it or the nominal T_test is reached (from the second ramp on the rate is also capped at 0.8 k'_ramp (0.9 - u_hold(T)) from the running curve, `KILN_SIM_NOCAP` removes the cap), dwell >= 90 min until stationary and converged, relay on the mean), 0.3 C noise, MAX31856
+quantisation, +-2% supply walk, 5 seeds, all 25 size points, 14 big presets and 9 chosen-hold presets (hold 0.70 .. 1.50 at the nominal T_test; the full sweep is the default, about 30 s for both supply cases; `KILN_SIM_QUICK` runs a subset; `KILN_SIM_TABLE` prints every row, `KILN_SIM_SEEDS` every seed, `KILN_SIM_ONLY=<substring>` filters presets, `KILN_SIM_DETECT=i|ii|iii` picks the detector, `KILN_SIM_REPORT` skips the gates,
 `KILN_SIM_GEN` prints the known-miss entries the numbers need). The PI takes its gains from the exact linearisation (it
 stands in for the bring-up controller; S3 verifies the real one). Gated in TWO supply cases, each against its own table
 (`k_miss`, `k_miss_noct`): a per-zone CT model (each CT reads I = g I0 sqrt(supply) + 0.1 A offset + 0.1 A noise, 0.1 A
-LSB, I_ref latched over the first 10 min of heat, 3 min filter, restart after a long off period; factor = (I/I_ref)^2;
-tracking within 2% of the latched level at a 2% walk, 3.2% at a 5% walk) and no CT (factor 1). The CT model parameters are
-harness choices, pending coordinator.
+LSB, I_ref latched over the first 12 on-readings of the CHECKPOINT HOLD, 3 min filter, restart after a long off period;
+factor = (I/I_ref)^2; R(T) rising 5% to 1300 C and an ADC reference drift 0.3%/sqrt(h) (clamp 1%) in the reading) and no CT
+(factor 1). R(T) is in the plant too (round 4): delivered power is V^2/R(T), the truth hold duties are COMMANDED duties
+(plant duty x Ct), and the CT-derived factor tracks the true delivered-power ratio to the latch within 3.9% at a 5% walk (bound
+4.7%). The CT model parameters are harness choices, pending coordinator.
 
 Deviations from the text above, from the sim (pending coordinator unless the owner decided it):
 - **Hold curve** (section 10). The literal `u - r/k'` per bin is biased: k' reads 12-17% low on big presets and predicted
@@ -671,16 +674,16 @@ Deviations from the text above, from the sim (pending coordinator unless the own
   size_6h_3z -3.0% (worst -4.3%), size_6h_2z -2.6% (-3.7%), big_load_3x -3.6% (worst -5.5%, still over), dwell 118-120 min.
   Neither reports "not soaked" on the 6 h kilns within the 4 h cap. Recommendation: the climb tau. Pending coordinator.
 - **Checkpoint hold.** 20-60 min, until u_inf is stable within 2% across fits and 2 fitted tau_u have passed (the
-  turning-point detector is not built). Cap kept (owner 2026-12-14). Unconverged on 6 h kilns, load 3x, rad60: flagged,
-  never stops, `T_test` decides (tested on size_6h_3z, no false stop or relay skip, and on a 6 h kiln whose hold is 1.10:
-  it stops at `T_test`; the 3 h hold 1.10 stops or reaches `T_test` the same way).
+  turning-point detector is not built). Cap kept (owner 2026-12-14). Round 4: the stop at the checkpoint is decided on the
+  MEASURED hold (>= 0.85); an unconverged hold (6 h kilns, load 3x, rad60) still decides but is flagged (hold_1p10_6h: 2 false
+  stops of 5 with the CT model).
 - **Small-kiln k'.** The reliability flag (r/k' >= 3x the curve rms) flagged nothing and was removed: du/rms is 20-50 on
   the small kilns that miss by 15-60% (the error is the anchor offset, not the fit rms). The alternative named by the fix
   list, the cold-start tangent k' (plan 1.3), agrees with k'(T_test) with a median error of 200% (worst 620%) on this
   sweep, so it is not a substitute. No third rule built; the small-kiln k' misses stay listed. Pending coordinator.
-- **Ramp rate (decision 9)** is built in the harness as min(150 C/h, 0.8 x 0.9 x k'_cold) plus a 20% backoff per 15 min the
-  PI sits above 0.9 duty (floor 50%). The k'_cold cap never binds on this sweep (k'_cold is far from the hot k'), the
-  backoff does on some presets.
+- **Ramp rate (decision 9)** is built in the harness as a duty backoff (rate x 0.85 per 5 min while the mean duty is above 0.85,
+  floor 25% of 150 C/h) on the whole climb, plus on the second ramp a cap 0.8 k'_ramp (0.9 - u_hold(T)) from the running hold
+  curve (never under 20% of 150 C/h). The k'_cold cap of the first design never bound (k'_cold is 1.5-3x the hot k') and is gone.
 - **Sample arrays.** `sizeof(aaz_dwell_t)` = 240 B, `aaz_relay_fit_t` 160 B, `aaz_loss_t` 40 B (MSVC x64). The harness trace
   buffer is 0.86 MB (12000 samples x 3 zones x 3 arrays of double). Float arrays were not measured. Pending coordinator.
 
@@ -896,6 +899,12 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - M1 runs with one tuned zone, so the slow-kiln stop always has somewhere to send the user.
 - Identification constants are scaled to the measured kiln (section 1.3); the size class is reported,
   never asked.
+- S2a round 4 (coordinator, 2026-12-14): the stationarity window floor is the checkpoint-hold tau (built default). Floor windows
+  are 7-22 min against 180-360 min for the slowest tau, so the 90 min dwell minimum does the work and **must never be
+  shortened**. A refused two-point refit falls back to the single-point secant-K FOPDT, flagged; the refusal is counted as its
+  own gated quantity. The gamma-term hold fit (u = c + alpha x1 + beta x2 + gamma r, gamma = 1/k') is NOT adopted: the
+  prediction feeds only the run-time estimate now (round-3 reviewer experiment, hold_0p94: gamma 12.4-15.0 against the true
+  1/k' 15.2, 1-18% low).
 - Bootstrap PI for never-tuned zones (S3, 2026-12-14): **DECIDED by the coordinator, round 4: `SFE_BOOT_DEFAULT` =
   `SFE_BOOT_ADAPT_DEC`**, one algorithm for every kiln size: wide `pid_range_c` (10 x (max_temp - 20)) on RAM-only
   bootstrap zones + start Kp_d = 1/(0.04 (max_temp - 20)) lowered to Kp = 1/(k' x 450 s) from the in-loop warm-up
@@ -966,12 +975,21 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
    `u(t) = u_inf + B e^(-t/tau_u)` to converge (u_inf stable within 2% across two successive fits),
    expressed as a multiple of the time from ramp end to the turning point and of the fitted `tau_u`,
    bounded 15-60 min. The run-time estimate uses the upper bound until the turning point is seen.
-8. **`T_test` out of reach or over the cap at the checkpoint.** Continue automatically to a lowered
+8. **SUPERSEDED 2026-12-14 by "find it while climbing" below.** *(Old text: `T_test` out of reach or over the cap at the checkpoint. Continue automatically to a lowered
    `T_test` (highest temperature where every zone's predicted hold duty is at most 0.85 and the run fits
    the cap), flagged, when it is at least `T_cp + 50 C`; otherwise stop at the checkpoint and offer the
-   flagged checkpoint result.
+   flagged checkpoint result.)*
 9. **Warm-up ramp cap from k'.** The warm-up ramp is min(150 C/h, slowest tuned zone's max_ramp, 80% of
    the k'-predicted rate at 0.9 duty), so a slow kiln never runs the ramp lock at full duty.
+
+### Owner decision 2026-12-14 (replaces decision 8): find it while climbing
+
+"Find it while climbing." No prediction decides the lowered T_test. Keep climbing past the checkpoint; if a zone runs out of
+power headroom on the way up (measured duty), that temperature becomes T_test and the tune runs there. Stop at the checkpoint
+only if headroom is already gone there (measured at the checkpoint hold). Works without a CT. Consequences: the checkpoint
+prediction no longer drives the stop or decision 8; it feeds only the run-time estimate. The relay skip stays decided at T_test
+from the measured hold (d_max < 0.1). Built (S2a round 4): `aaz_checkpoint_plan` stops on the measured hold only; the margins m
+and m_u and `aaz_lowered_t_test` are removed; `aaz_headroom_gone` is the detector (candidates and numbers: section "S2a round 4").
 
 ### Owner decision 2026-12-14 (decision B): bootstrap on every kiln size
 
@@ -1081,12 +1099,14 @@ No owner questions are open.
 10. **No commissioned CT.** A zone without a commissioned per-zone CT runs silently with supply factor 1 (nominal), with no
     refusal and no accuracy flag. A kiln with one CT for the whole kiln and several zones has a safety-only CT: every zone
     uses factor 1, a zone factor is never derived from it. The identification functions take the factor as an input.
-11. **Checkpoint cap.** The 60 min checkpoint hold cap (decision 7) stays. An unconverged checkpoint prediction is flagged and
-    can never trigger the stop or the relay skip; the `T_test` hold decides later.
+11. **Checkpoint cap.** The 60 min checkpoint hold cap (decision 7) stays. (The prediction-based stop of this item is replaced
+    by the measured stop of "find it while climbing", section 11.)
 
 No other owner questions are open.
 
 ## S2a round 3 (coordinator decisions and measurements, 2026-12-14)
+
+*Round 4 supersedes the margin rule, decision 8, the lowered T_test and the ramp-2 stop below (find it while climbing).*
 
 Coordinator decisions (recorded in section 10): stop at the checkpoint only if the prediction converged and
 pred >= 0.95 x (1 + m), m = 0.15 with a per-zone CT, 0.30 without; the relay skip is decided at T_test from the measured
@@ -1122,3 +1142,82 @@ Measured, pending coordinator:
   Ku_raw 0.12-0.18 off), or a single-point secant-K FOPDT (Tu_sp 0.4-0.7%, Ku_sp 4.5-7.3% off on size_20min_1z; see the
   `Tu_sp`/`Ku_sp` columns of `KILN_SIM_TABLE`). Recommendation: single-point FOPDT.
 - Known-miss table sizes: 138 entries (CT), 121 (no CT), each with a 1.2 x worst bound.
+
+## S2a round 4 (2026-12-14): find it while climbing, harness fixes
+
+**Owner decision implemented** (section 11, replaces decision 8). `aaz_checkpoint_plan(u_meas, nz, run_est, run_cap, converged)`
+stops at the checkpoint only on a MEASURED hold >= 0.85 (`AAZ_HEADROOM_DUTY`) in some zone or a run estimate over the cap; NaN
+stops; an unconverged hold is flagged. Removed: `AAZ_STOP_MARGIN_*`, `AAZ_LOWER_*`, `aaz_lowered_t_test`, per-zone has-pred, the
+stop and decision-8 tests. New: `aaz_headroom_gone(cfg, temp, u_deliv, u_cmd, n, dt, kprime, rate_cmd, &metric)` with three
+selectable candidates (`KILN_SIM_DETECT=i|ii|iii`; window 10 min, evaluated each tick once two windows of the climb exist). The harness
+re-derives the truth (hold duties, K_i, w_i, linearisation, Ku/Tu) at the temperature the climb ended on, and scores the chosen
+`T_test` against `T*`, the true highest T in [T_cp, nominal] where every zone's COMMANDED hold is <= 0.85.
+
+**Candidates.** (i) HOLD_EST: `u_hold_est = mean(u_delivered) - r / k'_ramp` over the window (r = LS slope), gone at >= 0.85;
+`k'_ramp` is measured per zone on the last window of ramp 1 against the measured checkpoint hold (`aaz_kprime`, no curve needed,
+saturated ramps allowed; the cold-start tangent k' is 1.5-3x the hot one and is NOT usable: it first made `big_underpowered_top`
+fire at 890 C with a true hold of 0.6). (ii) SAT_DUTY: mean commanded duty over the window >= 0.95. (iii) RATE_SHORT: mean commanded
+duty >= 0.95 AND measured rate < 0.7 x the commanded ramp rate. (i) without a k' degrades to (ii). Sweep: 25 size points, 14 big
+presets and 9 chosen-hold presets (hold 0.70/0.80/0.86/0.90/0.94/1.10/1.20/1.50 at the nominal T_test, 1.10 on a 6 h kiln), 5 seeds,
+both CT cases. Tolerance for "found": +-20 C of T*. Counts are seed-runs.
+
+| Candidate (CT model / no CT) | false triggers on kilns that reach nominal (40 kilns, 200 runs; early by > 20 C) | hold-limited kilns (7 / 8 kilns): mean T_test - T* [min..max] | early (> 20 C short) | late (> 20 C over) | max true hold at chosen T | climb after the checkpoint, limited kilns |
+|---|---|---|---|---|---|---|
+| **(i) hold estimate** | 0 / 0 | -10.6 [-110..+37] / -16.8 [-93..+16] C | 11 / 16 | 4 / 0 | 0.90 / 0.97 (hold_1p50 only, stopped at T_cp) | 266 / 214 min |
+| (ii) saturated duty | 10 / 10 (big_underpowered_top, big_uneven_power70: 226-230 C short, true hold 0.57-0.58) | -49.4 [-214..+9] / -39.6 [-215..+9] C | 23 / 25 | 0 / 0 | 0.86 / 0.97 | 196 / 179 min |
+| (iii) rate short at saturation | 0 / 0 | +7.6 [-110..+50] / +9.4 [-92..+48] C | 5 / 5 | 15 / 15 | 0.92 / 0.97 | 295 / 261 min |
+
+(The 0.97 is hold_1p50 under no CT: its checkpoint hold of 0.97 was read under 0.85 on one seed, so the climb ran 20 min and stopped:
+one missed checkpoint stop; with the CT model all five stop at the checkpoint.) Without the hold-curve cap on the climb
+(`KILN_SIM_NOCAP`) the picture is the same for (i) and (iii) and worse for (ii) (-73 C mean). Per chosen-hold preset, T_test - T* mean
+[min..max] C and the true hold at the chosen T (CT model; the no-CT numbers are within 20 C of these, see `KILN_SIM_TABLE`):
+
+| Preset | T* | (i) | (ii) | (iii) |
+|---|---|---|---|---|
+| hold_0p70, hold_0p80 | 1105 | 0 (no fire), hold 0.70 / 0.80 | same | same |
+| hold_0p86 | 1097 | 0 [-30..+8], 0.85 | -23 [-38..-11], 0.82 | +8, 0.86 |
+| hold_0p90 | 1068 | +2 [-41..+37], 0.85 | -20 [-42..+4], 0.82 | +34 [+26..+37], 0.90 |
+| hold_0p94 | 1041 | +1 [-29..+21], 0.85 | -53 [-174..-12], 0.78 | +38 [+15..+50], 0.90 |
+| hold_1p10 | 943 | -3 [-28..+12], 0.85 | -49 [-85..-19], 0.79 | +24 [+6..+39], 0.88 |
+| hold_1p20 | 891 | -13 [-30..+6], 0.83 | -45 [-49..-43], 0.79 | +26 [+6..+46], 0.89 |
+| hold_1p50 | 834 | stop at the checkpoint (true hold 0.97) | same | same |
+| hold_1p10_6h | 943 | -70 [-110..0], 0.79 | -103, 0.72 | -85 [-110..-41], 0.76 |
+
+**Saturating zone to a hold.** At the call the setpoint is set to the mean reading and the PI holds it; the duty falls from 0.97-1.0
+to the hold (0.85 under (i)). Every seed that left the checkpoint reached the band and soaked, on every preset and candidate (no
+T_test stop, none unholdable). The 6 h kiln with hold 1.10 (cp hold unconverged on 5 of 5, ramp 1 saturated) is the one failure of
+(i): 4 of 5 seeds stop 40-110 C short (hold 0.72-0.79) and 2 false checkpoint stops (an extrapolated u_inf over 0.85). It stays in the
+known-miss tables.
+
+**Recommendation: (i) hold estimate**, window 10 min, threshold 0.85, k' from the last window of ramp 1 against the measured
+checkpoint hold. It is the only candidate that is both unbiased (-11 C mean, hold at T_test 0.85) and free of false triggers; (iii)
+has no false triggers either but sits 25-50 C late (hold 0.90-0.92, at the edge of the relay skip) and (ii) false-triggers on the two
+rate-limited big presets. Cost of (i): needs a measured k' per zone (when ramp 1 gave none, e.g. r <= 0, it degrades to (ii)'s
+saturation test: 1 run on this sweep, no CT hold_0p94). **Provisional default in the harness and the function selection: (i), pending
+coordinator.** Open: a zero-fire kiln (hold <= 0.85 at the nominal T_test) climbs to the nominal and pays the full climb; the
+climb after the checkpoint costs 177 min on the 40 kilns that reach nominal.
+
+**Fixes (B).**
+1. K_i reference: the CT normalises to the supply of the checkpoint latch (mean 0.91-1.06 of nominal after the walk), so the
+   dwell K is compared against `K x latch supply`. Under a 5% walk K_i from CT-delivered duty is inside 5% on all 5 seeds (worst 2.8%,
+   was 9.2% against the nominal K); commanded duty still misses on 3 of 5. The sweeps use the same reference.
+2. R(T) is in the plant: delivered power = V^2/R(T), the truth hold duties are commanded duties (plant duty x Ct), Ku per commanded
+   duty is scaled by Ct, the chosen-hold presets are defined in commanded duty. CT factor tracking against the true delivered-power
+   ratio to the latch: worst 3.87% under a 5% walk (R(T), ADC drift, 3 min filter, gain error); bound 4.7% = 1.2 x worst, replaces the 6%.
+   Side effect: with no CT the K_i bias from R(T) (about -4% at T_test) is in the `k_miss_noct` numbers.
+3. Sentinels removed: refused seeds no longer add 9.99 / 9.0 entries. Refusals are a gated count per preset (`refit_refused`,
+   `fit_failed`), measured seeds are gated normally; presets that refused every seed carry NOMEAS entries only for u_hold_pred.
+4. Window floor stays the checkpoint-hold tau (section 10): floor windows are 7-22 min against 180-360 min for the slowest tau,
+   so the 90 min dwell minimum does the work and is never shortened.
+5. Refused-refit fallback is the single-point secant-K FOPDT, flagged. On refused runs (CT model: size_6h_3z 3 of 5, size_6h_2z 3 of 5,
+   size_6h_3z_load3x 5 of 5, big_load_3x 1 of 5, hold_1p10 1, hold_1p20 2, hold_1p10_6h 3; no CT: 2, 2, 5, 1, hold_0p94 2, hold_1p20 3, hold_1p10_6h 5) the
+   fallback is Tu 4.4-12.0%, Ku 0-15.3% (raw relay Tu up to 20.4%, Ku up to 20.7%), excluding hold_1p10_6h (Tu up to 45%, Ku up to 123%).
+   The plan's earlier size_6h_2z "refused 5 of 5" is 3 of 5 with the new model; size_6h_2z stays on the refused list.
+6. Gamma-term hold fit: not adopted (section 10); recorded as a measured option.
+7. Stale text fixed: the "CONSTANT rate" comment and the unused `freeze_above_c` (gone), `kp_cp_state` states, run time (30 s), the
+   as-built ramp cap and CT model paragraphs of section 7.2.
+
+**Known-miss tables:** `k_miss` 129 entries (CT), `k_miss_noct` 159 (was 138 / 121). New kinds of entry: `hr_early`, `hr_late`, `hr_over`,
+`cp_false_stop`, `cp_missed_stop`, `refit_refused` (counts, bound 1.2 x the measured count). Full default sweep about 30 s.
+Note: the T_test-stop path of the harness (`test_stop`: a zone pinned at full command when it cannot reach `T_test`) is not
+exercised by any preset now that the climb ends where headroom ends.
