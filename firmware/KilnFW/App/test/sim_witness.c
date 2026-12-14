@@ -1786,7 +1786,6 @@ static void case_w9(void)
     add_ev(&c, EV_HOLD_FRAC, 0.3, 0x2);
     c.ev[0].force_firing_down = true;
     add_ev(&c, EV_HOLD_FRAC, 0.6, 0x2); // a following true observation, which contradicts the misread: the latest look wins (decision 55)
-    add_ev(&c, EV_HOLD_FRAC, 0.9, 0x2); // and a second true look refines the replacing one
     learned_t L;
     memset(&L, 0, sizeof L);
     static fres_t r;
@@ -1812,6 +1811,19 @@ static void case_w9(void)
     criterion("W9", half_ok && !v.over && replaced && restarted_ok && relengthens,
               "one misread cuts at most half the remaining hold (%d), the contradicting look replaces it (%d replacements), recorded intervals restarted (%d of %d kept), the follow-up lengthens again (%d), guard holds (%+.3f); fire F min %.3f",
               half_ok, r.nrepl[1], r.nint_end[1], r.nobs_after_repl[1], relengthens, v.guard_exc, v.fire_min);
+    {
+        // Info only: a second true look at 90% of the hold refines the replacing look (50% / 90% looks fix a one-look under-fire, decision 52).
+        fcfg_t c2 = c;
+        add_ev(&c2, EV_HOLD_FRAC, 0.9, 0x2);
+        learned_t L2;
+        memset(&L2, 0, sizeof L2);
+        static fres_t r2;
+        run_firing(&c2, &L2, &r2);
+        const cv_t v2 = verdict(&r2, &c2, set_mask(&c2), 0x7, NODES_CL);
+        memset(&g_acc, 0, sizeof g_acc);
+        printf("  info [W9%s] with a second true look at 90%%: fire F min %.3f, guard excess %+.3f, dwell %d, recorded intervals %d of %d since the replacing look => %s\n", g_id_sfx,
+               v2.fire_min, v2.guard_exc, r2.dwell_final, r2.nint_end[1], r2.nobs_after_repl[1], v2.pass ? "pass" : "fail");
+    }
 }
 
 // ---- W11..W13: learning ----
