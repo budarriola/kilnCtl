@@ -685,7 +685,7 @@ static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
 // Decision 56: before any look (no placed, ok set observed), a set whose zone has a learned offset drives at dt = L_z.
 static bool zone_drives_learned(const witness_zone_in_t *z, bool any_pinned)
 {
-    return z->has_set && !z->observed && z->zone_ok && isfinite(z->l_z) && z->l_z != 0.0 && (!any_pinned || z->pinned);
+    return z->has_set && !z->observed && z->zone_ok && z->has_learned && isfinite(z->l_z) && (!any_pinned || z->pinned);
 }
 
 static int cmp_dbl(const void *a, const void *b)

@@ -100,7 +100,8 @@ typedef struct {
     const witness_trim_in_t *in;
     int n;
     bool any_pinned;
-    double rn;
+    double rn;   // remaining hold the firing forecasts are sized for (the cut hold under a Trim plan, reading 57)
+    double rg;   // remaining hold of the guard checks: the current schedule (never shortened: conservative)
     double glim; // guard limit F (decision 44)
     bool drive[WITNESS_TRIM_ZONES];
     bool cap[WITNESS_TRIM_ZONES];
@@ -147,7 +148,7 @@ static bool guard_ok(const ctx_t *c, int i, const double *t, double rn, const do
     const double g = guard_f(c, i, t, rn);
     if (isnan(g)) return false;
     if (g < c->glim) return true;
-    const double g0 = guard_f(c, i, t0, c->rn);
+    const double g0 = guard_f(c, i, t0, c->rg);
     return !isnan(g0) && g0 >= c->glim && g <= g0 + EPS;
 }
 
@@ -200,7 +201,7 @@ static bool build_trims(const ctx_t *c, double *t)
             // down in 0.5 C steps that brings the guard below the limit with the firing cone still at F >= 1; when none does,
             // the lowest value that keeps the firing cone at F >= 1 (never an increase of the guard).
             if (c->in->solve.zones[i].relay_driving) { // a driving zone always has a set, is zone_ok and so is a capping zone
-                const double g = guard_f(c, i, t, c->rn);
+                const double g = guard_f(c, i, t, c->rg);
                 if (!isnan(g) && g >= c->glim) {
                     const double keep = t[i];
                     double lowest = keep;
@@ -209,7 +210,7 @@ static bool build_trims(const ctx_t *c, double *t)
                         if (witness_trim_check(&tz[i], v) != WITNESS_TRIM_OK || !fire_met(c, i, v)) break; // F falls with the trim
                         lowest = v;
                         t[i] = v;
-                        const double gv = guard_f(c, i, t, c->rn);
+                        const double gv = guard_f(c, i, t, c->rg);
                         t[i] = keep;
                         if (!isnan(gv) && gv < c->glim) { found = true; break; }
                     }
@@ -231,7 +232,7 @@ static bool build_trims(const ctx_t *c, double *t)
     for (int i = 0; i < c->n; i++) t0[i] = (double)tz[i].trim_now_c;
     for (int i = 0; i < c->n; i++) {
         if (!c->cap[i]) continue;
-        if (guard_ok(c, i, t, c->rn, t0)) continue;
+        if (guard_ok(c, i, t, c->rg, t0)) continue;
         if (raised[i] || !c->in->solve.zones[i].relay_driving) return false; // lowering a raised zone would undo its raise
         double lo, hi;
         witness_trim_range(&tz[i], &lo, &hi);
@@ -239,7 +240,7 @@ static bool build_trims(const ctx_t *c, double *t)
         for (double v = t[i] - WITNESS_TRIM_RES_C; v >= lo - EPS; v -= WITNESS_TRIM_RES_C) {
             const double keep = t[i];
             t[i] = v;
-            if (witness_trim_check(&tz[i], v) == WITNESS_TRIM_OK && guard_ok(c, i, t, c->rn, t0)) {
+            if (witness_trim_check(&tz[i], v) == WITNESS_TRIM_OK && guard_ok(c, i, t, c->rg, t0)) {
                 found = true;
                 break;
             }
@@ -250,7 +251,7 @@ static bool build_trims(const ctx_t *c, double *t)
     // Neighbour guards again with the final trims (a negative trim does not cool a neighbour), and every driving
     // set must still reach F = 1 on its final trim (a guard lowering may have taken one away).
     for (int i = 0; i < c->n; i++) {
-        if (c->cap[i] && !guard_ok(c, i, t, c->rn, t0)) return false;
+        if (c->cap[i] && !guard_ok(c, i, t, c->rg, t0)) return false;
         if (c->drive[i] && !fire_met(c, i, t[i])) return false;
     }
     return met_all;
@@ -350,6 +351,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     out->ok = true;
     count_drivers(&c);
     c.rn = base.r_now;
+    c.rg = base.r_now;
     c.glim = WITNESS_F_DOWN; // unused without a capping zone
     for (int i = 0; i < c.n; i++)
         if (in->solve.zones[i].zone_ok && (in->solve.zones[i].relay_driving || in->solve.zones[i].has_set)) {
@@ -374,6 +376,9 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
         if (r < base.r_now && in->trim_zone[i].trim_now_c > 0.0f) out->shorten_trim_first = true;
     }
     out->dt_spread_c = nd ? dmax - dmin : 0.0;
+    // M1: no observed driver (decision 56 learned-offset driver only): trims rebalance zones from observed cones and
+    // there is nothing to rebalance from before a look, so Trim and Trim + hold are invalid; Hold carries the learned need.
+    const bool learned_only = nd == 0;
 
     // Hold plan.
     plan_clear(&out->hold, &c);
@@ -404,9 +409,11 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
     out->trim.hold.added_min = 0;
     out->trim.hold.limited_by = WITNESS_LIM_NONE;
     out->trim.hold.r = base.r_now;
-    {   // Reading 57 (decision 49 "whatever r_need is"): the withdrawal ceiling applies under a Trim plan too.
+    {   // Reading 57 (decision 49 "whatever r_need is"): the withdrawal ceiling applies under a Trim plan too. The trims are
+        // sized for the hold that will exist (c.rn = the cut hold), so `meets` is judged at the cut hold; the guard
+        // checks stay on the current schedule (c.rg).
         const int w = witness_withdraw_ceiling(&in->solve, base.elapsed_min, base.r_now, base.r_cap);
-        if (w >= 0 && base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct) {
+        if (w >= 0 && base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && !learned_only) {
             const int old = in->solve.dwell_min_old;
             int n = imax_i(w, imax_i(old - WITNESS_CORR_MAX_MIN, (int)ceil(base.elapsed_min)));
             if (n < old && old - n >= WITNESS_DEADBAND_MIN) {
@@ -415,20 +422,22 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
                 out->trim.hold.new_dwell_min = n;
                 out->trim.hold.limited_by = WITNESS_LIM_GUARD_CAP;
                 out->trim.hold.r = (double)n - base.elapsed_min;
+                c.rn = out->trim.hold.r;
             }
         }
     }
-    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && build_trims(&c, out->trim.new_trim_c)) {
+    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && !learned_only && build_trims(&c, out->trim.new_trim_c)) {
         out->trim.trims_changed = changed_trims(&c, out->trim.new_trim_c);
         out->trim.valid = out->trim.trims_changed &&
                           witness_trim_spread_ok(in->trim_zone, out->trim.new_trim_c, c.n, in->cross_zone_max_delta_c);
-        out->trim.meets = out->trim.valid; // build_trims returns true only when every driving set reaches F = 1
+        out->trim.meets = out->trim.valid; // build_trims returns true only when every driving set reaches F = 1 (at c.rn, the cut hold)
     }
+    c.rn = base.r_now;
 
     // Trim + hold plan: trims at their bounds, then the hold rule for the rest.
     plan_clear(&out->trim_hold, &c);
     out->trim_hold.hold = base;
-    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct) {
+    if (base.note != WITNESS_NOTE_NO_DRIVER && !base.nothing_to_correct && !learned_only) {
         double t[WITNESS_TRIM_ZONES];
         // Raise-bound trims need not meet the set on their own: the hold finishes the job.
         bool ok_t = true;

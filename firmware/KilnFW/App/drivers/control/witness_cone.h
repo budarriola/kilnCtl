@@ -314,6 +314,7 @@ typedef struct {
     double dt_in_use;          // offset in use (observed)
     bool has_dt_cap;           // decision 52: dt_cap is set (zero-initialised: off). Only witness_hold_solve's guard cap reads it
     double dt_cap;             // cautious offset (witness_inference_t.dt_cap): the guard cap of an observed set uses min(dt_cap, dt_in_use)
+    bool has_learned;          // decision 56: the zone has at least one learned firing (zero-initialised: not learned); l_z drives only then, 0 included
     double l_z;                // learned offset of the zone
     const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
 } witness_zone_in_t;

@@ -883,10 +883,10 @@ static void test_wp2h(void)
     const int c6 = widx_t("6");
     const double saved = g_hold_min;
 
-    // 57: the decision-49 ceiling also binds a Trim and a Trim + hold plan. Scheduled hold 10 + 30 added = dwell 40; the guard
-    // cap is 20.5 min; zone 0 is behind (needs +5 C), so the plain Hold plan, the Trim plan and the Trim + hold plan all exist.
+    // 57: the decision-49 ceiling also binds a Trim and a Trim + hold plan (hold-side pins). Scheduled hold 10 + 30 added = dwell 40, 0 min
+    // elapsed; the guard cap is 20.5 min. The behind-zone physics (trims sized at the cut hold) is pinned in the P3 block below.
     g_hold_min = 40.0;
-    fx_init(&x, 1, f0_needing(c6, 5.0));
+    fx_init(&x, 1, 0.0); // physical F0 (the +5 C need pin is in the P3 block below)
     x.z[0].f_guard = G_LIM - k600(widx_t("7")) * 20.5 / 10.0;
     x.in.solve.scheduled_dwell_min = 10;
     solve(&x);
@@ -894,9 +894,7 @@ static void test_wp2h(void)
     TEST_CHECK(x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 20 && x.out.trim.hold.action == WITNESS_ACT_SHORTEN &&
                    x.out.trim.hold.limited_by == WITNESS_LIM_GUARD_CAP,
                "57: Trim plan: the ceiling withdraws the added minutes too (40 -> 20)");
-    TEST_CHECK(x.out.trim_hold.hold.ok && x.out.trim_hold.hold.new_dwell_min < 40 &&
-                   x.out.trim_hold.hold.new_dwell_min <= (int)floor(x.out.trim_hold.hold.r_cap + 1e-9),
-               "57: Trim + hold plan never keeps more than its own ceiling (floor of its cap)");
+    TEST_CHECK(x.out.trim_hold.hold.ok && x.out.trim_hold.hold.new_dwell_min <= 40, "57: Trim + hold plan stays inside the dwell (the independent pin is in the P3 block below)");
     // Cap below the scheduled hold: floors at the scheduled 10.
     x.z[0].f_guard = G_LIM - k600(widx_t("7")) * 4.5 / 10.0;
     solve(&x);
@@ -910,6 +908,102 @@ static void test_wp2h(void)
     solve(&x);
     TEST_CHECK(!x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 40, "57 control: no added minutes: the Trim plan keeps the dwell");
     g_hold_min = saved;
+
+    // H1/M2 (57 under Trim): P3 setup. Dwell 40 = 10 scheduled + 30 added, 30 min elapsed, 10 min left (r_now 10). Zone 0 is behind and
+    // needs +5 C over the 10 min left; zone 1 is ahead and its guard caps at 5.5 min (< r_now), so the ceiling cuts the hold to
+    // floor(30 + 5.5) = 35 and 5 min remain. Trims sized for the cut hold: smallest grid trim with
+    // F0 + ratio(t) * k600 * rem/10 >= 1 (1 s re-integration, independent of the solver).
+    {
+        g_hold_min = 10.0;
+        const int c7 = widx_t("7");
+        fx_init(&x, 2, f0_needing(c6, 5.0));
+        x.z[1].f_fire = 1.0;
+        x.z[1].f_guard = G_LIM - k600(c7) * 5.5 / 10.0;
+        x.in.solve.dwell_min_old = 40;
+        x.in.solve.segment_elapsed_s = 1800.0f;
+        x.in.solve.scheduled_dwell_min = 10;
+        solve(&x);
+        const double f0 = x.z[0].f_fire;
+        double need_cut = NAN, need_full = NAN;
+        for (double t = 0.5; t <= 25.0 + 1e-9; t += 0.5) {
+            if (isnan(need_cut) && f0 + arr_ratio(c6, t) * k600(c6) * 5.0 / 10.0 >= 1.0) need_cut = t;
+            if (isnan(need_full) && f0 + arr_ratio(c6, t) * k600(c6) * 10.0 / 10.0 >= 1.0) need_full = t;
+        }
+        TEST_CHECK(fabs(need_full - 5.0) < 1e-9, "H1 fixture: zone 0 needs +5 C over the full 10 min left");
+        TEST_CHECK(need_cut > 10.0, "H1 fixture: over the cut 5 min the need is above the 10 C step bound");
+        TEST_CHECK(x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 35 && x.out.trim.hold.action == WITNESS_ACT_SHORTEN,
+                   "H1 fixture: the ceiling cuts the Trim plan's hold 40 -> 35 (5 min left)");
+        // Trims that reach F = 1 only on the uncut hold must not be offered as a meeting Trim plan.
+        TEST_CHECK(!x.out.trim.meets && !(x.out.trim.valid && x.out.trim.new_trim_c[0] < need_cut),
+                   "H1: the Trim plan is not sized at the uncut remaining hold (no +5 C trim that needs the 10 min)");
+        TEST_CHECK(!x.out.hold.meets, "H1: the Hold plan (capped) does not meet the set");
+        TEST_CHECK(x.out.recommended != WITNESS_PLAN_TRIM, "H1: recommend(meeting_only) does not pick an under-firing Trim");
+        TEST_CHECK(x.out.recommended == WITNESS_PLAN_TRIM_HOLD || x.out.recommended == WITNESS_PLAN_HOLD,
+                   "H1: a plan with a hold is recommended");
+        // Trim + hold: zone 0 at its +10 C bound, the capping zone 1 at its lowest trim; zone 1's guard cone with that trim
+        // (1 s re-integration, ratio at the trim) reaches the limit only after cap_ref min; the hold is the old 40 clamped
+        // to 30 + floor(cap_ref) and the trims meet the set at that hold (F0 + ratio(10) * k600 * 10/10 >= 1).
+        const double cap_ref = (G_LIM - x.z[1].f_guard) / (arr_ratio(c7, x.out.trim_hold.new_trim_c[1]) * k600(c7)) * 10.0;
+        const int cap_n = 30 + (int)floor(cap_ref);           // the ceiling (reading 57)
+        const int th_exp = 40 - cap_n >= WITNESS_DEADBAND_MIN ? cap_n : 40; // a cut under the deadband leaves the hold
+        TEST_CHECK(x.out.trim_hold.valid && x.out.trim_hold.new_trim_c[0] == 10.0 && x.out.trim_hold.new_trim_c[1] < 0.0,
+                   "H1/M2: Trim + hold raises zone 0 to +10 C and lowers the capping zone 1");
+        TEST_CHECK(fabs(x.out.trim_hold.hold.r_cap - cap_ref) < 0.1, "M2: the Trim + hold solver's cap matches the independent re-integration (8.15 min)");
+        TEST_CHECK(x.out.trim_hold.hold.new_dwell_min == th_exp, "M2: Trim + hold keeps the hold the independently computed cap allows");
+        TEST_CHECK(x.out.trim_hold.meets == (f0 + arr_ratio(c6, 10.0) * k600(c6) * (th_exp - 30) / 10.0 >= 1.0),
+                   "M2: Trim + hold meets exactly when F >= 1 at its own hold with the +10 C trim (independent)");
+        TEST_CHECK(x.out.trim_hold.meets && x.out.recommended == WITNESS_PLAN_TRIM_HOLD, "H1: the meeting Trim + hold plan is recommended");
+        // Ceiling pins from the old fixture, on this setup: the Hold plan takes the ceiling 35, floor at the scheduled 10.
+        TEST_CHECK(x.out.hold.hold.new_dwell_min == 35, "M2: Hold plan: 40 -> floor(30 + 5.5) = 35");
+        x.z[1].f_guard = G_LIM - k600(c7) * 0.5 / 10.0;
+        solve(&x);
+        TEST_CHECK(x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 30 && x.out.hold.hold.new_dwell_min == 30,
+                   "M2: cap 0.5 min: ceiling floor(30 + 0.5) = 30 (the elapsed minutes are never cut)");
+        g_hold_min = saved;
+    }
+    // P4: trim-first. One zone ahead with a +5 C trim in place (needs -3 C), 30 added minutes, guard cap 5.5 min < r_now 10.
+    {
+        g_hold_min = 10.0;
+        const int c7 = widx_t("7");
+        fx_init(&x, 1, f0_needing(c6, -3.0));
+        fx_trim_now(&x, 0, 5.0f);
+        x.z[0].f_guard = G_LIM - k600(c7) * arr_ratio(c7, 5.0) * 5.5 / 10.0;
+        x.in.solve.dwell_min_old = 40;
+        x.in.solve.segment_elapsed_s = 1800.0f;
+        x.in.solve.scheduled_dwell_min = 10;
+        solve(&x);
+        // Zone 0 ahead (needs -3 C of the 10 min), +5 C in place; over the cut 5 min it needs ratio(t) >= 2 * ratio(-3):
+        // smallest grid trim in -25..25 with F0 + ratio(t) * k600 * 5/10 >= 1; the step bound from +5 C is +15 C.
+        double need_cut4 = NAN;
+        for (double t = -25.0; t <= 25.0 + 1e-9; t += 0.5)
+            if (x.z[0].f_fire + arr_ratio(c6, t) * k600(c6) * 5.0 / 10.0 >= 1.0) { need_cut4 = t; break; }
+        TEST_CHECK(need_cut4 > 15.0, "H1/P4 fixture: over the cut hold the need is beyond the +10 C step from the +5 C trim");
+        TEST_CHECK(x.out.shorten_trim_first && x.out.trim.hold.changed && x.out.trim.hold.new_dwell_min == 35,
+                   "H1/P4: trim-first path: the ceiling still cuts the Trim plan's hold to 35");
+        TEST_CHECK(!x.out.trim.meets && !(x.out.trim.valid && x.out.trim.new_trim_c[0] < need_cut4),
+                   "H1/P4: a trim reduction sized at the uncut hold is not reported as a meeting Trim plan");
+        TEST_CHECK(x.out.recommended != WITNESS_PLAN_TRIM, "H1/P4: recommend(meeting_only) does not pick an under-firing Trim");
+        g_hold_min = saved;
+    }
+    // M1 (P2): no placed set observed, learned offset +5, guard cap 12 min: Trim and Trim + hold are invalid, Hold is recommended.
+    {
+        g_hold_min = 10.0;
+        const int c7 = widx_t("7");
+        fx_init(&x, 1, f0_needing(c6, 0.0));
+        x.z[0].observed = false;
+        x.z[0].has_learned = true;
+        x.z[0].l_z = 5.0;
+        x.z[0].f_guard = G_LIM - k600(c7) * 12.0 / 10.0;
+        solve(&x);
+        TEST_CHECK(x.out.ok && x.out.hold.valid, "M1 fixture: the Hold plan (learned need) is valid");
+        TEST_CHECK(!x.out.trim.valid && !x.out.trim_hold.valid, "M1: no observed set yet: Trim and Trim + hold are invalid");
+        TEST_CHECK(x.out.recommended == WITNESS_PLAN_HOLD, "M1: no observed set yet: Hold is recommended");
+        x.z[0].observed = true; // control: once the set is observed the trim plans exist again (plan_clear'd state differs)
+        x.z[0].dt_in_use = 0.0;
+        solve(&x);
+        TEST_CHECK(x.out.trim.valid || x.out.trim_hold.valid || x.out.hold.valid, "M1 control: an observed set is not blocked");
+        g_hold_min = saved;
+    }
 
     // 58: every driving set is ahead, the Hold plan shortens, and the guard-at-limit rule (C7) also finds a negative Trim valid and
     // meeting: Hold is recommended (the trim solver used to pick the negative Trim and leave the hold at 30).

@@ -1457,18 +1457,25 @@ static void test_wp2h(void)
         TEST_CHECK(need143 > 17.0 && need143 < 18.0, "56 fixture: 1 s re-integration r_need at dT 14.3 is 17.5");
         // Shortening: L 14.3 on the only set, hold 30 -> ceil(17.5) = 18 (single set: observe_all does not apply).
         z[0] = set_zone(&x, 0, false, 0.0);
-        z[0].l_z = 14.3;
+        z[0].l_z = 14.3; z[0].has_learned = true;
         s = solve_in(&x, z, 1, 30);
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.ok && o.note == WITNESS_NOTE_NONE && o.changed && o.new_dwell_min == (int)ceil(need143) && fabs(o.r_need - need143) < 0.5,
                    "56: before any look L 14.3 shortens the 30 min hold to 18");
         // Without a learned offset nothing drives.
-        z[0].l_z = 0.0;
+        z[0].l_z = 0.0; z[0].has_learned = false;
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.note == WITNESS_NOTE_NO_DRIVER && !o.changed && o.new_dwell_min == 30, "56 control: L = 0 and no look: no driver, hold unchanged");
+        // L2: a learned offset of exactly 0 (has_learned) drives at the bare thermocouple; it is not "never learned".
+        z[0].has_learned = true;
+        s = solve_in(&x, z, 1, 30);
+        witness_hold_solve(&s, &o);
+        const double need0 = ref_hold_min_to_f(c6, 0.0, WITNESS_F_DOWN);
+        TEST_CHECK(o.note != WITNESS_NOTE_NO_DRIVER && o.r_need_zone == 0 && fabs(o.r_need - need0) < 0.5,
+                   "56: a learned offset of 0 (has_learned) drives at dT 0");
         // Lengthening is bounded by the guard cap (the unobserved set caps at min(L, 0) = 0: the guard read 12 C behind: 13.2 min).
         const double cap_bare = ref_cap_after_ramp(c7, 12.0, 1222.0, x.glim);
-        z[0].l_z = 14.3;
+        z[0].l_z = 14.3; z[0].has_learned = true;
         z[0].f_guard = x.b8.f[c7];
         z[0].s_guard = x.b8.s[x.c7];
         s = solve_in(&x, z, 1, 10);
@@ -1498,7 +1505,7 @@ static void test_wp2h(void)
         TEST_CHECK(o.r_need_zone == 1, "56: once a set is observed, the unobserved zone's L does not drive");
         // Two unobserved sets: shortening still waits for every set to be observed (observe_all).
         z[1] = set_zone(&x, 1, false, 0.0);
-        z[1].l_z = 14.3;
+        z[1].l_z = 14.3; z[1].has_learned = true;
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.note == WITNESS_NOTE_OBSERVE_ALL && !o.changed && o.new_dwell_min == 30, "56: several unobserved sets: the learned shortening is held (observe_all)");
     }
