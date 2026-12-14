@@ -1502,6 +1502,7 @@ static void test_size_generator(void)
         if (!ok) continue;
         for (int i = 0; i < sp.zones; i++)
             TEST_CHECK(d[i] > 0.2f && d[i] < 0.98f, "size point hold duty within (0.2, 0.98) on every zone");
+        TEST_CHECK(near_rel(d[0], 0.55f / sp.power_to_mass_mult, 0.12f), "hold duty follows the power-to-mass knob (~0.55 / multiplier)");
         sim_kiln_linearisation_t lin;
         TEST_CHECK(sim_kiln_linearise(&c, NULL, d, &lin), "linearise a size point at its hold");
         float target = sim_kiln_size_tau_target_s(&sp);
