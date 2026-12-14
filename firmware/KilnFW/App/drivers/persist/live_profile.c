@@ -85,7 +85,7 @@ typedef struct {
  * _Atomic for (see wifi_provision_http.c's s_httpd_open_sockets). */
 static _Atomic uint32_t s_live_profile_generation;
 
-/* A1 (REVIEW_WEB4_TESTS): the web request (profiles_live_http.c) and the LCD task (ui_edit_firing_apply.c) both
+/* A1 (REVIEW_WEB4_TESTS): the web request (profiles_live_http.c) and the LCD task (live_edit_apply.c) both
  * write the working copy. This lock makes "generation check + verified save + generation bump" one section
  * (live_profile_save_working_if_gen) and serialises clear's bump with it. The generation is RAM-only: it restarts
  * from a random seed on reboot (live_profile_start), so a client holding a pre-reboot value almost never matches. */

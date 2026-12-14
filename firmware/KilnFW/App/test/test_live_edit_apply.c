@@ -1,9 +1,9 @@
-// Host tests for App/drivers/ui/ui_edit_firing_apply.c -- the LVGL-free half
+// Host tests for App/drivers/http/live_edit_apply.c -- the LVGL-free half
 // of the LCD "Edit firing" page (ui_page_edit_firing.c). Its own SEPARATE
 // executable, same "#include the .c directly" convention as
 // test_profiles_live_http.c: links the REAL live_profile.c (host hal_kv
 // backend, fake_kv.c) so the fork/save/generation paths are exercised for
-// real, and the REAL ui_edit_firing_apply.c -- the exact code the page's
+// real, and the REAL live_edit_apply.c -- the exact code the page's
 // Apply button calls. Fakes only the neighbours that are not host-linkable
 // here (profiles_http.c/profiles_edit_http.c/profiles_builtin.c/the
 // executor's live-status accessor), the same seams test_profiles_live_http.c
@@ -128,7 +128,7 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out)
 }
 
 #include "../drivers/persist/live_profile.c"
-#include "../drivers/ui/ui_edit_firing_apply.c"
+#include "../drivers/http/live_edit_apply.c"
 
 // ---------------------------------------------------------------------------
 
@@ -180,93 +180,93 @@ static bool nothing_pending(void)
 
 static void test_seg_editable(void)
 {
-    TEST_SECTION("edit_firing_seg_editable -- finished locked, relay/IO read-only, running/upcoming ramp editable");
+    TEST_SECTION("live_edit_seg_editable -- finished locked, relay/IO read-only, running/upcoming ramp editable");
     profile_t p = make_profile("x");
-    TEST_CHECK(!edit_firing_seg_editable(&p, 0, 1), "finished segment is not editable");
-    TEST_CHECK(edit_firing_seg_editable(&p, 1, 1), "running ZONE_RAMP segment is editable");
-    TEST_CHECK(edit_firing_seg_editable(&p, 2, 1), "upcoming ZONE_RAMP segment is editable");
-    TEST_CHECK(!edit_firing_seg_editable(&p, 3, 1), "upcoming RELAY_IO segment is read-only (web shows it read-only)");
-    TEST_CHECK(!edit_firing_seg_editable(&p, 4, 1), "index past segment_count is not editable");
-    TEST_CHECK(edit_firing_seg_phase(0, 1) == EDIT_FIRING_SEG_FINISHED, "phase: finished");
-    TEST_CHECK(edit_firing_seg_phase(1, 1) == EDIT_FIRING_SEG_RUNNING, "phase: running");
-    TEST_CHECK(edit_firing_seg_phase(2, 1) == EDIT_FIRING_SEG_UPCOMING, "phase: upcoming");
+    TEST_CHECK(!live_edit_seg_editable(&p, 0, 1), "finished segment is not editable");
+    TEST_CHECK(live_edit_seg_editable(&p, 1, 1), "running ZONE_RAMP segment is editable");
+    TEST_CHECK(live_edit_seg_editable(&p, 2, 1), "upcoming ZONE_RAMP segment is editable");
+    TEST_CHECK(!live_edit_seg_editable(&p, 3, 1), "upcoming RELAY_IO segment is read-only (web shows it read-only)");
+    TEST_CHECK(!live_edit_seg_editable(&p, 4, 1), "index past segment_count is not editable");
+    TEST_CHECK(live_edit_seg_phase(0, 1) == LIVE_EDIT_SEG_FINISHED, "phase: finished");
+    TEST_CHECK(live_edit_seg_phase(1, 1) == LIVE_EDIT_SEG_RUNNING, "phase: running");
+    TEST_CHECK(live_edit_seg_phase(2, 1) == LIVE_EDIT_SEG_UPCOMING, "phase: upcoming");
 }
 
 static void test_step_clamps(void)
 {
-    TEST_SECTION("edit_firing_step -- steps and clamps to the HTTP parser's PROFILE_* bounds");
+    TEST_SECTION("live_edit_step -- steps and clamps to the HTTP parser's PROFILE_* bounds");
     profile_t p = make_profile("x");
 
-    TEST_CHECK(!edit_firing_step(&p, 0, 1, EDIT_FIRING_FIELD_TARGET, +1), "finished segment refuses a step");
+    TEST_CHECK(!live_edit_step(&p, 0, 1, LIVE_EDIT_FIELD_TARGET, +1), "finished segment refuses a step");
     TEST_CHECK(p.segments[0].target_c == 200.0f, "finished segment unchanged");
-    TEST_CHECK(!edit_firing_step(&p, 3, 1, EDIT_FIRING_FIELD_DWELL, +1), "relay/IO segment refuses a step");
+    TEST_CHECK(!live_edit_step(&p, 3, 1, LIVE_EDIT_FIELD_DWELL, +1), "relay/IO segment refuses a step");
     TEST_CHECK(p.segments[3].dwell_min == 5, "relay/IO dwell unchanged");
 
-    TEST_CHECK(edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_TARGET, +1), "target step up changes value");
+    TEST_CHECK(live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1), "target step up changes value");
     TEST_CHECK_NEAR(p.segments[1].target_c, 505.0f, 0.001f, "target +5 C");
 
     p.segments[1].target_c = 2013.0f;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_TARGET, +1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1);
     TEST_CHECK_NEAR(p.segments[1].target_c, PROFILE_TARGET_C_MAX, 0.001f, "target clamps at 2015");
-    TEST_CHECK(!edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_TARGET, +1), "target at max: no change");
+    TEST_CHECK(!live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1), "target at max: no change");
 
     p.segments[1].target_c = 3.0f;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_TARGET, -1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, -1);
     TEST_CHECK_NEAR(p.segments[1].target_c, 0.0f, 0.001f, "target clamps at 0");
 
     p.segments[1].ramp_c_per_hr = 998.0f;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_RAMP, +1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_RAMP, +1);
     TEST_CHECK_NEAR(p.segments[1].ramp_c_per_hr, PROFILE_RAMP_C_PER_HR_MAX, 0.001f, "ramp clamps at 1000");
     p.segments[1].ramp_c_per_hr = 2.0f;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_RAMP, -1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_RAMP, -1);
     TEST_CHECK_NEAR(p.segments[1].ramp_c_per_hr, 0.0f, 0.001f, "ramp clamps at 0 (= none)");
 
     p.segments[1].dwell_min = 1438;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_DWELL, +1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_DWELL, +1);
     TEST_CHECK(p.segments[1].dwell_min == PROFILE_DWELL_MIN_MAX, "dwell clamps at 1440");
     p.segments[1].dwell_min = 3;
-    edit_firing_step(&p, 1, 1, EDIT_FIRING_FIELD_DWELL, -1);
+    live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_DWELL, -1);
     TEST_CHECK(p.segments[1].dwell_min == 0, "dwell clamps at 0");
 }
 
 static void test_fields_in_range(void)
 {
-    TEST_SECTION("edit_firing_fields_in_range -- the parser's per-segment ranges");
+    TEST_SECTION("live_edit_fields_in_range -- the parser's per-segment ranges");
     char err[128];
     profile_t p = make_profile("x");
-    TEST_CHECK(edit_firing_fields_in_range(&p, err, sizeof(err)), "a normal profile is in range");
+    TEST_CHECK(live_edit_fields_in_range(&p, err, sizeof(err)), "a normal profile is in range");
 
     p.segments[2].dwell_min = 1441;
-    TEST_CHECK(!edit_firing_fields_in_range(&p, err, sizeof(err)), "dwell 1441 refused");
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "dwell 1441 refused");
     TEST_CHECK(strstr(err, "segment 3") != NULL, "reason names the segment");
 
     p = make_profile("x");
     p.segments[1].target_c = 2016.0f;
-    TEST_CHECK(!edit_firing_fields_in_range(&p, err, sizeof(err)), "target 2016 refused");
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "target 2016 refused");
     p.segments[1].target_c = NAN;
-    TEST_CHECK(!edit_firing_fields_in_range(&p, err, sizeof(err)), "NaN target refused");
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "NaN target refused");
 
     p = make_profile("x");
     p.segments[1].ramp_c_per_hr = -1.0f;
-    TEST_CHECK(!edit_firing_fields_in_range(&p, err, sizeof(err)), "negative ramp refused");
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "negative ramp refused");
 
     p = make_profile("x");
     p.segments[3].target_c = 5000.0f; /* meaningless on a RELAY_IO segment -- the parser never reads it */
-    TEST_CHECK(edit_firing_fields_in_range(&p, err, sizeof(err)), "relay/IO target is not range-checked");
+    TEST_CHECK(live_edit_fields_in_range(&p, err, sizeof(err)), "relay/IO target is not range-checked");
 }
 
 static void test_load(void)
 {
-    TEST_SECTION("edit_firing_load -- origin when nothing pending, working copy when pending, none when idle");
+    TEST_SECTION("live_edit_load -- origin when nothing pending, working copy when pending, none when idle");
     reset_world();
     profile_t out;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
 
     g_fake_live_status.active = false;
-    TEST_CHECK(!edit_firing_load(&out, &ctx), "no active firing: nothing to load");
+    TEST_CHECK(!live_edit_load(&out, &ctx), "no active firing: nothing to load");
 
     g_fake_live_status.active = true;
-    TEST_CHECK(edit_firing_load(&out, &ctx), "loads with a firing active");
+    TEST_CHECK(live_edit_load(&out, &ctx), "loads with a firing active");
     TEST_CHECK(strcmp(out.name, "Bisque") == 0, "loaded the origin profile");
     TEST_CHECK(ctx.origin_id == 2 && ctx.running_seg == 1, "ctx carries origin id and running segment");
     TEST_CHECK(ctx.generation == live_profile_generation(), "ctx carries the current generation");
@@ -278,24 +278,24 @@ static void test_load(void)
     profile_t tmp;
     TEST_CHECK(live_profile_fork(2, false, "Bisque", &g_fake_slots[2], &tmp, &rec, err, sizeof(err)), "web fork");
     TEST_CHECK(live_profile_save_working(&edited, err, sizeof(err)), "web save");
-    TEST_CHECK(edit_firing_load(&out, &ctx), "loads with a pending working copy");
+    TEST_CHECK(live_edit_load(&out, &ctx), "loads with a pending working copy");
     TEST_CHECK(out.segments[2].target_c == 777.0f, "loaded the pending working copy, not the origin");
 }
 
 static void test_apply_success_forks_then_saves(void)
 {
-    TEST_SECTION("edit_firing_apply -- first Apply forks, saves, advances ctx.generation; executor sees a new "
+    TEST_SECTION("live_edit_apply -- first Apply forks, saves, advances ctx.generation; executor sees a new "
                  "generation (same pickup mechanism as the web)");
     reset_world();
     profile_t w;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     char err[128];
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     uint32_t gen_before = live_profile_generation();
 
-    TEST_CHECK(edit_firing_step(&w, 1, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1), "edit running segment");
-    TEST_CHECK(edit_firing_step(&w, 2, ctx.running_seg, EDIT_FIRING_FIELD_DWELL, +1), "edit upcoming segment");
-    TEST_CHECK(edit_firing_apply(&w, &ctx, err, sizeof(err)), "apply succeeds");
+    TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit running segment");
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_DWELL, +1), "edit upcoming segment");
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "apply succeeds");
     TEST_CHECK(live_profile_generation() != gen_before, "generation bumped (executor pickup trigger)");
     TEST_CHECK(ctx.generation == live_profile_generation(), "ctx.generation follows the save");
     TEST_CHECK(g_fake_validate_calls == 1, "bounds validator ran exactly once");
@@ -308,61 +308,61 @@ static void test_apply_success_forks_then_saves(void)
     TEST_CHECK(saved.segments[1].target_c == 505.0f && saved.segments[2].dwell_min == 15, "edit persisted");
     TEST_CHECK(g_fake_slots[2].segments[1].target_c == 500.0f, "saved origin profile never touched");
 
-    TEST_CHECK(edit_firing_step(&w, 2, ctx.running_seg, EDIT_FIRING_FIELD_RAMP, +1), "second edit");
-    TEST_CHECK(edit_firing_apply(&w, &ctx, err, sizeof(err)), "second Apply from same page is not 'edited elsewhere'");
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_RAMP, +1), "second edit");
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "second Apply from same page is not 'edited elsewhere'");
 }
 
 static void test_apply_refusals_write_nothing(void)
 {
-    TEST_SECTION("edit_firing_apply -- every refusal leaves no fork and no save behind");
+    TEST_SECTION("live_edit_apply -- every refusal leaves no fork and no save behind");
     profile_t w;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     char err[128];
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     w.segments[2].target_c = 1400.0f; /* above fake zone max, inside parser range */
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "bound violation refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "bound violation refused");
     TEST_CHECK(strstr(err, "zone max") != NULL, "validator's reason surfaced");
     TEST_CHECK(nothing_pending(), "no fork left behind by a bound refusal");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     w.segments[2].dwell_min = 2000;
     int calls = g_fake_validate_calls;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "parser-range violation refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "parser-range violation refused");
     TEST_CHECK(g_fake_validate_calls == calls, "range check runs before the validator");
     TEST_CHECK(nothing_pending(), "no fork left behind by a range refusal");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     w.segments[0].target_c += 5.0f; /* segment 0 finished (running = 1) */
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "window violation refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "window violation refused");
     TEST_CHECK(err[0] != '\0', "window reason surfaced");
     TEST_CHECK(nothing_pending(), "no fork left behind by a window refusal");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load at segment 1");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load at segment 1");
     w.segments[1].target_c += 5.0f;
     g_fake_live_status.segment_index = 2; /* firing advanced while page open */
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "segment that became finished is refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "segment that became finished is refused");
     TEST_CHECK(nothing_pending(), "no fork left behind by a frozen-meanwhile refusal");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     g_fake_live_status.active = false;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "inactive firing refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "inactive firing refused");
     TEST_CHECK(nothing_pending(), "no fork when inactive");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load profile 2");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load profile 2");
     g_fake_live_status.profile_id = 5; /* firing ended and a different one started */
     g_fake_live_status.segment_index = 0;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "stale copy from another firing refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "stale copy from another firing refused");
     TEST_CHECK(nothing_pending(), "profile 2's copy never saved as profile 5's working copy");
 
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     {
         profile_t web = g_fake_slots[2];
         web.segments[2].target_c = 888.0f;
@@ -372,7 +372,7 @@ static void test_apply_refusals_write_nothing(void)
         TEST_CHECK(live_profile_save_working(&web, err, sizeof(err)), "web save while LCD page open");
     }
     w.segments[2].dwell_min += 5;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "LCD refuses to overwrite the web's newer edit");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "LCD refuses to overwrite the web's newer edit");
     profile_t saved;
     TEST_CHECK(live_profile_load_working(&saved) && saved.segments[2].target_c == 888.0f, "web edit survives");
 }
@@ -390,20 +390,20 @@ static void web_fork_and_save(void)
 
 static void test_apply_stale_generation_refused(void)
 {
-    TEST_SECTION("edit_firing_apply -- a web save landing after the page opened makes LCD Apply refuse stale");
+    TEST_SECTION("live_edit_apply -- a web save landing after the page opened makes LCD Apply refuse stale");
     char err[128];
 
     /* (a) before Apply: caught by the early check. */
     reset_world();
     profile_t w;
-    edit_firing_ctx_t ctx;
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    live_edit_ctx_t ctx;
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
     web_fork_and_save();
-    TEST_CHECK(edit_firing_step(&w, 1, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1), "edit");
+    TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit");
     profile_t web_saved;
     TEST_CHECK(live_profile_load_working(&web_saved), "web working readable");
     g_fake_validate_calls = 0;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "early: apply refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "early: apply refused");
     TEST_CHECK(g_fake_validate_calls == 0, "early: refused before the validator ran (early check, not the late one)");
     TEST_CHECK(strstr(err, "edited elsewhere") != NULL, "early: refused as edited elsewhere");
     profile_t after;
@@ -412,10 +412,10 @@ static void test_apply_stale_generation_refused(void)
 
     /* (b) between the early check and the save: caught only by the compare-and-save. */
     reset_world();
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load (b)");
-    TEST_CHECK(edit_firing_step(&w, 1, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1), "edit (b)");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load (b)");
+    TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit (b)");
     g_fake_validate_hook = web_fork_and_save;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "late: apply refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "late: apply refused");
     TEST_CHECK(strstr(err, "edited elsewhere") != NULL, "late: refused as edited elsewhere");
     TEST_CHECK(live_profile_load_working(&after) && after.segments[2].target_c == 777.0f &&
                    after.segments[1].target_c == 500.0f,
@@ -435,7 +435,7 @@ static void web_fork_builtin_and_save(void)
 
 static void test_fork_reuse_path_leaves_out_gen_alone(void)
 {
-    TEST_SECTION("edit_firing_apply / live_profile_fork_gen -- a web fork landing between the pending check and "
+    TEST_SECTION("live_edit_apply / live_profile_fork_gen -- a web fork landing between the pending check and "
                  "the LCD fork: *out_gen stays untouched and Apply refuses stale, web edit survives (REVIEW_WEBFX6 LOW-2)");
     char err[128];
 
@@ -461,11 +461,11 @@ static void test_fork_reuse_path_leaves_out_gen_alone(void)
     g_fake_live_status.profile_id = PROFILE_BUILTIN_ID_BASE;
     g_fake_live_status.segment_index = 0;
     profile_t w;
-    edit_firing_ctx_t ctx;
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load builtin");
-    TEST_CHECK(edit_firing_step(&w, 1, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1), "edit");
+    live_edit_ctx_t ctx;
+    TEST_CHECK(live_edit_load(&w, &ctx), "load builtin");
+    TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit");
     g_fake_builtin_entry_hook = web_fork_builtin_and_save;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "apply refused when a web fork+save raced the LCD fork");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "apply refused when a web fork+save raced the LCD fork");
     TEST_CHECK(strstr(err, "edited elsewhere") != NULL, "refused as edited elsewhere");
     g_fake_builtin_entry_hook = NULL;
     profile_t after;
@@ -475,18 +475,18 @@ static void test_fork_reuse_path_leaves_out_gen_alone(void)
 
 static void test_apply_builtin_origin(void)
 {
-    TEST_SECTION("edit_firing_apply -- builtin origin forks with the builtin's code as its name");
+    TEST_SECTION("live_edit_apply -- builtin origin forks with the builtin's code as its name");
     reset_world();
     g_fake_builtin_on = true;
     g_fake_builtin_profile = make_profile("Cone 6 long title");
     g_fake_live_status.profile_id = PROFILE_BUILTIN_ID_BASE;
     g_fake_live_status.segment_index = 0;
     profile_t w;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     char err[128];
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load builtin");
-    edit_firing_step(&w, 0, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, -1);
-    TEST_CHECK(edit_firing_apply(&w, &ctx, err, sizeof(err)), "apply on builtin succeeds");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load builtin");
+    live_edit_step(&w, 0, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, -1);
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "apply on builtin succeeds");
     live_edit_record_t rec;
     TEST_CHECK(live_profile_load_record(&rec) && rec.origin_is_builtin, "record marks builtin origin");
     TEST_CHECK(strcmp(rec.origin_name, "C6TEST") == 0, "origin name is the builtin code, as the fork route uses");
@@ -494,7 +494,7 @@ static void test_apply_builtin_origin(void)
 
 static void test_apply_stale_foreign_origin_record_never_borrowed(void)
 {
-    TEST_SECTION("edit_firing_apply -- origin_is_builtin is derived from THIS firing's origin id, never taken "
+    TEST_SECTION("live_edit_apply -- origin_is_builtin is derived from THIS firing's origin id, never taken "
                  "from a stale live_edit record left pending by a DIFFERENT origin (review follow-up (a))");
     reset_world();
 
@@ -519,11 +519,11 @@ static void test_apply_stale_foreign_origin_record_never_borrowed(void)
     g_fake_live_status.segment_index = 1;
 
     profile_t w;
-    edit_firing_ctx_t ctx;
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load origin 5 (Glaze, a user slot)");
-    TEST_CHECK(edit_firing_step(&w, 2, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1),
+    live_edit_ctx_t ctx;
+    TEST_CHECK(live_edit_load(&w, &ctx), "load origin 5 (Glaze, a user slot)");
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1),
                "edit an upcoming, in-window segment -- otherwise unremarkable");
-    bool ok = edit_firing_apply(&w, &ctx, err, sizeof(err));
+    bool ok = live_edit_apply(&w, &ctx, err, sizeof(err));
     TEST_CHECK(!ok, "still refused -- the stale builtin record must be resolved before a new one forks");
     TEST_CHECK(strstr(err, "already pending for a different profile") != NULL,
                "refused for the REAL reason (live_profile_fork()'s own stale-origin guard, reached only "
@@ -536,46 +536,46 @@ static void test_apply_stale_foreign_origin_record_never_borrowed(void)
 
 static void test_poll(void)
 {
-    TEST_SECTION("edit_firing_poll -- ended / other firing / edited elsewhere / pickup refusal");
+    TEST_SECTION("live_edit_poll -- ended / other firing / edited elsewhere / pickup refusal");
     reset_world();
     profile_t w;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     char err[128];
-    edit_firing_poll_t pr;
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
+    live_edit_poll_t pr;
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
 
-    edit_firing_poll(&ctx, 0, &pr);
-    TEST_CHECK(pr.state == EDIT_FIRING_POLL_OK && pr.running_seg == 1 && !pr.refused, "steady state");
+    live_edit_poll(&ctx, 0, &pr);
+    TEST_CHECK(pr.state == LIVE_EDIT_POLL_OK && pr.running_seg == 1 && !pr.refused, "steady state");
 
     g_fake_live_status.segment_index = 2;
-    edit_firing_poll(&ctx, 0, &pr);
+    live_edit_poll(&ctx, 0, &pr);
     TEST_CHECK(pr.running_seg == 2, "poll reports the advanced running segment");
 
-    edit_firing_step(&w, 2, 2, EDIT_FIRING_FIELD_DWELL, +1);
+    live_edit_step(&w, 2, 2, LIVE_EDIT_FIELD_DWELL, +1);
     ctx.running_seg = 2;
-    TEST_CHECK(edit_firing_apply(&w, &ctx, err, sizeof(err)), "apply");
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "apply");
     uint32_t applied = ctx.generation;
     g_fake_live_status.has_refusal = true;
     g_fake_live_status.refusal_generation = applied;
     snprintf(g_fake_live_status.refusal_err_msg, sizeof(g_fake_live_status.refusal_err_msg), "ramp too fast");
-    edit_firing_poll(&ctx, applied, &pr);
+    live_edit_poll(&ctx, applied, &pr);
     TEST_CHECK(pr.refused && strcmp(pr.refusal_msg, "ramp too fast") == 0, "pickup refusal of our edit surfaced");
     g_fake_live_status.refusal_generation = applied - 1;
-    edit_firing_poll(&ctx, applied, &pr);
+    live_edit_poll(&ctx, applied, &pr);
     TEST_CHECK(!pr.refused, "a refusal of some other generation is not attributed to this page");
     g_fake_live_status.has_refusal = false;
 
     TEST_CHECK(live_profile_save_working(&w, err, sizeof(err)), "someone else saves");
-    edit_firing_poll(&ctx, 0, &pr);
-    TEST_CHECK(pr.state == EDIT_FIRING_POLL_EDITED_ELSEWHERE, "edited elsewhere detected");
+    live_edit_poll(&ctx, 0, &pr);
+    TEST_CHECK(pr.state == LIVE_EDIT_POLL_EDITED_ELSEWHERE, "edited elsewhere detected");
 
     g_fake_live_status.profile_id = 5;
-    edit_firing_poll(&ctx, 0, &pr);
-    TEST_CHECK(pr.state == EDIT_FIRING_POLL_OTHER_FIRING, "other firing detected");
+    live_edit_poll(&ctx, 0, &pr);
+    TEST_CHECK(pr.state == LIVE_EDIT_POLL_OTHER_FIRING, "other firing detected");
 
     g_fake_live_status.active = false;
-    edit_firing_poll(&ctx, 0, &pr);
-    TEST_CHECK(pr.state == EDIT_FIRING_POLL_ENDED, "firing end detected");
+    live_edit_poll(&ctx, 0, &pr);
+    TEST_CHECK(pr.state == LIVE_EDIT_POLL_ENDED, "firing end detected");
 }
 
 #ifdef _WIN32
@@ -601,7 +601,7 @@ bool uart_bridge_ext_flash_worker_started(void)
  * 2026-10-07): the fork/save paths need a mounted cfg scratch directory. */
 static void mount_fresh_cfg_scratch(void)
 {
-    static const char *const scratch = "cfg_fs_test_ui_edit_firing_apply";
+    static const char *const scratch = "cfg_fs_test_live_edit_apply";
     static const char *const files[] = {"prof_live_rec.bin", "prof_live_work.bin"};
     cfg_fs_deinit();
     for (size_t i = 0; i < 2; i++) {
@@ -621,15 +621,15 @@ static void mount_fresh_cfg_scratch(void)
 
 static void test_apply_refused_after_web_edit(void)
 {
-    TEST_SECTION("edit_firing_apply -- REVIEW_WEBFX4 MED-1: a web edit between two Applies is refused 'edited elsewhere' "
+    TEST_SECTION("live_edit_apply -- REVIEW_WEBFX4 MED-1: a web edit between two Applies is refused 'edited elsewhere' "
                  "and the working copy keeps the web edit");
     reset_world();
     profile_t w;
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     char err[128];
-    TEST_CHECK(edit_firing_load(&w, &ctx), "load");
-    TEST_CHECK(edit_firing_step(&w, 1, ctx.running_seg, EDIT_FIRING_FIELD_TARGET, +1), "edit");
-    TEST_CHECK(edit_firing_apply(&w, &ctx, err, sizeof(err)), "first Apply forks and saves");
+    TEST_CHECK(live_edit_load(&w, &ctx), "load");
+    TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit");
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "first Apply forks and saves");
 
     /* Stand-in for a web edit: save directly, bumping the generation past ctx.generation. */
     profile_t web;
@@ -638,9 +638,9 @@ static void test_apply_refused_after_web_edit(void)
     TEST_CHECK(live_profile_save_working(&web, err, sizeof(err)), "web-style save");
     TEST_CHECK(ctx.generation != live_profile_generation(), "ctx.generation is now stale");
 
-    TEST_CHECK(edit_firing_step(&w, 2, ctx.running_seg, EDIT_FIRING_FIELD_DWELL, +1), "second LCD edit");
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_DWELL, +1), "second LCD edit");
     err[0] = 0;
-    TEST_CHECK(!edit_firing_apply(&w, &ctx, err, sizeof(err)), "second Apply refused");
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "second Apply refused");
     TEST_CHECK(strstr(err, "edited elsewhere") != NULL, "refusal says 'edited elsewhere'");
     profile_t after;
     TEST_CHECK(live_profile_load_working(&after) && memcmp(&after, &web, sizeof(after)) == 0,
@@ -657,7 +657,7 @@ static char *read_driver_source(const char *rel)
     char *slash2 = strrchr(path, '/');
     if (slash2 && (!slash || slash2 > slash)) slash = slash2;
     if (!slash) return NULL;
-    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "../drivers/ui/%s", rel);
+    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "../drivers/%s", rel);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     char *buf = calloc(1, 200000);
@@ -669,8 +669,8 @@ static char *read_driver_source(const char *rel)
 static void test_lu03_lu04_source_pins(void)
 {
     TEST_SECTION("LU-03 fork_out not read after free; LU-04 connect password wiped after the save");
-    char *a = read_driver_source("ui_edit_firing_apply.c");
-    TEST_CHECK(a != NULL, "read ui_edit_firing_apply.c");
+    char *a = read_driver_source("http/live_edit_apply.c");
+    TEST_CHECK(a != NULL, "read live_edit_apply.c");
     if (a) {
         char *fr = strstr(a, "heap_caps_free(fork_out)");
         TEST_CHECK(fr != NULL, "fork_out freed");
@@ -678,7 +678,7 @@ static void test_lu03_lu04_source_pins(void)
         TEST_CHECK(strstr(a, "fork_alloc_ok ? \"fork failed\"") != NULL, "bool taken before the free is used");
         free(a);
     }
-    char *k = read_driver_source("ui_lcd_keypad.c");
+    char *k = read_driver_source("ui/ui_lcd_keypad.c");
     TEST_CHECK(k != NULL, "read ui_lcd_keypad.c");
     if (k) {
         /* LU-01: the PBKDF2 verify must run on a worker, never inline on the LVGL task. */
@@ -694,7 +694,7 @@ static void test_lu03_lu04_source_pins(void)
         TEST_CHECK(v != NULL && fin != NULL, "verify in the worker, finish in the async callback");
         free(k);
     }
-    char *n = read_driver_source("ui_page_network_manage.c");
+    char *n = read_driver_source("ui/ui_page_network_manage.c");
     TEST_CHECK(n != NULL, "read ui_page_network_manage.c");
     if (n) {
         char *w = strstr(n, "static void connect_worker_task");

@@ -21,7 +21,7 @@ $UiDir = (Resolve-Path $UiDir).Path
 $admin = 'LCD_PIN_ROLE_ADMIN'
 # LCDFX9: every identifier that names an admin-tier mutator the LCD could reach. ANY mention (call, address-of, #define
 # alias, log argument, header wrapper) under drivers/ui must be in $sinkRows below; unlisted mentions fail (deny by default).
-$denyIdent = '(?:dashboard_set_\w+|dashboard_safety_clear_trip|safety_link_send_\w+|wifi_prov_(?:add|forget|set|post|clear|save(?!d)|delete|reset|start|stop|connect|disconnect|factory|remove)\w*|unit_pref_set\w*|unit_pref_(?:reset|clear|save)\w*|touch_cal_store_(?:save|clear|erase|reset|write)\w*|profiles_http_(?:save|delete|set|create|import|restore|retarget|rename|copy|write|erase)\w*|profiles_favorites_set|profiles_live_(?:decide_apply|fork|edit)\w*|crash_report_(?:ack|clear)\w*|kiln_io_set_\w+|edit_firing_apply|zones_config_(?:set|save|write|reset)\w*|aux_outputs_(?:set|save)\w*|wifi_prov_get_\w*(?:password|psk|secret)\w*|esp_restart|time_sync_set\w*|kiln_io_owner_command_(?:set|all_relays_off|sx_write)\w*|relay_cycles_(?:reset|set_type|restore)\w*|ramp_assist_cfg_(?:set|save|reset|apply)\w*|display_power_cfg_(?:set|save|reset)\w*|danger_mode_(?:request|set|stop|touch|clear)\w*|relay_names_(?:save|set|reset|clear)\w*|safety_cfg_write_\w+|autotune_engine_(?:start|abort|stop)\w*|factory_reset_(?:execute|reboot)\w*)'
+$denyIdent = '(?:dashboard_set_\w+|dashboard_safety_clear_trip|safety_link_send_\w+|wifi_prov_(?:add|forget|set|post|clear|save(?!d)|delete|reset|start|stop|connect|disconnect|factory|remove)\w*|unit_pref_set\w*|unit_pref_(?:reset|clear|save)\w*|touch_cal_store_(?:save|clear|erase|reset|write)\w*|profiles_http_(?:save|delete|set|create|import|restore|retarget|rename|copy|write|erase)\w*|profiles_favorites_set|profiles_live_(?:decide_apply|fork|edit)\w*|crash_report_(?:ack|clear)\w*|kiln_io_set_\w+|live_edit_apply|zones_config_(?:set|save|write|reset)\w*|aux_outputs_(?:set|save)\w*|wifi_prov_get_\w*(?:password|psk|secret)\w*|esp_restart|time_sync_set\w*|kiln_io_owner_command_(?:set|all_relays_off|sx_write)\w*|relay_cycles_(?:reset|set_type|restore)\w*|ramp_assist_cfg_(?:set|save|reset|apply)\w*|display_power_cfg_(?:set|save|reset)\w*|danger_mode_(?:request|set|stop|touch|clear)\w*|relay_names_(?:save|set|reset|clear)\w*|safety_cfg_write_\w+|autotune_engine_(?:start|abort|stop)\w*|factory_reset_(?:execute|reboot)\w*)'
 # REVIEW_LCDFX5 LOW-5: every rule is matched against ONE named function's body (brace-matched), never the
 # whole file, so a gate moved into a dead function no longer satisfies it. Fields: file, function, regex
 # that must match the body, label, and optionally an apply identifier whose non-definition occurrences in
@@ -364,11 +364,11 @@ foreach ($lf in ($script:logFails | Select-Object -Unique)) { Write-Host "FAIL: 
 # (no stale rows). Each listed function is a gated apply/worker (see the per-function gate rows above); add a caller here ONLY
 # with an ADMIN gate. '<global>' = a mention outside any function (definition/prototype/#define).
 $sinkRows = @(
-    @('ui_edit_firing_apply.c', 'edit_firing_apply', '<global>', 1),
-    @('ui_edit_firing_apply.h', 'edit_firing_apply', '<global>', 1),
+    @('live_edit_apply.c', 'live_edit_apply', '<global>', 1),
+    @('live_edit_apply.h', 'live_edit_apply', '<global>', 1),
     @('ui_page_config.c', 'unit_pref_set_ex', 'units_toggle_apply', 1),
     @('ui_page_diagnostics.c', 'crash_report_acknowledge_timeout', 'crash_ack_do', 1),
-    @('ui_page_edit_firing.c', 'edit_firing_apply', 'apply_live_gated', 1),
+    @('ui_page_edit_firing.c', 'live_edit_apply', 'apply_live_gated', 1),
     @('ui_page_live_decide.c', 'profiles_live_decide_apply', 'run_decision_apply', 1),
     @('ui_page_network.c', 'wifi_prov_get_ap_password', 'ap_edit_open_apply', 1),   # LCDFX9 MED-2: ADMIN-gated editor prefill
     @('ui_page_network.c', 'wifi_prov_get_ap_password', 'refresh_cb', 1),            # pinned below: revealed only in the unmasked ADMIN branch
@@ -400,8 +400,17 @@ function Get-KeepLogsCode([string]$path) {
     $keepCache[$path]
 }
 $uiAll = @(Get-ChildItem -Path $UiDir -File | Where-Object { $_.Extension -in '.c', '.h' })
+# WP4: the live-edit apply core lives in drivers/http now; the SINK loop (only) still scans it, so an alias, function pointer or
+# wrapper of live_edit_apply inside the core or its header is counted. Not part of $uiAll (impostor / called-from-UI scans).
+$sinkExtraFiles = @('drivers/http/live_edit_apply.c', 'drivers/http/live_edit_apply.h')
+$sinkScan = @($uiAll)
+foreach ($xf in $sinkExtraFiles) {
+    $xp = Join-Path (Split-Path -Parent $UiDir) ($xf -replace '^drivers/', '')
+    if (-not (Test-Path $xp)) { Write-Host "FAIL: L-sink: extra sink file $xf not found -- moved/renamed? update `$sinkExtraFiles"; $fail++; continue }
+    $sinkScan += Get-Item $xp
+}
 $sinkSeen = @{}
-foreach ($uf in $uiAll) {
+foreach ($uf in $sinkScan) {
     $kc = Blank-Strings (Get-KeepLogsCode $uf.FullName)
     $mm = @([regex]::Matches($kc, '\b' + $denyIdent + '\b'))
     if ($mm.Count -eq 0) { continue }

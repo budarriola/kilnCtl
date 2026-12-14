@@ -1236,25 +1236,25 @@ try {
 
     Invoke-HostTestExe -Name "profiles_live_http" -ExePath $exePlh -BuildCmd $cmdPlh
 
-    # ---- test_ui_edit_firing_apply.c: its own separate executable ------------
-    # The LCD "Edit firing" page's LVGL-free half (ui_edit_firing_apply.c):
+    # ---- test_live_edit_apply.c: its own separate executable ------------
+    # The LCD "Edit firing" page's LVGL-free half (live_edit_apply.c):
     # step clamps, relay/IO read-only, and the Apply sequence (range ->
     # validate HARD -> window -> fork -> save) plus its stale-copy guards.
     # Same shape as test_profiles_live_http.c above: #includes the REAL
-    # live_profile.c and ui_edit_firing_apply.c, links fake_kv.c, fakes the
+    # live_profile.c and live_edit_apply.c, links fake_kv.c, fakes the
     # httpd-tier neighbours; same /experimental:c11atomics need.
-    $exeEfa = Join-Path $outDir "kilnctl_host_tests_ui_edit_firing_apply.exe"
-    $efaObjDir = Join-Path $outDir "ui_edit_firing_apply_obj"
+    $exeEfa = Join-Path $outDir "kilnctl_host_tests_live_edit_apply.exe"
+    $efaObjDir = Join-Path $outDir "live_edit_apply_obj"
     New-Item -ItemType Directory -Force -Path $efaObjDir | Out-Null
     $cmdEfa = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics " +
-            "/Fo:`"$efaObjDir\\`" /Fe:`"$exeEfa`" `"$(Join-Path $testDir 'test_ui_edit_firing_apply.c')`" " +
+            "/Fo:`"$efaObjDir\\`" /Fe:`"$exeEfa`" `"$(Join-Path $testDir 'test_live_edit_apply.c')`" " +
             $hopStubFull +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
 
-    Invoke-HostTestExe -Name "ui_edit_firing_apply" -ExePath $exeEfa -BuildCmd $cmdEfa
+    Invoke-HostTestExe -Name "live_edit_apply" -ExePath $exeEfa -BuildCmd $cmdEfa
 
     # ---- test_ota_http.c: its own EIGHTH, separate executable -----------------
     # ota_http.c/factory_reset.c shipped their security fixes (empty-AP-password
@@ -3717,9 +3717,9 @@ try {
     # CONTROL_CMD_SET_ZONE_PID/SET_ZONE_MODEL system_mode_gate wiring, same
     # owner decision Q2 gap class as adaptive_tune_http_gate above, previously
     # untested at the UART bridge handler level.
-    # 64 -> 65: added test_ui_edit_firing_apply.c's own Invoke-HostTestExe
+    # 64 -> 65: added test_live_edit_apply.c's own Invoke-HostTestExe
     # call -- the LCD Edit-firing page's Apply sequence and step clamps
-    # (ui_edit_firing_apply.c), exercised against the real live_profile.c.
+    # (live_edit_apply.c), exercised against the real live_profile.c.
     # 65 -> 66: added test_wifi_prov.c's own Invoke-HostTestExe call (exe51,
     # "wifi_prov") -- moved OUT of "main" (2026-09-28 owner request, AP
     # fallback teardown deferred while a user is logged in) because its new

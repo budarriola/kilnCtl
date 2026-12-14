@@ -8,7 +8,7 @@
 #include "esp_heap_caps.h"
 #include "kiln_ui.h"
 #include "profiles_live_http.h" /* profiles_live_decide_status() -- end-of-run decision button */
-#include "ui_edit_firing_apply.h" /* every rule and the whole Apply sequence -- this
+#include "live_edit_apply.h" /* every rule and the whole Apply sequence -- this
                                    * file owns only widgets, paging and text */
 #include "ui_lcd_lock.h"
 #include "ui_page_live_decide.h"
@@ -33,7 +33,7 @@
  * builder_segment.c's tap-to-numpad cards: the owner's own wording for this
  * task was "+/- buttons," and a stepper is also the more forgiving control
  * for nudging a value on an ALREADY RUNNING firing -- the step size itself
- * is a guard rail, and edit_firing_step() clamps to the same bounds the
+ * is a guard rail, and live_edit_step() clamps to the same bounds the
  * web's form parser enforces. */
 #define ROW_HEIGHT_PX 46
 #define STEP_BTN_W_PX 44
@@ -54,7 +54,7 @@ _Static_assert(UI_PAGE_EDIT_FIRING_WORST_CASE_HEIGHT_PX <= UI_THEME_PAGE_CONTENT
 typedef struct {
     profile_t *working;       /* heap; NULL while the page is not open */
     bool active;              /* a firing is running and `working` belongs to it */
-    edit_firing_ctx_t ctx;
+    live_edit_ctx_t ctx;
     uint32_t applied_generation; /* last successful Apply's generation, 0 = none */
     uint8_t cur_seg;
     lv_timer_t *timer;        /* exists only while the page is the active screen */
@@ -170,11 +170,11 @@ static void refresh(void)
     ui_topbar_set_next_enabled(&s_pg->tb, (uint32_t)(s_pg->cur_seg + 1) < p->segment_count);
 
     bool is_zone_ramp = (seg->seg_kind == PROFILE_SEG_KIND_ZONE_RAMP);
-    switch (edit_firing_seg_phase(s_pg->cur_seg, running)) {
-    case EDIT_FIRING_SEG_FINISHED:
+    switch (live_edit_seg_phase(s_pg->cur_seg, running)) {
+    case LIVE_EDIT_SEG_FINISHED:
         lv_label_set_text(s_pg->note_label, "Already run -- locked.");
         break;
-    case EDIT_FIRING_SEG_RUNNING:
+    case LIVE_EDIT_SEG_RUNNING:
         lv_label_set_text(s_pg->note_label,
                           is_zone_ramp ? "Running now -- editable." : "Relay/IO step -- edit on the web.");
         break;
@@ -207,7 +207,7 @@ static void refresh(void)
     snprintf(buf, sizeof(buf), "%u min", (unsigned)seg->dwell_min);
     lv_label_set_text(s_pg->dwell_val_label, buf);
 
-    set_all_steppers(edit_firing_seg_editable(p, s_pg->cur_seg, running));
+    set_all_steppers(live_edit_seg_editable(p, s_pg->cur_seg, running));
 }
 
 void ui_page_edit_firing_prepare(void)
@@ -224,7 +224,7 @@ void ui_page_edit_firing_prepare(void)
     if (!s_pg->working) {
         s_pg->working = heap_caps_malloc(sizeof(profile_t), MALLOC_CAP_8BIT);
     }
-    if (s_pg->working && edit_firing_load(s_pg->working, &s_pg->ctx)) {
+    if (s_pg->working && live_edit_load(s_pg->working, &s_pg->ctx)) {
         s_pg->active = true;
         s_pg->cur_seg = s_pg->ctx.running_seg;
     } else {
@@ -247,7 +247,7 @@ static void poll_timer_cb(lv_timer_t *t)
          * running -- without this, the page would only ever notice a firing
          * that starts later by being closed and reopened (review follow-up
          * (c)). Reuses ui_page_edit_firing_prepare()'s own load path
-         * (edit_firing_load()) rather than duplicating it, and leaves the
+         * (live_edit_load()) rather than duplicating it, and leaves the
          * working allocation in place across a failed attempt so an idle
          * page isn't malloc'ing/freeing every REFRESH_MS tick; unload's
          * release_working() still frees it exactly as before, and the PIN
@@ -259,7 +259,7 @@ static void poll_timer_cb(lv_timer_t *t)
                 s_pg->working = heap_caps_malloc(sizeof(profile_t), MALLOC_CAP_8BIT);
             }
         }
-        if (s_pg->working && edit_firing_load(s_pg->working, &s_pg->ctx)) {
+        if (s_pg->working && live_edit_load(s_pg->working, &s_pg->ctx)) {
             s_pg->active = true;
             s_pg->decide_mode = false;
             s_pg->cur_seg = s_pg->ctx.running_seg;
@@ -273,10 +273,10 @@ static void poll_timer_cb(lv_timer_t *t)
         }
         return;
     }
-    edit_firing_poll_t pr;
-    edit_firing_poll(&s_pg->ctx, s_pg->applied_generation, &pr);
+    live_edit_poll_t pr;
+    live_edit_poll(&s_pg->ctx, s_pg->applied_generation, &pr);
     switch (pr.state) {
-    case EDIT_FIRING_POLL_ENDED:
+    case LIVE_EDIT_POLL_ENDED:
         release_working();
         set_status("Firing ended.");
         {
@@ -289,11 +289,11 @@ static void poll_timer_cb(lv_timer_t *t)
             }
         }
         break;
-    case EDIT_FIRING_POLL_OTHER_FIRING:
+    case LIVE_EDIT_POLL_OTHER_FIRING:
         release_working();
         set_status("A different firing is running -- reopen.");
         break;
-    case EDIT_FIRING_POLL_EDITED_ELSEWHERE:
+    case LIVE_EDIT_POLL_EDITED_ELSEWHERE:
         s_pg->ctx.running_seg = pr.running_seg;
         set_status("Edited elsewhere -- reopen to reload.");
         break;
@@ -351,21 +351,21 @@ static void next_cb(lv_event_t *e)
     }
 }
 
-static void step(edit_firing_field_t field, int dir)
+static void step(live_edit_field_t field, int dir)
 {
     if (!s_pg || !s_pg->active || !s_pg->working) return;
-    if (edit_firing_step(s_pg->working, s_pg->cur_seg, s_pg->ctx.running_seg, field, dir)) {
+    if (live_edit_step(s_pg->working, s_pg->cur_seg, s_pg->ctx.running_seg, field, dir)) {
         set_status("");
     }
     refresh();
 }
 
-static void target_minus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_TARGET, -1); }
-static void target_plus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_TARGET, +1); }
-static void ramp_minus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_RAMP, -1); }
-static void ramp_plus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_RAMP, +1); }
-static void dwell_minus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_DWELL, -1); }
-static void dwell_plus_cb(lv_event_t *e) { (void)e; step(EDIT_FIRING_FIELD_DWELL, +1); }
+static void target_minus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_TARGET, -1); }
+static void target_plus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_TARGET, +1); }
+static void ramp_minus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_RAMP, -1); }
+static void ramp_plus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_RAMP, +1); }
+static void dwell_minus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_DWELL, -1); }
+static void dwell_plus_cb(lv_event_t *e) { (void)e; step(LIVE_EDIT_FIELD_DWELL, +1); }
 
 /* Runs on the LVGL task. Its stack is a static internal-SRAM array
  * (s_lvgl_task_stack, lvgl_port.c), not PSRAM, so the NVS write inside
@@ -402,7 +402,7 @@ static void apply_live_gated(void *user_data)
     if (!s_pg || !s_pg->active || !s_pg->working || !ui_lcd_lock_has_role(LCD_PIN_ROLE_ADMIN)) return;
 
     char err[128];
-    if (!edit_firing_apply(s_pg->working, &s_pg->ctx, err, sizeof(err))) {
+    if (!live_edit_apply(s_pg->working, &s_pg->ctx, err, sizeof(err))) {
         char msg[144];
         snprintf(msg, sizeof(msg), "Refused: %s", err);
         set_status(msg);

@@ -1,4 +1,4 @@
-#include "ui_edit_firing_apply.h"
+#include "live_edit_apply.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,20 +27,20 @@ static bool get_origin_reference(uint8_t origin_id, bool origin_is_builtin, prof
     return origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
 }
 
-edit_firing_seg_phase_t edit_firing_seg_phase(uint8_t seg, uint8_t running_seg)
+live_edit_seg_phase_t live_edit_seg_phase(uint8_t seg, uint8_t running_seg)
 {
     if (seg < running_seg) {
-        return EDIT_FIRING_SEG_FINISHED;
+        return LIVE_EDIT_SEG_FINISHED;
     }
-    return seg == running_seg ? EDIT_FIRING_SEG_RUNNING : EDIT_FIRING_SEG_UPCOMING;
+    return seg == running_seg ? LIVE_EDIT_SEG_RUNNING : LIVE_EDIT_SEG_UPCOMING;
 }
 
-bool edit_firing_seg_editable(const profile_t *p, uint8_t seg, uint8_t running_seg)
+bool live_edit_seg_editable(const profile_t *p, uint8_t seg, uint8_t running_seg)
 {
     if (!p || seg >= p->segment_count || seg >= PROFILE_MAX_SEGMENTS) {
         return false;
     }
-    if (edit_firing_seg_phase(seg, running_seg) == EDIT_FIRING_SEG_FINISHED) {
+    if (live_edit_seg_phase(seg, running_seg) == LIVE_EDIT_SEG_FINISHED) {
         return false;
     }
     return p->segments[seg].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP;
@@ -51,36 +51,36 @@ static float clampf(float v, float lo, float hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-bool edit_firing_step(profile_t *p, uint8_t seg, uint8_t running_seg, edit_firing_field_t field, int dir)
+bool live_edit_step(profile_t *p, uint8_t seg, uint8_t running_seg, live_edit_field_t field, int dir)
 {
-    if (!edit_firing_seg_editable(p, seg, running_seg)) {
+    if (!live_edit_seg_editable(p, seg, running_seg)) {
         return false;
     }
     profile_segment_t *s = &p->segments[seg];
     bool up = dir > 0;
     switch (field) {
-    case EDIT_FIRING_FIELD_TARGET: {
+    case LIVE_EDIT_FIELD_TARGET: {
         float before = s->target_c;
-        float v = before + (up ? EDIT_FIRING_TARGET_STEP_C : -EDIT_FIRING_TARGET_STEP_C);
+        float v = before + (up ? LIVE_EDIT_TARGET_STEP_C : -LIVE_EDIT_TARGET_STEP_C);
         s->target_c = clampf(v, PROFILE_TARGET_C_MIN, PROFILE_TARGET_C_MAX);
         return s->target_c != before;
     }
-    case EDIT_FIRING_FIELD_RAMP: {
+    case LIVE_EDIT_FIELD_RAMP: {
         float before = s->ramp_c_per_hr;
-        float v = before + (up ? EDIT_FIRING_RAMP_STEP_C_HR : -EDIT_FIRING_RAMP_STEP_C_HR);
+        float v = before + (up ? LIVE_EDIT_RAMP_STEP_C_HR : -LIVE_EDIT_RAMP_STEP_C_HR);
         s->ramp_c_per_hr = clampf(v, PROFILE_RAMP_C_PER_HR_MIN, PROFILE_RAMP_C_PER_HR_MAX);
         return s->ramp_c_per_hr != before;
     }
-    case EDIT_FIRING_FIELD_DWELL: {
+    case LIVE_EDIT_FIELD_DWELL: {
         uint32_t before = s->dwell_min;
         uint32_t v;
         if (up) {
-            v = before + EDIT_FIRING_DWELL_STEP_MIN;
+            v = before + LIVE_EDIT_DWELL_STEP_MIN;
             if (v > PROFILE_DWELL_MIN_MAX) {
                 v = PROFILE_DWELL_MIN_MAX;
             }
         } else {
-            v = before > EDIT_FIRING_DWELL_STEP_MIN ? before - EDIT_FIRING_DWELL_STEP_MIN : 0u;
+            v = before > LIVE_EDIT_DWELL_STEP_MIN ? before - LIVE_EDIT_DWELL_STEP_MIN : 0u;
             if (v > PROFILE_DWELL_MIN_MAX) {
                 v = PROFILE_DWELL_MIN_MAX;
             }
@@ -93,7 +93,7 @@ bool edit_firing_step(profile_t *p, uint8_t seg, uint8_t running_seg, edit_firin
     }
 }
 
-bool edit_firing_fields_in_range(const profile_t *p, char *err, size_t err_cap)
+bool live_edit_fields_in_range(const profile_t *p, char *err, size_t err_cap)
 {
     if (!p || p->segment_count > PROFILE_MAX_SEGMENTS) {
         snprintf(err, err_cap, "segment count out of range");
@@ -122,7 +122,7 @@ bool edit_firing_fields_in_range(const profile_t *p, char *err, size_t err_cap)
     return true;
 }
 
-bool edit_firing_load(profile_t *out, edit_firing_ctx_t *ctx)
+bool live_edit_load(profile_t *out, live_edit_ctx_t *ctx)
 {
     if (!out || !ctx) {
         return false;
@@ -145,7 +145,7 @@ bool edit_firing_load(profile_t *out, edit_firing_ctx_t *ctx)
     return get_origin_reference(st.profile_id, st.profile_id >= PROFILES_MAX_COUNT, out);
 }
 
-bool edit_firing_apply(const profile_t *candidate, edit_firing_ctx_t *ctx, char *err, size_t err_cap)
+bool live_edit_apply(const profile_t *candidate, live_edit_ctx_t *ctx, char *err, size_t err_cap)
 {
     if (!candidate || !ctx || !err || err_cap == 0) {
         return false;
@@ -169,7 +169,7 @@ bool edit_firing_apply(const profile_t *candidate, edit_firing_ctx_t *ctx, char 
 
     /* 1. The parser's ranges (the HTTP route gets these from
      *    profiles_parse_profile_fields(); the LCD has no form to parse). */
-    if (!edit_firing_fields_in_range(candidate, err, err_cap)) {
+    if (!live_edit_fields_in_range(candidate, err, err_cap)) {
         return false;
     }
     /* 2. Same bounds validator, same mode, as the HTTP accept route. */
@@ -270,22 +270,22 @@ bool edit_firing_apply(const profile_t *candidate, edit_firing_ctx_t *ctx, char 
     return true;
 }
 
-void edit_firing_poll(const edit_firing_ctx_t *ctx, uint32_t applied_generation, edit_firing_poll_t *out)
+void live_edit_poll(const live_edit_ctx_t *ctx, uint32_t applied_generation, live_edit_poll_t *out)
 {
     memset(out, 0, sizeof(*out));
     profile_executor_live_status_t st;
     profile_executor_get_live_status(&st);
     if (!st.active) {
-        out->state = EDIT_FIRING_POLL_ENDED;
+        out->state = LIVE_EDIT_POLL_ENDED;
         return;
     }
     out->running_seg = st.segment_index;
     if (st.profile_id != ctx->origin_id) {
-        out->state = EDIT_FIRING_POLL_OTHER_FIRING;
+        out->state = LIVE_EDIT_POLL_OTHER_FIRING;
         return;
     }
-    out->state = (live_profile_generation() != ctx->generation) ? EDIT_FIRING_POLL_EDITED_ELSEWHERE
-                                                                : EDIT_FIRING_POLL_OK;
+    out->state = (live_profile_generation() != ctx->generation) ? LIVE_EDIT_POLL_EDITED_ELSEWHERE
+                                                                : LIVE_EDIT_POLL_OK;
     if (applied_generation != 0 && st.has_refusal && st.refusal_generation == applied_generation) {
         out->refused = true;
         snprintf(out->refusal_msg, sizeof(out->refusal_msg), "%s", st.refusal_err_msg);

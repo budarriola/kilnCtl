@@ -91,7 +91,7 @@ $extraFiles = @(
     "firmware/KilnFW/App/drivers/http/web_auth_login_http.c",
     "firmware/KilnFW/App/drivers/http/zones_http.c",
     "firmware/KilnFW/App/drivers/safety/safety_cfg_store.c",
-    "firmware/KilnFW/App/drivers/ui/ui_edit_firing_apply.c",
+    "firmware/KilnFW/App/drivers/http/live_edit_apply.c",
     "firmware/KilnFW/App/drivers/ui/ui_page_edit_firing.c"
 )
 $persistRoot = Join-Path $RepoRoot $persistDir

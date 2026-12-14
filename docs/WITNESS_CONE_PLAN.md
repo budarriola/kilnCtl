@@ -31,7 +31,7 @@ No user control offsets heat work. Relevant pieces:
 | Ramp-assist dwell credit | `profile_executor_ramp_assist.c`, `cone_table.c` | Shortens a dwell by banked heat work, at most `EXEC_DWELL_CREDIT_MAX_FRACTION` (0.5). Suppressed on the witness segment (sec 4.6). |
 | Ramp stretch, arrival gate | same | Unchanged; the forecast ignores the extra heat work they add (sec 4.4). |
 | Stall finish-short latch (owner 2026-11-19) | `profile_executor_internal.h` `finish_short*` | Unchanged; corrections allowed while latched (sec 4.7). |
-| Live profile edit | `drivers/http/profiles_live_http.c`, `drivers/persist/live_profile.c`; LCD core `drivers/ui/ui_edit_firing_apply.c` | The only manual route. The witness route reuses the LCD core (sec 4.5). |
+| Live profile edit | `drivers/http/profiles_live_http.c`, `drivers/persist/live_profile.c`; LCD core `drivers/http/live_edit_apply.c` | The only manual route. The witness route reuses the LCD core (sec 4.5). |
 
 ---
 
@@ -351,7 +351,7 @@ side, WP3 stops and reports (sec 10).
 
 ### 4.5 One mutation path: the live-edit apply core
 
-`drivers/ui/ui_edit_firing_apply.c` is the LVGL-free core of the LCD "Edit firing" page:
+`drivers/ui/ui_edit_firing_apply.c` (pre-WP4 name; the names in this paragraph are pre-WP4) is the LVGL-free core of the LCD "Edit firing" page:
 `edit_firing_load(profile_t *out, edit_firing_ctx_t *ctx)` (working copy or origin, generation read
 first) and `edit_firing_apply(const profile_t *candidate, edit_firing_ctx_t *ctx, char *err, size_t
 err_cap)` (range check `edit_firing_fields_in_range()`, `profiles_validate_candidate(HARD)`,
@@ -367,8 +367,8 @@ reference moves with it:
 - `test/build_host_tests.ps1` (the `ui_edit_firing_apply` exe block and its count comment), test
   renamed `test_live_edit_apply.c`;
 - `tools/check_lcd_admin_gates.ps1`: the deny identifier `edit_firing_apply` becomes
-  `live_edit_apply`; the two `<global>` sink rows for the moved files are dropped (no longer under
-  `drivers/ui`); the `ui_page_edit_firing.c` / `apply_live_gated` row stays with the new name;
+  `live_edit_apply`; the two `<global>` sink rows for the moved files are kept: the sink loop also scans
+  `drivers/http/live_edit_apply.c/.h` through a separate `$sinkExtraFiles` list (not `$uiAll`); the `ui_page_edit_firing.c` / `apply_live_gated` row stays with the new name;
 - `tools/check_persist_scratch_malloc_caps.ps1:94` path;
 - `ui_page_edit_firing.c` include; comments in `drivers/persist/live_profile.c:88` and
   `tools/PcTools/src/kilnctrl/bench_test/cases_lcd.py` (LCD-22);
@@ -923,7 +923,7 @@ WP9.
 | **WP2d Hot start** | `hot_start` decision from its three inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
 | **WP3 Sim** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
-| **WP4 Core move** | sec 4.5 move and rename with every listed reference | none | renamed test passes unchanged; LCD admin-gate and malloc-caps checks green; negtests 4; target build green |
+| **WP4 Core move** (implemented) | sec 4.5 move and rename with every listed reference | none | renamed test passes unchanged; LCD admin-gate and malloc-caps checks green; negtests 4; target build green |
 | **WP5a Profile v5 core** | `profile_t` fields (`profiles_types.h`), `PROFILE_VERSION` 5 and migration (`profiles_http.c`, `docs/CONFIG_MIGRATION_CHAIN.md`), NVS and cfg codecs, HARD and window checks, start-time trim handling per Q1 | WP3 green | 9.2 profile v5; `check_config_migration_steps.ps1`; negtests 5a |
 | **WP5b Profile v5 on-device text paths** | `profiles_parse_profile_fields()` and the live-edit POST (zeroed candidate, every field, carry trims, `clear_trims`), peak-move clears trims (Q1 (a)), JSON emit/parse, `live_edit_fields_in_range()` and LCD apply keep trims | WP5a, WP4 | 9.2 parsers and LCD; negtests 5b |
 | **WP5c Profile v5 outward** | export/import, backup profiles section, PcTools `profiles.py`, `profile_edit_http_client.py`, `profile_live_http_client.py` and their pytest | WP5a | 9.2 outward codecs; PcTools pytest |

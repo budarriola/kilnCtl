@@ -4188,7 +4188,7 @@ def _case_lcd19(ctx: dict) -> CaseResult:
 
 
 # ---------------------------------------------------------------------------
-# LCD-22 -- Edit firing page (ui_page_edit_firing.c / ui_edit_firing_apply.c):
+# LCD-22 -- Edit firing page (ui_page_edit_firing.c / live_edit_apply.c, drivers/http):
 # live-edit a future segment of a RUNNING low-temperature firing from the
 # panel, then prove the live working copy and executor took it. Heat case:
 # runs only with allow_heat; the profile is started and stopped over the
