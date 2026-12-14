@@ -513,6 +513,7 @@ static void test_guards_and_defaults(void)
 // 16 h cap, ends within 20 C of T_cp (smoothed), hold peak-to-peak <= 10 C. Thermal guards are not linked here (S4
 // links thermal_guard.c, plan sec 7.4).
 typedef struct {
+    float s8_win; int s8_trips;
     float raw_lag, raw_over, under_sm, over_sm, over_peak, rate, total_h, lock_h, end_err[SFE_MAX_ZONES], hold_pp, hold_out_frac, hold_mean_err;
     bool ok, timed_out;
     int nz;
@@ -543,6 +544,7 @@ static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_
     b.over_peak = -1e9f;
     for (int i = 0; i < r.zone_count; i++) if (r.max_reading_c[i] - t_cp > b.over_peak) b.over_peak = r.max_reading_c[i] - t_cp;
     b.rate = r.max_rate_c_per_min;
+    b.s8_win = r.s8_window_max_c_per_min; b.s8_trips = r.s8_trips;
     b.total_h = r.total_s / 3600.0f;
     b.lock_h = r.ramp_lock_s / 3600.0f;
     b.timed_out = r.timed_out || r.plant_substep_capped;
@@ -569,9 +571,9 @@ static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_
 
 static void bootstrap_print(const char *name, const char *vn, const boot_res_t *b)
 {
-    printf("  %-20s %-10s total %.1f h lock %.1f h | lag %.1f/raw %.1f over %.1f/raw %.1f above T_cp %.1f | rate %.1f | hold p-p %.1f out-of-band %.0f%% mean err %.1f | end err %.1f\n",
+    printf("  %-20s %-10s total %.1f h lock %.1f h | lag %.1f/raw %.1f over %.1f/raw %.1f above T_cp %.1f | rate %.1f (S8 win %.1f trips %d) | hold p-p %.1f out-of-band %.0f%% mean err %.1f | end err %.1f\n",
            name, vn, (double)b->total_h, (double)b->lock_h, (double)b->under_sm, (double)b->raw_lag, (double)b->over_sm, (double)b->raw_over, (double)b->over_peak,
-           (double)b->rate, (double)b->hold_pp, (double)(100.0f * b->hold_out_frac), (double)b->hold_mean_err, (double)b->end_err[0]);
+           (double)b->rate, (double)b->s8_win, b->s8_trips, (double)b->hold_pp, (double)(100.0f * b->hold_out_frac), (double)b->hold_mean_err, (double)b->end_err[0]);
 }
 
 static void bootstrap_check(const char *name, const boot_res_t *b, float pp_max)
@@ -581,7 +583,7 @@ static void bootstrap_check(const char *name, const boot_res_t *b, float pp_max)
     TEST_CHECK(b->under_sm <= 25.0f, "smoothed lag inside the 25 C band");
     TEST_CHECK(b->over_sm <= 20.0f, "no run-away: smoothed overshoot <= 20 C");
     TEST_CHECK(b->over_peak <= 20.0f, "no raw reading more than 20 C over T_cp");
-    TEST_CHECK(b->rate < 33.3f, "below the S8 rate guard default");
+    TEST_CHECK(b->s8_trips == 0, "S8 as SaftyFW runs it (60 s window average, rising only, 2 consecutive windows over 33.3 C/min) does not trip");
     for (int i = 0; i < b->nz; i++) TEST_CHECK(fabsf(b->end_err[i]) <= 20.0f, "within 20 C of T_cp (smoothed) at the end of the hold");
     TEST_CHECK(b->hold_pp <= pp_max, "no limit cycle in the checkpoint hold (p-p bound per variant)");
 }
@@ -602,16 +604,18 @@ static void test_bootstrap_pi(void)
         }
         boot_res_t d = bootstrap_run(k_default_set[c], SFE_BOOT_DEFAULT, 834.0f);   // what sfe_bootstrap_zone() builds
         bootstrap_print(k_default_set[c], "DEFAULT", &d);
-        bootstrap_check(k_default_set[c], &d, 30.0f);   // A as decided: full r/k' unwind with the biased k' estimate rings up to 25 C p-p on dead_time_x2
+        bootstrap_check(k_default_set[c], &d, 10.0f);   // the decided default: hold p-p back at 10 C (the 30 C loosening for A hid a decaying ring on dead_time_x2)
+        boot_res_t ra = bootstrap_run(k_default_set[c], SFE_BOOT_ADAPT, 834.0f);   // A and REC: measurements only
+        bootstrap_print(k_default_set[c], "A", &ra);
         boot_res_t rec = bootstrap_run(k_default_set[c], SFE_BOOT_ADAPT_REC, 834.0f);
         bootstrap_print(k_default_set[c], "ADAPT_REC", &rec);
-        bootstrap_check(k_default_set[c], &rec, 15.0f);
+
     }
     if (getenv("KILN_SIM_FULL")) {
         for (size_t c = 0; c < sizeof(k_full_set) / sizeof(k_full_set[0]); c++) {
             boot_res_t b = bootstrap_run(k_full_set[c], SFE_BOOT_DEFAULT, 834.0f);
             bootstrap_print(k_full_set[c], "default", &b);
-            bootstrap_check(k_full_set[c], &b, 30.0f);
+            bootstrap_check(k_full_set[c], &b, 10.0f);
         }
     }
 }
@@ -653,6 +657,7 @@ static void test_adaptation(void)
     TEST_CHECK(sfe_run(&co, &ro), "fixed-gain run (small_tau15)");
     TEST_CHECK(ro.adapt_k_est[0] == 0.0f && ro.adapt_kp_changes == 0, "no estimate and no Kp change without the adapt flags");
     TEST_CHECK(fabsf(ro.max_over_setpoint_c - rs.max_over_setpoint_c) > 2.0f, "the adaptation changes the result on the fast kiln");
+    TEST_CHECK(ro.s8_trips > 0 && ro.s8_window_max_c_per_min > SFE_S8_LIMIT_C_PER_MIN, "fixed gains limit-cycle on the fast kiln and the S8 window metric sees it");
     // 4. cold-start kick from a deliberately low fixed start gain raises Kp early on a slow kiln
     sfe_cfg_t ck; sfe_result_t rk;
     adapt_cfg(&ck, "big_uncoupled");
@@ -667,8 +672,9 @@ static void test_adaptation(void)
     sfe_cfg_t cd; sfe_cfg_default(&cd);
     TEST_CHECK(sim_kiln_preset_by_name("big_uncoupled", &cd.plant), "preset");
     sfe_bootstrap_apply(&cd, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
-    TEST_CHECK(cd.adapt.flags == (SFE_AD_TANGENT | SFE_AD_UNWIND) && cd.adapt.horizon_s == 300.0f && cd.adapt.unwind_frac == 1.0f,
-               "SFE_BOOT_DEFAULT = tangent + full unwind, horizon 300 s");
+    TEST_CHECK(cd.adapt.flags == (SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP) && cd.adapt.horizon_s == 450.0f &&
+               cd.adapt.unwind_frac == 0.3f && cd.adapt.ti_ref_k == 0.15f && cd.adapt.ti_floor_s == 600.0f && cd.adapt.cold_cap == 0.17f,
+               "SFE_BOOT_DEFAULT = tangent + 0.3 unwind + Ti scaling + cold cap, horizon 450 s (plan sec 10)");
     sfe_cfg_t cu = cfg; cu.adapt.flags = SFE_AD_TANGENT;   // no unwind
     sfe_result_t ru;
     TEST_CHECK(sfe_run(&cu, &ru), "no-unwind run");
@@ -689,6 +695,87 @@ static void test_adaptation(void)
     TEST_CHECK(sfe_run(&cl, &rl), "lag-boost run");
     TEST_CHECK(rl.adapt_lag_boosts > 0 && rl.adapt_kp_final[0] > rk.adapt_kp_final[0] && rl.adapt_kp_final[0] <= 0.0195f + 1e-6f,
                "lag boost raised Kp above the plain tangent mapping, still under the cap");
+    // 4d. the decided default's own pieces
+    {
+        sfe_cfg_t cx; sfe_result_t rx;
+        sfe_cfg_default(&cx);
+        TEST_CHECK(sim_kiln_preset_by_name("small_tau15", &cx.plant), "preset");
+        sfe_bootstrap_apply(&cx, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
+        cx.n_seg = 2;
+        cx.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
+        cx.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 400.0f, .hold_s = 600.0f };
+        TEST_CHECK(sfe_run(&cx, &rx), "default run (small_tau15)");
+        // Ti scaling: Ti = 3600 s x min(1, 0.15/k') floored at 600 s; k' of small_tau15 is ~1 C/s so it sits at the floor
+        TEST_CHECK_NEAR(rx.adapt_ti_final[0], fmaxf(600.0f, 3600.0f * fminf(1.0f, 0.15f / rx.adapt_k_est[0])), 1.0, "Ti = 3600 x min(1, 0.15/k') with a 600 s floor");
+        TEST_CHECK(rx.adapt_ti_final[0] < 3600.0f, "small kiln: Ti scaled below the start value");
+        // cold cap: no commanded duty above 0.17 before the first k' estimate, and it did bind (the PI wants more than that)
+        TEST_CHECK(rx.adapt_cold_max_duty <= 0.17f + 1e-6f && rx.adapt_cold_max_duty > 0.0f, "cold start duty capped at 0.17");
+        sfe_cfg_t cy = cx; cy.adapt.flags &= ~SFE_AD_COLD_CAP;
+        sfe_result_t ry;
+        TEST_CHECK(sfe_run(&cy, &ry), "no-cold-cap run");
+        TEST_CHECK(ry.adapt_cold_max_duty == 0.0f, "no cold-cap bookkeeping without the flag");
+        sfe_cfg_t cz = cx; cz.adapt.flags &= ~SFE_AD_TI_SCALE;
+        sfe_result_t rz;
+        TEST_CHECK(sfe_run(&cz, &rz), "no-Ti-scaling run");
+        TEST_CHECK_NEAR(rz.adapt_ti_final[0], 3600.0f, 1e-3, "Ti stays 3600 s without the flag");
+    }
+    // 4e. a Kp change is bumpless: the first tick after the re-seed moves the duty by < 0.02 even on a kiln whose Kp cut lands at a
+    // positive error (size_3h_3z_pwr1p5 absorbed a 0.09..0.14 jump when the re-seed was missing)
+    {
+        sim_kiln_cfg_t pc;
+        sim_kiln_size_params_t sp;
+        const char *nm;
+        bool found = false;
+        for (int p = 0; p < sim_kiln_size_point_count() && !found; p++) {
+            sim_kiln_size_point(p, &nm, &sp);
+            if (strcmp(nm, "size_3h_3z_pwr1p5") == 0) found = sim_kiln_preset_sized(&sp, &pc);
+        }
+        TEST_CHECK(found, "size_3h_3z_pwr1p5 exists");
+        if (found) {
+            sfe_cfg_t cj; sfe_result_t rj;
+            sfe_cfg_default(&cj);
+            cj.plant = pc;
+            sfe_bootstrap_apply(&cj, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
+            cj.n_seg = 2;
+            cj.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
+            cj.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 834.0f, .hold_s = 2700.0f };
+            TEST_CHECK(sfe_run(&cj, &rj), "default run (size_3h_3z_pwr1p5)");
+            TEST_CHECK(rj.adapt_kp_changes >= 1, "Kp changed at least once");
+            TEST_CHECK(rj.adapt_max_reseed_jump < 0.02f, "first-tick duty jump after every Kp change < 0.02 (bumpless re-seed)");
+            printf("  size_3h_3z_pwr1p5: %ld Kp changes, max first-tick duty jump %.4f\n", rj.adapt_kp_changes, (double)rj.adapt_max_reseed_jump);
+        }
+    }
+    // 4f. ramp feedforward (measured option, not the default): lowers the gain-limited ramp lag on size_6h_3z, same code
+    {
+        sim_kiln_cfg_t pc;
+        sim_kiln_size_params_t sp;
+        const char *nm;
+        bool found = false;
+        for (int p = 0; p < sim_kiln_size_point_count() && !found; p++) {
+            sim_kiln_size_point(p, &nm, &sp);
+            if (strcmp(nm, "size_6h_3z") == 0) found = sim_kiln_preset_sized(&sp, &pc);
+        }
+        TEST_CHECK(found, "size_6h_3z exists");
+        if (found) {
+            sfe_result_t rf[2];
+            for (int v = 0; v < 2; v++) {
+                sfe_cfg_t cf;
+                sfe_cfg_default(&cf);
+                cf.plant = pc;
+                sfe_bootstrap_apply(&cf, SIM_KILN_BIG_MAX_TEMP_C, v ? SFE_BOOT_ADAPT_DEC_FF : SFE_BOOT_ADAPT_DEC);
+                cf.n_seg = 2;
+                cf.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
+                cf.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 834.0f, .hold_s = 2700.0f };
+                TEST_CHECK(sfe_run(&cf, &rf[v]), "ramp-FF A/B run");
+            }
+            printf("  size_6h_3z ramp FF: lag %.1f -> %.1f C (smoothed), gain-limited lag %.0f -> %.0f min, overshoot %.1f -> %.1f C\n",
+                   (double)rf[0].max_under_smoothed_c, (double)rf[1].max_under_smoothed_c, (double)rf[0].gain_lag_min, (double)rf[1].gain_lag_min,
+                   (double)rf[0].max_over_smoothed_c, (double)rf[1].max_over_smoothed_c);
+            TEST_CHECK(rf[1].max_under_smoothed_c < rf[0].max_under_smoothed_c - 2.0f, "ramp FF lowers the ramp lag on size_6h_3z");
+            TEST_CHECK(rf[1].gain_lag_min < 0.5f * rf[0].gain_lag_min, "ramp FF at least halves the gain-limited lag time");
+            printf("  ramp FF max first-tick jump (includes the FF turning on at the first k estimate, by design) %.4f (plain %.4f)\n", (double)rf[1].adapt_max_reseed_jump, (double)rf[0].adapt_max_reseed_jump);
+        }
+    }
     // 5. bad adapt config is refused
     sfe_cfg_t cb = cfg; cb.adapt.horizon_s = 0.0f;
     TEST_CHECK(!sfe_run(&cb, &r), "zero horizon refused");
@@ -784,6 +871,16 @@ static void test_boot_table(void)
         { "K_T300_u.5", SFE_AD_TANGENT | SFE_AD_KICK | BT_U,    0.002f, 0.0007f, 0.0195f, 300.0f, 0.5f },
     };
     if (set == 7) { cs = set7; nc = (int)(sizeof(set7) / sizeof(set7[0])); }
+    // Set 8 (round 4): the decided default and its ramp-FF variant against A, REC and the oracle (ORACLE is added by bt_table).
+    static const bt_cand_t set8[] = {
+        { "d",        0u,                                              BT_KP_D, 0, 0, 0 },
+        { "A",        SFE_AD_TANGENT | SFE_AD_UNWIND,                  BT_KP_D, 0, 0, 300.0f, 1.0f },
+        { "REC",      SFE_AD_TANGENT | SFE_AD_UNWIND,                  BT_KP_D, 0, 0, 450.0f, 0.3f },
+        { "REC_Ti",   SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE, BT_KP_D, 0, 0, 450.0f, 0.3f },
+        { "DEC",      SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP, BT_KP_D, 0, 0, 450.0f, 0.3f },
+        { "DEC_FF",   SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP | SFE_AD_RAMP_FF, BT_KP_D, 0, 0, 450.0f, 0.3f },
+    };
+    if (set == 8) { cs = set8; nc = (int)(sizeof(set8) / sizeof(set8[0])); }
     printf("== bootstrap candidate table, set %d\n", set);
     bt_table(cs, nc, rows);
 }

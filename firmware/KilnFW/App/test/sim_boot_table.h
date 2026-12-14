@@ -28,7 +28,8 @@ typedef struct {
 typedef struct {
     float lag_sm, lag_raw, over_sm, over_raw, hold_pp, hold_off, oob_pct, rate, total_h, lock_h, uinf_err_pct, end_err;
     float k_est_ratio, kp_ratio, first_up_s, lag_before, lag_after;
-    float hold_dummy_;
+    float s8_win, gain_lag_min, power_lag_min;
+    int   s8_trips;
     long  changes, cuts, boosts, clampt, plim;
     bool  timeout, ok;
     int   nz;
@@ -144,6 +145,7 @@ static bt_res_t bt_run(const sim_kiln_cfg_t *pc, const bt_cand_t *c, float k_tru
     R.lag_sm = r.max_under_smoothed_c; R.lag_raw = r.max_under_setpoint_c;
     R.over_sm = r.max_over_smoothed_c; R.over_raw = r.max_over_setpoint_c;
     R.rate = r.max_rate_c_per_min;
+    R.s8_win = r.s8_window_max_c_per_min; R.s8_trips = r.s8_trips; R.gain_lag_min = r.gain_lag_min; R.power_lag_min = r.power_lag_min;
     R.total_h = r.total_s / 3600.0f; R.lock_h = r.ramp_lock_s / 3600.0f;
     R.timeout = r.timed_out || r.plant_substep_capped;
     R.changes = r.adapt_kp_changes; R.cuts = r.adapt_osc_cuts; R.boosts = r.adapt_lag_boosts;
@@ -207,11 +209,11 @@ static bool bt_pass(const bt_res_t *R)
 
 static void bt_print(const char *pt, const bt_cand_t *c, const bt_res_t *R, float k_true)
 {
-    printf("  %-20s %-9s k'%.3f lag %5.1f/%5.1f over %5.1f/%5.1f pp %5.1f off %+5.1f oob %3.0f%% rate %5.1f tot %4.1fh lock %4.1fh uinf %+6.1f%% | Kp x%.2f k'est x%.2f up@%.0fs lag %.0f->%.0f ch %ld cut %ld bst %ld clamp %ld plim %ld%s%s\n",
+    printf("  %-20s %-9s k'%.3f lag %5.1f/%5.1f over %5.1f/%5.1f pp %5.1f off %+5.1f oob %3.0f%% rate %5.1f tot %4.1fh lock %4.1fh uinf %+6.1f%% | Kp x%.2f k'est x%.2f up@%.0fs lag %.0f->%.0f ch %ld cut %ld bst %ld clamp %ld plim %ld | s8win %.1f trips %d glag %.0fm plag %.0fm%s%s\n",
            pt, c->name, (double)k_true, (double)R->lag_sm, (double)R->lag_raw, (double)R->over_sm, (double)R->over_raw,
            (double)R->hold_pp, (double)R->hold_off, (double)R->oob_pct, (double)R->rate, (double)R->total_h, (double)R->lock_h,
            (double)R->uinf_err_pct, (double)R->kp_ratio, (double)R->k_est_ratio, (double)R->first_up_s, (double)R->lag_before,
-           (double)R->lag_after, R->changes, R->cuts, R->boosts, R->clampt, R->plim, R->timeout ? " TIMEOUT" : "", bt_pass(R) ? "" : " FAIL");
+           (double)R->lag_after, R->changes, R->cuts, R->boosts, R->clampt, R->plim, (double)R->s8_win, R->s8_trips, (double)R->gain_lag_min, (double)R->power_lag_min, R->timeout ? " TIMEOUT" : "", bt_pass(R) ? "" : " FAIL");
 }
 
 static float bt_cost(const bt_res_t *R)
@@ -228,10 +230,14 @@ static float bt_cost(const bt_res_t *R)
     if (R->timeout) c += 100.0f;
     return c;
 }
-typedef struct { float lag_sm, lag_raw, over_sm, over_raw, hold_pp, oob, rate, tot, lock, uinf, off, cost_sum, cost_max; int fails, n, worse; } bt_agg_t;
+typedef struct { float lag_sm, lag_raw, over_sm, over_raw, hold_pp, oob, rate, tot, lock, uinf, off, cost_sum, cost_max, s8win, glag, plag; int fails, n, worse, s8trips; } bt_agg_t;
 static void bt_agg_add(bt_agg_t *a, const bt_res_t *R)
 {
     a->n++;
+    if (R->s8_win > a->s8win) a->s8win = R->s8_win;
+    a->s8trips += R->s8_trips;
+    if (R->gain_lag_min > a->glag) a->glag = R->gain_lag_min;
+    if (R->power_lag_min > a->plag) a->plag = R->power_lag_min;
     if (!bt_pass(R)) a->fails++;
     { float cc = bt_cost(R); a->cost_sum += cc; if (cc > a->cost_max) a->cost_max = cc; }
     if (R->lag_sm > a->lag_sm) a->lag_sm = R->lag_sm;
@@ -306,6 +312,8 @@ static void bt_table(const bt_cand_t *cands, int nc, int rows)
                    ci < nc ? cands[ci].name : "ORACLE", a->n, a->fails, a->worse, a->n ? (double)(a->cost_sum / (float)a->n) : 0.0, (double)a->cost_max,
                    (double)a->lag_sm, (double)a->lag_raw, (double)a->over_sm, (double)a->over_raw,
                    (double)a->hold_pp, (double)a->off, (double)a->oob, (double)a->rate, (double)a->tot, (double)a->lock, (double)a->uinf);
+            printf("             S8-window max %5.1f C/min trips %d | worst gain-limited lag %4.0f min, power-limited lag %4.0f min\n",
+                   (double)a->s8win, a->s8trips, (double)a->glag, (double)a->plag);
         }
     }
 }

@@ -34,6 +34,7 @@ extern "C" {
 #define SFE_MAX_SEGS 8
 /* Settling band for the settle metric: firing_score.h's FIRING_SCORE_SETTLE_BAND_C (2 C). */
 #define SFE_SETTLE_BAND_C FIRING_SCORE_SETTLE_BAND_C
+#define SFE_S8_LIMIT_C_PER_MIN 33.3f   /* SaftyFW S8 default max_rate_c_per_min */
 /* Time constant of the smoothed reading used for the peak test and the smoothed over/under metrics: a 5 min
  * mean removes PWM-window and limit-cycle swing so peak and bound checks judge the controller's mean behaviour.
  * NOTE: large reading swings are a CONTROLLER effect, not plant ripple: a PID whose pid_range_c is narrower
@@ -106,8 +107,11 @@ typedef struct {
 /* Online gain adaptation for the bootstrap PI (plan sec 11, decision B). ONE algorithm: the same code and constants
  * run on every kiln; nothing branches on kiln size or tau. Flags select which parts are active so the candidates can be
  * scored with and without each part. The evaluator only models the algorithm; the firmware does not have it yet.
- *  TANGENT   one-shot k' (C/s per unit relay duty) from the cold-start warm-up (origin ratio while the reading is
- *            within 100 C of ambient), then frozen. Kp = clamp(1/(k' horizon_s), kp_min, kp_max) once, bumpless.
+ *  TANGENT   k' (C/s per unit relay duty) from the cold-start warm-up: the origin ratio of the 5 min reading rate to
+ *            the 5 min mean relay duty is RE-ESTIMATED every 5 min while the reading is within 100 C of ambient
+ *            (Kp follows each estimate, bumpless re-seed, some steps upward), then frozen. Kp =
+ *            clamp(1/(k' horizon_s), kp_min, kp_max); kp_max defaults to the start value, so no step goes above
+ *            the start gain, and one upward step is at most up_step_max (1.5x) per update.
  *  RUNNING   the warm-up value above, then continuously re-estimated (least squares of the 5 min reading rate against
  *            the 5 min mean relay duty, with intercept, over the last 40 samples; accepted only with enough duty
  *            excitation and never from saturated or ramp-locked blocks), driving the same Kp mapping. Gains move
@@ -126,6 +130,9 @@ typedef struct {
 #define SFE_AD_OSC       0x10u
 #define SFE_AD_RATE      0x20u
 #define SFE_AD_EST_IN_LOCK 0x40u  /* estimate k' (and boost) also from ramp-locked blocks: the plant is physical while the schedule is frozen */
+#define SFE_AD_TI_SCALE  0x100u  /* Ti = ti_s x min(1, ti_ref_k / k') with a ti_floor_s floor: Ki stays near its start value when Kp is cut */
+#define SFE_AD_COLD_CAP  0x200u  /* duty capped at cold_cap until the first k' estimate exists (relay minimum is 1/6) */
+#define SFE_AD_RAMP_FF   0x400u  /* feedforward u_ff += ff_frac x r/k' on ramps once k' is known (no neighbour model needed) */
 #define SFE_AD_KICK      0x80u  /* cold start: fixed duty kick_duty until the reading has risen kick_rise_c, then k' = rise per relay-on second; hand over to the PI bumpless at the duty the ramp needs (r/k') */
 typedef struct {
     unsigned flags;
@@ -139,6 +146,9 @@ typedef struct {
     float rate_limit_c_per_min, rate_margin;
     float kick_duty, kick_rise_c;  /* SFE_AD_KICK: 0.2 (above the 1/6 relay minimum on 10 s in 60 s) and 6 C */
     float unwind_frac;             /* SFE_AD_UNWIND removes unwind_frac x r/k' from the integral (default 1) */
+    float ti_ref_k, ti_floor_s;    /* SFE_AD_TI_SCALE: 0.15 C/s, 600 s */
+    float cold_cap;                /* SFE_AD_COLD_CAP: 0.17 */
+    float ff_frac;                 /* SFE_AD_RAMP_FF: 0.5 */
 } sfe_adapt_t;
 /* The constants shared by every candidate (a candidate overrides flags and the bounds only). */
 void sfe_adapt_defaults(sfe_adapt_t *a);
@@ -237,6 +247,14 @@ typedef struct {
      * zone-ticks a zone lagged more than 10 C at saturated duty (power-limited, not gain-limited). */
     float  adapt_k_est[SFE_MAX_ZONES], adapt_kp_final[SFE_MAX_ZONES], adapt_kp_first_up_s[SFE_MAX_ZONES];
     long   adapt_kp_changes, adapt_osc_cuts, adapt_lag_boosts, adapt_rate_clamp_ticks, adapt_power_limited_ticks;
+    float  adapt_ti_final[SFE_MAX_ZONES];
+    float  adapt_max_reseed_jump;          /* max over Kp changes of |duty(first tick after) - duty(last tick before)| */
+    float  adapt_cold_max_duty;            /* highest duty commanded while no k' estimate existed (COLD_CAP) */
+    /* S8-faithful rate (SaftyFW safety_guards.c: 60 s average over a whole window, RISING only, two consecutive windows above
+     * the limit trip; windows slide per zone from the start of the run) and the lag-time split. */
+    float  s8_window_max_c_per_min;
+    int    s8_trips;                       /* zones x events with 2 consecutive 60 s windows above SFE_S8_LIMIT_C_PER_MIN */
+    float  gain_lag_min, power_lag_min;    /* worst zone: minutes with reading > 10 C below the setpoint, duty < 0.98 (gain-limited) / >= 0.98 (power-limited) */
     long   locked_ff_climb_ticks;  /* zone-ticks with a ramp-locked schedule AND a non-zero FF climb term (must be 0) */
 } sfe_result_t;
 
@@ -258,9 +276,11 @@ typedef enum {
     SFE_BOOT_WIDE_KP25,     /* (e) (a) plus Kp = 1/25 per C */
     SFE_BOOT_RESEED_KP50,   /* (f) range 25 C + re-seed on re-entry + Kp = 1/(0.04 span) (caller sets the cfg flag) */
     SFE_BOOT_ADAPT,         /* coordinator decision A (plan sec 10): (d) start gains, then Kp = min(Kp_d, 1/(k' 300 s)) from the warm-up tangent, full unwind r/k' at ramp to hold */
-    SFE_BOOT_ADAPT_REC      /* S3 recommendation on top of A (plan sec 11): horizon 450 s, unwind 0.3 x r/k' (k' estimate is biased low) */
+    SFE_BOOT_ADAPT_REC,     /* S3 recommendation on top of A (plan sec 11): horizon 450 s, unwind 0.3 x r/k' (k' estimate is biased low) */
+    SFE_BOOT_ADAPT_DEC,     /* DECIDED default (plan sec 10): REC + Ti = 3600 s x min(1, 0.15/k') (600 s floor) + duty cap 0.17 until the first k' estimate */
+    SFE_BOOT_ADAPT_DEC_FF   /* DEC + ramp feedforward u_ff += 0.5 x r/k' (measured only, coordinator decides) */
 } sfe_boot_variant_t;
-#define SFE_BOOT_DEFAULT SFE_BOOT_ADAPT /* what sfe_bootstrap_apply() builds; coordinator decision A, plan sec 10 */
+#define SFE_BOOT_DEFAULT SFE_BOOT_ADAPT_DEC /* what sfe_bootstrap_apply() builds; plan sec 10 */
 /* Fills cfg->zone[0..zone_count) with the bootstrap zones of variant v and, for the SFE_BOOT_ADAPT* variants, cfg->adapt (the
  * tangent/unwind adaptation). Call after cfg->plant is set. */
 void sfe_bootstrap_apply(sfe_cfg_t *cfg, float max_temp_c, sfe_boot_variant_t v);

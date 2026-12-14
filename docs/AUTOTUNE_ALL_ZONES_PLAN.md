@@ -314,10 +314,10 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
    apply unchanged. adaptive_tune learning is suppressed for this run. Zones with accepted gains run
    them; zones never tuned run bootstrap PI, RAM-only: Kp = 1/(0.1 (max_temp - 20)) per C, Ti = 1 h,
    Kd = 0, pid_range_c 25 C as first written. **S3 found this limit-cycles** (the duty at the range edge is
-   below the hold duty and pid.c clears the integral outside the range). **Decision A (coordinator, 2026-12-14,
+   below the hold duty and pid.c clears the integral outside the range). **Decision A, superseded by the round-4 default (coordinator, 2026-12-14,
    section 10):** the bootstrap zone is RAM-only with a wide `pid_range_c` (10 x (max_temp - 20)), Kp = min(1/(0.04
-   (max_temp - 20)), 1/(k' x 300 s)) with k' the cold-start warm-up tangent (set after the warm-up, bumpless re-seed),
-   Ti 1 h, Kd 0, and at each ramp-to-hold transition the climb duty r/k' is subtracted from the integral. For E3:
+   (max_temp - 20)), 1/(k' x 450 s)) with k' the in-loop warm-up tangent (re-estimated every 5 min until 100 C above ambient, bumpless re-seed), Ti 3600 s x min(1, 0.15/k') floored at 600 s, duty capped at 0.17 until the first k' estimate,
+   Kd 0, and at each ramp-to-hold transition 0.3 x the climb duty r/k' is subtracted from the integral. For E3:
    (1) at the checkpoint switch restore `PID_FUNCTIONAL_RANGE_C` and never persist the wide range (Phase-3b bounds a
    neighbour by its own `pid_range_c`, `profile_executor_feedforward.c:528`); (2) M1 bring-up needs a stall/budget
    stop for a dead or very weak zone: every option stalls on the ramp lock until the 3x timeout. The gain adaptation
@@ -808,17 +808,21 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - M1 runs with one tuned zone, so the slow-kiln stop always has somewhere to send the user.
 - Identification constants are scaled to the measured kiln (section 1.3); the size class is reported,
   never asked.
-- Bootstrap PI for never-tuned zones (S3, 2026-12-14): **DECIDED by the coordinator (decision A), citing the Opus
-  re-review numbers** (big kilns bit-identical to option (d) below; checkpoint-hold offset -2..+5 C; plan-fit
-  u_inf error +1.4..+6.5%): bootstrap = wide `pid_range_c` (10 x (max_temp - 20)) on RAM-only bootstrap zones +
-  Kp = min(1/(0.04 (max_temp - 20)), 1/(k' x 300 s)) (k' = cold-start warm-up tangent, set after the warm-up with a
-  bumpless re-seed) + Ti 1 h + Kd 0 + at the ramp-to-hold transition subtract the climb duty r/k' from the integral.
-  It is `SFE_BOOT_DEFAULT` (`SFE_BOOT_ADAPT`). E3 notes are in section 2.1 (restore `PID_FUNCTIONAL_RANGE_C` at the
-  checkpoint switch, never persist the wide range, stall/budget stop for a dead or weak zone). **Measured by S3 with
-  the k' estimated in the loop (not the plant's true k'):** the warm-up tangent estimate is biased 0.5-0.9x low, so the
-  full r/k' unwind over-subtracts: on `big_dead_time_x2` hold p-p is 24.7 C (the other three default presets 7-8.5 C);
-  with horizon 450 s and 0.3 x r/k' (`SFE_BOOT_ADAPT_REC`) the four presets give p-p 3.5-6.6 C, lag <= 15 C; table in
-  section 11. The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
+- Bootstrap PI for never-tuned zones (S3, 2026-12-14): **DECIDED by the coordinator, round 4: `SFE_BOOT_DEFAULT` =
+  `SFE_BOOT_ADAPT_DEC`**, one algorithm for every kiln size: wide `pid_range_c` (10 x (max_temp - 20)) on RAM-only
+  bootstrap zones + start Kp_d = 1/(0.04 (max_temp - 20)) lowered to Kp = 1/(k' x 450 s) from the in-loop warm-up
+  tangent (bumpless re-seed; k' is re-estimated every 5 min until the reading is 100 C above ambient, Kp follows each
+  estimate, a single upward step is at most 1.5x and Kp never exceeds Kp_d) + Ti = 3600 s x min(1, 0.15/k') with a 600 s
+  floor + duty capped at 0.17 until the first k' estimate + Kd 0 + at the ramp-to-hold transition 0.3 x the climb
+  duty r/k' subtracted from the integral. Decision A (T 300 s, full unwind) is kept as `SFE_BOOT_ADAPT`, and the
+  pre-Ti `SFE_BOOT_ADAPT_REC`, as printed measurements only. E3 notes are in section 2.1 (restore
+  `PID_FUNCTIONAL_RANGE_C` at the checkpoint switch, never persist the wide range, stall/budget stop for a dead or
+  weak zone). **Why not A as decided (measured with the k' estimated in the loop):** the in-loop tangent scatters
+  0.36-1.6x of the plant's k' (not a constant bias), so the full r/k' unwind over-subtracts whenever the estimate
+  lands low: on `big_dead_time_x2` hold p-p is 24.7 C under A against 6.0 C under the default (the four default
+  presets give p-p 3.5-6.0 C, lag <= 16 C, no S8 trip); 0.3 is the smallest-ratio-justified fraction (0.36 x r/k'
+  is the most the integral may lose when the estimate is at its lowest). The 30 C hold p-p loosening that hid this
+  ring is gone: the bootstrap test bounds hold p-p at 10 C again. Table in section 11. The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
   (pid.c clears the integral outside the range); the options below were measured (the evaluator runs each through `sfe_bootstrap_zone_ex`); (d) scores best on every
   metric on every preset among the fixed-gain options. Worst case over the four default presets (`big_uncoupled`,
   `big_dead_time_x2`, `big_top_loss_x1p5`, `big_uneven_power70`), T_cp 834 C, ramp lock 25 C; lag and overshoot are
@@ -891,7 +895,7 @@ Measured by S3 in the closed-loop evaluator (`sim_firing_eval`, candidate harnes
 25 S1b generator points (size 20 min .. 6 h, bias/power/coupling/load/radiation variations, `small_tau15/30/60` and
 their pwr/bias variants) + the 9 big presets; T_cp 834 C, 45 min hold, ramp lock 25 C, k' estimated in the loop.
 `cost` = sum of violations of lag(smoothed) <= 25, overshoot(smoothed) <= 20, overshoot(raw) <= 20, hold p-p <= 10,
-total <= 12 h, end error <= 15, rate <= 33.3 (weights in `bt_cost`); `ORACLE` = the best FIXED Kp (grid 0.0006 ..
+total <= 12 h, end error <= 15, 1 s rate <= 33.3 (the cost keeps the old 1 s rate; the S8 verdict below uses the S8 window metric) (weights in `bt_cost`); `ORACLE` = the best FIXED Kp (grid 0.0006 ..
 0.0195) chosen per kiln with hindsight, i.e. what a perfect one-shot tuner of a fixed PI could do. Small = 14 points
 (tau <= 1 h), big = the other 20.
 
@@ -903,6 +907,9 @@ total <= 12 h, end error <= 15, rate <= 33.3 (weights in `bt_cost`); `ORACLE` = 
 | A, T 450 s, unwind 0.5 | 25.6 | 47/66, 51/81, 22 | 0.5 | 31/38, 6.3/12, 15 |
 | **A, T 450 s, unwind 0.3 (`SFE_BOOT_ADAPT_REC`)** | **24.3** | 47/66, 51/81, 19 | **0.2** | 26/29, 10.8/12, 14 |
 | A, T 450 s, no unwind | 23.7 | 47/66, 51/81, 16 | 0.3 | 25/25, 17/18, 14 |
+| A, T 450 s, unwind 0.3, Ti = 3600 x min(1, 0.15/k') floor 600 s (REC + Ti) | 21.0 | 32/69, 51/81, 17 | 0.2 | 26/29, 11/12, 14 |
+| **Decided default `SFE_BOOT_ADAPT_DEC`: REC + Ti scaling + duty cap 0.17 until the first k'** | **13.9** | 32/67, 37/60, 18 | **0.2** | 26/29, 11/12, 14 |
+| DEC + ramp feedforward u_ff += 0.5 x r/k' (`SFE_BOOT_ADAPT_DEC_FF`, measured only) | 16.3 | 34/67, 37/60, 21 | 0.8 | 27/30, 6.3/13, 15 |
 | A, T 600 s, unwind 0.5 | 30.0 | 51/64, 51/81, 20 | 0.5 | 32/38, 6.3/11, 14 |
 | A with Kp allowed above the start (cap 0.04) | 39.6 | same as A | 20.4 | 25/34, 14/35, 45 |
 | 1. running k' (LS of 5 min rate vs duty, bounded 0.6..1.6 x tangent), T 450 | 58.4 | 88/140, 51/81, 112 | 2.7 | 31/37, 5/24, 32 |
@@ -914,15 +921,25 @@ total <= 12 h, end error <= 15, rate <= 33.3 (weights in `bt_cost`); `ORACLE` = 
 | ORACLE (best fixed Kp per kiln) | 9.1 | 37/84, 23/50, 16 | 0.3 | 25/25, 17/18, 14 |
 
 What the numbers say (one algorithm, same constants, every size):
-- **Recommendation: the adaptive bootstrap `SFE_BOOT_ADAPT_REC`.** Same start gains for every zone of every kiln
-  (Kp_d = 1/(0.04 span), wide range, Ti 1 h), one k' tangent measured in the warm-up (origin ratio of the 5 min
-  reading rate to the 5 min mean relay duty while the reading is within 100 C of ambient), Kp = min(Kp_d, 1/(k'
-  x 450 s)), bumpless re-seed, 0.3 x r/k' removed from the integral at ramp to hold. Big kilns end at least as good
-  as the fixed-gain options (cost 0.2 vs 1.7 for d, ORACLE 0.3); small kilns drop from cost 230 (d) to 24 (ORACLE 9)
-  and no small kiln limit-cycles any more (worst hold p-p 19 C against 380 C). The decided A (T 300 s, full unwind)
-  is the same algorithm with two constants chosen differently; the in-loop k' estimate is biased 0.5-0.9x low (the
-  reading lags the duty), which makes the full r/k' unwind over-subtract (`big_dead_time_x2` p-p 24.7 C) and T 300 s
-  too aggressive for the fastest kilns. The two constants are one line each in `sfe_bootstrap_apply`.
+- **Decided (coordinator, round 4): `SFE_BOOT_ADAPT_DEC` = REC + Ti scaling + cold-start duty cap 0.17.** Same start
+  gains for every zone of every kiln (Kp_d = 1/(0.04 span), wide range), one k' tangent measured in the warm-up (origin
+  ratio of the 5 min reading rate to the 5 min mean relay duty while the reading is within 100 C of ambient,
+  re-estimated every 5 min until 100 C above ambient; an estimate is not used when the blocks are saturated or
+  ramp-locked, so Kp may go up as well as down by at most 1.5x per step and never above Kp_d), Kp = min(Kp_d, 1/(k' x
+  450 s)), bumpless re-seed, Ti = 3600 s x min(1, 0.15/k') floored at 600 s (Ki stays near its start value on the fast
+  kilns), duty <= 0.17 until the first k' exists, 0.3 x r/k' removed from the integral at ramp to hold. Small mean cost
+  24.3 (REC) -> 21.0 (+Ti) -> 13.9 (+cold cap; ORACLE 9.1), big 0.2 (ORACLE 0.3); small worst raw overshoot 81 -> 60
+  C, smoothed 51 -> 37 C; no S8 trip. The decided A (T 300 s, full unwind) is the same algorithm with two constants
+  chosen differently; the in-loop k' estimate scatters 0.36-1.6x of the true k' (measured per kiln, not a constant
+  bias), so the full r/k' unwind over-subtracts when it lands low (`big_dead_time_x2` p-p 24.7 C) and 0.3 is what the
+  smallest ratio (0.36) allows; T 300 s is too aggressive for the fastest kilns.
+- **Measured, not decided: ramp feedforward u_ff += 0.5 x r/k' (`SFE_BOOT_ADAPT_DEC_FF`, owner wants a faster rise).**
+  Small mean cost 16.3 (vs 13.9), big 0.8 (vs 0.2: `size_6h_3z_load3x` goes to 30 C raw lag). `size_6h_3z`: smoothed
+  lag 19.6 -> 14.8 C, gain-limited lag time 167 -> 37 min, overshoot 10.7 -> 2.4 C. Worst gain-limited lag time over
+  the BIG kilns 167 -> 97 min; small kilns unchanged (207 vs 208 min, limited by the 25 C lock band, not the gains).
+  The S8 window max rises 27.2 -> 27.9 C/min, no trips. The FF turns on at the first k' estimate, a one-tick duty step
+  of up to 0.11 by design (every later re-seed is bumpless). The worst-lag-time definition here: minutes with reading
+  more than 10 C below the setpoint, duty < 0.98 (`gain_lag_min`) or >= 0.98 (`power_lag_min`), worst zone.
 - **Where Kp may not go.** A zone is stable while Kp x k' <= about 0.003 (`small_tau15`, k' 1.14 C/s: stable at Kp
   0.0024, p-p 306 C at 0.0048; big kilns, k' 0.16: best at 0.0195). Raising Kp above the start value for a slow kiln
   hurts (cost 20.4 above), so "start at Kp_d and only lower it" already is the fastest safe rise; the start value is
@@ -944,13 +961,17 @@ What the numbers say (one algorithm, same constants, every size):
 - **Oscillation detector: not usable as built.** Block means over a 30 min window false-trigger on the ramp-lock and
   PWM swings and cut Kp to its floor (lag 174 C, ramp lock 20 h). It would need a redesign (e.g. only in a hold, only
   against the fitted duty ripple).
-- **Rate limiter: no effect, and cannot have one.** The raw rate happens while the relay is ON: the full-power
-  rise at 300 C is 124 C/min (`small_tau15`), 108 (`small_tau30_pwr1p5`), 70 (`small_tau30`), 57 (`small_tau60_pwr1p5`),
-  51 (`size_20min`), 47 (`small_tau30_pwr0p7`), 37 (`small_tau60`), against the 33.3 C/min S8 default; the duty
-  clamp only shortens pulses (10 s minimum on) and the measured max rate stayed 82.5 C/min with and without it. At
-  the duty needed to FOLLOW the 150 C/h ramp (2.5 C/min) the rate is far below the limit, so this is a PWM/guard
-  matter (window, minimum on-time, or a smoothed S8 rate) on kilns whose full-power rise exceeds 33 C/min, not a
-  gain matter: report to the owner as a profile/hardware setting question for kilns under about 1 h tau.
+- **Rate limiter: not needed, and a duty clamp cannot change the 1 s rate.** The earlier text judged S8 on the 1 s
+  |dT| of the readings, which counts every relay-on pulse of a small kiln (full-power rise at 300 C: 124 C/min
+  `small_tau15`, 70 `small_tau30`, 51 `size_20min`) and falls. SaftyFW S8 does not work that way
+  (`safety_guards.c`): it averages over a whole 60 s window, counts rises only (a fall resets the streak) and trips on 2
+  consecutive windows above `max_rate_c_per_min`. The evaluator now computes exactly that (`s8_window_max_c_per_min`,
+  `s8_trips`, per zone, consecutive windows). Measured over the 14 small kilns at the 150 C/h profile: S8-window max
+  and trips: d (fixed gains) 117.6 C/min, **340 trips**; A 36.7, 4 trips; REC 36.7, 0; REC + Ti 36.7, 0; **decided default
+  27.2, 0**; default + ramp FF 27.9, 0; ORACLE 31.7, 0. Big kilns: 10-17 C/min, 0 trips for every candidate. So S8 trips
+  only under a controller limit cycle (d, and A's ring), never for the decided default or the oracle; the Opus review's
+  sweep at 150-999 C/h found the same (no trip for REC/oracle). No rate clamp is built (the `SFE_AD_RATE` experiment
+  stays for the record: it left the 1 s rate at 82.5 C/min and cost 152 vs 24.3).
 - **Bounds not met by anything.** Even the ORACLE has smoothed lag 37 C and raw overshoot 50 C on the fastest kilns
   (PWM sawtooth and a 3.5 h ramp lock); `small_tau15` under A (T 450, 0.3) has lag 47/66 C, p-p 19 C, 11.3 h total.
   No size is refused; the 25 C lock band simply costs time there.

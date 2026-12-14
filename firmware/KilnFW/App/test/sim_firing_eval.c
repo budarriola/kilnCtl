@@ -112,9 +112,9 @@ void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *o
     float kp = 1.0f / (0.1f * span);
     float range = PID_FUNCTIONAL_RANGE_C;
     if (v == SFE_BOOT_HIGH_KP) kp = 1.0f / PID_FUNCTIONAL_RANGE_C; // full duty at the range edge
-    if (v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_RESEED_KP50 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
+    if (v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_RESEED_KP50 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC || v == SFE_BOOT_ADAPT_DEC || v == SFE_BOOT_ADAPT_DEC_FF) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
     if (v == SFE_BOOT_WIDE_KP25) kp = 1.0f / 25.0f;
-    if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) range = 10.0f * span;          // integral never cleared by the range gate
+    if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25 || v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC || v == SFE_BOOT_ADAPT_DEC || v == SFE_BOOT_ADAPT_DEC_FF) range = 10.0f * span;          // integral never cleared by the range gate
     out->pid = (pid_cfg_t){ .kp = kp, .ki = kp / 3600.0f, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f,
                             .pid_range_c = range };
 }
@@ -124,11 +124,13 @@ void sfe_bootstrap_apply(sfe_cfg_t *cfg, float max_temp_c, sfe_boot_variant_t v)
     for (int i = 0; i < cfg->plant.zone_count && i < SFE_MAX_ZONES; i++) sfe_bootstrap_zone_ex(max_temp_c, v, &cfg->zone[i]);
     cfg->reseed_on_range_reentry = (v == SFE_BOOT_RESEED || v == SFE_BOOT_RESEED_KP50);
     memset(&cfg->adapt, 0, sizeof(cfg->adapt));
-    if (v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC) {
+    if (v == SFE_BOOT_ADAPT || v == SFE_BOOT_ADAPT_REC || v == SFE_BOOT_ADAPT_DEC || v == SFE_BOOT_ADAPT_DEC_FF) {
         sfe_adapt_defaults(&cfg->adapt);
         cfg->adapt.flags = SFE_AD_TANGENT | SFE_AD_UNWIND;
         cfg->adapt.horizon_s = (v == SFE_BOOT_ADAPT) ? 300.0f : 450.0f;
         cfg->adapt.unwind_frac = (v == SFE_BOOT_ADAPT) ? 1.0f : 0.3f;
+        if (v == SFE_BOOT_ADAPT_DEC || v == SFE_BOOT_ADAPT_DEC_FF) cfg->adapt.flags |= SFE_AD_TI_SCALE | SFE_AD_COLD_CAP;
+        if (v == SFE_BOOT_ADAPT_DEC_FF) cfg->adapt.flags |= SFE_AD_RAMP_FF;
     }
 }
 
@@ -148,6 +150,7 @@ void sfe_adapt_defaults(sfe_adapt_t *a)
     a->osc_pp_c = 6.0f; a->osc_kp_cut = 0.6f; a->osc_ti_grow = 1.3f;
     a->rate_limit_c_per_min = 33.3f; a->rate_margin = 0.8f;
     a->kick_duty = 0.2f; a->kick_rise_c = 6.0f; a->unwind_frac = 1.0f;
+    a->ti_ref_k = 0.15f; a->ti_floor_s = 600.0f; a->cold_cap = 0.17f; a->ff_frac = 0.5f;
 }
 
 #define AD_BLK_S 60.0f
@@ -173,6 +176,8 @@ typedef struct {
     float  osc_scale, ti_scale, boost_scale;
     long   last_cut_nb, lag_blocks;
     float  clamp, clamp_cooldown_s;
+    bool   reseeded, jump_pending;
+    float  jump_prev_duty;
     float  qh[8];
     int    qn;
 } adapt_t;
@@ -211,6 +216,10 @@ static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *
     if (!a->first_assign && target > a->kp * c->up_step_max) target = a->kp * c->up_step_max;  /* sfe_run rejects up_step_max < 1 */
     a->first_assign = false;
     float ti = c->ti_s * a->ti_scale;
+    if ((c->flags & SFE_AD_TI_SCALE) && a->k_est > 0.0f) {
+        float s = c->ti_ref_k / a->k_est; if (s > 1.0f) s = 1.0f;
+        ti = c->ti_s * s * a->ti_scale; if (ti < c->ti_floor_s) ti = c->ti_floor_s;
+    }
     if (fabsf(target / a->kp - 1.0f) < 0.05f && fabsf(ti / a->ti - 1.0f) < 0.05f) return;
     if (target > a->kp && !a->first_up_set) { a->first_up_set = true; out->adapt_kp_first_up_s[i] = wall_s; }
     a->kp = target;
@@ -218,6 +227,9 @@ static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *
     z->pid_cfg.kp = a->kp;
     z->pid_cfg.ki = a->kp / a->ti;
     out->adapt_kp_changes++;
+    a->jump_prev_duty = z->duty;   // the first tick after the re-seed is compared against this
+    a->jump_pending = true;
+    a->reseeded = true;
     seed_bumpless_with_ff(z, i, z->duty);
 }
 
@@ -484,6 +496,9 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     }
     // zones past NZ stay inactive: they never qualify as FF neighbours.
     adapt_t ad[SFE_MAX_ZONES];
+    float s8_start[SFE_MAX_ZONES] = { 0 }, s8_el[SFE_MAX_ZONES] = { 0 };
+    int s8_streak[SFE_MAX_ZONES] = { 0 };
+    float lag_gain_s[SFE_MAX_ZONES] = { 0 }, lag_pow_s[SFE_MAX_ZONES] = { 0 };
     memset(ad, 0, sizeof(ad));
     const bool adapt_on = (cfg.adapt.flags != 0);
     for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
@@ -644,9 +659,29 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 out->membership_reseeds++;
                 pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff, ff_hold);
             }
+            if (adapt_on && (cfg.adapt.flags & SFE_AD_RAMP_FF) && ad[i].k_est > 0.0f && ff_rate != 0.0f && !s_exec.dwelling) {
+                // ramp feedforward on the measured k': u = 0.5 r/k' on top of the plan FF. A re-seed made the integral
+                // bumpless against the plan FF only, so on the tick after a Kp change take the extra term out of it.
+                float extra = cfg.adapt.ff_frac * fabsf(ff_rate) / ad[i].k_est;
+                u_ff += extra;
+                if (ad[i].reseeded && z->pid_cfg.ki > 0.0f) {
+                    z->pid_state.integral -= extra / z->pid_cfg.ki;
+                    if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
+                }
+            }
+            if (adapt_on) ad[i].reseeded = false;
             float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL);
 
             if (adapt_on && (cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, ad[i].clamp);
+            if (adapt_on && (cfg.adapt.flags & SFE_AD_COLD_CAP) && ad[i].k_est <= 0.0f) {
+                duty = fminf(duty, cfg.adapt.cold_cap);
+                if (duty > out->adapt_cold_max_duty) out->adapt_cold_max_duty = duty;
+            }
+            if (adapt_on && ad[i].jump_pending) {
+                float j = fabsf(duty - ad[i].jump_prev_duty);
+                if (j > out->adapt_max_reseed_jump) out->adapt_max_reseed_jump = j;
+                ad[i].jump_pending = false;
+            }
             if (adapt_on && ad[i].kick_on) duty = cfg.adapt.kick_duty;
             z->duty = duty;
             duty_out[i] = duty;
@@ -672,8 +707,21 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&sim, &pcfg, i));
             float rate_c_per_min = fabsf(q - last_reading[i]) / dt_s * 60.0f;
             if (rate_c_per_min > out->max_rate_c_per_min) out->max_rate_c_per_min = rate_c_per_min;
+            // S8 as SaftyFW runs it: whole 60 s windows, net rise only, two consecutive over-limit windows trip.
+            if (t == 0) { s8_start[i] = q; s8_el[i] = 0.0f; s8_streak[i] = 0; }
+            else {
+                s8_el[i] += dt_s;
+                if (s8_el[i] >= 60.0f) {
+                    float w = (q - s8_start[i]) / (s8_el[i] / 60.0f);
+                    if (w > out->s8_window_max_c_per_min) out->s8_window_max_c_per_min = w;
+                    if (w > SFE_S8_LIMIT_C_PER_MIN) { if (++s8_streak[i] >= 2) { out->s8_trips++; s8_streak[i] = 0; } }
+                    else s8_streak[i] = 0;
+                    s8_start[i] = q; s8_el[i] = 0.0f;
+                }
+            }
             last_reading[i] = q;
             float err = q - sp;
+            if (err < -10.0f) { if (duty_out[i] >= 0.98f) lag_pow_s[i] += dt_s; else lag_gain_s[i] += dt_s; }
             if (q > out->max_reading_c[i] || t == 0) out->max_reading_c[i] = q;
             if (err > out->max_over_setpoint_c) out->max_over_setpoint_c = err;
             if (-err > out->max_under_setpoint_c) out->max_under_setpoint_c = -err;
@@ -765,7 +813,11 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         out->ramp_rms_c[i] = (ramp_n > 0) ? (float)sqrt(ramp_sumsq[i] / (double)ramp_n) : 0.0f;
     }
     for (int i = 0; i < NZ; i++) out->final_smoothed_err_c[i] = ema_err[i];
-    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = ad[i].k_est; out->adapt_kp_final[i] = ad[i].kp; }
+    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = ad[i].k_est; out->adapt_kp_final[i] = ad[i].kp; out->adapt_ti_final[i] = ad[i].ti; }
+    for (int i = 0; i < NZ; i++) {
+        if (lag_gain_s[i] / 60.0f > out->gain_lag_min) out->gain_lag_min = lag_gain_s[i] / 60.0f;
+        if (lag_pow_s[i] / 60.0f > out->power_lag_min) out->power_lag_min = lag_pow_s[i] / 60.0f;
+    }
     out->plant_substep_capped = sim.substep_capped;
     g_cur = NULL;
     return true;
