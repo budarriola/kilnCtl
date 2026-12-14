@@ -3,8 +3,8 @@
 // No FreeRTOS, no I/O, no globals, no allocation. WP1a part: the sec 4 constants, the offset
 // sensitivity mapping, the cone state table, bend, and the monotone clamp across a set's adjacent
 // cones. WP1b part: forecast (sec 4.4), forecast-closest cone set (3.4), inference (4.3), half_in and
-// down_in. WP2a part: refusals (4.2), the hold solve (4.4) and the dwell_min diff check (4.5). Trims,
-// learning and hot start arrive in later work packages.
+// down_in. WP2a part: refusals (4.2), the hold solve (4.4) and the dwell_min diff check (4.5). Trims (WP2c):
+// witness_trim.h; learning and hot start: witness_learn.h, witness_hotstart.h.
 #ifndef WITNESS_CONE_H
 #define WITNESS_CONE_H
 
