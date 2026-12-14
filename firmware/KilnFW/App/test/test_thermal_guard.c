@@ -1495,7 +1495,7 @@ void run_test_thermal_guard(void)
                          "trip landed at %.0fs -- expected within a couple ticks of the derived floor (%.1fs), "
                          "not at the original 60s window",
                          (double)trip_s, (double)DERIVED_FLOOR_S);
-                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 20.0f, detail);
+                TEST_CHECK(trip_s >= DERIVED_FLOOR_S - 15.0f && trip_s <= DERIVED_FLOOR_S + 15.0f, detail);
             }
         }
     }
