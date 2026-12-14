@@ -1,7 +1,7 @@
 # Witness cones on the web dashboard: plan
 
 Status 2026-12-13: **plan only, nothing built.** Owner decisions are in sec 11 (not to be re-opened);
-one open question (Q1). Code claims checked against origin/dev `c15540689`. Paths are under
+no open questions (Q1 decided as (a)). Code claims checked against origin/dev `c15540689`. Paths are under
 `firmware/KilnFW/App/` unless they start with `tools/`, `docs/` or `firmware/SaftyFW/`.
 
 Owner request, paraphrased:
@@ -933,13 +933,14 @@ alone; a declined big step still applies the hold change (4.4, 7.1). 10. Per-zon
 in the forked profile (4.8). 11. Saved profiles keep trims, read-only with Clear trims (4.8, 6).
 12. Trim bounds 10 C / 25 C / ceiling less 10 C / no positive trim at duty 0.85 (4.8). 13. Orton
 cone states (3.2). 14. Hot start re-anchors on the next observation; caps from the origin (3.6).
+15. Stale saved trims: option (a) below (decided 2026-12-13).
 
-Open:
+Former open question, now decided as decision 15:
 
 **Q1. Saved trims that no longer validate.** An edit that moves the peak leaves `trim_seg` on a
 non-peak segment; a later zone change (ceiling lowered, zone made monitor-only) makes stored trims
 fail HARD. Either would lock the profile out of saving or starting.
-- (a) **Recommended:** an edit that moves the peak clears the trims ("Cone trims cleared because the
+- (a) **Chosen:** an edit that moves the peak clears the trims ("Cone trims cleared because the
   peak changed"); at start, trims that no longer validate are not applied for that firing (0), named
   in the start answer and on the live-edit page; the saved profile is unchanged. Dropping a trim
   returns to the plain schedule, which is valid, so nothing is ever blocked.

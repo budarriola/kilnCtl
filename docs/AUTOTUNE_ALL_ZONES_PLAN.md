@@ -581,16 +581,20 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 6. **If S4 shows only a time or reach-temperature win,** proceed, provided no firing metric is worse
    than ISO beyond the seed spread.
 
-## 12. Open owner questions
+7. **Checkpoint.** At 75% of the way to `T_test` (editable). The hold length is not fixed: the
+   checkpoint hold starts when the ramp reaches `T_cp`; the firmware detects the turning point, the
+   moment the reading stops moving the way the ramp drove it and starts moving back (overshoot peak,
+   confirmed by a least-squares slope of the opposite sign beyond 3 sigma of the measured noise; if the
+   approach has no overshoot, the moment the fitted hold duty starts settling). From that turning point
+   it measures for a time derived from this kiln's own response: long enough for the fitted duty decay
+   `u(t) = u_inf + B e^(-t/tau_u)` to converge (u_inf stable within 2% across two successive fits),
+   expressed as a multiple of the time from ramp end to the turning point and of the fitted `tau_u`,
+   bounded 15-60 min. The run-time estimate uses the upper bound until the turning point is seen.
+8. **`T_test` out of reach or over the cap at the checkpoint.** Continue automatically to a lowered
+   `T_test` (highest temperature where every zone's predicted hold duty is at most 0.85 and the run fits
+   the cap), flagged, when it is at least `T_cp + 50 C`; otherwise stop at the checkpoint and offer the
+   flagged checkpoint result.
+9. **Warm-up ramp cap from k'.** The warm-up ramp is min(150 C/h, slowest tuned zone's max_ramp, 80% of
+   the k'-predicted rate at 0.9 duty), so a slow kiln never runs the ramp lock at full duty.
 
-1. **Checkpoint defaults.** Recommendation: f = 0.75 of the way to `T_test`, hold 30-45 min, editable
-   in the start card. It costs 0.5-0.75 h of the 16 h cap and buys the gain switch, the reachability
-   check and the hold prediction.
-2. **When the checkpoint predicts `T_test` is out of reach or over the cap.** Recommendation: continue
-   automatically to a lowered `T_test` (the highest temperature where every zone's predicted hold duty
-   is at most 0.85 and the run fits the cap), flagged, when that is at least `T_cp + 50 C`; otherwise
-   stop at the checkpoint and offer the flagged checkpoint result. The alternative, always stopping,
-   costs the user a full cooldown and restart.
-3. **Ramp cap from k'.** Recommendation: the bring-up ramp is also capped at the rate the kiln can hold
-   with margin (80% of the k'-predicted rate at 0.9 duty), so a slow kiln never runs the ramp lock at
-   full duty. This tightens owner decision 2 only on kilns that cannot hold 150 C/h.
+No owner questions are open.
