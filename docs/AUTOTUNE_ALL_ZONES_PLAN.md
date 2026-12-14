@@ -312,8 +312,10 @@ tiny. The size sweep (S1 generator, S4 gate) proves this over the whole range.
 1. **Bring-up, through the normal firing machinery.** A built-in, RAM-only profile runs in the profile
    executor on every tuned zone. Ramp lock, thermal guards, the load cap, the mode gate and max_ramp
    apply unchanged. adaptive_tune learning is suppressed for this run. Zones with accepted gains run
-   them; zones never tuned run bootstrap PI, RAM-only: Kp = 1/(0.1 (max_temp - 20)) per C, Ti = 1 h,
-   Kd = 0 (S3 verifies it stays inside the 25 C band). The schedule:
+   them; zones never tuned run bootstrap PI, RAM-only, Ti = 1 h, Kd = 0, with `pid_range_c` widened to
+   10 x (max_temp - 20) and Kp = 1/(0.04 (max_temp - 20)) per C (0.0195 on 1300 C; section 10, found by S3: the
+   first-written Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles, because the duty at the range
+   edge is below the hold duty and pid.c clears the integral outside the range). E3 implements this. The schedule:
    - **Candle.** 80 C/h to 120 C, then hold 60 min. Skipped when every tuned zone is above 120 C.
    - **Ramp** at `min(150 C/h, every tuned zone's max_ramp)`, and the achievable rate from k' with
      margin if the owner agrees (section 12, Q3). No slow-down at 573 C.
@@ -636,29 +638,40 @@ hook (`cp.t_cp_c`; when the MEAN reading first reaches it, the zone set is repla
 (`profile_executor_internal.h`), `zone_feedforward()`, `zone_taper_climb_rate()`, `pid_update_terms()`. Metrics
 are on the quantised readings: reached peak and time to peak (smoothed 300 s reading within 2 C), ramp max err
 and RMS, entry overshoot per hold, zone spread on ramp and hold, settle to 2 C, relay cycles, energy, max rate,
-FF infeasible ticks and which FF path ran, `firing_score` sub-scores. The big presets' raw reading ripples
-+-25 C at high duty (54 s element pole, bias 0.83, 60 s PWM window), so peak and bound checks use the smoothed
-reading and raw numbers carry that ripple for every arm equally.
+FF infeasible ticks and which FF path ran, `firing_score` sub-scores. A smoothed (300 s) reading is used for the peak test and the bound checks. Raw swing is a controller effect,
+not plant ripple: a PID range narrower than the error the hold duty needs clears the integral and limit-cycles.
 - **Sweep reproduction.** `sfe_cfg_sweep_compat()` (no taper, no 3b, no re-seed) reproduces three
   `sim_wide_temp_sweep` scenarios (BASELINE 60 C, the 90 C infeasible extrapolation, the 110 C power_scale 5
   radiative run): ticks, per-zone ramp_max_err, dwell_offset, low_T_overshoot, ff_hold, max rate, infeasible tick
   count and first tick all equal the sweep exe's printed values (2 decimals).
 - **FF path.** Measured diagonal: coupled matrix on every tick, hold duty equals an independent 3x3 solve (2e-4);
   diagonal not persisted: `MIXED_PROVENANCE`, duty `(T-Tamb)/K`; one zone: `NO_NEIGHBORS`, 1x1.
-- **Checkpoint switch** (one-node plant, K 1200 C, tau 1500 s, hand-computed SIMC gains): fires on the first
-  tick the reading reaches T_cp, identical to the bootstrap run before it, FF hold `(T-20)/1200` and climb
-  `rate tau/K = 0.052083` after it, post-switch tracking RMS 4.8 C vs 14.7 C on bootstrap.
+- **Checkpoint switch** (one-node plant, K 1200 C, tau 1500 s, hand-computed SIMC gains): two triggers,
+  `SFE_CP_ON_REACH` (mean reading reaches T_cp) and `SFE_CP_END_OF_HOLD` (end of the checkpoint hold segment: the
+  plan's real timing, the callback gets the whole run trace with `hold_begin` marking the hold, so S2a's fit can
+  run on it). Identical to the bootstrap run before the switch; FF hold `(T-20)/1200` and climb
+  `rate tau/K = 0.052083` after it; post-switch tracking RMS 4.8 C vs 14.7 C. Zones are re-seeded through the
+  firmware's `seed_bumpless_with_ff()`.
+- **Firmware paths proven live:** the taper, the Phase-3b correction and the neighbour-set re-seed each have a
+  counter in the result and an A/B test; the ramp lock zeroes the FF climb on locked ticks (0 such zone-ticks).
+  Ramp lock defaults to 25 C. **Limitation:** auto-stretch and the arrival-gated hold (on by default in the
+  firmware, `ramp_assist_cfg.c`) are not modelled, so lock and total times are freeze-only upper bounds.
 - **Bootstrap PI** on the M1 bring-up to T_cp = 834 C (candle, 150 C/h, 45 min hold), ramp lock 25 C, on
-  `big_uncoupled`, `big_coupling_medium`, `big_dead_time_x2` (`KILN_SIM_FULL` adds six more): finishes in 10.5 h
-  with 2.8-3.0 h of ramp lock, no run-away (smoothed overshoot <= 12 C, raw <= 19 C over T_cp), 20 C/min max
-  rate, within 14 C of T_cp at the end. **The 25 C band is NOT kept by the gains:** smoothed lag peaks at
-  31-32 C (raw 47 C) because Kp is 0.0078 per C and Ti 1 h; only the ramp lock holds it. Bootstrap alone does
-  not reach a 1000 C peak within a 90 min dwell (21 C short), so the checkpoint switch is not optional.
-- **S4 wiring.** Build one `sfe_cfg_t` per arm; for the checkpoint set `cp.t_cp_c` and either `cp.after` (a
-  precomputed set) or `cp.cb`, which gets the T_cp reading and can use a trace collected by `trace` to run the
-  S2a checkpoint fit and return gains plus FF model. Score with `r.ramp_rms_c`, `final_entry_overshoot_c`,
-  `ramp_spread_max_c`/`hold_spread_max_c`, `relay_cycles`, `reached_peak`; the sweep scenarios are the
-  falsifiability anchor.
+  `big_uncoupled`, `big_dead_time_x2`, `big_top_loss_x1p5`, `big_uneven_power70` (the last three asymmetric;
+  `KILN_SIM_FULL` adds `big_coupling_medium`, `big_rad60`, `big_load_3x`, `big_coupling_vstrong`,
+  `big_underpowered_top`, all green). The plan's gains (25 C range, Kp 0.0078) limit-cycle: 44 C p-p at the
+  hold, 17% of ticks out of band, 38 C lag. Measured fixes (lag / overshoot / hold p-p):
+  (a) wide range only 25 / 27 (32 on rad60, load_3x) / 12-16 C (integral windup);
+  (b) re-seed on range re-entry: same as (a) where the error never leaves the range, -23 C short and 28 C lag on
+  `big_uneven_power70`; (c) Kp 1/25 with the 25 C range: lag <= 25 C but 33-48 C p-p; (e) (a) + Kp 1/25: 37-52 C p-p;
+  **(d) chosen: (a) + Kp = 1/(0.04 span): lag <= 14, overshoot <= 15 (16.5 FULL), p-p <= 7 C, ends within 15 C of
+  T_cp, no ramp lock needed, 7.8 h, max rate 14 C/min.** Bootstrap alone is not meant to hold a hot peak: the
+  checkpoint switch takes over.
+- **S4 wiring.** Build one `sfe_cfg_t` per arm. For the checkpoint use `SFE_CP_END_OF_HOLD` with `hold_seg` = the
+  checkpoint segment and a `cb` that runs the S2a checkpoint fit on `info->trace` (the fit happens at the END of
+  the checkpoint hold, as in 2.1) and writes gains and the FF model into `zones[]`; `cp.after` takes a
+  precomputed set. Score with `ramp_rms_c`, `final_entry_overshoot_c`, `ramp_spread_max_c`/`hold_spread_max_c`,
+  `relay_cycles`, `reached_peak`; the sweep scenarios are the falsifiability anchor.
 
 ### 7.4 Decision gate (S4: `test/sim_autotune_ab.c`, run and check scripts)
 
@@ -688,6 +701,13 @@ reading and raw numbers carry that ripple for every arm equally.
   A0a's slow-kiln stop never fires on small or medium kilns (20 seeds each).
 - **Owner's claim, reported** for ISO on every big preset: whether steps settle, whether each zone alone
   reaches `T_test`, whether single-zone target/relay at `T_test` is refused, and how the config fires.
+- **Asymmetric coupled presets required.** The gate runs on asymmetric coupled presets (unequal zone power, loss
+  or dead time: `big_uneven_power70`, `big_top_loss_x1p5`, `big_dead_time_x2`, `big_underpowered_top`). On
+  symmetric presets every zone behaves identically and coupling is invisible (`big_uncoupled` and
+  `big_coupling_medium` give bit-identical S3 runs). S4 asserts that a coupled and an uncoupled asymmetric preset
+  give different results, so a gate that cannot see coupling fails.
+- **Guards.** S4 links the real `thermal_guard.c` (guards 1, 2, 4) into the evaluator run and asserts no trip;
+  S3's rate and overshoot bounds are proxies only.
 - **Falsifiability.** Negative control on `big_uncoupled` with equal power: M1 within s of ORACLE, and
   the own-loop and common-mode oracles agree within s; a "win" there voids the gate. Unequal dead
   times: reported, no guard trip.
@@ -780,6 +800,10 @@ files, sequential), C1 land, C2, S1 ground truth, S2a, S2b, S3, S4, C3, E1-E9.
 - M1 runs with one tuned zone, so the slow-kiln stop always has somewhere to send the user.
 - Identification constants are scaled to the measured kiln (section 1.3); the size class is reported,
   never asked.
+- Bootstrap PI for never-tuned zones (S3, 2026-12-14): Ti 1 h, Kd 0, `pid_range_c` = 10 x (max_temp - 20) and
+  Kp = 1/(0.04 (max_temp - 20)). The earlier Kp = 1/(0.1 (max_temp - 20)) with the 25 C range limit-cycles
+  (pid.c clears the integral outside the range); three alternatives were measured (section 7.3) and this one is
+  the only one without a limit cycle on every preset.
 
 ## 11. Owner decisions 2026-12-13
 

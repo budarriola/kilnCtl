@@ -13,6 +13,7 @@
 #include "sim_firing_eval.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "profile_executor_internal.h"
@@ -79,6 +80,7 @@ void sfe_cfg_default(sfe_cfg_t *cfg)
     cfg->use_taper = true;
     cfg->use_phase3b = true;
     cfg->seed_on_membership = true;
+    cfg->ramp_lock_band_c = PROFILE_EXECUTOR_RAMP_LOCK_BAND_C; // firmware default; auto-stretch is NOT modelled (see header)
     cfg->score_dead_time_s = 120.0f;
     cfg->score_tau_s = 600.0f;
     for (int i = 0; i < SFE_MAX_ZONES; i++) {
@@ -92,6 +94,7 @@ void sfe_cfg_sweep_compat(sfe_cfg_t *cfg)
     cfg->use_taper = false;
     cfg->use_phase3b = false;
     cfg->seed_on_membership = false;
+    cfg->ramp_lock_band_c = 0.0f; // the sweep has no ramp lock
 }
 
 void sfe_profile_standard(sfe_cfg_t *cfg, float peak_c)
@@ -101,12 +104,24 @@ void sfe_profile_standard(sfe_cfg_t *cfg, float peak_c)
     cfg->seg[1] = (sfe_seg_t){ .rate_c_per_hr = 300.0f, .target_c = peak_c, .hold_s = 900.0f };
 }
 
-void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out)
+void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *out)
 {
     memset(out, 0, sizeof(*out));
-    float kp = 1.0f / (0.1f * (max_temp_c - 20.0f));
+    float span = max_temp_c - 20.0f;
+    if (!(span > 1.0f)) span = 1.0f; // no divide by zero on a degenerate max temperature
+    float kp = 1.0f / (0.1f * span);
+    float range = PID_FUNCTIONAL_RANGE_C;
+    if (v == SFE_BOOT_HIGH_KP) kp = 1.0f / PID_FUNCTIONAL_RANGE_C; // full duty at the range edge
+    if (v == SFE_BOOT_WIDE_KP50) kp = 1.0f / (0.04f * span);  // 0.0195 per C on 1300 C: full duty at a 51 C error
+    if (v == SFE_BOOT_WIDE_KP25) kp = 1.0f / 25.0f;
+    if (v == SFE_BOOT_WIDE_RANGE || v == SFE_BOOT_WIDE_KP50 || v == SFE_BOOT_WIDE_KP25) range = 10.0f * span;          // integral never cleared by the range gate
     out->pid = (pid_cfg_t){ .kp = kp, .ki = kp / 3600.0f, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f,
-                            .pid_range_c = PID_FUNCTIONAL_RANGE_C };
+                            .pid_range_c = range };
+}
+
+void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out)
+{
+    sfe_bootstrap_zone_ex(max_temp_c, SFE_BOOT_DEFAULT, out);
 }
 
 // ---- the run -----------------------------------------------------------------------------------------------
@@ -129,8 +144,27 @@ static void apply_zone_to_runtime(zone_runtime_t *z, const sfe_zone_t *cz)
     z->ff_dead_time_s = cz->ff_enabled ? cz->ff_dead_time_s : 0.0f;
 }
 
+// Applies the checkpoint switch: second gain set, then the callback, then every zone's runtime state and a
+// bumpless re-seed through the firmware's own seed_bumpless_with_ff() at the zone's last duty.
+static void cp_apply(sfe_cfg_t *cfg, sfe_result_t *out, int nz, float wall_s, float sp, const float *reading,
+                     const sfe_trace_view_t *view)
+{
+    out->cp_triggered = true;
+    out->cp_time_s = wall_s;
+    sfe_cp_info_t info = { .t_s = wall_s, .setpoint_c = sp, .zone_count = nz, .trace = *view };
+    for (int i = 0; i < nz; i++) { info.reading_c[i] = reading[i]; out->cp_reading_c[i] = reading[i]; }
+    if (cfg->cp.have_after) memcpy(cfg->zone, cfg->cp.after, sizeof(cfg->zone));
+    if (cfg->cp.cb) cfg->cp.cb(cfg->cp.ctx, &info, cfg->zone);
+    for (int i = 0; i < nz; i++) {
+        zone_runtime_t *z = &s_exec.zones[i];
+        apply_zone_to_runtime(z, &cfg->zone[i]);
+        seed_bumpless_with_ff(z, (uint8_t)i, z->duty);
+    }
+}
+
 bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 {
+    if (g_cur != NULL) return false; // not re-entrant
     memset(out, 0, sizeof(*out));
     out->first_infeasible_tick = -1;
     out->time_to_peak_s = -1.0f;
@@ -204,8 +238,8 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     }
     // zones past NZ stay inactive: they never qualify as FF neighbours.
 
-    float last_reading[SFE_MAX_ZONES], prev_duty_relay[SFE_MAX_ZONES];
-    for (int i = 0; i < SFE_MAX_ZONES; i++) { last_reading[i] = ambient_c; prev_duty_relay[i] = 0.0f; }
+    float last_reading[SFE_MAX_ZONES];
+    for (int i = 0; i < SFE_MAX_ZONES; i++) last_reading[i] = ambient_c;
     bool prev_cmd[SFE_MAX_ZONES] = { false, false, false };
     bool relay_state[SFE_MAX_ZONES] = { false, false, false };
     float duty_out[SFE_MAX_ZONES] = { 0, 0, 0 };
@@ -214,8 +248,6 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     // ---- metrics state ----
     double ramp_sumsq[SFE_MAX_ZONES] = { 0 };
     long ramp_n = 0;
-    float prev_reading_for_rate[SFE_MAX_ZONES];
-    for (int i = 0; i < SFE_MAX_ZONES; i++) prev_reading_for_rate[i] = ambient_c;
     int cur_phase = -1;
     float hold_start_s = 0.0f, hold_len_s = 0.0f;
     float hold_entry_max[SFE_MAX_ZONES] = { 0 };
@@ -229,6 +261,27 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     firing_score_seg_t fseg[SFE_MAX_ZONES];
     bool captured[SFE_MAX_ZONES] = { false, false, false };
     bool fseg_open = false;
+
+    // whole-run trace for the checkpoint callback (and so a hold-end fit has the data)
+    const size_t tr_cap = (size_t)max_ticks + 2;
+    float *tr_t = (float *)malloc(tr_cap * sizeof(float));
+    float *tr_sp = (float *)malloc(tr_cap * sizeof(float));
+    float *tr_rd[SFE_MAX_ZONES], *tr_du[SFE_MAX_ZONES];
+    bool tr_ok = (tr_t != NULL && tr_sp != NULL);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) {
+        tr_rd[i] = (float *)malloc(tr_cap * sizeof(float));
+        tr_du[i] = (float *)malloc(tr_cap * sizeof(float));
+        if (tr_rd[i] == NULL || tr_du[i] == NULL) tr_ok = false;
+    }
+    bool locked_prev = false;
+    bool was_out[SFE_MAX_ZONES] = { false, false, false };
+    long cp_hold_begin = -1;
+    if (!tr_ok) {
+        free(tr_t); free(tr_sp);
+        for (int i = 0; i < SFE_MAX_ZONES; i++) { free(tr_rd[i]); free(tr_du[i]); }
+        g_cur = NULL;
+        return false;
+    }
 
     long t = 0;
     for (; ; t++) {
@@ -254,7 +307,15 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                 }
                 out->settle_s = hold_any_out ? (outside_at_end ? -1.0f : (last_out_s - hold_start_s) + dt_s) : 0.0f;
             }
+            if (cfg.cp.enabled && !cp_done && cfg.cp.trigger == SFE_CP_END_OF_HOLD && cur_phase >= 0 &&
+                !ph[cur_phase].ramp && ph[cur_phase].seg == cfg.cp.hold_seg) {
+                cp_done = true;
+                sfe_trace_view_t view = { .n = t, .t_s = tr_t, .setpoint_c = tr_sp, .hold_begin = cp_hold_begin };
+                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = tr_rd[i]; view.duty[i] = tr_du[i]; }
+                cp_apply(&cfg, out, NZ, (float)t * dt_s, s_exec.target_c, last_reading, &view);
+            }
             cur_phase = p;
+            if (!P->ramp && P->seg == cfg.cp.hold_seg) cp_hold_begin = t;
             s_exec.segment_index = (uint8_t)p;
             s_exec.profile.segments[p].target_c = P->target;
             for (int i = 0; i < NZ; i++) {
@@ -272,7 +333,8 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         }
 
         float sp = in_ramp ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
-        float rate_now = in_ramp ? P->rate_c_per_s : 0.0f;
+        // The firmware zeroes the FF rate on every tick the ramp lock holds the schedule (profile_executor.c).
+        float rate_now = (in_ramp && !locked_prev) ? P->rate_c_per_s : 0.0f;
         s_exec.target_c = sp;
         s_exec.target_rate_c_per_s = rate_now;
         s_exec.dwelling = !in_ramp;
@@ -293,6 +355,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             float ff_rate = rate_now;
             if (cfg.use_taper && !s_exec.dwelling && ff_rate != 0.0f) {
                 ff_rate = zone_taper_climb_rate(z, (uint8_t)i, sp, ff_rate, P->target);
+                if (ff_rate != rate_now) out->taper_ticks++;
             }
             float ff_hold = 0.0f;
             float u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
@@ -305,7 +368,19 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             out->ff_hold_reason[i] = z->ff_hold_reason;
             out->last_ff_hold[i] = ff_hold;
             out->last_ff_climb[i] = z->duty_breakdown.ff_climb;
+            if (fabsf(z->duty_breakdown.coupling_correction) > 0.0f) out->phase3b_ticks++;
+            if (locked_prev && fabsf(z->duty_breakdown.ff_climb) > 0.0f) out->locked_ff_climb_ticks++;
+            {
+                bool out_now = fabsf(sp - z->actual_c) > z->pid_cfg.pid_range_c;
+                if (cfg.reseed_on_range_reentry && was_out[i] && !out_now) {
+                    seed_bumpless_with_ff(z, (uint8_t)i, z->duty);
+                    out->range_reseeds++;
+                    u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
+                }
+                was_out[i] = out_now;
+            }
             if (cfg.seed_on_membership && z->ff_membership_changed) {
+                out->membership_reseeds++;
                 pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff, ff_hold);
             }
             float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL);
@@ -333,7 +408,6 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&sim, &pcfg, i));
             float rate_c_per_min = fabsf(q - last_reading[i]) / dt_s * 60.0f;
             if (rate_c_per_min > out->max_rate_c_per_min) out->max_rate_c_per_min = rate_c_per_min;
-            prev_reading_for_rate[i] = last_reading[i];
             last_reading[i] = q;
             float err = q - sp;
             if (q > out->max_reading_c[i] || t == 0) out->max_reading_c[i] = q;
@@ -371,32 +445,24 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         }
         if (all_at_peak && !out->reached_peak) { out->reached_peak = true; out->time_to_peak_s = wall_s; }
 
-        // Checkpoint gain switch: the first tick the mean reading reaches T_cp.
-        if (cfg.cp.enabled && !cp_done) {
+        // Trace of the run so far (appended before the checkpoint check so the hook sees this tick too).
+        tr_t[t] = wall_s; tr_sp[t] = sp;
+        for (int i = 0; i < SFE_MAX_ZONES; i++) { tr_rd[i][t] = (i < NZ) ? last_reading[i] : 0.0f; tr_du[i][t] = (i < NZ) ? duty_out[i] : 0.0f; }
+
+        // Checkpoint gain switch, SFE_CP_ON_REACH: the first tick the mean reading reaches T_cp.
+        if (cfg.cp.enabled && !cp_done && cfg.cp.trigger == SFE_CP_ON_REACH) {
             float mean = 0.0f;
             for (int i = 0; i < NZ; i++) mean += last_reading[i];
             mean /= (float)NZ;
             if (mean >= cfg.cp.t_cp_c) {
                 cp_done = true;
-                out->cp_triggered = true;
-                out->cp_time_s = wall_s;
-                sfe_cp_info_t info = { .t_s = wall_s, .setpoint_c = sp, .zone_count = NZ };
-                for (int i = 0; i < NZ; i++) { info.reading_c[i] = last_reading[i]; out->cp_reading_c[i] = last_reading[i]; }
-                if (cfg.cp.have_after) memcpy(cfg.zone, cfg.cp.after, sizeof(cfg.zone));
-                if (cfg.cp.cb) cfg.cp.cb(cfg.cp.ctx, &info, cfg.zone);
-                for (int i = 0; i < NZ; i++) {
-                    zone_runtime_t *z = &s_exec.zones[i];
-                    apply_zone_to_runtime(z, &cfg.zone[i]);
-                    // bumpless: the next pid_update_terms reproduces the duty the zone was at, with the new FF
-                    float ff_hold_n = 0.0f;
-                    float u_ff_n = zone_feedforward(z, (uint8_t)i, sp, rate_now, &ff_hold_n);
-                    pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff_n, ff_hold_n);
-                }
+                sfe_trace_view_t view = { .n = t + 1, .t_s = tr_t, .setpoint_c = tr_sp, .hold_begin = -1 };
+                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = tr_rd[i]; view.duty[i] = tr_du[i]; }
+                cp_apply(&cfg, out, NZ, wall_s, sp, last_reading, &view);
             }
         }
 
         if (cfg.trace) cfg.trace(cfg.trace_ctx, wall_s, sp_arr, last_reading, duty_out, relay_state);
-        (void)prev_duty_relay; (void)prev_reading_for_rate;
 
         // Ramp lock (profile_executor.c, ONE-SIDED): while any zone reads more than the band BELOW the setpoint,
         // the schedule does not advance this tick (the setpoint holds); dwells are never locked.
@@ -404,8 +470,11 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         if (in_ramp && cfg.ramp_lock_band_c > 0.0f) {
             for (int i = 0; i < NZ; i++) if ((sp - last_reading[i]) > cfg.ramp_lock_band_c) locked = true;
         }
+        locked_prev = locked;
         if (locked) out->ramp_lock_s += dt_s; else sched_ticks++;
     }
+    free(tr_t); free(tr_sp);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { free(tr_rd[i]); free(tr_du[i]); }
     out->ticks = t;
     out->total_s = (float)t * dt_s;
     out->timed_out = timed_out;

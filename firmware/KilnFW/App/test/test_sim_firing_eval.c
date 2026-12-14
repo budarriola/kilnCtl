@@ -183,6 +183,7 @@ static void test_ff_path_selection_and_provenance(void)
 #define TRACE_MAX 120000
 typedef struct {
     long n;
+    bool overflow;
     float sp[TRACE_MAX], rd[TRACE_MAX][3], rel[TRACE_MAX][3];
     float t[TRACE_MAX];
 } trace_t;
@@ -192,7 +193,7 @@ static void trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const 
                      const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
 {
     (void)ctx; (void)duty;
-    if (g_tr.n >= TRACE_MAX) return;
+    if (g_tr.n >= TRACE_MAX) { g_tr.overflow = true; return; }
     g_tr.t[g_tr.n] = t_s;
     g_tr.sp[g_tr.n] = sp[0];
     for (int i = 0; i < 3; i++) { g_tr.rd[g_tr.n][i] = rd[i]; g_tr.rel[g_tr.n][i] = relay[i] ? 1.0f : 0.0f; }
@@ -209,7 +210,7 @@ static void test_metrics_match_trace(void)
     memset(&g_tr, 0, sizeof(g_tr));
     sfe_result_t r;
     TEST_CHECK(sfe_run(&cfg, &r), "run");
-    TEST_CHECK(g_tr.n == r.ticks, "one trace row per tick");
+    TEST_CHECK(g_tr.n == r.ticks && !g_tr.overflow, "one trace row per tick");
     double sumsq[3] = { 0 }, energy = 0;
     long rn = 0;
     float over = -1e9f, spread = 0.0f;
@@ -321,7 +322,7 @@ static void test_checkpoint_gain_switch(void)
     TEST_CHECK(sw.cp_triggered, "checkpoint fired");
     TEST_CHECK(g_tr.n == base_tr.n, "same length");
     TEST_CHECK_NEAR(sw.cp_time_s, g_tr.t[first_cp], 1e-3, "fired on the first tick the reading reached T_cp");
-    TEST_CHECK(sw.cp_reading_c[0] >= 300.0f && sw.cp_reading_c[0] < 300.05f, "reading at the switch is T_cp to within one tick");
+    TEST_CHECK(sw.cp_reading_c[0] >= 300.0f && sw.cp_reading_c[0] < 301.0f, "reading at the switch is T_cp to within one tick (plant slews up to 0.8 C/s)");
     bool same_before = true;
     for (long k = 0; k < first_cp; k++) if (g_tr.rd[k][0] != base_tr.rd[k][0]) same_before = false;
     TEST_CHECK(same_before, "identical to the bootstrap run until the switch (no leakage before T_cp)");
@@ -348,72 +349,255 @@ static void test_checkpoint_gain_switch(void)
     g_cb_calls = 0;
     TEST_CHECK(sfe_run(&cfg, &swcb), "callback run");
     TEST_CHECK(g_cb_calls == 1, "callback fired exactly once");
-    TEST_CHECK(g_cb_reading >= 300.0f && g_cb_reading < 300.05f, "callback saw the T_cp reading");
+    TEST_CHECK(g_cb_reading >= 300.0f && g_cb_reading < 301.0f, "callback saw the T_cp reading");
     TEST_CHECK(swcb.ramp_rms_c[0] == sw.ramp_rms_c[0] && swcb.last_ff_climb[0] == sw.last_ff_climb[0],
                "callback path equals the second-gain-set path");
     TEST_CHECK(cfg.zone[0].ff_enabled == false, "the caller's cfg is not modified by the run");
 }
 
-// ---- bootstrap PI --------------------------------------------------------------------------------------------
-// What the plan asks (sec 2.1): zones that were never tuned run bootstrap PI "through the normal firing machinery
-// ... Ramp lock, thermal guards, the load cap ... apply unchanged", with "Kd = 0 (S3 verifies it stays inside the
-// 25 C band)"; the bootstrap gains only carry the run up to the checkpoint T_cp = T_amb + 0.75 (T_test - T_amb)
-// (834 C on the 1300 C kiln), where gains from the checkpoint model take over. "Safely" is therefore checked on
-// the M1 bring-up schedule up to T_cp (candle 80 C/h to 120 C, 60 min, 150 C/h to 834 C, 45 min checkpoint hold)
-// with the ramp lock engaged at PROFILE_EXECUTOR_RAMP_LOCK_BAND_C (25 C):
-//   - no run-away: smoothed (300 s) error above the setpoint <= 25 C (the band, upward) and no raw reading more
-//     than 25 C over T_cp;
-//   - the tick-to-tick rate stays below the S8 rate guard default (33.3 C/min), so that guard cannot trip;
-//   - the run finishes inside the 16 h cap and arrives within 20 C of T_cp (smoothed) by the end of the hold;
-//   - the lag is bounded: smoothed lag <= 40 C. MEASURED FINDING: the 25 C band itself is NOT kept on a smoothed
-//     basis (worst 31-32 C on these presets, ~46 C raw): Kp = 1/(0.1 span) is only 0.0078 per C (a 128 C error
-//     for full duty) and Ti = 1 h, so the ramp lock freezes the schedule for ~3 h instead (the "lock" figure
-//     printed below). The raw reading also ripples by +-25 C at high duty on the big presets (54 s element pole,
-//     sensor_bias 0.83, 60 s PWM window): a plant property, not the controller.
-// Thermal guards themselves are not linked; the bounds above are the proxies.
-typedef struct { const char *name; float peak; } boot_case_t;
-
-static void bootstrap_case(const char *name, float peak, bool full)
+// ---- checkpoint at the END of the checkpoint hold (plan sec 2.1: gains switch after the hold fit) -------------
+typedef struct { int calls; long n; long hold_begin; float t0, t_hold0; double mean_duty_last10min; float setpoint; } eoh_t;
+static eoh_t g_eoh;
+static void eoh_cb(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[SFE_MAX_ZONES])
 {
+    (void)ctx;
+    g_eoh.calls++;
+    g_eoh.n = info->trace.n;
+    g_eoh.hold_begin = info->trace.hold_begin;
+    g_eoh.setpoint = info->setpoint_c;
+    if (info->trace.hold_begin >= 0) {
+        g_eoh.t_hold0 = info->trace.t_s[info->trace.hold_begin];
+        double sum = 0; long c = 0;
+        for (long k = info->trace.n - 600; k < info->trace.n; k++) { sum += info->trace.duty[0][k]; c++; }
+        g_eoh.mean_duty_last10min = sum / (double)c;
+    }
+    simc_after(&zones[0]);
+}
+
+static void test_checkpoint_end_of_hold(void)
+{
+    TEST_SECTION("checkpoint trigger at the end of the checkpoint hold, with the hold trace");
+    sfe_cfg_t cfg;
+    onenode_cfg(&cfg, 300.0f, 1800.0f);          // 150 C/h to 300 C (6720 s), 30 min checkpoint hold
+    cfg.n_seg = 2;
+    cfg.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 400.0f, .hold_s = 600.0f };
+    cfg.cp.enabled = true;
+    cfg.cp.trigger = SFE_CP_END_OF_HOLD;
+    cfg.cp.hold_seg = 0;
+    cfg.cp.cb = eoh_cb;
+    memset(&g_eoh, 0, sizeof(g_eoh));
+    sfe_result_t r;
+    TEST_CHECK(sfe_run(&cfg, &r), "run");
+    TEST_CHECK(r.cp_triggered && g_eoh.calls == 1, "callback fired exactly once");
+    TEST_CHECK_NEAR(r.cp_time_s, 6720.0f + 1800.0f, 2.0, "fired at the end of the 30 min hold");
+    TEST_CHECK(g_eoh.n >= 8518 && g_eoh.n <= 8522, "the callback saw the trace up to the end of the hold");
+    TEST_CHECK_NEAR((float)g_eoh.hold_begin, 6720.0f, 2.0, "hold_begin marks where the checkpoint hold starts");
+    TEST_CHECK_NEAR(g_eoh.setpoint, 300.0f, 1e-3, "setpoint at the hold is T_cp");
+    // bootstrap PI is still climbing towards the hold duty (300-20)/1200 = 0.2333 within 5 hold-minutes of the ramp; the
+    // hold-trace mean duty is a real hold quantity, not zero or full
+    TEST_CHECK(g_eoh.mean_duty_last10min > 0.15 && g_eoh.mean_duty_last10min < 0.45, "hold trace carries the duty (0.15-0.45)");
+    TEST_CHECK_NEAR(r.last_ff_hold[0], (400.0f - 20.0f) / 1200.0f, 5e-3, "FF enabled by the switch (hold at the end ~ (T-20)/K)");
+}
+
+// ---- firmware paths are live: A/B and counters (a path that is silently off must fail here) -------------------
+static float k_cmp(float a, float b) { return fabsf(a - b); }
+static void test_firmware_paths_live(void)
+{
+    TEST_SECTION("taper, Phase-3b correction, membership re-seed and ramp-lock FF-zeroing are each live");
+    sfe_cfg_t cfg;
+    sweep_cfg(&cfg, 60.0f, 150.0f, 900.0f, 0.0f, 0.5f, 1.0f, true);
+    cfg.use_taper = true; cfg.use_phase3b = true; cfg.seed_on_membership = true;
+    sfe_result_t full;
+    TEST_CHECK(sfe_run(&cfg, &full), "firmware-fidelity run");
+
+    sfe_cfg_t c2 = cfg; c2.use_taper = false;
+    sfe_result_t nt;
+    TEST_CHECK(sfe_run(&c2, &nt), "no-taper run");
+    TEST_CHECK(full.taper_ticks > 0 && nt.taper_ticks == 0, "taper ran only when enabled");
+    float d = 0;
+    for (int z = 0; z < 3; z++) d += k_cmp(full.ramp_rms_c[z], nt.ramp_rms_c[z]) + k_cmp(full.final_entry_overshoot_c[z], nt.final_entry_overshoot_c[z]);
+    TEST_CHECK(d > 1e-3f, "the taper changes the result");
+
+    c2 = cfg; c2.use_phase3b = false;
+    sfe_result_t n3;
+    TEST_CHECK(sfe_run(&c2, &n3), "no-3b run");
+    TEST_CHECK(full.phase3b_ticks > 0 && n3.phase3b_ticks == 0, "Phase-3b correction ran only when enabled");
+    d = 0;
+    for (int z = 0; z < 3; z++) d += k_cmp(full.ramp_rms_c[z], n3.ramp_rms_c[z]) + k_cmp(full.final_entry_overshoot_c[z], n3.final_entry_overshoot_c[z]);
+    TEST_CHECK(d > 1e-3f, "Phase-3b changes the result");
+
+    c2 = cfg; c2.seed_on_membership = false;
+    sfe_result_t ns;
+    TEST_CHECK(sfe_run(&c2, &ns), "no-reseed run");
+    TEST_CHECK(full.membership_reseeds > 0 && ns.membership_reseeds == 0, "membership re-seed ran only when enabled");
+
+    // ramp lock zeroes the FF climb term: an under-modelled plant (FF K 3x too high, zero PID gains) falls behind
+    onenode_cfg(&cfg, 300.0f, 0.0f);
+    cfg.zone[0].pid.kp = 0.0f; cfg.zone[0].pid.ki = 0.0f;
+    cfg.zone[0].ff_enabled = true; cfg.zone[0].ff_k_dc = 3600.0f; cfg.zone[0].ff_tau_s = 1500.0f; cfg.zone[0].ff_dead_time_s = 30.0f;
+    cfg.ramp_lock_band_c = 25.0f;
+    sfe_result_t lk;
+    TEST_CHECK(sfe_run(&cfg, &lk), "ramp-lock run");
+    TEST_CHECK(lk.ramp_lock_s > 600.0f, "the ramp lock engaged");
+    TEST_CHECK(lk.locked_ff_climb_ticks == 0, "no FF climb on ramp-locked ticks (firmware zeroes target_rate)");
+}
+
+// ---- small guards ----------------------------------------------------------------------------------------------
+static bool g_nested_ran, g_nested_ok;
+static void nested_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                            const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    (void)t_s; (void)sp; (void)rd; (void)duty; (void)relay;
+    if (g_nested_ran) return;
+    g_nested_ran = true;
+    sfe_result_t inner;
+    g_nested_ok = sfe_run((const sfe_cfg_t *)ctx, &inner);
+}
+
+static void test_guards_and_defaults(void)
+{
+    TEST_SECTION("re-entry guard, degenerate bootstrap, firmware defaults");
+    sfe_cfg_t cfg;
+    onenode_cfg(&cfg, 60.0f, 0.0f);
+    cfg.trace = nested_trace_cb;
+    cfg.trace_ctx = &cfg;
+    g_nested_ran = false; g_nested_ok = true;
+    sfe_result_t r;
+    TEST_CHECK(sfe_run(&cfg, &r), "outer run ok");
+    TEST_CHECK(g_nested_ran && !g_nested_ok, "a nested sfe_run is refused (not re-entrant)");
+    sfe_zone_t z;
+    sfe_bootstrap_zone(20.0f, &z);
+    TEST_CHECK(isfinite(z.pid.kp) && z.pid.kp > 0.0f && isfinite(z.pid.ki), "bootstrap gains finite at max_temp = 20 C");
+    sfe_cfg_default(&cfg);
+    TEST_CHECK(cfg.ramp_lock_band_c == 25.0f, "ramp lock defaults to the firmware's 25 C");
+    sfe_cfg_sweep_compat(&cfg);
+    TEST_CHECK(cfg.ramp_lock_band_c == 0.0f, "sweep-compat turns it off");
+}
+
+// ---- bootstrap PI --------------------------------------------------------------------------------------------
+// Plan sec 2.1: zones that were never tuned run bootstrap PI (Kp = 1/(0.1 (Tmax-20)), Ti = 1 h) through the normal
+// firing machinery (ramp lock, guards, load cap apply) up to the checkpoint T_cp = T_amb + 0.75 (T_test - T_amb)
+// = 834 C on the 1300 C kiln, where gains from the checkpoint model take over. Checked here on the M1 bring-up
+// schedule up to T_cp (candle 80 C/h to 120 C, 60 min, 150 C/h to 834 C, 45 min checkpoint hold), ramp lock 25 C.
+//
+// FINDING (first S3 pass blamed "plant ripple"; that was wrong): with pid_range_c = 25 C and Kp = 0.0078 the duty at
+// the range edge is 0.195, BELOW the hold duty (0.5-0.8), and pid.c clears the integral outside the range (CL-04),
+// so the integral never builds: the loop limit-cycles (42 C peak-to-peak at the 834 C hold, 34% of ticks out of
+// band, -19 C mean offset). The same gains with a wide range show 2.4 C p-p and no offset. Three fixes were
+// measured (printed below); the plan adopts (d): a widened pid_range_c AND Kp = 1/(0.04 span).
+//
+// MEASURED on the default set (big_uncoupled, big_dead_time_x2, big_top_loss_x1p5, big_uneven_power70; the last two are
+// asymmetric), T_cp 834 C; lag = worst smoothed lag, over = worst smoothed overshoot, p-p = reading swing in the last
+// 30 min of the hold:
+//   plan (25 C range, Kp 0.0078)  lag 38 C, p-p 44 C, 17% of ticks out of band          -> limit cycle
+//   (a) wide range                lag <= 25 C, overshoot up to 27 C (integral windup: Ti 1 h vs a 5 h ramp at a P-only
+//                                 lag of 22 C; 32 C on rad60/load_3x), p-p 12-16 C
+//   (b) re-seed on re-entry       same as (a) wherever the error never leaves the range; 28 C lag and -23 C short on
+//                                 the uneven-power preset; p-p up to 30 C
+//   (c) Kp 1/25, range 25 C       lag <= 25 C, no windup, but p-p 33-48 C (too much gain for a 60 s window + delay)
+//   (e) wide range + Kp 1/25      p-p 37-52 C (same too-high-gain limit cycle)
+//   (d) wide range + Kp 1/(0.04 span) = 1/51 per C: lag <= 14 C, overshoot <= 15 C, p-p <= 7 C, end error <= 15 C.
+// (d) is chosen: the plan's two constants changed (range, Kp), nothing in pid.c or the executor. E3 implements it.
+//
+// "Safely" for the chosen bootstrap: smoothed lag inside the 25 C band, no run-away (smoothed overshoot <= 20 C, no raw
+// reading more than 20 C over T_cp), tick-to-tick rate below the S8 guard default (33.3 C/min), finishes inside the
+// 16 h cap, ends within 20 C of T_cp (smoothed), hold peak-to-peak <= 10 C. Thermal guards are not linked here (S4
+// links thermal_guard.c, plan sec 7.4).
+typedef struct {
+    float under_sm, over_sm, over_peak, rate, total_h, lock_h, end_err[SFE_MAX_ZONES], hold_pp, hold_out_frac, hold_mean_err;
+    bool ok, timed_out;
+    int nz;
+} boot_res_t;
+
+static boot_res_t bootstrap_run(const char *name, sfe_boot_variant_t v, float t_cp)
+{
+    boot_res_t b;
+    memset(&b, 0, sizeof(b));
     sfe_cfg_t cfg;
     sfe_cfg_default(&cfg);
     TEST_CHECK(sim_kiln_preset_by_name(name, &cfg.plant), "preset exists");
-    for (int i = 0; i < cfg.plant.zone_count; i++) sfe_bootstrap_zone(SIM_KILN_BIG_MAX_TEMP_C, &cfg.zone[i]);
-    cfg.ramp_lock_band_c = 25.0f;
+    for (int i = 0; i < cfg.plant.zone_count; i++) sfe_bootstrap_zone_ex(SIM_KILN_BIG_MAX_TEMP_C, v, &cfg.zone[i]);
+    cfg.reseed_on_range_reentry = (v == SFE_BOOT_RESEED);
     cfg.n_seg = 2;
     cfg.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
-    cfg.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = peak, .hold_s = 2700.0f };
+    cfg.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = t_cp, .hold_s = 2700.0f };
+    cfg.trace = trace_cb;
+    memset(&g_tr, 0, sizeof(g_tr));
     sfe_result_t r;
-    TEST_CHECK(sfe_run(&cfg, &r), "run");
-    float over_peak = -1e9f;
-    for (int i = 0; i < r.zone_count; i++) if (r.max_reading_c[i] - peak > over_peak) over_peak = r.max_reading_c[i] - peak;
-    printf("  %-22s peak %.0f: %s, total %.1f h (lock %.1f h), max below sp %.1f (smoothed %.1f) C, above sp %.1f (smoothed %.1f) C, above peak %.1f C, rate %.1f C/min, "
-           "ramp RMS %.1f C, end err %.1f C, cycles %u, %.0f kWh%s\n",
-           name, (double)peak, r.reached_peak ? "2C-reached" : "not 2C-reached", (double)(r.total_s / 3600.0f),
-           (double)(r.ramp_lock_s / 3600.0f), (double)r.max_under_setpoint_c, (double)r.max_under_smoothed_c, (double)r.max_over_setpoint_c, (double)r.max_over_smoothed_c, (double)over_peak,
-           (double)r.max_rate_c_per_min, (double)r.ramp_rms_c[0], (double)r.final_smoothed_err_c[0], r.relay_cycles, r.energy_kwh,
-           full ? " [full]" : "");
-    TEST_CHECK(!r.plant_substep_capped, "plant step is trustworthy");
-    TEST_CHECK(!r.timed_out && r.total_s <= 16.0f * 3600.0f, "finishes inside the 16 h cap");
-    TEST_CHECK(r.max_under_smoothed_c <= 40.0f, "smoothed lag bounded (<= 40 C; the 25 C band itself is exceeded, see above)");
-    TEST_CHECK(r.max_over_smoothed_c <= 25.0f, "no run-away: smoothed overshoot inside the 25 C band");
-    TEST_CHECK(over_peak <= 25.0f, "no raw reading more than 25 C over the peak target");
-    TEST_CHECK(r.ramp_lock_s > 0.0f, "the ramp lock engaged (the schedule was slowed, not the plant overdriven)");
-    for (int i = 0; i < r.zone_count; i++) TEST_CHECK(fabsf(r.final_smoothed_err_c[i]) <= 20.0f, "within 20 C of T_cp (smoothed) at the end of the hold");
-    TEST_CHECK(r.max_rate_c_per_min < 33.3f, "below the S8 rate guard default");
+    b.ok = sfe_run(&cfg, &r);
+    TEST_CHECK(b.ok, "run");
+    TEST_CHECK(!g_tr.overflow, "trace buffer large enough (TRACE_MAX)");
+    b.nz = r.zone_count;
+    b.under_sm = r.max_under_smoothed_c;
+    b.over_sm = r.max_over_smoothed_c;
+    b.over_peak = -1e9f;
+    for (int i = 0; i < r.zone_count; i++) if (r.max_reading_c[i] - t_cp > b.over_peak) b.over_peak = r.max_reading_c[i] - t_cp;
+    b.rate = r.max_rate_c_per_min;
+    b.total_h = r.total_s / 3600.0f;
+    b.lock_h = r.ramp_lock_s / 3600.0f;
+    b.timed_out = r.timed_out || r.plant_substep_capped;
+    for (int i = 0; i < r.zone_count; i++) b.end_err[i] = r.final_smoothed_err_c[i];
+    // the checkpoint hold = the last 2700 s of the run; zone 0 and the worst zone
+    long n0 = g_tr.n - 2700;
+    if (n0 < 0) n0 = 0;
+    long out_n = 0; double sum = 0; long cnt = 0;
+    for (int z = 0; z < r.zone_count; z++) {
+        float mx = -1e9f, mn = 1e9f;
+        for (long k = n0 + 900; k < g_tr.n; k++) {   // skip the first 15 min of the hold
+            float rd = g_tr.rd[k][z];
+            if (rd > mx) mx = rd;
+            if (rd < mn) mn = rd;
+            if (fabsf(rd - g_tr.sp[k]) > 25.0f) out_n++;
+            sum += rd - g_tr.sp[k]; cnt++;
+        }
+        if (mx - mn > b.hold_pp) b.hold_pp = mx - mn;
+    }
+    b.hold_out_frac = cnt ? (float)out_n / (float)cnt : 0.0f;
+    b.hold_mean_err = cnt ? (float)(sum / (double)cnt) : 0.0f;
+    return b;
+}
+
+static void bootstrap_print(const char *name, const char *vn, const boot_res_t *b)
+{
+    printf("  %-20s %-10s total %.1f h lock %.1f h | lag %.1f over %.1f above T_cp %.1f | rate %.1f | hold p-p %.1f out-of-band %.0f%% mean err %.1f | end err %.1f\n",
+           name, vn, (double)b->total_h, (double)b->lock_h, (double)b->under_sm, (double)b->over_sm, (double)b->over_peak,
+           (double)b->rate, (double)b->hold_pp, (double)(100.0f * b->hold_out_frac), (double)b->hold_mean_err, (double)b->end_err[0]);
+}
+
+static void bootstrap_check(const char *name, const boot_res_t *b)
+{
+    (void)name;
+    TEST_CHECK(!b->timed_out && b->total_h <= 16.0f, "finishes inside the 16 h cap");
+    TEST_CHECK(b->under_sm <= 25.0f, "smoothed lag inside the 25 C band");
+    TEST_CHECK(b->over_sm <= 20.0f, "no run-away: smoothed overshoot <= 20 C");
+    TEST_CHECK(b->over_peak <= 20.0f, "no raw reading more than 20 C over T_cp");
+    TEST_CHECK(b->rate < 33.3f, "below the S8 rate guard default");
+    for (int i = 0; i < b->nz; i++) TEST_CHECK(fabsf(b->end_err[i]) <= 20.0f, "within 20 C of T_cp (smoothed) at the end of the hold");
+    TEST_CHECK(b->hold_pp <= 10.0f, "no limit cycle in the checkpoint hold (p-p <= 10 C)");
 }
 
 static void test_bootstrap_pi(void)
 {
-    TEST_SECTION("bootstrap PI (Kp = 1/(0.1 (Tmax-20)), Ti = 1 h) brings the big presets up safely");
-    static const boot_case_t def[] = { { "big_uncoupled", 834.0f }, { "big_coupling_medium", 834.0f }, { "big_dead_time_x2", 834.0f } };
-    for (size_t c = 0; c < sizeof(def) / sizeof(def[0]); c++) bootstrap_case(def[c].name, def[c].peak, false);
+    TEST_SECTION("bootstrap PI up to T_cp = 834 C: the three fixes for the pid_range_c limit cycle, then the chosen one");
+    static const char *k_vn[] = { "plan(25C)", "a:wide", "b:reseed", "c:Kp1/25", "d:wide+50", "e:wide+25" };
+    static const char *k_default_set[] = { "big_uncoupled", "big_dead_time_x2", "big_top_loss_x1p5", "big_uneven_power70" };
+    static const char *k_full_set[] = { "big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong", "big_underpowered_top" };
+    boot_res_t plan_res = bootstrap_run("big_top_loss_x1p5", SFE_BOOT_PLAN, 834.0f);
+    bootstrap_print("big_top_loss_x1p5", k_vn[0], &plan_res);
+    TEST_CHECK(plan_res.hold_pp > 25.0f && plan_res.hold_out_frac > 0.1f, "the plan's 25 C range limit-cycles (this is why a fix is needed)");
+    for (size_t c = 0; c < sizeof(k_default_set) / sizeof(k_default_set[0]); c++) {
+        for (int v = SFE_BOOT_WIDE_RANGE; v <= SFE_BOOT_WIDE_KP25; v++) {
+            boot_res_t b = bootstrap_run(k_default_set[c], (sfe_boot_variant_t)v, 834.0f);
+            bootstrap_print(k_default_set[c], k_vn[v], &b);
+            if (v == (int)SFE_BOOT_DEFAULT) bootstrap_check(k_default_set[c], &b);
+        }
+    }
     if (getenv("KILN_SIM_FULL")) {
-        static const boot_case_t full[] = {
-            { "big_rad60", 1000.0f }, { "big_load_3x", 1000.0f }, { "big_coupling_vstrong", 1000.0f },
-            { "big_top_loss_x1p5", 1000.0f }, { "big_uneven_power70", 1000.0f }, { "big_coupling_medium", 1105.0f },
-        };
-        for (size_t c = 0; c < sizeof(full) / sizeof(full[0]); c++) bootstrap_case(full[c].name, full[c].peak, true);
+        for (size_t c = 0; c < sizeof(k_full_set) / sizeof(k_full_set[0]); c++) {
+            boot_res_t b = bootstrap_run(k_full_set[c], SFE_BOOT_DEFAULT, 834.0f);
+            bootstrap_print(k_full_set[c], "default", &b);
+            bootstrap_check(k_full_set[c], &b);
+        }
     }
 }
 
@@ -424,6 +608,9 @@ int main(void)
     test_ff_path_selection_and_provenance();
     test_metrics_match_trace();
     test_checkpoint_gain_switch();
+    test_checkpoint_end_of_hold();
+    test_firmware_paths_live();
+    test_guards_and_defaults();
     test_bootstrap_pi();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

@@ -34,10 +34,11 @@ extern "C" {
 #define SFE_MAX_SEGS 8
 /* Settling band for the settle metric: firing_score.h's FIRING_SCORE_SETTLE_BAND_C (2 C). */
 #define SFE_SETTLE_BAND_C FIRING_SCORE_SETTLE_BAND_C
-/* Time constant of the smoothed reading used for the peak test and the smoothed over/under metrics. The big
- * presets have a fast element pole (about 54 s, sensor_bias 0.83) under a 60 s PWM window, so a raw reading
- * ripples by tens of degrees at high duty on ANY controller; the smoothed numbers separate that plant ripple
- * from the controller. */
+/* Time constant of the smoothed reading used for the peak test and the smoothed over/under metrics: a 5 min
+ * mean removes PWM-window and limit-cycle swing so peak and bound checks judge the controller's mean behaviour.
+ * NOTE: large reading swings are a CONTROLLER effect, not plant ripple: a PID whose pid_range_c is narrower
+ * than the error needed for the hold duty clears its integral outside the range (pid.c, CL-04) and limit-cycles
+ * (bootstrap PI at the 25 C range: 42 C peak-to-peak at an 834 C hold). */
 #define SFE_SMOOTH_TAU_S 300.0f
 
 /* What the firmware would hold for one zone. */
@@ -62,20 +63,40 @@ typedef struct {
     float hold_s;
 } sfe_seg_t;
 
-/* Checkpoint gain switch hook. When the MEAN reading of the zones first reaches t_cp_c: (1) if have_after,
- * zones[] is replaced by `after`; (2) cb (if any) may edit zones[] in place (gains, FF model, coupling).
- * Each zone then continues with the new pid cfg / FF model, bumpless (pid_seed_bumpless at the zone's last
- * duty). Fires at most once per run. The evaluator knows nothing about HOW the new set was obtained. */
+/* Checkpoint gain switch hook (plan sec 2.1: the gains switch AFTER the checkpoint hold fit). Trigger:
+ *   SFE_CP_ON_REACH    the MEAN reading of the zones first reaches t_cp_c (no hold needed);
+ *   SFE_CP_END_OF_HOLD the end of the hold phase of profile segment `hold_seg` (the checkpoint hold). The
+ *                      run never fires if that hold is the last phase.
+ * Then (1) if have_after, zones[] is replaced by `after`; (2) cb (if any) may edit zones[] in place (gains, FF
+ * model, coupling), seeing the whole run trace so far (info->trace) with the checkpoint hold marked. Each zone
+ * then continues with the new pid cfg / FF model, re-seeded bumpless through the firmware's own
+ * seed_bumpless_with_ff() at the zone's last duty. Fires at most once. The evaluator knows nothing about HOW
+ * the new set was obtained. */
+typedef enum { SFE_CP_ON_REACH = 0, SFE_CP_END_OF_HOLD = 1 } sfe_cp_trigger_t;
+
+/* Read-only view of the run so far (valid only inside the callback). Index k is the tick ending at t_s[k]. */
+typedef struct {
+    long         n;
+    const float *t_s;
+    const float *setpoint_c;
+    const float *reading_c[SFE_MAX_ZONES];
+    const float *duty[SFE_MAX_ZONES];
+    long         hold_begin;   /* first index inside the checkpoint hold; -1 for SFE_CP_ON_REACH */
+} sfe_trace_view_t;
+
 typedef struct {
     float t_s;
     float setpoint_c;
     int   zone_count;
     float reading_c[SFE_MAX_ZONES];
+    sfe_trace_view_t trace;
 } sfe_cp_info_t;
 typedef void (*sfe_cp_cb)(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[SFE_MAX_ZONES]);
 typedef struct {
     bool       enabled;
-    float      t_cp_c;
+    sfe_cp_trigger_t trigger;
+    int        hold_seg;        /* SFE_CP_END_OF_HOLD: index into cfg.seg[] */
+    float      t_cp_c;          /* SFE_CP_ON_REACH only */
     bool       have_after;
     sfe_zone_t after[SFE_MAX_ZONES];
     sfe_cp_cb  cb;
@@ -101,9 +122,15 @@ typedef struct {
     bool           use_phase3b;             /* cross-zone coupling correction + neighbour low-pass in zone_feedforward */
     bool           seed_on_membership;      /* pid_seed_bumpless when the FF neighbour set changes */
     /* Ramp lock band (profile executor: schedule frozen while any zone reads this far below the setpoint on a
-     * ramp). 0 = off (the sweep does not model it); PROFILE_EXECUTOR_RAMP_LOCK_BAND_C is 25 C. The run is cut
-     * off at 3x the schedule length (timed_out). */
+     * ramp), with the firmware's feedforward rate zeroed on locked ticks. sfe_cfg_default() sets
+     * PROFILE_EXECUTOR_RAMP_LOCK_BAND_C (25 C); sfe_cfg_sweep_compat() sets 0. The run is cut off at 3x the
+     * schedule length (timed_out). NOT modelled: auto-stretch (ramp_assist, on by default in the firmware: a
+     * sustained lag slows the schedule rate instead of only freezing it) and the arrival-gated hold, so
+     * lock-time and total-time numbers are the freeze-only upper bound. */
     float          ramp_lock_band_c;
+    /* Bootstrap option (b): when a zone's |error| re-enters pid_range_c, re-seed its PID bumpless at its last
+     * duty via seed_bumpless_with_ff() (pid.c leaves that to the caller). */
+    bool           reseed_on_range_reentry;
     /* firing_score.c sizes its dwell-entry window from L + 2 tau. Fixed here (not taken from the zone's FF model)
      * so every arm of an A/B is scored through the same window. */
     float          score_dead_time_s, score_tau_s;
@@ -161,6 +188,10 @@ typedef struct {
     float  cp_time_s;
     float  cp_reading_c[SFE_MAX_ZONES];
     bool   plant_substep_capped;
+    /* Proof the firmware paths ran: ticks on which the taper reduced the FF rate, ticks with a non-zero Phase-3b
+     * coupling correction, bumpless re-seeds on a neighbour-set change / on pid-range re-entry. */
+    long   taper_ticks, phase3b_ticks, membership_reseeds, range_reseeds;
+    long   locked_ff_climb_ticks;  /* zone-ticks with a ramp-locked schedule AND a non-zero FF climb term (must be 0) */
 } sfe_result_t;
 
 /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
@@ -171,7 +202,17 @@ void sfe_cfg_default(sfe_cfg_t *cfg);
 void sfe_profile_standard(sfe_cfg_t *cfg, float peak_c);
 
 /* Bootstrap PI (plan sec 2.1): Kp = 1/(0.1 (max_temp_c - 20)) per C, Ti = 1 h (Ki = Kp/3600), Kd = 0; the
- * firmware's own d filter (30 s), b = 1 and PID_FUNCTIONAL_RANGE_C (25 C). No feedforward model. */
+ * firmware's own d filter (30 s), b = 1; pid_range_c per variant. No feedforward model. */
+typedef enum {
+    SFE_BOOT_PLAN = 0,      /* plan as first written: pid_range_c 25 C (limit-cycles, see above) */
+    SFE_BOOT_WIDE_RANGE,    /* (a) pid_range_c = 10 x span: the integral is never cleared */
+    SFE_BOOT_RESEED,        /* (b) range 25 C + cfg.reseed_on_range_reentry (caller sets the cfg flag) */
+    SFE_BOOT_HIGH_KP,       /* (c) Kp = 1/25 per C: full duty at the range edge */
+    SFE_BOOT_WIDE_KP50,     /* (d) CHOSEN: (a) plus Kp = 1/(0.04 span) (about 1/51 per C on 1300 C) */
+    SFE_BOOT_WIDE_KP25      /* (e) (a) plus Kp = 1/25 per C */
+} sfe_boot_variant_t;
+#define SFE_BOOT_DEFAULT SFE_BOOT_WIDE_KP50 /* the variant sfe_bootstrap_zone() builds; see plan sec 2.1/10 */
+void sfe_bootstrap_zone_ex(float max_temp_c, sfe_boot_variant_t v, sfe_zone_t *out);
 void sfe_bootstrap_zone(float max_temp_c, sfe_zone_t *out);
 
 /* Makes the sweep-compat configuration: no taper, no 3b correction, no bumpless re-seed (what
