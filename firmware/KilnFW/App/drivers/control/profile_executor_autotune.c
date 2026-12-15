@@ -171,6 +171,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
             out->zone[zi].reading_c = z->actual_c;
             out->zone[zi].duty = z->duty;
             out->zone[zi].on_ticks = s_exec.at_on_ticks[zi];
+            out->zone[zi].kprime_c_per_s = s_exec.at_bp[zi].enabled ? s_exec.at_bp[zi].bp.k_est : 0.0f;
         }
         memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks));
         s_exec.at_ticks = 0;

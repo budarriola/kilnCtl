@@ -268,6 +268,10 @@ bool autotune_engine_is_active_on_zone(uint8_t zone_index)
 {
     return zone_index < 8 && (g_stub_autotune_zone_bits & (1u << zone_index)) != 0;
 }
+/* E3k: the executor's board-wide refusal is keyed on the engine's all-zones flag too. Defaults true so every E3g case
+ * (which models an engine that owns the board) is unchanged. */
+static bool g_stub_allzones_active = true;
+bool autotune_engine_allzones_active(void) { return g_stub_allzones_active; }
 
 /* Instrumentation for the leave-on-at-end tests below -- records every
  * relay/IO write instead of just swallowing it, so a test can assert on
@@ -16576,6 +16580,16 @@ static void test_e3g_board_wide_refusal(void)
     err[0] = 0;
     (void)profile_executor_run(0, err, sizeof(err));
     TEST_CHECK(strstr(err, "autotune") != NULL && strstr(err, "Stop") != NULL, "the refusal names the run and the remedy");
+    /* E3k: a lock the engine no longer backs (its run ended) must not wedge profile starts. */
+    g_stub_allzones_active = false;
+    p.zone_mask = 0x01;
+    s_test_profiles_http_get_out = p;
+    err[0] = 0;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "E3k: with the engine's flag off a stale board lock does not refuse a start");
+    profile_executor_halt();
+    g_stub_allzones_active = true;
+    s_exec.at_run = true; /* the normal start above ended the autotune run record */
+    profile_executor_at_board_lock_set(true);
     /* Stop in the hand-over gap (executor IDLE) frees the board. */
     profile_executor_halt();
     TEST_CHECK(!profile_executor_at_board_lock(), "halt() clears the lock even from IDLE (hand-over gap)");

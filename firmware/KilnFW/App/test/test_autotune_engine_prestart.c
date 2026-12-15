@@ -52,12 +52,15 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 #include "sim_plant.h"
 #include "sim_kiln_presets.h"
 
+/* E3k: every executor call, fit and exit of the all-zones run must happen with no engine lock held (g_test_stub_lock_depth is the stub semaphore depth). */
+#define AZ_OUTSIDE_LOCK(what) TEST_CHECK(g_test_stub_lock_depth == 0, "no engine lock is held during: " what)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
 #include "../drivers/control/autotune_engine_relay.c"
 #include "../drivers/control/autotune_engine_coupling.c"
 #include "../drivers/control/autotune_engine_allzones.c"
+#include "../drivers/control/autotune_engine_allzones_fit.c"
 
 // Test-only tick driver, defined HERE rather than in autotune_engine.c so the
 // target build never contains it (2026-09-24 review of the pre-lock read fix):
@@ -8089,6 +8092,11 @@ static void test_az_tuned_set_reasons(void);
 static void test_az_prestart_refusals(void);
 static void test_az_refusals_in_fahrenheit(void);
 static void test_az_status_and_activity(void);
+static void test_e3k_start_and_schedule(void);
+static void test_e3k_abort_paths(void);
+static void test_e3k_checkpoint(void);
+static void test_e3k_fit_unit(void);
+static void test_e3k_ownership_and_exit(void);
 static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
@@ -8253,6 +8261,11 @@ void run_test_autotune_engine_prestart(void)
     test_az_prestart_refusals();
     test_az_refusals_in_fahrenheit();
     test_az_status_and_activity();
+    test_e3k_start_and_schedule();
+    test_e3k_abort_paths();
+    test_e3k_checkpoint();
+    test_e3k_fit_unit();
+    test_e3k_ownership_and_exit();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8526,33 +8539,6 @@ static void test_task_entry_reads_before_taking_s_at_lock(void)
 // E3f: all-zones skeleton (autotune_engine_allzones.c). Prestart tests only: no heat path exists yet, so every
 // path ends in a refusal and the engine stays IDLE. Stubs for the two modules this executable does not link.
 // ---------------------------------------------------------------------------
-static bool  s_az_s8_set = false;
-static float s_az_s8_c_per_min = 0.0f;
-size_t safety_cfg_store_param_count(void) { return 2u; }
-bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
-{
-    if (index >= 2u || out == NULL) return false;
-    memset(out, 0, sizeof(*out));
-    out->param_id = (index == 0u) ? 0x0100 : 0x0204;
-    out->set = (index == 0u) ? true : s_az_s8_set;
-    out->value.f32_val = (index == 0u) ? 1.0f : s_az_s8_c_per_min;
-    return true;
-}
-static uint8_t s_az_feas_zone = 0xFFu;
-static profile_seg_verdict_t s_az_feas_verdict = PROFILE_SEG_OK;
-static unsigned s_az_feas_calls = 0u;
-profile_seg_verdict_t profile_feasibility_segment_in_mask(uint8_t zone_index, uint8_t zone_mask, float start_c,
-                                                          const profile_segment_t *seg)
-{
-    (void)zone_mask; (void)start_c; (void)seg;
-    s_az_feas_calls++;
-    return zone_index == s_az_feas_zone ? s_az_feas_verdict : PROFILE_SEG_OK;
-}
-const char *profile_feasibility_verdict_str(profile_seg_verdict_t v)
-{
-    return v == PROFILE_SEG_TOO_FAST ? "too_fast" : v == PROFILE_SEG_UNREACHABLE ? "unreachable" : "ok";
-}
-
 static void az_reset(void)
 {
     static MAX31856BusClass bus;
@@ -8785,23 +8771,39 @@ static void test_az_status_and_activity(void)
 {
     TEST_SECTION("E3f: status carries scope/az_phase/tau_climb_s/est_remaining_s; is_active_on_zone() covers every tuned zone");
     az_reset();
-    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
+    s_at.state = AUTOTUNE_ENGINE_ALLZONES;
     s_at.method = AUTOTUNE_METHOD_ALLZONES;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
-    s_at.az_phase = AUTOTUNE_AZ_DWELL;
+    s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.az_tuned_mask = 0x05;
     s_at.zone_index = 0;
     s_at.tau_climb_s = 1234.0f;
     s_at.est_remaining_s = 5678.0f;
     autotune_engine_status_t st;
     autotune_engine_get_status(&st);
-    TEST_CHECK(st.method == AUTOTUNE_METHOD_ALLZONES && st.scope == AUTOTUNE_SCOPE_ALL && st.az_phase == AUTOTUNE_AZ_DWELL &&
+    TEST_CHECK(st.method == AUTOTUNE_METHOD_ALLZONES && st.scope == AUTOTUNE_SCOPE_ALL && st.az_phase == AUTOTUNE_AZ_RELAY &&
                    st.tau_climb_s == 1234.0f && st.est_remaining_s == 5678.0f,
                "status reports the all-zones fields");
     TEST_CHECK(autotune_engine_is_active_on_zone(0) && autotune_engine_is_active_on_zone(2) && !autotune_engine_is_active_on_zone(1),
-               "is_active_on_zone() is true for every tuned zone and only those");
+               "is_active_on_zone() is true for every tuned zone and only those, from the relay hand-over on");
+    /* E3k: before the hand-over the executor owns the zones: not 'active' (profile_executor_run() would refuse its own start),
+     * but external zone writes are refused for every tuned zone the whole run (one shared helper behind both). */
+    s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
+    TEST_CHECK(!autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2),
+               "E3k: during bring-up is_active_on_zone() is false (the executor's own start must pass)");
+    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(0) && !autotune_engine_reserve_zone_for_external_write(2),
+               "E3k: a gain/zone write on a tuned zone is refused for the whole run");
+    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), "E3k: an untuned zone can still be reserved");
+    autotune_engine_release_zone_for_external_write(1);
+    s_at.az_phase = AUTOTUNE_AZ_CHECKPOINT;
+    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(2), "E3k: and during the checkpoint");
+    s_at.az_phase = AUTOTUNE_AZ_RELAY;
     s_at.scope = AUTOTUNE_SCOPE_ZONE;
+    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
     TEST_CHECK(autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2), "a single-zone run covers only its own zone");
+    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(0) && autotune_engine_reserve_zone_for_external_write(2),
+               "a single-zone run reserves only its own zone");
+    autotune_engine_release_zone_for_external_write(2);
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.state = AUTOTUNE_ENGINE_IDLE;
     TEST_CHECK(!autotune_engine_is_active_on_zone(2), "idle: no zone is active");
@@ -8852,7 +8854,9 @@ static void test_az_default_t_test_and_order(void)
     s_stub_extra_ch_temp_c[2] = 751.0f;
     az_expect_refused(0.0f, "T_test - 100C (750.0C)", "751 C is at or above 0.85 x lowest max - 100");
     s_stub_extra_ch_temp_c[2] = 749.0f;
-    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "749 C passes");
+    reset_at_exec_stub();
+    s_stub_at_run_ok = true;
+    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)), "749 C passes (the run starts)");
 
     az_reset();
     az_expect_refused(-5.0f, "must be positive", "a negative T_test is refused, not defaulted");
@@ -8870,6 +8874,403 @@ static void test_az_default_t_test_and_order(void)
     az_reset();
 }
 
+
+// ---------------------------------------------------------------------------
+// E3k: all-zones bring-up and checkpoint (autotune_engine_allzones.c / _allzones_fit.c), driven through the programmable
+// stub executor (autotune_engine_host_stubs.h): claim and start, the ownership helper, every abort path, the single exit
+// funnel, the checkpoint (Q6) and the Q4 rate rules. The M1 cases on real plants are in sim_autotune_m1.c.
+// ---------------------------------------------------------------------------
+static float s_k_dither[3];
+static int s_k_writes0;
+static float s_k_b2 = 0.0f; /* slow second exponential (tau 4000 s): keeps the single-exponential fit from settling */
+
+static void k_start(void)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "k_start: no lock leaked from the previous scenario");
+    az_reset();
+    reset_at_exec_stub();
+    memset(s_k_dither, 0, sizeof(s_k_dither));
+    g_test_stub_tick = 0;
+    s_k_writes0 = s_zones_write_total;
+    s_stub_at_run_ok = true;
+}
+
+static bool k_run_all(float t_test_c, char *err, size_t cap)
+{
+    return autotune_engine_run_all(t_test_c, err, cap);
+}
+
+/* One 10 s executor sample (10 ticks) for the three zones: reading, commanded duty, delivered duty (dithered on-ticks). */
+static void k_feed(uint8_t seg, bool dwelling, float t, float u_cmd, float u_del)
+{
+    profile_exec_at_snapshot_t *s = &s_stub_at_snap;
+    s->valid = true;
+    s->state = (uint8_t)PROFILE_EXEC_RUNNING;
+    s->running = true;
+    s->dwelling = dwelling;
+    s->segment_index = seg;
+    s->ticks = 10;
+    for (int z = 0; z < 3; z++) {
+        s->zone[z].active = true;
+        s->zone[z].reading_valid = true;
+        s->zone[z].reading_c = t;
+        s->zone[z].duty = u_cmd;
+        s_k_dither[z] += 10.0f * u_del;
+        int on = (int)floorf(s_k_dither[z] + 0.5f);
+        if (on < 0) on = 0;
+        if (on > 10) on = 10;
+        s_k_dither[z] -= (float)on;
+        s->zone[z].on_ticks = (uint16_t)on;
+    }
+    s_stub_at_snap_ok = true;
+    g_test_stub_tick += 10000u;
+    (void)autotune_az_task_tick();
+}
+
+static bool k_running(void) { return s_at.state == AUTOTUNE_ENGINE_ALLZONES; }
+
+static void test_e3k_start_and_schedule(void)
+{
+    TEST_SECTION("E3k: the start claims the engine, builds the bring-up schedule (candle, T_cp, nominal T_test) and every tuned zone is a bootstrap zone");
+    char err[200] = {0};
+    k_start();
+    const int writes0 = s_zones_write_total;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "a clean start succeeds");
+    TEST_CHECK(s_stub_at_run_calls == 1 && k_running() && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.method == AUTOTUNE_METHOD_ALLZONES &&
+                   s_at.az_tuned_mask == 0x07 && s_at.az_started && s_at.az_ws != NULL && s_at.az_phase == AUTOTUNE_AZ_BRINGUP,
+               "state ALLZONES, scope ALL, all three zones, executor started, workspace owned");
+    TEST_CHECK(s_at.est_remaining_s > 0.0f, "the start estimate fills est_remaining_s");
+    const profile_t *p = &s_stub_at_prof;
+    TEST_CHECK(p->segment_count == 3 && p->zone_mask == 0x07, "candle + T_cp + T_test segments, every tuned zone");
+    TEST_CHECK(p->segments[0].target_c == 120.0f && p->segments[0].ramp_c_per_hr == 80.0f && p->segments[0].dwell_min == 60u,
+               "candle: 120 C at 80 C/h, 1 h hold");
+    const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
+    TEST_CHECK(fabsf(p->segments[1].target_c - t_cp) < 0.01f && p->segments[1].ramp_c_per_hr == 150.0f &&
+                   p->segments[1].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
+               "T_cp = T_start + 0.75 (T_test - T_start) at 150 C/h with an open-ended hold");
+    TEST_CHECK(p->segments[2].target_c == 1105.0f && p->segments[2].ramp_c_per_hr == 150.0f, "nominal T_test (85 % of 1300 C)");
+    for (int z = 0; z < 3; z++) {
+        TEST_CHECK(s_stub_at_cfg.zone[z].bootstrap && s_stub_at_cfg.zone[z].kp == boot_pi_start_kp(1300.0f) &&
+                       s_stub_at_cfg.zone[z].pid_range_c == boot_pi_range_c(1300.0f),
+                   "every tuned zone is a bootstrap zone with the start gain and the wide range (Q2)");
+    }
+    TEST_CHECK(!s_stub_at_cfg.aux_enabled, "aux outputs stay off");
+    TEST_CHECK(s_zones_write_total == writes0, "bootstrap gains are never persisted: nothing on the run path writes the zone config (Q7)");
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "already running") != NULL, "a second start is refused while the run is active");
+    TEST_CHECK(!autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "a single-zone start is refused while the run is active");
+    TEST_CHECK(!autotune_engine_reserve_zone_for_external_write(1), "a zone write on a tuned zone is refused for the whole run");
+
+    /* the tuned subset: an on/off zone is no bootstrap zone and not in the profile */
+    k_start();
+    s_stub_zone_on_off_z[1] = true;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_at.az_tuned_mask == 0x05 && s_stub_at_prof.zone_mask == 0x05 &&
+                   s_stub_at_cfg.zone[0].bootstrap && !s_stub_at_cfg.zone[1].bootstrap && s_stub_at_cfg.zone[2].bootstrap,
+               "bootstrap is set per tuned zone only");
+
+    /* a warm kiln (300 C, past the candle) starts at T_cp directly; a near target skips the checkpoint */
+    k_start();
+    s_stub_ch0_temp_c = 300.0f;
+    s_stub_extra_ch_temp_c[1] = 300.0f;
+    s_stub_extra_ch_temp_c[2] = 300.0f;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 &&
+                   fabsf(s_stub_at_prof.segments[0].target_c - (300.0f + 0.75f * 805.0f)) < 0.01f,
+               "start above the candle temperature: no candle segment");
+    k_start();
+    TEST_CHECK(k_run_all(150.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 && s_stub_at_prof.segments[0].target_c == 120.0f &&
+                   s_stub_at_prof.segments[1].target_c == 150.0f && s_stub_at_prof.segments[1].dwell_min == 1u,
+               "T_cp within 100 C of the candle: the checkpoint is skipped");
+    /* Q4 / plan: min(150 C/h, max_ramp) */
+    k_start();
+    s_stub_get_max_ramp_value = 60.0f;
+    TEST_CHECK(k_run_all(500.0f, err, sizeof(err)) && s_stub_at_prof.segments[0].ramp_c_per_hr == 60.0f &&
+                   s_stub_at_prof.segments[1].ramp_c_per_hr == 60.0f && s_stub_at_prof.segments[2].ramp_c_per_hr == 60.0f,
+               "the commanded rate is min(150, max_ramp) on the candle too");
+
+    /* the executor refuses: nothing stays claimed */
+    k_start();
+    s_stub_at_run_ok = false;
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL && s_at.state == AUTOTUNE_ENGINE_IDLE &&
+                   s_at.scope == AUTOTUNE_SCOPE_ZONE && s_at.az_ws == NULL && s_at.az_tuned_mask == 0 && !s_at.az_started,
+               "an executor refusal releases the claim");
+    TEST_CHECK(!autotune_engine_is_active_on_zone(0), "and no zone is active");
+
+    /* PSRAM workspace: a failed allocation is a refusal and the executor is never asked */
+    k_start();
+    heap_caps_malloc_test_set_fail_spiram(true);
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)) && strstr(err, "memory") != NULL && s_stub_at_run_calls == 0 && s_at.state == AUTOTUNE_ENGINE_IDLE,
+               "no workspace: refused before the executor is started (Q10)");
+    heap_caps_malloc_test_set_fail_spiram(false);
+}
+
+static void k_expect_ended(const char *label, autotune_engine_state_t st, const char *needle)
+{
+    char m[200];
+    snprintf(m, sizeof(m), "%s: ended %s", label, st == AUTOTUNE_ENGINE_ABORTED ? "ABORTED" : "DONE");
+    TEST_CHECK(s_at.state == st && (needle == NULL || strstr(s_at.abort_reason, needle) != NULL), m);
+    snprintf(m, sizeof(m), "%s: board lock cleared, workspace freed, claim released", label);
+    TEST_CHECK(!s_stub_at_board_lock && s_at.az_ws == NULL && !s_at.az_started && !autotune_engine_allzones_active(), m);
+    snprintf(m, sizeof(m), "%s: nothing wrote the zone config (bootstrap gains are never persisted)", label);
+    TEST_CHECK(s_zones_write_total == s_k_writes0, m);
+    snprintf(m, sizeof(m), "%s: the zones can be written again", label);
+    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), m);
+    autotune_engine_release_zone_for_external_write(1);
+}
+
+static void test_e3k_abort_paths(void)
+{
+    TEST_SECTION("E3k: every abort path ends the run through one funnel: relays off, no result, board lock cleared, a latched trip left alone");
+    char err[200] = {0};
+
+    /* executor fault / guard trip: leaves FAULTED latched (no halt, no stop), clears only the board lock */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    TEST_CHECK(k_running(), "a healthy tick keeps the run going");
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_FAULTED;
+    (void)autotune_az_task_tick();
+    k_expect_ended("executor fault", AUTOTUNE_ENGINE_ABORTED, "executor fault");
+    TEST_CHECK(s_stub_at_halt_calls == 0 && s_stub_at_stop_calls == 0,
+               "an executor fault is NOT halted (halt() would clear the latched trip) and nothing else is touched");
+
+    /* a zone's own guard trip while the run is RUNNING */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_snap.zone[2].faulted = true;
+    (void)autotune_az_task_tick();
+    k_expect_ended("zone guard trip", AUTOTUNE_ENGINE_ABORTED, "zone 2");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "a zone trip on a RUNNING executor stops it (relays off)");
+
+    /* PAUSED (a reasoned safety pause lands, resume is refused): the run is halted within one tick */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_PAUSED;
+    (void)autotune_az_task_tick();
+    k_expect_ended("paused", AUTOTUNE_ENGINE_ABORTED, "paused");
+    TEST_CHECK(s_stub_at_halt_calls == 1, "a PAUSED run is halted (it cannot be resumed)");
+
+    /* the executor vanished (board lock lost / invalid snapshot) */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    s_stub_at_snap_ok = false;
+    (void)autotune_az_task_tick();
+    k_expect_ended("snapshot invalid", AUTOTUNE_ENGINE_ABORTED, "executor");
+
+    /* sensor invalid: three consecutive invalid readings of a tuned zone (a single glitch is bridged) */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_snap.zone[1].reading_valid = false;
+    s_stub_at_snap.ticks = 1;
+    (void)autotune_az_task_tick();
+    TEST_CHECK(k_running(), "one invalid reading is bridged with the last finite one");
+    s_stub_at_snap.zone[1].reading_c = NAN;
+    (void)autotune_az_task_tick();
+    TEST_CHECK(k_running(), "two are bridged too");
+    (void)autotune_az_task_tick();
+    k_expect_ended("sensor invalid", AUTOTUNE_ENGINE_ABORTED, "zone 1: thermocouple reading invalid");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "the executor was stopped (relays off)");
+
+    /* heat blocked: a Pico trip or lost link */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_blocked_real_semantics = true;
+    s_at.safety->initialized = true;
+    s_at.safety->fault_sources = 0x20;
+    (void)autotune_az_task_tick();
+    s_stub_blocked_real_semantics = false;
+    k_expect_ended("heat blocked", AUTOTUNE_ENGINE_ABORTED, "heat is blocked");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "relays off");
+
+    /* user abort and the watchdog's bounded abort: leave a request, the engine task ends it */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    autotune_engine_abort("operator pressed Abort");
+    TEST_CHECK(k_running() && s_at.az_abort_req, "the abort is a request (the executor is never called under the engine lock)");
+    (void)autotune_az_task_tick();
+    k_expect_ended("user abort", AUTOTUNE_ENGINE_ABORTED, "operator pressed Abort");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "relays off");
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    g_test_stub_semaphore_take_default = 1;
+    TEST_CHECK(autotune_engine_abort_bounded("link silent", 100), "the watchdog abort is accepted");
+    g_test_stub_semaphore_take_default = 0;
+    (void)autotune_az_task_tick();
+    k_expect_ended("watchdog abort", AUTOTUNE_ENGINE_ABORTED, "link silent");
+
+    /* 16 h whole-run timeout: no result */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    g_test_stub_tick += (TickType_t)(16u * 3600u * 1000u);
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    k_expect_ended("16 h timeout", AUTOTUNE_ENGINE_ABORTED, "16 h");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "relays off");
+
+    /* a refused stop (a run-level fault source asserted) is retried until the executor trips; never freed while RUNNING */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_stop_ok = false;
+    autotune_engine_abort("fault source asserted");
+    (void)autotune_az_task_tick();
+    TEST_CHECK(k_running() && s_stub_at_board_lock, "stop refused on a RUNNING executor: the engine keeps the board and retries");
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_FAULTED; /* the executor tripped */
+    (void)autotune_az_task_tick();
+    k_expect_ended("retried funnel", AUTOTUNE_ENGINE_ABORTED, "fault source asserted");
+
+    /* the status carries the flags and no result: accept is refused */
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    TEST_CHECK(st.state == AUTOTUNE_ENGINE_ABORTED && st.scope == AUTOTUNE_SCOPE_ALL && st.est_remaining_s == 0.0f, "status after an abort");
+    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "an all-zones run offers nothing to accept");
+}
+
+/* Drives the real engine through ramp 1 to T_cp and the checkpoint hold with synthetic delivered duty. `tau_s`, `u_inf`,
+ * `b` shape the hold duty u(t) = u_inf + b exp(-t/tau); `hold_samples` is how many 10 s samples to feed. Returns after the
+ * run ended or the samples ran out. */
+static void k_ramp1_and_hold(float u_inf, float b, float tau_s, int hold_samples)
+{
+    const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
+    for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f); /* candle ramp */
+    const int n = 360;
+    for (int i = 0; i < n && k_running(); i++) { /* ramp 1: 300 C -> T_cp, delivered duty follows a loss curve plus the climb */
+        const float t = 300.0f + (t_cp - 300.0f) * (float)i / (float)(n - 1);
+        const float u = 0.05f + 0.0004f * (t - 25.0f) + 0.2f;
+        k_feed(1, false, t, u, u);
+    }
+    for (int j = 0; j < hold_samples && k_running() && s_at.az_ws && s_at.az_ws->ph != AZ_P_CLIMB; j++) {
+        const float u = u_inf + b * expf(-(float)j * 10.0f / tau_s) + s_k_b2 * expf(-(float)j * 10.0f / 4000.0f);
+        k_feed(1, true, t_cp, u, u);
+    }
+}
+
+static void test_e3k_checkpoint(void)
+{
+    TEST_SECTION("E3k: the checkpoint hold (Q6): 20-60 min until u_inf is stable, stop only on a converged hold with no headroom, never on an unconverged one");
+    char err[200] = {0};
+
+    /* converged hold with headroom: the hold ends, the climb begins, tau_climb is reported */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    TEST_CHECK(k_running() && s_stub_at_end_hold_calls >= 1 && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB, "a converged hold ends the checkpoint (end_hold) and the climb begins");
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->cp_done && !s_at.az_ws->cp_stop && s_at.az_ws->cp_converged &&
+                   fabs(s_at.az_ws->u_cp[0] - 0.45) < 0.03,
+               "u_cp is the fitted hold duty, no stop with headroom");
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->hold_n * 10 >= (int)AZ_CP_HOLD_MIN_S && s_at.az_ws->hold_n * 10 <= (int)AZ_CP_HOLD_MAX_S,
+               "the hold lasted between 20 and 60 min");
+    TEST_CHECK(s_at.tau_climb_s > 0.0f && isfinite(s_at.tau_climb_s), "tau_climb_s = K_cp / k'_cp is reported (Q18)");
+    TEST_CHECK(s_at.az_flags == 0u || s_at.az_flags == AUTOTUNE_AZ_FLAG_CP_NO_CURVE, "no stop / unconverged flag");
+    TEST_CHECK(s_at.est_remaining_s > 0.0f, "est_remaining_s is live");
+    /* Q4: ramp 2 at a mean commanded duty over 0.85 backs the commanded rate off by 0.85 per 5 min */
+    s_stub_at_set_rate_calls = 0;
+    for (int i = 0; i < 31 && k_running(); i++) k_feed(2, false, 840.0f + (float)i, 0.97f, 0.97f);
+    TEST_CHECK(s_stub_at_set_rate_calls >= 1 && s_stub_at_last_rate < 150.0f * 0.9f && s_stub_at_last_rate > 150.0f * 0.2f - 1.0f,
+               "Q4: a 5 min window above 0.85 mean duty lowers the rate through profile_executor_at_set_rate");
+    /* the executor finishes the schedule: DONE */
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_DONE;
+    (void)autotune_az_task_tick();
+    k_expect_ended("climb done", AUTOTUNE_ENGINE_DONE, "nominal T_test");
+    TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0 && s_stub_at_stop_calls >= 1, "flagged, executor stopped through the hand-over stop");
+    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "and nothing to accept");
+
+    /* converged hold with no headroom: the run stops at the checkpoint with a flagged result */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_ramp1_and_hold(0.90f, 0.05f, 600.0f, 400);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && s_stub_at_end_hold_calls == 0,
+               "converged and u_cp >= 0.85: stop at the checkpoint, flagged, the hold is not ended onward");
+    k_expect_ended("checkpoint stop", AUTOTUNE_ENGINE_DONE, "checkpoint stop");
+    TEST_CHECK(s_stub_at_stop_calls >= 1, "relays off");
+
+    /* owner rule 2026-12-14: an UNCONVERGED hold (slow decay, 60 min cap) is flagged and never stops, however high the duty */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    s_k_b2 = 0.25f;
+    k_ramp1_and_hold(0.60f, 0.10f, 300.0f, 400);
+    s_k_b2 = 0.0f;
+    TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_UNCONVERGED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0 &&
+                   s_stub_at_end_hold_calls >= 1,
+               "owner rule: an unsettled checkpoint flags, never stops (the hold ends at the 60 min cap and the climb goes on)");
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->hold_n * 10 >= (int)AZ_CP_HOLD_MAX_S - 10, "the hold ran to the 60 min cap");
+}
+
+static void test_e3k_fit_unit(void)
+{
+    TEST_SECTION("E3k: the checkpoint fit fails closed on a NaN hold, the Q4 backoff is floored, est_remaining follows the phase");
+    static az_ws_t w;
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    for (int k = 0; k < 3; k++) {
+        for (int j = 0; j < 300; j++) w.hold_u[k][j] = 0.40f + 0.1f * expf(-(float)j * 10.0f / 600.0f);
+    }
+    w.hold_n = 300;
+    w.hold_u[1][150] = NAN; /* a NaN sample in one zone's hold */
+    az_ws_checkpoint(&w, true, 1000.0);
+    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0, "a NaN in the hold fails closed: the run stops at the checkpoint");
+    TEST_CHECK(!isfinite(w.u_cp[1]), "the NaN zone has no measured hold duty");
+    for (int j = 0; j < 300; j++) w.hold_u[1][j] = 0.40f + 0.1f * expf(-(float)j * 10.0f / 600.0f);
+    az_ws_checkpoint(&w, true, 1000.0);
+    TEST_CHECK(!w.cp_stop, "without the NaN the same hold does not stop");
+    w.flags = 0;
+    /* owner rule at the fit level: the same hold, unconverged, with duty over the headroom limit: flagged, never a stop */
+    for (int k = 0; k < 3; k++) {
+        for (int j = 0; j < 300; j++) w.hold_u[k][j] = 0.92f + 0.05f * expf(-(float)j * 10.0f / 600.0f);
+    }
+    az_ws_checkpoint(&w, false, 1000.0);
+    TEST_CHECK(!w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_UNCONVERGED) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0,
+               "owner rule: an unconverged hold over the duty limit is flagged and never stops the run");
+    az_ws_checkpoint(&w, true, 1000.0);
+    TEST_CHECK(w.cp_stop, "the same hold, converged, stops (no headroom)");
+    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
+    TEST_CHECK(w.cp_stop, "a run estimate over 16 h stops at the checkpoint (flagged)");
+    az_ws_checkpoint(&w, true, NAN);
+    TEST_CHECK(w.cp_stop, "a NaN run estimate fails closed");
+
+    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    for (int k = 0; k < 3; k++) w.s_c[k] = 1.0f;
+    float prev = w.rate_c_per_hr;
+    for (int i = 0; i < 400; i++) {
+        if (az_ws_rate_update(&w, false)) {
+            TEST_CHECK(w.rate_c_per_hr < prev, "the backoff only lowers the rate");
+            prev = w.rate_c_per_hr;
+        }
+    }
+    TEST_CHECK(w.rate_scale <= 0.25f * 1.0f / AZ_BACKOFF_FACTOR + 1e-3f && w.rate_c_per_hr >= 0.2f * 150.0f - 1e-3f,
+               "the backoff stops at 25 % of the commanded rate (never to zero)");
+    w.ph = AZ_P_RAMP;
+    const float e_ramp = az_ws_est_remaining_s(&w, 25.0f, false, true);
+    w.ph = AZ_P_CLIMB;
+    const float e_climb = az_ws_est_remaining_s(&w, 835.0f, false, false);
+    TEST_CHECK(e_ramp > e_climb && e_climb > 0.0f, "est_remaining_s shrinks as the phases pass");
+}
+
+static void test_e3k_ownership_and_exit(void)
+{
+    TEST_SECTION("E3k: one locked helper behind is_active_on_zone and reserve_zone_for_external_write; the executor refusal needs the engine's flag");
+    k_start();
+    char err[200] = {0};
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    TEST_CHECK(autotune_engine_allzones_active(), "the engine reports the all-zones run");
+    TEST_CHECK(!autotune_engine_is_active_on_zone(0), "bring-up: not active on a zone (profile_executor_run's own start must not be refused)");
+    s_at.az_phase = AUTOTUNE_AZ_RELAY;
+    TEST_CHECK(autotune_engine_is_active_on_zone(0) && autotune_engine_is_active_on_zone(2), "from the hand-over on every tuned zone is active");
+    s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    TEST_CHECK(autotune_az_zone_claimed_locked(1, false) && !autotune_az_zone_claimed_locked(1, true) && !autotune_az_zone_claimed_locked(5, false),
+               "the shared helper: whole-run claim vs hand-over-only claim, never an untuned zone");
+    xSemaphoreGive(s_at.lock);
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    TEST_CHECK(!autotune_engine_allzones_active() && !s_stub_at_board_lock, "the exit funnel drops the engine flag and the board lock together");
+}
 int main(void)
 {
     run_test_autotune_engine_prestart();

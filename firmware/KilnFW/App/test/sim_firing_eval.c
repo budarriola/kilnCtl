@@ -1244,3 +1244,16 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     while (sfe_step(S)) {}
     return sfe_close(S);
 }
+
+/* E3k: the schedule segment index now running (the executor's segment_index) and the bootstrap's k' estimate of a zone
+ * (0 = none yet; the executor reports it as kprime_c_per_s, Q17). */
+int sfe_cur_seg(const sfe_session_t *S)
+{
+    if (S == NULL || S->done || S->nph <= 0) return 0;
+    return S->ph[session_phase_at((sfe_session_t *)S, session_sched_time((sfe_session_t *)S))].seg;
+}
+float sfe_kprime(const sfe_session_t *S, int zone)
+{
+    if (S == NULL || !S->adapt_on || zone < 0 || zone >= S->NZ) return 0.0f;
+    return S->ad[zone].k_est;
+}

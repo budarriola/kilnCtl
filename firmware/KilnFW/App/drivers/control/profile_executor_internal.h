@@ -1258,7 +1258,7 @@ typedef struct {
 
 
 /* E3h: open-ended hold sentinel: ~136 years in minutes, dwell_min * 60 stays inside uint32_t. */
-#define AT_HOLD_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
+#define AT_HOLD_OPEN_DWELL_MIN PROFILE_EXEC_AT_OPEN_DWELL_MIN
 
 /* E3h: halt body shared with profile_executor_at_stop_for_handover() (keep_at_lock keeps the board lock set). */
 bool exec_halt_impl(bool keep_at_lock);

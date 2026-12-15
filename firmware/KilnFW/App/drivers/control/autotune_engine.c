@@ -971,6 +971,12 @@ static void task_entry(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(AUTOTUNE_ENGINE_TICK_MS));
 
+        /* E3k: an all-zones run is driven here with NO engine lock held (executor calls, fits); the single-zone tick
+         * below never sees it. */
+        if (autotune_az_task_tick()) {
+            continue;
+        }
+
         /* Review blocker 1 fix (lock-order deadlock) -- evaluated BEFORE
          * s_at.lock is taken, never after, preserving the documented lock
          * order between this module and profile_executor.c: this module
@@ -1053,7 +1059,9 @@ static bool autotune_engine_tick_under_lock(bool other_zone_active_hint, bool pe
     bool not_running = !state_is_running(s_at.state);
     if (!not_running && peek_active) {
         s_at.other_zone_profile_active_hint = other_zone_active_hint;
-        autotune_engine_tick_locked_impl(pre_lock_snap);
+        if (s_at.state != AUTOTUNE_ENGINE_ALLZONES) { /* E3k: an all-zones run is ticked by autotune_az_task_tick() */
+            autotune_engine_tick_locked_impl(pre_lock_snap);
+        }
     }
     coupling_persist_job_t coupling_job;
     bool coupling_pending = autotune_take_pending_coupling_locked(&coupling_job);
@@ -1108,7 +1116,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
      * stack stays in PSRAM; task_entry() itself must still never call
      * anything that reaches flash/NVS directly -- route it through the
      * worker instead, same as autotune_finalize_fit() now does. */
-    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(task_entry, "autotune_engine", 4608, NULL, 5, &s_at.task,
+    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(task_entry, "autotune_engine", 5632, NULL, 5, &s_at.task,
                                                     tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (ok != pdPASS) {
         vSemaphoreDelete(s_at.lock);
@@ -1117,9 +1125,9 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
     }
     /* DRAM_PSRAM_PLAN.md Phase 0 (4.2): registration only, no size change --
      * only reached with a real handle since the failure branch above already
-     * returned. 4608 must match the xTaskCreatePinnedToCoreWithCaps() literal
+     * returned. 5632 must match the xTaskCreatePinnedToCoreWithCaps() literal (E3k: was 4608)
      * above. */
-    stack_margin_register("autotune_engine", &s_at.task, 4608);
+    stack_margin_register("autotune_engine", &s_at.task, 5632);
     ESP_LOGI(AT_TAG, "autotune engine up -- step test (default) and relay-feedback methods, see autotune_engine.h "
                   "for scope; neither has ever produced a fit on real hardware");
     return ESP_OK;
@@ -2043,6 +2051,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->az_phase = s_at.az_phase;
     out->tau_climb_s = s_at.tau_climb_s;
     out->est_remaining_s = s_at.est_remaining_s;
+    out->az_flags = s_at.az_flags;
     out->zone_index = s_at.zone_index;
     out->elapsed_s = s_at.elapsed_s;
     out->sample_count = s_at.trace_count;
@@ -2177,9 +2186,11 @@ bool autotune_engine_is_active_on_zone(uint8_t zone_index)
         return false;
     }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    bool active = state_is_running(s_at.state) &&
-                  (s_at.zone_index == zone_index ||
-                   (s_at.scope == AUTOTUNE_SCOPE_ALL && zone_index < 8u && (s_at.az_tuned_mask & (1u << zone_index)) != 0u));
+    /* E3k: an all-zones run claims a zone only from the relay hand-over on (the executor owns it until then); one shared
+     * locked helper, also behind reserve_zone_for_external_write(). */
+    bool active = (s_at.state == AUTOTUNE_ENGINE_ALLZONES)
+                      ? autotune_az_zone_claimed_locked(zone_index, true)
+                      : (state_is_running(s_at.state) && s_at.zone_index == zone_index);
     xSemaphoreGive(s_at.lock);
     return active;
 }
@@ -2193,7 +2204,9 @@ bool autotune_engine_reserve_zone_for_external_write(uint8_t zone_index)
         return true;
     }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    if (state_is_running(s_at.state) && s_at.zone_index == zone_index) {
+    if ((s_at.state == AUTOTUNE_ENGINE_ALLZONES)
+            ? autotune_az_zone_claimed_locked(zone_index, false) /* E3k: every tuned zone, the whole run */
+            : (state_is_running(s_at.state) && s_at.zone_index == zone_index)) {
         xSemaphoreGive(s_at.lock);
         return false;
     }

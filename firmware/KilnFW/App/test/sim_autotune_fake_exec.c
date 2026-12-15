@@ -147,6 +147,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     out->running = fx.state == PROFILE_EXEC_RUNNING;
     out->dwelling = fx.s && sfe_in_dwell(fx.s);
     out->ticks = fx.ticks;
+    out->segment_index = (uint8_t)(fx.s ? sfe_cur_seg(fx.s) : 0);
     const sfe_tick_info_t *ti = sfe_tick_info();
     if (fx.open && fx.s && ti && ti->valid) {
         out->ramp_lock_held = ti->ramp_lock_held;
@@ -160,6 +161,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
         out->zone[z].reading_c = fx.rd[z];
         out->zone[z].duty = fx.duty[z];
         out->zone[z].on_ticks = fx.on_ticks[z];
+        out->zone[z].kprime_c_per_s = fx.s ? sfe_kprime(fx.s, z) : 0.0f;
     }
     fx.ticks = 0;
     memset(fx.on_ticks, 0, sizeof(fx.on_ticks));
@@ -176,4 +178,84 @@ bool profile_executor_at_stop_for_handover(void)
     fx.state = PROFILE_EXEC_IDLE;
     fx.relays_off = true;
     return true; /* board lock stays set; no fault or latch is touched */
+}
+
+/* ---- E3k: profile_executor_run_autotune() and halt(), so the real all-zones engine can start its own run ---- */
+static struct {
+    bool have;
+    sfe_cfg_t tmpl;
+    float max_temp_c, max_ramp;
+    profile_exec_at_cfg_t last_cfg;
+    profile_t last_prof;
+    sfe_result_t res;
+    int halt_calls;
+} fxr;
+
+void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_per_hr)
+{
+    fxr.tmpl = *tmpl;
+    fxr.max_temp_c = max_temp_c;
+    fxr.max_ramp = max_ramp_c_per_hr;
+    fxr.have = true;
+}
+const profile_exec_at_cfg_t *fx_last_cfg(void) { return &fxr.last_cfg; }
+const profile_t *fx_last_prof(void) { return &fxr.last_prof; }
+int fx_halt_calls(void) { return fxr.halt_calls; }
+int fx_cur_seg(void) { return (fx.open && fx.s) ? sfe_cur_seg(fx.s) : 0; }
+
+bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_cfg_t *cfg, char *err_msg, size_t err_cap)
+{
+    FX_NO_LOCK();
+    if (err_msg && err_cap) err_msg[0] = '\0';
+    if (!fxr.have || !prof || !cfg || fx.open || prof->segment_count < 1 || prof->segment_count > SFE_MAX_SEGS) {
+        if (err_msg && err_cap) snprintf(err_msg, err_cap, "fake executor: no template or a bad profile");
+        return false;
+    }
+    fxr.last_prof = *prof;
+    fxr.last_cfg = *cfg;
+    sfe_cfg_t c = fxr.tmpl;
+    memset(c.seg, 0, sizeof(c.seg));
+    c.n_seg = prof->segment_count;
+    for (int i = 0; i < prof->segment_count; i++) {
+        c.seg[i].rate_c_per_hr = prof->segments[i].ramp_c_per_hr;
+        c.seg[i].target_c = prof->segments[i].target_c;
+        const uint32_t dm = prof->segments[i].dwell_min;
+        c.seg[i].hold_s = dm >= PROFILE_EXEC_AT_OPEN_DWELL_MIN ? 7200.0f : 60.0f * (float)dm; /* the open dwell lasts until end_hold */
+    }
+    /* bootstrap per the cfg the engine passed: every bootstrap zone gets the bootstrap PID (kp/ki/range as handed over) */
+    for (int z = 0; z < c.plant.zone_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        if (cfg->zone[z].bootstrap) {
+            sfe_zone_t bz;
+            sfe_bootstrap_zone(fxr.max_temp_c, &bz);
+            c.zone[z] = bz;
+            c.zone[z].pid.kp = cfg->zone[z].kp;
+            c.zone[z].pid.ki = cfg->zone[z].ki;
+            c.zone[z].pid.pid_range_c = cfg->zone[z].pid_range_c;
+        }
+    }
+    sfe_bootstrap_apply(&c, fxr.max_temp_c, SFE_BOOT_DEFAULT); /* sets cfg.adapt (the executor's at_bp wiring) */
+    for (int z = 0; z < c.plant.zone_count && z < MAX31856_CHANNEL_COUNT; z++) {
+        if (cfg->zone[z].bootstrap) {
+            c.zone[z].pid.kp = cfg->zone[z].kp;
+            c.zone[z].pid.ki = cfg->zone[z].ki;
+        }
+    }
+    memset(&fxr.res, 0, sizeof(fxr.res));
+    if (!fx_open(&c, &fxr.res, fxr.max_temp_c, fxr.max_ramp)) {
+        if (err_msg && err_cap) snprintf(err_msg, err_cap, "fake executor: session did not open");
+        return false;
+    }
+    return true;
+}
+
+void profile_executor_halt(void)
+{
+    FX_NO_LOCK();
+    fxr.halt_calls++;
+    if (fx.open) {
+        fx.state = PROFILE_EXEC_IDLE;
+        fx.relays_off = true;
+        fx_close();
+    }
+
 }

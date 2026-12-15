@@ -37,6 +37,13 @@ bool fx_relays_off(void);          /* true once the run is stopped / done / not 
 int  fx_lock_violations(void);     /* at_* calls made while g_test_stub_lock_depth > 0 */
 void fx_reset_lock_violations(void); /* the count survives fx_close / fx_open; reset it explicitly */
 const sfe_result_t *fx_result(void);
+/* E3k: the template profile_executor_run_autotune() builds its session from (plant, heater, fidelity switches, trace). Segments,
+ * zones and the bootstrap come from the profile and cfg the engine hands over. fx_last_cfg()/fx_last_prof() are what the engine passed. */
+void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_per_hr);
+const profile_exec_at_cfg_t *fx_last_cfg(void);
+const profile_t *fx_last_prof(void);
+int fx_halt_calls(void);
+int fx_cur_seg(void);
 
 #ifdef __cplusplus
 }

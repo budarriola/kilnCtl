@@ -196,6 +196,86 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     return false;
 }
 
+/* E3k: the executor's autotune API, as a programmable stub for the engine's own tests (the engine calls
+ * profile_executor_run_autotune / _at_snapshot / _at_stop_for_handover / _at_end_hold / _at_set_rate / _at_board_lock_set
+ * / profile_executor_halt). A includer with a real or fake executor (sim_autotune_fake_exec.c) defines
+ * AT_HOST_STUBS_OWN_AT_EXEC first. Every call asserts the engine lock is NOT held (the E3h LOCKING rule). */
+#ifndef AT_HOST_STUBS_OWN_AT_EXEC
+static bool s_stub_at_run_ok = false;                    /* result of profile_executor_run_autotune */
+static unsigned s_stub_at_run_calls = 0;
+static profile_exec_at_snapshot_t s_stub_at_snap;        /* what the next snapshot returns */
+static bool s_stub_at_snap_ok = false;
+static unsigned s_stub_at_stop_calls = 0, s_stub_at_halt_calls = 0, s_stub_at_end_hold_calls = 0, s_stub_at_set_rate_calls = 0;
+static bool s_stub_at_stop_ok = true;
+static bool s_stub_at_board_lock = false;
+static float s_stub_at_last_rate = 0.0f;
+static profile_t s_stub_at_prof;                         /* the last profile / cfg handed to the executor */
+static profile_exec_at_cfg_t s_stub_at_cfg;
+static void reset_at_exec_stub(void)
+{
+    s_stub_at_run_ok = false;
+    s_stub_at_run_calls = s_stub_at_stop_calls = s_stub_at_halt_calls = s_stub_at_end_hold_calls = s_stub_at_set_rate_calls = 0;
+    memset(&s_stub_at_snap, 0, sizeof(s_stub_at_snap));
+    s_stub_at_snap_ok = false;
+    s_stub_at_stop_ok = true;
+    s_stub_at_board_lock = false;
+    s_stub_at_last_rate = 0.0f;
+}
+bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_cfg_t *cfg, char *err_msg, size_t err_cap)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "the executor autotune start is called with no engine lock held");
+    s_stub_at_run_calls++;
+    if (prof) s_stub_at_prof = *prof;
+    if (cfg) s_stub_at_cfg = *cfg;
+    if (!s_stub_at_run_ok) {
+        if (err_msg && err_cap) snprintf(err_msg, err_cap, "all-zones autotune is not available (stub executor)");
+        return false;
+    }
+    s_stub_at_board_lock = true;
+    return true;
+}
+bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "the executor snapshot is taken with no engine lock held");
+    if (!out) return false;
+    *out = s_stub_at_snap;
+    if (!s_stub_at_snap_ok) memset(out, 0, sizeof(*out));
+    return s_stub_at_snap_ok;
+}
+bool profile_executor_at_stop_for_handover(void)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "stop_for_handover is called with no engine lock held");
+    s_stub_at_stop_calls++;
+    return s_stub_at_stop_ok;
+}
+bool profile_executor_at_end_hold(void)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "end_hold is called with no engine lock held");
+    s_stub_at_end_hold_calls++;
+    return true;
+}
+bool profile_executor_at_set_rate(float r)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "set_rate is called with no engine lock held");
+    s_stub_at_set_rate_calls++;
+    s_stub_at_last_rate = r;
+    return true;
+}
+bool profile_executor_at_hold_now(float t_c) { (void)t_c; return true; }
+bool profile_executor_at_board_lock(void) { return s_stub_at_board_lock; }
+void profile_executor_at_board_lock_set(bool on)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "board_lock_set is called with no engine lock held");
+    s_stub_at_board_lock = on;
+}
+void profile_executor_halt(void)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "halt is called with no engine lock held");
+    s_stub_at_halt_calls++;
+    s_stub_at_board_lock = false;
+}
+#endif /* AT_HOST_STUBS_OWN_AT_EXEC */
+
 // Configurable per-test (default all-false, matching the old hardcoded
 // behavior for every pre-existing test in this file) -- see the review
 // blocker 1 tests below, the first to need a specific OTHER zone reporting
@@ -545,6 +625,7 @@ static bool g_stub_model_valid[MAX31856_CHANNEL_COUNT] = {false};
 static float g_stub_model_k_dc[MAX31856_CHANNEL_COUNT] = {0};
 static float g_stub_model_tau_s[MAX31856_CHANNEL_COUNT] = {0};
 static float g_stub_model_dead_time_s[MAX31856_CHANNEL_COUNT] = {0};
+#ifndef AT_HOST_STUBS_OWN_ZONE_MODEL /* sim_at_m1 links sim_firing_eval.c, which defines zone_model_at and zones_config_get_coupling */
 bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_tau_s, float *out_dead_time_s)
 {
     (void)T_c;
@@ -554,6 +635,7 @@ bool zone_model_at(uint8_t zone_index, float T_c, float *out_k_dc, float *out_ta
     if (out_dead_time_s) *out_dead_time_s = g_stub_model_dead_time_s[zone_index];
     return g_stub_model_valid[zone_index];
 }
+#endif
 
 bool zones_config_get_executor_thresholds(uint8_t zone_index, float *o1, float *o2, float *o3, float *o4)
 {
@@ -778,6 +860,7 @@ static void reset_stub_coupling_row(void)
     memset(s_stub_coupling_row, 0, sizeof(s_stub_coupling_row));
 }
 
+#ifndef AT_HOST_STUBS_OWN_ZONE_MODEL
 bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNEL_COUNT])
 {
     if (zone_index >= MAX31856_CHANNEL_COUNT || !out_row) {
@@ -786,6 +869,7 @@ bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNE
     memcpy(out_row, s_stub_coupling_row[zone_index], sizeof(s_stub_coupling_row[zone_index]));
     return true;
 }
+#endif
 
 // Configurable per-test (default 0x01, i.e. this stub's original hardcoded
 // behavior -- zone 0 -> channel 0, matching MAX31856_read_all()'s stub above
@@ -1205,5 +1289,35 @@ bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_
     if (out_mode) *out_mode = s_stub_ctrl_mode_z[zone_index];
     return true;
 }
+
+// E3k: the seams autotune_engine_allzones.c reaches (S8 limit cache, schedule feasibility), moved here from the prestart
+// test so every includer of the engine files links. Programmable: the s_az_* statics.
+static bool  s_az_s8_set = false;
+static float s_az_s8_c_per_min = 0.0f;
+size_t safety_cfg_store_param_count(void) { return 2u; }
+bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
+{
+    if (index >= 2u || out == NULL) return false;
+    memset(out, 0, sizeof(*out));
+    out->param_id = (index == 0u) ? 0x0100 : 0x0204;
+    out->set = (index == 0u) ? true : s_az_s8_set;
+    out->value.f32_val = (index == 0u) ? 1.0f : s_az_s8_c_per_min;
+    return true;
+}
+static uint8_t s_az_feas_zone = 0xFFu;
+static profile_seg_verdict_t s_az_feas_verdict = PROFILE_SEG_OK;
+static unsigned s_az_feas_calls = 0u;
+profile_seg_verdict_t profile_feasibility_segment_in_mask(uint8_t zone_index, uint8_t zone_mask, float start_c,
+                                                          const profile_segment_t *seg)
+{
+    (void)zone_mask; (void)start_c; (void)seg;
+    s_az_feas_calls++;
+    return zone_index == s_az_feas_zone ? s_az_feas_verdict : PROFILE_SEG_OK;
+}
+const char *profile_feasibility_verdict_str(profile_seg_verdict_t v)
+{
+    return v == PROFILE_SEG_TOO_FAST ? "too_fast" : v == PROFILE_SEG_UNREACHABLE ? "unreachable" : "ok";
+}
+
 
 #endif

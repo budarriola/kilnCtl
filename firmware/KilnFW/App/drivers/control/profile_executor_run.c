@@ -509,7 +509,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
     /* E3g: board-wide refusal while an executor autotune run (or its hand-over gap, when the executor is IDLE but
      * the engine still owns the board) is active. Before the state checks so the answer names the cause. */
-    if (!at_run && s_exec.at_board_lock) {
+    /* E3k: keyed on the engine too (s_exec.lock -> s_at.lock is the allowed order): a lock left set after the engine's
+     * run ended must not wedge every profile start. */
+    if (!at_run && s_exec.at_board_lock && autotune_engine_allzones_active()) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) snprintf(err_msg, err_cap, "an autotune run owns the kiln -- Stop it before starting a profile");
         return false;

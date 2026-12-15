@@ -303,6 +303,7 @@ static const char *autotune_state_name(autotune_engine_state_t s)
     case AUTOTUNE_ENGINE_RELAY_CYCLING: return "relay_cycling";
     case AUTOTUNE_ENGINE_DONE: return "done";
     case AUTOTUNE_ENGINE_ABORTED: return "aborted";
+    case AUTOTUNE_ENGINE_ALLZONES: return "allzones";
     default: return "unknown";
     }
 }

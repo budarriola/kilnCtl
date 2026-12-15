@@ -71,6 +71,7 @@ typedef enum {
     AUTOTUNE_ENGINE_RELAY_CYCLING,  /* limit-cycling around the setpoint, recording the trace */
     AUTOTUNE_ENGINE_DONE,      /* fit succeeded -- gains proposed, awaiting autotune_accept()/autotune_abort() */
     AUTOTUNE_ENGINE_ABORTED,   /* guard trip, time budget exceeded without a usable fit, or manual abort */
+    AUTOTUNE_ENGINE_ALLZONES,  /* E3k: an all-zones (M1) run is in progress (the executor drives the heat; see autotune_engine_allzones.c) */
 } autotune_engine_state_t;
 
 /* Which identification method a run is using. STEP is 0 so a zeroed status
@@ -78,7 +79,7 @@ typedef enum {
 typedef enum {
     AUTOTUNE_METHOD_STEP = 0,
     AUTOTUNE_METHOD_RELAY,
-    AUTOTUNE_METHOD_ALLZONES, /* E3f: the all-zones (M1) run; no heat path until E3k */
+    AUTOTUNE_METHOD_ALLZONES, /* E3f/E3k: the all-zones (M1) run */
 } autotune_method_t;
 
 /* E3f: what a run covers, and which phase an all-zones run is in (AUTOTUNE_AZ_NONE for a single-zone run). */
@@ -104,6 +105,7 @@ typedef struct {
     autotune_az_phase_t az_phase;
     float    tau_climb_s;
     float    est_remaining_s;
+    uint8_t  az_flags;          /* E3k: AUTOTUNE_AZ_FLAG_* of an all-zones run */
     uint8_t  zone_index;
     uint32_t elapsed_s;         /* time in the current phase */
     uint16_t sample_count;
@@ -629,10 +631,24 @@ typedef struct {
 void autotune_az_tuned_set(autotune_az_set_t *out);
 const char *autotune_az_excl_str(uint8_t reason);
 
-/* E3f: start an all-zones (M1) run at t_test_c (<= 0: the default, 85 % of the lowest tuned zone max_temp_c). Every
- * refusal is decided before any heat, in the user's unit, and names the zone. Until E3k adds the heat path a run that
- * passes the refusals returns false with "not available". */
+/* E3k: start an all-zones (M1) run at t_test_c (0: the default, 85 % of the lowest tuned zone max_temp_c). Every
+ * refusal is decided before any heat, in the user's unit, and names the zone. Past the refusals the run claims the
+ * engine (state ALLZONES), builds the bring-up schedule and starts it through the executor
+ * (profile_executor_run_autotune), outside the engine lock. The run is then driven from the engine task (1 Hz). */
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
+
+/* E3k: az_flags bits (status). CP_STOP: the checkpoint measured no headroom (or the run estimate was over the cap) and
+ * the run stopped there with a flagged checkpoint result. CP_UNCONVERGED: the checkpoint hold hit its 60 min cap with
+ * u_inf not stable within 2 %: flagged, never a stop (owner 2026-12-14). CP_NO_CURVE: no hold-duty curve for some zone,
+ * the ramp-2 curve cap is not applied. CLIMB_DONE: the climb reached the nominal T_test (E3l continues from there). */
+#define AUTOTUNE_AZ_FLAG_CP_STOP        0x01u
+#define AUTOTUNE_AZ_FLAG_CP_UNCONVERGED 0x02u
+#define AUTOTUNE_AZ_FLAG_CP_NO_CURVE    0x04u
+#define AUTOTUNE_AZ_FLAG_CLIMB_DONE     0x08u
+
+/* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
+ * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */
+bool autotune_engine_allzones_active(void);
 
 /* iter_tune_http.c's restore_commissioned race close (step-7 review,
  * 2026-09-23, advisory A1 follow-up): the handler's own check-then-apply

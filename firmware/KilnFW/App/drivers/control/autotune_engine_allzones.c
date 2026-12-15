@@ -158,11 +158,13 @@ static AZ_NOINLINE bool az_check_t_test(float t_test_c, float kiln_max_c, uint8_
 
 /* Reads every tuned zone once: returns the coldest reading in *start_c; refuses a zone with no valid reading or one at
  * or above T_test - 100 C (Q19). */
-static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *start_c, char *err_msg, size_t err_cap)
+static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *start_c, float *amb_c, char *err_msg, size_t err_cap)
 {
     ThermoChannelSnapshot snap;
     thermo_channels_read(s_at.thermo_bus, &snap);
     float coldest = INFINITY;
+    float cj_sum = 0.0f;
+    unsigned cj_n = 0;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         if (!(mask & (1u << z))) continue;
         uint8_t tmask = 0;
@@ -176,6 +178,12 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
             return false;
         }
         c = zones_config_apply_cal(z, c);
+        for (uint8_t ch = 0; ch < THERMO_SNAPSHOT_CHANNELS; ch++) { /* T_amb = the cold junction of the zone's thermocouple (plan: gb T_amb) */
+            if ((tmask & (1u << ch)) && isfinite(snap.cj_c[ch])) {
+                cj_sum += snap.cj_c[ch];
+                cj_n++;
+            }
+        }
         if (c >= t_test_c - AUTOTUNE_AZ_T_TEST_MARGIN_C) {
             if (err_msg) {
                 unit_pref_t up = unit_pref_get();
@@ -190,6 +198,7 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
         if (c < coldest) coldest = c;
     }
     *start_c = coldest;
+    *amb_c = cj_n ? cj_sum / (float)cj_n : AUTOTUNE_FALLBACK_AMBIENT_C;
     return true;
 }
 
@@ -286,6 +295,347 @@ static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
     return true;
 }
 
+/* ---- E3k: the run (claim, executor start, tick, single exit funnel) ----------------------------------------------- */
+
+/* The one locked ownership helper behind autotune_engine_is_active_on_zone() (handed_over_only: from the relay hand-over on,
+ * E3o; plan section 3 "from hand-over on", profile_executor_run.c refuses starts on active zones) and
+ * autotune_engine_reserve_zone_for_external_write() (every tuned zone for the whole run: zone writes return 409). */
+bool autotune_az_zone_claimed_locked(uint8_t zone_index, bool handed_over_only)
+{
+    if (s_at.state != AUTOTUNE_ENGINE_ALLZONES || s_at.scope != AUTOTUNE_SCOPE_ALL) return false;
+    if (zone_index >= 8u || !(s_at.az_tuned_mask & (1u << zone_index))) return false;
+    return !handed_over_only || s_at.az_phase == AUTOTUNE_AZ_RELAY;
+}
+
+bool autotune_engine_allzones_active(void)
+{
+    if (s_at.lock == NULL) return false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    bool on = (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.scope == AUTOTUNE_SCOPE_ALL);
+    xSemaphoreGive(s_at.lock);
+    return on;
+}
+
+/* begin_run's clears, for the all-zones start: the operator starting a new run acknowledges an earlier autotune guard trip
+ * (caller holds s_at.lock, exactly as begin_run does). */
+static AZ_NOINLINE void az_clear_stale_trips_locked(uint8_t mask)
+{
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        if ((mask & (1u << z)) && relay_authority_zone_latched_blocked(z)) relay_authority_set_zone_blocked(z, false);
+    }
+    if (s_at.global_fault_source != 0 && s_at.safety) {
+        (void)safety_link_set_fault_source(s_at.safety, s_at.global_fault_source, false);
+    }
+    s_at.global_fault_source = 0;
+}
+
+/* Claims the engine for the run (state ALLZONES) under one lock hold: a second start, a single-zone start and an external
+ * writer all see it from this point. False with a reason when something else got in first. */
+static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *err_msg, size_t err_cap)
+{
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    if (state_is_running(s_at.state) || s_at.external_write_reserved) {
+        xSemaphoreGive(s_at.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "autotune already running or a gain write is in progress");
+        return false;
+    }
+    az_clear_stale_trips_locked(mask);
+    s_at.model = (fopdt_model_t){0}; /* nothing the previous run left may ever be accepted as this run's result */
+    s_at.relay = (relay_model_t){0};
+    s_at.proposed_gains = (autotune_gains_t){0};
+    s_at.predicted_max_ramp_c_per_hr = 0.0f;
+    s_at.target_mode = false;
+    s_at.probe_phase = false;
+    s_at.abort_reason[0] = '\0';
+    s_at.method = AUTOTUNE_METHOD_ALLZONES;
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
+    s_at.az_tuned_mask = mask;
+    s_at.zone_index = w->zi[0];
+    s_at.tau_climb_s = 0.0f;
+    s_at.est_remaining_s = est_s;
+    s_at.az_flags = 0u;
+    s_at.az_started = false;
+    s_at.az_abort_req = false;
+    s_at.az_ws = w;
+    s_at.elapsed_s = 0u;
+    s_at.trace_count = 0u;
+    s_at.actual_valid = false;
+    s_at.duty = 0.0f;
+    s_at.state = AUTOTUNE_ENGINE_ALLZONES;
+    xSemaphoreGive(s_at.lock);
+    return true;
+}
+
+static AZ_NOINLINE void az_unclaim(void)
+{
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_ws = NULL;
+    s_at.az_started = false;
+    s_at.az_abort_req = false;
+    s_at.az_tuned_mask = 0u;
+    s_at.az_phase = AUTOTUNE_AZ_NONE;
+    s_at.scope = AUTOTUNE_SCOPE_ZONE;
+    s_at.method = AUTOTUNE_METHOD_STEP;
+    s_at.est_remaining_s = 0.0f;
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    xSemaphoreGive(s_at.lock);
+}
+
+/* After the refusals: allocate the PSRAM workspace (Q10: a failed allocation is a refusal), build the schedule, claim the
+ * engine, start the executor run OUTSIDE the lock (s_exec before s_at), and mark the run started. */
+static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, char *err_msg,
+                                  size_t err_cap)
+{
+    az_ws_t *w = (az_ws_t *)heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!w) {
+        if (err_msg) snprintf(err_msg, err_cap, "not enough memory for the all-zones workspace (%u kB)", (unsigned)(sizeof(*w) / 1024u));
+        return false;
+    }
+    uint8_t zi[AAZ_MAX_ZONES];
+    uint8_t nz = 0;
+    for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT && nz < AAZ_MAX_ZONES; z++) {
+        if (mask & (1u << z)) zi[nz++] = z;
+    }
+    az_sched_t s;
+    az_sched(&s, start_c, t_test_c, max_ramp);
+    az_ws_init(w, nz, zi, amb_c, start_c, s.t_cp, t_test_c, s.rate, s.candle_rate, max_ramp);
+    if (!az_ws_build(w, mask, err_msg, err_cap)) {
+        free(w);
+        return false;
+    }
+    w->start_tick = xTaskGetTickCount();
+    const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
+    if (!az_claim(w, mask, est_s, err_msg, err_cap)) {
+        free(w);
+        return false;
+    }
+    /* The executor run is started with no engine lock held. A refusal here (readiness, safety, a zone that cannot follow the
+     * schedule) leaves nothing started: release the claim, free the workspace. */
+    if (!profile_executor_run_autotune(&w->prof, &w->cfg, err_msg, err_cap)) {
+        az_unclaim();
+        free(w);
+        return false;
+    }
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_started = true;
+    xSemaphoreGive(s_at.lock);
+    return true;
+}
+
+/* The single exit funnel of an all-zones run (every end of it, normal or abort, goes through here; no other path may leave
+ * the executor's board lock set). Stops the executor WITHOUT touching a latched trip: a FAULTED executor stays FAULTED (its
+ * guard latch and fault source are the operator's to acknowledge, halt() would clear them), a PAUSED one is halted, a
+ * RUNNING or DONE one gets the hand-over stop (relays off, no fault); then the board lock is cleared and the state set. */
+static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
+{
+    AZ_OUTSIDE_LOCK("run exit");
+    if (!w->finishing) { /* the first call fixes the outcome and its text; a retry keeps both */
+        w->finishing = true;
+        w->finish_ok = ok_result;
+        if (reason) {
+            xSemaphoreTake(s_at.lock, portMAX_DELAY);
+            snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason);
+            xSemaphoreGive(s_at.lock);
+        }
+    }
+    profile_exec_at_snapshot_t *sn = &w->snap;
+    if (!profile_executor_at_snapshot(sn)) sn->state = (uint8_t)PROFILE_EXEC_IDLE;
+    if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {
+        profile_executor_halt();
+    } else if (sn->state == (uint8_t)PROFILE_EXEC_RUNNING || sn->state == (uint8_t)PROFILE_EXEC_DONE) {
+        if (!profile_executor_at_stop_for_handover() && sn->state == (uint8_t)PROFILE_EXEC_RUNNING && w->finish_tries < 10u) {
+            /* Refused: a run-level fault source is asserted. The executor trips to FAULTED on its next tick, which this
+             * funnel then leaves latched; keep the board and retry. After 10 tries fall through (lock cleared). */
+            w->finish_tries++;
+            return;
+        }
+    }
+    profile_executor_at_board_lock_set(false);
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_flags = w->flags;
+    s_at.tau_climb_s = w->tau_climb_s;
+    s_at.est_remaining_s = 0.0f;
+    s_at.az_ws = NULL;
+    s_at.az_started = false;
+    s_at.az_abort_req = false;
+    s_at.state = w->finish_ok ? AUTOTUNE_ENGINE_DONE : AUTOTUNE_ENGINE_ABORTED;
+    xSemaphoreGive(s_at.lock);
+    free(w);
+}
+
+static AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)
+{
+    char msg[96];
+    snprintf(msg, sizeof(msg), "zone %u: %s", (unsigned)zone, what);
+    az_finish(w, false, msg);
+}
+
+static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+{
+    float mean_c = 0.0f, mean_u = 0.0f;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        mean_c += w->last_good_c[k];
+        mean_u += w->s_c[k];
+    }
+    mean_c /= (float)w->nz;
+    mean_u /= (float)w->nz;
+    const bool cand = w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand;
+    const float est = az_ws_est_remaining_s(w, mean_c, cand && sn->dwelling, cand && !sn->dwelling);
+    const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : AUTOTUNE_AZ_BRINGUP;
+    s_at.est_remaining_s = est;
+    s_at.tau_climb_s = w->tau_climb_s;
+    s_at.az_flags = w->flags;
+    s_at.actual_c = mean_c;
+    s_at.actual_valid = true;
+    s_at.duty = mean_u;
+    s_at.elapsed_s = el;
+    xSemaphoreGive(s_at.lock);
+}
+
+/* The checkpoint is decided: fit the hold, plan (Q6, aaz_checkpoint_plan), then stop with a flagged result or end the hold. */
+static AZ_NOINLINE void az_checkpoint_decide(az_ws_t *w, bool converged)
+{
+    const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
+    w->ph = AZ_P_CLIMB; /* the estimate below is the run from here on, at the rates now set */
+    float mean_c = w->t_cp_c;
+    const float est = az_ws_est_remaining_s(w, mean_c, false, false);
+    w->ph = AZ_P_HOLD;
+    az_ws_checkpoint(w, converged, (double)el + (double)est);
+}
+
+static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+{
+    const bool in_cp_seg = w->seg_cp != AZ_SEG_NONE && sn->segment_index == w->seg_cp;
+    if (w->ph == AZ_P_RAMP && in_cp_seg && sn->dwelling) {
+        w->ph = AZ_P_HOLD; /* the T_cp hold has begun: the k' window of ramp 1 is frozen here */
+        w->win_frozen = true;
+    }
+    if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
+    az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+    if (w->n_samples % AZ_REFIT_SAMPLES == 0u) w->refit_pending = (1u << w->nz) - 1u;
+    if (w->ph == AZ_P_HOLD) {
+        if (!w->cp_done) {
+            az_ws_hold_add(w);
+            const uint32_t held_s = (uint32_t)w->hold_n * AAZ_GB_SAMPLE_S;
+            if (held_s >= AZ_CP_HOLD_MIN_S && w->hold_n % AZ_CP_CHECK_SAMPLES == 0u) {
+                const bool conv = az_ws_hold_converged(w);
+                if (conv || held_s >= AZ_CP_HOLD_MAX_S) az_checkpoint_decide(w, conv);
+            }
+        }
+        return true;
+    }
+    /* ramp phases: the Q4 duty backoff and the ramp-2 curve cap, through at_set_rate (never during the candle) */
+    const bool ramp2 = w->ph == AZ_P_CLIMB && sn->segment_index == w->seg_final && !sn->dwelling;
+    const bool ramp_nocp = w->seg_cp == AZ_SEG_NONE && sn->segment_index == w->seg_final && !sn->dwelling;
+    if (ramp2 || ramp_nocp || (w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling)) {
+        const float prev = w->rate_c_per_hr;
+        if (az_ws_rate_update(w, ramp2)) {
+            AZ_OUTSIDE_LOCK("set rate");
+            if (!profile_executor_at_set_rate(w->rate_c_per_hr)) w->rate_c_per_hr = prev; /* refused: tried again at the next change */
+        }
+    }
+    return true;
+}
+
+/* One 1 Hz tick of an all-zones run, engine task, no lock held. */
+static AZ_NOINLINE void az_tick_body(az_ws_t *w)
+{
+    AZ_OUTSIDE_LOCK("executor snapshot");
+    profile_exec_at_snapshot_t *sn = &w->snap;
+    if (!profile_executor_at_snapshot(sn) || !sn->valid) {
+        az_finish(w, false, "the executor run ended without the engine");
+        return;
+    }
+    if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
+        az_finish(w, false, "executor fault or guard trip: the run was stopped, relays off");
+        return;
+    }
+    if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {
+        az_finish(w, false, "run paused (operator or safety pause): an autotune run cannot be resumed");
+        return;
+    }
+    if (sn->state == (uint8_t)PROFILE_EXEC_DONE) {
+        if (w->ph == AZ_P_CLIMB || w->seg_cp == AZ_SEG_NONE) {
+            w->flags |= AUTOTUNE_AZ_FLAG_CLIMB_DONE;
+            az_finish(w, true, "bring-up reached the nominal T_test; the climb detector and dwell are not built yet");
+        } else {
+            az_finish(w, false, "the executor run ended before the checkpoint");
+        }
+        return;
+    }
+    if (sn->state != (uint8_t)PROFILE_EXEC_RUNNING) {
+        az_finish(w, false, "the executor run stopped");
+        return;
+    }
+    if (at_ticks_to_s(xTaskGetTickCount() - w->start_tick) >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) {
+        az_finish(w, false, "whole-run limit of 16 h reached before the dwell: no result");
+        return;
+    }
+    uint32_t src = 0;
+    if (relay_authority_on_blocked(s_at.safety, &src)) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+        az_finish(w, false, msg);
+        return;
+    }
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (sn->zone[w->zi[k]].faulted) {
+            az_abort_zone(w, "guard trip", w->zi[k]);
+            return;
+        }
+    }
+    const bool sample = az_ws_feed(w, sn);
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->invalid_ticks[k] >= AZ_SENSOR_INVALID_TICKS) {
+            az_abort_zone(w, "thermocouple reading invalid", w->zi[k]);
+            return;
+        }
+    }
+    az_ws_note_kprime(w, sn);
+    if (sample) (void)az_on_sample(w, sn);
+    if (w->cp_done && w->ph == AZ_P_HOLD) {
+        if (w->cp_stop) {
+            az_finish(w, true, "checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoint result");
+            return;
+        }
+        if (profile_executor_at_end_hold()) w->ph = AZ_P_CLIMB; /* refused (not dwelling this tick): retried next tick */
+    }
+    if (w->refit_pending) { /* Q12: one zone per tick, after the sample, outside the lock */
+        uint8_t k = 0;
+        while (!(w->refit_pending & (1u << k))) k++;
+        w->refit_pending &= ~(1u << k);
+        const TickType_t t0 = xTaskGetTickCount();
+        const bool ok = az_ws_refit_one(w, k);
+        ESP_LOGI(AT_TAG, "all-zones gb refit slot %u: %s in %u ms", (unsigned)k, ok ? "model" : "no model",
+                 (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+    }
+    az_status_update(w, sn);
+}
+
+bool autotune_az_task_tick(void)
+{
+    if (s_at.lock == NULL || s_at.state != AUTOTUNE_ENGINE_ALLZONES) return false; /* peek: re-checked under the lock */
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    az_ws_t *w = (s_at.state == AUTOTUNE_ENGINE_ALLZONES) ? s_at.az_ws : NULL;
+    const bool started = s_at.az_started;
+    const bool abort_req = s_at.az_abort_req;
+    xSemaphoreGive(s_at.lock);
+    if (!w) return false;
+    if (started && w->finishing) { /* a refused stop of the executor is retried every tick */
+        az_finish(w, w->finish_ok, NULL);
+        return true;
+    }
+    if (abort_req && started) { /* user abort or watchdog: the reason is already in abort_reason */
+        az_finish(w, false, NULL);
+        return true;
+    }
+    if (started) az_tick_body(w);
+    return true;
+}
+
 /* ---- entry --------------------------------------------------------------------------------------------------- */
 
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
@@ -304,7 +654,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     }
     if (!az_check_idle(err_msg, err_cap)) return false;
 
-    float kiln_max = 0.0f, max_ramp = 0.0f, start_c = 0.0f;
+    float kiln_max = 0.0f, max_ramp = 0.0f, start_c = 0.0f, amb_c = AUTOTUNE_FALLBACK_AMBIENT_C;
     uint8_t kiln_max_zone = first;
     if (!az_limits(set.tuned_mask, &kiln_max, &kiln_max_zone, &max_ramp, err_msg, err_cap)) return false;
     if (isnan(t_test_c)) {
@@ -317,7 +667,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         return false;
     }
     if (!az_check_t_test(t_test_c, kiln_max, kiln_max_zone, err_msg, err_cap)) return false;
-    if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, err_msg, err_cap)) return false;
+    if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, &amb_c, err_msg, err_cap)) return false;
 
     float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
     if (est_s > AUTOTUNE_AZ_RUN_CAP_S) {
@@ -331,6 +681,5 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
-    if (err_msg) snprintf(err_msg, err_cap, "all-zones autotune is not available yet");
-    return false;
+    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, err_msg, err_cap);
 }

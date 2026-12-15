@@ -1353,6 +1353,7 @@ try {
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             # Slice 2 (docs/SYSTEM_MODE_GATE.md section 3.6, 2026-09-27):
             # autotune_engine.c now calls system_mode_gate_check() ahead of
@@ -2301,6 +2302,7 @@ try {
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" " +
             "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
@@ -2319,6 +2321,27 @@ try {
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`"" +
             " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
     Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
+
+    # ---- sim_autotune_m1.c: its own separate executable (E3k) ----------------------
+    # AUTOTUNE_ALL_ZONES_PLAN.md E3k: the REAL all-zones engine (autotune_engine*.c incl. _allzones.c / _allzones_fit.c, #included
+    # like sim_autotune_engine.c) driving the FAKE executor (sim_autotune_fake_exec.c over the E3c stepwise session) on the S1 plants:
+    # bring-up, checkpoint, abort paths. The link set is the union of sim_autotune_engine and sim_at_fake_exec.
+    $exeM1 = Join-Path $outDir "kilnctl_host_tests_sim_at_m1.exe"
+    $m1ObjDir = Join-Path $outDir "m1"
+    New-Item -ItemType Directory -Force -Path $m1ObjDir | Out-Null
+    $cmdM1 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$m1ObjDir\\`" /Fe:`"$exeM1`" `"$(Join-Path $testDir 'sim_autotune_m1.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_at_m1" -ExePath $exeM1 -BuildCmd $cmdM1
 
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
@@ -4185,7 +4208,8 @@ try {
     # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
     # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
     # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)
-    $totalExpected = 116 - $script:tierSkipped.Count
+    # 116 -> 117: sim_at_m1 (AUTOTUNE_ALL_ZONES E3k)
+    $totalExpected = 117 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

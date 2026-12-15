@@ -360,6 +360,8 @@ bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
 typedef struct sfe_session sfe_session_t;
 sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
 bool sfe_in_dwell(const sfe_session_t *S); /* the schedule is in a hold/dwell phase now (what the executor reports as dwelling) */
+int sfe_cur_seg(const sfe_session_t *S);       /* E3k: schedule segment index now running */
+float sfe_kprime(const sfe_session_t *S, int zone); /* E3k: the bootstrap k' estimate (0 = none yet) */
 bool sfe_step(sfe_session_t *s);
 bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);
 bool sfe_end_hold(sfe_session_t *s);

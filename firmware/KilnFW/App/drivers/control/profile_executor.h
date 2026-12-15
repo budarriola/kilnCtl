@@ -520,6 +520,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
  * profile_executor_at_board_lock_set(false). Same readiness/safety refusals as profile_executor_run(). Never
  * resumed or replayed after a reboot (the executor always comes up IDLE, nothing reads the RAM profile back). */
 #define PROFILE_EXEC_AT_PROFILE_ID 0xFFu
+/* E3k: dwell_min of a ZONE_RAMP segment that the executor never ends on its own (the engine ends it with
+ * profile_executor_at_end_hold() or stops). Autotune runs only; the value profile_executor_at_hold_now() writes. */
+#define PROFILE_EXEC_AT_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
 typedef struct {
     float kp, ki, kd, pid_range_c;
     /* E3i: a bootstrap zone (no identified gains): kp is the bootstrap start gain and the executor tick drives
@@ -562,6 +565,7 @@ typedef struct {
         float reading_c;
         float duty;             /* commanded duty (pre min-on / load cap) */
         uint16_t on_ticks;      /* ticks the relay was actually commanded on since the previous snapshot */
+        float kprime_c_per_s;   /* E3k (Q17): a bootstrap zone's warm-up k' (C/s per relay duty), 0 until estimated */
     } zone[MAX31856_CHANNEL_COUNT];
 } profile_exec_at_snapshot_t; /* ~100 B: callers pass PSRAM storage, never a stack local */
 /* LOCKING: never call any at_* function while holding s_at.lock (autotune engine lock). The executor tick takes

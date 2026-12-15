@@ -38,7 +38,7 @@ float autotune_scale_threshold_c(float base_c, float probe_k_rough)
 bool state_is_running(autotune_engine_state_t s)
 {
     return s == AUTOTUNE_ENGINE_SETTLING || s == AUTOTUNE_ENGINE_STEPPING ||
-           s == AUTOTUNE_ENGINE_RELAY_APPROACH || s == AUTOTUNE_ENGINE_RELAY_CYCLING;
+           s == AUTOTUNE_ENGINE_RELAY_APPROACH || s == AUTOTUNE_ENGINE_RELAY_CYCLING || s == AUTOTUNE_ENGINE_ALLZONES;
 }
 
 uint32_t at_ticks_to_s(TickType_t t) { return (uint32_t)(t / configTICK_RATE_HZ); }
@@ -272,6 +272,13 @@ void clear_block_if_any(void)
  * state. */
 void abort_locked(const char *reason)
 {
+    if (s_at.state == AUTOTUNE_ENGINE_ALLZONES) {
+        /* E3k: the executor owns the heat of an all-zones run and is never called with this lock held: leave the request for
+         * the engine task, which ends the run through its single exit funnel within a tick (autotune_az_task_tick). */
+        s_at.az_abort_req = true;
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason ? reason : "aborted");
+        return;
+    }
     force_relays_off();
     clear_block_if_any();
     thermal_guard_clear(&AT_ZR().guard_state);

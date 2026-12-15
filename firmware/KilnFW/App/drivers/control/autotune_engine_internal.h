@@ -769,6 +769,14 @@ typedef struct {
     uint8_t  az_tuned_mask;
     float    tau_climb_s;
     float    est_remaining_s;
+    /* E3k: all-zones run. az_ws is the PSRAM workspace (autotune_engine_allzones.c; only the engine task and the start/finish
+     * paths touch it, never under this lock); az_started is set once the executor run is up (the tick does nothing before),
+     * az_abort_req is the cross-task abort request abort_locked() leaves for the engine task (the executor is never called
+     * with this lock held), the reason goes to abort_reason. az_flags: AUTOTUNE_AZ_FLAG_*. */
+    struct az_ws *az_ws;
+    bool     az_started;
+    bool     az_abort_req;
+    uint8_t  az_flags;
     uint8_t  zone_index;
     float    step_duty;
     autotune_rule_t step_rule; /* AUTOTUNE_METHOD_STEP only -- SIMC or Cohen-Coon, see
@@ -1076,5 +1084,125 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr);
 /* The ramp rate the schedule commands: min(150, max_ramp) when a max_ramp is set. */
 float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
+
+
+/* ---- E3k: bring-up and checkpoint (autotune_engine_allzones.c orchestration, autotune_engine_allzones_fit.c fits) ------
+ * One PSRAM workspace per run (Q10), allocated at start and freed by the run's single exit funnel. Only the engine task
+ * (and start / the funnel, never concurrently with it) touches it; it is never read under s_at.lock. */
+#include "autotune_allzones_ident.h"
+#include "profile_executor.h"
+
+#define AZ_SAMPLE_TICKS 10u                /* engine ticks (1 Hz) per fit sample: the gb / exp-fit sample period AAZ_GB_SAMPLE_S */
+#define AZ_DELIVERED_WIN_SAMPLES 6u        /* delivered duty = on-ticks over the trailing 60 s (one heater window): a 10 s sample of a relay is 0 or 1 */
+#define AZ_RAMP_MIN_SAMPLES 12u            /* ramp-1 store: 2 min means of reading and delivered duty */
+#define AZ_RAMP_N 500                      /* 16 h of 2 min means (the whole-run cap) */
+#define AZ_CURVE_BIN 5                     /* 10 min bins of the ramp store for aaz_hold_curve_fit_offset (needs >= 4 samples, >= 5 bins) */
+#define AZ_HOLD_N 400                      /* checkpoint hold samples at 10 s: the 60 min cap is 360 */
+#define AZ_WIN_N AAZ_GB_WIN_N              /* k' window: the last 10 min of ramp 1 */
+#define AZ_CP_HOLD_MIN_S 1200u             /* Q6: 20 min before the first convergence check */
+#define AZ_CP_HOLD_MAX_S 3600u             /* Q6: 60 min cap, then flagged unconverged (never a stop) */
+#define AZ_CP_CHECK_SAMPLES 6u             /* convergence checked once a minute */
+#define AZ_CP_LAG_SAMPLES 60               /* u_inf of the first n - lag samples against all n (10 min) */
+#define AZ_CP_TOL 0.02                     /* 2 % */
+#define AZ_REFIT_SAMPLES 60u               /* gb refit every 10 min (Q12) */
+#define AZ_BACKOFF_SAMPLES 30u             /* Q4: duty backoff judged per 5 min */
+#define AZ_BACKOFF_FACTOR 0.85f
+#define AZ_BACKOFF_FLOOR 0.25f
+#define AZ_SENSOR_INVALID_TICKS 3u         /* consecutive invalid readings of a tuned zone before the run aborts */
+#define AZ_RATE_CAP_MARGIN 0.8f            /* Q4: ramp 2 rate <= 0.8 k'_ramp (0.9 - u_hold(T)) */
+#define AZ_RATE_CAP_DUTY 0.9f
+#define AZ_RATE_CAP_FLOOR_FRAC 0.2f        /* of the commanded ramp rate: guard 1's own minimum rise */
+#define AZ_SEG_NONE 0xFFu
+
+typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB } az_p_t;
+
+typedef struct az_ws {
+    /* run configuration (az_ws_init) */
+    uint8_t  nz;                           /* tuned zones, slot k <-> zone zi[k] */
+    uint8_t  zi[AAZ_MAX_ZONES];
+    uint8_t  seg_cand, seg_cp, seg_final;  /* segment index of the candle, the T_cp ramp and the T_test ramp (AZ_SEG_NONE: absent) */
+    float    t_amb_c, t_cp_c, t_test_c, start_c;
+    float    rate0_c_per_hr, rate_c_per_hr, rate_scale; /* commanded ramp rate, the rate now set, the Q4 backoff scale (1 = none) */
+    float    candle_rate_c_per_hr, max_ramp_c_per_hr;
+    TickType_t start_tick;
+    az_p_t   ph;
+    /* per-tick accumulation into the 10 s sample */
+    uint16_t acc_w;                        /* executor ticks accumulated */
+    float    acc_t[AAZ_MAX_ZONES], acc_c[AAZ_MAX_ZONES];
+    uint16_t acc_on[AAZ_MAX_ZONES];
+    float    last_good_c[AAZ_MAX_ZONES];
+    uint8_t  invalid_ticks[AAZ_MAX_ZONES];
+    float    bx[AAZ_MAX_ZONES][AZ_DELIVERED_WIN_SAMPLES];
+    uint8_t  bx_n, bx_pos;
+    /* the last completed sample */
+    float    s_t[AAZ_MAX_ZONES], s_c[AAZ_MAX_ZONES], s_d[AAZ_MAX_ZONES];
+    uint32_t n_samples;
+    /* ramp 1 store (2 min means) and the last-10-min window ring */
+    float    ramp_t[AAZ_MAX_ZONES][AZ_RAMP_N], ramp_u[AAZ_MAX_ZONES][AZ_RAMP_N];
+    uint16_t ramp_n, ramp_acc_n;
+    float    ramp_acc_t[AAZ_MAX_ZONES], ramp_acc_u[AAZ_MAX_ZONES];
+    float    win_t[AAZ_MAX_ZONES][AZ_WIN_N], win_u[AAZ_MAX_ZONES][AZ_WIN_N];
+    uint16_t win_n, win_pos;
+    bool     win_frozen;
+    /* checkpoint hold */
+    float    hold_u[AAZ_MAX_ZONES][AZ_HOLD_N];
+    uint16_t hold_n;
+    /* rate rules */
+    uint16_t backoff_n;
+    float    backoff_acc;
+    uint32_t refit_pending;                /* bit k: slot k is due a gb refit (one per tick, Q12) */
+    bool     kcold_set[AAZ_MAX_ZONES];
+    /* checkpoint outputs */
+    bool     cp_done, cp_converged, cp_stop;
+    double   u_cp[AAZ_MAX_ZONES], kp_use[AAZ_MAX_ZONES];
+    aaz_loss_t loss[AAZ_MAX_ZONES];
+    bool     has_curve[AAZ_MAX_ZONES];
+    double   kramp;
+    float    tau_climb_s;
+    uint8_t  flags;
+    uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
+    bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
+    uint8_t  finish_tries;
+    /* PSRAM-resident bulk */
+    aaz_gb_zone_t gb[AAZ_MAX_ZONES];
+    double   dscr[2][AZ_RAMP_N];           /* fit scratch (double API, Q11) */
+    profile_t prof;
+    profile_exec_at_cfg_t cfg;
+    profile_exec_at_snapshot_t snap;
+} az_ws_t;
+
+/* Test hook: the fits and executor calls must run with s_at.lock NOT held (Q12). Production leaves it empty; a host test
+ * defines it before including the engine files to assert the lock depth. */
+#ifndef AZ_OUTSIDE_LOCK
+#define AZ_OUTSIDE_LOCK(what) ((void)0)
+#endif
+
+/* autotune_engine_allzones_fit.c: pure functions on the workspace (no s_at, no locks, no executor). */
+void  az_ws_init(az_ws_t *w, uint8_t nz, const uint8_t *zi, float t_amb_c, float start_c, float t_cp_c, float t_test_c,
+                 float rate_c_per_hr, float candle_rate_c_per_hr, float max_ramp_c_per_hr);
+/* Accumulates one engine tick of the snapshot. True when a 10 s sample completed (w->s_t / s_c / s_d, n_samples). */
+bool  az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn);
+/* Stores the completed sample: gb tick for every tuned zone, the k' window ring, the ramp-1 store (`record_ramp`: the
+ * T_cp ramp, past 30 % of the way) and, in the hold, the delivered-duty series. */
+void  az_ws_sample(az_ws_t *w, bool record_ramp);
+void  az_ws_hold_add(az_ws_t *w);
+/* Warm-up k' latch for the a3 bound (Q17): sets gb[k].kprime_cold once the zone is 100 C above ambient. */
+void  az_ws_note_kprime(az_ws_t *w, const profile_exec_at_snapshot_t *sn);
+bool  az_ws_refit_one(az_ws_t *w, uint8_t slot);
+bool  az_ws_hold_converged(az_ws_t *w);
+/* Fits the checkpoint hold: u_cp, k', hold-duty curve, tau_climb, then aaz_checkpoint_plan (run_est_s against the cap). */
+void  az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s);
+/* The Q4 duty backoff, called once per sample while a ramp runs: true when the commanded rate changed (w->rate_c_per_hr). */
+bool  az_ws_rate_update(az_ws_t *w, bool ramp2);
+/* Remaining expected run time (Q9 phase table at the rates now set), for est_remaining_s. */
+float az_ws_est_remaining_s(const az_ws_t *w, float mean_reading_c, bool in_candle_hold, bool in_candle_ramp);
+/* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
+bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
+
+/* autotune_engine_allzones.c */
+bool autotune_az_task_tick(void);
+/* The one locked ownership helper behind is_active_on_zone (handed_over_only: the relay phase, E3o) and
+ * reserve_zone_for_external_write (the whole run): caller holds s_at.lock. */
+bool autotune_az_zone_claimed_locked(uint8_t zone_index, bool handed_over_only);
 
 #endif /* AUTOTUNE_ENGINE_INTERNAL_H */

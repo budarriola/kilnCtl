@@ -35,6 +35,8 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_step_identify.c"
 #include "../drivers/control/autotune_engine_relay.c"
 #include "../drivers/control/autotune_engine_coupling.c"
+#include "../drivers/control/autotune_engine_allzones.c"
+#include "../drivers/control/autotune_engine_allzones_fit.c"
 
 // ---- plant glue ------------------------------------------------------------------------------------------
 static sim_kiln_cfg_t s_kcfg;
