@@ -1148,6 +1148,12 @@ bool sfe_end_hold(sfe_session_t *S)
     return true;
 }
 
+bool sfe_in_dwell(const sfe_session_t *S)
+{
+    if (S == NULL || S->done || session_at_end((sfe_session_t *)S)) return false;
+    return !S->ph[session_phase_at((sfe_session_t *)S, session_sched_time((sfe_session_t *)S))].ramp;
+}
+
 bool sfe_set_rate(sfe_session_t *S, float rate_c_per_hr)
 {
     if (S == NULL || S->done || session_at_end(S) || !(rate_c_per_hr > 0.0f)) return false;

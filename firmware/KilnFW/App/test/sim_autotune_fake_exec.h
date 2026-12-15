@@ -35,6 +35,7 @@ void fx_inject_fault(int zone);
 void fx_inject_pause(void);
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
 int  fx_lock_violations(void);     /* at_* calls made while g_test_stub_lock_depth > 0 */
+void fx_reset_lock_violations(void); /* the count survives fx_close / fx_open; reset it explicitly */
 const sfe_result_t *fx_result(void);
 
 #ifdef __cplusplus

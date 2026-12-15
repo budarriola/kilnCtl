@@ -359,6 +359,7 @@ bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
  *   sfe_close     finishes the result (same post-processing as sfe_run) and frees the session; callable at any time. */
 typedef struct sfe_session sfe_session_t;
 sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
+bool sfe_in_dwell(const sfe_session_t *S); /* the schedule is in a hold/dwell phase now (what the executor reports as dwelling) */
 bool sfe_step(sfe_session_t *s);
 bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);
 bool sfe_end_hold(sfe_session_t *s);

@@ -35,12 +35,12 @@ static bool make_cfg(const char *preset, sfe_cfg_t *cfg)
     return true;
 }
 
-static int s_relay0_tick; /* the relay state of zone 0 on the tick just run, from the chained trace hook */
+static int s_relay_tick[SFE_MAX_ZONES]; /* the relay state per zone on the tick just run, from the chained trace hook */
 static void relay_hook(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
                        const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
 {
     (void)ctx; (void)t_s; (void)sp; (void)rd; (void)duty;
-    s_relay0_tick = relay[0] ? 1 : 0;
+    for (int z = 0; z < SFE_MAX_ZONES; z++) s_relay_tick[z] = relay[z] ? 1 : 0;
 }
 
 static float min_reading(void)
@@ -139,6 +139,25 @@ static void case_stop_refusals(void)
     fx_close();
 }
 
+/* The real executor accepts end_hold in any schedule dwell, e.g. the built-in hold after the ramp to T_cp. */
+static void case_end_hold_builtin(void)
+{
+    TEST_SECTION("end_hold accepted during the built-in hold, snapshot reports dwelling");
+    sfe_cfg_t cfg;
+    TEST_CHECK(make_cfg("small_tau30_b50", &cfg), "preset");
+    TEST_CHECK(fx_open(&cfg, &s_res, MAX_TEMP_C, MAX_RAMP), "run opened");
+    bool dwell = false;
+    for (long i = 0; i < 200000 && fx_tick(); i++) {
+        profile_executor_at_snapshot(&s_snap);
+        if (s_snap.dwelling) { dwell = true; break; }
+    }
+    TEST_CHECK(dwell, "the built-in hold is reported as dwelling");
+    TEST_CHECK(profile_executor_at_end_hold(), "end_hold accepted during the built-in hold");
+    (void)fx_tick();
+    TEST_CHECK(profile_executor_at_snapshot(&s_snap) && !s_snap.dwelling, "the hold ended");
+    fx_close();
+}
+
 /* Delivered on_ticks come from the relay after min-on / min-off, not from the duty: over a run the per-tick delivered
  * count differs from the per-tick commanded duty (window means are close, individual ticks and short windows are not). */
 static void case_delivered_vs_commanded(void)
@@ -154,10 +173,12 @@ static void case_delivered_vs_commanded(void)
     for (int i = 0; i < 6000 && fx_tick(); i++) {
         profile_executor_at_snapshot(&s_snap); /* every tick: duty is the last tick's, on_ticks 0 or 1 */
         TEST_CHECK(s_snap.ticks == 1, "one running tick per snapshot");
-        TEST_CHECK(s_snap.zone[0].on_ticks <= 1, "on_ticks never exceeds the ticks elapsed");
-        TEST_CHECK(s_snap.zone[0].on_ticks == s_relay0_tick, "on_ticks is exactly the relay state the plant got");
-        duty_sum += s_snap.zone[0].duty;
-        on_sum += s_snap.zone[0].on_ticks;
+        for (int z = 0; z < cfg.plant.zone_count; z++) {
+            TEST_CHECK(s_snap.zone[z].on_ticks <= 1, "on_ticks never exceeds the ticks elapsed");
+            TEST_CHECK(s_snap.zone[z].on_ticks == s_relay_tick[z], "on_ticks is exactly the relay state the plant got");
+            duty_sum += s_snap.zone[z].duty;
+            on_sum += s_snap.zone[z].on_ticks;
+        }
         if (++wt == 10) { /* 10 s windows are shorter than the 60 s heater window: min-on makes delivery lumpy */
             windows++;
             if (fabsf(duty_sum - (float)on_sum) >= 1.0f) differing++;
@@ -174,6 +195,7 @@ static void case_delivered_vs_commanded(void)
 static void case_lock_assert(void)
 {
     TEST_SECTION("lock-depth assert fires when an at_* call is made under a lock");
+    fx_reset_lock_violations();
     sfe_cfg_t cfg;
     TEST_CHECK(make_cfg("small_tau30_b50", &cfg), "preset");
     TEST_CHECK(fx_open(&cfg, &s_res, MAX_TEMP_C, MAX_RAMP), "run opened");
@@ -185,6 +207,8 @@ static void case_lock_assert(void)
     TEST_CHECK(fx_lock_violations() == 1, "one violation counted for the call under the lock");
     profile_executor_at_snapshot(&s_snap);
     TEST_CHECK(fx_lock_violations() == 1, "a call outside the lock adds none");
+    fx_reset_lock_violations();
+    TEST_CHECK(fx_lock_violations() == 0, "explicit reset clears the count");
     fx_close();
 }
 
@@ -196,6 +220,7 @@ int main(void)
     case_hold_and_end();
     case_stop_refusals();
     case_delivered_vs_commanded();
+    case_end_hold_builtin();
     case_lock_assert();
     printf("sim_autotune_fake_exec: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures ? 1 : 0;

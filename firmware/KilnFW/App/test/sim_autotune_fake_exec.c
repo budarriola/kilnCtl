@@ -17,7 +17,6 @@ static struct {
     sfe_cfg_t caller;
     float max_temp_c, max_ramp;
     uint8_t state;        /* profile_exec_state_t */
-    bool dwelling;
     bool relays_off;
     uint16_t ticks;
     float sp[SFE_MAX_ZONES], rd[SFE_MAX_ZONES], duty[SFE_MAX_ZONES];
@@ -50,7 +49,7 @@ static void trace_cb(void *ctx, float t_s, const float setpoint_c[SFE_MAX_ZONES]
 bool fx_open(const sfe_cfg_t *cfg, sfe_result_t *out, float max_temp_c, float max_ramp_c_per_hr)
 {
     if (fx.open || !cfg || !out || !(max_temp_c > 0.0f) || !(max_ramp_c_per_hr > 0.0f)) return false;
-    memset(&fx, 0, sizeof(fx));
+    { const int v = fx.lock_violations; memset(&fx, 0, sizeof(fx)); fx.lock_violations = v; } /* only fx_reset_lock_violations clears it */
     fx.caller = *cfg;
     fx.cfg = *cfg;
     fx.cfg.trace = trace_cb;
@@ -82,7 +81,7 @@ void fx_close(void)
     if (fx.s) sfe_close(fx.s);
     int v = fx.lock_violations;
     memset(&fx, 0, sizeof(fx));
-    fx.lock_violations = v; /* survives the run so the test reads it after close */
+    fx.lock_violations = v; /* survives close and the next fx_open; only fx_reset_lock_violations clears it */
 }
 
 void fx_inject_fault(int zone)
@@ -100,6 +99,7 @@ void fx_inject_pause(void)
 
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }
 int fx_lock_violations(void) { return fx.lock_violations; }
+void fx_reset_lock_violations(void) { fx.lock_violations = 0; }
 const sfe_result_t *fx_result(void) { return fx.res; }
 
 bool profile_executor_at_board_lock(void) { return fx.board_lock; }
@@ -117,16 +117,14 @@ bool profile_executor_at_hold_now(float t_c)
     if (!run_active() || fx.state != PROFILE_EXEC_RUNNING) return false;
     if (!isfinite(t_c) || t_c > fx.max_temp_c) return false;
     if (!sfe_hold_now(fx.s, t_c, 0.0f, NULL)) return false; /* open-ended, no seed (Q13), entered at once */
-    fx.dwelling = true;
     return true;
 }
 
 bool profile_executor_at_end_hold(void)
 {
     FX_NO_LOCK();
-    if (!run_active() || fx.state != PROFILE_EXEC_RUNNING || !fx.dwelling) return false;
+    if (!run_active() || fx.state != PROFILE_EXEC_RUNNING) return false;
     if (!sfe_end_hold(fx.s)) return false;
-    fx.dwelling = false;
     return true;
 }
 
@@ -147,7 +145,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     out->valid = true;
     out->state = fx.state;
     out->running = fx.state == PROFILE_EXEC_RUNNING;
-    out->dwelling = fx.dwelling;
+    out->dwelling = fx.s && sfe_in_dwell(fx.s);
     out->ticks = fx.ticks;
     const sfe_tick_info_t *ti = sfe_tick_info();
     if (fx.open && fx.s && ti && ti->valid) {
@@ -177,6 +175,5 @@ bool profile_executor_at_stop_for_handover(void)
     if (fx.s) { sfe_close(fx.s); fx.s = NULL; }
     fx.state = PROFILE_EXEC_IDLE;
     fx.relays_off = true;
-    fx.dwelling = false;
     return true; /* board lock stays set; no fault or latch is touched */
 }
