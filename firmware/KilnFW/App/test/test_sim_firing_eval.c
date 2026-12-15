@@ -454,6 +454,48 @@ static void test_firmware_paths_live(void)
     TEST_CHECK(lk.locked_ff_climb_ticks == 0, "no FF climb on ramp-locked ticks (firmware zeroes target_rate)");
 }
 
+// ---- ramp_assist (auto-stretch, arrival gate, dwell lock) through the real profile_executor_ramp_assist.c -----------------
+static int g_ra_info_ticks, g_ra_stretch_ticks, g_ra_arrival_ticks;
+static void ra_info_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                             const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    (void)ctx; (void)t_s; (void)sp; (void)rd; (void)duty; (void)relay;
+    const sfe_tick_info_t *ti = sfe_tick_info();
+    if (ti->valid) g_ra_info_ticks++;
+    if (ti->stretched) g_ra_stretch_ticks++;
+    if (ti->arrival_waiting) g_ra_arrival_ticks++;
+}
+static void test_ramp_assist(void)
+{
+    TEST_SECTION("ramp_assist: auto-stretch and the arrival gate are live and bounded; off = the old freeze-only run");
+    sfe_cfg_t cfg;
+    onenode_cfg(&cfg, 300.0f, 1200.0f);
+    cfg.zone[0].pid.kp = 0.0015f; cfg.zone[0].pid.ki = 0.000004f; /* weak feedback: the zone climbs, but slower than the schedule */
+    cfg.zone[0].ff_enabled = true; cfg.zone[0].ff_k_dc = 1500.0f; cfg.zone[0].ff_tau_s = 1500.0f; cfg.zone[0].ff_dead_time_s = 30.0f; /* K 1.25x too high (true 1200), no feedback: the zone lags and never catches up */
+    cfg.ramp_lock_band_c = 25.0f;
+    sfe_cfg_t off = cfg;
+    TEST_CHECK(!off.ramp_assist, "sfe_cfg_default leaves ramp_assist off (the S3 pins are freeze-only)");
+    sfe_result_t r_off;
+    TEST_CHECK(sfe_run(&off, &r_off), "freeze-only run");
+    TEST_CHECK(r_off.stretch_s == 0.0f && r_off.arrival_wait_s == 0.0f && r_off.dwell_lock_s == 0.0f, "no ramp_assist counters move with ramp_assist off");
+    TEST_CHECK(!sfe_tick_info()->valid, "no tick info with ramp_assist off");
+
+    sfe_cfg_t on = cfg;
+    on.ramp_assist = true;
+    on.trace = ra_info_trace_cb;
+    g_ra_info_ticks = g_ra_stretch_ticks = g_ra_arrival_ticks = 0;
+    sfe_result_t r_on;
+    TEST_CHECK(sfe_run(&on, &r_on), "ramp_assist run");
+    printf("  ramp_assist on: total %.0f s (freeze-only %.0f s), ramp lock %.0f s, stretch %.0f s, dwell lock %.0f s, arrival wait %.0f s, timed_out %d/%d\n",
+           r_on.total_s, r_off.total_s, r_on.ramp_lock_s, r_on.stretch_s, r_on.dwell_lock_s, r_on.arrival_wait_s, r_on.timed_out, r_off.timed_out);
+    TEST_CHECK(g_ra_info_ticks > 0, "tick info is published every tick of a ramp_assist run");
+    TEST_CHECK(r_on.stretch_s > 0.0f && g_ra_stretch_ticks > 0, "a lagging zone is stretched (the real ramp_assist_stretch_rate_c_per_s ran)");
+    TEST_CHECK(r_on.stretch_s <= r_on.ramp_lock_s + 1.0f, "a stretch happens only while the lock is held");
+    TEST_CHECK(r_on.total_s - r_on.arrival_wait_s <= r_off.total_s + 1.0f, "without the arrival wait, stretching never makes the run longer than freezing");
+    TEST_CHECK(r_on.locked_ff_climb_ticks == 0, "no FF climb on locked ticks that are not stretched");
+    TEST_CHECK(r_on.arrival_wait_s > 0.0f && g_ra_arrival_ticks > 0, "the arrival gate holds the dwell timer while the zone is short of the target (real arrival_gate_tick)");
+}
+
 // ---- small guards ----------------------------------------------------------------------------------------------
 static bool g_nested_ran, g_nested_ok;
 static void nested_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
@@ -1110,6 +1152,7 @@ int main(void)
     test_checkpoint_gain_switch();
     test_checkpoint_end_of_hold();
     test_firmware_paths_live();
+    test_ramp_assist();
     test_guards_and_defaults();
     test_bootstrap_pi();
     test_adaptation();

@@ -38,6 +38,8 @@ void sim_plant_reset(sim_plant_state_t *state, const sim_plant_cfg_t *cfg)
     for (int i = 0; i < SIM_PLANT_DELAY_MAX_STEPS; i++) {
         state->delay_ring[i] = cfg->ambient_c;
     }
+    for (int i = 0; i < SIM_PLANT_DIST_MAX; i++) state->dist_c[i] = cfg->ambient_c;
+    state->dist_src_prev = cfg->ambient_c;
     /* WI-1: harmless under SIM_NODE_LEGACY, which never reads these. */
     state->load_c = cfg->ambient_c;
     state->sensor_node_c = cfg->ambient_c;
@@ -55,6 +57,24 @@ static void sensor_pipeline_step(sim_plant_state_t *state, const sim_plant_cfg_t
      * a delay longer than delay_len*dt_s just clamps to the oldest sample
      * available -- acceptable for this module's purpose (falsifying control
      * logic, not modeling transport delay with precision). */
+    if (cfg->sensor_dist_stages > 0 && cfg->sensor_delay_s > 0.0f && dt_s > 0.0f) {
+        /* distributed sheath lag: N equal lags, tau = delay / N, exact discretisation (the first stage is fed the source, each next stage the one before) */
+        int n = cfg->sensor_dist_stages > SIM_PLANT_DIST_MAX ? SIM_PLANT_DIST_MAX : (int)cfg->sensor_dist_stages;
+        /* first-order hold per stage (the input is taken as linear across the step), so the chain keeps its mean delay instead of gaining dt/2 per stage */
+        const double tau = (double)cfg->sensor_delay_s / (double)n, e = exp(-(double)dt_s / tau);
+        double x0 = (double)state->dist_src_prev, x1 = (double)source_c;
+        for (int k = 0; k < n; k++) {
+            const double y0 = (double)state->dist_c[k], s = (x1 - x0) / (double)dt_s;
+            const double y1 = e * y0 + (1.0 - e) * x0 + s * ((double)dt_s - tau * (1.0 - e));
+            state->dist_c[k] = (float)y1;
+            x0 = y0, x1 = y1;
+        }
+        state->dist_src_prev = source_c;
+        float chain_c = (float)x1;
+        if (cfg->sensor_lag_tau_s > 0.0f) state->sensor_c += (dt_s / (cfg->sensor_lag_tau_s + dt_s)) * (chain_c - state->sensor_c);
+        else state->sensor_c = chain_c;
+        return;
+    }
     int delay_steps = (dt_s > 0.0f) ? (int)(cfg->sensor_delay_s / dt_s + 0.5f) : 0;
     if (delay_steps < 0) delay_steps = 0;
     if (delay_steps >= SIM_PLANT_DELAY_MAX_STEPS) {
@@ -782,6 +802,8 @@ bool sim_kiln_set_steady(sim_kiln_state_t *state, const sim_kiln_cfg_t *cfg, con
         }
         double src = gt_reading(cfg, state, i, t[i]); /* pipeline source: detached-aware on every zone */
         for (int k = 0; k < SIM_PLANT_DELAY_MAX_STEPS; k++) z->delay_ring[k] = (float)src;
+        for (int k = 0; k < SIM_PLANT_DIST_MAX; k++) z->dist_c[k] = (float)src;
+        z->dist_src_prev = (float)src;
         z->delay_len = SIM_PLANT_DELAY_MAX_STEPS;
         z->delay_head = 0;
         z->sensor_c = (float)src;
@@ -854,6 +876,7 @@ typedef struct {
     double b[2 * SIM_KILN_MAX_ZONES][SIM_KILN_MAX_ZONES];
     double c[SIM_KILN_MAX_ZONES][2 * SIM_KILN_MAX_ZONES];
     double tip[SIM_KILN_MAX_ZONES], lag[SIM_KILN_MAX_ZONES], delay[SIM_KILN_MAX_ZONES];
+    int dist[SIM_KILN_MAX_ZONES]; /* sensor_dist_stages */
     double det[SIM_KILN_MAX_ZONES]; /* reading gain of a detached TC (1 when attached) */
     double w[SIM_KILN_MAX_ZONES];   /* per-zone input weights of the common mode (u_j = w_j u_c) */
 } fr_model_t;
@@ -895,6 +918,7 @@ static void fr_build(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *state, i
         }
         m->lag[i] = p->sensor_lag_tau_s;
         m->delay[i] = p->sensor_delay_s;
+        m->dist[i] = (p->sensor_dist_stages > SIM_PLANT_DIST_MAX) ? SIM_PLANT_DIST_MAX : (int)p->sensor_dist_stages;
     }
 }
 
@@ -935,6 +959,11 @@ static void fr_eval(const fr_model_t *m, double w, cx_t y[SIM_KILN_MAX_ZONES][SI
         cx_t tipf = {1.0, w * m->tip[i]}, lagf = {1.0, w * m->lag[i]};
         double th = -w * m->delay[i];
         cx_t del = {cos(th), sin(th)};
+        if (m->dist[i] > 0 && m->delay[i] > 0.0) { /* the lag chain: (1 + j w d/N)^-N in place of the pure delay */
+            cx_t one = {1.0, 0.0}, q = {1.0, w * m->delay[i] / (double)m->dist[i]}, den = {1.0, 0.0};
+            for (int k = 0; k < m->dist[i]; k++) den = cx_mul(den, q);
+            del = cx_div(one, den);
+        }
         filt = cx_div(del, cx_mul(tipf, lagf));
         for (int j = 0; j < n; j++) {
             cx_t s = {0.0, 0.0};

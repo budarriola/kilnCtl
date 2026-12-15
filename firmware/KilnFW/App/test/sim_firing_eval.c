@@ -24,6 +24,22 @@ const char *PE_TAG = "sim_firing_eval";
 
 static const sfe_cfg_t *g_cur = NULL; // run in progress (the fakes below read it)
 
+// ---- symbols profile_executor_ramp_assist.c needs (linked for real: the ramp_assist model) ---------------------
+bool ramp_assist_cfg_enabled(void) { return g_cur != NULL && g_cur->ramp_assist; }
+uint16_t ramp_assist_cfg_stretch_max_pct(void)
+{
+    return (g_cur != NULL && g_cur->stretch_max_pct > 0) ? g_cur->stretch_max_pct : 100u; // RAMP_ASSIST_STRETCH_MAX_PCT_DEFAULT
+}
+bool profile_executor_zone_drives_run(uint8_t zi) { (void)zi; return true; } // every zone is a plain driving zone here
+float exec_threshold(uint8_t zone_index, int which)
+{
+    (void)zone_index; // zones_config_get_executor_thresholds() unset -> the firmware defaults; only the ramp lock band is configurable here
+    if (which == 3) return (g_cur != NULL && g_cur->ramp_lock_band_c > 0.0f) ? g_cur->ramp_lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
+    return 0.0f;
+}
+static sfe_tick_info_t g_tick_info;
+const sfe_tick_info_t *sfe_tick_info(void) { return &g_tick_info; }
+
 bool zones_config_get_coupling(uint8_t zone_index, float out_row[MAX31856_CHANNEL_COUNT])
 {
     if (g_cur == NULL || zone_index >= SFE_MAX_ZONES) return false;
@@ -106,7 +122,7 @@ void sfe_cfg_default(sfe_cfg_t *cfg)
     cfg->use_taper = true;
     cfg->use_phase3b = true;
     cfg->seed_on_membership = true;
-    cfg->ramp_lock_band_c = PROFILE_EXECUTOR_RAMP_LOCK_BAND_C; // firmware default; auto-stretch is NOT modelled (see header)
+    cfg->ramp_lock_band_c = PROFILE_EXECUTOR_RAMP_LOCK_BAND_C; // firmware default; cfg->ramp_assist (stretch, arrival gate) is opt-in, see the header
     cfg->score_dead_time_s = 120.0f;
     cfg->score_tau_s = 600.0f;
     for (int i = 0; i < SFE_MAX_ZONES; i++) {
@@ -496,6 +512,12 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     const long total_sched = (long)(t_cursor / dt_s); // schedule ticks; wall ticks exceed it only while ramp-locked
     const long max_ticks = (cfg.ramp_lock_band_c > 0.0f) ? 3 * total_sched + 1000 : total_sched;
     long sched_ticks = 0;
+    // ramp_assist: the schedule clock is fractional (a stretch advances it by rate/commanded-rate per tick). Real executor state below.
+    const bool ra = cfg.ramp_assist;
+    double sched_s = 0.0;
+    bool stretched_prev = false;
+    float stretch_rate_prev = 0.0f;
+    memset(&g_tick_info, 0, sizeof(g_tick_info));
     bool timed_out = false;
 
     // ---- plant and controllers ----
@@ -509,6 +531,16 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
     memset(&s_exec, 0, sizeof(s_exec));
     s_exec.ambient_c = ambient_c;
+    s_exec.arrival_gate_seg = -1;
+    s_exec.run_start_c = ambient_c;
+    s_exec.profile.segment_count = (uint8_t)cfg.n_seg;
+    for (int s = 0; s < cfg.n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
+        profile_segment_t *sg = &s_exec.profile.segments[s];
+        sg->seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+        sg->target_c = cfg.seg[s].target_c;
+        sg->ramp_c_per_hr = cfg.seg[s].rate_c_per_hr;
+        sg->dwell_min = (uint32_t)(cfg.seg[s].hold_s / 60.0f + 0.5f);
+    }
     for (int i = 0; i < NZ; i++) {
         zone_runtime_t *z = &s_exec.zones[i];
         z->active = true;
@@ -578,9 +610,9 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
     long t = 0;
     for (; ; t++) {
-        if (sched_ticks >= total_sched) break;
+        if (ra ? (sched_s >= (double)total_sched * (double)dt_s - 1e-6) : (sched_ticks >= total_sched)) break;
         if (t >= max_ticks) { timed_out = true; break; }
-        const float tt = (float)sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
+        const float tt = ra ? (float)sched_s : (float)sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
         const float wall_s = (float)(t + 1) * dt_s;
         int p = nph - 1;
         for (int k = 0; k < nph; k++) if (tt < ph[k].t_end) { p = k; break; }
@@ -619,8 +651,8 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             }
             cur_phase = p;
             if (!P->ramp && P->seg == cfg.cp.hold_seg) cp_hold_begin = t;
-            s_exec.segment_index = (uint8_t)p;
-            s_exec.profile.segments[p].target_c = P->target;
+            if (ra) s_exec.segment_index = (uint8_t)P->seg; // real segment table (set up above); the phase index is not a segment index
+            else { s_exec.segment_index = (uint8_t)p; s_exec.profile.segments[p].target_c = P->target; }
             for (int i = 0; i < NZ; i++) {
                 float rate_hr = P->ramp ? fabsf(P->rate_c_per_s) * 3600.0f : 0.0f;
                 float mean_target = P->ramp ? 0.5f * (P->sp0 + P->target) : P->target;
@@ -638,6 +670,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         float sp = in_ramp ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
         // The firmware zeroes the FF rate on every tick the ramp lock holds the schedule (profile_executor.c).
         float rate_now = (in_ramp && !locked_prev) ? P->rate_c_per_s : 0.0f;
+        if (ra && in_ramp && locked_prev) rate_now = stretched_prev ? (P->rate_c_per_s >= 0.0f ? stretch_rate_prev : -stretch_rate_prev) : 0.0f; // the stretched rate drives target_rate_c_per_s
         s_exec.target_c = sp;
         s_exec.target_rate_c_per_s = rate_now;
         s_exec.dwelling = !in_ramp;
@@ -810,7 +843,65 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             }
         }
 
+        // ---- ramp_assist: the executor's per-tick lock / lag / stretch / arrival decisions, through the real functions ----
+        bool ra_advance = true;          // schedule advances at the commanded rate this tick
+        bool ra_stretched = false;
+        float ra_srate = 0.0f;
+        if (ra) {
+            const float band = (cfg.ramp_lock_band_c > 0.0f) ? cfg.ramp_lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
+            uint8_t lagging = 0;
+            for (int i = 0; i < NZ; i++) {
+                s_exec.zones[i].actual_c = last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
+                s_exec.zones[i].duty = duty_out[i];
+                if (cfg.ramp_lock_band_c > 0.0f && (sp - last_reading[i]) > band) lagging |= (uint8_t)(1u << i);
+            }
+            const bool lock_ok = (lagging == 0);
+            for (int i = 0; i < NZ; i++) {
+                ramp_assist_zone_lag_tick_ex(&s_exec.zones[i], (lagging & (1u << i)) != 0, dt_s, true);
+                arrival_settle_tick(&s_exec.zones[i], s_exec.zones[i].actual_c, s_exec.zones[i].duty, dt_s);
+            }
+            s_exec.ramp_lock_held = !lock_ok;
+            s_exec.ramp_lock_lagging_mask = lagging;
+            s_exec.target_c = sp;
+            s_exec.dwelling = !in_ramp;
+            bool arrival_wait = false;
+            if (!lock_ok && in_ramp) {
+                float r = ramp_assist_stretch_rate_c_per_s(&s_exec, lagging, true);
+                if (r >= 0.0f) { ra_stretched = true; ra_srate = r; }
+            }
+            if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
+            ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
+            ra_advance = lock_ok && !arrival_wait;
+            if (in_ramp && !lock_ok) out->ramp_lock_s += dt_s;
+            if (!in_ramp && !lock_ok) out->dwell_lock_s += dt_s;
+            if (ra_stretched) out->stretch_s += dt_s;
+            if (arrival_wait) out->arrival_wait_s += dt_s;
+            g_tick_info.valid = true;
+            g_tick_info.ramp_lock_held = !lock_ok;
+            g_tick_info.stretched = ra_stretched;
+            g_tick_info.arrival_waiting = arrival_wait;
+            g_tick_info.dwelling = !in_ramp;
+            g_tick_info.stretch_rate_c_per_s = ra_srate;
+            g_tick_info.lock_band_c = band;
+            for (int i = 0; i < NZ; i++) {
+                const zone_runtime_t *zr = &s_exec.zones[i];
+                g_tick_info.g1_defer[i] = arrival_g1_defer_tick(&s_exec.zones[i], arrival_wait, dt_s);
+                g_tick_info.finish_short[i] = zr->finish_short && zr->finish_short_seg == s_exec.segment_index;
+            }
+        }
+
         if (cfg.trace) cfg.trace(cfg.trace_ctx, wall_s, sp_arr, last_reading, duty_out, relay_state);
+
+        if (ra) {
+            // advance the schedule clock: commanded rate when the lock is clear and no arrival wait, the stretch rate while stretched
+            // (profile_executor.c: new_target = target + stretch_rate dt; no clamp to the commanded rate), frozen otherwise.
+            locked_prev = !ra_advance && in_ramp;
+            stretched_prev = ra_stretched;
+            stretch_rate_prev = ra_stretched ? ra_srate : 0.0f;
+            if (ra_advance) sched_s += (double)dt_s;
+            else if (ra_stretched && P->rate_c_per_s != 0.0f) sched_s += (double)dt_s * (double)(ra_srate / fabsf(P->rate_c_per_s));
+            continue;
+        }
 
         // Ramp lock (profile_executor.c, ONE-SIDED): while any zone reads more than the band BELOW the setpoint,
         // the schedule does not advance this tick (the setpoint holds); dwells are never locked.

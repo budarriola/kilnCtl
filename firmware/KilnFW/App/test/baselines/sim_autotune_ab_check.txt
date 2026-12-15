@@ -1,4 +1,5 @@
 # check_sim_autotune_ab.ps1 baseline: M1 vs ORACLE verdict per scenario of the fixed 5-scenario subset (KILN_SIM_AB_SET=check, 5 seeds, no CT).
+# Re-validated 2026-12-14 after the fidelity round (ramp_assist model on by default, executor-derived guard inputs, 100 C/h healthy canary): all five scenarios still PASS at 5 seeds, so the floor is unchanged.
 # PASS lines are a floor (a PASS that turns FAIL fails the check). A FAIL line would be a known gap; a FAIL that turns PASS is reported, never a failure.
 big_uncoupled PASS
 big_uneven_power70 PASS

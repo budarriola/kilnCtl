@@ -93,7 +93,13 @@ typedef struct {
                             * of <= 0 is treated as 1.0 (unset), so a caller
                             * building a SIM_NODE_THREE cfg that does not
                             * care about this scenario need not set it. */
+    /* Distributed sensor lag (a thermocouple in a sheath, not a pure transport delay). 0 (default) = the pure delay of sensor_delay_s above,
+     * bit-identical to before. N in 1..SIM_PLANT_DIST_MAX: the delay is replaced by a chain of N equal first-order lags whose total mean delay is
+     * sensor_delay_s (each tau = sensor_delay_s / N), so low-frequency behaviour keeps the same delay and the high-frequency roll-off becomes
+     * gradual (N = 1 one pole, large N approaches the pure delay). The frequency-response truth (sim_kiln_linearise*) follows the same chain. */
+    uint8_t sensor_dist_stages;
 } sim_plant_cfg_t;
+#define SIM_PLANT_DIST_MAX 8
 
 typedef struct {
     float element_c;                 /* "true" temperature of the heated mass (node E) */
@@ -108,6 +114,8 @@ typedef struct {
      * after a run and refuse the cell rather than silently proceeding on a
      * shortened dead time -- do not weaken this to a log line. */
     bool  delay_truncated;
+    float dist_c[SIM_PLANT_DIST_MAX]; /* sensor_dist_stages: the lag chain's states */
+    float dist_src_prev;              /* the source the chain was fed on the previous step (first-order hold) */
 
     /* SIM_NODE_THREE only. Always initialized to ambient_c by
      * sim_plant_reset() regardless of node_model (harmless under

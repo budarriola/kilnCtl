@@ -1370,6 +1370,34 @@ static void test_sine_sweep_vs_truth(void)
     sim_kiln_cfg_t f = fopdt_cfg(0.0f), fl = fopdt_cfg(30.0f);
     check_sine_vs_truth("fopdt", &f, h1, 0, 8);
     check_sine_vs_truth("fopdt lag 30 s", &fl, h1, 0, 8);
+    {
+        /* distributed sensor lag (sensor_dist_stages): a chain of N equal lags of total mean delay sensor_delay_s, the truth follows the chain */
+        sim_kiln_cfg_t fd = fopdt_cfg(0.0f), fdl = fopdt_cfg(30.0f), x2d = x2;
+        fd.zone[0].plant.sensor_dist_stages = 4;
+        fdl.zone[0].plant.sensor_dist_stages = 3;
+        for (int z = 0; z < 3; z++) x2d.zone[z].plant.sensor_dist_stages = 4;
+        check_sine_vs_truth("fopdt dist 4", &fd, h1, 0, 8);
+        check_sine_vs_truth("fopdt lag 30 s dist 3", &fdl, h1, 0, 8);
+        for (int z = 0; z < 3; z++) check_sine_vs_truth("big_dead_time_x2 dist 4", &x2d, hold, z, 8);
+        check_common_vs_truth("big_dead_time_x2 dist 4", &x2d, hold, NULL, 8);
+        /* the chain is a real change of the plant: the common-mode ultimate period differs from the pure delay's */
+        sim_kiln_linearisation_t l0, l1;
+        TEST_CHECK(sim_kiln_linearise(&x2, NULL, hold, &l0) && sim_kiln_linearise(&x2d, NULL, hold, &l1), "linearise with and without the lag chain");
+        TEST_CHECK(fabsf(l1.tu_common_s - l0.tu_common_s) > 0.03f * l0.tu_common_s, "a 4-pole sensor lag changes the ultimate period by more than 3 % (the option is live)");
+        /* Erlang step response: after one mean delay a chain of N=4 lags has reached 1 - e^-4 (1 + 4 + 8 + 32/3) = 0.5665 of a step */
+        sim_plant_cfg_t pc = {0};
+        pc.ambient_c = 20.0f, pc.thermal_mass_j_per_c = 1.0e12f, pc.heater_power_w = 0.0f, pc.loss_coeff_w_per_c = 0.0f, pc.sensor_delay_s = 120.0f, pc.sensor_dist_stages = 4;
+        sim_plant_state_t ps;
+        sim_plant_reset(&ps, &pc);
+        ps.element_c = 100.0f;
+        for (int k = 0; k < 120; k++) sim_plant_step(&ps, &pc, 0.0f, 1.0f);
+        TEST_CHECK(fabsf((ps.sensor_c - 20.0f) / 80.0f - 0.5665f) < 0.01f, "4-pole lag chain: step response at one mean delay = Erlang(4) value 0.5665");
+        pc.sensor_dist_stages = 0;
+        sim_plant_reset(&ps, &pc);
+        ps.element_c = 100.0f;
+        for (int k = 0; k < 119; k++) sim_plant_step(&ps, &pc, 0.0f, 1.0f);
+        TEST_CHECK(ps.sensor_c == 20.0f, "dist stages 0: the pure transport delay is unchanged (nothing arrives before the delay has passed)");
+    }
     if (getenv("KILN_SIM_FULL")) {
         static const char *names[] = {"big_coupling_medium", "big_rad60", "big_load_3x", "big_coupling_vstrong"};
         for (size_t n = 0; n < sizeof names / sizeof names[0]; n++) {

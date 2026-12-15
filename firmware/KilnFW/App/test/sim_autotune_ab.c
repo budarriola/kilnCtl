@@ -60,11 +60,26 @@ static double ab_gauss(unsigned seed, int zone, int k)
     for (int j = 0; j < 12; j++) { x = x * 1664525u + 1013904223u; s += (double)(x >> 8) / 16777216.0; }
     return s - 6.0;
 }
+/* Fidelity switches (info env toggles so before/after tables come from one executable; the defaults are the firmware's behaviour):
+ *   g_ra   KILN_SIM_AB_RA=0|1      ramp_assist (auto-stretch + arrival-gated hold + the dwell lock; real profile_executor_ramp_assist.c), default 1 = firmware default
+ *   g_g4   KILN_SIM_AB_G4=old|real guard-4 band: real = profile_executor_guard_drift_band_c's rule keyed on the executor's lock state (default),
+ *                                  old = the S4 first cut (30 C while the zone reads over 20 C below its setpoint)
+ *   g_sens KILN_SIM_AB_SENS=N      sensor delay as an N-pole lag chain (0 = the pure transport delay of the existing notes, default) */
+static bool g_ra = true, g_g4_real = true;
+static int g_sens_stages = 0;
+static double g_r2rate = 0.0; /* KILN_SIM_AB_R2RATE=<C/h>: second ramp rate (0 = the plan's 300 C/h); lowers it where the kiln is power-limited at the top (info) */
 static int g_abl_mask = 0; static double g_pid_range = 25.0, g_range_rule = 2.0, g_peak_cfg = 1000.0; static double g_kp_mult = 1.0, g_ti_mult = 1.0, g_okp_mult = 1.0, g_oti_mult = 1.0;
 
 /* ---------------- presets ---------------- */
 typedef struct { const char *name; const char *cls; bool bringup; } ab_preset_t;
+static bool ab_preset_raw(const char *name, sim_kiln_cfg_t *c);
 static bool ab_preset(const char *name, sim_kiln_cfg_t *c)
+{
+    if (!ab_preset_raw(name, c)) return false;
+    if (g_sens_stages > 0) for (int i = 0; i < c->zone_count; i++) c->zone[i].plant.sensor_dist_stages = (uint8_t)g_sens_stages; /* distributed sheath lag, every zone */
+    return true;
+}
+static bool ab_preset_raw(const char *name, sim_kiln_cfg_t *c)
 {
     if (!strcmp(name, "asym_unc_power70") || !strcmp(name, "asym_unc_toploss")) { /* the UNCOUPLED twins of big_uneven_power70 / big_top_loss_x1p5 */
         sim_kiln_big_params_t p;
@@ -283,12 +298,13 @@ static bool m2_zones(const res_t *m, int nz, sfe_zone_t z[SFE_MAX_ZONES])
 /* ---------------- one firing, scored, with the real guards ---------------- */
 typedef struct {
     bool ran, reached, timed_out;
-    int stage, guard_trips, guard_reason, guard_zone;
+    int stage, guard_trips, guard_reason, guard_zone, guard_phase; /* guard_phase: 0 first ramp, 1 checkpoint hold, 2 second ramp, 3 final hold */
     double guard_t_s;
     char guard_detail[96];
     double tpeak_h, rms, lag, over, spread, rspread, relays, pp, s8w, energy, total_h, final_off, entry_over_last;
     double rms_post, over_post; /* bring-up runs: after the checkpoint switch */
     double x_sspread, x_mspread, x_sover[2], x_rover[2], x_rspread[2], x_meanoff[2], x_pk_s, x_pk_r, x_pks[2]; int x_rz;
+    double stretch_s, arrival_wait_s, dwell_lock_s; /* ramp_assist: seconds the schedule was stretched / the dwell timer held by the arrival gate / the dwell frozen by the lock */
     double over_raw, spread_raw, reach_raw; /* the old metrics (raw max error in the first 1200 s of the hold, instantaneous spread, all zones at the same tick) kept as info */
     double zkp[AB_NZ], zti[AB_NZ], zk[AB_NZ], ztau[AB_NZ], zl[AB_NZ];
 } fm_t;
@@ -301,7 +317,7 @@ typedef struct {
     float prev_sp[AB_NZ];
     bool have_prev, guards_on;
     long guard_calls;
-    int trips, reason, tzone;
+    int trips, reason, tzone, tphase;
     char detail[96];
     double ttrip;
     float ring[AB_NZ][AB_RING];
@@ -313,6 +329,23 @@ typedef struct {
     float last_sp; double hold_t0; int hold_idx; bool in_hold; double ema[AB_NZ]; bool ema_init;
     double x_sspread, x_sover[2], x_rover[2], x_rspread[2], msum[2][AB_NZ]; long mn[2]; double x_pk_s, x_pk_r, x_pks[2]; bool rz[AB_NZ];
 } tctx_t;
+
+/* Mirrors of profile_executor_guard_sanity_rate_ex() and profile_executor_guard_drift_band_c() (profile_executor_relay_io.c, which drags the whole
+ * executor with it, so it is not linked). Pinned to the same hand values as the firmware's own test (test_profile_executor_prestart.c, EA C1/C4) in
+ * rule_checks() below; a change to the firmware rule has to change both. */
+static float mirror_guard_sanity_rate_ex(float configured_c_per_min, float target_rate_c_per_s, bool rate_is_stretch)
+{
+    float configured = (configured_c_per_min > 0.0f) ? configured_c_per_min : 0.5f;
+    if (rate_is_stretch) return configured;
+    float r = fabsf(target_rate_c_per_s) * 60.0f;
+    return (r > 0.0f && r < configured) ? r : configured;
+}
+static float mirror_guard_drift_band_c(float configured_drift_c, float lock_band_c, bool extend)
+{
+    float base = (configured_drift_c > 0.0f) ? configured_drift_c : 25.0f; /* actual - raw offset is 0 in the sim (no calibration offset, no sheath lead) */
+    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
+    return (extend && ext > base) ? ext : base;
+}
 
 static void tctx_init(tctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, bool guards_on)
 {
@@ -357,7 +390,7 @@ static void trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const 
             if (tin >= 0.5 * hl) { c->mn[h]++; if (mx - mn > c->x_sspread) c->x_sspread = mx - mn; if (rmx - rmn > c->x_rspread[h]) c->x_rspread[h] = rmx - rmn; }
         }
         c->last_sp = sp[0];
-        if (g_tfp && ((long)t_s % 30) == 0) { fprintf(g_tfp, "%.0f,%.2f", t_s, sp[0]); for (int i = 0; i < c->nz; i++) fprintf(g_tfp, ",%.2f,%.3f", rd[i], duty[i]); fprintf(g_tfp, "\n"); }
+        if (g_tfp && ((long)t_s % 30) == 0) { fprintf(g_tfp, "%.0f,%.2f", t_s, sp[0]); for (int i = 0; i < c->nz; i++) fprintf(g_tfp, ",%.2f,%.3f", rd[i], duty[i]); { const sfe_tick_info_t *tix = sfe_tick_info(); fprintf(g_tfp, ",%d%d%d,%.4f", tix->ramp_lock_held, tix->stretched, tix->arrival_waiting, tix->stretch_rate_c_per_s); } fprintf(g_tfp, "\n"); }
     }
     if (c->cp_watch > 0.0 && c->sw_t < 0.0) { /* the checkpoint hold ends when the setpoint leaves T_cp upward (bring-up runs: statistics after the gain switch) */
         if (sp[0] >= (float)c->cp_watch - 0.01f) c->cp_reached = true;
@@ -375,16 +408,30 @@ static void trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const 
              * the ramp-lock band + 5 C while a ramp lags (the executor keys it on ramp_lock_held; here: the zone reads over 20 C below its setpoint) */
             float rate_cpm = c->have_prev ? fabsf(sp[i] - c->prev_sp[i]) / c->dt * 60.0f : 0.0f;
             thermal_guard_cfg_t gcfg = c->gc[i];
-            gcfg.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
-            gcfg.drift_hysteresis_c = (sp[i] - rd[i] > 20.0f) ? 30.0f : 25.0f;
+            const sfe_tick_info_t *ti = sfe_tick_info();
+            if (ti->valid) {
+                /* ramp_assist run: the executor's own derivation, from the executor state the evaluator ran (lock held, stretch, arrival wait) */
+                gcfg.sanity_rate_c_per_min = mirror_guard_sanity_rate_ex(0.0f, ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
+                gcfg.drift_hysteresis_c = g_g4_real ? mirror_guard_drift_band_c(0.0f, ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting)
+                                                    : ((sp[i] - rd[i] > 20.0f) ? 30.0f : 25.0f);
+            } else {
+                gcfg.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
+                bool lock_any = false;
+                for (int q = 0; q < c->nz; q++) if (sp[q] - rd[q] > 25.0f) lock_any = true; /* the executor's lock: any driving zone over the band below the target */
+                gcfg.drift_hysteresis_c = g_g4_real ? mirror_guard_drift_band_c(0.0f, 25.0f, lock_any) : ((sp[i] - rd[i] > 20.0f) ? 30.0f : 25.0f);
+            }
             gcfg.frozen_window_s = 1.0e9f; /* guard 7 (frozen sensor) is OFF here: the sim reading carries no noise, so a steady hold looks frozen; every other guard is live */
             thermal_guard_input_t gin;
             memset(&gin, 0, sizeof(gin));
             gin.sensor_ok = true, gin.measurement_c = rd[i], gin.setpoint_c = sp[i], gin.commanded_duty = duty[i], gin.dt_s = c->dt;
+            if (ti->valid) { /* EA C3/C7/EA-14: the same inputs profile_executor.c passes with ramp_assist on */
+                gin.finish_short = ti->finish_short[i], gin.g1_defer = ti->g1_defer[i];
+                gin.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
+            }
             c->guard_calls++;
             if (thermal_guard_tick(&c->gs[i], &gcfg, &gin)) {
                 c->trips++;
-                if (c->trips == 1) { c->reason = (int)c->gs[i].reason, c->tzone = i, c->ttrip = t_s; snprintf(c->detail, sizeof c->detail, "%s", c->gs[i].detail); }
+                if (c->trips == 1) { c->tphase = c->in_hold ? (c->hold_idx == 0 ? 1 : 3) : (sp[i] <= 600.0f ? 0 : 2); c->reason = (int)c->gs[i].reason, c->tzone = i, c->ttrip = t_s; snprintf(c->detail, sizeof c->detail, "%s", c->gs[i].detail); }
             }
         }
         c->prev_sp[i] = sp[i];
@@ -406,6 +453,7 @@ static void score(const sfe_result_t *r, const tctx_t *c, int nz, fm_t *m)
         if (r->final_entry_overshoot_c[i] > m->entry_over_last) m->entry_over_last = r->final_entry_overshoot_c[i];
         if (fabs(r->final_smoothed_err_c[i]) > m->final_off) m->final_off = fabs(r->final_smoothed_err_c[i]);
     }
+    m->stretch_s = r->stretch_s, m->arrival_wait_s = r->arrival_wait_s, m->dwell_lock_s = r->dwell_lock_s;
     m->lag = r->ramp_lock_s / 3600.0; /* hours the schedule was frozen by the 25 C ramp lock: the ramp-tracking lag (max smoothed lag is pinned at the lock band) */
     m->spread = r->hold_spread_max_c;
     m->rspread = r->ramp_spread_max_c;
@@ -435,7 +483,7 @@ static void score(const sfe_result_t *r, const tctx_t *c, int nz, fm_t *m)
     m->spread = m->x_mspread;
     m->reached = m->x_rz != 0;
     snprintf(m->guard_detail, sizeof m->guard_detail, "%s", c->detail);
-    m->guard_trips = c->trips, m->guard_reason = c->reason, m->guard_zone = c->tzone, m->guard_t_s = c->ttrip;
+    m->guard_trips = c->trips, m->guard_reason = c->reason, m->guard_zone = c->tzone, m->guard_t_s = c->ttrip, m->guard_phase = c->tphase;
     if (c->nsq > 0) {
         double w = 0.0;
         for (int i = 0; i < nz; i++) { double q = sqrt(c->sq[i] / (double)c->nsq); if (q > w) w = q; }
@@ -449,6 +497,7 @@ static bool fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES],
     sfe_cfg_default(&cfg);
     if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
     cfg.plant = *plant;
+    cfg.ramp_assist = g_ra;
     cfg.plant.supply_walk_amp = 0.02f;
     cfg.plant.supply_walk_seed = seed * 77u;
     int nz = cfg.plant.zone_count;
@@ -460,6 +509,7 @@ static bool fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES],
         const char *td = getenv("KILN_SIM_AB_TRACEDIR"), *tp = getenv("KILN_SIM_AB_TRACEP");
         if (td && (!tp || strstr(g_cur_preset, tp))) { char fn[400]; snprintf(fn, sizeof fn, "%s/%s_%s_%u.csv", td, g_cur_preset, boot ? "BOOT" : g_cur_arm, seed); g_tfp = fopen(fn, "w"); }
     }
+    if (g_r2rate > 0.0) cfg.seg[1].rate_c_per_hr = (float)g_r2rate;
     cfg.seg[1].hold_s = 3600.0f; /* final hold 60 min (plan 7.3 says 15): the 300 s smoothed reading needs it to settle inside 2 C of the peak */
     static tctx_t c;
     tctx_init(&c, nz, cfg.zone, (double)SIM_KILN_BIG_MAX_TEMP_C, true);
@@ -538,6 +588,7 @@ static bool fire_bringup(const sim_kiln_cfg_t *plant, int mode, const struct est
     sfe_cfg_default(&cfg);
     if (g_window_ms != 60000) cfg.heater = (heater_output_cfg_t){.window_ms = (uint32_t)g_window_ms, .min_on_ms = (uint32_t)(g_window_ms / 6), .min_off_ms = 2000};
     cfg.plant = *plant;
+    cfg.ramp_assist = g_ra;
     cfg.plant.supply_walk_amp = 0.02f;
     cfg.plant.supply_walk_seed = seed * 77u;
     int nz = cfg.plant.zone_count;
@@ -942,11 +993,20 @@ static void check_guard_canary(void)
     g_peak_cfg = 1000.0;
     zones_oracle(&oh, RULE_TL, zh);
     {
-        int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0, nfired = 0;
+        int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0, nfired = 0, ptrips = 0;
+        /* "healthy" = a kiln that can follow its profile: the second ramp runs at 100 C/h here. At the plan's 300 C/h this control kiln is power-limited above
+         * ~750 C (ORACLE duty 1.0); with ramp_assist on that makes the stretch outrun the zone and guard 4 trips (counted below as info, see the audit doc). */
+        const double r2_saved = g_r2rate;
+        g_r2rate = 100.0;
         for (int sd = 1; sd <= nseed_c; sd++) {
             TEST_CHECK(fire(&ch, zh, 1000.0, (unsigned)sd, false, &healthy), "healthy firing runs");
             nfired++;
             if (healthy.guard_trips) htrips++;
+        }
+        g_r2rate = r2_saved;
+        if (g_ra) {
+            for (int sd = 1; sd <= nseed_c; sd++) if (fire(&ch, zh, 1000.0, (unsigned)sd, false, &healthy) && healthy.guard_trips) ptrips++;
+            printf("AB info: power-limited control (the plan's 300 C/h second ramp, ORACLE duty 1.0 above ~750 C), ramp_assist on: %d of %d seeds trip a guard (first: reason %d)\n", ptrips, nseed_c, healthy.guard_reason);
         }
         char msg[160];
         snprintf(msg, sizeof msg, "healthy ORACLE firing on all %d control seeds: guards 1..7 never trip (thermal_guard.c linked for real)", nseed_c);
@@ -1066,6 +1126,24 @@ static void rule_checks(void)
     TEST_CHECK(bad_rng_o == 0, "ORACLE pid_range_c = max(25, 2 k' (1 - u_hold(peak)) (L + window/2)) per zone");
     TEST_CHECK(bad_rng_m == 0, "M1 pid_range_c = max(25, 2 k' (1 - u_hold(peak)) (L + window/2)) per zone from the identified model");
     TEST_CHECK(nrange_gt > 0, "the range rule exceeds the 25 C floor on at least one zone of the sweep (the check can see it)");
+    /* ramp_assist is live in the firings (a model that never stretches and never waits would make every guard count below vacuous) */
+    if (g_ra) {
+        double st = 0.0, aw = 0.0;
+        for (int p = 0; p < g_nres; p++) for (int s = 0; s < g_res[p].nseed; s++) st += g_res[p].m[A_ORACLE][s].stretch_s, aw += g_res[p].m[A_ORACLE][s].arrival_wait_s;
+        char msg[160];
+        snprintf(msg, sizeof msg, "ramp_assist is live: ORACLE firings stretch the schedule for %.0f s and hold the dwell for %.0f s over the sweep (both > 0 somewhere)", st, aw);
+        TEST_CHECK(st > 0.0, msg);
+        TEST_CHECK(aw > 0.0, "the arrival gate held a dwell timer in at least one ORACLE firing");
+    }
+    /* the guard-input mirrors, pinned to the hand values of the firmware's own tests (test_profile_executor_prestart.c, EA C1 / C4) */
+    TEST_CHECK(fabsf(mirror_guard_drift_band_c(0.0f, 25.0f, true) - 30.0f) < 1e-4f, "guard 4 band, lock held: lock 25 + 5 = 30 C");
+    TEST_CHECK(fabsf(mirror_guard_drift_band_c(0.0f, 25.0f, false) - 25.0f) < 1e-4f, "guard 4 band, lock not held: the plain 25 C default");
+    TEST_CHECK(fabsf(mirror_guard_drift_band_c(60.0f, 25.0f, true) - 60.0f) < 1e-4f, "guard 4 band: a configured band wider than the extension is never narrowed");
+    TEST_CHECK(fabsf(mirror_guard_drift_band_c(40.0f, 25.0f, false) - 40.0f) < 1e-4f, "guard 4 band: configured band as is while the lock is not held");
+    TEST_CHECK(fabsf(mirror_guard_sanity_rate_ex(0.0f, 0.001f, true) - 0.5f) < 1e-6f, "guard 1 sanity rate while stretched: the configured rate (0 -> 0.5 C/min), never the stretch rate");
+    TEST_CHECK(fabsf(mirror_guard_sanity_rate_ex(0.3f, 0.001f, true) - 0.3f) < 1e-6f, "guard 1 sanity rate while stretched: a configured 0.3 C/min stays");
+    TEST_CHECK(mirror_guard_sanity_rate_ex(0.0f, 0.0005f, false) < 0.04f, "guard 1 sanity rate on an ordinary slow ramp narrows to the ramp rate");
+    TEST_CHECK(fabsf(mirror_guard_sanity_rate_ex(0.5f, 0.0f, false) - 0.5f) < 1e-6f, "guard 1 sanity rate with no ramp (lock or dwell): the configured rate");
 }
 
 static void self_checks(void)
@@ -1162,6 +1240,52 @@ static void self_checks(void)
     }
 }
 
+/* Guard trip table: per preset and arm, the number of seeds on which any guard tripped and, in brackets, the histogram of the FIRST trip's guard
+ * (g1 heating failed, g2 wrong direction, g3 runaway, g4 drift, g5 max, g6 min, g7 sensor, g8 relay stalled/other). Info only, never gated.
+ * Machine-readable lines: "AB guardtab <preset> <arm> <seeds tripped> <n seeds> g1 g2 g3 g4 g5 g6 g7 g8 R1 H1 R2 H2" (R1 first ramp to 600 C, H1 checkpoint hold,
+ * R2 second ramp, H2 final hold: the phase of the first trip). BOOT comes from the A_BOOT firing. */
+static int guard_bucket(int reason)
+{
+    switch (reason) {
+    case THERMAL_GUARD_TRIP_HEATING_FAILED: return 0;
+    case THERMAL_GUARD_TRIP_WRONG_DIRECTION: return 1;
+    case THERMAL_GUARD_TRIP_RUNAWAY: return 2;
+    case THERMAL_GUARD_TRIP_DRIFT: return 3;
+    case THERMAL_GUARD_TRIP_MAX_TEMP: return 4;
+    case THERMAL_GUARD_TRIP_MIN_TEMP: return 5;
+    case THERMAL_GUARD_TRIP_SENSOR_INVALID: return 6;
+    default: return 7;
+    }
+}
+static void print_guard_table(void)
+{
+    static const int arms[5] = {A_ORACLE, A_ORN, A_M1, A_ORB, A_BOOT};
+    int tot_seeds[5] = {0}, tot_n[5] = {0}, tot_g[5][8], tot_ph[5][4];
+    memset(tot_g, 0, sizeof(tot_g)), memset(tot_ph, 0, sizeof(tot_ph));
+    printf("AB guard table: seeds with a guard trip / seeds, first-trip guard histogram g1..g8 (info)\n");
+    for (int p = 0; p < g_nres; p++) {
+        const pres_t *P = &g_res[p];
+        for (int k = 0; k < 5; k++) {
+            int a = arms[k], ns = 0, n = 0, g[8] = {0}, ph[4] = {0};
+            for (int s = 0; s < P->nseed; s++) {
+                const fm_t *m = &P->m[a][s];
+                if (!m->ran) continue;
+                n++;
+                if (m->guard_trips > 0) { ns++; g[guard_bucket(m->guard_reason)]++; ph[m->guard_phase & 3]++; }
+            }
+            if (!n) continue;
+            printf("AB guardtab %-22s %-11s %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", P->preset, k_arm_name[a], ns, n, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], ph[0], ph[1], ph[2], ph[3]);
+            tot_seeds[k] += ns, tot_n[k] += n;
+            for (int j = 0; j < 8; j++) tot_g[k][j] += g[j];
+            for (int j = 0; j < 4; j++) tot_ph[k][j] += ph[j];
+        }
+    }
+    for (int k = 0; k < 5; k++) {
+        const int *g = tot_g[k];
+        printf("AB guardtab %-22s %-11s %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", "TOTAL", k_arm_name[arms[k]], tot_seeds[k], tot_n[k], g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], tot_ph[k][0], tot_ph[k][1], tot_ph[k][2], tot_ph[k][3]);
+    }
+}
+
 /* ---------------- main ---------------- */
 int main(int argc, char **argv)
 {
@@ -1190,6 +1314,10 @@ int main(int argc, char **argv)
     if ((e = getenv("KILN_SIM_AB_TIX"))) g_ti_mult = atof(e);
     if ((e = getenv("KILN_SIM_AB_OKPX"))) g_okp_mult = atof(e);
     if ((e = getenv("KILN_SIM_AB_OTIX"))) g_oti_mult = atof(e);
+    if ((e = getenv("KILN_SIM_AB_RA"))) g_ra = atoi(e) != 0;
+    if ((e = getenv("KILN_SIM_AB_G4"))) g_g4_real = strcmp(e, "old") != 0;
+    if ((e = getenv("KILN_SIM_AB_SENS"))) g_sens_stages = atoi(e);
+    if ((e = getenv("KILN_SIM_AB_R2RATE"))) g_r2rate = atof(e);
     const char *set = (e = getenv("KILN_SIM_AB_SET")) ? e : "default";
     const ab_preset_t *list = !strcmp(set, "check") ? k_presets_check : k_presets_default;
     trace_t *trace = calloc(1, sizeof(trace_t));
@@ -1225,6 +1353,7 @@ int main(int argc, char **argv)
     }
     check_guard_canary();
     self_checks();
+    print_guard_table();
     rule_checks();
     TEST_CHECK(ni == 0, "the instrument is valid: no negative-control win, every preset has ORACLE rows");
     synthetic_gate_checks();

@@ -177,8 +177,18 @@ typedef struct {
      * PROFILE_EXECUTOR_RAMP_LOCK_BAND_C (25 C); sfe_cfg_sweep_compat() sets 0. The run is cut off at 3x the
      * schedule length (timed_out). NOT modelled: auto-stretch (ramp_assist, on by default in the firmware: a
      * sustained lag slows the schedule rate instead of only freezing it) and the arrival-gated hold, so
-     * lock-time and total-time numbers are the freeze-only upper bound. */
+     * lock-time and total-time numbers are the freeze-only upper bound.
+     * `ramp_assist` (below) switches that on. */
     float          ramp_lock_band_c;
+    /* ramp_assist: the firmware's DEFAULT behaviour (ramp_assist_cfg_enabled() true), driven through the REAL
+     * profile_executor_ramp_assist.c functions on s_exec: sustained-lag detection (ramp_assist_zone_lag_tick_ex), auto-stretch
+     * (ramp_assist_stretch_rate_c_per_s: while a zone lags the lock band the schedule advances at the slowest lagging zone's own achieved
+     * rate instead of freezing), stretch accounting, and the arrival-gated hold (arrival_gate_tick: the hold timer waits until every zone
+     * has arrived or stalled; budget stretch_max_pct of the planned time). The ramp lock also freezes a DWELL while a zone reads more than
+     * the band below the target (as profile_executor.c does). The guard inputs the executor derives from this state are published through
+     * sfe_tick_info(). false (sfe_cfg_default: the S3 pins are freeze-only) = the old behaviour, bit-identical. Not modelled: dwell credit. */
+    bool           ramp_assist;
+    uint16_t       stretch_max_pct;   /* 0 -> RAMP_ASSIST_STRETCH_MAX_PCT_DEFAULT (100) */
     /* Bootstrap option (b): when a zone's |error| re-enters pid_range_c, re-seed its PID bumpless at its last
      * duty via seed_bumpless_with_ff() (pid.c leaves that to the caller). */
     bool           reseed_on_range_reentry;
@@ -257,7 +267,25 @@ typedef struct {
     int    s8_trips;                       /* zones x events with 2 consecutive 60 s windows above SFE_S8_LIMIT_C_PER_MIN */
     float  gain_lag_min, power_lag_min;    /* worst zone: minutes with reading > 10 C below the setpoint, duty < 0.98 (gain-limited) / >= 0.98 (power-limited) */
     long   locked_ff_climb_ticks;  /* zone-ticks with a ramp-locked schedule AND a non-zero FF climb term (must be 0) */
+    /* ramp_assist runs: wall seconds with the lock held during a ramp (ramp_lock_s counts the same), during a dwell, with an auto-stretch
+     * advancing the schedule, and with the arrival gate holding the dwell timer; schedule seconds advanced by stretch. */
+    float  dwell_lock_s, stretch_s, arrival_wait_s;
 } sfe_result_t;
+
+/* ramp_assist runs only: what profile_executor.c would feed the guards this tick. Valid inside the trace callback (the state at the END of
+ * the tick that produced the reading the callback receives). */
+typedef struct {
+    bool  valid;                         /* false when cfg.ramp_assist is off */
+    bool  ramp_lock_held;                /* any driving zone more than the lock band below the target */
+    bool  stretched;                     /* an auto-stretch is advancing the target */
+    bool  arrival_waiting;               /* the arrival gate holds the dwell timer */
+    bool  dwelling;
+    float stretch_rate_c_per_s;          /* meaningful while stretched */
+    float lock_band_c;
+    bool  g1_defer[SFE_MAX_ZONES];       /* arrival_g1_defer_tick() */
+    bool  finish_short[SFE_MAX_ZONES];   /* z->finish_short && z->finish_short_seg == segment_index */
+} sfe_tick_info_t;
+const sfe_tick_info_t *sfe_tick_info(void);
 
 /* Firmware defaults: 3x{no model, bootstrap-free zero gains}, firmware fidelity switches on, 60 s window,
  * 0.5 s relay lag, 1 s tick. The caller sets plant, zone[] and the profile. */
