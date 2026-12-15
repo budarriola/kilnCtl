@@ -133,7 +133,7 @@ static const ctc_commit_hooks_t C_HOOKS = {c_gain, c_pico_k, c_set_cal, c_set_ma
 /* ---- task ---- */
 static void publish(const ctc_commit_out_t *commit)
 {
-    static EXT_RAM_BSS_ATTR ctm_pub_t local; /* PSRAM: too large for the task stack; task-only, no ISR/DMA */
+    static EXT_RAM_BSS_ATTR ctm_pub_t local; /* PSRAM: too large for the task stack; ctm_task, or cs_start before launch; no ISR/DMA */
     cce_snapshot(&s_e, &local.snap);
     local.zone_count = s_setup.zone_count;
     memcpy(local.relay_mask, s_setup.relay_mask, sizeof(local.relay_mask));

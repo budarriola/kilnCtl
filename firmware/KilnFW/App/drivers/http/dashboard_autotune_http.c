@@ -274,7 +274,7 @@ static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *r
      * local, needed to wrap recovery_err's text in the JSON envelope this
      * endpoint's caller expects -- check_httpd_task_stack_budget.py measures
      * autotune_start_post_handler's reachable depth well under this file's
-     * worst path (4304 B of the 4832 B ceiling, cfgfs_status_get_handler)
+     * ceiling (4480 B of 4608 B as of 2026-12-15)
      * with this buffer included, so it is not the blob this repo's class of
      * bug looks for; it just is not what the sentence above is about.
      *
