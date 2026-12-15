@@ -447,7 +447,7 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 
 static esp_err_t networks_get_handler(httpd_req_t *req)
 {
-    static wifi_prov_saved_network_t saved[NETWORKS_SAVED_MAX];
+    static EXT_RAM_BSS_ATTR wifi_prov_saved_network_t saved[NETWORKS_SAVED_MAX]; /* PSRAM: DRAM bss budget */
     size_t saved_count = 0;
     wifi_prov_get_saved_networks(saved, sizeof(saved) / sizeof(saved[0]), &saved_count);
 

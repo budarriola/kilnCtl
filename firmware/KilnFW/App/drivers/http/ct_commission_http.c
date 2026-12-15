@@ -133,7 +133,7 @@ static const ctc_commit_hooks_t C_HOOKS = {c_gain, c_pico_k, c_set_cal, c_set_ma
 /* ---- task ---- */
 static void publish(const ctc_commit_out_t *commit)
 {
-    static ctm_pub_t local; /* PSRAM: too large for the task stack */
+    static EXT_RAM_BSS_ATTR ctm_pub_t local; /* PSRAM: too large for the task stack; task-only, no ISR/DMA */
     cce_snapshot(&s_e, &local.snap);
     local.zone_count = s_setup.zone_count;
     memcpy(local.relay_mask, s_setup.relay_mask, sizeof(local.relay_mask));
@@ -182,7 +182,7 @@ static void ctm_task(void *arg)
     abort_reason[0] = '\0';
     uint32_t seen_poll = ctg_last_poll_ms();
     bool committed = false;
-    static ctc_commit_out_t commit_out;
+    static EXT_RAM_BSS_ATTR ctc_commit_out_t commit_out; /* PSRAM: DRAM bss budget; task-only */
     while (true) {
         const char *ar = ctg_supervise(&sv);
         if (ar && !abort_reason[0]) {
@@ -319,7 +319,7 @@ static esp_err_t post_cmd(httpd_req_t *req, ctm_cmd_t cmd, float amps, uint8_t s
     static const cce_state_t k_retry[] = {CCE_AWAIT_AMPS, CCE_STEP_RESULT, CCE_REVIEW};
     static const cce_state_t k_next[] = {CCE_STEP_RESULT};
     static const cce_state_t k_conf[] = {CCE_REVIEW};
-    static ctm_pub_t snap;
+    static EXT_RAM_BSS_ATTR ctm_pub_t snap; /* PSRAM: DRAM bss budget; HTTP handler only */
     pub_lock();
     snap = s_pub;
     pub_unlock();
