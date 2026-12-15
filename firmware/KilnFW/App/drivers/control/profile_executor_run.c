@@ -866,6 +866,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.arrival_wait_s = 0.0f;
     s_exec.arrival_gate_seg = -1;
     s_exec.finish_short_run = false;
+    wzr_reset(&s_exec.wzr); /* WP-WZ: per-run release state; the cone-set cache is keyed on the schedule */
+    memset(&s_exec.wzr_cones, 0, sizeof(s_exec.wzr_cones));
     arrival_finish_short_clear_all(&s_exec);
     s_exec.target_shortfall_c = 0.0f; /* EA C3: per-run, like the stretch budget it reports on */
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- a previous run's last

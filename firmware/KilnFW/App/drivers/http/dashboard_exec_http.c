@@ -85,6 +85,21 @@ static size_t append_last_run_json(char *json, size_t cap, size_t o)
         (unsigned long)rec.segment_elapsed_s, (unsigned long)rec.uptime_s, rec.fault_guard, reason_escaped);
     return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
+/* WP-WZ: weak-zone release summary object (which zone, held minutes, E/S at release, why). */
+static size_t append_weak_release_json(char *json, size_t cap, size_t o)
+{
+    profile_exec_weak_release_t wr;
+    profile_executor_get_weak_release(&wr);
+    static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap"};
+    const unsigned r = wr.reason < 4u ? wr.reason : 0u;
+    const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
+    const double s = isfinite(wr.s) ? (double)wr.s : -1.0;
+    int n = snprintf(json + o, cap - o,
+                     "\"weak_release\":{\"zone\":%d,\"mask\":%u,\"reason\":\"%s\",\"held_min\":%.1f,\"e\":%.3f,\"s\":%.3f},",
+                     (int)wr.zone, (unsigned)wr.mask, reason_name[r], (double)wr.held_s / 60.0, e, s);
+    return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
+}
+
 
 /* ---- Planned-curve duration model -----------------------------------------
  *
@@ -294,6 +309,7 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
      * MAX31856_CHANNEL_COUNT escaped fault reasons). Emitting the fixed-size
      * breadcrumb first means an unusually verbose fault can never be what
      * silently drops it from the response. */
+    o = append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
     o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
     o = append_zone_status_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, false);
     if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';

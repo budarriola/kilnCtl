@@ -603,7 +603,9 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         /* Dwell entry (or first tick after a pause/resume/run start): restart every stall window. */
         ex->arrival_gate_seg = (int16_t)ex->segment_index;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            const bool keep_fs = weak_release_zone_released(ex, zi) && ex->zones[zi].finish_short; /* WP-WZ: latch spans segments */
             arrival_settle_reset(&ex->zones[zi]);
+            ex->zones[zi].finish_short = keep_fs;
             ex->zones[zi].g1_defer_s = 0.0f;
             ex->zones[zi].finish_short_used = false;
         }
@@ -615,7 +617,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         const zone_runtime_t *z = &ex->zones[zi];
         if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
         float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
-        if (!arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled)) {
+        if (!arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled) && !weak_release_zone_released(ex, zi)) {
             all_ok = false;
         }
         /* Shortfall counts every driving zone outside the band, whether the gate opens by stall or
@@ -667,4 +669,136 @@ bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32
 {
     return !too_hot && !arrival_wait &&
            ((elapsed_s >= nominal_s) || (elapsed_s >= credited_threshold_s && target_reached));
+}
+
+/* ---- WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h) ---------------------- */
+
+bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi)
+{
+    return ex->wzr.released && zi < 8u && (ex->wzr.rel_mask & (uint8_t)(1u << zi)) != 0;
+}
+
+static witness_seg_t s_wzr_full[WZR_MAX_SEGS];
+static witness_seg_t s_wzr_rem[WZR_MAX_SEGS];
+static wzr_fc_in_t s_wzr_fc; /* executor task only */
+
+/* Builds the remaining-schedule forecast input for the current segment. False: no forecast (past the peak, nothing to go). */
+static bool wzr_build_schedule(const s_exec_state_t *ex, int *n_full)
+{
+    const profile_segment_t *segs = ex->profile.segments;
+    const uint8_t count = ex->profile.segment_count;
+    int nf = 0, nr = 0, peak = -1;
+    float peak_c = -1.0e9f;
+    for (uint8_t i = 0; i < count && nf < PROFILE_MAX_SEGMENTS; i++) {
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        s_wzr_full[nf++] = (witness_seg_t){segs[i].target_c, segs[i].ramp_c_per_hr, (float)segs[i].dwell_min};
+    }
+    *n_full = nf;
+    double dur_s = 0.0;
+    float prev_c = ex->target_c;
+    for (uint8_t i = ex->segment_index; i < count && nr < PROFILE_MAX_SEGMENTS; i++) {
+        if (segs[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        const bool cur = (i == ex->segment_index);
+        float hold = (float)segs[i].dwell_min;
+        float rate = segs[i].ramp_c_per_hr;
+        if (cur && ex->dwelling) {
+            const float rem = hold - (float)ex->segment_elapsed_s / 60.0f;
+            hold = rem > 0.0f ? rem : 0.0f;
+            rate = 0.0f; /* already there: only the hold is left (rate 0 = fast climb for a zone still below) */
+        }
+        s_wzr_rem[nr++] = (witness_seg_t){segs[i].target_c, rate, hold};
+    }
+    if (nr == 0) return false;
+    {
+        const int p = witness_peak_index(s_wzr_rem, nr);
+        if (p < 0) return false;
+        peak = p;
+        peak_c = s_wzr_rem[p].target_c;
+    }
+    (void)peak_c;
+    nr = peak + 1;
+    for (int k = 0; k < nr; k++) {
+        const float r = s_wzr_rem[k].rate_c_hr > 0.0f ? s_wzr_rem[k].rate_c_hr : 60.0f;
+        if (!(k == 0 && ex->dwelling)) {
+            const float d = s_wzr_rem[k].target_c - prev_c;
+            if (d > 0.0f) dur_s += (double)d / r * 3600.0;
+        }
+        dur_s += (double)s_wzr_rem[k].hold_min * 60.0;
+        prev_c = s_wzr_rem[k].target_c;
+    }
+    s_wzr_rem[nr++] = (witness_seg_t){20.0f, 0.0f, 0.0f}; /* free cool after the peak hold */
+    s_wzr_fc.seg = s_wzr_rem;
+    s_wzr_fc.n = nr;
+    s_wzr_fc.peak_idx = peak;
+    s_wzr_fc.dwelling = (ex->dwelling && peak == 0);
+    s_wzr_fc.peak_hold_min = s_wzr_rem[peak].hold_min;
+    s_wzr_fc.dur_s = dur_s;
+    return true;
+}
+
+void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
+                            uint16_t stretch_max_pct, float dt_s)
+{
+    if (ex->wzr.released) {
+        uint8_t ok_mask = 0;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+            if (sensor_ok[zi]) ok_mask |= (uint8_t)(1u << zi); /* an invalid reading still holds the lock (as before) */
+        }
+        *lagging &= (uint8_t)~(ex->wzr.rel_mask & ok_mask);
+        *lock_ok = (*lagging == 0);
+        return;
+    }
+    if (ex->state != PROFILE_EXEC_RUNNING ||
+        !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c)) {
+        return;
+    }
+    const float target_c = ex->profile.segments[ex->segment_index].target_c;
+    uint8_t cand = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &ex->zones[zi];
+        if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
+        if (!sensor_ok[zi] || isnan(z->actual_c)) continue; /* a bad sensor is not a weak zone: it keeps holding */
+        bool held = (*lagging & (1u << zi)) != 0;
+        if (!held && ex->dwelling && stretch_on) {
+            const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+            held = !arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled);
+        }
+        if (held) cand |= (uint8_t)(1u << zi);
+    }
+    const float planned_s = arrival_planned_lower_bound_s(ex->profile.segments, ex->profile.segment_count, ex->run_start_c);
+    const float cap_s = arrival_budget_s(planned_s, stretch_max_pct);
+    if (!wzr_advance(&ex->wzr, cand != 0, dt_s, stretch_on, cap_s)) return;
+
+    wzr_decide_in_t din = {.stretch_on = stretch_on, .cap_s = cap_s};
+    int n_full = 0;
+    if (wzr_build_schedule(ex, &n_full) && wzr_cone_cache_refresh(&ex->wzr_cones, s_wzr_full, n_full)) {
+        s_wzr_fc.cones = &ex->wzr_cones;
+        s_wzr_fc.n_zones = MAX31856_CHANNEL_COUNT;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
+            const zone_runtime_t *z = &ex->zones[zi];
+            s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
+                                        !isnan(z->actual_c);
+            s_wzr_fc.weak[zi] = (cand & (1u << zi)) != 0;
+            s_wzr_fc.actual_c[zi] = z->actual_c;
+            s_wzr_fc.hw[zi] = &z->hw;
+            /* No cone-set data in the executor yet (WP7): every zone uses the assumed lag. */
+            s_wzr_fc.dt_c[zi] = wzr_pick_offset(false, 0.0f, NULL, 0, false, 0.0f, NULL);
+        }
+        wzr_forecast(&s_wzr_fc, &din.e, &din.e_valid, &din.s, &din.s_valid);
+    }
+    const wzr_reason_t why = wzr_decide(&ex->wzr, &din);
+    if (why == WZR_NONE) return;
+    wzr_commit(&ex->wzr, why, cand, din.e, din.s, din.e_valid, din.s_valid);
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(cand & (1u << zi))) continue;
+        zone_runtime_t *z = &ex->zones[zi];
+        if (!stretch_on) continue; /* finish-short relief exists only with stretch on */
+        z->finish_short = true; /* the weak zone is expected to finish short: guard 1 relief for the rest of the run */
+        z->finish_short_seg = ex->segment_index;
+        z->finish_short_c = z->actual_c;
+        z->finish_short_used = true;
+        ex->finish_short_run = true;
+    }
+    *lagging &= (uint8_t)~cand;
+    *lock_ok = (*lagging == 0);
 }

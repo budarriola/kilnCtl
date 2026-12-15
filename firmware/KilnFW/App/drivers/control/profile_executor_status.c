@@ -967,3 +967,31 @@ size_t profile_executor_history_sample_actual(uint8_t zone, const float *t_s, si
     xSemaphoreGive(s_exec.lock);
     return found;
 }
+
+/* WP-WZ: run-summary of the weak-zone release (profile_executor_weak_release.h). A narrow accessor instead of new fields
+ * in profile_exec_status_t (its size is cited by many stack-budget comments and a static assert). Per run. */
+void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
+{
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->zone = -1;
+    out->e = NAN;
+    out->s = NAN;
+    if (s_exec.lock != NULL) xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    out->held_s = s_exec.wzr.released ? s_exec.wzr.rel_held_s : s_exec.wzr.held_s;
+    if (s_exec.wzr.released) {
+        out->mask = s_exec.wzr.rel_mask;
+        out->reason = (uint8_t)s_exec.wzr.reason;
+        out->e = s_exec.wzr.rel_e;
+        out->s = s_exec.wzr.rel_s;
+        for (uint8_t zi = 0; zi < 8u; zi++) {
+            if (s_exec.wzr.rel_mask & (1u << zi)) {
+                out->zone = (int8_t)zi; /* lowest released zone; the mask names all of them */
+                break;
+            }
+        }
+    }
+    if (s_exec.lock != NULL) xSemaphoreGive(s_exec.lock);
+}

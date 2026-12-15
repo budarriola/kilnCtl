@@ -746,6 +746,20 @@ esp_err_t firing_stats_erase(uint8_t profile_id);
  * before the cache has ever been allocated (a no-op then). */
 void firing_stats_cache_invalidate_all(void);
 
+/* WP-WZ weak-zone release summary for the current/last run (profile_executor_weak_release.h): zone = lowest released zone
+ * (-1 = none), mask = every released zone, reason 0 none / 1 equal miss / 2 backstop (1 cone of over-fire) / 3 hold-back
+ * cap; held_s = hold-back seconds (so far, or at the release); e/s = healthy guard excess and weak shortfall forecast at
+ * the release (NaN when unavailable). Narrow by design: no profile_exec_status_t on the caller's stack. */
+typedef struct {
+    int8_t zone;
+    uint8_t mask;
+    uint8_t reason;
+    float held_s;
+    float e;
+    float s;
+} profile_exec_weak_release_t;
+void profile_executor_get_weak_release(profile_exec_weak_release_t *out);
+
 #ifdef __cplusplus
 }
 #endif

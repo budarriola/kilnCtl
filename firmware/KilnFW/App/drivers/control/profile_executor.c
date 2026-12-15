@@ -1094,6 +1094,9 @@ void executor_task_entry(void *arg)
                 lagging |= (uint8_t)(1u << zi);
             }
         }
+        /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the loop itself is
+         * mirror-checked), drops released zones from the hold and may release more. */
+        weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
         /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
@@ -1918,7 +1921,7 @@ void executor_task_entry(void *arg)
              * independent of the stretch setting. */
             guard_cfg_this_tick.drift_hysteresis_c = profile_executor_guard_drift_band_c(
                 z->guard_cfg.drift_hysteresis_c, EXEC_RAMP_LOCK_BAND_C(zi), z->actual_c, raw_c[zi],
-                s_exec.ramp_lock_held || arrival_waiting_this_tick);
+                s_exec.ramp_lock_held || arrival_waiting_this_tick || weak_release_zone_released(&s_exec, zi));
             /* 2026-09-10 fix (docs/audits/esp_panic_after_zone0_guard_trip_
              * 2026-09-10.md): guard 1's climbing window must never be
              * shorter than this zone's own dead_time_s+tau_s -- see
@@ -1955,9 +1958,12 @@ void executor_task_entry(void *arg)
                 .commanded_duty = commanded_duty_for_guards,
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
-                .finish_short = ramp_assist_on && z->finish_short && z->finish_short_seg == s_exec.segment_index,
+                .finish_short = ramp_assist_on && z->finish_short &&
+                                (z->finish_short_seg == s_exec.segment_index || weak_release_zone_released(&s_exec, zi)),
+                                /* WP-WZ: a released weak zone keeps its finish-short latch across segments. */
                 .g1_defer = ramp_assist_on && arrival_g1_defer_tick(z, arrival_waiting_this_tick, dt_s),
-                .slow_climb_ok = ramp_assist_on && (s_exec.ramp_lock_held || stretched_this_tick || arrival_waiting_this_tick),
+                .slow_climb_ok = ramp_assist_on && (s_exec.ramp_lock_held || stretched_this_tick || arrival_waiting_this_tick ||
+                                                weak_release_zone_released(&s_exec, zi)),
                 .dt_s = dt_s,
                 /* SR-10: positive duty rendered as relay OFF for the whole
                  * window (below the minimum on-time) still arms guard 3. */

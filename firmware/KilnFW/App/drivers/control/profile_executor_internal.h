@@ -54,6 +54,7 @@
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- s_exec.aux[] below (spare-relay WP-3) */
 #include "heater_output.h"
 #include "heatwork_estimator.h" /* zone_runtime_t::hw */
+#include "profile_executor_weak_release.h" /* s_exec_state_t::wzr */
 #include "profile_executor_live_pickup.h" /* profile_live_pickup_result_t -- live_edit_last_refusal field below */
 #include "run_state.h"
 #include "zone_coupling_solve.h"
@@ -972,6 +973,10 @@ typedef struct {
     int16_t arrival_gate_seg;
     /* EA C3: a finish-short latch was set at some point this run (status flag, C6 learning exclusion). */
     bool finish_short_run;
+    /* WP-WZ weak-zone equal-miss release (profile_executor_weak_release.h). Per run; wzr.rel_mask = zones released from the
+     * ramp lock / arrival gate for the rest of the run (one release per run). */
+    wzr_state_t wzr;
+    wzr_cone_cache_t wzr_cones;
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
      * applied to a dwell's timer, in seconds. 0.0f for the whole life of a
@@ -1585,6 +1590,11 @@ bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, ui
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c);
 float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s);
+/* WP-WZ: weak-zone release tick, once per executor tick right after the ramp-lock loop. Removes released zones from
+ * *lagging / *lock_ok and may release more (profile_executor_weak_release.h). */
+void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
+                            uint16_t stretch_max_pct, float dt_s);
+bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
 bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32_t nominal_s,
                      uint32_t credited_threshold_s, bool target_reached);
 bool arrival_gate_waits(bool stretch_on, bool heating_seg, bool all_zones_ok, float arrival_wait_s,

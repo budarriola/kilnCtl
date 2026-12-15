@@ -7,6 +7,7 @@
 #define STUB(n) long n(void) { fprintf(stderr, "UNEXPECTED CALL: " #n "\n"); abort(); return 0; }
 STUB(safety_link_send_clear_trip)
 STUB(profile_executor_get_status)
+STUB(profile_executor_get_weak_release)
 STUB(profile_executor_get_history)
 STUB(profile_executor_get_firing_history)
 STUB(httpd_resp_set_hdr)
