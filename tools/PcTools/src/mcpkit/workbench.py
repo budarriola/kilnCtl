@@ -998,16 +998,40 @@ def build_kilnfw_start(target: str = "build", jobs: int = 0, skip_saftyfw: bool 
             f"running if you stop polling.")
 
 
-def build_job_status(job_id: str, wait_s: float = 0.0) -> str:
+_COMPACT_KEEP = re.compile(
+    r"^(build-job \S+ \(|artifacts:|  \S.*: (\d+ bytes|missing)|\S[^:]*: (OK|FAILED)\b|full log:|"
+    r"\(gate waited|.*\bFAILED\b|.*\berror\b|Warning:|  - Part )", re.IGNORECASE)
+
+
+def _compact_build_report(text: str) -> str:
+    """Keep the verdict, artifact, step-result, log-path and warning lines of a finished OK report.
+
+    Anything that is not a clean OK (FAILED, INTERRUPTED, unknown, RUNNING) is returned whole, so a failure
+    always shows its full context.
+    """
+    head = text.split("\n", 1)[0]
+    if ": OK after " not in head or "FAILED" in text:
+        return text
+    kept = [line for line in text.splitlines() if _COMPACT_KEEP.match(line)]
+    kept.append("(compact summary; build_job_status(job_id, verbose=True) or the full log paths above "
+                "give the whole report)")
+    return "\n".join(kept)
+
+
+def build_job_status(job_id: str, wait_s: float = 0.0, verbose: bool = False) -> str:
     """Report a background build started by ``build_kilnfw_start``.
 
     Returns RUNNING / OK / FAILED, artifact sizes and ages, and (once
-    finished) the full build report. ``wait_s`` blocks up to that many seconds
-    (capped at 120, under the client idle watchdog) for completion. Results
-    survive a server restart via a file under the temp ``kilnctl-builds``
-    directory; a job that was still running at restart reports unknown.
+    finished) the build report. A clean OK is compacted to its verdict,
+    artifact, per-step result, log-path and warning lines unless ``verbose``;
+    anything else (FAILED, INTERRUPTED, unknown) is always returned whole.
+    ``wait_s`` blocks up to that many seconds (capped at 120, under the
+    client idle watchdog) for completion. Results survive a server restart
+    via a file under the temp ``kilnctl-builds`` directory; a job that was
+    still running at restart reports unknown.
     """
-    return build_jobs.job_status(job_id, wait_s)
+    text = build_jobs.job_status(job_id, wait_s)
+    return text if verbose else _compact_build_report(text)
 
 
 def _stat_snapshot(path: str) -> Optional[tuple]:
