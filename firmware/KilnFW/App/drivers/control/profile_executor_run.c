@@ -586,16 +586,14 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* WP5a, docs/WITNESS_CONE_PLAN.md sec 11 Q1 (a): per-zone peak trims that no longer validate against the CURRENT
      * zone config (a ceiling lowered, a zone made monitor-only, ...) are NOT applied for this firing -- the executor's
      * copy runs with zero trims and the schedule is the plain, valid one. The saved profile is untouched, so nothing
-     * is ever blocked; callers that want to name the dropped trims re-run profile_trims_check_full() on the stored
-     * profile (the same pure rule). Zero trims skip all of this: bit-identical to a profile without the field. */
+     * is ever blocked; the drop is recorded in s_exec (read it with
+     * profile_executor_get_trim_drop()). Zero trims skip all of this: bit-identical to a profile without the field. */
     uint8_t trim_drop_mask, trim_drop_zone = 0;
     profile_trim_verdict_t trim_drop_why = PROFILE_TRIM_OK;
-    {
-        trim_drop_mask = profile_trims_drop_invalid_now(&p, &trim_drop_why, &trim_drop_zone);
-        if (trim_drop_mask != 0) {
-            ESP_LOGW(PE_TAG, "profile %u: zone %u trim %s -- trims not applied for this firing", (unsigned)profile_id,
-                     (unsigned)trim_drop_zone + 1u, profile_trim_verdict_text(trim_drop_why));
-        }
+    trim_drop_mask = profile_trims_drop_invalid_now(&p, &trim_drop_why, &trim_drop_zone);
+    if (trim_drop_mask != 0) {
+        ESP_LOGW(PE_TAG, "profile %u: zone %u trim %s -- trims not applied for this firing", (unsigned)profile_id,
+                 (unsigned)trim_drop_zone + 1u, profile_trim_verdict_text(trim_drop_why));
     }
 
     /* TODO relay/IO segments' SECOND, independent zone-ownership re-check

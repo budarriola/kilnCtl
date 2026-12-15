@@ -565,6 +565,16 @@ static void test_window_clearing_trims_is_always_allowed(void)
     TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)),
               "a hotter later segment plus cleared trims is accepted by the window");
 
+    /* MED-1: a hotter later segment moves the peak; trim_seg moved to it with the SAME trim values is refused. */
+    candidate = running;
+    candidate.segment_count = 4;
+    candidate.segments[3].target_c = 1000.0f;
+    candidate.segments[3].ramp_c_per_hr = 60.0f;
+    candidate.trim_seg = 3;
+    err[0] = 0;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "moving trim_seg to a later peak is refused");
+    TEST_CHECK(strstr(err, "zone trims") != NULL, "the refusal names the zone trims");
+
     /* L4: -0.0 equals 0.0 (value compare, never memcmp). */
     running.zone_trim_c[0] = 0.0f;
     running.trim_seg = PROFILE_TRIM_SEG_NONE;

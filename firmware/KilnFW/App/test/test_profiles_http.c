@@ -4259,6 +4259,17 @@ static void test_validate_trims_review_items(void)
                    strstr(warn, "will not be applied") == NULL,
                "L5: no warning when the trims are valid");
 
+    /* LOW-2: profiles_http_save() counts the dropped-trims warning too. */
+    {
+        uint8_t sid = 0, w_bad = 0, w_ok = 0;
+        char serr[160];
+        p.trim_seg = 1;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &sid, &w_bad, serr, sizeof(serr)), "L5 save: off-peak trim_seg saves");
+        p.trim_seg = 2;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &sid, &w_ok, serr, sizeof(serr)), "L5 save: valid trims save");
+        TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
+    }
+
     /* M2b: the shared drop rule turns an invalid-trim profile into one HARD accepts. */
     p = trim_candidate();
     p.zone_trim_c[0] = 6.0f;
