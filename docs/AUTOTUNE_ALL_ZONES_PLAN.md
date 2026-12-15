@@ -292,6 +292,7 @@ tangent), and the running tau_est. Today's constants and their replacements:
 | relay 4 h caps, `AUTOTUNE_RELAY_CYCLE_MAX_S` | big | fixed cycle count, timeout k x Tu estimate |
 | 10 s sample, 1440-sample trace | tau 6 h | decimate to keep >= 100 samples per tau |
 | M1 fixed 30 min windows, 15 min full-duty timer | small/big | fractions of tau_est and L (sections 2.1, 4) |
+| **Exception (2026-12-14, owner ruling d, S2c):** the grey-box detector's tau grid 10 min .. 27 h (`AAZ_GB_TAUS_S`), 5 min bin (`AAZ_GB_BIN_S`), 10 min window (`AAZ_GB_WIN_S`), 0.3 start fraction (`AAZ_GB_START_FRAC`), 0.33 tau cap fraction (`AAZ_GB_TAU_CAP_FRAC`), a3 bound 12 (`AAZ_GB_A3_MAX_X_KCOLD`) | fixed research values: a fit domain, not a tolerance | named defines in the module header, in seconds and derived from the 10 s control sample (`AAZ_GB_SAMPLE_S`), used by the code AND the harness; like the 12-sample start (section 2.1) they are not scaled to the kiln |
 
 **Size class.** From k' and tau_est after warm-up start, refined at the checkpoint. The bounds are the
 EARLY-step tau (cold plant, about 300 C): small about 15-60 min (about 8-30 min at T_test), medium 1-2 h,
@@ -1320,24 +1321,32 @@ no forward prediction (only the current reading is judged).
 **Definition (per zone).** Every 10 min refit on 5 min bins (30 samples) from 30% of the way from `T_amb` to `T_cp` through ramp 1, the checkpoint hold and the
 climb so far: `u = a1 (T - Ta) + a2 (T^4 - Ta^4) + a3 r + a4 Y_tau`, `Y = T - lowpass_tau(T)`. `r` is the bin's LS slope, `T^4` in K x 1e-9. Constraints
 `a1, a2, a4 >= 0`, `a3 > 0` (active set: drop the most negative of a1, a2, a4 and refit; no fit when a3 <= 0). `tau` from the grid 10 min, 15, 22.5, 30, 45,
-60, 90, 120, 180, 240, 360, 480, 720, 1080, 1620 min (10 min .. 27 h), **capped at 0.33 x the record length** (the record = samples since the autotune start;
+60, 90, 120, 180, 240, 360, 480, 720, 1080, 1620 min (10 min .. 27 h), **capped at 0.33 x the record length, about the record / 3** (the record = samples since the autotune start;
 without the cap one seed lands +90 C and the hold reads 0.985); the tau with the smallest residual wins. `Y` per bin is the MEAN of the per-sample
 `T - lowpass(T)`, never a lowpass of the bin means (that reads +25 C late). `u` is the COMMANDED duty (the CT-delivered duty changes units at the checkpoint latch and was
 worse). Fire (per zone, every tick once two climb windows exist): `mean(u, 10 min) - a3 r - a4 mean(Y) >= 0.85` over the last 10 min. The metric is at most the measured
-duty on a rising reading, so a zone below 0.85 cannot fire. No fit (no bins yet, no usable fit, a NaN sample): that zone uses (i) (0 times in 24 936 research refits; 0
+duty while the reading is not falling (r >= 0 and Y >= 0), so a zone below 0.85 cannot fire then; with a FALLING reading the metric can exceed the duty and ends the climb early (the safe side). No fit (no bins yet, no usable fit, a refit that failed: a refit with no valid tau, a singular solve or the a3 plausibility bound CLEARS the zone's model): that zone uses (i) (0 times in 24 936 research refits; 0
 of 24 867 refits and 0 of 1 456 456 judgements in the gated sweeps). The old (i) false triggers (5 of 600 no-CT runs over 20 seeds) are gone.
 
 **Code.** `aaz_gb_zone_t` (state kept by the caller, one per zone): per-sample lowpass bank (15 double states), the 10 min window ring (T, commanded duty, 15 Y per
 sample, floats), the bin store (float mean T, mean u, LS slope, 15 mean Y per bin, 192 bins), the current fit. `aaz_gb_init` (bad arguments refused), `aaz_gb_tick` (every control sample),
-`aaz_gb_refit` (every 10 min), `aaz_gb_metric` (false = no model, the caller falls back to (i)). Float storage, double lowpass states and accumulators. When the 192 bins
+`aaz_gb_refit` (every 10 min), `aaz_gb_metric` (false = no model, the caller falls back to (i); true with a NaN metric = a NaN sample disabled the model, headroom is gone and the climb ends at the last finite reading, ruling c). Float storage, double lowpass states and accumulators. When the 192 bins
 are full neighbouring bins merge exactly (mean, mean, LS slope of the merged samples): a 6 h kiln's record at the checkpoint is already about 24 h, so the bins are 5 min up to
 16 h, 10 min to 32 h, 20 min after (the research used 5 min bins without a limit; see open choices). The harness (`test_autotune_allzones_ident.c`) feeds the trace through
 `aaz_gb_tick` per sample and refits every 60 samples; `KILN_SIM_DETECT=i|ii|iii` selects the old detectors, `KILN_SIM_SEED0/SEED1` the seed range (research: 20 seeds), `KILN_SIM_KRS=1` prints one
 `KRS` line per run for the research summary script.
 
-**E3 notes.** `sizeof(aaz_gb_zone_t)` is 18 440 B (the S2a test prints it): three zones 55 kB in PSRAM, allocated once, never on the 2960 B `autotune_engine` stack. `aaz_gb_tick` costs about 15 lowpass
-updates per zone per sample and may run in the control tick; `aaz_gb_refit` (about 15 taus x 192 bins x a 4 x 4 solve, ~70 k flops per zone, ~210 k for three zones every 10 min) and
-`aaz_gb_metric` run on the autotune worker, outside the control tick. Feed EVERY control sample from the autotune start (the lowpass bank must be warm and the tau cap counts the record).
+**E3 notes (contract, also in the module header).** (1) `aaz_gb_tick`, `aaz_gb_refit` and `aaz_gb_metric` of one zone must run in the same task, or under one lock, or on a snapshot: the merge rewrites the bins in place.
+(2) `sizeof(aaz_gb_zone_t)` is 18 440 B (the S2a test prints it): three zones (`AAZ_MAX_ZONES` = 3) 55.3 kB, `EXT_RAM_BSS_ATTR` storage like `s_at` (or one PSRAM heap allocation), never static DRAM, never on a stack (not on the 2960 B
+`autotune_engine` stack). (3) `aaz_gb_tick` costs about 15 lowpass updates per zone per sample and may run in the control tick. (4) `aaz_gb_refit` runs every 10 min on a worker OUTSIDE `s_at.lock`; its frame is about 0.8 kB (15 x 5 double column sums
++ the base block), so the task that runs it needs a stack bump. (5) Refit cost, counted from the code (not measured on the target): the tau-independent 3 x 3 Gram block, h and y.y are built once per bin, per tau only the Y column is added (5 sums)
+and the SSE comes from the Gram matrix with no second pass: about 40 kflop per zone (the earlier per-tau 4 x 4 Gram plus second pass: about 264 kflop; the first header text said 70 k). The ESP32-S3 has no double FPU (a double operation is a libgcc call, about 60-100
+cycles): about 13 ms per zone, about 40 ms for three zones, every 10 min. (6) A NaN sample ends the model; `aaz_gb_metric` then returns true with a NaN metric: E3 must abort the autotune on a persistent sensor NaN and must never use a NaN reading as
+`T_test` (it is the last finite reading of the fired zone). Feed EVERY control sample from the autotune start (the lowpass bank must be warm and the tau cap counts the record). (7) a3 plausibility: see "Measured a3" below.
+
+**Measured a3 (L7, 20 seeds, every preset, both supply cases).** The product `a3 x k'_cold` (a3 = inverse climb gain in duty per C/s, `k'_cold` the cold-start tangent gain of the zone, C/s per duty): means 1.5-2.2 on the fast/medium kilns (the cold k' is 1.5-3x the hot
+one), 0.2-1.1 on the small kilns, per-preset maximum 0.4-3.8 on all but the 6 h hold-limited kilns (4.7-5.4), overall maximum **5.41** (CT, hold_1p10_6h; no CT 5.11, hold_1p10_6h too; asym_1p10_6h 4.94). `a4` (duty per C of Y) maximum 0.062 (the 6 h kilns), up to 0.03 elsewhere. The bound
+`AAZ_GB_A3_MAX_X_KCOLD` = **12** (2 x the maximum, rounded up): a refit whose best fit exceeds it counts as failed (the zone goes to (i)). The 20-seed summary is unchanged by it (no refit in the sweeps reaches it). `KILN_SIM_GBFIT=1` logs a3, a4, tau at every refit.
 
 **Numbers (20 seeds, CT model / no CT; categories as in the research summary).** Research (cand.inc) vs the production functions in the harness:
 
@@ -1359,9 +1368,21 @@ metric: water loss (drying) and burnout in the ware at low temperature (extra po
 element ageing (R(T) moves the delivered power for a given commanded duty; the harness has R(T) in the plant), and a supply sag (the commanded duty then buys less power: the metric reads higher and the climb ends earlier, the SAFE side). The
 tau cap and the sign constraints are the guards; a fit that cannot satisfy them gives no model and the (i) fallback carries the zone. None of these are in the sim plant except R(T) and supply walk.
 
-**Open choices (pending coordinator, most conservative picked).**
-1. 192-bin limit: a full store MERGES neighbours (exact) instead of disabling the model (an earlier build disabled the model on a full store: 6 h kilns then fell back to (i), MAE 66 C, 30 of 40 early). Alternative: 512 fixed 5 min bins = 3 x 37 kB more PSRAM. Pending coordinator.
-2. The tau cap fraction is the research's 0.33 (the owner text says record/3).
-3. `u` is the commanded duty, so a CT-less and a CT kiln run the same metric; the CT only matters to the rest of the identification.
-4. NaN sample: no model for the rest of the run (the (i) fallback fails closed on NaN).
-5. The tau grid, the 30-sample bin, the 10 min window and the 0.3 start fraction are literals chosen by the research; section 1.3's "no fixed constants" rule is not applied to them (the grid is a fit domain, not a tolerance). Pending coordinator.
+**Risks addition.** The autotune must be run on an EMPTY kiln: organic burnout and water in the ware at low temperature are extra power that is not a hold loss; they inflate the fit toward over-climb. (The user-facing wording belongs to the E steps, not now.)
+
+**Coordinator rulings (2026-12-14, on the Opus review of S2c).**
+(a) **Keep the 192-bin merge** (not 512 fixed bins). At 20 seeds 512 bins = 4096 bins, the merge costs only the 6 h kilns (MAE 13.9 / 13.3 against 13.2 / 12.7 without it), errs early, saves 69 kB (512 bins would be +23 kB per zone, +69 kB for three zones: 125 kB against 55 kB), and
+512 bins would need the merge past 42.7 h anyway.
+(b) **0.33 kept** for the tau cap fraction: identical to 1/3 on all 2040 runs (the owner text says about the record / 3).
+(c) **NaN sample: headroom gone.** `aaz_gb_metric` returns true with a NaN metric, the climb ends at the last finite reading and the zone is NOT handed to (i). The harness never reports a NaN `T_test`.
+(d) **The research constants are named header defines in seconds** (tau grid, bin, window, start fraction, tau cap fraction, a3 bound), derived from the 10 s sample, used by code and harness; recorded as a dated exception in the section 1.3 table.
+Also: `u` is the commanded duty, so a CT-less and a CT kiln run the same metric; the CT only matters to the rest of the identification.
+
+**H1 (pending coordinator ruling): the fire threshold and the identification on hold-limited kilns.** (b') ends the climb where the measured hold reads 0.85, so on a hold-limited kiln `T_test` sits where the true hold is 0.85-0.90 (max 0.90), and the
+relay is skipped when the hold exceeds 0.90 (`d_max` < 0.1; 26 skips in 360 runs of nine hold-limited presets with (b'), 27 with (i)). The `k_miss` / `k_miss_noct` growth on the hold-limited presets in the S2c regeneration (Ku_vs_exact, Tu_c, k'_cp, ...) reflects this trade, pending the
+coordinator's ruling; the bounds are 1.2 x the measured worst at 5 seeds (counts measured + 1) and were not loosened further. Measured at 20 seeds (CT / no CT), fire threshold varied through `KILN_SIM_HR_THR`:
+(b') 0.85: fast/medium hold-limited MAE 16.0 / 15.7, mean -2.0 / -2.2, early 32 / 31, false triggers 0 / 0, max hold at `T_test` 0.902 / 0.904; 0.80: MAE 35.3 / 35.6, mean -35 (all early: 118 / 123 of 160), 46 / 45 false triggers of 800, max hold 0.853;
+0.75: MAE 68.3 / 68.2, 118 / 118 false triggers, max hold 0.853. A threshold under 0.85 only stops the climb short of the 0.85 the truth is defined by (the early count is the whole shift); (i) 0.85: MAE 16.3 / 22.1 (6 h kilns 69.2 / 59.2). The median Ku error
+over the hold-limited relay runs does NOT rise with the hold at `T_test` (0.083 below 0.80, 0.065 at 0.80-0.85, 0.036 at 0.85-0.88, 0.034 at 0.88-0.92), the median relay amplitude is `AAZ_RELAY_MIN_D` = 0.1 in every preset (never limited by the headroom except the skip), and the per-preset
+median Ku error of (b') and (i) agree within 0.02 (the exception: no CT hold_1p10_6h 0.16 against 0.14); the worst-of-20 values (gate 10%) are single-seed relay outliers that move between variants (no CT hold_0p86 3.50 (b') against 0.35 (i), hold_1p10_6h 1.09 against 1.14), so the
+review's worst-case rise on hold-limited kilns is not reproduced as a systematic effect. An asymmetric relay (hi amplitude = the headroom, lo amplitude larger) would raise the fundamental amplitude but breaks the symmetric describing-function fit; estimate only, not built.

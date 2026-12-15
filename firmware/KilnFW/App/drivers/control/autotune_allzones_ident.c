@@ -355,7 +355,7 @@ bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double
 }
 
 /* ---- online two-node grey-box headroom detector (b') ---- see the header ---- */
-static const double k_gb_taus[AAZ_GB_NTAU] = {600, 900, 1350, 1800, 2700, 3600, 5400, 7200, 10800, 14400, 21600, 28800, 43200, 64800, 97200};
+static const double k_gb_taus[AAZ_GB_NTAU] = AAZ_GB_TAUS_S;
 
 static double gb_k4(double t_c)
 {
@@ -363,12 +363,13 @@ static double gb_k4(double t_c)
     return k * k * k * k;
 }
 
-bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac)
+bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac, double kprime_cold)
 {
     if (!z) return false;
     memset(z, 0, sizeof *z);
     if (!(dt_s > 0.0) || bin_n < 2 || win_n < 4 || win_n > AAZ_GB_MAX_WIN || !isfinite(t_amb_c) || !isfinite(t_start_c) || !(tau_cap_frac > 0.0)) return false;
     z->bin_n = bin_n, z->win_n = win_n, z->dt_s = dt_s, z->t_amb_c = t_amb_c, z->t_start_c = t_start_c, z->tau_cap_frac = tau_cap_frac;
+    z->kprime_cold = (isfinite(kprime_cold) && kprime_cold > 0.0) ? kprime_cold : 0.0; /* 0: no a3 plausibility clamp */
     for (int j = 0; j < AAZ_GB_NTAU; j++) z->al[j] = 1.0 - exp(-dt_s / k_gb_taus[j]);
     z->cfg_ok = true;
     return true;
@@ -421,19 +422,20 @@ void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd)
     if (z->nbins == AAZ_GB_MAX_BINS) gb_merge(z);
 }
 
-/* One tau: the sign-constrained least squares over the bins (active-set: drop the most negative of a1, a2, a4 and refit). */
-static bool gb_solve(const aaz_gb_zone_t *z, int j, double a[4], double *sse_out)
+/* The tau-independent part of the normal equations (columns x0 = T - Ta, x1 = (T^4 - Ta^4) 1e-9, x2 = r) and y.y; per tau only the Y column is added. */
+typedef struct { double g[3][3], h[3], yy; } gb_base_t;
+
+/* One tau: the sign-constrained least squares (active-set: drop the most negative of a1, a2, a4 and refit) from the Gram matrix alone.
+ * col = {x0.Y, x1.Y, x2.Y, Y.Y, Y.u}; SSE = y.y - 2 a.h + a.G.a (no second pass over the bins). */
+static bool gb_solve(const gb_base_t *bs, const double col[5], double a[4], double *sse_out)
 {
-    const int nb = z->nbins;
-    const double ta = z->t_amb_c, ta4 = gb_k4(ta);
-    double g[4][4] = {{0}}, h[4] = {0};
-    for (int b = 0; b < nb; b++) {
-        double tb = z->tb[b], x[4] = {tb - ta, (gb_k4(tb) - ta4) * 1e-9, z->rb[b], z->yb[j][b]}, y = z->ub[b];
-        for (int r = 0; r < 4; r++) {
-            for (int c = 0; c < 4; c++) g[r][c] += x[r] * x[c];
-            h[r] += x[r] * y;
-        }
+    double g[4][4], h[4];
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) g[r][c] = bs->g[r][c];
+        g[r][3] = g[3][r] = col[r];
+        h[r] = bs->h[r];
     }
+    g[3][3] = col[3], h[3] = col[4];
     bool act[4] = {true, true, true, true};
     bool ok = false;
     for (int it = 0; it < 4; it++) {
@@ -464,11 +466,15 @@ static bool gb_solve(const aaz_gb_zone_t *z, int j, double a[4], double *sse_out
         act[worst_j] = false;
     }
     if (!ok) return false;
-    double sse = 0.0;
-    for (int b = 0; b < nb; b++) {
-        double tb = z->tb[b], e = z->ub[b] - (a[0] * (tb - ta) + a[1] * (gb_k4(tb) - ta4) * 1e-9 + a[2] * z->rb[b] + a[3] * z->yb[j][b]);
-        sse += e * e;
+    double sse = bs->yy, ga = 0.0;
+    for (int r = 0; r < 4; r++) {
+        double gr = 0.0;
+        for (int c = 0; c < 4; c++) gr += g[r][c] * a[c];
+        sse -= 2.0 * a[r] * h[r];
+        ga += a[r] * gr;
     }
+    sse += ga;
+    if (sse < 0.0) sse = 0.0; /* rounding of a perfect fit */
     *sse_out = sse;
     return isfinite(sse);
 }
@@ -476,20 +482,46 @@ static bool gb_solve(const aaz_gb_zone_t *z, int j, double a[4], double *sse_out
 bool aaz_gb_refit(aaz_gb_zone_t *z)
 {
     if (!z || !z->cfg_ok || z->bad || z->nbins < 8) return false;
+    const int nb = z->nbins;
     const double tau_cap = z->tau_cap_frac * (double)z->ticks * z->dt_s;
+    const double ta = z->t_amb_c, ta4 = gb_k4(ta);
+    bool use[AAZ_GB_NTAU];
+    for (int j = 0; j < AAZ_GB_NTAU; j++) use[j] = k_gb_taus[j] <= tau_cap;
+    gb_base_t bs;
+    double cs[AAZ_GB_NTAU][5];
+    memset(&bs, 0, sizeof bs);
+    memset(cs, 0, sizeof cs);
+    for (int b = 0; b < nb; b++) { /* one pass over the bins: the base block once, one Y column per tau */
+        const double tb = z->tb[b], x[3] = {tb - ta, (gb_k4(tb) - ta4) * 1e-9, z->rb[b]}, y = z->ub[b];
+        for (int r = 0; r < 3; r++) {
+            for (int c = r; c < 3; c++) bs.g[r][c] += x[r] * x[c];
+            bs.h[r] += x[r] * y;
+        }
+        bs.yy += y * y;
+        for (int j = 0; j < AAZ_GB_NTAU; j++) {
+            if (!use[j]) continue;
+            const double yv = z->yb[j][b];
+            cs[j][0] += x[0] * yv, cs[j][1] += x[1] * yv, cs[j][2] += x[2] * yv, cs[j][3] += yv * yv, cs[j][4] += yv * y;
+        }
+    }
+    for (int r = 0; r < 3; r++) for (int c = 0; c < r; c++) bs.g[r][c] = bs.g[c][r];
     aaz_gb_fit_t best;
     memset(&best, 0, sizeof best);
     for (int j = 0; j < AAZ_GB_NTAU; j++) {
         double a[4], sse;
-        if (k_gb_taus[j] > tau_cap) continue;
-        if (!gb_solve(z, j, a, &sse)) continue;
+        if (!use[j]) continue;
+        if (!gb_solve(&bs, cs[j], a, &sse)) continue;
         if (!best.ok || sse < best.rms) {
-            best.ok = true, best.tau_idx = j, best.tau_s = k_gb_taus[j], best.rms = sse, best.nb = z->nbins;
+            best.ok = true, best.tau_idx = j, best.tau_s = k_gb_taus[j], best.rms = sse, best.nb = nb;
             for (int c = 0; c < 4; c++) best.a[c] = a[c];
         }
     }
-    if (!best.ok) return false;
-    best.rms = sqrt(best.rms / z->nbins);
+    /* no valid fit, or an implausible a3 (a3 x k'_cold is about 1 for a real zone): the zone has NO model, it goes to the detector (i) */
+    if (!best.ok || (z->kprime_cold > 0.0 && !(best.a[2] * z->kprime_cold <= AAZ_GB_A3_MAX_X_KCOLD))) {
+        z->fit.ok = false;
+        return false;
+    }
+    best.rms = sqrt(best.rms / nb);
     z->fit = best;
     return true;
 }
@@ -497,7 +529,9 @@ bool aaz_gb_refit(aaz_gb_zone_t *z)
 bool aaz_gb_metric(const aaz_gb_zone_t *z, double *metric_out)
 {
     if (metric_out) *metric_out = NAN;
-    if (!z || !z->cfg_ok || z->bad || !z->fit.ok || z->rn < z->win_n) return false;
+    if (!z || !z->cfg_ok) return false;
+    if (z->bad) return true; /* a NaN sample disabled the model: headroom is gone (NaN metric), the climb ends at the last finite reading */
+    if (!z->fit.ok || z->rn < z->win_n) return false;
     const int w = z->win_n, j = z->fit.tau_idx;
     double uc = 0.0, yc = 0.0, tm = 0.0, sxt = 0.0;
     const double xm = 0.5 * (w - 1);

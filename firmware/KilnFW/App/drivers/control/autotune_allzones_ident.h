@@ -155,24 +155,54 @@ bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double
  * Replaces the detector (i) above as the climb detector; (i) stays as the per-zone fallback while a zone has no usable fit. Judges only at
  * the CURRENT reading (no forward prediction). Per zone the caller keeps one aaz_gb_zone_t (below) and feeds EVERY control sample of the
  * run with aaz_gb_tick (from the autotune start, so the lowpass bank is warm): the per-tick lowpass bank, the 5-min bins and the 10-min
- * window ring all live in it. Every 10 min the caller calls aaz_gb_refit (bins from 30% of the way to T_cp through ramp 1, the checkpoint
- * hold and the climb so far): u = a1 (T - Ta) + a2 (T^4 - Ta^4) + a3 r + a4 Y_tau, Y = T - lowpass_tau(T) (the bin value is the MEAN of the
- * per-tick Y, not a lowpass of bin means: that reads +25 C late), a1, a2, a4 >= 0, a3 > 0, tau from the grid 10 min..27 h CAPPED at
- * tau_cap_frac x the record length (without the cap one seed lands +90 C). u is the COMMANDED duty (CT-delivered changes units at the
- * checkpoint latch). aaz_gb_metric gives mean(u, window) - a3 r - a4 mean(Y): never above the measured duty, so a zone whose measured duty
- * is under hold_duty (0.85) cannot fire. A caller fires when !(metric < hold_duty) (a NaN metric fires: fail closed). aaz_gb_metric
- * returns false while the zone has no fit (no bins yet, no usable fit, a NaN sample): the caller then uses (i) for that zone.
- * E3 NOTES: sizeof(aaz_gb_zone_t) is printed by the S2a test (18 440 B per zone: float bins 192 x (3 + 15) = 13.8 kB, ring 60 x 17 floats
- * = 4.1 kB; 3 zones about 55 kB): allocate once in PSRAM, NEVER on the 2960 B autotune_engine stack. aaz_gb_tick costs about 15 lowpass
- * updates per zone per sample (cheap, may sit in the control tick); aaz_gb_refit costs about 70 k flops per zone (15 taus x 192 bins x a 4x4
- * solve) every 10 min and runs on the autotune worker OUTSIDE the control tick. Float storage, double lowpass states and accumulators. */
-#define AAZ_GB_NTAU 15       /* the tau grid size (10 min .. 27 h) */
+ * window ring all live in it. Every 10 min the caller calls aaz_gb_refit (bins from AAZ_GB_START_FRAC of the way to T_cp through ramp 1, the
+ * checkpoint hold and the climb so far): u = a1 (T - Ta) + a2 (T^4 - Ta^4) + a3 r + a4 Y_tau, Y = T - lowpass_tau(T) (the bin value is the
+ * MEAN of the per-tick Y, not a lowpass of bin means: that reads +25 C late), a1, a2, a4 >= 0, a3 > 0, tau from the grid (AAZ_GB_TAUS_S)
+ * CAPPED at AAZ_GB_TAU_CAP_FRAC x the record length (about the record / 3; without the cap one seed lands +90 C). u is the COMMANDED duty
+ * (CT-delivered changes units at the checkpoint latch). aaz_gb_metric gives mean(u, window) - a3 r - a4 mean(Y). For a non-falling
+ * reading (r >= 0 and Y >= 0) it is never above the measured duty, so a zone whose measured duty is under hold_duty (0.85) cannot fire;
+ * with a FALLING reading (r < 0 or Y < 0) the metric can exceed the duty and ends the climb early (the safe side). A caller fires when
+ * !(metric < hold_duty) (a NaN metric fires).
+ * Return contract of aaz_gb_metric: false = this zone has NO model (no bins yet, no usable fit, a refit that failed, bad init): the caller uses
+ * (i) for that zone. True with a finite metric = judge it. True with a NaN metric = a NaN sample disabled the model (z->bad): headroom is
+ * "gone" (owner ruling 2026-12-14 c): the climb ENDS at the last FINITE reading; it is NOT handed to (i). E3 must therefore abort the autotune
+ * on a persistent sensor NaN and must NEVER use a NaN reading as T_test: T_test is the last finite reading of the fired zone.
+ * A refit that finds no valid fit (no tau gives a3 > 0, a singular solve, the a3 plausibility clamp below) CLEARS fit.ok: the zone goes to (i)
+ * until a later refit succeeds. a3 plausibility: a fit with a3 x k'_cold > AAZ_GB_A3_MAX_X_KCOLD counts as failed (a3 is the inverse climb
+ * gain, a3 x k' is about 1 for a real zone; k'_cold is the zone's cold-start climb gain, C/s per duty, passed to aaz_gb_init; 0 = no clamp).
+ * E3 CONTRACT (storage, tasks, cost):
+ *  - aaz_gb_tick, aaz_gb_refit and aaz_gb_metric for ONE zone must run in the same task, or under one lock, or on a snapshot copy: the merge
+ *    rewrites the bins in place and refit reads them, metric reads the ring that tick writes.
+ *  - sizeof(aaz_gb_zone_t) is printed by the S2a test (18 440 B per zone: float bins 192 x (3 + 15) = 13.8 kB, ring 60 x 17 floats = 4.1 kB;
+ *    AAZ_MAX_ZONES = 3 zones 55.3 kB). The storage must be EXT_RAM_BSS_ATTR (like s_at) or one PSRAM heap allocation, NEVER static DRAM and
+ *    NEVER on a task stack (the 2960 B autotune_engine stack included).
+ *  - aaz_gb_tick: about 15 lowpass updates per zone per sample (cheap, may sit in the control tick).
+ *  - aaz_gb_refit runs every 10 min on a worker, OUTSIDE s_at.lock, and its frame is about 0.8 kB (15 x 5 double column sums 600 B + the 3 x 3
+ *    base block + locals): the task that runs it needs a stack bump to cover that frame.
+ *  - refit cost (counted from the code, see aaz_gb_refit; NOT measured on the target): the tau-independent 3 x 3 Gram block, h and y.y are built
+ *    once per bin, per tau only the Y column is added (4 products + y.u) and the SSE comes from the Gram matrix with no second pass. Per bin:
+ *    about 30 flops (T^4 and the 6 + 3 + 1 base sums) + 15 taus x 10 flops = 180 flops, x 192 bins = 35 kflop, plus the sign-constrained solves
+ *    (up to 4 passes of a 4 x 4 elimination, about 90 flops each, 15 taus) = 5 kflop: about 40 kflop per zone (the earlier per-tau 4 x 4 Gram plus
+ *    second SSE pass cost about 264 kflop). The ESP32-S3 has a single-precision FPU only, so every double operation is a libgcc call, about 60-100
+ *    cycles: 40 kflop x 80 = 3.2 Mcycles = about 13 ms per zone at 240 MHz, about 40 ms for 3 zones, every 10 min. Float storage, double lowpass
+ *    states and accumulators.
+ * Research constants (owner ruling d 2026-12-14), named here in seconds and derived from the 10 s control sample period; code and harness use these. */
+#define AAZ_GB_SAMPLE_S 10                            /* the control sample period the bins and the window are counted in */
+#define AAZ_GB_BIN_S 300                              /* 5-min bin */
+#define AAZ_GB_BIN_N (AAZ_GB_BIN_S / AAZ_GB_SAMPLE_S) /* samples per bin: 30 */
+#define AAZ_GB_WIN_S 600                              /* the metric window: 10 min */
+#define AAZ_GB_WIN_N (AAZ_GB_WIN_S / AAZ_GB_SAMPLE_S) /* window samples: 60 */
+#define AAZ_GB_START_FRAC 0.3                         /* bins are collected from T_amb + this x (T_cp - T_amb) */
+#define AAZ_GB_TAU_CAP_FRAC 0.33                      /* tau <= this x the record length (about the record / 3; identical to 1/3 on all 2040 sweep runs) */
+#define AAZ_GB_A3_MAX_X_KCOLD 12.0                    /* a3 plausibility: a3 x k'_cold above this fails the fit (c = 2 x the 20-seed sweep maximum 5.41, rounded up; plan S2c) */
+#define AAZ_GB_TAUS_S {600, 900, 1350, 1800, 2700, 3600, 5400, 7200, 10800, 14400, 21600, 28800, 43200, 64800, 97200} /* 10 min .. 27 h */
+#define AAZ_GB_NTAU 15       /* the tau grid size (AAZ_GB_TAUS_S) */
 #define AAZ_GB_MAX_BINS 192  /* 16 h of 5-min bins; when full, neighbouring bins merge exactly (10-min bins, then 20-min ...): a 6 h kiln's record is 24-40 h */
-#define AAZ_GB_MAX_WIN 60    /* ring / window samples (10 min at 10 s) */
+#define AAZ_GB_MAX_WIN AAZ_GB_WIN_N /* ring / window samples */
 typedef struct {
     bool ok;
     int tau_idx;
-    double tau_s, a[4]; /* a1 (T - Ta), a2 (T^4 - Ta^4) x 1e-9, a3 r (C/s), a4 Y */
+    double tau_s, a[4]; /* a1 (T - Ta), a2 (T^4 - Ta^4) x 1e-9, a3 r (duty per C/s), a4 Y */
     double rms;
     int nb;
 } aaz_gb_fit_t;
@@ -180,7 +210,7 @@ typedef struct {
     /* configuration */
     bool cfg_ok;
     int bin_n, win_n;
-    double dt_s, t_amb_c, t_start_c, tau_cap_frac, al[AAZ_GB_NTAU];
+    double dt_s, t_amb_c, t_start_c, tau_cap_frac, kprime_cold, al[AAZ_GB_NTAU];
     /* per-sample state */
     long ticks;
     bool bad; /* a NaN sample was seen: no model for the rest of the run */
@@ -194,13 +224,15 @@ typedef struct {
     float tb[AAZ_GB_MAX_BINS], ub[AAZ_GB_MAX_BINS], rb[AAZ_GB_MAX_BINS], yb[AAZ_GB_NTAU][AAZ_GB_MAX_BINS];
     aaz_gb_fit_t fit;
 } aaz_gb_zone_t;
-/* bin_n samples per bin (30 at 10 s), win_n window samples (<= AAZ_GB_MAX_WIN), t_start_c the reading from which bins are collected
- * (T_amb + 0.3 (T_cp - T_amb)), tau_cap_frac 0.33. False (and an unusable zone) on bad arguments. */
-bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac);
+/* bin_n samples per bin (AAZ_GB_BIN_N), win_n window samples (AAZ_GB_WIN_N, <= AAZ_GB_MAX_WIN), t_start_c the reading from which bins are
+ * collected (T_amb + AAZ_GB_START_FRAC (T_cp - T_amb)), tau_cap_frac AAZ_GB_TAU_CAP_FRAC, kprime_cold the zone's cold-start climb gain in C/s per
+ * duty (<= 0 or non-finite: no a3 plausibility clamp). False (and an unusable zone) on bad arguments. */
+bool aaz_gb_init(aaz_gb_zone_t *z, double dt_s, int bin_n, int win_n, double t_amb_c, double t_start_c, double tau_cap_frac, double kprime_cold);
 void aaz_gb_tick(aaz_gb_zone_t *z, double t_c, double u_cmd);
-/* Refit; on failure the previous model (if any) is kept. True when this call produced a model. */
+/* Refit. True when this call produced a model. On failure the zone's fit is CLEARED (fit.ok false: the caller uses (i) for the zone). */
 bool aaz_gb_refit(aaz_gb_zone_t *z);
-/* The measured-duty metric over the last win_n samples; false when the zone has no model (NaN metric_out). */
+/* The measured-duty metric over the last win_n samples. False: the zone has no model (metric_out NaN). True and metric_out NaN: a NaN sample
+ * disabled the model, headroom is gone (see above). */
 bool aaz_gb_metric(const aaz_gb_zone_t *z, double *metric_out);
 
 /* ---- tangent L at the cold start ---- */

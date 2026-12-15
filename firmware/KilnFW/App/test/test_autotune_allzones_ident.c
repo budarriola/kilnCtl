@@ -397,22 +397,43 @@ static aaz_gb_zone_t g_gbz[NZ_MAX];
 static int g_gb_fed, g_gb_last_fit;
 static bool g_gb_on, g_det_b = true;
 static unsigned g_gb_nofit_mask; /* test knob: bit i set = zone i never collects bins (no fit: the (i) fallback must carry it) */
-static long g_gb_n_fits, g_gb_n_fails, g_gb_n_fallback, g_gb_n_judged;
+static long g_gb_n_fits, g_gb_n_fails, g_gb_n_fallback, g_gb_n_judged, g_gb_n_nan_ttest;
+static double g_gb_lastfin[NZ_MAX]; /* the last FINITE reading fed per zone: a climb that ends on a NaN sample ends THERE (T_test is never NaN, L6) */
+static int g_gb_nan_call = -1;      /* test knob: poison zone 0's newest sample on the Nth gb_feed call of a run (-1: never) */
+static int g_gb_feed_calls;
+static double g_gb_nan_prev = NAN;  /* the last finite reading of zone 0 before the poisoned sample */
+static const char *g_ctx_ct = "", *g_ctx_name = "";
+static unsigned g_ctx_seed;
 static void gb_feed(const env_t *e)
 {
+    g_gb_feed_calls++;
     for (; g_gb_fed < e->tr->n; g_gb_fed++)
-        for (int i = 0; i < e->nz; i++) aaz_gb_tick(&g_gbz[i], e->tr->T[i][g_gb_fed], e->tr->C[i][g_gb_fed]); /* COMMANDED duty */
+        for (int i = 0; i < e->nz; i++) {
+            double t = e->tr->T[i][g_gb_fed];
+            if (i == 0 && g_gb_nan_call >= 0 && g_gb_feed_calls == g_gb_nan_call && g_gb_fed == e->tr->n - 1) g_gb_nan_prev = g_gb_lastfin[0], t = NAN;
+            if (isfinite(t)) g_gb_lastfin[i] = t;
+            aaz_gb_tick(&g_gbz[i], t, e->tr->C[i][g_gb_fed]); /* COMMANDED duty */
+        }
 }
-static void gb_setup(const env_t *e, int nz, double t_amb, double t_cp, int win)
+static void gb_log_fit(int zone, bool ok)
+{
+    if (!getenv("KILN_SIM_GBFIT")) return;
+    const aaz_gb_zone_t *z = &g_gbz[zone];
+    printf("GBFIT %s %s %u zone %d ok %d tau %.0f a1 %.6f a2 %.6f a3 %.4f a4 %.6f kcold %.5f a3k %.4f bins %d\n", g_ctx_ct, g_ctx_name, g_ctx_seed, zone, ok, ok ? z->fit.tau_s : 0.0,
+           ok ? z->fit.a[0] : 0.0, ok ? z->fit.a[1] : 0.0, ok ? z->fit.a[2] : 0.0, ok ? z->fit.a[3] : 0.0, z->kprime_cold, ok ? z->fit.a[2] * z->kprime_cold : 0.0, z->nbins);
+}
+static void gb_setup(const env_t *e, int nz, double t_amb, double t_cp, int win, const double *kc_zone)
 {
     for (int i = 0; i < nz; i++) {
         /* a failed init leaves an unusable zone: it has no model and the (i) fallback carries it (counted, gated to zero) */
-        (void)aaz_gb_init(&g_gbz[i], DT_S, 30, win, t_amb, ((g_gb_nofit_mask >> i) & 1u) ? 1e9 : t_amb + 0.3 * (t_cp - t_amb), 0.33);
+        (void)aaz_gb_init(&g_gbz[i], DT_S, AAZ_GB_BIN_N, win, t_amb, ((g_gb_nofit_mask >> i) & 1u) ? 1e9 : t_amb + AAZ_GB_START_FRAC * (t_cp - t_amb), AAZ_GB_TAU_CAP_FRAC, kc_zone[i]);
+        g_gb_lastfin[i] = NAN;
     }
-    g_gb_fed = 0;
+    g_gb_fed = 0, g_gb_feed_calls = 0;
     gb_feed(e);
     for (int i = 0; i < nz; i++) {
         bool ok = aaz_gb_refit(&g_gbz[i]);
+        gb_log_fit(i, ok);
         if (getenv("KILN_SIM_GBDBG")) printf("GB zone %d ticks %ld bins %d overflow %d started %d bad %d fit %d tau %.0f\n", i, g_gbz[i].ticks, g_gbz[i].nbins, g_gbz[i].decim, g_gbz[i].started, g_gbz[i].bad, ok, g_gbz[i].fit.tau_s);
     }
     g_gb_last_fit = e->tr->n;
@@ -448,7 +469,7 @@ static void ramp_to(env_t *e, const pi_t *p, double *sp, double target, ramp_t *
             gb_feed(e);
             const int n = e->tr->n, w = rp->det_win;
             if (n - g_gb_last_fit >= 60) { /* the 10 min refit cadence */
-                for (int i = 0; i < e->nz; i++) aaz_gb_refit(&g_gbz[i]) ? g_gb_n_fits++ : g_gb_n_fails++;
+                for (int i = 0; i < e->nz; i++) { bool ok = aaz_gb_refit(&g_gbz[i]); ok ? g_gb_n_fits++ : g_gb_n_fails++; gb_log_fit(i, ok); }
                 g_gb_last_fit = n;
             }
             for (int i = 0; i < e->nz && !rp->fired; i++) {
@@ -462,7 +483,7 @@ static void ramp_to(env_t *e, const pi_t *p, double *sp, double target, ramp_t *
                     if (rp->det->kind == AAZ_HR_HOLD_EST && !(kp > 0.0)) rp->kp_missing = true;
                     gone = aaz_headroom_gone(rp->det, e->tr->T[i] + n - w, e->tr->U[i] + n - w, e->tr->C[i] + n - w, w, DT_S, kp, rp->rate, &m);
                 }
-                if (gone) rp->fired = true, rp->fired_t = e->tr->T[i][n - 1], rp->fired_metric = m; /* the FIRED zone's reading, not the mean */
+                if (gone) rp->fired = true, rp->fired_t = g_gb_lastfin[i], rp->fired_metric = m; /* the FIRED zone's last FINITE reading, not the mean */
             }
             if (rp->fired) return;
         } else if (rp->det && e->tr->n - rp->det_start_n >= 2 * rp->det_win) {
@@ -624,7 +645,7 @@ static void run_m2(const sim_kiln_cfg_t *cfg0, const truth_t *tr, uint32_t seed,
 /* the headroom detector under test (KILN_SIM_DETECT=i|ii|iii selects; default = the provisional one, pending coordinator) */
 static aaz_hr_cfg_t g_hr = {AAZ_HR_HOLD_EST, AAZ_HEADROOM_DUTY, AAZ_SAT_DUTY, 0.7};
 static int g_hr_delay = 0; /* extra samples after the climb starts before the detector may fire */
-static int g_hr_win = 60; /* detector window in samples (10 min) */
+static int g_hr_win = AAZ_GB_WIN_N; /* detector window in samples (10 min) */
 static bool g_nocap;      /* measurement only: no hold-curve cap on ramp 2 */
 
 static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_t seed, const opt_t *opt, trace_t *trace, res_t *res)
@@ -833,12 +854,13 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
      * ends the climb and the mean reading there becomes T_test */
     const int ck0 = trace->n;
     g_gb_on = g_det_b;
-    if (g_gb_on) gb_setup(&e, nz, tr->t_amb, tr->t_cp, g_hr_win);
+    if (g_gb_on) gb_setup(&e, nz, tr->t_amb, tr->t_cp, g_hr_win, kc_zone);
     ramp_t ramp2 = {ramp.rate0, ramp1_scale, 0.0, kramp, (all_pred && kramp > 0.0 && !g_nocap) ? loss : NULL, has_pred,
                     &g_hr, kp_use, g_hr_win, ck0 + g_hr_delay, false, false, 0.0, 0.0};
     ramp_to(&e, &pi, &sp, tr->t_nom, &ramp2);
     double t_run = tr->t_nom;
     if (ramp2.fired) t_run = ramp2.fired_t, res->hr_fired = true, res->hr_metric = ramp2.fired_metric;
+    if (!isfinite(t_run)) { g_gb_n_nan_ttest++; return; } /* never report a NaN T_test: the run has no outcome (counted, gated to zero) */
     if (ramp2.fired && getenv("KILN_SIM_DBG")) {
         double uu[3];
         solve_hold(cfg0, nz, t_run, uu);
@@ -1527,12 +1549,13 @@ static void check_gate(const char *preset, const char *metric, const stat_t *s, 
  * the nominal T_test: any stop more than 20 C short is a FALSE TRIGGER), hold-limited fast/medium kilns and the 6 h hold-limited kilns. */
 typedef struct { int n, early, late; double sabs, ssum, hmax; } sum_cat_t;
 static sum_cat_t g_sum[2][3];
-static int g_sum_false_trig[2], g_sum_runs[2];
+static int g_sum_false_trig[2], g_sum_runs[2], g_sum_nan[2]; /* g_sum_nan: runs (hold_1p50 excepted: unholdable by design) with no finite T_test error */
 static void sum_add(ct_mode_t ct, const char *name, const truth_t *tr, const res_t *r)
 {
     const int c = ct == CT_MODEL ? 0 : 1;
     g_sum_runs[c]++;
-    if (!isfinite(r->t_err) || !strcmp(name, "hold_1p50")) return;
+    if (!strcmp(name, "hold_1p50")) return;
+    if (!isfinite(r->t_err)) { g_sum_nan[c]++; return; } /* a run with no T_test outcome is counted, never silently dropped (gated to zero) */
     int cat = -1;
     if (fabs(tr->t_star - tr->t_nom) < 0.5) { if (r->t_err < -HR_TOL_C) g_sum_false_trig[c]++; return; }
     if (tr->t_star < tr->t_nom - 0.5) cat = (!strcmp(name, "hold_1p10_6h") || !strcmp(name, "asym_1p10_6h")) ? 2 : 1;
@@ -1560,10 +1583,11 @@ static agg_t sweep_preset(const char *name, const sim_kiln_cfg_t *cfg, trace_t *
     opt_t opt = {0.02, true, do_m2, true, ct};
     for (uint32_t s = getenv("KILN_SIM_SEED0") ? (uint32_t)atoi(getenv("KILN_SIM_SEED0")) : 1; s <= (getenv("KILN_SIM_SEED1") ? (uint32_t)atoi(getenv("KILN_SIM_SEED1")) : N_SEEDS); s++) {
         res_t r;
+        g_ctx_ct = ct == CT_MODEL ? "CT" : "NOCT", g_ctx_name = name, g_ctx_seed = (unsigned)s;
         run_scenario(cfg, &tr, s, &opt, trace, &r);
         sum_add(ct, name, &tr, &r);
         if (getenv("KILN_SIM_KRS")) /* one line per run, the format of the S2c research summary (summ.py) */
-            printf("KRS %s %s %u tstar %.1f tnom %.1f cpmax %.3f cpstop %d conv %d fired %d test %d teststop %d terr %.1f utrue %.3f soaked %d relay %d skip %d kperr %.3f climb %.0f extra %.0f metric %.3f\n", ct == CT_MODEL ? "CT" : "NOCT", name, (unsigned)s, tr.t_star, tr.t_nom, tr.u_cp_max, r.cp_stop, r.cp_conv, r.hr_fired, r.reached_test, r.test_stop, r.t_err, r.u_true_max, r.soaked_all, r.relay_ran, r.relay_skipped, r.kp_anch_err, r.climb_min, 0.0, r.hr_metric);
+            printf("KRS %s %s %u tstar %.1f tnom %.1f cpmax %.3f cpstop %d conv %d fired %d test %d teststop %d terr %.1f utrue %.3f soaked %d relay %d skip %d kperr %.3f climb %.0f extra %.0f metric %.3f kuex %.4f tuc %.4f reld %.4f rela %.2f\n", ct == CT_MODEL ? "CT" : "NOCT", name, (unsigned)s, tr.t_star, tr.t_nom, tr.u_cp_max, r.cp_stop, r.cp_conv, r.hr_fired, r.reached_test, r.test_stop, r.t_err, r.u_true_max, r.soaked_all, r.relay_ran, r.relay_skipped, r.kp_anch_err, r.climb_min, 0.0, r.hr_metric, r.ku_exact_err, r.tu_err, r.relay_d, r.relay_a);
         if (getenv("KILN_SIM_SEEDS"))
             printf("S2A   %s seed %u: cp %d conv %d stop %d unconv %d test %d soaked %d relay %d skip %d n %d ramp %.0f kp %d facerr %.4f\n", name, (unsigned)s, r.reached_cp, r.cp_conv, r.cp_stop,
                    r.plan_unconverged, r.reached_test, r.soaked_all, r.relay_ran, r.relay_skipped, trace->n, r.ramp_cph, r.kp_cp_state, r.fac_err);
@@ -1926,19 +1950,19 @@ static void test_gb_units(void)
     aaz_gb_zone_t *z = calloc(1, sizeof *z);
     TEST_CHECK(z != NULL, "grey-box zone allocates");
     if (!z) return;
-    TEST_CHECK(!aaz_gb_init(z, 0.0, 30, 60, GBS_TA, 100.0, 0.33), "init: dt 0 refused");
-    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, AAZ_GB_MAX_WIN + 1, GBS_TA, 100.0, 0.33), "init: a window over the ring refused");
-    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, NAN, 100.0, 0.33), "init: a NaN ambient refused");
-    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.0), "init: a zero tau cap refused");
+    TEST_CHECK(!aaz_gb_init(z, 0.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init: dt 0 refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, AAZ_GB_MAX_WIN + 1, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init: a window over the ring refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, NAN, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init: a NaN ambient refused");
+    TEST_CHECK(!aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.0, 0.0), "init: a zero tau cap refused");
     double m = 0.0;
     TEST_CHECK(!aaz_gb_metric(z, &m) && isnan(m), "an unusable zone has no metric (the (i) fallback carries it)");
-    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init: valid arguments");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init: valid arguments");
     TEST_CHECK(!aaz_gb_refit(z) && !aaz_gb_metric(z, &m), "no samples: no fit, no metric");
 
     /* a record built from the model with a SLOW soak mode (tau 21600 s) over 18000 s: the cap (0.33 x 18000 = 5940 s) must hold the tau under it */
     const double at[4] = {1e-4, 1e-4, 10.0, 0.003};
     double ulast;
-    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the capped record");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the capped record");
     gb_synth(z, 1800, 21600.0, at, &ulast, 60);
     bool ok = aaz_gb_refit(z);
     printf("S2C gb capped record: ok %d tau %.0f a %.5f %.5f %.3f %.5f bins %d\n", ok, z->fit.tau_s, z->fit.a[0], z->fit.a[1], z->fit.a[2], z->fit.a[3], z->nbins);
@@ -1971,28 +1995,73 @@ static void test_gb_units(void)
         printf("S2C gb bin Y: stored %.4f recomputed %.4f\n", (double)z->yb[z->fit.tau_idx][b], ys);
         TEST_CHECK(fabs((double)z->yb[z->fit.tau_idx][b] - ys) < 1e-2, "the bin's Y is the mean of the per-sample Y (not the lowpass of the bin means)");
     }
+    /* M1: a refit that finds no valid fit CLEARS the model (the zone goes to (i)); here every tau is over the cap */
+    if (ok) {
+        z->tau_cap_frac = 1e-9;
+        TEST_CHECK(!aaz_gb_refit(z), "a refit with no tau under the cap fails");
+        TEST_CHECK(!z->fit.ok && !aaz_gb_metric(z, &m) && isnan(m), "...and the previous model is cleared: no metric, the zone falls back to (i)");
+    }
+    /* L7: a3 plausibility: a3 x k'_cold above AAZ_GB_A3_MAX_X_KCOLD fails the fit (the synthetic a3 is 10 duty per C/s) */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 1.0), "init with k'_cold 1.0 (a3 x k' = 10, plausible)");
+    gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+    TEST_CHECK(aaz_gb_refit(z) && z->fit.ok, "a3 x k'_cold under the bound: the fit stands");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 2.0), "init with k'_cold 2.0 (a3 x k' = 20, over the bound)");
+    gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+    TEST_CHECK(!aaz_gb_refit(z) && !z->fit.ok && !aaz_gb_metric(z, &m), "a3 x k'_cold over the bound: the fit fails and the zone falls back to (i)");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init without k'_cold");
+    gb_synth(z, 1800, 3600.0, at, &ulast, 60);
+    TEST_CHECK(aaz_gb_refit(z), "no k'_cold given: no a3 clamp");
     /* a record with u falling as T rises can only be fitted with a3 < 0: no fit (a3 > 0 is a constraint) */
-    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the negative-a3 record");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the negative-a3 record");
     const double an[4] = {0.0, 0.0, -10.0, 0.0};
     gb_synth(z, 1800, 3600.0, an, &ulast, 60);
     ok = aaz_gb_refit(z);
     TEST_CHECK(!ok && !z->fit.ok, "a record that needs a3 < 0 gives no fit (a3 > 0 is required)");
     TEST_CHECK(!aaz_gb_metric(z, &m) && isnan(m), "...and no metric (the zone falls back to (i))");
     /* a NaN sample ends the model for the run */
-    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, 0.33), "init for the NaN record");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the NaN record");
     gb_synth(z, 1800, 3600.0, at, &ulast, 60);
     TEST_CHECK(aaz_gb_refit(z) && aaz_gb_metric(z, &m), "a clean record fits");
     aaz_gb_tick(z, NAN, 0.5);
-    TEST_CHECK(!aaz_gb_refit(z) && !aaz_gb_metric(z, &m), "a NaN sample: no refit, no metric (fail closed to (i), which fires on NaN)");
-    /* bins full: neighbours merge exactly (the merged slope is the LS slope over the merged samples) */
-    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, -1000.0, -1000.0, 0.33), "init for the decimation record");
+    TEST_CHECK(!aaz_gb_refit(z), "a NaN sample: no refit");
+    TEST_CHECK(aaz_gb_metric(z, &m) && isnan(m), "a NaN sample: the metric is true with a NaN value (headroom gone: the climb ends at the last finite reading, (i) does not take over)");
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, GBS_TA, 100.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for a record whose first sample is NaN");
+    aaz_gb_tick(z, NAN, 0.5);
+    TEST_CHECK(aaz_gb_metric(z, &m) && isnan(m), "a NaN before any fit: headroom gone as well (a sensor that reads NaN is never judged by (i))");
+    /* bins full: neighbours merge exactly. Hand-computed from the raw samples: the merged tb, ub, rb and yb of bin 0 are the mean, mean, LS slope and
+     * mean-of-Y of its own 60 samples, and a SECOND merge (bins full again 5760 samples later) gives the same over the first 120 samples. */
+    TEST_CHECK(aaz_gb_init(z, 10.0, 30, 60, -1000.0, -1000.0, AAZ_GB_TAU_CAP_FRAC, 0.0), "init for the decimation record");
     {
-        double tt[30 * AAZ_GB_MAX_BINS + 40];
-        for (int k = 0; k < 30 * AAZ_GB_MAX_BINS + 10; k++) { tt[k] = 100.0 + 0.001 * k * 10.0 + 2e-6 * k * k; aaz_gb_tick(z, tt[k], 0.5); }
-        TEST_CHECK(z->decim == 1 && z->nbins == AAZ_GB_MAX_BINS / 2 && z->blen == 60, "a full bin store merges neighbours into 10 min bins");
-        double want = aaz_ls_slope(tt, 60, 10.0), mean0 = 0.0;
-        for (int k = 0; k < 60; k++) mean0 += tt[k] / 60.0;
-        TEST_CHECK(fabs((double)z->rb[0] - want) < 1e-5 * fabs(want) + 1e-9 && fabs((double)z->tb[0] - mean0) < 1e-3, "the merged bin has the exact mean and LS slope of its 60 samples");
+        enum { NS = 2 * 30 * AAZ_GB_MAX_BINS + 30 };
+        double *tt = malloc(NS * sizeof *tt), *uu = malloc(NS * sizeof *uu);
+        TEST_CHECK(tt && uu, "decimation record allocates");
+        if (tt && uu) {
+            const int jt = 2;
+            const double al = 1.0 - exp(-10.0 / 1350.0); /* the tau grid entry jt */
+            double lp = 0.0, yk[NS];
+            for (int k = 0; k < NS; k++) {
+                tt[k] = 100.0 + 0.001 * k * 10.0 + 2e-6 * k * k, uu[k] = 0.3 + 0.0004 * k + 0.05 * sin(0.01 * k);
+                if (k == 0) lp = tt[k];
+                lp += al * (tt[k] - lp);
+                yk[k] = tt[k] - lp; /* the per-sample Y of the grid entry jt, from an independent lowpass */
+            }
+            int fed = 0;
+            for (; fed < 30 * AAZ_GB_MAX_BINS + 10; fed++) aaz_gb_tick(z, tt[fed], uu[fed]);
+            TEST_CHECK(z->decim == 1 && z->nbins == AAZ_GB_MAX_BINS / 2 && z->blen == 60, "a full bin store merges neighbours into 10 min bins");
+            for (int mg = 1; mg <= 2; mg++) {
+                const int n = 30 * (mg == 1 ? 2 : 4); /* samples in bin 0 after merge mg: 60, then 120 */
+                double want = aaz_ls_slope(tt, n, 10.0), mt = 0.0, mu = 0.0, my = 0.0;
+                for (int k = 0; k < n; k++) mt += tt[k] / n, mu += uu[k] / n, my += yk[k] / n;
+                char msg[160];
+                snprintf(msg, sizeof msg, "merge %d: bin 0 has the exact mean T, mean u, LS slope and mean Y of its %d samples (tb %.4f/%.4f ub %.6f/%.6f yb %.6f/%.6f)", mg, n, (double)z->tb[0], mt, (double)z->ub[0], mu, (double)z->yb[jt][0], my);
+                TEST_CHECK(fabs((double)z->rb[0] - want) < 1e-5 * fabs(want) + 1e-9 && fabs((double)z->tb[0] - mt) < 1e-3 && fabs((double)z->ub[0] - mu) < 1e-6 && fabs((double)z->yb[jt][0] - my) < 1e-5, msg);
+                if (mg == 1) {
+                    for (; z->decim < 2 && fed < NS; fed++) aaz_gb_tick(z, tt[fed], uu[fed]);
+                    TEST_CHECK(z->decim == 2 && z->nbins == AAZ_GB_MAX_BINS / 2 && z->blen == 120, "the second merge makes 20 min bins");
+                }
+            }
+        }
+        free(tt), free(uu);
     }
     free(z);
 }
@@ -2018,7 +2087,45 @@ static void test_gb_fallback(trace_t *trace)
     printf("S2C no-fit fallback (hold 1.10, all zones without bins): fired %d/%d, within 40 C of the limit %d, fallback judgements %ld, grey-box fits %ld\n", fired, N_SEEDS, near, g_gb_n_fallback - fb0, g_gb_n_fits - ok0);
     TEST_CHECK(g_gb_n_fallback - fb0 > 0 && g_gb_n_fits == ok0, "every judgement without a model went through the fallback");
     TEST_CHECK(fired == N_SEEDS, "the (i) fallback ends the climb on every seed (a zone with no fit never silently never fires)");
-    TEST_CHECK(near >= N_SEEDS - 1, "...at the limit the detector (i) finds (within 40 C)");
+    TEST_CHECK(near == N_SEEDS, "...at the limit the detector (i) finds, on every seed (within 40 C)");
+}
+
+/* L6 / ruling c: a NaN sample in a zone's reading ends the climb at that zone's last FINITE reading; the reported T_test is never NaN and the zone is
+ * not handed to the detector (i) (the climb would go on to the (i) limit). The harness poisons zone 0's feed on the 150th gb_feed call. */
+static void test_gb_nan_reading(trace_t *trace)
+{
+    TEST_SECTION("grey-box detector: a NaN reading ends the climb at the last finite reading");
+    sim_kiln_cfg_t c;
+    truth_t tr;
+    TEST_CHECK(hold_cfg(1.10, 1.0, &c) && truth_build(&c, &tr), "hold 1.10 builds");
+    opt_t opt = {0.02, true, false, true, CT_MODEL};
+    res_t r;
+    g_gb_nan_call = 150, g_gb_nan_prev = NAN;
+    run_scenario(&c, &tr, 1, &opt, trace, &r);
+    g_gb_nan_call = -1;
+    printf("S2C NaN reading: fired %d, T_test %.2f, last finite reading %.2f, metric %.3f\n", r.hr_fired, r.t_chosen, g_gb_nan_prev, r.hr_metric);
+    TEST_CHECK(isfinite(g_gb_nan_prev), "the NaN sample was injected during the climb");
+    TEST_CHECK(r.hr_fired && isnan(r.hr_metric), "the NaN ends the climb with a NaN metric (headroom gone)");
+    TEST_CHECK(isfinite(r.t_chosen) && isfinite(r.t_err), "the reported T_test is finite (never a NaN reading)");
+    TEST_CHECK(isfinite(g_gb_nan_prev) && fabs(r.t_chosen - g_gb_nan_prev) < 1e-9, "T_test is the last finite reading of the zone that went NaN");
+}
+
+/* M3: hold_1p20 seed 19 is the case where removing the tau cap (or allowing a3 <= 0) lands about +90 C over-climb (a true hold of 1.0+): the sweep
+ * gates only seeds 1..N_SEEDS, so this seed is gated by itself, both supply cases. */
+static void test_gb_hold1p20_seed19(trace_t *trace)
+{
+    TEST_SECTION("grey-box detector: hold_1p20 seed 19 does not over-climb");
+    sim_kiln_cfg_t c;
+    truth_t tr;
+    TEST_CHECK(hold_cfg(1.20, 1.0, &c) && truth_build(&c, &tr), "hold 1.20 builds");
+    for (int k = 0; k < 2; k++) {
+        opt_t opt = {0.02, true, false, true, k ? CT_NONE : CT_MODEL};
+        res_t r;
+        char msg[200];
+        run_scenario(&c, &tr, 19, &opt, trace, &r);
+        snprintf(msg, sizeof msg, "hold_1p20 seed 19 %s: T_test error %+.1f C (<= %.0f), true hold at the chosen T_test %.3f (<= 0.91)", k ? "no CT" : "CT model", r.t_err, HR_TOL_C, r.u_true_max);
+        TEST_CHECK(isfinite(r.t_err) && r.t_err <= HR_TOL_C && isfinite(r.u_true_max) && r.u_true_max <= 0.91, msg);
+    }
 }
 
 /* The T_test stop path (owner 2026-12-14: a zone pinned at full command at T_test stops the run). Deterministic: the headroom detector is
@@ -2110,6 +2217,7 @@ static void test_gb_summary(void)
             snprintf(msg, sizeof msg, "grey-box %s %s: early %d (<= %d), late %d (<= %d), hold at the chosen T_test %.3f (<= 0.91)", cn[c], k ? "6 h kilns" : "fast/medium kilns", t->early, early_b[c][k], t->late, late_b[c][k], t->hmax);
             TEST_CHECK(t->early <= early_b[c][k] && t->late <= late_b[c][k] && t->hmax <= 0.91, msg);
         }
+    TEST_CHECK(g_sum_nan[0] == 0 && g_sum_nan[1] == 0 && g_gb_n_nan_ttest == 0, "grey-box detector: every run (hold_1p50 aside) has a finite T_test (no NaN outcome dropped from the pooled statistics)");
     TEST_CHECK(g_sum_false_trig[0] == 0 && g_sum_false_trig[1] == 0, "grey-box detector: no false trigger on any kiln that reaches the nominal T_test (CT and no CT)");
     TEST_CHECK(g_gb_n_fallback == 0 && g_gb_n_fails == 0, "grey-box detector: every zone had a fit at every refit and no judgement fell back to (i) in the sweeps");
 }
@@ -2144,5 +2252,7 @@ void run_test_autotune_allzones_ident(void)
     test_supply_normalisation(trace);
     test_ttest_stop(trace);
     test_gb_fallback(trace);
+    test_gb_nan_reading(trace);
+    test_gb_hold1p20_seed19(trace);
     free(trace);
 }
