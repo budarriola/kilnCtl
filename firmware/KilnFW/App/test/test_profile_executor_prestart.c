@@ -9689,7 +9689,7 @@ static void test_wzr_guard_wire(void)
 
 // Re-review HIGH/MED: a released zone's finish-short latch FORMS (no hand-set), guard 1 does not trip a stalled released zone,
 // and a spanning latch keeps its EA-11 cross-check so a later dead element is still detected.
-static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *latch_t, int *trip_t, int peer_jump_t)
+static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *latch_t, int *trip_t, int peer_jump_t, float progress_window_s)
 {
     static s_exec_state_t ex;
     wzr_make_run(&ex, 1200.0f, 1160.0f);
@@ -9697,7 +9697,7 @@ static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *lat
     ex.dwelling = true;
     ex.target_c = 1222.0f;
     ex.arrival_gate_seg = -1;
-    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f, .progress_window_s = progress_window_s};
     thermal_guard_state_t gs;
     thermal_guard_reset(&gs);
     const bool ok3[3] = {true, true, true};
@@ -9736,10 +9736,13 @@ static void test_wzr_released_zone_dwell(void)
     TEST_SECTION("WP-WZ released zone at a dwell: the latch forms by the stall rule, guard 1 does not trip it, a spanning latch is re-checked");
     bool lat = false;
     int lt = -1, tt = -1;
-    int r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1);
+    int r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1, 0.0f);
     TEST_CHECK(lat && lt >= 295 && lt <= 330, "HIGH: a stalled released zone (22 C below, duty 1.0) latches finish-short when its 300 s stall window fills (no hand-set)");
     TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_NONE && tt < 0, "HIGH: guard 1 does not trip the stalled released zone in 3600 s (g1_defer while the window fills, then the latch)");
-    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, 600);
+    // LOW-2: a short guard-1 progress window (120 s) makes the released-zone deferral load-bearing: without it guard 1 would trip at about 120 s, before the 300 s stall window fills.
+    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1, 120.0f);
+    TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_NONE && tt < 0 && lat, "LOW-2: with a 120 s progress window the released zone still survives to its latch (g1_defer holds guard 1 while the stall window fills)");
+    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, 600, 0.0f);
     TEST_CHECK(lat && lt < 600, "MED: latched before the neighbour moves away");
     TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_HEATING_FAILED && tt >= 600,
                "MED: a neighbour that moves beyond EXEC_FINISH_SHORT_PEER_C drops the spanning latch, guard 1 then detects the flat zone");

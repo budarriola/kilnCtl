@@ -1309,7 +1309,7 @@ Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast
 - **Guard 4 below-side band (OWNER QUESTION OPEN; the package must not land before the answer).** `thermal_guard_cfg_t.drift_below_hysteresis_c` (new, 0 = off)
   widens guard 4 below the setpoint only: lock band + `EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C` (20 C) + sensor offset, from
   `profile_executor_guard_drift_below_band_c` through `exec_guard_wire` (the single swap point). The hot side stays at 25 C. Kept until run end.
-  Alternatives (no widening, longer period, trip) are the owner's call.
+  Alternatives (no widening, longer period, trip) are the owner's call. The band is not the stalled-zone tolerance: see the outcome table below (EA-11 peer 25 C governs a stalled zone).
 - **Summary.** `profile_executor_get_weak_release()` and `"weak_release":{zone,mask,reason,held_min,e,s}` in `GET /api/profile_exec`: zone, reason, E, S, held
   describe the latest release, `mask` names every released zone. Durable: the run record's former `reserved[3]` bytes carry `weak_mask` / `weak_reason`
   (same size, older blobs read 0, no version bump); `last_run` JSON has `weak_release_mask` / `weak_release_reason`. Held minutes, E and S are live-only.
@@ -1322,7 +1322,7 @@ Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast
 | scenario | keep-together today (over / under, h) | coded rule, stretch on (held min, over / under, h) | stretch off, backstop only (held, over / under) |
 |---|---|---|---|
 | W5 mid 15 C | +0.707 / 0.933, 13.4 h | 180 min, +0.328 / 0.665, 12.9 h (L: +0.021 / 0.457) | none, +0.707 (under the 1-cone backstop) |
-| mid 30 C | +17.2 / 9.0, 40 h | 300, +0.451 / 0.729, 14.9 h | backstop at 394, +1.095 / 1.199, 16.4 h |
+| mid 30 C (stalled, guard 1 trips in firmware: peer 30 > 25) | +17.2 / 9.0, 40 h | 300, +0.451 / 0.729, 14.9 h (sim only) | backstop at 394, +1.095 / 1.199, 16.4 h |
 | mid 23 C | +1.47 / 1.46, 15.5 h | 216, +0.252 / 0.595, 13.5 h | backstop at 282, +0.797 / 0.994 |
 | mid 8 C, top / bottom 15 C, 2-zone 15 C | +0.47 .. +1.06 | 146-207 min, +0.32 .. +0.35 | backstop at 266-271 for top/bottom/2-zone, +0.93 |
 | T8H (180 cells) | max guard +0.839, 13 over cells | max +0.233, 13 over cells, under-fire shortfall sum 35.5 -> 36.4 F | not run |
@@ -1333,33 +1333,41 @@ at the first sustained lag (weak zone fires F 0.02 to 0.08, healthy -0.24); 5 % 
 LRISK, W11 to W13: byte-identical with the release on (16 releases, all in W5/T8H cells). The sim glue has no sustained-lag rule, so these are the
 original release times.
 
-**Released-zone gap** (weak zone behind the shared setpoint after release; time = longest run above the band):
+**What ends a firing with a released weak zone (firmware terms).** Guard 4's below-side band (lock band + 20 C margin + offset = 45 C) is NOT the zone's
+real tolerance. At a dwell a stalled released zone (rise under 0.15 C/min over 300 s) needs the EA-11 finish-short latch, and that needs a driving peer within
+`EXEC_FINISH_SHORT_PEER_C` (25 C); with one weak zone the peer distance equals the shortfall. So a stalled zone's tolerance is min(25 C EA-11, 45 C guard 4):
+more than 25 C short, guard 1 trips HEATING_FAILED when the 300 s `g1_defer` ends (the firing stops). The guard-4 margin above 25 C only helps a zone that is
+still climbing at 0.15 C/min or faster (no guard 1, no latch needed; it holds until it arrives or stalls).
 
-| scenario | max gap C | over 25 C | over 30 C | over 40 C |
-|---|---|---|---|---|
-| W5 mid 15 C | 30.5 | 1092 s | 178 s | 0 |
-| mid 8 C | 26.5 | 594 s | 0 | 0 |
-| mid 23 C | 37.2 | 1698 s | 1346 s | 0 |
-| mid 30 C | 39.4 | 1794 s | 1464 s | 0 |
-| top 15 C | 33.3 | 1412 s | 1056 s | 0 |
-| 2-zone 15 C | 33.7 | 1436 s | 1084 s | 0 |
-| mid 4 C | 25.0 | 0 | 0 | 0 |
+Study harness (stretch cap through the shared cap rules, `lagging` = gap > 25 C, creep at the commanded rate; the weak zone's end-of-run TC is short by
+the given amount; band 45 C, time = longest run above 45 C). Uncommitted study: `C:\Users\budar\AppData\Local\Temp\claude\s\296948246972\scratchpad\wz_review\`
+(`sim\src\sim_witness.c` with `RV_CREEP`, `rv4.py`); the cap helpers are verbatim copies of `ramp_assist_stretch_gap_cap_c` / `_target_c`, because the real file
+needs the executor internals. Uncapped (hold gap 25 C) and capped, same scenario:
 
-| weak zone short by | max gap C | over 40 C | over 45 C |
+| weak zone short by | max gap, uncapped / capped | over 45 C, uncapped / capped | weak-zone cone F (C node), uncapped / capped | slope at dwell entry, capped | firmware outcome |
+|---|---|---|---|---|---|
+| 20 C | 33.6 / 33.6 | 0 / 0 | 0.672 / 0.620 | 0.176 C/min, climbing | completes; finish-short latch once stalled (peer 20 <= 25) |
+| 25 C | 37.7 / 36.9 | 0 / 0 | 0.626 / 0.621 | 0.161, climbing | completes; latch once stalled (peer 25 <= 25) |
+| 30 C | 39.4 / 42.3 | 0 / 0 | 0.729 / 0.533 | 0.171, climbing | climbing: holds; once stalled **guard 1 HEATING_FAILED** (peer 30 > 25) |
+| 35 C | 44.6 / 43.9 | 0 / 0 | 0.652 / 0.628 | 0.138, stalled | **guard 1 HEATING_FAILED** at dwell entry + 300 s (peer 35 > 25) |
+| 40 C | 49.4 / 49.0 | 862 s / 1134 s | 0.596 / 0.569 | 0.149, stalled | **guard 4 DRIFT** (over 45 C for 600 s or more, before the dwell); guard 1 too |
+
+Cone F is the final firing value of a run that completes; a guard-1 trip ends the firing at about the same weak-zone F (the zone is already at its asymptote),
+minus the remaining hold. The mid 30 C row of the measured table above is such a case: in firmware it trips guard 1 instead of completing at 40 h / 14.9 h.
+
+Peer distance (`EXEC_FINISH_SHORT_PEER_C`) outcomes for a stalled released zone, sim only (the firmware constant stays 25 C): L = completes by the latch, T1 = guard-1
+trip, T4 = guard-4 trip first.
+
+| short by | peer 25 C | peer 35 C | peer 45 C |
 |---|---|---|---|
-| 30 C | 39.4 | 0 | 0 |
-| 35 C | 44.6 | 1174 s | 0 |
-| 40 C | 49.4 | 1208 s | 862 s |
+| 20 C | L | L | L |
+| 25 C | L | L | L |
+| 30 C | T1 | L | L |
+| 35 C | T1 | L | L |
+| 40 C | T4 | T4 | T4 (gap over 45 C for 1134 s before the dwell) |
 
-With the stretch cap (dev 1dc129a17: the cap holds the setpoint at the slowest lagging actual + 28 C instead of the lock band 25 C; the cap loop runs after `weak_release_exec_tick`, so released zones drop out of it) the hold gap is 28 C. Sim approximation: lock band 28 (`RV_LB`), the sim does not model the creep itself:
-
-| weak zone short by | max gap C | over 40 C | over 45 C |
-|---|---|---|---|
-| 30 C | 42.3 | 988 s | 0 |
-| 35 C | 43.9 | 1092 s | 0 |
-| 40 C | 49.0 | 1478 s | 1134 s |
-
-With the 20 C margin the band is 45 C plus offset: a 35 C-short zone passes (it tripped at 15 C), a 40 C-short zone trips by design.
+A peer distance of 35 C would carry a zone up to 35 C short; the guard-4 margin then matters only at 40 C and above. Owner question: the margin (20 C) and
+`EXEC_FINISH_SHORT_PEER_C` (25 C) together decide the tolerance of a stalled released zone; the margin alone changes nothing between 25 C and 40 C short.
 
 **Negtests** (`tools\negtest.ps1`, per-mutation expect; results in the review reports): sustained lag at the lock, 300 s arrival window, arrival clock only
 while the gate waits, healthy-zone requirement, mask OR, held-clock restart, NaN-zone lower bound, resume / NaN glitch keep the released latch, ratchet,
