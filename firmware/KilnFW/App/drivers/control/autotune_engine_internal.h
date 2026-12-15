@@ -370,20 +370,22 @@ extern const char *AT_TAG;
 /* Target-mode probe duty floor (E3a): the probe must render as a real pulse. heater_output renders on_ms =
  * duty * window_ms below the effective min-on (max(min_on_ms, HEATER_MIN_ON_MS_FLOOR)) as OFF, and 0.15 x 60 s = 9 s
  * < 10 s, so the bare probe never heated on any kiln. Floor = effective min_on * AUTOTUNE_PROBE_MIN_ON_MARGIN / window
- * (25 % margin covers the uint truncation and the 1 s tick quantisation), never below AUTOTUNE_ENGINE_PROBE_DUTY and
- * capped at AUTOTUNE_PROBE_DUTY_CAP (a window so short the floor exceeds 0.5 is not probed harder than that). */
+ * (25 % margin covers the uint truncation and the 1 s tick quantisation), never below AUTOTUNE_ENGINE_PROBE_DUTY.
+ * Returns 0.0f when that duty still cannot render as a PARTIAL duty (on_ms < min_on, or window - on_ms < min_off,
+ * which heater_output.c renders as full ON): the caller refuses the target run rather than probing at a duty that
+ * renders OFF or 100 %. */
 #define AUTOTUNE_PROBE_MIN_ON_MARGIN 1.25f
-#define AUTOTUNE_PROBE_DUTY_CAP 0.5f
 static inline float autotune_probe_duty_for_cfg(const heater_output_cfg_t *cfg)
 {
     float d = AUTOTUNE_ENGINE_PROBE_DUTY;
-    if (cfg && cfg->window_ms > 0u) {
-        uint32_t mo = cfg->min_on_ms;
-        if (mo < HEATER_MIN_ON_MS_FLOOR) mo = HEATER_MIN_ON_MS_FLOOR;
-        float need = (float)mo * AUTOTUNE_PROBE_MIN_ON_MARGIN / (float)cfg->window_ms;
-        if (need > d) d = need;
-    }
-    return (d > AUTOTUNE_PROBE_DUTY_CAP) ? AUTOTUNE_PROBE_DUTY_CAP : d;
+    if (!cfg || cfg->window_ms == 0u) return 0.0f;
+    uint32_t mo = cfg->min_on_ms;
+    if (mo < HEATER_MIN_ON_MS_FLOOR) mo = HEATER_MIN_ON_MS_FLOOR;
+    float need = (float)mo * AUTOTUNE_PROBE_MIN_ON_MARGIN / (float)cfg->window_ms;
+    if (need > d) d = need;
+    uint32_t on_ms = (uint32_t)(d * (float)cfg->window_ms);
+    if (on_ms < mo || on_ms >= cfg->window_ms || cfg->window_ms - on_ms < cfg->min_off_ms) return 0.0f;
+    return d;
 }
 #define AUTOTUNE_ENGINE_PROBE_DURATION_S 600u
 

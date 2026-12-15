@@ -1481,7 +1481,7 @@ static ls_window_t ls_window_boxcar(const int16_t *dc, uint32_t first, uint32_t 
     const double quant = 0.1 / 3.4641016;
     if (sig < quant) sig = quant;
     r.slope_per_sample = cxy / sxx;
-    r.sigma_per_sample = sig / sqrt(sxx);
+    r.sigma_per_sample = sig * sqrt((double)k) / sqrt(sxx);
     r.ok = true;
     return r;
 }

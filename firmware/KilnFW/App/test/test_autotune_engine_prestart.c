@@ -1818,6 +1818,70 @@ static void test_element_death_after_proven_aborts_the_run(void)
               "abort_reason must name this specific failure mode");
 }
 
+// E3a MED-2: the drop counter resets on any recovery tick. need-1 drop ticks, one recovery tick, need-1 drop ticks
+// again must stay running (a counter that is never reset would trip on the second burst); an unbroken drop trips at
+// exactly `need` ticks, not one earlier.
+static int death_tick_at(float temp_c)
+{
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    s_stub_ch0_temp_c = temp_c;
+    autotune_engine_tick_locked();
+    xSemaphoreGive(s_at.lock);
+    return state_is_running(s_at.state) ? 1 : 0;
+}
+
+static void prove_element_for_death_tests(float *peak_c)
+{
+    start_stepping_run(/*max_temp_c=*/80.0f, /*step_duty=*/1.0f);
+    const float baseline_c = 30.0f;
+    s_at.zone_baseline_c[0] = baseline_c;
+    s_at.zone_baseline_valid[0] = true;
+    AT_ZR().step_onset_seen = true;
+    *peak_c = baseline_c + 15.0f;
+    for (int i = 0; i < 20; i++) death_tick_at(baseline_c + 15.0f * ((float)(i + 1) / 20.0f));
+}
+
+static void test_element_death_drop_counter_resets_on_recovery(void)
+{
+    TEST_SECTION("E3a: element-death drop counter resets on a recovery tick (need-1 drops, recover, need-1 drops: running)");
+    float peak_c = 0.0f;
+    prove_element_for_death_tests(&peak_c);
+    TEST_CHECK(AT_ZR().step_element_proven && state_is_running(s_at.state), "sanity: proven and running");
+    int need = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
+    TEST_CHECK(need >= 2, "sanity: persistence is more than one tick");
+    for (int i = 0; i < need - 1; i++) TEST_CHECK(death_tick_at(peak_c - 8.0f), "first burst: still running");
+    TEST_CHECK(death_tick_at(peak_c), "one recovery tick: running");
+    TEST_CHECK(AT_ZR().step_death_drop_ticks == 0u, "the recovery tick reset the counter");
+    for (int i = 0; i < need - 1; i++) TEST_CHECK(death_tick_at(peak_c - 8.0f), "second burst: still running");
+    TEST_CHECK(state_is_running(s_at.state), "two sub-window bursts never trip");
+}
+
+static void test_element_death_sustained_drop_trips_at_exactly_need_ticks(void)
+{
+    TEST_SECTION("E3a: a sustained drop trips at exactly `need` ticks");
+    float peak_c = 0.0f;
+    prove_element_for_death_tests(&peak_c);
+    int need = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
+    int tripped_at = -1;
+    for (int i = 1; i <= need + 2 && tripped_at < 0; i++) {
+        if (!death_tick_at(peak_c - 8.0f)) tripped_at = i;
+    }
+    TEST_CHECK(tripped_at == need, "trips on tick number `need`, neither earlier nor later");
+    TEST_CHECK(strstr(s_at.abort_reason, "died after proving") != NULL, "names the dead element");
+}
+
+// E3a LOW-4/5: a window that cannot render the floored probe as a partial duty is refused (no run starts).
+static void test_run_to_target_refuses_unrenderable_probe_duty(void)
+{
+    TEST_SECTION("E3a: floored probe duty that cannot render a partial duty (min_off, window) is refused");
+    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 50000u};
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "min_off leaves no room for the floored on-time: refused");
+    c.min_off_ms = 10000u;
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) > 0.0f, "default min_off renders");
+    c.window_ms = 12000u; /* floor 12.5 s of a 12 s window */
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "a window shorter than the floored pulse: refused");
+}
+
 // The same drop, but small (well under AUTOTUNE_ELEMENT_DEATH_DROP_C) --
 // ordinary quantization/sensor noise on an honest plateau must NOT abort.
 // Negative control for the death check above, same pairing convention as
@@ -8102,6 +8166,9 @@ void run_test_autotune_engine_prestart(void)
     test_guard1_relaxation_engages_with_no_ceiling_configured();
     test_guard1_latch_requires_onset_not_just_rise();
     test_element_death_after_proven_aborts_the_run();
+    test_element_death_drop_counter_resets_on_recovery();
+    test_element_death_sustained_drop_trips_at_exactly_need_ticks();
+    test_run_to_target_refuses_unrenderable_probe_duty();
     test_element_small_dip_after_proven_does_not_abort();
     test_dead_element_trips_guard1_below_the_old_0_5_duty_floor();
     test_guard1_relaxation_never_applies_to_relay_method();

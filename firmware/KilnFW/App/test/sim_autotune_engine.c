@@ -157,7 +157,10 @@ typedef struct {
 } golden_step_t;
 static const golden_step_t GOLDEN_STEP[] = {
     {"small_tau15_b20", 0.25f, 2468.6189f, 806.148f, 120.928f, 5880, true, true},
-    {"small_tau30_b50", 0.25f, 1726.7466f, 1482.511f, 105.768f, 10920, true, true},
+    /* E3a review LOW-6 re-pin: the boxcar sigma now carries sqrt(k) (it under-reported the noise of the k-sample means), so the
+     * settle test is stricter and the tau30 run settles one heater window later (10920 -> 10980 ticks); the longer trace moves
+     * K -0.03 %, tau -0.06 %. The tau15 rows are unchanged (they settle on the same tick). */
+    {"small_tau30_b50", 0.25f, 1726.2512f, 1481.566f, 105.768f, 10980, true, true},
     /* E3a re-pin of the dist row: the settle slope now reads one heater window of means, so the dist run settles 60 s
      * later (5820 -> 5880 ticks; K/tau move <0.02 %). The pure-delay sensor carries the 60 s heater-window ripple; the settle slope is now taken on window means,
      * so the run settles (it used to run to the 4 h backstop with settled=false). */
@@ -267,6 +270,17 @@ static void case_target_probe_heats(void)
     printf("  target: probe duty %.4f, ticks=%d state=%d reason=[%s] probe max rise=%.1f\n", (double)probe_duty, n,
            (int)s_at.state, s_at.abort_reason, (double)(max_in_probe - t0));
     TEST_CHECK(plant_trustworthy(), "plant ring/sub-step not truncated");
+    {
+        float duty_v[SIM_KILN_MAX_ZONES] = {probe_duty, 0, 0};
+        float ss_c = 0.0f;
+        TEST_CHECK(sim_kiln_steady_state(&s_kcfg, NULL, duty_v, NULL, &ss_c), "plant steady state converges");
+        float k_plant = (ss_c - s_kcfg.zone[0].plant.ambient_c) / probe_duty;
+        printf("  probe_k_rough=%.1f plant K=%.1f\n", (double)s_at.probe_k_rough, (double)k_plant);
+        /* The probe is cut at ~0.04 tau, so its K is biased low (about half the plant's) -- pinned, not compared to the
+         * plant: the fit divides by the duty it was given, so the 0.15 constant would read 1.39x higher (364). */
+        TEST_CHECK(fabsf(s_at.probe_k_rough - 261.8f) <= 0.03f * 261.8f, "probe K fit (at the floored duty) matches its pin");
+        TEST_CHECK(s_at.probe_k_rough < 0.6f * k_plant && s_at.probe_k_rough > 0.35f * k_plant, "and sits in the plant-K band the short probe is known to give");
+    }
     TEST_CHECK(max_in_probe - t0 > 20.0f, "the probe heated the zone (was 0.00 C: it rendered off)");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL,
                "KNOWN GAP pinned: the post-probe re-settle trips guard 3");
@@ -317,7 +331,7 @@ static void case_element_death_timing(void)
 
 static void case_probe_duty_floor_unit(void)
 {
-    TEST_SECTION("autotune_probe_duty_for_cfg: floor, margin, cap");
+    TEST_SECTION("autotune_probe_duty_for_cfg: floor, margin, refusal");
     heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
     float d = autotune_probe_duty_for_cfg(&c);
     TEST_CHECK(d * 60000.0f >= 10000.0f && d > AUTOTUNE_ENGINE_PROBE_DUTY, "default 60 s / 10 s renders on");
@@ -326,7 +340,9 @@ static void case_probe_duty_floor_unit(void)
     c.window_ms = 300000u; c.min_on_ms = 10000u;
     TEST_CHECK(fabsf(autotune_probe_duty_for_cfg(&c) - AUTOTUNE_ENGINE_PROBE_DUTY) < 1e-6f, "long window keeps 0.15");
     c.window_ms = 12000u;
-    TEST_CHECK(fabsf(autotune_probe_duty_for_cfg(&c) - AUTOTUNE_PROBE_DUTY_CAP) < 1e-6f, "capped at 0.5");
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "refused: the floored pulse does not fit a 12 s window");
+    c.window_ms = 60000u; c.min_off_ms = 50000u;
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "refused: min_off leaves no room (would render full ON)");
 }
 
 int main(void)

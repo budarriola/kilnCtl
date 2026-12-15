@@ -372,6 +372,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         } else {
             AT_ZR().step_death_drop_ticks = 0u;
         }
+        /* Persistence = one heater window: need ticks at 1 Hz = window_ms/1000, up to 600 s at ZONE_HEATER_WINDOW_MS_MAX. */
         uint32_t drop_need_ticks = (AT_ZR().heater_cfg.window_ms + 999u) / 1000u;
         if (drop_need_ticks < 1u) drop_need_ticks = 1u;
         bool relative_drop = AT_ZR().step_death_drop_ticks >= drop_need_ticks;
@@ -1627,7 +1628,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     AT_ZR().step_element_proven = false;
     AT_ZR().step_rise_running_max_c = 0.0f;
     AT_ZR().step_below_death_floor_ticks = 0u;
-            AT_ZR().step_death_drop_ticks = 0u;
+    AT_ZR().step_death_drop_ticks = 0u;
     s_at.probe_last_k_c_per_duty = 0.0f;
     s_at.probe_stable_checks = 0u;
     /* Same staleness class -- a new run's first SETTLING tick must capture
@@ -1867,6 +1868,26 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
                      "cannot tell that zone's heat from this one's");
         }
         return false;
+    }
+
+    /* E3a: refuse before claiming anything if the floored probe duty cannot render as a partial duty (min_on /
+     * min_off vs window); the probe would be OFF or full ON. Same cfg derivation as autotune_begin_run_locked(). */
+    {
+        float w_ = 0.0f, on_ = 0.0f, off_ = 0.0f;
+        zones_config_get_heater_cfg(zone_index, &w_, &on_, &off_);
+        heater_output_cfg_t pc_ = {
+            .window_ms = (w_ > 0.0f) ? (uint32_t)w_ : HEATER_WINDOW_MS,
+            .min_on_ms = (on_ > 0.0f) ? (uint32_t)on_ : HEATER_MIN_ON_MS,
+            .min_off_ms = (off_ > 0.0f) ? (uint32_t)off_ : HEATER_MIN_OFF_MS,
+        };
+        if (!(autotune_probe_duty_for_cfg(&pc_) > 0.0f)) {
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "probe duty cannot render as a partial duty: heater window %lu ms vs min on %lu ms / min off %lu ms",
+                         (unsigned long)pc_.window_ms, (unsigned long)pc_.min_on_ms, (unsigned long)pc_.min_off_ms);
+            }
+            return false;
+        }
     }
 
     if (!autotune_begin_run_locked(zone_index, err_msg, err_cap)) {
