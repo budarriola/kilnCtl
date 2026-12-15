@@ -60,10 +60,10 @@ try {
         $run = & $exe 2>&1
         $runExit = $LASTEXITCODE
         Remove-Item Env:KILN_SIM_AB_SET, Env:KILN_SIM_AB_SEEDS, Env:KILN_SIM_AB_CSV
+        if ($KeepCsv -and (Test-Path $csv)) { Copy-Item -LiteralPath $csv -Destination $KeepCsv -Force }
         $run | Where-Object { $_ -match '^(AB_VERDICT|sim_autotune_ab:|FAIL|AB canary|AB Ku)' } | ForEach-Object { Write-Host $_ }
         if ($runExit -ne 0) { $run | Where-Object { $_ -match 'FAIL' } | ForEach-Object { Write-Host $_ }; Write-Host "FAIL: sim_autotune_ab instrument checks exited $runExit."; exit 1 }
     }
-    if ($KeepCsv) { Copy-Item -LiteralPath $csv -Destination $KeepCsv -Force }
     $ver = & $exe --verdict $csv 2>&1
     $verExit = $LASTEXITCODE
     Remove-Item -Force -ErrorAction SilentlyContinue $csv
