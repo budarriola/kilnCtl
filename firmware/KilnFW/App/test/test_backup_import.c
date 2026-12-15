@@ -2087,6 +2087,9 @@ bool zones_config_set_zone_type_no_save(uint8_t zone_index, zone_type_t type)
 bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, float fit_ambient_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    /* mirrors the real setter: a stored loss model needs its anchor inside its own range */
+    if (!zone_loss_fit_temp_ok(s_writes[zone_index].loss_source, s_writes[zone_index].loss_t_amb_c,
+                               s_writes[zone_index].loss_t_hi_c, fit_temp_c)) return false;
     s_writes[zone_index].set_model_fit_context_called = true;
     s_writes[zone_index].model_fit_temp_c = fit_temp_c;
     s_writes[zone_index].model_fit_ambient_c = fit_ambient_c;
@@ -2096,6 +2099,9 @@ bool zones_config_set_model_fit_context(uint8_t zone_index, float fit_temp_c, fl
 bool zones_config_set_model_fit_context_no_save(uint8_t zone_index, float fit_temp_c, float fit_ambient_c)
 {
     if (zone_index >= STUB_ZONE_COUNT) return false;
+    /* mirrors the real setter: a stored loss model needs its anchor inside its own range */
+    if (!zone_loss_fit_temp_ok(s_writes[zone_index].loss_source, s_writes[zone_index].loss_t_amb_c,
+                               s_writes[zone_index].loss_t_hi_c, fit_temp_c)) return false;
     s_writes[zone_index].set_model_fit_context_called = true;
     s_writes[zone_index].model_fit_temp_c = fit_temp_c;
     s_writes[zone_index].model_fit_ambient_c = fit_ambient_c;
@@ -6645,6 +6651,40 @@ static void test_v4_coupling_tau_dead_time_round_trip_asymmetric_per_pair(void)
                     "pair (1,0) dead_time_s round-trips as 95.0, NOT pair (0,1)'s 30.5");
 }
 
+// C3 fix round (L-3): restore commits the fit context against the BACKUP's own loss model, not the board's current
+// one. A backup whose fit temperature lies outside the board's present loss-model range used to be refused at commit.
+static void test_restore_fit_context_checked_against_the_backups_own_loss_model(void)
+{
+    TEST_SECTION("L-3: restore of a self-consistent backup whose fit temperature is outside the board's CURRENT loss "
+                 "model range is accepted; the backup's own loss model lands");
+    reset_stub_state();
+    const float fit_t = 900.0f, fit_a = 20.0f;
+    TEST_CHECK(zones_config_set_pid(1, 5.0f, 0.6f, 0.02f), "seed zone 1 pid");
+    TEST_CHECK(zones_config_set_loss_model_no_save(1, 1, 0.0002f, 1e-13f, 20.0f, 300.0f, 1100.0f),
+               "seed the backup's own loss model (range up to 1100)");
+    TEST_CHECK(zones_config_set_model_fit_context(1, fit_t, fit_a), "seed a fit temperature inside it");
+    test_stub_zones_set_model(1, 0.123456789f, 987.654321f, 33.333333f);
+    TEST_CHECK(run_export() == ESP_OK && s_export_body != NULL, "export succeeds");
+    char *first = s_export_body ? strdup(s_export_body) : NULL;
+    TEST_CHECK(first != NULL, "copy export");
+    if (!first) {
+        return;
+    }
+    /* The board now holds a different, narrower loss model (range up to 600): the backup's fit temperature (900) is
+     * outside it, but inside the backup's own model. */
+    reset_stub_state();
+    test_stub_zones_set_model(1, 1.0f, 2.0f, 3.0f);
+    TEST_CHECK(zones_config_set_model_fit_context(1, 300.0f, 20.0f), "board fit temperature");
+    TEST_CHECK(zones_config_set_loss_model_no_save(1, 1, 0.0002f, 1e-13f, 20.0f, 100.0f, 600.0f),
+               "board loss model, narrower");
+    char err[256];
+    TEST_CHECK(test_backup_import_apply(first, err, sizeof(err)), "the self-consistent backup restores");
+    TEST_CHECK(s_writes[1].model_fit_temp_c == fit_t, "fit temperature restored");
+    TEST_CHECK(s_writes[1].loss_source == 1 && s_writes[1].loss_t_hi_c == 1100.0f && s_writes[1].loss_t_lo_c == 300.0f,
+               "the backup's loss model is the one that lands");
+    free(first);
+}
+
 // 2026-10-05 bench finding: backup_export, backup_import, backup_export again
 // gave a different kiln_configs package (7 float bytes in the coupling
 // tau/dead-time area plus the CRC, so pkg_hash moved too) although every other
@@ -9619,6 +9659,7 @@ void run_test_backup_import(void)
 
     test_v4_coupling_tau_dead_time_round_trip_asymmetric_per_pair();
     test_export_import_export_is_byte_identical_for_non_round_floats();
+    test_restore_fit_context_checked_against_the_backups_own_loss_model();
     test_v4_coupling_tau_dead_time_omitted_entirely_preserves_measured_values();
     test_v4_coupling_tau_dead_time_partial_per_cell_presence();
 

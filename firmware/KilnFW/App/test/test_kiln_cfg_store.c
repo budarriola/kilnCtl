@@ -284,11 +284,18 @@ size_t zones_config_canonical_max_size(void)
     return ZONES_CONFIG_BLOB_MAX_SIZE;
 }
 
+static uint8_t s_last_canon_version = 0;
+static float s_last_canon_z2_max_temp_c = -1.0f;
+static int s_canon_calls = 0;
+
 bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     if (!cfg || !out || !out_len) {
         return false;
     }
+    s_canon_calls++;
+    s_last_canon_version = ((const zones_cfg_t *)cfg)->version;
+    s_last_canon_z2_max_temp_c = ((const zones_cfg_t *)cfg)->zones[2].max_temp_c;
     size_t n = s_stub_blob_size <= out_cap ? s_stub_blob_size : out_cap;
     memcpy(out, cfg, n);
     /* Mirrors the real canonical form (C1 review fix): a pre-v28 blob's model_source bytes are padding and
@@ -363,9 +370,16 @@ bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t
 static bool s_stub_validate_result = true;
 static const char *s_stub_validate_err = "stub validation failure";
 
+/* What the last validated candidate looked like (HIGH-3: it must be the DECODED struct, not raw old bytes). */
+static uint8_t s_last_validate_version = 0;
+static float s_last_validate_z2_max_temp_c = -1.0f;
+static uint8_t s_last_validate_z2_mask = 0;
+
 bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason)
 {
-    (void)cand;
+    s_last_validate_version = cand->version;
+    s_last_validate_z2_max_temp_c = cand->zones[2].max_temp_c;
+    s_last_validate_z2_mask = cand->zones[2].thermo_mask;
     if (!s_stub_validate_result && err_reason) {
         *err_reason = s_stub_validate_err;
     }
@@ -375,6 +389,76 @@ bool zones_config_json_validate(const zones_cfg_t *cand, const char **err_reason
 bool zones_config_json_validate_restore(const zones_cfg_t *cand, const char **err_reason)
 {
     return zones_config_json_validate(cand, err_reason);
+}
+
+static int s_stub_decode_calls = 0;
+/* The real decoder (migration, length-vs-version check, CRC) is pinned in test_zones_blob_golden.c / test_zones_http.c,
+ * which link it; this executable's blobs are deliberately tiny (s_stub_blob_size bytes), so the stub keeps the old
+ * zero-extended copy. A blob longer than zones_cfg_t is refused like the real one. */
+zones_decode_result_t zones_config_json_decode_blob(const void *blob, size_t len, zones_cfg_t *out, const char **err_reason)
+{
+    if (err_reason) {
+        *err_reason = "";
+    }
+    memset(out, 0, sizeof(*out));
+    s_stub_decode_calls++;
+    if (!blob || len < 1 || len > sizeof(*out)) {
+        if (err_reason) {
+            *err_reason = "stub: blob missing or oversized";
+        }
+        return ZONES_DECODE_CORRUPT;
+    }
+    if (len == sizeof(zones_cfg_v28_t) && ((const uint8_t *)blob)[0] == 28) {
+        /* Mini migration of a v28 blob (the real decoder's 28->29 step): header fields, then each zone at the NEW
+         * stride, loss model none, version restamped. A raw memcpy of these bytes lands every zone after the first
+         * at the wrong offset, which is exactly what the HIGH-3 tests catch. */
+        const zones_cfg_v28_t *v = (const zones_cfg_v28_t *)blob;
+        out->version = ZONES_CFG_VERSION;
+        out->thermo_count = v->thermo_count;
+        out->relay_count = v->relay_count;
+        out->max_simultaneous_relays = v->max_simultaneous_relays;
+        out->continue_on_zone_trip = v->continue_on_zone_trip;
+        out->safety_tc_type = v->safety_tc_type;
+        out->pc_link_abort_silence_ms = v->pc_link_abort_silence_ms;
+        out->timing_profile_count = v->timing_profile_count;
+        memcpy(out->timing_profiles, v->timing_profiles, sizeof(out->timing_profiles));
+        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            memcpy(&out->zones[z], &v->zones[z], sizeof(v->zones[z]));
+        }
+        return ZONES_DECODE_OK;
+    }
+    memcpy(out, blob, len);
+    return ZONES_DECODE_OK;
+}
+
+/* Stub of the real older-firmware canonical forms: like the real one, the result depends only on what the OLD firmware
+ * hashed (the raw blob bytes), whatever the decoded candidate looks like. */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    (void)decoded;
+    if (!raw_blob || raw_len < 1 || raw_len > sizeof(zones_cfg_t)) {
+        return false;
+    }
+    const uint8_t ver = ((const uint8_t *)raw_blob)[0];
+    if (ver >= ZONES_CFG_VERSION || form > 1 || (form == 1 && ver != 26)) {
+        return false;
+    }
+    zones_cfg_t *tmp = (zones_cfg_t *)calloc(1, sizeof(*tmp));
+    if (!tmp) {
+        return false;
+    }
+    memcpy(tmp, raw_blob, raw_len);
+    bool ok;
+    if (form == 1) {
+        ok = zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len);
+    } else {
+        ok = ver < 27   ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
+             : ver < 28 ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
+                        : zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len);
+    }
+    free(tmp);
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -4351,6 +4435,112 @@ static void test_apply_refuses_live_ceiling_tighter_than_zone_max(void)
     TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the ceiling field");
 }
 
+// C3 round 2 HIGH-3: a saved slot holding a raw v28 blob (896 B, old zone stride) must be DECODED, never
+// memcpy'd into the v29 struct, at every store site that reads zone fields or hashes it.
+static void make_v28_slot(const char *name, int32_t *id)
+{
+    reset_state();
+    test_stub_zones_set_thermo_count(3);
+    memset(s_stub_export_content, 0, sizeof(s_stub_export_content));
+    zones_cfg_v28_t v28;
+    memset(&v28, 0, sizeof(v28));
+    v28.version = 28;
+    v28.thermo_count = 3;
+    v28.zones[2].thermo_mask = 0x04;
+    v28.zones[2].max_temp_c = 1300.0f;
+    memcpy(s_stub_export_content, &v28, sizeof(v28));
+    s_stub_blob_size = sizeof(v28);
+    char reason[160] = {0};
+    TEST_CHECK(kiln_cfg_store_save_current(name, -1, id, reason, sizeof(reason)), "setup: save a v28-layout slot");
+}
+
+static void test_v28_slot_boot_rehash_decodes_before_hashing(void)
+{
+    TEST_SECTION("kiln_cfg_store: boot rehash of a raw v28 slot canonicalises the DECODED v29 struct");
+    int32_t id = -1;
+    make_v28_slot("V28rehash", &id);
+    s_last_canon_version = 0;
+    s_last_canon_z2_max_temp_c = -1.0f;
+    s_canon_calls = 0;
+    rehash_all_slots_in_ram();
+    TEST_CHECK(s_canon_calls > 0, "rehash called the canonical exporter");
+    TEST_CHECK(s_last_canon_version == ZONES_CFG_VERSION, "canonicalised struct is the decoded current version");
+    TEST_CHECK(s_last_canon_z2_max_temp_c == 1300.0f, "zone 2 fields sit at the current stride, not raw offsets");
+    test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v28_slot_apply_ceiling_check_decodes(void)
+{
+    TEST_SECTION("kiln_cfg_store_apply: the live-ceiling re-check reads zone max from the DECODED v28 slot");
+    int32_t id = -1;
+    make_v28_slot("V28ceil", &id);
+    test_safety_cfg_store_stage_f32_for_kiln_cfg_store_test(0, 0x0104u, 900.0f);
+    SafetyLinkClass fake_link;
+    memset(&fake_link, 0, sizeof(fake_link));
+    TEST_CHECK(safety_cfg_store_refetch(&fake_link, 0x0100u), "setup: live ceiling refetch");
+    char reason[200] = {0};
+    bool applied = kiln_cfg_store_apply(id, true, true, reason, sizeof(reason));
+    TEST_CHECK(!applied, "apply refused: zone 2 max 1300 > live 900 (only visible after decoding)");
+    TEST_CHECK(strstr(reason, "abs_max_temp_c") != NULL, "reason names the ceiling field");
+    test_stub_kiln_cfg_export_content_reset();
+}
+
+static void test_v28_package_import_validates_the_decoded_struct(void)
+{
+    TEST_SECTION("kiln package: a v28 package (hash by the pre-C3 firmware) is validated as the DECODED v29 struct");
+    int32_t id1 = -1;
+    make_v28_slot("V28pkga", &id1);
+    char reason[200] = {0};
+    uint16_t schema = 0;
+    TEST_CHECK(kiln_cfg_store_get_package_identity(id1, NULL, &schema, NULL), "identity of the saved slot");
+    char *json = (char *)malloc(KILN_CFG_EXPORT_JSON_MAX_LEN);
+    TEST_CHECK(json != NULL, "scratch alloc");
+    size_t len = 0;
+    TEST_CHECK(kiln_cfg_store_export_package_json(id1, json, KILN_CFG_EXPORT_JSON_MAX_LEN, &len, reason,
+                                                  sizeof(reason)), "export");
+    uint8_t blob[ZONES_CONFIG_BLOB_MAX_SIZE];
+    uint16_t blen = 0;
+    kiln_pkg_safety_t pico;
+    TEST_CHECK(kiln_cfg_store_get_full_package(id1, blob, sizeof(blob), &blen, &pico, NULL, 0), "read slot");
+    TEST_CHECK(blen == sizeof(zones_cfg_v28_t), "slot kept the raw v28 length");
+    zones_cfg_t *raw = (zones_cfg_t *)calloc(1, sizeof(*raw));
+    uint8_t *legacy = (uint8_t *)malloc(ZONES_CONFIG_BLOB_MAX_SIZE);
+    TEST_CHECK(raw && legacy, "scratch alloc");
+    memcpy(raw, blob, blen);
+    size_t llen = 0;
+    uint32_t legacy_hash = 0;
+    TEST_CHECK(zones_config_export_canonical_pre_v29(raw, legacy, ZONES_CONFIG_BLOB_MAX_SIZE, &llen) &&
+                   kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash),
+               "pre-C3 firmware hash computed from the raw bytes");
+    /* Build the package the way the old firmware wrote it: raw v28 bytes, legacy hash, a Pico ceiling above the zones. */
+    pico.count = 1;
+    pico.entries[0].param_id = 0x0104u;
+    pico.entries[0].type = KILNLINK_PARAM_TYPE_F32;
+    pico.entries[0].flags = KILN_PKG_PARAM_FLAG_SET;
+    union { uint32_t bits; float f; } conv;
+    conv.f = 1500.0f;
+    pico.entries[0].value_bits = conv.bits;
+    TEST_CHECK(kiln_package_compute_hash(schema, legacy, (uint16_t)llen, &pico, &legacy_hash), "hash with the ceiling");
+    len = 0;
+    TEST_CHECK(kiln_package_export_json("V28pkgb", schema, blob, blen, &pico, legacy_hash, 0x11223344u, json,
+                                        KILN_PKG_JSON_MAX_LEN, &len), "package JSON built");
+    s_last_validate_version = 0;
+    s_last_validate_z2_max_temp_c = -1.0f;
+    s_last_validate_z2_mask = 0;
+    int32_t id2 = -1;
+    reason[0] = '\0';
+    bool ok = kiln_cfg_store_import_package_json(json, &id2, reason, sizeof(reason));
+    if (!ok) printf("    refusal: %s\n", reason);
+    TEST_CHECK(ok, "the v28 package imports");
+    TEST_CHECK(s_last_validate_version == ZONES_CFG_VERSION, "validator saw the decoded current version");
+    TEST_CHECK(s_last_validate_z2_max_temp_c == 1300.0f && s_last_validate_z2_mask == 0x04,
+               "validator saw zone 2 at the current stride");
+    free(json);
+    free(raw);
+    free(legacy);
+    test_stub_kiln_cfg_export_content_reset();
+}
+
 static void test_apply_skips_live_ceiling_check_when_live_unset(void)
 {
     TEST_SECTION("kiln_cfg_store_apply -- owner decision 2026-09-16: non-regression -- when the live "
@@ -5136,6 +5326,9 @@ void run_test_kiln_cfg_store(void)
     test_hardware_differs_message_fits_longest_label();
     test_apply_allows_hardware_mismatch_with_ack();
     test_apply_refuses_live_ceiling_tighter_than_zone_max();
+    test_v28_slot_boot_rehash_decodes_before_hashing();
+    test_v28_slot_apply_ceiling_check_decodes();
+    test_v28_package_import_validates_the_decoded_struct();
     test_apply_skips_live_ceiling_check_when_live_unset();
     test_autosave_from_live_noop_with_no_active_config();
     test_autosave_from_live_updates_active_slot_and_hash();

@@ -5358,7 +5358,7 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     uint8_t *cmp = malloc(sizeof(zones_cfg_t));
     uint8_t *live = malloc(sizeof(zones_cfg_t));
     memcpy(cmp, &orig, sizeof(orig));
-    zones_config_blob_normalize_for_compare(cmp, sizeof(orig));
+    TEST_CHECK(zones_config_blob_normalize_for_compare(cmp, sizeof(orig), sizeof(zones_cfg_t)) == sizeof(zones_cfg_t), "normalise keeps the full size");
     TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
     TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "normalised target equals the live export byte for byte");
     free(cmp);
@@ -5372,6 +5372,72 @@ static void test_ot01_import_blob_normalises_and_compare_helper_matches(void)
     TEST_CHECK(zones_config_import_blob(&blob, sizeof(blob), reason, sizeof(reason)), "hidden-zone blob imports");
     TEST_CHECK(s_zones.cfg.zones[2].settings_source[SRC_GROUP_TC] == 0, "hidden zone's link not rewritten");
     zones_config_json_set_j7_peer_provider(NULL);
+}
+
+
+// C3 fix round (HIGH-2): a kiln saved before the update holds an OLDER zones blob. The swap imports it (the decoder
+// migrates it) and reads back through the compare helper, which must migrate it the same way: the helper's output
+// must equal the live export byte for byte, at the current size, for the real v27 and v28 fixture blobs.
+static void test_older_version_slot_import_and_compare_helper_agree(void)
+{
+    zones_cfg_t *saved = malloc(sizeof(*saved));
+    *saved = s_zones.cfg;
+    const bool saved_valid = s_zones_config_valid;
+    uint8_t saved_prog[MAX31856_CHANNEL_COUNT];
+    memcpy(saved_prog, s_prog_tc_plus1, sizeof(saved_prog));
+    TEST_SECTION("HIGH-2: real v27/v28 fixture blobs: import_blob then the swap compare helper equals the live export");
+    static const char *const files[2] = {"cfg_blobs/zones_v28.bin", "cfg_blobs/zones_v27.bin"};
+    for (int i = 0; i < 2; i++) {
+        uint8_t *raw = malloc(sizeof(zones_cfg_t));
+        uint8_t *live = malloc(sizeof(zones_cfg_t));
+        memset(raw, 0, sizeof(zones_cfg_t));
+        char *path = test_resolve_from_here(__FILE__, files[i]);
+        FILE *f = path ? fopen(path, "rb") : NULL;
+        free(path);
+        size_t n = f ? fread(raw, 1, sizeof(zones_cfg_t), f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        TEST_CHECK(n == sizeof(zones_cfg_v28_t), "fixture is the 896-byte older blob");
+        {
+            /* The synthesized fixtures are real captures with stripped settings; make the zones import-valid (every
+             * zone Custom, one TC each) and restamp the old version's CRC (over the bytes with the crc field zeroed;
+             * v26..v28 share this tail layout). */
+            zones_cfg_v28_t *v = (zones_cfg_v28_t *)raw;
+            for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+                for (uint8_t g = 0; g < SRC_GROUP_COUNT; g++) {
+                    v->zones[z].settings_source[g] = ZONE_SETTINGS_SOURCE_CUSTOM;
+                }
+                v->zones[z].thermo_mask = (uint8_t)(1u << z);
+            }
+            static const uint8_t zero4[4] = {0};
+            uint32_t crc = esp_crc32_le(0, raw, offsetof(zones_cfg_v28_t, crc32));
+            crc = esp_crc32_le(crc, zero4, sizeof(zero4));
+            memcpy(raw + offsetof(zones_cfg_v28_t, crc32), &crc, sizeof(crc));
+        }
+        memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
+        s_zones_config_valid = true;
+        char reason[128] = {0};
+        s_zones_cfg_undecided = true;
+        TEST_CHECK(zones_config_import_blob_tolerant(raw, n, reason, sizeof(reason)), "older-version blob imports");
+        s_zones_cfg_undecided = false;
+        TEST_CHECK(s_zones.cfg.version == ZONES_CFG_VERSION, "live struct is current-version");
+        size_t cmp_len = zones_config_blob_normalize_for_compare(raw, n, sizeof(zones_cfg_t));
+        TEST_CHECK(cmp_len == sizeof(zones_cfg_t), "compare helper widens the blob to the current size");
+        TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
+        TEST_CHECK(memcmp(raw, live, sizeof(zones_cfg_t)) == 0, "normalised older slot equals the live export");
+        /* an undecodable blob is left alone and fails closed */
+        memset(raw, 0x5A, 32);
+        raw[0] = 200;
+        TEST_CHECK(zones_config_blob_normalize_for_compare(raw, 32, sizeof(zones_cfg_t)) == 32,
+                   "an undecodable blob keeps its length");
+        free(raw);
+        free(live);
+    }
+    s_zones.cfg = *saved; /* later tests lean on the config earlier ones left behind: put it back */
+    s_zones_config_valid = saved_valid;
+    memcpy(s_prog_tc_plus1, saved_prog, sizeof(saved_prog));
+    free(saved);
 }
 
 // Blob import collapses a link into a closed slot; the compare helper and persisted view agree.
@@ -5397,7 +5463,7 @@ static void test_blob_import_collapses_closed_slot_links(void)
     uint8_t *cmp = malloc(sizeof(zones_cfg_t));
     uint8_t *live = malloc(sizeof(zones_cfg_t));
     memcpy(cmp, &orig, sizeof(orig));
-    zones_config_blob_normalize_for_compare(cmp, sizeof(orig));
+    TEST_CHECK(zones_config_blob_normalize_for_compare(cmp, sizeof(orig), sizeof(zones_cfg_t)) == sizeof(zones_cfg_t), "normalise keeps the full size");
     TEST_CHECK(zones_config_export_blob(live, sizeof(zones_cfg_t)), "export ok");
     TEST_CHECK(memcmp(cmp, live, sizeof(zones_cfg_t)) == 0, "compare-normalised target equals live export (swap readback)");
     free(cmp);
@@ -12192,15 +12258,19 @@ static void test_zones_config_zone_is_tc_less_onoff(void)
 {
     TEST_SECTION("zones_config_zone_is_tc_less_onoff() -- skip supervision only for readable ON/OFF + mask 0");
     memset(&s_zones.cfg, 0, sizeof(s_zones.cfg));
-    s_zones.cfg.thermo_count = 4;
+    /* zones[3] exists only when the build has four channels; indexing it with three wrote past the config struct */
+    s_zones.cfg.thermo_count = MAX31856_CHANNEL_COUNT;
     s_zones.cfg.zones[0].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[0].thermo_mask = 0;
     s_zones.cfg.zones[1].zone_type = (uint8_t)ZONE_TYPE_HEATER; s_zones.cfg.zones[1].thermo_mask = 0;
     s_zones.cfg.zones[2].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[2].thermo_mask = 0x04;
-    s_zones.cfg.zones[3].zone_type = (uint8_t)ZONE_TYPE_ON_OFF; s_zones.cfg.zones[3].thermo_mask = 8;
+    if (MAX31856_CHANNEL_COUNT > 3) {
+        s_zones.cfg.zones[MAX31856_CHANNEL_COUNT > 3 ? 3 : 0].zone_type = (uint8_t)ZONE_TYPE_ON_OFF;
+        s_zones.cfg.zones[MAX31856_CHANNEL_COUNT > 3 ? 3 : 0].thermo_mask = 8;
+    }
     TEST_CHECK(zones_config_zone_is_tc_less_onoff(0), "ON/OFF + mask 0 skips");
     TEST_CHECK(!zones_config_zone_is_tc_less_onoff(1), "HEATER + mask 0 does not skip");
     TEST_CHECK(!zones_config_zone_is_tc_less_onoff(2), "ON/OFF with a TC does not skip");
-    TEST_CHECK(!zones_config_zone_is_tc_less_onoff(3), "ON/OFF on the J7 TC does not skip");
+    TEST_CHECK(MAX31856_CHANNEL_COUNT <= 3 || !zones_config_zone_is_tc_less_onoff(3), "ON/OFF on the J7 TC does not skip");
     TEST_CHECK(!zones_config_zone_is_tc_less_onoff(MAX31856_CHANNEL_COUNT), "getter failure (out of range) does not skip");
 }
 
@@ -16901,23 +16971,26 @@ static void test_canonical_pre_v28_ignores_model_source_padding(void)
     b.zones[0].model_source = 0;
     uint8_t ba[ZONES_CONFIG_BLOB_MAX_SIZE], bb[ZONES_CONFIG_BLOB_MAX_SIZE];
     size_t la = 0, lb = 0;
-    TEST_CHECK(zones_config_export_canonical(&a, ba, sizeof(ba), &la) &&
-                   zones_config_export_canonical(&b, bb, sizeof(bb), &lb),
-               "both exports succeed");
-    TEST_CHECK(la == lb && memcmp(ba, bb, la) == 0, "v27 canonical is independent of padding byte 213 (0x7F == 0)");
+    TEST_CHECK(zones_config_export_canonical_pre_v28(&a, ba, sizeof(ba), &la) &&
+                   zones_config_export_canonical_pre_v28(&b, bb, sizeof(bb), &lb),
+               "both pre_v28 exports succeed");
+    TEST_CHECK(la == lb && memcmp(ba, bb, la) == 0, "the v27 canonical form never carries model_source (0x7F == 0)");
     zones_cfg_t c = a;
     c.version = 28;
     c.zones[0].model_source = 2;
     uint8_t bc[ZONES_CONFIG_BLOB_MAX_SIZE];
     size_t lc = 0;
-    TEST_CHECK(zones_config_export_canonical(&c, bc, sizeof(bc), &lc), "v28 export succeeds");
-    TEST_CHECK(lc != la || memcmp(ba, bc, la) != 0, "a v28 blob's real model_source reaches the canonical form");
+    TEST_CHECK(zones_config_export_canonical(&c, bc, sizeof(bc), &lc), "current export succeeds");
+    uint8_t bd[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t ld = 0;
+    TEST_CHECK(zones_config_export_canonical(&a, bd, sizeof(bd), &ld), "current export of the 0x7F struct succeeds");
+    TEST_CHECK(lc == ld && memcmp(bd, bc, lc) != 0, "the current canonical form carries model_source");
     uint8_t p27[ZONES_CONFIG_BLOB_MAX_SIZE], p28[ZONES_CONFIG_BLOB_MAX_SIZE];
     size_t l27 = 0, l28 = 0;
     TEST_CHECK(zones_config_export_canonical_pre_v27(&a, p27, sizeof(p27), &l27) &&
                    zones_config_export_canonical_pre_v28(&a, p28, sizeof(p28), &l28),
                "legacy forms export");
-    TEST_CHECK(l28 < la && l27 < l28, "pre_v28 form is shorter than canonical; pre_v27 shorter still");
+    TEST_CHECK(l28 < ld && l27 < l28, "pre_v28 form is shorter than canonical; pre_v27 shorter still");
     const char *why = "";
     zones_cfg_t v;
     make_minimal_valid_cfg(&v);
@@ -17657,6 +17730,7 @@ void run_test_zones_http(void)
     test_ot01_tc_source_never_names_j7_zone();
     test_ot01_import_blob_normalises_and_compare_helper_matches();
     test_blob_import_collapses_closed_slot_links();
+    test_older_version_slot_import_and_compare_helper_agree();
     test_ot01_post_j7_zone_tc_source_precheck_skipped();
     test_ot01_post_j7_link_judged_by_posted_mask();
     test_ot01_normalize_tc_j7_no_save_direct();

@@ -3375,6 +3375,18 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             zones_config_restore_snapshot_no_save(&zones_snapshot);
             return false;
         }
+        /* L-3: the fit context and the loss model must be committed against the BACKUP's own pair, not the board's
+         * current loss model (a self-consistent backup would be refused when its new fit temperature falls outside the
+         * board's old model range). Pass 1 already validated the pair together; here the board's loss model is cleared
+         * first (NONE has no anchor to violate), then the fit context lands, then the backup's loss model. */
+        if (zc->has_loss_model && zc->has_model_fit_context &&
+            !zones_config_set_loss_model_no_save(zc->index, ZONE_LOSS_SOURCE_NONE, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) {
+            snprintf(err_msg, err_cap,
+                    "zone tuning entry %u (zone %u) rejected at commit clearing the loss model",
+                    (unsigned)i, (unsigned)zc->index + 1u);
+            zones_config_restore_snapshot_no_save(&zones_snapshot);
+            return false;
+        }
         if (zc->has_model_fit_context &&
             !zones_config_set_model_fit_context_no_save(zc->index, zc->model_fit_temp_c, zc->model_fit_ambient_c)) {
             snprintf(err_msg, err_cap,

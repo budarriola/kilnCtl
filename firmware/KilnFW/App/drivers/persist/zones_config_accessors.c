@@ -3186,28 +3186,30 @@ static bool zones_config_import_blob_impl(const void *blob, size_t len, char *re
                                           bool tolerate_load_conflicts);
 
 /* OT-01: import normalises the tc-group link of a J7 zone, so a slot blob saved with one reads back (export) as
- * the normalised struct. Rewrites `blob` (current-version, full-size only) to that normalised form, CRC restamped,
- * so a byte compare against the export matches. Any other blob (NULL, wrong length) is left untouched. */
-void zones_config_blob_normalize_for_compare(void *blob, size_t len)
+ * the normalised struct. A saved slot may also hold an OLDER zones version (a kiln saved before an update): import
+ * decodes (migrates) it, so the compare copy must too. Rewrites `blob` (capacity `cap`, >= sizeof(zones_cfg_t)) into
+ * the current-version, normalised, CRC-stamped form so a byte compare against the export matches, and returns its new
+ * length. A blob that does not decode (or a too-small cap) is left untouched and `len` is returned (the compare then
+ * fails closed). */
+size_t zones_config_blob_normalize_for_compare(void *blob, size_t len, size_t cap)
 {
-    if (blob == NULL || len != sizeof(zones_cfg_t)) {
-        return;
+    if (blob == NULL || cap < sizeof(zones_cfg_t)) {
+        return len;
     }
     zones_cfg_t cand;
     const char *reason = "";
     if (zones_config_json_decode_blob(blob, len, &cand, &reason) != ZONES_DECODE_OK) {
-        return;
+        return len;
     }
-    /* One zones_cfg_t on this (8 KB worker) stack: normalise cand in place, compare to the blob's own zones. */
+    /* One zones_cfg_t on this (8 KB worker) stack; same steps as zones_config_import_blob_impl()'s commit. A saved
+     * slot may hold an older version: import migrates it, so the compare copy is migrated the same way. */
     uint8_t n = cand.thermo_count > MAX31856_CHANNEL_COUNT ? MAX31856_CHANNEL_COUNT : cand.thermo_count;
     zones_config_json_collapse_closed_links(cand.zones, n);
     zones_config_json_normalize_tc_source_j7(cand.zones, n);
-    if (memcmp(cand.zones, (const uint8_t *)blob + offsetof(zones_cfg_t, zones), sizeof(cand.zones)) == 0) {
-        return;
-    }
     cand.version = ZONES_CFG_VERSION;
     cand.crc32 = zones_config_json_compute_crc(&cand);
     memcpy(blob, &cand, sizeof(cand));
+    return sizeof(cand);
 }
 
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
@@ -3796,32 +3798,14 @@ bool zones_config_export_canonical(const void *cfg, uint8_t *out, size_t out_cap
     if (!cfg || !out || !out_len || out_cap < zones_config_canonical_max_size()) {
         return false;
     }
+    /* `cfg` must be a CURRENT-layout struct: a live config, or a blob run through zones_config_json_decode_blob() (which
+     * migrates an older version; its bytes where newer fields now live are real migrated values, never padding).
+     * Never a raw memcpy of an older blob over zones_cfg_t -- every field after the first changed offset would be
+     * wrong. Hash forms of older firmware are the _pre_vNN variants below, applied to the decoded struct. */
     const zones_cfg_t *src = (const zones_cfg_t *)cfg;
-    zones_cfg_t *norm = NULL;
-    if (src->version < ZONES_CFG_VERSION) {
-        /* C1 review fix: a pre-v28 blob's bytes where model_source (v28) / tc_sheath_tau_s (v27) now
-         * live are PADDING, not settings. Canonicalise them to 0 so the hash depends only on real
-         * fields and import validation, boot rehash and export all agree whatever the padding held. */
-        norm = persist_scratch_alloc(sizeof(*norm));
-        if (!norm) {
-            return false;
-        }
-        memcpy(norm, src, sizeof(*norm));
-        for (size_t i = 0; i < sizeof(norm->zones) / sizeof(norm->zones[0]); i++) {
-            if (src->version < 28) {
-                norm->zones[i].model_source = 0;
-            }
-            memset(&norm->zones[i].loss_alpha, 0, sizeof(norm->zones[i]) - offsetof(zone_cfg_t, loss_alpha)); /* v29 tail: absent on older blobs */
-            if (src->version < 27) {
-                norm->zones[i].tc_sheath_tau_s = 0;
-            }
-        }
-        src = norm;
-    }
     uint8_t *p = out;
     encode_zones_cfg(&p, src);
     *out_len = (size_t)(p - out);
-    free(norm);
     return true;
 }
 
@@ -3900,6 +3884,50 @@ bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t
 {
     /* The v28 canonical form is today's minus every zone's loss model (v29). */
     return export_canonical_without(cfg, out, out_cap, out_len, false, false);
+}
+
+/* The canonical forms OLDER firmware hashed a package's ESP half in, for a config whose raw blob was written at an
+ * older zones version. `decoded` is the blob run through zones_config_json_decode_blob() (current layout);
+ * `raw_blob`/`raw_len` are its stored bytes (byte 0 = the version that wrote them). form 0 is the form of the
+ * version that wrote it (v28: minus the loss model; v27: also minus model_source; v26 and older: also minus
+ * tc_sheath_tau_s). form 1 exists only for a v26 blob: the pre-C1 v27 firmware hashed it with the RAW
+ * tc_sheath_tau_s padding bytes (no model_source), so that form is rebuilt from the decoded struct plus those raw
+ * bytes. False when the form does not exist (v29 and newer have none, form >= 2). */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    if (!decoded || !raw_blob || raw_len < 1 || !out || !out_len) {
+        return false;
+    }
+    const uint8_t src_version = ((const uint8_t *)raw_blob)[0];
+    if (src_version >= ZONES_CFG_VERSION) {
+        return false;
+    }
+    if (form > 1 || (form == 1 && (src_version != 26 || raw_len != sizeof(zones_cfg_v26_t)))) {
+        return false;
+    }
+    /* The canonical form encodes the version byte, so the form older firmware hashed carries the version that WROTE
+     * the blob, not the decoded struct's current one. */
+    zones_cfg_t *tmp = persist_scratch_alloc(sizeof(*tmp));
+    if (!tmp) {
+        return false;
+    }
+    memcpy(tmp, decoded, sizeof(*tmp));
+    tmp->version = src_version;
+    if (form == 1) {
+        for (size_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            memcpy(&tmp->zones[zi].tc_sheath_tau_s,
+                   (const uint8_t *)raw_blob + offsetof(zones_cfg_v27_t, zones) + zi * sizeof(zone_cfg_v27_t) +
+                       offsetof(zone_cfg_v27_t, tc_sheath_tau_s),
+                   sizeof(tmp->zones[zi].tc_sheath_tau_s));
+        }
+    }
+    const bool ok = (form == 1 || src_version == 27)
+                        ? zones_config_export_canonical_pre_v28(tmp, out, out_cap, out_len)
+                        : (src_version < 27 ? zones_config_export_canonical_pre_v27(tmp, out, out_cap, out_len)
+                                            : zones_config_export_canonical_pre_v29(tmp, out, out_cap, out_len));
+    free(tmp);
+    return ok;
 }
 
 bool zones_config_import_canonical(const uint8_t *buf, size_t len, void *out)

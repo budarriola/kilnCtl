@@ -81,14 +81,46 @@ typedef struct {
 
 #define ZONES_CONFIG_BLOB_MAX_SIZE 1152
 
+/* The real decoder (zones_config_json_decode_blob) accepts a blob only at exactly its version's own length, and a
+ * migrated blob comes out in the current layout. The fakes below model exactly that, so a length that is not the
+ * blob's real one (the C3 rollback bug: 1152 instead of 968) is refused here as the real import refuses it. */
+#define FAKE_ZONES_CUR_VER 29
+#define FAKE_ZONES_CUR_LEN 968u
+#define FAKE_ZONES_V28_LEN 896u
+static size_t fake_zones_expected_len(uint8_t version)
+{
+    switch (version) {
+    case 29: return FAKE_ZONES_CUR_LEN;
+    case 28:
+    case 27:
+    case 26: return FAKE_ZONES_V28_LEN; /* v26..v28 share a size (zones_cfg_v26/27/28_t are 896 B) */
+    default: return 0;
+    }
+}
+/* Migrated current-layout form of an accepted blob (older bytes zero-extended, version restamped); false if refused. */
+static bool fake_zones_decode(const void *blob, size_t len, uint8_t *out_cur)
+{
+    if (blob == NULL || len < 1) {
+        return false;
+    }
+    const uint8_t version = ((const uint8_t *)blob)[0];
+    if (fake_zones_expected_len(version) == 0 || len != fake_zones_expected_len(version)) {
+        return false;
+    }
+    memset(out_cur, 0, FAKE_ZONES_CUR_LEN);
+    memcpy(out_cur, blob, len);
+    out_cur[0] = FAKE_ZONES_CUR_VER;
+    return true;
+}
+
 static uint8_t s_slot_blob[ZONES_CONFIG_BLOB_MAX_SIZE];
-static uint16_t s_slot_blob_len = 32;
+static uint16_t s_slot_blob_len = 968; /* sizeof(zones_cfg_t) at v29 (FAKE_ZONES_CUR_LEN) */
 static kiln_pkg_safety_t s_slot_pico;
 static bool s_slot_exists = true;
 static bool s_slot_pico_populated = true;
 
 static uint8_t s_live_blob[ZONES_CONFIG_BLOB_MAX_SIZE];
-static uint16_t s_live_blob_len = 32;
+static uint16_t s_live_blob_len = 968;
 
 static bool s_get_full_package_result_override_set = false;
 static bool s_get_full_package_result_override = false;
@@ -471,6 +503,10 @@ bool safety_ceiling_sync_is_diverged(char *reason_out, size_t reason_cap)
 
 // -- zones_config_accessors.h --
 static bool s_zones_export_should_fail = false;
+size_t zones_config_blob_size(void)
+{
+    return FAKE_ZONES_CUR_LEN;
+}
 bool zones_config_export_blob(void *out, size_t out_cap)
 {
     if (s_zones_export_should_fail || out_cap < s_live_blob_len) {
@@ -483,16 +519,25 @@ bool zones_config_export_blob(void *out, size_t out_cap)
 static int s_zones_import_claimed_from_call = 0; /* >0: calls from this number on are refused as RUN_CLAIMED */
 static bool s_zones_import_should_fail = false;
 static bool s_import_writes_wrong_bytes = false;
+static bool s_import_wrong_tail = false; /* corrupts only a byte past the old 896 B layout */
 /* OT-01: models import normalising a J7 tc link -- the imported (live) bytes differ from the slot's saved bytes in
  * exactly the way zones_config_blob_normalize_for_compare() rewrites a compare copy. */
 static bool s_import_normalises = false;
-void zones_config_blob_normalize_for_compare(void *blob, size_t len)
+size_t zones_config_blob_normalize_for_compare(void *blob, size_t len, size_t cap)
 {
-    if (s_import_normalises && blob && len > 0) {
-        ((uint8_t *)blob)[len - 1] ^= 0x5Au;
+    uint8_t cur[FAKE_ZONES_CUR_LEN];
+    if (cap < FAKE_ZONES_CUR_LEN || !fake_zones_decode(blob, len, cur)) {
+        return len; /* undecodable: untouched */
     }
+    memcpy(blob, cur, FAKE_ZONES_CUR_LEN);
+    if (s_import_normalises) {
+        ((uint8_t *)blob)[FAKE_ZONES_CUR_LEN - 1] ^= 0x5Au;
+    }
+    return FAKE_ZONES_CUR_LEN;
 }
 static int s_zones_import_call_count = 0;
+static size_t s_import_lens[8];
+static int s_import_len_count = 0;
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap);
 /* H1: the rollback restore is the load-tolerant import; the fake treats both identically. */
 bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reason_out, size_t reason_cap)
@@ -502,6 +547,10 @@ bool zones_config_import_blob_tolerant(const void *blob, size_t len, char *reaso
 bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, size_t reason_cap)
 {
     s_zones_import_call_count++;
+    if (s_import_len_count < 8) {
+        s_import_lens[s_import_len_count] = len;
+    }
+    s_import_len_count++;
     s_import_time_autosave_override = s_autosave_override;
     if (s_zones_import_claimed_from_call > 0 && s_zones_import_call_count >= s_zones_import_claimed_from_call) {
         if (reason_out && reason_cap) {
@@ -515,10 +564,22 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
         }
         return false;
     }
-    memcpy(s_live_blob, blob, len);
-    s_live_blob_len = (uint16_t)len;
-    if (s_import_normalises && len > 0) {
-        s_live_blob[len - 1] ^= 0x5Au;
+    {
+        uint8_t cur[FAKE_ZONES_CUR_LEN];
+        if (!fake_zones_decode(blob, len, cur)) {
+            if (reason_out && reason_cap) {
+                snprintf(reason_out, reason_cap, "blob length does not match its claimed version -- treating as corrupt");
+            }
+            return false;
+        }
+        memcpy(s_live_blob, cur, FAKE_ZONES_CUR_LEN);
+        s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    }
+    if (s_import_normalises) {
+        s_live_blob[FAKE_ZONES_CUR_LEN - 1] ^= 0x5Au;
+    }
+    if (s_import_wrong_tail) {
+        s_live_blob[FAKE_ZONES_V28_LEN + 20] ^= 0x5Au;
     }
     if (s_import_writes_wrong_bytes) {
         /* Simulates a commit that reports success but does not actually
@@ -549,6 +610,11 @@ bool zones_config_import_blob(const void *blob, size_t len, char *reason_out, si
 #define SAFETY_CFG_WRITE_H
 #define SAFETY_CEILING_SYNC_H
 
+/* Host-test OOM injection into persist_scratch_alloc() (which otherwise falls back to malloc and cannot fail here). */
+#define KILNCTL_PERSIST_SCRATCH_TEST_HOOK
+size_t persist_scratch_test_fail_size = 0;
+int persist_scratch_test_fail_nth = 0;
+int persist_scratch_test_seen = 0;
 #include "../drivers/persist/kiln_cfg_swap.c"
 
 // ---------------------------------------------------------------------------
@@ -562,8 +628,17 @@ static void set_pico_param(kiln_pkg_safety_t *pkg, uint16_t id, uint8_t type, ui
     e->value_bits = bits;
 }
 
+/* A realistic rollback blob: current version byte, the real exported length, `fill` everywhere else. */
+static void fake_fill_rollback(kiln_cfg_swap_pending_t *p, uint8_t fill)
+{
+    memset(p->rollback_blob, fill, sizeof(p->rollback_blob));
+    p->rollback_blob[0] = FAKE_ZONES_CUR_VER;
+    p->rollback_blob_len = FAKE_ZONES_CUR_LEN;
+}
+
 static void reset_state(void)
 {
+    s_import_wrong_tail = false;
     fake_kv_reset_all();
     hal_kv_init_partition(KILN_NVS_PARTITION_SWAP);
     s_active_id = KILN_CFG_NO_ACTIVE_ID;
@@ -573,7 +648,8 @@ static void reset_state(void)
     s_import_time_autosave_override = KILN_CFG_AUTOSAVE_OVERRIDE_NONE;
 
     memset(s_slot_blob, 0xAB, sizeof(s_slot_blob));
-    s_slot_blob_len = 32;
+    s_slot_blob[0] = FAKE_ZONES_CUR_VER;
+    s_slot_blob_len = FAKE_ZONES_CUR_LEN;
     memset(&s_slot_pico, 0, sizeof(s_slot_pico));
     set_pico_param(&s_slot_pico, SAFETY_PARAM_ID_ABS_MAX_TEMP_C, KILNLINK_PARAM_TYPE_F32, 0);
     {
@@ -586,7 +662,8 @@ static void reset_state(void)
     s_get_full_package_result_override_set = false;
 
     memset(s_live_blob, 0xCD, sizeof(s_live_blob));
-    s_live_blob_len = 32;
+    s_live_blob[0] = FAKE_ZONES_CUR_VER;
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
 
     memset(&s_current_pico_snapshot, 0, sizeof(s_current_pico_snapshot));
     set_pico_param(&s_current_pico_snapshot, SAFETY_PARAM_ID_ABS_MAX_TEMP_C, KILNLINK_PARAM_TYPE_F32, 0);
@@ -819,8 +896,7 @@ static void test_boot_recovery_esp_done_normalised_slot_confirms(void)
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
@@ -1058,8 +1134,7 @@ static void test_boot_recovery_pico_done_reapplies_rollback(void)
     p.marker = KILN_CFG_SWAP_MARKER_PICO_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "PICO_DONE record persists");
@@ -1360,8 +1435,7 @@ static void test_boot_recovery_esp_done_both_match_finishes(void)
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
@@ -1391,8 +1465,7 @@ static void test_boot_recovery_esp_done_esp_mismatch_stays_alarmed(void)
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
@@ -1428,8 +1501,7 @@ static void test_boot_recovery_esp_done_pico_mismatch_stays_alarmed(void)
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
@@ -1481,8 +1553,7 @@ static void test_finish_esp_done_latches_fault_when_malloc_fails(void)
     p.marker = KILN_CFG_SWAP_MARKER_ESP_DONE;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xEE, sizeof(p.rollback_blob));
+    fake_fill_rollback(&p, 0xEE);
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
@@ -1605,7 +1676,8 @@ static void test_esp_done_save_failure_rolls_back(void)
     TEST_CHECK(!ok, "swap refused when the ESP_DONE marker cannot be persisted");
     TEST_CHECK(!diverged, "a clean rollback is not a divergence");
     TEST_CHECK(s_zones_import_call_count == 2, "ESP committed then restored (forward import + rollback import)");
-    TEST_CHECK(s_live_blob[0] == 0xCD && s_live_blob[31] == 0xCD, "ESP live blob back on R (0xCD)");
+    TEST_CHECK(s_live_blob[0] == FAKE_ZONES_CUR_VER && s_live_blob[1] == 0xCD && s_live_blob[FAKE_ZONES_CUR_LEN - 1] == 0xCD,
+               "ESP live blob back on R (0xCD)");
     TEST_CHECK(pico_param_bits(&s_pico_committed, 0x0201u) == 7u, "Pico back on R (0x0201 == 7)");
     TEST_CHECK(s_active_id == KILN_CFG_NO_ACTIVE_ID, "active_id unchanged");
     TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "record cleared after rollback");
@@ -1734,8 +1806,7 @@ static kiln_cfg_swap_pending_t make_pending(kiln_cfg_swap_marker_t marker)
     p.marker = (uint8_t)marker;
     p.target_id = 7;
     p.previous_active_id = 3;
-    p.rollback_blob_len = 32;
-    memset(p.rollback_blob, 0xCD, sizeof(p.rollback_blob)); /* R == reset_state()'s live blob */
+    fake_fill_rollback(&p, 0xCD); /* R == reset_state()'s live blob */
     p.rollback_pico = s_current_pico_snapshot;
     p.crc32 = pending_crc(&p);
     return p;
@@ -1984,6 +2055,331 @@ static void test_low1_boot_fault_kind_names(void)
     TEST_CHECK(strlen("KILN APPLIED -- active kiln not saved, retried at boot") < 96, "LCD text under 96 chars");
 }
 
+/* ---- C3 second fix round: real-length rollback, older-version slots, v1 record end to end -------------------------
+ * The fakes above refuse any import whose length is not the blob version's real one (the real decoder's rule) and the
+ * compare helper migrates any readable version, as zones_config_blob_normalize_for_compare() does. */
+
+static bool load_cfg_blob(const char *name, uint8_t *buf, size_t want)
+{
+    char rel[96];
+    snprintf(rel, sizeof(rel), "cfg_blobs/%s", name);
+    char *path = test_resolve_from_here(__FILE__, rel);
+    if (!path) {
+        return false;
+    }
+    FILE *f = fopen(path, "rb");
+    free(path);
+    if (!f) {
+        return false;
+    }
+    size_t n = fread(buf, 1, want + 1, f);
+    fclose(f);
+    return n == want;
+}
+
+/* Current-layout form of a stored blob, as the fakes' import leaves it live. */
+static void migrated_form(const uint8_t *blob, size_t len, uint8_t *out_cur)
+{
+    TEST_CHECK(fake_zones_decode(blob, len, out_cur), "fixture blob is accepted at its own length");
+}
+
+static void test_rollback_reimport_uses_the_real_exported_length(void)
+{
+    TEST_SECTION("HIGH-1: a rolled-back swap re-imports R at the REAL exported length (968), never the 1152 buffer "
+                 "cap; the fake import refuses any length that is not the blob version's own");
+    reset_state();
+    s_import_writes_wrong_bytes = true; /* readback mismatch forces the rollback */
+    s_import_len_count = 0;
+    char reason[KILN_CFG_SWAP_REASON_MAX];
+    reason[0] = '\0';
+    bool diverged = false;
+    bool ok = kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged);
+    s_import_writes_wrong_bytes = false;
+    TEST_CHECK(!ok && !diverged, "readback mismatch rolls back cleanly (not alarmed, not ROLLBACK FAILED)");
+    TEST_CHECK(strstr(reason, "rolled back cleanly") != NULL, "reason says rolled back cleanly");
+    TEST_CHECK(s_import_len_count == 2 && s_import_lens[0] == FAKE_ZONES_CUR_LEN && s_import_lens[1] == FAKE_ZONES_CUR_LEN,
+               "forward import and rollback import both carry exactly 968 bytes");
+    /* byte 0 is flipped by the (still armed) wrong-bytes fake on every import, rollback included */
+    TEST_CHECK(s_live_blob[1] == 0xCD && s_live_blob[967] == 0xCD && s_live_blob_len == FAKE_ZONES_CUR_LEN,
+               "live ESP blob is back on R");
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "record cleared");
+}
+
+static void test_apply_of_a_saved_older_version_kiln(void)
+{
+    static const struct { const char *file; const char *label; } cases[] = {
+        {"zones_v28.bin", "v28"}, {"zones_v27.bin", "v27"}};
+    for (size_t c = 0; c < 2; c++) {
+        TEST_SECTION("HIGH-2: applying a kiln saved before the update (raw older-version blob) reads back equal, "
+                     "commits, and clears the record");
+        reset_state();
+        static uint8_t bin[FAKE_ZONES_V28_LEN];
+        TEST_CHECK(load_cfg_blob(cases[c].file, bin, FAKE_ZONES_V28_LEN), "real fixture blob loads (896 B)");
+        memcpy(s_slot_blob, bin, sizeof(bin));
+        s_slot_blob_len = FAKE_ZONES_V28_LEN;
+        s_import_len_count = 0;
+        char reason[KILN_CFG_SWAP_REASON_MAX];
+        reason[0] = '\0';
+        bool diverged = false;
+        bool ok = kiln_cfg_swap_apply(7, false, reason, sizeof(reason), &diverged);
+        TEST_CHECK(ok && !diverged, cases[c].label);
+        TEST_CHECK(s_import_len_count == 1 && s_import_lens[0] == FAKE_ZONES_V28_LEN,
+                   "the import saw the slot's own 896 bytes");
+        uint8_t cur[FAKE_ZONES_CUR_LEN];
+        migrated_form(bin, sizeof(bin), cur);
+        TEST_CHECK(memcmp(s_live_blob, cur, sizeof(cur)) == 0 && s_live_blob_len == FAKE_ZONES_CUR_LEN,
+                   "ESP live blob is the slot migrated to the current layout");
+        TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "record cleared");
+        TEST_CHECK(s_active_id == 7, "active id moved to the target");
+    }
+    TEST_SECTION("HIGH-2: the same older slot with a J7 link (import normalises) still reads back equal");
+    reset_state();
+    static uint8_t bin28[FAKE_ZONES_V28_LEN];
+    TEST_CHECK(load_cfg_blob("zones_v28.bin", bin28, FAKE_ZONES_V28_LEN), "fixture loads");
+    memcpy(s_slot_blob, bin28, sizeof(bin28));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    s_import_normalises = true;
+    char reason2[KILN_CFG_SWAP_REASON_MAX];
+    bool diverged2 = false;
+    TEST_CHECK(kiln_cfg_swap_apply(7, false, reason2, sizeof(reason2), &diverged2) && !diverged2,
+               "apply succeeds with a normalising import");
+    s_import_normalises = false;
+    TEST_SECTION("HIGH-2: an older-version slot whose import then writes wrong bytes is still caught and rolled back");
+    reset_state();
+    memcpy(s_slot_blob, bin28, sizeof(bin28));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    s_import_writes_wrong_bytes = true;
+    bool diverged3 = false;
+    TEST_CHECK(!kiln_cfg_swap_apply(7, false, reason2, sizeof(reason2), &diverged3) && !diverged3,
+               "mismatching readback of a v28 slot still rolls back cleanly");
+    s_import_writes_wrong_bytes = false;
+    TEST_CHECK(s_live_blob[1] == 0xCD, "live ESP blob back on R");
+
+    TEST_SECTION("HIGH-2: a readback that differs only in the v29 tail (past 896 B) is caught, not truncated away");
+    reset_state();
+    memcpy(s_slot_blob, bin28, sizeof(bin28));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    s_import_wrong_tail = true;
+    bool diverged4 = false;
+    TEST_CHECK(!kiln_cfg_swap_apply(7, false, reason2, sizeof(reason2), &diverged4),
+               "tail-only readback mismatch refuses the apply");
+    s_import_wrong_tail = false;
+}
+
+static void test_boot_esp_done_with_older_version_slot_and_rollback(void)
+{
+    TEST_SECTION("HIGH-2: boot ESP_DONE finish with a v28 target slot: esp_matches compares the migrated form");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static uint8_t bin[FAKE_ZONES_V28_LEN];
+    TEST_CHECK(load_cfg_blob("zones_v28.bin", bin, sizeof(bin)), "fixture loads");
+    memcpy(s_slot_blob, bin, sizeof(bin));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    migrated_form(bin, sizeof(bin), s_live_blob);
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    s_pico_committed = s_slot_pico;
+    kiln_cfg_swap_pending_t p = make_pending(KILN_CFG_SWAP_MARKER_ESP_DONE);
+    TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "swap finished");
+    TEST_CHECK(!kiln_cfg_swap_get_boot_fault(NULL), "no ESP_DONE_UNCONFIRMED latch");
+    TEST_CHECK(s_active_id == 7, "active id advanced");
+
+    TEST_SECTION("HIGH-2: boot ESP_DONE with both sides back on a v28 rollback blob (esp_on_r) clears the record");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    p = make_pending(KILN_CFG_SWAP_MARKER_ESP_DONE);
+    memset(p.rollback_blob, 0, sizeof(p.rollback_blob));
+    memcpy(p.rollback_blob, bin, sizeof(bin));
+    p.rollback_blob_len = FAKE_ZONES_V28_LEN; /* what a converted v1 record carries */
+    p.crc32 = pending_crc(&p);
+    TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
+    migrated_form(bin, sizeof(bin), s_live_blob); /* live is R, migrated */
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    s_pico_committed = s_current_pico_snapshot;
+    s_active_id = 3;
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE,
+               "record cleared: both sides are on R (compared in migrated form)");
+    TEST_CHECK(!kiln_cfg_swap_get_boot_fault(NULL), "no ESP_DONE_UNCONFIRMED latch over a consistent R state");
+
+    TEST_SECTION("HIGH-2: the migrated compare covers the WHOLE current length (a live difference past the old 896 B must not match)");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    memcpy(s_slot_blob, bin, sizeof(bin));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    migrated_form(bin, sizeof(bin), s_live_blob);
+    s_live_blob[FAKE_ZONES_V28_LEN + 20] ^= 0x5A; /* a loss-model byte that exists only in the v29 layout */
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    s_pico_committed = s_slot_pico;
+    p = make_pending(KILN_CFG_SWAP_MARKER_ESP_DONE);
+    TEST_CHECK(save_pending(&p), "ESP_DONE record persists");
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(kiln_cfg_swap_get_boot_fault(NULL), "live differs from the migrated target in the new tail: unconfirmed, not matched");
+}
+
+/* ---- L-4: an independent version-1 fixture -----------------------------------------------------------------------
+ * Built from explicit byte offsets (crc@0, marker@4, target@8, prev@12, len@16, blob@18, pico@916, size 1688), never
+ * from the frozen struct, with a CRC from a separate reference implementation (bitwise zlib CRC-32 over marker..end). */
+static uint32_t ref_crc32(const uint8_t *p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int b = 0; b < 8; b++) {
+            c = (c & 1u) ? (c >> 1) ^ 0xEDB88320u : (c >> 1);
+        }
+    }
+    return ~c;
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static void build_v1_raw(uint8_t raw[1688], uint8_t marker, int32_t target, int32_t prev, const uint8_t *blob,
+                         uint16_t blob_len, const kiln_pkg_safety_t *pico)
+{
+    _Static_assert(sizeof(kiln_pkg_safety_t) == 1688 - 916, "v1 pico half is 772 bytes");
+    memset(raw, 0, 1688);
+    raw[4] = marker;
+    put_le32(raw + 8, (uint32_t)target);
+    put_le32(raw + 12, (uint32_t)prev);
+    raw[16] = (uint8_t)blob_len;
+    raw[17] = (uint8_t)(blob_len >> 8);
+    memcpy(raw + 18, blob, blob_len);
+    memcpy(raw + 916, pico, sizeof(*pico));
+    put_le32(raw, ref_crc32(raw + 4, 1688 - 4));
+}
+
+static void test_v1_fixture_is_independent_and_converts_without_allocating(void)
+{
+    TEST_SECTION("L-4/L-1: a v1 record built from explicit offsets with a reference CRC loads even when allocation "
+                 "fails (converted in place)");
+    reset_state();
+    static uint8_t raw[1688];
+    static uint8_t bin[FAKE_ZONES_V28_LEN];
+    TEST_CHECK(load_cfg_blob("zones_v28.bin", bin, sizeof(bin)), "fixture loads");
+    build_v1_raw(raw, KILN_CFG_SWAP_MARKER_ESP_DONE, 7, 3, bin, FAKE_ZONES_V28_LEN, &s_current_pico_snapshot);
+    {
+        uint32_t lib = esp_crc32_le(0, raw + 4, 1688 - 4);
+        TEST_CHECK(lib == ref_crc32(raw + 4, 1688 - 4), "reference CRC agrees with the firmware CRC function");
+    }
+    TEST_CHECK(put_raw_record(raw, sizeof(raw)), "v1 record stored with the old size");
+    static kiln_cfg_swap_pending_t q;
+    bool unreadable = true;
+    persist_scratch_test_fail_size = 1688; /* the old conversion allocated a sizeof(v1) scratch */
+    persist_scratch_test_fail_nth = 1;
+    persist_scratch_test_seen = 0;
+    bool loaded = load_pending_ex(&q, &unreadable);
+    persist_scratch_test_fail_nth = 0;
+    TEST_CHECK(loaded && !unreadable, "v1 record converts with every allocation failing (no scratch needed)");
+    TEST_CHECK(pending_crc(&q) == q.crc32 && q.rec_version == KILN_CFG_SWAP_REC_VERSION, "valid current CRC and version");
+    TEST_CHECK(q.marker == KILN_CFG_SWAP_MARKER_ESP_DONE && q.target_id == 7 && q.previous_active_id == 3 &&
+                   q.rollback_blob_len == FAKE_ZONES_V28_LEN,
+               "scalar fields carried");
+    TEST_CHECK(memcmp(q.rollback_blob, bin, sizeof(bin)) == 0, "rollback blob carried byte for byte");
+    bool gap_zero = true;
+    for (size_t i = FAKE_ZONES_V28_LEN; i < sizeof(q.rollback_blob); i++) {
+        gap_zero = gap_zero && q.rollback_blob[i] == 0;
+    }
+    TEST_CHECK(gap_zero, "the gap and widened tail are zero");
+    TEST_CHECK(memcmp(&q.rollback_pico, raw + 916, sizeof(q.rollback_pico)) == 0, "pico half moved intact");
+    raw[300] ^= 1u; /* body corruption: the v1 CRC no longer matches */
+    TEST_CHECK(put_raw_record(raw, sizeof(raw)), "corrupted v1 record stored");
+    TEST_CHECK(load_pending(&q) && pending_crc(&q) != q.crc32, "a v1 record failing its own CRC stays corrupt");
+}
+
+static void test_v1_pico_done_record_end_to_end(void)
+{
+    TEST_SECTION("L-4: a v1 PICO_DONE record (rollback blob = a v28 slot) rolls back at boot through the "
+                 "length-checking import");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static uint8_t raw[1688];
+    static uint8_t bin[FAKE_ZONES_V28_LEN];
+    TEST_CHECK(load_cfg_blob("zones_v28.bin", bin, sizeof(bin)), "fixture loads");
+    build_v1_raw(raw, KILN_CFG_SWAP_MARKER_PICO_DONE, 7, 3, bin, FAKE_ZONES_V28_LEN, &s_current_pico_snapshot);
+    TEST_CHECK(put_raw_record(raw, sizeof(raw)), "v1 PICO_DONE record stored");
+    s_pico_committed = s_slot_pico; /* Pico already on P */
+    s_import_len_count = 0;
+    kiln_cfg_swap_boot_recover();
+    uint8_t cur[FAKE_ZONES_CUR_LEN];
+    migrated_form(bin, sizeof(bin), cur);
+    TEST_CHECK(s_import_len_count == 1 && s_import_lens[0] == FAKE_ZONES_V28_LEN, "R re-imported at its real 896 bytes");
+    TEST_CHECK(memcmp(s_live_blob, cur, sizeof(cur)) == 0, "ESP back on R");
+    TEST_CHECK(pico_param_bits(&s_pico_committed, 0x0201u) == 7u, "Pico back on R");
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "record cleared");
+    TEST_CHECK(!kiln_cfg_swap_get_boot_fault(NULL), "no boot fault");
+}
+
+static void test_v1_esp_done_record_end_to_end_and_display_only(void)
+{
+    TEST_SECTION("L-4: a v1 ESP_DONE record with a v28 target slot finishes at boot");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    static uint8_t raw[1688];
+    static uint8_t bin[FAKE_ZONES_V28_LEN];
+    TEST_CHECK(load_cfg_blob("zones_v28.bin", bin, sizeof(bin)), "fixture loads");
+    static uint8_t rb[FAKE_ZONES_V28_LEN];
+    memset(rb, 0x33, sizeof(rb));
+    rb[0] = 28; /* a distinct v28 R */
+    build_v1_raw(raw, KILN_CFG_SWAP_MARKER_ESP_DONE, 7, 3, rb, FAKE_ZONES_V28_LEN, &s_current_pico_snapshot);
+    TEST_CHECK(put_raw_record(raw, sizeof(raw)), "v1 ESP_DONE record stored");
+    memcpy(s_slot_blob, bin, sizeof(bin));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    migrated_form(bin, sizeof(bin), s_live_blob);
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    s_pico_committed = s_slot_pico;
+    kiln_cfg_swap_boot_recover();
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_NONE, "swap finished, record cleared");
+    TEST_CHECK(s_active_id == 7 && !kiln_cfg_swap_get_boot_fault(NULL), "active id advanced, no fault");
+
+    TEST_SECTION("M-1: a v1 ESP_DONE record kept only because the active-id save fails stays DISPLAY-ONLY "
+                 "(ACTIVE_ID_UNSAVED), never the heat-gating ESP_DONE_UNCONFIRMED");
+    reset_state();
+    memset(&s_boot_fault, 0, sizeof(s_boot_fault));
+    TEST_CHECK(put_raw_record(raw, sizeof(raw)), "v1 ESP_DONE record stored again");
+    memcpy(s_slot_blob, bin, sizeof(bin));
+    s_slot_blob_len = FAKE_ZONES_V28_LEN;
+    migrated_form(bin, sizeof(bin), s_live_blob);
+    s_live_blob_len = FAKE_ZONES_CUR_LEN;
+    s_pico_committed = s_slot_pico;
+    s_set_active_id_should_fail = true;
+    kiln_cfg_swap_boot_recover();
+    s_set_active_id_should_fail = false;
+    kiln_cfg_swap_boot_fault_t fault;
+    TEST_CHECK(kiln_cfg_swap_get_boot_fault(&fault) && fault.kind == KILN_CFG_SWAP_BOOT_FAULT_ACTIVE_ID_UNSAVED,
+               "latched kind is the display-only ACTIVE_ID_UNSAVED");
+    TEST_CHECK(kiln_cfg_swap_get_boot_fault_kind() != KILN_CFG_SWAP_BOOT_FAULT_ESP_DONE_UNCONFIRMED,
+               "not the heat-gating ESP_DONE_UNCONFIRMED");
+    TEST_CHECK(kiln_cfg_swap_get_marker(NULL, NULL) == KILN_CFG_SWAP_MARKER_ESP_DONE, "record kept for the retry");
+}
+
+static void test_get_marker_fails_closed_when_memory_is_short(void)
+{
+    TEST_SECTION("L-2: get_marker reads the record into scratch; with no memory it reports a swap in flight "
+                 "(autosave stays off), never NONE");
+    reset_state();
+    kiln_cfg_swap_pending_t p = make_pending(KILN_CFG_SWAP_MARKER_NONE);
+    TEST_CHECK(save_pending(&p), "NONE record persists");
+    int32_t tgt = 5;
+    TEST_CHECK(kiln_cfg_swap_get_marker(&tgt, NULL) == KILN_CFG_SWAP_MARKER_NONE, "NONE reads NONE with memory");
+    persist_scratch_test_fail_size = sizeof(kiln_cfg_swap_pending_t);
+    persist_scratch_test_fail_nth = 1;
+    persist_scratch_test_seen = 0;
+    TEST_CHECK(kiln_cfg_swap_get_marker(&tgt, NULL) != KILN_CFG_SWAP_MARKER_NONE && tgt == KILN_CFG_NO_ACTIVE_ID,
+               "no memory: a swap is reported in flight with no target");
+    persist_scratch_test_seen = 0;
+    TEST_CHECK(kiln_cfg_swap_is_pending(), "is_pending is true (autosave suppressed) when the record cannot be read");
+    persist_scratch_test_fail_nth = 0;
+    TEST_CHECK(!kiln_cfg_swap_is_pending(), "and false again once memory is back");
+}
+
 int main(void)
 {
     test_clean_swap_applies_both_halves();
@@ -2033,6 +2429,13 @@ int main(void)
     test_low2_autosave_unblocked_after_active_id_unsaved();
     test_low7_marker_save_fails_and_clear_fails();
     test_low1_boot_fault_kind_names();
+    test_rollback_reimport_uses_the_real_exported_length();
+    test_apply_of_a_saved_older_version_kiln();
+    test_boot_esp_done_with_older_version_slot_and_rollback();
+    test_v1_fixture_is_independent_and_converts_without_allocating();
+    test_v1_pico_done_record_end_to_end();
+    test_v1_esp_done_record_end_to_end_and_display_only();
+    test_get_marker_fails_closed_when_memory_is_short();
 
     if (g_test_failures == 0) {
         printf("ALL TESTS PASSED\n");

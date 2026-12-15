@@ -737,49 +737,27 @@ static void test_real_pre_c1_kiln_packages_verify_through_the_real_canonicaliser
         if (raw_len != sizeof(zones_cfg_v28_t) || pn == 0) {
             continue;
         }
-        static zones_cfg_t raw, cand;
-        memset(&raw, 0, sizeof(raw));
+        /* The production seam: decode (migrate) the raw blob, then the form the writing firmware hashed it in. */
+        static zones_cfg_t cand;
+        const char *why = "";
+        TEST_CHECK(zones_config_json_decode_blob(raw_bytes, raw_len, &cand, &why) == ZONES_DECODE_OK,
+                   "fixture blob decodes through the real decoder");
+        const uint8_t ver = raw_bytes[0];
         static uint8_t form[ZONES_CONFIG_BLOB_MAX_SIZE];
-        {
-            static zones_cfg_v28_t v28;
-            memcpy(&v28, raw_bytes, sizeof(v28));
-            raw.version = v28.version;
-            raw.thermo_count = v28.thermo_count;
-            raw.relay_count = v28.relay_count;
-            raw.max_simultaneous_relays = v28.max_simultaneous_relays;
-            raw.continue_on_zone_trip = v28.continue_on_zone_trip;
-            raw.safety_tc_type = v28.safety_tc_type;
-            raw.pc_link_abort_silence_ms = v28.pc_link_abort_silence_ms;
-            raw.timing_profile_count = v28.timing_profile_count;
-            memcpy(raw.timing_profiles, v28.timing_profiles, sizeof(raw.timing_profiles));
-            for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-                memcpy(&raw.zones[z], &v28.zones[z], sizeof(v28.zones[z]));
-            }
-        }
-        cand = raw;
-        const uint8_t ver = raw.version;
-        for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
-            cand.zones[z].model_source = 0;
-            if (ver < 27) {
-                cand.zones[z].tc_sheath_tau_s = 0;
-            }
-        }
         size_t l = 0;
         bool cur = zones_config_export_canonical(&cand, form, sizeof(form), &l) &&
                    zbg_pkg_hash(schema, form, l, pico, pn) == declared;
-        bool p27 = zones_config_export_canonical_pre_v27(&cand, form, sizeof(form), &l) &&
-                   zbg_pkg_hash(schema, form, l, pico, pn) == declared;
-        bool p28 = zones_config_export_canonical_pre_v28(&cand, form, sizeof(form), &l) &&
-                   zbg_pkg_hash(schema, form, l, pico, pn) == declared;
-        bool p28raw = zones_config_export_canonical_pre_v28(&raw, form, sizeof(form), &l) &&
-                      zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        bool f0 = zones_config_export_canonical_older_firmware(&cand, raw_bytes, raw_len, 0, form, sizeof(form), &l) &&
+                  zbg_pkg_hash(schema, form, l, pico, pn) == declared;
+        bool f1 = zones_config_export_canonical_older_firmware(&cand, raw_bytes, raw_len, 1, form, sizeof(form), &l) &&
+                  zbg_pkg_hash(schema, form, l, pico, pn) == declared;
         slots++;
         if (ver == 26) {
             v26_slots++;
-            TEST_CHECK(!cur && !p27 && p28raw,
-                       "v26 slot (hashed by the pre-C1 v27 firmware): only pre_v28 of the RAW bytes reproduces its hash");
+            TEST_CHECK(!cur && !f0 && f1,
+                       "v26 slot (hashed by the pre-C1 v27 firmware): only form 1 (raw tau padding, no model_source) reproduces its hash");
         } else {
-            TEST_CHECK(!cur && p28 && p28raw, "v27 slot: pre_v28 reproduces its hash (current form differs)");
+            TEST_CHECK(!cur && f0 && !f1, "v27 slot: form 0 (pre_v28) reproduces its hash; the current form differs");
         }
     }
     fclose(f);
@@ -787,35 +765,117 @@ static void test_real_pre_c1_kiln_packages_verify_through_the_real_canonicaliser
 }
 
 /* The kiln_cfg_store host tests stub the canonicaliser; this pins the properties that stub relies on, against the
- * REAL functions: for a v26 blob with non-zero tau padding the current form ignores that padding, while
- * pre_v27 / pre_v28(raw) / current are pairwise different. */
+ * REAL functions: for a v26 blob with non-zero tau padding the decoded (current) form ignores that padding, while
+ * form 0 (pre_v27), form 1 (pre_v28 with the RAW tau bytes) and the current form are pairwise different. */
 static void test_real_canonical_forms_of_a_v26_blob_with_tau_padding(void)
 {
     TEST_SECTION("canonical forms of a v26 blob with tau padding: current ignores it, the legacy forms differ");
-    static zones_cfg_t a, b;
-    memset(&a, 0, sizeof(a));
-    a.version = 26;
-    a.thermo_count = 1;
-    a.zones[0].tc_sheath_tau_s = 0x1234;
-    a.zones[0].model_source = 0x7F;
-    b = a;
-    b.zones[0].tc_sheath_tau_s = 0;
-    b.zones[0].model_source = 0;
-    static uint8_t fa[ZONES_CONFIG_BLOB_MAX_SIZE], fb[ZONES_CONFIG_BLOB_MAX_SIZE], p27[ZONES_CONFIG_BLOB_MAX_SIZE],
-        p28[ZONES_CONFIG_BLOB_MAX_SIZE];
-    size_t la = 0, lb = 0, l27 = 0, l28 = 0;
-    TEST_CHECK(zones_config_export_canonical(&a, fa, sizeof(fa), &la) &&
-                   zones_config_export_canonical(&b, fb, sizeof(fb), &lb) && la == lb && memcmp(fa, fb, la) == 0,
-               "current canonical of a v26 blob ignores tau and model_source padding");
-    TEST_CHECK(zones_config_export_canonical_pre_v27(&a, p27, sizeof(p27), &l27) &&
-                   zones_config_export_canonical_pre_v28(&a, p28, sizeof(p28), &l28) && l27 < l28 && l28 < la,
-               "pre_v27 < pre_v28 < current in length");
-    TEST_CHECK(!(l28 == la && memcmp(p28, fa, la) == 0), "pre_v28(raw) is not the current form");
-    static uint8_t p28b[ZONES_CONFIG_BLOB_MAX_SIZE];
-    size_t l28b = 0;
-    TEST_CHECK(zones_config_export_canonical_pre_v28(&b, p28b, sizeof(p28b), &l28b) &&
-                   (l28b != l28 || memcmp(p28, p28b, l28) != 0),
-               "pre_v28 of the RAW blob keeps the tau padding (differs from pre_v28 of a zeroed-tau copy)");
+    static uint8_t raw[sizeof(zones_cfg_v26_t)];
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/zones_v26.bin");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    size_t n = f ? fread(raw, 1, sizeof(raw), f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    TEST_CHECK(n == sizeof(raw) && raw[0] == 26, "v26 fixture loads");
+    /* non-zero tau padding in zone 0, CRC restamped (v26 CRC = over the bytes with the crc field zeroed) */
+    const size_t tau_off = offsetof(zones_cfg_v27_t, zones) + offsetof(zone_cfg_v27_t, tc_sheath_tau_s);
+    raw[tau_off] = 0x34;
+    raw[tau_off + 1] = 0x12;
+    {
+        static const uint8_t zero4[4] = {0};
+        uint32_t c = esp_crc32_le(0, raw, offsetof(zones_cfg_v26_t, crc32));
+        c = esp_crc32_le(c, zero4, sizeof(zero4));
+        memcpy(raw + offsetof(zones_cfg_v26_t, crc32), &c, sizeof(c));
+    }
+    static zones_cfg_t cand;
+    const char *why = "";
+    TEST_CHECK(zones_config_json_decode_blob(raw, sizeof(raw), &cand, &why) == ZONES_DECODE_OK, "decodes");
+    TEST_CHECK(cand.zones[0].tc_sheath_tau_s == 0, "decoded v26 has no sheath tau (padding is not a setting)");
+    static uint8_t fa[ZONES_CONFIG_BLOB_MAX_SIZE], f0[ZONES_CONFIG_BLOB_MAX_SIZE], f1[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t la = 0, l0 = 0, l1 = 0;
+    TEST_CHECK(zones_config_export_canonical(&cand, fa, sizeof(fa), &la), "current form exports");
+    TEST_CHECK(zones_config_export_canonical_older_firmware(&cand, raw, sizeof(raw), 0, f0, sizeof(f0), &l0) &&
+                   zones_config_export_canonical_older_firmware(&cand, raw, sizeof(raw), 1, f1, sizeof(f1), &l1),
+               "forms 0 and 1 export");
+    TEST_CHECK(l0 < l1 && l1 < la, "form 0 (no tau, no model_source) < form 1 (tau kept) < current in length");
+    TEST_CHECK(memchr(f1, 0x34, l1) != NULL, "form 1 carries the raw tau padding byte");
+    static uint8_t again[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l2 = 0;
+    TEST_CHECK(!zones_config_export_canonical_older_firmware(&cand, raw, sizeof(raw), 2, again, sizeof(again), &l2),
+               "there is no form 2");
+}
+
+/* HIGH-3: the real v28 (and v27) fixture blobs through the REAL decode and canonical path. The v28 values below were
+ * computed by the PRE-C3 code (origin/dev f39128f85, ZONES_CFG_VERSION 28): zones_cfg_t was then the v28 struct, so the
+ * raw 896-byte blob was memcpy'd into it and zones_config_export_canonical() ran on it, giving a 863-byte canonical
+ * form with CRC 8d0285c0; the package hash (schema 1) with no Pico params is a0f43086 and with the one Pico param
+ * {id 0x0104, type 3 (f32), flags 1, bits 0x44A28000 (1300.0)} is dc8f47f3. The new firmware must reproduce them from
+ * the DECODED candidate, or every existing pkg_hash and exported package stops verifying. */
+static void test_real_v28_blob_reproduces_the_pre_c3_hash(void)
+{
+    TEST_SECTION("HIGH-3: the real v28 fixture, decoded, hashes in form 0 exactly as the pre-C3 firmware did");
+    static uint8_t raw[sizeof(zones_cfg_v28_t)];
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/zones_v28.bin");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    size_t n = f ? fread(raw, 1, sizeof(raw), f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    TEST_CHECK(n == sizeof(raw) && raw[0] == 28, "v28 fixture loads (896 B, version 28)");
+    static zones_cfg_t cand;
+    const char *why = "";
+    TEST_CHECK(zones_config_json_decode_blob(raw, sizeof(raw), &cand, &why) == ZONES_DECODE_OK, "v28 blob decodes");
+    TEST_CHECK(cand.version == ZONES_CFG_VERSION, "decoded candidate is current-version");
+    /* every v28 field lands at the right place (a raw memcpy over the v29 struct would not): spot-check the fields the
+     * old memcpy mangled -- zone 1 and zone 2 sit at 272-byte strides now, and the tail fields moved */
+    const zones_cfg_v28_t *src = (const zones_cfg_v28_t *)raw;
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        TEST_CHECK(memcmp(cand.zones[z].name, src->zones[z].name, sizeof(src->zones[z].name)) == 0 &&
+                       cand.zones[z].model_k_dc == src->zones[z].model_k_dc &&
+                       cand.zones[z].tc_sheath_tau_s == src->zones[z].tc_sheath_tau_s &&
+                       cand.zones[z].loss_source == 0,
+                   "zone fields carried from the v28 layout, loss model none");
+    }
+    TEST_CHECK(cand.pc_link_abort_silence_ms == src->pc_link_abort_silence_ms &&
+                   cand.timing_profile_count == src->timing_profile_count,
+               "tail fields carried from the v28 layout");
+    static uint8_t form[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t l = 0;
+    TEST_CHECK(zones_config_export_canonical_older_firmware(&cand, raw, sizeof(raw), 0, form, sizeof(form), &l),
+               "form 0 exports");
+    TEST_CHECK(l == 863u && esp_crc32_le(0, form, (uint32_t)l) == 0x8d0285c0u,
+               "v28 canonical form is byte-identical to the pre-C3 firmware's (len 863, crc 8d0285c0)");
+    const uint8_t pico[8] = {0x04, 0x01, 0x03, 0x01, 0x00, 0x80, 0xA2, 0x44};
+    TEST_CHECK(zbg_pkg_hash(1, form, l, pico, 0) == 0xa0f43086u, "package hash, no Pico params: a0f43086 (pre-C3)");
+    TEST_CHECK(zbg_pkg_hash(1, form, l, pico, 1) == 0xdc8f47f3u, "package hash, one Pico param: dc8f47f3 (pre-C3)");
+    size_t lc = 0;
+    TEST_CHECK(zones_config_export_canonical(&cand, form, sizeof(form), &lc) && lc > l,
+               "the current form is longer (carries the loss model)");
+    TEST_CHECK(!zones_config_export_canonical_older_firmware(&cand, raw, sizeof(raw), 1, form, sizeof(form), &l),
+               "a v28 blob has no form 1");
+
+    TEST_SECTION("HIGH-3: the real v27 fixture decodes and its form 0 is the pre_v28 form");
+    static uint8_t raw27[sizeof(zones_cfg_v27_t)];
+    path = test_resolve_from_here(__FILE__, "cfg_blobs/zones_v27.bin");
+    f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    n = f ? fread(raw27, 1, sizeof(raw27), f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    static zones_cfg_t c27;
+    TEST_CHECK(n == sizeof(raw27) && raw27[0] == 27 &&
+                   zones_config_json_decode_blob(raw27, sizeof(raw27), &c27, &why) == ZONES_DECODE_OK,
+               "v27 fixture decodes");
+    static uint8_t via_seam[ZONES_CONFIG_BLOB_MAX_SIZE], direct[ZONES_CONFIG_BLOB_MAX_SIZE];
+    size_t ls = 0, ld = 0;
+    TEST_CHECK(zones_config_export_canonical_older_firmware(&c27, raw27, sizeof(raw27), 0, via_seam, sizeof(via_seam), &ls) &&
+                   (c27.version = 27, zones_config_export_canonical_pre_v28(&c27, direct, sizeof(direct), &ld)) && ls == ld &&
+                   memcmp(via_seam, direct, ls) == 0,
+               "v27 form 0 == pre_v28 of the decoded candidate");
 }
 
 void run_test_zones_blob_golden(void)
@@ -827,5 +887,6 @@ void run_test_zones_blob_golden(void)
     test_zones_v28_fixture_migrates_through_the_step();
     test_real_pre_c1_kiln_packages_verify_through_the_real_canonicalisers();
     test_real_canonical_forms_of_a_v26_blob_with_tau_padding();
+    test_real_v28_blob_reproduces_the_pre_c3_hash();
     test_zones_below_expiry_floor_refused();
 }

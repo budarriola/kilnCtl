@@ -457,14 +457,24 @@ ready to use". Rules:
 - The record has a `rec_version` byte (in what was struct padding, so no offset moves). Version 1 is the original
   record (no version field, `rollback_blob[896]`), frozen as `kiln_cfg_swap_pending_v1_t` in `kiln_cfg_swap.c` with a
   static size assertion; it is recognised **by size**.
-- Load converts a v1 record (CRC checked against the frozen v1 layout; a bad v1 CRC stays bad after conversion and
-  still latches UNREADABLE). A v1 "none" record is rewritten in the current layout at boot (best effort; a failed
+- Load converts a v1 record **in place in the caller's buffer, with no allocation** (an out-of-memory must never become
+  a spurious UNREADABLE alarm): only `rollback_pico` moves (offset 916 -> 1172) and the widened blob tail is zeroed. The CRC
+  is checked against the frozen v1 layout; a bad v1 CRC stays bad after conversion and still latches UNREADABLE. A v1 "none" record is rewritten in the current layout at boot (best effort; a failed
   rewrite converts again next boot). A v1 pending record is converted in memory and rewritten by the normal marker flow.
 - A record of the current size with an unknown `rec_version`, or any other size, is unreadable (alarm), as before.
 - **The next time `ZONES_CONFIG_BLOB_MAX_SIZE` grows** (or `kiln_pkg_safety_t` changes): freeze the then-current struct
   as `_v2_t`, add a size case to `load_pending_ex()`, bump `KILN_CFG_SWAP_REC_VERSION`, extend
   `test_kiln_cfg_swap.c`'s legacy-record tests with that layout. Tests today: v1 pending record with a real rollback
-  blob, v1 none record, v1 bad CRC, unknown version, garbage size.
+  blob, v1 none record, v1 bad CRC, unknown version, garbage size, an independent v1 fixture built from explicit
+  byte offsets with a reference CRC (loads with allocation failing), and v1 PICO_DONE / ESP_DONE records taken through
+  boot recovery with a real v28 blob and a length-checking import.
+- `rollback_blob_len` is the REAL exported length (`zones_config_blob_size()`, 968 at v29), never the 1152 buffer
+  capacity: the rollback re-import goes through `zones_config_json_decode_blob()`, which requires length == the blob
+  version's own size. A converted v1 record keeps its 896-byte v28 rollback blob; it re-imports (migrates) like any older blob.
+- A swap target slot or a rollback blob may hold ANY readable older zones version (saved before an update). The swap
+  readback and the boot ESP_DONE recovery compare through `zones_config_blob_normalize_for_compare()`, which decodes
+  (migrates), normalises and restamps to the current size and returns the new length, so an older saved kiln applies
+  and a converted v1 ESP_DONE record is judged matching, not diverged.
 - Downgrade: older firmware (record size 1688 B) reading a newer, larger record sees a size mismatch and latches
   UNREADABLE until a kiln config is applied again (the apply rewrites the record in the old layout). Old firmware
   cannot be taught otherwise; this exposure is the same accepted rollback exposure every non-governed store has.

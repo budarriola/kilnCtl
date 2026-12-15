@@ -1840,9 +1840,11 @@ size_t zones_config_blob_size(void);
  * zones_config_blob_size(). */
 bool zones_config_export_blob(void *out, size_t out_cap);
 
-/* OT-01: normalise a full-size current-version blob in place the way import does (J7 tc link -> CUSTOM) so it can be
- * memcmp'd against zones_config_export_blob() after an import. No-op otherwise. */
-void zones_config_blob_normalize_for_compare(void *blob, size_t len);
+/* OT-01: normalise a saved blob in place the way import does (decode/migrate any readable version, J7 tc link ->
+ * CUSTOM, version and CRC restamped) so it can be memcmp'd against zones_config_export_blob() after an import. `cap`
+ * must be >= zones_config_blob_size() (the blob is rewritten at that size). Returns the new length; a blob that does
+ * not decode (or a too-small cap) is left untouched and `len` is returned. */
+size_t zones_config_blob_normalize_for_compare(void *blob, size_t len, size_t cap);
 
 /* Validates and, only if the WHOLE blob is valid, applies `blob` (len bytes)
  * as the new live zones config -- kiln_cfg_store.c's "apply this saved kiln
@@ -1957,6 +1959,12 @@ bool zones_config_export_canonical_pre_v27(const void *cfg, uint8_t *out, size_t
 bool zones_config_export_canonical_pre_v28(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
 /* Same, in the pre-v29 canonical form (no loss model per zone). Verification only. */
 bool zones_config_export_canonical_pre_v29(const void *cfg, uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* The canonical form older firmware hashed this config in (see the definition for the form numbering): `decoded` =
+ * zones_config_json_decode_blob() of `raw_blob`, whose byte 0 is the writing version. form 0 first, form 1 only for
+ * v26 blobs. False when no such form exists (v29+, form >= 2) or on out-of-memory. */
+bool zones_config_export_canonical_older_firmware(const void *decoded, const void *raw_blob, size_t raw_len,
+                                                  unsigned form, uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Inverse of the above. `out` is memset(0) FIRST, unconditionally, before any
  * field is written -- H1's "zero-fill on reconstruction" requirement, so a

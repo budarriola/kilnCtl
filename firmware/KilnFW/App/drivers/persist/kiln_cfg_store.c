@@ -1190,9 +1190,11 @@ static void rehash_slot_in_ram(kiln_cfg_entry_t *e)
     uint8_t *canonical = persist_scratch_alloc(ZONES_CONFIG_BLOB_MAX_SIZE);
     size_t canonical_len = 0;
     uint32_t hash = 0;
-    if (cfg && canonical && e->blob_len <= sizeof(*cfg)) {
-        memset(cfg, 0, sizeof(*cfg));
-        memcpy(cfg, e->blob, e->blob_len);
+    const char *why = "";
+    /* The stored blob may be ANY readable version (a kiln saved before an update): decode (migrate) it, never
+     * memcpy its raw bytes over the current struct (every field after the first changed offset would be wrong). */
+    if (cfg && canonical &&
+        zones_config_json_decode_blob(e->blob, e->blob_len, cfg, &why) == ZONES_DECODE_OK) {
         if (zones_config_export_canonical(cfg, canonical, ZONES_CONFIG_BLOB_MAX_SIZE, &canonical_len) &&
             kiln_package_compute_hash(e->pkg_schema, canonical, (uint16_t)canonical_len, &e->pico, &hash) &&
             hash != 0) {
@@ -1947,15 +1949,15 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
             if (!cand) {
                 return set_reason(reason_out, reason_cap, "out of memory");
             }
-            memset(cand, 0, sizeof(*cand));
-            size_t copy_len = s_store.entries[idx].blob_len;
-            if (copy_len > sizeof(*cand)) {
-                copy_len = sizeof(*cand);
-            }
-            memcpy(cand, s_store.entries[idx].blob, copy_len);
+            /* Decode (migrate) the stored blob: it may be an older version whose zones sit at other offsets. An
+             * undecodable blob has no zones to check here; zones_config_import_blob() below refuses it. */
+            const char *decode_why = "";
+            const bool decoded = zones_config_json_decode_blob(s_store.entries[idx].blob,
+                                                               s_store.entries[idx].blob_len, cand,
+                                                               &decode_why) == ZONES_DECODE_OK;
 
             float max_zone_temp_c = 0.0f;
-            for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+            for (uint8_t z = 0; decoded && z < MAX31856_CHANNEL_COUNT; z++) {
                 const zone_cfg_t *zc = &cand->zones[z];
                 if (zc->thermo_mask != 0 && zc->max_temp_c > max_zone_temp_c) {
                     max_zone_temp_c = zc->max_temp_c;
@@ -2518,19 +2520,18 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
         IMPORT_REFUSE("package's ESP configuration section is larger than this firmware's own "
                       "configuration -- likely from an incompatible build");
     }
-    memset(&s->cand, 0, sizeof(s->cand));
-    memcpy(&s->cand, s->esp_blob, esp_blob_len);
-    if (s->cand.version < ZONES_CFG_VERSION) {
-        /* C1 review fix: padding of an older blob where model_source/tc_sheath_tau_s now live is not a
-         * setting; zero it before validation (a stray byte must not be refused as out of range). The
-         * canonical form ignores it too, so the stored raw blob and this candidate hash identically. */
-        for (size_t zi = 0; zi < sizeof(s->cand.zones) / sizeof(s->cand.zones[0]); zi++) {
-            if (s->cand.version < 28) {
-                s->cand.zones[zi].model_source = 0;
-            }
-            if (s->cand.version < 27) {
-                s->cand.zones[zi].tc_sheath_tau_s = 0;
-            }
+    /* The package's ESP half may be ANY readable zones version (packages exported before an update): decode
+     * (migrate) it into the current struct -- never memcpy raw old bytes over it, whose fields sit at other
+     * offsets. src_version is the version the package's own firmware wrote; it picks the legacy hash form below. */
+    const uint8_t src_version = (esp_blob_len > 0) ? s->esp_blob[0] : 0;
+    {
+        const char *decode_why = "";
+        const zones_decode_result_t dr = zones_config_json_decode_blob(s->esp_blob, esp_blob_len, &s->cand, &decode_why);
+        if (dr != ZONES_DECODE_OK) {
+            char msg[200];
+            snprintf(msg, sizeof(msg), "package's kiln configuration could not be read: %s",
+                     decode_why ? decode_why : "unspecified");
+            IMPORT_REFUSE(msg);
         }
     }
     const char *val_err = NULL;
@@ -2581,47 +2582,23 @@ static bool validate_package_json_common(const char *json, kiln_cfg_import_scrat
     if (!kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)canonical_len, &s->pico, &recomputed)) {
         IMPORT_REFUSE("internal error: hash computation failed");
     }
-    if (recomputed != declared_hash && s->cand.version < 29) {
+    if (recomputed != declared_hash && src_version < 29) {
         /* BW-06 follow-up: a package exported before zones v27 hashed the canonical form without
-         * tc_sheath_tau_s, and before v28 without model_source. Verify against that form, then
-         * re-hash in the current form. The padding bytes those fields now occupy are not settings in an
-         * older package: they were zeroed before validation, and the canonical form is version-keyed, so
-         * import, store, boot rehash and export all hash the same bytes.
-         *
-         * A v26 slot has THREE possible historical forms: pre-v27 (no tau, no model_source), and the
-         * pre-C1 v27 firmware's own form (boot rehash and export of ANY slot used the v27 canonical form:
-         * the raw tc_sheath_tau_s padding bytes included, no model_source). The third is computed from the
-         * RAW package bytes, because s->cand has had that padding zeroed above. */
+         * tc_sheath_tau_s, before v28 without model_source, and before v29 (C3) without the loss model. Verify
+         * against the form of the version that wrote it, then re-hash in the current form. The candidate is the
+         * DECODED (migrated) config, so import, store, boot rehash and export all hash the same bytes. */
         size_t legacy_len = 0;
         uint32_t legacy = 0;
-        const bool pre27 = s->cand.version < 27;
         bool matched = false;
-        /* v29 (C3): a v28 package's canonical form is the current one minus the loss model; v27 is
-         * minus model_source too; v26 and older also minus tc_sheath_tau_s. */
-        const bool ok_legacy =
-            pre27 ? zones_config_export_canonical_pre_v27(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
-            : (s->cand.version < 28)
-                ? zones_config_export_canonical_pre_v28(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len)
-                : zones_config_export_canonical_pre_v29(&s->cand, s->canonical, sizeof(s->canonical), &legacy_len);
-        if (ok_legacy &&
-            kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
-            legacy == declared_hash) {
-            matched = true;
-        }
-        if (!matched && pre27) {
-            zones_cfg_t *raw = persist_scratch_alloc(sizeof(*raw));
-            if (!raw) {
-                IMPORT_REFUSE("out of memory verifying the package hash -- retry");
-            }
-            {
-                memset(raw, 0, sizeof(*raw));
-                memcpy(raw, s->esp_blob, esp_blob_len);
-                if (zones_config_export_canonical_pre_v28(raw, s->canonical, sizeof(s->canonical), &legacy_len) &&
-                    kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
-                    legacy == declared_hash) {
-                    matched = true;
-                }
-                free(raw);
+        /* Forms older firmware hashed this config in, picked by the version that WROTE the package (src_version, byte 0
+         * of the raw blob), built from the decoded candidate: v28 = current minus the loss model; v27 also minus
+         * model_source; v26 and older also minus tc_sheath_tau_s; and for v26 the pre-C1 form with raw tau padding. */
+        for (unsigned form = 0; form < 2 && !matched; form++) {
+            if (zones_config_export_canonical_older_firmware(&s->cand, s->esp_blob, esp_blob_len, form, s->canonical,
+                                                             sizeof(s->canonical), &legacy_len) &&
+                kiln_package_compute_hash(pkg_schema, s->canonical, (uint16_t)legacy_len, &s->pico, &legacy) &&
+                legacy == declared_hash) {
+                matched = true;
             }
         }
         if (matched) {
