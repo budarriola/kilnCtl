@@ -33,21 +33,33 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
 bool uart_bridge_ext_is_on_flash_worker(void);
 
 /* keep_at_lock: E3h hand-over keeps the autotune board lock set (halt proper clears it). */
-void exec_halt_impl(bool keep_at_lock)
+bool exec_halt_impl(bool keep_at_lock)
 {
     /* See profile_executor_run()'s guard comment above -- s_exec.lock is
      * NULL until profile_executor_start() runs. */
     if (s_exec.lock == NULL) {
         ESP_LOGW(PE_TAG, "profile_executor_halt() called before profile_executor_start() -- refused");
-        return;
+        return false;
     }
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (keep_at_lock) {
+        /* E3h hand-over: decided under THIS lock hold (no gap for a trip to land in). Never clears a fault or latch:
+         * refused, nothing changed, unless an autotune run is active, no run-level fault source is asserted and the
+         * state is RUNNING or DONE (IDLE, the hand-over gap, is a no-op success). */
+        bool active = s_exec.at_run && s_exec.at_board_lock;
+        bool state_ok = s_exec.state == PROFILE_EXEC_IDLE || s_exec.state == PROFILE_EXEC_RUNNING ||
+                        s_exec.state == PROFILE_EXEC_DONE;
+        if (!active || !state_ok || s_exec.global_fault_source != 0) {
+            xSemaphoreGive(s_exec.lock);
+            return false;
+        }
+    }
     if (s_exec.at_run) {
         s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
     }
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
-        return;
+        return true;
     }
     force_all_relays_off();
     /* Spare-relay WP-3: every aux OFF, before the claims below are released
@@ -101,7 +113,9 @@ void exec_halt_impl(bool keep_at_lock)
     bool fs_need_persist = false;
     profile_firing_run_record_t fs_rec;
     fs_need_persist = firing_stats_maybe_finalize(&fs_rec);
-    clear_this_runs_faults();
+    if (!keep_at_lock) {
+        clear_this_runs_faults();
+    } /* hand-over: per-zone latches (per_zone_blocked, guard latch, faulted) survive for the engine's claim */
     /* Routed through the same helper every other terminal transition uses
      * (profile_executor_relay_io.c) rather than assigning s_exec.state
      * directly -- 2026-09-24 halt-clear follow-up. Before this, a halt
@@ -172,11 +186,12 @@ void exec_halt_impl(bool keep_at_lock)
                  esp_err_to_name(flush_err));
     }
     ESP_LOGI(PE_TAG, "profile executor halted");
+    return true;
 }
 
 void profile_executor_halt(void)
 {
-    exec_halt_impl(false);
+    (void)exec_halt_impl(false);
 }
 
 /* Job wrapper so profile_executor_halt() can be dispatched through

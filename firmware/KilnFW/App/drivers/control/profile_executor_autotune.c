@@ -97,6 +97,7 @@ bool profile_executor_at_hold_now(float t_c)
         s_exec.dwell_credit_applied_s = 0.0f;
         s_exec.dwell_credit_cap_s = 0.0f;
         s_exec.arrival_gate_seg = -1; /* the per-dwell arrival/stall windows restart */
+        arrival_finish_short_clear_all(&s_exec); /* a finish_short latch of the old segment must not carry into the hold */
         s_exec.segment_elapsed_s = 0;
         s_exec.segment_elapsed_rem_ms = 0;
         s_exec.at_end_hold_req = false;
@@ -181,16 +182,8 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
 bool profile_executor_at_stop_for_handover(void)
 {
     if (s_exec.lock == NULL) return false;
-    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    bool active = at_active_locked();
-    profile_exec_state_t st = s_exec.state;
-    xSemaphoreGive(s_exec.lock);
-    if (!active) return false;
-    /* IDLE (the hand-over gap): nothing to stop. DONE/RUNNING: the one halt body, board lock kept. FAULTED and PAUSED
-     * are refused: the halt body would clear a latched guard trip (clear_this_runs_faults); the engine aborts on those
-     * without halting. */
-    if (st == PROFILE_EXEC_IDLE) return true;
-    if (st != PROFILE_EXEC_RUNNING && st != PROFILE_EXEC_DONE) return false;
-    exec_halt_impl(true);
-    return true;
+    /* One lock hold inside exec_halt_impl(true): refused with nothing changed unless the autotune run is active, the
+     * state is RUNNING/DONE (IDLE = no-op true) and no run-level fault source is asserted. It never clears a fault
+     * or a per-zone latch; relays go off. */
+    return exec_halt_impl(true);
 }

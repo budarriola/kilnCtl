@@ -16,7 +16,7 @@ per_s=-1.0f, production's own "no stretch" sentinel -- so this check binds
 that corrected shape rather than papering over the original gap.
 
 SCOPE: only the ZONE_RAMP ramp sub-case of the gate is compared -- the
-`} else if (lock_ok || stretched_this_tick) { s_exec.segment_elapsed_s +=
+`} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) { s_exec.segment_elapsed_s +=
 ...; if (!s_exec.dwelling) { <ramp math> ... } }` fragment, stopping before
 the `s_exec.target_c = new_target;` assignment and everything after it
 (the dwelling-ENTRY transition: `if (s_exec.target_c == seg->target_c) {
@@ -32,7 +32,11 @@ so this check's extraction point stops before it, same discipline.
 WHAT IS COMPARED: both sides reduce to the same shape once these
 structurally-required differences are normalized away:
   - production's gate condition is `} else if (lock_ok || stretched_this_
-    tick) {` (an else-if attached to the io_blocking branch above it); the
+    tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {` (E3h added the
+    third term: the engine's end-of-hold request passes the gate under the ramp lock; it needs
+    `dwelling`, and the mirror models only the not-dwelling ramp case, so the term is out of
+    scope here and normalize_prod strips it; PROD_GATE_ANCHOR still pins the FULL condition so any
+    change to it fails the extraction) (an else-if attached to the io_blocking branch above it); the
     mirror is a free-standing function that inverts the same disjunct into
     an early return (`if (!lock_ok && !stretched_this_tick) { return; }`,
     De Morgan's negation of the same condition). Both sides are folded to
@@ -139,6 +143,10 @@ PROD_REACHED_IF_RE = re.compile(
 def normalize_prod(fragment: str) -> list:
     fragment = strip_comments(fragment)
     flat = re.sub(r"\s+", " ", fragment).strip()
+    # E3h: the gate's `|| (s_exec.at_end_hold_req && s_exec.dwelling)` term needs dwelling, and the mirror only
+    # models the not-dwelling ramp case, so it is out of scope. (The fragment starts after the gate, so this is
+    # a no-op today; it keeps the comparison correct if the extraction ever includes the condition.)
+    flat = flat.replace(" || (s_exec.at_end_hold_req && s_exec.dwelling)", "")
     # production's outer `if (!s_exec.dwelling) { float new_target; if (seg->
     # ramp_c_per_hr <= 0.0f) { new_target = seg->target_c; } else { ... } }`
     # wrapper has no mirror counterpart: the mirror is scoped to the ramp
@@ -179,7 +187,7 @@ def normalize_mirror(func_body: str) -> list:
         # Morgan's law) -- folded to the same GATE_OK token as production's
         # else-if so the comparison is over the disjunct, not the two
         # different control-flow shapes that carry it.
-        if line == "if (!lock_ok && !stretched_this_tick && !at_end_pass) {":
+        if line == "if (!lock_ok && !stretched_this_tick) {":
             line = "GATE_NOT_OK {"
         elif line.startswith("return;"):
             continue

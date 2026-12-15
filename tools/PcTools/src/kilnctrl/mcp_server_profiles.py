@@ -254,6 +254,11 @@ def profiles_delete(profile_id: int) -> str:
     return f"refused - could not delete #{profile_id}{detail}"
 
 
+def _dwell_remaining_text(v: int) -> str:
+    """0xFFFFFFFF is the open-ended autotune hold sentinel (unknown remaining)."""
+    return "--" if v >= 0xFFFFFFFF else f"{v}s"
+
+
 @_core._tool()
 def profiles_get_exec_status(host: Optional[str] = None) -> str:
     """Read the current (or last) run's state: which profile, which segment,
@@ -267,7 +272,7 @@ def profiles_get_exec_status(host: Optional[str] = None) -> str:
         f"state={st.state} profile=#{st.profile_id} {st.name!r} "
         f"segment={st.segment_index}/{st.segment_count} dwelling={st.dwelling} "
         f"target={st.target_c:.1f}C elapsed={st.segment_elapsed_s}s "
-        f"dwell_remaining={st.dwell_remaining_s}s ramp_lock={st.ramp_lock_held} "
+        f"dwell_remaining={_dwell_remaining_text(st.dwell_remaining_s)} ramp_lock={st.ramp_lock_held} "
         f"fault_guard={st.fault_guard}"
     ]
     for z in st.zones:

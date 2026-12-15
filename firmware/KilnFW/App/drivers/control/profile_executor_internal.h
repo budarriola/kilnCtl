@@ -1238,7 +1238,7 @@ typedef struct {
 #define AT_HOLD_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
 
 /* E3h: halt body shared with profile_executor_at_stop_for_handover() (keep_at_lock keeps the board lock set). */
-void exec_halt_impl(bool keep_at_lock);
+bool exec_halt_impl(bool keep_at_lock);
 
 /* E3g (L5): an autotune run persists nothing, so it leaves no run_state breadcrumb. */
 static inline void exec_run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)

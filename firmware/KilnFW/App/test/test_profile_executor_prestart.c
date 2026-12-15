@@ -15612,11 +15612,16 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
     monitor_only_one_tick(0, 25.0f);
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.ramp_lock_held && !s_exec.dwelling,
                "precondition: RUNNING, ramp lock held (zone 1 lags by more than 25 C), not dwelling");
+    s_exec.zones[1].finish_short = true; /* a latch of the old segment */
+    s_exec.zones[0].finish_short = true;
+    g_stub_approach_rate_cap_c_per_hr[1] = 30.0f; /* zone 1 follows its own rate-limited setpoint */
     TEST_CHECK(!profile_executor_at_hold_now(NAN), "non-finite t_c refused");
     TEST_CHECK(!profile_executor_at_hold_now(1301.0f), "t_c above the zones' max_temp_c refused");
     TEST_CHECK(s_exec.profile.segment_count == 2 && !s_exec.dwelling, "a refused hold_now changes nothing");
     TEST_CHECK(profile_executor_at_hold_now(345.0f), "hold_now accepted");
     TEST_CHECK(s_exec.target_c == 345.0f && s_exec.dwelling, "target and dwell are set at once, before any tick");
+    TEST_CHECK(!s_exec.zones[0].finish_short && !s_exec.zones[1].finish_short,
+               "a finish_short latch does not carry into the hold");
     TEST_CHECK(s_exec.profile.segment_count == 1 && s_exec.profile.zone_mask == 0x03, "one all-zone hold segment");
     const profile_segment_t *seg = &s_exec.profile.segments[0];
     TEST_CHECK(seg->target_c == 345.0f && seg->ramp_c_per_hr == 0.0f && seg->dwell_min >= 16u * 60u * 1000u &&
@@ -15629,8 +15634,11 @@ static void test_e3h_hold_now_and_end_hold_ticks(void)
     TEST_CHECK(s_exec.ramp_lock_held, "the lock is still held for the end_hold case");
     profile_exec_at_snapshot_t *snap = calloc(1, sizeof(*snap));
     TEST_CHECK(profile_executor_at_snapshot(snap) && snap->dwelling && snap->state == PROFILE_EXEC_RUNNING &&
-                   snap->zone[1].setpoint_c == 345.0f,
-               "snapshot: dwelling, state byte, per-zone commanded setpoint");
+                   snap->zone[0].setpoint_c == 345.0f,
+               "snapshot: dwelling, state byte, uncapped zone setpoint is the shared target");
+    TEST_CHECK(snap->zone[1].setpoint_c == s_exec.zones[1].effective_target_c && snap->zone[1].setpoint_c != s_exec.target_c,
+               "a zone with an approach cap reports its own commanded setpoint, not the shared target_c");
+    g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
     free(snap);
     TEST_CHECK(profile_executor_at_end_hold(), "end_hold accepted while dwelling");
     monitor_only_one_tick(2, 25.0f);
@@ -15688,6 +15696,37 @@ static void test_e3h_snapshot_delivered_not_commanded(void)
                "lock lag and fault state per zone");
     s_exec.zones[1].faulted = false;
     free(snap);
+    profile_executor_halt();
+}
+
+static void test_e3h_handover_keeps_per_zone_latches(void)
+{
+    TEST_SECTION("E3h: the hand-over never clears a per-zone trip (continue_on_zone_trip) or a run-level fault source");
+    e3h_tick_start();
+    g_continue_on_zone_trip = true;
+    monitor_only_one_tick(0, 25.0f);
+    s_exec.zones[1].guard_state.is_tripped = true;
+    s_exec.zones[1].guard_state.reason = THERMAL_GUARD_TRIP_HEATING_FAILED;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_HEATING_FAILED, "zone 1 guard 1") &&
+                   s_exec.state == PROFILE_EXEC_RUNNING,
+               "zone 1 trips, the run continues on zone 0");
+    TEST_CHECK(s_exec.zones[1].per_zone_blocked && s_exec.zones[1].faulted, "precondition: zone 1 blocked and faulted");
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "hand-over accepted (a blocked zone is not a refusal)");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && profile_executor_at_board_lock(), "IDLE, board lock kept");
+    TEST_CHECK(s_exec.zones[1].per_zone_blocked && s_exec.zones[1].guard_state.is_tripped && s_exec.zones[1].faulted,
+               "zone 1 is still per_zone_blocked with its guard latch and faulted flag set");
+    g_continue_on_zone_trip = false;
+    s_exec.zones[1].per_zone_blocked = false;
+    s_exec.zones[1].guard_state.is_tripped = false;
+    s_exec.zones[1].faulted = false;
+    profile_executor_halt();
+
+    e3h_tick_start();
+    s_exec.global_fault_source = 0x10u; /* a run-level fault source asserted while RUNNING */
+    TEST_CHECK(!profile_executor_at_stop_for_handover() && s_exec.state == PROFILE_EXEC_RUNNING &&
+                   s_exec.global_fault_source == 0x10u,
+               "RUNNING with a global fault source: refused, nothing changed");
+    s_exec.global_fault_source = 0;
     profile_executor_halt();
 }
 
@@ -15879,6 +15918,7 @@ static void run_test_e3g(void)
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
     test_e3h_snapshot_delivered_not_commanded();
     test_e3h_stop_for_handover();
+    test_e3h_handover_keeps_per_zone_latches();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();

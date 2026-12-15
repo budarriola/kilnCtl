@@ -574,8 +574,10 @@ bool profile_executor_at_end_hold(void);
 bool profile_executor_at_set_rate(float r_c_per_hr);
 /* Copies the state under the lock and clears the on-tick counters. */
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out);
-/* Relays off, no fault, executor IDLE; the board lock stays set so no other profile can start. Accepts RUNNING and DONE
- * (and IDLE in the hand-over gap, a no-op); refuses FAULTED and PAUSED so a latched guard trip is never cleared by it. */
+/* Relays off, executor IDLE; the board lock stays set so no other profile can start. The state check and the stop are
+ * one lock hold: accepted only for RUNNING or DONE (IDLE, the hand-over gap, is a no-op true) with no run-level fault
+ * source asserted; FAULTED, PAUSED or a global fault source refuse and change nothing. It NEVER clears a fault or a
+ * latch: per-zone trips (per_zone_blocked, the guard latch, faulted; continue_on_zone_trip) survive for the engine. */
 bool profile_executor_at_stop_for_handover(void);
 
 /* Stops whatever is running/paused/faulted, drops every active zone's

@@ -180,3 +180,11 @@ int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustai
     *out_arg = (int32_t)lroundf(prev_held_s);
     return EVENT_CODE_FIRING_RAMP_LAG_CLEARED;
 }
+
+/* E3h: an executor autotune run (profile_id 0xFF = PROFILE_EXEC_AT_PROFILE_ID) is not a firing: no STARTED/DONE/PAUSED/
+ * RESUMED events. FAULTED is still logged, it is the only persistent record of a guard trip and its fault_guard. */
+bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id)
+{
+    if (profile_id != 0xFFu) return true;
+    return firing_code == EVENT_CODE_FIRING_FAULTED;
+}

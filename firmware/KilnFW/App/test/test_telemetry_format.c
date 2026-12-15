@@ -394,6 +394,19 @@ static void test_lag_event_cleared_uses_remembered_prev_fields(void)
               "note[1] must be the REMEMBERED achieved rate (22), not the current-tick 0");
 }
 
+static void test_firing_event_allowed_for_autotune_run(void)
+{
+    TEST_SECTION("E3h: an autotune run (profile id 0xFF) logs no firing STARTED/DONE/PAUSED/RESUMED, but FAULTED is kept");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_STARTED, 0xFF), "STARTED suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_DONE, 0xFF), "DONE suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_PAUSED, 0xFF), "PAUSED suppressed");
+    TEST_CHECK(!telemetry_firing_event_allowed(EVENT_CODE_FIRING_RESUMED, 0xFF), "RESUMED suppressed");
+    TEST_CHECK(telemetry_firing_event_allowed(EVENT_CODE_FIRING_FAULTED, 0xFF), "FAULTED is still logged during an autotune run");
+    TEST_CHECK(telemetry_firing_event_allowed(EVENT_CODE_FIRING_STARTED, 0) &&
+                   telemetry_firing_event_allowed(EVENT_CODE_FIRING_DONE, 3),
+               "a normal firing logs everything");
+}
+
 int main(void)
 {
     test_firing_well_formed();
@@ -407,6 +420,7 @@ int main(void)
     test_lag_event_no_edge_returns_none();
     test_lag_event_started_uses_current_fields();
     test_lag_event_cleared_uses_remembered_prev_fields();
+    test_firing_event_allowed_for_autotune_run();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

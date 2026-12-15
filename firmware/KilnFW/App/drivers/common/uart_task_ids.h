@@ -1637,6 +1637,7 @@
  *   bytes(8+N1)..(11+N1)  = target_c, f32 LE
  *   bytes(12+N1)..(15+N1) = segment_elapsed_s, u32 LE
  *   bytes(16+N1)..(19+N1) = dwell_remaining_s, u32 LE
+ *                           0xFFFFFFFF = unknown (open-ended autotune hold); show "--"
  *   byte(20+N1)  = ramp_lock_held (0/1)
  *   byte(21+N1)  = ramp_lock_lagging_mask
  *   byte(22+N1)  = fault_guard (thermal_guard_trip_t; only meaningful when

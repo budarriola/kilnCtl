@@ -94,6 +94,8 @@ uint8_t telemetry_ramp_lag_encode_rate_byte(float rate_c_per_hr);
  * captured BEFORE that reset, by the caller's own per-zone tracking
  * (telemetry_log.c's lag_prev_* arrays), not read back out of this tick's
  * snapshot. */
+/* True when the firing transition event may be emitted for this profile id (see the definition). */
+bool telemetry_firing_event_allowed(int firing_code, uint8_t profile_id);
 int telemetry_ramp_lag_event_for_transition(bool prev_sustained, bool cur_sustained, float actual_c,
                                             float cur_commanded_rate, float cur_achieved_rate,
                                             float prev_held_s, float prev_commanded_rate,
