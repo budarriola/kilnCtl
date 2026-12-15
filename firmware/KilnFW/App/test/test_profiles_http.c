@@ -4332,9 +4332,14 @@ static void test_validate_trims_review_items(void)
         char serr[160] = "";
         sp.trim_seg = 2;
         TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_ok, serr, sizeof(serr)), serr[0] ? serr : "L5 save: valid trims save");
-        sp.trim_seg = 1; /* off the peak: dropped at start */
-        snprintf(sp.name, sizeof(sp.name), "OffPeak");
-        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: off-peak trim_seg saves");
+        /* WP5c F1: an off-peak trim_seg is now refused by the save itself; the zone-dependent drop that stays a
+         * warning is a trim that puts the peak within 10 C of the zone ceiling (1220 + 6.5 > 1225 - 10). */
+        sp.trim_seg = 1;
+        TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), "L5 save: off-peak trim_seg refused");
+        sp.trim_seg = 2;
+        g_stub_zone_max_temp_c[0] = 1225.0f;
+        snprintf(sp.name, sizeof(sp.name), "OverCeil");
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: over-ceiling trim saves");
         TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
     }
 }

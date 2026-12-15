@@ -8866,9 +8866,10 @@ static void test_export_import_roundtrips_profile_trims(void)
         g_profile_save_calls = 0;
         g_total_write_calls = 0;
         ok = test_backup_import_apply(bad_body, err, sizeof(err));
-        TEST_CHECK(!ok && g_profile_save_calls == 0 && g_total_write_calls == 0 && strncmp(err, "profile entry ", 14) == 0,
+        TEST_CHECK(!ok && g_profile_save_calls == 0 && g_total_write_calls == 0 &&
+                       (strncmp(err, "profile entry ", 14) == 0 || strstr(err, "malformed") != NULL), /* NaN: whole-document gate */
                    "invalid trim refused with the entry prefix, nothing written");
-        if (ok) printf("    accepted bad trim case %u\n", k);
+        if (ok) printf("    bad trim case %u: ok=%d err=%s writes=%d saves=%d\n", k, (int)ok, err, g_total_write_calls, g_profile_save_calls);
     }
 }
 
