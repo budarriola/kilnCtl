@@ -618,7 +618,13 @@ function Get-StoreStepModel {
         'itertune' { foreach ($x in [regex]::Matches($hdr, '#define\s+ITER_TUNE_STORE_VERSION_V(\d+)\s+\d+u?')) { $steps.Add([int]$x.Groups[1].Value + 1) } }
     }
     $uniq = @($steps | Sort-Object -Unique)
-    return @{ Version = [int]$m.Groups[1].Value; Steps = $uniq }
+    # Zones only: from-versions with a monolithic tail `case N:` in the migrate switch.
+    # A named step that later became a tail case (N-2 and older) is still covered by case N.
+    $tails = New-Object System.Collections.Generic.List[int]
+    if ($Store -eq 'zones') {
+        foreach ($x in [regex]::Matches($src, '(?m)^\s*case\s+(\d+)\s*:')) { $tails.Add([int]$x.Groups[1].Value) }
+    }
+    return @{ Version = [int]$m.Groups[1].Value; Steps = $uniq; TailFroms = @($tails | Sort-Object -Unique) }
 }
 
 function Test-NewStepPerBump {
@@ -650,6 +656,12 @@ function Test-NewStepPerBump {
     }
     foreach ($v in $expected) {
         $n = @($newSteps | Where-Object { $_ -eq $v }).Count
+        # Intermediate bump (not the head) whose named step was demoted to a tail case by a
+        # later bump: covered iff a tail `case v-1:` exists now and no named step for v exists
+        # in the baseline either (so it is not a stale/duplicate). The head always needs a step.
+        $tailCovered = ($n -eq 0 -and $v -lt $Current.Version -and
+            @($Current.TailFroms) -contains ($v - 1) -and @($Current.Steps) -notcontains $v)
+        if ($tailCovered) { continue }
         if ($n -ne 1) {
             $failures.Add("${StoreName}: version bump to v$v must add exactly one NEW step, found $n (D1: one new step per bump, vs baseline v$($Baseline.Version))")
         }
