@@ -2164,7 +2164,8 @@ try {
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`"" +
+            " `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`""
     Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
 
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
