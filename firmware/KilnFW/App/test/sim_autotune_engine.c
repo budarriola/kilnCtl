@@ -158,7 +158,7 @@ static const golden_step_t GOLDEN_STEP[] = {
      * it, and the run only ends at the 4 h backstop with settled=false. Pinned so a fix is a visible change. */
     {"small_tau15_b20", 0.25f, 2469.8015f, 807.492f, 129.301f, 14580, false, false},
 };
-#define GOLDEN_TOL_REL 0.005f
+#define GOLDEN_TOL_REL 0.0002f /* float-deterministic harness; tight enough that a fit-window or 63% target edit moves it */
 
 static void case_step_small(const golden_step_t *g)
 {
@@ -184,7 +184,7 @@ static void case_step_small(const golden_step_t *g)
     TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - k_plant) <= 0.02f * k_plant, "fit K within 2% of the plant's steady-state rise / duty");
     TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - g->k) <= GOLDEN_TOL_REL * g->k, "golden K");
     TEST_CHECK(fabsf(s_at.model.tau_s - g->tau_s) <= GOLDEN_TOL_REL * g->tau_s, "golden tau");
-    TEST_CHECK(fabsf(s_at.model.dead_time_s - g->l_s) <= GOLDEN_TOL_REL * g->l_s + 0.5f, "golden L");
+    TEST_CHECK(fabsf(s_at.model.dead_time_s - g->l_s) <= GOLDEN_TOL_REL * g->l_s + 0.05f, "golden L");
     TEST_CHECK(n == g->ticks, "golden run length");
     TEST_CHECK(s_at.model.settled == g->settled, "golden settled flag");
 }
