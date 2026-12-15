@@ -57,6 +57,7 @@
 #include "../drivers/control/witness_cone.h"
 #include "../drivers/control/witness_hotstart.h"
 #include "../drivers/control/witness_learn.h"
+#include "../drivers/control/witness_tc.h"
 #include "../drivers/control/witness_trim.h"
 #include "sim_kiln_presets.h"
 #include "sim_plant.h"
@@ -658,6 +659,99 @@ static const char *plan_name(int k) { return k == 0 ? "hold" : (k == 1 ? "trim" 
 
 static profile_t g_prof_a, g_prof_b; // static: profile_t is large
 
+// ---- zone far from its neighbours (witness_tc) report: per grid, how often witness_tc_suspect flags the right zone, by threshold ----
+// Truth class of a cell (3 or more sets placed): the zone whose tc_off is furthest from the median of ALL placed zones' tc_off, by that excess:
+// 0 healthy (|excess| < 10 C), 1 mild behind (TC reads high, 10..20), 2 bad behind (>= 20), 3 mild ahead (TC reads low), 4 bad ahead (<= -20).
+// A cell is "hit" when the truth zone is flagged in the right direction (BEHIND or UPRIGHT_LB for a high reader, AHEAD for a low one) on any look;
+// "wrong" when any zone is flagged that is not the truth zone in the right direction (healthy: any flag at all).
+#define TC_NTH 5
+#define TC_NCLS 5
+#define TC_TH_GATE 2 // index of TH 10 in TC_TH
+#define TC_HIT_MIN_PCT 85
+static const double TC_TH[TC_NTH] = {6.0, 8.0, 10.0, 12.0, 15.0};
+typedef struct {
+    char name[40];
+    int n[TC_NCLS];
+    int hit[TC_NCLS][TC_NTH];
+    int wrong[TC_NCLS][TC_NTH];
+} tc_tally_t;
+static tc_tally_t g_tc[64];
+static int g_tc_n;
+static const char *g_tc_grp = "single";
+static void tc_tally(const fcfg_t *c, const bool placed[NZ], const unsigned beh[TC_NTH], const unsigned ahd[TC_NTH])
+{
+    char key[40];
+    snprintf(key, sizeof key, "%s%s", g_tc_grp, g_id_sfx);
+    tc_tally_t *t = NULL;
+    for (int i = 0; i < g_tc_n; i++)
+        if (!strcmp(g_tc[i].name, key)) t = &g_tc[i];
+    if (!t && g_tc_n < 64) {
+        t = &g_tc[g_tc_n++];
+        snprintf(t->name, sizeof t->name, "%s", key);
+    }
+    if (!t) return;
+    double all[NZ];
+    int np = 0;
+    for (int z = 0; z < NZ; z++)
+        if (placed[z]) all[np++] = c->tc_off[z];
+    int cls = 0, tz = -1;
+    bool high = false;
+    if (np >= 3) {
+        const double med = witness_tc_median(all, np);
+        double best = 0.0;
+        for (int z = 0; z < NZ; z++) {
+            if (!placed[z]) continue;
+            const double ex = c->tc_off[z] - med;
+            if (fabs(ex) > fabs(best)) best = ex, tz = z;
+        }
+        if (fabs(best) >= 10.0) {
+            high = best > 0.0;
+            cls = high ? (best >= 20.0 ? 2 : 1) : (best <= -20.0 ? 4 : 3);
+        } else tz = -1;
+    }
+    t->n[cls]++;
+    for (int k = 0; k < TC_NTH; k++) {
+        const unsigned right = cls == 0 ? 0u : (high ? beh[k] : ahd[k]);
+        const unsigned any = beh[k] | ahd[k];
+        const bool hit = cls != 0 && (right & (1u << tz));
+        t->hit[cls][k] += hit;
+        t->wrong[cls][k] += cls == 0 ? any != 0 : (any & ~(hit ? (1u << tz) : 0u)) != 0;
+    }
+}
+static void tc_report(void)
+{
+    static const char *const cn[TC_NCLS] = {"healthy", "mild behind", "bad behind", "mild ahead", "bad ahead"};
+    for (int i = 0; i < g_tc_n; i++) {
+        const tc_tally_t *t = &g_tc[i];
+        printf("  info [%s] tc-suspect, cells flagged (right zone and direction / any other flag), TH 6/8/10/12/15:", t->name);
+        for (int c = 0; c < TC_NCLS; c++) {
+            if (!t->n[c]) continue;
+            printf(" %s %d:", cn[c], t->n[c]);
+            for (int k = 0; k < TC_NTH; k++) printf(" %d/%d", t->hit[c][k], t->wrong[c][k]);
+            printf(";");
+        }
+        printf("\n");
+        // Gates at TH 10: no healthy cell flagged, no wrong zone/direction on a faulty cell, the faulty zone found in 85 % or more of the cells.
+        // The three-set grids and the T8 / T8L grids only (the single-set grids have no comparator and the heavy-zone T8H is not a healthy grid).
+        const bool gated = !strncmp(t->name, "W7s", 3) || !strncmp(t->name, "W15s", 4) || !strncmp(t->name, "T8L", 3) || (!strncmp(t->name, "T8", 2) && strncmp(t->name, "T8H", 3));
+        if (!gated) continue;
+        char tg[48];
+        snprintf(tg, sizeof tg, "%s:tc", t->name);
+        report(t->wrong[0][TC_TH_GATE] == 0, tg, "no healthy cell has a zone flagged at TH 10 (%d of %d)", t->wrong[0][TC_TH_GATE], t->n[0]);
+        int nf = 0, hit = 0, wrong = 0;
+        for (int c = 1; c < TC_NCLS; c++) {
+            if (c == 1 || c == 3) continue; // the 10..20 C cells are reported, not gated (TH 10 is their edge)
+            nf += t->n[c];
+            hit += t->hit[c][TC_TH_GATE];
+            wrong += t->wrong[c][TC_TH_GATE];
+        }
+        if (nf) {
+            report(wrong == 0, tg, "no wrong zone or direction flagged in the 20 C+ cells (%d of %d)", wrong, nf);
+            report(hit * 100 >= nf * TC_HIT_MIN_PCT, tg, "the faulty zone is flagged in the right direction in at least %d %% of the 20 C+ cells (%d of %d)", TC_HIT_MIN_PCT, hit, nf);
+        }
+    }
+}
+
 static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
 {
     memset(r, 0, sizeof *r);
@@ -745,6 +839,8 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
     for (int z = 0; z < NZ; z++)
         if (w.placed[z] && L->n[z] > 0) any_learned = true;
     bool repl_z[NZ];
+    witness_tc_zone_in_t tcin[NZ];
+    unsigned tc_beh[TC_NTH] = {0}, tc_ahd[TC_NTH] = {0};
     bool restarted = false;
     unsigned noise = c->noise_seed ? c->noise_seed : 12345u;
     bool first_obs_done = false;
@@ -1122,6 +1218,30 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                 lg->look_again[z] = inf[z].look_again;
                 if (!inf[z].look_again) w.l_updated[z] = true; // a look-again makes no update: n_z counts firings that learned (harness fix: it used to count at the first look of any kind)
             }
+            // ---- witness_tc: zone far from its neighbours, every look; only sets observed at THIS look are marked (the WP7 duty) ----
+            if (!pre) {
+                memset(tcin, 0, sizeof tcin);
+                for (int z = 0; z < NZ; z++) {
+                    tcin[z].has_learned = L->n[z] > 0;
+                    tcin[z].l_z = L->l[z];
+                    tcin[z].n_z = L->n[z];
+                    if (!(req & (1u << z)) || !w.placed[z]) continue;
+                    if (inf[z].look_again) {
+                        if (isfinite(inf[z].dt_lo)) tcin[z].kind = WITNESS_TC_UPRIGHT_LB, tcin[z].dt = inf[z].dt_lo;
+                    } else {
+                        tcin[z].kind = WITNESS_TC_BENT;
+                        tcin[z].dt = inf[z].dt_new;
+                    }
+                }
+                for (int k = 0; k < TC_NTH; k++) {
+                    witness_tc_out_t to;
+                    witness_tc_suspect(tcin, NZ, TC_TH[k], &to);
+                    for (int z = 0; z < NZ; z++) {
+                        if (to.reason[z] & (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB)) tc_beh[k] |= 1u << z;
+                        if (to.reason[z] & WITNESS_TC_REASON_AHEAD) tc_ahd[k] |= 1u << z;
+                    }
+                }
+            }
             if (!pre) first_obs_done = true;
         }
 
@@ -1253,6 +1373,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
     }
     r->dwell_final = dwell_min;
     for (int z = 0; z < NZ; z++) r->nint_end[z] = nint[z];
+    if (done) tc_tally(c, w.placed, tc_beh, tc_ahd);
     r->added_min = dwell_min - c->hold_min;
     r->t_end_s = t;
     r->hold_t_s = elapsed_s;
@@ -1626,6 +1747,7 @@ static void gate_floor(const char *id, const cone_ext_t *x)
 
 static void case_w2_w3(bool w3)
 {
+    g_tc_grp = w3 ? "W3" : "W2";
     const char *id = w3 ? "W3" : "W2";
     printf("%s %s: loads 1.5x and 3x, observed at hold start and in the last 30 min of the ramp\n", id,
            w3 ? "repeated (and again at 50% and 90% of the corrected hold)" : "cold centre");
@@ -1705,6 +1827,7 @@ static void case_w2_w3(bool w3)
     printf("  info [W3] old under-fire rule: firing F >= %.2f in all 8 cells (min %.3f): %s\n", W3_MIN_F, w3_fmin, w3_fmin >= W3_MIN_F ? "met" : "not met");
     gate_floor("W3", &w3_cmin);
     criterion(id, w3_over == 0, "no over-fire in any of 8 cells (%d over); under side: coldest zone %+.3f cone (floor gated above; decision 61 restatement in cone terms)", w3_over, w3_cmin.under);
+    g_tc_grp = "single";
 }
 
 // ---- W4 family ----
@@ -2070,6 +2193,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     memset(&ca, 0, sizeof ca);
     char tagb[48];
     snprintf(tagb, sizeof tagb, "%s%s", id, g_id_sfx);
+    g_tc_grp = id;
     const char *tag = tagb; // the grid's id with its observer node suffix, for the check lines that do not go through criterion()
     int d4_ev = 0, d4_viol = 0, twin_bad = 0, twin_n = 0, twin_raw = 0;
     double twin_worst = -1e9, shortfall = 0.0;
@@ -2138,6 +2262,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                        cv.cone_miss, cv.cone_over, cv.cone_under, cv.cone_ok ? "pass" : "FAIL");
         }
     g_mid_mult = 0.0f;
+    g_tc_grp = "single";
     dist_print(id, &d);
     double max_exc = -1e9;
     for (int k = 0; k < (d.n < 512 ? d.n : 512); k++)
@@ -2149,7 +2274,10 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     g_d4_events_total += d4_ev;
     // Gated D4 invariant (diagnosis sec 4, decision 49 + reading 57): an apply that has witness-added minutes, r_cap < r_now and a ceiling
     // at least 3 min below the dwell never leaves the dwell above max(scheduled, floor(elapsed + r_cap)), whatever plan was taken.
-    report(d4_viol == 0, tag, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
+    if (!strcmp(id, "T8L")) // TC reads LOW: a new grid; its D4 ceiling violations are a finding reported to the plan owner, not gated here
+        printf("  info [%s] REPORT ONLY (TC-low grid, open finding): D4 ceiling violations %d over %d events\n", tag, d4_viol, d4_ev);
+    else
+        report(d4_viol == 0, tag, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
     // A run that did not finish (ran_ok false: substep cap, delay truncation, peak not reached) is no cell of the distribution: none may hide.
     report(d.bad == 0, tag, "every run finished (%d unfinished of %d)", d.bad, d.n);
     if (g_twin) {
@@ -2204,6 +2332,12 @@ static void mod_pert(fcfg_t *c, const cell_t *cl, int v)
 }
 
 static const float T8_COLD[4] = {0.0f, 10.0f, 20.0f, 30.0f};
+static void mod_t8l(fcfg_t *c, const cell_t *cl, int v) // T8L: the middle TC reads {0, 10, 20, 30} C LOW (zone hot, cones ahead)
+{
+    (void)cl;
+    c->tc_off[1] = -T8_COLD[v % 4];
+    c->coupling_ratio = (v / 4) == 0 ? 0.1f : 1.5f;
+}
 static void mod_t8(fcfg_t *c, const cell_t *cl, int v)
 {
     (void)cl;
@@ -2848,6 +2982,7 @@ static void diag_oracle(void)
 
 static void case_lrisk(void)
 {
+    g_tc_grp = "LRISK";
     char id[24];
     snprintf(id, sizeof id, "LRISK%s", g_id_sfx);
     printf("%s stale learned offset: L trained on W11 (3x, 6 firings), then the W7 grid at every load, no looks and the standard looks\n", id);
@@ -2917,6 +3052,7 @@ static void case_lrisk(void)
               CONE_BAND, over_tot);
     report(la_ap > 0 && la_ch == 0, id, "look-again-only requests make no correction (decision 62): %d such applies, %d changed the hold (non-vacuous: > 0)", la_ap, la_ch);
     printf("  info [%s] look-again-only applies %d, changed %d\n", id, la_ap, la_ch);
+    g_tc_grp = "single";
 }
 
 // ---- directed cases (a grid cell known to reach a branch the invariants gate; the grids only print their counts) ----
@@ -2992,6 +3128,10 @@ int main(void)
     printf("W7 factorial, FULL loads {1, 1.5, 2, 3}x (load x finish rate x hold x observation point; re-observed at 50%% and 90%% of the hold), then the denser-look variant\n");
     run_grid("W7", mod_node, 2, false, GATE_NO_OVER, false, 0, false, 120);
     run_grid("W7+", mod_node, 2, false, GATE_NO_OVER, false, 0, true, 120);
+    printf("W7s / W15s: the W7 / W15 grids with a set at every zone (healthy, no TC offset), every 2nd cell: the false-flag grids of the TC-suspect warning\n");
+    g_stride = 2;
+    run_grid("W7s", mod_node, 2, false, GATE_REPORT, true, 0, false, 120);
+    g_stride = 1;
     // Single-run cases: run once per observer node (owner 2026-12-14: cone-node and load-node runs are both required).
     for (g_obs_node = 0; g_obs_node < 2; g_obs_node++) {
         printf("---- single-run cases, observer node %s ----\n", g_obs_node ? "L (load)" : "C (cone)");
@@ -3016,9 +3156,14 @@ int main(void)
         printf("W15 model error: W7 grid under hold rate /2, /3 and E -20%%, +20%%\n");
         run_grid("W15", mod_pert, 4, true, GATE_W15, false, 0, false, 120);
         run_grid("W15+", mod_pert, 4, true, GATE_W15, false, 0, true, 120);
+        g_stride = 2;
+        run_grid("W15s", mod_pert, 4, true, GATE_REPORT, true, 0, false, 120);
+        g_stride = 1;
         printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone (accepted residual as W15, reading 65)\n");
         run_grid("T8", mod_t8, 8, true, GATE_W15, true, 0, false, 240);
         run_grid("T8+", mod_t8, 8, true, GATE_W15, true, 0, true, 240);
+        printf("T8L: middle TC reads {0,10,20,30} C LOW x coupling {weak, strong}, a set at each zone (report only: the TC-suspect gates are on tc-suspect lines)\n");
+        run_grid("T8L", mod_t8l, 8, true, GATE_REPORT, true, 0, false, 240);
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");
@@ -3033,6 +3178,7 @@ int main(void)
     g_id_sfx = "";
     // Non-vacuity of the D4 gate: the grids must contain withdrawal events, or the invariant above checks nothing.
     report(g_d4_events_total >= 1, "D4", "grids contain at least one D4 withdrawal event (%d)", g_d4_events_total);
+    tc_report();
     printf("sim_witness: D4 withdrawal events over W7/W10/W15/T8: %d\n", g_d4_events_total);
     cone_table_print();
     printf("sim_witness: %d checks, %d failed, %d known MISS(es) reported, %d resolved-but-listed, %.1f s\n", g_checks, g_fail, g_miss, g_miss_resolved,

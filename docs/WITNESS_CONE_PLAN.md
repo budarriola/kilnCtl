@@ -722,6 +722,40 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
 
 ---
 
+### 7.2 "Zone far from its neighbours: check its thermocouple" (witness_tc)
+
+A zone whose thermocouple reads high (Type K ageing, a sheath) shows cones far BEHIND its neighbours (under-fired); one that reads low shows them AHEAD (over-fired). The witness cannot fix either within a firing (T8 grid) and learning the offset into control was measured harmful, so the answer is a warning, in both directions, never a correction. No schedule change. Pure function `witness_tc_suspect()` in `witness_tc.c/.h` (tests `test_witness_tc.c`).
+
+**No sentence from the server (sec 6).** The function and WP7 emit data only: `tc_suspect: [{zone, excess_c, reason}]` with `reason` one of `behind`, `ahead`, `behind_at_least` (all-Upright lower bound), `learned_behind`, `learned_ahead`, and `zones_differ_c` when only two zones bend. The page builds the sentence with the selected C/F unit (`kcUnit` delta, never a Celsius number in a string from the firmware): "Zone N cones are far behind its neighbours (about X): check its thermocouple. Cones may be under-fired." / "... far ahead ...: ... Cones may be over-fired." / "at least X" for `behind_at_least`.
+
+Input per zone, THIS look only (WP7 marks a set only when it was observed at this apply; a zone not observed at this apply is `NONE`, however it answered earlier): `BENT` with `dt = dt_new` (the offset in use, the midpoint), or `UPRIGHT_LB` (look_again) with `dt = dt_lo` (finite). An IMPLAUSIBLE (> 50 C, 400) result is not dropped: WP7 passes its finite interval end (or `dt_new`) the same way so a thermocouple 50 C or more off still warns (unit test). Rules, zone z flagged when any of:
+1. **Behind / ahead:** with at least THREE bending zones, z's offset is >= TH above (BEHIND) or >= TH below (AHEAD) the median of ALL bending zones, z included. (Excluding z made two healthy zones the "odd ones" when a third read low: a median of the other two is their mean.) With exactly two bending zones no zone can be named: `zones_differ` and `differ_c` are set when they differ by >= TH.
+2. **All-Upright (behind, a lower bound):** needs at least two bending zones; z's `dt_lo` is >= TH/2 above the LARGEST bending offset (the floor keeps the excess > 0; the maximum, not the median, keeps a lone low-reading bending zone from flagging its healthy Upright neighbours).
+3. **Learned:** `L_z` is >= TH above or below the median of all zones' `L` (zones with n >= 1, at least three of them) and `n_z >= 2`. A heavy (slow) zone looks "behind" in every firing, so once learned it raises this warning every firing; that is true (its cones are behind) but the cause is not the thermocouple.
+
+`WITNESS_TC_SUSPECT_TH_C = 10`. Gates (`sim_witness`, TH 10): no healthy cell flags any zone (W7s, W15s, the T8 / T8L 0 C cells), no wrong zone or direction in the 20 C+ T8 / T8L cells, and the faulty zone found in >= 85 % of them.
+
+Measured (`sim_witness`, one "tc-suspect" line per grid; cells where the faulty zone was flagged in the right direction on any look, THIS-look marking; truth zone = furthest from the median of all placed TCs; wrong = any other flag), TH 6 / 8 / 10 / 12 / 15:
+
+| Grid, cells | Faulty zone flagged | Any wrong flag |
+|---|---|---|
+| T8, T8+ @C, TC high 20/30 C (120 each) | 112 / 112 / 112 / 112 / 112 | 0 |
+| T8 @L (120) | 108 / 108 / 106 / 106 / 104 | 0 |
+| T8+ @L (120) | 108 / 108 / 108 / 108 / 104 | 0 |
+| T8L @C, TC LOW 20/30 C (120) | 112 / 112 / 112 / 110 / 110 | 0 |
+| T8L @L (120) | 108 / 108 / 108 / 108 / 106 | 2 at TH 6, else 0 |
+| T8 @C / @L, 10 C cells (60), high | 56 / 46 / 40 / 19 / 6 and 53 / 44 / 35 / 22 / 10 | 0 |
+| T8L @C / @L, 10 C cells (60), low | 56 / 56 / 48 / 20 / 6 and 56 / 46 / 40 / 17 / 2 | 0 to 1 |
+| healthy: T8 / T8L 0 C cells (60 each), W7s, W15s (three sets, 60 each, both nodes) | 0 | 1 cell at TH 6 (@L, T8 / T8+ / T8L), else 0 |
+| W7, W7+, W15, W15+, W2, W3, LRISK, W10 (one set: no comparator) | 0 | 0 |
+| T8H heavy middle zone, no TC offset (360), report only | 0 | 41 / 19 / 14 / 8 / 0 |
+
+At TH 10 the faulty zone is found in 93 % of the cone-node cells and 88 to 90 % of the load-node cells, in both directions, and no healthy cell is flagged on the gated grids. The misses are cells where fewer than three sets bend at any look (or two bend and one is Upright). T8H is not a healthy grid for this purpose: the heavy zone really is behind, so the flag is true and only its cause is a guess. The learned rule is not exercised by the sim (its learning sweeps place one set); unit tests only. The single@C healthy row: 0 of 57 cells flagged after the TH/2 floor (it was 1 with the first all-Upright rule, which flagged at excess 0).
+
+**Open finding (T8L, report only):** the new T8L grid (TC reads low, zone hot) shows D4 ceiling violations (2 events / 2 violations at @C, 4 / 2 at @L); the D4 gate is not applied to T8L until that is looked at.
+
+Surfacing duty (WP7 / WP9, not done here): WP7 fills `witness_tc_zone_in_t` at every apply (kind per set observed at THIS apply, `dt_new` / `dt_lo`, `L_z`, `n_z`), keeps the latest output in the run record and puts `tc_suspect` in the run summary and the look answer (5.2); WP9 shows the sentence in the look dialog and on the finished-run card. It never blocks or changes a plan.
+
 ## 8. Safety
 
 - **Changes only the peak `dwell_min` and per-zone peak trims.** Every other byte is checked equal,

@@ -1,0 +1,64 @@
+// witness_tc -- "zone far from its neighbours: check its thermocouple" detection (docs/WITNESS_CONE_PLAN.md sec 7.2).
+//
+// Pure: no FreeRTOS, no I/O, no globals, no sentence text (the page builds the sentence, with the selected C/F unit, from the
+// output). A zone whose thermocouple reads high (Type K ageing, sheath) shows cones far BEHIND its neighbours (under-fired); one that
+// reads low shows them AHEAD (over-fired). The witness cannot fix this within a firing and learning it into control was measured
+// harmful, so the answer is a warning. Surfacing (run summary, look answer) is WP7/WP9; this is only the decision.
+#ifndef WITNESS_TC_H
+#define WITNESS_TC_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WITNESS_TC_MAX_ZONES 8
+// Excess over the zones' median (C) that flags a zone. Measured on the sim_witness grids (plan sec 7.2).
+#define WITNESS_TC_SUSPECT_TH_C 10.0
+// Learned-offset flag needs at least this many firings of the flagged zone.
+#define WITNESS_TC_MIN_N 2
+
+// Reason bits per zone.
+#define WITNESS_TC_REASON_BEHIND 1u         // this look's offset is >= TH above the median of the bending zones (cones behind)
+#define WITNESS_TC_REASON_AHEAD 2u          // ... >= TH below the median (cones ahead)
+#define WITNESS_TC_REASON_UPRIGHT_LB 4u     // all-Upright set: its lower-bound offset is >= TH/2 above EVERY bending zone's offset (behind, "at least")
+#define WITNESS_TC_REASON_LEARNED_BEHIND 8u // learned L_z >= TH above the median of the learned zones' L, n_z >= 2
+#define WITNESS_TC_REASON_LEARNED_AHEAD 16u // ... >= TH below
+
+// What one zone's set told THIS look (the caller marks a set only when it was observed at this apply).
+typedef enum {
+    WITNESS_TC_NONE = 0,   // not observed at this look
+    WITNESS_TC_BENT,       // observed, at least one cone not Upright: dt = witness_inference_t.dt_new (the offset in use). An IMPLAUSIBLE (> 50 C)
+                           // result is passed the same way (its dt_new, or the finite end of its interval)
+    WITNESS_TC_UPRIGHT_LB, // observed, all Upright: dt = the finite lower bound dt_lo (a larger offset only makes the cones lag more)
+} witness_tc_kind_t;
+
+typedef struct {
+    witness_tc_kind_t kind;
+    double dt;
+    bool has_learned; // the zone has learned firings (n_z > 0)
+    double l_z;       // learned offset of the zone
+    int n_z;          // learned firings
+} witness_tc_zone_in_t;
+
+typedef struct {
+    unsigned mask;                         // bit z: zone z flagged (any reason)
+    double excess_c[WITNESS_TC_MAX_ZONES]; // per flagged zone, the largest applicable excess magnitude (C, > 0); 0 when not flagged
+    unsigned reason[WITNESS_TC_MAX_ZONES]; // WITNESS_TC_REASON_* bits per zone
+    bool zones_differ;                     // exactly two bending zones differ by >= TH: no zone can be named (a median of two is no reference)
+    double differ_c;                       // that difference (C, >= TH) when zones_differ
+} witness_tc_out_t;
+
+// Median of v[0..n) (mean of the middle two when n is even); NaN for n <= 0 or n > WITNESS_TC_MAX_ZONES.
+double witness_tc_median(const double *v, int n);
+
+// n zones (clamped to WITNESS_TC_MAX_ZONES); th_c = flag threshold (callers pass WITNESS_TC_SUSPECT_TH_C). Always fills *out.
+// Non-finite inputs are ignored. A zone is compared with the median of ALL bending zones, itself included, and only with at least
+// three of them: with three, a low reader is the odd one out, not its two healthy neighbours.
+void witness_tc_suspect(const witness_tc_zone_in_t *z, int n, double th_c, witness_tc_out_t *out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

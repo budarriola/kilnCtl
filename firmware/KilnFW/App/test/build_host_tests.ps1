@@ -213,6 +213,7 @@ try {
         (Join-Path $testDir "test_witness_cone.c"),
         (Join-Path $testDir "test_autotune_allzones_ident.c"),
         (Join-Path $testDir "test_witness_learn.c"),
+        (Join-Path $testDir "test_witness_tc.c"),
         (Join-Path $testDir "test_witness_hotstart.c"),
         (Join-Path $testDir "test_witness_trim.c"),
         (Join-Path $testDir "test_ramp_lock_onesided.c"),
@@ -261,6 +262,7 @@ try {
         (Join-Path $driversDir "control/witness_cone.c"),
         (Join-Path $driversDir "control/autotune_allzones_ident.c"),
         (Join-Path $driversDir "control/witness_learn.c"),
+        (Join-Path $driversDir "control/witness_tc.c"),
         (Join-Path $driversDir "control/witness_hotstart.c"),
         (Join-Path $driversDir "control/witness_trim.c"),
         (Join-Path $driversDir "control/thermal_guard.c"),
@@ -3355,7 +3357,7 @@ try {
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
             "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
             "`"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" " +
-            "`"$(Join-Path $driversDir 'control/witness_trim.c')`""
+            "`"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`""
     Invoke-HostTestExe -Name "sim_witness" -ExePath $exeSimWitness -BuildCmd $cmdSimWitness
 
     # ---- sim_scenarios.exe: docs/SCENARIO_SIMULATION.md WI-4/5/6/7
