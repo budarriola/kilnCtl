@@ -231,6 +231,13 @@ static void test_trims_at_start(void)
     TEST_CHECK(profiles_http_get(4, &stored) && stored.zone_trim_c[0] == 8.5f && stored.trim_seg == 1,
                "the saved profile is unchanged");
 
+    {
+        uint8_t m = 0xEE, w = 0xEE, z = 0xEE;
+        TEST_CHECK(profile_executor_get_trim_drop(&m, &w, &z), "the drop record is readable");
+        TEST_CHECK(m == 0x01 && w == PROFILE_TRIM_OVER_CEILING && z == 0,
+                   "the executor recorded the dropped zone mask, the reason and the zone");
+    }
+
     /* A monitor-only zone drops them too. */
     warm_start_test_setup(&p, 50.0f);
     g_stub_max_temp_c[0] = 1300.0f;
@@ -242,12 +249,68 @@ static void test_trims_at_start(void)
         profile_executor_halt();
     }
 
+    /* The record is rewritten on every run: a clean start after a dropped one reports nothing dropped. */
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_max_temp_c[0] = 1300.0f;
+    TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "clean start with valid trims");
+    {
+        uint8_t m = 0xEE, w = 0xEE;
+        (void)profile_executor_get_trim_drop(&m, &w, NULL);
+        TEST_CHECK(m == 0 && w == PROFILE_TRIM_OK, "the drop record is reset by the next run (no stale drop)");
+    }
+    profile_executor_halt();
+
     /* Zero trims: the executor copy is identical to the stored one. */
     p.zone_trim_c[0] = 0.0f;
     p.trim_seg = PROFILE_TRIM_SEG_NONE;
     pex_store_then_run(5, &p, "zero trims");
     TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
                "zero trims stay zero");
+}
+
+// WP5a review L2: zone 0 is a heater, zone 1 is monitor-only and holds the trim. The run must start (zone 0 drives it)
+// and the trim must be dropped because zone 1 does not drive the run -- i.e. the drive predicate is really consulted.
+static void test_trim_on_monitor_only_zone_with_heater_zone0(void)
+{
+    TEST_SECTION("store -> executor: trim held by a monitor-only zone 1 (zone 0 a heater) starts and is dropped");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "TrimMon", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x03;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 5);
+    p.segments[1] = zone_ramp_seg(1000.0f, 150.0f, 10);
+    p.zone_trim_c[1] = 7.0f;
+    p.trim_seg = 1;
+    g_stub_thermo_count = 2;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    g_stub_max_temp_c[1] = 1300.0f;
+    (void)profiles_http_start();
+    uint8_t out_id = 0xFF, warns = 0;
+    char err[160] = {0};
+    g_stub_max_ramp_c_per_hr[0] = 500.0f;
+    g_stub_max_temp_c[0] = 1300.0f;
+    TEST_CHECK(profiles_http_save(6, &p, &out_id, &warns, err, sizeof(err)), "save ok");
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_max_temp_c[0] = 1300.0f;
+    g_stub_max_temp_c[1] = 1300.0f;
+    g_stub_max_ramp_c_per_hr[0] = 500.0f;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    g_stub_zone_monitor_only[1] = true;
+    bool ran = profile_executor_run(6, err, sizeof(err));
+    g_stub_zone_monitor_only[1] = false;
+    TEST_CHECK(ran, "the run starts (zone 0 drives it)");
+    if (ran) {
+        uint8_t m = 0, w = 0, z = 0;
+        (void)profile_executor_get_trim_drop(&m, &w, &z);
+        TEST_CHECK(s_exec.profile.zone_trim_c[1] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+                   "the monitor-only zone's trim is dropped");
+        TEST_CHECK(m == 0x02 && w == PROFILE_TRIM_BAD_ZONE && z == 1, "recorded: zone 1, BAD_ZONE");
+        profile_executor_halt();
+    } else {
+        printf("  run error: %s\n", err);
+    }
+    g_stub_thermo_count = 1;
 }
 
 int main(void)
@@ -273,6 +336,7 @@ int main(void)
     test_store_to_executor_multi_segment_profile();
     test_store_to_executor_highest_slot_max_segments();
     test_trims_at_start();
+    test_trim_on_monitor_only_zone_with_heater_zone0();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

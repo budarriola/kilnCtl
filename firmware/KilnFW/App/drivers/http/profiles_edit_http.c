@@ -18,7 +18,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- restore fence */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() -- 409 */
 #include "zones_config_accessors.h"
-#include "profile_trims.h"
+#include "profile_trim_zones.h"
 
 /* profiles_http_json_escape() now lives in profiles_http_internal.h (Opus review of
  * 5dd23944, finding 3) -- see that header's doc comment. Needed here
@@ -40,6 +40,10 @@
 
 bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
 {
+    /* v5 tail (WP5a): every field is set explicitly -- the caller may hand over unzeroed memory. No trim fields are
+     * parsed yet (WP5b carries the stored trims); until then a parsed profile has NO trims. */
+    memset(p->zone_trim_c, 0, sizeof(p->zone_trim_c));
+    p->trim_seg = PROFILE_TRIM_SEG_NONE;
     char name[PROFILE_NAME_MAX_LEN + 1];
     int name_len = http_form_find_field(body, "name", name, sizeof(name));
     if (name_len == -2) {
@@ -328,12 +332,7 @@ static bool validate_trims(const profile_t *candidate, profile_validate_mode_t m
     profile_trim_verdict_t v;
     if (mode == PROFILE_VALIDATE_HARD) {
         profile_trim_zones_t zones;
-        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
-            float max_temp_c = 0.0f, min_temp_c = 0.0f;
-            (void)zones_config_get_temp_limits((uint8_t)z, &max_temp_c, &min_temp_c); /* 0 stays 0 = no ceiling here */
-            zones.max_temp_c[z] = max_temp_c;
-            zones.drives[z] = !zone_is_on_off((uint8_t)z) && !zone_is_monitor_only((uint8_t)z);
-        }
+        profile_trim_zones_fill(&zones);
         v = profile_trims_check_full(candidate, &zones, &bad_zone);
     } else {
         v = profile_trims_check_values(candidate, &bad_zone);
@@ -486,6 +485,15 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
      * exact condition is a hard target/ceiling refusal above instead, and is
      * skipped here to avoid double-reporting it as a warning too. */
     if (mode == PROFILE_VALIDATE_ADVISORY && have_warn_buf) {
+        /* WP5a L5: a save that would lose its trims at the next start says so, like the over-ceiling warning. */
+        profile_trim_verdict_t trim_why = PROFILE_TRIM_OK;
+        uint8_t trim_zone = 0;
+        if (profile_trims_would_drop_now(candidate, &trim_why, &trim_zone)) {
+            char text[96];
+            snprintf(text, sizeof(text), "zone %u trim %s -- trims will not be applied at start", (unsigned)trim_zone + 1u,
+                     profile_trim_verdict_text(trim_why));
+            append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, text);
+        }
         char ceiling_note[256];
         if (profile_exceeds_zone_ceiling(candidate, ceiling_note, sizeof(ceiling_note))) {
             append_warning(warnings_json, warnings_json_cap, &warn_o, &warn_first, ceiling_note);

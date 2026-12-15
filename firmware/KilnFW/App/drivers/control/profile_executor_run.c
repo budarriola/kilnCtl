@@ -26,7 +26,7 @@
 #include "ota_state.h"
 #include "profiles_builtin.h" /* PROFILE_BUILTIN_ID_BASE -- HP-02 refusal exempts builtins */
 #include "profile_rule_target.h" /* spare-relay WP-3: aux rule targets 8..11 */
-#include "profile_trims.h"
+#include "profile_trim_zones.h"
 #include "profiles_store.h"
 #include "readiness_gate.h"
 #include "relay_authority.h"
@@ -588,21 +588,13 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * copy runs with zero trims and the schedule is the plain, valid one. The saved profile is untouched, so nothing
      * is ever blocked; callers that want to name the dropped trims re-run profile_trims_check_full() on the stored
      * profile (the same pure rule). Zero trims skip all of this: bit-identical to a profile without the field. */
-    if (profile_has_trims(&p)) {
-        profile_trim_zones_t tz;
-        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
-            float zmax = 0.0f, zmin = 0.0f;
-            (void)zones_config_get_temp_limits((uint8_t)z, &zmax, &zmin); /* return ignored, as the ceiling loop above: 0 = no ceiling */
-            tz.max_temp_c[z] = zmax;
-            tz.drives[z] = profile_executor_zone_drives_run((uint8_t)z);
-        }
-        uint8_t bad_zone = 0;
-        profile_trim_verdict_t tv = profile_trims_check_full(&p, &tz, &bad_zone);
-        if (tv != PROFILE_TRIM_OK) {
+    uint8_t trim_drop_mask, trim_drop_zone = 0;
+    profile_trim_verdict_t trim_drop_why = PROFILE_TRIM_OK;
+    {
+        trim_drop_mask = profile_trims_drop_invalid_now(&p, &trim_drop_why, &trim_drop_zone);
+        if (trim_drop_mask != 0) {
             ESP_LOGW(PE_TAG, "profile %u: zone %u trim %s -- trims not applied for this firing", (unsigned)profile_id,
-                     (unsigned)bad_zone + 1u, profile_trim_verdict_text(tv));
-            memset(p.zone_trim_c, 0, sizeof(p.zone_trim_c));
-            p.trim_seg = PROFILE_TRIM_SEG_NONE;
+                     (unsigned)trim_drop_zone + 1u, profile_trim_verdict_text(trim_drop_why));
         }
     }
 
@@ -800,6 +792,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
 
     s_exec.profile = p;
+    /* The drop record is committed with the profile, under s_exec.lock, and rewritten on EVERY start that gets this
+     * far (0/OK when nothing was dropped): a clean run after a dropped one must not report the old drop. */
+    s_exec.trim_drop_mask = trim_drop_mask;
+    s_exec.trim_drop_why = (uint8_t)trim_drop_why;
+    s_exec.trim_drop_zone = trim_drop_zone;
     s_exec.profile_id = profile_id;
     s_exec.segment_index = 0;
     s_exec.dwelling = false;

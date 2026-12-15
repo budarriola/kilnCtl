@@ -635,6 +635,11 @@ typedef struct {
 
 void profile_executor_get_live_status(profile_executor_live_status_t *out);
 
+/* Peak trims dropped at the current/last run's start (Q1 a): *mask bit z = zone z had a saved trim that no longer
+ * validated and was not applied, *why = profile_trim_verdict_t (0 = none), *zone = first offending zone (0-based).
+ * Any out pointer may be NULL. Returns false (outputs zeroed) before profile_executor_start(). */
+bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone);
+
 /* GET /api/cfgfs dual-write picture for the firing_stats_cfg_fs.c bridge --
  * see profile_executor_firing_stats.c's definition (firing_stats_get_
  * dualwrite_status()) for the aggregation shape and its documented

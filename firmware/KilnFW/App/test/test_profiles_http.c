@@ -4214,6 +4214,75 @@ static bool trim_hard(const profile_t *p, char *err, size_t cap)
     return profiles_validate_candidate(p, PROFILE_VALIDATE_HARD, warn, sizeof(warn), err, cap);
 }
 
+// WP5a review items: M3 (a reduction is exempt from the ceiling margin), L1 (two equal peaks: the LATER one is the
+// peak), L3 (BAD_SEGMENT names the first zone with a trim), L5 (ADVISORY save warns), H1 parser defaults, and M2b (the
+// shared drop rule yields a profile HARD accepts).
+static void test_validate_trims_review_items(void)
+{
+    TEST_SECTION("trims -- M3 negative trim at the ceiling passes; L1 equal peaks; L3 zone named; L5 warning; drop passes HARD");
+    char err[160], warn[256];
+    profile_t p = trim_candidate(); /* peak 1220 at segment 2 */
+
+    g_stub_zone_max_temp_c[0] = 1225.0f; /* the peak target is already within 10 C of the ceiling */
+    p.zone_trim_c[0] = -5.0f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "M3: a negative trim on a zone at the ceiling passes (reductions exempt)");
+    p.zone_trim_c[0] = 0.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "M3: a positive trim there is still refused");
+    g_stub_zone_max_temp_c[0] = 1300.0f;
+
+    /* L1: two equal-target peaks -- the later segment is the peak. */
+    p = trim_candidate();
+    p.segment_count = 4;
+    p.segments[3] = p.segments[2]; /* same 1220 target: segments 2 and 3 tie */
+    TEST_CHECK(profile_peak_segment_index(&p) == 3, "L1: the later of two equal peaks is the peak");
+    p.zone_trim_c[0] = 4.0f;
+    p.trim_seg = 3;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "L1: trim_seg on the later tied peak is valid");
+    p.trim_seg = 2;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "L1: trim_seg on the earlier tied peak is refused");
+
+    /* L3: BAD_SEGMENT names the first zone that carries a trim. */
+    p = trim_candidate();
+    p.zone_trim_c[2] = 3.0f;
+    p.trim_seg = 0;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "zone 3 trim") != NULL, "L3: the offending zone is named");
+
+    /* L5: an ADVISORY validation warns that the trims would be dropped at start. */
+    p = trim_candidate();
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1; /* not the peak: would be dropped */
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "L5: ADVISORY accepts");
+    TEST_CHECK(strstr(warn, "will not be applied") != NULL, "L5: ...and warns the trims will not be applied");
+    p.trim_seg = 2;
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)) &&
+                   strstr(warn, "will not be applied") == NULL,
+               "L5: no warning when the trims are valid");
+
+    /* M2b: the shared drop rule turns an invalid-trim profile into one HARD accepts. */
+    p = trim_candidate();
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "setup: HARD refuses the stale trims");
+    profile_trim_verdict_t why = PROFILE_TRIM_OK;
+    uint8_t zone = 0;
+    uint8_t mask = profile_trims_drop_invalid_now(&p, &why, &zone);
+    TEST_CHECK(mask == 0x01 && why == PROFILE_TRIM_BAD_SEGMENT && zone == 0, "the drop reports the zone mask and reason");
+    TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "all trims zeroed, trim_seg NONE");
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "M2b: after the drop the profile passes HARD (live edits are not locked out)");
+    TEST_CHECK(profile_trims_drop_invalid_now(&p, &why, &zone) == 0, "a valid / trim-free profile is untouched");
+
+    /* H1: the parser sets the whole v5 tail, even over poison. */
+    profile_t poisoned;
+    memset(&poisoned, 0xA5, sizeof(poisoned));
+    char perr[96];
+    TEST_CHECK(profiles_parse_profile_fields("name=P&zone_mask=1&seg_count=1", &poisoned, perr, sizeof(perr)) ||
+                   !profile_has_trims(&poisoned),
+               "parser leaves no poisoned trims even when it refuses later");
+    TEST_CHECK(!profile_has_trims(&poisoned) && poisoned.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "H1: parser output carries zero trims and trim_seg NONE");
+}
+
 static void test_validate_trims(void)
 {
     TEST_SECTION("profiles_validate_candidate -- trims: HARD rules, zero trims pass, ADVISORY checks values only");
@@ -6918,6 +6987,7 @@ void run_test_profiles_http(void)
     test_v4_fixture_migrates();
     test_trims_round_trip_codecs();
     test_validate_trims();
+    test_validate_trims_review_items();
     test_on_off_rule_round_trip_through_real_save_and_load();
     test_validate_on_off_rules_rejects_bad_segment_index();
     test_validate_on_off_rules_rejects_heater_zone();

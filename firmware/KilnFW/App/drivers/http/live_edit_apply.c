@@ -6,6 +6,7 @@
 #include "esp_heap_caps.h"
 #include "live_profile.h"
 #include "profile_executor.h"
+#include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "persist_scratch.h"
 #include "profiles_http.h"
@@ -24,7 +25,11 @@ static profile_t *alloc_profile(void)
 
 static bool get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
-    return origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
+    bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
+    if (ok) {
+        (void)profile_trims_drop_invalid_now(out, NULL, NULL); /* WP5a M2b: same drop rule as the run start */
+    }
+    return ok;
 }
 
 live_edit_seg_phase_t live_edit_seg_phase(uint8_t seg, uint8_t running_seg)

@@ -103,7 +103,15 @@ static inline profile_trim_verdict_t profile_trims_check_full(const profile_t *p
     }
     int peak = profile_peak_segment_index(p);
     if (peak < 0 || p->trim_seg != (uint8_t)peak) {
-        if (bad_zone) *bad_zone = 0;
+        if (bad_zone) {
+            *bad_zone = 0;
+            for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) { /* name the first zone that carries a trim */
+                if (p->zone_trim_c[z] != 0.0f) {
+                    *bad_zone = (uint8_t)z;
+                    break;
+                }
+            }
+        }
         return PROFILE_TRIM_BAD_SEGMENT;
     }
     if (zones == NULL) {
@@ -118,12 +126,40 @@ static inline profile_trim_verdict_t profile_trims_check_full(const profile_t *p
         if (!(p->zone_mask & (1u << z)) || !zones->drives[z]) {
             return PROFILE_TRIM_BAD_ZONE;
         }
-        if (zones->max_temp_c[z] > 0.0f &&
+        /* Owner-decided reading (WP5a review M3, as WP2c reading 31 / witness_trim.c): the ceiling margin binds only a
+         * raise. A reduction (t < 0) can never push a zone toward its ceiling and is always allowed. */
+        if (t > 0.0f && zones->max_temp_c[z] > 0.0f &&
             p->segments[peak].target_c + t > zones->max_temp_c[z] - PROFILE_TRIM_CEILING_MARGIN_C) {
             return PROFILE_TRIM_OVER_CEILING;
         }
     }
     return PROFILE_TRIM_OK;
+}
+
+/* The one start-time drop rule (Q1 a), shared by the run start, the live-edit fork and the window reference: when the
+ * trims fail the full check, zero them all and set trim_seg NONE. Returns the mask of zones that carried a trim
+ * (0 = nothing dropped); *why / *bad_zone (either may be NULL) say what failed first. Valid or trim-free: untouched. */
+static inline uint8_t profile_trims_drop_invalid(profile_t *p, const profile_trim_zones_t *zones,
+                                                 profile_trim_verdict_t *why, uint8_t *bad_zone)
+{
+    uint8_t zone = 0;
+    profile_trim_verdict_t v = profile_trims_check_full(p, zones, &zone);
+    if (why) *why = v;
+    if (bad_zone) *bad_zone = zone;
+    if (v == PROFILE_TRIM_OK) {
+        return 0;
+    }
+    uint8_t mask = 0;
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        if (p->zone_trim_c[z] != 0.0f) {
+            mask |= (uint8_t)(1u << z);
+        }
+    }
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        p->zone_trim_c[z] = 0.0f;
+    }
+    p->trim_seg = PROFILE_TRIM_SEG_NONE;
+    return mask;
 }
 
 /* Operator-facing reason, no temperatures in it (the unit preference applies to every shown temperature, and

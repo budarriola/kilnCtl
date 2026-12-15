@@ -33,6 +33,7 @@
 #include "persist_scratch.h"
 #include "profile_feasibility.h"
 #include "profile_trims.h"
+#include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h" /* profiles_favorites_set() -- see profiles_http_delete()'s doc
                                   * comment; profiles_edit_http.c's web delete handler already
@@ -1917,6 +1918,11 @@ bool profiles_http_get(uint8_t id, profile_t *out)
  * to make the condition VISIBLE at save/list/edit time instead of silent
  * until a failed start. A zone with max_temp_c == 0 (never commissioned) is
  * skipped -- it has no real ceiling to compare against yet. */
+static bool profiles_trims_would_drop_now_checked(const profile_t *p)
+{
+    return profile_trims_would_drop_now(p, NULL, NULL);
+}
+
 bool profile_exceeds_zone_ceiling(const profile_t *p, char *note, size_t note_cap)
 {
     for (uint8_t i = 0; i < p->segment_count; i++) {
@@ -2098,6 +2104,9 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
      * stops the run. */
     if (profile_exceeds_zone_ceiling(candidate, NULL, 0)) {
         warn_count++;
+    }
+    if (profiles_trims_would_drop_now_checked(candidate)) {
+        warn_count++; /* WP5a L5: the trims would not be applied at the next start */
     }
 
     /* SAVE-VS-COPY, for a save aimed at a builtin catalogue id: the catalogue

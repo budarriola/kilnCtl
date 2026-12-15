@@ -523,10 +523,60 @@ static void test_window_trims_follow_the_peak(void)
     candidate.segments[2].dwell_min = 7;
     TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trims carried unchanged past the peak: allowed");
     candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
-    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg moved after the peak finished: refused");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg cleared to NONE after the peak: allowed (M2a)");
     candidate = running;
     candidate.zone_trim_c[0] = 0.0f;
-    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "clearing trims after the peak finished: refused");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "clearing trims after the peak finished: allowed (M2a)");
+    candidate = running;
+    candidate.zone_trim_c[0] = 6.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "changing (not clearing) trims after the peak: refused");
+}
+
+static void test_window_clearing_trims_is_always_allowed(void)
+{
+    TEST_SECTION("live_edit_check_window -- WP5a review M2a/L4: clearing trims is accepted after the peak; value semantics");
+    profile_t running = make_test_profile();
+    running.segments[1].target_c = 900.0f;
+    running.segments[2].target_c = 300.0f; /* peak = segment 1, running segment 2 is after it */
+    running.zone_trim_c[0] = 5.0f;
+    running.trim_seg = 1;
+    char err[128];
+
+    profile_t candidate = running;
+    candidate.zone_trim_c[0] = 0.0f;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "all-zero trims accepted after the peak");
+    candidate = running;
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg NONE accepted after the peak");
+    candidate = running;
+    candidate.zone_trim_c[0] = 7.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "a different trim is still refused");
+    candidate = running;
+    candidate.zone_trim_c[1] = 2.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "a new trim on another zone is refused");
+
+    /* An edit adding a hotter later segment after a trimmed peak can clear the trims. */
+    candidate = running;
+    candidate.segment_count = 4;
+    candidate.segments[3].target_c = 1000.0f; /* hotter than the old peak: the peak moves, trims no longer valid */
+    candidate.segments[3].ramp_c_per_hr = 60.0f;
+    candidate.zone_trim_c[0] = 0.0f;
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)),
+              "a hotter later segment plus cleared trims is accepted by the window");
+
+    /* L4: -0.0 equals 0.0 (value compare, never memcmp). */
+    running.zone_trim_c[0] = 0.0f;
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    candidate = running;
+    candidate.zone_trim_c[0] = -0.0f;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "L4: -0.0 vs 0.0 is no change");
+    running.zone_trim_c[1] = -0.0f;
+    running.zone_trim_c[2] = 4.0f;
+    running.trim_seg = 1;
+    candidate = running;
+    candidate.zone_trim_c[1] = 0.0f; /* -0.0 -> 0.0 while other trims stay */
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "L4: -0.0 -> 0.0 is no change, trims kept");
 }
 
 static void test_window_refuses_zone_mask_change(void)
@@ -1143,6 +1193,7 @@ int main(void)
     test_window_refuses_running_segment_deletion();
     test_window_refuses_zone_mask_change();
     test_window_trims_follow_the_peak();
+    test_window_clearing_trims_is_always_allowed();
     test_pickup_ok_when_window_and_validate_both_pass();
     test_dwell_target_changed_clears_dwell();
     test_pickup_refuses_on_window_violation_before_validating();

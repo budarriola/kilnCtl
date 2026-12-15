@@ -208,12 +208,30 @@ bool profiles_http_delete(uint8_t id)
 // limit, per the real function's contract); g_fake_parse_ok=false
 // simulates a parse failure regardless of body. -----------------------------
 static bool g_fake_parse_ok = true;
+/* When set the fake parser behaves like a real one that sets only the fields it knows: it does NOT memset, and it
+ * records whether the memory it was handed carried zero trims (H1: the candidate is a poisoned, unzeroed heap block). */
+static bool g_fake_parse_partial = false;
+static bool g_fake_parse_saw_zero_trims = false;
 
 bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
 {
     if (!g_fake_parse_ok) {
         snprintf(err_msg, err_cap, "bad parse (test)");
         return false;
+    }
+    if (g_fake_parse_partial) {
+        g_fake_parse_saw_zero_trims = true;
+        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+            if (p->zone_trim_c[z] != 0.0f) g_fake_parse_saw_zero_trims = false;
+        }
+        memset(p->name, 0, sizeof(p->name));
+        p->zone_mask = 0; /* equals the forked origin's mask (the window refuses a mask change) */
+        p->trim_seg = PROFILE_TRIM_SEG_NONE; /* the real parser sets the v5 tail explicitly too */
+        memset(p->zone_trim_c, 0, sizeof(p->zone_trim_c));
+        strncpy(p->name, "cand", sizeof(p->name) - 1);
+        p->segment_count = 1;
+        p->segments[0].target_c = 100.0f;
+        return true;
     }
     memset(p, 0, sizeof(*p));
     strncpy(p->name, (body && strstr(body, "badbound")) ? "badbound" : "cand", sizeof(p->name) - 1);
@@ -235,6 +253,18 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
     }
     return true;
 }
+
+// ---- fakes: zone facts the shared trim rule (profile_trim_zones.h) reads ----
+static float g_fake_trim_zone_max[3] = {1300.0f, 1300.0f, 1300.0f};
+static bool g_fake_trim_zone_monitor[3];
+bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, float *out_min_temp_c)
+{
+    if (out_max_temp_c) *out_max_temp_c = zone_index < 3 ? g_fake_trim_zone_max[zone_index] : 0.0f;
+    if (out_min_temp_c) *out_min_temp_c = 0.0f;
+    return zone_index < 3;
+}
+bool zone_is_on_off(uint8_t zone_index) { (void)zone_index; return false; }
+bool zone_is_monitor_only(uint8_t zone_index) { return zone_index < 3 && g_fake_trim_zone_monitor[zone_index]; }
 
 // ---- fakes: profile_executor.h's live-status accessor ---------------------
 static profile_executor_live_status_t g_fake_live_status;
@@ -515,6 +545,10 @@ static void reset_fakes(void)
     g_fake_profiles_http_save_unreadable = false;
     g_fake_save_hook = NULL;
     g_fake_parse_ok = true;
+    g_fake_parse_partial = false;
+    g_fake_parse_saw_zero_trims = false;
+    s_stub_heap_caps_malloc_poison = false;
+    memset(g_fake_trim_zone_monitor, 0, sizeof(g_fake_trim_zone_monitor));
     g_fake_builtin_on = false;
     g_fake_no_server = false;
     s_stub_query = NULL;
@@ -660,6 +694,63 @@ static void test_accept_success_200(void)
     profile_t working;
     TEST_CHECK(live_profile_load_working(&working), "working slot readable after accept");
     TEST_CHECK(strcmp(working.name, "cand") == 0, "working slot holds the parsed candidate");
+}
+
+// WP5a review H1: the live-edit candidate is an unzeroed heap block. With every allocation poisoned (0xA5) the
+// handler must zero it before the parser sees it: the edit passes and the stored result carries no trims.
+static void test_accept_candidate_is_zeroed_before_parse(void)
+{
+    TEST_SECTION("POST /api/profile/live -- H1: poison-filled candidate heap never reaches the parser or the working slot");
+    reset_fakes();
+    fork_for_tests(0);
+    g_fake_parse_partial = true;
+    s_stub_heap_caps_malloc_poison = true;
+    httpd_req_t req = make_req("body=ok");
+    esp_err_t err = api_profile_live_post_handler(&req);
+    s_stub_heap_caps_malloc_poison = false;
+    if (strstr(s_resp_body, "\"ok\":true") == NULL) printf("  resp: %s %.120s\n", s_resp_status, s_resp_body);
+    TEST_CHECK(err == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "the edit passes");
+    TEST_CHECK(g_fake_parse_saw_zero_trims, "the parser was handed zeroed trims, not 0xA5 poison");
+    profile_t working;
+    TEST_CHECK(live_profile_load_working(&working), "working slot readable");
+    TEST_CHECK(!profile_has_trims(&working) && working.trim_seg == PROFILE_TRIM_SEG_NONE,
+              "the saved working copy has zero trims and trim_seg NONE");
+}
+
+// WP5a review M2b: the fork source is the origin as the executor ran it -- invalid trims dropped, valid ones kept.
+static void test_fork_applies_the_start_drop_rule(void)
+{
+    TEST_SECTION("POST /api/profile/live/fork -- M2b: origin trims that fail the start rule are not forked");
+    reset_fakes();
+    profile_t *o = &g_fake_slots[0];
+    memset(o, 0, sizeof(*o));
+    o->zone_mask = 0x01;
+    o->segment_count = 2;
+    o->segments[0].target_c = 100.0f;
+    o->segments[1].target_c = 900.0f;
+    o->zone_trim_c[0] = 5.0f;
+    o->trim_seg = 1;
+    g_fake_trim_zone_monitor[0] = true;
+    fork_for_tests(0);
+    profile_t working;
+    TEST_CHECK(live_profile_load_working(&working), "working readable");
+    TEST_CHECK(!profile_has_trims(&working) && working.trim_seg == PROFILE_TRIM_SEG_NONE,
+              "the dropped trims were not forked");
+
+    g_fake_trim_zone_monitor[0] = false;
+    char e[96];
+    live_profile_clear(e, sizeof(e));
+    reset_fakes();
+    memset(o, 0, sizeof(*o));
+    o->zone_mask = 0x01;
+    o->segment_count = 2;
+    o->segments[0].target_c = 100.0f;
+    o->segments[1].target_c = 900.0f;
+    o->zone_trim_c[0] = 5.0f;
+    o->trim_seg = 1;
+    fork_for_tests(0);
+    TEST_CHECK(live_profile_load_working(&working) && working.zone_trim_c[0] == 5.0f && working.trim_seg == 1,
+              "valid trims are forked unchanged");
 }
 
 static void test_generation_guard(void)
@@ -1553,6 +1644,8 @@ int main(void)
     test_accept_bad_parse_400();
     test_accept_bad_bound_400();
     test_accept_success_200();
+    test_accept_candidate_is_zeroed_before_parse();
+    test_fork_applies_the_start_drop_rule();
     test_generation_guard();
     test_decide_nothing_pending_409();
     test_decide_fenced_during_restore();

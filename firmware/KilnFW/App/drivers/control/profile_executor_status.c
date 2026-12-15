@@ -674,6 +674,23 @@ void profile_executor_get_status(profile_exec_status_t *out)
     xSemaphoreGive(s_exec.lock);
 }
 
+bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
+{
+    uint8_t m = 0, w = 0, z = 0;
+    bool started = (s_exec.lock != NULL);
+    if (started) {
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        m = s_exec.trim_drop_mask;
+        w = s_exec.trim_drop_why;
+        z = s_exec.trim_drop_zone;
+        xSemaphoreGive(s_exec.lock);
+    }
+    if (mask) *mask = m;
+    if (why) *why = w;
+    if (zone) *zone = z;
+    return started;
+}
+
 void profile_executor_get_live_status(profile_executor_live_status_t *out)
 {
     if (!out) {

@@ -120,6 +120,18 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
     return true;
 }
 
+// ---- fakes: zone facts the shared trim rule (profile_trim_zones.h) reads ----
+static float g_fake_trim_zone_max[3] = {1300.0f, 1300.0f, 1300.0f};
+static bool g_fake_trim_zone_monitor[3];
+bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, float *out_min_temp_c)
+{
+    if (out_max_temp_c) *out_max_temp_c = zone_index < 3 ? g_fake_trim_zone_max[zone_index] : 0.0f;
+    if (out_min_temp_c) *out_min_temp_c = 0.0f;
+    return zone_index < 3;
+}
+bool zone_is_on_off(uint8_t zone_index) { (void)zone_index; return false; }
+bool zone_is_monitor_only(uint8_t zone_index) { return zone_index < 3 && g_fake_trim_zone_monitor[zone_index]; }
+
 // ---- fake: executor live status --------------------------------------------
 static profile_executor_live_status_t g_fake_live_status;
 void profile_executor_get_live_status(profile_executor_live_status_t *out)
@@ -706,6 +718,30 @@ static void test_lu03_lu04_source_pins(void)
     }
 }
 
+// WP5a review M2b: the LCD's load (fork source / window reference) applies the SAME start-time drop rule, so a firing
+// whose trims were dropped at start does not see (or fork from) trims the executor never applied.
+static void test_load_drops_invalid_trims_like_the_run_start(void)
+{
+    TEST_SECTION("live_edit_load -- stored trims that fail the start rule are dropped; valid ones are kept");
+    reset_world();
+    g_fake_live_status.active = true;
+    profile_t *s = &g_fake_slots[2];
+    int peak = profile_peak_segment_index(s);
+    TEST_CHECK(peak >= 0, "setup: fixture has a peak");
+    s->zone_mask = 0x01;
+    s->zone_trim_c[0] = 6.0f;
+    s->trim_seg = (uint8_t)peak;
+    profile_t out;
+    live_edit_ctx_t ctx;
+    TEST_CHECK(live_edit_load(&out, &ctx) && out.zone_trim_c[0] == 6.0f && out.trim_seg == (uint8_t)peak,
+              "valid trims are carried");
+    g_fake_trim_zone_monitor[0] = true;
+    TEST_CHECK(live_edit_load(&out, &ctx), "load works");
+    TEST_CHECK(out.zone_trim_c[0] == 0.0f && out.trim_seg == PROFILE_TRIM_SEG_NONE,
+              "a trim on a zone that no longer drives the run is dropped, as at start");
+    g_fake_trim_zone_monitor[0] = false;
+}
+
 int main(void)
 {
     // fake_kv.c needs every partition initialized before hal_kv_open();
@@ -717,6 +753,7 @@ int main(void)
     test_step_clamps();
     test_fields_in_range();
     test_load();
+    test_load_drops_invalid_trims_like_the_run_start();
     test_apply_success_forks_then_saves();
     test_apply_refusals_write_nothing();
     test_apply_stale_generation_refused();

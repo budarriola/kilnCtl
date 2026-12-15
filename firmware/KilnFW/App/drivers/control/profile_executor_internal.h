@@ -1124,6 +1124,12 @@ typedef struct {
     uint16_t history_head;
     TickType_t history_run_start_tick;
     TickType_t history_last_sample_tick;
+    /* WP5a review (Q1 a record): the zones whose saved peak trims profile_executor_run() dropped at THIS run's start
+     * (bit z = zone z), why (profile_trim_verdict_t) and the first offending zone. Rewritten on every run start
+     * under s_exec.lock -- 0/OK when nothing was dropped -- so a later clean run never reports a stale drop. */
+    uint8_t trim_drop_mask;
+    uint8_t trim_drop_why;
+    uint8_t trim_drop_zone;
 } s_exec_state_t;
 
 extern s_exec_state_t s_exec;

@@ -364,11 +364,23 @@ bool live_edit_check_window(const profile_t *running, const profile_t *candidate
      * segment (the peak segment itself is already frozen above, so the running peak index is stable). */
     {
         int peak = profile_peak_segment_index(running);
-        if (peak >= 0 && (int)segment_index > peak &&
-            (memcmp(running->zone_trim_c, candidate->zone_trim_c, sizeof(running->zone_trim_c)) != 0 ||
-             (profile_has_trims(running) && running->trim_seg != candidate->trim_seg))) {
-            if (err) snprintf(err, err_cap, "the peak segment has already run and its zone trims cannot change");
-            return true;
+        if (peak >= 0 && (int)segment_index > peak) {
+            /* Clearing is always safe: all-zero trims, or trim_seg NONE, is accepted (WP5a review M2a). Anything
+             * else must equal the running trims element for element by VALUE (-0.0 == 0.0, L4; never memcmp). */
+            bool clearing = !profile_has_trims(candidate) || candidate->trim_seg == PROFILE_TRIM_SEG_NONE;
+            bool same = true;
+            for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+                if (running->zone_trim_c[z] != candidate->zone_trim_c[z]) {
+                    same = false;
+                }
+            }
+            if (profile_has_trims(running) && running->trim_seg != candidate->trim_seg) {
+                same = false;
+            }
+            if (!clearing && !same) {
+                if (err) snprintf(err, err_cap, "the peak segment has already run and its zone trims cannot change");
+                return true;
+            }
         }
     }
     /* On/off rules at or before the running segment are frozen too -- future

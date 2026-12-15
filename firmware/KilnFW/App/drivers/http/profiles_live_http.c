@@ -34,6 +34,7 @@
 #include "http_form.h"
 #include "live_profile.h"
 #include "profile_executor.h"
+#include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "profiles_http_internal.h"
 #include "web_encoding.h"
@@ -62,10 +63,13 @@ static const char *live_http_name_at(void *ctx, uint8_t id)
 /* Best-effort "running" reference for the window check -- see file header. */
 static bool live_http_get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
-    if (origin_is_builtin) {
-        return profiles_builtin_get(origin_id, out);
+    bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
+    if (ok) {
+        /* WP5a M2b: the fork source and window reference follow what the executor actually runs -- trims that fail
+         * the start-time rule are dropped here too (one shared rule), so a firing that dropped them can live-edit. */
+        (void)profile_trims_drop_invalid_now(out, NULL, NULL);
     }
-    return profiles_http_get(origin_id, out);
+    return ok;
 }
 
 static esp_err_t send_json(httpd_req_t *req, const char *json)
@@ -471,6 +475,7 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
         heap_caps_free(body);
         return send_server_error(req, "out of memory");
     }
+    memset(candidate, 0, sizeof(*candidate)); /* heap_caps_malloc is unzeroed: parser + HARD must never see poison */
     char err[160] = {0};
     bool parsed = profiles_parse_profile_fields(body, candidate, err, sizeof(err));
     heap_caps_free(body);
