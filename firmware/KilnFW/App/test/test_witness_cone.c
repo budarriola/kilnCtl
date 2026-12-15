@@ -1199,6 +1199,13 @@ static double ref_cap_after_ramp(int cone, double ramp_dt, double hold_c, double
     return -1.0;
 }
 
+// Decision 61 reference: the guard cap of a zone whose guard state came from a ramp read at offset dt: the ramp (and the state at
+// the start of the hold) at dt, the peak dwell at 1222 - dt * WITNESS_GUARD_LAG_DECAY when dt > 0 (negative offsets unchanged), 1 s steps.
+static double ref_gcap(int cone, double dt, double f_target)
+{
+    return ref_cap_after_ramp(cone, dt, 1222.0 - (dt > 0.0 ? dt * WITNESS_GUARD_LAG_DECAY : dt), f_target);
+}
+
 // Decisions 46-51 (owner 2026-12-14).
 static void test_wp2g(void)
 {
@@ -1290,7 +1297,7 @@ static void test_wp2g(void)
         z[1].has_set = false;
         z[1].f_guard = ah.f[x.c7];
         z[1].s_guard = ah.s[x.c7];
-        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0, x.glim);
+        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0 * WITNESS_GUARD_LAG_DECAY, x.glim); // decision 61: 19.2 (was 37.5)
         TEST_CHECK(capref > 13.0 && capref < 39.0, "withdraw fixture: the cap (between the scheduled 10 and the dwell 40)");
         s = solve_in(&x, z, 2, 40);
         s.scheduled_dwell_min = 10; // 30 min added so far (headroom is not consulted: a shortening never refunds it)
@@ -1307,7 +1314,7 @@ static void test_wp2g(void)
         heatwork_reset(&hot);
         ref_run(&hot, ramp, 1, 20.0f, -40.0); // 40 C ahead: even with the 25 C median it is 15 C ahead: cap < 10 min
         z[1].f_guard = hot.f[x.c7]; z[1].s_guard = hot.s[x.c7];
-        TEST_CHECK(ref_cap_after_ramp(x.c7, -15.0, 1222.0 - 25.0, x.glim) < 10.0, "withdraw fixture: the cap is below the scheduled hold of 10");
+        TEST_CHECK(ref_cap_after_ramp(x.c7, -15.0, 1222.0 - 25.0 * WITNESS_GUARD_LAG_DECAY, x.glim) < 10.0, "withdraw fixture: the cap is below the scheduled hold of 10");
         witness_hold_solve(&s, &ho);
         TEST_CHECK(ho.changed && ho.new_dwell_min == 10 && ho.action == WITNESS_ACT_SHORTEN,
                    "withdraw: floors at the scheduled hold (10), never below");
@@ -1370,21 +1377,24 @@ static void test_wp2h(void)
 
     // ---- 52: the cautious cap. dT in use 25 (midpoint): r_need 39.9; the cautious edge 14.3 caps the guard at 25.4 min (1 s
     // re-integration at 14.3), the midpoint's own cap is 53.0. The need keeps the midpoint.
-    const double cap_mid = ref_hold_after(c7, 25.0, 0, x.glim), cap_low = ref_hold_after(c7, 14.3, 0, x.glim);
-    TEST_CHECK(cap_mid > 50.0 && cap_low > 24.0 && cap_low < 27.0, "52 fixture: 1 s re-integration caps 53.0 (dT 25) and 25.4 (dT 14.3)");
+    // Decision 61 moves the pins: the dwell part of the forecast uses a third of the offset: caps 27.1 (dT 25, was 53.0) and 17.58
+    // (dT 14.3, was 25.4); r_need keeps the full offset (39.9).
+    const double cap_mid = ref_gcap(c7, 25.0, x.glim), cap_low = ref_gcap(c7, 14.3, x.glim);
+    TEST_CHECK(cap_mid > 26.9 && cap_mid < 27.3 && cap_low > 17.4 && cap_low < 17.8 && ref_hold_after(c7, 25.0, 0, x.glim) > 50.0,
+               "52 fixture: 1 s re-integration caps 27.1 (dT 25, decayed; 53.0 undecayed) and 17.58 (dT 14.3)");
     z[0] = set_zone(&x, 0, true, 25.0);
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40, "52 control: no cautious offset: 10 -> 40 (r_need 39.9)");
+    TEST_CHECK(o.new_dwell_min == (int)floor(cap_mid) && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_need > 39.0, "52 control: no cautious offset: 10 -> floor(27.1) = 27 (r_need 39.9, the midpoint's own cap)");
     z[0].has_dt_cap = true;
     z[0].dt_cap = 14.3;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == (int)floor(cap_low) && o.limited_by == WITNESS_LIM_GUARD_CAP, "52: the cautious edge caps the lengthening (floor of 25.4 = 25)");
+    TEST_CHECK(o.new_dwell_min == (int)floor(cap_low) && o.limited_by == WITNESS_LIM_GUARD_CAP, "52: the cautious edge caps the lengthening (floor of 17.58 = 17)");
     TEST_CHECK(fabs(o.r_cap - cap_low) < 0.5 && fabs(o.r_need - ref_hold_min_to_f(c6, 25.0, WITNESS_F_DOWN)) < 0.5,
                "52: r_cap from the cautious offset, r_need still from the midpoint");
     z[0].dt_cap = 40.0; // above the offset in use: never loosens
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && fabs(o.r_cap - cap_mid) < 0.5, "52: a cautious offset above dt_in_use is ignored");
+    TEST_CHECK(o.new_dwell_min == (int)floor(cap_mid) && fabs(o.r_cap - cap_mid) < 0.5, "52: a cautious offset above dt_in_use is ignored");
     TEST_CHECK(witness_zone_cap_dt(z, 1, 0) == 25.0 && witness_zone_cap_dt_cautious(z, 1, 0) == 25.0, "52: dt_cap above dt_in_use changes neither cap offset");
     z[0].dt_cap = 14.3;
     TEST_CHECK(witness_zone_cap_dt(z, 1, 0) == 25.0 && witness_zone_cap_dt_cautious(z, 1, 0) == 14.3,
@@ -1411,14 +1421,25 @@ static void test_wp2h(void)
         TEST_CHECK(oi.status == WITNESS_INF_OK && !isfinite(oi.dt_lo) && oi.dt_cap == oi.dt_new, "52: no finite lower edge: dt_cap = dt_new");
     }
 
-    // ---- 53: one correction adds at most 30 min; a shortening keeps 60.
+    // ---- 53 / 59: one correction adds at most 45 min (owner 2026-12-14, was 30); a shortening keeps 60.
+    // The guard is roomy here (F 0 at the start): the fixture's own dT 40 cap is 40.1 min (decision 61), below the limit.
     z[0] = set_zone(&x, 0, true, 40.0); // r_need 92.5
+    {
+        witness_zone_in_t zc = z[0];
+        TEST_CHECK(ref_gcap(c7, 40.0, x.glim) > 40.0 && ref_gcap(c7, 40.0, x.glim) < 40.2, "53 fixture: the dT 40 guard cap is 40.1 min decayed (118.8 undecayed)");
+        s = solve_in(&x, &zc, 1, 10);
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_GUARD_CAP, "53 control: with the fixture guard the dT 40 hold stops at the decayed cap (floor 40.08 = 40)");
+    }
+    const witness_seg_t cold_seg[1] = {{1150.0f, 60.0f, 10.0f}}; // a cold 1150 C hold: the guard cone is far from its limit
+    const witness_fc_in_t cold = {.seg = cold_seg, .n = 1, .start_c = 1150.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
+    z[0].f_guard = 0.0; z[0].s_guard = 1.0; z[0].fc = &cold;
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.added_min == 30 && o.limited_by == WITNESS_LIM_ADD_30, "53: need 92.5 adds 30 (10 -> 40), not 60");
+    TEST_CHECK(o.r_cap > 100.0 && o.r_need > 100.0 && o.new_dwell_min == 55 && o.added_min == 45 && o.limited_by == WITNESS_LIM_ADD_MAX, "59: a need past 100 min adds 45 (10 -> 55), not 60 and not 30");
     s = solve_in(&x, z, 1, 40);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 70 && o.limited_by == WITNESS_LIM_ADD_30, "53: a later correction adds 30 more (40 -> 70)");
+    TEST_CHECK(o.new_dwell_min == 85 && o.limited_by == WITNESS_LIM_ADD_MAX, "59: a later correction adds 45 more (40 -> 85)");
     z[0] = set_zone(&x, 0, true, 14.3);
     s = solve_in(&x, z, 1, 100); // need 17.5: the shortening is bounded by half and by 60: 100 -> 50
     witness_hold_solve(&s, &o);
@@ -1459,6 +1480,11 @@ static void test_wp2h(void)
         z[0] = set_zone(&x, 0, false, 0.0);
         z[0].l_z = 14.3; z[0].has_learned = true;
         s = solve_in(&x, z, 1, 30);
+        // Decision 62: without learned_start (zero-initialised) a request with no observed set has no driver: nothing changes.
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.ok && o.note == WITNESS_NOTE_NO_DRIVER && !o.changed && o.new_dwell_min == 30 && o.action == WITNESS_ACT_NONE,
+                   "62: learned_start false (a look-again-only request): NO_DRIVER, nothing changes");
+        s.learned_start = true;
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.ok && o.note == WITNESS_NOTE_NONE && o.changed && o.new_dwell_min == (int)ceil(need143) && fabs(o.r_need - need143) < 0.5,
                    "56: before any look L 14.3 shortens the 30 min hold to 18");
@@ -1469,19 +1495,29 @@ static void test_wp2h(void)
         // L2: a learned offset of exactly 0 (has_learned) drives at the bare thermocouple; it is not "never learned".
         z[0].has_learned = true;
         s = solve_in(&x, z, 1, 30);
+        s.learned_start = true;
         witness_hold_solve(&s, &o);
         const double need0 = ref_hold_min_to_f(c6, 0.0, WITNESS_F_DOWN);
         TEST_CHECK(o.note != WITNESS_NOTE_NO_DRIVER && o.r_need_zone == 0 && fabs(o.r_need - need0) < 0.5,
                    "56: a learned offset of 0 (has_learned) drives at dT 0");
-        // Lengthening is bounded by the guard cap (the unobserved set caps at min(L, 0) = 0: the guard read 12 C behind: 13.2 min).
-        const double cap_bare = ref_cap_after_ramp(c7, 12.0, 1222.0, x.glim);
+        // Lengthening is bounded by the guard cap. Decision 60: the unobserved set caps at its learned offset L = 14.3 (was min(L, 0) = 0),
+        // decayed over the dwell (decision 61): 17.58 min by 1 s re-integration, below the need 17.6.
+        const double cap_l = ref_gcap(c7, 14.3, x.glim);
         z[0].l_z = 14.3; z[0].has_learned = true;
-        z[0].f_guard = x.b8.f[c7];
-        z[0].s_guard = x.b8.s[x.c7];
         s = solve_in(&x, z, 1, 10);
+        s.learned_start = true;
         witness_hold_solve(&s, &o);
-        TEST_CHECK(cap_bare > 12.0 && cap_bare < 15.0 && o.changed && o.new_dwell_min == (int)floor(cap_bare) && o.limited_by == WITNESS_LIM_GUARD_CAP,
-                   "56: lengthening 10 -> need 18 is cut to the guard cap (floor 13.2 = 13)");
+        TEST_CHECK(cap_l > 17.4 && cap_l < 17.8 && o.changed && o.new_dwell_min == (int)floor(cap_l) && o.limited_by == WITNESS_LIM_GUARD_CAP && fabs(o.r_cap - cap_l) < 0.1,
+                   "60: lengthening 10 -> need 17.6 is cut to the learned set's cap L = 14.3 decayed (floor 17.58 = 17)");
+        {   // a learned lag of 30 caps the unobserved set at 30 (decayed), not at the bare TC (decision 60; was min(L, 0) = 0)
+            z[0].l_z = 30.0;
+            witness_hold_solve(&s, &o);
+            TEST_CHECK(fabs(witness_zone_cap_dt(z, 1, 0) - 30.0) < 1e-12 && fabs(o.r_cap - ref_gcap(c7, 30.0, x.glim)) < 0.1,
+                       "60: an unobserved learned set caps at L_z = 30 (31.4 min decayed), not at the bare TC");
+            z[0].l_z = -10.0;
+            TEST_CHECK(fabs(witness_zone_cap_dt(z, 1, 0) + 10.0) < 1e-12, "60: a negative learned offset caps at L_z (tightens)");
+            z[0].l_z = 14.3;
+        }
         // Bounded by 30 min: L 40 on a cold 1150 C hold with an empty guard (a roomy cap, well past r_now + 30).
         {
             const witness_seg_t cold_seg[1] = {{1150.0f, 60.0f, 10.0f}};
@@ -1491,8 +1527,8 @@ static void test_wp2h(void)
             z[0].s_guard = 1.0;
             z[0].fc = &cold;
             witness_hold_solve(&s, &o);
-            TEST_CHECK(o.r_need > 41.0 && o.r_cap > 41.0 && o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30,
-                       "56: bounded by the 30 min per-correction limit (10 -> 40), need and cap both past it");
+            TEST_CHECK(o.r_need > 56.0 && o.r_cap > 56.0 && o.new_dwell_min == 55 && o.limited_by == WITNESS_LIM_ADD_MAX,
+                       "56: bounded by the 45 min per-correction limit (10 -> 55), need and cap both past it");
             z[0].fc = &x.fc;
         }
         // After a look the learned offset no longer drives: only the observed set does.
@@ -1506,8 +1542,117 @@ static void test_wp2h(void)
         // Two unobserved sets: shortening still waits for every set to be observed (observe_all).
         z[1] = set_zone(&x, 1, false, 0.0);
         z[1].l_z = 14.3; z[1].has_learned = true;
+        s.learned_start = true;
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.note == WITNESS_NOTE_OBSERVE_ALL && !o.changed && o.new_dwell_min == 30, "56: several unobserved sets: the learned shortening is held (observe_all)");
+    }
+}
+
+// Decisions 59-62 (owner 2026-12-14 fourth round, coordinator readings). Pins are 1 s re-integrations (ref_cap_after_ramp).
+static void test_wp2i(void)
+{
+    wp2a_fix_t x;
+    fix_init(&x);
+    witness_hold_out_t o;
+    witness_solve_in_t s;
+    witness_zone_in_t z[2];
+    const int c7 = x.c7;
+    TEST_CHECK(fabs(WITNESS_GUARD_LAG_DECAY - 1.0 / 3.0) < 1e-15 && WITNESS_ADD_MAX_MIN == 45, "61/59: lambda 1/3 and the 45 min per-correction limit");
+
+    // ---- 61: the decay applies only to the peak dwell and only when dT_cap > 0. A schedule from 20 C: 60 C/hr ramp to 1222 (full
+    // dT), then the hold. Guard F = 0 at the start (s = 1), so the whole ramp is integrated at dT.
+    {
+        const witness_fc_in_t f20 = {.seg = x.seg, .n = 1, .start_c = 20.0f, .peak_idx = 0, .dwelling_peak = false, .peak_hold_min = 10.0f};
+        const double dec = WITNESS_GUARD_LAG_DECAY;
+        const double dts[3] = {25.0, 14.3, 40.0};
+        for (int i = 0; i < 3; i++) {
+            const double d = dts[i];
+            const double ref_dec = ref_cap_after_ramp(c7, d, 1222.0 - d * dec, x.glim);   // ramp at dT, dwell at dT/3
+            const double ref_full = ref_cap_after_ramp(c7, d, 1222.0 - d, x.glim);        // no decay
+            const double ref_ramp_too = ref_cap_after_ramp(c7, d * dec, 1222.0 - d * dec, x.glim); // decay wrongly on the ramp part too
+            TEST_CHECK(ref_dec < ref_full - 5.0 && fabs(ref_dec - ref_ramp_too) > 1.0, "61 fixture: the three references differ (decayed dwell only / none / ramp too)");
+            TEST_CHECK_NEAR(witness_hold_min_to_f_decayed(c7, 0.0, 1.0, d, &f20, x.glim, dec), ref_dec, 0.1, "61: dwell decayed, ramp part keeps the full dT_cap");
+            TEST_CHECK_NEAR(witness_hold_min_to_f_decayed(c7, 0.0, 1.0, d, &f20, x.glim, 1.0), ref_full, 0.1, "61: scale 1 is the undecayed forecast");
+            TEST_CHECK_NEAR(witness_hold_min_to_f(c7, 0.0, 1.0, d, &f20, x.glim), ref_full, 0.1, "61: witness_hold_min_to_f itself is never decayed");
+        }
+        // dT_cap <= 0: unchanged.
+        const double neg = ref_cap_after_ramp(c7, -10.0, 1222.0 + 10.0, x.glim);
+        TEST_CHECK_NEAR(witness_hold_min_to_f_decayed(c7, 0.0, 1.0, -10.0, &f20, x.glim, WITNESS_GUARD_LAG_DECAY), neg, 0.1, "61: a negative cap offset is not decayed");
+        TEST_CHECK_NEAR(witness_hold_min_to_f_decayed(c7, 0.0, 1.0, 0.0, &f20, x.glim, WITNESS_GUARD_LAG_DECAY), ref_cap_after_ramp(c7, 0.0, 1222.0, x.glim), 0.1, "61: a zero cap offset is not decayed");
+        // Through the solve: r_cap of an observed set (cautious offset 25) whose zone is still ramping to the peak.
+        z[0] = set_zone(&x, 0, true, 25.0);
+        z[0].f_fire = 0.0; z[0].s_fire = 1.0; z[0].f_guard = 0.0; z[0].s_guard = 1.0;
+        z[0].fc = &f20;
+        s = solve_in(&x, z, 1, 10);
+        s.dwelling = false;
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(o.ok && fabs(o.r_cap - ref_cap_after_ramp(c7, 25.0, 1222.0 - 25.0 * dec, x.glim)) < 0.1,
+                   "61: witness_hold_solve's r_cap uses the decayed dwell offset with the full ramp offset");
+        // A trim slew inside the peak (dwell timer runs): the slew and the hold are the dwell portion. Goal 1222 + 10, slew 60 C/hr from
+        // 1222: 10 min slew. Reference: ramp at dT, then 1 s steps of the slew at (T - dT/3) and the hold at 1232 - dT/3.
+        {
+            witness_fc_in_t ft = f20;
+            ft.trim_now_c = 0.0f; ft.trim_final_c = 10.0f; ft.trim_slew_c_hr = 60.0f;
+            heatwork_state_t r;
+            heatwork_reset(&r);
+            const witness_seg_t ramp[1] = {{1222.0f, 60.0f, 0.0f}};
+            ref_run(&r, ramp, 1, 20.0f, 25.0);
+            const double off = 25.0 * dec;
+            for (int k = 0; k < 600; k++) heatwork_accumulate(&r, (float)(1222.0 + (k + 0.5) * (10.0 / 600.0) - off), true, 1.0f, true);
+            double ref = -1.0;
+            for (int k = 0; k < 6 * 3600; k++) {
+                if (r.f[c7] >= x.glim) { ref = 10.0 + k / 60.0; break; }
+                heatwork_accumulate(&r, (float)(1232.0 - off), true, 1.0f, true);
+            }
+            TEST_CHECK(ref > 0.0, "61 fixture: the slewing reference reaches the guard limit");
+            TEST_CHECK_NEAR(witness_hold_min_to_f_decayed(c7, 0.0, 1.0, 25.0, &ft, x.glim, dec), ref, 0.2, "61: the trim slew belongs to the decayed dwell portion");
+        }
+    }
+
+    // ---- 59: the owner's 45 min (see test_wp2h for the bounds); the enum keeps its value.
+    TEST_CHECK((int)WITNESS_LIM_ADD_MAX == 7, "59: WITNESS_LIM_ADD_MAX keeps the numeric value of the old add_30");
+
+    // ---- 60: before the first look, a zone without its own set follows the learned zones' caps, and an unobserved learned set caps at L_z.
+    {
+        const double cap14 = ref_gcap(c7, 14.3, x.glim), bare = ref_hold_after(c7, 0.0, 0, x.glim);
+        TEST_CHECK(bare < 4.0 && cap14 > 17.4, "60 fixture: bare TC cap 3.67 min vs learned L 14.3 cap 17.58 min");
+        z[0] = set_zone(&x, 0, false, 0.0);
+        z[0].l_z = 14.3; z[0].has_learned = true;
+        z[1] = set_zone(&x, 1, false, 0.0);
+        z[1].has_set = false; // coneless relay zone
+        s = solve_in(&x, z, 2, 10);
+        s.learned_start = true;
+        witness_hold_solve(&s, &o);
+        TEST_CHECK(fabs(witness_zone_cap_dt(z, 2, 1) - 14.3) < 1e-12 && fabs(witness_zone_cap_dt_cautious(z, 2, 1) - 14.3) < 1e-12,
+                   "60: a coneless zone follows the learned zone's cap offset before any look");
+        TEST_CHECK(o.ok && o.note == WITNESS_NOTE_NONE && fabs(o.r_cap - cap14) < 0.1 && o.new_dwell_min == (int)floor(cap14),
+                   "60: the coneless zone's guard cap is the learned zones' (17.58), not the bare thermocouple's 3.67 min");
+        // Several learned zones: the median (even count: mean of the middle two).
+        witness_zone_in_t m[4];
+        memset(m, 0, sizeof(m));
+        for (int i = 0; i < 4; i++) { m[i].zone = i; m[i].zone_ok = true; }
+        m[0].has_set = true; m[0].has_learned = true; m[0].l_z = 10.0;
+        m[1].has_set = true; m[1].has_learned = true; m[1].l_z = 30.0;
+        m[2].has_set = true; m[2].has_learned = true; m[2].l_z = 50.0;
+        TEST_CHECK(fabs(witness_zone_cap_dt(m, 4, 3) - 30.0) < 1e-12, "60: three learned zones: the median 30 caps the coneless zone");
+        m[2].l_z = 20.0;
+        m[1].l_z = 14.0;
+        TEST_CHECK(fabs(witness_zone_cap_dt(m, 4, 3) - 14.0) < 1e-12, "60: median (10, 14, 20) = 14");
+        m[2].has_learned = false; // a set that never learned offers no cap to follow
+        TEST_CHECK(fabs(witness_zone_cap_dt(m, 4, 3) - 12.0) < 1e-12, "60: only learned sets count: (10, 14) = 12");
+        m[0].zone_ok = false;
+        TEST_CHECK(fabs(witness_zone_cap_dt(m, 4, 3) - 14.0) < 1e-12, "60: a faulted zone does not count");
+        m[0].zone_ok = true; m[0].has_learned = false; m[1].has_learned = false;
+        TEST_CHECK(witness_zone_cap_dt(m, 4, 3) == 0.0, "60: no learned zone and no look: the bare thermocouple");
+        // Once any set is observed the observed sets' median rules again (47), the learned caps are ignored.
+        m[0].has_learned = true; m[0].l_z = 40.0;
+        m[1].has_set = true; m[1].observed = true; m[1].dt_in_use = 6.0;
+        TEST_CHECK(fabs(witness_zone_cap_dt(m, 4, 3) - 6.0) < 1e-12, "60: with an observed set the coneless zone follows the observed median (47)");
+        // Without a learned offset the unobserved cap stays min(l_z, 0).
+        m[0].has_learned = false; m[0].l_z = 20.0;
+        TEST_CHECK(witness_zone_cap_dt(m, 4, 0) == 0.0, "60: an unobserved set without a learned offset caps at the bare TC (min(l_z, 0))");
+        m[0].l_z = -7.0;
+        TEST_CHECK(witness_zone_cap_dt(m, 4, 0) == -7.0, "60: ... and a negative one tightens");
     }
 }
 
@@ -1547,34 +1692,45 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN, "lengthening pin: changed, lengthen");
     TEST_CHECK_NEAR(o.r_need, 17.5, 0.5, "lengthening pin: r_need 17.5");
-    TEST_CHECK_NEAR(o.r_cap, 25.73, 0.7, "lengthening pin: guard cap 25.7 (was 54.5 at F = 1) not binding");
-    TEST_CHECK(o.new_dwell_min == 18 && o.added_min == 8 && o.limited_by == WITNESS_LIM_NONE, "lengthening pin: dwell_min 18, +8, limited_by none");
+    // Decision 61: the guard cap at dT 14.3 is 17.58 (1 s re-integration, ref_gcap; 25.7 undecayed, 54.5 at F = 1): it now just binds
+    // against the need 17.6, so the hold stops at floor(17.58) = 17.
+    TEST_CHECK_NEAR(o.r_cap, ref_gcap(x.c7, 14.3, x.glim), 0.05, "lengthening pin: guard cap 17.58 (decayed)");
+    TEST_CHECK(o.new_dwell_min == 17 && o.added_min == 7 && o.limited_by == WITNESS_LIM_GUARD_CAP, "lengthening pin: dwell_min 17, +7, limited by the guard cap");
     TEST_CHECK(o.r_need_zone == 0 && o.r_cap_zone == 0 && o.note == WITNESS_NOTE_NONE, "lengthening pin: zones named, no note");
     s = solve_in(&x, z, 1, 18);
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 18 && o.action == WITNESS_ACT_NONE, "repeat after the correction is a no-op");
-    s = solve_in(&x, z, 1, 16); // need 17.5 -> ceil 18, +2
+    s = solve_in(&x, z, 1, 16); // cap floor 17, +1
     witness_hold_solve(&s, &o);
-    TEST_CHECK(!o.changed && o.new_dwell_min == 16, "deadband: +2 min is no change");
-    s = solve_in(&x, z, 1, 15); // 18, +3
+    TEST_CHECK(!o.changed && o.new_dwell_min == 16, "deadband: +1 min is no change");
+    s = solve_in(&x, z, 1, 15); // 17, +2
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.new_dwell_min == 18, "deadband: +3 min is a change");
+    TEST_CHECK(!o.changed && o.new_dwell_min == 15, "deadband: +2 min (cap 17) is no change");
+    s = solve_in(&x, z, 1, 14); // 17, +3
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.new_dwell_min == 17, "deadband: +3 min is a change");
 
-    // Decision 53: 30 min added per correction (dT 40: need 92.5, own cap 118.9 at the 0.633 limit): 10 -> 40.
+    // Decisions 53, 59: 45 min added per correction (a cold 1150 C hold, dT 40, a roomy guard): 10 -> 55.
     z[0] = set_zone(&x, 0, true, 40.0);
+    const witness_seg_t cold_seg[1] = {{1150.0f, 60.0f, 10.0f}};
+    const witness_fc_in_t cold = {.seg = cold_seg, .n = 1, .start_c = 1150.0f, .peak_idx = 0, .dwelling_peak = true, .peak_hold_min = 10.0f};
+    z[0].f_guard = 0.0; z[0].s_guard = 1.0; z[0].fc = &cold;
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30 && o.added_min == 30, "bounds: 30 min added per correction (10 -> 40, decision 53)");
+    TEST_CHECK(o.changed && o.new_dwell_min == 55 && o.limited_by == WITNESS_LIM_ADD_MAX && o.added_min == 45, "bounds: 45 min added per correction (10 -> 55, decision 59)");
     s.dwell_min_old = 30;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 60 && o.limited_by == WITNESS_LIM_ADD_30, "bounds: 30 -> 60 (need 92.5)");
+    TEST_CHECK(o.new_dwell_min == 75 && o.limited_by == WITNESS_LIM_ADD_MAX, "bounds: 30 -> 75 (need 92.5)");
     s = solve_in(&x, z, 1, 10);
     s.headroom_min = 20;
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.new_dwell_min == 30 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: headroom 20 limits to +20");
-    s.headroom_min = 30;
+    s.headroom_min = 45;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_ADD_30, "bounds: headroom 30 ties the 30 min cap");
+    TEST_CHECK(o.new_dwell_min == 55 && o.limited_by == WITNESS_LIM_ADD_MAX, "bounds: headroom 45 ties the 45 min cap");
+    s.headroom_min = 44;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.new_dwell_min == 54 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: headroom 44 is below the 45 min cap");
     s.headroom_min = 0;
     witness_hold_solve(&s, &o);
     TEST_CHECK(!o.changed && o.new_dwell_min == 10 && o.limited_by == WITNESS_LIM_FIRING_120, "bounds: no headroom, no lengthening");
@@ -1630,14 +1786,14 @@ static void test_hold_solve(void)
         TEST_CHECK(o.ok && !o.changed && o.new_dwell_min == 100, "elapsed past dwell_min: ok, no change");
     }
     // WP2e B2: a 0 min peak hold observed in the final ramp (not yet dwelling) is correctable: the fixture's hand
-    // values (dT 14.3 C: r_need 17.5 min, cap 25.7) give dwell_min 0 -> 18. Once dwelling at elapsed 0 with a 0 min
+    // values (dT 14.3 C: r_need 17.6 min, decayed cap 17.58; decision 61) give dwell_min 0 -> 17 (the cap's floor). Once dwelling at elapsed 0 with a 0 min
     // hold the scheduled end is reached: nothing to correct.
     z[0] = set_zone(&x, 0, true, 14.3);
     s = solve_in(&x, z, 1, 0);
     s.dwelling = false;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN && o.new_dwell_min == 18 && o.added_min == 18,
-               "B2: a 0 min hold observed in the ramp lengthens to 18 (r_need 17.5)");
+    TEST_CHECK(o.ok && o.changed && o.action == WITNESS_ACT_LENGTHEN && o.new_dwell_min == 17 && o.added_min == 17,
+               "B2: a 0 min hold observed in the ramp lengthens to 17 (r_need 17.6, cap 17.58)");
     TEST_CHECK_NEAR(o.r_need, 17.5, 0.5, "B2: r_need 17.5 min from the ramp");
     s.dwelling = true;
     witness_hold_solve(&s, &o);
@@ -1648,8 +1804,8 @@ static void test_hold_solve(void)
     s.seg_idx = 0;
     s.witness_seg = 1;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.ok && !o.nothing_to_correct && o.changed && o.new_dwell_min == 18 && o.r_now == 0.0,
-               "B2: dwelling in a segment BEFORE the peak is not a peak dwell: a 0 min peak hold still lengthens to 18");
+    TEST_CHECK(o.ok && !o.nothing_to_correct && o.changed && o.new_dwell_min == 17 && o.r_now == 0.0,
+               "B2: dwelling in a segment BEFORE the peak is not a peak dwell: a 0 min peak hold still lengthens to 17");
     s.dwelling = true;
     s.seg_idx = 1;
     witness_hold_solve(&s, &o);
@@ -1668,7 +1824,7 @@ static void test_hold_solve(void)
         ref_run(&ah, ramp, 1, 20.0f, -12.0);
         z[1].f_guard = ah.f[x.c7];
         z[1].s_guard = ah.s[x.c7];
-        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0, x.glim);
+        const double capref = ref_cap_after_ramp(x.c7, 13.0, 1222.0 - 25.0 * WITNESS_GUARD_LAG_DECAY, x.glim); // 19.2 decayed (37.5 undecayed)
         s = solve_in(&x, z, 2, 9);
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.changed && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_cap_zone == 1 && o.new_dwell_min >= (int)floor(capref) - 1 &&
@@ -1683,18 +1839,18 @@ static void test_hold_solve(void)
         z[0].l_z = 0.0;
         TEST_CHECK(witness_zone_cap_dt(z, 2, 1) == 0.0, "median cap dt: no observed set -> bare TC (0)");
         z[0].observed = true;
-        s = solve_in(&x, z, 2, 20);
+        s = solve_in(&x, z, 2, 14);
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.changed && o.new_dwell_min >= (int)floor(capref) - 1 && o.new_dwell_min <= (int)floor(capref) + 1,
-                   "cap: the hold of 20 is below the cap and still lengthens to it");
+                   "cap: the hold of 14 is below the cap (19.2) and still lengthens to it");
         s = solve_in(&x, z, 2, 30);
         witness_hold_solve(&s, &o);
         TEST_CHECK(o.new_dwell_min >= 30 && o.limited_by != WITNESS_LIM_ELAPSED, "cap never cuts the scheduled hold");
     }
-    // observed zone alone: capped at its own dT (53.0), not at the bare TC (3.7): need 39.9 -> 40
+    // observed zone alone: capped at its own dT decayed (27.1; 53.0 undecayed), not at the bare TC (3.7): need 39.9 -> 27
     s = solve_in(&x, z, 1, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 40 && o.limited_by == WITNESS_LIM_NONE, "cap source: an observed zone is capped at its own dT (not the bare 3.7 min)");
+    TEST_CHECK(o.new_dwell_min == (int)floor(ref_gcap(x.c7, 25.0, x.glim)) && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap source: an observed zone is capped at its own dT (27.1, not the bare 3.7 min)");
 
     // Cap source of an unobserved set: min(L_z, 0): a positive learned offset never loosens it.
     z[1] = set_zone(&x, 1, false, 0.0);
@@ -1719,26 +1875,26 @@ static void test_hold_solve(void)
     z[1] = set_zone(&x, 1, true, 25.0);
     s = solve_in(&x, z, 2, 10);
     witness_hold_solve(&s, &o);
-    // Zone 1 (dT 25) needs 39.9 min but zone 0's own guard (dT 14.3) caps at 25.73 at the 0.633 limit: floor 25.
-    TEST_CHECK(o.new_dwell_min == 25 && o.r_need_zone == 1 && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_cap_zone == 0,
-               "multi-set: drives from the set needing the most (zone 1, need 40), capped by zone 0's guard at 25");
+    // Zone 1 (dT 25) needs 39.9 min but zone 0's own guard (dT 14.3) caps at 17.58 (decayed; 25.73 undecayed) at the 0.633 limit: floor 17.
+    TEST_CHECK(o.new_dwell_min == 17 && o.r_need_zone == 1 && o.limited_by == WITNESS_LIM_GUARD_CAP && o.r_cap_zone == 0,
+               "multi-set: drives from the set needing the most (zone 1, need 40), capped by zone 0's guard at 17");
     z[0].pinned = true;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: pinned zone 0 alone drives (18, not 40)");
+    TEST_CHECK(o.new_dwell_min == 17 && o.r_need_zone == 0, "multi-set: pinned zone 0 alone drives (need 17.6 cut to its cap 17, not 40)");
     z[0].pinned = false;
     z[1].pinned = true;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 25 && o.r_need_zone == 1, "multi-set: pinned zone 1 alone drives (need 40, capped at 25 by zone 0's guard)");
+    TEST_CHECK(o.new_dwell_min == 17 && o.r_need_zone == 1, "multi-set: pinned zone 1 alone drives (need 40, capped at 17 by zone 0's guard)");
     z[1].pinned = false;
     z[1].observed = false;
     z[1].f_guard = x.bfar.f[x.c7]; // its bare guard (dT min(L_z, 0) = 0) must not cap here: read 30 C behind
     z[1].s_guard = x.bfar.s[x.c7];
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: an unobserved set does not drive");
+    TEST_CHECK(o.new_dwell_min == 17 && o.r_need_zone == 0, "multi-set: an unobserved set does not drive");
     z[1].observed = true;
     z[1].zone_ok = false;
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.new_dwell_min == 18 && o.r_need_zone == 0, "multi-set: a faulted set stops driving");
+    TEST_CHECK(o.new_dwell_min == 17 && o.r_need_zone == 0, "multi-set: a faulted set stops driving");
     z[0].observed = false;
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.ok && !o.changed && o.note == WITNESS_NOTE_NO_DRIVER && o.new_dwell_min == 10, "no driving set: no change");
@@ -1807,7 +1963,7 @@ static void test_hold_solve(void)
     z[1].s_guard = x.bfar.s[x.c7];
     s = solve_in(&x, z, 2, 10);
     witness_hold_solve(&s, &o);
-    TEST_CHECK(o.changed && o.new_dwell_min == 18, "lengthening with an unobserved set still applies");
+    TEST_CHECK(o.changed && o.new_dwell_min == 17, "lengthening with an unobserved set still applies");
     s = solve_in(&x, z, 1, 40);
     s.shorten_trim_first = true;
     witness_hold_solve(&s, &o);
@@ -1951,5 +2107,6 @@ void run_test_witness_cone(void)
     test_hold_solve();
     test_wp2g();
     test_wp2h();
+    test_wp2i();
     test_diff_check();
 }

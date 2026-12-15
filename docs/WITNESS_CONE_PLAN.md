@@ -299,7 +299,9 @@ colder". Observations taken while not `dwelling` are flagged ramp-time.
 
 **All-Upright (WP2e 40).** Three Upright cones give only a lower bound (a half-open interval). That
 observation is answered "Look again nearer the top" (the 3.6 pattern): no correction (the offset in use
-stays), no learning, `look_again` set in the inference result and `WITNESS_NOTE_LOOK_AGAIN` for the caller.
+stays), no learning, `look_again` set in the inference result and `WITNESS_NOTE_LOOK_AGAIN` for the caller. A request where every set
+answered look-again is a request with no observed driver: the hold solve has no driver (`NO_DRIVER`, recommendation NONE, nothing changes) unless the
+caller marks it `learned_start` (decision 62, the single learned-start solve of the firing), so a learned-offset correction is never re-applied at a look-again.
 
 **Learning target `D`** (sec 7.1) is taken against `L_z0` from the **intersection of this firing's
 widened intervals for the zone** (one per observation); when that is empty, from the latest
@@ -371,8 +373,13 @@ side, WP3 stops and reports (sec 10).
     and Trim + hold plans are invalid and Hold is recommended: trims rebalance zones from observed cones;
   - Decision 52: `r_cap` uses the cautious offsets (`witness_zone_cap_dt_cautious`: min(`dt_cap`, `dt_in_use`) for an observed set,
     the median of those for a setless zone); `r_need`, the trims and the learning keep the midpoint;
-  - lengthening (`r_need > r_now`): `r = min(r_need, max(r_cap, r_now), r_now + 30, r_now +
-    headroom)` (decision 53: one correction adds at most 30 min, `limited_by` `add_30`; a later look can add more; shortening keeps 60); the cap limits added time only, it never cuts the scheduled hold;
+  - Decision 61: in `r_cap` only, a positive cap offset is forecast at `WITNESS_GUARD_LAG_DECAY` (1/3) of itself over the peak dwell (the remaining
+    trim slew and hold; `witness_hold_min_to_f_decayed`); the "now" part and a remaining ramp portion keep the full offset, negative offsets
+    are unchanged (the lag keeps falling during a hold, so a constant cumulative offset over-forecasts the cone lag and over-fires);
+  - Decision 60: before the first look (no observed set, the learned-start solve, decision 62) an unobserved learned set caps at `L_z`, and a setless
+    zone at the median of the learned zones' caps (none: bare thermocouple); once any set is observed the observed median (47) rules again;
+  - lengthening (`r_need > r_now`): `r = min(r_need, max(r_cap, r_now), r_now + 45, r_now +
+    headroom)` (decisions 53 and 59: one correction adds at most 45 min, `limited_by` `add_max` (was 30 / `add_30`); a later look can add more; shortening keeps 60); the cap limits added time only, it never cuts the scheduled hold;
   - shortening (`r_need < r_now`): only when every driving set is ahead (its own smallest `r` is
     below `r_now`, which `r_need < r_now` already implies) and, with more than one set
     and none pinned, every placed set has been observed this firing (else `note_code:"observe_all"`,
@@ -382,7 +389,7 @@ side, WP3 stops and reports (sec 10).
   - new `dwell_min` = ceil(dwell elapsed in min + `r`) (a lengthening at the guard cap rounds DOWN: floor(elapsed + `r_cap`), never below the old hold; `r_cap` is the guard-limit hold above), then clamped to old `dwell_min` +-60, to at
     least ceil(dwell elapsed) and to at most `PROFILE_DWELL_MIN_MAX` (1440), and a lengthening to at most old + headroom. A change of under 3 min
     is "no change" (record only). The clamp after rounding keeps the result inside the diff check.
-  - `limited_by` names the bound that bound (`guard_cap`, `add_30`, `corr_60`, `firing_120`, `half`,
+  - `limited_by` names the bound that bound (`guard_cap`, `add_max`, `corr_60`, `firing_120`, `half`,
     `elapsed`, `dwell_max`, `none`), and the preview adds "cones may still be under-fired" (the plan's
     `meets` flag is false: it does not reach F = 1 on every driving set; the plan is still valid, WP2e 36) or
     "observe again before the hold ends". When `r_need > r_cap` it names both zones ("Zone 2 needs 25
@@ -685,7 +692,8 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
   previous value for one-level undo.
 - **Use:** a set not yet observed this firing predicts `F_c(L_z)` ("includes learned offset +6 C (5
   observations)"). Predictions and caps (never loosening a cap, sec 4.4); decision 56 (owner 2026-12-14): before any look the planned
-  hold is adjusted by it (within the guard cap and 30 min per correction), still confirmed by the user like any apply; looks refine it.
+  hold is adjusted by it (within the guard cap and 45 min per correction, decision 59; the unobserved learned set caps at `L_z`, decision 60), still confirmed by the user like any apply; looks refine it.
+  It drives only on the caller's single learned-start solve (`learned_start`, decision 62; WP7 sets it once per firing).
 - **Update, one step per zone per firing:** on every confirmed non-anchoring apply that observed the
   zone, `L_z = L_z0 + clamp(D - L_z0)`, with `D` the learning target of the latest observation
   (sec 4.3) and `L_z0` the value at run start; `D` (the midpoint, decision 48) comes from the intersection of this firing's widened
@@ -989,7 +997,7 @@ WP9.
 | **WP5c Profile v5 outward** | export/import, backup profiles section, PcTools `profiles.py`, `profile_edit_http_client.py`, `profile_live_http_client.py` and their pytest | WP5a | 9.2 outward codecs; PcTools pytest |
 | **WP6a Per-zone setpoint: control** | `trim_applied_c` and slew, resolver, PID/FF, coupled solve with a per-zone setpoint array, own-setpoint neighbour term; `target_c` audit list committed | WP5a | 9.2 executor control items; zero trims bit-identical; negtests 6a; size and stack budgets |
 | **WP6b Per-zone setpoint: consumers** | arrival and `target_reached`, too-hot restart, finish-short, guard 1, firing stats, adaptive tune, status/zone card setpoint, link own setpoint; Pico S2 host test | WP6a | 9.2 remaining executor items and link; negtests 6b |
-| **WP7 Executor record, JSON, events** | witness record and executor API (sec 7), per-observation intervals for `witness_infer_firing`, `scheduled_dwell_min` (decision 49; a Trim plan keeps no added minutes over the cap, reading 57), `hot_start` at run start (WP7 applies at most ONE learned-offset-only adjustment per firing: before any look `r_need` does not depend on the old dwell, so repeated applies would keep adding +30; WP7 sets `has_dt_cap`/`dt_cap` on every observed zone and `has_learned` on learned zones, each with a test and a negtest; the WP7 JSON needs the `add_30` `limited_by` string; after `replaced_prev` WP7 restarts the zone's recorded intervals and the learning-intersection list from the replacing look), `s_exec.witness_seg` and credit suppression, 300 s duty mean, snapshot, `witness` JSON (`dashboard_json.c`), event codes 7-9 and decoder | WP2a-d, WP3, WP6b | 9.2 credit; 9.5 JSON and events; negtests 7 |
+| **WP7 Executor record, JSON, events** | witness record and executor API (sec 7), per-observation intervals for `witness_infer_firing`, `scheduled_dwell_min` (decision 49; a Trim plan keeps no added minutes over the cap, reading 57), `hot_start` at run start (WP7 applies at most ONE learned-offset-only adjustment per firing: before any look `r_need` does not depend on the old dwell, so repeated applies would keep adding (+45 each; the solve's `learned_start` gate, decision 62, makes a look-again request a no-op, and WP7 sets `learned_start` only on that single solve); WP7 sets `has_dt_cap`/`dt_cap` on every observed zone and `has_learned` on learned zones, each with a test and a negtest; the WP7 JSON needs the `add_max` `limited_by` string (was `add_30`); after `replaced_prev` WP7 restarts the zone's recorded intervals and the learning-intersection list from the replacing look), `s_exec.witness_seg` and credit suppression, 300 s duty mean, snapshot, `witness` JSON (`dashboard_json.c`), event codes 7-9 and decoder | WP2a-d, WP3, WP6b | 9.2 credit; 9.5 JSON and events; negtests 7 |
 | **WP8 Learned-offset store** | `witness_offsets_store.c/.h`, invalidation hook, factory-reset list, backup export/import | WP2b, WP7 | 9.5 store and backup; negtests 8 |
 | **WP9 HTTP route** | `profiles_live_witness_http.c` (all actions on the WP4 core), shared `LIVE_GEN_STALE_MSG`, route tier row | WP4, WP5b, WP8 | 9.2 route; URI cap and tier checks; negtests 9 |
 | **WP10 Web UI** | icon, dialog, sentences, plans, confirms, look-again time, hot-start "?", stale clear, end-prompt line, zone-card trims, read-only trims with Clear on the live-edit page and profile view; `test_main_witness.js`, `test_live_profile_page.js` | WP9 | 9.4 and UI checks; headless web sweep at 360 and 480 px with 1 and 3 sets, no clipping under the graph; negtest 10 |
@@ -1068,6 +1076,13 @@ Owner decisions 2026-12-14 (third round, WP2h):
 56. A learned offset adjusts the planned hold from the start of a firing, before any look, within the guard cap and the 30 min per-correction limit; looks still refine it.
 Coordinator technical readings (WP2h): 57. The D4 withdrawal ceiling (49) also applies under Trim and Trim + hold plans (owner wording "whatever r_need is"); the WP7 note that a Trim keeps the dwell is superseded. 58. Hold is recommended when every driving set is ahead and the Hold plan shortens and is valid (fixes W8@L where the trim solver picked a negative trim over shortening).
 WP2h coordinator rulings on the open readings (recorded under 52-58, no new numbers): (1) 56 cap `min(L_z, 0)` kept: dT > 0 means the cones are behind the thermocouple and a larger dT loosens the cap, so it is never looser than the bare thermocouple; (2) 56 scope kept (only while no placed, ok set is observed), now keyed on `witness_zone_in_t.has_learned` (set by the caller when the zone has at least one learned firing; zero-initialised = not learned), so `L_z` = 0 learned drives at the bare TC; (3) 55 API sufficient, the caller duties are the WP7 notes above (restart recorded intervals and the learning list after `replaced_prev`); (4) 53 add-limit 30 applies to lengthening only, shortening and the diff check stay 60; (5) 57 `meets` is recomputed at the cut hold and the trims are sized for it (the earlier "not recomputed" reading is withdrawn); (6) 52 with no finite lower edge keeps the midpoint: a more cautious fallback would change nothing because every constrained cone is Down; (7) an unset `has_dt_cap` falls back to the 44-51 midpoint cap, so WP7 must set it; (M1) before any placed, ok set is observed, Trim and Trim + hold are invalid and Hold is recommended.
+
+Owner decisions 2026-12-14 (fourth round, WP2i):
+59. (owner 2026-12-14) "45 min per correction": one witness correction adds at most 45 min to the hold (decision 53 said 30; shortening and the diff check stay 60). `WITNESS_ADD_MAX_MIN` = 45, `limited_by` `WITNESS_LIM_ADD_MAX` (JSON `add_max`, the old `add_30` value, same numeric enum value).
+60. (owner 2026-12-14) "Coneless zones follow the learned zones' limits before the first look": while no set is observed (the learned-start solve), a zone without its own cone set takes the median (47) of the learned zones' caps, not the bare thermocouple; and an unobserved learned set caps at its learned offset `L_z` (was `min(L_z, 0)`), only together with the decay of 61.
+Coordinator technical readings (WP2i): 61. Guard-forecast decay (decision 52 scope only, `r_cap`): when the cap offset `dT_cap > 0` the guard cone is forecast at `WITNESS_GUARD_LAG_DECAY` = 1/3 of it over the peak dwell (trim slew and hold); the "now" part and any remaining ramp portion to the peak keep `dT_cap`; negative offsets are unchanged; `r_need`, the trims, the learning and the midpoint (46) are unchanged. Measured in the WP3 sim (Opus diagnosis `wp3diag4`): the per-look intervals contained the truth 287/287 and 499/499 times, so inference is not the cause; the over-fire came from holding the cumulative offset constant over the hold, while the lag between thermocouple and cones keeps falling (tau of the lag decay 85-95 min at 150 C/hr). Measured minimum true future-lag fraction 0.30-0.33. Candidates (`candidates_table.txt`): lambda 1/3 is the largest value with zero over-fire on every gate grid, denser looks included; 0.5 fails W7 FULL with extra looks. Lambda 1.0 is the old behaviour (`base` row: W7F 93/2/25 in the p/o/u columns, i.e. 2 over-fires, against 74/0/46 at 1/3).
+62. (coordinator, review HIGH) `witness_solve_in_t.learned_start`: a set drives at its learned offset (decision 56) only when the caller sets it, and WP7 sets it only on its single learned-start solve per firing. Zero-initialised = off (fail safe): without it a learned-only correction would be re-applied at every look-again (sec 4.3 "look again makes no correction"). A request where every set answered look-again has no driver: `WITNESS_NOTE_NO_DRIVER`, recommendation NONE, nothing changes. The gate sits in `witness_hold_solve`, so `witness_trim_solve` is covered.
+Supersedes in place (the earlier wording above is kept): 53 and 56 (30 -> 45 min), the 56 ruling (1) cap `min(L_z, 0)` (now `L_z`, 60), and the "WP7 ... +30" note in the WP7 row.
 
 Former open question, now decided as decision 15:
 

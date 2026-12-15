@@ -27,7 +27,11 @@ extern "C" {
 #define WITNESS_HOT_START_C 400.0f       // first valid reading above this = hot start (3.6)
 #define WITNESS_DEADBAND_MIN 3           // minutes (4.4)
 #define WITNESS_CORR_MAX_MIN 60          // minutes either way per correction (4.4); a SHORTENING (and the diff check) keeps 60
-#define WITNESS_ADD_MAX_MIN 30           // minutes one correction adds to the hold (4.4, decision 53; a later look can add more)
+#define WITNESS_ADD_MAX_MIN 45           // minutes one correction adds to the hold (4.4, decisions 53 and 59; a later look can add more)
+// Decision 61: the guard cap forecasts a positive cap offset at this fraction over the peak dwell. Measured minimum true
+// future-lag fraction 0.30-0.33 in the WP3 sim: the lag between thermocouple and cones keeps falling during a hold, so
+// holding the cumulative offset constant over-forecasts the cone lag and over-fires.
+#define WITNESS_GUARD_LAG_DECAY (1.0 / 3.0)
 #define WITNESS_FIRING_ADD_MAX_MIN 120   // minutes added per firing (3.6, 4.4)
 #define WITNESS_SHORTEN_MAX_FRAC 0.5     // of the remaining hold per correction (4.4)
 #define WITNESS_LEARN_STEP_C 3.0f        // (7.1)
@@ -150,6 +154,10 @@ double witness_down_in(int cone, double f_now, double s_now, double dt_c, const 
 // the r_need / r_cap primitive of the hold solve (sec 4.4).
 double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
                              double f_target);
+// Same with dt_c scaled by dwell_dt_scale from the peak dwell on (trim slew and hold; the ramp to the peak keeps dt_c), only when
+// dt_c > 0 (decision 61: the guard cap uses WITNESS_GUARD_LAG_DECAY).
+double witness_hold_min_to_f_decayed(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                                     double f_target, double dwell_dt_scale);
 
 // Integration steps one cone's forecast of this schedule takes (for budgeting: cone-set selection costs
 // 38 + 2 = 40 forecasts of this size), -1 for bad input.
@@ -331,6 +339,9 @@ typedef struct {
     int scheduled_dwell_min;   // decision 49: the profile's scheduled peak hold (the executor record owns it, WP7). <= 0 or
                                // unset (zero-initialised): no withdrawal of witness-added minutes (fail closed)
     bool shorten_trim_first;   // WP2c: a driving set that is ahead sits beside a positive trim: no shortening here
+    bool learned_start;        // decision 62: this is the single learned-start solve of the firing (WP7 sets it): unobserved sets drive at
+                               // their learned offset. Zero-initialised (off, fail safe): a request where every set answered look-again
+                               // has no driver, recommendation NONE
 } witness_solve_in_t;
 
 typedef enum {
@@ -341,7 +352,7 @@ typedef enum {
     WITNESS_LIM_HALF,
     WITNESS_LIM_ELAPSED,
     WITNESS_LIM_DWELL_MAX,
-    WITNESS_LIM_ADD_30, // decision 53: one correction adds at most WITNESS_ADD_MAX_MIN
+    WITNESS_LIM_ADD_MAX, // decisions 53, 59: one correction adds at most WITNESS_ADD_MAX_MIN (JSON "add_max")
 } witness_limited_by_t;
 
 typedef enum {
@@ -371,7 +382,7 @@ typedef struct {
 // also runs during the ramp, sec 4.1).
 double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, float segment_elapsed_s);
 
-// Guard-cone offset of capping zone i: its own dT when observed, min(L_z, 0) when its set is unobserved, and for a
+// Guard-cone offset of capping zone i: its own dT when observed, L_z when its set is unobserved and learned (decision 60), and for a
 // zone without a set the MEDIAN of the observed sets' offsets (decision 47; bare TC, 0, when none is observed).
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i);
 // Decision 52: the same with the cautious (lower-edge) offsets, min(dt_cap, dt_in_use) where has_dt_cap. Used ONLY by
@@ -380,12 +391,12 @@ double witness_zone_cap_dt_cautious(const witness_zone_in_t *zones, int n, int i
 
 // The rule of sec 4.4, whole. Driving sets: observed this firing, or only the pinned one. Capping zones:
 // zone_ok and (relay_driving or has_set); the guard cone is forecast at the set's offset in use when observed,
-// min(L_z, 0) when its set is unobserved, the MEDIAN of the observed sets' offsets with no set (decision 47). Decision
+// L_z when its set is unobserved and learned (decision 60), the MEDIAN of the observed sets' offsets with no set (decision 47). Decision
 // 49: when the dwell is above in->scheduled_dwell_min (witness-added minutes) and the guard cap is below the remaining
 // hold, the new dwell never exceeds max(scheduled, min(dwell, cap)), whatever r_need says. Decision 52: r_cap uses the cautious
 // offsets (witness_zone_cap_dt_cautious) while r_need keeps the midpoint. Decision 53: a lengthening adds at most
 // WITNESS_ADD_MAX_MIN. Decision 56: while NO set with a placed zone has been observed, a set whose zone has a learned offset L_z != 0
-// drives at dt = L_z (the cap stays min(L_z, 0), so a learned offset never loosens it). Fills *out always.
+// drives at dt = L_z, only when in->learned_start (decision 62); its cap is L_z (decision 60). Fills *out always.
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
 
 // Decision 49 ceiling (the part of witness_hold_solve that withdraws witness-added minutes): max(scheduled hold, min(dwell,

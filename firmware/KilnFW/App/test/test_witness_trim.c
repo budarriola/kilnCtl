@@ -994,6 +994,10 @@ static void test_wp2h(void)
         x.z[0].has_learned = true;
         x.z[0].l_z = 5.0;
         x.z[0].f_guard = G_LIM - k600(c7) * 12.0 / 10.0;
+        solve(&x);   // decision 62: without learned_start a learned-only request has no driver (look-again made no correction)
+        TEST_CHECK(x.out.ok && x.out.hold.hold.note == WITNESS_NOTE_NO_DRIVER && !x.out.hold.hold.changed && x.out.recommended == WITNESS_PLAN_NONE,
+                   "62: learned_start false: no driver, recommendation NONE, nothing changes (trim solve)");
+        x.in.solve.learned_start = true;
         solve(&x);
         TEST_CHECK(x.out.ok && x.out.hold.valid, "M1 fixture: the Hold plan (learned need) is valid");
         TEST_CHECK(!x.out.trim.valid && !x.out.trim_hold.valid, "M1: no observed set yet: Trim and Trim + hold are invalid");

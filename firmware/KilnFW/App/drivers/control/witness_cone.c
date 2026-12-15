@@ -211,7 +211,9 @@ static double slew_minutes(const witness_fc_in_t *in)
     return in->trim_slew_c_hr > 0.0f ? fabs((double)in->trim_final_c - in->trim_now_c) / in->trim_slew_c_hr * 60.0 : 0.0;
 }
 
-static void walk(wk_t *w, const witness_fc_in_t *in)
+// dwell_dt_scale (WITNESS_GUARD_LAG_DECAY for the guard cap, else 1): from the peak dwell on (the trim slew and the hold, not
+// the ramp to the peak) a positive offset is scaled by it, for good (the walk ends with the peak's remaining schedule).
+static void walk(wk_t *w, const witness_fc_in_t *in, double dwell_dt_scale)
 {
     double t = in->start_c;
     const double fast = fast_rate(in);
@@ -234,6 +236,7 @@ static void walk(wk_t *w, const witness_fc_in_t *in)
             wk_ramp_to(w, &t, (double)sg->target_c + tn, sg->rate_c_hr, fast);
         }
         double hold = in->peak_hold_min > 0.0f ? (double)in->peak_hold_min : 0.0;
+        if (dwell_dt_scale != 1.0 && w->dt_c > 0.0) w->dt_c *= dwell_dt_scale;
         if (in->trim_slew_c_hr > 0.0f) {
             double sm = slew_minutes(in);
             if (sm > hold) sm = hold;
@@ -264,7 +267,7 @@ int witness_peak_index(const witness_seg_t *seg, int n)
     return best;
 }
 
-double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in)
+static double forecast_ex(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in, double dwell_dt_scale)
 {
     if (cone < 0 || cone >= HEATWORK_KINETICS_COUNT || !isfinite(dt_c) || !isfinite(f_now) || !isfinite(s_now) || !fc_in_ok(in))
         return NAN;
@@ -272,8 +275,13 @@ double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, con
     if (isnan(f0)) return NAN;
     wk_t w;
     wk_init(&w, cone, f0, dt_c);
-    walk(&w, in);
+    walk(&w, in, dwell_dt_scale);
     return w.f;
+}
+
+double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in)
+{
+    return forecast_ex(cone, f_now, s_now, dt_c, in, 1.0);
 }
 
 double witness_time_to_f_s(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in, double f_target)
@@ -287,7 +295,7 @@ double witness_time_to_f_s(int cone, double f_now, double s_now, double dt_c, co
     wk_t w;
     wk_init(&w, cone, f0, dt_c);
     w.target = f_target;
-    walk(&w, in);
+    walk(&w, in, 1.0);
     return w.hit ? w.hit_min * 60.0 : -1.0;
 }
 
@@ -307,17 +315,17 @@ long witness_forecast_step_count(const witness_fc_in_t *in)
     wk_t w;
     wk_init(&w, 0, 0.0, 0.0);
     w.count_only = true;
-    walk(&w, in);
+    walk(&w, in, 1.0);
     return w.steps;
 }
 
-double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
-                             double f_target)
+static double hold_min_ex(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in, double f_target,
+                          double dwell_dt_scale)
 {
     if (!(f_target > 0.0) || !isfinite(f_target) || !fc_in_ok(in)) return NAN;
     witness_fc_in_t w = *in;
     w.peak_hold_min = 0.0f;
-    const double a = witness_forecast_f(cone, f_now, s_now, dt_c, &w);
+    const double a = forecast_ex(cone, f_now, s_now, dt_c, &w, dwell_dt_scale);
     if (!isfinite(a)) return NAN;
     if (a >= f_target) return 0.0;
     // F is not linear in the hold while the trim slews (the dwell timer runs during it): bisect there,
@@ -326,13 +334,13 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
     double base = a, h0 = 0.0;
     if (sm > 0.0) {
         w.peak_hold_min = (float)sm;
-        const double b = witness_forecast_f(cone, f_now, s_now, dt_c, &w);
+        const double b = forecast_ex(cone, f_now, s_now, dt_c, &w, dwell_dt_scale);
         if (f_target <= b) {
             double lo = 0.0, hi = sm;
             for (int i = 0; i < 26; i++) { // 2^-26 of the slew span, below float resolution of the hold
                 const double mid = 0.5 * (lo + hi);
                 w.peak_hold_min = (float)mid;
-                if (witness_forecast_f(cone, f_now, s_now, dt_c, &w) < f_target) lo = mid; else hi = mid;
+                if (forecast_ex(cone, f_now, s_now, dt_c, &w, dwell_dt_scale) < f_target) lo = mid; else hi = mid;
             }
             return 0.5 * (lo + hi);
         }
@@ -340,10 +348,22 @@ double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, 
         h0 = sm;
     }
     w.peak_hold_min = (float)(h0 + 1.0);
-    const double c = witness_forecast_f(cone, f_now, s_now, dt_c, &w);
+    const double c = forecast_ex(cone, f_now, s_now, dt_c, &w, dwell_dt_scale);
     if (!isfinite(c)) return NAN;
     if (!(c > base)) return INFINITY;
     return h0 + (f_target - base) / (c - base);
+}
+
+double witness_hold_min_to_f(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                             double f_target)
+{
+    return hold_min_ex(cone, f_now, s_now, dt_c, in, f_target, 1.0);
+}
+
+double witness_hold_min_to_f_decayed(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
+                                     double f_target, double dwell_dt_scale)
+{
+    return hold_min_ex(cone, f_now, s_now, dt_c, in, f_target, dwell_dt_scale);
 }
 
 // ---- cone set (sec 3.4) ----
@@ -694,9 +714,10 @@ static int cmp_dbl(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-// Guard-cone offset of a capping zone (4.4): its own dT when observed, min(L_z, 0) when its set is unobserved (the
-// learned offset never loosens a cap), and for a zone without a set the median of the observed sets' offsets
-// (decision 47), bare TC when none. Pinning never relaxes a cap.
+// Guard-cone offset of a capping zone (4.4): its own dT when observed, L_z when its set is unobserved and the zone has a
+// learned offset (decision 60; min(L_z, 0) without one), and for a zone without a set the median of the observed sets'
+// offsets (decision 47); with none observed (before the first look) the median of the unobserved learned sets' caps
+// (decision 60), bare TC when there are none. Pinning never relaxes a cap.
 static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cautious);
 
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i)
@@ -716,16 +737,27 @@ static double observed_cap_dt(const witness_zone_in_t *z, bool cautious)
     return z->dt_in_use;
 }
 
+// Decision 60: the cap offset of an unobserved set is its zone's learned offset (a learned lag tightens the cap, a learned lead
+// loosens it: measured in the WP3 sim); without a learned offset min(l_z, 0) = 0.
+static double unobserved_cap_dt(const witness_zone_in_t *z)
+{
+    if (z->has_learned && isfinite(z->l_z)) return z->l_z;
+    return z->l_z < 0.0 ? z->l_z : 0.0;
+}
+
 static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cautious)
 {
     const witness_zone_in_t *z = &zones[i];
     if (z->has_set && z->observed) return observed_cap_dt(z, cautious);
-    if (z->has_set) return z->l_z < 0.0 ? z->l_z : 0.0;
+    if (z->has_set) return unobserved_cap_dt(z);
     // Decision 47: a zone without a set uses the median of the observed sets' offsets (lag); none observed: bare TC.
     double v[32];
     int m = 0;
     for (int k = 0; k < n && m < 32; k++)
         if (zones[k].has_set && zones[k].observed && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = observed_cap_dt(&zones[k], cautious);
+    if (m == 0) // decision 60: before the first look the coneless zones follow the learned zones' limits
+        for (int k = 0; k < n && m < 32; k++)
+            if (zones[k].has_set && !zones[k].observed && zones[k].zone_ok && zones[k].has_learned && isfinite(zones[k].l_z)) v[m++] = unobserved_cap_dt(&zones[k]);
     if (m == 0) return 0.0;
     qsort(v, (size_t)m, sizeof(v[0]), cmp_dbl);
     return (m & 1) ? v[m / 2] : 0.5 * (v[m / 2 - 1] + v[m / 2]);
@@ -776,7 +808,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     double r_need = 0.0;
     for (int i = 0; i < in->n_zones; i++) {
         const witness_zone_in_t *z = &in->zones[i];
-        const bool learned = !any_observed && zone_drives_learned(z, any_pinned);
+        const bool learned = in->learned_start && !any_observed && zone_drives_learned(z, any_pinned); // decision 62
         if (!zone_drives(z, any_pinned) && !learned) continue;
         if (!z->fc) return;
         witness_fc_in_t fcn = *z->fc;
@@ -810,7 +842,9 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         witness_fc_in_t fcg = *z->fc;
         fcg.stalled_peak = false; // C5: the guard cap never uses the stalled temperature
         if (isnan(glim)) return;
-        const double r = witness_hold_min_to_f(in->guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt_cautious(in->zones, in->n_zones, i), &fcg, glim);
+        // Decision 61: the guard cone's lag to the thermocouple keeps falling through the hold, so a positive cap offset is
+        // forecast at WITNESS_GUARD_LAG_DECAY of itself over the peak dwell (slew and hold), full over the ramp part.
+        const double r = witness_hold_min_to_f_decayed(in->guard_cone, z->f_guard, z->s_guard, witness_zone_cap_dt_cautious(in->zones, in->n_zones, i), &fcg, glim, WITNESS_GUARD_LAG_DECAY);
         if (isnan(r)) return;
         if (r < r_cap) {
             r_cap = r;
@@ -834,7 +868,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         r = r_need;
         const double capv = r_cap > r_now ? r_cap : r_now;
         if (capv < r) { r = capv; by = WITNESS_LIM_GUARD_CAP; }
-        if (r_now + WITNESS_ADD_MAX_MIN < r) { r = r_now + WITNESS_ADD_MAX_MIN; by = WITNESS_LIM_ADD_30; } // decision 53
+        if (r_now + WITNESS_ADD_MAX_MIN < r) { r = r_now + WITNESS_ADD_MAX_MIN; by = WITNESS_LIM_ADD_MAX; } // decision 53 (45 min, decision 59)
         const double head = in->headroom_min > 0 ? (double)in->headroom_min : 0.0;
         if (r_now + head < r) { r = r_now + head; by = WITNESS_LIM_FIRING_120; }
     } else if (r_need < r_now) {
@@ -871,7 +905,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     int hi_head = old + WITNESS_CORR_MAX_MIN; // lengthening: the firing headroom bounds the integer too
     if (act == WITNESS_ACT_LENGTHEN) {
         hi_head = old + imax(0, in->headroom_min);
-        hi = imin(hi, imin(hi_head, old + WITNESS_ADD_MAX_MIN)); // decision 53: at most 30 min per correction
+        hi = imin(hi, imin(hi_head, old + WITNESS_ADD_MAX_MIN)); // decision 53: at most WITNESS_ADD_MAX_MIN (45) per correction
         // Round DOWN at the guard cap: rounding up would hold up to a minute past the guard limit. Never
         // below the scheduled hold (the cap never cuts it).
         if (isfinite(r_cap) && r_cap < 1.0e6) {
@@ -886,7 +920,7 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         const int add_hi = act == WITNESS_ACT_LENGTHEN ? old + WITNESS_ADD_MAX_MIN : old + WITNESS_CORR_MAX_MIN;
         if (hi == WITNESS_DWELL_MAX_MIN && hi < add_hi && hi < hi_head) by = WITNESS_LIM_DWELL_MAX;
         else if (hi_head < add_hi) by = WITNESS_LIM_FIRING_120;
-        else by = act == WITNESS_ACT_LENGTHEN ? WITNESS_LIM_ADD_30 : WITNESS_LIM_CORR_60;
+        else by = act == WITNESS_ACT_LENGTHEN ? WITNESS_LIM_ADD_MAX : WITNESS_LIM_CORR_60;
         n = hi;
     }
     if (n < lo) {
