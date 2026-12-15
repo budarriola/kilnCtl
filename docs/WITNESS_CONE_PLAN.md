@@ -1282,27 +1282,40 @@ Owner decisions 2026-12-14 (the three questions are answered): (1) equal miss: r
 ## Weak-zone release: implementation (WP-WZ)
 
 Owner rule 2026-12-14 (keep-together holds the healthy zones at the ramp lock / arrival gate for a weak zone: W5 guard excess +0.707, 30 C weak zone +17).
-Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast) and `weak_release_exec_tick()` in `profile_executor_ramp_assist.c`,
-called from the executor right after the (mirror-checked, untouched) ramp-lock loop.
+Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast), `weak_release_exec_tick()`, `weak_release_candidates()` and
+`exec_guard_wire()` in `profile_executor_ramp_assist.c`; the call sits right after the (mirror-checked, untouched) ramp-lock loop.
 
-**Rule as coded.** Hold-back = a driving zone with a valid reading is lagging at the lock (`target - actual > band`) or, dwelling with stretch on, not
-arrival-ok. Time spent holding accumulates over the run (`held_s`). Evaluated when `held_s >= 60 s`, then every 60 s of hold-back:
-1. Cap (stretch ON only): `held_s >= stretch_max_pct % of planned time` (the arrival-gate budget) releases; `0 %` releases on the first held tick.
-2. Backstop (every mode): healthy-zone forecast guard excess `E >= 1.0` releases. F scale: 0 upright, 0.5 starting, 0.7 half, 1.0 down
-   (`WITNESS_F_DOWN`), so one cone of over-fire is 1.0 F above `witness_guard_limit_f` (the sim's "guard excess").
-3. Equal miss (stretch ON only): `E > 0 and E >= S`. `S = 1 - F_firing` of the weak zone projected flat at its reading.
-Offsets: own cone set, else median of observed sets, else learned, else 6 C (`wzr_pick_offset`; the executor has no cone-set data until WP7, so it
-always uses 6 C and the cone set from `witness_select_cone_set` over the planned schedule). One release per run, all lagging zones at once.
-Release: the zones leave the lock, the arrival gate, and get guard-4 band widening and guard-1 slow-climb floor as if held; with stretch on they get
-the finish-short latch (`finish_short_run`), which now survives dwell entry/segment changes for a released zone. A stalled weak zone keeps today's
-behaviour (arrival gate opens on stall, finish-short relief). Failures: no cone set, schedule past the peak, non-heating segment, E unavailable or
-NaN: no forecast release (keep-together; only the cap can release). S unavailable (weak reading NaN): no equal-miss release, backstop still works.
-A zone with an invalid sensor is never treated as weak (it keeps holding the lock). Summary: `profile_executor_get_weak_release()` and
-`"weak_release":{zone,mask,reason,held_min,e,s}` in `GET /api/profile_exec` (reason `equal_miss | backstop | cap`); not in the persisted run record.
-
-**Open choices (least invasive taken).** (a) Dwelling at a non-peak segment: forecast treats it as a rate-0 segment with the remaining hold. (b) Guard 4/1
-relief for released zones is applied also after a backstop release with stretch off (guard 1 relief stays stretch-on only, existing). (c) Summary is
-live/last-run only (no run-record version bump). (d) Cap uses the arrival-gate budget definition (lower-bound planned time).
+**Rule as coded.**
+- **Candidates (sustained lag only).** A driving zone with a valid reading is a candidate when it lags at the ramp lock with `lag_held_s >= EXEC_SUSTAINED_LAG_S`
+  (30 s), or, dwelling with stretch on, has been not-arrived for the whole `EXEC_ARRIVAL_SETTLE_WINDOW_S` (300 s) while the arrival gate really waited
+  (the clock counts only on ticks after a waiting gate). The 3 to 10 C PID end-of-ramp lag therefore never counts.
+- **Hold-back needs a healthy zone.** Nothing is released unless another driving, participating, not-released zone is not a candidate (a step segment,
+  where every zone lags, releases nothing even at pct 0; the full set of driving zones is never released). `held_s` counts ticks with a candidate.
+- **Release tests**, evaluated when `held_s >= 60 s`, then every 60 s:
+  1. Cap (stretch ON only): `held_s >= stretch_max_pct %` of the planned time (the arrival-gate budget); `0 %` releases on the first held tick.
+  2. Backstop (every mode): healthy-zone forecast guard excess `E >= 1.0` (F scale: 0 upright, 0.5 starting, 0.7 half, 1.0 down = `WITNESS_F_DOWN`).
+  3. Equal miss (stretch ON only): `E > 0 and E >= S`, `S = 1 - F_firing` of the weak zone projected flat at its reading.
+  E is the max over the valid healthy zones (one NaN zone cannot disable the backstop). Offsets: own cone set, else median of observed sets, else
+  learned, else 6 C (`wzr_pick_offset`; the executor has no cone-set data until WP7, so it uses 6 C). No cone set, schedule past the peak, non-heating
+  segment, E unavailable: no forecast release (only the cap releases). S unavailable: no equal-miss release, the backstop still works. An invalid
+  sensor is never a weak zone.
+- **Per zone.** `rel_mask` accumulates, `n_rel` counts, `last_mask` is the latest release; a release restarts the hold-back clock, so the cap, backstop and
+  equal-miss rule keep running for zones still held. A released zone leaves the lock and the arrival gate for the rest of the run.
+- **Finish-short.** No latch at release. A released zone latches through the existing rule (stall + duty >= 0.5 + below band + EA-11 corroboration), which for
+  released zones is evaluated on every dwelling tick (once per dwell, `finish_short_used`), because the gate's closed-to-open tick ignores them. While
+  its stall window fills, a released zone gets the guard-1 deferral (`g1_defer_wait`, same 300 s per-dwell cap). The latch spans segments, survives
+  pause/resume and a NaN glitch, `finish_short_c` ratchets up to the highest reading (a later 10 C fall clears it), and the EA-11 proximity check is
+  repeated every tick: with no valid driving peer within `EXEC_FINISH_SHORT_PEER_C` (25 C) the latch is dropped and guard 1 sees the zone again.
+- **Guard 4 below-side band (OWNER QUESTION OPEN; the package must not land before the answer).** `thermal_guard_cfg_t.drift_below_hysteresis_c` (new, 0 = off)
+  widens guard 4 below the setpoint only: lock band + `EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C` (20 C) + sensor offset, from
+  `profile_executor_guard_drift_below_band_c` through `exec_guard_wire` (the single swap point). The hot side stays at 25 C. Kept until run end.
+  Alternatives (no widening, longer period, trip) are the owner's call.
+- **Summary.** `profile_executor_get_weak_release()` and `"weak_release":{zone,mask,reason,held_min,e,s}` in `GET /api/profile_exec`: zone, reason, E, S, held
+  describe the latest release, `mask` names every released zone. Durable: the run record's former `reserved[3]` bytes carry `weak_mask` / `weak_reason`
+  (same size, older blobs read 0, no version bump); `last_run` JSON has `weak_release_mask` / `weak_release_reason`. Held minutes, E and S are live-only.
+- Dwelling at a non-peak segment: the forecast treats it as a rate-0 segment with the remaining hold. Guard 4/1 relief for released zones also applies after
+  a backstop release with stretch off (guard 1 relief stays stretch-on only). Compile-time asserts: `WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1`,
+  `WZR_MAX_ZONES >= MAX31856_CHANNEL_COUNT`. Executor stack, forced weak path: honest free 1612 B (26.2 %).
 
 **Measured** (sim, observer node C / L; over = healthy guard excess in F, under = weak-zone firing F, 1.0 = on target; planned firing 9.86 h):
 
@@ -1315,38 +1328,14 @@ live/last-run only (no run-record version bump). (d) Cap uses the arrival-gate b
 | T8H (180 cells) | max guard +0.839, 13 over cells | max +0.233, 13 over cells, under-fire shortfall sum 35.5 -> 36.4 F | not run |
 | no weak zone | -0.093 / 1.006 | unchanged | unchanged |
 
-`stretch_max_pct = 0` releases at the first lag (weak zone fires F 0.02 to 0.08, healthy -0.24); 5 % releases at 30 min (weak F 0.04 to 0.12, healthy -0.24).
-Gated grids W7 (default and FULL), W10, W15, T8, LRISK, W11 to W13: output byte-identical with the release on (16 releases, all in W5/T8H cells).
+The stretch-off column is sim-only: in firmware guard 1 trips a slow weak zone first, so it rarely reaches the backstop. `stretch_max_pct = 0` releases
+at the first sustained lag (weak zone fires F 0.02 to 0.08, healthy -0.24); 5 % releases at 30 min. Gated grids W7 (default and FULL), W10, W15, T8,
+LRISK, W11 to W13: byte-identical with the release on (16 releases, all in W5/T8H cells). The sim glue has no sustained-lag rule, so these are the
+original release times.
 
-### WP-WZ review fixes (Opus review of d97117225 and 7fbf5ba2e)
+**Released-zone gap** (weak zone behind the shared setpoint after release; time = longest run above the band):
 
-Rule changes (supersede the "one release per run" and "latch at release" lines above):
-- **Sustained lag only (H2).** A zone is a release candidate only after a sustained lag: at the ramp lock `lag_held_s >= EXEC_SUSTAINED_LAG_S`
-  (30 s, flicker-tolerant); in the arrival path (dwelling, stretch on) not-arrived for the whole `EXEC_ARRIVAL_SETTLE_WINDOW_S` (300 s), so the 3 to 10 C
-  PID end-of-ramp lag never counts. Hold-back needs a healthy zone: nothing is released unless some other driving, participating, not-released zone
-  is not a candidate (a step segment, where every zone lags, releases nothing even at pct 0; the full set of driving zones is never released).
-  `held_s` counts ticks with a candidate (from `lag_held_s`), not the flickering lag bit.
-- **Per-zone release (H2).** `rel_mask` accumulates (`n_rel` counts releases); a release restarts the hold-back clock, so the cap, backstop and
-  equal-miss rule keep being evaluated for zones still held. A second weak zone later in the run is released and backstopped on its own.
-- **No latch at release (M1/M2).** Release no longer sets finish-short (it bypassed stall + duty + EA-11 corroboration). A released zone may latch through
-  the existing rule at any time; its latch spans segments, survives pause/resume (`arrival_finish_short_clear_all`) and a NaN glitch
-  (`arrival_settle_reset`), and `finish_short_c` ratchets up to the highest reading, so a released zone that later loses its element (10 C below the
-  ratchet) clears the latch and guard 1 sees it again.
-- **Guard 4 below-side band (H1, OWNER QUESTION OPEN).** A released zone sits 25 to 40 C behind the shared setpoint. `thermal_guard_cfg_t.drift_below_hysteresis_c`
-  (new, 0 = off) widens guard 4 on the below-setpoint side only: lock band + `EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C` (15 C) + sensor offset, via
-  `profile_executor_guard_drift_below_band_c` and `exec_guard_wire` (one swap point). Hot side stays at 25 C, kept until run end. Alternatives (no
-  widening, longer period, trip) are the owner's call; the package should not land before the answer.
-- **Backstop with a NaN zone (LOW).** One NaN healthy zone no longer disables E: E is the max over the valid zones (a lower bound, sound for the backstop).
-- **Durable summary (M3).** The persisted run record carries the weak-zone mask and reason in the former `reserved[3]` bytes (size unchanged, old
-  blobs read 0, no version bump); `last_run` JSON gained `weak_release_mask` / `weak_release_reason`; `/api/profile_exec` keeps the live `weak_release`
-  object (zone, reason, held minutes, E, S). Held minutes and E/S are live-only, not durable.
-- Compile-time asserts: `WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1`, `WZR_MAX_ZONES >= MAX31856_CHANNEL_COUNT`. Guard-input wiring is the pure tested `exec_guard_wire`.
-- The "stretch off" column of the table is sim-only: in firmware guard 1 trips a slow weak zone first, so a stretch-off weak zone rarely reaches the backstop.
-- Executor stack on the forced weak path (the static call graph already includes it): honest free 1612 B (26.2 %), 16 B below the first WP-WZ build (1628 B).
-
-**Released-zone gap** (sim, module with the new code, weak zone behind the shared setpoint after release; `RV_TH` = band): max gap (C) and longest run above the band.
-
-| scenario | max gap | over 25 C | over 30 C | over 40 C |
+| scenario | max gap C | over 25 C | over 30 C | over 40 C |
 |---|---|---|---|---|
 | W5 mid 15 C | 30.5 | 1092 s | 178 s | 0 |
 | mid 8 C | 26.5 | 594 s | 0 | 0 |
@@ -1356,9 +1345,14 @@ Rule changes (supersede the "one release per run" and "latch at release" lines a
 | 2-zone 15 C | 33.7 | 1436 s | 1084 s | 0 |
 | mid 4 C | 25.0 | 0 | 0 | 0 |
 
-The 40 C below band (plus sensor offset) is never exceeded; the 30 C case has 1 C of margin on the lock-band part alone, which is why the offset term stays.
-(The sim glue has no sustained-lag rule, so releases here are at the original times.)
+| weak zone short by | max gap C | over 40 C | over 45 C |
+|---|---|---|---|
+| 30 C | 39.4 | 0 | 0 |
+| 35 C | 44.6 | 1174 s | 0 |
+| 40 C | 49.4 | 1208 s | 862 s |
 
-**Negtests** (`tools\negtest.ps1`, per-mutation expect): sustained lag at the lock, 300 s arrival window, healthy-zone requirement, mask OR, held-clock
-restart, NaN-zone lower bound, resume keeps the released latch, NaN glitch keeps it, ratchet, hot side unchanged, below band present, guard-4 band
-one-sided and present. Results in the review report.
+With the 20 C margin the band is 45 C plus offset: a 35 C-short zone passes (it tripped at 15 C), a 40 C-short zone trips by design.
+
+**Negtests** (`tools\negtest.ps1`, per-mutation expect; results in the review reports): sustained lag at the lock, 300 s arrival window, arrival clock only
+while the gate waits, healthy-zone requirement, mask OR, held-clock restart, NaN-zone lower bound, resume / NaN glitch keep the released latch, ratchet,
+per-tick released-zone latch, released-zone `g1_defer`, spanning-latch EA-11 re-check, hot side unchanged, below band present, guard-4 band present.

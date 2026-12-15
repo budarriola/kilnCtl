@@ -474,6 +474,19 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
     return false;
 }
 
+/* WP-WZ re-review MED: a latch that spans segments must keep the EA-11 cross-check alive. True while another valid driving zone reads
+ * within EXEC_FINISH_SHORT_PEER_C of this one (the proximity half of arrival_finish_short_corroborated, valid in any segment). */
+bool arrival_finish_short_peer_near(const s_exec_state_t *ex, uint8_t zi)
+{
+    const zone_runtime_t *self = &ex->zones[zi];
+    for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
+        const zone_runtime_t *p = &ex->zones[pi];
+        if (pi == zi || !p->active || p->faulted || isnan(p->actual_c) || !profile_executor_zone_drives_run(pi)) continue;
+        if (fabsf(p->actual_c - self->actual_c) <= EXEC_FINISH_SHORT_PEER_C) return true;
+    }
+    return false;
+}
+
 void arrival_finish_short_clear_all(s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -597,11 +610,13 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
 {
     if (!stretch_on || !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count,
                                                    ex->segment_index, ex->run_start_c)) {
+        ex->arrival_gate_waited = false;
         return false;
     }
     if (ex->arrival_gate_seg != (int16_t)ex->segment_index) {
         /* Dwell entry (or first tick after a pause/resume/run start): restart every stall window. */
         ex->arrival_gate_seg = (int16_t)ex->segment_index;
+        ex->arrival_gate_waited = false;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             arrival_settle_reset(&ex->zones[zi]);
             ex->zones[zi].g1_defer_s = 0.0f;
@@ -636,6 +651,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
          * latch. finish_short_used resets at dwell entry, resume and run start. */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             zone_runtime_t *z = &ex->zones[zi];
+            if (weak_release_zone_released(ex, zi)) continue; /* evaluated every dwelling tick below */
             if (z->finish_short_used) continue;
             z->finish_short_used = true;
             if (!all_ok || !z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
@@ -649,6 +665,24 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             }
         }
     }
+    /* WP-WZ re-review HIGH: a released zone is not part of the gate, so the closed-to-open tick above never latches it. Evaluate the same
+     * rule (stalled + duty + below band + EA-11 corroboration) on every dwelling tick, once per dwell (finish_short_used), so a stalled
+     * released zone gets the finish-short relief instead of a guard-1 HEATING_FAILED trip. */
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &ex->zones[zi];
+        if (!weak_release_zone_released(ex, zi) || z->finish_short_used || z->finish_short) continue;
+        if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
+        const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+        if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c && z->duty >= EXEC_FINISH_SHORT_DUTY_MIN &&
+            arrival_finish_short_corroborated(ex, zi, target_c)) {
+            z->finish_short = true;
+            z->finish_short_used = true;
+            z->finish_short_seg = ex->segment_index;
+            z->finish_short_c = z->actual_c;
+            ex->finish_short_run = true;
+        }
+    }
+    ex->arrival_gate_waited = wait;
     if (wait) {
         if (ex->segment_index < PROFILE_MAX_SEGMENTS) {
             ex->stretch_by_segment_s[ex->segment_index] += dt_s;
@@ -758,7 +792,7 @@ uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8
                 const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
                 arr_hold = !arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled);
             }
-            if (arr_hold) {
+            if (arr_hold && ex->arrival_gate_waited) { /* counts only while the gate really waits (previous tick's result) */
                 ex->wzr_arr_s[zi] += dt_s;
             } else {
                 ex->wzr_arr_s[zi] = 0.0f;
@@ -795,6 +829,7 @@ void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, 
     out->drift_below_c = rel ? profile_executor_guard_drift_below_band_c(lock_band_c, actual_c, raw_c) : 0.0f;
     out->finish_short = ramp_assist_on && z->finish_short && (z->finish_short_seg == ex->segment_index || rel);
     out->slow_climb_ok = ramp_assist_on && (ex->ramp_lock_held || stretched || arrival_waiting || rel);
+    out->g1_defer_wait = arrival_waiting || (rel && ex->dwelling);
 }
 
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
@@ -805,6 +840,10 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
             if (sensor_ok[zi]) ok_mask |= (uint8_t)(1u << zi); /* an invalid reading still holds the lock (as before) */
             zone_runtime_t *z = &ex->zones[zi];
+            /* MED: a spanning latch keeps the EA-11 cross-check: with no peer within EXEC_FINISH_SHORT_PEER_C it is dropped (guard 1 sees the zone). */
+            if (weak_release_zone_released(ex, zi) && z->finish_short && !isnan(z->actual_c) && !arrival_finish_short_peer_near(ex, zi)) {
+                z->finish_short = false;
+            }
             /* M1: a released zone's finish-short latch ratchets up with the highest reading, so a later fall of 10 C clears it. */
             if (weak_release_zone_released(ex, zi) && z->finish_short && !isnan(z->actual_c) && z->actual_c > z->finish_short_c) {
                 z->finish_short_c = z->actual_c;

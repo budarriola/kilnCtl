@@ -444,6 +444,8 @@ bool profile_executor_resume(void)
      * measured dt_s doesn't include the whole pause. */
     s_exec.prev_control_tick = xTaskGetTickCount();
     s_exec.arrival_gate_seg = -1; /* EA C3: restart the stall windows after a pause */
+    memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
+    s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
     /* Bumpless transfer (TODO.md 6A.2): each active PID-mode zone resumes
      * as if it had been driving u=0 the whole pause (relays were off),
@@ -987,8 +989,8 @@ void profile_executor_get_weak_release(profile_exec_weak_release_t *out)
         out->e = s_exec.wzr.rel_e;
         out->s = s_exec.wzr.rel_s;
         for (uint8_t zi = 0; zi < 8u; zi++) {
-            if (s_exec.wzr.rel_mask & (1u << zi)) {
-                out->zone = (int8_t)zi; /* lowest released zone; the mask names all of them */
+            if (s_exec.wzr.last_mask & (1u << zi)) {
+                out->zone = (int8_t)zi; /* lowest zone of the LATEST release (reason, E, S, held describe it); the mask names every released zone */
                 break;
             }
         }

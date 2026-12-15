@@ -388,11 +388,17 @@ Exec-lifecycle view of `profile_executor_get_status()`.
              "profile_id":0,"profile_name":"bisque","zone_mask":5,
              "segment_index":1,"segment_count":3,"dwelling":false,
              "target_c":940.00,"segment_elapsed_s":4200,
-             "uptime_at_write_s":18300,"fault_guard":0,"fault_reason":""},
+             "uptime_at_write_s":18300,"fault_guard":0,"fault_reason":"",
+             "weak_release_mask":0,"weak_release_reason":0},
  "zones":[{"zone":0,"actual_c":310.20,"actual_valid":true,"relay_on":true,
            "duty":0.750,"control_mode":2,"faulted":false,
            "fault_reason":"","fault_guard":0}, ...]}
 ```
+
+`weak_release` (WP-WZ, weak-zone release of the keep-together hold-back) names the zone of the LATEST release
+(`zone`, -1 = none), the mask of every zone released this run, the reason (`none|equal_miss|backstop|cap`), the minutes it was held, and
+E and S at the release (-1 = unavailable). It is live only. `last_run.weak_release_mask` and `weak_release_reason` (0 none, 1 equal miss,
+2 backstop, 3 cap) are the durable copy in the run record.
 
 `last_run` (added 2026-08-12, TODO.md 6A.3's "no auto-resume across reboot")
 is the record `run_state.c` persisted for the *previous* run, loaded at boot —

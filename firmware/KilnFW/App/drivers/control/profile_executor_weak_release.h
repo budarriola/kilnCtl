@@ -58,6 +58,7 @@ typedef struct {
     float rel_s;
     float rel_held_s;
     uint8_t rel_mask;     // every zone released so far (one-way for the run)
+    uint8_t last_mask;    // zones of the LATEST release (reason, E, S and held time describe this one)
     uint8_t n_rel;        // number of release events (a later weak zone is evaluated on its own)
 } wzr_state_t;
 

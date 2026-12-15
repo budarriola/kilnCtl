@@ -89,7 +89,8 @@ typedef enum {
  * builds reads back as corrupt (see run_state.c's loader), and while that
  * only costs a breadcrumb here, the same mistake in zones_http.c's config
  * blob has twice wiped an operator's zone setup. Adding a field means
- * bumping `version`, not silently changing the size. */
+ * bumping `version`, not silently changing the size. 
+ * Exception (WP-WZ): weak_mask/weak_reason reuse the former reserved[3] bytes -- same size, every older blob reads them as 0, so no bump. */
 typedef struct {
     uint8_t  version;          /* RUN_STATE_RECORD_VERSION at write time */
     uint8_t  phase;            /* run_state_phase_t */

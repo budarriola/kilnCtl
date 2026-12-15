@@ -9563,6 +9563,7 @@ static void test_wzr_executor(void)
         const bool ok3[3] = {true, true, true};
         uint8_t lagging = 0;
         bool lock_ok = true;
+        ex.arrival_gate_waited = true; // the previous tick the gate really waited
         for (int t = 0; t < 299; t++) weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
         TEST_CHECK(!ex.wzr.released, "H2: 299 s not-arrived at dwell entry: not yet a weak zone (pct 0)");
         ex.zones[1].actual_c = 1221.0f; // the PID closes the lag
@@ -9574,6 +9575,13 @@ static void test_wzr_executor(void)
         weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
         weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
         TEST_CHECK(ex.wzr.released && ex.wzr.rel_mask == 0x2, "H2: not arrived for the whole 300 s stall window: the weak zone is released");
+        // LOW: the arrival clock counts only while the gate really waits.
+        wzr_make_run(&ex, 1222.0f, 1214.0f);
+        ex.dwelling = true;
+        ex.target_c = 1222.0f;
+        ex.arrival_gate_waited = false;
+        for (int t = 0; t < 1000; t++) weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released && ex.wzr_arr_s[1] == 0.0f, "LOW: a gate that is not waiting (open or budget spent) never feeds the release clock");
     }
     // H2: per-zone release. A second weak zone later in the run is still evaluated, capped and backstopped.
     wzr_make_run(&ex, 1200.0f, 1160.0f);
@@ -9591,6 +9599,11 @@ static void test_wzr_executor(void)
         TEST_CHECK(ex.wzr.rel_mask == 0x6 && ex.wzr.n_rel == 2 && lock_ok && lagging == 0,
                    "H2: a second weak zone later in the run is released too (per-zone mask OR)");
         TEST_CHECK(ex.zones[2].weak_released && ex.zones[1].weak_released && !ex.zones[0].weak_released, "H2: weak_released on both weak zones, not the healthy one");
+        s_exec = ex;
+        profile_exec_weak_release_t lst;
+        profile_executor_get_weak_release(&lst);
+        TEST_CHECK(lst.zone == 2 && lst.mask == 0x6, "LOW: the summary names the zone of the LATEST release, the mask every released zone");
+        memset(&s_exec, 0, sizeof(s_exec));
     }
     // H2: never release the full set of driving zones: with the healthy zone gone as a candidate-free zone, the last one stays held.
     wzr_make_run(&ex, 1200.0f, 1160.0f);
@@ -9664,6 +9677,73 @@ static void test_wzr_guard_wire(void)
     ex.wzr.rel_mask = 0;
     exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
     TEST_CHECK(!w.finish_short, "unreleased zone: the latch applies to its own segment only");
+}
+
+// Re-review HIGH/MED: a released zone's finish-short latch FORMS (no hand-set), guard 1 does not trip a stalled released zone,
+// and a spanning latch keeps its EA-11 cross-check so a later dead element is still detected.
+static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *latch_t, int *trip_t, int peer_jump_t)
+{
+    static s_exec_state_t ex;
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    if (released) (void)wzr_run_until_release(&ex, true, 100, 40000);
+    ex.dwelling = true;
+    ex.target_c = 1222.0f;
+    ex.arrival_gate_seg = -1;
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    const bool ok3[3] = {true, true, true};
+    *ever_latched = false;
+    *latch_t = -1;
+    *trip_t = -1;
+    for (int t = 0; t < secs; t++) {
+        const float m = 1200.0f + ((t % 2) ? 0.05f : -0.05f); // flat at its asymptote, 22 C below the dwell target
+        ex.zones[1].actual_c = m;
+        ex.zones[0].actual_c = ((peer_jump_t >= 0 && t >= peer_jump_t) ? 1240.0f : 1222.0f) + ((t % 2) ? 0.05f : -0.05f);
+        for (int zi = 0; zi < 2; zi++) arrival_settle_tick(&ex.zones[zi], ex.zones[zi].actual_c, 1.0f, 1.0f);
+        uint8_t lagging = 0;
+        bool lock_ok = true;
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 100, 1.0f);
+        const bool wait = arrival_gate_tick(&ex, true, 100, 1.0f);
+        if (ex.zones[1].finish_short && *latch_t < 0) *latch_t = t;
+        if (ex.zones[1].finish_short) *ever_latched = true;
+        exec_guard_wire_t w;
+        exec_guard_wire(&ex, 1, true, wait, false, 25.0f, m, m, &w);
+        thermal_guard_input_t in = {.sensor_ok = true, .setpoint_c = 1222.0f, .measurement_c = m, .commanded_duty = 1.0f, .dt_s = 1.0f};
+        in.finish_short = w.finish_short;
+        in.slow_climb_ok = w.slow_climb_ok;
+        in.g1_defer = arrival_g1_defer_tick(&ex.zones[1], w.g1_defer_wait, 1.0f);
+        thermal_guard_cfg_t c = cfg;
+        c.drift_below_hysteresis_c = w.drift_below_c;
+        if (thermal_guard_tick(&gs, &c, &in)) {
+            *trip_t = t;
+            return (int)gs.reason;
+        }
+    }
+    return (int)THERMAL_GUARD_TRIP_NONE;
+}
+
+static void test_wzr_released_zone_dwell(void)
+{
+    TEST_SECTION("WP-WZ released zone at a dwell: the latch forms by the stall rule, guard 1 does not trip it, a spanning latch is re-checked");
+    bool lat = false;
+    int lt = -1, tt = -1;
+    int r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1);
+    TEST_CHECK(lat && lt >= 295 && lt <= 330, "HIGH: a stalled released zone (22 C below, duty 1.0) latches finish-short when its 300 s stall window fills (no hand-set)");
+    TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_NONE && tt < 0, "HIGH: guard 1 does not trip the stalled released zone in 3600 s (g1_defer while the window fills, then the latch)");
+    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, 600);
+    TEST_CHECK(lat && lt < 600, "MED: latched before the neighbour moves away");
+    TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_HEATING_FAILED && tt >= 600,
+               "MED: a neighbour that moves beyond EXEC_FINISH_SHORT_PEER_C drops the spanning latch, guard 1 then detects the flat zone");
+
+    // Unit: the peer proximity rule and the release-only scope.
+    static s_exec_state_t ex;
+    wzr_make_run(&ex, 1222.0f, 1200.0f);
+    TEST_CHECK(arrival_finish_short_peer_near(&ex, 1), "peer 22 C away: near");
+    ex.zones[0].actual_c = 1230.0f;
+    TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "peer 30 C away: not near");
+    ex.zones[0].actual_c = NAN;
+    TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "no valid peer: not near");
 }
 
 static void test_ea_c3_arrival_gate(void)
@@ -14589,6 +14669,7 @@ void run_test_profile_executor_prestart(void)
     test_ea_c3_arrival_gate();
     test_wzr_executor();
     test_wzr_guard_wire();
+    test_wzr_released_zone_dwell();
     test_stretch_rate_returns_sentinel_when_assist_disabled();
     test_stretch_rate_returns_sentinel_when_no_zone_sustained();
     test_stretch_rate_computes_achieved_rate_when_sustained();

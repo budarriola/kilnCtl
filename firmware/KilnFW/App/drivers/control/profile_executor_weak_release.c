@@ -73,6 +73,7 @@ void wzr_commit(wzr_state_t *st, wzr_reason_t reason, uint8_t mask, double e, do
     st->released = true;
     st->reason = reason;
     st->rel_mask |= mask;
+    st->last_mask = mask;
     if (st->n_rel < 255) st->n_rel++;
     st->rel_held_s = st->held_s;
     st->held_s = 0.0f; // a later weak zone starts its own hold-back clock

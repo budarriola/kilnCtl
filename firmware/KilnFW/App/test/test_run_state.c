@@ -341,6 +341,8 @@ static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
     snap.stretch_total_s = 1234.5f;
     snap.arrival_wait_s = 678.25f;
     snap.target_shortfall_c = 17.5f;
+    snap.weak_mask = 0x06;
+    snap.weak_reason = 3;
     run_state_note(RUN_STATE_PHASE_RUNNING, &snap);
     TEST_CHECK(run_state_init() == ESP_OK, "reboot: run_state_init reloads the record");
     run_state_record_t rb;
@@ -348,6 +350,7 @@ static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
     TEST_CHECK(rb.version == 2 && rb.stretch_total_s == 1234.5f && rb.arrival_wait_s == 678.25f &&
                    rb.target_shortfall_c == 17.5f,
                "the spent stretch budget and shortfall come back from flash");
+    TEST_CHECK(rb.weak_mask == 0x06 && rb.weak_reason == 3, "WP-WZ: the released weak zones and the release reason persist and decode");
 
     // v1 blob: the first RUN_STATE_RECORD_V1_SIZE bytes of a record with version 1.
     reset_all();
@@ -365,6 +368,7 @@ static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
     TEST_CHECK(rb.profile_id == 3 && rb.segment_count == 4 && rb.stretch_total_s == 0.0f &&
                    rb.arrival_wait_s == 0.0f && rb.target_shortfall_c == 0.0f && rb.version == 2,
                "v1 fields kept, the v2 fields read 0");
+    TEST_CHECK(rb.weak_mask == 0 && rb.weak_reason == 0, "WP-WZ: an older blob reads the weak-zone bytes as 0 (no version bump)");
 }
 
 void run_test_run_state(void)
