@@ -1131,6 +1131,26 @@ bool sfe_set_rate(sfe_session_t *S, float rate_c_per_hr)
     return true;
 }
 
+/* E3d study hook: a zone's element delivers `fraction` of its power from now on (0 = dead element). Between ticks. */
+bool sfe_inject_element_weak(sfe_session_t *S, int zone, float fraction)
+{
+    if (!S || zone < 0 || zone >= S->NZ) return false;
+    sim_kiln_inject_element_weak(&S->sim, &S->pcfg, zone, fraction);
+    return true;
+}
+
+/* E3d study hook: zone's integral time becomes ti_s from now on (ki = kp / ti_s); the integral is rescaled so the I term does not step. Between ticks. */
+bool sfe_set_zone_ti(sfe_session_t *S, int zone, float ti_s)
+{
+    if (!S || zone < 0 || zone >= S->NZ || !(ti_s > 0.0f)) return false;
+    zone_runtime_t *z = &s_exec.zones[zone];
+    if (!(z->pid_cfg.kp > 0.0f) || !(z->pid_cfg.ki > 0.0f)) return false;
+    float ki_new = z->pid_cfg.kp / ti_s;
+    z->pid_state.integral *= z->pid_cfg.ki / ki_new;
+    z->pid_cfg.ki = ki_new;
+    return true;
+}
+
 bool sfe_close(sfe_session_t *S)
 {
     if (S == NULL) return false;
