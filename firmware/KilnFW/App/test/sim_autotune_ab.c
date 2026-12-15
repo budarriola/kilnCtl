@@ -577,6 +577,9 @@ typedef struct {
     /* identification quality (M1 run) per seed */
     double ku_err[MAX_SEEDS], tu_err[MAX_SEEDS], ku_df_err[MAX_SEEDS], k_err[MAX_SEEDS], t_err[MAX_SEEDS], kp_cp_err[MAX_SEEDS], l_err[MAX_SEEDS];
     int stage[MAX_SEEDS];
+    sfe_zone_t zo1[SFE_MAX_ZONES], zm1[SFE_MAX_ZONES]; /* seed 1 configurations (ORACLE, M1) for the rule checks */
+    orc_t orc1;
+    int m1_stage1;
     double ku_used_err[MAX_SEEDS]; /* |Ku used in the M1 gains / oracle Ku on the firing plant - 1| (stage 3 only, else NAN) */
     fm_t bu[4][MAX_SEEDS]; /* bring-up with the checkpoint switch: 0 BOOT only, 1 CP-M1 (gains + FF), 2 CP-ORACLE, 3 CP-FF-only (FF update, bootstrap gains kept) */
     int bu_zones[MAX_SEEDS];
@@ -650,6 +653,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
         g_cur_seed_m = (unsigned)s;
         int stage = m1_zones(&r, nz, g_rule, z1, &ku_used, &tu_used);
         P->stage[si] = stage;
+        if (si == 0) { memcpy(P->zo1, zo, sizeof(zo)); memcpy(P->zm1, z1, sizeof(z1)); P->orc1 = orc; P->m1_stage1 = stage; }
         P->ku_used_err[si] = (stage == 3 && orc.ok && orc.ku_c > 0.0) ? fabs(ku_used / orc.ku_c - 1.0) : NAN;
         g_cur_preset = ap->name; g_cur_arm = "ORACLE";
         fire(&fp, zo, peak, (unsigned)s, false, &P->m[A_ORACLE][si]);
@@ -928,14 +932,17 @@ static void check_guard_canary(void)
     g_peak_cfg = 1000.0;
     zones_oracle(&oh, RULE_TL, zh);
     {
-        int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0;
+        int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0, nfired = 0;
         for (int sd = 1; sd <= nseed_c; sd++) {
             TEST_CHECK(fire(&ch, zh, 1000.0, (unsigned)sd, false, &healthy), "healthy firing runs");
+            nfired++;
             if (healthy.guard_trips) htrips++;
         }
         char msg[160];
         snprintf(msg, sizeof msg, "healthy ORACLE firing on all %d control seeds: guards 1..7 never trip (thermal_guard.c linked for real)", nseed_c);
         TEST_CHECK(htrips == 0, msg);
+        snprintf(msg, sizeof msg, "the healthy canary covered every one of the %d control seeds (fired %d)", nseed_c, nfired);
+        TEST_CHECK(nfired == nseed_c && nseed_c >= 5, msg);
     }
     sim_kiln_cfg_t fd = fp;
     fd.zone[0].plant.heater_power_w = 0.0f; /* a dead element */
@@ -1007,6 +1014,46 @@ static void synthetic_gate_checks(void)
     TEST_CHECK(synth_verdict("asym", 3.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "M1 +3 C over fails even against ORACLE+1%K");
     TEST_CHECK(synth_verdict("ctl", -3.0, 1.0, 0.0, 1.0, 0.0, 6.0, 1.0) == 2, "the control-win check stays referenced to the exact ORACLE, not to ORACLE+1%K");
     g_syn_orn = false;
+}
+
+/* the coordinator's configuration rules, checked on the configurations the firings were built from (independent of g_range_rule / the FF code paths):
+ * FF dead time = L + one heater window (M1: matched L; ORACLE: transport); pid_range_c = max(25, 2 k\' (1 - u_hold(peak)) (L + window/2)) per zone, both arms */
+static void rule_checks(void)
+{
+    TEST_SECTION("S4 configuration rules (FF dead time, per-zone PID range)");
+    const double win = g_window_ms / 1000.0;
+    int nrange_gt = 0, nchecked = 0, bad_ff_o = 0, bad_ff_m = 0, bad_rng_o = 0, bad_rng_m = 0;
+    for (int p = 0; p < g_nres; p++) {
+        const pres_t *P = &g_res[p];
+        const orc_t *o = &P->orc1;
+        for (int i = 0; i < o->nz; i++) {
+            const sfe_zone_t *zo = &P->zo1[i];
+            nchecked++;
+            if (fabs(zo->ff_dead_time_s - (o->trans[i] + win)) > 0.01) bad_ff_o++;
+            double uhp = (P->peak - o->t_amb) / (o->dt_c / o->uh[i]);
+            if (uhp > 1.0) uhp = 1.0;
+            double exp_o = fmax(25.0, 2.0 * o->kcl[i] * (1.0 - uhp) * (o->trans[i] + 0.5 * win));
+            if (fabs(zo->pid.pid_range_c - exp_o) > 0.05) bad_rng_o++;
+            if (exp_o > 25.5) nrange_gt++;
+            if (P->m1_stage1 > 0) {
+                const sfe_zone_t *zm = &P->zm1[i];
+                double l = zm->ff_dead_time_s - win; /* the matched/tangent L the M1 gains were built from */
+                if (!(l > 0.0)) bad_ff_m++;
+                double kprime = zm->ff_k_dc / zm->ff_tau_s;
+                double um = (P->peak - o->t_amb) / zm->ff_k_dc;
+                if (um > 1.0) um = 1.0;
+                double exp_m = fmax(25.0, 2.0 * kprime * (1.0 - um) * (l + 0.5 * win));
+                if (fabs(zm->pid.pid_range_c - exp_m) > 0.05) bad_rng_m++;
+            }
+        }
+    }
+    char msg[200];
+    snprintf(msg, sizeof msg, "ORACLE FF dead time = transport + one heater window on all %d zones", nchecked);
+    TEST_CHECK(bad_ff_o == 0, msg);
+    TEST_CHECK(bad_ff_m == 0, "M1 FF dead time = matched L + one heater window (L > 0)");
+    TEST_CHECK(bad_rng_o == 0, "ORACLE pid_range_c = max(25, 2 k' (1 - u_hold(peak)) (L + window/2)) per zone");
+    TEST_CHECK(bad_rng_m == 0, "M1 pid_range_c = max(25, 2 k' (1 - u_hold(peak)) (L + window/2)) per zone from the identified model");
+    TEST_CHECK(nrange_gt > 0, "the range rule exceeds the 25 C floor on at least one zone of the sweep (the check can see it)");
 }
 
 static void self_checks(void)
@@ -1166,6 +1213,7 @@ int main(int argc, char **argv)
     }
     check_guard_canary();
     self_checks();
+    rule_checks();
     TEST_CHECK(ni == 0, "the instrument is valid: no negative-control win, every preset has ORACLE rows");
     synthetic_gate_checks();
     printf("sim_autotune_ab: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
