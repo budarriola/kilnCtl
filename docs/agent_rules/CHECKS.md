@@ -60,3 +60,4 @@ investigate). Use `tools/wt_status.ps1` (`-Prune`, preview with `-WhatIf`), not 
 
 ## Git guards (detail in docs/MCP_SERVERS.md "Git workflow guards")
 `tools/worktree_mint.ps1` (mint/remove short worktree under `C:\wt\`; run from PowerShell, not Bash), `tools/push_verify.ps1` (verify a commit landed on origin), `tools/commit_guard.ps1` (refuse a commit whose working copy differs from origin until each difference is confirmed yours), `tools/land.ps1` (coordinator only: check-log gate, rebase, narrow re-check, push, push_verify).
+- host tests on ninja: the gate watchdog cannot see ninja (a child of build_host_tests.ps1, not of the slot holder), so a phase past KILNCTL_BUILD_GATE_MAX_HOLD_SEC counts as idle; phases take minutes.

@@ -827,27 +827,37 @@ try {
 
     # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
     # everything else. Heavy gate slots are held only while ninja (the compiler) runs: phase A inside
-    # Invoke-KilnGatedCmd, phase B inside host_build_worker.ps1 (same gate wrapper), never while tests run.
+    # host_gate_holder.ps1 processes (one per slot), never while tests run.
     $script:ninjaLongPoles = @("sim_witness", "main", "update_http_refusals", "update_fetch", "sim_autotune_ab")
     # Gate: ninja's -j equals the number of heavy slots held. One holder process per slot (host_gate_holder.ps1);
     # the first waits for a slot, the others only take slots that are free right now. Released on every path.
+    function Start-HostGateHolder {
+        param([string]$Tag, [int]$Index, [int]$WaitSec)
+        $ready = Join-Path $outDir ("gate_${Tag}_$Index.ready"); $stop = Join-Path $outDir ("gate_${Tag}_$Index.stop")
+        Remove-Item -LiteralPath $ready, $stop -Force -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $script:hostPsExe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($script:gateHolder)`"", "-ReadyFile", "`"$ready`"", "-StopFile", "`"$stop`"", "-ParentPid", "$PID", "-WaitSec", "$WaitSec")
+        [void]$p.Handle
+        $h = [PSCustomObject]@{ Proc = $p; Ready = $ready; Stop = $stop }
+        $script:gateHolders += $h
+        return $h
+    }
+    function Wait-HostGateHolder {
+        param($H)
+        while (-not (Test-Path -LiteralPath $H.Ready) -and -not $H.Proc.HasExited) { Start-Sleep -Milliseconds 200; Update-HostRunPool }
+        return ((Test-Path -LiteralPath $H.Ready) -and ((Get-Content -LiteralPath $H.Ready -ErrorAction SilentlyContinue) -match 'ok'))
+    }
+    # Slot 0 FIRST and alone (it may wait for other sessions); only then the extra holders, which take only slots free
+    # right now. Starting them together let slot 0 queue behind its own siblings (deadlock: 4 wanted, 3 slots).
     function Start-HostGateHolders {
         param([int]$Want, [string]$Tag)
-        $hs = @()
-        for ($i = 0; $i -lt [Math]::Max(1, $Want); $i++) {
-            $ready = Join-Path $outDir ("gate_${Tag}_$i.ready"); $stop = Join-Path $outDir ("gate_${Tag}_$i.stop")
-            Remove-Item -LiteralPath $ready, $stop -Force -ErrorAction SilentlyContinue
-            $wait = if ($i -eq 0) { 0 } else { 2 }
-            $p = Start-Process -FilePath $script:hostPsExe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($script:gateHolder)`"", "-ReadyFile", "`"$ready`"", "-StopFile", "`"$stop`"", "-ParentPid", "$PID", "-WaitSec", "$wait")
-            [void]$p.Handle
-            $hs += [PSCustomObject]@{ Proc = $p; Ready = $ready; Stop = $stop }
-        }
-        $script:gateHolders = $hs
-        $held = 0
-        foreach ($h in $hs) {
-            while (-not (Test-Path -LiteralPath $h.Ready) -and -not $h.Proc.HasExited) { Start-Sleep -Milliseconds 200; Update-HostRunPool }
-            if ((Test-Path -LiteralPath $h.Ready) -and ((Get-Content -LiteralPath $h.Ready -ErrorAction SilentlyContinue) -match 'ok')) { $held++ }
-        }
+        $Want = [Math]::Max(1, [Math]::Min($Want, [Math]::Max(1, (Get-KilnBuildGateEffectiveSlots -Lane heavy))))
+        $script:gateHolders = @()
+        $h0 = Start-HostGateHolder -Tag $Tag -Index 0 -WaitSec 0
+        if (-not (Wait-HostGateHolder -H $h0)) { return 0 }
+        $held = 1
+        $extra = @()
+        for ($i = 1; $i -lt $Want; $i++) { $extra += Start-HostGateHolder -Tag $Tag -Index $i -WaitSec 2 }
+        foreach ($h in $extra) { if (Wait-HostGateHolder -H $h) { $held++ } }
         return $held
     }
     function Stop-HostGateHolders {
@@ -890,7 +900,6 @@ try {
 
     # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
     # everything else.
-    $script:ninjaLongPoles = @("sim_witness", "main", "update_http_refusals", "update_fetch", "sim_autotune_ab")
     function Invoke-HostNinjaPhase {
         $all = @($script:ninjaItems) + @($script:ninjaAux)
         $built = New-HostNinjaBuild -OutDir $outDir -Rsp $hostTestsRsp -Items $all -LongPoles $script:ninjaLongPoles
