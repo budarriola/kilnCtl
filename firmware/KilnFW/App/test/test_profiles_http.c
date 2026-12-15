@@ -4295,6 +4295,7 @@ static void test_validate_trims_review_items(void)
         sp.trim_seg = 2;
         TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_ok, serr, sizeof(serr)), serr[0] ? serr : "L5 save: valid trims save");
         sp.trim_seg = 1; /* off the peak: dropped at start */
+        snprintf(sp.name, sizeof(sp.name), "OffPeak");
         TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: off-peak trim_seg saves");
         TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
     }
