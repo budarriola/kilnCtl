@@ -250,7 +250,7 @@ static void test_trims_at_start(void)
     }
 
     /* The record is rewritten on every run: a clean start after a dropped one reports nothing dropped. */
-    warm_start_test_setup(&p, 50.0f);
+    /* No warm_start_test_setup() here: it re-inits s_exec and would hide a record that is not reset per run. */
     g_stub_max_temp_c[0] = 1300.0f;
     TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "clean start with valid trims");
     {

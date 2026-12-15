@@ -4223,8 +4223,8 @@ static void test_validate_trims_review_items(void)
     char err[160], warn[256];
     profile_t p = trim_candidate(); /* peak 1220 at segment 2 */
 
-    g_stub_zone_max_temp_c[0] = 1225.0f; /* the peak target is already within 10 C of the ceiling */
-    p.zone_trim_c[0] = -5.0f;
+    g_stub_zone_max_temp_c[0] = 1225.0f; /* the peak target is already within 10 C of the ceiling (1220 > 1215) */
+    p.zone_trim_c[0] = -3.0f; /* 1217 > 1215: only the raise-only exemption lets this pass */
     TEST_CHECK(trim_hard(&p, err, sizeof(err)), "M3: a negative trim on a zone at the ceiling passes (reductions exempt)");
     p.zone_trim_c[0] = 0.5f;
     TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "M3: a positive trim there is still refused");
