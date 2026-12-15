@@ -392,6 +392,8 @@ static void fill_live_locked(run_state_phase_t phase, const run_state_snapshot_t
     r->stretch_total_s = snap->stretch_total_s;
     r->arrival_wait_s = snap->arrival_wait_s;
     r->target_shortfall_c = snap->target_shortfall_c;
+    r->weak_mask = snap->weak_mask;
+    r->weak_reason = snap->weak_reason;
     copy_str(r->profile_name, sizeof(r->profile_name), snap->profile_name);
     copy_str(r->fault_reason, sizeof(r->fault_reason), snap->fault_reason);
 }

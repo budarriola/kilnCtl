@@ -433,7 +433,7 @@ void arrival_settle_reset(zone_runtime_t *z)
     z->settle_acc = 0.0f;
     z->settle_acc_s = 0.0f;
     z->settle_stalled = false;
-    z->finish_short = false;
+    z->finish_short = z->weak_released && z->finish_short; /* WP-WZ: a released zone keeps its latch across NaN glitches and dwell restarts */
     z->finish_short_low_duty_s = 0.0f;
 }
 
@@ -477,7 +477,7 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
 void arrival_finish_short_clear_all(s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        ex->zones[zi].finish_short = false;
+        ex->zones[zi].finish_short = ex->zones[zi].weak_released && ex->zones[zi].finish_short; /* WP-WZ: survives pause/resume */
         ex->zones[zi].finish_short_used = false;
     }
 }
@@ -603,9 +603,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         /* Dwell entry (or first tick after a pause/resume/run start): restart every stall window. */
         ex->arrival_gate_seg = (int16_t)ex->segment_index;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            const bool keep_fs = weak_release_zone_released(ex, zi) && ex->zones[zi].finish_short; /* WP-WZ: latch spans segments */
             arrival_settle_reset(&ex->zones[zi]);
-            ex->zones[zi].finish_short = keep_fs;
             ex->zones[zi].g1_defer_s = 0.0f;
             ex->zones[zi].finish_short_used = false;
         }
@@ -675,7 +673,7 @@ bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32
 
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi)
 {
-    return ex->wzr.released && zi < 8u && (ex->wzr.rel_mask & (uint8_t)(1u << zi)) != 0;
+    return zi < 8u && (ex->wzr.rel_mask & (uint8_t)(1u << zi)) != 0;
 }
 
 static witness_seg_t s_wzr_full[WZR_MAX_SEGS];
@@ -736,35 +734,90 @@ static bool wzr_build_schedule(const s_exec_state_t *ex, int *n_full)
     return true;
 }
 
+_Static_assert(WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1, "weak-release schedule buffer holds every segment plus the free-cool segment");
+_Static_assert(WZR_MAX_ZONES >= MAX31856_CHANNEL_COUNT, "weak-release forecast covers every executor zone");
+
+/* Sustained-lag rule (H2). A zone is a release candidate only after a SUSTAINED lag:
+ *  - lock path: the zone is lagging at the ramp lock (target - actual > lock band) and its flicker-tolerant
+ *    lag_held_s has reached EXEC_SUSTAINED_LAG_S (30 s);
+ *  - arrival path (dwelling, stretch on): the zone has been not-arrived at the gate for the whole stall window
+ *    EXEC_ARRIVAL_SETTLE_WINDOW_S (300 s), so the 3 to 10 C PID end-of-ramp lag, which closes inside that window, never counts.
+ * Hold-back also needs a healthy zone: at least one other participating driving zone that is neither a candidate nor released.
+ * When every zone lags (a step segment, a cold start) nobody is held back and nothing is released. */
+uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8_t lagging, bool stretch_on, float dt_s)
+{
+    const float target_c = ex->profile.segments[ex->segment_index].target_c;
+    uint8_t cand = 0, driving = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &ex->zones[zi];
+        bool arr_hold = false;
+        if (z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] && !isnan(z->actual_c) &&
+            !weak_release_zone_released(ex, zi)) {
+            driving |= (uint8_t)(1u << zi);
+            if (ex->dwelling && stretch_on) {
+                const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+                arr_hold = !arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled);
+            }
+            if (arr_hold) {
+                ex->wzr_arr_s[zi] += dt_s;
+            } else {
+                ex->wzr_arr_s[zi] = 0.0f;
+            }
+            const bool lock_sustained = (lagging & (1u << zi)) != 0 && z->lag_held_s >= EXEC_SUSTAINED_LAG_S;
+            if (lock_sustained || ex->wzr_arr_s[zi] >= EXEC_ARRIVAL_SETTLE_WINDOW_S) cand |= (uint8_t)(1u << zi);
+        } else {
+            ex->wzr_arr_s[zi] = 0.0f;
+        }
+    }
+    if ((uint8_t)(driving & (uint8_t)~cand) == 0) return 0; /* nobody left to be held back */
+    return cand;
+}
+
+/* H1 (WP-WZ, owner question pending): guard 4's band BELOW the setpoint for a released weak zone: lock band + a bounded margin
+ * + the calibration/lead offset (capped at 30 C like profile_executor_guard_drift_band_c). The hot side keeps the 25 C band. */
+float profile_executor_guard_drift_below_band_c(float lock_band_c, float actual_c, float raw_c)
+{
+    float off = actual_c - raw_c;
+    if (!(off > 0.0f)) off = 0.0f;
+    if (off > 30.0f) off = 30.0f;
+    const float lock = (lock_band_c > 0.0f) ? lock_band_c : 25.0f;
+    return lock + EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C + off;
+}
+
+/* Guard-input wiring for one zone (H1/M1, pure so it is unit tested). Hot side of guard 4 stays at the lock-held rule; a released
+ * zone gets a bounded, one-sided (below-setpoint) extension kept until the run ends. */
+void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,
+                     float lock_band_c, float actual_c, float raw_c, exec_guard_wire_t *out)
+{
+    const zone_runtime_t *z = &ex->zones[zi];
+    const bool rel = weak_release_zone_released(ex, zi);
+    out->drift_extend = ex->ramp_lock_held || arrival_waiting;
+    out->drift_below_c = rel ? profile_executor_guard_drift_below_band_c(lock_band_c, actual_c, raw_c) : 0.0f;
+    out->finish_short = ramp_assist_on && z->finish_short && (z->finish_short_seg == ex->segment_index || rel);
+    out->slow_climb_ok = ramp_assist_on && (ex->ramp_lock_held || stretched || arrival_waiting || rel);
+}
+
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s)
 {
-    if (ex->wzr.released) {
+    if (ex->wzr.rel_mask != 0) {
         uint8_t ok_mask = 0;
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
             if (sensor_ok[zi]) ok_mask |= (uint8_t)(1u << zi); /* an invalid reading still holds the lock (as before) */
+            zone_runtime_t *z = &ex->zones[zi];
+            /* M1: a released zone's finish-short latch ratchets up with the highest reading, so a later fall of 10 C clears it. */
+            if (weak_release_zone_released(ex, zi) && z->finish_short && !isnan(z->actual_c) && z->actual_c > z->finish_short_c) {
+                z->finish_short_c = z->actual_c;
+            }
         }
         *lagging &= (uint8_t)~(ex->wzr.rel_mask & ok_mask);
         *lock_ok = (*lagging == 0);
-        return;
     }
     if (ex->state != PROFILE_EXEC_RUNNING ||
         !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, ex->segment_index, ex->run_start_c)) {
         return;
     }
-    const float target_c = ex->profile.segments[ex->segment_index].target_c;
-    uint8_t cand = 0;
-    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        const zone_runtime_t *z = &ex->zones[zi];
-        if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
-        if (!sensor_ok[zi] || isnan(z->actual_c)) continue; /* a bad sensor is not a weak zone: it keeps holding */
-        bool held = (*lagging & (1u << zi)) != 0;
-        if (!held && ex->dwelling && stretch_on) {
-            const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
-            held = !arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled);
-        }
-        if (held) cand |= (uint8_t)(1u << zi);
-    }
+    const uint8_t cand = weak_release_candidates(ex, sensor_ok, *lagging, stretch_on, dt_s);
     const float planned_s = arrival_planned_lower_bound_s(ex->profile.segments, ex->profile.segment_count, ex->run_start_c);
     const float cap_s = arrival_budget_s(planned_s, stretch_max_pct);
     if (!wzr_advance(&ex->wzr, cand != 0, dt_s, stretch_on, cap_s)) return;
@@ -777,7 +830,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < WZR_MAX_ZONES; zi++) {
             const zone_runtime_t *z = &ex->zones[zi];
             s_wzr_fc.participates[zi] = z->active && !z->faulted && profile_executor_zone_drives_run(zi) && sensor_ok[zi] &&
-                                        !isnan(z->actual_c);
+                                        !isnan(z->actual_c) && !weak_release_zone_released(ex, zi);
             s_wzr_fc.weak[zi] = (cand & (1u << zi)) != 0;
             s_wzr_fc.actual_c[zi] = z->actual_c;
             s_wzr_fc.hw[zi] = &z->hw;
@@ -790,14 +843,7 @@ void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *loc
     if (why == WZR_NONE) return;
     wzr_commit(&ex->wzr, why, cand, din.e, din.s, din.e_valid, din.s_valid);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (!(cand & (1u << zi))) continue;
-        zone_runtime_t *z = &ex->zones[zi];
-        if (!stretch_on) continue; /* finish-short relief exists only with stretch on */
-        z->finish_short = true; /* the weak zone is expected to finish short: guard 1 relief for the rest of the run */
-        z->finish_short_seg = ex->segment_index;
-        z->finish_short_c = z->actual_c;
-        z->finish_short_used = true;
-        ex->finish_short_run = true;
+        if (cand & (1u << zi)) ex->zones[zi].weak_released = true; /* no finish-short latch here: it forms through the stall + duty + corroboration rule */
     }
     *lagging &= (uint8_t)~cand;
     *lock_ok = (*lagging == 0);

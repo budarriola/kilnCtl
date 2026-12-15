@@ -106,6 +106,7 @@ typedef struct {
                                 * wrong_dir_window_s, if set, still overrides BOTH
                                 * guards -- see thermal_guard.c's comment there. */
     float drift_hysteresis_c;  /* guard 4's settle band; 0 -> DRIFT_HYSTERESIS_C */
+    float drift_below_hysteresis_c; /* guard 4: wider settle band BELOW the setpoint only (a released weak zone, WP-WZ); <= drift_hysteresis_c means no extra */
     float frozen_eps_c;        /* guard 7's movement epsilon; 0 -> FROZEN_EPS_C */
     /* Guard 1's ARRIVAL BAND -- added 2026-08-29 after guard 1 aborted a real
      * multi-segment firing in the middle of a healthy dwell. 0 -> PROGRESS_BAND_C.

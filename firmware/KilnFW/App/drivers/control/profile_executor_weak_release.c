@@ -48,7 +48,7 @@ void wzr_reset(wzr_state_t *st)
 
 bool wzr_advance(wzr_state_t *st, bool held, float dt_s, bool stretch_on, float cap_s)
 {
-    if (st->released || !held || !(dt_s > 0.0f)) return false;
+    if (!held || !(dt_s > 0.0f)) return false;
     st->held_s += dt_s;
     st->since_eval_s += dt_s;
     if (stretch_on && st->held_s >= cap_s) return true;
@@ -61,7 +61,6 @@ bool wzr_advance(wzr_state_t *st, bool held, float dt_s, bool stretch_on, float 
 
 wzr_reason_t wzr_decide(const wzr_state_t *st, const wzr_decide_in_t *in)
 {
-    if (st->released) return WZR_NONE;
     if (in->stretch_on && st->held_s >= in->cap_s) return WZR_CAP;
     if (!in->e_valid || !isfinite(in->e)) return WZR_NONE;
     if (in->e >= WZR_BACKSTOP_EXCESS_F) return WZR_BACKSTOP;
@@ -73,8 +72,11 @@ void wzr_commit(wzr_state_t *st, wzr_reason_t reason, uint8_t mask, double e, do
 {
     st->released = true;
     st->reason = reason;
-    st->rel_mask = mask;
+    st->rel_mask |= mask;
+    if (st->n_rel < 255) st->n_rel++;
     st->rel_held_s = st->held_s;
+    st->held_s = 0.0f; // a later weak zone starts its own hold-back clock
+    st->since_eval_s = 0.0f;
     st->rel_e = e_valid ? (float)e : NAN;
     st->rel_s = s_valid ? (float)s : NAN;
 }
@@ -162,6 +164,9 @@ void wzr_forecast(const wzr_fc_in_t *in, double *e_out, bool *e_valid, double *s
     }
     *e_out = e;
     *s_out = s;
-    *e_valid = any_h && e_ok;
+    // A healthy zone whose forecast failed is skipped: the max over the valid zones is a LOWER bound of E, so the
+    // backstop (E >= 1) stays sound and the equal-miss rule errs toward keep-together.
+    (void)e_ok;
+    *e_valid = any_h;
     *s_valid = any_w && s_ok;
 }

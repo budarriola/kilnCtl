@@ -1919,9 +1919,13 @@ void executor_task_entry(void *arg)
             /* EA C1 (docs/ELEMENT_AGING_PLAN.md F1): guard 4's band tracks the
              * ramp lock band so a held lock cannot trip DRIFT. Local copy only;
              * independent of the stretch setting. */
+            exec_guard_wire_t wire;
+            exec_guard_wire(&s_exec, zi, ramp_assist_on, arrival_waiting_this_tick, stretched_this_tick, (float)EXEC_RAMP_LOCK_BAND_C(zi),
+                            z->actual_c, raw_c[zi], &wire);
             guard_cfg_this_tick.drift_hysteresis_c = profile_executor_guard_drift_band_c(
                 z->guard_cfg.drift_hysteresis_c, EXEC_RAMP_LOCK_BAND_C(zi), z->actual_c, raw_c[zi],
-                s_exec.ramp_lock_held || arrival_waiting_this_tick || weak_release_zone_released(&s_exec, zi));
+                wire.drift_extend);
+            guard_cfg_this_tick.drift_below_hysteresis_c = wire.drift_below_c;
             /* 2026-09-10 fix (docs/audits/esp_panic_after_zone0_guard_trip_
              * 2026-09-10.md): guard 1's climbing window must never be
              * shorter than this zone's own dead_time_s+tau_s -- see
@@ -1958,12 +1962,9 @@ void executor_task_entry(void *arg)
                 .commanded_duty = commanded_duty_for_guards,
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
-                .finish_short = ramp_assist_on && z->finish_short &&
-                                (z->finish_short_seg == s_exec.segment_index || weak_release_zone_released(&s_exec, zi)),
-                                /* WP-WZ: a released weak zone keeps its finish-short latch across segments. */
+                .finish_short = wire.finish_short,
                 .g1_defer = ramp_assist_on && arrival_g1_defer_tick(z, arrival_waiting_this_tick, dt_s),
-                .slow_climb_ok = ramp_assist_on && (s_exec.ramp_lock_held || stretched_this_tick || arrival_waiting_this_tick ||
-                                                weak_release_zone_released(&s_exec, zi)),
+                .slow_climb_ok = wire.slow_climb_ok,
                 .dt_s = dt_s,
                 /* SR-10: positive duty rendered as relay OFF for the whole
                  * window (below the minimum on-time) still arms guard 3. */

@@ -726,6 +726,7 @@ typedef struct {
     float    finish_short_c;
     float    finish_short_low_duty_s; /* EA-15: seconds duty has been under EXEC_FINISH_SHORT_DUTY_MIN while latched */
     bool     finish_short_used; /* gate already opened this dwell: no (re)latch until dwell entry/resume/run start */
+    bool     weak_released;     /* WP-WZ: released from the hold-back for the rest of the run; its finish-short latch survives NaN resets and pause/resume */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit. Heat-work-weighted
      * accumulator -- banked ONLY while this zone is lagging (the same
@@ -977,6 +978,7 @@ typedef struct {
      * ramp lock / arrival gate for the rest of the run (one release per run). */
     wzr_state_t wzr;
     wzr_cone_cache_t wzr_cones;
+    float wzr_arr_s[MAX31856_CHANNEL_COUNT]; /* seconds each zone has been not-arrived at the dwell gate (sustained-lag rule for the arrival path) */
 
     /* PID_EXPANSION_PLAN.md sec 7.3: dwell credit -- last spend actually
      * applied to a dwell's timer, in seconds. 0.0f for the whole life of a
@@ -1595,6 +1597,18 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
 void weak_release_exec_tick(s_exec_state_t *ex, const bool *sensor_ok, bool *lock_ok, uint8_t *lagging, bool stretch_on,
                             uint16_t stretch_max_pct, float dt_s);
 bool weak_release_zone_released(const s_exec_state_t *ex, uint8_t zi);
+/* H1: released-zone guard-4 extension (below-setpoint side only, bounded, until run end). Owner question; swap by editing this. */
+#define EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C 15.0f
+float profile_executor_guard_drift_below_band_c(float lock_band_c, float actual_c, float raw_c);
+typedef struct {
+    bool drift_extend;     /* guard 4 band extension (both sides), the existing lock-held / arrival-waiting rule */
+    float drift_below_c;   /* released zone: wider guard-4 band below the setpoint only; 0 = none */
+    bool finish_short;
+    bool slow_climb_ok;
+} exec_guard_wire_t;
+void exec_guard_wire(const s_exec_state_t *ex, uint8_t zi, bool ramp_assist_on, bool arrival_waiting, bool stretched,
+                     float lock_band_c, float actual_c, float raw_c, exec_guard_wire_t *out);
+uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8_t lagging, bool stretch_on, float dt_s);
 bool exec_dwell_done(bool too_hot, bool arrival_wait, uint32_t elapsed_s, uint32_t nominal_s,
                      uint32_t credited_threshold_s, bool target_reached);
 bool arrival_gate_waits(bool stretch_on, bool heating_seg, bool all_zones_ok, float arrival_wait_s,

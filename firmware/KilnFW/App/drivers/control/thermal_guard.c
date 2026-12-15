@@ -656,6 +656,9 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
     if (!in->no_setpoint && !in->on_off_zone) {
         float abs_error = fabsf(in->setpoint_c - in->measurement_c);
         float drift_band_c = effective_f(cfg->drift_hysteresis_c, DRIFT_HYSTERESIS_C);
+        if (in->measurement_c < in->setpoint_c && cfg->drift_below_hysteresis_c > drift_band_c) {
+            drift_band_c = cfg->drift_below_hysteresis_c; /* WP-WZ: below-setpoint side only */
+        }
         float drift_period_cfg = effective_f(cfg->drift_period_s, DRIFT_PERIOD_S);
         bool settled_or_timed_out = state->at_setpoint_window_active || (state->idle_elapsed_s >= drift_period_cfg);
         if (abs_error <= drift_band_c) {

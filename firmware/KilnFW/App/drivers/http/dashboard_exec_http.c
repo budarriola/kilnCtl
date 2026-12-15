@@ -78,18 +78,18 @@ static size_t append_last_run_json(char *json, size_t cap, size_t o)
         "\"last_run\":{\"present\":true,\"interrupted\":%s,\"phase\":\"%s\",\"profile_id\":%u,"
         "\"profile_name\":\"%s\",\"zone_mask\":%u,\"segment_index\":%u,\"segment_count\":%u,"
         "\"dwelling\":%s,\"target_c\":%.2f,\"segment_elapsed_s\":%lu,\"uptime_at_write_s\":%lu,"
-        "\"fault_guard\":%u,\"fault_reason\":\"%s\"},",
+        "\"fault_guard\":%u,\"fault_reason\":\"%s\",\"weak_release_mask\":%u,\"weak_release_reason\":%u},",
         run_state_boot_record_interrupted() ? "true" : "false",
         run_state_phase_name((run_state_phase_t)rec.phase), rec.profile_id, name_escaped, rec.zone_mask,
         rec.segment_index, rec.segment_count, rec.dwelling ? "true" : "false", (double)rec.target_c,
-        (unsigned long)rec.segment_elapsed_s, (unsigned long)rec.uptime_s, rec.fault_guard, reason_escaped);
+        (unsigned long)rec.segment_elapsed_s, (unsigned long)rec.uptime_s, rec.fault_guard, reason_escaped, (unsigned)rec.weak_mask, (unsigned)rec.weak_reason);
     return (n < 0 || (size_t)n >= cap - o) ? o : o + (size_t)n;
 }
 /* WP-WZ: weak-zone release summary object (which zone, held minutes, E/S at release, why). */
-static size_t append_weak_release_json(char *json, size_t cap, size_t o)
+size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp);
+size_t dashboard_exec_append_weak_release_json(char *json, size_t cap, size_t o, const profile_exec_weak_release_t *wrp)
 {
-    profile_exec_weak_release_t wr;
-    profile_executor_get_weak_release(&wr);
+    const profile_exec_weak_release_t wr = *wrp;
     static const char *const reason_name[] = {"none", "equal_miss", "backstop", "cap"};
     const unsigned r = wr.reason < 4u ? wr.reason : 0u;
     const double e = isfinite(wr.e) ? (double)wr.e : -1.0;
@@ -309,7 +309,9 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
      * MAX31856_CHANNEL_COUNT escaped fault reasons). Emitting the fixed-size
      * breadcrumb first means an unusually verbose fault can never be what
      * silently drops it from the response. */
-    o = append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
+    profile_exec_weak_release_t wrs;
+    profile_executor_get_weak_release(&wrs);
+    o = dashboard_exec_append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, &wrs);
     o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
     o = append_zone_status_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, false);
     if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';

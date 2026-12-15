@@ -1089,6 +1089,31 @@ void run_test_thermal_guard(void)
         TEST_CHECK(!tripped, "drift_hysteresis_c==0 keeps the 25C default, so a 10C excursion is still settled");
     }
 
+    /* WP-WZ H1: a released weak zone sits far below the shared setpoint for a long time. drift_below_hysteresis_c widens guard 4
+     * on the below-setpoint side only (lock band 25 + margin 15 = 40 C); the hot side keeps the 25 C band. */
+    for (int variant = 0; variant < 6; variant++) {
+        /* 0: gap 35 released 20 min -> no trip. 1: gap 45 released -> trips. 2: gap 35 unreleased (control) -> trips.
+         * 3: hot side +35 released -> trips (hot side unchanged). 4: hot side +20 released -> no trip. 5: gap 40 exactly, released -> no trip. */
+        const bool released = (variant != 2);
+        const float dev = (variant == 0) ? -35.0f : (variant == 1) ? -45.0f : (variant == 2) ? -35.0f : (variant == 3) ? 35.0f : (variant == 4) ? 20.0f : -40.0f;
+        const bool want_trip = (variant == 1 || variant == 2 || variant == 3);
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1400.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.0f,
+                                    .drift_below_hysteresis_c = released ? 40.0f : 0.0f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 1200.0f;
+        in.measurement_c = 1200.0f; /* settled first */
+        thermal_guard_tick(&s, &cfg, &in);
+        in.measurement_c = 1200.0f + dev;
+        bool tripped = false;
+        for (int i = 0; i < 120 && !tripped; i++) { /* 120 x 10 s = 20 min */
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped == want_trip, "WP-WZ H1: released zone below-side drift band (35 C ok, 45 C trips, hot side 25 C, unreleased control trips)");
+        TEST_CHECK(!tripped || variant == 3 || s.reason == THERMAL_GUARD_TRIP_DRIFT, "WP-WZ H1: the below-side trip is guard 4 DRIFT");
+    }
+
     /* frozen_eps_c: how much movement still counts as stuck. A sensor
      * dithering 0.5C/tick is moving as far as the 0.05C default is concerned;
      * an override of 1.0C correctly calls it frozen. */

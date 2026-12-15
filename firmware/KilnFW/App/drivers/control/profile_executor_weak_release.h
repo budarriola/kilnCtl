@@ -50,14 +50,15 @@ float wzr_pick_offset(bool own_ok, float own_c, const float *obs, int nobs, bool
                       wzr_offset_src_t *src_out);
 
 typedef struct {
-    bool released;
-    wzr_reason_t reason;
-    float held_s;         // hold-back time this run (a zone lagging at the lock or the arrival gate)
+    bool released;        // at least one release happened this run
+    wzr_reason_t reason;  // the LATEST release
+    float held_s;         // sustained hold-back time since the last release (or run start)
     float since_eval_s;
-    float rel_e;          // E, S at the release (NaN when unavailable)
+    float rel_e;          // E, S at the latest release (NaN when unavailable)
     float rel_s;
     float rel_held_s;
-    uint8_t rel_mask;     // zones released
+    uint8_t rel_mask;     // every zone released so far (one-way for the run)
+    uint8_t n_rel;        // number of release events (a later weak zone is evaluated on its own)
 } wzr_state_t;
 
 void wzr_reset(wzr_state_t *st);

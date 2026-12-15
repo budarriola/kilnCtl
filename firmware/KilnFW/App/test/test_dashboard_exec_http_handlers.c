@@ -378,9 +378,36 @@ static void test_safety_test_trip(void)
     TEST_CHECK(tt_post("confirm=1", ESP_OK, SAFETY_LINK_TEST_TRIP_REFUSED_BAD_FRAME, 0) == 502, "bad frame -> 502");
 }
 
+/* WP-WZ M3: the "weak_release" object of /api/profile_exec (the link stub for the status accessor aborts, so the pure builder is tested). */
+static void test_weak_release_json(void)
+{
+    TEST_SECTION("WP-WZ weak_release JSON: names the weak zone, reason, held minutes, E and S");
+    char buf[256];
+    profile_exec_weak_release_t wr = {.zone = 1, .mask = 0x2, .reason = 1, .held_s = 840.0f, .e = 0.35f, .s = 0.34f};
+    size_t o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(o > 0 && strstr(buf, "\"weak_release\":{\"zone\":1,\"mask\":2,\"reason\":\"equal_miss\",\"held_min\":14.0,\"e\":0.350,\"s\":0.340},") != NULL,
+               "equal-miss release is named with zone, mask, reason, held minutes, E and S");
+    wr = (profile_exec_weak_release_t){.zone = 2, .mask = 0x4, .reason = 2, .held_s = 60.0f, .e = 1.2f, .s = NAN};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"backstop\"") != NULL && strstr(buf, "\"s\":-1.000") != NULL, "backstop reason named; unavailable S is -1");
+    wr = (profile_exec_weak_release_t){.zone = -1};
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"zone\":-1") != NULL && strstr(buf, "\"reason\":\"none\"") != NULL, "no release: zone -1, reason none");
+    wr.reason = 99;
+    o = dashboard_exec_append_weak_release_json(buf, sizeof buf, 0, &wr);
+    buf[o] = '\0';
+    TEST_CHECK(strstr(buf, "\"reason\":\"none\"") != NULL, "an unknown reason code maps to none");
+    char tiny[8];
+    TEST_CHECK(dashboard_exec_append_weak_release_json(tiny, sizeof tiny, 3, &wr) == 3, "a too-small buffer leaves the offset unchanged");
+}
+
 int main(void)
 {
     test_safety_test_trip();
+    test_weak_release_json();
     test_start_gates();
     test_start_body();
     test_stop_pause_resume();

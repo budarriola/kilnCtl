@@ -9396,12 +9396,13 @@ static void wzr_make_run(s_exec_state_t *ex, float healthy_c, float weak_c)
     }
 }
 
-// Runs held ticks (zone 1 lagging at the ramp lock) until a release or max_s; returns the seconds it took, -1 = none.
+// Runs held ticks (zone 1 lagging at the ramp lock, sustained) until a release or max_s; returns the seconds it took, -1 = none.
 static int wzr_run_until_release(s_exec_state_t *ex, bool stretch_on, uint16_t pct, int max_s)
 {
     const bool sensor_ok[3] = {true, true, true};
     for (int t = 1; t <= max_s; t++) {
         for (int zi = 0; zi < 2; zi++) heatwork_accumulate(&ex->zones[zi].hw, ex->zones[zi].actual_c, true, 1.0f, true);
+        ex->zones[1].lag_held_s = 100.0f; // the lock has held zone 1 for well over EXEC_SUSTAINED_LAG_S
         uint8_t lagging = 0x2;
         bool lock_ok = false;
         weak_release_exec_tick(ex, sensor_ok, &lock_ok, &lagging, stretch_on, pct, 1.0f);
@@ -9416,7 +9417,8 @@ static int wzr_run_until_release(s_exec_state_t *ex, bool stretch_on, uint16_t p
 
 static void test_wzr_executor(void)
 {
-    TEST_SECTION("WP-WZ weak-zone release: held, released at the equal-miss point, named in the summary, finish-short relief spans segments");
+    TEST_SECTION("WP-WZ weak-zone release: held, released at the equal-miss point, named in the summary, per-zone, sustained lag only, "
+                 "no latch at release, latch ratchets and spans segments, pause/resume and NaN keep it");
     static s_exec_state_t ex;
 
     wzr_make_run(&ex, 1200.0f, 1160.0f);
@@ -9425,7 +9427,8 @@ static void test_wzr_executor(void)
     TEST_CHECK(t_em > 0 && ex.wzr.reason == WZR_EQUAL_MISS, "stretch on: released by the equal-miss rule (not backstop or cap)");
     TEST_CHECK(ex.wzr.rel_mask == 0x2, "only the weak zone (zone 1) is released");
     TEST_CHECK(ex.wzr.rel_e > 0.0f && ex.wzr.rel_e >= ex.wzr.rel_s, "released with E > 0 and E >= S");
-    TEST_CHECK(ex.zones[1].finish_short && ex.finish_short_run, "the released weak zone gets finish-short guard 1 relief");
+    TEST_CHECK(!ex.zones[1].finish_short && !ex.finish_short_run, "M1: no finish-short latch at release (it forms via stall + duty + corroboration)");
+    TEST_CHECK(ex.zones[1].weak_released && !ex.zones[0].weak_released, "weak_released flag set on zone 1 only");
     TEST_CHECK(weak_release_zone_released(&ex, 1) && !weak_release_zone_released(&ex, 0), "released predicate names zone 1 only");
     TEST_CHECK_NEAR(ex.wzr.rel_held_s, (double)t_em, 1.0, "held time recorded");
     printf("  WZR integration: equal-miss release after %d s, E %.3f S %.3f\n", t_em, (double)ex.wzr.rel_e, (double)ex.wzr.rel_s);
@@ -9438,9 +9441,17 @@ static void test_wzr_executor(void)
                "run summary names the weak zone and the reason");
     TEST_CHECK_NEAR(st.held_s, (double)t_em, 1.0, "summary carries the held time");
     TEST_CHECK(st.e > 0.0f && !isnan(st.s), "summary carries E and S at the release");
+    // The durable run record carries the zone mask and reason.
+    {
+        run_snapshot_buf_t sb;
+        capture_run_snapshot(&sb);
+        TEST_CHECK(sb.snap.weak_mask == 0x2 && sb.snap.weak_reason == (uint8_t)WZR_EQUAL_MISS, "M3: run-state snapshot names the weak zone and reason");
+    }
     memset(&s_exec, 0, sizeof(s_exec));
 
     // The latch spans segments: a dwell entry clears every other zone's latch but not the released zone's.
+    ex.zones[1].finish_short = true; // formed later through the stall + duty + corroboration rule
+    ex.zones[1].finish_short_c = 1160.0f;
     ex.zones[2].finish_short = true;
     ex.zones[2].active = true;
     ex.zones[2].actual_c = 1222.0f;
@@ -9451,10 +9462,37 @@ static void test_wzr_executor(void)
     (void)arrival_gate_tick(&ex, true, 100, 1.0f);
     TEST_CHECK(ex.zones[1].finish_short, "released zone: finish-short latch survives the dwell-entry restart");
     TEST_CHECK(!ex.zones[2].finish_short, "an unreleased zone's latch is still cleared at dwell entry");
+    // M2: pause/resume and a NaN glitch clear the latch of an unreleased zone but not of the released one.
+    ex.zones[2].finish_short = true;
+    arrival_finish_short_clear_all(&ex);
+    TEST_CHECK(ex.zones[1].finish_short && !ex.zones[2].finish_short, "M2: resume keeps the released zone's latch only");
+    arrival_settle_tick(&ex.zones[1], NAN, 1.0f, 1.0f);
+    TEST_CHECK(ex.zones[1].finish_short, "M2: a NaN glitch keeps the released zone's latch");
+    ex.zones[2].finish_short = true;
+    arrival_settle_tick(&ex.zones[2], NAN, 1.0f, 1.0f);
+    TEST_CHECK(!ex.zones[2].finish_short, "M2: a NaN glitch clears an unreleased zone's latch (as before)");
+    // M1 ratchet: the latch level rises with the highest reading, so a later 10 C fall (lost element) still clears it.
+    {
+        const bool ok3[3] = {true, true, true};
+        uint8_t lg = 0;
+        bool lk = true;
+        ex.zones[1].finish_short_c = 1160.0f;
+        ex.zones[1].actual_c = 1190.0f;
+        weak_release_exec_tick(&ex, ok3, &lk, &lg, true, 100, 1.0f);
+        TEST_CHECK_NEAR(ex.zones[1].finish_short_c, 1190.0f, 1e-3f, "M1: finish_short_c ratchets up to the highest reading");
+        ex.zones[1].actual_c = 1185.0f;
+        weak_release_exec_tick(&ex, ok3, &lk, &lg, true, 100, 1.0f);
+        TEST_CHECK_NEAR(ex.zones[1].finish_short_c, 1190.0f, 1e-3f, "M1: it never ratchets down");
+        arrival_settle_tick(&ex.zones[1], 1185.0f, 1.0f, 1.0f);
+        TEST_CHECK(ex.zones[1].finish_short, "M1: a 5 C dip keeps the latch");
+        arrival_settle_tick(&ex.zones[1], 1178.0f, 1.0f, 1.0f);
+        TEST_CHECK(!ex.zones[1].finish_short, "M1: a released zone that later loses its element (>10 C below the ratchet) clears the latch, guard 1 sees it again");
+    }
     ex.zones[0].actual_c = 1222.0f;
+    ex.zones[1].actual_c = 1160.0f;
+    ex.zones[2].active = false;
     TEST_CHECK(!arrival_gate_tick(&ex, true, 100, 1.0f), "arrival gate ignores the released weak zone (does not wait for it)");
     memset(&ex.wzr, 0, sizeof(ex.wzr));
-    ex.zones[2].active = false;
     TEST_CHECK(arrival_gate_tick(&ex, true, 100, 1.0f), "same state without the release: the gate waits for the weak zone");
 
     // Stretch off: the equal-miss point passes and nothing is released.
@@ -9476,7 +9514,7 @@ static void test_wzr_executor(void)
     const int t_bs = wzr_run_until_release(&ex, false, 100, 200000);
     printf("  WZR integration: stretch-off weak zone at 600 C: backstop after %d s\n", t_bs);
     TEST_CHECK(t_bs > 0 && ex.wzr.reason == WZR_BACKSTOP && ex.wzr.rel_e >= 1.0f, "stretch off: the 1-cone backstop releases");
-    TEST_CHECK(!ex.zones[1].finish_short, "stretch off: no finish-short latch (relief exists only with stretch on)");
+    TEST_CHECK(!ex.zones[1].finish_short, "stretch off: no finish-short latch");
 
     // A bad sensor is not a weak zone: it keeps holding.
     wzr_make_run(&ex, 1200.0f, 1160.0f);
@@ -9484,6 +9522,7 @@ static void test_wzr_executor(void)
         const bool sensor_ok[3] = {true, false, true};
         uint8_t lagging = 0x2;
         bool lock_ok = false;
+        ex.zones[1].lag_held_s = 100.0f;
         for (int t = 0; t < 3000; t++) weak_release_exec_tick(&ex, sensor_ok, &lock_ok, &lagging, true, 0, 1.0f);
         TEST_CHECK(!ex.wzr.released && !lock_ok && lagging == 0x2, "invalid weak-zone sensor: never released, lock keeps holding");
     }
@@ -9492,7 +9531,141 @@ static void test_wzr_executor(void)
     ex.profile.segments[0].target_c = 600.0f;
     ex.run_start_c = 1300.0f; // so the segment is a cool-down
     TEST_CHECK(wzr_run_until_release(&ex, true, 0, 100) < 0, "non-heating segment: no release");
+
+    // H2: a step segment (every zone lags, nobody is held back) with pct 0 releases nothing.
+    wzr_make_run(&ex, 1100.0f, 1100.0f);
+    {
+        const bool ok3[3] = {true, true, true};
+        uint8_t lagging = 0x3;
+        bool lock_ok = false;
+        ex.zones[0].lag_held_s = ex.zones[1].lag_held_s = 100.0f;
+        for (int t = 0; t < 600; t++) weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released && lagging == 0x3 && !lock_ok, "H2: every driving zone lagging (step segment): nothing held back, nothing released, pct 0");
+    }
+    // H2: a lag shorter than EXEC_SUSTAINED_LAG_S (30 s) is not a weak zone.
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    {
+        const bool ok3[3] = {true, true, true};
+        uint8_t lagging = 0x2;
+        bool lock_ok = false;
+        ex.zones[1].lag_held_s = 29.0f;
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released && lagging == 0x2, "H2: a 29 s lag does not release, pct 0");
+        ex.zones[1].lag_held_s = 30.0f;
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(ex.wzr.released && ex.wzr.reason == WZR_CAP, "H2: a 30 s sustained lag releases at pct 0");
+    }
+    // H2: PID end-of-ramp lag (8 C below target at dwell entry) that closes inside the stall window never releases (pct 0).
+    wzr_make_run(&ex, 1222.0f, 1214.0f);
+    ex.dwelling = true;
+    ex.target_c = 1222.0f;
+    {
+        const bool ok3[3] = {true, true, true};
+        uint8_t lagging = 0;
+        bool lock_ok = true;
+        for (int t = 0; t < 299; t++) weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released, "H2: 299 s not-arrived at dwell entry: not yet a weak zone (pct 0)");
+        ex.zones[1].actual_c = 1221.0f; // the PID closes the lag
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released && ex.wzr_arr_s[1] == 0.0f, "H2: end-of-ramp lag that closes in time never releases, the accumulator restarts");
+        ex.zones[1].actual_c = 1214.0f;
+        for (int t = 0; t < 299; t++) weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released, "H2: the accumulator really restarted");
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(ex.wzr.released && ex.wzr.rel_mask == 0x2, "H2: not arrived for the whole 300 s stall window: the weak zone is released");
+    }
+    // H2: per-zone release. A second weak zone later in the run is still evaluated, capped and backstopped.
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    ex.zones[2].active = true;
+    ex.zones[2].actual_c = 1200.0f;
+    for (float t = 20.0f; t < 1200.0f; t += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&ex.zones[2].hw, t, true, 10.0f, true);
+    TEST_CHECK(wzr_run_until_release(&ex, true, 0, 100) == 1 && ex.wzr.rel_mask == 0x2, "second-zone setup: zone 1 released first");
+    {
+        const bool ok3[3] = {true, true, true};
+        ex.zones[2].actual_c = 1000.0f;
+        ex.zones[2].lag_held_s = 100.0f;
+        uint8_t lagging = 0x4;
+        bool lock_ok = false;
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(ex.wzr.rel_mask == 0x6 && ex.wzr.n_rel == 2 && lock_ok && lagging == 0,
+                   "H2: a second weak zone later in the run is released too (per-zone mask OR)");
+        TEST_CHECK(ex.zones[2].weak_released && ex.zones[1].weak_released && !ex.zones[0].weak_released, "H2: weak_released on both weak zones, not the healthy one");
+    }
+    // H2: never release the full set of driving zones: with the healthy zone gone as a candidate-free zone, the last one stays held.
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    {
+        const bool ok3[3] = {true, true, true};
+        ex.zones[0].lag_held_s = ex.zones[1].lag_held_s = 100.0f;
+        uint8_t lagging = 0x3;
+        bool lock_ok = false;
+        weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, true, 0, 1.0f);
+        TEST_CHECK(!ex.wzr.released && lagging == 0x3, "H2: never release the full set of driving zones");
+    }
+    // H2: the backstop is not disabled for a later zone after an earlier release (stretch off).
+    wzr_make_run(&ex, 1220.0f, 1160.0f);
+    ex.zones[2].active = true;
+    ex.zones[2].actual_c = 1220.0f;
+    for (float t = 20.0f; t < 1220.0f; t += 60.0f / 3600.0f * 10.0f) heatwork_accumulate(&ex.zones[2].hw, t, true, 10.0f, true);
+    ex.wzr.released = true; // an earlier release of zone 1 (cap or backstop)
+    ex.wzr.rel_mask = 0x2;
+    ex.wzr.n_rel = 1;
+    ex.zones[1].weak_released = true;
+    ex.zones[2].actual_c = 600.0f;
+    ex.zones[2].lag_held_s = 100.0f;
+    {
+        const bool ok3[3] = {true, true, true};
+        uint8_t lagging = 0x4;
+        bool lock_ok = false;
+        int t_second = -1;
+        for (int t = 1; t <= 200000 && t_second < 0; t++) {
+            heatwork_accumulate(&ex.zones[0].hw, 1220.0f, true, 1.0f, true);
+            heatwork_accumulate(&ex.zones[2].hw, 600.0f, true, 1.0f, true);
+            lagging = 0x4;
+            lock_ok = false;
+            weak_release_exec_tick(&ex, ok3, &lock_ok, &lagging, false, 100, 1.0f);
+            if ((ex.wzr.rel_mask & 0x4) != 0) t_second = t;
+        }
+        TEST_CHECK(t_second > 0 && ex.wzr.reason == WZR_BACKSTOP && ex.wzr.n_rel == 2, "H2: a later weak zone is still backstopped after an earlier release");
+    }
 }
+
+// H1: guard wiring helper, pure. A released zone gets the one-sided below-setpoint drift band, the hot side stays at the lock rule.
+static void test_wzr_guard_wire(void)
+{
+    TEST_SECTION("WP-WZ guard wiring: released zone gets a below-side-only drift band (lock band + margin), hot side unchanged");
+    static s_exec_state_t ex;
+    wzr_make_run(&ex, 1200.0f, 1160.0f);
+    exec_guard_wire_t w;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(w.drift_below_c == 0.0f && !w.drift_extend && !w.finish_short && !w.slow_climb_ok, "unreleased zone, no lock: nothing extra");
+    ex.ramp_lock_held = true;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(w.drift_extend && w.slow_climb_ok && w.drift_below_c == 0.0f, "unreleased zone, lock held: as before");
+    ex.ramp_lock_held = false;
+    ex.zones[1].weak_released = true;
+    ex.wzr.released = true;
+    ex.wzr.rel_mask = 0x2;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK_NEAR(w.drift_below_c, 25.0f + EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C, 1e-3f, "released: below-side band = lock band + margin");
+    TEST_CHECK(!w.drift_extend, "released: the hot side stays at the lock rule (no extension)");
+    TEST_CHECK(w.slow_climb_ok, "released: slow-climb relief stays on");
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1090.0f, &w);
+    TEST_CHECK_NEAR(w.drift_below_c, 25.0f + EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C + 10.0f, 1e-3f, "released: the band follows the sensor offset");
+    exec_guard_wire(&ex, 1, true, false, false, 0.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK_NEAR(w.drift_below_c, 25.0f + EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C, 1e-3f, "released, lock band 0 = default 25 C");
+    exec_guard_wire(&ex, 1, false, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(!w.finish_short && !w.slow_climb_ok, "ramp assist off: no finish-short relief");
+    ex.zones[1].finish_short = true;
+    ex.zones[1].finish_short_seg = 9;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(w.finish_short, "released zone: the latch applies in any later segment");
+    ex.zones[1].weak_released = false;
+    ex.wzr.rel_mask = 0;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(!w.finish_short, "unreleased zone: the latch applies to its own segment only");
+}
+
 static void test_ea_c3_arrival_gate(void)
 {
     TEST_SECTION("EA C3: arrival-gated hold -- waits until arrival, overshoot never blocks, a settled zone counts, "
@@ -14415,6 +14588,7 @@ void run_test_profile_executor_prestart(void)
     test_ea_finish_short_cross_check_and_g1_defer();
     test_ea_c3_arrival_gate();
     test_wzr_executor();
+    test_wzr_guard_wire();
     test_stretch_rate_returns_sentinel_when_assist_disabled();
     test_stretch_rate_returns_sentinel_when_no_zone_sustained();
     test_stretch_rate_computes_achieved_rate_when_sustained();

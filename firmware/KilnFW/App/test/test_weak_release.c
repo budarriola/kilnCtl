@@ -54,7 +54,8 @@ static void test_cadence(void)
     TEST_CHECK(!wzr_advance(&st, true, 1.0f, false, 0.0f), "stretch off ignores the cap");
     wzr_reset(&st);
     st.released = true;
-    TEST_CHECK(!wzr_advance(&st, true, 1.0f, true, 0.0f), "after the release nothing is due");
+    st.rel_mask = 0x1;
+    TEST_CHECK(wzr_advance(&st, true, 1.0f, true, 0.0f), "after a release a later zone is still evaluated (per-zone release)");
 }
 
 static wzr_reason_t decide(bool stretch_on, float held_s, float cap_s, bool ev, double e, bool sv, double s)
@@ -92,9 +93,13 @@ static void test_decide(void)
     TEST_CHECK(decide(false, 600, big, true, 1.5, true, NAN) == WZR_BACKSTOP, "S NaN, stretch off: the backstop still works");
     wzr_state_t st;
     wzr_reset(&st);
-    wzr_decide_in_t in = {.stretch_on = true, .cap_s = 0.0f};
     st.released = true;
-    TEST_CHECK(wzr_decide(&st, &in) == WZR_NONE, "decide after the release is a no-op");
+    st.rel_mask = 0x1;
+    st.held_s = 1e6f;
+    {
+        wzr_decide_in_t in2 = {.stretch_on = true, .cap_s = 0.0f};
+        TEST_CHECK(wzr_decide(&st, &in2) == WZR_CAP, "decide after a release still evaluates the cap for the zones still held");
+    }
     wzr_reset(&st);
     st.held_s = 840.0f;
     wzr_commit(&st, WZR_EQUAL_MISS, 0x2, 0.35, 0.34, true, true);
@@ -102,6 +107,8 @@ static void test_decide(void)
     TEST_CHECK_NEAR(st.rel_e, 0.35, 1e-6, "commit records E");
     wzr_commit(&st, WZR_CAP, 0x1, 0.0, 0.0, false, false);
     TEST_CHECK(isnan(st.rel_e) && isnan(st.rel_s), "unavailable forecasts are recorded as NaN");
+    TEST_CHECK(st.rel_mask == 0x3 && st.n_rel == 2, "commit ORs the zone masks and counts releases");
+    TEST_CHECK(st.held_s == 0.0f && st.since_eval_s == 0.0f, "commit restarts the hold-back clock for the zones still held");
 }
 
 // A heat-work state from a 60 C/hr ramp from 20 C to peak_c.
@@ -165,6 +172,15 @@ static void test_forecast(void)
     in.actual_c[1] = NAN;
     wzr_forecast(&in, &e2, &ev2, &s2, &sv2);
     TEST_CHECK(!sv2 && ev2, "NaN weak reading: S unavailable, E still available");
+    {
+        double e3, s3;
+        bool ev3, sv3;
+        double saved = in.actual_c[2];
+        in.actual_c[2] = NAN;
+        wzr_forecast(&in, &e3, &ev3, &s3, &sv3);
+        TEST_CHECK(ev3 && e3 >= 0.0, "one NaN healthy zone: E is still the max over the valid zones (lower bound), backstop stays live");
+        in.actual_c[2] = saved;
+    }
     in.actual_c[1] = 1100.0f;
     in.weak[1] = false;
     in.participates[1] = false;

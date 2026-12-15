@@ -100,7 +100,9 @@ typedef struct {
     uint8_t  fault_guard;      /* thermal_guard_trip_t; 0 when not FAULTED */
     uint8_t  dwelling;         /* 0 = ramping toward target_c, 1 = holding it */
     uint8_t  acknowledged;     /* operator has seen this record (see run_state_acknowledge) */
-    uint8_t  reserved[3];      /* explicit, so target_c below is 4-aligned with no implicit padding */
+    uint8_t  weak_mask;        /* WP-WZ: zones released from the hold-back this run (was reserved, always 0 before: same size, no version bump) */
+    uint8_t  weak_reason;      /* WP-WZ: wzr_reason_t of the latest release; 0 none */
+    uint8_t  reserved;         /* explicit, so target_c below is 4-aligned with no implicit padding */
     float    target_c;         /* shared commanded setpoint at write time */
     uint32_t segment_elapsed_s;
     uint32_t uptime_s;         /* esp_timer uptime at write -- see this header's no-wall-clock note */
@@ -130,6 +132,8 @@ typedef struct {
     float       stretch_total_s;
     float       arrival_wait_s;
     float       target_shortfall_c;
+    uint8_t     weak_mask;      /* WP-WZ */
+    uint8_t     weak_reason;
 } run_state_snapshot_t;
 
 /* Periodic-refresh interval while a firing is RUNNING. See run_state.c for
