@@ -8,8 +8,8 @@
 //   - the clock (g_test_stub_tick) advances 1 s per tick; the executor is faked at its start/zone-active API by
 //     the shared stubs (autotune_engine_host_stubs.h, extracted from the prestart test).
 // E3 adds the M1 orchestrator cases (plan 7.5 cases 2-20) on top of this harness; E2 pins case 1's core: a
-// single-zone STEP run reaches DONE on a small kiln and the fit matches the plant, a big preset is stopped by A0a
-// and a small one is not, and a RELAY run completes. GOLDEN (below) is checked with a tolerance far above float
+// single-zone STEP run reaches DONE on a small kiln and the fit matches the plant, and every big preset is stopped
+// by A0a while the small ones are not. Target and relay runs are left to E3 (see the plan E2 row). GOLDEN (below) is checked with a tolerance far above float
 // noise; the harness is deterministic and prints the observed values so a drift is visible.
 //
 // Own executable (build_host_tests.ps1 "sim_autotune_engine"): defines the real zones_config_* fakes and s_at.
@@ -51,6 +51,7 @@ static float quantise_c(float c)
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
 {
     (void)bus;
+    TEST_CHECK(g_test_stub_lock_depth == 0, "thermo read happens outside any lock");
     size_t n = 0;
     for (int z = 0; z < s_kcfg.zone_count && n < max_readings; z++) {
         memset(&out[n], 0, sizeof(out[n]));
@@ -77,9 +78,13 @@ typedef struct {
     bool     plant_ok;         /* no delay-ring truncation, no sub-step cap */
 } at_run_t;
 
-static void at_setup(const char *preset, float max_temp_c)
+static void at_setup(const char *preset, float max_temp_c, bool dist)
 {
     TEST_CHECK(sim_kiln_preset_by_name(preset, &s_kcfg), "preset exists");
+    for (int z = 0; z < s_kcfg.zone_count; z++) {
+        if (dist) s_kcfg.zone[z].plant.sensor_dist_stages = 4; /* distributed sensor lag: no 60 s PWM ripple at the TC */
+    }
+    s_kcfg.sensor_noise_c = 0.1f;
     sim_kiln_reset(&s_kst, &s_kcfg);
     s_relay_state = 0;
     g_test_stub_tick = 0;
@@ -144,22 +149,24 @@ typedef struct {
     float k, tau_s, l_s;     /* golden fit */
     int   ticks;             /* golden run length (1 s ticks) */
     bool  settled;
+    bool  dist;              /* false = the pure-delay sensor (known gap, see GOLDEN_STEP) */
 } golden_step_t;
 static const golden_step_t GOLDEN_STEP[] = {
-    {"small_tau15_b20", 0.25f, 2469.6421f, 807.479f, 129.371f, 14691, false},
-    {"small_tau30_b50", 0.25f, 1724.7976f, 1504.359f, 114.251f, 14691, false},
+    {"small_tau15_b20", 0.25f, 2468.4009f, 806.014f, 120.928f, 5820, true, true},
+    {"small_tau30_b50", 0.25f, 1726.7466f, 1482.511f, 105.768f, 10920, true, true},
+    /* KNOWN GAP (E3 hardening): the pure-delay sensor carries the 60 s heater-window ripple, the settle slope reads
+     * it, and the run only ends at the 4 h backstop with settled=false. Pinned so a fix is a visible change. */
+    {"small_tau15_b20", 0.25f, 2469.8015f, 807.492f, 129.301f, 14580, false, false},
 };
 #define GOLDEN_TOL_REL 0.005f
-#define GOLDEN_BIG_STOP_TICKS 3131
-#define GOLDEN_BIG_STOP_TAU_TEXT "4.4 h"
 
 static void case_step_small(const golden_step_t *g)
 {
     TEST_SECTION("STEP run on a small preset: reaches DONE, the fit is the golden one, A0a does not stop it");
     printf("  preset %s\n", g->preset);
-    at_setup(g->preset, 0.0f);
+    at_setup(g->preset, 1300.0f, g->dist);
     char err[96] = {0};
-    TEST_CHECK(autotune_engine_run_unfloored(0, g->step_duty, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    TEST_CHECK(autotune_engine_run(0, g->step_duty, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
     int n = at_run_until_stopped(6 * 3600);
     float final_c = sim_kiln_reading_c(&s_kst, &s_kcfg, 0);
     printf("  step %s: ticks=%d state=%d K=%.4f tau=%.3f L=%.3f settled=%d final=%.1f\n", g->preset, n,
@@ -169,8 +176,12 @@ static void case_step_small(const golden_step_t *g)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the run ends DONE (not ABORTED)");
     TEST_CHECK(s_relay_state == 0, "relays off at the end");
     /* The fit gain is the plant's: the end reading rise over the step duty (the trace ends near steady state). */
-    float k_plant = (final_c - 20.0f) / g->step_duty;
-    TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - k_plant) <= 0.03f * k_plant, "fit K within 3% of the plant's rise / duty");
+    float duty_v[SIM_KILN_MAX_ZONES] = {g->step_duty, 0, 0};
+    float ss_c = 0.0f;
+    TEST_CHECK(sim_kiln_steady_state(&s_kcfg, NULL, duty_v, NULL, &ss_c), "plant steady state converges");
+    float k_plant = (ss_c - s_kcfg.zone[0].plant.ambient_c) / g->step_duty;
+    printf("  plant steady-state K=%.2f\n", (double)k_plant);
+    TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - k_plant) <= 0.02f * k_plant, "fit K within 2% of the plant's steady-state rise / duty");
     TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - g->k) <= GOLDEN_TOL_REL * g->k, "golden K");
     TEST_CHECK(fabsf(s_at.model.tau_s - g->tau_s) <= GOLDEN_TOL_REL * g->tau_s, "golden tau");
     TEST_CHECK(fabsf(s_at.model.dead_time_s - g->l_s) <= GOLDEN_TOL_REL * g->l_s + 0.5f, "golden L");
@@ -178,26 +189,28 @@ static void case_step_small(const golden_step_t *g)
     TEST_CHECK(s_at.model.settled == g->settled, "golden settled flag");
 }
 
-static void case_step_big_stopped_by_a0a(void)
+static void case_big_stopped_by_a0a(const char *preset)
 {
-    TEST_SECTION("STEP run on big_uncoupled: A0a slow-kiln stop, relays off, nothing to accept");
-    at_setup("big_uncoupled", 0.0f);
+    TEST_SECTION("STEP run on a big preset: A0a slow-kiln stop, relays off, nothing to accept");
+    printf("  preset %s\n", preset);
+    at_setup(preset, 1300.0f, true);
     char err[96] = {0};
-    TEST_CHECK(autotune_engine_run_unfloored(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    TEST_CHECK(autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
     int n = at_run_until_stopped(6 * 3600);
-    printf("  step big_uncoupled: ticks=%d state=%d reason=[%s]\n", n, (int)s_at.state, s_at.abort_reason);
+    printf("  step %s: ticks=%d state=%d reason=[%s]\n", preset, n, (int)s_at.state, s_at.abort_reason);
     TEST_CHECK(plant_trustworthy(), "plant ring/sub-step not truncated");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a big kiln's STEP run is stopped (ABORTED)");
     TEST_CHECK(strstr(s_at.abort_reason, "too slow") != NULL, "the stop names the slow kiln");
-    TEST_CHECK(strstr(s_at.abort_reason, GOLDEN_BIG_STOP_TAU_TEXT) != NULL, "golden tau estimate in the message");
     TEST_CHECK(s_relay_state == 0, "relays off");
-    TEST_CHECK(n == GOLDEN_BIG_STOP_TICKS, "golden stop tick");
+    TEST_CHECK(n < 3 * 3600, "stopped before the budget");
 }
 
 int main(void)
 {
     for (size_t i = 0; i < sizeof(GOLDEN_STEP) / sizeof(GOLDEN_STEP[0]); i++) case_step_small(&GOLDEN_STEP[i]);
-    case_step_big_stopped_by_a0a();
+    static const char *const big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_medium",
+                                      "big_underpowered_top", "big_load_3x", "big_dead_time_x2"};
+    for (size_t i = 0; i < sizeof(big) / sizeof(big[0]); i++) case_big_stopped_by_a0a(big[i]);
     printf("\n%d checks, %d failures\n", g_test_count, g_test_failures);
     return g_test_failures ? 1 : 0;
 }
