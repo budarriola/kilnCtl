@@ -1,5 +1,5 @@
 # checkcache: ok
-# check_sim_autotune_ab.ps1 -- S4 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.4): the A/B decision gate, fixed 4-scenario subset.
+# check_sim_autotune_ab.ps1 -- S4 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.4): the A/B decision gate, fixed 5-scenario subset (the coupled asymmetric preset plus its uncoupled twin: the negative-control pair).
 #
 # Builds sim_autotune_ab.c (own object dir, /O2) and runs KILN_SIM_AB_SET=check (big_uncoupled = negative control,
 # big_uneven_power70 = asymmetric coupled, size_3h_3z_pwr0p7 = size sweep, hold_0p86 = hold-limited), 5 seeds.

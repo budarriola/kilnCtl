@@ -74,7 +74,7 @@ static bool ab_preset(const char *name, sim_kiln_cfg_t *c)
 /* class: ctl = negative control (equal power, uncoupled), asym = asymmetric coupled (required), unc = asymmetric uncoupled twin, big = other big presets,
  * size = size-generator and A0 small kilns (pwr / bias variants), hold = hold-limited kilns */
 static const ab_preset_t k_presets_check[] = {
-    {"big_uncoupled", "ctl", false}, {"big_uneven_power70", "asym", false}, {"size_3h_3z_pwr0p7", "size", false}, {"hold_0p86", "hold", false}, {NULL, NULL, false}};
+    {"big_uncoupled", "ctl", false}, {"big_uneven_power70", "asym", false}, {"asym_unc_power70", "unc", false}, {"size_3h_3z_pwr0p7", "size", false}, {"hold_0p86", "hold", false}, {NULL, NULL, false}};
 static const ab_preset_t k_presets_default[] = {
     {"big_uncoupled", "ctl", true}, {"big_uneven_power70", "asym", true}, {"big_top_loss_x1p5", "asym", true}, {"big_dead_time_x2", "asym", false},
     {"big_underpowered_top", "asym", false}, {"big_coupling_strong", "big", false}, {"big_coupling_vstrong", "big", false},
