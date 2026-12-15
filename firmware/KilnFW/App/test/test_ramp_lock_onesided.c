@@ -134,7 +134,15 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
  * stretch_rate_c_per_s (converted to C/hr) while stretched_this_tick,
  * ramp_c_per_hr otherwise -- bit-identical to before sec 7.2 whenever
  * stretched_this_tick is false. */
-float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s, float commanded_c_per_s, float dt_s, float cap_c); /* profile_executor_ramp_assist.c */
+/* Stand-in for profile_executor_ramp_assist.c's rule of the same name (that file is not linked into this executable; it is covered by
+ * test_sim_firing_eval.c and test_profile_executor_prestart.c). Every test here passes stretched_this_tick=false. */
+float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s, float commanded_c_per_s, float dt_s, float cap_c)
+{
+    float rate = (stretch_rate_c_per_s < commanded_c_per_s) ? stretch_rate_c_per_s : commanded_c_per_s;
+    float nt = target_c + direction * rate * dt_s;
+    if (direction > 0.0f && nt > cap_c) nt = (cap_c > target_c) ? cap_c : target_c;
+    return nt;
+}
 static const float stretch_cap_c = INFINITY; /* no lagging-zone gap model in this mirror */
 static void step_schedule(float *target_c, uint32_t *segment_elapsed_s, uint16_t *segment_elapsed_rem_ms, float seg_target_c,
                           float ramp_c_per_hr, float dt_s, bool lock_ok,
