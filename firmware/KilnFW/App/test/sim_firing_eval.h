@@ -340,16 +340,26 @@ bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
  * two give the same result. One session at a time (shares sfe_run's file-static state); `out` must outlive the session.
  *   sfe_open      NULL on a bad cfg, an out-of-memory, or while another session/run is active.
  *   sfe_step      one tick; true while a tick ran, false once the schedule is finished or timed out (then call sfe_close).
- *   sfe_hold_now  between ticks: the rest of the schedule becomes one all-zone hold at t_c C (NaN = the current setpoint),
- *                 lasting to the original schedule end; the current ramp/hold ends at once. False if the session is done.
- *   sfe_set_rate  between ticks: the current ramp (from the present setpoint) and every later ramp use rate_c_per_hr (> 0);
- *                 holds keep their length, so the schedule end moves. The score segment of an already running ramp keeps
- *                 the rate it began with.
+ *   sfe_hold_now  between ticks: the rest of the schedule is replaced by one all-zone hold at t_c C (NaN = the current
+ *                 setpoint); the current ramp/hold ends at once. hold_s > 0: the hold lasts hold_s seconds, then the run
+ *                 ends. hold_s <= 0: open-ended, no schedule end and no timeout (the caller owns the dwell end and the
+ *                 overall timeout); it lasts until sfe_end_hold or sfe_close. seed_u (NULL = none): per-zone duty the PIDs
+ *                 are bumplessly re-seeded to (seed_bumpless_with_ff) when the hold is entered, after any ramp-to-hold
+ *                 unwind. False when the session is done or at the schedule end, or the phase limit (the effective limit
+ *                 is PROFILE_MAX_SEGMENTS, 12, phases) would be exceeded. If called during the cp.hold_seg hold, the
+ *                 SFE_CP_END_OF_HOLD checkpoint fires at once (that hold ends here).
+ *   sfe_end_hold  between ticks: ends the current hold now (a hold that ends early on convergence) and moves on to the next
+ *                 phase, later ramps keep their rates; with no later phase the run ends. False in a ramp or at the end.
+ *   sfe_set_rate  between ticks: the current ramp (restarted from the present setpoint, continuous) and every later ramp
+ *                 use rate_c_per_hr (> 0); holds keep their length, so the schedule end and the timeout move (the trace grows
+ *                 first; nothing changes if that fails). The score segment of an already running ramp keeps the rate it began
+ *                 with: firing_score's lag expectation is then stale (neither S4 nor M1 reads it). False at the end.
  *   sfe_close     finishes the result (same post-processing as sfe_run) and frees the session; callable at any time. */
 typedef struct sfe_session sfe_session_t;
 sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
 bool sfe_step(sfe_session_t *s);
-bool sfe_hold_now(sfe_session_t *s, float t_c);
+bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);
+bool sfe_end_hold(sfe_session_t *s);
 bool sfe_set_rate(sfe_session_t *s, float rate_c_per_hr);
 bool sfe_close(sfe_session_t *s);
 

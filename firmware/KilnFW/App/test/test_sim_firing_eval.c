@@ -1225,14 +1225,15 @@ static void test_c3_refresh_precedes_taper_and_zone_pass(void)
 }
 
 // ---- E3c: the stepwise session API ----------------------------------------------------------------------------
-typedef struct { long n; double hash; float sp[8000]; } step_trace_t;
+#define STEP_N 20000
+typedef struct { long n; double hash; float sp[STEP_N]; float du[STEP_N][3]; } step_trace_t;
 
 static void step_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
                           const float du[SFE_MAX_ZONES], const bool rl[SFE_MAX_ZONES])
 {
     step_trace_t *tr = (step_trace_t *)ctx;
-    (void)t_s; (void)du; (void)rl;
-    if (tr->n < 8000) tr->sp[tr->n] = sp[0];
+    (void)t_s; (void)rl;
+    if (tr->n < STEP_N) { tr->sp[tr->n] = sp[0]; for (int i = 0; i < 3; i++) tr->du[tr->n][i] = du[i]; }
     tr->n++;
     tr->hash = tr->hash * 1.0000001 + (double)rd[0] + 3.0 * (double)rd[1] + 7.0 * (double)rd[2];
 }
@@ -1245,12 +1246,24 @@ static void step_cfg(sfe_cfg_t *cfg, step_trace_t *tr)
     cfg->trace_ctx = tr;
 }
 
+static sfe_session_t *step_to(const sfe_cfg_t *cfg, sfe_result_t *r, int ticks)
+{
+    sfe_session_t *s = sfe_open(cfg, r);
+    TEST_CHECK(s != NULL, "sfe_open ok");
+    for (int i = 0; i < ticks && s != NULL; i++) if (!sfe_step(s)) { TEST_CHECK(false, "step ended early"); break; }
+    return s;
+}
+
+static void step_finish(sfe_session_t *s) { while (sfe_step(s)) {} TEST_CHECK(sfe_close(s), "sfe_close ok"); }
+
+/* NOTE on leaks: sfe_open/sfe_close allocate with malloc and no counting allocator hook exists in this harness, so a leak in
+ * sfe_close is NOT checked here (a leaked trace or session is invisible to every check below). */
 static void test_stepwise_api(void)
 {
-    TEST_SECTION("E3c stepwise session: sfe_run == manual step loop; hold_now; set_rate");
-    static step_trace_t trA, trB, trH, trR;
+    TEST_SECTION("E3c stepwise session: sfe_run == manual step loop; hold_now; end_hold; set_rate");
+    static step_trace_t trA, trB, trH, trR, trN, trS, trM, trE, trO;
     sfe_cfg_t cfg;
-    sfe_result_t ra, rb, rh, rr;
+    sfe_result_t ra, rb, r;
     step_cfg(&cfg, &trA);
     TEST_CHECK(sfe_run(&cfg, &ra), "sfe_run ok");
     step_cfg(&cfg, &trB);
@@ -1261,6 +1274,7 @@ static void test_stepwise_api(void)
     long steps = 0;
     while (sfe_step(s)) steps++;
     TEST_CHECK(!sfe_step(s), "step after the end stays false");
+    TEST_CHECK(!sfe_hold_now(s, 60.0f, 0.0f, NULL) && !sfe_set_rate(s, 300.0f) && !sfe_end_hold(s), "hold_now / set_rate / end_hold after step returned false all return false");
     TEST_CHECK(sfe_close(s), "sfe_close ok");
     TEST_CHECK(steps == ra.ticks && rb.ticks == ra.ticks, "same tick count");
     TEST_CHECK(trA.hash == trB.hash && trA.n == trB.n, "identical per-tick trace");
@@ -1273,31 +1287,129 @@ static void test_stepwise_api(void)
                    "same per-zone results");
     TEST_CHECK_NEAR(trA.sp[1700], 90.0f, 0.01, "baseline ramp has reached its target by tick 1700");
 
-    /* hold_now at tick 600 (setpoint 45 C on the 150 C/h ramp): hold at 60 C to the original schedule end. */
+    /* hold_now (fixed length to the original end) at tick 600: setpoint 45 C on the 150 C/h ramp, hold at 60 C. */
     step_cfg(&cfg, &trH);
-    s = sfe_open(&cfg, &rh);
-    for (int i = 0; i < 600; i++) TEST_CHECK(sfe_step(s), "step before hold_now");
+    s = step_to(&cfg, &r, 600);
     TEST_CHECK_NEAR(trH.sp[599], 20.0f + 150.0f / 3600.0f * 599.0f, 0.01, "still on the original ramp at tick 600");
-    TEST_CHECK(sfe_hold_now(s, 60.0f), "hold_now ok");
-    while (sfe_step(s)) {}
-    TEST_CHECK(sfe_close(s), "close after hold_now");
-    TEST_CHECK(rh.ticks == ra.ticks, "hold_now keeps the original schedule end");
-    TEST_CHECK(trH.sp[600] == 60.0f && trH.sp[1500] == 60.0f && trH.sp[rh.ticks - 1] == 60.0f, "setpoint is the held 60 C from the next tick");
-    TEST_CHECK(rh.max_reading_c[0] < 75.0f, "plant never follows the dropped ramp to 90 C");
+    TEST_CHECK(sfe_hold_now(s, 60.0f, 2880.0f, NULL), "hold_now ok");
+    step_finish(s);
+    TEST_CHECK(r.ticks == ra.ticks, "hold_s = the remaining schedule keeps the original end");
+    TEST_CHECK(trH.sp[600] == 60.0f && trH.sp[1500] == 60.0f && trH.sp[r.ticks - 1] == 60.0f, "setpoint is the held 60 C from the next tick");
+    TEST_CHECK(r.max_reading_c[0] < 75.0f, "plant never follows the dropped ramp to 90 C");
     TEST_CHECK(trH.n == ra.ticks && trH.hash != trA.hash, "run differs from the baseline");
 
-    /* set_rate at tick 600: 300 C/h from there. The ramp from 45 C to 90 C then takes 540 s more; the run is shorter. */
+    /* hold_now with NaN holds the setpoint from the call (45 C at tick 600), not a later or final target. */
+    step_cfg(&cfg, &trN);
+    s = step_to(&cfg, &r, 600);
+    TEST_CHECK(sfe_hold_now(s, NAN, 600.0f, NULL), "hold_now NaN ok");
+    step_finish(s);
+    TEST_CHECK_NEAR(trN.sp[600], 20.0f + 150.0f / 3600.0f * 600.0f, 0.01, "NaN hold: setpoint = the setpoint at the call");
+    TEST_CHECK(trN.sp[1000] == trN.sp[600] && trN.sp[1199] == trN.sp[600], "NaN hold: constant");
+    TEST_CHECK(r.ticks == 1200, "hold_s = 600 ends the run 600 ticks after the call");
+
+    /* open-ended hold: the run continues past the original end (3480) with no timeout; sfe_end_hold ends it. */
+    step_cfg(&cfg, &trO);
+    s = step_to(&cfg, &r, 600);
+    TEST_CHECK(sfe_hold_now(s, 60.0f, 0.0f, NULL), "open-ended hold_now ok");
+    bool more = true;
+    for (int i = 0; i < 6000 && more; i++) more = sfe_step(s);
+    TEST_CHECK(more, "an open-ended hold runs past the original schedule end (and past max_ticks, trace grown)");
+    TEST_CHECK(sfe_end_hold(s), "end_hold ends the open hold");
+    TEST_CHECK(!sfe_step(s), "no later phase: the run ends");
+    TEST_CHECK(sfe_close(s), "close");
+    TEST_CHECK(r.ticks == 6600 && !r.timed_out && trO.sp[6599] == 60.0f, "open hold lasted to the end_hold tick, no timeout");
+
+    /* hold_now mid-hold changes the setpoint on the next tick (original hold at 90 C from tick ~1680). */
+    step_cfg(&cfg, &trM);
+    s = step_to(&cfg, &r, 2000);
+    TEST_CHECK_NEAR(trM.sp[1999], 90.0f, 0.001, "in the 90 C hold at tick 2000");
+    TEST_CHECK(sfe_hold_now(s, 70.0f, 300.0f, NULL), "hold_now mid-hold ok");
+    TEST_CHECK(sfe_step(s), "step");
+    TEST_CHECK(trM.sp[2000] == 70.0f, "setpoint 70 C on the very next tick");
+    step_finish(s);
+    TEST_CHECK(r.ticks == 2300, "mid-hold hold_now with hold_s 300 ends 300 ticks later");
+
+    /* end_hold on a scripted hold moves to the next phase at once: add a second segment (90 -> 120 at 300 C/h, hold 600 s). */
+    step_cfg(&cfg, &trE);
+    cfg.n_seg = 2;
+    cfg.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 300.0f, .target_c = 120.0f, .hold_s = 600.0f };
+    s = step_to(&cfg, &r, 2000);
+    TEST_CHECK(!sfe_end_hold(NULL), "end_hold(NULL) false");
+    TEST_CHECK(sfe_end_hold(s), "end_hold in the 90 C hold ok");
+    TEST_CHECK(sfe_step(s), "step");
+    TEST_CHECK(trE.sp[2000] == 90.0f, "next tick starts the next ramp at 90 C"); TEST_CHECK(sfe_step(s), "step"); TEST_CHECK_NEAR(trE.sp[2001] - 90.0f, 300.0f / 3600.0f, 0.01, "then climbs at the next ramp's own 300 C/h");
+    step_finish(s);
+    TEST_CHECK(r.ticks >= 2000 + 360 + 600 - 3 && r.ticks <= 2000 + 360 + 600 + 3, "schedule shortened: ramp 360 s + hold 600 s follow the early end");
+    TEST_CHECK(trE.sp[r.ticks - 1] == 120.0f, "run ends on the second hold");
+    step_cfg(&cfg, &trE);
+    s = step_to(&cfg, &r, 600); /* in a ramp */
+    TEST_CHECK(!sfe_end_hold(s), "end_hold in a ramp refused");
+    step_finish(s);
+
+    /* set_rate at tick 600: 300 C/h from there. The setpoint is continuous; the run is shorter. */
     step_cfg(&cfg, &trR);
-    s = sfe_open(&cfg, &rr);
-    for (int i = 0; i < 600; i++) sfe_step(s);
+    s = step_to(&cfg, &r, 600);
     TEST_CHECK(!sfe_set_rate(s, 0.0f), "zero rate refused");
     TEST_CHECK(sfe_set_rate(s, 300.0f), "set_rate ok");
-    while (sfe_step(s)) {}
-    TEST_CHECK(sfe_close(s), "close after set_rate");
+    step_finish(s);
+    TEST_CHECK_NEAR(trR.sp[600], 20.0f + 150.0f / 3600.0f * 600.0f, 0.001, "setpoint continuous across the rate change (no jump)");
+    TEST_CHECK_NEAR(trR.sp[601] - trR.sp[600], 300.0f / 3600.0f, 0.005, "then steps at the new rate");
     TEST_CHECK_NEAR(trR.sp[700] - trR.sp[600], 100.0f * 300.0f / 3600.0f, 0.01, "current ramp now climbs at 300 C/h");
     TEST_CHECK_NEAR(trR.sp[0], trA.sp[0], 0.001, "history before the change untouched");
-    TEST_CHECK(rr.ticks < ra.ticks && ra.ticks - rr.ticks > 500, "schedule ended earlier by the faster remaining ramp");
-    TEST_CHECK_NEAR(trR.sp[rr.ticks - 1], 90.0f, 0.01, "still ends at the target");
+    TEST_CHECK(r.ticks < ra.ticks && ra.ticks - r.ticks > 500, "schedule ended earlier by the faster remaining ramp");
+    TEST_CHECK_NEAR(trR.sp[r.ticks - 1], 90.0f, 0.01, "still ends at the target");
+
+    /* slower: 50 C/h from tick 600 -> 3240 s for the remaining 45 C; more ticks than the original, no timeout (max_ticks and the trace grow). */
+    step_cfg(&cfg, &trS);
+    s = step_to(&cfg, &r, 600);
+    TEST_CHECK(sfe_set_rate(s, 50.0f), "slower set_rate ok");
+    step_finish(s);
+    TEST_CHECK(r.ticks > ra.ticks + 2000 && !r.timed_out, "a slower rate finishes later than the original, without a timeout");
+    TEST_CHECK_NEAR(trS.sp[r.ticks - 1], 90.0f, 0.01, "slower run still ends at the target");
+    TEST_CHECK(trS.n == r.ticks, "every tick of the longer run was traced");
+
+    /* ramp_assist = 1: the executor's segment table follows set_rate and hold_now. */
+    {
+        static step_trace_t trT;
+        sfe_cfg_t ca;
+        step_cfg(&ca, &trT);
+        ca.ramp_assist = true;
+        ca.ramp_lock_band_c = 25.0f;
+        s = step_to(&ca, &r, 600);
+        TEST_CHECK(s_exec.profile.segments[0].target_c == 90.0f && s_exec.profile.segments[0].ramp_c_per_hr == 150.0f &&
+                   s_exec.profile.segments[0].dwell_min == 30, "RA table before: 90 C, 150 C/h, 30 min");
+        TEST_CHECK(sfe_set_rate(s, 300.0f), "RA set_rate ok");
+        TEST_CHECK(s_exec.profile.segments[0].ramp_c_per_hr == 300.0f && s_exec.profile.segments[0].target_c == 90.0f &&
+                   s_exec.profile.segments[0].dwell_min == 30, "RA table after set_rate: rate 300, target and dwell unchanged");
+        TEST_CHECK(sfe_hold_now(s, 60.0f, 600.0f, NULL), "RA hold_now ok");
+        TEST_CHECK(s_exec.profile.segments[0].target_c == 60.0f && s_exec.profile.segments[0].dwell_min == 10 &&
+                   s_exec.profile.segments[0].ramp_c_per_hr == 300.0f && s_exec.profile.segment_count == 1,
+                   "RA table after hold_now: target 60 C, dwell 10 min, rate kept");
+        step_finish(s);
+    }
+
+    /* seed_u: the first duty of the hold is the seed (bumpless), and it is applied after the ramp-to-hold unwind. */
+    {
+        static step_trace_t trU, trV;
+        sfe_cfg_t cu;
+        sfe_result_t ru, rv;
+        const float seed[3] = { 0.55f, 0.55f, 0.55f };
+        adapt_cfg(&cu, "big_uncoupled");
+        cu.trace = step_trace_cb; cu.trace_ctx = &trU; memset(&trU, 0, sizeof(trU));
+        s = step_to(&cu, &ru, 9500); /* in the 150 C/h ramp to 400 C, k' estimated, UNWIND on */
+        TEST_CHECK(sfe_hold_now(s, NAN, 600.0f, seed), "seeded hold_now ok");
+        TEST_CHECK(sfe_step(s), "step");
+        step_finish(s);
+        cu.trace_ctx = &trV; memset(&trV, 0, sizeof(trV));
+        s = step_to(&cu, &rv, 9500);
+        TEST_CHECK(sfe_hold_now(s, NAN, 600.0f, NULL), "unseeded hold_now ok");
+        TEST_CHECK(sfe_step(s), "step");
+        step_finish(s);
+        printf("  seed 0.55: first hold duty seeded %.3f unseeded %.3f\n", (double)trU.du[9500][0], (double)trV.du[9500][0]);
+        TEST_CHECK(fabsf(trV.du[9500][0] - 0.55f) > 0.1f, "the unseeded first duty differs from the seed (the seed matters)");
+        for (int z = 0; z < 3; z++)
+            TEST_CHECK_NEAR(trU.du[9500][z], 0.55f, 0.02, "seeded first duty equals the seed on every zone (after the unwind, not before it)");
+    }
 }
 
 int main(void)

@@ -12,6 +12,7 @@
 
 #include "sim_firing_eval.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -479,6 +480,9 @@ struct sfe_session {
     float stretch_rate_prev;
     bool timed_out;
     bool done;
+    bool open_hold;            // the current hold has no end (sfe_hold_now with hold_s <= 0) until sfe_end_hold / close
+    int seed_ph;               // phase index whose entry re-seeds the PIDs from seed_u (-1 none)
+    float seed_u[SFE_MAX_ZONES];
     sim_kiln_cfg_t pcfg;
     sim_kiln_state_t sim;
     sim_relay_lag_t lag[SFE_MAX_ZONES];
@@ -600,6 +604,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     S->total_sched = (long)(t_cursor / dt_s); // schedule ticks; wall ticks exceed it only while ramp-locked
     S->max_ticks = (cfgp->ramp_lock_band_c > 0.0f) ? 3 * S->total_sched + 1000 : S->total_sched;
     S->ra = cfgp->ramp_assist;
+    S->seed_ph = -1;
     memset(&g_tick_info, 0, sizeof(g_tick_info));
 
     // ---- plant and controllers ----
@@ -645,6 +650,13 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     return S;
 }
 
+// The schedule-end test, shared by the step loop and the schedule-editing calls (an edit at the end is refused, never a no-op).
+static bool session_at_end(const sfe_session_t *S)
+{
+    if (S->open_hold) return false;
+    return S->ra ? (S->sched_s >= (double)S->total_sched * (double)S->dt_s - 1e-6) : (S->sched_ticks >= S->total_sched);
+}
+
 // One tick. True while the run continues (a tick was executed); false once the schedule is finished or timed out.
 bool sfe_step(sfe_session_t *S)
 {
@@ -660,8 +672,10 @@ bool sfe_step(sfe_session_t *S)
     (void)dt_ms; (void)ambient_c;
     g_cur = &S->cfg;
     {
-        if (ra ? (S->sched_s >= (double)S->total_sched * (double)dt_s - 1e-6) : (S->sched_ticks >= S->total_sched)) { S->done = true; return false; }
-        if (S->t >= S->max_ticks) { S->timed_out = true; S->done = true; return false; }
+        if (session_at_end(S)) { S->done = true; return false; }
+        if (S->open_hold) { // no schedule end: the trace grows with the run (about 1.5x)
+            if ((size_t)S->t + 2 > S->tr_cap && !session_trace_grow(S, S->tr_cap + S->tr_cap / 2 + 1024)) { S->timed_out = true; S->done = true; return false; }
+        } else if (S->t >= S->max_ticks) { S->timed_out = true; S->done = true; return false; }
         const float tt = ra ? (float)S->sched_s : (float)S->sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
         const float wall_s = (float)(S->t + 1) * dt_s;
         int p = S->nph - 1;
@@ -697,6 +711,14 @@ bool sfe_step(sfe_session_t *S)
                         z->pid_state.integral -= S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
                         if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
                     }
+                }
+            }
+            if (S->seed_ph == p) { // sfe_hold_now(seed_u): every zone's output starts the hold at its seed (after the unwind above)
+                S->seed_ph = -1;
+                s_exec.target_c = P->target; s_exec.target_rate_c_per_s = 0.0f; s_exec.dwelling = true;
+                for (int i = 0; i < NZ; i++) {
+                    s_exec.zones[i].actual_c = S->last_reading[i];
+                    seed_bumpless_with_ff(&s_exec.zones[i], (uint8_t)i, S->seed_u[i]);
                 }
             }
             S->cur_phase = p;
@@ -999,60 +1021,112 @@ static float session_setpoint(const sfe_session_t *S, float tt)
     return (P->ramp && tt < P->t_end) ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
 }
 
-bool sfe_hold_now(sfe_session_t *S, float t_c)
+#define SFE_OPEN_HOLD_S 1.0e30f /* t_end of an open-ended hold */
+
+static long session_max_ticks_for(const sfe_session_t *S, long total)
 {
-    if (S == NULL || S->done) return false;
+    return (S->cfg.ramp_lock_band_c > 0.0f) ? 3 * total + 1000 : total;
+}
+
+// Makes the trace hold at least `ticks` + 2 samples (about 1.5x steps), before anything is committed.
+static bool session_trace_reserve(sfe_session_t *S, long ticks)
+{
+    const size_t want = (size_t)ticks + 2;
+    if (want <= S->tr_cap) return true;
+    const size_t grown = S->tr_cap + S->tr_cap / 2;
+    return session_trace_grow(S, want > grown ? want : grown);
+}
+
+// Rebuilds phases k >= from sequentially from t_cursor / sp; a ramp uses rate_c_per_hr (> 0) or, if 0, its own rate.
+static void session_rebuild(sfe_session_t *S, int from, float t_cursor, float sp, float rate_c_per_hr)
+{
+    for (int k = from; k < S->nph; k++) {
+        phase_t *Q = &S->ph[k];
+        if (Q->ramp) {
+            const float r = (rate_c_per_hr > 0.0f) ? rate_c_per_hr / 3600.0f : fabsf(Q->rate_c_per_s);
+            const float rate = (Q->target < sp) ? -r : r;
+            const float dur = (Q->target - sp) / rate;
+            Q->sp0 = sp; Q->rate_c_per_s = rate; Q->t_start = t_cursor; Q->t_end = t_cursor + (dur > 0.0f ? dur : 0.0f);
+            if (S->ra && rate_c_per_hr > 0.0f) s_exec.profile.segments[Q->seg].ramp_c_per_hr = rate_c_per_hr;
+        } else {
+            Q->t_start = t_cursor; Q->t_end = t_cursor + S->hold_len_ph[k];
+        }
+        t_cursor = Q->t_end;
+        sp = Q->target;
+    }
+    S->total_sched = (long)(t_cursor / S->dt_s);
+}
+
+bool sfe_hold_now(sfe_session_t *S, float t_c, float hold_s, const float *seed_u)
+{
+    if (S == NULL || S->done || session_at_end(S)) return false;
     const float tt = session_sched_time(S);
     const int p = session_phase_at(S, tt);
-    if (p + 2 > SFE_MAX_PHASES || p + 2 > (int)PROFILE_MAX_SEGMENTS) return false;
-    const float sched_end = S->ph[S->nph - 1].t_end;
+    if (p + 2 > (int)PROFILE_MAX_SEGMENTS) return false;
+    const bool open = !(hold_s > 0.0f);
+    long total = LONG_MAX / 4;
+    if (!open) {
+        total = (long)((tt + hold_s) / S->dt_s);
+        if (!session_trace_reserve(S, session_max_ticks_for(S, total))) return false; // grow first, then commit
+    }
     const float seg_target = isfinite(t_c) ? t_c : session_setpoint(S, tt);
     const int seg = S->ph[p].seg;
     // The current phase ends here (the next tick moves to the hold); everything after it is dropped.
     S->ph[p].t_end = tt;
-    S->ph[p + 1] = (phase_t){ .t_start = tt, .t_end = (sched_end > tt) ? sched_end : tt, .ramp = false, .rate_c_per_s = 0.0f,
+    S->ph[p + 1] = (phase_t){ .t_start = tt, .t_end = open ? SFE_OPEN_HOLD_S : tt + hold_s, .ramp = false, .rate_c_per_s = 0.0f,
                               .sp0 = seg_target, .target = seg_target, .seg = seg };
-    S->hold_len_ph[p + 1] = S->ph[p + 1].t_end - tt;
+    S->hold_len_ph[p + 1] = open ? SFE_OPEN_HOLD_S : hold_s;
     S->nph = p + 2;
+    S->open_hold = open;
+    S->total_sched = total;
+    { const long mt = open ? total : session_max_ticks_for(S, total); if (mt > S->max_ticks || open) S->max_ticks = mt; }
+    S->seed_ph = -1;
+    if (seed_u != NULL) { for (int i = 0; i < S->NZ; i++) S->seed_u[i] = seed_u[i]; S->seed_ph = p + 1; }
     if (S->ra) { // the executor's real segment table: the current segment becomes the hold at t_c
         s_exec.profile.segment_count = (uint8_t)(seg + 1);
         s_exec.profile.segments[seg].target_c = seg_target;
-        s_exec.profile.segments[seg].dwell_min = (uint32_t)((S->ph[p + 1].t_end - tt) / 60.0f + 0.5f);
+        s_exec.profile.segments[seg].dwell_min = open ? 1000000u : (uint32_t)(hold_s / 60.0f + 0.5f);
     }
+    return true;
+}
+
+bool sfe_end_hold(sfe_session_t *S)
+{
+    if (S == NULL || S->done || session_at_end(S)) return false;
+    const float tt = session_sched_time(S);
+    const int p = session_phase_at(S, tt);
+    if (S->ph[p].ramp) return false;
+    S->ph[p].t_end = tt;
+    S->hold_len_ph[p] = tt - S->ph[p].t_start;
+    S->open_hold = false;
+    session_rebuild(S, p + 1, tt, S->ph[p].target, 0.0f); // later phases follow at once, each ramp at its own rate
+    S->max_ticks = session_max_ticks_for(S, S->total_sched);
+    if (S->ra) s_exec.profile.segments[S->ph[p].seg].dwell_min = (uint32_t)((tt - S->ph[p].t_start) / 60.0f + 0.5f);
     return true;
 }
 
 bool sfe_set_rate(sfe_session_t *S, float rate_c_per_hr)
 {
-    if (S == NULL || S->done || !(rate_c_per_hr > 0.0f)) return false;
+    if (S == NULL || S->done || session_at_end(S) || !(rate_c_per_hr > 0.0f)) return false;
     const float tt = session_sched_time(S);
     const int p = session_phase_at(S, tt);
-    const float r = rate_c_per_hr / 3600.0f;
-    float t_cursor = tt, sp = session_setpoint(S, tt);
-    for (int k = p; k < S->nph; k++) {
-        phase_t *Q = &S->ph[k];
-        if (Q->ramp) {
-            const float rate = (Q->target < sp) ? -r : r;
-            const float dur = (Q->target - sp) / rate;
-            Q->sp0 = sp; Q->rate_c_per_s = rate; Q->t_start = t_cursor; Q->t_end = t_cursor + (dur > 0.0f ? dur : 0.0f);
-            t_cursor = Q->t_end;
-            sp = Q->target;
-            if (S->ra) s_exec.profile.segments[Q->seg].ramp_c_per_hr = rate_c_per_hr;
-        } else if (k == p) { // the current hold keeps its remaining length
-            t_cursor = Q->t_end;
-            sp = Q->target;
-        } else {
-            Q->t_start = t_cursor; Q->t_end = t_cursor + S->hold_len_ph[k];
-            t_cursor = Q->t_end;
-            sp = Q->target;
+    const float sp = session_setpoint(S, tt);
+    const bool in_ramp = S->ph[p].ramp;
+    if (!S->open_hold) {
+        // Schedule length at the new rate, computed first so the trace can grow before anything is committed.
+        float c = in_ramp ? tt : S->ph[p].t_end, spx = in_ramp ? sp : S->ph[p].target;
+        for (int k = in_ramp ? p : p + 1; k < S->nph; k++) {
+            const phase_t *Q = &S->ph[k];
+            if (Q->ramp) c += fabsf(Q->target - spx) / (rate_c_per_hr / 3600.0f);
+            else c += S->hold_len_ph[k];
+            spx = Q->target;
         }
+        if (!session_trace_reserve(S, session_max_ticks_for(S, (long)(c / S->dt_s)))) return false;
     }
-    S->total_sched = (long)(t_cursor / S->dt_s);
-    const long mt = (S->cfg.ramp_lock_band_c > 0.0f) ? 3 * S->total_sched + 1000 : S->total_sched;
-    if (mt > S->max_ticks) {
-        if (!session_trace_grow(S, (size_t)mt + 2)) return false;
-        S->max_ticks = mt;
-    } else S->max_ticks = mt;
+    if (in_ramp) session_rebuild(S, p, tt, sp, rate_c_per_hr);                                       // restarts from the present setpoint
+    else session_rebuild(S, p + 1, S->ph[p].t_end, S->ph[p].target, rate_c_per_hr);                   // the current hold keeps its end
+    if (S->open_hold) S->total_sched = LONG_MAX / 4;
+    else { const long mt = session_max_ticks_for(S, S->total_sched); if (mt > S->max_ticks) S->max_ticks = mt; }
     return true;
 }
 
