@@ -1847,6 +1847,9 @@ void executor_task_entry(void *arg)
              *   is judged the CORRECT case for guard 1 to eventually catch
              *   and escalate, not silently swallow: that zone is genuinely
              *   not being heated adequately, whatever the reason.
+             *   (Owner 2026-12-15, guard 1 rule (d): a load-capped zone that
+             *   still climbs >= 0.2 C/min on neighbour heat, with its duty
+             *   >= 0.95 over the whole guard window, is now relieved too.)
              *
              *   AUTHORITY/INTERLOCK BLOCK (relay_authority_zone_blocked(),
              *   surfaced here as z->heat_blocked): reported as ZERO whenever

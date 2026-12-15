@@ -122,6 +122,7 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_elapsed_s = 0.0f;
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
+    state->progress_window_min_duty = 0.0f;
     state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
     state->g2_elapsed_s = 0.0f;
     state->g2_start_c = 0.0f;
@@ -277,9 +278,16 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
+            state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
             state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
+            {
+                float d_now = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
+                if (d_now < state->progress_window_min_duty) {
+                    state->progress_window_min_duty = d_now;
+                }
+            }
             if (in->measurement_c < state->progress_window_min_c) {
                 state->progress_window_min_c = in->measurement_c;
             }
@@ -472,10 +480,11 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * inclusive-boundary bug when the actual numbers were
                          * never equal -- see the bench trip this was found from. */
                         /* Owner 2026-12-15 rule (d): saturated and still climbing >= 0.2 C/min is a
-                         * healthy slow climb. Only suppresses this window's trip (the window slides
+                         * healthy slow climb; the duty condition is the MINIMUM commanded duty seen over the
+                         * whole window (progress_window_min_duty, NaN counts as 0). Only suppresses this window's trip (the window slides
                          * as usual, so the timer restarts each window); never clears a latch. NaN
                          * duty/rate fails every compare = no relief. */
-                        bool g1_relief = in->commanded_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                        bool g1_relief = state->progress_window_min_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
                                          (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
                         if (delta < expected && !g1_relief && !in->progress_rise_check_relaxed && !in->finish_short &&
                             !in->g1_defer) {
@@ -510,6 +519,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->progress_window_start_c = in->measurement_c;
                     state->progress_window_start_lead_c = lead_c;
                     state->progress_window_elapsed_s = 0.0f;
+                    state->progress_window_min_duty = isfinite(in->commanded_duty) ? in->commanded_duty : 0.0f;
                 }
             }
         }

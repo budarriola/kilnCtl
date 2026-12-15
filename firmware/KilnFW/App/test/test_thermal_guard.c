@@ -1784,19 +1784,23 @@ void run_test_thermal_guard(void)
     /* Owner 2026-12-15 rule (d): guard 1 relief while duty >= 0.95 AND window climb >= 0.2 C/min.
      * Two-tick construction as the boundary test: 300 s window, exact-in-float numbers. */
     {
-        const float duty[]  = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f};
-        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, 0.5f, 3.0f}; /* NaN duty/rate never arm or relieve: not reachable as a trip in one tick */
-        const bool  trips[] = {false, false, true,  true,  true, true, false};
-        for (int k = 0; k < 7; k++) {
+        /* duty0 = duty on the window-opening tick, duty = duty on the closing tick; relief needs the MINIMUM over
+         * the window >= 0.95 (a window mostly at 0.6 that ends at 1.0 trips, case 7). */
+        const float duty0[] = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f, 0.6f};
+        const float duty[]  = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, 0.5f, 3.0f, 1.0f};
+        const bool  trips[] = {false, false, true,  true,  true, true, false, true};
+        for (int k = 0; k < 8; k++) {
             thermal_guard_state_t s;
             thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f};
             thermal_guard_reset(&s);
             thermal_guard_input_t in = base_input();
             in.setpoint_c = 500.0f;
             in.measurement_c = 20.0f;
-            in.commanded_duty = duty[k];
+            in.commanded_duty = duty0[k];
             in.dt_s = 1.0f;
             (void)thermal_guard_tick(&s, &cfg, &in);
+            in.commanded_duty = duty[k];
             in.dt_s = 300.0f;
             in.measurement_c = 20.0f + rise[k];
             bool tripped = thermal_guard_tick(&s, &cfg, &in);

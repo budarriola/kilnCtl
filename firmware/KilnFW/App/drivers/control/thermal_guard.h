@@ -414,6 +414,7 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
+    float progress_window_min_duty; /* G1 relief (2026-12-15): minimum commanded duty over the current guard-1 window; NaN counts as 0 */
     /* Guard 2 second check (owner 2026-12-14): a first failing 120 s window arms
      * this; it trips only if the NEXT 120 s (own start reading, evaluated even
      * outside the arrival band) also falls faster than the threshold. Cleared
