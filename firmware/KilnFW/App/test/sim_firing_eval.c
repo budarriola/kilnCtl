@@ -872,12 +872,12 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                     /* profile_executor.c stretch cap (owner 2026-12-14): never faster than the commanded ramp; heating only: the setpoint stays
                      * 2 C inside guard 4's lock-widened limit of the slowest lagging zone, never below the current setpoint. */
                     const float dirn = (P->rate_c_per_s >= 0.0f) ? 1.0f : -1.0f;
-                    float cap = INFINITY, minr = INFINITY;
-                    for (int i = 0; i < NZ; i++) if (lagging & (1u << i)) {
-                        float c = ramp_assist_stretch_gap_cap_c(last_reading[i], 0.0f, band);
-                        if (c < cap) cap = c;
-                        if (last_reading[i] < minr) minr = last_reading[i];
+                    float minr = INFINITY, cfg0[SFE_MAX_ZONES] = {0}, bnd[SFE_MAX_ZONES], off0[SFE_MAX_ZONES] = {0};
+                    for (int i = 0; i < NZ; i++) {
+                        bnd[i] = band;
+                        if ((lagging & (1u << i)) && last_reading[i] < minr) minr = last_reading[i];
                     }
+                    const float cap = ramp_assist_stretch_cap_c(lagging, (uint8_t)((1u << NZ) - 1u), (uint8_t)NZ, last_reading, cfg0, bnd, off0);
                     const float nt = ramp_assist_stretch_target_c(sp, dirn, r, fabsf(P->rate_c_per_s), dt_s, cap);
                     ra_srate = fabsf(nt - sp) / dt_s; /* effective advance (clamped, capped) */
                     out->stretch_adv_c += fabsf(nt - sp);
@@ -909,7 +909,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
 
         if (ra) {
             // advance the schedule clock: commanded rate when the lock is clear and no arrival wait, the stretch rate while stretched
-            // (profile_executor.c: new_target = target + stretch_rate dt; no clamp to the commanded rate), frozen otherwise.
+            // (ra_srate is the effective advance: clamped to the commanded rate and gap-capped, as profile_executor.c), frozen otherwise.
             locked_prev = !ra_advance && in_ramp;
             stretched_prev = ra_stretched;
             stretch_rate_prev = ra_stretched ? ra_srate : 0.0f;

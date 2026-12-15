@@ -234,6 +234,22 @@ def check_accumulate_helper(prod_text: str, mirror_text: str):
     return None
 
 
+STRETCH_TARGET_RE = re.compile(r"float ramp_assist_stretch_target_c\([^)]*\)\s*\{(.*?)\n\}", re.DOTALL)
+
+
+def check_stretch_target_copy(real_text: str, mirror_text: str):
+    """The mirror's stand-in for ramp_assist_stretch_target_c() must have the real function's body."""
+    bodies = []
+    for label, text in (("profile_executor_ramp_assist.c", real_text), ("mirror", mirror_text)):
+        matches = STRETCH_TARGET_RE.findall(text)
+        if len(matches) != 1:
+            return f"{label}: ramp_assist_stretch_target_c() not found exactly once ({len(matches)})"
+        bodies.append(re.sub(r"\s+", " ", strip_comments(matches[0])).strip())
+    if bodies[0] != bodies[1]:
+        return ("ramp_assist_stretch_target_c() copy differs.\n    real:   " f"{bodies[0]}\n    mirror: {bodies[1]}")
+    return None
+
+
 def main() -> int:
     repo_root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[4]
 
@@ -274,6 +290,18 @@ def main() -> int:
     if helper_err:
         print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (exec_elapsed_accumulate)")
         print(f"  {helper_err}")
+        return 1
+
+    try:
+        real_ra_text = resolve_driver_file(repo_root, "profile_executor_ramp_assist.c").read_text(encoding="utf-8")
+    except DriverFileError as exc:
+        print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (setup)")
+        print(f"  profile_executor_ramp_assist.c not found: {exc}")
+        return 1
+    copy_err = check_stretch_target_copy(real_ra_text, mirror_text)
+    if copy_err:
+        print("RAMP-STEPPING GATE MIRROR DRIFT CHECK: FAILED (ramp_assist_stretch_target_c)")
+        print(f"  {copy_err}")
         return 1
 
     prod_lines = normalize_prod(prod_fragment)

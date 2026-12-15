@@ -131,16 +131,21 @@ static void exec_elapsed_accumulate(uint32_t *seconds, uint16_t *rem_ms, float d
  * scope -- see this file's header comment. Advances segment_elapsed_s and
  * steps target_c toward seg_target_c, but ONLY when lock_ok OR
  * stretched_this_tick (production's own disjunct); the rate used is
- * stretch_rate_c_per_s (converted to C/hr) while stretched_this_tick,
- * ramp_c_per_hr otherwise -- bit-identical to before sec 7.2 whenever
- * stretched_this_tick is false. */
-/* Stand-in for profile_executor_ramp_assist.c's rule of the same name (that file is not linked into this executable; it is covered by
- * test_sim_firing_eval.c and test_profile_executor_prestart.c). Every test here passes stretched_this_tick=false. */
+ * the stretched advance (ramp_assist_stretch_target_c, clamped to the commanded
+ * rate and gap-capped; the rate reported is the advance actually made) while
+ * stretched_this_tick, ramp_c_per_hr otherwise -- bit-identical to before
+ * sec 7.2 whenever stretched_this_tick is false. No test in this file runs a
+ * stretched tick (the stretch rule is covered by test_sim_firing_eval.c), and
+ * the stand-in below is bound to the real rule by
+ * ramp_stepping_gate_mirror_drift_check.py. */
+/* Stand-in for profile_executor_ramp_assist.c's rule of the same name (that file is not linked into this executable). */
 float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s, float commanded_c_per_s, float dt_s, float cap_c)
 {
     float rate = (stretch_rate_c_per_s < commanded_c_per_s) ? stretch_rate_c_per_s : commanded_c_per_s;
     float nt = target_c + direction * rate * dt_s;
-    if (direction > 0.0f && nt > cap_c) nt = (cap_c > target_c) ? cap_c : target_c;
+    if (direction > 0.0f && nt > cap_c) {
+        nt = (cap_c > target_c) ? cap_c : target_c;
+    }
     return nt;
 }
 static const float stretch_cap_c = INFINITY; /* no lagging-zone gap model in this mirror */
@@ -157,7 +162,7 @@ static void step_schedule(float *target_c, uint32_t *segment_elapsed_s, uint16_t
     float rate_c_per_hr = ramp_c_per_hr;
     if (stretched_this_tick) {
         new_target = ramp_assist_stretch_target_c(*target_c, direction, stretch_rate_c_per_s, ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
-        rate_c_per_hr = fminf(stretch_rate_c_per_s * 3600.0f, ramp_c_per_hr);
+        rate_c_per_hr = fabsf(new_target - *target_c) * 3600.0f / dt_s;
     } else {
         new_target = *target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
     }

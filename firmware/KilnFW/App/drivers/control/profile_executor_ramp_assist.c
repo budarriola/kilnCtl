@@ -110,9 +110,26 @@ float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c,
     return (extend && ext > base) ? ext : base;
 }
 
-float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c)
+/* actual + guard 4's lock-widened limit - 2 C. Guard 4 reads raw_c, and profile_executor_guard_drift_band_c adds the offset (actual - raw)
+ * only up to 30 C, so an offset above 30 C makes the real gap in guard 4's frame exceed the limit by (off - 30): subtract it, and the
+ * "a stretch never causes a guard-4 trip" bound holds for every offset (the 2 C margin is kept). NaN or negative offset counts 0. */
+float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c, float offset_c)
 {
-    return actual_c + ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, true) - 2.0f;
+    float off = (offset_c > 0.0f) ? offset_c : 0.0f;
+    float excess = (off > 30.0f) ? (off - 30.0f) : 0.0f;
+    return actual_c + ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, true) - 2.0f - excess;
+}
+
+float ramp_assist_stretch_cap_c(uint8_t lagging_mask, uint8_t valid_mask, uint8_t nzones, const float *actual_c,
+                                const float *configured_drift_c, const float *lock_band_c, const float *offset_c)
+{
+    float cap = INFINITY;
+    for (uint8_t zi = 0; zi < nzones; zi++) {
+        if ((lagging_mask & (1u << zi)) == 0 || (valid_mask & (1u << zi)) == 0) continue;
+        float c = ramp_assist_stretch_gap_cap_c(actual_c[zi], configured_drift_c[zi], lock_band_c[zi], offset_c[zi]);
+        if (c < cap) cap = c;
+    }
+    return cap;
 }
 
 float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s,

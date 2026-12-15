@@ -61,13 +61,13 @@ static double ab_gauss(unsigned seed, int zone, int k)
     return s - 6.0;
 }
 /* Fidelity switches (info env toggles so before/after tables come from one executable; the defaults are the firmware's behaviour):
- *   g_ra   KILN_SIM_AB_RA=0|1      ramp_assist (auto-stretch + arrival-gated hold; real profile_executor_ramp_assist.c). DEFAULT 0 = freeze-only (+ the unconditional dwell
- *                                  lock): with 1 a kiln that cannot follow its ramp trips guard 4 (DRIFT) in every arm (firmware stretch is unclamped; separate firmware
- *                                  package), which saturates the guard rule. RA=1 tables are info; only the pinned known-gap line in the canary watches it.
+ *   g_ra   KILN_SIM_AB_RA=0|1      ramp_assist (auto-stretch + arrival-gated hold; real profile_executor_ramp_assist.c). DEFAULT 1 = the firmware default (the S4 gate
+ *                                  runs here since the stretch cap, 2026-12-14). RA=0 = freeze-only (+ the unconditional dwell lock), a reported ungated line in
+ *                                  check_sim_autotune_ab.ps1. Before the cap, RA=1 tripped guard 4 (DRIFT) in every arm and saturated the guard rule.
  *   g_g4   KILN_SIM_AB_G4=old|real guard-4 band: real = profile_executor_guard_drift_band_c's rule keyed on the executor's lock state (default),
  *                                  old = the S4 first cut (30 C while the zone reads over 20 C below its setpoint)
  *   g_sens KILN_SIM_AB_SENS=N      sensor delay as an N-pole lag chain (0 = the pure transport delay of the existing notes, default) */
-static bool g_dwell = true, g_ra = false, g_g4_real = true, g_g4_off = false; /* g_g4_off: guard 4 disabled (only the slow-climb wiring check sets it, to see guard 1 past a DRIFT trip) */
+static bool g_dwell = true, g_ra = true, g_g4_real = true, g_g4_off = false; /* g_g4_off: guard 4 disabled (only the slow-climb wiring check sets it, to see guard 1 past a DRIFT trip) */
 static int g_sens_stages = 0;
 static double g_r2rate = 0.0; /* KILN_SIM_AB_R2RATE=<C/h>: second ramp rate (0 = the plan's 300 C/h); lowers it where the kiln is power-limited at the top (info) */
 static int g_abl_mask = 0; static double g_pid_range = 25.0, g_range_rule = 2.0, g_peak_cfg = 1000.0; static double g_kp_mult = 1.0, g_ti_mult = 1.0, g_okp_mult = 1.0, g_oti_mult = 1.0;
@@ -1018,7 +1018,7 @@ static void check_guard_canary(void)
     {
         int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0, nfired = 0, ptrips = 0;
         /* "healthy" = a kiln that can follow its profile: the second ramp runs at 100 C/h here. At the plan's 300 C/h this control kiln is power-limited above
-         * ~750 C (ORACLE duty 1.0); with ramp_assist on that makes the stretch outrun the zone and guard 4 trips (counted below as info, see the audit doc). */
+         * ~750 C (ORACLE duty 1.0); at 300 C/h the stretch used to outrun the zone into guard 4 (fixed by the stretch cap, checked below). */
         const double r2_saved = g_r2rate;
         g_r2rate = 100.0;
         for (int sd = 1; sd <= nseed_c; sd++) {
@@ -1065,9 +1065,14 @@ static void check_guard_canary(void)
     sim_kiln_cfg_t fd = fp;
     fd.zone[0].plant.heater_power_w = 0.0f; /* a dead element */
     g_peak_cfg = 800.0;
-    TEST_CHECK(fire(&fd, z, 800.0, 1, false, &dead), "dead-element firing runs");
-    printf("AB canary: dead element -> %d trips, reason %d zone %d at %.0f s: %s\n", dead.guard_trips, dead.guard_reason, dead.guard_zone, dead.guard_t_s, dead.guard_detail);
-    TEST_CHECK(dead.guard_trips > 0 && dead.guard_reason == (int)THERMAL_GUARD_TRIP_HEATING_FAILED, "a dead element trips guard 1 (heating failed) in the real thermal_guard.c");
+    const bool ra_dead_saved = g_ra;
+    for (int ra = 0; ra <= 1; ra++) {   /* the gate runs RA=1; ramp_assist's slow_climb_ok / finish-short relief must not hide a dead element */
+        g_ra = (ra != 0);
+        TEST_CHECK(fire(&fd, z, 800.0, 1, false, &dead), "dead-element firing runs");
+        printf("AB canary: dead element, ramp_assist %s -> %d trips, reason %d zone %d at %.0f s: %s\n", ra ? "ON" : "OFF", dead.guard_trips, dead.guard_reason, dead.guard_zone, dead.guard_t_s, dead.guard_detail);
+        TEST_CHECK(dead.guard_trips > 0 && dead.guard_reason == (int)THERMAL_GUARD_TRIP_HEATING_FAILED, ra ? "a dead element trips guard 1 (heating failed) with ramp_assist ON (the gate's setting)" : "a dead element trips guard 1 (heating failed) in the real thermal_guard.c");
+    }
+    g_ra = ra_dead_saved;
 }
 
 

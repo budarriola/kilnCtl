@@ -1,6 +1,7 @@
 # checkcache: ok
 # check_sim_autotune_ab.ps1 -- S4 of docs/AUTOTUNE_ALL_ZONES_PLAN.md (sec 7.4): the A/B decision gate, fixed 5-scenario subset (the coupled asymmetric preset plus its uncoupled twin: the negative-control pair).
 #
+# The gate runs ramp_assist ON (RA=1, the firmware default; since the 2026-12-14 stretch cap). RA=0 (freeze-only) is run too and only reported.
 # Builds sim_autotune_ab.c (own object dir, /O2) and runs KILN_SIM_AB_SET=check (big_uncoupled = negative control,
 # big_uneven_power70 = asymmetric coupled, size_3h_3z_pwr0p7 = size sweep, hold_0p86 = hold-limited), 5 seeds.
 #   * the executable's own instrument checks must pass (real thermal_guard canary, matched Ku, coupled vs uncoupled twins, synthetic gate rows);
@@ -64,6 +65,17 @@ try {
         if ($KeepCsv -and (Test-Path $csv)) { Copy-Item -LiteralPath $csv -Destination $KeepCsv -Force }
         $run | Where-Object { $_ -match '^(AB_VERDICT|sim_autotune_ab:|FAIL|AB canary|AB Ku)' } | ForEach-Object { Write-Host $_ }
         if ($runExit -ne 0) { $run | Where-Object { $_ -match 'FAIL' } | ForEach-Object { Write-Host $_ }; Write-Host "FAIL: sim_autotune_ab instrument checks exited $runExit."; exit 1 }
+    }
+    if (-not $VerdictCsv) {
+        # RA=0 (freeze-only) is a reported, ungated line: the gate itself runs RA=1, the firmware default (stretch cap, 2026-12-14).
+        $csv0 = Join-Path $env:TEMP ("check_sim_autotune_ab_ra0_" + [guid]::NewGuid().ToString("N") + ".csv")
+        $env:KILN_SIM_AB_SET = "check"; $env:KILN_SIM_AB_SEEDS = "5"; $env:KILN_SIM_AB_CSV = $csv0; $env:KILN_SIM_AB_RA = "0"
+        $null = & $exe 2>&1
+        Remove-Item Env:KILN_SIM_AB_SET, Env:KILN_SIM_AB_SEEDS, Env:KILN_SIM_AB_CSV, Env:KILN_SIM_AB_RA
+        if (Test-Path $csv0) {
+            & $exe --verdict $csv0 2>&1 | Where-Object { $_ -match '^AB_VERDICT' } | ForEach-Object { Write-Host "RA=0 (reported, not gated): $_" }
+            Remove-Item -Force -ErrorAction SilentlyContinue $csv0
+        } else { Write-Host "RA=0 (reported, not gated): no CSV produced" }
     }
     $ver = & $exe --verdict $csv 2>&1
     $verExit = $LASTEXITCODE

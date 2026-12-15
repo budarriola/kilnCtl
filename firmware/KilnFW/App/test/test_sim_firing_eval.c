@@ -509,12 +509,14 @@ static void test_ramp_assist(void)
 
 // ---- stretch cap (owner 2026-12-14): never faster than commanded, gap kept inside guard 4's limit, and it still advances ----
 static float g_cap_max_rate;
+static int g_cap_zero_ticks;
 static void cap_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
                          const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
 {
     (void)ctx; (void)t_s; (void)sp; (void)rd; (void)duty; (void)relay;
     const sfe_tick_info_t *ti = sfe_tick_info();
     if (ti->stretched && ti->stretch_rate_c_per_s > g_cap_max_rate) g_cap_max_rate = ti->stretch_rate_c_per_s;
+    if (ti->stretched && ti->stretch_rate_c_per_s == 0.0f) g_cap_zero_ticks++;
 }
 static void test_stretch_cap(void)
 {
@@ -525,8 +527,25 @@ static void test_stretch_cap(void)
     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 500.04f), 500.04f, 1e-4f, "heating: the target is held at the gap cap");
     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 500.0f, 1e-4f, "heating: a cap below the target never moves it back");
     TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, -1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 499.9f, 1e-4f, "cooling: the cap does not apply");
-    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f), 928.0f, 1e-4f, "gap cap = actual + (lock band + 5) - 2 = actual + 28");
-    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 40.0f, 25.0f), 938.0f, 1e-4f, "a wider configured guard-4 band raises the cap");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, 0.0f), 928.0f, 1e-4f, "gap cap = actual + (lock band + 5) - 2 = actual + 28");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 40.0f, 25.0f, 0.0f), 938.0f, 1e-4f, "a wider configured guard-4 band raises the cap");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, 30.0f), 928.0f, 1e-4f, "an offset up to 30 C is already in guard 4's band: no change");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, 40.0f), 918.0f, 1e-4f, "an offset of 40 C (guard 4 adds at most 30) lowers the cap by the 10 C excess");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, -5.0f), 928.0f, 1e-4f, "a negative offset counts 0");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f, NAN), 928.0f, 1e-4f, "a NaN offset counts 0");
+    {   /* ramp_assist_stretch_cap_c: the min over lagging zones with a valid reading (the executor's and the sim's one loop) */
+        const float act[3] = {900.0f, 800.0f, 700.0f}, cfg0[3] = {0, 0, 0}, bnd[3] = {25, 25, 25}, off[3] = {0, 0, 0};
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x7, 0x7, 3, act, cfg0, bnd, off), 728.0f, 1e-4f, "cap = the lowest lagging zone (the last one here)");
+        const float act2[3] = {700.0f, 800.0f, 900.0f};
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x7, 0x7, 3, act2, cfg0, bnd, off), 728.0f, 1e-4f, "cap = the lowest lagging zone (the first one here)");
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x6, 0x7, 3, act2, cfg0, bnd, off), 828.0f, 1e-4f, "a zone that is not lagging does not set the cap");
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x7, 0x6, 3, act2, cfg0, bnd, off), 828.0f, 1e-4f, "a zone without a valid reading does not set the cap");
+        TEST_CHECK(isinf(ramp_assist_stretch_cap_c(0x1, 0x6, 3, act2, cfg0, bnd, off)), "no lagging zone with a valid reading: no cap (INFINITY)");
+        const float off40[3] = {0, 40.0f, 0};
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x7, 0x7, 3, act2, cfg0, bnd, off40), 728.0f, 1e-4f, "per-zone offset 40 on the second zone: 800 + 28 - 10 = 818 against 728, min stays 728");
+        const float act3[3] = {800.0f, 800.0f, 800.0f}, off41[3] = {0, 0, 40.0f};
+        TEST_CHECK_NEAR(ramp_assist_stretch_cap_c(0x7, 0x7, 3, act3, cfg0, bnd, off41), 818.0f, 1e-4f, "the zone with offset 40 sets the cap: 800 + 28 - 10");
+    }
 
     sfe_cfg_t cfg;
     onenode_cfg(&cfg, 1100.0f, 600.0f);
@@ -536,6 +555,7 @@ static void test_stretch_cap(void)
     cfg.ramp_assist = true;
     cfg.trace = cap_trace_cb;
     g_cap_max_rate = 0.0f;
+    g_cap_zero_ticks = 0;
     sfe_result_t r;
     TEST_CHECK(sfe_run(&cfg, &r), "power-limited stretch run");
     printf("  stretch %.0f s, advance %.1f C, max gap %.2f C, max stretch rate %.1f C/h, reached_peak %d, timed_out %d\n", r.stretch_s, r.stretch_adv_c, r.stretch_max_gap_c,
@@ -543,6 +563,17 @@ static void test_stretch_cap(void)
     TEST_CHECK(r.stretch_s > 0.0f, "the kiln lags and the stretch engages");
     TEST_CHECK(r.stretch_adv_c > 1.0f, "the stretch advances the target (it is not a freeze)");
     TEST_CHECK(r.stretch_max_gap_c <= 28.0f + 0.05f, "the setpoint-to-slowest-zone gap during a stretch stays within guard 4's limit - 2 C");
+    {   /* a kiln that stalls short of the target: the gap reaches the cap, the target holds, and the reported target rate is 0 on those ticks */
+        sfe_cfg_t st = cfg;
+        st.zone[0].pid.kp = cfg.zone[0].pid.kp;
+        st.plant.zone[0].plant.heater_power_w = 2300.0f; /* equilibrium 940 C, target 1100 C */
+        g_cap_zero_ticks = 0;
+        sfe_result_t r2;
+        TEST_CHECK(sfe_run(&st, &r2), "stalling-kiln stretch run");
+        printf("  stalling kiln: stretch %.0f s, advance %.1f C, max gap %.2f C, capped zero-rate ticks %d\n", r2.stretch_s, r2.stretch_adv_c, r2.stretch_max_gap_c, g_cap_zero_ticks);
+        TEST_CHECK(g_cap_zero_ticks > 0, "a capped stretch tick (zero advance) reports a target rate of 0 (feedforward and guard 1 see the real rise)");
+        TEST_CHECK(r2.stretch_max_gap_c <= 28.0f + 0.05f, "the stalling kiln's stretch gap stays within guard 4's limit - 2 C too");
+    }
     TEST_CHECK(g_cap_max_rate * 3600.0f <= 300.5f /* float noise of (new - old) at 1000 C */, "the stretch rate never exceeds the commanded ramp rate");
 }
 

@@ -1075,12 +1075,18 @@ void executor_task_entry(void *arg)
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
         /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
-        float stretch_cap_c = INFINITY;
-        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-            if ((lagging & (1u << zi)) == 0 || !sensor_ok[zi]) continue;
-            float cap_zi = ramp_assist_stretch_gap_cap_c(s_exec.zones[zi].actual_c, s_exec.zones[zi].guard_cfg.drift_hysteresis_c,
-                                                         EXEC_RAMP_LOCK_BAND_C(zi));
-            if (cap_zi < stretch_cap_c) stretch_cap_c = cap_zi;
+        float stretch_cap_c;
+        {
+            float cap_actual[MAX31856_CHANNEL_COUNT], cap_cfg[MAX31856_CHANNEL_COUNT], cap_band[MAX31856_CHANNEL_COUNT], cap_off[MAX31856_CHANNEL_COUNT];
+            uint8_t cap_valid = 0;
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                cap_actual[zi] = s_exec.zones[zi].actual_c;
+                cap_cfg[zi] = s_exec.zones[zi].guard_cfg.drift_hysteresis_c;
+                cap_band[zi] = EXEC_RAMP_LOCK_BAND_C(zi);
+                cap_off[zi] = s_exec.zones[zi].actual_c - raw_c[zi]; /* guard 4 reads raw_c (NaN counts 0 in the helper) */
+                if (sensor_ok[zi]) cap_valid |= (uint8_t)(1u << zi);
+            }
+            stretch_cap_c = ramp_assist_stretch_cap_c(lagging, cap_valid, MAX31856_CHANNEL_COUNT, cap_actual, cap_cfg, cap_band, cap_off);
         }
 
         /* Read once per tick, reused below by both the segment-stepping
@@ -1236,7 +1242,8 @@ void executor_task_entry(void *arg)
                         /* never faster than commanded; heating: gap-capped (see ramp_assist_stretch_target_c) */
                         new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
                                                                   seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
-                        rate_c_per_hr = fminf(stretch_rate_c_per_s * 3600.0f, seg->ramp_c_per_hr);
+                        /* the advance actually made, so feedforward and guard 1 see the real rise (a capped tick is 0) */
+                        rate_c_per_hr = fabsf(new_target - s_exec.target_c) * 3600.0f / dt_s;
                     } else {
                         new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
                     }

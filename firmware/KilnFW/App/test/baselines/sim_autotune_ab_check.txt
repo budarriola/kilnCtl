@@ -1,5 +1,5 @@
 # check_sim_autotune_ab.ps1 baseline: M1 vs ORACLE verdict per scenario of the fixed 5-scenario subset (KILN_SIM_AB_SET=check, 5 seeds, no CT).
-# Re-validated 2026-12-14 after the fidelity round: the gate runs with ramp_assist OFF (RA=1 saturates guard 4 at 300 C/h), dwell lock on, executor-derived guard inputs, 100 C/h healthy canary; a scenario whose ORACLE trips a guard on > 50% of seeds is INVALID (the check FAILs). All five scenarios still PASS at 5 seeds, so the floor is unchanged.
+# Re-validated 2026-12-14 after the fidelity round: the gate runs with ramp_assist ON (RA=1, the firmware default, since the 2026-12-14 stretch cap; RA=0 is reported only), dwell lock on, executor-derived guard inputs, 100 C/h healthy canary; a scenario whose ORACLE trips a guard on > 50% of seeds is INVALID (the check FAILs). All five scenarios still PASS at 5 seeds, so the floor is unchanged.
 # PASS lines are a floor (a PASS that turns FAIL fails the check). A FAIL line would be a known gap; a FAIL that turns PASS is reported, never a failure.
 big_uncoupled PASS
 big_uneven_power70 PASS

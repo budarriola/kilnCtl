@@ -1253,7 +1253,10 @@ float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_b
 float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c, bool extend);
 /* Stretch gap cap (owner 2026-12-14): actual_c + guard 4's lock-widened limit - 2 C. A heating stretch never
  * advances the target past this; the executor floors it at the current target. */
-float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c);
+float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c, float offset_c);
+/* Min of the per-zone gap caps over the zones in lagging_mask AND valid_mask (INFINITY when none). offset_c[z] = actual - raw. */
+float ramp_assist_stretch_cap_c(uint8_t lagging_mask, uint8_t valid_mask, uint8_t nzones, const float *actual_c,
+                                const float *configured_drift_c, const float *lock_band_c, const float *offset_c);
 /* The target after one stretched tick: advances at min(stretch rate, commanded rate); a heating stretch (direction > 0)
  * is also held at cap_c but never below target_c (INFINITY = no lagging zone with a reading). Cooling is uncapped. */
 float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s,
