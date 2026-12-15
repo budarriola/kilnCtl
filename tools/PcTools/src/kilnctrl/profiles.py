@@ -120,6 +120,8 @@ class ProfilesClient:
         self, profile_id: int, name: str, zone_mask: int, segments: "list[ProfileSegment]",
         timeout: float = DEFAULT_REPLY_TIMEOUT_S,
     ) -> ProfileSaveResult:
+        # Profile v5 (WP5c): the raw UART SAVE wire format carries no per-zone trims (nor on/off rules); it is a
+        # segment-only save. Use profile_edit_http_client.post_profile for a save that must keep or clear trims.
         return self._query(
             PROFILES_CMD_SAVE, devices.profiles_save(profile_id, name, zone_mask, segments), timeout
         )  # type: ignore[return-value]

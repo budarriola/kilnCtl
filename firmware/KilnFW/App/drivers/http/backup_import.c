@@ -65,6 +65,7 @@
 #include "ota_http.h" /* ota_http_check_interlocks() -- see backup_http.h's header comment */
 #include "ota_http_internal.h" /* RS-02: ota_http_refusal_drain() */
 #include "persist_scratch.h" /* persist_scratch_alloc() -- pass-1 validation scratch */
+#include "profile_trims_json.h"
 #include "profiles_http.h"
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- see the system_mode_gate check below */
 #include "system_mode_gate.h" /* SYS_ACTION_WRITE_ZONES_CONFIG -- owner decision Q2, 2026-09-25 */
@@ -1492,6 +1493,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             return false;
         }
         c->p.segment_count = seg_i;
+        if (!profile_trims_json_parse(pe, &c->p, err_msg, err_cap)) { /* v5 trims; absent = none (WP5c) */
+            return false;
+        }
 
         /* on_off_rules (absent key = zero rules, today's behavior). Same fields/ranges as
          * profiles_export_http.c's importer; profiles_http_save() validates targets later. */
@@ -4536,6 +4540,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
             seg_i++;
         }
         p->segment_count = seg_i;
+        if (!profile_trims_json_parse(pe, p, err_msg, err_cap)) {
+            goto done;
+        }
         uint8_t rule_i = 0;
         for (const char *re = backup_json_arr_first(backup_json_obj_find(pe, "on_off_rules")); re;
              re = backup_json_arr_next(re)) {

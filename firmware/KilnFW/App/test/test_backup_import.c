@@ -8795,6 +8795,66 @@ static void test_export_import_roundtrips_relay_io_segments_and_onoff_rules(void
                "old backup: ZONE_RAMP, zero rules");
 }
 
+// Profile v5 per-zone trims (WP5c): the backup profiles section carries them both ways; an old (v4) backup
+// imports with zero trims and no trim segment; an out-of-range trim is refused in pass 1 (nothing written).
+static void test_export_import_roundtrips_profile_trims(void)
+{
+    TEST_SECTION("backup export->import: profile v5 trims round-trip; v4 backup imports with zero trims");
+    reset_stub_state();
+    TEST_CHECK(zones_config_set_pid(0, 5.0f, 0.6f, 0.02f), "seed zone 0");
+
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "Trims", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x07;
+    p.segment_count = 1;
+    p.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    p.segments[0].target_c = 1200.0f;
+    p.segments[0].ramp_c_per_hr = 100.0f;
+    p.segments[0].dwell_min = 5;
+    p.zone_trim_c[0] = 0.0f;
+    p.zone_trim_c[1] = 6.5f;
+    p.zone_trim_c[2] = -3.0f;
+    p.trim_seg = 0;
+    test_stub_profiles_set(0, &p);
+
+    TEST_CHECK(run_export() == ESP_OK, "export ok");
+    char *first = strdup(s_export_body);
+    TEST_CHECK(first != NULL, "copy export");
+    TEST_CHECK(strstr(first, "\"trim1\":6.5") != NULL && strstr(first, "\"trim_seg\":0") != NULL, "trims emitted");
+
+    g_profile_save_calls = 0;
+    memset(&g_last_saved_profile, 0, sizeof(g_last_saved_profile));
+    char err[256];
+    bool ok = test_backup_import_apply(first, err, sizeof(err));
+    if (!ok) printf("    refusal: %s\n", err);
+    TEST_CHECK(ok && g_profile_save_calls == 1, "import accepts it and commits the profile");
+    TEST_CHECK(g_last_saved_profile.zone_trim_c[0] == 0.0f && g_last_saved_profile.zone_trim_c[1] == 6.5f &&
+                   g_last_saved_profile.zone_trim_c[2] == -3.0f && g_last_saved_profile.trim_seg == 0,
+               "trims and trim_seg restored");
+    test_stub_profiles_set(0, &g_last_saved_profile);
+    TEST_CHECK(run_export() == ESP_OK && strcmp(first, s_export_body) == 0, "re-export is byte-identical");
+    free(first);
+
+    const char *old_body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Old\",\"zone_mask\":1,"
+        "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
+    g_profile_save_calls = 0;
+    memset(&g_last_saved_profile, 0x5A, sizeof(g_last_saved_profile)); /* poison: must be overwritten, not kept */
+    ok = test_backup_import_apply(old_body, err, sizeof(err));
+    TEST_CHECK(ok && g_profile_save_calls == 1, "v4 backup (no trim keys) imports");
+    TEST_CHECK(g_last_saved_profile.zone_trim_c[0] == 0.0f && g_last_saved_profile.zone_trim_c[1] == 0.0f &&
+                   g_last_saved_profile.zone_trim_c[2] == 0.0f && g_last_saved_profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "v4 backup: zero trims, trim_seg none");
+
+    const char *bad_body =
+        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Bad\",\"zone_mask\":1,"
+        "\"trim1\":99,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
+    g_profile_save_calls = 0;
+    ok = test_backup_import_apply(bad_body, err, sizeof(err));
+    TEST_CHECK(!ok && g_profile_save_calls == 0 && strstr(err, "trim1") != NULL, "out-of-range trim refused, nothing saved");
+}
+
 static char s_bi_body[3072];
 
 /* A one-profile backup: segment 0 a ZONE_RAMP, segment 1 `seg1`; `rules` is the on_off_rules array body. */
@@ -9635,6 +9695,7 @@ void run_test_backup_import(void)
 
     test_export_emits_expected_keys_and_values_for_a_known_config();
     test_export_import_roundtrips_relay_io_segments_and_onoff_rules();
+    test_export_import_roundtrips_profile_trims();
     test_backup_export_kiln_config_package_present();
     test_kiln_configs_absent_key_is_a_no_op();
     test_kiln_configs_present_empty_merge_is_a_no_op();

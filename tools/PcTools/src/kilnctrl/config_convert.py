@@ -261,10 +261,13 @@ def detect_kind(doc: dict) -> str:
 # check_config_convert_mirror.py, this module's own mirror-drift check.
 # ---------------------------------------------------------------------------
 
-PROFILE_VERSION = 4  # profiles_http.c PROFILE_VERSION
+PROFILE_VERSION = 5  # profiles_http.c PROFILE_VERSION
 PROFILE_NAME_MAX_LEN = 15  # profiles_types.h PROFILE_NAME_MAX_LEN
 PROFILE_MAX_SEGMENTS = 12  # profiles_types.h PROFILE_MAX_SEGMENTS
 PROFILE_MAX_ON_OFF_RULES = 8  # profiles_types.h PROFILE_MAX_ON_OFF_RULES
+PROFILE_TRIM_ZONES = 3  # profiles_types.h PROFILE_TRIM_ZONES (THERMO_CHANNEL_COUNT)
+PROFILE_TRIM_SEG_NONE = 0xFF  # profiles_types.h PROFILE_TRIM_SEG_NONE
+PROFILE_V4 = 4  # last version without trims
 
 _NAME_LEN = PROFILE_NAME_MAX_LEN + 1  # + NUL
 _HEADER_FMT = "<B3x" + f"{_NAME_LEN}s" + "BB2x"  # version, name, zone_mask, segment_count
@@ -279,11 +282,17 @@ _PERSISTED_V4_FMT = (
     _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES + "I"
 )
 
+_PERSISTED_V5_FMT = (
+    _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES
+    + "3fB3x" + "I"  # zone_trim_c[3], trim_seg (+ pad to 4), crc32
+)
+
 _EXPECTED_LEN = {
     1: struct.calcsize(_PERSISTED_V1_FMT),
     2: struct.calcsize(_PERSISTED_V2_FMT),
     3: struct.calcsize(_PERSISTED_V3_FMT),
-    PROFILE_VERSION: struct.calcsize(_PERSISTED_V4_FMT),
+    PROFILE_V4: struct.calcsize(_PERSISTED_V4_FMT),
+    PROFILE_VERSION: struct.calcsize(_PERSISTED_V5_FMT),
 }
 
 _DEFAULT_SEGMENT = {
@@ -352,8 +361,11 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
     elif version == 3:
         fmt = _PERSISTED_V3_FMT
         seg_fields = 8
-    else:
+    elif version == PROFILE_V4:
         fmt = _PERSISTED_V4_FMT
+        seg_fields = 8
+    else:
+        fmt = _PERSISTED_V5_FMT
         seg_fields = 8
 
     vals = list(struct.unpack(fmt, blob))
@@ -387,7 +399,7 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
     segments = segments[:segment_count]
 
     on_off_rules = []
-    if version == PROFILE_VERSION:
+    if version >= PROFILE_V4:
         on_off_rule_count = vals[i]; i += 1
         for _ in range(PROFILE_MAX_ON_OFF_RULES):
             (segment_index, zone_index, enable, phase_mask, direction_mask, temp_source,
@@ -402,11 +414,19 @@ def decode_profile_blob(blob: bytes) -> "tuple[int, dict]":
             })
         on_off_rules = on_off_rules[:on_off_rule_count]
 
+    zone_trim_c = [0.0] * PROFILE_TRIM_ZONES
+    trim_seg = PROFILE_TRIM_SEG_NONE
+    if version == PROFILE_VERSION:
+        zone_trim_c = list(vals[i:i + PROFILE_TRIM_ZONES]); i += PROFILE_TRIM_ZONES
+        trim_seg = vals[i]; i += 1
+
     profile = {
         "name": name,
         "zone_mask": zone_mask,
         "segments": segments,
         "on_off_rules": on_off_rules,
+        "zone_trim_c": zone_trim_c,
+        "trim_seg": trim_seg,
     }
     return version, profile
 
@@ -436,10 +456,10 @@ def _encode_v3(profile: dict) -> bytes:
     return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
 
 
-def _encode_v4(profile: dict) -> bytes:
+def _encode_rules_body(profile: dict, version: int) -> bytes:
     segs = (profile["segments"] + [_DEFAULT_SEGMENT] * PROFILE_MAX_SEGMENTS)[:PROFILE_MAX_SEGMENTS]
     rules = (profile["on_off_rules"] + [_DEFAULT_RULE] * PROFILE_MAX_ON_OFF_RULES)[:PROFILE_MAX_ON_OFF_RULES]
-    body = struct.pack("<B3x", PROFILE_VERSION)
+    body = struct.pack("<B3x", version)
     body += struct.pack(f"<{_NAME_LEN}sBB2x", _encode_name(profile["name"]), profile["zone_mask"],
                          len(profile["segments"]))
     for s in segs:
@@ -454,6 +474,18 @@ def _encode_v4(profile: dict) -> bytes:
             r["direction_mask"], r["temp_source"], r["temp_ref_zone"], r["temp_cmp"],
             r["temp_threshold_c"], r["time_start_s"], r["time_stop_s"], r["invert"],
         )
+    return body
+
+
+def _encode_v4(profile: dict) -> bytes:
+    body = _encode_rules_body(profile, PROFILE_V4)
+    return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
+
+
+def _encode_v5(profile: dict) -> bytes:
+    body = _encode_rules_body(profile, PROFILE_VERSION)
+    trims = list(profile.get("zone_trim_c", [0.0] * PROFILE_TRIM_ZONES))
+    body += struct.pack("<3fB3x", *trims, profile.get("trim_seg", PROFILE_TRIM_SEG_NONE))
     return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
 
 
@@ -483,11 +515,19 @@ def convert_profile_blob(blob: bytes, target_version: int) -> "tuple[bytes, Conv
             report.add("segments", "seg_kind/io_target/io_state/io_blocking/io_leave_on_at_end", "defaulted",
                         "source predates relay/IO segments (PROFILE_VERSION 2->3); every segment defaults to "
                         "PROFILE_SEG_KIND_ZONE_RAMP with IO fields cleared, exactly firmware's own migration")
-        if source_version < PROFILE_VERSION <= target_version:
+        if source_version < PROFILE_V4 <= target_version:
             report.add("on_off_rules", "on_off_rule_count/on_off_rules", "defaulted",
                         "source predates on/off rules (PROFILE_VERSION 3->4); on_off_rule_count=0, "
                         "reproducing today's behavior exactly (no rule for any segment/zone)")
-        if target_version < PROFILE_VERSION <= source_version and profile["on_off_rules"]:
+        if source_version < PROFILE_VERSION <= target_version:
+            report.add("zone_trim_c", "zone_trim_c/trim_seg", "defaulted",
+                        "source predates per-zone peak trims (PROFILE_VERSION 4->5); every trim 0 and "
+                        "trim_seg 0xFF, reproducing today's behavior exactly")
+        if target_version < PROFILE_VERSION <= source_version and any(profile["zone_trim_c"]):
+            report.add("zone_trim_c", "zone_trim_c/trim_seg", "dropped",
+                        f"non-zero per-zone trims {profile['zone_trim_c']} cannot be expressed in "
+                        f"PROFILE_VERSION {target_version}'s layout; target has no trim fields at all")
+        if target_version < PROFILE_V4 <= source_version and profile["on_off_rules"]:
             report.add("on_off_rules", "on_off_rule_count/on_off_rules", "dropped",
                         f"{len(profile['on_off_rules'])} rule(s) cannot be expressed in PROFILE_VERSION "
                         f"{target_version}'s layout; target has no on/off-rule mechanism at all")
@@ -502,8 +542,10 @@ def convert_profile_blob(blob: bytes, target_version: int) -> "tuple[bytes, Conv
         out = _encode_v1_or_v2(profile, target_version)
     elif target_version == 3:
         out = _encode_v3(profile)
-    else:
+    elif target_version == PROFILE_V4:
         out = _encode_v4(profile)
+    else:
+        out = _encode_v5(profile)
     return out, report
 
 

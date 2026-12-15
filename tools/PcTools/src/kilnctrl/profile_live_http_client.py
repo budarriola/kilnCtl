@@ -224,7 +224,7 @@ def _gen_path(path: str, generation: Optional[int]) -> str:
 
 
 def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: float = PROFILE_LIVE_HTTP_TIMEOUT_S,
-              generation: Optional[int] = None) -> dict:
+              generation: Optional[int] = None, clear_trims: bool = False) -> dict:
     """POST /api/profile/live -- saves `segments` (a list of dicts, each
     shaped like one element of get_live_content()'s "segments" list) into the
     working slot. `kind` defaults to 0 (zone ramp/dwell) when omitted.
@@ -245,6 +245,11 @@ def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: flo
     returns target_c/ramp_c_per_hr/dwell_min/io_leave_on_at_end, while the
     firmware form-field convention (and this function's own historical
     kwarg style) is target/ramp/dwell/io_leave_on.
+
+    Profile v5 trims (docs/WITNESS_CONE_PLAN.md sec 4.8): per-zone peak trims
+    are not segment keys and are never sent here; a POST without them keeps
+    the stored trims on the board. ``clear_trims=True`` sends ``clear_trims=1``
+    and zeroes them. Trims read back in get_live_content()'s JSON unchanged.
 
     Raises ProfileLiveHttpError(status=400) on a bound/parse violation (the
     board's message names the offending segment/value/limit), or
@@ -293,6 +298,8 @@ def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: flo
             fields[f"seg{i}_io_blocking"] = str(seg["io_blocking"])
         if "io_leave_on" in seg or "io_leave_on_at_end" in seg:
             fields[f"seg{i}_io_leave_on"] = str(seg.get("io_leave_on", seg.get("io_leave_on_at_end")))
+    if clear_trims:
+        fields["clear_trims"] = "1"
     return _post_form(host, _gen_path("/api/profile/live", generation), fields, timeout)
 
 

@@ -470,6 +470,41 @@ static void test_import_fenced_during_restore(void)
     s_test_restore_in_flight = false;
 }
 
+// Profile v5 trims (WP5c): a v5 export body carries the trims into the candidate; an old body (MAKE_BODY, no trim
+// keys) gives zero trims and trim_seg none; an out-of-range trim is a 400. The emit macro and the parser are the
+// same ones the export handler and the backup use, so format -> parse is the round trip.
+static void test_v5_trims_import_and_old_body_defaults(void)
+{
+    reset_state();
+    char body[512];
+    profile_t src;
+    memset(&src, 0, sizeof(src));
+    src.zone_trim_c[1] = 6.5f;
+    src.zone_trim_c[2] = -3.0f;
+    src.trim_seg = 0;
+    snprintf(body, sizeof(body),
+             "{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":7," PROFILE_TRIMS_JSON_FMT
+             ",\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}",
+             PROFILE_TRIMS_JSON_ARGS(&src));
+    TEST_CHECK(run_import(body) == ESP_OK && s_save_called, "v5 export imports");
+    TEST_CHECK(s_last_saved.zone_trim_c[0] == 0.0f && s_last_saved.zone_trim_c[1] == 6.5f &&
+                   s_last_saved.zone_trim_c[2] == -3.0f && s_last_saved.trim_seg == 0,
+               "trims and trim_seg reach the candidate");
+
+    reset_state();
+    memset(&s_last_saved, 0x5A, sizeof(s_last_saved));
+    TEST_CHECK(run_import(MAKE_BODY("30")) == ESP_OK && s_save_called, "v4 export imports");
+    TEST_CHECK(s_last_saved.zone_trim_c[0] == 0.0f && s_last_saved.zone_trim_c[1] == 0.0f &&
+                   s_last_saved.zone_trim_c[2] == 0.0f && s_last_saved.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "v4 export: zero trims, trim_seg none");
+
+    reset_state();
+    TEST_CHECK(run_import("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":1,\"trim2\":26,"
+                          "\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}") == ESP_OK,
+               "handler replies");
+    TEST_CHECK(!s_save_called && s_response_status == 400, "trim past 25 C refused with 400, nothing saved");
+}
+
 int main(void)
 {
     TEST_SECTION("profile_export_import");
@@ -486,6 +521,7 @@ int main(void)
     test_new_export_with_rules_key_round_trips_every_field();
     test_out_of_range_temp_c_is_not_stored_unbounded();
     test_busy_save_refusal_is_409();
+    test_v5_trims_import_and_old_body_defaults();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures > 0 ? 1 : 0;

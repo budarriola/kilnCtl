@@ -30,6 +30,7 @@
 #include "esp_log.h"
 
 #include "MAX31856.h"
+#include "profile_trims_json.h"
 #include "profiles_http.h"
 #include "web_encoding.h"
 #include "update_settings.h" /* WP9: the persisted update repo, top-level "update_repo" */
@@ -371,8 +372,8 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
         }
         char *name_escaped = ps->name_escaped;
         json_escape(p->name, name_escaped, PROFILE_NAME_MAX_LEN * 2 + 1);
-        backup_stream_printf(&s, "%s{\"id\":%u,\"name\":\"%s\",\"zone_mask\":%u,\"segments\":[",
-                            first_profile ? "" : ",", id, name_escaped, p->zone_mask);
+        backup_stream_printf(&s, "%s{\"id\":%u,\"name\":\"%s\",\"zone_mask\":%u," PROFILE_TRIMS_JSON_FMT ",\"segments\":[",
+                            first_profile ? "" : ",", id, name_escaped, p->zone_mask, PROFILE_TRIMS_JSON_ARGS(p));
         first_profile = false;
         for (uint8_t i = 0; i < p->segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
             const profile_segment_t *seg = &p->segments[i];

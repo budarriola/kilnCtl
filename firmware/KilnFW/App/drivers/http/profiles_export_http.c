@@ -20,6 +20,7 @@
 #include "profiles_http.h"
 #include "profiles_http_internal.h" // PROFILE_TARGET_C_MIN/MAX, PROFILE_ON_OFF_RULE_JSON_MAX,
                                      // profiles_http_json_escape() -- Opus review of 5dd23944, finding 3
+#include "profile_trims_json.h"
 #include "backup_json.h" // shared hand-rolled JSON reader (see that header's own
                           // comment on why this codebase has no cJSON dependency)
 #include "wifi_provision_http.h"
@@ -70,7 +71,7 @@ static esp_err_t export_get_handler(httpd_req_t *req)
      * handler returns a clean 500 ("profile too large to export"); it never
      * silently truncates the response. */
     const size_t cap =
-        256 + (size_t)PROFILE_MAX_SEGMENTS * 192 + (size_t)PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX;
+        384 + (size_t)PROFILE_MAX_SEGMENTS * 192 + (size_t)PROFILE_MAX_ON_OFF_RULES * PROFILE_ON_OFF_RULE_JSON_MAX;
     char *json = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) {
         ESP_LOGE(TAG, "GET /api/profile/export: malloc(%u) failed", (unsigned)cap);
@@ -104,8 +105,9 @@ static esp_err_t export_get_handler(httpd_req_t *req)
      * importer (see import_post_handler() below) does not look for one --
      * see this pass's compatibility note there for exactly what each
      * direction does. */
-    APPEND("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"%s\",\"zone_mask\":%u,\"segments\":[",
-           name_escaped, p.zone_mask);
+    APPEND("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"%s\",\"zone_mask\":%u,"
+           PROFILE_TRIMS_JSON_FMT ",\"segments\":[",
+           name_escaped, p.zone_mask, PROFILE_TRIMS_JSON_ARGS(&p));
     for (uint8_t i = 0; i < p.segment_count; i++) {
         const profile_segment_t *s = &p.segments[i];
         APPEND("%s{\"seg_kind\":%u,\"target_c\":%.2f,\"ramp_c_per_hr\":%.2f,\"dwell_min\":%lu,"
@@ -237,6 +239,13 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         FAIL("missing or out-of-range \\\"zone_mask\\\"");
     }
     candidate.zone_mask = (uint8_t)dmask;
+    {
+        /* v5 trims (WP5c); absent keys (a v4 export) = zero trims, trim_seg none. */
+        char terr[48];
+        if (!profile_trims_json_parse(body, &candidate, terr, sizeof(terr))) {
+            FAIL(terr);
+        }
+    }
 
     const char *segs_arr = backup_json_obj_find(body, "segments");
     uint8_t seg_i = 0;

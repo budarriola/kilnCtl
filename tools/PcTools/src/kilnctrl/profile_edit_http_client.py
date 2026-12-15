@@ -115,6 +115,7 @@ def build_post_fields(
     zone_mask: int,
     segments: "list[ProfileSegment]",
     on_off_rules: "Optional[list[OnOffRule]]" = None,
+    clear_trims: bool = False,
 ) -> "list[tuple[str, str]]":
     """Builds the ``rule%u_*``/``seg%u_*`` form-field list
     ``profiles_parse_profile_fields()`` expects. ``profile_id`` targets an
@@ -125,6 +126,11 @@ def build_post_fields(
     PROFILE_MAX_ON_OFF_RULES (8) is refused by the firmware (validate_
     on_off_rules()), not checked here -- this module does not duplicate
     firmware-side range validation, same convention as zones_http_client.py.
+
+    Profile v5 per-zone peak trims (docs/WITNESS_CONE_PLAN.md sec 4.8/9.2): trims are never created here (only the
+    witness apply sets them). A save that carries no trim field keeps the stored profile's trims on the board, so a
+    read-modify-write cannot drop or invent them; ``clear_trims=True`` sends ``clear_trims=1`` and zeroes them
+    (the plan's "Clear trims" action). The default sends nothing.
     """
     fields: "list[tuple[str, str]]" = [
         ("id", str(profile_id)),
@@ -148,6 +154,8 @@ def build_post_fields(
         fields.append((f"rule{i}_time_start_s", str(rule.time_start_s)))
         fields.append((f"rule{i}_time_stop_s", str(rule.time_stop_s)))
         fields.append((f"rule{i}_invert", "1" if rule.invert else "0"))
+    if clear_trims:
+        fields.append(("clear_trims", "1"))
     return fields
 
 
@@ -159,6 +167,7 @@ def post_profile(
     segments: "list[ProfileSegment]",
     on_off_rules: "Optional[list[OnOffRule]]" = None,
     timeout: float = PROFILE_EDIT_HTTP_TIMEOUT_S,
+    clear_trims: bool = False,
 ) -> dict:
     """POST /api/profile (application/x-www-form-urlencoded), ADMIN tier.
     Returns the parsed ``{"ok":true,"id":N,"warnings":[...]}`` body on
@@ -166,7 +175,7 @@ def post_profile(
     non-2xx response, or a response body that is not the JSON this handler
     always sends (never partial/plain-text on this route, unlike
     POST /api/zones)."""
-    fields = build_post_fields(profile_id, name, zone_mask, segments, on_off_rules)
+    fields = build_post_fields(profile_id, name, zone_mask, segments, on_off_rules, clear_trims)
     data = urllib.parse.urlencode(fields).encode("ascii")
     req = urllib.request.Request(
         _url(host, "/api/profile"),

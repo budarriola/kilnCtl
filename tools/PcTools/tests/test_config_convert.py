@@ -238,6 +238,56 @@ def test_backward_conversion_drops_on_off_rules_and_reports_it():
     assert decoded["on_off_rules"] == []
 
 
+def _v5_profile(trims, seg=1):
+    return {
+        "name": "TrimTest", "zone_mask": 7,
+        "segments": [{"target_c": 100.0, "ramp_c_per_hr": 10.0, "dwell_min": 5, "seg_kind": 0,
+                      "io_target": 0, "io_state": 0, "io_blocking": 0, "io_leave_on_at_end": 0}],
+        "on_off_rules": [], "zone_trim_c": trims, "trim_seg": seg,
+    }
+
+
+def test_v5_blob_length_matches_firmware_448():
+    """sizeof(profile_persisted_v5_t): 4 + 440 (profile_t 424 + 3 floats + trim_seg + pad) + 4 crc."""
+    assert cc.PROFILE_VERSION == 5
+    assert len(cc._encode_v5(_v5_profile([0.0, 0.0, 0.0], 0xFF))) == 448
+
+
+def test_v5_trims_round_trip():
+    blob = cc._encode_v5(_v5_profile([0.0, 6.5, -3.0], 0))
+    version, profile = cc.decode_profile_blob(blob)
+    assert version == 5
+    assert profile["zone_trim_c"] == [0.0, 6.5, -3.0]
+    assert profile["trim_seg"] == 0
+    out, report = cc.convert_profile_blob(blob, 5)
+    assert out == blob and report.lossy is False
+
+
+def test_v4_blob_upgrades_with_zero_trims_and_none_segment():
+    v4 = cc._encode_v4({**_v5_profile([0.0] * 3), "on_off_rules": []})
+    out, report = cc.convert_profile_blob(v4, 5)
+    version, profile = cc.decode_profile_blob(out)
+    assert version == 5
+    assert profile["zone_trim_c"] == [0.0, 0.0, 0.0]
+    assert profile["trim_seg"] == 0xFF
+    assert report.lossy is False
+
+
+def test_v5_to_v4_drops_nonzero_trims_and_reports_it():
+    blob = cc._encode_v5(_v5_profile([0.0, 6.0, 0.0], 0))
+    out, report = cc.convert_profile_blob(blob, 4)
+    assert report.lossy is True
+    assert any(o.action == "dropped" and "trim" in o.detail for o in report.outcomes)
+    version, profile = cc.decode_profile_blob(out)
+    assert version == 4 and profile["zone_trim_c"] == [0.0, 0.0, 0.0]
+
+
+def test_v5_to_v4_zero_trims_not_lossy():
+    blob = cc._encode_v5(_v5_profile([0.0, 0.0, 0.0], 0xFF))
+    _, report = cc.convert_profile_blob(blob, 4)
+    assert report.lossy is False
+
+
 def test_unknown_target_version_refuses():
     blob = _pack_v1()
     with pytest.raises(cc.ConfigConvertError, match="not a known PROFILE_VERSION"):
