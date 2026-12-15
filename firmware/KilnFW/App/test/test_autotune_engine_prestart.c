@@ -7181,6 +7181,26 @@ static void test_probe_gain_converged_fires_before_the_full_probe_budget(void)
                                                     "path");
 }
 
+// E3a MED-1: the probe fit divides by the duty the probe really ran at (the floored one, not the 0.15 constant).
+static void test_probe_gain_converged_fits_at_the_floored_duty(void)
+{
+    TEST_SECTION("E3a: probe_gain_converged_locked() fits K with s_at.step_duty (the floored probe duty), not 0.15");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    const float baseline_c = 30.6f, k_gain = 41.0f;
+    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
+    const float duty = autotune_probe_duty_for_cfg(&c);
+    TEST_CHECK(duty > AUTOTUNE_ENGINE_PROBE_DUTY * 1.2f, "sanity: the floored duty is well above 0.15");
+    s_at.step_duty = duty;
+    s_at.zone_baseline_c[0] = baseline_c;
+    s_at.zone_baseline_valid[0] = true;
+    write_synthetic_fopdt_trace_for_zone(0, baseline_c, k_gain, 270.0f, 20.0f, duty, 60);
+    s_at.step_duty = duty;
+    s_at.trace_count = 60;
+    (void)probe_gain_converged_locked();
+    TEST_CHECK_NEAR(s_at.probe_last_k_c_per_duty, k_gain, 0.1f * k_gain, "fitted K is the trace's K (a 0.15 divisor reads 1.39x high)");
+}
+
 // Genuinely never-converging case: successive re-fits of a trace that keeps
 // changing SHAPE (not just noise) never agree within AUTOTUNE_PROBE_GAIN_
 // STABLE_FRAC for AUTOTUNE_PROBE_GAIN_STABLE_DWELL samples running -- proves
@@ -8167,6 +8187,7 @@ void run_test_autotune_engine_prestart(void)
     test_guard1_latch_requires_onset_not_just_rise();
     test_element_death_after_proven_aborts_the_run();
     test_element_death_drop_counter_resets_on_recovery();
+    test_probe_gain_converged_fits_at_the_floored_duty();
     test_element_death_sustained_drop_trips_at_exactly_need_ticks();
     test_run_to_target_refuses_unrenderable_probe_duty();
     test_element_small_dip_after_proven_does_not_abort();
