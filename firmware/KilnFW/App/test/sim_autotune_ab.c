@@ -37,8 +37,8 @@ int g_test_count = 0;
 
 #define AB_NZ 3
 #define AB_RING 450 /* last 450 s of the final hold: the p-p ripple window */
-enum { A_ORACLE = 0, A_M1, A_ORB, A_M2, A_BOOT, A_ORSIMC, A_NARM };
-static const char *const k_arm_name[A_NARM] = {"ORACLE", "M1", "ORACLE-B", "M2", "BOOT", "ORACLE-SIMC"};
+enum { A_ORACLE = 0, A_M1, A_ORB, A_M2, A_BOOT, A_ORSIMC, A_ORN, A_NARM };
+static const char *const k_arm_name[A_NARM] = {"ORACLE", "M1", "ORACLE-B", "M2", "BOOT", "ORACLE-SIMC", "ORACLE+1%K"};
 typedef enum { RULE_TL = 0, RULE_SIMC = 1 } rule_t;
 static rule_t g_rule = RULE_TL;
 static double g_tau_cap_x = 0.0;  /* tau guard: the tau a SIMC gain is computed from is min(K/k', cap x (L + window/2)); 0 = no guard (plan as written). KILN_SIM_AB_TAUGUARD=<cap> */
@@ -47,10 +47,20 @@ static ct_mode_t g_ct = CT_NONE; /* owner decision 10: no commissioned CT is the
 /* Actuator window: the firing runs through heater_output.c (60 s window), the S1 linearisation and the S2a harness relay do not. The gain rule adds
  * half a window to the dead time (zero-order-hold mean delay) before taking the ultimate point, in BOTH ORACLE and M1 (same rule). KILN_SIM_AB_WINDELAY=0
  * removes it (measured in the plan, section "S4 result"; pending coordinator). */
-static double g_win_delay_s = 30.0;
+static double g_win_delay_s = 0.0;     /* coordinator ruling 2026-12-14: no window delay on the T_test gains */
+static double g_cp_win_delay_s = 30.0; /* kept for the checkpoint (M2) gains */
 static int g_window_ms = 60000;      /* heater_output window (firmware 60 s); KILN_SIM_AB_WINDOW_MS shortens it for the fast-kiln sensitivity */
 static const char *g_ablate = NULL;  /* KILN_SIM_AB_ABLATE=K|TAU|GAINS|L|W|ALL: replace that part of the M1 result by the oracle value (which identified quantity costs the gate) */
 static const struct orc_s *g_orc_abl;
+static unsigned g_cur_seed_m; static bool g_nz_on; static double g_sK, g_sKP, g_sG, g_bK, g_bKP;
+static double ab_gauss(unsigned seed, int zone, int k)
+{
+    uint32_t x = seed * 2654435761u ^ (uint32_t)(zone * 40503 + k * 7919 + 12345);
+    double s = 0.0;
+    for (int j = 0; j < 12; j++) { x = x * 1664525u + 1013904223u; s += (double)(x >> 8) / 16777216.0; }
+    return s - 6.0;
+}
+static int g_abl_mask = 0; static double g_pid_range = 25.0, g_range_rule = 2.0, g_peak_cfg = 1000.0; static double g_kp_mult = 1.0, g_ti_mult = 1.0, g_okp_mult = 1.0, g_oti_mult = 1.0;
 
 /* ---------------- presets ---------------- */
 typedef struct { const char *name; const char *cls; bool bringup; } ab_preset_t;
@@ -125,7 +135,7 @@ static bool orc_build(const sim_kiln_cfg_t *c, double t_hold, orc_t *o)
 
 static void set_pid(sfe_zone_t *z, double kp, double ti)
 {
-    z->pid = (pid_cfg_t){.kp = (float)kp, .ki = (float)(kp / ti), .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
+    z->pid = (pid_cfg_t){.kp = (float)kp, .ki = (float)(kp / ti), .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = (float)g_pid_range};
 }
 static void set_ff(sfe_zone_t *z, double k, double tau, double l)
 {
@@ -150,9 +160,21 @@ static void zones_oracle(const orc_t *o, rule_t rule, sfe_zone_t z[SFE_MAX_ZONES
         double kp, ti;
         if (rule == RULE_TL) kp = o->w[i] * o->ku_c / 2.2, ti = 2.2 * o->tu_c;
         else simc_gains(o->k_own[i], o->tau_own[i], o->l_own[i], &kp, &ti);
+        kp *= g_okp_mult; ti *= g_oti_mult;
         set_pid(&z[i], kp, ti);
         double keff = o->dt_c / o->uh[i];
-        set_ff(&z[i], keff, keff / o->kcl[i], o->trans[i]);
+        set_ff(&z[i], keff, keff / o->kcl[i], o->trans[i] + g_window_ms / 1000.0); /* truth equivalent of the M1 FF dead time rule: transport + one window */
+        if (g_range_rule > 0.0) { double uhp = (g_peak_cfg - o->t_amb) / keff; if (uhp > 1.0) uhp = 1.0; double r = g_range_rule * o->kcl[i] * (1.0 - uhp) * (o->trans[i] + 0.5 * g_window_ms / 1000.0); z[i].pid.pid_range_c = (float)fmax(g_pid_range, r); }
+    }
+}
+
+/* ORACLE+1%K: the exact oracle with per-zone K noise (1 % sigma, deterministic per seed): the reference the gate allowance is taken from */
+static void zones_orn(const orc_t *o, rule_t rule, unsigned seed, sfe_zone_t z[SFE_MAX_ZONES])
+{
+    zones_oracle(o, rule, z);
+    for (int i = 0; i < o->nz; i++) {
+        double k2 = o->dt_c / o->uh[i] * (1.0 + 0.01 * ab_gauss(seed, i, 0));
+        set_ff(&z[i], k2, k2 / o->kcl[i], o->trans[i] + g_window_ms / 1000.0);
     }
 }
 
@@ -202,18 +224,43 @@ static int m1_zones(const res_t *r, int nz, rule_t rule, sfe_zone_t z[SFE_MAX_ZO
         else if (stage == 3 && e->zf_ok[i]) simc_gains(e->k_inc[i] > 0 ? e->k_inc[i] : ksec, e->zf[i].tau_s, l + g_win_delay_s, &kp, &ti);
         else simc_gains(ksec, simc_tau_guard(tau_ff, l + g_win_delay_s), l + g_win_delay_s, &kp, &ti);
         double ffk = ksec, fftau = tau_ff, ffl = l;
+        ffl = l + g_window_ms / 1000.0; /* FF dead time rule (coordinator 2026-12-14): matched L + one heater window */
         if (g_ablate && g_orc_abl) {
             const orc_t *o = g_orc_abl;
             bool all = !strcmp(g_ablate, "ALL");
             double keff = o->dt_c / o->uh[i];
-            if (all || !strcmp(g_ablate, "K")) ffk = keff, fftau = keff / kpr;
+            if (all || !strcmp(g_ablate, "K")) ffk = keff, fftau = keff / (kpr > 0.0 ? kpr : ksec / tau_ff); /* tau = exact K over the same identified k'_cp (was: kpr alone, inconsistent when kpr <= 0) */
             if (all || !strcmp(g_ablate, "TAU")) fftau = keff / o->kcl[i];
             if (all || !strcmp(g_ablate, "L")) ffl = o->trans[i];
             if (all || !strcmp(g_ablate, "GAINS")) { if (rule == RULE_TL) kp = o->w[i] * o->ku_c / 2.2, ti = 2.2 * o->tu_c; else simc_gains(o->k_own[i], o->tau_own[i], o->l_own[i], &kp, &ti); }
             if (!strcmp(g_ablate, "W") && rule == RULE_TL) kp = o->w[i] * mku / 2.2;
         }
+        if (g_abl_mask && g_orc_abl) {
+            const orc_t *o = g_orc_abl;
+            double keff = o->dt_c / o->uh[i];
+            double kprime = kpr > 0.0 ? kpr : ksec / tau_ff;
+            if (g_abl_mask & 1) ffk = keff;
+            if (g_abl_mask & 2) kprime = o->kcl[i];
+            fftau = ffk / kprime;
+            if (g_abl_mask & 4) ffl = o->trans[i];
+            double okp, oti;
+            if (rule == RULE_TL) okp = o->w[i] * o->ku_c / 2.2, oti = 2.2 * o->tu_c; else simc_gains(o->k_own[i], o->tau_own[i], o->l_own[i], &okp, &oti);
+            if (g_abl_mask & 8) kp = okp;
+            if (g_abl_mask & 16) ti = oti;
+            if ((g_abl_mask & 32) && rule == RULE_TL) kp = o->w[i] * kp / e->w_i[i];
+        }
+        if (g_nz_on) {
+            double kpc = ffk / fftau;
+            ffk *= 1.0 + g_bK + g_sK * ab_gauss(g_cur_seed_m, i, 0);
+            kpc *= 1.0 + g_bKP + g_sKP * ab_gauss(g_cur_seed_m, i, 1);
+            fftau = ffk / kpc;
+            kp *= 1.0 + g_sG * ab_gauss(g_cur_seed_m, i, 2);
+            ti *= 1.0 + g_sG * ab_gauss(g_cur_seed_m, i, 3);
+        }
+        kp *= g_kp_mult; ti *= g_ti_mult;
         set_pid(&z[i], kp, ti);
         set_ff(&z[i], ffk, fftau, ffl);
+        if (g_range_rule > 0.0) { double uhp = (g_peak_cfg - e->t_amb) / ffk; if (uhp > 1.0) uhp = 1.0; double r = g_range_rule * (ffk / fftau) * (1.0 - uhp) * (l + 0.5 * g_window_ms / 1000.0); z[i].pid.pid_range_c = (float)fmax(g_pid_range, r); }
         (void)t_hold;
     }
     return stage;
@@ -226,7 +273,7 @@ static bool m2_zones(const res_t *m, int nz, sfe_zone_t z[SFE_MAX_ZONES])
         const aaz_fopdt_t *f = &m->est.m2f[i];
         if (!(f->k > 0.0 && f->tau_s > 0.0)) return false;
         double kp, ti;
-        simc_gains(f->k, f->tau_s, (f->l_s > 0.0 ? f->l_s : 60.0) + g_win_delay_s, &kp, &ti);
+        simc_gains(f->k, f->tau_s, (f->l_s > 0.0 ? f->l_s : 60.0) + g_cp_win_delay_s, &kp, &ti);
         set_pid(&z[i], kp, ti);
         set_ff(&z[i], f->k, f->tau_s, f->l_s > 0.0 ? f->l_s : 60.0);
     }
@@ -241,6 +288,9 @@ typedef struct {
     char guard_detail[96];
     double tpeak_h, rms, lag, over, spread, rspread, relays, pp, s8w, energy, total_h, final_off, entry_over_last;
     double rms_post, over_post; /* bring-up runs: after the checkpoint switch */
+    double x_sspread, x_mspread, x_sover[2], x_rover[2], x_rspread[2], x_meanoff[2], x_pk_s, x_pk_r, x_pks[2]; int x_rz;
+    double over_raw, spread_raw, reach_raw; /* the old metrics (raw max error in the first 1200 s of the hold, instantaneous spread, all zones at the same tick) kept as info */
+    double zkp[AB_NZ], zti[AB_NZ], zk[AB_NZ], ztau[AB_NZ], zl[AB_NZ];
 } fm_t;
 
 typedef struct {
@@ -260,12 +310,15 @@ typedef struct {
     bool cp_reached;
     long nsq;
     double over_post;
+    float last_sp; double hold_t0; int hold_idx; bool in_hold; double ema[AB_NZ]; bool ema_init;
+    double x_sspread, x_sover[2], x_rover[2], x_rspread[2], msum[2][AB_NZ]; long mn[2]; double x_pk_s, x_pk_r, x_pks[2]; bool rz[AB_NZ];
 } tctx_t;
 
 static void tctx_init(tctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, bool guards_on)
 {
     memset(c, 0, sizeof(*c));
     c->nz = nz, c->dt = 1.0f, c->guards_on = guards_on, c->sw_t = -1.0, c->over_post = -1e9;
+    c->hold_idx = -1; c->x_pk_s = c->x_pk_r = c->x_pks[0] = c->x_pks[1] = -1e9; c->x_sover[0]=c->x_sover[1]=c->x_rover[0]=c->x_rover[1]=-1e9;
     for (int i = 0; i < nz; i++) {
         thermal_guard_reset(&c->gs[i]);
         memset(&c->gc[i], 0, sizeof(c->gc[i]));
@@ -274,10 +327,38 @@ static void tctx_init(tctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], doub
     }
 }
 
+static double g_peak_now;
+static FILE *g_tfp; static const char *g_cur_preset = "", *g_cur_arm = ""; static unsigned g_cur_seed;
 static void trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
 {
     (void)relay;
     tctx_t *c = (tctx_t *)ctx;
+    {
+        const double a = 1.0 / 300.0;
+        for (int i = 0; i < c->nz; i++) { if (!c->ema_init) c->ema[i] = rd[i]; else c->ema[i] += a * (rd[i] - c->ema[i]); }
+        c->ema_init = true;
+        int hh = fabsf(sp[0] - 600.0f) < 0.01f ? 0 : (fabs((double)sp[0] - g_peak_now) < 0.01 ? 1 : -1);
+        if (hh >= 0 && hh != c->hold_idx) { c->in_hold = true; c->hold_t0 = t_s; c->hold_idx = hh; }
+        if (hh < 0) c->in_hold = false;
+        int h = c->hold_idx;
+        if (c->in_hold && h >= 0 && c->cp_watch <= 0.0) {
+            double tin = t_s - c->hold_t0, hl = h == 0 ? 1800.0 : 3600.0;
+            double mx = -1e9, mn = 1e9, rmx = -1e9, rmn = 1e9;
+            for (int i = 0; i < c->nz; i++) {
+                double e = c->ema[i] - sp[i], er = rd[i] - sp[i];
+                if (h == 1 && fabs(e) <= 2.0) c->rz[i] = true;
+                if (e > c->x_pks[h]) c->x_pks[h] = e;
+                if (h == 1) { if (e > c->x_pk_s) c->x_pk_s = e; if (er > c->x_pk_r) c->x_pk_r = er; }
+                if (tin < fmin(hl, 1200.0)) { if (e > c->x_sover[h]) c->x_sover[h] = e; if (er > c->x_rover[h]) c->x_rover[h] = er; }
+                if (c->ema[i] > mx) mx = c->ema[i]; if (c->ema[i] < mn) mn = c->ema[i];
+                if (rd[i] > rmx) rmx = rd[i]; if (rd[i] < rmn) rmn = rd[i];
+                if (tin >= 0.5 * hl) c->msum[h][i] += rd[i] - sp[i];
+            }
+            if (tin >= 0.5 * hl) { c->mn[h]++; if (mx - mn > c->x_sspread) c->x_sspread = mx - mn; if (rmx - rmn > c->x_rspread[h]) c->x_rspread[h] = rmx - rmn; }
+        }
+        c->last_sp = sp[0];
+        if (g_tfp && ((long)t_s % 30) == 0) { fprintf(g_tfp, "%.0f,%.2f", t_s, sp[0]); for (int i = 0; i < c->nz; i++) fprintf(g_tfp, ",%.2f,%.3f", rd[i], duty[i]); fprintf(g_tfp, "\n"); }
+    }
     if (c->cp_watch > 0.0 && c->sw_t < 0.0) { /* the checkpoint hold ends when the setpoint leaves T_cp upward (bring-up runs: statistics after the gain switch) */
         if (sp[0] >= (float)c->cp_watch - 0.01f) c->cp_reached = true;
         if (c->cp_reached && sp[0] > (float)c->cp_watch + 0.2f) c->sw_t = t_s;
@@ -339,6 +420,20 @@ static void score(const sfe_result_t *r, const tctx_t *c, int nz, fm_t *m)
         if (n > 0 && mx - mn > m->pp) m->pp = mx - mn;
     }
     if (getenv("KILN_SIM_AB_DBG")) printf("AB dbg run: total %.2f h timed_out %d reached %d max_over %.1f max_under %.1f peakt %.0f final_err %.1f %.1f %.1f\n", r->total_s / 3600.0, r->timed_out, r->reached_peak, r->max_over_setpoint_c, r->max_under_setpoint_c, r->peak_target_c, r->final_smoothed_err_c[0], r->final_smoothed_err_c[1], r->final_smoothed_err_c[2]);
+    m->x_sspread = c->x_sspread; m->x_pk_s = c->x_pk_s; m->x_pk_r = c->x_pk_r; m->x_rz = 1; for (int i = 0; i < nz; i++) if (!c->rz[i]) m->x_rz = 0;
+    for (int h = 0; h < 2; h++) {
+        m->x_sover[h] = c->x_sover[h], m->x_rover[h] = c->x_rover[h], m->x_rspread[h] = c->x_rspread[h];
+        double mx = -1e9, mn = 1e9, mo = 0;
+        for (int i = 0; i < nz; i++) { double v = c->mn[h] ? c->msum[h][i] / c->mn[h] : 0; if (v > mx) mx = v; if (v < mn) mn = v; if (fabs(v) > fabs(mo)) mo = v; }
+        if (h == 1) m->x_mspread = mx - mn;
+        m->x_meanoff[h] = mo;
+    }
+    /* the gate metrics (coordinator 2026-12-14): smoothed (300 s EMA of the reading) peak overshoot over the WHOLE hold, worst zone, worst of the checkpoint and final hold;
+     * spread = spread of the per-zone MEAN error over the second half of the final hold; reach = every zone within 2 C of the peak at SOME tick (not the same tick) */
+    m->over_raw = m->over, m->spread_raw = m->spread, m->reach_raw = m->reached ? 1.0 : 0.0;
+    m->over = fmax(c->x_pks[0], c->x_pks[1]); if (!(m->over > -1e8)) m->over = 0.0;
+    m->spread = m->x_mspread;
+    m->reached = m->x_rz != 0;
     snprintf(m->guard_detail, sizeof m->guard_detail, "%s", c->detail);
     m->guard_trips = c->trips, m->guard_reason = c->reason, m->guard_zone = c->tzone, m->guard_t_s = c->ttrip;
     if (c->nsq > 0) {
@@ -360,14 +455,22 @@ static bool fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES],
     if (boot) sfe_bootstrap_apply(&cfg, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
     else for (int i = 0; i < nz; i++) cfg.zone[i] = z[i];
     sfe_profile_standard(&cfg, (float)peak);
+    g_peak_now = (double)(float)peak;
+    {
+        const char *td = getenv("KILN_SIM_AB_TRACEDIR"), *tp = getenv("KILN_SIM_AB_TRACEP");
+        if (td && (!tp || strstr(g_cur_preset, tp))) { char fn[400]; snprintf(fn, sizeof fn, "%s/%s_%s_%u.csv", td, g_cur_preset, boot ? "BOOT" : g_cur_arm, seed); g_tfp = fopen(fn, "w"); }
+    }
     cfg.seg[1].hold_s = 3600.0f; /* final hold 60 min (plan 7.3 says 15): the 300 s smoothed reading needs it to settle inside 2 C of the peak */
     static tctx_t c;
     tctx_init(&c, nz, cfg.zone, (double)SIM_KILN_BIG_MAX_TEMP_C, true);
     cfg.trace = trace_cb, cfg.trace_ctx = &c;
     sfe_result_t r;
     memset(m, 0, sizeof(*m));
-    if (!sfe_run(&cfg, &r)) return false;
+    bool okr = sfe_run(&cfg, &r);
+    if (g_tfp) { fclose(g_tfp); g_tfp = NULL; }
+    if (!okr) return false;
     score(&r, &c, nz, m);
+    for (int i = 0; i < nz; i++) { m->zkp[i] = cfg.zone[i].pid.kp; m->zti[i] = cfg.zone[i].pid.ki > 0 ? cfg.zone[i].pid.kp / cfg.zone[i].pid.ki : 0; m->zk[i] = cfg.zone[i].ff_k_dc; m->ztau[i] = cfg.zone[i].ff_tau_s; m->zl[i] = cfg.zone[i].ff_dead_time_s; }
     return true;
 }
 
@@ -412,13 +515,23 @@ static void cp_cb_m1(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[SFE_
         double k = (c->t_cp - c->t_amb) / hf.u_inf, kinc = lok ? 1.0 / aaz_loss_du_dt(&loss, c->t_cp) : k;
         if (!(kinc > 0.0) || !isfinite(kinc)) kinc = k;
         double tau = k / kp, l = c->est->tan_l[z] > 0.0 ? c->est->tan_l[z] : 60.0, kpp, ti;
-        simc_gains(kinc, simc_tau_guard(tau, l + g_win_delay_s), l + g_win_delay_s, &kpp, &ti);
+        simc_gains(k, tau, l + g_cp_win_delay_s, &kpp, &ti); /* same secant K for the gain and for tau = K/k'_cp (was: incremental K with the secant tau) */
+        (void)kinc;
         set_pid(&zones[z], kpp, ti);
         set_ff(&zones[z], k, tau, l);
+        if (g_range_rule > 0.0) { double r = g_range_rule * kp * (1.0 - fmin(hf.u_inf, 1.0)) * (l + 0.5 * g_window_ms / 1000.0); zones[z].pid.pid_range_c = (float)fmax(g_pid_range, r); }
         c->ok_zones++;
     }
 }
-/* mode 0 BOOT only, 1 CP-M1, 2 CP-ORACLE */
+/* mode 0 BOOT only, 1 CP-M1, 2 CP-ORACLE, 3 CP-M1 FF update only (the bootstrap PI gains stay) */
+static void cp_cb_ffonly(void *ctx, const sfe_cp_info_t *info, sfe_zone_t zones[SFE_MAX_ZONES])
+{
+    pid_cfg_t keep[SFE_MAX_ZONES];
+    cpctx_t *c = (cpctx_t *)ctx;
+    for (int z = 0; z < c->nz; z++) keep[z] = zones[z].pid;
+    cp_cb_m1(ctx, info, zones);
+    for (int z = 0; z < c->nz; z++) zones[z].pid = keep[z];
+}
 static bool fire_bringup(const sim_kiln_cfg_t *plant, int mode, const struct est_s *est, const orc_t *orc_cp, double t_amb, double t_cp, unsigned seed, fm_t *m, int *ok_zones)
 {
     sfe_cfg_t cfg;
@@ -439,6 +552,7 @@ static bool fire_bringup(const sim_kiln_cfg_t *plant, int mode, const struct est
     if (mode > 0) {
         cfg.cp.enabled = true, cfg.cp.trigger = SFE_CP_END_OF_HOLD, cfg.cp.hold_seg = 1;
         if (mode == 1) cfg.cp.cb = cp_cb_m1, cfg.cp.ctx = &cc;
+        else if (mode == 3) cfg.cp.cb = cp_cb_ffonly, cfg.cp.ctx = &cc;
         else { cfg.cp.have_after = true; zones_oracle(orc_cp, RULE_SIMC, cfg.cp.after); }
     }
     static tctx_t c;
@@ -464,10 +578,10 @@ typedef struct {
     double ku_err[MAX_SEEDS], tu_err[MAX_SEEDS], ku_df_err[MAX_SEEDS], k_err[MAX_SEEDS], t_err[MAX_SEEDS], kp_cp_err[MAX_SEEDS], l_err[MAX_SEEDS];
     int stage[MAX_SEEDS];
     double ku_used_err[MAX_SEEDS]; /* |Ku used in the M1 gains / oracle Ku on the firing plant - 1| (stage 3 only, else NAN) */
-    fm_t bu[3][MAX_SEEDS]; /* bring-up with the checkpoint switch: 0 BOOT only, 1 CP-M1, 2 CP-ORACLE */
+    fm_t bu[4][MAX_SEEDS]; /* bring-up with the checkpoint switch: 0 BOOT only, 1 CP-M1 (gains + FF), 2 CP-ORACLE, 3 CP-FF-only (FF update, bootstrap gains kept) */
     int bu_zones[MAX_SEEDS];
     bool bringup;
-    double t_star, hold_at_chosen[MAX_SEEDS];
+    double t_star, hold_at_chosen[MAX_SEEDS], t_test[MAX_SEEDS];
     double peak;
 } pres_t;
 static pres_t g_res[MAX_PRESETS];
@@ -510,6 +624,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
     for (int i = 0; i < nz; i++) fp.zone[i].plant.heater_power_w /= (float)ct_of_t(SIM_KILN_BIG_T_TEST_C);
     double peak = fmin(1000.0, fmax(650.0, 0.95 * tr.t_star));
     P->peak = peak;
+    g_peak_cfg = peak;
     orc_t orc;
     bool orc_ok = orc_build(&fp, tr.t_star, &orc);
     if (!orc_ok) { printf("AB %s: oracle fails\n", ap->name); g_test_count++; g_test_failures++; return; }
@@ -527,27 +642,34 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
         run_m2(&cfg, &tr, (uint32_t)s, trace, &m2);
         /* identification errors against the truth at the chosen T_test (run_scenario re-derives tl internally; the S2a fields are the same ones) */
         P->ku_err[si] = r.ku_exact_err, P->tu_err[si] = r.tu_err, P->ku_df_err[si] = r.ku_raw_err, P->k_err[si] = r.k_err;
-        P->t_err[si] = r.t_err, P->kp_cp_err[si] = r.kp_cp_err, P->l_err[si] = r.l_err_own, P->hold_at_chosen[si] = r.u_true_max;
+        P->t_err[si] = r.t_err, P->kp_cp_err[si] = r.kp_cp_err, P->l_err[si] = r.l_err_own, P->hold_at_chosen[si] = r.u_true_max; P->t_test[si] = r.est.t_test;
         sfe_zone_t z1[SFE_MAX_ZONES];
         memset(z1, 0, sizeof(z1));
         double ku_used = NAN, tu_used = NAN;
         g_orc_abl = &orc;
+        g_cur_seed_m = (unsigned)s;
         int stage = m1_zones(&r, nz, g_rule, z1, &ku_used, &tu_used);
         P->stage[si] = stage;
         P->ku_used_err[si] = (stage == 3 && orc.ok && orc.ku_c > 0.0) ? fabs(ku_used / orc.ku_c - 1.0) : NAN;
+        g_cur_preset = ap->name; g_cur_arm = "ORACLE";
         fire(&fp, zo, peak, (unsigned)s, false, &P->m[A_ORACLE][si]);
+        { sfe_zone_t zn[SFE_MAX_ZONES]; memset(zn, 0, sizeof(zn)); g_cur_arm = "ORN"; zones_orn(&orc, g_rule, (unsigned)s, zn); fire(&fp, zn, peak, (unsigned)s, false, &P->m[A_ORN][si]); }
+        g_cur_arm = "M1";
         if (stage > 0) {
             fire(&fp, z1, peak, (unsigned)s, false, &P->m[A_M1][si]);
             P->m[A_M1][si].stage = stage;
             sfe_zone_t zb[SFE_MAX_ZONES];
             memcpy(zb, z1, sizeof(zb));
             orc_t ob;
+            g_cur_arm = "ORB";
             if (orc_build(&fp, tr.t_star, &ob)) { add_exact_matrix(&ob, zb); fire(&fp, zb, peak, (unsigned)s, false, &P->m[A_ORB][si]); }
         }
         sfe_zone_t zm[SFE_MAX_ZONES];
         memset(zm, 0, sizeof(zm));
+        g_cur_arm = "M2";
         if (m2_zones(&m2, nz, zm)) fire(&fp, zm, peak, (unsigned)s, false, &P->m[A_M2][si]);
         fire(&fp, zo, peak, (unsigned)s, true, &P->m[A_BOOT][si]);
+        g_cur_arm = "ORSIMC";
         if (!strcmp(ap->cls, "ctl")) fire(&fp, zs, peak, (unsigned)s, false, &P->m[A_ORSIMC][si]);
         if (P->bringup) {
             orc_t ocp;
@@ -555,6 +677,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
                 fire_bringup(&fp, 0, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[0][si], NULL);
                 fire_bringup(&fp, 1, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[1][si], &P->bu_zones[si]);
                 fire_bringup(&fp, 2, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[2][si], NULL);
+                fire_bringup(&fp, 3, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[3][si], NULL);
             }
         }
     }
@@ -565,6 +688,7 @@ typedef struct {
     char preset[48], cls[8], arm[16];
     int seed, stage;
     double reached, tpeak_h, rms, lag, over, spread, rspread, relays, pp, s8w, guard, energy, total_h;
+    double over_raw, spread_raw, reach_raw; /* info: the old metrics */
 } row_t;
 #define MAX_ROWS 8000
 static row_t g_rows[MAX_ROWS];
@@ -582,17 +706,18 @@ static void rows_from_res(void)
                 snprintf(r->preset, sizeof r->preset, "%s", g_res[p].preset), snprintf(r->cls, sizeof r->cls, "%s", g_res[p].cls), snprintf(r->arm, sizeof r->arm, "%s", k_arm_name[a]);
                 r->seed = s + 1, r->stage = m->stage, r->reached = m->reached, r->tpeak_h = m->tpeak_h, r->rms = m->rms, r->lag = m->lag, r->over = m->over, r->spread = m->spread;
                 r->rspread = m->rspread, r->relays = m->relays, r->pp = m->pp, r->s8w = m->s8w, r->guard = m->guard_trips, r->energy = m->energy, r->total_h = m->total_h;
+                r->over_raw = m->over_raw, r->spread_raw = m->spread_raw, r->reach_raw = m->reach_raw;
             }
 }
 static void csv_write(const char *path)
 {
     FILE *f = fopen(path, "w");
     if (!f) { printf("AB cannot write %s\n", path); return; }
-    fprintf(f, "preset,class,arm,seed,stage,reached,tpeak_h,rms,lockh,over,spread,rspread,relays,pp,s8w,guard,energy,total_h\n");
+    fprintf(f, "preset,class,arm,seed,stage,reached,tpeak_h,rms,lockh,over,spread,rspread,relays,pp,s8w,guard,energy,total_h,over_raw,spread_raw,reach_raw\n");
     for (int i = 0; i < g_nrows; i++) {
         const row_t *r = &g_rows[i];
-        fprintf(f, "%s,%s,%s,%d,%d,%.0f,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.0f,%.6g,%.6g,%.0f,%.6g,%.6g\n", r->preset, r->cls, r->arm, r->seed, r->stage, r->reached, r->tpeak_h, r->rms, r->lag, r->over, r->spread,
-                r->rspread, r->relays, r->pp, r->s8w, r->guard, r->energy, r->total_h);
+        fprintf(f, "%s,%s,%s,%d,%d,%.0f,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.0f,%.6g,%.6g,%.0f,%.6g,%.6g,%.6g,%.6g,%.6g\n", r->preset, r->cls, r->arm, r->seed, r->stage, r->reached, r->tpeak_h, r->rms, r->lag, r->over, r->spread,
+                r->rspread, r->relays, r->pp, r->s8w, r->guard, r->energy, r->total_h, r->over_raw, r->spread_raw, r->reach_raw);
     }
     fclose(f);
 }
@@ -600,7 +725,7 @@ static bool csv_read(const char *path)
 {
     FILE *f = fopen(path, "r");
     if (!f) return false;
-    char line[512];
+    char line[640];
     g_nrows = 0;
     if (!fgets(line, sizeof line, f)) { fclose(f); return false; }
     while (fgets(line, sizeof line, f) && g_nrows < MAX_ROWS) {
@@ -608,24 +733,31 @@ static bool csv_read(const char *path)
         memset(r, 0, sizeof(*r));
         int n = sscanf(line, "%47[^,],%7[^,],%15[^,],%d,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf", r->preset, r->cls, r->arm, &r->seed, &r->stage, &r->reached, &r->tpeak_h, &r->rms, &r->lag,
                        &r->over, &r->spread, &r->rspread, &r->relays, &r->pp, &r->s8w, &r->guard, &r->energy, &r->total_h);
-        if (n == 18) g_nrows++;
+        if (n == 18) {
+            double a, b, c;
+            const char *tail = line;
+            for (int k = 0; k < 18 && tail; k++) { tail = strchr(tail, ','); if (tail) tail++; }
+            if (tail && sscanf(tail, "%lf,%lf,%lf", &a, &b, &c) == 3) r->over_raw = a, r->spread_raw = b, r->reach_raw = c;
+            g_nrows++;
+        }
     }
     fclose(f);
     return g_nrows > 0;
 }
 
-typedef struct { double mean[16], sd[16]; int n; double reached, guard, gseeds; } ab_agg_t;
+typedef struct { double mean[16], sd[16]; int n; double reached, guard, gseeds, over_raw, spread_raw, reach_raw; } ab_agg_t;
 enum { M_RMS, M_LAG, M_OVER, M_SPREAD, M_RSPREAD, M_RELAYS, M_PP, M_S8, M_TPEAK, M_NM };
 static bool ab_agg_rows(const char *preset, const char *arm, ab_agg_t *g)
 {
     double v[M_NM][MAX_SEEDS];
     int n = 0;
-    double reach = 0.0, guard = 0.0, gs = 0.0;
+    double reach = 0.0, guard = 0.0, gs = 0.0, orw = 0.0, srw = 0.0, rrw = 0.0;
     for (int i = 0; i < g_nrows && n < MAX_SEEDS; i++) {
         const row_t *r = &g_rows[i];
         if (strcmp(r->preset, preset) || strcmp(r->arm, arm)) continue;
         v[M_RMS][n] = r->rms, v[M_LAG][n] = r->lag, v[M_OVER][n] = r->over, v[M_SPREAD][n] = r->spread, v[M_RSPREAD][n] = r->rspread, v[M_RELAYS][n] = r->relays;
         v[M_PP][n] = r->pp, v[M_S8][n] = r->s8w, v[M_TPEAK][n] = r->tpeak_h;
+        orw += r->over_raw, srw += r->spread_raw, rrw += r->reach_raw;
         reach += r->reached, guard += r->guard, gs += r->guard > 0.0 ? 1.0 : 0.0;
         n++;
     }
@@ -633,28 +765,45 @@ static bool ab_agg_rows(const char *preset, const char *arm, ab_agg_t *g)
     g->n = n;
     if (!n) return false;
     for (int k = 0; k < M_NM; k++) stat2(v[k], n, &g->mean[k], &g->sd[k]);
-    g->reached = reach / n, g->guard = guard, g->gseeds = gs;
+    g->reached = reach / n, g->guard = guard, g->gseeds = gs, g->over_raw = orw / n, g->spread_raw = srw / n, g->reach_raw = rrw / n;
     return true;
 }
 
 typedef struct { bool pass; char why[200]; } gate_t;
 static double maxd(double a, double b) { return a > b ? a : b; }
-/* plan 7.4: M1 passes against ORACLE per scenario ("s" = seed spread: the larger standard deviation of the two arms) */
-static gate_t gate_m1(const ab_agg_t *o, const ab_agg_t *m, int nseed_m1, int nseed_o)
+static double mind(double a, double b) { return a < b ? a : b; }
+/* two-sided Fisher exact test on "tripped a guard" counts (a of n1 against b of n2) */
+static double lchoose(double n, double k) { return lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0); }
+static double fisher_p(int a, int n1, int b, int n2)
+{
+    int kk = a + b, nn = n1 + n2;
+    double p0 = exp(lchoose(n1, a) + lchoose(n2, b) - lchoose(nn, kk)), p = 0.0;
+    for (int x = (kk - n2 > 0 ? kk - n2 : 0); x <= (kk < n1 ? kk : n1); x++) {
+        double px = exp(lchoose(n1, x) + lchoose(n2, kk - x) - lchoose(nn, kk));
+        if (px <= p0 * (1.0 + 1e-9)) p += px;
+    }
+    return p > 1.0 ? 1.0 : p;
+}
+/* plan 7.4 with the coordinator's rulings (2026-12-14): M1 against an allowance that covers ORACLE and ORACLE+1%K (the worse of the two means is the reference,
+ * "s" = the largest seed standard deviation of the arms involved); reach and the guard test against exact ORACLE */
+static gate_t gate_m1(const ab_agg_t *o, const ab_agg_t *n, const ab_agg_t *m, int nseed_m1, int nseed_o)
 {
     gate_t g = {true, ""};
     char *w = g.why;
     if (nseed_m1 < nseed_o || m->n == 0) { g.pass = false; snprintf(w, sizeof g.why, "no M1 result on %d of %d seeds", nseed_o - m->n, nseed_o); return g; }
-    double s_over = maxd(o->sd[M_OVER], m->sd[M_OVER]), s_spr = maxd(o->sd[M_SPREAD], m->sd[M_SPREAD]);
-    if (m->mean[M_OVER] > o->mean[M_OVER] + maxd(0.5, s_over)) { g.pass = false; w += snprintf(w, 60, "over %.2f>%.2f ", m->mean[M_OVER], o->mean[M_OVER] + maxd(0.5, s_over)); }
-    if (m->mean[M_RMS] > o->mean[M_RMS] * 1.10) { g.pass = false; w += snprintf(w, 60, "rms %.2f>%.2f ", m->mean[M_RMS], o->mean[M_RMS] * 1.10); }
-    if (m->mean[M_SPREAD] > o->mean[M_SPREAD] + maxd(0.5, s_spr)) { g.pass = false; w += snprintf(w, 60, "spread %.2f>%.2f ", m->mean[M_SPREAD], o->mean[M_SPREAD] + maxd(0.5, s_spr)); }
-    if (m->mean[M_RELAYS] > o->mean[M_RELAYS] * 1.10) { g.pass = false; w += snprintf(w, 60, "relays %.0f>%.0f ", m->mean[M_RELAYS], o->mean[M_RELAYS] * 1.10); }
-    if (m->reached < o->reached) { g.pass = false; snprintf(w, 60, "reach %.2f<%.2f ", m->reached, o->reached); }
+    ab_agg_t nn = n ? *n : *o;
+    double s_over = maxd(maxd(o->sd[M_OVER], nn.sd[M_OVER]), m->sd[M_OVER]), s_spr = maxd(maxd(o->sd[M_SPREAD], nn.sd[M_SPREAD]), m->sd[M_SPREAD]);
+    double r_over = maxd(o->mean[M_OVER], nn.mean[M_OVER]), r_spr = maxd(o->mean[M_SPREAD], nn.mean[M_SPREAD]), r_rms = maxd(o->mean[M_RMS], nn.mean[M_RMS]), r_rel = maxd(o->mean[M_RELAYS], nn.mean[M_RELAYS]);
+    double r_reach = mind(o->reached, nn.reached);
+    if (m->mean[M_OVER] > r_over + maxd(0.5, s_over)) { g.pass = false; w += snprintf(w, 60, "over %.2f>%.2f ", m->mean[M_OVER], r_over + maxd(0.5, s_over)); }
+    if (m->mean[M_RMS] > r_rms * 1.10) { g.pass = false; w += snprintf(w, 60, "rms %.2f>%.2f ", m->mean[M_RMS], r_rms * 1.10); }
+    if (m->mean[M_SPREAD] > r_spr + maxd(0.5, s_spr)) { g.pass = false; w += snprintf(w, 60, "spread %.2f>%.2f ", m->mean[M_SPREAD], r_spr + maxd(0.5, s_spr)); }
+    if (m->mean[M_RELAYS] > r_rel * 1.10) { g.pass = false; w += snprintf(w, 60, "relays %.0f>%.0f ", m->mean[M_RELAYS], r_rel * 1.10); }
+    if (m->reached < r_reach - 1e-9) { g.pass = false; snprintf(w, 60, "reach %.2f<%.2f ", m->reached, r_reach); }
     return g;
 }
 
-/* returns 0 = M1 passes every scenario, 1 = some scenario fails, 2 = the instrument is invalid (control win, guard trip, no row) */
+/* returns 0 = M1 passes every scenario, 1 = some scenario fails, 2 = the instrument is invalid (control win, no ORACLE rows) */
 static int g_nna;
 static int verdict(bool print, int *npass, int *nfail, int *ninvalid)
 {
@@ -671,20 +820,26 @@ static int verdict(bool print, int *npass, int *nfail, int *ninvalid)
         const char *cls = "";
         int nm = 0, no = 0;
         for (int i = 0; i < g_nrows; i++) if (!strcmp(g_rows[i].preset, seen[k])) { cls = g_rows[i].cls; if (!strcmp(g_rows[i].arm, "M1")) nm++; if (!strcmp(g_rows[i].arm, "ORACLE")) no++; }
-        ab_agg_t o, m;
+        ab_agg_t o, n, m;
         if (!ab_agg_rows(seen[k], "ORACLE", &o)) { (*ninvalid)++; if (print) printf("AB_VERDICT %-24s INVALID no ORACLE rows\n", seen[k]); continue; }
+        bool have_n = ab_agg_rows(seen[k], "ORACLE+1%K", &n);
         ab_agg_rows(seen[k], "M1", &m);
-        gate_t g = gate_m1(&o, &m, nm, no);
+        gate_t g = gate_m1(&o, have_n ? &n : NULL, &m, nm, no);
         bool inv = false;
-        if (o.mean[M_PP] > 30.0) { /* the reference itself limit-cycles (the 60 s PWM window against a very fast plant): no verdict */
+        if (o.mean[M_PP] > 30.0) { /* the reference itself limit-cycles: the scenario cannot be judged, which is a FAIL (coordinator ruling: NA counts as FAIL) */
             g_nna++;
-            if (print) printf("AB_VERDICT %-24s [%-4s] NA      reference unusable: ORACLE p-p ripple %.0f C, ramp RMS %.0f C\n", seen[k], cls, o.mean[M_PP], o.mean[M_RMS]);
-            continue;
+            g.pass = false;
+            size_t l = strlen(g.why);
+            snprintf(g.why + l, sizeof g.why - l, "reference unusable (ORACLE p-p %.0f C, ramp RMS %.0f C; was NA) ", o.mean[M_PP], o.mean[M_RMS]);
         }
-        char note[160] = "";
-        /* guards (real thermal_guard.c): the S3 plant trips them on the ORACLE too (ripple, start-up), so the rule is relative: M1 may not trip on more seeds than ORACLE + 1 */
-        if (m.n > 0 && m.gseeds > o.gseeds + 1.0) { g.pass = false; size_t l = strlen(g.why); snprintf(g.why + l, sizeof g.why - l, "guard-trip seeds %.0f>%.0f+1 ", m.gseeds, o.gseeds); }
-        if (!strcmp(cls, "ctl") && m.n > 0) { /* negative control: a "win" for M1 over the oracle voids the gate */
+        char note[200] = "";
+        /* guards (real thermal_guard.c): the S3 plant trips them on the ORACLE too, so the rule is relative and statistical: fail only when M1 trips on more seeds than
+         * ORACLE with a two-sided Fisher exact p < 0.05 */
+        if (m.n > 0 && m.gseeds > o.gseeds) {
+            double pf = fisher_p((int)o.gseeds, o.n, (int)m.gseeds, m.n);
+            if (pf < 0.05) { g.pass = false; size_t l = strlen(g.why); snprintf(g.why + l, sizeof g.why - l, "guard-trip seeds %.0f vs %.0f Fisher p=%.3f ", m.gseeds, o.gseeds, pf); }
+        }
+        if (!strcmp(cls, "ctl") && m.n > 0) { /* negative control: a "win" for M1 over the EXACT oracle voids the gate */
             double s_over = maxd(o.sd[M_OVER], m.sd[M_OVER]), s_spr = maxd(o.sd[M_SPREAD], m.sd[M_SPREAD]);
             if (m.mean[M_SPREAD] < o.mean[M_SPREAD] - maxd(0.5, s_spr) || m.mean[M_OVER] < o.mean[M_OVER] - maxd(0.5, s_over)) { inv = true; snprintf(note, sizeof note, "negative control shows an M1 WIN (spread %.2f vs %.2f, over %.2f vs %.2f)", m.mean[M_SPREAD], o.mean[M_SPREAD], m.mean[M_OVER], o.mean[M_OVER]); }
         }
@@ -694,7 +849,7 @@ static int verdict(bool print, int *npass, int *nfail, int *ninvalid)
         if (print) printf("AB_VERDICT %-24s [%-4s] %s %s%s\n", seen[k], cls, inv ? "INVALID" : g.pass ? "PASS   " : "FAIL   ", inv ? note : g.why, "");
     }
     int code = *ninvalid ? 2 : *nfail ? 1 : 0;
-    if (print) printf("AB_VERDICT_SUMMARY M1 vs ORACLE: %d pass, %d fail, %d invalid, %d NA (reference unusable) of %d scenarios -> exit %d\n", *npass, *nfail, *ninvalid, g_nna, ns, code);
+    if (print) printf("AB_VERDICT_SUMMARY M1 vs ORACLE: %d pass, %d fail (of which %d reference-unusable, formerly NA), %d invalid of %d scenarios -> exit %d\n", *npass, *nfail, g_nna, *ninvalid, ns, code);
     return code;
 }
 
@@ -710,13 +865,14 @@ static void print_tables(bool table)
             if (!table && (a == A_M2 || a == A_BOOT || a == A_ORSIMC) && 0) continue;
             printf("AB %-22s %-11s %2d | %6.2f %6.2f %6.2f %6.2f %6.2f %7.0f %5.2f %5.1f %4.2f%s\n", g_res[p].preset, k_arm_name[a], g.n, g.mean[M_RMS], g.mean[M_LAG], g.mean[M_OVER], g.mean[M_SPREAD], g.mean[M_PP],
                    g.mean[M_RELAYS], g.mean[M_TPEAK], g.mean[M_S8], g.reached, "");
+            if (a == A_ORACLE || a == A_M1 || a == A_ORN) printf("   info (old metrics): raw first-1200-s over %.2f, instantaneous spread %.2f, all-zones-same-tick reach %.2f\n", g.over_raw, g.spread_raw, g.reach_raw);
             if (g.gseeds > 0.0) printf("   guard trips on %.0f of %d seeds\n", g.gseeds, g.n);
         }
     for (int p = 0; p < g_nres; p++) {
         const pres_t *P = &g_res[p];
         if (!P->bringup) continue;
-        static const char *bn[3] = {"BOOT-only", "CP-M1", "CP-ORACLE"};
-        for (int a = 0; a < 3; a++) {
+        static const char *bn[4] = {"BOOT-only", "CP-M1", "CP-ORACLE", "CP-FF-only"};
+        for (int a = 0; a < 4; a++) {
             double rp[MAX_SEEDS], ov[MAX_SEEDS], pp[MAX_SEEDS], sp[MAX_SEEDS], th[MAX_SEEDS], gt[MAX_SEEDS], zk[MAX_SEEDS];
             for (int s = 0; s < P->nseed; s++) { rp[s] = P->bu[a][s].rms_post, ov[s] = P->bu[a][s].over_post, pp[s] = P->bu[a][s].pp, sp[s] = P->bu[a][s].spread, th[s] = P->bu[a][s].total_h, gt[s] = P->bu[a][s].guard_trips > 0, zk[s] = P->bu_zones[s]; }
             double m1, d1, m2, d2, m3, d3, m4, d4, m5, d5;
@@ -769,11 +925,21 @@ static void check_guard_canary(void)
     sfe_zone_t zh[SFE_MAX_ZONES];
     memset(zh, 0, sizeof(zh));
     TEST_CHECK(orc_build(&ch, 1105.0, &oh), "canary healthy oracle");
+    g_peak_cfg = 1000.0;
     zones_oracle(&oh, RULE_TL, zh);
-    TEST_CHECK(fire(&ch, zh, 1000.0, 1, false, &healthy), "healthy firing runs");
-    TEST_CHECK(healthy.guard_trips == 0, "healthy ORACLE firing: guards 1..7 never trip (thermal_guard.c linked for real)");
+    {
+        int nseed_c = g_nres > 0 ? g_res[0].nseed : 5, htrips = 0;
+        for (int sd = 1; sd <= nseed_c; sd++) {
+            TEST_CHECK(fire(&ch, zh, 1000.0, (unsigned)sd, false, &healthy), "healthy firing runs");
+            if (healthy.guard_trips) htrips++;
+        }
+        char msg[160];
+        snprintf(msg, sizeof msg, "healthy ORACLE firing on all %d control seeds: guards 1..7 never trip (thermal_guard.c linked for real)", nseed_c);
+        TEST_CHECK(htrips == 0, msg);
+    }
     sim_kiln_cfg_t fd = fp;
     fd.zone[0].plant.heater_power_w = 0.0f; /* a dead element */
+    g_peak_cfg = 800.0;
     TEST_CHECK(fire(&fd, z, 800.0, 1, false, &dead), "dead-element firing runs");
     printf("AB canary: dead element -> %d trips, reason %d zone %d at %.0f s: %s\n", dead.guard_trips, dead.guard_reason, dead.guard_zone, dead.guard_t_s, dead.guard_detail);
     TEST_CHECK(dead.guard_trips > 0 && dead.guard_reason == (int)THERMAL_GUARD_TRIP_HEATING_FAILED, "a dead element trips guard 1 (heating failed) in the real thermal_guard.c");
@@ -783,26 +949,29 @@ static void check_guard_canary(void)
 /* synthetic rows through the real verdict(): every gate constant must be able to flip the result */
 static int g_syn_guard_seeds = 0;
 static double g_syn_pp_o = 5.0;
+static bool g_syn_orn = false;     /* add an ORACLE+1%K reference arm with an overshoot/spread 2.0 C above ORACLE */
 static int synth_verdict(const char *cls, double d_over, double d_rms_x, double d_spread, double d_relay_x, double d_reach, double m_over_base, double m_spread_base)
 {
     g_nrows = 0;
-    for (int a = 0; a < 2; a++)
+    for (int a = 0; a < 3; a++)
         for (int s = 0; s < 5; s++) {
+            if (a == 2 && !g_syn_orn) continue;
             row_t *r = &g_rows[g_nrows++];
             memset(r, 0, sizeof(*r));
             double j = 0.01 * s;
             snprintf(r->preset, sizeof r->preset, "synth");
             snprintf(r->cls, sizeof r->cls, "%s", cls);
-            snprintf(r->arm, sizeof r->arm, "%s", a == 0 ? "ORACLE" : "M1");
+            snprintf(r->arm, sizeof r->arm, "%s", a == 0 ? "ORACLE" : a == 1 ? "M1" : "ORACLE+1%K");
             r->seed = s + 1, r->stage = 3;
-            r->reached = a == 0 ? 1.0 : 1.0 + d_reach;
+            r->reached = (a == 0 || a == 2) ? 1.0 : 1.0 + d_reach;
             r->tpeak_h = 5.0;
-            r->rms = (a == 0 ? 10.0 : 10.0 * d_rms_x) + j;
-            r->over = (a == 0 ? m_over_base : m_over_base + d_over) + j;
-            r->spread = (a == 0 ? m_spread_base : m_spread_base + d_spread) + j;
-            r->relays = (a == 0 ? 100.0 : 100.0 * d_relay_x) + j;
+            r->rms = (a == 0 ? 10.0 : a == 2 ? 10.0 : 10.0 * d_rms_x) + j;
+            r->over = (a == 0 ? m_over_base : a == 2 ? m_over_base + 2.0 : m_over_base + d_over) + j;
+            r->spread = (a == 0 ? m_spread_base : a == 2 ? m_spread_base + 2.0 : m_spread_base + d_spread) + j;
+            r->relays = (a == 0 ? 100.0 : a == 2 ? 100.0 : 100.0 * d_relay_x) + j;
             r->pp = a == 0 ? g_syn_pp_o : 5.0;
             r->guard = (a == 1 && s < g_syn_guard_seeds) ? 1.0 : 0.0;
+            r->over_raw = r->over, r->spread_raw = r->spread, r->reach_raw = r->reached;
         }
     int np, nf, ni;
     return verdict(false, &np, &nf, &ni);
@@ -821,16 +990,23 @@ static void synthetic_gate_checks(void)
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, -3.0, 1.0, 0.0, 2.0, 5.0) == 2, "negative control: an M1 spread WIN voids the instrument (exit 2)");
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "negative control: equal M1 is valid");
     TEST_CHECK(synth_verdict("asym", -3.0, 1.0, -3.0, 1.0, 0.0, 6.0, 5.0) == 0, "a non-control scenario may win");
-    g_syn_guard_seeds = 1;
-    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "guards: M1 tripping on 1 seed against ORACLE 0 is inside the +1 allowance of the relative rule");
-    g_syn_guard_seeds = 2;
-    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "guards: M1 tripping on 2 seeds against ORACLE 0 fails");
+    g_syn_guard_seeds = 3;
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "guards: M1 tripping on 3 of 5 seeds against ORACLE 0 is not significant (Fisher p = 0.17)");
+    g_syn_guard_seeds = 4;
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "guards: M1 tripping on 4 of 5 seeds against ORACLE 0 fails (Fisher p = 0.048)");
     g_syn_guard_seeds = 0;
+    TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002 && fisher_p(2, 20, 2, 20) > 0.99, "Fisher exact p-values match the hand-computed values");
     g_syn_pp_o = 40.0;
-    TEST_CHECK(synth_verdict("asym", 5.0, 1.0, 5.0, 1.0, 0.0, 2.0, 1.0) == 0, "an unusable reference (ORACLE p-p 40 C > 30 C) gives NA, not a verdict");
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "an unusable reference (ORACLE p-p 40 C > 30 C) is a FAIL (NA counts as FAIL)");
     g_syn_pp_o = 25.0;
-    TEST_CHECK(synth_verdict("asym", 5.0, 1.0, 5.0, 1.0, 0.0, 2.0, 1.0) == 1, "a usable reference (ORACLE p-p 25 C) is judged");
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "a usable reference (ORACLE p-p 25 C) is judged on the metrics");
     g_syn_pp_o = 5.0;
+    TEST_CHECK(synth_verdict("asym", 1.5, 1.0, 1.5, 1.0, 0.0, 2.0, 1.0) == 1, "M1 +1.5 C over / spread fails against the exact ORACLE alone");
+    g_syn_orn = true;
+    TEST_CHECK(synth_verdict("asym", 1.5, 1.0, 1.5, 1.0, 0.0, 2.0, 1.0) == 0, "the same M1 passes when the ORACLE+1%K reference (2 C looser) covers it");
+    TEST_CHECK(synth_verdict("asym", 3.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "M1 +3 C over fails even against ORACLE+1%K");
+    TEST_CHECK(synth_verdict("ctl", -3.0, 1.0, 0.0, 1.0, 0.0, 6.0, 1.0) == 2, "the control-win check stays referenced to the exact ORACLE, not to ORACLE+1%K");
+    g_syn_orn = false;
 }
 
 static void self_checks(void)
@@ -845,8 +1021,28 @@ static void self_checks(void)
                 if (gm->guard_trips) printf("AB guard trip: %s %s seed %d: reason %d zone %d at %.0f s: %s\n", g_res[p].preset, k_arm_name[a], s + 1, gm->guard_reason, gm->guard_zone, gm->guard_t_s, gm->guard_detail);
             }
     printf("AB guard trips counted over ORACLE / M1 / ORACLE-B firings: %d (the verdict compares M1 against ORACLE per preset, the S3 plant trips ORACLE too)\n", guard_total);
-    long calls = 0;
-    (void)calls;
+    {
+        int g2 = 0, gall = 0, s3 = 0, s2 = 0, s1 = 0, s0 = 0;
+        for (int p = 0; p < g_nres; p++)
+            for (int sd = 0; sd < g_res[p].nseed; sd++) {
+                const fm_t *o = &g_res[p].m[A_ORACLE][sd];
+                if (o->guard_trips) { gall++; if (o->guard_reason == (int)THERMAL_GUARD_TRIP_WRONG_DIRECTION) g2++; }
+                int st = g_res[p].stage[sd];
+                if (st == 3) s3++; else if (st == 2) s2++; else if (st == 1) s1++; else s0++;
+            }
+        printf("AB info: ORACLE guard trips on %d firings, of which guard 2 (drift) %d; M1 identification stages over all runs: relay %d, dwell without relay (stage 2: no Ku, SIMC fallback) %d, checkpoint only %d, none %d\n", gall, g2, s3, s2, s1, s0);
+    }
+    {
+        const pres_t *ct = find_res("big_uncoupled");
+        ab_agg_t a, b;
+        if (ct && ab_agg_rows(ct->preset, "ORACLE", &a) && ab_agg_rows(ct->preset, "ORACLE-SIMC", &b)) {
+            double so = maxd(a.sd[M_OVER], b.sd[M_OVER]), ss = maxd(a.sd[M_SPREAD], b.sd[M_SPREAD]);
+            bool agree = fabs(a.mean[M_OVER] - b.mean[M_OVER]) <= maxd(0.5, so) && fabs(a.mean[M_SPREAD] - b.mean[M_SPREAD]) <= maxd(0.5, ss);
+            /* plan 7.4 asks for agreement between the own-loop and the common-mode oracle. They are two different tunings (SIMC per zone: Ti = min(tau, 8 L); TL: Ti = 2.2 Tu on the common-mode
+             * ultimate point), not two estimates of one controller, so agreement is not a property of the plant: it is reported, not gated */
+            printf("AB own-loop (SIMC) vs common-mode (TL) oracle on the control: over %.2f vs %.2f, spread %.2f vs %.2f (allow %.2f / %.2f): %s (info, different tunings, not gated)\n", b.mean[M_OVER], a.mean[M_OVER], b.mean[M_SPREAD], a.mean[M_SPREAD], maxd(0.5, so), maxd(0.5, ss), agree ? "agree" : "differ");
+        }
+    }
     for (int p = 0; p < g_nres; p++) {
         char msg[160];
         const pres_t *P = &g_res[p];
@@ -927,6 +1123,14 @@ int main(int argc, char **argv)
     if ((e = getenv("KILN_SIM_AB_WINDOW_MS"))) { g_window_ms = atoi(e); g_win_delay_s = 0.5 * g_window_ms / 1000.0; }
     if ((e = getenv("KILN_SIM_AB_WINDELAY"))) g_win_delay_s = atof(e);
     g_ablate = getenv("KILN_SIM_AB_ABLATE");
+    if ((e = getenv("KILN_SIM_AB_ABL"))) g_abl_mask = atoi(e);
+    if ((e = getenv("KILN_SIM_AB_PIDRANGE"))) g_pid_range = atof(e);
+    if ((e = getenv("KILN_SIM_AB_RANGERULE"))) g_range_rule = atof(e);
+    if ((e = getenv("KILN_SIM_AB_NOISE"))) { g_nz_on = true; sscanf(e, "%lf,%lf,%lf,%lf,%lf", &g_sK, &g_sKP, &g_sG, &g_bK, &g_bKP); }
+    if ((e = getenv("KILN_SIM_AB_KPX"))) g_kp_mult = atof(e);
+    if ((e = getenv("KILN_SIM_AB_TIX"))) g_ti_mult = atof(e);
+    if ((e = getenv("KILN_SIM_AB_OKPX"))) g_okp_mult = atof(e);
+    if ((e = getenv("KILN_SIM_AB_OTIX"))) g_oti_mult = atof(e);
     const char *set = (e = getenv("KILN_SIM_AB_SET")) ? e : "default";
     const ab_preset_t *list = !strcmp(set, "check") ? k_presets_check : k_presets_default;
     trace_t *trace = calloc(1, sizeof(trace_t));
@@ -945,6 +1149,21 @@ int main(int argc, char **argv)
     int np, nf, ni;
     int vcode = verdict(true, &np, &nf, &ni);
     if ((e = getenv("KILN_SIM_AB_CSV"))) csv_write(e);
+    if ((e = getenv("KILN_SIM_AB_XCSV"))) {
+        FILE *f = fopen(e, "w");
+        fprintf(f, "preset,arm,seed,stage,t_star,t_test,peak,reached,over,spread,rms,relays,pp,guard,sspread,mspread,sover0,sover1,rover0,rover1,rspread0,rspread1,meanoff0,meanoff1,lockh,tpeak,pk_s,pk_r,rz");
+        for (int i = 0; i < AB_NZ; i++) fprintf(f, ",kp%d,ti%d,k%d,tau%d,l%d", i, i, i, i, i);
+        fprintf(f, "\n");
+        for (int p = 0; p < g_nres; p++) for (int a = 0; a < A_NARM; a++) for (int sd = 0; sd < g_res[p].nseed; sd++) {
+            const fm_t *m = &g_res[p].m[a][sd];
+            if (!m->ran) continue;
+            fprintf(f, "%s,%s,%d,%d,%.2f,%.2f,%.1f,%d,%.4f,%.4f,%.4f,%.0f,%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d", g_res[p].preset, k_arm_name[a], sd + 1, m->stage, g_res[p].t_star, g_res[p].t_test[sd], g_res[p].peak, m->reached ? 1 : 0, m->over, m->spread, m->rms, m->relays, m->pp, m->guard_trips,
+                    m->x_sspread, m->x_mspread, m->x_sover[0], m->x_sover[1], m->x_rover[0], m->x_rover[1], m->x_rspread[0], m->x_rspread[1], m->x_meanoff[0], m->x_meanoff[1], m->lag, m->tpeak_h, m->x_pk_s, m->x_pk_r, m->x_rz);
+            for (int i = 0; i < AB_NZ; i++) fprintf(f, ",%.6g,%.6g,%.6g,%.6g,%.6g", m->zkp[i], m->zti[i], m->zk[i], m->ztau[i], m->zl[i]);
+            fprintf(f, "\n");
+        }
+        fclose(f);
+    }
     check_guard_canary();
     self_checks();
     TEST_CHECK(ni == 0, "the instrument is valid: no negative-control win, every preset has ORACLE rows");

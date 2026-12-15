@@ -7,8 +7,10 @@
 #   * the CSV is re-evaluated through `sim_autotune_ab --verdict`: exit 2 = instrument invalid (the control shows an M1 win) -> FAIL;
 #   * every scenario recorded PASS in baselines/sim_autotune_ab_check.txt must still PASS (a regression of M1 against ORACLE -> FAIL).
 # Exit 0 PASS, 1 FAIL, 3 SKIP (no MSVC toolchain). Default run takes a few seconds after the build.
+# -KeepCsv <path> copies the run's CSV there (the doctored-CSV negative test starts from it).
+# The compile takes a light build-gate slot (tools\build_gate.ps1) only while cl runs, like the other host checks.
 # -VerdictCsv <path> evaluates a given CSV instead of running the simulation (negative tests use it with a doctored CSV).
-param([string]$VerdictCsv = "")
+param([string]$VerdictCsv = "", [string]$KeepCsv = "")
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..\..")).Path
 $testDir = $PSScriptRoot
@@ -22,6 +24,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $objDir = Join-Path $testDir "build_sim_autotune_ab_check_obj"
 New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 . (Join-Path $repoRoot "tools\build_lock.ps1")
+. (Join-Path $repoRoot "tools\build_gate.ps1")
 $lock = Enter-BuildLock -Name "kilnfw_sim_autotune_ab_check"
 try {
     $exe = Join-Path $outDir "kilnctl_sim_autotune_ab_check.exe"
@@ -38,15 +41,12 @@ try {
         "..\..\..\hwAbstraction\esp\i2c", "..\..\..\hwAbstraction\esp\uart", "..\..\..\hwAbstraction\interface", "..\..\..\hwAbstraction\host", "..\..\..\hwAbstraction\esp\common") |
         ForEach-Object { Join-Path $testDir $_ }
     $includeArgs = ($includeDirs | ForEach-Object { "/I`"$_`"" }) -join " "
-    $bat = Join-Path $outDir "_check_sim_autotune_ab_build.bat"
-    @"
-@echo off
-call "$vcvars" x64 >nul
-cl /nologo /W3 /EHsc /std:c11 /O2 /D_CRT_SECURE_NO_WARNINGS /DKILNCTL_HEAT_ENABLE_TEST_HOOK $includeArgs /Fo:"$objDir\\" /Fe:"$exe" $srcQuoted
-echo BUILD_EXIT=%ERRORLEVEL%
-"@ | Set-Content -Encoding ascii -LiteralPath $bat
-    $buildOut = cmd.exe /c "`"$bat`""
-    Remove-Item -Force -ErrorAction SilentlyContinue $bat
+    Import-KilnVcvarsEnv -Vcvars $vcvars
+    $q = [char]34
+    $rsp = Join-Path $outDir "_check_sim_autotune_ab.rsp"
+    Set-Content -Encoding ascii -LiteralPath $rsp ("/nologo /W3 /EHsc /std:c11 /O2 /D_CRT_SECURE_NO_WARNINGS /DKILNCTL_HEAT_ENABLE_TEST_HOOK $includeArgs /Fo:$q$objDir\\$q /Fe:$q$exe$q $srcQuoted")
+    $buildOut = Invoke-KilnGatedCmd -Command "cl @$q$rsp$q" -Label "sim_autotune_ab_check" -Lane light
+    Remove-Item -Force -ErrorAction SilentlyContinue $rsp
     if (-not (Test-Path $exe)) {
         $buildOut | ForEach-Object { Write-Host $_ }
         if ($buildOut | Where-Object { $_ -match 'error C\d{4}' -or $_ -match 'error LNK\d+' -or $_ -match 'fatal error' }) { Write-Host "FAIL: sim_autotune_ab did not build."; exit 1 }
@@ -63,6 +63,7 @@ echo BUILD_EXIT=%ERRORLEVEL%
         $run | Where-Object { $_ -match '^(AB_VERDICT|sim_autotune_ab:|FAIL|AB canary|AB Ku)' } | ForEach-Object { Write-Host $_ }
         if ($runExit -ne 0) { $run | Where-Object { $_ -match 'FAIL' } | ForEach-Object { Write-Host $_ }; Write-Host "FAIL: sim_autotune_ab instrument checks exited $runExit."; exit 1 }
     }
+    if ($KeepCsv) { Copy-Item -LiteralPath $csv -Destination $KeepCsv -Force }
     $ver = & $exe --verdict $csv 2>&1
     $verExit = $LASTEXITCODE
     Remove-Item -Force -ErrorAction SilentlyContinue $csv

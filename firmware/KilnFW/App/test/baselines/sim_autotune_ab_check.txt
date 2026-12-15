@@ -1,8 +1,7 @@
-# check_sim_autotune_ab.ps1 baseline: M1 vs ORACLE verdict per scenario of the fixed 5-scenario subset (KILN_SIM_AB_SET=check, 5 seeds).
-# PASS lines are a floor (a PASS that turns FAIL fails the check). FAIL lines are the known gap, recorded in docs/AUTOTUNE_ALL_ZONES_PLAN.md "S4 result";
-# a FAIL that turns PASS is reported (update this file), never a failure.
-big_uncoupled FAIL
+# check_sim_autotune_ab.ps1 baseline: M1 vs ORACLE verdict per scenario of the fixed 5-scenario subset (KILN_SIM_AB_SET=check, 5 seeds, no CT).
+# PASS lines are a floor (a PASS that turns FAIL fails the check). A FAIL line would be a known gap; a FAIL that turns PASS is reported, never a failure.
+big_uncoupled PASS
 big_uneven_power70 PASS
 asym_unc_power70 PASS
 size_3h_3z_pwr0p7 PASS
-hold_0p86 FAIL
+hold_0p86 PASS
