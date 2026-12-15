@@ -1351,6 +1351,14 @@ original release times.
 | 35 C | 44.6 | 1174 s | 0 |
 | 40 C | 49.4 | 1208 s | 862 s |
 
+With the stretch cap (dev 1dc129a17: the cap holds the setpoint at the slowest lagging actual + 28 C instead of the lock band 25 C; the cap loop runs after `weak_release_exec_tick`, so released zones drop out of it) the hold gap is 28 C. Sim approximation: lock band 28 (`RV_LB`), the sim does not model the creep itself:
+
+| weak zone short by | max gap C | over 40 C | over 45 C |
+|---|---|---|---|
+| 30 C | 42.3 | 988 s | 0 |
+| 35 C | 43.9 | 1092 s | 0 |
+| 40 C | 49.0 | 1478 s | 1134 s |
+
 With the 20 C margin the band is 45 C plus offset: a 35 C-short zone passes (it tripped at 15 C), a 40 C-short zone trips by design.
 
 **Negtests** (`tools\negtest.ps1`, per-mutation expect; results in the review reports): sustained lag at the lock, 300 s arrival window, arrival clock only
