@@ -102,6 +102,30 @@ void ramp_assist_zone_lag_tick_ex(zone_runtime_t *z, bool lagging_now, float dt_
     z->lag_sustained = (z->lag_held_s >= EXEC_SUSTAINED_LAG_S);
 }
 
+float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c, bool extend)
+{
+    float base = (configured_drift_c > 0.0f) ? configured_drift_c : 25.0f;
+    float lock = (lock_band_c > 0.0f) ? lock_band_c : 25.0f;
+    float ext = lock + 5.0f;
+    return (extend && ext > base) ? ext : base;
+}
+
+float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c)
+{
+    return actual_c + ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, true) - 2.0f;
+}
+
+float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s,
+                                   float commanded_c_per_s, float dt_s, float cap_c)
+{
+    float rate = (stretch_rate_c_per_s < commanded_c_per_s) ? stretch_rate_c_per_s : commanded_c_per_s;
+    float nt = target_c + direction * rate * dt_s;
+    if (direction > 0.0f && nt > cap_c) {
+        nt = (cap_c > target_c) ? cap_c : target_c;
+    }
+    return nt;
+}
+
 void ramp_assist_stretch_tick(s_exec_state_t *ex, uint8_t segment_index, bool assist_enabled,
                               bool ramping_now, bool lock_held_now, float dt_s)
 {

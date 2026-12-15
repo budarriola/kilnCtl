@@ -322,7 +322,6 @@ float profile_executor_guard_sanity_rate(float configured_rate_c_per_min, float 
 float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_band_c, float actual_c,
                                           float raw_c, bool extend)
 {
-    float base = (configured_drift_c > 0.0f) ? configured_drift_c : 25.0f;
     float off = actual_c - raw_c;
     if (!(off > 0.0f)) {
         off = 0.0f;
@@ -334,9 +333,7 @@ float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_b
      * calibration/lead offset aligns the two frames and is always added (it is not a loosening).
      * The lock-band extension applies only while the lock holds this zone or the arrival gate
      * waits. A lock band of 0 means the default 25 C (exec_threshold). */
-    float lock = (lock_band_c > 0.0f) ? lock_band_c : 25.0f;
-    float ext = lock + 5.0f;
-    float widened = (extend && ext > base) ? ext : base;
+    float widened = ramp_assist_drift_band_base_c(configured_drift_c, lock_band_c, extend);
     return widened + off;
 }
 

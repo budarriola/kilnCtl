@@ -274,6 +274,8 @@ typedef struct {
     /* ramp_assist runs: wall seconds with the lock held during a ramp (ramp_lock_s counts the same), during a dwell, with an auto-stretch
      * advancing the schedule, and with the arrival gate holding the dwell timer; schedule seconds advanced by stretch. */
     float  dwell_lock_s, stretch_s, arrival_wait_s;
+    float  stretch_adv_c;      /* total setpoint advance (C) made on stretch ticks (the stretch must move the target, not freeze it) */
+    float  stretch_max_gap_c;  /* largest (setpoint - slowest lagging reading) seen on a stretch tick */
 } sfe_result_t;
 
 /* ramp_assist runs only: what profile_executor.c would feed the guards this tick. Valid inside the trace callback (the state at the END of

@@ -1036,6 +1036,7 @@ void executor_task_entry(void *arg)
          * to also hold the whole firing hostage over. -------------------- */
         bool lock_ok = true;
         uint8_t lagging = 0;
+        float stretch_cap_c = INFINITY; /* min(actual+band) over lagging zones with a valid reading */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             /* docs/ON_OFF_ZONE.md sec 1: an on/off zone has no actual_c
@@ -1070,6 +1071,10 @@ void executor_task_entry(void *arg)
             if (!sensor_ok[zi] || (s_exec.target_c - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
+                if (sensor_ok[zi]) {
+                    float cap_zi = ramp_assist_stretch_gap_cap_c(s_exec.zones[zi].actual_c, s_exec.zones[zi].guard_cfg.drift_hysteresis_c, EXEC_RAMP_LOCK_BAND_C(zi));
+                    if (cap_zi < stretch_cap_c) stretch_cap_c = cap_zi;
+                }
             }
         }
         s_exec.ramp_lock_held = !lock_ok;
@@ -1221,10 +1226,17 @@ void executor_task_entry(void *arg)
                      * way, so the next segment's own target/shape is read
                      * fresh from s_exec.profile once this one arrives and is
                      * untouched by which rate got it there. */
-                    float rate_c_per_hr = stretched_this_tick ? (stretch_rate_c_per_s * 3600.0f)
-                                                                : seg->ramp_c_per_hr;
+                    /* Stretch cap (owner 2026-12-14): never faster than commanded. */
                     float direction = (seg->target_c >= s_exec.target_c) ? 1.0f : -1.0f;
-                    new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                    float rate_c_per_hr = seg->ramp_c_per_hr;
+                    if (stretched_this_tick) {
+                        /* never faster than commanded; heating: gap-capped (see ramp_assist_stretch_target_c) */
+                        new_target = ramp_assist_stretch_target_c(s_exec.target_c, direction, stretch_rate_c_per_s,
+                                                                  seg->ramp_c_per_hr / 3600.0f, dt_s, stretch_cap_c);
+                        rate_c_per_hr = fminf(stretch_rate_c_per_s * 3600.0f, seg->ramp_c_per_hr);
+                    } else {
+                        new_target = s_exec.target_c + direction * rate_c_per_hr * (dt_s / 3600.0f);
+                    }
                     bool reached = (direction > 0.0f) ? (new_target >= seg->target_c) : (new_target <= seg->target_c);
                     if (reached) {
                         new_target = seg->target_c;

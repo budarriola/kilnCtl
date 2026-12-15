@@ -308,6 +308,7 @@ typedef struct {
     double tpeak_h, rms, lag, over, spread, rspread, relays, pp, s8w, energy, total_h, final_off, entry_over_last;
     double rms_post, over_post; /* bring-up runs: after the checkpoint switch */
     double x_sspread, x_mspread, x_sover[2], x_rover[2], x_rspread[2], x_meanoff[2], x_pk_s, x_pk_r, x_pks[2]; int x_rz;
+    double stretch_adv_c, stretch_max_gap_c; /* total setpoint advance on stretch ticks / worst stretch-tick gap */
     double stretch_s, arrival_wait_s, dwell_lock_s; /* ramp_assist: seconds the schedule was stretched / the dwell timer held by the arrival gate / the dwell frozen by the lock */
     double over_raw, spread_raw, reach_raw; /* the old metrics (raw max error in the first 1200 s of the hold, instantaneous spread, all zones at the same tick) kept as info */
     double zkp[AB_NZ], zti[AB_NZ], zk[AB_NZ], ztau[AB_NZ], zl[AB_NZ];
@@ -467,7 +468,7 @@ static void score(const sfe_result_t *r, const tctx_t *c, int nz, fm_t *m)
         if (r->final_entry_overshoot_c[i] > m->entry_over_last) m->entry_over_last = r->final_entry_overshoot_c[i];
         if (fabs(r->final_smoothed_err_c[i]) > m->final_off) m->final_off = fabs(r->final_smoothed_err_c[i]);
     }
-    m->stretch_s = r->stretch_s, m->arrival_wait_s = r->arrival_wait_s, m->dwell_lock_s = r->dwell_lock_s;
+    m->stretch_adv_c = r->stretch_adv_c, m->stretch_max_gap_c = r->stretch_max_gap_c, m->stretch_s = r->stretch_s, m->arrival_wait_s = r->arrival_wait_s, m->dwell_lock_s = r->dwell_lock_s;
     m->lag = r->ramp_lock_s / 3600.0; /* hours the schedule was frozen by the 25 C ramp lock: the ramp-tracking lag (max smoothed lag is pinned at the lock band) */
     m->spread = r->hold_spread_max_c;
     m->rspread = r->ramp_spread_max_c;
@@ -1026,17 +1027,17 @@ static void check_guard_canary(void)
             if (healthy.guard_trips) htrips++;
         }
         g_r2rate = r2_saved;
-        {   /* KNOWN GAP (firmware, separate package): ramp_assist's stretch is unclamped and lag_held_s counts only lagging ticks, so a power-limited kiln
-             * trips guard 4 (DRIFT). Pinned as an expected-failure line: it fails when the firmware fix lands, which is the cue to flip it to "== 0". */
+        {   /* Stretch cap (was the KNOWN GAP; fixed 2026-12-14): the stretch was unclamped and outran a power-limited kiln into guard 4 (DRIFT). Now == 0, with an advance assertion so a freeze cannot pass.
+             */
             const bool ra_saved = g_ra;
             const double r2_gap = g_r2rate;
             g_ra = true, g_r2rate = 0.0;
             int p4 = 0;
             long slow_ok = 0, slow_exp = 0;
-            double stretch_tot = 0.0, wait_tot = 0.0;
+            double stretch_tot = 0.0, wait_tot = 0.0, adv_tot = 0.0, gap_max = 0.0;
             for (int sd = 1; sd <= nseed_c; sd++) {
                 if (!fire(&ch, zh, 1000.0, (unsigned)sd, false, &healthy)) continue;
-                slow_ok += healthy.slow_ok, slow_exp += healthy.slow_exp, stretch_tot += healthy.stretch_s, wait_tot += healthy.arrival_wait_s;
+                slow_ok += healthy.slow_ok, slow_exp += healthy.slow_exp, stretch_tot += healthy.stretch_s, adv_tot += healthy.stretch_adv_c, gap_max = healthy.stretch_max_gap_c > gap_max ? healthy.stretch_max_gap_c : gap_max, wait_tot += healthy.arrival_wait_s;
                 if (healthy.guard_trips) { ptrips++; if (healthy.guard_reason == (int)THERMAL_GUARD_TRIP_DRIFT) p4++; }
             }
             g_ra = ra_saved, g_r2rate = r2_gap;
@@ -1048,10 +1049,12 @@ static void check_guard_canary(void)
             TEST_CHECK(slow_exp > 0 && slow_ok == slow_exp, sm);
             snprintf(sm, sizeof sm, "ramp_assist is live in the RA=1 firings (stretch %.0f s, arrival wait %.0f s over the %d control seeds, both > 0)", stretch_tot, wait_tot, nseed_c);
             TEST_CHECK(stretch_tot > 0.0 && wait_tot > 0.0, sm);
-            printf("AB known gap: power-limited control (the plan's 300 C/h second ramp), ramp_assist on: %d of %d seeds trip a guard, %d of them DRIFT (guard 4)\n", ptrips, nseed_c, p4);
+            printf("AB stretch cap: power-limited control (the plan's 300 C/h second ramp), ramp_assist on: %d of %d seeds trip a guard, %d of them DRIFT (guard 4); stretch %.0f s, advance %.0f C, worst gap %.1f C\n", ptrips, nseed_c, p4, stretch_tot, adv_tot, gap_max);
             char gm[200];
-            snprintf(gm, sizeof gm, "KNOWN GAP pinned: healthy ORACLE at 300 C/h with ramp_assist ON trips guard 4 on every control seed (%d of %d); flip to == 0 when the firmware DRIFT fix lands", p4, nseed_c);
-            TEST_CHECK(p4 == nseed_c, gm);
+            snprintf(gm, sizeof gm, "healthy ORACLE at 300 C/h with ramp_assist ON never trips guard 4 (stretch cap; %d of %d seeds DRIFT)", p4, nseed_c);
+            TEST_CHECK(p4 == 0, gm);
+            snprintf(gm, sizeof gm, "...and the stretch advanced the setpoint (%.0f C over %.0f stretch s, not a freeze), the worst stretch-tick gap %.1f C <= 28", adv_tot, stretch_tot, gap_max);
+            TEST_CHECK(adv_tot > 20.0 * nseed_c && gap_max <= 28.05, gm);
         }
         char msg[160];
         snprintf(msg, sizeof msg, "healthy ORACLE firing on all %d control seeds: guards 1..7 never trip (thermal_guard.c linked for real)", nseed_c);

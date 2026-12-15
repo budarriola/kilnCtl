@@ -507,6 +507,45 @@ static void test_ramp_assist(void)
     TEST_CHECK(r_dl.total_s > r_dn.total_s, "the frozen dwell makes the firing longer");
 }
 
+// ---- stretch cap (owner 2026-12-14): never faster than commanded, gap kept inside guard 4's limit, and it still advances ----
+static float g_cap_max_rate;
+static void cap_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                         const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    (void)ctx; (void)t_s; (void)sp; (void)rd; (void)duty; (void)relay;
+    const sfe_tick_info_t *ti = sfe_tick_info();
+    if (ti->stretched && ti->stretch_rate_c_per_s > g_cap_max_rate) g_cap_max_rate = ti->stretch_rate_c_per_s;
+}
+static void test_stretch_cap(void)
+{
+    TEST_SECTION("stretch cap: rate <= commanded, gap <= guard-4 limit - 2 C, target still advances (falling-rate plant)");
+    /* ramp_assist_stretch_target_c, the executor's and the sim's one advance rule */
+    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.2f, 0.1f, 1.0f, INFINITY), 500.1f, 1e-4f, "rate clamp: a stretch rate above the commanded rate advances at the commanded rate");
+    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.05f, 0.1f, 1.0f, INFINITY), 500.05f, 1e-4f, "a slower stretch rate is kept");
+    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 500.04f), 500.04f, 1e-4f, "heating: the target is held at the gap cap");
+    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, 1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 500.0f, 1e-4f, "heating: a cap below the target never moves it back");
+    TEST_CHECK_NEAR(ramp_assist_stretch_target_c(500.0f, -1.0f, 0.1f, 0.1f, 1.0f, 480.0f), 499.9f, 1e-4f, "cooling: the cap does not apply");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 0.0f, 25.0f), 928.0f, 1e-4f, "gap cap = actual + (lock band + 5) - 2 = actual + 28");
+    TEST_CHECK_NEAR(ramp_assist_stretch_gap_cap_c(900.0f, 40.0f, 25.0f), 938.0f, 1e-4f, "a wider configured guard-4 band raises the cap");
+
+    sfe_cfg_t cfg;
+    onenode_cfg(&cfg, 1100.0f, 600.0f);
+    cfg.plant.zone[0].plant.thermal_mass_j_per_c = 7500.0f;
+    cfg.seg[0].rate_c_per_hr = 300.0f; /* the plant's achievable rate falls from 1440 C/h cold to 300 C/h at about 970 C, then to zero at 1220 C */
+    cfg.ramp_lock_band_c = 25.0f;
+    cfg.ramp_assist = true;
+    cfg.trace = cap_trace_cb;
+    g_cap_max_rate = 0.0f;
+    sfe_result_t r;
+    TEST_CHECK(sfe_run(&cfg, &r), "power-limited stretch run");
+    printf("  stretch %.0f s, advance %.1f C, max gap %.2f C, max stretch rate %.1f C/h, reached_peak %d, timed_out %d\n", r.stretch_s, r.stretch_adv_c, r.stretch_max_gap_c,
+           g_cap_max_rate * 3600.0f, r.reached_peak, r.timed_out);
+    TEST_CHECK(r.stretch_s > 0.0f, "the kiln lags and the stretch engages");
+    TEST_CHECK(r.stretch_adv_c > 1.0f, "the stretch advances the target (it is not a freeze)");
+    TEST_CHECK(r.stretch_max_gap_c <= 28.0f + 0.05f, "the setpoint-to-slowest-zone gap during a stretch stays within guard 4's limit - 2 C");
+    TEST_CHECK(g_cap_max_rate * 3600.0f <= 300.5f /* float noise of (new - old) at 1000 C */, "the stretch rate never exceeds the commanded ramp rate");
+}
+
 // ---- small guards ----------------------------------------------------------------------------------------------
 static bool g_nested_ran, g_nested_ok;
 static void nested_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
@@ -1164,6 +1203,7 @@ int main(void)
     test_checkpoint_end_of_hold();
     test_firmware_paths_live();
     test_ramp_assist();
+    test_stretch_cap();
     test_guards_and_defaults();
     test_bootstrap_pi();
     test_adaptation();

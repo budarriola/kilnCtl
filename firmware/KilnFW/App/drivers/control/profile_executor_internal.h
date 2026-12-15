@@ -1249,6 +1249,15 @@ float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, flo
                                             bool rate_is_stretch);
 float profile_executor_guard_drift_band_c(float configured_drift_c, float lock_band_c, float actual_c,
                                           float raw_c, bool extend);
+/* Guard 4's band without the calibration offset (the lock-widened rule above, shared). */
+float ramp_assist_drift_band_base_c(float configured_drift_c, float lock_band_c, bool extend);
+/* Stretch gap cap (owner 2026-12-14): actual_c + guard 4's lock-widened limit - 2 C. A heating stretch never
+ * advances the target past this; the executor floors it at the current target. */
+float ramp_assist_stretch_gap_cap_c(float actual_c, float configured_drift_c, float lock_band_c);
+/* The target after one stretched tick: advances at min(stretch rate, commanded rate); a heating stretch (direction > 0)
+ * is also held at cap_c but never below target_c (INFINITY = no lagging zone with a reading). Cooling is uncapped. */
+float ramp_assist_stretch_target_c(float target_c, float direction, float stretch_rate_c_per_s,
+                                   float commanded_c_per_s, float dt_s, float cap_c);
 /* This zone's OWN commanded setpoint rate, to be passed to profile_executor_
  * guard_sanity_rate() in place of the shared s_exec.target_rate_c_per_s --
  * see that function's definition (profile_executor_relay_io.c) for why the

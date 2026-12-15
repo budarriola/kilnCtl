@@ -867,7 +867,22 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             bool arrival_wait = false;
             if (!lock_ok && in_ramp) {
                 float r = ramp_assist_stretch_rate_c_per_s(&s_exec, lagging, true);
-                if (r >= 0.0f) { ra_stretched = true; ra_srate = r; }
+                if (r >= 0.0f) {
+                    ra_stretched = true;
+                    /* profile_executor.c stretch cap (owner 2026-12-14): never faster than the commanded ramp; heating only: the setpoint stays
+                     * 2 C inside guard 4's lock-widened limit of the slowest lagging zone, never below the current setpoint. */
+                    const float dirn = (P->rate_c_per_s >= 0.0f) ? 1.0f : -1.0f;
+                    float cap = INFINITY, minr = INFINITY;
+                    for (int i = 0; i < NZ; i++) if (lagging & (1u << i)) {
+                        float c = ramp_assist_stretch_gap_cap_c(last_reading[i], 0.0f, band);
+                        if (c < cap) cap = c;
+                        if (last_reading[i] < minr) minr = last_reading[i];
+                    }
+                    const float nt = ramp_assist_stretch_target_c(sp, dirn, r, fabsf(P->rate_c_per_s), dt_s, cap);
+                    ra_srate = fabsf(nt - sp) / dt_s; /* effective advance (clamped, capped) */
+                    out->stretch_adv_c += fabsf(nt - sp);
+                    if (sp - minr > out->stretch_max_gap_c) out->stretch_max_gap_c = sp - minr;
+                }
             }
             if (!in_ramp && lock_ok) arrival_wait = arrival_gate_tick(&s_exec, true, ramp_assist_cfg_stretch_max_pct(), dt_s);
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, true, in_ramp, !lock_ok, dt_s);
