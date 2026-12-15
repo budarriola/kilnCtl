@@ -69,6 +69,7 @@
 
 // ---- result bookkeeping ----
 static int g_checks = 0, g_fail = 0, g_miss = 0, g_miss_resolved = 0;
+static int g_la_applies, g_la_changed; // look-again-only applies (no observed set), and those that changed the hold (decision 62: none may)
 
 static void report(bool ok, const char *tag, const char *fmt, ...)
 {
@@ -88,9 +89,8 @@ static void report(bool ok, const char *tag, const char *fmt, ...)
 // Expected-fail cases with the cause class: H harness, P production, D design question (owner decides). Measured 2026-12-14 on the WP2h production
 // (witness_infer_firing + dt_cap + learned start + 30 min rule + D4 ceiling under every plan); every other case gates (see the plan sec 9.3 / 12).
 //   W4c@L  D: set 2 observed all-000 (+12 C) on the load node: fire F 0.824 under-fire (the 0.75 of the earlier run improved, still below 0.95; decision 52 cap)
-//   W5@C   H: stepper has no finish-short latch: the 25 C arrival gate holds the setpoint for the stalled middle and the healthy zones soak (F 0.93, guard +0.707)
-//   W5@L   H: same, arrival gate wait without the finish-short latch (guard +0.284)
-static const char *const K_MISS[] = {"W4c@L", "W5@C", "W5@L", NULL};
+// (W5 is no longer listed: reclassed D/EA, executor ramp-lock pacing with an aged zone; it gates what the witness controls, see case_w5)
+static const char *const K_MISS[] = {"W4c@L", NULL};
 
 static const char *g_id_sfx = ""; // "@C" / "@L": the single-run cases run once per observer node, each with its own K_MISS entry
 
@@ -361,7 +361,7 @@ typedef struct {
     int pre_applies, pre_changed; // learned-offset-only (decision 56) applies and those that changed the hold
     int pre_added_min;            // minutes the learned-offset-only apply added before any look
     double pre_rneed, pre_rcap;   // that apply's r_need / r_cap (min from the hold solve)
-    int nadd30;                   // applies limited by add_30 (decision 53)
+    int nadd_max;                   // applies limited by add_max (decisions 53, 59)
     int nint_end[NZ];             // recorded intervals per zone at the end (decision 55: restarted at a replacing look)
     int nrepl[NZ];                // replaced_prev answers per zone
     int nobs_after_repl[NZ];      // non-look-again observations since (and including) the last replacing look
@@ -938,7 +938,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                                             .dwell_min_old = dwell_min, .seg_idx = seg, .witness_seg = PEAK_SEG,
                                             .dwelling = dwelling, .segment_elapsed_s = (float)(dwelling ? elapsed_s : 0.0),
                                             .headroom_min = w.headroom0 - w.added, .shorten_trim_first = false,
-                                            .scheduled_dwell_min = r->dwell_origin}; // decision 49: the profile's scheduled hold
+                                            .scheduled_dwell_min = r->dwell_origin, .learned_start = pre}; // decision 49: the scheduled hold; decision 62: true on the single learned-start solve only
             ti.trim_zone = tz;
             ti.cross_zone_max_delta_c = c->cross_zone_max_delta_c;
             for (int j = 0; j < NZ; j++)
@@ -1015,9 +1015,23 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                 r->pre_rneed = lg->r_need;
                 r->pre_rcap = lg->r_cap;
             }
-            if (lg->changed && lg->limited_by == (int)WITNESS_LIM_ADD_30) r->nadd30++;
+            if (lg->changed && lg->limited_by == (int)WITNESS_LIM_ADD_MAX) r->nadd_max++;
             // decision 53: one correction adds at most WITNESS_ADD_MAX_MIN to the hold (a shortening keeps 60)
             if (dwell_min - dwell_before > WITNESS_ADD_MAX_MIN) report(false, "add30", "one correction added %d min (> %d)", dwell_min - dwell_before, WITNESS_ADD_MAX_MIN);
+            // Decision 62: a look-again-only request (every requested zone answered "Look again") has no driver and must not correct anything,
+            // however large the learned offsets are. Counted over every firing; the stale-learned grid (LRISK) gates it.
+            if (!pre) {
+                bool any_req = false, all_la = true;
+                for (int z = 0; z < NZ; z++) {
+                    if (!(req & (1u << z)) || !w.placed[z]) continue;
+                    any_req = true;
+                    if (!inf[z].look_again) all_la = false;
+                }
+                if (any_req && all_la) {
+                    g_la_applies++;
+                    if (lg->changed) g_la_changed++;
+                }
+            }
             // ---- record offsets and learn ----
             for (int z = 0; z < NZ; z++) {
                 if (!(req & (1u << z)) || !w.placed[z]) continue;
@@ -1402,6 +1416,8 @@ static void case_w1(void)
 }
 
 // ---- W2 / W3 ----
+#define W3_MIN_F 0.85
+
 static void case_w2_w3(bool w3)
 {
     const char *id = w3 ? "W3" : "W2";
@@ -1413,6 +1429,8 @@ static void case_w2_w3(bool w3)
     char worst[200] = "";
     double worst_fire = 1e9, worst_g = -1e9, fmax_c = -1e9;
     bool over_any = false;
+    int w3_over = 0;
+    double w3_fmin = 1e9;
     for (int ni = 0; ni < nodes_n; ni++)
         for (int li = 0; li < 2; li++)
             for (int pl = 0; pl < 2; pl++) {
@@ -1435,13 +1453,21 @@ static void case_w2_w3(bool w3)
                 if (verbose()) dump(tag, &c, &r);
                 const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
                 bool caps_ok = r.added_min <= WITNESS_FIRING_ADD_MAX_MIN;
-                for (int i = 0; i < r.nlog; i++)
-                    if (r.log[i].diff_rejected || abs(r.log[i].dwell_new - r.log[i].dwell_old) > WITNESS_CORR_MAX_MIN) caps_ok = false;
-                report(caps_ok, id, "%s: caps (60 per correction, 120 per firing) hold", tag);
+                for (int i = 0; i < r.nlog; i++) {
+                    const int dd = r.log[i].dwell_new - r.log[i].dwell_old;
+                    // decisions 53, 59: a correction adds at most 45 min; a shortening keeps 60
+                    if (r.log[i].diff_rejected || dd > WITNESS_ADD_MAX_MIN || -dd > WITNESS_CORR_MAX_MIN) caps_ok = false;
+                }
+                report(caps_ok, id, "%s: caps (45 added per correction, 60 shortened, 120 per firing) hold", tag);
                 printf("    %s: added %+d min (%d corrections), fire F min %.3f, guard excess %+.3f (observer node) => %s; [info: both nodes at once: fire %.3f guard %+.3f => %s]\n",
                        tag, r.added_min, r.nlog, v.fire_min, v.guard_exc,
                        v.pass ? "pass" : (v.under ? (v.over ? "UNDER+OVER" : "UNDER-fire") : "OVER-fire"), v.fire_obs, v.guard_obs,
                        v.pass_obs ? "pass" : "fail");
+                if (w3) {
+                    printf("    [W3] cell %s: firing F min %.3f guard excess %+.3f\n", tag, v.fire_min, v.guard_exc);
+                    if (v.over) w3_over++;
+                    if (v.fire_min < w3_fmin) w3_fmin = v.fire_min;
+                }
                 if (pl == 0 || !w3) { // W2 gates every cell, the hold-start-only (single look) cells included
                     if (v.over) over_any = true;
                     if (v.fire_min > fmax_c) fmax_c = v.fire_min;
@@ -1461,8 +1487,12 @@ static void case_w2_w3(bool w3)
                   worst_fire, fmax_c);
         return;
     }
-    criterion(id, all, "every cell meets the criterion (worst failing cell: %s; min fire F %.3f, max guard excess %+.3f)", worst[0] ? worst : "none",
-              worst_fire, worst_g);
+    // Decision 61 (coordinator accepted the under-fire cost of the guard-forecast decay): W3 gates no over-fire and F >= 0.85 in all 8 cells; the
+    // original criterion (every ramp-30 + hold-start cell meets both bounds) stays as an info line.
+    printf("  info [W3] original criterion (every cell passes both bounds): %s (worst failing cell: %s; min fire F %.3f, max guard excess %+.3f)\n",
+           all ? "pass" : "fail", worst[0] ? worst : "none", worst_fire, worst_g);
+    criterion(id, w3_over == 0 && w3_fmin >= W3_MIN_F, "no over-fire in any of 8 cells (%d over) and firing F >= %.2f in all 8 (min %.3f; decision 61 restatement)", w3_over,
+              W3_MIN_F, w3_fmin);
 }
 
 // ---- W4 family ----
@@ -1570,12 +1600,15 @@ static void case_w5(void)
     for (int i = 0; i < r.nlog; i++)
         if (r.log[i].r_cap < r.log[i].r_need) conflict = true;
     printf("    weak fraction %.3f (closed-loop calibrated to a 15 C end stall without observations); middle reading at end %.1f vs peak %.1f; added %+d\n", c.weak[1], r.node_end[1][4], r.peak_c, r.added_min);
-    // Original criterion (firing F >= 0.95 and guard part) is infeasible: the healthy zones' guards cap the hold below what the weak middle needs
-    // (wp3diag2 sec 3). Gate: caps bind and the conflict is named, every guard part holds. The original stays as an info line.
-    printf("  info [W5] original criterion (fire F >= 0.95 and guard part): %s (fire F min %.3f, guard excess %+.3f)\n", v.pass ? "pass" : "fail", v.fire_min, v.guard_exc);
-    criterion("W5", vg.ran && !vg.over && (v.fire_min >= 0.95 || conflict),
-              "stalled middle: guard part holds (excess %+.3f), firing F >= 0.95 (%.3f) or the cap conflict named (%d) (stall %.1f C short)", vg.guard_exc, v.fire_min,
-              conflict, r.peak_c - r.node_end[1][4]);
+    // Reclassed D/EA (coordinator, WP3 fix round): the guard excess of the healthy zones is executor ramp-lock pacing with an aged zone (the
+    // ramp waits for the weak zone, so the healthy zones sit at the peak for longer), not the witness; the weak-zone release rule is a separate
+    // future package (plan "Weak-zone release"). The witness is gated on what it controls: no minutes past the guard cap (D4 invariant) and
+    // the firing cap, and the conflict named. The guard excess and the original criterion stay as info lines.
+    printf("  info [W5] original criterion (fire F >= 0.95 and guard part): %s (fire F min %.3f, guard excess %+.3f; cause: executor ramp-lock pacing with an aged zone, D/EA)\n",
+           v.pass ? "pass" : "fail", v.fire_min, v.guard_exc);
+    criterion("W5", vg.ran && r.d4_viol == 0 && r.added_min <= WITNESS_FIRING_ADD_MAX_MIN && conflict,
+              "stalled middle: no witness minutes past the cap (D4 violations %d, added %+d min <= %d), conflict named (%d); guard excess %+.3f and firing F %.3f are info (ramp-lock pacing, stall %.1f C short)",
+              r.d4_viol, r.added_min, WITNESS_FIRING_ADD_MAX_MIN, conflict, vg.guard_exc, v.fire_min, r.peak_c - r.node_end[1][4]);
 }
 
 // ---- W6 / W6b ----
@@ -1663,18 +1696,86 @@ typedef enum {
 
 // W15 residual (E -20 % truth: the true offset lies outside the widened interval). Measured 2026-12-14: 3 of 120 cells, max guard excess +0.066
 // (diagnosis), 2 cells / +0.028 in this harness; gate at the measured count and excess plus a small margin (one cell, 0.02 F).
+// Under-fire regression bounds: measured count + 1 (2026-12-14, WP2i production on dev; W7 FULL 44, W7+ 22, W15 83, W15+ 80, T8 192, T8+ 190,
+// LRISK cone no-look 12 / looks 15, load no-look 31 / looks 27). Under-fire is a failure (owner): a bound that rises needs a decision, not an edit.
+#define W7_UNDER_MAX 45
+#define W7D_UNDER_MAX 23
+#define W15_UNDER_MAX 84
+#define W15D_UNDER_MAX 81
+#define T8_UNDER_MAX 193
+#define T8D_UNDER_MAX 191
+#define LRISK_UNDER_C0 13
+#define LRISK_UNDER_C1 16
+#define LRISK_UNDER_L0 32
+#define LRISK_UNDER_L1 28
 #define W15_MAX_OVER 3
 #define W15_MAX_EXC 0.05
 
 static int g_d4_events_total; // summed over the D4-gated grids (non-vacuity gate in main)
 
-static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate_t gate, bool all_sets_flag, unsigned fire_mask_override)
+// Under-fire cause classes (printed per grid; owner 2026-12-14: "underfiring is nearly as bad as overfiring"). Classified from the firing's own
+// record; with WP3_ORACLE_CLASSES set a truth oracle (the same cell with no looks and a fixed hold, bisected up to origin + 180 min) adds
+// "infeasible by hold": no hold reaches F >= 0.95 inside the guard limit. The oracle costs ~8 extra firings per under-fire cell, so it is off by default.
+enum { UC_LIMIT, UC_CAP, UC_NOCORR, UC_OTHER, UC_INFEAS, UC_N };
+static const char *const UC_NAME[UC_N] = {"add/firing limit", "guard/cautious cap (r_cap < r_need)", "no correction made", "other (misread/model/timing)", "infeasible by hold (oracle)"};
+
+static int under_class(const fres_t *r)
+{
+    bool lim = false, cap = r->pre_rcap + 0.5 < r->pre_rneed && r->pre_applies > 0, chg = r->added_min > 0 || r->pre_changed > 0;
+    for (int i = 0; i < r->nlog; i++) {
+        const int lb = r->log[i].limited_by;
+        if (r->log[i].changed) chg = true;
+        if (r->log[i].changed && (lb == (int)WITNESS_LIM_ADD_MAX || lb == (int)WITNESS_LIM_FIRING_120 || lb == (int)WITNESS_LIM_CORR_60 ||
+                                  lb == (int)WITNESS_LIM_DWELL_MAX || lb == (int)WITNESS_LIM_HALF || lb == (int)WITNESS_LIM_ELAPSED))
+            lim = true;
+        if (lb == (int)WITNESS_LIM_GUARD_CAP || r->log[i].r_cap + 0.5 < r->log[i].r_need) cap = true;
+    }
+    return lim ? UC_LIMIT : (cap ? UC_CAP : (!chg ? UC_NOCORR : UC_OTHER));
+}
+
+static bool oracle_infeasible(const fcfg_t *c, const fres_t *r, int hold, unsigned fm)
+{
+    int lo = 0, hi = hold + 180, best = -1;
+    double gbest = 9.0;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        fcfg_t co = *c;
+        co.nev = 0;
+        co.design_hold_min = hold;
+        co.peak_override_c = (float)r->peak_c;
+        co.hold_min = m;
+        co.origin_hold_min = hold;
+        learned_t Lo;
+        memset(&Lo, 0, sizeof Lo);
+        static fres_t ro;
+        run_firing(&co, &Lo, &ro);
+        const cv_t vo = verdict(&ro, &co, fm, 0x7, NODES_CL);
+        if (vo.fire_min >= 0.95) { best = m; gbest = vo.guard_exc; hi = m - 1; } else lo = m + 1;
+    }
+    return !(best >= 0 && gbest <= 0.0);
+}
+
+static void print_under_classes(const char *id, const int *cls)
+{
+    printf("  info [%s] under-fire cause classes:", id);
+    for (int k = 0; k < UC_N; k++)
+        if (k != UC_INFEAS || getenv("WP3_ORACLE_CLASSES")) printf(" %s %d;", UC_NAME[k], cls[k]);
+    printf("\n");
+}
+
+// `dense`: extra looks at 25 % and 70 % of the hold besides the 50 % and 90 % ones (the "denser-look" variant gated beside every grid).
+// `under_max`: regression bound on the under-fire cell count (measured + 1; owner: under-fire is nearly as bad as over-fire, it may not grow silently).
+static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate_t gate, bool all_sets_flag, unsigned fire_mask_override, bool dense, int under_max, int expect_cells)
 {
     static cell_t g[80];
     const int n = build_grid(g, 80, small);
     static dist_t d;
     memset(&d, 0, sizeof d);
     int d4_ev = 0, d4_viol = 0;
+    int cls[UC_N] = {0};
+    // The grid must be the one the plan names (W7 FULL loads {1, 1.5, 2, 3}x = 120 cells; W15 120; T8 240; W10 60): a shrunk grid gates nothing.
+    report(n * nvar == expect_cells || g_stride > 1, id, "grid size %d cells == %d (the plan's grid)", n * nvar, expect_cells);
+    double fmin_firing = 1e9, fmax_firing = -1e9;
     for (int v = 0; v < nvar; v++)
         for (int i = 0; i < n; i += g_stride) {
             fcfg_t c;
@@ -1682,8 +1783,11 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
             if (all_sets_flag) all_sets(&c), obs_plan(&c, g[i].plan == 0 ? 0 : 1, 0x7);
             if (mod) mod(&c, &g[i], v);
             if (g_reobs) {
-                add_ev(&c, EV_HOLD_FRAC, 0.5, all_sets_flag ? 0x7 : 0x2);
-                add_ev(&c, EV_HOLD_FRAC, 0.9, all_sets_flag ? 0x7 : 0x2);
+                const unsigned lm = all_sets_flag ? 0x7 : 0x2;
+                if (dense) add_ev(&c, EV_HOLD_FRAC, 0.25, lm);
+                add_ev(&c, EV_HOLD_FRAC, 0.5, lm);
+                if (dense) add_ev(&c, EV_HOLD_FRAC, 0.7, lm);
+                add_ev(&c, EV_HOLD_FRAC, 0.9, lm);
             }
             learned_t L;
             memset(&L, 0, sizeof L);
@@ -1692,6 +1796,15 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
             const unsigned fm = fire_mask_override ? fire_mask_override : set_mask(&c);
             const cv_t cv = verdict(&r, &c, fm, 0x7, NODES_CL);
             dist_add(&d, &cv);
+            if (cv.ran) {
+                if (cv.fire_min < fmin_firing) fmin_firing = cv.fire_min;
+                if (cv.fire_min > fmax_firing) fmax_firing = cv.fire_min;
+            }
+            if (cv.ran && cv.under) {
+                int k = under_class(&r);
+                if (getenv("WP3_ORACLE_CLASSES") && oracle_infeasible(&c, &r, g[i].hold, fm)) k = UC_INFEAS;
+                cls[k]++;
+            }
             d4_ev += r.d4_events;
             d4_viol += r.d4_viol;
             if (verbose() || (!cv.pass && getenv("WP3_FAILS")))
@@ -1703,16 +1816,24 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     for (int k = 0; k < (d.n < 512 ? d.n : 512); k++)
         if (d.gexc[k] > max_exc && d.gexc[k] < 8.0) max_exc = d.gexc[k];
     printf("  info [%s] over-fire cells %d, max guard excess %+.3f; D4 withdrawal events %d, ceiling violations %d\n", id, d.over, max_exc, d4_ev, d4_viol);
+    printf("  info [%s] pass/over/under %d/%d/%d of %d; firing F min %.3f median %.3f max %.3f\n", id, d.pass, d.over, d.under, d.n, fmin_firing,
+           d.n ? d.fire[d.n / 2 < 512 ? d.n / 2 : 511] : 0.0, fmax_firing);
+    print_under_classes(id, cls);
     g_d4_events_total += d4_ev;
     // Gated D4 invariant (diagnosis sec 4, decision 49 + reading 57): an apply that has witness-added minutes, r_cap < r_now and a ceiling
     // at least 3 min below the dwell never leaves the dwell above max(scheduled, floor(elapsed + r_cap)), whatever plan was taken.
     report(d4_viol == 0, id, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
+    if (under_max >= 0) {
+        char ut[48];
+        snprintf(ut, sizeof ut, "%s:under", id);
+        report(d.under <= under_max, ut, "under-fire cells %d within the regression bound %d (measured + 1; under-fire is a failure, it may not grow)", d.under, under_max);
+    }
     if (gate == GATE_NO_OVER) {
-        criterion(id, d.over == 0, "no over-fired cell (%d over-fire of %d, max guard excess %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%) [reported, not gated]",
+        criterion(id, d.over == 0, "no over-fired cell (%d over-fire of %d, max guard excess %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%)",
                   d.over, d.n, max_exc, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
     } else if (gate == GATE_W15) {
         criterion(id, d.over <= W15_MAX_OVER && max_exc <= W15_MAX_EXC,
-                  "over-fire only the accepted model-error residual (%d of %d cells, limit %d; max guard excess %+.3f, limit %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%) [reported, not gated]",
+                  "over-fire only the accepted model-error residual (%d of %d cells, limit %d; max guard excess %+.3f, limit %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%)",
                   d.over, d.n, W15_MAX_OVER, max_exc, W15_MAX_EXC, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
     } else {
         memset(&g_acc, 0, sizeof g_acc);
@@ -1850,6 +1971,7 @@ static double true_offset_ref(const fcfg_t *base)
     return r.dt_true_end[1];
 }
 
+static int g_mis_dir = -2; // W12: the misread, in states added to the firing-cone state of the firing's last look
 static void run_learning(const fcfg_t *base, int nf, traj_t *t, int mis_firing, bool learn_big_first_firing)
 {
     learned_t L;
@@ -1858,7 +1980,7 @@ static void run_learning(const fcfg_t *base, int nf, traj_t *t, int mis_firing, 
         fcfg_t c = *base;
         c.noise_seed = base->noise_seed ? base->noise_seed + 7919u * (unsigned)k : 0;
         c.learn_big_first = learn_big_first_firing && k == 0;
-        if (k == mis_firing) c.ev[0].misread_firing = -2;
+        if (k == mis_firing) c.ev[c.nev - 1].misread_firing = g_mis_dir; // the firing's LAST look: the last look decides the learning target (W12 was vacuous on the first)
         static fres_t r;
         run_firing(&c, &L, &r);
         t->l[k] = L.l[1];
@@ -1972,6 +2094,14 @@ static void case_w12_w13(void)
     run_learning(&b, nf, &ref, -1, false);
     const int mk = 3;
     run_learning(&b, nf, &mis, mk, false);
+    // The -2 misread (cones read further back than they are) asks for MORE offset than the 3 C learning step allows, so its step equals the
+    // reference's capped step and the run does not differ: the vacuity the review found. The +2 misread (cones read further on) lowers the target
+    // below the step and does differ; both directions are run, both gated on the 3 C step, and the run must differ in at least one.
+    static traj_t mis_up;
+    memset(&mis_up, 0, sizeof mis_up);
+    g_mis_dir = +2;
+    run_learning(&b, nf, &mis_up, mk, false);
+    g_mis_dir = -2;
     const double step_mis = fabs(mis.l[mk] - (mk ? mis.l[mk - 1] : 0.0));
     // undo: restore the pre-change value (one level)
     // Recovery: within 3 firings after the misread the trajectory is back on the reference.
@@ -1979,9 +2109,15 @@ static void case_w12_w13(void)
     const double recov = fabs(mis.l[rk] - ref.l[rk]);
     printf("    W12: L[%d] %.2f (before %.2f, step %.2f), reference L[%d] %.2f, misread run L[%d] %.2f (gap %.2f)\n", mk, mis.l[mk], mk ? mis.l[mk - 1] : 0.0, step_mis, rk,
            ref.l[rk], rk, mis.l[rk], recov);
-    criterion("W12", step_mis <= WITNESS_LEARN_STEP_C + 1e-3 && recov <= WITNESS_LEARN_STEP_C + 1e-3,
-              "misread moves L at most %.0f C (%.2f); undo restores the value before the change (one level, by construction); recovery within 3 firings: gap %.2f C",
-              (double)WITNESS_LEARN_STEP_C, step_mis, recov);
+    // Non-vacuity: the misread run must differ from the reference at the misread firing or after it (the misread reached the learning).
+    double differ = 0.0;
+    for (int k = mk; k < nf; k++) differ = fmax(differ, fmax(fabs(mis.l[k] - ref.l[k]), fabs(mis_up.l[k] - ref.l[k])));
+    const double step_up = fabs(mis_up.l[mk] - (mk ? mis_up.l[mk - 1] : 0.0));
+    const double recov_up = fabs(mis_up.l[rk] - ref.l[rk]);
+    printf("    W12 (+2 misread): L[%d] %.2f (step %.2f), L[%d] %.2f vs reference %.2f (gap %.2f)\n", mk, mis_up.l[mk], step_up, rk, mis_up.l[rk], ref.l[rk], recov_up);
+    criterion("W12", step_mis <= WITNESS_LEARN_STEP_C + 1e-3 && recov <= WITNESS_LEARN_STEP_C + 1e-3 && step_up <= WITNESS_LEARN_STEP_C + 1e-3 && recov_up <= WITNESS_LEARN_STEP_C + 1e-3 && differ > 0.05,
+              "misread (on the firing's last look, -2 and +2) moves L at most %.0f C (%.2f / %.2f); a misread run differs from the reference (max gap %.2f C, non-vacuous); undo restores the value before the change (one level, by construction); recovery within 3 firings: gap %.2f / %.2f C",
+              (double)WITNESS_LEARN_STEP_C, step_mis, step_up, differ, recov, recov_up);
 
     b.noise_p = 0.2f;
     b.noise_seed = 4242u;
@@ -2024,6 +2160,26 @@ static void case_w14(void)
                r.nlog ? r.log[0].refusal : "", r.dwell_final, r.dwell_origin, v.fire_min, v.guard_exc);
         if (!v.pass) printf("      info: original criterion (F >= 0.95 and guard) not met: fire F min %.3f guard %+.3f\n", v.fire_min, v.guard_exc);
         if (!(first_anchor && head_ok && !v.over)) all = false; // decision 52: under-fire accepted after anchoring, over-fire is not
+    }
+    // Decision 49 withdraws witness-added minutes above the scheduled hold: the same restart with the scheduled hold = the working copy (40, nothing
+    // to withdraw) is measured as an info line, so the effect of the withdrawal is visible (coordinator question, WP3 fix round).
+    for (int i = 0; i < 2; i++) {
+        fcfg_t c;
+        base_cfg(&c);
+        c.restart_at_c = at[i];
+        c.hold_min = 40;
+        c.origin_hold_min = 40;
+        obs_plan(&c, 0, 0x2);
+        add_ev(&c, EV_HOLD_FRAC, 0.0, 0x2);
+        add_ev(&c, EV_HOLD_FRAC, 0.25, 0x2);
+        add_ev(&c, EV_HOLD_FRAC, 0.5, 0x2);
+        learned_t L;
+        memset(&L, 0, sizeof L);
+        static fres_t r;
+        run_firing(&c, &L, &r);
+        const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
+        printf("  info [W14] scheduled = working copy (40): restart at %.0f dwell %d (+%d), fire F min %.3f guard %+.3f, D4 events %d\n", at[i], r.dwell_final, r.dwell_final - 40,
+               v.fire_min, v.guard_exc, r.d4_events);
     }
     criterion("W14", all, "no correction before the first observation, anchoring-only first apply, guard holds after anchoring (F reported), headroom from the origin dwell");
 }
@@ -2160,14 +2316,21 @@ static void case_t3_t4(void)
 
 static void case_t5(void)
 {
-    printf("T5 cross-zone: cross_zone_max_delta_c 30 C (and 28 C), middle 25 C cold\n");
-    float trim30 = 0.0f, trim28 = 0.0f;
-    for (int v = 0; v < 2; v++) {
+    printf("T5 cross-zone: cross_zone_max_delta_c 30, 28, 24, 20 and 16 C, middle TC reads 15 C high (zone cold), a set at each zone\n");
+    // The spread the limit applies to is the zones' readings plus trims (witness_trim_spread), not the trim alone, and a trim moves in 10 C steps
+    // with at most two corrections: the 28 C setting (limit 23) lands on the same 20 C trim as 30 C, so it does not bind and the original T5 (30 vs 28)
+    // proved nothing. Cone node: the middle zone is trimmed 20 C and its neighbours less, so tightening the limit cuts the trim (20 -> 15.5 C at
+    // 16 C): gated "never grows as the limit tightens, <= 25 C, falls by >= 4 C". Load node: all three zones are trimmed by the same 20 C, the spread
+    // stays 0 and no setting can bind: gated as "equal trims, no growth" and recorded here instead of a vacuous pass.
+    const float setting[5] = {30.0f, 28.0f, 24.0f, 20.0f, 16.0f};
+    float trim[5], t0[5], t2[5];
+    bool mono = true;
+    for (int v = 0; v < 5; v++) {
         fcfg_t c;
         base_cfg(&c);
-        c.tc_off[1] = 25.0f;
+        c.tc_off[1] = 15.0f;
         all_sets(&c);
-        c.cross_zone_max_delta_c = v == 0 ? 30.0f : 28.0f;
+        c.cross_zone_max_delta_c = setting[v];
         c.nev = 0;
         add_ev(&c, EV_RAMP, 30.0, 0x7);
         add_ev(&c, EV_HOLD_FRAC, 0.0, 0x7);
@@ -2176,10 +2339,20 @@ static void case_t5(void)
         memset(&L, 0, sizeof L);
         static fres_t r;
         run_firing(&c, &L, &r);
-        if (verbose()) dump(v ? "T5 28" : "T5 30", &c, &r);
-        (v == 0 ? &trim30 : &trim28)[0] = (float)r.trim_final[1];
+        if (verbose()) dump("T5", &c, &r);
+        trim[v] = (float)r.trim_final[1];
+        t0[v] = (float)r.trim_final[0];
+        t2[v] = (float)r.trim_final[2];
+        if (v && trim[v] > trim[v - 1] + 1e-3f) mono = false;
     }
-    criterion("T5", trim30 <= 25.0f + 1e-3 && trim28 <= 23.0f + 1e-3, "trim limited by cross_zone_max_delta_c - 5: %.1f C at 30 (<= 25), %.1f C at 28 (<= 23)", trim30, trim28);
+    printf("    T5 sweep (middle trim): %.1f / %.1f / %.1f / %.1f / %.1f C at settings 30 / 28 / 24 / 20 / 16 C; bottom %.1f / %.1f, top %.1f / %.1f C at 30 / 16\n", trim[0],
+           trim[1], trim[2], trim[3], trim[4], t0[0], t0[4], t2[0], t2[4]);
+    const bool equal_trims = fabsf(t0[0] - trim[0]) < 1e-3f && fabsf(t2[0] - trim[0]) < 1e-3f && fabsf(t0[4] - trim[4]) < 1e-3f && fabsf(t2[4] - trim[4]) < 1e-3f;
+    const bool binds = trim[0] - trim[4] >= 4.0f - 1e-3f;
+    const bool cannot_bind = g_obs_node == 1 && equal_trims; // every zone trimmed alike: spread 0
+    criterion("T5", trim[0] <= 25.0f + 1e-3f && mono && (binds || cannot_bind),
+              "the cross-zone limit %s: middle trim %.1f C at 30, %.1f at 24, %.1f at 16 (never grows as the limit tightens (%d), <= 25 C at 30; 28 C does not bind: %.1f C)",
+              binds ? "binds" : "cannot bind (all zones trimmed alike, spread 0)", trim[0], trim[2], trim[4], mono, trim[1]);
 }
 
 static void case_t6_t7_t9(void)
@@ -2297,16 +2470,91 @@ static void diag_oracle(void)
     }
 }
 
+// ---- LRISK: stale learned offset (review HIGH-2) ----
+// L is trained on W11 (load 3x, six firings), then the W7 grid (all four loads) is fired with that stale offset: (i) learned start only, no
+// looks; (ii) the standard looks (50 % and 90 % of the hold); on the observer's node. Gated: no over-fire in any cell, the under-fire count at
+// its measured bound, and no look-again-only request corrects anything (decision 62).
+static const int LRISK_UNDER_MAX[2][2] = {{LRISK_UNDER_C0, LRISK_UNDER_C1}, {LRISK_UNDER_L0, LRISK_UNDER_L1}}; // [node][looks]
+
+static void case_lrisk(void)
+{
+    char id[24];
+    snprintf(id, sizeof id, "LRISK%s", g_id_sfx);
+    printf("%s stale learned offset: L trained on W11 (3x, 6 firings), then the W7 grid at every load, no looks and the standard looks\n", id);
+    fcfg_t b;
+    learn_base(&b);
+    learned_t Lt;
+    memset(&Lt, 0, sizeof Lt);
+    for (int k = 0; k < 6; k++) {
+        fcfg_t c = b;
+        static fres_t r;
+        run_firing(&c, &Lt, &r);
+    }
+    static cell_t g[80];
+    const int n = build_grid(g, 80, false);
+    int over_tot = 0, la_ap = 0, la_ch = 0;
+    for (int looks = 0; looks < 2; looks++) {
+        int over = 0, under = 0, cnt = 0, cls[UC_N] = {0};
+        double mx = -9.0, fmn = 1e9, fmx = -1e9;
+        const int la0 = g_la_applies, lc0 = g_la_changed;
+        for (int i = 0; i < n; i++) {
+            if (!looks && g[i].plan == 1) continue; // no looks: the observation plan is irrelevant
+            fcfg_t c;
+            cell_cfg(&c, &g[i]);
+            if (!looks) c.nev = 0;
+            else {
+                add_ev(&c, EV_HOLD_FRAC, 0.5, 0x2);
+                add_ev(&c, EV_HOLD_FRAC, 0.9, 0x2);
+            }
+            learned_t L = Lt;
+            static fres_t r;
+            run_firing(&c, &L, &r);
+            const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
+            cnt++;
+            if (v.ran) {
+                if (v.over) over++;
+                if (v.under) { under++; cls[under_class(&r)]++; }
+                if (v.guard_exc > mx) mx = v.guard_exc;
+                if (v.fire_min < fmn) fmn = v.fire_min;
+                if (v.fire_min > fmx) fmx = v.fire_min;
+            }
+            if (verbose() && v.over) dump("LRISK over", &c, &r);
+        }
+        la_ap += g_la_applies - la0;
+        la_ch += g_la_changed - lc0;
+        over_tot += over;
+        printf("  info [%s] %s: pass/over/under %d/%d/%d of %d; firing F min %.3f max %.3f; max guard excess %+.3f\n", id, looks ? "standard looks" : "no looks", cnt - over - under, over, under,
+               cnt, fmn, fmx, mx);
+        char lab[40];
+        snprintf(lab, sizeof lab, "%s %s", id, looks ? "looks" : "no looks");
+        print_under_classes(lab, cls);
+        char ut[48];
+        snprintf(ut, sizeof ut, "%s:under", id);
+        report(under <= LRISK_UNDER_MAX[g_obs_node][looks], ut, "%s: under-fire cells %d within the regression bound %d (measured + 1)", looks ? "standard looks" : "no looks", under,
+               LRISK_UNDER_MAX[g_obs_node][looks]);
+    }
+    criterion("LRISK", over_tot == 0, "no over-fire with a stale learned offset (L %.1f C trained at 3x load; %d over-fire cells over no-look and look variants)", Lt.l[1], over_tot);
+    report(la_ap > 0 && la_ch == 0, id, "look-again-only requests make no correction (decision 62): %d such applies, %d changed the hold (non-vacuous: > 0)", la_ap, la_ch);
+}
+
 int main(void)
 {
     if (getenv("WP3_ORACLE")) { diag_oracle(); return 0; }
     const clock_t t0 = clock();
     printf("sim_witness: witness-cone whole-firing simulations (docs/WITNESS_CONE_PLAN.md sec 9.3)%s\n", full_run() ? " [KILN_SIM_FULL]" : "");
+    if (getenv("WP3_ONLY") && strstr(getenv("WP3_ONLY"), "T5")) { // developer switch: the T5 sweep alone, both observer nodes
+        for (g_obs_node = 0; g_obs_node < 2; g_obs_node++) {
+            g_id_sfx = g_obs_node ? "@L" : "@C";
+            case_t5();
+        }
+        return g_fail ? 1 : 0;
+    }
     case_w1();
     case_w2_w3(false);
     case_w2_w3(true);
-    printf("W7 factorial (load x finish rate x hold x observation point; re-observed at 50%% and 90%% of the hold)\n");
-    run_grid("W7", mod_node, 2, !full_run(), GATE_NO_OVER, false, 0);
+    printf("W7 factorial, FULL loads {1, 1.5, 2, 3}x (load x finish rate x hold x observation point; re-observed at 50%% and 90%% of the hold), then the denser-look variant\n");
+    run_grid("W7", mod_node, 2, false, GATE_NO_OVER, false, 0, false, W7_UNDER_MAX, 120);
+    run_grid("W7+", mod_node, 2, false, GATE_NO_OVER, false, 0, true, W7D_UNDER_MAX, 120);
     // Single-run cases: run once per observer node (owner 2026-12-14: cone-node and load-node runs are both required).
     for (g_obs_node = 0; g_obs_node < 2; g_obs_node++) {
         printf("---- single-run cases, observer node %s ----\n", g_obs_node ? "L (load)" : "C (cone)");
@@ -2326,17 +2574,17 @@ int main(void)
         case_t3_t4();
         case_t5();
         case_t6_t7_t9();
-        if (!full_run()) {
-            // Default run: the grids below run on the cone-node observer only.
-        }
+        case_lrisk();
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");
-            run_grid("W10", mod_shift, 2, true, GATE_REPORT, false, 0);
+            run_grid("W10", mod_shift, 2, true, GATE_REPORT, false, 0, false, -1, 60);
             printf("W15 model error: W7 grid under hold rate /2, /3 and E -20%%, +20%%\n");
-            run_grid("W15", mod_pert, 4, true, GATE_W15, false, 0);
+            run_grid("W15", mod_pert, 4, true, GATE_W15, false, 0, false, W15_UNDER_MAX, 120);
+            run_grid("W15+", mod_pert, 4, true, GATE_W15, false, 0, true, W15D_UNDER_MAX, 120);
             printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone\n");
-            run_grid("T8", mod_t8, 8, true, GATE_NO_OVER, true, 0);
+            run_grid("T8", mod_t8, 8, true, GATE_NO_OVER, true, 0, false, T8_UNDER_MAX, 240);
+            run_grid("T8+", mod_t8, 8, true, GATE_NO_OVER, true, 0, true, T8D_UNDER_MAX, 240);
         }
     }
     g_obs_node = 0;
