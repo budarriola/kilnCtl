@@ -8871,6 +8871,18 @@ static void test_export_import_roundtrips_profile_trims(void)
                    "invalid trim refused with the entry prefix, nothing written");
         if (ok) printf("    bad trim case %u: ok=%d err=%s writes=%d saves=%d\n", k, (int)ok, err, g_total_write_calls, g_profile_save_calls);
     }
+    /* The precheck (runs BEFORE the candidate collector) is the one that refuses a bad trim in entry 1 while entry 0
+     * carries a collector-only refusal (name too long): the reported entry proves which pass spoke. */
+    {
+        static const char two[] =
+            "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":["
+            "{\"id\":0,\"name\":\"ThisNameIsWayTooLongForASlot\",\"zone_mask\":1,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]},"
+            "{\"id\":1,\"name\":\"Bad\",\"zone_mask\":1,\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0,"
+            "\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
+        ok = test_backup_import_apply(two, err, sizeof(err));
+        TEST_CHECK(!ok && strstr(err, "profile entry 1: ") != NULL && strstr(err, "trim") != NULL,
+                   "precheck refuses entry 1's bad trim before the collector reaches entry 0's name");
+    }
 }
 
 static char s_bi_body[3072];
