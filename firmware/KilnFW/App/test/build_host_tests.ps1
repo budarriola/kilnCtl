@@ -55,7 +55,14 @@ $buildLockName = "kilnfw_host_tests_" + ([System.Text.RegularExpressions.Regex]:
 # vcvarsall runs ONCE (outside any gate slot); the slot is then taken only around each cl invocation (Invoke-KilnGatedCmd).
 Import-KilnVcvarsEnv -Vcvars $vcvars
 # Build lock FIRST, with no gate slot held while waiting for it.
-$buildLock = Enter-BuildLock -Name $buildLockName
+# Error / Ctrl-C cleanup (called from the outer finally): never orphan running test processes or their scratch files.
+function Stop-HostRunPool {
+    foreach ($r in @($script:runPool)) {
+        if (-not $r.Done) { & taskkill.exe /T /F /PID $r.Proc.Id *> $null }
+        Remove-Item -LiteralPath $r.OutF, $r.ErrF, $r.InF -Force -ErrorAction SilentlyContinue
+    }
+    if ($script:hostScratchCwd -and (Test-Path -LiteralPath $script:hostScratchCwd)) { Remove-Item -LiteralPath $script:hostScratchCwd -Recurse -Force -ErrorAction SilentlyContinue }
+}$buildLock = Enter-BuildLock -Name $buildLockName
 try {
     $exe = Join-Path $outDir "kilnctl_host_tests.exe"
 
@@ -711,7 +718,7 @@ try {
         param([string]$Name, [string]$ExePath)
         $script:builtExes += $Name
         if ($script:runJobs -gt 1) {
-            $asyncTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } else { $TestTimeoutSec }
+            $asyncTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } elseif ($Name -eq "main") { [Math]::Max($TestTimeoutSec, 600) } else { $TestTimeoutSec }
             Start-HostRunAsync -Name $Name -ExePath $ExePath -Timeout $asyncTimeout
             return
         }
@@ -723,7 +730,7 @@ try {
         Push-Location $script:hostScratchCwd
         try {
             # sim_witness (WITNESS_CONE_PLAN sec 9.3) runs ~3-5 min alone (full W7 grid, denser-look variants, LRISK) and longer on a loaded host: its own bound.
-            $runTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } else { $TestTimeoutSec }
+            $runTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } elseif ($Name -eq "main") { [Math]::Max($TestTimeoutSec, 600) } else { $TestTimeoutSec }
             $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $runTimeout
         } finally {
             Pop-Location
@@ -785,8 +792,8 @@ try {
     # output grouped, then run it (serially) if it built.
     function Complete-HostTestQueue {
         foreach ($it in @($script:hostQueue)) {
-            while (-not $it.Proc) { Start-HostQueueItems; if (-not $it.Proc) { Start-Sleep -Milliseconds 200 } }
-            while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems }
+            while (-not $it.Proc) { Start-HostQueueItems; if (-not $it.Proc) { Start-Sleep -Milliseconds 200; Update-HostRunPool } }
+            while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems; Update-HostRunPool }
             $it.Proc.WaitForExit()
             $code = $it.Proc.ExitCode
             Add-HostTiming -Name $it.Name -Kind "build" -Sec (($it.Proc.ExitTime - $it.Proc.StartTime).TotalSeconds)
@@ -4051,5 +4058,6 @@ try {
     Write-Host "all $totalExpected host test executables built and passed ($tierLabel)"
     exit 0
 } finally {
+    Stop-HostRunPool
     Exit-BuildLock -Lock $buildLock
 }

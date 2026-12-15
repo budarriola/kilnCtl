@@ -56,7 +56,7 @@ $outerTries = @(Find-All $ast { param($n) $n -is [System.Management.Automation.L
 Assert-True ($outerTries.Count -eq 1) "exactly one top-level try/finally releasing the build lock"
 $tryAst = $outerTries[0]
 $finStmts = @($tryAst.Finally.Statements | ForEach-Object { $_.Extent.Text.Trim() })
-Assert-True ($finStmts.Count -eq 1 -and $finStmts[0] -eq 'Exit-BuildLock -Lock $buildLock') "outer finally holds only the lock release"
+Assert-True ($finStmts.Count -eq 2 -and $finStmts[0] -eq 'Stop-HostRunPool' -and $finStmts[1] -eq 'Exit-BuildLock -Lock $buildLock') "outer finally holds only the pool cleanup then the lock release"
 Assert-True ($tryAst.CatchClauses.Count -eq 0) "outer try has no catch clause (a catch would turn a thrown error into exit 0) (LOW-3)"
 Assert-True ((Find-All $ast { param($n) $n -is [System.Management.Automation.Language.TrapStatementAst] }).Count -eq 0) "no trap statement (LOW-3)"
 
