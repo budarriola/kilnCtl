@@ -11,7 +11,7 @@
 //  - Truth: a second heat-work integral (the estimator's Arrhenius kinetics, optionally perturbed) on nodes that
 //    bracket the cones: the soak-mass node L (slow), an added passive cone node
 //    dTc/dt = (0.5*E + 0.5*L - Tc)/120 s, and the TC tip S (used by W1). The pass criterion is checked on BOTH
-//    L and the cone node; the observer reads one of them (cone node by default, L under KILN_SIM_FULL).
+//    L and the cone node; the observer reads one of them (the grids and single-run cases run both: @C and @L).
 //  - Observer: reads the truth cone states of the chosen node; thresholds can be shifted or noisy.
 //  - Corrections: the harness calls witness_trim_solve() (Hold / Trim / Trim + hold, the recommended plan is
 //    always taken) with the inputs the executor would hand it and applies the result to its schedule copy through
@@ -29,8 +29,9 @@
 // (decision 52), has_learned on zones with a learned firing (56), one learned-offset-only apply per firing before any look (56),
 // recorded intervals and the learning list restarted on replaced_prev (55), scheduled_dwell_min = the profile's scheduled hold (49).
 //
-// Default run: a representative subset of every case (well under a minute). KILN_SIM_FULL=1 runs the full grids
-// (W7 / T8 / W15 / W10 cell grids, observer on the load node too, 10-firing learning sweeps).
+// The default run is already complete: every grid (W7 / W7+ / W10 / W15 / W15+ / T8 / T8+ / T8H) and every single-run case runs, W7 / W7+
+// on both node variants and the single-run cases, W15 / W15+ / T8 / T8+ and LRISK once per observer node (@C cone, @L load; the id carries the
+// node suffix). KILN_SIM_FULL=1 only lengthens the learning sweeps (10 firings instead of 6 / 8).
 //
 // HARNESS CONVENTIONS (harness choices where the plan is silent; each is a measurement convention, not a tuned
 // threshold):
@@ -693,7 +694,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
         w.dt_use[z] = L->l[z];
         r->lz_before[z] = L->l[z];
     }
-    w.headroom0 = 120 - (c->hold_min > r->dwell_origin ? c->hold_min - r->dwell_origin : 0);
+    w.headroom0 = WITNESS_FIRING_ADD_MAX_MIN - (c->hold_min > r->dwell_origin ? c->hold_min - r->dwell_origin : 0);
     if (w.headroom0 < 0) w.headroom0 = 0;
     bool fired[7] = {false}; // 0..5 the case's events; 6 the internal learned-offset-only look (decision 56, no observation)
     obs_log_t pre_lg;        // scratch log of that internal apply (kept out of r->log so case indices stay on the user's looks)
@@ -968,8 +969,11 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             const int dwell_before = dwell_min;
             bool d4_event = false;
             int d4_ceil = 0;
-            if (to.ok && dwell_min > r->dwell_origin && to.hold.hold.r_cap < (double)dwell_min - el_min_d4) {
-                d4_ceil = (int)floor(el_min_d4 + to.hold.hold.r_cap + 1e-9);
+            // Decision 49's "new cap" is the cap of the plan being applied (reading 57 extends the ceiling to Trim plans with their own r_need):
+            // the TAKEN plan's r_cap, not the Hold plan's (coordinator reading 64; the harness used the Hold plan's and flagged a Trim+hold apply).
+            const double d4_rcap = (kind >= 0 && plan) ? plan->hold.r_cap : to.hold.hold.r_cap;
+            if (to.ok && dwell_min > r->dwell_origin && d4_rcap < (double)dwell_min - el_min_d4) {
+                d4_ceil = (int)floor(el_min_d4 + d4_rcap + 1e-9);
                 if (d4_ceil < r->dwell_origin) d4_ceil = r->dwell_origin;
                 d4_event = d4_ceil <= dwell_min - 3;
             }
@@ -1010,7 +1014,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                     r->d4_viol++;
                     if (r->d4_viol_log++ < 3 && getenv("WP3_D4LOG"))
                         printf("      D4 violation: dwell %d -> %d, ceiling %d (scheduled %d, r_cap %.1f, elapsed %.1f, plan %s)\n", dwell_before, dwell_min, d4_ceil,
-                               r->dwell_origin, to.hold.hold.r_cap, el_min_d4, plan_name(lg->plan));
+                               r->dwell_origin, d4_rcap, el_min_d4, plan_name(lg->plan));
                 }
             }
             if (pre) {
@@ -1423,6 +1427,39 @@ static void case_w1(void)
 // ---- W2 / W3 ----
 #define W3_MIN_F 0.85
 
+// Under-fire floors of the single-run cases (owner: under-fire is nearly as bad as over-fire): the firing F of each case may not fall below its measured
+// value minus 0.02 (like W3's F floor). Keyed by case id + observer node suffix; a case without an entry fails.
+typedef struct {
+    const char *tag;
+    double floor_f;
+} floor_t;
+static const floor_t FLOORS[] = {
+    {"W2", 0.654},
+    {"W9@C", 0.817},
+    {"W11@C", 0.839},
+    {"W13@C", 0.839},
+    {"W14@C", 0.996},
+    {"W9@L", 0.741},
+    {"W11@L", 0.638},
+    {"W13@L", 0.638},
+    {"W14@L", 0.811},
+    {NULL, 0.0}};
+static void gate_floor(const char *id, double measured)
+{
+    char tag[40];
+    snprintf(tag, sizeof tag, "%s%s", id, g_id_sfx);
+    const floor_t *f = NULL;
+    for (int i = 0; FLOORS[i].tag; i++)
+        if (strcmp(FLOORS[i].tag, tag) == 0) f = &FLOORS[i];
+    printf("  info [%s] firing F floor: measured %.3f\n", tag, measured);
+    report(f != NULL, tag, "an under-fire floor is recorded for this case");
+    if (f) {
+        char t2[48];
+        snprintf(t2, sizeof t2, "%s:floor", tag);
+        report(measured >= f->floor_f, t2, "firing F %.3f at or above the floor %.3f (measured - 0.02)", measured, f->floor_f);
+    }
+}
+
 static void case_w2_w3(bool w3)
 {
     const char *id = w3 ? "W3" : "W2";
@@ -1488,6 +1525,7 @@ static void case_w2_w3(bool w3)
         // Owner 2026-12-14 (decision 52): the cautious cap lets a firing observed once or twice end below F 1 (diagnosis 0.75-0.93);
         // the gate is "no over-fire", the firing-cone F range is reported. The original (every cell passes) stays as an info line.
         printf("  info [W2] original criterion (every cell passes both bounds): %s; gated cells' firing F range %.3f .. %.3f\n", all ? "pass" : "fail", worst_fire, fmax_c);
+        gate_floor("W2", worst_fire);
         criterion(id, !over_any, "no over-fire in any cell (max guard excess %+.3f); firing F range %.3f .. %.3f (under-fire accepted, decision 52)", worst_g,
                   worst_fire, fmax_c);
         return;
@@ -1701,21 +1739,54 @@ typedef enum {
 
 // W15 residual (E -20 % truth: the true offset lies outside the widened interval). Measured 2026-12-14: 3 of 120 cells, max guard excess +0.066
 // (diagnosis), 2 cells / +0.028 in this harness; gate at the measured count and excess plus a small margin (one cell, 0.02 F).
-// Under-fire regression bounds: measured count + 1 (2026-12-14, WP2k production on dev 28a638090, decay 0.40, decision 63; W7 FULL 41, W7+ 23, W15 82,
-// W15+ 82, T8 192, T8+ 188, LRISK cone no-look 12 / looks 15, load no-look 28 / looks 22). Under-fire is a failure (owner): a bound that rises needs a decision, not an edit.
-#define W7_UNDER_MAX 42
-#define W7D_UNDER_MAX 24
-#define W15_UNDER_MAX 83
-#define W15D_UNDER_MAX 83
-#define T8_UNDER_MAX 193
-#define T8D_UNDER_MAX 189
-#define LRISK_UNDER_C0 13
-#define LRISK_UNDER_C1 16
-#define LRISK_UNDER_L0 29
-#define LRISK_UNDER_L1 23
+// Regression bounds per grid tag (measured 2026-12-14 on the WP2k production, decay 0.40, plus the margin the owner asked for: under-fire is nearly
+// as bad as over-fire, so it may not grow silently). `under`: under-fire cells (measured + 1); `shortfall`: sum over the under-fire cells of
+// (0.95 - firing F), the depth of the miss (measured + 5 %); `p10`: the 10th percentile of the firing F over the grid (measured - 5 %). A bound that
+// moves needs a decision, not an edit. A grid without an entry fails.
+typedef struct {
+    const char *tag;
+    int under;
+    double shortfall, p10;
+} bound_t;
+static const bound_t BOUNDS[] = {
+    {"W7", 42, 8.11, 0.701},
+    {"W7+", 24, 6.70, 0.821},
+    {"W15@C", 83, 13.02, 0.649},
+    {"W15+@C", 83, 10.68, 0.708},
+    {"T8@C", 193, 93.83, 0.272},
+    {"T8+@C", 189, 91.93, 0.281},
+    {"W15@L", 89, 25.94, 0.357},
+    {"W15+@L", 79, 22.24, 0.357},
+    {"T8@L", 208, 112.64, 0.166},
+    {"T8+@L", 199, 105.25, 0.193},
+    {"LRISK@C no looks", 13, 2.84, 0.593},
+    {"LRISK@C looks", 16, 1.15, 0.845},
+    {"LRISK@L no looks", 29, 5.00, 0.501},
+    {"LRISK@L looks", 23, 1.80, 0.817},
+    {NULL, 0, 0.0, 0.0}};
+static const bound_t *bound_for(const char *tag)
+{
+    for (int i = 0; BOUNDS[i].tag; i++)
+        if (strcmp(BOUNDS[i].tag, tag) == 0) return &BOUNDS[i];
+    return NULL;
+}
+static void gate_depth(const char *tag, int under, double shortfall, double p10)
+{
+    const bound_t *b = bound_for(tag);
+    printf("  info [%s] depth: under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, under, shortfall, p10);
+    report(b != NULL, tag, "a regression bound is recorded for this grid");
+    if (!b) return;
+    char t2[64];
+    snprintf(t2, sizeof t2, "%s:under", tag);
+    report(under <= b->under, t2, "under-fire cells %d within the regression bound %d (measured + 1; under-fire is a failure, it may not grow)", under, b->under);
+    snprintf(t2, sizeof t2, "%s:depth", tag);
+    report(shortfall <= b->shortfall && p10 >= b->p10, t2, "depth of the under-fire: shortfall sum %.3f F (bound %.3f), p10 firing F %.3f (floor %.3f)", shortfall,
+           b->shortfall, p10, b->p10);
+}
 #define W15_MAX_OVER 3
 #define W15_MAX_EXC 0.05
 
+static bool g_twin; // T8H: also run each cell without the re-observations (the gate on the witness's share)
 static int g_d4_events_total; // summed over the D4-gated grids (non-vacuity gate in main)
 
 // Under-fire cause classes (printed per grid; owner 2026-12-14: "underfiring is nearly as bad as overfiring"). Classified from the firing's own
@@ -1770,16 +1841,20 @@ static void print_under_classes(const char *id, const int *cls)
 
 // `dense`: extra looks at 25 % and 70 % of the hold besides the 50 % and 90 % ones (the "denser-look" variant gated beside every grid).
 // `under_max`: regression bound on the under-fire cell count (measured + 1; owner: under-fire is nearly as bad as over-fire, it may not grow silently).
-static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate_t gate, bool all_sets_flag, unsigned fire_mask_override, bool dense, int under_max, int expect_cells)
+static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate_t gate, bool all_sets_flag, unsigned fire_mask_override, bool dense, int expect_cells)
 {
     static cell_t g[80];
     const int n = build_grid(g, 80, small);
     static dist_t d;
     memset(&d, 0, sizeof d);
-    int d4_ev = 0, d4_viol = 0;
+    char tagb[48];
+    snprintf(tagb, sizeof tagb, "%s%s", id, g_id_sfx);
+    const char *tag = tagb; // the grid's id with its observer node suffix, for the check lines that do not go through criterion()
+    int d4_ev = 0, d4_viol = 0, twin_bad = 0, twin_n = 0, twin_raw = 0;
+    double twin_worst = -1e9, shortfall = 0.0;
     int cls[UC_N] = {0};
     // The grid must be the one the plan names (W7 FULL loads {1, 1.5, 2, 3}x = 120 cells; W15 120; T8 240; W10 60): a shrunk grid gates nothing.
-    report(n * nvar == expect_cells || g_stride > 1, id, "grid size %d cells == %d (the plan's grid)", n * nvar, expect_cells);
+    report(n * nvar == expect_cells || g_stride > 1, tag, "grid size %d cells == %d (the plan's grid)", n * nvar, expect_cells);
     double fmin_firing = 1e9, fmax_firing = -1e9;
     for (int v = 0; v < nvar; v++)
         for (int i = 0; i < n; i += g_stride) {
@@ -1806,12 +1881,33 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                 if (cv.fire_min > fmax_firing) fmax_firing = cv.fire_min;
             }
             if (cv.ran && cv.under) {
+                shortfall += 0.95 - cv.fire_min;
                 int k = under_class(&r);
                 if (getenv("WP3_ORACLE_CLASSES") && oracle_infeasible(&c, &r, g[i].hold, fm)) k = UC_INFEAS;
                 cls[k]++;
             }
             d4_ev += r.d4_events;
             d4_viol += r.d4_viol;
+            if (r.added_min >= 60) printf("    [%s] added-minutes cell: v%d load %.1f rate %.0f hold %d plan %d added %d\n", tag, v, g[i].load, g[i].rate, g[i].hold, g[i].plan, r.added_min);
+            if (r.d4_events > 0) printf("    [%s] D4 event cell: v%d load %.1f rate %.0f hold %d plan %d (events %d)\n", tag, v, g[i].load, g[i].rate, g[i].hold, g[i].plan, r.d4_events);
+            if (g_twin && cv.ran) { // the no-look twin: the same cell without the re-observations; the witness's share of the guard excess must not exceed it
+                fcfg_t c2;
+                cell_cfg(&c2, &g[i]);
+                if (all_sets_flag) all_sets(&c2), obs_plan(&c2, g[i].plan == 0 ? 0 : 1, 0x7);
+                if (mod) mod(&c2, &g[i], v);
+                learned_t L2;
+                memset(&L2, 0, sizeof L2);
+                static fres_t r2;
+                run_firing(&c2, &L2, &r2);
+                const cv_t cv2 = verdict(&r2, &c2, fm, 0x7, NODES_CL);
+                if (cv2.ran) {
+                    twin_n++;
+                    if (cv.guard_exc - cv2.guard_exc > twin_worst) twin_worst = cv.guard_exc - cv2.guard_exc;
+                    if (cv.guard_exc > cv2.guard_exc + 0.005) twin_raw++;
+                    // gated on the over-fire side only: a look that spends margin while still below the guard (excess < 0) harms nothing
+                    if (fmax(cv.guard_exc, 0.0) > fmax(cv2.guard_exc, 0.0) + 0.005) twin_bad++;
+                }
+            }
             if (verbose() || (!cv.pass && getenv("WP3_FAILS")))
                 printf("    %s v%d load %.1f rate %.0f hold %d obs %s: fire %.3f guard %+.3f %s%s\n", id, v, g[i].load, g[i].rate, g[i].hold,
                        g[i].plan ? "hold" : "ramp", cv.fire_min, cv.guard_exc, cv.pass ? "pass" : "FAIL", cv.over ? " (over-fire)" : "");
@@ -1828,12 +1924,15 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     g_d4_events_total += d4_ev;
     // Gated D4 invariant (diagnosis sec 4, decision 49 + reading 57): an apply that has witness-added minutes, r_cap < r_now and a ceiling
     // at least 3 min below the dwell never leaves the dwell above max(scheduled, floor(elapsed + r_cap)), whatever plan was taken.
-    report(d4_viol == 0, id, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
-    if (under_max >= 0) {
-        char ut[48];
-        snprintf(ut, sizeof ut, "%s:under", id);
-        report(d.under <= under_max, ut, "under-fire cells %d within the regression bound %d (measured + 1; under-fire is a failure, it may not grow)", d.under, under_max);
+    report(d4_viol == 0, tag, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
+    // A run that did not finish (ran_ok false: substep cap, delay truncation, peak not reached) is no cell of the distribution: none may hide.
+    report(d.bad == 0, tag, "every run finished (%d unfinished of %d)", d.bad, d.n);
+    if (g_twin) {
+        printf("  info [%s] with-looks guard excess minus the no-look twin: worst %+.4f over %d cells, %d above +0.005 (%d counting margin spent below the guard)\n", tag, twin_worst, twin_n, twin_bad, twin_raw);
+        report(twin_bad == 0, tag, "the witness's share of the guard excess: with looks no worse than the no-look twin in every cell (%d cells worse, worst %+.4f)", twin_bad, twin_worst);
     }
+    if (gate != GATE_REPORT) gate_depth(tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
+    else printf("  info [%s] depth: under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
     if (gate == GATE_NO_OVER) {
         criterion(id, d.over == 0, "no over-fired cell (%d over-fire of %d, max guard excess %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%)",
                   d.over, d.n, max_exc, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
@@ -1943,6 +2042,7 @@ static void case_w9(void)
     const bool restarted_ok = replaced && r.nint_end[1] == r.nobs_after_repl[1];
     const bool relengthens = r.nlog > 1 && r.log[1].dwell_new > r.log[1].dwell_old && !r.log[1].diff_rejected;
     printf("  info [W9] original criterion (misread cut at most half, true follow-up restores F >= 0.95 and the guard): %s\n", half_ok && v.pass ? "pass" : "fail");
+    gate_floor("W9", v.fire_min);
     criterion("W9", half_ok && !v.over && replaced && restarted_ok && relengthens,
               "one misread cuts at most half the remaining hold (%d), the contradicting look replaces it (%d replacements), recorded intervals restarted (%d of %d kept), the follow-up lengthens again (%d), guard holds (%+.3f); fire F min %.3f",
               half_ok, r.nrepl[1], r.nint_end[1], r.nobs_after_repl[1], relengthens, v.guard_exc, v.fire_min);
@@ -2062,6 +2162,11 @@ static void case_w11(void)
     // Restated (decisions 52, 56): "corrections fall" = the looks' corrections fall because the learned start already added the minutes; the
     // per-firing criterion keeps its guard bound, its F >= 0.95 half is reported (the cautious cap lets a firing observed twice end at F 0.75-0.93).
     printf("  info [W11] original criterion (total added falls %d: %+d -> %+d min; F >= 0.95 and guard at every firing %d)\n", falling_total, t.added[0], t.added[nf - 1], all_crit);
+    {
+        double fm11 = 1e9;
+        for (int k = 0; k < nf; k++) fm11 = fmin(fm11, t.crit_fire[k]);
+        gate_floor("W11", fm11);
+    }
     criterion("W11", no_overshoot && monotone && falling && moves && all_safe,
               "L moves towards the true offset %.1f C without overshooting (%d), monotone (%d), L moved (%d: %.1f), looks' corrections fall with the learned start alive (%d: looks %+d -> %+d min, learned start %+d), no over-fire at any firing (%d)",
               dt_true, no_overshoot, monotone, moves, t.l[nf - 1], falling, t.look_added[0], t.look_added[nf - 1], t.pre_added[nf - 1], all_safe);
@@ -2143,6 +2248,11 @@ static void case_w12_w13(void)
     int nsafe = 0;
     for (int k = 0; k < nf; k++) nsafe += noisy.safe[k];
     // Restated (decision 52): the noisy observer's firings are scored on the over-fire bound; the full criterion count is the info number.
+    {
+        double fm13 = 1e9;
+        for (int k = 0; k < nf; k++) fm13 = fmin(fm13, noisy.crit_fire[k]);
+        gate_floor("W13", fm13);
+    }
     criterion("W13", lend <= 5.0 && nsafe * 10 >= nf * 9, "L within 5 C of the noise-free run (%.2f), no over-fire in %d/%d firings (>= 90%%); full criterion in %d/%d", lend, nsafe, nf, ncrit, nf);
 }
 
@@ -2152,6 +2262,7 @@ static void case_w14(void)
     printf("W14 hot start: restart at 900 C and at 1150 C in the peak ramp\n");
     const float at[2] = {900.0f, 1150.0f};
     bool all = true;
+    double w14_fmin = 1e9;
     for (int i = 0; i < 2; i++) {
         fcfg_t c;
         base_cfg(&c);
@@ -2169,6 +2280,7 @@ static void case_w14(void)
         if (verbose()) dump(i ? "W14 1150" : "W14 900", &c, &r);
         const bool first_anchor = r.nlog >= 1 && r.log[0].anchoring_only && !r.log[0].changed;
         const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
+        if (v.fire_min < w14_fmin) w14_fmin = v.fire_min;
         const bool head_ok = r.dwell_final - r.dwell_origin <= 120;
         printf("    restart at %.0f: first obs anchoring-only %d (ref '%s'), dwell %d (origin %d), fire F min %.3f guard %+.3f\n", at[i], first_anchor,
                r.nlog ? r.log[0].refusal : "", r.dwell_final, r.dwell_origin, v.fire_min, v.guard_exc);
@@ -2195,6 +2307,7 @@ static void case_w14(void)
         printf("  info [W14] scheduled = working copy (40): restart at %.0f dwell %d (+%d), fire F min %.3f guard %+.3f, D4 events %d\n", at[i], r.dwell_final, r.dwell_final - 40,
                v.fire_min, v.guard_exc, r.d4_events);
     }
+    gate_floor("W14", w14_fmin);
     criterion("W14", all, "no correction before the first observation, anchoring-only first apply, guard holds after anchoring (F reported), headroom from the origin dwell");
 }
 
@@ -2488,7 +2601,6 @@ static void diag_oracle(void)
 // L is trained on W11 (load 3x, six firings), then the W7 grid (all four loads) is fired with that stale offset: (i) learned start only, no
 // looks; (ii) the standard looks (50 % and 90 % of the hold); on the observer's node. Gated: no over-fire in any cell, the under-fire count at
 // its measured bound, and no look-again-only request corrects anything (decision 62).
-static const int LRISK_UNDER_MAX[2][2] = {{LRISK_UNDER_C0, LRISK_UNDER_C1}, {LRISK_UNDER_L0, LRISK_UNDER_L1}}; // [node][looks]
 
 static void case_lrisk(void)
 {
@@ -2509,7 +2621,8 @@ static void case_lrisk(void)
     int over_tot = 0, la_ap = 0, la_ch = 0;
     for (int looks = 0; looks < 2; looks++) {
         int over = 0, under = 0, cnt = 0, cls[UC_N] = {0};
-        double mx = -9.0, fmn = 1e9, fmx = -1e9;
+        double mx = -9.0, fmn = 1e9, fmx = -1e9, shortf = 0.0, fv[80];
+        int nfv = 0, bad = 0;
         const int la0 = g_la_applies, lc0 = g_la_changed;
         for (int i = 0; i < n; i++) {
             if (!looks && g[i].plan == 1) continue; // no looks: the observation plan is irrelevant
@@ -2525,7 +2638,10 @@ static void case_lrisk(void)
             run_firing(&c, &L, &r);
             const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
             cnt++;
+            if (!v.ran) bad++;
             if (v.ran) {
+                fv[nfv++] = v.fire_min;
+                if (v.under) shortf += 0.95 - v.fire_min;
                 if (v.over) over++;
                 if (v.under) { under++; cls[under_class(&r)]++; }
                 if (v.guard_exc > mx) mx = v.guard_exc;
@@ -2542,13 +2658,60 @@ static void case_lrisk(void)
         char lab[40];
         snprintf(lab, sizeof lab, "%s %s", id, looks ? "looks" : "no looks");
         print_under_classes(lab, cls);
-        char ut[48];
-        snprintf(ut, sizeof ut, "%s:under", id);
-        report(under <= LRISK_UNDER_MAX[g_obs_node][looks], ut, "%s: under-fire cells %d within the regression bound %d (measured + 1)", looks ? "standard looks" : "no looks", under,
-               LRISK_UNDER_MAX[g_obs_node][looks]);
+        qsort(fv, (size_t)nfv, sizeof fv[0], cmp_dbl);
+        char gt[64];
+        snprintf(gt, sizeof gt, "%s %s", id, looks ? "looks" : "no looks");
+        report(bad == 0, id, "%s: every run finished (%d unfinished of %d)", looks ? "standard looks" : "no looks", bad, cnt);
+        gate_depth(gt, under, shortf, nfv ? fv[nfv / 10] : 0.0);
     }
     criterion("LRISK", over_tot == 0, "no over-fire with a stale learned offset (L %.1f C trained at 3x load; %d over-fire cells over no-look and look variants)", Lt.l[1], over_tot);
     report(la_ap > 0 && la_ch == 0, id, "look-again-only requests make no correction (decision 62): %d such applies, %d changed the hold (non-vacuous: > 0)", la_ap, la_ch);
+    printf("  info [%s] look-again-only applies %d, changed %d\n", id, la_ap, la_ch);
+}
+
+// ---- directed cases (a grid cell known to reach a branch the invariants gate; the grids only print their counts) ----
+static void directed_cell(fcfg_t *c, const cell_t *cl, bool dense)
+{
+    cell_cfg(c, cl);
+    const unsigned lm = 0x2;
+    if (dense) add_ev(c, EV_HOLD_FRAC, 0.25, lm);
+    add_ev(c, EV_HOLD_FRAC, 0.5, lm);
+    if (dense) add_ev(c, EV_HOLD_FRAC, 0.7, lm);
+    add_ev(c, EV_HOLD_FRAC, 0.9, lm);
+}
+
+// Directed D4: the W7+ cell (cone node, load 1x, 150 C/h, 30 min hold, a hold-plan observation point) in which a look withdraws minutes
+// the ceiling no longer allows (decision 49, reading 57). The invariant (taken plan's r_cap, reading 64) is gated in the same run.
+static void case_d4_directed(void)
+{
+    printf("D4 directed: W7+ cell v0, load 1x, 150 C/h, 30 min hold, hold-plan observation, dense looks\n");
+    const cell_t cl = {1.0f, 150.0f, 30, 1};
+    fcfg_t c;
+    directed_cell(&c, &cl, true);
+    mod_node(&c, &cl, 0);
+    learned_t L;
+    memset(&L, 0, sizeof L);
+    static fres_t r;
+    run_firing(&c, &L, &r);
+    report(r.ran_ok && r.d4_events >= 1 && r.d4_viol == 0, "D4dir", "a guaranteed withdrawal: events %d >= 1, ceiling violations %d == 0, run finished %d", r.d4_events, r.d4_viol, r.ran_ok);
+}
+
+// Directed per-firing cap: the W15 cell (load-node observer, hold rate /2, load 1x, 30 C/h, 30 min hold, ramp observation) where the witness wants more than
+// the 120 min the cap allows: added minutes must equal the cap exactly. The literal 120 is the plan's value (3.6, 4.4): a cap lowered in the
+// production header fails here, one raised past it fails the <= check of the grids.
+static void case_cap_directed(void)
+{
+    if (g_obs_node != 1) return; // the cell binds on the load node; on the cone node the same look set stays below the cap (W15 grid, no limit cells at that node)
+    printf("Per-firing cap directed: W15@L cell v0, load 1x, 30 C/h, 30 min hold, ramp observation\n");
+    const cell_t cl = {1.0f, 30.0f, 30, 0};
+    fcfg_t c;
+    directed_cell(&c, &cl, false);
+    mod_pert(&c, &cl, 0);
+    learned_t L;
+    memset(&L, 0, sizeof L);
+    static fres_t r;
+    run_firing(&c, &L, &r);
+    report(r.ran_ok && r.added_min == 120 && r.d4_viol == 0, "CAPdir", "the firing cap binds: added %d min == 120 (cap %d), run finished %d", r.added_min, WITNESS_FIRING_ADD_MAX_MIN, r.ran_ok);
 }
 
 int main(void)
@@ -2563,12 +2726,20 @@ int main(void)
         }
         return g_fail ? 1 : 0;
     }
+    if (getenv("WP3_ONLY") && strstr(getenv("WP3_ONLY"), "DIR")) { // developer switch: the W7 grids alone (directed-case search)
+        g_obs_node = 1;
+        g_id_sfx = "@L";
+        run_grid("W15", mod_pert, 4, true, GATE_REPORT, false, 0, false, 120);
+        run_grid("W15+", mod_pert, 4, true, GATE_REPORT, false, 0, true, 120);
+        return 0;
+    }
     case_w1();
     case_w2_w3(false);
     case_w2_w3(true);
+    case_d4_directed();
     printf("W7 factorial, FULL loads {1, 1.5, 2, 3}x (load x finish rate x hold x observation point; re-observed at 50%% and 90%% of the hold), then the denser-look variant\n");
-    run_grid("W7", mod_node, 2, false, GATE_NO_OVER, false, 0, false, W7_UNDER_MAX, 120);
-    run_grid("W7+", mod_node, 2, false, GATE_NO_OVER, false, 0, true, W7D_UNDER_MAX, 120);
+    run_grid("W7", mod_node, 2, false, GATE_NO_OVER, false, 0, false, 120);
+    run_grid("W7+", mod_node, 2, false, GATE_NO_OVER, false, 0, true, 120);
     // Single-run cases: run once per observer node (owner 2026-12-14: cone-node and load-node runs are both required).
     for (g_obs_node = 0; g_obs_node < 2; g_obs_node++) {
         printf("---- single-run cases, observer node %s ----\n", g_obs_node ? "L (load)" : "C (cone)");
@@ -2588,19 +2759,22 @@ int main(void)
         case_t3_t4();
         case_t5();
         case_t6_t7_t9();
+        case_cap_directed();
         case_lrisk();
+        printf("W15 model error: W7 grid under hold rate /2, /3 and E -20%%, +20%%\n");
+        run_grid("W15", mod_pert, 4, true, GATE_W15, false, 0, false, 120);
+        run_grid("W15+", mod_pert, 4, true, GATE_W15, false, 0, true, 120);
+        printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone (accepted residual as W15, reading 65)\n");
+        run_grid("T8", mod_t8, 8, true, GATE_W15, true, 0, false, 240);
+        run_grid("T8+", mod_t8, 8, true, GATE_W15, true, 0, true, 240);
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");
-            run_grid("W10", mod_shift, 2, true, GATE_REPORT, false, 0, false, -1, 60);
-            printf("W15 model error: W7 grid under hold rate /2, /3 and E -20%%, +20%%\n");
-            run_grid("W15", mod_pert, 4, true, GATE_W15, false, 0, false, W15_UNDER_MAX, 120);
-            run_grid("W15+", mod_pert, 4, true, GATE_W15, false, 0, true, W15D_UNDER_MAX, 120);
-            printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone\n");
-            run_grid("T8", mod_t8, 8, true, GATE_NO_OVER, true, 0, false, T8_UNDER_MAX, 240);
-            run_grid("T8+", mod_t8, 8, true, GATE_NO_OVER, true, 0, true, T8D_UNDER_MAX, 240);
-            printf("T8H heavy middle zone (2x, 3x, 4x the load, no TC offset) x coupling {weak, strong}, a set at each zone: REPORT ONLY (executor over-fire, class of W5)\n");
-            run_grid("T8H", mod_t8h, 6, true, GATE_REPORT, true, 0, false, -1, 180);
+            run_grid("W10", mod_shift, 2, true, GATE_REPORT, false, 0, false, 60);
+            printf("T8H heavy middle zone (2x, 3x, 4x the load, no TC offset) x coupling {weak, strong}, a set at each zone: over-fire is executor class (W5), the witness's share is gated against the no-look twin\n");
+            g_twin = true;
+            run_grid("T8H", mod_t8h, 6, true, GATE_REPORT, true, 0, false, 180);
+            g_twin = false;
         }
     }
     g_obs_node = 0;

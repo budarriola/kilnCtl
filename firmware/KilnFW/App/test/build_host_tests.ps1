@@ -3329,7 +3329,7 @@ try {
 
     # ---- sim_witness.exe: docs/WITNESS_CONE_PLAN.md sec 9.3 (WP3): whole-firing witness-cone simulations on the S1 big-kiln plant.
     # Runs automatically and gates the build: it exits non-zero on any failed criterion (a printed verdict alone is not a pass).
-    # KILN_SIM_FULL=1 runs the full grids; the default run is a representative subset.
+    # The default run is complete (all grids, both observer nodes @C/@L, about 10 min); KILN_SIM_FULL=1 only lengthens the learning sweeps.
     $exeSimWitness = Join-Path $outDir "kilnctl_sim_witness.exe"
     $cmdSimWitness = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$outDir\\`" /Fe:`"$exeSimWitness`" `"$(Join-Path $testDir 'sim_witness.c')`" " +
