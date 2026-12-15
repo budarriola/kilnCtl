@@ -270,7 +270,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * keep a relay-feedback run from ever fitting a clean limit cycle. STEP
      * method and SETTLING are unaffected -- heater_output_duty_relay_step()
      * with level_changed=false behaves exactly like heater_output_duty(). */
-    bool want_relay_on = heater_output_duty_relay_step(&s_at.heater_state, &s_at.heater_cfg,
+    bool want_relay_on = heater_output_duty_relay_step(&AT_ZR().heater_state, &AT_ZR().heater_cfg,
                                                         sensor_ok ? want_duty : 0.0f, dt_ms, relay_level_changed);
     autotune_apply_relay(want_relay_on);
     s_at.duty = want_relay_on ? want_duty : 0.0f;
@@ -287,17 +287,17 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * own comment), so cycles_reported is likewise never reset at the start
      * of a run -- only the delta since the last report is ever added, whether
      * that run is this one or an earlier one. */
-    uint32_t cycles_now = s_at.heater_state.cycle_count;
-    if (cycles_now != s_at.cycles_reported) {
+    uint32_t cycles_now = AT_ZR().heater_state.cycle_count;
+    if (cycles_now != AT_ZR().cycles_reported) {
         uint8_t cycle_mask = 0;
         if (zones_config_get_relay_mask(s_at.zone_index, &cycle_mask) && cycle_mask != 0) {
-            relay_cycles_add(cycle_mask, cycles_now - s_at.cycles_reported);
+            relay_cycles_add(cycle_mask, cycles_now - AT_ZR().cycles_reported);
         }
-        s_at.cycles_reported = cycles_now;
+        AT_ZR().cycles_reported = cycles_now;
     }
 
     /* "This element has proven it heats" -- STEP method, STEPPING only.
-     * Two things happen here, both against s_at.step_rise_running_max_c
+     * Two things happen here, both against AT_ZR().step_rise_running_max_c
      * (tracked unconditionally, see its own comment):
      *
      *   (1) LATCH: once cumulative rise crosses AUTOTUNE_ELEMENT_ALIVE_
@@ -332,11 +332,11 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         float death_floor_margin_c =
             autotune_scale_threshold_c(AUTOTUNE_ELEMENT_DEATH_FLOOR_MARGIN_C, s_at.probe_k_rough);
         float rise_c = s_at.actual_c - s_at.zone_baseline_c[s_at.zone_index];
-        if (rise_c > s_at.step_rise_running_max_c) {
-            s_at.step_rise_running_max_c = rise_c;
+        if (rise_c > AT_ZR().step_rise_running_max_c) {
+            AT_ZR().step_rise_running_max_c = rise_c;
         }
-        if (!s_at.step_element_proven && s_at.step_onset_seen && rise_c >= alive_rise_c) {
-            s_at.step_element_proven = true;
+        if (!AT_ZR().step_element_proven && AT_ZR().step_onset_seen && rise_c >= alive_rise_c) {
+            AT_ZR().step_element_proven = true;
             ESP_LOGI(AT_TAG, "autotune zone %u: element proven (rise %.2fC) -- guard 1's rise requirement is "
                           "relaxed for the rest of this step; the running-peak death check now covers "
                           "guard 2's job instead",
@@ -363,7 +363,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * entirely: below a 5.0C peak, the absolute floor is the ONLY one
          * that can ever fire (the relative drop mathematically cannot);
          * above it, whichever condition is reached first fires. */
-        bool relative_drop = (s_at.step_rise_running_max_c - rise_c) >= death_drop_c;
+        bool relative_drop = (AT_ZR().step_rise_running_max_c - rise_c) >= death_drop_c;
         /* Review round-3 finding 2: a DEADBAND (2.5C, not the 3.0C the
          * latch itself uses) plus a DWELL (must read below the deadband
          * for AUTOTUNE_ELEMENT_DEATH_FLOOR_CONSECUTIVE_TICKS ticks in a
@@ -374,18 +374,18 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * is already correct the instant proven flips true. */
         float death_floor_c = alive_rise_c - death_floor_margin_c;
         if (rise_c < death_floor_c) {
-            if (s_at.step_below_death_floor_ticks < UINT16_MAX) {
-                s_at.step_below_death_floor_ticks++;
+            if (AT_ZR().step_below_death_floor_ticks < UINT16_MAX) {
+                AT_ZR().step_below_death_floor_ticks++;
             }
         } else {
-            s_at.step_below_death_floor_ticks = 0u;
+            AT_ZR().step_below_death_floor_ticks = 0u;
         }
-        bool below_alive_floor = s_at.step_below_death_floor_ticks >= AUTOTUNE_ELEMENT_DEATH_FLOOR_CONSECUTIVE_TICKS;
-        if (s_at.step_element_proven && (relative_drop || below_alive_floor)) {
+        bool below_alive_floor = AT_ZR().step_below_death_floor_ticks >= AUTOTUNE_ELEMENT_DEATH_FLOOR_CONSECUTIVE_TICKS;
+        if (AT_ZR().step_element_proven && (relative_drop || below_alive_floor)) {
             char detail[80];
             if (relative_drop) {
                 snprintf(detail, sizeof(detail), "element died after proving alive: dropped %.2fC from a %.2fC peak",
-                         (double)(s_at.step_rise_running_max_c - rise_c), (double)s_at.step_rise_running_max_c);
+                         (double)(AT_ZR().step_rise_running_max_c - rise_c), (double)AT_ZR().step_rise_running_max_c);
             } else {
                 snprintf(detail, sizeof(detail), "element died after proving alive: rise %.2fC stayed below the "
                                                  "%.2fC floor",
@@ -403,7 +403,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
     }
 
     /* Review blocker 4's own fix, see autotune_step_guard_sanity_rate()'s
-     * comment -- a per-tick LOCAL copy of s_at.guard_cfg, same pattern as
+     * comment -- a per-tick LOCAL copy of AT_ZR().guard_cfg, same pattern as
      * profile_executor.c's guard_cfg_this_tick: the zone's own stored
      * guard_cfg.sanity_rate_c_per_min is never mutated, only what THIS
      * tick's thermal_guard_tick() call is handed. STEP method, STEPPING
@@ -411,10 +411,10 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
      * RELAY method's guard suite is deliberately left at the zone's full,
      * unscaled configuration (see this file's own doc note on why the
      * relay test runs the full guard suite, never a relaxed one). */
-    thermal_guard_cfg_t guard_cfg_this_tick = s_at.guard_cfg;
+    thermal_guard_cfg_t guard_cfg_this_tick = AT_ZR().guard_cfg;
     if (s_at.method == AUTOTUNE_METHOD_STEP && s_at.state == AUTOTUNE_ENGINE_STEPPING) {
         guard_cfg_this_tick.sanity_rate_c_per_min =
-            autotune_step_guard_sanity_rate(s_at.guard_cfg.sanity_rate_c_per_min, s_at.step_duty);
+            autotune_step_guard_sanity_rate(AT_ZR().guard_cfg.sanity_rate_c_per_min, s_at.step_duty);
     }
     /* 2026-09-10 opus review finding B: cf3b5adb floored guard 1's climbing-
      * branch window at dead_time_s+tau_s in profile_executor.c's tick
@@ -462,7 +462,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
         .measurement_c = raw_c,
         /* guard 2 overshoot exemption compares in the calibrated frame (setpoint_c is calibrated) */
         .cal_offset_c = (isfinite(s_at.actual_c) && isfinite(raw_c)) ? s_at.actual_c - raw_c : 0.0f,
-        .progress_rise_check_relaxed = (s_at.method == AUTOTUNE_METHOD_STEP) && s_at.step_element_proven,
+        .progress_rise_check_relaxed = (s_at.method == AUTOTUNE_METHOD_STEP) && AT_ZR().step_element_proven,
         /* A relay run has a real setpoint, so guard 4 (drift after
          * settling) becomes a genuine check that the oscillation stayed
          * around the target instead of walking away from it -- the step
@@ -665,8 +665,8 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * default and keeps the existing directional test unchanged. */
         .relay_min_swing_c = (s_at.method == AUTOTUNE_METHOD_RELAY) ? (2.0f * s_at.relay_h) : 0.0f,
     };
-    if (thermal_guard_tick(&s_at.guard_state, &guard_cfg_this_tick, &gin)) {
-        autotune_escalate_and_abort(s_at.guard_state.reason, s_at.guard_state.detail);
+    if (thermal_guard_tick(&AT_ZR().guard_state, &guard_cfg_this_tick, &gin)) {
+        autotune_escalate_and_abort(AT_ZR().guard_state.reason, AT_ZR().guard_state.detail);
         return;
     }
 
@@ -725,17 +725,17 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             s_at.trace_count = 0;
             s_at.step_peak_slope_c_per_s = 0.0f;
             s_at.step_settled = false;
-            s_at.step_onset_seen = false;
-            s_at.step_onset_trace_count = 0u;
-            s_at.step_element_proven = false; /* re-earned fresh every STEPPING phase -- see its own comment */
-            s_at.step_rise_running_max_c = 0.0f;
-            s_at.step_below_death_floor_ticks = 0u;
+            AT_ZR().step_onset_seen = false;
+            AT_ZR().step_onset_trace_count = 0u;
+            AT_ZR().step_element_proven = false; /* re-earned fresh every STEPPING phase -- see its own comment */
+            AT_ZR().step_rise_running_max_c = 0.0f;
+            AT_ZR().step_below_death_floor_ticks = 0u;
             s_at.probe_last_k_c_per_duty = 0.0f;
             s_at.probe_stable_checks = 0u;
             memset(&s_at.slow_kiln, 0, sizeof(s_at.slow_kiln));
             s_at.step_checkpoint_done = false;
             s_at.step_ambient_c = ambient_c_now;
-            heater_output_reset(&s_at.heater_state);
+            heater_output_reset(&AT_ZR().heater_state);
             ESP_LOGI(AT_TAG, "autotune zone %u: settled at %.1fC, stepping duty to %.2f", s_at.zone_index,
                      (double)s_at.zone_baseline_c[s_at.zone_index], (double)s_at.step_duty);
         }
@@ -1488,7 +1488,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.trace_count = 0;
     s_at.abort_reason[0] = '\0';
     s_at.per_zone_blocked = false;
-    s_at.blocked_during_measure = false;
+    AT_ZR().blocked_during_measure = false;
 
     /* TODO.md 6A.6: claim this zone's relays for the duration of the run, same
      * shape as profile_executor.c's RELAY_OWNER_PROFILE claim -- see
@@ -1612,9 +1612,9 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
      * because SETTLING always commands duty 0 (guard 1's climbing branch
      * never evaluates there regardless), but stale safety state surviving a
      * run boundary for no reason. Reset here too so it never happens. */
-    s_at.step_element_proven = false;
-    s_at.step_rise_running_max_c = 0.0f;
-    s_at.step_below_death_floor_ticks = 0u;
+    AT_ZR().step_element_proven = false;
+    AT_ZR().step_rise_running_max_c = 0.0f;
+    AT_ZR().step_below_death_floor_ticks = 0u;
     s_at.probe_last_k_c_per_duty = 0.0f;
     s_at.probe_stable_checks = 0u;
     /* Same staleness class -- a new run's first SETTLING tick must capture
@@ -1628,12 +1628,12 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
 
     float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
     zones_config_get_heater_cfg(zone_index, &window_ms, &min_on_ms, &min_off_ms);
-    s_at.heater_cfg = (heater_output_cfg_t){
+    AT_ZR().heater_cfg = (heater_output_cfg_t){
         .window_ms = (window_ms > 0.0f) ? (uint32_t)window_ms : HEATER_WINDOW_MS,
         .min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS,
         .min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS,
     };
-    heater_output_reset(&s_at.heater_state);
+    heater_output_reset(&AT_ZR().heater_state);
 
     float max_temp_c = 0.0f, min_temp_c = -20.0f, sanity_rate = 0.0f;
     zones_config_get_temp_limits(zone_index, &max_temp_c, &min_temp_c);
@@ -1657,7 +1657,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
      * a firing would, not silently fall back to the firmware-wide constant. */
     float progress_band_c = 0.0f;
     zones_config_get_progress_band_c(zone_index, &progress_band_c);
-    s_at.guard_cfg = (thermal_guard_cfg_t){
+    AT_ZR().guard_cfg = (thermal_guard_cfg_t){
         .max_temp_c = max_temp_c, .min_temp_c = min_temp_c,
         .sanity_rate_c_per_min = (sanity_rate > 0.0f) ? sanity_rate : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN,
         .wrong_dir_window_s = wd_window_s,
@@ -1670,7 +1670,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
         .frozen_window_s = frozen_window_s,
         .progress_band_c = progress_band_c,
     };
-    thermal_guard_reset(&s_at.guard_state);
+    thermal_guard_reset(&AT_ZR().guard_state);
 
     /* Ask the safety processor to permit heating -- i.e. close K4. Missing
      * until 2026-08-29 (see heat_enable.h), and NOT done here since the
@@ -1756,9 +1756,9 @@ bool autotune_engine_run_unfloored(uint8_t zone_index, float step_duty, autotune
      * AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST's own comment. Relay method
      * is untouched -- set here, not in autotune_begin_run_locked(), because that
      * function runs before the caller has chosen a method. */
-    s_at.guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
+    AT_ZR().guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
     s_at.state = AUTOTUNE_ENGINE_SETTLING;
-    bool no_ceiling = !(s_at.guard_cfg.max_temp_c > 0.0f);
+    bool no_ceiling = !(AT_ZR().guard_cfg.max_temp_c > 0.0f);
     uint32_t he_epoch = heat_enable_claim_epoch(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
     xSemaphoreGive(s_at.lock);
 
@@ -1870,7 +1870,7 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
     /* Same override as the plain duty path -- see its own comment. Target
      * mode's own duties (0.15 probe, typically well under 0.5 identify too)
      * are exactly the case this exists for. */
-    s_at.guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
+    AT_ZR().guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
     s_at.state = AUTOTUNE_ENGINE_SETTLING;
     uint32_t he_epoch = heat_enable_claim_epoch(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
     xSemaphoreGive(s_at.lock);

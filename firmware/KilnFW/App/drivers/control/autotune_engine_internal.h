@@ -628,6 +628,28 @@ typedef struct {
     uint8_t fail_count;
 } coupling_persist_job_t;
 
+/* E1 (AUTOTUNE_ALL_ZONES_PLAN.md sec 3, "Per-zone runtime"): the heater, guard, element-proof, death-check, onset,
+ * blocked-during-measure and relay-cycle fields of one tuned zone. s_at.zr[] is indexed by zone; today a run touches
+ * only zr[s_at.zone_index] (AT_ZR()). Field semantics are those the comments in autotune_engine.c describe:
+ * step_element_proven / step_rise_running_max_c / step_below_death_floor_ticks reset at every SETTLING->STEPPING
+ * transition and in autotune_begin_run_locked(); step_onset_seen / step_onset_trace_count anchor the peak-slope search
+ * window to the detected response onset; blocked_during_measure is set when relay_authority blocked a heat request
+ * while STEPPING, RELAY_APPROACH or RELAY_CYCLING (the trace has an unheated gap; such a run is aborted, never offered
+ * for accept); cycles_reported is the high-water mark of heater_state.cycle_count already handed to relay_cycles_add(). */
+typedef struct {
+    heater_output_cfg_t heater_cfg;
+    heater_output_state_t heater_state;
+    thermal_guard_cfg_t guard_cfg;
+    thermal_guard_state_t guard_state;
+    bool     blocked_during_measure;
+    uint32_t cycles_reported;
+    bool     step_element_proven;
+    float    step_rise_running_max_c;
+    uint16_t step_below_death_floor_ticks;
+    bool     step_onset_seen;
+    uint16_t step_onset_trace_count;
+} at_zone_rt_t;
+
 typedef struct {
     kiln_io_t *io;
     MAX31856BusClass *thermo_bus;
@@ -702,25 +724,14 @@ typedef struct {
      * (settle/probe/settle/identify) target-mode run. */
     TickType_t run_start_tick;
 
-    heater_output_cfg_t heater_cfg;
-    heater_output_state_t heater_state;
-    thermal_guard_cfg_t guard_cfg;
-    thermal_guard_state_t guard_state;
+    at_zone_rt_t zr[MAX31856_CHANNEL_COUNT]; /* per-zone runtime, see at_zone_rt_t */
 
     bool  per_zone_blocked;
-    /* AUDIT_CONTROL_EXECUTOR LOW-2: set when relay_authority blocked a heat request while STEPPING,
-     * RELAY_APPROACH or RELAY_CYCLING -- the trace then has an unheated gap. Cleared with per_zone_blocked
-     * in begin_run; a run that finishes with it set is aborted, never offered for accept. */
-    bool  blocked_during_measure;
     uint32_t global_fault_source; /* 0 = none asserted by this run -- mirrors
                                     * profile_executor.c's field of the same
                                     * name; see autotune_escalate_and_abort()'s `global`
                                     * branch and the clearing next to
                                     * clear_block_if_any() below. */
-    uint32_t cycles_reported; /* high-water mark of heater_state.cycle_count
-                                * already handed to relay_cycles_add() --
-                                * mirrors profile_executor.c's zone field of
-                                * the same name, see the tick's own comment. */
     char  abort_reason[96];
 
     /* Row-indexed by observed zone, not just the zone under test --
@@ -770,7 +781,6 @@ typedef struct {
      * autotune_begin_run_locked() so it cannot survive into a new run's SETTLING
      * phase either. See thermal_guard_input_t::progress_rise_check_relaxed's
      * comment for what this relaxes and why. */
-    bool     step_element_proven;
     /* Highest (actual_c - baseline_c) seen so far this STEPPING phase --
      * tracked regardless of step_element_proven so the running peak is
      * already correct the instant the element IS proven. Used only once
@@ -778,7 +788,6 @@ typedef struct {
      * (this file's own stand-in for guard 2, which cannot reach this case --
      * see that constant's comment). Reset with step_element_proven at every
      * SETTLING->STEPPING transition and in autotune_begin_run_locked(). */
-    float    step_rise_running_max_c;
     /* Review blocker 1 fix (lock-order deadlock): whether ANY other zone
      * has an active profile, as of the START of this tick -- computed by
      * task_entry() by calling any_other_zone_profile_active() BEFORE it
@@ -803,13 +812,10 @@ typedef struct {
      * reset to 0 the instant rise_c is back at/above that floor. Reset with
      * step_element_proven at every SETTLING->STEPPING transition and in
      * autotune_begin_run_locked(). */
-    uint16_t step_below_death_floor_ticks;
     /* Response-onset anchor (item 5, 2026-09-02 review fix) -- see
      * PEAK_SLOPE_SEARCH_SAMPLES's own comment for why the peak-slope search
      * window is anchored to DETECTED onset rather than a fixed sample count
      * from the start of STEPPING. */
-    bool     step_onset_seen;            /* true once a real (not noise) response has been detected */
-    uint16_t step_onset_trace_count;     /* trace_count at the sample onset was first detected */
     /* PHASE 1 (probe) self-termination -- see probe_gain_converged_locked()'s
      * own comment. probe_last_k_c_per_duty is the previous sample's re-fit
      * of the probe trace-so-far (0 = no prior estimate yet); probe_stable_
@@ -871,6 +877,9 @@ typedef struct {
 } s_at_t;
 
 extern s_at_t s_at;
+
+/* The tested zone's runtime. Every single-zone code path goes through this one accessor. */
+#define AT_ZR() (s_at.zr[s_at.zone_index])
 
 /* ---- "a test is in progress" -- the one definition of it (autotune_engine_
  * guard.c). There are four running states across two methods, and every

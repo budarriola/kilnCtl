@@ -148,7 +148,7 @@ void autotune_finalize_fit(void)
      * DISABLED, not "the ceiling is zero degrees", so the no-ceiling
      * fallback (a large bare constant) applies in that case, not a fraction
      * of a headroom that doesn't exist. */
-    float configured_max_temp_c = s_at.guard_cfg.max_temp_c;
+    float configured_max_temp_c = AT_ZR().guard_cfg.max_temp_c;
     float min_rise_c = autotune_min_rise_c(baseline_c, configured_max_temp_c, s_at.probe_k_rough);
     float observed_rise_c = fabsf(s_at.model.k_gain_c_per_duty * s_at.step_duty);
     if (observed_rise_c < min_rise_c) {
@@ -592,9 +592,9 @@ AUTOTUNE_STEP_NOINLINE float autotune_guard_setpoint_c(float raw_c, float headro
     if (s_at.method == AUTOTUNE_METHOD_RELAY) return s_at.relay_setpoint_c;
     if (s_at.state == AUTOTUNE_ENGINE_SETTLING) return raw_c;
     if (s_at.target_mode && s_at.zone_baseline_valid[s_at.zone_index]) {
-        return autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c, s_at.guard_cfg.max_temp_c);
+        return autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c, AT_ZR().guard_cfg.max_temp_c);
     }
-    return (s_at.guard_cfg.max_temp_c > 0.0f) ? s_at.guard_cfg.max_temp_c : raw_c + headroom_c;
+    return (AT_ZR().guard_cfg.max_temp_c > 0.0f) ? AT_ZR().guard_cfg.max_temp_c : raw_c + headroom_c;
 }
 
 /* Stop threshold: 3 tau_est above the run's phase budget (4 h today) means the budget cannot hold 3 tau. */
@@ -612,7 +612,7 @@ AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s, bool fa
     unsigned tenths = (!(h10 > 0.0f)) ? 0u : (h10 > 240.0f) ? 241u : (unsigned)(h10 + 0.5f);
     force_relays_off();
     clear_block_if_any();
-    thermal_guard_clear(&s_at.guard_state);
+    thermal_guard_clear(&AT_ZR().guard_state);
     s_at.state = AUTOTUNE_ENGINE_ABORTED;
     if (!(tau_s > 0.0f)) {
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
@@ -637,7 +637,7 @@ AUTOTUNE_STEP_NOINLINE void autotune_abort_slow_kiln_locked(float tau_s, bool fa
  * let the old settle detector save a fast-path fit on a big kiln. Only in an identify/duty step with an onset. */
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_hold_locked(void)
 {
-    if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !s_at.step_onset_seen ||
+    if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING || !AT_ZR().step_onset_seen ||
         (s_at.target_mode && s_at.probe_phase)) {
         return false;
     }
@@ -650,7 +650,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.slow_kiln.not_slow) return false;
     /* No onset by the budget end: the response could not be told from noise (or never came). Fail closed: refuse, no
      * fit, never a fit of an unlatched trace. */
-    autotune_abort_slow_kiln_locked(s_at.step_onset_seen ? s_at.slow_kiln.tau_est_s : 0.0f, false);
+    autotune_abort_slow_kiln_locked(AT_ZR().step_onset_seen ? s_at.slow_kiln.tau_est_s : 0.0f, false);
     return true;
 }
 
@@ -662,7 +662,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_budget_refuse_locked(void)
 AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_lraw_check_locked(void)
 {
     slow_kiln_state_t *st = &s_at.slow_kiln;
-    if (!s_at.step_onset_seen || (s_at.target_mode && s_at.probe_phase) || st->estimates == st->lraw_eval_est) {
+    if (!AT_ZR().step_onset_seen || (s_at.target_mode && s_at.probe_phase) || st->estimates == st->lraw_eval_est) {
         return false;
     }
     st->lraw_eval_est = st->estimates;
@@ -689,8 +689,8 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
 {
     if (s_at.method != AUTOTUNE_METHOD_STEP || s_at.state != AUTOTUNE_ENGINE_STEPPING) return false;
     const int16_t *dc = s_at.zone_trace[s_at.zone_index];
-    if (s_at.step_onset_seen &&
-        pid_autotune_slow_kiln_update(&s_at.slow_kiln, dc, s_at.trace_count, s_at.step_onset_trace_count,
+    if (AT_ZR().step_onset_seen &&
+        pid_autotune_slow_kiln_update(&s_at.slow_kiln, dc, s_at.trace_count, AT_ZR().step_onset_trace_count,
                                       AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
                                       autotune_slow_kiln_threshold_s())) {
         autotune_abort_slow_kiln_locked(s_at.slow_kiln.tau_report_s, false);
@@ -708,7 +708,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_slow_kiln_check_locked(void)
             if (pid_autotune_project_t_inf_lower(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
                                                  AUTOTUNE_TRACE_TEMP_INVALID, &t_inf_lower, &tau_lower)) {
                 s_at.step_checkpoint_done = true;
-                if (t_inf_lower > autotune_target_limit_c(baseline_c, s_at.target_c, s_at.guard_cfg.max_temp_c)) {
+                if (t_inf_lower > autotune_target_limit_c(baseline_c, s_at.target_c, AT_ZR().guard_cfg.max_temp_c)) {
                     autotune_abort_slow_kiln_locked(tau_lower, false);
                     return true;
                 }
@@ -729,7 +729,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_target_overrun_check_locked(void)
         return false;
     }
     const float limit_c = autotune_target_limit_c(s_at.zone_baseline_c[s_at.zone_index], s_at.target_c,
-                                                  s_at.guard_cfg.max_temp_c);
+                                                  AT_ZR().guard_cfg.max_temp_c);
     if (s_at.actual_c > limit_c) {
         abort_locked("target overrun: the reading went above the target plus its margin");
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
@@ -737,7 +737,7 @@ AUTOTUNE_STEP_NOINLINE bool autotune_target_overrun_check_locked(void)
     }
     if (pid_autotune_overrun_anticipated(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
                                          AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID, s_at.actual_c,
-                                         limit_c, s_at.step_onset_trace_count)) {
+                                         limit_c, AT_ZR().step_onset_trace_count)) {
         abort_locked("target overrun: the reading is rising too fast to stop at the target plus its margin");
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return true;
@@ -1137,12 +1137,12 @@ bool step_settle_check_locked(void)
              * all of them -- it only changes behavior for a falling
              * response, which was never a genuine step-response case this
              * detector was built to recognize. */
-            if (!s_at.step_onset_seen && autotune_onset_detect_locked()) {
-                s_at.step_onset_seen = true;
-                s_at.step_onset_trace_count = s_at.trace_count;
+            if (!AT_ZR().step_onset_seen && autotune_onset_detect_locked()) {
+                AT_ZR().step_onset_seen = true;
+                AT_ZR().step_onset_trace_count = s_at.trace_count;
             }
-            if (s_at.step_onset_seen &&
-                s_at.trace_count <= (uint32_t)s_at.step_onset_trace_count + PEAK_SLOPE_SEARCH_SAMPLES &&
+            if (AT_ZR().step_onset_seen &&
+                s_at.trace_count <= (uint32_t)AT_ZR().step_onset_trace_count + PEAK_SLOPE_SEARCH_SAMPLES &&
                 aslope > s_at.step_peak_slope_c_per_s) {
                 s_at.step_peak_slope_c_per_s = aslope;
             }
@@ -1155,7 +1155,7 @@ bool step_settle_check_locked(void)
     }
     /* A0b: settle by remaining rise (see autotune_settle_by_remaining_locked). While the A0a latch holds the
      * verdict is ignored by the caller anyway, so the fit is not even attempted. */
-    if (!s_at.step_onset_seen || s_at.trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK ||
+    if (!AT_ZR().step_onset_seen || s_at.trace_count < MIN_STEPPING_SAMPLES_BEFORE_SETTLE_CHECK ||
         autotune_slow_kiln_hold_locked()) {
         return false;
     }

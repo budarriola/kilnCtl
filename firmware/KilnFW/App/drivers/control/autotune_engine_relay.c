@@ -328,7 +328,7 @@ bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay
      * it keys off commanded_duty <= 0, not this threshold, so a low branch
      * that stays strictly positive (the normal case) still correctly never
      * opens guard 3's window -- see this run's guard-input comment. */
-    s_at.guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
+    AT_ZR().guard_cfg.progress_duty_min = AUTOTUNE_PROGRESS_DUTY_MIN_FOR_STEP_TEST;
     /* Start on the high branch and let the law correct it on the first tick
      * that has a reading. Starting "on" is the right guess for the usual case
      * (a cold kiln heading up to the setpoint) and costs nothing in the other:

@@ -94,7 +94,7 @@ bool any_other_zone_profile_active(uint8_t zone_index)
 
 bool autotune_reject_if_blocked_during_measure(void)
 {
-    if (!s_at.blocked_during_measure) {
+    if (!AT_ZR().blocked_during_measure) {
         return false;
     }
     force_relays_off();
@@ -148,7 +148,7 @@ void autotune_apply_relay(bool want_on)
             want_on = false;
             if (s_at.state == AUTOTUNE_ENGINE_STEPPING || s_at.state == AUTOTUNE_ENGINE_RELAY_APPROACH ||
                 s_at.state == AUTOTUNE_ENGINE_RELAY_CYCLING) {
-                s_at.blocked_during_measure = true;
+                AT_ZR().blocked_during_measure = true;
             }
         }
     }
@@ -172,7 +172,7 @@ void autotune_apply_relay(bool want_on)
 /* Must be called with s_at.lock held. */
 void force_relays_off(void)
 {
-    heater_output_force_off(&s_at.heater_state);
+    heater_output_force_off(&AT_ZR().heater_state);
     autotune_apply_relay(false);
     s_at.duty = 0.0f;
     /* TODO.md 6A.6: release the RELAY_OWNER_AUTOTUNE claim autotune_begin_run_locked()
@@ -274,7 +274,7 @@ void abort_locked(const char *reason)
 {
     force_relays_off();
     clear_block_if_any();
-    thermal_guard_clear(&s_at.guard_state);
+    thermal_guard_clear(&AT_ZR().guard_state);
     s_at.state = AUTOTUNE_ENGINE_ABORTED;
     snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason ? reason : "aborted");
 }
