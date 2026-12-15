@@ -1586,7 +1586,7 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
 #define EXEC_FINISH_SHORT_DROP_C   10.0f
 #define EXEC_FINISH_SHORT_DUTY_MIN 0.5f
 #define EXEC_FINISH_SHORT_LOW_DUTY_CLEAR_S 60.0f /* duty must stay low this long to clear the latch (EA-15) */
-#define EXEC_FINISH_SHORT_PEER_C   25.0f /* another valid zone reading must be within this of the stalled zone (EA-11 cross-check) */
+#define EXEC_FINISH_SHORT_PEER_C   35.0f /* another valid zone reading must be within this of the stalled zone (EA-11 cross-check) */
 void arrival_settle_tick(zone_runtime_t *z, float actual_c, float duty, float dt_s);
 bool arrival_zone_ok(float actual_c, float target_c, float band_c, bool settled);
 bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c);

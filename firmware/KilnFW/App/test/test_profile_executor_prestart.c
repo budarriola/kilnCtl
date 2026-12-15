@@ -9248,7 +9248,7 @@ static void ea_add_peer(s_exec_state_t *ex, float c)
 
 static void test_ea_finish_short_cross_check_and_g1_defer(void)
 {
-    TEST_SECTION("EA-11 cross-check: latch only with a corroborating zone within 25 C; EA-14: guard 1 deferred "
+    TEST_SECTION("EA-11 cross-check: latch only with a corroborating zone within 35 C; EA-14: guard 1 deferred "
                  "while the stall window fills");
     s_exec_state_t ex;
     // Lone zone (single TC): no latch.
@@ -9270,7 +9270,7 @@ static void test_ea_finish_short_cross_check_and_g1_defer(void)
     for (int i = 0; i < 320; i++) arrival_settle_tick(&ex.zones[0], 960.0f, 1.0f, 1.0f);
     (void)arrival_gate_tick(&ex, true, 100, 1.0f);
     TEST_CHECK(!ex.zones[0].finish_short, "lone zone 40 C below the others: no latch (guard 1 stays)");
-    // Peer within 25 C but still climbing (not stalled, not in band): no latch.
+    // Peer within 35 C but still climbing (not stalled, not in band): no latch.
     ea_make_heating_profile(&ex);
     ex.arrival_gate_seg = -1;
     ex.zones[0].actual_c = 960.0f;
@@ -9280,8 +9280,8 @@ static void test_ea_finish_short_cross_check_and_g1_defer(void)
     ex.zones[1].settle_stalled = false;
     for (int i = 0; i < 320; i++) arrival_settle_tick(&ex.zones[0], 960.0f, 1.0f, 1.0f);
     (void)arrival_gate_tick(&ex, true, 100, 1.0f);
-    TEST_CHECK(!ex.zones[0].finish_short, "peer within 25 C but not stalled: no latch");
-    // Peer stalled within 25 C: latch (positive control).
+    TEST_CHECK(!ex.zones[0].finish_short, "peer within 35 C but not stalled: no latch");
+    // Peer stalled within 35 C: latch (positive control).
     ea_make_heating_profile(&ex);
     ex.arrival_gate_seg = -1;
     ex.zones[0].actual_c = 960.0f;
@@ -9290,7 +9290,7 @@ static void test_ea_finish_short_cross_check_and_g1_defer(void)
     ea_add_peer(&ex, 950.0f);
     for (int i = 0; i < 320; i++) arrival_settle_tick(&ex.zones[0], 960.0f, 1.0f, 1.0f);
     (void)arrival_gate_tick(&ex, true, 100, 1.0f);
-    TEST_CHECK(ex.zones[0].finish_short, "stalled peer within 25 C: latch");
+    TEST_CHECK(ex.zones[0].finish_short, "stalled peer within 35 C: latch");
     // EA-14 review: a monitor-only peer does not drive the run, so it must not corroborate.
     ea_make_heating_profile(&ex);
     ex.arrival_gate_seg = -1;
@@ -9302,7 +9302,7 @@ static void test_ea_finish_short_cross_check_and_g1_defer(void)
     for (int i = 0; i < 320; i++) arrival_settle_tick(&ex.zones[0], 960.0f, 1.0f, 1.0f);
     (void)arrival_gate_tick(&ex, true, 100, 1.0f);
     g_stub_zone_monitor_only[1] = false;
-    TEST_CHECK(!ex.zones[0].finish_short, "monitor-only stalled peer within 25 C: no latch");
+    TEST_CHECK(!ex.zones[0].finish_short, "monitor-only stalled peer within 35 C: no latch");
 
     // EA-14 review: guard 1 deferral is capped at 300 s per dwell even when NaN resets re-arm the window.
     {
@@ -9689,6 +9689,8 @@ static void test_wzr_guard_wire(void)
 
 // Re-review HIGH/MED: a released zone's finish-short latch FORMS (no hand-set), guard 1 does not trip a stalled released zone,
 // and a spanning latch keeps its EA-11 cross-check so a later dead element is still detected.
+static float g_wzr_short_c = 22.0f;      // how far below the 1222 C dwell target the weak zone sits at the dwell
+static float g_wzr_peer_after_c = 1240.0f; // the driving peer's reading once peer_jump_t is reached (NAN = no valid peer)
 static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *latch_t, int *trip_t, int peer_jump_t, float progress_window_s)
 {
     static s_exec_state_t ex;
@@ -9705,9 +9707,9 @@ static int wzr_dwell_trace(bool released, int secs, bool *ever_latched, int *lat
     *latch_t = -1;
     *trip_t = -1;
     for (int t = 0; t < secs; t++) {
-        const float m = 1200.0f + ((t % 2) ? 0.05f : -0.05f); // flat at its asymptote, 22 C below the dwell target
+        const float m = (1222.0f - g_wzr_short_c) + ((t % 2) ? 0.05f : -0.05f); // flat at its asymptote, 22 C below the dwell target
         ex.zones[1].actual_c = m;
-        ex.zones[0].actual_c = ((peer_jump_t >= 0 && t >= peer_jump_t) ? 1240.0f : 1222.0f) + ((t % 2) ? 0.05f : -0.05f);
+        ex.zones[0].actual_c = ((peer_jump_t >= 0 && t >= peer_jump_t) ? g_wzr_peer_after_c : 1222.0f) + ((t % 2) ? 0.05f : -0.05f);
         for (int zi = 0; zi < 2; zi++) arrival_settle_tick(&ex.zones[zi], ex.zones[zi].actual_c, 1.0f, 1.0f);
         uint8_t lagging = 0;
         bool lock_ok = true;
@@ -9747,12 +9749,31 @@ static void test_wzr_released_zone_dwell(void)
     TEST_CHECK(r == (int)THERMAL_GUARD_TRIP_HEATING_FAILED && tt >= 600,
                "MED: a neighbour that moves beyond EXEC_FINISH_SHORT_PEER_C drops the spanning latch, guard 1 then detects the flat zone");
 
+    // Owner 2026-12-15: peer 35 C. 30 and 35 C short complete (latch, no guard-1 / guard-4 trip); no valid peer: no exemption.
+    static const float shorts[2] = {30.0f, 35.0f};
+    for (int k = 0; k < 2; k++) {
+        g_wzr_short_c = shorts[k];
+        r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1, 0.0f);
+        TEST_CHECK(lat && r == (int)THERMAL_GUARD_TRIP_NONE && tt < 0, "WZ: a released zone 30 / 35 C short with its peer within 35 C latches and completes (no guard-1 / guard-4 trip)");
+    }
+    g_wzr_short_c = 47.0f;
+    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, -1, 0.0f);
+    TEST_CHECK(r != (int)THERMAL_GUARD_TRIP_NONE && tt >= 0, "WZ: a zone short beyond the guard-4 band (47 C) still trips");
+    g_wzr_short_c = 22.0f;
+    g_wzr_peer_after_c = NAN;
+    r = wzr_dwell_trace(true, 3600, &lat, &lt, &tt, 0, 0.0f);
+    TEST_CHECK(!lat && r == (int)THERMAL_GUARD_TRIP_HEATING_FAILED, "WZ: a stalled zone with no valid peer gets no finish-short exemption (dead element: guard 1 trips)");
+    g_wzr_peer_after_c = 1240.0f;
+    g_wzr_short_c = 22.0f;
+
     // Unit: the peer proximity rule and the release-only scope.
     static s_exec_state_t ex;
     wzr_make_run(&ex, 1222.0f, 1200.0f);
     TEST_CHECK(arrival_finish_short_peer_near(&ex, 1), "peer 22 C away: near");
-    ex.zones[0].actual_c = 1230.0f;
-    TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "peer 30 C away: not near");
+    ex.zones[0].actual_c = 1235.0f;
+    TEST_CHECK(arrival_finish_short_peer_near(&ex, 1), "peer 35 C away: near (EXEC_FINISH_SHORT_PEER_C = 35)");
+    ex.zones[0].actual_c = 1240.0f;
+    TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "peer 40 C away: not near");
     ex.zones[0].actual_c = NAN;
     TEST_CHECK(!arrival_finish_short_peer_near(&ex, 1), "no valid peer: not near");
 }

@@ -1305,8 +1305,8 @@ Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast
   released zones is evaluated on every dwelling tick (once per dwell, `finish_short_used`), because the gate's closed-to-open tick ignores them. While
   its stall window fills, a released zone gets the guard-1 deferral (`g1_defer_wait`, same 300 s per-dwell cap). The latch spans segments, survives
   pause/resume and a NaN glitch, `finish_short_c` ratchets up to the highest reading (a later 10 C fall clears it), and the EA-11 proximity check is
-  repeated every tick: with no valid driving peer within `EXEC_FINISH_SHORT_PEER_C` (25 C) the latch is dropped and guard 1 sees the zone again.
-- **Guard 4 below-side band (OWNER QUESTION OPEN; the package must not land before the answer).** `thermal_guard_cfg_t.drift_below_hysteresis_c` (new, 0 = off)
+  repeated every tick: with no valid driving peer within `EXEC_FINISH_SHORT_PEER_C` (35 C) the latch is dropped and guard 1 sees the zone again.
+- **Guard 4 below-side band (owner 2026-12-15: band 45 C + EA-11 peer 35 C, DECIDED).** `thermal_guard_cfg_t.drift_below_hysteresis_c` (new, 0 = off)
   widens guard 4 below the setpoint only: lock band + `EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C` (20 C) + sensor offset, from
   `profile_executor_guard_drift_below_band_c` through `exec_guard_wire` (the single swap point). The hot side stays at 25 C. Kept until run end.
   Alternatives (no widening, longer period, trip) are the owner's call. The band is not the stalled-zone tolerance: see the outcome table below (EA-11 peer 25 C governs a stalled zone).
@@ -1335,8 +1335,8 @@ original release times.
 
 **What ends a firing with a released weak zone (firmware terms).** Guard 4's below-side band (lock band + 20 C margin + offset = 45 C) is NOT the zone's
 real tolerance. At a dwell a stalled released zone (rise under 0.15 C/min over 300 s) needs the EA-11 finish-short latch, and that needs a driving peer within
-`EXEC_FINISH_SHORT_PEER_C` (25 C); with one weak zone the peer distance equals the shortfall. So a stalled zone's tolerance is min(25 C EA-11, 45 C guard 4):
-more than 25 C short, guard 1 trips HEATING_FAILED when the 300 s `g1_defer` ends (the firing stops). The guard-4 margin above 25 C only helps a zone that is
+`EXEC_FINISH_SHORT_PEER_C` (35 C); with one weak zone the peer distance equals the shortfall. So a stalled zone's tolerance is min(35 C EA-11, 45 C guard 4) (was 25 C EA-11 before 2026-12-15):
+more than 35 C short, guard 1 trips HEATING_FAILED when the 300 s `g1_defer` ends (the firing stops). The guard-4 margin above 25 C only helps a zone that is
 still climbing at 0.15 C/min or faster (no guard 1, no latch needed; it holds until it arrives or stalls).
 
 Study harness (stretch cap through the shared cap rules, `lagging` = gap > 25 C, creep at the commanded rate; the weak zone's end-of-run TC is short by
@@ -1355,7 +1355,7 @@ needs the executor internals. Uncapped (hold gap 25 C) and capped, same scenario
 Cone F is the final firing value of a run that completes; a guard-1 trip ends the firing at about the same weak-zone F (the zone is already at its asymptote),
 minus the remaining hold. The mid 30 C row of the measured table above is such a case: in firmware it trips guard 1 instead of completing at 40 h / 14.9 h.
 
-Peer distance (`EXEC_FINISH_SHORT_PEER_C`) outcomes for a stalled released zone, sim only (the firmware constant stays 25 C): L = completes by the latch, T1 = guard-1
+Peer distance (`EXEC_FINISH_SHORT_PEER_C`) outcomes for a stalled released zone, sim only (the firmware constant is now 35 C: owner 2026-12-15): L = completes by the latch, T1 = guard-1
 trip, T4 = guard-4 trip first.
 
 | short by | peer 25 C | peer 35 C | peer 45 C |
@@ -1367,7 +1367,7 @@ trip, T4 = guard-4 trip first.
 | 40 C | T4 | T4 | T4 (gap over 45 C for 1134 s before the dwell) |
 
 A peer distance of 35 C would carry a zone up to 35 C short; the guard-4 margin then matters only at 40 C and above. Owner question: the margin (20 C) and
-`EXEC_FINISH_SHORT_PEER_C` (25 C) together decide the tolerance of a stalled released zone; the margin alone changes nothing between 25 C and 40 C short.
+`EXEC_FINISH_SHORT_PEER_C` (35 C) together decide the tolerance of a stalled released zone; the margin alone changes nothing between 25 C and 40 C short.
 
 **Negtests** (`tools\negtest.ps1`, per-mutation expect; results in the review reports): sustained lag at the lock, 300 s arrival window, arrival clock only
 while the gate waits, healthy-zone requirement, mask OR, held-clock restart, NaN-zone lower bound, resume / NaN glitch keep the released latch, ratchet,
