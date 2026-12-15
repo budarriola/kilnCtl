@@ -17,7 +17,7 @@
 #define ATP_MAX_TEMP_C  1300.0f
 #define ATP_EVERY       60
 #define ATP_TC_STEP_C   0.0078125f /* the sfe session reads through sim_max31856_quantize_tc: 32 LSB of 1/4096 C */
-/* Kp and Ti are exact (the same module decides them). The duty differs by at most ~1e-3: sfe_run re-seeds at the end of
+/* Kp and Ti are exact (the same module decides them). The duty differs by at most ~2.4e-4: sfe_run re-seeds at the end of
  * its tick (that tick's setpoint and reading), the executor at the start of the next one (the new reading), a one-tick
  * input phase in the bumpless solve. 3e-3 keeps a changed unwind fraction (about 2e-2 here) or cap visible. */
 #define ATP_DUTY_TOL    3e-3f

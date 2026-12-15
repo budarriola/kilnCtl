@@ -16847,7 +16847,7 @@ static void test_e3i_parity_with_sfe(void)
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && relay_ticks > 100, "the run is live and the relay actually fired (not a vacuous loop)");
     TEST_CHECK(g_zc_set_calls == set_calls_before, "no zones_config_set_* call while the bootstrap PI adapts the gains (RAM only)");
     /* The duty (and Kp / Ti, which follow the same relay-fed blocks) is compared while the two relay sequences are still one and the same:
-     * the executor re-seeds at the start of the next tick, the session at the end of its own (a ~6e-4 duty phase, see
+     * the executor re-seeds at the start of the next tick, the session at the end of its own (a ~2.4e-4 duty phase, see
      * ATP_DUTY_TOL), and a duty that small flips a heater window near the 1/6 minimum on-time, after which the two plants are
      * different closed loops (the duty is then compared to nothing it could equal). */
     int diverge = ATP_TICKS;
@@ -17054,18 +17054,28 @@ static void test_e3i_cap_lift_without_gain_change(void)
 
 static void test_e3i_cold_cap_is_hard(void)
 {
-    TEST_SECTION("E3i: the cold cap also bounds the load-cap credit boost of a bootstrap zone");
+    TEST_SECTION("E3i: the cold cap also bounds the load-cap credit boost of a bootstrap zone, and credit the cap swallows is not debited");
     char err[160] = {0};
     bool ok = false;
     e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    s_exec.zones[0].deferred_on_ms = 1.0e7f; /* a large banked load-cap credit, banked once */
     float t = ATP_T0_C, worst = 0.0f;
+    int at_cap_ticks = 0;
+    bool debited_at_cap = false;
     for (int k = 0; k < 280 && s_exec.at_bp[0].bp.k_est <= 0.0f; k++) {
-        s_exec.zones[0].deferred_on_ms = 30000.0f; /* banked load-cap credit: would boost the duty by 0.5 */
+        const float bank_before = s_exec.zones[0].deferred_on_ms;
         t = e3i_tick_k1(t, ATP_K1);
-        if (s_exec.zones[0].duty_breakdown.final_commanded > worst) worst = s_exec.zones[0].duty_breakdown.final_commanded;
+        const zone_runtime_t *z = &s_exec.zones[0];
+        if (z->duty_breakdown.final_commanded > worst) worst = z->duty_breakdown.final_commanded;
+        const float debit = bank_before - z->deferred_on_ms;
+        const float headroom_ms = (BOOT_PI_COLD_CAP - z->duty) * (float)z->heater_cfg.window_ms;
+        if (debit > 0.0f) at_cap_ticks++; /* ticks that did spend credit */
+        if (debit > fmaxf(headroom_ms, 0.0f) + 1.0f) debited_at_cap = true; /* more than the cap's headroom could deliver */
     }
     TEST_CHECK(worst > 0.1f, "the zone was heating (not a vacuous run)");
     TEST_CHECK(worst <= BOOT_PI_COLD_CAP + 1e-6f, "final commanded duty never exceeds the cold cap while k' is unknown");
+    TEST_CHECK(at_cap_ticks >= 1 && s_exec.zones[0].deferred_on_ms > 0.0f, "credit was spent and some is still banked (not vacuous)");
+    TEST_CHECK(!debited_at_cap, "never more credit debited in a tick than the headroom under the cap can deliver");
     profile_executor_halt();
 }
 
@@ -17094,6 +17104,36 @@ static void test_e3i_unwind_only_on_a_real_hold(void)
     TEST_CHECK(worst_drop_first < 500.0f, "no unwind on the edge into a 0-minute dwell");
     TEST_CHECK(worst_drop_hold > 500.0f, "the unwind is taken at the edge into the real hold");
     TEST_CHECK(fabsf(worst_drop_hold - hold_expect) < 0.1f * hold_expect + 50.0f, "... and it is what boot_pi_unwind() says for the last ramp rate (within 10%: the same tick's own integration rides on top)");
+    profile_executor_halt();
+}
+
+static void test_e3i_hold_now_in_a_pass_through_dwell_unwinds_once(void)
+{
+    TEST_SECTION("E3i: hold_now() in a held-open 0-minute dwell unwinds exactly once (once-per-dwell latch)");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start_ex(true, ATP_MAX_TEMP_C, -1.0f, -1.0f, 2, err, sizeof(err), &ok);
+    TEST_CHECK(ok, err[0] ? err : "two-segment bootstrap run starts");
+    float t = ATP_T0_C;
+    for (int k = 0; k < 1000; k++) t = e3i_tick_k1(t, ATP_K1); /* k' known by now, still in segment 0 (target at tick 1100) */
+    TEST_CHECK(s_exec.at_bp[0].bp.k_est > 0.0f && s_exec.segment_index == 0 && !s_exec.dwelling, "k' known, mid ramp of segment 0");
+    zone_runtime_t *z = &s_exec.zones[0];
+    /* White box: the dwell of the 0-minute segment held open (the arrival gate / dwell lock can do this), then the hold. */
+    z->pid_state.integral += 80000.0f;
+    s_exec.dwelling = true;
+    s_exec.at_bp[0].unwound = false;
+    const float i0 = z->pid_state.integral;
+    for (int n = 0; n < 5; n++) at_bp_pre_tick(z, 0, true, 1.0f);
+    TEST_CHECK(fabsf(z->pid_state.integral - i0) < 1.0f && !s_exec.at_bp[0].unwound, "a 0-minute pass-through dwell: no unwind, latch open");
+    TEST_CHECK(profile_executor_at_hold_now(t + 10.0f), "hold_now accepted");
+    const float expect = boot_pi_unwind(&s_exec.at_bp[0].bp, ATP_RATE_C_S, z->pid_cfg.ki);
+    const float i1 = z->pid_state.integral;
+    at_bp_pre_tick(z, 0, true, 1.0f);
+    const float drop = i1 - z->pid_state.integral;
+    TEST_CHECK(expect > 100.0f && fabsf(drop - expect) < 0.05f * expect + 5.0f, "the unwind is taken on the tick after hold_now");
+    const float i2 = z->pid_state.integral;
+    for (int n = 0; n < 5; n++) at_bp_pre_tick(z, 0, true, 1.0f);
+    TEST_CHECK(fabsf(z->pid_state.integral - i2) < 1.0f, "and only once for this dwell");
     profile_executor_halt();
 }
 
@@ -17139,6 +17179,7 @@ static void run_test_e3g(void)
     test_e3i_cap_lift_without_gain_change();
     test_e3i_cold_cap_is_hard();
     test_e3i_unwind_only_on_a_real_hold();
+    test_e3i_hold_now_in_a_pass_through_dwell_unwinds_once();
     test_e3i_module_owns_ki_and_range();
 }
 

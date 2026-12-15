@@ -17,7 +17,7 @@
 bool at_bp_start_check(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask, float ambient_c, char *err, size_t err_cap);
 /* Start (locked, after s_exec.ambient_c is set): clears every zone's state, then inits the bootstrap zones. */
 void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask);
-/* Top of pid_family_zone_tick(), before this tick's control: pairs THIS tick's reading with the previous tick's applied
+/* Pass 1 of executor_task_entry(), per PID / PID_FUZZY zone, before the control-mode switch (so before pid_fuzzy_prepare_gains()): pairs THIS tick's reading with the previous tick's applied
  * relay state and commanded duty (the sample the S3 evaluator takes after its plant step), feeds the module (block
  * accumulation, k', new gains + bumpless re-seed), then applies the ramp-to-hold unwind edge. measured_dt_s is the
  * tick's measured dt and is deliberately NOT used: the module always gets AT_BP_NOMINAL_DT_S (L5). */

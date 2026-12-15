@@ -338,7 +338,8 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
     if (sensor_ok_zi && z->deferred_on_ms > 0.0f && z->heater_cfg.window_ms > 0) {
         float window_ms_f = (float)z->heater_cfg.window_ms;
         credit_ms = z->deferred_on_ms;
-        float max_credit_ms = (1.0f - boosted_duty) * window_ms_f;
+        /* E3i: a bootstrap zone's cold cap is a ceiling below 1.0; credit above it would be debited but never delivered. */
+        float max_credit_ms = (at_bp_cap_duty(zi, 1.0f) - boosted_duty) * window_ms_f;
         if (credit_ms > max_credit_ms) credit_ms = max_credit_ms;
         if (credit_ms < 0.0f) credit_ms = 0.0f;
         boosted_duty += credit_ms / window_ms_f;

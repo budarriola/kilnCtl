@@ -77,14 +77,17 @@ AT_BP_NOINLINE void at_bp_pre_tick(zone_runtime_t *z, uint8_t zi, bool sensor_ok
     if (!s_exec.dwelling) {
         const float r = fabsf(s_exec.target_rate_c_per_s);
         if (r > 0.0f) s_exec.at_bp[zi].ramp_rate_c_per_s = r; /* a ramp-lock stall zeroes the rate; keep the last real one */
-        s_exec.at_bp[zi].prev_dwelling = false;
-    } else if (!s_exec.at_bp[zi].prev_dwelling) {
-        s_exec.at_bp[zi].prev_dwelling = true;
-        /* Ramp-to-hold only (sfe's rule): the arrived segment must actually hold. A 0-minute dwell between two ramps is a
-         * pass-through, not a hold (the E3h open-ended hold has a huge dwell_min, so it counts). */
+        s_exec.at_bp[zi].unwound = false;
+    } else if (!s_exec.at_bp[zi].unwound) {
+        /* Ramp-to-hold only (sfe's rule): the segment being dwelt in must actually hold, once per dwell. A 0-minute dwell
+         * between two ramps is a pass-through (no unwind, latch stays open); hold_now() turns the segment into the open
+         * hold (huge dwell_min) mid-dwell and the unwind then fires on that very tick. */
         const bool real_hold = s_exec.segment_index < s_exec.profile.segment_count &&
                                s_exec.profile.segments[s_exec.segment_index].dwell_min > 0;
-        if (real_hold) at_bp_wire_unwind(&s_exec.at_bp[zi].bp, z, s_exec.at_bp[zi].ramp_rate_c_per_s);
+        if (real_hold) {
+            s_exec.at_bp[zi].unwound = true;
+            at_bp_wire_unwind(&s_exec.at_bp[zi].bp, z, s_exec.at_bp[zi].ramp_rate_c_per_s);
+        }
     }
 }
 
