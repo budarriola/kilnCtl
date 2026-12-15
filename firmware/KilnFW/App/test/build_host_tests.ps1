@@ -2153,6 +2153,20 @@ try {
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
 
+    # ---- test_sim_autotune_fake_exec.c: its own separate executable (E3j) -------
+    # AUTOTUNE_ALL_ZONES_PLAN.md E3j: the fake executor (sim_autotune_fake_exec.c) implementing the E3g/E3h
+    # profile_executor_at_* API over the E3c stepwise session; self-test only. Same link set as sim_firing_eval.
+    $exeFx = Join-Path $outDir "kilnctl_host_tests_sim_at_fake_exec.exe"
+    $fxObjDir = Join-Path $outDir "fx"
+    New-Item -ItemType Directory -Force -Path $fxObjDir | Out-Null
+    $cmdFx = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$fxObjDir\\`" /Fe:`"$exeFx`" `"$(Join-Path $testDir 'test_sim_autotune_fake_exec.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
+    Invoke-HostTestExe -Name "sim_at_fake_exec" -ExePath $exeFx -BuildCmd $cmdFx
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -4011,7 +4025,8 @@ try {
     # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
     # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
     # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
-    $totalExpected = 115 - $script:tierSkipped.Count
+    # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)
+    $totalExpected = 116 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"

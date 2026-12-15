@@ -1,0 +1,43 @@
+// sim_autotune_fake_exec -- E3j of docs/AUTOTUNE_ALL_ZONES_PLAN.md: a host-only FAKE executor behind the E3g/E3h
+// autotune API of profile_executor.h (profile_executor_at_hold_now / _end_hold / _set_rate / _snapshot /
+// _stop_for_handover / _board_lock), driven over the E3c stepwise S3 session (sfe_open/step/hold_now/end_hold/set_rate/
+// close). The control loop is the real pid.c, heater_output.c, ramp_assist and thermal-guard inputs that sim_firing_eval.c
+// already runs; the bootstrap gains come from sfe_bootstrap_apply (autotune_boot_pi since E3e). The stub executor in
+// autotune_engine_host_stubs.h keeps serving the prestart test; this file defines the real at_* symbol names, so link it
+// only into executables that do not define them.
+//
+// Refusal semantics match the real executor: every call is refused unless an autotune run is active (fx_open, until
+// profile_executor_at_board_lock_set(false)); hold_now refuses t_c above the driving zones' max_temp; set_rate refuses
+// above max_ramp; stop_for_handover accepts RUNNING and DONE (IDLE no-op), refuses FAULTED/PAUSED and never clears a
+// fault. Lock rule (E3h header): no at_* call while the engine lock is held; the fake counts violations from the stub
+// semaphore depth (g_test_stub_lock_depth) in fx_lock_violations().
+#ifndef SIM_AUTOTUNE_FAKE_EXEC_H
+#define SIM_AUTOTUNE_FAKE_EXEC_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "sim_firing_eval.h"
+#include "../drivers/control/profile_executor.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Starts a run (cfg is copied; cfg->trace is chained). Sets the board lock. False on a bad cfg or while a run is open. */
+bool fx_open(const sfe_cfg_t *cfg, sfe_result_t *out, float max_temp_c, float max_ramp_c_per_hr);
+/* One executor tick (what the engine's task would wait for). True while RUNNING after the tick. */
+bool fx_tick(void);
+/* Frees the session and clears the board lock. */
+void fx_close(void);
+/* Test hooks: a run-level fault / an operator-or-safety pause (state only; neither is cleared by the API under test). */
+void fx_inject_fault(int zone);
+void fx_inject_pause(void);
+bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
+int  fx_lock_violations(void);     /* at_* calls made while g_test_stub_lock_depth > 0 */
+const sfe_result_t *fx_result(void);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
