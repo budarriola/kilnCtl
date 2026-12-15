@@ -530,6 +530,7 @@ static void test_v5_trims_import_and_old_body_defaults(void)
     expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,\"6\",0],\"trim_seg\":0"), "string trim value refused");
     expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,NaN,0],\"trim_seg\":0"), "NaN token refused");
     expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,1e999,0],\"trim_seg\":0"), "overflowing number refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,0x5,0],\"trim_seg\":0"), "hex trim token refused");
     expect_trim_refused(TRIM_BODY("\"zone_trim_c\":5,\"trim_seg\":0"), "non-array zone_trim_c refused");
     expect_trim_refused(TRIM_BODY("\"trim_seg\":256"), "trim_seg 256 refused (not a uint8)");
     expect_trim_refused(TRIM_BODY("\"trim_seg\":0.5"), "non-integer trim_seg refused");
