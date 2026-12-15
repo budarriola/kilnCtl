@@ -1843,7 +1843,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                   d.over, d.n, W15_MAX_OVER, max_exc, W15_MAX_EXC, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
     } else {
         memset(&g_acc, 0, sizeof g_acc);
-        printf("  info [%s] REPORT ONLY (accepted misread risk, owner 2026-12-14): over-fire %d of %d cells, max guard excess %+.3f; under-fire %d, pass %d\n", id, d.over, d.n, max_exc,
+        printf("  info [%s] REPORT ONLY (%s): over-fire %d of %d cells, max guard excess %+.3f; under-fire %d, pass %d\n", id, strcmp(id, "T8H") == 0 ? "executor over-fire, class of W5; not gated" : "accepted misread risk, owner 2026-12-14", d.over, d.n, max_exc,
                d.under, d.pass);
     }
 }
