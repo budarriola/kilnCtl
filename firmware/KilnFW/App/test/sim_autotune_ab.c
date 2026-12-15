@@ -502,7 +502,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
     memset(P, 0, sizeof(*P));
     for (int q = 0; q < MAX_SEEDS; q++) P->ku_used_err[q] = NAN;
     snprintf(P->preset, sizeof P->preset, "%s", ap->name);
-    P->cls = ap->cls, P->nseed = nseed, P->t_star = tr.t_star, P->bringup = ap->bringup;
+    P->cls = ap->cls, P->nseed = nseed, P->t_star = tr.t_star, P->bringup = ap->bringup || getenv("KILN_SIM_AB_BRINGUP") != NULL;
     const int nz = cfg.zone_count;
     /* the FIRING plant: the S2a plant has R(T) in it (delivered power V^2/R(T)); the S3 plant has no R(T), so the element power is scaled by
      * 1/Ct at T_test to keep the identified K (commanded-duty units) the plant's own */
@@ -549,7 +549,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
         if (m2_zones(&m2, nz, zm)) fire(&fp, zm, peak, (unsigned)s, false, &P->m[A_M2][si]);
         fire(&fp, zo, peak, (unsigned)s, true, &P->m[A_BOOT][si]);
         if (!strcmp(ap->cls, "ctl")) fire(&fp, zs, peak, (unsigned)s, false, &P->m[A_ORSIMC][si]);
-        if (ap->bringup) {
+        if (P->bringup) {
             orc_t ocp;
             if (orc_build(&fp, tr.t_cp, &ocp)) {
                 fire_bringup(&fp, 0, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[0][si], NULL);
