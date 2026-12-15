@@ -15581,13 +15581,14 @@ static void e3h_start(profile_t *p)
     p->zone_mask = 0x03; /* two zones: a hold applied to zone 0 only would leave zone 1 behind */
     e3g_cfg(&cfg);
     cfg.zone[1] = cfg.zone[0];
+    warm_start_test_setup(p, 50.0f);
     g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID;
     g_stub_thermo_mask[1] = 0x02;
     g_stub_max_temp_c[1] = 1300.0f;
     g_stub_max_ramp_c_per_hr[1] = 500.0f;
-    warm_start_test_setup(p, 50.0f);
+    set_test_thermo_reading(1, 50.0f);
     char err[160] = {0};
-    TEST_CHECK(profile_executor_run_autotune(p, &cfg, err, sizeof(err)), "autotune run starts (E3h)");
+    TEST_CHECK(profile_executor_run_autotune(p, &cfg, err, sizeof(err)), err[0] ? err : "autotune run starts (E3h)");
 }
 
 static void test_e3h_refused_without_an_autotune_run(void)
