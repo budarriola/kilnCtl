@@ -30,8 +30,9 @@ extern "C" {
 #define WITNESS_ADD_MAX_MIN 45           // minutes one correction adds to the hold (4.4, decisions 53 and 59; a later look can add more)
 // Decision 61: the guard cap forecasts a positive cap offset at this fraction over the peak dwell. Measured minimum true
 // future-lag fraction 0.30-0.33 in the WP3 sim: the lag between thermocouple and cones keeps falling during a hold, so
-// holding the cumulative offset constant over-forecasts the cone lag and over-fires.
-#define WITNESS_GUARD_LAG_DECAY (1.0 / 3.0)
+// holding the cumulative offset constant over-forecasts the cone lag and over-fires. Owner 2026-12-14 (decision 63) chose
+// 0.40 over the coordinator's 1/3 for less under-fire; the margin on the gate grids is thin (about -0.002 guard excess).
+#define WITNESS_GUARD_LAG_DECAY 0.40
 #define WITNESS_FIRING_ADD_MAX_MIN 120   // minutes added per firing (3.6, 4.4)
 #define WITNESS_SHORTEN_MAX_FRAC 0.5     // of the remaining hold per correction (4.4)
 #define WITNESS_LEARN_STEP_C 3.0f        // (7.1)
