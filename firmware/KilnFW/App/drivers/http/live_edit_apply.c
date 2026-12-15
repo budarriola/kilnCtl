@@ -66,11 +66,15 @@ bool live_edit_step(profile_t *p, uint8_t seg, uint8_t running_seg, live_edit_fi
     switch (field) {
     case LIVE_EDIT_FIELD_TARGET: {
         float before = s->target_c;
+        const bool had_trims = profile_has_trims(p);
+        const uint8_t ref_seg = p->trim_seg;
+        const float ref_target = (ref_seg < p->segment_count && ref_seg < PROFILE_MAX_SEGMENTS)
+                                     ? p->segments[ref_seg].target_c : 0.0f;
         float v = before + (up ? LIVE_EDIT_TARGET_STEP_C : -LIVE_EDIT_TARGET_STEP_C);
         s->target_c = clampf(v, PROFILE_TARGET_C_MIN, PROFILE_TARGET_C_MAX);
-        /* WP5b, Q1 (a): a target step that moves the peak off trim_seg clears the trims (the LCD says nothing; the web
+        /* WP5b, Q1 (a): a target step that moves the peak (index, or the peak segment's own target by more than 0.5 C) clears the trims (the LCD says nothing; the web
          * answer carries trims_cleared). Every other field leaves the trims byte for byte. */
-        if (profile_has_trims(p) && (int)p->trim_seg != profile_peak_segment_index(p)) {
+        if (had_trims && profile_trims_peak_moved(p, ref_seg, ref_target)) {
             (void)profile_trims_carry(p, NULL, true);
         }
         return s->target_c != before;

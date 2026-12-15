@@ -162,11 +162,25 @@ static inline uint8_t profile_trims_drop_invalid(profile_t *p, const profile_tri
     return mask;
 }
 
+/* WP5b (Q1 (a), amended 2026-12-15): the peak has moved when its index differs from the reference trim_seg, OR its
+ * target_c differs from the reference peak's by more than PROFILE_TRIM_PEAK_TARGET_TOL_C (a retarget in place would
+ * carry a load-specific correction to a different temperature; the tolerance absorbs a F-unit page's rounding of
+ * about 0.28 C). ref_seg is the stored trim_seg, ref_target the stored peak's target_c. */
+#define PROFILE_TRIM_PEAK_TARGET_TOL_C 0.5f
+static inline bool profile_trims_peak_moved(const profile_t *p, uint8_t ref_seg, float ref_target)
+{
+    int idx = profile_peak_segment_index(p);
+    if (ref_seg == PROFILE_TRIM_SEG_NONE || idx < 0 || idx != (int)ref_seg) {
+        return true;
+    }
+    return !(fabsf(p->segments[idx].target_c - ref_target) <= PROFILE_TRIM_PEAK_TARGET_TOL_C);
+}
+
 /* WP5b (docs/WITNESS_CONE_PLAN.md sec 4.8, Q1 (a)): a text writer (the edit-page POST, the live-edit POST) never
  * parses trims; it CARRIES them from the stored copy so an edit that does not mention them cannot drop or invent
  * them. `p` is the freshly parsed candidate (segments already set), `carry` the stored copy (NULL: nothing to carry),
  * `clear` the request's clear_trims=1. Trims and trim_seg are always set explicitly (p may be poison-filled).
- * An edit that moved the peak (trim_seg is no longer the candidate's peak segment) clears the trims instead.
+ * An edit that moved the peak (profile_trims_peak_moved: index or target_c) clears the trims instead.
  * Returns true only in that last case, so the caller can say "Cone trims cleared because the peak changed". */
 static inline bool profile_trims_carry(profile_t *p, const profile_t *carry, bool clear)
 {
@@ -177,7 +191,8 @@ static inline bool profile_trims_carry(profile_t *p, const profile_t *carry, boo
     if (clear || carry == NULL || !profile_has_trims(carry)) {
         return false;
     }
-    if (carry->trim_seg == PROFILE_TRIM_SEG_NONE || (int)carry->trim_seg != profile_peak_segment_index(p)) {
+    if (carry->trim_seg >= carry->segment_count || carry->trim_seg >= PROFILE_MAX_SEGMENTS ||
+        profile_trims_peak_moved(p, carry->trim_seg, carry->segments[carry->trim_seg].target_c)) {
         return true;
     }
     for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {

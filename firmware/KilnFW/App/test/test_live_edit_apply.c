@@ -765,6 +765,12 @@ static void test_wp5b_lcd_trims(void)
     TEST_CHECK(p.zone_trim_c[0] == before.zone_trim_c[0] && p.zone_trim_c[1] == before.zone_trim_c[1] &&
                    p.zone_trim_c[2] == before.zone_trim_c[2] && p.trim_seg == before.trim_seg,
                "steps that leave the peak alone keep the trims");
+    {
+        profile_t q = before; /* stepping the PEAK segment itself (index unchanged) clears: retarget in place */
+        TEST_CHECK(live_edit_step(&q, 2, 1, LIVE_EDIT_FIELD_TARGET, +1) && !profile_has_trims(&q) &&
+                       q.trim_seg == PROFILE_TRIM_SEG_NONE,
+                   "an LCD target step on the peak segment clears the trims");
+    }
     p.segments[1].target_c = 798.0f;
     TEST_CHECK(live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1) && p.segments[1].target_c > p.segments[2].target_c,
                "setup: segment 1 now overtakes the peak");

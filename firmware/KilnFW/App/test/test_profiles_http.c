@@ -3896,9 +3896,8 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
     TEST_CHECK(strstr(s_send_capture, "\"exceeds_ceiling\":true") != NULL,
               "the triggered ceiling_note path must have actually run (otherwise this test "
               "isn't exercising the 512-byte escaped ceiling_note worst case at all)");
-    TEST_CHECK(strstr(s_send_capture, "\"trim0\":-24.5,") != NULL && strstr(s_send_capture, "\"trim1\":6.5,") != NULL &&
-                   strstr(s_send_capture, "\"trim2\":0,") != NULL && strstr(s_send_capture, "\"trim_seg\":3,") != NULL,
-               "WP5b: the detail JSON carries trim0..trim2 (deg C) and trim_seg");
+    TEST_CHECK(strstr(s_send_capture, "\"zone_trim_c\":[-24.5,6.5,0],\"trim_seg\":3,") != NULL,
+               "WP5b: the detail JSON carries the zone_trim_c array (deg C) and trim_seg");
     size_t len = strlen(s_send_capture);
     TEST_CHECK(len >= 2 && s_send_capture[len - 1] == '}' && s_send_capture[len - 2] == ']',
               "the response must end with the closing \"]}\" of on_off_rules/the outer object, "
@@ -4325,6 +4324,9 @@ static void test_wp5b_parser_trims(void)
     stored.zone_trim_c[0] = 6.0f;
     stored.zone_trim_c[1] = -2.5f;
     stored.trim_seg = 1; /* the peak of `two` */
+    stored.segment_count = 2;
+    stored.segments[0].target_c = 100.0f;
+    stored.segments[1].target_c = 1200.0f;
     profile_t p;
     memset(&p, 0xA5, sizeof(p)); /* poison: nothing may be read uninitialised */
     TEST_CHECK(profiles_parse_profile_fields(two, &p, &stored, &cleared, err, sizeof(err)), err);
@@ -4343,6 +4345,27 @@ static void test_wp5b_parser_trims(void)
     memset(&p, 0xA5, sizeof(p));
     TEST_CHECK(profiles_parse_profile_fields(body, &p, NULL, &cleared, err, sizeof(err)), err);
     TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "no carry source: no trims, none invented");
+    /* Amendment 2026-12-15: a retarget of the peak in place past 0.5 C clears; within 0.5 C (F-page rounding) keeps. */
+    static const char *retarget_far = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                      "&seg1_target=1201&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(retarget_far, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "retargeting the peak by 1 C clears the trims");
+    static const char *retarget_near = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                       "&seg1_target=1200.4&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(retarget_near, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && p.zone_trim_c[0] == 6.0f && p.trim_seg == 1, "a 0.4 C retarget keeps the trims");
+    /* A deletion that puts a different segment on the old peak index with a different target. */
+    profile_t stored3 = stored;
+    stored3.segment_count = 3;
+    stored3.segments[1].target_c = 1200.0f;
+    stored3.segments[2].target_c = 1000.0f;
+    static const char *deleted = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                 "&seg1_target=1000&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(deleted, &p, &stored3, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "deleting the peak segment (a different segment on the old index) clears");
     /* Q1 (a): the edit moved the peak (segment 0 is now the hottest) -> trims cleared, caller told. */
     static const char *moved = "name=P&zone_mask=1&seg_count=2&seg0_target=1300&seg0_ramp=50&seg0_dwell=5"
                                "&seg1_target=1200&seg1_ramp=60&seg1_dwell=10";

@@ -1348,10 +1348,10 @@ static void test_get_content_serves_the_working_copy(void)
 }
 
 // WP5b: the live POST hands the parser the CURRENT working copy as carry, keeps its trims, and the content GET emits
-// them as flat trim0..trim2 (deg C) + trim_seg.
+// them as the zone_trim_c array (deg C) + trim_seg.
 static void test_wp5b_live_post_carries_trims_and_content_emits_them(void)
 {
-    TEST_SECTION("POST /api/profile/live -- carries the working copy's trims; GET content emits trim0..2 + trim_seg");
+    TEST_SECTION("POST /api/profile/live -- carries the working copy's trims; GET content emits zone_trim_c + trim_seg");
     reset_fakes();
     fork_for_tests(0);
     profile_t w;
@@ -1379,9 +1379,8 @@ static void test_wp5b_live_post_carries_trims_and_content_emits_them(void)
     s_stub_query = "content=1";
     httpd_req_t greq = make_req(NULL);
     TEST_CHECK(api_profile_live_get_handler(&greq) == ESP_OK, "content GET ok");
-    TEST_CHECK(strstr(s_resp_body, "\"trim0\":-24.5,") != NULL && strstr(s_resp_body, "\"trim1\":6.5,") != NULL &&
-                   strstr(s_resp_body, "\"trim2\":0,") != NULL && strstr(s_resp_body, "\"trim_seg\":0}") != NULL,
-               "content carries trim0..trim2 (deg C) and trim_seg after the carried save");
+    TEST_CHECK(strstr(s_resp_body, "\"zone_trim_c\":[-24.5,6.5,0],\"trim_seg\":0}") != NULL,
+               "content carries the zone_trim_c array (deg C) and trim_seg after the carried save");
     s_stub_query = NULL;
 
     httpd_req_t creq = make_req("body=ok&clear_trims=1");
