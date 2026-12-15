@@ -18,11 +18,11 @@ Rules in both arms (coordinator rulings 2026-12-14): `pid_range_c = max(25, 2 k'
 
 ## Gate metrics
 
-Overshoot = worst zone, smoothed (300 s EMA of the reading) error peak over the WHOLE hold, worst of the checkpoint and final hold. Spread = spread of the per-zone MEAN error over the second half of the final hold. Reach = every zone within 2 C of the peak at SOME tick. The old metrics (raw max error in the first 1200 s, instantaneous spread, all zones at the same tick) are printed as info lines and stored as CSV columns. Allowance (per scenario, s = largest seed sd of the arms involved): overshoot and spread <= worse of ORACLE and ORACLE+1%K + max(0.5 C, s); ramp RMS and relay cycles <= worse of the two + 10 %; reach >= the lower of the two; guards: fail only when M1 trips on more seeds than ORACLE with two-sided Fisher exact p < 0.05. NA is a FAIL. The control-win check stays against exact ORACLE.
+Overshoot = worst zone, smoothed (300 s EMA of the reading) error peak over the WHOLE hold, worst of the checkpoint and final hold. Spread = spread of the per-zone MEAN error over the second half of the final hold. Reach = every zone within 2 C of the peak at SOME tick. The old metrics (raw max error in the first 1200 s, instantaneous spread, all zones at the same tick) are printed as info lines and stored as CSV columns. Allowance (per scenario, s = largest seed sd of the arms involved): overshoot and spread <= worse of ORACLE and ORACLE+1%K + max(0.5 C, s); ramp RMS and relay cycles <= worse of the two + 10 %; reach misses and guard trips: fail only when M1 has more seeds than ORACLE with two-sided Fisher exact p < 0.05. NA is a FAIL. The control-win check stays against exact ORACLE.
 
 ## Result (no CT, TL rule; exit 1)
 
-5 seeds: 25 pass, 1 fail. 20 seeds: 21 pass, 5 fail. Per-preset mean over / spread (C):
+5 seeds: 25 pass, 1 fail. 20 seeds: 24 pass, 2 fail (reach is judged by the same Fisher exact rule as the guards, coordinator ruling). Per-preset mean over / spread (C):
 
 | preset | ORACLE over/spread | ORACLE+1%K | M1 | ORACLE-B | BOOT (reach) | 5 seeds | 20 seeds |
 |---|---|---|---|---|---|---|---|
@@ -53,12 +53,11 @@ Overshoot = worst zone, smoothed (300 s EMA of the reading) error peak over the 
 | hold_1p20 | 1.64/0.00 | 1.66/0.15 | 1.82/0.13 | 1.61/0.07 | 0.81/0.00 (0.00) | PASS | PASS |
 | hold_1p10_6h | -2.98/0.00 | -2.94/0.02 | -2.61/0.05 | -2.46/0.06 | -14.35/0.00 (0.00) | PASS | PASS |
 
-## Remaining failures (20 seeds) and causes
+## Remaining failures
 
-- big_uneven_power70: guard trips on 11 of 20 M1 seeds against 4 of 20 ORACLE seeds (Fisher p = 0.048, borderline); every metric passes.
-- small_tau15, small_tau30_b50, small_tau30_pwr1p5, small_tau15_b20 (reach 0.85-0.95): one seed (12) misses the peak in 4 of these presets, a ramp-lock freeze on a PWM-limited kiln; ORACLE misses one seed on tau15 and tau15_b20 too. The reach rule has zero tolerance (any miss rate below ORACLE fails); a binomial allowance would pass these (pending coordinator).
-- small_tau15_b20: M1 ramp RMS 28.4 vs 28.4 at the limit, and 3 of 20 seeds finish at stage 2 (no relay).
+- 20 seeds: big_uneven_power70 (guard trips 11 vs 4 seeds, Fisher p = 0.048, metrics pass; left as is, pending the investigation of whether guard 2 trips at hold entry are a sim-plant artefact) and small_tau15_b20 (ramp RMS 28.42 vs limit 28.39; 3 of 20 seeds end at stage 2, no relay).
 - 5 seeds: small_tau15_b20 only (rms 38.8 > 28.7; stage-2 seed).
+- The small-kiln reach misses (one seed in 4 presets, ORACLE misses some too) are no longer failures under the Fisher rule.
 
 ## Findings
 
@@ -71,8 +70,9 @@ Overshoot = worst zone, smoothed (300 s EMA of the reading) error peak over the 
 
 ## Bring-up (checkpoint switch), final-hold p-p (C), 3 seeds, after the secant-K fix
 
-Medians over the 26 presets: BOOT-only 7.2, CP-M1 (gain switch) 8.5, CP-ORACLE 7.6, CP-FF-only (FF update, bootstrap gains kept) 5.1. Worst: BOOT-only 14.2, CP-M1 46.4, CP-ORACLE 14.4, CP-FF-only 363.8. Bootstrap-only is the best overall; the FF-only update is good on the big kilns (p-p 4-6 against 7) but rings badly on the small ones (size_20min_1z 120 C, small_tau15 285 C, small_tau15_b20 364 C, small_tau30_b50 183 C, small_tau30_pwr1p5 222 C): dropping the checkpoint gain switch is confirmed, keeping the checkpoint FF update is NOT harmless on small kilns (pending coordinator).
+Medians over the 26 presets: BOOT-only 7.2, CP-M1 (gain switch) 8.5, CP-ORACLE 7.6, CP-FF-only (FF update, bootstrap gains kept) 5.1. Worst: BOOT-only 14.2, CP-M1 46.4, CP-ORACLE 14.4, CP-FF-only 363.8. Bootstrap-only is the best overall; the FF-only update is good on the big kilns (p-p 4-6 against 7) but rings badly on the small ones (size_20min_1z 120 C, small_tau15 285 C, small_tau15_b20 364 C, small_tau30_b50 183 C, small_tau30_pwr1p5 222 C): coordinator ruling: bring-up is BOOT-only, no gain switch and no FF update at the checkpoint. The CP variants stay as opt-in info runs (`KILN_SIM_AB_CPRUNS=1`).
 
 ## Negative tests (`tools/negtest.ps1`, all CAUGHT, real tree unchanged)
 
 control win (ORACLE kp /22); matched Ku swapped for describing function; real thermal_guard unlinked; uncoupled twin made coupled; gate constants: rms tightened and loosened, relays, overshoot allowance, spread allowance, reach removed; reference ignoring ORACLE+1%K; reference taking the better of the two; Fisher threshold loosened and tightened; guard rule off; NA no longer a FAIL; NA threshold; control-win rule disabled; healthy canary on seed 1 only; M1 FF dead time dropped; ORACLE FF dead time without window; per-zone PID range rule off; doctored CSV (via `-KeepCsv` / `-VerdictCsv`) accepted when the control-win rule is disabled or its allowance loosened.
+Reach Fisher threshold loosened and tightened, and the reach rule off, are also CAUGHT.
