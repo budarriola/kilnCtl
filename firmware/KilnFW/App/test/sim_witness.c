@@ -758,8 +758,21 @@ static void tc_report(void)
     }
 }
 
-static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
+static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
 {
+    // Late look (owner 2026-12-15, production schedule witness_late_look_lead_min): a hold-0 firing that has a ramp look gets one
+    // more look at the production lead before the peak, observing the same zones.
+    fcfg_t c_loc = *c_in;
+    {
+        const int lead = witness_late_look_lead_min(c_loc.hold_min);
+        if (lead > 0 && c_loc.nev < 6 && !getenv("WP3_NO_LATE_LOOK"))
+            for (int i = 0; i < c_loc.nev; i++)
+                if (c_loc.ev[i].kind == EV_RAMP) {
+                    c_loc.ev[c_loc.nev++] = (ev_t){EV_RAMP, (double)lead, c_loc.ev[i].mask, 0, false};
+                    break;
+                }
+    }
+    const fcfg_t *c = &c_loc;
     memset(r, 0, sizeof *r);
     g_mid_mult = c->mid_mult;
     cfg_cache_t *cent = get_entry(c->load_mult, c->coupling_ratio);

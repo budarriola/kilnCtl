@@ -980,3 +980,15 @@ bool witness_candidate_diff_ok(const profile_t *working, const profile_t *cand, 
     if ((double)cd < ceil(elapsed_min)) return false;
     return true;
 }
+
+int witness_late_look_lead_min(int peak_hold_min)
+{
+    return peak_hold_min == 0 ? WITNESS_LATE_LOOK_LEAD_MIN : 0;
+}
+
+double witness_late_look_due_s(double peak_time_s, int peak_hold_min)
+{
+    const int lead = witness_late_look_lead_min(peak_hold_min);
+    if (lead <= 0 || !isfinite(peak_time_s) || peak_time_s < lead * 60.0) return NAN;
+    return peak_time_s - lead * 60.0;
+}

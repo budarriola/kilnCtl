@@ -2088,6 +2088,20 @@ static void test_diff_check(void)
     free(c);
 }
 
+static void test_late_look(void)
+{
+    // owner 2026-12-15: hold-0 firings get one more look WITNESS_LATE_LOOK_LEAD_MIN (10) min before the peak; firings with a hold do not
+    TEST_CHECK(witness_late_look_lead_min(0) == 10 && witness_late_look_lead_min(1) == 0 && witness_late_look_lead_min(30) == 0 &&
+                   witness_late_look_lead_min(-1) == 0,
+               "late look: lead 10 min for hold 0 only");
+    TEST_CHECK(witness_late_look_due_s(36000.0, 0) == 36000.0 - 600.0, "late look: due 600 s before the peak for hold 0");
+    TEST_CHECK(isnan(witness_late_look_due_s(36000.0, 10)) && isnan(witness_late_look_due_s(36000.0, 30)),
+               "late look: a firing with a hold gets none");
+    TEST_CHECK(isnan(witness_late_look_due_s(NAN, 0)) && isnan(witness_late_look_due_s(INFINITY, 0)) &&
+                   isnan(witness_late_look_due_s(300.0, 0)),
+               "late look: NaN, infinite or too-early peak time gets none");
+}
+
 void run_test_witness_cone(void)
 {
     TEST_SECTION("witness_cone");
@@ -2109,4 +2123,5 @@ void run_test_witness_cone(void)
     test_wp2h();
     test_wp2i();
     test_diff_check();
+    test_late_look();
 }

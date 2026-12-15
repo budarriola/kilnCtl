@@ -146,6 +146,15 @@ double witness_forecast_f(int cone, double f_now, double s_now, double dt_c, con
 // f_target: 0 if already there, -1 if the schedule ends first, NAN for bad input.
 double witness_time_to_f_s(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in,
                            double f_target);
+// Late look (owner 2026-12-15): a firing with NO hold at the peak (hold 0) gets one more look this many minutes before the
+// peak is reached; its only other look (the ramp look 30 min before the peak) comes before the cones have bent, so it under-fires.
+#define WITNESS_LATE_LOOK_LEAD_MIN 10
+// Minutes before the peak of the late look: WITNESS_LATE_LOOK_LEAD_MIN for peak_hold_min == 0, else 0 (no late look).
+int witness_late_look_lead_min(int peak_hold_min);
+// Seconds (same clock as peak_time_s) at which the late look is due: peak_time_s - lead; NAN when there is none (a hold, a
+// NaN / infinite / earlier-than-lead peak time).
+double witness_late_look_due_s(double peak_time_s, int peak_hold_min);
+
 // witness_time_to_f_s for F = WITNESS_F_HALF and WITNESS_F_DOWN: the "Look again around" times
 // (half_in_s / down_in_s, plan sec 5.1).
 double witness_half_in(int cone, double f_now, double s_now, double dt_c, const witness_fc_in_t *in);
