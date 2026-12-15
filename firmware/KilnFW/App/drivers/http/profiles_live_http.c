@@ -239,7 +239,8 @@ static esp_err_t live_send_working_content(httpd_req_t *req)
                     (unsigned long)sg->dwell_min, sg->io_target, sg->io_state, sg->io_blocking,
                     sg->io_leave_on_at_end);
     }
-    LIVE_APPEND("]}");
+    LIVE_APPEND("],\"trims_c\":[%.1f,%.1f,%.1f],\"trim_seg\":%u}", (double)w->zone_trim_c[0], (double)w->zone_trim_c[1],
+                (double)w->zone_trim_c[2], (unsigned)w->trim_seg);
 #undef LIVE_APPEND
     heap_caps_free(w);
     if (truncated) {
@@ -477,7 +478,17 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
     }
     memset(candidate, 0, sizeof(*candidate)); /* heap_caps_malloc is unzeroed: parser + HARD must never see poison */
     char err[160] = {0};
-    bool parsed = profiles_parse_profile_fields(body, candidate, err, sizeof(err));
+    /* WP5b: trims are never in the form; they are carried from the CURRENT working copy (what this POST replaces, and
+     * where witness applies write them), so an edit that does not mention them cannot drop or invent them. A working
+     * copy that cannot be read carries nothing: the trims clear, the safe direction. */
+    profile_t *carry = heap_caps_malloc(sizeof(profile_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (carry != NULL && !live_profile_load_working(carry)) {
+        heap_caps_free(carry);
+        carry = NULL;
+    }
+    bool trims_cleared = false;
+    bool parsed = profiles_parse_profile_fields(body, candidate, carry, &trims_cleared, err, sizeof(err));
+    heap_caps_free(carry);
     heap_caps_free(body);
     if (!parsed) {
         heap_caps_free(candidate);
@@ -549,14 +560,15 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
         return send_server_error(req, err);
     }
 
-    size_t resp_cap = warn_json_cap + 80;
+    size_t resp_cap = warn_json_cap + 112;
     char *json = heap_caps_malloc(resp_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!json) {
         heap_caps_free(warn_json);
         return send_server_error(req, "out of memory");
     }
-    int rn = snprintf(json, resp_cap, "{\"ok\":true,\"generation\":%u,\"warnings\":%s}",
-                      (unsigned)saved_gen, warn_json[0] ? warn_json : "[]");
+    int rn = snprintf(json, resp_cap, "{\"ok\":true,\"generation\":%u,\"warnings\":%s%s}",
+                      (unsigned)saved_gen, warn_json[0] ? warn_json : "[]",
+                      trims_cleared ? ",\"trims_cleared\":true" : "");
     heap_caps_free(warn_json);
     if (rn < 0 || (size_t)rn >= resp_cap) {
         heap_caps_free(json);

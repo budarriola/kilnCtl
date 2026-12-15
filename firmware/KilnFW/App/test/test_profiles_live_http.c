@@ -213,8 +213,11 @@ static bool g_fake_parse_ok = true;
 static bool g_fake_parse_partial = false;
 static bool g_fake_parse_saw_zero_trims = false;
 
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap)
 {
+    (void)carry;
+    if (trims_cleared) *trims_cleared = false;
     if (!g_fake_parse_ok) {
         snprintf(err_msg, err_cap, "bad parse (test)");
         return false;

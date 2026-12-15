@@ -4217,6 +4217,7 @@ static bool trim_hard(const profile_t *p, char *err, size_t cap)
 // WP5a review items: M3 (a reduction is exempt from the ceiling margin), L1 (two equal peaks: the LATER one is the
 // peak), L3 (BAD_SEGMENT names the first zone with a trim), L5 (ADVISORY save warns), H1 parser defaults, and M2b (the
 // shared drop rule yields a profile HARD accepts).
+static void test_wp5b_parser_trims(void);
 static void test_validate_trims_review_items(void)
 {
     TEST_SECTION("trims -- M3 negative trim at the ceiling passes; L1 equal peaks; L3 zone named; L5 warning; drop passes HARD");
@@ -4276,11 +4277,13 @@ static void test_validate_trims_review_items(void)
     profile_t poisoned;
     memset(&poisoned, 0xA5, sizeof(poisoned));
     char perr[96];
-    TEST_CHECK(profiles_parse_profile_fields("name=P&zone_mask=1&seg_count=1", &poisoned, perr, sizeof(perr)) ||
+    TEST_CHECK(profiles_parse_profile_fields("name=P&zone_mask=1&seg_count=1", &poisoned, NULL, NULL, perr, sizeof(perr)) ||
                    !profile_has_trims(&poisoned),
                "parser leaves no poisoned trims even when it refuses later");
     TEST_CHECK(!profile_has_trims(&poisoned) && poisoned.trim_seg == PROFILE_TRIM_SEG_NONE,
                "H1: parser output carries zero trims and trim_seg NONE");
+
+    test_wp5b_parser_trims();
 
     /* LOW-2: profiles_http_save() counts the dropped-trims warning too. */
     {
@@ -4299,6 +4302,47 @@ static void test_validate_trims_review_items(void)
         TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: off-peak trim_seg saves");
         TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
     }
+}
+
+/* WP5b (docs/WITNESS_CONE_PLAN.md sec 4.8, Q1 (a)): the parser never reads trims from the form; it carries them from
+ * the stored copy, clears them on clear_trims=1 or when the edit moved the peak, and sets EVERY field even over poison. */
+static void test_wp5b_parser_trims(void)
+{
+    TEST_SECTION("profiles_parse_profile_fields -- WP5b: carry, clear_trims, peak move, poisoned candidate");
+    static const char *two = "name=P&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                             "&seg1_target=1200&seg1_ramp=60&seg1_dwell=10";
+    char err[96] = "";
+    bool cleared = true;
+    profile_t stored;
+    memset(&stored, 0, sizeof(stored));
+    stored.zone_trim_c[0] = 6.0f;
+    stored.zone_trim_c[1] = -2.5f;
+    stored.trim_seg = 1; /* the peak of `two` */
+    profile_t p;
+    memset(&p, 0xA5, sizeof(p)); /* poison: nothing may be read uninitialised */
+    TEST_CHECK(profiles_parse_profile_fields(two, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && p.zone_trim_c[0] == 6.0f && p.zone_trim_c[1] == -2.5f && p.zone_trim_c[2] == 0.0f &&
+                   p.trim_seg == 1,
+               "a body without trim fields keeps the stored trims");
+    TEST_CHECK(p.on_off_rule_count == 0 && p.segment_count == 2 && p.segments[2].target_c == 0.0f &&
+                   p.on_off_rules[0].temp_source == 0 && p.on_off_rules[PROFILE_MAX_ON_OFF_RULES - 1].invert == 0,
+               "every field is written explicitly: unused segments and rules are zero, not poison");
+    char body[320];
+    snprintf(body, sizeof(body), "%s&clear_trims=1", two);
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(body, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!cleared && !profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "clear_trims=1 zeroes them");
+    snprintf(body, sizeof(body), "%s&zone0_trim=9&trim_seg=0", two); /* trims are never read from the form */
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(body, &p, NULL, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "no carry source: no trims, none invented");
+    /* Q1 (a): the edit moved the peak (segment 0 is now the hottest) -> trims cleared, caller told. */
+    static const char *moved = "name=P&zone_mask=1&seg_count=2&seg0_target=1300&seg0_ramp=50&seg0_dwell=5"
+                               "&seg1_target=1200&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(moved, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "an edit that moves the peak clears the trims and says so");
 }
 
 static void test_validate_trims(void)

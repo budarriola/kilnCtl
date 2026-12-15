@@ -348,7 +348,10 @@ bool validate_on_off_rules_in_state(const profile_t *candidate, const profile_va
  * drift on the first new field. Renamed from the original `static
  * parse_profile_fields` per the CLAUDE.md rule on widening a `static` (a
  * prefix rename even when the repo-wide grep for the bare name is clean). */
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap);
+/* WP5b: `carry` is the stored copy the candidate's trims are carried from (NULL = none); clear_trims=1 in the body or a
+ * moved peak clears them (*trims_cleared, nullable, is set only for the moved-peak case). */
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap);
 
 /* Selects which rule profiles_validate_candidate() applies to a ZONE_RAMP
  * segment's target_c against its zone's CURRENTLY configured max_temp_c

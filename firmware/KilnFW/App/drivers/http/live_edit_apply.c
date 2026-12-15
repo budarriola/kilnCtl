@@ -68,6 +68,11 @@ bool live_edit_step(profile_t *p, uint8_t seg, uint8_t running_seg, live_edit_fi
         float before = s->target_c;
         float v = before + (up ? LIVE_EDIT_TARGET_STEP_C : -LIVE_EDIT_TARGET_STEP_C);
         s->target_c = clampf(v, PROFILE_TARGET_C_MIN, PROFILE_TARGET_C_MAX);
+        /* WP5b, Q1 (a): a target step that moves the peak off trim_seg clears the trims (the LCD says nothing; the web
+         * answer carries trims_cleared). Every other field leaves the trims byte for byte. */
+        if (profile_has_trims(p) && (int)p->trim_seg != profile_peak_segment_index(p)) {
+            (void)profile_trims_carry(p, NULL, true);
+        }
         return s->target_c != before;
     }
     case LIVE_EDIT_FIELD_RAMP: {
@@ -123,6 +128,13 @@ bool live_edit_fields_in_range(const profile_t *p, char *err, size_t err_cap)
             snprintf(err, err_cap, "segment %u: ramp_c_per_hr out of range (0-1000)", (unsigned)(i + 1));
             return false;
         }
+    }
+    /* WP5b: the two v5 fields -- finite, +-25 C, 0.5 C steps; a trim_seg that is not the peak is HARD's call. */
+    uint8_t bad_zone = 0;
+    profile_trim_verdict_t tv = profile_trims_check_values(p, &bad_zone);
+    if (tv != PROFILE_TRIM_OK) {
+        snprintf(err, err_cap, "zone %u trim %s", (unsigned)bad_zone + 1u, profile_trim_verdict_text(tv));
+        return false;
     }
     return true;
 }

@@ -38,12 +38,23 @@
  * executor, not this page, and profile_executor.c does exactly that against
  * every participating zone's ceiling as it stands at start. */
 
-bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg, size_t err_cap)
+bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
+                                   char *err_msg, size_t err_cap)
 {
-    /* v5 tail (WP5a): every field is set explicitly -- the caller may hand over unzeroed memory. No trim fields are
-     * parsed yet (WP5b carries the stored trims); until then a parsed profile has NO trims. */
-    memset(p->zone_trim_c, 0, sizeof(p->zone_trim_c));
-    p->trim_seg = PROFILE_TRIM_SEG_NONE;
+    /* WP5b: EVERY profile_t field is set explicitly -- the caller may hand over unzeroed memory (the live-edit candidate
+     * is a heap_caps_malloc). Segments and rules are wiped here, the name and counts are set below, and the trims are
+     * never parsed: they are carried from `carry` (the stored copy; NULL = none) unless the request says clear_trims=1,
+     * and cleared when the edit moved the peak (profile_trims_carry, Q1 (a)). */
+    memset(p->segments, 0, sizeof(p->segments));
+    memset(p->on_off_rules, 0, sizeof(p->on_off_rules));
+    p->zone_mask = 0;
+    p->segment_count = 0;
+    p->on_off_rule_count = 0;
+    /* Even a refused parse leaves no poisoned trims; the carry below fills them on success only. */
+    (void)profile_trims_carry(p, NULL, true);
+    if (trims_cleared != NULL) {
+        *trims_cleared = false;
+    }
     char name[PROFILE_NAME_MAX_LEN + 1];
     int name_len = http_form_find_field(body, "name", name, sizeof(name));
     if (name_len == -2) {
@@ -316,6 +327,14 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
         r->invert = (len > 0 && val[0] != '0') ? 1 : 0;
 
         p->on_off_rule_count = (uint8_t)(i + 1);
+    }
+    {
+        char ct[4];
+        int ctl = http_form_find_field(body, "clear_trims", ct, sizeof(ct));
+        bool moved = profile_trims_carry(p, carry, ctl > 0 && ct[0] == '1');
+        if (trims_cleared != NULL) {
+            *trims_cleared = moved;
+        }
     }
     return true;
 }
@@ -653,7 +672,26 @@ esp_err_t profile_post_handler(httpd_req_t *req)
     }
     memset(tmp, 0, sizeof(*tmp));
     char err_msg[128];
-    bool parse_ok = profiles_parse_profile_fields(body, tmp, err_msg, sizeof(err_msg));
+    /* WP5b: an overwrite carries the stored slot's trims (copied under the save lock, so a concurrent save cannot tear
+     * them); a create has nothing to carry. A failed allocation just carries nothing (the trims clear, which is the
+     * safe direction -- never an invented trim). */
+    profile_t *carry = NULL;
+    if (requested_id >= 0 && requested_id < PROFILES_MAX_COUNT) {
+        carry = heap_caps_malloc(sizeof(*carry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (carry != NULL) {
+            profiles_save_lock();
+            if (profiles_slot_used((uint8_t)requested_id)) {
+                *carry = s_profiles.profiles[requested_id];
+            } else {
+                free(carry);
+                carry = NULL;
+            }
+            profiles_save_unlock();
+        }
+    }
+    bool trims_cleared = false;
+    bool parse_ok = profiles_parse_profile_fields(body, tmp, carry, &trims_cleared, err_msg, sizeof(err_msg));
+    free(carry);
     /* Last use of `body` in this function either way -- free it here, before
      * warn_json is allocated below, rather than holding it until the
      * function returns. */
@@ -853,8 +891,8 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req,
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
-    int n = snprintf(json, json_cap, "{\"ok\":true,\"id\":%u,\"slot_rev\":%lu,\"warnings\":%s}", target_id,
-                 (unsigned long)saved_rev, warn_json);
+    int n = snprintf(json, json_cap, "{\"ok\":true,\"id\":%u,\"slot_rev\":%lu,\"warnings\":%s%s}", target_id,
+                 (unsigned long)saved_rev, warn_json, trims_cleared ? ",\"trims_cleared\":true" : "");
     free(warn_json);
     httpd_resp_set_type(req, "application/json");
     esp_err_t ret = httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);

@@ -307,6 +307,9 @@ static void test_apply_success_forks_then_saves(void)
 
     TEST_CHECK(live_edit_step(&w, 1, ctx.running_seg, LIVE_EDIT_FIELD_TARGET, +1), "edit running segment");
     TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_DWELL, +1), "edit upcoming segment");
+    w.zone_trim_c[1] = 6.5f; /* WP5b: the LCD apply persists the trims byte for byte */
+    w.zone_trim_c[2] = -3.0f;
+    w.trim_seg = (uint8_t)profile_peak_segment_index(&w);
     TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "apply succeeds");
     TEST_CHECK(live_profile_generation() != gen_before, "generation bumped (executor pickup trigger)");
     TEST_CHECK(ctx.generation == live_profile_generation(), "ctx.generation follows the save");
@@ -319,6 +322,9 @@ static void test_apply_success_forks_then_saves(void)
     TEST_CHECK(live_profile_load_working(&saved), "working copy readable");
     TEST_CHECK(saved.segments[1].target_c == 505.0f && saved.segments[2].dwell_min == 15, "edit persisted");
     TEST_CHECK(g_fake_slots[2].segments[1].target_c == 500.0f, "saved origin profile never touched");
+    TEST_CHECK(saved.zone_trim_c[0] == 0.0f && saved.zone_trim_c[1] == 6.5f && saved.zone_trim_c[2] == -3.0f &&
+                   saved.trim_seg == w.trim_seg,
+               "WP5b: the LCD apply keeps the trims byte for byte");
 
     TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_RAMP, +1), "second edit");
     TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "second Apply from same page is not 'edited elsewhere'");
@@ -742,6 +748,41 @@ static void test_load_drops_invalid_trims_like_the_run_start(void)
     g_fake_trim_zone_monitor[0] = false;
 }
 
+// WP5b: the LCD steps keep the trims byte for byte, except a target step that moves the peak (Q1 (a)); the range check
+// knows the two v5 fields.
+static void test_wp5b_lcd_trims(void)
+{
+    TEST_SECTION("LCD edit -- trims kept byte for byte, cleared when the peak moves; fields_in_range checks them");
+    profile_t p = make_profile("t");
+    int peak = profile_peak_segment_index(&p); /* segment 2 (800 C) */
+    p.zone_trim_c[0] = 6.0f;
+    p.zone_trim_c[2] = -4.5f;
+    p.trim_seg = (uint8_t)peak;
+    profile_t before = p;
+    TEST_CHECK(live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_DWELL, +1) && live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_RAMP, +1) &&
+                   live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1),
+               "setup: dwell, ramp and a non-peak target step all change something");
+    TEST_CHECK(p.zone_trim_c[0] == before.zone_trim_c[0] && p.zone_trim_c[1] == before.zone_trim_c[1] &&
+                   p.zone_trim_c[2] == before.zone_trim_c[2] && p.trim_seg == before.trim_seg,
+               "steps that leave the peak alone keep the trims");
+    p.segments[1].target_c = 798.0f;
+    TEST_CHECK(live_edit_step(&p, 1, 1, LIVE_EDIT_FIELD_TARGET, +1) && p.segments[1].target_c > p.segments[2].target_c,
+               "setup: segment 1 now overtakes the peak");
+    TEST_CHECK(!profile_has_trims(&p) && p.trim_seg == PROFILE_TRIM_SEG_NONE, "a target step that moves the peak clears the trims");
+
+    char err[128];
+    p = make_profile("t");
+    p.trim_seg = (uint8_t)peak;
+    p.zone_trim_c[1] = 6.0f;
+    TEST_CHECK(live_edit_fields_in_range(&p, err, sizeof(err)), "a valid trim is in range");
+    p.zone_trim_c[1] = 26.0f;
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)) && strstr(err, "zone 2") != NULL, "trim over 25 C refused");
+    p.zone_trim_c[1] = 0.3f;
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "trim off the 0.5 C step refused");
+    p.zone_trim_c[1] = NAN;
+    TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "NaN trim refused");
+}
+
 int main(void)
 {
     // fake_kv.c needs every partition initialized before hal_kv_open();
@@ -754,6 +795,7 @@ int main(void)
     test_fields_in_range();
     test_load();
     test_load_drops_invalid_trims_like_the_run_start();
+    test_wp5b_lcd_trims();
     test_apply_success_forks_then_saves();
     test_apply_refusals_write_nothing();
     test_apply_stale_generation_refused();

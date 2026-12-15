@@ -162,6 +162,31 @@ static inline uint8_t profile_trims_drop_invalid(profile_t *p, const profile_tri
     return mask;
 }
 
+/* WP5b (docs/WITNESS_CONE_PLAN.md sec 4.8, Q1 (a)): a text writer (the edit-page POST, the live-edit POST) never
+ * parses trims; it CARRIES them from the stored copy so an edit that does not mention them cannot drop or invent
+ * them. `p` is the freshly parsed candidate (segments already set), `carry` the stored copy (NULL: nothing to carry),
+ * `clear` the request's clear_trims=1. Trims and trim_seg are always set explicitly (p may be poison-filled).
+ * An edit that moved the peak (trim_seg is no longer the candidate's peak segment) clears the trims instead.
+ * Returns true only in that last case, so the caller can say "Cone trims cleared because the peak changed". */
+static inline bool profile_trims_carry(profile_t *p, const profile_t *carry, bool clear)
+{
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        p->zone_trim_c[z] = 0.0f;
+    }
+    p->trim_seg = PROFILE_TRIM_SEG_NONE;
+    if (clear || carry == NULL || !profile_has_trims(carry)) {
+        return false;
+    }
+    if (carry->trim_seg == PROFILE_TRIM_SEG_NONE || (int)carry->trim_seg != profile_peak_segment_index(p)) {
+        return true;
+    }
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        p->zone_trim_c[z] = carry->zone_trim_c[z];
+    }
+    p->trim_seg = carry->trim_seg;
+    return false;
+}
+
 /* Operator-facing reason, no temperatures in it (the unit preference applies to every shown temperature, and
  * the callers add the zone number). */
 static inline const char *profile_trim_verdict_text(profile_trim_verdict_t v)
