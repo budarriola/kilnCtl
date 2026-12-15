@@ -1896,6 +1896,7 @@ void executor_task_entry(void *arg)
             thermal_guard_input_t gin = {
                 .sensor_ok = sensor_ok[zi],
                 .measurement_c = raw_c[zi], /* RAW -- a calibration offset must not hide an out-of-range sensor */
+                .cal_offset_c = (isfinite(z->actual_cal_c) && isfinite(raw_c[zi])) ? z->actual_cal_c - raw_c[zi] : 0.0f, /* guard 2 overshoot exemption only */
                 .lead_c = z->tc_lag_corr_c, /* sheath lead; 0 without a tube -- see thermal_guard_input_t */
                 /* PID_EXPANSION_PLAN.md sec 3.6d / PER_ZONE_TARGET_DESIGN_
                  * STUDY.md section 2.4: this zone's OWN commanded setpoint

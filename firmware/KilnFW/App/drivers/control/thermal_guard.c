@@ -263,6 +263,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
      * only correct fix. */
     if (in->on_off_zone) {
         state->progress_window_active = false;
+        state->g2_armed = false;
     } else if (in->commanded_duty >= effective_f(cfg->progress_duty_min, PROGRESS_DUTY_MIN)) {
         float error = in->setpoint_c - in->measurement_c;
         if (!state->progress_window_active) {
@@ -272,6 +273,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
             state->progress_window_elapsed_s = 0.0f;
             state->progress_window_min_c = in->measurement_c;
             state->progress_window_max_c = in->measurement_c;
+            state->g2_armed = false;
         } else {
             state->progress_window_elapsed_s += in->dt_s;
             if (in->measurement_c < state->progress_window_min_c) {
@@ -361,6 +363,22 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                  * and is guard 2's existing test applied to a case that
                  * previously had no test at all. See
                  * thermal_guard_cfg_t.progress_band_c. */
+                /* Guard 2 second check (owner 2026-12-14): armed by a first failing
+                 * window below; evaluated here every tick regardless of the arrival
+                 * band, over its own 120 s from its own start reading. */
+                if (state->g2_armed) {
+                    state->g2_elapsed_s += in->dt_s;
+                    float w2 = effective_f(cfg->wrong_dir_window_s, WRONG_DIR_WINDOW_S);
+                    if (state->g2_elapsed_s >= w2) {
+                        float fr2 = -(in->measurement_c - state->g2_start_c) / (state->g2_elapsed_s / 60.0f);
+                        if (fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
+                            trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
+                                 "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
+                            return true;
+                        }
+                        state->g2_armed = false;
+                    }
+                }
                 float band_c = effective_f(cfg->progress_band_c, PROGRESS_BAND_C);
                 bool climbing = (error > band_c);
                 /* Review F3: on the climbing branch an explicit progress_window_s wins over
@@ -455,9 +473,14 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * has died during a dwell. */
                         float falling_c_per_min = -delta / elapsed_min;
                         if (falling_c_per_min > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
-                            trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
-                                 "heating commanded but temperature falling %.2fC/min", (double)falling_c_per_min);
-                            return true;
+                            /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
+                             * recovery, never a trip; (b) the first failing window only arms a
+                             * second 120 s check (above), it never trips by itself. */
+                            if (!state->g2_armed && in->measurement_c + in->cal_offset_c <= in->setpoint_c) {
+                                state->g2_armed = true;
+                                state->g2_elapsed_s = 0.0f;
+                                state->g2_start_c = in->measurement_c;
+                            }
                         }
                     }
                     /* Window satisfied (or the falling-but-under-threshold case
@@ -471,6 +494,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         }
     } else {
         state->progress_window_active = false;
+        state->g2_armed = false;
     }
 
     /* --- Guard 3: runaway with heat off (welded contact) -------------------

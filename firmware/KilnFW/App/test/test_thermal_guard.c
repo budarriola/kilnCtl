@@ -243,16 +243,17 @@ void run_test_thermal_guard(void)
      * progress window. */
     {
         thermal_guard_state_t s;
-        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
-        in.setpoint_c = 500.0f;
-        in.measurement_c = 600.0f; /* already above setpoint -- guard 2's branch */
+        in.setpoint_c = 600.0f;   /* 2026-12-14: above-setpoint falls are overshoot recovery (exempt); */
+        in.measurement_c = 600.0f; /* start AT setpoint inside the band -- guard 2's branch */
         in.commanded_duty = 1.0f;
         in.progress_rise_check_relaxed = true;
         bool tripped = false;
-        for (int i = 0; i < 20 && !tripped; i++) {
-            in.measurement_c -= 2.0f; /* falling fast despite full commanded heat */
+        for (int i = 0; i < 60 && !tripped; i++) {
+            in.measurement_c -= 0.1f; /* falling despite full commanded heat */
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(tripped, "guard 2 must trip regardless of progress_rise_check_relaxed -- the relaxation "
@@ -319,19 +320,143 @@ void run_test_thermal_guard(void)
      * a miswired zone. */
     {
         thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 600.0f; /* at setpoint (2026-12-14: strictly above is exempt, see below) */
+        in.commanded_duty = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 60 && !tripped; i++) {
+            in.measurement_c -= 0.1f; /* falling despite full commanded heat */
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(tripped, "guard 2 trips when heating commanded but temperature falls at setpoint");
+        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
+    }
+
+    /* ---- Guard 2 owner rule 2026-12-14: (a) overshoot exemption, (b) two-window confirmation ---- */
+    {   /* (a) above setpoint, duty high, 3 C/min fall: never trips */
+        thermal_guard_state_t s;
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
         in.setpoint_c = 500.0f;
-        in.measurement_c = 600.0f; /* already above setpoint */
+        in.measurement_c = 600.0f;
         in.commanded_duty = 1.0f;
         bool tripped = false;
-        for (int i = 0; i < 20 && !tripped; i++) {
-            in.measurement_c -= 2.0f; /* falling fast despite full commanded heat */
+        for (int i = 0; i < 100 && !tripped; i++) {
+            in.measurement_c -= 0.5f; /* 3 C/min, stays above 500 */
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(tripped, "guard 2 trips when heating commanded but temperature falls fast at/above setpoint");
-        TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION");
+        TEST_CHECK(!tripped, "overshoot recovery above setpoint with duty>=0.5 and fall>1 C/min must not trip guard 2");
+    }
+    {   /* (a) frame: raw below setpoint but calibrated above -> exempt; same trace with no offset arms */
+        for (int pass = 0; pass < 2; pass++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                       .wrong_dir_rate_c_per_min = 0.3f};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f;
+            in.measurement_c = 499.0f;
+            in.cal_offset_c = pass == 0 ? 5.0f : 0.0f;
+            in.commanded_duty = 1.0f;
+            for (int i = 0; i < 13; i++) {
+                in.measurement_c -= (i == 0) ? 0.0f : 0.1f;
+                thermal_guard_tick(&s, &cfg, &in);
+            }
+            if (pass == 0) {
+                TEST_CHECK(!s.g2_armed, "calibrated reading above setpoint (raw below): exempt, must not arm");
+            } else {
+                TEST_CHECK(s.g2_armed, "same trace without the offset is below setpoint and must arm");
+            }
+        }
+    }
+    {   /* (b) one failing window then a decelerating fall: no trip */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 600.0f;
+        in.commanded_duty = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 13 && !tripped; i++) {
+            if (i > 0) in.measurement_c -= 0.1f;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!tripped && s.g2_armed, "first failing window only arms");
+        for (int i = 0; i < 60 && !tripped; i++) {
+            in.measurement_c -= 0.005f; /* 0.03 C/min: well under threshold */
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!tripped, "a single failing window followed by a decelerating fall must not trip");
+        TEST_CHECK(!s.g2_armed, "armed state clears after the passing second window");
+    }
+    {   /* (b) sustained fall: trips on the second window, exactly first window end + 120 s; the error has
+         * left the 3 C band by then and the second check must still evaluate */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 598.5f;
+        in.commanded_duty = 1.0f;
+        int armed_tick = -1, trip_tick = -1;
+        for (int i = 1; i <= 60 && trip_tick < 0; i++) {
+            if (i > 1) in.measurement_c -= 0.1f;
+            bool t = thermal_guard_tick(&s, &cfg, &in);
+            if (s.g2_armed && armed_tick < 0) armed_tick = i;
+            if (t) trip_tick = i;
+        }
+        TEST_CHECK(armed_tick == 13, "first failing window (120 s) arms at tick 13");
+        TEST_CHECK(trip_tick == 25, "sustained fall trips exactly 120 s after the first window ended");
+        TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION (not guard 1)");
+        TEST_CHECK(in.setpoint_c - in.measurement_c > 3.0f, "error had left the 3 C band when the second check tripped");
+    }
+    {   /* (b) armed state cleared when duty drops below 0.5 */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 598.5f;
+        in.commanded_duty = 1.0f;
+        for (int i = 1; i <= 13; i++) {
+            if (i > 1) in.measurement_c -= 0.1f;
+            thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(s.g2_armed, "precondition: armed");
+        in.commanded_duty = 0.2f;
+        thermal_guard_tick(&s, &cfg, &in);
+        TEST_CHECK(!s.g2_armed, "armed state clears when the duty>=0.5 window drops");
+        in.commanded_duty = 1.0f;
+        bool tripped = false;
+        for (int i = 0; i < 11 && !tripped; i++) {
+            in.measurement_c -= 0.1f;
+            tripped = thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(!tripped, "a stale armed state must not trip a fresh window early");
+    }
+    {   /* dead element at a settled hold (600 C, exponential cool-down): some guard trips promptly */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 600.0f;
+        in.commanded_duty = 1.0f;
+        int trip_tick = -1;
+        for (int i = 1; i <= 200 && trip_tick < 0; i++) {
+            in.measurement_c -= (in.measurement_c - 20.0f) * (10.0f / 6000.0f); /* tau 6000 s, ~5.8 C/min */
+            if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
+        }
+        TEST_CHECK(trip_tick > 0 && trip_tick <= 40, "dead element at a settled hold trips within ~400 s");
     }
 
     /* Guard 3: runaway -- heat commanded off but temperature keeps rising

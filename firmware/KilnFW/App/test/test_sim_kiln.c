@@ -208,9 +208,15 @@ static void test_guard_provocations(void)
         for (int i = 0; i < SIM_PLANT_DELAY_MAX_STEPS; i++) st.zone[1].delay_ring[i] = 500.0f;
 
         int steps = 0;
-        thermal_guard_trip_t r = run_until_trip(&st, &cfg, &gcfg, 0, 300.0f, 1.0f, steps_1h, &steps);
-        TEST_CHECK(r == THERMAL_GUARD_TRIP_WRONG_DIRECTION,
-                   "swapped thermocouples trip guard 2 (heat commanded, reading falling)");
+        /* needs hours: the swapped reading starts at 500 C and cools slowly toward the 300 C setpoint */
+        thermal_guard_trip_t r = run_until_trip(&st, &cfg, &gcfg, 0, 300.0f, 1.0f, 8 * steps_1h, &steps);
+        /* 2026-12-14 owner rule: the swapped reading starts at 500 C against a 300 C setpoint, i.e. ABOVE
+         * setpoint, which guard 2 now treats as overshoot recovery and ignores. The swap is still caught
+         * once the cooling reading drops below setpoint -- by guard 2's confirmed second window or by
+         * guard 1 once the error leaves the band; either is a trip while heat is commanded. */
+        TEST_CHECK(r == THERMAL_GUARD_TRIP_WRONG_DIRECTION || r == THERMAL_GUARD_TRIP_HEATING_FAILED,
+                   "swapped thermocouples still trip (guard 2 confirmed window or guard 1), not above setpoint");
+        TEST_CHECK(sim_kiln_reading_c(&st, &cfg, 0) <= 300.0f + 3.0f, "...and not while the reading is still above setpoint");
     }
 
     /* Guard 3: welded contact -- duty 0 commanded, full power delivered. */

@@ -382,6 +382,11 @@ typedef struct {
      * the sensor itself). Zero-initialised by every designated initialiser
      * that predates it. */
     float lead_c;
+    /* Calibration offset (calibrated minus raw, C) for this zone's reading; 0 = none.
+     * measurement_c stays RAW for every guard; ONLY guard 2's overshoot-recovery
+     * exemption (owner 2026-12-14) uses measurement_c + cal_offset_c, because
+     * setpoint_c lives in the calibrated frame. Never hides a sensor fault. */
+    float cal_offset_c;
 } thermal_guard_input_t;
 
 typedef struct {
@@ -402,6 +407,13 @@ typedef struct {
      * a populated window instead of one sample wide. */
     float progress_window_min_c;
     float progress_window_max_c;
+    /* Guard 2 second check (owner 2026-12-14): a first failing 120 s window arms
+     * this; it trips only if the NEXT 120 s (own start reading, evaluated even
+     * outside the arrival band) also falls faster than the threshold. Cleared
+     * whenever the duty-high window drops. RAM only, not persisted. */
+    bool  g2_armed;
+    float g2_elapsed_s;
+    float g2_start_c;
 
     /* Guard 3: sustained duty==0 while temperature still rises.
      * runaway_baseline_c is where the temperature was when heat was commanded
