@@ -2110,7 +2110,7 @@ static void test_gb_nan_reading(trace_t *trace)
     TEST_CHECK(isfinite(g_gb_nan_prev) && fabs(r.t_chosen - g_gb_nan_prev) < 1e-9, "T_test is the last finite reading of the zone that went NaN");
 }
 
-/* M3: hold_1p20 seed 19 is the case where removing the tau cap (or allowing a3 <= 0) lands about +90 C over-climb (a true hold of 1.0+): the sweep
+/* M3: hold_1p20 seed 19 is the case where removing the tau cap lands about +90 C over-climb (a true hold of 1.0+): the sweep
  * gates only seeds 1..N_SEEDS, so this seed is gated by itself, both supply cases. */
 static void test_gb_hold1p20_seed19(trace_t *trace)
 {

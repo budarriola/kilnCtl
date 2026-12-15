@@ -178,7 +178,8 @@ bool aaz_headroom_gone(const aaz_hr_cfg_t *cfg, const double *temp, const double
  *    NEVER on a task stack (the 2960 B autotune_engine stack included).
  *  - aaz_gb_tick: about 15 lowpass updates per zone per sample (cheap, may sit in the control tick).
  *  - aaz_gb_refit runs every 10 min on a worker, OUTSIDE s_at.lock, and its frame is about 0.8 kB (15 x 5 double column sums 600 B + the 3 x 3
- *    base block + locals): the task that runs it needs a stack bump to cover that frame.
+ *    base block + locals), about 1.2 kB at peak including the gb_solve callee: the task that runs it needs a stack
+ *    bump sized to the 1.2 kB peak.
  *  - refit cost (counted from the code, see aaz_gb_refit; NOT measured on the target): the tau-independent 3 x 3 Gram block, h and y.y are built
  *    once per bin, per tau only the Y column is added (4 products + y.u) and the SSE comes from the Gram matrix with no second pass. Per bin:
  *    about 30 flops (T^4 and the 6 + 3 + 1 base sums) + 15 taus x 10 flops = 180 flops, x 192 bins = 35 kflop, plus the sign-constrained solves
