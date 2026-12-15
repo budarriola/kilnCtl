@@ -243,8 +243,14 @@ static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setp
     bool z_qualifies = zone_qualifies_as_coupling_neighbor(z);
     zone_coupling_hold_cache_t *cache_row = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_hold_cache[zi] : &s_coupling_hold_cache[0];
     uint16_t *prev_sig = (zi < MAX31856_CHANNEL_COUNT) ? &s_coupling_prev_membership_sig[zi] : &s_coupling_prev_membership_sig[0];
-    return zone_coupling_solve_hold(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
-                                    MAX31856_CHANNEL_COUNT, setpoint_c,
+    /* WP6a: one setpoint per zone -- a neighbour is solved at its own (trimmed) setpoint. setpoint_c is the caller's own
+     * (zi's); another zone's is that less zi's applied trim plus its own, i.e. the same base, its own trim. */
+    float sp[MAX31856_CHANNEL_COUNT];
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        sp[j] = (j == zi) ? setpoint_c : setpoint_c - z->trim_applied_c + s_exec.zones[j].trim_applied_c;
+    }
+    return zone_coupling_solve_hold_sp(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
+                                    MAX31856_CHANNEL_COUNT, sp,
                                     ambient_c, out_used_matrix, out_infeasible, out_reason,
                                     out_membership_changed, cache_row, prev_sig);
 }
@@ -564,7 +570,9 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
              * just the filter's own cold-start case reached a different
              * way. */
             float neighbour_temp = zn->coupling_filter_init ? zn->coupling_filtered_c : zn->actual_c;
-            float dev = neighbour_temp - setpoint_c;
+            /* WP6a: the neighbour against ITS OWN setpoint (the caller's base plus the neighbour's own applied trim;
+             * zone zi's trim is part of setpoint_c, so it is taken out first). All trims 0: exactly setpoint_c. */
+            float dev = neighbour_temp - (setpoint_c - z->trim_applied_c + zn->trim_applied_c);
             float bound = zn->pid_cfg.pid_range_c;
             if (bound > 0.0f) {
                 if (dev > bound) dev = bound;

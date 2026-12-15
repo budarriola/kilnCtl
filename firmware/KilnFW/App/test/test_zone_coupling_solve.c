@@ -709,8 +709,70 @@ static void test_hold_no_measured_off_diagonals_is_not_refused(void)
     TEST_CHECK_NEAR(u0, 0.7644, 0.001, "a diagonal-only G solves to exactly the uncoupled formula");
 }
 
+// ---- WP6a: one setpoint per zone (docs/WITNESS_CONE_PLAN.md sec 4.8) ----------------------------------------
+// The system is linear in dT, so solving at {sp0+2, sp1, sp2} + {sp0, sp1+2, sp2} + {sp0, sp1, sp2+2} less twice
+// the base must equal solving at {sp0+2, sp1+2, sp2+2}: each row's right-hand side is its OWN zone's setpoint.
+static float solve_hold_sp3(uint8_t zi, const float sp[3])
+{
+    zone_coupling_neighbor_t zones[MAX31856_CHANNEL_COUNT];
+    zones[0] = neighbor(true, FF_K_DC_Z0);
+    zones[1] = neighbor(true, FF_K_DC_Z1);
+    zones[2] = neighbor(true, FF_K_DC_Z2);
+    zone_coupling_hold_cache_t cache;
+    memset(&cache, 0, sizeof(cache));
+    uint16_t sig = 0;
+    bool used_matrix, infeasible, changed;
+    coupling_solve_reason_t reason;
+    float u = zone_coupling_solve_hold_sp(true, (zi == 0) ? FF_K_DC_Z0 : (zi == 1) ? FF_K_DC_Z1 : FF_K_DC_Z2, zi, true,
+                                          zones, 3, sp, 25.0f, &used_matrix, &infeasible, &reason, &changed, &cache, &sig);
+    TEST_CHECK(reason == COUPLING_SOLVE_OK, "the per-zone setpoint solve actually solves");
+    return u;
+}
+
+static void test_hold_per_zone_setpoint_array(void)
+{
+    TEST_SECTION("zone_coupling_solve_hold_sp: each row uses its own zone's setpoint; equal setpoints == the scalar solve");
+    setup_adopted_matrix();
+    set_diag_k_dc(0, OWN_DIAG_Z0);
+    set_diag_k_dc(1, OWN_DIAG_Z1);
+    set_diag_k_dc(2, OWN_DIAG_Z2);
+
+    const float base[3] = {55.0f, 55.0f, 55.0f};
+    zone_coupling_neighbor_t zones[MAX31856_CHANNEL_COUNT];
+    zones[0] = neighbor(true, FF_K_DC_Z0);
+    zones[1] = neighbor(true, FF_K_DC_Z1);
+    zones[2] = neighbor(true, FF_K_DC_Z2);
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        zone_coupling_hold_cache_t cache;
+        memset(&cache, 0, sizeof(cache));
+        uint16_t sig = 0;
+        bool used_matrix, infeasible, changed;
+        coupling_solve_reason_t reason;
+        float scalar = zone_coupling_solve_hold(true, zones[zi].ff_k_dc, zi, true, zones, 3, 55.0f, 25.0f, &used_matrix,
+                                                &infeasible, &reason, &changed, &cache, &sig);
+        TEST_CHECK(solve_hold_sp3(zi, base) == scalar, "equal setpoints: bit-identical to the scalar solve");
+    }
+
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        float u_base = solve_hold_sp3(zi, base);
+        float all10[3] = {57.0f, 57.0f, 57.0f};
+        float delta_sum = 0.0f;
+        for (uint8_t k = 0; k < 3; k++) {
+            float sp[3] = {55.0f, 55.0f, 55.0f};
+            sp[k] += 2.0f;
+            float d = solve_hold_sp3(zi, sp) - u_base;
+            delta_sum += d;
+            if (k != zi) {
+                TEST_CHECK(fabsf(d) > 1e-4f, "a neighbour's own setpoint moves this zone's solved duty");
+            }
+        }
+        TEST_CHECK_NEAR(solve_hold_sp3(zi, all10) - u_base, delta_sum, 1e-3, "linear in the per-row setpoints");
+    }
+}
+
 int main(void)
 {
+    test_hold_per_zone_setpoint_array();
     test_hold_ff_k_dc_diagonal_is_refused();
     test_hold_full_system_self_consistent_regression();
     test_hold_membership_transition_step();

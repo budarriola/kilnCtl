@@ -40,11 +40,71 @@ bool zones_config_get_approach_rate_cap_c_per_hr(uint8_t zone_index, float *out_
  * only a test that deliberately configures a non-zero cap needs to also
  * seed effective_target_c, which is exactly the scenario a new cap-specific
  * test does deliberately. */
-float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 {
     float cap_c_per_hr = 0.0f;
     (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
     return (cap_c_per_hr > 0.0f) ? z->effective_target_c : s_exec.target_c;
+}
+
+/* WP6a resolver (docs/WITNESS_CONE_PLAN.md sec 4.8): the zone's own setpoint = today's value + its applied peak
+ * trim. trim_applied_c is 0.0f for every zone without a trim, so this is exactly zone_base_setpoint_c() then. */
+float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
+{
+    return zone_base_setpoint_c(z, zi) + z->trim_applied_c;
+}
+
+/* Slew rate of the trim, degC/hr: the peak segment's ramp rate (60 when that is 0), never faster than the zone's
+ * approach-rate cap when one is set -- so no zone setpoint steps and the trim never adds to a ramp's climb. */
+static float zone_trim_slew_c_per_hr(uint8_t zi)
+{
+    float rate = 60.0f;
+    if (s_exec.profile.trim_seg < s_exec.profile.segment_count &&
+        s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr > 0.0f) {
+        rate = s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr;
+    }
+    float cap_c_per_hr = 0.0f;
+    (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
+    if (cap_c_per_hr > 0.0f && cap_c_per_hr < rate) {
+        rate = cap_c_per_hr;
+    }
+    return rate;
+}
+
+/* Kept out of line: a separate frame, so the executor task's own frame does not grow for it (MSVC host builds
+ * reject the GCC attribute, as autotune_engine.c's AUTOTUNE_ENGINE_NOINLINE documents). */
+#if defined(_MSC_VER)
+#define ZONE_TRIM_NOINLINE
+#else
+#define ZONE_TRIM_NOINLINE __attribute__((noinline))
+#endif
+ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
+{
+    const bool in_trim_seg = (s_exec.profile.trim_seg == s_exec.segment_index);
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        if (z->trim_applied_c == 0.0f && !(in_trim_seg && s_exec.dwelling && zi < PROFILE_TRIM_ZONES &&
+                                           s_exec.profile.zone_trim_c[zi] != 0.0f)) {
+            continue; /* nothing applied, nothing to apply: zero trims never touch anything */
+        }
+        if (!z->active || z->faulted) {
+            z->trim_applied_c = 0.0f; /* a zone that is not controlled has no trim to show */
+            continue;
+        }
+        float goal = 0.0f;
+        if (in_trim_seg) {
+            if (!s_exec.dwelling) {
+                continue; /* in the peak segment, not dwelling: hold (ramping never moves the trim) */
+            }
+            goal = (zi < PROFILE_TRIM_ZONES) ? s_exec.profile.zone_trim_c[zi] : 0.0f;
+            if (!isfinite(goal)) goal = 0.0f;
+        }
+        float step = zone_trim_slew_c_per_hr(zi) * (dt_s / 3600.0f);
+        float delta = goal - z->trim_applied_c;
+        if (delta > step) delta = step;
+        else if (delta < -step) delta = -step;
+        z->trim_applied_c += delta;
+    }
 }
 
 float exec_threshold(uint8_t zone_index, int which)

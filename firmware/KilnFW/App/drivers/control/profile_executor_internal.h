@@ -565,6 +565,12 @@ typedef struct {
      * an actual sentinel value produced anywhere today. */
     float effective_target_c;
 
+    /* WP6a (docs/WITNESS_CONE_PLAN.md sec 4.8): this zone's applied peak trim, degC added to the zone's commanded
+     * setpoint (zone_commanded_setpoint_c()). Moved by zone_trim_applied_tick() only: towards the profile's
+     * zone_trim_c[z] while dwelling in trim_seg, back to 0 after leaving it, slewed (never stepped). 0 for every
+     * firing without trims (the memset at run start), so the helper then returns exactly today's value. */
+    float trim_applied_c;
+
     /* Contact-cycle accounting (TODO.md 6A.1): heater_output counts relay
      * transitions per zone in RAM; this is how much of that count has
      * already been handed to relay_cycles.c, so each tick only reports the
@@ -1537,6 +1543,12 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
  * profile_executor.c's BANGBANG branch and thermal_guard_input_t.setpoint_c
  * feed, and internally by pid_family_zone_tick()/pid_fuzzy_prepare_gains(). */
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi);
+/* WP6a: today's commanded setpoint WITHOUT the trim (shared target, or the capped effective_target_c). Consumers
+ * that stay on the shared setpoint until WP6b (the guard input) read this one. */
+float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi);
+/* WP6a: advance every active zone's trim_applied_c by one tick (slew). Called once per executor tick, after the
+ * segment-stepping and approach-cap updates. */
+void zone_trim_applied_tick(float dt_s);
 /* harvest_freeze (docs/audits/simc_sole_gain_writer_2026-09-14.md, Option B):
  * true while THIS zone is inside a dwell whose duty/rise observation
  * adaptive_tune.c may harvest for its K_dc fit -- forces strength_pct to 0

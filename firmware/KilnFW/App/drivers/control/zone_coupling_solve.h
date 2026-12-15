@@ -160,7 +160,7 @@ typedef struct {
     uint8_t n;
     uint8_t members[MAX31856_CHANNEL_COUNT];
     float   G[MAX31856_CHANNEL_COUNT][MAX31856_CHANNEL_COUNT];
-    float   b;
+    float   b[MAX31856_CHANNEL_COUNT]; /* per member row: that zone's setpoint - ambient (WP6a: setpoints may differ) */
     float   u[MAX31856_CHANNEL_COUNT];
     coupling_solve_reason_t reason;
     bool    infeasible;
@@ -343,6 +343,18 @@ float zone_coupling_solve_hold(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bo
                                float setpoint_c, float ambient_c, bool *out_used_matrix, bool *out_infeasible,
                                coupling_solve_reason_t *out_reason, bool *out_membership_changed,
                                zone_coupling_hold_cache_t *cache_row, uint16_t *prev_membership_sig);
+
+/* WP6a (docs/WITNESS_CONE_PLAN.md sec 4.8): the same coupled hold solve with ONE SETPOINT PER ZONE. `setpoint_c_by_zone`
+ * is indexed by zone number (at least `zone_count` entries; only qualifying members and zi are read): row r of the
+ * system has dT = setpoint_c_by_zone[members[r]] - ambient_c, so a trimmed neighbour is solved at its own setpoint and
+ * the matrix is never fed zi's setpoint for every row. zone_coupling_solve_hold() above is this with every entry
+ * equal to its scalar (bit-identical). */
+float zone_coupling_solve_hold_sp(bool z_qualifies, float z_ff_k_dc, uint8_t zi, bool use_measured_diag_k_dc,
+                                  const zone_coupling_neighbor_t *zones, uint8_t zone_count,
+                                  const float *setpoint_c_by_zone, float ambient_c, bool *out_used_matrix,
+                                  bool *out_infeasible, coupling_solve_reason_t *out_reason,
+                                  bool *out_membership_changed, zone_coupling_hold_cache_t *cache_row,
+                                  uint16_t *prev_membership_sig);
 
 /* Same cache shape as zone_coupling_hold_cache_t, except `b` is one value PER
  * MEMBER (b[row], parallel to members[row]/G[row][*]) instead of a single

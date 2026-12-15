@@ -1556,6 +1556,8 @@ void executor_task_entry(void *arg)
             z->effective_target_c += delta_c;
         }
 
+        zone_trim_applied_tick(dt_s); /* WP6a: slew each zone's applied peak trim (all zeros: no-op) */
+
         /* C3: refresh every active zone's feedforward K/tau at its commanded setpoint (loss-model zones only) once,
          * before any zone's control tick, so the coupled-neighbour solve and each zone's own taper/feedforward all
          * read the same K/tau this tick. */
@@ -1958,7 +1960,7 @@ void executor_task_entry(void *arg)
                  * this repo's own "fake setpoint" bug class
                  * (project_autotune_feeds_fake_setpoint.md) rather than
                  * reproducing it for the new mechanism. */
-                .setpoint_c = zone_commanded_setpoint_c(z, zi),
+                .setpoint_c = zone_base_setpoint_c(z, zi), /* WP6b moves guard 1 to the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
