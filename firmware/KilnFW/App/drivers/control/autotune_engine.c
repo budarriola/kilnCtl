@@ -88,8 +88,10 @@ static void autotune_apply_target_off_settle_floor(thermal_guard_cfg_t *cfg)
  * against a host build). */
 #if defined(_MSC_VER)
 #define AUTOTUNE_ENGINE_NOINLINE
+#define AUTOTUNE_ENGINE_ALWAYS_INLINE inline
 #else
 #define AUTOTUNE_ENGINE_NOINLINE __attribute__((noinline))
+#define AUTOTUNE_ENGINE_ALWAYS_INLINE inline __attribute__((always_inline))
 #endif
 
 static AUTOTUNE_ENGINE_NOINLINE float autotune_zone_climb_window_floor_s(uint8_t zone_index, float actual_c)
@@ -1125,7 +1127,7 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
 
 /* E3f: the start refusals that need no zone and claim nothing, shared by begin_run and the all-zones prestart. Reads
  * only; takes no lock. `zone_index` is only for the log line. */
-bool autotune_prestart_global_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
+static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_global_impl(uint8_t zone_index, char *err_msg, size_t err_cap)
 {
     /* THE READINESS INTERLOCK (owner decision 2026-09-09; readiness_gate.h has
      * the full rationale and the standing "NO OVERRIDE" instruction). Extended
@@ -1286,7 +1288,7 @@ bool autotune_prestart_global_checks(uint8_t zone_index, char *err_msg, size_t e
 
 /* E3f: the per-zone start refusals (relay mask, monitor-only, on/off, no thermocouple, profile on the zone). Reads
  * only; takes no lock and claims nothing. */
-bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
+static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_zone_impl(uint8_t zone_index, char *err_msg, size_t err_cap)
 {
     uint8_t mask = 0;
     if (!zones_config_get_relay_mask(zone_index, &mask) || mask == 0) {
@@ -1368,6 +1370,18 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
     return true;
 }
 
+/* E3f: out-of-line entries for the all-zones prestart (autotune_engine_allzones.c). begin_run uses the inline bodies
+ * directly so the shared start path (autotune_start_post_handler, check_httpd_task_stack_budget) keeps its old depth. */
+bool autotune_prestart_global_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
+{
+    return prestart_global_impl(zone_index, err_msg, err_cap);
+}
+
+bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
+{
+    return prestart_zone_impl(zone_index, err_msg, err_cap);
+}
+
 /* Everything both methods must do before either can start: prove the zone is
  * ours to drive, prove nothing else is driving it, and arm the heater window
  * and the FULL guard suite from that zone's own configuration.
@@ -1386,10 +1400,10 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
      * after the heat claim is published (see the "zones config changed" late check). */
     const uint32_t gen_at_entry = zones_config_generation();
-    if (!autotune_prestart_global_checks(zone_index, err_msg, err_cap)) {
+    if (!prestart_global_impl(zone_index, err_msg, err_cap)) {
         return false;
     }
-    if (!autotune_prestart_zone_checks(zone_index, err_msg, err_cap)) {
+    if (!prestart_zone_impl(zone_index, err_msg, err_cap)) {
         return false;
     }
     uint8_t mask = 0;
