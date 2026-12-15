@@ -16,6 +16,7 @@
 // copy does). This is a soft, early 409; the executor's own pickup re-check
 // remains the authoritative gate regardless of what this handler decides.
 
+#include "profile_trims_json_fmt.h"
 #include "profiles_live_http.h"
 
 #include <stdlib.h>
@@ -239,8 +240,7 @@ static esp_err_t live_send_working_content(httpd_req_t *req)
                     (unsigned long)sg->dwell_min, sg->io_target, sg->io_state, sg->io_blocking,
                     sg->io_leave_on_at_end);
     }
-    LIVE_APPEND("],\"zone_trim_c\":[%.9g,%.9g,%.9g],\"trim_seg\":%u}", (double)w->zone_trim_c[0], (double)w->zone_trim_c[1],
-                (double)w->zone_trim_c[2], (unsigned)w->trim_seg);
+    LIVE_APPEND("]," PROFILE_TRIMS_JSON_FMT "}", PROFILE_TRIMS_JSON_ARGS(w));
 #undef LIVE_APPEND
     heap_caps_free(w);
     if (truncated) {

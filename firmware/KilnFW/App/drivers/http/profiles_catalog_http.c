@@ -1,3 +1,4 @@
+#include "profile_trims_json_fmt.h"
 #include "http_form.h"
 #include "profiles_http_internal.h"
 
@@ -507,11 +508,10 @@ esp_err_t profile_detail_get_handler(httpd_req_t *req)
     APPEND("{\"id\":%ld,\"builtin\":false,\"read_only\":false,\"name\":\"%s\",\"zone_mask\":%u,"
            "\"segment_count\":%u,\"feasibility\":\"%s\",\"exceeds_ceiling\":%s,"
            "\"ceiling_note\":\"%s\",\"slot_rev\":%lu,"
-           "\"zone_trim_c\":[%.9g,%.9g,%.9g],\"trim_seg\":%u,\"segments\":[",
+           PROFILE_TRIMS_JSON_FMT ",\"segments\":[",
            id, name_escaped, p->zone_mask, p->segment_count,
            profile_feasibility_verdict_str(rollup), exceeds_ceiling ? "true" : "false",
-           ceiling_note_escaped, (unsigned long)slot_rev_at_read, (double)p->zone_trim_c[0], (double)p->zone_trim_c[1],
-           (double)p->zone_trim_c[2], (unsigned)p->trim_seg);
+           ceiling_note_escaped, (unsigned long)slot_rev_at_read, PROFILE_TRIMS_JSON_ARGS(p));
     for (uint8_t i = 0; i < p->segment_count; i++) {
         const profile_segment_t *s = &p->segments[i];
         /* Genuine firmware defect found while wiring the editor UI to this

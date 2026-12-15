@@ -22,6 +22,7 @@
 
 #include "backup_json.h"
 #include "profile_trims.h"
+#include "profile_trims_json_fmt.h"
 #include "profiles_types.h"
 
 #if defined(__GNUC__)
@@ -29,12 +30,6 @@
 #else
 #define PROFILE_TRIMS_JSON_NOINLINE
 #endif
-
-/* Emit as "...,<PROFILE_TRIMS_JSON_FMT>" with PROFILE_TRIMS_JSON_ARGS(p). Three slots, pinned below. */
-#define PROFILE_TRIMS_JSON_FMT "\"zone_trim_c\":[%.9g,%.9g,%.9g],\"trim_seg\":%u"
-#define PROFILE_TRIMS_JSON_ARGS(p) \
-    (double)(p)->zone_trim_c[0], (double)(p)->zone_trim_c[1], (double)(p)->zone_trim_c[2], (unsigned)(p)->trim_seg
-_Static_assert(PROFILE_TRIM_ZONES == 3, "PROFILE_TRIMS_JSON_FMT carries exactly three trims");
 
 /* One array element: a strict JSON number token (digits, sign, '.', 'e'), finite. */
 static PROFILE_TRIMS_JSON_NOINLINE bool profile_trims_json_num(const char *e, double *out)
