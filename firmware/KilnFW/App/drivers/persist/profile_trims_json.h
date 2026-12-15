@@ -75,10 +75,6 @@ static PROFILE_TRIMS_JSON_NOINLINE bool profile_trims_json_parse(const char *obj
                 return false;
             }
             if (n < PROFILE_TRIM_ZONES) {
-                if (fabs(d) > (double)PROFILE_TRIM_MAX_C) {
-                    snprintf(err_msg, err_cap, "zone_trim_c[%u] out of range", n);
-                    return false;
-                }
                 p->zone_trim_c[n] = (float)d;
             } else if (d != 0.0) {
                 snprintf(err_msg, err_cap, "zone_trim_c has more entries than zones");
