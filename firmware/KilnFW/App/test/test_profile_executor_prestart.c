@@ -9673,6 +9673,14 @@ static void test_wzr_guard_wire(void)
     ex.zones[1].finish_short_seg = 9;
     exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
     TEST_CHECK(w.finish_short, "released zone: the latch applies in any later segment");
+    ex.dwelling = true;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(w.g1_defer_wait, "released zone at a dwell: guard-1 deferral while its stall window fills (gate not waiting)");
+    ex.dwelling = false;
+    exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(!w.g1_defer_wait, "released zone on a ramp: no deferral");
+    exec_guard_wire(&ex, 1, true, true, false, 25.0f, 1100.0f, 1100.0f, &w);
+    TEST_CHECK(w.g1_defer_wait, "gate waiting: deferral as before");
     ex.zones[1].weak_released = false;
     ex.wzr.rel_mask = 0;
     exec_guard_wire(&ex, 1, true, false, false, 25.0f, 1100.0f, 1100.0f, &w);
