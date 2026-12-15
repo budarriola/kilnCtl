@@ -212,7 +212,7 @@ static double slew_minutes(const witness_fc_in_t *in)
 }
 
 // dwell_dt_scale (WITNESS_GUARD_LAG_DECAY for the guard cap, else 1): from the peak dwell on (the trim slew and the hold, not
-// the ramp to the peak) a positive offset is scaled by it, for good (the walk ends with the peak's remaining schedule).
+// the ramp to the peak) a positive offset is scaled by it, for good: any segment after the peak is also forecast at the scaled offset (more guard F, so only ever toward under-fire).
 static void walk(wk_t *w, const witness_fc_in_t *in, double dwell_dt_scale)
 {
     double t = in->start_c;

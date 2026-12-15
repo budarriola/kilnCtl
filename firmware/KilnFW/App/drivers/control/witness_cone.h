@@ -383,7 +383,7 @@ typedef struct {
 double witness_dwell_elapsed_min(int seg_idx, int witness_seg, bool dwelling, float segment_elapsed_s);
 
 // Guard-cone offset of capping zone i: its own dT when observed, L_z when its set is unobserved and learned (decision 60), and for a
-// zone without a set the MEDIAN of the observed sets' offsets (decision 47; bare TC, 0, when none is observed).
+// zone without a set the MEDIAN of the observed sets' offsets (decision 47; when none is observed: the median of the learned zones' caps, decision 60, else bare TC, 0; an unobserved learned set caps at L_z).
 double witness_zone_cap_dt(const witness_zone_in_t *zones, int n, int i);
 // Decision 52: the same with the cautious (lower-edge) offsets, min(dt_cap, dt_in_use) where has_dt_cap. Used ONLY by
 // witness_hold_solve's r_cap; the trim guard checks keep witness_zone_cap_dt (the midpoint).

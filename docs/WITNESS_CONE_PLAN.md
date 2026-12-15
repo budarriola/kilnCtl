@@ -341,7 +341,7 @@ side, WP3 stops and reports (sec 10).
 - **Capping zones:** every relay-driving zone of the run plus every zone with a set (monitor-only
   included), active and not faulted. A capping zone's guard-cone forecast uses: its set's offset in
   use when that set was observed this firing (its own dT and trim); dT = min(`L_z`, 0) when its set is
-  unobserved; dT = 0 (bare TC) when it has no set. The learned offset never loosens a cap; pinning
+  unobserved; dT = 0 (bare TC) when it has no set (decision 60: before any look, setless zones take the median of the learned zones' caps, and an unobserved learned set caps at `L_z` whenever it is unobserved). Pinning
   never relaxes a cap.
 - **Rule.** `r_now` = remaining hold as scheduled (peak `dwell_min` - dwell elapsed, or the whole
   `dwell_min` before the peak dwell). A hold at or past its end is "nothing to correct" only while
@@ -359,7 +359,7 @@ side, WP3 stops and reports (sec 10).
   - Decision 47: a capping zone **without a set** uses the **median** of the observed sets' offsets (zones ok;
     two sets: their mean; a set observed only all-Upright is not observed) as its guard-cone dT, not the bare TC; none observed: bare TC. Hold solve and trim guard paths.
   - Decision 56: before any set is observed this firing, a set whose zone has a learned offset (`has_learned`, including `L_z` = 0) drives at dT = `L_z` (shortening
-    still waits for every set under `observe_all`); the cap of an unobserved set stays min(`L_z`, 0), so the learned offset never loosens it.
+    still waits for every set under `observe_all`); the cap of an unobserved learned set is `L_z` whenever that set is unobserved, also after other sets are observed (decision 60, with the decay of 61; the trim guard paths inherit it); without `has_learned` it stays min(`L_z`, 0).
   - Decision 49: whenever witness-added minutes exist (dwell above the **scheduled hold**, an explicit input
     `scheduled_dwell_min` that the executor record owns; unset or <= 0 never withdraws) and `r_cap < r_now`, a re-observation
     **withdraws** them: the new dwell is at most max(scheduled hold, min(current dwell, floor(elapsed + r_cap))), a ceiling
@@ -691,7 +691,7 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
 - **What:** per zone, `L_z` in C (positive: cones behind the TC estimate), a count `n_z`, and the
   previous value for one-level undo.
 - **Use:** a set not yet observed this firing predicts `F_c(L_z)` ("includes learned offset +6 C (5
-  observations)"). Predictions and caps (never loosening a cap, sec 4.4); decision 56 (owner 2026-12-14): before any look the planned
+  observations)"). Predictions and caps (sec 4.4; decision 60 lets an unobserved learned set cap at `L_z`); decision 56 (owner 2026-12-14): before any look the planned
   hold is adjusted by it (within the guard cap and 45 min per correction, decision 59; the unobserved learned set caps at `L_z`, decision 60), still confirmed by the user like any apply; looks refine it.
   It drives only on the caller's single learned-start solve (`learned_start`, decision 62; WP7 sets it once per firing).
 - **Update, one step per zone per firing:** on every confirmed non-anchoring apply that observed the
@@ -860,7 +860,7 @@ failing cell must fail on the under-fire side (firing F short), never by over-fi
 |---|---|---|
 | W1 matched | load 1x, cone 6, 60 C/hr, 10 min hold, truth taken on the TC tip node S | no change (deadband), criterion met |
 | W2 cold centre | load 1.5x and 3x; observed at hold start and in the last 30 min of the ramp | criterion met after the corrections |
-| W3 repeated | as W2, observed again at 50 % and 90 % of the corrected hold | caps hold, criterion met |
+| W3 repeated | as W2, observed again at 50 % and 90 % of the corrected hold | caps hold; after decision 61 the 1.5x load node under-fires (F 0.870), so the all-pass criterion fails: restated in the WP3 rerun |
 | W4 one set | middle TC reads 20 C high, set at the middle | guard cap binds for the hot zones; hot zones meet the guard part |
 | W4b multi-set | as W4, a set at each zone, all observed | middle set drives, a hot set caps; every set meets the guard part; where feasible every firing F >= 0.95, else the preview named the conflict |
 | W4c multi-set shorten | every TC reads 10 C low; one set left unobserved, then observed | no shortening until every set is observed and ahead; criterion at every set |
@@ -1079,8 +1079,8 @@ WP2h coordinator rulings on the open readings (recorded under 52-58, no new numb
 
 Owner decisions 2026-12-14 (fourth round, WP2i):
 59. (owner 2026-12-14) "45 min per correction": one witness correction adds at most 45 min to the hold (decision 53 said 30; shortening and the diff check stay 60). `WITNESS_ADD_MAX_MIN` = 45, `limited_by` `WITNESS_LIM_ADD_MAX` (JSON `add_max`, the old `add_30` value, same numeric enum value).
-60. (owner 2026-12-14) "Coneless zones follow the learned zones' limits before the first look": while no set is observed (the learned-start solve), a zone without its own cone set takes the median (47) of the learned zones' caps, not the bare thermocouple; and an unobserved learned set caps at its learned offset `L_z` (was `min(L_z, 0)`), only together with the decay of 61.
-Coordinator technical readings (WP2i): 61. Guard-forecast decay (decision 52 scope only, `r_cap`): when the cap offset `dT_cap > 0` the guard cone is forecast at `WITNESS_GUARD_LAG_DECAY` = 1/3 of it over the peak dwell (trim slew and hold); the "now" part and any remaining ramp portion to the peak keep `dT_cap`; negative offsets are unchanged; `r_need`, the trims, the learning and the midpoint (46) are unchanged. Measured in the WP3 sim (Opus diagnosis `wp3diag4`): the per-look intervals contained the truth 287/287 and 499/499 times, so inference is not the cause; the over-fire came from holding the cumulative offset constant over the hold, while the lag between thermocouple and cones keeps falling (tau of the lag decay 85-95 min at 150 C/hr). Measured minimum true future-lag fraction 0.30-0.33. Candidates (`candidates_table.txt`): lambda 1/3 is the largest value with zero over-fire on every gate grid, denser looks included; 0.5 fails W7 FULL with extra looks. Lambda 1.0 is the old behaviour (`base` row: W7F 93/2/25 in the p/o/u columns, i.e. 2 over-fires, against 74/0/46 at 1/3).
+60. (owner 2026-12-14) "Coneless zones follow the learned zones' limits before the first look": while no set is observed (the learned-start solve), a zone without its own cone set takes the median (47) of the learned zones' caps, not the bare thermocouple; and an unobserved learned set caps at its learned offset `L_z` (was `min(L_z, 0)`) whenever that set is unobserved, also after other sets are observed (the trim guard paths inherit it), only together with the decay of 61.
+Coordinator technical readings (WP2i): 61. Guard-forecast decay (decision 52 scope only, `r_cap`): when the cap offset `dT_cap > 0` the guard cone is forecast at `WITNESS_GUARD_LAG_DECAY` = 1/3 of it over the peak dwell (trim slew and hold); the "now" part and any remaining ramp portion to the peak keep `dT_cap`; negative offsets are unchanged; `r_need`, the trims, the learning and the midpoint (46) are unchanged. Measured in the WP3 sim (Opus diagnosis `wp3diag4`): the per-look intervals contained the truth 287/287 and 499/499 times, so inference is not the cause; the over-fire came from holding the cumulative offset constant over the hold, while the lag between thermocouple and cones keeps falling (tau of the lag decay 85-95 min at 150 C/hr). Measured minimum true future-lag fraction 0.30-0.33. Candidates (`candidates_table.txt`): lambda 1/3 is the largest value with zero over-fire on every gate grid, denser looks included; 0.5 fails W7 FULL with extra looks. Lambda 1.0 is the old behaviour (W7 FULL pass/over/under 93/2/25, max guard excess +0.056, against 76/0/44, -0.043 as landed with 1/3, 45 min and decision 60; with extra looks 98/6/16 against 98/0/22). Under-fire cost of the decay (reported, coordinator accepted 2026-12-14, owner informed): W7 FULL under 25 -> 44, W2 firing F min 0.753 -> 0.658, W11 load node 0.753 -> 0.658, W3 1.5x load node F 0.870 (W3 all-pass fails, restated in WP3). Lambda 0.40 at 45 min gives 79/0/41 with max excess -0.002 (thin margin); 0.5 over-fires. The decay is applied for good from the peak dwell on; a caller passing post-peak segments gets them forecast at dT/3 too (more guard F, so only ever toward under-fire).
 62. (coordinator, review HIGH) `witness_solve_in_t.learned_start`: a set drives at its learned offset (decision 56) only when the caller sets it, and WP7 sets it only on its single learned-start solve per firing. Zero-initialised = off (fail safe): without it a learned-only correction would be re-applied at every look-again (sec 4.3 "look again makes no correction"). A request where every set answered look-again has no driver: `WITNESS_NOTE_NO_DRIVER`, recommendation NONE, nothing changes. The gate sits in `witness_hold_solve`, so `witness_trim_solve` is covered.
 Supersedes in place (the earlier wording above is kept): 53 and 56 (30 -> 45 min), the 56 ruling (1) cap `min(L_z, 0)` (now `L_z`, 60), and the "WP7 ... +30" note in the WP7 row.
 

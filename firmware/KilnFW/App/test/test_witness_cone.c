@@ -1852,7 +1852,7 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.new_dwell_min == (int)floor(ref_gcap(x.c7, 25.0, x.glim)) && o.limited_by == WITNESS_LIM_GUARD_CAP, "cap source: an observed zone is capped at its own dT (27.1, not the bare 3.7 min)");
 
-    // Cap source of an unobserved set: min(L_z, 0): a positive learned offset never loosens it.
+    // Cap source of an unobserved set WITHOUT has_learned: min(L_z, 0) (decision 60 lets a learned set cap at L_z; not this zone).
     z[1] = set_zone(&x, 1, false, 0.0);
     z[1].f_guard = x.b8.f[x.c7];
     z[1].s_guard = x.b8.s[x.c7];
