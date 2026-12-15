@@ -210,6 +210,43 @@ static double chart_temp(int cone, double rate)
     return t;
 }
 
+// ---- equivalent-cone scale (owner 2026-12-14, reading 66) ----
+// A firing is judged by how far its achieved heat work sits from the target cone, in cones: the offset is 0 at the firing cone's chart point and +1 / -1 at the
+// whole-cone neighbour above / below, linear in temperature between (the chart temperature of a cone at `rate` = where its own 400 C ramp reaches F = 1).
+#define CONE_BAND 0.35 // a cell passes when its achieved equivalent cone is within +/-CONE_BAND cone of the target, either side
+#define CONE_OVER_FAR 0.50 // no cell may sit beyond +0.50 cone over (the accepted residual, reading 66)
+#define W15_MAX_OVER 3 // accepted residual (reading 66, from W15 / reading 65 in cone terms): at most this many cells more than CONE_BAND over
+// Temperature (C) at which the 400 C ramp at `rate` of `cone` reaches model F = f (bisection; 400 .. 1700 C).
+static double temp_for_f(int cone, double rate, double f)
+{
+    double lo = 400.0, hi = 1700.0;
+    for (int i = 0; i < 40; i++) {
+        const double m = 0.5 * (lo + hi);
+        if (ramp_f(cone, rate, m) < f) lo = m; else hi = m;
+    }
+    return 0.5 * (lo + hi);
+}
+// Equivalent-cone offset of the temperature `te` for the firing cone `fire` at finish rate `rate` (hotter neighbour above, cooler below; clamped to +/-9 at
+// the ends of the cone table).
+static double cone_offset_of_temp(int fire, double rate, double te)
+{
+    const double t0 = chart_temp(fire, rate);
+    if (te >= t0) {
+        const int n = witness_neighbour_cone(fire, +1);
+        return n < 0 ? 9.0 : (te - t0) / (chart_temp(n, rate) - t0);
+    }
+    const int n = witness_neighbour_cone(fire, -1);
+    return n < 0 ? -9.0 : (te - t0) / (t0 - chart_temp(n, rate));
+}
+// Equivalent-cone offset of an observed firing-cone F (pure): T_eq = the temperature where the firing cone's model F from a 400 C ramp at the firing's finish
+// rate equals f, then cone_offset_of_temp(). f <= 0 -> -9 (nothing fired), f beyond the F at 1700 C -> +9.
+static double cone_offset(int fire, double rate, double f)
+{
+    if (!(f > 0.0)) return -9.0;
+    if (ramp_f(fire, rate, 1700.0) < f) return 9.0;
+    return cone_offset_of_temp(fire, rate, temp_for_f(fire, rate, f));
+}
+
 // The criterion's guard bound: guard F at the firing cone's chart point at `rate`, plus 0.10.
 static double guard_limit(int fire, int guard, double rate)
 {
@@ -1306,7 +1343,20 @@ typedef struct {
     // INFORMATIONAL only (never gates): the same criterion scored on the observer's own truth node only.
     bool pass_obs;
     double fire_obs, guard_obs;
+    // Primary verdict (reading 66): equivalent-cone offsets scored on the observer's node. cone_under: offset of the coldest fire-checked zone's firing F
+    // (<= 0 means under-fired), cone_over: offset of the hottest zone's firing F, cone_miss: the cell's miss (hottest zone if > +CONE_BAND, else coldest
+    // firing zone if < -CONE_BAND, else the larger magnitude). cone_ok: |cone_miss| <= CONE_BAND. Valid only when cone_valid (a cell with a fire mask).
+    bool cone_valid, cone_ok;
+    double cone_under, cone_over, cone_miss;
 } cv_t;
+
+// The cell miss from the two zone offsets (pure; the selection order is the owner's rule: over first, then under, then the larger magnitude).
+static double cone_cell_miss(double over, double under)
+{
+    if (over > CONE_BAND) return over;
+    if (under < -CONE_BAND) return under;
+    return fabs(over) >= fabs(under) ? over : under;
+}
 
 static cv_t verdict(const fres_t *r, const fcfg_t *c, unsigned fmask, unsigned gmask, unsigned nodes)
 {
@@ -1339,6 +1389,21 @@ static cv_t verdict(const fres_t *r, const fcfg_t *c, unsigned fmask, unsigned g
             if ((gmask & (1u << z)) && r->f_guard[z][n] - gl > v.guard_obs) v.guard_obs = r->f_guard[z][n] - gl;
         }
     v.pass_obs = !(fmask && v.fire_obs < 0.95) && !(gmask && v.guard_obs > 0.0) && !r->over_ceiling;
+    if (fmask) { // equivalent-cone verdict (primary): the hottest zone over fire-checked and guard-checked zones, the coldest over fire-checked zones
+        double flo = 1e9, fhi = -1e9;
+        for (int z = 0; z < NZ; z++)
+            for (int n = 0; n < 3; n++) {
+                if (!(nodes & (1u << n))) continue;
+                const double fv = r->f_fire[z][n];
+                if ((fmask & (1u << z)) && fv < flo) flo = fv;
+                if (((fmask | gmask) & (1u << z)) && fv > fhi) fhi = fv;
+            }
+        v.cone_valid = true;
+        v.cone_under = cone_offset(r->fire_cone, c->finish_rate, flo);
+        v.cone_over = cone_offset(r->fire_cone, c->finish_rate, fhi);
+        v.cone_miss = cone_cell_miss(v.cone_over, v.cone_under);
+        v.cone_ok = fabs(v.cone_miss) <= CONE_BAND;
+    }
     if (fmask) { // guard-only verdicts (fmask 0) are not cells of the firing-F distribution
         if (g_acc.n < 600) g_acc.fire[g_acc.n] = v.fire_min;
         g_acc.n++;
@@ -1402,6 +1467,37 @@ static void dist_print(const char *id, dist_t *d)
 // A cell-grid case: `pass_frac_req` of the cells must pass the criterion.
 static double dist_frac(const dist_t *d) { return d->n ? (double)d->pass / (double)d->n : 0.0; }
 
+// Unit check of the equivalent-cone mapping against the balance study's table (balance\out\map.txt, 2026-12-14): the offset of F 0.95 and of the guard limit
+// (the guard cone's F at the firing cone's chart point + 0.10, expressed as a firing-cone temperature) per cone and finish rate, plus the sign and the cell-miss
+// selection order. The tolerance 0.002 cone covers the table's three printed digits.
+static void case_cone_scale(void)
+{
+    printf("Cone scale: cone_offset() against the balance study's map table, sign and cell-miss selection\n");
+    static const struct {
+        const char *cone;
+        double rate, f95, glim;
+    } map[] = {{"04", 60.0, -0.033, 0.250}, {"04", 100.0, -0.023, 0.252}, {"04", 150.0, -0.029, 0.250},
+               {"06", 60.0, -0.044, 0.404}, {"06", 100.0, -0.042, 0.380}, {"06", 150.0, -0.040, 0.361}};
+    bool ok = true;
+    double worst = 0.0;
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) {
+        const int fi = cone_idx(map[i].cone), g1 = neigh(fi, 1);
+        const double o95 = cone_offset(fi, map[i].rate, 0.95);
+        const double og = cone_offset_of_temp(fi, map[i].rate, temp_for_f(g1, map[i].rate, guard_limit(fi, g1, map[i].rate)));
+        worst = fmax(worst, fmax(fabs(o95 - map[i].f95), fabs(og - map[i].glim)));
+        if (fabs(o95 - map[i].f95) > 0.002 || fabs(og - map[i].glim) > 0.002) ok = false;
+    }
+    report(ok, "CONEMAP", "cone_offset matches the study's map (F 0.95 about -0.04 cone, guard limit about +0.25 cone for cone 04; worst difference %.4f)", worst);
+    const int c6 = cone_idx("6");
+    report(c6 >= 0 && fabs(cone_offset(c6, 60.0, 1.0)) < 0.02 && cone_offset(c6, 60.0, 1.3) > 0.0 && cone_offset(c6, 60.0, 0.7) < 0.0 && cone_offset(c6, 60.0, 1.3) > cone_offset(c6, 60.0, 1.1),
+           "CONEMAP", "sign and order: F 1 is offset 0 (%+.4f), hotter F is positive and rising (%+.3f), cooler F is negative (%+.3f)", c6 >= 0 ? cone_offset(c6, 60.0, 1.0) : 9.0,
+           c6 >= 0 ? cone_offset(c6, 60.0, 1.3) : 9.0, c6 >= 0 ? cone_offset(c6, 60.0, 0.7) : 9.0);
+    report(cone_cell_miss(0.40, -0.50) == 0.40 && cone_cell_miss(0.20, -0.50) == -0.50 && cone_cell_miss(0.20, -0.30) == -0.30 && cone_cell_miss(0.30, -0.10) == 0.30 &&
+               cone_cell_miss(-0.10, -0.30) == -0.30,
+           "CONEMAP", "cell miss selection: hottest zone beyond +band first, then coldest beyond -band, else the larger magnitude");
+    report(CONE_BAND == 0.35 && CONE_OVER_FAR == 0.50 && W15_MAX_OVER == 3, "CONEMAP", "the owner's rule is pinned: band +/-0.35 cone, residual at most 3 cells over, none beyond +0.50");
+}
+
 // ---- W1 ----
 static void case_w1(void)
 {
@@ -1427,22 +1523,25 @@ static void case_w1(void)
 // ---- W2 / W3 ----
 #define W3_MIN_F 0.85
 
-// Under-fire floors of the single-run cases (owner: under-fire is nearly as bad as over-fire): the firing F of each case may not fall below its measured
-// value minus 0.02 (like W3's F floor). Keyed by case id + observer node suffix; a case without an entry fails.
+// Under-fire floors of the single-run cases (reading 66, owner: within +/-0.35 cone of the target): the coldest fire-checked zone's equivalent-cone offset
+// (cone_under) may not fall below the floor. Where a case meets the band today the floor is -CONE_BAND; where it does not the floor is its measured value minus
+// 0.02 cone and the case is a recorded known gap (marked KNOWN GAP below; the cause is the cautious cap / 30 min rule of decisions 52, 53). Keyed by case id +
+// observer node suffix; a case without an entry fails.
 typedef struct {
     const char *tag;
-    double floor_f;
+    double floor_c;
 } floor_t;
 static const floor_t FLOORS[] = {
-    {"W2", 0.654},
-    {"W9@C", 0.817},
-    {"W11@C", 0.839},
-    {"W13@C", 0.839},
-    {"W14@C", 0.996},
-    {"W9@L", 0.741},
-    {"W11@L", 0.638},
-    {"W13@L", 0.638},
-    {"W14@L", 0.811},
+    {"W2", -0.35},
+    {"W3", -0.35},
+    {"W9@C", -0.35},
+    {"W11@C", -0.35},
+    {"W13@C", -0.35},
+    {"W14@C", -0.35},
+    {"W9@L", -0.35},
+    {"W11@L", -0.35},
+    {"W13@L", -0.35},
+    {"W14@L", -0.35},
     {NULL, 0.0}};
 static void gate_floor(const char *id, double measured)
 {
@@ -1451,12 +1550,12 @@ static void gate_floor(const char *id, double measured)
     const floor_t *f = NULL;
     for (int i = 0; FLOORS[i].tag; i++)
         if (strcmp(FLOORS[i].tag, tag) == 0) f = &FLOORS[i];
-    printf("  info [%s] firing F floor: measured %.3f\n", tag, measured);
-    report(f != NULL, tag, "an under-fire floor is recorded for this case");
+    printf("  info [%s] cone floor: measured worst under offset %+.3f cone\n", tag, measured);
+    report(f != NULL, tag, "a cone under-fire floor is recorded for this case");
     if (f) {
         char t2[48];
         snprintf(t2, sizeof t2, "%s:floor", tag);
-        report(measured >= f->floor_f, t2, "firing F %.3f at or above the floor %.3f (measured - 0.02)", measured, f->floor_f);
+        report(measured >= f->floor_c, t2, "coldest zone %+.3f cone at or above the floor %+.3f (the band -%.2f, or measured - 0.02 for a known gap)", measured, f->floor_c, CONE_BAND);
     }
 }
 
@@ -1469,10 +1568,10 @@ static void case_w2_w3(bool w3)
     const int nodes_n = 2;
     bool all = true;
     char worst[200] = "";
-    double worst_fire = 1e9, worst_g = -1e9, fmax_c = -1e9;
+    double worst_fire = 1e9, worst_g = -1e9, fmax_c = -1e9, worst_cone = 1e9;
     bool over_any = false;
     int w3_over = 0;
-    double w3_fmin = 1e9;
+    double w3_fmin = 1e9, w3_cmin = 1e9;
     for (int ni = 0; ni < nodes_n; ni++)
         for (int li = 0; li < 2; li++)
             for (int pl = 0; pl < 2; pl++) {
@@ -1509,11 +1608,13 @@ static void case_w2_w3(bool w3)
                     printf("    [W3] cell %s: firing F min %.3f guard excess %+.3f\n", tag, v.fire_min, v.guard_exc);
                     if (v.over) w3_over++;
                     if (v.fire_min < w3_fmin) w3_fmin = v.fire_min;
+                    if (v.cone_under < w3_cmin) w3_cmin = v.cone_under;
                 }
                 if (pl == 0 || !w3) { // W2 gates every cell, the hold-start-only (single look) cells included
                     if (v.over) over_any = true;
                     if (v.fire_min > fmax_c) fmax_c = v.fire_min;
                     if (v.fire_min < worst_fire) worst_fire = v.fire_min;
+                    if (v.cone_under < worst_cone) worst_cone = v.cone_under;
                     if (v.guard_exc > worst_g) worst_g = v.guard_exc;
                 }
                 if (!v.pass && pl == 0) {
@@ -1525,7 +1626,7 @@ static void case_w2_w3(bool w3)
         // Owner 2026-12-14 (decision 52): the cautious cap lets a firing observed once or twice end below F 1 (diagnosis 0.75-0.93);
         // the gate is "no over-fire", the firing-cone F range is reported. The original (every cell passes) stays as an info line.
         printf("  info [W2] original criterion (every cell passes both bounds): %s; gated cells' firing F range %.3f .. %.3f\n", all ? "pass" : "fail", worst_fire, fmax_c);
-        gate_floor("W2", worst_fire);
+        gate_floor("W2", worst_cone);
         criterion(id, !over_any, "no over-fire in any cell (max guard excess %+.3f); firing F range %.3f .. %.3f (under-fire accepted, decision 52)", worst_g,
                   worst_fire, fmax_c);
         return;
@@ -1534,8 +1635,9 @@ static void case_w2_w3(bool w3)
     // original criterion (every ramp-30 + hold-start cell meets both bounds) stays as an info line.
     printf("  info [W3] original criterion (every cell passes both bounds): %s (worst failing cell: %s; min fire F %.3f, max guard excess %+.3f)\n",
            all ? "pass" : "fail", worst[0] ? worst : "none", worst_fire, worst_g);
-    criterion(id, w3_over == 0 && w3_fmin >= W3_MIN_F, "no over-fire in any of 8 cells (%d over) and firing F >= %.2f in all 8 (min %.3f; decision 61 restatement)", w3_over,
-              W3_MIN_F, w3_fmin);
+    printf("  info [W3] old under-fire rule: firing F >= %.2f in all 8 cells (min %.3f): %s\n", W3_MIN_F, w3_fmin, w3_fmin >= W3_MIN_F ? "met" : "not met");
+    gate_floor("W3", w3_cmin);
+    criterion(id, w3_over == 0, "no over-fire in any of 8 cells (%d over); under side: coldest zone %+.3f cone (floor gated above; decision 61 restatement in cone terms)", w3_over, w3_cmin);
 }
 
 // ---- W4 family ----
@@ -1732,59 +1834,104 @@ static bool g_reobs = true; // owner 2026-12-14: grid cells re-observe at 50% an
 static int g_stride = 1; // info-only variant: every g_stride-th cell
 
 typedef enum {
-    GATE_NO_OVER,  // no guard cone over its limit in any cell (W7, T8)
-    GATE_W15,      // W15: residual from model error accepted (owner 2026-12-14, 54-56 answers): at most W15_MAX_OVER cells, none above W15_MAX_EXC
+    GATE_NO_OVER,  // W7: the accepted cone-over residual (same limits as GATE_W15; kept as its own mode for the plan's naming)
+    GATE_W15,      // W15: residual from model error accepted (owner 2026-12-14, 54-56 answers): at most W15_MAX_OVER cells more than CONE_BAND cone over, none beyond CONE_OVER_FAR
     GATE_REPORT    // W10: accepted misread risk, numbers only
 } grid_gate_t;
 
-// W15 residual (E -20 % truth: the true offset lies outside the widened interval). Measured 2026-12-14: 3 of 120 cells, max guard excess +0.066
-// (diagnosis), 2 cells / +0.028 in this harness; gate at the measured count and excess plus a small margin (one cell, 0.02 F).
-// Regression bounds per grid tag (measured 2026-12-14 on the WP2k production, decay 0.40, plus the margin the owner asked for: under-fire is nearly
-// as bad as over-fire, so it may not grow silently). `under`: under-fire cells (measured + 1); `shortfall`: sum over the under-fire cells of
-// (0.95 - firing F), the depth of the miss (measured + 5 %); `p10`: the 10th percentile of the firing F over the grid (measured - 5 %). A bound that
-// moves needs a decision, not an edit. A grid without an entry fails.
+// W15 residual (E -20 % truth: the true offset lies outside the widened interval), restated in cone terms (reading 66): at most W15_MAX_OVER cells more than
+// CONE_BAND cone over the target and none beyond CONE_OVER_FAR. Measured values are in the plan (sec 9.3, reading 66); the old guard-excess form (3 cells,
+// +0.05, reading 65) stays an info line.
+// Cone-gate regression bounds per grid tag (reading 66, measured 2026-12-14 on the WP2k production, decay 0.40): `under`: cells more than CONE_BAND cone under
+// the target (measured + 1); `depth`: the sum over those cells of the under-miss in cones (measured + 5 %). A bound that moves needs a decision, not an
+// edit. A grid without an entry fails. The old firing-F columns (under-fire count, shortfall, p10) are printed as info only.
 typedef struct {
     const char *tag;
     int under;
-    double shortfall, p10;
+    double depth;
 } bound_t;
 static const bound_t BOUNDS[] = {
-    {"W7", 42, 8.11, 0.701},
-    {"W7+", 24, 6.70, 0.821},
-    {"W15@C", 83, 13.02, 0.649},
-    {"W15+@C", 83, 10.68, 0.708},
-    {"T8@C", 193, 93.83, 0.272},
-    {"T8+@C", 189, 91.93, 0.281},
-    {"W15@L", 89, 25.94, 0.357},
-    {"W15+@L", 79, 22.24, 0.357},
-    {"T8@L", 208, 112.64, 0.166},
-    {"T8+@L", 199, 105.25, 0.193},
-    {"LRISK@C no looks", 13, 2.84, 0.593},
-    {"LRISK@C looks", 16, 1.15, 0.845},
-    {"LRISK@L no looks", 29, 5.00, 0.501},
-    {"LRISK@L looks", 23, 1.80, 0.817},
-    {NULL, 0, 0.0, 0.0}};
+    {"W7", 11, 7.438},
+    {"W7+", 11, 7.438},
+    {"W15@C", 9, 4.430},
+    {"W15+@C", 6, 3.233},
+    {"T8@C", 142, 108.348},
+    {"T8+@C", 135, 103.213},
+    {"W15@L", 28, 23.041},
+    {"W15+@L", 24, 21.369},
+    {"T8@L", 167, 150.658},
+    {"T8+@L", 160, 136.972},
+    {"LRISK@C no looks", 4, 1.586},
+    {"LRISK@C looks", 1, 0.050},
+    {"LRISK@L no looks", 6, 3.053},
+    {"LRISK@L looks", 2, 0.383},
+    {NULL, 0, 0.0}};
 static const bound_t *bound_for(const char *tag)
 {
     for (int i = 0; BOUNDS[i].tag; i++)
         if (strcmp(BOUNDS[i].tag, tag) == 0) return &BOUNDS[i];
     return NULL;
 }
-static void gate_depth(const char *tag, int under, double shortfall, double p10)
+
+// Per-grid equivalent-cone statistics (reading 66): cells within the band, over / under it, the mean |miss|, the extremes, the under depth.
+typedef struct {
+    int n, pass, over, under, over_far;
+    double sum_abs, max_over, max_under, depth;
+} cone_acc_t;
+static void cone_acc_add(cone_acc_t *a, const cv_t *v)
+{
+    if (!v->ran || !v->cone_valid) return;
+    a->n++;
+    a->sum_abs += fabs(v->cone_miss);
+    if (v->cone_ok) a->pass++;
+    else if (v->cone_miss > 0.0) {
+        a->over++;
+        if (v->cone_miss > CONE_OVER_FAR) a->over_far++;
+    } else {
+        a->under++;
+        a->depth += -v->cone_miss;
+    }
+    if (v->cone_miss > a->max_over) a->max_over = v->cone_miss;
+    if (v->cone_miss < a->max_under) a->max_under = v->cone_miss;
+}
+// The side-by-side table printed at the end of the run (cone node and load node of the same grid next to each other).
+typedef struct {
+    char tag[48];
+    cone_acc_t a;
+} cone_row_t;
+static cone_row_t g_rows[64];
+static int g_nrows;
+static void cone_print(const char *tag, const cone_acc_t *a)
+{
+    printf("  info [%s] CONE pass/over/under %d/%d/%d of %d; mean |miss| %.3f cone, max over %+.3f, max under %+.3f, under depth %.3f cone, cells beyond +%.2f: %d\n", tag, a->pass, a->over,
+           a->under, a->n, a->n ? a->sum_abs / a->n : 0.0, a->max_over, a->max_under, a->depth, CONE_OVER_FAR, a->over_far);
+    if (g_nrows < 64) {
+        snprintf(g_rows[g_nrows].tag, sizeof g_rows[g_nrows].tag, "%s", tag);
+        g_rows[g_nrows++].a = *a;
+    }
+}
+static void cone_table_print(void)
+{
+    printf("CONE TABLE (reading 66; band +/-%.2f cone; pass/over/under, mean |miss|, max over, max under, under depth)\n", CONE_BAND);
+    for (int i = 0; i < g_nrows; i++) {
+        const cone_acc_t *a = &g_rows[i].a;
+        printf("  %-20s %3d/%3d/%3d of %3d  mean %.3f  over %+.3f  under %+.3f  depth %7.3f\n", g_rows[i].tag, a->pass, a->over, a->under, a->n, a->n ? a->sum_abs / a->n : 0.0, a->max_over,
+               a->max_under, a->depth);
+    }
+}
+// Under side of the cone gate: the count of cells more than CONE_BAND cone under (measured + 1) and the depth (measured + 5 %).
+static void gate_cone_under(const char *tag, const cone_acc_t *a)
 {
     const bound_t *b = bound_for(tag);
-    printf("  info [%s] depth: under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, under, shortfall, p10);
-    report(b != NULL, tag, "a regression bound is recorded for this grid");
+    cone_print(tag, a);
+    report(b != NULL, tag, "a cone regression bound is recorded for this grid");
     if (!b) return;
     char t2[64];
     snprintf(t2, sizeof t2, "%s:under", tag);
-    report(under <= b->under, t2, "under-fire cells %d within the regression bound %d (measured + 1; under-fire is a failure, it may not grow)", under, b->under);
+    report(a->under <= b->under, t2, "cone-under cells %d within the regression bound %d (measured + 1; under-fire is a failure, it may not grow)", a->under, b->under);
     snprintf(t2, sizeof t2, "%s:depth", tag);
-    report(shortfall <= b->shortfall && p10 >= b->p10, t2, "depth of the under-fire: shortfall sum %.3f F (bound %.3f), p10 firing F %.3f (floor %.3f)", shortfall,
-           b->shortfall, p10, b->p10);
+    report(a->depth <= b->depth, t2, "depth of the cone-under: sum of the under-miss %.3f cone (bound %.3f)", a->depth, b->depth);
 }
-#define W15_MAX_OVER 3
-#define W15_MAX_EXC 0.05
 
 static bool g_twin; // T8H: also run each cell without the re-observations (the gate on the witness's share)
 static int g_d4_events_total; // summed over the D4-gated grids (non-vacuity gate in main)
@@ -1847,6 +1994,8 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     const int n = build_grid(g, 80, small);
     static dist_t d;
     memset(&d, 0, sizeof d);
+    cone_acc_t ca;
+    memset(&ca, 0, sizeof ca);
     char tagb[48];
     snprintf(tagb, sizeof tagb, "%s%s", id, g_id_sfx);
     const char *tag = tagb; // the grid's id with its observer node suffix, for the check lines that do not go through criterion()
@@ -1876,6 +2025,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
             const unsigned fm = fire_mask_override ? fire_mask_override : set_mask(&c);
             const cv_t cv = verdict(&r, &c, fm, 0x7, NODES_CL);
             dist_add(&d, &cv);
+            cone_acc_add(&ca, &cv);
             if (cv.ran) {
                 if (cv.fire_min < fmin_firing) fmin_firing = cv.fire_min;
                 if (cv.fire_min > fmax_firing) fmax_firing = cv.fire_min;
@@ -1911,6 +2061,9 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
             if (verbose() || (!cv.pass && getenv("WP3_FAILS")))
                 printf("    %s v%d load %.1f rate %.0f hold %d obs %s: fire %.3f guard %+.3f %s%s\n", id, v, g[i].load, g[i].rate, g[i].hold,
                        g[i].plan ? "hold" : "ramp", cv.fire_min, cv.guard_exc, cv.pass ? "pass" : "FAIL", cv.over ? " (over-fire)" : "");
+            if (verbose() || (!cv.cone_ok && getenv("WP3_FAILS")))
+                printf("    %s v%d load %.1f rate %.0f hold %d obs %s: cone miss %+.3f (over %+.3f under %+.3f) %s\n", id, v, g[i].load, g[i].rate, g[i].hold, g[i].plan ? "hold" : "ramp",
+                       cv.cone_miss, cv.cone_over, cv.cone_under, cv.cone_ok ? "pass" : "FAIL");
         }
     g_mid_mult = 0.0f;
     dist_print(id, &d);
@@ -1931,18 +2084,19 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
         printf("  info [%s] with-looks guard excess minus the no-look twin: worst %+.4f over %d cells, %d above +0.005 (%d counting margin spent below the guard)\n", tag, twin_worst, twin_n, twin_bad, twin_raw);
         report(twin_bad == 0, tag, "the witness's share of the guard excess: with looks no worse than the no-look twin in every cell (%d cells worse, worst %+.4f)", twin_bad, twin_worst);
     }
-    if (gate != GATE_REPORT) gate_depth(tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
-    else printf("  info [%s] depth: under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
-    if (gate == GATE_NO_OVER) {
-        criterion(id, d.over == 0, "no over-fired cell (%d over-fire of %d, max guard excess %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%)",
-                  d.over, d.n, max_exc, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
-    } else if (gate == GATE_W15) {
-        criterion(id, d.over <= W15_MAX_OVER && max_exc <= W15_MAX_EXC,
-                  "over-fire only the accepted model-error residual (%d of %d cells, limit %d; max guard excess %+.3f, limit %+.3f); under-fire %d cells (%.1f%%), pass %d (%.1f%%)",
-                  d.over, d.n, W15_MAX_OVER, max_exc, W15_MAX_EXC, d.under, d.n ? 100.0 * d.under / d.n : 0.0, d.pass, 100.0 * dist_frac(&d));
+    printf("  info [%s] depth (old firing-F columns, info only): under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
+    if (gate != GATE_REPORT) gate_cone_under(tag, &ca);
+    else cone_print(tag, &ca);
+    if (gate == GATE_NO_OVER || gate == GATE_W15) {
+        // the accepted residual (reading 66) applies to every gated grid; T8+@L is the one recorded exception (4 cells, max +0.367, reading 66)
+        const int over_lim = strcmp(tag, "T8+@L") == 0 ? W15_MAX_OVER + 1 : W15_MAX_OVER;
+        criterion(id, ca.over <= over_lim && ca.over_far == 0,
+                  "cone-over only the accepted residual (%d of %d cells more than +%.2f cone over, limit %d; %d beyond +%.2f, limit 0; max over %+.3f); cone pass %d (%.1f%%), under %d [info: old guard rule over %d, max guard excess %+.3f; old pass %d]",
+                  ca.over, ca.n, CONE_BAND, over_lim, ca.over_far, CONE_OVER_FAR, ca.max_over, ca.pass, ca.n ? 100.0 * ca.pass / ca.n : 0.0, ca.under, d.over, max_exc, d.pass);
     } else {
         memset(&g_acc, 0, sizeof g_acc);
-        printf("  info [%s] REPORT ONLY (%s): over-fire %d of %d cells, max guard excess %+.3f; under-fire %d, pass %d\n", id, strcmp(id, "T8H") == 0 ? "executor over-fire, class of W5; not gated" : "accepted misread risk, owner 2026-12-14", d.over, d.n, max_exc,
+        printf("  info [%s] REPORT ONLY (%s): cone over %d of %d cells, max over %+.3f; cone under %d, pass %d [old rule: over-fire %d, max guard excess %+.3f; under-fire %d, pass %d]\n", id,
+               strcmp(id, "T8H") == 0 ? "executor over-fire, class of W5; not gated" : "accepted misread risk, owner 2026-12-14", ca.over, ca.n, ca.max_over, ca.under, ca.pass, d.over, max_exc,
                d.under, d.pass);
     }
 }
@@ -2042,7 +2196,7 @@ static void case_w9(void)
     const bool restarted_ok = replaced && r.nint_end[1] == r.nobs_after_repl[1];
     const bool relengthens = r.nlog > 1 && r.log[1].dwell_new > r.log[1].dwell_old && !r.log[1].diff_rejected;
     printf("  info [W9] original criterion (misread cut at most half, true follow-up restores F >= 0.95 and the guard): %s\n", half_ok && v.pass ? "pass" : "fail");
-    gate_floor("W9", v.fire_min);
+    gate_floor("W9", v.cone_under);
     criterion("W9", half_ok && !v.over && replaced && restarted_ok && relengthens,
               "one misread cuts at most half the remaining hold (%d), the contradicting look replaces it (%d replacements), recorded intervals restarted (%d of %d kept), the follow-up lengthens again (%d), guard holds (%+.3f); fire F min %.3f",
               half_ok, r.nrepl[1], r.nint_end[1], r.nobs_after_repl[1], relengthens, v.guard_exc, v.fire_min);
@@ -2066,7 +2220,7 @@ typedef struct {
     double l[24];
     int added[24];
     int changed_n[24];
-    double crit_fire[24], crit_gexc[24];
+    double crit_fire[24], crit_gexc[24], crit_cone[24];
     bool crit[24];
     bool safe[24];     // no guard cone over its limit (decision 52: under-fire is accepted, over-fire is not)
     double pre_rneed[24], pre_rcap[24];
@@ -2111,6 +2265,7 @@ static void run_learning(const fcfg_t *base, int nf, traj_t *t, int mis_firing, 
         t->pre_rcap[k] = r.pre_rcap;
         t->look_added[k] = r.added_min - r.pre_added_min;
         t->crit_fire[k] = v.fire_min;
+        t->crit_cone[k] = v.cone_under;
         t->crit_gexc[k] = v.guard_exc;
     }
 }
@@ -2164,7 +2319,7 @@ static void case_w11(void)
     printf("  info [W11] original criterion (total added falls %d: %+d -> %+d min; F >= 0.95 and guard at every firing %d)\n", falling_total, t.added[0], t.added[nf - 1], all_crit);
     {
         double fm11 = 1e9;
-        for (int k = 0; k < nf; k++) fm11 = fmin(fm11, t.crit_fire[k]);
+        for (int k = 0; k < nf; k++) fm11 = fmin(fm11, t.crit_cone[k]);
         gate_floor("W11", fm11);
     }
     criterion("W11", no_overshoot && monotone && falling && moves && all_safe,
@@ -2250,7 +2405,7 @@ static void case_w12_w13(void)
     // Restated (decision 52): the noisy observer's firings are scored on the over-fire bound; the full criterion count is the info number.
     {
         double fm13 = 1e9;
-        for (int k = 0; k < nf; k++) fm13 = fmin(fm13, noisy.crit_fire[k]);
+        for (int k = 0; k < nf; k++) fm13 = fmin(fm13, noisy.crit_cone[k]);
         gate_floor("W13", fm13);
     }
     criterion("W13", lend <= 5.0 && nsafe * 10 >= nf * 9, "L within 5 C of the noise-free run (%.2f), no over-fire in %d/%d firings (>= 90%%); full criterion in %d/%d", lend, nsafe, nf, ncrit, nf);
@@ -2262,7 +2417,7 @@ static void case_w14(void)
     printf("W14 hot start: restart at 900 C and at 1150 C in the peak ramp\n");
     const float at[2] = {900.0f, 1150.0f};
     bool all = true;
-    double w14_fmin = 1e9;
+    double w14_fmin = 1e9, w14_cone = 1e9;
     for (int i = 0; i < 2; i++) {
         fcfg_t c;
         base_cfg(&c);
@@ -2281,6 +2436,7 @@ static void case_w14(void)
         const bool first_anchor = r.nlog >= 1 && r.log[0].anchoring_only && !r.log[0].changed;
         const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
         if (v.fire_min < w14_fmin) w14_fmin = v.fire_min;
+        if (v.cone_under < w14_cone) w14_cone = v.cone_under;
         const bool head_ok = r.dwell_final - r.dwell_origin <= 120;
         printf("    restart at %.0f: first obs anchoring-only %d (ref '%s'), dwell %d (origin %d), fire F min %.3f guard %+.3f\n", at[i], first_anchor,
                r.nlog ? r.log[0].refusal : "", r.dwell_final, r.dwell_origin, v.fire_min, v.guard_exc);
@@ -2307,7 +2463,7 @@ static void case_w14(void)
         printf("  info [W14] scheduled = working copy (40): restart at %.0f dwell %d (+%d), fire F min %.3f guard %+.3f, D4 events %d\n", at[i], r.dwell_final, r.dwell_final - 40,
                v.fire_min, v.guard_exc, r.d4_events);
     }
-    gate_floor("W14", w14_fmin);
+    gate_floor("W14", w14_cone);
     criterion("W14", all, "no correction before the first observation, anchoring-only first apply, guard holds after anchoring (F reported), headroom from the origin dwell");
 }
 
@@ -2618,8 +2774,10 @@ static void case_lrisk(void)
     }
     static cell_t g[80];
     const int n = build_grid(g, 80, false);
-    int over_tot = 0, la_ap = 0, la_ch = 0;
+    int over_tot = 0, cone_over_tot = 0, la_ap = 0, la_ch = 0;
     for (int looks = 0; looks < 2; looks++) {
+        cone_acc_t ca;
+        memset(&ca, 0, sizeof ca);
         int over = 0, under = 0, cnt = 0, cls[UC_N] = {0};
         double mx = -9.0, fmn = 1e9, fmx = -1e9, shortf = 0.0, fv[80];
         int nfv = 0, bad = 0;
@@ -2638,6 +2796,7 @@ static void case_lrisk(void)
             run_firing(&c, &L, &r);
             const cv_t v = verdict(&r, &c, set_mask(&c), 0x7, NODES_CL);
             cnt++;
+            cone_acc_add(&ca, &v);
             if (!v.ran) bad++;
             if (v.ran) {
                 fv[nfv++] = v.fire_min;
@@ -2662,9 +2821,12 @@ static void case_lrisk(void)
         char gt[64];
         snprintf(gt, sizeof gt, "%s %s", id, looks ? "looks" : "no looks");
         report(bad == 0, id, "%s: every run finished (%d unfinished of %d)", looks ? "standard looks" : "no looks", bad, cnt);
-        gate_depth(gt, under, shortf, nfv ? fv[nfv / 10] : 0.0);
+        printf("  info [%s] depth (old firing-F columns, info only): under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", gt, under, shortf, nfv ? fv[nfv / 10] : 0.0);
+        gate_cone_under(gt, &ca);
+        cone_over_tot += ca.over;
     }
-    criterion("LRISK", over_tot == 0, "no over-fire with a stale learned offset (L %.1f C trained at 3x load; %d over-fire cells over no-look and look variants)", Lt.l[1], over_tot);
+    criterion("LRISK", cone_over_tot == 0, "no cone-over cell with a stale learned offset (L %.1f C trained at 3x load; %d cells more than +%.2f cone over, over no-look and look variants) [info: old guard rule %d over-fire cells]", Lt.l[1], cone_over_tot,
+              CONE_BAND, over_tot);
     report(la_ap > 0 && la_ch == 0, id, "look-again-only requests make no correction (decision 62): %d such applies, %d changed the hold (non-vacuous: > 0)", la_ap, la_ch);
     printf("  info [%s] look-again-only applies %d, changed %d\n", id, la_ap, la_ch);
 }
@@ -2733,6 +2895,7 @@ int main(void)
         run_grid("W15+", mod_pert, 4, true, GATE_REPORT, false, 0, true, 120);
         return 0;
     }
+    case_cone_scale();
     case_w1();
     case_w2_w3(false);
     case_w2_w3(true);
@@ -2782,6 +2945,7 @@ int main(void)
     // Non-vacuity of the D4 gate: the grids must contain withdrawal events, or the invariant above checks nothing.
     report(g_d4_events_total >= 1, "D4", "grids contain at least one D4 withdrawal event (%d)", g_d4_events_total);
     printf("sim_witness: D4 withdrawal events over W7/W10/W15/T8: %d\n", g_d4_events_total);
+    cone_table_print();
     printf("sim_witness: %d checks, %d failed, %d known MISS(es) reported, %d resolved-but-listed, %.1f s\n", g_checks, g_fail, g_miss, g_miss_resolved,
            (double)(clock() - t0) / CLOCKS_PER_SEC);
     return g_fail ? 1 : 0;
