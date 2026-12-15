@@ -2100,6 +2100,10 @@ static void test_late_look(void)
     TEST_CHECK(isnan(witness_late_look_due_s(NAN, 0)) && isnan(witness_late_look_due_s(INFINITY, 0)) &&
                    isnan(witness_late_look_due_s(300.0, 0)),
                "late look: NaN, infinite or too-early peak time gets none");
+    TEST_CHECK(witness_late_look_due_s(600.0, 0) == 0.0 && isnan(witness_late_look_due_s(599.9, 0)) &&
+                   isnan(witness_late_look_due_s(-5.0, 0)) && isnan(witness_late_look_due_s(-INFINITY, 0)) &&
+                   isnan(witness_late_look_due_s(36000.0, -1)),
+               "late look: peak 600 s is due at 0, 599.9 / negative / -inf peak and hold -1 get none");
 }
 
 void run_test_witness_cone(void)

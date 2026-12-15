@@ -760,17 +760,33 @@ static void tc_report(void)
 
 static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
 {
-    // Late look (owner 2026-12-15, production schedule witness_late_look_lead_min): a hold-0 firing that has a ramp look gets one
-    // more look at the production lead before the peak, observing the same zones.
+    // Late look (owner 2026-12-15): a hold-0 firing with a ramp look gets one more ramp-type look at the PRODUCTION lead
+    // (witness_late_look_lead_min) before the peak, observing the same zones. The sim triggers ramp looks on the setpoint (sp >=
+    // peak - rate * minutes / 60), not on a clock time, and the time the peak is reached is not known before the run, so it cannot
+    // call witness_late_look_due_s (a clock-time function); it uses the production lead only.
     fcfg_t c_loc = *c_in;
-    {
+    if (!getenv("WP3_NO_LATE_LOOK")) {
         const int lead = witness_late_look_lead_min(c_loc.hold_min);
-        if (lead > 0 && c_loc.nev < 6 && !getenv("WP3_NO_LATE_LOOK"))
+        if (lead > 0) {
+            int last_ramp = -1;
+            bool near_peak = false; // a ramp look already within the lead of the peak: the late look would be redundant, skipped on purpose
             for (int i = 0; i < c_loc.nev; i++)
                 if (c_loc.ev[i].kind == EV_RAMP) {
-                    c_loc.ev[c_loc.nev++] = (ev_t){EV_RAMP, (double)lead, c_loc.ev[i].mask, 0, false};
-                    break;
+                    last_ramp = i;
+                    if (c_loc.ev[i].val <= (double)lead) near_peak = true;
                 }
+            if (c_loc.nev == 0) {
+                // a deliberate no-look cell (LRISK no looks, ...): there is nothing to add the late look to
+            } else if (c_loc.nev >= 6 || last_ramp < 0) {
+                printf("    LATELOOK ERROR: hold-0 firing cannot take the late look (nev %d, ramp look index %d)\n", c_loc.nev, last_ramp);
+                report(false, "latelook", "every hold-0 firing takes the late look (nev %d, ramp look index %d)", c_loc.nev, last_ramp);
+            } else if (!near_peak) {
+                // inherits the last ramp look's misread / forced state so the firing's LAST look still carries it (W9, W12)
+                c_loc.ev[c_loc.nev] = c_loc.ev[last_ramp];
+                c_loc.ev[c_loc.nev].val = (double)lead;
+                c_loc.nev++;
+            }
+        }
     }
     const fcfg_t *c = &c_loc;
     memset(r, 0, sizeof *r);
@@ -2489,7 +2505,7 @@ static void run_learning(const fcfg_t *base, int nf, traj_t *t, int mis_firing, 
         fcfg_t c = *base;
         c.noise_seed = base->noise_seed ? base->noise_seed + 7919u * (unsigned)k : 0;
         c.learn_big_first = learn_big_first_firing && k == 0;
-        if (k == mis_firing) c.ev[c.nev - 1].misread_firing = g_mis_dir; // the firing's LAST look: the last look decides the learning target (W12 was vacuous on the first)
+        if (k == mis_firing) c.ev[c.nev - 1].misread_firing = g_mis_dir; // the firing's LAST look: the last look decides the learning target (W12 was vacuous on the first); a hold-0 firing's appended late look (run_firing) inherits it from the last ramp look, so the last look still carries it
         static fres_t r;
         run_firing(&c, &L, &r);
         t->l[k] = L.l[1];
