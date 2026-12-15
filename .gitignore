@@ -151,3 +151,6 @@ logs/release/
 /wttcfix_out/
 hb/
 hb2/
+
+# Ninja host-test build output (build_host_tests_ninja.ps1)
+build_ninja/

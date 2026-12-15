@@ -1,4 +1,4 @@
-# check_host_test_verdict.ps1 -- unit check for tools/host_test_verdict.ps1,
+﻿# check_host_test_verdict.ps1 -- unit check for tools/host_test_verdict.ps1,
 # the summary verdict of firmware/KilnFW/App/test/build_host_tests.ps1.
 # Key case: a dropped executable (Built < Expected) must report MISMATCH and
 # exit nonzero even while another executable FAILS (it used to be hidden).
@@ -167,13 +167,13 @@ Assert-True $okGuard "failedExes append sits in a bare if (`$ExitCode -ne 0) wit
 
 # REVIEW_DEVBREAKFX13 LOW-1/2/4: dot-source list pinned; deny-list applied to the script and every dot-sourced library.
 $dotCmds = @(Find-All $ast { param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Dot' } | ForEach-Object { $_.Extent.Text.Trim() })
-$wantDots = @('. (Join-Path $PSScriptRoot "../../../../tools/build_lock.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/host_test_exec.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/build_gate.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/host_test_verdict.ps1")')
+$wantDots = @('. (Join-Path $PSScriptRoot "../../../../tools/build_lock.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/host_test_exec.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/build_gate.ps1")', '. (Join-Path $PSScriptRoot "../../../../tools/host_test_verdict.ps1")', '. (Join-Path $PSScriptRoot "host_ninja_lib.ps1")')
 Assert-True (($dotCmds -join '|') -eq ($wantDots -join '|')) "exact dot-source list and order (LOW-1) (got: $($dotCmds -join ' | '))"
-$libNames = 'build_lock', 'host_test_exec', 'build_gate', 'host_test_verdict'
+$libNames = 'build_lock', 'host_test_exec', 'build_gate', 'host_test_verdict', 'host_ninja_lib'  # host_ninja_lib lives beside build_host_tests.ps1
 $units = @(@{ Label = 'build_host_tests.ps1'; Ast = $ast; IsLib = $false })
 foreach ($ln in $libNames) {
     $lt = $null; $le = $null
-    $la = [System.Management.Automation.Language.Parser]::ParseFile(([IO.Path]::Combine($PSScriptRoot, "$ln.ps1")), [ref]$lt, [ref]$le)
+    $la = [System.Management.Automation.Language.Parser]::ParseFile(([IO.Path]::Combine($(if ($ln -eq 'host_ninja_lib') { Join-Path $PSScriptRoot '..\firmware\KilnFW\App\test' } else { $PSScriptRoot }), "$ln.ps1")), [ref]$lt, [ref]$le)
     Assert-True ($le.Count -eq 0) "$ln.ps1 parses"
     $units += @{ Label = "$ln.ps1"; Ast = $la; IsLib = $true; Tokens = $lt }
 }

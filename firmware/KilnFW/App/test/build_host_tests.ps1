@@ -1,4 +1,4 @@
-# Builds and runs the host-side unit tests for pid.c / thermal_guard.c /
+﻿# Builds and runs the host-side unit tests for pid.c / thermal_guard.c /
 # heater_output.c / thermo_combine.c / ota_auth.c / ota_interlock.c /
 # pid_autotune.c / profile_feasibility.c (+ the sim_plant.c closed-loop
 # check) with MSVC, entirely off-target -- no ESP-IDF, no hardware.
@@ -51,12 +51,29 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 . (Join-Path $PSScriptRoot "../../../../tools/host_test_exec.ps1")
 . (Join-Path $PSScriptRoot "../../../../tools/build_gate.ps1")
 . (Join-Path $PSScriptRoot "../../../../tools/host_test_verdict.ps1")
+. (Join-Path $PSScriptRoot "host_ninja_lib.ps1")
+# Ninja backend (compile each (source, flags) pair once, incremental): used when ninja.exe is found; KILNCTL_HOST_NINJA=0 forces the old per-exe cl path.
+$script:ninjaExe = $null
+$script:useNinja = $false
+$script:ninjaItems = New-Object System.Collections.ArrayList
+$script:ninjaAux = New-Object System.Collections.ArrayList
+$script:ninjaFinal = $false
+$script:gateHolders = @()
+$script:gateHolder = Join-Path $PSScriptRoot "host_gate_holder.ps1"
+$script:ninjaProc = $null
 $buildLockName = "kilnfw_host_tests_" + ([System.Text.RegularExpressions.Regex]::Replace($outDir, '[^A-Za-z0-9]+', '_'))
 # vcvarsall runs ONCE (outside any gate slot); the slot is then taken only around each cl invocation (Invoke-KilnGatedCmd).
 Import-KilnVcvarsEnv -Vcvars $vcvars
+$script:ninjaExe = Find-HostNinja
+if ($script:ninjaExe) {
+    $probeWhy = Test-HostNinjaShowIncludes -Dir (Join-Path $outDir "probe")
+    if ($probeWhy) { Write-Host "ninja backend disabled, using the legacy per-exe cl path: $probeWhy"; $script:ninjaExe = $null }
+}
+$script:useNinja = [bool]$script:ninjaExe
 # Build lock FIRST, with no gate slot held while waiting for it.
 # Error / Ctrl-C cleanup (called from the outer finally): never orphan running test processes or their scratch files.
 function Stop-HostRunPool {
+    if ($script:ninjaProc -and -not $script:ninjaProc.HasExited) { & taskkill.exe /T /F /PID $script:ninjaProc.Id *> $null }
     foreach ($r in @($script:runPool)) {
         if (-not $r.Done) { & taskkill.exe /T /F /PID $r.Proc.Id *> $null }
         Remove-Item -LiteralPath $r.OutF, $r.ErrF, $r.InF -Force -ErrorAction SilentlyContinue
@@ -758,8 +775,14 @@ try {
             $script:onlySelected += $Name
             Write-Host "-Only selected: $Name"
         }
+        # Delete first (both paths): a failed or never-launched build must leave NO exe for Test-Path to count.
         if (Test-Path $ExePath) {
             Remove-Item -Force $ExePath
+        }
+        if ($script:useNinja) {
+            # Recorded now, built and run in Invoke-HostNinjaPhase (after every executable and aux harness is known).
+            [void]$script:ninjaItems.Add([PSCustomObject]@{ Name = $Name; Exe = $ExePath; Cmd = $BuildCmd; Aux = $false })
+            return
         }
         if ($script:hostJobs -le 1) {
             Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $BuildCmd
@@ -790,7 +813,125 @@ try {
 
     # Wait for every queued compile in original order, print its captured
     # output grouped, then run it (serially) if it built.
+    # Aux compile-only/informational harnesses: legacy = compile now, then run the -After block (BUILD OK / gate run);
+    # ninja = record, compile with everything else in Invoke-HostNinjaPhase, then run the same -After block.
+    function Invoke-HostAux {
+        param([string]$Exe, [string]$Command, [scriptblock]$After)
+        if ($script:useNinja) {
+            [void]$script:ninjaAux.Add([PSCustomObject]@{ Name = [IO.Path]::GetFileNameWithoutExtension($Exe); Exe = $Exe; Cmd = $Command; Aux = $true; After = $After })
+            return
+        }
+        Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $Command
+        & $After
+    }
+
+    # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
+    # everything else. Heavy gate slots are held only while ninja (the compiler) runs: phase A inside
+    # Invoke-KilnGatedCmd, phase B inside host_build_worker.ps1 (same gate wrapper), never while tests run.
+    $script:ninjaLongPoles = @("sim_witness", "main", "update_http_refusals", "update_fetch", "sim_autotune_ab")
+    # Gate: ninja's -j equals the number of heavy slots held. One holder process per slot (host_gate_holder.ps1);
+    # the first waits for a slot, the others only take slots that are free right now. Released on every path.
+    function Start-HostGateHolders {
+        param([int]$Want, [string]$Tag)
+        $hs = @()
+        for ($i = 0; $i -lt [Math]::Max(1, $Want); $i++) {
+            $ready = Join-Path $outDir ("gate_${Tag}_$i.ready"); $stop = Join-Path $outDir ("gate_${Tag}_$i.stop")
+            Remove-Item -LiteralPath $ready, $stop -Force -ErrorAction SilentlyContinue
+            $wait = if ($i -eq 0) { 0 } else { 2 }
+            $p = Start-Process -FilePath $script:hostPsExe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($script:gateHolder)`"", "-ReadyFile", "`"$ready`"", "-StopFile", "`"$stop`"", "-ParentPid", "$PID", "-WaitSec", "$wait")
+            [void]$p.Handle
+            $hs += [PSCustomObject]@{ Proc = $p; Ready = $ready; Stop = $stop }
+        }
+        $script:gateHolders = $hs
+        $held = 0
+        foreach ($h in $hs) {
+            while (-not (Test-Path -LiteralPath $h.Ready) -and -not $h.Proc.HasExited) { Start-Sleep -Milliseconds 200; Update-HostRunPool }
+            if ((Test-Path -LiteralPath $h.Ready) -and ((Get-Content -LiteralPath $h.Ready -ErrorAction SilentlyContinue) -match 'ok')) { $held++ }
+        }
+        return $held
+    }
+    function Stop-HostGateHolders {
+        foreach ($h in @($script:gateHolders)) { Set-Content -LiteralPath $h.Stop -Value "stop" -ErrorAction SilentlyContinue }
+        foreach ($h in @($script:gateHolders)) {
+            if (-not $h.Proc.WaitForExit(15000)) { & taskkill.exe /T /F /PID $h.Proc.Id *> $null }
+        }
+        $script:gateHolders = @()
+    }
+
+    # One ninja phase. Returns @{ Lines; Exit; Broken; Failed }. Logs and exit status are per phase (stale ones deleted first).
+    function Invoke-HostNinjaRun {
+        param([string]$Target, [string]$Tag, [bool]$Pump)
+        $log = Join-Path $outDir "ninja_$Tag.out.txt"; $logE = Join-Path $outDir "ninja_$Tag.err.txt"
+        Remove-Item -LiteralPath $log, $logE -Force -ErrorAction SilentlyContinue
+        $held = Start-HostGateHolders -Want $script:hostJobs -Tag $Tag
+        $exit = $null
+        try {
+            if ($held -ge 1) {
+                $script:ninjaProc = Start-Process -FilePath $script:ninjaExe -PassThru -WindowStyle Hidden `
+                    -ArgumentList @("-C", "`"$outDir`"", "-j", "$held", "-k", "0", $Target) -RedirectStandardOutput $log -RedirectStandardError $logE
+                [void]$script:ninjaProc.Handle
+                while (-not $script:ninjaProc.HasExited) { Start-Sleep -Milliseconds 200; if ($Pump) { Update-HostRunPool } }
+                $script:ninjaProc.WaitForExit()
+                $exit = $script:ninjaProc.ExitCode
+                $script:ninjaProc = $null
+            }
+        } finally {
+            Stop-HostGateHolders
+        }
+        $lines = @()
+        foreach ($f in @($log, $logE)) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f) } }
+        $failed = @(Get-HostNinjaFailedOutputs -Lines $lines)
+        $broken = ($held -lt 1) -or (Test-HostNinjaPhaseBroken -Lines $lines -ExitCode $exit -FailedOuts $failed)
+        Write-Host "---- ninja ($Tag): -j $held, exit $exit ----"
+        $lines | ForEach-Object { Write-Host $_ }
+        if ($broken) { Write-Host "NINJA PHASE '$Tag' UNTRUSTED (exit $exit, no normal ending or ninja error): every executable of this phase counts as a build failure" }
+        return @{ Lines = $lines; Exit = $exit; Broken = $broken; Failed = $failed }
+    }
+
+    # Ninja build + run. Long poles (slowest runs) are built FIRST and started, so their runs overlap the build of
+    # everything else.
+    $script:ninjaLongPoles = @("sim_witness", "main", "update_http_refusals", "update_fetch", "sim_autotune_ab")
+    function Invoke-HostNinjaPhase {
+        $all = @($script:ninjaItems) + @($script:ninjaAux)
+        $built = New-HostNinjaBuild -OutDir $outDir -Rsp $hostTestsRsp -Items $all -LongPoles $script:ninjaLongPoles
+        $byName = @{}
+        foreach ($b in $built) { if (-not $b.Aux) { $byName[$b.Name] = $b } }
+        $auxBuilt = @($built | Where-Object { $_.Aux })
+        $swA = [System.Diagnostics.Stopwatch]::StartNew()
+        $ra = Invoke-HostNinjaRun -Target "longpoles" -Tag "longpoles" -Pump $false
+        Add-HostTiming -Name "ninja_longpoles" -Kind "build" -Sec $swA.Elapsed.TotalSeconds
+        $failedOuts = @($ra.Failed)
+        $started = @{}
+        $startRun = {
+            param($nm, $phaseBroken)
+            $it = $byName[$nm]
+            if (-not $it -or $started.ContainsKey($nm)) { return }
+            $started[$nm] = $true
+            if ($phaseBroken -or (Test-HostNinjaItemFailed -Item $it -FailedOuts $failedOuts)) { Write-Host "BUILD FAILED: $nm"; $script:buildFailures += $nm; return }
+            Invoke-HostTestRun -Name $nm -ExePath $it.Exe
+        }
+        foreach ($nm in $script:ninjaLongPoles) { & $startRun $nm $ra.Broken }
+        # phase B: everything else, while the long-pole runs keep being serviced
+        $swB = [System.Diagnostics.Stopwatch]::StartNew()
+        $rb = Invoke-HostNinjaRun -Target "everything" -Tag "rest" -Pump $true
+        Add-HostTiming -Name "ninja_rest" -Kind "build" -Sec $swB.Elapsed.TotalSeconds
+        $failedOuts += @($rb.Failed)
+        # aux harnesses: same -After blocks as the legacy path (BUILD OK / gate+fsfc run with SKIP when captures absent)
+        foreach ($a in $auxBuilt) {
+            $src = $script:ninjaAux | Where-Object { $_.Exe -eq $a.Exe } | Select-Object -First 1
+            $global:LASTEXITCODE = if ($rb.Broken -or (Test-HostNinjaItemFailed -Item $a -FailedOuts $failedOuts)) { 1 } else { 0 }
+            if ($global:LASTEXITCODE -ne 0 -and (Test-Path -LiteralPath $a.Exe)) { Remove-Item -Force -LiteralPath $a.Exe }
+            & $src.After
+        }
+        foreach ($it in $script:ninjaItems) { & $startRun $it.Name $rb.Broken }
+    }
+
     function Complete-HostTestQueue {
+        if ($script:useNinja) {
+            if ($script:ninjaFinal) { Invoke-HostNinjaPhase }
+            Wait-HostRunPoolDrained
+            return
+        }
         foreach ($it in @($script:hostQueue)) {
             while (-not $it.Proc) { Start-HostQueueItems; if (-not $it.Proc) { Start-Sleep -Milliseconds 200; Update-HostRunPool } }
             while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems; Update-HostRunPool }
@@ -3369,11 +3510,12 @@ try {
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/firing_compare.c')`" " +
             "`"$(Join-Path $driversDir 'control/iter_tune.c')`""
     if (Test-Path $exeIterTune) { Remove-Item -Force $exeIterTune }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdIterTune
+    Invoke-HostAux -Exe $exeIterTune -Command $cmdIterTune -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeIterTune)) {
         Write-Host "BUILD FAILED: sim_iter_tune (informational only, does not fail this script)"
     } else {
         Write-Host "sim_iter_tune: BUILD OK (data-generating harness, not run automatically -- see file header for usage)"
+    }
     }
 
     $exeWideSweep = Join-Path $outDir "kilnctl_sim_wide_temp_sweep.exe"
@@ -3383,11 +3525,12 @@ try {
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`""
     if (Test-Path $exeWideSweep) { Remove-Item -Force $exeWideSweep }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdWideSweep
+    Invoke-HostAux -Exe $exeWideSweep -Command $cmdWideSweep -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeWideSweep)) {
         Write-Host "BUILD FAILED: sim_wide_temp_sweep (informational only, does not fail this script)"
     } else {
         Write-Host "sim_wide_temp_sweep: BUILD OK (data-generating harness, not run automatically -- see file header for usage)"
+    }
     }
 
     # ---- sim_credibility_gate.exe: ITER_TUNE_REDESIGN.md sec 6.5's
@@ -3426,7 +3569,7 @@ try {
             "/Fo:`"$outDir\\`" /Fe:`"$exeGate`" `"$(Join-Path $testDir 'sim_credibility_gate.c')`" " +
             "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`""
     if (Test-Path $exeGate) { Remove-Item -Force $exeGate }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdGate
+    Invoke-HostAux -Exe $exeGate -Command $cmdGate -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeGate)) {
         Write-Host "BUILD FAILED: sim_credibility_gate (informational only, does not fail this script)"
     } else {
@@ -3443,6 +3586,7 @@ try {
             default { $script:simCredibilityGateLine = "sim_credibility_gate: FAIL (informational only, does not fail this script -- see the per-bar tally above/below and docs/audits/sim_credibility_gate_real_cause_2026-09-10.md)" }
         }
         Write-Host $script:simCredibilityGateLine
+    }
     }
 
     # ---- sim_credibility_gate_closedloop.exe: candidate 3 from
@@ -3476,7 +3620,7 @@ try {
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`""
     if (Test-Path $exeClosedloop) { Remove-Item -Force $exeClosedloop }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdClosedloop
+    Invoke-HostAux -Exe $exeClosedloop -Command $cmdClosedloop -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeClosedloop)) {
         # 2026-09-10: a build failure here used to be purely cosmetic --
         # printed and then discarded, same posture as sim_iter_tune/
@@ -3495,6 +3639,7 @@ try {
         $script:auxBuildFailures += "sim_credibility_gate_closedloop"
     } else {
         Write-Host "sim_credibility_gate_closedloop: BUILD OK (not run automatically -- diagnostic with unresolved gains provenance, see file header; run by hand with the two capture paths as argv)"
+    }
     }
 
     # ---- sim_fuzzy_closedloop.exe: the closed-loop fuzzy-path harness
@@ -3809,7 +3954,7 @@ try {
             "/Fo:`"$outDir\\`" /Fe:`"$exeFsfc`" `"$(Join-Path $testDir 'firing_score_from_capture.c')`" " +
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/firing_compare.c')`""
     if (Test-Path $exeFsfc) { Remove-Item -Force $exeFsfc }
-    Invoke-KilnGatedCmd -Label "kilnfw_host_tests" -Command $cmdFsfc
+    Invoke-HostAux -Exe $exeFsfc -Command $cmdFsfc -After {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeFsfc)) {
         Write-Host "BUILD FAILED: firing_score_from_capture (informational only, does not fail this script)"
     } else {
@@ -3824,6 +3969,7 @@ try {
             default { $script:firingScoreFromCaptureLine = "firing_score_from_capture: ERROR exit $LASTEXITCODE (informational only, does not fail this script)" }
         }
         Write-Host $script:firingScoreFromCaptureLine
+    }
     }
 
     # ---- summary ----------------------------------------------------------
@@ -3993,6 +4139,7 @@ try {
     # 73 -> 74: added test_kiln_io_sx_fake.c (campaign 7).
     # 72 -> 73: added test_uart_bridge_ext_worker.c's own Invoke-HostTestExe
     # (flash-worker save-section reservation, recursive lock, posted slot).
+    $script:ninjaFinal = $true
     Complete-HostTestQueue
     # 74 -> 75: added test_uart_bridge_thermo_gate.c (review 12 Part B)
     # 75 -> 77: test_danger_mode.c (campaign 6) plus one exe an earlier landing did not count (origin/dev built 76 vs expected 75)
