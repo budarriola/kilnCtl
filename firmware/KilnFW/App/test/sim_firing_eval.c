@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "profile_executor_internal.h"
+#include "autotune_boot_pi.h"
 
 // ---- symbols profile_executor*.c / zones_config*.c normally provide ----------------------------------------
 s_exec_state_t s_exec;
@@ -223,6 +224,8 @@ typedef struct {
     float  jump_prev_duty;
     float  qh[8];
     int    qn;
+    boot_pi_t bp;       // E3e: the production bootstrap PI (the DEC variants run through it)
+    bool   use_bp;
 } adapt_t;
 
 static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z)
@@ -238,8 +241,37 @@ static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z)
     a->last_cut_nb = -1000;
     a->kick_on = (c->flags & SFE_AD_KICK) != 0;
     a->first_assign = a->kick_on;
+    a->use_bp = (c->flags & ~(SFE_AD_UNWIND | SFE_AD_RAMP_FF)) == (SFE_AD_TANGENT | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP);
+    if (a->use_bp) {
+        boot_pi_init(&a->bp, a->kp_start);
+        a->ti = a->bp.ti;
+    }
     z->pid_cfg.kp = a->kp;
     z->pid_cfg.ki = a->kp / a->ti;
+}
+
+// The DEC variants: one tick through the production module (autotune_boot_pi.c); the re-seed and statistics stay here.
+// (a->acc_q/u/e/du/n/bad are accumulated by the caller exactly as for the other variants; acc_e and acc_n feed only the statistic.)
+static void adapt_bp_tick(adapt_t *a, zone_runtime_t *z, uint8_t i, float q, bool relay_on, float duty_out, float dt_s,
+                          float ambient_c, float wall_s, sfe_result_t *out)
+{
+    const float kp_before = a->bp.kp;
+    const unsigned r = boot_pi_tick(&a->bp, q, relay_on, duty_out, a->acc_bad, dt_s, ambient_c);
+    if (!(r & BOOT_PI_R_BLOCK)) return;
+    if ((r & BOOT_PI_R_SAT) && (float)(a->acc_e / a->acc_n) < -10.0f) out->adapt_power_limited_ticks += (long)(AD_BLK_S);
+    a->acc_q = a->acc_u = a->acc_e = a->acc_du = 0.0; a->acc_n = 0; a->acc_bad = false;
+    a->k_est = a->bp.k_est;
+    if (!(r & BOOT_PI_R_GAINS)) return;
+    if (a->bp.kp > kp_before && !a->first_up_set) { a->first_up_set = true; out->adapt_kp_first_up_s[i] = wall_s; }
+    a->kp = a->bp.kp;
+    a->ti = a->bp.ti;
+    z->pid_cfg.kp = a->kp;
+    z->pid_cfg.ki = a->kp / a->ti;
+    out->adapt_kp_changes++;
+    a->jump_prev_duty = z->duty;
+    a->jump_pending = true;
+    a->reseeded = true;
+    seed_bumpless_with_ff(z, i, z->duty);
 }
 
 static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, uint8_t i, float wall_s, sfe_result_t *out)
@@ -709,7 +741,8 @@ bool sfe_step(sfe_session_t *S)
                 for (int i = 0; i < NZ; i++) {
                     zone_runtime_t *z = &s_exec.zones[i];
                     if (S->ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
-                        z->pid_state.integral -= S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
+                        z->pid_state.integral -= S->ad[i].use_bp ? boot_pi_unwind(&S->ad[i].bp, S->ph[S->cur_phase].rate_c_per_s, z->pid_cfg.ki)
+                                                                 : S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
                         if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
                     }
                 }
@@ -808,7 +841,7 @@ bool sfe_step(sfe_session_t *S)
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
-                duty = fminf(duty, S->cfg.adapt.cold_cap);
+                duty = S->ad[i].use_bp ? boot_pi_cap_duty(&S->ad[i].bp, duty) : fminf(duty, S->cfg.adapt.cold_cap);
                 if (duty > out->adapt_cold_max_duty) out->adapt_cold_max_duty = duty;
             }
             if (adapt_on && S->ad[i].jump_pending) {
@@ -882,7 +915,8 @@ bool sfe_step(sfe_session_t *S)
                 if (S->locked_prev && !(S->cfg.adapt.flags & SFE_AD_EST_IN_LOCK)) a->acc_bad = true;
                 if (S->cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &S->cfg.adapt, q, dt_s, out);
                 if (a->kick_on) adapt_kick_tick(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
-                if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
+                if (a->use_bp) adapt_bp_tick(a, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], S->duty_out[i], dt_s, ambient_c, wall_s, out);
+                else if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
             }
             firing_score_seg_tick(&S->fseg[i], &S->captured[i], sp, q, S->duty_out[i] >= 0.98f, dt_s);
             S->sp_arr[i] = sp;

@@ -1,0 +1,69 @@
+// E3e (docs/AUTOTUNE_ALL_ZONES_PLAN.md): the production bootstrap PI for an all-zones autotune run that starts without
+// identified gains. Pure per-zone state, no globals, no I/O: the caller (sim_firing_eval.c now, the executor PID tick in
+// E3i later) owns the zone's pid_cfg and applies the gains this module reports.
+//
+// Rules (the SFE_BOOT_ADAPT_DEC variant, exactly as the S3 evaluator measured them):
+//   start    Kp_d = 1/(0.04 span), integral range 10 span (boot_pi_start_kp / boot_pi_range_c), Ti 3600 s
+//   k'       60 s blocks; every 5th block, a slope over the last 5 blocks (a 300 s window) divided by the mean relay
+//            duty gives k' (C/s per unit duty), from blocks until the reading is BOOT_PI_K_DONE_C above ambient.
+//            Blocks that are saturated (mean duty >= 0.98) or flagged locked are never used.
+//   Kp       min(Kp_d, 1/(450 k')), bounded below by Kp_d/30, a single step up at most 1.5x
+//   Ti       3600 min(1, 0.15/k'), floor 600 s
+//   cold cap duty <= 0.17 while no k' exists
+//   unwind   at ramp-to-hold the integral drops by 0.3 r/k' (divided by ki)
+#ifndef AUTOTUNE_BOOT_PI_H
+#define AUTOTUNE_BOOT_PI_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define BOOT_PI_BLOCK_S      60.0f   /* block length */
+#define BOOT_PI_WIN_BLOCKS   5       /* slope window, blocks (a k' estimate every this many blocks) */
+#define BOOT_PI_HORIZON_S    450.0f  /* Kp = 1/(k' * horizon) */
+#define BOOT_PI_KP_FLOOR_DIV 30.0f   /* Kp never below Kp_d / this */
+#define BOOT_PI_UP_STEP      1.5f    /* one Kp step may raise Kp by at most this factor */
+#define BOOT_PI_TI_S         3600.0f /* Ti before k' is known; the ceiling after */
+#define BOOT_PI_TI_REF_K     0.15f   /* Ti = BOOT_PI_TI_S * min(1, this / k') */
+#define BOOT_PI_TI_FLOOR_S   600.0f
+#define BOOT_PI_COLD_CAP     0.17f   /* duty ceiling until k' exists */
+#define BOOT_PI_UNWIND_FRAC  0.3f    /* of r/k' removed from the integral at ramp-to-hold */
+#define BOOT_PI_K_DONE_C     100.0f  /* k' blocks end once the block mean reads this far above ambient */
+#define BOOT_PI_SAT_DUTY     0.98    /* a block whose mean delivered duty is at or above this is saturated */
+#define BOOT_PI_MIN_UBAR     0.004f  /* a window needs at least this mean relay duty */
+
+#define BOOT_PI_RING 6 /* BOOT_PI_WIN_BLOCKS + 1 block means */
+
+/* Return bits of boot_pi_tick(). */
+#define BOOT_PI_R_BLOCK 1u /* a block closed this tick */
+#define BOOT_PI_R_SAT   2u /* ... and it was saturated */
+#define BOOT_PI_R_GAINS 4u /* kp / ti changed: re-seed the PID (bumpless) with the new values */
+
+typedef struct {
+    double   acc_q, acc_u, acc_du;   /* open block: reading, relay state, commanded duty sums */
+    double   o_ruu, o_ru;            /* least-squares sums for k' over the cold blocks */
+    float    m[BOOT_PI_RING];        /* block mean readings, ring */
+    float    u[BOOT_PI_RING];        /* block mean relay duty, ring */
+    float    k_est;                  /* 0 until estimated */
+    float    kp, ti, kp_start;
+    uint32_t nb;                     /* closed blocks */
+    uint16_t acc_n, o_n;
+    uint8_t  bad_mask;               /* ring slot bits: saturated or locked */
+    bool     acc_bad, done;          /* done: k' final, blocks no longer tracked */
+} boot_pi_t;
+
+/* Start gains for a kiln whose hottest allowed temperature is max_temp_c (span = max - 20). */
+float boot_pi_start_kp(float max_temp_c);
+float boot_pi_range_c(float max_temp_c);
+
+void boot_pi_init(boot_pi_t *p, float kp_start); /* p->kp = kp_start, p->ti = BOOT_PI_TI_S */
+
+/* One control tick. q reading, relay_on the applied relay state, duty the commanded duty, bad = a locked tick (taints the
+ * block), dt_s the tick, ambient_c the kiln ambient. Returns BOOT_PI_R_* bits. */
+unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c);
+
+/* The cold cap: the duty to command (duty itself once k' is known). */
+float boot_pi_cap_duty(const boot_pi_t *p, float duty);
+/* Integral to subtract at ramp-to-hold for a ramp of rate_c_per_s (0 when k' is unknown or ki <= 0). */
+float boot_pi_unwind(const boot_pi_t *p, float rate_c_per_s, float ki);
+
+#endif

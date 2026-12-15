@@ -35,7 +35,7 @@ try {
         (Join-Path $driversDir "control\pid.c"), (Join-Path $driversDir "control\heater_output.c"), (Join-Path $driversDir "control\zone_coupling_solve.c"),
         (Join-Path $driversDir "control\profile_executor_feedforward.c"), (Join-Path $driversDir "control\firing_score.c"),
         (Join-Path $driversDir "control\autotune_allzones_ident.c"), (Join-Path $driversDir "control\thermal_guard.c"),
-        (Join-Path $driversDir "control\profile_executor_ramp_assist.c"), (Join-Path $driversDir "control\cone_table.c")
+        (Join-Path $driversDir "control\profile_executor_ramp_assist.c"), (Join-Path $driversDir "control\cone_table.c"), (Join-Path $driversDir "control\autotune_boot_pi.c")
     )
     $srcQuoted = ($src | ForEach-Object { "`"$_`"" }) -join " "
     $includeDirs = @("stubs", "..\..\..\CommonFW\include", "..\drivers", "..\drivers\bridge", "..\drivers\common", "..\drivers\control", "..\drivers\http", "..\drivers\hw",

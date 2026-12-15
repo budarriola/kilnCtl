@@ -1,0 +1,110 @@
+// E3e: production bootstrap PI. See autotune_boot_pi.h. Pure: no globals, no I/O, small frames.
+#include "autotune_boot_pi.h"
+
+#include <math.h>
+#include <string.h>
+
+float boot_pi_start_kp(float max_temp_c)
+{
+    float span = max_temp_c - 20.0f;
+    if (!(span > 1.0f)) span = 1.0f;
+    return 1.0f / (0.04f * span);
+}
+
+float boot_pi_range_c(float max_temp_c)
+{
+    float span = max_temp_c - 20.0f;
+    if (!(span > 1.0f)) span = 1.0f;
+    return 10.0f * span;
+}
+
+void boot_pi_init(boot_pi_t *p, float kp_start)
+{
+    memset(p, 0, sizeof(*p));
+    p->kp_start = kp_start;
+    p->kp = kp_start;
+    p->ti = BOOT_PI_TI_S;
+}
+
+// New gains from k'; true when they differ from the current ones by 5% or more.
+static bool boot_pi_gains(boot_pi_t *p)
+{
+    float target = p->kp_start;
+    if (p->k_est > 0.0f) target = 1.0f / (p->k_est * BOOT_PI_HORIZON_S);
+    if (target > p->kp_start) target = p->kp_start;
+    if (target < p->kp_start / BOOT_PI_KP_FLOOR_DIV) target = p->kp_start / BOOT_PI_KP_FLOOR_DIV;
+    if (target > p->kp * BOOT_PI_UP_STEP) target = p->kp * BOOT_PI_UP_STEP;
+    float ti = BOOT_PI_TI_S;
+    if (p->k_est > 0.0f) {
+        float s = BOOT_PI_TI_REF_K / p->k_est;
+        if (s > 1.0f) s = 1.0f;
+        ti = BOOT_PI_TI_S * s;
+        if (ti < BOOT_PI_TI_FLOOR_S) ti = BOOT_PI_TI_FLOOR_S;
+    }
+    if (fabsf(target / p->kp - 1.0f) < 0.05f && fabsf(ti / p->ti - 1.0f) < 0.05f) return false;
+    p->kp = target;
+    p->ti = ti;
+    return true;
+}
+
+// Close the open block; returns BOOT_PI_R_* bits.
+static unsigned boot_pi_close(boot_pi_t *p, float ambient_c)
+{
+    const uint32_t j = p->nb % BOOT_PI_RING;
+    const bool sat = (p->acc_du / p->acc_n) >= BOOT_PI_SAT_DUTY;
+    unsigned ret = BOOT_PI_R_BLOCK | (sat ? BOOT_PI_R_SAT : 0u);
+    p->m[j] = (float)(p->acc_q / p->acc_n);
+    p->u[j] = (float)(p->acc_u / p->acc_n);
+    if (p->acc_bad || sat) p->bad_mask |= (uint8_t)(1u << j); else p->bad_mask &= (uint8_t)~(1u << j);
+    p->acc_q = p->acc_u = p->acc_du = 0.0;
+    p->acc_n = 0;
+    p->acc_bad = false;
+    p->nb++;
+    if (p->done) return ret;
+
+    if (p->nb > BOOT_PI_WIN_BLOCKS) {
+        const uint32_t jo = (j + 1u) % BOOT_PI_RING; // the block WIN_BLOCKS earlier
+        const float r = (p->m[j] - p->m[jo]) / (BOOT_PI_WIN_BLOCKS * BOOT_PI_BLOCK_S);
+        float ubar = 0.0f;
+        for (uint32_t k = 0; k < BOOT_PI_WIN_BLOCKS; k++) ubar += p->u[(j + BOOT_PI_RING - k) % BOOT_PI_RING];
+        ubar /= (float)BOOT_PI_WIN_BLOCKS;
+        if (p->bad_mask == 0 && ubar > BOOT_PI_MIN_UBAR && p->m[j] - ambient_c < BOOT_PI_K_DONE_C) {
+            p->o_ruu += (double)ubar * ubar;
+            p->o_ru += (double)ubar * r;
+            p->o_n++;
+        }
+    }
+    if ((p->nb % BOOT_PI_WIN_BLOCKS) == 0) {
+        const float k_before = p->k_est;
+        if (p->o_n >= 4 && p->o_ruu > 0.0) {
+            float k = (float)(p->o_ru / p->o_ruu);
+            if (k > 1.0e-4f) p->k_est = k;
+        }
+        if (p->m[j] - ambient_c >= BOOT_PI_K_DONE_C && p->k_est > 0.0f) p->done = true;
+        if (p->k_est != k_before && boot_pi_gains(p)) ret |= BOOT_PI_R_GAINS;
+    }
+    return ret;
+}
+
+unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
+{
+    p->acc_q += q;
+    p->acc_u += relay_on ? 1.0 : 0.0;
+    p->acc_du += duty;
+    p->acc_n++;
+    if (bad) p->acc_bad = true;
+    if ((float)p->acc_n * dt_s >= BOOT_PI_BLOCK_S) return boot_pi_close(p, ambient_c);
+    return 0u;
+}
+
+float boot_pi_cap_duty(const boot_pi_t *p, float duty)
+{
+    if (p->k_est <= 0.0f && duty > BOOT_PI_COLD_CAP) return BOOT_PI_COLD_CAP;
+    return duty;
+}
+
+float boot_pi_unwind(const boot_pi_t *p, float rate_c_per_s, float ki)
+{
+    if (!(p->k_est > 0.0f) || !(ki > 0.0f)) return 0.0f;
+    return BOOT_PI_UNWIND_FRAC * (fabsf(rate_c_per_s) / p->k_est) / ki;
+}

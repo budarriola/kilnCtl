@@ -1958,9 +1958,19 @@ try {
             "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
             "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
-            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`""
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
 
     Invoke-HostTestExe -Name "sim_firing_eval" -ExePath $exeSfe -BuildCmd $cmdSfe
+
+    # ---- test_autotune_boot_pi.c: its own small executable (E3e) ----------
+    # The production bootstrap PI (autotune_boot_pi.c): one unit test per rule. Pure module, no stubs.
+    $exeBpi = Join-Path $outDir "kilnctl_host_tests_autotune_boot_pi.exe"
+    $bpiObjDir = Join-Path $outDir "bpi"
+    New-Item -ItemType Directory -Force -Path $bpiObjDir | Out-Null
+    $cmdBpi = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$bpiObjDir\\`" /Fe:`"$exeBpi`" `"$(Join-Path $testDir 'test_autotune_boot_pi.c')`" " +
+            "`"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
+    Invoke-HostTestExe -Name "autotune_boot_pi" -ExePath $exeBpi -BuildCmd $cmdBpi
 
     # ---- sim_autotune_ab.c: its own separate executable -------------------
     # AUTOTUNE_ALL_ZONES_PLAN.md S4 (sec 7.4): the A/B decision gate. #includes
@@ -1981,7 +1991,7 @@ try {
             "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
             "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
             "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" " +
-            "`"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`""
+            "`"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`""
 
     Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
 
@@ -3860,7 +3870,8 @@ try {
     # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
     # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
     # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
-    $totalExpected = 114
+    # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
+    $totalExpected = 115
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
