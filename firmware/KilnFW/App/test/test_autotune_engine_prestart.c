@@ -1802,10 +1802,15 @@ static void test_element_death_after_proven_aborts_the_run(void)
     // DEATH_DROP_C (5.0C) below its running peak, despite duty still
     // commanded at 1.0 -- exactly what guard 2 would have caught if it were
     // reachable here.
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_stub_ch0_temp_c = peak_c - 8.0f;
-    autotune_engine_tick_locked();
-    xSemaphoreGive(s_at.lock);
+    // E3a: the drop must persist one heater window (1 Hz ticks) before it counts.
+    int death_ticks = (int)((AT_ZR().heater_cfg.window_ms + 999u) / 1000u);
+    for (int i = 0; i < death_ticks; i++) {
+        TEST_CHECK(state_is_running(s_at.state), "the drop has not yet persisted a full window: still running");
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        s_stub_ch0_temp_c = peak_c - 8.0f;
+        autotune_engine_tick_locked();
+        xSemaphoreGive(s_at.lock);
+    }
 
     TEST_CHECK(!state_is_running(s_at.state), "a post-proof drop past the death threshold must abort the run");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "specifically ABORTED, not left running");
@@ -6675,7 +6680,7 @@ static void test_run_to_target_default_uses_75_percent_of_max_temp(void)
     TEST_CHECK(s_at.probe_phase, "must start in PHASE 1 (probe)");
     TEST_CHECK_NEAR(s_at.target_c, 60.0f, 0.01f, "default target must be 75% of max_temp_c (80 -> 60)");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING, "must begin at SETTLING, same as autotune_engine_run()");
-    TEST_CHECK_NEAR(s_at.step_duty, AUTOTUNE_ENGINE_PROBE_DUTY, 1e-4f,
+    TEST_CHECK_NEAR(s_at.step_duty, autotune_probe_duty_for_cfg(&AT_ZR().heater_cfg), 1e-4f,
                     "PHASE 1 must drive the probe duty, not the (not-yet-computed) identify duty");
 }
 
