@@ -15750,6 +15750,10 @@ static void test_e3h_stop_for_handover(void)
                "DONE: accepted, lock kept");
 
     e3h_tick_start();
+    s_exec.state = PROFILE_EXEC_FAULTED; /* every zone tripped per-zone: no global fault source, state alone must refuse */
+    s_exec.global_fault_source = 0;
+    TEST_CHECK(!profile_executor_at_stop_for_handover() && s_exec.state == PROFILE_EXEC_FAULTED,
+               "FAULTED with no global fault source: refused on the state alone");
     s_exec.state = PROFILE_EXEC_FAULTED;
     snprintf(s_exec.fault_reason, sizeof(s_exec.fault_reason), "guard 4 tripped");
     s_exec.global_fault_source = 0x10u;
