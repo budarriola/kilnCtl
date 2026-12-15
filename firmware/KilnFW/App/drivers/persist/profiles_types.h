@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "uart_task_ids.h" /* THERMO_CHANNEL_COUNT (== MAX31856_CHANNEL_COUNT) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -148,6 +150,10 @@ typedef struct {
  * silently drifting from the decision core's own struct. */
 #define PROFILE_MAX_ON_OFF_RULES 8
 
+/* Per-zone trim array length and the "no trim segment" sentinel (profile_t::zone_trim_c/trim_seg). */
+#define PROFILE_TRIM_ZONES THERMO_CHANNEL_COUNT
+#define PROFILE_TRIM_SEG_NONE 0xFFu
+
 typedef struct {
     uint8_t  segment_index;      /* 0-based; must be < the owning profile's segment_count */
     uint8_t  zone_index;         /* must reference a zone typed ZONE_TYPE_ON_OFF */
@@ -191,6 +197,17 @@ typedef struct {
      * existed). */
     uint8_t on_off_rule_count;
     profile_on_off_rule_t on_off_rules[PROFILE_MAX_ON_OFF_RULES];
+    /* Tail-append, PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8).
+     * Per-zone peak trim: a DELTA in C on the shared schedule's setpoint for
+     * that zone, applied only while dwelling in segment trim_seg (the executor
+     * side is WP6a; until then these fields are stored and validated but never
+     * acted on). trim_seg is the profile's peak segment index, or
+     * PROFILE_TRIM_SEG_NONE. Migration default for every pre-existing profile:
+     * all 0 and PROFILE_TRIM_SEG_NONE -- today's behaviour exactly. A profile
+     * whose trims are ALL zero is "no trims" whatever trim_seg holds (a
+     * zero-initialised profile has trim_seg 0). Rules: profile_trims.h. */
+    float zone_trim_c[PROFILE_TRIM_ZONES];
+    uint8_t trim_seg;
 } profile_t;
 
 #ifdef __cplusplus

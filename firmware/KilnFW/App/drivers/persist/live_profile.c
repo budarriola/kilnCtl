@@ -1,6 +1,7 @@
 /* live_profile.c -- see live_profile.h for the design. */
 
 #include "live_profile.h"
+#include "profile_trims.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -355,6 +356,18 @@ bool live_edit_check_window(const profile_t *running, const profile_t *candidate
             r->io_blocking != c->io_blocking || r->io_leave_on_at_end != c->io_leave_on_at_end) {
             if (err) snprintf(err, err_cap, "segment %u's kind cannot change while it is running",
                               segment_index + 1);
+            return true;
+        }
+    }
+    /* WP5a (docs/WITNESS_CONE_PLAN.md sec 4.8): per-zone peak trims may change only while the running profile's
+     * peak segment is running or still to come. Once it is behind us they are frozen like every other finished
+     * segment (the peak segment itself is already frozen above, so the running peak index is stable). */
+    {
+        int peak = profile_peak_segment_index(running);
+        if (peak >= 0 && (int)segment_index > peak &&
+            (memcmp(running->zone_trim_c, candidate->zone_trim_c, sizeof(running->zone_trim_c)) != 0 ||
+             (profile_has_trims(running) && running->trim_seg != candidate->trim_seg))) {
+            if (err) snprintf(err, err_cap, "the peak segment has already run and its zone trims cannot change");
             return true;
         }
     }

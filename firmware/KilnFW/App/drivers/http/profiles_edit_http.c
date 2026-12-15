@@ -18,6 +18,7 @@
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- restore fence */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() -- 409 */
 #include "zones_config_accessors.h"
+#include "profile_trims.h"
 
 /* profiles_http_json_escape() now lives in profiles_http_internal.h (Opus review of
  * 5dd23944, finding 3) -- see that header's doc comment. Needed here
@@ -315,6 +316,35 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, char *err_msg
     return true;
 }
 
+/* WP5a (docs/WITNESS_CONE_PLAN.md sec 4.8): the per-zone peak trim rules. Values (finite, +-25 C, 0.5 C steps)
+ * are data sanity and are checked in EVERY mode. The rules that depend on the CURRENT zone config -- trim_seg is the
+ * peak, the zone is in the mask and drives the run, peak target + trim <= ceiling - 10 C -- are HARD only: a saved
+ * profile is portable between kilns (and a later zone change must not lock it out of saving, Q1), so ADVISORY never
+ * refuses on them; the run-start filter (profile_executor_run.c) drops trims that no longer pass instead. Zero
+ * trims always pass, so a profile without trims validates exactly as before. */
+static bool validate_trims(const profile_t *candidate, profile_validate_mode_t mode, char *err_msg, size_t err_cap)
+{
+    uint8_t bad_zone = 0;
+    profile_trim_verdict_t v;
+    if (mode == PROFILE_VALIDATE_HARD) {
+        profile_trim_zones_t zones;
+        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+            float max_temp_c = 0.0f, min_temp_c = 0.0f;
+            (void)zones_config_get_temp_limits((uint8_t)z, &max_temp_c, &min_temp_c); /* 0 stays 0 = no ceiling here */
+            zones.max_temp_c[z] = max_temp_c;
+            zones.drives[z] = !zone_is_on_off((uint8_t)z) && !zone_is_monitor_only((uint8_t)z);
+        }
+        v = profile_trims_check_full(candidate, &zones, &bad_zone);
+    } else {
+        v = profile_trims_check_values(candidate, &bad_zone);
+    }
+    if (v == PROFILE_TRIM_OK) {
+        return true;
+    }
+    snprintf(err_msg, err_cap, "zone %u trim %s", (unsigned)bad_zone + 1u, profile_trim_verdict_text(v));
+    return false;
+}
+
 /* Appends a JSON string element for warnings[]; returns false (and leaves
  * *o unchanged) if it wouldn't fit, matching every other APPEND-macro
  * handler's "stop rather than overrun" convention. */
@@ -368,6 +398,9 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
         }
     }
     if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
+        return false;
+    }
+    if (!validate_trims(candidate, mode, err_msg, err_cap)) {
         return false;
     }
 

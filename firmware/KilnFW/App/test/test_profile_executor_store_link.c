@@ -197,6 +197,59 @@ static void test_store_to_executor_highest_slot_max_segments(void)
     pex_store_then_run(PROFILES_MAX_COUNT - 1, &p, "last slot");
 }
 
+// WP5a, docs/WITNESS_CONE_PLAN.md sec 11 Q1 (a): trims that validate at start reach the executor; trims that no
+// longer validate (a zone ceiling lowered after the save) are dropped for that firing while the SAVED profile keeps
+// them; zero trims run exactly as before.
+static void test_trims_at_start(void)
+{
+    TEST_SECTION("store -> executor: trims carried when valid, dropped (not blocked) when they no longer validate");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    strncpy(p.name, "TrimStart", PROFILE_NAME_MAX_LEN);
+    p.zone_mask = 0x01;
+    p.segment_count = 3;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 5);
+    p.segments[1] = zone_ramp_seg(1000.0f, 150.0f, 10);
+    p.segments[2] = zone_ramp_seg(300.0f, 90.0f, 0);
+    p.zone_trim_c[0] = 8.5f;
+    p.trim_seg = 1; /* the peak */
+    pex_store_then_run(4, &p, "trimmed");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 8.5f && s_exec.profile.trim_seg == 1,
+               "valid trims reach the executor's profile copy");
+
+    /* Re-run with the zone ceiling lowered AFTER the save: 1000 + 8.5 > 1005 - 10. The profile still starts. */
+    char err[160] = {0};
+    warm_start_test_setup(&p, 50.0f); /* resets the zone stubs: set the lowered ceiling after it */
+    g_stub_max_temp_c[0] = 1005.0f;
+    TEST_CHECK(profile_executor_run(4, err, sizeof(err)), "a start whose trims no longer validate is NOT refused");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "the executor copy runs with zero trims and trim_seg NONE");
+    TEST_CHECK(s_exec.profile.segments[1].target_c == 1000.0f && s_exec.profile.segment_count == 3,
+               "the schedule itself is untouched");
+    profile_executor_halt();
+    profile_t stored;
+    TEST_CHECK(profiles_http_get(4, &stored) && stored.zone_trim_c[0] == 8.5f && stored.trim_seg == 1,
+               "the saved profile is unchanged");
+
+    /* A monitor-only zone drops them too. */
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_max_temp_c[0] = 1300.0f;
+    g_stub_zone_monitor_only[0] = true;
+    bool ran = profile_executor_run(4, err, sizeof(err));
+    g_stub_zone_monitor_only[0] = false;
+    if (ran) {
+        TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f, "a trim on a zone that no longer drives the run is dropped");
+        profile_executor_halt();
+    }
+
+    /* Zero trims: the executor copy is identical to the stored one. */
+    p.zone_trim_c[0] = 0.0f;
+    p.trim_seg = PROFILE_TRIM_SEG_NONE;
+    pex_store_then_run(5, &p, "zero trims");
+    TEST_CHECK(s_exec.profile.zone_trim_c[0] == 0.0f && s_exec.profile.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "zero trims stay zero");
+}
+
 int main(void)
 {
     g_stub_thermo_count = 1; /* zone 0 configured so the real save accepts zone_mask 0x01 */
@@ -219,6 +272,7 @@ int main(void)
     }
     test_store_to_executor_multi_segment_profile();
     test_store_to_executor_highest_slot_max_segments();
+    test_trims_at_start();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
         printf("%d FAILURE(S)\n", g_test_failures);

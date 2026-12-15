@@ -489,6 +489,46 @@ static void test_window_refuses_running_segment_deletion(void)
     TEST_CHECK(refused, "the running segment itself cannot be deleted");
 }
 
+static void test_window_trims_follow_the_peak(void)
+{
+    TEST_SECTION("live_edit_check_window -- WP5a: zone trims change only while the peak segment is running or still to come");
+    profile_t running = make_test_profile(); /* peak = segment 2 (900 C) */
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    profile_t candidate = running;
+    candidate.zone_trim_c[0] = 5.0f;
+    candidate.trim_seg = 2;
+    char err[128];
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 0, err, sizeof(err)), "trims may be set before the peak runs");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 1, err, sizeof(err)), "trims may be set on the segment before the peak");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trims may be set while the peak itself runs");
+
+    /* peak in the middle: 100 / 900 / 300, running segment 2 is AFTER the peak */
+    running = make_test_profile();
+    running.segments[1].target_c = 900.0f;
+    running.segments[2].target_c = 300.0f;
+    running.trim_seg = PROFILE_TRIM_SEG_NONE;
+    candidate = running;
+    candidate.zone_trim_c[0] = 5.0f;
+    candidate.trim_seg = 1;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)) && strstr(err, "zone trims") != NULL,
+              "a trim change after the peak finished is refused");
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 1, err, sizeof(err)), "...but allowed while the peak runs");
+
+    /* unchanged trims after the peak are fine, with and without trims */
+    candidate = running;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "no trim change after the peak: allowed");
+    running.zone_trim_c[0] = 5.0f;
+    running.trim_seg = 1;
+    candidate = running;
+    candidate.segments[2].dwell_min = 7;
+    TEST_CHECK(!live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trims carried unchanged past the peak: allowed");
+    candidate.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "trim_seg moved after the peak finished: refused");
+    candidate = running;
+    candidate.zone_trim_c[0] = 0.0f;
+    TEST_CHECK(live_edit_check_window(&running, &candidate, 2, err, sizeof(err)), "clearing trims after the peak finished: refused");
+}
+
 static void test_window_refuses_zone_mask_change(void)
 {
     TEST_SECTION("live_edit_check_window -- zone_mask can never change while running");
@@ -1102,6 +1142,7 @@ int main(void)
     test_window_allows_future_segment_deletion();
     test_window_refuses_running_segment_deletion();
     test_window_refuses_zone_mask_change();
+    test_window_trims_follow_the_peak();
     test_pickup_ok_when_window_and_validate_both_pass();
     test_dwell_target_changed_clears_dwell();
     test_pickup_refuses_on_window_violation_before_validating();

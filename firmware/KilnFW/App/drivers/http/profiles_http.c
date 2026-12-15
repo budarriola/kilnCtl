@@ -32,6 +32,7 @@
 #include "live_profile.h" /* live_edit_name_collides() -- profiles_http_save() dup-name refusal */
 #include "persist_scratch.h"
 #include "profile_feasibility.h"
+#include "profile_trims.h"
 #include "profiles_builtin.h"
 #include "profiles_favorites.h" /* profiles_favorites_set() -- see profiles_http_delete()'s doc
                                   * comment; profiles_edit_http.c's web delete handler already
@@ -195,6 +196,10 @@ NVS_KEY_LEN_CHECK(PROFILES_NVS_PARTITION);
  * v3 gets its own migration case (convert_profile_v3()) rather than being
  * folded into convert_profile_v2()'s path.
  *
+ * 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8, WP5a): profile_t grew a trailing zone_trim_c[]/trim_seg pair; segment and
+ * rule shapes are unchanged, so convert_profile_v4() copies them by value and defaults the tail to all-zero trims with
+ * trim_seg PROFILE_TRIM_SEG_NONE (today's behaviour exactly). profile_t_v4/profile_persisted_v4_t freeze the old shape.
+ *
  * 2 -> 3 (this pass, TODO relay/IO segments -- see profiles_http.h's
  * profile_seg_kind_t doc comment for the owner's request that drove this):
  * profile_segment_t itself grew four uint8_t fields (seg_kind/io_target/
@@ -216,7 +221,7 @@ NVS_KEY_LEN_CHECK(PROFILES_NVS_PARTITION);
  * every segment field-by-field for exactly this reason -- a struct
  * assignment or memcpy across the shape change is never safe again from this
  * version forward. */
-#define PROFILE_VERSION 4
+#define PROFILE_VERSION 5
 
 /* PROFILES_MAX_COUNT / PROFILE_NAME_MAX_LEN / PROFILE_MAX_SEGMENTS and the
  * profile_t/profile_segment_t layout now live in profiles_http.h --
@@ -470,6 +475,32 @@ _Static_assert(sizeof(profile_persisted_v3_t) == 268,
 _Static_assert(offsetof(profile_persisted_v3_t, profile) == 4, "profile_t_v3 must start right after the padded version byte");
 _Static_assert(offsetof(profile_persisted_v3_t, crc32) == 264, "crc32 must sit at the true tail of profile_persisted_v3_t");
 
+/* EXACT snapshot of profile_t as it was BEFORE PROFILE_VERSION 4 -> 5 (docs/WITNESS_CONE_PLAN.md sec 4.8, WP5a)
+ * appended zone_trim_c[]/trim_seg: the on/off-rule shape, no trims. Same discipline as profile_t_v3 above: never
+ * grown or reused, frozen the moment PROFILE_VERSION moved past it. Every v4 blob on a real board is exactly this
+ * shape. Field-for-field copy of the pre-v5 profile_t. */
+typedef struct {
+    char name[PROFILE_NAME_MAX_LEN + 1];
+    uint8_t zone_mask;
+    uint8_t segment_count;
+    profile_segment_t segments[PROFILE_MAX_SEGMENTS];
+    uint8_t on_off_rule_count;
+    profile_on_off_rule_t on_off_rules[PROFILE_MAX_ON_OFF_RULES];
+} profile_t_v4;
+
+typedef struct {
+    uint8_t version;
+    profile_t_v4 profile;
+    uint32_t crc32;
+} profile_persisted_v4_t; /* v4: crc32 tail, on/off rules, NO trims */
+
+_Static_assert(sizeof(profile_t_v4) == 424, "profile_t_v4 must stay exactly the pre-trims profile_t shape");
+_Static_assert(sizeof(profile_persisted_v4_t) == 432,
+               "profile_persisted_v4_t must stay exactly the v4 on-flash wrapper shape");
+_Static_assert(offsetof(profile_persisted_v4_t, profile) == 4, "profile_t_v4 must start right after the padded version byte");
+_Static_assert(offsetof(profile_persisted_v4_t, crc32) == 428, "crc32 must sit at the true tail of profile_persisted_v4_t");
+_Static_assert(PROFILE_TRIM_ZONES == MAX31856_CHANNEL_COUNT, "one trim per thermocouple zone");
+
 /* Per-version expected blob length, checked in decode_profile_blob() BEFORE a
  * single byte is copied out of a stored blob or interpreted as any field --
  * same discipline as zones_http.c's expected_len_for_version(). A stored blob
@@ -494,6 +525,7 @@ static size_t expected_len_for_version(uint8_t version)
     case 1: return sizeof(profile_persisted_v1_t);
     case 2: return sizeof(profile_persisted_v2_t);
     case 3: return sizeof(profile_persisted_v3_t);
+    case 4: return sizeof(profile_persisted_v4_t);
     case PROFILE_VERSION: return sizeof(profile_persisted_t);
     default: return 0;
     }
@@ -543,6 +575,29 @@ static void convert_profile_v3(const profile_persisted_v3_t *src, profile_t *out
         out->segments[i] = src->profile.segments[i];
     }
     out->on_off_rule_count = 0; /* migration default -- see profiles_types.h */
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
+}
+
+/* v4 -> current: the segment and on/off-rule shapes are IDENTICAL (only the tail grew), so they copy by value.
+ * Migration default for the new tail (profiles_types.h): every trim 0 and trim_seg PROFILE_TRIM_SEG_NONE --
+ * a v4 profile never had a trim, so this reproduces its old behaviour exactly. */
+static void convert_profile_v4(const profile_persisted_v4_t *src, profile_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    strncpy(out->name, src->profile.name, sizeof(out->name) - 1);
+    out->zone_mask = src->profile.zone_mask;
+    out->segment_count = src->profile.segment_count;
+    for (uint8_t i = 0; i < src->profile.segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
+        out->segments[i] = src->profile.segments[i];
+    }
+    out->on_off_rule_count = src->profile.on_off_rule_count;
+    for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        out->on_off_rules[i] = src->profile.on_off_rules[i];
+    }
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        out->zone_trim_c[z] = 0.0f;
+    }
+    out->trim_seg = PROFILE_TRIM_SEG_NONE;
 }
 
 static void convert_profile_v1(const profile_persisted_v1_t *src, profile_t *out)
@@ -552,6 +607,7 @@ static void convert_profile_v1(const profile_persisted_v1_t *src, profile_t *out
     out->zone_mask = src->profile.zone_mask;
     out->segment_count = src->profile.segment_count;
     convert_profile_v2_segments(src->profile.segments, src->profile.segment_count, out);
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
 }
 
 /* Same shape conversion as convert_profile_v1() above -- v1 and v2 share the
@@ -569,6 +625,7 @@ static void convert_profile_v2(const profile_persisted_v2_t *src, profile_t *out
     out->zone_mask = src->profile.zone_mask;
     out->segment_count = src->profile.segment_count;
     convert_profile_v2_segments(src->profile.segments, src->profile.segment_count, out);
+    out->trim_seg = PROFILE_TRIM_SEG_NONE; /* v5 migration default (zone_trim_c[] already 0 by the memset) */
 }
 
 /* esp_crc32_le() over `p` with crc32 zeroed -- the one place this file
@@ -674,6 +731,22 @@ profile_decode_result_t profile_decode_blob(const void *blob, size_t len, profil
             return PROFILE_DECODE_CORRUPT;
         }
         *out = loaded.profile;
+        return PROFILE_DECODE_OK;
+    }
+
+    if (version == 4) {
+        /* Current segment and rule shapes, crc32 tail, no trims yet -- same CRC gate as every other version. */
+        profile_persisted_v4_t loaded_v4;
+        memcpy(&loaded_v4, blob, sizeof(loaded_v4));
+        uint32_t stored_crc = loaded_v4.crc32;
+        profile_persisted_v4_t tmp = loaded_v4;
+        tmp.crc32 = 0;
+        uint32_t computed_crc = esp_crc32_le(0, (const uint8_t *)&tmp, sizeof(tmp));
+        if (computed_crc != stored_crc) {
+            *reason = "CRC mismatch -- treating as corrupt";
+            return PROFILE_DECODE_CORRUPT;
+        }
+        convert_profile_v4(&loaded_v4, out);
         return PROFILE_DECODE_OK;
     }
 

@@ -26,6 +26,7 @@
 #include "ota_state.h"
 #include "profiles_builtin.h" /* PROFILE_BUILTIN_ID_BASE -- HP-02 refusal exempts builtins */
 #include "profile_rule_target.h" /* spare-relay WP-3: aux rule targets 8..11 */
+#include "profile_trims.h"
 #include "profiles_store.h"
 #include "readiness_gate.h"
 #include "relay_authority.h"
@@ -579,6 +580,29 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 }
                 return false;
             }
+        }
+    }
+
+    /* WP5a, docs/WITNESS_CONE_PLAN.md sec 11 Q1 (a): per-zone peak trims that no longer validate against the CURRENT
+     * zone config (a ceiling lowered, a zone made monitor-only, ...) are NOT applied for this firing -- the executor's
+     * copy runs with zero trims and the schedule is the plain, valid one. The saved profile is untouched, so nothing
+     * is ever blocked; callers that want to name the dropped trims re-run profile_trims_check_full() on the stored
+     * profile (the same pure rule). Zero trims skip all of this: bit-identical to a profile without the field. */
+    if (profile_has_trims(&p)) {
+        profile_trim_zones_t tz;
+        for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+            float zmax = 0.0f, zmin = 0.0f;
+            (void)zones_config_get_temp_limits((uint8_t)z, &zmax, &zmin); /* return ignored, as the ceiling loop above: 0 = no ceiling */
+            tz.max_temp_c[z] = zmax;
+            tz.drives[z] = profile_executor_zone_drives_run((uint8_t)z);
+        }
+        uint8_t bad_zone = 0;
+        profile_trim_verdict_t tv = profile_trims_check_full(&p, &tz, &bad_zone);
+        if (tv != PROFILE_TRIM_OK) {
+            ESP_LOGW(PE_TAG, "profile %u: zone %u trim %s -- trims not applied for this firing", (unsigned)profile_id,
+                     (unsigned)bad_zone + 1u, profile_trim_verdict_text(tv));
+            memset(p.zone_trim_c, 0, sizeof(p.zone_trim_c));
+            p.trim_seg = PROFILE_TRIM_SEG_NONE;
         }
     }
 

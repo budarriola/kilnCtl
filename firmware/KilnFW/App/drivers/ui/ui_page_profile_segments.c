@@ -2,6 +2,8 @@
 
 #include <stdio.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_prof */
+
 #include "profile_feasibility.h"
 #include "profiles_builtin.h"
 #include "profiles_http.h"
@@ -30,7 +32,7 @@
 #define ROW_HEIGHT_PX 48
 #define SEGMENTS_LIST_HEIGHT_PX (ROW_HEIGHT_PX * ROWS_PER_PAGE + (UI_THEME_PADDING_PX / 2) * (ROWS_PER_PAGE - 1))
 
-static profile_t s_prof;
+static EXT_RAM_BSS_ATTR profile_t s_prof; /* PSRAM: profile_t grew (WP5a trims), no internal-RAM growth */
 static bool s_prof_valid;
 static profile_seg_verdict_t s_seg_verdict[PROFILE_MAX_SEGMENTS];
 static uint8_t s_page_count;

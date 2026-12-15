@@ -189,7 +189,7 @@ static const char *import_board_name_at(void *ctx_v, uint8_t id)
      * comment it replaces already said as much ("single-threaded import
      * path; no reentrancy"), which remains the correct and necessary
      * reasoning. */
-    static profile_t scratch;
+    static EXT_RAM_BSS_ATTR profile_t scratch; /* PSRAM: profile_t grew (WP5a trims), no internal-RAM growth */
     if (!profiles_http_get(id, &scratch)) { return NULL; }
     return scratch.name;
 }

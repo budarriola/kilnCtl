@@ -520,6 +520,18 @@ bool zones_config_get_zone_type(uint8_t zone_index, zone_type_t *out_type)
     return zone_index < 8;
 }
 
+// WP5a: validate_trims() (profiles_edit_http.c) asks whether a zone drives the run. on/off follows the zone-type
+// stub above; monitor-only is its own controllable flag (default false, every pre-existing test unchanged).
+static bool g_stub_zone_monitor_only[8];
+bool zone_is_on_off(uint8_t zone_index)
+{
+    return zone_index < 8 && g_stub_zone_type[zone_index] == ZONE_TYPE_ON_OFF;
+}
+bool zone_is_monitor_only(uint8_t zone_index)
+{
+    return zone_index < 8 && g_stub_zone_monitor_only[zone_index];
+}
+
 // zones_config_get_thermo_mask(): default every zone HAS a thermocouple (0x01) so existing tests are unchanged;
 // the TC-less-zone tests clear g_stub_thermo_mask[N].
 static uint8_t g_stub_thermo_mask[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
@@ -795,6 +807,7 @@ static profile_t make_stored_profile(void)
     p.segments[2].target_c = 1220.0f;
     p.segments[2].ramp_c_per_hr = 60.0f;
     p.segments[2].dwell_min = 20;
+    p.trim_seg = PROFILE_TRIM_SEG_NONE; /* what every migrated profile carries */
     return p;
 }
 
@@ -853,6 +866,11 @@ static void assert_profiles_equal(const profile_t *a, const profile_t *b, const 
         snprintf(msg, sizeof(msg), "%s: segment %u dwell_min preserved", ctx, i);
         TEST_CHECK(a->segments[i].dwell_min == b->segments[i].dwell_min, msg);
     }
+    // WP5a: every caller also proves the v5 trim tail round-trips (bit for bit; migrated profiles carry zeros/NONE).
+    snprintf(msg, sizeof(msg), "%s: zone_trim_c preserved", ctx);
+    TEST_CHECK(memcmp(a->zone_trim_c, b->zone_trim_c, sizeof(a->zone_trim_c)) == 0, msg);
+    snprintf(msg, sizeof(msg), "%s: trim_seg preserved", ctx);
+    TEST_CHECK(a->trim_seg == b->trim_seg, msg);
     // docs/ON_OFF_ZONE.md plan step 5 -- every existing caller of this
     // helper now also proves the on/off rule tail round-trips (or, for a
     // profile that never had any, stays at 0 -- this is what makes every
@@ -4032,6 +4050,235 @@ static void test_v3_blob_migrates_with_no_rules(void)
 }
 
 // ---------------------------------------------------------------------------
+// WP5a (docs/WITNESS_CONE_PLAN.md sec 9.2 "profile v5") -- PROFILE_VERSION 4 -> 5.
+// A real v4 blob (on/off rules, no trims) migrates with every trim 0 and trim_seg PROFILE_TRIM_SEG_NONE, and its
+// segments/rules survive field for field.
+// ---------------------------------------------------------------------------
+static profile_t_v4 to_v4(const profile_t *src)
+{
+    profile_t_v4 v4;
+    memset(&v4, 0, sizeof(v4));
+    strncpy(v4.name, src->name, sizeof(v4.name) - 1);
+    v4.zone_mask = src->zone_mask;
+    v4.segment_count = src->segment_count;
+    for (uint8_t i = 0; i < src->segment_count && i < PROFILE_MAX_SEGMENTS; i++) {
+        v4.segments[i] = src->segments[i];
+    }
+    v4.on_off_rule_count = src->on_off_rule_count;
+    for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
+        v4.on_off_rules[i] = src->on_off_rules[i];
+    }
+    return v4;
+}
+
+static void test_v4_blob_migrates_with_zero_trims(void)
+{
+    TEST_SECTION("nvs_load_all_from -- v4->v5: a real v4 blob migrates with zero trims and trim_seg NONE");
+
+    nvs_stub_reset();
+    profile_t src = make_stored_profile();
+    src.on_off_rule_count = 1;
+    src.on_off_rules[0].segment_index = 1;
+    src.on_off_rules[0].zone_index = 2;
+    src.on_off_rules[0].enable = 1;
+    src.on_off_rules[0].temp_threshold_c = 650.0f;
+    src.trim_seg = PROFILE_TRIM_SEG_NONE; /* what a migrated profile must equal */
+
+    profile_persisted_v4_t v4;
+    memset(&v4, 0, sizeof(v4));
+    v4.version = 4;
+    v4.profile = to_v4(&src);
+    v4.crc32 = esp_crc32_le(0, (const uint8_t *)&v4, sizeof(v4)); /* crc32 field is still 0 here */
+    stage_profile_blob(0, &v4, sizeof(v4));
+    stage_bitmap(0x01);
+
+    profiles_state_t out;
+    bool any_found = false;
+    esp_err_t err = nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found);
+
+    TEST_CHECK(err == ESP_OK, "no NVS error");
+    TEST_CHECK(profiles_slot_bitmap_test(&out.used_bitmap, 0), "a v4 blob must migrate to a used slot, not be dropped");
+    assert_profiles_equal(&out.profiles[0], &src, "v4->v5 migration");
+    for (unsigned z = 0; z < PROFILE_TRIM_ZONES; z++) {
+        TEST_CHECK(out.profiles[0].zone_trim_c[z] == 0.0f, "migration default: every trim is exactly 0");
+    }
+    TEST_CHECK(out.profiles[0].trim_seg == PROFILE_TRIM_SEG_NONE, "migration default: trim_seg is NONE (0xFF)");
+    TEST_CHECK(!profile_has_trims(&out.profiles[0]), "a migrated profile has no trims");
+
+    // A v4 blob with a corrupted CRC is still refused (same gate as every other version).
+    nvs_stub_reset();
+    v4.crc32 ^= 1u;
+    stage_profile_blob(0, &v4, sizeof(v4));
+    stage_bitmap(0x01);
+    memset(&out, 0, sizeof(out));
+    any_found = false;
+    (void)nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found);
+    TEST_CHECK(!profiles_slot_bitmap_test(&out.used_bitmap, 0), "a v4 blob with a bad CRC is not loaded");
+}
+
+// v1/v2/v3 blobs also land on the v5 defaults (their converters memset the profile; trim_seg must still be NONE).
+static void test_old_versions_migrate_with_trim_none(void)
+{
+    TEST_SECTION("profile_decode_blob -- v3 blob lands on trim_seg NONE and zero trims");
+    profile_t src = make_stored_profile();
+    profile_persisted_v3_t v3;
+    memset(&v3, 0, sizeof(v3));
+    v3.version = 3;
+    v3.profile = to_v3(&src);
+    v3.crc32 = esp_crc32_le(0, (const uint8_t *)&v3, sizeof(v3));
+    profile_t out;
+    TEST_CHECK(profile_decode_blob(&v3, sizeof(v3), &out, NULL) == PROFILE_DECODE_OK, "v3 decodes");
+    TEST_CHECK(out.trim_seg == PROFILE_TRIM_SEG_NONE && !profile_has_trims(&out), "v3: trim_seg NONE, zero trims");
+}
+
+// The captured-shape v4 fixture (cfg_blobs/profiles_v4.bin, see its .md): a byte image of the frozen v4 layout migrates.
+static void test_v4_fixture_migrates(void)
+{
+    TEST_SECTION("profile_decode_blob -- cfg_blobs/profiles_v4.bin (byte-exact v4 image) migrates to v5 with zero trims");
+    char *path = test_resolve_from_here(__FILE__, "cfg_blobs/profiles_v4.bin");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    free(path);
+    TEST_CHECK(f != NULL, "v4 fixture opens");
+    if (!f) return;
+    uint8_t buf[sizeof(profile_persisted_v4_t) + 1];
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    TEST_CHECK(n == sizeof(profile_persisted_v4_t) && buf[0] == 4, "fixture is exactly one v4 record");
+    profile_t out;
+    TEST_CHECK(profile_decode_blob(buf, n, &out, NULL) == PROFILE_DECODE_OK, "the v4 image decodes (CRC ok)");
+    TEST_CHECK(strcmp(out.name, "ConeSix4") == 0 && out.zone_mask == 0x05 && out.segment_count == 3, "header fields carried");
+    TEST_CHECK(out.segments[1].target_c == 1000.0f && out.segments[1].ramp_c_per_hr == 150.0f &&
+                   out.segments[2].target_c == 1220.0f && out.segments[2].dwell_min == 20,
+               "segments carried field for field");
+    TEST_CHECK(out.on_off_rule_count == 1 && out.on_off_rules[0].segment_index == 1 && out.on_off_rules[0].zone_index == 2 &&
+                   out.on_off_rules[0].temp_threshold_c == 650.0f && out.on_off_rules[0].time_start_s == 5,
+               "the on/off rule is carried");
+    TEST_CHECK(!profile_has_trims(&out) && out.trim_seg == PROFILE_TRIM_SEG_NONE, "zero trims, trim_seg NONE");
+}
+
+// NVS blob and cfg file codecs carry the trims bit for bit (profile_encode_current_blob / profile_decode_blob /
+// profiles_http_save -> cfg file -> nvs_load_all_from).
+static void test_trims_round_trip_codecs(void)
+{
+    TEST_SECTION("profile v5 -- trims round-trip bit for bit through the blob codec, the cfg file and the NVS load");
+
+    nvs_stub_reset();
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    g_stub_zone_max_temp_c[0] = 1300.0f;
+    g_stub_zone_max_temp_c[2] = 1300.0f;
+    profile_t p = make_stored_profile(); /* peak = segment 2, zones 0 and 2 */
+    p.zone_trim_c[0] = 6.5f;
+    p.zone_trim_c[2] = -12.0f;
+    p.trim_seg = 2;
+
+    uint8_t blob[PROFILE_BLOB_MAX_SIZE];
+    size_t n = profile_encode_current_blob(&p, blob, sizeof(blob));
+    TEST_CHECK(n == sizeof(profile_persisted_t) && blob[0] == 5, "current blob is a v5 wrapper");
+    profile_t dec;
+    TEST_CHECK(profile_decode_blob(blob, n, &dec, NULL) == PROFILE_DECODE_OK, "v5 blob decodes");
+    assert_profiles_equal(&dec, &p, "blob codec");
+    blob[offsetof(profile_persisted_t, profile) + offsetof(profile_t, zone_trim_c)] ^= 0x40; /* flip one trim bit */
+    TEST_CHECK(profile_decode_blob(blob, n, &dec, NULL) == PROFILE_DECODE_CORRUPT, "a flipped trim bit fails the CRC");
+
+    uint8_t out_id = 0, warn_count = 0;
+    char err_msg[160] = "";
+    bool ok = profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn_count, err_msg, sizeof(err_msg));
+    TEST_CHECK(ok, err_msg[0] ? err_msg : "save with valid trims must succeed");
+    profile_t file_p;
+    TEST_CHECK(pcfg_file_profile(out_id, &file_p), "the cfg file exists");
+    assert_profiles_equal(&file_p, &p, "cfg file codec");
+    profiles_state_t out;
+    bool any_found = false;
+    TEST_CHECK(nvs_load_all_from(PROFILES_NVS_PARTITION, &out, &any_found) == ESP_OK, "load ok");
+    assert_profiles_equal(&out.profiles[out_id], &p, "NVS/cfg load");
+}
+
+// HARD validation of trims (sec 9.2 "profile v5"); ADVISORY only checks the values.
+static profile_t trim_candidate(void)
+{
+    profile_t p = make_stored_profile(); /* peak 1220 at segment 2, zones 0 and 2 */
+    memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+    memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+    for (int z = 0; z < 3; z++) {
+        g_stub_zone_max_temp_c[z] = 1300.0f;
+        g_stub_zone_max_ramp_c_per_hr[z] = 1000.0f;
+    }
+    p.trim_seg = 2;
+    return p;
+}
+
+static bool trim_hard(const profile_t *p, char *err, size_t cap)
+{
+    char warn[128];
+    err[0] = '\0';
+    return profiles_validate_candidate(p, PROFILE_VALIDATE_HARD, warn, sizeof(warn), err, cap);
+}
+
+static void test_validate_trims(void)
+{
+    TEST_SECTION("profiles_validate_candidate -- trims: HARD rules, zero trims pass, ADVISORY checks values only");
+    char err[160], warn[128];
+    profile_t p = trim_candidate();
+
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "no trims, trim_seg 0xFF/2: valid");
+    p.trim_seg = 0;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "zero trims with a zero-initialised trim_seg are valid (no trims)");
+    p.trim_seg = 2;
+
+    p.zone_trim_c[0] = 6.5f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "a +6.5 C trim on the peak segment, zone 0, is valid");
+    p.zone_trim_c[2] = -25.0f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "-25 C (the bound) is valid");
+
+    p.zone_trim_c[2] = -25.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "zone 3 trim") != NULL, "|trim| over 25 C is refused, naming the zone");
+    p.zone_trim_c[2] = 0.0f;
+    p.zone_trim_c[0] = 6.25f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim off the 0.5 C grid is refused");
+    p.zone_trim_c[0] = NAN;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a NaN trim is refused");
+    TEST_CHECK(!profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY refuses a NaN trim too (data sanity)");
+
+    p.zone_trim_c[0] = 5.0f;
+    p.trim_seg = 1; /* not the peak */
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "peak segment") != NULL, "trim_seg on a non-peak segment is refused");
+    p.trim_seg = PROFILE_TRIM_SEG_NONE;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "trims with trim_seg NONE are refused");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY accepts a non-peak trim_seg (a later zone/peak change must never lock a save, Q1)");
+    p.trim_seg = 2;
+
+    // zone 1 is not in zone_mask 0x05
+    p.zone_trim_c[0] = 0.0f;
+    p.zone_trim_c[1] = 4.0f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on a zone outside zone_mask is refused");
+    p.zone_trim_c[1] = 0.0f;
+
+    // monitor-only and on/off zones never take a trim
+    p.zone_trim_c[2] = 4.0f;
+    g_stub_zone_monitor_only[2] = true;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on a monitor-only zone is refused");
+    g_stub_zone_monitor_only[2] = false;
+    g_stub_zone_type[2] = ZONE_TYPE_ON_OFF;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)), "a trim on an on/off zone is refused");
+    g_stub_zone_type[2] = ZONE_TYPE_HEATER;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "...and valid again on a heater zone");
+
+    // ceiling less 10 C: peak 1220 + trim <= max - 10
+    p.zone_trim_c[2] = 10.0f;
+    g_stub_zone_max_temp_c[2] = 1240.0f;
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "target + trim exactly at ceiling - 10 is valid");
+    p.zone_trim_c[2] = 10.5f;
+    TEST_CHECK(!trim_hard(&p, err, sizeof(err)) && strstr(err, "ceiling") != NULL, "target + trim above ceiling - 10 is refused");
+    TEST_CHECK(profiles_validate_candidate(&p, PROFILE_VALIDATE_ADVISORY, warn, sizeof(warn), err, sizeof(err)),
+               "ADVISORY (save) does not enforce the ceiling rule: profiles are portable");
+    p.zone_trim_c[2] = 0.0f;
+    g_stub_zone_max_temp_c[2] = 1225.0f; /* peak already within 10 C of the ceiling: zero trims must still pass */
+    TEST_CHECK(trim_hard(&p, err, sizeof(err)), "zero trims never trip the ceiling margin");
+}
+
+// ---------------------------------------------------------------------------
 // Test 4d -- on/off rule storage round-trips through the REAL production
 // save/load path (profiles_http_save() -> nvs_save_slot() ->
 // nvs_load_all_from(), the same NVS path plan step 5's task names). Zone 2
@@ -6666,6 +6913,11 @@ void run_test_profiles_http(void)
     test_bad_crc_rejected();
     test_v2_blob_migrates_distinct_multi_segment_values();
     test_v3_blob_migrates_with_no_rules();
+    test_v4_blob_migrates_with_zero_trims();
+    test_old_versions_migrate_with_trim_none();
+    test_v4_fixture_migrates();
+    test_trims_round_trip_codecs();
+    test_validate_trims();
     test_on_off_rule_round_trip_through_real_save_and_load();
     test_validate_on_off_rules_rejects_bad_segment_index();
     test_validate_on_off_rules_rejects_heater_zone();

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h" /* EXT_RAM_BSS_ATTR -- s_draft */
 #include "MAX31856.h"
 #include "kiln_ui.h"
 #include "profiles_builtin.h"
@@ -48,7 +49,7 @@
  * media-skip Next icon for a semantically different action would blur the
  * one thing this pass is trying to make consistent. */
 
-static profile_t s_draft;
+static EXT_RAM_BSS_ATTR profile_t s_draft; /* PSRAM: profile_t grew (WP5a trims), no internal-RAM growth */
 static lv_obj_t *s_name_btn_label;
 static lv_obj_t *s_zone_row;
 static lv_obj_t *s_caption;
