@@ -56,15 +56,13 @@ float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
 
 /* Slew rate of the trim, degC/hr: the peak segment's ramp rate (60 when that is 0), never faster than the zone's
  * approach-rate cap when one is set -- so no zone setpoint steps and the trim never adds to a ramp's climb. */
-static float zone_trim_slew_c_per_hr(uint8_t zi)
+static float zone_trim_slew_c_per_hr(float cap_c_per_hr)
 {
     float rate = 60.0f;
     if (s_exec.profile.trim_seg < s_exec.profile.segment_count &&
         s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr > 0.0f) {
         rate = s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr;
     }
-    float cap_c_per_hr = 0.0f;
-    (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
     if (cap_c_per_hr > 0.0f && cap_c_per_hr < rate) {
         rate = cap_c_per_hr;
     }
@@ -91,15 +89,27 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
             z->trim_applied_c = 0.0f; /* a zone that is not controlled has no trim to show */
             continue;
         }
+        float cap_c_per_hr = 0.0f;
+        (void)zones_config_get_approach_rate_cap_c_per_hr(zi, &cap_c_per_hr);
         float goal = 0.0f;
         if (in_trim_seg) {
-            if (!s_exec.dwelling) {
-                continue; /* in the peak segment, not dwelling: hold (ramping never moves the trim) */
-            }
             goal = (zi < PROFILE_TRIM_ZONES) ? s_exec.profile.zone_trim_c[zi] : 0.0f;
             if (!isfinite(goal)) goal = 0.0f;
         }
-        float step = zone_trim_slew_c_per_hr(zi) * (dt_s / 3600.0f);
+        /* The trim may GROW only while dwelling in trim_seg, and for an approach-capped zone only once the cap has
+         * caught up (effective_target_c == the shared target), so the slew never stacks on the cap's own move.
+         * Otherwise (ramping, a cleared dwell, cap still moving) it may only shrink towards 0 or the profile trim:
+         * a cleared trim never rides a re-ramp. Opposite signs go to 0 first, never straight through to growth. */
+        const bool may_grow = in_trim_seg && s_exec.dwelling &&
+                              (cap_c_per_hr <= 0.0f || z->effective_target_c == s_exec.target_c);
+        if (!may_grow) {
+            if (goal * z->trim_applied_c < 0.0f) {
+                goal = 0.0f;
+            } else if (!(fabsf(goal) < fabsf(z->trim_applied_c))) {
+                continue; /* would not shrink: hold */
+            }
+        }
+        float step = zone_trim_slew_c_per_hr(cap_c_per_hr) * (dt_s / 3600.0f);
         float delta = goal - z->trim_applied_c;
         if (delta > step) delta = step;
         else if (delta < -step) delta = -step;

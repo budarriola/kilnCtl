@@ -6050,6 +6050,159 @@ static void test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint(void)
     TEST_CHECK(hold6 == expect, "zone 1's hold is the per-zone-setpoint solve (neighbour at 46, itself at 40)");
 }
 
+static void test_wp6a_trim_may_only_shrink_unless_dwelling(void)
+{
+    TEST_SECTION("WP6a: while not dwelling (in or out of trim_seg) the applied trim only moves towards smaller "
+                 "magnitude; a cleared trim never rides a re-ramp");
+    wp6a_setup_trim_run(600.0f, 0.0f); /* profile trim 0 */
+    s_exec.zones[1].trim_applied_c = 20.0f;
+    s_exec.dwelling = false; /* in trim_seg, re-ramping */
+    zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c < 20.0f && s_exec.zones[1].trim_applied_c > 19.0f,
+               "in trim_seg, not dwelling, profile trim 0: the applied trim reduces (slewing)");
+    wp6a_setup_trim_run(600.0f, 20.0f); /* profile trim still +20 */
+    s_exec.zones[1].trim_applied_c = 20.0f;
+    s_exec.dwelling = false;
+    zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 20.0f, "profile trim still +20, not dwelling: holds");
+    wp6a_setup_trim_run(600.0f, 20.0f);
+    s_exec.zones[1].trim_applied_c = 5.0f;
+    s_exec.dwelling = false;
+    zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 5.0f, "not dwelling: the trim never grows towards the profile trim");
+    wp6a_setup_trim_run(600.0f, -20.0f);
+    s_exec.zones[1].trim_applied_c = 5.0f; /* opposite sign: goes to 0 first, never straight to growth */
+    s_exec.dwelling = false;
+    for (int i = 0; i < 100; i++) zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "opposite sign while not dwelling: shrinks to 0 and stops");
+}
+
+static void test_wp6a_capped_zone_slews_only_after_cap_caught_up(void)
+{
+    TEST_SECTION("WP6a: an approach-capped zone's trim starts to grow only once effective_target_c == the shared target");
+    wp6a_setup_trim_run(600.0f, 10.0f);
+    s_exec.dwelling = true;
+    g_stub_approach_rate_cap_c_per_hr[1] = 30.0f;
+    s_exec.zones[1].effective_target_c = 995.0f; /* cap still catching up */
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "cap still moving: the trim does not stack on it");
+    s_exec.zones[1].effective_target_c = 1000.0f;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c > 0.0f, "cap caught up: the trim slews");
+    g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
+}
+
+static void test_wp6a_faulted_or_inactive_zone_trim_goes_to_zero(void)
+{
+    TEST_SECTION("WP6a: a faulted or inactive zone with an applied trim goes to 0");
+    wp6a_setup_trim_run(600.0f, 10.0f);
+    s_exec.dwelling = true;
+    s_exec.zones[0].trim_applied_c = 5.0f;
+    s_exec.zones[0].faulted = true;
+    s_exec.zones[2].trim_applied_c = -4.0f;
+    s_exec.zones[2].active = false;
+    zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[0].trim_applied_c == 0.0f, "faulted zone: trim 0");
+    TEST_CHECK(s_exec.zones[2].trim_applied_c == 0.0f, "inactive zone: trim 0");
+}
+
+static void test_wp6a_hold_cache_invalidates_on_neighbour_trim(void)
+{
+    TEST_SECTION("WP6a: the coupled hold cache is keyed on the per-row setpoints -- a changed neighbour trim changes "
+                 "the hold with NO cache reset in between");
+    reset_coupling_test_state();
+    s_exec.ambient_c = 20.0f;
+    g_stub_coupling[0][1] = 8.0f;
+    g_stub_coupling[1][0] = 10.0f;
+    const float own_diag[2] = {40.0f, 36.0f};
+    for (uint8_t i = 0; i < 2; i++) {
+        s_exec.zones[i].active = true;
+        s_exec.zones[i].actual_valid = true;
+        s_exec.zones[i].ff_enabled = true;
+        s_exec.zones[i].ff_k_dc = own_diag[i];
+        s_exec.zones[i].ff_tau_s = 300.0f;
+        s_exec.zones[i].control_mode = ZONE_CONTROL_MODE_PID;
+        g_stub_coupling_diag_present[i] = true;
+        g_stub_coupling_diag[i] = own_diag[i];
+    }
+    s_exec.zones[1].actual_c = 40.0f;
+    s_exec.zones[0].actual_c = 40.0f;
+    float hold_a = 0.0f, hold_b = 0.0f, hold_c = 0.0f;
+    (void)zone_feedforward(&s_exec.zones[1], 1, 40.0f, 0.0f, &hold_a);
+    s_exec.zones[0].trim_applied_c = 6.0f;
+    s_exec.zones[0].actual_c = 46.0f;
+    (void)zone_feedforward(&s_exec.zones[1], 1, 40.0f, 0.0f, &hold_b);
+    TEST_CHECK(hold_b != hold_a, "neighbour trim changed, cache not reset: the hold must change");
+    s_exec.zones[0].trim_applied_c = 0.0f;
+    s_exec.zones[0].actual_c = 40.0f;
+    (void)zone_feedforward(&s_exec.zones[1], 1, 40.0f, 0.0f, &hold_c);
+    TEST_CHECK(hold_c == hold_a, "trim back to 0: the original hold again");
+}
+
+static bool wp6a_guard_series(float setpoint_c, float meas0_c, float slope_c_per_s, float duty, int n_ticks,
+                              const thermal_guard_cfg_t *cfg, thermal_guard_trip_t *why)
+{
+    thermal_guard_state_t gs;
+    thermal_guard_reset(&gs);
+    for (int i = 0; i < n_ticks; i++) {
+        thermal_guard_input_t gin = {
+            .sensor_ok = true,
+            .measurement_c = meas0_c + slope_c_per_s * (float)i,
+            .setpoint_c = setpoint_c,
+            .commanded_duty = duty,
+            .dt_s = 1.0f,
+        };
+        if (thermal_guard_tick(&gs, cfg, &gin)) {
+            if (why) *why = gs.reason;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_wp6a_guards_measure_against_the_own_setpoint(void)
+{
+    TEST_SECTION("WP6a: guards 1, 2 and 4 are fed the zone's OWN (trimmed) setpoint: a held negative trim does not "
+                 "trip guard 1; a positive trim's overshoot exemption (guard 2) and guard 4's drift use it");
+    thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 50.0f,
+                               .drift_period_s = 60.0f, .drift_hysteresis_c = 5.0f};
+    /* Guard 1: shared target 1020, trim -20, zone holding its own setpoint 1000 at hold duty. */
+    TEST_CHECK(!wp6a_guard_series(1000.0f, 1000.0f, 0.0f, 0.5f, 400, &cfg, NULL),
+               "guard 1: a zone held at its own (-20 trimmed) setpoint at hold duty does not trip");
+    TEST_CHECK(wp6a_guard_series(1020.0f, 1000.0f, 0.0f, 0.5f, 400, &cfg, NULL),
+               "sanity: against the shared target the same zone WOULD trip guard 1 (the test discriminates)");
+    /* Guard 4: idle zone sitting at its own trimmed setpoint 1020 (shared 1000, trim +20). */
+    TEST_CHECK(!wp6a_guard_series(1020.0f, 1020.0f, 0.0f, 0.0f, 400, &cfg, NULL),
+               "guard 4: drift is measured against the own setpoint");
+    TEST_CHECK(wp6a_guard_series(1000.0f, 1020.0f, 0.0f, 0.0f, 400, &cfg, NULL),
+               "sanity: against the shared target the same zone drifts (the test discriminates)");
+    /* Guard 2: dead element falling just under its own +20 setpoint (shared 1000: overshoot-exempt). */
+    cfg.wrong_dir_window_s = 60.0f;
+    cfg.progress_band_c = 10.0f;
+    thermal_guard_trip_t why = THERMAL_GUARD_TRIP_NONE;
+    bool own = wp6a_guard_series(1020.0f, 1019.0f, -0.02f, 0.5f, 400, &cfg, &why);
+    TEST_CHECK(own && why == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "guard 2: against the own setpoint the fall trips");
+    TEST_CHECK(!wp6a_guard_series(1000.0f, 1019.0f, -0.02f, 0.5f, 400, &cfg, NULL),
+               "sanity: against the shared target the overshoot exemption hides it (the test discriminates)");
+}
+
+static void test_wp6a_guard_input_is_fed_the_commanded_setpoint(void)
+{
+    TEST_SECTION("WP6a: profile_executor.c feeds the thermal guard input the zone's commanded (own) setpoint");
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "read profile_executor.c");
+    if (src == NULL) return;
+    char *code = pe_strip_c_comments(src);
+    free(src);
+    TEST_CHECK(code != NULL, "strip comments");
+    if (code == NULL) return;
+    const char *gin = strstr(code, "thermal_guard_input_t gin = {");
+    const char *sp = gin ? strstr(gin, ".setpoint_c = zone_commanded_setpoint_c(z, zi),") : NULL;
+    const char *cd = gin ? strstr(gin, ".commanded_duty") : NULL;
+    TEST_CHECK(gin && sp && cd && sp < cd, "gin.setpoint_c is zone_commanded_setpoint_c(z, zi)");
+    free(code);
+}
+
 static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
 {
     TEST_SECTION("WP6a: profile_executor.c advances the trim once per tick, after the approach-cap update and before "
@@ -14805,6 +14958,12 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_trim_slews_back_after_leaving_segment();
     test_wp6a_ff_neighbour_compared_with_its_own_setpoint();
     test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint();
+    test_wp6a_trim_may_only_shrink_unless_dwelling();
+    test_wp6a_capped_zone_slews_only_after_cap_caught_up();
+    test_wp6a_faulted_or_inactive_zone_trim_goes_to_zero();
+    test_wp6a_hold_cache_invalidates_on_neighbour_trim();
+    test_wp6a_guards_measure_against_the_own_setpoint();
+    test_wp6a_guard_input_is_fed_the_commanded_setpoint();
     test_wp6a_executor_wires_trim_tick_before_control_pass();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();

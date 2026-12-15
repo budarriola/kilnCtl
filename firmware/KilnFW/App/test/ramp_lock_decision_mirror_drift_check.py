@@ -76,7 +76,7 @@ MIRROR_REL = "firmware/KilnFW/App/test/test_ramp_lock_onesided.c"
 # about), not a line number -- profile_executor.c's own header comment in the
 # mirror file already cites stale line numbers (~358-370), which is exactly
 # the failure mode a line-anchored check would inherit silently.
-PROD_END_ANCHOR = "if (!sensor_ok[zi] || (s_exec.target_c - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {"
+PROD_END_ANCHOR = "if (!sensor_ok[zi] || ((s_exec.target_c + s_exec.zones[zi].trim_applied_c) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {"
 PROD_FOR_HEADER = "for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {\n"
 
 
@@ -126,6 +126,8 @@ FOLDS = [
     (re.compile(r"\bzones\[zi\]\.faulted\b"), "ZONE_FAULTED"),
     (re.compile(r"\bsensor_ok\[zi\](?=\W|$)"), "ZONE_SENSOR_OK"),
     (re.compile(r"\bzones\[zi\]\.sensor_ok\b"), "ZONE_SENSOR_OK"),
+    (re.compile(r"\bs_exec\.zones\[zi\]\.trim_applied_c\b"), "TRIM"),
+    (re.compile(r"\bzones\[zi\]\.trim_applied_c\b"), "TRIM"),
     (re.compile(r"\bs_exec\.target_c\b"), "TARGET"),
     (re.compile(r"\btarget_c\b"), "TARGET"),
     (re.compile(r"\bs_exec\.zones\[zi\]\.actual_c\b"), "ACTUAL"),

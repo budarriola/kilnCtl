@@ -1089,7 +1089,7 @@ void executor_task_entry(void *arg)
              * commanded duty). !sensor_ok[zi] still holds the lock exactly
              * as before -- an invalid reading says nothing about direction
              * and must still stop the ramp. */
-            if (!sensor_ok[zi] || (s_exec.target_c - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+            if (!sensor_ok[zi] || ((s_exec.target_c + s_exec.zones[zi].trim_applied_c) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
             }
@@ -1960,7 +1960,7 @@ void executor_task_entry(void *arg)
                  * this repo's own "fake setpoint" bug class
                  * (project_autotune_feeds_fake_setpoint.md) rather than
                  * reproducing it for the new mechanism. */
-                .setpoint_c = zone_base_setpoint_c(z, zi), /* WP6b moves guard 1 to the own (trimmed) setpoint */
+                .setpoint_c = zone_commanded_setpoint_c(z, zi), /* WP6a: guards 1, 2 (overshoot exemption), 4 on the own (trimmed) setpoint */
                 .commanded_duty = commanded_duty_for_guards,
                 /* EA C7: slow-climb floor only with stretch on and the lock held
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */

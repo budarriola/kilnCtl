@@ -247,6 +247,7 @@ static float solve_hold_for_zone(const zone_runtime_t *z, uint8_t zi, float setp
      * (zi's); another zone's is that less zi's applied trim plus its own, i.e. the same base, its own trim. */
     float sp[MAX31856_CHANNEL_COUNT];
     for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        /* Deliberately the caller's base plus the neighbour's trim, NOT a capped neighbour's own effective_target_c. */
         sp[j] = (j == zi) ? setpoint_c : setpoint_c - z->trim_applied_c + s_exec.zones[j].trim_applied_c;
     }
     return zone_coupling_solve_hold_sp(z_qualifies, z->ff_k_dc, zi, zone_coupling_use_measured_diag_k_dc(), zones,
