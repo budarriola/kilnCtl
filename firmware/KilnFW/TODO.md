@@ -33,7 +33,7 @@ Still open from this round:
       element tripped at 64 s against a configured 60 s window, where it
       previously took the hardcoded 300 s. The per-zone field is exposed in Settings > Zones
       and reads as "how long heat may be commanded without a response", but it
-      only feeds guard 2 (already at/above setpoint and falling). The
+      only feeds guard 2 (inside the arrival band and falling; since 2026-12-14 confirmed by a second 120 s window, and never while above setpoint). The
       heating-failed case -- the one that matters when an element dies -- uses
       the hardcoded `PROGRESS_WINDOW_S` (300 s) and cannot be configured at
       all. Either wire the field to both or rename it.

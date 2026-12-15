@@ -414,6 +414,7 @@ typedef struct {
     bool  g2_armed;
     float g2_elapsed_s;
     float g2_start_c;
+    float g2_start_lead_c; /* lead_c when g2_start_c was taken */
 
     /* Guard 3: sustained duty==0 while temperature still rises.
      * runaway_baseline_c is where the temperature was when heat was commanded

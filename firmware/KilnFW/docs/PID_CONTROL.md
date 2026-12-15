@@ -214,7 +214,7 @@ aborted) — no auto-recovery when the underlying condition clears.
 | # | Trip | Catches |
 |---|---|---|
 | 1 | `HEATING_FAILED` | Commanded duty ≥0.5 but temperature isn't rising at the configured sanity rate — disconnected/fallen-out TC, dead element |
-| 2 | `WRONG_DIRECTION` | Heating commanded at/above setpoint, temperature falling fast — miswired/swapped TC |
+| 2 | `WRONG_DIRECTION` | Heating commanded within the arrival band of setpoint (not while above it), temperature falling fast over two consecutive 120 s windows (2026-12-14) — dead element at a hold |
 | 3 | `RUNAWAY` | Duty commanded 0, temperature still rising — welded relay contact / shorted SSR |
 | 4 | `DRIFT` | Settled near setpoint once, then sustained excursion for 10 minutes |
 | 5 | `MAX_TEMP` / `MIN_TEMP` | Zone's configured absolute ceiling/floor, no debounce |

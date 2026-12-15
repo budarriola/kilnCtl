@@ -122,6 +122,10 @@ void thermal_guard_restart_windows(thermal_guard_state_t *state)
     state->progress_window_elapsed_s = 0.0f;
     state->progress_window_min_c = 0.0f;
     state->progress_window_max_c = 0.0f;
+    state->g2_armed = false; /* reset-one-side: the armed second check belongs to the window above */
+    state->g2_elapsed_s = 0.0f;
+    state->g2_start_c = 0.0f;
+    state->g2_start_lead_c = 0.0f;
     state->off_window_active = false;
     state->off_window_elapsed_s = 0.0f;
     state->runaway_baseline_c = 0.0f;
@@ -370,8 +374,17 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                     state->g2_elapsed_s += in->dt_s;
                     float w2 = effective_f(cfg->wrong_dir_window_s, WRONG_DIR_WINDOW_S);
                     if (state->g2_elapsed_s >= w2) {
-                        float fr2 = -(in->measurement_c - state->g2_start_c) / (state->g2_elapsed_s / 60.0f);
-                        if (fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
+                        /* Same min(raw, lead-compensated) delta as the first window. */
+                        float d2 = in->measurement_c - state->g2_start_c;
+                        float d2_comp = d2 + (lead_c - state->g2_start_lead_c);
+                        if (d2_comp < d2) d2 = d2_comp;
+                        float fr2 = -d2 / (state->g2_elapsed_s / 60.0f);
+                        /* Rule (a) applies here too: if the setpoint dropped below the reading
+                         * during the armed window this is overshoot recovery, no trip. NaN is
+                         * not exempt (fails closed). */
+                        float off2 = isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f;
+                        bool exempt2 = (in->measurement_c + off2 > in->setpoint_c);
+                        if (!exempt2 && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
                                  "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
                             return true;
@@ -476,8 +489,10 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                             /* Owner 2026-12-14: (a) above setpoint (calibrated frame) is overshoot
                              * recovery, never a trip; (b) the first failing window only arms a
                              * second 120 s check (above), it never trips by itself. */
-                            if (!state->g2_armed && in->measurement_c + in->cal_offset_c <= in->setpoint_c) {
+                            float off1 = isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f;
+                            if (!state->g2_armed && !(in->measurement_c + off1 > in->setpoint_c)) {
                                 state->g2_armed = true;
+                                state->g2_start_lead_c = lead_c;
                                 state->g2_elapsed_s = 0.0f;
                                 state->g2_start_c = in->measurement_c;
                             }

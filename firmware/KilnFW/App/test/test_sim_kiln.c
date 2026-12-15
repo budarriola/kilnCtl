@@ -208,15 +208,30 @@ static void test_guard_provocations(void)
         for (int i = 0; i < SIM_PLANT_DELAY_MAX_STEPS; i++) st.zone[1].delay_ring[i] = 500.0f;
 
         int steps = 0;
-        /* needs hours: the swapped reading starts at 500 C and cools slowly toward the 300 C setpoint */
-        thermal_guard_trip_t r = run_until_trip(&st, &cfg, &gcfg, 0, 300.0f, 1.0f, 8 * steps_1h, &steps);
-        /* 2026-12-14 owner rule: the swapped reading starts at 500 C against a 300 C setpoint, i.e. ABOVE
-         * setpoint, which guard 2 now treats as overshoot recovery and ignores. The swap is still caught
-         * once the cooling reading drops below setpoint -- by guard 2's confirmed second window or by
-         * guard 1 once the error leaves the band; either is a trip while heat is commanded. */
-        TEST_CHECK(r == THERMAL_GUARD_TRIP_WRONG_DIRECTION || r == THERMAL_GUARD_TRIP_HEATING_FAILED,
-                   "swapped thermocouples still trip (guard 2 confirmed window or guard 1), not above setpoint");
-        TEST_CHECK(sim_kiln_reading_c(&st, &cfg, 0) <= 300.0f + 3.0f, "...and not while the reading is still above setpoint");
+        /* 2026-12-14 owner rule: this forced-duty swap starts at 500 C against a 300 C setpoint, i.e. ABOVE
+         * setpoint, where guard 2 no longer trips (overshoot recovery exemption). It is only caught once the
+         * cooling reading falls below setpoint, and then by guard 1 (error leaves the band), not guard 2. */
+        thermal_guard_trip_t r = run_until_trip(&st, &cfg, &gcfg, 0, 300.0f, 1.0f, 2 * steps_1h, &steps);
+        TEST_CHECK(r == THERMAL_GUARD_TRIP_HEATING_FAILED,
+                   "swap above setpoint: no guard 2 trip; caught later by guard 1 once below setpoint");
+        TEST_CHECK(steps * (int)DT_S <= 6000, "...within the pinned 6000 s bound (measured ~5700 s)");
+        TEST_CHECK(sim_kiln_reading_c(&st, &cfg, 0) <= 300.0f - 3.0f, "...and not while the reading is still above setpoint");
+    }
+
+    /* Realistic swap: the swapped thermocouple reads BELOW setpoint (zone 1 at 300 C, setpoint 600 C), so
+     * guard 1 must catch it quickly. This pins the dead-element/swap detection time against a regression. */
+    {
+        sim_kiln_cfg_t cfg = two_zone_cfg(0.0f);
+        cfg.sensor_map[0] = 1;
+        cfg.sensor_map[1] = 0;
+        sim_kiln_state_t st;
+        sim_kiln_reset(&st, &cfg);
+        st.zone[1].element_c = st.zone[1].sensor_c = 300.0f;
+        for (int i = 0; i < SIM_PLANT_DELAY_MAX_STEPS; i++) st.zone[1].delay_ring[i] = 300.0f;
+        int steps = 0;
+        thermal_guard_trip_t r = run_until_trip(&st, &cfg, &gcfg, 0, 600.0f, 1.0f, steps_1h, &steps);
+        TEST_CHECK(r == THERMAL_GUARD_TRIP_HEATING_FAILED, "swap with the reading below setpoint trips guard 1");
+        TEST_CHECK(steps * (int)DT_S <= 600, "...within 600 s");
     }
 
     /* Guard 3: welded contact -- duty 0 commanded, full power delivered. */

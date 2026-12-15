@@ -436,12 +436,91 @@ void run_test_thermal_guard(void)
         thermal_guard_tick(&s, &cfg, &in);
         TEST_CHECK(!s.g2_armed, "armed state clears when the duty>=0.5 window drops");
         in.commanded_duty = 1.0f;
+        in.measurement_c = 599.0f; /* fresh window starts inside the band */
+        int trip_tick = -1;
+        for (int i = 1; i <= 40 && trip_tick < 0; i++) {
+            in.measurement_c -= 0.1f;
+            if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
+        }
+        /* fresh window: arms at its tick 13, second check trips at tick 25. A stale armed state would have
+         * tripped at tick 12 (and 11 ticks < 120 s proves nothing, hence the long run). */
+        TEST_CHECK(trip_tick == 25, "after a duty drop the new window needs its own two windows: trip at tick 25");
+    }
+    {   /* NaN fails closed: NaN offset = 0, NaN setpoint is not exempt */
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        for (int pass = 0; pass < 2; pass++) {
+            thermal_guard_state_t s;
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = pass == 0 ? 600.0f : NAN;
+            in.cal_offset_c = pass == 0 ? NAN : 0.0f;
+            in.measurement_c = 599.0f;
+            in.commanded_duty = 1.0f;
+            for (int i = 1; i <= 13; i++) {
+                if (i > 1) in.measurement_c -= 0.1f;
+                thermal_guard_tick(&s, &cfg, &in);
+            }
+            TEST_CHECK(s.g2_armed, pass == 0 ? "NaN cal offset is treated as 0 (below setpoint: arms)"
+                                             : "NaN setpoint is not exempt (arms)");
+        }
+    }
+    {   /* second check uses the same min(raw, lead-compensated) delta as the first window */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 599.0f; /* raw flat; the fall is only visible in the compensated reading */
+        in.commanded_duty = 1.0f;
+        int trip_tick = -1;
+        for (int i = 1; i <= 40 && trip_tick < 0; i++) {
+            in.lead_c = (i >= 13 ? -1.0f : 0.0f) + (i >= 25 ? -1.0f : 0.0f);
+            if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
+        }
+        TEST_CHECK(trip_tick == 25, "fall visible only in the lead-compensated reading arms and trips on the second window");
+    }
+    {   /* rule (a) also at the second-check trip: setpoint drops below the reading while armed */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 598.5f;
+        in.commanded_duty = 1.0f;
         bool tripped = false;
-        for (int i = 0; i < 11 && !tripped; i++) {
+        for (int i = 1; i <= 13; i++) {
+            if (i > 1) in.measurement_c -= 0.1f;
+            tripped |= thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(s.g2_armed && !tripped, "precondition: armed");
+        in.setpoint_c = 590.0f; /* profile stepped down: reading is now above setpoint */
+        for (int i = 14; i <= 30 && !tripped; i++) {
             in.measurement_c -= 0.1f;
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
-        TEST_CHECK(!tripped, "a stale armed state must not trip a fresh window early");
+        TEST_CHECK(!tripped, "second check does not trip while the reading is above the (lowered) setpoint");
+    }
+    {   /* restart_windows clears the armed second check */
+        thermal_guard_state_t s;
+        thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                   .wrong_dir_rate_c_per_min = 0.3f};
+        thermal_guard_reset(&s);
+        thermal_guard_input_t in = base_input();
+        in.setpoint_c = 600.0f;
+        in.measurement_c = 598.5f;
+        in.commanded_duty = 1.0f;
+        in.lead_c = -0.5f;
+        for (int i = 1; i <= 13; i++) {
+            if (i > 1) in.measurement_c -= 0.1f;
+            thermal_guard_tick(&s, &cfg, &in);
+        }
+        TEST_CHECK(s.g2_armed, "precondition: armed");
+        thermal_guard_restart_windows(&s);
+        TEST_CHECK(!s.g2_armed && s.g2_elapsed_s == 0.0f && s.g2_start_c == 0.0f && s.g2_start_lead_c == 0.0f,
+                   "thermal_guard_restart_windows clears the guard-2 armed state");
     }
     {   /* dead element at a settled hold (600 C, exponential cool-down): some guard trips promptly */
         thermal_guard_state_t s;
