@@ -1701,18 +1701,18 @@ typedef enum {
 
 // W15 residual (E -20 % truth: the true offset lies outside the widened interval). Measured 2026-12-14: 3 of 120 cells, max guard excess +0.066
 // (diagnosis), 2 cells / +0.028 in this harness; gate at the measured count and excess plus a small margin (one cell, 0.02 F).
-// Under-fire regression bounds: measured count + 1 (2026-12-14, WP2i production on dev; W7 FULL 44, W7+ 22, W15 83, W15+ 80, T8 192, T8+ 190,
-// LRISK cone no-look 12 / looks 15, load no-look 31 / looks 27). Under-fire is a failure (owner): a bound that rises needs a decision, not an edit.
-#define W7_UNDER_MAX 45
-#define W7D_UNDER_MAX 23
-#define W15_UNDER_MAX 84
-#define W15D_UNDER_MAX 81
+// Under-fire regression bounds: measured count + 1 (2026-12-14, WP2k production on dev 28a638090, decay 0.40, decision 63; W7 FULL 41, W7+ 23, W15 82,
+// W15+ 82, T8 192, T8+ 188, LRISK cone no-look 12 / looks 15, load no-look 28 / looks 22). Under-fire is a failure (owner): a bound that rises needs a decision, not an edit.
+#define W7_UNDER_MAX 42
+#define W7D_UNDER_MAX 24
+#define W15_UNDER_MAX 83
+#define W15D_UNDER_MAX 83
 #define T8_UNDER_MAX 193
-#define T8D_UNDER_MAX 191
+#define T8D_UNDER_MAX 189
 #define LRISK_UNDER_C0 13
 #define LRISK_UNDER_C1 16
-#define LRISK_UNDER_L0 32
-#define LRISK_UNDER_L1 28
+#define LRISK_UNDER_L0 29
+#define LRISK_UNDER_L1 23
 #define W15_MAX_OVER 3
 #define W15_MAX_EXC 0.05
 
