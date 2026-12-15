@@ -6,9 +6,6 @@
 
 #include <string.h>
 
-/* ~136 years in minutes: dwell_min * 60 stays inside uint32_t and no run reaches it. */
-#define AT_HOLD_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
-
 bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_cfg_t *cfg, char *err_msg,
                                    size_t err_cap)
 {
@@ -66,17 +63,26 @@ static bool at_active_locked(void)
     return s_exec.at_run && s_exec.at_board_lock;
 }
 
-bool profile_executor_at_hold_now(float t_c, const float *seed_u)
+bool profile_executor_at_hold_now(float t_c)
 {
-    (void)seed_u; /* reserved for the E3d bumpless seed; nothing computes or consumes one here */
     if (s_exec.lock == NULL || !isfinite(t_c)) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     bool ok = at_active_locked() && s_exec.state == PROFILE_EXEC_RUNNING &&
               s_exec.segment_index < s_exec.profile.segment_count &&
               s_exec.profile.segments[s_exec.segment_index].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP;
     if (ok) {
+        /* Same ceiling rule as profile_executor_run(): a target above a driving zone's max_temp_c is refused. */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && ok; zi++) {
+            if (!(s_exec.profile.zone_mask & (1u << zi)) || zone_is_monitor_only(zi)) continue;
+            float zone_max_c = 0.0f, zone_min_c = 0.0f;
+            zones_config_get_temp_limits(zi, &zone_max_c, &zone_min_c);
+            if (zone_max_c > 0.0f && t_c > zone_max_c) ok = false;
+        }
+    }
+    if (ok) {
         /* The rest of the schedule becomes this one segment: a step to t_c (ramp 0) with a dwell no tick count
-         * reaches. The 16 h timeout and the dwell end belong to the engine. */
+         * reaches. The 16 h timeout and the dwell end belong to the engine. The dwell is entered HERE, not by the
+         * stepping branch: that branch is gated on the ramp lock, which can hold for ever (a zone lagging 25 C). */
         profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index];
         memset(seg, 0, sizeof(*seg));
         seg->seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
@@ -84,7 +90,13 @@ bool profile_executor_at_hold_now(float t_c, const float *seed_u)
         seg->ramp_c_per_hr = 0.0f;
         seg->dwell_min = AT_HOLD_OPEN_DWELL_MIN;
         s_exec.profile.segment_count = (uint8_t)(s_exec.segment_index + 1u);
-        s_exec.dwelling = false; /* re-enters the dwell through the step on the next tick */
+        s_exec.target_c = t_c;
+        s_exec.target_rate_c_per_s = 0.0f;
+        s_exec.dwelling = true;
+        s_exec.dwell_arrived_hot = ramp_assist_zones_above_band(&s_exec);
+        s_exec.dwell_credit_applied_s = 0.0f;
+        s_exec.dwell_credit_cap_s = 0.0f;
+        s_exec.arrival_gate_seg = -1; /* the per-dwell arrival/stall windows restart */
         s_exec.segment_elapsed_s = 0;
         s_exec.segment_elapsed_rem_ms = 0;
         s_exec.at_end_hold_req = false;
@@ -108,6 +120,14 @@ bool profile_executor_at_set_rate(float r_c_per_hr)
     if (s_exec.lock == NULL || !(isfinite(r_c_per_hr) && r_c_per_hr > 0.0f)) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     bool ok = at_active_locked() && s_exec.state == PROFILE_EXEC_RUNNING;
+    if (ok) { /* same ceiling rule as profile_executor_run(): no driving zone may be asked for more than its max ramp */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && ok; zi++) {
+            if (!(s_exec.profile.zone_mask & (1u << zi)) || zone_is_monitor_only(zi)) continue;
+            float ceiling = 0.0f;
+            zones_config_get_max_ramp(zi, &ceiling);
+            if (r_c_per_hr > ceiling) ok = false;
+        }
+    }
     if (ok) {
         for (uint8_t i = s_exec.segment_index; i < s_exec.profile.segment_count; i++) {
             profile_segment_t *seg = &s_exec.profile.segments[i];
@@ -130,6 +150,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     if (ok) {
         out->valid = true;
         out->running = (s_exec.state == PROFILE_EXEC_RUNNING);
+        out->state = (uint8_t)s_exec.state;
         out->dwelling = s_exec.dwelling;
         out->ramp_lock_held = s_exec.ramp_lock_held;
         out->stretching = s_exec.at_stretching;
@@ -145,7 +166,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
             out->zone[zi].reading_valid = z->actual_valid;
             out->zone[zi].lagging = (s_exec.ramp_lock_lagging_mask & (1u << zi)) != 0;
             out->zone[zi].lag_sustained = z->lag_sustained;
-            out->zone[zi].setpoint_c = s_exec.target_c;
+            out->zone[zi].setpoint_c = zone_commanded_setpoint_c(z, zi);
             out->zone[zi].reading_c = z->actual_c;
             out->zone[zi].duty = z->duty;
             out->zone[zi].on_ticks = s_exec.at_on_ticks[zi];
@@ -161,10 +182,15 @@ bool profile_executor_at_stop_for_handover(void)
 {
     if (s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    bool ok = at_active_locked();
+    bool active = at_active_locked();
+    profile_exec_state_t st = s_exec.state;
     xSemaphoreGive(s_exec.lock);
-    if (!ok) return false;
-    /* One halt body, board lock kept: no other profile can start between the relays-off and the engine's own end. */
+    if (!active) return false;
+    /* IDLE (the hand-over gap): nothing to stop. DONE/RUNNING: the one halt body, board lock kept. FAULTED and PAUSED
+     * are refused: the halt body would clear a latched guard trip (clear_this_runs_faults); the engine aborts on those
+     * without halting. */
+    if (st == PROFILE_EXEC_IDLE) return true;
+    if (st != PROFILE_EXEC_RUNNING && st != PROFILE_EXEC_DONE) return false;
     exec_halt_impl(true);
     return true;
 }

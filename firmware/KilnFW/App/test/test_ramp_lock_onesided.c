@@ -151,10 +151,10 @@ float ramp_assist_stretch_target_c(float target_c, float direction, float stretc
 static const float stretch_cap_c = INFINITY; /* no lagging-zone gap model in this mirror */
 static void step_schedule(float *target_c, uint32_t *segment_elapsed_s, uint16_t *segment_elapsed_rem_ms, float seg_target_c,
                           float ramp_c_per_hr, float dt_s, bool lock_ok,
-                          bool stretched_this_tick, float stretch_rate_c_per_s)
+                          bool stretched_this_tick, float stretch_rate_c_per_s, bool at_end_pass)
 {
     float new_target;
-    if (!lock_ok && !stretched_this_tick) {
+    if (!lock_ok && !stretched_this_tick && !at_end_pass) {
         return; /* the lock -- schedule frozen exactly as profile_executor.c freezes it */
     }
     exec_elapsed_accumulate(segment_elapsed_s, segment_elapsed_rem_ms, dt_s);
@@ -198,7 +198,7 @@ void run_test_ramp_lock_onesided(void)
         for (int i = 0; i < 500; i++) {
             uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/true);
             bool lock_ok = (lagging == 0);
-            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
             zones[1].actual_c -= 0.02f; /* passive cooling only, ~50 min to close 50C at this rate */
         }
 
@@ -236,7 +236,7 @@ void run_test_ramp_lock_onesided(void)
         for (int i = 0; i < 20; i++) {
             uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
             bool lock_ok = (lagging == 0);
-            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
             zones[1].actual_c -= 0.02f;
             zones[0].actual_c = target_c; /* z0 tracks the setpoint perfectly -- keeps it a non-issue zone
                                            * throughout, isolating the assertion to z1's hot-start behavior
@@ -273,7 +273,7 @@ void run_test_ramp_lock_onesided(void)
         for (int i = 0; i < 500; i++) {
             uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
             bool lock_ok = (lagging == 0);
-            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, seg_target_c, ramp_c_per_hr, dt_s, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
             zones[1].actual_c += 0.02f; /* slow but real heating -- still can't keep up with a 10C/min commanded ramp */
         }
 
@@ -302,7 +302,7 @@ void run_test_ramp_lock_onesided(void)
         for (int i = 0; i < 10; i++) {
             uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
             bool lock_ok = (lagging == 0);
-            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
         }
         TEST_CHECK(segment_elapsed_s == 0, "an invalid sensor holds the lock under the fix, same as before -- "
                                             "the !sensor_ok clause was left exactly as-is");
@@ -326,7 +326,7 @@ void run_test_ramp_lock_onesided(void)
         for (int i = 0; i < 10; i++) {
             uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
             bool lock_ok = (lagging == 0);
-            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
         }
         TEST_CHECK(segment_elapsed_s > 0, "an on/off zone (even with sensor_ok=false / no TC) never holds the "
                                           "ramp lock -- only the real heater zone's own state matters");
@@ -349,7 +349,7 @@ void run_test_ramp_lock_onesided(void)
             for (int i = 0; i < 10; i++) {
                 uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
                 bool lock_ok = (lagging == 0);
-                step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+                step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 10.0f, lock_ok, /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
             }
             if (monitor_only) {
                 TEST_CHECK(segment_elapsed_s > 0, "a cold monitor-only zone must NOT hold the ramp lock");
@@ -367,7 +367,7 @@ void run_test_ramp_lock_onesided(void)
         uint16_t segment_elapsed_rem_ms = 0;
         for (int i = 0; i < 5; i++) {
             step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 200.0f, 600.0f, 0.4f, /*lock_ok=*/true,
-                          /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+                          /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f, /*at_end_pass=*/false);
         }
         TEST_CHECK(segment_elapsed_s == 2, "five 0.4 s ticks accumulate exactly 2 s (remainder carries)");
         TEST_CHECK(segment_elapsed_rem_ms == 0, "no residual after a whole number of seconds");

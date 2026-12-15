@@ -575,6 +575,9 @@ void profile_executor_get_status(profile_exec_status_t *out)
              * entry, same bit-identical-with-flag-off guarantee. */
             uint32_t dwell_total_s = seg->dwell_min * 60u - (uint32_t)s_exec.dwell_credit_applied_s;
             out->dwell_remaining_s = s_exec.segment_elapsed_s >= dwell_total_s ? 0 : dwell_total_s - s_exec.segment_elapsed_s;
+            if (seg->dwell_min == AT_HOLD_OPEN_DWELL_MIN) {
+                out->dwell_remaining_s = UINT32_MAX; /* E3h open-ended autotune hold: unknown (UI shows "--") */
+            }
         }
 
         for (uint8_t ai = 0; ai < AUX_OUTPUTS_COUNT; ai++) {

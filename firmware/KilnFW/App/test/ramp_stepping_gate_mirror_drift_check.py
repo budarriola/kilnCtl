@@ -72,7 +72,7 @@ PROD_REL = "firmware/KilnFW/App/drivers/control/profile_executor.c"
 MIRROR_REL = "firmware/KilnFW/App/test/test_ramp_lock_onesided.c"
 
 # Anchored on the gate's own condition text, not a line number.
-PROD_GATE_ANCHOR = "} else if (lock_ok || stretched_this_tick) {\n"
+PROD_GATE_ANCHOR = "} else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {\n"
 PROD_STOP_ANCHOR = "                s_exec.target_c = new_target;\n"
 
 
@@ -179,7 +179,7 @@ def normalize_mirror(func_body: str) -> list:
         # Morgan's law) -- folded to the same GATE_OK token as production's
         # else-if so the comparison is over the disjunct, not the two
         # different control-flow shapes that carry it.
-        if line == "if (!lock_ok && !stretched_this_tick) {":
+        if line == "if (!lock_ok && !stretched_this_tick && !at_end_pass) {":
             line = "GATE_NOT_OK {"
         elif line.startswith("return;"):
             continue

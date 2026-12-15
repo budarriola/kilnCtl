@@ -2554,7 +2554,7 @@ function renderExec(st) {
     }
   });
   if (st.dwelling && st.state === 'running') {
-    html += '<div class="row"><span>Dwell remaining</span><span class="kc-live-value">' + fmtDuration(st.dwell_remaining_s) + '</span></div>';
+    html += '<div class="row"><span>Dwell remaining</span><span class="kc-live-value">' + (st.dwell_remaining_s >= 4294967295 ? '--' : fmtDuration(st.dwell_remaining_s)) + '</span></div>';
   }
   if (st.state === 'faulted' && st.fault_reason) {
     html += '<div class="row fault kc-live-value">' + window.kcEscapeHtml(st.fault_reason) + '</div>';

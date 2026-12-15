@@ -213,7 +213,7 @@ static void telemetry_log_task(void *arg)
             firing_next_s = 0; /* re-arm so the NEXT run logs its first tick immediately */
         }
         int firing_code = firing_event_code_for_transition(firing_prev_state, fst->state);
-        if (firing_code >= 0) {
+        if (firing_code >= 0 && fst->profile_id != PROFILE_EXEC_AT_PROFILE_ID) { /* E3h: autotune run is no firing */
             event_log_severity_t sev = (firing_code == EVENT_CODE_FIRING_FAULTED) ? EVENT_LOG_SEV_ERROR
                                                                                    : EVENT_LOG_SEV_INFO;
             int32_t arg = (firing_code == EVENT_CODE_FIRING_FAULTED) ? (int32_t)fst->fault_guard

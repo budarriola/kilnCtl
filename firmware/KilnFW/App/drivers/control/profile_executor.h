@@ -541,6 +541,7 @@ void profile_executor_at_board_lock_set(bool on);
 typedef struct {
     bool valid;                 /* false: no autotune run is active (everything below is zero) */
     bool running;               /* executor state is RUNNING */
+    uint8_t state;              /* profile_exec_state_t: tells DONE, FAULTED, PAUSED and IDLE apart */
     bool dwelling;
     bool ramp_lock_held;        /* shared ramp lock currently holds the setpoint */
     bool stretching;            /* last tick advanced at a stretched rate */
@@ -559,18 +560,22 @@ typedef struct {
         uint16_t on_ticks;      /* ticks the relay was actually commanded on since the previous snapshot */
     } zone[MAX31856_CHANNEL_COUNT];
 } profile_exec_at_snapshot_t; /* ~100 B: callers pass PSRAM storage, never a stack local */
-/* Rewrites the rest of the schedule into one open-ended all-zone hold at t_c (RAM only; the executor never ends it,
- * the engine calls profile_executor_at_end_hold() or stops). seed_u: reserved per-zone output seed (E3d); NULL = the
- * normal bumpless path, a non-NULL value is not consumed yet. */
-bool profile_executor_at_hold_now(float t_c, const float *seed_u);
+/* LOCKING: never call any at_* function while holding s_at.lock (autotune engine lock). The executor tick takes
+ * s_at.lock under s_exec.lock (profile_executor_relay_io.c), and stop_for_handover waits on the flash worker.
+ * Rewrites the rest of the schedule into one open-ended all-zone hold at t_c (RAM only, the dwell is entered at once
+ * even while the ramp lock holds; refused above the lowest max_temp_c of the driving zones). The executor never ends
+ * it: the engine calls profile_executor_at_end_hold() or stops. No bumpless seed (Q13). */
+bool profile_executor_at_hold_now(float t_c);
 /* Ends the current dwell/hold (any ZONE_RAMP dwell); the schedule moves to its next segment, or the run completes
  * when none follows. Refused while not dwelling. */
 bool profile_executor_at_end_hold(void);
-/* Rate in degC/h for the current ramp and every later ramp segment (step segments stay steps). */
+/* Rate in degC/h for the current ramp and every later ramp segment (step segments stay steps); refused above a
+ * driving zone's max ramp. */
 bool profile_executor_at_set_rate(float r_c_per_hr);
 /* Copies the state under the lock and clears the on-tick counters. */
 bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out);
-/* Relays off, no fault, executor IDLE; the board lock stays set so no other profile can start. */
+/* Relays off, no fault, executor IDLE; the board lock stays set so no other profile can start. Accepts RUNNING and DONE
+ * (and IDLE in the hand-over gap, a no-op); refuses FAULTED and PAUSED so a latched guard trip is never cleared by it. */
 bool profile_executor_at_stop_for_handover(void);
 
 /* Stops whatever is running/paused/faulted, drops every active zone's

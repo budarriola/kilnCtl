@@ -1234,7 +1234,7 @@ void executor_task_entry(void *arg)
                     capture_run_snapshot(&done_snap);
                     xSemaphoreGive(s_exec.lock);
                     exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
-                    if (cfg_fs_is_available()) {
+                    if (!s_exec.at_run && cfg_fs_is_available()) { /* E3h: an autotune run is no firing */
                         /* FILESYSTEM.md dual-write window: this run reached a genuine
                          * completion with cfg_fs live -- counts toward the exit criterion's
                          * "one complete firing run file-backed" leg. Sticky/idempotent. */
@@ -1244,7 +1244,7 @@ void executor_task_entry(void *arg)
                 }
                 seg = &s_exec.profile.segments[s_exec.segment_index];
             }
-        } else if (lock_ok || stretched_this_tick) {
+        } else if (lock_ok || stretched_this_tick || (s_exec.at_end_hold_req && s_exec.dwelling)) {
             exec_elapsed_accumulate(&s_exec.segment_elapsed_s, &s_exec.segment_elapsed_rem_ms, dt_s);
             if (!s_exec.dwelling) {
                 float new_target;
@@ -1397,7 +1397,7 @@ void executor_task_entry(void *arg)
                         capture_run_snapshot(&done_snap);
                         xSemaphoreGive(s_exec.lock);
                         exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
-                        if (cfg_fs_is_available()) {
+                        if (!s_exec.at_run && cfg_fs_is_available()) { /* E3h: an autotune run is no firing */
                             /* FILESYSTEM.md dual-write window: this run reached a genuine
                              * completion with cfg_fs live -- counts toward the exit criterion's
                              * "one complete firing run file-backed" leg. Sticky/idempotent. */

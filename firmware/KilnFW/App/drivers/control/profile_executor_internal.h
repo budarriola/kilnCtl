@@ -904,7 +904,7 @@ typedef struct {
     const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), read by run() for the poster only */
     const profile_exec_at_cfg_t *at_req_cfg;
     TaskHandle_t at_req_task;                /* the posting task: only it may use the request */
-    /* Run-time copy of the per-zone overrides; kept for E3h (at_hold_now / bumpless seeding re-read the gains). */
+    /* Run-time copy of the per-zone overrides (the engine and E3i re-read the gains). */
     struct { float kp, ki, kd, pid_range_c; } at_zone[MAX31856_CHANNEL_COUNT];
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
@@ -1233,6 +1233,9 @@ typedef struct {
     char reason[sizeof(s_exec.fault_reason)];
 } run_snapshot_buf_t;
 
+
+/* E3h: open-ended hold sentinel: ~136 years in minutes, dwell_min * 60 stays inside uint32_t. */
+#define AT_HOLD_OPEN_DWELL_MIN (0xFFFFFFFFu / 60u)
 
 /* E3h: halt body shared with profile_executor_at_stop_for_handover() (keep_at_lock keeps the board lock set). */
 void exec_halt_impl(bool keep_at_lock);
