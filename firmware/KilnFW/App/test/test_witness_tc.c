@@ -115,11 +115,11 @@ void run_test_witness_tc(void)
                        "a lone low-reading bending zone beside two Upright zones is AHEAD against the lower-bound median; the Upright zones are not flagged");
             witness_tc_zone_in_t mix[3] = {bent(-25.0), bent(0.0), upright(6.0)};
             witness_tc_suspect(mix, 3, TH, &o);
-            TEST_CHECK(o.mask == 1u && o.reason[0] == WITNESS_TC_REASON_AHEAD && fabs(o.excess_ahead_c[0] - 25.0) < 1e-9,
+            TEST_CHECK(o.reason[0] == WITNESS_TC_REASON_AHEAD && fabs(o.excess_ahead_c[0] - 25.0) < 1e-9 && !(o.reason[1]),
                        "A -25 and B 0 bending, C Upright at lower bound 6: A is AHEAD against the lower-bound median 0");
             witness_tc_zone_in_t mix2[3] = {bent(-5.0), bent(0.0), upright(6.0)};
             witness_tc_suspect(mix2, 3, TH, &o);
-            TEST_CHECK(o.mask == 0u, "-5 against the lower-bound median 0 is under TH");
+            TEST_CHECK(o.reason[0] == 0u && o.reason[1] == 0u, "-5 against the lower-bound median 0 is under TH");
         }
         z[0] = upright(0.0);
         z[1] = upright(0.0);
