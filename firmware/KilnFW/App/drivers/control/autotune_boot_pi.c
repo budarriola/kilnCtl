@@ -18,12 +18,18 @@ float boot_pi_range_c(float max_temp_c)
     return 10.0f * span;
 }
 
-void boot_pi_init(boot_pi_t *p, float kp_start)
+bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_c)
 {
     memset(p, 0, sizeof(*p));
+    p->ti = BOOT_PI_TI_S;
+    // Fail closed: a state that never accumulates and commands no heat.
+    if (!isfinite(max_temp_c) || !isfinite(ambient_c) || max_temp_c <= ambient_c + 1.0f || !isfinite(kp_start) || !(kp_start > 0.0f)) {
+        p->refused = true;
+        return false;
+    }
     p->kp_start = kp_start;
     p->kp = kp_start;
-    p->ti = BOOT_PI_TI_S;
+    return true;
 }
 
 // New gains from k'; true when they differ from the current ones by 5% or more.
@@ -78,7 +84,7 @@ static unsigned boot_pi_close(boot_pi_t *p, float ambient_c)
         const float k_before = p->k_est;
         if (p->o_n >= 4 && p->o_ruu > 0.0) {
             float k = (float)(p->o_ru / p->o_ruu);
-            if (k > 1.0e-4f) p->k_est = k;
+            if (isfinite(k) && k > 1.0e-4f) p->k_est = k;
         }
         if (p->m[j] - ambient_c >= BOOT_PI_K_DONE_C && p->k_est > 0.0f) p->done = true;
         if (p->k_est != k_before && boot_pi_gains(p)) ret |= BOOT_PI_R_GAINS;
@@ -88,6 +94,12 @@ static unsigned boot_pi_close(boot_pi_t *p, float ambient_c)
 
 unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
 {
+    if (p->refused) return 0u;
+    // A non-finite reading or duty would poison the sums (and k' for good): taint the open block and skip the tick.
+    if (!isfinite(q) || !isfinite(duty)) {
+        p->acc_bad = true;
+        return 0u;
+    }
     p->acc_q += q;
     p->acc_u += relay_on ? 1.0 : 0.0;
     p->acc_du += duty;
@@ -99,7 +111,8 @@ unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad
 
 float boot_pi_cap_duty(const boot_pi_t *p, float duty)
 {
-    if (p->k_est <= 0.0f && duty > BOOT_PI_COLD_CAP) return BOOT_PI_COLD_CAP;
+    if (p->refused) return 0.0f;
+    if (p->k_est <= 0.0f && !(duty <= BOOT_PI_COLD_CAP)) return BOOT_PI_COLD_CAP; // NaN caps too
     return duty;
 }
 

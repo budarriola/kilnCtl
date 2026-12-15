@@ -198,6 +198,7 @@ void sfe_adapt_defaults(sfe_adapt_t *a)
 }
 
 #define AD_BLK_S 60.0f
+#define SFE_BP_MAX_TEMP_C 1300.0f /* the sim kilns' max temperature (SIM_KILN_BIG_MAX_TEMP_C); the module only validates it */
 #define AD_NB 64
 #define AD_L 5
 #define AD_NS 40
@@ -228,7 +229,7 @@ typedef struct {
     bool   use_bp;
 } adapt_t;
 
-static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z)
+static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, float ambient_c)
 {
     memset(a, 0, sizeof(*a));
     a->kp_start = (c->kp_start > 0.0f) ? c->kp_start : z->pid_cfg.kp;
@@ -241,10 +242,15 @@ static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z)
     a->last_cut_nb = -1000;
     a->kick_on = (c->flags & SFE_AD_KICK) != 0;
     a->first_assign = a->kick_on;
-    a->use_bp = (c->flags & ~(SFE_AD_UNWIND | SFE_AD_RAMP_FF)) == (SFE_AD_TANGENT | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP);
+    // The module path only for the DEC flags AND the module's own constants: its rules are compiled in, so any other cfg value
+    // (or force_legacy) must take the legacy path, which honours the cfg fields.
+    a->use_bp = !c->force_legacy && (c->flags & ~(SFE_AD_UNWIND | SFE_AD_RAMP_FF)) == (SFE_AD_TANGENT | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP) &&
+                c->horizon_s == BOOT_PI_HORIZON_S && c->unwind_frac == BOOT_PI_UNWIND_FRAC && c->cold_cap == BOOT_PI_COLD_CAP &&
+                c->ti_ref_k == BOOT_PI_TI_REF_K && c->ti_floor_s == BOOT_PI_TI_FLOOR_S && c->ti_s == BOOT_PI_TI_S &&
+                c->up_step_max == BOOT_PI_UP_STEP && a->kp_min == a->kp_start / BOOT_PI_KP_FLOOR_DIV && a->kp_max == a->kp_start;
     if (a->use_bp) {
-        boot_pi_init(&a->bp, a->kp_start);
-        a->ti = a->bp.ti;
+        if (boot_pi_init(&a->bp, a->kp_start, SFE_BP_MAX_TEMP_C, ambient_c)) a->ti = a->bp.ti;
+        else a->use_bp = false;
     }
     z->pid_cfg.kp = a->kp;
     z->pid_cfg.ki = a->kp / a->ti;
@@ -263,6 +269,7 @@ static void adapt_bp_tick(adapt_t *a, zone_runtime_t *z, uint8_t i, float q, boo
     a->k_est = a->bp.k_est;
     if (!(r & BOOT_PI_R_GAINS)) return;
     if (a->bp.kp > kp_before && !a->first_up_set) { a->first_up_set = true; out->adapt_kp_first_up_s[i] = wall_s; }
+    if (kp_before > 0.0f && a->bp.kp / kp_before > out->adapt_max_kp_up_ratio) out->adapt_max_kp_up_ratio = a->bp.kp / kp_before;
     a->kp = a->bp.kp;
     a->ti = a->bp.ti;
     z->pid_cfg.kp = a->kp;
@@ -297,6 +304,7 @@ static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *
     }
     if (fabsf(target / a->kp - 1.0f) < 0.05f && fabsf(ti / a->ti - 1.0f) < 0.05f) return;
     if (target > a->kp && !a->first_up_set) { a->first_up_set = true; out->adapt_kp_first_up_s[i] = wall_s; }
+    if (a->kp > 0.0f && target / a->kp > out->adapt_max_kp_up_ratio) out->adapt_max_kp_up_ratio = target / a->kp;
     a->kp = target;
     a->ti = ti;
     z->pid_cfg.kp = a->kp;
@@ -672,7 +680,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
     // zones past NZ stay inactive: they never qualify as FF neighbours.
     S->adapt_on = (cfgp->adapt.flags != 0);
     for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
-    if (S->adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&S->ad[i], &cfgp->adapt, &s_exec.zones[i]);
+    if (S->adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&S->ad[i], &cfgp->adapt, &s_exec.zones[i], ambient_c);
     for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = ambient_c; S->ema_read[i] = ambient_c; S->ema_err[i] = 0.0f; }
     S->ema_a = dt_s / (SFE_SMOOTH_TAU_S + dt_s);
     S->fcfg = (firing_score_cfg_t){ .band_c = 10.0f };

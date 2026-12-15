@@ -24,6 +24,7 @@
 
 #include "test_common.h"
 #include "sim_firing_eval.h"
+#include "../drivers/control/autotune_boot_pi.h"
 #include "../drivers/control/profile_executor_internal.h" /* s_exec (the real one sim_firing_eval.c defines) */
 #include "sim_kiln_presets.h"
 #include "sim_measured_zone_constants.h"
@@ -757,6 +758,17 @@ static void adapt_cfg(sfe_cfg_t *cfg, const char *preset)
     cfg->seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 400.0f, .hold_s = 600.0f };
 }
 
+typedef struct { long n; unsigned hash; } par_trace_t;
+static void par_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    par_trace_t *t = (par_trace_t *)ctx;
+    unsigned b;
+    (void)t_s; (void)sp; (void)rd; (void)relay;
+    memcpy(&b, &duty[0], sizeof(b));
+    t->hash = (t->hash ^ b) * 16777619u;
+    t->n++;
+}
+
 static void test_adaptation(void)
 {
     TEST_SECTION("online gain adaptation: warm-up tangent, cold-start kick, same code on every kiln");
@@ -798,9 +810,12 @@ static void test_adaptation(void)
     sfe_cfg_t cd; sfe_cfg_default(&cd);
     TEST_CHECK(sim_kiln_preset_by_name("big_uncoupled", &cd.plant), "preset");
     sfe_bootstrap_apply(&cd, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
-    TEST_CHECK(cd.adapt.flags == (SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP) && cd.adapt.horizon_s == 450.0f &&
-               cd.adapt.unwind_frac == 0.3f && cd.adapt.ti_ref_k == 0.15f && cd.adapt.ti_floor_s == 600.0f && cd.adapt.cold_cap == 0.17f,
-               "SFE_BOOT_DEFAULT = tangent + 0.3 unwind + Ti scaling + cold cap, horizon 450 s (plan sec 10)");
+    // The cfg fields must equal the module's compiled constants: that equality is what routes the DEC config through
+    // autotune_boot_pi.c (sim_firing_eval.c adapt_init); the module, not these fields, then drives the gains.
+    TEST_CHECK(cd.adapt.flags == (SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP) && cd.adapt.horizon_s == BOOT_PI_HORIZON_S &&
+               cd.adapt.unwind_frac == BOOT_PI_UNWIND_FRAC && cd.adapt.ti_ref_k == BOOT_PI_TI_REF_K && cd.adapt.ti_floor_s == BOOT_PI_TI_FLOOR_S &&
+               cd.adapt.cold_cap == BOOT_PI_COLD_CAP && cd.adapt.ti_s == BOOT_PI_TI_S && cd.adapt.up_step_max == BOOT_PI_UP_STEP,
+               "SFE_BOOT_DEFAULT = tangent + 0.3 unwind + Ti scaling + cold cap, horizon 450 s (plan sec 10), equal to the module constants");
     sfe_cfg_t cu = cfg; cu.adapt.flags = SFE_AD_TANGENT;   // no unwind
     sfe_result_t ru;
     TEST_CHECK(sfe_run(&cu, &ru), "no-unwind run");
@@ -844,6 +859,68 @@ static void test_adaptation(void)
         sfe_result_t rz;
         TEST_CHECK(sfe_run(&cz, &rz), "no-Ti-scaling run");
         TEST_CHECK_NEAR(rz.adapt_ti_final[0], 3600.0f, 1e-3, "Ti stays 3600 s without the flag");
+    }
+    // 4d2. the production module's pins (autotune_boot_pi.c, E3e) through the evaluator
+    {
+        TEST_CHECK(BOOT_PI_HORIZON_S == 450.0f && BOOT_PI_UP_STEP == 1.5f && BOOT_PI_KP_FLOOR_DIV == 30.0f, "module constants: horizon 450, up-step 1.5, floor Kp_d/30");
+        static const struct { const char *preset; float max_temp_c; bool floor_binds; } pin[] = {
+            { "small_tau30", SIM_KILN_BIG_MAX_TEMP_C, false },   // Kp = 1/(450 k') strictly between the floor and Kp_d
+            { "small_tau15", 100.0f, true },                      // 1/(450 k') below Kp_d/30: the floor binds
+        };
+        for (size_t pi = 0; pi < sizeof(pin) / sizeof(pin[0]); pi++) {
+            sfe_cfg_t cq; sfe_result_t rq;
+            sfe_cfg_default(&cq);
+            TEST_CHECK(sim_kiln_preset_by_name(pin[pi].preset, &cq.plant), "preset");
+            sfe_bootstrap_apply(&cq, pin[pi].max_temp_c, SFE_BOOT_DEFAULT);
+            cq.n_seg = 2;
+            cq.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
+            cq.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 400.0f, .hold_s = 600.0f };
+            TEST_CHECK(sfe_run(&cq, &rq), "module pin run");
+            const float kd = cq.zone[0].pid.kp, kest = rq.adapt_k_est[0];
+            const float want = fminf(kd, fmaxf(kd / 30.0f, 1.0f / (450.0f * kest)));
+            const bool binds = 1.0f / (450.0f * kest) < kd / 30.0f;
+            TEST_CHECK(binds == pin[pi].floor_binds, "the preset sits on the intended side of the Kp_d/30 floor");
+            TEST_CHECK_NEAR(rq.adapt_kp_final[0], want, want * 0.05, "adapt_kp_final == clamp(1/(450 k'), Kp_d/30, Kp_d) (5% change hysteresis)");
+            if (pin[pi].floor_binds) TEST_CHECK_NEAR(rq.adapt_kp_final[0], kd / 30.0f, 1e-6, "floor: Kp sits exactly on Kp_d/30");
+            TEST_CHECK(rq.adapt_max_kp_up_ratio <= 1.5f + 1e-4f, "no Kp step above 1.5x");
+        }
+        sfe_cfg_t cu; sfe_result_t ru;
+        adapt_cfg(&cu, "big_uncoupled");
+        sfe_bootstrap_apply(&cu, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
+        cu.seg[1].target_c = 400.0f;
+        TEST_CHECK(sfe_run(&cu, &ru), "up-step run");
+        TEST_CHECK(ru.adapt_max_kp_up_ratio > 1.499f && ru.adapt_max_kp_up_ratio <= 1.5f + 1e-4f, "the 1.5x up-step bound binds and holds (big_uncoupled)");
+    }
+    // 4d3. parity: the legacy evaluator path and autotune_boot_pi.c give identical gains, k' and duty traces on the DEC config
+    {
+        static const struct { const char *preset; float max_temp_c; } par[] = { { "big_uncoupled", SIM_KILN_BIG_MAX_TEMP_C }, { "small_tau30", SIM_KILN_BIG_MAX_TEMP_C }, { "small_tau15", 100.0f } };
+        for (size_t pi = 0; pi < sizeof(par) / sizeof(par[0]); pi++) {
+            par_trace_t tm = { 0 }, tl = { 0 };
+            sfe_result_t rm, rl;
+            sfe_cfg_t cm; sfe_cfg_default(&cm);
+            TEST_CHECK(sim_kiln_preset_by_name(par[pi].preset, &cm.plant), "preset");
+            sfe_bootstrap_apply(&cm, par[pi].max_temp_c, SFE_BOOT_DEFAULT);
+            cm.n_seg = 2;
+            cm.seg[0] = (sfe_seg_t){ .rate_c_per_hr = 80.0f, .target_c = 120.0f, .hold_s = 3600.0f };
+            cm.seg[1] = (sfe_seg_t){ .rate_c_per_hr = 150.0f, .target_c = 400.0f, .hold_s = 600.0f };
+            sfe_cfg_t cl = cm;
+            cl.adapt.force_legacy = true;
+            cm.trace = par_trace_cb; cm.trace_ctx = &tm;
+            cl.trace = par_trace_cb; cl.trace_ctx = &tl;
+            TEST_CHECK(sfe_run(&cm, &rm) && sfe_run(&cl, &rl), "parity runs");
+            TEST_CHECK(rm.adapt_kp_final[0] == rl.adapt_kp_final[0] && rm.adapt_ti_final[0] == rl.adapt_ti_final[0] && rm.adapt_k_est[0] == rl.adapt_k_est[0] &&
+                       rm.adapt_kp_changes == rl.adapt_kp_changes, "module and legacy path: identical Kp, Ti, k', change count");
+            TEST_CHECK(tm.n == tl.n && tm.hash == tl.hash && tm.n > 1000, "module and legacy path: identical duty trace");
+            printf("  parity %s: Kp %.5f Ti %.0f k' %.4f, %ld ticks, duty hash %08x\n", par[pi].preset, (double)rm.adapt_kp_final[0], (double)rm.adapt_ti_final[0], (double)rm.adapt_k_est[0], tm.n, (unsigned)tm.hash);
+        }
+        // a cfg that departs from the module's compiled constants must take the legacy path (it honours the field): horizon 300 s
+        sfe_cfg_t ch; sfe_result_t rh0, rh1;
+        adapt_cfg(&ch, "small_tau30");
+        sfe_bootstrap_apply(&ch, SIM_KILN_BIG_MAX_TEMP_C, SFE_BOOT_DEFAULT);
+        TEST_CHECK(sfe_run(&ch, &rh0), "horizon 450 run");
+        ch.adapt.horizon_s = 300.0f;
+        TEST_CHECK(sfe_run(&ch, &rh1), "horizon 300 run");
+        TEST_CHECK(rh1.adapt_kp_final[0] > 1.2f * rh0.adapt_kp_final[0], "a cfg horizon other than the module's drives the legacy path (Kp = 1/(k' 300))");
     }
     // 4e. a Kp change is bumpless: the first tick after the re-seed moves the duty by < 0.02 even on a kiln whose Kp cut lands at a
     // positive error (size_3h_3z_pwr1p5 absorbed a 0.09..0.14 jump when the re-seed was missing)

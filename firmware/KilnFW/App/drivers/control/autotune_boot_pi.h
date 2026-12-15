@@ -48,20 +48,22 @@ typedef struct {
     uint32_t nb;                     /* closed blocks */
     uint16_t acc_n, o_n;
     uint8_t  bad_mask;               /* ring slot bits: saturated or locked */
-    bool     acc_bad, done;          /* done: k' final, blocks no longer tracked */
+    bool     acc_bad, done, refused;          /* done: k' final, blocks no longer tracked */
 } boot_pi_t;
 
 /* Start gains for a kiln whose hottest allowed temperature is max_temp_c (span = max - 20). */
 float boot_pi_start_kp(float max_temp_c);
 float boot_pi_range_c(float max_temp_c);
 
-void boot_pi_init(boot_pi_t *p, float kp_start); /* p->kp = kp_start, p->ti = BOOT_PI_TI_S */
+/* p->kp = kp_start, p->ti = BOOT_PI_TI_S. Returns false (and leaves a refused state: tick does nothing, boot_pi_cap_duty
+ * returns 0) for a non-finite max_temp_c or ambient_c, max_temp_c <= ambient_c + 1, or a non-finite / non-positive kp_start. */
+bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_c);
 
 /* One control tick. q reading, relay_on the applied relay state, duty the commanded duty, bad = a locked tick (taints the
  * block), dt_s the tick, ambient_c the kiln ambient. Returns BOOT_PI_R_* bits. */
 unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c);
 
-/* The cold cap: the duty to command (duty itself once k' is known). */
+/* The cold cap: the duty to command (duty itself once k' is known; 0 for a refused state; a NaN duty is capped). */
 float boot_pi_cap_duty(const boot_pi_t *p, float duty);
 /* Integral to subtract at ramp-to-hold for a ramp of rate_c_per_s (0 when k' is unknown or ki <= 0). */
 float boot_pi_unwind(const boot_pi_t *p, float rate_c_per_s, float ki);

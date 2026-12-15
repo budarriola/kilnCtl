@@ -150,6 +150,7 @@ typedef struct {
     float ti_ref_k, ti_floor_s;    /* SFE_AD_TI_SCALE: 0.15 C/s, 600 s */
     float cold_cap;                /* SFE_AD_COLD_CAP: 0.17 */
     float ff_frac;                 /* SFE_AD_RAMP_FF: 0.5 */
+    bool  force_legacy;            /* test hook: never take the autotune_boot_pi.c path (parity test) */
 } sfe_adapt_t;
 /* The constants shared by every candidate (a candidate overrides flags and the bounds only). */
 void sfe_adapt_defaults(sfe_adapt_t *a);
@@ -264,6 +265,7 @@ typedef struct {
     long   adapt_kp_changes, adapt_osc_cuts, adapt_lag_boosts, adapt_rate_clamp_ticks, adapt_power_limited_ticks;
     float  adapt_ti_final[SFE_MAX_ZONES];
     float  adapt_max_reseed_jump;          /* max over Kp changes of |duty(first tick after) - duty(last tick before)| */
+    float  adapt_max_kp_up_ratio;          /* max over Kp changes of new Kp / old Kp (1 = never raised) */
     float  adapt_cold_max_duty;            /* highest duty commanded while no k' estimate existed (COLD_CAP) */
     /* S8-faithful rate (SaftyFW safety_guards.c: 60 s average over a whole window, RISING only, two consecutive windows above
      * the limit trip; windows slide per zone from the start of the run) and the lag-time split. */
