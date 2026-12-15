@@ -579,6 +579,7 @@ typedef struct {
     int stage[MAX_SEEDS];
     sfe_zone_t zo1[SFE_MAX_ZONES], zm1[SFE_MAX_ZONES]; /* seed 1 configurations (ORACLE, M1) for the rule checks */
     orc_t orc1;
+    struct est_s est1;
     int m1_stage1;
     double ku_used_err[MAX_SEEDS]; /* |Ku used in the M1 gains / oracle Ku on the firing plant - 1| (stage 3 only, else NAN) */
     fm_t bu[4][MAX_SEEDS]; /* bring-up with the checkpoint switch: 0 BOOT only, 1 CP-M1 (gains + FF), 2 CP-ORACLE, 3 CP-FF-only (FF update, bootstrap gains kept) */
@@ -653,7 +654,7 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
         g_cur_seed_m = (unsigned)s;
         int stage = m1_zones(&r, nz, g_rule, z1, &ku_used, &tu_used);
         P->stage[si] = stage;
-        if (si == 0) { memcpy(P->zo1, zo, sizeof(zo)); memcpy(P->zm1, z1, sizeof(z1)); P->orc1 = orc; P->m1_stage1 = stage; }
+        if (si == 0) { memcpy(P->zo1, zo, sizeof(zo)); memcpy(P->zm1, z1, sizeof(z1)); P->orc1 = orc; P->m1_stage1 = stage; P->est1 = r.est; }
         P->ku_used_err[si] = (stage == 3 && orc.ok && orc.ku_c > 0.0) ? fabs(ku_used / orc.ku_c - 1.0) : NAN;
         g_cur_preset = ap->name; g_cur_arm = "ORACLE";
         fire(&fp, zo, peak, (unsigned)s, false, &P->m[A_ORACLE][si]);
@@ -1037,8 +1038,9 @@ static void rule_checks(void)
             if (exp_o > 25.5) nrange_gt++;
             if (P->m1_stage1 > 0) {
                 const sfe_zone_t *zm = &P->zm1[i];
-                double l = zm->ff_dead_time_s - win; /* the matched/tangent L the M1 gains were built from */
-                if (!(l > 0.0)) bad_ff_m++;
+                const struct est_s *e = &P->est1;
+                double l = (P->m1_stage1 == 3 && e->zf_ok[i]) ? e->zf[i].l_s : (e->tan_l[i] > 0.0 ? e->tan_l[i] : 60.0); /* the matched (relay) or tangent L, from the identification */
+                if (fabs(zm->ff_dead_time_s - (l + win)) > 0.01) bad_ff_m++;
                 double kprime = zm->ff_k_dc / zm->ff_tau_s;
                 double um = (P->peak - o->t_amb) / zm->ff_k_dc;
                 if (um > 1.0) um = 1.0;
