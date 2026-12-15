@@ -781,6 +781,8 @@ static void check_guard_canary(void)
 
 
 /* synthetic rows through the real verdict(): every gate constant must be able to flip the result */
+static int g_syn_guard_seeds = 0;
+static double g_syn_pp_o = 5.0;
 static int synth_verdict(const char *cls, double d_over, double d_rms_x, double d_spread, double d_relay_x, double d_reach, double m_over_base, double m_spread_base)
 {
     g_nrows = 0;
@@ -799,7 +801,8 @@ static int synth_verdict(const char *cls, double d_over, double d_rms_x, double 
             r->over = (a == 0 ? m_over_base : m_over_base + d_over) + j;
             r->spread = (a == 0 ? m_spread_base : m_spread_base + d_spread) + j;
             r->relays = (a == 0 ? 100.0 : 100.0 * d_relay_x) + j;
-            r->pp = 5.0;
+            r->pp = a == 0 ? g_syn_pp_o : 5.0;
+            r->guard = (a == 1 && s < g_syn_guard_seeds) ? 1.0 : 0.0;
         }
     int np, nf, ni;
     return verdict(false, &np, &nf, &ni);
@@ -818,6 +821,16 @@ static void synthetic_gate_checks(void)
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, -3.0, 1.0, 0.0, 2.0, 5.0) == 2, "negative control: an M1 spread WIN voids the instrument (exit 2)");
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "negative control: equal M1 is valid");
     TEST_CHECK(synth_verdict("asym", -3.0, 1.0, -3.0, 1.0, 0.0, 6.0, 5.0) == 0, "a non-control scenario may win");
+    g_syn_guard_seeds = 2;
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "guards: M1 tripping on 2 seeds against ORACLE 0 is inside the +1 allowance of the relative rule");
+    g_syn_guard_seeds = 3;
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "guards: M1 tripping on 3 seeds against ORACLE 0 fails");
+    g_syn_guard_seeds = 0;
+    g_syn_pp_o = 40.0;
+    TEST_CHECK(synth_verdict("asym", 5.0, 1.0, 5.0, 1.0, 0.0, 2.0, 1.0) == 0, "an unusable reference (ORACLE p-p 40 C > 30 C) gives NA, not a verdict");
+    g_syn_pp_o = 25.0;
+    TEST_CHECK(synth_verdict("asym", 5.0, 1.0, 5.0, 1.0, 0.0, 2.0, 1.0) == 1, "a usable reference (ORACLE p-p 25 C) is judged");
+    g_syn_pp_o = 5.0;
 }
 
 static void self_checks(void)
