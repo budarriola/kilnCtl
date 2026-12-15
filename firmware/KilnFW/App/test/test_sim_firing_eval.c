@@ -1493,43 +1493,72 @@ static void test_stepwise_api(void)
     }
 }
 
-// ---- E3i parity: the sfe tick order on the scripted plant of at_bp_parity.h -----------------------------------
-// Per tick (the order sfe_run uses): unwind at the ramp-to-hold edge, control (pid, cold cap), relay, plant step, then the
-// bootstrap PI accounting on the new reading with this tick's relay and duty -- all through the production module and the
-// shared at_bp_wire_*() bodies the executor tick uses too. test_profile_executor_prestart.c runs the real executor tick on
-// the same plant and must produce the pinned sequence (at_bp_parity_golden.h); this test pins the sfe side to it.
+// ---- E3i parity: a real sfe_run session on the scripted plant of at_bp_parity.h -------------------------------
+// The session is stepped with sfe_open / sfe_step (sfe_run's own loop), bootstrap variant SFE_BOOT_ADAPT_DEC, on a one-zone
+// legacy plant that is the scripted first-order one (K1 C/s at full duty, ATP_LOSS 1/s, no delay, lag, noise or relay lag; FF,
+// taper and ramp lock off). It yields the golden Kp / Ti / duty sequence and the readings the plant produced; the executor
+// test replays those readings into the real executor tick (test_profile_executor_prestart.c) and must reproduce the sequence.
+typedef struct { long n; float du[ATP_TICKS]; char relay[ATP_TICKS + 1]; } atp_trace_t;
+static void atp_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                         const float du[SFE_MAX_ZONES], const bool rl[SFE_MAX_ZONES])
+{
+    atp_trace_t *tr = (atp_trace_t *)ctx;
+    (void)t_s; (void)sp; (void)rd;
+    if (tr->n < ATP_TICKS) tr->relay[tr->n] = rl[0] ? '1' : '0';
+    if (tr->n < ATP_TICKS) tr->du[tr->n] = du[0];
+    tr->n++;
+}
+
+static atp_trace_t g_atp_tr;
 static void atp_run(float *kp_s, float *ti_s, float *duty_s)
 {
-    memset(&s_exec, 0, sizeof(s_exec));
-    zone_runtime_t *z = &s_exec.zones[0];
-    const float kp0 = boot_pi_start_kp(ATP_MAX_TEMP_C);
-    z->pid_cfg = (pid_cfg_t){ .kp = kp0, .ki = kp0 / BOOT_PI_TI_S, .kd = 0.0f, .d_filter_tau_s = PID_D_FILTER_TAU_S,
-                              .b = PID_SETPOINT_WEIGHT_B, .pid_range_c = boot_pi_range_c(ATP_MAX_TEMP_C) };
-    pid_reset(&z->pid_state);
-    boot_pi_t bp;
-    TEST_CHECK(boot_pi_init(&bp, kp0, ATP_MAX_TEMP_C, ATP_AMBIENT_C), "parity: boot_pi_init accepts the scripted kiln");
-    heater_output_state_t hs;
-    heater_output_reset(&hs);
-    const heater_output_cfg_t hcfg = { .window_ms = 60000, .min_on_ms = 10000, .min_off_ms = 2000 };
-    float t = ATP_T0_C;
+    atp_trace_t tr;
+    memset(&tr, 0, sizeof(tr));
+    sfe_cfg_t cfg;
+    sfe_cfg_default(&cfg);
+    cfg.relay_lag_s = 0.0f;
+    cfg.use_taper = false;
+    cfg.use_phase3b = false;
+    cfg.seed_on_membership = false;
+    cfg.ramp_lock_band_c = 0.0f;
+    memset(&cfg.plant, 0, sizeof(cfg.plant));
+    cfg.plant.zone_count = 1;
+    sim_plant_cfg_t *pl = &cfg.plant.zone[0].plant;
+    pl->ambient_c = ATP_AMBIENT_C;
+    pl->thermal_mass_j_per_c = 1000.0f;
+    pl->heater_power_w = ATP_K1 * 1000.0f;
+    pl->loss_coeff_w_per_c = ATP_LOSS * 1000.0f;
+    sfe_bootstrap_apply(&cfg, ATP_MAX_TEMP_C, SFE_BOOT_ADAPT_DEC);
+    cfg.n_seg = 1;
+    cfg.seg[0] = (sfe_seg_t){ .rate_c_per_hr = ATP_RATE_C_S * 3600.0f, .target_c = ATP_T0_C + ATP_RATE_C_S * (float)ATP_RAMP_TICKS,
+                              .hold_s = (float)(ATP_TICKS - ATP_RAMP_TICKS + 100) }; /* ends after tick ATP_TICKS */
+    cfg.trace = atp_trace_cb;
+    cfg.trace_ctx = &tr;
+    sfe_result_t res;
+    sfe_session_t *S = sfe_open(&cfg, &res);
+    TEST_CHECK(S != NULL, "parity: sfe_open accepts the scripted plant");
+    if (!S) return;
+    /* The session's tick k is the executor's tick k: the executor profile starts with a degenerate segment (target = the
+     * start temperature, no dwell) so its first tick is the session's tick 0 (setpoint at the start, duty 0, plant at rest)
+     * and the heater windows of the two open on the same tick. */
     for (int k = 0; k < ATP_TICKS; k++) {
-        const bool hold = k >= ATP_RAMP_TICKS;
-        if (hold && k == ATP_RAMP_TICKS) at_bp_wire_unwind(&bp, z, ATP_RATE_C_S);
-        const float sp = ATP_T0_C + ATP_RATE_C_S * (float)(hold ? ATP_RAMP_TICKS : k);
-        const float q = t;
-        z->actual_c = q;                // sfe_run: the tick's reading and setpoint are in place when the accounting re-seeds
-        s_exec.target_c = sp;
-        float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, q, 1.0f, 0.0f, 0.0f, NULL);
-        duty = boot_pi_cap_duty(&bp, duty);
-        z->duty = duty;
-        const bool relay = heater_output_duty(&hs, &hcfg, duty, 1000);
+        const pid_cfg_t g = s_exec.zones[0].pid_cfg; /* the gains tick k's control runs with */
+        if (!sfe_step(S)) { TEST_CHECK(false, "parity: the session ran the whole scripted length"); break; }
         if ((k + 1) % ATP_EVERY == 0) {
             const int i = (k + 1) / ATP_EVERY - 1;
-            kp_s[i] = z->pid_cfg.kp; ti_s[i] = z->pid_cfg.kp / z->pid_cfg.ki; duty_s[i] = duty;
+            kp_s[i] = g.kp; ti_s[i] = g.kp / g.ki; duty_s[i] = tr.du[k];
         }
-        t = atp_plant_step(t, relay);
-        (void)at_bp_wire_tick(&bp, z, 0, t, relay, duty, false, 1.0f, ATP_AMBIENT_C);
     }
+    TEST_CHECK(sfe_close(S), "parity: sfe_close ok");
+    tr.relay[ATP_TICKS] = 0;
+    g_atp_tr = tr;
+}
+
+static void atp_print_f(int i, float v) // a float literal that always has a '.' or exponent
+{
+    char b[40];
+    snprintf(b, sizeof(b), "%.9g", (double)v);
+    printf("%s%s%sf", i ? "," : "", b, strpbrk(b, ".eEn") ? "" : ".0");
 }
 
 static void test_e3i_parity_reference(void)
@@ -1539,12 +1568,12 @@ static void test_e3i_parity_reference(void)
     atp_run(kp, ti, duty);
     if (getenv("KILN_ATP_PRINT")) {
         printf("static const float k_atp_kp[ATP_NS] = {");
-        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)kp[i]);
+        for (int i = 0; i < ATP_NS; i++) atp_print_f(i, kp[i]);
         printf("};\nstatic const float k_atp_ti[ATP_NS] = {");
-        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)ti[i]);
+        for (int i = 0; i < ATP_NS; i++) atp_print_f(i, ti[i]);
         printf("};\nstatic const float k_atp_duty[ATP_NS] = {");
-        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)duty[i]);
-        printf("};\n");
+        for (int i = 0; i < ATP_NS; i++) atp_print_f(i, duty[i]);
+        printf("};\nstatic const char k_atp_relay[ATP_TICKS + 1] = \"%s\";\n", g_atp_tr.relay);
     }
     bool kp_ok = true, ti_ok = true, du_ok = true;
     for (int i = 0; i < ATP_NS; i++) {
@@ -1555,7 +1584,7 @@ static void test_e3i_parity_reference(void)
     TEST_CHECK(kp_ok, "parity (sfe side): Kp sequence equals the pinned one");
     TEST_CHECK(ti_ok, "parity (sfe side): Ti sequence equals the pinned one");
     TEST_CHECK(du_ok, "parity (sfe side): duty sequence equals the pinned one");
-    TEST_CHECK(kp[ATP_NS - 1] < kp[0] * 0.9f, "parity: the scripted plant actually adapted Kp (a vacuous sequence would pass trivially)");
+    TEST_CHECK(kp[ATP_NS - 1] < kp[0] * 0.9f, "parity: the session actually adapted Kp (a vacuous sequence would pass trivially)");
 }
 
 int main(void)

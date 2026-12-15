@@ -45,6 +45,15 @@ void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask)
          * returns 0 duty (fail closed) and nothing accumulates. */
         (void)boot_pi_init(&s_exec.at_bp[zi].bp, cfg->zone[zi].kp, max_c, s_exec.ambient_c);
         s_exec.at_bp[zi].enabled = true;
+        /* The module owns a bootstrap zone's integral gain and range (Ti = BOOT_PI_TI_S until k' is known, range from the
+         * kiln maximum): never trust the caller's ki / pid_range_c. Also what the E3g run-start override (and a reload)
+         * reads, so the executor and sfe start the same. */
+        zone_runtime_t *z = &s_exec.zones[zi];
+        const float ki = cfg->zone[zi].kp / BOOT_PI_TI_S, range_c = boot_pi_range_c(max_c);
+        s_exec.at_zone[zi].ki = ki;
+        s_exec.at_zone[zi].pid_range_c = range_c;
+        z->pid_cfg.ki = ki;
+        z->pid_cfg.pid_range_c = range_c;
     }
 }
 
@@ -71,7 +80,11 @@ AT_BP_NOINLINE void at_bp_pre_tick(zone_runtime_t *z, uint8_t zi, bool sensor_ok
         s_exec.at_bp[zi].prev_dwelling = false;
     } else if (!s_exec.at_bp[zi].prev_dwelling) {
         s_exec.at_bp[zi].prev_dwelling = true;
-        at_bp_wire_unwind(&s_exec.at_bp[zi].bp, z, s_exec.at_bp[zi].ramp_rate_c_per_s);
+        /* Ramp-to-hold only (sfe's rule): the arrived segment must actually hold. A 0-minute dwell between two ramps is a
+         * pass-through, not a hold (the E3h open-ended hold has a huge dwell_min, so it counts). */
+        const bool real_hold = s_exec.segment_index < s_exec.profile.segment_count &&
+                               s_exec.profile.segments[s_exec.segment_index].dwell_min > 0;
+        if (real_hold) at_bp_wire_unwind(&s_exec.at_bp[zi].bp, z, s_exec.at_bp[zi].ramp_rate_c_per_s);
     }
 }
 

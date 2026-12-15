@@ -27,6 +27,7 @@
 #include "live_profile.h" /* live_profile_generation()/live_profile_load_working() -- pass 1 pickup poll */
 #include "ota_state.h" /* ota_http_heat_blocked_by_update() -- heat_interlock.h's own doc comment */
 #include "profile_executor_live_pickup.h"
+#include "profile_executor_at_boot_pi.h" /* E3i */
 /* profiles_validate_candidate() lives in profiles_http_internal.h, which pulls
  * in esp_http_server.h -- NOT host-safe, and test_profile_executor_prestart.c
  * #includes this whole file directly (host-only translation unit). Declared
@@ -1616,6 +1617,10 @@ void executor_task_entry(void *arg)
                 z->cooling_limited = false;
                 continue;
             }
+            /* E3i: bootstrap PI accounting + ramp-to-hold unwind (autotune bootstrap zones only). Before the mode switch so a
+             * gain change lands before pid_fuzzy_prepare_gains() copies the gains into its per-tick config. */
+            if (z->control_mode == ZONE_CONTROL_MODE_PID || z->control_mode == ZONE_CONTROL_MODE_PID_FUZZY)
+                at_bp_pre_tick(z, zi, sensor_ok[zi], dt_s);
             switch (z->control_mode) {
             case ZONE_CONTROL_MODE_PID: {
                 /* &z->pid_cfg directly -- no copy, no adjustment. Bit-for-bit

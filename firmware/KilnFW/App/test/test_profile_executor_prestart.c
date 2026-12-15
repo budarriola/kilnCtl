@@ -16768,23 +16768,42 @@ static void test_e3g_reboot_never_resumes(void)
 /* ---- E3i: executor PID-tick wiring of autotune_boot_pi for an autotune run's bootstrap zones ---------------- */
 #include "at_bp_parity.h"
 
-static void e3i_start(bool bootstrap, float max_c, char *err, size_t err_cap, bool *ok_out)
+static float g_e3i_rate_c_s = ATP_RATE_C_S; /* the scripted ramp's rate (a test may slow it) */
+static float g_e3i_t0_c = ATP_T0_C;          /* the scripted start temperature (a test may start warmer: a cold start at ambient waits out the relay minimum on-time) */
+static float g_e3i_wind_at_tick = -1.0f;     /* e3i_event_step: tick at which to wind the integral by g_e3i_wind_duty */
+static float g_e3i_wind_duty = 0.0f;
+/* ki / range_c: what the caller hands in for the bootstrap zone (the module must own both); < 0 = the correct values. */
+static void e3i_start_ex(bool bootstrap, float max_c, float ki, float range_c, int nseg, char *err, size_t err_cap, bool *ok_out)
 {
     profile_t p;
     profile_exec_at_cfg_t cfg;
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 1;
-    p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * (float)ATP_RAMP_TICKS, ATP_RATE_C_S * 3600.0f, 10);
+    p.segments[0] = zone_ramp_seg(g_e3i_t0_c + g_e3i_rate_c_s * (float)ATP_RAMP_TICKS, g_e3i_rate_c_s * 3600.0f, 30);
+    if (nseg == 2) { /* a ramp, a 0-minute dwell, a ramp, then a real hold */
+        p.segment_count = 2;
+        p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 700.0f, ATP_RATE_C_S * 3600.0f, 0);
+        p.segments[1] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 1400.0f, ATP_RATE_C_S * 3600.0f, 10);
+    }
     monitor_only_tick_setup(true);
     g_stub_max_temp_c[0] = max_c;
-    set_test_thermo_reading(0, ATP_T0_C);
+    /* nseg 3 (the parity run): the executor steps its schedule before it controls, the sfe session after. Starting the ramp
+     * one tick's rise below the first (quantised) reading puts the executor's setpoint at tick k at ATP_T0_C + rate * k, the
+     * session's, and the heater windows then open on the same ticks (a one-tick schedule offset flips whole windows at the
+     * 1/6 minimum on-time). */
+    set_test_thermo_reading(0, nseg == 3 ? ATP_T0_C - ATP_RATE_C_S : g_e3i_t0_c);
     memset(&cfg, 0, sizeof(cfg));
     cfg.zone[0].kp = boot_pi_start_kp(ATP_MAX_TEMP_C);
-    cfg.zone[0].ki = cfg.zone[0].kp / BOOT_PI_TI_S;
-    cfg.zone[0].pid_range_c = boot_pi_range_c(ATP_MAX_TEMP_C);
+    cfg.zone[0].ki = ki >= 0.0f ? ki : cfg.zone[0].kp / BOOT_PI_TI_S;
+    cfg.zone[0].pid_range_c = range_c >= 0.0f ? range_c : boot_pi_range_c(ATP_MAX_TEMP_C);
     cfg.zone[0].bootstrap = bootstrap;
     *ok_out = profile_executor_run_autotune(&p, &cfg, err, err_cap);
+}
+
+static void e3i_start(bool bootstrap, float max_c, char *err, size_t err_cap, bool *ok_out)
+{
+    e3i_start_ex(bootstrap, max_c, -1.0f, -1.0f, 1, err, err_cap, ok_out);
 }
 
 /* One executor tick on the scripted plant: the reading is the plant state, the plant then advances on the applied relay. */
@@ -16799,18 +16818,26 @@ static float e3i_tick(float t_c, int *relay_ticks)
 
 static void test_e3i_parity_with_sfe(void)
 {
-    TEST_SECTION("E3i parity: the real executor tick on the scripted plant gives the sfe Kp / Ti / duty sequence");
+    TEST_SECTION("E3i parity: the real executor tick on the readings of a real sfe session gives the sfe Kp / Ti / duty sequence");
     char err[160] = {0};
     bool ok = false;
-    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    e3i_start_ex(true, ATP_MAX_TEMP_C, -1.0f, -1.0f, 3, err, sizeof(err), &ok);
     TEST_CHECK(ok, err[0] ? err : "E3i: bootstrap autotune run starts");
     TEST_CHECK(s_exec.at_bp[0].enabled, "the bootstrap zone's PI state is enabled");
     static float kp[ATP_NS], ti[ATP_NS], duty[ATP_NS];
+    static char relay_seq[ATP_TICKS + 1];
     float t = ATP_T0_C;
     int relay_ticks = 0;
     const int set_calls_before = g_zc_set_calls;
     for (int k = 0; k < ATP_TICKS; k++) {
-        t = e3i_tick(t, &relay_ticks);
+        /* The sfe session's plant is this first-order plant with its reading quantised to the MAX31856 step; the executor
+         * drives its own copy of it closed loop (the relay phase of the two loops is one and the same). */
+        set_test_thermo_reading(0, roundf(t / ATP_TC_STEP_C) * ATP_TC_STEP_C);
+        aux_test_run_task_ticks(1);
+        const int relay_on = s_exec.zones[0].relay_commanded_on ? 1 : 0;
+        relay_seq[k] = relay_on ? '1' : '0';
+        relay_ticks += relay_on;
+        t = atp_plant_step(t, relay_on);
         if ((k + 1) % ATP_EVERY == 0) {
             const int i = (k + 1) / ATP_EVERY - 1;
             const zone_runtime_t *z = &s_exec.zones[0];
@@ -16819,14 +16846,24 @@ static void test_e3i_parity_with_sfe(void)
     }
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && relay_ticks > 100, "the run is live and the relay actually fired (not a vacuous loop)");
     TEST_CHECK(g_zc_set_calls == set_calls_before, "no zones_config_set_* call while the bootstrap PI adapts the gains (RAM only)");
+    /* The duty (and Kp / Ti, which follow the same relay-fed blocks) is compared while the two relay sequences are still one and the same:
+     * the executor re-seeds at the start of the next tick, the session at the end of its own (a ~6e-4 duty phase, see
+     * ATP_DUTY_TOL), and a duty that small flips a heater window near the 1/6 minimum on-time, after which the two plants are
+     * different closed loops (the duty is then compared to nothing it could equal). */
+    int diverge = ATP_TICKS;
+    for (int k = 0; k < ATP_TICKS; k++) if (relay_seq[k] != k_atp_relay[k]) { diverge = k; break; }
+    const int n_duty_samples = diverge / ATP_EVERY;
+    const int n_gain_samples = n_duty_samples + 1 < ATP_NS ? n_duty_samples + 1 : ATP_NS; /* the gains at a sample reflect the blocks closed before it, a flip taints the one still open */
+    printf("  parity: relay sequences agree for %d ticks (%d duty samples compared)\n", diverge, n_duty_samples);
+    TEST_CHECK(n_duty_samples >= 24, "the duty is compared over at least the first 24 samples (past the first gain changes)");
     bool kp_ok = true, ti_ok = true, du_ok = true;
     int first_bad = -1;
     for (int i = 0; i < ATP_NS; i++) {
-        if (fabsf(kp[i] - k_atp_kp[i]) > 1e-4f * fabsf(k_atp_kp[i]) + 1e-9f) { kp_ok = false; if (first_bad < 0) first_bad = i; }
-        if (fabsf(ti[i] - k_atp_ti[i]) > 1e-3f * fabsf(k_atp_ti[i]) + 1e-6f) ti_ok = false;
-        if (fabsf(duty[i] - k_atp_duty[i]) > ATP_DUTY_TOL) { du_ok = false; if (first_bad < 0) first_bad = i; }
+        if (i < n_gain_samples && fabsf(kp[i] - k_atp_kp[i]) > 1e-4f * fabsf(k_atp_kp[i]) + 1e-9f) { kp_ok = false; if (first_bad < 0) first_bad = i; }
+        if (i < n_gain_samples && fabsf(ti[i] - k_atp_ti[i]) > 1e-3f * fabsf(k_atp_ti[i]) + 1e-6f) ti_ok = false;
+        if (i < n_duty_samples && fabsf(duty[i] - k_atp_duty[i]) > ATP_DUTY_TOL) { du_ok = false; if (first_bad < 0) first_bad = i; }
     }
-    { float md = 0.0f; for (int i = 0; i < ATP_NS; i++) md = fmaxf(md, fabsf(duty[i] - k_atp_duty[i])); printf("  parity: max |duty diff| %.5f\n", (double)md); }
+    { float md = 0.0f; for (int i = 0; i < ATP_NS; i++) md = fmaxf(md, i < n_duty_samples ? fabsf(duty[i] - k_atp_duty[i]) : 0.0f); printf("  parity: max |duty diff| %.5f\n", (double)md); }
     if (first_bad >= 0) printf("  first mismatch at sample %d: kp %.6g vs %.6g, duty %.5g vs %.5g\n", first_bad,
                                (double)kp[first_bad], (double)k_atp_kp[first_bad], (double)duty[first_bad], (double)k_atp_duty[first_bad]);
     TEST_CHECK(kp_ok, "parity (executor): Kp sequence equals the sfe one");
@@ -16936,6 +16973,143 @@ static void test_e3i_start_refusal_and_nominal_dt(void)
     profile_executor_halt();
 }
 
+/* One executor tick on a scripted plant with its own full-duty rate k1 (C/s). */
+static float e3i_tick_k1(float t_c, float k1)
+{
+    set_test_thermo_reading(0, t_c);
+    aux_test_run_task_ticks(1);
+    const float relay = s_exec.zones[0].relay_commanded_on ? 1.0f : 0.0f;
+    return t_c + k1 * relay - ATP_LOSS * (t_c - ATP_AMBIENT_C);
+}
+
+#define E3I_STEP_TOL 0.004f /* a normal tick moves the duty by ~4e-4 on this ramp; a gain-ratio rescale is several times this */
+
+/* Runs a bootstrap run in control mode `mode` on a plant of full-duty rate k1 and returns the largest duty step seen on
+ * the tick a gain change or the cold-cap lift lands on, and on the tick after it. *events counts those ticks and
+ * *gain_events the ones that changed Kp. */
+static float e3i_event_step(zone_control_mode_t mode, float k1, int ticks, int *events, int *gain_events)
+{
+    char err[160] = {0};
+    bool ok = false;
+    g_stub_control_mode_read_ok = true;
+    reset_fuzzy_gain_test_state();
+    s_test_fuzzy_strength_present = (mode == ZONE_CONTROL_MODE_PID_FUZZY);
+    s_test_fuzzy_strength_pct = 100.0f;
+    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    g_stub_control_mode[0] = mode;
+    s_exec.zones[0].control_mode = mode;
+    float t = g_e3i_t0_c, worst = 0.0f;
+    float prev_duty = 0.0f, prev_kp = s_exec.zones[0].pid_cfg.kp;
+    bool prev_capped = true;
+    int after_event = 0;
+    *events = 0; *gain_events = 0;
+    for (int k = 0; k < ticks; k++) {
+        if (k == (int)g_e3i_wind_at_tick) /* wind the integral so the raw PID duty is well above the cold cap */
+            s_exec.zones[0].pid_state.integral += g_e3i_wind_duty / s_exec.zones[0].pid_cfg.ki;
+        t = e3i_tick_k1(t, k1);
+        const zone_runtime_t *z = &s_exec.zones[0];
+        const bool lifted = prev_capped && s_exec.at_bp[0].bp.k_est > 0.0f;
+        const bool gain = z->pid_cfg.kp != prev_kp;
+        const float step = fabsf(z->duty - prev_duty);
+        if (k > 0 && (lifted || gain || after_event > 0)) {
+            if (step > worst) worst = step;
+            if (lifted || gain) { (*events)++; after_event = 1; if (gain) (*gain_events)++; }
+            else after_event = 0;
+        }
+        prev_duty = z->duty; prev_kp = z->pid_cfg.kp;
+        prev_capped = !(s_exec.at_bp[0].bp.k_est > 0.0f);
+    }
+    profile_executor_halt();
+    g_stub_control_mode_read_ok = false;
+    g_stub_control_mode[0] = ZONE_CONTROL_MODE_PID;
+    s_test_fuzzy_strength_present = false;
+    return worst;
+}
+
+static void test_e3i_bumpless_gain_change(void)
+{
+    TEST_SECTION("E3i: a bootstrap gain change is bumpless in PID and PID_FUZZY (no duty step on the tick, nor the next)");
+    int ev = 0, gev = 0;
+    float w = e3i_event_step(ZONE_CONTROL_MODE_PID, ATP_K1, 3000, &ev, &gev);
+    TEST_CHECK(gev >= 2, "PID: the gains changed at least twice (not a vacuous run)");
+    TEST_CHECK(w < E3I_STEP_TOL, "PID: no duty step on a gain change tick or the next");
+    w = e3i_event_step(ZONE_CONTROL_MODE_PID_FUZZY, ATP_K1, 3000, &ev, &gev);
+    printf("  fuzzy bumpless: events %d gain events %d worst step %.5f\n", ev, gev, (double)w);
+    TEST_CHECK(gev >= 2, "PID_FUZZY: the gains changed at least twice (not a vacuous run)");
+    TEST_CHECK(w < E3I_STEP_TOL, "PID_FUZZY: no duty step on a gain change tick or the next (fuzzy_prev_effective_ki follows the re-seed)");
+}
+
+static void test_e3i_cap_lift_without_gain_change(void)
+{
+    TEST_SECTION("E3i: the cold cap lifting with no gain change (first k' within 5%) re-seeds bumplessly");
+    int ev = 0, gev = 0;
+    g_e3i_rate_c_s = 0.012f; g_e3i_t0_c = 25.0f; /* a plant of k1 = 0.1 keeps up with this ramp at the cap, so P stays small */
+    g_e3i_wind_at_tick = 850.0f; g_e3i_wind_duty = 0.25f; /* raw duty ~0.4 while capped at 0.17 */
+    float w = e3i_event_step(ZONE_CONTROL_MODE_PID, 0.1f, 1100, &ev, &gev);
+    g_e3i_rate_c_s = ATP_RATE_C_S; g_e3i_t0_c = ATP_T0_C; g_e3i_wind_at_tick = -1.0f;
+    printf("  cap lift: events %d gain events %d worst step %.5f\n", ev, gev, (double)w);
+    TEST_CHECK(ev >= 1 && gev == 0, "the cap lifted and no Kp change came with it (the plant makes k' small enough)");
+    TEST_CHECK(w < E3I_STEP_TOL, "no duty step when the cap lifts");
+}
+
+static void test_e3i_cold_cap_is_hard(void)
+{
+    TEST_SECTION("E3i: the cold cap also bounds the load-cap credit boost of a bootstrap zone");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    float t = ATP_T0_C, worst = 0.0f;
+    for (int k = 0; k < 280 && s_exec.at_bp[0].bp.k_est <= 0.0f; k++) {
+        s_exec.zones[0].deferred_on_ms = 30000.0f; /* banked load-cap credit: would boost the duty by 0.5 */
+        t = e3i_tick_k1(t, ATP_K1);
+        if (s_exec.zones[0].duty_breakdown.final_commanded > worst) worst = s_exec.zones[0].duty_breakdown.final_commanded;
+    }
+    TEST_CHECK(worst > 0.1f, "the zone was heating (not a vacuous run)");
+    TEST_CHECK(worst <= BOOT_PI_COLD_CAP + 1e-6f, "final commanded duty never exceeds the cold cap while k' is unknown");
+    profile_executor_halt();
+}
+
+static void test_e3i_unwind_only_on_a_real_hold(void)
+{
+    TEST_SECTION("E3i: the ramp-to-hold unwind skips a 0-minute dwell between two ramps");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start_ex(true, ATP_MAX_TEMP_C, -1.0f, -1.0f, 2, err, sizeof(err), &ok);
+    TEST_CHECK(ok, err[0] ? err : "two-segment bootstrap run starts");
+    float t = ATP_T0_C, prev_i = 0.0f, worst_drop_first = 0.0f, worst_drop_hold = 0.0f;
+    bool saw_zero_dwell = false;
+    for (int k = 0; k < 1500; k++) {
+        const bool was_dwelling = s_exec.dwelling;
+        t = e3i_tick_k1(t, ATP_K1);
+        const float drop = prev_i - s_exec.zones[0].pid_state.integral;
+        if (!was_dwelling && s_exec.dwelling) {
+            if (s_exec.segment_index == 0) { saw_zero_dwell = true; if (drop > worst_drop_first) worst_drop_first = drop; }
+            else if (drop > worst_drop_hold) worst_drop_hold = drop;
+        }
+        prev_i = s_exec.zones[0].pid_state.integral;
+    }
+    TEST_CHECK(saw_zero_dwell, "the 0-minute dwell was entered (not a vacuous run)");
+    TEST_CHECK(worst_drop_first < 500.0f, "no unwind on the edge into a 0-minute dwell");
+    TEST_CHECK(worst_drop_hold > 500.0f, "the unwind is taken at the edge into the real hold");
+    profile_executor_halt();
+}
+
+static void test_e3i_module_owns_ki_and_range(void)
+{
+    TEST_SECTION("E3i: a bootstrap zone's ki and range come from the module, not the caller");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start_ex(true, ATP_MAX_TEMP_C, 0.0f, 1.0f, 1, err, sizeof(err), &ok);
+    TEST_CHECK(ok, err[0] ? err : "bootstrap run with a caller ki of 0 starts");
+    const zone_runtime_t *z = &s_exec.zones[0];
+    TEST_CHECK(z->pid_cfg.ki == z->pid_cfg.kp / BOOT_PI_TI_S && z->pid_cfg.ki > 0.0f, "ki = kp / BOOT_PI_TI_S despite the caller's 0");
+    TEST_CHECK(z->pid_cfg.pid_range_c == boot_pi_range_c(ATP_MAX_TEMP_C), "pid_range_c = boot_pi_range_c(max) despite the caller's 1");
+    float t = ATP_T0_C;
+    for (int k = 0; k < 20; k++) t = e3i_tick_k1(t, ATP_K1);
+    TEST_CHECK(s_exec.zones[0].pid_cfg.ki > 0.0f && s_exec.zones[0].pid_state.integral > 0.0f, "the integral runs (Ti is BOOT_PI_TI_S)");
+    profile_executor_halt();
+}
+
 static void run_test_e3g(void)
 {
     test_e3g_autotune_run_start_and_overrides();
@@ -16958,6 +17132,11 @@ static void run_test_e3g(void)
     test_e3i_no_config_setter_in_source();
     test_e3i_normal_run_unchanged();
     test_e3i_start_refusal_and_nominal_dt();
+    test_e3i_bumpless_gain_change();
+    test_e3i_cap_lift_without_gain_change();
+    test_e3i_cold_cap_is_hard();
+    test_e3i_unwind_only_on_a_real_hold();
+    test_e3i_module_owns_ki_and_range();
 }
 
 int main(void)

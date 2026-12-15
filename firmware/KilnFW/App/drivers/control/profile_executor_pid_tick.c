@@ -170,7 +170,6 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
                                   bool *out_want_relay_on)
 {
     float duty = 0.0f;
-    at_bp_pre_tick(z, zi, sensor_ok_zi, dt_s); /* E3i: bootstrap PI accounting + ramp-to-hold unwind (autotune bootstrap zones only) */
     if (sensor_ok_zi) {
         /* TODO.md 6A.2's feedforward. 0.0f -- byte-for-byte the behaviour of
          * every firing before this -- for any zone with no identified
@@ -344,6 +343,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
         if (credit_ms < 0.0f) credit_ms = 0.0f;
         boosted_duty += credit_ms / window_ms_f;
     }
+    boosted_duty = at_bp_cap_duty(zi, boosted_duty); /* E3i: the cold cap is hard for a bootstrap zone, the load-cap credit boost included */
     /* ROADMAP.md M15 B4: Stage C/final -- read-only. boosted_duty is fully
      * settled at this point (nothing below changes it before it's handed to
      * heater_output_duty()). */
