@@ -291,6 +291,7 @@ intersection has no midpoint and keeps the least-correction rule (`d0` when insi
 Decision 52: the inference also reports a **cautious offset** `dt_cap` = min(midpoint, finite lower edge of the intersection); the
 hold solve's guard cap (not its need, not the trim guard checks) uses it, so a lengthening never goes past what the cautious end of the
 reading allows (one look under-fires; a second look at 50 % / 90 % reaches the centre).
+Owner 2026-12-15: the cautious end stays at the lower edge (edge 0). Moving it 0.05-0.25 of the way to the midpoint was measured in `sim_witness` (2772 cells: edge 0 = 1718/179/875 pass/over/under, 0.20 = 1742/192/838) and rejected: every edge above 0 adds over-fires and fails the no-new-over-fire gates.
 
 The new dT becomes the set's offset in use. dT is always the **total** offset from the raw TC
 estimate (it absorbs centre lag, TC calibration and model error), so the learned offset is never
