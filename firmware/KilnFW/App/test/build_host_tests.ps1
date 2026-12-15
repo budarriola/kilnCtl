@@ -26,7 +26,12 @@
 # name, build command (test source names) or, for "main", source list matches
 # the regex (e.g. -Only test_update_stage). Selected ones are printed; a regex
 # matching none is an error. Absent = full run, behavior unchanged.
-param([string]$OutDir = "", [string]$Only = "", [int]$TestTimeoutSec = 300)
+# -Tier full (default) builds and runs every executable: what check_00 / run_all_checks / the coordinator's landing
+# run use. -Tier quick skips the executables named in $slowHostTests below (long sims) for fast iteration; its summary
+# line says "tier quick" and names every skipped executable, so a quick run is never mistaken for a full one.
+# KILNCTL_HOST_RUN_JOBS (default min(4, cores/2); 1 = old serial runs) bounds how many test executables run at once.
+# KILNCTL_HOST_TIMING_FILE, if set, receives a TSV of per-executable build and run seconds.
+param([string]$OutDir = "", [string]$Only = "", [int]$TestTimeoutSec = 300, [ValidateSet("quick", "full")][string]$Tier = "full")
 $ErrorActionPreference = "Stop"
 
 $vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
@@ -555,6 +560,24 @@ try {
     # exactly the failure class this rewrite exists to make impossible. Found
     # 2026-08-31 during the opus review that deliberately broke the coupling-
     # index orientation check and watched it read as a pass.
+    # ---- tier selection: the ONE place the slow list lives -------------------------
+    # Executables skipped by -Tier quick (full runs everything). Each entry says why it is slow.
+    $slowHostTests = [ordered]@{
+        # Measured 2026-12-15 (serial, 24-core PC): these two are 535 of the 856 s of total run time. Neither has a
+        # cheaper mode that still asserts the same thing (sim_witness's KILN_SIM_FULL is already off by default and it
+        # still takes ~8 min; sim_autotune_ab's KILN_SIM_AB_SEEDS only thins the table it prints; its verdict exit needs KILN_SIM_AB_VERDICT_EXIT).
+        # "main" (188 s, ~22 combined test_*.c incl. sim_factorial_design) stays in quick: it is one executable of
+        # unrelated tests and cannot be split without touching tests.
+        "sim_witness"     = "W7 witness-cone grid + denser-look variants + LRISK, ~494 s run"
+        "sim_autotune_ab" = "autotune A/B sweep, 5 seeds x kiln classes, ~41 s run"
+    }
+    $script:tierSkipped = @()
+    $script:timing = New-Object System.Collections.ArrayList
+    $script:runJobs = if ($env:KILNCTL_HOST_RUN_JOBS -match '^\d+$' -and [int]$env:KILNCTL_HOST_RUN_JOBS -ge 1) { [int]$env:KILNCTL_HOST_RUN_JOBS } else { [Math]::Max(1, [Math]::Min(4, [int]([Environment]::ProcessorCount / 2))) }
+    # Slow (sim) runs count as heavy: at most half the run slots (min 1) at once. They take no build-gate slot
+    # (the gate is held only around compiles, tools/check_build_gate_usage.ps1), so this local cap is the bound.
+    $script:heavyRunCap = [Math]::Max(1, [int]($script:runJobs / 2))
+    $script:runPool = New-Object System.Collections.ArrayList
     $script:builtExes = @()
     $script:buildFailures = @()
     $script:failedExes = @()
@@ -591,9 +614,108 @@ try {
         }
     }
 
+    function Add-HostTiming {
+        param([string]$Name, [string]$Kind, [double]$Sec)
+        [void]$script:timing.Add([PSCustomObject]@{ Name = $Name; Kind = $Kind; Sec = [Math]::Round($Sec, 1) })
+    }
+
+    # The ONE place a nonzero run exit becomes a RUN FAILURE (serial and parallel paths both call it).
+    function Register-HostRunResult {
+        param([string]$Name, $ExitCode)
+        if ($ExitCode -ne 0) {
+            $script:failedExes += $Name
+        }
+    }
+
+    # Parallel runs (KILNCTL_HOST_RUN_JOBS > 1). Each executable runs with its OWN scratch CWD (cfg_fs_test_*/
+    # log_store_test_* dirs are CWD-relative, so a shared CWD would collide) and its output is captured to files,
+    # then printed as ONE group, in submission order, when it is at the head of the pool. Verdict bookkeeping
+    # ($script:failedExes, timeouts) is identical to the serial path.
+    function Update-HostRunPool {
+        foreach ($r in $script:runPool) {
+            if ($r.Done) { continue }
+            $exited = $r.Proc.HasExited
+            $timedOut = (-not $exited) -and ($r.Sw.Elapsed.TotalSeconds -ge $r.Timeout)
+            if (-not ($exited -or $timedOut)) { continue }
+            if ($timedOut) {
+                & taskkill.exe /T /F /PID $r.Proc.Id *> $null
+                $null = $r.Proc.WaitForExit(10000)
+            } else {
+                $r.Proc.WaitForExit()
+            }
+            $r.Sw.Stop()
+            $lines = @()
+            foreach ($f in @($r.OutF, $r.ErrF)) {
+                if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f) }
+            }
+            if ($timedOut) {
+                $code = 124
+                $global:HostTestTimedOut = @($global:HostTestTimedOut) + $r.Name
+                $r.Text = @("FAIL $($r.Name): timed out after $($r.Timeout) s", "---- output tail ($($r.Name)) ----") + @($lines | Select-Object -Last 40)
+            } else {
+                $code = $r.Proc.ExitCode
+                $r.Text = $lines
+                if ($null -eq $code) {
+                    $code = 125
+                    $r.Text += "FAIL $($r.Name): process exit code unreadable (null); counted as a failure, not a pass"
+                }
+            }
+            Register-HostRunResult -Name $r.Name -ExitCode $code
+            Add-HostTiming -Name $r.Name -Kind "run" -Sec $r.Sw.Elapsed.TotalSeconds
+            Remove-Item -LiteralPath $r.OutF, $r.ErrF, $r.InF -Force -ErrorAction SilentlyContinue
+            $r.Done = $true
+        }
+        while ($script:runPool.Count -gt 0 -and $script:runPool[0].Done) {
+            $r = $script:runPool[0]
+            Write-Host ("---- run output: {0} ({1:N1}s) ----" -f $r.Name, $r.Sw.Elapsed.TotalSeconds)
+            foreach ($ln in $r.Text) { Write-Host $ln }
+            $script:runPool.RemoveAt(0)
+        }
+    }
+
+    function Wait-HostRunPoolDrained {
+        while ($script:runPool.Count -gt 0) {
+            Update-HostRunPool
+            if ($script:runPool.Count -gt 0) { Start-HostQueueItems; Start-Sleep -Milliseconds 200 }
+        }
+    }
+
+    function Start-HostRunAsync {
+        param([string]$Name, [string]$ExePath, [int]$Timeout)
+        $heavy = $slowHostTests.Contains($Name)
+        while ($true) {
+            Update-HostRunPool
+            $active = @($script:runPool | Where-Object { -not $_.Done }).Count
+            $heavyActive = @($script:runPool | Where-Object { -not $_.Done -and $_.Heavy }).Count
+            if ($active -lt $script:runJobs -and ((-not $heavy) -or $heavyActive -lt $script:heavyRunCap)) { break }
+            Start-HostQueueItems
+            Start-Sleep -Milliseconds 200
+        }
+        $safe = [regex]::Replace($Name, '[^A-Za-z0-9]+', '_')
+        $cwd = Join-Path $script:hostScratchCwd $safe
+        New-Item -ItemType Directory -Force -Path $cwd | Out-Null
+        $outF = Join-Path $outDir ("run_" + $safe + ".out.txt")
+        $errF = Join-Path $outDir ("run_" + $safe + ".err.txt")
+        $inF = Join-Path $outDir ("run_" + $safe + ".in.txt")
+        [System.IO.File]::WriteAllText($inF, "")
+        $p = Start-Process -FilePath $ExePath -PassThru -NoNewWindow -WorkingDirectory $cwd `
+            -RedirectStandardInput $inF -RedirectStandardOutput $outF -RedirectStandardError $errF
+        [void]$p.Handle   # keep the handle so ExitCode stays readable
+        [void]$script:runPool.Add([PSCustomObject]@{
+            Name = $Name; Proc = $p; OutF = $outF; ErrF = $errF; InF = $inF; Timeout = $Timeout
+            Heavy = $heavy; Done = $false; Text = @(); Sw = [System.Diagnostics.Stopwatch]::StartNew()
+        })
+    }
+
     function Invoke-HostTestRun {
         param([string]$Name, [string]$ExePath)
         $script:builtExes += $Name
+        if ($script:runJobs -gt 1) {
+            $asyncTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } else { $TestTimeoutSec }
+            Start-HostRunAsync -Name $Name -ExePath $ExePath -Timeout $asyncTimeout
+            return
+        }
+        $swRun = [System.Diagnostics.Stopwatch]::StartNew()
         # Run with CWD = a scratch dir under $outDir: host tests build cfg_fs_test_*/
         # log_store_test_*/ scratch dirs relative to CWD, which used to litter the repo
         # root. $outDir is gitignored or a temp dir, so nothing reaches the tree.
@@ -606,9 +728,8 @@ try {
         } finally {
             Pop-Location
         }
-        if ($exeExit -ne 0) {
-            $script:failedExes += $Name
-        }
+        Add-HostTiming -Name $Name -Kind "run" -Sec $swRun.Elapsed.TotalSeconds
+        Register-HostRunResult -Name $Name -ExitCode $exeExit
     }
 
     function Invoke-HostTestExe {
@@ -617,6 +738,12 @@ try {
             [Parameter(Mandatory)][string]$ExePath,
             [Parameter(Mandatory)][string]$BuildCmd
         )
+        if ($Tier -eq 'quick' -and $slowHostTests.Contains($Name)) {
+            # Neither built nor run; named in the summary line and excluded from the expected count.
+            $script:tierSkipped += $Name
+            Write-Host "-Tier quick: skipping slow executable $Name"
+            return
+        }
         if ($Only) {
             $hay = $Name + ' ' + (Split-Path -Leaf $ExePath) + ' ' + $BuildCmd
             if ($Name -eq 'main') { $hay += ' ' + (($sources | ForEach-Object { Split-Path -Leaf $_ }) -join ' ') }
@@ -662,6 +789,7 @@ try {
             while (-not $it.Proc.HasExited) { Start-Sleep -Milliseconds 200; Start-HostQueueItems }
             $it.Proc.WaitForExit()
             $code = $it.Proc.ExitCode
+            Add-HostTiming -Name $it.Name -Kind "build" -Sec (($it.Proc.ExitTime - $it.Proc.StartTime).TotalSeconds)
             Write-Host "---- build output: $($it.Name) ----"
             foreach ($f in @($it.OutFile, $it.ErrFile)) {
                 if (Test-Path $f) { Get-Content -LiteralPath $f | ForEach-Object { Write-Host $_ } }
@@ -675,6 +803,7 @@ try {
             Invoke-HostTestRun -Name $it.Name -ExePath $it.Exe
         }
         $script:hostQueue.Clear()
+        Wait-HostRunPoolDrained
     }
 
     Invoke-HostTestExe -Name "main" -ExePath $exe -BuildCmd $cmd
@@ -3875,7 +4004,7 @@ try {
     # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
     # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
     # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
-    $totalExpected = 115
+    $totalExpected = 115 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
@@ -3893,6 +4022,12 @@ try {
         Write-Host $script:simCredibilityGateLine
         if ($script:simCredibilityGateTally) { Write-Host $script:simCredibilityGateTally }
         Write-Host ""
+    }
+    $tierLabel = if ($Tier -eq 'quick') { "tier quick; $($script:tierSkipped.Count) slow skipped: $($script:tierSkipped -join ', ')" } else { "tier full" }
+    if ($Tier -eq 'quick') { Write-Host "TIER QUICK: $($script:tierSkipped.Count) slow executables were NOT built or run: $($script:tierSkipped -join ', '). This is not a full run." }
+    if ($env:KILNCTL_HOST_TIMING_FILE) {
+        $tl = @("name`tkind`tseconds") + @($script:timing | ForEach-Object { "$($_.Name)`t$($_.Kind)`t$($_.Sec)" })
+        [System.IO.File]::WriteAllLines($env:KILNCTL_HOST_TIMING_FILE, $tl)
     }
     Write-Host "Built: $($script:builtExes.Count)/$totalExpected executables"
     if ($script:buildFailures.Count -gt 0) {
@@ -3913,7 +4048,7 @@ try {
     if ($verdict.ExitCode -ne 0) { exit $verdict.ExitCode }
     if ($script:auxBuildFailures.Count -gt 0) { exit 1 }
 
-    Write-Host "all $totalExpected host test executables built and passed"
+    Write-Host "all $totalExpected host test executables built and passed ($tierLabel)"
     exit 0
 } finally {
     Exit-BuildLock -Lock $buildLock

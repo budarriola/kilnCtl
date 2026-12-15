@@ -33,7 +33,7 @@ Assert-True ($dot.Count -eq 1) "build_host_tests.ps1 dot-sources host_test_verdi
 $callRe = '(?m)^\s*\$verdict = Get-HostTestVerdict -Built \$script:builtExes\.Count -Expected \$totalExpected -BuildFailures \$script:buildFailures\.Count -RunFailures \$script:failedExes\.Count\s*$'
 Assert-True ([regex]::Matches($src, $callRe).Count -eq 1) "verdict assigned once, straight from Get-HostTestVerdict with the real counters"
 Assert-True ([regex]::Matches($src, '\$verdict\s*=(?!\s*Get-HostTestVerdict)').Count -eq 0) "no other assignment to `$verdict"
-$tailRe = '(?s)\$verdict = Get-HostTestVerdict[^\r\n]*\r?\n\s*if \(\$verdict\.Mismatch\) \{ Write-Host \$verdict\.MismatchText \}\r?\n\s*if \(\$verdict\.ExitCode -ne 0\) \{ exit \$verdict\.ExitCode \}\r?\n\s*if \(\$script:auxBuildFailures\.Count -gt 0\) \{ exit 1 \}\r?\n\s*\r?\n\s*Write-Host "all \$totalExpected host test executables built and passed"\r?\n\s*exit 0'
+$tailRe = '(?s)\$verdict = Get-HostTestVerdict[^\r\n]*\r?\n\s*if \(\$verdict\.Mismatch\) \{ Write-Host \$verdict\.MismatchText \}\r?\n\s*if \(\$verdict\.ExitCode -ne 0\) \{ exit \$verdict\.ExitCode \}\r?\n\s*if \(\$script:auxBuildFailures\.Count -gt 0\) \{ exit 1 \}\r?\n\s*\r?\n\s*Write-Host "all \$totalExpected host test executables built and passed \(\$tierLabel\)"\r?\n\s*exit 0'
 Assert-True ([regex]::IsMatch($src, $tailRe)) "verdict ExitCode reaches exit before the success exit 0"
 
 # REVIEW_DEVBREAKFX11 LOW-2 / REVIEW_DEVBREAKFX12 LOW-1..3, INFO-1: no bypass elsewhere in the file
@@ -105,7 +105,7 @@ Assert-True ($fe.Count -eq 1 -and $fe[0].Right.Extent.Text.Trim() -eq '$Name') "
 $cl = @(Get-Asg 'buildFailures' | Where-Object { $_.Operator -eq 'PlusEquals' } | ForEach-Object { $_.Right.Extent.Text.Trim() })
 Assert-True (-not ($cl -contains '"sim_credibility_gate_closedloop"')) "closedloop compile failure is not in buildFailures (LOW-1)"
 $te = @(Get-Asg 'totalExpected')
-Assert-True (($te | ForEach-Object { "$($_.Operator):$($_.Right.Extent.Text.Trim())" }) -join '|' -match '^Equals:\d+\|Equals:\$script:onlySelected\.Count$') "`$totalExpected is only an integer literal or the -Only selection count, no script: re-assignment (got: $(($te | % { $_.Right.Extent.Text.Trim() }) -join ' | '))"
+Assert-True (($te | ForEach-Object { "$($_.Operator):$($_.Right.Extent.Text.Trim())" }) -join '|' -match '^Equals:\d+( - \$script:tierSkipped\.Count)?\|Equals:\$script:onlySelected\.Count$') "`$totalExpected is only an integer literal (less the -Tier quick skip count) or the -Only selection count, no script: re-assignment (got: $(($te | % { $_.Right.Extent.Text.Trim() }) -join ' | '))"
 $os = @(Get-Asg 'onlySelected')
 Assert-True (@($os | Where-Object { $_.Operator -eq 'Equals' }).Count -eq 1) "exactly one initializer of `$onlySelected"
 
@@ -145,20 +145,25 @@ try {
 $runFn = @(Find-All $ast { param($n) $n -is $FnT -and $n.Name -eq 'Invoke-HostTestRun' })
 Assert-True ($runFn.Count -eq 1) "exactly one Invoke-HostTestRun function"
 $okGuard = $false; $okSrc = $false
-if ($runFn.Count -eq 1) {
-    $fa = @(Find-All $runFn[0] { param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Operator -eq 'PlusEquals' -and $n.Left.Extent.Text -match 'failedExes' })
+$regFn = @(Find-All $ast { param($n) $n -is $FnT -and $n.Name -eq 'Register-HostRunResult' })
+Assert-True ($regFn.Count -eq 1) "exactly one Register-HostRunResult function (the only place a nonzero run exit becomes a failure)"
+if ($runFn.Count -eq 1 -and $regFn.Count -eq 1) {
+    $fa = @(Find-All $ast { param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Operator -eq 'PlusEquals' -and $n.Left.Extent.Text -match 'failedExes' })
     $ee = @(Find-All $runFn[0] { param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text.Trim() -eq '$exeExit' })
-    $okSrc = ($ee.Count -eq 1 -and $ee[0].Operator -eq 'Equals' -and $ee[0].Right.Extent.Text.Trim() -eq 'Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $TestTimeoutSec')
+    $okSrc = ($ee.Count -eq 1 -and $ee[0].Operator -eq 'Equals' -and $ee[0].Right.Extent.Text.Trim() -match '^Invoke-HostTestProcess -Name \$Name -ExePath \$ExePath -TimeoutSec \$\w+$')
+    # serial path hands $exeExit to Register-HostRunResult; the parallel pool hands it the real process code.
+    $callers = @(Find-All $ast { param($n) $n -is [System.Management.Automation.Language.CommandAst] -and "$($n.GetCommandName())" -eq 'Register-HostRunResult' } | ForEach-Object { $_.Extent.Text.Trim() })
+    $okSrc = $okSrc -and ($callers.Count -eq 2) -and ($callers -contains 'Register-HostRunResult -Name $Name -ExitCode $exeExit') -and ($callers -contains 'Register-HostRunResult -Name $r.Name -ExitCode $code')
     if ($fa.Count -eq 1) {
         $ip = $fa[0].Parent; while ($ip -and $ip -isnot [System.Management.Automation.Language.IfStatementAst]) { $ip = $ip.Parent }
         if ($ip -and $ip.Clauses.Count -eq 1 -and $ip.ElseClause -eq $null) {
             $c0 = $ip.Clauses[0]
-            $okGuard = ($c0.Item1.Extent.Text.Trim() -eq '$exeExit -ne 0') -and ($fa[0].Extent.StartOffset -ge $c0.Item2.Extent.StartOffset) -and ($fa[0].Extent.EndOffset -le $c0.Item2.Extent.EndOffset)
+            $okGuard = ($c0.Item1.Extent.Text.Trim() -eq '$ExitCode -ne 0') -and ($fa[0].Extent.StartOffset -ge $c0.Item2.Extent.StartOffset) -and ($fa[0].Extent.EndOffset -le $c0.Item2.Extent.EndOffset) -and ($ip.Extent.StartOffset -ge $regFn[0].Extent.StartOffset) -and ($ip.Extent.EndOffset -le $regFn[0].Extent.EndOffset)
         }
     }
 }
 Assert-True $okSrc "`$exeExit is assigned once, from Invoke-HostTestProcess (MED-1)"
-Assert-True $okGuard "failedExes append sits in a bare if (`$exeExit -ne 0) with no else (MED-1)"
+Assert-True $okGuard "failedExes append sits in a bare if (`$ExitCode -ne 0) with no else inside Register-HostRunResult (MED-1)"
 
 # REVIEW_DEVBREAKFX13 LOW-1/2/4: dot-source list pinned; deny-list applied to the script and every dot-sourced library.
 $dotCmds = @(Find-All $ast { param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Dot' } | ForEach-Object { $_.Extent.Text.Trim() })
@@ -199,5 +204,11 @@ Assert-True ($dupFn.Count -eq 0) "no function name defined twice across build_ho
 # LOW-4: no catch clause anywhere in build_host_tests.ps1 (a nested catch swallows a throw and falls through to exit 0).
 Assert-True ((Find-All $ast { param($n) $n -is [System.Management.Automation.Language.CatchClauseAst] }).Count -eq 0) "no catch clause anywhere in build_host_tests.ps1 (LOW-4)"
 
+# -Tier quick (2026-12-15): a quick run must never be mistakable for a full one.
+Assert-True ($src -match '\[ValidateSet\("quick", "full"\)\]\[string\]\$Tier = "full"') "-Tier defaults to full (check_00 / landing runs unchanged)"
+Assert-True ($src -match '(?m)^\s*\$tierLabel = if \(\$Tier -eq ''quick''\) \{ "tier quick; \$\(\$script:tierSkipped\.Count\) slow skipped: \$\(\$script:tierSkipped -join '', ''\)" \} else \{ "tier full" \}') "summary tier label names the tier and every skipped slow executable"
+Assert-True ($src -match 'TIER QUICK: ') "quick runs print a TIER QUICK warning line"
+Assert-True ([regex]::Matches($src, 'tierSkipped \+=').Count -eq 1) "exactly one place records a tier skip"
+Assert-True ($src -match "if \(\`$Tier -eq 'quick' -and \`$slowHostTests\.Contains\(\`$Name\)\)") "tier skip is gated on quick only"
 if ($failures.Count -gt 0) { Write-Host "check_host_test_verdict: FAIL ($($failures.Count))"; exit 1 }
 Write-Host "check_host_test_verdict: PASS"; exit 0

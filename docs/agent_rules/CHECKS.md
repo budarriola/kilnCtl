@@ -16,6 +16,18 @@ SaftyFW host-test builds need a short worktree path (`C:\wt\...`, MSVC command-l
 KilnFW target builds share a pinned ccache (`C:\wt\.ccache`); see "Heavy builds" in
 `docs/agent_rules/COMMON.md` for build-gate slots.
 
+**KilnFW host suite tiers and parallel runs** (`firmware/KilnFW/App/test/build_host_tests.ps1`, owner 2026-12-15):
+`-Tier quick` skips the long sims named in `$slowHostTests` (the ONE slow list, each entry says why) and finishes in a
+few minutes; default `-Tier full` builds and runs everything and is what check_00 / run_all_checks and the
+coordinator's landing run use, unchanged. The summary says which ran: `... built and passed (tier quick; N slow
+skipped: a, b)` or `(tier full)`, plus a `TIER QUICK:` line; a quick run is never landing evidence. Agents iterating
+use `-Tier quick` (add `-Only <regex>` to narrow further). Reviewers run targeted tests plus negtests, not the full
+suite; the coordinator runs the full suite once at landing. Test runs execute concurrently, bounded by
+`KILNCTL_HOST_RUN_JOBS` (default min(4, cores/2); 1 = serial); slow sims count as heavy (at most half the run slots),
+each executable gets its own scratch CWD and its output prints as one group, in order. `RUN FAILURES` and the exit
+code are identical in serial and parallel mode. `KILNCTL_HOST_TIMING_FILE=<path>` writes per-executable build/run
+seconds as TSV. Negtest at quick tier with `negtest.ps1 -Command "powershell ... build_host_tests.ps1 -OutDir {OUT} -Tier quick"`.
+
 **Check result cache:** a PASS of a check marked `# checkcache: ok` is reused when the tree is
 clean and HEAD tree hash, mode and fingerprint match (`tools/checkcache_lib.ps1`,
 `C:\wt\.checkcache\`); `-NoCache`/`KILNCTL_CHECKCACHE=0` disables. Marking rules:
