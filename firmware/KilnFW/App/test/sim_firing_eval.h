@@ -336,6 +336,23 @@ void sfe_fake_zone_cfg_clear(void);
 /* Runs the firing. Returns false on a bad cfg (zone_count, segments). Not re-entrant. */
 bool sfe_run(const sfe_cfg_t *cfg, sfe_result_t *out);
 
+/* Stepwise form (E3c, docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"); sfe_run() is open + step-until-false + close, so the
+ * two give the same result. One session at a time (shares sfe_run's file-static state); `out` must outlive the session.
+ *   sfe_open      NULL on a bad cfg, an out-of-memory, or while another session/run is active.
+ *   sfe_step      one tick; true while a tick ran, false once the schedule is finished or timed out (then call sfe_close).
+ *   sfe_hold_now  between ticks: the rest of the schedule becomes one all-zone hold at t_c C (NaN = the current setpoint),
+ *                 lasting to the original schedule end; the current ramp/hold ends at once. False if the session is done.
+ *   sfe_set_rate  between ticks: the current ramp (from the present setpoint) and every later ramp use rate_c_per_hr (> 0);
+ *                 holds keep their length, so the schedule end moves. The score segment of an already running ramp keeps
+ *                 the rate it began with.
+ *   sfe_close     finishes the result (same post-processing as sfe_run) and frees the session; callable at any time. */
+typedef struct sfe_session sfe_session_t;
+sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
+bool sfe_step(sfe_session_t *s);
+bool sfe_hold_now(sfe_session_t *s, float t_c);
+bool sfe_set_rate(sfe_session_t *s, float rate_c_per_hr);
+bool sfe_close(sfe_session_t *s);
+
 #ifdef __cplusplus
 }
 #endif

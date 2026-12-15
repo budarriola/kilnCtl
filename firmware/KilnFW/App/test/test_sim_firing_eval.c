@@ -1224,6 +1224,82 @@ static void test_c3_refresh_precedes_taper_and_zone_pass(void)
     TEST_CHECK(r2 && c2 && r2 < c2, "executor: every zone is refreshed before the per-zone control pass");
 }
 
+// ---- E3c: the stepwise session API ----------------------------------------------------------------------------
+typedef struct { long n; double hash; float sp[8000]; } step_trace_t;
+
+static void step_trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                          const float du[SFE_MAX_ZONES], const bool rl[SFE_MAX_ZONES])
+{
+    step_trace_t *tr = (step_trace_t *)ctx;
+    (void)t_s; (void)du; (void)rl;
+    if (tr->n < 8000) tr->sp[tr->n] = sp[0];
+    tr->n++;
+    tr->hash = tr->hash * 1.0000001 + (double)rd[0] + 3.0 * (double)rd[1] + 7.0 * (double)rd[2];
+}
+
+static void step_cfg(sfe_cfg_t *cfg, step_trace_t *tr)
+{
+    sweep_cfg(cfg, 90.0f, 150.0f, 1800.0f, 0.0f, 0.5f, 1.0f, true); /* 3480 ticks: 28 min ramp to 90 C, 30 min hold */
+    memset(tr, 0, sizeof(*tr));
+    cfg->trace = step_trace_cb;
+    cfg->trace_ctx = tr;
+}
+
+static void test_stepwise_api(void)
+{
+    TEST_SECTION("E3c stepwise session: sfe_run == manual step loop; hold_now; set_rate");
+    static step_trace_t trA, trB, trH, trR;
+    sfe_cfg_t cfg;
+    sfe_result_t ra, rb, rh, rr;
+    step_cfg(&cfg, &trA);
+    TEST_CHECK(sfe_run(&cfg, &ra), "sfe_run ok");
+    step_cfg(&cfg, &trB);
+    sfe_session_t *s = sfe_open(&cfg, &rb);
+    TEST_CHECK(s != NULL, "sfe_open ok");
+    sfe_result_t rx;
+    TEST_CHECK(sfe_open(&cfg, &rx) == NULL, "a second session while one is open is refused (not re-entrant)");
+    long steps = 0;
+    while (sfe_step(s)) steps++;
+    TEST_CHECK(!sfe_step(s), "step after the end stays false");
+    TEST_CHECK(sfe_close(s), "sfe_close ok");
+    TEST_CHECK(steps == ra.ticks && rb.ticks == ra.ticks, "same tick count");
+    TEST_CHECK(trA.hash == trB.hash && trA.n == trB.n, "identical per-tick trace");
+    TEST_CHECK(ra.energy_kwh == rb.energy_kwh && ra.relay_cycles == rb.relay_cycles && ra.max_rate_c_per_min == rb.max_rate_c_per_min &&
+               ra.settle_s == rb.settle_s && ra.max_over_smoothed_c == rb.max_over_smoothed_c && ra.timed_out == rb.timed_out,
+               "same aggregate results");
+    for (int z = 0; z < 3; z++)
+        TEST_CHECK(ra.ramp_max_err_c[z] == rb.ramp_max_err_c[z] && ra.dwell_offset_c[z] == rb.dwell_offset_c[z] &&
+                   ra.ramp_rms_c[z] == rb.ramp_rms_c[z] && ra.final_entry_overshoot_c[z] == rb.final_entry_overshoot_c[z],
+                   "same per-zone results");
+    TEST_CHECK_NEAR(trA.sp[1700], 90.0f, 0.01, "baseline ramp has reached its target by tick 1700");
+
+    /* hold_now at tick 600 (setpoint 45 C on the 150 C/h ramp): hold at 60 C to the original schedule end. */
+    step_cfg(&cfg, &trH);
+    s = sfe_open(&cfg, &rh);
+    for (int i = 0; i < 600; i++) TEST_CHECK(sfe_step(s), "step before hold_now");
+    TEST_CHECK_NEAR(trH.sp[599], 20.0f + 150.0f / 3600.0f * 599.0f, 0.01, "still on the original ramp at tick 600");
+    TEST_CHECK(sfe_hold_now(s, 60.0f), "hold_now ok");
+    while (sfe_step(s)) {}
+    TEST_CHECK(sfe_close(s), "close after hold_now");
+    TEST_CHECK(rh.ticks == ra.ticks, "hold_now keeps the original schedule end");
+    TEST_CHECK(trH.sp[600] == 60.0f && trH.sp[1500] == 60.0f && trH.sp[rh.ticks - 1] == 60.0f, "setpoint is the held 60 C from the next tick");
+    TEST_CHECK(rh.max_reading_c[0] < 75.0f, "plant never follows the dropped ramp to 90 C");
+    TEST_CHECK(trH.n == ra.ticks && trH.hash != trA.hash, "run differs from the baseline");
+
+    /* set_rate at tick 600: 300 C/h from there. The ramp from 45 C to 90 C then takes 540 s more; the run is shorter. */
+    step_cfg(&cfg, &trR);
+    s = sfe_open(&cfg, &rr);
+    for (int i = 0; i < 600; i++) sfe_step(s);
+    TEST_CHECK(!sfe_set_rate(s, 0.0f), "zero rate refused");
+    TEST_CHECK(sfe_set_rate(s, 300.0f), "set_rate ok");
+    while (sfe_step(s)) {}
+    TEST_CHECK(sfe_close(s), "close after set_rate");
+    TEST_CHECK_NEAR(trR.sp[700] - trR.sp[600], 100.0f * 300.0f / 3600.0f, 0.01, "current ramp now climbs at 300 C/h");
+    TEST_CHECK_NEAR(trR.sp[0], trA.sp[0], 0.001, "history before the change untouched");
+    TEST_CHECK(rr.ticks < ra.ticks && ra.ticks - rr.ticks > 500, "schedule ended earlier by the faster remaining ramp");
+    TEST_CHECK_NEAR(trR.sp[rr.ticks - 1], 90.0f, 0.01, "still ends at the target");
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -1243,6 +1319,7 @@ int main(void)
     test_c3_non_two_term_plant();
     test_c3_load_model_change_is_about_stored_parameters();
     test_c3_refresh_precedes_taper_and_zone_pass();
+    test_stepwise_api();
     if (getenv("KILN_SIM_BOOT_TABLE")) test_boot_table();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

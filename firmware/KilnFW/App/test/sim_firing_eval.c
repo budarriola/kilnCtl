@@ -460,86 +460,165 @@ static void cp_apply(sfe_cfg_t *cfg, sfe_result_t *out, int nz, float wall_s, fl
     }
 }
 
-bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+// ---- the run: a stepwise session (E3c). sfe_run = open + step until done + close. ---------------------------
+struct sfe_session {
+    sfe_cfg_t cfg;                 // live copy: the checkpoint hook edits the zones, never the caller's cfg
+    sfe_result_t *out;
+    int NZ;
+    float dt_s;
+    uint32_t dt_ms;
+    heater_output_cfg_t hcfg;
+    float ambient_c;
+    phase_t ph[SFE_MAX_PHASES];
+    float hold_len_ph[SFE_MAX_PHASES]; // hold length of a hold phase (set_rate keeps it)
+    int nph;
+    long total_sched, max_ticks, sched_ticks;
+    bool ra;
+    double sched_s;
+    bool stretched_prev;
+    float stretch_rate_prev;
+    bool timed_out;
+    bool done;
+    sim_kiln_cfg_t pcfg;
+    sim_kiln_state_t sim;
+    sim_relay_lag_t lag[SFE_MAX_ZONES];
+    heater_output_state_t hs[SFE_MAX_ZONES];
+    adapt_t ad[SFE_MAX_ZONES];
+    float s8_start[SFE_MAX_ZONES], s8_el[SFE_MAX_ZONES];
+    int s8_streak[SFE_MAX_ZONES];
+    float lag_gain_s[SFE_MAX_ZONES], lag_pow_s[SFE_MAX_ZONES];
+    bool adapt_on;
+    float last_reading[SFE_MAX_ZONES];
+    bool prev_cmd[SFE_MAX_ZONES];
+    bool relay_state[SFE_MAX_ZONES];
+    float duty_out[SFE_MAX_ZONES];
+    float sp_arr[SFE_MAX_ZONES];
+    double ramp_sumsq[SFE_MAX_ZONES];
+    long ramp_n;
+    int cur_phase;
+    float hold_start_s, hold_len_s;
+    float hold_entry_max[SFE_MAX_ZONES];
+    float last_out_s;
+    bool outside_at_end, hold_any_out;
+    bool cp_done;
+    float ema_read[SFE_MAX_ZONES], ema_err[SFE_MAX_ZONES];
+    float ema_a;
+    firing_score_cfg_t fcfg;
+    firing_score_seg_t fseg[SFE_MAX_ZONES];
+    bool captured[SFE_MAX_ZONES];
+    bool fseg_open;
+    size_t tr_cap;
+    float *tr_t, *tr_sp, *tr_rd[SFE_MAX_ZONES], *tr_du[SFE_MAX_ZONES]; // whole-run trace for the checkpoint callback
+    bool locked_prev;
+    bool was_out[SFE_MAX_ZONES];
+    long cp_hold_begin;
+    long t;
+};
+
+static void session_free_trace(sfe_session_t *S)
 {
-    if (g_cur != NULL) return false; // not re-entrant
+    free(S->tr_t); free(S->tr_sp);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { free(S->tr_rd[i]); free(S->tr_du[i]); }
+    S->tr_t = S->tr_sp = NULL;
+    for (int i = 0; i < SFE_MAX_ZONES; i++) S->tr_rd[i] = S->tr_du[i] = NULL;
+}
+
+// (Re)allocates the whole-run trace for `cap` ticks, keeping what is recorded. False on out-of-memory (old buffers kept).
+static bool session_trace_grow(sfe_session_t *S, size_t cap)
+{
+    float *nb[2 + 2 * SFE_MAX_ZONES];
+    float **old[2 + 2 * SFE_MAX_ZONES];
+    old[0] = &S->tr_t; old[1] = &S->tr_sp;
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { old[2 + 2 * i] = &S->tr_rd[i]; old[3 + 2 * i] = &S->tr_du[i]; }
+    const int n = 2 + 2 * SFE_MAX_ZONES;
+    for (int k = 0; k < n; k++) {
+        nb[k] = (float *)malloc(cap * sizeof(float));
+        if (nb[k] == NULL) { for (int j = 0; j < k; j++) free(nb[j]); return false; }
+    }
+    for (int k = 0; k < n; k++) {
+        if (*old[k] != NULL) { memcpy(nb[k], *old[k], (S->tr_cap < cap ? S->tr_cap : cap) * sizeof(float)); free(*old[k]); }
+        *old[k] = nb[k];
+    }
+    S->tr_cap = cap;
+    return true;
+}
+
+sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+{
+    if (g_cur != NULL) return NULL; // not re-entrant
     memset(out, 0, sizeof(*out));
     out->first_infeasible_tick = -1;
     out->time_to_peak_s = -1.0f;
     out->settle_s = -1.0f;
-    if (cfg_in->plant.zone_count < 1 || cfg_in->plant.zone_count > SFE_MAX_ZONES) return false;
-    if (cfg_in->n_seg < 1 || cfg_in->n_seg > SFE_MAX_SEGS) return false;
+    if (cfg_in->plant.zone_count < 1 || cfg_in->plant.zone_count > SFE_MAX_ZONES) return NULL;
+    if (cfg_in->n_seg < 1 || cfg_in->n_seg > SFE_MAX_SEGS) return NULL;
     if (cfg_in->adapt.flags != 0 && (!(cfg_in->adapt.horizon_s > 0.0f) || !(cfg_in->adapt.ti_s > 0.0f) || !(cfg_in->adapt.up_step_max >= 1.0f)))
-        return false; // call sfe_adapt_defaults() first
+        return NULL; // call sfe_adapt_defaults() first
+    sfe_session_t *S = (sfe_session_t *)calloc(1, sizeof(*S));
+    if (S == NULL) return NULL;
+    S->out = out;
     const int NZ = cfg_in->plant.zone_count;
+    S->NZ = NZ;
     out->zone_count = NZ;
 
-    // Live copy: the checkpoint hook edits the zones, never the caller's cfg.
-    sfe_cfg_t cfg = *cfg_in;
-    g_cur = &cfg;
-    const float dt_s = (cfg.dt_s > 0.0f) ? cfg.dt_s : 1.0f;
-    const uint32_t dt_ms = (uint32_t)(dt_s * 1000.0f + 0.5f);
-    heater_output_cfg_t hcfg = cfg.heater;
-    if (hcfg.window_ms == 0) hcfg = (heater_output_cfg_t){ .window_ms = 60000, .min_on_ms = 10000, .min_off_ms = 2000 };
-
-    const float ambient_c = cfg.plant.zone[0].plant.ambient_c;
+    S->cfg = *cfg_in;
+    sfe_cfg_t *cfgp = &S->cfg;
+    S->dt_s = (cfgp->dt_s > 0.0f) ? cfgp->dt_s : 1.0f;
+    const float dt_s = S->dt_s;
+    S->dt_ms = (uint32_t)(dt_s * 1000.0f + 0.5f);
+    S->hcfg = cfgp->heater;
+    if (S->hcfg.window_ms == 0) S->hcfg = (heater_output_cfg_t){ .window_ms = 60000, .min_on_ms = 10000, .min_off_ms = 2000 };
+    S->ambient_c = cfgp->plant.zone[0].plant.ambient_c;
+    const float ambient_c = S->ambient_c;
     out->ambient_c = ambient_c;
 
     // ---- phases ----
-    phase_t ph[SFE_MAX_PHASES];
     int nph = 0;
     float t_cursor = 0.0f, sp0 = ambient_c;
-    for (int s = 0; s < cfg.n_seg; s++) {
-        const sfe_seg_t *sg = &cfg.seg[s];
-        if (!(sg->rate_c_per_hr > 0.0f)) { g_cur = NULL; return false; }
+    for (int s = 0; s < cfgp->n_seg; s++) {
+        const sfe_seg_t *sg = &cfgp->seg[s];
+        if (!(sg->rate_c_per_hr > 0.0f)) { free(S); return NULL; }
         float rate = sg->rate_c_per_hr / 3600.0f;
         if (sg->target_c < sp0) rate = -rate;
         float dur = (sg->target_c - sp0) / rate;
         if (dur > 0.0f) {
-            ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + dur, .ramp = true, .rate_c_per_s = rate,
-                                    .sp0 = sp0, .target = sg->target_c, .seg = s };
+            S->ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + dur, .ramp = true, .rate_c_per_s = rate,
+                                      .sp0 = sp0, .target = sg->target_c, .seg = s };
             t_cursor += dur;
         }
         if (sg->hold_s > 0.0f) {
-            ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + sg->hold_s, .ramp = false, .rate_c_per_s = 0.0f,
-                                    .sp0 = sg->target_c, .target = sg->target_c, .seg = s };
+            S->hold_len_ph[nph] = sg->hold_s;
+            S->ph[nph++] = (phase_t){ .t_start = t_cursor, .t_end = t_cursor + sg->hold_s, .ramp = false, .rate_c_per_s = 0.0f,
+                                      .sp0 = sg->target_c, .target = sg->target_c, .seg = s };
             t_cursor += sg->hold_s;
         }
         sp0 = sg->target_c;
         if (sg->target_c > out->peak_target_c) out->peak_target_c = sg->target_c;
     }
-    if (nph == 0 || nph > (int)PROFILE_MAX_SEGMENTS) { g_cur = NULL; return false; }
-    const long total_sched = (long)(t_cursor / dt_s); // schedule ticks; wall ticks exceed it only while ramp-locked
-    const long max_ticks = (cfg.ramp_lock_band_c > 0.0f) ? 3 * total_sched + 1000 : total_sched;
-    long sched_ticks = 0;
-    // ramp_assist: the schedule clock is fractional (a stretch advances it by rate/commanded-rate per tick). Real executor state below.
-    const bool ra = cfg.ramp_assist;
-    double sched_s = 0.0;
-    bool stretched_prev = false;
-    float stretch_rate_prev = 0.0f;
+    S->nph = nph;
+    if (nph == 0 || nph > (int)PROFILE_MAX_SEGMENTS) { free(S); return NULL; }
+    S->total_sched = (long)(t_cursor / dt_s); // schedule ticks; wall ticks exceed it only while ramp-locked
+    S->max_ticks = (cfgp->ramp_lock_band_c > 0.0f) ? 3 * S->total_sched + 1000 : S->total_sched;
+    S->ra = cfgp->ramp_assist;
     memset(&g_tick_info, 0, sizeof(g_tick_info));
-    bool timed_out = false;
 
     // ---- plant and controllers ----
-    sim_kiln_cfg_t pcfg = cfg.plant;
-    sim_kiln_state_t sim;
-    sim_kiln_reset(&sim, &pcfg);
-    sim_relay_lag_t lag[SFE_MAX_ZONES];
-    heater_output_state_t hs[SFE_MAX_ZONES];
-    memset(lag, 0, sizeof(lag));
-    for (int i = 0; i < SFE_MAX_ZONES; i++) heater_output_reset(&hs[i]);
+    S->pcfg = cfgp->plant;
+    sim_kiln_reset(&S->sim, &S->pcfg);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) heater_output_reset(&S->hs[i]);
 
+    g_cur = &S->cfg;   // from here the zones_config fakes read this run's cfg
     memset(&s_exec, 0, sizeof(s_exec));
     s_exec.ambient_c = ambient_c;
     s_exec.arrival_gate_seg = -1;
     s_exec.run_start_c = ambient_c;
-    s_exec.profile.segment_count = (uint8_t)cfg.n_seg;
-    for (int s = 0; s < cfg.n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
+    s_exec.profile.segment_count = (uint8_t)cfgp->n_seg;
+    for (int s = 0; s < cfgp->n_seg; s++) { // the real segment table: arrival_gate_tick() reads targets, ramp rates and dwell minutes
         profile_segment_t *sg = &s_exec.profile.segments[s];
         sg->seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
-        sg->target_c = cfg.seg[s].target_c;
-        sg->ramp_c_per_hr = cfg.seg[s].rate_c_per_hr;
-        sg->dwell_min = (uint32_t)(cfg.seg[s].hold_s / 60.0f + 0.5f);
+        sg->target_c = cfgp->seg[s].target_c;
+        sg->ramp_c_per_hr = cfgp->seg[s].rate_c_per_hr;
+        sg->dwell_min = (uint32_t)(cfgp->seg[s].hold_s / 60.0f + 0.5f);
     }
     for (int i = 0; i < NZ; i++) {
         zone_runtime_t *z = &s_exec.zones[i];
@@ -549,138 +628,109 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         z->control_mode = ZONE_CONTROL_MODE_PID;
         z->faulted = false;
         z->heat_blocked = false;
-        apply_zone_to_runtime(z, &cfg.zone[i]);
+        apply_zone_to_runtime(z, &cfgp->zone[i]);
         z->ff_loss_active = g_fake_cfg[i].loss_source != 0; /* zone_load_model()'s rule */
         pid_reset(&z->pid_state);
     }
     // zones past NZ stay inactive: they never qualify as FF neighbours.
-    adapt_t ad[SFE_MAX_ZONES];
-    float s8_start[SFE_MAX_ZONES] = { 0 }, s8_el[SFE_MAX_ZONES] = { 0 };
-    int s8_streak[SFE_MAX_ZONES] = { 0 };
-    float lag_gain_s[SFE_MAX_ZONES] = { 0 }, lag_pow_s[SFE_MAX_ZONES] = { 0 };
-    memset(ad, 0, sizeof(ad));
-    const bool adapt_on = (cfg.adapt.flags != 0);
+    S->adapt_on = (cfgp->adapt.flags != 0);
     for (int i = 0; i < SFE_MAX_ZONES; i++) out->adapt_kp_first_up_s[i] = -1.0f;
-    if (adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&ad[i], &cfg.adapt, &s_exec.zones[i]);
+    if (S->adapt_on) for (int i = 0; i < NZ; i++) adapt_init(&S->ad[i], &cfgp->adapt, &s_exec.zones[i]);
+    for (int i = 0; i < SFE_MAX_ZONES; i++) { S->last_reading[i] = ambient_c; S->ema_read[i] = ambient_c; S->ema_err[i] = 0.0f; }
+    S->ema_a = dt_s / (SFE_SMOOTH_TAU_S + dt_s);
+    S->fcfg = (firing_score_cfg_t){ .band_c = 10.0f };
+    S->cur_phase = -1;
+    S->cp_hold_begin = -1;
+    if (!session_trace_grow(S, (size_t)S->max_ticks + 2)) { session_free_trace(S); g_cur = NULL; free(S); return NULL; }
+    return S;
+}
 
-    float last_reading[SFE_MAX_ZONES];
-    for (int i = 0; i < SFE_MAX_ZONES; i++) last_reading[i] = ambient_c;
-    bool prev_cmd[SFE_MAX_ZONES] = { false, false, false };
-    bool relay_state[SFE_MAX_ZONES] = { false, false, false };
-    float duty_out[SFE_MAX_ZONES] = { 0, 0, 0 };
-    float sp_arr[SFE_MAX_ZONES];
-
-    // ---- metrics state ----
-    double ramp_sumsq[SFE_MAX_ZONES] = { 0 };
-    long ramp_n = 0;
-    int cur_phase = -1;
-    float hold_start_s = 0.0f, hold_len_s = 0.0f;
-    float hold_entry_max[SFE_MAX_ZONES] = { 0 };
-    float last_out_s = -1.0f; bool outside_at_end = false; bool hold_any_out = false;
-    bool cp_done = false;
-    float ema_read[SFE_MAX_ZONES], ema_err[SFE_MAX_ZONES];
-    for (int i = 0; i < SFE_MAX_ZONES; i++) { ema_read[i] = ambient_c; ema_err[i] = 0.0f; }
-    const float ema_a = dt_s / (SFE_SMOOTH_TAU_S + dt_s);
-
-    firing_score_cfg_t fcfg = { .band_c = 10.0f };
-    firing_score_seg_t fseg[SFE_MAX_ZONES];
-    bool captured[SFE_MAX_ZONES] = { false, false, false };
-    bool fseg_open = false;
-
-    // whole-run trace for the checkpoint callback (and so a hold-end fit has the data)
-    const size_t tr_cap = (size_t)max_ticks + 2;
-    float *tr_t = (float *)malloc(tr_cap * sizeof(float));
-    float *tr_sp = (float *)malloc(tr_cap * sizeof(float));
-    float *tr_rd[SFE_MAX_ZONES], *tr_du[SFE_MAX_ZONES];
-    bool tr_ok = (tr_t != NULL && tr_sp != NULL);
-    for (int i = 0; i < SFE_MAX_ZONES; i++) {
-        tr_rd[i] = (float *)malloc(tr_cap * sizeof(float));
-        tr_du[i] = (float *)malloc(tr_cap * sizeof(float));
-        if (tr_rd[i] == NULL || tr_du[i] == NULL) tr_ok = false;
-    }
-    bool locked_prev = false;
-    bool was_out[SFE_MAX_ZONES] = { false, false, false };
-    long cp_hold_begin = -1;
-    if (!tr_ok) {
-        free(tr_t); free(tr_sp);
-        for (int i = 0; i < SFE_MAX_ZONES; i++) { free(tr_rd[i]); free(tr_du[i]); }
-        g_cur = NULL;
-        return false;
-    }
-
-    long t = 0;
-    for (; ; t++) {
-        if (ra ? (sched_s >= (double)total_sched * (double)dt_s - 1e-6) : (sched_ticks >= total_sched)) break;
-        if (t >= max_ticks) { timed_out = true; break; }
-        const float tt = ra ? (float)sched_s : (float)sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
-        const float wall_s = (float)(t + 1) * dt_s;
-        int p = nph - 1;
-        for (int k = 0; k < nph; k++) if (tt < ph[k].t_end) { p = k; break; }
-        const phase_t *P = &ph[p];
+// One tick. True while the run continues (a tick was executed); false once the schedule is finished or timed out.
+bool sfe_step(sfe_session_t *S)
+{
+    if (S == NULL || S->done) return false;
+    sfe_result_t *out = S->out;
+    const int NZ = S->NZ;
+    const float dt_s = S->dt_s;
+    const uint32_t dt_ms = S->dt_ms;
+    const float ambient_c = S->ambient_c;
+    const bool ra = S->ra;
+    const bool adapt_on = S->adapt_on;
+    const float ema_a = S->ema_a;
+    (void)dt_ms; (void)ambient_c;
+    g_cur = &S->cfg;
+    {
+        if (ra ? (S->sched_s >= (double)S->total_sched * (double)dt_s - 1e-6) : (S->sched_ticks >= S->total_sched)) { S->done = true; return false; }
+        if (S->t >= S->max_ticks) { S->timed_out = true; S->done = true; return false; }
+        const float tt = ra ? (float)S->sched_s : (float)S->sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
+        const float wall_s = (float)(S->t + 1) * dt_s;
+        int p = S->nph - 1;
+        for (int k = 0; k < S->nph; k++) if (tt < S->ph[k].t_end) { p = k; break; }
+        const phase_t *P = &S->ph[p];
         const bool in_ramp = P->ramp && (tt < P->t_end);
 
         // phase change: close/open the scoring segments and hold bookkeeping
-        if (p != cur_phase) {
-            if (fseg_open) {
-                for (int i = 0; i < NZ; i++) firing_score_set_finish_segment(&out->score, &fseg[i]);
+        if (p != S->cur_phase) {
+            if (S->fseg_open) {
+                for (int i = 0; i < NZ; i++) firing_score_set_finish_segment(&out->score, &S->fseg[i]);
             }
-            if (cur_phase >= 0 && !ph[cur_phase].ramp) {
+            if (S->cur_phase >= 0 && !S->ph[S->cur_phase].ramp) {
                 // finished a hold: record entry overshoot and the settle verdict for it (last hold wins)
                 for (int i = 0; i < NZ; i++) {
-                    if (hold_entry_max[i] > out->entry_overshoot_c[i]) out->entry_overshoot_c[i] = hold_entry_max[i];
-                    out->final_entry_overshoot_c[i] = hold_entry_max[i];
+                    if (S->hold_entry_max[i] > out->entry_overshoot_c[i]) out->entry_overshoot_c[i] = S->hold_entry_max[i];
+                    out->final_entry_overshoot_c[i] = S->hold_entry_max[i];
                 }
-                out->settle_s = hold_any_out ? (outside_at_end ? -1.0f : (last_out_s - hold_start_s) + dt_s) : 0.0f;
+                out->settle_s = S->hold_any_out ? (S->outside_at_end ? -1.0f : (S->last_out_s - S->hold_start_s) + dt_s) : 0.0f;
             }
-            if (cfg.cp.enabled && !cp_done && cfg.cp.trigger == SFE_CP_END_OF_HOLD && cur_phase >= 0 &&
-                !ph[cur_phase].ramp && ph[cur_phase].seg == cfg.cp.hold_seg) {
-                cp_done = true;
-                sfe_trace_view_t view = { .n = t, .t_s = tr_t, .setpoint_c = tr_sp, .hold_begin = cp_hold_begin };
-                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = tr_rd[i]; view.duty[i] = tr_du[i]; }
-                cp_apply(&cfg, out, NZ, (float)t * dt_s, s_exec.target_c, last_reading, &view);
+            if (S->cfg.cp.enabled && !S->cp_done && S->cfg.cp.trigger == SFE_CP_END_OF_HOLD && S->cur_phase >= 0 &&
+                !S->ph[S->cur_phase].ramp && S->ph[S->cur_phase].seg == S->cfg.cp.hold_seg) {
+                S->cp_done = true;
+                sfe_trace_view_t view = { .n = S->t, .t_s = S->tr_t, .setpoint_c = S->tr_sp, .hold_begin = S->cp_hold_begin };
+                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = S->tr_rd[i]; view.duty[i] = S->tr_du[i]; }
+                cp_apply(&S->cfg, out, NZ, (float)S->t * dt_s, s_exec.target_c, S->last_reading, &view);
             }
-            if (adapt_on && (cfg.adapt.flags & SFE_AD_UNWIND) && cur_phase >= 0 && ph[cur_phase].ramp && !P->ramp) {
+            if (adapt_on && (S->cfg.adapt.flags & SFE_AD_UNWIND) && S->cur_phase >= 0 && S->ph[S->cur_phase].ramp && !P->ramp) {
                 // ramp -> hold: the integral carries the climb duty r/k'; take it out (floor 0, as pid.c's own floor)
                 for (int i = 0; i < NZ; i++) {
                     zone_runtime_t *z = &s_exec.zones[i];
-                    if (ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
-                        z->pid_state.integral -= cfg.adapt.unwind_frac * (fabsf(ph[cur_phase].rate_c_per_s) / ad[i].k_est) / z->pid_cfg.ki;
+                    if (S->ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
+                        z->pid_state.integral -= S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
                         if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
                     }
                 }
             }
-            cur_phase = p;
-            if (!P->ramp && P->seg == cfg.cp.hold_seg) cp_hold_begin = t;
+            S->cur_phase = p;
+            if (!P->ramp && P->seg == S->cfg.cp.hold_seg) S->cp_hold_begin = S->t;
             if (ra) s_exec.segment_index = (uint8_t)P->seg; // real segment table (set up above); the phase index is not a segment index
             else { s_exec.segment_index = (uint8_t)p; s_exec.profile.segments[p].target_c = P->target; }
             for (int i = 0; i < NZ; i++) {
                 float rate_hr = P->ramp ? fabsf(P->rate_c_per_s) * 3600.0f : 0.0f;
                 float mean_target = P->ramp ? 0.5f * (P->sp0 + P->target) : P->target;
-                firing_score_seg_begin(&fseg[i], &fcfg, (uint8_t)i, rate_hr, mean_target, cfg.score_dead_time_s, cfg.score_tau_s);
+                firing_score_seg_begin(&S->fseg[i], &S->fcfg, (uint8_t)i, rate_hr, mean_target, S->cfg.score_dead_time_s, S->cfg.score_tau_s);
             }
-            fseg_open = true;
+            S->fseg_open = true;
             if (!P->ramp) {
-                hold_start_s = P->t_start;
-                hold_len_s = P->t_end - P->t_start;
-                for (int i = 0; i < SFE_MAX_ZONES; i++) hold_entry_max[i] = -1.0e9f;
-                last_out_s = -1.0f; outside_at_end = false; hold_any_out = false;
+                S->hold_start_s = P->t_start;
+                S->hold_len_s = P->t_end - P->t_start;
+                for (int i = 0; i < SFE_MAX_ZONES; i++) S->hold_entry_max[i] = -1.0e9f;
+                S->last_out_s = -1.0f; S->outside_at_end = false; S->hold_any_out = false;
             }
         }
 
         float sp = in_ramp ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
         // The firmware zeroes the FF rate on every tick the ramp lock holds the schedule (profile_executor.c).
-        float rate_now = (in_ramp && !locked_prev) ? P->rate_c_per_s : 0.0f;
-        if (ra && in_ramp && locked_prev) rate_now = stretched_prev ? (P->rate_c_per_s >= 0.0f ? stretch_rate_prev : -stretch_rate_prev) : 0.0f; // the stretched rate drives target_rate_c_per_s
+        float rate_now = (in_ramp && !S->locked_prev) ? P->rate_c_per_s : 0.0f;
+        if (ra && in_ramp && S->locked_prev) rate_now = S->stretched_prev ? (P->rate_c_per_s >= 0.0f ? S->stretch_rate_prev : -S->stretch_rate_prev) : 0.0f; // the stretched rate drives target_rate_c_per_s
         s_exec.target_c = sp;
         s_exec.target_rate_c_per_s = rate_now;
         s_exec.dwelling = !in_ramp;
-        for (int i = 0; i < NZ; i++) sp_arr[i] = sp;
+        for (int i = 0; i < NZ; i++) S->sp_arr[i] = sp;
 
         // Stage 1: publish every zone's reading (and the neighbour low-pass) before any zone's FF runs.
         for (int i = 0; i < NZ; i++) {
-            s_exec.zones[i].actual_c = last_reading[i];
+            s_exec.zones[i].actual_c = S->last_reading[i];
             s_exec.zones[i].actual_valid = true;
-            if (cfg.use_phase3b) coupling_filter_tick(&s_exec.zones[i], true, dt_s);
+            if (S->cfg.use_phase3b) coupling_filter_tick(&s_exec.zones[i], true, dt_s);
         }
 
         // Stage 2: per-zone FF + PID + relay.
@@ -689,7 +739,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         for (int i = 0; i < NZ; i++) {
             zone_runtime_t *z = &s_exec.zones[i];
             float ff_rate = rate_now;
-            if (cfg.use_taper && !s_exec.dwelling && ff_rate != 0.0f) {
+            if (S->cfg.use_taper && !s_exec.dwelling && ff_rate != 0.0f) {
                 ff_rate = zone_taper_climb_rate(z, (uint8_t)i, sp, ff_rate, P->target);
                 if (ff_rate != rate_now) out->taper_ticks++;
             }
@@ -698,7 +748,7 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             float u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
             if (z->ff_hold_infeasible || z->ff_climb_infeasible) {
                 infeasible_this_tick = true;
-                if (out->first_infeasible_tick < 0) out->first_infeasible_tick = t;
+                if (out->first_infeasible_tick < 0) out->first_infeasible_tick = S->t;
             }
             if (z->ff_hold_used_matrix) out->matrix_ticks[i]++;
             out->ff_used_matrix[i] = z->ff_hold_used_matrix;
@@ -706,140 +756,140 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             out->last_ff_hold[i] = ff_hold;
             out->last_ff_climb[i] = z->duty_breakdown.ff_climb;
             if (fabsf(z->duty_breakdown.coupling_correction) > 0.0f) out->phase3b_ticks++;
-            if (locked_prev && fabsf(z->duty_breakdown.ff_climb) > 0.0f) out->locked_ff_climb_ticks++;
+            if (S->locked_prev && fabsf(z->duty_breakdown.ff_climb) > 0.0f) out->locked_ff_climb_ticks++;
             {
                 bool out_now = fabsf(sp - z->actual_c) > z->pid_cfg.pid_range_c;
-                if (cfg.reseed_on_range_reentry && was_out[i] && !out_now) {
+                if (S->cfg.reseed_on_range_reentry && S->was_out[i] && !out_now) {
                     seed_bumpless_with_ff(z, (uint8_t)i, z->duty);
                     out->range_reseeds++;
                     u_ff = zone_feedforward(z, (uint8_t)i, sp, ff_rate, &ff_hold);
                 }
-                was_out[i] = out_now;
+                S->was_out[i] = out_now;
             }
-            if (cfg.seed_on_membership && z->ff_membership_changed) {
+            if (S->cfg.seed_on_membership && z->ff_membership_changed) {
                 out->membership_reseeds++;
                 pid_seed_bumpless(&z->pid_state, &z->pid_cfg, sp, z->actual_c, z->duty, u_ff, ff_hold);
             }
-            if (adapt_on && (cfg.adapt.flags & SFE_AD_RAMP_FF) && ad[i].k_est > 0.0f && ff_rate != 0.0f && !s_exec.dwelling) {
+            if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RAMP_FF) && S->ad[i].k_est > 0.0f && ff_rate != 0.0f && !s_exec.dwelling) {
                 // ramp feedforward on the measured k': u = 0.5 r/k' on top of the plan FF. A re-seed made the integral
                 // bumpless against the plan FF only, so on the tick after a Kp change take the extra term out of it.
-                float extra = cfg.adapt.ff_frac * fabsf(ff_rate) / ad[i].k_est;
+                float extra = S->cfg.adapt.ff_frac * fabsf(ff_rate) / S->ad[i].k_est;
                 u_ff += extra;
-                if (ad[i].reseeded && z->pid_cfg.ki > 0.0f) {
+                if (S->ad[i].reseeded && z->pid_cfg.ki > 0.0f) {
                     z->pid_state.integral -= extra / z->pid_cfg.ki;
                     if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
                 }
             }
-            if (adapt_on) ad[i].reseeded = false;
+            if (adapt_on) S->ad[i].reseeded = false;
             float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL);
 
-            if (adapt_on && (cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, ad[i].clamp);
-            if (adapt_on && (cfg.adapt.flags & SFE_AD_COLD_CAP) && ad[i].k_est <= 0.0f) {
-                duty = fminf(duty, cfg.adapt.cold_cap);
+            if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
+            if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
+                duty = fminf(duty, S->cfg.adapt.cold_cap);
                 if (duty > out->adapt_cold_max_duty) out->adapt_cold_max_duty = duty;
             }
-            if (adapt_on && ad[i].jump_pending) {
-                float j = fabsf(duty - ad[i].jump_prev_duty);
+            if (adapt_on && S->ad[i].jump_pending) {
+                float j = fabsf(duty - S->ad[i].jump_prev_duty);
                 if (j > out->adapt_max_reseed_jump) out->adapt_max_reseed_jump = j;
-                ad[i].jump_pending = false;
+                S->ad[i].jump_pending = false;
             }
-            if (adapt_on && ad[i].kick_on) duty = cfg.adapt.kick_duty;
+            if (adapt_on && S->ad[i].kick_on) duty = S->cfg.adapt.kick_duty;
             z->duty = duty;
-            duty_out[i] = duty;
-            relay_cmd[i] = heater_output_duty(&hs[i], &hcfg, duty, dt_ms);
-            if (relay_cmd[i] && !prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
-            prev_cmd[i] = relay_cmd[i];
+            S->duty_out[i] = duty;
+            relay_cmd[i] = heater_output_duty(&S->hs[i], &S->hcfg, duty, dt_ms);
+            if (relay_cmd[i] && !S->prev_cmd[i]) { out->relay_cycles++; out->relay_cycles_zone[i]++; }
+            S->prev_cmd[i] = relay_cmd[i];
         }
         if (infeasible_this_tick) out->infeasible_ticks++;
 
         // Stage 3: relay lag, plant.
         float sim_duty[SFE_MAX_ZONES] = { 0, 0, 0 };
         for (int i = 0; i < NZ; i++) {
-            relay_state[i] = sim_relay_lag_step(&lag[i], relay_cmd[i], cfg.relay_lag_s, dt_s);
-            sim_duty[i] = relay_state[i] ? 1.0f : 0.0f;
-            if (relay_state[i]) out->energy_kwh += (double)cfg.plant.zone[i].plant.heater_power_w * (double)dt_s / 3.6e6;
+            S->relay_state[i] = sim_relay_lag_step(&S->lag[i], relay_cmd[i], S->cfg.relay_lag_s, dt_s);
+            sim_duty[i] = S->relay_state[i] ? 1.0f : 0.0f;
+            if (S->relay_state[i]) out->energy_kwh += (double)S->cfg.plant.zone[i].plant.heater_power_w * (double)dt_s / 3.6e6;
         }
-        sim_kiln_step(&sim, &pcfg, sim_duty, dt_s);
+        sim_kiln_step(&S->sim, &S->pcfg, sim_duty, dt_s);
 
         // Stage 4: readings (quantised) and every metric, all on the readings.
         float rmax = -1.0e9f, rmin = 1.0e9f;
         bool all_at_peak = true;
         for (int i = 0; i < NZ; i++) {
-            float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&sim, &pcfg, i));
-            float rate_c_per_min = fabsf(q - last_reading[i]) / dt_s * 60.0f;
+            float q = sim_max31856_quantize_tc(sim_kiln_reading_c(&S->sim, &S->pcfg, i));
+            float rate_c_per_min = fabsf(q - S->last_reading[i]) / dt_s * 60.0f;
             if (rate_c_per_min > out->max_rate_c_per_min) out->max_rate_c_per_min = rate_c_per_min;
             // S8 as SaftyFW runs it: whole 60 s windows, net rise only, two consecutive over-limit windows trip.
-            if (t == 0) { s8_start[i] = q; s8_el[i] = 0.0f; s8_streak[i] = 0; }
+            if (S->t == 0) { S->s8_start[i] = q; S->s8_el[i] = 0.0f; S->s8_streak[i] = 0; }
             else {
-                s8_el[i] += dt_s;
-                if (s8_el[i] >= 60.0f) {
-                    float w = (q - s8_start[i]) / (s8_el[i] / 60.0f);
+                S->s8_el[i] += dt_s;
+                if (S->s8_el[i] >= 60.0f) {
+                    float w = (q - S->s8_start[i]) / (S->s8_el[i] / 60.0f);
                     if (w > out->s8_window_max_c_per_min) out->s8_window_max_c_per_min = w;
-                    if (w > SFE_S8_LIMIT_C_PER_MIN) { if (++s8_streak[i] >= 2) { out->s8_trips++; s8_streak[i] = 0; } }
-                    else s8_streak[i] = 0;
-                    s8_start[i] = q; s8_el[i] = 0.0f;
+                    if (w > SFE_S8_LIMIT_C_PER_MIN) { if (++S->s8_streak[i] >= 2) { out->s8_trips++; S->s8_streak[i] = 0; } }
+                    else S->s8_streak[i] = 0;
+                    S->s8_start[i] = q; S->s8_el[i] = 0.0f;
                 }
             }
-            last_reading[i] = q;
+            S->last_reading[i] = q;
             float err = q - sp;
-            if (err < -10.0f) { if (duty_out[i] >= 0.98f) lag_pow_s[i] += dt_s; else lag_gain_s[i] += dt_s; }
-            if (q > out->max_reading_c[i] || t == 0) out->max_reading_c[i] = q;
+            if (err < -10.0f) { if (S->duty_out[i] >= 0.98f) S->lag_pow_s[i] += dt_s; else S->lag_gain_s[i] += dt_s; }
+            if (q > out->max_reading_c[i] || S->t == 0) out->max_reading_c[i] = q;
             if (err > out->max_over_setpoint_c) out->max_over_setpoint_c = err;
             if (-err > out->max_under_setpoint_c) out->max_under_setpoint_c = -err;
             if (in_ramp) {
                 if (fabsf(err) > out->ramp_max_err_c[i]) out->ramp_max_err_c[i] = fabsf(err);
-                ramp_sumsq[i] += (double)err * (double)err;
+                S->ramp_sumsq[i] += (double)err * (double)err;
             }
             if (sp < 150.0f && err > out->low_t_overshoot_c[i]) out->low_t_overshoot_c[i] = err;
             if (q > rmax) rmax = q;
             if (q < rmin) rmin = q;
-            ema_read[i] += ema_a * (q - ema_read[i]);
-            ema_err[i] += ema_a * (err - ema_err[i]);
-            if (ema_err[i] > out->max_over_smoothed_c) out->max_over_smoothed_c = ema_err[i];
-            if (-ema_err[i] > out->max_under_smoothed_c) out->max_under_smoothed_c = -ema_err[i];
-            if (fabsf(ema_read[i] - out->peak_target_c) > SFE_SETTLE_BAND_C) all_at_peak = false;
+            S->ema_read[i] += ema_a * (q - S->ema_read[i]);
+            S->ema_err[i] += ema_a * (err - S->ema_err[i]);
+            if (S->ema_err[i] > out->max_over_smoothed_c) out->max_over_smoothed_c = S->ema_err[i];
+            if (-S->ema_err[i] > out->max_under_smoothed_c) out->max_under_smoothed_c = -S->ema_err[i];
+            if (fabsf(S->ema_read[i] - out->peak_target_c) > SFE_SETTLE_BAND_C) all_at_peak = false;
             if (!P->ramp) {
-                float tin = tt - hold_start_s;
-                if (tin < fminf(hold_len_s, 1200.0f) && err > hold_entry_max[i]) hold_entry_max[i] = err;
-                if (fabsf(err) > SFE_SETTLE_BAND_C) { last_out_s = tt; hold_any_out = true; }
+                float tin = tt - S->hold_start_s;
+                if (tin < fminf(S->hold_len_s, 1200.0f) && err > S->hold_entry_max[i]) S->hold_entry_max[i] = err;
+                if (fabsf(err) > SFE_SETTLE_BAND_C) { S->last_out_s = tt; S->hold_any_out = true; }
             }
             if (adapt_on) {
-                adapt_t *a = &ad[i];
-                a->acc_q += q; a->acc_u += relay_state[i] ? 1.0 : 0.0; a->acc_e += err; a->acc_du += duty_out[i]; a->acc_n++;
-                if (locked_prev && !(cfg.adapt.flags & SFE_AD_EST_IN_LOCK)) a->acc_bad = true;
-                if (cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &cfg.adapt, q, dt_s, out);
-                if (a->kick_on) adapt_kick_tick(a, &cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
-                if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
+                adapt_t *a = &S->ad[i];
+                a->acc_q += q; a->acc_u += S->relay_state[i] ? 1.0 : 0.0; a->acc_e += err; a->acc_du += S->duty_out[i]; a->acc_n++;
+                if (S->locked_prev && !(S->cfg.adapt.flags & SFE_AD_EST_IN_LOCK)) a->acc_bad = true;
+                if (S->cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &S->cfg.adapt, q, dt_s, out);
+                if (a->kick_on) adapt_kick_tick(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
+                if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
             }
-            firing_score_seg_tick(&fseg[i], &captured[i], sp, q, duty_out[i] >= 0.98f, dt_s);
-            sp_arr[i] = sp;
+            firing_score_seg_tick(&S->fseg[i], &S->captured[i], sp, q, S->duty_out[i] >= 0.98f, dt_s);
+            S->sp_arr[i] = sp;
         }
-        if (in_ramp) ramp_n++;
+        if (in_ramp) S->ramp_n++;
         float spread = rmax - rmin;
         if (NZ > 1) {
             if (in_ramp && spread > out->ramp_spread_max_c) out->ramp_spread_max_c = spread;
-            if (!P->ramp && (tt - hold_start_s) >= 0.5f * hold_len_s && spread > out->hold_spread_max_c) out->hold_spread_max_c = spread;
+            if (!P->ramp && (tt - S->hold_start_s) >= 0.5f * S->hold_len_s && spread > out->hold_spread_max_c) out->hold_spread_max_c = spread;
         }
         if (!P->ramp) {
-            outside_at_end = false;
-            for (int i = 0; i < NZ; i++) if (fabsf(last_reading[i] - sp) > SFE_SETTLE_BAND_C) outside_at_end = true;
+            S->outside_at_end = false;
+            for (int i = 0; i < NZ; i++) if (fabsf(S->last_reading[i] - sp) > SFE_SETTLE_BAND_C) S->outside_at_end = true;
         }
         if (all_at_peak && !out->reached_peak) { out->reached_peak = true; out->time_to_peak_s = wall_s; }
 
         // Trace of the run so far (appended before the checkpoint check so the hook sees this tick too).
-        tr_t[t] = wall_s; tr_sp[t] = sp;
-        for (int i = 0; i < SFE_MAX_ZONES; i++) { tr_rd[i][t] = (i < NZ) ? last_reading[i] : 0.0f; tr_du[i][t] = (i < NZ) ? duty_out[i] : 0.0f; }
+        S->tr_t[S->t] = wall_s; S->tr_sp[S->t] = sp;
+        for (int i = 0; i < SFE_MAX_ZONES; i++) { S->tr_rd[i][S->t] = (i < NZ) ? S->last_reading[i] : 0.0f; S->tr_du[i][S->t] = (i < NZ) ? S->duty_out[i] : 0.0f; }
 
         // Checkpoint gain switch, SFE_CP_ON_REACH: the first tick the mean reading reaches T_cp.
-        if (cfg.cp.enabled && !cp_done && cfg.cp.trigger == SFE_CP_ON_REACH) {
+        if (S->cfg.cp.enabled && !S->cp_done && S->cfg.cp.trigger == SFE_CP_ON_REACH) {
             float mean = 0.0f;
-            for (int i = 0; i < NZ; i++) mean += last_reading[i];
+            for (int i = 0; i < NZ; i++) mean += S->last_reading[i];
             mean /= (float)NZ;
-            if (mean >= cfg.cp.t_cp_c) {
-                cp_done = true;
-                sfe_trace_view_t view = { .n = t + 1, .t_s = tr_t, .setpoint_c = tr_sp, .hold_begin = -1 };
-                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = tr_rd[i]; view.duty[i] = tr_du[i]; }
-                cp_apply(&cfg, out, NZ, wall_s, sp, last_reading, &view);
+            if (mean >= S->cfg.cp.t_cp_c) {
+                S->cp_done = true;
+                sfe_trace_view_t view = { .n = S->t + 1, .t_s = S->tr_t, .setpoint_c = S->tr_sp, .hold_begin = -1 };
+                for (int i = 0; i < SFE_MAX_ZONES; i++) { view.reading_c[i] = S->tr_rd[i]; view.duty[i] = S->tr_du[i]; }
+                cp_apply(&S->cfg, out, NZ, wall_s, sp, S->last_reading, &view);
             }
         }
 
@@ -848,12 +898,12 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         bool ra_stretched = false;
         float ra_srate = 0.0f;
         if (ra) {
-            const float band = (cfg.ramp_lock_band_c > 0.0f) ? cfg.ramp_lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
+            const float band = (S->cfg.ramp_lock_band_c > 0.0f) ? S->cfg.ramp_lock_band_c : PROFILE_EXECUTOR_RAMP_LOCK_BAND_C;
             uint8_t lagging = 0;
             for (int i = 0; i < NZ; i++) {
-                s_exec.zones[i].actual_c = last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
-                s_exec.zones[i].duty = duty_out[i];
-                if (cfg.ramp_lock_band_c > 0.0f && (sp - last_reading[i]) > band) lagging |= (uint8_t)(1u << i);
+                s_exec.zones[i].actual_c = S->last_reading[i]; // this tick's reading (profile_executor.c reads before the lock/lag update)
+                s_exec.zones[i].duty = S->duty_out[i];
+                if (S->cfg.ramp_lock_band_c > 0.0f && (sp - S->last_reading[i]) > band) lagging |= (uint8_t)(1u << i);
             }
             const bool lock_ok = (lagging == 0);
             for (int i = 0; i < NZ; i++) {
@@ -875,9 +925,9 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
                     float minr = INFINITY, cfg0[SFE_MAX_ZONES] = {0}, bnd[SFE_MAX_ZONES], off0[SFE_MAX_ZONES] = {0};
                     for (int i = 0; i < NZ; i++) {
                         bnd[i] = band;
-                        if ((lagging & (1u << i)) && last_reading[i] < minr) minr = last_reading[i];
+                        if ((lagging & (1u << i)) && S->last_reading[i] < minr) minr = S->last_reading[i];
                     }
-                    const float cap = ramp_assist_stretch_cap_c(lagging, (uint8_t)((1u << NZ) - 1u), (uint8_t)NZ, last_reading, cfg0, bnd, off0);
+                    const float cap = ramp_assist_stretch_cap_c(lagging, (uint8_t)((1u << NZ) - 1u), (uint8_t)NZ, S->last_reading, cfg0, bnd, off0);
                     const float nt = ramp_assist_stretch_target_c(sp, dirn, r, fabsf(P->rate_c_per_s), dt_s, cap);
                     ra_srate = fabsf(nt - sp) / dt_s; /* effective advance (clamped, capped) */
                     out->stretch_adv_c += fabsf(nt - sp);
@@ -905,55 +955,150 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
             }
         }
 
-        if (cfg.trace) cfg.trace(cfg.trace_ctx, wall_s, sp_arr, last_reading, duty_out, relay_state);
+        if (S->cfg.trace) S->cfg.trace(S->cfg.trace_ctx, wall_s, S->sp_arr, S->last_reading, S->duty_out, S->relay_state);
 
         if (ra) {
             // advance the schedule clock: commanded rate when the lock is clear and no arrival wait, the stretch rate while stretched
             // (ra_srate is the effective advance: clamped to the commanded rate and gap-capped, as profile_executor.c), frozen otherwise.
-            locked_prev = !ra_advance && in_ramp;
-            stretched_prev = ra_stretched;
-            stretch_rate_prev = ra_stretched ? ra_srate : 0.0f;
-            if (ra_advance) sched_s += (double)dt_s;
-            else if (ra_stretched && P->rate_c_per_s != 0.0f) sched_s += (double)dt_s * (double)(ra_srate / fabsf(P->rate_c_per_s));
-            continue;
+            S->locked_prev = !ra_advance && in_ramp;
+            S->stretched_prev = ra_stretched;
+            S->stretch_rate_prev = ra_stretched ? ra_srate : 0.0f;
+            if (ra_advance) S->sched_s += (double)dt_s;
+            else if (ra_stretched && P->rate_c_per_s != 0.0f) S->sched_s += (double)dt_s * (double)(ra_srate / fabsf(P->rate_c_per_s));
+            S->t++;
+            return true;
         }
 
         // Ramp lock (profile_executor.c, ONE-SIDED): while any zone reads more than the band BELOW the setpoint,
         // the schedule does not advance this tick (the setpoint holds). The firmware also freezes a DWELL under the lock (unconditional,
         // independent of ramp_assist); that is modelled only when cfg.dwell_lock is set (S3 pins stay freeze-only on ramps).
         bool locked = false;
-        if ((in_ramp || cfg.dwell_lock) && cfg.ramp_lock_band_c > 0.0f) {
-            for (int i = 0; i < NZ; i++) if ((sp - last_reading[i]) > cfg.ramp_lock_band_c) locked = true;
+        if ((in_ramp || S->cfg.dwell_lock) && S->cfg.ramp_lock_band_c > 0.0f) {
+            for (int i = 0; i < NZ; i++) if ((sp - S->last_reading[i]) > S->cfg.ramp_lock_band_c) locked = true;
         }
-        locked_prev = locked && in_ramp;
-        if (locked) { if (in_ramp) out->ramp_lock_s += dt_s; else out->dwell_lock_s += dt_s; } else sched_ticks++;
+        S->locked_prev = locked && in_ramp;
+        if (locked) { if (in_ramp) out->ramp_lock_s += dt_s; else out->dwell_lock_s += dt_s; } else S->sched_ticks++;
+        S->t++;
+        return true;
     }
-    free(tr_t); free(tr_sp);
-    for (int i = 0; i < SFE_MAX_ZONES; i++) { free(tr_rd[i]); free(tr_du[i]); }
-    out->ticks = t;
-    out->total_s = (float)t * dt_s;
-    out->timed_out = timed_out;
+}
+
+static float session_sched_time(const sfe_session_t *S) { return S->ra ? (float)S->sched_s : (float)S->sched_ticks * S->dt_s; }
+
+// Index of the phase holding schedule time tt (the step loop's own search).
+static int session_phase_at(const sfe_session_t *S, float tt)
+{
+    int p = S->nph - 1;
+    for (int k = 0; k < S->nph; k++) if (tt < S->ph[k].t_end) { p = k; break; }
+    return p;
+}
+
+static float session_setpoint(const sfe_session_t *S, float tt)
+{
+    const phase_t *P = &S->ph[session_phase_at(S, tt)];
+    return (P->ramp && tt < P->t_end) ? (P->sp0 + P->rate_c_per_s * (tt - P->t_start)) : P->target;
+}
+
+bool sfe_hold_now(sfe_session_t *S, float t_c)
+{
+    if (S == NULL || S->done) return false;
+    const float tt = session_sched_time(S);
+    const int p = session_phase_at(S, tt);
+    if (p + 2 > SFE_MAX_PHASES || p + 2 > (int)PROFILE_MAX_SEGMENTS) return false;
+    const float sched_end = S->ph[S->nph - 1].t_end;
+    const float seg_target = isfinite(t_c) ? t_c : session_setpoint(S, tt);
+    const int seg = S->ph[p].seg;
+    // The current phase ends here (the next tick moves to the hold); everything after it is dropped.
+    S->ph[p].t_end = tt;
+    S->ph[p + 1] = (phase_t){ .t_start = tt, .t_end = (sched_end > tt) ? sched_end : tt, .ramp = false, .rate_c_per_s = 0.0f,
+                              .sp0 = seg_target, .target = seg_target, .seg = seg };
+    S->hold_len_ph[p + 1] = S->ph[p + 1].t_end - tt;
+    S->nph = p + 2;
+    if (S->ra) { // the executor's real segment table: the current segment becomes the hold at t_c
+        s_exec.profile.segment_count = (uint8_t)(seg + 1);
+        s_exec.profile.segments[seg].target_c = seg_target;
+        s_exec.profile.segments[seg].dwell_min = (uint32_t)((S->ph[p + 1].t_end - tt) / 60.0f + 0.5f);
+    }
+    return true;
+}
+
+bool sfe_set_rate(sfe_session_t *S, float rate_c_per_hr)
+{
+    if (S == NULL || S->done || !(rate_c_per_hr > 0.0f)) return false;
+    const float tt = session_sched_time(S);
+    const int p = session_phase_at(S, tt);
+    const float r = rate_c_per_hr / 3600.0f;
+    float t_cursor = tt, sp = session_setpoint(S, tt);
+    for (int k = p; k < S->nph; k++) {
+        phase_t *Q = &S->ph[k];
+        if (Q->ramp) {
+            const float rate = (Q->target < sp) ? -r : r;
+            const float dur = (Q->target - sp) / rate;
+            Q->sp0 = sp; Q->rate_c_per_s = rate; Q->t_start = t_cursor; Q->t_end = t_cursor + (dur > 0.0f ? dur : 0.0f);
+            t_cursor = Q->t_end;
+            sp = Q->target;
+            if (S->ra) s_exec.profile.segments[Q->seg].ramp_c_per_hr = rate_c_per_hr;
+        } else if (k == p) { // the current hold keeps its remaining length
+            t_cursor = Q->t_end;
+            sp = Q->target;
+        } else {
+            Q->t_start = t_cursor; Q->t_end = t_cursor + S->hold_len_ph[k];
+            t_cursor = Q->t_end;
+            sp = Q->target;
+        }
+    }
+    S->total_sched = (long)(t_cursor / S->dt_s);
+    const long mt = (S->cfg.ramp_lock_band_c > 0.0f) ? 3 * S->total_sched + 1000 : S->total_sched;
+    if (mt > S->max_ticks) {
+        if (!session_trace_grow(S, (size_t)mt + 2)) return false;
+        S->max_ticks = mt;
+    } else S->max_ticks = mt;
+    return true;
+}
+
+bool sfe_close(sfe_session_t *S)
+{
+    if (S == NULL) return false;
+    sfe_result_t *out = S->out;
+    const int NZ = S->NZ;
+    const float dt_s = S->dt_s;
+    const float ambient_c = S->ambient_c; (void)ambient_c;
+    const bool adapt_on = S->adapt_on;
+    const int cur_phase = S->cur_phase;
+    session_free_trace(S);
+    out->ticks = S->t;
+    out->total_s = (float)S->t * dt_s;
+    out->timed_out = S->timed_out;
 
     // close the final segment and hold
-    if (fseg_open) for (int i = 0; i < NZ; i++) firing_score_set_finish_segment(&out->score, &fseg[i]);
-    if (cur_phase >= 0 && !ph[cur_phase].ramp) {
+    if (S->fseg_open) for (int i = 0; i < NZ; i++) firing_score_set_finish_segment(&out->score, &S->fseg[i]);
+    if (cur_phase >= 0 && !S->ph[cur_phase].ramp) {
         for (int i = 0; i < NZ; i++) {
-            if (hold_entry_max[i] > out->entry_overshoot_c[i]) out->entry_overshoot_c[i] = hold_entry_max[i];
-            out->final_entry_overshoot_c[i] = hold_entry_max[i];
+            if (S->hold_entry_max[i] > out->entry_overshoot_c[i]) out->entry_overshoot_c[i] = S->hold_entry_max[i];
+            out->final_entry_overshoot_c[i] = S->hold_entry_max[i];
         }
-        out->settle_s = hold_any_out ? (outside_at_end ? -1.0f : (last_out_s - hold_start_s) + dt_s) : 0.0f;
+        out->settle_s = S->hold_any_out ? (S->outside_at_end ? -1.0f : (S->last_out_s - S->hold_start_s) + dt_s) : 0.0f;
     }
     for (int i = 0; i < NZ; i++) {
-        out->dwell_offset_c[i] = s_exec.target_c - last_reading[i];
-        out->ramp_rms_c[i] = (ramp_n > 0) ? (float)sqrt(ramp_sumsq[i] / (double)ramp_n) : 0.0f;
+        out->dwell_offset_c[i] = s_exec.target_c - S->last_reading[i];
+        out->ramp_rms_c[i] = (S->ramp_n > 0) ? (float)sqrt(S->ramp_sumsq[i] / (double)S->ramp_n) : 0.0f;
     }
-    for (int i = 0; i < NZ; i++) out->final_smoothed_err_c[i] = ema_err[i];
-    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = ad[i].k_est; out->adapt_kp_final[i] = ad[i].kp; out->adapt_ti_final[i] = ad[i].ti; }
+    for (int i = 0; i < NZ; i++) out->final_smoothed_err_c[i] = S->ema_err[i];
+    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = S->ad[i].k_est; out->adapt_kp_final[i] = S->ad[i].kp; out->adapt_ti_final[i] = S->ad[i].ti; }
     for (int i = 0; i < NZ; i++) {
-        if (lag_gain_s[i] / 60.0f > out->gain_lag_min) out->gain_lag_min = lag_gain_s[i] / 60.0f;
-        if (lag_pow_s[i] / 60.0f > out->power_lag_min) out->power_lag_min = lag_pow_s[i] / 60.0f;
+        if (S->lag_gain_s[i] / 60.0f > out->gain_lag_min) out->gain_lag_min = S->lag_gain_s[i] / 60.0f;
+        if (S->lag_pow_s[i] / 60.0f > out->power_lag_min) out->power_lag_min = S->lag_pow_s[i] / 60.0f;
     }
-    out->plant_substep_capped = sim.substep_capped;
+    out->plant_substep_capped = S->sim.substep_capped;
     g_cur = NULL;
+    free(S);
     return true;
+}
+
+bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
+{
+    sfe_session_t *S = sfe_open(cfg_in, out);
+    if (S == NULL) return false;
+    while (sfe_step(S)) {}
+    return sfe_close(S);
 }
