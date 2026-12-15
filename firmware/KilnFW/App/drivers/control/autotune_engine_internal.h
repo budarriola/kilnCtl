@@ -388,6 +388,35 @@ static inline float autotune_probe_duty_for_cfg(const heater_output_cfg_t *cfg)
     return d;
 }
 #define AUTOTUNE_ENGINE_PROBE_DURATION_S 600u
+/* E3b: the probe ends once the reading has risen this fraction of (target - baseline). */
+#define AUTOTUNE_PROBE_MAX_RISE_FRAC 0.25f
+
+/* E3b: identify / step duty floored at the effective min-on like the probe (AUTOTUNE_STEP_MIN_DUTY 0.2 at min_on 20 s
+ * on a 60 s window rendered OFF). Returns max(duty, probe floor), or 0.0f when no partial duty renders (caller
+ * refuses). Declared after autotune_probe_duty_for_cfg. */
+static inline float autotune_identify_duty_for_cfg(float duty, const heater_output_cfg_t *cfg)
+{
+    float f = autotune_probe_duty_for_cfg(cfg);
+    if (!(f > 0.0f)) return 0.0f;
+    return duty > f ? duty : f;
+}
+
+/* E3b: guard 3 (thermal_guard.c, heat commanded off) waits OFF_SETTLE_S = 120 s before its 1 C/min rate check. After a
+ * target-mode probe heats, a plant with an effective lag of ~106-129 s keeps rising above that rate past 120 s, a false
+ * trip. During the target re-settle only (target_mode, !probe_phase, SETTLING) the settle is floored at the probe fit's
+ * dead time + AUTOTUNE_OFF_SETTLE_TAU_MULT x tau (the coast horizon), capped at AUTOTUNE_OFF_SETTLE_CAP_S: the cap is
+ * the probe length (600 s); a stuck-on heater still trips within it, and the Pico (S1/S2) and K4 cover the window.
+ * Side effect, accepted: guard 3's 20 C margin check shares the settle gate and is delayed the same amount.
+ * Returns 0 (no floor: the guard keeps its configured settle) when the fit is unusable. */
+#define AUTOTUNE_GUARD_DEFAULT_OFF_SETTLE_S 120.0f /* mirrors thermal_guard.c OFF_SETTLE_S (0 in the cfg means this) */
+#define AUTOTUNE_OFF_SETTLE_TAU_MULT 3.0f
+#define AUTOTUNE_OFF_SETTLE_CAP_S 600.0f
+static inline float autotune_target_off_settle_floor_s(float dead_time_s, float tau_s)
+{
+    if (!(tau_s > 0.0f) || !(dead_time_s >= 0.0f)) return 0.0f;
+    float f = dead_time_s + AUTOTUNE_OFF_SETTLE_TAU_MULT * tau_s;
+    return f > AUTOTUNE_OFF_SETTLE_CAP_S ? AUTOTUNE_OFF_SETTLE_CAP_S : f;
+}
 
 /* PHASE 1 self-termination -- 600s above is a HARD UPPER BOUND, not the
  * normal path. step_settle_check_locked() (the STEPPING settle detector,
@@ -723,6 +752,8 @@ typedef struct {
     bool     probe_phase;   /* true while PHASE 1 (probe) is in progress; target_mode only */
     float    target_c;      /* requested (or defaulted) target; target_mode only */
     float    probe_k_rough; /* K estimated from the probe fit; target_mode only, 0 until valid */
+    float    probe_tau_s;   /* E3b: the probe fit's tau / dead time, feed the guard-3 post-probe settle floor; 0 until valid */
+    float    probe_dead_time_s;
     /* Post-hoc landing point -- computed by autotune_finalize_fit() once the
      * identification step's OWN fit is in (baseline_c + k_gain_c_per_duty *
      * step_duty, i.e. what the fitted model says this step actually

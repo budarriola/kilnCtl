@@ -108,6 +108,7 @@ static void at_setup(const char *preset, float max_temp_c, bool dist)
 
 // One engine tick exactly as task_entry() does it (pre-lock thermo read, then the locked body), then one plant
 // second with the relay state the engine left. Returns false once the engine is no longer running.
+static bool s_stuck_after_probe = false; /* E3b: a welded relay: the plant keeps full heat once the probe is done */
 static int s_kill_tick = -1; /* element-death injection: from this tick on the plant gets no heat */
 
 static bool at_tick(int i)
@@ -122,6 +123,7 @@ static bool at_tick(int i)
     float duty[SIM_KILN_MAX_ZONES] = {0};
     for (int z = 0; z < s_kcfg.zone_count; z++) duty[z] = (s_relay_state & (1u << z)) ? 1.0f : 0.0f;
     if (s_kill_tick >= 0 && i >= s_kill_tick) duty[0] = 0.0f;
+    if (s_stuck_after_probe && s_at.target_mode && !s_at.probe_phase && s_at.state == AUTOTUNE_ENGINE_SETTLING) duty[0] = 1.0f;
     sim_kiln_step(&s_kst, &s_kcfg, duty, 1.0f);
     return !not_running;
 }
@@ -249,7 +251,7 @@ static void case_big_stopped_by_a0a(const char *preset)
 // run does NOT reach the target today.
 static void case_target_probe_heats(void)
 {
-    TEST_SECTION("target-mode run: the probe renders ON and heats the zone (KNOWN GAP: post-probe guard 3 trip)");
+    TEST_SECTION("target-mode run: the probe renders ON and heats the zone, post-probe re-settle (E3b guard-3 floor)");
     at_setup("small_tau15_b20", 1300.0f, true);
     s_kcfg.zone[0].plant.heater_power_w *= 0.2f;
     sim_kiln_reset(&s_kst, &s_kcfg);
@@ -282,9 +284,67 @@ static void case_target_probe_heats(void)
         TEST_CHECK(s_at.probe_k_rough < 0.6f * k_plant && s_at.probe_k_rough > 0.35f * k_plant, "and sits in the plant-K band the short probe is known to give");
     }
     TEST_CHECK(max_in_probe - t0 > 20.0f, "the probe heated the zone (was 0.00 C: it rendered off)");
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL,
-               "KNOWN GAP pinned: the post-probe re-settle trips guard 3");
+    TEST_CHECK(!(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL),
+               "E3b: the post-probe re-settle does not trip guard 3");
+    printf("  probe fit tau=%.1f L=%.1f\n", (double)s_at.probe_tau_s, (double)s_at.probe_dead_time_s);
+    /* Next gap (not E3b): the 180 s re-settle after a 33 C probe is too short for the readiness drift limit. */
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "still drifting") != NULL,
+               "KNOWN GAP pinned: the re-settle ends on the readiness drift refusal, past the old 160 s guard-3 trip");
+    TEST_CHECK(n > 400, "ran well past the old guard-3 trip tick (160 s after the probe)");
     TEST_CHECK(s_relay_state == 0, "relays off at the end");
+}
+
+// E3b: high-gain plant (default element, K ~2470 C/duty), target 150 C: the floored probe heats fast.
+static void case_target_high_gain(void)
+{
+    TEST_SECTION("target-mode run on a high-gain small preset stays inside the overrun bound");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run_to_target(0, 150.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    float t0 = sim_kiln_reading_c(&s_kst, &s_kcfg, 0), tmax = t0;
+    int n = 0;
+    while (n < 6 * 3600 && at_tick(n)) {
+        float t = sim_kiln_reading_c(&s_kst, &s_kcfg, 0);
+        if (t > tmax) tmax = t;
+        n++;
+    }
+    g_test_stub_tick = 0;
+    printf("  highgain: ticks=%d state=%d reason=[%s] max=%.1f t0=%.1f\n", n, (int)s_at.state, s_at.abort_reason,
+           (double)tmax, (double)t0);
+    TEST_CHECK(plant_trustworthy(), "plant ring/sub-step not truncated");
+    TEST_CHECK(tmax <= 150.0f + autotune_target_margin_c(150.0f - t0) + 5.0f, "never above target + margin (+5 C sensor lag)");
+    TEST_CHECK(strstr(s_at.abort_reason, "target overrun") == NULL, "no A0a overrun abort (was: aborted at 80 C at tick 432)");
+    TEST_CHECK(tmax < 150.0f, "the zone never reaches the target during the probe + coast");
+    /* KNOWN GAP (design choice, see the plan E3b row): the 25 % probe still stores ~2.3x its rise as coast; guard 3's
+     * 20 C margin check (heat off past the settle) fires on that physical coast at ~335 s. */
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL,
+               "KNOWN GAP pinned: high-gain coast trips guard 3's 20 C margin");
+    TEST_CHECK(s_relay_state == 0, "relays off at the end");
+}
+
+// E3b: a real runaway (heat stuck on after the probe) still trips guard 3 inside the capped floor window.
+static void case_target_stuck_heat(void)
+{
+    TEST_SECTION("target re-settle with the heat stuck on still trips guard 3 within the capped settle");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    s_kcfg.zone[0].plant.heater_power_w *= 0.2f;
+    sim_kiln_reset(&s_kst, &s_kcfg);
+    s_stuck_after_probe = true;
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run_to_target(0, 150.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    int n = 0, probe_end = -1;
+    while (n < 6 * 3600 && at_tick(n)) {
+        if (probe_end < 0 && !s_at.probe_phase) probe_end = n;
+        n++;
+    }
+    s_stuck_after_probe = false;
+    g_test_stub_tick = 0;
+    printf("  stuck: probe_end=%d trip_tick=%d state=%d reason=[%s]\n", probe_end, n, (int)s_at.state, s_at.abort_reason);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL,
+               "guard 3 trips on the stuck heat");
+    TEST_CHECK(probe_end > 0 && (float)(n - probe_end) <= AUTOTUNE_OFF_SETTLE_CAP_S + 60.0f,
+               "inside the capped settle window (plus the heat-off ramp-in)");
+    TEST_CHECK(s_relay_state == 0, "relays off");
 }
 
 static void case_step_duty_half(void)
@@ -345,12 +405,53 @@ static void case_probe_duty_floor_unit(void)
     TEST_CHECK(autotune_probe_duty_for_cfg(&c) == 0.0f, "refused: min_off leaves no room (would render full ON)");
 }
 
+// E3b: guard-3 settle floor and identify-duty floor units.
+static void case_e3b_units(void)
+{
+    TEST_SECTION("E3b: off-settle floor is capped, needs a usable fit; identify duty floor and refusal");
+    TEST_CHECK(autotune_target_off_settle_floor_s(100.0f, 0.0f) == 0.0f, "no tau: no floor");
+    TEST_CHECK(fabsf(autotune_target_off_settle_floor_s(50.0f, 100.0f) - 350.0f) < 1e-3f, "L + 3 tau");
+    TEST_CHECK(autotune_target_off_settle_floor_s(100.0f, 1000.0f) == AUTOTUNE_OFF_SETTLE_CAP_S, "capped");
+    {
+        thermal_guard_cfg_t g = {0};
+        s_at.probe_dead_time_s = 50.0f; s_at.probe_tau_s = 100.0f;
+        s_at.target_mode = true; s_at.probe_phase = false; s_at.state = AUTOTUNE_ENGINE_SETTLING;
+        autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(fabsf(g.off_settle_s - 350.0f) < 1e-3f, "floor applies in the target re-settle");
+        g.off_settle_s = 500.0f; autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(g.off_settle_s == 500.0f, "a longer configured settle is never lowered");
+        s_at.probe_tau_s = 1000.0f; g.off_settle_s = 0.0f; autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(g.off_settle_s == AUTOTUNE_OFF_SETTLE_CAP_S, "capped in the state");
+        s_at.probe_tau_s = 100.0f;
+        s_at.state = AUTOTUNE_ENGINE_STEPPING; g.off_settle_s = 0.0f; autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(g.off_settle_s == 0.0f, "STEPPING: default settle untouched");
+        s_at.state = AUTOTUNE_ENGINE_SETTLING; s_at.probe_phase = true; autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(g.off_settle_s == 0.0f, "probe phase: untouched");
+        s_at.probe_phase = false; s_at.target_mode = false; autotune_apply_target_off_settle_floor(&g);
+        TEST_CHECK(g.off_settle_s == 0.0f, "plain (non-target) run: untouched");
+    }
+    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 20000u, .min_off_ms = 10000u};
+    float d = autotune_identify_duty_for_cfg(AUTOTUNE_STEP_MIN_DUTY, &c);
+    TEST_CHECK(d * 60000.0f >= 20000.0f, "0.2 at min_on 20 s / 60 s window is floored up to render");
+    TEST_CHECK(autotune_identify_duty_for_cfg(0.8f, &c) == 0.8f, "a higher duty is kept");
+    c.min_off_ms = 50000u;
+    TEST_CHECK(autotune_identify_duty_for_cfg(0.5f, &c) == 0.0f, "unrenderable window: refused (0)");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run(0, 0.2f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "plain run accepted");
+    TEST_CHECK(s_at.step_duty * 60000.0f >= 10000.0f, "plain run step duty rendered on");
+    printf("  plain run step duty %.3f (asked 0.2)\n", (double)s_at.step_duty);
+}
+
 int main(void)
 {
     for (size_t i = 0; i < sizeof(GOLDEN_STEP) / sizeof(GOLDEN_STEP[0]); i++) case_step_small(&GOLDEN_STEP[i]);
     case_step_truncated_fit();
     case_probe_duty_floor_unit();
     case_target_probe_heats();
+    case_target_high_gain();
+    case_target_stuck_heat();
+    case_e3b_units();
     case_step_duty_half();
     case_element_death_timing();
     static const char *const big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_medium",

@@ -810,6 +810,8 @@ void handle_probe_done_locked(void)
         return;
     }
     s_at.probe_k_rough = probe.k_gain_c_per_duty;
+    s_at.probe_tau_s = probe.tau_s;
+    s_at.probe_dead_time_s = probe.dead_time_s;
 
     /* duty = (target - baseline) / K_rough -- the duty that, at this rough
      * gain, asymptotes the step response at target_c. Refused, not clamped,
@@ -882,6 +884,18 @@ void handle_probe_done_locked(void)
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
                  "target too low for a target-mode tune (duty %.2f under %.2f); raise it or use a step tune",
                  (double)reach, (double)AUTOTUNE_STEP_MIN_DUTY);
+        ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
+        return;
+    }
+
+    /* E3b: the identify duty must render as a partial duty (0.2 at min_on 20 s / 60 s window rendered OFF). Flooring
+     * would land the asymptote above the target, so refuse instead. */
+    if (reach < autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg) ||
+        !(autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg) > 0.0f)) {
+        force_relays_off();
+        s_at.state = AUTOTUNE_ENGINE_ABORTED;
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
+                 "identify duty %.2f is below what this heater renders (min on); raise the target", (double)reach);
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }
