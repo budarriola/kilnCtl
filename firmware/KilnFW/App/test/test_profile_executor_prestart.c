@@ -16783,8 +16783,8 @@ static void e3i_start_ex(bool bootstrap, float max_c, float ki, float range_c, i
     p.segments[0] = zone_ramp_seg(g_e3i_t0_c + g_e3i_rate_c_s * (float)ATP_RAMP_TICKS, g_e3i_rate_c_s * 3600.0f, 30);
     if (nseg == 2) { /* a ramp, a 0-minute dwell, a ramp, then a real hold */
         p.segment_count = 2;
-        p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 700.0f, ATP_RATE_C_S * 3600.0f, 0);
-        p.segments[1] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 1400.0f, ATP_RATE_C_S * 3600.0f, 10);
+        p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 1100.0f, ATP_RATE_C_S * 3600.0f, 0);
+        p.segments[1] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * 1800.0f, ATP_RATE_C_S * 3600.0f, 10);
     }
     monitor_only_tick_setup(true);
     g_stub_max_temp_c[0] = max_c;
@@ -17078,7 +17078,7 @@ static void test_e3i_unwind_only_on_a_real_hold(void)
     TEST_CHECK(ok, err[0] ? err : "two-segment bootstrap run starts");
     float t = ATP_T0_C, prev_i = 0.0f, worst_drop_first = 0.0f, worst_drop_hold = 0.0f;
     bool saw_zero_dwell = false;
-    for (int k = 0; k < 1500; k++) {
+    for (int k = 0; k < 2000; k++) {
         const bool was_dwelling = s_exec.dwelling;
         t = e3i_tick_k1(t, ATP_K1);
         const float drop = prev_i - s_exec.zones[0].pid_state.integral;
@@ -17088,7 +17088,7 @@ static void test_e3i_unwind_only_on_a_real_hold(void)
         }
         prev_i = s_exec.zones[0].pid_state.integral;
     }
-    TEST_CHECK(saw_zero_dwell, "the 0-minute dwell was entered (not a vacuous run)");
+    TEST_CHECK(saw_zero_dwell && s_exec.at_bp[0].bp.k_est > 0.0f, "the 0-minute dwell was entered with k' known (else the unwind is 0 anyway: not a vacuous run)");
     TEST_CHECK(worst_drop_first < 500.0f, "no unwind on the edge into a 0-minute dwell");
     TEST_CHECK(worst_drop_hold > 500.0f, "the unwind is taken at the edge into the real hold");
     profile_executor_halt();
