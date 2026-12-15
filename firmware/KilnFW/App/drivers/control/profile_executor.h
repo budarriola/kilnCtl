@@ -522,6 +522,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
 #define PROFILE_EXEC_AT_PROFILE_ID 0xFFu
 typedef struct {
     float kp, ki, kd, pid_range_c;
+    /* E3i: a bootstrap zone (no identified gains): kp is the bootstrap start gain and the executor tick drives
+     * autotune_boot_pi for it (k' blocks, bumpless re-seed, cold cap, unwind), RAM only. The start is refused
+     * when the zone's max temperature is not valid for it. false = fixed gains, no adaptation (the zero default). */
+    bool bootstrap;
 } profile_exec_at_zone_cfg_t;
 typedef struct {
     profile_exec_at_zone_cfg_t zone[MAX31856_CHANNEL_COUNT];

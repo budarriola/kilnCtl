@@ -8,6 +8,7 @@
  * consumes directly via those macros. */
 
 #include "profile_executor_internal.h"
+#include "profile_executor_at_boot_pi.h" /* E3i: bootstrap PI hooks, gated on s_exec.at_bp[zi].enabled */
 
 #include <math.h>
 
@@ -169,6 +170,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
                                   bool *out_want_relay_on)
 {
     float duty = 0.0f;
+    at_bp_pre_tick(z, zi, sensor_ok_zi, dt_s); /* E3i: bootstrap PI accounting + ramp-to-hold unwind (autotune bootstrap zones only) */
     if (sensor_ok_zi) {
         /* TODO.md 6A.2's feedforward. 0.0f -- byte-for-byte the behaviour of
          * every firing before this -- for any zone with no identified
@@ -279,6 +281,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
         }
         duty = pid_update_terms(&z->pid_state, cfg, zone_commanded_setpoint_c(z, zi), z->actual_c, dt_s,
                                 u_ff, ff_hold, &z->last_pid_terms);
+        duty = at_bp_cap_duty(zi, duty); /* E3i: bootstrap cold cap, identity elsewhere */
     } else {
         z->pid_sensor_outage = true;
     }

@@ -1,0 +1,82 @@
+/* E3i: see profile_executor_at_boot_pi.h. */
+#include "profile_executor_at_boot_pi.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "autotune_boot_pi_wire.h"
+
+#if defined(_MSC_VER)
+#define AT_BP_NOINLINE __declspec(noinline)
+#else
+#define AT_BP_NOINLINE __attribute__((noinline))
+#endif
+
+static bool at_bp_zone_max_c(uint8_t zi, float *out_max_c)
+{
+    float zone_min_c = 0.0f;
+    *out_max_c = 0.0f;
+    (void)zones_config_get_temp_limits(zi, out_max_c, &zone_min_c); /* same use as profile_executor_at_hold_now(): 0 = none */
+    return *out_max_c > 0.0f;
+}
+
+bool at_bp_start_check(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask, float ambient_c, char *err, size_t err_cap)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi) || !cfg->zone[zi].bootstrap) continue;
+        float max_c = 0.0f;
+        if (!at_bp_zone_max_c(zi, &max_c) || !boot_pi_args_ok(cfg->zone[zi].kp, max_c, ambient_c)) {
+            if (err) snprintf(err, err_cap, "autotune run: zone %u has no valid max temperature for the bootstrap PI", zi);
+            return false;
+        }
+    }
+    return true;
+}
+
+void at_bp_run_init(const profile_exec_at_cfg_t *cfg, uint32_t zone_mask)
+{
+    memset(s_exec.at_bp, 0, sizeof(s_exec.at_bp));
+    if (cfg == NULL) return;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        if (!(zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi) || !cfg->zone[zi].bootstrap) continue;
+        float max_c = 0.0f;
+        (void)at_bp_zone_max_c(zi, &max_c);
+        /* A refusal here cannot happen after at_bp_start_check(); if it did, the state is left refused: enabled, the cap
+         * returns 0 duty (fail closed) and nothing accumulates. */
+        (void)boot_pi_init(&s_exec.at_bp[zi].bp, cfg->zone[zi].kp, max_c, s_exec.ambient_c);
+        s_exec.at_bp[zi].enabled = true;
+    }
+}
+
+AT_BP_NOINLINE void at_bp_pre_tick(zone_runtime_t *z, uint8_t zi, bool sensor_ok, float measured_dt_s)
+{
+    (void)measured_dt_s;
+    if (zi >= MAX31856_CHANNEL_COUNT || !s_exec.at_bp[zi].enabled) return;
+    /* The previous tick's applied relay state and commanded duty are still in z (this tick has not run yet), and z's
+     * reading is the one that tick's heating produced: the same pairing sim_firing_eval makes after its plant step. An
+     * invalid reading goes in as NaN (the module taints the block and skips the tick); a held ramp lock taints it too. */
+    if (s_exec.at_bp[zi].primed) {
+        const float q = (sensor_ok && z->actual_valid) ? z->actual_c : NAN;
+        const unsigned r = at_bp_wire_tick(&s_exec.at_bp[zi].bp, z, zi, q, z->relay_commanded_on, z->duty,
+                                           s_exec.ramp_lock_held, AT_BP_NOMINAL_DT_S, s_exec.ambient_c);
+        if (r & BOOT_PI_R_GAINS) { /* the engine and a reload read the gains this run is using */
+            s_exec.at_zone[zi].kp = z->pid_cfg.kp;
+            s_exec.at_zone[zi].ki = z->pid_cfg.ki;
+        }
+    }
+    s_exec.at_bp[zi].primed = true;
+    if (!s_exec.dwelling) {
+        const float r = fabsf(s_exec.target_rate_c_per_s);
+        if (r > 0.0f) s_exec.at_bp[zi].ramp_rate_c_per_s = r; /* a ramp-lock stall zeroes the rate; keep the last real one */
+        s_exec.at_bp[zi].prev_dwelling = false;
+    } else if (!s_exec.at_bp[zi].prev_dwelling) {
+        s_exec.at_bp[zi].prev_dwelling = true;
+        at_bp_wire_unwind(&s_exec.at_bp[zi].bp, z, s_exec.at_bp[zi].ramp_rate_c_per_s);
+    }
+}
+
+AT_BP_NOINLINE float at_bp_cap_duty(uint8_t zi, float duty)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || !s_exec.at_bp[zi].enabled) return duty;
+    return boot_pi_cap_duty(&s_exec.at_bp[zi].bp, duty);
+}

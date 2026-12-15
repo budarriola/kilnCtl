@@ -25,6 +25,10 @@
 #include "test_common.h"
 #include "sim_firing_eval.h"
 #include "../drivers/control/autotune_boot_pi.h"
+#include "../drivers/control/autotune_boot_pi_wire.h"
+#include "../drivers/control/heater_output.h"
+#include "../drivers/control/pid.h"
+#include "at_bp_parity.h"
 #include "../drivers/control/profile_executor_internal.h" /* s_exec (the real one sim_firing_eval.c defines) */
 #include "sim_kiln_presets.h"
 #include "sim_measured_zone_constants.h"
@@ -1489,6 +1493,71 @@ static void test_stepwise_api(void)
     }
 }
 
+// ---- E3i parity: the sfe tick order on the scripted plant of at_bp_parity.h -----------------------------------
+// Per tick (the order sfe_run uses): unwind at the ramp-to-hold edge, control (pid, cold cap), relay, plant step, then the
+// bootstrap PI accounting on the new reading with this tick's relay and duty -- all through the production module and the
+// shared at_bp_wire_*() bodies the executor tick uses too. test_profile_executor_prestart.c runs the real executor tick on
+// the same plant and must produce the pinned sequence (at_bp_parity_golden.h); this test pins the sfe side to it.
+static void atp_run(float *kp_s, float *ti_s, float *duty_s)
+{
+    memset(&s_exec, 0, sizeof(s_exec));
+    zone_runtime_t *z = &s_exec.zones[0];
+    const float kp0 = boot_pi_start_kp(ATP_MAX_TEMP_C);
+    z->pid_cfg = (pid_cfg_t){ .kp = kp0, .ki = kp0 / BOOT_PI_TI_S, .kd = 0.0f, .d_filter_tau_s = PID_D_FILTER_TAU_S,
+                              .b = PID_SETPOINT_WEIGHT_B, .pid_range_c = boot_pi_range_c(ATP_MAX_TEMP_C) };
+    pid_reset(&z->pid_state);
+    boot_pi_t bp;
+    TEST_CHECK(boot_pi_init(&bp, kp0, ATP_MAX_TEMP_C, ATP_AMBIENT_C), "parity: boot_pi_init accepts the scripted kiln");
+    heater_output_state_t hs;
+    heater_output_reset(&hs);
+    const heater_output_cfg_t hcfg = { .window_ms = 60000, .min_on_ms = 10000, .min_off_ms = 2000 };
+    float t = ATP_T0_C;
+    for (int k = 0; k < ATP_TICKS; k++) {
+        const bool hold = k >= ATP_RAMP_TICKS;
+        if (hold && k == ATP_RAMP_TICKS) at_bp_wire_unwind(&bp, z, ATP_RATE_C_S);
+        const float sp = ATP_T0_C + ATP_RATE_C_S * (float)(hold ? ATP_RAMP_TICKS : k);
+        const float q = t;
+        z->actual_c = q;                // sfe_run: the tick's reading and setpoint are in place when the accounting re-seeds
+        s_exec.target_c = sp;
+        float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, q, 1.0f, 0.0f, 0.0f, NULL);
+        duty = boot_pi_cap_duty(&bp, duty);
+        z->duty = duty;
+        const bool relay = heater_output_duty(&hs, &hcfg, duty, 1000);
+        if ((k + 1) % ATP_EVERY == 0) {
+            const int i = (k + 1) / ATP_EVERY - 1;
+            kp_s[i] = z->pid_cfg.kp; ti_s[i] = z->pid_cfg.kp / z->pid_cfg.ki; duty_s[i] = duty;
+        }
+        t = atp_plant_step(t, relay);
+        (void)at_bp_wire_tick(&bp, z, 0, t, relay, duty, false, 1.0f, ATP_AMBIENT_C);
+    }
+}
+
+static void test_e3i_parity_reference(void)
+{
+    TEST_SECTION("E3i parity: the sfe tick order on the scripted plant reproduces the pinned Kp / Ti / duty sequence");
+    static float kp[ATP_NS], ti[ATP_NS], duty[ATP_NS];
+    atp_run(kp, ti, duty);
+    if (getenv("KILN_ATP_PRINT")) {
+        printf("static const float k_atp_kp[ATP_NS] = {");
+        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)kp[i]);
+        printf("};\nstatic const float k_atp_ti[ATP_NS] = {");
+        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)ti[i]);
+        printf("};\nstatic const float k_atp_duty[ATP_NS] = {");
+        for (int i = 0; i < ATP_NS; i++) printf("%s%.9gf", i ? "," : "", (double)duty[i]);
+        printf("};\n");
+    }
+    bool kp_ok = true, ti_ok = true, du_ok = true;
+    for (int i = 0; i < ATP_NS; i++) {
+        if (fabsf(kp[i] - k_atp_kp[i]) > 1e-4f * fabsf(k_atp_kp[i]) + 1e-9f) kp_ok = false;
+        if (fabsf(ti[i] - k_atp_ti[i]) > 1e-3f * fabsf(k_atp_ti[i]) + 1e-6f) ti_ok = false;
+        if (fabsf(duty[i] - k_atp_duty[i]) > ATP_DUTY_TOL) du_ok = false;
+    }
+    TEST_CHECK(kp_ok, "parity (sfe side): Kp sequence equals the pinned one");
+    TEST_CHECK(ti_ok, "parity (sfe side): Ti sequence equals the pinned one");
+    TEST_CHECK(du_ok, "parity (sfe side): duty sequence equals the pinned one");
+    TEST_CHECK(kp[ATP_NS - 1] < kp[0] * 0.9f, "parity: the scripted plant actually adapted Kp (a vacuous sequence would pass trivially)");
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -1503,6 +1572,7 @@ int main(void)
     test_guards_and_defaults();
     test_bootstrap_pi();
     test_adaptation();
+    test_e3i_parity_reference();
     test_c3_loss_model_ff_at_600();
     test_c3_noncircular_accuracy();
     test_c3_non_two_term_plant();

@@ -51,6 +51,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "autotune_boot_pi.h" /* s_exec.at_bp (E3i) */
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- s_exec.aux[] below (spare-relay WP-3) */
 #include "heater_output.h"
 #include "heatwork_estimator.h" /* zone_runtime_t::hw */
@@ -917,6 +918,11 @@ typedef struct {
     TaskHandle_t at_req_task;                /* the posting task: only it may use the request */
     /* Run-time copy of the per-zone overrides (the engine and E3i re-read the gains). */
     struct { float kp, ki, kd, pid_range_c; } at_zone[MAX31856_CHANNEL_COUNT];
+    /* E3i: per-zone bootstrap PI state for an autotune run's bootstrap zones (profile_executor_at_boot_pi.c). enabled is
+     * false for every zone of every normal run (rewritten by every start), so nothing adapts outside a bootstrap zone.
+     * ramp_rate is the last non-zero |ramp rate| seen before a hold; prev_dwelling detects the ramp-to-hold edge; primed
+     * = a previous tick's relay and duty exist to pair with this tick's reading (see profile_executor_at_boot_pi.c). */
+    struct { boot_pi_t bp; float ramp_rate_c_per_s; bool enabled, prev_dwelling, primed; } at_bp[MAX31856_CHANNEL_COUNT];
     /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
      * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
     uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];

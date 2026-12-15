@@ -113,6 +113,7 @@ static void test_task_delay_hook(TickType_t ticks)
 #include "../drivers/control/profile_executor_start.c"
 #include "../drivers/control/profile_executor_run.c"
 #include "../drivers/control/profile_executor_autotune.c"
+#include "../drivers/control/profile_executor_at_boot_pi.c"
 #include "../drivers/control/profile_executor_status.c"
 #include "../drivers/control/profile_executor_ramp_assist.c"
 
@@ -16761,6 +16762,153 @@ static void test_e3g_reboot_never_resumes(void)
     }
 }
 
+/* ---- E3i: executor PID-tick wiring of autotune_boot_pi for an autotune run's bootstrap zones ---------------- */
+#include "at_bp_parity.h"
+
+static void e3i_start(bool bootstrap, float max_c, char *err, size_t err_cap, bool *ok_out)
+{
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * (float)ATP_RAMP_TICKS, ATP_RATE_C_S * 3600.0f, 10);
+    monitor_only_tick_setup(true);
+    g_stub_max_temp_c[0] = max_c;
+    set_test_thermo_reading(0, ATP_T0_C);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.zone[0].kp = boot_pi_start_kp(ATP_MAX_TEMP_C);
+    cfg.zone[0].ki = cfg.zone[0].kp / BOOT_PI_TI_S;
+    cfg.zone[0].pid_range_c = boot_pi_range_c(ATP_MAX_TEMP_C);
+    cfg.zone[0].bootstrap = bootstrap;
+    *ok_out = profile_executor_run_autotune(&p, &cfg, err, err_cap);
+}
+
+/* One executor tick on the scripted plant: the reading is the plant state, the plant then advances on the applied relay. */
+static float e3i_tick(float t_c, int *relay_ticks)
+{
+    set_test_thermo_reading(0, t_c);
+    aux_test_run_task_ticks(1);
+    const int relay = s_exec.zones[0].relay_commanded_on ? 1 : 0;
+    if (relay_ticks) *relay_ticks += relay;
+    return atp_plant_step(t_c, relay);
+}
+
+static void test_e3i_parity_with_sfe(void)
+{
+    TEST_SECTION("E3i parity: the real executor tick on the scripted plant gives the sfe Kp / Ti / duty sequence");
+    char err[160] = {0};
+    bool ok = false;
+    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    TEST_CHECK(ok, err[0] ? err : "E3i: bootstrap autotune run starts");
+    TEST_CHECK(s_exec.at_bp[0].enabled, "the bootstrap zone's PI state is enabled");
+    static float kp[ATP_NS], ti[ATP_NS], duty[ATP_NS];
+    float t = ATP_T0_C;
+    int relay_ticks = 0;
+    for (int k = 0; k < ATP_TICKS; k++) {
+        t = e3i_tick(t, &relay_ticks);
+        if ((k + 1) % ATP_EVERY == 0) {
+            const int i = (k + 1) / ATP_EVERY - 1;
+            const zone_runtime_t *z = &s_exec.zones[0];
+            kp[i] = z->pid_cfg.kp; ti[i] = (z->pid_cfg.ki > 0.0f) ? z->pid_cfg.kp / z->pid_cfg.ki : 0.0f; duty[i] = z->duty;
+        }
+    }
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && relay_ticks > 100, "the run is live and the relay actually fired (not a vacuous loop)");
+    bool kp_ok = true, ti_ok = true, du_ok = true;
+    int first_bad = -1;
+    for (int i = 0; i < ATP_NS; i++) {
+        if (fabsf(kp[i] - k_atp_kp[i]) > 1e-4f * fabsf(k_atp_kp[i]) + 1e-9f) { kp_ok = false; if (first_bad < 0) first_bad = i; }
+        if (fabsf(ti[i] - k_atp_ti[i]) > 1e-3f * fabsf(k_atp_ti[i]) + 1e-6f) ti_ok = false;
+        if (fabsf(duty[i] - k_atp_duty[i]) > ATP_DUTY_TOL) { du_ok = false; if (first_bad < 0) first_bad = i; }
+    }
+    { float md = 0.0f; for (int i = 0; i < ATP_NS; i++) md = fmaxf(md, fabsf(duty[i] - k_atp_duty[i])); printf("  parity: max |duty diff| %.5f\n", (double)md); }
+    if (first_bad >= 0) printf("  first mismatch at sample %d: kp %.6g vs %.6g, duty %.5g vs %.5g\n", first_bad,
+                               (double)kp[first_bad], (double)k_atp_kp[first_bad], (double)duty[first_bad], (double)k_atp_duty[first_bad]);
+    TEST_CHECK(kp_ok, "parity (executor): Kp sequence equals the sfe one");
+    TEST_CHECK(ti_ok, "parity (executor): Ti sequence equals the sfe one");
+    TEST_CHECK(du_ok, "parity (executor): duty sequence equals the sfe one");
+    TEST_CHECK(s_exec.at_zone[0].kp == s_exec.zones[0].pid_cfg.kp, "the run-time copy of the gains follows the adapted gains");
+    profile_executor_halt();
+}
+
+static void test_e3i_normal_run_unchanged(void)
+{
+    TEST_SECTION("E3i: a normal profile run, and a non-bootstrap zone of an autotune run, never adapt or cap");
+    /* A normal run: stored gains, scripted plant. */
+    g_stub_pid_present = true;
+    g_stub_pid_gains[0] = 0.5f; g_stub_pid_gains[1] = 0.0005f; g_stub_pid_gains[2] = 0.0f;
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 1;
+    p.segments[0] = zone_ramp_seg(ATP_T0_C + ATP_RATE_C_S * (float)ATP_RAMP_TICKS, ATP_RATE_C_S * 3600.0f, 10);
+    monitor_only_tick_setup(true);
+    g_stub_max_temp_c[0] = ATP_MAX_TEMP_C;
+    set_test_thermo_reading(0, ATP_T0_C);
+    s_test_profiles_http_get_out = p;
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), err[0] ? err : "normal run starts");
+    TEST_CHECK(!s_exec.at_bp[0].enabled && !s_exec.at_bp[1].enabled, "no zone of a normal run has a bootstrap PI state");
+    float t = ATP_T0_C, max_duty = 0.0f;
+    int relay_ticks = 0;
+    for (int k = 0; k < 1500; k++) {
+        t = e3i_tick(t, &relay_ticks);
+        if (s_exec.zones[0].duty > max_duty) max_duty = s_exec.zones[0].duty;
+    }
+    TEST_CHECK(s_exec.zones[0].pid_cfg.kp == 0.5f && s_exec.zones[0].pid_cfg.ki == 0.0005f,
+               "normal run: the stored gains are never touched (no adaptation)");
+    TEST_CHECK(max_duty > BOOT_PI_COLD_CAP + 0.05f, "normal run: the duty is not held to the bootstrap cold cap");
+    TEST_CHECK(s_exec.at_bp[0].bp.nb == 0, "normal run: no block was ever accumulated");
+    profile_executor_halt();
+
+    /* An autotune run whose zone is NOT a bootstrap zone: fixed gains, no cap. */
+    bool ok = false;
+    e3i_start(false, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    TEST_CHECK(ok, err[0] ? err : "autotune run with a fixed-gain zone starts");
+    s_exec.zones[0].pid_cfg.kp = 0.5f; /* a gain that would saturate the cold cap at once if it applied */
+    s_exec.zones[0].pid_cfg.ki = 0.0005f;
+    t = ATP_T0_C; max_duty = 0.0f;
+    for (int k = 0; k < 1500; k++) {
+        t = e3i_tick(t, &relay_ticks);
+        if (s_exec.zones[0].duty > max_duty) max_duty = s_exec.zones[0].duty;
+    }
+    TEST_CHECK(!s_exec.at_bp[0].enabled && s_exec.zones[0].pid_cfg.kp == 0.5f && s_exec.at_bp[0].bp.nb == 0,
+               "fixed-gain autotune zone: not enabled, gains untouched, no block accumulated");
+    TEST_CHECK(max_duty > BOOT_PI_COLD_CAP + 0.05f, "fixed-gain autotune zone: no cold cap");
+    profile_executor_halt();
+    g_stub_pid_present = false;
+}
+
+static void test_e3i_start_refusal_and_nominal_dt(void)
+{
+    TEST_SECTION("E3i: a bootstrap zone with no valid max temperature refuses the start; the module sees the nominal dt");
+    char err[160] = {0};
+    bool ok = true;
+    e3i_start(true, 0.0f, err, sizeof(err), &ok);
+    TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE && strstr(err, "max temperature") != NULL,
+               "no max temperature: refused with a reason, nothing started");
+    TEST_CHECK(!s_exec.at_board_lock, "a refused start leaves no board lock");
+    ok = true;
+    err[0] = 0;
+    e3i_start(true, NAN, err, sizeof(err), &ok);
+    TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE, "non-finite max temperature: refused");
+    ok = true;
+    err[0] = 0;
+    e3i_start(true, 22.0f, err, sizeof(err), &ok); /* <= ambient + 1: boot_pi_init refuses */
+    TEST_CHECK(!ok && s_exec.state == PROFILE_EXEC_IDLE, "max temperature at ambient: refused");
+
+    /* The measured dt is 2 s per tick here; a block still closes after 60 ticks (the nominal dt), not 30. */
+    e3i_start(true, ATP_MAX_TEMP_C, err, sizeof(err), &ok);
+    TEST_CHECK(ok, "bootstrap run starts");
+    float t = ATP_T0_C;
+    for (int k = 0; k < 61; k++) {
+        s_exec.prev_control_tick = xTaskGetTickCount() - pdMS_TO_TICKS(2000u); /* the tick measures 2000 ms */
+        t = e3i_tick(t, NULL);
+    }
+    TEST_CHECK(s_exec.at_bp[0].bp.nb == 1, "61 ticks of measured 2 s: exactly one 60 s block closed (nominal dt, L5)");
+    profile_executor_halt();
+}
+
 static void run_test_e3g(void)
 {
     test_e3g_autotune_run_start_and_overrides();
@@ -16779,6 +16927,9 @@ static void run_test_e3g(void)
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();
     test_e3g_reboot_never_resumes();
+    test_e3i_parity_with_sfe();
+    test_e3i_normal_run_unchanged();
+    test_e3i_start_refusal_and_nominal_dt();
 }
 
 int main(void)

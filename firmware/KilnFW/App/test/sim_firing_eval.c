@@ -19,6 +19,7 @@
 
 #include "profile_executor_internal.h"
 #include "autotune_boot_pi.h"
+#include "autotune_boot_pi_wire.h"
 
 // ---- symbols profile_executor*.c / zones_config*.c normally provide ----------------------------------------
 s_exec_state_t s_exec;
@@ -262,7 +263,7 @@ static void adapt_bp_tick(adapt_t *a, zone_runtime_t *z, uint8_t i, float q, boo
                           float ambient_c, float wall_s, sfe_result_t *out)
 {
     const float kp_before = a->bp.kp;
-    const unsigned r = boot_pi_tick(&a->bp, q, relay_on, duty_out, a->acc_bad, dt_s, ambient_c);
+    const unsigned r = at_bp_wire_tick(&a->bp, z, i, q, relay_on, duty_out, a->acc_bad, dt_s, ambient_c); // E3i: shared with the executor
     if (!(r & BOOT_PI_R_BLOCK)) return;
     if ((r & BOOT_PI_R_SAT) && (float)(a->acc_e / a->acc_n) < -10.0f) out->adapt_power_limited_ticks += (long)(AD_BLK_S);
     a->acc_q = a->acc_u = a->acc_e = a->acc_du = 0.0; a->acc_n = 0; a->acc_bad = false;
@@ -272,13 +273,10 @@ static void adapt_bp_tick(adapt_t *a, zone_runtime_t *z, uint8_t i, float q, boo
     if (kp_before > 0.0f && a->bp.kp / kp_before > out->adapt_max_kp_up_ratio) out->adapt_max_kp_up_ratio = a->bp.kp / kp_before;
     a->kp = a->bp.kp;
     a->ti = a->bp.ti;
-    z->pid_cfg.kp = a->kp;
-    z->pid_cfg.ki = a->kp / a->ti;
-    out->adapt_kp_changes++;
+    out->adapt_kp_changes++;   // the gains and the bumpless re-seed were applied by at_bp_wire_tick()
     a->jump_prev_duty = z->duty;
     a->jump_pending = true;
     a->reseeded = true;
-    seed_bumpless_with_ff(z, i, z->duty);
 }
 
 static void adapt_gains_apply(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, uint8_t i, float wall_s, sfe_result_t *out)
@@ -748,9 +746,10 @@ bool sfe_step(sfe_session_t *S)
                 // ramp -> hold: the integral carries the climb duty r/k'; take it out (floor 0, as pid.c's own floor)
                 for (int i = 0; i < NZ; i++) {
                     zone_runtime_t *z = &s_exec.zones[i];
-                    if (S->ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
-                        z->pid_state.integral -= S->ad[i].use_bp ? boot_pi_unwind(&S->ad[i].bp, S->ph[S->cur_phase].rate_c_per_s, z->pid_cfg.ki)
-                                                                 : S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
+                    if (S->ad[i].use_bp) {
+                        at_bp_wire_unwind(&S->ad[i].bp, z, S->ph[S->cur_phase].rate_c_per_s); // E3i: shared with the executor
+                    } else if (S->ad[i].k_est > 0.0f && z->pid_cfg.ki > 0.0f) {
+                        z->pid_state.integral -= S->cfg.adapt.unwind_frac * (fabsf(S->ph[S->cur_phase].rate_c_per_s) / S->ad[i].k_est) / z->pid_cfg.ki;
                         if (z->pid_state.integral < 0.0f) z->pid_state.integral = 0.0f;
                     }
                 }

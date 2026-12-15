@@ -55,6 +55,9 @@ typedef struct {
 float boot_pi_start_kp(float max_temp_c);
 float boot_pi_range_c(float max_temp_c);
 
+/* The pure argument check boot_pi_init() applies (a start refusal can test it without a state). */
+bool boot_pi_args_ok(float kp_start, float max_temp_c, float ambient_c);
+
 /* p->kp = kp_start, p->ti = BOOT_PI_TI_S. Returns false (and leaves a refused state: tick does nothing, boot_pi_cap_duty
  * returns 0) for a non-finite max_temp_c or ambient_c, max_temp_c <= ambient_c + 1, or a non-finite / non-positive kp_start. */
 bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_c);

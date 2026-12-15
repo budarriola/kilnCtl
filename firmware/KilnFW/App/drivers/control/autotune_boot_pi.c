@@ -18,12 +18,17 @@ float boot_pi_range_c(float max_temp_c)
     return 10.0f * span;
 }
 
+bool boot_pi_args_ok(float kp_start, float max_temp_c, float ambient_c)
+{
+    return isfinite(max_temp_c) && isfinite(ambient_c) && max_temp_c > ambient_c + 1.0f && isfinite(kp_start) && kp_start > 0.0f;
+}
+
 bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_c)
 {
     memset(p, 0, sizeof(*p));
     p->ti = BOOT_PI_TI_S;
     // Fail closed: a state that never accumulates and commands no heat.
-    if (!isfinite(max_temp_c) || !isfinite(ambient_c) || max_temp_c <= ambient_c + 1.0f || !isfinite(kp_start) || !(kp_start > 0.0f)) {
+    if (!boot_pi_args_ok(kp_start, max_temp_c, ambient_c)) {
         p->refused = true;
         return false;
     }

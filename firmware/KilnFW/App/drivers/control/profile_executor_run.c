@@ -7,6 +7,7 @@
  * to is executor_task_entry() in profile_executor.c itself. */
 
 #include "profile_executor_internal.h"
+#include "profile_executor_at_boot_pi.h" /* E3i */
 
 #include <math.h>
 #include <string.h>
@@ -522,6 +523,14 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (s_exec.state == PROFILE_EXEC_FAULTED) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) snprintf(err_msg, err_cap, "a thermal guard is latched -- acknowledge it (Stop) first");
+        return false;
+    }
+
+    /* E3i: a bootstrap zone needs a max temperature the bootstrap PI accepts (it fails closed otherwise). Refused here,
+     * before any claim, with nothing changed. */
+    if (at_run && at_cfg != NULL &&
+        !at_bp_start_check(at_cfg, p.zone_mask, ambient_valid ? ambient_c_captured : FALLBACK_AMBIENT_C, err_msg, err_cap)) {
+        xSemaphoreGive(s_exec.lock);
         return false;
     }
 
@@ -1342,6 +1351,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         s_exec.ambient_c = ambient_c_captured;
         s_exec.ambient_from_cj = true;
     }
+    at_bp_run_init(at_run ? at_cfg : NULL, p.zone_mask); /* E3i: clears every zone's state; inits the bootstrap zones */
 
     /* Warm-start (PROFILES.md, owner request 2026-08-30): decide once, here,
      * before the ramp-lock/segment-stepping machinery ever runs its first
