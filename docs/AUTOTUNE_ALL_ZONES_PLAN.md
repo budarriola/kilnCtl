@@ -979,6 +979,12 @@ edit the same block in two packages.
   report `tau_climb_s = K_cp / k'_cp` and drop `size_class` from v1. Alt: label from tau_climb with the bounds scaled.
 - Q19 "every tuned zone below `T_test - 100 C`" (section 4). Rec: refuse when any tuned zone reads at or above it.
 
+**Coordinator rulings (2026-12-15).** Q1-Q8 and Q10-Q19: the recommendation is adopted as written. Q9: the
+estimate before heat counts expected phase times: the schedule at commanded rates, the expected checkpoint (its
+S2a median, not the 60 min cap), a 90 min dwell and 1 h of relay. The start is refused only when that expected
+total is over 16 h; the hard 16 h timeout stays, with the Quick result after the dwell. Whether to raise the
+16 h cap for big kilns is an open owner question. Q13 is decided on E3d's numbers.
+
 **Risks.**
 - The bring-up is validated on a model of the executor; real-executor drift (lock, stretch, arrival gate, guard inputs)
   is caught only by the E3h contract tests and the E3i parity test.
