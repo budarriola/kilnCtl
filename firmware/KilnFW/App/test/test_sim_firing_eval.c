@@ -494,6 +494,17 @@ static void test_ramp_assist(void)
     TEST_CHECK(r_on.total_s - r_on.arrival_wait_s <= r_off.total_s + 1.0f, "without the arrival wait, stretching never makes the run longer than freezing");
     TEST_CHECK(r_on.locked_ff_climb_ticks == 0, "no FF climb on locked ticks that are not stretched");
     TEST_CHECK(r_on.arrival_wait_s > 0.0f && g_ra_arrival_ticks > 0, "the arrival gate holds the dwell timer while the zone is short of the target (real arrival_gate_tick)");
+
+    /* the firmware's dwell lock is unconditional (not part of ramp_assist): cfg.dwell_lock switches it on for a freeze-only run */
+    sfe_cfg_t dl = cfg, dn = cfg;
+    dl.ramp_lock_band_c = dn.ramp_lock_band_c = 3.0f; /* a tight band: the zone dips below it again during the dwell */
+    dl.dwell_lock = true;
+    sfe_result_t r_dl, r_dn;
+    TEST_CHECK(sfe_run(&dl, &r_dl) && sfe_run(&dn, &r_dn), "dwell-lock runs (freeze-only)");
+    printf("  dwell lock (band 3 C, freeze-only): on: total %.0f s, dwell lock %.0f s, ramp lock %.0f s; off: total %.0f s, dwell lock %.0f s\n", r_dl.total_s, r_dl.dwell_lock_s, r_dl.ramp_lock_s, r_dn.total_s, r_dn.dwell_lock_s);
+    TEST_CHECK(r_dn.dwell_lock_s == 0.0f, "dwell_lock off: a dwell is never frozen (S3 pins)");
+    TEST_CHECK(r_dl.dwell_lock_s > 0.0f, "dwell_lock on: the dwell timer freezes while a zone reads more than the band below the target");
+    TEST_CHECK(r_dl.total_s > r_dn.total_s, "the frozen dwell makes the firing longer");
 }
 
 // ---- small guards ----------------------------------------------------------------------------------------------

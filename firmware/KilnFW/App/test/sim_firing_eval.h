@@ -177,7 +177,7 @@ typedef struct {
      * PROFILE_EXECUTOR_RAMP_LOCK_BAND_C (25 C); sfe_cfg_sweep_compat() sets 0. The run is cut off at 3x the
      * schedule length (timed_out). NOT modelled: auto-stretch (ramp_assist, on by default in the firmware: a
      * sustained lag slows the schedule rate instead of only freezing it) and the arrival-gated hold, so
-     * lock-time and total-time numbers are the freeze-only upper bound.
+     * lock-time and total-time numbers are the freeze-only upper bound (ramp locks only unless dwell_lock is set).
      * `ramp_assist` (below) switches that on. */
     float          ramp_lock_band_c;
     /* ramp_assist: the firmware's DEFAULT behaviour (ramp_assist_cfg_enabled() true), driven through the REAL
@@ -188,6 +188,10 @@ typedef struct {
      * the band below the target (as profile_executor.c does). The guard inputs the executor derives from this state are published through
      * sfe_tick_info(). false (sfe_cfg_default: the S3 pins are freeze-only) = the old behaviour, bit-identical. Not modelled: dwell credit. */
     bool           ramp_assist;
+    /* The firmware's dwell lock is UNCONDITIONAL (profile_executor.c: the dwell timer only runs while lock_ok || stretched, independent of
+     * ramp_assist_cfg_enabled()). With ramp_assist off this switches the same dwell freeze on (freeze-only + dwell lock). Ignored (always on) when
+     * ramp_assist is on. false in sfe_cfg_default so the S3 pins stay bit-identical; the S4 harness sets it. */
+    bool           dwell_lock;
     uint16_t       stretch_max_pct;   /* 0 -> RAMP_ASSIST_STRETCH_MAX_PCT_DEFAULT (100) */
     /* Bootstrap option (b): when a zone's |error| re-enters pid_range_c, re-seed its PID bumpless at its last
      * duty via seed_bumpless_with_ff() (pid.c leaves that to the caller). */

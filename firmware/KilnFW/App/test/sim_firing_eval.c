@@ -904,13 +904,14 @@ bool sfe_run(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         }
 
         // Ramp lock (profile_executor.c, ONE-SIDED): while any zone reads more than the band BELOW the setpoint,
-        // the schedule does not advance this tick (the setpoint holds); dwells are never locked.
+        // the schedule does not advance this tick (the setpoint holds). The firmware also freezes a DWELL under the lock (unconditional,
+        // independent of ramp_assist); that is modelled only when cfg.dwell_lock is set (S3 pins stay freeze-only on ramps).
         bool locked = false;
-        if (in_ramp && cfg.ramp_lock_band_c > 0.0f) {
+        if ((in_ramp || cfg.dwell_lock) && cfg.ramp_lock_band_c > 0.0f) {
             for (int i = 0; i < NZ; i++) if ((sp - last_reading[i]) > cfg.ramp_lock_band_c) locked = true;
         }
-        locked_prev = locked;
-        if (locked) out->ramp_lock_s += dt_s; else sched_ticks++;
+        locked_prev = locked && in_ramp;
+        if (locked) { if (in_ramp) out->ramp_lock_s += dt_s; else out->dwell_lock_s += dt_s; } else sched_ticks++;
     }
     free(tr_t); free(tr_sp);
     for (int i = 0; i < SFE_MAX_ZONES; i++) { free(tr_rd[i]); free(tr_du[i]); }

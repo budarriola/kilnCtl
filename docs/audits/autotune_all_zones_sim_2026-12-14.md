@@ -74,61 +74,74 @@ Medians over the 26 presets: BOOT-only 7.2, CP-M1 (gain switch) 8.5, CP-ORACLE 7
 
 ## Fidelity round 2026-12-14 (sim gaps closed, guard counts re-measured)
 
-What changed in the instrument (all host simulation, no firmware change). Env toggles keep every row reproducible from one executable (`KILN_SIM_AB_RA`, `_G4`, `_SENS`, `_R2RATE`).
+What changed in the instrument (host simulation only, no firmware change). Env toggles keep every row reproducible from one executable: `KILN_SIM_AB_RA` (default 0), `_DWELL` (default 1), `_G4`, `_SENS`, `_R2RATE`, `_G4OFF`.
 
-1. **ramp_assist** (`sfe_cfg_t.ramp_assist`, firmware default on, now the S4 default): the evaluator calls the REAL `profile_executor_ramp_assist.c` on `s_exec`: `ramp_assist_zone_lag_tick_ex`, `ramp_assist_stretch_rate_c_per_s` (schedule advances at the slowest lagging zone's achieved rate, not clamped to the commanded rate, as `profile_executor.c`), `ramp_assist_stretch_tick`, `arrival_gate_tick` (dwell timer waits for arrival or stall, budget 100 % of planned time), `arrival_settle_tick`, `arrival_g1_defer_tick`. The lock also freezes a dwell (as the executor does). Dwell credit is NOT modelled. The guards get the executor's inputs: `slow_climb_ok`, `g1_defer`, `finish_short`, and guard 1's sanity rate not narrowed to a stretch rate.
-2. **Guard-4 band**: the executor's rule (`profile_executor_guard_drift_band_c`: 25 C, 30 C while the lock is held or the arrival gate waits, keyed on the lock state, not on a per-zone 20 C test). `profile_executor_relay_io.c` cannot be linked, so the two helper functions are mirrored and pinned to the firmware test's hand values in `rule_checks()`. Effect on counts: none (both rules give 30 C whenever a zone lags; the old per-zone test was already equivalent in this sweep).
-3. **Distributed sensor lag** (`sim_plant_cfg_t.sensor_dist_stages`, default 0 = the existing pure 120 s delay + 60 s tip): N equal first-order lags of total mean delay `sensor_delay_s`, first-order-hold discretisation, the frequency-response truth follows (`test_sim_kiln.c`: sine sweep phase error 0.002-0.0035 rad on the new cases, Erlang step check). A zero-order-hold first cut added dt/2 per stage and made M1 look 13/13; the first-order hold removed that.
+1. **ramp_assist** (`sfe_cfg_t.ramp_assist`, firmware default on; **S4 gate default OFF**, see below): the evaluator calls the REAL `profile_executor_ramp_assist.c` on `s_exec`: `ramp_assist_zone_lag_tick_ex`, `ramp_assist_stretch_rate_c_per_s` (schedule advances at the slowest lagging zone's achieved rate, not clamped to the commanded rate, as `profile_executor.c`), `ramp_assist_stretch_tick`, `arrival_gate_tick`, `arrival_settle_tick`, `arrival_g1_defer_tick`. Guard inputs from the executor state: `slow_climb_ok`, `g1_defer`, `finish_short`, guard-1 sanity rate not narrowed to a stretch rate. Dwell credit NOT modelled.
+2. **Dwell lock** (`sfe_cfg_t.dwell_lock`): the firmware's dwell freeze under the ramp lock is unconditional (`profile_executor.c` dwell timer runs only while `lock_ok || stretched`, independent of `ramp_assist_cfg_enabled()`). RA=0 is now freeze-only + dwell lock (S4 sets it; `sfe_cfg_default` leaves it off so the S3 pins stay bit-identical). Effect on RA=0 counts: M1 34 -> 35 seeds tripped, nothing else moves (table A0 vs A).
+3. **Guard-4 band**: the executor's rule (`profile_executor_guard_drift_band_c`: 25 C, lock band + 5 = 30 C while the lock is held or the arrival gate waits). `profile_executor_relay_io.c` cannot be linked, so the two helpers are mirrored and pinned to the firmware test's hand values in `rule_checks()`. Without ramp_assist the lock is derived from the readings against the configured band. No count difference against the old per-zone 20 C test. The guard-2 rewrite on dev (961b84aa4) does not touch these inputs.
+4. **Distributed sensor lag** (`sim_plant_cfg_t.sensor_dist_stages`, default 0 = the existing pure delay + tip): N equal first-order lags, first-order-hold discretisation, frequency-response truth follows (`test_sim_kiln.c`: sine phase error 0.002-0.0035 rad, Erlang step check). A zero-order-hold first cut added dt/2 per stage and looked like M1 13/13; fixed.
+5. **Gate default RA=0 and the saturation rule.** With RA=1 at the plan's 300 C/h every arm trips guard 4 (table B), so the Fisher guard test compares nothing. The check subset therefore runs RA=0; RA=1 tables are information. New rule: a scenario whose ORACLE trips a guard on more than half of its seeds is INVALID (not PASS) in `verdict()`; `--verdict` exits 2 and `check_sim_autotune_ab.ps1` FAILs. The wide sweep only prints it (`hold_1p10_6h` would otherwise fail the host suite for good).
+6. **Known gap pinned.** The canary fires the power-limited control at 300 C/h with ramp_assist on and asserts guard 4 (DRIFT) trips on every seed ("KNOWN GAP pinned"); the firmware DRIFT fix will flip that check, which is the cue to change it to `== 0`. The healthy canary itself runs at a 100 C/h second ramp.
 
-20 seeds, 26 presets, seeds tripped (first-trip guard), mean ramp RMS, mean reach. Rows: A = before (origin/dev), B = + ramp_assist (300 C/h second ramp as the plan), C/D = info runs with a 100 C/h second ramp (`KILN_SIM_AB_R2RATE=100`, a rate every preset can follow), E/F = + 4-pole sensor lag.
+20 seeds, 26 presets, seeds tripped out of 520 per arm (g1 / g2 / g3 / g4), mean ramp RMS (C), mean reach. Arms: ORACLE, +1%K, M1, ORACLE-B, BOOT. Rows: before = origin/dev at the start of the round (old guard 2, freeze-only); A0 = RA=0, dev guard-2 fix, no dwell lock; **A = RA=0 + dwell lock (the gate)**; B = RA=1, 300 C/h; C = RA=0, 100 C/h second ramp; D = RA=1, 100 C/h; E = RA=0 + 4-pole sensor lag; F = RA=1 + 4-pole + 100 C/h.
 
-| config | arm | seeds tripped /520 | g1 / g2 / g4 / other | RMS | reach | verdict |
+| config | arm | seeds | g1 / g2 / g3 / g4 | RMS | reach | wide-sweep verdict |
 |---|---|---|---|---|---|---|
-| A before | ORACLE | 111 | 20 / 91 / 0 / 0 | 13.93 | 0.967 | 24 pass 2 fail |
+| before | ORACLE | 111 | 20 / 91 / 0 / 0 | 13.93 | 0.967 | 24 pass 2 fail |
 | | ORACLE+1%K | 112 | 20 / 92 / 0 / 0 | 13.92 | 0.971 | |
-| | M1 | 92 | 19 / 71 / 0 / 2 | 14.04 | 0.958 | |
-| | ORACLE-B | 95 | 19 / 74 / 0 / 2 | 14.08 | 0.962 | |
-| | BOOT | 431 | 335 / 32 / 0 / 64 | 17.12 | 0.429 | |
-| B + ramp_assist | ORACLE | 377 | 0 / 59 / 318 / 0 | 19.77 | 1.000 | 26 pass 0 fail |
-| | ORACLE+1%K | 349 | 0 / 58 / 291 / 0 | 18.65 | 1.000 | |
-| | M1 | 349 | 0 / 25 / 322 / 2 | 18.95 | 0.998 | |
-| | ORACLE-B | 351 | 0 / 32 / 317 / 2 | 18.86 | 1.000 | |
-| | BOOT | 441 | 37 / 3 / 337 / 64 | 26.99 | 0.817 | |
-| C 100 C/h, no assist | ORACLE | 51 | 20 / 31 / 0 / 0 | 7.05 | 0.971 | 22 pass 4 fail |
-| | ORACLE+1%K | 48 | 20 / 28 / 0 / 0 | 7.02 | 0.971 | |
-| | M1 | 67 | 19 / 46 / 0 / 2 | 7.22 | 0.971 | |
-| | ORACLE-B | 58 | 19 / 37 / 0 / 2 | 7.33 | 0.975 | |
-| | BOOT | 132 | 64 / 4 / 0 / 64 | 11.15 | 0.902 | |
-| D 100 C/h + assist | ORACLE | 104 | 0 / 45 / 59 / 0 | 7.84 | 1.000 | 22 pass 4 fail |
-| | ORACLE+1%K | 84 | 0 / 47 / 37 / 0 | 7.70 | 1.000 | |
-| | M1 | 85 | 0 / 46 / 37 / 2 | 7.84 | 1.000 | |
-| | ORACLE-B | 82 | 0 / 43 / 37 / 2 | 7.94 | 1.000 | |
-| | BOOT | 139 | 4 / 11 / 60 / 64 | 12.00 | 1.000 | |
-| E 4-pole lag, no assist | ORACLE | 96 | 20 / 76 / 0 / 0 | 13.06 | 0.973 | 24 pass 2 fail |
-| | ORACLE+1%K | 102 | 20 / 82 / 0 / 0 | 13.07 | 0.973 | |
-| | M1 | 112 | 20 / 92 / 0 / 0 | 12.89 | 0.971 | |
-| | ORACLE-B | 108 | 20 / 88 / 0 / 0 | 12.91 | 0.971 | |
-| | BOOT | 448 | 327 / 41 / 0 / 80 | 16.25 | 0.373 | |
-| F 4-pole lag + assist, 100 C/h | ORACLE | 115 | 0 / 55 / 60 / 0 | 6.85 | 1.000 | 22 pass 4 fail |
-| | ORACLE+1%K | 98 | 0 / 61 / 37 / 0 | 6.75 | 1.000 | |
-| | M1 | 92 | 0 / 49 / 43 / 0 | 6.58 | 1.000 | |
-| | ORACLE-B | 79 | 0 / 41 / 38 / 0 | 6.66 | 1.000 | |
-| | BOOT | 159 | 18 / 1 / 60 / 80 | 14.07 | 0.996 | |
+| | M1 | 92 | 19 / 71 / 2 / 0 | 14.04 | 0.958 | |
+| | ORACLE-B | 95 | 19 / 74 / 2 / 0 | 14.08 | 0.962 | |
+| | BOOT | 431 | 335 / 32 / 64 / 0 | 17.12 | 0.429 | |
+| A0 no dwell lock | ORACLE | 33 | 27 / 6 / 0 / 0 | 13.93 | 0.967 | 24 pass 1 fail 1 invalid |
+| | ORACLE+1%K | 33 | 28 / 5 / 0 / 0 | 13.92 | 0.971 | |
+| | M1 | 34 | 20 / 12 / 2 / 0 | 14.04 | 0.958 | |
+| | ORACLE-B | 34 | 20 / 12 / 2 / 0 | 14.08 | 0.962 | |
+| | BOOT | 431 | 361 / 6 / 64 / 0 | 17.12 | 0.429 | |
+| **A gate (RA=0)** | ORACLE | 33 | 27 / 6 / 0 / 0 | 13.93 | 0.967 | 24 pass 1 fail 1 invalid |
+| | ORACLE+1%K | 33 | 28 / 5 / 0 / 0 | 13.92 | 0.971 | |
+| | M1 | 35 | 20 / 13 / 2 / 0 | 14.04 | 0.958 | |
+| | ORACLE-B | 33 | 20 / 11 / 2 / 0 | 14.08 | 0.960 | |
+| | BOOT | 431 | 361 / 6 / 64 / 0 | 17.12 | 0.429 | |
+| B RA=1, 300 C/h | ORACLE | 339 | 0 / 1 / 0 / 338 | 19.77 | 1.000 | 9 pass 0 fail 17 invalid |
+| | ORACLE+1%K | 311 | 0 / 0 / 0 / 311 | 18.65 | 1.000 | |
+| | M1 | 332 | 0 / 0 / 2 / 330 | 18.95 | 0.998 | |
+| | ORACLE-B | 331 | 0 / 2 / 2 / 327 | 18.86 | 1.000 | |
+| | BOOT | 441 | 37 / 1 / 64 / 339 | 26.99 | 0.817 | |
+| C RA=0, 100 C/h | ORACLE | 35 | 35 / 0 / 0 / 0 | 7.05 | 0.971 | 20 pass 4 fail 2 invalid |
+| | ORACLE+1%K | 36 | 36 / 0 / 0 / 0 | 7.03 | 0.971 | |
+| | M1 | 25 | 21 / 2 / 2 / 0 | 7.22 | 0.971 | |
+| | ORACLE-B | 25 | 21 / 2 / 2 / 0 | 7.34 | 0.975 | |
+| | BOOT | 128 | 64 / 0 / 64 / 0 | 11.14 | 0.902 | |
+| D RA=1, 100 C/h | ORACLE | 59 | 0 / 0 / 0 / 59 | 7.84 | 1.000 | 19 pass 4 fail 3 invalid |
+| | ORACLE+1%K | 37 | 0 / 0 / 0 / 37 | 7.69 | 1.000 | |
+| | M1 | 45 | 0 / 4 / 2 / 39 | 7.84 | 1.000 | |
+| | ORACLE-B | 44 | 0 / 3 / 2 / 39 | 7.94 | 1.000 | |
+| | BOOT | 129 | 4 / 1 / 64 / 60 | 12.00 | 1.000 | |
+| E RA=0, 4-pole lag | ORACLE | 54 | 20 / 34 / 0 / 0 | 13.07 | 0.973 | 22 pass 1 fail 3 invalid |
+| | ORACLE+1%K | 56 | 20 / 36 / 0 / 0 | 13.06 | 0.973 | |
+| | M1 | 41 | 20 / 21 / 0 / 0 | 12.89 | 0.971 | |
+| | ORACLE-B | 39 | 20 / 19 / 0 / 0 | 12.91 | 0.971 | |
+| | BOOT | 448 | 366 / 2 / 80 / 0 | 16.26 | 0.373 | |
+| F RA=1, 4-pole, 100 C/h | ORACLE | 62 | 0 / 2 / 0 / 60 | 6.85 | 1.000 | 19 pass 4 fail 3 invalid |
+| | ORACLE+1%K | 38 | 0 / 1 / 0 / 37 | 6.75 | 1.000 | |
+| | M1 | 53 | 0 / 9 / 0 / 44 | 6.58 | 1.000 | |
+| | ORACLE-B | 47 | 0 / 8 / 0 / 39 | 6.66 | 1.000 | |
+| | BOOT | 159 | 19 / 0 / 80 / 60 | 14.07 | 0.996 | |
 
-"other" is guard 3 (runaway) on the small kilns' BOOT firings and the 2 M1/ORACLE-B small_tau15_b20 stage-2 seeds. Under B the two old failures are gone (26 / 0) but that is NOT a better M1: every arm trips guard 4 on the power-limited second ramp, so the Fisher test has nothing to compare. Failures under C/D/F are ramp RMS (big_top_loss, big_underpowered_top, asym_unc_toploss: M1 2.7-3.5 C against a tight ORACLE 1.7 C) and small_tau15_b20 (stage-2 seeds); E fails big_dead_time_x2 over 2.40 > 2.35 and asym_unc_toploss guard trips (12 vs 3 seeds).
+Why "before" differs from A0: the guard-2 rewrite landed on dev between the two measurements (ORACLE guard 2 first trips 91 -> 6). A0 -> A isolates the dwell lock. The A fail is `small_tau15_b20` ramp RMS (28.43 > 28.39); the A invalid is `hold_1p10_6h`. Failures under C/D/F are ramp RMS on big_top_loss_x1p5, big_underpowered_top, asym_unc_toploss (M1 2.7-3.6 C against a tight ORACLE 1.7 C), small_tau15_b20 (C, D) and big_uneven_power70 (F, 1.19 > 1.17); E fails big_dead_time_x2 (over 2.40 > 2.35). Under B the old failures are gone but that is NOT a better M1: guard 4 fires in every arm, so the Fisher test has nothing to compare (17 INVALID scenarios).
 
 ### Guard-1 / guard-2 trips: artefact or real
 
-- **big_uneven_power70 guard 2 (11 vs 4 seeds, the old failure):** artefact of the unreachable top. Trips are in the second ramp / hold entry (ORACLE 4 in ramp 2; M1 6 + 5 at hold entry), where ORACLE runs at duty 1.0. With the second ramp at 100 C/h and no assist the trips are 0 / 0 / 0 / 1 / 0 (ORACLE, +1%K, M1, ORACLE-B, BOOT); with assist at 100 C/h the same. At 300 C/h with assist guard 4 fires first in all arms (20 of 20), so the guard-2 question cannot be asked there. M1 is not the cause.
-- **hold_1p10_6h guard 1 (20 of 20 in every arm, incl. ORACLE and BOOT):** artefact of not modelling EA C7. Without assist the kiln (hold-limited, 1.10 x hold power) climbs 0.48-0.50 C/min at the top and guard 1's floor is 0.5 C/min (rose 7.27-7.48 C in 15 min, need 7.50, at 43-45 ks). With assist the lock or the stretch holds `slow_climb_ok`, the floor drops to 0.15 C/min and guard 1 never fires (0 of 520). It is replaced by guard 4 in ramp 1: the kiln is at duty 1.0 from 900 s and climbs 0.027 C/s (98 C/h) against 150 C/h commanded; the stretch rate is 0.028-0.039 C/s, above the actual rate, the lag crosses 30 C at about 3.6 ks and DRIFT trips 600 s later (4.1-4.3 ks, 20 of 20). That one is REAL controller/guard behaviour, see the finding below.
-- **size_6h_3z guard 2 (ORACLE 20 of 20, +1%K 20, M1 1, ORACLE-B 3, at 667 s):** cold-start transient: the ORACLE feedforward starts at duty 0.83, the sensor (bias 0.83, pure delay) reads 58 C against a 35 C setpoint at 420 s, then the PI cuts the duty to 0.33-0.64 and the reading falls 5 C while heat is commanded (1.16 C/min). With the 4-pole lag the ORACLE trips are 0 of 20 (E), so this is a sensor-model artefact (a pure delay passes the element's fast pole through undamped); M1 and BOOT start gentler and do not trip. Real kiln unknown (bench fixture gone).
+- **big_uneven_power70 guard 2:** artefact of the TEST PROFILE (an unfollowable 300 C/h second ramp), not of the sim. Trips sit in R2/H2 where ORACLE runs at duty 1.0. At 300 C/h, no assist, before the guard-2 rewrite M1 tripped MORE than ORACLE (11 vs 4 seeds, p = 0.048, the old failure); with the rewrite it is M1 4 vs ORACLE 1 (not significant, PASS). "M1 is not the cause" is only shown at 100 C/h: 0 / 0 / 0 / 0 / 0 (ORACLE, +1%K, M1, ORACLE-B, BOOT; table C), with or without assist.
+- **hold_1p10_6h guard 1 (20 of 20 in every arm):** with assist OFF the trip is REAL guard behaviour on an under-powered kiln, not a sim artefact: the kiln climbs 0.48-0.50 C/min at full duty at 818-828 C (trips 7.27-7.48 C in 15 min, need 7.50, at 43-45 ks) and guard 1's floor is 0.5 C/min. With assist ON (firmware default) the earlier claim "slow_climb_ok removes it" was wrong in general: slow-climb relief needs duty >= 0.95 AND reading >= 900 C (`THERMAL_GUARD_SLOW_CLIMB_MIN_C`), this kiln trips at 819-893 C, below it. With RA=1 and guard 4 disabled (`KILN_SIM_AB_G4OFF=1`) ORACLE still trips guard 1 at 45.6 ks (7.43 C), lock and stretch active, so the relief does not apply. With the guard-4 on, DRIFT fires first in ramp 1 (duty 1.0 from 900 s, climb 98 C/h against 150 C/h commanded, lag passes 30 C at about 3.6 ks, DRIFT at 4.1-4.3 ks, 20 of 20): real, see the finding below. Scaling the element power x1.09 removes the guard-1 trip altogether, so no preset climbs 0.48 C/min inside the relief domain; the `slow_climb_ok` wiring is therefore pinned by counting (guard fed exactly on the executor's lock / stretch / wait ticks), not by a guard-1 outcome.
+- **size_6h_3z (ORACLE and +1%K at 667 s, guard 2, before the rewrite 20 of 20):** model-dependent, UNRESOLVED. It rests on the pure-delay sensor model (58 C reading against a 35 C setpoint at 420 s after a duty-0.83 feedforward kick, then falling 1.16 C/min with heat commanded). With the guard-2 rewrite that first trip is gone and the same ORACLE firings now trip guard 1 in the checkpoint hold H1 (7 of 20 at 300 C/h, 15 of 20 at 100 C/h; M1 0 / 1): the exact-gain PI undershoots to 586 C on the 600 C hold and recovers at 0.36 C/min (5.4 C in 15 min at 14.6 ks, need 7.5). With the 4-pole sensor lag (E) ORACLE trips 0 of 20, but that sensor model is itself unvalidated (bench fixture gone), so neither the old nor the new trip can be called real or artefact.
 - **big_uncoupled and the other 300 C/h presets under assist, guard 4:** real, see below.
 
-### Finding for the owner (real firmware behaviour, not a sim artefact of the model code)
+### Finding for the owner (real firmware behaviour, not an artefact of the model code)
 
-With ramp_assist on (the default) a kiln that cannot follow the commanded rate trips DRIFT (guard 4) in the sim: healthy, exactly-tuned ORACLE on `big_uncoupled` at the plan's 300 C/h (duty 1.0 above 750 C), 20 of 20 seeds, about 600 s after the lag passes 30 C. Mechanism, from the real functions: `ramp_assist_zone_lag_tick_ex` adds to `lag_held_s` only on lagging ticks (a gap under 30 s freezes it instead of counting), so `(actual - lag_start) / lag_held_s` overestimates the achieved rate while the lock flickers (trace: held 54 s of 131 s elapsed, rate 0.204 C/s against 0.084 true); the stretch is not clamped to the commanded rate (0.098 C/s against 0.083 commanded); the rate is an average since lag onset and the climb rate of a power-limited kiln falls, so the setpoint outruns the zone; the lag grows past 25 + 5 C, the band guard 4 gets while the lock is held. Freeze-only (assist off) holds the lag at the 25 C edge and never trips. Options (owner decisions): clamp the stretch to the commanded rate and count gap time in `lag_held_s`, or widen guard 4 while stretched. The sim cannot say how large the effect is on a real kiln (noise, element aging, profile rates real firings use).
+With ramp_assist on (the default) a kiln that cannot follow the commanded rate trips DRIFT (guard 4) in the sim: healthy, exactly-tuned ORACLE on `big_uncoupled` at the plan's 300 C/h (duty 1.0 above 750 C), 20 of 20 seeds, about 600 s after the lag passes 30 C. Mechanism, from the real functions: `ramp_assist_zone_lag_tick_ex` adds to `lag_held_s` only on lagging ticks (a gap under 30 s freezes it instead of counting), so `(actual - lag_start) / lag_held_s` overestimates the achieved rate while the lock flickers (trace: held 54 s of 131 s elapsed, rate 0.204 C/s against 0.084 true); the stretch is not clamped to the commanded rate (0.098 C/s against 0.083 commanded); the rate is an average since lag onset and the climb rate of a power-limited kiln falls, so the setpoint outruns the zone; the lag grows past 25 + 5 C. Freeze-only never trips. Options (owner decisions): clamp the stretch to the commanded rate and count gap time in `lag_held_s`, or widen guard 4 while stretched. This is a separate firmware package; the canary pins the gap.
 
-Instrument checks added: ramp_assist liveness (ORACLE stretch and arrival-wait seconds both > 0 over the sweep), the guard-input mirrors pinned to the firmware test values, the healthy canary now on a kiln that can follow its profile (100 C/h second ramp), `test_sim_firing_eval` ramp_assist section (stretch live, bounded by the lock, arrival gate live, off = counters zero), `test_sim_kiln` lag-chain truth (sine sweep, Erlang step, pure delay unchanged).
+Instrument checks added: saturation rule (ORACLE trips on > 50 % of seeds = INVALID, synthetic 3-of-5 / 2-of-5 rows), the known-gap pin, slow_climb_ok counting check, ramp_assist liveness (stretch and arrival-wait seconds > 0 in the RA=1 canary firings), guard-input mirrors pinned to the firmware test values, `test_sim_firing_eval` ramp_assist and dwell-lock checks, `test_sim_kiln` lag-chain truth. Known simplifications: the guard sees this tick's setpoint with the lock state decided at the end of the same tick (1 s offset, windows are 120-900 s).
 
 ## Negative tests (`tools/negtest.ps1`, all CAUGHT, real tree unchanged)
 
