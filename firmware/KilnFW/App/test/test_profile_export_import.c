@@ -471,8 +471,19 @@ static void test_import_fenced_during_restore(void)
 }
 
 // Profile v5 trims (WP5c): a v5 export body carries the trims into the candidate; an old body (MAKE_BODY, no trim
-// keys) gives zero trims and trim_seg none; an out-of-range trim is a 400. The emit macro and the parser are the
-// same ones the export handler and the backup use, so format -> parse is the round trip.
+// keys) gives zero trims and trim_seg none; every malformed or invalid trim is a 400 and nothing is saved. The emit
+// macro and the parser are the same ones the export handler and the backup use, so format -> parse is the round trip.
+#define TRIM_BODY(trim_keys)                                                                                      \
+    "{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":7," trim_keys                       \
+    ",\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}"
+
+static void expect_trim_refused(const char *body, const char *why)
+{
+    reset_state();
+    TEST_CHECK(run_import(body) == ESP_OK, "handler replies");
+    TEST_CHECK(!s_save_called && s_response_status == 400, why);
+}
+
 static void test_v5_trims_import_and_old_body_defaults(void)
 {
     reset_state();
@@ -482,10 +493,12 @@ static void test_v5_trims_import_and_old_body_defaults(void)
     src.zone_trim_c[1] = 6.5f;
     src.zone_trim_c[2] = -3.0f;
     src.trim_seg = 0;
-    snprintf(body, sizeof(body),
-             "{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":7," PROFILE_TRIMS_JSON_FMT
-             ",\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}",
-             PROFILE_TRIMS_JSON_ARGS(&src));
+    snprintf(body, sizeof(body), TRIM_BODY("%s"), "");
+    {
+        char keys[128];
+        snprintf(keys, sizeof(keys), PROFILE_TRIMS_JSON_FMT, PROFILE_TRIMS_JSON_ARGS(&src));
+        snprintf(body, sizeof(body), TRIM_BODY("%s"), keys);
+    }
     TEST_CHECK(run_import(body) == ESP_OK && s_save_called, "v5 export imports");
     TEST_CHECK(s_last_saved.zone_trim_c[0] == 0.0f && s_last_saved.zone_trim_c[1] == 6.5f &&
                    s_last_saved.zone_trim_c[2] == -3.0f && s_last_saved.trim_seg == 0,
@@ -498,11 +511,28 @@ static void test_v5_trims_import_and_old_body_defaults(void)
                    s_last_saved.zone_trim_c[2] == 0.0f && s_last_saved.trim_seg == PROFILE_TRIM_SEG_NONE,
                "v4 export: zero trims, trim_seg none");
 
+    /* shorter array pads with 0; longer array is fine only when the extra entries are 0 */
     reset_state();
-    TEST_CHECK(run_import("{\"kind\":\"kilnctl_profile\",\"version\":2,\"name\":\"Cone6\",\"zone_mask\":1,\"trim2\":26,"
-                          "\"segments\":[{\"seg_kind\":0,\"target_c\":1200,\"ramp_c_per_hr\":100,\"dwell_min\":30}]}") == ESP_OK,
-               "handler replies");
-    TEST_CHECK(!s_save_called && s_response_status == 400, "trim past 25 C refused with 400, nothing saved");
+    TEST_CHECK(run_import(TRIM_BODY("\"zone_trim_c\":[5],\"trim_seg\":0")) == ESP_OK && s_save_called &&
+                   s_last_saved.zone_trim_c[0] == 5.0f && s_last_saved.zone_trim_c[1] == 0.0f &&
+                   s_last_saved.zone_trim_c[2] == 0.0f,
+               "short array pads the missing zones with 0");
+    reset_state();
+    TEST_CHECK(run_import(TRIM_BODY("\"zone_trim_c\":[0,5,0,0,0],\"trim_seg\":0")) == ESP_OK && s_save_called &&
+                   s_last_saved.zone_trim_c[1] == 5.0f,
+               "long array with zero extras imports");
+
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0,3],\"trim_seg\":0"), "non-zero entry past the zones refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,0,26],\"trim_seg\":0"), "trim past 25 C refused with 400, nothing saved");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0"), "6.3 C (not a 0.5 C step) refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0],\"trim_seg\":3"), "trim_seg off the peak segment refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,5,0]"), "non-zero trim with absent trim_seg (0xFF) refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,\"6\",0],\"trim_seg\":0"), "string trim value refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,NaN,0],\"trim_seg\":0"), "NaN token refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":[0,1e999,0],\"trim_seg\":0"), "overflowing number refused");
+    expect_trim_refused(TRIM_BODY("\"zone_trim_c\":5,\"trim_seg\":0"), "non-array zone_trim_c refused");
+    expect_trim_refused(TRIM_BODY("\"trim_seg\":256"), "trim_seg 256 refused (not a uint8)");
+    expect_trim_refused(TRIM_BODY("\"trim_seg\":0.5"), "non-integer trim_seg refused");
 }
 
 int main(void)

@@ -239,13 +239,6 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         FAIL("missing or out-of-range \\\"zone_mask\\\"");
     }
     candidate.zone_mask = (uint8_t)dmask;
-    {
-        /* v5 trims (WP5c); absent keys (a v4 export) = zero trims, trim_seg none. */
-        char terr[48];
-        if (!profile_trims_json_parse(body, &candidate, terr, sizeof(terr))) {
-            FAIL(terr);
-        }
-    }
 
     const char *segs_arr = backup_json_obj_find(body, "segments");
     uint8_t seg_i = 0;
@@ -330,6 +323,13 @@ static esp_err_t import_post_handler(httpd_req_t *req)
         FAIL("no segments");
     }
     candidate.segment_count = seg_i;
+    {
+        /* v5 trims (WP5c), after the segments (the peak rule needs them); absent = zero trims, trim_seg none. */
+        char terr[64];
+        if (!profile_trims_json_parse(body, &candidate, terr, sizeof(terr))) {
+            FAIL(terr);
+        }
+    }
 
     /* "on_off_rules" (plan step 5, export/import compatibility):
      *

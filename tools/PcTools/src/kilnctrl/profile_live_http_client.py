@@ -248,7 +248,8 @@ def edit_live(host: str, name: str, zone_mask: int, segments: list, timeout: flo
 
     Profile v5 trims (docs/WITNESS_CONE_PLAN.md sec 4.8): per-zone peak trims
     are not segment keys and are never sent here; a POST without them keeps
-    the stored trims on the board. ``clear_trims=True`` sends ``clear_trims=1``
+    the stored trims on the board (they clear on their own when the peak segment index changes or the
+    peak target_c moves by more than 0.5 C). ``clear_trims=True`` sends ``clear_trims=1``
     and zeroes them. Trims read back in get_live_content()'s JSON unchanged.
 
     Raises ProfileLiveHttpError(status=400) on a bound/parse violation (the

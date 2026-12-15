@@ -49,6 +49,7 @@ from pathlib import Path
 PROFILES_HTTP_REL = "firmware/KilnFW/App/drivers/http/profiles_http.c"
 PROFILES_TYPES_REL = "firmware/KilnFW/App/drivers/persist/profiles_types.h"
 CONFIG_STORE_H_REL = "firmware/SaftyFW/src/config_store.h"
+UART_TASK_IDS_H_REL = "firmware/KilnFW/App/drivers/common/uart_task_ids.h"
 ZONES_CONFIG_JSON_H_REL = "firmware/KilnFW/App/drivers/persist/zones_config_json.h"
 ZONES_CONFIG_ACCESSORS_H_REL = "firmware/KilnFW/App/drivers/persist/zones_config_accessors.h"
 CONFIG_CONVERT_REL = "tools/PcTools/src/kilnctrl/config_convert.py"
@@ -56,19 +57,20 @@ CONFIG_CONVERT_REL = "tools/PcTools/src/kilnctrl/config_convert.py"
 FW_DEFINE_RE = re.compile(r"#define\s+(PROFILE_VERSION|PROFILE_NAME_MAX_LEN|PROFILE_MAX_SEGMENTS|"
                           r"PROFILE_MAX_ON_OFF_RULES|CONFIG_STORE_FORMAT_VERSION|ZONES_CFG_VERSION|"
                           r"ZONE_NAME_MAX_LEN|TIMING_PROFILE_NAME_MAX_LEN|SRC_GROUP_COUNT|"
-                          r"ZONES_CONFIG_BLOB_MAX_SIZE)\s+(\d+)u?\b")
+                          r"ZONES_CONFIG_BLOB_MAX_SIZE|PROFILE_TRIM_SEG_NONE|THERMO_CHANNEL_COUNT)\s+(0[xX][0-9A-Fa-f]+|\d+)u?\b")
 TOOL_CONST_RE = re.compile(r"^(PROFILE_VERSION|PROFILE_NAME_MAX_LEN|PROFILE_MAX_SEGMENTS|"
                            r"PROFILE_MAX_ON_OFF_RULES|SAFETY_CONFIG_STORE_FORMAT_VERSION|"
                            r"ZONES_CFG_VERSION|ZONE_NAME_MAX_LEN|TIMING_PROFILE_NAME_MAX_LEN|"
-                           r"SRC_GROUP_COUNT|ZONES_CONFIG_BLOB_MAX_SIZE)\s*=\s*(\d+)",
+                           r"SRC_GROUP_COUNT|ZONES_CONFIG_BLOB_MAX_SIZE|PROFILE_TRIM_SEG_NONE|PROFILE_TRIM_ZONES)\s*=\s*(0[xX][0-9A-Fa-f]+|\d+)",
                            re.MULTILINE)
 
 CONSTANTS = ("PROFILE_VERSION", "PROFILE_NAME_MAX_LEN", "PROFILE_MAX_SEGMENTS", "PROFILE_MAX_ON_OFF_RULES",
              "ZONES_CFG_VERSION", "ZONE_NAME_MAX_LEN", "TIMING_PROFILE_NAME_MAX_LEN", "SRC_GROUP_COUNT",
-             "ZONES_CONFIG_BLOB_MAX_SIZE")
+             "ZONES_CONFIG_BLOB_MAX_SIZE", "PROFILE_TRIM_SEG_NONE")
 # (firmware name, tool name) pairs where the tool deliberately uses a
 # different identifier than firmware's #define.
-RENAMED_CONSTANTS = (("CONFIG_STORE_FORMAT_VERSION", "SAFETY_CONFIG_STORE_FORMAT_VERSION"),)
+RENAMED_CONSTANTS = (("CONFIG_STORE_FORMAT_VERSION", "SAFETY_CONFIG_STORE_FORMAT_VERSION"),
+                     ("THERMO_CHANNEL_COUNT", "PROFILE_TRIM_ZONES"))  # profiles_types.h: PROFILE_TRIM_ZONES == THERMO_CHANNEL_COUNT
 
 
 def strip_comments(text: str) -> str:
@@ -83,6 +85,7 @@ def main() -> int:
     paths = {
         "profiles_http": repo_root / PROFILES_HTTP_REL,
         "profiles_types": repo_root / PROFILES_TYPES_REL,
+        "uart_task_ids_h": repo_root / UART_TASK_IDS_H_REL,
         "config_store_h": repo_root / CONFIG_STORE_H_REL,
         "zones_config_json_h": repo_root / ZONES_CONFIG_JSON_H_REL,
         "zones_config_accessors_h": repo_root / ZONES_CONFIG_ACCESSORS_H_REL,
@@ -102,10 +105,11 @@ def main() -> int:
         paths["zones_config_json_h"].read_text(encoding="utf-8"))))
     fw_defines.update(FW_DEFINE_RE.findall(strip_comments(
         paths["zones_config_accessors_h"].read_text(encoding="utf-8"))))
-    fw_defines = {k: int(v) for k, v in fw_defines.items()}
+    fw_defines.update(FW_DEFINE_RE.findall(strip_comments(paths["uart_task_ids_h"].read_text(encoding="utf-8"))))
+    fw_defines = {k: int(v, 0) for k, v in fw_defines.items()}
 
     tool_text = paths["tool"].read_text(encoding="utf-8")
-    tool_consts = {k: int(v) for k, v in TOOL_CONST_RE.findall(tool_text)}
+    tool_consts = {k: int(v, 0) for k, v in TOOL_CONST_RE.findall(tool_text)}
 
     failures = []
     for name in CONSTANTS:

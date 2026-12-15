@@ -2817,6 +2817,35 @@ static esp_err_t write_then_fail_fn(const char *rel_path, const void *data, size
     return ESP_FAIL;
 }
 
+// WP5c F1: profiles_http_save refuses the zone-independent trim rules for EVERY writer (import, backup, UART):
+// bad 0.5 C step, off-peak trim_seg, out of range; a valid peak trim saves.
+static void test_save_refuses_invalid_trims(void)
+{
+    TEST_SECTION("WP5c F1: profiles_http_save refuses 6.3 C, an off-peak trim_seg and 26 C; a valid trim saves");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    uint8_t out_id = 0xFF, warn = 0;
+    char err[128] = "";
+    profile_t p = make_stored_profile(); /* peak is segment 2 */
+    p.zone_trim_c[0] = 6.3f;
+    p.trim_seg = 2;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "6.3 C refused");
+    p.zone_trim_c[0] = 6.0f;
+    p.trim_seg = 1;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "off-peak trim_seg refused");
+    p.zone_trim_c[0] = 26.0f;
+    p.trim_seg = 2;
+    TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
+               "26 C refused");
+    p.zone_trim_c[0] = 6.0f;
+    TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)), "a valid peak trim saves");
+}
+
 static void test_save_ex_rollback_unlinks_written_file(void)
 {
     TEST_SECTION("misc8 LOW-1: rolled-back fresh slot whose file landed on flash is unlinked");
@@ -7208,6 +7237,7 @@ void run_test_profiles_http(void)
     test_profiles_delete_start_race_l23();
     test_profiles_slot_gen_seqlock();
     test_save_ex_rollback_unlinks_written_file();
+    test_save_refuses_invalid_trims();
     test_save_ex_rollback_delete_failure_logs_reappear();
     test_save_expect_rev_under_lock();
     test_boot_seed_is_even_parity();

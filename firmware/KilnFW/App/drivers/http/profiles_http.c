@@ -501,6 +501,8 @@ _Static_assert(sizeof(profile_persisted_v4_t) == 432,
 _Static_assert(offsetof(profile_persisted_v4_t, profile) == 4, "profile_t_v4 must start right after the padded version byte");
 _Static_assert(offsetof(profile_persisted_v4_t, crc32) == 428, "crc32 must sit at the true tail of profile_persisted_v4_t");
 _Static_assert(PROFILE_TRIM_ZONES == MAX31856_CHANNEL_COUNT, "one trim per thermocouple zone");
+_Static_assert(sizeof(profile_t) == 440, "profile_t (v5) is 424 + 3 trim floats + trim_seg + pad; PcTools config_convert mirrors it");
+_Static_assert(sizeof(profile_persisted_t) == 448, "profile_persisted_t (v5) is the 448-byte on-flash wrapper");
 
 /* Per-version expected blob length, checked in decode_profile_blob() BEFORE a
  * single byte is copied out of a stored blob or interpreted as any field --
@@ -2052,6 +2054,16 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
     }
     if (!validate_on_off_rules(candidate, err_msg, err_cap)) {
         return false;
+    }
+    {
+        /* WP5c F1: zone-independent trim rules (values, 0.5 C step, trim_seg is the peak) refuse here for every
+         * writer; zone-dependent ones (BAD_ZONE, OVER_CEILING) stay warnings so a restore onto another kiln works. */
+        uint8_t trim_zone = 0;
+        profile_trim_verdict_t tv = profile_trims_check_full(candidate, NULL, &trim_zone);
+        if (tv != PROFILE_TRIM_OK) {
+            snprintf(err_msg, err_cap, "zone %u trim %s", (unsigned)trim_zone + 1u, profile_trim_verdict_text(tv));
+            return false;
+        }
     }
 
     /* Feasibility check (TODO.md section 5), same rule profile_post_handler

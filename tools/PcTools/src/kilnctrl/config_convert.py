@@ -282,9 +282,10 @@ _PERSISTED_V4_FMT = (
     _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES + "I"
 )
 
+_TRIM_TAIL_FMT = f"{PROFILE_TRIM_ZONES}fB3x"  # zone_trim_c[PROFILE_TRIM_ZONES], trim_seg (+ pad to 4)
 _PERSISTED_V5_FMT = (
     _HEADER_FMT + _SEG_V3_FMT * PROFILE_MAX_SEGMENTS + "B3x" + _RULE_FMT * PROFILE_MAX_ON_OFF_RULES
-    + "3fB3x" + "I"  # zone_trim_c[3], trim_seg (+ pad to 4), crc32
+    + _TRIM_TAIL_FMT + "I"  # + crc32
 )
 
 _EXPECTED_LEN = {
@@ -485,7 +486,7 @@ def _encode_v4(profile: dict) -> bytes:
 def _encode_v5(profile: dict) -> bytes:
     body = _encode_rules_body(profile, PROFILE_VERSION)
     trims = list(profile.get("zone_trim_c", [0.0] * PROFILE_TRIM_ZONES))
-    body += struct.pack("<3fB3x", *trims, profile.get("trim_seg", PROFILE_TRIM_SEG_NONE))
+    body += struct.pack("<" + _TRIM_TAIL_FMT, *trims, profile.get("trim_seg", PROFILE_TRIM_SEG_NONE))
     return body + struct.pack("<I", _crc32(body + b"\x00\x00\x00\x00"))
 
 

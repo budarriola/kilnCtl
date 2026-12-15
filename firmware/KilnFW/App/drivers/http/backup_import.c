@@ -1165,6 +1165,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_parse_seg_kind_io(const char *s
     return true;
 }
 
+static void backup_import_prefix_entry(char *err_msg, size_t err_cap, unsigned entry);
+
 /* One on_off_rules[] entry. Same fields/ranges as profiles_export_http.c's importer; the target/segment/aux
  * checks are validate_on_off_rules_in_state()'s job. Shared with backup_import_profiles_precheck(). */
 static BACKUP_IMPORT_NOINLINE bool backup_import_parse_rule(const char *re, size_t entry, uint8_t rule_i,
@@ -1494,6 +1496,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
         }
         c->p.segment_count = seg_i;
         if (!profile_trims_json_parse(pe, &c->p, err_msg, err_cap)) { /* v5 trims; absent = none (WP5c) */
+            backup_import_prefix_entry(err_msg, err_cap, (unsigned)candidate_count);
             return false;
         }
 
@@ -4532,6 +4535,13 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
             if (!backup_import_parse_seg_kind_io(se, entry, seg_i, sg, err_msg, err_cap)) {
                 goto done;
             }
+            {
+                /* the trim peak rule reads target_c (ZONE_RAMP only); range is pass 1's job, absent = 0 */
+                double dtc = 0.0;
+                if (backup_json_field_num(se, "target_c", &dtc) && isfinite(dtc)) {
+                    sg->target_c = (float)dtc;
+                }
+            }
             if (sg->seg_kind == PROFILE_SEG_KIND_RELAY_IO &&
                 !validate_io_segment_in_state(sg, (uint8_t)(seg_i + 1u), st, err_msg, err_cap)) {
                 backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry);
@@ -4541,6 +4551,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_profiles_precheck(const char *b
         }
         p->segment_count = seg_i;
         if (!profile_trims_json_parse(pe, p, err_msg, err_cap)) {
+            backup_import_prefix_entry(err_msg, err_cap, (unsigned)entry);
             goto done;
         }
         uint8_t rule_i = 0;

@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 
+#include "profile_trims.h"
 #include "profiles_types.h"
 
 #ifdef __cplusplus
@@ -41,6 +42,7 @@ extern "C" {
 #define WITNESS_LEARN_FAR_C 15.0f        // "far from" (7.1)
 #define WITNESS_TRIM_STEP_C 10.0f        // per correction (4.8)
 #define WITNESS_TRIM_MAX_C 25.0f         // |trim| per zone (4.8)
+_Static_assert(WITNESS_TRIM_MAX_C == PROFILE_TRIM_MAX_C, "witness trim bound must equal the profile HARD bound");
 #define WITNESS_TRIM_RES_C 0.5f          // (4.8)
 #define WITNESS_TRIM_CEIL_MARGIN_C 10.0f // below the zone's max_temp_c (4.8)
 #define WITNESS_TRIM_DUTY_MAX 0.85       // mean duty (4.8)

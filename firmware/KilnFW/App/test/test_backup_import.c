@@ -8821,7 +8821,7 @@ static void test_export_import_roundtrips_profile_trims(void)
     TEST_CHECK(run_export() == ESP_OK, "export ok");
     char *first = strdup(s_export_body);
     TEST_CHECK(first != NULL, "copy export");
-    TEST_CHECK(strstr(first, "\"trim1\":6.5") != NULL && strstr(first, "\"trim_seg\":0") != NULL, "trims emitted");
+    TEST_CHECK(strstr(first, "\"zone_trim_c\":[0,6.5,-3]") != NULL && strstr(first, "\"trim_seg\":0") != NULL, "trims emitted");
 
     g_profile_save_calls = 0;
     memset(&g_last_saved_profile, 0, sizeof(g_last_saved_profile));
@@ -8847,12 +8847,29 @@ static void test_export_import_roundtrips_profile_trims(void)
                    g_last_saved_profile.zone_trim_c[2] == 0.0f && g_last_saved_profile.trim_seg == PROFILE_TRIM_SEG_NONE,
                "v4 backup: zero trims, trim_seg none");
 
-    const char *bad_body =
-        "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Bad\",\"zone_mask\":1,"
-        "\"trim1\":99,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}";
-    g_profile_save_calls = 0;
-    ok = test_backup_import_apply(bad_body, err, sizeof(err));
-    TEST_CHECK(!ok && g_profile_save_calls == 0 && strstr(err, "trim1") != NULL, "out-of-range trim refused, nothing saved");
+    /* pass-1 and precheck refusals: nothing written, message carries the entry prefix */
+    static const char *const bad_keys[] = {
+        "\"zone_trim_c\":[0,99,0],\"trim_seg\":0",      /* past 25 C */
+        "\"zone_trim_c\":[0,6.3,0],\"trim_seg\":0",     /* not a 0.5 C step */
+        "\"zone_trim_c\":[0,5,0],\"trim_seg\":3",       /* off the peak segment */
+        "\"zone_trim_c\":[0,\"6\",0],\"trim_seg\":0",   /* string value */
+        "\"zone_trim_c\":[0,NaN,0],\"trim_seg\":0",     /* NaN token */
+        "\"trim_seg\":256",                              /* not a uint8 */
+        "\"trim_seg\":0.5",                              /* not an integer */
+    };
+    for (unsigned k = 0; k < sizeof(bad_keys) / sizeof(bad_keys[0]); k++) {
+        static char bad_body[600];
+        snprintf(bad_body, sizeof(bad_body),
+                 "{\"kind\":\"kilnctl_backup\",\"version\":5,\"thermo_count\":3,\"relay_count\":4,\"profiles\":[{\"id\":0,\"name\":\"Bad\",\"zone_mask\":1,"
+                 "%s,\"segments\":[{\"target_c\":500,\"ramp_c_per_hr\":100,\"dwell_min\":5}]}],\"zones\":[]}",
+                 bad_keys[k]);
+        g_profile_save_calls = 0;
+        g_total_write_calls = 0;
+        ok = test_backup_import_apply(bad_body, err, sizeof(err));
+        TEST_CHECK(!ok && g_profile_save_calls == 0 && g_total_write_calls == 0 && strncmp(err, "profile entry ", 14) == 0,
+                   "invalid trim refused with the entry prefix, nothing written");
+        if (ok) printf("    accepted bad trim case %u\n", k);
+    }
 }
 
 static char s_bi_body[3072];
