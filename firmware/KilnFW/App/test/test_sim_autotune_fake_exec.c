@@ -35,6 +35,14 @@ static bool make_cfg(const char *preset, sfe_cfg_t *cfg)
     return true;
 }
 
+static int s_relay0_tick; /* the relay state of zone 0 on the tick just run, from the chained trace hook */
+static void relay_hook(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES],
+                       const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    (void)ctx; (void)t_s; (void)sp; (void)rd; (void)duty;
+    s_relay0_tick = relay[0] ? 1 : 0;
+}
+
 static float min_reading(void)
 {
     float m = 1e9f;
@@ -138,6 +146,7 @@ static void case_delivered_vs_commanded(void)
     TEST_SECTION("snapshot on_ticks are the delivered relay ticks, not the commanded duty");
     sfe_cfg_t cfg;
     TEST_CHECK(make_cfg("small_tau30_b50", &cfg), "preset");
+    cfg.trace = relay_hook;
     TEST_CHECK(fx_open(&cfg, &s_res, MAX_TEMP_C, MAX_RAMP), "run opened");
     int windows = 0, differing = 0;
     float duty_sum = 0.0f;
@@ -146,6 +155,7 @@ static void case_delivered_vs_commanded(void)
         profile_executor_at_snapshot(&s_snap); /* every tick: duty is the last tick's, on_ticks 0 or 1 */
         TEST_CHECK(s_snap.ticks == 1, "one running tick per snapshot");
         TEST_CHECK(s_snap.zone[0].on_ticks <= 1, "on_ticks never exceeds the ticks elapsed");
+        TEST_CHECK(s_snap.zone[0].on_ticks == s_relay0_tick, "on_ticks is exactly the relay state the plant got");
         duty_sum += s_snap.zone[0].duty;
         on_sum += s_snap.zone[0].on_ticks;
         if (++wt == 10) { /* 10 s windows are shorter than the 60 s heater window: min-on makes delivery lumpy */
