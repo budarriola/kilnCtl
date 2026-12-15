@@ -36,6 +36,12 @@
 #define THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN       0.95f
 #define THERMAL_GUARD_SLOW_CLIMB_MIN_C          900.0f
 
+/* Guard 1 saturated-climb relief (owner decision 2026-12-15, rule (d)): while the zone's
+ * commanded duty is >= DUTY_MIN AND its window-average climb is >= RATE, guard 1 does not trip
+ * for that zone. No temperature gate, no ramp-assist gate. Non-finite duty or rate = no relief. */
+#define THERMAL_GUARD_G1_RELIEF_DUTY_MIN        0.95f
+#define THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN  0.2f
+
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -471,7 +471,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * logged "rose only 0.5C ... need >=0.5C" read as an
                          * inclusive-boundary bug when the actual numbers were
                          * never equal -- see the bench trip this was found from. */
-                        if (delta < expected && !in->progress_rise_check_relaxed && !in->finish_short &&
+                        /* Owner 2026-12-15 rule (d): saturated and still climbing >= 0.2 C/min is a
+                         * healthy slow climb. Only suppresses this window's trip (the window slides
+                         * as usual, so the timer restarts each window); never clears a latch. NaN
+                         * duty/rate fails every compare = no relief. */
+                        bool g1_relief = in->commanded_duty >= THERMAL_GUARD_G1_RELIEF_DUTY_MIN &&
+                                         (delta / elapsed_min) >= THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN;
+                        if (delta < expected && !g1_relief && !in->progress_rise_check_relaxed && !in->finish_short &&
                             !in->g1_defer) {
                             trip(state, THERMAL_GUARD_TRIP_HEATING_FAILED,
                                  "heating but rose only %.2fC in %.1fmin (need >=%.2fC)", (double)delta,

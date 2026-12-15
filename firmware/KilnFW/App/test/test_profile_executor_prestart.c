@@ -9699,9 +9699,9 @@ static void test_ea_c7_slow_climb_floor_gates(void)
 {
     TEST_SECTION("EA C7: guard 1 requires only 0.15 C/min when stretch+lock/stretch active, duty >= 0.95 and "
                  "measurement >= 900 C; every gate false keeps sanity_rate");
-    const float slow = 0.2f; // between 0.15 and 0.5 C/min
+    const float slow = 0.18f; // between 0.15 and 0.2 C/min (0.2 at duty >= 0.95 is relieved by G1 rule (d), 2026-12-15)
     TEST_CHECK(ea_guard1_run(true, 1.0f, 1000.0f, slow, 900) == (int)THERMAL_GUARD_TRIP_NONE,
-               "all gates true: a 0.2 C/min climb is accepted");
+               "all gates true: a 0.18 C/min climb is accepted");
     TEST_CHECK(ea_guard1_run(true, 1.0f, 1000.0f, 0.05f, 900) == (int)THERMAL_GUARD_TRIP_HEATING_FAILED,
                "all gates true but below 0.15 C/min still trips (genuine failed-to-heat)");
     TEST_CHECK(ea_guard1_run(false, 1.0f, 1000.0f, slow, 900) == (int)THERMAL_GUARD_TRIP_HEATING_FAILED,

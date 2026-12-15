@@ -303,7 +303,7 @@ void run_test_thermal_guard(void)
         thermal_guard_input_t in = base_input();
         in.setpoint_c = 500.0f;
         in.measurement_c = 20.0f;
-        in.commanded_duty = 1.0f;
+        in.commanded_duty = 0.9f; /* below the G1 relief duty (2026-12-15) */
         in.dt_s = 1.0f;
         thermal_guard_tick(&s, &cfg, &in);
         in.dt_s = 300.0f;
@@ -1174,7 +1174,7 @@ void run_test_thermal_guard(void)
             thermal_guard_input_t in = base_input();
             in.setpoint_c = 500.0f;
             in.measurement_c = 20.0f;
-            in.commanded_duty = 1.0f;
+            in.commanded_duty = 0.9f; /* below the G1 relief duty (2026-12-15) */
             bool tripped = false;
             for (int i = 0; i < 30 && !tripped; i++) { /* 300s = 5 x 60s window */
                 in.measurement_c += rise_per_tick_c;
@@ -1779,5 +1779,30 @@ void run_test_thermal_guard(void)
             tripped = thermal_guard_tick(&s, &cfg, &in);
         }
         TEST_CHECK(!tripped, "H5 residual: a low-reading TC that still tracks the rise is NOT caught by guard 1");
+    }
+
+    /* Owner 2026-12-15 rule (d): guard 1 relief while duty >= 0.95 AND window climb >= 0.2 C/min.
+     * Two-tick construction as the boundary test: 300 s window, exact-in-float numbers. */
+    {
+        const float duty[]  = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f};
+        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, NAN, 3.0f}; /* NaN rate: no relief (trips via guard 6/1) */
+        const bool  trips[] = {false, false, true,  true,  true, true, false};
+        for (int k = 0; k < 7; k++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 500.0f;
+            in.measurement_c = 20.0f;
+            in.commanded_duty = duty[k];
+            in.dt_s = 1.0f;
+            (void)thermal_guard_tick(&s, &cfg, &in);
+            in.dt_s = 300.0f;
+            in.measurement_c = 20.0f + rise[k];
+            bool tripped = thermal_guard_tick(&s, &cfg, &in);
+            TEST_CHECK(tripped == trips[k], "G1 relief: duty>=0.95 AND climb>=0.2 C/min suppresses the trip; "
+                                            "duty 0.94, climb 0.19, dead element, NaN rate all trip");
+            TEST_CHECK(!tripped || k == 5 || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
+        }
     }
 }
