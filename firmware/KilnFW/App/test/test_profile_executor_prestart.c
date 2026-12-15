@@ -17078,19 +17078,22 @@ static void test_e3i_unwind_only_on_a_real_hold(void)
     TEST_CHECK(ok, err[0] ? err : "two-segment bootstrap run starts");
     float t = ATP_T0_C, prev_i = 0.0f, worst_drop_first = 0.0f, worst_drop_hold = 0.0f;
     bool saw_zero_dwell = false;
+    float hold_expect = 0.0f;
     for (int k = 0; k < 2000; k++) {
         const bool was_dwelling = s_exec.dwelling;
+        const float expect_unwind = boot_pi_unwind(&s_exec.at_bp[0].bp, ATP_RATE_C_S, s_exec.zones[0].pid_cfg.ki);
         t = e3i_tick_k1(t, ATP_K1);
         const float drop = prev_i - s_exec.zones[0].pid_state.integral;
         if (!was_dwelling && s_exec.dwelling) {
             if (s_exec.segment_index == 0) { saw_zero_dwell = true; if (drop > worst_drop_first) worst_drop_first = drop; }
-            else if (drop > worst_drop_hold) worst_drop_hold = drop;
+            else if (drop > worst_drop_hold) { worst_drop_hold = drop; hold_expect = fminf(expect_unwind, prev_i); } /* the integral floors at 0 */
         }
         prev_i = s_exec.zones[0].pid_state.integral;
     }
     TEST_CHECK(saw_zero_dwell && s_exec.at_bp[0].bp.k_est > 0.0f, "the 0-minute dwell was entered with k' known (else the unwind is 0 anyway: not a vacuous run)");
     TEST_CHECK(worst_drop_first < 500.0f, "no unwind on the edge into a 0-minute dwell");
     TEST_CHECK(worst_drop_hold > 500.0f, "the unwind is taken at the edge into the real hold");
+    TEST_CHECK(fabsf(worst_drop_hold - hold_expect) < 0.1f * hold_expect + 50.0f, "... and it is what boot_pi_unwind() says for the last ramp rate (within 10%: the same tick's own integration rides on top)");
     profile_executor_halt();
 }
 
