@@ -676,6 +676,7 @@ bool sfe_step(sfe_session_t *S)
         if (S->open_hold) { // no schedule end: the trace grows with the run (about 1.5x)
             if ((size_t)S->t + 2 > S->tr_cap && !session_trace_grow(S, S->tr_cap + S->tr_cap / 2 + 1024)) { S->timed_out = true; S->done = true; return false; }
         } else if (S->t >= S->max_ticks) { S->timed_out = true; S->done = true; return false; }
+        if ((size_t)S->t + 2 > S->tr_cap) { S->timed_out = true; S->done = true; return false; } // the trace must cover this tick (a schedule edit failed to reserve it)
         const float tt = ra ? (float)S->sched_s : (float)S->sched_ticks * dt_s;   // schedule time; == wall time unless ramp-locked
         const float wall_s = (float)(S->t + 1) * dt_s;
         int p = S->nph - 1;
