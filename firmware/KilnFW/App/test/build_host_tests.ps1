@@ -596,7 +596,9 @@ try {
         New-Item -ItemType Directory -Force -Path $script:hostScratchCwd | Out-Null
         Push-Location $script:hostScratchCwd
         try {
-            $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $TestTimeoutSec
+            # sim_witness (WITNESS_CONE_PLAN sec 9.3) runs ~3-5 min alone (full W7 grid, denser-look variants, LRISK) and longer on a loaded host: its own bound.
+            $runTimeout = if ($Name -eq "sim_witness") { [Math]::Max($TestTimeoutSec, 900) } else { $TestTimeoutSec }
+            $exeExit = Invoke-HostTestProcess -Name $Name -ExePath $ExePath -TimeoutSec $runTimeout
         } finally {
             Pop-Location
         }
