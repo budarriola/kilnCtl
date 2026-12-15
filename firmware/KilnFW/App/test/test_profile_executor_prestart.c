@@ -5998,6 +5998,58 @@ static void test_wp6a_ff_neighbour_compared_with_its_own_setpoint(void)
     TEST_CHECK(untrimmed == baseline, "no trim: unchanged from today");
 }
 
+static void test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint(void)
+{
+    TEST_SECTION("WP6a: the coupled hold solve inside zone_feedforward() takes a per-zone setpoint array -- a trimmed "
+                 "neighbour is solved at its own setpoint");
+    reset_coupling_test_state();
+    s_exec.ambient_c = 20.0f;
+    g_stub_coupling[0][1] = 8.0f;
+    g_stub_coupling[1][0] = 10.0f;
+    const float own_diag[2] = {40.0f, 36.0f};
+    for (uint8_t i = 0; i < 2; i++) {
+        s_exec.zones[i].active = true;
+        s_exec.zones[i].actual_valid = true;
+        s_exec.zones[i].ff_enabled = true;
+        s_exec.zones[i].ff_k_dc = own_diag[i];
+        s_exec.zones[i].ff_tau_s = 300.0f;
+        s_exec.zones[i].control_mode = ZONE_CONTROL_MODE_PID;
+        g_stub_coupling_diag_present[i] = true;
+        g_stub_coupling_diag[i] = own_diag[i];
+    }
+    const float setpoint_c = 40.0f;
+    s_exec.zones[1].actual_c = setpoint_c;
+    s_exec.zones[0].actual_c = setpoint_c; /* trim 0: on its setpoint */
+
+    float hold0 = 0.0f;
+    (void)zone_feedforward(&s_exec.zones[1], 1, setpoint_c, 0.0f, &hold0);
+
+    s_exec.zones[0].trim_applied_c = 6.0f;
+    s_exec.zones[0].actual_c = setpoint_c + 6.0f; /* on its own setpoint: the neighbour deviation term stays 0 */
+    memset(s_coupling_hold_cache, 0, sizeof(s_coupling_hold_cache));
+    float hold6 = 0.0f;
+    (void)zone_feedforward(&s_exec.zones[1], 1, setpoint_c, 0.0f, &hold6);
+    TEST_CHECK(hold6 != hold0, "a trimmed neighbour changes zone 1's coupled hold duty (the matrix saw its setpoint)");
+
+    zone_coupling_neighbor_t zones[MAX31856_CHANNEL_COUNT];
+    for (uint8_t j = 0; j < MAX31856_CHANNEL_COUNT; j++) {
+        zones[j].qualifies = (j < 2);
+        zones[j].ff_k_dc = (j < 2) ? own_diag[j] : 0.0f;
+        zones[j].ff_tau_s = 300.0f;
+    }
+    float sp[MAX31856_CHANNEL_COUNT] = {46.0f, 40.0f, 40.0f};
+    zone_coupling_hold_cache_t cache;
+    memset(&cache, 0, sizeof(cache));
+    uint16_t sig = 0;
+    bool used = false, infeasible = false, changed = false;
+    coupling_solve_reason_t reason;
+    float expect = zone_coupling_solve_hold_sp(true, own_diag[1], 1, zone_coupling_use_measured_diag_k_dc(), zones,
+                                               MAX31856_CHANNEL_COUNT, sp, 20.0f, &used, &infeasible, &reason,
+                                               &changed, &cache, &sig);
+    TEST_CHECK(reason == COUPLING_SOLVE_OK && used, "reference solve uses the matrix");
+    TEST_CHECK(hold6 == expect, "zone 1's hold is the per-zone-setpoint solve (neighbour at 46, itself at 40)");
+}
+
 static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
 {
     TEST_SECTION("WP6a: profile_executor.c advances the trim once per tick, after the approach-cap update and before "
@@ -14752,6 +14804,7 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_trim_slews_never_steps();
     test_wp6a_trim_slews_back_after_leaving_segment();
     test_wp6a_ff_neighbour_compared_with_its_own_setpoint();
+    test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint();
     test_wp6a_executor_wires_trim_tick_before_control_pass();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();
