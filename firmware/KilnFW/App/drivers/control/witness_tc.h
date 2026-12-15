@@ -21,7 +21,7 @@ extern "C" {
 
 // Reason bits per zone.
 #define WITNESS_TC_REASON_BEHIND 1u         // this look's offset is >= TH above the median of the bending zones (cones behind)
-#define WITNESS_TC_REASON_AHEAD 2u          // ... >= TH below the median (cones ahead)
+#define WITNESS_TC_REASON_AHEAD 2u          // ... >= TH below the median (cones ahead); also against a lower bound of the median when a set is all-Upright
 #define WITNESS_TC_REASON_UPRIGHT_LB 4u     // all-Upright set: its lower-bound offset is >= TH/2 above EVERY bending zone's offset (behind, "at least")
 #define WITNESS_TC_REASON_LEARNED_BEHIND 8u // learned L_z >= TH above the median of the learned zones' L, n_z >= 2
 #define WITNESS_TC_REASON_LEARNED_AHEAD 16u // ... >= TH below
@@ -44,17 +44,19 @@ typedef struct {
 
 typedef struct {
     unsigned mask;                         // bit z: zone z flagged (any reason)
-    double excess_c[WITNESS_TC_MAX_ZONES]; // per flagged zone, the largest applicable excess magnitude (C, > 0); 0 when not flagged
+    double excess_behind_c[WITNESS_TC_MAX_ZONES]; // per zone, the largest excess over the reference for the behind-side reasons (C, > 0); 0 when none
+    double excess_ahead_c[WITNESS_TC_MAX_ZONES];  // the same for the ahead-side reasons
     unsigned reason[WITNESS_TC_MAX_ZONES]; // WITNESS_TC_REASON_* bits per zone
-    bool zones_differ;                     // exactly two bending zones differ by >= TH: no zone can be named (a median of two is no reference)
-    double differ_c;                       // that difference (C, >= TH) when zones_differ
+    bool zones_differ;                     // no zone can be named: two bending zones differ by >= TH (a median of two is no reference), or half or more of the
+                                           // observed zones are flagged (an even split: {0,0,20,20}); every per-zone flag of that look is withdrawn
+    double differ_c;                       // the spread (C, >= TH) when zones_differ
 } witness_tc_out_t;
 
 // Median of v[0..n) (mean of the middle two when n is even); NaN for n <= 0 or n > WITNESS_TC_MAX_ZONES.
 double witness_tc_median(const double *v, int n);
 
 // n zones (clamped to WITNESS_TC_MAX_ZONES); th_c = flag threshold (callers pass WITNESS_TC_SUSPECT_TH_C). Always fills *out.
-// Non-finite inputs are ignored. A zone is compared with the median of ALL bending zones, itself included, and only with at least
+// Non-finite inputs are ignored; a threshold that is not > 0 (or NaN) flags nothing. A zone is compared with the median of ALL bending zones, itself included, and only with at least
 // three of them: with three, a low reader is the odd one out, not its two healthy neighbours.
 void witness_tc_suspect(const witness_tc_zone_in_t *z, int n, double th_c, witness_tc_out_t *out);
 

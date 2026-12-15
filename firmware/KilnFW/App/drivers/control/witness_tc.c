@@ -24,37 +24,74 @@ double witness_tc_median(const double *v, int n)
 static void flag(witness_tc_out_t *out, int i, unsigned reason, double excess)
 {
     out->reason[i] |= reason;
-    if (excess > out->excess_c[i]) out->excess_c[i] = excess;
+    const bool ahead = (reason & (WITNESS_TC_REASON_AHEAD | WITNESS_TC_REASON_LEARNED_AHEAD)) != 0;
+    double *e = ahead ? &out->excess_ahead_c[i] : &out->excess_behind_c[i];
+    if (excess > *e) *e = excess;
 }
 
 void witness_tc_suspect(const witness_tc_zone_in_t *z, int n, double th_c, witness_tc_out_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof *out);
-    if (!z || n <= 1) return;
+    if (!z || n <= 1 || !(th_c > 0.0)) return; // a non-positive or NaN threshold would flag every zone
     if (n > WITNESS_TC_MAX_ZONES) n = WITNESS_TC_MAX_ZONES;
 
-    // This look: the bending zones.
-    double b[WITNESS_TC_MAX_ZONES];
+    // This look: the bending zones (b[], offsets) and, for the AHEAD lower-bound path, every observed zone with the Upright ones at dt_lo (a[]).
+    double b[WITNESS_TC_MAX_ZONES], a[WITNESS_TC_MAX_ZONES];
     int idx[WITNESS_TC_MAX_ZONES];
-    int nb = 0;
-    for (int i = 0; i < n; i++)
-        if (z[i].kind == WITNESS_TC_BENT && isfinite(z[i].dt)) {
+    int nb = 0, na = 0, nu = 0;
+    for (int i = 0; i < n; i++) {
+        if (!isfinite(z[i].dt)) continue;
+        if (z[i].kind == WITNESS_TC_BENT) {
             b[nb] = z[i].dt;
             idx[nb++] = i;
+            a[na++] = z[i].dt;
+        } else if (z[i].kind == WITNESS_TC_UPRIGHT_LB) {
+            a[na++] = z[i].dt;
+            nu++;
         }
+    }
+    // Candidate flags of the bending zones, decided together (the even-split rule below may withdraw them all).
+    unsigned cand_reason[WITNESS_TC_MAX_ZONES] = {0};
+    double cand_ex[WITNESS_TC_MAX_ZONES] = {0};
+    int nflag = 0;
     if (nb >= 3) {
         const double med = witness_tc_median(b, nb); // self included
         for (int k = 0; k < nb; k++) {
             const double ex = b[k] - med;
-            if (ex >= th_c) flag(out, idx[k], WITNESS_TC_REASON_BEHIND, ex);
-            else if (-ex >= th_c) flag(out, idx[k], WITNESS_TC_REASON_AHEAD, -ex);
+            if (ex >= th_c) cand_reason[idx[k]] = WITNESS_TC_REASON_BEHIND, cand_ex[idx[k]] = ex;
+            else if (-ex >= th_c) cand_reason[idx[k]] = WITNESS_TC_REASON_AHEAD, cand_ex[idx[k]] = -ex;
         }
-    } else if (nb == 2) {
-        const double d = fabs(b[0] - b[1]);
-        if (d >= th_c) {
-            out->zones_differ = true;
-            out->differ_c = d;
+    }
+    // AHEAD against a LOWER BOUND of the median: the Upright zones enter at dt_lo (their true offset is at least that, and the median is monotone,
+    // so the true median is >= this one). Needs three observed zones, at least one of them Upright; this is the mirror of the all-Upright BEHIND rule.
+    if (na >= 3 && nu >= 1) {
+        const double mlo = witness_tc_median(a, na);
+        for (int k = 0; k < nb; k++) {
+            if (cand_reason[idx[k]]) continue;
+            const double ex = mlo - b[k];
+            if (ex >= th_c) cand_reason[idx[k]] = WITNESS_TC_REASON_AHEAD, cand_ex[idx[k]] = ex;
+        }
+    }
+    for (int k = 0; k < nb; k++)
+        if (cand_reason[idx[k]]) nflag++;
+    if (na >= 3 && 2 * nflag >= na) { // an even split (or worse): no zone is the odd one out
+        double lo = a[0], hi = a[0];
+        for (int k = 1; k < na; k++) {
+            if (a[k] < lo) lo = a[k];
+            if (a[k] > hi) hi = a[k];
+        }
+        out->zones_differ = true;
+        out->differ_c = hi - lo;
+    } else {
+        for (int k = 0; k < nb; k++)
+            if (cand_reason[idx[k]]) flag(out, idx[k], cand_reason[idx[k]], cand_ex[idx[k]]);
+        if (nb == 2 && na == 2) {
+            const double d = fabs(b[0] - b[1]);
+            if (d >= th_c) {
+                out->zones_differ = true;
+                out->differ_c = d;
+            }
         }
     }
     // All-Upright sets against the LARGEST offset of the bending zones, with at least two of them: beside a lone bending zone that is itself

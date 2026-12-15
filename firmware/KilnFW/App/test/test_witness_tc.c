@@ -50,7 +50,7 @@ void run_test_witness_tc(void)
         witness_tc_zone_in_t z[3] = {bent(0.0), bent(10.0), bent(0.0)};
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 2u && o.reason[1] == WITNESS_TC_REASON_BEHIND, "excess exactly TH flags the zone as BEHIND");
-        TEST_CHECK_NEAR(o.excess_c[1], 10.0, 1e-9, "excess reported");
+        TEST_CHECK_NEAR(o.excess_behind_c[1], 10.0, 1e-9, "excess reported");
         z[1].dt = 9.9;
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 0u && !o.zones_differ, "excess just under TH does not flag");
@@ -60,7 +60,7 @@ void run_test_witness_tc(void)
         witness_tc_zone_in_t z[3] = {bent(0.0), bent(-25.0), bent(0.0)};
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 2u && o.reason[1] == WITNESS_TC_REASON_AHEAD, "a zone 25 C below its two neighbours is AHEAD, the neighbours are not flagged");
-        TEST_CHECK_NEAR(o.excess_c[1], 25.0, 1e-9, "ahead excess is a positive magnitude");
+        TEST_CHECK_NEAR(o.excess_ahead_c[1], 25.0, 1e-9, "ahead excess is a positive magnitude");
         z[1].dt = -10.0;
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 2u, "ahead threshold is inclusive");
@@ -98,10 +98,10 @@ void run_test_witness_tc(void)
         witness_tc_zone_in_t z[3] = {bent(0.0), upright(14.0), bent(2.0)};
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK((o.mask & 2u) && (o.reason[1] & WITNESS_TC_REASON_UPRIGHT_LB), "all-Upright beside bending sets is flagged");
-        TEST_CHECK_NEAR(o.excess_c[1], 12.0, 1e-9, "its excess is the lower bound over the largest bending offset");
+        TEST_CHECK_NEAR(o.excess_behind_c[1], 12.0, 1e-9, "its excess is the lower bound over the largest bending offset");
         z[1].dt = 7.0; // 5 above the largest bending offset 2: exactly the floor
         witness_tc_suspect(z, 3, TH, &o);
-        TEST_CHECK(o.mask == 2u && fabs(o.excess_c[1] - 5.0) < 1e-9, "UPRIGHT floor TH/2 is inclusive and excess stays > 0");
+        TEST_CHECK(o.mask == 2u && fabs(o.excess_behind_c[1] - 5.0) < 1e-9, "UPRIGHT floor TH/2 is inclusive and excess stays > 0");
         z[1].dt = 6.9;
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 0u, "an all-Upright set under the TH/2 floor is not flagged (no zero-excess flag)");
@@ -111,7 +111,15 @@ void run_test_witness_tc(void)
             TEST_CHECK(o.mask == 0u, "a lone bending zone is no reference for an all-Upright set");
             witness_tc_zone_in_t lo[3] = {upright(8.5), bent(-19.0), upright(8.5)};
             witness_tc_suspect(lo, 3, TH, &o);
-            TEST_CHECK(o.mask == 0u, "two Upright healthy zones beside a lone low-reading bending zone are not flagged by the lower-bound rule");
+            TEST_CHECK(o.mask == 2u && o.reason[1] == WITNESS_TC_REASON_AHEAD && fabs(o.excess_ahead_c[1] - 27.5) < 1e-9,
+                       "a lone low-reading bending zone beside two Upright zones is AHEAD against the lower-bound median; the Upright zones are not flagged");
+            witness_tc_zone_in_t mix[3] = {bent(-25.0), bent(0.0), upright(6.0)};
+            witness_tc_suspect(mix, 3, TH, &o);
+            TEST_CHECK(o.mask == 1u && o.reason[0] == WITNESS_TC_REASON_AHEAD && fabs(o.excess_ahead_c[0] - 25.0) < 1e-9,
+                       "A -25 and B 0 bending, C Upright at lower bound 6: A is AHEAD against the lower-bound median 0");
+            witness_tc_zone_in_t mix2[3] = {bent(-5.0), bent(0.0), upright(6.0)};
+            witness_tc_suspect(mix2, 3, TH, &o);
+            TEST_CHECK(o.mask == 0u, "-5 against the lower-bound median 0 is under TH");
         }
         z[0] = upright(0.0);
         z[1] = upright(0.0);
@@ -123,7 +131,7 @@ void run_test_witness_tc(void)
     {
         witness_tc_zone_in_t z[3] = {bent(0.0), bent(60.0), bent(0.0)};
         witness_tc_suspect(z, 3, TH, &o);
-        TEST_CHECK(o.mask == 2u && fabs(o.excess_c[1] - 60.0) < 1e-9, "a 60 C zone is flagged with its full excess");
+        TEST_CHECK(o.mask == 2u && fabs(o.excess_behind_c[1] - 60.0) < 1e-9, "a 60 C zone is flagged with its full excess");
         z[1] = upright(55.0);
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 2u && (o.reason[1] & WITNESS_TC_REASON_UPRIGHT_LB), "an all-Upright 55 C lower bound is flagged");
@@ -133,7 +141,7 @@ void run_test_witness_tc(void)
         witness_tc_zone_in_t z[3] = {learned(0.0, 3), learned(12.0, 2), learned(1.0, 3)};
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK((o.mask & 2u) && (o.reason[1] & WITNESS_TC_REASON_LEARNED_BEHIND), "learned L over the median by >= TH, n_z 2");
-        TEST_CHECK_NEAR(o.excess_c[1], 11.0, 1e-9, "learned excess is over the all-zone median 1");
+        TEST_CHECK_NEAR(o.excess_behind_c[1], 11.0, 1e-9, "learned excess is over the all-zone median 1");
         z[1].n_z = 1;
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.mask == 0u, "n_z = 1 is not enough for the learned rule");
@@ -162,7 +170,7 @@ void run_test_witness_tc(void)
         z[1].l_z = 20.0;
         witness_tc_suspect(z, 3, TH, &o);
         TEST_CHECK(o.reason[1] == (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_LEARNED_BEHIND), "both reasons set");
-        TEST_CHECK_NEAR(o.excess_c[1], 25.0, 1e-9, "the larger excess is reported");
+        TEST_CHECK_NEAR(o.excess_behind_c[1], 25.0, 1e-9, "the larger excess is reported");
         witness_tc_suspect(z, 1, TH, &o);
         TEST_CHECK(o.mask == 0u, "one zone: nothing to compare");
         witness_tc_suspect(NULL, 3, TH, &o);
@@ -191,5 +199,22 @@ void run_test_witness_tc(void)
         z[3] = bent(40.0);
         witness_tc_suspect(z, 10, TH, &o);
         TEST_CHECK((o.mask & ~0xFFu) == 0u && (o.mask & (1u << 3)), "n > 8 is clamped: only zones 0..7 are considered");
+    }
+    {
+        witness_tc_zone_in_t z[3] = {bent(0.0), bent(30.0), bent(0.0)};
+        witness_tc_suspect(z, 3, 0.0, &o);
+        TEST_CHECK(o.mask == 0u && !o.zones_differ, "TH 0 flags nothing");
+        witness_tc_suspect(z, 3, -5.0, &o);
+        TEST_CHECK(o.mask == 0u, "a negative TH flags nothing");
+        witness_tc_suspect(z, 3, NAN, &o);
+        TEST_CHECK(o.mask == 0u, "a NaN TH flags nothing");
+    }
+    {
+        witness_tc_zone_in_t z[4] = {bent(0.0), bent(0.0), bent(20.0), bent(20.0)};
+        witness_tc_suspect(z, 4, TH, &o);
+        TEST_CHECK(o.mask == 0u && o.zones_differ && fabs(o.differ_c - 20.0) < 1e-9, "an even split {0,0,20,20}: no zone named, zones_differ with the spread");
+        z[3].dt = 0.0;
+        witness_tc_suspect(z, 4, TH, &o);
+        TEST_CHECK(o.mask == 4u && !o.zones_differ, "one odd zone of four is named");
     }
 }

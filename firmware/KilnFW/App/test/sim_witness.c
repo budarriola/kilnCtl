@@ -674,12 +674,15 @@ typedef struct {
     int n[TC_NCLS];
     int hit[TC_NCLS][TC_NTH];
     int wrong[TC_NCLS][TC_NTH];
+    int cmp_looks; // looks with >= 3 bending zones (the comparator the rule needs); a gate on "no flag" is vacuous without it
 } tc_tally_t;
 static tc_tally_t g_tc[64];
 static int g_tc_n;
 static const char *g_tc_grp = "single";
-static void tc_tally(const fcfg_t *c, const bool placed[NZ], const unsigned beh[TC_NTH], const unsigned ahd[TC_NTH])
+static bool g_tc_skip; // a twin run is no cell of the tc-suspect distribution
+static void tc_tally(const fcfg_t *c, const bool placed[NZ], const unsigned beh[TC_NTH], const unsigned ahd[TC_NTH], int cmp_looks)
 {
+    if (g_tc_skip) return;
     char key[40];
     snprintf(key, sizeof key, "%s%s", g_tc_grp, g_id_sfx);
     tc_tally_t *t = NULL;
@@ -690,6 +693,7 @@ static void tc_tally(const fcfg_t *c, const bool placed[NZ], const unsigned beh[
         snprintf(t->name, sizeof t->name, "%s", key);
     }
     if (!t) return;
+    t->cmp_looks += cmp_looks;
     double all[NZ];
     int np = 0;
     for (int z = 0; z < NZ; z++)
@@ -737,6 +741,7 @@ static void tc_report(void)
         if (!gated) continue;
         char tg[48];
         snprintf(tg, sizeof tg, "%s:tc", t->name);
+        report(t->cmp_looks > 0 && t->n[0] > 0, tg, "the healthy gate is not vacuous: %d looks with >= 3 bending zones, %d healthy cells", t->cmp_looks, t->n[0]);
         report(t->wrong[0][TC_TH_GATE] == 0, tg, "no healthy cell has a zone flagged at TH 10 (%d of %d)", t->wrong[0][TC_TH_GATE], t->n[0]);
         int nf = 0, hit = 0, wrong = 0;
         for (int c = 1; c < TC_NCLS; c++) {
@@ -745,6 +750,7 @@ static void tc_report(void)
             hit += t->hit[c][TC_TH_GATE];
             wrong += t->wrong[c][TC_TH_GATE];
         }
+        if (!strncmp(t->name, "T8", 2)) report(nf > 0, tg, "the T8 grid has 20 C+ faulty cells (%d)", nf);
         if (nf) {
             report(wrong == 0, tg, "no wrong zone or direction flagged in the 20 C+ cells (%d of %d)", wrong, nf);
             report(hit * 100 >= nf * TC_HIT_MIN_PCT, tg, "the faulty zone is flagged in the right direction in at least %d %% of the 20 C+ cells (%d of %d)", TC_HIT_MIN_PCT, hit, nf);
@@ -841,6 +847,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
     bool repl_z[NZ];
     witness_tc_zone_in_t tcin[NZ];
     unsigned tc_beh[TC_NTH] = {0}, tc_ahd[TC_NTH] = {0};
+    int tc_cmp = 0;
     bool restarted = false;
     unsigned noise = c->noise_seed ? c->noise_seed : 12345u;
     bool first_obs_done = false;
@@ -1113,6 +1120,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
             if (to.ok && dwell_min > r->dwell_origin && d4_rcap < (double)dwell_min - el_min_d4) {
                 d4_ceil = (int)floor(el_min_d4 + d4_rcap + 1e-9);
                 if (d4_ceil < r->dwell_origin) d4_ceil = r->dwell_origin;
+                if (d4_ceil < (int)ceil(el_min_d4)) d4_ceil = (int)ceil(el_min_d4); // a hold cannot be shortened below the time already spent in it
                 d4_event = d4_ceil <= dwell_min - 3;
             }
             // ---- apply ----
@@ -1232,6 +1240,11 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
                         tcin[z].kind = WITNESS_TC_BENT;
                         tcin[z].dt = inf[z].dt_new;
                     }
+                }
+                {
+                    int nbent = 0;
+                    for (int z = 0; z < NZ; z++) nbent += tcin[z].kind == WITNESS_TC_BENT;
+                    if (nbent >= 3) tc_cmp++;
                 }
                 for (int k = 0; k < TC_NTH; k++) {
                     witness_tc_out_t to;
@@ -1373,7 +1386,7 @@ static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
     }
     r->dwell_final = dwell_min;
     for (int z = 0; z < NZ; z++) r->nint_end[z] = nint[z];
-    if (done) tc_tally(c, w.placed, tc_beh, tc_ahd);
+    if (done) tc_tally(c, w.placed, tc_beh, tc_ahd, tc_cmp);
     r->added_min = dwell_min - c->hold_min;
     r->t_end_s = t;
     r->hold_t_s = elapsed_s;
@@ -2128,6 +2141,7 @@ static void gate_cone_under(const char *tag, const cone_acc_t *a)
     report(a->depth <= b->depth, t2, "depth of the cone-under: sum of the under-miss %.3f cone (bound %.3f)", a->depth, b->depth);
 }
 
+static bool g_twin_info; // twin runs report the witness's share instead of gating it (T8L: open trim/cap finding, plan 7.2)
 static bool g_twin; // T8H: also run each cell without the re-observations (the gate on the witness's share)
 static int g_d4_events_total; // summed over the D4-gated grids (non-vacuity gate in main)
 
@@ -2244,14 +2258,19 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                 learned_t L2;
                 memset(&L2, 0, sizeof L2);
                 static fres_t r2;
+                g_tc_skip = true;
                 run_firing(&c2, &L2, &r2);
+                g_tc_skip = false;
                 const cv_t cv2 = verdict(&r2, &c2, fm, 0x7, NODES_CL);
                 if (cv2.ran) {
                     twin_n++;
                     if (cv.guard_exc - cv2.guard_exc > twin_worst) twin_worst = cv.guard_exc - cv2.guard_exc;
                     if (cv.guard_exc > cv2.guard_exc + 0.005) twin_raw++;
                     // gated on the over-fire side only: a look that spends margin while still below the guard (excess < 0) harms nothing
-                    if (fmax(cv.guard_exc, 0.0) > fmax(cv2.guard_exc, 0.0) + 0.005) twin_bad++;
+                    if (fmax(cv.guard_exc, 0.0) > fmax(cv2.guard_exc, 0.0) + 0.005) {
+                        twin_bad++;
+                        if (g_twin_info) printf("    [%s] twin cell: v%d load %.1f rate %.0f hold %d obs %s: guard excess %+.3f with looks, %+.3f without\n", tag, v, g[i].load, g[i].rate, g[i].hold, g[i].plan ? "hold" : "ramp", cv.guard_exc, cv2.guard_exc);
+                    }
                 }
             }
             if (verbose() || (!cv.pass && getenv("WP3_FAILS")))
@@ -2274,15 +2293,13 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
     g_d4_events_total += d4_ev;
     // Gated D4 invariant (diagnosis sec 4, decision 49 + reading 57): an apply that has witness-added minutes, r_cap < r_now and a ceiling
     // at least 3 min below the dwell never leaves the dwell above max(scheduled, floor(elapsed + r_cap)), whatever plan was taken.
-    if (!strcmp(id, "T8L")) // TC reads LOW: a new grid; its D4 ceiling violations are a finding reported to the plan owner, not gated here
-        printf("  info [%s] REPORT ONLY (TC-low grid, open finding): D4 ceiling violations %d over %d events\n", tag, d4_viol, d4_ev);
-    else
-        report(d4_viol == 0, tag, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
+    report(d4_viol == 0, tag, "D4 ceiling honoured at every apply (%d events, %d violations)", d4_ev, d4_viol);
     // A run that did not finish (ran_ok false: substep cap, delay truncation, peak not reached) is no cell of the distribution: none may hide.
     report(d.bad == 0, tag, "every run finished (%d unfinished of %d)", d.bad, d.n);
     if (g_twin) {
         printf("  info [%s] with-looks guard excess minus the no-look twin: worst %+.4f over %d cells, %d above +0.005 (%d counting margin spent below the guard)\n", tag, twin_worst, twin_n, twin_bad, twin_raw);
-        report(twin_bad == 0, tag, "the witness's share of the guard excess: with looks no worse than the no-look twin in every cell (%d cells worse, worst %+.4f)", twin_bad, twin_worst);
+        if (g_twin_info) printf("  info [%s] REPORT ONLY (open finding for the trim / cap owner, plan 7.2): %d cells where the looks leave the guard excess above the no-look twin by more than 0.005\n", tag, twin_bad);
+        else report(twin_bad == 0, tag, "the witness's share of the guard excess: with looks no worse than the no-look twin in every cell (%d cells worse, worst %+.4f)", twin_bad, twin_worst);
     }
     printf("  info [%s] depth (old firing-F columns, info only): under-fire cells %d, shortfall sum %.3f F, p10 firing F %.3f\n", tag, d.under, shortfall, d.n ? d.fire[d.n / 10 < 512 ? d.n / 10 : 511] : 0.0);
     if (gate != GATE_REPORT) gate_cone_under(tag, &ca);
@@ -3162,8 +3179,10 @@ int main(void)
         printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone (accepted residual as W15, reading 65)\n");
         run_grid("T8", mod_t8, 8, true, GATE_W15, true, 0, false, 240);
         run_grid("T8+", mod_t8, 8, true, GATE_W15, true, 0, true, 240);
-        printf("T8L: middle TC reads {0,10,20,30} C LOW x coupling {weak, strong}, a set at each zone (report only: the TC-suspect gates are on tc-suspect lines)\n");
+        printf("T8L: middle TC reads {0,10,20,30} C LOW x coupling {weak, strong}, a set at each zone\n");
+        g_twin = g_twin_info = true;
         run_grid("T8L", mod_t8l, 8, true, GATE_REPORT, true, 0, false, 240);
+        g_twin = g_twin_info = false;
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");
