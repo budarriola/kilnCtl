@@ -339,14 +339,6 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
         if (err_msg) snprintf(err_msg, err_cap, "autotune already running or a gain write is in progress");
         return false;
     }
-    az_clear_stale_trips_locked(mask);
-    s_at.model = (fopdt_model_t){0}; /* nothing the previous run left may ever be accepted as this run's result */
-    s_at.relay = (relay_model_t){0};
-    s_at.proposed_gains = (autotune_gains_t){0};
-    s_at.predicted_max_ramp_c_per_hr = 0.0f;
-    s_at.target_mode = false;
-    s_at.probe_phase = false;
-    s_at.abort_reason[0] = '\0';
     s_at.method = AUTOTUNE_METHOD_ALLZONES;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
@@ -355,6 +347,8 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     s_at.tau_climb_s = 0.0f;
     s_at.est_remaining_s = est_s;
     s_at.az_flags = 0u;
+    for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
+    s_at.az_cp_s = 0u;
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_ws = w;
@@ -365,6 +359,23 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     s_at.state = AUTOTUNE_ENGINE_ALLZONES;
     xSemaphoreGive(s_at.lock);
     return true;
+}
+
+/* After the executor accepted the start (never before: a refused start must leave an earlier result and a guard latch
+ * untouched): clear the stale trips of the tuned zones and the previous run's result. */
+static AZ_NOINLINE void az_commit_start(uint8_t mask)
+{
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    az_clear_stale_trips_locked(mask);
+    s_at.model = (fopdt_model_t){0}; /* nothing the previous run left may ever be accepted as this run's result */
+    s_at.relay = (relay_model_t){0};
+    s_at.proposed_gains = (autotune_gains_t){0};
+    s_at.predicted_max_ramp_c_per_hr = 0.0f;
+    s_at.target_mode = false;
+    s_at.probe_phase = false;
+    s_at.abort_reason[0] = '\0';
+    s_at.az_started = true;
+    xSemaphoreGive(s_at.lock);
 }
 
 static AZ_NOINLINE void az_unclaim(void)
@@ -417,9 +428,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
-    xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.az_started = true;
-    xSemaphoreGive(s_at.lock);
+    az_commit_start(mask);
     return true;
 }
 
@@ -444,16 +453,24 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
     if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {
         profile_executor_halt();
     } else if (sn->state == (uint8_t)PROFILE_EXEC_RUNNING || sn->state == (uint8_t)PROFILE_EXEC_DONE) {
-        if (!profile_executor_at_stop_for_handover() && sn->state == (uint8_t)PROFILE_EXEC_RUNNING && w->finish_tries < 10u) {
+        if (!profile_executor_at_stop_for_handover() && sn->state == (uint8_t)PROFILE_EXEC_RUNNING) {
             /* Refused: a run-level fault source is asserted. The executor trips to FAULTED on its next tick, which this
-             * funnel then leaves latched; keep the board and retry. After 10 tries fall through (lock cleared). */
-            w->finish_tries++;
-            return;
+             * funnel then leaves latched; keep the board and retry. After 10 tries the run is HALTED (relays off): the
+             * board lock is never cleared, nor the workspace freed, while the executor still runs the schedule. */
+            if (w->finish_tries < 10u) {
+                w->finish_tries++;
+                return;
+            }
+            profile_executor_halt();
         }
     }
     profile_executor_at_board_lock_set(false);
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_flags = w->flags;
+    if (w->cp_done) {
+        for (uint8_t k = 0; k < w->nz; k++) s_at.az_u_cp[w->zi[k]] = (float)w->u_cp[k];
+        s_at.az_cp_s = w->cp_s;
+    }
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.est_remaining_s = 0.0f;
     s_at.az_ws = NULL;
@@ -488,6 +505,10 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     s_at.est_remaining_s = est;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
+    if (w->cp_done) {
+        for (uint8_t k = 0; k < w->nz; k++) s_at.az_u_cp[w->zi[k]] = (float)w->u_cp[k];
+        s_at.az_cp_s = w->cp_s;
+    }
     s_at.actual_c = mean_c;
     s_at.actual_valid = true;
     s_at.duty = mean_u;
@@ -503,6 +524,7 @@ static AZ_NOINLINE void az_checkpoint_decide(az_ws_t *w, bool converged)
     float mean_c = w->t_cp_c;
     const float est = az_ws_est_remaining_s(w, mean_c, false, false);
     w->ph = AZ_P_HOLD;
+    w->cp_s = el;
     az_ws_checkpoint(w, converged, (double)el + (double)est);
 }
 

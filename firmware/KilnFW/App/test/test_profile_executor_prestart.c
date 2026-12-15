@@ -16810,6 +16810,30 @@ static void test_e3h_handover_keeps_per_zone_latches(void)
     profile_executor_halt();
 }
 
+
+static void test_e3k_snapshot_watchdog_backstop(void)
+{
+    TEST_SECTION("E3k: an autotune run whose engine stopped polling profile_executor_at_snapshot() is halted by the executor after 120 s, not before");
+    profile_exec_at_snapshot_t *snap = (profile_exec_at_snapshot_t *)calloc(1, sizeof(*snap));
+    e3h_tick_start();
+    const TickType_t t0 = g_test_stub_tick;
+    monitor_only_one_tick(0, 25.0f);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "precondition: RUNNING");
+    g_test_stub_tick = t0 + 119000u;
+    monitor_only_one_tick(1, 25.0f);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && profile_executor_at_board_lock(), "119 s without a snapshot: still running");
+    TEST_CHECK(profile_executor_at_snapshot(snap), "the engine polls");
+    g_test_stub_tick = t0 + 119000u + 119000u;
+    monitor_only_one_tick(2, 25.0f);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "a snapshot restarts the 120 s window");
+    g_test_stub_tick = t0 + 119000u + 119000u + 2000u;
+    monitor_only_one_tick(3, 25.0f);
+    TEST_CHECK(s_exec.state != PROFILE_EXEC_RUNNING && !profile_executor_at_board_lock(), "past 120 s: the executor halted the run itself (relays off)");
+    TEST_CHECK(s_exec.state != PROFILE_EXEC_FAULTED && s_exec.global_fault_source == 0, "a halt, not a fault: no latch was set");
+    free(snap);
+    profile_executor_halt();
+    g_test_stub_tick = 0;
+}
 static void test_e3h_stop_for_handover(void)
 {
     TEST_SECTION("E3h: stop_for_handover: relays off, no fault, lock kept; a latched fault or a pause is never cleared");
@@ -17390,6 +17414,7 @@ static void run_test_e3g(void)
     test_e3h_end_hold_refused_when_not_dwelling_and_set_rate();
     test_e3h_snapshot_delivered_not_commanded();
     test_e3h_stop_for_handover();
+    test_e3k_snapshot_watchdog_backstop();
     test_e3h_handover_keeps_per_zone_latches();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();

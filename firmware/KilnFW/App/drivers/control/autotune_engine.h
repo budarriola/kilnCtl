@@ -645,6 +645,8 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_CP_UNCONVERGED 0x02u
 #define AUTOTUNE_AZ_FLAG_CP_NO_CURVE    0x04u
 #define AUTOTUNE_AZ_FLAG_CLIMB_DONE     0x08u
+#define AUTOTUNE_AZ_FLAG_CP_HEADROOM    0x10u /* with CP_STOP: a zone's converged hold duty was at or over the headroom limit (or no hold duty could be measured) */
+#define AUTOTUNE_AZ_FLAG_CP_ESTIMATE    0x20u /* with CP_STOP: the run estimate was over the 16 h cap (or not finite) */
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

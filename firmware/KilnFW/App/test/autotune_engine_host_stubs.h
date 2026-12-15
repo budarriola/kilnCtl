@@ -207,6 +207,7 @@ static profile_exec_at_snapshot_t s_stub_at_snap;        /* what the next snapsh
 static bool s_stub_at_snap_ok = false;
 static unsigned s_stub_at_stop_calls = 0, s_stub_at_halt_calls = 0, s_stub_at_end_hold_calls = 0, s_stub_at_set_rate_calls = 0;
 static bool s_stub_at_stop_ok = true;
+static unsigned s_stub_at_end_hold_refuse = 0; /* the next N end_hold calls are refused (not dwelling that tick) */
 static bool s_stub_at_board_lock = false;
 static float s_stub_at_last_rate = 0.0f;
 static profile_t s_stub_at_prof;                         /* the last profile / cfg handed to the executor */
@@ -218,6 +219,7 @@ static void reset_at_exec_stub(void)
     memset(&s_stub_at_snap, 0, sizeof(s_stub_at_snap));
     s_stub_at_snap_ok = false;
     s_stub_at_stop_ok = true;
+    s_stub_at_end_hold_refuse = 0;
     s_stub_at_board_lock = false;
     s_stub_at_last_rate = 0.0f;
 }
@@ -252,6 +254,7 @@ bool profile_executor_at_end_hold(void)
 {
     TEST_CHECK(g_test_stub_lock_depth == 0, "end_hold is called with no engine lock held");
     s_stub_at_end_hold_calls++;
+    if (s_stub_at_end_hold_refuse > 0) { s_stub_at_end_hold_refuse--; return false; }
     return true;
 }
 bool profile_executor_at_set_rate(float r)

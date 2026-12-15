@@ -777,6 +777,8 @@ typedef struct {
     bool     az_started;
     bool     az_abort_req;
     uint8_t  az_flags;
+    float    az_u_cp[3];      /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
+    uint32_t az_cp_s;         /* E3k: run seconds at the checkpoint decision (0 = none) */
     uint8_t  zone_index;
     float    step_duty;
     autotune_rule_t step_rule; /* AUTOTUNE_METHOD_STEP only -- SIMC or Cohen-Coon, see
@@ -1154,6 +1156,7 @@ typedef struct az_ws {
     bool     kcold_set[AAZ_MAX_ZONES];
     /* checkpoint outputs */
     bool     cp_done, cp_converged, cp_stop;
+    uint32_t cp_s;           /* run seconds when the checkpoint was decided */
     double   u_cp[AAZ_MAX_ZONES], kp_use[AAZ_MAX_ZONES];
     aaz_loss_t loss[AAZ_MAX_ZONES];
     bool     has_curve[AAZ_MAX_ZONES];

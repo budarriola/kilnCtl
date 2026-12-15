@@ -175,6 +175,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
         }
         memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks));
         s_exec.at_ticks = 0;
+        s_exec.at_last_snap_tick = xTaskGetTickCount();
     }
     xSemaphoreGive(s_exec.lock);
     return ok;

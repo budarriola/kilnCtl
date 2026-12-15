@@ -247,7 +247,14 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
     aaz_cp_plan_t plan;
     aaz_checkpoint_plan(w->u_cp, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
     w->cp_stop = plan.stop;
-    if (plan.stop) w->flags |= AUTOTUNE_AZ_FLAG_CP_STOP;
+    if (plan.stop) {
+        w->flags |= AUTOTUNE_AZ_FLAG_CP_STOP;
+        bool headroom = false;
+        for (uint8_t k = 0; k < w->nz; k++) headroom = headroom || !isfinite(w->u_cp[k]) || (converged && w->u_cp[k] >= AAZ_HEADROOM_DUTY);
+        const bool estimate = AUTOTUNE_AZ_RUN_CAP_S > 0 && (run_est_s > (double)AUTOTUNE_AZ_RUN_CAP_S || !isfinite(run_est_s));
+        if (headroom) w->flags |= AUTOTUNE_AZ_FLAG_CP_HEADROOM;
+        if (estimate) w->flags |= AUTOTUNE_AZ_FLAG_CP_ESTIMATE;
+    }
     if (plan.unconverged) w->flags |= AUTOTUNE_AZ_FLAG_CP_UNCONVERGED;
     w->cp_done = true;
 }
@@ -261,7 +268,7 @@ bool az_ws_rate_update(az_ws_t *w, bool ramp2)
     for (uint8_t k = 0; k < w->nz; k++) mc += w->s_c[k];
     w->backoff_acc += mc / (float)w->nz;
     if (++w->backoff_n >= AZ_BACKOFF_SAMPLES) {
-        if (w->backoff_acc / (float)w->backoff_n > (float)AAZ_HEADROOM_DUTY && w->rate_scale > AZ_BACKOFF_FLOOR) w->rate_scale *= AZ_BACKOFF_FACTOR;
+        if (w->backoff_acc / (float)w->backoff_n > (float)AAZ_HEADROOM_DUTY && w->rate_scale > AZ_BACKOFF_FLOOR) w->rate_scale = fmaxf(w->rate_scale * AZ_BACKOFF_FACTOR, AZ_BACKOFF_FLOOR);
         w->backoff_n = 0u;
         w->backoff_acc = 0.0f;
     }

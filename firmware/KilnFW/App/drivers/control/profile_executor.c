@@ -843,6 +843,16 @@ void executor_task_entry(void *arg)
         }
         TickType_t now = xTaskGetTickCount();
         s_exec.last_tick_tick = now; /* guard 9 -- updated every iteration regardless of run state */
+        /* E3k backstop: the engine owns an autotune run and polls profile_executor_at_snapshot() every second. If it
+         * stopped (task dead or wedged), stop the heat ourselves: halt() = relays off; a RUNNING run holds no latch. */
+        if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_RUNNING &&
+            (TickType_t)(now - s_exec.at_last_snap_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
+            xSemaphoreGive(s_exec.lock);
+            ESP_LOGE(PE_TAG, "autotune run: no engine snapshot for %u ms -- halting the run (relays off)",
+                     (unsigned)PROFILE_EXEC_AT_SNAPSHOT_WDT_MS);
+            (void)exec_halt_impl(false);
+            continue;
+        }
 
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
             if (s_exec.hw_live && (peek_running || peek_hw_cool)) {

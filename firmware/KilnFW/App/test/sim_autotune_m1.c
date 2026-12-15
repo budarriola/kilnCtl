@@ -41,6 +41,7 @@ int g_test_count = 0;
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
+static float s_max_ramp = 600.0f; /* the zones' max ramp (C/h) the engine reads */
 static float s_pwr_top = 1.0f; /* extra power multiplier on the top zone (a weaker element) */
 
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
@@ -88,6 +89,7 @@ typedef struct {
     float t_peak_c;
     float tau_climb_s;
     float u_cp[3];
+    int cp_s;
     bool bootstrap_ok;
 } m1_out_t;
 
@@ -117,7 +119,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     s_at.lock = xSemaphoreCreateMutex();
     s_stub_max_temp_c = M1_MAX_TEMP_C;
     s_stub_min_temp_c = 0.0f;
-    s_stub_get_max_ramp_value = 600.0f;
+    s_stub_get_max_ramp_value = s_max_ramp;
     s_stub_thermo_count = (uint8_t)plant->zone_count;
     s_stub_set_pid_result = true;
     reset_readiness_facts_to_ready();
@@ -161,17 +163,18 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
                 if (t > o->t_peak_c) o->t_peak_c = t;
             }
             o->tau_climb_s = s_at.az_ws->tau_climb_s;
-            if (s_at.az_ws->cp_done) for (int z = 0; z < 3; z++) o->u_cp[z] = (float)s_at.az_ws->u_cp[z];
         }
     }
     o->ticks = i;
     o->ended = s_at.state != AUTOTUNE_ENGINE_ALLZONES;
     o->state = s_at.state;
     o->flags = s_at.az_flags;
+    for (int z = 0; z < 3; z++) o->u_cp[z] = s_at.az_u_cp[z];
+    o->cp_s = (int)s_at.az_cp_s;
     snprintf(o->reason, sizeof(o->reason), "%s", s_at.abort_reason);
     o->relays_off = fx_relays_off();
     o->board_free = !profile_executor_at_board_lock();
-    printf("  u_cp = %.3f %.3f %.3f\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2]);
+    printf("  u_cp = %.3f %.3f %.3f at %d s\n", (double)o->u_cp[0], (double)o->u_cp[1], (double)o->u_cp[2], o->cp_s);
     printf("  %s: ticks=%d (%.1f h) state=%d flags=0x%02X cp_tick=%d peak=%.0f tau_climb=%.0f s reason=\"%s\"\n", preset, o->ticks,
            (double)o->ticks / 3600.0, (int)o->state, (unsigned)o->flags, o->seg_cp_done, (double)o->t_peak_c, (double)o->tau_climb_s, o->reason);
 }
@@ -211,13 +214,24 @@ static void case_big_underpowered_top(void)
     TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0 && (o.flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0,
                "the stock preset's top zone holds T_cp below the duty limit: no stop");
     TEST_CHECK(o.u_cp[2] > o.u_cp[0] + 0.1f, "and the checkpoint measured the top zone's higher hold duty");
-    s_pwr_top = 0.6f;
+    /* headroom only: a weaker top element (x0.66) measures a converged hold duty over the limit; the run estimate is fine */
+    s_pwr_top = 0.66f;
     m1_run("big_underpowered_top", NULL, 16 * 3600, &o);
     s_pwr_top = 1.0f;
-    m1_common(&o, "big_underpowered_top x0.6");
+    m1_common(&o, "big_underpowered_top x0.66");
     TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) == 0,
                "a top zone with no headroom at T_cp: the run stops at the checkpoint, flagged, never aborted");
+    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) == 0, "the headroom flag alone names the cause");
+    TEST_CHECK(o.u_cp[2] >= 0.85f && o.u_cp[0] < 0.85f && o.u_cp[1] < 0.85f && o.cp_s > 0, "the top zone's recorded hold duty is over the limit, the others are not");
     TEST_CHECK(o.t_peak_c < 900.0f, "the stop came at T_cp (835 C), before any climb");
+    /* estimate only: a 94 C/h max ramp passes the start check (15.9 h) but the checkpoint's estimate is over 16 h; the duty has room */
+    s_max_ramp = 94.0f;
+    m1_run("big_underpowered_top", NULL, 16 * 3600, &o);
+    s_max_ramp = 600.0f;
+    m1_common(&o, "big_underpowered_top at 94 C/h");
+    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0, "the estimate rule stops the run at the checkpoint");
+    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0 && o.u_cp[2] < 0.85f,
+               "the estimate flag alone names the cause: every measured hold duty is below the limit");
 }
 
 static void case_small(void)

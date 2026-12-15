@@ -913,6 +913,7 @@ typedef struct {
     bool at_run;
     bool at_board_lock;
     bool at_aux_enabled;
+    TickType_t at_last_snap_tick;            /* E3k backstop: last profile_executor_at_snapshot() call (or the start); the tick halts a RUNNING autotune run 120 s after it */
     const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), read by run() for the poster only */
     const profile_exec_at_cfg_t *at_req_cfg;
     TaskHandle_t at_req_task;                /* the posting task: only it may use the request */

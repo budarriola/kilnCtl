@@ -8097,6 +8097,7 @@ static void test_e3k_abort_paths(void);
 static void test_e3k_checkpoint(void);
 static void test_e3k_fit_unit(void);
 static void test_e3k_ownership_and_exit(void);
+static void test_e3k_backstops_and_claim(void);
 static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
@@ -8266,6 +8267,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3k_checkpoint();
     test_e3k_fit_unit();
     test_e3k_ownership_and_exit();
+    test_e3k_backstops_and_claim();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -9243,8 +9245,8 @@ static void test_e3k_fit_unit(void)
             prev = w.rate_c_per_hr;
         }
     }
-    TEST_CHECK(w.rate_scale <= 0.25f * 1.0f / AZ_BACKOFF_FACTOR + 1e-3f && w.rate_c_per_hr >= 0.2f * 150.0f - 1e-3f,
-               "the backoff stops at 25 % of the commanded rate (never to zero)");
+    TEST_CHECK(w.rate_scale == 0.25f && w.rate_c_per_hr >= 0.2f * 150.0f - 1e-3f,
+               "the backoff stops at exactly 25 % of the commanded rate (the floor is clamped, never undershot)");
     w.ph = AZ_P_RAMP;
     const float e_ramp = az_ws_est_remaining_s(&w, 25.0f, false, true);
     w.ph = AZ_P_CLIMB;
@@ -9252,6 +9254,62 @@ static void test_e3k_fit_unit(void)
     TEST_CHECK(e_ramp > e_climb && e_climb > 0.0f, "est_remaining_s shrinks as the phases pass");
 }
 
+
+static void test_e3k_backstops_and_claim(void)
+{
+    TEST_SECTION("E3k review: the exit funnel never fails open, a refused start touches nothing, the stop causes are separate, end_hold is retried");
+    char err[200] = {0};
+
+    /* 11 refused stop ticks: the executor is HALTED (relays off) before the board lock is cleared */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_feed(0, false, 30.0f, 0.5f, 0.5f);
+    s_stub_at_stop_ok = false;
+    autotune_engine_abort("fault source asserted");
+    for (int i = 0; i < 10; i++) (void)autotune_az_task_tick();
+    TEST_CHECK(k_running() && s_stub_at_board_lock && s_stub_at_halt_calls == 0 && s_at.az_ws != NULL,
+               "10 refused ticks: still retrying, nothing cleared or freed, no halt yet");
+    (void)autotune_az_task_tick();
+    TEST_CHECK(s_stub_at_halt_calls == 1, "the 11th refused tick halts the executor (relays off)");
+    k_expect_ended("exhausted retries", AUTOTUNE_ENGINE_ABORTED, "fault source asserted");
+
+    /* a refused executor start leaves an earlier result and a latched fault source untouched */
+    k_start();
+    s_stub_at_run_ok = false;
+    s_at.model.k_gain_c_per_duty = 123.0f;
+    s_at.global_fault_source = 0x20u;
+    snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "earlier result");
+    TEST_CHECK(!k_run_all(0.0f, err, sizeof(err)), "the executor refuses the start");
+    TEST_CHECK(s_at.model.k_gain_c_per_duty == 123.0f && s_at.global_fault_source == 0x20u && strcmp(s_at.abort_reason, "earlier result") == 0,
+               "a refused start leaves the earlier result and the guard latch untouched");
+    s_stub_at_run_ok = true;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_at.model.k_gain_c_per_duty == 0.0f && s_at.global_fault_source == 0u,
+               "an accepted start clears them");
+
+    /* end_hold refused (not dwelling that tick): retried on the next tick, the climb begins when it lands */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    s_stub_at_end_hold_refuse = 2;
+    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    TEST_CHECK(k_running() && s_stub_at_end_hold_calls == 3 && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB,
+               "end_hold refused twice is retried each tick and lands on the third");
+
+    /* stop causes: headroom alone, estimate alone */
+    static az_ws_t w;
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    for (int k = 0; k < 3; k++) for (int j = 0; j < 300; j++) w.hold_u[k][j] = 0.92f + 0.05f * expf(-(float)j * 10.0f / 600.0f);
+    w.hold_n = 300;
+    az_ws_checkpoint(&w, true, 1000.0);
+    TEST_CHECK((w.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) == 0, "no headroom: the headroom flag alone");
+    w.flags = 0;
+    for (int k = 0; k < 3; k++) for (int j = 0; j < 300; j++) w.hold_u[k][j] = 0.40f + 0.1f * expf(-(float)j * 10.0f / 600.0f);
+    az_ws_checkpoint(&w, true, 17.0 * 3600.0);
+    TEST_CHECK(w.cp_stop && (w.flags & AUTOTUNE_AZ_FLAG_CP_ESTIMATE) != 0 && (w.flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) == 0,
+               "estimate over 16 h with duty to spare: the estimate flag alone");
+    g_test_stub_tick = 0; /* later tests assume a fresh clock */
+    reset_at_exec_stub();
+}
 static void test_e3k_ownership_and_exit(void)
 {
     TEST_SECTION("E3k: one locked helper behind is_active_on_zone and reserve_zone_for_external_write; the executor refusal needs the engine's flag");
