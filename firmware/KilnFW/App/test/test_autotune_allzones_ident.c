@@ -341,6 +341,22 @@ typedef struct {
     /* headroom detector (owner 2026-12-14, find it while climbing) */
     bool hr_fired, hr_nok; /* the detector ended the climb; some zone had no usable k' (degraded to the saturation test) */
     double t_chosen, t_err, u_true_max, climb_min, hr_metric, kp_anch_err;
+    /* S4 (sim_autotune_ab.c): the RAW estimates the run produced, so a gain rule can be built from them. Not read by the S2a gates. */
+    struct est_s {
+        bool dwell_ok, relay_ok, mc_ok, mc_fallback, m2_ok;
+        double t_amb, t_cp, t_test, tau_floor_s;
+        double k_i[NZ_MAX], w_i[NZ_MAX], u_inf[NZ_MAX], u_cp[NZ_MAX];
+        double kp_cp[NZ_MAX], kp_dw[NZ_MAX], kp_ramp[NZ_MAX], tan_l[NZ_MAX]; /* 0 = not measured */
+        double k_inc[NZ_MAX];                /* incremental gain used for the per-zone FOPDT (two-point loss model, else the secant K) */
+        aaz_fopdt_t mc;                      /* common-mode FOPDT matched at the relay's measured point */
+        double mc_tu, mc_ku;                 /* aaz_ultimate_point(&mc): the MATCHED Tu and Ku (what S4 uses) */
+        double df_ku, df_tu;                 /* the relay's own 4d/(pi a) and oscillation period (NOT used for gains) */
+        bool zf_ok[NZ_MAX];
+        aaz_fopdt_t zf[NZ_MAX];              /* per-zone FOPDT matched at the relay's per-zone point */
+        double zf_tu[NZ_MAX], zf_ku[NZ_MAX];
+        aaz_fopdt_t m2f[NZ_MAX];             /* M2 per-zone step fits (K per delivered duty) */
+        double m2_u[NZ_MAX];
+    } est;
 } res_t;
 
 static double rel(double a, double b) { return fabs(a - b) / fabs(b); }
@@ -636,10 +652,12 @@ static void run_m2(const sim_kiln_cfg_t *cfg0, const truth_t *tr, uint32_t seed,
         if (!aaz_step_fit(trace->T[i] + REST_N, run_n, DT_S, base[i], um[i], &f)) { res->m2_ran = false; return; }
         double ktrue = ((double)rtrue[i] - base[i]) / um[i];
         worst(&res->m2_k_err, rel(f.k, ktrue));
+        res->est.m2f[i] = f, res->est.m2_u[i] = um[i];
         if (rtrue[i] < lo) lo = rtrue[i];
         if (rtrue[i] > hi) hi = rtrue[i];
     }
     res->m2_spread_c = hi - lo;
+    res->est.m2_ok = true;
 }
 
 /* the headroom detector under test (KILN_SIM_DETECT=i|ii|iii selects; default = the provisional one, pending coordinator) */
@@ -714,6 +732,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
             if (win > (n_step - REST_N) / 2) win = (n_step - REST_N) / 2 > 6 ? (n_step - REST_N) / 2 : 6;
             if (aaz_tangent_l(trace->T[i] + REST_N, n_step - REST_N, DT_S, base[i], win, &l, &sl)) {
                 double lo = (double)tr->lin.l_u_own_s[i], gate = fmax(30.0, 0.25 * lo);
+                res->est.tan_l[i] = l;
                 worst(&res->l_tan_err_own, fabs(l - lo) / gate);
                 if (!isfinite(res->l_tan_sgn) || fabs((l - lo) / gate) > fabs(res->l_tan_sgn)) res->l_tan_sgn = (l - lo) / gate;
                 worst(&res->l_tan_err_transport, fabs(l - tr->transport[i]) / fmax(30.0, 0.25 * tr->transport[i]));
@@ -785,6 +804,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
             if (aaz_kprime(trace->T[i] + n_ramp1 - win_n, trace->U[i] + n_ramp1 - win_n, win_n, DT_S, u_cp[i], tr->t_cp, 0.0, &rr, &kk, NULL)) {
                 kp_use[i] = kk;
                 worst(&res->kp_anch_err, rel(kk, (double)tr->lin.k_climb_c_per_s[i]));
+                res->est.kp_ramp[i] = kk;
             }
         }
         /* ramp-locked stretch: from where the reading passes 30% of the way to T_cp, to the end of the ramp */
@@ -806,6 +826,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
         } else if (win_mean(trace->U[i], n_ramp1, win_n) < AAZ_SAT_DUTY) { /* a saturated ramp is not ramp-locked: k' undefined */
             worst(&res->kp_cp_err, rel(kp_cp[i], (double)tr->lin.k_climb_c_per_s[i]));
             kp_use[i] = kp_cp[i];
+            res->est.kp_cp[i] = kp_cp[i];
             if (kp_st == 0 || kp_st == 3) kp_st = 1;
             if (kramp <= 0.0 || kp_cp[i] < kramp) kramp = kp_cp[i];
         } else if (kp_st == 0) kp_st = 3;
@@ -834,6 +855,8 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
         }
     }
     res->tau_floor_s = tau_floor;
+    res->est.t_amb = tr->t_amb, res->est.t_cp = tr->t_cp, res->est.tau_floor_s = tau_floor;
+    for (int i = 0; i < nz; i++) res->est.u_cp[i] = u_cp[i];
     if (any_nopred && kp_st == 0) kp_st = 4; /* no hold curve in some zone: k' and the prediction are unavailable and flagged */
     res->kp_cp_state = kp_st;
     res->cp_nopred = any_nopred;
@@ -871,6 +894,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
     res->climb_min = (double)(trace->n - ck0) * DT_S / 60.0;
     if (e.overflow || !truth_set_test(cfg0, tr, t_run)) return;
     res->t_chosen = t_run, res->t_err = t_run - tr->t_star, res->u_true_max = tr->u_hold_max;
+    res->est.t_test = t_run;
     for (int i = 0; i < nz; i++) if (has_pred[i]) worst(&res->upred_err, rel(aaz_loss_u(&loss[i], tr->t_test), tr->u_hold[i])); /* feeds the run estimate only */
     int n_ramp2 = trace->n;
     int d0 = wait_band(&e, &pi, tr->t_test, 1440);
@@ -906,6 +930,8 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
         dok = aaz_dwell_balance(uu, nz, nd, DT_S, tr->t_test, tr->t_amb, NULL, tau_floor, &dw);
         if (!dok) return;
         res->dwell_min = nd / 6;
+        res->est.dwell_ok = true;
+        for (int i = 0; i < nz; i++) res->est.k_i[i] = dw.k_i[i], res->est.w_i[i] = dw.w_i[i], res->est.u_inf[i] = dw.u_inf[i];
         res->soaked_all = dw.soaked_all;
         /* The CT normalises delivered duty to the supply level of its LATCH (the checkpoint hold), which the walk has moved by the
          * time of the dwell: K_i is measured per latch-supply duty, so the reference is K at the latch supply (K_true x latch level).
@@ -924,7 +950,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
             (void)u0;
             if (n_ramp2 - ck0 >= win_n && aaz_loss_two_point(tr->t_amb, tr->t_cp, u_cp[i], tr->t_test, dw.u_inf[i], &m2) &&
                 aaz_kprime(trace->T[i] + n_ramp2 - win_n, trace->U[i] + n_ramp2 - win_n, win_n, DT_S, aaz_loss_u(&m2, tw), tw, 0.0, &r, &kd, NULL))
-                if (win_mean(trace->U[i], n_ramp2, win_n) < AAZ_SAT_DUTY) worst(&res->kp_dw_err, rel(kd, (double)tr->lin.k_climb_c_per_s[i]));
+                if (win_mean(trace->U[i], n_ramp2, win_n) < AAZ_SAT_DUTY) { worst(&res->kp_dw_err, rel(kd, (double)tr->lin.k_climb_c_per_s[i])); res->est.kp_dw[i] = kd; }
         }
         /* the commanded-duty version of the same fit (what supply drift does without the normalisation) */
         aaz_dwell_t dc;
@@ -949,6 +975,7 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
             aaz_relay_fit_t rf, ref;
             if (fit_relay_slice(trace, nz, snap.start, w, &rf)) {
                 res->relay_ran = true;
+                res->est.relay_ok = true, res->est.df_ku = rf.ku_c_df, res->est.df_tu = rf.tu_s;
                 res->hi_over_lo = rf.hi_over_lo;
                 {
                     /* the high/low time ratio must be explained by the error of the measured hold: a hold off by e (duty)
@@ -980,11 +1007,12 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
                     if (nk == nz && aaz_fopdt_at_w(kc / nk, rf.gain_c, rf.phase_c_rad, rf.w_rad_s, &fc) && aaz_ultimate_point(&fc, &tu_u, &ku_u)) {
                         res->tu_err = rel(tu_u, (double)tr->tu_c);
                         res->ku_exact_err = rel(ku_u, tr->ku_c);
+                        res->est.mc_ok = true, res->est.mc = fc, res->est.mc_tu = tu_u, res->est.mc_ku = ku_u; /* THE matched ultimate point: aaz_fopdt_at_w + aaz_ultimate_point */
                     } else {
                         /* DECIDED (coordinator, round 4): a refused two-point refit falls back to the single-point secant-K FOPDT, FLAGGED.
                          * The fallback's own numbers are what the Tu_c / Ku_vs_exact gates see; the refusal is counted as its own gated quantity. */
                         res->refit_refused = true;
-                        if (sp_ok) res->tu_err = res->tu_sp_err, res->ku_exact_err = res->ku_sp_err;
+                        if (sp_ok) { res->tu_err = res->tu_sp_err, res->ku_exact_err = res->ku_sp_err; res->est.mc_ok = true, res->est.mc_fallback = true; aaz_fopdt_at_w(ks / nz, rf.gain_c, rf.phase_c_rad, rf.w_rad_s, &res->est.mc); aaz_ultimate_point(&res->est.mc, &res->est.mc_tu, &res->est.mc_ku); }
                         else res->fit_failed = true;
                     }
                     res->ku_raw_err = rel(rf.ku_c_df, tr->ku_c);
@@ -1031,7 +1059,10 @@ static void run_scenario(const sim_kiln_cfg_t *cfg0, const truth_t *tr0, uint32_
                     if (aaz_loss_two_point(tr->t_amb, tr->t_cp, u_cp[i], tr->t_test, dw.u_inf[i], &m2)) k_inc = 1.0 / aaz_loss_du_dt(&m2, tr->t_test);
                     else k_inc = dw.k_i[i], res->refit_refused = true; /* the same flagged fallback: the secant K */
                     aaz_fopdt_t f;
+                    res->est.k_inc[i] = k_inc;
                     if (!aaz_fopdt_at_w(k_inc, 1.0 / rf.ku_i[i], rf.phase_i_rad[i], rf.w_rad_s, &f)) { res->fit_failed = true; continue; }
+                    res->est.zf_ok[i] = true, res->est.zf[i] = f;
+                    if (!aaz_ultimate_point(&f, &res->est.zf_tu[i], &res->est.zf_ku[i])) res->est.zf_ok[i] = false;
                     double lo = (double)tr->lin.l_u_own_s[i], lc = (double)tr->lin.l_u_common_s;
                     worst(&res->l_err_own, fabs(f.l_s - lo) / fmax(30.0, 0.25 * lo));
                     worst(&res->l_err_common, fabs(f.l_s - lc) / fmax(30.0, 0.25 * lc));

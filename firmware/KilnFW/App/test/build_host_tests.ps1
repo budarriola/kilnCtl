@@ -1958,6 +1958,28 @@ try {
 
     Invoke-HostTestExe -Name "sim_firing_eval" -ExePath $exeSfe -BuildCmd $cmdSfe
 
+    # ---- sim_autotune_ab.c: its own separate executable -------------------
+    # AUTOTUNE_ALL_ZONES_PLAN.md S4 (sec 7.4): the A/B decision gate. #includes
+    # test_autotune_allzones_ident.c (the S2a harness: its statics run the
+    # identification) and drives the S3 evaluator (sim_firing_eval.c, which
+    # defines s_exec and the zones_config_* fakes: hence its own executable).
+    # Links the REAL thermal_guard.c (guards run per tick in every firing) and
+    # the production autotune_allzones_ident.c. Default run: see the plan
+    # section "S4 result" (default set, 5 seeds); KILN_SIM_AB_SET=check is the
+    # fast 4-scenario subset, KILN_SIM_AB_SEEDS=20 the heavy run.
+    $exeAb = Join-Path $outDir "kilnctl_host_tests_sim_autotune_ab.exe"
+    $abObjDir = Join-Path $outDir "ab"
+    New-Item -ItemType Directory -Force -Path $abObjDir | Out-Null
+    $cmdAb = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$abObjDir\\`" /Fe:`"$exeAb`" `"$(Join-Path $testDir 'sim_autotune_ab.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+
+    Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -3799,7 +3821,8 @@ try {
     # 108 -> 109: firing_trace (FD-02)
     # 109 -> 110: diag_bundle_http (FD-01 DB-09)
     # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
-    $totalExpected = 111
+    # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
+    $totalExpected = 112
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
