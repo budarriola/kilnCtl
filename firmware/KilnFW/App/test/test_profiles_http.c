@@ -4356,6 +4356,12 @@ static void test_wp5b_parser_trims(void)
     memset(&p, 0xA5, sizeof(p));
     TEST_CHECK(profiles_parse_profile_fields(retarget_near, &p, &stored, &cleared, err, sizeof(err)), err);
     TEST_CHECK(!cleared && p.zone_trim_c[0] == 6.0f && p.trim_seg == 1, "a 0.4 C retarget keeps the trims");
+    /* Index-only move: the hottest segment is now first with the SAME target as the stored peak (1200 C). */
+    static const char *swapped = "name=P&zone_mask=1&seg_count=2&seg0_target=1200&seg0_ramp=50&seg0_dwell=5"
+                                 "&seg1_target=100&seg1_ramp=60&seg1_dwell=10";
+    memset(&p, 0xA5, sizeof(p));
+    TEST_CHECK(profiles_parse_profile_fields(swapped, &p, &stored, &cleared, err, sizeof(err)), err);
+    TEST_CHECK(cleared && !profile_has_trims(&p), "the peak moving to another index with the same target clears the trims");
     /* A deletion that puts a different segment on the old peak index with a different target. */
     profile_t stored3 = stored;
     stored3.segment_count = 3;
