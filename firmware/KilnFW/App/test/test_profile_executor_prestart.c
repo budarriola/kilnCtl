@@ -1410,8 +1410,10 @@ bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, floa
  * MAX31856_CHANNEL_COUNT accepted since none of these tests exercise a
  * refinement (no zone ever opts in), only that the link succeeds and the
  * pre-start guard tests this file exists for still behave. */
+static int g_zc_set_calls; /* E3i: every persisted-config setter below counts here (RAM-only paths must leave it alone) */
 bool zones_config_set_model(uint8_t zone_index, float k_dc, float tau_s, float dead_time_s)
 {
+    g_zc_set_calls++;
     (void)zone_index; (void)k_dc; (void)tau_s; (void)dead_time_s;
     return true;
 }
@@ -1434,6 +1436,7 @@ bool zones_config_set_autotune_baseline_k_dc(uint8_t zone_index, float k_dc)
 }
 bool zones_config_set_pid(uint8_t zone_index, float kp, float ki, float kd)
 {
+    g_zc_set_calls++;
     (void)zone_index; (void)kp; (void)ki; (void)kd;
     return true;
 }
@@ -16805,6 +16808,7 @@ static void test_e3i_parity_with_sfe(void)
     static float kp[ATP_NS], ti[ATP_NS], duty[ATP_NS];
     float t = ATP_T0_C;
     int relay_ticks = 0;
+    const int set_calls_before = g_zc_set_calls;
     for (int k = 0; k < ATP_TICKS; k++) {
         t = e3i_tick(t, &relay_ticks);
         if ((k + 1) % ATP_EVERY == 0) {
@@ -16814,6 +16818,7 @@ static void test_e3i_parity_with_sfe(void)
         }
     }
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && relay_ticks > 100, "the run is live and the relay actually fired (not a vacuous loop)");
+    TEST_CHECK(g_zc_set_calls == set_calls_before, "no zones_config_set_* call while the bootstrap PI adapts the gains (RAM only)");
     bool kp_ok = true, ti_ok = true, du_ok = true;
     int first_bad = -1;
     for (int i = 0; i < ATP_NS; i++) {
@@ -16829,6 +16834,28 @@ static void test_e3i_parity_with_sfe(void)
     TEST_CHECK(du_ok, "parity (executor): duty sequence equals the sfe one");
     TEST_CHECK(s_exec.at_zone[0].kp == s_exec.zones[0].pid_cfg.kp, "the run-time copy of the gains follows the adapted gains");
     profile_executor_halt();
+}
+
+static void test_e3i_no_config_setter_in_source(void)
+{
+    TEST_SECTION("E3i: the bootstrap PI path (module, wiring, executor hooks) names no zones_config_set_* function");
+    static const char *const files[] = {"profile_executor_at_boot_pi.c", "autotune_boot_pi_wire.c", "autotune_boot_pi.c"};
+    for (size_t f = 0; f < 3; f++) {
+        char rel[96], a[128], b[128], c[160];
+        snprintf(rel, sizeof(rel), "../drivers/control/%s", files[f]);
+        snprintf(a, sizeof(a), "../drivers/control/%s", files[f]);
+        snprintf(b, sizeof(b), "App/drivers/control/%s", files[f]);
+        snprintf(c, sizeof(c), "firmware/KilnFW/App/drivers/control/%s", files[f]);
+        const char *cands[] = {a, b, c};
+        char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+        if (!text) { TEST_CHECK(false, "could not locate the source file to scan"); continue; }
+        char *code = pe_strip_c_comments(text);
+        free(text);
+        if (!code) { TEST_CHECK(false, "strip failed"); continue; }
+        TEST_CHECK(strstr(code, "zones_config_set_") == NULL, "no zones_config_set_* in the bootstrap PI source");
+        TEST_CHECK(strlen(code) > 200, "the scanned source is not empty (a vacuous scan would pass)");
+        free(code);
+    }
 }
 
 static void test_e3i_normal_run_unchanged(void)
@@ -16928,6 +16955,7 @@ static void run_test_e3g(void)
     test_e3g_no_trace_no_breadcrumb();
     test_e3g_reboot_never_resumes();
     test_e3i_parity_with_sfe();
+    test_e3i_no_config_setter_in_source();
     test_e3i_normal_run_unchanged();
     test_e3i_start_refusal_and_nominal_dt();
 }
