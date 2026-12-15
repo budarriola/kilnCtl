@@ -189,6 +189,34 @@ static void case_step_small(const golden_step_t *g)
     TEST_CHECK(s_at.model.settled == g->settled, "golden settled flag");
 }
 
+// A fit on a trace cut off at about 3 tau (the asymptote-extrapolation and 63% crossing paths of pid_autotune.c: a
+// settled trace barely exercises them). Same finish the engine uses on the max-duration backstop.
+#define GOLDEN_TRUNC_TICKS 3180
+#define GOLDEN_TRUNC_K 2478.2307f
+#define GOLDEN_TRUNC_TAU 811.869f
+#define GOLDEN_TRUNC_L 120.928f
+static void case_step_truncated_fit(void)
+{
+    TEST_SECTION("STEP trace cut at ~3 tau: the extrapolated fit is the golden one");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run(0, 0.25f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    for (int i = 0; i < GOLDEN_TRUNC_TICKS && at_tick(i); i++) {}
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_STEPPING, "still stepping at the cut");
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    autotune_finalize_fit();
+    xSemaphoreGive(s_at.lock);
+    printf("  truncated: state=%d K=%.4f tau=%.3f L=%.3f settled=%d\n", (int)s_at.state,
+           (double)s_at.model.k_gain_c_per_duty, (double)s_at.model.tau_s, (double)s_at.model.dead_time_s,
+           (int)s_at.model.settled);
+    TEST_CHECK(s_at.model.valid, "a valid model");
+    TEST_CHECK(!s_at.model.settled, "not settled");
+    TEST_CHECK(fabsf(s_at.model.k_gain_c_per_duty - GOLDEN_TRUNC_K) <= GOLDEN_TOL_REL * GOLDEN_TRUNC_K, "golden K");
+    TEST_CHECK(fabsf(s_at.model.tau_s - GOLDEN_TRUNC_TAU) <= GOLDEN_TOL_REL * GOLDEN_TRUNC_TAU, "golden tau");
+    TEST_CHECK(fabsf(s_at.model.dead_time_s - GOLDEN_TRUNC_L) <= GOLDEN_TOL_REL * GOLDEN_TRUNC_L + 0.05f, "golden L");
+    g_test_stub_tick = 0;
+}
+
 static void case_big_stopped_by_a0a(const char *preset)
 {
     TEST_SECTION("STEP run on a big preset: A0a slow-kiln stop, relays off, nothing to accept");
@@ -208,6 +236,7 @@ static void case_big_stopped_by_a0a(const char *preset)
 int main(void)
 {
     for (size_t i = 0; i < sizeof(GOLDEN_STEP) / sizeof(GOLDEN_STEP[0]); i++) case_step_small(&GOLDEN_STEP[i]);
+    case_step_truncated_fit();
     static const char *const big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_medium",
                                       "big_underpowered_top", "big_load_3x", "big_dead_time_x2"};
     for (size_t i = 0; i < sizeof(big) / sizeof(big[0]); i++) case_big_stopped_by_a0a(big[i]);
