@@ -821,10 +821,10 @@ static void synthetic_gate_checks(void)
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, -3.0, 1.0, 0.0, 2.0, 5.0) == 2, "negative control: an M1 spread WIN voids the instrument (exit 2)");
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "negative control: equal M1 is valid");
     TEST_CHECK(synth_verdict("asym", -3.0, 1.0, -3.0, 1.0, 0.0, 6.0, 5.0) == 0, "a non-control scenario may win");
+    g_syn_guard_seeds = 1;
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "guards: M1 tripping on 1 seed against ORACLE 0 is inside the +1 allowance of the relative rule");
     g_syn_guard_seeds = 2;
-    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "guards: M1 tripping on 2 seeds against ORACLE 0 is inside the +1 allowance of the relative rule");
-    g_syn_guard_seeds = 3;
-    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "guards: M1 tripping on 3 seeds against ORACLE 0 fails");
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "guards: M1 tripping on 2 seeds against ORACLE 0 fails");
     g_syn_guard_seeds = 0;
     g_syn_pp_o = 40.0;
     TEST_CHECK(synth_verdict("asym", 5.0, 1.0, 5.0, 1.0, 0.0, 2.0, 1.0) == 0, "an unusable reference (ORACLE p-p 40 C > 30 C) gives NA, not a verdict");
