@@ -727,11 +727,18 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         bool zone_faulted = pstat->zones[i].faulted;
         /* profile_executor.c: "each active zone runs its own independent
          * PID/guard/relay against one shared setpoint" -- WP6b: plus the
-         * zone's own applied witness trim (own_setpoint_c = shared + trim, the
-         * shared target for a zero trim), so Pico S2 (max of zone setpoints)
+         * zone's own applied witness trim (max of its commanded setpoint and shared + trim;
+         * the shared target for a zero trim), so Pico S2 (max of zone setpoints)
          * sees a trimmed-up zone; an inactive zone has no setpoint,
          * same NaN-for-invalid convention as measured_c above. */
-        z->setpoint_c = zone_active ? pstat->zones[i].own_setpoint_c : NAN;
+        if (zone_active) {
+            /* S2 safe direction: never below shared + trim, even when an approach-capped zone's commanded setpoint is lower. */
+            const float floor_c = pstat->target_c + pstat->zones[i].trim_applied_c;
+            const float own_c = pstat->zones[i].own_setpoint_c;
+            z->setpoint_c = (own_c > floor_c) ? own_c : floor_c;
+        } else {
+            z->setpoint_c = NAN;
+        }
 
         if (measured_valid) {
             z->flags |= KILNLINK_ZONE_FLAG_MEASURED_VALID;

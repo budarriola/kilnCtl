@@ -90,6 +90,7 @@ uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return s_stub_
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_relay_mask() */
 static bool s_stub_zones_active = false; /* WP6b test: report zones active with the own setpoints below */
 static float s_stub_own_sp[3] = {0.0f, 0.0f, 0.0f};
+static float s_stub_trim[3] = {0.0f, 0.0f, 0.0f};
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) {
@@ -99,6 +100,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
             for (int i = 0; i < 3; i++) {
                 out->zones[i].active = true;
                 out->zones[i].own_setpoint_c = s_stub_own_sp[i];
+                out->zones[i].trim_applied_c = s_stub_trim[i];
             }
         }
     }
@@ -660,6 +662,8 @@ static void test_context_zone_setpoint_is_own_wp6b(void)
     s_stub_own_sp[0] = 1200.0f;
     s_stub_own_sp[1] = 1225.0f; /* +25 C trim */
     s_stub_own_sp[2] = 1190.0f; /* -10 C trim */
+    s_stub_trim[1] = 25.0f;
+    s_stub_trim[2] = -10.0f;
     s_stub_broadcast_count = 0;
     safety_build_and_send_context(&link);
     kilnlink_context_t ctx;
@@ -669,7 +673,20 @@ static void test_context_zone_setpoint_is_own_wp6b(void)
     TEST_CHECK(ctx.zones[0].setpoint_c == 1200.0f, "zero-trim zone sends the shared target");
     TEST_CHECK(ctx.zones[1].setpoint_c == 1225.0f, "a +25 C trimmed zone sends its own setpoint (S2 threshold moves by 25)");
     TEST_CHECK(ctx.zones[2].setpoint_c == 1190.0f, "a negative-trim zone sends its own setpoint");
+    /* approach-capped cool: commanded setpoint (effective target + trim) below shared + trim: S2 gets the higher */
+    s_stub_own_sp[2] = 1170.0f; /* capped effective target 1180 - 10 */
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1190.0f, "a commanded setpoint below shared + trim sends shared + trim (S2 safe direction)");
+    /* capped cool where the effective target is ABOVE the shared target: the commanded setpoint wins */
+    s_stub_own_sp[0] = 1250.0f;
+    safety_build_and_send_context(&link);
+    memset(&ctx, 0, sizeof(ctx));
+    (void)kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx);
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1250.0f, "a capped zone whose effective target is above the shared target sends its commanded setpoint");
     s_stub_zones_active = false;
+    s_stub_trim[1] = s_stub_trim[2] = 0.0f;
 }
 
 static void test_context_zone_blocks_a4_b4(void)

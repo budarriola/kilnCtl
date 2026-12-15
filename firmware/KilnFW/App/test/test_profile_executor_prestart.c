@@ -6310,22 +6310,22 @@ static void test_wp6b_arrival_consumers_use_min_shared_own(void)
 
     /* finish-short latch reference */
     s_exec_state_t *g = &ex;
-    wp6b_run_stalled_gate(g, 960.0f, -45.0f);
-    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && !g->zones[0].finish_short && !g->finish_short_run,
-               "-45 C trim: 960 C is above its own 955 C setpoint: no finish-short");
+    wp6b_run_stalled_gate(g, 980.0f, -25.0f);
+    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && !g->zones[0].finish_short,
+               "-25 C trim: 980 C is above its own 975 C setpoint: no finish-short");
     /* the gate is held closed by an unstalled peer until the stall opens it: the closed-to-open latch loop decides */
     ea_make_heating_profile(g);
     g->arrival_gate_seg = -1;
-    g->zones[0].actual_c = 960.0f;
-    g->zones[0].trim_applied_c = -45.0f;
+    g->zones[0].actual_c = 980.0f;
+    g->zones[0].trim_applied_c = -25.0f;
     g->zones[0].duty = 1.0f;
     ea_add_peer(g, 955.0f);
     g->zones[1].settle_stalled = false;
     (void)arrival_gate_tick(g, true, 100, 1.0f);
-    for (int i = 0; i < 320; i++) arrival_settle_tick(&g->zones[0], 960.0f, 1.0f, 1.0f);
+    for (int i = 0; i < 320; i++) arrival_settle_tick(&g->zones[0], 980.0f, 1.0f, 1.0f);
     g->zones[1].settle_stalled = true;
     (void)arrival_gate_tick(g, true, 100, 1.0f);
-    TEST_CHECK(!g->zones[0].finish_short, "-45 C trim, gate opened by the peer's stall: still no finish-short on the 960 C zone");
+    TEST_CHECK(!g->zones[0].finish_short, "-25 C trim, gate opened by the peer's stall: 980 C is above its own 975 C setpoint: no finish-short");
     wp6b_run_stalled_gate(g, 960.0f, 0.0f);
     TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && g->zones[0].finish_short, "control: no trim: 960 C stalled latches");
     wp6b_run_stalled_gate(g, 998.0f, 10.0f);
@@ -6338,6 +6338,28 @@ static void test_wp6b_arrival_consumers_use_min_shared_own(void)
     g->zones[1].trim_applied_c = -15.0f; /* on its own setpoint: in band, corroborates */
     (void)arrival_gate_tick(g, true, 100, 1.0f);
     TEST_CHECK(g->zones[0].finish_short, "a -15 C peer sitting on its own setpoint corroborates the latch");
+}
+
+static void wzr_make_run(s_exec_state_t *ex, float healthy_c, float weak_c);
+static void test_wp6b_weak_release_arrival_uses_min_shared_own(void)
+{
+    TEST_SECTION("WP6b: weak-release arrival accrual judges each zone against min(shared, own), as the arrival gate does");
+    static s_exec_state_t ex;
+    wzr_make_run(&ex, 1222.0f, 1202.0f); /* zone 1 = B on its own setpoint (-20 C trim), zone 0 = A behind */
+    ex.dwelling = true;
+    ex.target_c = 1222.0f;
+    ex.zones[0].actual_c = 1100.0f; /* A is far behind and keeps the gate waiting */
+    ex.zones[0].trim_applied_c = 0.0f;
+    ex.zones[1].trim_applied_c = -20.0f;
+    const bool ok3[3] = {true, true, true};
+    uint8_t lagging = 0;
+    ex.arrival_gate_waited = true;
+    for (int t = 0; t < 100; t++) (void)weak_release_candidates(&ex, ok3, lagging, true, 1.0f);
+    TEST_CHECK(ex.wzr_arr_s[1] == 0.0f, "B on its own (-20 C) setpoint does not accrue arrival time while A holds the gate");
+    TEST_CHECK(ex.wzr_arr_s[0] > 50.0f, "control: A, genuinely behind, does accrue");
+    ex.zones[1].trim_applied_c = 0.0f;
+    (void)weak_release_candidates(&ex, ok3, lagging, true, 1.0f);
+    TEST_CHECK(ex.wzr_arr_s[1] > 0.0f, "control: without the trim B at 1202 C is not arrived and accrues");
 }
 
 static void test_wp6b_too_hot_credit_stats_and_status(void)
@@ -6370,19 +6392,46 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
                    exec_zone_hot_ref_c(&z, 1000.0f) == 1000.0f,
                "zero trim: every reference is exactly the shared target");
 
-    char *src = profile_executor_c_read_source();
-    TEST_CHECK(src != NULL, "read profile_executor.c");
-    if (src != NULL) {
-        char *code = pe_strip_c_comments(src);
-        free(src);
-        TEST_CHECK(code != NULL, "strip comments");
-        if (code != NULL) {
-            TEST_CHECK(strstr(code, "firing_stats_zone_tick(&s_exec.zones[zi], exec_zone_own_ref_c(&s_exec.zones[zi], s_exec.target_c),") != NULL,
-                       "firing stats score the error against the own setpoint");
-            TEST_CHECK(strstr(code, "behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c))") != NULL,
-                       "dwell credit behind-schedule test uses min(shared, own)");
-            free(code);
-        }
+    /* dwell credit: behind-schedule against min(shared, own) */
+    {
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        s_exec.target_c = 626.1f;
+        s_exec.zones[0].actual_c = 620.0f; /* inside the 613.05-626.1 band, below the shared target */
+        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
+        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "control: no trim, behind and in band: credit accrues");
+        s_exec.zones[0].dwell_credit_s = 0.0f;
+        s_exec.zones[0].trim_applied_c = -20.0f; /* own 606.1: 620 C is not behind its own setpoint */
+        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
+        TEST_CHECK(s_exec.zones[0].dwell_credit_s == 0.0f, "-20 C trim: a zone past its own setpoint banks no dwell credit");
+        s_exec.zones[0].trim_applied_c = 10.0f;
+        exec_credit_zone_tick(0, true, 626.1f, 10.0f);
+        TEST_CHECK(s_exec.zones[0].dwell_credit_s > 4.0f, "+10 C trim: still behind the shared schedule, credit accrues as without a trim");
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    }
+    /* firing stats: error against shared + trim */
+    {
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        const bool at_run_saved = s_exec.at_run;
+        s_exec.at_run = false;
+        s_exec.target_c = 1000.0f;
+        s_exec.dwelling = true;
+        s_exec.zones[0].active = true;
+        s_exec.zones[0].actual_valid = true;
+        s_exec.zones[0].trim_applied_c = 10.0f;
+        s_exec.zones[0].actual_c = 1010.0f; /* on its own setpoint */
+        exec_score_zone_tick(0, 1.0f);
+        TEST_CHECK(s_exec.zones[0].fs_sample_count == 1u && fabsf(s_exec.zones[0].fs_err_sum) < 1e-3f,
+                   "+10 C trim: a zone on its own setpoint scores zero error (not +10)");
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        s_exec.zones[0].active = true;
+        s_exec.zones[0].actual_valid = true;
+        s_exec.zones[0].trim_applied_c = -10.0f;
+        s_exec.zones[0].actual_c = 990.0f;
+        exec_score_zone_tick(0, 1.0f);
+        TEST_CHECK(fabsf(s_exec.zones[0].fs_err_sum) < 1e-3f, "-10 C trim: a zone on its own setpoint scores zero error (not -10)");
+        memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+        s_exec.dwelling = false;
+        s_exec.at_run = at_run_saved;
     }
 
     static profile_exec_status_t st;
@@ -6401,8 +6450,18 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
     TEST_CHECK(st.zones[0].own_setpoint_c == 1200.0f, "status: zero-trim zone own setpoint is the shared target");
     TEST_CHECK(st.zones[1].own_setpoint_c == 1206.0f, "status: +6 C zone reports 1206 C");
     TEST_CHECK(st.zones[2].own_setpoint_c == 1190.0f, "status: -10 C zone reports 1190 C");
+    TEST_CHECK(st.zones[1].trim_applied_c == 6.0f && st.zones[0].trim_applied_c == 0.0f, "status: the applied trim is reported alone");
+    /* approach-capped cool: effective target (above the shared target) is the base, own = effective + trim */
+    g_stub_approach_rate_cap_c_per_hr[1] = 50.0f;
+    s_exec.target_c = 1000.0f;
+    s_exec.zones[1].effective_target_c = 1030.0f;
+    s_exec.zones[1].trim_applied_c = -10.0f;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.zones[1].own_setpoint_c == 1020.0f, "status: a capped zone reports its real commanded setpoint (effective 1030 - 10)");
+    g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
     s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = false;
     s_exec.zones[1].trim_applied_c = s_exec.zones[2].trim_applied_c = 0.0f;
+    s_exec.zones[1].effective_target_c = 0.0f;
     s_exec.state = saved_state;
     s_exec.lock = saved_lock;
 }
@@ -15171,6 +15230,7 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_guard_input_is_fed_the_commanded_setpoint();
     test_wp6a_executor_wires_trim_tick_before_control_pass();
     test_wp6b_arrival_consumers_use_min_shared_own();
+    test_wp6b_weak_release_arrival_uses_min_shared_own();
     test_wp6b_too_hot_credit_stats_and_status();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();

@@ -629,7 +629,8 @@ void profile_executor_get_status(profile_exec_status_t *out)
             zo->pid_ff = z->last_pid_terms.ff;
             zo->duty_breakdown = z->duty_breakdown; /* ROADMAP.md M15 B4, whole-struct copy */
             zo->cooling_limited = z->cooling_limited;
-            zo->own_setpoint_c = exec_zone_own_ref_c(z, s_exec.target_c);
+            zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);
+            zo->trim_applied_c = z->trim_applied_c;
             zo->heat_blocked = z->heat_blocked;
             zo->heat_blocked_sources = z->heat_blocked_sources;
             zo->relay_starved_s = z->relay_starved_s;

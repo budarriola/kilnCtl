@@ -426,6 +426,16 @@ static bool exec_fuzzy_harvest_freeze(uint8_t zi)
     return s_exec.at_run || (s_exec.dwelling && adaptive_tune_get_enabled(zi));
 }
 
+/* Dwell-credit accrual for one zone. WP6b: "behind schedule" is measured against min(shared, own) (a positive trim never makes a zone
+ * look more behind; a negative-trim zone sitting on its own setpoint is not behind). seg_target_c, not s_exec.target_c: the segment's own
+ * final target, not the still-interpolating commanded value -- see ramp_assist_dwell_credit_tick()'s doc comment
+ * (profile_executor_internal.h). Called with s_exec.lock held, zone active, not faulted, not monitor-only. */
+static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg_target_c, float dt_s)
+{
+    bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c));
+    ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
+}
+
 /* Per-zone run scoring: firing-stats accumulation and the adaptive_tune dwell harvest. E3g (Q16): an executor
  * autotune run is neither scored nor harvested. Called with s_exec.lock held, zone active and not monitor-only. */
 static void exec_score_zone_tick(uint8_t zi, float dt_s)
@@ -1488,13 +1498,7 @@ void executor_task_entry(void *arg)
                  * ramp_assist.c). Credit's own gate is "behind schedule at
                  * all", against the moving s_exec.target_c. */
                 if (s_exec.zones[zi].monitor_only) continue;
-                bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c)); /* WP6b: min(shared, own) */
-                /* seg->target_c, not s_exec.target_c: the segment's own
-                 * final target, not the still-interpolating commanded
-                 * value -- see ramp_assist_dwell_credit_tick()'s doc
-                 * comment (profile_executor_internal.h). */
-                ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now,
-                                              seg->target_c, dt_s);
+                exec_credit_zone_tick(zi, credit_ramping_now, seg->target_c, dt_s); /* seg->target_c, not s_exec.target_c: see the helper */
             }
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, ramp_assist_on, stretch_ramping_now,
                                      s_exec.ramp_lock_held, dt_s);

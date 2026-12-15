@@ -815,7 +815,7 @@ uint8_t weak_release_candidates(s_exec_state_t *ex, const bool *sensor_ok, uint8
             driving |= (uint8_t)(1u << zi);
             if (ex->dwelling && stretch_on) {
                 const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
-                arr_hold = !arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled);
+                arr_hold = !arrival_zone_ok(z->actual_c, exec_zone_arrival_ref_c(z, target_c), band_c, z->settle_stalled); /* WP6b: as the gate */
             }
             if (arr_hold && ex->arrival_gate_waited) { /* counts only while the gate really waits (previous tick's result) */
                 ex->wzr_arr_s[zi] += dt_s;
