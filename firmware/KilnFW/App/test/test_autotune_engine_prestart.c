@@ -9448,6 +9448,17 @@ static void test_e3l_climb_and_dwell(void)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && st.az_dwell_s >= 5400u,
                "the 16 h cap in the dwell past the minimum: DONE with the flagged dwell result");
 
+    /* a dwell that never settles (a slow second mode, tau 6 h): the 4 h maximum ends it flagged not soaked, with the result of what was measured */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 1700 && k_running(); i++) {
+        const float u = 0.45f + 0.20f * expf(-(float)(i > 60 ? i - 60 : 0) * 10.0f / 21600.0f);
+        k_feed(2, true, 1105.0f, u, u);
+    }
+    autotune_engine_get_status(&st);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) != 0 && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
+                   st.az_dwell_s >= 14400u - 10u,
+               "a dwell that never settles runs to the 4 h maximum and ends DONE, flagged NOT_SOAKED, with its fitted K_i and w_i");
     /* aux option: a change of the aux claim mask restarts the dwell window, flagged */
     l_climb_run(err, sizeof(err));
     k_feed(2, true, 1105.0f, 0.55f, 0.55f);
