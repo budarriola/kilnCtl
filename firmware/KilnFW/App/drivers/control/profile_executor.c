@@ -1036,7 +1036,6 @@ void executor_task_entry(void *arg)
          * to also hold the whole firing hostage over. -------------------- */
         bool lock_ok = true;
         uint8_t lagging = 0;
-        float stretch_cap_c = INFINITY; /* min(actual+band) over lagging zones with a valid reading */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             if (!s_exec.zones[zi].active || s_exec.zones[zi].faulted) continue;
             /* docs/ON_OFF_ZONE.md sec 1: an on/off zone has no actual_c
@@ -1071,14 +1070,18 @@ void executor_task_entry(void *arg)
             if (!sensor_ok[zi] || (s_exec.target_c - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
-                if (sensor_ok[zi]) {
-                    float cap_zi = ramp_assist_stretch_gap_cap_c(s_exec.zones[zi].actual_c, s_exec.zones[zi].guard_cfg.drift_hysteresis_c, EXEC_RAMP_LOCK_BAND_C(zi));
-                    if (cap_zi < stretch_cap_c) stretch_cap_c = cap_zi;
-                }
             }
         }
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
+        /* Stretch gap cap (owner 2026-12-14): min over lagging zones with a valid reading of actual + guard 4's limit - 2 C. */
+        float stretch_cap_c = INFINITY;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if ((lagging & (1u << zi)) == 0 || !sensor_ok[zi]) continue;
+            float cap_zi = ramp_assist_stretch_gap_cap_c(s_exec.zones[zi].actual_c, s_exec.zones[zi].guard_cfg.drift_hysteresis_c,
+                                                         EXEC_RAMP_LOCK_BAND_C(zi));
+            if (cap_zi < stretch_cap_c) stretch_cap_c = cap_zi;
+        }
 
         /* Read once per tick, reused below by both the segment-stepping
          * stretch decision and the ramp-assist accounting block further

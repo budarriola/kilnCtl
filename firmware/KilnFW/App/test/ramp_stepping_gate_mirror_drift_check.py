@@ -186,6 +186,10 @@ def normalize_mirror(func_body: str) -> list:
         elif line == "}" and lines and lines[-1] == "GATE_NOT_OK {":
             lines.pop()
             continue
+        elif line == "} else {":
+            line = "else {"  # production's normalizer drops the "}" chunk and keeps "else {"
+        elif line == "}":
+            continue  # production's normalizer drops lone close-braces too
         line = MIRROR_CALL_FOLD[0].sub(MIRROR_CALL_FOLD[1], line)
         for pattern, repl in FOLDS:
             line = pattern.sub(repl, line)
@@ -200,10 +204,13 @@ def normalize_mirror(func_body: str) -> list:
     # assignment computes -- folded away by stripping the leading `float `
     # off the `new_target =` assignment.
     for i, line in enumerate(lines):
+        if line == "float new_target;":
+            lines[i] = None  # production declares it outside the fragment (new_target is also set by the step-segment arm)
+            continue
         if line.startswith("float new_target = "):
             lines[i] = line[len("float "):]
             break
-    return lines
+    return [x for x in lines if x is not None]
 
 
 ACCUM_RE = re.compile(

@@ -137,6 +137,20 @@ Why "before" differs from A0: the guard-2 rewrite landed on dev between the two 
 - **size_6h_3z (ORACLE and +1%K at 667 s, guard 2, before the rewrite 20 of 20):** model-dependent, UNRESOLVED. It rests on the pure-delay sensor model (58 C reading against a 35 C setpoint at 420 s after a duty-0.83 feedforward kick, then falling 1.16 C/min with heat commanded). With the guard-2 rewrite that first trip is gone and the same ORACLE firings now trip guard 1 in the checkpoint hold H1 (7 of 20 at 300 C/h, 15 of 20 at 100 C/h; M1 0 / 1): the exact-gain PI undershoots to 586 C on the 600 C hold and recovers at 0.36 C/min (5.4 C in 15 min at 14.6 ks, need 7.5). With the 4-pole sensor lag (E) ORACLE trips 0 of 20, but that sensor model is itself unvalidated (bench fixture gone), so neither the old nor the new trip can be called real or artefact.
 - **big_uncoupled and the other 300 C/h presets under assist, guard 4:** real, see below.
 
+### Stretch cap landed (2026-12-14, owner "cap the stretch")
+
+Firmware fix for the finding below: the stretch advances at `min(stretch rate, commanded rate)` and, heating only, holds the target at `min over lagging zones (actual + guard 4 lock-widened limit - 2 C)` (28 C by default), never below the current target. A cap at the lock band itself would freeze the stretch (a lagging zone is by definition already more than the band below the target), so the limit is guard 4's. `lag_held_s` gap counting was left alone. RA=1, 300 C/h, 26 presets x 20 seeds, seeds tripped per arm (g1 / g2 / g3 / g4), mean ramp RMS, mean reach:
+
+| arm | before | after |
+|---|---|---|
+| ORACLE | 339 (0/1/0/338), 19.77, 1.000 | 21 (20/1/0/0), 14.86, 0.979 |
+| ORACLE+1%K | 311 (0/0/0/311), 18.65, 1.000 | 20 (20/0/0/0), 14.77, 0.979 |
+| M1 | 332 (0/0/2/330), 18.95, 0.998 | 27 (21/4/2/0), 14.89, 0.979 |
+| ORACLE-B | 331 (0/2/2/327), 18.86, 1.000 | 27 (20/5/2/0), 14.93, 0.981 |
+| BOOT | 441 (37/1/64/339), 27.63, 0.810 | 260 (195/1/64/0), 17.87, 0.710 |
+
+Guard 4 no longer trips (0 of 520 in every arm). The remaining guard-1 trips are `hold_1p10_6h` (20 of 20, under-powered kiln, below). Verdict 25 pass / 0 fail / 1 invalid (was 9 / 0 / 17). The canary pin is now `== 0` DRIFT with an advance assertion (setpoint advanced 2378 C over 37727 stretch s in the 20-seed canary, worst stretch-tick gap 28.0 C), so a freeze cannot pass.
+
 ### Finding for the owner (real firmware behaviour, not an artefact of the model code)
 
 With ramp_assist on (the default) a kiln that cannot follow the commanded rate trips DRIFT (guard 4) in the sim: healthy, exactly-tuned ORACLE on `big_uncoupled` at the plan's 300 C/h (duty 1.0 above 750 C), 20 of 20 seeds, about 600 s after the lag passes 30 C. Mechanism, from the real functions: `ramp_assist_zone_lag_tick_ex` adds to `lag_held_s` only on lagging ticks (a gap under 30 s freezes it instead of counting), so `(actual - lag_start) / lag_held_s` overestimates the achieved rate while the lock flickers (trace: held 54 s of 131 s elapsed, rate 0.204 C/s against 0.084 true); the stretch is not clamped to the commanded rate (0.098 C/s against 0.083 commanded); the rate is an average since lag onset and the climb rate of a power-limited kiln falls, so the setpoint outruns the zone; the lag grows past 25 + 5 C. Freeze-only never trips. Options (owner decisions): clamp the stretch to the commanded rate and count gap time in `lag_held_s`, or widen guard 4 while stretched. This is a separate firmware package; the canary pins the gap.
