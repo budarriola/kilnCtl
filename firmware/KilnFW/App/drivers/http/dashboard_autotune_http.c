@@ -228,7 +228,12 @@ static __attribute__((noinline)) esp_err_t autotune_send_run_failure(httpd_req_t
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
 }
 
-esp_err_t autotune_start_post_handler(httpd_req_t *req)
+/* Mode + readiness prologue of autotune_start_post_handler(), noinline so its
+ * recovery_err[]/facts/mode_snap frame is released before the handler descends
+ * into autotune_engine_run*() (check_httpd_task_stack_budget: the handler path
+ * was 4704 B vs the 4608 B ceiling). Returns true when it sent a refusal;
+ * *ret then holds the send result. */
+static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *req, esp_err_t *ret)
 {
     /* system_mode_gate (slice 2): same explicit recovery-mode enforcement as
      * profile_exec_start_post_handler() (dashboard_exec_http.c) -- see that
@@ -247,7 +252,8 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
     mode_snap.danger_mode_active = danger_mode_blocks_start(); /* LCD review R1/R3 */
     if (system_mode_gate_check(SYS_ACTION_START_AUTOTUNE, &mode_snap, recovery_err, sizeof(recovery_err))) {
         ESP_LOGW(DASH_TAG, "autotune/start refused by the system mode gate (recovery mode or danger mode)");
-        return autotune_send_gate_refusal(req, READINESS_GATE_KEY_RECOVERY_MODE, recovery_err);
+        *ret = autotune_send_gate_refusal(req, READINESS_GATE_KEY_RECOVERY_MODE, recovery_err);
+        return true;
     }
 
     /* THE READINESS INTERLOCK (readiness_gate.h), extended to autotune the
@@ -288,7 +294,17 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
          * the same reason as there: readiness_gate_evaluate()'s messages are
          * compile-time constants proven free of '"'/'\\'
          * (test_readiness_gate.c's test_messages_are_json_safe()). */
-        return autotune_send_gate_refusal(req, item_key, recovery_err);
+        *ret = autotune_send_gate_refusal(req, item_key, recovery_err);
+        return true;
+    }
+    return false;
+}
+
+esp_err_t autotune_start_post_handler(httpd_req_t *req)
+{
+    esp_err_t gate_ret = ESP_OK;
+    if (autotune_start_gate_refused(req, &gate_ret)) {
+        return gate_ret;
     }
 
     /* Raised from 64 when the relay method arrived: its form carries
