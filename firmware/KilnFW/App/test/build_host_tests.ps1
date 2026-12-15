@@ -1983,6 +1983,24 @@ try {
 
     Invoke-HostTestExe -Name "sim_autotune_ab" -ExePath $exeAb -BuildCmd $cmdAb
 
+    # ---- sim_autotune_engine.c: its own separate executable ---------------
+    # AUTOTUNE_ALL_ZONES_PLAN.md E2 (sec 7.5): the engine-in-the-loop harness. #includes the five
+    # autotune_engine*.c files plus autotune_engine_host_stubs.h (shared with test_autotune_engine_prestart.c)
+    # and drives them against the S1 sim_kiln plant at 1 s ticks. Same link set as the prestart executable
+    # (real thermal_guard/heater_output/pid_autotune/...) minus unit_pref_fake.c plus nothing else.
+    $exeAe2 = Join-Path $outDir "kilnctl_host_tests_sim_autotune_engine.exe"
+    $ae2ObjDir = Join-Path $outDir "ae2"
+    New-Item -ItemType Directory -Force -Path $ae2ObjDir | Out-Null
+    $cmdAe2 = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$ae2ObjDir\\`" /Fe:`"$exeAe2`" `"$(Join-Path $testDir 'sim_autotune_engine.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_autotune_engine" -ExePath $exeAe2 -BuildCmd $cmdAe2
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -3839,7 +3857,8 @@ try {
     # 110 -> 111: sim_firing_eval (AUTOTUNE_ALL_ZONES S3)
     # 111 -> 112: sim_autotune_ab (AUTOTUNE_ALL_ZONES S4)
     # 112 -> 113: sim_witness (WITNESS_CONE_PLAN WP3)
-    $totalExpected = 113
+    # 113 -> 114: sim_autotune_engine (AUTOTUNE_ALL_ZONES E2)
+    $totalExpected = 114
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
