@@ -1785,7 +1785,7 @@ void run_test_thermal_guard(void)
      * Two-tick construction as the boundary test: 300 s window, exact-in-float numbers. */
     {
         const float duty[]  = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f};
-        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, NAN, 3.0f}; /* NaN rate: no relief (trips via guard 6/1) */
+        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, 0.5f, 3.0f}; /* NaN duty/rate never arm or relieve: not reachable as a trip in one tick */
         const bool  trips[] = {false, false, true,  true,  true, true, false};
         for (int k = 0; k < 7; k++) {
             thermal_guard_state_t s;
@@ -1801,8 +1801,8 @@ void run_test_thermal_guard(void)
             in.measurement_c = 20.0f + rise[k];
             bool tripped = thermal_guard_tick(&s, &cfg, &in);
             TEST_CHECK(tripped == trips[k], "G1 relief: duty>=0.95 AND climb>=0.2 C/min suppresses the trip; "
-                                            "duty 0.94, climb 0.19, dead element, NaN rate all trip");
-            TEST_CHECK(!tripped || k == 5 || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
+                                            "duty 0.94, climb 0.19, dead element, 0.1 C/min all trip");
+            TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
         }
     }
 }
