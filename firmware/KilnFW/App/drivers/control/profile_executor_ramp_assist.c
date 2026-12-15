@@ -384,6 +384,28 @@ float ramp_assist_dwell_credit_total_spend_s(const s_exec_state_t *ex, float ent
     return total_s;
 }
 
+/* WP6b (plan 4.8): the reference an arrival-type check uses for one zone: min(shared, own) = shared + min(trim, 0). A
+ * positive trim never raises it (a trimmed-up zone must not delay arrival, dwell start or finish); a negative trim lowers it
+ * to the zone's own setpoint. Zero trim: exactly `shared`. */
+float exec_zone_arrival_ref_c(const zone_runtime_t *z, float shared_c)
+{
+    return (z->trim_applied_c < 0.0f) ? (shared_c + z->trim_applied_c) : shared_c;
+}
+
+/* WP6b: the reference a too-hot (above band) check uses: max(shared, own) = shared + max(trim, 0). A positive trim raises it (a
+ * zone held at its own higher setpoint is not too hot); a negative trim never lowers it (it must not restart the dwell timer or
+ * make a zone look above band when it is not). Zero trim: exactly `shared`. */
+float exec_zone_hot_ref_c(const zone_runtime_t *z, float shared_c)
+{
+    return (z->trim_applied_c > 0.0f) ? (shared_c + z->trim_applied_c) : shared_c;
+}
+
+/* WP6b: the zone's own setpoint for an error or too-hot comparison: shared + trim. Zero trim: exactly `shared`. */
+float exec_zone_own_ref_c(const zone_runtime_t *z, float shared_c)
+{
+    return shared_c + z->trim_applied_c;
+}
+
 bool ramp_assist_dwell_target_reached(const s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -391,7 +413,7 @@ bool ramp_assist_dwell_target_reached(const s_exec_state_t *ex)
         if (!z->active || z->faulted || z->monitor_only) {
             continue; /* a monitor-only zone cannot reach the heated target */
         }
-        if (!z->actual_valid || z->actual_c < ex->target_c) {
+        if (!z->actual_valid || z->actual_c < exec_zone_arrival_ref_c(z, ex->target_c)) {
             return false; /* Bound 2: not every active zone is there yet */
         }
     }
@@ -412,7 +434,7 @@ bool ramp_assist_zones_above_band(const s_exec_state_t *ex)
         }
         /* An invalid reading says nothing about direction; the ramp lock
          * already holds the schedule for it. */
-        if (z->actual_valid && (z->actual_c - ex->target_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+        if (z->actual_valid && (z->actual_c - exec_zone_hot_ref_c(z, ex->target_c)) > EXEC_RAMP_LOCK_BAND_C(zi)) {
             return true;
         }
     }
@@ -469,7 +491,7 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
         if (!profile_executor_zone_drives_run(pi)) continue;
         if (fabsf(p->actual_c - self->actual_c) > EXEC_FINISH_SHORT_PEER_C) continue;
         float band_c = (p->guard_cfg.progress_band_c > 0.0f) ? p->guard_cfg.progress_band_c : 3.0f;
-        if (arrival_zone_ok(p->actual_c, target_c, band_c, p->settle_stalled)) return true;
+        if (arrival_zone_ok(p->actual_c, exec_zone_arrival_ref_c(p, target_c), band_c, p->settle_stalled)) return true; /* WP6b: target_c is the shared value; each peer against its own min(shared, own) */
     }
     return false;
 }
@@ -623,13 +645,14 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             ex->zones[zi].finish_short_used = false;
         }
     }
-    float target_c = ex->profile.segments[ex->segment_index].target_c;
+    const float seg_target_c = ex->profile.segments[ex->segment_index].target_c;
     bool all_ok = true;
     float shortfall_c = 0.0f;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
         if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
         float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+        const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
         if (!arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled) && !weak_release_zone_released(ex, zi)) {
             all_ok = false;
         }
@@ -656,8 +679,9 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             z->finish_short_used = true;
             if (!all_ok || !z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
             float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+            const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
             if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c &&
-                z->duty >= EXEC_FINISH_SHORT_DUTY_MIN && arrival_finish_short_corroborated(ex, zi, target_c)) {
+                z->duty >= EXEC_FINISH_SHORT_DUTY_MIN && arrival_finish_short_corroborated(ex, zi, seg_target_c)) {
                 z->finish_short = true;
                 z->finish_short_seg = ex->segment_index;
                 z->finish_short_c = z->actual_c;
@@ -673,8 +697,9 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         if (!weak_release_zone_released(ex, zi) || z->finish_short_used || z->finish_short) continue;
         if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
         const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+        const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
         if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c && z->duty >= EXEC_FINISH_SHORT_DUTY_MIN &&
-            arrival_finish_short_corroborated(ex, zi, target_c)) {
+            arrival_finish_short_corroborated(ex, zi, seg_target_c)) {
             z->finish_short = true;
             z->finish_short_used = true;
             z->finish_short_seg = ex->segment_index;

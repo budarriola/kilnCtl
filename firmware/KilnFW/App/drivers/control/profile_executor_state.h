@@ -276,6 +276,9 @@ typedef struct {
      * meaningful when control_mode == ZONE_CONTROL_MODE_PID; always false
      * for BANGBANG (no continuous u=0 to observe the same way) and OFF. */
     bool     cooling_limited;
+    /* WP6b: this zone's own setpoint = shared target + applied witness trim (equal to the shared target for a zero trim).
+     * Valid while the profile is not IDLE and the zone is active; the Pico link sends it as the zone's setpoint_c. */
+    float    own_setpoint_c;
 
     /* PID_EXPANSION_PLAN.md Phase 7a: this run's tracking-quality figures so
      * far -- live and still accumulating while state == RUNNING/PAUSED,

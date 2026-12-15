@@ -6,8 +6,7 @@ Every read of the shared `s_exec.target_c` / `ex->target_c` / `snap->target_c` i
 Classes:
 - **shared on purpose**: the shared schedule value is correct and stays (no trim applies).
 - **via resolver (WP6a)**: reads `zone_commanded_setpoint_c(z, zi)` (own setpoint = shared or capped value + `trim_applied_c`); done.
-- **WP6b**: must move to the own setpoint (or to `min(shared target, own setpoint)`); NOT done in WP6a. Until WP6b, trims
-  are only creatable by later work packages, and every zero-trim firing is bit-identical.
+- **WP6b**: moved to min / max / own by WP6b (section below).
 
 ## Resolver and control (WP6a, done)
 
@@ -38,20 +37,23 @@ Classes:
 | `profile_executor_ramp_assist.c:543-565, 596-660` arrival-gate plan/lower bound | use `seg->target_c` / the profile, not `s_exec.target_c` (the arrival gate itself is WP6b below) |
 | `profile_executor_run.c`, `profile_executor_start.c`, `profile_feasibility.c` `seg->target_c` | profile/segment values, plan time |
 
-## WP6b (not done here)
+## WP6b (done)
 
-| Site | Plan item (4.8) |
+Reference helpers (`profile_executor_ramp_assist.c`, declared in `profile_executor_internal.h`): `exec_zone_arrival_ref_c` =
+min(shared, own) = shared + min(trim, 0); `exec_zone_hot_ref_c` = max(shared, own) = shared + max(trim, 0);
+`exec_zone_own_ref_c` = shared + trim. All equal the shared value exactly for a zero trim.
+
+| Site | Now uses |
 |---|---|
-| `profile_executor_ramp_assist.c:394` `ramp_assist_dwell_target_reached()` | arrival / `target_reached`: min(shared target, own setpoint) per zone |
-| `profile_executor_ramp_assist.c:415` `ramp_assist_zones_above_band()` (too-hot dwell restart) | each zone against its own setpoint |
-| `profile_executor_ramp_assist.c:596-660` `arrival_gate_tick()` (`target_c = segment target`, finish-short latch `z->actual_c < target_c - band_c`) | arrival gate and finish-short reference: min(shared target, own setpoint) |
-| `profile_executor.c:433` `firing_stats_zone_tick(..., s_exec.target_c, ...)` | firing-stats error |
-| adaptive-tune error (`adaptive_tune.c` consumers fed the shared target) | adaptive-tune error |
-| `profile_executor_firing_stats.c:1037` `b->snap.target_c` and `run_state.c:389/473` | status/snapshot target (zone card "1228 C (+6)") |
-| `profile_executor_status.c:534` `out->target_c`, `:664` lag direction | status setpoint; per-zone own setpoint is a new field |
-| `dashboard_exec_http.c:281,481`, `telemetry_format.c:53,67` (`st->target_c`, telemetry error `actual - target`) | status JSON and telemetry error: own setpoint beside the shared |
-| `bridge/uart_bridge_ext_control.c:405` | PC link target (shared stays) |
-| `safety/safety_link_frames.c:733` `z->setpoint_c = pstat->target_c` | Pico link: each zone record carries its own setpoint (sec 8); Pico S2 host test |
+| `ramp_assist_dwell_target_reached()` | min(shared, own): a +trim never delays dwell start; a -trim zone at its own setpoint counts as arrived |
+| `ramp_assist_zones_above_band()` (too-hot restart) | max(shared, own): a +trim zone held at its own setpoint is not too hot; a -trim never makes a zone look above band (the plan row says "own"; this applies the lock principle to both signs) |
+| `arrival_gate_tick()` wait, shortfall, both finish-short latch sites | min(shared, own) of the segment target; `arrival_finish_short_corroborated()` judges each peer against its own min(shared, own) |
+| `behind_schedule_now` (dwell credit) | min(shared, own): a -trim zone sitting at its own setpoint is not "behind schedule" |
+| `firing_stats_zone_tick()` error | shared + trim (error against what the zone is commanded) |
+| adaptive tune | no shared-target consumer exists (`adaptive_tune_zone_tick()` takes no target) |
+| status `profile_exec_zone_status_t.own_setpoint_c` (new) | shared + trim; the Pico link reads it |
+| `safety_link_frames.c` zone `setpoint_c` | `own_setpoint_c`; same field and meaning: no kilnlink bump, no Pico firmware change |
+| `dashboard_exec_http.c`, `telemetry_format.c`, `run_state.c`, firing-stats snapshot target, status lag direction | NOT done: JSON / zone-card display is WP7 (JSON) and WP9 (UI); `own_setpoint_c` is in the status struct for them |
 
-Until WP6b lands the Pico still receives the shared target for every zone, so a positive trim above the Pico's S2
-margin is not yet visible to it; no trim can be created before WP6b's sibling packages, so there is no live exposure.
+Pico S2 already takes the max of the zone setpoints (`context_reduce_zones()`); `test_snapshots.c` pins unequal setpoints
+(a +25 C trim moves the threshold input by exactly 25 C).

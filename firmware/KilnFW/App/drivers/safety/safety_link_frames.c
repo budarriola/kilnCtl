@@ -726,11 +726,12 @@ void safety_build_and_send_context(SafetyLinkClass *link)
         bool zone_relay_on = (relay_now_mask & zone_rmask) != 0u;
         bool zone_faulted = pstat->zones[i].faulted;
         /* profile_executor.c: "each active zone runs its own independent
-         * PID/guard/relay against one shared setpoint" -- there is no
-         * per-zone setpoint to report, so every currently-active zone
-         * reports the one shared target; an inactive zone has no setpoint,
+         * PID/guard/relay against one shared setpoint" -- WP6b: plus the
+         * zone's own applied witness trim (own_setpoint_c = shared + trim, the
+         * shared target for a zero trim), so Pico S2 (max of zone setpoints)
+         * sees a trimmed-up zone; an inactive zone has no setpoint,
          * same NaN-for-invalid convention as measured_c above. */
-        z->setpoint_c = zone_active ? pstat->target_c : NAN;
+        z->setpoint_c = zone_active ? pstat->zones[i].own_setpoint_c : NAN;
 
         if (measured_valid) {
             z->flags |= KILNLINK_ZONE_FLAG_MEASURED_VALID;

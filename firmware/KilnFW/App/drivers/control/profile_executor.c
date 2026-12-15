@@ -431,7 +431,7 @@ static bool exec_fuzzy_harvest_freeze(uint8_t zi)
 static void exec_score_zone_tick(uint8_t zi, float dt_s)
 {
     if (s_exec.at_run) return;
-    firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
+    firing_stats_zone_tick(&s_exec.zones[zi], exec_zone_own_ref_c(&s_exec.zones[zi], s_exec.target_c), s_exec.dwelling, s_exec.total_elapsed_s,
                            s_exec.segment_index, dt_s);
     /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell observation per settled dwell, opt-in per zone,
      * off by default -- see adaptive_tune.c's own doc comment. */
@@ -1488,7 +1488,7 @@ void executor_task_entry(void *arg)
                  * ramp_assist.c). Credit's own gate is "behind schedule at
                  * all", against the moving s_exec.target_c. */
                 if (s_exec.zones[zi].monitor_only) continue;
-                bool behind_schedule_now = (s_exec.zones[zi].actual_c < s_exec.target_c);
+                bool behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c)); /* WP6b: min(shared, own) */
                 /* seg->target_c, not s_exec.target_c: the segment's own
                  * final target, not the still-interpolating commanded
                  * value -- see ramp_assist_dwell_credit_tick()'s doc

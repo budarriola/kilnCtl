@@ -6259,6 +6259,154 @@ static void test_wp6a_guard_input_is_fed_the_commanded_setpoint(void)
     free(code);
 }
 
+static void ea_make_heating_profile(s_exec_state_t *ex);
+static void ea_add_peer(s_exec_state_t *ex, float c);
+static void wp6b_run_stalled_gate(s_exec_state_t *ex, float zone0_c, float zone0_trim_c)
+{
+    ea_make_heating_profile(ex);
+    ex->arrival_gate_seg = -1;
+    ex->zones[0].actual_c = zone0_c;
+    ex->zones[0].trim_applied_c = zone0_trim_c;
+    ex->zones[0].duty = 1.0f;
+    (void)arrival_gate_tick(ex, true, 100, 1.0f); /* dwell entry restarts the windows */
+    ea_add_peer(ex, 955.0f);
+    for (int i = 0; i < 320; i++) arrival_settle_tick(&ex->zones[0], zone0_c, 1.0f, 1.0f);
+}
+
+static void test_wp6b_arrival_consumers_use_min_shared_own(void)
+{
+    TEST_SECTION("WP6b: dwell target_reached, the arrival gate and the finish-short latch use min(shared, own); a positive "
+                 "trim never delays arrival, a negative trim counts a zone at its own setpoint as arrived");
+    static s_exec_state_t ex;
+    memset(&ex, 0, sizeof(ex));
+    ex.target_c = 1000.0f;
+    ex.zones[0].active = true;
+    ex.zones[0].actual_valid = true;
+    ex.zones[0].actual_c = 990.0f;
+    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: 990 C vs 1000 C, no trim: not reached");
+    ex.zones[0].trim_applied_c = -15.0f;
+    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "-15 C trim: 990 C is past its own 985 C setpoint: reached");
+    ex.zones[0].trim_applied_c = 10.0f;
+    ex.zones[0].actual_c = 1005.0f;
+    TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "+10 C trim: 1005 C is past the shared 1000 C: reached (no delay)");
+    ex.zones[0].actual_c = 990.0f;
+    TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "+10 C trim: 990 C still short of the shared target");
+
+    /* arrival gate: wait while a driving zone is outside the 3 C band below its reference */
+    ea_make_heating_profile(&ex);
+    ex.arrival_gate_seg = -1;
+    ex.zones[0].actual_c = 985.0f;
+    TEST_CHECK(arrival_gate_tick(&ex, true, 100, 1.0f), "control: 985 C, no trim: the gate waits");
+    ea_make_heating_profile(&ex);
+    ex.arrival_gate_seg = -1;
+    ex.zones[0].actual_c = 985.0f;
+    ex.zones[0].trim_applied_c = -15.0f;
+    TEST_CHECK(!arrival_gate_tick(&ex, true, 100, 1.0f), "-15 C trim: 985 C is on its own setpoint: the gate does not wait");
+    ea_make_heating_profile(&ex);
+    ex.arrival_gate_seg = -1;
+    ex.zones[0].actual_c = 998.0f;
+    ex.zones[0].trim_applied_c = 10.0f;
+    TEST_CHECK(!arrival_gate_tick(&ex, true, 100, 1.0f), "+10 C trim: 998 C is inside the shared band: the gate does not wait");
+
+    /* finish-short latch reference */
+    s_exec_state_t *g = &ex;
+    wp6b_run_stalled_gate(g, 960.0f, -45.0f);
+    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && !g->zones[0].finish_short && !g->finish_short_run,
+               "-45 C trim: 960 C is above its own 955 C setpoint: no finish-short");
+    /* the gate is held closed by an unstalled peer until the stall opens it: the closed-to-open latch loop decides */
+    ea_make_heating_profile(g);
+    g->arrival_gate_seg = -1;
+    g->zones[0].actual_c = 960.0f;
+    g->zones[0].trim_applied_c = -45.0f;
+    g->zones[0].duty = 1.0f;
+    ea_add_peer(g, 955.0f);
+    g->zones[1].settle_stalled = false;
+    (void)arrival_gate_tick(g, true, 100, 1.0f);
+    for (int i = 0; i < 320; i++) arrival_settle_tick(&g->zones[0], 960.0f, 1.0f, 1.0f);
+    g->zones[1].settle_stalled = true;
+    (void)arrival_gate_tick(g, true, 100, 1.0f);
+    TEST_CHECK(!g->zones[0].finish_short, "-45 C trim, gate opened by the peer's stall: still no finish-short on the 960 C zone");
+    wp6b_run_stalled_gate(g, 960.0f, 0.0f);
+    TEST_CHECK(!arrival_gate_tick(g, true, 100, 1.0f) && g->zones[0].finish_short, "control: no trim: 960 C stalled latches");
+    wp6b_run_stalled_gate(g, 998.0f, 10.0f);
+    (void)arrival_gate_tick(g, true, 100, 1.0f);
+    TEST_CHECK(!g->zones[0].finish_short, "+10 C trim: 998 C is inside the shared band: never a finish-short");
+    /* peer corroboration uses the peer's own min(shared, own) too */
+    wp6b_run_stalled_gate(g, 975.0f, 0.0f);
+    g->zones[1].actual_c = 985.0f;
+    g->zones[1].settle_stalled = false;
+    g->zones[1].trim_applied_c = -15.0f; /* on its own setpoint: in band, corroborates */
+    (void)arrival_gate_tick(g, true, 100, 1.0f);
+    TEST_CHECK(g->zones[0].finish_short, "a -15 C peer sitting on its own setpoint corroborates the latch");
+}
+
+static void test_wp6b_too_hot_credit_stats_and_status(void)
+{
+    TEST_SECTION("WP6b: too-hot uses max(shared, own); credit uses min(shared, own); firing stats and status use shared + trim");
+    static s_exec_state_t ex;
+    memset(&ex, 0, sizeof(ex));
+    ex.target_c = 500.0f;
+    ex.zones[0].active = true;
+    ex.zones[0].actual_valid = true;
+    ex.zones[0].actual_c = 540.0f;
+    TEST_CHECK(ramp_assist_zones_above_band(&ex), "control: 540 C vs 500 C (band 25): above band");
+    ex.zones[0].trim_applied_c = 20.0f;
+    TEST_CHECK(!ramp_assist_zones_above_band(&ex), "+20 C trim: 540 C is 20 C over its own 520 C setpoint: not above band");
+    ex.zones[0].trim_applied_c = -20.0f;
+    ex.zones[0].actual_c = 520.0f;
+    TEST_CHECK(!ramp_assist_zones_above_band(&ex), "-20 C trim: 520 C is 20 C over the shared target: a negative trim never makes it above band");
+    ex.zones[0].actual_c = 540.0f;
+    TEST_CHECK(ramp_assist_zones_above_band(&ex), "-20 C trim: 540 C is above band by the shared target too");
+
+    zone_runtime_t z;
+    memset(&z, 0, sizeof(z));
+    z.trim_applied_c = -15.0f;
+    TEST_CHECK_NEAR(exec_zone_arrival_ref_c(&z, 1000.0f), 985.0f, 1e-4f, "arrival ref: negative trim lowers it");
+    z.trim_applied_c = 10.0f;
+    TEST_CHECK(exec_zone_arrival_ref_c(&z, 1000.0f) == 1000.0f, "arrival ref: positive trim never raises it");
+    TEST_CHECK_NEAR(exec_zone_own_ref_c(&z, 1000.0f), 1010.0f, 1e-4f, "own ref = shared + trim");
+    z.trim_applied_c = 0.0f;
+    TEST_CHECK(exec_zone_arrival_ref_c(&z, 1000.0f) == 1000.0f && exec_zone_own_ref_c(&z, 1000.0f) == 1000.0f &&
+                   exec_zone_hot_ref_c(&z, 1000.0f) == 1000.0f,
+               "zero trim: every reference is exactly the shared target");
+
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "read profile_executor.c");
+    if (src != NULL) {
+        char *code = pe_strip_c_comments(src);
+        free(src);
+        TEST_CHECK(code != NULL, "strip comments");
+        if (code != NULL) {
+            TEST_CHECK(strstr(code, "firing_stats_zone_tick(&s_exec.zones[zi], exec_zone_own_ref_c(&s_exec.zones[zi], s_exec.target_c),") != NULL,
+                       "firing stats score the error against the own setpoint");
+            TEST_CHECK(strstr(code, "behind_schedule_now = (s_exec.zones[zi].actual_c < exec_zone_arrival_ref_c(&s_exec.zones[zi], s_exec.target_c))") != NULL,
+                       "dwell credit behind-schedule test uses min(shared, own)");
+            free(code);
+        }
+    }
+
+    static profile_exec_status_t st;
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    if (s_exec.lock == NULL) s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.target_c = 1200.0f;
+    s_exec.zones[0].active = true;
+    s_exec.zones[0].trim_applied_c = 0.0f;
+    s_exec.zones[1].active = true;
+    s_exec.zones[1].trim_applied_c = 6.0f;
+    s_exec.zones[2].active = true;
+    s_exec.zones[2].trim_applied_c = -10.0f;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.zones[0].own_setpoint_c == 1200.0f, "status: zero-trim zone own setpoint is the shared target");
+    TEST_CHECK(st.zones[1].own_setpoint_c == 1206.0f, "status: +6 C zone reports 1206 C");
+    TEST_CHECK(st.zones[2].own_setpoint_c == 1190.0f, "status: -10 C zone reports 1190 C");
+    s_exec.zones[0].active = s_exec.zones[1].active = s_exec.zones[2].active = false;
+    s_exec.zones[1].trim_applied_c = s_exec.zones[2].trim_applied_c = 0.0f;
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
+}
+
 static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
 {
     TEST_SECTION("WP6a: profile_executor.c advances the trim once per tick, after the approach-cap update and before "
@@ -15022,6 +15170,8 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_guards_measure_against_the_own_setpoint();
     test_wp6a_guard_input_is_fed_the_commanded_setpoint();
     test_wp6a_executor_wires_trim_tick_before_control_pass();
+    test_wp6b_arrival_consumers_use_min_shared_own();
+    test_wp6b_too_hot_credit_stats_and_status();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();
     test_pid_no_derivative_kick_after_sensor_outage();

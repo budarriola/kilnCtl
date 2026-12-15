@@ -87,6 +87,29 @@ static void test_reduce_zones_non_finite_floats_ineligible(void)
     TEST_CHECK(count == 0u, "all zones non-finite -> zone_count 0");
 }
 
+// WP6b (docs/WITNESS_CONE_PLAN.md sec 8): the ESP now sends each zone's own setpoint, so S2's threshold input is the MAX of
+// unequal zone setpoints, and a +25 C trimmed zone moves it by exactly 25 C.
+static void test_reduce_zones_unequal_setpoints_take_max_wp6b(void)
+{
+    TEST_SECTION("context_reduce_zones -- WP6b: unequal per-zone setpoints: max_setpoint is the hottest zone's own setpoint");
+    const uint8_t f = CONTEXT_ZONE_FLAG_ACTIVE | CONTEXT_ZONE_FLAG_MEASURED_VALID;
+    context_snapshot_t ctx = empty_context();
+    ctx.valid = true;
+    ctx.zone_count = 3;
+    ctx.zones[0] = make_zone(0, f, 1200.0f, 1190.0f);
+    ctx.zones[1] = make_zone(1, f, 1190.0f, 1185.0f); /* -10 C trim */
+    ctx.zones[2] = make_zone(2, f, 1200.0f, 1195.0f);
+    uint8_t count = 0;
+    float base_max = -1.0f, nearest = -1.0f;
+    context_reduce_zones(&ctx, 1195.0f, &count, &base_max, &nearest, NULL);
+    TEST_CHECK(count == 3u && base_max == 1200.0f, "a -10 C zone does not lower the max below the other zones");
+    ctx.zones[1] = make_zone(1, f, 1225.0f, 1190.0f); /* +25 C trim */
+    float trimmed_max = -1.0f;
+    context_reduce_zones(&ctx, 1195.0f, &count, &trimmed_max, &nearest, NULL);
+    TEST_CHECK(trimmed_max == 1225.0f && trimmed_max - base_max == 25.0f,
+               "a +25 C trimmed zone moves the S2 threshold input by exactly 25 C");
+}
+
 static void test_reduce_zones_null_context(void)
 {
     TEST_SECTION("context_reduce_zones -- ctx == NULL -> zone_count 0, no crash");
@@ -912,6 +935,7 @@ void run_test_snapshots(void)
     test_at_duplicate_zone_index();
     test_reduce_zones_invalid_context();
     test_reduce_zones_non_finite_floats_ineligible();
+    test_reduce_zones_unequal_setpoints_take_max_wp6b();
     test_reduce_zones_null_context();
     test_reduce_zones_no_eligible_zones();
     test_reduce_zones_max_setpoint();

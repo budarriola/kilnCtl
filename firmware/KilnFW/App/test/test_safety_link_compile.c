@@ -88,10 +88,19 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
 static uint8_t s_stub_relay_shadow = 0;
 uint8_t kiln_io_get_relay_shadow(const kiln_io_t *io) { (void)io; return s_stub_relay_shadow; }
 uint8_t aux_outputs_cfg_enabled_mask(void) { return 0; } /* WP-9: safety_pico_relay_mask() */
+static bool s_stub_zones_active = false; /* WP6b test: report zones active with the own setpoints below */
+static float s_stub_own_sp[3] = {0.0f, 0.0f, 0.0f};
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (out) {
         memset(out, 0, sizeof(*out));
+        if (s_stub_zones_active) {
+            out->target_c = 1200.0f; /* the shared target: must NOT be what the link sends per zone */
+            for (int i = 0; i < 3; i++) {
+                out->zones[i].active = true;
+                out->zones[i].own_setpoint_c = s_stub_own_sp[i];
+            }
+        }
     }
 }
 static bool s_stub_cfg_store_has_data = true;
@@ -631,6 +640,36 @@ static SafetyLinkClass make_link(void)
     link.state_lock = xSemaphoreCreateMutex();
     link.xact_lock = xSemaphoreCreateMutex();
     return link;
+}
+
+static void test_context_zone_setpoint_is_own_wp6b(void)
+{
+    TEST_SECTION("WP6b: PUSH_CONTEXT zone setpoint_c is each zone's own setpoint (shared + trim), not the shared target");
+    SafetyLinkClass link = make_link();
+    link.context_io = (void *)&link;
+    link.context_thermo_bus = (void *)&link;
+    memset(s_stub_readings, 0, sizeof(s_stub_readings));
+    for (int i = 0; i < 3; i++) {
+        s_stub_readings[i].channel = (uint8_t)i;
+        s_stub_readings[i].tc_temperature_c = 100.0f + (float)i;
+    }
+    s_stub_reading_count = 3;
+    memset(s_stub_tmask, 0, sizeof(s_stub_tmask));
+    memset(s_stub_rmask, 0, sizeof(s_stub_rmask));
+    s_stub_zones_active = true;
+    s_stub_own_sp[0] = 1200.0f;
+    s_stub_own_sp[1] = 1225.0f; /* +25 C trim */
+    s_stub_own_sp[2] = 1190.0f; /* -10 C trim */
+    s_stub_broadcast_count = 0;
+    safety_build_and_send_context(&link);
+    kilnlink_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    TEST_CHECK(kilnlink_context_decode(s_stub_broadcast_last_payload, s_stub_broadcast_last_len, &ctx) == KILNLINK_CONTEXT_OK,
+               "context frame decodes");
+    TEST_CHECK(ctx.zones[0].setpoint_c == 1200.0f, "zero-trim zone sends the shared target");
+    TEST_CHECK(ctx.zones[1].setpoint_c == 1225.0f, "a +25 C trimmed zone sends its own setpoint (S2 threshold moves by 25)");
+    TEST_CHECK(ctx.zones[2].setpoint_c == 1190.0f, "a negative-trim zone sends its own setpoint");
+    s_stub_zones_active = false;
 }
 
 static void test_context_zone_blocks_a4_b4(void)
@@ -4529,6 +4568,7 @@ int main(void)
     test_apply_status_v3_tc_config_reasserted();
     test_apply_status_v3_active_slot();
     test_context_zone_blocks_a4_b4();
+    test_context_zone_setpoint_is_own_wp6b();
     test_context_zone_blocks_review_lows();
     test_safety_tc_is_separate_physical_sensor_predicate();
     test_apply_status_temp_valid_flag_is_sole_authority();

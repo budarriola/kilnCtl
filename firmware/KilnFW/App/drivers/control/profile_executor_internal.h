@@ -1825,6 +1825,11 @@ float ramp_assist_dwell_credit_total_spend_s(const s_exec_state_t *ex, float ent
  * accrual and lag-detection gates elsewhere in this file. A run with no
  * active zones returns true (nothing to wait on). */
 bool ramp_assist_dwell_target_reached(const s_exec_state_t *ex);
+/* WP6b (plan 4.8): per-zone references. Arrival-type checks use min(shared, own); too-hot checks max(shared, own); error and status use shared + trim.
+ * Both equal `shared_c` exactly for a zero trim. */
+float exec_zone_arrival_ref_c(const zone_runtime_t *z, float shared_c);
+float exec_zone_hot_ref_c(const zone_runtime_t *z, float shared_c);
+float exec_zone_own_ref_c(const zone_runtime_t *z, float shared_c);
 
 /* CL-03 (KNOWN_ISSUES): true while a DESCENDING segment's dwell has started
  * (the shared setpoint jumps to the segment target at once when
