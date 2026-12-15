@@ -447,7 +447,8 @@ static void reload_live_profile_if_changed(void)
     uint32_t gen = live_profile_generation();
     bool gen_changed = (gen != s_exec.live_edit_generation);
     uint8_t profile_id = s_exec.profile_id;
-    bool running_now = (s_exec.state == PROFILE_EXEC_RUNNING);
+    /* E3g: an executor autotune run is RAM-only and never adopts a live edit (it has no stored origin). */
+    bool running_now = (s_exec.state == PROFILE_EXEC_RUNNING) && !s_exec.at_run;
     xSemaphoreGive(s_exec.lock);
 
     if (!gen_changed) {
@@ -1408,6 +1409,7 @@ void executor_task_entry(void *arg)
             /* Heat work: every non-faulted zone with a temperature, monitor-only included. */
             heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, dt_s, true);
             if (s_exec.zones[zi].monitor_only) continue; /* no setpoint tracking to score */
+            if (s_exec.at_run) continue; /* E3g (Q16): no firing-stats scoring, no adaptive_tune harvest */
             firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
                                     s_exec.segment_index, dt_s);
             /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell
@@ -1622,7 +1624,7 @@ void executor_task_entry(void *arg)
                  * module's settle/observation logic can turn into a K_dc
                  * training point. Fuzzy stays fully active on every ramp,
                  * approach, and on any zone not opted into adaptive tuning. */
-                bool harvest_freeze = s_exec.dwelling && adaptive_tune_get_enabled(zi);
+                bool harvest_freeze = s_exec.dwelling && !s_exec.at_run && adaptive_tune_get_enabled(zi);
                 pid_fuzzy_prepare_gains(z, zi, harvest_freeze, dt_s, &fuzzy_cfg);
                 duty = pid_family_zone_tick(z, zi, &fuzzy_cfg, sensor_ok[zi], dt_s, dt_ms,
                                             &want_relay_on[zi]);

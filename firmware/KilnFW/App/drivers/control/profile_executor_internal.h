@@ -891,6 +891,20 @@ typedef struct {
      * firing, or skip that firing's record entirely. */
     bool run_end_busy;
 
+    /* E3g (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"): executor autotune run. at_run marks the CURRENT run (set at
+     * start, rewritten by every start, so a normal start clears it): RAM-only profile (profile_id
+     * PROFILE_EXEC_AT_PROFILE_ID, never in the store, no live-profile pickup, no warm start), per-zone gain and
+     * range overrides in at_zone[], FF and coupling off (Q3), no firing-stats record, no adaptive_tune harvest
+     * (Q16), no gain reload, pause refused, resume refused (Q15). at_board_lock outlives the run (the hand-over
+     * gap): every other profile start is refused while it is set; cleared by halt() or the engine
+     * (profile_executor_at_board_lock_set). Both stay false in a normal run; s_exec is PSRAM. */
+    bool at_run;
+    bool at_board_lock;
+    bool at_aux_enabled;
+    const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), consumed by run() */
+    const profile_exec_at_cfg_t *at_req_cfg;
+    struct { float kp, ki, kd, pid_range_c; } at_zone[MAX31856_CHANNEL_COUNT];
+
     bool ramp_lock_held;
     uint8_t ramp_lock_lagging_mask;
 

@@ -988,6 +988,10 @@ bool firing_stats_maybe_finalize(profile_firing_run_record_t *out_rec)
     if (s_exec.fs_persisted || s_exec.state == PROFILE_EXEC_IDLE) {
         return false;
     }
+    if (s_exec.at_run) {
+        s_exec.fs_persisted = true; /* E3g (Q16): an executor autotune run leaves no firing-stats record */
+        return false;
+    }
     firing_stats_build_record(out_rec);
     s_exec.fs_persisted = true;
     return true;

@@ -510,6 +510,31 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
  * directions -- see autotune_engine.h). */
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
 
+/* E3g: executor autotune run (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"). `prof` is a RAM-only schedule the caller
+ * built (never in the store, no live-profile pickup, no warm start, profile_id PROFILE_EXEC_AT_PROFILE_ID); it
+ * is copied, the caller keeps ownership. Per zone of prof->zone_mask the run uses cfg->zone[] gains and
+ * pid_range_c instead of the stored ones (kp > 0, pid_range_c > 0 required for every heater zone); nothing is
+ * persisted. Feedforward and coupling are off, adaptive_tune and the firing-stats record are skipped, aux outputs
+ * are untouched unless cfg->aux_enabled, config reloads never touch the gains. Pause/resume are refused (stop =
+ * abort). A start also sets the board-wide profile lock: every other profile start is refused until halt() or
+ * profile_executor_at_board_lock_set(false). Same readiness/safety refusals as profile_executor_run(). Never
+ * resumed or replayed after a reboot (the executor always comes up IDLE, nothing reads the RAM profile back). */
+#define PROFILE_EXEC_AT_PROFILE_ID 0xFFu
+typedef struct {
+    float kp, ki, kd, pid_range_c;
+} profile_exec_at_zone_cfg_t;
+typedef struct {
+    profile_exec_at_zone_cfg_t zone[MAX31856_CHANNEL_COUNT];
+    bool aux_enabled;
+} profile_exec_at_cfg_t;
+bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_cfg_t *cfg, char *err_msg,
+                                   size_t err_cap);
+/* Board-wide refusal of every other profile start while an executor autotune run (or its hand-over gap) owns the
+ * board. Set by profile_executor_run_autotune(); cleared by profile_executor_halt() or by the engine at the end of
+ * the run. */
+bool profile_executor_at_board_lock(void);
+void profile_executor_at_board_lock_set(bool on);
+
 /* Stops whatever is running/paused/faulted, drops every active zone's
  * relays (fail toward off), clears any fault this run asserted (global
  * safety_link source and/or each zone's relay_authority block), and resets

@@ -112,6 +112,7 @@ static void test_task_delay_hook(TickType_t ticks)
 #include "../drivers/control/profile_executor_pid_tick.c"
 #include "../drivers/control/profile_executor_start.c"
 #include "../drivers/control/profile_executor_run.c"
+#include "../drivers/control/profile_executor_autotune.c"
 #include "../drivers/control/profile_executor_status.c"
 #include "../drivers/control/profile_executor_ramp_assist.c"
 
@@ -1184,6 +1185,7 @@ bool zones_config_get_progress_band_c(uint8_t zone_index, float *out_band_c)
  * g_stub_model_k_dc[]/g_stub_model_tau_s[] to a real fit. */
 static float g_stub_model_k_dc[MAX31856_CHANNEL_COUNT];
 static float g_stub_model_tau_s[MAX31856_CHANNEL_COUNT];
+static float g_stub_model_dead_s[MAX31856_CHANNEL_COUNT]; /* E3g: 0 = no usable FF model (default) */
 /* C1: provenance stub (default ISOLATED = pre-C1 behaviour); the *_and_pid_checked stub records what was written. */
 static uint8_t s_c1_model_source[8] = {1, 1, 1, 1, 1, 1, 1, 1};
 bool zones_config_get_model_source(uint8_t zone_index, uint8_t *out_source)
@@ -1198,7 +1200,7 @@ bool zones_config_get_model(uint8_t zone_index, float *out_k_dc, float *out_tau_
     float tau_s = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_model_tau_s[zone_index] : 0.0f;
     if (out_k_dc) *out_k_dc = k_dc;
     if (out_tau_s) *out_tau_s = tau_s;
-    if (out_dead_time_s) *out_dead_time_s = 0.0f;
+    if (out_dead_time_s) *out_dead_time_s = (zone_index < MAX31856_CHANNEL_COUNT) ? g_stub_model_dead_s[zone_index] : 0.0f;
     return (k_dc != 0.0f || tau_s != 0.0f); /* same "false means never identified" shape the real getter documents */
 }
 
@@ -1388,13 +1390,15 @@ bool zones_config_set_coupling_cell(uint8_t zone_index, uint8_t neighbor_index, 
     return true;
 }
 
+static bool g_stub_pid_present = false; /* E3g: a stored-gain stub; default false = pre-E3g behaviour */
+static float g_stub_pid_gains[3] = {0.0f, 0.0f, 0.0f};
 bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd)
 {
     (void)zone_index;
-    if (out_kp) *out_kp = 0.0f;
-    if (out_ki) *out_ki = 0.0f;
-    if (out_kd) *out_kd = 0.0f;
-    return false;
+    if (out_kp) *out_kp = g_stub_pid_present ? g_stub_pid_gains[0] : 0.0f;
+    if (out_ki) *out_ki = g_stub_pid_present ? g_stub_pid_gains[1] : 0.0f;
+    if (out_kd) *out_kd = g_stub_pid_present ? g_stub_pid_gains[2] : 0.0f;
+    return g_stub_pid_present;
 }
 
 /* PID_EXPANSION_PLAN.md Phase 7d: profile_executor.c now links adaptive_
@@ -15301,10 +15305,279 @@ static void test_heat_acquire_result_not_discarded(void)
     }
 }
 
+/* ---- E3g: executor autotune run (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split", 7.5 cases 10, 13, 16) --------------- */
+static void e3g_profile(profile_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    strncpy(p->name, "AT RAM", PROFILE_NAME_MAX_LEN);
+    p->zone_mask = 0x01;
+    p->segment_count = 2;
+    p->segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p->segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+}
+
+static void e3g_cfg(profile_exec_at_cfg_t *c)
+{
+    memset(c, 0, sizeof(*c));
+    c->zone[0].kp = 0.04f;
+    c->zone[0].ki = 0.0001f;
+    c->zone[0].kd = 0.0f;
+    c->zone[0].pid_range_c = 250.0f;
+}
+
+static void e3g_model_on(void)
+{
+    g_stub_model_k_dc[0] = 800.0f;
+    g_stub_model_tau_s[0] = 3000.0f;
+    g_stub_model_dead_s[0] = 60.0f;
+}
+
+static void e3g_model_off(void)
+{
+    g_stub_model_k_dc[0] = 0.0f;
+    g_stub_model_tau_s[0] = 0.0f;
+    g_stub_model_dead_s[0] = 0.0f;
+}
+
+static void test_e3g_autotune_run_start_and_overrides(void)
+{
+    TEST_SECTION("E3g: executor autotune run -- RAM-only, overrides, FF/coupling off, no warm start, aux untouched");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    e3g_model_on();
+    warm_start_test_setup(&p, 300.0f); /* hotter than segment 0: a normal start would warm-start */
+    s_exec.aux_claim_mask = 0;
+    g_stub_aux[2].enabled = true; /* an enabled aux (relay 3) the run must leave alone */
+    g_stub_pid_present = true;    /* stored gains differ from the overrides */
+    g_stub_pid_gains[0] = 0.5f;
+    g_stub_pid_gains[1] = 0.01f;
+    char err[160] = {0};
+    bool ok = profile_executor_run_autotune(&p, &cfg, err, sizeof(err));
+    TEST_CHECK(ok, "autotune run starts from a RAM profile (no store slot)");
+    if (!ok) printf("  err: %s\n", err);
+    TEST_CHECK(s_exec.at_run && s_exec.profile_id == PROFILE_EXEC_AT_PROFILE_ID, "marked as an autotune run, RAM id");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "RUNNING");
+    TEST_CHECK(!s_exec.warm_started && s_exec.segment_index == 0, "never warm-started: segment 0 even on a hot kiln");
+    TEST_CHECK(s_exec.zones[0].pid_cfg.kp == 0.04f && s_exec.zones[0].pid_cfg.ki == 0.0001f &&
+                   s_exec.zones[0].pid_cfg.pid_range_c == 250.0f,
+               "per-zone gains and range override are in the zone's pid_cfg");
+    TEST_CHECK(!s_exec.zones[0].ff_enabled && s_exec.zones[0].ff_k_dc == 0.0f,
+               "FF off although a plant model is stored (Q3); coupling needs ff_enabled so it is off too");
+    TEST_CHECK(s_exec.aux_claim_mask == 0, "aux outputs not claimed unless the option is set (E3g)");
+    TEST_CHECK(s_exec.at_board_lock, "board-wide lock set");
+    /* A config reload must not adopt stored gains or the stored model (Q3, Q7). */
+    g_stub_control_mode_read_ok = true; /* the read must SUCCEED, or reload_zone_config() early-returns */
+    (void)reload_zone_config(0);
+    g_stub_control_mode_read_ok = false;
+    TEST_CHECK(s_exec.zones[0].pid_cfg.kp == 0.04f && s_exec.zones[0].pid_cfg.ki == 0.0001f && !s_exec.zones[0].ff_enabled,
+               "reload_zone_config keeps the RAM gains and keeps FF off");
+    /* RAM only: nothing about the run is in the store. */
+    profile_executor_halt();
+    TEST_CHECK(!s_exec.at_board_lock, "halt of the run frees the board");
+
+    /* aux option on: the enabled aux is claimed. */
+    warm_start_test_setup(&p, 300.0f);
+    cfg.aux_enabled = true;
+    s_exec.aux_claim_mask = 0;
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune run with the aux option starts");
+    TEST_CHECK((s_exec.aux_claim_mask & 0x04) != 0, "aux option on: the enabled aux output is claimed");
+    profile_executor_halt();
+    g_stub_aux[2].enabled = false;
+    g_stub_pid_present = false;
+    e3g_model_off();
+}
+
+static void test_e3g_reserved_id_without_request_refused(void)
+{
+    TEST_SECTION("E3g: the reserved autotune id with no posted request is just 'no such profile'");
+    profile_t p;
+    e3g_profile(&p);
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(!profile_executor_run(PROFILE_EXEC_AT_PROFILE_ID, err, sizeof(err)) && strstr(err, "no such") != NULL,
+               "a store/HTTP start with id 0xFF and no request never becomes an autotune run");
+    TEST_CHECK(s_exec.at_req_prof == NULL && s_exec.at_req_cfg == NULL && s_exec.state != PROFILE_EXEC_RUNNING,
+               "nothing pending, nothing running");
+    /* A refused autotune start consumes its request (it cannot be picked up by a later bogus id-0xFF start). */
+    profile_exec_at_cfg_t cfg;
+    e3g_cfg(&cfg);
+    cfg.zone[0].kp = 0.0f;
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "invalid gains refused");
+    TEST_CHECK(s_exec.at_req_prof == NULL && s_exec.at_req_cfg == NULL, "the refused request is cleared");
+}
+
+static void test_e3g_invalid_gains_refused(void)
+{
+    TEST_SECTION("E3g: autotune run refuses a heater zone without gains/range");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    cfg.zone[0].pid_range_c = 0.0f;
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(!profile_executor_run_autotune(&p, &cfg, err, sizeof(err)) && strstr(err, "gains") != NULL,
+               "zero pid_range_c is refused, naming the gains");
+    TEST_CHECK(s_exec.state != PROFILE_EXEC_RUNNING && !s_exec.at_board_lock, "nothing started, no lock");
+}
+
+static void test_e3g_board_wide_refusal(void)
+{
+    TEST_SECTION("E3g (case 10): every other profile start is refused while the autotune run owns the board");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune run starts");
+    err[0] = 0;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)) && strstr(err, "autotune") != NULL,
+               "a normal start while the run is RUNNING is refused naming the autotune run");
+    /* The hand-over gap: the executor is IDLE (relays off, stop_for_handover) but the engine still owns the board. */
+    s_exec.state = PROFILE_EXEC_IDLE;
+    TEST_CHECK(profile_executor_at_board_lock(), "lock survives the executor going IDLE");
+    s_test_profiles_http_get_out = p;
+    err[0] = 0;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)) && strstr(err, "autotune") != NULL,
+               "a profile start in the hand-over gap is refused (keyed on the lock, not the executor state)");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "and it did not start");
+    /* A profile on a zone outside the tuned set is refused too: the refusal is board-wide. */
+    p.zone_mask = 0x02;
+    s_test_profiles_http_get_out = p;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID;
+    g_stub_thermo_mask[1] = 0x02;
+    g_stub_max_temp_c[1] = 1300.0f;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    err[0] = 0;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "a non-tuned-zone-only profile is refused as well");
+    /* The engine ends the run: normal starts work again and are unchanged. */
+    profile_executor_at_board_lock_set(false);
+    e3g_profile(&p);
+    s_test_profiles_http_get_out = p;
+    err[0] = 0;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "after the lock is cleared a normal start succeeds");
+    TEST_CHECK(!s_exec.at_run && !s_exec.at_board_lock && s_exec.profile_id == 0, "normal run: not an autotune run");
+    profile_executor_halt();
+}
+
+static void test_e3g_pause_resume_refused_normal_unchanged(void)
+{
+    TEST_SECTION("E3g: pause/resume refused for an autotune run (stop = abort); a normal run pauses and resumes");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune run starts");
+    TEST_CHECK(!profile_executor_pause(), "operator pause is refused");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "still RUNNING after the refused pause");
+    /* The executor's own safety pause (reasoned) still lands, and is never resumed. */
+    TEST_CHECK(profile_executor_pause_with_reason("heat_grant_unconfirmed"), "a safety pause still lands");
+    TEST_CHECK(!profile_executor_resume() && s_exec.state == PROFILE_EXEC_PAUSED, "resume is refused");
+    profile_executor_halt();
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && !s_exec.at_board_lock, "stop aborts and frees the board");
+
+    /* Regression: a normal start, pause and resume are unchanged. */
+    warm_start_test_setup(&p, 50.0f);
+    e3g_model_on();
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "normal start");
+    TEST_CHECK(!s_exec.at_run, "not flagged");
+    TEST_CHECK(s_exec.zones[0].ff_enabled, "a normal run keeps feedforward on with a stored model (unchanged)");
+    e3g_model_off();
+    TEST_CHECK(profile_executor_pause() && s_exec.state == PROFILE_EXEC_PAUSED, "normal pause works");
+    TEST_CHECK(profile_executor_resume() && s_exec.state == PROFILE_EXEC_RUNNING, "normal resume works");
+    profile_executor_halt();
+}
+
+static void test_e3g_no_record_no_adaptive(void)
+{
+    TEST_SECTION("E3g (Q16): no firing-stats record and no adaptive_tune harvest for an autotune run");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune run starts");
+    s_exec.state = PROFILE_EXEC_DONE;
+    s_exec.fs_persisted = false;
+    profile_firing_run_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    TEST_CHECK(!firing_stats_maybe_finalize(&rec), "no firing-stats record is built for an autotune run");
+    TEST_CHECK(s_exec.fs_persisted, "the run is marked finalized so the run-end path does not wait on it");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    profile_executor_halt();
+    /* Tick wiring: the harvest and the scoring are skipped for at_run. */
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "could locate profile_executor.c");
+    if (src) {
+        char *code = pe_strip_c_comments(src);
+        free(src);
+        const char *skip = code ? strstr(code, "if (s_exec.at_run) continue;") : NULL;
+        const char *fz = code ? strstr(code, "firing_stats_zone_tick(&s_exec.zones[zi]") : NULL;
+        const char *at = code ? strstr(code, "adaptive_tune_zone_tick(zi") : NULL;
+        TEST_CHECK(skip && fz && at && skip < fz && fz < at,
+                   "MUST GO RED if adaptive_tune_zone_tick/firing_stats_zone_tick run for an autotune run");
+        const char *lp = code ? strstr(code, "(s_exec.state == PROFILE_EXEC_RUNNING) && !s_exec.at_run;") : NULL;
+        TEST_CHECK(lp != NULL, "MUST GO RED if an autotune run adopts live-profile edits");
+        const char *hf = code ? strstr(code, "bool harvest_freeze = s_exec.dwelling && !s_exec.at_run") : NULL;
+        TEST_CHECK(hf != NULL, "MUST GO RED if the adaptive harvest freeze is left on for an autotune run");
+        free(code);
+    }
+}
+
+static void test_e3g_reboot_never_resumes(void)
+{
+    TEST_SECTION("E3g (case 13): after a reboot the executor is IDLE, nothing resumes or replays the RAM profile");
+    profile_t p;
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(&p);
+    e3g_cfg(&cfg);
+    warm_start_test_setup(&p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run_autotune(&p, &cfg, err, sizeof(err)), "autotune run starts");
+    /* Reboot: profile_executor_start() opens with this memset and comes up IDLE (it is never called in this
+     * harness, see the header comment); no path reads run_state back into a run. */
+    memset(&s_exec, 0, sizeof(s_exec));
+    s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_IDLE;
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "IDLE after reboot");
+    TEST_CHECK(!s_exec.at_run && !s_exec.at_board_lock && s_exec.profile.segment_count == 0,
+               "the RAM profile, the flags and the board lock are gone");
+    TEST_CHECK(!profile_executor_resume(), "nothing to resume");
+    /* The warm-start planner must never see the RAM id: it is only fed by a store slot. */
+    warm_start_test_setup(&p, 300.0f);
+    TEST_CHECK(!profile_executor_run(PROFILE_EXEC_AT_PROFILE_ID, err, sizeof(err)) ||
+                   !s_exec.at_run,
+               "a store start never produces an autotune run");
+    profile_executor_halt();
+    char *src = profile_executor_c_read_source();
+    if (src) {
+        TEST_CHECK(strstr(src, "profile_executor_run_autotune") == NULL, "boot path in profile_executor.c never starts one");
+        free(src);
+    }
+}
+
+static void run_test_e3g(void)
+{
+    test_e3g_autotune_run_start_and_overrides();
+    test_e3g_reserved_id_without_request_refused();
+    test_e3g_invalid_gains_refused();
+    test_e3g_board_wide_refusal();
+    test_e3g_pause_resume_refused_normal_unchanged();
+    test_e3g_no_record_no_adaptive();
+    test_e3g_reboot_never_resumes();
+}
+
 int main(void)
 {
     run_test_profile_executor_prestart();
     run_test_aux_wp3();
+    run_test_e3g();
     test_task_entry_reads_before_taking_s_exec_lock();
     test_thermo_channels_read_fault_filter();
     test_fscf_partition_absent_behaves_like_before();

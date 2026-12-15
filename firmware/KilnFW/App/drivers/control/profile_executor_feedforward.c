@@ -92,7 +92,8 @@ bool zone_load_model(uint8_t zi)
      * is happening at" available here. */
     bool have = zone_model_at(zi, z->actual_c, &k_dc, &tau_s, &dead_time_s) &&
                 isfinite(k_dc) && isfinite(tau_s) && isfinite(dead_time_s) &&
-                k_dc > 0.0f && tau_s > 0.0f && dead_time_s > 0.0f;
+                k_dc > 0.0f && tau_s > 0.0f && dead_time_s > 0.0f &&
+                !s_exec.at_run; /* E3g (Q3): FF and coupling are off for an executor autotune run, on every reload too */
 
     bool was_enabled = z->ff_enabled;
     float stored[10] = {0};

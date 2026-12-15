@@ -45,6 +45,9 @@ void profile_executor_halt(void)
         xSemaphoreGive(s_exec.lock);
         return;
     }
+    if (s_exec.at_run) {
+        s_exec.at_board_lock = false; /* E3g: stop = abort; a halt of the run itself frees the board */
+    }
     force_all_relays_off();
     /* Spare-relay WP-3: every aux OFF, before the claims below are released
      * (exec_enter_terminal_state() would also do it; this keeps the order
@@ -299,6 +302,13 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
         xSemaphoreGive(s_exec.lock);
         return false;
     }
+    /* E3g (Q15): an operator pause (no reason) of an autotune run is refused, stop = abort. A reasoned pause is the
+     * executor's own safety action (pico/heat-grant loss) and still lands; resume stays refused for it. */
+    if (s_exec.at_run && reason == NULL) {
+        xSemaphoreGive(s_exec.lock);
+        ESP_LOGW(PE_TAG, "profile_executor_pause() refused: an autotune run cannot be paused (stop aborts it)");
+        return false;
+    }
     force_all_relays_off();
     /* A pause gives K4 back, even though the relay claim is only handed to
      * MANUAL rather than released (see the comment just below). The two are
@@ -368,6 +378,10 @@ bool profile_executor_resume(void)
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     s_resume_refusal[0] = '\0';
     if (s_exec.state != PROFILE_EXEC_PAUSED) {
+        xSemaphoreGive(s_exec.lock);
+        return false;
+    }
+    if (s_exec.at_run) { /* E3g (Q15): a safety-paused autotune run is never resumed, only stopped */
         xSemaphoreGive(s_exec.lock);
         return false;
     }

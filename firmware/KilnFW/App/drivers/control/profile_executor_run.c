@@ -308,6 +308,24 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         return false;
     }
 
+    /* E3g: profile_executor_run_autotune() (profile_executor_autotune.c) posts its RAM schedule and gains under the
+     * lock and calls this function with the reserved id, so the start body exists once and the httpd start handler's
+     * stack path gains no wrapper frame. The request is consumed here; no request pending = no such profile. */
+    const profile_t *ram_or_null = NULL;
+    const profile_exec_at_cfg_t *at_cfg = NULL;
+    if (profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
+        xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+        ram_or_null = s_exec.at_req_prof;
+        at_cfg = s_exec.at_req_cfg;
+        s_exec.at_req_prof = NULL;
+        s_exec.at_req_cfg = NULL;
+        xSemaphoreGive(s_exec.lock);
+        if (ram_or_null == NULL || at_cfg == NULL) {
+            if (err_msg) snprintf(err_msg, err_cap, "no such profile");
+            return false;
+        }
+    }
+
     /* AT-24: the Pico keeps its own-TC ride-through allowance across a benign reboot and cannot tell
      * a resume from a new start; refuse a NEW start here while its own TC reports faulted. */
     if (s_exec.safety != NULL) {
@@ -321,9 +339,12 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
 
     /* L23 residual: capture the slot's save revision BEFORE the copy. */
-    const uint32_t slot_rev = profiles_http_slot_rev(profile_id);
+    const bool at_run = (ram_or_null != NULL);
+    const uint32_t slot_rev = at_run ? 0u : profiles_http_slot_rev(profile_id);
     profile_t p;
-    if (!profiles_http_get(profile_id, &p)) {
+    if (at_run) {
+        p = *ram_or_null; /* E3g: RAM-only schedule, never in the store */
+    } else if (!profiles_http_get(profile_id, &p)) {
         if (err_msg) snprintf(err_msg, err_cap, "no such profile");
         return false;
     }
@@ -348,6 +369,18 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             }
         }
         return false;
+    }
+    if (at_run) {
+        /* E3g: every zone that drives the run needs explicit gains and range; never fall back to the stored ones. */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!(p.zone_mask & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            const profile_exec_at_zone_cfg_t *c = (at_cfg != NULL) ? &at_cfg->zone[zi] : NULL;
+            if (c == NULL || !(isfinite(c->kp) && c->kp > 0.0f) || !(isfinite(c->ki) && c->ki >= 0.0f) ||
+                !(isfinite(c->kd) && c->kd >= 0.0f) || !(isfinite(c->pid_range_c) && c->pid_range_c > 0.0f)) {
+                if (err_msg) snprintf(err_msg, err_cap, "autotune run: zone %u has no valid gains/range", zi);
+                return false;
+            }
+        }
     }
     /* TODO.md 8.2 "Tie it to the guards, not only the UI": refuse explicitly
      * rather than let this fall through to apply_relay()'s relay_mask == 0
@@ -468,6 +501,14 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
 
+    /* E3g: board-wide refusal while an executor autotune run (or its hand-over gap, when the executor is IDLE but
+     * the engine still owns the board) is active. Before the state checks so the answer names the cause. */
+    if (!at_run && s_exec.at_board_lock) {
+        xSemaphoreGive(s_exec.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "an all-zones autotune run owns the kiln -- no profile can start");
+        return false;
+    }
+
     if (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) snprintf(err_msg, err_cap, "a profile is already running -- stop it first");
@@ -487,7 +528,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * below, so one side always sees the other. Lock-free read only: never
      * take the profiles save lock or wait on the flash worker under
      * s_exec.lock (order: flash worker -> save lock -> s_exec.lock). */
-    if (!profiles_http_slot_runnable_rev(profile_id, slot_rev)) {
+    if (!at_run && !profiles_http_slot_runnable_rev(profile_id, slot_rev)) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) {
             snprintf(err_msg, err_cap, profiles_http_loaded()
@@ -795,7 +836,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     s_exec.trim_drop_mask = trim_drop_mask;
     s_exec.trim_drop_why = (uint8_t)trim_drop_why;
     s_exec.trim_drop_zone = trim_drop_zone;
-    s_exec.profile_id = profile_id;
+    s_exec.profile_id = at_run ? (uint8_t)PROFILE_EXEC_AT_PROFILE_ID : profile_id;
+    s_exec.at_run = at_run; /* rewritten by every start: a normal start clears it */
+    s_exec.at_aux_enabled = at_run && at_cfg != NULL && at_cfg->aux_enabled;
+    memset(s_exec.at_zone, 0, sizeof(s_exec.at_zone));
     s_exec.segment_index = 0;
     s_exec.dwelling = false;
     s_exec.dwell_arrived_hot = false;
@@ -913,7 +957,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * same cheap seed as before. */
     {
         uint32_t gen = live_profile_generation();
-        s_exec.live_edit_generation = live_profile_has_pending_for_origin(profile_id) ? (gen - 1u) : gen;
+        s_exec.live_edit_generation =
+            (!at_run && live_profile_has_pending_for_origin(profile_id)) ? (gen - 1u) : gen;
     }
 
     /* TODO.md 6A.5 load-staggering: n_zones for the phase-offset formula
@@ -1137,6 +1182,18 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             .d_filter_tau_s = PID_D_FILTER_TAU_S, .b = PID_SETPOINT_WEIGHT_B,
             .pid_range_c = PID_FUNCTIONAL_RANGE_C,
         };
+        if (at_run && at_cfg != NULL) {
+            /* E3g (Q7): bootstrap gains and the wide range, RAM only; reload_zone_config() never replaces them. */
+            const profile_exec_at_zone_cfg_t *ac = &at_cfg->zone[zi];
+            s_exec.at_zone[zi].kp = ac->kp;
+            s_exec.at_zone[zi].ki = ac->ki;
+            s_exec.at_zone[zi].kd = ac->kd;
+            s_exec.at_zone[zi].pid_range_c = ac->pid_range_c;
+            z->pid_cfg.kp = ac->kp;
+            z->pid_cfg.ki = ac->ki;
+            z->pid_cfg.kd = ac->kd;
+            z->pid_cfg.pid_range_c = ac->pid_range_c;
+        }
         pid_reset(&z->pid_state);
         z->fuzzy_prev_effective_ki = 0.0f;
         /* ADAPTIVE_FUZZY_EVALUATION.md sec 3, N3: a limit cycle from a
@@ -1284,7 +1341,11 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * pre-feature code already set them, byte-for-byte. */
     uint8_t warm_replay_end = 0;
     {
-        profile_warm_start_plan_t plan = profile_executor_plan_warm_start(&p, warm_start_coolest_c);
+        /* E3g: an autotune run always starts at segment 0 (no warm start, no replay of its RAM schedule). */
+        profile_warm_start_plan_t plan = {0};
+        if (!at_run) {
+            plan = profile_executor_plan_warm_start(&p, warm_start_coolest_c);
+        }
         if (plan.warm_started) {
             s_exec.segment_index = plan.entry_segment_index;
             s_exec.dwelling = plan.entry_dwelling;
@@ -1640,7 +1701,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * as the executor's own per-aux state (OFF, never actuated) -- the two
      * halves of that pair must agree before the first decision. */
     {
-        uint8_t aux_take = (uint8_t)(aux_outputs_cfg_enabled_mask() | s_exec.aux_claim_mask);
+        /* E3g: an autotune run leaves aux outputs untouched unless the option is set. */
+        uint8_t aux_take = (at_run && !s_exec.at_aux_enabled)
+                               ? s_exec.aux_claim_mask
+                               : (uint8_t)(aux_outputs_cfg_enabled_mask() | s_exec.aux_claim_mask);
         s_exec.aux_claim_mask = aux_take;
         s_exec.claimed_relay_mask |= aux_take;
         s_exec.aux_off_pending = false;
@@ -1686,6 +1750,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * run, so asking for heat a few instructions later, lock-free, is the
      * same "definitely RUNNING, ask for K4" sequence from every caller's
      * point of view. */
+    if (at_run) {
+        s_exec.at_board_lock = true; /* held through the hand-over gap until halt() or the engine clears it */
+    }
     s_exec.state = PROFILE_EXEC_RUNNING;
     run_snapshot_buf_t start_snap;
     capture_run_snapshot(&start_snap);

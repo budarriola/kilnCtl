@@ -94,7 +94,8 @@ bool reload_zone_config(uint8_t zi)
      * over from there -- instead of the step change a cold integral would
      * produce halfway up a ramp. */
     float kp = 0.0f, ki = 0.0f, kd = 0.0f;
-    if (zones_config_get_pid(zi, &kp, &ki, &kd) &&
+    /* E3g (Q7): an executor autotune run keeps its RAM gains; the stored ones are never adopted mid-run. */
+    if (!s_exec.at_run && zones_config_get_pid(zi, &kp, &ki, &kd) &&
         (kp != z->pid_cfg.kp || ki != z->pid_cfg.ki || kd != z->pid_cfg.kd)) {
         ESP_LOGI(PE_TAG, "zone %u PID gains reloaded mid-firing: kp %.4g->%.4g, ki %.4g->%.4g, kd %.4g->%.4g",
                  zi, (double)z->pid_cfg.kp, (double)kp, (double)z->pid_cfg.ki, (double)ki,
