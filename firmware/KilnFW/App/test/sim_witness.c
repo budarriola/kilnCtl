@@ -276,6 +276,7 @@ typedef struct {
     int design_hold_min;  // hold the peak target / cone set are designed for (default: hold_min)
     int origin_hold_min;  // origin hold (live-edit record); headroom = 120 - max(0, hold - origin)
     float peak_override_c;
+    float mid_mult;       // middle zone load mass multiplier on top of load_mult (0 = none): the T8H grid
     // truth
     float hold_div, e_scale;
     // sets
@@ -371,7 +372,7 @@ typedef struct {
 // ---- plant cache and gains ----
 #define FF_N 14 // hold-duty table: 100 C steps from 0 to 1300 C
 typedef struct {
-    float load, coupling;
+    float load, coupling, midm;
     bool valid;
     bool ff_ok;
     float ff[NZ][FF_N]; // steady hold duty per zone at reading 100*k C (healthy plant): the feedforward the executor has
@@ -380,12 +381,13 @@ typedef struct {
 
 static bool hold_duties(const sim_kiln_cfg_t *cfg, const sim_kiln_state_t *st, double target, float duty[NZ]);
 
+static float g_mid_mult; // set by run_firing from fcfg_t.mid_mult
 static cfg_cache_t *get_entry(float load, float coupling)
 {
     static cfg_cache_t cache[12];
     static int next = 0;
     for (int i = 0; i < 12; i++)
-        if (cache[i].valid && cache[i].load == load && cache[i].coupling == coupling) return &cache[i];
+        if (cache[i].valid && cache[i].load == load && cache[i].coupling == coupling && cache[i].midm == g_mid_mult) return &cache[i];
     sim_kiln_big_params_t bp;
     sim_kiln_big_params_default(&bp);
     bp.load_mass_mult = load;
@@ -394,6 +396,8 @@ static cfg_cache_t *get_entry(float load, float coupling)
     next = (next + 1) % 12;
     memset(e, 0, sizeof *e);
     if (!sim_kiln_preset_big(&bp, &e->cfg)) return NULL;
+    if (g_mid_mult > 0.0f) e->cfg.zone[1].plant.load_mass_mult = load * g_mid_mult;
+    e->midm = g_mid_mult;
     e->load = load;
     e->coupling = coupling;
     e->valid = true;
@@ -614,6 +618,7 @@ static profile_t g_prof_a, g_prof_b; // static: profile_t is large
 static void run_firing(const fcfg_t *c, learned_t *L, fres_t *r)
 {
     memset(r, 0, sizeof *r);
+    g_mid_mult = c->mid_mult;
     cfg_cache_t *cent = get_entry(c->load_mult, c->coupling_ratio);
     if (!cent) return;
     sim_kiln_cfg_t cfg = cent->cfg;
@@ -1811,6 +1816,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                 printf("    %s v%d load %.1f rate %.0f hold %d obs %s: fire %.3f guard %+.3f %s%s\n", id, v, g[i].load, g[i].rate, g[i].hold,
                        g[i].plan ? "hold" : "ramp", cv.fire_min, cv.guard_exc, cv.pass ? "pass" : "FAIL", cv.over ? " (over-fire)" : "");
         }
+    g_mid_mult = 0.0f;
     dist_print(id, &d);
     double max_exc = -1e9;
     for (int k = 0; k < (d.n < 512 ? d.n : 512); k++)
@@ -1840,6 +1846,14 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
         printf("  info [%s] REPORT ONLY (accepted misread risk, owner 2026-12-14): over-fire %d of %d cells, max guard excess %+.3f; under-fire %d, pass %d\n", id, d.over, d.n, max_exc,
                d.under, d.pass);
     }
+}
+
+static void mod_t8h(fcfg_t *c, const cell_t *cl, int v)
+{ // T8H: the middle zone carries 2x / 3x / 4x the load (a decaying extra lag, no TC offset), weak / strong coupling
+    (void)cl;
+    const float mm[3] = {2.0f, 3.0f, 4.0f};
+    c->mid_mult = mm[v % 3];
+    c->coupling_ratio = (v / 3) == 0 ? 0.1f : 1.5f;
 }
 
 static void mod_none(fcfg_t *c, const cell_t *cl, int v) { (void)c; (void)cl; (void)v; }
@@ -2585,6 +2599,8 @@ int main(void)
             printf("T8 factorial: middle zone {0,10,20,30} C cold x coupling {weak, strong}, a set at each zone\n");
             run_grid("T8", mod_t8, 8, true, GATE_NO_OVER, true, 0, false, T8_UNDER_MAX, 240);
             run_grid("T8+", mod_t8, 8, true, GATE_NO_OVER, true, 0, true, T8D_UNDER_MAX, 240);
+            printf("T8H heavy middle zone (2x, 3x, 4x the load, no TC offset) x coupling {weak, strong}, a set at each zone: REPORT ONLY (executor over-fire, class of W5)\n");
+            run_grid("T8H", mod_t8h, 6, true, GATE_REPORT, true, 0, false, -1, 180);
         }
     }
     g_obs_node = 0;

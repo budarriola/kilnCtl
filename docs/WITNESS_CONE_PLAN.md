@@ -861,58 +861,70 @@ failing cell must fail on the under-fire side (firing F short), never by over-fi
 for every observed zone (a look-again keeps the earlier cap), sets `has_learned` and `l_z` on zones with a learned firing, applies at most ONE
 learned-offset-only solve per firing when the peak segment starts (before any look; decision 56), restarts a zone's recorded intervals and its
 learning list from a look that answers `replaced_prev` (decision 55), passes `scheduled_dwell_min` (the profile's scheduled hold), and counts
-`limited_by` `add_30` applies. It adds no emulation of any rule production now implements.
+`limited_by` `add_max` applies. It sets `learned_start` on that single learned-start solve only (decision 62; every look's solve leaves it false, so a look-again-only request has no driver and corrects nothing: counted and gated in LRISK). It adds no emulation of any rule production now implements.
 
-**Gated D4 invariant** (grids W7, W10, W15, T8): per apply an event is `dwell_old > scheduled && r_cap < r_now && ceil := max(scheduled, floor(elapsed + r_cap)) <= dwell_old - 3`;
+**Gated D4 invariant** (grids W7, W7+, W10, W15, W15+, T8, T8+): per apply an event is `dwell_old > scheduled && r_cap < r_now && ceil := max(scheduled, floor(elapsed + r_cap)) <= dwell_old - 3`;
 it is honoured when the applied dwell is at most `ceil`, whatever plan was taken. Per grid violations must be 0, and the events summed over the four grids must be at least 1
-(non-vacuity). Measured 20 events (W7 3, W10 1, W15 6, T8 10), 0 violations.
+(non-vacuity). Measured on the WP2i production: 4 events (W7+ 1, W10 1, W15 1, W15+ 1), 0 violations; the count fell from 20 with the WP2i production (45 min add limit, guard-forecast decay), so the non-vacuity gate (at least 1) now rests on a small number.
 
-**Restated criteria (owner answers 2026-12-14, sec 11 decisions 52-56; each also keeps its original wording as an `info` line in the log):**
-W2 gates no over-fire in all 8 cells and reports the firing-cone F range; W3 unchanged (all 8 cells pass); W4 is report-only (guard excess of the coneless zones, 54);
+**Restated criteria (owner answers 2026-12-14, sec 11 decisions 52-56, 61; each also keeps its original wording as an `info` line in the log):**
+W2 gates no over-fire in all 8 cells and reports the firing-cone F range; W3 (decision 61, the coordinator accepted the under-fire cost of the guard-forecast decay) gates no over-fire and firing F >= 0.85 in all 8 cells and prints F per cell, the original "every cell passes both bounds" is an info line (the 1.5x load node ends at F 0.870); W4 is report-only (guard excess of the coneless zones, 54);
+W5 is reclassed D/EA (the executor's ramp-lock pacing with an aged zone keeps the healthy zones at the peak, not the witness; the weak-zone release rule is sec 13): it gates no witness minutes past the guard cap (D4), the firing add cap, and the conflict named; the guard excess and F stay as an info line with the cause;
 W9 gates one misread cuts at most half, the contradicting look replaces it (55), the recorded intervals restart, the follow-up lengthens again, guard holds;
 W10 is report-only (accepted misread risk); W11 gates L towards the truth without overshoot, monotone, the looks' corrections fall while the learned start (56) adds minutes before
-the first look, and no over-fire at any firing; W11b and W13 count over-fire instead of F >= 0.95 per firing; W14 gates no over-fire after anchoring; W15 gates the accepted residual
-(at most 3 of 120 cells, guard excess at most +0.05; measured 2 cells, +0.028); T1 gates "conflict named, guards hold"; T9@L gates "guard no worse than the no-trim run" (T9@C keeps its criterion).
+the first look, and no over-fire at any firing; W11b and W13 count over-fire instead of F >= 0.95 per firing; W12 puts the misread on the firing's last look, runs it both ways (-2 and +2 states; the -2 misread asks for more offset than the 3 C step allows and equals the reference, the +2 one differs) and asserts the misread run differs from the reference; W14 gates no over-fire after anchoring and measures the scheduled-equals-working-copy variant as an info line (same result: decision 49's withdrawal changes nothing there); W15 gates the accepted residual
+(at most 3 of 120 cells, guard excess at most +0.05; measured 0 cells, -0.022 with the production on dev); T1 gates "conflict named, guards hold"; T5 gates that the cross-zone limit binds (cone node) or cannot bind because every zone is trimmed alike (load node); T9@L gates "guard no worse than the no-trim run" (T9@C keeps its criterion).
 
-| Grid | Before (80ef2df69): pass/over/under, firing F min/median/max, max guard excess | Now: same |
+**Grids and what gates them (owner 2026-12-14: "underfiring is nearly as bad as overfiring"):** W7 runs the FULL grid (loads {1, 1.5, 2, 3}x, 120 cells with both observer nodes; the earlier default ran {1, 3}x, 60 cells); every gated grid (W7, W15, T8) also runs a denser-look variant (extra looks at 25 % and 70 % of the hold, ids `W7+`, `W15+`, `T8+`); LRISK trains L on W11 (3x load, six firings) and fires the W7 grid at all loads with that stale offset, no-look and standard-look variants, per observer node. Each prints pass/over/under, the firing F min/median/max, the max guard excess and the under-fire cause classes (add/firing limit, guard or cautious cap `r_cap < r_need`, no correction made, other; with `WP3_ORACLE_CLASSES=1` also "infeasible by hold" from a fixed-hold truth oracle, about 8 extra firings per under-fire cell, off by default). Gates per grid: no over-fire (W15, W15+: the accepted residual), the grid has the planned cell count, the D4 invariant, and the under-fire count at most its measured value + 1 (`W7_UNDER_MAX` 45, `W7D` 23, `W15` 84, `W15D` 81, `T8` 193, `T8D` 191, LRISK cone 13 / 16, load 32 / 28), so under-fire cannot grow silently; lowering a bound is welcome, raising one needs a decision.
+
+| Grid | WP2h harness (on the older production) | Now (WP2i production on dev): pass/over/under, firing F min/median/max, max guard excess |
 |---|---|---|
-| W7 (60) | 40/13/7, 0.204/1.066/1.688, +0.270 | 47/0/13, 0.204/1.028/1.170, -0.020 |
-| W10 (60) | 10/22/28, 0.382/0.986/1.881, +0.375 | 9/19/32, 0.382/0.912/1.458, +0.144 (report only) |
-| W15 (120) | 43/13/64, 0.336/0.940/1.944, +0.289 | 44/2/74, 0.352/0.916/1.252, +0.028 |
-| T8 (240) | 43/62/179, 0.136/0.612/1.688, +0.272 | 51/0/189, 0.136/0.528/1.170, -0.018 |
-| W2 (8, one or two looks) | firing F min 0.881 | firing F 0.753 .. 0.934, no over-fire |
-| W3 (8) | 6/8 pass, 2 over | 8/8 pass, firing F 1.000 .. 1.089 |
+| W7 FULL (120) | 47/0/13 (60 cells, {1, 3}x) | 76/0/44, 0.204/0.993/1.150, -0.043 |
+| W7+ (120) | n/a | 98/0/22, 0.204/1.024/1.220, -0.011 |
+| W10 (60) | 9/19/32, 0.382/0.912/1.458, +0.144 (report only) | 12/16/32, 0.382/0.885/1.359, +0.089 (report only) |
+| W15 (120) | 44/2/74, 0.352/0.916/1.252, +0.028 | 37/0/83, 0.352/0.888/1.136, -0.022 |
+| W15+ (120) | n/a | 40/0/80, 0.352/0.896/1.166, -0.043 |
+| T8 (240) | 51/0/189, 0.136/0.528/1.170, -0.018 | 48/0/192, 0.136/0.487/1.116, -0.049 |
+| T8+ (240) | n/a | 50/0/190, 0.136/0.535/1.161, -0.034 |
+| LRISK cone / load, no looks (36) | n/a | 24/0/12 and 5/0/31 |
+| LRISK cone / load, standard looks (60) | n/a | 45/0/15 and 33/0/27 |
+| W2 (8, one or two looks) | firing F 0.753 .. 0.934, no over-fire | firing F 0.658 .. 0.919, no over-fire |
+| W3 (8) | 8/8 pass, firing F 1.000 .. 1.089 | no over-fire, firing F 0.870 .. 1.068 (6 of 8 meet both original bounds; the 1.5x load node ends at 0.870) |
+
+Under-fire cause classes with the production on dev (cells): W7 guard/cautious cap 33, no correction 11; W7+ cap 11, no correction 11; W15 cap 71, add limit 2, no correction 10; W15+ cap 68, add limit 2, no correction 10; T8 cap 176, no correction 16; T8+ cap 174, no correction 16; LRISK cone no-looks other 12 (the learned start alone), looks cap 15; load no-looks cap 31, looks cap 27; W10 cap 23, add limit 2, no correction 6, other 1.
 
 | Case | Setup | Pass |
 |---|---|---|
 | W1 matched | load 1x, cone 6, 60 C/hr, 10 min hold, truth taken on the TC tip node S | no change (deadband), criterion met |
 | W2 cold centre | load 1.5x and 3x; observed at hold start and in the last 30 min of the ramp | no over-fire in any cell; firing-cone F range reported (cautious cap 52: a one- or two-look firing ends below F 1) |
-| W3 repeated | as W2, observed again at 50 % and 90 % of the corrected hold | caps hold; after decision 61 the 1.5x load node under-fires (F 0.870), so the all-pass criterion fails: restated in the WP3 rerun |
+| W3 repeated | as W2, observed again at 50 % and 90 % of the corrected hold | caps hold (45 added per correction, 60 shortened, 120 per firing); no over-fire and firing F >= 0.85 in all 8 cells (decision 61: the 1.5x load node ends at F 0.870); per-cell F printed |
 | W4 one set | middle TC reads 20 C high, set at the middle | report-only (owner 54): the coneless hot zones' guard excess is printed (+0.144 on the cone node), the lengthening stays inside the guard cap |
 | W4b multi-set | as W4, a set at each zone, all observed | middle set drives, a hot set caps; every set meets the guard part; where feasible every firing F >= 0.95, else the preview named the conflict |
 | W4c multi-set shorten | every TC reads 10 C low; one set left unobserved, then observed | no shortening until every set is observed and ahead; criterion at every set |
 | W4d pinned | as W4b, top set pinned | hold follows the top set; caps from all zones hold; middle set reported as ending short |
-| W5 aged kiln | `sim_kiln_inject_element_weak()` fraction chosen so the middle zone stalls 15 C short | correction computed at the stalled temperature, caps bind, criterion met |
+| W5 aged kiln | `sim_kiln_inject_element_weak()` fraction chosen so the middle zone stalls 15 C short | no witness minutes past the guard cap (D4) or the firing cap, conflict named; guard excess and F are info (D/EA: the executor's ramp-lock pacing, sec 13) |
 | W6 wrong cones | cones placed 4 numbers hotter than shown (firing cone 10 for 6) | refused (50 C or contradiction), no change |
 | W6b undetectable | cones placed 2 numbers hotter | record only: extension and guard F logged; extension within the 60/120 min caps |
-| W7 factorial | load {1, 1.5, 2, 3}x, finish rate {30, 60, 150} C/hr, hold {0, 10, 30} min, observation in ramp and in hold | no over-fired cell; firing-F distribution and under-fire count in the sim log (owner 2026-12-14) |
+| W7 factorial | load {1, 1.5, 2, 3}x (all four gated), finish rate {30, 60, 150} C/hr, hold {0, 10, 30} min, observation in ramp and in hold; plus the denser-look variant `W7+` | no over-fired cell; under-fire count within its bound; firing-F distribution and cause classes in the sim log (owner 2026-12-14) |
+| LRISK stale learned offset | L trained on W11 (3x), then the W7 grid at every load, no looks and standard looks, both nodes | no over-fire; under-fire within its bound; look-again-only requests make no correction (decision 62) |
 | W8 cones ahead | TC reads 15 C low, 30 min hold | hold shortened in at most two corrections, criterion met, cooling segment still runs |
 | W9 misread | firing cone reported Down while true state is Half | one correction cuts at most half the remaining hold; the following true look replaces the misread (55), recorded intervals restart, the hold lengthens again, guard holds (fire F reported) |
 | W10 threshold error | observer thresholds shifted by 0.15 F | report-only, accepted misread risk (owner 2026-12-14): counts and max guard excess printed; D4 invariant gated |
 | W11 learning | 10 consecutive firings, load 3x, 2 observations each (ramp and hold), big steps declined | `L` moves towards the true offset without overshooting it, the looks' corrections fall because the learned start (56) adds minutes before the first look, no over-fire at any firing (F reported) |
 | W11b big step | as W11, first observation's big step accepted | `L` reaches the observed offset at once, stays within 50 C, no over-fire in firings 1-3 |
-| W12 learning misread | as W11, one observation misread by two states, big step declined | `L` moves at most 3 C; undo restores it; without undo it recovers within 3 firings |
+| W12 learning misread | as W11, the firing's last look misread by two states (both ways), big step declined | `L` moves at most 3 C; the misread run differs from the reference; undo restores it; without undo it recovers within 3 firings |
 | W13 noisy observer | as W11, each reported state off by one band with probability 0.2 (seeded) | `L` ends within 5 C of the noise-free run; no over-fire in at least 90 % of firings (full criterion count reported) |
-| W14 hot start | restart at 900 C and at 1150 C in the peak ramp, cones carrying earlier heat work | no correction before the first observation; after anchoring no over-fire (F reported); headroom from the origin dwell |
-| W15 model error | W7 grid under each truth perturbation | only the accepted model-error residual over-fires (E -20 %: at most 3 of 120 cells, guard excess at most +0.05; measured 2, +0.028); distribution reported |
+| W14 hot start | restart at 900 C and at 1150 C in the peak ramp, cones carrying earlier heat work | no correction before the first observation; after anchoring no over-fire (F reported); headroom from the origin dwell; the scheduled = working copy (40 min) run is an info line |
+| W15 model error | W7 grid (60 cells x 4 perturbations) under each truth perturbation; also with the denser looks | only the accepted model-error residual over-fires (E -20 %: at most 3 of 120 cells, guard excess at most +0.05; measured 0, -0.022); under-fire within its bound; distribution reported |
 | T1 trim, spread | middle TC 25 C high, a set at each zone (needs two corrections and the 25 C limit) | conflict named (`r_cap < r_need`) or F >= 0.95, and every guard holds (the original Trim/time criterion is an info line) |
 | T2 strong coupling | as T1 with `coupling_ratio` set so a 25 C trim lifts neighbours about 15 C, and once with no identified model (0.5 fallback) | every neighbour within the guard part; forecast neighbour rise never below the sim's (conservative) |
 | T3 near ceiling | peak target 8 C below the middle zone's ceiling | no positive trim offered; Hold only |
 | T4 full power | middle element weakened to mean duty 0.95 at the peak | Hold offered, criterion met |
-| T5 cross-zone | `cross_zone_max_delta_c` 30 C, middle 25 C cold | the 5 C margin binds before the 25 C limit |
+| T5 cross-zone | `cross_zone_max_delta_c` swept 30 .. 16 C, middle TC 15 C high, a set at each zone | cone node: the trim never grows as the limit tightens and falls (20 -> 15.5 C); load node: every zone is trimmed alike (spread 0), the limit cannot bind (recorded); the old 28 C setting never bound (trim steps are 10 C) |
 | T6 trim then ahead | as T1, middle set observed ahead after the trim | trim reduced before any shortening; no setpoint step leaving the peak |
 | T7 cap relief | top TC reads 10 C low (zone 10 C hot), caps the Hold for a cold middle | negative top trim lets the hold proceed; top true firing F >= 0.95 |
-| T8 factorial | W7 grid with the middle zone {0, 10, 20, 30} C cold and coupling {weak, strong} preset ratios | no over-fired cell; distribution reported (owner 2026-12-14) |
+| T8 factorial | W7 grid with the middle zone {0, 10, 20, 30} C cold and coupling {weak, strong} preset ratios; also with the denser looks | no over-fired cell; under-fire within its bound; distribution reported (owner 2026-12-14) |
+| T8H heavy middle (report only) | W7 grid (60 cells) x middle zone 2x / 3x / 4x the load x coupling {weak, strong}, no TC offset, a set at each zone | report-only, not gated (executor over-fire, the class of W5: the neighbours soak behind the 25 C arrival gate while the heavy middle catches up; the T8 diagnosis measured 13 of 180 cells over-firing on baseline production, up to +0.84 guard excess, 150 C/hr ramps, 0-10 min holds); over/under/pass printed side by side; sec 13 is the release rule that would act on it |
 | T9 negative trim | top zone 10 C hot (the 20 C original is an info line), negative trim chosen | cone node: top true firing F >= 0.95, guard part holds; load node: guard no worse than the no-trim run |
 
 ### 9.4 JS: `test_main_witness.js` (node, picked up by `check_page_js_tests.ps1`)
@@ -1017,7 +1029,7 @@ WP9.
 | **WP2b Learning** (implemented) | sec 7.1 update rule (pure): soft/hard limits, ramp step, `learn_big`, `far`, undo value | WP1b | 9.1 learning; negtests 2b |
 | **WP2d Hot start** (implemented, `witness_hotstart.c/.h`, `test_witness_hotstart.c`) | `hot_start` decision from its four inputs, unanchored state, `t_x` anchoring, anchoring-only apply, unanchored-zone caps (pure) | WP1b | 9.1 hot start; negtests 2d |
 | **WP2c Trim solve** (implemented) | plans and recommendation, trim bounds, coupling gain, cross-zone spread, duty limits, trim-before-shorten; diff check extended to trims | WP2a | 9.1 trim solve and diff-check trim items; negtests 2c |
-| **WP3 Sim (implemented on the WP2h production; 3 expected misses W4c@L, W5@C, W5@L in `K_MISS[]` with cause classes, every other case gates; D4 gated)** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
+| **WP3 Sim (implemented on the WP2i production; 1 expected miss W4c@L in `K_MISS[]` with its cause class, every other case gates; D4, the full W7 grid, the denser-look variants, LRISK and the under-fire bounds gated; W5 reclassed D/EA)** | `sim_witness.c` per sec 9.3 (harness as decided there), `build_host_tests.ps1` entry | S1 plant on dev, WP2a-d | every 9.3 case passes; distribution in the sim log. A miss stops the work and is reported to the coordinator before WP5a (dT decay over the hold, thresholds, learning steps or trim rule revisited); no tuning of pass criteria |
 | **WP4 Core move** (implemented) | sec 4.5 move and rename with every listed reference | none | renamed test passes unchanged; LCD admin-gate and malloc-caps checks green; negtests 4; target build green |
 | **WP5a Profile v5 core** | `profile_t` fields (`profiles_types.h`), `PROFILE_VERSION` 5 and migration (`profiles_http.c`, `docs/CONFIG_MIGRATION_CHAIN.md`), NVS and cfg codecs, HARD and window checks, start-time trim handling per Q1 | WP3 green | 9.2 profile v5; `check_config_migration_steps.ps1`; negtests 5a |
 | **WP5b Profile v5 on-device text paths** | `profiles_parse_profile_fields()` and the live-edit POST (zeroed candidate, every field, carry trims, `clear_trims`), peak-move clears trims (Q1 (a)), JSON emit/parse, `live_edit_fields_in_range()` and LCD apply keep trims | WP5a, WP4 | 9.2 parsers and LCD; negtests 5b |
@@ -1131,11 +1143,78 @@ fail HARD. Either would lock the profile out of saving or starting.
 - **Builtin cone names (owner 2026-12-14):** 9 of the 18 rated builtins do not match their computed cone (e.g. BQ1000 is cone 06 on Orton's chart, not 05). Names are left as they are for now and the witness ignores them (`docs/WITNESS_CONE_BUILTINS.md`).
 
 **WP3 readings (sim_witness.c; the coordinator numbers them at landing):**
-- WP3 reading (pending number): the harness drives production as WP7 will: it records the widened interval of every non-look-again observation per zone and calls `witness_infer_firing`, passes `scheduled_dwell_min` = the profile's scheduled hold, learns toward `witness_learn_target_from_intervals` over those intervals (look-again observations skipped, an all-Upright-only set not counted as observed), copies `dt_cap` to `has_dt_cap/dt_cap` per observed zone, sets `has_learned` from `n_z > 0`, restarts a zone's intervals and learning list on `replaced_prev`, and commits the cap and the restart only with an accepted apply (a refused look commits nothing).
-- WP3 reading (pending number): the "at most one learned-offset-only adjustment per firing" is made when the peak segment starts (before any look), as a hold solve with no zone observed; only the Hold plan can result (M1). `n_z` counts firings that learned: a look-again makes no update, so it does not count (harness fix; it had counted at the first look of any kind and kept `n_z` at 0 on the load-node runs).
-- WP3 reading (pending number): single-run cases run once per observer node (ids end `@C` / `@L`) and stay gated; W2 gates "no over-fire, F range reported" on all 8 cells, W3 gates all cells passing; W5, T4 gate "caps bind, conflict named, guards hold"; T1 the same; T9 top 10 C hot, with `@L` "guard no worse than the no-trim run" (the top zone's effective offset is -11.8 C at the load node, the guard sits at its limit before the hold and a trim only slews while dwelling).
-- WP3 reading (pending number): W10 and W4 are report-only (accepted risks, answers to owner questions 3 and 4); W15 gates the accepted model-error residual at the measured value plus one cell and 0.02 F; W11/W11b/W13/W14 score over-fire instead of per-firing F >= 0.95 (decision 52) with the original criterion as an `info` line; W9 gates the latest-look-wins mechanics (replacement, interval restart, lengthens again, guard) and prints a second-look run (fire F, guard) as info.
-- WP3 reading (pending number): the learned start is limited by the cap of an unobserved set, min(`L_z`, 0) (coordinator ruling 1): with `L_z` 6.0 to 17.6 C it adds at most +6 min before the first look (cone node r_cap 16.4 min, hold 10), so on the load-node run the firing F stays at 0.75 across the six W11 firings (looks +21 -> +15 min); reported, not changed.
-- Measured 2026-12-14 on the WP2h production, defaults, 83-104 s: W7 47/0/13, W10 9/19/32, W15 44/2/74, T8 51/0/189 (pass/over/under); D4 20 events, 0 violations; negtests (all through `tools/negtest.ps1`, all caught): `scheduled_dwell_min` dropped (D4 violations in W7, W10, W15, T8), re-observation off (0 events fails the non-vacuity gate), `has_dt_cap` not set (W7 3, W15 9, T8 54 over-fire cells), learned start off (W11@C and W11@L), interval restart dropped (W9@C and W9@L).
-- The remaining misses and their cause classes are in the `K_MISS[]` comment block of `sim_witness.c`: W4c@L (D, F 0.824), W5@C and W5@L (H, no finish-short latch in the stepper).
+- WP3 reading (pending number): the harness drives production as WP7 will; the caller duties it exercises are: record the widened interval of every non-look-again observation per zone and call `witness_infer_firing`; copy `dt_cap` to `has_dt_cap/dt_cap` per observed zone (a look-again keeps the earlier cap); pass `scheduled_dwell_min` = the profile's scheduled hold; set `has_learned` from `n_z > 0` and `l_z` from the learned offset; make at most ONE learned-offset-only solve per firing when the peak segment starts, before any look, with `learned_start = true` on that solve only (decision 62: every look's solve, including a look-again-only request, leaves it false and then has no driver and corrects nothing; LRISK counts those requests and gates that none changed the hold); learn toward `witness_learn_target_from_intervals` over the recorded intervals (look-again observations skipped, an all-Upright-only set not counted as observed, `n_z` counts firings that learned); restart a zone's intervals and learning list on `replaced_prev`; commit the cap and the restart only with an accepted apply (a refused look commits nothing).
+- WP3 reading (pending number): single-run cases run once per observer node (ids end `@C` / `@L`) and stay gated. W2 gates "no over-fire, F range reported" on all 8 cells; W3 gates no over-fire and F >= 0.85 on all 8 cells (decision 61, the under-fire cost accepted by the coordinator; original criterion an info line); W5 is reclassed D/EA and gates "no witness minutes past the cap, conflict named" (the healthy zones' guard excess is executor ramp-lock pacing with an aged zone: info line; the weak-zone release rule is sec 13, a separate package); T4 and T1 gate "caps bind, conflict named, guards hold"; T9 top 10 C hot, with `@L` "guard no worse than the no-trim run" (the top zone's effective offset is -11.8 C at the load node, the guard sits at its limit before the hold and a trim only slews while dwelling). W5's firing added +0 min (the aged zone's stall leaves nothing for the witness to lengthen), so its D4 gate has no events there.
+- WP3 reading (pending number): W10 and W4 are report-only (accepted risks, answers to owner questions 3 and 4); W15 gates the accepted model-error residual (at most 3 cells, guard excess at most +0.05; `W15_MAX_OVER` / `W15_MAX_EXC` in the code, measured 0 cells and -0.022 with the production on dev); W11/W11b/W13/W14 score over-fire instead of per-firing F >= 0.95 (decision 52) with the original criterion as an `info` line; W9 gates the latest-look-wins mechanics (replacement, interval restart, lengthens again, guard) and prints a second-look run (fire F, guard) as info. W12's misread sits on the firing's last look and the misread run must differ from the reference (a -2 misread alone is vacuous: the 3 C learning step saturates both runs).
+- WP3 reading (pending number): the W11 load-node firing F of 0.658 in all six firings (cone node 0.859, cone-node run reaching 0.881) comes from the cautious cap (decision 52) plus decision 49's withdrawal of witness-added minutes above the guard cap, not from the learned-start cap: the learned start adds +10 to +23 min before the first look on the load node (`r_need` 19-38 min against `r_cap` 23-34 min) and the looks then correct by +15 down to -8 min; reported, not changed.
+- WP3 reading (pending number): W14 with the scheduled hold 10 min against a working copy of 40 min (decision 49 may withdraw the extra 30 min) and with scheduled = working copy = 40 min ends at the same dwell and F on both nodes (cone node 59 / 57 min, load node 76 / 72 min for the 900 / 1150 C restarts, 0 D4 events): the withdrawal changes nothing here, so the 10 min scheduled run is the stricter one and gates.
+- WP3 reading (pending number): T5's original 30 vs 28 C comparison could not bind (the spread limit applies to readings plus trims, trims move in 10 C steps and a firing makes at most two corrections, so 30 and 28 C both end at 20 C). The sweep 30 / 28 / 24 / 20 / 16 C shows the limit cutting the cone-node trim 20 -> 15.5 C; on the load node every zone is trimmed by the same 20 C, the spread stays 0 and no setting can bind (recorded and gated as such).
+- Measured 2026-12-14 on the WP2i production (origin/dev 6710e03a7), defaults, default run 182 s (the full W7 grid, three denser-look variants and LRISK added about 100 s to the 83-104 s of the WP2h run): see the table in sec 9.3; D4 4 events, 0 violations.
+- NEGTEST_LINE_PLACEHOLDER
+- The remaining miss and its cause class is in the `K_MISS[]` comment block of `sim_witness.c`: W4c@L (D, F 0.824).
 
+## 13. Weak-zone release (design, pending owner)
+
+Owner decision 2026-12-14, "equal miss": stop holding the healthy zones back (the ramp lock and the arrival wait, which keep the shared setpoint for a
+lagging zone) when their forecast guard over-fire equals the weak zone's forecast shortfall, so neither side misses by more than the other. Today the
+healthy zones wait for the weak one (keep-together): after an aged element the healthy zones soak far past the guard (W5: +0.707 on the cone node), and a
+zone that never arrives (mid 30 C) holds the firing to the 40 h cap. A separate package (not WP3, not the witness): the harness measured it as a study.
+
+The heavy-middle grid `T8H` of sec 9.3 (middle zone 2-4x the load, no weak element, no TC offset) is the same class: the executor holds the healthy neighbours at the peak while the middle zone catches up (13 of 180 cells over-fire on baseline production, up to +0.84 guard excess); it is report-only in the harness and the rule below would act on it (not measured on it yet).
+
+Measured (host sim, W5-style aged middle element, one set at the weak zone, looks at ramp-30, hold start, 50 % and 90 %; planned firing 9.86 h; cells are
+release minutes held, healthy guard excess / weak-zone firing F (firing hours); "no" = never released; max miss = the larger of the two misses; node C cone node, L load node):
+
+| scenario | node | oracle equal-miss (truth sweep) | keep-together (today) | stop-at-guard | RULE | RULE max miss | keep max miss |
+|---|---|---|---|---|---|---|---|
+| W5 mid 15C (2 cones) | C | 180, +0.332 / 0.668 (12.90 h) | no, +0.707 / 0.933 (13.44 h) | 133, -0.022 / 0.390 (12.15 h) | 180, +0.331 / 0.667 (12.89 h) | 0.333 | 0.707 |
+| W5 mid 15C (2 cones) | L | none (keep is closest) | no, +0.284 / 0.644 (13.44 h) | 133, -0.063 / 0.353 (12.50 h) | 180, +0.023 / 0.458 (12.89 h) | 0.542 | 0.356 |
+| mid 8C (1 cone) | C | 147, +0.330 / 0.670 (12.31 h) | no, +0.467 / 0.777 (12.51 h) | 108, -0.013 / 0.409 (11.72 h) | 145, +0.315 / 0.658 (12.29 h) | 0.342 | 0.467 |
+| mid 8C (1 cone) | L | none (keep is closest) | no, +0.117 / 0.534 (12.51 h) | 108, -0.121 / 0.340 (11.94 h) | 145, +0.011 / 0.451 (12.29 h) | 0.549 | 0.466 |
+| mid 23C (3 cones) | C | 228, +0.339 / 0.661 (13.72 h) | no, +1.473 / 1.462 (15.54 h) | 153, -0.086 / 0.312 (12.49 h) | 216, +0.252 / 0.595 (13.52 h) | 0.405 | 1.473 |
+| mid 23C (3 cones) | L | 276, +0.326 / 0.674 (14.52 h) | no, +0.854 / 1.047 (15.63 h) | 167, -0.097 / 0.307 (13.01 h) | 229, +0.037 / 0.462 (13.74 h) | 0.538 | 0.854 |
+| mid 30C | C | 284, +0.348 / 0.652 (14.65 h) | no, +17.165 / 9.000 (40.00 h) | 204, -0.035 / 0.341 (13.34 h) | 300, +0.455 / 0.732 (14.93 h) | 0.455 | 17.165 |
+| mid 30C | L | none (keep is closest) | no, +11.771 / 8.734 (40.00 h) | 204, -0.133 / 0.269 (13.56 h) | 283, +0.034 / 0.450 (14.65 h) | 0.550 | 11.771 |
+| top 15C | C | 202, +0.336 / 0.664 (13.29 h) | no, +0.980 / 1.117 (14.28 h) | 149, -0.026 / 0.374 (12.42 h) | 203, +0.346 / 0.672 (13.31 h) | 0.346 | 0.980 |
+| top 15C | L | 248, +0.326 / 0.674 (14.00 h) | no, +0.511 / 0.805 (14.36 h) | 149, -0.080 / 0.323 (12.73 h) | 203, +0.033 / 0.463 (13.31 h) | 0.537 | 0.511 |
+| bottom 15C | C | 202, +0.336 / 0.664 (13.29 h) | no, +0.979 / 1.117 (14.28 h) | 149, -0.026 / 0.374 (12.42 h) | 204, +0.350 / 0.675 (13.32 h) | 0.350 | 0.979 |
+| bottom 15C | L | 248, +0.326 / 0.674 (13.99 h) | no, +0.511 / 0.805 (14.36 h) | 149, -0.080 / 0.323 (12.73 h) | 204, +0.037 / 0.465 (13.32 h) | 0.535 | 0.511 |
+| 2-zone 15C | C | 216, +0.429 / 0.571 (13.52 h) | no, +1.060 / 0.919 (14.47 h) | 151, -0.028 / 0.289 (12.45 h) | 206, +0.348 / 0.525 (13.37 h) | 0.475 | 1.060 |
+| 2-zone 15C | L | 264, +0.421 / 0.579 (14.27 h) | no, +0.567 / 0.660 (14.55 h) | 151, -0.090 / 0.244 (12.75 h) | 206, +0.035 / 0.361 (13.37 h) | 0.639 | 0.567 |
+| no cones 15C | C | 180, +0.332 / 0.668 (12.90 h) | no, +0.707 / 0.933 (13.44 h) | 133, -0.022 / 0.390 (12.15 h) | 180, +0.331 / 0.667 (12.89 h) | 0.333 | 0.707 |
+| no cones 15C | L | none (keep is closest) | no, +0.284 / 0.644 (13.44 h) | 133, -0.223 / 0.266 (12.15 h) | 180, +0.023 / 0.458 (12.89 h) | 0.542 | 0.356 |
+| cones all zones 15C | C | 180, +0.334 / 0.666 (12.89 h) | no, +0.707 / 0.933 (13.44 h) | 133, -0.019 / 0.387 (12.14 h) | 183, +0.356 / 0.682 (12.92 h) | 0.356 | 0.707 |
+| cones all zones 15C | L | none (keep is closest) | no, +0.284 / 0.644 (13.44 h) | 180, +0.018 / 0.455 (12.88 h) | no, +0.284 / 0.644 (13.44 h) | 0.356 | 0.356 |
+| no weak zone | C | none (keep is closest) | no, -0.093 / 1.006 (10.05 h) | no, -0.093 / 1.006 (10.05 h) | no, -0.093 / 1.006 (10.05 h) | 0.000 | 0.000 |
+| no weak zone | L | none (keep is closest) | no, -0.049 / 1.113 (10.48 h) | no, -0.049 / 1.113 (10.48 h) | no, -0.049 / 1.113 (10.48 h) | 0.000 | 0.000 |
+| mid 4C (mild, catches up) | C | 126, +0.330 / 0.686 (12.04 h) | no, +0.791 / 1.137 (12.74 h) | 96, -0.023 / 0.410 (11.49 h) | 127, +0.295 / 0.645 (11.98 h) | 0.355 | 0.791 |
+| mid 4C (mild, catches up) | L | 129, +0.276 / 0.720 (12.60 h) | no, +0.342 / 0.784 (12.74 h) | 96, -0.114 / 0.355 (11.74 h) | 165, +0.280 / 0.719 (12.61 h) | 0.281 | 0.342 |
+
+Reading the table: on the cone node the rule has the smaller max miss than keep-together in all 10 scenarios (0.33-0.48 against 0.47-17.2) and lands within
+0.002-0.19 of the oracle's equal-miss release (one scenario with all three zones coned within 0.04). On the load node the forecast (built on the cone node) lets
+the rule release late: it is better than keep-together in 3 of 10 scenarios (the largest keep misses), equal in 1 and worse in 6 (max miss 0.28-0.64 against 0.34-11.8
+for keep); the load node's equal-miss point does not exist in four of them (the truth sweep finds none: "none, keep is closest"). Robustness (columns of the
+study, not reproduced here): an assumed lag of 6 C is the best single value when no cone is seen (0 C releases early, 10 C late: on the W5 cone-node row 0.141 / 0.331 / 0.486 healthy
+excess at 0 / 6 / 10 C against the oracle 0.332), a weak-rate misestimate of x0.5 or x1.6 moves the release by at most a few minutes, a fitted weak model and no looks change nothing on the cone node.
+The bound checks hold: the healthy zones are never worse than keep-together, the weak zone never worse than stop-at-guard with the same offsets, the firing
+never longer than keep.
+
+**Recommended rule** (evaluated every 60 s once a zone has lagged for 60 s; hooks `profile_executor_weak_release.c`, the history in the stepper state, the
+witness forecast reused read-only):
+
+```
+lagging = zones with (ramp: reading < setpoint - 25 C) or (hold arrival wait: not at peak - 3 C and not stalled), excluding released zones
+if lagging empty or held < 60 s or released: return
+offset(z)  = own set's offset, else median of the observed sets', else learned L_z, else ASSUMED_LAG 6 C      # cone lag to the cone node
+E = max over healthy zones of forecast guard excess if the shared setpoint keeps waiting for the lagging zones   (witness forecast, 60 s history)
+S = 1 - forecast firing F of the lagging zone, projected flat at its present reading
+if E > 0 and E >= S: release the lagging zones (latch finish-short for them, shared setpoint resumes)
+```
+
+The trade in both directions (owner: over-firing is about as bad as under-firing): releasing earlier cuts the healthy zones' over-fire (guard excess) and raises the weak zone's under-fire (its shortfall 1 - F); releasing later does the reverse. Keep-together puts the whole miss on the healthy zones (excess up to +17.2 on a zone that never arrives), stop-at-guard puts it on the weak zone (F 0.24-0.41, excess about -0.02 to -0.22); the rule releases where the two forecast misses are equal, so each side is reported in every cell above as excess / F.
+
+Coordinator calls: the assumed lag is 6 C when no cone has been seen; the finish-short latch spans segments (a release stays for the rest of the firing).
+
+Pending the owner: (1) a stalled weak zone (it can no longer reach the peak): option A release it at once (the study's `stall release` column) or option B treat it like any lagging zone (the rule decides); (2) the tie: release at E >= S (measured) or only E > S;
+(3) `stretch_max_pct` (the ramp-assist stretch cap) also caps the ramp lock, so a large stretch cap keeps healthy zones waiting longer before the rule can act:
+tie the two or keep them separate.
