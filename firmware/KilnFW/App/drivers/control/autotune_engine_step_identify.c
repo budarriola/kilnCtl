@@ -812,6 +812,17 @@ void handle_probe_done_locked(void)
     s_at.probe_k_rough = probe.k_gain_c_per_duty;
     s_at.probe_tau_s = probe.tau_s;
     s_at.probe_dead_time_s = probe.dead_time_s;
+    s_at.probe_rise_c = s_at.actual_valid ? s_at.actual_c - baseline_c : 0.0f;
+    if (s_at.probe_rise_c < 0.0f) s_at.probe_rise_c = 0.0f;
+    /* MED-3: a probe cut on the rise bound before its fit converged gives K low (8 %: 25x low), so the identify duty
+     * would be computed far too high. Refuse; E3 designs a real high-gain probe. */
+    if (s_at.probe_ended_on_rise_bound && !probe.extrapolation_converged) {
+        force_relays_off();
+        s_at.state = AUTOTUNE_ENGINE_ABORTED;
+        snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "too strong for target mode at this target (probe fit not converged)");
+        ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
+        return;
+    }
 
     /* duty = (target - baseline) / K_rough -- the duty that, at this rough
      * gain, asymptotes the step response at target_c. Refused, not clamped,
@@ -890,12 +901,12 @@ void handle_probe_done_locked(void)
 
     /* E3b: the identify duty must render as a partial duty (0.2 at min_on 20 s / 60 s window rendered OFF). Flooring
      * would land the asymptote above the target, so refuse instead. */
-    if (reach < autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg) ||
-        !(autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg) > 0.0f)) {
+    if (!(autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg, false) > 0.0f) ||
+        autotune_identify_duty_for_cfg(reach, &AT_ZR().heater_cfg, false) != reach) {
         force_relays_off();
         s_at.state = AUTOTUNE_ENGINE_ABORTED;
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason),
-                 "identify duty %.2f is below what this heater renders (min on); raise the target", (double)reach);
+                 "identify duty %.2f cannot render as a partial duty (min on/off); change the target", (double)reach);
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }

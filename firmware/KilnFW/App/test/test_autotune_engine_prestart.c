@@ -6451,7 +6451,7 @@ static void test_probe_done_refuses_identify_duty_that_renders_off(void)
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
     s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24: 14 s on of a 20 s min-on */
     handle_probe_done_locked();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "below what this heater renders") != NULL,
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "cannot render as a partial duty") != NULL,
                "refused with the min-on message");
 }
 

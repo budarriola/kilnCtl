@@ -71,7 +71,8 @@ EXT_RAM_BSS_ATTR s_at_t s_at;
 static void autotune_apply_target_off_settle_floor(thermal_guard_cfg_t *cfg)
 {
     if (!(s_at.target_mode && !s_at.probe_phase && s_at.state == AUTOTUNE_ENGINE_SETTLING)) return;
-    float fl = autotune_target_off_settle_floor_s(s_at.probe_dead_time_s, s_at.probe_tau_s);
+    float fl = autotune_target_off_settle_floor_s(s_at.probe_dead_time_s, s_at.probe_tau_s, s_at.probe_rise_c,
+                                                  cfg->runaway_rate_c_per_min > 0.0f ? cfg->runaway_rate_c_per_min : 1.0f);
     float cur = cfg->off_settle_s > 0.0f ? cfg->off_settle_s : AUTOTUNE_GUARD_DEFAULT_OFF_SETTLE_S;
     if (fl > cur) cfg->off_settle_s = fl;
 }
@@ -811,7 +812,12 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
                 const float b_c = s_at.zone_baseline_c[s_at.zone_index];
                 const float span_c = s_at.target_c - b_c;
                 if (span_c > 0.0f && (s_at.actual_c - b_c) >= AUTOTUNE_PROBE_MAX_RISE_FRAC * span_c) {
-                    probe_converged = true;
+                    if (++s_at.probe_rise_over_count >= AUTOTUNE_PROBE_RISE_BOUND_SAMPLES) {
+                        probe_converged = true;
+                        s_at.probe_ended_on_rise_bound = true;
+                    }
+                } else {
+                    s_at.probe_rise_over_count = 0u;
                 }
             }
             const bool settle_hit = step_settle_check_locked(); /* always runs: it tracks the peak slope */
@@ -1636,6 +1642,9 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.probe_k_rough = 0.0f;
     s_at.probe_tau_s = 0.0f;
     s_at.probe_dead_time_s = 0.0f;
+    s_at.probe_rise_c = 0.0f;
+    s_at.probe_rise_over_count = 0u;
+    s_at.probe_ended_on_rise_bound = false;
     s_at.target_achieved_c = 0.0f;
     /* Same staleness class as target_achieved_c immediately above: only set
      * once STEPPING is reached (~line 2102), so a run whose SETTLING phase
@@ -1764,7 +1773,7 @@ bool autotune_engine_run(uint8_t zone_index, float step_duty, autotune_rule_t ru
     /* E3b: floor at the effective min-on; refuse when no partial duty renders. */
     if (step_duty > 0.0f) {
         heater_output_cfg_t rc = autotune_zone_render_cfg(zone_index);
-        float rendered = autotune_identify_duty_for_cfg(step_duty, &rc);
+        float rendered = autotune_identify_duty_for_cfg(step_duty, &rc, true);
         if (!(rendered > 0.0f)) {
             if (err_msg) {
                 snprintf(err_msg, err_cap,
@@ -1772,6 +1781,10 @@ bool autotune_engine_run(uint8_t zone_index, float step_duty, autotune_rule_t ru
                          (unsigned long)rc.window_ms, (unsigned long)rc.min_on_ms, (unsigned long)rc.min_off_ms);
             }
             return false;
+        }
+        if (fabsf(rendered - step_duty) > 1e-4f) {
+            ESP_LOGI(AT_TAG, "autotune zone %u: step duty %.3f adjusted to %.3f to render within min on/off", zone_index,
+                     (double)step_duty, (double)rendered);
         }
         step_duty = rendered;
     }
@@ -1946,6 +1959,9 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
     s_at.probe_k_rough = 0.0f;
     s_at.probe_tau_s = 0.0f;
     s_at.probe_dead_time_s = 0.0f;
+    s_at.probe_rise_c = 0.0f;
+    s_at.probe_rise_over_count = 0u;
+    s_at.probe_ended_on_rise_bound = false;
     s_at.step_duty = autotune_probe_duty_for_cfg(&AT_ZR().heater_cfg); /* PHASE 1: probe, not the real identification duty yet */
     /* Same override as the plain duty path -- see its own comment. Target
      * mode's own duties (0.15 probe, typically well under 0.5 identify too)

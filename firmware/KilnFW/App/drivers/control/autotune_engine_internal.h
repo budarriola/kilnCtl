@@ -390,31 +390,49 @@ static inline float autotune_probe_duty_for_cfg(const heater_output_cfg_t *cfg)
 #define AUTOTUNE_ENGINE_PROBE_DURATION_S 600u
 /* E3b: the probe ends once the reading has risen this fraction of (target - baseline). */
 #define AUTOTUNE_PROBE_MAX_RISE_FRAC 0.25f
+/* ... and must hold on this many consecutive samples (a one-sample spike does not end the probe). */
+#define AUTOTUNE_PROBE_RISE_BOUND_SAMPLES 2u
 
 /* E3b: identify / step duty floored at the effective min-on like the probe (AUTOTUNE_STEP_MIN_DUTY 0.2 at min_on 20 s
- * on a 60 s window rendered OFF). Returns max(duty, probe floor), or 0.0f when no partial duty renders (caller
- * refuses). Declared after autotune_probe_duty_for_cfg. */
-static inline float autotune_identify_duty_for_cfg(float duty, const heater_output_cfg_t *cfg)
+ * on a 60 s window rendered OFF), and checked at the upper end (window - on >= min_off, else it renders full ON).
+ * Returns max(duty, probe floor), or 0.0f when no partial duty renders. At the upper end clamp=true (plain runs)
+ * lowers the duty to the largest renderable one, clamp=false (target runs: a changed duty moves the asymptote) refuses. */
+static inline float autotune_identify_duty_for_cfg(float duty, const heater_output_cfg_t *cfg, bool clamp)
 {
     float f = autotune_probe_duty_for_cfg(cfg);
     if (!(f > 0.0f)) return 0.0f;
-    return duty > f ? duty : f;
+    float d = duty > f ? duty : f;
+    uint32_t mo = cfg->min_on_ms < HEATER_MIN_ON_MS_FLOOR ? HEATER_MIN_ON_MS_FLOOR : cfg->min_on_ms;
+    uint32_t on_ms = (uint32_t)(d * (float)cfg->window_ms);
+    if (d < 1.0f && (on_ms >= cfg->window_ms || cfg->window_ms - on_ms < cfg->min_off_ms)) { /* d == 1.0 is deliberate full ON */
+        if (!clamp || cfg->window_ms <= cfg->min_off_ms) return 0.0f;
+        d = (float)(cfg->window_ms - cfg->min_off_ms) / (float)cfg->window_ms * 0.99f;
+        on_ms = (uint32_t)(d * (float)cfg->window_ms);
+        if (on_ms < mo || cfg->window_ms - on_ms < cfg->min_off_ms) return 0.0f;
+    }
+    return d;
 }
 
 /* E3b: guard 3 (thermal_guard.c, heat commanded off) waits OFF_SETTLE_S = 120 s before its 1 C/min rate check. After a
  * target-mode probe heats, a plant with an effective lag of ~106-129 s keeps rising above that rate past 120 s, a false
- * trip. During the target re-settle only (target_mode, !probe_phase, SETTLING) the settle is floored at the probe fit's
- * dead time + AUTOTUNE_OFF_SETTLE_TAU_MULT x tau (the coast horizon), capped at AUTOTUNE_OFF_SETTLE_CAP_S: the cap is
- * the probe length (600 s); a stuck-on heater still trips within it, and the Pico (S1/S2) and K4 cover the window.
- * Side effect, accepted: guard 3's 20 C margin check shares the settle gate and is delayed the same amount.
- * Returns 0 (no floor: the guard keeps its configured settle) when the fit is unusable. */
+ * trip. During the target re-settle only (target_mode, !probe_phase, SETTLING) the settle is floored at the time the
+ * coast needs to decay below the guard's runaway rate: L + tau * ln(max(1, A / (tau * r))), A = the probe's rise, r =
+ * the runaway rate in C/s (first-order decay: rate = A/tau * exp(-t/tau)), capped at AUTOTUNE_OFF_SETTLE_CAP_S = 300 s.
+ * The cap bounds the blind window of a stuck-on heater (~75 C of rise at 0.2x power in sim, not the 190 C a 600 s cap
+ * allowed); 300 s passed the normal case on the same tick. What covers that window (it is NOT full coverage):
+ *   - guard 5 (max_temp_c) only while max_temp_c > 0;
+ *   - Pico S1 absolute max only: autotune sends the Pico no setpoint context (no setpoint call in autotune_engine*.c), so
+ *     S2 (setpoint-relative) does not tighten;
+ *   - S8 (Pico rate guard) ships disabled; A0a overrun checks run in STEPPING only, not here.
+ * Side effect, accepted: guard 3's 20 C margin check shares the settle gate and is delayed the same amount; the margin
+ * itself is NOT loosened (coordinator decision). Returns 0 (no floor) when the fit is unusable. */
 #define AUTOTUNE_GUARD_DEFAULT_OFF_SETTLE_S 120.0f /* mirrors thermal_guard.c OFF_SETTLE_S (0 in the cfg means this) */
-#define AUTOTUNE_OFF_SETTLE_TAU_MULT 3.0f
-#define AUTOTUNE_OFF_SETTLE_CAP_S 600.0f
-static inline float autotune_target_off_settle_floor_s(float dead_time_s, float tau_s)
+#define AUTOTUNE_OFF_SETTLE_CAP_S 300.0f
+static inline float autotune_target_off_settle_floor_s(float dead_time_s, float tau_s, float rise_c, float rate_c_per_min)
 {
-    if (!(tau_s > 0.0f) || !(dead_time_s >= 0.0f)) return 0.0f;
-    float f = dead_time_s + AUTOTUNE_OFF_SETTLE_TAU_MULT * tau_s;
+    if (!(tau_s > 0.0f) || !(dead_time_s >= 0.0f) || !(rate_c_per_min > 0.0f)) return 0.0f;
+    float ratio = rise_c / (tau_s * (rate_c_per_min / 60.0f));
+    float f = dead_time_s + (ratio > 1.0f ? tau_s * logf(ratio) : 0.0f);
     return f > AUTOTUNE_OFF_SETTLE_CAP_S ? AUTOTUNE_OFF_SETTLE_CAP_S : f;
 }
 
@@ -754,6 +772,10 @@ typedef struct {
     float    probe_k_rough; /* K estimated from the probe fit; target_mode only, 0 until valid */
     float    probe_tau_s;   /* E3b: the probe fit's tau / dead time, feed the guard-3 post-probe settle floor; 0 until valid */
     float    probe_dead_time_s;
+    float    probe_rise_c;  /* probe reading rise over baseline when the probe ended (guard-3 floor input) */
+    uint8_t  probe_rise_over_count;  /* consecutive samples over the rise bound */
+    bool     probe_ended_on_rise_bound;
+    /* E3 moves probe_tau_s / probe_dead_time_s / probe_rise_c into at_zone_rt_t (global here: one target run at a time) */
     /* Post-hoc landing point -- computed by autotune_finalize_fit() once the
      * identification step's OWN fit is in (baseline_c + k_gain_c_per_duty *
      * step_duty, i.e. what the fitted model says this step actually
