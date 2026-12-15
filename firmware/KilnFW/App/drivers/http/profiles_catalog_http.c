@@ -507,7 +507,7 @@ esp_err_t profile_detail_get_handler(httpd_req_t *req)
     APPEND("{\"id\":%ld,\"builtin\":false,\"read_only\":false,\"name\":\"%s\",\"zone_mask\":%u,"
            "\"segment_count\":%u,\"feasibility\":\"%s\",\"exceeds_ceiling\":%s,"
            "\"ceiling_note\":\"%s\",\"slot_rev\":%lu,"
-           "\"trims_c\":[%.1f,%.1f,%.1f],\"trim_seg\":%u,\"segments\":[",
+           "\"trim0\":%.9g,\"trim1\":%.9g,\"trim2\":%.9g,\"trim_seg\":%u,\"segments\":[",
            id, name_escaped, p->zone_mask, p->segment_count,
            profile_feasibility_verdict_str(rollup), exceeds_ceiling ? "true" : "false",
            ceiling_note_escaped, (unsigned long)slot_rev_at_read, (double)p->zone_trim_c[0], (double)p->zone_trim_c[1],

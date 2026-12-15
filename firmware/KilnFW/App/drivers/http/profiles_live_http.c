@@ -239,7 +239,7 @@ static esp_err_t live_send_working_content(httpd_req_t *req)
                     (unsigned long)sg->dwell_min, sg->io_target, sg->io_state, sg->io_blocking,
                     sg->io_leave_on_at_end);
     }
-    LIVE_APPEND("],\"trims_c\":[%.1f,%.1f,%.1f],\"trim_seg\":%u}", (double)w->zone_trim_c[0], (double)w->zone_trim_c[1],
+    LIVE_APPEND("],\"trim0\":%.9g,\"trim1\":%.9g,\"trim2\":%.9g,\"trim_seg\":%u}", (double)w->zone_trim_c[0], (double)w->zone_trim_c[1],
                 (double)w->zone_trim_c[2], (unsigned)w->trim_seg);
 #undef LIVE_APPEND
     heap_caps_free(w);
