@@ -147,9 +147,9 @@ Firmware fix for the finding below: the stretch advances at `min(stretch rate, c
 | ORACLE+1%K | 311 (0/0/0/311), 18.65, 1.000 | 20 (20/0/0/0), 14.77, 0.979 |
 | M1 | 332 (0/0/2/330), 18.95, 0.998 | 27 (21/4/2/0), 14.89, 0.979 |
 | ORACLE-B | 331 (0/2/2/327), 18.86, 1.000 | 27 (20/5/2/0), 14.93, 0.981 |
-| BOOT | 441 (37/1/64/339), 27.63, 0.810 | 260 (195/1/64/0), 17.87, 0.710 |
+| BOOT | 441 (37/1/64/339), 26.99, 0.817 | 260 (195/1/64/0), 17.98, 0.694 |
 
-Guard 4 no longer trips (0 of 520 in every arm). The remaining guard-1 trips are `hold_1p10_6h` (20 of 20, under-powered kiln, below). Verdict 25 pass / 0 fail / 1 invalid (was 9 / 0 / 17). The canary pin is now `== 0` DRIFT with an advance assertion (setpoint advanced 2378 C over 37727 stretch s in the 20-seed canary, worst stretch-tick gap 28.0 C), so a freeze cannot pass.
+RA=0 (freeze-only, reported ungated) is unchanged by the cap: ORACLE 33, +1%K 33, M1 35, ORACLE-B 33, BOOT 431 seeds tripped, RMS 13.93 / 13.92 / 14.04 / 14.08 / 17.12, reach 0.967 / 0.971 / 0.958 / 0.960 / 0.429 (table A). The remaining BOOT g1 trips at RA=1 (195) are queued for E3. Guard 4 no longer trips (0 of 520 in every arm). The remaining guard-1 trips are `hold_1p10_6h` (20 of 20, under-powered kiln, below). Verdict 25 pass / 0 fail / 1 invalid (was 9 / 0 / 17). The canary pin is now `== 0` DRIFT with an advance assertion (setpoint advanced 2378 C over 37727 stretch s in the 20-seed canary, worst stretch-tick gap 28.0 C), so a freeze cannot pass.
 
 ### Finding for the owner (RESOLVED by "Stretch cap landed" above; kept as the original diagnosis)
 
