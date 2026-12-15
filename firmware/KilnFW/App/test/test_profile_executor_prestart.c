@@ -6077,6 +6077,58 @@ static void test_wp6a_trim_may_only_shrink_unless_dwelling(void)
     TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "opposite sign while not dwelling: shrinks to 0 and stops");
 }
 
+static void wp6a_setup_cool_after_trim(float trim_c, float rate_c_per_hr)
+{
+    wp6a_setup_trim_run(600.0f, 0.0f);
+    s_exec.profile.segments[1].ramp_c_per_hr = rate_c_per_hr;
+    s_exec.segment_index = 1; /* outside trim_seg (0), a controlled cool from 1000 */
+    s_exec.dwelling = false;
+    s_exec.target_c = 1000.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].effective_target_c = 1000.0f;
+    zone_trim_applied_tick(1.0f); /* seed the previous base */
+    s_exec.zones[1].trim_applied_c = trim_c;
+}
+
+static void test_wp6a_trim_unwind_follows_controlled_cool(void)
+{
+    TEST_SECTION("WP6a: after trim_seg, in a controlled-rate ramp the own setpoint never moves against the schedule "
+                 "nor faster than the rate; in a hold the trim unwinds to 0");
+    const float dt = 1.0f;
+    const float per_tick = 50.0f * dt / 3600.0f;
+    /* (a) -25 trim then a 50 C/hr cool: the own setpoint never rises */
+    wp6a_setup_cool_after_trim(-25.0f, 50.0f);
+    float prev_own = zone_commanded_setpoint_c(&s_exec.zones[1], 1);
+    bool rose = false;
+    for (int i = 0; i < 3000; i++) {
+        s_exec.target_c -= per_tick;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+        zone_trim_applied_tick(dt);
+        float own = zone_commanded_setpoint_c(&s_exec.zones[1], 1);
+        if (own > prev_own + 1e-3f) rose = true;
+        prev_own = own;
+    }
+    TEST_CHECK(!rose, "WP6a: a -25 trim in a 50 C/hr cool never raises the own setpoint");
+    TEST_CHECK(s_exec.zones[1].trim_applied_c > -25.0f && s_exec.zones[1].trim_applied_c <= 0.0f,
+               "WP6a: the negative trim unwinds toward 0 while the shared target falls to meet the own setpoint");
+    /* (b) +20 trim then a 50 C/hr cool: the own setpoint never falls faster than 50 C/hr */
+    wp6a_setup_cool_after_trim(20.0f, 50.0f);
+    prev_own = zone_commanded_setpoint_c(&s_exec.zones[1], 1);
+    bool too_fast = false;
+    for (int i = 0; i < 3000; i++) {
+        s_exec.target_c -= per_tick;
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+        zone_trim_applied_tick(dt);
+        float own = zone_commanded_setpoint_c(&s_exec.zones[1], 1);
+        if (prev_own - own > per_tick + 1e-3f) too_fast = true;
+        prev_own = own;
+    }
+    TEST_CHECK(!too_fast, "WP6a: a +20 trim in a 50 C/hr cool never makes the own setpoint fall faster than 50 C/hr");
+    /* (c) a following hold: the trim still unwinds to 0 */
+    wp6a_setup_cool_after_trim(20.0f, 0.0f);
+    for (int i = 0; i < 2000; i++) zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "WP6a: in a following hold (rate 0) the trim unwinds to 0");
+}
+
 static void test_wp6a_capped_zone_slews_only_after_cap_caught_up(void)
 {
     TEST_SECTION("WP6a: an approach-capped zone's trim starts to grow only once effective_target_c == the shared target");
@@ -14959,6 +15011,7 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_ff_neighbour_compared_with_its_own_setpoint();
     test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint();
     test_wp6a_trim_may_only_shrink_unless_dwelling();
+    test_wp6a_trim_unwind_follows_controlled_cool();
     test_wp6a_capped_zone_slews_only_after_cap_caught_up();
     test_wp6a_faulted_or_inactive_zone_trim_goes_to_zero();
     test_wp6a_hold_cache_invalidates_on_neighbour_trim();

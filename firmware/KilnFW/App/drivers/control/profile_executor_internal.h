@@ -548,8 +548,8 @@ typedef struct {
      * s_exec.target_c directly.
      *
      * Deliberately NOT consulted by ramp-lock (profile_executor.c's
-     * lock_ok loop, still actual_c vs the shared s_exec.target_c) or
-     * segment-advance (still s_exec.target_c == seg->target_c) -- see this
+     * lock_ok loop compares actual_c against min(shared, own) = s_exec.target_c + min(trim_applied_c, 0), so a
+     * positive trim never holds the lock) or segment-advance (still s_exec.target_c == seg->target_c) -- see this
      * field's own zone_cfg_t::approach_rate_cap_c_per_hr comment for the
      * full list of what this option deliberately leaves untouched.
      *
@@ -570,6 +570,9 @@ typedef struct {
      * zone_trim_c[z] while dwelling in trim_seg, back to 0 after leaving it, slewed (never stepped). 0 for every
      * firing without trims (the memset at run start), so the helper then returns exactly today's value. */
     float trim_applied_c;
+    /* WP6a: zone_base_setpoint_c() as of the previous trim tick; the difference is how far the shared schedule moved
+     * this tick, which bounds how far the trim may unwind in a controlled-rate ramp outside trim_seg. */
+    float trim_prev_base_c;
 
     /* Contact-cycle accounting (TODO.md 6A.1): heater_output counts relay
      * transitions per zone in RAM; this is how much of that count has
@@ -1543,8 +1546,8 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
  * profile_executor.c's BANGBANG branch and thermal_guard_input_t.setpoint_c
  * feed, and internally by pid_family_zone_tick()/pid_fuzzy_prepare_gains(). */
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi);
-/* WP6a: today's commanded setpoint WITHOUT the trim (shared target, or the capped effective_target_c). Consumers
- * that stay on the shared setpoint until WP6b (the guard input) read this one. */
+/* WP6a: today's commanded setpoint WITHOUT the trim (shared target, or the capped effective_target_c). The thermal
+ * guard input is zone_commanded_setpoint_c() (with the trim), not this. */
 float zone_base_setpoint_c(const zone_runtime_t *z, uint8_t zi);
 /* WP6a: advance every active zone's trim_applied_c by one tick (slew). Called once per executor tick, after the
  * segment-stepping and approach-cap updates. */

@@ -81,6 +81,9 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
     const bool in_trim_seg = (s_exec.profile.trim_seg == s_exec.segment_index);
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
+        const float base_c = zone_base_setpoint_c(z, zi);
+        const float base_delta_c = base_c - z->trim_prev_base_c;
+        z->trim_prev_base_c = base_c;
         if (z->trim_applied_c == 0.0f && !(in_trim_seg && s_exec.dwelling && zi < PROFILE_TRIM_ZONES &&
                                            s_exec.profile.zone_trim_c[zi] != 0.0f)) {
             continue; /* nothing applied, nothing to apply: zero trims never touch anything */
@@ -113,6 +116,23 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
         float delta = goal - z->trim_applied_c;
         if (delta > step) delta = step;
         else if (delta < -step) delta = -step;
+        /* Outside trim_seg, in a ramp with a controlled rate r: the own setpoint (base + trim) may move only in the
+         * schedule's direction and never faster than |r|, so the trim unwinds only as far as that allows (a negative
+         * trim in a cool holds the own setpoint flat; a positive trim in a controlled cool persists). Holds and
+         * uncapped segments (r == 0) unwind at the slew rate as above. */
+        if (!in_trim_seg && !s_exec.dwelling && s_exec.segment_index < s_exec.profile.segment_count &&
+            s_exec.profile.segments[s_exec.profile.segment_count > 0 ? s_exec.segment_index : 0].ramp_c_per_hr > 0.0f) {
+            const float r_dt = s_exec.profile.segments[s_exec.segment_index].ramp_c_per_hr * (dt_s / 3600.0f);
+            const float dir = (base_delta_c > 0.0f) ? 1.0f : ((base_delta_c < 0.0f) ? -1.0f : 0.0f);
+            /* own delta = base_delta + delta must lie in [0, r_dt] along dir */
+            float lo = (dir >= 0.0f) ? -base_delta_c : (-r_dt - base_delta_c);
+            float hi = (dir >= 0.0f) ? (r_dt - base_delta_c) : -base_delta_c;
+            if (dir == 0.0f) { lo = 0.0f; hi = 0.0f; }
+            const float want = delta;
+            if (delta < lo) delta = lo;
+            if (delta > hi) delta = hi;
+            if (want * delta < 0.0f) delta = 0.0f; /* never grow the trim to satisfy the limit */
+        }
         z->trim_applied_c += delta;
     }
 }

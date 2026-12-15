@@ -1089,7 +1089,7 @@ void executor_task_entry(void *arg)
              * commanded duty). !sensor_ok[zi] still holds the lock exactly
              * as before -- an invalid reading says nothing about direction
              * and must still stop the ramp. */
-            if (!sensor_ok[zi] || ((s_exec.target_c + s_exec.zones[zi].trim_applied_c) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
+            if (!sensor_ok[zi] || ((s_exec.target_c + fminf(s_exec.zones[zi].trim_applied_c, 0.0f)) - s_exec.zones[zi].actual_c) > EXEC_RAMP_LOCK_BAND_C(zi)) {
                 lock_ok = false;
                 lagging |= (uint8_t)(1u << zi);
             }

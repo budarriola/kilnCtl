@@ -106,7 +106,7 @@ static uint8_t lock_lagging_mask(const mirror_zone_t zones[TEST_ZONE_COUNT], flo
         if (old_fabsf) {
             held = !zones[zi].sensor_ok || fabsf(zones[zi].actual_c - target_c) > TEST_RAMP_LOCK_BAND_C;
         } else {
-            held = !zones[zi].sensor_ok || ((target_c + zones[zi].trim_applied_c) - zones[zi].actual_c) > TEST_RAMP_LOCK_BAND_C;
+            held = !zones[zi].sensor_ok || ((target_c + fminf(zones[zi].trim_applied_c, 0.0f)) - zones[zi].actual_c) > TEST_RAMP_LOCK_BAND_C;
         }
         if (held) lagging |= (uint8_t)(1u << zi);
     }
@@ -307,6 +307,25 @@ void run_test_ramp_lock_onesided(void)
         TEST_CHECK(segment_elapsed_s == 100, "WP6a: the dwell clock advances with a deep negative trim (no over-firing)");
         zones[1].actual_c = 40.0f; /* 30 C below its own setpoint of 70 */
         TEST_CHECK(lock_lagging_mask(zones, target_c, false) == 2u, "WP6a: a zone below its OWN setpoint still holds the lock");
+    }
+
+    /* --- WP6a: a POSITIVE trim never holds the lock (min(shared, own)): a zone 8 C below the shared target
+     * under a +20 trim (28 C below its own setpoint, deeper than the 25 C band) must not freeze the dwell clock. */
+    {
+        mirror_zone_t zones[TEST_ZONE_COUNT] = {
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 100.0f},
+            {.active = true, .faulted = false, .sensor_ok = true, .actual_c = 92.0f, .trim_applied_c = 20.0f},
+        };
+        float target_c = 100.0f;
+        uint32_t segment_elapsed_s = 0;
+        uint16_t segment_elapsed_rem_ms = 0;
+        for (int i = 0; i < 10; i++) {
+            uint8_t lagging = lock_lagging_mask(zones, target_c, /*old_fabsf=*/false);
+            step_schedule(&target_c, &segment_elapsed_s, &segment_elapsed_rem_ms, 100.0f, 600.0f, 10.0f, lagging == 0,
+                          /*stretched_this_tick=*/false, /*stretch_rate_c_per_s=*/-1.0f);
+        }
+        TEST_CHECK(lock_lagging_mask(zones, target_c, false) == 0, "WP6a: a zone at target-8 under a +20 trim does not hold the lock");
+        TEST_CHECK(segment_elapsed_s == 100, "WP6a: the dwell clock advances with a positive trim (never frozen by it)");
     }
 
     /* --- NEGATIVE-TEST SEAM: an invalid sensor must still hold the lock,
