@@ -1154,7 +1154,7 @@ fail HARD. Either would lock the profile out of saving or starting.
 - WP3 negtests redone at the WP3 fix-round HEAD, all through `tools/negtest.ps1` with the unmutated baseline passing and an `-ExpectPattern` naming the failing line, all CAUGHT: `scheduled_dwell_min` dropped (`FAIL [W7+|W10|W15|W15+] D4`), learned start dropped (`FAIL [W11@L]`), learned start always true (`FAIL [LRISK@C|L]`), W9 interval restart dropped (`FAIL [W9@C]`), `has_dt_cap` off (`FAIL [W7]`), dense looks removed (`FAIL [W7+:under]`), W7 shrunk to two loads (`FAIL [W7] grid size`), T8 / LRISK under-fire bounds tightened (`FAIL [T8:under]`, `FAIL [LRISK@L:under]`), W3 F floor 0.95 (`FAIL [W3]`), W12 misread removed (`FAIL [W12@L]`: on the cone node the -2 misread alone still differs), W5 conflict never named (`FAIL [W5@C]`), T5 limit not tightened (`FAIL [T5@C]`), W2 per-correction cap at 10 (`FAIL [W2] caps`), look-again count dropped (`FAIL [LRISK@C] look-again`).
 - The remaining miss and its cause class is in the `K_MISS[]` comment block of `sim_witness.c`: W4c@L (D, F 0.824).
 
-## 13. Weak-zone release (design, pending owner)
+## 13. Weak-zone release (design, owner decided 2026-12-14)
 
 Owner decision 2026-12-14, "equal miss": stop holding the healthy zones back (the ramp lock and the arrival wait, which keep the shared setpoint for a
 lagging zone) when their forecast guard over-fire equals the weak zone's forecast shortfall, so neither side misses by more than the other. Today the
@@ -1216,6 +1216,4 @@ The trade in both directions (owner: over-firing is about as bad as under-firing
 
 Coordinator calls: the assumed lag is 6 C when no cone has been seen; the finish-short latch spans segments (a release stays for the rest of the firing).
 
-Pending the owner: (1) a stalled weak zone (it can no longer reach the peak): option A release it at once (the study's `stall release` column) or option B treat it like any lagging zone (the rule decides); (2) the tie: release at E >= S (measured) or only E > S;
-(3) `stretch_max_pct` (the ramp-assist stretch cap) also caps the ramp lock, so a large stretch cap keeps healthy zones waiting longer before the rule can act:
-tie the two or keep them separate.
+Owner decisions 2026-12-14 (the three questions are answered): (1) equal miss: release where the healthy zones' forecast guard over-fire E > 0 and E >= the weak zone's forecast shortfall S; the weak zone is named in the run summary. (2) A weak zone that stalls while held keeps its finish-short guard-1 relief, and the hold-back continues to the equal-miss point. (3) The equal-miss release works only with ramp-assist stretch ON; `ramp_assist_stretch_max_pct` also caps the hold-back (0 % = release as soon as a zone lags). (4) A hard backstop in every mode: the healthy zones are never forecast to over-fire by more than 1 cone. Implementation is a separate package (WP-WZ, its own section at the end of this plan).
