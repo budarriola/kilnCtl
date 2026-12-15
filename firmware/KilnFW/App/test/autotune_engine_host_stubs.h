@@ -566,12 +566,13 @@ bool zones_config_get_pc_link_abort_silence_ms(float *out_ms)
     return true;
 }
 
+static float s_stub_heater_window_ms = 0.0f, s_stub_heater_min_on_ms = 0.0f, s_stub_heater_min_off_ms = 0.0f; /* 0 = engine default */
 bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float *out_min_on_ms, float *out_min_off_ms)
 {
     (void)zone_index;
-    if (out_window_ms) *out_window_ms = 0.0f;
-    if (out_min_on_ms) *out_min_on_ms = 0.0f;
-    if (out_min_off_ms) *out_min_off_ms = 0.0f;
+    if (out_window_ms) *out_window_ms = s_stub_heater_window_ms;
+    if (out_min_on_ms) *out_min_on_ms = s_stub_heater_min_on_ms;
+    if (out_min_off_ms) *out_min_off_ms = s_stub_heater_min_off_ms;
     return false;
 }
 

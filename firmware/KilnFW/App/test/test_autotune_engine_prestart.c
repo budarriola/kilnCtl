@@ -5261,6 +5261,7 @@ static void test_probe_done_computes_identify_duty_and_rewinds_to_settling(void)
                  "quantized probe trace picks an identify duty and rewinds to SETTLING");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
+    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
     const float baseline_c = 30.6f;
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
@@ -6399,6 +6400,7 @@ static void test_probe_done_accepts_identify_duty_above_the_progress_duty_min_fl
                  "normally, unaffected by the new check");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
+    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
     const float baseline_c = 30.0f;
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, /*k_gain_c_per_duty=*/41.0f, /*tau_s=*/270.0f,
                                          /*dead_time_s=*/20.0f, /*duty_step=*/AUTOTUNE_ENGINE_PROBE_DUTY,
@@ -6419,6 +6421,7 @@ static void test_probe_done_refuses_identify_duty_below_the_step_floor(void)
     TEST_SECTION("A0a: target mode refuses (never raises) an identify duty under the 0.2 floor, naming the fix");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
+    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
     const float baseline_c = 30.0f;
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
     s_at.target_c = baseline_c + 5.0f; /* reach ~ 0.12: above the 0.01 arming floor, under 0.2 */
@@ -6429,11 +6432,27 @@ static void test_probe_done_refuses_identify_duty_below_the_step_floor(void)
     TEST_CHECK(strlen(s_at.abort_reason) < sizeof(s_at.abort_reason) - 1u, "the message fits its 96 B buffer untruncated");
     memset(&s_at, 0, sizeof(s_at));
     s_at.zone_index = 0;
+    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
     write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
     s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24 */
     handle_probe_done_locked();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_SETTLING && s_at.step_duty >= AUTOTUNE_STEP_MIN_DUTY,
                "identify duty 0.24 is accepted, at the duty the target needs");
+}
+
+// E3b: the identify duty must render at the effective min-on; refused (never raised) otherwise.
+static void test_probe_done_refuses_identify_duty_that_renders_off(void)
+{
+    TEST_SECTION("E3b: target identify duty 0.24 at min_on 20 s on a 60 s window renders OFF -> refused");
+    memset(&s_at, 0, sizeof(s_at));
+    s_at.zone_index = 0;
+    AT_ZR().heater_cfg = (heater_output_cfg_t){.window_ms = 60000u, .min_on_ms = 20000u, .min_off_ms = 10000u};
+    const float baseline_c = 30.0f;
+    write_synthetic_fopdt_trace_for_zone(0, baseline_c, 41.0f, 270.0f, 20.0f, AUTOTUNE_ENGINE_PROBE_DUTY, 60);
+    s_at.target_c = baseline_c + 10.0f; /* reach ~ 0.24: 14 s on of a 20 s min-on */
+    handle_probe_done_locked();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "below what this heater renders") != NULL,
+               "refused with the min-on message");
 }
 
 static void test_probe_done_propagates_probe_fit_failure(void)
@@ -8253,6 +8272,7 @@ void run_test_autotune_engine_prestart(void)
     test_probe_done_refuses_identify_duty_below_the_progress_duty_min_floor();
     test_probe_done_accepts_identify_duty_above_the_progress_duty_min_floor();
     test_probe_done_refuses_identify_duty_below_the_step_floor();
+    test_probe_done_refuses_identify_duty_that_renders_off();
     test_probe_done_propagates_probe_fit_failure();
     test_relay_setpoint_narrow_rig_span_now_has_a_usable_window();
     test_relay_setpoint_wide_span_keeps_the_full_50c_headroom();

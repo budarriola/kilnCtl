@@ -441,6 +441,16 @@ static void case_e3b_units(void)
     TEST_CHECK(autotune_engine_run(0, 0.2f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "plain run accepted");
     TEST_CHECK(s_at.step_duty * 60000.0f >= 10000.0f, "plain run step duty rendered on");
     printf("  plain run step duty %.3f (asked 0.2)\n", (double)s_at.step_duty);
+    s_stub_heater_window_ms = 60000.0f; s_stub_heater_min_on_ms = 20000.0f; s_stub_heater_min_off_ms = 10000.0f;
+    at_setup("small_tau15_b20", 1300.0f, true);
+    TEST_CHECK(autotune_engine_run(0, 0.2f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "min_on 20 s: run accepted");
+    TEST_CHECK(s_at.step_duty * 60000.0f >= 20000.0f, "min_on 20 s: 0.2 floored up to a renderable duty");
+    printf("  min_on 20 s: step duty %.3f\n", (double)s_at.step_duty);
+    s_stub_heater_min_off_ms = 50000.0f;
+    at_setup("small_tau15_b20", 1300.0f, true);
+    TEST_CHECK(!autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)) && strstr(err, "cannot render") != NULL,
+               "unrenderable cfg: run refused with a reason");
+    s_stub_heater_window_ms = s_stub_heater_min_on_ms = s_stub_heater_min_off_ms = 0.0f;
 }
 
 int main(void)
