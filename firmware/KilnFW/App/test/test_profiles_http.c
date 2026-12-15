@@ -4259,17 +4259,6 @@ static void test_validate_trims_review_items(void)
                    strstr(warn, "will not be applied") == NULL,
                "L5: no warning when the trims are valid");
 
-    /* LOW-2: profiles_http_save() counts the dropped-trims warning too. */
-    {
-        uint8_t sid = 0, w_bad = 0, w_ok = 0;
-        char serr[160];
-        p.trim_seg = 1;
-        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &sid, &w_bad, serr, sizeof(serr)), "L5 save: off-peak trim_seg saves");
-        p.trim_seg = 2;
-        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &sid, &w_ok, serr, sizeof(serr)), "L5 save: valid trims save");
-        TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
-    }
-
     /* M2b: the shared drop rule turns an invalid-trim profile into one HARD accepts. */
     p = trim_candidate();
     p.zone_trim_c[0] = 6.0f;
@@ -4292,6 +4281,23 @@ static void test_validate_trims_review_items(void)
                "parser leaves no poisoned trims even when it refuses later");
     TEST_CHECK(!profile_has_trims(&poisoned) && poisoned.trim_seg == PROFILE_TRIM_SEG_NONE,
                "H1: parser output carries zero trims and trim_seg NONE");
+
+    /* LOW-2: profiles_http_save() counts the dropped-trims warning too. */
+    {
+        nvs_stub_reset();
+        memset(g_stub_zone_type, 0, sizeof(g_stub_zone_type));
+        g_stub_zone_max_temp_c[0] = 1300.0f;
+        g_stub_zone_max_temp_c[2] = 1300.0f;
+        profile_t sp = make_stored_profile(); /* peak = segment 2, zones 0 and 2 */
+        sp.zone_trim_c[0] = 6.5f;
+        uint8_t sid = 0, w_bad = 0, w_ok = 0;
+        char serr[160] = "";
+        sp.trim_seg = 2;
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_ok, serr, sizeof(serr)), serr[0] ? serr : "L5 save: valid trims save");
+        sp.trim_seg = 1; /* off the peak: dropped at start */
+        TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &sp, &sid, &w_bad, serr, sizeof(serr)), serr[0] ? serr : "L5 save: off-peak trim_seg saves");
+        TEST_CHECK(w_bad == (uint8_t)(w_ok + 1u), "L5 save: warn_count is one higher when trims would be dropped");
+    }
 }
 
 static void test_validate_trims(void)
