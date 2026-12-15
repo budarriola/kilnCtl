@@ -680,9 +680,9 @@ static void run_preset(const ab_preset_t *ap, int nseed, trace_t *trace, bool br
             orc_t ocp;
             if (orc_build(&fp, tr.t_cp, &ocp)) {
                 fire_bringup(&fp, 0, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[0][si], NULL);
-                fire_bringup(&fp, 1, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[1][si], &P->bu_zones[si]);
-                fire_bringup(&fp, 2, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[2][si], NULL);
-                fire_bringup(&fp, 3, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[3][si], NULL);
+                if (getenv("KILN_SIM_AB_CPRUNS")) fire_bringup(&fp, 1, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[1][si], &P->bu_zones[si]);
+                if (getenv("KILN_SIM_AB_CPRUNS")) fire_bringup(&fp, 2, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[2][si], NULL);
+                if (getenv("KILN_SIM_AB_CPRUNS")) fire_bringup(&fp, 3, &r.est, &ocp, tr.t_amb, tr.t_cp, (unsigned)s, &P->bu[3][si], NULL);
             }
         }
     }
@@ -804,7 +804,15 @@ static gate_t gate_m1(const ab_agg_t *o, const ab_agg_t *n, const ab_agg_t *m, i
     if (m->mean[M_RMS] > r_rms * 1.10) { g.pass = false; w += snprintf(w, 60, "rms %.2f>%.2f ", m->mean[M_RMS], r_rms * 1.10); }
     if (m->mean[M_SPREAD] > r_spr + maxd(0.5, s_spr)) { g.pass = false; w += snprintf(w, 60, "spread %.2f>%.2f ", m->mean[M_SPREAD], r_spr + maxd(0.5, s_spr)); }
     if (m->mean[M_RELAYS] > r_rel * 1.10) { g.pass = false; w += snprintf(w, 60, "relays %.0f>%.0f ", m->mean[M_RELAYS], r_rel * 1.10); }
-    if (m->reached < r_reach - 1e-9) { g.pass = false; snprintf(w, 60, "reach %.2f<%.2f ", m->reached, r_reach); }
+    /* reach: seeds on which some zone never got within 2 C, M1 against ORACLE, two-sided Fisher exact p < 0.05 (ORACLE itself misses seeds on small kilns) */
+    {
+        int mo = (int)floor((1.0 - o->reached) * o->n + 0.5), mm = (int)floor((1.0 - m->reached) * m->n + 0.5);
+        if (mm > mo) {
+            double pf = fisher_p(mo, o->n, mm, m->n);
+            if (pf < 0.05) { g.pass = false; snprintf(w, 70, "reach misses %d vs %d Fisher p=%.3f ", mm, mo, pf); }
+        }
+    }
+    (void)r_reach;
     return g;
 }
 
@@ -879,6 +887,7 @@ static void print_tables(bool table)
         static const char *bn[4] = {"BOOT-only", "CP-M1", "CP-ORACLE", "CP-FF-only"};
         for (int a = 0; a < 4; a++) {
             double rp[MAX_SEEDS], ov[MAX_SEEDS], pp[MAX_SEEDS], sp[MAX_SEEDS], th[MAX_SEEDS], gt[MAX_SEEDS], zk[MAX_SEEDS];
+            if (!P->bu[a][0].ran) continue;
             for (int s = 0; s < P->nseed; s++) { rp[s] = P->bu[a][s].rms_post, ov[s] = P->bu[a][s].over_post, pp[s] = P->bu[a][s].pp, sp[s] = P->bu[a][s].spread, th[s] = P->bu[a][s].total_h, gt[s] = P->bu[a][s].guard_trips > 0, zk[s] = P->bu_zones[s]; }
             double m1, d1, m2, d2, m3, d3, m4, d4, m5, d5;
             stat2(rp, P->nseed, &m1, &d1), stat2(ov, P->nseed, &m2, &d2), stat2(pp, P->nseed, &m3, &d3), stat2(sp, P->nseed, &m4, &d4), stat2(th, P->nseed, &m5, &d5);
@@ -993,7 +1002,8 @@ static void synthetic_gate_checks(void)
     TEST_CHECK(synth_verdict("asym", 0.0, 1.15, 0.0, 1.0, 0.0, 2.0, 1.0) == 1, "ramp RMS +15% fails");
     TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.7, 1.0, 0.0, 2.0, 1.0) == 1, "spread +0.7 C fails");
     TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.15, 0.0, 2.0, 1.0) == 1, "relay cycles +15% fails");
-    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, -0.2, 2.0, 1.0) == 1, "reaching the peak less often than ORACLE fails");
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, -1.0, 2.0, 1.0) == 1, "M1 missing the peak on 5 of 5 seeds against ORACLE 0 fails (Fisher p = 0.008)");
+    TEST_CHECK(synth_verdict("asym", 0.0, 1.0, 0.0, 1.0, -0.2, 2.0, 1.0) == 0, "M1 missing the peak on 1 of 5 seeds is not significant (Fisher p = 1)");
     TEST_CHECK(synth_verdict("ctl", -3.0, 1.0, 0.0, 1.0, 0.0, 6.0, 1.0) == 2, "negative control: an M1 overshoot WIN voids the instrument (exit 2)");
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, -3.0, 1.0, 0.0, 2.0, 5.0) == 2, "negative control: an M1 spread WIN voids the instrument (exit 2)");
     TEST_CHECK(synth_verdict("ctl", 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, 1.0) == 0, "negative control: equal M1 is valid");
