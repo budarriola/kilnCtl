@@ -8859,7 +8859,7 @@ static void test_az_default_t_test_and_order(void)
 
     /* two conditions at once: T_test over max and a hot zone -> the T_test refusal comes first */
     az_reset();
-    s_stub_extra_ch_temp_c[1] = 1250.0f;
+    s_stub_extra_ch_temp_c[1] = 1350.0f;
     az_expect_refused(1400.0f, "above the kiln maximum", "T_test over max is reported before the hot zone");
 
     /* global before zone: recovery mode and a profile on a tuned zone -> the global message */
