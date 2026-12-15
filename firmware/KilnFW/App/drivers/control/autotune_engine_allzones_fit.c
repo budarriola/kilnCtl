@@ -83,6 +83,7 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 void az_ws_sample(az_ws_t *w, bool record_ramp)
 {
     w->n_samples++;
+    az_ws_win_push(w);
     for (uint8_t k = 0; k < w->nz; k++) aaz_gb_tick(&w->gb[k], (double)w->s_t[k], (double)w->s_c[k]);
     if (!w->win_frozen) {
         for (uint8_t k = 0; k < w->nz; k++) {
@@ -220,6 +221,7 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
     w->cp_converged = converged;
     bool all_curve = true;
     double kramp = 0.0, tau_max = 0.0;
+    w->hold_tau_s = 0.0f;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->u_cp[k] = NAN; /* fail closed: a zone whose hold cannot be fitted has NaN headroom, which stops the run */
         w->kp_use[k] = 0.0;
@@ -227,6 +229,7 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
         aaz_exp_fit_t hf;
         memset(&hf, 0, sizeof(hf));
         if (w->hold_n >= 8u && aaz_exp_fit(w->dscr[0], (int)w->hold_n, (double)AAZ_GB_SAMPLE_S, 0.0, &hf)) w->u_cp[k] = hf.u_inf;
+        if (isfinite(hf.tau_s) && (float)hf.tau_s > w->hold_tau_s) w->hold_tau_s = (float)hf.tau_s; /* the dwell stationarity window floor (checkpoint tau) */
         if (!isfinite(w->u_cp[k])) {
             all_curve = false;
             w->has_curve[k] = false;
@@ -300,6 +303,11 @@ bool az_ws_rate_update(az_ws_t *w, bool ramp2)
 
 float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold, bool in_candle_ramp)
 {
+    if (w->ph == AZ_P_SETTLE) return AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    if (w->ph == AZ_P_DWELL) {
+        const float done = (float)w->dwell_n * (float)AAZ_GB_SAMPLE_S;
+        return (done < AUTOTUNE_AZ_DWELL_EXPECTED_S ? AUTOTUNE_AZ_DWELL_EXPECTED_S - done : 0.0f) + AUTOTUNE_AZ_RELAY_EXPECTED_S;
+    }
     const float rate = w->rate_c_per_hr > 1.0f ? w->rate_c_per_hr : 1.0f;
     float t = 0.0f, at = mean_c;
     if (w->ph == AZ_P_RAMP) {
@@ -327,7 +335,7 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_c, bool in_candle_hold,
 
 /* The bring-up schedule (plan 2.1): candle (ramp to 120 C at min(80, rate), hold 1 h) when the coldest zone starts below
  * 120 C, the T_cp ramp with an open-ended checkpoint hold when T_cp is at least 100 C past the candle or the start, then
- * the ramp to the nominal T_test (a 1 min hold: the climb detector, E3l, normally ends it with a hold-now). Every tuned
+ * the ramp to the nominal T_test (an open-ended hold: the climb detector normally ends the ramp with a hold-now, else the engine holds the nominal). Every tuned
  * zone is a bootstrap zone (Q2): the executor module owns Ki and the range; nothing is persisted (Q7). */
 bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
 {
@@ -360,7 +368,7 @@ bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
         s->seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
         s->target_c = w->t_test_c;
         s->ramp_c_per_hr = w->rate0_c_per_hr;
-        s->dwell_min = 1u;
+        s->dwell_min = PROFILE_EXEC_AT_OPEN_DWELL_MIN; /* E3l: the executor never ends it; the engine holds at the nominal T_test (hold_now) or the detector fires first */
         w->seg_final = n++;
     }
     w->prof.segment_count = n;
@@ -380,5 +388,178 @@ bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
         w->cfg.zone[z].pid_range_c = boot_pi_range_c(mx);
     }
     w->cfg.aux_enabled = false;
+    return true;
+}
+
+/* ---- E3l: climb detector, settle, dwell ------------------------------------------------------------------------- */
+
+void az_ws_win_push(az_ws_t *w)
+{
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->cw_t[k][w->cw_pos] = w->s_t[k];
+        w->cw_d[k][w->cw_pos] = w->s_d[k];
+        w->cw_c[k][w->cw_pos] = w->s_c[k];
+    }
+    w->cw_pos = (uint16_t)((w->cw_pos + 1u) % AZ_WIN_N);
+    if (w->cw_n < AZ_WIN_N) w->cw_n++;
+}
+
+/* The climb judgement of one zone (plan section 3): the grey-box metric of the production module when the zone has a model; a zone
+ * with none uses the detector (i) on the unrolled 10 min window with the zone's k'_ramp from ramp 1 against the checkpoint hold (kp_use;
+ * without a k' the function degrades to the saturated-duty test). Fires at !(metric < 0.85): a NaN metric fires (fail closed). */
+AZF_NOINLINE bool az_ws_climb_gone(az_ws_t *w, uint8_t k, double *m_out)
+{
+    AZ_OUTSIDE_LOCK("climb judgement");
+    double m = NAN;
+    bool gone;
+    if (aaz_gb_metric(&w->gb[k], &m)) {
+        gone = !(m < AAZ_HEADROOM_DUTY);
+    } else if (w->cw_n < AZ_WIN_N) {
+        gone = false; /* no model and no full window yet: nothing to judge */
+    } else {
+        double *wt = w->dwd, *wd = w->dwd + AZ_WIN_N, *wc = w->dwd + 2u * AZ_WIN_N;
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
+            const uint16_t src = (uint16_t)((w->cw_pos + j) % AZ_WIN_N);
+            wt[j] = (double)w->cw_t[k][src];
+            wd[j] = (double)w->cw_d[k][src];
+            wc[j] = (double)w->cw_c[k][src];
+        }
+        const aaz_hr_cfg_t cfg = {AAZ_HR_HOLD_EST, AAZ_HEADROOM_DUTY, AAZ_SAT_DUTY, 0.7};
+        gone = aaz_headroom_gone(&cfg, wt, wd, wc, (int)AZ_WIN_N, (double)AAZ_GB_SAMPLE_S, w->kp_use[k], (double)w->rate_c_per_hr / 3600.0, &m);
+    }
+    if (m_out) *m_out = m;
+    return gone;
+}
+
+void az_ws_freeze_kw(az_ws_t *w)
+{
+    w->kw_ok = w->cw_n >= AZ_WIN_N;
+    if (!w->kw_ok) return;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
+            const uint16_t src = (uint16_t)((w->cw_pos + j) % AZ_WIN_N);
+            w->kw_t[k][j] = w->cw_t[k][src];
+            w->kw_d[k][j] = w->cw_d[k][src];
+        }
+    }
+}
+
+/* Mean reading of zone k over the last AZ_BAND_SAMPLES samples (5 min): the heater's own switching (a 10 s window against a small kiln's
+ * tau) moves the instantaneous reading by more than the band on a small kiln, the 5 min mean is what "in band" means. */
+static float az_cw_mean_t(const az_ws_t *w, uint8_t k)
+{
+    float m = 0.0f;
+    for (uint16_t j = 1u; j <= AZ_BAND_SAMPLES; j++) m += w->cw_t[k][(w->cw_pos + AZ_WIN_N - j) % AZ_WIN_N];
+    return m / (float)AZ_BAND_SAMPLES;
+}
+
+bool az_ws_band_step(az_ws_t *w, float t_c)
+{
+    bool in = w->cw_n >= AZ_BAND_SAMPLES;
+    for (uint8_t k = 0; in && k < w->nz; k++) {
+        const float m = az_cw_mean_t(w, k);
+        in = isfinite(m) && fabsf(m - t_c) <= AZ_BAND_C;
+    }
+    w->band_run = in ? (uint16_t)(w->band_run + 1u) : 0u;
+    if (w->band_run < AZ_BAND_SAMPLES) return false;
+    const uint16_t first = (uint16_t)((w->cw_pos + AZ_WIN_N - AZ_BAND_SAMPLES) % AZ_WIN_N); /* the dwell counts from the start of the in-band stretch */
+    for (uint8_t k = 0; k < w->nz; k++) {
+        for (uint16_t j = 0; j < AZ_BAND_SAMPLES; j++) w->dwell_u[k][j] = w->cw_d[k][(first + j) % AZ_WIN_N];
+    }
+    w->dwell_n = AZ_BAND_SAMPLES;
+    return true;
+}
+
+bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c)
+{
+    if (w->cw_n < AZ_PIN_SAMPLES) return false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        float m = 0.0f;
+        for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) m += w->cw_c[k][j];
+        m /= (float)AZ_PIN_SAMPLES;
+        if (m >= AZ_PIN_DUTY && !(fabsf(az_cw_mean_t(w, k) - t_c) <= AZ_BAND_C)) return true;
+    }
+    return false;
+}
+
+void az_ws_dwell_add(az_ws_t *w)
+{
+    if (w->dwell_n >= AZ_DWELL_N) return;
+    for (uint8_t k = 0; k < w->nz; k++) w->dwell_u[k][w->dwell_n] = w->s_d[k];
+    w->dwell_n++;
+}
+
+AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
+{
+    AZ_OUTSIDE_LOCK("dwell fit");
+    const int n = (int)w->dwell_n;
+    for (int j = 0; j < n; j++) w->dwd[j] = (double)w->dwell_u[k][j];
+    const double *pu = w->dwd;
+    const bool ok = aaz_dwell_balance(&pu, 1, n, (double)AAZ_GB_SAMPLE_S, (double)w->t_test_c, (double)w->t_amb_c, NULL, (double)w->hold_tau_s, &w->dz);
+    w->dz_ok[k] = ok;
+    w->dz_soaked[k] = ok && w->dz.soaked[0];
+    w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
+    w->dz_u0[k] = ok ? w->dz.u0[0] : NAN;
+    w->dz_conv[k] = ok && aaz_exp_fit_converged(w->dwd, n, AZ_DWELL_CONV_LAG, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, NULL);
+}
+
+bool az_ws_dwell_soaked(const az_ws_t *w)
+{
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!w->dz_ok[k] || !w->dz_soaked[k] || !w->dz_conv[k]) return false;
+    }
+    return true;
+}
+
+AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
+{
+    AZ_OUTSIDE_LOCK("dwell result");
+    double sum = 0.0;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (!w->dz_ok[k] || !(w->dz_uinf[k] > 0.0) || !isfinite(w->dz_uinf[k])) return false;
+        sum += w->dz_uinf[k];
+    }
+    const double mean = sum / (double)w->nz;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->dw_k[k] = ((double)w->t_test_c - (double)w->t_amb_c) / w->dz_uinf[k];
+        w->dw_w[k] = w->dz_uinf[k] / mean;
+        w->dw_kp[k] = 0.0;
+        if (!w->cp_done || !isfinite(w->u_cp[k]) || !(w->u_cp[k] > 0.0)) continue;
+        /* The check at T_test (plan 2.1): the checkpoint model's prediction against the measured hold, then the exact two-point refit. */
+        if (w->has_curve[k] && aaz_mismatch_flag(aaz_loss_u(&w->loss[k], (double)w->t_test_c), w->dz_uinf[k])) w->flags |= AUTOTUNE_AZ_FLAG_MISMATCH;
+        aaz_loss_t m2;
+        if (!aaz_loss_two_point((double)w->t_amb_c, (double)w->t_cp_c, w->u_cp[k], (double)w->t_test_c, w->dz_uinf[k], &m2)) continue;
+        w->loss[k] = m2;
+        w->has_curve[k] = true;
+        if (!w->kw_ok) continue;
+        double tw = 0.0, um = 0.0, kd = 0.0;
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) {
+            w->dwd[j] = (double)w->kw_t[k][j];
+            w->dwd[AZ_WIN_N + j] = (double)w->kw_d[k][j];
+            tw += w->dwd[j];
+            um += w->dwd[AZ_WIN_N + j];
+        }
+        tw /= (double)AZ_WIN_N;
+        um /= (double)AZ_WIN_N;
+        if (um < AAZ_SAT_DUTY && aaz_kprime(w->dwd, w->dwd + AZ_WIN_N, (int)AZ_WIN_N, (double)AAZ_GB_SAMPLE_S, aaz_loss_u(&m2, tw), tw, 0.0, NULL, &kd, NULL)) {
+            w->dw_kp[k] = kd;
+        }
+    }
+    w->dwell_valid = true;
+    return true;
+}
+
+bool az_ws_note_aux(az_ws_t *w, uint8_t mask)
+{
+    if (mask == w->aux_mask) return false;
+    w->aux_mask = mask;
+    if (w->ph != AZ_P_DWELL && w->ph != AZ_P_SETTLE) return false;
+    w->flags |= AUTOTUNE_AZ_FLAG_AUX_RESTART;
+    w->ph = AZ_P_SETTLE; /* the window restarts: back to the in-band wait, the dwell store counts again from there */
+    w->dwell_n = 0u;
+    w->band_run = 0u;
+    w->dwell_pending = 0u;
+    w->dwell_checked = false;
+    memset(w->dz_ok, 0, sizeof(w->dz_ok));
     return true;
 }

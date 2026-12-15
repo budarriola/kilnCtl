@@ -8098,6 +8098,8 @@ static void test_e3k_checkpoint(void);
 static void test_e3k_fit_unit(void);
 static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
+static void test_e3l_climb_and_dwell(void);
+static void test_e3l_dwell_units(void);
 static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
@@ -8268,6 +8270,8 @@ void run_test_autotune_engine_prestart(void)
     test_e3k_fit_unit();
     test_e3k_ownership_and_exit();
     test_e3k_backstops_and_claim();
+    test_e3l_climb_and_dwell();
+    test_e3l_dwell_units();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8902,8 +8906,8 @@ static bool k_run_all(float t_test_c, char *err, size_t cap)
     return autotune_engine_run_all(t_test_c, err, cap);
 }
 
-/* One 10 s executor sample (10 ticks) for the three zones: reading, commanded duty, delivered duty (dithered on-ticks). */
-static void k_feed(uint8_t seg, bool dwelling, float t, float u_cmd, float u_del)
+/* One 10 s executor sample (10 ticks) for the three zones with their own reading, commanded duty and delivered duty (dithered on-ticks). */
+static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_cmd, const float *u_del)
 {
     profile_exec_at_snapshot_t *s = &s_stub_at_snap;
     s->valid = true;
@@ -8915,9 +8919,9 @@ static void k_feed(uint8_t seg, bool dwelling, float t, float u_cmd, float u_del
     for (int z = 0; z < 3; z++) {
         s->zone[z].active = true;
         s->zone[z].reading_valid = true;
-        s->zone[z].reading_c = t;
-        s->zone[z].duty = u_cmd;
-        s_k_dither[z] += 10.0f * u_del;
+        s->zone[z].reading_c = t[z];
+        s->zone[z].duty = u_cmd[z];
+        s_k_dither[z] += 10.0f * u_del[z];
         int on = (int)floorf(s_k_dither[z] + 0.5f);
         if (on < 0) on = 0;
         if (on > 10) on = 10;
@@ -8927,6 +8931,13 @@ static void k_feed(uint8_t seg, bool dwelling, float t, float u_cmd, float u_del
     s_stub_at_snap_ok = true;
     g_test_stub_tick += 10000u;
     (void)autotune_az_task_tick();
+}
+
+/* The same for all three zones. */
+static void k_feed(uint8_t seg, bool dwelling, float t, float u_cmd, float u_del)
+{
+    const float tt[3] = {t, t, t}, uc[3] = {u_cmd, u_cmd, u_cmd}, ud[3] = {u_del, u_del, u_del};
+    k_feed3(seg, dwelling, tt, uc, ud);
 }
 
 static bool k_running(void) { return s_at.state == AUTOTUNE_ENGINE_ALLZONES; }
@@ -8950,7 +8961,8 @@ static void test_e3k_start_and_schedule(void)
     TEST_CHECK(fabsf(p->segments[1].target_c - t_cp) < 0.01f && p->segments[1].ramp_c_per_hr == 150.0f &&
                    p->segments[1].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
                "T_cp = T_start + 0.75 (T_test - T_start) at 150 C/h with an open-ended hold");
-    TEST_CHECK(p->segments[2].target_c == 1105.0f && p->segments[2].ramp_c_per_hr == 150.0f, "nominal T_test (85 % of 1300 C)");
+    TEST_CHECK(p->segments[2].target_c == 1105.0f && p->segments[2].ramp_c_per_hr == 150.0f && p->segments[2].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
+               "nominal T_test (85 % of 1300 C), open-ended hold (E3l: the engine ends the climb by hold-now at the nominal or at the fired reading)");
     for (int z = 0; z < 3; z++) {
         TEST_CHECK(s_stub_at_cfg.zone[z].bootstrap && s_stub_at_cfg.zone[z].kp == boot_pi_start_kp(1300.0f) &&
                        s_stub_at_cfg.zone[z].pid_range_c == boot_pi_range_c(1300.0f),
@@ -8980,7 +8992,7 @@ static void test_e3k_start_and_schedule(void)
                "start above the candle temperature: no candle segment");
     k_start();
     TEST_CHECK(k_run_all(150.0f, err, sizeof(err)) && s_stub_at_prof.segment_count == 2 && s_stub_at_prof.segments[0].target_c == 120.0f &&
-                   s_stub_at_prof.segments[1].target_c == 150.0f && s_stub_at_prof.segments[1].dwell_min == 1u,
+                   s_stub_at_prof.segments[1].target_c == 150.0f && s_stub_at_prof.segments[1].dwell_min == PROFILE_EXEC_AT_OPEN_DWELL_MIN,
                "T_cp within 100 C of the candle: the checkpoint is skipped");
     /* Q4 / plan: min(150 C/h, max_ramp) */
     k_start();
@@ -9176,12 +9188,11 @@ static void test_e3k_checkpoint(void)
     for (int i = 0; i < 31 && k_running(); i++) k_feed(2, false, 840.0f + (float)i, 0.97f, 0.97f);
     TEST_CHECK(s_stub_at_set_rate_calls >= 1 && s_stub_at_last_rate < 150.0f * 0.9f && s_stub_at_last_rate > 150.0f * 0.2f - 1.0f,
                "Q4: a 5 min window above 0.85 mean duty lowers the rate through profile_executor_at_set_rate");
-    /* the executor finishes the schedule: DONE */
+    /* E3l: the executor ending the schedule on its own (the final hold is open-ended, so it cannot) is an abort, never a result */
     s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_DONE;
     (void)autotune_az_task_tick();
-    k_expect_ended("climb done", AUTOTUNE_ENGINE_DONE, "nominal T_test");
-    TEST_CHECK((s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0 && s_stub_at_stop_calls >= 1, "flagged, executor stopped through the hand-over stop");
-    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "and nothing to accept");
+    k_expect_ended("executor done in the climb", AUTOTUNE_ENGINE_ABORTED, "before the dwell was measured");
+    TEST_CHECK(s_stub_at_stop_calls >= 1 && !autotune_engine_accept(NULL, NULL), "relays off, nothing to accept");
 
     /* converged hold with no headroom: the run stops at the checkpoint with a flagged result */
     k_start();
@@ -9310,6 +9321,209 @@ static void test_e3k_backstops_and_claim(void)
     g_test_stub_tick = 0; /* later tests assume a fresh clock */
     reset_at_exec_stub();
 }
+/* E3l helpers: a started run in the climb (converged checkpoint hold with headroom). */
+static void l_climb_run(char *err, size_t cap)
+{
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, cap), "start");
+    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB, "the climb began");
+}
+
+/* The (i) fallback is deterministic: switch the grey-box stores off (cfg_ok false: metric() answers "no model"). */
+static void l_force_no_fit(void)
+{
+    for (int z = 0; z < 3; z++) s_at.az_ws->gb[z].cfg_ok = false;
+}
+
+static void test_e3l_climb_and_dwell(void)
+{
+    TEST_SECTION("E3l: climb detector (fired zone's reading, (i) fallback), nominal end, settle, test_stop, dwell minimum, results, restart");
+    char err[200] = {0};
+
+    /* nominal: the ramp arrives (dwelling in the final segment) before the detector has two windows: hold at the nominal, then the dwell */
+    l_climb_run(err, sizeof(err));
+    const float amb = s_at.az_ws->t_amb_c;
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == 1105.0f && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE &&
+                   (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0 && s_at.az_phase == AUTOTUNE_AZ_DWELL,
+               "arrival at the nominal T_test: hold-now at the nominal, settle phase, status phase DWELL");
+    int in_dwell_at = -1, n = 0;
+    for (; n < 2000 && k_running(); n++) {
+        const float u = 0.55f + 0.12f * expf(-(float)(n > 60 ? n - 60 : 0) * 10.0f / 600.0f);
+        k_feed(2, true, 1105.0f, u, u);
+        if (in_dwell_at < 0 && s_at.az_ws && s_at.az_ws->ph == AZ_P_DWELL) in_dwell_at = n;
+    }
+    TEST_CHECK(in_dwell_at > 0 && in_dwell_at < 100, "the dwell starts once every zone's 5 min mean reading is in band");
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (st.az_flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0,
+               "the dwell ended DONE, soaked, with a result");
+    TEST_CHECK(st.az_dwell_s >= 5400u, "the dwell lasted at least the 90 min minimum (a settled-early dwell is never cut to 60 min)");
+    TEST_CHECK(fabsf(st.az_t_test_c - 1105.0f) < 0.01f, "T_test is the nominal");
+    for (int k = 0; k < 3; k++) {
+        const float k_true = (1105.0f - amb) / 0.55f;
+        TEST_CHECK(fabsf(st.az_k_i[k] / k_true - 1.0f) < 0.03f && fabsf(st.az_w_i[k] - 1.0f) < 0.03f, "K_i = (T_test - T_amb) / u_inf and w_i = 1 for equal zones");
+    }
+    TEST_CHECK(s_stub_at_stop_calls >= 1 && !s_stub_at_board_lock && s_at.az_ws == NULL, "exit funnel: relays off, board lock cleared, workspace freed");
+    TEST_CHECK(!autotune_engine_accept(NULL, NULL), "nothing to accept yet (E3p builds the result)");
+
+    /* detector: only zone 1 runs out of power (full command); the (i) fallback fires on it and T_test is THAT zone's reading, not the mean */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    {
+        const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
+        for (int i = 0; i < 119 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 0, "no judgement before two 10 min windows of the climb exist");
+        for (int i = 0; i < 3 && k_running() && s_stub_at_hold_now_calls == 0; i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == 905.0f, "the fired zone's last finite reading (905), not the mean of the zones (895), is T_test");
+        TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) == 0,
+                   "hold at the fired reading, flagged HR_FIRED");
+    }
+    /* a refused hold-now is retried every tick with the same fired reading */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    s_stub_at_hold_now_refuse = 3;
+    {
+        const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
+        for (int i = 0; i < 130 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 4 && s_stub_at_hold_now_t == 905.0f && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE,
+                   "hold-now refused three times, retried each tick, lands on the fourth with the fired reading");
+    }
+    /* an unsaturated climb never fires (a predicted duty is not the measured one) */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    {
+        const float t[3] = {890.0f, 890.0f, 890.0f}, c[3] = {0.6f, 0.6f, 0.6f};
+        for (int i = 0; i < 400 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(k_running() && s_stub_at_hold_now_calls == 0 && s_at.az_ws->ph == AZ_P_CLIMB, "a zone with duty to spare never fires");
+    }
+
+    /* test_stop: a zone pinned at full command that cannot get into band ends the run at T_test, flagged, no dwell */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE, "settle");
+    {
+        const float t[3] = {1105.0f, 1105.0f, 1060.0f}, c[3] = {0.55f, 0.55f, 1.0f};
+        for (int i = 0; i < 100 && k_running(); i++) k_feed3(2, true, t, c, c);
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 &&
+                   s_at.az_dwell_s == 0u && s_stub_at_stop_calls >= 1,
+               "test_stop: DONE, flagged, no dwell, relays off");
+    /* the same zone below 0.99 is not pinned: it keeps settling */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    {
+        const float t[3] = {1105.0f, 1105.0f, 1060.0f}, c[3] = {0.55f, 0.55f, 0.97f};
+        for (int i = 0; i < 100 && k_running(); i++) k_feed3(2, true, t, c, c);
+    }
+    TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0, "a zone at 0.97 is not pinned: no test_stop");
+
+    /* 4 h without getting in band (no pinned zone): flagged, no dwell result */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    {
+        const float t[3] = {1105.0f, 1105.0f, 1090.0f}, c[3] = {0.55f, 0.55f, 0.6f};
+        for (int i = 0; i < 1500 && k_running(); i++) k_feed3(2, true, t, c, c);
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_NONE) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0,
+               "never in band for 4 h: DONE, flagged DWELL_NONE");
+
+    /* the 16 h whole-run cap: in the dwell past the 90 min minimum it ends flagged with what was measured; before it, no result */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 100 && k_running(); i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n < AZ_DWELL_MIN_SAMPLES, "in the dwell, under the minimum");
+    g_test_stub_tick += (TickType_t)(16u * 3600u * 1000u);
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    k_expect_ended("16 h cap before the dwell minimum", AUTOTUNE_ENGINE_ABORTED, "16 h");
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 600 && k_running() && s_at.az_ws->dwell_n < AZ_DWELL_MIN_SAMPLES + 5u; i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    if (k_running()) {
+        g_test_stub_tick += (TickType_t)(16u * 3600u * 1000u);
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    }
+    autotune_engine_get_status(&st);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && st.az_dwell_s >= 5400u,
+               "the 16 h cap in the dwell past the minimum: DONE with the flagged dwell result");
+
+    /* aux option: a change of the aux claim mask restarts the dwell window, flagged */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 100 && k_running(); i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n > 30u, "in the dwell");
+    s_stub_aux_mask = 0x02u;
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n > 30u && (s_at.az_flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) == 0,
+               "an aux mask change is ignored while the aux option is off (never written, never polled)");
+    s_at.az_ws->cfg.aux_enabled = true;
+    s_stub_aux_mask = 0x06u;
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(s_at.az_ws->ph == AZ_P_SETTLE && s_at.az_ws->dwell_n == 0u && (s_at.az_flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) != 0,
+               "with the aux option on, a change restarts the dwell window (back to the in-band wait) and flags it");
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
+}
+
+static void test_e3l_dwell_units(void)
+{
+    TEST_SECTION("E3l: the dwell result (K_i, w_i), the T_test mismatch flag with the exact two-point refit, the pinned test and the band");
+    static az_ws_t w;
+    uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    w.cp_done = true;
+    w.t_test_c = 1105.0f;
+    aaz_loss_t m;
+    TEST_CHECK(aaz_loss_two_point(25.0, 835.0, 0.40, 1105.0, 0.55, &m), "reference two-point model");
+    for (int k = 0; k < 3; k++) {
+        w.has_curve[k] = true;
+        w.loss[k] = m;
+        w.u_cp[k] = 0.40;
+        w.dz_ok[k] = true;
+        w.dz_uinf[k] = 0.55;
+    }
+    w.dz_uinf[2] = 0.55 * 1.04; /* within the 15 % tolerance */
+    TEST_CHECK(az_ws_dwell_result(&w) && w.dwell_valid && (w.flags & AUTOTUNE_AZ_FLAG_MISMATCH) == 0, "a measured hold within 15 % of the checkpoint model: no mismatch");
+    TEST_CHECK(fabs(w.dw_k[0] - (1105.0 - 25.0) / 0.55) < 1e-6 && fabs(w.dw_w[2] - 0.55 * 1.04 / ((0.55 + 0.55 + 0.55 * 1.04) / 3.0)) < 1e-9, "K_i and w_i from the fitted u_inf");
+    /* a forced 20 % loss change after the checkpoint: the measured hold at T_test is 20 % over the checkpoint model's prediction */
+    for (int k = 0; k < 3; k++) { w.loss[k] = m; w.dz_uinf[k] = 0.55; }
+    w.dz_uinf[1] = 0.55 * 1.20;
+    w.flags = 0;
+    TEST_CHECK(az_ws_dwell_result(&w) && (w.flags & AUTOTUNE_AZ_FLAG_MISMATCH) != 0, "a 20 % loss change raises the model-mismatch flag at T_test");
+    TEST_CHECK(fabs(aaz_loss_u(&w.loss[1], 1105.0) - 0.55 * 1.20) < 1e-6 && fabs(aaz_loss_u(&w.loss[1], 835.0) - 0.40) < 1e-6,
+               "and the loss model is refitted exactly through the two soaked holds");
+    /* no fit, no result */
+    w.dz_ok[2] = false;
+    TEST_CHECK(!az_ws_dwell_result(&w), "a zone without a dwell fit gives no K_i / w_i");
+
+    /* pinned test and band */
+    az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+    for (int k = 0; k < 3; k++) { w.s_t[k] = 1105.0f; w.s_c[k] = 0.5f; w.s_d[k] = 0.5f; }
+    w.s_c[2] = 1.0f;
+    w.s_t[2] = 1070.0f;
+    for (int i = 0; i < 59; i++) az_ws_win_push(&w);
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "fewer than 10 min of samples: nothing is judged");
+    az_ws_win_push(&w);
+    TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f), "full command for 10 min and out of band: pinned");
+    w.s_t[2] = 1104.0f;
+    for (int i = 0; i < 40; i++) az_ws_win_push(&w);
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "the same zone in band is not out of band");
+    w.s_t[2] = 1070.0f;
+    w.s_c[2] = 0.985f;
+    for (int i = 0; i < 60; i++) az_ws_win_push(&w);
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "a mean command of 0.985 is not pinned (the plan's limit is 0.99)");
+    /* band: every zone's 5 min mean within 1.5 C for 5 min seeds the dwell with that stretch */
+    w.s_t[2] = 1105.0f;
+    for (int k = 0; k < 3; k++) w.s_d[k] = 0.5f;
+    bool seeded = false;
+    int steps = 0;
+    for (; steps < 200 && !seeded; steps++) { az_ws_win_push(&w); seeded = az_ws_band_step(&w, 1105.0f); }
+    TEST_CHECK(seeded && w.dwell_n == AZ_BAND_SAMPLES && w.dwell_u[0][0] == 0.5f, "in band long enough: the dwell store is seeded with the in-band stretch");
+}
+
 static void test_e3k_ownership_and_exit(void)
 {
     TEST_SECTION("E3k: one locked helper behind is_active_on_zone and reserve_zone_for_external_write; the executor refusal needs the engine's flag");

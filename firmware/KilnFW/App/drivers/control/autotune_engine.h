@@ -105,7 +105,14 @@ typedef struct {
     autotune_az_phase_t az_phase;
     float    tau_climb_s;
     float    est_remaining_s;
-    uint8_t  az_flags;          /* E3k: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    uint16_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; slot k = the k-th tuned zone, lowest zone
+     * first; NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
+    float    az_t_test_c;
+    float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
+    float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
+    float    az_kprime_dwell[3]; /* k' at dwell entry (C/s per delivered duty, 0 = none) */
+    uint32_t az_dwell_s;         /* dwell length in seconds (0 = none) */
     uint8_t  zone_index;
     uint32_t elapsed_s;         /* time in the current phase */
     uint16_t sample_count;
@@ -647,6 +654,14 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_CLIMB_DONE     0x08u
 #define AUTOTUNE_AZ_FLAG_CP_HEADROOM    0x10u /* with CP_STOP: a zone's converged hold duty was at or over the headroom limit (or no hold duty could be measured) */
 #define AUTOTUNE_AZ_FLAG_CP_ESTIMATE    0x20u /* with CP_STOP: the run estimate was over the 16 h cap (or not finite) */
+/* E3l: CLIMB_DONE now means the climb reached the NOMINAL T_test with no zone firing the headroom detector. */
+#define AUTOTUNE_AZ_FLAG_HR_FIRED       0x40u   /* the climb detector (b' or the (i) fallback) ended the climb: T_test is the fired zone's last finite reading */
+#define AUTOTUNE_AZ_FLAG_TEST_STOP      0x80u   /* a zone pinned at full command (mean command >= 0.99 for 10 min) could not reach T_test: the run ends there, no dwell */
+#define AUTOTUNE_AZ_FLAG_DWELL_DONE     0x100u  /* the dwell was measured: K_i, w_i, k' at dwell entry are valid */
+#define AUTOTUNE_AZ_FLAG_NOT_SOAKED     0x200u  /* the dwell ended (4 h or the 16 h cap) with a zone not stationary / not converged */
+#define AUTOTUNE_AZ_FLAG_MISMATCH       0x400u  /* a zone's measured hold duty at T_test differs from the checkpoint model's prediction by more than 15 % */
+#define AUTOTUNE_AZ_FLAG_DWELL_NONE     0x800u  /* no dwell result: the zones never settled in band within 4 h, or a dwell fit failed */
+#define AUTOTUNE_AZ_FLAG_AUX_RESTART    0x1000u /* the dwell window was restarted by an aux output change (aux option) */
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

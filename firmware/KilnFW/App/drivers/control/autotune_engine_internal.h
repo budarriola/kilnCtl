@@ -776,8 +776,11 @@ typedef struct {
     struct az_ws *az_ws;
     bool     az_started;
     bool     az_abort_req;
-    uint8_t  az_flags;
-    float    az_u_cp[3];      /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
+    uint16_t az_flags;
+    float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
+    float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
+    uint32_t az_dwell_s;
+    float    az_u_cp[3];     /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
     uint32_t az_cp_s;         /* E3k: run seconds at the checkpoint decision (0 = none) */
     uint8_t  zone_index;
     float    step_duty;
@@ -1115,8 +1118,19 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_RATE_CAP_DUTY 0.9f
 #define AZ_RATE_CAP_FLOOR_FRAC 0.2f        /* of the commanded ramp rate: guard 1's own minimum rise */
 #define AZ_SEG_NONE 0xFFu
+/* E3l: the climb detector, the settle into band and the dwell (plan section 3 / 2.1 step 3). Samples are 10 s. */
+#define AZ_CLIMB_MIN_SAMPLES (2u * AZ_WIN_N) /* the detector runs once two 10 min windows of the climb exist */
+#define AZ_BAND_C 1.5f                       /* the dwell starts when every zone's 5 min mean reading is within this of T_test ... */
+#define AZ_BAND_SAMPLES 30u                  /* ... for 5 min (the dwell then counts from the start of that stretch); also the mean's length */
+#define AZ_SETTLE_MAX_SAMPLES 1440u          /* 4 h to get into band, else no dwell result (flagged) */
+#define AZ_PIN_DUTY 0.99f                    /* test_stop: mean commanded duty at or over this ... */
+#define AZ_PIN_SAMPLES 60u                   /* ... over 10 min while out of band */
+#define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
+#define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
+#define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
+#define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
 
-typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB } az_p_t;
+typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL } az_p_t;
 
 typedef struct az_ws {
     /* run configuration (az_ws_init) */
@@ -1162,13 +1176,36 @@ typedef struct az_ws {
     bool     has_curve[AAZ_MAX_ZONES];
     double   kramp;
     float    tau_climb_s;
-    uint8_t  flags;
+    uint16_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     uint8_t  finish_tries;
     /* PSRAM-resident bulk */
     aaz_gb_zone_t gb[AAZ_MAX_ZONES];
     double   dscr[2][AZ_RAMP_N];           /* fit scratch (double API, Q11) */
+    /* E3l: climb, settle, dwell. cw_* is a rolling 10 min window of reading / delivered / commanded duty (ring, oldest at cw_pos once
+     * full); kw_* its frozen copy at hold-now (k' at dwell entry); dwell_u the delivered duty from the start of the in-band stretch. */
+    float    cw_t[AAZ_MAX_ZONES][AZ_WIN_N], cw_d[AAZ_MAX_ZONES][AZ_WIN_N], cw_c[AAZ_MAX_ZONES][AZ_WIN_N];
+    uint16_t cw_n, cw_pos;
+    float    kw_t[AAZ_MAX_ZONES][AZ_WIN_N], kw_d[AAZ_MAX_ZONES][AZ_WIN_N];
+    bool     kw_ok;
+    uint32_t climb_n;                      /* samples since the climb began (end_hold accepted) */
+    bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
+    float    t_fire_c;
+    uint16_t settle_n, band_run;
+    uint16_t pin_n;
+    float    hold_tau_s;                   /* the longest checkpoint hold tau: the dwell stationarity window floor */
+    float    dwell_u[AAZ_MAX_ZONES][AZ_DWELL_N];
+    uint16_t dwell_n;
+    uint8_t  dwell_pending;                /* bit k: slot k is due a dwell fit (one per tick) */
+    bool     dwell_checked;                /* every zone has a verdict for the current check */
+    bool     dz_ok[AAZ_MAX_ZONES], dz_soaked[AAZ_MAX_ZONES], dz_conv[AAZ_MAX_ZONES];
+    double   dz_uinf[AAZ_MAX_ZONES], dz_u0[AAZ_MAX_ZONES];
+    double   dw_k[AAZ_MAX_ZONES], dw_w[AAZ_MAX_ZONES], dw_kp[AAZ_MAX_ZONES];
+    bool     dwell_valid;                  /* K_i, w_i, k' computed (az_ws_dwell_result) */
+    uint8_t  aux_mask;                     /* last aux claim mask seen (aux option) */
+    double   dwd[AZ_DWELL_N];              /* dwell fit scratch (11.5 kB, one zone at a time); the climb fallback unrolls its windows here too */
+    aaz_dwell_t dz;
     profile_t prof;
     profile_exec_at_cfg_t cfg;
     profile_exec_at_snapshot_t snap;
@@ -1202,6 +1239,28 @@ float az_ws_est_remaining_s(const az_ws_t *w, float mean_reading_c, bool in_cand
 /* Builds the bring-up profile and the executor config into the workspace. False (and a reason) when a zone has no max. */
 bool  az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap);
 
+/* E3l (autotune_engine_allzones_fit.c) */
+/* The rolling 10 min window of the last completed sample (every sample, every phase). */
+void  az_ws_win_push(az_ws_t *w);
+/* One zone's climb judgement: the grey-box metric, or the (i) fallback on the unrolled window with k'_ramp from ramp 1. True = headroom gone
+ * (a NaN metric fires, fail closed). *m_out is the metric. */
+bool  az_ws_climb_gone(az_ws_t *w, uint8_t k, double *m_out);
+/* Freezes the last 10 min (reading, delivered duty) for the k' at dwell entry. */
+void  az_ws_freeze_kw(az_ws_t *w);
+/* In-band stretch bookkeeping: true once every zone has been within AZ_BAND_C of t_c for AZ_BAND_SAMPLES; the dwell store is then seeded
+ * with that stretch and dwell_n = AZ_BAND_SAMPLES. */
+bool  az_ws_band_step(az_ws_t *w, float t_c);
+/* test_stop: some zone's mean commanded duty over the last 10 min is at or over AZ_PIN_DUTY while it reads out of band. */
+bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c);
+void  az_ws_dwell_add(az_ws_t *w);
+/* One zone's dwell fit (aaz_dwell_balance on that zone alone, stationarity with the checkpoint tau floor, u_inf convergence). */
+void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
+/* True when the stop rule is met: every zone fitted, stationary and converged. */
+bool  az_ws_dwell_soaked(const az_ws_t *w);
+/* K_i, w_i, the T_test mismatch flag with the exact two-point loss refit, and k' at dwell entry. False (flag DWELL_NONE) when a fit is missing. */
+bool  az_ws_dwell_result(az_ws_t *w);
+/* The dwell window restarts when the aux claim mask changes (aux option): the stores are cleared and the dwell counts again from now. */
+bool  az_ws_note_aux(az_ws_t *w, uint8_t mask);
 /* autotune_engine_allzones.c */
 bool autotune_az_task_tick(void);
 /* The one locked ownership helper behind is_active_on_zone (handed_over_only: the relay phase, E3o) and

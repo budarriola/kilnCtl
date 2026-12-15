@@ -208,6 +208,9 @@ static bool s_stub_at_snap_ok = false;
 static unsigned s_stub_at_stop_calls = 0, s_stub_at_halt_calls = 0, s_stub_at_end_hold_calls = 0, s_stub_at_set_rate_calls = 0;
 static bool s_stub_at_stop_ok = true;
 static unsigned s_stub_at_end_hold_refuse = 0; /* the next N end_hold calls are refused (not dwelling that tick) */
+static unsigned s_stub_at_hold_now_calls = 0, s_stub_at_hold_now_refuse = 0; /* E3l: hold_now calls / the next N refused */
+static float s_stub_at_hold_now_t = NAN;
+static uint8_t s_stub_aux_mask = 0u;
 static bool s_stub_at_board_lock = false;
 static float s_stub_at_last_rate = 0.0f;
 static profile_t s_stub_at_prof;                         /* the last profile / cfg handed to the executor */
@@ -220,6 +223,9 @@ static void reset_at_exec_stub(void)
     s_stub_at_snap_ok = false;
     s_stub_at_stop_ok = true;
     s_stub_at_end_hold_refuse = 0;
+    s_stub_at_hold_now_calls = s_stub_at_hold_now_refuse = 0;
+    s_stub_at_hold_now_t = NAN;
+    s_stub_aux_mask = 0u;
     s_stub_at_board_lock = false;
     s_stub_at_last_rate = 0.0f;
 }
@@ -264,7 +270,15 @@ bool profile_executor_at_set_rate(float r)
     s_stub_at_last_rate = r;
     return true;
 }
-bool profile_executor_at_hold_now(float t_c) { (void)t_c; return true; }
+bool profile_executor_at_hold_now(float t_c)
+{
+    TEST_CHECK(g_test_stub_lock_depth == 0, "hold_now is called with no engine lock held");
+    s_stub_at_hold_now_calls++;
+    if (s_stub_at_hold_now_refuse > 0) { s_stub_at_hold_now_refuse--; return false; }
+    s_stub_at_hold_now_t = t_c;
+    return true;
+}
+uint8_t profile_executor_aux_claim_mask(void) { return s_stub_aux_mask; }
 bool profile_executor_at_board_lock(void) { return s_stub_at_board_lock; }
 void profile_executor_at_board_lock_set(bool on)
 {

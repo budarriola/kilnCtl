@@ -2052,6 +2052,13 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->tau_climb_s = s_at.tau_climb_s;
     out->est_remaining_s = s_at.est_remaining_s;
     out->az_flags = s_at.az_flags;
+    out->az_t_test_c = s_at.az_t_test_c;
+    for (int i = 0; i < 3; i++) {
+        out->az_k_i[i] = s_at.az_k_i[i];
+        out->az_w_i[i] = s_at.az_w_i[i];
+        out->az_kprime_dwell[i] = s_at.az_kprime_dwell[i];
+    }
+    out->az_dwell_s = s_at.az_dwell_s;
     out->zone_index = s_at.zone_index;
     out->elapsed_s = s_at.elapsed_s;
     out->sample_count = s_at.trace_count;

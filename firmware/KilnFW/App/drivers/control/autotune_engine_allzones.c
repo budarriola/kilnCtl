@@ -349,6 +349,9 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     s_at.az_flags = 0u;
     for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
     s_at.az_cp_s = 0u;
+    s_at.az_t_test_c = NAN;
+    for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
+    s_at.az_dwell_s = 0u;
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_ws = w;
@@ -472,6 +475,15 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
         s_at.az_cp_s = w->cp_s;
     }
     s_at.tau_climb_s = w->tau_climb_s;
+    if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
+    if (w->dwell_valid) {
+        for (uint8_t k = 0; k < w->nz; k++) {
+            s_at.az_k_i[k] = (float)w->dw_k[k];
+            s_at.az_w_i[k] = (float)w->dw_w[k];
+            s_at.az_kprime_dwell[k] = (float)w->dw_kp[k];
+        }
+        s_at.az_dwell_s = (uint32_t)w->dwell_n * (uint32_t)AAZ_GB_SAMPLE_S;
+    }
     s_at.est_remaining_s = 0.0f;
     s_at.az_ws = NULL;
     s_at.az_started = false;
@@ -501,7 +513,8 @@ static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snaps
     const float est = az_ws_est_remaining_s(w, mean_c, cand && sn->dwelling, cand && !sn->dwelling);
     const uint32_t el = at_ticks_to_s(xTaskGetTickCount() - w->start_tick);
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : AUTOTUNE_AZ_BRINGUP;
+    s_at.az_phase = (w->ph == AZ_P_HOLD) ? AUTOTUNE_AZ_CHECKPOINT : ((w->ph == AZ_P_SETTLE || w->ph == AZ_P_DWELL) ? AUTOTUNE_AZ_DWELL : AUTOTUNE_AZ_BRINGUP);
+    if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
     s_at.est_remaining_s = est;
     s_at.tau_climb_s = w->tau_climb_s;
     s_at.az_flags = w->flags;
@@ -528,6 +541,70 @@ static AZ_NOINLINE void az_checkpoint_decide(az_ws_t *w, bool converged)
     az_ws_checkpoint(w, converged, (double)el + (double)est);
 }
 
+/* The detector ended the climb (or the ramp reached the nominal T_test): hold every zone at t_c, then wait for the zones to settle. */
+static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
+{
+    for (uint8_t k = 0; k < w->nz; k++) {
+        double m = NAN;
+        if (az_ws_climb_gone(w, k, &m)) {
+            w->fire_pending = true;
+            w->t_fire_c = w->last_good_c[k]; /* the FIRED zone's last finite reading, never the mean of the zones */
+            return;
+        }
+    }
+}
+
+static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
+{
+    w->t_test_c = t_c;
+    w->fire_pending = false;
+    w->ph = AZ_P_SETTLE;
+    w->settle_n = 0u;
+    w->band_run = 0u;
+    w->flags |= fired ? AUTOTUNE_AZ_FLAG_HR_FIRED : AUTOTUNE_AZ_FLAG_CLIMB_DONE;
+    az_ws_freeze_kw(w); /* k' at dwell entry is read on the last window of the ramp */
+}
+
+/* After the hold-now: wait for every zone to read within the band of T_test (the dwell counts from the start of that stretch). A zone
+ * pinned at full command that cannot get there ends the run at T_test (test_stop), flagged; four hours without settling is flagged too. */
+static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
+{
+    w->settle_n++;
+    if (az_ws_band_step(w, w->t_test_c)) {
+        w->ph = AZ_P_DWELL;
+        return true;
+    }
+    if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c)) {
+        w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
+        az_finish(w, true, "T_test cannot be held: a zone is pinned at full command out of band; the run ends at T_test, no dwell");
+        return false;
+    }
+    if (w->settle_n >= AZ_SETTLE_MAX_SAMPLES) {
+        w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
+        az_finish(w, true, "the zones did not settle within 4 h of the hold at T_test: no dwell result");
+        return false;
+    }
+    return true;
+}
+
+/* The dwell ends: K_i, w_i, the T_test check and k' at dwell entry; the flags say how far the result can be trusted. */
+static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why)
+{
+    if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+    if (az_ws_dwell_result(w)) w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
+    else w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
+    az_finish(w, true, why);
+}
+
+static AZ_NOINLINE bool az_dwell_sample(az_ws_t *w)
+{
+    az_ws_dwell_add(w);
+    if (w->dwell_pending == 0u && w->dwell_n >= AZ_DWELL_MIN_SAMPLES && w->dwell_n % AZ_DWELL_CHECK_SAMPLES == 0u) {
+        w->dwell_pending = (uint8_t)((1u << w->nz) - 1u); /* the stop rule's fits run one zone per tick */
+    }
+    return true;
+}
+
 static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 {
     const bool in_cp_seg = w->seg_cp != AZ_SEG_NONE && sn->segment_index == w->seg_cp;
@@ -537,6 +614,8 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
     }
     if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
     az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+    if (w->ph == AZ_P_SETTLE) return az_settle_sample(w);
+    if (w->ph == AZ_P_DWELL) return az_dwell_sample(w);
     if (w->n_samples % AZ_REFIT_SAMPLES == 0u) w->refit_pending = (1u << w->nz) - 1u;
     if (w->ph == AZ_P_HOLD) {
         if (!w->cp_done) {
@@ -559,9 +638,29 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
             if (!profile_executor_at_set_rate(w->rate_c_per_hr)) w->rate_c_per_hr = prev; /* refused: tried again at the next change */
         }
     }
+    /* the climb detector: once two 10 min windows of the climb exist, every sample, every tuned zone (plan section 3) */
+    if (w->ph == AZ_P_CLIMB && !w->fire_pending && ++w->climb_n >= AZ_CLIMB_MIN_SAMPLES) az_climb_detect(w);
     return true;
 }
 
+/* Either the detector fired or the ramp reached the nominal T_test: rewrite the rest of the schedule into one open-ended all-zone hold at
+ * that temperature (executor, no lock held). A refusal is retried next tick. */
+static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+{
+    float t_c;
+    bool fired = false;
+    if (w->fire_pending) {
+        t_c = w->t_fire_c;
+        fired = true;
+    } else if ((w->ph == AZ_P_CLIMB || (w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE)) && sn->dwelling && sn->segment_index == w->seg_final) {
+        t_c = w->t_test_c; /* the ramp arrived at the nominal T_test and the open dwell began */
+    } else {
+        return;
+    }
+    AZ_OUTSIDE_LOCK("hold now");
+    if (!profile_executor_at_hold_now(t_c)) return;
+    az_enter_settle(w, t_c, fired);
+}
 /* One 1 Hz tick of an all-zones run, engine task, no lock held. */
 static AZ_NOINLINE void az_tick_body(az_ws_t *w)
 {
@@ -579,13 +678,8 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         az_finish(w, false, "run paused (operator or safety pause): an autotune run cannot be resumed");
         return;
     }
-    if (sn->state == (uint8_t)PROFILE_EXEC_DONE) {
-        if (w->ph == AZ_P_CLIMB || w->seg_cp == AZ_SEG_NONE) {
-            w->flags |= AUTOTUNE_AZ_FLAG_CLIMB_DONE;
-            az_finish(w, true, "bring-up reached the nominal T_test; the climb detector and dwell are not built yet");
-        } else {
-            az_finish(w, false, "the executor run ended before the checkpoint");
-        }
+    if (sn->state == (uint8_t)PROFILE_EXEC_DONE) { /* the schedule has an open-ended final hold: DONE means the executor ended without the engine */
+        az_finish(w, false, w->ph == AZ_P_CLIMB || w->ph >= AZ_P_SETTLE ? "the executor run ended before the dwell was measured" : "the executor run ended before the checkpoint");
         return;
     }
     if (sn->state != (uint8_t)PROFILE_EXEC_RUNNING) {
@@ -593,6 +687,11 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         return;
     }
     if (at_ticks_to_s(xTaskGetTickCount() - w->start_tick) >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) {
+        if (w->ph == AZ_P_DWELL && w->dwell_n >= AZ_DWELL_MIN_SAMPLES) { /* the minimum dwell is in: end with what it measured (flagged) */
+            for (uint8_t k = 0; k < w->nz; k++) az_ws_dwell_fit_one(w, k);
+            az_dwell_finish(w, az_ws_dwell_soaked(w), "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+            return;
+        }
         az_finish(w, false, "whole-run limit of 16 h reached before the dwell: no result");
         return;
     }
@@ -617,7 +716,8 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         }
     }
     az_ws_note_kprime(w, sn);
-    if (sample) (void)az_on_sample(w, sn);
+    if (w->cfg.aux_enabled) (void)az_ws_note_aux(w, profile_executor_aux_claim_mask()); /* an aux output change restarts the dwell window */
+    if (sample && !az_on_sample(w, sn)) return;
     if (w->cp_done && w->ph == AZ_P_HOLD) {
         if (w->cp_stop) {
             az_finish(w, true, "checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoint result");
@@ -625,7 +725,24 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         }
         if (profile_executor_at_end_hold()) w->ph = AZ_P_CLIMB; /* refused (not dwelling this tick): retried next tick */
     }
-    if (w->refit_pending) { /* Q12: one zone per tick, after the sample, outside the lock */
+    az_climb_end_check(w, sn);
+    if (w->dwell_pending) { /* the dwell stop rule: one zone's fit per tick (Q12), the verdict after the last */
+        uint8_t k = 0;
+        while (!(w->dwell_pending & (1u << k))) k++;
+        w->dwell_pending = (uint8_t)(w->dwell_pending & ~(1u << k));
+        const TickType_t t0 = xTaskGetTickCount();
+        az_ws_dwell_fit_one(w, k);
+        ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+        if (w->dwell_pending == 0u) {
+            const bool soaked = az_ws_dwell_soaked(w);
+            if (soaked || w->dwell_n >= AZ_DWELL_N) {
+                az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i; the relay is not built yet"
+                                                  : "dwell ended at the 4 h maximum without settling: flagged not soaked");
+                return;
+            }
+        }
+    }
+    if (w->refit_pending && w->ph < AZ_P_SETTLE) { /* Q12: one zone per tick, after the sample, outside the lock */
         uint8_t k = 0;
         while (!(w->refit_pending & (1u << k))) k++;
         w->refit_pending &= ~(1u << k);

@@ -120,6 +120,8 @@ bool profile_executor_at_hold_now(float t_c)
     return true;
 }
 
+uint8_t profile_executor_aux_claim_mask(void) { return 0u; } /* E3l: the engine polls it when the aux option is set (never in E3l's cases) */
+
 bool profile_executor_at_end_hold(void)
 {
     FX_NO_LOCK();
