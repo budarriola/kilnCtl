@@ -118,9 +118,14 @@ esp_err_t kiln_io_owner_command_set_relay_mask_authorized_since(uint8_t mask, ui
 
 static int s_heat_zone_claim_begin_calls;
 static bool s_test_update_claim_after_heat_claim = false; /* MED-1 (review 3) */
+static bool s_test_update_in_flight = false; /* E3f: an update is running before the start (the early check) */
 bool ota_http_heat_blocked_by_update(char *reason_out, size_t reason_cap)
 {
     if (reason_out && reason_cap) reason_out[0] = '\0';
+    if (s_test_update_in_flight) {
+        if (reason_out && reason_cap) snprintf(reason_out, reason_cap, "update in progress");
+        return true;
+    }
     if (s_test_update_claim_after_heat_claim && s_heat_zone_claim_begin_calls > 0) {
         if (reason_out && reason_cap) snprintf(reason_out, reason_cap, "update in progress");
         return true;
@@ -576,15 +581,17 @@ bool zones_config_get_heater_cfg(uint8_t zone_index, float *out_window_ms, float
     return false;
 }
 
+// E3f: per-zone masks for the all-zones tuned-set tests; default 0x01 everywhere as before.
+static uint8_t s_stub_relay_mask_z[3] = {0x01, 0x01, 0x01};
+static bool s_stub_relay_mask_fail = false;
 bool zones_config_get_relay_mask(uint8_t zone_index, uint8_t *out_mask)
 {
     // A nonzero mask so autotune_begin_run_locked() (real code, called for real by
     // the STEPPING-loop tests below) doesn't refuse the run with "zone has
     // no relay mask configured" -- unreached by the prestart tests (see
     // this file's header comment), so not a behavior change for them.
-    (void)zone_index;
-    if (out_mask) *out_mask = 0x01;
-    return true;
+    if (out_mask) *out_mask = (zone_index < 3u) ? s_stub_relay_mask_z[zone_index] : 0x01;
+    return !s_stub_relay_mask_fail;
 }
 
 bool zones_config_get_sanity_rate(uint8_t zone_index, float *out_c_per_min)
@@ -605,10 +612,10 @@ static float s_stub_max_temp_c = 0.0f;
 // window fix, not just the hardcoded 0.0f every earlier test relied on.
 static float s_stub_min_temp_c = 0.0f;
 
+static float s_stub_max_temp_z[3] = {-1.0f, -1.0f, -1.0f}; // E3f: per-zone max_temp_c, negative = use the scalar
 bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, float *out_min_temp_c)
 {
-    (void)zone_index;
-    if (out_max_temp_c) *out_max_temp_c = s_stub_max_temp_c;
+    if (out_max_temp_c) *out_max_temp_c = (zone_index < 3u && s_stub_max_temp_z[zone_index] >= 0.0f) ? s_stub_max_temp_z[zone_index] : s_stub_max_temp_c;
     if (out_min_temp_c) *out_min_temp_c = s_stub_min_temp_c;
     return false;
 }
@@ -809,19 +816,19 @@ bool zones_config_get_thermo_mask(uint8_t zone_index, uint8_t *out_mask)
 // exercise autotune_begin_run_locked()'s new prestart refusal.
 static bool s_stub_zone_is_on_off = false;
 
+static bool s_stub_zone_on_off_z[3]; // E3f: per-zone, or-ed with the scalar
 bool zone_is_on_off(uint8_t zone_index)
 {
-    (void)zone_index;
-    return s_stub_zone_is_on_off;
+    return s_stub_zone_is_on_off || (zone_index < 3u && s_stub_zone_on_off_z[zone_index]);
 }
 
 // SPARE_RELAY_ONOFF_PLAN.md sec 10: monitor-only predicate stand-in, false by default.
 static bool s_stub_zone_monitor_only = false;
 
+static bool s_stub_zone_monitor_only_z[3]; // E3f: per-zone, or-ed with the scalar
 bool zone_is_monitor_only(uint8_t zone_index)
 {
-    (void)zone_index;
-    return s_stub_zone_monitor_only;
+    return s_stub_zone_monitor_only || (zone_index < 3u && s_stub_zone_monitor_only_z[zone_index]);
 }
 
 static bool s_stub_live_conflict = false;
@@ -1071,12 +1078,12 @@ bool zones_config_set_max_ramp(uint8_t zone_index, float c_per_hr)
  * before -- a test that wants the tighten-skip path sets
  * s_stub_get_max_ramp_value/s_stub_get_max_ramp_result explicitly. */
 static bool s_stub_get_max_ramp_result = true;
+static float s_stub_max_ramp_z[3] = {-1.0f, -1.0f, -1.0f}; // E3f: per-zone, negative = use the scalar
 static float s_stub_get_max_ramp_value = 0.0f;
 bool zones_config_get_max_ramp(uint8_t zone_index, float *out_c_per_hr)
 {
-    (void)zone_index;
     if (out_c_per_hr) {
-        *out_c_per_hr = s_stub_get_max_ramp_value;
+        *out_c_per_hr = (zone_index < 3u && s_stub_max_ramp_z[zone_index] >= 0.0f) ? s_stub_max_ramp_z[zone_index] : s_stub_get_max_ramp_value;
     }
     return s_stub_get_max_ramp_result;
 }
@@ -1188,6 +1195,15 @@ bool zones_config_set_coupling_cell_if_idle(uint8_t zone_index, uint8_t neighbor
         return false;
     }
     return zones_config_set_coupling_cell(zone_index, neighbor_index, coeff, tau_s, dead_time_s);
+}
+
+// E3f: control mode per zone for the all-zones tuned set (default PID).
+static zone_control_mode_t s_stub_ctrl_mode_z[3] = {ZONE_CONTROL_MODE_PID, ZONE_CONTROL_MODE_PID, ZONE_CONTROL_MODE_PID};
+bool zones_config_get_control_mode(uint8_t zone_index, zone_control_mode_t *out_mode)
+{
+    if (zone_index >= 3u) return false;
+    if (out_mode) *out_mode = s_stub_ctrl_mode_z[zone_index];
+    return true;
 }
 
 #endif

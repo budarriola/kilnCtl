@@ -57,6 +57,7 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 #include "../drivers/control/autotune_engine_step_identify.c"
 #include "../drivers/control/autotune_engine_relay.c"
 #include "../drivers/control/autotune_engine_coupling.c"
+#include "../drivers/control/autotune_engine_allzones.c"
 
 // Test-only tick driver, defined HERE rather than in autotune_engine.c so the
 // target build never contains it (2026-09-24 review of the pre-lock read fix):
@@ -8084,6 +8085,12 @@ static void test_autotune_apply_relay_samples_epoch_before_gate(void)
     s_at.io = NULL;
 }
 
+static void test_az_tuned_set_reasons(void);
+static void test_az_prestart_refusals(void);
+static void test_az_refusals_in_fahrenheit(void);
+static void test_az_status_and_activity(void);
+static void test_az_probe_fields_are_per_zone(void);
+
 void run_test_autotune_engine_prestart(void)
 {
     test_autotune_apply_relay_samples_epoch_before_gate();
@@ -8241,6 +8248,11 @@ void run_test_autotune_engine_prestart(void)
     test_next_autotune_run_clears_prior_global_fault_source();
     test_autotune_relay_switching_is_counted();
 
+    test_az_tuned_set_reasons();
+    test_az_prestart_refusals();
+    test_az_refusals_in_fahrenheit();
+    test_az_status_and_activity();
+    test_az_probe_fields_are_per_zone();
     test_run_refuses_while_zone_sweep_is_active();
     test_run_refuses_zone_with_no_thermo_mask();
     test_run_refuses_on_off_zone();
@@ -8505,6 +8517,326 @@ static void test_task_entry_reads_before_taking_s_at_lock(void)
                "autotune_engine.c (it reads the bus itself, so production must not be able to call it)");
 
     free(code);
+}
+
+
+// ---------------------------------------------------------------------------
+// E3f: all-zones skeleton (autotune_engine_allzones.c). Prestart tests only: no heat path exists yet, so every
+// path ends in a refusal and the engine stays IDLE. Stubs for the two modules this executable does not link.
+// ---------------------------------------------------------------------------
+static bool  s_az_s8_set = false;
+static float s_az_s8_c_per_min = 0.0f;
+size_t safety_cfg_store_param_count(void) { return 2u; }
+bool safety_cfg_store_get_by_index(size_t index, safety_cfg_param_t *out)
+{
+    if (index >= 2u || out == NULL) return false;
+    memset(out, 0, sizeof(*out));
+    out->param_id = (index == 0u) ? 0x0100 : 0x0204;
+    out->set = (index == 0u) ? true : s_az_s8_set;
+    out->value.f32_val = (index == 0u) ? 1.0f : s_az_s8_c_per_min;
+    return true;
+}
+static uint8_t s_az_feas_zone = 0xFFu;
+static profile_seg_verdict_t s_az_feas_verdict = PROFILE_SEG_OK;
+static unsigned s_az_feas_calls = 0u;
+profile_seg_verdict_t profile_feasibility_segment_in_mask(uint8_t zone_index, uint8_t zone_mask, float start_c,
+                                                          const profile_segment_t *seg)
+{
+    (void)zone_mask; (void)start_c; (void)seg;
+    s_az_feas_calls++;
+    return zone_index == s_az_feas_zone ? s_az_feas_verdict : PROFILE_SEG_OK;
+}
+const char *profile_feasibility_verdict_str(profile_seg_verdict_t v)
+{
+    return v == PROFILE_SEG_TOO_FAST ? "too_fast" : v == PROFILE_SEG_UNREACHABLE ? "unreachable" : "ok";
+}
+
+static void az_reset(void)
+{
+    static MAX31856BusClass bus;
+    static SafetyLinkClass safety;
+    memset(&s_at, 0, sizeof(s_at));
+    memset(&bus, 0, sizeof(bus));
+    memset(&safety, 0, sizeof(safety));
+    bus.initialized = true;
+    s_at.thermo_bus = &bus;
+    s_at.safety = &safety;
+    s_at.lock = xSemaphoreCreateMutex();
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    reset_extra_channel_stubs();
+    reset_readiness_facts_to_ready();
+    s_stub_thermo_count = 3;
+    s_stub_thermo_mask = 0x01;
+    memset(s_stub_peer_mask, 0, sizeof(s_stub_peer_mask));
+    s_stub_max_temp_c = 1300.0f;
+    for (int z = 0; z < 3; z++) {
+        s_stub_max_temp_z[z] = -1.0f;
+        s_stub_max_ramp_z[z] = -1.0f;
+        s_stub_relay_mask_z[z] = (uint8_t)(1u << z);
+        s_stub_zone_on_off_z[z] = false;
+        s_stub_zone_monitor_only_z[z] = false;
+        s_stub_ctrl_mode_z[z] = ZONE_CONTROL_MODE_PID;
+        s_stub_zone_active[z] = false;
+    }
+    s_stub_relay_mask_fail = false;
+    s_stub_get_max_ramp_value = 0.0f;
+    s_stub_ch0_ok = true;
+    s_stub_ch0_temp_c = 25.0f;
+    s_stub_extra_ch_mask = 0x06;
+    s_stub_extra_ch_temp_c[1] = 25.0f;
+    s_stub_extra_ch_temp_c[2] = 25.0f;
+    s_test_update_in_flight = false;
+    s_az_s8_set = false;
+    s_az_s8_c_per_min = 0.0f;
+    s_az_feas_zone = 0xFFu;
+    s_az_feas_verdict = PROFILE_SEG_OK;
+    s_az_feas_calls = 0u;
+}
+
+static void az_expect_refused(float t_test_c, const char *needle, const char *label)
+{
+    char err[200] = {0};
+    bool ok = autotune_engine_run_all(t_test_c, err, sizeof(err));
+    char msg[160];
+    snprintf(msg, sizeof(msg), "%s: refused (got \"%s\")", label, err);
+    TEST_CHECK(!ok && strstr(err, needle) != NULL, msg);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "a refused all-zones start leaves the engine IDLE");
+}
+
+static void test_az_tuned_set_reasons(void)
+{
+    TEST_SECTION("E3f: autotune_az_tuned_set() tunes PID/PID_FUZZY heaters with one TC (J7 allowed), names every exclusion");
+    autotune_az_set_t set;
+    az_reset();
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.tuned_mask == 0x07 && set.zone_count == 3, "three plain PID heater zones are all tuned");
+
+    az_reset();
+    s_stub_zone_on_off_z[0] = true;
+    s_stub_zone_monitor_only_z[1] = true;
+    s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_OFF;
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.tuned_mask == 0 && set.reason[0] == AUTOTUNE_AZ_EXCL_ON_OFF && set.reason[1] == AUTOTUNE_AZ_EXCL_MONITOR_ONLY &&
+                   set.reason[2] == AUTOTUNE_AZ_EXCL_MODE_OFF,
+               "on/off, monitor-only and OFF zones are excluded with their own reasons");
+
+    az_reset();
+    s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_BANGBANG;
+    s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_PID_FUZZY;
+    s_stub_relay_mask_z[2] = 0x00; /* not monitor-only (stub flag false) yet no relay */
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.reason[0] == AUTOTUNE_AZ_EXCL_BANGBANG, "BANGBANG is excluded");
+    TEST_CHECK(set.reason[1] == AUTOTUNE_AZ_EXCL_NONE && (set.tuned_mask & 0x02), "PID_FUZZY is tuned");
+    TEST_CHECK(set.reason[2] == AUTOTUNE_AZ_EXCL_NO_RELAY, "a zone with no relay is excluded");
+    s_stub_relay_mask_z[2] = 0x04;
+    s_stub_relay_mask_fail = true;
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.reason[0] == AUTOTUNE_AZ_EXCL_BANGBANG && set.reason[1] == AUTOTUNE_AZ_EXCL_NO_RELAY,
+               "an unreadable relay mask is no relay (mode is checked first)");
+
+    az_reset();
+    s_stub_thermo_mask = 0x03; /* two thermocouples on zone 0 */
+    s_stub_peer_mask[1] = THERMO_MASK_SAFETY_TC; /* zone 1 reads the J7 safety TC alone */
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.reason[0] == AUTOTUNE_AZ_EXCL_TC_COUNT, "two thermocouples on a zone is excluded");
+    TEST_CHECK(set.reason[1] == AUTOTUNE_AZ_EXCL_NONE && (set.tuned_mask & 0x02), "J7 alone is one thermocouple: tuned");
+    s_stub_thermo_mask = 0x00;
+    autotune_az_tuned_set(&set);
+    TEST_CHECK(set.reason[0] == AUTOTUNE_AZ_EXCL_TC_COUNT, "no thermocouple is excluded");
+
+    TEST_CHECK(strstr(autotune_az_excl_str(AUTOTUNE_AZ_EXCL_ON_OFF), "on/off") != NULL, "reason text");
+}
+
+static void test_az_prestart_refusals(void)
+{
+    TEST_SECTION("E3f: autotune_engine_run_all() refuses before heat, in the user's unit; a clean start is 'not available'");
+    char err[200] = {0};
+
+    az_reset();
+    s_stub_zone_on_off_z[0] = s_stub_zone_on_off_z[1] = s_stub_zone_on_off_z[2] = true;
+    az_expect_refused(0.0f, "no zone can be tuned", "no tunable zone");
+
+    az_reset();
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+               "past every refusal the start reports not available");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE && s_at.scope == AUTOTUNE_SCOPE_ZONE, "and claims nothing");
+    TEST_CHECK(s_az_feas_calls > 0, "feasibility was consulted for the tuned zones");
+
+    /* case 14: T_test above the kiln max (the lowest tuned zone's max_temp_c) */
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    az_expect_refused(1100.0f, "above the kiln maximum 1000.0C", "T_test above the lowest tuned max");
+    az_reset();
+    s_stub_max_temp_z[1] = 1000.0f;
+    TEST_CHECK(!autotune_engine_run_all(1000.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+               "T_test equal to the kiln max is accepted");
+    az_reset();
+    az_expect_refused(NAN, "not a number", "T_test NaN");
+    az_reset();
+    s_stub_max_temp_z[2] = 0.0f;
+    az_expect_refused(0.0f, "zone 2 has no max_temp_c", "an unset ceiling refuses");
+
+    /* Q19: a tuned zone at or above T_test - 100 C */
+    az_reset();
+    s_stub_extra_ch_temp_c[1] = 1000.0f;
+    az_expect_refused(1100.0f, "zone 1 reads 1000.0C, at or above T_test - 100C (1000.0C)", "zone exactly at T_test - 100");
+    az_reset();
+    s_stub_extra_ch_temp_c[1] = 999.0f;
+    TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+               "one degree below T_test - 100 is accepted");
+    az_reset();
+    s_stub_extra_ch_ok[2] = false;
+    az_expect_refused(0.0f, "zone 2 has no valid thermocouple reading", "an unreadable tuned zone refuses");
+
+    /* Q9: the estimate counts expected phase times */
+    float e = autotune_az_estimate_s(20.0f, 1105.0f, 0.0f);
+    TEST_CHECK(e > 11.5f * 3600.0f && e < 12.6f * 3600.0f, "big kiln 20 -> 1105 C at 150 C/h expects about 12 h, not the 16.2 h upper bound");
+    az_reset();
+    s_stub_get_max_ramp_value = 20.0f;
+    az_expect_refused(0.0f, "over the 16 h limit", "estimate over 16 h");
+    az_reset();
+    s_stub_get_max_ramp_value = 60.0f;
+    TEST_CHECK(!autotune_engine_run_all(500.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
+               "an expected total under 16 h passes even with a slow max_ramp");
+    TEST_CHECK(autotune_az_estimate_s(300.0f, 1000.0f, 0.0f) < autotune_az_estimate_s(20.0f, 1000.0f, 0.0f),
+               "a warm start skips the candle and costs less");
+
+    /* feasibility */
+    az_reset();
+    s_az_feas_zone = 1;
+    s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
+    az_expect_refused(0.0f, "zone 1 cannot follow the bring-up schedule", "feasibility too fast");
+    s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
+    az_expect_refused(0.0f, "unreachable", "feasibility unreachable");
+
+    /* S8: commanded rate over 0.8 x an enabled threshold */
+    az_reset();
+    s_az_s8_set = true;
+    s_az_s8_c_per_min = 3.0f; /* 150 C/h = 2.5 C/min > 2.4 */
+    az_expect_refused(0.0f, "S8 rate limit 3.00 C/min", "S8 limit");
+    s_az_s8_c_per_min = 4.0f;
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "a roomy S8 limit passes");
+    s_az_s8_c_per_min = 0.0f; /* disabled */
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "a disabled S8 is ignored");
+
+    /* begin-run checks, global and per zone; update in flight (case 16) */
+    az_reset();
+    s_test_update_in_flight = true;
+    az_expect_refused(0.0f, "update in progress", "start during an update");
+    az_reset();
+    s_test_readiness_facts.recovery_mode = true;
+    az_expect_refused(0.0f, "no firing or autotune", "the system mode gate refuses the all-zones start like any other");
+    az_reset();
+    s_stub_zone_active[2] = true;
+    az_expect_refused(0.0f, "a profile is running on zone 2", "a profile on a tuned zone");
+    az_reset();
+    s_at.state = AUTOTUNE_ENGINE_SETTLING;
+    s_at.zone_index = 1;
+    {
+        char e3[200] = {0};
+        TEST_CHECK(!autotune_engine_run_all(0.0f, e3, sizeof(e3)) && strstr(e3, "already running on zone 1") != NULL,
+                   "a start while a run is active is refused");
+    }
+    az_reset();
+    s_at.lock = NULL;
+    {
+        char e4[200] = {0};
+        TEST_CHECK(!autotune_engine_run_all(0.0f, e4, sizeof(e4)) && strstr(e4, "not started") != NULL,
+                   "before autotune_engine_start() the entry refuses without touching the lock");
+    }
+}
+
+static void test_az_refusals_in_fahrenheit(void)
+{
+    TEST_SECTION("E3f: every all-zones refusal text is in the selected unit (case 17)");
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_stub_max_temp_z[1] = 1000.0f;
+    char err[200] = {0};
+    TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "2012.0F") != NULL && strstr(err, "1832.0F") != NULL &&
+                   strstr(err, "C") == NULL,
+               "T_test refusal is in F, with no C left in the text");
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_stub_extra_ch_temp_c[1] = 1000.0f;
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "1832.0F") != NULL && strstr(err, "180F") != NULL &&
+                   strstr(err, "1832.0F") != NULL && strchr(err, 'C') == NULL,
+               "the T_test - 100 refusal is in F: the 100 C margin reads 180F");
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_az_s8_set = true;
+    s_az_s8_c_per_min = 3.0f;
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "F/min") != NULL && strchr(err, 'C') == NULL,
+               "the S8 rate refusal is in F/min");
+    az_reset();
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    s_az_feas_zone = 0;
+    s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
+    memset(err, 0, sizeof(err));
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "F is too_fast") != NULL, "the feasibility refusal is in F");
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+}
+
+static void test_az_status_and_activity(void)
+{
+    TEST_SECTION("E3f: status carries scope/az_phase/tau_climb_s/est_remaining_s; is_active_on_zone() covers every tuned zone");
+    az_reset();
+    s_at.state = AUTOTUNE_ENGINE_RELAY_CYCLING;
+    s_at.method = AUTOTUNE_METHOD_ALLZONES;
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.az_phase = AUTOTUNE_AZ_DWELL;
+    s_at.az_tuned_mask = 0x05;
+    s_at.zone_index = 0;
+    s_at.tau_climb_s = 1234.0f;
+    s_at.est_remaining_s = 5678.0f;
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    TEST_CHECK(st.method == AUTOTUNE_METHOD_ALLZONES && st.scope == AUTOTUNE_SCOPE_ALL && st.az_phase == AUTOTUNE_AZ_DWELL &&
+                   st.tau_climb_s == 1234.0f && st.est_remaining_s == 5678.0f,
+               "status reports the all-zones fields");
+    TEST_CHECK(autotune_engine_is_active_on_zone(0) && autotune_engine_is_active_on_zone(2) && !autotune_engine_is_active_on_zone(1),
+               "is_active_on_zone() is true for every tuned zone and only those");
+    s_at.scope = AUTOTUNE_SCOPE_ZONE;
+    TEST_CHECK(autotune_engine_is_active_on_zone(0) && !autotune_engine_is_active_on_zone(2), "a single-zone run covers only its own zone");
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    TEST_CHECK(!autotune_engine_is_active_on_zone(2), "idle: no zone is active");
+
+    /* a following single-zone run starts clean */
+    az_reset();
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.az_phase = AUTOTUNE_AZ_RELAY;
+    s_at.az_tuned_mask = 0x07;
+    s_at.tau_climb_s = 99.0f;
+    s_at.est_remaining_s = 99.0f;
+    char err[128] = {0};
+    TEST_CHECK(autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "a single-zone run starts");
+    autotune_engine_get_status(&st);
+    TEST_CHECK(st.scope == AUTOTUNE_SCOPE_ZONE && st.az_phase == AUTOTUNE_AZ_NONE && st.tau_climb_s == 0.0f && st.est_remaining_s == 0.0f,
+               "begin_run resets the all-zones fields");
+    TEST_CHECK(!autotune_engine_is_active_on_zone(2), "and the tuned set");
+}
+
+static void test_az_probe_fields_are_per_zone(void)
+{
+    TEST_SECTION("E3f: the probe fit lives in the zone's own runtime (zone 1), not zr[0]");
+    az_reset();
+    s_stub_max_temp_c = 500.0f;
+    s_stub_thermo_mask = 0x01;
+    char err[128] = {0};
+    TEST_CHECK(autotune_engine_run_to_target(1, 300.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "target run on zone 1 starts");
+    s_at.zr[0].probe_tau_s = 77.0f;
+    s_at.zr[1].probe_tau_s = 100.0f;
+    s_at.zr[1].probe_dead_time_s = 50.0f;
+    s_at.zr[1].probe_rise_c = 10.0f;
+    s_at.state = AUTOTUNE_ENGINE_SETTLING;
+    s_at.probe_phase = false;
+    thermal_guard_cfg_t g = {0};
+    autotune_apply_target_off_settle_floor(&g);
+    TEST_CHECK(fabsf(g.off_settle_s - (50.0f + 100.0f * logf(6.0f))) < 1e-2f, "the floor reads zone 1's probe fit, not zr[0]'s");
+    az_reset();
 }
 
 int main(void)

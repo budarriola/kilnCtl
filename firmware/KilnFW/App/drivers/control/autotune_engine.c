@@ -71,7 +71,7 @@ EXT_RAM_BSS_ATTR s_at_t s_at;
 static void autotune_apply_target_off_settle_floor(thermal_guard_cfg_t *cfg)
 {
     if (!(s_at.target_mode && !s_at.probe_phase && s_at.state == AUTOTUNE_ENGINE_SETTLING)) return;
-    float fl = autotune_target_off_settle_floor_s(s_at.probe_dead_time_s, s_at.probe_tau_s, s_at.probe_rise_c,
+    float fl = autotune_target_off_settle_floor_s(AT_ZR().probe_dead_time_s, AT_ZR().probe_tau_s, AT_ZR().probe_rise_c,
                                                   cfg->runaway_rate_c_per_min > 0.0f ? cfg->runaway_rate_c_per_min : 1.0f);
     float cur = cfg->off_settle_s > 0.0f ? cfg->off_settle_s : AUTOTUNE_GUARD_DEFAULT_OFF_SETTLE_S;
     if (fl > cur) cfg->off_settle_s = fl;
@@ -1123,25 +1123,10 @@ esp_err_t autotune_engine_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_
     return ESP_OK;
 }
 
-/* Everything both methods must do before either can start: prove the zone is
- * ours to drive, prove nothing else is driving it, and arm the heater window
- * and the FULL guard suite from that zone's own configuration.
- *
- * The guard configuration is built identically for both methods, and that is
- * deliberate and load-bearing: a relay test drives real elements around a real
- * setpoint, so it is the run that most needs guards 1-8, not the one that can
- * afford a relaxed set. Nothing here consults `method`.
- *
- * Returns with s_at.lock HELD on success -- the caller then fills in the
- * method-specific fields and sets the initial state under the same lock, so
- * the tick task can never observe a half-configured run. Returns false with
- * the lock NOT held on failure. */
-bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap)
+/* E3f: the start refusals that need no zone and claim nothing, shared by begin_run and the all-zones prestart. Reads
+ * only; takes no lock. `zone_index` is only for the log line. */
+bool autotune_prestart_global_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
 {
-    /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
-     * after the heat claim is published (see the "zones config changed" late check). */
-    const uint32_t gen_at_entry = zones_config_generation();
-
     /* THE READINESS INTERLOCK (owner decision 2026-09-09; readiness_gate.h has
      * the full rationale and the standing "NO OVERRIDE" instruction). Extended
      * to autotune the same day, same owner decision: autotune commands heat
@@ -1296,6 +1281,13 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
             return false;
         }
     }
+    return true;
+}
+
+/* E3f: the per-zone start refusals (relay mask, monitor-only, on/off, no thermocouple, profile on the zone). Reads
+ * only; takes no lock and claims nothing. */
+bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err_cap)
+{
     uint8_t mask = 0;
     if (!zones_config_get_relay_mask(zone_index, &mask) || mask == 0) {
         if (err_msg) snprintf(err_msg, err_cap, "zone has no relay mask configured");
@@ -1373,6 +1365,35 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
         }
         return false;
     }
+    return true;
+}
+
+/* Everything both methods must do before either can start: prove the zone is
+ * ours to drive, prove nothing else is driving it, and arm the heater window
+ * and the FULL guard suite from that zone's own configuration.
+ *
+ * The guard configuration is built identically for both methods, and that is
+ * deliberate and load-bearing: a relay test drives real elements around a real
+ * setpoint, so it is the run that most needs guards 1-8, not the one that can
+ * afford a relaxed set. Nothing here consults `method`.
+ *
+ * Returns with s_at.lock HELD on success -- the caller then fills in the
+ * method-specific fields and sets the initial state under the same lock, so
+ * the tick task can never observe a half-configured run. Returns false with
+ * the lock NOT held on failure. */
+bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap)
+{
+    /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
+     * after the heat claim is published (see the "zones config changed" late check). */
+    const uint32_t gen_at_entry = zones_config_generation();
+    if (!autotune_prestart_global_checks(zone_index, err_msg, err_cap)) {
+        return false;
+    }
+    if (!autotune_prestart_zone_checks(zone_index, err_msg, err_cap)) {
+        return false;
+    }
+    uint8_t mask = 0;
+    (void)zones_config_get_relay_mask(zone_index, &mask);
 
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if (state_is_running(s_at.state)) {
@@ -1636,13 +1657,19 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
      * following an earlier target-mode run would inherit its stale
      * target_mode=true and route STEPPING's end through handle_probe_done_
      * locked() instead of autotune_finalize_fit(). */
+    /* E3f: a single-zone run never inherits an all-zones run's scope, phase or tuned set. */
+    s_at.scope = AUTOTUNE_SCOPE_ZONE;
+    s_at.az_phase = AUTOTUNE_AZ_NONE;
+    s_at.az_tuned_mask = 0u;
+    s_at.tau_climb_s = 0.0f;
+    s_at.est_remaining_s = 0.0f;
     s_at.target_mode = false;
     s_at.probe_phase = false;
     s_at.target_c = 0.0f;
     s_at.probe_k_rough = 0.0f;
-    s_at.probe_tau_s = 0.0f;
-    s_at.probe_dead_time_s = 0.0f;
-    s_at.probe_rise_c = 0.0f;
+    AT_ZR().probe_tau_s = 0.0f;
+    AT_ZR().probe_dead_time_s = 0.0f;
+    AT_ZR().probe_rise_c = 0.0f;
     s_at.probe_rise_over_count = 0u;
     s_at.probe_ended_on_rise_bound = false;
     s_at.target_achieved_c = 0.0f;
@@ -1957,9 +1984,9 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
     s_at.probe_phase = true;
     s_at.target_c = target_c;
     s_at.probe_k_rough = 0.0f;
-    s_at.probe_tau_s = 0.0f;
-    s_at.probe_dead_time_s = 0.0f;
-    s_at.probe_rise_c = 0.0f;
+    AT_ZR().probe_tau_s = 0.0f;
+    AT_ZR().probe_dead_time_s = 0.0f;
+    AT_ZR().probe_rise_c = 0.0f;
     s_at.probe_rise_over_count = 0u;
     s_at.probe_ended_on_rise_bound = false;
     s_at.step_duty = autotune_probe_duty_for_cfg(&AT_ZR().heater_cfg); /* PHASE 1: probe, not the real identification duty yet */
@@ -1998,6 +2025,10 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     out->state = s_at.state;
     out->method = s_at.method;
+    out->scope = s_at.scope;
+    out->az_phase = s_at.az_phase;
+    out->tau_climb_s = s_at.tau_climb_s;
+    out->est_remaining_s = s_at.est_remaining_s;
     out->zone_index = s_at.zone_index;
     out->elapsed_s = s_at.elapsed_s;
     out->sample_count = s_at.trace_count;
@@ -2132,7 +2163,9 @@ bool autotune_engine_is_active_on_zone(uint8_t zone_index)
         return false;
     }
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
-    bool active = state_is_running(s_at.state) && s_at.zone_index == zone_index;
+    bool active = state_is_running(s_at.state) &&
+                  (s_at.zone_index == zone_index ||
+                   (s_at.scope == AUTOTUNE_SCOPE_ALL && zone_index < 8u && (s_at.az_tuned_mask & (1u << zone_index)) != 0u));
     xSemaphoreGive(s_at.lock);
     return active;
 }

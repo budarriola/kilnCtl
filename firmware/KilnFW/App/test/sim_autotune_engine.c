@@ -290,7 +290,7 @@ static void case_target_probe_heats(void)
     TEST_CHECK(max_in_probe - t0 > 20.0f, "the probe heated the zone (was 0.00 C: it rendered off)");
     TEST_CHECK(!(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL),
                "E3b: the post-probe re-settle does not trip guard 3");
-    printf("  probe fit tau=%.1f L=%.1f\n", (double)s_at.probe_tau_s, (double)s_at.probe_dead_time_s);
+    printf("  probe fit tau=%.1f L=%.1f\n", (double)AT_ZR().probe_tau_s, (double)AT_ZR().probe_dead_time_s);
     /* Next gap (not E3b): the 180 s re-settle after a 33 C probe is too short for the readiness drift limit. */
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "still drifting") != NULL,
                "KNOWN GAP pinned: the re-settle ends on the readiness drift refusal, past the old 160 s guard-3 trip");
@@ -450,21 +450,24 @@ static void case_e3b_units(void)
     TEST_CHECK(AUTOTUNE_OFF_SETTLE_CAP_S == 300.0f, "cap is 300 s");
     {
         thermal_guard_cfg_t g = {0};
-        s_at.probe_dead_time_s = 50.0f; s_at.probe_tau_s = 100.0f; s_at.probe_rise_c = 10.0f;
+        s_at.zone_index = 1; /* E3f: the probe fields are per zone, read through AT_ZR(), not zr[0] */
+        s_at.zr[0].probe_dead_time_s = 0.0f; s_at.zr[0].probe_tau_s = 0.0f; s_at.zr[0].probe_rise_c = 0.0f;
+        AT_ZR().probe_dead_time_s = 50.0f; AT_ZR().probe_tau_s = 100.0f; AT_ZR().probe_rise_c = 10.0f;
         s_at.target_mode = true; s_at.probe_phase = false; s_at.state = AUTOTUNE_ENGINE_SETTLING;
         autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(fabsf(g.off_settle_s - (50.0f + 100.0f * logf(6.0f))) < 1e-2f, "floor applies in the target re-settle (default rate 1 C/min)");
         g.off_settle_s = 500.0f; autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(g.off_settle_s == 500.0f, "a longer configured settle is never lowered");
-        s_at.probe_tau_s = 1000.0f; s_at.probe_rise_c = 500.0f; g.off_settle_s = 0.0f; autotune_apply_target_off_settle_floor(&g);
+        AT_ZR().probe_tau_s = 1000.0f; AT_ZR().probe_rise_c = 500.0f; g.off_settle_s = 0.0f; autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(g.off_settle_s == AUTOTUNE_OFF_SETTLE_CAP_S, "capped in the state");
-        s_at.probe_tau_s = 100.0f; s_at.probe_rise_c = 10.0f;
+        AT_ZR().probe_tau_s = 100.0f; AT_ZR().probe_rise_c = 10.0f;
         s_at.state = AUTOTUNE_ENGINE_STEPPING; g.off_settle_s = 0.0f; autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(g.off_settle_s == 0.0f, "STEPPING: default settle untouched");
         s_at.state = AUTOTUNE_ENGINE_SETTLING; s_at.probe_phase = true; autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(g.off_settle_s == 0.0f, "probe phase: untouched");
         s_at.probe_phase = false; s_at.target_mode = false; autotune_apply_target_off_settle_floor(&g);
         TEST_CHECK(g.off_settle_s == 0.0f, "plain (non-target) run: untouched");
+        s_at.zone_index = 0;
     }
     heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 20000u, .min_off_ms = 10000u};
     float d = autotune_identify_duty_for_cfg(AUTOTUNE_STEP_MIN_DUTY, &c, false);

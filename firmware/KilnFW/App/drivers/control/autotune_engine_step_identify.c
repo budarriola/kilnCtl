@@ -810,10 +810,10 @@ void handle_probe_done_locked(void)
         return;
     }
     s_at.probe_k_rough = probe.k_gain_c_per_duty;
-    s_at.probe_tau_s = probe.tau_s;
-    s_at.probe_dead_time_s = probe.dead_time_s;
-    s_at.probe_rise_c = s_at.actual_valid ? s_at.actual_c - baseline_c : 0.0f;
-    if (s_at.probe_rise_c < 0.0f) s_at.probe_rise_c = 0.0f;
+    AT_ZR().probe_tau_s = probe.tau_s;
+    AT_ZR().probe_dead_time_s = probe.dead_time_s;
+    AT_ZR().probe_rise_c = s_at.actual_valid ? s_at.actual_c - baseline_c : 0.0f;
+    if (AT_ZR().probe_rise_c < 0.0f) AT_ZR().probe_rise_c = 0.0f;
     /* MED-3: a probe cut on the rise bound before its fit converged gives K low (8 %: 25x low), so the identify duty
      * would be computed far too high. Refuse; E3 designs a real high-gain probe. */
     if (s_at.probe_ended_on_rise_bound && !probe.extrapolation_converged) {

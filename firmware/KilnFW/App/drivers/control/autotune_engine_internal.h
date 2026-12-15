@@ -745,6 +745,11 @@ typedef struct {
      * from the start of STEPPING. */
     bool     step_onset_seen;            /* true once a real (not noise) response has been detected */
     uint16_t step_onset_trace_count;     /* trace_count at the sample onset was first detected */
+    /* E3b/E3f: the probe fit's tau / dead time and the reading rise over baseline when the probe ended; they feed the guard-3
+     * post-probe settle floor (AUTOTUNE_OFF_SETTLE_CAP_S). Per zone, so a target run on zone 1 reads zone 1's. */
+    float    probe_tau_s;
+    float    probe_dead_time_s;
+    float    probe_rise_c;
 } at_zone_rt_t;
 
 typedef struct {
@@ -757,6 +762,13 @@ typedef struct {
 
     autotune_engine_state_t state;
     autotune_method_t method;
+    /* E3f: all-zones state. scope/az_phase/az_tuned_mask are reset by every begin_run; est_remaining_s and tau_climb_s
+     * are written by E3k. */
+    autotune_scope_t scope;
+    autotune_az_phase_t az_phase;
+    uint8_t  az_tuned_mask;
+    float    tau_climb_s;
+    float    est_remaining_s;
     uint8_t  zone_index;
     float    step_duty;
     autotune_rule_t step_rule; /* AUTOTUNE_METHOD_STEP only -- SIMC or Cohen-Coon, see
@@ -770,12 +782,8 @@ typedef struct {
     bool     probe_phase;   /* true while PHASE 1 (probe) is in progress; target_mode only */
     float    target_c;      /* requested (or defaulted) target; target_mode only */
     float    probe_k_rough; /* K estimated from the probe fit; target_mode only, 0 until valid */
-    float    probe_tau_s;   /* E3b: the probe fit's tau / dead time, feed the guard-3 post-probe settle floor; 0 until valid */
-    float    probe_dead_time_s;
-    float    probe_rise_c;  /* probe reading rise over baseline when the probe ended (guard-3 floor input) */
     uint8_t  probe_rise_over_count;  /* consecutive samples over the rise bound */
     bool     probe_ended_on_rise_bound;
-    /* E3 moves probe_tau_s / probe_dead_time_s / probe_rise_c into at_zone_rt_t (global here: one target run at a time) */
     /* Post-hoc landing point -- computed by autotune_finalize_fit() once the
      * identification step's OWN fit is in (baseline_c + k_gain_c_per_duty *
      * step_duty, i.e. what the fitted model says this step actually
@@ -1040,5 +1048,33 @@ void finalize_relay_fit(void);
  * (autotune_engine.c; autotune_engine_run_relay() lives in
  * autotune_engine_relay.c and calls this too). */
 bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap);
+
+/* E3f: the start refusals begin_run applies before it claims anything, split so the all-zones prestart runs the same
+ * ones (autotune_engine.c). Global: system gate, update in flight, sweep, link, own TC, zone config. Per zone: relay
+ * mask, monitor-only, on/off, no thermocouple, a profile on the zone. Neither takes a lock. */
+bool autotune_prestart_global_checks(uint8_t zone_index, char *err_msg, size_t err_cap);
+bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err_cap);
+
+/* ---- all-zones skeleton (autotune_engine_allzones.c), E3f -------------------------------------------------
+ * The bring-up schedule the start estimate and feasibility check are built on (plan section 2.1). */
+#define AUTOTUNE_AZ_CANDLE_RATE_C_PER_HR 80.0f
+#define AUTOTUNE_AZ_CANDLE_TARGET_C 120.0f
+#define AUTOTUNE_AZ_CANDLE_HOLD_S 3600.0f
+#define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* min(this, every tuned zone max_ramp) */
+#define AUTOTUNE_AZ_CP_FRACTION 0.75f           /* T_cp = T_amb + f (T_test - T_amb) */
+#define AUTOTUNE_AZ_CP_SKIP_MARGIN_C 100.0f     /* checkpoint skipped within this of the candle or the start */
+#define AUTOTUNE_AZ_CP_HOLD_EXPECTED_S 2700.0f  /* expected checkpoint hold (plan table: 0.5-0.75 h), not the 60 min cap */
+#define AUTOTUNE_AZ_DWELL_EXPECTED_S 5400.0f    /* 90 min minimum dwell */
+#define AUTOTUNE_AZ_RELAY_EXPECTED_S 3600.0f
+#define AUTOTUNE_AZ_RUN_CAP_S (16.0f * 3600.0f) /* whole-run cap, and the estimate refusal bound (Q9) */
+#define AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION 0.85f /* of the lowest tuned zone max_temp_c */
+#define AUTOTUNE_AZ_T_TEST_MARGIN_C 100.0f      /* every tuned zone must read below T_test - this (Q19) */
+#define AUTOTUNE_AZ_S8_MARGIN 0.8f              /* commanded rate must stay under this x an enabled S8 threshold */
+
+/* Expected total run time before heat (Q9): candle, ramp to T_cp, expected checkpoint hold, ramp to T_test, 90 min dwell,
+ * 1 h relay. start_c is the coldest tuned reading; max_ramp_c_per_hr the smallest configured max_ramp (0 = none set). */
+float autotune_az_estimate_s(float start_c, float t_test_c, float max_ramp_c_per_hr);
+/* The ramp rate the schedule commands: min(150, max_ramp) when a max_ramp is set. */
+float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 
 #endif /* AUTOTUNE_ENGINE_INTERNAL_H */

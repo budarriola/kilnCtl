@@ -78,11 +78,32 @@ typedef enum {
 typedef enum {
     AUTOTUNE_METHOD_STEP = 0,
     AUTOTUNE_METHOD_RELAY,
+    AUTOTUNE_METHOD_ALLZONES, /* E3f: the all-zones (M1) run; no heat path until E3k */
 } autotune_method_t;
+
+/* E3f: what a run covers, and which phase an all-zones run is in (AUTOTUNE_AZ_NONE for a single-zone run). */
+typedef enum {
+    AUTOTUNE_SCOPE_ZONE = 0,
+    AUTOTUNE_SCOPE_ALL,
+} autotune_scope_t;
+
+typedef enum {
+    AUTOTUNE_AZ_NONE = 0,
+    AUTOTUNE_AZ_BRINGUP,
+    AUTOTUNE_AZ_CHECKPOINT,
+    AUTOTUNE_AZ_DWELL,
+    AUTOTUNE_AZ_RELAY,
+} autotune_az_phase_t;
 
 typedef struct {
     autotune_engine_state_t state;
     autotune_method_t method;
+    /* E3f: all-zones run fields (zero for a single-zone run). tau_climb_s = K_cp / k'_cp (plan Q18, no size class);
+     * est_remaining_s stays 0 until E3k fills it. */
+    autotune_scope_t scope;
+    autotune_az_phase_t az_phase;
+    float    tau_climb_s;
+    float    est_remaining_s;
     uint8_t  zone_index;
     uint32_t elapsed_s;         /* time in the current phase */
     uint16_t sample_count;
@@ -585,6 +606,33 @@ bool autotune_engine_is_active(void);
  * multi-zone execution existed, "any zone" and "this zone" were the same
  * question). */
 bool autotune_engine_is_active_on_zone(uint8_t zone_index);
+
+/* E3f: the all-zones tuned set. A zone is tuned when it is a heater with a relay, runs PID or PID_FUZZY and has exactly
+ * one thermocouple (J7 counts as one). Every other zone gets an exclusion reason. is_active_on_zone() is true for every
+ * tuned zone while an all-zones run is active. */
+typedef enum {
+    AUTOTUNE_AZ_EXCL_NONE = 0,    /* tuned */
+    AUTOTUNE_AZ_EXCL_ON_OFF,      /* on/off device, not a heater */
+    AUTOTUNE_AZ_EXCL_MONITOR_ONLY, /* heater zone whose relay became an aux output */
+    AUTOTUNE_AZ_EXCL_MODE_OFF,
+    AUTOTUNE_AZ_EXCL_BANGBANG,
+    AUTOTUNE_AZ_EXCL_NO_RELAY,
+    AUTOTUNE_AZ_EXCL_TC_COUNT,    /* thermocouple count is not exactly one */
+} autotune_az_excl_t;
+
+typedef struct {
+    uint8_t tuned_mask;                          /* bit z set: zone z is tuned */
+    uint8_t zone_count;                          /* configured zones inspected */
+    uint8_t reason[MAX31856_CHANNEL_COUNT];      /* autotune_az_excl_t per zone */
+} autotune_az_set_t;
+
+void autotune_az_tuned_set(autotune_az_set_t *out);
+const char *autotune_az_excl_str(uint8_t reason);
+
+/* E3f: start an all-zones (M1) run at t_test_c (<= 0: the default, 85 % of the lowest tuned zone max_temp_c). Every
+ * refusal is decided before any heat, in the user's unit, and names the zone. Until E3k adds the heat path a run that
+ * passes the refusals returns false with "not available". */
+bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 
 /* iter_tune_http.c's restore_commissioned race close (step-7 review,
  * 2026-09-23, advisory A1 follow-up): the handler's own check-then-apply
