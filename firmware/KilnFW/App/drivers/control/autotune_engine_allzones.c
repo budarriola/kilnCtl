@@ -311,7 +311,11 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
         if (err_msg) snprintf(err_msg, err_cap, "T_test is not a number");
         return false;
     }
-    if (!(t_test_c > 0.0f)) t_test_c = AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * kiln_max;
+    if (t_test_c == 0.0f) t_test_c = AUTOTUNE_AZ_T_TEST_DEFAULT_FRACTION * kiln_max; /* only exactly 0 means default */
+    if (!(t_test_c > 0.0f)) {
+        if (err_msg) snprintf(err_msg, err_cap, "T_test must be positive (0 selects the default)");
+        return false;
+    }
     if (!az_check_t_test(t_test_c, kiln_max, kiln_max_zone, err_msg, err_cap)) return false;
     if (!az_check_readings(set.tuned_mask, t_test_c, &start_c, err_msg, err_cap)) return false;
 

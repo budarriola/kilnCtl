@@ -8090,6 +8090,7 @@ static void test_az_prestart_refusals(void);
 static void test_az_refusals_in_fahrenheit(void);
 static void test_az_status_and_activity(void);
 static void test_az_probe_fields_are_per_zone(void);
+static void test_az_default_t_test_and_order(void);
 
 void run_test_autotune_engine_prestart(void)
 {
@@ -8253,6 +8254,7 @@ void run_test_autotune_engine_prestart(void)
     test_az_refusals_in_fahrenheit();
     test_az_status_and_activity();
     test_az_probe_fields_are_per_zone();
+    test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
     test_run_refuses_zone_with_no_thermo_mask();
     test_run_refuses_on_off_zone();
@@ -8690,7 +8692,7 @@ static void test_az_prestart_refusals(void)
 
     /* Q9: the estimate counts expected phase times */
     float e = autotune_az_estimate_s(20.0f, 1105.0f, 0.0f);
-    TEST_CHECK(e > 11.5f * 3600.0f && e < 12.6f * 3600.0f, "big kiln 20 -> 1105 C at 150 C/h expects about 12 h, not the 16.2 h upper bound");
+    TEST_CHECK(fabsf(e - 43440.0f) <= 2.0f, "Q9: 20 -> 1105 C at 150 C/h expects exactly 43440 s (candle 8100 + ramp 17130 + checkpoint 2700 + climb 6510 + dwell 5400 + relay 3600)");
     az_reset();
     s_stub_get_max_ramp_value = 20.0f;
     az_expect_refused(0.0f, "over the 16 h limit", "estimate over 16 h");
@@ -8836,6 +8838,35 @@ static void test_az_probe_fields_are_per_zone(void)
     thermal_guard_cfg_t g = {0};
     autotune_apply_target_off_settle_floor(&g);
     TEST_CHECK(fabsf(g.off_settle_s - (50.0f + 100.0f * logf(6.0f))) < 1e-2f, "the floor reads zone 1's probe fit, not zr[0]'s");
+    az_reset();
+}
+
+
+static void test_az_default_t_test_and_order(void)
+{
+    TEST_SECTION("E3f: default T_test = 0.85 x lowest tuned max_temp_c; only 0 is default; refusal order");
+    char err[200] = {0};
+    /* max_temp 1300 / 1000 / 1300: default T_test = 850, so the Q19 line is 750 */
+    az_reset();
+    s_stub_max_temp_z[0] = 1300.0f; s_stub_max_temp_z[1] = 1000.0f; s_stub_max_temp_z[2] = 1300.0f;
+    s_stub_extra_ch_temp_c[2] = 751.0f;
+    az_expect_refused(0.0f, "T_test - 100C (750.0C)", "751 C is at or above 0.85 x lowest max - 100");
+    s_stub_extra_ch_temp_c[2] = 749.0f;
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "749 C passes");
+
+    az_reset();
+    az_expect_refused(-5.0f, "must be positive", "a negative T_test is refused, not defaulted");
+
+    /* two conditions at once: T_test over max and a hot zone -> the T_test refusal comes first */
+    az_reset();
+    s_stub_extra_ch_temp_c[1] = 1250.0f;
+    az_expect_refused(1400.0f, "above the kiln maximum", "T_test over max is reported before the hot zone");
+
+    /* global before zone: recovery mode and a profile on a tuned zone -> the global message */
+    az_reset();
+    s_test_readiness_facts.recovery_mode = true;
+    s_stub_zone_active[1] = true;
+    az_expect_refused(0.0f, "no firing or autotune", "global checks come before per-zone checks");
     az_reset();
 }
 

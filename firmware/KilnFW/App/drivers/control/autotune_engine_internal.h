@@ -1063,7 +1063,7 @@ bool autotune_prestart_zone_checks(uint8_t zone_index, char *err_msg, size_t err
 #define AUTOTUNE_AZ_RAMP_RATE_C_PER_HR 150.0f   /* min(this, every tuned zone max_ramp) */
 #define AUTOTUNE_AZ_CP_FRACTION 0.75f           /* T_cp = T_amb + f (T_test - T_amb) */
 #define AUTOTUNE_AZ_CP_SKIP_MARGIN_C 100.0f     /* checkpoint skipped within this of the candle or the start */
-#define AUTOTUNE_AZ_CP_HOLD_EXPECTED_S 2700.0f  /* expected checkpoint hold (plan table: 0.5-0.75 h), not the 60 min cap */
+#define AUTOTUNE_AZ_CP_HOLD_EXPECTED_S 2700.0f  /* expected checkpoint hold: plan time table 0.5-0.75 h and the 45 min hold the S3/S4 harnesses use (sim_autotune_ab.c), not the 60 min cap */
 #define AUTOTUNE_AZ_DWELL_EXPECTED_S 5400.0f    /* 90 min minimum dwell */
 #define AUTOTUNE_AZ_RELAY_EXPECTED_S 3600.0f
 #define AUTOTUNE_AZ_RUN_CAP_S (16.0f * 3600.0f) /* whole-run cap, and the estimate refusal bound (Q9) */
