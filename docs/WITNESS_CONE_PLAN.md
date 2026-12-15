@@ -1317,3 +1317,48 @@ live/last-run only (no run-record version bump). (d) Cap uses the arrival-gate b
 
 `stretch_max_pct = 0` releases at the first lag (weak zone fires F 0.02 to 0.08, healthy -0.24); 5 % releases at 30 min (weak F 0.04 to 0.12, healthy -0.24).
 Gated grids W7 (default and FULL), W10, W15, T8, LRISK, W11 to W13: output byte-identical with the release on (16 releases, all in W5/T8H cells).
+
+### WP-WZ review fixes (Opus review of d97117225 and 7fbf5ba2e)
+
+Rule changes (supersede the "one release per run" and "latch at release" lines above):
+- **Sustained lag only (H2).** A zone is a release candidate only after a sustained lag: at the ramp lock `lag_held_s >= EXEC_SUSTAINED_LAG_S`
+  (30 s, flicker-tolerant); in the arrival path (dwelling, stretch on) not-arrived for the whole `EXEC_ARRIVAL_SETTLE_WINDOW_S` (300 s), so the 3 to 10 C
+  PID end-of-ramp lag never counts. Hold-back needs a healthy zone: nothing is released unless some other driving, participating, not-released zone
+  is not a candidate (a step segment, where every zone lags, releases nothing even at pct 0; the full set of driving zones is never released).
+  `held_s` counts ticks with a candidate (from `lag_held_s`), not the flickering lag bit.
+- **Per-zone release (H2).** `rel_mask` accumulates (`n_rel` counts releases); a release restarts the hold-back clock, so the cap, backstop and
+  equal-miss rule keep being evaluated for zones still held. A second weak zone later in the run is released and backstopped on its own.
+- **No latch at release (M1/M2).** Release no longer sets finish-short (it bypassed stall + duty + EA-11 corroboration). A released zone may latch through
+  the existing rule at any time; its latch spans segments, survives pause/resume (`arrival_finish_short_clear_all`) and a NaN glitch
+  (`arrival_settle_reset`), and `finish_short_c` ratchets up to the highest reading, so a released zone that later loses its element (10 C below the
+  ratchet) clears the latch and guard 1 sees it again.
+- **Guard 4 below-side band (H1, OWNER QUESTION OPEN).** A released zone sits 25 to 40 C behind the shared setpoint. `thermal_guard_cfg_t.drift_below_hysteresis_c`
+  (new, 0 = off) widens guard 4 on the below-setpoint side only: lock band + `EXEC_WEAK_RELEASE_DRIFT_BELOW_MARGIN_C` (15 C) + sensor offset, via
+  `profile_executor_guard_drift_below_band_c` and `exec_guard_wire` (one swap point). Hot side stays at 25 C, kept until run end. Alternatives (no
+  widening, longer period, trip) are the owner's call; the package should not land before the answer.
+- **Backstop with a NaN zone (LOW).** One NaN healthy zone no longer disables E: E is the max over the valid zones (a lower bound, sound for the backstop).
+- **Durable summary (M3).** The persisted run record carries the weak-zone mask and reason in the former `reserved[3]` bytes (size unchanged, old
+  blobs read 0, no version bump); `last_run` JSON gained `weak_release_mask` / `weak_release_reason`; `/api/profile_exec` keeps the live `weak_release`
+  object (zone, reason, held minutes, E, S). Held minutes and E/S are live-only, not durable.
+- Compile-time asserts: `WZR_MAX_SEGS >= PROFILE_MAX_SEGMENTS + 1`, `WZR_MAX_ZONES >= MAX31856_CHANNEL_COUNT`. Guard-input wiring is the pure tested `exec_guard_wire`.
+- The "stretch off" column of the table is sim-only: in firmware guard 1 trips a slow weak zone first, so a stretch-off weak zone rarely reaches the backstop.
+- Executor stack on the forced weak path (the static call graph already includes it): honest free 1612 B (26.2 %), 16 B below the first WP-WZ build (1628 B).
+
+**Released-zone gap** (sim, module with the new code, weak zone behind the shared setpoint after release; `RV_TH` = band): max gap (C) and longest run above the band.
+
+| scenario | max gap | over 25 C | over 30 C | over 40 C |
+|---|---|---|---|---|
+| W5 mid 15 C | 30.5 | 1092 s | 178 s | 0 |
+| mid 8 C | 26.5 | 594 s | 0 | 0 |
+| mid 23 C | 37.2 | 1698 s | 1346 s | 0 |
+| mid 30 C | 39.4 | 1794 s | 1464 s | 0 |
+| top 15 C | 33.3 | 1412 s | 1056 s | 0 |
+| 2-zone 15 C | 33.7 | 1436 s | 1084 s | 0 |
+| mid 4 C | 25.0 | 0 | 0 | 0 |
+
+The 40 C below band (plus sensor offset) is never exceeded; the 30 C case has 1 C of margin on the lock-band part alone, which is why the offset term stays.
+(The sim glue has no sustained-lag rule, so releases here are at the original times.)
+
+**Negtests** (`tools\negtest.ps1`, per-mutation expect): sustained lag at the lock, 300 s arrival window, healthy-zone requirement, mask OR, held-clock
+restart, NaN-zone lower bound, resume keeps the released latch, NaN glitch keeps it, ratchet, hot side unchanged, below band present, guard-4 band
+one-sided and present. Results in the review report.
