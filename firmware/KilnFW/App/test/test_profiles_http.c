@@ -3847,6 +3847,10 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
         seg->io_leave_on_at_end = 255;
     }
     g_stub_zone_max_temp_c[0] = 10.0f; /* triggers profile_exceeds_zone_ceiling()'s note */
+    p->zone_trim_c[0] = -24.5f; /* WP5b: the v5 trims are emitted as flat trim0..2 + trim_seg (deg C) */
+    p->zone_trim_c[1] = 6.5f;
+    p->zone_trim_c[2] = 0.0f;
+    p->trim_seg = 3;
 
     p->on_off_rule_count = PROFILE_MAX_ON_OFF_RULES;
     for (uint8_t i = 0; i < PROFILE_MAX_ON_OFF_RULES; i++) {
@@ -3892,6 +3896,9 @@ static void test_profile_detail_json_valid_at_max_capacity(void)
     TEST_CHECK(strstr(s_send_capture, "\"exceeds_ceiling\":true") != NULL,
               "the triggered ceiling_note path must have actually run (otherwise this test "
               "isn't exercising the 512-byte escaped ceiling_note worst case at all)");
+    TEST_CHECK(strstr(s_send_capture, "\"trim0\":-24.5,") != NULL && strstr(s_send_capture, "\"trim1\":6.5,") != NULL &&
+                   strstr(s_send_capture, "\"trim2\":0,") != NULL && strstr(s_send_capture, "\"trim_seg\":3,") != NULL,
+               "WP5b: the detail JSON carries trim0..trim2 (deg C) and trim_seg");
     size_t len = strlen(s_send_capture);
     TEST_CHECK(len >= 2 && s_send_capture[len - 1] == '}' && s_send_capture[len - 2] == ']',
               "the response must end with the closing \"]}\" of on_off_rules/the outer object, "
@@ -5548,6 +5555,50 @@ static void test_profile_edit_post_slot_gen(void)
                "generation even and advanced after the edit (gen_end)");
 }
 
+// WP5b handler level: an overwrite POST with no trim fields keeps the stored slot's trims; clear_trims=1 (exactly)
+// clears; an edit that moves the peak clears them and the answer says so.
+static void test_wp5b_profile_post_carries_trims(void)
+{
+    TEST_SECTION("POST /api/profile -- WP5b: stored trims carried, clear_trims exact, peak move clears + trims_cleared");
+    pcfg_reset_all();
+    size_t reaped = 0;
+    cfg_fs_init(PCFG_SCRATCH_BASE, &reaped);
+    g_fake_exec_state = PROFILE_EXEC_IDLE;
+    g_fake_exec_profile_id = 0xFF;
+    const char *one = "id=4&name=Trim&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5";
+    TEST_CHECK(run_profile_post(one) == ESP_OK && strstr(s_resp_capture, "\"ok\":true") != NULL, "setup: slot 4 created");
+    s_profiles.profiles[4].zone_trim_c[0] = 6.0f;
+    s_profiles.profiles[4].zone_trim_c[1] = -2.5f;
+    s_profiles.profiles[4].trim_seg = 0; /* the peak of the one-segment profile */
+
+    TEST_CHECK(run_profile_post(one) == ESP_OK && strstr(s_resp_capture, "\"ok\":true") != NULL, "POST without trim fields ok");
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f && s_profiles.profiles[4].zone_trim_c[1] == -2.5f &&
+                   s_profiles.profiles[4].trim_seg == 0 && strstr(s_resp_capture, "trims_cleared") == NULL,
+               "the stored slot keeps its trims, no trims_cleared");
+
+    char body[400];
+    snprintf(body, sizeof(body), "%s&clear_trims=10", one);
+    run_profile_post(body);
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f, "clear_trims=10 does not clear");
+    snprintf(body, sizeof(body), "%s&clear_trims=1x", one);
+    run_profile_post(body);
+    TEST_CHECK(s_profiles.profiles[4].zone_trim_c[0] == 6.0f, "clear_trims=1x does not clear");
+    snprintf(body, sizeof(body), "%s&clear_trims=1", one);
+    run_profile_post(body);
+    TEST_CHECK(!profile_has_trims(&s_profiles.profiles[4]) && s_profiles.profiles[4].trim_seg == PROFILE_TRIM_SEG_NONE,
+               "clear_trims=1 clears");
+
+    s_profiles.profiles[4].zone_trim_c[0] = 6.0f;
+    s_profiles.profiles[4].trim_seg = 0;
+    TEST_CHECK(run_profile_post("id=4&name=Trim&zone_mask=1&seg_count=2&seg0_target=100&seg0_ramp=50&seg0_dwell=5"
+                                "&seg1_target=900&seg1_ramp=50&seg1_dwell=5") == ESP_OK &&
+                   strstr(s_resp_capture, "\"ok\":true") != NULL,
+               "a POST that adds a hotter segment is accepted");
+    TEST_CHECK(strstr(s_resp_capture, "\"trims_cleared\":true") != NULL, "the answer says the trims were cleared");
+    TEST_CHECK(!profile_has_trims(&s_profiles.profiles[4]) && s_profiles.profiles[4].trim_seg == PROFILE_TRIM_SEG_NONE,
+               "a peak move leaves the slot with no trims");
+}
+
 static void test_profile_post_expected_rev(void)
 {
     TEST_SECTION("POST /api/profile -- expected_rev/expected_name: stale or reused slot -> 409 and nothing "
@@ -7058,6 +7109,7 @@ void run_test_profiles_http(void)
     test_profiles_list_json_valid_with_escape_heavy_names();
     test_profiles_list_floors_unknown_header_covers_free_slots();
     test_profile_detail_json_valid_at_max_capacity();
+    test_wp5b_profile_post_carries_trims();
     test_profiles_list_carries_last_run_started_unix_s();
     test_profiles_list_reports_rev_unknown();
     test_validate_io_segment_zone_ownership();

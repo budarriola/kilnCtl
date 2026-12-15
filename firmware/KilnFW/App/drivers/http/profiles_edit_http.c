@@ -331,7 +331,8 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
     {
         char ct[4];
         int ctl = http_form_find_field(body, "clear_trims", ct, sizeof(ct));
-        bool moved = profile_trims_carry(p, carry, ctl > 0 && ct[0] == '1');
+        /* EXACTLY "1": "1x" and "10" must not clear. */
+        bool moved = profile_trims_carry(p, carry, ctl == 1 && ct[0] == '1');
         if (trims_cleared != NULL) {
             *trims_cleared = moved;
         }
@@ -673,21 +674,33 @@ esp_err_t profile_post_handler(httpd_req_t *req)
     memset(tmp, 0, sizeof(*tmp));
     char err_msg[128];
     /* WP5b: an overwrite carries the stored slot's trims (copied under the save lock, so a concurrent save cannot tear
-     * them); a create has nothing to carry. A failed allocation just carries nothing (the trims clear, which is the
-     * safe direction -- never an invented trim). */
+     * them); a create has nothing to carry. The slot revision is recorded under the same lock and re-checked at save: a
+     * save that landed in between (a trims write) is refused 409 instead of being overwritten with stale trims. An
+     * allocation failure answers 500 -- trims are never silently dropped. */
     profile_t *carry = NULL;
+    bool carry_rev_set = false;
+    uint32_t carry_rev = 0;
     if (requested_id >= 0 && requested_id < PROFILES_MAX_COUNT) {
         carry = heap_caps_malloc(sizeof(*carry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (carry != NULL) {
-            profiles_save_lock();
-            if (profiles_slot_used((uint8_t)requested_id)) {
-                *carry = s_profiles.profiles[requested_id];
-            } else {
-                free(carry);
-                carry = NULL;
-            }
-            profiles_save_unlock();
+        if (carry == NULL) {
+            carry = malloc(sizeof(*carry));
         }
+        if (carry == NULL) {
+            free(tmp);
+            httpd_resp_set_status(req, "500 Internal Server Error");
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
+        }
+        profiles_save_lock();
+        if (profiles_slot_used((uint8_t)requested_id)) {
+            *carry = s_profiles.profiles[requested_id];
+            carry_rev = profiles_http_slot_rev((uint8_t)requested_id);
+            carry_rev_set = true;
+        } else {
+            free(carry);
+            carry = NULL;
+        }
+        profiles_save_unlock();
     }
     bool trims_cleared = false;
     bool parse_ok = profiles_parse_profile_fields(body, tmp, carry, &trims_cleared, err_msg, sizeof(err_msg));
@@ -861,6 +874,18 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         free(warn_json);
         free(tmp);
         return ret;
+    }
+    if (carry_rev_set && target_id == (uint8_t)requested_id &&
+        (!profiles_slot_used(target_id) || profiles_http_slot_rev(target_id) != carry_rev)) {
+        profiles_save_unlock();
+        free(warn_json);
+        free(tmp);
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        static const char k409[] =
+            "{\"ok\":false,\"error\":\"profile_changed\",\"reason\":\"this profile was changed elsewhere while "
+            "you saved it; reload it and redo your edit\"}";
+        return httpd_resp_send(req, k409, sizeof(k409) - 1);
     }
     profiles_slot_gen_begin(target_id);
     s_profiles.profiles[target_id] = *tmp;

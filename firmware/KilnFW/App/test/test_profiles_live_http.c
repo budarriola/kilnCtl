@@ -38,6 +38,7 @@ int g_test_count = 0;
 #include "profile_executor.h"
 #include "profiles_builtin.h"
 #include "../drivers/http/profiles_http_internal.h"
+#include "../drivers/persist/profile_trims.h" /* WP5b: the fake parser honours carry with the shared rule */
 
 // live_profile.c guards its own internal shim declaration of
 // profile_decode_result_t behind this macro (see that file's header
@@ -212,11 +213,15 @@ static bool g_fake_parse_ok = true;
  * records whether the memory it was handed carried zero trims (H1: the candidate is a poisoned, unzeroed heap block). */
 static bool g_fake_parse_partial = false;
 static bool g_fake_parse_saw_zero_trims = false;
+/* WP5b: the carry the handler handed the parser (the CURRENT working copy), recorded so a test can assert it. */
+static bool g_fake_parse_got_carry = false;
+static profile_t g_fake_parse_carry_copy;
 
 bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile_t *carry, bool *trims_cleared,
                                    char *err_msg, size_t err_cap)
 {
-    (void)carry;
+    g_fake_parse_got_carry = (carry != NULL);
+    if (carry) g_fake_parse_carry_copy = *carry;
     if (trims_cleared) *trims_cleared = false;
     if (!g_fake_parse_ok) {
         snprintf(err_msg, err_cap, "bad parse (test)");
@@ -240,6 +245,9 @@ bool profiles_parse_profile_fields(const char *body, profile_t *p, const profile
     strncpy(p->name, (body && strstr(body, "badbound")) ? "badbound" : "cand", sizeof(p->name) - 1);
     p->segment_count = 1;
     p->segments[0].target_c = 100.0f;
+    /* Honour carry like the real parser (shared rule), so a handler that passes NULL loses the trims. */
+    bool moved = profile_trims_carry(p, carry, body && strstr(body, "clear_trims=1") != NULL);
+    if (trims_cleared) *trims_cleared = moved;
     return true;
 }
 
@@ -1339,6 +1347,49 @@ static void test_get_content_serves_the_working_copy(void)
     TEST_CHECK(strstr(s_resp_body, expect) != NULL, "body reports the working slot id");
 }
 
+// WP5b: the live POST hands the parser the CURRENT working copy as carry, keeps its trims, and the content GET emits
+// them as flat trim0..trim2 (deg C) + trim_seg.
+static void test_wp5b_live_post_carries_trims_and_content_emits_them(void)
+{
+    TEST_SECTION("POST /api/profile/live -- carries the working copy's trims; GET content emits trim0..2 + trim_seg");
+    reset_fakes();
+    fork_for_tests(0);
+    profile_t w;
+    TEST_CHECK(live_profile_load_working(&w), "setup: working copy readable");
+    w.segment_count = 1;
+    w.segments[0].target_c = 100.0f;
+    w.zone_trim_c[0] = -24.5f;
+    w.zone_trim_c[1] = 6.5f;
+    w.zone_trim_c[2] = 0.0f;
+    w.trim_seg = 0;
+    char serr[96] = "";
+    TEST_CHECK(live_profile_save_working(&w, serr, sizeof(serr)), "setup: working copy with trims saved");
+    g_fake_slots[0].segment_count = 1;
+
+    g_fake_parse_got_carry = false;
+    memset(&g_fake_parse_carry_copy, 0, sizeof(g_fake_parse_carry_copy));
+    httpd_req_t req = make_req("body=ok");
+    TEST_CHECK(api_profile_live_post_handler(&req) == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL,
+               "a POST without trim fields is accepted");
+    TEST_CHECK(g_fake_parse_got_carry && g_fake_parse_carry_copy.zone_trim_c[0] == -24.5f &&
+                   g_fake_parse_carry_copy.zone_trim_c[1] == 6.5f && g_fake_parse_carry_copy.trim_seg == 0,
+               "the parser was handed the working copy (with its trims) as carry");
+    TEST_CHECK(strstr(s_resp_body, "trims_cleared") == NULL, "no trims_cleared when nothing moved");
+
+    s_stub_query = "content=1";
+    httpd_req_t greq = make_req(NULL);
+    TEST_CHECK(api_profile_live_get_handler(&greq) == ESP_OK, "content GET ok");
+    TEST_CHECK(strstr(s_resp_body, "\"trim0\":-24.5,") != NULL && strstr(s_resp_body, "\"trim1\":6.5,") != NULL &&
+                   strstr(s_resp_body, "\"trim2\":0,") != NULL && strstr(s_resp_body, "\"trim_seg\":0}") != NULL,
+               "content carries trim0..trim2 (deg C) and trim_seg after the carried save");
+    s_stub_query = NULL;
+
+    httpd_req_t creq = make_req("body=ok&clear_trims=1");
+    TEST_CHECK(api_profile_live_post_handler(&creq) == ESP_OK, "clear_trims POST ok");
+    TEST_CHECK(live_profile_load_working(&w) && !profile_has_trims(&w) && w.trim_seg == PROFILE_TRIM_SEG_NONE,
+               "clear_trims=1 zeroes the working copy's trims");
+}
+
 // The edit-window rule's polarity, pinned at the handler. live_edit_check_
 // window() returns TRUE on a REFUSAL, so `if (check_window(...)) 409` is the
 // correct reading -- an inverted handler would 409 every legal edit and wave
@@ -1677,6 +1728,7 @@ int main(void)
     test_get_status_last_refusal_is_null_not_false();
     test_get_content_requires_a_working_copy();
     test_get_content_serves_the_working_copy();
+    test_wp5b_live_post_carries_trims_and_content_emits_them();
     test_accept_window_violation_409();
     test_accept_inside_the_window_200();
     test_refusals_are_json_with_an_error_field();

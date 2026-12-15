@@ -482,9 +482,17 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
      * where witness applies write them), so an edit that does not mention them cannot drop or invent them. A working
      * copy that cannot be read carries nothing: the trims clear, the safe direction. */
     profile_t *carry = heap_caps_malloc(sizeof(profile_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (carry != NULL && !live_profile_load_working(carry)) {
+    uint32_t carry_gen = 0;
+    if (carry == NULL) {
+        heap_caps_free(body);
+        heap_caps_free(candidate);
+        return send_server_error(req, "out of memory");
+    }
+    if (!live_profile_load_working_gen(carry, &carry_gen)) {
         heap_caps_free(carry);
-        carry = NULL;
+        heap_caps_free(body);
+        heap_caps_free(candidate);
+        return send_server_error(req, "working copy is not readable");
     }
     bool trims_cleared = false;
     bool parsed = profiles_parse_profile_fields(body, candidate, carry, &trims_cleared, err, sizeof(err));
@@ -540,13 +548,15 @@ static esp_err_t api_profile_live_post_handler(httpd_req_t *req)
 
     bool gen_present;
     uint32_t gen_val;
-    if (live_gen_parse(req, &gen_present, &gen_val)) {
+    if (live_gen_parse(req, &gen_present, &gen_val) || (gen_present && gen_val != carry_gen)) {
         heap_caps_free(warn_json);
         heap_caps_free(candidate);
         return send_conflict(req, LIVE_GEN_STALE_MSG);
     }
+    /* WP5b: always compare-and-save against the generation the trims were carried from, so a working-copy write that
+     * landed in between (a witness apply) is never lost. */
     uint32_t saved_gen = 0;
-    live_save_result_t sr = live_profile_save_working_if_gen(candidate, gen_present, gen_val, &saved_gen, err, sizeof(err));
+    live_save_result_t sr = live_profile_save_working_if_gen(candidate, true, carry_gen, &saved_gen, err, sizeof(err));
     heap_caps_free(candidate);
     if (sr == LIVE_SAVE_STALE) {
         heap_caps_free(warn_json);
