@@ -1276,3 +1276,44 @@ The trade in both directions (owner: over-firing is about as bad as under-firing
 Coordinator calls: the assumed lag is 6 C when no cone has been seen; the finish-short latch spans segments (a release stays for the rest of the firing).
 
 Owner decisions 2026-12-14 (the three questions are answered): (1) equal miss: release where the healthy zones' forecast guard over-fire E > 0 and E >= the weak zone's forecast shortfall S; the weak zone is named in the run summary. (2) A weak zone that stalls while held keeps its finish-short guard-1 relief, and the hold-back continues to the equal-miss point. (3) The equal-miss release works only with ramp-assist stretch ON; `ramp_assist_stretch_max_pct` also caps the hold-back (0 % = release as soon as a zone lags). (4) A hard backstop in every mode: the healthy zones are never forecast to over-fire by more than 1 cone. Implementation is a separate package (WP-WZ, its own section at the end of this plan).
+
+---
+
+## Weak-zone release: implementation (WP-WZ)
+
+Owner rule 2026-12-14 (keep-together holds the healthy zones at the ramp lock / arrival gate for a weak zone: W5 guard excess +0.707, 30 C weak zone +17).
+Code: `profile_executor_weak_release.c/.h` (pure decision, offset pick, forecast) and `weak_release_exec_tick()` in `profile_executor_ramp_assist.c`,
+called from the executor right after the (mirror-checked, untouched) ramp-lock loop.
+
+**Rule as coded.** Hold-back = a driving zone with a valid reading is lagging at the lock (`target - actual > band`) or, dwelling with stretch on, not
+arrival-ok. Time spent holding accumulates over the run (`held_s`). Evaluated when `held_s >= 60 s`, then every 60 s of hold-back:
+1. Cap (stretch ON only): `held_s >= stretch_max_pct % of planned time` (the arrival-gate budget) releases; `0 %` releases on the first held tick.
+2. Backstop (every mode): healthy-zone forecast guard excess `E >= 1.0` releases. F scale: 0 upright, 0.5 starting, 0.7 half, 1.0 down
+   (`WITNESS_F_DOWN`), so one cone of over-fire is 1.0 F above `witness_guard_limit_f` (the sim's "guard excess").
+3. Equal miss (stretch ON only): `E > 0 and E >= S`. `S = 1 - F_firing` of the weak zone projected flat at its reading.
+Offsets: own cone set, else median of observed sets, else learned, else 6 C (`wzr_pick_offset`; the executor has no cone-set data until WP7, so it
+always uses 6 C and the cone set from `witness_select_cone_set` over the planned schedule). One release per run, all lagging zones at once.
+Release: the zones leave the lock, the arrival gate, and get guard-4 band widening and guard-1 slow-climb floor as if held; with stretch on they get
+the finish-short latch (`finish_short_run`), which now survives dwell entry/segment changes for a released zone. A stalled weak zone keeps today's
+behaviour (arrival gate opens on stall, finish-short relief). Failures: no cone set, schedule past the peak, non-heating segment, E unavailable or
+NaN: no forecast release (keep-together; only the cap can release). S unavailable (weak reading NaN): no equal-miss release, backstop still works.
+A zone with an invalid sensor is never treated as weak (it keeps holding the lock). Summary: `profile_executor_get_weak_release()` and
+`"weak_release":{zone,mask,reason,held_min,e,s}` in `GET /api/profile_exec` (reason `equal_miss | backstop | cap`); not in the persisted run record.
+
+**Open choices (least invasive taken).** (a) Dwelling at a non-peak segment: forecast treats it as a rate-0 segment with the remaining hold. (b) Guard 4/1
+relief for released zones is applied also after a backstop release with stretch off (guard 1 relief stays stretch-on only, existing). (c) Summary is
+live/last-run only (no run-record version bump). (d) Cap uses the arrival-gate budget definition (lower-bound planned time).
+
+**Measured** (sim, observer node C / L; over = healthy guard excess in F, under = weak-zone firing F, 1.0 = on target; planned firing 9.86 h):
+
+| scenario | keep-together today (over / under, h) | coded rule, stretch on (held min, over / under, h) | stretch off, backstop only (held, over / under) |
+|---|---|---|---|
+| W5 mid 15 C | +0.707 / 0.933, 13.4 h | 180 min, +0.328 / 0.665, 12.9 h (L: +0.021 / 0.457) | none, +0.707 (under the 1-cone backstop) |
+| mid 30 C | +17.2 / 9.0, 40 h | 300, +0.451 / 0.729, 14.9 h | backstop at 394, +1.095 / 1.199, 16.4 h |
+| mid 23 C | +1.47 / 1.46, 15.5 h | 216, +0.252 / 0.595, 13.5 h | backstop at 282, +0.797 / 0.994 |
+| mid 8 C, top / bottom 15 C, 2-zone 15 C | +0.47 .. +1.06 | 146-207 min, +0.32 .. +0.35 | backstop at 266-271 for top/bottom/2-zone, +0.93 |
+| T8H (180 cells) | max guard +0.839, 13 over cells | max +0.233, 13 over cells, under-fire shortfall sum 35.5 -> 36.4 F | not run |
+| no weak zone | -0.093 / 1.006 | unchanged | unchanged |
+
+`stretch_max_pct = 0` releases at the first lag (weak zone fires F 0.02 to 0.08, healthy -0.24); 5 % releases at 30 min (weak F 0.04 to 0.12, healthy -0.24).
+Gated grids W7 (default and FULL), W10, W15, T8, LRISK, W11 to W13: output byte-identical with the release on (16 releases, all in W5/T8H cells).
