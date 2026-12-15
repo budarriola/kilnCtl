@@ -310,15 +310,16 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 
     /* E3g: profile_executor_run_autotune() (profile_executor_autotune.c) posts its RAM schedule and gains under the
      * lock and calls this function with the reserved id, so the start body exists once and the httpd start handler's
-     * stack path gains no wrapper frame. The request is consumed here; no request pending = no such profile. */
+     * stack path gains no wrapper frame. Only the posting task may use the request (a foreign id-0xFF start never
+     * sees it); it is left in place here and cleared by the poster after this returns, on every path. */
     const profile_t *ram_or_null = NULL;
     const profile_exec_at_cfg_t *at_cfg = NULL;
     if (profile_id == PROFILE_EXEC_AT_PROFILE_ID) {
         xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-        ram_or_null = s_exec.at_req_prof;
-        at_cfg = s_exec.at_req_cfg;
-        s_exec.at_req_prof = NULL;
-        s_exec.at_req_cfg = NULL;
+        if (s_exec.at_req_task == xTaskGetCurrentTaskHandle()) {
+            ram_or_null = s_exec.at_req_prof;
+            at_cfg = s_exec.at_req_cfg;
+        }
         xSemaphoreGive(s_exec.lock);
         if (ram_or_null == NULL || at_cfg == NULL) {
             if (err_msg) snprintf(err_msg, err_cap, "no such profile");
@@ -368,6 +369,10 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                 snprintf(err_msg, err_cap, "profile targets no zones");
             }
         }
+        return false;
+    }
+    if (at_run && p.segment_count > PROFILE_MAX_SEGMENTS) {
+        if (err_msg) snprintf(err_msg, err_cap, "autotune run: too many segments");
         return false;
     }
     if (at_run) {
@@ -505,7 +510,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * the engine still owns the board) is active. Before the state checks so the answer names the cause. */
     if (!at_run && s_exec.at_board_lock) {
         xSemaphoreGive(s_exec.lock);
-        if (err_msg) snprintf(err_msg, err_cap, "an all-zones autotune run owns the kiln -- no profile can start");
+        if (err_msg) snprintf(err_msg, err_cap, "an autotune run owns the kiln -- Stop it before starting a profile");
         return false;
     }
 
@@ -1117,7 +1122,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * still names it live. The message fits the HTTP start handler's 128 B
      * err_msg (dashboard_exec_http.c) so the remedy is not truncated away. */
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        if (profile_id >= PROFILE_BUILTIN_ID_BASE) break;
+        if (profile_id >= PROFILE_BUILTIN_ID_BASE && !at_run) break; /* L2: 0xFF is not a builtin */
         if (!(p.zone_mask & (1u << zi)) || !zone_is_on_off(zi)) continue;
         bool any_rule = false;
         for (uint8_t ri = 0; ri < p.on_off_rule_count && ri < PROFILE_MAX_ON_OFF_RULES; ri++) {
@@ -1771,7 +1776,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* First write of this run's breadcrumb, and the one that overwrites any
      * previous run's record in flash. From here on the stored record says a
      * firing is in progress until something records an ending. */
-    run_state_note(RUN_STATE_PHASE_RUNNING, &start_snap.snap);
+    exec_run_state_note(RUN_STATE_PHASE_RUNNING, &start_snap.snap);
 
     ESP_LOGI(PE_TAG, "profile '%s' (id %u, zone_mask 0x%02X) running", p.name, profile_id, p.zone_mask);
     return true;

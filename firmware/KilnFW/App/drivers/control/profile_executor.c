@@ -418,6 +418,26 @@ static bool live_pickup_validate_hard(void *ctx, const profile_t *candidate, cha
     return profiles_validate_candidate(candidate, (int)PROFILE_VALIDATE_HARD_LOCAL, NULL, 0, err_msg, err_cap);
 }
 
+/* Fuzzy gain scheduling is frozen (plain cfg gains) in an adaptive-tune harvest window and for the whole of an
+ * executor autotune run (E3g: bootstrap gains stay exactly as set, Q7). */
+static bool exec_fuzzy_harvest_freeze(uint8_t zi)
+{
+    return s_exec.at_run || (s_exec.dwelling && adaptive_tune_get_enabled(zi));
+}
+
+/* Per-zone run scoring: firing-stats accumulation and the adaptive_tune dwell harvest. E3g (Q16): an executor
+ * autotune run is neither scored nor harvested. Called with s_exec.lock held, zone active and not monitor-only. */
+static void exec_score_zone_tick(uint8_t zi, float dt_s)
+{
+    if (s_exec.at_run) return;
+    firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
+                           s_exec.segment_index, dt_s);
+    /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell observation per settled dwell, opt-in per zone,
+     * off by default -- see adaptive_tune.c's own doc comment. */
+    adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, s_exec.zones[zi].duty,
+                            s_exec.dwelling, s_exec.ambient_c, dt_s);
+}
+
 /* docs/LIVE_PROFILE_EDIT.md pass 1, section 3/7: same one-counter-per-
  * tick poll shape as reload_config_if_changed() just above, called
  * immediately alongside it for the same "every edit lands at one known
@@ -1211,7 +1231,7 @@ void executor_task_entry(void *arg)
                     run_snapshot_buf_t done_snap;
                     capture_run_snapshot(&done_snap);
                     xSemaphoreGive(s_exec.lock);
-                    run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
+                    exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
                     if (cfg_fs_is_available()) {
                         /* FILESYSTEM.md dual-write window: this run reached a genuine
                          * completion with cfg_fs live -- counts toward the exit criterion's
@@ -1370,7 +1390,7 @@ void executor_task_entry(void *arg)
                         run_snapshot_buf_t done_snap;
                         capture_run_snapshot(&done_snap);
                         xSemaphoreGive(s_exec.lock);
-                        run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
+                        exec_run_state_note(RUN_STATE_PHASE_DONE, &done_snap.snap);
                         if (cfg_fs_is_available()) {
                             /* FILESYSTEM.md dual-write window: this run reached a genuine
                              * completion with cfg_fs live -- counts toward the exit criterion's
@@ -1409,17 +1429,7 @@ void executor_task_entry(void *arg)
             /* Heat work: every non-faulted zone with a temperature, monitor-only included. */
             heatwork_accumulate(&s_exec.zones[zi].hw, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid, dt_s, true);
             if (s_exec.zones[zi].monitor_only) continue; /* no setpoint tracking to score */
-            if (s_exec.at_run) continue; /* E3g (Q16): no firing-stats scoring, no adaptive_tune harvest */
-            firing_stats_zone_tick(&s_exec.zones[zi], s_exec.target_c, s_exec.dwelling, s_exec.total_elapsed_s,
-                                    s_exec.segment_index, dt_s);
-            /* PID_EXPANSION_PLAN.md Phase 7d, Layer 1: harvest one dwell
-             * observation per settled dwell, opt-in per zone, off by
-             * default -- see adaptive_tune.c's own doc comment. Placed
-             * right alongside firing_stats_zone_tick() for the same
-             * reason: dwelling/actual_c/actual_valid are already final for
-             * this tick. */
-            adaptive_tune_zone_tick(zi, s_exec.zones[zi].actual_c, s_exec.zones[zi].actual_valid,
-                                     s_exec.zones[zi].duty, s_exec.dwelling, s_exec.ambient_c, dt_s);
+            exec_score_zone_tick(zi, dt_s); /* E3g (Q16): a no-op for an autotune run */
         }
 
         /* --- Ramp assist (PID_EXPANSION_PLAN.md sec 7): sec 7.3's dwell-
@@ -1624,7 +1634,7 @@ void executor_task_entry(void *arg)
                  * module's settle/observation logic can turn into a K_dc
                  * training point. Fuzzy stays fully active on every ramp,
                  * approach, and on any zone not opted into adaptive tuning. */
-                bool harvest_freeze = s_exec.dwelling && !s_exec.at_run && adaptive_tune_get_enabled(zi);
+                bool harvest_freeze = exec_fuzzy_harvest_freeze(zi);
                 pid_fuzzy_prepare_gains(z, zi, harvest_freeze, dt_s, &fuzzy_cfg);
                 duty = pid_family_zone_tick(z, zi, &fuzzy_cfg, sensor_ok[zi], dt_s, dt_ms,
                                             &want_relay_on[zi]);
@@ -2232,9 +2242,11 @@ void executor_task_entry(void *arg)
                     /* FY-06: a monitor-only zone (relay-less HEATER) is never commanded: blank duty, not 0.0 */
                     else if (s_exec.zones[zi].monitor_only) { duty[zi] = NAN; }
                 }
+                if (!s_exec.at_run) { /* E3g (Q16): the all-zones trace is E3n's */
                 firing_trace_note((uint32_t)s_exec.history_run_start_tick, ticks_to_s(now),
                                   (ft_now >= (time_t)1577836800) ? (uint32_t)ft_now : 0u, s_exec.target_c,
                                   actual_c, duty, s_exec.segment_index);
+                }
             }
         }
 
@@ -2316,14 +2328,14 @@ void executor_task_entry(void *arg)
              * "did it stop on its own terms", and a guard trip did. The
              * guard number and reason ride along so the next boot can say
              * why without the log. */
-            run_state_note(RUN_STATE_PHASE_FAULTED, &tick_snap.snap);
+            exec_run_state_note(RUN_STATE_PHASE_FAULTED, &tick_snap.snap);
         } else if (segment_changed) {
-            run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
+            exec_run_state_note(RUN_STATE_PHASE_RUNNING, &tick_snap.snap);
         } else {
             /* Rate-limited internally to one write per
              * RUN_STATE_REFRESH_INTERVAL_S -- see run_state.c's flash-wear
              * arithmetic. Cheap to call every tick. */
-            run_state_note_progress(&tick_snap.snap);
+            exec_run_state_note_progress(&tick_snap.snap);
         }
     }
 }
@@ -2679,7 +2691,7 @@ void watchdog_task_entry(void *arg)
              * condition (trip still latched, or link still silent) hasn't
              * cleared -- keep retrying the relay-off write per sec 8's
              * "dropped and retried until the write succeeds", without
-             * touching fault_reason or re-triggering run_state_note()
+             * touching fault_reason or re-triggering exec_run_state_note()
              * (wdt_faulted stays false: nothing NEW happened this tick). */
             if (s_exec.io) {
                 kiln_io_all_relays_off(s_exec.io);
@@ -2723,7 +2735,7 @@ void watchdog_task_entry(void *arg)
          * identical next boot, which is precisely the confusion this record
          * exists to remove. Written from this task, outside the lock. */
         if (wdt_faulted) {
-            run_state_note(RUN_STATE_PHASE_FAULTED, &wdt_snap.snap);
+            exec_run_state_note(RUN_STATE_PHASE_FAULTED, &wdt_snap.snap);
         }
 
         /* Retry a heat-enable request that never landed (heat_enable.h). A

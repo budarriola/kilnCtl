@@ -41,12 +41,12 @@ void profile_executor_halt(void)
         return;
     }
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (s_exec.at_run) {
+        s_exec.at_board_lock = false; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
+    }
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
         return;
-    }
-    if (s_exec.at_run) {
-        s_exec.at_board_lock = false; /* E3g: stop = abort; a halt of the run itself frees the board */
     }
     force_all_relays_off();
     /* Spare-relay WP-3: every aux OFF, before the claims below are released
@@ -155,7 +155,7 @@ void profile_executor_halt(void)
     } else if (state_at_halt == PROFILE_EXEC_DONE) {
         end_phase = RUN_STATE_PHASE_DONE;
     }
-    run_state_note(end_phase, &halt_snap.snap);
+    exec_run_state_note(end_phase, &halt_snap.snap);
 
     /* Natural end point for the contact-cycle counter: force a write now
      * rather than waiting out the 10-minute interval, so a firing's relay
@@ -263,7 +263,7 @@ void profile_executor_fault_halt(const char *reason)
 
     /* Lock released above before calling back in -- profile_executor_halt()
      * takes s_exec.lock itself and this is not a recursive mutex. Runs the
-     * exact same relay-off/persist/run_state_note(RUN_STATE_PHASE_FAULTED,
+     * exact same relay-off/persist/exec_run_state_note(RUN_STATE_PHASE_FAULTED,
      * ...) path a guard trip dismissed via halt() would -- on whichever
      * stack is safe to do it from, per this function's own doc comment. */
     if (uart_bridge_ext_is_on_flash_worker()) {
@@ -280,6 +280,10 @@ void profile_executor_fault_halt(const char *reason)
         }
     }
 }
+
+/* F5HOLDERFX4 LOW-1: why the last resume() was refused (guarded by s_exec.lock). Empty when not a gate refusal.
+ * E3g also records why a pause/resume of an autotune run was refused. */
+static char s_resume_refusal[128];
 
 bool profile_executor_pause(void)
 {
@@ -305,6 +309,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
     /* E3g (Q15): an operator pause (no reason) of an autotune run is refused, stop = abort. A reasoned pause is the
      * executor's own safety action (pico/heat-grant loss) and still lands; resume stays refused for it. */
     if (s_exec.at_run && reason == NULL) {
+        snprintf(s_resume_refusal, sizeof(s_resume_refusal), "autotune run cannot be paused -- stop it");
         xSemaphoreGive(s_exec.lock);
         ESP_LOGW(PE_TAG, "profile_executor_pause() refused: an autotune run cannot be paused (stop aborts it)");
         return false;
@@ -351,7 +356,7 @@ static bool pause_with_reason_impl(const char *reason, TickType_t lock_wait)
      * interrupted firing, and the operator deserves to be told so. Recording
      * it at all is what makes the segment progress accurate at the moment
      * the ramp/dwell clock stopped -- the periodic refresh is RUNNING-only. */
-    run_state_note(RUN_STATE_PHASE_PAUSED, &pause_snap.snap);
+    exec_run_state_note(RUN_STATE_PHASE_PAUSED, &pause_snap.snap);
     return true;
 }
 
@@ -364,9 +369,6 @@ bool profile_executor_pause_with_reason_bounded(const char *reason)
 {
     return pause_with_reason_impl(reason, pdMS_TO_TICKS(1000));
 }
-
-/* F5HOLDERFX4 LOW-1: why the last resume() was refused (guarded by s_exec.lock). Empty when not a gate refusal. */
-static char s_resume_refusal[128];
 
 bool profile_executor_resume(void)
 {
@@ -382,6 +384,7 @@ bool profile_executor_resume(void)
         return false;
     }
     if (s_exec.at_run) { /* E3g (Q15): a safety-paused autotune run is never resumed, only stopped */
+        snprintf(s_resume_refusal, sizeof(s_resume_refusal), "autotune run cannot be resumed -- stop it");
         xSemaphoreGive(s_exec.lock);
         return false;
     }
@@ -478,7 +481,7 @@ bool profile_executor_resume(void)
     /* Back to "in progress" -- and it must be written now rather than left to
      * the periodic refresh, or a brownout minutes after a resume would show
      * the firing as paused when it was actively driving elements. */
-    run_state_note(RUN_STATE_PHASE_RUNNING, &resume_snap.snap);
+    exec_run_state_note(RUN_STATE_PHASE_RUNNING, &resume_snap.snap);
     return true;
 }
 

@@ -18,12 +18,24 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
         return false;
     }
     /* The start body is profile_executor_run() (one copy, no wrapper frame on the httpd start path): post the
-     * request, then start with the reserved id. profile_executor_run() consumes the request under the lock. */
+     * request bound to this task, start with the reserved id, then clear it on every path. */
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (s_exec.at_req_prof != NULL) {
+        xSemaphoreGive(s_exec.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "another autotune start is in progress");
+        return false;
+    }
     s_exec.at_req_prof = prof;
     s_exec.at_req_cfg = cfg;
+    s_exec.at_req_task = xTaskGetCurrentTaskHandle();
     xSemaphoreGive(s_exec.lock);
-    return profile_executor_run((uint8_t)PROFILE_EXEC_AT_PROFILE_ID, err_msg, err_cap);
+    bool ok = profile_executor_run((uint8_t)PROFILE_EXEC_AT_PROFILE_ID, err_msg, err_cap);
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.at_req_prof = NULL;
+    s_exec.at_req_cfg = NULL;
+    s_exec.at_req_task = NULL;
+    xSemaphoreGive(s_exec.lock);
+    return ok;
 }
 
 bool profile_executor_at_board_lock(void)

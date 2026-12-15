@@ -901,8 +901,10 @@ typedef struct {
     bool at_run;
     bool at_board_lock;
     bool at_aux_enabled;
-    const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), consumed by run() */
+    const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), read by run() for the poster only */
     const profile_exec_at_cfg_t *at_req_cfg;
+    TaskHandle_t at_req_task;                /* the posting task: only it may use the request */
+    /* Run-time copy of the per-zone overrides; kept for E3h (at_hold_now / bumpless seeding re-read the gains). */
     struct { float kp, ki, kd, pid_range_c; } at_zone[MAX31856_CHANNEL_COUNT];
 
     bool ramp_lock_held;
@@ -1225,6 +1227,16 @@ typedef struct {
     char reason[sizeof(s_exec.fault_reason)];
 } run_snapshot_buf_t;
 
+
+/* E3g (L5): an autotune run persists nothing, so it leaves no run_state breadcrumb. */
+static inline void exec_run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)
+{
+    if (!s_exec.at_run) run_state_note(phase, snap);
+}
+static inline void exec_run_state_note_progress(const run_state_snapshot_t *snap)
+{
+    if (!s_exec.at_run) run_state_note_progress(snap);
+}
 
 /* ---- feedforward / cross-zone coupling (profile_executor_feedforward.c) --- */
 bool zone_load_model(uint8_t zi);

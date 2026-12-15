@@ -348,6 +348,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
 static bool resolve_fuzzy_bands(const zone_runtime_t *z, uint8_t zi,
                                 float *out_error_band_c, float *out_rate_band_c_per_s)
 {
+    if (s_exec.at_run) return false; /* E3g: an autotune run never schedules gains (exactly the cfg gains) */
     float model_k_dc = 0.0f, model_tau_s = 0.0f, model_dead_time_s = 0.0f;
     (void)zone_model_at(zi, z->actual_c, &model_k_dc, &model_tau_s, &model_dead_time_s);
 
