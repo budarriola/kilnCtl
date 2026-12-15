@@ -223,8 +223,8 @@ extern const char *AT_TAG;
  *       tracked at all until the windowed slope first clears
  *       RESPONSE_ONSET_SLOPE_C_PER_S (a margin comfortably above the noise
  *       floor -- see that constant's own comment for why 2 coincidental
- *       quantization ticks cannot trigger it), at which point s_at.step_
- *       onset_seen latches and s_at.step_onset_trace_count records when.
+ *       quantization ticks cannot trigger it), at which point AT_ZR().step_
+ *       onset_seen latches and AT_ZR().step_onset_trace_count records when.
  *       The peak search window (PEAK_SLOPE_SEARCH_SAMPLES, unchanged at 30)
  *       then runs from THAT sample, not sample 0 -- so a 1000s dead time is
  *       handled exactly the same as a 20s one; only the ELAPSED budget
@@ -630,24 +630,51 @@ typedef struct {
 
 /* E1 (AUTOTUNE_ALL_ZONES_PLAN.md sec 3, "Per-zone runtime"): the heater, guard, element-proof, death-check, onset,
  * blocked-during-measure and relay-cycle fields of one tuned zone. s_at.zr[] is indexed by zone; today a run touches
- * only zr[s_at.zone_index] (AT_ZR()). Field semantics are those the comments in autotune_engine.c describe:
- * step_element_proven / step_rise_running_max_c / step_below_death_floor_ticks reset at every SETTLING->STEPPING
- * transition and in autotune_begin_run_locked(); step_onset_seen / step_onset_trace_count anchor the peak-slope search
- * window to the detected response onset; blocked_during_measure is set when relay_authority blocked a heat request
- * while STEPPING, RELAY_APPROACH or RELAY_CYCLING (the trace has an unheated gap; such a run is aborted, never offered
- * for accept); cycles_reported is the high-water mark of heater_state.cycle_count already handed to relay_cycles_add(). */
+ * only zr[s_at.zone_index] (AT_ZR()). Each member's comment below carries its semantics. */
 typedef struct {
     heater_output_cfg_t heater_cfg;
     heater_output_state_t heater_state;
     thermal_guard_cfg_t guard_cfg;
     thermal_guard_state_t guard_state;
+    /* AUDIT_CONTROL_EXECUTOR LOW-2: set when relay_authority blocked a heat request while STEPPING,
+     * RELAY_APPROACH or RELAY_CYCLING -- the trace then has an unheated gap. Cleared in begin_run; a run that
+     * finishes with it set is aborted, never offered for accept. */
     bool     blocked_during_measure;
+    /* High-water mark of heater_state.cycle_count already handed to relay_cycles_add() -- mirrors
+     * profile_executor.c's zone field of the same name, see the tick's own comment. */
     uint32_t cycles_reported;
+    /* Latched true once this STEPPING phase's cumulative rise from baseline
+     * has crossed AUTOTUNE_ELEMENT_ALIVE_RISE_C (a small ABSOLUTE alive
+     * threshold -- NOT autotune_finalize_fit()'s much larger fit-trust threshold, see
+     * that constant's own comment for why conflating the two was the first
+     * version's defect) with a genuine onset already detected. STEP method
+     * only; reset false at every SETTLING->STEPPING transition (both a
+     * plain run's and target mode's probe->identify one), and also in
+     * autotune_begin_run_locked() so it cannot survive into a new run's SETTLING
+     * phase either. See thermal_guard_input_t::progress_rise_check_relaxed's
+     * comment for what this relaxes and why. */
     bool     step_element_proven;
+    /* Highest (actual_c - baseline_c) seen so far this STEPPING phase --
+     * tracked regardless of step_element_proven so the running peak is
+     * already correct the instant the element IS proven. Used only once
+     * proven: AUTOTUNE_ELEMENT_DEATH_DROP_C below this peak aborts the run
+     * (this file's own stand-in for guard 2, which cannot reach this case --
+     * see that constant's comment). Reset with step_element_proven at every
+     * SETTLING->STEPPING transition and in autotune_begin_run_locked(). */
     float    step_rise_running_max_c;
+    /* Consecutive-tick counter for the death check's absolute floor (review
+     * round-3 finding 2) -- counts 1Hz ticks with rise_c below AUTOTUNE_
+     * ELEMENT_ALIVE_RISE_C - AUTOTUNE_ELEMENT_DEATH_FLOOR_MARGIN_C in a row;
+     * reset to 0 the instant rise_c is back at/above that floor. Reset with
+     * step_element_proven at every SETTLING->STEPPING transition and in
+     * autotune_begin_run_locked(). */
     uint16_t step_below_death_floor_ticks;
-    bool     step_onset_seen;
-    uint16_t step_onset_trace_count;
+    /* Response-onset anchor (item 5, 2026-09-02 review fix) -- see
+     * PEAK_SLOPE_SEARCH_SAMPLES's own comment for why the peak-slope search
+     * window is anchored to DETECTED onset rather than a fixed sample count
+     * from the start of STEPPING. */
+    bool     step_onset_seen;            /* true once a real (not noise) response has been detected */
+    uint16_t step_onset_trace_count;     /* trace_count at the sample onset was first detected */
 } at_zone_rt_t;
 
 typedef struct {
@@ -771,23 +798,6 @@ typedef struct {
     float    step_peak_slope_c_per_s;    /* max |slope| seen so far this STEPPING phase (diagnostic only since A0b: settle uses the remaining rise) */
     float    step_noise_sigma_c;         /* A0b: TC noise sigma measured on the rest window before heat (0 = not measured); sizes the onset test and the spread limit */
     bool     step_settled;               /* true only if the detector genuinely fired -- see autotune_finalize_fit() */
-    /* Latched true once this STEPPING phase's cumulative rise from baseline
-     * has crossed AUTOTUNE_ELEMENT_ALIVE_RISE_C (a small ABSOLUTE alive
-     * threshold -- NOT autotune_finalize_fit()'s much larger fit-trust threshold, see
-     * that constant's own comment for why conflating the two was the first
-     * version's defect) with a genuine onset already detected. STEP method
-     * only; reset false at every SETTLING->STEPPING transition (both a
-     * plain run's and target mode's probe->identify one), and also in
-     * autotune_begin_run_locked() so it cannot survive into a new run's SETTLING
-     * phase either. See thermal_guard_input_t::progress_rise_check_relaxed's
-     * comment for what this relaxes and why. */
-    /* Highest (actual_c - baseline_c) seen so far this STEPPING phase --
-     * tracked regardless of step_element_proven so the running peak is
-     * already correct the instant the element IS proven. Used only once
-     * proven: AUTOTUNE_ELEMENT_DEATH_DROP_C below this peak aborts the run
-     * (this file's own stand-in for guard 2, which cannot reach this case --
-     * see that constant's comment). Reset with step_element_proven at every
-     * SETTLING->STEPPING transition and in autotune_begin_run_locked(). */
     /* Review blocker 1 fix (lock-order deadlock): whether ANY other zone
      * has an active profile, as of the START of this tick -- computed by
      * task_entry() by calling any_other_zone_profile_active() BEFORE it
@@ -806,16 +816,6 @@ typedef struct {
      * a previous one before task_entry() gets a chance to compute a fresh
      * one. */
     bool     other_zone_profile_active_hint;
-    /* Consecutive-tick counter for the death check's absolute floor (review
-     * round-3 finding 2) -- counts 1Hz ticks with rise_c below AUTOTUNE_
-     * ELEMENT_ALIVE_RISE_C - AUTOTUNE_ELEMENT_DEATH_FLOOR_MARGIN_C in a row;
-     * reset to 0 the instant rise_c is back at/above that floor. Reset with
-     * step_element_proven at every SETTLING->STEPPING transition and in
-     * autotune_begin_run_locked(). */
-    /* Response-onset anchor (item 5, 2026-09-02 review fix) -- see
-     * PEAK_SLOPE_SEARCH_SAMPLES's own comment for why the peak-slope search
-     * window is anchored to DETECTED onset rather than a fixed sample count
-     * from the start of STEPPING. */
     /* PHASE 1 (probe) self-termination -- see probe_gain_converged_locked()'s
      * own comment. probe_last_k_c_per_duty is the previous sample's re-fit
      * of the probe trace-so-far (0 = no prior estimate yet); probe_stable_

@@ -1898,6 +1898,31 @@ static void test_accept_succeeds_end_to_end_regardless_of_last_sample_quantizati
     run_one_dither_case_end_to_end(+0.1f, "dither +0.1C");
 }
 
+static void test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean(void)
+{
+    TEST_SECTION("E1: a run on zone B after an aborted run on zone A starts with zone B's runtime reset");
+    start_stepping_run(1300.0f, 0.5f); /* zone 0 */
+    s_stub_extra_ch_mask |= 2u;
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_extra_ch_temp_c[1] = 25.0f;
+    AT_ZR().step_element_proven = true;
+    AT_ZR().step_rise_running_max_c = 42.0f;
+    AT_ZR().step_below_death_floor_ticks = 9u;
+    s_at.zr[1].step_element_proven = true; /* stale zone-B state a previous run could have left */
+    s_at.zr[1].step_rise_running_max_c = 17.0f;
+    s_at.zr[1].step_below_death_floor_ticks = 5u;
+    autotune_engine_abort("zone A abort");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "zone A run is aborted");
+    char err[96] = {0};
+    bool ok = autotune_engine_run_unfloored(1, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err));
+    TEST_CHECK(ok, "a run on zone B is accepted after the zone A abort");
+    TEST_CHECK(s_at.zone_index == 1, "zone B is the tested zone");
+    TEST_CHECK(!s_at.zr[1].step_element_proven && s_at.zr[1].step_rise_running_max_c == 0.0f &&
+                   s_at.zr[1].step_below_death_floor_ticks == 0u,
+               "zone B's runtime starts clean");
+    s_stub_extra_ch_mask &= ~2u;
+}
+
 static void test_per_zone_runtime_is_indexed_by_the_tested_zone(void)
 {
     TEST_SECTION("E1: s_at.zr[] is indexed by the tested zone; other zones' runtime is untouched");
@@ -9126,6 +9151,7 @@ void run_test_autotune_engine_prestart(void)
     test_run_rejects_relay_only_rules_on_step_path();
     test_step_run_accepts_simc_and_cohen_coon_and_stores_the_rule();
     test_accept_succeeds_end_to_end_regardless_of_last_sample_quantization_dither();
+    test_begin_run_on_zone_b_after_aborted_zone_a_run_starts_clean();
     test_per_zone_runtime_is_indexed_by_the_tested_zone();
     test_blocked_during_measure_aborts_instead_of_done();
     test_finalize_fit_uses_the_requested_rule();
