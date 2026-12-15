@@ -15560,6 +15560,171 @@ static void test_e3g_pause_resume_refused_normal_unchanged(void)
     profile_executor_halt();
 }
 
+/* ---- E3h: executor autotune API (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split") ----------------------------------- */
+/* E3h: the executor's own source (comments stripped) for the checks on the task-loop sites the host cannot tick. */
+static char *e3h_exec_code(void)
+{
+    const char *rel = "../drivers/control/profile_executor.c";
+    const char *cands[] = {"../drivers/control/profile_executor.c", "App/drivers/control/profile_executor.c",
+                           "firmware/KilnFW/App/drivers/control/profile_executor.c"};
+    char *text = test_read_source_anchored(__FILE__, rel, cands, 3);
+    if (!text) return NULL;
+    char *code = pe_strip_c_comments(text);
+    free(text);
+    return code;
+}
+
+static void e3h_start(profile_t *p)
+{
+    profile_exec_at_cfg_t cfg;
+    e3g_profile(p);
+    p->zone_mask = 0x03; /* two zones: a hold applied to zone 0 only would leave zone 1 behind */
+    e3g_cfg(&cfg);
+    cfg.zone[1] = cfg.zone[0];
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID;
+    g_stub_thermo_mask[1] = 0x02;
+    g_stub_max_temp_c[1] = 1300.0f;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    warm_start_test_setup(p, 50.0f);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run_autotune(p, &cfg, err, sizeof(err)), "autotune run starts (E3h)");
+}
+
+static void test_e3h_refused_without_an_autotune_run(void)
+{
+    TEST_SECTION("E3h: every at_* call is refused while no autotune run is active");
+    profile_executor_halt();
+    profile_executor_at_board_lock_set(false);
+    profile_exec_at_snapshot_t snap;
+    memset(&snap, 0x5A, sizeof(snap));
+    TEST_CHECK(!profile_executor_at_hold_now(500.0f, NULL), "hold_now refused with no run");
+    TEST_CHECK(!profile_executor_at_end_hold(), "end_hold refused with no run");
+    TEST_CHECK(!profile_executor_at_set_rate(100.0f), "set_rate refused with no run");
+    TEST_CHECK(!profile_executor_at_snapshot(&snap) && !snap.valid && snap.ticks == 0, "snapshot refused and zeroed");
+    TEST_CHECK(!profile_executor_at_stop_for_handover(), "stop_for_handover refused with no run");
+    /* A NORMAL run is not an autotune run either. */
+    profile_t p;
+    e3g_profile(&p);
+    warm_start_test_setup(&p, 50.0f);
+    s_test_profiles_http_get_out = p;
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "normal run starts");
+    TEST_CHECK(!profile_executor_at_hold_now(500.0f, NULL) && !profile_executor_at_set_rate(50.0f) &&
+                   !profile_executor_at_end_hold(),
+               "a normal run is refused by every at_* call");
+    TEST_CHECK(!profile_executor_at_stop_for_handover() && s_exec.state == PROFILE_EXEC_RUNNING,
+               "stop_for_handover does not stop a normal run");
+    profile_executor_halt();
+}
+
+static void test_e3h_hold_now_and_end_hold(void)
+{
+    TEST_SECTION("E3h: hold_now rewrites the rest into an open-ended all-zone hold; end_hold ends it");
+    profile_t p;
+    e3h_start(&p);
+    s_exec.segment_index = 0;
+    TEST_CHECK(!profile_executor_at_hold_now(NAN, NULL), "non-finite t_c refused");
+    TEST_CHECK(profile_executor_at_hold_now(345.0f, NULL), "hold_now accepted");
+    TEST_CHECK(s_exec.profile.segment_count == 1 && s_exec.profile.zone_mask == 0x03,
+               "the rest of the schedule is the one hold and keeps the all-zone mask (not zone 0 only)");
+    const profile_segment_t *seg = &s_exec.profile.segments[0];
+    TEST_CHECK(seg->target_c == 345.0f && seg->ramp_c_per_hr == 0.0f && seg->seg_kind == PROFILE_SEG_KIND_ZONE_RAMP,
+               "a step to t_c");
+    TEST_CHECK(seg->dwell_min >= 16u * 60u * 1000u && (uint64_t)seg->dwell_min * 60u <= 0xFFFFFFFFu,
+               "open-ended: far beyond the 16 h timeout, no uint32 overflow");
+    TEST_CHECK(!s_exec.dwelling && !s_exec.at_end_hold_req, "re-enters the dwell through the step");
+    TEST_CHECK(!profile_executor_at_end_hold(), "end_hold refused while not dwelling");
+    s_exec.dwelling = true;
+    TEST_CHECK(profile_executor_at_end_hold() && s_exec.at_end_hold_req, "end_hold posted while dwelling");
+    /* The loop consumes the request: the dwell-done hook is in the task body (source check). */
+    char *code = e3h_exec_code();
+    TEST_CHECK(code != NULL, "read executor source");
+    if (code) {
+        TEST_CHECK(strstr(code, "if (s_exec.at_end_hold_req)") != NULL && strstr(code, "dwell_done = true;") != NULL,
+                   "the stepping loop consumes at_end_hold_req");
+        free(code);
+    }
+    profile_executor_halt();
+}
+
+static void test_e3h_set_rate(void)
+{
+    TEST_SECTION("E3h: set_rate applies to the current and later ramps only");
+    profile_t p;
+    e3h_start(&p);
+    s_exec.segment_index = 0;
+    s_exec.profile.segments[1].ramp_c_per_hr = 100.0f;
+    s_exec.profile.segments[0].ramp_c_per_hr = 100.0f;
+    TEST_CHECK(!profile_executor_at_set_rate(0.0f) && !profile_executor_at_set_rate(NAN), "zero / NaN refused");
+    TEST_CHECK(profile_executor_at_set_rate(40.0f), "set_rate accepted");
+    TEST_CHECK(s_exec.profile.segments[0].ramp_c_per_hr == 40.0f && s_exec.profile.segments[1].ramp_c_per_hr == 40.0f,
+               "current and later ramps carry the new rate");
+    s_exec.segment_index = 1;
+    TEST_CHECK(profile_executor_at_set_rate(25.0f) && s_exec.profile.segments[0].ramp_c_per_hr == 40.0f &&
+                   s_exec.profile.segments[1].ramp_c_per_hr == 25.0f,
+               "an earlier segment is left alone");
+    profile_executor_halt();
+}
+
+static void test_e3h_snapshot_delivered_not_commanded(void)
+{
+    TEST_SECTION("E3h: snapshot reports delivered on-ticks (not the commanded duty) and clears the counters");
+    profile_t p;
+    e3h_start(&p);
+    s_exec.zones[0].duty = 0.80f;
+    s_exec.zones[0].actual_c = 123.0f;
+    s_exec.zones[0].actual_valid = true;
+    s_exec.target_c = 130.0f;
+    s_exec.at_ticks = 10;
+    s_exec.at_on_ticks[0] = 3; /* the load cap / min-on delivered 3 of the 10 ticks the PID asked 80 % for */
+    s_exec.at_on_ticks[1] = 10;
+    profile_exec_at_snapshot_t snap;
+    TEST_CHECK(profile_executor_at_snapshot(&snap) && snap.valid && snap.running, "snapshot valid");
+    TEST_CHECK(snap.ticks == 10 && snap.zone[0].on_ticks == 3 && snap.zone[1].on_ticks == 10,
+               "on-ticks are the delivered counts, not duty * ticks");
+    TEST_CHECK(snap.zone[0].duty == 0.80f && snap.zone[0].reading_c == 123.0f && snap.zone[0].setpoint_c == 130.0f &&
+                   snap.zone[0].reading_valid && snap.zone[0].active,
+               "setpoint, reading and the commanded duty are reported separately");
+    TEST_CHECK(snap.segment_index == 0 && snap.segment_kind == PROFILE_SEG_KIND_ZONE_RAMP, "segment index and kind");
+    TEST_CHECK(profile_executor_at_snapshot(&snap) && snap.ticks == 0 && snap.zone[0].on_ticks == 0 &&
+                   snap.zone[1].on_ticks == 0,
+               "a second call sees only what accrued since the first");
+    s_exec.zones[1].faulted = true;
+    s_exec.ramp_lock_held = true;
+    s_exec.ramp_lock_lagging_mask = 0x02;
+    s_exec.zones[1].lag_sustained = true;
+    s_exec.at_stretching = true;
+    TEST_CHECK(profile_executor_at_snapshot(&snap) && snap.zone[1].faulted && snap.ramp_lock_held && snap.stretching &&
+                   snap.zone[1].lagging && snap.zone[1].lag_sustained && !snap.zone[0].lagging,
+               "lock, stretch and fault state");
+    char *code = e3h_exec_code();
+    TEST_CHECK(code != NULL, "read executor source");
+    if (code) {
+        TEST_CHECK(strstr(code, "s_exec.at_run && z->active && !z->faulted && z->relay_commanded_on") != NULL,
+                   "on-ticks are counted from the commanded relay state after apply_relay()");
+        free(code);
+    }
+    profile_executor_halt();
+}
+
+static void test_e3h_stop_for_handover(void)
+{
+    TEST_SECTION("E3h: stop_for_handover turns the relays off without a fault and keeps the board lock");
+    profile_t p;
+    e3h_start(&p);
+    char err[160] = {0};
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "accepted");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE && s_exec.fault_reason[0] == 0, "IDLE, no fault");
+    TEST_CHECK(profile_executor_at_board_lock(), "the engine flag keeps the board-wide refusal in force");
+    s_test_profiles_http_get_out = p;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)) && strstr(err, "autotune") != NULL,
+               "another profile start is refused after the hand-over");
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "still an active autotune run in the gap");
+    profile_executor_halt();
+    TEST_CHECK(!profile_executor_at_board_lock() && !profile_executor_at_stop_for_handover(),
+               "halt ends it; then refused again");
+}
+
 static void test_e3g_no_record_no_adaptive(void)
 {
     TEST_SECTION("E3g (Q16): no firing-stats record and no adaptive_tune harvest for an autotune run");
@@ -15706,6 +15871,11 @@ static void run_test_e3g(void)
     test_e3g_invalid_gains_refused();
     test_e3g_board_wide_refusal();
     test_e3g_pause_resume_refused_normal_unchanged();
+    test_e3h_refused_without_an_autotune_run();
+    test_e3h_hold_now_and_end_hold();
+    test_e3h_set_rate();
+    test_e3h_snapshot_delivered_not_commanded();
+    test_e3h_stop_for_handover();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();

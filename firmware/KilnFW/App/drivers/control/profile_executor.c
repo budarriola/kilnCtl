@@ -945,6 +945,7 @@ void executor_task_entry(void *arg)
          * PAUSED, since this whole block is skipped then. See
          * profile_exec_status_t.total_elapsed_s. */
         exec_elapsed_accumulate(&s_exec.total_elapsed_s, &s_exec.total_elapsed_rem_ms, dt_s);
+        if (s_exec.at_run && s_exec.at_ticks < UINT16_MAX) s_exec.at_ticks++; /* E3h */
 
         /* TODO relay/IO segments: tick every active NON-BLOCKING segment's
          * own hold timer, independent of whichever ramp/dwell segment is
@@ -1172,6 +1173,7 @@ void executor_task_entry(void *arg)
          * would push duty up on exactly the zones the lock is waiting for the
          * laggards to catch up with. */
         s_exec.target_rate_c_per_s = 0.0f;
+        s_exec.at_stretching = stretched_this_tick;
         /* EA C3: the arrival gate pauses the dwell timer by restoring these (the stepping fragment
          * below accumulates first and is mirror-checked, so the gate undoes it instead). */
         const uint32_t arrival_elapsed_pre_s = s_exec.segment_elapsed_s;
@@ -1368,6 +1370,10 @@ void executor_task_entry(void *arg)
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);
                 bool dwell_done = exec_dwell_done(dwell_too_hot, arrival_wait, s_exec.segment_elapsed_s, nominal_s,
                                                   credited_threshold_s, target_reached);
+                if (s_exec.at_end_hold_req) { /* E3h: the engine ends this hold */
+                    s_exec.at_end_hold_req = false;
+                    dwell_done = true;
+                }
                 if (dwell_done) {
                     s_exec.segment_index++;
                     if (s_exec.segment_index >= s_exec.profile.segment_count) {
@@ -2157,6 +2163,12 @@ void executor_task_entry(void *arg)
                  * an on/off zone reports duty 0, so it stays 0 here by
                  * construction; the call keeps the two paths symmetric. */
                 profile_executor_account_relay_starvation(z, dt_s);
+            }
+
+            /* E3h: delivered on-time (after min-on, load cap, authority), counted once per active tick. */
+            if (s_exec.at_run && z->active && !z->faulted && z->relay_commanded_on &&
+                s_exec.at_on_ticks[zi] < UINT16_MAX) {
+                s_exec.at_on_ticks[zi]++;
             }
 
             /* Contact-cycle accounting (TODO.md 6A.1): hand relay_cycles.c

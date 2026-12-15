@@ -32,7 +32,8 @@
 esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
 bool uart_bridge_ext_is_on_flash_worker(void);
 
-void profile_executor_halt(void)
+/* keep_at_lock: E3h hand-over keeps the autotune board lock set (halt proper clears it). */
+void exec_halt_impl(bool keep_at_lock)
 {
     /* See profile_executor_run()'s guard comment above -- s_exec.lock is
      * NULL until profile_executor_start() runs. */
@@ -42,7 +43,7 @@ void profile_executor_halt(void)
     }
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     if (s_exec.at_run) {
-        s_exec.at_board_lock = false; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
+        s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
     }
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
@@ -171,6 +172,11 @@ void profile_executor_halt(void)
                  esp_err_to_name(flush_err));
     }
     ESP_LOGI(PE_TAG, "profile executor halted");
+}
+
+void profile_executor_halt(void)
+{
+    exec_halt_impl(false);
 }
 
 /* Job wrapper so profile_executor_halt() can be dispatched through

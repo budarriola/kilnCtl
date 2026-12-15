@@ -906,6 +906,12 @@ typedef struct {
     TaskHandle_t at_req_task;                /* the posting task: only it may use the request */
     /* Run-time copy of the per-zone overrides; kept for E3h (at_hold_now / bumpless seeding re-read the gains). */
     struct { float kp, ki, kd, pid_range_c; } at_zone[MAX31856_CHANNEL_COUNT];
+    /* E3h: per-zone delivered on-ticks (relay actually commanded on after min-on, load cap and authority) and the
+     * RUNNING tick count since the last profile_executor_at_snapshot(); stretch flag of the last tick. */
+    uint16_t at_on_ticks[MAX31856_CHANNEL_COUNT];
+    uint16_t at_ticks;
+    bool at_stretching;
+    bool at_end_hold_req;
 
     bool ramp_lock_held;
     uint8_t ramp_lock_lagging_mask;
@@ -1227,6 +1233,9 @@ typedef struct {
     char reason[sizeof(s_exec.fault_reason)];
 } run_snapshot_buf_t;
 
+
+/* E3h: halt body shared with profile_executor_at_stop_for_handover() (keep_at_lock keeps the board lock set). */
+void exec_halt_impl(bool keep_at_lock);
 
 /* E3g (L5): an autotune run persists nothing, so it leaves no run_state breadcrumb. */
 static inline void exec_run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)

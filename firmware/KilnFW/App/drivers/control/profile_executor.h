@@ -535,6 +535,44 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
 bool profile_executor_at_board_lock(void);
 void profile_executor_at_board_lock_set(bool on);
 
+/* E3h: calls valid only while an autotune run from profile_executor_run_autotune() is active (its run, or the
+ * hand-over gap while the board lock is set); every other time they refuse (false / zeroed out). Each takes
+ * s_exec.lock briefly. None computes anything about the plant: the engine owns the dwell end and timeouts. */
+typedef struct {
+    bool valid;                 /* false: no autotune run is active (everything below is zero) */
+    bool running;               /* executor state is RUNNING */
+    bool dwelling;
+    bool ramp_lock_held;        /* shared ramp lock currently holds the setpoint */
+    bool stretching;            /* last tick advanced at a stretched rate */
+    uint8_t segment_index;
+    uint8_t segment_kind;       /* profile_seg_kind_t */
+    uint16_t ticks;             /* RUNNING ticks since the previous snapshot */
+    struct {
+        bool active;
+        bool faulted;           /* this zone's own guard trip */
+        bool reading_valid;
+        bool lagging;           /* ramp-lock lagging bit */
+        bool lag_sustained;
+        float setpoint_c;       /* shared target_c */
+        float reading_c;
+        float duty;             /* commanded duty (pre min-on / load cap) */
+        uint16_t on_ticks;      /* ticks the relay was actually commanded on since the previous snapshot */
+    } zone[MAX31856_CHANNEL_COUNT];
+} profile_exec_at_snapshot_t; /* ~100 B: callers pass PSRAM storage, never a stack local */
+/* Rewrites the rest of the schedule into one open-ended all-zone hold at t_c (RAM only; the executor never ends it,
+ * the engine calls profile_executor_at_end_hold() or stops). seed_u: reserved per-zone output seed (E3d); NULL = the
+ * normal bumpless path, a non-NULL value is not consumed yet. */
+bool profile_executor_at_hold_now(float t_c, const float *seed_u);
+/* Ends the current dwell/hold (any ZONE_RAMP dwell); the schedule moves to its next segment, or the run completes
+ * when none follows. Refused while not dwelling. */
+bool profile_executor_at_end_hold(void);
+/* Rate in degC/h for the current ramp and every later ramp segment (step segments stay steps). */
+bool profile_executor_at_set_rate(float r_c_per_hr);
+/* Copies the state under the lock and clears the on-tick counters. */
+bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out);
+/* Relays off, no fault, executor IDLE; the board lock stays set so no other profile can start. */
+bool profile_executor_at_stop_for_handover(void);
+
 /* Stops whatever is running/paused/faulted, drops every active zone's
  * relays (fail toward off), clears any fault this run asserted (global
  * safety_link source and/or each zone's relay_authority block), and resets
