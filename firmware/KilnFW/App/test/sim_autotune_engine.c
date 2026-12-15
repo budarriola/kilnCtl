@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "test_common.h"
 
@@ -107,6 +108,8 @@ static void at_setup(const char *preset, float max_temp_c, bool dist)
 
 // One engine tick exactly as task_entry() does it (pre-lock thermo read, then the locked body), then one plant
 // second with the relay state the engine left. Returns false once the engine is no longer running.
+static int s_kill_tick = -1; /* element-death injection: from this tick on the plant gets no heat */
+
 static bool at_tick(int i)
 {
     g_test_stub_tick = pdMS_TO_TICKS((uint32_t)(i + 1) * 1000u);
@@ -118,6 +121,7 @@ static bool at_tick(int i)
     bool not_running = autotune_engine_tick_under_lock(hint, peek, &snap);
     float duty[SIM_KILN_MAX_ZONES] = {0};
     for (int z = 0; z < s_kcfg.zone_count; z++) duty[z] = (s_relay_state & (1u << z)) ? 1.0f : 0.0f;
+    if (s_kill_tick >= 0 && i >= s_kill_tick) duty[0] = 0.0f;
     sim_kiln_step(&s_kst, &s_kcfg, duty, 1.0f);
     return !not_running;
 }
@@ -152,11 +156,12 @@ typedef struct {
     bool  dist;              /* false = the pure-delay sensor (known gap, see GOLDEN_STEP) */
 } golden_step_t;
 static const golden_step_t GOLDEN_STEP[] = {
-    {"small_tau15_b20", 0.25f, 2468.4009f, 806.014f, 120.928f, 5820, true, true},
+    {"small_tau15_b20", 0.25f, 2468.6189f, 806.148f, 120.928f, 5880, true, true},
     {"small_tau30_b50", 0.25f, 1726.7466f, 1482.511f, 105.768f, 10920, true, true},
-    /* KNOWN GAP (E3 hardening): the pure-delay sensor carries the 60 s heater-window ripple, the settle slope reads
-     * it, and the run only ends at the 4 h backstop with settled=false. Pinned so a fix is a visible change. */
-    {"small_tau15_b20", 0.25f, 2469.8015f, 807.492f, 129.301f, 14580, false, false},
+    /* E3a re-pin of the dist row: the settle slope now reads one heater window of means, so the dist run settles 60 s
+     * later (5820 -> 5880 ticks; K/tau move <0.02 %). The pure-delay sensor carries the 60 s heater-window ripple; the settle slope is now taken on window means,
+     * so the run settles (it used to run to the 4 h backstop with settled=false). */
+    {"small_tau15_b20", 0.25f, 2462.2808f, 805.214f, 129.301f, 5820, true, false},
 };
 #define GOLDEN_TOL_REL 0.0002f /* float-deterministic harness; tight enough that a fit-window or 63% target edit moves it */
 
@@ -233,10 +238,105 @@ static void case_big_stopped_by_a0a(const char *preset)
     TEST_CHECK(n < 3 * 3600, "stopped before the budget");
 }
 
+// E3a: target mode. The probe duty is floored at the effective min-on so it actually renders (0.15 x 60 s = 9 s < 10 s
+// min-on rendered OFF -> "rose only 0.00C" on every kiln). A weak element (x0.2) keeps the probe's coast small.
+// KNOWN GAP (E3): once the probe heats, the post-probe re-settle (heat off, the zone coasts up) trips guard 3
+// ("heat commanded off ... rose", 1 C/min over the 0.5 C/min-class runaway rate) -- the target flow was never
+// exercised past the probe because the probe never heated. Pinned so the E3 fix is a visible change; the target
+// run does NOT reach the target today.
+static void case_target_probe_heats(void)
+{
+    TEST_SECTION("target-mode run: the probe renders ON and heats the zone (KNOWN GAP: post-probe guard 3 trip)");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    s_kcfg.zone[0].plant.heater_power_w *= 0.2f;
+    sim_kiln_reset(&s_kst, &s_kcfg);
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run_to_target(0, 150.0f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    float probe_duty = s_at.step_duty;
+    TEST_CHECK(probe_duty * 60000.0f >= 10000.0f, "probe on-time per 60 s window reaches the 10 s min-on");
+    float t0 = sim_kiln_reading_c(&s_kst, &s_kcfg, 0), max_in_probe = t0;
+    int n = 0;
+    while (n < 6 * 3600 && at_tick(n)) {
+        if (s_at.probe_phase) {
+            float t = sim_kiln_reading_c(&s_kst, &s_kcfg, 0);
+            if (t > max_in_probe) max_in_probe = t;
+        }
+        n++;
+    }
+    g_test_stub_tick = 0;
+    printf("  target: probe duty %.4f, ticks=%d state=%d reason=[%s] probe max rise=%.1f\n", (double)probe_duty, n,
+           (int)s_at.state, s_at.abort_reason, (double)(max_in_probe - t0));
+    TEST_CHECK(plant_trustworthy(), "plant ring/sub-step not truncated");
+    TEST_CHECK(max_in_probe - t0 > 20.0f, "the probe heated the zone (was 0.00 C: it rendered off)");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat commanded off") != NULL,
+               "KNOWN GAP pinned: the post-probe re-settle trips guard 3");
+    TEST_CHECK(s_relay_state == 0, "relays off at the end");
+}
+
+static void case_step_duty_half(void)
+{
+    TEST_SECTION("STEP at duty 0.5 on small_tau15 completes");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    int n = at_run_until_stopped(6 * 3600);
+    printf("  duty0.5: ticks=%d state=%d reason=[%s] K=%.1f settled=%d\n", n, (int)s_at.state, s_at.abort_reason,
+           (double)s_at.model.k_gain_c_per_duty, (int)s_at.model.settled);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE, "the 0.5 duty run ends DONE");
+    TEST_CHECK(s_relay_state == 0, "relays off");
+}
+
+// E3a: real element death (plant gets no heat from tick 1500 on) is still detected, at most one heater window after
+// the drop first reaches DEATH_DROP_C -- and NOT on that first tick (the persistence requirement: that is what keeps
+// 5.5C of PWM ripple from tripping it).
+static void case_element_death_timing(void)
+{
+    TEST_SECTION("element death mid-step: detected after the drop persists one heater window, not before");
+    at_setup("small_tau15_b20", 1300.0f, true);
+    s_kill_tick = 1500;
+    char err[96] = {0};
+    TEST_CHECK(autotune_engine_run(0, 0.25f, AUTOTUNE_RULE_SIMC, err, sizeof(err)), "start accepted");
+    int first_drop = -1, n = 0;
+    for (; n < 6 * 3600; n++) {
+        bool run = at_tick(n);
+        if (first_drop < 0 && AT_ZR().step_death_drop_ticks > 0u) first_drop = n;
+        if (!run) break;
+    }
+    s_kill_tick = -1;
+    g_test_stub_tick = 0;
+    int win = (int)(AT_ZR().heater_cfg.window_ms / 1000u);
+    printf("  death: first_drop_tick=%d abort_tick=%d window=%d state=%d reason=[%s]\n", first_drop, n, win,
+           (int)s_at.state, s_at.abort_reason);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED, "a dead element aborts the run");
+    TEST_CHECK(strstr(s_at.abort_reason, "element died") != NULL, "the abort names the dead element");
+    TEST_CHECK(first_drop > 0, "the drop was seen");
+    TEST_CHECK(n - first_drop >= win - 1, "not tripped before the drop persisted a full window");
+    TEST_CHECK(n - first_drop <= win + 2, "detection delayed by at most one window vs the old single-tick check");
+    TEST_CHECK(s_relay_state == 0, "relays off");
+}
+
+static void case_probe_duty_floor_unit(void)
+{
+    TEST_SECTION("autotune_probe_duty_for_cfg: floor, margin, cap");
+    heater_output_cfg_t c = {.window_ms = 60000u, .min_on_ms = 10000u, .min_off_ms = 10000u};
+    float d = autotune_probe_duty_for_cfg(&c);
+    TEST_CHECK(d * 60000.0f >= 10000.0f && d > AUTOTUNE_ENGINE_PROBE_DUTY, "default 60 s / 10 s renders on");
+    c.min_on_ms = 2000u; /* below the 10 s hard floor: the floor governs */
+    TEST_CHECK(autotune_probe_duty_for_cfg(&c) * 60000.0f >= 10000.0f, "min_on below the floor still floored");
+    c.window_ms = 300000u; c.min_on_ms = 10000u;
+    TEST_CHECK(fabsf(autotune_probe_duty_for_cfg(&c) - AUTOTUNE_ENGINE_PROBE_DUTY) < 1e-6f, "long window keeps 0.15");
+    c.window_ms = 12000u;
+    TEST_CHECK(fabsf(autotune_probe_duty_for_cfg(&c) - AUTOTUNE_PROBE_DUTY_CAP) < 1e-6f, "capped at 0.5");
+}
+
 int main(void)
 {
     for (size_t i = 0; i < sizeof(GOLDEN_STEP) / sizeof(GOLDEN_STEP[0]); i++) case_step_small(&GOLDEN_STEP[i]);
     case_step_truncated_fit();
+    case_probe_duty_floor_unit();
+    case_target_probe_heats();
+    case_step_duty_half();
+    case_element_death_timing();
     static const char *const big[] = {"big_uncoupled", "big_rad30", "big_rad60", "big_coupling_medium",
                                       "big_underpowered_top", "big_load_3x", "big_dead_time_x2"};
     for (size_t i = 0; i < sizeof(big) / sizeof(big[0]); i++) case_big_stopped_by_a0a(big[i]);

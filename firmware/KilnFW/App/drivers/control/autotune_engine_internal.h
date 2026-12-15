@@ -367,6 +367,24 @@ extern const char *AT_TAG;
  * duty (not lower) keeps the response comfortably above the sensor's
  * quantization/noise floor so the probe fit is not itself noise-dominated. */
 #define AUTOTUNE_ENGINE_PROBE_DUTY 0.15f
+/* Target-mode probe duty floor (E3a): the probe must render as a real pulse. heater_output renders on_ms =
+ * duty * window_ms below the effective min-on (max(min_on_ms, HEATER_MIN_ON_MS_FLOOR)) as OFF, and 0.15 x 60 s = 9 s
+ * < 10 s, so the bare probe never heated on any kiln. Floor = effective min_on * AUTOTUNE_PROBE_MIN_ON_MARGIN / window
+ * (25 % margin covers the uint truncation and the 1 s tick quantisation), never below AUTOTUNE_ENGINE_PROBE_DUTY and
+ * capped at AUTOTUNE_PROBE_DUTY_CAP (a window so short the floor exceeds 0.5 is not probed harder than that). */
+#define AUTOTUNE_PROBE_MIN_ON_MARGIN 1.25f
+#define AUTOTUNE_PROBE_DUTY_CAP 0.5f
+static inline float autotune_probe_duty_for_cfg(const heater_output_cfg_t *cfg)
+{
+    float d = AUTOTUNE_ENGINE_PROBE_DUTY;
+    if (cfg && cfg->window_ms > 0u) {
+        uint32_t mo = cfg->min_on_ms;
+        if (mo < HEATER_MIN_ON_MS_FLOOR) mo = HEATER_MIN_ON_MS_FLOOR;
+        float need = (float)mo * AUTOTUNE_PROBE_MIN_ON_MARGIN / (float)cfg->window_ms;
+        if (need > d) d = need;
+    }
+    return (d > AUTOTUNE_PROBE_DUTY_CAP) ? AUTOTUNE_PROBE_DUTY_CAP : d;
+}
 #define AUTOTUNE_ENGINE_PROBE_DURATION_S 600u
 
 /* PHASE 1 self-termination -- 600s above is a HARD UPPER BOUND, not the
@@ -669,6 +687,9 @@ typedef struct {
      * step_element_proven at every SETTLING->STEPPING transition and in
      * autotune_begin_run_locked(). */
     uint16_t step_below_death_floor_ticks;
+    /* E3a: consecutive 1 Hz ticks the relative drop (running peak - rise) has been >= DEATH_DROP_C. The check fires
+     * only after one full heater window of it, so PWM ripple (troughs shorter than a window) never trips it. */
+    uint16_t step_death_drop_ticks;
     /* Response-onset anchor (item 5, 2026-09-02 review fix) -- see
      * PEAK_SLOPE_SEARCH_SAMPLES's own comment for why the peak-slope search
      * window is anchored to DETECTED onset rather than a fixed sample count

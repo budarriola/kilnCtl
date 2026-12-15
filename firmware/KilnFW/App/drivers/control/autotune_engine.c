@@ -363,7 +363,18 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
          * entirely: below a 5.0C peak, the absolute floor is the ONLY one
          * that can ever fire (the relative drop mathematically cannot);
          * above it, whichever condition is reached first fires. */
-        bool relative_drop = (AT_ZR().step_rise_running_max_c - rise_c) >= death_drop_c;
+        /* E3a: the drop must PERSIST for one full heater window (ticks are 1 Hz). A bare fast TC on a hot kiln
+         * carries 5.5C p-p of window ripple whose troughs last well under a window, so a single-tick compare
+         * false-tripped; a dead element stays down, so real death is delayed by at most one window. */
+        bool drop_now = (AT_ZR().step_rise_running_max_c - rise_c) >= death_drop_c;
+        if (drop_now) {
+            if (AT_ZR().step_death_drop_ticks < UINT16_MAX) AT_ZR().step_death_drop_ticks++;
+        } else {
+            AT_ZR().step_death_drop_ticks = 0u;
+        }
+        uint32_t drop_need_ticks = (AT_ZR().heater_cfg.window_ms + 999u) / 1000u;
+        if (drop_need_ticks < 1u) drop_need_ticks = 1u;
+        bool relative_drop = AT_ZR().step_death_drop_ticks >= drop_need_ticks;
         /* Review round-3 finding 2: a DEADBAND (2.5C, not the 3.0C the
          * latch itself uses) plus a DWELL (must read below the deadband
          * for AUTOTUNE_ELEMENT_DEATH_FLOOR_CONSECUTIVE_TICKS ticks in a
@@ -730,6 +741,7 @@ static void autotune_engine_tick_locked_impl(const ThermoChannelSnapshot *pre_lo
             AT_ZR().step_element_proven = false; /* re-earned fresh every STEPPING phase -- see its own comment */
             AT_ZR().step_rise_running_max_c = 0.0f;
             AT_ZR().step_below_death_floor_ticks = 0u;
+            AT_ZR().step_death_drop_ticks = 0u;
             s_at.probe_last_k_c_per_duty = 0.0f;
             s_at.probe_stable_checks = 0u;
             memset(&s_at.slow_kiln, 0, sizeof(s_at.slow_kiln));
@@ -1615,6 +1627,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     AT_ZR().step_element_proven = false;
     AT_ZR().step_rise_running_max_c = 0.0f;
     AT_ZR().step_below_death_floor_ticks = 0u;
+            AT_ZR().step_death_drop_ticks = 0u;
     s_at.probe_last_k_c_per_duty = 0.0f;
     s_at.probe_stable_checks = 0u;
     /* Same staleness class -- a new run's first SETTLING tick must capture
@@ -1866,7 +1879,7 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
     s_at.probe_phase = true;
     s_at.target_c = target_c;
     s_at.probe_k_rough = 0.0f;
-    s_at.step_duty = AUTOTUNE_ENGINE_PROBE_DUTY; /* PHASE 1: probe, not the real identification duty yet */
+    s_at.step_duty = autotune_probe_duty_for_cfg(&AT_ZR().heater_cfg); /* PHASE 1: probe, not the real identification duty yet */
     /* Same override as the plain duty path -- see its own comment. Target
      * mode's own duties (0.15 probe, typically well under 0.5 identify too)
      * are exactly the case this exists for. */
@@ -1883,7 +1896,7 @@ bool autotune_engine_run_to_target(uint8_t zone_index, float target_c, autotune_
 
     ESP_LOGI(AT_TAG, "autotune zone %u starting target-temperature run: settling %us before probing at duty "
                   "%.2f, target %.1fC",
-             zone_index, AUTOTUNE_ENGINE_SETTLE_S, (double)AUTOTUNE_ENGINE_PROBE_DUTY, (double)target_c);
+             zone_index, AUTOTUNE_ENGINE_SETTLE_S, (double)s_at.step_duty, (double)target_c);
     return true;
 }
 

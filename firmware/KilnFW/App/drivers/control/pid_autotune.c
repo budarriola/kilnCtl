@@ -1448,9 +1448,47 @@ AT_PROV_NOINLINE bool pid_autotune_provisional(const int16_t *dc, uint32_t n, ui
     return true;
 }
 
-AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, uint32_t n, uint32_t period_s,
-                                                            int16_t invalid, float elapsed_s, float tau_fit_s,
-                                                            float rise_c, float tau_tail_cap_s)
+/* E3a: least-squares slope of the w-point series whose point i is the mean of dc[first+i .. first+i+k-1] (a boxcar of
+ * k samples = one heater window). A boxcar of exactly the ripple period removes the PWM ripple a bare fast TC carries,
+ * which a raw-sample slope reads as drift. k == 1 is the raw ls_window(). */
+static ls_window_t ls_window_boxcar(const int16_t *dc, uint32_t first, uint32_t w, uint32_t k, int16_t invalid)
+{
+    if (k <= 1u) return ls_window(dc, first, w, invalid);
+    ls_window_t r = {0.0, 0.0, false};
+    if (w < 3u) return r;
+    for (uint32_t i = 0; i < w + k - 1u; i++) {
+        if (dc[first + i] == invalid) return r;
+    }
+    double sy = 0.0, sxy = 0.0, syy = 0.0, y0 = 0.0;
+    for (uint32_t i = 0; i < w; i++) {
+        double m = 0.0;
+        for (uint32_t j = 0; j < k; j++) m += (double)dc[first + i + j];
+        m /= (double)k * 10.0;
+        if (i == 0u) y0 = m;
+        const double y = m - y0;
+        sy += y;
+        sxy += (double)i * y;
+        syy += y * y;
+    }
+    const double wn = (double)w;
+    const double xm = (wn - 1.0) / 2.0;
+    const double sxx = wn * (wn * wn - 1.0) / 12.0;
+    const double cxy = sxy - xm * sy;
+    const double cyy = syy - sy * sy / wn;
+    double ss = cyy - cxy * cxy / sxx;
+    if (ss < 0.0) ss = 0.0;
+    double sig = sqrt(ss / (wn - 2.0));
+    const double quant = 0.1 / 3.4641016;
+    if (sig < quant) sig = quant;
+    r.slope_per_sample = cxy / sxx;
+    r.sigma_per_sample = sig / sqrt(sxx);
+    r.ok = true;
+    return r;
+}
+
+AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap_win(const int16_t *dc, uint32_t n, uint32_t period_s,
+                                                                int16_t invalid, float elapsed_s, float tau_fit_s,
+                                                                float rise_c, float tau_tail_cap_s, uint32_t smooth_n)
 {
     if (!dc || period_s == 0u || !(tau_fit_s > 0.0f) || !(rise_c > 0.0f)) return false;
     if (!(elapsed_s >= AUTOTUNE_SETTLE_TAU_MULT * tau_fit_s)) return false;
@@ -1458,8 +1496,9 @@ AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, u
     if (win_s < (float)AUTOTUNE_SETTLE_WINDOW_MIN_S) win_s = (float)AUTOTUNE_SETTLE_WINDOW_MIN_S;
     uint32_t w = (uint32_t)ceilf(win_s / (float)period_s);
     if (w < 6u) w = 6u;
-    if (n < w) return false;
-    const ls_window_t lw = ls_window(dc, n - w, w, invalid);
+    if (smooth_n < 1u) smooth_n = 1u;
+    if (n < w + smooth_n - 1u) return false;
+    const ls_window_t lw = ls_window_boxcar(dc, n - w - (smooth_n - 1u), w, smooth_n, invalid);
     if (!lw.ok) return false;
     double slope = fabs(lw.slope_per_sample) / (double)period_s;
     double tau_use = (double)tau_fit_s;
@@ -1473,6 +1512,14 @@ AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, u
         slope += lw.sigma_per_sample / (double)period_s;
     }
     return slope * tau_use <= (double)AUTOTUNE_SETTLE_REMAINING_FRAC * (double)rise_c;
+}
+
+AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, uint32_t n, uint32_t period_s,
+                                                            int16_t invalid, float elapsed_s, float tau_fit_s,
+                                                            float rise_c, float tau_tail_cap_s)
+{
+    return pid_autotune_settled_by_remaining_cap_win(dc, n, period_s, invalid, elapsed_s, tau_fit_s, rise_c,
+                                                     tau_tail_cap_s, 1u);
 }
 
 AT_PROV_NOINLINE bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t period_s,

@@ -783,7 +783,7 @@ void handle_probe_done_locked(void)
         ESP_LOGW(AT_TAG, "autotune zone %u: %s", s_at.zone_index, s_at.abort_reason);
         return;
     }
-    fopdt_model_t probe = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, AUTOTUNE_ENGINE_PROBE_DUTY);
+    fopdt_model_t probe = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, s_at.step_duty);
     free(scratch);
     if (!probe.valid) {
         force_relays_off();
@@ -1036,6 +1036,14 @@ AUTOTUNE_STEP_NOINLINE static float autotune_settle_tau_s(float tau_fit_s)
     return (est > tau_fit_s) ? est : tau_fit_s;
 }
 
+/* E3a: the settle slope is judged on heater-window means: one window of samples (ripple period). */
+AUTOTUNE_STEP_NOINLINE static uint32_t autotune_settle_smooth_n(void)
+{
+    uint32_t w_s = AT_ZR().heater_cfg.window_ms / 1000u;
+    uint32_t k = (w_s + AUTOTUNE_ENGINE_SAMPLE_PERIOD_S / 2u) / AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
+    return k < 1u ? 1u : k;
+}
+
 AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
 {
     autotune_sample_t *scratch = autotune_unpack_zone_trace(s_at.zone_index, s_at.trace_count);
@@ -1044,10 +1052,11 @@ AUTOTUNE_STEP_NOINLINE static bool autotune_settle_confirm_fit_locked(void)
                                                s_at.step_duty);
     free(scratch);
     if (!fit.valid) return false;
-    return pid_autotune_settled_by_remaining_cap(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
+    return pid_autotune_settled_by_remaining_cap_win(s_at.zone_trace[s_at.zone_index], s_at.trace_count,
                                              AUTOTUNE_ENGINE_SAMPLE_PERIOD_S, AUTOTUNE_TRACE_TEMP_INVALID,
                                              autotune_trace_elapsed_s(), autotune_settle_tau_s(fit.tau_s),
-                                             fabsf(fit.rise_inf_c), (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S);
+                                             fabsf(fit.rise_inf_c), (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S,
+                                             autotune_settle_smooth_n());
 }
 
 /* The heap fit and tangent scan are the expensive part: after the cheap packed-trace prefilter passes they run once per
@@ -1060,10 +1069,10 @@ AUTOTUNE_STEP_NOINLINE bool autotune_settle_by_remaining_locked(void)
                                   s_at.zone_baseline_c[s_at.zone_index], &prov)) {
         return false;
     }
-    if (!pid_autotune_settled_by_remaining_cap(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
+    if (!pid_autotune_settled_by_remaining_cap_win(dc, s_at.trace_count, AUTOTUNE_ENGINE_SAMPLE_PERIOD_S,
                                            AUTOTUNE_TRACE_TEMP_INVALID, autotune_trace_elapsed_s(),
                                            autotune_settle_tau_s(prov.tau_s), prov.rise_c * 2.0f,
-                                           (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S)) {
+                                           (float)AUTOTUNE_ENGINE_DEFAULT_MAX_DURATION_S, autotune_settle_smooth_n())) {
         return false;
     }
     if ((s_at.trace_count % AUTOTUNE_SETTLE_CONFIRM_EVERY_N) != 0u) return false;
@@ -1245,7 +1254,7 @@ bool probe_gain_converged_locked(void)
         return false; /* OOM -- treat as not-yet-converged, the whole-run/phase budgets remain the backstop */
     }
     float baseline_c = s_at.zone_baseline_c[s_at.zone_index];
-    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, AUTOTUNE_ENGINE_PROBE_DUTY);
+    fopdt_model_t fit = pid_autotune_fit_fopdt(scratch, s_at.trace_count, baseline_c, s_at.step_duty);
     free(scratch);
     if (!fit.valid || !(fit.k_gain_c_per_duty > 0.0f)) {
         s_at.probe_stable_checks = 0u;

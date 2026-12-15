@@ -529,6 +529,11 @@ bool pid_autotune_settled_by_remaining(const int16_t *dc, uint32_t n, uint32_t p
 /* Same, with the slope term judged at max(tau_fit, tau_tail_cap_s) (the run cap) on the slope's 1-sigma upper bound. */
 bool pid_autotune_settled_by_remaining_cap(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
                                            float elapsed_s, float tau_fit_s, float rise_c, float tau_tail_cap_s);
+/* As _cap, but the slope is taken on a k-sample boxcar mean (k = one heater window in samples), so PWM ripple on a bare
+ * fast TC is not read as drift. smooth_n <= 1 is exactly _cap. */
+bool pid_autotune_settled_by_remaining_cap_win(const int16_t *dc, uint32_t n, uint32_t period_s, int16_t invalid,
+                                               float elapsed_s, float tau_fit_s, float rise_c, float tau_tail_cap_s,
+                                               uint32_t smooth_n);
 /* Residual sigma (degC) of an LS line over the whole packed window, floored at the 0.1 C quantum's sigma. */
 float pid_autotune_residual_sigma(const int16_t *dc, uint32_t n, int16_t invalid);
 /* Same robust estimator on a sample array (the fit's own noise). */
