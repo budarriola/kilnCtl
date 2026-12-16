@@ -17205,6 +17205,22 @@ static void test_e3o_halt_and_heartbeat(void)
     TEST_CHECK(g_autotune_abort_calls == 0, "a halt with no all-zones run active does not touch the engine");
     g_stub_allzones_active = true;
 
+    /* M4: the relay phase's zones are reported ACTIVE at T_test while the executor is IDLE (the Pico's S2 covers them) */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap");
+    profile_executor_at_set_relay_zones(0x03, 1105.0f);
+    {
+        profile_exec_status_t *st = (profile_exec_status_t *)calloc(1, sizeof(*st));
+        profile_executor_get_status(st);
+        TEST_CHECK(st->state == PROFILE_EXEC_IDLE && st->zones[0].active && st->zones[1].active && !st->zones[2].active && fabsf(st->zones[0].own_setpoint_c - 1105.0f) < 0.01f,
+                   "IDLE gap with relay zones 0 and 1: both ACTIVE at 1105 C, zone 2 not");
+        profile_executor_at_set_relay_zones(0, 0.0f);
+        profile_executor_get_status(st);
+        TEST_CHECK(!st->zones[0].active && !st->zones[1].active, "cleared: no zone reported");
+        free(st);
+    }
+    profile_executor_halt();
+
     /* M1: the executor idle branch; the engine heartbeat keeps it off, 120 s of silence forces the autotune relays off and releases K4 */
     e3h_tick_start();
     TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap");
