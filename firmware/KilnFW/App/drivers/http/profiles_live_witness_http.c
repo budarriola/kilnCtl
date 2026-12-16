@@ -459,7 +459,10 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
      * already carries the witness-added minutes; trims never enter the schedule. A re-setup / Change sets therefore keeps the set unless the
      * origin changed. */
     const uint32_t working_hold = w->working.segments[wseg].dwell_min;
-    if (w->snap.setup && w->snap.scheduled_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.scheduled_dwell_min;
+    /* The origin hold is the stored-slot peak the record captured at run start (it survives a reboot resume, whose working copy carries the previous
+     * run's added minutes); the ramps are the working copy's (an Edit that changed the peak is refused as peak_changed). */
+    if (w->snap.origin_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.origin_dwell_min;
+    else if (w->snap.setup && w->snap.scheduled_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.scheduled_dwell_min;
     w->nseg = wit_flatten(&w->working, -1, false, 20.0, 0.0, wseg, w->seg, &peak_idx);
     w->working.segments[wseg].dwell_min = working_hold;
     if (!witness_select_cone_set(w->seg, w->nseg, WIT_FAST_RATE_C_HR, &cs)) {
@@ -469,7 +472,8 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
     wit_read_learned(w);
     double lz0[WITNESS_REC_ZONES];
     for (int z = 0; z < WITNESS_REC_ZONES; z++) lz0[z] = w->l_cur[z];
-    if (!profile_executor_witness_setup((uint8_t)wseg, mask, lz0)) {
+    /* A store that was never read gives no offsets: L_z0 stays unset and the first look after the store is ready takes it (M4). */
+    if (!profile_executor_witness_setup((uint8_t)wseg, mask, witness_offsets_ready() ? lz0 : NULL)) {
         wit_fail(w, 409, witness_refusal_code(WITNESS_REF_PEAK_CHANGED), "cones cannot be placed: the peak is unknown or was changed");
         return wit_send_err(req, w);
     }
@@ -656,7 +660,8 @@ static bool wit_refusals(wit_work_t *w, bool apply)
     w->refusal = witness_refusal_eval(&ri);
     if (w->refusal == WITNESS_REF_NONE) return true;
     const bool soft = w->refusal == WITNESS_REF_TOO_EARLY || w->refusal == WITNESS_REF_PINNED_UNOBSERVED;
-    if (!apply && soft) return true; /* a preview reports these as `blocked`; an apply refuses them (409) */
+    if (!apply && soft) return true;
+    if (w->ls_mode && w->refusal == WITNESS_REF_PINNED_UNOBSERVED) return true; /* the learned start is made before any look: the pin is unobserved by design */ /* a preview reports these as `blocked`; an apply refuses them (409) */
     return wit_fail(w, witness_refusal_http(w->refusal), witness_refusal_code(w->refusal), "the cones cannot be used for a correction now");
 }
 
@@ -823,7 +828,7 @@ static void wj_sets(wit_work_t *w)
         memset(&li, 0, sizeof(li));
         li.l_z0 = (float)w->snap.z[z].lz0;
         li.l_cur = (float)w->l_cur[z];
-        li.d = (float)profile_executor_witness_learn_target_preview(z, inf); /* the exact value the apply would take (NaN for a look-again) */
+        li.d = witness_offsets_ready() ? (float)profile_executor_witness_learn_target_preview(z, inf) : NAN; /* the exact value the apply would take (NaN: look-again, or no store yet = no step) */
         li.ramp_time = !dwelling;
         li.learn_big = false;
         li.first_update = !w->snap.z[z].observed;
@@ -915,6 +920,7 @@ static void wit_events(wit_work_t *w, int old_dwell, int new_dwell, const float 
 static bool wit_learn_after_commit(wit_work_t *w, const double learn_target[WITNESS_REC_ZONES], const bool first_update[WITNESS_REC_ZONES])
 {
     bool saved = true;
+    (void)witness_offsets_can_persist(); /* one start attempt per apply: a store that was not ready can recover mid-firing */
     for (int z = 0; z < WIT_NZ; z++) {
         if (!(w->req_mask & (1u << z)) || !w->snap.z[z].placed) continue;
         if (!witness_offsets_ready()) { /* the file was never read: the step would start from a made-up zero (M4) */
@@ -1073,6 +1079,7 @@ static esp_err_t wit_look_ls(httpd_req_t *req, wit_work_t *w, bool apply)
         return wit_send_err(req, w);
     }
     if (!wit_ls_solve(w)) return wit_send_err(req, w);
+    if (!wit_refusals(w, apply)) return wit_send_err(req, w); /* peak_changed / past_peak / zone_invalid are refused here too (N2) */
     if (!apply) {
         w->seq_out = w->snap.seq;
         wit_emit_look(w, false, true);
@@ -1099,7 +1106,7 @@ static esp_err_t wit_look_ls(httpd_req_t *req, wit_work_t *w, bool apply)
     /* The edit is in: the minutes are counted whatever happens next (fail-safe), THEN the one-shot is spent. */
     if (w->dwell_new > old_dwell) profile_executor_witness_note_added(w->dwell_new - old_dwell);
     if (w->dwell_new != old_dwell) profile_executor_witness_note_net(old_dwell, w->dwell_new);
-    const bool took = profile_executor_witness_take_learned_start(true);
+    const bool took = profile_executor_witness_spend_learned_start(true);
     char note[EVENT_LOG_NOTE_LEN + 1];
     snprintf(note, sizeof(note), "learned start");
     int dz = w->to.hold.hold.r_need_zone;
@@ -1155,6 +1162,11 @@ static esp_err_t wit_look(httpd_req_t *req, wit_work_t *w, bool apply)
         for (int z = 0; z < WIT_NZ; z++)
             if (w->snap.z[z].placed && w->n_cur[z] == 0 && w->snap.z[z].lz0 != 0.0f) {
                 (void)profile_executor_witness_set_lz0(z, 0.0);
+                lz0_reset = true;
+            }
+        for (int z = 0; z < WIT_NZ; z++)
+            if (w->snap.z[z].placed && !w->snap.z[z].lz0_set) {
+                (void)profile_executor_witness_set_lz0(z, w->l_cur[z]);
                 lz0_reset = true;
             }
         if (lz0_reset) (void)profile_executor_witness_snapshot(&w->snap); /* set_lz0 moved the record's seq: report the current one (L2) */
@@ -1292,10 +1304,11 @@ static esp_err_t wit_learn_edit(httpd_req_t *req, wit_work_t *w, bool undo)
         }
         const float old_l = (float)w->l_cur[z];
         const int old_n = w->n_cur[z];
+        const bool store_was_ready = witness_offsets_ready(); /* an unread store reports zeros: they are no state to undo back to */
         const bool wrote = witness_offsets_set((uint8_t)z, new_l, new_n) == ESP_OK;
         if (!wrote) saved = false;
         /* one level: an undo spends the undo; a reset can itself be undone */
-        s_undo[z].valid = !undo;
+        s_undo[z].valid = !undo && store_was_ready;
         s_undo[z].run = w->run;
         s_undo[z].l = old_l;
         s_undo[z].n = old_n;

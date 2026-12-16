@@ -101,13 +101,14 @@ typedef struct {
     bool setup, hot_start, pre_done, look_committed;
     uint8_t witness_seg;
     uint16_t seq;
+    int16_t origin_dwell_min; // the stored-slot peak hold captured at run start (-1: unknown)
     int16_t scheduled_dwell_min, added_min, headroom_min, net_min;
     int8_t pinned_zone;
     bool cones_frozen;
     int8_t cone_set[WITNESS_SET_CONES];
     uint32_t cone_gen;
     struct {
-        bool placed, observed, has_cap, anchored;
+        bool placed, observed, has_cap, anchored, lz0_set;
         float tx_min;
         uint8_t nint, nrepl;
         float dt_use, cap, lz0;
@@ -151,6 +152,8 @@ void witness_rec_note_added(witness_record_t *r, int added_min);
 // start, not dwelling, current segment == witness_seg, some placed zone learned, and NO zone observed yet (M3). Marks it taken and
 // sets the one-shot token; witness_rec_solve_fill hands it to exactly one solve input (learned_start) and clears it.
 bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx);
+// Same gate, marks the single solve taken and bumps seq, but sets NO token (the route solved with learned_start forced; nothing may leak into a later solve).
+bool witness_rec_spend_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx);
 // Read-only twin of the gate (no token taken): would take_learned_start succeed now?
 bool witness_rec_learned_start_available(const witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx);
 // Read-only: the learning target witness_rec_commit would return for this inference (NaN for a look-again or a bad zone). Mutates nothing.

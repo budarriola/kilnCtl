@@ -84,7 +84,7 @@ bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwe
         z->placed = true;
         if (!z->lz0_set) {
             z->lz0 = lz0 != NULL ? lz0[i] : 0.0;
-            z->lz0_set = true;
+            z->lz0_set = lz0 != NULL; // NULL: the learned offsets were not readable yet, the caller sets L_z0 at the first look (M4)
         }
         z->dt_use = z->lz0;
     }
@@ -140,6 +140,14 @@ bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned
     if (!witness_rec_learned_start_available(r, any_placed_learned, dwelling, seg_idx)) return false;
     r->pre_done = true;
     r->learned_token = true;
+    r->seq++;
+    return true;
+}
+
+bool witness_rec_spend_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
+{
+    if (!witness_rec_learned_start_available(r, any_placed_learned, dwelling, seg_idx)) return false;
+    r->pre_done = true; // the route already solved with learned_start forced: no token is left for a later solve (decision 62)
     r->seq++;
     return true;
 }
@@ -235,6 +243,7 @@ void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out)
     out->witness_seg = r->witness_seg;
     out->seq = r->seq;
     out->scheduled_dwell_min = (int16_t)r->scheduled_dwell_min;
+    out->origin_dwell_min = r->origin_valid ? (int16_t)r->origin_peak_dwell_min : (int16_t)-1;
     out->added_min = (int16_t)r->added_min;
     out->headroom_min = (int16_t)witness_rec_headroom_min(r);
     out->net_min = r->net_min;
@@ -253,6 +262,7 @@ void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out)
         out->z[i].dt_use = (float)r->z[i].dt_use;
         out->z[i].cap = (float)r->z[i].cap;
         out->z[i].lz0 = (float)r->z[i].lz0;
+        out->z[i].lz0_set = r->z[i].lz0_set;
     }
 }
 

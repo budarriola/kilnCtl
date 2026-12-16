@@ -747,6 +747,8 @@ bool profile_executor_witness_zone_input(int zone, bool requested, const witness
 bool profile_executor_witness_solve_fill(witness_solve_in_t *out);
 /* True at most once per firing: the learned-offset-only solve at the start of the peak segment (decision 62). Marks it taken. */
 bool profile_executor_witness_take_learned_start(bool any_placed_learned);
+/* As take, but leaves no one-shot token (the confirmed learned-start apply used the solve it already ran). */
+bool profile_executor_witness_spend_learned_start(bool any_placed_learned);
 /* Spend the lengthening minutes of an accepted apply against the firing headroom. */
 void profile_executor_witness_note_added(int added_min);
 /* WP7b: the zone's commit token (for the anchoring commit; infer hands out the same one). */

@@ -878,6 +878,16 @@ bool profile_executor_witness_take_learned_start(bool any_placed_learned)
     return take;
 }
 
+bool profile_executor_witness_spend_learned_start(bool any_placed_learned)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool take = witness_run_active_locked() &&
+                      witness_rec_spend_learned_start(&s_exec.witness, any_placed_learned, s_exec.dwelling, s_exec.segment_index);
+    xSemaphoreGive(s_exec.lock);
+    return take;
+}
+
 void profile_executor_witness_note_added(int added_min)
 {
     if (s_exec.lock == NULL) return;

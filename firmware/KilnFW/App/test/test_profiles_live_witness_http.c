@@ -195,6 +195,10 @@ bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_su
     if (run) *run = g_rec.tc_run;
     return true;
 }
+bool profile_executor_witness_spend_learned_start(bool any_placed_learned)
+{
+    return run_ok() && witness_rec_spend_learned_start(&g_rec, any_placed_learned, g_in.dwelling, (int)g_in.segment_index);
+}
 bool profile_executor_witness_take_learned_start(bool any_placed_learned)
 {
     return run_ok() && witness_rec_take_learned_start(&g_rec, any_placed_learned, g_in.dwelling, (int)g_in.segment_index);
@@ -220,6 +224,14 @@ static bool g_store_fail;
 static int g_store_writes;
 static bool g_store_ready = true;
 bool witness_offsets_ready(void) { return g_store_ready; }
+static bool g_store_recovers; // can_persist's one start attempt succeeds (the file is read now)
+static int g_store_start_tries;
+bool witness_offsets_can_persist(void)
+{
+    g_store_start_tries++;
+    if (g_store_recovers) g_store_ready = true;
+    return g_store_ready;
+}
 double profile_executor_witness_learn_target_preview(int zone, const witness_inference_t *inf)
 {
     return run_ok() ? witness_rec_learn_target_preview(&g_rec, zone, inf) : NAN;
@@ -410,6 +422,8 @@ static void reset_world(int dwell_s)
     memset(g_store_n, 0, sizeof(g_store_n));
     g_store_fail = false;
     g_store_ready = true;
+    g_store_recovers = false;
+    g_store_start_tries = 0;
     g_store_writes = 0;
     memset(g_ev_count, 0, sizeof(g_ev_count));
     g_hard_ceiling_c = 1300.0f;
@@ -991,6 +1005,12 @@ static void test_learned_start(void)
     TEST_CHECK(working_dwell() == DWELL0 + WITNESS_ADD_MAX_MIN, "nothing moved");
     do_setup("0,1,2");
     TEST_CHECK(body_has("\"learned_start\":{\"available\":false"), "a re-setup does not offer it again");
+    // N1: the token does not leak into the next solve (decision 62: the learned start is one solve, never a later look's)
+    TEST_CHECK(!g_rec.learned_token && g_rec.pre_done, "the confirmed apply leaves no one-shot token behind");
+    seq = cur_seq();
+    char bn[400];
+    body_look(bn, sizeof(bn), "preview", "1:3,2,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(bn) == 200 && !g_rec.learned_token, "a later look's solve does not carry the learned start");
 
     // a committed look, then the zones unplaced: still refused (the run-level latch)
     ls_world();
@@ -1181,6 +1201,96 @@ static void test_review_low_items(void)
     TEST_CHECK(fabs(pv - (double)g_store_l[1]) < 0.01 && fabs(pv - 2.25) < 0.01, "L5: the preview's learn_to_c is exactly what the apply stores (2.25)");
 }
 
+// An Edit firing: rewrite the working copy through the same core the route uses.
+static bool edit_working(int seg, float target_c, int dwell_min)
+{
+    profile_t p;
+    live_edit_ctx_t ctx;
+    char err[160] = {0};
+    if (!live_edit_load(&p, &ctx)) return false;
+    if (seg >= (int)p.segment_count) { // a new hotter segment after the peak: the peak moves there
+        p.segments[seg] = p.segments[seg - 1];
+        p.segment_count = (uint8_t)(seg + 1);
+    }
+    if (target_c > 0.0f) p.segments[seg].target_c = target_c;
+    if (dwell_min >= 0) p.segments[seg].dwell_min = (uint32_t)dwell_min;
+    const bool ok = live_edit_apply(&p, &ctx, err, sizeof(err));
+    if (!ok) printf("edit_working refused: %s\n", err);
+    return ok;
+}
+
+static void test_review2_items(void)
+{
+    TEST_SECTION("second review: learned-start refusals (N2), origin hold after a resume (N3), store not ready (N4, N5)");
+    // N2: peak moved by an Edit firing
+    ls_world();
+    do_setup("0,1,2");
+    TEST_CHECK(edit_working(PEAK_SEG + 1, 1300.0f, -1), "an Edit firing adds a hotter segment: the peak moves");
+    unsigned seq = cur_seq();
+    TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 409 && body_has("peak_changed"), "N2: the learned-start preview refuses a moved peak");
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, (unsigned long)live_profile_generation()) == 409 && body_has("peak_changed"),
+               "N2: and so does the apply");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.pre_done && s.added_min == 0, "N2: no token spent, no minutes counted");
+    // N2: faulted pinned zone
+    ls_world();
+    do_setup("0,1,2");
+    char bp[96];
+    snprintf(bp, sizeof(bp), "action=setup&zones=0,1,2&control=1");
+    TEST_CHECK(post(bp) == 200, "setup pinned to zone 1");
+    g_in.z[1].ok = false;
+    seq = cur_seq();
+    TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 409 && body_has("zone_invalid"), "N2: a faulted pinned zone refuses the learned-start preview");
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, (unsigned long)live_profile_generation()) == 409 && body_has("zone_invalid"),
+               "N2: and the apply");
+    g_in.z[1].ok = true;
+    // an unobserved pinned zone is the normal case at the start: not a refusal
+    seq = cur_seq();
+    TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 200, "N2: a healthy pinned, unobserved zone still previews");
+
+    // N3: a resume whose working hold carries the previous run's added minutes
+    reset_world(0);
+    TEST_CHECK(edit_working(PEAK_SEG, -1.0f, 140), "the working copy holds 140 min (a resumed run)");
+    do_setup("0,1,2");
+    TEST_CHECK(body_has("\"cone_set\":[29,30,31]"), "N3: the first setup still gets the origin schedule's cone set");
+
+    // N4 / N5: store not read yet
+    reset_world(600);
+    for (int z = 0; z < 3; z++) {
+        g_store_l[z] = 5.0f;
+        g_store_n[z] = 3;
+    }
+    g_store_ready = false;
+    do_setup("0,1,2");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.z[1].lz0_set, "N4: setup with an unread store leaves L_z0 unset");
+    g_store_ready = true;
+    char b[400];
+    seq = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,2,0;1:3,2,0;2:3,2,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "a look once the store is ready");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].lz0_set && fabsf(s.z[1].lz0 - 5.0f) < 1e-4f, "N4: L_z0 = l_cur is taken at the first look after the store is ready");
+    // undo state is not saved while the store is not ready
+    g_store_ready = false;
+    TEST_CHECK(post("action=reset_learned&zone=1") == 200 && body_has("\"undo\":false"), "N4: reset_learned while not ready saves no undo");
+    TEST_CHECK(post("action=learn_undo&zone=1") == 409 && body_has("no_undo"), "N4: so there is nothing to undo");
+    // N5: the preview shows no step while not ready, an apply makes one start attempt and can recover
+    reset_world(600);
+    g_store_ready = false;
+    do_setup("0,1,2");
+    seq = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,2,0;1:3,2,0;2:3,2,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200 && fabs(jdbl("\"learn_to_c\":") - jdbl("\"learn_from_c\":")) < 1e-9, "N5: the preview shows no learning step while the store is not ready");
+    const int nd = (int)jint("\"dwell_new_min\":");
+    g_store_recovers = true;
+    g_store_start_tries = 0;
+    body_look(b, sizeof(b), "apply", "0:3,2,0;1:3,2,0;2:3,2,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200 && g_store_start_tries == 1, "N5: the apply makes exactly one store start attempt");
+    TEST_CHECK(g_store_ready && g_store_writes > 0 && body_has("\"saved\":true"), "N5: a store that recovered is learned into in the same apply");
+}
+
 static void test_source_pins(void)
 {
     TEST_SECTION("source pins: the route is registered, never calls the gate it need not, keeps the call order");
@@ -1223,6 +1333,7 @@ int main(void)
     test_learned_start();
     test_prepare_forged();
     test_review_low_items();
+    test_review2_items();
     test_source_pins();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
