@@ -7,6 +7,7 @@
 #include "../drivers/control/profile_executor_state.h"
 
 #include "freertos/FreeRTOS.h"
+static bool s_gap_valid; /* E3o: see fx_gap_plant */
 #include "freertos/semphr.h" /* g_test_stub_lock_depth: process-wide depth of held stub mutexes */
 
 static struct {
@@ -54,6 +55,7 @@ bool fx_open(const sfe_cfg_t *cfg, sfe_result_t *out, float max_temp_c, float ma
     fx.cfg = *cfg;
     fx.cfg.trace = trace_cb;
     fx.cfg.trace_ctx = NULL;
+    s_gap_valid = false;
     fx.s = sfe_open(&fx.cfg, out);
     if (!fx.s) return false;
     fx.open = true;
@@ -175,13 +177,24 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     return true;
 }
 
+static sim_kiln_state_t s_gap_sim;
+static sim_kiln_cfg_t s_gap_cfg;
+
+bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg)
+{
+    if (!s_gap_valid) return false;
+    *st = &s_gap_sim;
+    *cfg = &s_gap_cfg;
+    return true;
+}
+
 bool profile_executor_at_stop_for_handover(void)
 {
     FX_NO_LOCK();
     if (!run_active()) return false;
     if (fx.state == PROFILE_EXEC_IDLE) return true; /* the hand-over gap: no-op */
     if (fx.state != PROFILE_EXEC_RUNNING && fx.state != PROFILE_EXEC_DONE) return false; /* FAULTED, PAUSED: refuse, change nothing */
-    if (fx.s) { sfe_close(fx.s); fx.s = NULL; }
+    if (fx.s) { s_gap_valid = sfe_plant_copy(fx.s, &s_gap_sim, &s_gap_cfg); sfe_close(fx.s); fx.s = NULL; }
     fx.state = PROFILE_EXEC_IDLE;
     fx.relays_off = true;
     return true; /* board lock stays set; no fault or latch is touched */
@@ -200,6 +213,7 @@ static struct {
 
 void fx_set_template(const sfe_cfg_t *tmpl, float max_temp_c, float max_ramp_c_per_hr)
 {
+    s_gap_valid = false; /* a new run: the old hand-over plant is gone */
     fxr.tmpl = *tmpl;
     fxr.max_temp_c = max_temp_c;
     fxr.max_ramp = max_ramp_c_per_hr;

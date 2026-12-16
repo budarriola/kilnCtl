@@ -401,7 +401,7 @@ static AZ_NOINLINE void az_unclaim(void)
 
 /* After the refusals: allocate the PSRAM workspace (Q10: a failed allocation is a refusal), build the schedule, claim the
  * engine, start the executor run OUTSIDE the lock (s_exec before s_at), and mark the run started. */
-static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, char *err_msg,
+static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, char *err_msg,
                                   size_t err_cap)
 {
     az_ws_t *w = (az_ws_t *)heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -421,6 +421,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
         free(w);
         return false;
     }
+    w->kiln_max_c = kiln_max_c;
     w->start_tick = xTaskGetTickCount();
     const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
     if (!az_claim(w, mask, est_s, err_msg, err_cap)) {
@@ -445,7 +446,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
 #ifndef AZ_WS_RELEASE
 #define AZ_WS_RELEASE(w) free(w) /* host tests override: zero and keep the block so a read after the exit is observable */
 #endif
-static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
+AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
 {
     AZ_OUTSIDE_LOCK("run exit");
     if (!w->finishing) { /* the first call fixes the outcome and its text; a retry keeps both */
@@ -473,6 +474,7 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
             profile_executor_halt();
         }
     }
+    az_relay_release(w); /* E3o: relays off, every hand-over claim released (a no-op before the hand-over) */
     profile_executor_at_board_lock_set(false);
     az_trace_flush(w); /* the partial last sample, before the workspace goes */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
@@ -500,7 +502,7 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
     AZ_WS_RELEASE(w);
 }
 
-static AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)
+AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)
 {
     snprintf(w->msg, sizeof(w->msg), "zone %u: %s", (unsigned)zone, what);
     az_finish(w, false, w->msg);
@@ -617,6 +619,7 @@ static AZ_NOINLINE void az_dwell_finish(az_ws_t *w, bool soaked, const char *why
     if (!soaked) w->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
     if (az_ws_dwell_result(w)) w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
     else w->flags |= AUTOTUNE_AZ_FLAG_DWELL_NONE;
+    if (az_relay_begin(w)) return; /* E3o: hand over to the relay; the run ends from az_relay_tick */
     az_finish(w, true, why);
 }
 
@@ -696,7 +699,7 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     return false;
 }
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
-static AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
+AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
 {
     snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
     az_finish(w, false, w->msg);
@@ -717,7 +720,7 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
             return true;
         }
         if (soaked || w->dwell_n >= AZ_DWELL_N) {
-            az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i; the relay is not built yet"
+            az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i"
                                               : "dwell ended at the 4 h maximum without settling: flagged not soaked");
             return true;
         }
@@ -737,6 +740,10 @@ static AZ_NOINLINE void az_hold_conv_tick(az_ws_t *w)
 /* One 1 Hz tick of an all-zones run, engine task, no lock held. */
 static AZ_NOINLINE void az_tick_body(az_ws_t *w)
 {
+    if (w->ph == AZ_P_RELAY) { /* E3o: the executor is stopped (or being stopped); the engine drives the zones itself */
+        az_relay_tick(w);
+        return;
+    }
     AZ_OUTSIDE_LOCK("executor snapshot");
     profile_exec_at_snapshot_t *sn = &w->snap;
     if (!profile_executor_at_snapshot(sn) || !sn->valid) {
@@ -902,5 +909,5 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
-    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, err_msg, err_cap);
+    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, err_msg, err_cap);
 }

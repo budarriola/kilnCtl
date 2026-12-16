@@ -1137,7 +1137,28 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
 #define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
 
-typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL } az_p_t;
+typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ_P_RELAY } az_p_t;
+
+/* E3o: hand-over and relay drive (autotune_engine_allzones_relay.c). Hand-over: the executor is stopped (relays off, board lock kept) and the engine
+ * claims every tuned zone within AZ_HANDOVER_MAX_S, else the run ends with the Quick result. The relay (plan 2.1 step 4) is centred on the measured
+ * hold, d from 0.1 grown by aaz_relay_next_d, hysteresis h >= 3 sigma of the mean reading; one relay-mask command per 1 Hz tick. */
+#ifndef AZ_HANDOVER_MAX_S
+#define AZ_HANDOVER_MAX_S 5u               /* the claim of every tuned zone must land within this many seconds of the executor stop */
+#endif
+#define AZ_RELAY_N 720u                    /* relay store: 720 x 10 s = 2 h */
+#define AZ_RELAY_COLS 8u                   /* mean reading, common delivered duty, 3 zone readings, 3 zone delivered duties */
+#define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
+#define AZ_RELAY_H_FLOOR_C 0.1f            /* hysteresis floor when the measured noise is tiny */
+#define AZ_RELAY_MARGIN_C 50.0f            /* skip the relay when T_test is above the kiln max less this (0.25 of the span on small spans) */
+#define AZ_RELAY_MARGIN_SPAN_FRAC 0.25f
+#define AZ_CP_CMD_GAP 0.05                 /* E3o load cap: commanded hold duty above the delivered one by more than this is the cap (or min-on) holding it back */
+#define AZ_RL_NONE 0u
+#define AZ_RL_STOP 1u                      /* the executor stop is being (re)tried */
+#define AZ_RL_CLAIM 2u                     /* stopped; claiming the zones, deadline AZ_HANDOVER_MAX_S */
+#define AZ_RL_DRIVE 3u
+#ifndef AZ_RELAY_ENABLED                   /* test hook: host cases that predate the relay keep ending at the dwell */
+#define AZ_RELAY_ENABLED() true
+#endif
 
 /* E3n: decimation of the all-zones trace. 16 h = 5760 ten-second samples; 1440 stored samples need a stride of 4 (one per 40 s: 540 per
  * 6 h tau, well over the 100 the plan asks for). A stride of 1 is the negative test: a run past 4 h overflows the trace. */
@@ -1238,6 +1259,25 @@ typedef struct az_ws {
     double   dwd[AZ_DWELL_N];              /* dwell fit scratch (11.5 kB, one zone at a time); the climb fallback unrolls its windows here too */
     aaz_dwell_t dz;
     az_trace_acc_t tr;                     /* E3n */
+    /* E3o: checkpoint plan input (delivered u_cp, or the commanded hold when a load cap holds delivery back) and the hand-over / relay state */
+    double   u_plan[AAZ_MAX_ZONES];
+    float    kiln_max_c;                   /* lowest tuned max_temp_c (az_launch) */
+    uint8_t  rl_st, rl_claimed;            /* AZ_RL_*; bit k: slot k's zone, relay and heat claims are held */
+    bool     rl_heat, rl_hi;               /* whole-board heat claim + K4 held; the high branch is driven */
+    uint8_t  rl_inv[AAZ_MAX_ZONES];
+    uint32_t rl_gen;                       /* zones config generation at the hand-over */
+    TickType_t rl_stop_tick;
+    uint32_t rl_s, rl_cap_sup;             /* relay seconds; load-cap safety-net suppressions (0 when the offsets work) */
+    float    rl_d, rl_dmax, rl_h, rl_uhold, rl_hi_u[AAZ_MAX_ZONES], rl_lo_u[AAZ_MAX_ZONES], rl_w[AAZ_MAX_ZONES];
+    float    rl_acc_t[AAZ_MAX_ZONES], rl_acc_on[AAZ_MAX_ZONES], rl_raw[AAZ_MAX_ZONES][AZ_DELIVERED_WIN_SAMPLES];
+    uint8_t  rl_raw_pos, rl_raw_n, rl_acc_n;
+    uint16_t rl_n, rl_cyc_ok;              /* stored samples; settled cycles since the last d change */
+    uint8_t  rl_edges;                     /* rising edges seen since the last d change (the relay start is the first) */
+    float    rl_pmin, rl_pmax;             /* extremes of the mean reading in the cycle now running */
+    aaz_relay_levels_t rl_lv;
+    ThermoChannelSnapshot rl_snap;
+    thermal_guard_input_t rl_gin;
+    float    rl_store[AZ_RELAY_N][AZ_RELAY_COLS]; /* 23 kB, PSRAM with the rest of the workspace */
     profile_t prof;
     profile_exec_at_cfg_t cfg;
     profile_exec_at_snapshot_t snap;
@@ -1307,6 +1347,16 @@ void az_trace_flush(az_ws_t *w);
 typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time) */
 az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
 bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
+/* autotune_engine_allzones_relay.c (E3o). az_relay_begin: after the dwell result, decide go / skip; true = the relay phase begins (ph RELAY, the
+ * executor stop is retried by az_relay_tick), false = no relay (flag RELAY_SKIPPED when the hook is on): the caller finishes the run. az_relay_tick:
+ * one 1 Hz tick of the hand-over and the drive, engine task, no lock held. az_relay_release: relays off, every claim released (idempotent; the exit funnel). */
+bool az_relay_begin(az_ws_t *w);
+void az_relay_tick(az_ws_t *w);
+void az_relay_release(az_ws_t *w);
+/* The exit funnel and the abort helpers, shared with the relay file (autotune_engine_allzones.c). */
+void az_finish(az_ws_t *w, bool ok_result, const char *reason);
+void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone);
+void az_abort_blocked(az_ws_t *w, uint32_t src);
 /* autotune_engine_allzones.c */
 bool autotune_az_task_tick(void);
 /* The one locked ownership helper behind is_active_on_zone (handed_over_only: the relay phase, E3o) and

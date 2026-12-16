@@ -54,6 +54,9 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 
 /* E3k: every executor call, fit and exit of the all-zones run must happen with no engine lock held (g_test_stub_lock_depth is the stub semaphore depth). */
 #define AZ_OUTSIDE_LOCK(what) TEST_CHECK(g_test_stub_lock_depth == 0, "no engine lock is held during: " what)
+/* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
+static bool s_az_relay_test_on = false;
+#define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -67,6 +70,7 @@ static int s_rel_n;
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
 #include "../drivers/control/autotune_engine_allzones_guard.c"
+#include "../drivers/control/autotune_engine_allzones_relay.c"
 
 // Test-only tick driver, defined HERE rather than in autotune_engine.c so the
 // target build never contains it (2026-09-24 review of the pre-lock read fix):
@@ -8106,6 +8110,13 @@ static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
 static void test_e3m_guards(void);
+static void test_e3o_loadcap_checkpoint(void);
+static void test_e3o_handover_case3(void);
+static void test_e3o_relay_guards_case6(void);
+static void test_e3o_excluded_case8(void);
+static void test_e3o_loadcap_case15(void);
+static void test_e3o_relay_skip_rules(void);
+static void test_e3o_relay_growth_and_budget(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8282,6 +8293,13 @@ void run_test_autotune_engine_prestart(void)
     test_e3l_dwell_units();
     test_e3l_review_fixes();
     test_e3m_guards();
+    test_e3o_loadcap_checkpoint();
+    test_e3o_handover_case3();
+    test_e3o_relay_guards_case6();
+    test_e3o_excluded_case8();
+    test_e3o_loadcap_case15();
+    test_e3o_relay_skip_rules();
+    test_e3o_relay_growth_and_budget();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8583,6 +8601,7 @@ static void az_reset(void)
         s_stub_zone_active[z] = false;
     }
     s_stub_relay_mask_fail = false;
+    s_az_relay_test_on = false; /* E3o: the relay phase is on only inside its own cases */
     s_stub_get_max_ramp_value = 0.0f;
     s_stub_ch0_ok = true;
     s_stub_ch0_temp_c = 25.0f;
@@ -9980,6 +9999,358 @@ static void test_e3k_ownership_and_exit(void)
     (void)autotune_az_task_tick();
     TEST_CHECK(!autotune_engine_allzones_active() && !s_stub_at_board_lock, "the exit funnel drops the engine flag and the board lock together");
 }
+
+// ---------------------------------------------------------------------------
+// E3o: the checkpoint's load-cap headroom, the hand-over and the relay drive (autotune_engine_allzones_relay.c). The relay phase reads the
+// thermocouples itself (the stub channels) and writes one relay-mask command per tick (the stub recorder); a first-order plant per zone closes the
+// loop here, the S1 plants in sim_autotune_m1.c.
+// ---------------------------------------------------------------------------
+static float s_o_t[3], s_o_k[3];
+static const float s_o_tau_s = 1200.0f;
+
+static void o_stub_temps(void)
+{
+    s_stub_ch0_temp_c = s_o_t[0];
+    s_stub_extra_ch_temp_c[1] = s_o_t[1];
+    s_stub_extra_ch_temp_c[2] = s_o_t[2];
+}
+
+/* Zone z holds 1105 C at the delivered duty u[z]: K_z = (1105 - amb) / u[z] per unit of relay-on. */
+static void o_plant_init(const float *u)
+{
+    for (int z = 0; z < 3; z++) {
+        s_o_t[z] = 1105.0f;
+        s_o_k[z] = 1080.0f / u[z];
+    }
+    o_stub_temps();
+}
+
+/* One 1 s engine tick, then the plant sees the relays the engine just wrote. */
+static void o_tick(void)
+{
+    g_test_stub_tick += 1000u;
+    (void)autotune_az_task_tick();
+    for (int z = 0; z < 3; z++) {
+        const float on = (s_stub_relay_state >> z) & 1u ? 1.0f : 0.0f;
+        s_o_t[z] += (25.0f + s_o_k[z] * on - s_o_t[z]) / s_o_tau_s;
+    }
+    o_stub_temps();
+}
+
+/* What the next o_to_relay() sets up (it clears this afterwards): excluded zones (on/off, monitor-only), the load cap and the heater window. */
+static struct { uint8_t on_off, mon_only, cap; float window_ms; } s_o_cfg;
+
+static void o_reset_stubs(void);
+
+/* Real engine through bring-up, checkpoint, climb (nominal) and settle to the end of the dwell: true when the relay phase began. */
+static bool o_to_relay(const float *u3)
+{
+    char err[200] = {0};
+    k_start();
+    o_reset_stubs();
+    for (int z = 0; z < 3; z++) {
+        s_stub_zone_on_off_z[z] = (s_o_cfg.on_off >> z) & 1u;
+        s_stub_zone_monitor_only_z[z] = (s_o_cfg.mon_only >> z) & 1u;
+    }
+    s_stub_max_simultaneous_relays = s_o_cfg.cap;
+    s_stub_heater_window_ms = s_o_cfg.window_ms;
+    memset(&s_o_cfg, 0, sizeof(s_o_cfg));
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    s_az_relay_test_on = true;
+    const float t[3] = {1105.0f, 1105.0f, 1105.0f};
+    k_feed3(2, true, t, u3, u3); /* arrival at the nominal T_test: hold-now, settle */
+    for (int n = 0; n < 2500 && k_running() && s_at.az_ws && s_at.az_ws->ph != AZ_P_RELAY; n++) {
+        float u[3];
+        for (int z = 0; z < 3; z++) u[z] = u3[z] + 0.12f * expf(-(float)(n > 60 ? n - 60 : 0) * 10.0f / 600.0f);
+        k_feed3(2, true, t, u, u);
+    }
+    reset_relay_write_recorder();
+    o_plant_init(u3);
+    return k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_RELAY;
+}
+
+static void o_reset_stubs(void)
+{
+    g_at_fake_zone_blocked_mask = 0;
+    s_stub_set_blocked_mask = 0;
+    s_test_zone_claim_refused = false;
+    s_test_zone_claim_refuse_bits = 0;
+    s_stub_max_simultaneous_relays = 0;
+    s_stub_heater_window_ms = 0.0f;
+    reset_relay_write_recorder();
+    reset_owner_recorder();
+    s_zone_claim_begin_calls = s_zone_claim_end_calls = s_heat_zone_claim_begin_calls = s_heat_zone_claim_end_calls = 0;
+}
+
+static void test_e3o_loadcap_checkpoint(void)
+{
+    TEST_SECTION("E3o: a zone held back by a load cap (commanded near 1, delivered under 0.85) trips the checkpoint headroom stop; no cap, no stop");
+    char err[200] = {0};
+    for (int capped = 0; capped < 2; capped++) {
+        k_start();
+        o_reset_stubs();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        const float t_cp = 25.0f + 0.75f * (1105.0f - 25.0f);
+        for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
+        for (int i = 0; i < 360 && k_running(); i++) {
+            const float t = 300.0f + (t_cp - 300.0f) * (float)i / 359.0f;
+            const float u = 0.25f + 0.0004f * (t - 25.0f);
+            k_feed(1, false, t, u, u);
+        }
+        /* the hold: the PID asks for 0.97 and the cap delivers 0.60 (capped), or 0.45 is asked and delivered (not capped) */
+        for (int j = 0; j < 400 && k_running() && s_at.az_ws && s_at.az_ws->ph != AZ_P_CLIMB; j++) {
+            const float del = (capped ? 0.60f : 0.45f) + 0.20f * expf(-(float)j * 10.0f / 600.0f);
+            k_feed(1, true, t_cp, capped ? 0.97f : del, del);
+        }
+        if (capped) {
+            TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0 &&
+                           s_stub_at_end_hold_calls == 0,
+                       "commanded 0.97 and delivered 0.60: no headroom, the checkpoint stops flagged CP_HEADROOM (the delivered fit alone would have gone on)");
+        } else {
+            TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) == 0 && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB,
+                       "commanded = delivered = 0.45: headroom, the climb goes on");
+        }
+        autotune_engine_abort("end");
+        (void)autotune_az_task_tick();
+    }
+}
+
+static void test_e3o_handover_case3(void)
+{
+    TEST_SECTION("E3o case 3: the engine claims the tuned zones within 5 s of the executor stop; a claimant in the gap ends the run with the Quick result");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    /* (a) the clean hand-over */
+    TEST_CHECK(o_to_relay(u3), "the dwell ends and the relay phase begins");
+    TEST_CHECK(!autotune_engine_is_active_on_zone(0), "before the hand-over no zone is active (the executor still owns them)");
+    TEST_CHECK(s_at.az_ws->rl_st == AZ_RL_STOP && (s_at.az_ws->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0, "dwell result in hand, the stop is next");
+    const unsigned stops0 = s_stub_at_stop_calls;
+    o_tick();
+    TEST_CHECK(s_stub_at_stop_calls == stops0 + 1 && s_at.az_phase == AUTOTUNE_AZ_RELAY && s_at.az_ws && s_at.az_ws->rl_st == AZ_RL_DRIVE &&
+                   s_at.az_ws->rl_claimed == 0x07 && s_stub_relay_writes >= 1,
+               "one tick: executor stopped (relays off, board lock kept), all three zones claimed, the first relay command sent (well inside 5 s)");
+    TEST_CHECK(s_stub_at_board_lock && autotune_engine_is_active_on_zone(0) && autotune_engine_is_active_on_zone(1) && autotune_engine_is_active_on_zone(2) &&
+                   !autotune_engine_is_active_on_zone(5),
+               "from the hand-over every tuned zone is active, an untuned one is not; the board lock stays set");
+    TEST_CHECK(s_zone_claim_begin_calls == 3 && s_claim_calls == 3 && s_heat_zone_claim_begin_calls >= 1, "per-zone claim, relay owner claim and the whole-board heat claim taken");
+    unsigned guard_writes = 0;
+    int n = 0;
+    for (; n < 6000 && k_running(); n++) {
+        o_tick();
+        if (s_at.az_ws) guard_writes = s_stub_relay_writes;
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
+                   (s_at.az_flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) == 0,
+               "the relay ran to four settled cycles: DONE, RELAY_DONE, the dwell result kept");
+    TEST_CHECK(guard_writes > 100u && s_stub_relay_state == 0 && s_stub_relay_last_mask == 0x07 && s_stub_relay_last_value == 0 && s_stub_relay_mask_ever == 0x07,
+               "one command per tick (a write every second), the last one switches all three tuned relays off");
+    TEST_CHECK(s_release_calls == 3 && s_zone_claim_end_calls == 3 && s_heat_zone_claim_end_calls >= 1 && !s_stub_at_board_lock && s_at.az_ws == NULL &&
+                   !autotune_engine_allzones_active(),
+               "the exit funnel released every claim, the board lock and the workspace");
+    TEST_CHECK(autotune_engine_reserve_zone_for_external_write(1), "the zones can be written again");
+    autotune_engine_release_zone_for_external_write(1);
+
+    /* (b) a claimant holds zone 2 through the whole gap: Quick result at 5 s, no relay ever driven, the claims already made are released */
+    TEST_CHECK(o_to_relay(u3), "again to the hand-over");
+    s_test_zone_claim_refused = true;
+    s_test_zone_claim_refuse_bits = 0x04;
+    int ticks = 0;
+    while (k_running() && ticks < 60) {
+        o_tick();
+        ticks++;
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_BLOCKED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
+                   strstr(s_at.abort_reason, "zone 2") != NULL && strstr(s_at.abort_reason, "Quick result") != NULL,
+               "a zone blocked at the claim ends the run DONE with the Quick result (dwell result kept), naming the zone");
+    TEST_CHECK(ticks >= (int)AZ_HANDOVER_MAX_S && ticks <= (int)AZ_HANDOVER_MAX_S + 1, "the hand-over gave up at 5 s, not later");
+    TEST_CHECK(s_stub_relay_mask_ever == 0x03 && s_stub_relay_state == 0 && s_stub_relay_last_value == 0, "no relay was ever driven on; only the claimed zones' relays were touched (off)");
+    TEST_CHECK(s_release_calls == 2 && s_zone_claim_end_calls == 2 && !s_stub_at_board_lock && s_at.az_ws == NULL, "the two claims that had landed are released");
+
+    /* (c) the claimant leaves after 3 s: still inside the 5 s, the relay runs */
+    TEST_CHECK(o_to_relay(u3), "again to the hand-over");
+    s_test_zone_claim_refused = true;
+    s_test_zone_claim_refuse_bits = 0x04;
+    for (int i = 0; i < 3; i++) o_tick();
+    TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_CLAIM && s_stub_relay_writes == 0, "claim retried each tick, nothing driven while a zone is missing");
+    s_test_zone_claim_refused = false;
+    o_tick();
+    TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE && s_at.az_ws->rl_claimed == 0x07 && s_stub_relay_writes >= 1, "claimed on the 4th second: the relay drives");
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock, "a user abort in the relay: relays off within one tick, board free");
+}
+
+static void test_e3o_relay_guards_case6(void)
+{
+    TEST_SECTION("E3o case 6: the per-zone relay_authority gate and the per-zone guard state abort the relay naming the zone");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    for (int i = 0; i < 300 && k_running(); i++) o_tick();
+    TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE, "the relay is driving");
+    g_at_fake_zone_blocked_mask = 0x02; /* zone 1 is blocked (a guard trip latched by someone) */
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1") != NULL && strstr(s_at.abort_reason, "blocked") != NULL,
+               "a zone blocked mid-relay aborts the run naming that zone");
+    TEST_CHECK(s_stub_relay_state == 0 && s_stub_relay_last_value == 0 && s_release_calls == 3 && !s_stub_at_board_lock && s_at.az_ws == NULL,
+               "relays off, claims released, board free, no result");
+    g_at_fake_zone_blocked_mask = 0;
+
+    /* the element of zone 1 dies mid-relay: the zone's own guard state trips, blocks the zone and aborts naming it */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    for (int i = 0; i < 300 && k_running(); i++) o_tick();
+    s_o_k[1] = 0.0f;
+    int n = 0;
+    for (; n < 4000 && k_running(); n++) o_tick();
+    /* the mean reading falls with the dead zone, the relay stays high, and the first zone to trip is a healthy one that overheats: the guard of
+     * THAT zone blocks it and the abort names it */
+    const unsigned zbit = s_stub_set_blocked_mask & (~s_stub_set_blocked_mask + 1u);
+    char want[16];
+    snprintf(want, sizeof(want), "zone %u", zbit == 1u ? 0u : (zbit == 2u ? 1u : 2u));
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && zbit != 0u && strstr(s_at.abort_reason, want) != NULL && strstr(s_at.abort_reason, "guard") != NULL,
+               "a dead element mid-relay: a zone's guard trips, the zone is blocked, the abort names it"
+               );
+    TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock && s_at.az_ws == NULL, "relays off, board free");
+}
+
+static void test_e3o_excluded_case8(void)
+{
+    TEST_SECTION("E3o case 8 (relay phase): on/off and monitor-only zones are never written; the relay drives the tuned zones only");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    s_o_cfg.on_off = 0x02;
+    s_o_cfg.mon_only = 0x04; /* tuned: zone 0 only (relay 0x01) */
+    TEST_CHECK(o_to_relay(u3), "to the relay with one tuned zone");
+    TEST_CHECK(s_at.az_ws->nz == 1 && s_at.az_tuned_mask == 0x01, "one tuned zone");
+    for (int i = 0; i < 6000 && k_running(); i++) o_tick();
+    TEST_CHECK(s_stub_relay_writes > 100u && s_stub_relay_mask_ever == 0x01, "every command touched relay 0 only: the excluded zones' relays (0x02, 0x04) were never in a mask");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_release_calls == 1 && s_zone_claim_end_calls == 1, "only the tuned zone was claimed and released");
+
+    s_o_cfg.on_off = 0x02; /* tuned: 0 and 2 */
+    TEST_CHECK(o_to_relay(u3), "to the relay with zones 0 and 2");
+    for (int i = 0; i < 6000 && k_running(); i++) o_tick();
+    TEST_CHECK(s_stub_relay_mask_ever == 0x05 && s_zone_claim_begin_calls == 2, "relays 0 and 2 only: the on/off zone's relay 0x02 is never written");
+}
+
+/* Case 15: the cap. Drives the real window code of the three zones at the high level for 20 windows and counts. */
+static void test_e3o_loadcap_case15(void)
+{
+    TEST_SECTION("E3o case 15: with a load cap under the zone count the cumulative offsets keep the relays on at once <= cap, each zone's duty within 1 %; sum u over the cap refuses the relay");
+    const float u3[3] = {0.30f, 0.20f, 0.15f}; /* unequal: equally spaced offsets would overlap */
+    s_o_cfg.cap = 1;
+    s_o_cfg.window_ms = 300000.0f; /* 300 s windows: a 1 s tick is 0.33 % of the duty */
+    TEST_CHECK(o_to_relay(u3), "to the relay (cap 1, three zones)");
+    az_ws_t *w = s_at.az_ws;
+    TEST_CHECK(w->rl_dmax < 0.2f && w->rl_dmax >= 0.1f && fabsf(w->rl_d - 0.1f) < 1e-6f, "d is limited by the cap (d_max about 0.117) and starts at 0.1");
+    float sum_hi = 0.0f;
+    for (int k = 0; k < 3; k++) sum_hi += w->rl_hi_u[k];
+    TEST_CHECK(sum_hi <= 1.0f + 1e-5f, "the sum of the high-level duties fits under the cap");
+    o_tick(); /* hand-over: claims, guard config, the cumulative offsets */
+    TEST_CHECK(k_running() && w->rl_st == AZ_RL_DRIVE, "driving");
+    /* hold the high level and count 20 windows of the real heater windows (az_rl_write is the engine's one command per tick) */
+    w->rl_hi = true;
+    az_rl_init_drive(w);
+    unsigned on[3] = {0, 0, 0}, max_on = 0, total = 0;
+    reset_relay_write_recorder();
+    const unsigned warm = 300u, ticks = 20u * 300u;
+    for (unsigned i = 0; i < warm + ticks; i++) {
+        az_rl_write(w, false);
+        if (i < warm) continue; /* the first, truncated windows establish the offsets */
+        total++;
+        unsigned c = 0;
+        for (int z = 0; z < 3; z++) {
+            if ((s_stub_relay_state >> z) & 1u) {
+                on[z]++;
+                c++;
+            }
+        }
+        if (c > max_on) max_on = c;
+    }
+    TEST_CHECK(max_on <= 1u && w->rl_cap_sup == 0u, "never more than one relay on at once, and the safety net suppressed nothing (the offsets did the job)");
+    for (int z = 0; z < 3; z++) {
+        const float duty = (float)on[z] / (float)total;
+        char m[120];
+        snprintf(m, sizeof(m), "zone %d delivered duty %.4f against the commanded %.4f (within 1 %%)", z, (double)duty, (double)w->rl_hi_u[z]);
+        TEST_CHECK(fabsf(duty - w->rl_hi_u[z]) <= 0.01f, m);
+    }
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+
+    /* sum u over the cap: the relay is refused (skipped, flagged), the run ends with the dwell result */
+    s_o_cfg.cap = 1;
+    const float high[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(!o_to_relay(high), "no relay phase when the zones' hold duties already sum over the cap");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
+                   s_stub_relay_writes <= 1u && s_stub_relay_mask_ever == 0,
+               "DONE, RELAY_SKIPPED, the dwell result kept, no relay driven");
+}
+
+static void test_e3o_relay_skip_rules(void)
+{
+    TEST_SECTION("E3o: the relay is skipped when d_max < 0.1 or T_test is above the kiln maximum less 50 C (0.25 of the span on a small span)");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    const float big[3] = {0.95f, 0.95f, 0.95f}; /* d_max = 1/w - u_hold = 0.05 */
+    TEST_CHECK(!o_to_relay(big) && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+               "u_hold 0.95: d_max 0.05 < 0.1, the relay is skipped and flagged, the run ends with the dwell result");
+    /* the margin rule on the begin function itself, on the finished dwell of a real run */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    az_ws_t *w = s_at.az_ws;
+    struct { float amb, kmax; bool go; const char *what; } c[] = {
+        {25.0f, 1160.0f, true, "kiln max 1160: T_test 1105 <= 1160 - 50"},
+        {25.0f, 1154.0f, false, "kiln max 1154: T_test 1105 > 1154 - 50"},
+        {1000.0f, 1140.0f, true, "small span 140 C: margin 0.25 x 140 = 35 C, 1105 <= 1105"},
+        {1000.0f, 1130.0f, false, "small span 130 C: margin 32.5 C, 1105 > 1097.5"},
+    };
+    for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        w->ph = AZ_P_DWELL;
+        w->rl_st = AZ_RL_NONE;
+        w->flags &= ~AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+        w->t_amb_c = c[i].amb;
+        w->kiln_max_c = c[i].kmax;
+        const bool go = az_relay_begin(w);
+        TEST_CHECK(go == c[i].go && (go || (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0), c[i].what);
+    }
+    autotune_engine_abort("end");
+    w->ph = AZ_P_DWELL;
+    w->rl_st = AZ_RL_NONE;
+    (void)autotune_az_task_tick();
+}
+
+static void test_e3o_relay_growth_and_budget(void)
+{
+    TEST_SECTION("E3o: d starts at 0.1 and grows when the swing is under 3 h; the relay ends short at the 2 h store");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    az_ws_t *w = s_at.az_ws;
+    TEST_CHECK(fabsf(w->rl_d - 0.1f) < 1e-6f && w->rl_dmax > 0.4f && w->rl_h >= AZ_RELAY_H_FLOOR_C && w->rl_h >= 0.0f, "d = 0.1, d_max = min(u_hold, 1/w - u_hold) = 0.45, h at its floor on a noise-free dwell");
+    TEST_CHECK(fabsf(w->rl_hi_u[0] - 0.65f) < 5e-3f && fabsf(w->rl_lo_u[0] - 0.45f) < 5e-3f, "levels centred on the measured hold: 0.55 +- 0.1");
+    /* a plant too sluggish to swing 3 h: the mean reading barely moves per cycle, so d grows by aaz_relay_next_d on a rising edge */
+    float h = w->rl_h;
+    o_tick();
+    w->rl_h = 40.0f; /* a hysteresis the swing cannot reach in a cycle: every edge finds a < 3 h */
+    w->rl_pmin = 1100.0f;
+    w->rl_pmax = 1101.0f;
+    const float d0 = w->rl_d;
+    (void)az_rl_edge(w);
+    TEST_CHECK(w->rl_d > d0 + 0.01f && w->rl_d <= w->rl_dmax && w->rl_cyc_ok == 0u, "a swing under 3 h: d grows, the settled-cycle count restarts");
+    w->rl_h = h;
+    w->rl_pmin = 1100.0f;
+    w->rl_pmax = 1110.0f;
+    const float d1 = w->rl_d;
+    (void)az_rl_edge(w);
+    TEST_CHECK(w->rl_d == d1 && w->rl_cyc_ok == 1u, "a swing over 3 h: d unchanged, one settled cycle");
+    /* the store: a relay that never settles ends at 720 samples, flagged short */
+    w->rl_n = AZ_RELAY_N - 1u;
+    w->rl_acc_n = (uint8_t)(AZ_SAMPLE_TICKS - 1u);
+    s_o_k[0] = s_o_k[1] = s_o_k[2] = 0.0f; /* flat plant: no cycles */
+    for (int i = 0; i < 40 && k_running(); i++) o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0 &&
+                   (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0,
+               "a full 2 h store without four settled cycles: DONE flagged RELAY_SHORT, the Quick result");
+    az_reset();
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
+    o_reset_stubs();
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0); /* E3m: unbuffered, so a crash in a mutated run still shows the FAIL lines printed before it */

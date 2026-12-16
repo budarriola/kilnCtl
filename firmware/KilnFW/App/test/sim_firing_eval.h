@@ -369,6 +369,7 @@ bool sfe_set_rate(sfe_session_t *s, float rate_c_per_hr);
 bool sfe_inject_element_weak(sfe_session_t *s, int zone, float fraction); /* E3d study hook: element delivers `fraction` of its power from now on (0 = dead) */
 bool sfe_set_zone_ti(sfe_session_t *s, int zone, float ti_s); /* E3d study hook: Ti of one zone (I term kept continuous) */
 bool sfe_close(sfe_session_t *s);
+bool sfe_plant_copy(const sfe_session_t *s, sim_kiln_state_t *st, sim_kiln_cfg_t *cfg); /* E3o: the plant, for the hand-over gap */
 
 #ifdef __cplusplus
 }

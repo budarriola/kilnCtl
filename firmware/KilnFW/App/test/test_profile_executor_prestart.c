@@ -17151,6 +17151,35 @@ static void test_e3h_handover_keeps_per_zone_latches(void)
 }
 
 
+/* E3o (E3k review): the snapshot's duty is the COMMANDED duty, on_ticks the DELIVERED one. Under a real load cap the two part: the PID keeps asking for
+ * full power while the executor delivers one relay at a time. The engine's checkpoint reads the commanded duty for its headroom stop because of this;
+ * the E3j fake has no load cap, so the premise is proved here, on the real executor tick. */
+static void test_e3o_load_cap_commanded_vs_delivered(void)
+{
+    TEST_SECTION("E3o: under max_simultaneous_relays the snapshot keeps the commanded duty near 1 while the delivered on-ticks are held to the cap");
+    profile_exec_at_snapshot_t *snap = (profile_exec_at_snapshot_t *)calloc(1, sizeof(*snap));
+    for (int capped = 0; capped < 2; capped++) {
+        g_stub_max_simultaneous_relays = capped ? 1 : 0;
+        e3h_tick_start();
+        monitor_only_one_tick(0, 25.0f);
+        TEST_CHECK(profile_executor_at_hold_now(345.0f), "hold-now far above both zones: the PIDs ask for full power");
+        (void)profile_executor_at_snapshot(snap); /* clear the counters */
+        for (int i = 1; i <= 240; i++) monitor_only_one_tick(i, 25.0f);
+        TEST_CHECK(profile_executor_at_snapshot(snap) && snap->ticks >= 200, "snapshot after 240 ticks");
+        const float on0 = (float)snap->zone[0].on_ticks / (float)snap->ticks, on1 = (float)snap->zone[1].on_ticks / (float)snap->ticks;
+        TEST_CHECK(snap->zone[0].duty >= 0.95f && snap->zone[1].duty >= 0.95f, "commanded duty is at full power in both runs");
+        if (capped) {
+            TEST_CHECK(on0 + on1 <= 1.05f && on0 < 0.9f && on1 < 0.9f,
+                       "cap 1: delivered duty summed over the zones stays under one relay's worth although both commanded about 1");
+        } else {
+            TEST_CHECK(on0 + on1 > 1.4f, "no cap: both zones are delivered at once (control: the sum is well over one relay's worth)");
+        }
+        profile_executor_halt();
+    }
+    g_stub_max_simultaneous_relays = 0;
+    free(snap);
+}
+
 static void test_e3k_snapshot_watchdog_backstop(void)
 {
     TEST_SECTION("E3k: an autotune run whose engine stopped polling profile_executor_at_snapshot() is halted by the executor after 120 s, not before");
@@ -17756,6 +17785,7 @@ static void run_test_e3g(void)
     test_e3h_stop_for_handover();
     test_e3k_snapshot_watchdog_backstop();
     test_e3h_handover_keeps_per_zone_latches();
+    test_e3o_load_cap_commanded_vs_delivered();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();

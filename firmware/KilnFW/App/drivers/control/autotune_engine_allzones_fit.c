@@ -283,13 +283,25 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
     w->kramp = kramp;
     w->tau_climb_s = (float)tau_max;
     if (!all_curve || !(kramp > 0.0)) w->flags |= AUTOTUNE_AZ_FLAG_CP_NO_CURVE;
+    /* E3o (E3k review): the fitted hold duty is DELIVERED (on-ticks). A zone held back by a load cap (or min-on) delivers less than the PID
+     * commands, so its delivered duty can sit under 0.85 while the zone has no headroom left at all. The headroom decision therefore reads the
+     * larger of the delivered fit and the mean COMMANDED duty over the last 10 min of the hold, when the command exceeds the delivery by more
+     * than AZ_CP_CMD_GAP. A NaN delivered fit stays NaN (fail closed); u_cp itself (the physics: k', K_cp) stays delivered. */
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->u_plan[k] = w->u_cp[k];
+        if (!isfinite(w->u_cp[k]) || w->cw_n < AZ_WIN_N) continue;
+        double cm = 0.0;
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) cm += (double)w->cw_c[k][j];
+        cm /= (double)AZ_WIN_N;
+        if (cm > w->u_cp[k] + AZ_CP_CMD_GAP) w->u_plan[k] = cm;
+    }
     aaz_cp_plan_t plan;
-    aaz_checkpoint_plan(w->u_cp, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
+    aaz_checkpoint_plan(w->u_plan, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
     w->cp_stop = plan.stop;
     if (plan.stop) {
         w->flags |= AUTOTUNE_AZ_FLAG_CP_STOP;
         bool headroom = false;
-        for (uint8_t k = 0; k < w->nz; k++) headroom = headroom || !isfinite(w->u_cp[k]) || (converged && w->u_cp[k] >= AAZ_HEADROOM_DUTY);
+        for (uint8_t k = 0; k < w->nz; k++) headroom = headroom || !isfinite(w->u_plan[k]) || (converged && w->u_plan[k] >= AAZ_HEADROOM_DUTY);
         const bool estimate = AUTOTUNE_AZ_RUN_CAP_S > 0 && (run_est_s > (double)AUTOTUNE_AZ_RUN_CAP_S || !isfinite(run_est_s));
         if (headroom) w->flags |= AUTOTUNE_AZ_FLAG_CP_HEADROOM;
         if (estimate) w->flags |= AUTOTUNE_AZ_FLAG_CP_ESTIMATE;

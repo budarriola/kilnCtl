@@ -35,6 +35,7 @@ void fx_inject_fault(int zone);
 void fx_inject_pause(void);
 /* E3m: the element of `zone` delivers `fraction` of its power from now on (0 = dead); sfe_inject_element_weak on the open session. */
 bool fx_inject_element_weak(int zone, float fraction);
+bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg); /* E3o: the plant copied at the hand-over (false until one happened) */
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
 int  fx_lock_violations(void);     /* at_* calls made while g_test_stub_lock_depth > 0 */
 void fx_reset_lock_violations(void); /* the count survives fx_close / fx_open; reset it explicitly */

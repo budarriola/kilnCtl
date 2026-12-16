@@ -1178,6 +1178,15 @@ bool sfe_set_rate(sfe_session_t *S, float rate_c_per_hr)
     return true;
 }
 
+/* E3o: copies the session's plant out (the hand-over gap: the real engine drives the relays itself). */
+bool sfe_plant_copy(const sfe_session_t *S, sim_kiln_state_t *st, sim_kiln_cfg_t *cfg)
+{
+    if (!S || !st || !cfg) return false;
+    *st = S->sim;
+    *cfg = S->pcfg;
+    return true;
+}
+
 /* E3d study hook: a zone's element delivers `fraction` of its power from now on (0 = dead element). Between ticks. */
 bool sfe_inject_element_weak(sfe_session_t *S, int zone, float fraction)
 {

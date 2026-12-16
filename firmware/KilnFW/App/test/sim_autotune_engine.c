@@ -30,6 +30,9 @@ int g_test_count = 0;
 #include "sim_plant.h"
 #include "sim_kiln_presets.h"
 
+/* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
+static bool s_az_relay_test_on = false;
+#define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -39,6 +42,7 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
 #include "../drivers/control/autotune_engine_allzones_guard.c"
+#include "../drivers/control/autotune_engine_allzones_relay.c"
 
 // ---- plant glue ------------------------------------------------------------------------------------------
 static sim_kiln_cfg_t s_kcfg;

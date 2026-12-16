@@ -98,9 +98,22 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
 #endif
 
 #ifndef AT_HOST_STUBS_OWN_RELAY_WRITE
+/* E3o: every relay-mask command the engine sent (the relay phase writes one per tick): the count, the union of the masks ever written (an excluded
+ * zone's bit must never be in it), the last mask / value and the relays now on. */
+static unsigned s_stub_relay_writes = 0;
+static uint8_t s_stub_relay_mask_ever = 0, s_stub_relay_state = 0, s_stub_relay_last_mask = 0, s_stub_relay_last_value = 0;
+static void reset_relay_write_recorder(void)
+{
+    s_stub_relay_writes = 0;
+    s_stub_relay_mask_ever = s_stub_relay_state = s_stub_relay_last_mask = s_stub_relay_last_value = 0;
+}
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
 {
-    (void)mask; (void)value;
+    s_stub_relay_writes++;
+    s_stub_relay_mask_ever = (uint8_t)(s_stub_relay_mask_ever | mask);
+    s_stub_relay_last_mask = mask;
+    s_stub_relay_last_value = value;
+    s_stub_relay_state = (uint8_t)((s_stub_relay_state & ~mask) | (value & mask));
     return ESP_OK;
 }
 #endif
@@ -377,17 +390,20 @@ esp_err_t safety_link_get_status(SafetyLinkClass *link, safety_link_status_t *ou
 
 static bool g_at_bump_epoch_in_gate = false;
 static bool g_at_fake_zone_blocked = false;
+static uint8_t g_at_fake_zone_blocked_mask = 0; /* E3o: bit z blocks zone z only (the per-zone gate of the relay phase) */
+static uint8_t s_stub_set_blocked_mask = 0;     /* E3o: zones relay_authority_set_zone_blocked(z, true) was called for */
 bool relay_authority_zone_blocked(SafetyLinkClass *safety, uint8_t zone_index, uint32_t *out_sources)
 {
-    (void)safety; (void)zone_index;
+    (void)safety;
     if (g_at_bump_epoch_in_gate) g_at_fake_off_epoch++; /* LOW-3: an all-off lands during the gate decision */
-    if (out_sources) *out_sources = 0;
-    return g_at_fake_zone_blocked;
+    const bool mine = zone_index < 8u && ((g_at_fake_zone_blocked_mask >> zone_index) & 1u);
+    if (out_sources) *out_sources = mine ? 0x10u : 0u;
+    return g_at_fake_zone_blocked || mine;
 }
 
 void relay_authority_set_zone_blocked(uint8_t zone_index, bool blocked)
 {
-    (void)zone_index; (void)blocked;
+    if (blocked && zone_index < 8u) s_stub_set_blocked_mask = (uint8_t)(s_stub_set_blocked_mask | (1u << zone_index));
 }
 
 bool relay_authority_zone_latched_blocked(uint8_t zone_index)
@@ -473,6 +489,7 @@ void relay_authority_heat_zone_claim_end(relay_heat_zone_claimant_t who)
  * close. */
 static bool s_test_zone_claim_refused = false;
 static uint8_t s_test_zone_claim_conflict_mask = 0;
+static uint8_t s_test_zone_claim_refuse_bits = 0; /* E3o: nonzero = only a claim touching these zones is refused (with s_test_zone_claim_refused) */
 static int s_zone_claim_begin_calls = 0;
 static int s_zone_claim_end_calls = 0;
 static relay_heat_zone_claimant_t s_last_zone_claimant = RELAY_HEAT_ZONE_CLAIM_PROFILE;
@@ -484,7 +501,7 @@ bool relay_authority_zone_claim_begin(relay_heat_zone_claimant_t who, uint8_t zo
     s_zone_claim_begin_calls++;
     s_last_zone_claimant = who;
     s_last_zone_claim_mask = zone_mask;
-    if (s_test_zone_claim_refused) {
+    if (s_test_zone_claim_refused && (s_test_zone_claim_refuse_bits == 0u || (zone_mask & s_test_zone_claim_refuse_bits))) {
         if (conflict_mask_out) {
             *conflict_mask_out = s_test_zone_claim_conflict_mask ? s_test_zone_claim_conflict_mask : zone_mask;
         }
@@ -578,6 +595,10 @@ void relay_cycles_add(uint8_t relay_mask, uint32_t cycles)
     s_cycles_last_mask = relay_mask;
     s_cycles_total_added += cycles;
 }
+
+/* E3o: the load cap (0 = unlimited). A test sets it; the relay phase sizes d and the window offsets from it. */
+static uint8_t s_stub_max_simultaneous_relays = 0u;
+uint8_t zones_config_get_max_simultaneous_relays(void) { return s_stub_max_simultaneous_relays; }
 
 float zones_config_apply_cal(uint8_t zone_index, float raw_c)
 {

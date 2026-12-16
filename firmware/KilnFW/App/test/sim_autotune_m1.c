@@ -31,6 +31,9 @@ int g_test_count = 0;
 #define AT_HOST_STUBS_OWN_AT_EXEC
 #define AT_HOST_STUBS_OWN_ZONE_MODEL
 
+/* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
+static bool s_az_relay_test_on = false;
+#define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -40,6 +43,7 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
 #include "../drivers/control/autotune_engine_allzones_guard.c"
+#include "../drivers/control/autotune_engine_allzones_relay.c"
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
@@ -59,14 +63,26 @@ esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t 
         out[n].cj_temperature_c = s_amb_c;
         n++;
     }
+    sim_kiln_state_t *gs;
+    sim_kiln_cfg_t *gc;
+    if (fx_gap_plant(&gs, &gc)) { /* E3o: after the hand-over the relay phase reads the harness-owned plant */
+        n = 0;
+        for (int z = 0; z < s_nz && n < max_readings; z++) {
+            memset(&out[n], 0, sizeof(out[n]));
+            out[n].channel = (uint8_t)z;
+            out[n].tc_temperature_c = sim_kiln_reading_c(gs, gc, z);
+            out[n].cj_temperature_c = s_amb_c;
+            n++;
+        }
+    }
     if (out_count) *out_count = n;
     return ESP_OK;
 }
 
+static uint8_t s_stub_relay_state = 0; /* E3o: the relays now on, as the engine last commanded them */
 esp_err_t kiln_io_owner_command_set_relay_mask_authorized(uint8_t mask, uint8_t value)
 {
-    (void)mask;
-    (void)value;
+    s_stub_relay_state = (uint8_t)((s_stub_relay_state & ~mask) | (value & mask));
     return ESP_OK;
 }
 
@@ -105,6 +121,8 @@ typedef struct {
     bool bootstrap_ok;
     float est_first, est_last_run; /* E3n: est_remaining_s at the first tick it was set, and at the last tick of the run */
     bool est_dwell_bad;            /* E3n: est_remaining_s over the dwell + relay expectation while in the dwell */
+    int relay_ticks, max_on;  /* E3o: ticks spent in the relay phase, most relays on at once */
+    bool relay_seen;
     uint32_t pin_run_s;       /* E3m: the longest stretch any zone's commanded duty stayed at or over 0.95 (s) */
 } m1_out_t;
 
@@ -134,6 +152,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     s_at.safety = &safety;
     static int io_dummy;
     s_at.io = (kiln_io_t *)&io_dummy;
+    s_stub_relay_state = 0;
     s_at.lock = xSemaphoreCreateMutex();
     s_stub_max_temp_c = M1_MAX_TEMP_C;
     s_stub_min_temp_c = 0.0f;
@@ -211,6 +230,11 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
     }
 }
 
+static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
+static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
+static bool s_m1_relay = false;     /* E3o: run the relay phase */
+static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the first relay tick */
+
 static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1_out_t *o)
 {
     sim_kiln_cfg_t plant;
@@ -224,6 +248,10 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         o->bootstrap_ok = true;
         for (int z = 0; z < plant.zone_count; z++) o->bootstrap_ok = o->bootstrap_ok && c->zone[z].bootstrap;
     }
+    s_az_relay_test_on = s_m1_relay;
+    s_stub_max_simultaneous_relays = (uint8_t)s_m1_cap;
+    s_stub_heater_window_ms = s_m1_window_ms;
+    s_stub_relay_mask_z[0] = 0x01; s_stub_relay_mask_z[1] = 0x02; s_stub_relay_mask_z[2] = 0x04;
     for (int z = 0; z < plant.zone_count; z++) {
         if ((s_nofit_mask >> z) & 1u) s_at.az_ws->gb[z].t_start_c = 1e9; /* this zone's store never starts: no bins, no fit */
     }
@@ -241,6 +269,20 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         }
         (void)fx_tick();
         (void)autotune_az_task_tick();
+        {
+            sim_kiln_state_t *gs;
+            sim_kiln_cfg_t *gc;
+            if (fx_gap_plant(&gs, &gc) && s_at.az_ws && s_at.az_ws->ph == AZ_P_RELAY) {
+                float du[SIM_KILN_MAX_ZONES] = {0};
+                int on = 0;
+                if (s_m1_kill_relay > 0 && !o->relay_seen) sim_kiln_inject_element_weak(gs, gc, s_m1_kill_relay - 1, 0.0f);
+                o->relay_seen = true;
+                for (int z = 0; z < plant.zone_count; z++) { du[z] = ((s_stub_relay_state >> z) & 1u) ? 1.0f : 0.0f; on += (int)du[z]; }
+                if (on > (int)o->max_on) o->max_on = on;
+                o->relay_ticks++;
+                sim_kiln_step(gs, gc, du, 1.0f);
+            }
+        }
         if (s_at.az_ws) {
             bool hi = false;
             for (int z = 0; z < plant.zone_count; z++) hi = hi || s_at.az_ws->s_c[z] >= 0.95f;
@@ -802,6 +844,37 @@ static void case_e3m_healthy(void)
     }
 }
 
+/* E3o: the relay phase on the real engine against a harness-owned plant (plan cases 3, 6, 8, 15). */
+static void case_e3o_relay(void)
+{
+    TEST_SECTION("E3o relay phase: hand-over gap, per-zone guards, load cap");
+    m1_out_t o;
+    s_m1_relay = true;
+    m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+    m1_common(&o, "e3o relay");
+    TEST_CHECK(o.relay_seen, "case 3: the run handed over and drove the relay phase");
+    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (o.flags & (AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED)) != 0u, "case 3: the dwell result stands and the relay phase left a verdict flag");
+    printf("  e3o relay: %d relay ticks, max on %d, flags 0x%05X\n", o.relay_ticks, o.max_on, (unsigned)o.flags);
+
+    s_m1_cap = 2u;
+    s_m1_window_ms = 300000.0f;
+    m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+    m1_common(&o, "e3o relay cap 2");
+    TEST_CHECK(o.relay_seen && o.max_on <= 2, "case 15: the relay phase ran, and never more than two relays were on at once under a cap of 2");
+    printf("  e3o cap 2: %d relay ticks, max on %d, flags 0x%05X\n", o.relay_ticks, o.max_on, (unsigned)o.flags);
+    s_m1_cap = 0u;
+    s_m1_window_ms = 0.0f;
+
+    s_m1_kill_relay = 2;
+    m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+    m1_common(&o, "e3o relay dead element");
+    TEST_CHECK(o.ended && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S, "case 6: a dead element in the relay phase ends the run safely, inside the cap");
+    printf("  e3o dead element: %d relay ticks, state %d flags 0x%05X reason \"%.70s\"\n", o.relay_ticks, (int)o.state, (unsigned)o.flags, o.reason);
+    s_m1_kill_relay = 0;
+    s_m1_relay = false;
+    s_az_relay_test_on = false;
+}
+
 int main(void)
 {
     case_trace_edges();
@@ -816,6 +889,7 @@ int main(void)
     case_weak_top_presets();
     case_dead_and_weak();
     case_e3m_healthy();
+    case_e3o_relay();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

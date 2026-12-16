@@ -680,6 +680,13 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_REACH_STOP     0x4000u /* E3m: a zone cannot reach T_test / hold the checkpoint (full command, flat, or the dwell no longer fits the 16 h cap): the run ends flagged at the reachable max, no dwell result */
 #define AUTOTUNE_AZ_FLAG_HOLD_REFUSED   0x2000u /* the executor refused the hold at T_test 30 times in a row: the run was aborted */
 #define AUTOTUNE_AZ_FLAG_TRACE_FULL     0x8000u /* E3n: the 1440-sample trace filled before the run ended (the later samples are not stored) */
+/* E3o: the hand-over and the relay phase. RELAY_SKIPPED: no relay was run (d_max < 0.1, T_test too near the kiln maximum, the load cap, or no usable
+ * dwell/noise measurement): the dwell result is the Quick result. RELAY_BLOCKED: a zone could not be claimed within 5 s of the hand-over (Quick result).
+ * RELAY_DONE: four settled whole cycles were recorded. RELAY_SHORT: the relay ended (2 h store, 16 h cap) before four settled cycles: Quick result. */
+#define AUTOTUNE_AZ_FLAG_RELAY_SKIPPED  0x10000u
+#define AUTOTUNE_AZ_FLAG_RELAY_BLOCKED  0x20000u
+#define AUTOTUNE_AZ_FLAG_RELAY_DONE     0x40000u
+#define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */
