@@ -57,6 +57,8 @@ typedef struct {
     float lahead_c[WITNESS_REC_ZONES];
     bool differ;                       // two bending zones differ (no zone named)
     float differ_c;
+    uint8_t followup_min;              // tc_last only (0 in the run latch): minutes after THIS look at which to look again (WITNESS_TC_FOLLOWUP_LOOK_MIN), 0 = none; set when
+                                       // this look flagged a zone BEHIND / UPRIGHT_LB that no earlier look of the firing had (decision 69). WP9 / WP10 surface it as the look-again time
 } witness_tc_sum_t;
 
 // One tc_suspect entry of the run summary / look answer (plan sec 7.2: reason behind, ahead, behind_at_least, learned_behind, learned_ahead).

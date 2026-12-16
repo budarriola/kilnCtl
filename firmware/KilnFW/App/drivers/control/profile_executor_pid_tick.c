@@ -55,15 +55,25 @@ float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi)
     return zone_base_setpoint_c(z, zi) + z->trim_applied_c;
 }
 
-/* Slew rate of the trim, degC/hr: the peak segment's ramp rate (60 when that is 0), never faster than the zone's
- * approach-rate cap when one is set -- so no zone setpoint steps and the trim never adds to a ramp's climb. */
-static float zone_trim_slew_c_per_hr(float cap_c_per_hr)
+/* Decision 69 (TC-fault option 1, executor parts): zone zi is latched odd (flagged BEHIND / UPRIGHT_LB by witness_tc at a look of
+ * this firing, witness_record odd_mask). Only such a zone may grow its trim during the peak segment's ramp and it slews at
+ * WITNESS_TC_SLEW_MULT x the finish rate. Reads one byte of the record; no run, no latch (the record is zeroed at run start). */
+static bool zone_trim_odd(uint8_t zi)
+{
+    return zi < WITNESS_REC_ZONES && (s_exec.witness.odd_mask & (1u << zi)) != 0u;
+}
+
+/* Slew rate of the trim, degC/hr: the peak segment's ramp rate (60 when that is 0; twice that for an odd zone, decision 69),
+ * never faster than the zone's approach-rate cap when one is set -- so no zone setpoint steps. An odd zone's trim may also
+ * add to the peak ramp's climb (the only exception to "the trim never adds to a ramp's climb"). */
+static float zone_trim_slew_c_per_hr(float cap_c_per_hr, bool odd)
 {
     float rate = 60.0f;
     if (s_exec.profile.trim_seg < s_exec.profile.segment_count &&
         s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr > 0.0f) {
         rate = s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr;
     }
+    if (odd) rate *= WITNESS_TC_SLEW_MULT;
     if (cap_c_per_hr > 0.0f && cap_c_per_hr < rate) {
         rate = cap_c_per_hr;
     }
@@ -85,7 +95,8 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
         const float base_c = zone_base_setpoint_c(z, zi);
         const float base_delta_c = base_c - z->trim_prev_base_c;
         z->trim_prev_base_c = base_c;
-        if (z->trim_applied_c == 0.0f && !(in_trim_seg && s_exec.dwelling && zi < PROFILE_TRIM_ZONES &&
+        const bool odd = zone_trim_odd(zi);
+        if (z->trim_applied_c == 0.0f && !(in_trim_seg && (s_exec.dwelling || odd) && zi < PROFILE_TRIM_ZONES &&
                                            s_exec.profile.zone_trim_c[zi] != 0.0f)) {
             continue; /* nothing applied, nothing to apply: zero trims never touch anything */
         }
@@ -100,11 +111,11 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
             goal = (zi < PROFILE_TRIM_ZONES) ? s_exec.profile.zone_trim_c[zi] : 0.0f;
             if (!isfinite(goal)) goal = 0.0f;
         }
-        /* The trim may GROW only while dwelling in trim_seg, and for an approach-capped zone only once the cap has
+        /* The trim may GROW only while dwelling in trim_seg (an odd zone, decision 69: also while that segment ramps), and for an approach-capped zone only once the cap has
          * caught up (effective_target_c == the shared target), so the slew never stacks on the cap's own move.
          * Otherwise (ramping, a cleared dwell, cap still moving) it may only shrink towards 0 or the profile trim:
          * a cleared trim never rides a re-ramp. Opposite signs go to 0 first, never straight through to growth. */
-        const bool may_grow = in_trim_seg && s_exec.dwelling &&
+        const bool may_grow = in_trim_seg && (s_exec.dwelling || odd) &&
                               (cap_c_per_hr <= 0.0f || z->effective_target_c == s_exec.target_c);
         if (!may_grow) {
             if (goal * z->trim_applied_c < 0.0f) {
@@ -113,7 +124,7 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
                 continue; /* would not shrink: hold */
             }
         }
-        float step = zone_trim_slew_c_per_hr(cap_c_per_hr) * (dt_s / 3600.0f);
+        float step = zone_trim_slew_c_per_hr(cap_c_per_hr, odd) * (dt_s / 3600.0f);
         float delta = goal - z->trim_applied_c;
         if (delta > step) delta = step;
         else if (delta < -step) delta = -step;

@@ -6019,6 +6019,56 @@ static void test_wp6a_trim_slews_never_steps(void)
     g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
 }
 
+static void test_d69_odd_zone_ramp_slew(void)
+{
+    TEST_SECTION("decision 69: a zone latched odd (witness_tc BEHIND / lower bound) grows its trim while the peak segment ramps; an unflagged zone does not");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.profile.zone_trim_c[0] = 10.0f;
+    s_exec.dwelling = false;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.odd_mask = 0x02u; /* zone 1 only */
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c > 0.0f, "odd zone: the trim grows in the peak ramp");
+    TEST_CHECK(s_exec.zones[0].trim_applied_c == 0.0f, "an unflagged zone with a trim still waits for the hold");
+    for (int i = 0; i < 600; i++) zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 10.0f && s_exec.zones[0].trim_applied_c == 0.0f, "odd zone reaches its trim in the ramp, unflagged stays 0");
+    /* only inside trim_seg: before the peak segment nothing grows */
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.profile.trim_seg = 1;
+    s_exec.segment_index = 0;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.odd_mask = 0x02u;
+    for (int i = 0; i < 100; i++) zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "an odd zone's trim never grows before the trim segment");
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
+static void test_d69_odd_zone_double_slew(void)
+{
+    TEST_SECTION("decision 69: an odd zone slews at twice the finish rate (hold and ramp), the approach cap still limits it, an unflagged zone keeps 1x");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.profile.zone_trim_c[0] = 10.0f;
+    s_exec.dwelling = true;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.odd_mask = 0x02u;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].trim_applied_c, 2.0f * 120.0f / 60.0f, 1e-4, "odd zone: 240 C/hr -> 4 C in a minute");
+    TEST_CHECK_NEAR(s_exec.zones[0].trim_applied_c, 120.0f / 60.0f, 1e-4, "unflagged zone: 120 C/hr -> 2 C in a minute");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.dwelling = true;
+    s_exec.witness.odd_mask = 0x02u;
+    g_stub_approach_rate_cap_c_per_hr[1] = 30.0f;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].trim_applied_c, 0.5f, 1e-5, "the approach-rate cap still limits an odd zone");
+    g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
+    wp6a_setup_trim_run(0.0f, 10.0f); /* ramp 0: 60 C/hr, doubled to 120 */
+    s_exec.dwelling = true;
+    s_exec.witness.odd_mask = 0x02u;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].trim_applied_c, 2.0f, 1e-5, "ramp 0: 60 C/hr doubled");
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
 static void test_wp6a_trim_slews_back_after_leaving_segment(void)
 {
     TEST_SECTION("WP6a: after leaving trim_seg the applied trim slews back to 0; a capped zone adds the trim to its "
@@ -15656,6 +15706,8 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_zero_trims_leave_setpoint_untouched();
     test_wp6a_trim_still_during_peak_ramp();
     test_wp6a_trim_slews_never_steps();
+    test_d69_odd_zone_ramp_slew();
+    test_d69_odd_zone_double_slew();
     test_wp6a_trim_slews_back_after_leaving_segment();
     test_wp6a_ff_neighbour_compared_with_its_own_setpoint();
     test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint();

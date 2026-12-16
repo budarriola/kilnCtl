@@ -1077,6 +1077,42 @@ static void test_wp7c_summary_and_items(void)
     TEST_CHECK(!d.r.tc_seen && !d.r.tc_run.differ && d.r.odd_mask == 0u, "wp7c: a new run starts clean");
 }
 
+// Decision 69 (TC-fault option 1): a look that flags a zone / direction no earlier look of the firing flagged asks for a follow-up look
+static void test_wp7c_followup_look(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 0.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69: a look that flags nothing asks for no follow-up");
+    x.f[2] = wi_bent(12.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN, "d69: the first BEHIND flag of a zone asks for a look in 10 min");
+    TEST_CHECK(x.r.tc_run.followup_min == 0u, "d69: the run latch carries no follow-up time");
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69: the same zone flagged the same way again asks for nothing more");
+    x.f[2] = wi_bent(0.0);
+    x.f[0] = wi_bent(-14.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u && (x.r.tc_last.reason[0] & WITNESS_TC_REASON_AHEAD), "d69: an AHEAD flag asks for no follow-up");
+    x.f[0] = wi_bent(0.0);
+    x.f[1] = wi_bent(12.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN, "d69: a second zone flagged BEHIND asks again");
+    // a learned reason alone is not a flag
+    tcx_t u;
+    tcx_init(&u, 0.0, 0.0, 0.0);
+    u.n_z[2] = 3;
+    u.l_z[2] = 40.0;
+    tcx_eval(&u);
+    TEST_CHECK(tcx_commit(&u) && u.r.tc_last.followup_min == 0u && (u.r.tc_last.reason[2] & WITNESS_TC_REASON_LEARNED_BEHIND), "d69: a learned-only flag asks for no follow-up");
+    // zones_differ names nobody: nothing to follow up
+    tcx_t d;
+    tcx_init(&d, 0.0, 12.0, 0.0);
+    d.p[2] = NULL;
+    tcx_eval(&d);
+    TEST_CHECK(tcx_commit(&d) && d.r.tc_last.followup_min == 0u, "d69: zones_differ asks for no follow-up");
+}
+
 // MED-1: the commit trusts nothing the caller computed: a fresh token, the record recomputes the rest
 static void test_wp7c_commit_freshness(void)
 {
@@ -1247,4 +1283,5 @@ void run_test_witness_record(void)
     test_wp7c_resetup_clears_latch();
     test_wp7c_items_per_direction();
     test_wp9_set_lz0();
+    test_wp7c_followup_look();
 }

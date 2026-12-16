@@ -442,6 +442,15 @@ bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_in
         if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
         if ((behind & (1u << z)) != 0u) r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
     }
+    // decision 69: a BEHIND / lower-bound flag (the under-fire side the trims act on) of a zone that no earlier look of the firing carried asks for a follow-up
+    // look. An AHEAD flag does not: the follow-up of a low-reading zone's mirror cells only raised its neighbours (measured, plan decision 69).
+    {
+        const uint8_t own = (uint8_t)(WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB);
+        bool fresh = false;
+        for (int z = 0; z < WITNESS_REC_ZONES; z++)
+            if ((cur.reason[z] & own & (uint8_t)~r->tc_run.reason[z]) != 0u) fresh = true;
+        cur.followup_min = fresh ? (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN : 0u;
+    }
     tc_eval_learned(n_z, l_z, &o);
     for (int z = 0; z < WITNESS_REC_ZONES; z++) {
         cur.reason[z] = (uint8_t)(cur.reason[z] | o.reason[z]);

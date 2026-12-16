@@ -16,6 +16,11 @@ extern "C" {
 #define WITNESS_TC_MAX_ZONES 8
 // Excess over the zones' median (C) that flags a zone. Measured on the sim_witness grids (plan sec 7.2).
 #define WITNESS_TC_SUSPECT_TH_C 10.0
+// Decision 69 (option 1, executor parts): a zone latched as odd (BEHIND / UPRIGHT_LB, witness_record odd_mask) trims at this multiple of the
+// finish rate (the peak segment's ramp rate, 60 C/h when 0) and may also grow its trim during the peak segment's ramp, not only in the hold.
+#define WITNESS_TC_SLEW_MULT 2.0f
+// A look that flags a zone BEHIND / UPRIGHT_LB that no earlier look of the firing flagged asks for another look this many minutes later.
+#define WITNESS_TC_FOLLOWUP_LOOK_MIN 10
 // Learned-offset flag needs at least this many firings of the flagged zone.
 #define WITNESS_TC_MIN_N 2
 

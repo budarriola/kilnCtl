@@ -24,7 +24,7 @@
 // FAIL the run, so the list cannot go stale.
 //
 // Diagnostic environment switches (all OFF by default, never part of a criterion): WP3_VERBOSE (per-case dumps), WP3_FAILS (failing
-// grid cells), WP3_D4LOG (first D4 violations), WP3_TRACE (stepper trace), WP3_KP/KI/KD (PID gains), WP3_ORACLE (fixed-hold sweep), WP3_NO_TCMIN2 (decision 68 base: no witness_tc-flag trims).
+// grid cells), WP3_D4LOG (first D4 violations), WP3_TRACE (stepper trace), WP3_KP/KI/KD (PID gains), WP3_ORACLE (fixed-hold sweep), WP3_NO_TCMIN2 (decision 68 base: no witness_tc-flag trims), WP3_NO_TCEXEC (decision 69 base: no flagged-zone ramp slew / 2x slew / follow-up look), WP3_TCEXEC_OFF=ramp,2x,fu (ablate one part).
 // The WP7 duties the harness stands in for (plan sec 10 WP7 row): has_dt_cap/dt_cap copied from every non-look-again observation
 // (decision 52), has_learned on zones with a learned firing (56), one learned-offset-only apply per firing before any look (56),
 // recorded intervals and the learning list restarted on replaced_prev (55), scheduled_dwell_min = the profile's scheduled hold (49).
@@ -391,6 +391,7 @@ typedef struct {
     bool over_ceiling;
     obs_log_t log[8];
     int nlog;
+    int nfollow; // decision 69: follow-up looks scheduled
     double dt_true_end[NZ];    // offset of the firing cone, estimator vs truth (cone node), at the end
     double nb_rise[NZ];        // mean reading above the peak target over the last 10 min of the hold
     double peak_c, hold_t_s;
@@ -870,7 +871,19 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
     }
     w.headroom0 = WITNESS_FIRING_ADD_MAX_MIN - (c->hold_min > r->dwell_origin ? c->hold_min - r->dwell_origin : 0);
     if (w.headroom0 < 0) w.headroom0 = 0;
-    bool fired[7] = {false}; // 0..5 the case's events; 6 the internal learned-offset-only look (decision 56, no observation)
+    bool fired[8] = {false}; // 0..5 the case's events; 6 the internal learned-offset-only look (decision 56, no observation); 7 the decision 69 follow-up look
+    // Decision 69 (TC-fault option 1, executor parts; WP3_NO_TCEXEC=1 gives the base): (1) an odd zone (the BEHIND / UPRIGHT_LB latch) may also grow its trim while the
+    // peak segment ramps, (2) it trims at WITNESS_TC_SLEW_MULT x the finish rate, (3) a look that flags a zone / direction no earlier look of the firing flagged asks for a
+    // follow-up look of the same zones WITNESS_TC_FOLLOWUP_LOOK_MIN minutes later (production: witness_tc_sum_t.followup_min, the caller adds the clock time).
+    const bool tcexec = !getenv("WP3_NO_TCEXEC");
+    const char *te_off = getenv("WP3_TCEXEC_OFF"); // ablation: any of "ramp", "2x", "fu" (comma list) switches that part off
+    const bool te_ramp = tcexec && !(te_off && strstr(te_off, "ramp"));
+    const double te_mult = (tcexec && !(te_off && strstr(te_off, "2x"))) ? (double)WITNESS_TC_SLEW_MULT : 1.0;
+    const bool te_fu = tcexec && !(te_off && strstr(te_off, "fu"));
+    unsigned tc_seen_reason[NZ] = {0}; // production: witness_record tc_run.reason (the control reasons of the committed looks)
+    ev_t fu_ev = {EV_RAMP, 0.0, 0u, 0, false};
+    double fu_due_s = 0.0;
+    fired[7] = true; // nothing pending
     obs_log_t pre_lg;        // scratch log of that internal apply (kept out of r->log so case indices stay on the user's looks)
     const ev_t pre_ev = {EV_RAMP, 0.0, 0u, 0, false};
     bool any_learned = false;
@@ -892,18 +905,21 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
     bool done = false;
     long err_n = 0;
     double err_ss[NZ] = {0}, e_lo[NZ] = {0}, e_hi[NZ] = {0};
+    double trim_mx[NZ] = {0}; // WP3_TRIMDUMP: highest applied trim per zone (decision 69: no zone but an odd one may end up with a higher own setpoint than the base)
+    bool odd_ever[NZ] = {false};
 
     for (; t < max_s && !done; t += DT_S) {
         // ---- readings (what the executor sees) ----
         for (int z = 0; z < NZ; z++) reading[z] = sim_kiln_reading_c(&ps, &cfg, z) + c->tc_off[z];
         // ---- observations ----
-        for (int e = 0; e <= 6; e++) {
-            if (e >= c->nev && e != 6) continue;
+        for (int e = 0; e <= 7; e++) {
+            if (e < 6 && e >= c->nev) continue;
             if (fired[e]) continue;
             const bool pre = e == 6;
-            const ev_t *ev = pre ? &pre_ev : &c->ev[e];
+            const ev_t *ev = pre ? &pre_ev : (e == 7 ? &fu_ev : &c->ev[e]);
             bool trig = false;
             if (pre) trig = any_learned && !w.pre_done && !w.hot_start && !dwelling && seg == PEAK_SEG; // once the peak segment starts, before any look
+            else if (e == 7) trig = t >= fu_due_s && seg == PEAK_SEG; // the follow-up: any time at the peak segment once due
             else if (ev->kind == EV_RAMP) trig = !dwelling && seg == PEAK_SEG && sp >= peak - rate * ev->val / 60.0;
             else trig = dwelling && dwell_min > 0 && elapsed_s >= ev->val * dwell_min * 60.0;
             if (!trig) continue;
@@ -1325,6 +1341,20 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                     }
                 }
             }
+            if (!pre && te_fu) { // decision 69 (3): the record's commit_look sets followup_min for a zone / direction no earlier look flagged
+                const unsigned own = WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB; // not AHEAD: its follow-up only raised the neighbours of a low reader (measured)
+                bool fresh = false;
+                for (int z = 0; z < NZ; z++) {
+                    if (tcpre.reason[z] & own & ~tc_seen_reason[z]) fresh = true;
+                    tc_seen_reason[z] |= tcpre.reason[z];
+                }
+                if (fresh) {
+                    fu_ev.mask = req;
+                    fu_due_s = t + 60.0 * WITNESS_TC_FOLLOWUP_LOOK_MIN;
+                    fired[7] = false;
+                    r->nfollow++;
+                }
+            }
             if (!pre) first_obs_done = true;
         }
 
@@ -1349,6 +1379,13 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
             if (reading[z] < seg_target[seg] + fmin(0.0, trim_app[z]) - 25.0) arrived = false;
         }
         if (!dwelling) {
+            if (te_ramp && seg == PEAK_SEG && trim_seg == PEAK_SEG) // decision 69 (1): an odd zone's trim also slews while the peak segment ramps or waits to arrive (production in_trim_seg && !dwelling)
+                for (int z = 0; z < NZ; z++) {
+                    if (!w.tc_odd[z]) continue;
+                    const double step = slew * te_mult * DT_S / 3600.0;
+                    const double d = trim_prof[z] - trim_app[z];
+                    trim_app[z] += d > step ? step : (d < -step ? -step : d);
+                }
             if (sp < seg_target[seg]) {
                 if (lock_ok) {
                     sp += seg_rate[seg] * DT_S / 3600.0;
@@ -1370,7 +1407,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         } else {
             elapsed_s += DT_S;
             for (int z = 0; z < NZ; z++) {
-                const double step = slew * DT_S / 3600.0;
+                const double step = slew * (w.tc_odd[z] ? te_mult : 1.0) * DT_S / 3600.0;
                 const double d = trim_prof[z] - trim_app[z];
                 trim_app[z] += d > step ? step : (d < -step ? -step : d);
             }
@@ -1393,6 +1430,8 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
             }
         }
         for (int z = 0; z < NZ; z++) {
+            if (trim_app[z] > trim_mx[z]) trim_mx[z] = trim_app[z];
+            if (w.tc_odd[z]) odd_ever[z] = true;
             const float setp = (float)(sp + trim_app[z]);
             const float ffh = ff_duty(cent, z, (double)setp);
             float ffc = 0.0f; // climb feedforward: heat the thermal mass at the ramp rate
@@ -1456,6 +1495,14 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
     }
     r->dwell_final = dwell_min;
     for (int z = 0; z < NZ; z++) r->nint_end[z] = nint[z];
+    if (getenv("WP3_TRIMDUMP")) { // developer dump (one line per firing, run order is deterministic): base vs new comparison of the own setpoints
+        FILE *fd = fopen(getenv("WP3_TRIMDUMP"), "a");
+        if (fd) {
+            fprintf(fd, "%.2f %.2f %.2f %d%d%d %d %.0f %.0f %.0f %d\n", trim_mx[0], trim_mx[1], trim_mx[2], odd_ever[0], odd_ever[1], odd_ever[2], dwell_min,
+                    (double)c->tc_off[0], (double)c->tc_off[1], (double)c->tc_off[2], r->nfollow);
+            fclose(fd);
+        }
+    }
     if (done) tc_tally(c, w.placed, tc_beh, tc_ahd, tc_cmp);
     r->added_min = dwell_min - c->hold_min;
     r->t_end_s = t;
