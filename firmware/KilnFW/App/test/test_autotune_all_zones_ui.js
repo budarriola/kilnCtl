@@ -64,4 +64,18 @@ assert(rec([hz, hz], 2) === true, 'wizard recommends all-zones on 2 heater zones
 assert(rec([hz], 1) === false, 'wizard does not on 1 zone');
 assert(rec([hz, { thermo_mask: 2, relay_mask: 2, zone_type: 1 }], 2) === false, 'on/off zone does not count');
 assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wizard step 10 shows the recommendation');
+// E3p: the per-zone result table. K and k' are deltas (C per duty -> F per duty x 9/5), Kp is a gain per degree (x 5/9 in F), Ti and tau stay seconds.
+{
+  const st2 = Object.assign({}, st, { az_tuned_zones: [0, 2], az_result: [
+    { zone: 0, kind: 'full', flag_names: ['thin_margin'], k: 100, kprime: 0.01, tau_s: 10000, l_s: 90, kp: 0.009, ti_s: 1500, pid_range_c: 50 },
+    { zone: 2, kind: 'refused', flag_names: ['refused_reach_stop'], k: null, kprime: null, tau_s: null, l_s: null, kp: null, ti_s: null, pid_range_c: null }] });
+  const q = az.parse(st2);
+  assert(q.results[0].kp === 0.009 && q.results[2].kind === 'refused' && q.results[2].kp === null, 'results parse zone-indexed, null stays null');
+  const hf = az.html(q, esc);
+  assert(/from the relay/.test(hf) && />180<\/td>/.test(hf) && />0\.018<\/td>/.test(hf) && />0\.005<\/td>/.test(hf) && />90<\/td>/.test(hf), "F: K 100 C/duty -> 180, k' 0.01 -> 0.018, Kp 0.009 per C -> 0.005 per F, PID range 50 -> 90, seconds unchanged");
+  assert(/none \(refused\)/.test(hf) && /refused_reach_stop/.test(hf) && /thin_margin/.test(hf), 'a refused zone says no gains and shows its reason; flags listed');
+  const qc = az.parse(Object.assign({}, st2, { temp_unit: 'C' }));
+  assert(/>100<\/td>/.test(az.html(qc, esc)) && />0\.009<\/td>/.test(az.html(qc, esc)), 'C: values unchanged');
+  assert(az.html(az.parse(st), esc).indexOf('Gains') < 0, 'no result block without az_result');
+}
 process.exit(failed ? 1 : 0);

@@ -3826,6 +3826,7 @@ var AZ_NOTE_TEXT = {
 function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
 function azD2U(d, unit) { d = azNum(d); if (d === null) return null; return unit === 'f' ? d * 9 / 5 : d; }
+function azPerD2U(v, unit) { v = azNum(v); if (v === null) return null; return unit === 'f' ? v * 5 / 9 : v; } /* a gain per degree: per C -> per F */
 function azUnitLabel(unit) { return unit === 'f' ? '°F' : '°C'; }
 function azTempText(c, unit) { var d = azC2U(c, unit); return d === null ? 'n/a' : d.toFixed(0) + ' ' + azUnitLabel(unit); }
 function azParseStatus(s) {
@@ -3835,7 +3836,14 @@ function azParseStatus(s) {
   var rows = tz.map(function (z, k) {
     return { zone: Number(z), k: azNum((s.az_k_i || [])[k]), w: azNum((s.az_w_i || [])[k]), kp: azNum((s.az_kprime_dwell || [])[k]) };
   });
+  var res = {};
+  (Array.isArray(s.az_result) ? s.az_result : []).forEach(function (r) {
+    if (!r || azNum(r.zone) === null) return;
+    res[Number(r.zone)] = { kind: String(r.kind || 'none'), flagNames: Array.isArray(r.flag_names) ? r.flag_names.map(String) : [],
+      k: azNum(r.k), kprime: azNum(r.kprime), tau: azNum(r.tau_s), l: azNum(r.l_s), kp: azNum(r.kp), ti: azNum(r.ti_s), range: azNum(r.pid_range_c) };
+  });
   return {
+    results: res,
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
     flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s),
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
@@ -3886,7 +3894,20 @@ function azResultsHtml(p, esc) {
     function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
     h += '<tr><td>' + (r.zone + 1) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(r.w) + '</td><td>' + f(azD2U(r.kp, p.unit)) + '</td></tr>';
   });
-  return h + '</table>';
+  h += '</table>';
+  var zs = Object.keys(p.results || {}).filter(function (z) { return p.results[z].kind !== 'none'; });
+  if (zs.length) {
+    h += '<table><tr><th>Zone</th><th>Gains</th><th>K (' + u + '/duty)</th><th>K\' (' + u + '/s per duty)</th><th>tau (s)</th><th>L (s)</th><th>Kp (duty per ' + u + ')</th><th>Ti (s)</th><th>PID range (' + u + ')</th><th>Flags</th></tr>';
+    zs.forEach(function (z) {
+      var r = p.results[z];
+      function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
+      var kind = { full: 'from the relay', skipped: 'SIMC, no relay (flagged)', quick: 'Quick result (flagged)', refused: 'none (refused)' }[r.kind] || r.kind;
+      h += '<tr><td>' + (Number(z) + 1) + '</td><td>' + esc(kind) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(azD2U(r.kprime, p.unit)) + '</td><td>' + f(r.tau) + '</td><td>' + f(r.l) +
+        '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
+    });
+    h += '</table>';
+  }
+  return h;
 }
 // AZ_PURE_END
 var azLastS = null, azBusy = false, azAccepted = false, azShown = false;
