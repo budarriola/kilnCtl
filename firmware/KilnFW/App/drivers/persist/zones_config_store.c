@@ -808,7 +808,9 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
         zones_config_push_all_relay_types();
         uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
         zones_witness_meanings(&s_zones.cfg, wm);
+        (void)witness_offsets_store_start(); /* the one file read, on the boot/init task */
         (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
+        (void)witness_offsets_flush();
     }
 
     /* Single-migration-step hazard fix (2026-09-16, coordinator finding):
@@ -881,6 +883,7 @@ static void zones_autosave_job(void *arg)
      * concurrent zones write -- the PC control bridge's SET_ZONE_PID, which
      * reaches this very function from bx_flash_worker -- does not, and is
      * still saved into the genuinely active slot rather than dropped. */
+    (void)witness_offsets_flush(); /* WP8: persist a learned-offset clear on the flash worker, not the caller */
     char reason[96];
     reason[0] = '\0';
     if (!kiln_cfg_store_autosave_from_live_for_dispatcher(arg, reason, sizeof(reason))) {
@@ -985,12 +988,9 @@ esp_err_t nvs_save(void)
         zcfg_save_unlock();
         /* WP8: a zone whose TC assignment/type/calibration/lag changed loses its learned cone offset. Outside
          * the zones save lock; its own write failure is logged inside the store and never fails this save. */
-        /* Through a volatile function pointer, like zones_autosave_job below: the store's lazy file load and
-         * clear-write chain (cfg_fs_read ~640 B) must not count on every nvs_save caller's static stack depth
-         * (check_executor_task_stack_budget). At run time it only does work when a zone's meaning changed
-         * (zone writes are refused while running) and the store was already started by the boot load. */
-        esp_err_t (*volatile witness_hook)(const uint32_t *, size_t) = witness_offsets_zones_changed;
-        (void)witness_hook(wm, WITNESS_OFFSETS_MAX_ZONES);
+        /* RAM only (no file I/O, no lock): compares the stamps and marks the zones dirty. The persist is
+         * witness_offsets_flush() in zones_autosave_job(), dispatched onto the flash worker below. */
+        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
     } else {
         zcfg_save_unlock();
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: %s -- NVS is no longer written, the change "

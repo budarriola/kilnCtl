@@ -9380,6 +9380,7 @@ static void test_witness_offsets_round_trip_and_absent_preserves(void)
         TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 stays unlearned");
         TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "zone 2 restored exactly");
         witness_offsets_reset_for_test(); // read the file back: the restore was persisted
+        (void)witness_offsets_store_start();
         TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "the restore reached the file");
         free(saved);
     }

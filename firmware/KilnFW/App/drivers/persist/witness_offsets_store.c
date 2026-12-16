@@ -23,6 +23,7 @@ _Static_assert(sizeof(witness_offsets_blob_t) <= PREF_CFG_FS_MAX_ITEM, "witness 
 /* RAM truth. Zero-initialised statics only (the .dram0.data budget is tight). `s_mux` protects the table and
  * the stamps for short copies; `s_save` serialises persist (rev read .. commit .. rev publish). */
 static bool s_started;
+static bool s_dirty; /* RAM table differs from the file: a clear/adoption not yet persisted */
 static bool s_file_bad; /* an unusable file exists: never overwrite it (may be a newer build's) */
 static witness_offsets_zone_t s_zone[WITNESS_OFFSETS_MAX_ZONES];
 static uint32_t s_cur_meaning[WITNESS_OFFSETS_MAX_ZONES]; /* 0 = no stamp reported yet */
@@ -122,12 +123,14 @@ static esp_err_t persist_locked(void)
     esp_err_t err = pref_cfg_fs_commit(WITNESS_OFFSETS_FILE_PATH, &blob, sizeof(blob), new_rev, "witness offsets");
     if (err == ESP_OK) {
         s_rev = new_rev;
+        s_dirty = false;
     } else {
         ESP_LOGE(TAG, "learned offsets NOT saved: %s -- RAM value kept for this firing", esp_err_to_name(err));
     }
     return err;
 }
 
+/* Caller holds s_save, or is the single boot task. The ONLY place the file is read. */
 static esp_err_t load_locked(void)
 {
     if (s_started) {
@@ -165,29 +168,48 @@ static esp_err_t load_locked(void)
     return err;
 }
 
-static void ensure_started(void)
+/* RAM only: no file I/O, no save lock (s_mux only). Compares the recorded stamps with the table: a learned zone
+ * whose stamp differs is cleared in RAM and the table marked dirty (persisted by witness_offsets_flush()); a zone
+ * stamped 0 (set/import before the first stamp was known) adopts the live stamp. */
+static void reconcile_ram(size_t count)
 {
-    lock_init_once();
-    if (s_started) {
-        return;
+    uint32_t cleared = 0;
+    portENTER_CRITICAL(&s_mux);
+    for (size_t z = 0; z < count; z++) {
+        if (s_cur_meaning[z] != 0u && s_zone[z].n > 0 && s_zone[z].meaning != s_cur_meaning[z]) {
+            if (s_zone[z].meaning == 0u) {
+                s_zone[z].meaning = s_cur_meaning[z];
+            } else {
+                memset(&s_zone[z], 0, sizeof(s_zone[z]));
+                cleared |= 1u << z;
+            }
+            s_dirty = true;
+        }
     }
-    cfg_save_lock_take(&s_save);
-    (void)load_locked();
-    cfg_save_lock_give(&s_save);
+    portEXIT_CRITICAL(&s_mux);
+    for (size_t z = 0; z < count; z++) {
+        if (cleared & (1u << z)) {
+            ESP_LOGW(TAG, "z%u cal: learned offset cleared (thermocouple, type, calibration or lag changed)",
+                     (unsigned)(z + 1));
+        }
+    }
 }
 
 esp_err_t witness_offsets_store_start(void)
 {
-    ensure_started();
-    return ESP_OK;
+    lock_init_once();
+    cfg_save_lock_take(&s_save);
+    esp_err_t err = load_locked();
+    reconcile_ram(WITNESS_OFFSETS_MAX_ZONES); /* stamps reported before the load */
+    cfg_save_lock_give(&s_save);
+    return err;
 }
 
 bool witness_offsets_get(uint8_t zone, float *l, int *n)
 {
-    if (zone >= WITNESS_OFFSETS_MAX_ZONES) {
+    if (zone >= WITNESS_OFFSETS_MAX_ZONES || !s_started) { /* never loads: callable from the executor */
         return false;
     }
-    ensure_started();
     witness_offsets_zone_t z;
     uint32_t cur;
     portENTER_CRITICAL(&s_mux);
@@ -221,9 +243,10 @@ esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
     changed = memcmp(&nz, &s_zone[zone], sizeof(nz)) != 0;
     if (changed) {
         s_zone[zone] = nz;
+        s_dirty = true;
     }
     portEXIT_CRITICAL(&s_mux);
-    if (changed) {
+    if (s_dirty) {
         err = persist_locked();
     }
     cfg_save_lock_give(&s_save);
@@ -238,54 +261,36 @@ esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count)
     if (count > WITNESS_OFFSETS_MAX_ZONES) {
         count = WITNESS_OFFSETS_MAX_ZONES;
     }
-    ensure_started();
-    /* Cheap pre-check, no lock: record the stamps and see whether any learned zone differs. */
-    uint32_t stale_mask = 0;
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
         s_cur_meaning[z] = meaning[z];
-        if (s_zone[z].n > 0 && (s_zone[z].meaning != meaning[z])) {
-            stale_mask |= 1u << z; /* includes meaning 0: set/import before any stamp existed, adopted below */
-        }
     }
     portEXIT_CRITICAL(&s_mux);
-    if (stale_mask == 0) {
+    if (s_started) {
+        reconcile_ram(count);
+    }
+    return ESP_OK;
+}
+
+esp_err_t witness_offsets_flush(void)
+{
+    if (!s_dirty) {
         return ESP_OK;
     }
+    lock_init_once();
     cfg_save_lock_take(&s_save);
-    uint32_t cleared = 0;
-    bool adopted = false;
-    portENTER_CRITICAL(&s_mux);
-    for (size_t z = 0; z < count; z++) {
-        if (s_zone[z].n > 0 && s_zone[z].meaning != meaning[z]) {
-            if (s_zone[z].meaning == 0u) {
-                /* Stamped before the first hook (stamp unknown): adopt the live meaning, do not clear. */
-                s_zone[z].meaning = meaning[z];
-                adopted = true;
-            } else {
-                memset(&s_zone[z], 0, sizeof(s_zone[z]));
-                cleared |= 1u << z;
-            }
-        }
-    }
-    portEXIT_CRITICAL(&s_mux);
-    esp_err_t err = ESP_OK;
-    if (cleared != 0 || adopted) {
-        for (size_t z = 0; z < count; z++) {
-            if (cleared & (1u << z)) {
-                ESP_LOGW(TAG, "z%u cal: learned offset cleared (thermocouple, type, calibration or lag changed)",
-                         (unsigned)(z + 1));
-            }
-        }
-        err = persist_locked();
-    }
+    esp_err_t err = s_dirty ? persist_locked() : ESP_OK;
     cfg_save_lock_give(&s_save);
     return err;
 }
 
+bool witness_offsets_dirty(void)
+{
+    return s_dirty;
+}
+
 size_t witness_offsets_snapshot(float l_out[WITNESS_OFFSETS_MAX_ZONES], int n_out[WITNESS_OFFSETS_MAX_ZONES])
 {
-    ensure_started();
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
         l_out[z] = s_zone[z].n > 0 ? s_zone[z].l : 0.0f;
@@ -314,11 +319,13 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
                                       .reserved = 0u };
         if (memcmp(&nz, &s_zone[z], sizeof(nz)) != 0) {
             s_zone[z] = nz;
+            s_dirty = true;
             changed = true;
         }
     }
     portEXIT_CRITICAL(&s_mux);
-    esp_err_t err = changed ? persist_locked() : ESP_OK;
+    (void)changed;
+    esp_err_t err = s_dirty ? persist_locked() : ESP_OK;
     cfg_save_lock_give(&s_save);
     return err;
 }
@@ -326,6 +333,7 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
 void witness_offsets_reset_for_test(void)
 {
     s_started = false;
+    s_dirty = false;
     s_lock_ready = false;
     s_file_bad = false;
     s_rev = 0;

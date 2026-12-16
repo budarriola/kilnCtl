@@ -152,8 +152,10 @@ static void test_round_trip_and_one_write_per_change(void)
     TEST_CHECK(witness_offsets_set(1, 0.0f, 1) == ESP_OK && s_writes == 3, "a learned zero offset is stored (n 1)");
     TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 0.0f && n == 1, "a learned zero is has_learned");
 
-    witness_offsets_reset_for_test(); /* forget RAM: the next call reloads the file */
-    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && s_writes == 3,
+    witness_offsets_reset_for_test(); /* reboot: forget RAM */
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "before start nothing is served (get never loads)");
+    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && witness_offsets_store_start() == ESP_OK &&
+                   witness_offsets_flush() == ESP_OK && s_writes == 3,
                "same stamps after a reboot clear nothing and write nothing");
     TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.5f && n == 2, "zone 0 survives the reload");
     TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -7.25f && n == 5, "zone 2 survives the reload");
@@ -182,7 +184,7 @@ static void test_write_failure_keeps_ram(void)
     TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 9.0f && n == 1, "the RAM value serves this firing");
     pref_cfg_fs_set_write_fn(two_counting_write);
     witness_offsets_reset_for_test();
-    TEST_CHECK(!witness_offsets_get(1, &l, &n), "nothing reached the file");
+    TEST_CHECK(witness_offsets_store_start() == ESP_OK && !witness_offsets_get(1, &l, &n), "nothing reached the file");
     two_unmount();
 }
 
@@ -194,6 +196,7 @@ static void test_bad_file_left_alone(void)
     TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: junk file");
     float l = 0;
     int n = 0;
+    TEST_CHECK(witness_offsets_store_start() != ESP_OK, "start reports the unusable file");
     TEST_CHECK(!witness_offsets_get(0, &l, &n), "a bad file means no offsets");
     TEST_CHECK(witness_offsets_set(0, 2.0f, 1) == ESP_ERR_INVALID_STATE, "the save refuses to overwrite it");
     TEST_CHECK(s_writes == 0, "no write was attempted");
@@ -207,36 +210,66 @@ static void test_bad_file_left_alone(void)
 
 static void test_invalidation_by_meaning(void)
 {
-    TEST_SECTION("witness offsets: a changed meaning stamp clears that zone only, and persists");
+    TEST_SECTION("witness offsets: a changed meaning stamp clears that zone only; the hook is RAM-only, the flush persists");
     two_mount_fresh();
     TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK, "stamps recorded");
     TEST_CHECK(witness_offsets_set(0, 4.0f, 2) == ESP_OK && witness_offsets_set(1, -6.0f, 3) == ESP_OK &&
                    witness_offsets_set(2, 8.0f, 1) == ESP_OK,
                "three zones learned");
     int w = s_writes;
-    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && s_writes == w,
-               "an unchanged zones save writes nothing");
+    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && !witness_offsets_dirty() &&
+                   witness_offsets_flush() == ESP_OK && s_writes == w,
+               "an unchanged zones save marks nothing and writes nothing");
     uint32_t changed[3] = { kMeaning[0], kMeaning[1] + 1u, kMeaning[2] };
     TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK, "zone 1 calibration changed");
-    TEST_CHECK(s_writes == w + 1, "the clear is one write");
+    TEST_CHECK(s_writes == w, "the hook itself wrote nothing (no file I/O in the hook)");
+    TEST_CHECK(witness_offsets_dirty(), "the clear is marked dirty");
     float l = 0;
     int n = 0;
-    TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 lost its learned offset");
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 already lost its offset in RAM");
     TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.0f && n == 2, "zone 0 keeps its offset");
     TEST_CHECK(witness_offsets_get(2, &l, &n) && l == 8.0f && n == 1, "zone 2 keeps its offset");
+    witness_offsets_reset_for_test(); /* a reboot BEFORE the deferred persist: the file still holds zone 1 */
+    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && witness_offsets_store_start() == ESP_OK,
+               "reboot before the flush: start reconciles the stamps");
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "the stale file entry is never served");
+    TEST_CHECK(witness_offsets_dirty(), "and the clear is pending again");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty() && s_writes == w + 1,
+               "the deferred persist happens: one write");
     witness_offsets_reset_for_test();
-    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK, "reboot with the new stamps");
-    TEST_CHECK(!witness_offsets_get(1, &l, &n), "the clear survived the reboot");
+    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && witness_offsets_store_start() == ESP_OK,
+               "reboot after the deferred persist");
+    TEST_CHECK(!witness_offsets_get(1, &l, &n) && !witness_offsets_dirty(), "the clear survived the reboot");
     TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.0f, "zone 0 still there after the reboot");
-    /* A learned value is stamped with the meaning in force when it was set. */
     TEST_CHECK(witness_offsets_set(1, 2.0f, 1) == ESP_OK, "relearn zone 1 under the new stamp");
     TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && witness_offsets_get(1, &l, &n) && l == 2.0f,
                "the relearned value matches the current stamp and stays");
-    /* A calibration change made while the clear could not be written still never serves the old value. */
+    /* A failed deferred write leaves it dirty and never serves the old value. */
     pref_cfg_fs_set_write_fn(two_failing_write);
     uint32_t again[3] = { kMeaning[0] + 5u, changed[1], changed[2] };
-    TEST_CHECK(witness_offsets_zones_changed(again, 3) != ESP_OK, "the failed clear write is reported");
-    TEST_CHECK(!witness_offsets_get(0, &l, &n), "the stale offset is not served even though the write failed");
+    TEST_CHECK(witness_offsets_zones_changed(again, 3) == ESP_OK, "the hook itself cannot fail on I/O");
+    TEST_CHECK(witness_offsets_flush() != ESP_OK && witness_offsets_dirty(), "a failed flush is reported and stays dirty");
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "the stale offset is not served");
+    pref_cfg_fs_set_write_fn(two_counting_write);
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "the next flush retries and succeeds");
+    two_unmount();
+}
+
+static void test_hook_never_loads(void)
+{
+    TEST_SECTION("witness offsets: the hook before start only records stamps (no file read), start reconciles");
+    two_mount_fresh();
+    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && witness_offsets_set(0, 5.0f, 1) == ESP_OK,
+               "setup: a learned zone on file");
+    witness_offsets_reset_for_test();
+    uint32_t changed[3] = { kMeaning[0] + 1u, kMeaning[1], kMeaning[2] };
+    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK, "hook before start");
+    TEST_CHECK(!s_started && !witness_offsets_dirty(), "the hook did not load the file");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "nothing is served before start");
+    TEST_CHECK(witness_offsets_store_start() == ESP_OK && s_started, "start loads");
+    TEST_CHECK(witness_offsets_dirty() && !witness_offsets_get(0, &l, &n), "start applied the earlier stamps");
     two_unmount();
 }
 
@@ -255,10 +288,12 @@ static void test_set_before_first_hook_is_adopted(void)
     TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 6.0f && n == 2, "zone 0 kept");
     TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 3.0f && n == 1, "zone 1 kept");
     uint32_t changed[3] = { kMeaning[0] + 1u, kMeaning[1], kMeaning[2] };
+    TEST_CHECK(witness_offsets_flush() == ESP_OK, "the adopted stamp is persisted by the flush");
     TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && !witness_offsets_get(0, &l, &n),
                "after adoption a real change still clears the zone");
     witness_offsets_reset_for_test();
-    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && witness_offsets_get(1, &l, &n) && l == 3.0f,
+    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK && witness_offsets_store_start() == ESP_OK &&
+                   witness_offsets_get(1, &l, &n) && l == 3.0f,
                "the adopted stamp reached the file");
     two_unmount();
 }
@@ -294,6 +329,7 @@ void run_test_witness_offsets_store(void)
     test_write_failure_keeps_ram();
     test_bad_file_left_alone();
     test_invalidation_by_meaning();
+    test_hook_never_loads();
     test_set_before_first_hook_is_adopted();
     test_import_entry_point();
 }
