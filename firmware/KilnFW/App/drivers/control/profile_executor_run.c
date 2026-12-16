@@ -227,6 +227,27 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
     xSemaphoreGive(s_exec.lock);
 }
 
+#if defined(_MSC_VER)
+#define EXEC_WITNESS_NOINLINE static
+#else
+#define EXEC_WITNESS_NOINLINE static __attribute__((noinline))
+#endif
+/* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow. Caller holds s_exec.lock. */
+EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run)
+{
+    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): a fresh witness record; no segment named, so credit is not suppressed until witness setup.
+     * hot_start: a warm start, or the previous boot's firing never cleanly ended (first run of this boot only; later runs know), then any
+     * zone's late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
+    {
+        static bool s_not_first_run_of_boot; /* .bss, not .data */
+        const bool prev_unfinished = !s_not_first_run_of_boot && !at_run && run_state_boot_record_interrupted();
+        s_not_first_run_of_boot = true;
+        s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+        witness_rec_reset(&s_exec.witness, false);
+        if (!at_run) (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL);
+    }
+}
+
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 {
     /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
@@ -1394,17 +1415,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
-    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): a fresh witness record; no segment named, so credit is not suppressed until witness setup.
-     * hot_start: a warm start, or the previous boot's firing never cleanly ended (first run of this boot only; later runs know), then any
-     * zone's late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
-    {
-        static bool s_not_first_run_of_boot; /* .bss, not .data */
-        const bool prev_unfinished = !s_not_first_run_of_boot && !at_run && run_state_boot_record_interrupted();
-        s_not_first_run_of_boot = true;
-        s_exec.witness_seg = WITNESS_REC_SEG_NONE;
-        witness_rec_reset(&s_exec.witness, false);
-        if (!at_run) (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL);
-    }
+    exec_witness_run_start(at_run); /* WP7a: out of line, profile_executor_run() is on the bx_flash_worker stack path */
     s_exec.target_c = baseline_target_c;
     s_exec.run_start_c = baseline_target_c;
     s_exec.total_elapsed_s = 0;
