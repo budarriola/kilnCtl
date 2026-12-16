@@ -1421,3 +1421,5 @@ Owner decisions 2026-12-16 (study: `sim_tc_ridethrough.c`, results in the dispat
 - JS `test_tc_suspect_ui.js` (`-RequireAssertion`): `pid_missing` not linked: CAUGHT; note not escaped: first MISSED (only the followed zone name was asserted), fixed (failed zone name asserted escaped), then CAUGHT.
 - `sim_tc_ridethrough_gate`: faulted-zone duty halved: CAUGHT.
 No equivalent mutants.
+
+Review-fix negtests (`tools/negtest.ps1`): prestart exe, 13 mutants, all CAUGHT (arrival gate, dwell-target check, OFF-mode neighbours, J7 exclusion, max-temp check, `all_heaters_faulted` ride-through, on/off `temp_ok`, aux `temp_ok`, resume `rt_recover_s`, u_ff <= 0, PID gate modes, OFF zone heating, monitor-only heater). The monitor-only mutant was first MISSED; a test with every heater dead was added, then CAUGHT. `test_zones_http`, 2 mutants (`pid_is_set` accepts ki alone / kd alone), both CAUGHT. The gate sim stays a mirror and leaves dead zones out of arrival; the firmware-level `test_d71_review_fixes` is the guard for the stretch bug.
