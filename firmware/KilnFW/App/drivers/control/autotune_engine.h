@@ -677,6 +677,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_MISMATCH       0x400u  /* a zone's measured hold duty at T_test differs from the checkpoint model's prediction by more than 15 % */
 #define AUTOTUNE_AZ_FLAG_DWELL_NONE     0x800u  /* no dwell result: the zones never settled in band within 4 h, or a dwell fit failed */
 #define AUTOTUNE_AZ_FLAG_AUX_RESTART    0x1000u /* the dwell window was restarted by an aux output change (aux option) */
+#define AUTOTUNE_AZ_FLAG_REACH_STOP     0x4000u /* E3m: a zone cannot reach T_test / hold the checkpoint (full command, flat, or the dwell no longer fits the 16 h cap): the run ends flagged at the reachable max, no dwell result */
 #define AUTOTUNE_AZ_FLAG_HOLD_REFUSED   0x2000u /* the executor refused the hold at T_test 30 times in a row: the run was aborted */
 /* 0x4000 is E3m's (guard). */
 #define AUTOTUNE_AZ_FLAG_TRACE_FULL     0x8000u /* E3n: the 1440-sample trace filled before the run ended (the later samples are not stored) */

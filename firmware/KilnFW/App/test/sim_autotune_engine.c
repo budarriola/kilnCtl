@@ -38,6 +38,7 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
+#include "../drivers/control/autotune_engine_allzones_guard.c"
 
 // ---- plant glue ------------------------------------------------------------------------------------------
 static sim_kiln_cfg_t s_kcfg;

@@ -39,11 +39,13 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
+#include "../drivers/control/autotune_engine_allzones_guard.c"
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
 static float s_max_ramp = 600.0f; /* the zones' max ramp (C/h) the engine reads */
 static float s_pwr_top = 1.0f; /* extra power multiplier on the top zone (a weaker element) */
+static float s_pwr_z1 = 1.0f; /* power multiplier on zone 1 (0 = a dead element) */
 static unsigned s_nofit_mask = 0u; /* test knob: bit i set = zone i's grey-box store never collects bins, so the (i) fallback must carry it */
 
 esp_err_t MAX31856_read_all(MAX31856BusClass *bus, MAX31856Reading *out, size_t max_readings, size_t *out_count)
@@ -102,6 +104,7 @@ typedef struct {
     bool bootstrap_ok;
     float est_first, est_last_run; /* E3n: est_remaining_s at the first tick it was set, and at the last tick of the run */
     bool est_dwell_bad;            /* E3n: est_remaining_s over the dwell + relay expectation while in the dwell */
+    uint32_t pin_run_s;       /* E3m: the longest stretch any zone's commanded duty stayed at or over 0.95 (s) */
 } m1_out_t;
 
 typedef struct {
@@ -115,6 +118,7 @@ static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
     TEST_CHECK(sim_kiln_preset_by_name(preset, plant), "preset exists");
     for (int z = 0; z < plant->zone_count; z++) plant->zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C);
     if (plant->zone_count == 3) plant->zone[2].plant.heater_power_w *= s_pwr_top;
+    if (plant->zone_count >= 2) plant->zone[1].plant.heater_power_w *= s_pwr_z1;
     plant->sensor_noise_c = 0.0f;
     s_nz = (uint8_t)plant->zone_count;
     static MAX31856BusClass bus;
@@ -220,7 +224,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
     for (int z = 0; z < plant.zone_count; z++) {
         if ((s_nofit_mask >> z) & 1u) s_at.az_ws->gb[z].t_start_c = 1e9; /* this zone's store never starts: no bins, no fit */
     }
-    int i = 0;
+    int i = 0, pin_run = 0;
     for (; i < max_ticks && s_at.state == AUTOTUNE_ENGINE_ALLZONES; i++) {
         g_test_stub_tick += 1000u;
         if (inj && i == inj->inject_fault_at) fx_inject_fault(0);
@@ -228,6 +232,11 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && i == inj->abort_at) autotune_engine_abort("m1 user abort");
         (void)fx_tick();
         (void)autotune_az_task_tick();
+        if (s_at.az_ws) {
+            bool hi = false;
+            for (int z = 0; z < plant.zone_count; z++) hi = hi || s_at.az_ws->s_c[z] >= 0.95f;
+            if (hi) { if (++pin_run > o->pin_run_s) o->pin_run_s = (uint32_t)pin_run; } else pin_run = 0;
+        }
         if (s_at.az_ws && o->seg_cp_done == 0 && s_at.az_ws->cp_done) o->seg_cp_done = i;
         if (s_at.az_ws) {
             for (int z = 0; z < plant.zone_count; z++) {
@@ -437,7 +446,7 @@ static void case_aborts(void)
 
 /* A hold-limited kiln inside the 16 h cap: only the top element is weak, so the MEAN command stays under 0.85 (no Q4 backoff on the whole
  * climb) while the top zone runs out of power before the nominal T_test. (Weakening every element makes the ramp itself back off and the
- * run estimate go over 16 h: a checkpoint stop, see case_weak_top_sweep.) */
+ * run estimate go over 16 h: a checkpoint stop, see case_weak_top_presets.) */
 static void m1_hold_limited_checks(const m1_out_t *o, const char *what)
 {
     char m[200];
@@ -480,21 +489,27 @@ static void case_nofit_fallback(void)
     m1_hold_limited_checks(&o, "no-fit fallback");
     TEST_CHECK(s_at.az_ws == NULL && (o.flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0, "the (i) fallback ended the climb");
 }
-/* The E3k carry-over: a weak top element on big_underpowered_top (x0.78 / x0.74 end DONE in case_hold_limited at 15.6 / 15.5 h). Informational (no rule in the plan stops a run that never fires): the
- * outcome per factor is printed, only the exit invariants are asserted. */
-static void case_weak_top_sweep(void)
+/* E3m: the weak-top presets. Every one ends with a flagged DONE (the climb detector's result with a dwell, or the reachable-max stop), never an abort and
+ * never the 16 h cap. The table is printed: hours and T_test per preset. */
+static void case_weak_top_presets(void)
 {
-    TEST_SECTION("M1 weak top element sweep (E3k carry-over): outcome per factor, exit invariants only");
-    static const float k_f[] = {0.70f, 0.62f}; /* x0.78 and x0.74 are asserted in case_hold_limited */
+    TEST_SECTION("M1 weak top element presets x0.78 / x0.74 / x0.70 / x0.62: flagged result at the reachable max, never a 16 h abort");
+    static const float k_f[] = {0.78f, 0.74f, 0.70f, 0.62f};
     for (unsigned i = 0; i < sizeof(k_f) / sizeof(k_f[0]); i++) {
         m1_out_t o;
         s_pwr_top = k_f[i];
         m1_run("big_underpowered_top", NULL, 16 * 3600 + 600, &o);
         s_pwr_top = 1.0f;
-        char m[120];
-        snprintf(m, sizeof(m), "weak top x%.2f: ended, relays off, board free, workspace freed", (double)k_f[i]);
-        TEST_CHECK(o.ended && o.relays_off && o.board_free && s_at.az_ws == NULL && !autotune_engine_allzones_active(), m);
-        printf("  weak top x%.2f -> state %d flags 0x%03X T_test %.1f ticks %d (%.1f h) reason \"%s\"\n", (double)k_f[i], (int)o.state, (unsigned)o.flags, (double)o.t_test_c, o.ticks, (double)o.ticks / 3600.0, o.reason);
+        char m[160];
+        snprintf(m, sizeof(m), "weak top x%.2f: ended DONE (a flagged result), not ABORTED, before the 16 h cap, relays off, board free", (double)k_f[i]);
+        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.relays_off && o.board_free && s_at.az_ws == NULL &&
+                       !autotune_engine_allzones_active(), m);
+        snprintf(m, sizeof(m), "weak top x%.2f: flagged (the climb detector fired or the reachable-max stop), T_test finite and under the nominal", (double)k_f[i]);
+        TEST_CHECK((o.flags & (AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_REACH_STOP)) != 0 && isfinite(o.t_test_c) && o.t_test_c < M1_T_TEST_C - 5.0f, m);
+        snprintf(m, sizeof(m), "weak top x%.2f: the top zone ran at u >= 0.95 for over 15 min and was not aborted (underpowered, still rising)", (double)k_f[i]);
+        TEST_CHECK(o.pin_run_s > 900u, m);
+        printf("  PRESET weak top x%.2f -> %s flags 0x%04X T_test %.1f C at %.2f h (%d s)%s\n", (double)k_f[i], o.state == AUTOTUNE_ENGINE_DONE ? "DONE" : "ABORTED", (unsigned)o.flags,
+               (double)o.t_test_c, (double)o.ticks / 3600.0, o.ticks, (o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) ? " dwell measured" : " reachable-max stop, no dwell");
     }
 }
 
@@ -692,6 +707,34 @@ static void case_trace_edges(void)
     memset(&s_at, 0, sizeof(s_at));
 }
 
+/* E3m: a dead element and a 50 % weak element. */
+static void case_dead_and_weak(void)
+{
+    TEST_SECTION("M1 dead zone 1 aborts naming zone 1 with relays off; a 50 % weak top element stops flagged at the reachable max");
+    static const float k_dead[] = {0.0f, 0.05f};
+    for (unsigned i = 0; i < 2; i++) {
+        m1_out_t o;
+        s_pwr_z1 = k_dead[i];
+        m1_run("big_uncoupled", NULL, 16 * 3600, &o);
+        s_pwr_z1 = 1.0f;
+        char m[160];
+        snprintf(m, sizeof(m), "dead zone 1 (x%.2f): ABORTED early with the weak-or-dead message naming zone 1", (double)k_dead[i]);
+        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 3600 &&
+                       strstr(o.reason, "zone 1 or a neighbour: element weak or dead, or TC out of place") != NULL, m);
+        snprintf(m, sizeof(m), "dead zone 1 (x%.2f): relays off, board lock cleared, workspace freed, no model offered", (double)k_dead[i]);
+        TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL && !autotune_engine_accept(NULL, NULL), m);
+    }
+    m1_out_t o;
+    s_pwr_top = 0.5f;
+    m1_run("big_underpowered_top", NULL, 16 * 3600 + 600, &o);
+    s_pwr_top = 1.0f;
+    TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S,
+               "a 50 % weak top element: DONE, flagged reachable-max stop, no dwell result, inside the cap");
+    TEST_CHECK(isfinite(o.t_test_c) && o.t_test_c > 500.0f && o.t_test_c < 835.0f && o.relays_off && o.board_free && s_at.az_ws == NULL,
+               "the reachable max is reported (under T_cp), relays off, board lock cleared");
+    printf("  PRESET weak top x0.50 -> flags 0x%04X reachable max %.1f C at %.2f h\n", (unsigned)o.flags, (double)o.t_test_c, (double)o.ticks / 3600.0);
+}
+
 int main(void)
 {
     case_trace_edges();
@@ -703,7 +746,8 @@ int main(void)
     case_aborts();
     case_hold_limited();
     case_nofit_fallback();
-    case_weak_top_sweep();
+    case_weak_top_presets();
+    case_dead_and_weak();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }

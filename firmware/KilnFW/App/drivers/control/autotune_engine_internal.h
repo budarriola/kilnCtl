@@ -1202,6 +1202,10 @@ typedef struct az_ws {
     double   kramp;
     float    tau_climb_s;
     uint16_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
+    /* E3m (autotune_engine_allzones_guard.c): consecutive ramp samples, weak-judgment and pinned-judgment runs per zone, the reachable max */
+    uint16_t gd_app, gd_proj, gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES];
+    float    reach_c, gd_anc_c[AAZ_MAX_ZONES];
+    uint32_t gd_anc_s;
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     uint8_t  finish_tries;
@@ -1295,6 +1299,12 @@ bool  az_ws_note_aux(az_ws_t *w, uint8_t mask);
 void az_trace_sample(az_ws_t *w, uint8_t segment_index);
 void az_trace_event(az_ws_t *w, uint8_t ev);
 void az_trace_flush(az_ws_t *w);
+/* E3m (autotune_engine_allzones_guard.c). az_guard_sample: once per completed sample, after az_ws_win_push. AZG_ABORT names *zone_out; AZG_REACH
+ * ends the run flagged at w->reach_c (the zone cannot hold the checkpoint setpoint at full command). az_guard_budget_out: the 90 min dwell
+ * minimum no longer fits before the 16 h cap while the climb or the settle still runs. */
+typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH } az_guard_t;
+az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
+bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
 /* autotune_engine_allzones.c */
 bool autotune_az_task_tick(void);
 /* The one locked ownership helper behind is_active_on_zone (handed_over_only: the relay phase, E3o) and

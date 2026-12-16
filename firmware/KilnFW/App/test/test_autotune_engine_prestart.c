@@ -62,6 +62,7 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
+#include "../drivers/control/autotune_engine_allzones_guard.c"
 
 // Test-only tick driver, defined HERE rather than in autotune_engine.c so the
 // target build never contains it (2026-09-24 review of the pre-lock read fix):
@@ -8100,6 +8101,7 @@ static void test_e3k_fit_unit(void);
 static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
+static void test_e3m_guards(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8275,6 +8277,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3l_climb_and_dwell();
     test_e3l_dwell_units();
     test_e3l_review_fixes();
+    test_e3m_guards();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -9392,7 +9395,7 @@ static void test_e3l_climb_and_dwell(void)
     s_stub_at_hold_now_refuse = 3;
     {
         const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
-        for (int i = 0; i < 130 && k_running(); i++) k_feed3(2, false, t, c, c);
+        for (int i = 0; i < 130 && k_running() && s_at.az_ws->ph != AZ_P_SETTLE; i++) k_feed3(2, false, t, c, c); /* E3m: stop at the settle: a zone flat at u = 1 IN band is the pinned-duty abort, 10 min on */
         TEST_CHECK(s_stub_at_hold_now_calls == 4 && s_stub_at_hold_now_t == 905.0f && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE,
                    "hold-now refused three times, retried each tick, lands on the fourth with the fired reading");
     }
@@ -9539,6 +9542,128 @@ static void test_e3l_dwell_units(void)
     int steps = 0;
     for (; steps < 200 && !seeded; steps++) { az_ws_win_push(&w); seeded = az_ws_band_step(&w, 1105.0f); }
     TEST_CHECK(seeded && w.dwell_n == AZ_BAND_SAMPLES && w.dwell_u[0][0] == 0.5f, "in band long enough: the dwell store is seeded with the in-band stretch");
+}
+
+// ---------------------------------------------------------------------------
+// E3m: the weak / dead element aborts (autotune_engine_allzones_guard.c). The scripted ramp drives the real engine through the
+// stub executor; the judgments themselves are called on a workspace with its 10 min window filled by hand.
+// ---------------------------------------------------------------------------
+static az_ws_t *m_ws_new(az_p_t ph)
+{
+    az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
+    const uint8_t zi[3] = {0, 1, 2};
+    az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
+    w->ph = ph;
+    w->cw_n = AZ_WIN_N;
+    w->t_test_c = 1105.0f;
+    return w;
+}
+
+/* The window of every zone: reading rising `rise_c_min` from `t0`, commanded duty `u_c`, delivered `u_d` (zone `zhi` only gets u_c_hi). */
+static void m_fill(az_ws_t *w, float t0, float rise_c_min, float u_c, float u_d, int zhi, float u_c_hi)
+{
+    for (int z = 0; z < 3; z++) {
+        for (int j = 0; j < (int)AZ_WIN_N; j++) {
+            w->cw_t[z][j] = t0 + rise_c_min * (float)j * 10.0f / 60.0f;
+            w->cw_c[z][j] = (z == zhi) ? u_c_hi : u_c;
+            w->cw_d[z][j] = u_d;
+        }
+    }
+    w->cw_pos = 0;
+}
+
+static az_guard_t m_judge(az_ws_t *w, uint8_t *zone)
+{
+    profile_exec_at_snapshot_t sn;
+    memset(&sn, 0, sizeof(sn));
+    sn.valid = true;
+    *zone = 99;
+    return az_guard_sample(w, &sn, 0u, zone);
+}
+
+static void test_e3m_guards(void)
+{
+    TEST_SECTION("E3m: weak or dead element: the ramp rate test, the pinned-duty rule (flat only, hold / settle / dwell), the reachable max, the dwell budget");
+    uint8_t z;
+    az_ws_t *w;
+
+    /* pinned duty: flat at full command in the dwell is an abort naming the zone; rising is an underpowered zone that has not finished climbing */
+    w = m_ws_new(AZ_P_DWELL);
+    m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "dwell: zone 1 flat at u = 1 for 10 min aborts and names zone 1");
+    m_fill(w, 1000.0f, 0.5f, 0.5f, 0.5f, 1, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "dwell: the same zone at u = 1 and still rising 0.5 C/min completes (underpowered, not dead)");
+    free(w);
+    w = m_ws_new(AZ_P_RAMP);
+    m_fill(w, 400.0f, 0.0f, 1.0f, 1.0f, 1, 1.0f);
+    w->gd_app = 200;
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "ramp: u = 1 for 10 min is NOT the rule (it false-trips an underpowered top)");
+    free(w);
+    /* sustained for max(10 min, 0.1 tau_est) */
+    w = m_ws_new(AZ_P_DWELL);
+    w->hold_tau_s = 18000.0f;
+    m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
+    int n = 0;
+    while (n < 400 && m_judge(w, &z) == AZG_NONE) n++;
+    TEST_CHECK(n == 120, "0.1 tau_est = 30 min: the abort comes at 30 min of pinned duty, not at 10");
+    free(w);
+    /* settle: out of band is E3l's test_stop, in band is the rule */
+    w = m_ws_new(AZ_P_SETTLE);
+    m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "settle: a pinned zone 105 C out of band is test_stop's, not an abort");
+    m_fill(w, 1104.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "settle: a pinned zone inside the band aborts");
+    free(w);
+    /* checkpoint hold: flat below the setpoint at full command is the reachable max, flat at the setpoint is an abort */
+    w = m_ws_new(AZ_P_HOLD);
+    m_fill(w, 780.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 2 && fabsf(w->reach_c - 780.0f) < 0.5f, "hold: flat 55 C under T_cp at u = 1 ends at the reachable maximum");
+    m_fill(w, 835.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
+    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 2, "hold: flat at T_cp with u = 1 aborts");
+    free(w);
+    /* the dwell budget */
+    w = m_ws_new(AZ_P_SETTLE);
+    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 5400u - 1u) && az_guard_budget_out(w, 16u * 3600u - 5400u), "settle: the dwell minimum no longer fits at cap - 90 min");
+    w->ph = AZ_P_CLIMB;
+    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 5400u), "climb: likewise");
+    w->ph = AZ_P_DWELL;
+    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u), "dwell: an entered dwell is never cut by the budget (the cap rule keeps its own end)");
+    free(w);
+
+    /* the engine: a dead zone 1 in ramp 1 (its neighbours' warm-up k' is known, its own is 0), 25 min of samples */
+    char err[200] = {0};
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
+    for (int i = 0; i < 400 && k_running(); i++) {
+        const float t[3] = {60.0f + 0.3f * (float)i, 25.0f, 60.0f + 0.3f * (float)i};
+        const float uc[3] = {0.5f, 0.5f, 0.5f};
+        for (int q = 0; q < 3; q++) {
+            s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.3f * (float)i;
+            s_stub_at_snap.zone[q].kprime_c_per_s = (q == 1) ? 0.0f : 0.1f;
+        }
+        k_feed3(1, false, t, uc, uc);
+        for (int q = 0; q < 3; q++) { s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.3f * (float)i; s_stub_at_snap.zone[q].kprime_c_per_s = (q == 1) ? 0.0f : 0.1f; }
+    }
+    k_expect_ended("dead zone 1", AUTOTUNE_ENGINE_ABORTED, "zone 1 or a neighbour: element weak or dead, or TC out of place");
+    TEST_CHECK(s_stub_at_stop_calls >= 1 || s_stub_at_halt_calls >= 1 || !s_stub_at_board_lock, "the executor was stopped (relays off) on the abort");
+    memset(&s_stub_at_snap, 0, sizeof(s_stub_at_snap));
+
+    /* the same ramp with every zone climbing as expected (the zone at u = 0.5 rises 0.05 C/s, k' = 0.1): no abort */
+    k_start();
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+    for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
+    for (int i = 0; i < 400 && k_running(); i++) {
+        const float t[3] = {60.0f + 0.5f * (float)i, 60.0f + 0.5f * (float)i, 60.0f + 0.5f * (float)i};
+        const float uc[3] = {0.5f, 0.5f, 0.5f};
+        for (int q = 0; q < 3; q++) { s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.5f * (float)i; s_stub_at_snap.zone[q].kprime_c_per_s = 0.1f; }
+        k_feed3(1, false, t, uc, uc);
+    }
+    TEST_CHECK(k_running(), "ramp 1 with every zone rising as its duty predicts: no weak / dead abort");
+    autotune_engine_abort("test end");
+    (void)autotune_az_task_tick();
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
 }
 
 static void test_e3l_review_fixes(void)

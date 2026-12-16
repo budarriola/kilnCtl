@@ -504,6 +504,23 @@ static AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone
     az_finish(w, false, msg);
 }
 
+/* E3m: a zone is weak or dead (rate test or pinned duty). The text names the zone the guard judged; the neighbour clause is in the message. */
+static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
+{
+    char msg[96];
+    snprintf(msg, sizeof(msg), "zone %u or a neighbour: element weak or dead, or TC out of place", (unsigned)zone);
+    az_finish(w, false, msg);
+}
+
+/* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
+static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, const char *why)
+{
+    w->t_test_c = fminf(t_c, w->t_test_c);
+    w->ph = AZ_P_SETTLE;
+    w->flags |= AUTOTUNE_AZ_FLAG_REACH_STOP;
+    az_finish(w, true, why);
+}
+
 static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 {
     float mean_c = 0.0f, mean_u = 0.0f;
@@ -771,6 +788,24 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
     az_ws_note_kprime(w, sn);
     if (w->cfg.aux_enabled) (void)az_ws_note_aux(w, profile_executor_aux_claim_mask()); /* an aux output change restarts the dwell window */
     if (sample && !az_on_sample(w, sn)) return;
+    if (sample) {
+        uint8_t gz = 0u;
+        const az_guard_t g = az_guard_sample(w, sn, at_ticks_to_s(xTaskGetTickCount() - w->start_tick), &gz);
+        if (g == AZG_ABORT) {
+            az_abort_weak(w, gz);
+            return;
+        }
+        if (g == AZG_REACH) {
+            az_reach_stop(w, w->reach_c, "a zone cannot reach the checkpoint temperature (full command, flat or too slow): the run ends at the reachable maximum, no dwell");
+            return;
+        }
+    }
+    if (az_guard_budget_out(w, at_ticks_to_s(xTaskGetTickCount() - w->start_tick))) {
+        float lo = w->last_good_c[0]; /* the lagging zone limits what every zone can hold */
+        for (uint8_t k = 1; k < w->nz; k++) lo = fminf(lo, w->last_good_c[k]);
+        az_reach_stop(w, w->ph == AZ_P_SETTLE ? w->t_test_c : lo, "the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell result");
+        return;
+    }
     if (w->cp_done && w->ph == AZ_P_HOLD) {
         if (w->cp_stop) {
             az_finish(w, true, "checkpoint stop: no headroom measured (or the run estimate is over 16 h); flagged checkpoint result");
