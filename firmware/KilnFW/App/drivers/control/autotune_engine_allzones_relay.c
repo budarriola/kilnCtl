@@ -588,6 +588,25 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
     az_trace_sample(w, 7u); /* phase RELAY (the trace's phase-change marker), segment 7 = none */
 }
 
+/* E3p: the relay fit needs five rising edges of the common delivered duty (four whole cycles) in the stored samples (aaz_relay_fit). The trailing-mean duty
+ * crosses its mid level up to a window after the commanded edge and the relay start is no edge in the store, so the fourth settled cycle may not be enough:
+ * count them the way the fit does. */
+static AZ_NOINLINE bool az_rl_fit_edges_ok(const az_ws_t *w)
+{
+    if (w->rl_n < 16u) return false;
+    float lo = w->rl_store[0][1], hi = lo;
+    for (uint16_t i = 1u; i < w->rl_n; i++) {
+        if (w->rl_store[i][1] < lo) lo = w->rl_store[i][1];
+        if (w->rl_store[i][1] > hi) hi = w->rl_store[i][1];
+    }
+    if (!(hi > lo)) return false;
+    const float mid = 0.5f * (lo + hi);
+    uint8_t edges = 0u;
+    for (uint16_t i = 1u; i < w->rl_n; i++)
+        if (w->rl_store[i][1] >= mid && w->rl_store[i - 1u][1] < mid) edges++;
+    return edges >= 5u;
+}
+
 /* A rising edge ends a cycle: the amplitude of the mean reading over it decides whether d grows (aaz_relay_next_d); four settled cycles end the relay. */
 static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
 {
@@ -603,10 +622,10 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
     }
     w->rl_cyc_ok++;
     w->rl_edges++;
-    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES) {
+    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES && (az_rl_fit_edges_ok(w) || w->rl_cyc_ok >= AZ_RELAY_CYCLES + 3u)) { /* three more cycles at most: then the result builder reports an unfittable relay */
         w->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE;
         if (w->rl_cap_sup > 0u) ESP_LOGW(AT_TAG, "all-zones relay: the load-cap safety net suppressed %u zone-ticks", (unsigned)w->rl_cap_sup);
-        snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u); the gains are not built yet", (unsigned)w->rl_cap_sup);
+        snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u)", (unsigned)w->rl_cap_sup);
         az_rl_end_run(w, true);
         return true;
     }
@@ -694,4 +713,275 @@ void az_relay_tick(az_ws_t *w)
     }
     if (w->rl_st == AZ_RL_DRIVE) az_rl_drive(w);
     az_rl_finish(w);
+}
+
+/* ==== E3p: relay fit and result (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3p") =========================================================================
+ * Called once by the exit funnel (az_finish), engine task, no lock held, before the workspace is freed; the result lands in w->rs and az_finish copies it,
+ * zone-indexed, into s_at.az_res. Every helper is its own noinline frame (the engine task's stack ceiling); the relay fit's arrays are one transient PSRAM
+ * block (8 x n doubles, about 46 kB at the 2 h store), the fit struct and the matched FOPDT live in the workspace.
+ *
+ * Refused (no gains, kind REFUSED, no Quick result either): the run ended with REACH_STOP, TEST_STOP, DWELL_NONE, HOLD_REFUSED or RELAY_LIMIT in az_flags,
+ * or ABORTED. Those runs have no dwell result or ended on a guard; a zone's K from them is not a basis for gains.
+ *
+ * With a dwell result: FULL = relay fit, the common-mode FOPDT matched at the measured point with the INCREMENTAL K of the two-point loss model, its
+ * ultimate point (Ku, Tu), Tyreus-Luyben per zone kp_i = w_i Ku / 2.2, Ti = 2.2 Tu (the S4 rule; not the describing-function Ku). A refused two-point refit falls
+ * back to the secant K (flag SECANT_K). No usable relay (skipped, blocked, short, fit failed): SIMC PI on the secant K, tau = K / k' and the cold-start tangent L
+ * (30 s floor in the rule, 60 s default when no tangent), flagged; the kind says why (SKIPPED by the plan's skip rules, QUICK when a relay was due and ended
+ * without a result). The gains then go through az_res_gains_ok: out of bounds they are WITHHELD (flag BOUNDS), never clamped. */
+
+#define AZ_RES_L_DEFAULT_S 60.0
+#define AZ_RES_L_FLOOR_S 30.0       /* the SIMC rule's floor on L (the S4 harness) */
+#define AZ_RES_KP_SPAN_MAX 100.0    /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 1 % of the span (full duty at 1 % of the span) */
+#define AZ_RES_GM_MIN 2.0           /* the gains stay under half the zone's ultimate gain w Ku (Tyreus-Luyben gives 1/2.2) */
+#define AZ_RES_THIN_MARGIN 1.5      /* flag a gain set whose margin to the windowed loop's measured ultimate gain is under this */
+#define AZ_RES_TI_MAX_S (16.0 * 3600.0)
+#define AZ_RES_RANGE_FLOOR_C 25.0
+#define AZ_RES_TANGENT_WIN 6
+
+uint32_t az_res_refusal(uint32_t az_flags, bool ok_result)
+{
+    uint32_t r = 0u;
+    if (az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) r |= AUTOTUNE_AZ_RF_REF_REACH;
+    if (az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) r |= AUTOTUNE_AZ_RF_REF_TEST;
+    if (az_flags & AUTOTUNE_AZ_FLAG_DWELL_NONE) r |= AUTOTUNE_AZ_RF_REF_DWELLNONE;
+    if (az_flags & AUTOTUNE_AZ_FLAG_HOLD_REFUSED) r |= AUTOTUNE_AZ_RF_REF_HOLD;
+    if (az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) r |= AUTOTUNE_AZ_RF_REF_LIMIT;
+    if (!ok_result) r |= AUTOTUNE_AZ_RF_REF_ABORTED;
+    return r;
+}
+
+bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c, double kp_ult)
+{
+    if (!(isfinite(kp) && kp > 0.0 && isfinite(ti_s) && ti_s > 0.0)) return false;
+    if (!(isfinite(span_c) && span_c > 0.0) || kp * span_c > AZ_RES_KP_SPAN_MAX) return false; /* over-fire: a band narrower than 1 % of the span */
+    if (ti_s > AZ_RES_TI_MAX_S) return false;
+    if (isfinite(l_s) && ti_s < l_s) return false;                                          /* integral faster than the dead time */
+    if (isfinite(kp_ult) && kp * AZ_RES_GM_MIN > kp_ult) return false;                       /* within a factor 2 of the ultimate gain */
+    return true;
+}
+
+static AZ_NOINLINE void az_res_clear(az_result_t *r, uint8_t zone)
+{
+    memset(r, 0, sizeof(*r));
+    r->kind = AUTOTUNE_AZ_RES_NONE;
+    r->zone = zone;
+    r->k = r->kprime = r->tau_s = r->l_s = r->alpha = r->beta = r->w = NAN;
+    r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = NAN;
+}
+
+/* The zone's heater window in seconds (the FF dead time is L + one window, the range allowance L + half of it). */
+static AZ_NOINLINE double az_res_window_s(const az_ws_t *w, uint8_t k)
+{
+    float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
+    zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
+    return (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+}
+
+/* The relay fit on the stored relay samples, then the common-mode matched FOPDT (incremental K, else the secant) and its ultimate point.
+ * False (flagged by the caller) when the data or the fit is unusable. */
+static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
+{
+    const int n = (int)w->rl_n;
+    if (n < 16) return false;
+    double *buf = (double *)heap_caps_malloc((size_t)8 * (size_t)n * sizeof(double), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) return false;
+    double *col[8];
+    for (int c = 0; c < 8; c++) col[c] = buf + (size_t)c * (size_t)n;
+    for (int i = 0; i < n; i++) {
+        col[0][i] = (double)w->rl_store[i][0];
+        col[1][i] = (double)w->rl_store[i][1];
+        for (int k = 0; k < 3; k++) {
+            col[2 + k][i] = isfinite(w->rl_store[i][2 + k]) ? (double)w->rl_store[i][2 + k] : 0.0;
+            col[5 + k][i] = isfinite(w->rl_store[i][5 + k]) ? (double)w->rl_store[i][5 + k] : 0.0;
+        }
+    }
+    const double *tz[3] = {col[2], col[3], col[4]};
+    const double *uz[3] = {col[5], col[6], col[7]};
+    const bool fit = aaz_relay_fit(col[0], col[1], tz, uz, (int)w->nz, n, (double)AAZ_GB_SAMPLE_S, &w->rs_rf);
+    free(buf);
+    if (!fit || !w->rs_rf.ok) return false;
+    /* The stored delivered duty is the 60 s TRAILING mean of the on-fraction (smooth enough to find the cycle edges; a raw 10 s on-fraction toggles inside
+     * every heater window): a boxcar of AZ_DELIVERED_WIN_SAMPLES samples, centred (n / 2) samples before the sample end, while the fit assumes its u samples
+     * half a sample before the reading's. The lag the fit measures is short by (n / 2 - 1) samples and the input amplitude is read low by the boxcar gain
+     * sinc(w W / 2); correct both before the matched FOPDT is built (the readings are interval means, centred half a sample before their end, as the fit's
+     * 0.5-sample offset between the two series assumes once the boxcar is accounted for). */
+    {
+        const double dt = (double)AAZ_GB_SAMPLE_S, wr = w->rs_rf.w_rad_s;
+        const double shift = wr * ((double)AZ_DELIVERED_WIN_SAMPLES * 0.5 - 1.0) * dt;
+        const double x = 0.5 * wr * (double)AZ_DELIVERED_WIN_SAMPLES * dt;
+        const double h = x > 1e-9 ? sin(x) / x : 1.0;
+        if (!(h > 0.2)) return false; /* the boxcar has all but removed the fundamental: no fit */
+        w->rs_rf.phase_c_rad += shift;
+        w->rs_rf.gain_c *= h;
+        for (uint8_t k = 0; k < w->nz; k++) {
+            w->rs_rf.phase_i_rad[k] += shift;
+            w->rs_rf.ku_i[k] /= h;
+        }
+    }
+    double kc = 0.0, ks = 0.0;
+    bool all_two = true;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        ks += w->dw_w[k] * w->dw_k[k];
+        const double du = (w->dw_two_pt & (1u << k)) ? aaz_loss_du_dt(&w->loss[k], (double)w->t_test_c) : NAN;
+        if (isfinite(du) && du > 0.0) kc += w->dw_w[k] / du;
+        else all_two = false;
+    }
+    ks /= (double)w->nz;
+    kc /= (double)w->nz;
+    *secant = false;
+    if (all_two && aaz_fopdt_at_w(kc, w->rs_rf.gain_c, w->rs_rf.phase_c_rad, w->rs_rf.w_rad_s, &w->rs_fc) &&
+        aaz_ultimate_point(&w->rs_fc, &w->rs_tu, &w->rs_ku))
+        return true;
+    *secant = true; /* the flagged fallback: the single-point match with the secant K */
+    return aaz_fopdt_at_w(ks, w->rs_rf.gain_c, w->rs_rf.phase_c_rad, w->rs_rf.w_rad_s, &w->rs_fc) && aaz_ultimate_point(&w->rs_fc, &w->rs_tu, &w->rs_ku);
+}
+
+/* The cold-start tangent L of slot k (the first readings); 0 = none. */
+static AZ_NOINLINE double az_res_tangent_l(az_ws_t *w, uint8_t k)
+{
+    if (w->tan_n < 2u * AZ_RES_TANGENT_WIN) return 0.0;
+    const int n = (int)w->tan_n;
+    for (int i = 0; i < n; i++) w->dwd[i] = (double)w->tan_t[k][i];
+    double l = 0.0, sl = 0.0;
+    if (!aaz_tangent_l(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dwd[0], AZ_RES_TANGENT_WIN, &l, &sl)) return 0.0;
+    return (isfinite(l) && l > 0.0) ? l : 0.0;
+}
+
+/* The k' of slot k: the checkpoint's, else the dwell entry's (0 = none). */
+static AZ_NOINLINE double az_res_kprime(const az_ws_t *w, uint8_t k)
+{
+    if (w->kp_use[k] > 0.0 && isfinite(w->kp_use[k])) return w->kp_use[k];
+    if (w->dw_kp[k] > 0.0 && isfinite(w->dw_kp[k])) return w->dw_kp[k];
+    return 0.0;
+}
+
+/* Fills slot k: K, k', tau, loss model, the FF model and pid_range_c (everything that does not depend on the rule). */
+static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
+{
+    az_result_t *r = &w->rs[k];
+    const double kp_ = az_res_kprime(w, k);
+    r->k = (float)w->dw_k[k];
+    r->w = (float)w->dw_w[k];
+    if (w->has_curve[k] && w->loss[k].ok) {
+        r->alpha = (float)w->loss[k].alpha;
+        r->beta = (float)w->loss[k].beta;
+    }
+    r->l_s = (float)l_s;
+    r->ff_k = r->k;
+    if (kp_ > 0.0) {
+        r->kprime = (float)kp_;
+        r->tau_s = (float)(w->dw_k[k] / kp_);
+        r->ff_tau_s = r->tau_s;
+        double u = w->dz_uinf[k];
+        if (!(u < 1.0)) u = 1.0;
+        const double win = az_res_window_s(w, k);
+        const double rng = 2.0 * kp_ * (1.0 - u) * (l_s + 0.5 * win);
+        r->pid_range_c = (float)(rng > AZ_RES_RANGE_FLOOR_C ? rng : AZ_RES_RANGE_FLOOR_C);
+        r->ff_l_s = (float)(l_s + win);
+    } else {
+        r->flags |= AUTOTUNE_AZ_RF_NO_KPRIME;
+        r->pid_range_c = (float)AZ_RES_RANGE_FLOOR_C;
+        r->ff_l_s = (float)(l_s + az_res_window_s(w, k));
+    }
+}
+
+/* Applies the bounds to slot k's gains; out of bounds they are withheld and the zone is REFUSED, flagged BOUNDS. */
+static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
+{
+    az_result_t *r = &w->rs[k];
+    const double span = (double)w->t_test_c - (double)w->t_amb_c;
+    const double ult = (r->kind == AUTOTUNE_AZ_RES_FULL && isfinite(r->ku)) ? (double)r->w * (double)r->ku : NAN;
+    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (double)r->l_s, span, ult)) return;
+    r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
+    r->kind = AUTOTUNE_AZ_RES_REFUSED;
+    r->kp = r->ti_s = NAN;
+}
+
+/* SIMC PI on the secant K (the S4 harness rule: kp = tau / (2 K L), Ti = min(tau, 8 L), L floored at 30 s) for slot k. */
+static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
+{
+    az_result_t *r = &w->rs[k];
+    r->flags |= kind_flags;
+    double l = az_res_tangent_l(w, k);
+    if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+    else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+    az_res_model(w, k, l);
+    if (!(r->kprime > 0.0f)) { /* no k': tau unknown, no gains */
+        r->kind = AUTOTUNE_AZ_RES_REFUSED;
+        return;
+    }
+    const double le = l < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : l;
+    const double tau = (double)r->tau_s;
+    r->kp = (float)(tau / (w->dw_k[k] * 2.0 * le));
+    r->ti_s = (float)(tau < 8.0 * le ? tau : 8.0 * le);
+    az_res_bound(w, k);
+}
+
+/* The relay result: TL gains per zone from the matched common ultimate point, L per zone from its own phase point. */
+static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
+{
+    for (uint8_t k = 0; k < w->nz; k++) {
+        az_result_t *r = &w->rs[k];
+        r->kind = AUTOTUNE_AZ_RES_FULL;
+        if (secant) r->flags |= AUTOTUNE_AZ_RF_SECANT_K;
+        double kinc = w->dw_k[k];
+        if (!secant && (w->dw_two_pt & (1u << k))) {
+            const double du = aaz_loss_du_dt(&w->loss[k], (double)w->t_test_c);
+            if (isfinite(du) && du > 0.0) kinc = 1.0 / du;
+            else r->flags |= AUTOTUNE_AZ_RF_SECANT_K;
+        } else if (!secant) {
+            r->flags |= AUTOTUNE_AZ_RF_SECANT_K;
+        }
+        aaz_fopdt_t f;
+        double l = 0.0;
+        if (w->rs_rf.ku_i[k] > 0.0 && aaz_fopdt_at_w(kinc, 1.0 / w->rs_rf.ku_i[k], w->rs_rf.phase_i_rad[k], w->rs_rf.w_rad_s, &f)) l = f.l_s;
+        if (!(l > 0.0)) {
+            l = az_res_tangent_l(w, k);
+            if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+            else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+        }
+        az_res_model(w, k, l);
+        r->ku = (float)w->rs_ku;
+        r->tu_s = (float)w->rs_tu;
+        r->kp = (float)(w->dw_w[k] * w->rs_ku / 2.2);
+        r->ti_s = (float)(2.2 * w->rs_tu);
+        /* The relay oscillates where the LOOP through the heater windows lags pi, so 1 / |G_c| at the measured point is the real ultimate gain of the
+         * windowed loop (w_i of it for zone i), and the matched Ku (the plant without the window delay, the plan's rule) can sit above it. A gain set
+         * within 1.5 of that ultimate gain is flagged, never changed. */
+        if (w->rs_rf.gain_c > 0.0 && (double)r->kp * AZ_RES_THIN_MARGIN > (double)r->w / w->rs_rf.gain_c) r->flags |= AUTOTUNE_AZ_RF_THIN_MARGIN;
+        az_res_bound(w, k);
+    }
+}
+
+void az_result_build(az_ws_t *w, bool ok_result)
+{
+    AZ_OUTSIDE_LOCK("result");
+    for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) az_res_clear(&w->rs[k], k < w->nz ? w->zi[k] : k);
+    const uint32_t ref = az_res_refusal(w->flags, ok_result);
+    if (ref) {
+        for (uint8_t k = 0; k < w->nz; k++) {
+            w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;
+            w->rs[k].flags = ref;
+        }
+        return;
+    }
+    if (!w->dwell_valid || !(w->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) { /* e.g. a checkpoint stop: no dwell result to build on */
+        for (uint8_t k = 0; k < w->nz; k++) w->rs[k].flags = AUTOTUNE_AZ_RF_NO_DWELL;
+        return;
+    }
+    bool secant = false;
+    const bool relay_done = (w->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u;
+    uint32_t extra = 0u;
+    if (relay_done) {
+        if (az_res_relay_fit(w, &secant)) {
+            az_res_full(w, secant);
+            return;
+        }
+        extra = AUTOTUNE_AZ_RF_NO_RELAY_FIT;
+    }
+    const bool quick = relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
+        az_res_simc(w, k, extra);
+    }
 }

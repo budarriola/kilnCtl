@@ -780,6 +780,7 @@ typedef struct {
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
     uint32_t az_dwell_s;
+    az_result_t az_res[3];   /* E3p: the per-zone result (zone-indexed), written by the exit funnel */
     float    az_u_cp[3];     /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
     uint32_t az_cp_s;         /* E3k: run seconds at the checkpoint decision (0 = none) */
     uint8_t  zone_index;
@@ -1145,6 +1146,7 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #ifndef AZ_HANDOVER_MAX_S
 #define AZ_HANDOVER_MAX_S 5u               /* the claim of every tuned zone must land within this many seconds of the executor stop */
 #endif
+#define AZ_TAN_N 90u                       /* E3p: the first 15 min of readings per zone, kept for the cold-start tangent L (relay skipped) */
 #define AZ_RELAY_N 720u                    /* relay store: 720 x 10 s = 2 h */
 #define AZ_RELAY_COLS 8u                   /* mean reading, common delivered duty, 3 zone readings, 3 zone delivered duties */
 #define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
@@ -1283,6 +1285,14 @@ typedef struct az_ws {
     uint8_t  rl_edges;                     /* rising edges seen since the last d change (the relay start is the first) */
     float    rl_pmin, rl_pmax;             /* extremes of the mean reading in the cycle now running */
     aaz_relay_levels_t rl_lv;
+    /* E3p: the result under construction (az_result_build, exit funnel only), the relay fit and the matched common FOPDT, the cold-start readings for the tangent L */
+    az_result_t rs[AAZ_MAX_ZONES];
+    aaz_relay_fit_t rs_rf;
+    aaz_fopdt_t rs_fc;
+    double   rs_ku, rs_tu;
+    uint8_t  dw_two_pt;                    /* bit k: the two-point loss refit of slot k succeeded (the incremental K exists) */
+    uint16_t tan_n;
+    float    tan_t[AAZ_MAX_ZONES][AZ_TAN_N];
     ThermoChannelSnapshot rl_snap;
     thermal_guard_input_t rl_gin;
     float    rl_store[AZ_RELAY_N][AZ_RELAY_COLS]; /* 23 kB, PSRAM with the rest of the workspace */
@@ -1361,6 +1371,11 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
 bool az_relay_begin(az_ws_t *w);
 void az_relay_tick(az_ws_t *w);
 void az_relay_release(az_ws_t *w);
+/* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.
+ * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (kp_ult NaN = no ultimate gain known). */
+void az_result_build(az_ws_t *w, bool ok_result);
+uint32_t az_res_refusal(uint32_t az_flags, bool ok_result);
+bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c, double kp_ult);
 /* The exit funnel and the abort helpers, shared with the relay file (autotune_engine_allzones.c). */
 void az_finish(az_ws_t *w, bool ok_result, const char *reason);
 void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone);

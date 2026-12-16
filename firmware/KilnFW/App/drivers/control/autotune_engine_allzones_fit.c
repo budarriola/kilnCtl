@@ -83,6 +83,10 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 void az_ws_sample(az_ws_t *w, bool record_ramp)
 {
     w->n_samples++;
+    if (w->tan_n < AZ_TAN_N) { /* E3p: the cold start, for the tangent L of a run that skips the relay */
+        for (uint8_t k = 0; k < w->nz; k++) w->tan_t[k][w->tan_n] = w->s_t[k];
+        w->tan_n++;
+    }
     az_ws_win_push(w);
     for (uint8_t k = 0; k < w->nz; k++) aaz_gb_tick(&w->gb[k], (double)w->s_t[k], (double)w->s_c[k]);
     if (!w->win_frozen) {
@@ -591,6 +595,7 @@ bool az_ws_dwell_soaked(const az_ws_t *w)
 AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
 {
     AZ_OUTSIDE_LOCK("dwell result");
+    w->dw_two_pt = 0u;
     double sum = 0.0;
     for (uint8_t k = 0; k < w->nz; k++) {
         if (!w->dz_ok[k] || !(w->dz_uinf[k] > 0.0) || !isfinite(w->dz_uinf[k])) return false;
@@ -608,6 +613,7 @@ AZF_NOINLINE bool az_ws_dwell_result(az_ws_t *w)
         if (!aaz_loss_two_point((double)w->t_amb_c, (double)w->t_cp_c, w->u_cp[k], (double)w->t_test_c, w->dz_uinf[k], &m2)) continue;
         w->loss[k] = m2;
         w->has_curve[k] = true;
+        w->dw_two_pt |= (uint8_t)(1u << k);
         if (!w->kw_ok) continue;
         double tw = 0.0, um = 0.0, kd = 0.0;
         for (uint16_t j = 0; j < AZ_WIN_N; j++) {

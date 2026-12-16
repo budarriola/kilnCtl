@@ -84,6 +84,7 @@ bool autotune_engine_run_all(float t, char *err, size_t cap)
 }
 static autotune_engine_status_t f_status;
 void autotune_engine_get_status(autotune_engine_status_t *out) { *out = f_status; }
+bool autotune_engine_get_az_result(uint8_t z, az_result_t *out) { (void)z; if (out) memset(out, 0, sizeof(*out)); return true; }
 void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = 0x03u; }
 
 /* ---- transport ---- */

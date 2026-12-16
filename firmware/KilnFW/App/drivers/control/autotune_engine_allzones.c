@@ -307,6 +307,15 @@ bool autotune_az_zone_claimed_locked(uint8_t zone_index, bool handed_over_only)
     return !handed_over_only || s_at.az_phase == AUTOTUNE_AZ_RELAY;
 }
 
+bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out)
+{
+    if (!out || zone >= 3u) return false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    *out = s_at.az_res[zone];
+    xSemaphoreGive(s_at.lock);
+    return true;
+}
+
 bool autotune_engine_allzones_active(void)
 {
     if (s_at.lock == NULL) return false;
@@ -352,6 +361,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     s_at.az_t_test_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
     s_at.az_dwell_s = 0u;
+    for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_ws = w;
@@ -475,6 +485,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
         }
     }
     az_relay_release(w); /* E3o: relays off, every hand-over claim released (a no-op before the hand-over) */
+    az_result_build(w, w->finish_ok); /* E3p: the per-zone result (refusals included), before the workspace is freed */
     profile_executor_at_board_lock_set(false);
     az_trace_flush(w); /* the partial last sample, before the workspace goes */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
@@ -493,6 +504,8 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
         }
         s_at.az_dwell_s = (uint32_t)w->dwell_n * (uint32_t)AAZ_GB_SAMPLE_S;
     }
+    for (uint8_t z = 0; z < 3u; z++) s_at.az_res[z].kind = AUTOTUNE_AZ_RES_NONE;
+    for (uint8_t k = 0; k < w->nz; k++) s_at.az_res[w->zi[k]] = w->rs[k];
     s_at.est_remaining_s = 0.0f;
     s_at.az_ws = NULL;
     s_at.az_started = false;

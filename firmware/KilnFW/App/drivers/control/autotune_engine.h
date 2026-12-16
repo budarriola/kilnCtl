@@ -689,6 +689,44 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_LIMIT 0x100000u /* a zone ran over its relay limit: the relay ended early, Quick result */
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
 
+/* E3p: the per-zone result of an all-zones run (zone-indexed like az_k_i, an untuned zone is kind NONE), written once by the exit funnel and kept
+ * after the workspace is freed. kind: FULL = gains from the relay (Tyreus-Luyben on the matched Ku/Tu), SKIPPED = no relay was run (the plan's skip
+ * rules): SIMC on the secant K with the tangent L, flagged; QUICK = the run ended after the dwell without a relay result (relay blocked, short,
+ * 16 h cap): the same SIMC numbers, flagged; REFUSED = no gains (the run ended with a flag that forbids them, or the gains failed their bounds).
+ * K and k' are C per duty and C/s per duty (deltas; the JSON stays Celsius). Unknown values are NaN. kp is duty per C, ti seconds. */
+#define AUTOTUNE_AZ_RES_NONE    0u
+#define AUTOTUNE_AZ_RES_FULL    1u
+#define AUTOTUNE_AZ_RES_SKIPPED 2u
+#define AUTOTUNE_AZ_RES_QUICK   3u
+#define AUTOTUNE_AZ_RES_REFUSED 4u
+#define AUTOTUNE_AZ_RF_SECANT_K     0x0001u /* the two-point loss refit was refused: the common and the zone K are the SECANT K (flagged fallback) */
+#define AUTOTUNE_AZ_RF_TANGENT_L    0x0002u /* L is the cold-start tangent L (no relay result for this zone) */
+#define AUTOTUNE_AZ_RF_L_DEFAULT    0x0004u /* no tangent either: L is the 60 s default */
+#define AUTOTUNE_AZ_RF_NO_KPRIME    0x0008u /* no k' measured: tau and the feed-forward are unknown (NaN) */
+#define AUTOTUNE_AZ_RF_NO_RELAY_FIT 0x0010u /* the relay finished but its fit or the matched FOPDT failed: SIMC fallback */
+#define AUTOTUNE_AZ_RF_BOUNDS       0x0020u /* the gains failed the over-fire bounds: withheld, not clamped */
+#define AUTOTUNE_AZ_RF_NO_DWELL     0x0040u /* no dwell result to build on */
+#define AUTOTUNE_AZ_RF_THIN_MARGIN  0x0080u /* FULL: the gains are within 1.5 of the windowed loop's own measured ultimate gain (1 / |G| at the relay frequency), flagged not changed */
+#define AUTOTUNE_AZ_RF_REF_REACH    0x0100u /* refusal reasons: the run ended with the matching az_flags bit or state */
+#define AUTOTUNE_AZ_RF_REF_TEST     0x0200u
+#define AUTOTUNE_AZ_RF_REF_DWELLNONE 0x0400u
+#define AUTOTUNE_AZ_RF_REF_HOLD     0x0800u
+#define AUTOTUNE_AZ_RF_REF_LIMIT    0x1000u
+#define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u
+typedef struct {
+    uint8_t  kind;
+    uint8_t  zone;
+    uint16_t pad;
+    uint32_t flags; /* AUTOTUNE_AZ_RF_* */
+    float k, kprime, tau_s, l_s, alpha, beta, w; /* K (C per duty; incremental from the loss model when it was refit), k' (C/s per duty), tau = K / k', L, loss model, weight */
+    float ku, tu_s;                              /* the matched ultimate point of the common mode (FULL), else NaN */
+    float kp, ti_s;                              /* the gains (NaN = none) */
+    float pid_range_c;                           /* max(25, 2 k' (1 - u_hold) (L + window / 2)) */
+    float ff_k, ff_tau_s, ff_l_s;                /* feed-forward model: secant K, tau = K / k', L + one heater window */
+} az_result_t;
+/* False for a zone outside 0..2. */
+bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);
+
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */
 bool autotune_engine_allzones_active(void);

@@ -8118,6 +8118,8 @@ static void test_e3o_loadcap_case15(void);
 static void test_e3o_relay_skip_rules(void);
 static void test_e3o_relay_growth_and_budget(void);
 static void test_e3o_review_cases(void);
+static void test_e3p_refusals_and_bounds(void);
+static void test_e3p_result(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8302,6 +8304,8 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_relay_skip_rules();
     test_e3o_relay_growth_and_budget();
     test_e3o_review_cases();
+    test_e3p_refusals_and_bounds();
+    test_e3p_result();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -10011,6 +10015,9 @@ static void test_e3k_ownership_and_exit(void)
 // ---------------------------------------------------------------------------
 static float s_o_t[3], s_o_k[3];
 static float s_o_tau_s = 12000.0f;
+static int s_o_delay_ticks; /* E3p: transport delay of the plant, ticks (0 = none) */
+static float s_o_dl[3][600];
+static unsigned s_o_dl_pos;
 
 static void o_stub_temps(void)
 {
@@ -10035,9 +10042,14 @@ static void o_tick(void)
     g_test_stub_tick += 1000u;
     (void)autotune_az_task_tick();
     for (int z = 0; z < 3; z++) {
-        const float on = (s_stub_relay_state >> z) & 1u ? 1.0f : 0.0f;
+        float on = (s_stub_relay_state >> z) & 1u ? 1.0f : 0.0f;
+        if (s_o_delay_ticks > 0) { /* E3p: a transport delay on the heat (a ring of the relay states) */
+            s_o_dl[z][s_o_dl_pos % 600u] = on;
+            on = s_o_dl_pos >= (unsigned)s_o_delay_ticks ? s_o_dl[z][(s_o_dl_pos - (unsigned)s_o_delay_ticks) % 600u] : 0.0f;
+        }
         s_o_t[z] += (25.0f + s_o_k[z] * on - s_o_t[z]) / s_o_tau_s;
     }
+    s_o_dl_pos++;
     o_stub_temps();
 }
 
@@ -10500,6 +10512,239 @@ static void test_e3o_review_cases(void)
                    "cap 1 and three zones holding 0.45 each: the checkpoint stops flagged CP_HEADROOM");
         o_cleanup();
     }
+}
+
+// ---------------------------------------------------------------------------
+// E3p: the relay fit and the per-zone result (autotune_engine_allzones_relay.c, az_result_build). Pure rules first, then the real engine through a
+// relay to RELAY_DONE and the result built on its workspace and on copies of it.
+// ---------------------------------------------------------------------------
+static void test_e3p_refusals_and_bounds(void)
+{
+    TEST_SECTION("E3p: the refusal mask (one branch per flag) and the over-fire bounds on the gains (one branch per rule)");
+    struct { uint32_t f; bool ok; uint32_t want; const char *what; } rc[] = {
+        {AUTOTUNE_AZ_FLAG_REACH_STOP, true, AUTOTUNE_AZ_RF_REF_REACH, "REACH_STOP refuses"},
+        {AUTOTUNE_AZ_FLAG_TEST_STOP, true, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE refuses"},
+        {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, true, AUTOTUNE_AZ_RF_REF_HOLD, "HOLD_REFUSED refuses"},
+        {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, AUTOTUNE_AZ_RF_REF_LIMIT, "RELAY_LIMIT refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, AUTOTUNE_AZ_RF_REF_ABORTED, "an ABORTED run refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_MISMATCH, true, 0u, "a measured relay run is not refused"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT, true, 0u, "skipped, blocked and short relays are not refused (Quick result)"},
+        {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
+    };
+    for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok) == rc[i].want, rc[i].what);
+    const double span = 1080.0;
+    TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, 0.0088), "good gains pass (kp x 2 = 0.008 under the ultimate 0.0088)");
+    TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, NAN), "no ultimate gain known: that rule is off");
+    TEST_CHECK(!az_res_gains_ok(NAN, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(0.0, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(-0.004, 1500.0, 90.0, span, NAN), "kp NaN, zero or negative");
+    TEST_CHECK(!az_res_gains_ok(0.004, NAN, 90.0, span, NAN) && !az_res_gains_ok(0.004, 0.0, 90.0, span, NAN), "Ti NaN or zero");
+    TEST_CHECK(!az_res_gains_ok(0.004, 1500.0, 90.0, 0.0, NAN) && !az_res_gains_ok(0.004, 1500.0, 90.0, NAN, NAN), "no span");
+    TEST_CHECK(az_res_gains_ok(0.09, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(0.1, 1500.0, 90.0, span, NAN), "over-fire: a band under 1 % of the span (kp x span > 100) is refused");
+    TEST_CHECK(!az_res_gains_ok(0.004, 17.0 * 3600.0, 90.0, span, NAN), "Ti over 16 h");
+    TEST_CHECK(!az_res_gains_ok(0.004, 60.0, 90.0, span, NAN) && az_res_gains_ok(0.004, 90.0, 90.0, span, NAN), "Ti under the dead time");
+    TEST_CHECK(!az_res_gains_ok(0.0045, 1500.0, 90.0, span, 0.0088), "within a factor 2 of the ultimate gain (0.009 > 0.0088)");
+}
+
+static az_ws_t *e3p_copy(const az_ws_t *w)
+{
+    az_ws_t *c = (az_ws_t *)malloc(sizeof(*c));
+    if (c) memcpy(c, w, sizeof(*c));
+    return c;
+}
+
+static bool e3p_gains_nan(const az_result_t *r) { return !isfinite(r->kp) && !isfinite(r->ti_s); }
+
+/* The exact ultimate point of K e^(-L s) / (tau s + 1): atan(w tau) + w L = pi (bisection, independent of aaz_ultimate_point). */
+static void e3p_truth(double K, double tau, double L, double *ku, double *tu)
+{
+    double lo = 1e-7, hi = 3.14159265358979 / L;
+    for (int i = 0; i < 100; i++) {
+        const double m = 0.5 * (lo + hi);
+        if (atan(m * tau) + m * L < 3.14159265358979) lo = m; else hi = m;
+    }
+    const double wu = 0.5 * (lo + hi);
+    *ku = sqrt(1.0 + wu * wu * tau * tau) / K;
+    *tu = 2.0 * 3.14159265358979 / wu;
+}
+
+/* A relay limit cycle on a known plant (K C per duty, tau, transport delay L, all three zones alike) into c's relay store: the sampled mean reading
+ * and the delivered common and zone duties of a square wave u0 +- d switched on the mean against T_test +- h, 10 s samples, the full 2 h store. */
+static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u0, double d, double h)
+{
+    static double ub[8000];
+    const double tt = (double)c->t_test_c;
+    double y = 0.0;
+    bool hi = true;
+    memset(c->rl_store, 0, sizeof(c->rl_store));
+    static double frac[AZ_RELAY_N]; /* the per-sample on-fraction (the power the plant saw); the stored duty is its 60 s trailing mean, the reading the sample mean */
+    for (unsigned n = 0; n < AZ_RELAY_N; n++) {
+        double sum = 0.0;
+        for (int s = 0; s < 10; s++) {
+            const unsigned t = n * 10u + (unsigned)s;
+            if (hi && y > h) hi = false;
+            else if (!hi && y < -h) hi = true;
+            ub[t] = u0 + (hi ? d : -d);
+            const double ud = t >= (unsigned)L ? ub[t - (unsigned)L] : u0;
+            y += (K * (ud - u0) - y) / tau;
+            sum += y;
+        }
+        const float tm = (float)(tt + sum / 10.0);
+        double fs = 0.0;
+        for (int s = 0; s < 10; s++) fs += ub[n * 10u + (unsigned)s];
+        frac[n] = fs / 10.0;
+        double um = 0.0;
+        const unsigned m = n + 1u < AZ_DELIVERED_WIN_SAMPLES ? n + 1u : AZ_DELIVERED_WIN_SAMPLES;
+        for (unsigned j = 0; j < m; j++) um += frac[n - j];
+        const float u = (float)(um / (double)m);
+        c->rl_store[n][0] = tm;
+        c->rl_store[n][1] = u;
+        for (int k = 0; k < 3; k++) {
+            c->rl_store[n][2 + k] = tm;
+            c->rl_store[n][5 + k] = u;
+        }
+    }
+    c->rl_n = AZ_RELAY_N;
+    for (int k = 0; k < 3; k++) {
+        c->rl_w[k] = c->dw_w[k] = 1.0;
+        c->dw_k[k] = K;
+        c->dz_uinf[k] = ((double)c->t_test_c - (double)c->t_amb_c) / K;
+        c->kp_use[k] = c->dw_kp[k] = K / tau;
+        c->loss[k] = (aaz_loss_t){.alpha = 1.0 / K, .beta = 0.0, .t_amb_c = (double)c->t_amb_c, .ok = true};
+        c->has_curve[k] = true;
+    }
+    c->dw_two_pt = 0x07;
+    c->flags = (c->flags & ~(AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_DWELL_DONE;
+    c->dwell_valid = true;
+    c->cap_fin = false;
+}
+
+static void test_e3p_result(void)
+{
+    TEST_SECTION("E3p: the per-zone result: relay fit, TL gains, fallbacks (secant K, SIMC), Quick result, refusals and bounds");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    s_o_delay_ticks = 150;
+    s_o_dl_pos = 0u;
+    memset(s_o_dl, 0, sizeof(s_o_dl));
+    s_at.az_ws->rl_h = 1.0f;
+    az_ws_t *snap = NULL;
+    for (int n = 0; n < 40000 && k_running(); n++) {
+        if (s_at.az_ws && s_at.az_ws->rl_cyc_ok >= AZ_RELAY_CYCLES - 1u) {
+            free(snap);
+            snap = e3p_copy(s_at.az_ws);
+        }
+        o_tick();
+    }
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && snap != NULL, "the engine ran through the relay phase to the end");
+    for (int z = 0; z < 3 && snap; z++) {
+        const az_result_t *r = &s_at.az_res[z];
+        TEST_CHECK((r->kind == AUTOTUNE_AZ_RES_FULL || r->kind == AUTOTUNE_AZ_RES_QUICK) && r->zone == (uint8_t)z && isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f &&
+                       isfinite(r->k) && isfinite(r->kprime) && fabsf(r->tau_s - r->k / r->kprime) < 1e-3f * r->tau_s,
+                   "the real exit funnel stored a zone-indexed result with gains, K, k' and tau = K / k'");
+    }
+    if (!snap) return;
+    /* the relay fit and the gains against a known plant */
+    az_ws_t *c = e3p_copy(snap);
+    {
+        const double K = 2000.0, tau = 6000.0, L = 120.0;
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+        az_result_build(c, true);
+        double ku_t, tu_t;
+        e3p_truth(K, tau, L, &ku_t, &tu_t);
+        bool ok = true, ok_l = true, ok_g = true, ok_m = true;
+        for (int z = 0; z < 3; z++) {
+            const az_result_t *r = &c->rs[z];
+            ok = ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & (AUTOTUNE_AZ_RF_SECANT_K | AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_RELAY_FIT)) == 0u && r->zone == (uint8_t)z;
+            ok = ok && fabs((double)r->ku - ku_t) <= 0.10 * ku_t && fabs((double)r->tu_s - tu_t) <= 0.10 * tu_t;
+            ok_l = ok_l && fabs((double)r->l_s - L) <= 15.0;
+            ok_g = ok_g && fabs((double)r->kp - (double)r->w * (double)r->ku / 2.2) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - 2.2 * (double)r->tu_s) < 1e-3 * (double)r->ti_s;
+            const double win = (double)r->ff_l_s - (double)r->l_s;
+            const double rng = 2.0 * (K / tau) * (1.0 - 0.54) * ((double)r->l_s + 0.5 * win);
+            ok_m = ok_m && fabs((double)r->k - K) < 1.0 && fabs((double)r->tau_s - tau) < 1.0 && fabs((double)r->pid_range_c - fmax(25.0, rng)) < 0.5 && r->ff_k == r->k &&
+                   fabs((double)r->ff_tau_s - tau) < 1.0 && fabs((double)r->alpha - 1.0 / K) < 1e-7;
+        }
+        TEST_CHECK(ok, "relay fit on a known plant: FULL, matched Ku and Tu within 10 % of the exact ultimate point, no fallback flag");
+        TEST_CHECK(ok_l, "L_i within max(30 s, 25 %) of the plant's dead time");
+        TEST_CHECK(ok_g, "gains: kp = w Ku / 2.2, Ti = 2.2 Tu (Tyreus-Luyben on the MATCHED ultimate point)");
+        TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
+        TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0, (double)c->rs[0].w * (double)c->rs[0].ku), "the built gains pass their own bounds");
+        c->dw_two_pt = 0u; /* the two-point refit was refused: the secant K (equal here: a linear plant) */
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u && (c->rs[2].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u &&
+                       fabs((double)c->rs[0].ku - ku_t) <= 0.10 * ku_t && isfinite(c->rs[0].kp),
+                   "a refused two-point refit: the secant-K FOPDT, flagged SECANT_K on every zone, gains still built");
+        c->dw_two_pt = 0x07u;
+        c->rl_n = 10u; /* no whole cycles to fit */
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && isfinite(c->rs[0].kp) && !isfinite(c->rs[0].ku),
+                   "a relay that finished but cannot be fitted: SIMC fallback, Quick, flagged NO_RELAY_FIT, no Ku");
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+        c->t_amb_c = -1.0e6f; /* a span so wide that every kp over-fires */
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && e3p_gains_nan(&c->rs[0]) && isfinite(c->rs[0].ku), "TL gains over the bound: withheld and flagged BOUNDS, not clamped");
+    }
+    free(c);
+    c = e3p_copy(snap);
+    c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+    az_result_build(c, true);
+    TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u && isfinite(c->rs[1].kp) && c->rs[1].kp > 0.0f &&
+                   !isfinite(c->rs[1].ku) && isfinite(c->rs[1].tau_s),
+               "relay skipped: SIMC on the secant K, L flagged (tangent or default), the SKIPPED kind");
+    const double simc_l = c->rs[1].l_s < 30.0f ? 30.0 : (double)c->rs[1].l_s;
+    TEST_CHECK(fabs((double)c->rs[1].kp - (double)c->rs[1].tau_s / ((double)c->rs[1].k * 2.0 * simc_l)) < 1e-3 * (double)c->rs[1].kp &&
+                   fabs((double)c->rs[1].ti_s - fmin((double)c->rs[1].tau_s, 8.0 * simc_l)) < 1e-3 * (double)c->rs[1].ti_s,
+               "SIMC PI: kp = tau / (2 K L), Ti = min(tau, 8 L), L floored at 30 s");
+    free(c);
+    const uint32_t quick_cases[] = {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, 0u};
+    for (int i = 0; i < 3; i++) {
+        c = e3p_copy(snap);
+        c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | quick_cases[i];
+        c->cap_fin = (i == 2);
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && isfinite(c->rs[0].kp), i == 0 ? "relay blocked: the Quick result" : i == 1 ? "relay short: the Quick result" : "16 h cap after the dwell: the Quick result");
+        free(c);
+    }
+    /* refusals: no gains, no Quick result, whatever the dwell holds */
+    const struct { uint32_t f; bool ok; uint32_t reason; const char *what; } ref[] = {
+        {AUTOTUNE_AZ_FLAG_REACH_STOP, true, AUTOTUNE_AZ_RF_REF_REACH, "REACH_STOP"},
+        {AUTOTUNE_AZ_FLAG_TEST_STOP, true, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP"},
+        {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE"},
+        {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, false, AUTOTUNE_AZ_RF_REF_HOLD | AUTOTUNE_AZ_RF_REF_ABORTED, "HOLD_REFUSED"},
+        {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, AUTOTUNE_AZ_RF_REF_LIMIT, "RELAY_LIMIT"},
+        {0u, false, AUTOTUNE_AZ_RF_REF_ABORTED, "an abort"},
+    };
+    for (unsigned i = 0; i < sizeof(ref) / sizeof(ref[0]); i++) {
+        c = e3p_copy(snap);
+        c->flags |= ref[i].f;
+        az_result_build(c, ref[i].ok);
+        bool all = true;
+        for (int z = 0; z < 3; z++) all = all && c->rs[z].kind == AUTOTUNE_AZ_RES_REFUSED && c->rs[z].flags == ref[i].reason && e3p_gains_nan(&c->rs[z]) && !isfinite(c->rs[z].k);
+        TEST_CHECK(all, ref[i].what);
+        free(c);
+    }
+    /* no dwell result (checkpoint stop): nothing to build on */
+    c = e3p_copy(snap);
+    c->dwell_valid = false;
+    az_result_build(c, true);
+    TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_NONE && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u && e3p_gains_nan(&c->rs[0]), "no dwell result: kind NONE, flagged NO_DWELL");
+    free(c);
+    /* no k' anywhere: tau and the FF model are unknown, no gains from a rule that needs tau */
+    c = e3p_copy(snap);
+    c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+    for (int z = 0; z < 3; z++) c->kp_use[z] = c->dw_kp[z] = 0.0;
+    az_result_build(c, true);
+    TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_KPRIME) != 0u && e3p_gains_nan(&c->rs[0]) && c->rs[0].pid_range_c == 25.0f, "no k': no SIMC gains, REFUSED, flagged NO_KPRIME, the range stays at its floor");
+    free(c);
+    /* bounds: withheld and flagged, never clamped */
+    c = e3p_copy(snap);
+    c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+    for (int z = 0; z < 3; z++) c->kp_use[z] = 2e-4; /* a slow k' with the 30 s L floor: kp = 1 / (2 k' L) = 83 */
+    az_result_build(c, true);
+    TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && e3p_gains_nan(&c->rs[0]) && isfinite(c->rs[0].k), "SIMC gains over the over-fire bound: withheld and flagged BOUNDS, the model fields stay");
+    free(c);
+    free(snap);
+    s_o_delay_ticks = 0;
+    o_cleanup();
 }
 
 int main(void)

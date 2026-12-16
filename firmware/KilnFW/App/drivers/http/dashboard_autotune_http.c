@@ -52,6 +52,15 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_RELAY_DONE, "relay_done"},       {AUTOTUNE_AZ_FLAG_RELAY_SHORT, "relay_short"},
     {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
 };
+/* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
+static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {
+    {AUTOTUNE_AZ_RF_SECANT_K, "secant_k"},       {AUTOTUNE_AZ_RF_TANGENT_L, "tangent_l"},     {AUTOTUNE_AZ_RF_L_DEFAULT, "l_default"},
+    {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
+    {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"}, {AUTOTUNE_AZ_RF_THIN_MARGIN, "thin_margin"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
+    {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"},
+    {AUTOTUNE_AZ_RF_REF_LIMIT, "refused_relay_limit"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+};
+static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
 static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb", "settle", "dwell", "relay", "", ""};
 
@@ -76,6 +85,54 @@ static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const fl
         if (k) json[o++] = ',';
         if (o + 24 >= cap) return cap;
         o += (size_t)az_num(json + o, cap - o, v[k], kind, fmt);
+    }
+    if (o + 2 >= cap) return cap;
+    json[o++] = ']';
+    json[o] = '\0';
+    return o;
+}
+
+/* Appends `,"az_result":[{...},...]` for the tuned zones (zone-indexed, K and k' stay C per duty and C/s per duty: deltas, the UI converts). Returns the new
+ * offset, or cap when it does not fit. noinline: the 100 B result copy lives in this frame only. */
+static __attribute__((noinline)) size_t az_result_append(char *json, size_t cap, size_t o, uint8_t tuned_mask)
+{
+    int w = snprintf(json + o, cap - o, ",\"az_result\":[");
+    if (w < 0 || (size_t)w >= cap - o) return cap;
+    o += (size_t)w;
+    bool first = true;
+    for (uint8_t z = 0; z < 3u; z++) {
+        az_result_t r;
+        if (!(tuned_mask & (1u << z)) || !autotune_engine_get_az_result(z, &r)) continue;
+        w = snprintf(json + o, cap - o, "%s{\"zone\":%u,\"kind\":\"%s\",\"flags\":%lu,\"flag_names\":[", first ? "" : ",", (unsigned)z,
+                     r.kind < 5u ? k_az_res_kind_names[r.kind] : "none", (unsigned long)r.flags);
+        if (w < 0 || (size_t)w >= cap - o) return cap;
+        o += (size_t)w;
+        first = false;
+        bool f1 = true;
+        for (size_t i = 0; i < sizeof(k_az_res_flag_names) / sizeof(k_az_res_flag_names[0]); i++) {
+            if (!(r.flags & k_az_res_flag_names[i].mask)) continue;
+            w = snprintf(json + o, cap - o, "%s\"%s\"", f1 ? "" : ",", k_az_res_flag_names[i].name);
+            if (w < 0 || (size_t)w >= cap - o) return cap;
+            o += (size_t)w;
+            f1 = false;
+        }
+        const struct { const char *key; float v; const char *fmt; } f[] = {
+            {"k", r.k, "%.3f"},         {"kprime", r.kprime, "%.6f"},   {"tau_s", r.tau_s, "%.0f"},     {"l_s", r.l_s, "%.1f"},
+            {"alpha", r.alpha, "%.6g"}, {"beta", r.beta, "%.6g"},       {"w", r.w, "%.4f"},             {"ku", r.ku, "%.6g"},
+            {"tu_s", r.tu_s, "%.1f"},   {"kp", r.kp, "%.6g"},           {"ti_s", r.ti_s, "%.1f"},       {"pid_range_c", r.pid_range_c, "%.1f"},
+            {"ff_k", r.ff_k, "%.3f"},   {"ff_tau_s", r.ff_tau_s, "%.0f"}, {"ff_l_s", r.ff_l_s, "%.1f"},
+        };
+        if (o + 2 >= cap) return cap;
+        json[o++] = ']';
+        for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
+            w = snprintf(json + o, cap - o, ",\"%s\":", f[i].key);
+            if (w < 0 || (size_t)w >= cap - o || o + (size_t)w + 24 >= cap) return cap;
+            o += (size_t)w;
+            o += (size_t)az_num(json + o, cap - o, f[i].v, AZ_KIND_NONE, f[i].fmt);
+        }
+        if (o + 2 >= cap) return cap;
+        json[o++] = '}';
+        json[o] = '\0';
     }
     if (o + 2 >= cap) return cap;
     json[o++] = ']';
@@ -132,6 +189,7 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     o = az_arr(json, cap, o, "az_k_i", st->az_k_i, cnt, (int)UNIT_PREF_KIND_RATE, "%.3f");
     if (o < cap) o = az_arr(json, cap, o, "az_w_i", st->az_w_i, cnt, AZ_KIND_NONE, "%.4f");
     if (o < cap) o = az_arr(json, cap, o, "az_kprime_dwell", st->az_kprime_dwell, cnt, (int)UNIT_PREF_KIND_RATE, "%.6f");
+    if (o < cap) o = az_result_append(json, cap, o, set->tuned_mask);
     if (o + 2 >= cap) goto undo;
     json[o++] = '}';
     json[o] = '\0';

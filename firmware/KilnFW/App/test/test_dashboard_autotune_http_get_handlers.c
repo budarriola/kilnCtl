@@ -27,6 +27,8 @@ void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out
 static autotune_rga_t f_rga;
 void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_rga_t *out) { (void)m; *out = f_rga; }
 static uint8_t f_az_mask = 0x03u;
+static az_result_t f_az_res[3];
+bool autotune_engine_get_az_result(uint8_t z, az_result_t *out) { if (!out || z >= 3u) return false; *out = f_az_res[z]; return true; }
 void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = f_az_mask; }
 static size_t f_az_total;
 static int f_az_calls;
@@ -278,6 +280,28 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
     TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
+    /* E3p: the per-zone result block, zone-indexed, only the tuned zones, NaN as null, K and k' in Celsius per duty */
+    memset(f_az_res, 0, sizeof(f_az_res));
+    for (int z = 0; z < 3; z++) {
+        f_az_res[z].zone = (uint8_t)z;
+        f_az_res[z].k = f_az_res[z].kprime = f_az_res[z].tau_s = f_az_res[z].l_s = f_az_res[z].alpha = f_az_res[z].beta = NAN;
+        f_az_res[z].w = f_az_res[z].ku = f_az_res[z].tu_s = f_az_res[z].kp = f_az_res[z].ti_s = f_az_res[z].pid_range_c = NAN;
+        f_az_res[z].ff_k = f_az_res[z].ff_tau_s = f_az_res[z].ff_l_s = NAN;
+    }
+    f_az_res[0].kind = AUTOTUNE_AZ_RES_FULL;
+    f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
+    f_az_res[0].k = 100.0f; f_az_res[0].kprime = 0.01f; f_az_res[0].tau_s = 10000.0f; f_az_res[0].l_s = 90.0f; f_az_res[0].kp = 0.0042f; f_az_res[0].ti_s = 1500.0f;
+    f_az_res[0].pid_range_c = 25.0f; f_az_res[0].w = 1.25f; f_az_res[0].ff_k = 100.0f; f_az_res[0].ff_tau_s = 10000.0f; f_az_res[0].ff_l_s = 150.0f;
+    f_az_res[1].kind = AUTOTUNE_AZ_RES_REFUSED;
+    f_az_res[1].flags = AUTOTUNE_AZ_RF_REF_REACH;
+    f_az_res[2].kind = AUTOTUNE_AZ_RES_FULL; /* an untuned zone is never listed */
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"az_result\":[{\"zone\":0,\"kind\":\"full\",\"flags\":1,\"flag_names\":[\"secant_k\"],\"k\":100.000,\"kprime\":0.010000,\"tau_s\":10000") != NULL,
+               "az_result zone 0: kind, flags and K / k' in C per duty");
+    TEST_CHECK(strstr(s_reply, "\"kp\":0.0042,\"ti_s\":1500.0,\"pid_range_c\":25.0") != NULL, "gains and range");
+    TEST_CHECK(strstr(s_reply, "{\"zone\":1,\"kind\":\"refused\",\"flags\":256,\"flag_names\":[\"refused_reach_stop\"],\"k\":null") != NULL, "a refused zone: no numbers");
+    TEST_CHECK(strstr(s_reply, "\"zone\":2") == NULL, "an untuned zone is not listed");
+    TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "nan") == NULL, "still one closed JSON object, no NaN token");
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "unit F selected: JSON stays Celsius, temp_unit says F");
