@@ -81,6 +81,7 @@
                                 * bare ACK -- see the push immediately after the ceiling guard below. */
 #include "update_settings.h" /* WP9: top-level "update_repo" */
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" (spare-relay on/off outputs) */
 #include "display_power_cfg.h" /* top-level "display_power" */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" */
@@ -1214,6 +1215,7 @@ static bool backup_import_relay_cycles(const char *body, bool commit, kiln_cfg_p
                                        size_t err_cap);
 static bool backup_import_prefs(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
                                size_t err_cap);
+static bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg, size_t err_cap);
 static bool backup_import_aux_outputs_commit(const char *body, bool enable_phase, bool *wrote, char *err_msg,
                                              size_t err_cap);
 
@@ -3705,6 +3707,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_relay_cycles(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
+    if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {
+        return false; // zones already landed: reported as a partial write by the caller
+    }
     if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
@@ -3896,6 +3901,60 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_relay_cycles(const char *body, 
         if (counts[i] < live_now[i]) {
             s_rc_kept_mask |= (uint8_t)(1u << i); /* live > backup: live count kept */
         }
+    }
+    return true;
+}
+
+/* Optional top-level "witness_offsets" [{"l":degC,"n":firings} x up to WITNESS_OFFSETS_MAX_ZONES]
+ * (backup_export_witness_offsets()). Absent = no-op. Present: an array of at most one entry per zone, each
+ * with a finite l within the 50 C hard limit and an integer n in 0..WITNESS_OFFSETS_MAX_N (n 0 needs l 0);
+ * anything else refuses the WHOLE restore in pass 1. Zones missing from a short array are cleared. The commit
+ * runs after the zones landed, so the restored values carry the restored zones' meaning stamp. */
+static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg,
+                                                                 size_t err_cap)
+{
+    const char *arr = backup_json_obj_find(body, "witness_offsets");
+    if (arr == NULL) {
+        return true;
+    }
+    if (*backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "witness_offsets must be an array");
+        return false;
+    }
+    float l[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    int n[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    size_t count = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
+        if (count >= WITNESS_OFFSETS_MAX_ZONES) {
+            snprintf(err_msg, err_cap, "witness_offsets: more than %u zones", (unsigned)WITNESS_OFFSETS_MAX_ZONES);
+            return false;
+        }
+        double dl = 0.0;
+        double dn = 0.0;
+        if (*backup_json_skip_ws(e) != '{' || !backup_json_field_num(e, "l", &dl) ||
+            !backup_json_field_num(e, "n", &dn) || (double)(long long)dn != dn || dn < 0.0 ||
+            dn > (double)WITNESS_OFFSETS_MAX_N || !(dl >= -(double)WITNESS_OFFSETS_HARD_C) ||
+            !(dl <= (double)WITNESS_OFFSETS_HARD_C)) {
+            snprintf(err_msg, err_cap, "witness_offsets[%u]: l must be within +-%d C and n an integer 0..%d",
+                     (unsigned)count, (int)WITNESS_OFFSETS_HARD_C, WITNESS_OFFSETS_MAX_N);
+            return false;
+        }
+        l[count] = (float)dl;
+        n[count] = (int)dn;
+        if (!witness_offsets_values_ok(l[count], n[count])) {
+            snprintf(err_msg, err_cap, "witness_offsets[%u]: n 0 needs l 0", (unsigned)count);
+            return false;
+        }
+        count++;
+    }
+    if (!commit) {
+        return true;
+    }
+    if (witness_offsets_import(l, n) != ESP_OK) {
+        snprintf(err_msg, err_cap,
+                 "witness_offsets could not be persisted -- kiln_configs, zones, update_repo, aux_outputs and "
+                 "relay_cycles already landed; preferences and profiles were NOT written");
+        return false;
     }
     return true;
 }
@@ -4735,6 +4794,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     }
     if (!backup_import_relay_cycles(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: malformed relay_cycles refuses the WHOLE restore, nothing written
+    }
+    if (!backup_import_witness_offsets(body, false, err_msg, err_cap)) {
+        return false; // pass 1: a malformed or out-of-range witness_offsets refuses the WHOLE restore, nothing written
     }
     if (!backup_import_prefs(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: an invalid preference refuses the WHOLE restore, nothing written

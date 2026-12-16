@@ -34,6 +34,7 @@
 #include "profiles_cfg_fs.h"
 #include "profiles_scope_cfg_files.h"
 #include "zones_http_internal.h"
+#include "witness_offsets_store.h"
 
 static const char *SCRATCH_BASE = "cfg_fs_test_zone_normals";
 
@@ -262,6 +263,15 @@ static void test_kiln_scope_deletes_every_listed_file(void)
     size_t n = 0;
     const char *const *paths = kiln_scope_cfg_files_list(&n);
     TEST_CHECK(n >= 11, "the list covers every kiln_nvs mirror (11 today; tools/check_kiln_scope_cfg_mirrors.ps1 enforces completeness)");
+    {
+        bool has_witness = false;
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(paths[i], WITNESS_OFFSETS_FILE_PATH) == 0) {
+                has_witness = true;
+            }
+        }
+        TEST_CHECK(has_witness, "the list names the witness learned-offset file (WITNESS_CONE_PLAN WP8)");
+    }
     const uint8_t payload[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     for (size_t i = 0; i < n; i++) {
         TEST_CHECK(cfg_fs_write_atomic(paths[i], payload, sizeof(payload)) == ESP_OK, "setup: write listed file");

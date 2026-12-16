@@ -304,7 +304,8 @@ def test_additive_top_level_prefs_pass_through():
     base = json.loads((FIXTURES / "v1_synthesized.json").read_text(encoding="utf-8"))
     extra = {"relay_cycles": {"hw_relays": 4, "c0": 1}, "unit": 1, "ramp_assist": True,
              "display_power": {"brightness_percent": 50}, "hidden_builtin_profiles": ["a"],
-             "tz": "UTC0", "relay_names": [{"relay": 1, "name": "x", "type": 2}]}
+             "tz": "UTC0", "relay_names": [{"relay": 1, "name": "x", "type": 2}],
+             "witness_offsets": [{"l": 4.5, "n": 2}, {"l": 0, "n": 0}, {"l": -3, "n": 1}]}
     doc = dict(base)
     doc.update(extra)
     for target in (1, 3, 4, int(doc["version"])):

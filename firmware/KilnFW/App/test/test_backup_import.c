@@ -861,7 +861,7 @@ static void bi_mount_fresh_cfg(void)
     /* aux_out.dat too: it lives on the same scratch mount, and a file left by an
      * earlier test would otherwise leak aux state into the next one. */
     static const char *const files[] = { KILN_CFG_STORE_FILE_PATH, UPDATE_SETTINGS_FILE_PATH,
-                                         AUX_OUTPUTS_FILE_PATH };
+                                         AUX_OUTPUTS_FILE_PATH, WITNESS_OFFSETS_FILE_PATH };
     char path[600];
     cfg_fs_deinit();
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -884,6 +884,7 @@ static void bi_mount_fresh_cfg(void)
 static void reset_stub_state(void)
 {
     bi_mount_fresh_cfg();
+    witness_offsets_reset_for_test();
     test_safety_cfg_store_mark_fetched_for_kiln_cfg_store_test();
     memset(s_writes, 0, sizeof(s_writes));
     /* Stub slots are seeded CUSTOM so tests start from a link-free config. (A live factory board can hold raw 0
@@ -9351,6 +9352,84 @@ static void test_relay_cycles_bad_input_refuses_whole_restore(void)
     }
 }
 
+// ---- witness_offsets (WITNESS_CONE_PLAN WP8): learned cone offsets, export + import ----
+static void test_witness_offsets_round_trip_and_absent_preserves(void)
+{
+    TEST_SECTION("backup witness_offsets -- exported, restored after a reset, absent key preserves");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK, "setup: stamps");
+    TEST_CHECK(witness_offsets_set(0, 4.5f, 2) == ESP_OK && witness_offsets_set(2, -12.25f, 7) == ESP_OK,
+               "setup: zones 0 and 2 learned");
+    TEST_CHECK(run_export() == ESP_OK, "export succeeds");
+    TEST_CHECK(strstr(s_export_body, "\"witness_offsets\":[{\"l\":4.5,\"n\":2},{\"l\":0,\"n\":0},"
+                                     "{\"l\":-12.25,\"n\":7}]") != NULL,
+               "every zone's l and n are exported, zone order, n 0 = nothing learned");
+    char *saved = strdup(s_export_body);
+    TEST_CHECK(saved != NULL, "copy the exported document");
+    if (saved != NULL) {
+        witness_offsets_reset_for_test();
+        (void)cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH); // factory reset
+        TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK, "stamps again after the reset");
+        char err[160] = "";
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "the exported document imports back");
+        float l = 0;
+        int n = 0;
+        TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.5f && n == 2, "zone 0 restored exactly");
+        TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 stays unlearned");
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "zone 2 restored exactly");
+        witness_offsets_reset_for_test(); // read the file back: the restore was persisted
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "the restore reached the file");
+        free(saved);
+    }
+    // Absent key (older backup): live offsets untouched.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK && witness_offsets_set(1, 3.0f, 1) == ESP_OK,
+               "setup: live offset");
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a body without witness_offsets imports");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 3.0f && n == 1, "absent key preserves the live offset");
+}
+
+static void test_witness_offsets_bad_input_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup witness_offsets -- an out-of-range or malformed array refuses the whole restore");
+    static const char *tails[] = {
+        ",\"witness_offsets\":{\"l\":1,\"n\":1}",
+        ",\"witness_offsets\":[{\"l\":50.5,\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":-51,\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":-1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1.5}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":10001}]",
+        ",\"witness_offsets\":[{\"l\":2,\"n\":0}]",
+        ",\"witness_offsets\":[{\"l\":1}]",
+        ",\"witness_offsets\":[{\"n\":1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1}]",
+        ",\"witness_offsets\":[1]",
+    };
+    for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++) {
+        reset_stub_state();
+        wp9_fresh_repo_setting();
+        TEST_CHECK(witness_offsets_set(0, 9.0f, 1) == ESP_OK, "setup: a live offset");
+        char err[160] = "";
+        TEST_CHECK(!wp9_import_with(tails[i], err, sizeof(err)), "a bad witness_offsets is refused");
+        TEST_CHECK(strstr(err, "witness_offsets") != NULL, "the error names witness_offsets");
+        float l = 0;
+        int n = 0;
+        TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 9.0f && n == 1, "the live offset was not touched");
+    }
+    // The hard limit itself is accepted.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":-50,\"n\":1},{\"l\":50,\"n\":10000}]", err, sizeof(err)),
+               "+-50 C and n 10000 are accepted");
+}
+
 // ---- operator preferences (backup gaps 1+2): unit, ramp_assist, display_power, hidden profiles, tz, relay_names ----
 static const char *PF_FULL =
     ",\"unit\":1,\"ramp_assist\":false,\"ramp_assist_stretch_max_pct\":200,\"display_power\":{\"brightness_percent\":40,\"timeout_setting\":2,"
@@ -9617,6 +9696,8 @@ void run_test_backup_import(void)
     test_relay_cycles_never_lowers_live_count();
     test_relay_cycles_commit_failure_message_is_accurate();
     test_relay_cycles_bad_input_refuses_whole_restore();
+    test_witness_offsets_round_trip_and_absent_preserves();
+    test_witness_offsets_bad_input_refuses_whole_restore();
     test_aux_outputs_import_applies_and_persists();
     test_aux_outputs_absent_is_noop();
     test_aux_outputs_malformed_refuses_whole_restore();

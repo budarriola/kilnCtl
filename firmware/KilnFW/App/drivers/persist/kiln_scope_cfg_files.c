@@ -15,6 +15,7 @@
 #include "setup_wizard_progress.h"
 #include "time_sync.h"
 #include "unit_pref.h"
+#include "witness_offsets_store.h"
 #include "update_settings.h"
 #include "zones_config_cfg_fs.h"
 #include "zones_http_internal.h"
@@ -38,6 +39,7 @@ static const char *const kKilnScopeFiles[] = {
     UPDATE_SETTINGS_FILE_PATH,       /* update repo preference */
     CT_VERIFY_CFG_FILE_PATH,         /* CT verify store (cfg only since 2026-10-07) */
     SETUP_WIZARD_PROGRESS_FILE_PATH, /* setup wizard progress (cfg only since 2026-10-07) */
+    WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE_PLAN WP8) */
 };
 
 const char *const *kiln_scope_cfg_files_list(size_t *out_count)

@@ -51,6 +51,8 @@
 #      "directory-swept scope list, not policed here". Mirrors in a
 #      partition with no list are info too; macros deleted by other means
 #      (PROFILES_HIDDEN_FILE_PATH) are not this check's concern.
+#      A cfg-only store with no hal_kv_open at all names its partition with `#define <NAME>_CFG_ONLY_PARTITION
+#      "<part>"` in its owner .c; that declaration counts as a resolved partition.
 #   LIMITS. Writers called through lowercase variables or function pointers
 #      (s_write_fn in zones_config_cfg_fs.c / kiln_cfg_store_cfg_fs.c) are
 #      not inspected, so a mirror whose macro does not end in _FILE_PATH, or
@@ -164,6 +166,11 @@ try {
                     else { $problems.Add("${name}: $($o.Name): hal_kv_open partition argument '$arg' is not resolvable to a string"); continue }
                 }
                 [void]$parts.Add($p)
+            }
+            # A cfg-only store (no NVS twin, so no hal_kv_open to read the partition from) declares it with
+            # `#define <NAME>_CFG_ONLY_PARTITION "kiln_nvs"` in its .c (witness_offsets_store.c).
+            foreach ($cm in [regex]::Matches($src[$o.FullName], '(?m)^\s*#\s*define\s+\w+_CFG_ONLY_PARTITION\s+"([^"]+)"')) {
+                [void]$parts.Add($cm.Groups[1].Value)
             }
         }
         # Legacy-migration probes read the pre-split default partition ("nvs",

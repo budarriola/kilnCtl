@@ -85,13 +85,17 @@ NON_ZONE_STRUCTURAL_KEYS = {"kind", "version", "profiles", "zones", "id", "segme
                             # top-level ones verbatim via ADDITIVE_TOP_LEVEL_KEYS.
                             "relay_cycles", "stale_or_unknown_stores", "hw_relays", "ramp_assist", "display_power",
                             "brightness_percent", "timeout_setting", "keep_on_while_firing",
-                            "display_on_error", "hidden_builtin_profiles", "tz", "relay_names"}
+                            "display_on_error", "hidden_builtin_profiles", "tz", "relay_names",
+                            # WITNESS_CONE_PLAN WP8: top-level learned-offset array, carried verbatim.
+                            "witness_offsets"}
 
 # Generic key names that are legitimate ONLY inside one export function (sweep INFO-3). Exempting them
 # globally would silently skip a future zone field of the same name; scoped, a zone key "type"/"unit"/"c"
 # emitted from any other function is still compared against cfg_convert.py. Key -> enclosing function(s).
 SCOPED_NON_ZONE_KEYS = {
     "c": ("backup_export_relay_cycles",),
+    "l": ("backup_export_witness_offsets",),
+    "n": ("backup_export_witness_offsets",),
     "unit": ("backup_export_prefs",),
     "type": ("backup_export_prefs",),
 }

@@ -44,6 +44,7 @@
                                    * -- CT normals, the owner's own named example */
 #include "cfg_fs.h"
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" array (spare-relay on/off outputs) */
 #include "display_power_cfg.h" /* top-level "display_power" object */
 #include "profiles_builtin.h" /* top-level "hidden_builtin_profiles" array */
@@ -270,6 +271,21 @@ static BACKUP_EXPORT_NOINLINE void backup_export_relay_cycles(backup_stream_t *s
         backup_stream_printf(s, ",\"c%u\":%lu", i, (unsigned long)c[i]);
     }
     backup_stream_printf(s, "}");
+}
+
+/* Top-level "witness_offsets": the learned witness-cone offset of each zone, in zone order, {"l":degC,"n":firings}
+ * (n 0 = nothing learned). docs/WITNESS_CONE_PLAN.md sec 7.1/9.5. Optional on import (absent = preserve), so no
+ * BACKUP_FORMAT_VERSION bump. */
+static BACKUP_EXPORT_NOINLINE void backup_export_witness_offsets(backup_stream_t *s)
+{
+    float l[WITNESS_OFFSETS_MAX_ZONES];
+    int n[WITNESS_OFFSETS_MAX_ZONES];
+    size_t count = witness_offsets_snapshot(l, n);
+    backup_stream_printf(s, ",\"witness_offsets\":[");
+    for (size_t z = 0; z < count; z++) {
+        backup_stream_printf(s, "%s{\"l\":%.9g,\"n\":%d}", z == 0 ? "" : ",", (double)l[z], n[z]);
+    }
+    backup_stream_printf(s, "]");
 }
 
 /* Operator preferences that factory reset erases (docs/audits/BACKUP_CFGFS_COVERAGE_AUDIT_2026-10-09.md
@@ -933,6 +949,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
     }
     backup_export_aux_outputs(&s);
     backup_export_relay_cycles(&s);
+    backup_export_witness_offsets(&s);
     backup_export_degraded_stores(&s);
     backup_export_prefs(&s);
     backup_stream_printf(&s, "}");

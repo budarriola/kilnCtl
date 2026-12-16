@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "cfg_save_lock.h" /* s_zcfg_save_mutex */
+#include "witness_offsets_store.h" /* WITNESS_CONE_PLAN WP8: learned-offset invalidation hook */
 #include "freertos/task.h" /* xTaskGetCurrentTaskHandle() -- autosave dispatcher identity, 2026-09-16 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- review 12 LOW-1 */
 #include "kiln_cfg_store.h" /* kiln_cfg_store_autosave_from_live() -- docs/KILN_PROFILES_PLAN.md
@@ -604,6 +605,19 @@ static bool zones_config_persist_migrated_blob_verified(uint8_t on_disk_version_
  * a newer-than-firmware blob nvs_load_from() refused and zeroed" (version
  * also reads 0, because the refusal path memsets out_cfg). Both callers now
  * get the real found/valid flags instead of guessing from the zeroed struct. */
+/* WITNESS_CONE_PLAN sec 7.1 invalidation: what a zone's learned cone offset is a statement ABOUT (thermocouple
+ * assignment, TC type, calibration offset, sheath lag tau), hashed per zone. Reported to the learned-offset
+ * store after every zones save and at load; it clears the zones whose stamp changed. Pure RAM compare when
+ * nothing changed. Call outside the zones locks (a clear writes the cfg file). */
+_Static_assert(MAX31856_CHANNEL_COUNT >= WITNESS_OFFSETS_MAX_ZONES, "learned-offset store zones must exist in the zones config");
+static void zones_witness_meanings(const zones_cfg_t *c, uint32_t out[WITNESS_OFFSETS_MAX_ZONES])
+{
+    for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
+        const zone_cfg_t *zc = &c->zones[z];
+        out[z] = witness_offsets_meaning_hash(zc->thermo_mask, zc->tc_type, zc->cal_offset_c, zc->tc_sheath_tau_s);
+    }
+}
+
 esp_err_t nvs_load(bool *out_found, bool *out_valid)
 {
     bool migrated_from_nvs = false;
@@ -792,6 +806,9 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
          * an unusable config load leaves the existing types alone rather
          * than resetting them to the zeroed struct's default. */
         zones_config_push_all_relay_types();
+        uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
+        zones_witness_meanings(&s_zones.cfg, wm);
+        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
     }
 
     /* Single-migration-step hazard fix (2026-09-16, coordinator finding):
@@ -957,6 +974,8 @@ esp_err_t nvs_save(void)
     }
     zones_cfg_unlock();
 
+    uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
+    zones_witness_meanings(snap, wm);
     esp_err_t err = zones_config_cfg_fs_save(snap, new_zones_rev);
     free(snap);
     if (err == ESP_OK) {
@@ -964,6 +983,9 @@ esp_err_t nvs_save(void)
         s_zones_cfg_rev = new_zones_rev;
         zones_cfg_unlock();
         zcfg_save_unlock();
+        /* WP8: a zone whose TC assignment/type/calibration/lag changed loses its learned cone offset. Outside
+         * the zones save lock; its own write failure is logged inside the store and never fails this save. */
+        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
     } else {
         zcfg_save_unlock();
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: %s -- NVS is no longer written, the change "

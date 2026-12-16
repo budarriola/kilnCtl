@@ -2568,6 +2568,36 @@ static void test_zones_post_refused_while_load_undecided_keeps_fault(void)
     s_zones_config_valid = true;
 }
 
+/* WITNESS_CONE_PLAN WP8: a zone write that changes what a learned cone offset is a statement about (calibration,
+ * TC type, thermocouple assignment, sheath lag tau) clears THAT zone's offset through the single nvs_save()
+ * choke point; a write that does not (PID gains) keeps every offset. */
+static void test_witness_offsets_cleared_on_zone_meaning_change(void)
+{
+    TEST_SECTION("zones save -- a calibration/TC/lag change clears that zone's learned witness offset only");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save records the meaning stamps");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_set(1, -3.0f, 1) == ESP_OK,
+               "setup: zones 0 and 1 learned");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(zones_config_set_pid(0, 0.07f, 0.0003f, 1.5f), "a PID write");
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && witness_offsets_get(1, &l, &n), "a PID write keeps every offset");
+    TEST_CHECK(zones_config_set_cal_offset(0, 1.5f), "zone 0 calibration changes");
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "zone 0 lost its offset");
+    TEST_CHECK(witness_offsets_get(1, &l, &n) && l == -3.0f && n == 1, "zone 1 kept its offset");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "relearn zone 0");
+    TEST_CHECK(zones_config_set_tc_sheath_tau(0, 20.0f), "zone 0 lag tau changes");
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a lag tau change clears the zone");
+    TEST_CHECK(witness_offsets_set(1, -3.0f, 1) == ESP_OK, "relearn zone 1");
+    uint8_t tc = 0;
+    TEST_CHECK(zones_config_get_tc_type(1, &tc), "read zone 1 TC type");
+    TEST_CHECK(zones_config_set_tc_type(1, (uint8_t)(tc == 1 ? 2 : 1)), "zone 1 TC type changes");
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "a TC type change clears the zone");
+    witness_offsets_reset_for_test();
+}
+
 /* persfx3 LOW-5: the narrow setters must refuse -- and leave RAM alone -- while the stored config is undecided. */
 static void test_narrow_setters_refuse_while_undecided(void)
 {
@@ -17633,6 +17663,7 @@ void run_test_zones_http(void)
     test_gain_round_trip_at_9g_never_invalidates_any_magnitude();
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
+    test_witness_offsets_cleared_on_zone_meaning_change();
     test_zr41_thermo_mask_refusal_text();
     test_onoff_zone_thermocouple_rule();
     test_ot01_one_thermocouple_per_zone();

@@ -243,6 +243,7 @@ try {
         (Join-Path $testDir "test_weak_release.c"),
         (Join-Path $testDir "test_autotune_allzones_ident.c"),
         (Join-Path $testDir "test_witness_learn.c"),
+        (Join-Path $testDir "test_witness_offsets_store.c"),
         (Join-Path $testDir "test_witness_tc.c"),
         (Join-Path $testDir "test_witness_hotstart.c"),
         (Join-Path $testDir "test_witness_trim.c"),
@@ -1047,6 +1048,9 @@ try {
             # test_zones_http.c's fingerprint/round-trip tests drive it
             # through its public header like any other linked module.
             "`"$(Join-Path $driversDir 'persist/ct_verify_store.c')`" " +
+            # WITNESS_CONE_PLAN WP8: zones_config_store.c's nvs_save()/nvs_load() report the zones' meaning
+            # stamps to the learned-offset store, and cfgfs_file_validate.c names its validator.
+            "`"$(Join-Path $driversDir 'persist/witness_offsets_store.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
             "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`" " +
             # Owner request 2026-09-10: zones_http_post.c (#included above via
