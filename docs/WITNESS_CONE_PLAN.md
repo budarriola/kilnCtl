@@ -1412,4 +1412,10 @@ Owner decisions 2026-12-16 (study: `sim_tc_ridethrough.c`, results in the dispat
 
 **B. PID-required start.** `profile_executor_run()` refuses (409, readiness item `pid_missing`, "zone N has no PID constants -- ... (/settings/zones)") when a zone of the profile mask that decision 70's filter keeps (`start_usable_zone_mask`: `< thermo_count`, `thermo_mask != 0`) and that drives the run (not on/off, not monitor-only) has no PID constants. A fresh or erased zone is memset to 0/0/0 (no shipped defaults), so "user-set or autotune-accepted" is `zones_config_pid_is_set()`: any finite gain > 0. The main page links `pid_missing` to `/settings/zones`.
 
-**Negtests** (`tools\negtest.ps1`): see the dispatch report; each caught by `test_profile_executor_prestart.c`, `test_tc_suspect_ui.js` or `sim_tc_ridethrough_gate`.
+**Guard gate seam:** the tick calls `thermal_guard_tick()` only behind `ridethru_guards_run()`; `test_d71_ridethru_guards_skipped` drives a dead and a frozen flat reading for 2000 ticks (ride-through zone trips nothing, a working zone trips) and pins the call shape in the tick source.
+
+**Negtests** (`tools\negtest.ps1`, all CAUGHT, baseline passed, real tree unchanged):
+- prestart exe (`-Only test_profile_executor_prestart`), 15 mutations: duty cap removed, tie to higher zone, no model copies 1:1, SENSOR_INVALID never rides through, last-TC-lost check removed, debounce 30->3 s, flap latch never, recovery without re-seed, ride-through zone holds the ramp lock, PID check dropped, PID check ignores decision-70 filter, PID check counts on/off zones, ride-through zone still runs its guards, tick no longer gates on the helper: CAUGHT. `RT_RATIO_MAX 1.5 -> 3.0` was MISSED first (the test compared with the macro); fixed with literal 1.5 / 0.5, then CAUGHT.
+- JS `test_tc_suspect_ui.js` (`-RequireAssertion`): `pid_missing` not linked: CAUGHT; note not escaped: first MISSED (only the followed zone name was asserted), fixed (failed zone name asserted escaped), then CAUGHT.
+- `sim_tc_ridethrough_gate`: faulted-zone duty halved: CAUGHT.
+No equivalent mutants.
