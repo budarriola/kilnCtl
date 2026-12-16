@@ -985,7 +985,12 @@ esp_err_t nvs_save(void)
         zcfg_save_unlock();
         /* WP8: a zone whose TC assignment/type/calibration/lag changed loses its learned cone offset. Outside
          * the zones save lock; its own write failure is logged inside the store and never fails this save. */
-        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
+        /* Through a volatile function pointer, like zones_autosave_job below: the store's lazy file load and
+         * clear-write chain (cfg_fs_read ~640 B) must not count on every nvs_save caller's static stack depth
+         * (check_executor_task_stack_budget). At run time it only does work when a zone's meaning changed
+         * (zone writes are refused while running) and the store was already started by the boot load. */
+        esp_err_t (*volatile witness_hook)(const uint32_t *, size_t) = witness_offsets_zones_changed;
+        (void)witness_hook(wm, WITNESS_OFFSETS_MAX_ZONES);
     } else {
         zcfg_save_unlock();
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: %s -- NVS is no longer written, the change "
