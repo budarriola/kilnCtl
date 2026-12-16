@@ -6597,6 +6597,21 @@ static void test_wp7a_witness_api_and_snapshot(void)
                "executor snapshot carries the witness fields");
     witness_rec_snap_t ws;
     TEST_CHECK(profile_executor_witness_snapshot(&ws) && ws.setup && ws.z[0].placed && ws.z[1].placed && !ws.z[2].placed, "witness snapshot copy");
+    { /* WP7b: anchoring commit, pinned zone, net minutes and the frozen cone set reach the status and the snapshot */
+        uint32_t tok = 0;
+        TEST_CHECK(profile_executor_witness_zone_token(1, &tok) && tok != 0, "WP7b: zone token readable");
+        TEST_CHECK(!profile_executor_witness_commit_anchor(1, 30.0, tok + 1u), "WP7b: stale anchoring token refused");
+        TEST_CHECK(profile_executor_witness_commit_anchor(1, 30.0, tok), "WP7b: anchoring commit accepted");
+        TEST_CHECK(profile_executor_witness_set_pinned(1) && !profile_executor_witness_set_pinned(2), "WP7b: pin a placed zone only");
+        const int cs[3] = {1, 2, 3};
+        TEST_CHECK(profile_executor_witness_freeze_cone_set(cs, 9) && !profile_executor_witness_freeze_cone_set(cs, 10), "WP7b: cone set frozen once");
+        profile_executor_witness_note_net(20, 35);
+        profile_executor_get_status(&st);
+        TEST_CHECK(st.witness_anchored_mask == 0x02 && st.witness_observed_mask == 0x02 && st.witness_pinned_zone == 1 && st.witness_net_min == 15 &&
+                       st.witness_cones_frozen && st.witness_cone_set[1] == 2 && st.witness_cone_gen == 9,
+                   "WP7b: status carries anchored mask (anchoring sets observed), pinned zone, net minutes and the cone set");
+        TEST_CHECK(profile_executor_witness_snapshot(&ws) && ws.z[1].anchored && ws.z[1].tx_min == 30.0f && ws.pinned_zone == 1, "WP7b: snapshot carries anchoring");
+    }
     /* a snapshot of an idle executor says "no witness segment", not segment 0 */
     witness_rec_reset(&s_exec.witness, false, 0);
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;

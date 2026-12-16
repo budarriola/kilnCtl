@@ -1592,7 +1592,7 @@ static void test_witness_json_fields_units_and_nulls(void)
     st.witness_pre_done = true;
     st.witness_placed_mask = 0x03;
     st.witness_observed_mask = 0x02;
-    st.witness_anchored_mask = 0x02;
+    st.witness_anchored_mask = 0x01;
     st.witness_scheduled_dwell_min = 10;
     st.witness_added_min = 30;
     st.witness_headroom_min = 90;
@@ -1618,12 +1618,12 @@ static void test_witness_json_fields_units_and_nulls(void)
     TEST_CHECK(json_looks_complete(json), "complete, balanced JSON");
     TEST_CHECK(strstr(json, "\"witness\":{\"setup\":true,\"hot_start\":true,\"pre_done\":true") != NULL, "run flags");
     TEST_CHECK(strstr(json, "\"scheduled_dwell_min\":10,\"added_min\":30,\"headroom_min\":90,\"net_min\":-5,\"seq\":7,\"cone_gen\":3") != NULL, "minutes, seq and cone_gen");
-    TEST_CHECK(strstr(json, "\"placed_mask\":3,\"observed_mask\":2,\"anchored_mask\":2") != NULL, "masks");
+    TEST_CHECK(strstr(json, "\"placed_mask\":3,\"observed_mask\":2,\"anchored_mask\":1") != NULL, "masks");
     TEST_CHECK(strstr(json, "\"seg\":4,") != NULL && strstr(json, "\"pinned_zone\":1,") != NULL, "seg and pinned_zone");
     TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
-    TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":false,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
+    TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":true,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
                "zone 0: duty mean, own_setpoint_c and trim_applied_c in degC");
-    TEST_CHECK(strstr(json, "{\"zone\":1,\"placed\":true,\"observed\":true,\"anchored\":true,\"duty_mean_300s\":null,\"own_setpoint_c\":null,\"trim_applied_c\":null}") != NULL,
+    TEST_CHECK(strstr(json, "{\"zone\":1,\"placed\":true,\"observed\":true,\"anchored\":false,\"duty_mean_300s\":null,\"own_setpoint_c\":null,\"trim_applied_c\":null}") != NULL,
                "zone 1: an invalid mean and NaN/inf values are null");
     TEST_CHECK(strstr(json, "nan") == NULL && strstr(json, "inf") == NULL, "never a bare nan or inf");
     TEST_CHECK(strstr(json, "add_30") == NULL, "no add_30");
