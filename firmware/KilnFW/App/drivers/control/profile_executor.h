@@ -775,6 +775,34 @@ bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone
 /* The latest committed look and the run-summary latch (either may be NULL); false when no look was committed yet (both zeroed). */
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run);
 
+/* WP9: L_z0 of a zone follows a learned offset changed outside a look (learn_undo, reset_learned, invalidation mid-firing). Needs a run. */
+bool profile_executor_witness_set_lz0(int zone, double lz0);
+
+/* WP9: everything the witness route needs from the executor for one look, copied under s_exec.lock (the zones-config part after it is released).
+ * Caller-owned (about 0.5 KB): keep it off the httpd stack. cone_set = the frozen cones (cone_table indexes, guide/firing/guard); f/s are the zone's
+ * heat-work integrals for them at dT 0 (hot-start anchoring is the caller's). mean_c = mean of the last up to 150 s of 30 s buckets, else the live
+ * reading; z[].ok = active, not faulted and a valid reading. cross_zone_max_delta_c = the smallest positive value over the active zones, 0 = off. */
+typedef struct {
+    bool run_ok;                 /* RUNNING or PAUSED, and not an autotune run */
+    bool paused;
+    uint8_t profile_id;
+    uint8_t segment_index;
+    bool dwelling;
+    float segment_elapsed_s;
+    float cross_zone_max_delta_c;
+    struct {
+        bool active, ok, relay_driving, stalled, finish_short, mean_valid, duty_valid;
+        float mean_c;
+        float duty_mean;         /* 0..1, valid when duty_valid */
+        float trim_applied_c;
+        float ff_k_dc;           /* 0 = no model */
+        float max_temp_c;
+        float coupling[WITNESS_REC_ZONES]; /* [j]: this zone's response to zone j's heater (C per duty), NaN = not measured */
+        double f[WITNESS_SET_CONES], s[WITNESS_SET_CONES];
+    } z[WITNESS_REC_ZONES];
+} profile_exec_witness_in_t;
+bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONES], profile_exec_witness_in_t *out);
+
 /* WP7b (WP5b hand-off, decided 2026-12-15): a copy of the RUNNING profile (the executor's own copy, which is the working copy after a
  * live pickup, with the start-time trim drop already applied) taken under s_exec.lock. The live edit forks from it and the
  * live_edit_check_window reference is the same source. false (out untouched) before a run has started, while IDLE, during an autotune run (at_run: it is no firing, so no live edit can start), or when the running profile's id is not expect_profile_id (the firing changed under the caller). Never call

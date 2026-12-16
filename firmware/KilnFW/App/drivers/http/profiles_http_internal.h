@@ -415,4 +415,8 @@ esp_err_t builtin_hide_post_handler(httpd_req_t *req);
 esp_err_t builtin_restore_post_handler(httpd_req_t *req);
 esp_err_t profile_favorite_post_handler(httpd_req_t *req);
 
+/* Shared by the live-edit routes (profiles_live_http.c) and the witness route (profiles_live_witness_http.c): the answer of a 409 when the
+ * working copy moved since the page loaded it. */
+#define LIVE_GEN_STALE_MSG "working copy changed elsewhere -- reload and re-apply your edit"
+
 #endif /* PROFILES_HTTP_INTERNAL_H */

@@ -194,6 +194,9 @@ bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, dou
 
 // The pinned zone: -1 = every set drives, else a zone with a placed set (refused, false, otherwise). Bumps seq.
 bool witness_rec_set_pinned(witness_record_t *r, int zone);
+// WP9: L_z0 follows a learned offset changed outside a look (learn_undo, reset_learned, invalidation); l_updated clears, an unobserved set
+// predicts at the new value. False for a bad zone or a non-finite value. Bumps seq.
+bool witness_rec_set_lz0(witness_record_t *r, int zone, double lz0);
 
 // Freeze the cone set (cone_table indexes guide, firing, guard, each 0..127) with the live-edit generation it was computed for.
 // Witness corrections never move it, but "Change sets" recomputes it (it fixes the description of cones already in the kiln, e.g. a

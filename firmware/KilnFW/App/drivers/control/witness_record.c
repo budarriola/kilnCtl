@@ -263,6 +263,21 @@ bool witness_rec_set_pinned(witness_record_t *r, int zone)
     return true;
 }
 
+/* WP9: a zone's learned offset changed outside a look (undo, reset_learned, invalidation): L_z0 follows it, or the next apply would step from the
+ * old value and overwrite the change (plan sec 7.1 route notes). The zone has no learning step this firing any more (l_updated false: the next
+ * look counts as its first update again); an unobserved set predicts at the new offset. */
+bool witness_rec_set_lz0(witness_record_t *r, int zone, double lz0)
+{
+    if (!zone_ok(zone) || !isfinite(lz0)) return false;
+    witness_rec_zone_t *z = &r->z[zone];
+    z->lz0 = lz0;
+    z->lz0_set = true;
+    z->l_updated = false;
+    if (z->placed && !z->observed) z->dt_use = lz0;
+    r->seq++;
+    return true;
+}
+
 int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint32_t live_gen)
 {
     if (!r->setup) return WITNESS_FREEZE_NO_SETUP;

@@ -1,0 +1,843 @@
+// Host tests for App/drivers/http/profiles_live_witness_http.c (docs/WITNESS_CONE_PLAN.md sec 5.2, 9.2 "Route", WP9). Its own executable, the
+// same "#include the .c directly" convention as test_live_edit_apply.c: the REAL route, the REAL live_profile.c / live_edit_apply.c (so the fork,
+// the generation and the HARD validation are exercised for real), the REAL pure witness cores and the REAL witness record (witness_record.c).
+// Faked: the executor wrappers (they call the real record directly, without s_exec.lock), the executor's look inputs (heat-work integrals come
+// from the real heatwork estimator run over a 60 C/hr cone-6 schedule), the learned-offset store, the event log and the httpd response capture.
+#include "test_common.h"
+
+int g_test_failures = 0;
+int g_test_count = 0;
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_err.h"
+#include "esp_http_server.h"
+#include "hal_kv.h"
+#include "cone_table.h"
+#include "event_log.h"
+#include "heatwork_estimator.h"
+#include "profile_executor.h"
+#include "profiles_builtin.h"
+#include "unit_pref.h"
+#include "witness_offsets_store.h"
+#include "../drivers/http/profiles_http_internal.h"
+
+#define PROFILE_DECODE_RESULT_SHIM_DECLARED
+
+void unit_pref_fake_set(unit_pref_t pref);
+
+// ---- fakes: blob format, builtins, slots (profiles_http.c is not linked) ----------------------------------------------------------------------
+size_t profile_encode_current_blob(const profile_t *profile, void *out, size_t cap)
+{
+    if (!profile || !out || cap < sizeof(profile_t)) return 0;
+    memcpy(out, profile, sizeof(profile_t));
+    return sizeof(profile_t);
+}
+profile_decode_result_t profile_decode_blob(const void *blob, size_t len, profile_t *out, const char **err_reason)
+{
+    if (!blob || !out || len != sizeof(profile_t)) {
+        if (err_reason) *err_reason = "bad length";
+        return PROFILE_DECODE_CORRUPT;
+    }
+    memcpy(out, blob, sizeof(profile_t));
+    return PROFILE_DECODE_OK;
+}
+bool profiles_builtin_id_valid(uint8_t id) { (void)id; return false; }
+const builtin_profile_t *profiles_builtin_entry(uint8_t id) { (void)id; return NULL; }
+bool profiles_builtin_get(uint8_t id, profile_t *out) { (void)id; (void)out; return false; }
+
+static profile_t g_slot;
+static bool g_slot_used;
+bool profiles_http_get(uint8_t id, profile_t *out)
+{
+    if (id != 2 || !g_slot_used || !out) return false;
+    *out = g_slot;
+    return true;
+}
+
+// ---- fake: profiles_validate_candidate (HARD) -- the zone ceiling rule, target AND target + trim less 10 C ------------------------------------
+static float g_hard_ceiling_c = 1300.0f;
+static int g_validate_calls = 0;
+bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mode_t mode, char *warnings_json, size_t warnings_json_cap, char *err_msg,
+                                 size_t err_cap)
+{
+    g_validate_calls++;
+    TEST_CHECK(mode == PROFILE_VALIDATE_HARD, "the witness apply validates in HARD mode, like the web and LCD edits");
+    if (warnings_json && warnings_json_cap) warnings_json[0] = '\0';
+    for (uint8_t i = 0; i < candidate->segment_count; i++) {
+        if (candidate->segments[i].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) continue;
+        float top = candidate->segments[i].target_c;
+        for (int z = 0; z < PROFILE_TRIM_ZONES; z++)
+            if (i == candidate->trim_seg && candidate->zone_trim_c[z] > 0.0f && candidate->segments[i].target_c + candidate->zone_trim_c[z] > top)
+                top = candidate->segments[i].target_c + candidate->zone_trim_c[z] + 10.0f;
+        if (top > g_hard_ceiling_c) {
+            snprintf(err_msg, err_cap, "segment %u target above zone max", (unsigned)(i + 1));
+            return false;
+        }
+    }
+    return true;
+}
+
+static float g_zone_max[3] = {1300.0f, 1300.0f, 1300.0f};
+bool zones_config_get_temp_limits(uint8_t zone_index, float *out_max_temp_c, float *out_min_temp_c)
+{
+    if (out_max_temp_c) *out_max_temp_c = zone_index < 3 ? g_zone_max[zone_index] : 0.0f;
+    if (out_min_temp_c) *out_min_temp_c = 0.0f;
+    return zone_index < 3;
+}
+bool zone_is_on_off(uint8_t zone_index) { (void)zone_index; return false; }
+bool zone_is_monitor_only(uint8_t zone_index) { (void)zone_index; return false; }
+
+// ---- fake executor: run state + the REAL witness record -----------------------------------------------------------------------------------------
+static witness_record_t g_rec;
+static bool g_run;
+static profile_exec_witness_in_t g_in;   // template; f/s are filled from g_hw for the frozen cones
+static heatwork_state_t g_hw[3];
+static profile_executor_live_status_t g_live;
+static profile_t g_base;                  // the origin / running profile before any edit
+
+static bool run_ok(void) { return g_run; }
+
+void profile_executor_get_live_status(profile_executor_live_status_t *out) { *out = g_live; }
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
+{
+    if (!g_run || expect_profile_id != g_live.profile_id) return false;
+    *out = g_base;
+    return true;
+}
+bool profile_executor_witness_snapshot(witness_rec_snap_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->witness_seg = WITNESS_REC_SEG_NONE;
+    witness_rec_snapshot(&g_rec, out);
+    return true;
+}
+bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask, const double lz0[WITNESS_REC_ZONES])
+{
+    if (!run_ok() || witness_seg >= g_base.segment_count) return false;
+    const profile_segment_t *ws = &g_base.segments[witness_seg];
+    return witness_rec_setup(&g_rec, witness_seg, (int)ws->dwell_min, ws->target_c, profile_peak_segment_index(&g_base) == (int)witness_seg, placed_mask, lz0);
+}
+bool profile_executor_witness_infer(int zone, const witness_cone_fit_t fit[WITNESS_SET_CONES], const witness_state_t states[WITNESS_SET_CONES], double l_cur,
+                                    witness_inference_t *out, uint32_t *token)
+{
+    if (token) *token = 0;
+    memset(out, 0, sizeof(*out));
+    out->status = WITNESS_INF_BAD_INPUT;
+    if (!run_ok() || !g_rec.setup) return false;
+    witness_rec_infer(&g_rec, zone, fit, states, l_cur, out, token);
+    return true;
+}
+bool profile_executor_witness_zone_input(int zone, bool requested, const witness_inference_t *inf, int n_z, double l_z, witness_zone_in_t *out)
+{
+    witness_rec_zone_input(&g_rec, zone, requested, inf, n_z, l_z, out);
+    return true;
+}
+bool profile_executor_witness_solve_fill(witness_solve_in_t *out)
+{
+    witness_rec_solve_fill(&g_rec, out);
+    return true;
+}
+void profile_executor_witness_note_added(int added_min) { if (run_ok()) witness_rec_note_added(&g_rec, added_min); }
+bool profile_executor_witness_zone_token(int zone, uint32_t *token)
+{
+    if (token) *token = 0;
+    if (!run_ok() || !g_rec.setup || zone < 0 || zone >= WITNESS_REC_ZONES) return false;
+    *token = witness_rec_zone_token(&g_rec, zone);
+    return true;
+}
+bool profile_executor_witness_commit_anchor(int zone, double tx_min, double dt_c, uint32_t token)
+{
+    return run_ok() && witness_rec_commit_anchor(&g_rec, zone, tx_min, dt_c, token);
+}
+bool profile_executor_witness_set_pinned(int zone) { return run_ok() && g_rec.setup && witness_rec_set_pinned(&g_rec, zone); }
+int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint32_t live_gen)
+{
+    return run_ok() ? witness_rec_freeze_cone_set(&g_rec, cones, live_gen) : WITNESS_FREEZE_NO_RUN;
+}
+void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min) { if (run_ok()) witness_rec_note_net(&g_rec, old_dwell_min, new_dwell_min); }
+bool profile_executor_witness_tc_eval(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp, uint32_t *token)
+{
+    if (token) *token = 0;
+    if (!run_ok() || !g_rec.setup) return false;
+    witness_rec_tc_eval_ctl(&g_rec, inf, o_ctl);
+    if (o_disp) witness_rec_tc_eval_disp(&g_rec, inf, n_z, l_z, o_disp);
+    if (token) *token = witness_rec_tc_token(&g_rec);
+    return true;
+}
+bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf, witness_zone_in_t *zi,
+                                           witness_trim_zone_t *tz)
+{
+    witness_rec_tc_zone_fill(&g_rec, o_ctl, zone, inf, zi, tz);
+    return true;
+}
+bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES], const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                                          const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES],
+                                          bool first_update[WITNESS_REC_ZONES])
+{
+    return run_ok() && witness_rec_commit_look(&g_rec, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
+}
+bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)
+{
+    if (latest) memset(latest, 0, sizeof(*latest));
+    if (run) memset(run, 0, sizeof(*run));
+    if (!g_rec.tc_seen) return false;
+    if (latest) *latest = g_rec.tc_last;
+    if (run) *run = g_rec.tc_run;
+    return true;
+}
+bool profile_executor_witness_set_lz0(int zone, double lz0) { return run_ok() && witness_rec_set_lz0(&g_rec, zone, lz0); }
+bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONES], profile_exec_witness_in_t *out)
+{
+    *out = g_in;
+    out->run_ok = g_run;
+    for (int z = 0; z < 3; z++)
+        for (int k = 0; k < WITNESS_SET_CONES; k++) {
+            const int c = cone_set[k];
+            out->z[z].f[k] = c >= 0 ? g_hw[z].f[c] : 0.0;
+            out->z[z].s[k] = c >= 0 ? g_hw[z].s[c] : 0.0;
+        }
+    return g_run;
+}
+
+// ---- fake: learned-offset store -------------------------------------------------------------------------------------------------------------------
+static float g_store_l[3];
+static int g_store_n[3];
+static bool g_store_fail;
+static int g_store_writes;
+bool witness_offsets_get(uint8_t zone, float *l, int *n)
+{
+    if (zone >= 3 || g_store_n[zone] <= 0) return false;
+    *l = g_store_l[zone];
+    *n = g_store_n[zone];
+    return true;
+}
+esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
+{
+    if (zone >= 3) return ESP_ERR_INVALID_ARG;
+    g_store_l[zone] = l;
+    g_store_n[zone] = n;
+    g_store_writes++;
+    return g_store_fail ? ESP_FAIL : ESP_OK;
+}
+
+// ---- fake: event log ------------------------------------------------------------------------------------------------------------------------------
+static int g_ev_count[40];
+static char g_ev_last_note[40][24];
+esp_err_t event_log_emit(log_store_kind_t kind, event_log_severity_t severity, event_log_source_t source, event_log_code_t code, uint8_t zone, int32_t arg,
+                         const char *note)
+{
+    (void)kind; (void)severity; (void)source; (void)zone; (void)arg;
+    if ((int)code >= 0 && (int)code < 40) {
+        g_ev_count[(int)code]++;
+        snprintf(g_ev_last_note[(int)code], sizeof(g_ev_last_note[0]), "%s", note ? note : "");
+    }
+    return ESP_OK;
+}
+
+// ---- fakes: http_auth_http.h, restore fence, response capture ------------------------------------------------------------------------------------
+esp_err_t kiln_http_register(httpd_handle_t server, const httpd_uri_t *uri_handler) { (void)server; (void)uri_handler; return ESP_OK; }
+static bool s_restore_in_flight;
+static int s_refusals;
+bool backup_import_restore_in_flight(void) { return s_restore_in_flight; }
+esp_err_t system_mode_gate_http_send_refusal(httpd_req_t *req, const char *reason) { (void)req; (void)reason; s_refusals++; return ESP_OK; }
+
+static const char *s_body_ptr;
+static size_t s_body_len, s_body_pos;
+static char s_resp_status[32];
+static char s_resp_body[6000];
+int httpd_req_recv(httpd_req_t *r, char *buf, size_t buf_len)
+{
+    (void)r;
+    size_t remaining = s_body_len - s_body_pos;
+    size_t n = remaining < buf_len ? remaining : buf_len;
+    if (n == 0) return 0;
+    memcpy(buf, s_body_ptr + s_body_pos, n);
+    s_body_pos += n;
+    return (int)n;
+}
+esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *type) { (void)r; (void)type; return ESP_OK; }
+esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *status)
+{
+    (void)r;
+    snprintf(s_resp_status, sizeof(s_resp_status), "%s", status ? status : "");
+    return ESP_OK;
+}
+esp_err_t httpd_resp_send(httpd_req_t *r, const char *buf, long long buf_len)
+{
+    (void)r;
+    size_t n = buf && buf_len > 0 ? (size_t)buf_len : 0;
+    if (n >= sizeof(s_resp_body)) n = sizeof(s_resp_body) - 1;
+    memcpy(s_resp_body, buf, n);
+    s_resp_body[n] = '\0';
+    return ESP_OK;
+}
+esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s)
+{
+    (void)r;
+    snprintf(s_resp_body, sizeof(s_resp_body), "%s", s ? s : "");
+    return ESP_OK;
+}
+
+#define asm(x)
+#include "../drivers/persist/live_profile.c"
+#include "stubs/flash_hop_host_stub.h"
+#include "../drivers/http/live_edit_apply.c"
+#include "../drivers/http/profiles_live_witness_http.c"
+#undef asm
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+#define PEAK_SEG 1
+#define PEAK_C 1222.0f
+#define DWELL0 20
+
+#ifdef _WIN32
+#include <direct.h>
+#define CFGM_MKDIR(p) _mkdir(p)
+#define CFGM_RMDIR(p) _rmdir(p)
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define CFGM_MKDIR(p) mkdir((p), 0755)
+#define CFGM_RMDIR(p) rmdir(p)
+#endif
+#include "cfg_fs.h"
+
+bool uart_bridge_ext_flash_worker_started(void) { return true; }
+
+static void mount_fresh_cfg_scratch(void)
+{
+    static const char *const scratch = "cfg_fs_test_live_witness_http";
+    static const char *const files[] = {"prof_live_rec.bin", "prof_live_work.bin"};
+    cfg_fs_deinit();
+    for (size_t i = 0; i < 2; i++) {
+        char path[600];
+        snprintf(path, sizeof(path), "%s/.tmp/%s", scratch, files[i]);
+        remove(path);
+        snprintf(path, sizeof(path), "%s/%s", scratch, files[i]);
+        remove(path);
+    }
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s/.tmp", scratch);
+    CFGM_RMDIR(tmp);
+    CFGM_RMDIR(scratch);
+    CFGM_MKDIR(scratch);
+    (void)cfg_fs_init(scratch, NULL);
+}
+
+// Heat work of a 20 -> 600 C @150 -> 1222 C @60 firing, then `dwell_s` seconds at the peak (cone-6 class), per zone with a constant temperature shift.
+static void build_hw(heatwork_state_t *hw, double shift_c, int dwell_s)
+{
+    heatwork_reset(hw);
+    double t = 20.0;
+    while (t < 600.0) {
+        t += 150.0 * 10.0 / 3600.0;
+        heatwork_accumulate(hw, (float)(t + shift_c), true, 10.0f, true);
+    }
+    while (t < (double)PEAK_C) {
+        t += 60.0 * 10.0 / 3600.0;
+        heatwork_accumulate(hw, (float)(t + shift_c), true, 10.0f, true);
+    }
+    for (int s = 0; s < dwell_s; s += 10) heatwork_accumulate(hw, (float)(PEAK_C + shift_c), true, 10.0f, true);
+}
+
+static void make_base(profile_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    strncpy(p->name, "Cone6", sizeof(p->name) - 1);
+    p->zone_mask = 0x7;
+    p->segment_count = 2;
+    p->segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    p->segments[0].target_c = 600.0f;
+    p->segments[0].ramp_c_per_hr = 150.0f;
+    p->segments[0].dwell_min = 0;
+    p->segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    p->segments[1].target_c = PEAK_C;
+    p->segments[1].ramp_c_per_hr = 60.0f;
+    p->segments[1].dwell_min = DWELL0;
+    p->trim_seg = PROFILE_TRIM_SEG_NONE;
+}
+
+static void reset_world(int dwell_s)
+{
+    char err[128];
+    live_profile_clear(err, sizeof(err));
+    make_base(&g_base);
+    g_slot = g_base;
+    g_slot_used = true;
+    memset(&g_live, 0, sizeof(g_live));
+    g_live.active = true;
+    g_live.profile_id = 2;
+    g_live.segment_index = PEAK_SEG;
+    g_run = true;
+    witness_rec_reset(&g_rec, false, 7);
+    witness_rec_set_origin_peak(&g_rec, DWELL0, PEAK_C);
+    memset(&g_in, 0, sizeof(g_in));
+    g_in.run_ok = true;
+    g_in.profile_id = 2;
+    g_in.segment_index = PEAK_SEG;
+    g_in.dwelling = true;
+    g_in.segment_elapsed_s = (float)dwell_s;
+    for (int z = 0; z < 3; z++) {
+        g_in.z[z].active = g_in.z[z].ok = g_in.z[z].relay_driving = g_in.z[z].mean_valid = g_in.z[z].duty_valid = true;
+        g_in.z[z].mean_c = PEAK_C;
+        g_in.z[z].duty_mean = 0.5f;
+        g_in.z[z].max_temp_c = 1300.0f;
+        for (int j = 0; j < WITNESS_REC_ZONES; j++) g_in.z[z].coupling[j] = NAN;
+        build_hw(&g_hw[z], 0.0, dwell_s);
+    }
+    memset(g_store_l, 0, sizeof(g_store_l));
+    memset(g_store_n, 0, sizeof(g_store_n));
+    g_store_fail = false;
+    g_store_writes = 0;
+    memset(g_ev_count, 0, sizeof(g_ev_count));
+    g_hard_ceiling_c = 1300.0f;
+    g_validate_calls = 0;
+    s_restore_in_flight = false;
+    s_refusals = 0;
+    memset(s_undo, 0, sizeof(s_undo));
+    memset(s_anchor, 0, sizeof(s_anchor));
+}
+
+static bool nothing_pending(void)
+{
+    live_edit_record_t rec;
+    return !live_profile_load_record(&rec) || !rec.pending;
+}
+
+static int post(const char *body)
+{
+    httpd_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.content_len = (long long)strlen(body);
+    s_body_ptr = body;
+    s_body_len = strlen(body);
+    s_body_pos = 0;
+    strcpy(s_resp_status, "200 OK");
+    s_resp_body[0] = '\0';
+    (void)api_profile_live_witness_post_handler(&req);
+    return atoi(s_resp_status) ? atoi(s_resp_status) : 200;
+}
+
+static bool body_has(const char *needle) { return strstr(s_resp_body, needle) != NULL; }
+
+// the integer after `key` in the last answer (-99999 when absent)
+static long jint(const char *key)
+{
+    const char *p = strstr(s_resp_body, key);
+    if (!p) return -99999;
+    return strtol(p + strlen(key), NULL, 10);
+}
+
+static void do_setup(const char *zones)
+{
+    char b[96];
+    snprintf(b, sizeof(b), "action=setup&zones=%s&control=all", zones);
+    (void)post(b);
+}
+
+static unsigned cur_seq(void)
+{
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    return s.seq;
+}
+
+static int working_dwell(void)
+{
+    profile_t p;
+    uint32_t g;
+    if (!live_profile_load_working_gen(&p, &g)) return -1;
+    return (int)p.segments[PEAK_SEG].dwell_min;
+}
+
+// obs for zone 1 only with these states
+static void body_look(char *out, size_t cap, const char *action, const char *obs, unsigned seq, int plan_kind, int expect_dwell, const char *expect_trims,
+                      unsigned long gen)
+{
+    const char *pn = plan_kind == WITNESS_PLAN_HOLD ? "hold" : plan_kind == WITNESS_PLAN_TRIM ? "trim" : plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "";
+    if (pn[0])
+        snprintf(out, cap, "action=%s&obs=%s&seq=%u&gen=%lu&expect_dwell_min=%d&expect_trims=%s&plan=%s", action, obs, seq, gen, expect_dwell, expect_trims, pn);
+    else
+        snprintf(out, cap, "action=%s&obs=%s&seq=%u&gen=%lu&expect_dwell_min=%d&expect_trims=%s", action, obs, seq, gen, expect_dwell, expect_trims);
+}
+
+static void print_if_verbose(const char *tag)
+{
+    if (getenv("WP9_VERBOSE")) printf("    [%s] %s :: %s\n", tag, s_resp_status, s_resp_body);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+static void test_setup(void)
+{
+    TEST_SECTION("setup: zone gate, validity, cone set, seq");
+    reset_world(600);
+    TEST_CHECK(post("action=setup&control=all") == 400 && body_has("\"error_code\":\"no_zone\""), "setup with no zone chosen is refused, never zone 0");
+    TEST_CHECK(post("action=setup&zones=&control=all") == 400, "empty zones refused");
+    TEST_CHECK(post("action=setup&zones=7") == 400, "zone 7 refused");
+    g_in.z[1].ok = false;
+    TEST_CHECK(post("action=setup&zones=1") == 409 && body_has("zone_invalid"), "a faulted zone cannot carry a set");
+    g_in.z[1].ok = true;
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=1") == 200, "setup accepted");
+    print_if_verbose("setup");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.setup && s.cones_frozen && s.witness_seg == PEAK_SEG, "the record is set up with frozen cones at the peak");
+    TEST_CHECK(s.z[0].placed && s.z[1].placed && s.z[2].placed && s.pinned_zone == 1, "three sets, pinned to zone 1");
+    TEST_CHECK(body_has("\"temp_unit\":\"C\""), "temp_unit named, C");
+    TEST_CHECK(post("action=bogus") == 400, "unknown action 400");
+    TEST_CHECK(post("action=setup&zones=0,1&control=2") == 400, "control must be one of the chosen zones");
+    TEST_CHECK(nothing_pending(), "setup never forks");
+    g_run = false;
+    TEST_CHECK(post("action=setup&zones=0") == 409 && body_has("not_running"), "no run: 409 not_running");
+    g_run = true;
+    s_restore_in_flight = true;
+    TEST_CHECK(post("action=setup&zones=0") == 200 || s_refusals == 1, "a restore in flight is refused by the fence");
+    TEST_CHECK(s_refusals == 1, "the fence answered once");
+}
+
+static void show_f(void)
+{
+    if (!getenv("WP9_VERBOSE")) return;
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    for (int k = 0; k < 3; k++)
+        printf("    cone %s: F=%.3f S=%.4f\n", cone_table_get(s.cone_set[k])->cone_label, g_hw[1].f[s.cone_set[k]], g_hw[1].s[s.cone_set[k]]);
+}
+
+static void test_preview_is_read_only(void)
+{
+    TEST_SECTION("preview: no side effects; zone gate; stale seq");
+    reset_world(600);
+    do_setup("0,1,2");
+    show_f();
+    const unsigned seq0 = cur_seq();
+    char b[400];
+    TEST_CHECK(post("action=preview&seq=3") == 400 && body_has("no_obs"), "preview with no obs refused (no default zone)");
+    body_look(b, sizeof(b), "preview", "1:3,2,0", seq0, -1, 0, "0,0,0", 0);
+    int st = post(b);
+    print_if_verbose("preview");
+    TEST_CHECK(st == 200 && body_has("\"ok\":true"), "preview answers");
+    TEST_CHECK(body_has("\"plans\":[") && body_has("\"temp_unit\":\"C\""), "plans and temp_unit");
+    TEST_CHECK(cur_seq() == seq0, "a preview never bumps the record");
+    TEST_CHECK(nothing_pending() && working_dwell() == -1, "a preview never forks");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == 0 && g_store_writes == 0, "a preview logs nothing and persists nothing");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.z[1].observed && !g_rec.tc_seen && g_rec.odd_mask == 0, "a preview observes nothing and latches nothing");
+    body_look(b, sizeof(b), "preview", "1:3,2,0", seq0 + 5, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "a seq the page never saw is stale");
+    body_look(b, sizeof(b), "preview", "1:0,2,3", seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 400 && body_has("\"error_code\":\"order\""), "a hotter cone more bent than a cooler one is the order refusal");
+    body_look(b, sizeof(b), "preview", "3:3,2,0", seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 400, "zone 3 is not a zone");
+}
+
+static void test_apply_lengthens_within_caps(void)
+{
+    TEST_SECTION("apply: a lengthening goes through the core, the record and the store; caps hold");
+    reset_world(600);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq0 = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,2,0;1:3,2,0;2:3,2,0", seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview");
+    print_if_verbose("preview3");
+    const long rec_dwell = jint("\"dwell_new_min\":");
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    body_look(b, sizeof(b), "apply", "0:3,2,0;1:3,2,0;2:3,2,0", seq0, WITNESS_PLAN_HOLD, (int)rec_dwell, "0,0,0", gen);
+    const int st = post(b);
+    print_if_verbose("apply");
+    TEST_CHECK(st == 200 && body_has("\"applied\":true"), "apply accepted");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[0].observed && s.z[1].observed && s.z[2].observed, "the looks were committed to the record");
+    TEST_CHECK(s.seq != seq0, "the record seq moved");
+    const int nd = working_dwell();
+    TEST_CHECK(nd >= DWELL0, "the working copy holds the new dwell");
+    TEST_CHECK(nd - DWELL0 <= WITNESS_ADD_MAX_MIN, "one correction adds at most 45 min (decisions 53, 59)");
+    TEST_CHECK(s.added_min == (nd > DWELL0 ? nd - DWELL0 : 0), "the added minutes are spent from the firing headroom");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == 3, "one WITNESS event per observed set");
+    TEST_CHECK(body_has("\"saved\":true"), "learned offsets persisted");
+    TEST_CHECK(g_validate_calls >= 1 || nd == DWELL0, "a change went through HARD validation");
+}
+
+static void test_stale_refusals(void)
+{
+    TEST_SECTION("apply: stale expectations, generation, seq and duplicate looks are refused and leave everything untouched");
+    reset_world(600);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq0 = cur_seq();
+    const char *obs = "0:3,2,0;1:3,2,0;2:3,2,0";
+    body_look(b, sizeof(b), "preview", obs, seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview");
+    const int good = (int)jint("\"dwell_new_min\":");
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    // 1. expect_dwell_min far from the recomputed value
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, good + 5, "0,0,0", gen);
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "a dwell more than 1 min from the expectation is stale");
+    TEST_CHECK(cur_seq() == seq0 && nothing_pending(), "a stale apply changes nothing");
+    // 2. expect_trims more than 0.5 C away
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, good, "3,0,0", gen);
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "a trim more than 0.5 C from the expectation is stale");
+    TEST_CHECK(cur_seq() == seq0 && nothing_pending(), "nothing changed");
+    // 3. generation moved
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, good, "0,0,0", gen + 1);
+    TEST_CHECK(post(b) == 409 && body_has("working copy changed elsewhere"), "a stale generation answers the shared LIVE_GEN_STALE_MSG");
+    // 4. a re-setup stales the preview
+    do_setup("0,1,2");
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, good, "0,0,0", gen);
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "setup stales a preview (seq moved)");
+    TEST_CHECK(nothing_pending(), "nothing forked");
+    // 5. the apply that goes through cannot be replayed: the duplicate carries the old seq
+    const unsigned seq1 = cur_seq();
+    body_look(b, sizeof(b), "preview", obs, seq1, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview after re-setup");
+    const int good1 = (int)jint("\"dwell_new_min\":");
+    const unsigned long gen1 = (unsigned long)live_profile_generation();
+    body_look(b, sizeof(b), "apply", obs, seq1, WITNESS_PLAN_HOLD, good1, "0,0,0", gen1);
+    TEST_CHECK(post(b) == 200, "first apply goes through");
+    const int after_first = working_dwell();
+    const unsigned seq2 = cur_seq();
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "the same apply again is refused (old seq / old generation)");
+    TEST_CHECK(working_dwell() == after_first && cur_seq() == seq2, "a duplicate changes nothing");
+    // 6. a token taken before a Change-sets re-freeze is refused by the record itself: replay the commit with an old tc token
+    witness_inference_t inf[3];
+    memset(inf, 0, sizeof(inf));
+    const witness_inference_t *infp[WITNESS_REC_ZONES] = {NULL, NULL, NULL, NULL};
+    int n_z[WITNESS_REC_ZONES] = {0};
+    double l_z[WITNESS_REC_ZONES] = {0};
+    witness_tc_out_t oc, od;
+    uint32_t tok = 0;
+    (void)profile_executor_witness_tc_eval(infp, n_z, l_z, &oc, &od, &tok);
+    do_setup("0,1,2");
+    uint32_t zt[WITNESS_REC_ZONES] = {0};
+    double lt[WITNESS_REC_ZONES];
+    bool fu[WITNESS_REC_ZONES];
+    TEST_CHECK(!profile_executor_witness_commit_look(tok, zt, infp, n_z, l_z, lt, fu), "a commit with a tc token from before the re-setup is refused");
+}
+
+static void test_record_only_never_forks(void)
+{
+    TEST_SECTION("apply: a record-only look commits to the record but never calls the live-edit core");
+    reset_world(600);
+    do_setup("1");
+    char b[400];
+    const unsigned seq0 = cur_seq();
+    // search the state triples for one whose preview is a no-change look
+    char obs[40] = "";
+    int nd = -1;
+    for (int a = 0; a < 4 && !obs[0]; a++)
+        for (int c = a; c < 4 && !obs[0]; c++)
+            for (int d = c; d < 4 && !obs[0]; d++) {
+                char o[40];
+                snprintf(o, sizeof(o), "1:%d,%d,%d", a, c, d);
+                body_look(b, sizeof(b), "preview", o, seq0, -1, 0, "0,0,0", 0);
+                if (post(b) == 200 && body_has("\"change\":false")) {
+                    snprintf(obs, sizeof(obs), "%s", o);
+                    nd = (int)jint("\"dwell_new_min\":");
+                }
+            }
+    TEST_CHECK(obs[0] != '\0', "some look is a no-change look");
+    if (!obs[0]) return;
+    witness_rec_snap_t s;
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    g_validate_calls = 0;
+    body_look(b, sizeof(b), "apply", obs, seq0, -1, nd, "0,0,0", gen);
+    int rc = post(b);
+    print_if_verbose("rec-only apply");
+    TEST_CHECK(rc == 200, "record-only apply accepted without a plan");
+    TEST_CHECK(nothing_pending(), "a record-only apply never forks (no pending working copy)");
+    TEST_CHECK(g_validate_calls == 0, "the core (and its HARD validation) was never called");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.seq != seq0, "the look was still committed (seq moved; a look-again look does not set observed)");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == 1, "and logged");
+}
+
+static void test_hard_validation_refuses(void)
+{
+    TEST_SECTION("apply: HARD validation in the core refuses and leaves no pending working copy, no commit");
+    reset_world(600);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq0 = cur_seq();
+    const char *obs = "0:3,2,0;1:3,2,0;2:3,2,0";
+    body_look(b, sizeof(b), "preview", obs, seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview");
+    const int nd = (int)jint("\"dwell_new_min\":");
+    TEST_CHECK(nd != DWELL0, "this look changes the hold (precondition)");
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    g_hard_ceiling_c = 1000.0f; // the zone ceiling dropped below the peak: HARD refuses the candidate
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, nd, "0,0,0", gen);
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"core\""), "the core's HARD refusal is a 409 core");
+    TEST_CHECK(nothing_pending(), "a refused apply leaves no pending working copy");
+    TEST_CHECK(cur_seq() == seq0 && !g_rec.z[1].observed, "a refused apply commits nothing to the record");
+    TEST_CHECK(g_store_writes == 0 && g_ev_count[EVENT_CODE_FIRING_WITNESS] == 0, "and persists / logs nothing");
+}
+
+static void test_firing_cap_through_http(void)
+{
+    TEST_SECTION("apply: repeated lengthening applies never pass 45 min each or 120 min per firing");
+    reset_world(300);
+    do_setup("0,1,2");
+    char b[400];
+    int total_added = 0;
+    for (int i = 0; i < 8; i++) {
+        const unsigned seq = cur_seq();
+        body_look(b, sizeof(b), "preview", "0:3,3,0;1:3,3,0;2:3,3,0", seq, -1, 0, "0,0,0", 0);
+        if (post(b) != 200) break;
+        const int nd = (int)jint("\"dwell_new_min\":");
+        const int old = working_dwell() < 0 ? DWELL0 : working_dwell();
+        const unsigned long gen = (unsigned long)live_profile_generation();
+        body_look(b, sizeof(b), "apply", "0:3,3,0;1:3,3,0;2:3,3,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", gen);
+        if (post(b) != 200) break;
+        const int now = working_dwell() < 0 ? old : working_dwell();
+        TEST_CHECK(now - old <= WITNESS_ADD_MAX_MIN, "one apply adds at most 45 min");
+        if (now > old) total_added += now - old;
+    }
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(total_added <= WITNESS_FIRING_ADD_MAX_MIN, "the firing never gains more than 120 min");
+    TEST_CHECK(s.added_min <= WITNESS_FIRING_ADD_MAX_MIN, "the record's added minutes stay within the headroom");
+}
+
+static void test_ahead_rule_through_http(void)
+{
+    TEST_SECTION("apply: a zone flagged AHEAD is never raised by a Trim plan (decision 68, M1)");
+    reset_world(900);
+    // zone 0's thermocouple reads 25 C low: its cones are far ahead; its neighbours match
+    build_hw(&g_hw[0], -25.0, 900);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq = cur_seq();
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    // true cone states at the true temperature (+25 C hotter than zone 0's estimate)
+    heatwork_state_t truth;
+    build_hw(&truth, 0.0, 900);
+    char obs[80];
+    int a[3], c[3];
+    for (int k = 0; k < 3; k++) {
+        a[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]] * 1.0);
+        c[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]]);
+    }
+    snprintf(obs, sizeof(obs), "0:%d,%d,%d;1:%d,%d,%d;2:%d,%d,%d", a[0], a[1], a[2], c[0], c[1], c[2], c[0], c[1], c[2]);
+    body_look(b, sizeof(b), "preview", obs, seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview with one low-reading zone");
+    print_if_verbose("ahead preview");
+    // every plan the answer offers: zone 0's trim never above its working-copy trim (0)
+    const char *p = strstr(s_resp_body, "\"plan\":\"trim\"");
+    if (p) {
+        const char *tr = strstr(p, "\"trims_c\":[");
+        TEST_CHECK(tr != NULL, "trim plan lists trims");
+        if (tr) {
+            const double t0 = strtod(tr + strlen("\"trims_c\":["), NULL);
+            TEST_CHECK(t0 <= 0.0 + 1e-6, "an AHEAD-flagged zone's trim is never raised");
+        }
+    }
+}
+
+static void test_learn_undo_reset(void)
+{
+    TEST_SECTION("learn_undo / reset_learned: zone gate, one level, L_z0 follows, saved flag");
+    reset_world(600);
+    do_setup("0,1,2");
+    TEST_CHECK(post("action=reset_learned") == 400 && body_has("no_zone"), "reset_learned with no zone is refused (never zone 0)");
+    TEST_CHECK(post("action=learn_undo") == 400, "learn_undo with no zone refused");
+    TEST_CHECK(post("action=learn_undo&zone=1") == 409 && body_has("no_undo"), "nothing to undo yet");
+    g_store_l[1] = 6.0f;
+    g_store_n[1] = 3;
+    (void)profile_executor_witness_set_lz0(1, 6.0);
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[1].lz0 - 6.0f) < 1e-4f, "L_z0 is 6 before the reset");
+    const unsigned seq0 = cur_seq();
+    TEST_CHECK(post("action=reset_learned&zone=1") == 200, "reset_learned accepted");
+    TEST_CHECK(g_store_n[1] == 0 && g_store_l[1] == 0.0f, "the learned offset is cleared");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].lz0 == 0.0f && s.seq != seq0, "L_z0 was reset with it (or the next apply overwrites the reset)");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS_LEARN] == 1 && strcmp(g_ev_last_note[EVENT_CODE_FIRING_WITNESS_LEARN], "z1 reset") == 0, "logged as reset");
+    TEST_CHECK(post("action=learn_undo&zone=1") == 200, "the reset can be undone (one level)");
+    TEST_CHECK(g_store_n[1] == 3 && fabsf(g_store_l[1] - 6.0f) < 1e-4f, "undo restores the value before the reset");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[1].lz0 - 6.0f) < 1e-4f, "L_z0 follows the undo");
+    TEST_CHECK(post("action=learn_undo&zone=1") == 409, "only one level");
+    g_store_fail = true;
+    TEST_CHECK(post("action=reset_learned&zone=all") == 200 && body_has("\"saved\":false"), "a failed write is saved:false, the RAM value stands");
+    g_store_fail = false;
+    g_run = false;
+    TEST_CHECK(post("action=reset_learned&zone=2") == 200, "reset_learned works between firings (store only)");
+}
+
+static void test_saved_false_on_apply(void)
+{
+    TEST_SECTION("apply: a failed learned-offset write answers saved:false but the correction stands");
+    reset_world(600);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq0 = cur_seq();
+    const char *obs = "0:3,2,0;1:3,2,0;2:3,2,0";
+    body_look(b, sizeof(b), "preview", obs, seq0, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview");
+    const int nd = (int)jint("\"dwell_new_min\":");
+    g_store_fail = true;
+    body_look(b, sizeof(b), "apply", obs, seq0, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200 && body_has("\"saved\":false"), "saved:false");
+    TEST_CHECK(g_rec.z[1].observed, "the look is committed regardless");
+}
+
+static void test_source_pins(void)
+{
+    TEST_SECTION("source pins: the route is registered, never calls the gate it need not, keeps the call order");
+    char *path = test_resolve_from_here(__FILE__, "../drivers/http/profiles_live_witness_http.c");
+    char *src = path ? test_read_whole_file(path) : NULL;
+    TEST_CHECK(src != NULL, "route source readable");
+    if (src) {
+        const char *fill = strstr(src, "profile_executor_witness_zone_input(z, requested, requested");
+        const char *tcfill = strstr(src, "profile_executor_witness_tc_zone_fill(&w->o_ctl, z");
+        const char *eval = strstr(src, "profile_executor_witness_tc_eval(w->infp, n_z");
+        TEST_CHECK(fill && tcfill && eval && fill < tcfill, "call order: zone input, THEN tc fill (eval precedes both in the handler)");
+        TEST_CHECK(strstr(src, "witness_candidate_diff_trims_ok(&w->working, &w->cand, w->wseg, elapsed_min, w->tz") != NULL,
+                   "the diff check takes the solve's own tz[] (step_c, ahead)");
+        TEST_CHECK(strstr(src, "profile_executor_witness_commit_look(") != NULL && strstr(src, "profile_executor_witness_tc_commit(") == NULL,
+                   "one atomic commit_look, never a separate tc commit");
+    }
+    free(src);
+    free(path);
+}
+
+int main(void)
+{
+    hal_kv_init_partition("profiles_nvs");
+    mount_fresh_cfg_scratch();
+    g_test_stub_semaphore_take_default = pdTRUE;
+    s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
+
+    test_setup();
+    test_preview_is_read_only();
+    test_apply_lengthens_within_caps();
+    test_stale_refusals();
+    test_record_only_never_forks();
+    test_hard_validation_refuses();
+    test_firing_cap_through_http();
+    test_ahead_rule_through_http();
+    test_learn_undo_reset();
+    test_saved_false_on_apply();
+    test_source_pins();
+
+    printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
+    if (g_test_failures > 0) {
+        printf("%d FAILURE(S)\n", g_test_failures);
+        return 1;
+    }
+    return 0;
+}

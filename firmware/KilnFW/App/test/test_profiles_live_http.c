@@ -529,6 +529,16 @@ void json_escape(const char *src, char *out, size_t out_cap)
 // use for the identical embedded-page-blob externs.
 #define asm(x)
 
+// WP9: profiles_live_http_start() registers the witness route through this seam; its own tests are test_profiles_live_witness_http.c.
+#include "../drivers/http/profiles_live_witness_http.h"
+static int g_witness_register_calls = 0;
+esp_err_t profiles_live_witness_http_register(httpd_handle_t server)
+{
+    (void)server;
+    g_witness_register_calls++;
+    return ESP_OK;
+}
+
 // Pull in the real modules under test: live_profile.c AFTER the fakes above
 // (same convention test_live_profile.c uses for its own real-storage
 // backend), then profiles_live_http.c which #includes live_profile.h only

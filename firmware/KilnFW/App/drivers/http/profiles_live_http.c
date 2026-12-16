@@ -33,6 +33,7 @@
 #include "profile_trim_zones.h"
 #include "profiles_builtin.h"
 #include "profiles_http_internal.h"
+#include "profiles_live_witness_http.h"
 #include "web_encoding.h"
 #include "wifi_provision_http.h"
 
@@ -295,7 +296,6 @@ static bool live_gen_stale(httpd_req_t *req)
     return present && g != live_profile_generation();
 }
 
-#define LIVE_GEN_STALE_MSG "working copy changed elsewhere -- reload and re-apply your edit"
 
 static esp_err_t api_profile_live_get_handler(httpd_req_t *req)
 {
@@ -932,6 +932,12 @@ esp_err_t profiles_live_http_start(void)
             ESP_LOGE(TAG, "register %s failed: %s", routes[i]->uri, esp_err_to_name(err));
             return err;
         }
+    }
+
+    /* WP9: POST /api/profile/live/witness (docs/WITNESS_CONE_PLAN.md sec 5.2) rides with the live-edit routes. */
+    esp_err_t werr = profiles_live_witness_http_register(server);
+    if (werr != ESP_OK) {
+        return werr;
     }
 
     ESP_LOGI(TAG, "live profile edit HTTP routes registered");

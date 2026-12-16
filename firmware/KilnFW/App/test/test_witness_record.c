@@ -1193,6 +1193,19 @@ static void test_wp7c_items_per_direction(void)
     TEST_CHECK(WITNESS_REC_TC_ITEMS >= 2 * WITNESS_REC_ZONES, "wp7c low5: the item array holds one per direction for every zone");
 }
 
+static void test_wp9_set_lz0(void)
+{
+    TEST_SECTION("WP9: witness_rec_set_lz0");
+    witness_record_t r;
+    fresh(&r, 0x03);
+    const uint32_t seq0 = r.seq;
+    TEST_CHECK(witness_rec_set_lz0(&r, 1, 4.5), "set_lz0 accepted for a placed zone");
+    TEST_CHECK(r.z[1].lz0 == 4.5 && r.seq != seq0, "lz0 stored, seq bumped");
+    TEST_CHECK(!witness_rec_set_lz0(&r, 7, 1.0) && !witness_rec_set_lz0(&r, -1, 1.0), "bad zone refused");
+    TEST_CHECK(!witness_rec_set_lz0(&r, 0, (double)NAN), "non-finite refused");
+    TEST_CHECK(witness_rec_set_lz0(&r, 1, 0.0) && r.z[1].lz0 == 0.0, "reset to 0");
+}
+
 void run_test_witness_record(void)
 {
     TEST_SECTION("witness_record (WP7a)");
@@ -1233,4 +1246,5 @@ void run_test_witness_record(void)
     test_wp7c_commit_look_atomic();
     test_wp7c_resetup_clears_latch();
     test_wp7c_items_per_direction();
+    test_wp9_set_lz0();
 }

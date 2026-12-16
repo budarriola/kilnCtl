@@ -1566,6 +1566,25 @@ try {
 
     Invoke-HostTestExe -Name "live_edit_apply" -ExePath $exeEfa -BuildCmd $cmdEfa
 
+    # ---- test_profiles_live_witness_http.c: WP9 witness route, own exe ----
+    # #includes the REAL route + live_profile.c + live_edit_apply.c; links the
+    # real witness cores / record and heat-work estimator; fakes executor
+    # wrappers, offsets store, event log, httpd capture.
+    $exeWit = Join-Path $outDir "kilnctl_host_tests_profiles_live_witness_http.exe"
+    $witObjDir = Join-Path $outDir "profiles_live_witness_http_obj"
+    New-Item -ItemType Directory -Force -Path $witObjDir | Out-Null
+    $cmdWit = "cl @`"$hostTestsRsp`" /std:c11 /experimental:c11atomics " +
+            "/Fo:`"$witObjDir\\`" /Fe:`"$exeWit`" `"$(Join-Path $testDir 'test_profiles_live_witness_http.c')`" " +
+            $hopStubFull +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/witness_record.c')`" `"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`" `"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" `"$(Join-Path $driversDir 'persist/flash_worker_wait.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_sysinfo.c')`" `"$(Join-Path $hwAbsDir 'common/hal_status.c')`" " +
+            "`"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
+
+    Invoke-HostTestExe -Name "profiles_live_witness_http" -ExePath $exeWit -BuildCmd $cmdWit
+
     # ---- test_ota_http.c: its own EIGHTH, separate executable -----------------
     # ota_http.c/factory_reset.c shipped their security fixes (empty-AP-password
     # refusal, per-context HMAC/lockout separation, auth-before-interlock on

@@ -995,6 +995,80 @@ void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
     xSemaphoreGive(s_exec.lock);
 }
 
+bool profile_executor_witness_set_lz0(int zone, double lz0)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && witness_rec_set_lz0(&s_exec.witness, zone, lz0);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONES], profile_exec_witness_in_t *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    for (int z = 0; z < WITNESS_REC_ZONES; z++)
+        for (int j = 0; j < WITNESS_REC_ZONES; j++) out->z[z].coupling[j] = NAN;
+    if (s_exec.lock == NULL || !cone_set) return false;
+    bool cones_ok = true;
+    for (int k = 0; k < WITNESS_SET_CONES; k++) cones_ok = cones_ok && cone_set[k] >= 0 && cone_set[k] < HEATWORK_KINETICS_COUNT;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && !s_exec.at_run && cones_ok;
+    if (ok) {
+        out->run_ok = true;
+        out->paused = s_exec.state == PROFILE_EXEC_PAUSED;
+        out->profile_id = s_exec.profile_id;
+        out->segment_index = s_exec.segment_index;
+        out->dwelling = s_exec.dwelling;
+        out->segment_elapsed_s = (float)s_exec.segment_elapsed_s;
+        for (int i = 0; i < MAX31856_CHANNEL_COUNT && i < WITNESS_REC_ZONES; i++) {
+            const zone_runtime_t *zr = &s_exec.zones[i];
+            out->z[i].active = zr->active;
+            out->z[i].ok = zr->active && !zr->faulted && zr->actual_valid;
+            out->z[i].relay_driving = zr->active && !zr->monitor_only;
+            out->z[i].finish_short = zr->finish_short;
+            out->z[i].stalled = zr->settle_stalled || zr->finish_short; /* decision C5: the firing-cone forecast uses the stalled temperature */
+            float sum = 0.0f;
+            int n = 0;
+            for (int b = (int)zr->settle_nb - 1; b >= 0 && n < 5; b--, n++) sum += zr->settle_ring[b];
+            if (n > 0) {
+                out->z[i].mean_c = sum / (float)n;
+                out->z[i].mean_valid = isfinite(out->z[i].mean_c);
+            } else if (zr->actual_valid && isfinite(zr->actual_c)) {
+                out->z[i].mean_c = zr->actual_c;
+                out->z[i].mean_valid = true;
+            }
+            float dm = 0.0f;
+            out->z[i].duty_valid = zone_duty_mean_300s(zr, &dm);
+            out->z[i].duty_mean = out->z[i].duty_valid ? dm : 0.0f;
+            out->z[i].trim_applied_c = zr->trim_applied_c;
+            out->z[i].ff_k_dc = zr->ff_enabled && isfinite(zr->ff_k_dc) && zr->ff_k_dc > 0.0f ? zr->ff_k_dc : 0.0f;
+            for (int k = 0; k < WITNESS_SET_CONES; k++) {
+                out->z[i].f[k] = zr->hw.f[cone_set[k]];
+                out->z[i].s[k] = zr->hw.s[cone_set[k]];
+            }
+        }
+    }
+    xSemaphoreGive(s_exec.lock);
+    if (!ok) return false;
+    /* Zones config AFTER the executor lock is released (no lock-order edge s_exec.lock -> zones lock). */
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT && i < WITNESS_REC_ZONES; i++) {
+        float mx = 0.0f, mn = 0.0f;
+        if (zones_config_get_temp_limits((uint8_t)i, &mx, &mn)) out->z[i].max_temp_c = mx;
+        float xz = 0.0f;
+        if (out->z[i].active && zones_config_get_cross_zone_delta((uint8_t)i, &xz) && isfinite(xz) && xz > 0.0f &&
+            (out->cross_zone_max_delta_c <= 0.0f || xz < out->cross_zone_max_delta_c))
+            out->cross_zone_max_delta_c = xz;
+        float row[MAX31856_CHANNEL_COUNT];
+        if (zones_config_get_coupling((uint8_t)i, row)) {
+            for (int j = 0; j < MAX31856_CHANNEL_COUNT && j < WITNESS_REC_ZONES; j++)
+                out->z[i].coupling[j] = (j != i && isfinite(row[j]) && row[j] > 0.0f) ? row[j] : NAN;
+        }
+    }
+    return true;
+}
+
 bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
 {
     if (!out || s_exec.lock == NULL) return false;
