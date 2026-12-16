@@ -10620,7 +10620,7 @@ static void test_e3o_relay_guards_case6(void)
                 {0, 130, 5.0f, 0.0f, 0.0f, false, true, "off past the settle and risen 5 C: latched, zone named"},
                 {0, 0, 5.0f, 0.0f, 0.0f, false, false, "not off long enough: released at once"},
                 {0, 130, 0.0f, 0.0f, 0.0f, false, false, "off long but not risen: released"},
-                {0, 0, 50.0f, 0.0f, 0.0f, false, false, "never written OFF (off_s 0): the rise is not evaluated, released"},
+                {0, 0, 50.0f, 0.0f, 0.0f, false, false, "never written OFF by the relay (off_s 0, the guard's off window long, a stale baseline): the rise is not evaluated, released"},
                 {0, 130, 0.0f, 10.0f, 0.0f, false, false, "one noisy sample (+10 C) moves the 10-sample mean 1 C only: released"},
                 {0, 310, 5.0f, 0.0f, 7200.0f, false, true, "configured settle 7200 s is clamped to 300 s: off 310 s and risen latches"},
                 {0, 130, 5.0f, 0.0f, 0.0f, true, true, "kiln limit hit while the window is running: latched at once (not after the window)"},
@@ -10649,6 +10649,7 @@ static void test_e3o_relay_guards_case6(void)
                 rw->rl_hist_n = 10u;
                 rw->rl_hist_i = 3u;
                 rw->rl_hist[1][(rw->rl_hist_i + 9u) % 10u] += kl[c].spike; /* the newest sample */
+                if (c == 3) { s_at.zr[rw->zi[1]].guard_state.off_window_active = true; s_at.zr[rw->zi[1]].guard_state.off_window_elapsed_s = 200.0f; } /* the guard's own off window is long, the relay never wrote the zone OFF */
                 rw->rl_off_s[0] = kl[c].off_s0;
                 rw->rl_off_s[1] = kl[c].off_s1;
                 rw->rl_off_c[0] = s_o_t[0] - 5.0f;
