@@ -271,7 +271,9 @@ bool zones_config_changed_since(uint32_t gen_snapshot)
  * on either side of this pair. */
 void zones_config_get_full_copy(zones_cfg_t *out)
 {
+    zones_cfg_lock(); /* a consistent copy: no writer is mid-edit */
     *out = s_zones.cfg;
+    zones_cfg_unlock();
 }
 
 void zones_config_restore_snapshot_no_save(const zones_cfg_t *snapshot)

@@ -716,6 +716,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_RELAY_LIMIT  0x1000u /* the relay ended on the per-zone limit: QUICK from the dwell result, the relay data discarded */
 #define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
 #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
+#define AUTOTUNE_AZ_RF_TWO_POINT    0x80000u /* the dwell's two-point loss refit succeeded for this zone: alpha and beta are the exact model of K (else a checkpoint curve or none) */
 #define AUTOTUNE_AZ_RF_RELAY_WINDOW 0x40000u /* SKIPPED because the predicted relay period is under 2.4 heater windows (the zone's windows are too long for a relay test) */
 #define AUTOTUNE_AZ_RF_NO_L         0x10000u /* no-relay result REFUSED: no measured dead time (60 s default) or a tangent L under the 30 s floor; model fields kept, gains withheld */
 #define AUTOTUNE_AZ_RF_LOW_CONF     0x20000u /* FULL: the three gain candidates disagree by more than 2x, or the zones' weights differ by more than 1.3x: accepted, shown as a note */
@@ -743,13 +744,17 @@ typedef struct {
     float    t_test_c, t_amb_c, t_cp_c;
     az_result_t res[3];
 } az_accept_plan_t;
-typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY, AZ_ACC_REJECTED, AZ_ACC_SAVE_FAILED, AZ_ACC_NOMEM, AZ_ACC_NOT_READY } az_accept_status_t;
+typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY, AZ_ACC_REJECTED, AZ_ACC_SAVE_FAILED, AZ_ACC_NOMEM, AZ_ACC_NOT_READY, AZ_ACC_OUT_OF_BOUNDS, AZ_ACC_JOURNAL, AZ_ACC_OK_READBACK } az_accept_status_t;
+/* Detail for a refusal: the zone and, for OUT_OF_BOUNDS, the quantity and its value. */
+typedef struct { uint8_t zone; char what[8]; float value; bool residual_coupling; } az_accept_info_t;
 bool autotune_az_result_acceptable(const az_result_t *r);
-az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written);
+az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written, az_accept_info_t *info);
 typedef struct {
     az_accept_status_t status;
     uint8_t zones_written;
     bool refused_by_mode_gate;
+    bool readback_warning; /* saved, but the save reported a failure and the file reads back as the new set */
+    az_accept_info_t info;
     char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
 } autotune_az_accept_result_t;
 /* Mode gate, then the engine must be DONE with scope ALL; afterwards the engine is IDLE (a second Accept finds nothing). */

@@ -23,13 +23,17 @@ typedef struct {
     float cell[MAX31856_CHANNEL_COUNT], cell_tau[MAX31856_CHANNEL_COUNT], cell_dead[MAX31856_CHANNEL_COUNT];
 } fz_t;
 static fz_t s_ram[3], s_flash[3], s_snap[3];
-static int s_save_calls, s_save_fail, s_claim_busy, s_reject_pid_zone = -1;
+static int s_save_calls, s_save_fail, s_claim_busy, s_reject_pid_zone = -1, s_journal, s_save_written_but_failed;
+bool kiln_cfg_swap_zone_edits_at_risk(void) { return s_journal != 0; }
+uint8_t zones_config_get_thermo_count(void) { return 3; }
+bool zones_config_persisted_equals_ram(void) { return memcmp(s_ram, s_flash, sizeof(s_ram)) == 0; }
 
 void zones_config_get_full_copy(zones_cfg_t *out) { (void)out; memcpy(s_snap, s_ram, sizeof(s_ram)); }
 void zones_config_restore_snapshot_no_save(const zones_cfg_t *snap) { (void)snap; memcpy(s_ram, s_snap, sizeof(s_ram)); }
 bool zones_config_save_now(void)
 {
     s_save_calls++;
+    if (s_save_written_but_failed) { memcpy(s_flash, s_ram, sizeof(s_ram)); return false; }
     if (s_save_fail) return false;
     memcpy(s_flash, s_ram, sizeof(s_ram));
     return true;
@@ -102,7 +106,7 @@ static float hold_u(uint8_t z)
 static void seed(void)
 {
     memset(s_ram, 0, sizeof(s_ram)); memset(s_flash, 0, sizeof(s_flash));
-    s_save_calls = s_save_fail = s_claim_busy = 0; s_reject_pid_zone = -1;
+    s_save_calls = s_save_fail = s_claim_busy = s_journal = s_save_written_but_failed = 0; s_reject_pid_zone = -1;
     for (int z = 0; z < 3; z++) { /* an old STEP-era record: a model, gains, a stale coupling matrix and diagonal */
         s_ram[z].model_k = 40.0f; s_ram[z].model_tau = 900.0f; s_ram[z].model_l = 30.0f; s_ram[z].source = ZONE_MODEL_SOURCE_ISOLATED;
         s_ram[z].kp = 0.01f; s_ram[z].ki = 0.00001f; s_ram[z].kd = 5.0f; s_ram[z].diag = 55.0f; s_ram[z].fit_t = 500.0f; s_ram[z].fit_amb = 20.0f; s_ram[z].base_k = 40.0f;
@@ -115,7 +119,7 @@ static az_result_t good(uint8_t z, float k)
     az_result_t r;
     memset(&r, 0, sizeof(r));
     r.kind = AUTOTUNE_AZ_RES_FULL; r.zone = z; r.k = k; r.kprime = 0.05f; r.tau_s = 1200.0f; r.l_s = 90.0f; r.alpha = 0.002f; r.beta = 2.0e-11f; r.w = 1.0f;
-    r.kp = 0.02f; r.ti_s = 800.0f; r.ku = r.tu_s = NAN;
+    r.kp = 0.02f; r.ti_s = 800.0f; r.flags = AUTOTUNE_AZ_RF_TWO_POINT; r.ku = r.tu_s = NAN;
     return r;
 }
 static az_accept_plan_t plan(uint8_t mask)
@@ -132,9 +136,10 @@ int main(void)
 {
     TEST_SECTION("E5 case 18: the write is all zones or nothing");
     uint8_t n = 99;
+    az_accept_info_t info;
     seed();
     az_accept_plan_t p = plan(0x07u);
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_OK && n == 3 && s_save_calls == 1, "three zones, ONE save");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && n == 3 && s_save_calls == 1, "three zones, ONE save");
     TEST_CHECK(s_flash[0].model_k == 100.0f && s_flash[2].model_k == 120.0f && s_flash[1].source == ZONE_MODEL_SOURCE_EFFECTIVE, "model written to flash, source EFFECTIVE");
     TEST_CHECK(fabsf(s_flash[1].kp - 0.02f) < 1e-9f && fabsf(s_flash[1].ki - 0.02f / 800.0f) < 1e-12f && s_flash[1].kd == 0.0f, "gains: kp, ki = kp / Ti, kd 0");
     TEST_CHECK(s_flash[0].fit_t == 1000.0f && s_flash[0].fit_amb == 20.0f && s_flash[2].base_k == 120.0f, "fit context T_test, adaptive baseline K");
@@ -143,23 +148,23 @@ int main(void)
     seed();
     s_reject_pid_zone = 1; /* the zones store refuses zone 2's gains (zone 1 index) after zone 1 was already written in RAM */
     p = plan(0x07u);
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_REJECTED && n == 0, "a rejected zone refuses the set");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_REJECTED && n == 0, "a rejected zone refuses the set");
     TEST_CHECK(s_save_calls == 0 && zone_untouched(0) && zone_untouched(1) && zone_untouched(2) && s_ram[0].diag == 55.0f && s_ram[0].cell[1] == 0.2f,
                "case 18: zone 1 was written before zone 2 failed, yet RAM and flash show nothing of the set (snapshot restored, no save)");
     seed();
     s_save_fail = 1;
     p = plan(0x07u);
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_SAVE_FAILED && s_save_calls == 1 && zone_untouched(0) && zone_untouched(1) && zone_untouched(2),
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_SAVE_FAILED && s_save_calls == 1 && zone_untouched(0) && zone_untouched(1) && zone_untouched(2),
                "case 18: a failed save restores RAM, flash unchanged");
     seed();
     s_claim_busy = 1;
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_BUSY && zone_untouched(0) && s_save_calls == 0, "a run holding the heat claim -> BUSY, nothing written");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_BUSY && zone_untouched(0) && s_save_calls == 0, "a run holding the heat claim -> BUSY, nothing written");
 
     TEST_SECTION("E5: only acceptable kinds are written");
     seed();
     p = plan(0x07u);
     p.res[1].kind = AUTOTUNE_AZ_RES_REFUSED; p.res[1].kp = p.res[1].ti_s = NAN;
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_NOT_ACCEPTABLE && s_save_calls == 0 && zone_untouched(0) && zone_untouched(2), "a REFUSED zone refuses the whole set");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_NOT_ACCEPTABLE && s_save_calls == 0 && zone_untouched(0) && zone_untouched(2), "a REFUSED zone refuses the whole set");
     for (int variant = 0; variant < 6; variant++) {
         seed();
         p = plan(0x01u);
@@ -169,37 +174,90 @@ int main(void)
         if (variant == 3) p.res[0].kp = NAN;
         if (variant == 4) p.res[0].tau_s = NAN; /* no k': no valid model */
         if (variant == 5) p.res[0].kind = AUTOTUNE_AZ_RES_REFUSED;
-        TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_NOT_ACCEPTABLE && zone_untouched(0), "NONE / BOUNDS / NO_L / no gains / no model / REFUSED are never written");
+        TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_NOT_ACCEPTABLE && zone_untouched(0), "NONE / BOUNDS / NO_L / no gains / no model / REFUSED are never written");
     }
     seed();
     p = plan(0x05u);
     p.res[0].kind = AUTOTUNE_AZ_RES_QUICK; p.res[2].kind = AUTOTUNE_AZ_RES_SKIPPED; p.res[0].flags |= AUTOTUNE_AZ_RF_LOW_CONF;
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_OK && n == 2 && s_flash[0].kp == 0.02f && s_flash[2].kp == 0.02f, "QUICK, SKIPPED and LOW_CONFIDENCE zones are accepted");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && n == 2 && s_flash[0].kp == 0.02f && s_flash[2].kp == 0.02f, "QUICK, SKIPPED and LOW_CONFIDENCE zones are accepted");
     TEST_CHECK(zone_untouched(1) || (s_flash[1].kp == 0.01f && s_flash[1].diag == 55.0f && s_flash[1].cell[0] == 0.2f), "a zone outside the tuned set is not touched (model, gains, row)");
     seed();
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_OK, "re-seeded control");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK, "re-seeded control");
     p.tuned_mask = 0;
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_NOTHING, "an empty tuned set writes nothing");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_NOTHING, "an empty tuned set writes nothing");
 
     TEST_SECTION("E5 case 19: Accept clears the tuned set's coupling cells and diagonal");
     seed();
     p = plan(0x05u); /* zones 0 and 2 */
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_OK, "accept zones 0 and 2");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK, "accept zones 0 and 2");
     TEST_CHECK(s_flash[0].diag == 0.0f && s_flash[2].diag == 0.0f, "case 19: the diagonal of every tuned zone is cleared");
     TEST_CHECK(s_flash[0].cell[1] == 0.0f && s_flash[0].cell[2] == 0.0f && s_flash[0].cell_tau[1] == 0.0f && s_flash[0].cell_dead[2] == 0.0f &&
                    s_flash[2].cell[0] == 0.0f && s_flash[2].cell[1] == 0.0f,
                "case 19: every cell (coefficient, tau, dead time) of a tuned row is cleared");
-    TEST_CHECK(s_flash[1].diag == 55.0f && s_flash[1].cell[0] == 0.2f && s_flash[1].cell[2] == 0.2f, "an untuned zone keeps its row and diagonal");
+    TEST_CHECK(s_flash[1].diag == 55.0f && s_flash[1].cell[0] == 0.0f && s_flash[1].cell[2] == 0.0f, "an untuned zone keeps its diagonal and its cells to other untuned zones, but not the cell into a tuned zone");
     TEST_CHECK(s_flash[0].model_k == 100.0f && s_flash[0].source == ZONE_MODEL_SOURCE_EFFECTIVE,
                "the stale diagonal can no longer override the new effective K: the diagonal falls back to model_k (0 = not measured) and the model is EFFECTIVE");
 
     seed();
     const float u_stale = hold_u(0); /* the stale matrix (diagonal 55, cells 0.2) with the OLD K 40 */
     p = plan(0x05u);
-    TEST_CHECK(autotune_az_accept_commit(&p, &n) == AZ_ACC_OK, "accept again for the feedforward check");
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK, "accept again for the feedforward check");
     const float u_new = hold_u(0);
     TEST_CHECK_NEAR(u_new, (55.0f - 25.0f) / 100.0f, 1e-4, "case 19: the hold feedforward is dT / the NEW K (no stale diagonal or cells)");
     TEST_CHECK(fabsf(u_stale - u_new) > 0.05f, "the stale matrix gave a different (wrong) hold duty");
+
+
+    TEST_SECTION("E5: store bounds are checked in pass 1 and named; journal; readback");
+    const char *bw[] = {"K", "tau", "L", "Kp", "Ki"};
+    for (int v = 0; v < 5; v++) {
+        seed();
+        p = plan(0x07u);
+        if (v == 0) p.res[2].k = 4000.0f;          /* over ZONE_AUTOTUNE_K_DC_MAX */
+        if (v == 1) p.res[2].tau_s = 90000.0f;
+        if (v == 2) p.res[2].l_s = 90000.0f;
+        if (v == 3) p.res[2].kp = 1500.0f;
+        if (v == 4) { p.res[2].kp = 900.0f; p.res[2].ti_s = 0.5f; } /* ki = 1800 */
+        az_accept_status_t st = autotune_az_accept_commit(&p, &n, &info);
+        TEST_CHECK(st == AZ_ACC_OUT_OF_BOUNDS && info.zone == 2 && strcmp(info.what, bw[v]) == 0 && s_save_calls == 0 && zone_untouched(0) && zone_untouched(1),
+                   "MED1: an out-of-bound value refuses the whole set in pass 1, naming zone and quantity, zones 1 and 2 untouched");
+        TEST_CHECK(v != 0 || info.value == 4000.0f, "the refused value is reported");
+    }
+    seed(); s_journal = 1; p = plan(0x07u);
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_JOURNAL && s_save_calls == 0 && zone_untouched(0), "LOW5: a pending rollback journal refuses before any write");
+    seed(); s_save_written_but_failed = 1; p = plan(0x07u);
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK_READBACK && n == 3 && s_ram[0].model_k == 100.0f && s_flash[0].model_k == 100.0f,
+               "LOW3: save failed but the file holds the new set -> RAM keeps the new set, reported as saved with a readback warning");
+    seed(); s_save_fail = 1; p = plan(0x07u);
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_SAVE_FAILED && zone_untouched(0), "LOW3: save failed and the file is the old set -> RAM restored");
+    seed(); p = plan(0x01u); p.res[0].flags &= ~AUTOTUNE_AZ_RF_TWO_POINT;
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].loss_source == ZONE_LOSS_SOURCE_NONE && s_flash[0].model_k == 100.0f,
+               "LOW8: without the dwell's two-point refit the loss model is not stored (and the old one is cleared)");
+
+    TEST_SECTION("E5 case 19 variant: a qualifying untuned zone keeps no stale cell and loses no neighbour share");
+    seed();
+    p = plan(0x01u); /* zone 0 tuned; zones 1 and 2 untuned and qualifying */
+    s_ram[1].cell[2] = 0.35f; s_ram[2].cell[1] = 0.30f; s_flash[1].cell[2] = 0.35f; s_flash[2].cell[1] = 0.30f; /* a measured 1<->2 pair */
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK, "accept zone 0 only");
+    TEST_CHECK(s_flash[1].cell[0] == 0.0f && s_flash[2].cell[0] == 0.0f && s_flash[1].cell_tau[0] == 0.0f && s_flash[2].cell_dead[0] == 0.0f,
+               "LOW7: the column of the tuned zone is cleared in every untuned row (both directions)");
+    TEST_CHECK(s_flash[1].cell[2] == 0.35f && s_flash[2].cell[1] == 0.30f && s_flash[1].diag == 55.0f && s_flash[2].diag == 55.0f,
+               "pairs between untuned zones and their diagonals are untouched");
+    TEST_CHECK(info.residual_coupling, "the residual measured pair is REPORTED (coupling_note), not silent");
+    {   /* what the report is about: with the tuned zone's diagonal now 0 and zone 0 qualifying beside the pair, the solver refuses to assemble the matrix */
+        zone_coupling_neighbor_t zn[MAX31856_CHANNEL_COUNT];
+        memset(zn, 0, sizeof(zn));
+        for (int k = 0; k < 3; k++) { zn[k].qualifies = true; zn[k].ff_k_dc = 40.0f; }
+        zone_coupling_hold_cache_t c1;
+        memset(&c1, 0, sizeof(c1));
+        uint16_t sg1 = 0;
+        bool um = false, inf = false, chg = false;
+        coupling_solve_reason_t rs1;
+        (void)zone_coupling_solve_hold(true, 40.0f, 1, true, zn, 3, 55.0f, 25.0f, &um, &inf, &rs1, &chg, &c1, &sg1);
+        TEST_CHECK(rs1 == COUPLING_SOLVE_FALLBACK_MIXED_PROVENANCE && !um, "known limit: the pair falls back to the uncoupled feedforward while the tuned zone qualifies beside it");
+    }
+    seed();
+    p = plan(0x07u);
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && !info.residual_coupling, "a full set leaves no measured cell, nothing to report");
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) { printf("%d FAILURE(S)\n", g_test_failures); return 1; }

@@ -87,13 +87,17 @@ bool autotune_engine_run_all(float t, char *err, size_t cap)
 static int f_az_acc_calls;
 static bool f_az_acc_result;
 static az_accept_status_t f_az_acc_status = AZ_ACC_OK;
-static bool f_az_acc_gate;
+static bool f_az_acc_gate, f_az_acc_readback, f_az_acc_residual;
+static az_accept_info_t f_az_info;
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
 {
     f_az_acc_calls++;
     memset(out, 0, sizeof(*out));
     out->status = f_az_acc_status;
     out->zones_written = f_az_acc_result ? 2 : 0;
+    out->readback_warning = f_az_acc_readback;
+    out->info = f_az_info;
+    out->info.residual_coupling = f_az_acc_residual;
     if (f_az_acc_gate) {
         out->refused_by_mode_gate = true;
         snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a profile or autotune run is active -- zone writes refused");
@@ -418,9 +422,19 @@ static void test_all_zones(void)
     f_az_acc_result = false; f_az_acc_gate = true;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409 && strstr(s_reply, "zone writes refused") != NULL && f_accept_calls == 0,
                "mode gate / busy refusal -> 409 with the reason, nothing else called");
-    f_az_acc_gate = false; f_az_acc_status = AZ_ACC_NOT_ACCEPTABLE;
-    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "nothing was written") != NULL,
-               "a refused zone in the set -> 400, nothing written");
+    f_az_acc_gate = false; f_az_acc_status = AZ_ACC_NOT_ACCEPTABLE; f_az_info.zone = 1;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "nothing was written") != NULL && strstr(s_reply, "zone 2 has no acceptable") != NULL,
+               "a refused zone in the set -> 400 naming the zone, nothing written");
+    f_az_acc_status = AZ_ACC_OUT_OF_BOUNDS; f_az_info.zone = 2; snprintf(f_az_info.what, sizeof(f_az_info.what), "Kp"); f_az_info.value = 1500.0f;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "zone 3: Kp = 1500") != NULL && strstr(s_reply, "nothing was written") != NULL,
+               "MED1: an out-of-bound value -> 400 naming the zone, the quantity and the value");
+    f_az_acc_status = AZ_ACC_OK; f_az_acc_result = true; f_az_acc_readback = true; f_az_acc_residual = true;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 200 && strstr(s_reply, "saved (readback warning)") != NULL && strstr(s_reply, "\"coupling_note\":true") != NULL,
+               "LOW3 / LOW7: a readback warning and the residual-coupling note are carried in the 200");
+    f_az_acc_readback = f_az_acc_residual = false; f_az_acc_result = false;
+    f_az_acc_gate = true;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409, "LOW5: the journal refusal rides the 409 path (the wrapper maps it with its reason)");
+    f_az_acc_gate = false;
     f_az_acc_status = AZ_ACC_SAVE_FAILED;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 500 && strstr(s_reply, "nothing was written") != NULL, "save failure -> 500, nothing written");
     f_az_acc_status = AZ_ACC_NOT_READY;

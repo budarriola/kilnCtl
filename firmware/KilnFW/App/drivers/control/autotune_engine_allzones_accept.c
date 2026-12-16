@@ -17,12 +17,19 @@ static bool az_acc_gate(autotune_az_accept_result_t *out)
     return false;
 }
 
-static bool az_acc_snapshot(az_accept_plan_t *p)
+static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held)
 {
     if (s_at.lock == NULL) return false;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     const bool ok = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u && !s_at.external_write_reserved;
     if (ok) {
+        /* The engine's external-write reservation is held for the tuned set while the commit runs (it refuses an all-zones start and every other
+         * external writer); the slot is single, so it names the first tuned zone. Released at the end of autotune_engine_accept_allzones on every exit. */
+        uint8_t first = 0;
+        while (!(s_at.az_tuned_mask & (1u << first))) first++;
+        s_at.external_write_reserved = true;
+        s_at.external_write_reserved_zone = first;
+        *held = first;
         p->tuned_mask = s_at.az_tuned_mask;
         p->t_test_c = s_at.az_t_test_c;
         p->t_amb_c = s_at.az_t_amb_c;
@@ -45,7 +52,8 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
         return false;
     }
     bool done = false;
-    if (az_acc_snapshot(plan)) {
+    uint8_t held = 0xFFu;
+    if (az_acc_snapshot(plan, &held)) {
         /* the gate is read after the snapshot, so a profile that starts in between is seen before the first write */
         if (!az_acc_gate(out)) {
         } else if (adaptive_tune_any_write_in_flight()) {
@@ -57,12 +65,16 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
                 float pk = 0.0f, pt = 0.0f, pd = 0.0f;
                 had_model[z] = zones_config_get_model(z, &pk, &pt, &pd) && pk > 0.0f;
             }
-            out->status = autotune_az_accept_commit(plan, &out->zones_written);
-            if (out->status == AZ_ACC_BUSY) {
+            out->status = autotune_az_accept_commit(plan, &out->zones_written, &out->info);
+            if (out->status == AZ_ACC_JOURNAL) {
+                out->refused_by_mode_gate = true;
+                snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a kiln-config rollback journal is pending -- zone edits are refused until it clears");
+            } else if (out->status == AZ_ACC_BUSY) {
                 out->refused_by_mode_gate = true;
                 snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a profile or autotune run is active -- zone writes refused");
-            } else if (out->status == AZ_ACC_OK) {
+            } else if (out->status == AZ_ACC_OK || out->status == AZ_ACC_OK_READBACK) {
                 done = true;
+                out->readback_warning = (out->status == AZ_ACC_OK_READBACK);
                 for (uint8_t z = 0; z < 3u; z++) {
                     if ((plan->tuned_mask & (1u << z)) == 0u) continue;
                     adaptive_tune_clear_ki_baseline(z);
@@ -79,6 +91,7 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
             }
         }
     }
+    if (held != 0xFFu) autotune_engine_release_zone_for_external_write(held);
     free(plan);
     return done;
 }

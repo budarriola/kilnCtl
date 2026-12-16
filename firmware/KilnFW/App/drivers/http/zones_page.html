@@ -3886,7 +3886,16 @@ function azErrorText(status, text, what) {
   if (status === 409 && what === 'Accept') return 'Cannot accept: ' + ((j && (j.error || j.message)) || String(text || '').slice(0, 160) || 'a firing or autotune is running, so zone writes are refused') + ' Nothing was written.';
   return what + ' failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + status + (text ? ' ' + String(text).slice(0, 120) : '')));
 }
-function azAcceptedText(t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } var n = j && typeof j.zones_written === 'number' ? j.zones_written : 0; return 'Accepted: the model and gains of ' + (n > 0 ? n + ' zone' + (n === 1 ? '' : 's') : 'all tuned zones') + ' were saved together, and their old coupling data was cleared.'; }
+function azAcceptedText(t) {
+  var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+  var n = j && typeof j.zones_written === 'number' ? j.zones_written : 0;
+  var w = (j && j.warning ? ' (' + j.warning + ')' : '') + (j && j.coupling_note ? ' Other zones still hold measured coupling data: while a tuned zone is active beside them, the hold feedforward treats them as uncoupled until they are autotuned too.' : '');
+  if (n === 1) return 'Accepted: 1 zone was saved (model and gains), and its old coupling data was cleared.' + w;
+  return 'Accepted: ' + (n > 1 ? n + ' zones were' : 'all tuned zones were') + ' saved together (model and gains), and their old coupling data was cleared.' + w;
+}
+/* The accepted message belongs to the idle status after the write (the engine goes idle): it stays while the status is idle or done and goes when a new run is in flight. */
+function azNextAcceptedMsg(p, msg) { return p && p.state !== 'idle' && p.state !== 'done' && p.state !== 'aborted' ? '' : msg; }
+function azShownStatus(p, msg) { return msg && p.state === 'idle' ? msg : azStatusLine(p); }
 function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && !busy && !accepted; }
 function azResultsHtml(p, esc) {
   if (!p.rows.length) return '';
@@ -3909,16 +3918,17 @@ function azResultsHtml(p, esc) {
     });
     h += '</table>';
     var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0; }).map(function (z) { return Number(z) + 1; });
+    var nl2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.flagNames.indexOf('two_point') < 0; }).map(function (z) { return Number(z) + 1; });
+    if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
     if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the cautious ones; check how the firing tracks.</p>';
   }
   return h;
 }
 // AZ_PURE_END
-var azLastS = null, azBusy = false, azAccepted = false, azShown = false;
+var azLastS = null, azBusy = false, azAccepted = false, azShown = false, azAcceptMsg = '';
 function azReset() {
-  var wasAcc = azAccepted;
   azShown = false; azAccepted = false; azLastS = null;
-  if (!wasAcc) document.getElementById('azStatus').textContent = 'Idle.';
+  document.getElementById('azStatus').textContent = azAcceptMsg || 'Idle.';
   document.getElementById('azFlags').style.display = 'none';
   document.getElementById('azNotes').style.display = 'none';
   document.getElementById('azResults').innerHTML = '';
@@ -3930,7 +3940,7 @@ function azRender() {
   var p = azParseStatus(s);
   if (!p) return;
   p.unit = window.kcUnit.get();
-  document.getElementById('azStatus').textContent = azStatusLine(p);
+  document.getElementById('azStatus').textContent = azShownStatus(p, azAcceptMsg);
   var fin = p.state === 'done' || p.state === 'aborted';
   var fl = document.getElementById('azFlags'), nt = document.getElementById('azNotes');
   var line = fin ? azFlagLine(p) : '', note = fin ? azNoteLine(p) : '';
@@ -3945,6 +3955,7 @@ function azUpdate(s) {
   var p = azParseStatus(s);
   if (!p) { if (azShown) azReset(); return false; }
   if (p.state !== 'done') azAccepted = false;
+  azAcceptMsg = azNextAcceptedMsg(p, azAcceptMsg);
   azShown = true; azLastS = s;
   azRender();
   return true;
@@ -3975,7 +3986,7 @@ document.getElementById('azAcceptBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
   azBusy = true; azRender();
   fetch('/api/autotune/accept', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })
-    .then(function (r) { return r.text().then(function (t) { azBusy = false; if (r.ok) azAccepted = true; azRender(); st.textContent = r.ok ? azAcceptedText(t) : azErrorText(r.status, t, 'Accept'); }); })
+    .then(function (r) { return r.text().then(function (t) { azBusy = false; if (r.ok) { azAccepted = true; azAcceptMsg = azAcceptedText(t); } azRender(); st.textContent = r.ok ? azAcceptMsg : azErrorText(r.status, t, 'Accept'); }); })
     .catch(function () { azBusy = false; azRender(); st.textContent = 'Accept failed: could not reach the board.'; });
 });
 

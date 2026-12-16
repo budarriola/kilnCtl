@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -26,8 +26,21 @@ assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_act
 assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available yet/.test(Z), 'E5: the "not available yet" 501 message is gone');
 assert(/Cannot accept: a profile or autotune run is active.*Nothing was written/.test(az.err(409, 'a profile or autotune run is active -- zone writes refused', 'Accept')), 'E5: mode gate 409 on Accept shows the server text and says nothing was written');
 assert(/Accept failed: a zone has no acceptable result/.test(az.err(400, '{"ok":false,"error":"a zone has no acceptable result (refused or gains withheld); nothing was written"}', 'Accept')), 'E5: 400 refusal shows the server error');
-assert(/2 zones were saved together/.test(az.acc('{"ok":true,"zones_written":2}')) && /1 zone were saved/.test(az.acc('{"ok":true,"zones_written":1}')) && /all tuned zones/.test(az.acc('')), 'E5: success text names the zone count, coupling cleared');
-assert(/azAcceptedText\(t\)/.test(Z) && /function azReset\(\) \{\s*var wasAcc = azAccepted;[^}]*if \(!wasAcc\) document\.getElementById\('azStatus'\)/.test(Z), 'E5: the accepted message survives the idle redraw');
+assert(/^Accepted: 2 zones were saved together/.test(az.acc('{"ok":true,"zones_written":2}')) && /^Accepted: 1 zone was saved/.test(az.acc('{"ok":true,"zones_written":1}')) && !/1 zones/.test(az.acc('{"ok":true,"zones_written":1}')) && /all tuned zones/.test(az.acc('')), 'E5: success text: "1 zone was saved", "2 zones were saved", coupling cleared');
+assert(/still hold measured coupling data/.test(az.acc('{"ok":true,"zones_written":1,"coupling_note":true}')) && !/still hold/.test(az.acc('{"ok":true,"zones_written":1}')), 'LOW7: the residual-coupling note is shown only when the server reports it');
+assert(/\(saved \(readback warning\)\)/.test(az.acc('{"ok":true,"zones_written":3,"warning":"saved (readback warning)"}')), 'E5: a readback warning is shown');
+{ // behaviour across polls: the message is shown on the idle status after the write, stays over repeated polls, goes when a new run is in flight
+  const msg = az.acc('{"ok":true,"zones_written":2}');
+  const idle = az.parse(Object.assign({}, st, { state: 'idle' })), running = az.parse(Object.assign({}, st, { state: 'allzones' }));
+  let m = az.nextMsg(idle, msg);
+  assert(m === msg && az.shown(idle, m) === msg, 'E5: the accepted message is shown on the idle poll after the write');
+  m = az.nextMsg(idle, m);
+  assert(az.shown(idle, m) === msg, 'E5: and on every later idle poll');
+  m = az.nextMsg(running, m);
+  assert(m === '' && az.shown(running, m) === az.line(running), 'E5: a new run in flight drops the message and shows the run status');
+  assert(az.shown(idle, '') === az.line(idle), 'E5: without an accepted message the idle line is the normal one');
+}
+assert(/azAcceptMsg = azNextAcceptedMsg\(p, azAcceptMsg\)/.test(Z) && /azShownStatus\(p, azAcceptMsg\)/.test(Z), 'E5: the page wires the pure helpers into the poll');
 assert(/Start failed: bad/.test(az.err(400, '{"error":"bad"}', 'Start')), 'other errors show server text');
 assert(az.flagLine(p) === '' && az.flagged(p).length === 0, 'clean result not flagged');
 
@@ -84,5 +97,7 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   assert(hf.indexOf('low confidence') < 0, 'no low-confidence note without the flag');
   const lowc = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { flag_names: ['low_confidence'] }), st2.az_result[1]] })), esc);
   assert(/low confidence for zone 1 /.test(lowc), 'a low_confidence zone gets the note naming the zone');
+  const noloss = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { kind: 'full', flag_names: [] }), Object.assign({}, st2.az_result[1], { kind: 'full', flag_names: ['two_point'] })] })), esc);
+  assert(/no loss model for zone 1 /.test(noloss) && !/no loss model for zone 1, 2/.test(noloss) && !/no loss model for zone 2/.test(noloss), 'E5: a tuned zone without the two_point flag gets the no-loss-model note, one with it does not');
 }
 process.exit(failed ? 1 : 0);

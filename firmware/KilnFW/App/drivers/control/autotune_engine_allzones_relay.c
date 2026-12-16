@@ -997,6 +997,7 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
         r->beta = (float)w->loss[k].beta;
     }
     r->l_s = (float)l_s;
+    if (w->dw_two_pt & (1u << k)) r->flags |= AUTOTUNE_AZ_RF_TWO_POINT;
     r->ff_k = r->k;
     if (kp_ > 0.0) {
         r->kprime = (float)kp_;

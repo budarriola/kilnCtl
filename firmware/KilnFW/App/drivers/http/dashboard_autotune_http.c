@@ -60,7 +60,7 @@ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] =
     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
     {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"},
-    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_RF_TWO_POINT, "two_point"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
 };
 static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
@@ -701,24 +701,32 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
 {
     autotune_az_accept_result_t r;
     if (autotune_engine_accept_allzones(&r)) {
-        char ok[64];
-        snprintf(ok, sizeof(ok), "{\"ok\":true,\"zones_written\":%u}", (unsigned)r.zones_written);
+        char ok[160];
+        snprintf(ok, sizeof(ok), "{\"ok\":true,\"zones_written\":%u%s%s}", (unsigned)r.zones_written,
+                 r.readback_warning ? ",\"warning\":\"saved (readback warning)\"" : "", r.info.residual_coupling ? ",\"coupling_note\":true" : "");
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, ok);
     }
     if (r.refused_by_mode_gate) return system_mode_gate_http_send_refusal(req, r.mode_reason);
-    const char *msg = "no completed all-zones result to accept";
+    char msg[160];
     const char *status = "400 Bad Request";
+    snprintf(msg, sizeof(msg), "no completed all-zones result to accept");
     switch (r.status) {
-    case AZ_ACC_NOT_ACCEPTABLE: msg = "a zone has no acceptable result (refused or gains withheld); nothing was written"; break;
-    case AZ_ACC_NOMEM: msg = "out of memory; nothing was written"; status = "500 Internal Server Error"; break;
-    case AZ_ACC_SAVE_FAILED: msg = "saving the configuration failed; nothing was written"; status = "500 Internal Server Error"; break;
-    case AZ_ACC_REJECTED: msg = "the zones store rejected a value; nothing was written"; status = "500 Internal Server Error"; break;
+    case AZ_ACC_NOT_ACCEPTABLE:
+        snprintf(msg, sizeof(msg), "zone %u has no acceptable result (refused or gains withheld); nothing was written", (unsigned)r.info.zone + 1u);
+        break;
+    case AZ_ACC_OUT_OF_BOUNDS:
+        snprintf(msg, sizeof(msg), "zone %u: %s = %g is outside what the zones store accepts; nothing was written", (unsigned)r.info.zone + 1u, r.info.what,
+                 (double)r.info.value);
+        break;
+    case AZ_ACC_NOMEM: snprintf(msg, sizeof(msg), "out of memory; nothing was written"); status = "500 Internal Server Error"; break;
+    case AZ_ACC_SAVE_FAILED: snprintf(msg, sizeof(msg), "saving the configuration failed; nothing was written"); status = "500 Internal Server Error"; break;
+    case AZ_ACC_REJECTED: snprintf(msg, sizeof(msg), "the zones store rejected a value; nothing was written"); status = "500 Internal Server Error"; break;
     default: break;
     }
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");
-    char err[160];
+    char err[220];
     snprintf(err, sizeof(err), "{\"ok\":false,\"error\":\"%s\"}", msg);
     return httpd_resp_sendstr(req, err);
 }

@@ -84,11 +84,16 @@ static int s_rel_n;
 static int s_e5_commit_calls;
 static az_accept_plan_t s_e5_plan;
 static az_accept_status_t s_e5_commit_status = AZ_ACC_OK;
-az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written)
+static bool s_e5_res_at_commit;
+static uint8_t s_e5_res_zone_at_commit;
+az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written, az_accept_info_t *info)
 {
     s_e5_commit_calls++;
     s_e5_plan = *p;
-    if (zones_written) *zones_written = (s_e5_commit_status == AZ_ACC_OK) ? 2u : 0u;
+    s_e5_res_at_commit = s_at.external_write_reserved; /* LOW4: the reservation is held while the commit runs */
+    s_e5_res_zone_at_commit = s_at.external_write_reserved_zone;
+    if (info) memset(info, 0, sizeof(*info));
+    if (zones_written) *zones_written = (s_e5_commit_status == AZ_ACC_OK || s_e5_commit_status == AZ_ACC_OK_READBACK) ? 2u : 0u;
     return s_e5_commit_status;
 }
 
@@ -11142,6 +11147,78 @@ static void test_e5_accept_wrapper(void)
     s_e5_commit_status = AZ_ACC_BUSY;
     TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.refused_by_mode_gate && s_at.state == AUTOTUNE_ENGINE_DONE, "a busy commit is the 409 path, result kept");
     s_stub_profile_running = s_stub_autotune_running = false;
+
+    TEST_SECTION("E5: adaptive write refusal, reservation, Ki baseline clear, C6 first-model enable, readback, journal, single-zone after all-zones");
+    extern int g_clear_ki_baseline_calls;
+    e5_make_done();
+    s_stub_adaptive_write_in_flight = true;
+    g_clear_ki_baseline_calls = 0;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.refused_by_mode_gate && strstr(r.mode_reason, "adaptive-tune") != NULL && s_e5_commit_calls == 0 &&
+                   s_at.state == AUTOTUNE_ENGINE_DONE && !s_at.external_write_reserved && g_clear_ki_baseline_calls == 0,
+               "MED2: an adaptive-tune write in flight refuses (409 path), nothing committed, the reservation is released, no baseline cleared");
+    s_stub_adaptive_write_in_flight = false;
+    e5_make_done();
+    s_at.external_write_reserved = true; s_at.external_write_reserved_zone = 1;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_READY && s_e5_commit_calls == 0 && s_at.external_write_reserved && s_at.external_write_reserved_zone == 1,
+               "MED2: another writer's reservation refuses, and is left held (not released by us)");
+    s_at.external_write_reserved = false;
+
+    /* success: reservation held during the commit and released after; baseline cleared on the tuned zones only; C6 enable for a first model only */
+    e5_make_done();
+    g_clear_ki_baseline_calls = 0; g_clear_ki_baseline_last_zone = 0xFF;
+    memset(s_stub_adaptive_enabled, 0, sizeof(s_stub_adaptive_enabled));
+    s_stub_adaptive_set_enabled_calls = 0;
+    s_stub_prior_model_k_dc = 0.0f; /* no model before: a first model */
+    TEST_CHECK(autotune_engine_accept_allzones(&r), "success run");
+    TEST_CHECK(s_e5_res_at_commit && s_e5_res_zone_at_commit == 0 && !s_at.external_write_reserved, "LOW4: the engine reservation is held (first tuned zone) during the commit and released after");
+    TEST_CHECK(g_clear_ki_baseline_calls == 2 && g_clear_ki_baseline_last_zone == 2, "MED2: the Ki baseline is cleared on the two tuned zones only (not zone 1)");
+    TEST_CHECK(s_stub_adaptive_set_enabled_calls == 2 && s_stub_adaptive_enabled[0] && !s_stub_adaptive_enabled[1] && s_stub_adaptive_enabled[2], "MED2: C6 enables adaptive tune for the first model of each tuned zone, not for zone 1");
+    e5_make_done();
+    g_clear_ki_baseline_calls = 0; s_stub_adaptive_set_enabled_calls = 0;
+    memset(s_stub_adaptive_enabled, 0, sizeof(s_stub_adaptive_enabled));
+    s_stub_prior_model_k_dc = 40.0f; /* a model existed: a re-accept never touches the flag */
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && s_stub_adaptive_set_enabled_calls == 0 && g_clear_ki_baseline_calls == 2, "MED2: no C6 enable when the zone already had a model (the baseline is still re-latched)");
+    s_stub_prior_model_k_dc = 0.0f;
+    /* failures: nothing cleared, nothing enabled */
+    {
+        const az_accept_status_t fails[] = {AZ_ACC_SAVE_FAILED, AZ_ACC_BUSY, AZ_ACC_JOURNAL, AZ_ACC_REJECTED, AZ_ACC_OUT_OF_BOUNDS, AZ_ACC_NOT_ACCEPTABLE};
+        bool clean = true;
+        for (unsigned i = 0; i < sizeof(fails) / sizeof(fails[0]); i++) {
+            e5_make_done();
+            g_clear_ki_baseline_calls = 0; s_stub_adaptive_set_enabled_calls = 0;
+            s_e5_commit_status = fails[i];
+            const bool ok = autotune_engine_accept_allzones(&r);
+            clean = clean && !ok && g_clear_ki_baseline_calls == 0 && s_stub_adaptive_set_enabled_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE && !s_at.external_write_reserved;
+            if (fails[i] == AZ_ACC_JOURNAL) clean = clean && r.refused_by_mode_gate && strstr(r.mode_reason, "rollback journal") != NULL;
+        }
+        TEST_CHECK(clean, "MED2: a failed commit (save, busy, journal 409 with its reason, rejected, bounds, not acceptable) clears no baseline, enables nothing, keeps the result DONE and releases the reservation");
+    }
+    e5_make_done();
+    s_e5_commit_status = AZ_ACC_OK_READBACK;
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.readback_warning && s_at.state == AUTOTUNE_ENGINE_IDLE, "LOW3: a readback warning is a success with the warning set");
+
+    /* LOW14: case 19's second half: a single-zone accept after an all-zones one writes that zone only, ISOLATED */
+    e5_make_done();
+    s_e5_commit_status = AZ_ACC_OK;
+    TEST_CHECK(autotune_engine_accept_allzones(&r), "all-zones accept first");
+    {
+        const int commits = s_e5_commit_calls;
+        TEST_CHECK(!autotune_engine_accept(NULL, NULL), "the single-zone accept finds no result after the all-zones accept (no leftover state)");
+        s_at.state = AUTOTUNE_ENGINE_DONE;
+        s_at.method = AUTOTUNE_METHOD_STEP;
+        s_at.scope = AUTOTUNE_SCOPE_ZONE;
+        s_at.zone_index = 1;
+        s_at.model.valid = true; s_at.model.settled = true; s_at.model.extrapolation_converged = true; s_at.model.tau_consistent_with_gain = true;
+        s_at.model.k_gain_c_per_duty = 27.32f; s_at.model.tau_s = 100.0f; s_at.model.dead_time_s = 5.0f;
+        s_stub_set_pid_result = true; s_stub_set_model_result = true;
+        s_stub_set_model_call_count = 0;
+        s_c1_model_source[0] = s_c1_model_source[1] = s_c1_model_source[2] = 99;
+        TEST_CHECK(autotune_engine_accept(NULL, NULL) && s_stub_set_model_call_count == 1 && s_c1_model_source[1] == ZONE_MODEL_SOURCE_ISOLATED &&
+                       s_c1_model_source[0] == 99 && s_c1_model_source[2] == 99 && s_e5_commit_calls == commits,
+                   "case 19 second half: the single-zone accept writes that zone only, model_source ISOLATED, other zones untouched, no all-zones commit");
+        s_c1_model_source[0] = s_c1_model_source[1] = s_c1_model_source[2] = ZONE_MODEL_SOURCE_ISOLATED;
+        s_stub_set_pid_result = false; s_stub_set_model_result = false;
+    }
 }
 
 int main(void)
