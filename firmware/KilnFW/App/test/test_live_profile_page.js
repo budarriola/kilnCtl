@@ -263,6 +263,8 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(C.el('trimsRow').style.display === '' && /read only/.test(C.el('trimsText').textContent), 'the trims row is shown with the read-only text');
   C.run('renderTrims({ zone_trim_c: [0, 0, 0], trim_seg: 255 })');
   assert(C.el('trimsRow').style.display === 'none', 'and hidden when the working copy has none');
+  assert(SRC.indexOf("kcConfirm('Clear the cone-check trims?") !== -1 && SRC.indexOf("if (ok) saveWorking(['clear_trims=1']);") !== -1 && /if \(dirty\) \{[^}]*Save or reload your edits first/.test(SRC),
+    'the Clear trims button asks first, refuses over unsaved edits, then saves with clear_trims=1 (source pin)');
   // Clear trims = the same save with clear_trims=1.
   C.run('lastGen = 4'); C.el('saveBtn').dataset = { id: '9', name: 'W', zoneMask: '7' };
   C.run('currentWorking = { segments: [], zone_trim_c: [0, 6, 0], trim_seg: 2 }');
