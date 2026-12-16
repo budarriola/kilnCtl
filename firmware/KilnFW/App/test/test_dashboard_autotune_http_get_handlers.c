@@ -268,8 +268,8 @@ static void test_az_status(void)
     get(autotune_status_get_handler);
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "one closed JSON object");
     TEST_CHECK(strstr(s_reply, "\"az_phase\":3,\"az_phase_name\":\"dwell\",\"az_flags\":17664") != NULL, "az_phase and az_flags (0x4500)");
-    TEST_CHECK(strstr(s_reply, "\"az_flag_names\":[\"mismatch\",\"dwell_done\",\"guard\"]") != NULL ||
-                   strstr(s_reply, "\"az_flag_names\":[\"dwell_done\",\"mismatch\",\"guard\"]") != NULL, "set flags named, unset ones absent");
+    TEST_CHECK(strstr(s_reply, "\"az_flag_names\":[\"mismatch\",\"dwell_done\",\"reach_stop\"]") != NULL ||
+                   strstr(s_reply, "\"az_flag_names\":[\"dwell_done\",\"mismatch\",\"reach_stop\"]") != NULL, "set flags named, unset ones absent");
     TEST_CHECK(strstr(s_reply, "\"trace_period_s\":40") != NULL, "trace_period_s 40");
     TEST_CHECK(strstr(s_reply, "\"est_remaining_s\":3600") != NULL, "est_remaining_s");
     TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[0,1]") != NULL, "tuned zones listed (slot k = k-th tuned zone)");
