@@ -10798,7 +10798,7 @@ static void test_e3p_result(void)
     /* the relay fit and the gains against a known plant */
     az_ws_t *c = e3p_copy(snap);
     {   /* LOW-3: unequal heater windows across the zones (60 / 60 / 300 s): the common-mode boxcar correction is per zone, so the matched ultimate point stays
-         * within 10 % of the exact one (the mean window, 140 s, was off by more) */
+         * within 2 % of the exact one (the mean window, 140 s, was off by more) */
         const double K = 2000.0, tau = 6000.0, L = 300.0;
         s_synth_bn_z[0] = 6u; s_synth_bn_z[1] = 6u; s_synth_bn_z[2] = 30u;
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
@@ -10808,8 +10808,8 @@ static void test_e3p_result(void)
         e3p_truth(K, tau, L, &ku_t, &tu_t);
         printf("  E3p unequal windows 60/60/300 s: kind %u Ku %.4f (exact %.4f) Tu %.0f (exact %.0f) L %.0f (exact %.0f)\n", (unsigned)c->rs[0].kind, (double)c->rs[0].ku, ku_t, (double)c->rs[0].tu_s, tu_t,
                (double)c->rs[0].l_s, L);
-        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && fabs((double)c->rs[0].ku - ku_t) <= 0.10 * ku_t && fabs((double)c->rs[0].tu_s - tu_t) <= 0.10 * tu_t,
-                   "unequal heater windows across the zones: the common-mode boxcar correction is per zone, matched Ku and Tu within 10 % of the exact point");
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && fabs((double)c->rs[0].ku - ku_t) <= 0.02 * ku_t && fabs((double)c->rs[0].tu_s - tu_t) <= 0.02 * tu_t,
+                   "unequal heater windows across the zones: the common-mode boxcar correction is per zone, matched Ku and Tu within 2 % of the exact point");
     }
     {
         const double K = 2000.0, tau = 6000.0, L = 120.0;

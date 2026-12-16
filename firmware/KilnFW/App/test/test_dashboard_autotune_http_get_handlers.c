@@ -308,8 +308,10 @@ static void test_az_status(void)
         f_status.az_flags |= AUTOTUNE_AZ_FLAG_RELAY_WINDOW;
         f_az_res[0].flags = AUTOTUNE_AZ_RF_RELAY_WINDOW;
         get(autotune_status_get_handler);
-        TEST_CHECK(strstr(s_reply, "\"relay_window\"]") != NULL && strstr(s_reply, "\"flags\":262144,\"flag_names\":[\"relay_window\"]") != NULL,
-                   "relay_window named in az_flag_names and in the result's flag_names");
+        int nrw = 0;
+        for (const char *q = strstr(s_reply, "\"relay_window\""); q != NULL; q = strstr(q + 1, "\"relay_window\"")) nrw++;
+        TEST_CHECK(nrw == 2 && strstr(s_reply, "\"flags\":262144,\"flag_names\":[\"relay_window\"]") != NULL,
+                   "relay_window named in az_flag_names and in the result's flag_names (twice)");
         f_status.az_flags = save_flags;
         f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     }

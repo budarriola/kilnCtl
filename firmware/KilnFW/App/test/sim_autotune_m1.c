@@ -984,18 +984,19 @@ static void case_simc_l_sweep(void)
         m1_run(k_p[i], NULL, 16 * 3600 + 600, &nol);
         s_m1_notan = false;
         {   /* E3p MED-B: a short or mis-estimated L, and a mis-estimated tau: the gates hold for every perturbation (Kp <= 1.10, Ti >= 0.90 of the oracle) */
-            static const double k_ls[] = {0.35, 0.5, 0.75}, k_ts[] = {0.5, 2.0, 3.0};
-            for (unsigned j = 0; j < 6; j++) {
-                const bool is_l = j < 3;
+            static const double k_ls[] = {0.25, 0.35, 0.5, 0.75}, k_ts[] = {0.5, 2.0, 3.0};
+            for (unsigned j = 0; j < 7; j++) {
+                const bool is_l = j < 4;
                 m1_out_t pr;
                 for (int z = 0; z < 3; z++) s_m1_force_l[z] = nat.l_true[z] * (is_l ? k_ls[j] : 1.0);
-                s_m1_tau_scale = is_l ? 1.0 : k_ts[j - 3];
+                s_m1_tau_scale = is_l ? 1.0 : k_ts[j - 4];
                 m1_run(k_p[i], NULL, 16 * 3600 + 600, &pr);
                 for (int z = 0; z < 3; z++) s_m1_force_l[z] = 0.0;
                 s_m1_tau_scale = 1.0;
                 for (int z = 0; z < s_nz; z++) {
-                    printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 3], pr.kp_ratio[z], pr.ti_ratio[z]);
-                    TEST_CHECK(pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.90, "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.90 of the oracle");
+                    printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 4], pr.kp_ratio[z], pr.ti_ratio[z]);
+                    const bool no_l = pr.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (pr.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(pr.res[z].kp); /* an L under 30 s is noise: gains withheld */
+                    TEST_CHECK(no_l || (pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.90), "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.90 of the oracle (or withheld as NO_L under 30 s)");
                 }
             }
         }
