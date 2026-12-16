@@ -759,12 +759,19 @@ int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES],
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min);
 /* WP7c decision 68 caller duties (witness_record.h). inf[z] = this apply's inference of zone z, NULL when not in the request. All copy under
  * s_exec.lock; none mutates the record except tc_commit (call it with an ACCEPTED apply only). */
+/* Evaluate a look for the solve and the answer: o_ctl = the control output (witness_tc_zone_fill input), o_disp (optional, a DIFFERENT buffer) = the
+ * display output with learned data. *token = the freshness token every commit needs (witness_rec_tc_token; 0 = no setup). Mutates nothing. */
 bool profile_executor_witness_tc_eval(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
-                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp);
+                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp, uint32_t *token);
 bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf, witness_zone_in_t *zi,
                                            witness_trim_zone_t *tz);
-bool profile_executor_witness_tc_commit(const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
-                                        const witness_inference_t *const inf[WITNESS_REC_ZONES]);
+/* Record-only tc commit (the record recomputes everything from inf / n_z / l_z; refused on a stale token). */
+bool profile_executor_witness_tc_commit(uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                        const double l_z[WITNESS_REC_ZONES]);
+/* The whole accepted look atomically under the lock: per-zone witness_rec_commit with token checks, then the tc commit (witness_rec_commit_look). */
+bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES],
+                                          const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                          const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES], bool first_update[WITNESS_REC_ZONES]);
 /* The latest committed look and the run-summary latch (either may be NULL); false when no look was committed yet (both zeroed). */
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run);
 

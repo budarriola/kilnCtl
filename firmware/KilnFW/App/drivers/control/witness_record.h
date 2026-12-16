@@ -48,11 +48,13 @@ typedef struct {
 } witness_rec_zone_t;
 
 // WP7c: compact witness_tc output (the latest look, and the run-summary latch). Excess in C, 0 when none.
-#define WITNESS_REC_TC_ITEMS 4 // one tc_suspect entry per zone (the highest-priority reason)
+#define WITNESS_REC_TC_ITEMS 8 // tc_suspect entries: at most one per direction (behind side, ahead side) per zone
 typedef struct {
     uint8_t reason[WITNESS_REC_ZONES]; // WITNESS_TC_REASON_* bits (run latch: OR over the firing)
-    float behind_c[WITNESS_REC_ZONES]; // largest behind-side excess (run latch: the largest over the firing)
-    float ahead_c[WITNESS_REC_ZONES];
+    float behind_c[WITNESS_REC_ZONES]; // the look's OWN behind-side excess (BEHIND / UPRIGHT_LB; run latch: the largest over the firing)
+    float ahead_c[WITNESS_REC_ZONES];  // the look's own AHEAD excess
+    float lbehind_c[WITNESS_REC_ZONES]; // the LEARNED excess (learned reasons only), kept apart from the look's own
+    float lahead_c[WITNESS_REC_ZONES];
     bool differ;                       // two bending zones differ (no zone named)
     float differ_c;
 } witness_tc_sum_t;
@@ -218,13 +220,26 @@ void witness_rec_tc_eval_disp(const witness_record_t *r, const witness_inference
 // solve has no look): nothing flagged, odd = the latch. Leaves other tz / zi fields untouched.
 void witness_rec_tc_zone_fill(const witness_record_t *r, const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf,
                               witness_zone_in_t *zi, witness_trim_zone_t *tz);
-// Commit with an ACCEPTED apply (never for a preview or a refused look): latch odd_mask from o_ctl (replaced_prev of inf[z] clears the
-// zone first), keep the display output (o_disp, NULL = o_ctl) as the latest and fold it into the run summary. Bumps seq.
-void witness_rec_tc_commit(witness_record_t *r, const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
-                           const witness_inference_t *const inf[WITNESS_REC_ZONES]);
+// Freshness token of the record for tc_commit / commit_look: run_id << 24 | gen << 16 | seq, taken when the look is evaluated (the evaluation
+// mutates nothing). 0 when no setup (never valid). ANY committed change bumps seq, so a commit before an eval (token 0), after a
+// re-setup, a gen bump (Change sets), a new run, a newer commit, or a duplicate commit of the same look is refused.
+uint32_t witness_rec_tc_token(const witness_record_t *r);
+// Commit with an ACCEPTED apply (never for a preview or a refused look). The record RECOMPUTES the control output (no learned inputs) and
+// the summary from inf / n_z / l_z itself, so a caller cannot hand in garbage: latch odd_mask (replaced_prev of inf[z] clears the zone first,
+// then the control behind mask), keep the look's own output (+ the learned excess apart) as the latest and fold it into the run summary.
+// Refused (false, nothing changes) when no setup or `token` != witness_rec_tc_token(r). Bumps seq.
+bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                           const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES]);
+// The whole accepted look, atomically: validates the tc token, every requested zone (placed, status OK, zone_tok[z] current) BEFORE anything is
+// stored, then witness_rec_commit per zone and the tc commit (after the zone commits succeeded). learn_target[] / first_update[] (optional,
+// per zone, NaN / false when the zone is not in the request) are the witness_rec_commit outputs. False = nothing changed.
+bool witness_rec_commit_look(witness_record_t *r, uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES],
+                             const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                             const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES], bool first_update[WITNESS_REC_ZONES]);
 // Pack one witness_tc output into the compact form.
 void witness_rec_tc_pack(const witness_tc_out_t *o, witness_tc_sum_t *out);
-// tc_suspect entries (one per flagged zone, highest-priority reason: behind, ahead, behind_at_least, learned_behind, learned_ahead). Returns the count (<= max).
+// tc_suspect entries: per zone at most one per direction. Behind side: behind, else behind_at_least, else learned_behind; ahead side: ahead, else
+// learned_ahead. Behind / ahead items carry the look's own excess; learned items the learned excess. Returns the count (<= max, 8 holds all).
 int witness_rec_tc_items(const witness_tc_sum_t *s, witness_tc_item_t *items, int max);
 
 // The event-log arg of WITNESS (code 7): (new_dwell_min << 16) | old_dwell_min, each clamped to 0..65535.

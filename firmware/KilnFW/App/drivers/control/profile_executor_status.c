@@ -925,14 +925,19 @@ int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES],
 }
 
 bool profile_executor_witness_tc_eval(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
-                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp)
+                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp, uint32_t *token)
 {
-    if (!inf || !o_ctl || s_exec.lock == NULL) return false;
+    if (token) *token = 0;
+    if (!inf || !o_ctl || o_disp == o_ctl || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    witness_rec_tc_eval_ctl(&s_exec.witness, inf, o_ctl);
-    if (o_disp) witness_rec_tc_eval_disp(&s_exec.witness, inf, n_z, l_z, o_disp);
+    const bool ok = witness_run_active_locked() && s_exec.witness.setup;
+    if (ok) {
+        witness_rec_tc_eval_ctl(&s_exec.witness, inf, o_ctl);
+        if (o_disp) witness_rec_tc_eval_disp(&s_exec.witness, inf, n_z, l_z, o_disp);
+        if (token) *token = witness_rec_tc_token(&s_exec.witness);
+    }
     xSemaphoreGive(s_exec.lock);
-    return true;
+    return ok;
 }
 
 bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf, witness_zone_in_t *zi,
@@ -945,13 +950,24 @@ bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zo
     return true;
 }
 
-bool profile_executor_witness_tc_commit(const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
-                                        const witness_inference_t *const inf[WITNESS_REC_ZONES])
+bool profile_executor_witness_tc_commit(uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                        const double l_z[WITNESS_REC_ZONES])
 {
-    if (!o_ctl || !inf || s_exec.lock == NULL) return false;
+    if (!inf || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    const bool ok = witness_run_active_locked() && s_exec.witness.setup;
-    if (ok) witness_rec_tc_commit(&s_exec.witness, o_ctl, o_disp, inf);
+    const bool ok = witness_run_active_locked() && witness_rec_tc_commit(&s_exec.witness, token, inf, n_z, l_z);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES],
+                                          const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                          const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES], bool first_update[WITNESS_REC_ZONES])
+{
+    if (!inf || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() &&
+                    witness_rec_commit_look(&s_exec.witness, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
     xSemaphoreGive(s_exec.lock);
     return ok;
 }

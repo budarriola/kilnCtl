@@ -790,6 +790,9 @@ typedef struct {
     witness_inference_t f[3];
     const witness_inference_t *p[WITNESS_REC_ZONES];
     witness_tc_out_t ctl, disp;
+    uint32_t tok;           // witness_rec_tc_token at the last eval
+    int n_z[WITNESS_REC_ZONES];
+    double l_z[WITNESS_REC_ZONES];
 } tcx_t;
 
 // Three placed zones {0,1,2}; p[z] = &f[z] for z < 3.
@@ -805,11 +808,12 @@ static void tcx_init(tcx_t *x, double d0, double d1, double d2)
 
 static void tcx_eval(tcx_t *x)
 {
-    const int n_z[WITNESS_REC_ZONES] = {0, 0, 0, 0};
-    const double l_z[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
     witness_rec_tc_eval_ctl(&x->r, x->p, &x->ctl);
-    witness_rec_tc_eval_disp(&x->r, x->p, n_z, l_z, &x->disp);
+    witness_rec_tc_eval_disp(&x->r, x->p, x->n_z, x->l_z, &x->disp);
+    x->tok = witness_rec_tc_token(&x->r);
 }
+
+static bool tcx_commit(tcx_t *x) { return witness_rec_tc_commit(&x->r, x->tok, x->p, x->n_z, x->l_z); }
 
 // (a) the control evaluation carries NO learned data: a learned excess never reaches the step, the flags or the latch
 static void test_wp7c_a_no_learned_in_control(void)
@@ -850,7 +854,7 @@ static void test_wp7c_b_latch(void)
     for (int z = 0; z < 3; z++) witness_rec_tc_zone_fill(&x.r, &x.ctl, z, x.p[z], &zi[z], &tz[z]);
     TEST_CHECK(!tz[0].odd && !tz[1].odd && tz[2].odd, "wp7c b: this look's BEHIND zone is odd for the solve");
     TEST_CHECK(x.r.odd_mask == 0u, "wp7c b: a solve input (preview) never latches");
-    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(tcx_commit(&x), "wp7c fixture: commit accepted");
     TEST_CHECK(x.r.odd_mask == 0x04u, "wp7c b: the accepted apply latches the behind mask");
     // a later look where nobody is flagged: the latch holds, also for a zone not in the request (o NULL = the learned-start solve)
     memset(&zi[2], 0, sizeof zi[2]);
@@ -869,35 +873,35 @@ static void test_wp7c_b_latch(void)
     memset(&tz[2], 0, sizeof tz[2]);
     witness_rec_tc_zone_fill(&y.r, &y.ctl, 2, y.p[2], &zi[2], &tz[2]);
     TEST_CHECK(!tz[2].odd, "wp7c b: a replacing look clears the zone's latch for the solve");
-    witness_rec_tc_commit(&y.r, &y.ctl, &y.disp, y.p);
+    TEST_CHECK(tcx_commit(&y), "wp7c fixture: commit accepted");
     TEST_CHECK(y.r.odd_mask == 0u, "wp7c b: replaced_prev clears the latch on commit");
     // a replacing look that is itself BEHIND re-latches
     y.f[2] = wi_bent(12.0);
     y.f[2].replaced_prev = true;
     tcx_eval(&y);
-    witness_rec_tc_commit(&y.r, &y.ctl, &y.disp, y.p);
+    TEST_CHECK(tcx_commit(&y), "wp7c fixture: commit accepted");
     TEST_CHECK(y.r.odd_mask == 0x04u, "wp7c b: clear first, then this look's mask: a replacing BEHIND look re-latches");
     // clear is per zone: zone 0 stays latched
     tcx_t w;
     tcx_init(&w, 12.0, 0.0, 0.0);
     tcx_eval(&w);
-    witness_rec_tc_commit(&w.r, &w.ctl, &w.disp, w.p);
+    TEST_CHECK(tcx_commit(&w), "wp7c fixture: commit accepted");
     w.f[0] = wi_bent(0.0); w.f[1] = wi_bent(0.0); w.f[2] = wi_bent(0.0);
     w.f[2].replaced_prev = true;
     tcx_eval(&w);
-    witness_rec_tc_commit(&w.r, &w.ctl, &w.disp, w.p);
+    TEST_CHECK(tcx_commit(&w), "wp7c fixture: commit accepted");
     TEST_CHECK(w.r.odd_mask == 0x01u, "wp7c b: replaced_prev of zone 2 does not clear zone 0");
     // UPRIGHT_LB latches too; AHEAD never
     tcx_t u;
     tcx_init(&u, 0.0, 0.0, 0.0);
     u.f[2] = wi_lb(20.0);
     tcx_eval(&u);
-    witness_rec_tc_commit(&u.r, &u.ctl, &u.disp, u.p);
+    TEST_CHECK(tcx_commit(&u), "wp7c fixture: commit accepted");
     TEST_CHECK(u.r.odd_mask == 0x04u, "wp7c b: an all-Upright lower bound 20 C above the bending zones latches");
     tcx_t a;
     tcx_init(&a, -12.0, 0.0, 0.0);
     tcx_eval(&a);
-    witness_rec_tc_commit(&a.r, &a.ctl, &a.disp, a.p);
+    TEST_CHECK(tcx_commit(&a), "wp7c fixture: commit accepted");
     TEST_CHECK(a.r.odd_mask == 0u, "wp7c b: AHEAD never latches");
     // zones_differ: nothing is latched, flagged or rewritten
     tcx_t d;
@@ -905,7 +909,7 @@ static void test_wp7c_b_latch(void)
     d.p[2] = NULL; // only two zones observed at this apply: they differ, no zone can be named
     tcx_eval(&d);
     TEST_CHECK(d.disp.zones_differ && d.ctl.mask == 0u && !d.ctl.zones_differ, "wp7c b: two bending zones that differ: the control output is wiped");
-    witness_rec_tc_commit(&d.r, &d.ctl, &d.disp, d.p);
+    TEST_CHECK(tcx_commit(&d), "wp7c fixture: commit accepted");
     TEST_CHECK(d.r.odd_mask == 0u, "wp7c b: zones_differ latches nothing");
     // an unplaced zone's inference is ignored
     tcx_t n;
@@ -1038,15 +1042,15 @@ static void test_wp7c_summary_and_items(void)
     tcx_eval(&x);
     witness_tc_sum_t s;
     witness_rec_tc_pack(&x.disp, &s);
-    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(tcx_commit(&x), "wp7c fixture: commit accepted");
     TEST_CHECK(x.r.tc_seen && x.r.tc_last.reason[2] == (uint8_t)WITNESS_TC_REASON_BEHIND && fabsf(x.r.tc_last.behind_c[2] - 12.0f) < 1e-4f, "wp7c: the latest output is kept in the record");
     x.f[2] = wi_bent(25.0);
     tcx_eval(&x);
-    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(tcx_commit(&x), "wp7c fixture: commit accepted");
     x.f[2] = wi_bent(0.0);
     x.f[0] = wi_bent(-14.0);
     tcx_eval(&x);
-    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(tcx_commit(&x), "wp7c fixture: commit accepted");
     TEST_CHECK(x.r.tc_last.reason[2] == 0u && x.r.tc_last.reason[0] == (uint8_t)WITNESS_TC_REASON_AHEAD, "wp7c: tc_last is the latest look only");
     TEST_CHECK((x.r.tc_run.reason[2] & WITNESS_TC_REASON_BEHIND) && (x.r.tc_run.reason[0] & WITNESS_TC_REASON_AHEAD), "wp7c: the run latch ORs the reasons across looks");
     TEST_CHECK(fabsf(x.r.tc_run.behind_c[2] - 25.0f) < 1e-4f && fabsf(x.r.tc_run.ahead_c[0] - 14.0f) < 1e-4f, "wp7c: the run latch keeps the largest excess per zone and direction");
@@ -1058,7 +1062,7 @@ static void test_wp7c_summary_and_items(void)
     tcx_init(&u, 0.0, 0.0, 0.0);
     u.f[2] = wi_lb(20.0);
     tcx_eval(&u);
-    witness_rec_tc_commit(&u.r, &u.ctl, &u.disp, u.p);
+    TEST_CHECK(tcx_commit(&u), "wp7c fixture: commit accepted");
     witness_rec_tc_items(&u.r.tc_run, it, WITNESS_REC_TC_ITEMS);
     TEST_CHECK(u.r.tc_run.reason[2] & WITNESS_TC_REASON_UPRIGHT_LB, "wp7c: an all-Upright lower bound is in the run summary");
     TEST_CHECK(witness_rec_tc_items(&u.r.tc_run, it, 1) == 1 && it[0].reason == WITNESS_TC_ITEM_BEHIND_AT_LEAST, "wp7c: behind_at_least");
@@ -1067,10 +1071,126 @@ static void test_wp7c_summary_and_items(void)
     tcx_init(&d, 0.0, 12.0, 0.0);
     d.p[2] = NULL;
     tcx_eval(&d);
-    witness_rec_tc_commit(&d.r, &d.ctl, &d.disp, d.p);
+    TEST_CHECK(tcx_commit(&d), "wp7c fixture: commit accepted");
     TEST_CHECK(d.r.tc_run.differ && d.r.tc_run.differ_c >= 10.0f, "wp7c: zones_differ and its spread are latched for the summary");
     witness_rec_reset(&d.r, false, 1);
     TEST_CHECK(!d.r.tc_seen && !d.r.tc_run.differ && d.r.odd_mask == 0u, "wp7c: a new run starts clean");
+}
+
+// MED-1: the commit trusts nothing the caller computed: a fresh token, the record recomputes the rest
+static void test_wp7c_commit_freshness(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0);
+    TEST_CHECK(!witness_rec_tc_commit(&x.r, 0u, x.p, x.n_z, x.l_z), "wp7c med1: a commit before any eval (token 0) is refused");
+    TEST_CHECK(!witness_rec_tc_commit(&x.r, witness_rec_tc_token(&x.r) ^ 1u, x.p, x.n_z, x.l_z) && x.r.odd_mask == 0u && !x.r.tc_seen, "wp7c med1: a forged token is refused and changes nothing");
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.odd_mask == 0x04u, "wp7c med1: the fresh commit latches (recomputed by the record from inf)");
+    TEST_CHECK(!tcx_commit(&x), "wp7c med1: a duplicate commit of the same look is refused");
+    // an older look after a newer one: two looks evaluated, the newer committed first
+    tcx_t y;
+    tcx_init(&y, 0.0, 0.0, 12.0);
+    tcx_eval(&y);
+    const uint32_t older = y.tok;
+    y.f[2] = wi_bent(0.0);
+    tcx_eval(&y);
+    TEST_CHECK(tcx_commit(&y) && y.r.odd_mask == 0u, "wp7c med1: the newer (healthy) look commits");
+    TEST_CHECK(!witness_rec_tc_commit(&y.r, older, y.p, y.n_z, y.l_z), "wp7c med1: the older look's token is refused afterwards");
+    // stale gen (Change sets) and a re-setup
+    tcx_t g;
+    tcx_init(&g, 0.0, 0.0, 12.0);
+    tcx_eval(&g);
+    const int cones[WITNESS_SET_CONES] = {ridx("5"), ridx("6"), ridx("7")};
+    TEST_CHECK(witness_rec_freeze_cone_set(&g.r, cones, 1) == WITNESS_FREEZE_OK, "wp7c med1 fixture: freeze");
+    TEST_CHECK(!tcx_commit(&g) && g.r.odd_mask == 0u, "wp7c med1: a commit after a gen bump is refused");
+    tcx_t s2;
+    tcx_init(&s2, 0.0, 0.0, 12.0);
+    tcx_eval(&s2);
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_setup(&s2.r, 2, 10, 1222.0f, true, 0x07, lz0); // re-setup bumps seq and gen
+    TEST_CHECK(!tcx_commit(&s2), "wp7c med1: a commit after a re-setup is refused");
+    // a new run
+    tcx_t n;
+    tcx_init(&n, 0.0, 0.0, 12.0);
+    tcx_eval(&n);
+    witness_rec_reset(&n.r, false, 1);
+    TEST_CHECK(!tcx_commit(&n) && !n.r.tc_seen, "wp7c med1: a commit after a new run is refused (no setup)");
+    // garbage cannot be latched: the record recomputes from inf, so a healthy inf never latches whatever the caller evaluated before
+    tcx_t q;
+    tcx_init(&q, 0.0, 0.0, 12.0);
+    tcx_eval(&q); // flagged ctl output in the caller's hands
+    q.f[2] = wi_bent(0.0); // but the inference committed is healthy
+    TEST_CHECK(tcx_commit(&q) && q.r.odd_mask == 0u, "wp7c med1: the record recomputes the control output from the inference it commits");
+}
+
+static void test_wp7c_commit_look_atomic(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0);
+    uint32_t zt[WITNESS_REC_ZONES];
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) zt[z] = witness_rec_zone_token(&x.r, z);
+    tcx_eval(&x);
+    double lt[WITNESS_REC_ZONES];
+    bool fu[WITNESS_REC_ZONES];
+    // bad zone token: nothing is stored at all (no zone commit, no latch)
+    uint32_t bad[WITNESS_REC_ZONES];
+    memcpy(bad, zt, sizeof bad);
+    bad[1] ^= 1u;
+    TEST_CHECK(!witness_rec_commit_look(&x.r, x.tok, bad, x.p, x.n_z, x.l_z, lt, fu) && !x.r.z[0].observed && !x.r.z[2].observed && x.r.odd_mask == 0u && !x.r.tc_seen,
+               "wp7c med1: commit_look with one stale zone token commits nothing");
+    TEST_CHECK(!witness_rec_commit_look(&x.r, 0u, zt, x.p, x.n_z, x.l_z, lt, fu) && !x.r.z[0].observed, "wp7c med1: commit_look before eval is refused, no zone commits");
+    TEST_CHECK(!witness_rec_commit_look(&x.r, x.tok ^ 1u, zt, x.p, x.n_z, x.l_z, lt, fu) && !x.r.z[2].observed, "wp7c med1: commit_look with a stale tc token commits no zone");
+    witness_inference_t refused = x.f[1];
+    refused.status = WITNESS_INF_ORDER;
+    const witness_inference_t *pr[WITNESS_REC_ZONES] = {&x.f[0], &refused, &x.f[2], NULL};
+    TEST_CHECK(!witness_rec_commit_look(&x.r, x.tok, zt, pr, x.n_z, x.l_z, lt, fu) && !x.r.z[0].observed, "wp7c med1: a refused inference in the look commits nothing");
+    TEST_CHECK(witness_rec_commit_look(&x.r, x.tok, zt, x.p, x.n_z, x.l_z, lt, fu), "wp7c med1: the fresh look commits");
+    TEST_CHECK(x.r.z[0].observed && x.r.z[1].observed && x.r.z[2].observed && x.r.odd_mask == 0x04u && x.r.tc_seen, "wp7c med1: zones committed first, then the tc latch");
+    TEST_CHECK(!witness_rec_commit_look(&x.r, x.tok, zt, x.p, x.n_z, x.l_z, lt, fu), "wp7c med1: committing the same look twice is refused");
+}
+
+// LOW-2: a re-setup that unplaces a zone clears its behind latch with the rest of the zone
+static void test_wp7c_resetup_clears_latch(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0);
+    tcx_eval(&x);
+    tcx_commit(&x);
+    TEST_CHECK(x.r.odd_mask != 0u, "wp7c low2 fixture: latched");
+    const unsigned before = x.r.odd_mask;
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    const int dz = 2; // the latched zone
+    witness_rec_setup(&x.r, 2, 10, 1222.0f, true, (uint8_t)(0x07u & ~(1u << dz)), lz0);
+    TEST_CHECK((x.r.odd_mask & (1u << dz)) == 0u && (x.r.odd_mask == (before & ~(1u << dz))), "wp7c low2: an unplaced zone's latch is cleared, the others stay");
+    // re-placing it later starts clean
+    witness_rec_setup(&x.r, 2, 10, 1222.0f, true, 0x07, lz0);
+    TEST_CHECK((x.r.odd_mask & (1u << dz)) == 0u, "wp7c low2: a re-placed zone starts without its old latch");
+}
+
+// LOW-5: one item per direction per zone, the look's own excess apart from the learned one
+static void test_wp7c_items_per_direction(void)
+{
+    tcx_t x;
+    tcx_init(&x, -12.0, 0.0, 0.0); // zone 0 AHEAD by 12
+    for (int z = 0; z < 3; z++) x.n_z[z] = 3;
+    x.l_z[0] = 40.0; // and learned 40 C behind the learned median
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x), "wp7c low5 fixture: commit");
+    witness_tc_item_t it[WITNESS_REC_TC_ITEMS];
+    const int n = witness_rec_tc_items(&x.r.tc_run, it, WITNESS_REC_TC_ITEMS);
+    TEST_CHECK(n == 2 && it[0].zone == 0 && it[0].reason == WITNESS_TC_ITEM_LEARNED_BEHIND && fabsf(it[0].excess_c - 40.0f) < 1e-3f, "wp7c low5: the learned item carries the learned excess");
+    TEST_CHECK(it[1].zone == 0 && it[1].reason == WITNESS_TC_ITEM_AHEAD && fabsf(it[1].excess_c - 12.0f) < 1e-3f, "wp7c low5: the AHEAD warning is not dropped by the learned one and shows the look's own excess");
+    TEST_CHECK(fabsf(x.r.tc_run.ahead_c[0] - 12.0f) < 1e-3f && x.r.tc_run.behind_c[0] == 0.0f, "wp7c low5: a learned excess never enters the look's own excess");
+    // a behind look beside a learned behind: the look's reason is the behind-side item
+    tcx_t y;
+    tcx_init(&y, 0.0, 0.0, 12.0);
+    for (int z = 0; z < 3; z++) y.n_z[z] = 3;
+    y.l_z[2] = 40.0;
+    tcx_eval(&y);
+    tcx_commit(&y);
+    const int m = witness_rec_tc_items(&y.r.tc_run, it, WITNESS_REC_TC_ITEMS);
+    TEST_CHECK(m == 1 && it[0].reason == WITNESS_TC_ITEM_BEHIND && fabsf(it[0].excess_c - 12.0f) < 1e-3f, "wp7c low5: behind side shows the look's own 12 C, not the learned 40 C");
+    TEST_CHECK(WITNESS_REC_TC_ITEMS >= 2 * WITNESS_REC_ZONES, "wp7c low5: the item array holds one per direction for every zone");
 }
 
 void run_test_witness_record(void)
@@ -1109,4 +1229,8 @@ void run_test_witness_record(void)
     test_wp7c_c_lb_only();
     test_wp7c_ahead_and_step();
     test_wp7c_summary_and_items();
+    test_wp7c_commit_freshness();
+    test_wp7c_commit_look_atomic();
+    test_wp7c_resetup_clears_latch();
+    test_wp7c_items_per_direction();
 }

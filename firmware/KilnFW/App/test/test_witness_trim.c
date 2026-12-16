@@ -1214,9 +1214,9 @@ static void test_wp7c_caller_duties_hold(void)
     TEST_CHECK(x.out.trim_hold.new_trim_c[2] >= 10.0 && x.out.trim_hold.new_trim_c[0] <= 0.0 && x.out.trim_hold.new_trim_c[1] <= 0.0,
                "wp7c odd: Trim + hold raises only the odd zone; no unflagged zone is raised");
     // the latch carries to a later look where nothing is flagged
-    witness_tc_out_t oc;
-    witness_rec_tc_eval_ctl(&r, p, &oc);
-    witness_rec_tc_commit(&r, &oc, NULL, p);
+    const int nz0[WITNESS_REC_ZONES] = {0, 0, 0, 0};
+    const double lz_0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    TEST_CHECK(witness_rec_tc_commit(&r, witness_rec_tc_token(&r), p, nz0, lz_0), "wp7c odd fixture: the accepted look commits");
     f[2] = wp7c_bent(0.0);
     fx_init(&x, 3, f0_needing(c6, 6.25));
     wp7c_fill(&r, &x, p);
@@ -1235,7 +1235,7 @@ static void test_wp7c_caller_duties_hold(void)
     TEST_CHECK(x.z[2].lb_only && x.z[2].observed && x.z[2].dt_in_use == 20.0 && x.z[2].dt_cap == 20.0 && x.z[2].has_dt_cap, "wp7c e2: the fill rewrote the lower-bound zone");
     solve(&x);
     TEST_CHECK(x.out.trim.new_trim_c[2] >= 5.0, "wp7c e2: the lower-bound zone's trim is never lowered (Trim plan)");
-    TEST_CHECK(x.out.trim_hold.new_trim_c[2] >= 0.0 || x.out.trim_hold.new_trim_c[2] >= 5.0 - 1e-9, "wp7c e2: and not dropped by the Trim + hold capping block");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[2] >= 5.0 - 1e-9, "wp7c e2: and not dropped by the Trim + hold capping block");
     // contrast: a bent zone in the same state is lowered (no lb rewrite)
     fx_init(&x, 3, f0_needing(c6, 6.25));
     x.z[2].f_fire = 1.0;
@@ -1264,6 +1264,48 @@ static void test_wp7c_caller_duties_hold(void)
         TEST_CHECK(!(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN), "wp7c e2: an unobserved all-Upright set shortens nothing");
         g_hold_min = 10.0;
     }
+    // an lb zone named by witness_tc (3 zones) never authorises a shortening; the same zone as an observed bent zone does
+    wp7c_record(&r);
+    f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(0.0); f[2] = wp7c_lb(20.0);
+    g_hold_min = 30.0;
+    fx_init(&x, 3, 1.0);
+    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; }
+    wp7c_fill(&r, &x, p);
+    TEST_CHECK(x.z[2].lb_only && x.z[2].observed && !x.z[0].observed && !x.z[1].observed, "wp7c e2 fixture: only the lb zone drives");
+    solve(&x);
+    TEST_CHECK(!(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN), "wp7c e2: the named lb zone (guard at the limit) shortens nothing");
+    fx_init(&x, 3, 1.0);
+    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; }
+    x.z[2].observed = true;
+    x.z[2].has_dt_cap = true;
+    solve(&x);
+    TEST_CHECK(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN, "wp7c e2 contrast: the same zone as an observed bent zone does shorten");
+    g_hold_min = 10.0;
+
+    // the production order: witness_rec_zone_input, THEN witness_rec_tc_zone_fill, then the solve (the fill rewrite survives)
+    {
+        fx_init(&x, 3, f0_needing(c6, 6.25));
+        x.z[2].observed = false;
+        x.z[2].f_fire = 1.0;
+        fx_trim_now(&x, 2, 5.0f);
+        witness_tc_out_t o;
+        witness_rec_tc_eval_ctl(&r, p, &o);
+        for (int z = 0; z < 3; z++) {
+            witness_rec_zone_input(&r, z, true, p[z], 0, 0.0, &x.z[z]);
+            witness_rec_tc_zone_fill(&r, &o, z, p[z], &x.z[z], &x.tz[z]);
+        }
+        TEST_CHECK(x.z[2].lb_only && x.z[2].observed && x.z[2].has_dt_cap && x.z[2].dt_cap == 20.0, "wp7c order: zone_input then tc_zone_fill keeps the lb rewrite");
+        solve(&x);
+        TEST_CHECK(x.out.trim.new_trim_c[2] >= 5.0, "wp7c order: and the solve never lowers the lb zone");
+        // the wrong order (fill, then zone_input) loses the rewrite: this pins why the order matters
+        fx_init(&x, 3, f0_needing(c6, 6.25));
+        for (int z = 0; z < 3; z++) {
+            witness_rec_tc_zone_fill(&r, &o, z, p[z], &x.z[z], &x.tz[z]);
+            witness_rec_zone_input(&r, z, true, p[z], 0, 0.0, &x.z[z]);
+        }
+        TEST_CHECK(!x.z[2].observed, "wp7c order contrast: zone_input after the fill overwrites the rewritten observed flag");
+    }
+
     // zones_differ: nothing flagged, nothing rewritten, nothing odd
     wp7c_record(&r);
     f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(14.0);

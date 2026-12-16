@@ -71,6 +71,7 @@ bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwe
         witness_rec_zone_t *z = &r->z[i];
         if ((placed_mask & (1u << i)) == 0) {
             if (r->pinned_zone == i) r->pinned_zone = -1; // a pinned zone that lost its set no longer pins
+            r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << i)); // its observations go, so does its behind latch
             const bool l_updated = z->l_updated, lz0_set = z->lz0_set; // L2: kept across unplace/re-place
             const double keep_lz0 = z->lz0;
             memset(z, 0, sizeof *z);
@@ -355,50 +356,105 @@ void witness_rec_tc_pack(const witness_tc_out_t *o, witness_tc_sum_t *out)
     out->differ_c = o->zones_differ ? (float)o->differ_c : 0.0f;
 }
 
-void witness_rec_tc_commit(witness_record_t *r, const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
-                           const witness_inference_t *const inf[WITNESS_REC_ZONES])
+uint32_t witness_rec_tc_token(const witness_record_t *r)
 {
-    const unsigned behind = witness_tc_behind_mask(o_ctl);
+    if (!r->setup) return 0u;
+    return ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | r->seq;
+}
+
+// The learned reasons alone (no look marked), so their excess is never mixed into the look's own.
+static void tc_eval_learned(const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o)
+{
+    witness_tc_zone_in_t tq[WITNESS_REC_ZONES];
+    memset(tq, 0, sizeof tq);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++)
+        if (n_z != NULL && l_z != NULL && n_z[z] > 0) tq[z].has_learned = true, tq[z].l_z = l_z[z], tq[z].n_z = n_z[z];
+    witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, o);
+}
+
+bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                           const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES])
+{
+    if (token == 0u || token != witness_rec_tc_token(r)) return false;
+    witness_tc_out_t o; // one buffer, reused: the control pass, then the learned-only pass
+    witness_tc_zone_in_t tq[WITNESS_REC_ZONES];
+    tc_mark(r, inf, false, tq);
+    witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, &o);
+    witness_tc_sum_t cur;
+    witness_rec_tc_pack(&o, &cur); // the look's own output (zones_differ kept for the summary)
+    if (o.zones_differ) memset(&o, 0, sizeof o);
+    const unsigned behind = witness_tc_behind_mask(&o);
     for (int z = 0; z < WITNESS_REC_ZONES; z++) {
         if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
         if ((behind & (1u << z)) != 0u) r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
     }
-    witness_tc_sum_t cur;
-    witness_rec_tc_pack(o_disp != NULL ? o_disp : o_ctl, &cur);
+    tc_eval_learned(n_z, l_z, &o);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        cur.reason[z] = (uint8_t)(cur.reason[z] | o.reason[z]);
+        cur.lbehind_c[z] = (float)o.excess_behind_c[z];
+        cur.lahead_c[z] = (float)o.excess_ahead_c[z];
+    }
     r->tc_last = cur;
     r->tc_seen = true;
     for (int z = 0; z < WITNESS_REC_ZONES; z++) {
         r->tc_run.reason[z] = (uint8_t)(r->tc_run.reason[z] | cur.reason[z]);
         if (cur.behind_c[z] > r->tc_run.behind_c[z]) r->tc_run.behind_c[z] = cur.behind_c[z];
         if (cur.ahead_c[z] > r->tc_run.ahead_c[z]) r->tc_run.ahead_c[z] = cur.ahead_c[z];
+        if (cur.lbehind_c[z] > r->tc_run.lbehind_c[z]) r->tc_run.lbehind_c[z] = cur.lbehind_c[z];
+        if (cur.lahead_c[z] > r->tc_run.lahead_c[z]) r->tc_run.lahead_c[z] = cur.lahead_c[z];
     }
     if (cur.differ) {
         r->tc_run.differ = true;
         if (cur.differ_c > r->tc_run.differ_c) r->tc_run.differ_c = cur.differ_c;
     }
     r->seq++;
+    return true;
+}
+
+bool witness_rec_commit_look(witness_record_t *r, uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES],
+                             const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                             const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES], bool first_update[WITNESS_REC_ZONES])
+{
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        if (learn_target) learn_target[z] = NAN;
+        if (first_update) first_update[z] = false;
+    }
+    if (tc_token == 0u || tc_token != witness_rec_tc_token(r)) return false;
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) { // validate everything first: all or nothing
+        if (inf[z] == NULL) continue;
+        if (!r->z[z].placed || inf[z]->status != WITNESS_INF_OK || zone_tok == NULL || zone_tok[z] != witness_rec_zone_token(r, z)) return false;
+    }
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        if (inf[z] == NULL) continue;
+        double t = NAN;
+        bool fu = false;
+        if (!witness_rec_commit(r, z, inf[z], zone_tok[z], &t, &fu)) return false; // cannot happen after the validation above
+        if (learn_target) learn_target[z] = t;
+        if (first_update) first_update[z] = fu;
+    }
+    // the tc commit takes its own token: the zone commits above bumped seq
+    return witness_rec_tc_commit(r, witness_rec_tc_token(r), inf, n_z, l_z);
 }
 
 int witness_rec_tc_items(const witness_tc_sum_t *s, witness_tc_item_t *items, int max)
 {
     int n = 0;
-    for (int z = 0; z < WITNESS_REC_ZONES && n < max; z++) {
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
         const unsigned rs = s->reason[z];
         uint8_t kind = 0;
         float ex = 0.0f;
         if (rs & WITNESS_TC_REASON_BEHIND) kind = WITNESS_TC_ITEM_BEHIND, ex = s->behind_c[z];
-        else if (rs & WITNESS_TC_REASON_AHEAD) kind = WITNESS_TC_ITEM_AHEAD, ex = s->ahead_c[z];
         else if (rs & WITNESS_TC_REASON_UPRIGHT_LB) kind = WITNESS_TC_ITEM_BEHIND_AT_LEAST, ex = s->behind_c[z];
-        else if (rs & WITNESS_TC_REASON_LEARNED_BEHIND) kind = WITNESS_TC_ITEM_LEARNED_BEHIND, ex = s->behind_c[z];
-        else if (rs & WITNESS_TC_REASON_LEARNED_AHEAD) kind = WITNESS_TC_ITEM_LEARNED_AHEAD, ex = s->ahead_c[z];
-        if (kind == 0) continue;
-        items[n].zone = (uint8_t)z;
-        items[n].reason = kind;
-        items[n].excess_c = ex;
-        n++;
+        else if (rs & WITNESS_TC_REASON_LEARNED_BEHIND) kind = WITNESS_TC_ITEM_LEARNED_BEHIND, ex = s->lbehind_c[z];
+        if (kind != 0 && n < max) items[n].zone = (uint8_t)z, items[n].reason = kind, items[n].excess_c = ex, n++;
+        kind = 0;
+        if (rs & WITNESS_TC_REASON_AHEAD) kind = WITNESS_TC_ITEM_AHEAD, ex = s->ahead_c[z];
+        else if (rs & WITNESS_TC_REASON_LEARNED_AHEAD) kind = WITNESS_TC_ITEM_LEARNED_AHEAD, ex = s->lahead_c[z];
+        if (kind != 0 && n < max) items[n].zone = (uint8_t)z, items[n].reason = kind, items[n].excess_c = ex, n++;
     }
     return n;
 }
+
 
 int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min)
 {
