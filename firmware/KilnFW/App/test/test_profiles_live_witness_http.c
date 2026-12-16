@@ -695,65 +695,113 @@ static void test_hard_validation_refuses(void)
     TEST_CHECK(g_store_writes == 0 && g_ev_count[EVENT_CODE_FIRING_WITNESS] == 0, "and persists / logs nothing");
 }
 
+// one look of all three zones; returns the apply's HTTP status (the preview must be 200), the working dwell afterwards in *dwell_after
+static int cap_look(const char *states, int *dwell_after)
+{
+    char o[120], b[400];
+    snprintf(o, sizeof(o), "0:%s;1:%s;2:%s", states, states, states);
+    body_look(b, sizeof(b), "preview", o, cur_seq(), -1, 0, "0,0,0", 0);
+    const int pst = post(b);
+    TEST_CHECK(pst == 200, "the preview answers 200 (the scenario is not a refusal)");
+    const int nd = (int)jint("\"dwell_new_min\":");
+    const unsigned seq = cur_seq();
+    body_look(b, sizeof(b), "apply", o, seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    const int st = post(b);
+    *dwell_after = working_dwell() < 0 ? DWELL0 : working_dwell();
+    return st;
+}
+
 static void test_firing_cap_through_http(void)
 {
-    TEST_SECTION("apply: repeated lengthening applies never pass 45 min each or 120 min per firing");
+    TEST_SECTION("apply: the 45 min per correction and 120 min per firing caps hold through HTTP");
     reset_world(300);
     do_setup("0,1,2");
-    char b[400];
-    int total_added = 0;
-    for (int i = 0; i < 8; i++) {
-        const unsigned seq = cur_seq();
-        body_look(b, sizeof(b), "preview", "0:3,3,0;1:3,3,0;2:3,3,0", seq, -1, 0, "0,0,0", 0);
-        if (post(b) != 200) break;
-        const int nd = (int)jint("\"dwell_new_min\":");
-        const int old = working_dwell() < 0 ? DWELL0 : working_dwell();
-        const unsigned long gen = (unsigned long)live_profile_generation();
-        body_look(b, sizeof(b), "apply", "0:3,3,0;1:3,3,0;2:3,3,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", gen);
-        if (post(b) != 200) break;
-        const int now = working_dwell() < 0 ? old : working_dwell();
-        TEST_CHECK(now - old <= WITNESS_ADD_MAX_MIN, "one apply adds at most 45 min");
-        if (now > old) total_added += now - old;
-    }
+    int d1 = 0, d2 = 0, d3 = 0;
+    TEST_CHECK(cap_look("3,0,0", &d1) == 200 && d1 > DWELL0 && d1 - DWELL0 <= WITNESS_ADD_MAX_MIN, "apply 1 adds minutes (at most 45)");
     witness_rec_snap_t s;
     profile_executor_witness_snapshot(&s);
-    TEST_CHECK(total_added <= WITNESS_FIRING_ADD_MAX_MIN, "the firing never gains more than 120 min");
-    TEST_CHECK(s.added_min <= WITNESS_FIRING_ADD_MAX_MIN, "the record's added minutes stay within the headroom");
+    const int added1 = s.added_min;
+    TEST_CHECK(added1 == d1 - DWELL0, "the record counted exactly what apply 1 added");
+    // the firing already spent most of its headroom (earlier corrections): 7 min are left
+    profile_executor_witness_note_added(WITNESS_FIRING_ADD_MAX_MIN - added1 - 7);
+    TEST_CHECK(cap_look("1,0,0", &d2) == 200 && d2 > d1, "apply 2 still adds minutes");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(d2 - d1 == 7, "but only what is left of the firing's headroom (7 min), though the look asked for more");
+    TEST_CHECK(s.added_min == WITNESS_FIRING_ADD_MAX_MIN && s.headroom_min == 0, "the firing's added minutes reached 120");
+    (void)cap_look("1,0,0", &d3);
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(d3 <= d2 && s.added_min == WITNESS_FIRING_ADD_MAX_MIN, "then it stopped: nothing more is added");
+}
+
+// trims_c of the k-th plan (0 hold, 1 trim, 2 trim_hold) of the last answer; false when absent
+static bool plan_trims(int k, double t[3])
+{
+    const char *p = s_resp_body;
+    for (int i = 0; i <= k; i++) {
+        p = strstr(p, "\"trims_c\":[");
+        if (!p) return false;
+        p += strlen("\"trims_c\":[");
+        if (i == k) {
+            char *e = NULL;
+            for (int z = 0; z < 3; z++) {
+                t[z] = strtod(p, &e);
+                p = e + 1;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 static void test_ahead_rule_through_http(void)
 {
-    TEST_SECTION("apply: a zone flagged AHEAD is never raised by a Trim plan (decision 68, M1)");
+    TEST_SECTION("preview and apply: a zone flagged AHEAD is never raised by any plan (decision 68, M1)");
     reset_world(900);
-    // zone 0's thermocouple reads 25 C low: its cones are far ahead; its neighbours match
+    // zone 0's thermocouple reads 25 C low: its cones are far ahead of its estimate; its neighbours match
     build_hw(&g_hw[0], -25.0, 900);
     do_setup("0,1,2");
     char b[400];
     const unsigned seq = cur_seq();
     witness_rec_snap_t s;
     profile_executor_witness_snapshot(&s);
-    // true cone states at the true temperature (+25 C hotter than zone 0's estimate)
-    heatwork_state_t truth;
+    heatwork_state_t truth; // the physical cones: what every zone's cones actually look like
     build_hw(&truth, 0.0, 900);
+    int c[3];
+    for (int k = 0; k < 3; k++) c[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]]);
     char obs[80];
-    int a[3], c[3];
-    for (int k = 0; k < 3; k++) {
-        a[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]] * 1.0);
-        c[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]]);
-    }
-    snprintf(obs, sizeof(obs), "0:%d,%d,%d;1:%d,%d,%d;2:%d,%d,%d", a[0], a[1], a[2], c[0], c[1], c[2], c[0], c[1], c[2]);
+    snprintf(obs, sizeof(obs), "0:%d,%d,%d;1:%d,%d,%d;2:%d,%d,%d", c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]);
     body_look(b, sizeof(b), "preview", obs, seq, -1, 0, "0,0,0", 0);
     TEST_CHECK(post(b) == 200, "preview with one low-reading zone");
     print_if_verbose("ahead preview");
-    // every plan the answer offers: zone 0's trim never above its working-copy trim (0)
-    const char *p = strstr(s_resp_body, "\"plan\":\"trim\"");
-    if (p) {
-        const char *tr = strstr(p, "\"trims_c\":[");
-        TEST_CHECK(tr != NULL, "trim plan lists trims");
-        if (tr) {
-            const double t0 = strtod(tr + strlen("\"trims_c\":["), NULL);
-            TEST_CHECK(t0 <= 0.0 + 1e-6, "an AHEAD-flagged zone's trim is never raised");
-        }
+    TEST_CHECK(body_has("\"reason\":\"ahead\"") && body_has("\"zone\":0,\"reason\":\"ahead\""), "zone 0 is flagged AHEAD in tc_suspect");
+    double t[3];
+    int valid_plans_with_trims = 0;
+    for (int k = 0; k < 3; k++) {
+        TEST_CHECK(plan_trims(k, t), "every plan lists its trims");
+        TEST_CHECK(t[0] <= 0.0 + 1e-6, "no plan raises the AHEAD-flagged zone 0");
+        if (k == 2 && (t[1] > 0.0 || t[2] > 0.0)) valid_plans_with_trims++;
+    }
+    TEST_CHECK(valid_plans_with_trims == 1, "(the trim_hold plan does raise the other zones: the scenario is not vacuous)");
+    plan_trims(2, t);
+    const double t1 = t[1], t2 = t[2];
+    char trims[60];
+    snprintf(trims, sizeof(trims), "%.2f,%.2f,%.2f", t[0], t[1], t[2]);
+    const int nd = (int)jint("\"dwell_new_min\":"); // the recommended plan's dwell: trim_hold keeps it here
+    (void)nd;
+    plan_trims(2, t);
+    // the apply of the trim + hold plan: the working copy's zone 0 trim is not raised
+    {
+        const char *p = strstr(s_resp_body, "\"plan\":\"trim_hold\"");
+        const int pd = p ? (int)strtol(strstr(p, "\"dwell_new_min\":") + strlen("\"dwell_new_min\":"), NULL, 10) : DWELL0;
+        body_look(b, sizeof(b), "apply", obs, seq, WITNESS_PLAN_TRIM_HOLD, pd, trims, (unsigned long)live_profile_generation());
+        const int st = post(b);
+        print_if_verbose("ahead apply");
+        TEST_CHECK(st == 200, "the trim + hold plan applies");
+        profile_t wk;
+        uint32_t g;
+        TEST_CHECK(live_profile_load_working_gen(&wk, &g), "a working copy exists");
+        TEST_CHECK(wk.zone_trim_c[0] <= 0.0f, "the AHEAD-flagged zone's trim is not raised in the working copy");
+        TEST_CHECK(fabs(wk.zone_trim_c[1] - t1) < 0.01 && fabs(wk.zone_trim_c[2] - t2) < 0.01, "the other zones took the plan's raise");
     }
 }
 
