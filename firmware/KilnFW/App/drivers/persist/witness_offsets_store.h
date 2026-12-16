@@ -74,7 +74,7 @@ uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, floa
  * offsets" (a bad one is logged and left on flash untouched). Always ESP_OK except an unusable existing file. */
 esp_err_t witness_offsets_store_start(void);
 
-/* True and fills *l/*n when zone has a learned offset (n > 0) whose meaning stamp is the current one. */
+/* True and fills the l and n outputs when zone has a learned offset (n > 0) whose meaning stamp is the current one. */
 bool witness_offsets_get(uint8_t zone, float *l, int *n);
 
 /* Sets one zone (n == 0 clears it: l must then be 0). Stamps the zone's current meaning. RAM first, then one
