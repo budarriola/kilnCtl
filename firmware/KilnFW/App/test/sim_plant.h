@@ -341,6 +341,7 @@ typedef struct {
     bool              substep_capped;   /* sim_kiln_step needed more than 64 sub-steps (stiffness estimate): the result is not trustworthy */
     /* S1 */
     float             weak_fraction[SIM_KILN_MAX_ZONES]; /* delivered power fraction, 1.0 = healthy; independent of fault[] */
+    float             tc_coupling[SIM_KILN_MAX_ZONES]; /* E3r: fraction of the element's rise a displaced (TC_DETACHED) thermocouple still follows; 0 = the stock DETACHED_TC_COUPLING */
     float             supply_mult;     /* current supply-walk multiplier (1.0 when disabled) */
     uint32_t          supply_rng;
     float             comp[SIM_KILN_MAX_ZONES][3]; /* Kahan carries for E, L, S (compensated_accumulation) */

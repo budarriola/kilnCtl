@@ -366,7 +366,8 @@ bool sfe_step(sfe_session_t *s);
 bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);
 bool sfe_end_hold(sfe_session_t *s);
 bool sfe_set_rate(sfe_session_t *s, float rate_c_per_hr);
-bool sfe_inject_tc_detached(sfe_session_t *s, int zone); /* E3r: the zone's thermocouple reads out of place from now on */
+bool sfe_inject_tc_detached(sfe_session_t *s, int zone, float coupling); /* coupling 0 = fully out (stock 0.05), 0.3-0.5 = partly displaced */
+float sfe_zone_element_c(const sfe_session_t *s, int zone);
 bool sfe_inject_element_weak(sfe_session_t *s, int zone, float fraction); /* E3d study hook: element delivers `fraction` of its power from now on (0 = dead) */
 bool sfe_set_zone_ti(sfe_session_t *s, int zone, float ti_s); /* E3d study hook: Ti of one zone (I term kept continuous) */
 bool sfe_close(sfe_session_t *s);

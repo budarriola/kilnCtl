@@ -104,9 +104,14 @@ bool fx_inject_element_weak(int zone, float fraction)
     return fx.open && fx.s && sfe_inject_element_weak(fx.s, zone, fraction);
 }
 
-bool fx_inject_tc_detached(int zone)
+bool fx_inject_tc_detached(int zone, float coupling)
 {
-    return fx.open && fx.s && sfe_inject_tc_detached(fx.s, zone);
+    return fx.open && fx.s && sfe_inject_tc_detached(fx.s, zone, coupling);
+}
+
+float fx_true_element_c(int zone)
+{
+    return (fx.open && fx.s) ? sfe_zone_element_c(fx.s, zone) : NAN;
 }
 
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }

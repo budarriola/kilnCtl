@@ -8137,6 +8137,7 @@ static void test_e3l_climb_and_dwell(void);
 static void test_e3m_guards(void);
 static void test_e3o_loadcap_checkpoint(void);
 static void test_e3o_handover_case3(void);
+static void o_cleanup(void);
 static void test_e3o_relay_guards_case6(void);
 static void test_e3o_excluded_case8(void);
 static void test_e3o_loadcap_case15(void);
@@ -9683,7 +9684,11 @@ static az_guard_t m_judge_at(az_ws_t *w, uint8_t *zone, uint32_t elapsed_s)
     profile_exec_at_snapshot_t sn;
     memset(&sn, 0, sizeof(sn));
     sn.valid = true;
-    for (int q = 0; q < 3; q++) sn.zone[q].setpoint_c = w->last_good_c[q] + 50.0f; /* every zone reads 50 C under its setpoint */
+    for (int q = 0; q < 3; q++) {
+        float mean = 0.0f;
+        for (int j = 0; j < (int)AZ_WIN_N; j++) mean += w->cw_t[q][j];
+        sn.zone[q].setpoint_c = mean / (float)AZ_WIN_N + 50.0f; /* every zone's 10 min mean reads 50 C under its setpoint */
+    }
     *zone = 99;
     return az_guard_sample(w, &sn, elapsed_s, zone);
 }
@@ -9734,8 +9739,24 @@ static void test_e3m_guards(void)
         int nn = 0;
         while (nn < 50 && m_judge(w, &z) == AZG_NONE) nn++;
         TEST_CHECK(nn == 50 && w->gd_weak[0] >= 40u, "E3r: 50 weak judgments in a row (under a window) are no verdict");
+        const uint16_t before = w->gd_weak[0];
         m_fill(w, 40.0f, 3.0f, 0.5f, 0.5f, 1, 0.5f); /* the zones now rise 3 C/min: healthy */
-        TEST_CHECK(m_judge(w, &z) == AZG_NONE && w->gd_weak[0] == 0u && w->gd_weak[1] == 0u && w->gd_weak[2] == 0u, "E3r: one healthy judgment restarts the weak count");
+        TEST_CHECK(m_judge(w, &z) == AZG_NONE && w->gd_weak[0] == before - 1u, "E3r: a healthy judgment takes one off the weak count (leaky, not a restart)");
+        int flick = 0; /* a flicker (weak, healthy, weak, healthy ...) never accumulates */
+        for (int q = 0; q < 300 && flick == 0; q++) {
+            m_fill(w, 40.0f, (q & 1) ? 3.0f : 0.0f, 0.5f, 0.5f, 1, 0.5f);
+            if (m_judge(w, &z) != AZG_NONE) flick = 1;
+        }
+        TEST_CHECK(flick == 0, "E3r: a verdict that flickers weak / healthy never aborts (the count leaks as fast as it grows)");
+        w->gd_weak[0] = 0u; w->gd_weak[1] = 0u; w->gd_weak[2] = 0u;
+        {   /* ... while 2 weak per 1 healthy still reaches the verdict: a noisy real fault is not postponed forever */
+            int q = 0, r = 0;
+            for (; q < 600 && r == 0; q++) {
+                m_fill(w, 40.0f, (q % 3 == 2) ? 3.0f : 0.0f, 0.5f, 0.5f, 1, 0.5f);
+                if (m_judge(w, &z) != AZG_NONE) r = 1;
+            }
+            TEST_CHECK(r == 1, "E3r: a real fault whose verdict flickers one in three still aborts");
+        }
     }
     free(w);
     /* E3r: after the checkpoint the expectation is k' (u - u_hold(T)) with u_hold an extrapolated, noisy curve: a zone whose surplus over u_hold is inside the margin
@@ -10397,14 +10418,72 @@ static void test_e3o_relay_guards_case6(void)
     TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE, "the relay is driving");
     {   /* E3r: guard 3's margin follows the relay's own band (the zone coasts and takes its neighbours' heat inside it); never under the configured one */
         az_ws_t *rw = s_at.az_ws;
-        const float base = rw->rl_g3_base[1];
-        rw->rl_ext[1] = 0.0f;
-        rw->rl_obs[1] = 0.0f;
+        const float base = rw->rl_g3_base[2]; /* rl_g3_used is the margin of the LAST zone judged */
+        for (int q = 0; q < 3; q++) { rw->rl_ext[q] = 0.0f; rw->rl_obs[q] = 0.0f; }
+        rw->rl_wtick = 0u;
         o_tick();
-        TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == fmaxf(base > 0.0f ? base : 20.0f, 0.0f), "E3r: no band known yet: guard 3 keeps its configured margin");
-        rw->rl_obs[1] = 40.0f; /* band = max(3a, 10, 3 x 40) = 120 C */
+        const float stored = s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c;
+        rw->rl_wtick = 0u;
+        TEST_CHECK(rw->rl_g3_used == fmaxf(base > 0.0f ? base : 20.0f, 0.0f), "E3r: no band known yet: guard 3 keeps its configured margin");
+        for (int q = 0; q < 3; q++) rw->rl_obs[q] = 40.0f; /* band = max(3a, 10, 3 x 40) = 120 C */
+        rw->rl_wtick = 0u;
         o_tick();
-        TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c >= 120.0f + 2.0f * rw->rl_h - 0.01f, "E3r: with a 120 C relay band, guard 3's margin is that band plus the relay half-width");
+        const float band = fmaxf(fmaxf(3.0f * rw->rl_a, 10.0f), 3.0f * 40.0f);
+        TEST_CHECK(fabsf(rw->rl_g3_used - fmaxf(base > 0.0f ? base : 20.0f, band + 2.0f * rw->rl_h)) < 0.01f, "E3r: with a relay band, guard 3's margin is exactly max(configured, band + 2 h)");
+        TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == stored, "E3r: the stored guard configuration is never written (a per-tick copy carries the margin)");
+    }
+    {   /* E3r: a zone past the relay band whose guard-3 off window has run past the settle: a latched RUNAWAY, the zone named, never the cold zone and never a Quick result */
+        az_ws_t *rw = s_at.az_ws;
+        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f; /* band 120 C */
+        s_at.zr[rw->zi[1]].guard_state.off_window_active = true;
+        s_at.zr[rw->zi[1]].guard_state.off_window_elapsed_s = 130.0f;
+        s_o_t[0] = rw->t_test_c - 300.0f;
+        s_o_t[1] = rw->t_test_c + 200.0f;
+        o_stub_temps();
+        o_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0u &&
+                       s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_relay_state == 0,
+                   "E3r: a zone 200 C over T_test with its heat commanded off past the settle: ABORTED naming it, THERMAL_SANITY latched, no RELAY_LIMIT, not the cold zone");
+        o_cleanup();
+        TEST_CHECK(o_to_relay(u3), "to the relay");
+        for (int i = 0; i < 300 && k_running(); i++) o_tick();
+        rw = s_at.az_ws;
+        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
+        s_at.zr[rw->zi[1]].guard_state.off_window_active = true;
+        s_at.zr[rw->zi[1]].guard_state.off_window_elapsed_s = 60.0f; /* inside the settle time and not written off for AZ_RL_WELD_OFF_S: a coast, not yet a welded relay */
+        rw->rl_off_s[1] = 0u;
+        rw->rl_hi = true; /* the relay is at its HIGH level: the excursion is its own overdrive */
+        s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
+        s_o_t[1] = rw->t_test_c + 250.0f; /* over the 120 C band, not 180 C above the others */
+        o_stub_temps();
+        o_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u,
+                   "E3r: the same excursion at the relay's high level inside the settle time stays the RELAY_LIMIT Quick result");
+        o_cleanup();
+        TEST_CHECK(o_to_relay(u3), "to the relay");
+        for (int i = 0; i < 300 && k_running(); i++) o_tick();
+        rw = s_at.az_ws;
+        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
+        s_at.zr[rw->zi[1]].guard_state.off_window_active = false;
+        rw->rl_off_s[1] = 0u;
+        rw->rl_hi = false; /* the relay wants less heat: the over-band zone waits for its OFF writes before the verdict */
+        for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f; /* only the relay's own verdict is under test */
+        rw->kiln_max_c = 5000.0f;
+        s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
+        s_o_t[1] = rw->t_test_c + 250.0f;
+        o_stub_temps();
+        rw->rl_wtick = 0u;
+        o_tick();
+        TEST_CHECK(k_running() && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "E3r: over the band at the low level with no OFF write yet: the run waits (a coast is not a weld)");
+        rw->rl_off_s[1] = AZ_RL_WELD_OFF_S;
+        rw->rl_hi = false;
+        o_stub_temps();
+        o_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
+                   "E3r: still over the band after the relay wrote it OFF for AZ_RL_WELD_OFF_S: a latched possible welded relay");
+        o_cleanup();
+        TEST_CHECK(o_to_relay(u3), "to the relay");
+        for (int i = 0; i < 300 && k_running(); i++) o_tick();
     }
     g_at_fake_zone_blocked_mask = 0x02; /* zone 1 is blocked (a guard trip latched by someone) */
     o_tick();

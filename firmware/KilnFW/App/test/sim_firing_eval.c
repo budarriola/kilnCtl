@@ -1195,10 +1195,17 @@ bool sfe_inject_element_weak(sfe_session_t *S, int zone, float fraction)
     return true;
 }
 
+/* E3r: the true element temperature of a zone of the open session (ground truth). NaN when there is none. */
+float sfe_zone_element_c(const sfe_session_t *S, int zone)
+{
+    return (S && zone >= 0 && zone < S->NZ) ? sim_kiln_element_c(&S->sim, zone) : NAN;
+}
+
 /* E3r study hook: the zone's thermocouple comes out of the kiln body (reads far under the zone, element and plant untouched). Between ticks. */
-bool sfe_inject_tc_detached(sfe_session_t *S, int zone)
+bool sfe_inject_tc_detached(sfe_session_t *S, int zone, float coupling)
 {
     if (!S || zone < 0 || zone >= S->NZ) return false;
+    if (zone < SIM_KILN_MAX_ZONES) S->sim.tc_coupling[zone] = coupling;
     sim_kiln_inject_fault(&S->sim, &S->pcfg, zone, SIM_ZONE_FAULT_TC_DETACHED);
     return true;
 }

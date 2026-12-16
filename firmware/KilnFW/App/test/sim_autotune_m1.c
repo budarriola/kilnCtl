@@ -109,6 +109,9 @@ static double m1_ct_of_t(double t)
 
 typedef struct {
     int ticks;
+    float weld_start_c, weld_peak_c; /* E3r: true element temperature of the welded zone at the weld and its peak since */
+    int weld_ticks;                  /* ... ticks the relay phase ran with the weld */
+    float kill_true_peak_c;          /* E3r: peak TRUE element temperature of the faulted zone (bring-up faults) */
     int kill_tick; /* the tick the injected element death happened (0 = none) */
     bool ended;
     autotune_engine_state_t state;
@@ -148,6 +151,7 @@ typedef struct {
     int kill_zone;        /* E3m: the zone whose element dies ... */
     float kill_at_c;      /* ... when its reading first reaches this (0 = never) */
     bool kill_tc;         /* E3r: the fault is the zone's TC coming out of place, not the element dying */
+    float tc_coupling;    /* E3r: with kill_tc, the fraction of the element's rise the displaced TC still follows (0 = fully out) */
 } m1_inject_t;
 
 static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
@@ -318,6 +322,8 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
+static float s_m1_weld_scale = 1.0f; /* E3r: the welded zone's heater power scale (1 = full power; under 1 = a slow rise) */
+static int s_m1_weld_relay = 0;     /* E3r: zone + 1 whose relay welds shut (full power) at the first relay tick */
 static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the first relay tick */
 
 static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1_out_t *o)
@@ -348,11 +354,12 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && i == inj->inject_pause_at) fx_inject_pause();
         if (inj && i == inj->abort_at) { if (inj->abort_operator) autotune_engine_abort_operator("m1 user abort"); else autotune_engine_abort("m1 user abort"); }
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
-            killed = inj->kill_tc ? fx_inject_tc_detached(inj->kill_zone) : fx_inject_element_weak(inj->kill_zone, 0.0f);
+            killed = inj->kill_tc ? fx_inject_tc_detached(inj->kill_zone, inj->tc_coupling) : fx_inject_element_weak(inj->kill_zone, 0.0f);
             o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }
         (void)fx_tick();
+        if (inj && inj->kill_at_c > 0.0f && killed) { const float te = fx_true_element_c(inj->kill_zone); if (te > o->kill_true_peak_c) o->kill_true_peak_c = te; }
         if (s_m1_notan && s_at.az_ws) s_at.az_ws->tan_n = 0;
         (void)autotune_az_task_tick();
         {
@@ -361,6 +368,8 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             if (fx_gap_plant(&gs, &gc) && s_at.az_ws && s_at.az_ws->ph == AZ_P_RELAY) {
                 float du[SIM_KILN_MAX_ZONES] = {0};
                 int on = 0;
+                if (s_m1_weld_relay > 0 && !o->relay_seen) { sim_kiln_inject_fault(gs, gc, s_m1_weld_relay - 1, SIM_ZONE_FAULT_RELAY_WELDED); gc->zone[s_m1_weld_relay - 1].plant.heater_power_w *= s_m1_weld_scale; }
+                if (s_m1_weld_relay > 0) { const float te = sim_kiln_element_c(gs, s_m1_weld_relay - 1); if (!o->relay_seen) o->weld_start_c = te; if (te > o->weld_peak_c) o->weld_peak_c = te; o->weld_ticks++; }
                 if (s_m1_kill_relay > 0 && !o->relay_seen) sim_kiln_inject_element_weak(gs, gc, s_m1_kill_relay - 1, 0.0f);
                 o->relay_seen = true;
                 for (int z = 0; z < plant.zone_count; z++) { du[z] = ((s_stub_relay_state >> z) & 1u) ? 1.0f : 0.0f; on += (int)du[z]; }

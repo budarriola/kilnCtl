@@ -37,8 +37,9 @@
 #define AZG_COLD_REL_C 40.0f      /* within this of ambient the hold duty is taken as 0 whatever the duty */
 #define AZG_COLD_MIN_U 0.4f       /* ... and only at a delivered duty at least this (the hold duty is taken as 0 there) */
 #define AZG_COLD_FRAC 0.35f       /* before the checkpoint curve exists the rate test judges below this fraction of the way to T_cp */
-#define AZG_UH_REL 0.15           /* the hold duty u_hold(T) is a curve fitted to the noisy checkpoint hold and extrapolated up the climb: judged with this relative ... */
-#define AZG_UH_ABS 0.05           /* ... and absolute margin, so a zone near its hold duty (surplus u - u_hold small) is not judged on a difference of two near-equal numbers */
+#define AZG_UH_REL 0.15           /* the hold duty u_hold(T) is a curve fitted to the noisy checkpoint hold and extrapolated up the climb: judged with a margin of this fraction of u_hold ... */
+#define AZG_UH_ABS 0.05           /* ... plus this absolute duty, capped at AZG_UH_CAP of the headroom (1 - u_hold), so a zone near its hold duty is not judged on a difference of two near-equal numbers. */
+#define AZG_UH_CAP 0.5            /* BLIND ZONE (documented): a zone whose delivered duty exceeds u_hold by less than the margin is not judged by the rate test (min(0.15 u_hold + 0.05, 0.5 (1 - u_hold)): 0.125 at u_hold 0.5); its stuck case is the pinned / falling rules, and a weak zone that must run near u = 1 still shows a surplus. */
 #define AZG_PIN_DUTY 0.95f
 #define AZG_PIN_RISE_C_S (0.05f / 60.0f)
 #define AZG_PIN_MIN_S 600.0f
@@ -104,7 +105,8 @@ static AZG_NOINLINE bool azg_rate_weak(const az_ws_t *w, const profile_exec_at_s
     } else if (tm > w->t_amb_c + AZG_COLD_FRAC * (w->t_cp_c - w->t_amb_c) || (ud < AZG_COLD_MIN_U && tm > w->t_amb_c + AZG_COLD_REL_C)) {
         return false; /* hot part of ramp 1 and no hold curve yet, or a duty so low the unknown hold duty could be all of it */
     }
-    const double expect = kp * ((double)ud - uh * (1.0 + (double)AZG_UH_REL) - (double)AZG_UH_ABS);
+    const double margin = fmin((double)AZG_UH_REL * uh + (double)AZG_UH_ABS, (double)AZG_UH_CAP * (1.0 - uh));
+    const double expect = kp * ((double)ud - uh - margin);
     if (!(expect > 0.0)) return false; /* at or below the hold duty: no rise is expected */
     return (double)slope < (double)AZG_RATE_FRAC * expect;
 }
@@ -177,9 +179,10 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
     for (uint8_t k = 0; k < w->nz; k++) {
         float tm, ud, uc, slope;
         azg_stats(w, k, &tm, &ud, &uc, &slope);
-        const float lag = sn->zone[w->zi[k]].setpoint_c - w->last_good_c[k];
+        const float lag = sn->zone[w->zi[k]].setpoint_c - tm; /* the window mean: one noisy sample cannot flip the 5 C gate */
         const bool weak = ramp && !w->fire_pending && w->gd_app >= AZ_WIN_N && azg_rate_weak(w, sn, k, tm, ud, slope, lag);
-        w->gd_weak[k] = weak ? (uint16_t)(w->gd_weak[k] + 1u) : 0u;
+        /* a leaky count: a healthy judgment takes one off instead of restarting, so a flickering verdict cannot postpone the abort forever (nor a transient accumulate: it leaks as fast as it grows) */
+        w->gd_weak[k] = weak ? (uint16_t)(w->gd_weak[k] + 1u) : (uint16_t)(w->gd_weak[k] > 0u ? w->gd_weak[k] - 1u : 0u);
         if (w->gd_weak[k] >= AZG_RATE_SUSTAIN) {
             *zone_out = w->zi[k];
             return AZG_ABORT;

@@ -1054,31 +1054,34 @@ static void case_guard_canary(void)
     TEST_CHECK(s_bu_ctx.trips == 0, "a healthy bring-up trips no guard");
 }
 
-/* ---- E3r: real faults must still abort with a noisy thermocouple (0.3 and 0.5 C peak to peak), and report how fast ---- */
+/* ---- E3r: real faults must still abort with a noisy thermocouple (0.3 and 0.5 C peak to peak); latency, the executor guard's first trip and the TRUE overshoot are reported ---- */
 static void case_faults_noisy(void)
 {
-    TEST_SECTION("E3r: dead / dying / weak element and a misplaced TC still end the run under 0.3 and 0.5 C sensor noise (latency reported)");
+    TEST_SECTION("E3r: dead / dying / weak element and a misplaced or partly displaced TC still end the run under 0.3 and 0.5 C sensor noise (latency, first executor-guard trip, true overshoot reported)");
     const char *e;
     int nseeds = (e = getenv("KILN_E3Q_SEEDS")) ? atoi(e) : 3;
     if (nseeds < 1) nseeds = 3;
     if (nseeds > 20) nseeds = 20;
     const float saved_noise = s_e3q_noise;
     static const float k_noise[] = {0.3f, 0.5f};
-    typedef struct { const char *name; float pwr_z1; float kill_c; bool tc; bool must_abort; } fault_t;
+    typedef struct { const char *name; float pwr_z1; float kill_c; bool tc; float cpl; bool must_abort; int max_lat_min; float max_over_c; } fault_t;
     static const fault_t k_f[] = {
-        {"dead element from the start", 0.0f, 0.0f, false, true},
-        {"element dies at 600 C", 1.0f, 600.0f, false, true},
-        {"TC out of place at 600 C", 1.0f, 600.0f, true, true},
-        {"weak element x0.20", 0.2f, 0.0f, false, true},
-        {"weak element x0.50", 0.5f, 0.0f, false, false}, /* noise-free it ends as a flagged DONE (the reachable max), never healthy */
+        {"dead element from the start", 0.0f, 0.0f, false, 0.0f, true, 40, 0.0f},
+        {"element dies at 600 C", 1.0f, 600.0f, false, 0.0f, true, 30, 0.0f},
+        {"TC out of place at 600 C", 1.0f, 600.0f, true, 0.0f, true, 30, 90.0f},
+        {"TC partly displaced (coupling 0.4) at 600 C", 1.0f, 600.0f, true, 0.4f, false, 60, 90.0f}, /* it still tracks 40 % of the rise: a flagged DONE, never healthy */
+        {"weak element x0.20", 0.2f, 0.0f, false, 0.0f, true, 360, 0.0f},
+        {"weak element x0.50", 0.5f, 0.0f, false, 0.0f, false, 0, 0.0f}, /* noise-free it ends as a flagged DONE (the reachable max), never healthy */
     };
     for (size_t ni = 0; ni < 2; ni++) {
         s_e3q_noise = k_noise[ni];
         for (size_t fi = 0; fi < sizeof(k_f) / sizeof(k_f[0]); fi++) {
-            int n_abort = 0, n_flag = 0, worst_ticks = 0, lat_max = 0;
+            int n_abort = 0, n_flag = 0, worst_ticks = 0, lat_max = 0, n_gtrip = 0;
+            double gfirst = 1e18, over_max = 0.0;
+            int greason = 0;
             for (int sd = 1; sd <= nseeds; sd++) {
                 m1_out_t o;
-                m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = k_f[fi].kill_c, .kill_tc = k_f[fi].tc};
+                m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = k_f[fi].kill_c, .kill_tc = k_f[fi].tc, .tc_coupling = k_f[fi].cpl};
                 s_pwr_z1 = k_f[fi].pwr_z1;
                 s_e3q_seed = (unsigned)sd;
                 m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &o);
@@ -1091,15 +1094,27 @@ static void case_faults_noisy(void)
                 const int lat = o.kill_tick > 0 ? o.ticks - o.kill_tick : o.ticks;
                 if (o.ticks > worst_ticks) worst_ticks = o.ticks;
                 if (lat > lat_max) lat_max = lat;
+                if (s_bu_ctx.trips > 0) { n_gtrip++; if (s_bu_ctx.first_t < gfirst) { gfirst = s_bu_ctx.first_t; greason = s_bu_ctx.first_reason; } }
+                const double over = o.kill_true_peak_c > 0.0f ? (double)o.kill_true_peak_c - (double)k_f[fi].kill_c : 0.0;
+                if (over > over_max) over_max = over;
                 if (k_f[fi].kill_c > 0.0f) {
                     char m[200];
-                    snprintf(m, sizeof(m), "%s, noise %.1f seed %d: detected within 30 min of the fault (%d s)", k_f[fi].name, (double)k_noise[ni], sd, lat);
-                    TEST_CHECK(ab && o.kill_tick > 0 && lat <= 30 * 60, m);
+                    snprintf(m, sizeof(m), "%s, noise %.1f seed %d: detected within %d min of the fault (%d s)", k_f[fi].name, (double)k_noise[ni], sd, k_f[fi].max_lat_min, lat);
+                    TEST_CHECK((k_f[fi].must_abort ? ab : (ab || fl)) && o.kill_tick > 0 && lat <= k_f[fi].max_lat_min * 60, m);
+                } else if (k_f[fi].max_lat_min > 0) {
+                    char m[200];
+                    snprintf(m, sizeof(m), "%s, noise %.1f seed %d: ended within %d min (%d s)", k_f[fi].name, (double)k_noise[ni], sd, k_f[fi].max_lat_min, lat);
+                    TEST_CHECK(lat <= k_f[fi].max_lat_min * 60, m);
                 }
-                if (s_at.az_ws != NULL) { TEST_CHECK(false, "workspace freed"); }
+                if (k_f[fi].max_over_c > 0.0f) {
+                    char m[200];
+                    snprintf(m, sizeof(m), "%s, noise %.1f seed %d: true element overshoot %.0f C over the fault temperature is under %.0f C", k_f[fi].name, (double)k_noise[ni], sd, over, (double)k_f[fi].max_over_c);
+                    TEST_CHECK(over <= (double)k_f[fi].max_over_c, m);
+                }
+                TEST_CHECK(s_at.az_ws == NULL, "workspace freed");
             }
-            printf("  E3R fault \"%s\" noise %.1f: %d of %d aborted (zone 1), %d flagged DONE, slowest end at %.2f h, worst latency after the fault %.1f min\n", k_f[fi].name, (double)k_noise[ni], n_abort, nseeds, n_flag,
-                   (double)worst_ticks / 3600.0, (double)lat_max / 60.0);
+            printf("  E3R fault \"%s\" noise %.1f: %d of %d aborted (zone 1), %d flagged DONE, slowest end %.2f h, worst latency %.1f min, executor guard tripped in %d runs (first %s at %.0f s), true element overshoot over the fault temperature %.0f C\n",
+                   k_f[fi].name, (double)k_noise[ni], n_abort, nseeds, n_flag, (double)worst_ticks / 3600.0, (double)lat_max / 60.0, n_gtrip, n_gtrip ? guard_name(greason) : "-", n_gtrip ? gfirst : 0.0, over_max);
             char m[200];
             snprintf(m, sizeof(m), "%s, noise %.1f: every seed aborts naming zone 1 (a weak element: or a flagged reachable-max DONE)", k_f[fi].name, (double)k_noise[ni]);
             TEST_CHECK(k_f[fi].must_abort ? n_abort == nseeds : (n_abort + n_flag) == nseeds, m);
@@ -1108,12 +1123,54 @@ static void case_faults_noisy(void)
     s_e3q_noise = saved_noise;
 }
 
+/* A relay welded shut mid-relay (SIM_ZONE_FAULT_RELAY_WELDED): the run must end as a LATCHED fault (THERMAL_SANITY source, ABORTED, the zone named), not
+ * a Quick result; slow (the welded zone's heater power x0.62: a slow rise, reported in C/min) and fast (full power). The extra TRUE rise is reported. */
+static void case_weld_relay(void)
+{
+    TEST_SECTION("E3r: a relay welded shut during the relay ends ABORTED, THERMAL_SANITY latched, the zone named; slow and fast rise (extra true rise reported)");
+    const char *e;
+    int nseeds = (e = getenv("KILN_E3Q_SEEDS")) ? atoi(e) : 3;
+    if (nseeds < 1) nseeds = 3;
+    if (nseeds > 20) nseeds = 20;
+    static const float k_scale[] = {1.0f, 0.62f};
+    for (size_t si = 0; si < 2; si++) {
+        int n_ok = 0;
+        double worst_rise = 0.0, worst_min = 0.0;
+        for (int sd = 1; sd <= nseeds; sd++) {
+            m1_out_t o;
+            s_m1_weld_relay = 2;
+            s_m1_weld_scale = k_scale[si];
+            s_e3q_seed = (unsigned)sd;
+            m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+            s_e3q_seed = 0;
+            s_m1_weld_relay = 0;
+            s_m1_weld_scale = 1.0f;
+            const bool latched = s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY;
+            const bool named = strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "Quick result") == NULL;
+            const bool guard_stop = strstr(o.reason, "zone 1: relay guard tripped") != NULL; /* another zone guard got there first: also an ABORTED, zone-blocked stop */
+            const bool ok = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && (latched || guard_stop) && named && o.relay_seen;
+            n_ok += ok ? 1 : 0;
+            const double rise = (double)(o.weld_peak_c - o.weld_start_c);
+            if (rise > worst_rise) worst_rise = rise;
+            if ((double)o.weld_ticks / 60.0 > worst_min) worst_min = (double)o.weld_ticks / 60.0;
+            char m[220];
+            snprintf(m, sizeof(m), "welded relay (power x%.2f) seed %d: ABORTED, latched (THERMAL_SANITY source or a zone guard block), zone 1 named (\"%.60s\")", (double)k_scale[si], sd, o.reason);
+            TEST_CHECK(ok, m);
+            snprintf(m, sizeof(m), "welded relay (power x%.2f) seed %d: the extra true rise stays under 60 C (%.1f C)", (double)k_scale[si], sd, rise);
+            TEST_CHECK(rise < 60.0, m);
+        }
+        printf("  E3R weld relay power x%.2f: %d of %d ended ABORTED + THERMAL_SANITY latched naming zone 1; worst extra true element rise %.1f C in %.1f min (%.2f C/min)\n", (double)k_scale[si], n_ok, nseeds, worst_rise,
+               worst_min, worst_min > 0.0 ? worst_rise / worst_min : 0.0);
+    }
+}
+
 int main(void)
 {
     case_doctored_gate();
     case_unit_text_check();
     case_guard_canary();
     case_faults_noisy();
+    case_weld_relay();
     case_sweep();
     case_uneven_closed_loop();
     case_no_relay_hold();

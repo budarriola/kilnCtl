@@ -487,7 +487,8 @@ static void sim_kiln_sensor_step(sim_kiln_state_t *state, const sim_kiln_cfg_t *
         float source_c = three ? state->zone[i].sensor_node_c : state->zone[i].element_c;
         if (state->fault[i] == SIM_ZONE_FAULT_TC_DETACHED) {
             float ambient_c = cfg->zone[i].plant.ambient_c;
-            source_c = ambient_c + DETACHED_TC_COUPLING * (state->zone[i].element_c - ambient_c);
+            const float cpl = state->tc_coupling[i] > 0.0f ? state->tc_coupling[i] : DETACHED_TC_COUPLING;
+            source_c = ambient_c + cpl * (state->zone[i].element_c - ambient_c);
         }
         sensor_pipeline_step(&state->zone[i], &cfg->zone[i].plant, source_c, dt_s);
     }
