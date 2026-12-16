@@ -510,9 +510,15 @@ static void test_setup(void)
     g_run = false;
     TEST_CHECK(post("action=setup&zones=0") == 409 && body_has("not_running"), "no run: 409 not_running");
     g_run = true;
+    reset_world(600); // a fresh record: nothing set up
     s_restore_in_flight = true;
-    TEST_CHECK(post("action=setup&zones=0") == 200 || s_refusals == 1, "a restore in flight is refused by the fence");
-    TEST_CHECK(s_refusals == 1, "the fence answered once");
+    (void)post("action=setup&zones=0,1,2");
+    TEST_CHECK(s_refusals == 1, "a restore in flight is refused by the fence (its refusal helper answered)");
+    witness_rec_snap_t fs;
+    profile_executor_witness_snapshot(&fs);
+    TEST_CHECK(!fs.setup && g_store_writes == 0, "and the setup did not run");
+    s_restore_in_flight = false;
+    TEST_CHECK(post("action=setup&zones=0,1,2") == 200 && s_refusals == 1, "without the restore the same request is served");
 }
 
 static void show_f(void)
@@ -805,6 +811,67 @@ static void test_ahead_rule_through_http(void)
     }
 }
 
+static void test_resetup_keeps_cone_set(void)
+{
+    TEST_SECTION("setup: a re-setup after the firing gained minutes keeps the cone set (H1: the origin schedule, never the working copy's hold)");
+    reset_world(300);
+    do_setup("0,1,2");
+    witness_rec_snap_t a, b2;
+    profile_executor_witness_snapshot(&a);
+    TEST_CHECK(a.cones_frozen, "the set is frozen");
+    int d1 = 0;
+    TEST_CHECK(cap_look("3,0,0", &d1) == 200 && d1 > DWELL0, "a lengthening look went through (the working copy's hold grew)");
+    do_setup("0,1,2");
+    profile_executor_witness_snapshot(&b2);
+    TEST_CHECK(b2.cone_set[0] == a.cone_set[0] && b2.cone_set[1] == a.cone_set[1] && b2.cone_set[2] == a.cone_set[2],
+               "Change sets / re-setup after the look: the set is unchanged");
+    TEST_CHECK(body_has("\"cone_set\":[29,30,31]"), "and it is the physical set of the origin schedule");
+}
+
+static void test_store_not_ready(void)
+{
+    TEST_SECTION("learned store not read yet: no learning write, L_z0 kept, not an invalidation (M4)");
+    reset_world(600);
+    for (int z = 0; z < 3; z++) {
+        g_store_l[z] = 5.0f;
+        g_store_n[z] = 3;
+    }
+    do_setup("0,1,2");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[1].lz0 - 5.0f) < 1e-4f, "L_z0 = 5 taken at setup");
+    g_store_ready = false; // the file was never read: get answers nothing for every zone
+    char b[400];
+    const char *obs = "0:3,2,0;1:3,2,0;2:3,2,0";
+    unsigned seq = cur_seq();
+    body_look(b, sizeof(b), "preview", obs, seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "a preview while the store is not ready");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[0].lz0 - 5.0f) < 1e-4f && fabsf(s.z[1].lz0 - 5.0f) < 1e-4f && fabsf(s.z[2].lz0 - 5.0f) < 1e-4f, "L_z0 is kept (no invalidation)");
+    seq = cur_seq();
+    const int nd = (int)jint("\"dwell_new_min\":");
+    body_look(b, sizeof(b), "apply", obs, seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200 && body_has("\"saved\":false"), "the apply answers saved:false");
+    TEST_CHECK(g_store_writes == 0, "no learning write was attempted");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[1].lz0 - 5.0f) < 1e-4f, "L_z0 still 5");
+    // a real mismatch: the store is read and the zone's offset is gone (a calibration change cleared it)
+    g_store_ready = true;
+    g_store_n[1] = 0;
+    g_store_l[1] = 0.0f;
+    seq = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,2,0;2:3,2,0", seq, -1, 0, "0,0,0", 0);
+    (void)post(b);
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].lz0 == 0.0f && fabsf(s.z[0].lz0 - 5.0f) < 1e-4f, "with the store read, the cleared zone's L_z0 is reset and the others keep theirs");
+    // reset_learned while not ready: saved:false and L_z0 untouched
+    g_store_ready = false;
+    g_store_fail = true;
+    TEST_CHECK(post("action=reset_learned&zone=0") == 200 && body_has("\"saved\":false"), "reset_learned with a failing store says saved:false");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(fabsf(s.z[0].lz0 - 5.0f) < 1e-4f, "and L_z0 did not follow a write that did not happen");
+}
+
 static void test_learn_undo_reset(void)
 {
     TEST_SECTION("learn_undo / reset_learned: zone gate, one level, L_z0 follows, saved flag");
@@ -1064,6 +1131,8 @@ int main(void)
     test_hard_validation_refuses();
     test_firing_cap_through_http();
     test_ahead_rule_through_http();
+    test_resetup_keeps_cone_set();
+    test_store_not_ready();
     test_learn_undo_reset();
     test_saved_false_on_apply();
     test_learned_start();
