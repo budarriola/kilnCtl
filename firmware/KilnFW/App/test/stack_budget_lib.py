@@ -179,33 +179,98 @@ LINE_ADDR_RE = re.compile(r"^([0-9a-f]+):\t")
 # is shown as garbage: a fabricated `call12 uart_protocol_rx_task` appeared there and a real call
 # in the span would be missed. A taken branch's target is a true instruction boundary, so
 # preprocess() re-disassembles from every such mid-instruction target that follows an
-# unconditional transfer (with only untargeted lines between) and splices the aligned lines in
-# until the two decodes resync. The pad/garbage lines between the transfer and the target are
-# dropped with the splice. Functions with `jx` (jump tables) are exempt.
+# unconditional transfer and splices the aligned lines in until the two decodes resync.
+#
+# A wrong splice DROPS live code (a false negative: the dangerous direction for a stack gate), so
+# a splice is taken only when ALL of these hold (each is covered by its own test):
+#   header   the replaced span crosses no function header
+#   span     the replaced span is at most 16 lines
+#   pad      the gap between the end of the transfer and the target is 0..3 bytes (real pad), so
+#            no live instruction can sit between them
+#   rdbr     no branch found in ANY re-decoded text lands in [transfer end, target): live code
+#            there would be reachable only through a branch the misaligned sweep never showed
+#            (__dtoa_engine 0x421b56dc, hostap_recv_mgmt 0x42178cac)
+#   tgt      no branch of the sweep lands on a line of the replaced span
+#   garbage  the re-decoded lines, up to the first unconditional transfer, hold no
+#            `ill`/`.byte`/`ee.*` (a re-decode from a bogus target ran into data:
+#            lmacProcessTxError 0x421969df; pad after the transfer is legitimate)
+#   source   at least one branch to the target comes from a line that is not itself inside a span
+#            replaced in the same pass (a branch decoded out of garbage cannot vouch for a target)
+#   jx       the function has no `jx` (jump table: case blocks have no explicit branch)
+# Passes repeat until stable; still changing after the cap is an ElfParseError. The result is
+# cached next to the ELF (path + mtime + size + algorithm version).
 _UNCOND_RE = re.compile(r"\t(?:j|ret(?:w)?(?:\.n)?)(?:\s|$)")
 _JX_RE = re.compile(r"\tjx\s")
 # Mnemonics a sweep only produces when it is decoding data: `ill`, stray `.byte`, and the ESP32-S3
-# `ee.*` vector ops (never emitted by this C code). A realignment whose gap after the transfer is
-# longer than 3 lines must hold one, so a bogus branch target (from a decoded-garbage line) cannot
-# rewrite a long stretch of clean, real code.
+# `ee.*` vector ops (never emitted by this C code).
 _GARBAGE_RE = re.compile(r"\t(?:ill|\.byte|\.short|\.word|ee\.\w+)\b")
 _BRANCH_TGT_RE = re.compile(r"\t(?:j(?:\.l)?|b[\w.]*|loop[\w.]*)\s+(?:a\d+, )?(?:[-\w]+, )?([0-9a-f]{8})\b")
+_REALIGN_MAX_PASSES = 32
+_REALIGN_CACHE_VERSION = 2
+_REALIGN_MAX_SPAN_LINES = 16
+_REALIGN_MAX_PAD_BYTES = 3
+
+
+def _fallthrough(new):
+    """The re-decoded lines up to and including the first unconditional transfer: the code
+    reachable from the target by fall-through. Bytes after it are pad / pool (alignment `.byte`,
+    a literal) and are not judged."""
+    for i, x in enumerate(new):
+        if _UNCOND_RE.search(x):
+            return new[:i + 1]
+    return new
+
+
+def _insn_len(line):
+    """Byte length of the instruction on a disassembly line (from its raw-bytes column)."""
+    parts = line.split("\t")
+    return len(parts[1].replace(" ", "")) // 2 if len(parts) > 1 else 0
+
+
+def _realign_cache_path(elf):
+    return elf + ".sbpre.gz"
+
+
+def _realign_cache_key(elf):
+    st = os.stat(elf)
+    return f"{_REALIGN_CACHE_VERSION}|{os.path.abspath(elf)}|{st.st_mtime_ns}|{st.st_size}"
 
 
 def preprocess(objdump, elf, out):
     """Repeat _realign_once until nothing changes (a splice can expose the next misaligned
-    target: the redecode from one target is linear and does not know the following one)."""
-    for _ in range(4):
+    target: the redecode from one target is linear and does not know the following one).
+    Cached per ELF (path + mtime + size + algorithm version) next to the ELF."""
+    import gzip
+    key = None
+    try:
+        key = _realign_cache_key(elf)
+        with gzip.open(_realign_cache_path(elf), "rt", encoding="utf-8", newline="") as f:
+            if f.readline().rstrip("\n") == key:
+                return f.read()
+    except (OSError, ValueError, EOFError):
+        pass
+    for _ in range(_REALIGN_MAX_PASSES):
         out, changed = _realign_once(objdump, elf, out)
         if not changed:
             break
+    else:
+        raise ElfParseError(
+            f"{elf}: objdump realignment still changing after {_REALIGN_MAX_PASSES} passes; "
+            "refusing to report a depth from an unstable decode")
+    if key is not None:
+        try:
+            tmp = _realign_cache_path(elf) + ".tmp"
+            with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
+                f.write(key + "\n")
+                f.write(out)
+            os.replace(tmp, _realign_cache_path(elf))
+        except OSError:
+            pass
     return out
 
 
 def _realign_once(objdump, elf, out):
-    """Realign objdump's sweep at branch targets that fall mid-instruction after a transfer
-    (see MISALIGNED-AFTER-TRANSFER above). Shared by both walkers; never touches a function
-    header or a line that some branch targets."""
+    """One realignment pass (see MISALIGNED-AFTER-TRANSFER above). Shared by both walkers."""
     import bisect
     lines = out.splitlines()
     addr_of = []   # (addr, line index) of every instruction line, in order
@@ -220,11 +285,12 @@ def _realign_once(objdump, elf, out):
         return out, False
     addrs = [x for x, _ in addr_of]
     aset = set(addrs)
-    tgts, jx_funcs = set(), set()
+    tgts, jx_funcs, src_of = set(), set(), {}
     for i, ln in enumerate(lines):
         b = _BRANCH_TGT_RE.search(ln)
         if b:
             tgts.add(int(b.group(1), 16))
+            src_of.setdefault(int(b.group(1), 16), []).append(i)
         if _JX_RE.search(ln):
             jx_funcs.add(bisect.bisect_right(hdr, i))
     cands = []   # (target, index into addr_of of the straddling line, index of the transfer)
@@ -234,17 +300,12 @@ def _realign_once(objdump, elf, out):
         k = bisect.bisect_left(addrs, t) - 1
         if k < 0 or t - addrs[k] > 3 or bisect.bisect_right(hdr, addr_of[k][1]) in jx_funcs:
             continue   # not inside a decoded instruction, or a jump-table function
-        q, ok = k - 1, False   # the transfer must come BEFORE the straddling line
+        q = k - 1   # the nearest transfer BEFORE the straddling line
         for _ in range(64):
-            if q < 0 or any(h > addr_of[q][1] and h < addr_of[k][1] for h in hdr[bisect.bisect_right(hdr, addr_of[q][1]):bisect.bisect_right(hdr, addr_of[k][1])]):
-                break   # crossed a function header: not the same body
-            if _UNCOND_RE.search(lines[addr_of[q][1]]):
-                ok = True
-                break
-            if addrs[q] in tgts:
+            if q < 0 or _UNCOND_RE.search(lines[addr_of[q][1]]):
                 break
             q -= 1
-        if ok:
+        if q >= 0 and _UNCOND_RE.search(lines[addr_of[q][1]]):
             cands.append((t, k, q))
 
     def redecode(c):
@@ -259,31 +320,48 @@ def _realign_once(objdump, elf, out):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
         texts = list(ex.map(redecode, cands))
-    fixes = []   # (first line index replaced, first line index kept, new lines)
-    for (t, k, q), txt in zip(cands, texts):
-        if txt is None:
+    news = []
+    rd_tgts = set()   # branch targets seen in ANY re-decoded text
+    for txt in texts:
+        new = [x for x in (txt or "").splitlines() if LINE_ADDR_RE.match(x)]
+        news.append(new)
+        for x in new:
+            b = _BRANCH_TGT_RE.search(x)
+            if b:
+                rd_tgts.add(int(b.group(1), 16))
+    fixes = []   # (first line index replaced, first line index kept, new lines, target)
+    for (t, k, q), new in zip(cands, news):
+        end_q = addrs[q] + _insn_len(lines[addr_of[q][1]])
+        if not 0 <= t - end_q <= _REALIGN_MAX_PAD_BYTES:                       # pad
             continue
-        new = [x for x in txt.splitlines() if LINE_ADDR_RE.match(x)]
+        if any(end_q <= r < t for r in rd_tgts):                                # rdbr
+            continue
         for n, x in enumerate(new):
             a = int(LINE_ADDR_RE.match(x).group(1), 16)
             j = bisect.bisect_left(addrs, a)
             if a > t and j < len(addrs) and addrs[j] == a:
-                lo, hi = addr_of[q + 1][1], addr_of[j][1]
-                # a resync must be near and inside one function body: never splice over a
-                # function header, never a long span
+                lo, hi = addr_of[q][1] + 1, addr_of[j][1]
                 span = lines[lo:hi]
-                if any(addrs[x2] in tgts for x2 in range(q + 1, j)):
-                    break   # a real branch lands on a line of the span: it is live code
-                if (hi - lo <= 16 and not any(FN_RE.match(x2) for x2 in span)
-                        and (k - q <= 3 or any(_GARBAGE_RE.search(x2) for x2 in span))):
-                    fixes.append((lo, hi, new[:n]))
+                if (hi - lo <= _REALIGN_MAX_SPAN_LINES                           # span
+                        and not any(FN_RE.match(x2) for x2 in span)              # header
+                        and not any(addrs[x2] in tgts for x2 in range(q + 1, j)) # tgt
+                        and not any(_GARBAGE_RE.search(x2) for x2 in _fallthrough(new[:n]))):  # garbage
+                    fixes.append((lo, hi, new[:n], t))
                 break
+    # source: a target is vouched for only by a branch outside every span replaced in this pass
+    while True:
+        spans = [(f[0], f[1]) for f in fixes]
+        ok = [f for f in fixes
+              if any(not any(lo <= si < hi for lo, hi in spans) for si in src_of.get(f[3], ()))]
+        if len(ok) == len(fixes):
+            break
+        fixes = ok
     last_hi, keep = -1, []
-    for fx in sorted(fixes):
+    for fx in sorted(fixes, key=lambda f: f[:2]):
         if fx[0] >= last_hi:   # drop overlapping fixes
             keep.append(fx)
             last_hi = fx[1]
-    for lo, hi, new in reversed(keep):
+    for lo, hi, new, _t in reversed(keep):
         lines[lo:hi] = new
     return "\n".join(lines), bool(keep)
 

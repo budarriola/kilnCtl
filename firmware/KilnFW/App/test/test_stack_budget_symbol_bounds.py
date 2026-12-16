@@ -438,49 +438,171 @@ class DeclaredEdgesTest(unittest.TestCase):
         self.assertEqual(addr_keyed.deepest(1, parsed)[0], 8, "the shared parse must stay untouched")
 
 
+def _ln(off, size, mnem):
+    """One objdump line at 0x42170000+off; `size` bytes in the raw-bytes column."""
+    return f"{0x42170000 + off:08x}:\t{'00' * size:<14}\t{mnem}"
+
+
+def _hdr(off, name):
+    return f"{0x42170000 + off:08x} <{name}>:"
+
+
+def _tgt(off):
+    return f"{0x42170000 + off:08x}"
+
+
 class MisalignedAfterTransferTest(unittest.TestCase):
     """2026-12-16: pad bytes inside a function after an unconditional `j` made objdump's sweep
     misaligned, so real code at the `j` target showed as garbage and a fabricated
     `call12 uart_protocol_rx_task` was charged (mbedtls_ecp_group_load). preprocess() re-decodes
-    from the mid-instruction branch target."""
+    from the mid-instruction branch target. A wrong splice DROPS live code, so every guard has a
+    test built so that ONLY that guard rejects the splice (removing one guard must fail one test).
+    Layout used by the fixtures: function f at 0x100; `j` at 0x105 targets t; the sweep is
+    misaligned there; the aligned decode from t is in `redecode[t]`."""
 
-    # sweep: j@0x105 -> target 0x10b; the sweep has lines at 0x108 (garbage call12) and 0x10a
-    # (straddles 0x10b), so 0x10b is mid-instruction. The aligned decode from 0x10b is REDECODE.
-    TEXT = (
-        "42170100 <f>:\n"
-        "42170100:\t004136        \tentry\ta1, 32\n"
-        "42170103:\t0a2d      \tmov.n\ta2, a10\n"
-        "42170105:\t000386        \tj\t4217010b <f+0xb>\n"
-        "42170108:\t915cf5        \tcall12\t421017a0 <uart_protocol_rx_task>\n"
-        "4217010b:\t810000        \t.byte\t0x81\n"
-    ).replace("4217010b:\t810000", "4217010a:\t810000").replace(
-        "42170108:\t915cf5", "42170108:\t915cf5")
-    TAIL = "4217010e:\t001f90        \tretw\n"
-    REDECODE = (
-        "4217010b <f+0xb>:\n"
-        "4217010b:\tefb6e5        \tcall8\t4215fd04 <real_callee>\n"
-        "4217010e:\t001f90        \tretw\n"
-    )
+    def _run(self, sweep, redecode):
+        def fake(cmd, **kw):
+            start = next(c for c in cmd if c.startswith("--start-address="))
+            t = int(start.split("=")[1], 16) - 0x42170000
+            body = redecode.get(t)
+            return mock.Mock(returncode=0, stdout="\n".join(body) if body else "")
+        with mock.patch.object(addr_keyed.subprocess, "run", side_effect=fake):
+            return addr_keyed.preprocess("objdump", "nonexistent.elf", "\n".join(sweep))
 
-    def _run(self, text, redecode=None):
-        r = mock.Mock(returncode=0, stdout=self.REDECODE if redecode is None else redecode)
-        with mock.patch.object(addr_keyed.subprocess, "run", return_value=r):
-            return addr_keyed.preprocess("objdump", "x.elf", text + self.TAIL)
+    def _head(self, tgt_off):
+        return [_hdr(0x100, "f"), _ln(0x100, 3, "entry\ta1, 32"), _ln(0x103, 2, "mov.n\ta2, a10"),
+                _ln(0x105, 3, f"j\t{_tgt(tgt_off)} <f+0x1>")]
 
+    # ---- the real shape (mbedtls_ecp_group_load): garbage call12 after j, real code at t ----
     def test_misaligned_target_is_realigned(self):
-        out = self._run(self.TEXT)
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, "call12\t421017a0 <uart_protocol_rx_task>"),
+            _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]
+        redecode = {0x109: [_ln(0x109, 2, "mov.n\ta2, a3"), _ln(0x10b, 3, "call8\t4215fd04 <real_callee>"),
+                            _ln(0x10e, 2, "retw.n")]}
+        out = self._run(sweep, redecode)
         self.assertNotIn("uart_protocol_rx_task", out)
-        self.assertIn("real_callee", out)
+        self.assertIn("mov.n\ta2, a3", out)
         self.assertIn("entry", out)
 
-    def test_jump_table_function_is_exempt(self):
-        out = self._run(self.TEXT.replace("0a2d      \tmov.n\ta2, a10", "0a2d      \tjx\ta2"))
-        self.assertIn("uart_protocol_rx_task", out)
+    def test_pad_over_3_bytes_is_not_spliced(self):   # pad (a); models __dtoa_engine 0x421b56dc
+        sweep = self._head(0x10d) + [
+            _ln(0x108, 2, "mov.n\ta4, a5"), _ln(0x10a, 2, "mov.n\ta6, a7"),
+            _ln(0x10c, 3, "or\ta1, a1, a1"), _ln(0x10f, 1, "nop"), _ln(0x110, 3, "retw")]
+        redecode = {0x10d: [_ln(0x10d, 3, "call8\t4215fd04 <real_callee>"), _ln(0x110, 3, "retw")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("mov.n\ta4, a5", out)          # the live body between the j and t survives
+        self.assertNotIn("real_callee", out)
 
-    def test_targeted_line_is_never_dropped(self):
-        # a real branch targets the call12 line itself: it is live code, keep it
-        t = self.TEXT.replace("0a2d      \tmov.n\ta2, a10", "0a2d      \tbnez.n\ta2, 42170108 <f+0x8>")
-        self.assertIn("uart_protocol_rx_task", self._run(t))
+    def test_redecode_back_branch_into_gap_blocks_splice(self):   # rdbr (b); models hostap_recv_mgmt
+        sweep = self._head(0x10b) + [
+            _ln(0x108, 3, "mov.n\ta4, a5"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]
+        redecode = {0x10b: [_ln(0x10b, 3, f"bnez\ta2, {_tgt(0x109)} <f+0x9>"),
+                            _ln(0x10e, 2, "retw.n")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("mov.n\ta4, a5", out)
+        self.assertNotIn(f"bnez\ta2, {_tgt(0x109)}", out)
+
+    def test_garbage_redecode_from_bogus_target_is_refused(self):   # garbage (c); models lmacProcessTxError 0x421969df
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, "movi\ta12, 192"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]
+        redecode = {0x109: [_ln(0x109, 1, ".byte\t0x3"), _ln(0x10a, 1, "nop"),
+                            _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("movi\ta12, 192", out)
+        self.assertNotIn(".byte\t0x3", out)
+
+    def test_pad_after_transfer_in_redecode_is_not_garbage(self):   # sta_new_state 0x4218afd0
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, "slli\ta1, a0, 16"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n"),
+            _ln(0x110, 3, "nop")]
+        redecode = {0x109: [_ln(0x109, 3, "call8\t4215fd04 <real_callee>"),
+                            _ln(0x10c, 2, "retw.n"), _ln(0x10e, 1, ".byte\t00"),
+                            _ln(0x10f, 1, "nop")]}
+        # resync is at 0x10e in the sweep, so the `.byte 00` after the transfer is never reached;
+        # the point: the real call is recovered
+        self.assertIn("real_callee", self._run(sweep, redecode))
+
+    def test_span_over_16_lines_is_refused(self):   # span
+        sweep = self._head(0x109)
+        sweep += [_ln(0x108 + 2 * i, 2, "mov.n\ta4, a5") for i in range(20)]
+        sweep += [_ln(0x108 + 40, 3, "retw")]
+        redecode = {0x109: [_ln(0x109 + 2 * i, 2, "mov.n\ta6, a7") for i in range(19)]
+                    + [_ln(0x109 + 38, 3, "nop"), _ln(0x108 + 40 + 3, 3, "retw")]}
+        # the odd-address decode only resyncs with the sweep (even) after 19 lines
+        sweep.append(_ln(0x108 + 43, 3, "retw"))
+        out = self._run(sweep, redecode)
+        self.assertNotIn("mov.n\ta6, a7", out)
+
+    def test_span_crossing_function_header_is_refused(self):   # header
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, "mov.n\ta4, a5"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n"),
+            _hdr(0x110, "g"), _ln(0x110, 3, "entry\ta1, 32"), _ln(0x113, 3, "retw")]
+        # the only resync with the sweep is AFTER the header (0x110): avoid 0x10b / 0x10e
+        redecode = {0x109: [_ln(0x109, 3, "mov.n\ta6, a7"), _ln(0x10c, 1, "nop"),
+                            _ln(0x10d, 3, "nop"), _ln(0x110, 3, "entry\ta1, 32")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("<g>:", out)
+        self.assertNotIn("mov.n\ta6, a7", out)
+
+    def test_sweep_branch_into_span_is_refused(self):   # tgt (span lines that a real branch targets are live)
+        sweep = [_hdr(0x100, "f"), _ln(0x100, 3, "entry\ta1, 32"),
+                 _ln(0x103, 2, f"bnez.n\ta2, {_tgt(0x10b)} <f+0xb>"),
+                 _ln(0x105, 3, f"j\t{_tgt(0x109)} <f+0x9>"),
+                 _ln(0x108, 3, "mov.n\ta4, a5"), _ln(0x10b, 3, "or\ta1, a1, a1"),
+                 _ln(0x10e, 3, "retw")]
+        redecode = {0x109: [_ln(0x109, 3, "call8\t4215fd04 <real_callee>"),
+                            _ln(0x10c, 2, "mov.n\ta6, a7"), _ln(0x10e, 3, "retw")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("or\ta1, a1, a1", out)
+        self.assertNotIn("real_callee", out)
+
+    def test_branch_decoded_from_replaced_garbage_cannot_vouch_for_a_target(self):   # source (d)
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, f"bnez\ta2, {_tgt(0x11c)} <f+0x1c>"),   # garbage branch, inside span 1
+            _ln(0x10b, 3, "nop"), _ln(0x10e, 3, "nop"), _ln(0x111, 3, "nop"), _ln(0x114, 2, "nop"),
+            _ln(0x116, 2, "nop"),
+            _ln(0x118, 3, f"j\t{_tgt(0x130)} <f+0x30>"),
+            _ln(0x11b, 3, "or\ta1, a1, a1"), _ln(0x11e, 3, "retw")]
+        redecode = {0x109: [_ln(0x109, 2, "mov.n\ta2, a3"), _ln(0x10b, 3, "nop")],
+                    0x11c: [_ln(0x11c, 2, "mov.n\ta6, a7"), _ln(0x11e, 3, "retw")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("mov.n\ta2, a3", out)            # span 1 (real j target) is accepted
+        self.assertIn("or\ta1, a1, a1", out)           # span 2 (target only from garbage) is not
+        self.assertNotIn("mov.n\ta6, a7", out)
+
+    def test_jump_table_function_is_exempt(self):   # jx
+        sweep = self._head(0x109) + [
+            _ln(0x108, 3, "call12\t421017a0 <uart_protocol_rx_task>"),
+            _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]
+        sweep[2] = _ln(0x103, 2, "jx\ta2")
+        redecode = {0x109: [_ln(0x109, 2, "mov.n\ta2, a3"), _ln(0x10b, 3, "nop")]}
+        self.assertIn("uart_protocol_rx_task", self._run(sweep, redecode))
+
+    def test_preprocess_result_is_cached_per_elf_mtime_size(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            elf = os.path.join(d, "x.elf")
+            with open(elf, "wb") as f:
+                f.write(b"abc")
+            calls = []
+
+            def once(o, e, t):
+                calls.append(1)
+                return t + "!", False
+            with mock.patch.object(addr_keyed, "_realign_once", side_effect=once):
+                self.assertEqual(addr_keyed.preprocess("objdump", elf, "x"), "x!")
+                self.assertEqual(addr_keyed.preprocess("objdump", elf, "x"), "x!")
+                self.assertEqual(len(calls), 1, "second call must come from the cache")
+                with open(elf, "ab") as f:
+                    f.write(b"d")   # size/mtime change invalidates
+                addr_keyed.preprocess("objdump", elf, "x")
+                self.assertEqual(len(calls), 2)
+
+    def test_unstable_realignment_is_an_error(self):
+        with mock.patch.object(addr_keyed, "_realign_once", side_effect=lambda o, e, t: (t, True)):
+            with self.assertRaises(addr_keyed.ElfParseError):
+                addr_keyed.preprocess("objdump", "nonexistent.elf", "x")
 
 
 if __name__ == "__main__":
