@@ -2616,7 +2616,11 @@ static void test_witness_offsets_refused_when_zone_save_fails(void)
     zones_config_cfg_fs_reset_write_fn_for_test();
     TEST_CHECK(!witness_offsets_get(0, &l, &n), "a failed save leaves RAM changed: the stale offset is refused");
     TEST_CHECK(witness_offsets_get(1, &l, &n), "zone 1 untouched");
-    TEST_CHECK(witness_offsets_dirty() || witness_offsets_flush() == ESP_OK, "the clear is pending or already flushed");
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0 && sn[1] == 1,
+               "the hook ran after the FAILED save and cleared zone 0 only");
     /* A refused save (kiln swap at risk): same. */
     TEST_CHECK(zones_config_set_cal_offset(0, 0.0f), "setup: back to the learned calibration");
     TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "relearn zone 0");
@@ -2624,6 +2628,7 @@ static void test_witness_offsets_refused_when_zone_save_fails(void)
     TEST_CHECK(!zones_config_set_tc_sheath_tau(0, 25.0f), "refused save");
     s_test_swap_zone_edits_at_risk = false;
     TEST_CHECK(!witness_offsets_get(0, &l, &n), "a refused save leaves RAM changed: the offset is refused");
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0, "the hook ran on the refused-save path too");
     witness_offsets_reset_for_test();
 }
 
