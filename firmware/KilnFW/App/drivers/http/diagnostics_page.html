@@ -934,7 +934,7 @@ if(c&&a)c.addEventListener('change',function(){a.setAttribute('href','/api/diag/
     pctBtn.onclick = function () {
       var v = parseInt(pctEl.value, 10);
       if (!(v >= 0 && v <= 300) || String(v) !== String(pctEl.value).trim()) {
-        window.kcAlert ? window.kcAlert('Max extra time must be a whole number from 0 to 300.') : alert('Max extra time must be a whole number from 0 to 300.');
+        window.kcAlert('Max extra time must be a whole number from 0 to 300.');
         return;
       }
       post('stretch_max_pct=' + v);

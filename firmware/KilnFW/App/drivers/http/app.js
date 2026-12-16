@@ -1548,7 +1548,7 @@
       var d = convert(c, kind, unit);
       return d === null ? '' : String(parseFloat(d.toPrecision(6)));
     }
-    function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
+    function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
     // Attribute string for an <input type="number"> holding a Celsius value
     // `c` of `kind`: ' value=".." data-tkind=".." data-tunit=".." data-raw=".."
     // data-disp=".."'. A missing `c` renders an empty box (no data-raw).
