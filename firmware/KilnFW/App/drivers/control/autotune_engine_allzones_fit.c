@@ -546,15 +546,10 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
     w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
     /* u_inf convergence reuses the balance's all-n fit (one more fit, not two), on the raw series; K_i is the raw fit. */
     w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, AZ_DWELL_CONV_LAG, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &w->dz.fit[0]);
-    if (ok) { /* only the stop rule's stationarity sees a 5 min mean of the delivered duty: a one-zone kiln's 60 s on-tick boxcar is noise against 2 % */
-        for (int j = n - 1; j >= 0; j--) { /* backwards in place: dwd[j - m + 1 .. j] are still raw when j is written */
-            const int lo = j - (int)AZ_BAND_SAMPLES + 1 > 0 ? j - (int)AZ_BAND_SAMPLES + 1 : 0;
-            double s = 0.0;
-            for (int i = lo; i <= j; i++) s += w->dwd[i];
-            w->dwd[j] = s / (double)(j - lo + 1);
-        }
-        /* the window is never shorter than the smoothing span (a short-tau kiln would otherwise get 4 samples, under the 6 the test needs) */
-        const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU;
+    if (ok) { /* the stop rule's stationarity on the raw series (K_i is the raw fit too) */
+        /* the stationarity window is never shorter than 5 min: a one-zone kiln's 60 s on-tick boxcar is noise against 2 % over a 4-sample window,
+         * and a short-tau kiln would otherwise get fewer than the 6 samples the test needs. */
+        const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU; /* the window is 0.3 of this: AZ_BAND_SAMPLES samples */
         const double floor_s = (double)w->hold_tau_s > span_floor ? (double)w->hold_tau_s : span_floor;
         w->dz_soaked[k] = aaz_stationary(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dz.fit[0].tau_s, floor_s);
     }
