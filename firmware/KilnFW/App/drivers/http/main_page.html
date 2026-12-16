@@ -2572,7 +2572,8 @@ function renderExec(st) {
   (st.zones || []).forEach(function (z) {
     html += '<div class="row"><span>' + zoneName(z.zone) + '</span><span class="kc-live-value">' +
       (z.actual_valid ? window.kcUnit.fmt(z.actual_c) : 'no reading') +
-      (z.faulted ? ' &mdash; FAULTED' : (z.relay_on ? ' &mdash; ON' : ' &mdash; off')) + '</span></div>';
+      (z.faulted ? ' &mdash; FAULTED' : (z.relay_on ? ' &mdash; ON' : ' &mdash; off')) +
+      (witnessOwnTargetText(st.witness, z.zone) ? ' &mdash; target ' + window.kcEscapeHtml(witnessOwnTargetText(st.witness, z.zone)) : '') + '</span></div>';
     if (z.faulted) {
       html += '<div class="row fault kc-live-value">' + zoneName(z.zone) + ': ' + window.kcEscapeHtml(z.fault_reason) + '</div>';
     }
@@ -3206,15 +3207,40 @@ function witnessPlacedZones(wit) {
 }
 
 // Per-set state shown on the icon: the last observation made from this page, else a neutral upright group; "?" while a hot start leaves the set unanchored.
+// The kiln's own predicted [state,bend] x3 for a zone (st.witness.pred), or null: only well-formed entries count.
+function witnessPredFor(wit, zone) {
+  var arr = wit && Array.isArray(wit.pred) ? wit.pred : [];
+  for (var i = 0; i < arr.length; i++) {
+    var p = arr[i];
+    if (p && p.zone === zone && Array.isArray(p.cones) && p.cones.length === 3 &&
+        p.cones.every(function (c) { return Array.isArray(c) && c.length === 2 && isFinite(c[0]) && c[0] >= 0 && c[0] <= 3 && isFinite(c[1]); })) return p.cones;
+  }
+  return null;
+}
+
+// "1228 \u00b0C (+6 \u00b0C)": the zone's own setpoint and the trim in it, selected unit; '' when there is no trim to explain.
+function witnessOwnTargetText(wit, zone) {
+  var zs = wit && wit.zones ? wit.zones : [];
+  for (var i = 0; i < zs.length; i++) {
+    var z = zs[i];
+    if (z.zone !== zone) continue;
+    if (typeof z.own_setpoint_c !== 'number' || typeof z.trim_applied_c !== 'number' || !isFinite(z.own_setpoint_c) || !isFinite(z.trim_applied_c)) return '';
+    if (Math.abs(z.trim_applied_c) < 0.05) return '';
+    return window.kcUnit.fmt(z.own_setpoint_c, 0, 'abs') + ' (' + witnessDelta(z.trim_applied_c) + ')';
+  }
+  return '';
+}
+
 function witnessGroupHtml(wit, z, pinned) {
   var unknown = wit.hot_start && !z.anchored && !z.observed;
   var obs = witnessObs[z.zone];
+  var pred = (!obs && !unknown) ? witnessPredFor(wit, z.zone) : null;
   var inner = '';
   for (var k = 0; k < 3; k++) {
-    inner += unknown ? '<span class="wq">?</span>' : witnessConeSvg(obs ? obs.states[k] : 0, 0);
+    inner += unknown ? '<span class="wq">?</span>' : (pred ? witnessConeSvg(pred[k][0], pred[k][1]) : witnessConeSvg(obs ? obs.states[k] : 0, 0));
   }
   var dot = z.observed ? '<span class="wdot" title="Observed this firing"></span>' : '';
-  return '<span class="wgroup' + (pinned ? ' wpinned' : '') + (obs || unknown ? '' : ' wneutral') + '">' + inner + dot +
+  return '<span class="wgroup' + (pinned ? ' wpinned' : '') + (obs || unknown || pred ? '' : ' wneutral') + '">' + inner + dot +
     '<span class="wzl">Z' + window.kcEscapeHtml(String(z.zone)) + '</span></span>';
 }
 

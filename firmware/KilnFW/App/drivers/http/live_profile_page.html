@@ -98,6 +98,7 @@
   <div class="decide-row">
     <button id="discardBtn" type="button">Discard working copy</button>
   </div>
+  <p id="endPromptLine" class="empty" style="display:none;"></p>
   <div id="decideMsg"></div>
 </div>
 
@@ -111,6 +112,8 @@
 <div id="editorCard" class="card" style="display:none;">
   <h2>Working copy: <span id="workingName"></span></h2>
   <div id="segments"></div>
+  <div id="trimsRow" class="empty" style="display:none;"><span id="trimsText"></span>
+    <button id="clearTrimsBtn" type="button" class="small">Clear trims</button></div>
   <button id="saveBtn" type="button">Save changes</button>
   <button id="reloadBtn" type="button" class="small">Reload from board</button>
   <div id="saveMsg"></div>
@@ -167,6 +170,35 @@ function escapeHtml(s) {
 // ---------------------------------------------------------------------------
 // A bound temperature input's value in C for the POST ('' when empty/invalid,
 // as the raw .value was); untouched boxes return the stored C exactly.
+// WP10: the per-zone peak trims (profile v5 zone_trim_c, deg C deltas) as read-only text in the selected unit; '' when there are none.
+// One decimal while |delta| < 1 in that unit, never "+0". Same text on the live-edit page and the profile editor.
+function trimsText(p) {
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var parts = [];
+  for (var i = 0; i < t.length && i < 3; i++) {
+    var v = Number(t[i]);
+    if (!isFinite(v) || Math.abs(v) < 0.05) continue;
+    var shown = window.kcUnit.toDisplay(v, 'delta');
+    var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
+    parts.push('zone ' + i + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
+  }
+  if (!parts.length) return '';
+  var seg = p && typeof p.trim_seg === 'number' && p.trim_seg >= 0 && p.trim_seg < 255 ? ' at the peak (segment ' + (p.trim_seg + 1) + ')' : '';
+  return parts.join(', ') + seg;
+}
+
+// The end-of-firing line: what the cone checks changed in this firing, from the witness net hold change (min) and the working copy's trims.
+// '' when nothing was corrected. net_min comes from /api/profile_exec witness; anything that is not a finite number counts as 0.
+function endPromptLine(netMin, p) {
+  var parts = [];
+  var n = Number(netMin);
+  if (isFinite(n) && n !== 0) parts.push('peak hold ' + (n > 0 ? '+' : '-') + Math.abs(Math.round(n)) + ' min');
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var tt = trimsText({ zone_trim_c: t });
+  if (tt) parts.push(tt.replace(/, /g, ', '));
+  return parts.length ? 'Includes cone corrections: ' + parts.join(', ') : '';
+}
+
 function cInputVal(el, kind) {
   var v = window.kcUnit.readInput(el, kind);
   return isNaN(v) ? '' : Math.round(v * 1000) / 1000;
@@ -296,6 +328,12 @@ window.addEventListener('beforeunload', function (e) {
 
 var currentWorking = null; // last-fetched /api/profile?id=working_id response
 
+function renderTrims(p) {
+  var txt = trimsText(p);
+  document.getElementById('trimsRow').style.display = txt ? '' : 'none';
+  document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + '. ' : '';
+}
+
 function loadWorkingCopy(workingId, editableFromSegment, gen) {
   // Review fix (landing pass): the working copy is NOT in the ordinary
   // profile catalogue (it deliberately lives outside profiles_http.c's slot
@@ -319,6 +357,7 @@ function loadWorkingCopy(workingId, editableFromSegment, gen) {
     document.getElementById('saveBtn').dataset.name = p.name;
     document.getElementById('saveBtn').dataset.id = workingId;
     renderSegments(p.segments, editableFromSegment);
+    renderTrims(p);
     dirty = false;
     document.getElementById('saveMsg').textContent = '';
     document.getElementById('editorCard').style.display = '';
@@ -383,6 +422,13 @@ function refreshLive() {
 
     if (live.pending_decision) {
       decisionCard.style.display = '';
+      // WP10: say what the cone checks changed (best effort: the line just stays hidden when the status read fails).
+      fetch('/api/profile_exec').then(function (r) { return r.json(); }).then(function (ex) {
+        var line = endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, currentWorking);
+        var el = document.getElementById('endPromptLine');
+        el.textContent = line;
+        el.style.display = line ? '' : 'none';
+      }).catch(function () { /* no line */ });
       // Section 6: the browser hiding the button is cosmetic, the server
       // enforces the real refusal -- but there is no reason to show a
       // control that can only ever come back 403.
@@ -443,7 +489,17 @@ document.getElementById('forkBtn').addEventListener('click', function () {
     });
 });
 
-document.getElementById('saveBtn').addEventListener('click', function () {
+document.getElementById('saveBtn').addEventListener('click', function () { saveWorking([]); });
+
+document.getElementById('clearTrimsBtn').addEventListener('click', function () {
+  var msg = document.getElementById('saveMsg');
+  if (dirty) { msg.innerHTML = '<span class="err">Save or reload your edits first, then clear the trims.</span>'; return; }
+  kcConfirm('Clear the cone-check trims? Every zone runs the schedule target again.').then(function (ok) {
+    if (ok) saveWorking(['clear_trims=1']);
+  });
+});
+
+function saveWorking(extra) {
   var msg = document.getElementById('saveMsg');
   var btn = document.getElementById('saveBtn');
   if (lastGen === null || lastGen === undefined) {
@@ -455,6 +511,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
   var params = ['id=' + btn.dataset.id, 'name=' + encodeURIComponent(btn.dataset.name || ''),
     'zone_mask=' + (btn.dataset.zoneMask || '0')];
   params = params.concat(collectSegmentParams(currentWorking ? currentWorking.segments : []));
+  params = params.concat(extra || []);
   var savedSeq = editSeq;
   msg.textContent = 'Saving...';
   fetch('/api/profile/live' + genQuery(), {
@@ -473,6 +530,9 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       // new generation (L1/L2: no reload means no misleading banner and no
       // re-render that could overwrite edits typed during the save).
       if (res.data.generation !== undefined) lastGen = res.data.generation; else lastGen = null;
+      if (currentWorking && ((extra || []).indexOf('clear_trims=1') !== -1 || res.data.trims_cleared === true)) {
+        currentWorking.zone_trim_c = [0, 0, 0]; currentWorking.trim_seg = 255; renderTrims(currentWorking);
+      }
       if (editSeq === savedSeq) {
         dirty = false;
         msg.textContent = 'Saved.';
@@ -484,7 +544,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(authErr)) { msg.textContent = 'Sign-in cancelled'; return; }
       msg.innerHTML = '<span class="err">Save failed -- could not reach the board.</span>';
     });
-});
+}
 
 document.getElementById('reloadBtn').addEventListener('click', function () {
   dirty = false; // explicit reload = discard edits

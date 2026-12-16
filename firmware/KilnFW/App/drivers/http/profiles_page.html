@@ -392,6 +392,8 @@ spare relay is enabled as an aux output yet -- set a zone's type to "On/off devi
 <div id="oorules"></div>
 <button id="addOoBtn" type="button" class="small">+ Add on/off rule</button>
 
+<div id="trimsRow" class="hint" style="display:none;margin-top:1em"><span id="trimsText"></span>
+  <button id="clearTrimsBtn" type="button" class="small">Clear trims</button></div>
 <div style="margin-top:1em">
   <button id="saveBtn" type="button">Save profile</button>
   <button id="newBtn" type="button">New</button>
@@ -1396,7 +1398,37 @@ window.addEventListener('beforeunload', function (e) {
   return '';
 });
 
+// WP10: the per-zone peak trims (profile v5 zone_trim_c, deg C deltas) as read-only text in the selected unit; '' when there are none.
+// One decimal while |delta| < 1 in that unit, never "+0". Same text on the live-edit page and the profile editor.
+function trimsText(p) {
+  var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
+  var parts = [];
+  for (var i = 0; i < t.length && i < 3; i++) {
+    var v = Number(t[i]);
+    if (!isFinite(v) || Math.abs(v) < 0.05) continue;
+    var shown = window.kcUnit.toDisplay(v, 'delta');
+    var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
+    parts.push('zone ' + i + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
+  }
+  if (!parts.length) return '';
+  var seg = p && typeof p.trim_seg === 'number' && p.trim_seg >= 0 && p.trim_seg < 255 ? ' at the peak (segment ' + (p.trim_seg + 1) + ')' : '';
+  return parts.join(', ') + seg;
+}
+
+var editingTrims = null;    /* the stored zone_trim_c / trim_seg of the profile being edited (read only here) */
+var clearTrimsPending = false; /* "Clear trims" pressed: the next save sends clear_trims=1 */
+function renderTrimsRow() {
+  var txt = editingTrims ? trimsText(editingTrims) : '';
+  document.getElementById('trimsRow').style.display = txt ? '' : 'none';
+  document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + (clearTrimsPending ? ' -- will be cleared when you save.' : '.') : '';
+  document.getElementById('clearTrimsBtn').disabled = clearTrimsPending;
+}
+document.getElementById('clearTrimsBtn').addEventListener('click', function () { clearTrimsPending = true; kcDirty = true; renderTrimsRow(); });
+
 function resetEditor() {
+  editingTrims = null;
+  clearTrimsPending = false;
+  renderTrimsRow();
   editingId = null;
   editingRev = null;
   editingName = null;
@@ -2133,6 +2165,9 @@ function editProfile(id) {
     p.segments.forEach(function (seg) { container.appendChild(segmentRow(seg)); });
     renderSegPreview();
     loadOoRulesIntoEditor(p.on_off_rules || []);
+    editingTrims = { zone_trim_c: p.zone_trim_c, trim_seg: p.trim_seg };
+    clearTrimsPending = false;
+    renderTrimsRow();
     kcDirty = false;
     document.getElementById('msg').innerHTML = '';
     window.scrollTo(0, document.body.scrollHeight);
@@ -2338,6 +2373,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     return;
   }
   params = params.concat(ooRulesToParams());
+  if (clearTrimsPending) params.push('clear_trims=1');
   msg.textContent = 'Saving…';
   var savedEditSeq = kcEditSeq;
   fetch('/api/profile', {
@@ -2361,6 +2397,7 @@ document.getElementById('saveBtn').addEventListener('click', function () {
       msg.innerHTML = html;
       editingId = result.data.id;
       editingRev = (typeof result.data.slot_rev === 'number') ? result.data.slot_rev : null;
+      if (clearTrimsPending || result.data.trims_cleared === true) { editingTrims = null; clearTrimsPending = false; renderTrimsRow(); }
       editingName = null; /* the board may normalise the saved name; the rev alone guards the next save */
       /* Edits typed while the save was in flight are not in what was saved: keep the guard armed for them. */
       if (kcEditSeq === savedEditSeq) kcDirty = false;

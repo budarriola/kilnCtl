@@ -227,6 +227,63 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(params.indexOf('seg2_ramp=60') !== -1, 'editable row submits the operator-edited ramp');
 }
 
+// ---------------------------------------------------------------------------
+// WP10 part 2: read-only trims, Clear trims, the end-prompt line.
+// ---------------------------------------------------------------------------
+{
+  const PROFILES_SRC = fs.readFileSync(resolveDriverFile(resolveDriversDir(__dirname), 'profiles_page.html'), 'utf8');
+  const fnOf = (src, name) => {
+    const ls = src.split('\n'); const raw = (l) => l.replace(/\r$/, '');
+    const a = ls.findIndex((l) => raw(l).indexOf('function ' + name + '(') === 0);
+    if (a === -1) throw new Error('missing ' + name);
+    let b = a + 1; while (raw(ls[b]) !== '}') b++;
+    return ls.slice(a, b + 1).join('\n');
+  };
+  const mk = (src, names, unit) => {
+    const store = { posts: [], confirms: [], els: {} };
+    const el = (id) => (store.els[id] = store.els[id] || { id, style: {}, textContent: '', innerHTML: '', dataset: {}, disabled: false });
+    const ctx = { window: { kcEscapeHtml: (s) => String(s), kcUnit: require('./_kcunit_loader.js').loadKcUnit(unit) }, console, JSON, Promise, isFinite, Math, Number, Array,
+      document: { getElementById: el }, encodeURIComponent, editSeq: 1, dirty: false, lastGen: 4, currentWorking: null, refreshLive: () => {},
+      collectSegmentParams: () => ['seg_count=1', 'seg0_target=900'],
+      kcConfirm: (m) => { store.confirms.push(m); return Promise.resolve(true); },
+      fetch: (u, o) => { store.posts.push({ u, body: o && o.body }); return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ok: true, generation: 5 })) }); } };
+    vm.createContext(ctx);
+    names.forEach((n) => vm.runInContext(fnOf(src, n), ctx));
+    return { ctx, store, el, run: (c) => vm.runInContext(c, ctx) };
+  };
+  const LNAMES = ['trimsText', 'endPromptLine', 'renderTrims', 'genQuery', 'readJsonResult', 'saveWorking'];
+  const nb = (s) => String(s).replace(/\s/g, ' ');
+  const C = mk(SRC, LNAMES, 'c'), F = mk(SRC, LNAMES, 'f');
+  C.ctx.p = { zone_trim_c: [0, 6, -0.5], trim_seg: 2 }; F.ctx.p = C.ctx.p;
+  assert(nb(C.run('trimsText(p)')) === 'zone 1 +6 \u00b0C, zone 2 -0.5 \u00b0C at the peak (segment 3)', 'live page: the trims are listed read only in the selected unit with one decimal under 1');
+  assert(/zone 1 \+11\s\u00b0F/.test(F.run('trimsText(p)')), 'live page: the trims follow the Fahrenheit selection');
+  assert(C.run('trimsText({ zone_trim_c: [0, 0, 0], trim_seg: 255 })') === '' && C.run('trimsText({})') === '' && C.run('trimsText(null)') === '' && C.run('trimsText({ zone_trim_c: ["x", null, NaN] })') === '', 'no trims or garbage shows nothing');
+  assert(!/\+0\b/.test(nb(C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })'))) && C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })') === '', 'a sub-0.05 trim shows nothing (never "+0")');
+  C.run('renderTrims(p)');
+  assert(C.el('trimsRow').style.display === '' && /read only/.test(C.el('trimsText').textContent), 'the trims row is shown with the read-only text');
+  C.run('renderTrims({ zone_trim_c: [0, 0, 0], trim_seg: 255 })');
+  assert(C.el('trimsRow').style.display === 'none', 'and hidden when the working copy has none');
+  // Clear trims = the same save with clear_trims=1.
+  C.run('lastGen = 4'); C.el('saveBtn').dataset = { id: '9', name: 'W', zoneMask: '7' };
+  C.run('currentWorking = { segments: [], zone_trim_c: [0, 6, 0], trim_seg: 2 }');
+  C.run("saveWorking(['clear_trims=1'])");
+  assert(C.store.posts.length === 1 && /(^|&)clear_trims=1(&|$)/.test(C.store.posts[0].body) && /^\/api\/profile\/live\?gen=4$/.test(C.store.posts[0].u), 'Clear trims posts the save with clear_trims=1 and the generation');
+  C.run('saveWorking([])');
+  assert(C.store.posts.length === 2 && !/clear_trims/.test(C.store.posts[1].body), 'an ordinary save never sends clear_trims');
+  // End-prompt line.
+  const e = (n, p) => nb(C.run('endPromptLine(' + JSON.stringify(n) + ', ' + JSON.stringify(p) + ')'));
+  assert(e(15, { zone_trim_c: [0, 6, 0] }) === 'Includes cone corrections: peak hold +15 min, zone 1 +6 \u00b0C', 'end prompt: peak hold and zone trim, as the plan words it');
+  assert(e(-10, { zone_trim_c: [0, 0, 0] }) === 'Includes cone corrections: peak hold -10 min' && e(0, { zone_trim_c: [0, 0, 0] }) === '' && e(0, null) === '' && e('x', {}) === '', 'end prompt: hold only, nothing at all, junk');
+  assert(/zone 1 \+11\s\u00b0F/.test(F.run('endPromptLine(0, p)')), 'end prompt: unit aware');
+  // The profile editor's own copy.
+  const PN = ['trimsText'];
+  const PC = mk(PROFILES_SRC, PN, 'c'), PF = mk(PROFILES_SRC, PN, 'f');
+  PC.ctx.p = C.ctx.p; PF.ctx.p = C.ctx.p;
+  assert(nb(PC.run('trimsText(p)')) === 'zone 1 +6 \u00b0C, zone 2 -0.5 \u00b0C at the peak (segment 3)' && /zone 1 \+11\s\u00b0F/.test(PF.run('trimsText(p)')), 'profile view: same read-only trims text, unit aware');
+  assert(PROFILES_SRC.indexOf("if (clearTrimsPending) params.push('clear_trims=1');") !== -1 && /clearTrimsBtn'\)\.addEventListener\('click', function \(\) \{ clearTrimsPending = true;/.test(PROFILES_SRC),
+    'profile view: Clear trims marks the next save, which sends clear_trims=1');
+}
+
 console.log('');
 console.log(passed + ' passed, ' + failed + ' failed');
 if (failed > 0) {

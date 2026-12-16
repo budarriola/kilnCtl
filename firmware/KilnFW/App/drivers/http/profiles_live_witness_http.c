@@ -1360,7 +1360,7 @@ static struct {
     uint8_t seg, placed, observed;
     bool dwelling, pre_done, hot;
     uint32_t t_ms;
-    char json[176];
+    char json[448];
 } s_ls_cache;
 
 static size_t wit_extra_put(char *json, size_t cap, size_t o, const char *s)
@@ -1380,7 +1380,8 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
         o = wit_extra_put(json, cap, o, rb);
     }
     static const char k_none[] = "\"learned_start\":{\"available\":false},";
-    if (st->witness_pre_done || st->witness_hot_start || st->witness_observed_mask != 0 || st->witness_seg == 0xFF || st->dwelling) return wit_extra_put(json, cap, o, k_none);
+    const bool ls_ok = !(st->witness_pre_done || st->witness_hot_start || st->witness_observed_mask != 0 || st->witness_seg == 0xFF || st->dwelling);
+    if (!ls_ok && (st->witness_hot_start || !st->witness_cones_frozen)) return wit_extra_put(json, cap, o, k_none); /* nothing predictable either */
     const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (s_ls_cache.valid && s_ls_cache.seq == st->witness_seq && s_ls_cache.seg == st->segment_index && s_ls_cache.placed == st->witness_placed_mask &&
         s_ls_cache.observed == st->witness_observed_mask && s_ls_cache.dwelling == st->dwelling && s_ls_cache.hot == st->witness_hot_start &&
@@ -1395,9 +1396,13 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
     memset(w, 0, sizeof(*w));
     wit_ls_t ls;
     memset(&ls, 0, sizeof(ls));
-    if (wit_load_run(w) && w->snap.setup && w->snap.witness_seg != WITNESS_REC_SEG_NONE && (int)w->snap.witness_seg < (int)w->working.segment_count) {
-        wit_read_learned(w);
-        wit_ls_propose(w, (int)w->snap.witness_seg, &ls);
+    if (ls_ok) {
+        if (wit_load_run(w) && w->snap.setup && w->snap.witness_seg != WITNESS_REC_SEG_NONE && (int)w->snap.witness_seg < (int)w->working.segment_count) {
+            wit_read_learned(w);
+            wit_ls_propose(w, (int)w->snap.witness_seg, &ls);
+        }
+    } else {
+        (void)profile_executor_witness_snapshot(&w->snap); /* the predicted cones need only the frozen set */
     }
     char *j = s_ls_cache.json;
     int n = snprintf(j, sizeof(s_ls_cache.json), "\"learned_start\":{\"available\":%s,\"dwell_new_min\":%d,\"plan\":\"%s\",\"trims_c\":[", ls.available ? "true" : "false",
@@ -1405,8 +1410,26 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
                      ls.plan_kind == WITNESS_PLAN_HOLD ? "hold" : ls.plan_kind == WITNESS_PLAN_TRIM ? "trim" : ls.plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "");
     for (int z = 0; z < WIT_NZ && n > 0 && n < (int)sizeof(s_ls_cache.json); z++)
         n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s%.2f", z ? "," : "", ls.available && isfinite(ls.trims[z]) ? (double)ls.trims[z] : 0.0);
-    if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]},");
-    else snprintf(j, sizeof(s_ls_cache.json), "%s", k_none);
+    if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]},");
+    else n = snprintf(j, sizeof(s_ls_cache.json), "%s", k_none);
+    if (!ls_ok) n = snprintf(j, sizeof(s_ls_cache.json), "%s", k_none); /* no offer: the plain unavailable form */
+    /* Predicted cones per zone at the kiln's own view (dT 0): [state,bend] for guide/firing/guard, so the icon can show what the cones
+     * should look like before anyone has looked. Not for a hot start (the anchoring owns that) nor once a zone is observed. */
+    if (n > 0 && w->snap.cones_frozen && !st->witness_hot_start && wit_load_inputs(w)) {
+        n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "\"pred\":[");
+        bool firstp = true;
+        for (int z = 0; z < WIT_NZ && n > 0 && n < (int)sizeof(s_ls_cache.json) - 60; z++) {
+            if (!((st->witness_placed_mask >> z) & 1u) || !w->in.z[z].active) continue;
+            n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s{\"zone\":%d,\"cones\":[", firstp ? "" : ",", z);
+            for (int c = 0; c < WITNESS_SET_CONES; c++)
+                n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s[%d,%d]", c ? "," : "", (int)witness_state_from_f(w->in.z[z].f[c]),
+                              witness_bend_from_f(w->in.z[z].f[c]));
+            n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]}");
+            firstp = false;
+        }
+        if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "],");
+        else *strstr(j, "\"pred\":[") = '\0'; /* too long: drop the whole prediction, keep the learned-start part */
+    }
     s_ls_cache.valid = true;
     s_ls_cache.seq = st->witness_seq;
     s_ls_cache.seg = st->segment_index;

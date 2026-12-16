@@ -19,7 +19,7 @@ function extractFunction(source, name) {
   if (b === -1) { b = a; }
   return lines.slice(a, b + 1).join('\n');
 }
-const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessGroupHtml', 'witnessAriaLabel',
+const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessPredFor', 'witnessOwnTargetText', 'witnessGroupHtml', 'witnessAriaLabel',
   'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessFollowupLive', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
@@ -308,6 +308,29 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     assert(/^\+0\.5\s\u00b0F$/.test(d(DF, 0.3)) && /^\+11\s\u00b0F$/.test(d(DF, 6)), 'F: the under-1 rule applies in the selected unit; +6 C stays +11 F');
     assert(!/^\+0\s/.test(d(D, 0.04)) && !/^\+/.test(d(D, 0.04)) && !/^\+/.test(d(D, 0)) && /^0(\.0)?\s/.test(d(D, 0)), 'a delta that displays as zero carries no sign (never "+0")');
     assert(/^\+7\s\u00b0C$/.test(d(D, 7)), 'larger deltas keep whole numbers');
+  }
+  // ---- WP10 part 2: predicted cones on the icon, zone card own target ----
+  {
+    const P = makeEnv('c', 'viewer');
+    const pw = wit({ zones: [{ zone: 1, placed: true, observed: false, anchored: false }, { zone: 2, placed: true, observed: false, anchored: false }],
+      pred: [{ zone: 1, cones: [[3, 1000], [1, 500], [0, 0]] }, { zone: 2, cones: [[0, 0], [0, 0], [0, 0]] }] });
+    P.ctx.pw = pw;
+    const h = P.run('witnessIconHtml(pw)');
+    assert(/rotate\(165 /.test(h) && /rotate\(27 /.test(h) && !/wneutral/.test(h), 'the icon shows the predicted state and bend of each cone and is not neutral');
+    assert(P.run('witnessPredFor(pw, 3)') === null, 'a zone without a prediction has none');
+    P.ctx.bad = wit({ pred: [{ zone: 1, cones: [[9, 0], [0, 0], [0, 0]] }, { zone: 2, cones: 'x' }] });
+    assert(P.run('witnessPredFor(bad, 1)') === null && P.run('witnessPredFor(bad, 2)') === null, 'a malformed prediction is ignored');
+    P.ctx.po = wit({ pred: pw.pred });
+    P.run('witnessObs[1] = { states: [2, 2, 2] }');
+    assert(/rotate\(45 /.test(P.run('witnessGroupHtml(po, po.zones[0], false)')), 'an observation of the user wins over the prediction');
+    const U = makeEnv('c', 'viewer'), UF = makeEnv('f', 'viewer');
+    const zw = { zones: [{ zone: 1, own_setpoint_c: 1228, trim_applied_c: 6 }, { zone: 2, own_setpoint_c: 1222, trim_applied_c: 0 }, { zone: 0, own_setpoint_c: 1200, trim_applied_c: -0.4 }, { zone: 3, own_setpoint_c: null, trim_applied_c: null }] };
+    U.ctx.zw = zw; UF.ctx.zw = zw;
+    const t = (e, z) => e.run('witnessOwnTargetText(zw, ' + z + ')').replace(/\s/g, ' ');
+    assert(t(U, 1) === '1228 \u00b0C (+6 \u00b0C)', 'C: the zone card reads "1228 C (+6 C)"');
+    assert(t(UF, 1) === '2242 \u00b0F (+11 \u00b0F)', 'F: the same card in the selected unit');
+    assert(t(U, 2) === '' && t(U, 3) === '' && t(U, 9) === '', 'no trim, no number, or no such zone: nothing to show');
+    assert(t(U, 0) === '1200 \u00b0C (-0.4 \u00b0C)', 'a small trim keeps one decimal');
   }
   // ---- review fix 7: XSS in zone names; non-admin click path ----
   {

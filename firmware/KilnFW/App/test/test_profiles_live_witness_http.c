@@ -996,6 +996,38 @@ static void extra_for(const witness_rec_snap_t *s, char *out, size_t cap)
     free(st);
 }
 
+static void test_hot_start_anchoring(void)
+{
+    TEST_SECTION("WP10: a hot start is anchored through the real route: preview changes nothing, apply anchors once, the next look is an ordinary look");
+    char b[400];
+    reset_world(0);
+    witness_rec_reset(&g_rec, true, 7);
+    witness_rec_set_origin_peak(&g_rec, DWELL0, PEAK_C);
+    g_in.dwelling = false;
+    for (int z = 0; z < 3; z++) {
+        g_in.z[z].mean_c = 1000.0f;
+        build_hw(&g_hw[z], 0.0, 0);
+    }
+    do_setup("0,1,2");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.hot_start && !s.z[1].anchored, "a hot start leaves the set unanchored");
+    unsigned seq = cur_seq();
+    const int events0 = g_ev_count[EVENT_CODE_FIRING_WITNESS];
+    body_look(b, sizeof(b), "preview", "1:3,0,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200 && body_has("\"anchoring\":true") && body_has("\"status\":\"preview\""), "preview: answered as an anchoring preview");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.z[1].anchored && cur_seq() == seq && g_ev_count[EVENT_CODE_FIRING_WITNESS] == events0 && working_dwell() == -1, "preview: nothing anchored, no seq bump, no event, no edit");
+    body_look(b, sizeof(b), "apply", "1:3,0,0", seq, WITNESS_PLAN_HOLD, DWELL0, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200 && body_has("\"status\":\"anchored\""), "apply: the zone is anchored");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].anchored && !s.z[0].anchored && g_ev_count[EVENT_CODE_FIRING_WITNESS] == events0 + 1, "apply: only that zone is anchored and one event is logged");
+    TEST_CHECK(working_dwell() == -1 && nothing_pending(), "apply: anchoring is record only, the schedule is untouched");
+    body_look(b, sizeof(b), "preview", "1:3,0,0", cur_seq(), -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200 && body_has("\"anchoring\":false") && !body_has("\"status\":\"anchored\""), "once the set is anchored the next look is an ordinary look, not another anchoring");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == events0 + 1, "and that preview logs nothing");
+}
+
 static void test_learned_start_in_get_status(void)
 {
     TEST_SECTION("WP10 review: the learned-start offer is read from the status poll's witness object, which writes nothing");
@@ -1005,6 +1037,14 @@ static void test_learned_start_in_get_status(void)
     do_setup("0,1,2");
     witness_rec_snap_t s;
     profile_executor_witness_snapshot(&s);
+    {
+        char pr[600];
+        extra_for(&s, pr, sizeof(pr));
+        const char *p = strstr(pr, "\"pred\":[{\"zone\":0,\"cones\":[[");
+        TEST_CHECK(p != NULL && strstr(p, "{\"zone\":1,\"cones\":[[") != NULL && strstr(p, "{\"zone\":2,\"cones\":[[") != NULL && strstr(p, "],") != NULL,
+                   "each placed zone carries the predicted [state,bend] of its three cones");
+        TEST_CHECK(strstr(pr, "\"learned_start\"") != NULL && strstr(pr, "\"learned_start\"") < p, "the prediction follows the learned-start part and the object stays well formed");
+    }
     const unsigned seq0 = s.seq;
     const int events0 = g_ev_count[EVENT_CODE_FIRING_WITNESS];
     char out[400];
@@ -1444,6 +1484,7 @@ int main(void)
     test_learn_undo_reset();
     test_saved_false_on_apply();
     test_learned_start();
+    test_hot_start_anchoring();
     test_learned_start_in_get_status();
     test_prepare_forged();
     test_review_low_items();
