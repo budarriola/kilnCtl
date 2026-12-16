@@ -996,7 +996,7 @@ static void case_simc_l_sweep(void)
                 for (int z = 0; z < s_nz; z++) {
                     printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 4], pr.kp_ratio[z], pr.ti_ratio[z]);
                     const bool no_l = pr.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (pr.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(pr.res[z].kp); /* an L under 30 s is noise: gains withheld */
-                    TEST_CHECK(no_l || (pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.90), "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.90 of the oracle (or withheld as NO_L under 30 s)");
+                    TEST_CHECK(no_l || (pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.95), "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.95 of the oracle (0.05 margin over the 0.90 gate; or withheld as NO_L under 30 s)");
                 }
             }
         }
