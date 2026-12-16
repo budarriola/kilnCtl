@@ -1137,40 +1137,79 @@ static void test_wp7c_followup_differ_and_replace(void)
 }
 
 // Decision 70 (owner refinement 2026-12-16): the start-blocking suspect-thermocouple latch is lenient: gross excess (>= 30 C beyond the learned
-// offset) on >= 2 accepted looks; anything less is a non-blocking warning.
+// offset) on >= 2 accepted looks; anything less is a non-blocking warning. Two counted looks must be >= WITNESS_TC_FOLLOWUP_LOOK_MIN apart.
+static void tcx_later(tcx_t *x, unsigned minutes) { x->r.tc_now_s += minutes * 60u; }
+
+static witness_inference_t wi_implausible(double dt)
+{
+    witness_inference_t f = wi_bent(dt);
+    f.status = WITNESS_INF_IMPLAUSIBLE;
+    return f;
+}
+
 static void test_d70_gross_latch_thresholds(void)
 {
     TEST_CHECK(WITNESS_TC_BLOCK_EXCESS_C == 30.0 && WITNESS_TC_BLOCK_LOOKS == 2, "d70: the named thresholds are 30 C and 2 looks");
-    TEST_CHECK(witness_rec_gross_count(0, 29.9, 0, 0.0) == 0, "d70: 29.9 C does not count");
-    TEST_CHECK(witness_rec_gross_count(0, 30.0, 0, 0.0) == 1, "d70: 30 C counts");
-    TEST_CHECK(witness_rec_gross_count(1, 45.0, 3, 20.0) == 1, "d70: 45 C with a learned 20 C is 25 C unexplained: does not count");
-    TEST_CHECK(witness_rec_gross_count(1, 49.9, 3, 20.0) == 1, "d70: 49.9 - 20 = 29.9 does not count");
-    TEST_CHECK(witness_rec_gross_count(1, 50.0, 3, 20.0) == 2, "d70: 50 - 20 = 30 counts");
-    TEST_CHECK(witness_rec_gross_count(1, 35.0, 3, -20.0) == 2, "d70: a negative learned offset does not shrink the excess");
-    TEST_CHECK(witness_rec_gross_count(1, 35.0, 0, 20.0) == 2, "d70: a learned value with n 0 is not learned");
-    TEST_CHECK(witness_rec_gross_count(255, 99.0, 0, 0.0) == 255, "d70: the counter saturates");
+    TEST_CHECK(witness_rec_gross_count(0, 29.9, 0.0) == 0, "d70: 29.9 C does not count");
+    TEST_CHECK(witness_rec_gross_count(0, 30.0, 0.0) == 1, "d70: 30 C counts");
+    TEST_CHECK(witness_rec_gross_count(1, 45.0, 20.0) == 1, "d70: 45 C with a learned part of 20 C is 25 C unexplained: does not count");
+    TEST_CHECK(witness_rec_gross_count(1, 49.9, 20.0) == 1, "d70: 49.9 - 20 = 29.9 does not count");
+    TEST_CHECK(witness_rec_gross_count(1, 50.0, 20.0) == 2, "d70: 50 - 20 = 30 counts");
+    TEST_CHECK(witness_rec_gross_count(1, 35.0, -20.0) == 2, "d70: a negative learned part does not shrink the excess");
+    TEST_CHECK(witness_rec_gross_count(255, 99.0, 0.0) == 255, "d70: the counter saturates");
     // through the commit: zone 2 reads 30 C behind zones 0 and 1
     tcx_t x;
     tcx_init(&x, 0.0, 0.0, 30.0);
     tcx_eval(&x);
     TEST_CHECK(tcx_commit(&x) && x.r.gross_cnt[2] == 1u && x.r.gross_mask == 0u && x.r.warn_mask == 0x04u, "d70: ONE gross look warns but does not latch");
+    tcx_later(&x, 10);
     tcx_eval(&x);
-    TEST_CHECK(tcx_commit(&x) && x.r.gross_cnt[2] == 2u && x.r.gross_mask == 0x04u, "d70: the SECOND gross look latches the zone");
+    TEST_CHECK(tcx_commit(&x) && x.r.gross_cnt[2] == 2u && x.r.gross_mask == 0x04u, "d70: the SECOND gross look (10 min later) latches the zone");
     tcx_t y;
     tcx_init(&y, 0.0, 0.0, 29.0);
     tcx_eval(&y);
     TEST_CHECK(tcx_commit(&y), "d70 fixture: commit");
+    tcx_later(&y, 10);
     tcx_eval(&y);
     TEST_CHECK(tcx_commit(&y) && y.r.gross_cnt[2] == 0u && y.r.gross_mask == 0u && y.r.warn_mask == 0x04u, "d70: 29 C twice only warns, never latches");
-    // the learned offset explains part: 30 C raw with a learned 5 C is 25 C unexplained
+    // item 3: the SAME evidence twice (a repeated commit seconds / minutes apart) is ONE look
+    tcx_t s;
+    tcx_init(&s, 0.0, 0.0, 40.0);
+    tcx_eval(&s);
+    TEST_CHECK(tcx_commit(&s) && s.r.gross_cnt[2] == 1u, "d70 fixture: first gross look");
+    tcx_eval(&s);
+    TEST_CHECK(tcx_commit(&s) && s.r.gross_cnt[2] == 1u && s.r.gross_mask == 0u, "d70: an identical look committed again at once does not count twice");
+    tcx_later(&s, 9);
+    tcx_eval(&s);
+    TEST_CHECK(tcx_commit(&s) && s.r.gross_cnt[2] == 1u && s.r.gross_mask == 0u, "d70: 9 min later is still the same look");
+    tcx_later(&s, 1);
+    tcx_eval(&s);
+    TEST_CHECK(tcx_commit(&s) && s.r.gross_cnt[2] == 2u && s.r.gross_mask == 0x04u, "d70: 10 min after the first counted look the second counts");
+    // item 4: the learned part is the RUN-START L_z0 beyond the median of the learned zones (the frame the median-based excess uses)
     tcx_t w;
     tcx_init(&w, 0.0, 0.0, 30.0);
     for (int z = 0; z < 3; z++) w.n_z[z] = 3;
-    w.l_z[2] = 5.0;
+    (void)witness_rec_set_lz0(&w.r, 2, 5.0); // run start: zone 2 learned 5 C behind zones 0 and 1 (median 0)
+    TEST_CHECK(fabs(witness_rec_learned_part(&w.r, 2, w.n_z) - 5.0) < 1e-9 && witness_rec_learned_part(&w.r, 0, w.n_z) == 0.0,
+               "d70: learned part = max(0, L_z0 - median)");
+    w.n_z[2] = 0;
+    TEST_CHECK(witness_rec_learned_part(&w.r, 2, w.n_z) == 0.0, "d70: a zone without learned data has no learned part");
+    w.n_z[2] = 3;
     tcx_eval(&w);
     TEST_CHECK(tcx_commit(&w), "d70 fixture: commit");
+    tcx_later(&w, 10);
     tcx_eval(&w);
-    TEST_CHECK(tcx_commit(&w) && w.r.gross_mask == 0u && w.r.warn_mask == 0x04u, "d70: 30 C raw with a learned 5 C is below the gross threshold: warning only");
+    TEST_CHECK(tcx_commit(&w) && w.r.gross_mask == 0u && w.r.warn_mask == 0x04u, "d70: 30 C raw with a learned part of 5 C is below the gross threshold: warning only");
+    // a learn_big step (L_z moving at look 1) does not hide the later gross look: only lz0 and the CURRENT n matter, never the l_z the look passes
+    tcx_t lb;
+    tcx_init(&lb, 0.0, 0.0, 30.0);
+    for (int z = 0; z < 3; z++) lb.n_z[z] = 3;
+    lb.l_z[2] = 25.0; // after a big learn step the live L_z is 25 C, lz0 stays 0
+    tcx_eval(&lb);
+    TEST_CHECK(tcx_commit(&lb) && lb.r.gross_cnt[2] == 1u, "d70: a learn_big at look 1 does not stop the look counting");
+    tcx_later(&lb, 10);
+    tcx_eval(&lb);
+    TEST_CHECK(tcx_commit(&lb) && lb.r.gross_mask == 0x04u, "d70: and the second look still latches");
     // AHEAD (reads low) never counts; a replacement restarts the count
     tcx_t a;
     tcx_init(&a, 0.0, 0.0, -40.0);
@@ -1181,6 +1220,7 @@ static void test_d70_gross_latch_thresholds(void)
     tcx_eval(&r);
     TEST_CHECK(tcx_commit(&r) && r.r.gross_cnt[2] == 1u, "d70 fixture: first gross look");
     r.f[2].replaced_prev = true;
+    tcx_later(&r, 10);
     tcx_eval(&r);
     TEST_CHECK(tcx_commit(&r) && r.r.gross_cnt[2] == 1u && r.r.gross_mask == 0u, "d70: a replacing look restarts the count: still one look");
     // zones_differ names nobody: nothing counts
@@ -1189,6 +1229,64 @@ static void test_d70_gross_latch_thresholds(void)
     d.p[2] = NULL;
     tcx_eval(&d);
     TEST_CHECK(tcx_commit(&d) && d.r.gross_cnt[1] == 0u && d.r.warn_mask == 0u, "d70: a zones_differ look counts nothing");
+    // a new bit marks the record for the store hand-off (item 5)
+    tcx_t n;
+    tcx_init(&n, 0.0, 0.0, 40.0);
+    tcx_eval(&n);
+    TEST_CHECK(tcx_commit(&n) && n.r.suspect_dirty, "d70: a new warn bit marks the record for the suspect store hand-off");
+    n.r.suspect_dirty = false;
+    tcx_later(&n, 1);
+    tcx_eval(&n);
+    TEST_CHECK(tcx_commit(&n) && !n.r.suspect_dirty, "d70: nothing new, nothing to hand off");
+    tcx_later(&n, 10);
+    tcx_eval(&n);
+    TEST_CHECK(tcx_commit(&n) && n.r.suspect_dirty && n.r.gross_mask == 0x04u, "d70: the latch bit marks it again");
+}
+
+// Item 2: a REFUSED (IMPLAUSIBLE, |dT| over the hard limit) high-side look is the grossest fault and counts as a gross look, through the same
+// 2-distinct-looks rule; the apply itself stays refused (this function commits nothing and bumps nothing).
+static void test_d70_implausible_counts_as_gross(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 0.0);
+    x.f[2] = wi_implausible((double)WITNESS_DT_HARD_C + 20.0); // zone 2 reads far high: refused
+    const uint32_t seq0 = x.r.seq;
+    TEST_CHECK(witness_rec_note_implausible(&x.r, x.p, x.n_z, x.l_z) && x.r.gross_cnt[2] == 1u && x.r.warn_mask == 0x04u && x.r.gross_mask == 0u,
+               "d70: ONE refused high-side look counts once and warns");
+    TEST_CHECK(x.r.seq == seq0 && x.r.odd_mask == 0u, "d70: nothing committed, the trims see no latch");
+    TEST_CHECK(!witness_rec_note_implausible(&x.r, x.p, x.n_z, x.l_z) && x.r.gross_cnt[2] == 1u, "d70: the same refusal again at once is the same look");
+    tcx_later(&x, 10);
+    TEST_CHECK(witness_rec_note_implausible(&x.r, x.p, x.n_z, x.l_z) && x.r.gross_mask == 0x04u, "d70: a second one 10 min later latches the zone");
+    // an accepted gross look and a refused one are two distinct looks
+    tcx_t m;
+    tcx_init(&m, 0.0, 0.0, 40.0);
+    tcx_eval(&m);
+    TEST_CHECK(tcx_commit(&m) && m.r.gross_cnt[2] == 1u, "d70 fixture: an accepted gross look");
+    tcx_later(&m, 10);
+    m.f[2] = wi_implausible((double)WITNESS_DT_HARD_C + 5.0);
+    TEST_CHECK(witness_rec_note_implausible(&m.r, m.p, m.n_z, m.l_z) && m.r.gross_mask == 0x04u, "d70: accepted + refused high-side looks latch together");
+    // the LOW side (reads low) never counts
+    tcx_t lo;
+    tcx_init(&lo, 0.0, 0.0, 0.0);
+    lo.f[2] = wi_implausible(-(double)WITNESS_DT_HARD_C - 20.0);
+    TEST_CHECK(!witness_rec_note_implausible(&lo.r, lo.p, lo.n_z, lo.l_z) && lo.r.gross_cnt[2] == 0u && lo.r.warn_mask == 0u, "d70: an implausible look on the low side counts nothing");
+    // two refused zones in one look: the neighbours are not OK, nobody is blamed
+    tcx_t two;
+    tcx_init(&two, 0.0, 0.0, 0.0);
+    two.f[1] = wi_implausible((double)WITNESS_DT_HARD_C + 20.0);
+    two.f[2] = wi_implausible((double)WITNESS_DT_HARD_C + 20.0);
+    TEST_CHECK(!witness_rec_note_implausible(&two.r, two.p, two.n_z, two.l_z) && two.r.gross_mask == 0u && two.r.warn_mask == 0u, "d70: two refused zones in one look count nothing");
+    // a neighbour with another refusal status (not OK, not implausible) blocks the count too
+    tcx_t nb;
+    tcx_init(&nb, 0.0, 0.0, 0.0);
+    nb.f[2] = wi_implausible((double)WITNESS_DT_HARD_C + 20.0);
+    nb.f[1].status = WITNESS_INF_CONTRADICTION;
+    TEST_CHECK(!witness_rec_note_implausible(&nb.r, nb.p, nb.n_z, nb.l_z) && nb.r.warn_mask == 0u, "d70: a contradictory neighbour means the look is not trusted");
+    // a refused dT just under the hard limit is an ordinary (accepted-path) look, not an implausible one
+    tcx_t ok;
+    tcx_init(&ok, 0.0, 0.0, 0.0);
+    ok.f[2] = wi_implausible((double)WITNESS_DT_HARD_C);
+    TEST_CHECK(!witness_rec_note_implausible(&ok.r, ok.p, ok.n_z, ok.l_z) && ok.r.gross_cnt[2] == 0u, "d70: dT exactly at the hard limit is not over it");
 }
 
 // MED-1: the commit trusts nothing the caller computed: a fresh token, the record recomputes the rest
@@ -1364,4 +1462,5 @@ void run_test_witness_record(void)
     test_wp7c_followup_look();
     test_wp7c_followup_differ_and_replace();
     test_d70_gross_latch_thresholds();
+    test_d70_implausible_counts_as_gross();
 }

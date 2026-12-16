@@ -200,15 +200,30 @@ static size_t           s_test_thermo_reading_count = 0;
  * clean -- see test_baseline_read_runs_outside_the_lock() below. */
 /* Decision 70 fakes: the real tc_suspect_store.c (cfg_fs, zones stamps) is tested in test_tc_suspect_store.c; here only the executor's
  * three touch points are observed (start refusal, run-end note, flush on the flash worker). */
-static bool s_test_tc_suspect_block = false;
+static uint8_t s_test_tc_block_mask = 0;   /* zones the fake store reports BLOCK */
+static uint8_t s_test_tc_pending_mask = 0; /* zones the fake store reports as run-end pending (the TOCTOU re-check under the lock) */
+static uint8_t s_test_tc_consider_seen = 0xFF;
 static int s_test_tc_note_calls = 0;
 static uint8_t s_test_tc_noted_block = 0, s_test_tc_noted_warn = 0;
 static int s_test_tc_flush_calls = 0;
-bool tc_suspect_start_refusal(char *msg, size_t cap)
+static bool test_tc_mask_refusal(uint8_t mask, char *msg, size_t cap)
 {
-    if (!s_test_tc_suspect_block) return false;
-    snprintf(msg, cap, "zone 2 thermocouple read far high on the last firing's cones: check or replace it");
-    return true;
+    for (unsigned z = 0; z < 3; z++) {
+        if (mask & (1u << z)) {
+            snprintf(msg, cap, "zone %u thermocouple read far high on the last firing's cones: check or replace it", z + 1u);
+            return true;
+        }
+    }
+    return false;
+}
+bool tc_suspect_start_refusal(uint8_t consider_mask, char *msg, size_t cap)
+{
+    s_test_tc_consider_seen = consider_mask;
+    return test_tc_mask_refusal((uint8_t)(s_test_tc_block_mask & consider_mask), msg, cap);
+}
+bool tc_suspect_pending_block(uint8_t consider_mask, char *msg, size_t cap)
+{
+    return test_tc_mask_refusal((uint8_t)(s_test_tc_pending_mask & consider_mask), msg, cap);
 }
 void tc_suspect_note_run_end(uint8_t block_mask, uint8_t warn_mask)
 {
@@ -2228,6 +2243,7 @@ static void test_get_status_reports_well_formed_idle_before_start(void)
 static void reset_relay_claim_test_state(void)
 {
     memset(&s_exec, 0, sizeof(s_exec));
+    memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask)); /* decision 70: a leftover thermocouple mask would make the no-bus start fail closed */
     g_relay_claim_calls = 0;
     g_last_claim_mask = 0;
     g_last_claim_owner = RELAY_OWNER_NONE;
@@ -4980,7 +4996,8 @@ static void test_d70_start_refused_with_faulted_thermocouple(void)
         char err[160] = {0};
         bool ok = profile_executor_run(0, err, sizeof(err));
         TEST_CHECK(!ok, k[i].name);
-        TEST_CHECK(strstr(err, "zone 1 thermocouple is faulted") != NULL && strstr(err, "/settings/zones") != NULL,
+        TEST_CHECK(strstr(err, "zone 1 thermocouple is faulted") != NULL && strstr(err, "/settings/zones") != NULL &&
+                   profile_executor_start_refusal_item() != NULL && strcmp(profile_executor_start_refusal_item(), "tc_fault") == 0,
                    "the refusal names the zone and points at the zones page");
         TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "a refused start leaves the executor idle");
     }
@@ -4999,20 +5016,49 @@ static void test_d70_start_refused_with_faulted_thermocouple(void)
 
 static void test_d70_suspect_latch_blocks_start_and_run_end_notes(void)
 {
-    TEST_SECTION("decision 70 -- a latched suspect zone blocks the start (names the zone); the run end notes the masks, flush on the flash worker");
+    TEST_SECTION("decision 70 -- a latched suspect zone blocks the start (names the zone, 409 item); disabled / foreign zones never block; the run end notes the masks");
     profile_t p;
     memset(&p, 0, sizeof(p));
     p.zone_mask = 0x01;
     p.segment_count = 2;
     p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
     p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+    g_stub_thermo_count = 3;
     warm_start_test_setup(&p, 50.0f);
-    s_test_tc_suspect_block = true;
+    s_test_tc_block_mask = 0x01;
     char err[160] = {0};
     TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "the latch refuses the start");
-    TEST_CHECK(strstr(err, "zone 2 thermocouple") != NULL, "the reason names the zone");
+    TEST_CHECK(strstr(err, "zone 1 thermocouple") != NULL, "the reason names the zone");
+    TEST_CHECK(profile_executor_start_refusal_item() != NULL && strcmp(profile_executor_start_refusal_item(), "tc_suspect") == 0,
+               "the refusal item is tc_suspect (the HTTP start answers 409)");
     TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "nothing started");
-    s_test_tc_suspect_block = false;
+    // item 1: the latch only counts for zones the profile uses AND that are enabled with a thermocouple
+    warm_start_test_setup(&p, 50.0f);
+    s_test_tc_block_mask = 0x02; // zone 2 latched, the profile fires zone 1 only
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a latch on a zone the profile does not fire does not block");
+    TEST_CHECK(profile_executor_start_refusal_item() == NULL, "no refusal item on a start");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    s_test_tc_block_mask = 0x01;
+    g_stub_thermo_mask[0] = 0x00; // the zone's thermocouple is disabled: nothing to repair or check
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a latched zone whose thermocouple is disabled does not block (it could not be cleared)");
+    TEST_CHECK(s_test_tc_consider_seen == 0x00, "the store is asked about no zone then");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_thermo_count = 0; // the zone is disabled by lowering thermo_count
+    s_test_tc_block_mask = 0x01;
+    (void)profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(s_test_tc_consider_seen == 0x00 && strstr(err, "thermocouple read far high") == NULL, "a zone beyond thermo_count is not offered to the latch");
+    profile_executor_halt();
+    g_stub_thermo_count = 3;
+    // item 9: the pending (just-noted) mask is re-checked under the lock
+    warm_start_test_setup(&p, 50.0f);
+    s_test_tc_block_mask = 0;
+    s_test_tc_pending_mask = 0x01;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "a block noted between the unlocked check and the lock refuses the start");
+    TEST_CHECK(strstr(err, "zone 1 thermocouple") != NULL && strcmp(profile_executor_start_refusal_item(), "tc_suspect") == 0, "the re-check names the zone and item");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "nothing started, and the lock was released (the next start works)");
+    s_test_tc_pending_mask = 0;
     warm_start_test_setup(&p, 50.0f);
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "cleared latch: the start passes");
     s_test_tc_note_calls = 0;
@@ -5023,6 +5069,36 @@ static void test_d70_suspect_latch_blocks_start_and_run_end_notes(void)
     TEST_CHECK(s_test_tc_note_calls == 1 && s_test_tc_noted_block == 0x04 && s_test_tc_noted_warn == 0x01,
                "the run end notes the blocking zones and the warn-only zones (once)");
     TEST_CHECK(s_test_tc_flush_calls >= 1, "the latch is persisted by the flush the firing-stats persist job runs on the flash worker");
+    s_test_tc_block_mask = 0;
+    g_stub_thermo_count = 0;
+}
+
+// Item 8: a thermo bus that is not initialized gives no reading at all, so a zone with a MAX31856 thermocouple cannot be checked: the start fails closed.
+static void test_d70_uninitialized_bus_fails_closed(void)
+{
+    TEST_SECTION("decision 70 -- an uninitialized thermo bus refuses the start naming the first zone with a thermocouple (fail closed)");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.thermo_bus = NULL;
+    char err[160] = {0};
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "no bus: the start is refused");
+    TEST_CHECK(strstr(err, "zone 1 thermocouple is faulted") != NULL, "the refusal names the zone");
+    TEST_CHECK(profile_executor_start_refusal_item() != NULL && strcmp(profile_executor_start_refusal_item(), "tc_fault") == 0, "item tc_fault (409)");
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.thermo_bus = NULL;
+    g_stub_thermo_mask[0] = 0x08; // the Pico J7 channel only: not on the bus, so the missing bus does not refuse it
+    TEST_CHECK(strstr((profile_executor_run(0, err, sizeof(err)), err), "thermocouple is faulted") == NULL, "a J7-only zone is not refused for the missing bus");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    s_exec.thermo_bus = NULL;
+    g_stub_thermo_mask[0] = 0x00;
+    TEST_CHECK(strstr((profile_executor_run(0, err, sizeof(err)), err), "thermocouple is faulted") == NULL, "a zone with no thermocouple is not refused for the missing bus");
+    profile_executor_halt();
 }
 
 // 2026-09-24 regression guard (review advisory): profile_executor_run() used
@@ -16003,6 +16079,7 @@ void run_test_profile_executor_prestart(void)
     test_baseline_read_runs_outside_the_lock();
     test_d70_start_refused_with_faulted_thermocouple();
     test_d70_suspect_latch_blocks_start_and_run_end_notes();
+    test_d70_uninitialized_bus_fails_closed();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();

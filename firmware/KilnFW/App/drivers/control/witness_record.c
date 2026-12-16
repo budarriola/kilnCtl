@@ -427,12 +427,70 @@ static void tc_eval_learned(const int n_z[WITNESS_REC_ZONES], const double l_z[W
     witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, o);
 }
 
-int witness_rec_gross_count(int count, double behind_c, int n_z, double l_z)
+int witness_rec_gross_count(int count, double behind_c, double learned_part)
 {
-    double ex = behind_c;
-    if (n_z > 0 && l_z > 0.0) ex -= l_z; // only the part the learned offset does not explain counts
+    const double ex = behind_c - (learned_part > 0.0 ? learned_part : 0.0); // only the part the learned offset does not explain counts
     if (ex >= WITNESS_TC_BLOCK_EXCESS_C && count < 255) count++;
     return count;
+}
+
+double witness_rec_learned_part(const witness_record_t *r, int z, const int n_z[WITNESS_REC_ZONES])
+{
+    if (!zone_ok(z) || n_z == NULL || n_z[z] <= 0 || !r->z[z].lz0_set) return 0.0;
+    double v[WITNESS_REC_ZONES];
+    int n = 0;
+    for (int i = 0; i < WITNESS_REC_ZONES; i++)
+        if (n_z[i] > 0 && r->z[i].lz0_set) v[n++] = r->z[i].lz0;
+    const double med = witness_tc_median(v, n); // the same median witness_tc's learned reasons use
+    if (!isfinite(med)) return 0.0;
+    const double part = r->z[z].lz0 - med;
+    return part > 0.0 ? part : 0.0;
+}
+
+bool witness_rec_gross_note(witness_record_t *r, int z, double behind_c, const int n_z[WITNESS_REC_ZONES])
+{
+    if (!zone_ok(z)) return false;
+    const uint8_t w0 = r->warn_mask, g0 = r->gross_mask;
+    r->warn_mask = (uint8_t)(r->warn_mask | (1u << z));
+    const double part = witness_rec_learned_part(r, z, n_z);
+    const bool seen = (r->gross_seen & (1u << z)) != 0u;
+    const bool spaced = !seen || r->tc_now_s >= r->gross_last_s[z] + (uint32_t)WITNESS_TC_FOLLOWUP_LOOK_MIN * 60u;
+    if (spaced && witness_rec_gross_count(0, behind_c, part) > 0) {
+        r->gross_cnt[z] = (uint8_t)witness_rec_gross_count(r->gross_cnt[z], behind_c, part);
+        r->gross_last_s[z] = r->tc_now_s;
+        r->gross_seen = (uint8_t)(r->gross_seen | (1u << z));
+        if (r->gross_cnt[z] >= WITNESS_TC_BLOCK_LOOKS) r->gross_mask = (uint8_t)(r->gross_mask | (1u << z));
+    }
+    const bool changed = r->warn_mask != w0 || r->gross_mask != g0;
+    if (changed) r->suspect_dirty = true;
+    return changed;
+}
+
+bool witness_rec_note_implausible(witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                                  const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES])
+{
+    (void)l_z;
+    witness_tc_zone_in_t tq[WITNESS_REC_ZONES];
+    tc_mark(r, inf, true, tq);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) // neighbours must be OK: another refused (implausible) zone makes the look untrustworthy
+        if (inf[z] != NULL && r->z[z].placed && inf[z]->status != WITNESS_INF_OK && inf[z]->status != WITNESS_INF_IMPLAUSIBLE) return false;
+    witness_tc_out_t o;
+    witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, &o);
+    if (o.zones_differ) return false;
+    const unsigned behind = witness_tc_behind_mask(&o);
+    bool changed = false;
+    int implausible = 0;
+    for (int z = 0; z < WITNESS_REC_ZONES; z++)
+        if (inf[z] != NULL && r->z[z].placed && inf[z]->status == WITNESS_INF_IMPLAUSIBLE) implausible++;
+    if (implausible != 1) return false; // exactly one refused zone, the rest OK
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        const witness_inference_t *f = inf[z];
+        if (f == NULL || !r->z[z].placed || f->status != WITNESS_INF_IMPLAUSIBLE) continue;
+        if ((behind & (1u << z)) == 0u || witness_tc_ahead(&o, z)) continue;
+        if (tq[z].dt <= (double)WITNESS_DT_HARD_C) continue; // high side only
+        if (witness_rec_gross_note(r, z, o.excess_behind_c[z], n_z)) changed = true;
+    }
+    return changed;
 }
 
 bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
@@ -453,13 +511,11 @@ bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_in
             r->fu_mask = (uint8_t)(r->fu_mask & ~(1u << z));
             r->gross_cnt[z] = 0u;
             r->gross_mask = (uint8_t)(r->gross_mask & ~(1u << z));
+            r->gross_seen = (uint8_t)(r->gross_seen & ~(1u << z));
         }
         if ((behind & (1u << z)) != 0u) {
             r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
-            r->warn_mask = (uint8_t)(r->warn_mask | (1u << z));
-            r->gross_cnt[z] = (uint8_t)witness_rec_gross_count(r->gross_cnt[z], cur.behind_c[z], (n_z != NULL) ? n_z[z] : 0,
-                                                                (l_z != NULL) ? l_z[z] : 0.0);
-            if (r->gross_cnt[z] >= WITNESS_TC_BLOCK_LOOKS) r->gross_mask = (uint8_t)(r->gross_mask | (1u << z));
+            (void)witness_rec_gross_note(r, z, cur.behind_c[z], n_z);
         }
     }
     // decision 69: a BEHIND / lower-bound flag (the under-fire side the trims act on) of a zone that no earlier look of the firing carried asks for a follow-up

@@ -24,8 +24,10 @@ static uint32_t s_gen;
 static bool s_file_bad;
 static tc_suspect_zone_t s_zone[TC_SUSPECT_MAX_ZONES];
 static uint32_t s_cur_meaning[TC_SUSPECT_MAX_ZONES];
-static uint8_t s_pend_block, s_pend_warn; /* executor-noted, not yet stamped/persisted */
+static uint8_t s_pend_block, s_pend_warn; /* executor-noted, not yet persisted */
+static uint32_t s_pend_meaning[TC_SUSPECT_MAX_ZONES]; /* the stamp each pending mark was noted under (0 = not known then) */
 static uint32_t s_rev;
+static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their latch is cleared */
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
 static bool s_lock_ready;
@@ -72,7 +74,7 @@ bool tc_suspect_blob_validate(const void *bytes, size_t len)
 
 static esp_err_t persist_locked(void)
 {
-    if (!s_started || cfg_save_lock_reset_refused() || s_file_bad) return ESP_ERR_INVALID_STATE;
+    if (!s_started || cfg_save_lock_reset_refused()) return ESP_ERR_INVALID_STATE;
     tc_suspect_blob_t blob;
     memset(&blob, 0, sizeof(blob));
     blob.version = TC_SUSPECT_VERSION;
@@ -86,6 +88,7 @@ static esp_err_t persist_locked(void)
     esp_err_t err = pref_cfg_fs_commit(TC_SUSPECT_FILE_PATH, &blob, sizeof(blob), new_rev, "tc suspect");
     if (err == ESP_OK) {
         s_rev = new_rev;
+        s_file_bad = false;
         portENTER_CRITICAL(&s_mux);
         if (s_gen == gen) s_dirty = false;
         portEXIT_CRITICAL(&s_mux);
@@ -112,10 +115,14 @@ static esp_err_t load_locked(void)
     }
     if (ferr != ESP_ERR_NOT_FOUND &&
         (ferr != ESP_OK || flen != 4 + sizeof(blob) || !tc_suspect_blob_validate(fbuf + 4, sizeof(blob)))) {
-        ESP_LOGE(TAG, "suspect file %s exists but is unusable (%s, %u bytes) -- no latch this boot", TC_SUSPECT_FILE_PATH,
+        /* A bad file carries no usable latch: it is treated as empty and overwritten by the next write (a stuck, unreadable file must
+         * not be able to disable the latch for good). */
+        ESP_LOGE(TAG, "suspect file %s exists but is unusable (%s, %u bytes) -- treated as empty, will be overwritten", TC_SUSPECT_FILE_PATH,
                  esp_err_to_name(ferr), (unsigned)flen);
-        err = ESP_ERR_INVALID_RESPONSE;
         s_file_bad = true;
+        portENTER_CRITICAL(&s_mux);
+        mark_dirty_locked(); /* the next flush rewrites it */
+        portEXIT_CRITICAL(&s_mux);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));
@@ -135,7 +142,8 @@ static void reconcile_ram(size_t count)
     uint32_t cleared = 0;
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
-        if (s_cur_meaning[z] != 0u && s_zone[z].state != TC_SUSPECT_NONE && s_zone[z].meaning != s_cur_meaning[z]) {
+        if (s_zone[z].state != TC_SUSPECT_NONE &&
+            ((s_cur_meaning[z] != 0u && s_zone[z].meaning != s_cur_meaning[z]) || (s_gone_mask & (1u << z)))) {
             memset(&s_zone[z], 0, sizeof(s_zone[z]));
             cleared |= 1u << z;
             mark_dirty_locked();
@@ -144,7 +152,7 @@ static void reconcile_ram(size_t count)
     portEXIT_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++)
         if (cleared & (1u << z))
-            ESP_LOGW(TAG, "z%u: suspect-thermocouple latch cleared (thermocouple, type, calibration or lag changed)", (unsigned)(z + 1));
+            ESP_LOGW(TAG, "z%u: suspect-thermocouple latch cleared (thermocouple, type, calibration or lag changed, or zone disabled)", (unsigned)(z + 1));
 }
 
 /* Applies the pending run-end marks with the live stamps. Caller holds s_save and has s_started. A zone whose stamp is
@@ -159,8 +167,24 @@ static void apply_pending_locked(void)
     for (uint8_t z = 0; z < TC_SUSPECT_MAX_ZONES; z++) {
         const uint8_t bit = (uint8_t)(1u << z);
         if (!((pb | pw) & bit)) continue;
+        if (s_gone_mask & bit) { /* disabled zone: nothing to mark */
+            portENTER_CRITICAL(&s_mux);
+            s_pend_block = (uint8_t)(s_pend_block & ~bit);
+            s_pend_warn = (uint8_t)(s_pend_warn & ~bit);
+            s_pend_meaning[z] = 0u;
+            portEXIT_CRITICAL(&s_mux);
+            continue;
+        }
         uint32_t live;
         if (!live_meaning(z, &live)) continue;
+        if (s_pend_meaning[z] != 0u && s_pend_meaning[z] != live) { /* the thermocouple changed since the mark: it is about the old one */
+            portENTER_CRITICAL(&s_mux);
+            s_pend_block = (uint8_t)(s_pend_block & ~bit);
+            s_pend_warn = (uint8_t)(s_pend_warn & ~bit);
+            s_pend_meaning[z] = 0u;
+            portEXIT_CRITICAL(&s_mux);
+            continue;
+        }
         const uint8_t want = (pb & bit) ? TC_SUSPECT_BLOCK : TC_SUSPECT_WARN;
         portENTER_CRITICAL(&s_mux);
         if (s_zone[z].state < want || s_zone[z].meaning != live) {
@@ -170,6 +194,7 @@ static void apply_pending_locked(void)
         }
         s_pend_block = (uint8_t)(s_pend_block & ~bit);
         s_pend_warn = (uint8_t)(s_pend_warn & ~bit);
+        s_pend_meaning[z] = 0u;
         portEXIT_CRITICAL(&s_mux);
     }
 }
@@ -206,8 +231,11 @@ void tc_suspect_note_run_end(uint8_t block_mask, uint8_t warn_mask)
 {
     lock_init_once();
     portENTER_CRITICAL(&s_mux);
-    s_pend_block = (uint8_t)(s_pend_block | (block_mask & ((1u << TC_SUSPECT_MAX_ZONES) - 1u)));
-    s_pend_warn = (uint8_t)(s_pend_warn | (warn_mask & ((1u << TC_SUSPECT_MAX_ZONES) - 1u)));
+    const uint8_t all = (uint8_t)((1u << TC_SUSPECT_MAX_ZONES) - 1u);
+    for (uint8_t z = 0; z < TC_SUSPECT_MAX_ZONES; z++) /* stamp: the thermocouple the cones were read against (0 = not known yet) */
+        if (((block_mask | warn_mask) & all) & (1u << z)) s_pend_meaning[z] = s_cur_meaning[z];
+    s_pend_block = (uint8_t)(s_pend_block | (block_mask & all));
+    s_pend_warn = (uint8_t)(s_pend_warn | (warn_mask & all));
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -244,6 +272,7 @@ esp_err_t tc_suspect_clear(uint8_t zone)
     portENTER_CRITICAL(&s_mux);
     s_pend_block = (uint8_t)(s_pend_block & ~(1u << zone));
     s_pend_warn = (uint8_t)(s_pend_warn & ~(1u << zone));
+    s_pend_meaning[zone] = 0u;
     if (s_zone[zone].state != TC_SUSPECT_NONE) {
         memset(&s_zone[zone], 0, sizeof(s_zone[zone]));
         mark_dirty_locked();
@@ -255,23 +284,52 @@ esp_err_t tc_suspect_clear(uint8_t zone)
     return err;
 }
 
-esp_err_t tc_suspect_zones_changed(const uint32_t *meaning, size_t count)
+esp_err_t tc_suspect_zones_changed(const uint32_t *meaning, size_t count, uint8_t gone_mask)
 {
     if (meaning == NULL) return ESP_ERR_INVALID_ARG;
     if (count > TC_SUSPECT_MAX_ZONES) count = TC_SUSPECT_MAX_ZONES;
     lock_init_once();
     bool started;
     portENTER_CRITICAL(&s_mux);
-    for (size_t z = 0; z < count; z++) s_cur_meaning[z] = meaning[z];
+    for (size_t z = 0; z < count; z++) {
+        s_cur_meaning[z] = meaning[z];
+        const uint8_t bit = (uint8_t)(1u << z);
+        /* a changed stamp voids a pending mark noted under the old one; a disabled zone loses every mark */
+        if ((s_pend_meaning[z] != 0u && meaning[z] != 0u && s_pend_meaning[z] != meaning[z]) || (gone_mask & bit)) {
+            s_pend_block = (uint8_t)(s_pend_block & ~bit);
+            s_pend_warn = (uint8_t)(s_pend_warn & ~bit);
+            s_pend_meaning[z] = 0u;
+        }
+    }
+    s_gone_mask = gone_mask; /* reconcile_ram clears a disabled zone's latch (now, or once the file is read) */
     started = s_started;
     portEXIT_CRITICAL(&s_mux);
     if (started) reconcile_ram(count);
     return ESP_OK;
 }
 
-bool tc_suspect_start_refusal(char *msg, size_t cap)
+bool tc_suspect_pending_block(uint8_t consider_mask, char *msg, size_t cap)
+{
+    lock_init_once();
+    uint8_t pb;
+    portENTER_CRITICAL(&s_mux);
+    pb = (uint8_t)(s_pend_block & consider_mask);
+    portEXIT_CRITICAL(&s_mux);
+    for (uint8_t z = 0; z < TC_SUSPECT_MAX_ZONES; z++) {
+        if (pb & (1u << z)) {
+            if (msg != NULL && cap > 0)
+                snprintf(msg, cap, "zone %u thermocouple read far high on the last firing's cones: check or replace it, then mark it checked "
+                                   "on the zones page (/settings/zones), or disable it", (unsigned)(z + 1));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool tc_suspect_start_refusal(uint8_t consider_mask, char *msg, size_t cap)
 {
     for (uint8_t z = 0; z < TC_SUSPECT_MAX_ZONES; z++) {
+        if (!(consider_mask & (1u << z))) continue;
         if (tc_suspect_get(z) == TC_SUSPECT_BLOCK) {
             if (msg != NULL && cap > 0)
                 snprintf(msg, cap,
@@ -309,7 +367,7 @@ bool tc_suspect_can_persist(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     (void)load_locked();
-    bool ok = s_started && !s_file_bad && cfg_fs_is_available() && !cfg_save_lock_reset_refused();
+    bool ok = s_started && cfg_fs_is_available() && !cfg_save_lock_reset_refused();
     cfg_save_lock_give(&s_save);
     return ok;
 }
@@ -322,7 +380,10 @@ esp_err_t tc_suspect_erase_for_reset(void)
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_pend_block = s_pend_warn = 0;
+    memset(s_pend_meaning, 0, sizeof(s_pend_meaning));
     s_dirty = false;
+    s_file_bad = false;
+    s_started = false; /* the next flush / clear / start re-reads the (now absent) file */
     portEXIT_CRITICAL(&s_mux);
     cfg_save_lock_give(&s_save);
     return err;
@@ -378,6 +439,7 @@ esp_err_t tc_suspect_import(const uint8_t state[TC_SUSPECT_MAX_ZONES], const uin
         }
     }
     s_pend_block = s_pend_warn = 0;
+    memset(s_pend_meaning, 0, sizeof(s_pend_meaning));
     dirty = s_dirty;
     portEXIT_CRITICAL(&s_mux);
     if (dirty) err = persist_locked();
@@ -396,6 +458,8 @@ void tc_suspect_reset_for_test(void)
     s_file_bad = false;
     s_rev = 0;
     s_pend_block = s_pend_warn = 0;
+    s_gone_mask = 0;
+    memset(s_pend_meaning, 0, sizeof(s_pend_meaning));
     memset(s_zone, 0, sizeof(s_zone));
     memset(s_cur_meaning, 0, sizeof(s_cur_meaning));
 }

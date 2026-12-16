@@ -186,6 +186,18 @@ bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone
 {
     return run_ok() && !g_fail_commit && witness_rec_commit_look(&g_rec, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
 }
+/* decision 70 stubs: the executor wrappers (profile_executor_status.c) over the real record functions; the store hand-off is only counted */
+static int g_suspect_persist_calls;
+bool profile_executor_witness_note_implausible(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                               const double l_z[WITNESS_REC_ZONES])
+{
+    return run_ok() && witness_rec_note_implausible(&g_rec, inf, n_z, l_z);
+}
+void profile_executor_witness_suspect_persist(void)
+{
+    if (g_rec.suspect_dirty) g_suspect_persist_calls++;
+    g_rec.suspect_dirty = false;
+}
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)
 {
     if (latest) memset(latest, 0, sizeof(*latest));
@@ -1311,6 +1323,12 @@ static void test_source_pins(void)
                    "the diff check takes the solve's own tz[] (step_c, ahead)");
         TEST_CHECK(strstr(src, "profile_executor_witness_commit_look(") != NULL && strstr(src, "profile_executor_witness_tc_commit(") == NULL,
                    "one atomic commit_look, never a separate tc commit");
+        const char *cl = strstr(src, "profile_executor_witness_commit_look(w->tc_token");
+        TEST_CHECK(cl != NULL && strstr(cl, "profile_executor_witness_suspect_persist()") != NULL &&
+                       strstr(cl, "profile_executor_witness_suspect_persist()") < strstr(cl, "if (!committed)"),
+                   "decision 70: a committed look hands a new warn / gross bit to the store (flash hop) before the reply");
+        TEST_CHECK(strstr(src, "w->refusal == WITNESS_REF_IMPLAUSIBLE") != NULL && strstr(src, "profile_executor_witness_note_implausible(w->infp") != NULL,
+                   "decision 70: a refused IMPLAUSIBLE apply still notes the gross look");
     }
     free(src);
     free(path);

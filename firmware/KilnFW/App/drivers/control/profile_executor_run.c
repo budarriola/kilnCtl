@@ -156,6 +156,13 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     *out_ambient_c = 0.0f;
 
     if (!(sim_backend_enabled() || (s_exec.thermo_bus && s_exec.thermo_bus->initialized))) {
+        /* decision 70: no bus, no reading: a zone with a thermocouple cannot be checked, so the start fails closed (the baseline stays unknown) */
+        uint8_t tm0[MAX31856_CHANNEL_COUNT];
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            tm0[zi] = 0;
+            (void)zones_config_get_thermo_mask(zi, &tm0[zi]);
+        }
+        *out_bad_tc_zone = (int8_t)zone_tc_start_first_unreadable_zone(zone_mask, tm0, MAX31856_CHANNEL_COUNT, MAX31856_CHANNEL_COUNT);
         return;
     }
 
@@ -279,8 +286,31 @@ EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, bool live_edit_co
     }
 }
 
+/* Decision 70: the readiness item of the last refusal that is a 409 gate (NULL otherwise). Written by the start caller's own task right before
+ * it returns false and read straight after by the same caller (the httpd start handler); a stale read only picks the wording. */
+static const char *s_start_refusal_item;
+
+const char *profile_executor_start_refusal_item(void)
+{
+    return s_start_refusal_item;
+}
+
+/* The zones a start of profile zone_mask must check: in the profile AND enabled (index below thermo_count) AND carrying a thermocouple.
+ * A disabled or thermocouple-less zone can neither be repaired nor checked, so it can never block. */
+static uint8_t start_usable_zone_mask(uint8_t zone_mask)
+{
+    uint8_t m = 0;
+    const uint8_t tcount = zones_config_get_thermo_count();
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        uint8_t tm = 0;
+        if ((zone_mask & (1u << zi)) && zi < tcount && zones_config_get_thermo_mask(zi, &tm) && tm != 0u) m = (uint8_t)(m | (1u << zi));
+    }
+    return m;
+}
+
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
 {
+    s_start_refusal_item = NULL;
     /* Zones config generation before ANY config read below; re-checked under zones_cfg_lock()
      * after the heat claim is published (see the "zones config changed" late check). */
     const uint32_t gen_at_entry = zones_config_generation();
@@ -393,13 +423,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
-    /* Decision 70: a zone latched "thermocouple suspect" by the last firing's cones blocks the next START until the user marks it
-     * checked or changes its thermocouple (zones page). RAM only, no lock; fails open when the store was never read. */
-    if (profile_id != PROFILE_EXEC_AT_PROFILE_ID && tc_suspect_start_refusal(err_msg, err_cap)) {
-        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
-        return false;
-    }
-
     /* L23 residual: capture the slot's save revision BEFORE the copy. */
     const bool at_run = (ram_or_null != NULL);
     const uint32_t slot_rev = at_run ? 0u : profiles_http_slot_rev(profile_id);
@@ -435,6 +458,15 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     }
     if (at_run && p.segment_count > PROFILE_MAX_SEGMENTS) {
         if (err_msg) snprintf(err_msg, err_cap, "autotune run: too many segments");
+        return false;
+    }
+    /* Decision 70: a zone of THIS profile latched "thermocouple suspect" by the last firing's cones blocks the START until the user marks
+     * it checked or changes / disables its thermocouple (zones page). Only zones that are enabled and have a thermocouple count (a
+     * disabled zone cannot be fixed). RAM only, no lock; fails open when the store was never read. */
+    const uint8_t usable_zones = at_run ? 0u : start_usable_zone_mask(p.zone_mask);
+    if (!at_run && tc_suspect_start_refusal(usable_zones, err_msg, err_cap)) {
+        s_start_refusal_item = "tc_suspect";
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
         return false;
     }
     if (at_run) {
@@ -566,6 +598,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
                                        &warm_start_coolest_captured,
                                        &ambient_valid, &ambient_c_captured, &bad_tc_zone);
     if (!at_run && bad_tc_zone >= 0) {
+        s_start_refusal_item = "tc_fault";
         if (err_msg) {
             snprintf(err_msg, err_cap,
                      "zone %d thermocouple is faulted -- repair or disable it on the zones page (/settings/zones) before firing",
@@ -903,6 +936,13 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (s_exec.run_end_busy || (s_exec.state == PROFILE_EXEC_DONE && !s_exec.fs_persisted)) {
         xSemaphoreGive(s_exec.lock);
         if (err_msg) snprintf(err_msg, err_cap, "the last firing is still being saved -- try again in a few seconds");
+        return false;
+    }
+    /* Decision 70, TOCTOU: a firing that ended between the unlocked latch check above and this lock noted its block mask just now (RAM
+     * pending, no stamp lookup, safe under the lock); refuse on it here too. */
+    if (!at_run && tc_suspect_pending_block(usable_zones, err_msg, err_cap)) {
+        xSemaphoreGive(s_exec.lock);
+        s_start_refusal_item = "tc_suspect";
         return false;
     }
 

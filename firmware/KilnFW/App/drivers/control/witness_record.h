@@ -94,6 +94,10 @@ typedef struct {
     uint8_t gross_cnt[WITNESS_REC_ZONES]; // decision 70: accepted looks of this firing whose BEHIND excess beyond L_z was >= WITNESS_TC_BLOCK_EXCESS_C
     uint8_t gross_mask;         // decision 70: zones with gross_cnt >= WITNESS_TC_BLOCK_LOOKS (start-blocking latch at run end)
     uint8_t warn_mask;          // decision 70: zones flagged BEHIND / UPRIGHT_LB at any look (non-blocking warning at run end)
+    uint32_t tc_now_s;          // decision 70: firing clock (s) the caller sets before a commit / note; spaces the gross looks apart
+    uint32_t gross_last_s[WITNESS_REC_ZONES]; // decision 70: tc_now_s of the last COUNTED gross look of the zone
+    uint8_t gross_seen;         // decision 70: bit z: gross_last_s[z] is valid
+    bool suspect_dirty;         // decision 70: warn_mask / gross_mask gained a bit since the executor last handed them to tc_suspect_store
     uint8_t fu_mask;            // decision 69: zones that already asked for a follow-up look (BEHIND / UPRIGHT_LB); cleared per zone on replaced_prev
     bool tc_seen;               // WP7c: tc_last holds a committed look
     witness_tc_sum_t tc_last;   // WP7c: the latest committed look's witness_tc output (with learned data: the display evaluation)
@@ -246,7 +250,19 @@ uint32_t witness_rec_tc_token(const witness_record_t *r);
 // then the control behind mask), keep the look's own output (+ the learned excess apart) as the latest and fold it into the run summary.
 // Refused (false, nothing changes) when no setup or `token` != witness_rec_tc_token(r). Bumps seq.
 // Decision 70: the gross-look counter step (pure): count + 1 when behind_c minus the learned part (n_z > 0, l_z > 0) is >= WITNESS_TC_BLOCK_EXCESS_C.
-int witness_rec_gross_count(int count, double behind_c, int n_z, double l_z);
+int witness_rec_gross_count(int count, double behind_c, double learned_part);
+// Decision 70: the part of zone z's excess the learned offset already explains: max(0, L_z0 - median(L_z0 of the learned zones, z included)),
+// from the RUN-START values (lz0), so a learn_big step at look 1 cannot hide a later gross look. 0 when z has no learned offset (n_z[z] <= 0).
+double witness_rec_learned_part(const witness_record_t *r, int z, const int n_z[WITNESS_REC_ZONES]);
+// Decision 70: one gross-look observation of zone z (behind_c = the look's BEHIND excess). Counts only when the excess beyond the learned
+// part is >= WITNESS_TC_BLOCK_EXCESS_C AND (no earlier counted look OR >= WITNESS_TC_FOLLOWUP_LOOK_MIN minutes since it, by r->tc_now_s).
+// Sets warn_mask always, gross_mask at WITNESS_TC_BLOCK_LOOKS counted looks. Returns true when warn_mask or gross_mask gained a bit.
+bool witness_rec_gross_note(witness_record_t *r, int z, double behind_c, const int n_z[WITNESS_REC_ZONES]);
+// Decision 70: a REFUSED look (nothing committed) whose zone is IMPLAUSIBLE on the HIGH side (dt over WITNESS_DT_HARD_C, every other marked zone
+// OK, not zones_differ, not AHEAD) counts as a gross look through the same 2-distinct-looks rule. The apply stays refused; seq is NOT bumped.
+// Returns true when warn_mask or gross_mask gained a bit.
+bool witness_rec_note_implausible(witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                                  const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES]);
 bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
                            const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES]);
 // The whole accepted look, atomically: validates the tc token, every requested zone (placed, status OK, zone_tok[z] current) BEFORE anything is

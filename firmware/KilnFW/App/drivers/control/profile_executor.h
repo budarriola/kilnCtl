@@ -510,6 +510,9 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
  * be autotuned one at a time" ordering constraint, enforced from both
  * directions -- see autotune_engine.h). */
 bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap);
+/* Decision 70: after profile_executor_run() returned false, the readiness item key of a refusal the HTTP start answers as 409 ("tc_fault" for a
+ * faulted zone thermocouple, "tc_suspect" for the cone latch); NULL for every other refusal. */
+const char *profile_executor_start_refusal_item(void);
 
 /* E3g: executor autotune run (AUTOTUNE_ALL_ZONES_PLAN.md "E3 split"). `prof` is a RAM-only schedule the caller
  * built (never in the store, no live-profile pickup, no warm start, profile_id PROFILE_EXEC_AT_PROFILE_ID); it
@@ -774,6 +777,12 @@ bool profile_executor_witness_tc_commit(uint32_t token, const witness_inference_
 bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone_tok[WITNESS_REC_ZONES],
                                           const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
                                           const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES], bool first_update[WITNESS_REC_ZONES]);
+/* Decision 70: a REFUSED IMPLAUSIBLE look may count as a gross look (high side only; see witness_rec_note_implausible). Mutates only the record's
+ * gross counters. profile_executor_witness_suspect_persist(): after a commit or note, hands a new warn / gross bit to the suspect store and hops its
+ * flush to the flash worker (no-op when nothing changed). */
+bool profile_executor_witness_note_implausible(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                               const double l_z[WITNESS_REC_ZONES]);
+void profile_executor_witness_suspect_persist(void);
 /* The latest committed look and the run-summary latch (either may be NULL); false when no look was committed yet (both zeroed). */
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run);
 

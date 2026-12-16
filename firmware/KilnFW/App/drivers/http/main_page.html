@@ -3164,10 +3164,11 @@ function updateProfileFeasIcon() {
   });
 }
 
-/* Decision 70: the start refusal for a suspect thermocouple ("tc_suspect", not a readiness item) links the zones page, where the per-zone
-   banner offers "Thermocouple repaired / checked OK"; every other refusal links its readiness item as before. */
+/* Decision 70: the start refusals for a suspect thermocouple ("tc_suspect") and a faulted one ("tc_fault"), neither a readiness item, link the
+   zones page, where the per-zone banner offers "Thermocouple repaired / checked OK" and the thermocouple can be changed or disabled; every other
+   refusal links its readiness item as before. */
 function startRefusalHref(item) {
-  if (item === 'tc_suspect') return '/settings/zones';
+  if (item === 'tc_suspect' || item === 'tc_fault') return '/settings/zones';
   return '/readiness#' + encodeURIComponent(item);
 }
 

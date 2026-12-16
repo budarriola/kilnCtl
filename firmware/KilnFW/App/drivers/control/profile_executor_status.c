@@ -17,6 +17,8 @@
 
 #include "adaptive_tune.h"
 #include "firing_trace.h" /* FD-02 */
+#include "flash_hop.h"
+#include "tc_suspect_store.h" /* decision 70 */
 #include "heat_enable.h"
 #include "relay_authority.h"
 #include "relay_cycles.h"
@@ -985,6 +987,7 @@ bool profile_executor_witness_tc_commit(uint32_t token, const witness_inference_
 {
     if (!inf || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.witness.tc_now_s = s_exec.total_elapsed_s;
     const bool ok = witness_run_active_locked() && witness_rec_tc_commit(&s_exec.witness, token, inf, n_z, l_z);
     xSemaphoreGive(s_exec.lock);
     return ok;
@@ -996,10 +999,43 @@ bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone
 {
     if (!inf || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.witness.tc_now_s = s_exec.total_elapsed_s;
     const bool ok = witness_run_active_locked() &&
                     witness_rec_commit_look(&s_exec.witness, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
     xSemaphoreGive(s_exec.lock);
     return ok;
+}
+
+bool profile_executor_witness_note_implausible(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                               const double l_z[WITNESS_REC_ZONES])
+{
+    if (!inf || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.witness.tc_now_s = s_exec.total_elapsed_s;
+    const bool ch = witness_run_active_locked() && witness_rec_note_implausible(&s_exec.witness, inf, n_z, l_z);
+    xSemaphoreGive(s_exec.lock);
+    return ch;
+}
+
+/* Decision 70, item 5: hands a fresh warn / gross bit to tc_suspect_store (RAM, under the lock) and persists it on the flash worker (outside the
+ * lock, from the httpd look handler, never the executor). A reboot mid-firing then keeps the latch. */
+static void tc_suspect_flush_job(void *arg)
+{
+    (void)arg;
+    (void)tc_suspect_flush();
+}
+
+void profile_executor_witness_suspect_persist(void)
+{
+    if (s_exec.lock == NULL) return;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool dirty = s_exec.witness.suspect_dirty;
+    if (dirty) {
+        s_exec.witness.suspect_dirty = false;
+        tc_suspect_note_run_end(s_exec.witness.gross_mask, (uint8_t)(s_exec.witness.warn_mask & ~s_exec.witness.gross_mask));
+    }
+    xSemaphoreGive(s_exec.lock);
+    if (dirty) (void)flash_hop_run(tc_suspect_flush_job, NULL);
 }
 
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)

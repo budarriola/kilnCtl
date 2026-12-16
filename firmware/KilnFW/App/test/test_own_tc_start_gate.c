@@ -36,5 +36,10 @@ void run_test_own_tc_start_gate(void)
         const uint8_t tx[4] = { 0x03, 0x00, 0x00, 0x00 }; /* a two-channel legacy mask: either bad channel refuses */
         bool okx[5] = { true, false, true, true, true };
         TEST_CHECK(zone_tc_start_first_bad_zone(0x01, tx, 4, okx, 5) == 0, "any bad channel of a multi-channel mask refuses");
+        /* decision 70 review: with no thermo bus at all the start fails closed on the first zone that has a MAX31856 thermocouple */
+        const uint8_t tu[4] = { 0x00, 0x02, 0x08, 0x00 };
+        TEST_CHECK(zone_tc_start_first_unreadable_zone(0x07, tu, 4, 3) == 1, "no bus: the first zone with a bus thermocouple is named");
+        TEST_CHECK(zone_tc_start_first_unreadable_zone(0x05, tu, 4, 3) == -1, "no bus: a zone with none, and a J7-only zone, are not refused");
+        TEST_CHECK(zone_tc_start_first_unreadable_zone(0x00, tu, 4, 3) == -1, "no bus: a zone the profile does not use is not refused");
     }
 }

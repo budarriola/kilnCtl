@@ -33,7 +33,6 @@
 #include "safety_trip_words.h"
 #include "sim_backend.h"
 #include "system_mode_gate.h"
-#include "tc_suspect_store.h"
 #include "unit_pref.h"
 #include "watchdog_cfg.h"
 
@@ -729,6 +728,10 @@ static __attribute__((noinline)) esp_err_t start_send_gate_refusal(httpd_req_t *
 
 static __attribute__((noinline)) esp_err_t start_send_run_failure(httpd_req_t *req, const char *err_msg)
 {
+    /* Decision 70: a faulted zone thermocouple ("tc_fault") or the cone latch ("tc_suspect") is a 409 that names its readiness item, so the page
+     * links the zones page; profile_executor_run() is the one place that decides it, for every start path. */
+    const char *gate_item = profile_executor_start_refusal_item();
+    if (gate_item != NULL) return start_send_gate_refusal(req, gate_item, err_msg);
     char json[192];
     char err_escaped[128 * 2 + 1];
     json_escape(err_msg, err_escaped, sizeof(err_escaped));
@@ -812,14 +815,6 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
          * httpd-stack-blob class CLAUDE.md warns about -- to protect against
          * an input that cannot occur. */
         return start_send_gate_refusal(req, item_key, recovery_err);
-    }
-
-    /* Decision 70: a zone latched "thermocouple suspect" by the last firing's cones blocks the START (409, names the zone, item key
-     * "tc_suspect" so the page links the zones page). A legibility duplicate of profile_executor_run()'s own check, which every
-     * other start path (LCD, benchproto) goes through. Same reused recovery_err[] buffer as the readiness refusal above. */
-    if (tc_suspect_start_refusal(recovery_err, sizeof(recovery_err))) {
-        ESP_LOGW(DASH_TAG, "profile_exec/start refused by the suspect-thermocouple latch");
-        return start_send_gate_refusal(req, "tc_suspect", recovery_err);
     }
 
     if (req->content_len <= 0 || req->content_len > 32) {

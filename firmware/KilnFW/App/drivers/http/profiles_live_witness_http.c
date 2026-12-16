@@ -1209,7 +1209,18 @@ static esp_err_t wit_look(httpd_req_t *req, wit_work_t *w, bool apply)
         }
         w->infp[z] = &w->inf[z];
     }
-    if (!wit_refusals(w, apply)) return wit_send_err(req, w);
+    if (!wit_refusals(w, apply)) {
+        if (apply && w->refusal == WITNESS_REF_IMPLAUSIBLE) { /* decision 70: a gross high-side refusal still counts as a look */
+            int nz[WITNESS_REC_ZONES];
+            double lz[WITNESS_REC_ZONES];
+            for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+                nz[z] = w->n_cur[z];
+                lz[z] = w->l_cur[z];
+            }
+            if (profile_executor_witness_note_implausible(w->infp, nz, lz)) profile_executor_witness_suspect_persist();
+        }
+        return wit_send_err(req, w);
+    }
     const bool blocked = w->refusal != WITNESS_REF_NONE;
     int n_z[WITNESS_REC_ZONES];
     double l_z[WITNESS_REC_ZONES];
@@ -1246,6 +1257,7 @@ static esp_err_t wit_look(httpd_req_t *req, wit_work_t *w, bool apply)
     double learn_target[WITNESS_REC_ZONES];
     bool first_update[WITNESS_REC_ZONES];
     const bool committed = profile_executor_witness_commit_look(w->tc_token, w->ztok, w->infp, n_z, l_z, learn_target, first_update);
+    profile_executor_witness_suspect_persist(); /* decision 70: a counted gross look reaches flash now, not only at run end */
     /* The live edit is already in the working copy: the headroom and the net minutes follow it even when the record's commit was refused (L1,
      * fail-safe: the firing's added minutes are never under-counted). */
     if (w->changed) {

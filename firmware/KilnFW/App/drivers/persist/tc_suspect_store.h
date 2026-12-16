@@ -69,10 +69,14 @@ esp_err_t tc_suspect_clear(uint8_t zone);
 
 /* Zones-config hook (same call site as witness_offsets_zones_changed): RAM only; clears every zone whose stamp differs and
  * marks the table dirty (decision 70 (b)). */
-esp_err_t tc_suspect_zones_changed(const uint32_t *meaning, size_t count);
+esp_err_t tc_suspect_zones_changed(const uint32_t *meaning, size_t count, uint8_t gone_mask);
 
-/* The start gate: true when some zone is BLOCK; writes "zone N thermocouple ... (see /settings/zones)" into msg. */
-bool tc_suspect_start_refusal(char *msg, size_t cap);
+/* The start gate: true when some zone IN consider_mask is BLOCK (the caller passes the profile's zones that are enabled and have a
+ * thermocouple: a disabled zone can neither be fixed nor checked, so it never blocks); writes "zone N thermocouple ..." into msg. */
+bool tc_suspect_start_refusal(uint8_t consider_mask, char *msg, size_t cap);
+/* The same refusal against the RAM pending (run-end noted, not yet flushed) block mask only: no stamp lookup, safe under s_exec.lock. The
+ * start re-checks it there so a run ending between the unlocked check and the lock cannot slip a start through. */
+bool tc_suspect_pending_block(uint8_t consider_mask, char *msg, size_t cap);
 
 bool tc_suspect_dirty(void);
 bool tc_suspect_ready(void);

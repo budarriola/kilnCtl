@@ -23,4 +23,14 @@ static inline int zone_tc_start_first_bad_zone(uint8_t zone_mask, const uint8_t 
     return -1;
 }
 
+/* Fail-closed twin for a thermo bus that is not initialized (no reading exists at all): the lowest zone in zone_mask whose thermo_mask
+ * names a MAX31856 channel (bit < n_max_channels; the Pico J7 virtual channel is not on the bus); -1 when no such zone. */
+static inline int zone_tc_start_first_unreadable_zone(uint8_t zone_mask, const uint8_t *thermo_mask, unsigned n_zones, unsigned n_max_channels)
+{
+    const unsigned chmask = (n_max_channels >= 8u) ? 0xFFu : ((1u << n_max_channels) - 1u);
+    for (unsigned zi = 0; zi < n_zones && zi < 8u; zi++)
+        if ((zone_mask & (1u << zi)) && (thermo_mask[zi] & chmask) != 0u) return (int)zi;
+    return -1;
+}
+
 #endif

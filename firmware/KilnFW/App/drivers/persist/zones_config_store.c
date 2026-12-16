@@ -612,7 +612,14 @@ static void zones_witness_report_live(void)
         }
     }
     (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
-    (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES); /* decision 70 (b): a changed thermocouple clears its latch */
+    /* decision 70 (b): a changed thermocouple clears its latch, and so does disabling the zone (thermo_count lowered): a disabled zone can
+     * neither be repaired nor checked, so a stale latch on it must not outlive it. An undecided boot holds defaults: nothing is cleared. */
+    uint8_t gone = 0;
+    if (wm[0] != 0u) {
+        const uint8_t tcount = zones_config_get_thermo_count();
+        for (uint8_t z = tcount; z < TC_SUSPECT_MAX_ZONES; z++) gone = (uint8_t)(gone | (1u << z));
+    }
+    (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES, gone);
 }
 
 /* out_found/out_valid are nvs_load_from()'s own outputs, passed straight

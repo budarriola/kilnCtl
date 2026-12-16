@@ -83,6 +83,7 @@ vm.runInContext([fn(ZONES, 'tcSuspectBannerHtml'), fn(ZONES, 'tcSuspectChecked')
   assert(calls.alert.length === 1 && calls.alert[0].indexOf('run is active') !== -1 && calls.loads === 1, 'a refusal (409 while running) is shown and nothing reloads');
 
   assert(ctx.startRefusalHref('tc_suspect') === '/settings/zones', 'a suspect-thermocouple start refusal links the zones page');
+  assert(ctx.startRefusalHref('tc_fault') === '/settings/zones', 'a faulted-thermocouple start refusal links the zones page');
   assert(ctx.startRefusalHref('safety_trip') === '/readiness#safety_trip', 'other refusals still link their readiness item');
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

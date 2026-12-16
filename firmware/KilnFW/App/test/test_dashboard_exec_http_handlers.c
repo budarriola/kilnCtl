@@ -70,6 +70,8 @@ static int f_run_calls, f_halt_calls, f_pause_calls, f_resume_calls, f_ack_calls
 static uint8_t f_run_id;
 static bool f_run_result = true, f_pause_result = true, f_resume_result = true, f_ack_result = true;
 static const char *f_run_err = "";
+static const char *f_run_item; /* decision 70: the readiness item of the refusal ("tc_fault" / "tc_suspect"), NULL for a plain 400 */
+const char *profile_executor_start_refusal_item(void) { return f_run_item; }
 bool profile_executor_run(uint8_t id, char *err, size_t cap)
 {
     f_run_calls++;
@@ -124,15 +126,6 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *known
     *known = f_tt_peer_known;
     *proto = f_tt_peer;
     return ESP_OK;
-}
-
-/* decision 70 fake: tc_suspect_start_refusal() (the real store is tested in test_tc_suspect_store.c) */
-static bool f_tc_block;
-bool tc_suspect_start_refusal(char *msg, size_t cap)
-{
-    if (!f_tc_block) return false;
-    snprintf(msg, cap, "zone 2 thermocouple read far high on the last firing's cones: check or replace it");
-    return true;
 }
 
 static bool f_danger;
@@ -211,6 +204,7 @@ static void reset(void)
     f_run_calls = f_halt_calls = f_pause_calls = f_resume_calls = f_ack_calls = 0;
     f_run_result = f_pause_result = f_resume_result = f_ack_result = true;
     f_run_err = "";
+    f_run_item = NULL;
     f_resume_why[0] = 0;
     f_danger = false;
     f_run_id = 0xEE;
@@ -246,16 +240,25 @@ static void test_start_gates(void)
     TEST_CHECK(strstr(s_reply, "danger mode") != NULL, "refusal names danger mode");
     f_danger = false;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 200 && f_run_calls == 1, "control: same facts start when danger off");
-    /* decision 70: a suspect-thermocouple latch is a 409 naming the zone, item key tc_suspect (the page links /settings/zones) */
+    /* decision 70: a suspect-thermocouple latch and a faulted thermocouple are 409s naming the readiness item (the page links /settings/zones);
+     * profile_executor_run() decides both for every start path, the handler only maps its refusal item. */
     reset();
     f_facts.safety_link_up = true;
     f_facts.estop_verified = true;
-    f_tc_block = true;
-    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409 && f_run_calls == 0, "suspect thermocouple latched: 409, executor not started");
+    f_run_result = false;
+    f_run_err = "zone 2 thermocouple read far high on the last firing's cones: check or replace it";
+    f_run_item = "tc_suspect";
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409 && f_run_calls == 1, "suspect thermocouple latched: 409");
     TEST_CHECK(strstr(s_reply, "\"readiness_item\":\"tc_suspect\"") != NULL && strstr(s_reply, "zone 2 thermocouple") != NULL,
                "the refusal names the zone and carries the tc_suspect item key");
-    f_tc_block = false;
-    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 200 && f_run_calls == 1, "control: the same start passes once the latch is cleared");
+    f_run_err = "zone 1 thermocouple is faulted -- repair or disable it on the zones page (/settings/zones) before firing";
+    f_run_item = "tc_fault";
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409, "faulted thermocouple: 409 (was 400)");
+    TEST_CHECK(strstr(s_reply, "\"readiness_item\":\"tc_fault\"") != NULL && strstr(s_reply, "zone 1 thermocouple is faulted") != NULL,
+               "the refusal names the zone and carries the tc_fault item key");
+    f_run_err = "profile has no segments";
+    f_run_item = NULL;
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 400 && strstr(s_reply, "readiness_item") == NULL, "control: any other refusal stays a plain 400");
 }
 
 static void test_start_body(void)

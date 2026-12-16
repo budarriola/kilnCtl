@@ -79,7 +79,7 @@ static const uint32_t kStamp[3] = { 0x1111u, 0x2222u, 0x3333u };
 static esp_err_t tss_report(const uint32_t m[3])
 {
     memcpy(s_live, m, sizeof(s_live));
-    return tc_suspect_zones_changed(m, 3);
+    return tc_suspect_zones_changed(m, 3, 0u);
 }
 
 /* boot: reset RAM (power cycle), read the file, report the stamps */
@@ -130,21 +130,21 @@ static void test_tss_set_persist_block(void)
     tss_mount_fresh();
     TEST_CHECK(tc_suspect_store_start() == ESP_OK && tss_report(kStamp) == ESP_OK, "boot");
     char msg[200] = "";
-    TEST_CHECK(!tc_suspect_start_refusal(msg, sizeof(msg)), "nothing latched: no refusal");
+    TEST_CHECK(!tc_suspect_start_refusal(0x07u, msg, sizeof(msg)), "nothing latched: no refusal");
     tc_suspect_note_run_end(0x04, 0x01); /* zone 3 blocks, zone 1 warns */
     TEST_CHECK(s_tss_writes == 0, "the executor-side note writes nothing (RAM only)");
     TEST_CHECK(tc_suspect_get(2) == TC_SUSPECT_BLOCK && tc_suspect_get(0) == TC_SUSPECT_WARN && tc_suspect_get(1) == TC_SUSPECT_NONE,
                "the pending note already counts");
-    TEST_CHECK(tc_suspect_start_refusal(msg, sizeof(msg)) && strstr(msg, "zone 3 thermocouple") != NULL && strstr(msg, "/settings/zones") != NULL,
+    TEST_CHECK(tc_suspect_start_refusal(0x07u, msg, sizeof(msg)) && strstr(msg, "zone 3 thermocouple") != NULL && strstr(msg, "/settings/zones") != NULL,
                "the pending BLOCK refuses a start and names zone 3");
     TEST_CHECK(tc_suspect_dirty(), "dirty until flushed");
     TEST_CHECK(tc_suspect_flush() == ESP_OK && s_tss_writes == 1 && !tc_suspect_dirty(), "the flush writes once");
     TEST_CHECK(tc_suspect_flush() == ESP_OK && s_tss_writes == 1, "a second flush writes nothing");
     tss_reboot(kStamp);
     TEST_CHECK(tc_suspect_get(2) == TC_SUSPECT_BLOCK && tc_suspect_get(0) == TC_SUSPECT_WARN, "both states survive a reboot");
-    TEST_CHECK(tc_suspect_start_refusal(msg, sizeof(msg)) && strstr(msg, "zone 3") != NULL, "still blocks after the reboot");
+    TEST_CHECK(tc_suspect_start_refusal(0x07u, msg, sizeof(msg)) && strstr(msg, "zone 3") != NULL, "still blocks after the reboot");
     /* a warn alone never blocks */
-    TEST_CHECK(tc_suspect_clear(2) == ESP_OK && !tc_suspect_start_refusal(msg, sizeof(msg)), "only a WARN left: no refusal");
+    TEST_CHECK(tc_suspect_clear(2) == ESP_OK && !tc_suspect_start_refusal(0x07u, msg, sizeof(msg)), "only a WARN left: no refusal");
     /* a WARN never downgrades a BLOCK */
     tc_suspect_note_run_end(0x01, 0x00);
     TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "a later BLOCK upgrades a WARN");
@@ -163,8 +163,8 @@ static void test_tss_clear_a(void)
     char msg[200] = "";
     TEST_CHECK(tc_suspect_clear(0) == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_NONE && tc_suspect_get(1) == TC_SUSPECT_BLOCK,
                "zone 1 cleared, zone 2 untouched");
-    TEST_CHECK(tc_suspect_start_refusal(msg, sizeof(msg)) && strstr(msg, "zone 2") != NULL, "the start is still blocked, now by zone 2");
-    TEST_CHECK(tc_suspect_clear(1) == ESP_OK && !tc_suspect_start_refusal(msg, sizeof(msg)), "the last latch cleared: the start is allowed");
+    TEST_CHECK(tc_suspect_start_refusal(0x07u, msg, sizeof(msg)) && strstr(msg, "zone 2") != NULL, "the start is still blocked, now by zone 2");
+    TEST_CHECK(tc_suspect_clear(1) == ESP_OK && !tc_suspect_start_refusal(0x07u, msg, sizeof(msg)), "the last latch cleared: the start is allowed");
     int w = s_tss_writes;
     TEST_CHECK(tc_suspect_clear(1) == ESP_OK && s_tss_writes == w, "clearing a clear zone writes nothing");
     TEST_CHECK(tc_suspect_clear(3) == ESP_ERR_INVALID_ARG, "a bad zone is refused");
@@ -220,24 +220,30 @@ static void test_tss_power_loss_mid_write(void)
     s_tss_fail_after_n = true; /* the write dies */
     TEST_CHECK(tc_suspect_flush() != ESP_OK && tc_suspect_dirty(), "a failed write is reported and stays dirty");
     char msg[200] = "";
-    TEST_CHECK(tc_suspect_start_refusal(msg, sizeof(msg)) && tc_suspect_get(1) == TC_SUSPECT_BLOCK, "RAM still blocks zone 2 for this boot");
+    TEST_CHECK(tc_suspect_start_refusal(0x07u, msg, sizeof(msg)) && tc_suspect_get(1) == TC_SUSPECT_BLOCK, "RAM still blocks zone 2 for this boot");
     /* power cut: reboot reads whatever is on flash */
     tss_reboot(kStamp);
     TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK && tc_suspect_get(1) == TC_SUSPECT_NONE, "after the power loss the previous file is intact: zone 1 only");
-    /* a torn/garbage file is left alone, never overwritten */
+    /* a torn/garbage file is treated as empty and overwritten by the next write (item 7) */
     cfg_fs_deinit();
     TEST_CHECK(cfg_fs_init(TSS_SCRATCH_BASE, NULL) == ESP_OK, "remount");
     uint8_t junk[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     TEST_CHECK(cfg_fs_write_atomic(TC_SUSPECT_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: unusable file");
     tc_suspect_reset_for_test();
-    TEST_CHECK(tc_suspect_store_start() == ESP_ERR_INVALID_RESPONSE && !tc_suspect_can_persist(), "a bad file is reported and never overwritten");
+    TEST_CHECK(tc_suspect_store_start() == ESP_OK && tc_suspect_can_persist() && tc_suspect_get(0) == TC_SUSPECT_NONE,
+               "a bad file is logged and treated as empty (the latch must not stay disabled forever)");
     s_tss_fail_after_n = false;
-    tc_suspect_note_run_end(0x01, 0x00);
     (void)tss_report(kStamp);
-    TEST_CHECK(tc_suspect_flush() != ESP_OK, "the flush refuses to write over a bad file");
     uint8_t buf[64];
     size_t len = 0;
-    TEST_CHECK(cfg_fs_read(TC_SUSPECT_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk), "the bad file is untouched");
+    TEST_CHECK(tc_suspect_flush() == ESP_OK, "the next flush rewrites the bad file");
+    TEST_CHECK(cfg_fs_read(TC_SUSPECT_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == 4 + sizeof(tc_suspect_blob_t) &&
+                   tc_suspect_blob_validate(buf + 4, sizeof(tc_suspect_blob_t)),
+               "the bad file is overwritten by a valid one");
+    tc_suspect_note_run_end(0x01, 0x00);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK, "and a latch persists over it");
+    tss_reboot(kStamp);
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "the latch survives the reboot");
     tss_unmount();
 }
 
@@ -246,7 +252,7 @@ static void test_tss_fail_open_and_unknown_stamp(void)
     TEST_SECTION("tc suspect: fail open when unread; a zone with an unknown stamp never blocks");
     tss_mount_fresh();
     char msg[200] = "";
-    TEST_CHECK(!tc_suspect_start_refusal(msg, sizeof(msg)) && tc_suspect_get(0) == TC_SUSPECT_NONE, "never started: nothing blocks");
+    TEST_CHECK(!tc_suspect_start_refusal(0x07u, msg, sizeof(msg)) && tc_suspect_get(0) == TC_SUSPECT_NONE, "never started: nothing blocks");
     TEST_CHECK(tc_suspect_store_start() == ESP_OK, "start");
     tc_suspect_note_run_end(0x01, 0x00);
     /* no live stamp known: the pending mark counts for the block gate, but the flush cannot stamp it, so it stays pending */
@@ -259,7 +265,7 @@ static void test_tss_fail_open_and_unknown_stamp(void)
     tc_suspect_reset_for_test();
     TEST_CHECK(tc_suspect_store_start() == ESP_ERR_INVALID_STATE && !tc_suspect_ready(), "unmounted cfg_fs: unstarted");
     tc_suspect_note_run_end(0x01, 0x00);
-    TEST_CHECK(tc_suspect_start_refusal(msg, sizeof(msg)), "the note blocks this boot even before the file can be read");
+    TEST_CHECK(tc_suspect_start_refusal(0x07u, msg, sizeof(msg)), "the note blocks this boot even before the file can be read");
     tc_suspect_reset_for_test();
 }
 
@@ -303,6 +309,60 @@ static void test_tss_backup_and_reset(void)
     tss_unmount();
 }
 
+/* Decision 70 review fixes: disabled zone, consider mask, pending stamp, pending re-check, erase restart. */
+static void test_tss_review_fixes(void)
+{
+    TEST_SECTION("tc suspect: consider mask, disabled zone clears, pending stamp, pending re-check, erase restart");
+    char msg[200] = "";
+    tss_mount_fresh();
+    TEST_CHECK(tc_suspect_store_start() == ESP_OK && tss_report(kStamp) == ESP_OK, "boot");
+    tc_suspect_note_run_end(0x04, 0x00);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(2) == TC_SUSPECT_BLOCK, "zone 3 latched");
+    TEST_CHECK(!tc_suspect_start_refusal(0x03u, msg, sizeof(msg)), "a profile that fires zones 1-2 only is not blocked by zone 3");
+    TEST_CHECK(!tc_suspect_start_refusal(0x00u, msg, sizeof(msg)), "no usable zone: never blocks");
+    TEST_CHECK(tc_suspect_start_refusal(0x04u, msg, sizeof(msg)) && strstr(msg, "zone 3") != NULL, "the zone the profile fires blocks");
+    /* disabling the zone (thermo_count lowered) clears the latch */
+    int w = s_tss_writes;
+    TEST_CHECK(tc_suspect_zones_changed(kStamp, 3, 0x04) == ESP_OK && tc_suspect_get(2) == TC_SUSPECT_NONE, "disabling the zone clears its latch");
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && s_tss_writes == w + 1, "the clear is persisted by the flush");
+    tss_reboot(kStamp);
+    TEST_CHECK(tc_suspect_get(2) == TC_SUSPECT_NONE, "and stays cleared after the reboot");
+    /* a latch loaded from the file for a zone that is disabled at boot is cleared when the config is reported */
+    tc_suspect_note_run_end(0x04, 0x00);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK, "latch zone 3 again");
+    tc_suspect_reset_for_test();
+    (void)tc_suspect_store_start();
+    TEST_CHECK(tc_suspect_zones_changed(kStamp, 3, 0x04) == ESP_OK && tc_suspect_get(2) == TC_SUSPECT_NONE, "boot with the zone disabled: the file's latch is cleared");
+    /* a pending mark noted for a zone that then gets disabled never applies */
+    tss_reboot(kStamp);
+    tc_suspect_note_run_end(0x02, 0x00);
+    TEST_CHECK(tc_suspect_zones_changed(kStamp, 3, 0x02) == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_NONE, "a pending mark of a disabled zone is dropped");
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_NONE, "and the flush does not apply it");
+    (void)tss_report(kStamp);
+    /* item 6: the pending mark carries the stamp it was noted under */
+    tc_suspect_note_run_end(0x01, 0x00);
+    const uint32_t moved[3] = { 0x9999u, 0x2222u, 0x3333u };
+    TEST_CHECK(tss_report(moved) == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_NONE, "a thermocouple change voids a pending mark noted under the old stamp");
+    w = s_tss_writes;
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_NONE, "the flush does not stamp it with the new thermocouple");
+    (void)w;
+    tc_suspect_note_run_end(0x01, 0x00);
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "a mark noted under the new stamp applies");
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "and persists");
+    TEST_CHECK(tc_suspect_clear(0) == ESP_OK, "clear");
+    /* item 9: the RAM pending re-check */
+    TEST_CHECK(!tc_suspect_pending_block(0x07u, msg, sizeof(msg)), "nothing pending");
+    tc_suspect_note_run_end(0x02, 0x00);
+    TEST_CHECK(tc_suspect_pending_block(0x02u, msg, sizeof(msg)) && strstr(msg, "zone 2") != NULL, "a pending block is seen without a stamp lookup");
+    TEST_CHECK(!tc_suspect_pending_block(0x05u, msg, sizeof(msg)), "only for the zones the start considers");
+    tc_suspect_note_run_end(0x00, 0x04);
+    TEST_CHECK(!tc_suspect_pending_block(0x04u, msg, sizeof(msg)), "a warn is never a block");
+    /* item 7: the erase makes the store restart (a bad-file flag and the started flag do not outlive it) */
+    TEST_CHECK(tc_suspect_erase_for_reset() == ESP_OK && !tc_suspect_ready(), "the factory erase leaves the store unstarted");
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_ready() && !tc_suspect_pending_block(0x07u, msg, sizeof(msg)), "and the next flush restarts it, nothing pending");
+    tss_unmount();
+}
+
 void run_test_tc_suspect_store(void)
 {
     test_tss_validator();
@@ -312,4 +372,5 @@ void run_test_tc_suspect_store(void)
     test_tss_power_loss_mid_write();
     test_tss_fail_open_and_unknown_stamp();
     test_tss_backup_and_reset();
+    test_tss_review_fixes();
 }
