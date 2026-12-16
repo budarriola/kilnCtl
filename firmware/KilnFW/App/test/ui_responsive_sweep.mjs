@@ -92,7 +92,7 @@ const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 const { resolveDriversDir, listDriverFiles, walkFiles } = require('./_drivers_layout.js');
 const DEFAULT_DRIVERS_DIR = resolveDriversDir(__dirname);
-const DEFAULT_WIDTHS = [320, 360, 390, 768, 1280, 1920];
+const DEFAULT_WIDTHS = [320, 360, 390, 480, 768, 1280, 1920];
 const VIEWPORT_HEIGHT = 1400; // tall enough that vertical scroll never masks a horizontal-overflow bug
 const MIN_TARGET_PX = 32; // profiles_page.html catalogue Use/Save bug measured 81x19 -- see WEB_UI_RESPONSIVE.md sec 3 item 3
 const CDP_CALL_TIMEOUT_MS = 20000; // see CdpSession.send() -- bounds every single CDP round trip
@@ -406,6 +406,14 @@ const ZONES_BASE_FIXTURE = `
   window.renderZones();
 `;
 
+const AZ_BASE = `var s = { state: 'ST', method: 'allzones', az_phase: 4, az_phase_name: 'REACH', az_flags: FL, az_flag_names: FN, est_remaining_s: 5400, trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 1000, sample_count: 50, az_tuned_zones: [0, 1, 2], az_k_i: [1.5, 1.4, 1.6], az_w_i: [0.4, 0.3, 0.3], az_kprime_dwell: [2.1, null, 2.0] };
+    document.getElementById('pidAutotuneSection').hidden = false; document.getElementById('pidAutotuneHint').hidden = true;
+    window.azUpdate(s);`;
+const AZ_VARIANTS = {
+  az_running: AZ_BASE.replace('ST', 'allzones').replace('FL', '0').replace('FN', '[]'),
+  az_done_flagged: AZ_BASE.replace('ST', 'done').replace('FL', '16384').replace('FN', "['REACH_STOP','DWELL_NONE','FUTURE_BIT']"),
+};
+Object.assign(TUNING_REC_VARIANTS, AZ_VARIANTS);
 // PAGE_FIXTURES values are either a single fixture-script string (run once,
 // as before) or an array of {suffix, script} variants -- main() sweeps every
 // variant at every width, so a page with N variants gets N times as many

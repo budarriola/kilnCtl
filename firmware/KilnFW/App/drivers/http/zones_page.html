@@ -542,6 +542,7 @@ firing or autotune runs).</p>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
 <p id="azStatus" class="hint kc-live-value">Idle.</p>
 <p id="azFlags" class="verdict-bad" style="display:none;"></p>
+<p id="azTraceLink" class="hint" style="display:none;"><a href="/api/autotune/trace.csv" download>Download trace CSV</a> (in the selected unit)</p>
 <div class="table-scroll"><div id="azResults"></div></div>
 </div>
 </div>
@@ -1339,7 +1340,7 @@ var FUZZY_RULE_TABLE_HTML =
 // wraps a key's text in the <details class="info"> disclosure; the field's
 // one-line label stays inline where it was.
 var INFO_HTML = {
-  coupling: '<p class="hint">Cross-zone coupling to feedforward: ' + kgU() + ' per unit duty at the ' +
+  coupling: '<p class="hint">Cross-zone coupling to feedforward: ' + '@@KGU@@' + ' per unit duty at the ' +
     'other zone\'s heater, measured, not a ratio -- 0 means no coupling measured/assumed. There ' +
     'is no per-pair autotune step yet, so this is an editable field: ' +
     'one number per other zone, diagonal omitted (self-gain is the identified plant model\'s job). ' +
@@ -1350,7 +1351,7 @@ var INFO_HTML = {
     '<p class="hint">Adjustment strength (0-100%) controls how far the fuzzy layer may move ' +
     'Kp/Ki/Kd away from the base gains above; 0 means the fuzzy layer has no effect and must ' +
     'reproduce the base gains exactly.</p>',
-  sanity: '<p class="hint">The dead-element check (' + kgU() + '/min, 0 = firmware default 0.5). While ' +
+  sanity: '<p class="hint">The dead-element check (' + '@@KGU@@' + '/min, 0 = firmware default 0.5). While ' +
     'the executor drives this zone below setpoint, its reading must rise at least this much per ' +
     'minute over the window below, or the zone trips as a detached thermocouple / dead element / ' +
     'open relay. Too HIGH false-trips a slow, well-insulated or lightly-loaded kiln that is ' +
@@ -1401,7 +1402,7 @@ var INFO_HTML = {
     'profile segment on the Profiles page, not here -- this page only sets what kind of device it ' +
     'is and its fail-safe/hysteresis/timing properties.</p>',
   couplingDiag: '<p class="hint">The coupling identification\'s own diagonal cell: this zone\'s ' +
-    'self-gain (' + kgU() + '/duty), measured the same way the off-diagonal coupling cells above are, not ' +
+    'self-gain (' + '@@KGU@@' + '/duty), measured the same way the off-diagonal coupling cells above are, not ' +
     'a ratio. 0 means unmeasured. This is a measured quantity like the coupling matrix -- omitting ' +
     'it from a save preserves its stored value, and it is never something one zone inherits from ' +
     'another\'s stored value.</p>',
@@ -1430,7 +1431,7 @@ function setInfoSectionOpen(key, open) {
 function infoDetailsHtml(key, aboutLabel) {
   var open = isInfoSectionOpen(key) ? ' open' : '';
   return '<details class="info" data-infokey="' + key + '"' + open + '>' +
-    '<summary aria-label="About ' + aboutLabel + '">i</summary>' + INFO_HTML[key] + '</details>';
+    '<summary aria-label="About ' + aboutLabel + '">i</summary>' + INFO_HTML[key].split('@@KGU@@').join(kgU()) + '</details>';
 }
 
 function cgcChOptions(mask) {
@@ -3865,12 +3866,13 @@ var azLastDone = false;
 function azUpdate(s) {
   var p = azParseStatus(s);
   var st = document.getElementById('azStatus');
-  if (!p) { azLastDone = false; document.getElementById('azAcceptBtn').disabled = true; return false; }
+  if (!p) { azLastDone = false; document.getElementById('azTraceLink').style.display = 'none'; document.getElementById('azAcceptBtn').disabled = true; return false; }
   st.textContent = azStatusLine(p);
   var fl = document.getElementById('azFlags');
   var line = (p.state === 'done' || p.state === 'aborted') ? azFlagLine(p) : '';
   fl.textContent = line; fl.style.display = line ? '' : 'none';
   document.getElementById('azResults').innerHTML = azResultsHtml(p, window.kcEscapeHtml);
+  document.getElementById('azTraceLink').style.display = (p.state !== 'idle' && s.sample_count > 0) ? '' : 'none';
   azLastDone = p.state === 'done';
   document.getElementById('azAcceptBtn').disabled = !azLastDone;
   return true;
