@@ -9846,6 +9846,7 @@ static void test_e3k_ownership_and_exit(void)
 }
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0); /* E3m: unbuffered, so a crash in a mutated run still shows the FAIL lines printed before it */
     run_test_autotune_engine_prestart();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     if (g_test_failures > 0) {
