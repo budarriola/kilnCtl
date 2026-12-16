@@ -776,7 +776,7 @@ typedef struct {
     struct az_ws *az_ws;
     bool     az_started;
     bool     az_abort_req;
-    uint16_t az_flags;
+    uint32_t az_flags;
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
     uint32_t az_dwell_s;
@@ -1201,11 +1201,12 @@ typedef struct az_ws {
     bool     has_curve[AAZ_MAX_ZONES];
     double   kramp;
     float    tau_climb_s;
-    uint16_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
+    uint32_t flags;                        /* AUTOTUNE_AZ_FLAG_* */
     /* E3m (autotune_engine_allzones_guard.c): consecutive ramp samples, weak-judgment and pinned-judgment runs per zone, the reachable max */
-    uint16_t gd_app, gd_proj, gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES];
+    uint16_t gd_app, gd_inph, gd_proj[AAZ_MAX_ZONES], gd_weak[AAZ_MAX_ZONES], gd_pin[AAZ_MAX_ZONES], gd_fall[AAZ_MAX_ZONES];
+    uint8_t  gd_ph, gd_pre;               /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry */
     float    reach_c, gd_anc_c[AAZ_MAX_ZONES];
-    uint32_t gd_anc_s;
+    uint32_t gd_anc_s[AAZ_MAX_ZONES];
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     uint8_t  finish_tries;

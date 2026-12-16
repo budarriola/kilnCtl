@@ -33,6 +33,8 @@ void fx_close(void);
 /* Test hooks: a run-level fault / an operator-or-safety pause (state only; neither is cleared by the API under test). */
 void fx_inject_fault(int zone);
 void fx_inject_pause(void);
+/* E3m: the element of `zone` delivers `fraction` of its power from now on (0 = dead); sfe_inject_element_weak on the open session. */
+bool fx_inject_element_weak(int zone, float fraction);
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
 int  fx_lock_violations(void);     /* at_* calls made while g_test_stub_lock_depth > 0 */
 void fx_reset_lock_violations(void); /* the count survives fx_close / fx_open; reset it explicitly */

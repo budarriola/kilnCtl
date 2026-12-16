@@ -97,6 +97,11 @@ void fx_inject_pause(void)
     if (fx.open) fx.state = PROFILE_EXEC_PAUSED;
 }
 
+bool fx_inject_element_weak(int zone, float fraction)
+{
+    return fx.open && fx.s && sfe_inject_element_weak(fx.s, zone, fraction);
+}
+
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }
 int fx_lock_violations(void) { return fx.lock_violations; }
 void fx_reset_lock_violations(void) { fx.lock_violations = 0; }

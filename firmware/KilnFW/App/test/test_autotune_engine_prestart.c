@@ -9395,9 +9395,15 @@ static void test_e3l_climb_and_dwell(void)
     s_stub_at_hold_now_refuse = 3;
     {
         const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
-        for (int i = 0; i < 130 && k_running() && s_at.az_ws->ph != AZ_P_SETTLE; i++) k_feed3(2, false, t, c, c); /* E3m: stop at the settle: a zone flat at u = 1 IN band is the pinned-duty abort, 10 min on */
+        for (int i = 0; i < 130 && k_running(); i++) k_feed3(2, false, t, c, c);
         TEST_CHECK(s_stub_at_hold_now_calls == 4 && s_stub_at_hold_now_t == 905.0f && s_at.az_ws && s_at.az_ws->ph == AZ_P_SETTLE,
                    "hold-now refused three times, retried each tick, lands on the fourth with the fired reading");
+        /* E3m: the saturated fired zone entering the settle is not judged on the climb window that came before it */
+        for (int i = 0; i < 40 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(k_running() && s_stub_at_hold_now_calls == 4, "a saturated fired zone entering the settle: no verdict in its first 10 min (the window began in the climb), and no extra hold-now");
+        for (int i = 0; i < 200 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 && s_at.az_t_test_c == 905.0f,
+                   "held flat at full command in band for a full in-phase window it ends DONE, flagged REACH_STOP at T_test, never ABORTED");
     }
     /* an unsaturated climb never fires (a predicted duty is not the measured one) */
     l_climb_run(err, sizeof(err));
@@ -9554,6 +9560,8 @@ static az_ws_t *m_ws_new(az_p_t ph)
     const uint8_t zi[3] = {0, 1, 2};
     az_ws_init(w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 600.0f);
     w->ph = ph;
+    w->gd_ph = (uint8_t)ph;      /* the guard has been in this phase for a full window already */
+    w->gd_inph = AZ_WIN_N;
     w->cw_n = AZ_WIN_N;
     w->t_test_c = 1105.0f;
     return w;
@@ -9572,18 +9580,22 @@ static void m_fill(az_ws_t *w, float t0, float rise_c_min, float u_c, float u_d,
     w->cw_pos = 0;
 }
 
-static az_guard_t m_judge(az_ws_t *w, uint8_t *zone)
+static az_guard_t m_judge_at(az_ws_t *w, uint8_t *zone, uint32_t elapsed_s)
 {
+
     profile_exec_at_snapshot_t sn;
     memset(&sn, 0, sizeof(sn));
     sn.valid = true;
+    for (int q = 0; q < 3; q++) sn.zone[q].setpoint_c = w->last_good_c[q] + 50.0f; /* every zone reads 50 C under its setpoint */
     *zone = 99;
-    return az_guard_sample(w, &sn, 0u, zone);
+    return az_guard_sample(w, &sn, elapsed_s, zone);
 }
+
+static az_guard_t m_judge(az_ws_t *w, uint8_t *zone) { return m_judge_at(w, zone, 0u); }
 
 static void test_e3m_guards(void)
 {
-    TEST_SECTION("E3m: weak or dead element: the ramp rate test, the pinned-duty rule (flat only, hold / settle / dwell), the reachable max, the dwell budget");
+    TEST_SECTION("E3m: weak or dead element: the ramp rate test, the pinned-duty rule (flat only, in-phase window, per phase), falling while pinned, the reachable max, the projection per zone, the dwell budget");
     uint8_t z;
     az_ws_t *w;
 
@@ -9591,6 +9603,11 @@ static void test_e3m_guards(void)
     w = m_ws_new(AZ_P_DWELL);
     m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
     TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "dwell: zone 1 flat at u = 1 for 10 min aborts and names zone 1");
+    w->gd_pin[1] = 0;
+    w->gd_pre = 1u << 1; /* ... but a zone that was already pinned when the dwell began is not an abort */
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "dwell: a zone already pinned at dwell entry does not abort");
+    free(w);
+    w = m_ws_new(AZ_P_DWELL);
     m_fill(w, 1000.0f, 0.5f, 0.5f, 0.5f, 1, 1.0f);
     TEST_CHECK(m_judge(w, &z) == AZG_NONE, "dwell: the same zone at u = 1 and still rising 0.5 C/min completes (underpowered, not dead)");
     free(w);
@@ -9607,25 +9624,70 @@ static void test_e3m_guards(void)
     while (n < 400 && m_judge(w, &z) == AZG_NONE) n++;
     TEST_CHECK(n == 120, "0.1 tau_est = 30 min: the abort comes at 30 min of pinned duty, not at 10");
     free(w);
-    /* settle: out of band is E3l's test_stop, in band is the rule */
+    /* the window must lie inside the phase: the first 10 min of a phase judge nothing, whatever the window holds from before */
+    w = m_ws_new(AZ_P_HOLD);
+    w->gd_ph = (uint8_t)AZ_P_RAMP;
+    w->gd_inph = 0u;
+    m_fill(w, 780.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
+    for (n = 1; n < 60; n++) {
+        if (m_judge(w, &z) != AZG_NONE) break;
+    }
+    TEST_CHECK(n == 60, "a window that began before the phase is never judged: no verdict in the first 59 samples of the checkpoint hold");
+    TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 2, "... and the 60th sample (a full in-phase window) judges it");
+    free(w);
+    /* settle: out of band is E3l's test_stop, in band is a flagged stop (not an abort) */
     w = m_ws_new(AZ_P_SETTLE);
     m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
-    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "settle: a pinned zone 105 C out of band is test_stop's, not an abort");
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "settle: a pinned zone 105 C out of band is test_stop's, not a verdict");
     m_fill(w, 1104.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
-    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "settle: a pinned zone inside the band aborts");
+    TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 1, "settle: a pinned zone inside the band ends the run flagged (DONE), never aborted");
     free(w);
-    /* checkpoint hold: flat below the setpoint at full command is the reachable max, flat at the setpoint is an abort */
+    /* checkpoint hold: flat below the setpoint at full command is the reachable max; in band the checkpoint plan decides */
     w = m_ws_new(AZ_P_HOLD);
     m_fill(w, 780.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
     TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 2 && fabsf(w->reach_c - 780.0f) < 0.5f, "hold: flat 55 C under T_cp at u = 1 ends at the reachable maximum");
-    m_fill(w, 835.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
-    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 2, "hold: flat at T_cp with u = 1 aborts");
     free(w);
-    /* the dwell budget */
+    w = m_ws_new(AZ_P_HOLD);
+    m_fill(w, 835.0f, 0.0f, 0.5f, 0.5f, 2, 1.0f);
+    for (n = 0; n < 200; n++) {
+        if (m_judge(w, &z) != AZG_NONE) break;
+    }
+    TEST_CHECK(n == 200, "hold: flat AT T_cp with u = 1 is never a guard verdict (the E3k checkpoint plan stops at u_cp >= 0.85)");
+    free(w);
+    /* falling while pinned, every phase: an element that died after the cold part of ramp 1 */
+    w = m_ws_new(AZ_P_CLIMB);
+    m_fill(w, 600.0f, -0.5f, 0.5f, 0.5f, 1, 1.0f);
+    w->fire_pending = true; /* even with the climb detector firing */
+    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "climb: full command, below the setpoint and falling aborts naming the zone");
+    m_fill(w, 600.0f, 0.5f, 0.5f, 0.5f, 1, 1.0f);
+    w->gd_fall[1] = 0;
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "climb: the same zone rising is not an abort");
+    free(w);
+    /* the ramp-1 projection is per zone: a slow zone in slot 1 stops the run, zones 0 and 2 are past T_cp and judge nothing */
+    w = m_ws_new(AZ_P_RAMP);
+    w->seg_cp = 1;
+    w->gd_app = 200;
+    m_fill(w, 500.0f, 0.0f, 0.5f, 0.5f, -1, 0.5f);
+    for (int q = 0; q < AZ_WIN_N; q++) {
+        w->cw_t[0][q] = 840.0f;
+        w->cw_t[2][q] = 840.0f;
+    }
+    TEST_CHECK(m_judge_at(w, &z, 1000u) == AZG_NONE, "projection: the first sample only sets the anchor");
+    for (n = 0; n < 40; n++) {
+        if (m_judge_at(w, &z, 2400u + (uint32_t)n * 10u) == AZG_REACH) break;
+    }
+    TEST_CHECK(n < 40 && z == 1, "projection: a zone in slot 1 that cannot make T_cp in time ends the run at its reachable max (per-zone anchors)");
+    free(w);
+    /* the dwell budget, also for a run with no checkpoint (the single ramp to T_test) */
     w = m_ws_new(AZ_P_SETTLE);
     TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 5400u - 1u) && az_guard_budget_out(w, 16u * 3600u - 5400u), "settle: the dwell minimum no longer fits at cap - 90 min");
     w->ph = AZ_P_CLIMB;
     TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 5400u), "climb: likewise");
+    w->ph = AZ_P_RAMP;
+    w->seg_cp = AZ_SEG_NONE;
+    TEST_CHECK(az_guard_budget_out(w, 16u * 3600u - 5400u), "no checkpoint: the single ramp to T_test is the climb, likewise");
+    w->seg_cp = 1;
+    TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u - 5400u), "a ramp toward the checkpoint is not cut by the budget");
     w->ph = AZ_P_DWELL;
     TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u), "dwell: an entered dwell is never cut by the budget (the cap rule keeps its own end)");
     free(w);

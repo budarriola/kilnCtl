@@ -479,7 +479,7 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
         s_at.az_cp_s = w->cp_s;
     }
     s_at.tau_climb_s = w->tau_climb_s;
-    if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
+    if (w->ph >= AZ_P_SETTLE || (w->flags & AUTOTUNE_AZ_FLAG_REACH_STOP)) s_at.az_t_test_c = w->t_test_c;
     if (w->dwell_valid) {
         for (uint8_t k = 0; k < w->nz; k++) {
             s_at.az_k_i[w->zi[k]] = (float)w->dw_k[k]; /* zone-indexed like az_u_cp */
@@ -515,8 +515,7 @@ static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
 /* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
 static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, const char *why)
 {
-    w->t_test_c = fminf(t_c, w->t_test_c);
-    w->ph = AZ_P_SETTLE;
+    w->t_test_c = fminf(t_c, w->t_test_c); /* the phase stays what it was: the trace's last sample must not record a SETTLE that never began */
     w->flags |= AUTOTUNE_AZ_FLAG_REACH_STOP;
     az_finish(w, true, why);
 }
@@ -666,7 +665,7 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
 
 /* Either the detector fired or the ramp reached the nominal T_test: rewrite the rest of the schedule into one open-ended all-zone hold at
  * that temperature (executor, no lock held). A refusal is retried next tick. */
-static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
+static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 {
     float t_c;
     bool fired = false;
@@ -676,19 +675,21 @@ static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     } else if ((w->ph == AZ_P_CLIMB || (w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE)) && sn->dwelling && sn->segment_index == w->seg_final) {
         t_c = w->t_test_c; /* the ramp arrived at the nominal T_test and the open dwell began */
     } else {
-        return;
+        return false;
     }
     AZ_OUTSIDE_LOCK("hold now");
     if (!profile_executor_at_hold_now(t_c)) {
         if (++w->hold_refused >= AZ_HOLD_REFUSE_MAX) {
             w->flags |= AUTOTUNE_AZ_FLAG_HOLD_REFUSED;
             az_finish(w, false, "the executor refused the hold at T_test 30 times in a row");
+            return true; /* the workspace is freed: the caller must not touch it */
         }
-        return;
+        return false;
     }
     w->hold_refused = 0u;
     az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
     az_enter_settle(w, t_c, fired);
+    return false;
 }
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
 static AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
@@ -813,7 +814,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         }
         if (profile_executor_at_end_hold()) w->ph = AZ_P_CLIMB; /* refused (not dwelling this tick): retried next tick */
     }
-    az_climb_end_check(w, sn);
+    if (az_climb_end_check(w, sn)) return;
     if (w->dwell_pending && az_dwell_fit_step(w)) return;
     if (w->hc_pending != 0u && !w->cp_done) az_hold_conv_tick(w);
     if (w->refit_pending && w->ph < AZ_P_SETTLE) { /* Q12: one zone per tick, after the sample, outside the lock */

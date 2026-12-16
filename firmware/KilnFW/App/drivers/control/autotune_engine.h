@@ -105,7 +105,7 @@ typedef struct {
     autotune_az_phase_t az_phase;
     float    tau_climb_s;
     float    est_remaining_s;
-    uint16_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    uint32_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
     uint16_t trace_period_s;    /* E3n: seconds per stored trace sample (10 for a single-zone run, 40 for an all-zones run: 16 h in 1440 samples) */
     /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; slot k = the k-th tuned zone, lowest zone
      * first; NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
