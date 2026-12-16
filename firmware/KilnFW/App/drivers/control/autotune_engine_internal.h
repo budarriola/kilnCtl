@@ -1269,6 +1269,8 @@ typedef struct az_ws {
     char     rl_scratch[8];
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];
+    float    rl_zmin[AAZ_MAX_ZONES], rl_zmax[AAZ_MAX_ZONES], rl_obs[AAZ_MAX_ZONES]; /* the zone's swing over its last full heater window (the allowance when no k' is known) */
+    uint32_t rl_wtick;
     float    rl_ext[AAZ_MAX_ZONES];         /* the most a zone can rise inside one heater window at its top level (k' x duty x window): the relay limit's allowance */
     float    rl_climb_floor_s, rl_margin_c, rl_a; /* guard 1 climb-window floor; the T_test margin of the skip rule; half peak-to-peak of the last cycle */
     uint32_t rl_gen;                       /* zones config generation at the hand-over */

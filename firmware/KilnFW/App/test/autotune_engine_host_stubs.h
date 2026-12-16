@@ -303,9 +303,12 @@ void profile_executor_at_board_lock_set(bool on)
     TEST_CHECK(g_test_stub_lock_depth == 0, "board_lock_set is called with no engine lock held");
     s_stub_at_board_lock = on;
 }
+static bool s_stub_halt_aborts = false; /* E3o: like production, halt() asks a live all-zones engine to abort */
+void autotune_engine_abort(const char *reason);
 void profile_executor_halt(void)
 {
     TEST_CHECK(g_test_stub_lock_depth == 0, "halt is called with no engine lock held");
+    if (s_stub_halt_aborts) autotune_engine_abort("stopped by the operator");
     s_stub_at_halt_calls++;
     s_stub_at_board_lock = false;
 }

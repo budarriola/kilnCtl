@@ -178,7 +178,13 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     zr->heater_cfg.min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
     heater_output_reset(&zr->heater_state);
     {
-        const double kp = isfinite(w->dw_kp[k]) && w->dw_kp[k] > 0.0 ? w->dw_kp[k] : 0.0;
+        /* k' of the dwell, else of the checkpoint, else the bootstrap's; 0 = unknown (the observed per-window swing is used then) */
+        double kp = (isfinite(w->dw_kp[k]) && w->dw_kp[k] > 0.0) ? w->dw_kp[k] : 0.0;
+        if (!(kp > 0.0) && isfinite(w->kp_use[k]) && w->kp_use[k] > 0.0) kp = w->kp_use[k];
+        if (!(kp > 0.0) && isfinite(w->snap.zone[zi].kprime_c_per_s) && w->snap.zone[zi].kprime_c_per_s > 0.0f) kp = (double)w->snap.zone[zi].kprime_c_per_s;
+        w->rl_zmin[k] = 1e9f;
+        w->rl_zmax[k] = -1e9f;
+        w->rl_obs[k] = 0.0f;
         w->rl_ext[k] = (float)(kp * (double)w->rl_w[k] * ((double)w->rl_uhold + (double)w->rl_dmax) * (double)zr->heater_cfg.window_ms / 1000.0);
     }
     const double frac = cum_before - floor(cum_before);
@@ -410,11 +416,23 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
     uint8_t hot = 0u, cold = 0u;
     bool over = false;
     for (uint8_t k = 0; k < w->nz; k++) {
-        const float band = fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 2.0f * w->rl_ext[k]);
+        if (w->last_good_c[k] < w->rl_zmin[k]) w->rl_zmin[k] = w->last_good_c[k];
+        if (w->last_good_c[k] > w->rl_zmax[k]) w->rl_zmax[k] = w->last_good_c[k];
+        const float swing = fmaxf(w->rl_ext[k] * (2.0f / 3.0f), w->rl_obs[k]); /* the known-k' allowance keeps its earlier 2 x ext */
+        /* no k' and no full window observed yet: the band cannot be judged, only the kiln limit below stands (the zone guards run regardless) */
+        const float band = (swing > 0.0f) ? fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 3.0f * swing) : 1e9f;
         if (band > bmax) bmax = band;
         if (w->last_good_c[k] > w->t_test_c + band) over = true;
         if (w->last_good_c[k] > w->last_good_c[hot]) hot = k;
         if (w->last_good_c[k] < w->last_good_c[cold]) cold = k;
+    }
+    if (++w->rl_wtick >= (uint32_t)(s_at.zr[w->zi[0]].heater_cfg.window_ms / 1000u > 0u ? s_at.zr[w->zi[0]].heater_cfg.window_ms / 1000u : 1u)) {
+        w->rl_wtick = 0u; /* one heater window done: each zone's observed swing over it */
+        for (uint8_t k = 0; k < w->nz; k++) {
+            if (w->rl_zmax[k] >= w->rl_zmin[k] && w->rl_zmax[k] - w->rl_zmin[k] > w->rl_obs[k]) w->rl_obs[k] = w->rl_zmax[k] - w->rl_zmin[k]; /* the largest so far */
+            w->rl_zmin[k] = 1e9f;
+            w->rl_zmax[k] = -1e9f;
+        }
     }
     const float c = w->last_good_c[hot];
     if (!over && !(c > w->kiln_max_c - 0.5f * w->rl_margin_c)) return false;

@@ -275,6 +275,7 @@ void abort_locked(const char *reason)
     if (s_at.state == AUTOTUNE_ENGINE_ALLZONES) {
         /* E3k: the executor owns the heat of an all-zones run and is never called with this lock held: leave the request for
          * the engine task, which ends the run through its single exit funnel within a tick (autotune_az_task_tick). */
+        if (s_at.az_ws && s_at.az_ws->finishing) return; /* the exit funnel already fixed the outcome and its text (its own halt() must not rewrite it as an operator stop) */
         s_at.az_abort_req = true;
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason ? reason : "aborted");
         return;
