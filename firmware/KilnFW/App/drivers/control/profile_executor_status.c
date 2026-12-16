@@ -534,6 +534,8 @@ void profile_executor_get_status(profile_exec_status_t *out)
     }
     memset(out, 0, sizeof(*out));
     out->witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: 0 would name segment 0 */
+    out->witness_pinned_zone = -1;           /* WP7b */
+    for (uint8_t wi = 0; wi < WITNESS_SET_CONES; wi++) out->witness_cone_set[wi] = -1;
 
     /* See profile_executor_run()'s guard comment above -- this is the exact
      * call chain (safety_poll_task -> safety_build_and_send_context() ->
@@ -587,7 +589,13 @@ void profile_executor_get_status(profile_exec_status_t *out)
             out->witness_added_min = (int16_t)wr->added_min;
             out->witness_headroom_min = (int16_t)witness_rec_headroom_min(wr);
             out->witness_seq = wr->seq;
+            out->witness_net_min = wr->net_min;
+            out->witness_pinned_zone = wr->pinned_zone;
+            out->witness_cone_gen = wr->cone_gen;
+            out->witness_cones_frozen = wr->cones_frozen;
+            for (uint8_t wi = 0; wi < WITNESS_SET_CONES; wi++) out->witness_cone_set[wi] = wr->cone_set[wi];
             for (uint8_t wi = 0; wi < WITNESS_REC_ZONES; wi++) {
+                if (wr->z[wi].anchored) out->witness_anchored_mask |= (uint8_t)(1u << wi);
                 if (wr->z[wi].placed) out->witness_placed_mask |= (uint8_t)(1u << wi);
                 if (wr->z[wi].observed) out->witness_observed_mask |= (uint8_t)(1u << wi);
             }
@@ -876,6 +884,63 @@ void profile_executor_witness_note_added(int added_min)
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     if (witness_run_active_locked()) witness_rec_note_added(&s_exec.witness, added_min);
     xSemaphoreGive(s_exec.lock);
+}
+
+bool profile_executor_witness_zone_token(int zone, uint32_t *token)
+{
+    if (token) *token = 0;
+    if (!token || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && s_exec.witness.setup && zone >= 0 && zone < WITNESS_REC_ZONES;
+    if (ok) *token = witness_rec_zone_token(&s_exec.witness, zone);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_commit_anchor(int zone, double tx_min, uint32_t token)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && witness_rec_commit_anchor(&s_exec.witness, zone, tx_min, token);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_set_pinned(int zone)
+{
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && s_exec.witness.setup && witness_rec_set_pinned(&s_exec.witness, zone);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint16_t live_gen)
+{
+    if (!cones || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && witness_rec_freeze_cone_set(&s_exec.witness, cones, live_gen);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
+{
+    if (s_exec.lock == NULL) return;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    if (witness_run_active_locked()) witness_rec_note_net(&s_exec.witness, old_dwell_min, new_dwell_min);
+    xSemaphoreGive(s_exec.lock);
+}
+
+bool profile_executor_get_running_profile(profile_t *out)
+{
+    if (!out || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    /* Live editing is allowed RUNNING, PAUSED and FAULTED (profile_executor_live_status_t.active). */
+    const bool ok = s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_FAULTED;
+    if (ok) *out = s_exec.profile;
+    xSemaphoreGive(s_exec.lock);
+    return ok;
 }
 
 void profile_executor_get_live_status(profile_executor_live_status_t *out)

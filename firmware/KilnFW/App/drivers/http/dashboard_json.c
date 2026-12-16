@@ -99,6 +99,73 @@ void json_escape(const char *src, char *out, size_t out_cap)
     kiln_json_escape_ctl(src, out, out_cap);
 }
 
+size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone)
+{
+    return json_append_clamped(json, cap, o, "\"trim_drop\":{\"mask\":%u,\"why\":%u,\"zone\":%u}", (unsigned)mask, (unsigned)why,
+                               (unsigned)zone);
+}
+
+/* ---- WP7b: the run-level witness object (dashboard_json.h documents the shape) ---- */
+static void wj_num(char *dst, size_t cap, double v, const char *fmt)
+{
+    if (isfinite(v)) snprintf(dst, cap, fmt, v);
+    else snprintf(dst, cap, "null");
+}
+
+size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
+                           const char *(*cone_label)(int cone_index))
+{
+    if (st->state == PROFILE_EXEC_IDLE) return o;
+    const bool has_seg = st->witness_seg != 0xFF;
+    const bool setup = has_seg || st->witness_placed_mask != 0;
+    o = json_append_clamped(json, cap, o,
+                            "\"witness\":{\"setup\":%s,\"hot_start\":%s,\"pre_done\":%s,\"scheduled_dwell_min\":%d,"
+                            "\"added_min\":%d,\"headroom_min\":%d,\"net_min\":%d,\"seq\":%u,\"cone_gen\":%u,"
+                            "\"placed_mask\":%u,\"observed_mask\":%u,\"anchored_mask\":%u,",
+                            setup ? "true" : "false", st->witness_hot_start ? "true" : "false",
+                            st->witness_pre_done ? "true" : "false", (int)st->witness_scheduled_dwell_min,
+                            (int)st->witness_added_min, (int)st->witness_headroom_min, (int)st->witness_net_min,
+                            (unsigned)st->witness_seq, (unsigned)st->witness_cone_gen, (unsigned)st->witness_placed_mask,
+                            (unsigned)st->witness_observed_mask, (unsigned)st->witness_anchored_mask);
+    if (has_seg) o = json_append_clamped(json, cap, o, "\"seg\":%u,", (unsigned)st->witness_seg);
+    else o = json_append_clamped(json, cap, o, "\"seg\":null,");
+    if (st->witness_pinned_zone >= 0) o = json_append_clamped(json, cap, o, "\"pinned_zone\":%d,", (int)st->witness_pinned_zone);
+    else o = json_append_clamped(json, cap, o, "\"pinned_zone\":null,");
+    if (st->witness_cones_frozen) {
+        o = json_append_clamped(json, cap, o, "\"cone_set\":[");
+        for (int i = 0; i < 3; i++) {
+            const char *lb = cone_label ? cone_label((int)st->witness_cone_set[i]) : NULL;
+            char esc[24];
+            if (lb) json_escape(lb, esc, sizeof(esc));
+            else snprintf(esc, sizeof(esc), "%d", (int)st->witness_cone_set[i]);
+            o = json_append_clamped(json, cap, o, "%s\"%s\"", i ? "," : "", esc);
+        }
+        o = json_append_clamped(json, cap, o, "],");
+    } else {
+        o = json_append_clamped(json, cap, o, "\"cone_set\":null,");
+    }
+    o = json_append_clamped(json, cap, o, "\"zones\":[");
+    bool first = true;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const profile_exec_zone_status_t *z = &st->zones[zi];
+        const bool placed = (st->witness_placed_mask >> zi) & 1u;
+        if (!z->active && !placed) continue;
+        char dm[16], os[16], ta[16];
+        wj_num(dm, sizeof(dm), z->duty_mean_valid ? (double)z->duty_mean_300s : (double)NAN, "%.3f");
+        wj_num(os, sizeof(os), z->active ? (double)z->own_setpoint_c : (double)NAN, "%.2f");
+        wj_num(ta, sizeof(ta), z->active ? (double)z->trim_applied_c : (double)NAN, "%.2f");
+        o = json_append_clamped(json, cap, o,
+                                "%s{\"zone\":%u,\"placed\":%s,\"observed\":%s,\"anchored\":%s,\"duty_mean_300s\":%s,"
+                                "\"own_setpoint_c\":%s,\"trim_applied_c\":%s}",
+                                first ? "" : ",", (unsigned)zi, placed ? "true" : "false",
+                                ((st->witness_observed_mask >> zi) & 1u) ? "true" : "false",
+                                ((st->witness_anchored_mask >> zi) & 1u) ? "true" : "false", dm, os, ta);
+        first = false;
+    }
+    o = json_append_clamped(json, cap, o, "]},");
+    return o;
+}
+
 /* Shared by both handlers below: one JSON object per active zone. Appends
  * to *o, using the APPEND-into-json-buffer pattern every other handler in
  * dashboard_http.c already uses (the caller owns the buffer/APPEND macro

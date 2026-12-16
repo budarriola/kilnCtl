@@ -91,6 +91,17 @@ typedef enum {
     EVENT_CODE_FIRING_RAMP_LAG_STARTED = 5,
     EVENT_CODE_FIRING_RAMP_LAG_CLEARED = 6,
 
+    /* WITNESS_CONE_PLAN.md sec 7 (WP7b; the emitters are WP9's apply route). note is at most 15 characters
+     * (witness_record.h's witness_rec_note_* formatters build them):
+     *   WITNESS (7): one per observed set per apply (record-only and anchoring included), zone = the set's zone,
+     *     arg = (new_dwell_min << 16) | old_dwell_min, note "<cone> <g><f><u> <dT>[r]" or "<cone> <g><f><u> a<t_x>".
+     *   WITNESS_LEARN (8): per learned-offset change, arg = new offset in 0.1 C, note "z2 +3.0 n5" / "z2 +9.0 big" /
+     *     "z2 undo" / "z2 reset" / "z2 cal".
+     *   WITNESS_TRIM (9): per zone trim change, arg = new trim in 0.1 C, note "seg4 +6.0". */
+    EVENT_CODE_FIRING_WITNESS = 7,
+    EVENT_CODE_FIRING_WITNESS_LEARN = 8,
+    EVENT_CODE_FIRING_WITNESS_TRIM = 9,
+
     EVENT_CODE_TUNE_STARTED = 16,
     EVENT_CODE_TUNE_DONE = 17,
     EVENT_CODE_TUNE_ABORTED = 18,

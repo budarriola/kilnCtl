@@ -9,7 +9,8 @@
 //   - set has_learned from n_z > 0;
 //   - at most ONE learned-offset-only solve per firing, learned_start true on that solve only;
 //   - restart a zone's intervals on replaced_prev; commit the cap and the restart only with an accepted apply.
-// Deferred to WP7b (plan WP7 row): anchoring (anchored flag, t_x, anchoring commit), pinned zone, net_min, cone-set generation.
+// WP7b adds: anchoring (anchored flag, t_x, the anchoring commit, which sets observed), the pinned zone, net_min and the frozen
+// cone set with the live-edit generation it was computed for.
 #ifndef WITNESS_RECORD_H
 #define WITNESS_RECORD_H
 
@@ -32,6 +33,8 @@ typedef struct {
     bool has_cap;      // dt_cap valid (decision 52)
     bool l_updated;    // learned at least once this firing (n_z counts firings that learned); kept across unplace/re-place (L2)
     bool lz0_set;      // lz0 was taken this firing; kept across unplace/re-place (L2)
+    bool anchored;     // WP7b: hot-start anchoring done (witness_anchor_solve accepted)
+    float tx_min;      // WP7b: the anchored t_x in minutes (valid when anchored)
     double dt_use;     // offset in use
     double cap;        // cautious offset (witness_inference_t.dt_cap)
     double lz0;        // learned offset at run start (or first setup of the zone)
@@ -57,6 +60,11 @@ typedef struct {
     uint16_t origin_peak_dwell_min; // the ORIGIN profile's peak hold (scheduled hold, decision 49)
     float origin_peak_target_c;     // the ORIGIN profile's peak target (identifies the peak across live edits that insert / delete segments)
     uint8_t setup_refusal;      // WITNESS_SETUP_* of the last refused setup (0 = none)
+    int8_t pinned_zone;         // WP7b: -1 = all sets drive, else the pinned zone (a placed one)
+    int16_t net_min;            // WP7b: net minutes the applies changed the peak hold by (signed)
+    bool cones_frozen;          // WP7b: the cone set was frozen at setup
+    int8_t cone_set[WITNESS_SET_CONES]; // WP7b: cone_table indexes (guide, firing, guard), -1 until frozen
+    uint16_t cone_gen;          // WP7b: the live-edit generation the cone set was computed for
     float first_reading_c[WITNESS_REC_ZONES]; // NaN until the zone's first valid reading (hot start re-evaluation)
     witness_rec_zone_t z[WITNESS_REC_ZONES];
 } witness_record_t;
@@ -66,9 +74,14 @@ typedef struct {
     bool setup, hot_start, pre_done;
     uint8_t witness_seg;
     uint16_t seq;
-    int16_t scheduled_dwell_min, added_min, headroom_min;
+    int16_t scheduled_dwell_min, added_min, headroom_min, net_min;
+    int8_t pinned_zone;
+    bool cones_frozen;
+    int8_t cone_set[WITNESS_SET_CONES];
+    uint16_t cone_gen;
     struct {
-        bool placed, observed, has_cap;
+        bool placed, observed, has_cap, anchored;
+        float tx_min;
         uint8_t nint, nrepl;
         float dt_use, cap, lz0;
     } z[WITNESS_REC_ZONES];
@@ -141,6 +154,39 @@ void witness_rec_zone_input(const witness_record_t *r, int zone, bool requested,
 void witness_rec_solve_fill(witness_record_t *r, witness_solve_in_t *out);
 
 void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out);
+
+// ---- WP7b ----
+// The zone's commit token (same formula witness_rec_infer hands out); 0 for a bad zone. The anchoring commit uses it so a stale
+// anchoring (the record changed since the solve) is refused like a stale observation.
+uint32_t witness_rec_zone_token(const witness_record_t *r, int zone);
+
+// Anchoring commit (plan sec 3.6, sim_witness.c's gate.anchoring_only branch): the zone's set is anchored at t_x = tx_min and,
+// like an observation, is then observed (so it drives). Refused (false, nothing changes) for a zone with no placed set, an
+// already anchored zone, a non-finite or negative tx_min, or a stale token. Bumps seq and the zone's seq.
+bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, uint32_t token);
+
+// The pinned zone: -1 = every set drives, else a zone with a placed set (refused, false, otherwise). Bumps seq.
+bool witness_rec_set_pinned(witness_record_t *r, int zone);
+
+// Freeze the cone set (cone_table indexes guide, firing, guard, each >= 0) with the live-edit generation it was computed for. Only
+// the first call after a reset/setup takes effect (the cones are in the kiln: witness corrections never move it); a later call
+// is refused (false) until witness_rec_reset. Requires setup.
+bool witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint16_t live_gen);
+
+// Net minutes of an accepted apply: net_min += new_dwell_min - old_dwell_min (signed, saturating at int16). Bumps seq when it changes.
+void witness_rec_note_net(witness_record_t *r, int old_dwell_min, int new_dwell_min);
+
+// Event-log note formatters (docs/WITNESS_CONE_PLAN.md sec 7; the note field is 16 bytes: at most 15 characters). Each writes a
+// NUL-terminated string into buf (cap >= 16) and returns its length.
+//   obs:    "<cone> <g><f><u> <dT>[r]"   e.g. "6 310 +14.3", "05H 320 -4.0r"  (05HALF -> 05H, 5HALF -> 5H)
+//   anchor: "<cone> <g><f><u> a<tx>"     e.g. "6 310 a34"
+//   learn:  "z<zone> <+d.d> n<n>" / "z2 +9.0 big" / "z2 undo" / "z2 reset" / "z2 cal"
+//   trim:   "seg<seg> <+d.d>"            e.g. "seg4 +6.0"
+int witness_rec_note_obs(char *buf, int cap, const char *cone_label, const int states[WITNESS_SET_CONES], double dt_c, bool ramp);
+int witness_rec_note_anchor(char *buf, int cap, const char *cone_label, const int states[WITNESS_SET_CONES], double tx_min);
+enum { WITNESS_LEARN_NOTE_N = 0, WITNESS_LEARN_NOTE_BIG, WITNESS_LEARN_NOTE_UNDO, WITNESS_LEARN_NOTE_RESET, WITNESS_LEARN_NOTE_CAL };
+int witness_rec_note_learn(char *buf, int cap, int zone, int kind, double offset_c, int n);
+int witness_rec_note_trim(char *buf, int cap, int seg, double trim_c);
 
 #ifdef __cplusplus
 }

@@ -394,6 +394,13 @@ typedef struct {
     int16_t  witness_added_min;
     int16_t  witness_headroom_min;
     uint16_t witness_seq;
+    /* WP7b */
+    uint8_t  witness_anchored_mask;
+    int8_t   witness_pinned_zone;      /* -1 = every set drives */
+    int16_t  witness_net_min;
+    bool     witness_cones_frozen;
+    int8_t   witness_cone_set[3];      /* cone_table indexes (guide, firing, guard), -1 until frozen (WITNESS_SET_CONES) */
+    uint16_t witness_cone_gen;
     profile_exec_zone_status_t zones[MAX31856_CHANNEL_COUNT];
 
     /* Spare-relay WP-3 (docs/SPARE_RELAY_ONOFF_PLAN.md sec 6.3/7): one entry

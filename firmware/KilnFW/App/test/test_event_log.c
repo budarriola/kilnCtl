@@ -148,8 +148,42 @@ static void test_decode_refuses_bad_magic(void)
     TEST_CHECK(!event_log_decode(zeros, &out), "all-zero bytes are refused, not decoded as a valid event");
 }
 
+// WP7b: the witness codes 7-9 (WITNESS_CONE_PLAN.md sec 7) round-trip; arg packing (new_dwell_min << 16) | old_dwell_min.
+static void test_witness_codes(void)
+{
+    TEST_SECTION("event_log: witness codes 7, 8, 9 round-trip with their args and 15-character notes");
+    TEST_CHECK(EVENT_CODE_FIRING_WITNESS == 7 && EVENT_CODE_FIRING_WITNESS_LEARN == 8 && EVENT_CODE_FIRING_WITNESS_TRIM == 9,
+               "the code numbers are the documented 7, 8, 9");
+    const struct { int code; int32_t arg; const char *note; } c[3] = {
+        {EVENT_CODE_FIRING_WITNESS, (int32_t)((95u << 16) | 80u), "05H 320 -14.3r"},
+        {EVENT_CODE_FIRING_WITNESS_LEARN, -35, "z2 +9.0 big"},
+        {EVENT_CODE_FIRING_WITNESS_TRIM, 60, "seg4 +6.0"},
+    };
+    for (int i = 0; i < 3; i++) {
+        event_log_event_t ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.severity = EVENT_LOG_SEV_INFO;
+        ev.source = EVENT_LOG_SRC_FIRING;
+        ev.code = (uint8_t)c[i].code;
+        ev.zone = 1;
+        ev.uptime_s = 1000u + (uint32_t)i;
+        ev.arg = c[i].arg;
+        strncpy(ev.note, c[i].note, sizeof(ev.note));
+        uint8_t rec[EVENT_LOG_RECORD_SIZE];
+        event_log_encode(&ev, rec);
+        event_log_event_t out;
+        memset(&out, 0xAA, sizeof(out));
+        TEST_CHECK(event_log_decode(rec, &out), "decodes");
+        TEST_CHECK(out.code == c[i].code && out.arg == c[i].arg && strcmp(out.note, c[i].note) == 0 && out.zone == 1,
+                   "code, arg, note and zone round-trip");
+        TEST_CHECK(strlen(c[i].note) <= 15u, "the note fits 15 characters (NUL kept)");
+    }
+    TEST_CHECK((int)(((95u << 16) | 80u) >> 16) == 95 && (int)(((95u << 16) | 80u) & 0xFFFF) == 80, "dwell arg halves unpack");
+}
+
 int main(void)
 {
+    test_witness_codes();
     test_round_trip();
     test_edge_values();
     test_note_fills_field_exactly();

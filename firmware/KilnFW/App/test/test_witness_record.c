@@ -506,6 +506,168 @@ static void test_snapshot(void)
     TEST_CHECK(sn.z[1].placed && sn.z[1].observed && sn.z[1].has_cap && sn.z[1].nint == 1 && !sn.z[0].observed && !sn.z[2].placed, "snapshot: per-zone fields");
 }
 
+// ---- WP7b ----
+static void test_anchor_commit(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x03);
+    TEST_CHECK(!r.z[1].anchored && r.z[1].tx_min == 0.0f, "anchoring: not anchored after setup");
+    const uint32_t tok = witness_rec_zone_token(&r, 1);
+    const uint16_t seq0 = r.seq;
+    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 34.0, tok), "anchoring: an anchoring commit is accepted");
+    TEST_CHECK(r.z[1].anchored && r.z[1].tx_min == 34.0f, "anchoring: anchored flag and t_x stored");
+    TEST_CHECK(r.z[1].observed, "anchoring: the commit sets observed (the set now drives)");
+    TEST_CHECK(r.seq == (uint16_t)(seq0 + 1), "anchoring: seq bumped");
+    TEST_CHECK(!r.z[0].observed && !r.z[0].anchored, "anchoring: another zone is untouched");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 1, 40.0, witness_rec_zone_token(&r, 1)) && r.z[1].tx_min == 34.0f,
+               "anchoring: an anchored zone is not re-anchored");
+}
+
+static void test_anchor_refusals(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x01);
+    const uint32_t t0 = witness_rec_zone_token(&r, 0);
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 2, 30.0, witness_rec_zone_token(&r, 2)) && !r.z[2].anchored, "anchoring: a zone with no placed set is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, NAN, t0) && !r.z[0].anchored, "anchoring: a NaN t_x is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, -1.0, t0) && !r.z[0].anchored, "anchoring: a negative t_x is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, t0 + 1u) && !r.z[0].anchored && !r.z[0].observed, "anchoring: a stale token is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 9, 30.0, 0), "anchoring: a bad zone is refused");
+    // a re-setup that unplaces the zone drops the anchor; a later re-place starts unanchored
+    TEST_CHECK(witness_rec_commit_anchor(&r, 0, 30.0, t0), "anchoring: accepted with the fresh token");
+    const double lz0[WITNESS_REC_ZONES] = {0, 0, 0, 0};
+    TEST_CHECK(witness_rec_setup(&r, 2, 10, 1222.0f, true, 0x02, lz0) && !r.z[0].anchored && !r.z[0].observed,
+               "anchoring: a zone that loses its set loses its anchor");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, witness_rec_zone_token(&r, 0)), "anchoring: and cannot anchor while unplaced");
+    // a re-setup that keeps the zone placed keeps the anchor (Change sets)
+    witness_record_t q;
+    fresh(&q, 0x03);
+    TEST_CHECK(witness_rec_commit_anchor(&q, 1, 20.0, witness_rec_zone_token(&q, 1)), "anchoring: setup q");
+    TEST_CHECK(witness_rec_setup(&q, 2, 10, 1222.0f, true, 0x03, lz0) && q.z[1].anchored && q.z[1].tx_min == 20.0f,
+               "anchoring: a re-setup keeping the zone keeps its anchor");
+}
+
+static void test_anchor_infer_token(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x03);
+    witness_inference_t o;
+    const int c5 = ridx("5"), c6 = ridx("6"), c7 = ridx("7");
+    witness_cone_fit_t f[3] = {rfit_at(c5, 1500.0, 9.0, 1.0), rfit_none(c6), rfit_at(c7, 1500.0, 4.0, 0.5)};
+    uint32_t tok = 0;
+    witness_rec_infer(&r, 1, f, GDU, 0.0, &o, &tok);
+    TEST_CHECK(tok == witness_rec_zone_token(&r, 1), "token: infer hands out the zone token");
+    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 12.0, tok), "token: the anchoring commit takes the same token");
+    TEST_CHECK(!witness_rec_commit(&r, 1, &o, tok, NULL, NULL), "token: the anchoring bumped the zone seq, so the older infer is stale");
+}
+
+static void test_pinned_zone(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x06);
+    witness_rec_snap_t sn;
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(r.pinned_zone == -1 && sn.pinned_zone == -1, "pinned: none after reset");
+    TEST_CHECK(witness_rec_set_pinned(&r, 2) && r.pinned_zone == 2, "pinned: a placed zone can be pinned");
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(sn.pinned_zone == 2, "pinned: in the snapshot");
+    TEST_CHECK(!witness_rec_set_pinned(&r, 0) && r.pinned_zone == 2, "pinned: an unplaced zone is refused, the pin stays");
+    TEST_CHECK(!witness_rec_set_pinned(&r, 7) && r.pinned_zone == 2, "pinned: a bad zone is refused");
+    const double lz0[WITNESS_REC_ZONES] = {0, 0, 0, 0};
+    witness_rec_setup(&r, 2, 10, 1222.0f, true, 0x02, lz0); // zone 2 loses its set
+    TEST_CHECK(r.pinned_zone == -1, "pinned: a zone that loses its set no longer pins");
+    TEST_CHECK(witness_rec_set_pinned(&r, 1) && witness_rec_set_pinned(&r, -1) && r.pinned_zone == -1, "pinned: -1 clears");
+}
+
+static void test_net_min_and_cone_set(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x03);
+    witness_rec_note_net(&r, 10, 40);
+    witness_rec_note_net(&r, 40, 25);
+    TEST_CHECK(r.net_min == 15, "net_min: sums signed changes (+30 -15)");
+    const uint16_t s = r.seq;
+    witness_rec_note_net(&r, 25, 25);
+    TEST_CHECK(r.net_min == 15 && r.seq == s, "net_min: no change leaves the record alone");
+    witness_rec_note_net(&r, 100, 0);
+    TEST_CHECK(r.net_min == -85, "net_min: can go negative");
+    const int cones[3] = {ridx("5"), ridx("6"), ridx("7")};
+    witness_rec_snap_t sn;
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(!sn.cones_frozen && sn.cone_set[0] == -1 && sn.net_min == -85, "cone set: not frozen before the call; net_min in the snapshot");
+    TEST_CHECK(witness_rec_freeze_cone_set(&r, cones, 7) && r.cones_frozen && r.cone_gen == 7, "cone set: frozen with its generation");
+    const int other[3] = {ridx("7"), ridx("8"), ridx("9")};
+    TEST_CHECK(!witness_rec_freeze_cone_set(&r, other, 8) && r.cone_gen == 7 && r.cone_set[0] == cones[0],
+               "cone set: frozen at setup, a later call never moves it");
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(sn.cones_frozen && sn.cone_set[1] == cones[1] && sn.cone_gen == 7, "cone set: in the snapshot");
+    witness_record_t u;
+    witness_rec_reset(&u, false, 0);
+    TEST_CHECK(!witness_rec_freeze_cone_set(&u, cones, 1), "cone set: refused before setup");
+    const int bad[3] = {1, -1, 2};
+    TEST_CHECK(!witness_rec_freeze_cone_set(&r, bad, 1), "cone set: a negative index is refused");
+    witness_rec_reset(&r, false, 0);
+    TEST_CHECK(!r.cones_frozen && r.pinned_zone == -1 && r.net_min == 0 && r.cone_set[2] == -1, "reset clears the WP7b fields");
+}
+
+static void test_event_notes(void)
+{
+    char b[16];
+    const int s310[3] = {3, 1, 0}, s320[3] = {3, 2, 0};
+    TEST_CHECK(witness_rec_note_obs(b, sizeof b, "6", s310, 14.3, false) == 11 && strcmp(b, "6 310 +14.3") == 0, "note: obs \"6 310 +14.3\"");
+    witness_rec_note_obs(b, sizeof b, "05HALF", s320, -4.0, true);
+    TEST_CHECK(strcmp(b, "05H 320 -4.0r") == 0, "note: obs ramp, 05HALF -> 05H");
+    witness_rec_note_obs(b, sizeof b, "5HALF", s310, 0.0, false);
+    TEST_CHECK(strcmp(b, "5H 310 +0.0") == 0, "note: 5HALF -> 5H");
+    witness_rec_note_anchor(b, sizeof b, "6", s310, 34.0);
+    TEST_CHECK(strcmp(b, "6 310 a34") == 0, "note: anchoring \"6 310 a34\"");
+    witness_rec_note_learn(b, sizeof b, 2, WITNESS_LEARN_NOTE_N, 3.0, 5);
+    TEST_CHECK(strcmp(b, "z2 +3.0 n5") == 0, "note: learn n");
+    witness_rec_note_learn(b, sizeof b, 2, WITNESS_LEARN_NOTE_BIG, 9.0, 0);
+    TEST_CHECK(strcmp(b, "z2 +9.0 big") == 0, "note: learn big");
+    witness_rec_note_learn(b, sizeof b, 2, WITNESS_LEARN_NOTE_UNDO, 0, 0);
+    TEST_CHECK(strcmp(b, "z2 undo") == 0, "note: learn undo");
+    witness_rec_note_learn(b, sizeof b, 2, WITNESS_LEARN_NOTE_RESET, 0, 0);
+    TEST_CHECK(strcmp(b, "z2 reset") == 0, "note: learn reset");
+    witness_rec_note_learn(b, sizeof b, 2, WITNESS_LEARN_NOTE_CAL, 0, 0);
+    TEST_CHECK(strcmp(b, "z2 cal") == 0, "note: learn cal");
+    witness_rec_note_trim(b, sizeof b, 4, 6.0);
+    TEST_CHECK(strcmp(b, "seg4 +6.0") == 0, "note: trim");
+    // longest forms: every cone label, +-25.0 trims, +-99.9 offsets, three-digit t_x and n, all fit 15 characters
+    size_t worst = 0;
+    for (int i = 0; i < cone_table_count(); i++) {
+        witness_rec_note_obs(b, sizeof b, cone_table_get(i)->cone_label, s320, -99.9, true);
+        if (strlen(b) > worst) worst = strlen(b);
+        witness_rec_note_anchor(b, sizeof b, cone_table_get(i)->cone_label, s320, 999.0);
+        if (strlen(b) > worst) worst = strlen(b);
+    }
+    witness_rec_note_learn(b, sizeof b, 3, WITNESS_LEARN_NOTE_N, -25.0, 99);
+    if (strlen(b) > worst) worst = strlen(b);
+    witness_rec_note_trim(b, sizeof b, 11, -25.0);
+    if (strlen(b) > worst) worst = strlen(b);
+    TEST_CHECK(worst <= 15, "note: every format at its longest fits the 16-byte field (15 characters)");
+}
+
+static void test_limited_by_names(void)
+{
+    TEST_CHECK(strcmp(witness_limited_by_name(WITNESS_LIM_ADD_MAX), "add_max") == 0, "limited_by: add_max");
+    TEST_CHECK(strcmp(witness_limited_by_name(WITNESS_LIM_NONE), "none") == 0 && strcmp(witness_limited_by_name(WITNESS_LIM_GUARD_CAP), "guard_cap") == 0 &&
+                   strcmp(witness_limited_by_name(WITNESS_LIM_CORR_60), "corr_60") == 0 && strcmp(witness_limited_by_name(WITNESS_LIM_DWELL_MAX), "dwell_max") == 0,
+               "limited_by: the other names");
+    for (int i = (int)WITNESS_LIM_NONE; i <= (int)WITNESS_LIM_ADD_MAX; i++)
+        TEST_CHECK(strstr(witness_limited_by_name((witness_limited_by_t)i), "add_30") == NULL, "limited_by: no name is add_30");
+}
+
+static void test_snapshot_wp7b(void)
+{
+    witness_record_t r;
+    fresh(&r, 0x03);
+    witness_rec_commit_anchor(&r, 1, 22.0, witness_rec_zone_token(&r, 1));
+    witness_rec_snap_t sn;
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(sn.z[1].anchored && sn.z[1].tx_min == 22.0f && sn.z[1].observed && !sn.z[0].anchored, "snapshot: anchored flag and t_x per zone");
+}
+
 void run_test_witness_record(void)
 {
     TEST_SECTION("witness_record (WP7a)");
@@ -523,4 +685,13 @@ void run_test_witness_record(void)
     test_commit_staleness_and_status();
     test_hot_start_frozen_after_setup();
     test_snapshot();
+    TEST_SECTION("witness_record (WP7b)");
+    test_anchor_commit();
+    test_anchor_refusals();
+    test_anchor_infer_token();
+    test_pinned_zone();
+    test_net_min_and_cone_set();
+    test_event_notes();
+    test_limited_by_names();
+    test_snapshot_wp7b();
 }

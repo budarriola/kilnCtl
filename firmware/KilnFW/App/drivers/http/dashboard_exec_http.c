@@ -17,6 +17,7 @@
 #include "esp_log.h"
 
 #include "autotune_engine.h"
+#include "cone_table.h"
 #include "boot_guard.h"
 #include "danger_mode.h"
 #include "dashboard_json.h"
@@ -177,6 +178,13 @@ void dashboard_plan_exec_fields(const profile_exec_status_t *st, int64_t *out_to
     }
 }
 
+/* append_witness_json()'s cone label lookup (cone_table index -> label); NULL for an index out of range. */
+static const char *witness_cone_label(int idx)
+{
+    const cone_table_entry_t *e = (idx >= 0 && idx < cone_table_count()) ? cone_table_get(idx) : NULL;
+    return e ? e->cone_label : NULL;
+}
+
 esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
 {
     profile_exec_status_t *st = persist_scratch_alloc(sizeof(*st));
@@ -313,6 +321,13 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     profile_executor_get_weak_release(&wrs);
     o = dashboard_exec_append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, &wrs);
     o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
+    o = append_witness_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, witness_cone_label);
+    {   /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
+        uint8_t tm = 0, tw = 0, tz = 0;
+        (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+        o = append_trim_drop_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, tm, tw, tz);
+        o = json_append_clamped(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, ",");
+    }
     o = append_zone_status_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, false);
     if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';
     json[o < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE ? o : DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1] = '\0';
@@ -846,7 +861,14 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
     if (!profile_executor_run((uint8_t)id, err_msg, sizeof(err_msg))) {
         return start_send_run_failure(req, err_msg);
     }
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    /* WP7b (WP5b hand-off): the start answer names the peak trims the start dropped ({"mask":0,...} when none). static, like err_msg. */
+    static char ok_json[96];
+    uint8_t tm = 0, tw = 0, tz = 0;
+    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    size_t ol = json_append_clamped(ok_json, sizeof(ok_json), 0, "{\"ok\":true,");
+    ol = append_trim_drop_json(ok_json, sizeof(ok_json), ol, tm, tw, tz);
+    (void)json_append_clamped(ok_json, sizeof(ok_json), ol, "}");
+    return httpd_resp_sendstr(req, ok_json);
 }
 
 esp_err_t profile_exec_stop_post_handler(httpd_req_t *req)

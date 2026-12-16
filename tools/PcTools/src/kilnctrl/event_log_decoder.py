@@ -44,6 +44,7 @@ __all__ = [
     "Severity",
     "Source",
     "FiringCode",
+    "decode_witness_arg",
     "AutotuneCode",
     "EventLogFormatError",
     "EventRecord",
@@ -94,6 +95,13 @@ class FiringCode(IntEnum):
     RESUMED = 2
     DONE = 3
     FAULTED = 4
+    RAMP_LAG_STARTED = 5
+    RAMP_LAG_CLEARED = 6
+    # WP7b (docs/WITNESS_CONE_PLAN.md sec 7): cone witness. arg: WITNESS = (new_dwell_min << 16) | old_dwell_min; WITNESS_LEARN =
+    # new learned offset in 0.1 C; WITNESS_TRIM = new trim in 0.1 C (see decode_witness_arg).
+    WITNESS = 7
+    WITNESS_LEARN = 8
+    WITNESS_TRIM = 9
 
 
 class AutotuneCode(IntEnum):
@@ -172,6 +180,23 @@ _FIRING_CODE_NAMES = {c.value: c.name for c in FiringCode}
 _AUTOTUNE_CODE_NAMES = {c.value: c.name for c in AutotuneCode}
 
 
+def decode_witness_arg(rec: EventRecord):
+    """WP7b: the structured meaning of a FIRING witness record's arg, else None.
+
+    WITNESS (7): {"new_dwell_min", "old_dwell_min"} from (new << 16) | old (unsigned 16-bit halves).
+    WITNESS_LEARN (8): {"offset_c"} (arg is 0.1 C). WITNESS_TRIM (9): {"trim_c"} (arg is 0.1 C)."""
+    if rec.source != Source.FIRING:
+        return None
+    if rec.code == FiringCode.WITNESS:
+        raw = rec.arg & 0xFFFFFFFF
+        return {"new_dwell_min": (raw >> 16) & 0xFFFF, "old_dwell_min": raw & 0xFFFF}
+    if rec.code == FiringCode.WITNESS_LEARN:
+        return {"offset_c": rec.arg / 10.0}
+    if rec.code == FiringCode.WITNESS_TRIM:
+        return {"trim_c": rec.arg / 10.0}
+    return None
+
+
 def format_record(rec: EventRecord) -> str:
     """Human-readable one-line rendering of a decoded record -- the text
     form this decoder produces for a human to read, since the board itself
@@ -190,6 +215,9 @@ def format_record(rec: EventRecord) -> str:
         code = f"CODE{rec.code}"
     zone = "-" if rec.zone == ZONE_NONE else str(rec.zone)
     note = f" note={rec.note!r}" if rec.note else ""
+    wa = decode_witness_arg(rec)
+    if wa is not None:
+        note += " " + " ".join(f"{k}={v}" for k, v in wa.items())
     return f"[{rec.uptime_s:>8}s] {sev:<5} {src:<8} {code:<12} zone={zone} arg={rec.arg}{note}"
 
 

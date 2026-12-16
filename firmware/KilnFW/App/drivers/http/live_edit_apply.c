@@ -25,6 +25,11 @@ static profile_t *alloc_profile(void)
 
 static bool get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
+    /* WP7b (WP5b hand-off): the window reference and the fork source are the executor's RUNNING copy (a mid-run re-save of the stored
+     * slot, or a witness trim written into the working copy, makes the stored profile stale). The run's own start-time trim drop is
+     * already applied to it. The stored profile is the fallback only when no run holds a copy (host tests, a race with the end of
+     * the run). */
+    if (profile_executor_get_running_profile(out)) return true;
     bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
     if (ok) {
         (void)profile_trims_drop_invalid_now(out, NULL, NULL); /* WP5a M2b: same drop rule as the run start */

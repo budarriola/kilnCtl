@@ -64,6 +64,8 @@ static const char *live_http_name_at(void *ctx, uint8_t id)
 /* Best-effort "running" reference for the window check -- see file header. */
 static bool live_http_get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
+    /* WP7b (WP5b hand-off): fork source and window reference = the executor's running copy (same source as live_edit_apply.c). */
+    if (profile_executor_get_running_profile(out)) return true;
     bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
     if (ok) {
         /* WP5a M2b: the fork source and window reference follow what the executor actually runs -- trims that fail

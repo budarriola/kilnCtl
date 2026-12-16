@@ -284,6 +284,16 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out)
     *out = g_fake_live_status;
 }
 
+// ---- fake: executor running copy (WP7b) ------------------------------------
+static bool g_fake_running_valid;
+static profile_t g_fake_running;
+bool profile_executor_get_running_profile(profile_t *out)
+{
+    if (!g_fake_running_valid) return false;
+    *out = g_fake_running;
+    return true;
+}
+
 // ---- fakes: wifi_provision_http.h / http_auth_http.h ----------------------
 static httpd_handle_t g_fake_server = (httpd_handle_t)0x1234;
 static bool g_fake_no_server = false;

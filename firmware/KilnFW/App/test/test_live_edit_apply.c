@@ -139,6 +139,16 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out)
     *out = g_fake_live_status;
 }
 
+// ---- fake: executor running copy (WP7b) ------------------------------------
+static bool g_fake_running_valid;
+static profile_t g_fake_running;
+bool profile_executor_get_running_profile(profile_t *out)
+{
+    if (!g_fake_running_valid) return false;
+    *out = g_fake_running;
+    return true;
+}
+
 #include "../drivers/persist/live_profile.c"
 #include "../drivers/http/live_edit_apply.c"
 
@@ -174,6 +184,7 @@ static void reset_world(void)
     g_fake_zone_max_c = 1300.0f;
     g_fake_validate_calls = 0;
     memset(&g_fake_live_status, 0, sizeof(g_fake_live_status));
+    g_fake_running_valid = false;
 
     g_fake_slots[2] = make_profile("Bisque");
     g_fake_slot_used[2] = true;
@@ -789,6 +800,32 @@ static void test_wp5b_lcd_trims(void)
     TEST_CHECK(!live_edit_fields_in_range(&p, err, sizeof(err)), "NaN trim refused");
 }
 
+// WP7b: the fork source and the window reference are the executor's running copy, not the stored slot.
+static void test_wp7b_running_copy_is_the_reference(void)
+{
+    TEST_SECTION("live_edit -- the running copy (profile_executor_get_running_profile) is the load source and the window reference");
+    char err[128];
+    reset_world();
+    // The run is on a copy whose finished segment 0 differs from the stored slot (a mid-run re-save made the slot stale).
+    g_fake_running = g_fake_slots[2];
+    g_fake_running.segments[0].target_c += 40.0f;
+    g_fake_running_valid = true;
+    profile_t w;
+    live_edit_ctx_t ctx;
+    TEST_CHECK(live_edit_load(&w, &ctx), "load works");
+    TEST_CHECK(w.segments[0].target_c == g_fake_running.segments[0].target_c, "loaded from the running copy, not the stored slot");
+    // The stored profile as the candidate changes finished segment 0 against the running copy: refused by the window check.
+    // Against the stored slot (no running copy) the same candidate passes (it is the unchanged slot).
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_DWELL, +1), "setup: edit an upcoming segment");
+    w.segments[0].target_c = g_fake_slots[2].segments[0].target_c;
+    TEST_CHECK(!live_edit_apply(&w, &ctx, err, sizeof(err)), "a candidate that changes a finished segment of the RUNNING copy is refused");
+    TEST_CHECK(nothing_pending(), "refused: nothing forked or saved");
+    reset_world();
+    TEST_CHECK(live_edit_load(&w, &ctx), "load without a running copy");
+    TEST_CHECK(live_edit_step(&w, 2, ctx.running_seg, LIVE_EDIT_FIELD_DWELL, +1), "edit");
+    TEST_CHECK(live_edit_apply(&w, &ctx, err, sizeof(err)), "same edit applies against the stored slot (fallback)");
+}
+
 int main(void)
 {
     // fake_kv.c needs every partition initialized before hal_kv_open();
@@ -802,6 +839,7 @@ int main(void)
     test_load();
     test_load_drops_invalid_trims_like_the_run_start();
     test_wp5b_lcd_trims();
+    test_wp7b_running_copy_is_the_reference();
     test_apply_success_forks_then_saves();
     test_apply_refusals_write_nothing();
     test_apply_stale_generation_refused();

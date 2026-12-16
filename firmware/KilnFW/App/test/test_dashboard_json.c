@@ -1552,8 +1552,164 @@ static void test_etag_if_none_match_decision(void)
     TEST_CHECK(!dashboard_etag_matches("\"e40c292c\"", NULL), "no current etag -> 200");
 }
 
+/* ---- WP7b: the witness object and the trim_drop appender ---- */
+static const char *fake_cone_label(int idx)
+{
+    static const char *const names[] = {"5", "6", "05HALF"};
+    return (idx >= 0 && idx < 3) ? names[idx] : NULL;
+}
+
+static size_t render_witness(char *json, size_t cap, const profile_exec_status_t *st)
+{
+    size_t o = (size_t)snprintf(json, cap, "{");
+    o = append_witness_json(json, cap, o, st, fake_cone_label);
+    o = json_append_clamped(json, cap, o, "\"end\":0}");
+    return o;
+}
+
+static void test_witness_json_absent_while_idle(void)
+{
+    TEST_SECTION("append_witness_json -- omitted until a firing has run since boot (IDLE)");
+    static profile_exec_status_t st;
+    memset(&st, 0, sizeof st);
+    st.state = PROFILE_EXEC_IDLE;
+    char json[256];
+    size_t o = 1;
+    json[0] = '{';
+    json[1] = '\0';
+    size_t o2 = append_witness_json(json, sizeof json, o, &st, fake_cone_label);
+    TEST_CHECK(o2 == o && strcmp(json, "{") == 0, "IDLE: nothing is appended");
+}
+
+static void test_witness_json_fields_units_and_nulls(void)
+{
+    TEST_SECTION("append_witness_json -- field names, degC units, null for NaN, add_max, masks");
+    static profile_exec_status_t st;
+    memset(&st, 0, sizeof st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 4;
+    st.witness_hot_start = true;
+    st.witness_pre_done = true;
+    st.witness_placed_mask = 0x03;
+    st.witness_observed_mask = 0x02;
+    st.witness_anchored_mask = 0x02;
+    st.witness_scheduled_dwell_min = 10;
+    st.witness_added_min = 30;
+    st.witness_headroom_min = 90;
+    st.witness_net_min = -5;
+    st.witness_seq = 7;
+    st.witness_pinned_zone = 1;
+    st.witness_cones_frozen = true;
+    st.witness_cone_set[0] = 0;
+    st.witness_cone_set[1] = 1;
+    st.witness_cone_set[2] = 2;
+    st.witness_cone_gen = 3;
+    st.zones[0].active = true;
+    st.zones[0].duty_mean_valid = true;
+    st.zones[0].duty_mean_300s = 0.5f;
+    st.zones[0].own_setpoint_c = 1203.25f;
+    st.zones[0].trim_applied_c = 6.0f;
+    st.zones[1].active = true;
+    st.zones[1].duty_mean_valid = false;      /* no 300 s mean yet -> null */
+    st.zones[1].own_setpoint_c = NAN;         /* NaN -> null, never a bare nan */
+    st.zones[1].trim_applied_c = INFINITY;
+    char json[2048];
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(json_looks_complete(json), "complete, balanced JSON");
+    TEST_CHECK(strstr(json, "\"witness\":{\"setup\":true,\"hot_start\":true,\"pre_done\":true") != NULL, "run flags");
+    TEST_CHECK(strstr(json, "\"scheduled_dwell_min\":10,\"added_min\":30,\"headroom_min\":90,\"net_min\":-5,\"seq\":7,\"cone_gen\":3") != NULL, "minutes, seq and cone_gen");
+    TEST_CHECK(strstr(json, "\"placed_mask\":3,\"observed_mask\":2,\"anchored_mask\":2") != NULL, "masks");
+    TEST_CHECK(strstr(json, "\"seg\":4,") != NULL && strstr(json, "\"pinned_zone\":1,") != NULL, "seg and pinned_zone");
+    TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
+    TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":false,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
+               "zone 0: duty mean, own_setpoint_c and trim_applied_c in degC");
+    TEST_CHECK(strstr(json, "{\"zone\":1,\"placed\":true,\"observed\":true,\"anchored\":true,\"duty_mean_300s\":null,\"own_setpoint_c\":null,\"trim_applied_c\":null}") != NULL,
+               "zone 1: an invalid mean and NaN/inf values are null");
+    TEST_CHECK(strstr(json, "nan") == NULL && strstr(json, "inf") == NULL, "never a bare nan or inf");
+    TEST_CHECK(strstr(json, "add_30") == NULL, "no add_30");
+    /* the none cases */
+    st.witness_seg = 0xFF;
+    st.witness_placed_mask = 0;
+    st.witness_pinned_zone = -1;
+    st.witness_cones_frozen = false;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"setup\":false") != NULL && strstr(json, "\"seg\":null,\"pinned_zone\":null,\"cone_set\":null,") != NULL,
+               "before setup: seg, pinned_zone and cone_set are null");
+    TEST_CHECK(json_looks_complete(json), "still complete");
+}
+
+static void test_witness_json_limited_by_add_max(void)
+{
+    TEST_SECTION("witness limited_by string is add_max (JSON name, the limit is 45 min now)");
+    TEST_CHECK(strcmp(witness_limited_by_name(WITNESS_LIM_ADD_MAX), "add_max") == 0, "add_max");
+    for (int i = (int)WITNESS_LIM_NONE; i <= (int)WITNESS_LIM_ADD_MAX; i++)
+        TEST_CHECK(strcmp(witness_limited_by_name((witness_limited_by_t)i), "add_30") != 0, "no reason is called add_30");
+}
+
+static void test_witness_json_worst_case_fits_budget(void)
+{
+    TEST_SECTION("append_witness_json -- three zones, every field at its longest, fits the +768 B budget and the buffer");
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 11;
+    st.witness_hot_start = true;
+    st.witness_pre_done = true;
+    st.witness_placed_mask = 0x07;
+    st.witness_observed_mask = 0x07;
+    st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234;
+    st.witness_added_min = -1234;
+    st.witness_headroom_min = -1234;
+    st.witness_net_min = -12345;
+    st.witness_seq = 65535;
+    st.witness_cone_gen = 65535;
+    st.witness_pinned_zone = 2;
+    st.witness_cones_frozen = true;
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2; /* longest label: 05HALF */
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].active = true;
+        st.zones[z].duty_mean_valid = true;
+        st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f;
+        st.zones[z].trim_applied_c = -25.0f;
+    }
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    size_t base = (size_t)snprintf(json, sizeof json, "{");
+    size_t o = append_witness_json(json, sizeof json, base, &st, fake_cone_label);
+    const size_t wlen = o - base;
+    printf("  witness worst case: %zu bytes of the 768 B budget\n", wlen);
+    TEST_CHECK(wlen <= 768, "the witness object fits the 768 B added to the profile_exec buffer");
+    /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
+    o = append_zone_status_json(json, sizeof json, o, &st, false);
+    if (o + 1 < sizeof json) json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json), "witness + zones render complete JSON in DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE");
+    /* clamped, never past cap */
+    char small[64];
+    size_t s = append_witness_json(small, sizeof small, 0, &st, fake_cone_label);
+    TEST_CHECK(s <= sizeof small - 1 && strlen(small) == s, "an undersized buffer is clamped and NUL-terminated");
+}
+
+static void test_trim_drop_json(void)
+{
+    TEST_SECTION("append_trim_drop_json -- mask, why and zone, no trailing comma");
+    char json[96];
+    size_t o = json_append_clamped(json, sizeof json, 0, "{\"ok\":true,");
+    o = append_trim_drop_json(json, sizeof json, o, 5, 2, 0);
+    json_append_clamped(json, sizeof json, o, "}");
+    TEST_CHECK(strcmp(json, "{\"ok\":true,\"trim_drop\":{\"mask\":5,\"why\":2,\"zone\":0}}") == 0, "the start-answer shape");
+    o = append_trim_drop_json(json, sizeof json, 0, 0, 0, 0);
+    TEST_CHECK(strcmp(json, "\"trim_drop\":{\"mask\":0,\"why\":0,\"zone\":0}") == 0, "none dropped");
+}
+
 static void run_test_dashboard_json(void)
 {
+    test_witness_json_absent_while_idle();
+    test_witness_json_fields_units_and_nulls();
+    test_witness_json_limited_by_add_max();
+    test_witness_json_worst_case_fits_budget();
+    test_trim_drop_json();
     test_json_escape_doubles_every_quote_and_backslash();
     test_json_escape_control_bytes();
     test_control_status_json_is_complete_and_well_formed_at_3_zones();

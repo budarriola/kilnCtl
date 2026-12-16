@@ -85,7 +85,7 @@
  * (+384B) to carry it with headroom (and later 1344 -> 1920, see below: the real value is the
  * #define, 1920 + MAX31856_CHANNEL_COUNT * 1024); the buffer is a PSRAM heap allocation
  * (dashboard_exec_http.c), never a task-stack buffer. */
-#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (1920 + MAX31856_CHANNEL_COUNT * 1024)
+#define DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (2688 + MAX31856_CHANNEL_COUNT * 1024) /* WP7b: +768 B for the witness object */
 
 /* Aux on_time_s/switch_count (uint32, 10B each) add 49B per object, 4 x = ~200B;
  * the fixed part was raised 1344 -> 1920 to carry them. */
@@ -245,6 +245,23 @@ void json_escape(const char *src, char *out, size_t out_cap);
  * JSON served with HTTP 200 and no error anywhere. */
 size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                                bool control_fields);
+
+/* WP7b (docs/WITNESS_CONE_PLAN.md sec 5.1, 7): the run-level `witness` object of GET /api/profile_exec, appended as `"witness":{...},`
+ * (with the trailing comma, before the "zones" array) from the snapshot fields already in `st` -- no copy of any status on the
+ * caller's stack. Omitted entirely (returns `o` unchanged) while st->state is IDLE (no firing has run since boot). Temperatures are
+ * CELSIUS (the front end converts with temp_unit); a NaN/inf or unknown value is `null`. `limited_by` strings are the
+ * witness_limited_by_name() ones ("add_max", never "add_30"). `cone_label` (may be NULL) maps a cone_table index to its label for
+ * "cone_set" (labels in guide, firing, guard order); NULL or a NULL return prints the index as a number's string.
+ * Fields: seg (null = none), setup, hot_start, pre_done, pinned_zone (null = all sets drive), scheduled_dwell_min, added_min,
+ * headroom_min, net_min, seq, cone_gen, cone_set (null until frozen), placed_mask, observed_mask, anchored_mask, and zones[] =
+ * {zone, placed, observed, anchored, duty_mean_300s, own_setpoint_c, trim_applied_c} for every active or placed zone. Worst case is
+ * about 700 B (covered by DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE's fixed part and test_dashboard_json.c). */
+/* WP7b: `"trim_drop":{"mask":<zone bits>,"why":<profile_trim_verdict_t, 0 = none>,"zone":<first offending zone>}` -- no trailing comma
+ * (the start answer ends the object with it; GET /api/profile_exec appends a comma). Pure: the caller reads profile_executor_get_trim_drop(). */
+size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone);
+
+size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
+                           const char *(*cone_label)(int cone_index));
 
 /* Self-clamping snprintf-append: writes at most one formatted chunk into
  * json[o..cap), and ALWAYS returns an offset <= cap - 1, never more --

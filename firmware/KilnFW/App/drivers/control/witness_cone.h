@@ -374,6 +374,22 @@ typedef enum {
     WITNESS_LIM_ADD_MAX, // decisions 53, 59: one correction adds at most WITNESS_ADD_MAX_MIN (JSON "add_max")
 } witness_limited_by_t;
 
+// The JSON name of a limited_by reason (header-only so the JSON appenders link without witness_record.c). "add_max", never "add_30".
+static inline const char *witness_limited_by_name(witness_limited_by_t by)
+{
+    switch (by) {
+    case WITNESS_LIM_NONE: return "none";
+    case WITNESS_LIM_GUARD_CAP: return "guard_cap";
+    case WITNESS_LIM_CORR_60: return "corr_60";
+    case WITNESS_LIM_FIRING_120: return "firing_120";
+    case WITNESS_LIM_HALF: return "half";
+    case WITNESS_LIM_ELAPSED: return "elapsed";
+    case WITNESS_LIM_DWELL_MAX: return "dwell_max";
+    case WITNESS_LIM_ADD_MAX: return "add_max";
+    }
+    return "none";
+}
+
 typedef enum {
     WITNESS_NOTE_NONE = 0,
     WITNESS_NOTE_OBSERVE_ALL, // shortening held: unobserved placed set(s), none pinned

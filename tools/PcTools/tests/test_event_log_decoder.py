@@ -198,3 +198,31 @@ def test_annotate_utc_splits_on_boot_marker_when_uptime_does_not_decrease():
 
 def test_format_time_sync_name():
     assert "TIME_SYNC" in eld.format_record(_sync(1, 5))
+
+
+# ---------------------------------------------------------------------------
+# WP7b: witness codes 7-9
+# ---------------------------------------------------------------------------
+def _witness_record(code: int, arg: int, note: bytes) -> eld.EventRecord:
+    raw = eld._STRUCT.pack(eld.EVENT_MAGIC, eld.EVENT_VERSION, 0, int(eld.Source.FIRING), 77, code, 1, arg, note)
+    return eld.decode_record(raw)
+
+
+def test_witness_codes_named_and_decoded():
+    assert eld.FiringCode.WITNESS == 7 and eld.FiringCode.WITNESS_LEARN == 8 and eld.FiringCode.WITNESS_TRIM == 9
+    r = _witness_record(7, (95 << 16) | 80, b"05H 320 -4.0r")
+    assert eld.decode_witness_arg(r) == {"new_dwell_min": 95, "old_dwell_min": 80}
+    text = eld.format_record(r)
+    assert "WITNESS " in text and "new_dwell_min=95" in text and "old_dwell_min=80" in text and "05H 320 -4.0r" in text
+    r = _witness_record(8, -35, b"z2 undo")
+    assert eld.decode_witness_arg(r) == {"offset_c": -3.5}
+    assert "WITNESS_LEARN" in eld.format_record(r)
+    r = _witness_record(9, 60, b"seg4 +6.0")
+    assert eld.decode_witness_arg(r) == {"trim_c": 6.0}
+    assert "WITNESS_TRIM" in eld.format_record(r)
+
+
+def test_witness_arg_only_for_firing_witness_codes():
+    r = _witness_record(3, 5, b"")  # DONE
+    assert eld.decode_witness_arg(r) is None
+    assert "new_dwell_min" not in eld.format_record(r)

@@ -2,6 +2,7 @@
 #include "witness_record.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "witness_hotstart.h"
@@ -14,6 +15,8 @@ void witness_rec_reset(witness_record_t *r, bool hot_start, uint8_t run_id)
     memset(r, 0, sizeof *r);
     r->run_id = run_id;
     r->witness_seg = WITNESS_REC_SEG_NONE;
+    r->pinned_zone = -1;
+    for (int i = 0; i < WITNESS_SET_CONES; i++) r->cone_set[i] = -1;
     r->hot_start = hot_start;
     for (int i = 0; i < WITNESS_REC_ZONES; i++) r->first_reading_c[i] = NAN;
 }
@@ -67,6 +70,7 @@ bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwe
     for (int i = 0; i < WITNESS_REC_ZONES; i++) {
         witness_rec_zone_t *z = &r->z[i];
         if ((placed_mask & (1u << i)) == 0) {
+            if (r->pinned_zone == i) r->pinned_zone = -1; // a pinned zone that lost its set no longer pins
             const bool l_updated = z->l_updated, lz0_set = z->lz0_set; // L2: kept across unplace/re-place
             const double keep_lz0 = z->lz0;
             memset(z, 0, sizeof *z);
@@ -203,14 +207,119 @@ void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out)
     out->scheduled_dwell_min = (int16_t)r->scheduled_dwell_min;
     out->added_min = (int16_t)r->added_min;
     out->headroom_min = (int16_t)witness_rec_headroom_min(r);
+    out->net_min = r->net_min;
+    out->pinned_zone = r->pinned_zone;
+    out->cones_frozen = r->cones_frozen;
+    for (int i = 0; i < WITNESS_SET_CONES; i++) out->cone_set[i] = r->cone_set[i];
+    out->cone_gen = r->cone_gen;
     for (int i = 0; i < WITNESS_REC_ZONES; i++) {
         out->z[i].placed = r->z[i].placed;
         out->z[i].observed = r->z[i].observed;
         out->z[i].has_cap = r->z[i].has_cap;
+        out->z[i].anchored = r->z[i].anchored;
+        out->z[i].tx_min = r->z[i].tx_min;
         out->z[i].nint = r->z[i].nint;
         out->z[i].nrepl = r->z[i].nrepl;
         out->z[i].dt_use = (float)r->z[i].dt_use;
         out->z[i].cap = (float)r->z[i].cap;
         out->z[i].lz0 = (float)r->z[i].lz0;
     }
+}
+
+// ---- WP7b ----
+uint32_t witness_rec_zone_token(const witness_record_t *r, int zone)
+{
+    if (!zone_ok(zone)) return 0;
+    return ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | r->z[zone].zseq;
+}
+
+bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, uint32_t token)
+{
+    if (!zone_ok(zone) || !r->setup || !r->z[zone].placed || r->z[zone].anchored) return false;
+    if (!(isfinite(tx_min) && tx_min >= 0.0)) return false;
+    witness_rec_zone_t *z = &r->z[zone];
+    if (token != witness_rec_zone_token(r, zone)) return false;
+    z->anchored = true;
+    z->tx_min = (float)tx_min;
+    z->observed = true; // the anchoring look counts as an observation: the set drives (sim_witness.c)
+    z->zseq++;
+    r->seq++;
+    return true;
+}
+
+bool witness_rec_set_pinned(witness_record_t *r, int zone)
+{
+    if (zone != -1 && (!zone_ok(zone) || !r->z[zone].placed)) return false;
+    if (r->pinned_zone != zone) {
+        r->pinned_zone = (int8_t)zone;
+        r->seq++;
+    }
+    return true;
+}
+
+bool witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint16_t live_gen)
+{
+    if (!r->setup || r->cones_frozen) return false;
+    for (int i = 0; i < WITNESS_SET_CONES; i++)
+        if (cones[i] < 0 || cones[i] > 127) return false;
+    for (int i = 0; i < WITNESS_SET_CONES; i++) r->cone_set[i] = (int8_t)cones[i];
+    r->cone_gen = live_gen;
+    r->cones_frozen = true;
+    r->seq++;
+    return true;
+}
+
+void witness_rec_note_net(witness_record_t *r, int old_dwell_min, int new_dwell_min)
+{
+    const int d = new_dwell_min - old_dwell_min;
+    if (d == 0) return;
+    int v = (int)r->net_min + d;
+    r->net_min = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    r->seq++;
+}
+
+static int note_label(char *dst, size_t cap, const char *label)
+{
+    // 05HALF -> 05H, 5HALF -> 5H
+    size_t n = 0;
+    for (; label != NULL && label[n] != '\0' && n + 1 < cap; n++) dst[n] = label[n];
+    dst[n] = '\0';
+    if (n >= 5 && strcmp(dst + n - 4, "HALF") == 0) dst[n - 3] = '\0'; // keep the H
+    return (int)strlen(dst);
+}
+
+static char st_ch(int s) { return (char)('0' + (s < 0 ? 0 : s > 3 ? 3 : s)); }
+
+int witness_rec_note_obs(char *buf, int cap, const char *cone_label, const int states[WITNESS_SET_CONES], double dt_c, bool ramp)
+{
+    char lb[8];
+    note_label(lb, sizeof lb, cone_label);
+    snprintf(buf, (size_t)cap, "%s %c%c%c %+.1f%s", lb, st_ch(states[0]), st_ch(states[1]), st_ch(states[2]), dt_c, ramp ? "r" : "");
+    return (int)strlen(buf);
+}
+
+int witness_rec_note_anchor(char *buf, int cap, const char *cone_label, const int states[WITNESS_SET_CONES], double tx_min)
+{
+    char lb[8];
+    note_label(lb, sizeof lb, cone_label);
+    snprintf(buf, (size_t)cap, "%s %c%c%c a%.0f", lb, st_ch(states[0]), st_ch(states[1]), st_ch(states[2]), tx_min);
+    return (int)strlen(buf);
+}
+
+int witness_rec_note_learn(char *buf, int cap, int zone, int kind, double offset_c, int n)
+{
+    switch (kind) {
+    case WITNESS_LEARN_NOTE_N: snprintf(buf, (size_t)cap, "z%d %+.1f n%d", zone, offset_c, n); break;
+    case WITNESS_LEARN_NOTE_BIG: snprintf(buf, (size_t)cap, "z%d %+.1f big", zone, offset_c); break;
+    case WITNESS_LEARN_NOTE_UNDO: snprintf(buf, (size_t)cap, "z%d undo", zone); break;
+    case WITNESS_LEARN_NOTE_RESET: snprintf(buf, (size_t)cap, "z%d reset", zone); break;
+    default: snprintf(buf, (size_t)cap, "z%d cal", zone); break;
+    }
+    return (int)strlen(buf);
+}
+
+int witness_rec_note_trim(char *buf, int cap, int seg, double trim_c)
+{
+    snprintf(buf, (size_t)cap, "seg%d %+.1f", seg, trim_c);
+    return (int)strlen(buf);
 }
