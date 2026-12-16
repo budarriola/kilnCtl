@@ -30,6 +30,38 @@ void json_escape(const char *src, char *out, size_t cap)
     }
     out[o] = 0;
 }
+/* WP7b: the start answer carries trim_drop. json_append_clamped / append_trim_drop_json mirror dashboard_json.c (test_dashboard_json.c
+ * covers the real ones); the rest are link-only. */
+#include <stdarg.h>
+size_t json_append_clamped(char *json, size_t cap, size_t o, const char *fmt, ...)
+{
+    if (o > cap - 1) return cap - 1;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(json + o, cap - o, fmt, ap);
+    va_end(ap);
+    if (n > 0) o += (size_t)n;
+    return o > cap - 1 ? cap - 1 : o;
+}
+size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone)
+{
+    return json_append_clamped(json, cap, o, "\"trim_drop\":{\"mask\":%u,\"why\":%u,\"zone\":%u}", (unsigned)mask, (unsigned)why, (unsigned)zone);
+}
+static uint8_t f_td_mask, f_td_why, f_td_zone;
+bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
+{
+    if (mask) *mask = f_td_mask;
+    if (why) *why = f_td_why;
+    if (zone) *zone = f_td_zone;
+    return true;
+}
+size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st, const char *(*cl)(int))
+{
+    (void)json; (void)cap; (void)st; (void)cl;
+    return o;
+}
+int cone_table_count(void) { return 0; }
+const cone_table_entry_t *cone_table_get(int i) { (void)i; return NULL; }
 static readiness_gate_facts_t f_facts;
 void readiness_gate_collect(readiness_gate_facts_t *out) { *out = f_facts; }
 
@@ -256,6 +288,13 @@ static void test_start_body(void)
     reset();
     f_facts = ok;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=0") == 200 && f_run_id == 0, "id 0 accepted");
+    TEST_CHECK(strcmp(s_reply, "{\"ok\":true,\"trim_drop\":{\"mask\":0,\"why\":0,\"zone\":0}}") == 0, "WP7b: the start answer names no dropped trims");
+    f_facts = ok;
+    f_td_mask = 0x05; f_td_why = 3; f_td_zone = 2;
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=0") == 200 &&
+                   strcmp(s_reply, "{\"ok\":true,\"trim_drop\":{\"mask\":5,\"why\":3,\"zone\":2}}") == 0,
+               "WP7b: the start answer carries the dropped trim mask, verdict and zone");
+    f_td_mask = f_td_why = f_td_zone = 0;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=255") == 200 && f_run_id == 255, "id 255 accepted");
 }
 
