@@ -387,6 +387,9 @@ static void test_boot_interrupted_latch_survives_acknowledge(void)
     TEST_CHECK(run_state_acknowledge(), "operator acknowledges the banner");
     TEST_CHECK(!run_state_boot_record_interrupted(), "the banner flag clears on acknowledge");
     TEST_CHECK(run_state_boot_interrupted_latched(), "the latch survives the acknowledge (a restart below 400 C is still a hot start)");
+    TEST_CHECK(run_state_init() == ESP_OK, "another reboot before any new firing: init again");
+    TEST_CHECK(!run_state_boot_record_interrupted() && run_state_boot_interrupted_latched(),
+               "an already-acknowledged interrupted record still latches at load (the banner is quiet, the firing was still cut short)");
     run_state_boot_interrupted_consume();
     TEST_CHECK(!run_state_boot_interrupted_latched(), "consumed after a real firing's RUNNING commit");
     reset_all();
