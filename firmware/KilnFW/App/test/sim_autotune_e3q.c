@@ -928,7 +928,11 @@ static void case_sweep(void)
             snprintf(met, sizeof(met), "pooled_guard_%s", guard_name(r));
             e3q_metric("ALL", met, (s_pool_trip_m[r] > s_pool_trip_o[r] && p < 0.05) ? (double)(s_pool_trip_m[r] - s_pool_trip_o[r]) : 0.0, 0.0, true);
         }
-        if (s_stress) printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
+        if (s_stress) {
+            printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
+            /* the sim must carry production's flags: every relay-off result is refused by Accept (az_relay_begin sets RELAY_SKIPPED before any skip return) */
+            if (!only && fire) TEST_CHECK(s_pool_n_fire > 0 && pass_unacc == s_pool_n_fire, "relay-off stress pass: every fired run carries RELAY_SKIPPED and is one Accept refuses");
+        }
         else {
             printf("  E3Q fit-failed pass: %d gated firings, %d NO_RELAY_FIT zone results Accept can store, %d unacceptable fired\n", s_pool_n_fire, s_ff_pop, pass_unacc);
             if (!only && full && fire) TEST_CHECK(s_pool_n_fire > 0 && s_ff_pop > 0, "the fit-failed pass fires a population of storable NO_RELAY_FIT results (not vacuous)");
