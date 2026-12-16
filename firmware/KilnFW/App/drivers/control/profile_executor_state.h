@@ -276,6 +276,10 @@ typedef struct {
      * meaningful when control_mode == ZONE_CONTROL_MODE_PID; always false
      * for BANGBANG (no continuous u=0 to observe the same way) and OFF. */
     bool     cooling_limited;
+    /* Decision 71: thermocouple ride-through. 0 = off, 1 = riding through on a neighbour's duty (ridethru_follow = that zone), 2 = riding
+     * through with heat off (no model, or no neighbour this tick). */
+    uint8_t  ridethru;
+    int8_t   ridethru_follow;
     /* WP6b: this zone's real commanded setpoint, zone_commanded_setpoint_c() = (shared target, or the approach-capped effective
      * target) + applied witness trim. Valid while the profile is not IDLE and the zone is active. */
     float    own_setpoint_c;

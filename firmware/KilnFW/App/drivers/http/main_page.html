@@ -2552,6 +2552,7 @@ function renderExec(st) {
     if (z.faulted) {
       html += '<div class="row fault kc-live-value">' + zoneName(z.zone) + ': ' + window.kcEscapeHtml(z.fault_reason) + '</div>';
     }
+    html += rideThroughNoteHtml(z);
   });
   if (st.dwelling && st.state === 'running') {
     html += '<div class="row"><span>Dwell remaining</span><span class="kc-live-value">' + (st.dwell_remaining_s >= 4294967295 ? '--' : fmtDuration(st.dwell_remaining_s)) + '</span></div>';
@@ -3164,11 +3165,22 @@ function updateProfileFeasIcon() {
   });
 }
 
+/* Decision 71: a zone whose thermocouple failed while another still works keeps firing on a neighbour's duty (rt 1) or with heat off (rt 2);
+   zoneName() text goes through the escape helper. */
+function rideThroughNoteHtml(z) {
+  if (!z || !z.rt) return '';
+  var who = window.kcEscapeHtml(zoneName(z.zone));
+  var txt = (z.rt === 1 && z.rtf >= 0)
+    ? 'thermocouple failed; following ' + window.kcEscapeHtml(zoneName(z.rtf))
+    : 'thermocouple failed; heat off (no model)';
+  return '<div class="row fault kc-live-value">' + who + ': ' + txt + '</div>';
+}
+
 /* Decision 70: the start refusals for a suspect thermocouple ("tc_suspect") and a faulted one ("tc_fault"), neither a readiness item, link the
    zones page, where the per-zone banner offers "Thermocouple repaired / checked OK" and the thermocouple can be changed or disabled; every other
    refusal links its readiness item as before. */
 function startRefusalHref(item) {
-  if (item === 'tc_suspect' || item === 'tc_fault') return '/settings/zones';
+  if (item === 'tc_suspect' || item === 'tc_fault' || item === 'pid_missing') return '/settings/zones';
   return '/readiness#' + encodeURIComponent(item);
 }
 

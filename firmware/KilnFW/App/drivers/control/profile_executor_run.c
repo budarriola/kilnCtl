@@ -469,6 +469,23 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
         return false;
     }
+    /* Decision 71 (owner 2026-12-16): no firing without PID constants. The zones config carries no shipped gains (a fresh or erased zone is
+     * memset to zero), so "user-set or autotune-accepted" is exactly "any gain non-zero". Same zone filter as decision 70 (usable_zones);
+     * on/off and monitor-only zones have no loop to tune. */
+    if (!at_run) {
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+            if (!(usable_zones & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            if (zones_config_pid_is_set(zi)) continue;
+            s_start_refusal_item = "pid_missing";
+            if (err_msg) {
+                snprintf(err_msg, err_cap,
+                         "zone %u has no PID constants -- set them or run autotune on the zones page (/settings/zones) before firing",
+                         (unsigned)zi + 1u);
+            }
+            ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zone %u has no PID constants", (unsigned)profile_id, (unsigned)zi + 1u);
+            return false;
+        }
+    }
     if (at_run) {
         /* E3g: every zone that drives the run needs explicit gains and range; never fall back to the stored ones. */
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
@@ -1422,6 +1439,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
             .progress_band_c = progress_band_c,
         };
         thermal_guard_reset(&z->guard_state);
+        ridethru_zone_reset(z); /* decision 71 */
         /* docs/ON_OFF_ZONE.md sec 5: "Resume starts every on/off device
          * in its fail-safe state and quasi_dwell = false". This is the fresh-run
          * reset only: profile_executor_resume() (profile_executor_status.c)

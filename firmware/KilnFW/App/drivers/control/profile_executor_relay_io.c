@@ -1628,6 +1628,8 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
 {
     bool global = (reason == THERMAL_GUARD_TRIP_RUNAWAY || reason == THERMAL_GUARD_TRIP_MAX_TEMP ||
                   reason == THERMAL_GUARD_TRIP_MIN_TEMP || reason == THERMAL_GUARD_TRIP_SENSOR_INVALID);
+    /* Decision 71: a dead zone TC while another zone TC still works rides through; the safety link fault is not asserted. */
+    if (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID && ridethru_try_enter(zi)) return false;
     uint32_t source = (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) ? SAFETY_FAULT_SRC_THERMO
                                                                     : SAFETY_FAULT_SRC_THERMAL_SANITY;
 

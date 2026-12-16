@@ -812,6 +812,10 @@ bool zones_config_set_adaptive_tune_enabled_no_save(uint8_t zone_index, bool ena
 
 bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd);
 
+/* Decision 71: true when the zone has PID constants: user-set or autotune-accepted. A fresh or erased zone is memset to 0/0/0 (no shipped
+ * defaults), so "set" is any finite gain > 0. False for a zone beyond thermo_count. */
+bool zones_config_pid_is_set(uint8_t zone_index);
+
 /* Writer for pid_autotune's results-acceptance flow (TODO.md 6A.4:
  * "results are proposed, never auto-applied... only then does it get
  * written through zones_http's config, which stays the one owner of zone

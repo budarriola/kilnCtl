@@ -785,6 +785,18 @@ typedef struct {
      * documented Ea/R constants, NOT by calling cone_table_heat_work_
      * weight() and recording what it returns) -- see
      * test_dwell_credit_tick_accrues_while_lagging_in_band()'s comment. */
+    /* Decision 71 (owner 2026-12-16): thermocouple RIDE-THROUGH, profile_executor_ridethru.c. A zone whose TC went hard-faulted while at
+     * least one other zone TC still works keeps firing open loop at a neighbour-scaled duty instead of faulting the whole run. */
+    bool     rt_active;       /* in ride-through: its own PID and guards are off, duty follows rt_follow */
+    bool     rt_latched;      /* flapped (> RT_MAX_FAULTS faults this firing): stays in ride-through to the end */
+    uint8_t  rt_faults;       /* ride-through entries this firing */
+    int8_t   rt_follow;       /* zone followed last tick, -1 = none (heat off) */
+    bool     rt_no_model;     /* this zone or its neighbour has no valid persisted model: heat off (option C) */
+    float    rt_recover_s;    /* continuous valid-reading time toward the 30 s recovery debounce */
+    float    rt_last_duty;    /* last ride-through duty, the bumpless re-seed target */
+    float    rt_ratio;        /* cached u_ff_faulted / u_ff_neighbour, clamped */
+    float    rt_ratio_sp_c;   /* the setpoint rt_ratio was computed at (NaN = never) */
+    int8_t   rt_ratio_nb;     /* the neighbour it was computed for */
 } zone_runtime_t;
 
 /* TODO relay/IO segments: per-segment runtime tracking, one slot per
@@ -1990,5 +2002,26 @@ uint32_t exec_mode_state_check(char *out_first_violation, size_t out_cap);
  * which only reads state, plus the force_all_relays_off()/
  * io_segs_force_all_off()/release_profile_relay_claim() teardown this makes. */
 bool exec_handle_mode_state_violation(uint32_t mode_violations, const char *first_violation);
+
+/* ---- thermocouple ride-through (profile_executor_ridethru.c, decision 71). All s_exec.lock held. ---- */
+#define RT_RECOVER_DEBOUNCE_S 30.0f /* continuous valid reading before the zone returns to its own PID */
+#define RT_MAX_FAULTS 3u            /* more than this many entries in one firing latches ride-through */
+#define RT_RATIO_MIN 0.5f
+#define RT_RATIO_MAX 1.5f
+void ridethru_zone_reset(zone_runtime_t *z);
+/* A SENSOR_INVALID trip on zone zi: true = handled as ride-through (run continues, no safety-link fault); false = no other zone TC works (or a
+ * state that cannot ride through), take the unchanged GLOBAL path. */
+bool ridethru_try_enter(uint8_t zi);
+/* Pass 1, after the per-zone control loop: duty (neighbour x model ratio, or 0) for every ride-through zone. */
+void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms);
+/* Per tick after the readings: the 30 s recovery debounce and the bumpless return to the zone's own PID. */
+void ridethru_recovery_tick(const bool *sensor_ok, float dt_s);
+/* Drops ride-through zones from the ramp-lock result (their dead reading must not hold the schedule). */
+void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging);
+uint8_t ridethru_mask(void);
+/* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */
+int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones);
+float ridethru_ratio_clamp(float u_ff_faulted, float u_ff_neighbour);
+float ridethru_duty(float neighbour_duty, float ratio);
 
 #endif /* PROFILE_EXECUTOR_INTERNAL_H */

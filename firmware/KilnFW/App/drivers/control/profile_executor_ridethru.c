@@ -1,0 +1,188 @@
+/* Decision 71 (owner 2026-12-16): thermocouple RIDE-THROUGH. A zone TC that goes hard-faulted (OPEN, out of range, fault bit, SPI failure, NaN
+ * or stale -- guard 6's three-read debounce) while at least one other zone TC still works no longer aborts the firing: the zone keeps firing
+ * open loop at its nearest working neighbour's commanded duty scaled by the persisted-model feed-forward ratio (option B, ratio clamped
+ * 0.5..1.5, duty capped at 1.0), or at duty 0 when either zone has no valid model (option C, never a 1:1 copy). With no zone TC left the
+ * unchanged GLOBAL FAULTED path runs (escalate_guard_trip()).
+ *
+ * The ride-through zone's own guards (they need its TC) and its own PID are off; it leaves the ramp lock / lagging logic; the working zones
+ * keep every guard and the Pico keeps watching every working TC (SaftyFW untouched). Recovery: the TC reads valid for RT_RECOVER_DEBOUNCE_S
+ * continuously, then a bumpless re-seed of the zone's PID at its last ride-through duty. A TC that flaps (more than RT_MAX_FAULTS entries in
+ * one firing) stays in ride-through to the end. Study: docs/WITNESS_CONE_PLAN.md "Thermocouple ride-through and PID-required start".
+ * All functions with s_exec.lock held; no heavy math per tick (the ratio is cached per setpoint and neighbour). */
+#include "profile_executor_internal.h"
+
+#include <math.h>
+#include <stdio.h>
+
+int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones)
+{
+    for (uint8_t d = 1; d < n_zones; d++) {
+        /* the lower-index zone first, so a tie goes to it */
+        if (zi >= d && (working_mask & (1u << (zi - d)))) return (int)(zi - d);
+        if (zi + d < n_zones && (working_mask & (1u << (zi + d)))) return (int)(zi + d);
+    }
+    return -1;
+}
+
+float ridethru_ratio_clamp(float u_ff_faulted, float u_ff_neighbour)
+{
+    if (!(isfinite(u_ff_faulted) && isfinite(u_ff_neighbour)) || u_ff_neighbour <= 0.0f || u_ff_faulted <= 0.0f) return 1.0f;
+    float r = u_ff_faulted / u_ff_neighbour;
+    if (r < RT_RATIO_MIN) r = RT_RATIO_MIN;
+    if (r > RT_RATIO_MAX) r = RT_RATIO_MAX;
+    return r;
+}
+
+float ridethru_duty(float neighbour_duty, float ratio)
+{
+    float d = neighbour_duty * ratio;
+    if (!isfinite(d) || d < 0.0f) return 0.0f;
+    return d > 1.0f ? 1.0f : d;
+}
+
+void ridethru_zone_reset(zone_runtime_t *z)
+{
+    z->rt_active = false;
+    z->rt_latched = false;
+    z->rt_faults = 0;
+    z->rt_follow = -1;
+    z->rt_no_model = false;
+    z->rt_recover_s = 0.0f;
+    z->rt_last_duty = 0.0f;
+    z->rt_ratio = 1.0f;
+    z->rt_ratio_sp_c = NAN;
+    z->rt_ratio_nb = -1;
+}
+
+/* Zones that currently have a working TC and a PID loop of their own (a possible neighbour). */
+static uint8_t rt_working_mask(void)
+{
+    uint8_t m = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (z->active && !z->faulted && !z->rt_active && z->actual_valid && !z->monitor_only && profile_executor_zone_drives_run(zi)) {
+            m = (uint8_t)(m | (1u << zi));
+        }
+    }
+    return m;
+}
+
+uint8_t ridethru_mask(void)
+{
+    uint8_t m = 0;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        if (s_exec.zones[zi].active && s_exec.zones[zi].rt_active) m = (uint8_t)(m | (1u << zi));
+    }
+    return m;
+}
+
+bool ridethru_try_enter(uint8_t zi)
+{
+    if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
+    if (s_exec.state != PROFILE_EXEC_RUNNING && s_exec.state != PROFILE_EXEC_PAUSED) return false;
+    zone_runtime_t *z = &s_exec.zones[zi];
+    if (!z->active || z->monitor_only || !profile_executor_zone_drives_run(zi)) return false;
+    if (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) {
+        /* at least one OTHER zone TC still works */
+    } else {
+        return false;
+    }
+    z->rt_active = true;
+    z->rt_faults++;
+    if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true;
+    z->rt_recover_s = 0.0f;
+    z->rt_follow = -1;
+    z->rt_ratio_sp_c = NAN;
+    z->rt_ratio_nb = -1;
+    z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
+    /* Keep the last commanded duty as the starting point of the bumpless return. */
+    z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
+    ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,
+             z->rt_latched ? " (flapping: stays in ride-through for the rest of the firing)" : "");
+    return true;
+}
+
+/* u_ff hold estimate of one zone at setpoint sp: (sp - ambient) / K from the persisted model. false = no valid model (K, tau, L finite > 0). */
+static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
+{
+    float k = 0.0f, tau = 0.0f, l = 0.0f;
+    if (!zone_model_at(zi, sp_c, &k, &tau, &l) || !isfinite(k) || !isfinite(tau) || !isfinite(l) || !(k > 0.0f) || !(tau > 0.0f) ||
+        !(l > 0.0f)) {
+        return false;
+    }
+    const float amb = isfinite(s_exec.ambient_c) ? s_exec.ambient_c : 20.0f;
+    float u = (sp_c - amb) / k;
+    *out_u = (isfinite(u) && u > 0.0f) ? u : 0.0f;
+    return true;
+}
+
+static void rt_log_follow(uint8_t zi, int nb, bool no_model)
+{
+    if (nb >= 0 && !no_model) {
+        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; following zone %u", (unsigned)zi + 1u, (unsigned)nb + 1u);
+    } else {
+        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; heat off (no model)", (unsigned)zi + 1u);
+    }
+}
+
+void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
+{
+    const uint8_t working = rt_working_mask();
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !z->rt_active) continue;
+        const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
+        const float sp = zone_commanded_setpoint_c(z, zi);
+        bool changed = (nb != z->rt_follow);
+        if (nb >= 0 && (nb != z->rt_ratio_nb || !(isfinite(z->rt_ratio_sp_c) && z->rt_ratio_sp_c == sp))) {
+            /* the setpoint or the neighbour moved: recompute the ratio, once */
+            float uf = 0.0f, un = 0.0f;
+            const bool have = rt_u_hold(zi, sp, &uf) && rt_u_hold((uint8_t)nb, zone_commanded_setpoint_c(&s_exec.zones[nb], (uint8_t)nb), &un);
+            if (have != !z->rt_no_model) changed = true;
+            z->rt_no_model = !have;
+            z->rt_ratio = have ? ridethru_ratio_clamp(uf, un) : 1.0f;
+            z->rt_ratio_sp_c = sp;
+            z->rt_ratio_nb = (int8_t)nb;
+        }
+        float d = 0.0f;
+        if (nb >= 0 && !z->rt_no_model) d = ridethru_duty(s_exec.zones[nb].duty, z->rt_ratio);
+        if (changed) rt_log_follow(zi, nb, nb < 0 || z->rt_no_model);
+        z->rt_follow = (int8_t)nb;
+        z->duty = d;
+        z->rt_last_duty = d;
+        z->duty_breakdown.final_commanded = d;
+        want_relay_on[zi] = heater_output_duty(&z->heater_state, &z->heater_cfg, d, dt_ms);
+    }
+}
+
+void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
+{
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || !z->rt_active || z->rt_latched) continue;
+        if (!sensor_ok[zi]) {
+            z->rt_recover_s = 0.0f;
+            continue;
+        }
+        z->rt_recover_s += dt_s;
+        if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
+        /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
+        seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+        pid_reseed_derivative(&z->pid_state, z->actual_c);
+        z->pid_sensor_outage = false;
+        z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
+        thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
+        z->rt_active = false;
+        z->rt_recover_s = 0.0f;
+        z->rt_follow = -1;
+        ESP_LOGW(PE_TAG, "zone %u thermocouple recovered; own PID resumed at duty %.2f", (unsigned)zi + 1u, (double)z->rt_last_duty);
+    }
+}
+
+void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging)
+{
+    const uint8_t m = ridethru_mask();
+    if (m == 0 || (*lagging & m) == 0) return;
+    *lagging &= (uint8_t)~m;
+    *lock_ok = (*lagging == 0);
+}

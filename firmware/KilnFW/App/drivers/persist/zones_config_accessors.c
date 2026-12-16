@@ -788,6 +788,13 @@ bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, floa
     return true;
 }
 
+bool zones_config_pid_is_set(uint8_t zone_index)
+{
+    float kp = 0.0f, ki = 0.0f, kd = 0.0f;
+    if (!zones_config_get_pid(zone_index, &kp, &ki, &kd)) return false;
+    return (isfinite(kp) && kp > 0.0f) || (isfinite(ki) && ki > 0.0f) || (isfinite(kd) && kd > 0.0f);
+}
+
 /* Owner decision 2026-09-25 (blanket refuse zone writes while running), enforced where the
  * generation bumps (dev review 9 L2): the PID/model setters re-read the heat claim INSIDE the
  * zones_cfg_lock section that bumps s_config_generation, the same pairing zones_http_post.c uses

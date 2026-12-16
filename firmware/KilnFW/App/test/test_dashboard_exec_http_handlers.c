@@ -256,6 +256,11 @@ static void test_start_gates(void)
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409, "faulted thermocouple: 409 (was 400)");
     TEST_CHECK(strstr(s_reply, "\"readiness_item\":\"tc_fault\"") != NULL && strstr(s_reply, "zone 1 thermocouple is faulted") != NULL,
                "the refusal names the zone and carries the tc_fault item key");
+    f_run_err = "zone 2 has no PID constants -- set them or run autotune on the zones page (/settings/zones) before firing";
+    f_run_item = "pid_missing";
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409, "decision 71: no PID constants: 409");
+    TEST_CHECK(strstr(s_reply, "\"readiness_item\":\"pid_missing\"") != NULL && strstr(s_reply, "zone 2 has no PID") != NULL,
+               "decision 71: the refusal names the zone and carries the pid_missing item key");
     f_run_err = "profile has no segments";
     f_run_item = NULL;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 400 && strstr(s_reply, "readiness_item") == NULL, "control: any other refusal stays a plain 400");

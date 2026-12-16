@@ -264,6 +264,10 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
                          ",\"heatwork\":{\"active\":%s,\"cone\":%s,\"target_cone\":%s,\"pct\":%s,\"eq_c\":%s}",
                          hw->active ? "true" : "false", cone_s, tgt_s, pct_s, eq_s);
             }
+            if (z->ridethru != 0) { /* decision 71: only while a zone rides through; ~24 B inside hw_json's 192 */
+                size_t hl = strlen(hw_json);
+                snprintf(hw_json + hl, sizeof(hw_json) - hl, ",\"rt\":%u,\"rtf\":%d", (unsigned)z->ridethru, (int)z->ridethru_follow);
+            }
             n = snprintf(json + o, cap - o,
                         "%s{\"zone\":%u,\"actual_c\":%.2f,\"actual_valid\":%s,\"relay_on\":%s,"
                         "\"duty\":%.3f,\"control_mode\":%u,\"faulted\":%s,\"fault_reason\":\"%s\","

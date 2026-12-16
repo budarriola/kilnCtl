@@ -116,6 +116,7 @@ static void test_task_delay_hook(TickType_t ticks)
 #include "../drivers/control/profile_executor_at_boot_pi.c"
 #include "../drivers/control/profile_executor_status.c"
 #include "../drivers/control/profile_executor_ramp_assist.c"
+#include "../drivers/control/profile_executor_ridethru.c"
 
 // ---------------------------------------------------------------------------
 // Stub bodies for every extern symbol profile_executor.c references that
@@ -1465,6 +1466,11 @@ bool zones_config_set_coupling_cell(uint8_t zone_index, uint8_t neighbor_index, 
     return true;
 }
 
+static uint8_t g_stub_pid_unset_mask = 0; /* decision 71: zones with no PID constants (default none, so existing starts pass) */
+bool zones_config_pid_is_set(uint8_t zone_index)
+{
+    return zone_index < 8u && !(g_stub_pid_unset_mask & (1u << zone_index));
+}
 static bool g_stub_pid_present = false; /* E3g: a stored-gain stub; default false = pre-E3g behaviour */
 static float g_stub_pid_gains[3] = {0.0f, 0.0f, 0.0f};
 bool zones_config_get_pid(uint8_t zone_index, float *out_kp, float *out_ki, float *out_kd)
@@ -5085,6 +5091,197 @@ static void test_d70_suspect_latch_blocks_start_and_run_end_notes(void)
     profile_executor_halt();
     s_test_tc_block_mask = 0;
     g_stub_thermo_count = 0;
+}
+
+static void d71_zone1_setup(void)
+{
+    g_stub_thermo_mask[1] = 0x02;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID;
+    g_stub_max_temp_c[1] = 1300.0f;
+    g_stub_max_ramp_c_per_hr[1] = 500.0f;
+    set_test_thermo_reading(1, 50.0f);
+}
+
+static void test_d71_pid_required_to_start(void)
+{
+    TEST_SECTION("decision 71 -- a PID zone with no PID constants refuses the start (409 item pid_missing, names the zone); on/off zones, zones outside the mask and TC-less zones are exempt");
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x03;
+    p.segment_count = 2;
+    p.segments[0] = zone_ramp_seg(200.0f, 100.0f, 0);
+    p.segments[1] = zone_ramp_seg(600.0f, 100.0f, 10);
+    g_stub_thermo_count = 3;
+    char err[160] = {0};
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x02;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)), "zone 2 has no PID constants: refused");
+    TEST_CHECK(strstr(err, "zone 2 has no PID constants") != NULL && strstr(err, "/settings/zones") != NULL, "the reason names the zone and the zones page");
+    TEST_CHECK(profile_executor_start_refusal_item() != NULL && strcmp(profile_executor_start_refusal_item(), "pid_missing") == 0, "item pid_missing");
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_IDLE, "nothing started");
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x04; // zone 3 is not in the profile's mask
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "a zone outside the mask does not block");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x02;
+    g_stub_zone_is_on_off[1] = true;
+    (void)profile_executor_run(0, err, sizeof(err)); // may still refuse (no on/off rule), but never for missing constants
+    TEST_CHECK(strstr(err, "no PID constants") == NULL, "an on/off zone needs no PID constants");
+    profile_executor_halt();
+    g_stub_zone_is_on_off[1] = false;
+    warm_start_test_setup(&p, 50.0f);
+    g_stub_pid_unset_mask = 0x02;
+    g_stub_thermo_mask[1] = 0x00; // no thermocouple: the decision-70 filter drops it
+    err[0] = 0;
+    (void)profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(strstr(err, "no PID constants") == NULL, "a zone with no thermocouple is exempt (same filter as decision 70)");
+    profile_executor_halt();
+    g_stub_pid_unset_mask = 0;
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0;
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && profile_executor_start_refusal_item() == NULL, "constants set: the start passes");
+    profile_executor_halt();
+    g_stub_thermo_count = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Decision 71 (owner 2026-12-16): thermocouple ride-through. escalate_guard_trip() and the profile_executor_ridethru.c entry points are plain
+// functions, so the tick's pieces are driven directly (the tick loop itself has no seam, see the note above).
+static void rt_setup_three_zones(void)
+{
+    reset_relay_claim_test_state();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.target_c = 600.0f;
+    s_exec.ambient_c = 20.0f;
+    for (uint8_t zi = 0; zi < 3; zi++) {
+        zone_runtime_t *z = &s_exec.zones[zi];
+        z->active = true;
+        z->actual_valid = true;
+        z->actual_c = 590.0f;
+        z->effective_target_c = 600.0f;
+        z->control_mode = ZONE_CONTROL_MODE_PID;
+        z->heater_cfg.window_ms = 10000;
+        z->heater_cfg.min_on_ms = 0;
+        ridethru_zone_reset(z);
+        g_stub_model_k_dc[zi] = 1000.0f;
+        g_stub_model_tau_s[zi] = 600.0f;
+        g_stub_model_dead_s[zi] = 30.0f;
+    }
+    g_stub_model_k_dc[1] = 800.0f; /* the faulted zone: u_ff = 580/800 = 0.725 vs 0.58 -> ratio 1.25 */
+    s_exec.zones[0].duty = 0.40f;
+    s_exec.zones[2].duty = 0.80f;
+    s_exec.zones[1].actual_valid = false;
+    s_exec.zones[1].actual_c = NAN;
+}
+
+static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
+{
+    TEST_SECTION("decision 71 -- a dead zone TC with another zone TC working rides through (no GLOBAL, no safety-link fault); the last TC lost keeps FAULTED + the fault");
+    rt_setup_three_zones();
+    bool faulted = escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid for 3 consecutive reads");
+    TEST_CHECK(!faulted && s_exec.state == PROFILE_EXEC_RUNNING, "a single zone TC fault mid-ramp continues the firing");
+    TEST_CHECK(s_exec.zones[1].rt_active && !s_exec.zones[1].faulted, "the zone is in ride-through, not faulted");
+    TEST_CHECK(s_exec.global_fault_source == 0, "no safety-link fault asserted");
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].rt_follow == 0, "nearest neighbour by index; a tie (zones 0 and 2) goes to the lower index");
+    TEST_CHECK_NEAR(s_exec.zones[1].rt_ratio, 1.25, 1e-4, "ratio = u_ff_faulted / u_ff_neighbour from the persisted models");
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 0.40 * 1.25, 1e-4, "duty = neighbour duty x ratio");
+    s_exec.zones[0].duty = 0.90f; /* 0.90 x 1.25 = 1.125 -> capped at 1.0 */
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK_NEAR(s_exec.zones[1].duty, 1.0, 1e-6, "duty capped at 1.0");
+    TEST_CHECK_NEAR(ridethru_ratio_clamp(3.0f, 1.0f), RT_RATIO_MAX, 1e-6, "ratio clamped to 1.5");
+    TEST_CHECK_NEAR(ridethru_ratio_clamp(0.1f, 1.0f), RT_RATIO_MIN, 1e-6, "ratio clamped to 0.5");
+    TEST_CHECK(ridethru_pick_neighbor(2, 0x01, 3) == 0 && ridethru_pick_neighbor(0, 0x04, 3) == 2 && ridethru_pick_neighbor(1, 0x05, 3) == 0 &&
+                   ridethru_pick_neighbor(1, 0x00, 3) < 0, "neighbour pick: nearest working, lower index on a tie, none when nothing works");
+    TEST_CHECK((ridethru_mask() & 0x02) != 0, "the status mask names the zone");
+
+    // no valid model on the faulted zone (and, separately, on the neighbour): option C, heat off, never a 1:1 copy
+    g_stub_model_k_dc[1] = 0.0f;
+    g_stub_model_tau_s[1] = 0.0f;
+    s_exec.zones[1].rt_ratio_nb = -1;
+    s_exec.zones[0].duty = 0.40f;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model && !want[1], "no model on the faulted zone: duty 0");
+    g_stub_model_k_dc[1] = 800.0f; g_stub_model_tau_s[1] = 600.0f;
+    g_stub_model_dead_s[0] = 0.0f; /* the neighbour's dead time is missing */
+    s_exec.zones[1].rt_ratio_nb = -1;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "no valid model on the neighbour: duty 0");
+
+    // the last working TC lost: the unchanged GLOBAL path
+    rt_setup_three_zones();
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[2].actual_valid = false;
+    faulted = escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid");
+    TEST_CHECK(faulted && s_exec.state == PROFILE_EXEC_FAULTED, "no zone TC left: FAULTED");
+    TEST_CHECK((s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0, "and the safety-link fault source is recorded for the run end, as before");
+    // an executor autotune run keeps aborting
+    rt_setup_three_zones();
+    s_exec.at_run = true;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "an autotune run still aborts on a TC fault");
+    // the J7 zone (Pico channel) counts as a working TC when it is a zone
+    rt_setup_three_zones();
+    g_stub_thermo_mask[0] = 0x08;
+    s_exec.zones[2].actual_valid = false;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.zones[1].rt_active, "a J7 zone with a reading is a working TC");
+    g_stub_thermo_mask[0] = 0;
+}
+
+static void test_d71_ridethru_lock_recovery_flap(void)
+{
+    TEST_SECTION("decision 71 -- the dead zone leaves the ramp lock; 30 s of valid readings re-seeds the PID bumplessly; a flapping TC stays in ride-through");
+    rt_setup_three_zones();
+    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid");
+    bool lock_ok = false;
+    uint8_t lagging = 0x02;
+    ridethru_filter_lock(&lock_ok, &lagging);
+    TEST_CHECK(lock_ok && lagging == 0, "a ride-through zone's dead reading does not hold the schedule");
+    lock_ok = false;
+    lagging = 0x03;
+    ridethru_filter_lock(&lock_ok, &lagging);
+    TEST_CHECK(!lock_ok && lagging == 0x01, "a working zone that really lags still holds it");
+
+    zone_runtime_t *z = &s_exec.zones[1];
+    z->ff_enabled = false;
+    z->pid_cfg = (pid_cfg_t){.kp = 0.005f, .ki = 0.0001f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+    pid_reset(&z->pid_state);
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    ridethru_pass1(want, 1000u);
+    const float ride_duty = z->duty;
+    bool ok[MAX31856_CHANNEL_COUNT];
+    for (int i = 0; i < MAX31856_CHANNEL_COUNT; i++) ok[i] = true;
+    z->actual_valid = true;
+    z->actual_c = 590.0f;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(z->rt_active, "29 s of valid readings: still riding through");
+    ok[1] = false;
+    ridethru_recovery_tick(ok, 1.0f);
+    ok[1] = true;
+    for (int i = 0; i < 29; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(z->rt_active, "a bad read restarts the debounce");
+    ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(!z->rt_active, "30 s continuous: back on the zone's own PID");
+    bool want_on = false;
+    float duty = pid_family_zone_tick(z, 1, &z->pid_cfg, true, 1.0f, 1000u, &want_on);
+    TEST_CHECK(fabsf(duty - ride_duty) <= 0.10f, "recovery is bumpless: duty jump <= 0.10");
+
+    // flapping: more than RT_MAX_FAULTS entries latch ride-through for the rest of the firing
+    rt_setup_three_zones();
+    for (int k = 0; k < (int)RT_MAX_FAULTS + 1; k++) {
+        s_exec.zones[1].rt_active = false;
+        s_exec.zones[1].actual_valid = false;
+        TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid"), "re-entry continues the run");
+    }
+    TEST_CHECK(s_exec.zones[1].rt_latched, "the fourth fault latches");
+    for (int i = 0; i < 200; i++) ridethru_recovery_tick(ok, 1.0f);
+    TEST_CHECK(s_exec.zones[1].rt_active, "a latched zone never returns");
+    reset_relay_claim_test_state();
 }
 
 // Item 8: a thermo bus that is not initialized gives no reading at all, so a zone with a MAX31856 thermocouple cannot be checked: the start fails closed.
@@ -16094,6 +16291,9 @@ void run_test_profile_executor_prestart(void)
     test_d70_start_refused_with_faulted_thermocouple();
     test_d70_suspect_latch_blocks_start_and_run_end_notes();
     test_d70_uninitialized_bus_fails_closed();
+    test_d71_pid_required_to_start();
+    test_d71_ridethru_enter_follow_and_last_tc_lost();
+    test_d71_ridethru_lock_recovery_flap();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();

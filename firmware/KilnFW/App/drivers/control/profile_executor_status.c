@@ -684,6 +684,8 @@ void profile_executor_get_status(profile_exec_status_t *out)
             zo->pid_ff = z->last_pid_terms.ff;
             zo->duty_breakdown = z->duty_breakdown; /* ROADMAP.md M15 B4, whole-struct copy */
             zo->cooling_limited = z->cooling_limited;
+            zo->ridethru = !z->rt_active ? 0u : ((z->rt_follow >= 0 && !z->rt_no_model) ? 1u : 2u);
+            zo->ridethru_follow = z->rt_follow;
             zo->own_setpoint_c = zone_commanded_setpoint_c(z, zi);
             zo->trim_applied_c = z->trim_applied_c;
             zo->heat_blocked = z->heat_blocked;

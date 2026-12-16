@@ -1122,6 +1122,7 @@ void executor_task_entry(void *arg)
          * is already reflected in s_exec.profile by the time this line
          * runs, same "visible to this tick's control math" property this
          * comment already documents for the config reload below. */
+        ridethru_recovery_tick(sensor_ok, dt_s); /* decision 71: 30 s valid reading -> back to the zone's own PID, bumpless */
         reload_config_if_changed();
 
         /* --- Ramp-lock (TODO.md 6A.5(d)): is every active, not-already-
@@ -1169,6 +1170,7 @@ void executor_task_entry(void *arg)
         }
         /* WP-WZ: weak-zone equal-miss release (profile_executor_weak_release.h). Runs on the loop result (the loop itself is
          * mirror-checked), drops released zones from the hold and may release more. */
+        ridethru_filter_lock(&lock_ok, &lagging); /* decision 71: a ride-through zone's dead reading must not hold the schedule */
         weak_release_exec_tick(&s_exec, sensor_ok, &lock_ok, &lagging, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct(), dt_s);
         s_exec.ramp_lock_held = !lock_ok;
         s_exec.ramp_lock_lagging_mask = lagging;
@@ -1665,6 +1667,13 @@ void executor_task_entry(void *arg)
                 z->cooling_limited = false;
                 continue;
             }
+            if (z->rt_active) {
+                /* decision 71: ride-through zone: no PID; ridethru_pass1() below sets its duty from the neighbour. */
+                z->duty = 0.0f;
+                z->cooling_limited_hold_s = 0.0f;
+                z->cooling_limited = false;
+                continue;
+            }
             if (zone_on_off[zi]) {
                 /* HP-02 root cause (bench, 2026-09-25..27, ESP 0fb8ad98): an
                  * on/off-typed zone whose control_mode is still PID used to
@@ -1761,6 +1770,8 @@ void executor_task_entry(void *arg)
             }
             z->duty = duty;
         }
+
+        ridethru_pass1(want_relay_on, dt_ms); /* decision 71: after every working zone's duty is known */
 
         /* --- Load cap (TODO.md 6A.5 load-staggering): if more active zones
          * want on than zones_config_get_max_simultaneous_relays() allows,
@@ -2068,7 +2079,7 @@ void executor_task_entry(void *arg)
             };
             /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
              * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
-            if (!zones_config_zone_is_tc_less_onoff(zi) &&
+            if (!zones_config_zone_is_tc_less_onoff(zi) && !z->rt_active && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {
                     run_faulted_this_tick = true;

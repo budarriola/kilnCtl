@@ -3763,6 +3763,29 @@ try {
             "`"$(Join-Path $driversDir 'control/witness_trim.c')`" `"$(Join-Path $driversDir 'control/witness_tc.c')`""
     Invoke-HostTestExe -Name "sim_witness" -ExePath $exeSimWitness -BuildCmd $cmdSimWitness
 
+    # ---- sim_tc_ridethrough.exe: MEASURE-ONLY study (TC fault ride-through, owner decision 70). NOT part of the suite: only built when
+    # KILN_TC_RIDETHROUGH_STUDY=1 (then run with -Only tc_ridethrough). It prints tables and always exits 0.
+    if ($env:KILN_TC_RIDETHROUGH_STUDY -eq "1") {
+        $exeTcr = Join-Path $outDir "kilnctl_sim_tc_ridethrough.exe"
+        $cmdTcr = "cl @`"$hostTestsRsp`" /std:c11 /O2 /DSIM_TC_RIDETHROUGH_STUDY " +
+                "/Fo:`"$outDir\\`" /Fe:`"$exeTcr`" `"$(Join-Path $testDir 'sim_tc_ridethrough.c')`" " +
+                "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+                "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+                "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+                "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+        Invoke-HostTestExe -Name "tc_ridethrough" -ExePath $exeTcr -BuildCmd $cmdTcr
+    }
+
+    # ---- sim_tc_ridethrough_gate.exe: decision 71 gate (TC ride-through option B, matched-element cells within +-0.35 cone). In the suite.
+    $exeTcrGate = Join-Path $outDir "kilnctl_sim_tc_ridethrough_gate.exe"
+    $cmdTcrGate = "cl @`"$hostTestsRsp`" /std:c11 /O2 /DSIM_TC_RIDETHROUGH_GATE " +
+            "/Fo:`"$outDir\\`" /Fe:`"$exeTcrGate`" `"$(Join-Path $testDir 'sim_tc_ridethrough.c')`" " +
+            "`"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`""
+    Invoke-HostTestExe -Name "sim_tc_ridethrough_gate" -ExePath $exeTcrGate -BuildCmd $cmdTcrGate
+
     # ---- sim_scenarios.exe: docs/SCENARIO_SIMULATION.md WI-4/5/6/7
     # (runner, scenario table S0-S12, arm selection, all six arms; see
     # sim_scenarios.c's own top comment for exactly what is and is not real
