@@ -106,12 +106,38 @@ void witness_rec_note_added(witness_record_t *r, int added_min)
     r->seq++;
 }
 
-bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
+bool witness_rec_learned_start_available(const witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
 {
-    if (!r->setup || r->pre_done || r->hot_start || dwelling || !any_placed_learned) return false;
+    if (!r->setup || r->pre_done || r->hot_start || r->look_committed || dwelling || !any_placed_learned) return false;
     for (int i = 0; i < WITNESS_REC_ZONES; i++)
         if (r->z[i].observed) return false; // M3: the learned-offset-only solve precedes every look
-    if (r->witness_seg == WITNESS_REC_SEG_NONE || seg_idx != (int)r->witness_seg) return false;
+    return r->witness_seg != WITNESS_REC_SEG_NONE && seg_idx == (int)r->witness_seg;
+}
+
+double witness_rec_learn_target_preview(const witness_record_t *r, int zone, const witness_inference_t *inf)
+{
+    if (!zone_ok(zone) || inf == NULL || inf->look_again || inf->status != WITNESS_INF_OK) return NAN;
+    const witness_rec_zone_t *z = &r->z[zone];
+    double lo[WITNESS_REC_MAX_INTERVALS], hi[WITNESS_REC_MAX_INTERVALS];
+    int n = inf->replaced_prev ? 0 : (int)z->nint;
+    for (int i = 0; i < n; i++) {
+        lo[i] = z->lo[i];
+        hi[i] = z->hi[i];
+    }
+    if (n >= WITNESS_REC_MAX_INTERVALS) {
+        memmove(&lo[0], &lo[1], (WITNESS_REC_MAX_INTERVALS - 1) * sizeof lo[0]);
+        memmove(&hi[0], &hi[1], (WITNESS_REC_MAX_INTERVALS - 1) * sizeof hi[0]);
+        n = WITNESS_REC_MAX_INTERVALS - 1;
+    }
+    lo[n] = inf->dt_lo;
+    hi[n] = inf->dt_hi;
+    n++;
+    return witness_learn_target_from_intervals(lo, hi, n, z->lz0);
+}
+
+bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
+{
+    if (!witness_rec_learned_start_available(r, any_placed_learned, dwelling, seg_idx)) return false;
     r->pre_done = true;
     r->learned_token = true;
     r->seq++;
@@ -164,6 +190,7 @@ bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t
     }
     z->zseq++;
     r->seq++;
+    r->look_committed = true;
     if (learn_target) *learn_target = tgt;
     return true;
 }
@@ -204,6 +231,7 @@ void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out)
     out->setup = r->setup;
     out->hot_start = r->hot_start;
     out->pre_done = r->pre_done;
+    out->look_committed = r->look_committed;
     out->witness_seg = r->witness_seg;
     out->seq = r->seq;
     out->scheduled_dwell_min = (int16_t)r->scheduled_dwell_min;
@@ -250,6 +278,7 @@ bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, dou
     z->observed = true; // the anchoring look counts as an observation: the set drives (sim_witness.c)
     z->zseq++;
     r->seq++;
+    r->look_committed = true;
     return true;
 }
 

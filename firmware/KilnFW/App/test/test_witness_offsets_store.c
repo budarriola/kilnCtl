@@ -341,12 +341,14 @@ static void test_unmounted_at_boot_never_overwrites(void)
     float l = 0;
     int n = 0;
     TEST_CHECK(!witness_offsets_get(0, &l, &n), "nothing served");
+    TEST_CHECK(!witness_offsets_ready(), "ready is false while the file was never read (get reports nothing, not no-offset)");
     int w = s_writes;
     TEST_CHECK(witness_offsets_set(1, 1.0f, 1) == ESP_ERR_INVALID_STATE && s_writes == w, "set refused, no write");
     TEST_CHECK(witness_offsets_flush() == ESP_ERR_INVALID_STATE && s_writes == w, "flush refused, no write");
     TEST_CHECK(!witness_offsets_can_persist(), "cannot persist while unmounted");
     TEST_CHECK(cfg_fs_init(TWO_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts later");
     TEST_CHECK(witness_offsets_set(1, 1.0f, 1) == ESP_OK && s_started, "set reads the file first, then writes");
+    TEST_CHECK(witness_offsets_ready(), "ready after the real read");
     witness_offsets_reset_for_test();
     TEST_CHECK(witness_offsets_store_start() == ESP_OK, "reboot, mounted");
     TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 4.0f && n == 2, "zone 0 from the original file survived");

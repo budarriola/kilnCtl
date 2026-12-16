@@ -778,6 +778,9 @@ bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_su
 /* WP9: L_z0 of a zone follows a learned offset changed outside a look (learn_undo, reset_learned, invalidation mid-firing). Needs a run. */
 bool profile_executor_witness_set_lz0(int zone, double lz0);
 
+/* WP9 L5: the exact learning target a commit of `inf` would take (read only, locked copy; NaN for a look-again or no run). */
+double profile_executor_witness_learn_target_preview(int zone, const witness_inference_t *inf);
+
 /* WP9: everything the witness route needs from the executor for one look, copied under s_exec.lock (the zones-config part after it is released).
  * Caller-owned (about 0.5 KB): keep it off the httpd stack. cone_set = the frozen cones (cone_table indexes, guide/firing/guard); f/s are the zone's
  * heat-work integrals for them at dT 0 (hot-start anchoring is the caller's). mean_c = mean of the last up to 150 s of 30 s buckets, else the live

@@ -358,6 +358,18 @@ bool witness_offsets_dirty(void)
     return d;
 }
 
+/* True only once a real read of the file (or a confirmed absent file on a mounted cfg_fs) happened. Never loads. Before that, witness_offsets_get
+ * answers "nothing" for every zone, which a caller must not read as "no learned offset". */
+bool witness_offsets_ready(void)
+{
+    lock_init_once();
+    bool started;
+    portENTER_CRITICAL(&s_mux);
+    started = s_started;
+    portEXIT_CRITICAL(&s_mux);
+    return started;
+}
+
 bool witness_offsets_can_persist(void)
 {
     lock_init_once();

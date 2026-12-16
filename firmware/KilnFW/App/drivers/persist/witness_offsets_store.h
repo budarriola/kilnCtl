@@ -110,6 +110,9 @@ bool witness_offsets_dirty(void);
  * refuse to overwrite, cfg_fs is mounted and no factory reset is in flight. Backup import pass 1 calls it. */
 bool witness_offsets_can_persist(void);
 
+/* True once the file was really read (never loads). While false, witness_offsets_get() reports nothing for every zone: that is NOT "no learned offset". */
+bool witness_offsets_ready(void);
+
 /* Factory reset (kiln_scope_cfg_files_delete): deletes the file and clears the RAM table UNDER the witness save lock,
  * so a flush in progress cannot recreate it after the erase. Returns cfg_fs_delete()'s result. */
 esp_err_t witness_offsets_erase_for_reset(void);

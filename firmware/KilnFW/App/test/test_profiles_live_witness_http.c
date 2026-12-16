@@ -215,9 +215,15 @@ static float g_store_l[3];
 static int g_store_n[3];
 static bool g_store_fail;
 static int g_store_writes;
+static bool g_store_ready = true;
+bool witness_offsets_ready(void) { return g_store_ready; }
+double profile_executor_witness_learn_target_preview(int zone, const witness_inference_t *inf)
+{
+    return run_ok() ? witness_rec_learn_target_preview(&g_rec, zone, inf) : NAN;
+}
 bool witness_offsets_get(uint8_t zone, float *l, int *n)
 {
-    if (zone >= 3 || g_store_n[zone] <= 0) return false;
+    if (!g_store_ready || zone >= 3 || g_store_n[zone] <= 0) return false;
     *l = g_store_l[zone];
     *n = g_store_n[zone];
     return true;
@@ -400,6 +406,7 @@ static void reset_world(int dwell_s)
     memset(g_store_l, 0, sizeof(g_store_l));
     memset(g_store_n, 0, sizeof(g_store_n));
     g_store_fail = false;
+    g_store_ready = true;
     g_store_writes = 0;
     memset(g_ev_count, 0, sizeof(g_ev_count));
     g_hard_ceiling_c = 1300.0f;
@@ -799,62 +806,179 @@ static void test_saved_false_on_apply(void)
     TEST_CHECK(g_rec.z[1].observed, "the look is committed regardless");
 }
 
-// start of the peak, not dwelling, every zone's cones 25 C behind its thermocouple estimate (lower heat work)
+// start of the peak, not dwelling, every zone's cones 25 C behind its thermocouple estimate (lower heat work), learned offsets on file
 static void ls_world(void)
 {
     reset_world(0);
     g_in.dwelling = false;
     g_in.segment_elapsed_s = 0.0f;
-    for (int z = 0; z < 3; z++) build_hw(&g_hw[z], -25.0, 0);
+    for (int z = 0; z < 3; z++) {
+        build_hw(&g_hw[z], -25.0, 0);
+        g_store_l[z] = 25.0f; // positive dT: lengthen, the need is above the 45 min cap
+        g_store_n[z] = 3;
+    }
+}
+
+static int ls_post(const char *action, int plan_kind, int dwell, const char *trims, unsigned seq, unsigned long gen)
+{
+    char b[300];
+    if (plan_kind < 0 && !strcmp(action, "preview"))
+        snprintf(b, sizeof(b), "action=preview&learned_start=1&seq=%u", seq);
+    else
+        snprintf(b, sizeof(b), "action=%s&learned_start=1&seq=%u&gen=%lu&expect_dwell_min=%d&expect_trims=%s&plan=%s", action, seq, gen, dwell, trims,
+                 plan_kind == WITNESS_PLAN_HOLD ? "hold" : "trim_hold");
+    return post(b);
 }
 
 static void test_learned_start(void)
 {
-    TEST_SECTION("setup: the single learned-start solve (decision 62)");
+    TEST_SECTION("learned start (decision 62, sec 7.1): proposed by setup, applied only when confirmed, once per firing");
     ls_world();
     do_setup("0,1,2");
-    print_if_verbose("ls none");
-    TEST_CHECK(body_has("\"learned_start\":{\"ran\":false"), "no learned offset: no learned-start solve");
-    TEST_CHECK(nothing_pending(), "nothing forked");
-    // learned offsets (stored n > 0): every zone's cones 25 C behind (positive dT: lengthen, capped at 45), so the hold must grow
-    for (int z = 0; z < 3; z++) {
-        g_store_l[z] = 25.0f;
-        g_store_n[z] = 3;
-    }
-    witness_rec_reset(&g_rec, false, 7);
-    witness_rec_set_origin_peak(&g_rec, DWELL0, PEAK_C);
-    do_setup("0,1,2");
-    print_if_verbose("ls run");
-    TEST_CHECK(body_has("\"learned_start\":{\"ran\":true"), "learned offset + peak start: the solve ran");
-    const int nd = working_dwell();
+    print_if_verbose("ls setup");
+    TEST_CHECK(body_has("\"learned_start\":{\"available\":true,\"dwell_new_min\":65"), "setup proposes the learned start (65 min: the 45 min cap)");
+    TEST_CHECK(working_dwell() == -1 && nothing_pending(), "setup applies nothing without a confirmation");
     witness_rec_snap_t s;
     profile_executor_witness_snapshot(&s);
-    TEST_CHECK(body_has("\"applied\":true") && nd > DWELL0, "a lengthening was applied through the live-edit core");
-    TEST_CHECK(nd - DWELL0 == WITNESS_ADD_MAX_MIN && s.added_min == nd - DWELL0, "the need (45+ min) is capped at 45 min, spent from the firing headroom");
-    TEST_CHECK(!s.z[0].observed && !s.z[1].observed && !s.z[2].observed, "no look was committed");
-    TEST_CHECK(g_validate_calls >= 1, "through HARD validation");
-    // at most ONE per firing
-    const int before = working_dwell();
-    do_setup("0,1,2");
-    TEST_CHECK(body_has("\"learned_start\":{\"ran\":false") && working_dwell() == before, "a second setup never repeats it");
-    // a HARD refusal never fails the setup and leaves nothing pending
-    ls_world();
-    for (int z = 0; z < 3; z++) {
-        g_store_l[z] = 25.0f;
-        g_store_n[z] = 3;
-    }
+    TEST_CHECK(!s.pre_done && s.added_min == 0, "and takes no token");
+    unsigned seq = cur_seq();
+    TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 200 && body_has("\"dwell_new_min\":65") && working_dwell() == -1, "a preview shows it and changes nothing");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.pre_done && cur_seq() == seq, "a preview takes no token and does not move the record");
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 60, "0,0,0", seq, gen) == 409 && body_has("\"error_code\":\"stale\""), "a wrong expect_dwell_min is stale");
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq + 1, gen) == 409, "a wrong seq is stale");
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, gen + 1) == 409 && body_has("working copy changed elsewhere"), "a wrong gen is stale");
+    TEST_CHECK(working_dwell() == -1 && nothing_pending(), "nothing changed by the refusals");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.pre_done, "and no token was spent");
+    // a HARD refusal leaves the token for a retry
     g_hard_ceiling_c = 1000.0f;
-    TEST_CHECK(post("action=setup&zones=0,1,2&control=all") == 200 && body_has("\"applied\":false") && body_has("\"refused\":\"core\""),
-               "a refused learned-start reports it and the setup stands");
-    TEST_CHECK(nothing_pending(), "no pending copy");
-    // while dwelling: never
-    reset_world(600);
-    for (int z = 0; z < 3; z++) {
-        g_store_l[z] = 25.0f;
-        g_store_n[z] = 3;
-    }
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, gen) == 409 && body_has("\"error_code\":\"core\""), "the core refuses (HARD)");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(nothing_pending() && !s.pre_done && s.added_min == 0, "nothing pending, no token spent, no minutes counted");
+    g_hard_ceiling_c = 1300.0f;
+    const int ev0 = g_ev_count[EVENT_CODE_FIRING_WITNESS];
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, gen) == 200 && body_has("\"applied\":true"), "the confirmed apply goes through");
+    print_if_verbose("ls apply");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(working_dwell() == DWELL0 + WITNESS_ADD_MAX_MIN && s.added_min == WITNESS_ADD_MAX_MIN, "+45 min (the cap), counted against the firing headroom");
+    TEST_CHECK(s.pre_done && !s.z[0].observed && !s.z[1].observed && !s.z[2].observed, "the token is spent; no zone was observed");
+    TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == ev0 + 1 && strcmp(g_ev_last_note[EVENT_CODE_FIRING_WITNESS], "learned start") == 0, "a code-7 event names the learned start");
+    // one-shot: a replay with fresh seq / gen / expectations is refused
+    seq = cur_seq();
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, (unsigned long)live_profile_generation()) == 409 &&
+                   body_has("learned_start_unavailable"),
+               "a second confirmed apply is refused: one learned start per firing");
+    TEST_CHECK(working_dwell() == DWELL0 + WITNESS_ADD_MAX_MIN, "nothing moved");
     do_setup("0,1,2");
-    TEST_CHECK(body_has("\"ran\":false") && working_dwell() == -1, "not while dwelling");
+    TEST_CHECK(body_has("\"learned_start\":{\"available\":false"), "a re-setup does not offer it again");
+
+    // a committed look, then the zones unplaced: still refused (the run-level latch)
+    ls_world();
+    do_setup("0,1,2");
+    seq = cur_seq();
+    char b[400];
+    body_look(b, sizeof(b), "preview", "1:3,2,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "a look preview at the peak start");
+    print_if_verbose("ls look preview");
+    const int nd = (int)jint("\"dwell_new_min\":");
+    body_look(b, sizeof(b), "apply", "1:3,2,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    const int st = post(b);
+    print_if_verbose("ls look apply");
+    TEST_CHECK(st == 200, "the look is committed");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.look_committed, "the record latches that a look was committed");
+    do_setup("0"); // zone 1 and 2 unplaced
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.z[1].placed && !s.z[1].observed && s.look_committed, "unplacing a zone clears its observation but not the run-level latch");
+    seq = cur_seq();
+    TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 409 && body_has("learned_start_unavailable"), "the learned start is refused after a committed look");
+    TEST_CHECK(body_has("\"learned_start\":{\"available\":false") == 0, "(the refusal is an error body)");
+
+    // while dwelling: never offered
+    ls_world();
+    g_in.dwelling = true;
+    do_setup("0,1,2");
+    TEST_CHECK(body_has("\"learned_start\":{\"available\":false") && working_dwell() == -1, "not offered while dwelling");
+    // no learned offsets: not offered
+    ls_world();
+    for (int z = 0; z < 3; z++) g_store_n[z] = 0;
+    do_setup("0,1,2");
+    TEST_CHECK(body_has("\"learned_start\":{\"available\":false"), "not offered without a learned offset");
+}
+
+
+// Direct unit test of wit_apply_prepare with a FORGED solve output: the route's own caps and the candidate diff check, whatever the solve said.
+static bool forged_prepare(wit_work_t *w, int new_dwell, bool trim_plan, double t0, bool z0_ahead, bool *refused_diff)
+{
+    memset(w, 0, sizeof(*w));
+    w->working = g_base;
+    w->wseg = PEAK_SEG;
+    w->dwell_old = DWELL0;
+    w->peak_target_c = PEAK_C;
+    w->in.segment_index = PEAK_SEG;
+    w->in.dwelling = true;
+    w->in.segment_elapsed_s = 300.0f;
+    w->in.cross_zone_max_delta_c = 50.0f;
+    w->snap.headroom_min = 120;
+    for (int z = 0; z < 3; z++) {
+        witness_trim_zone_t *tz = &w->tz[z];
+        tz->eligible = tz->heating = true;
+        tz->duty = 0.5f;
+        tz->max_temp_c = 1300.0f;
+        tz->target_c = PEAK_C;
+        tz->mean_c = PEAK_C;
+    }
+    w->tz[0].ahead = z0_ahead;
+    w->tz[0].step_c = 25.0f; // a flagged zone may step up to 25 C ... unless it is AHEAD at this look
+    witness_plan_t *p = trim_plan ? &w->to.trim_hold : &w->to.hold;
+    w->to.ok = true;
+    w->to.recommended = trim_plan ? WITNESS_PLAN_TRIM_HOLD : WITNESS_PLAN_HOLD;
+    p->valid = true;
+    p->hold.ok = true;
+    p->hold.new_dwell_min = new_dwell;
+    p->hold.changed = new_dwell != DWELL0;
+    p->hold.action = new_dwell > DWELL0 ? WITNESS_ACT_LENGTHEN : WITNESS_ACT_SHORTEN;
+    p->trims_changed = trim_plan;
+    for (int z = 0; z < 3; z++) p->new_trim_c[z] = 0.0;
+    p->new_trim_c[0] = t0;
+    w->plan_req = (int)w->to.recommended;
+    w->expect_dwell = new_dwell;
+    w->expect_trim[0] = (float)t0;
+    const bool ok = wit_apply_prepare(w);
+    *refused_diff = !ok && w->err_code && strcmp(w->err_code, "diff") == 0;
+    return ok;
+}
+
+static void test_prepare_forged(void)
+{
+    TEST_SECTION("wit_apply_prepare: a forged solve output is refused 409 diff (caps, AHEAD) whatever the solve said");
+    reset_world(600);
+    wit_work_t *w = calloc(1, sizeof(*w));
+    bool diff = false;
+    TEST_CHECK(forged_prepare(w, DWELL0 + 20, false, 0.0, false, &diff) && w->changed, "control: +20 min passes the checks");
+    TEST_CHECK(forged_prepare(w, DWELL0 + WITNESS_ADD_MAX_MIN, false, 0.0, false, &diff), "control: +45 min (the cap) passes");
+    TEST_CHECK(!forged_prepare(w, DWELL0 + WITNESS_ADD_MAX_MIN + 1, false, 0.0, false, &diff) && diff, "+46 min is refused (one correction adds at most 45)");
+    TEST_CHECK(!forged_prepare(w, DWELL0 + WITNESS_CORR_MAX_MIN + 1, false, 0.0, false, &diff) && diff, "+61 min is refused");
+    w->snap.headroom_min = 0;
+    {
+        bool d2 = false;
+        wit_work_t *w2 = calloc(1, sizeof(*w2));
+        (void)forged_prepare(w2, DWELL0, false, 0.0, false, &d2); // fill the template
+        w2->snap.headroom_min = 10;
+        w2->dwell_new = 0;
+        w2->to.hold.hold.new_dwell_min = DWELL0 + 20;
+        w2->to.hold.hold.changed = true;
+        w2->expect_dwell = DWELL0 + 20;
+        w2->plan_req = WITNESS_PLAN_HOLD;
+        w2->to.recommended = WITNESS_PLAN_HOLD;
+        TEST_CHECK(!wit_apply_prepare(w2) && w2->err_code && strcmp(w2->err_code, "diff") == 0, "more than the firing's remaining headroom is refused");
+        free(w2);
+    }
+    TEST_CHECK(forged_prepare(w, DWELL0, true, 20.0, false, &diff), "control: a 20 C raise on a flagged zone that is not AHEAD passes");
+    TEST_CHECK(!forged_prepare(w, DWELL0, true, 20.0, true, &diff) && diff, "the same raise on an AHEAD-flagged zone is refused (decision 68: no flag step for an AHEAD raise)");
+    free(w);
 }
 
 static void test_source_pins(void)
@@ -895,6 +1019,7 @@ int main(void)
     test_learn_undo_reset();
     test_saved_false_on_apply();
     test_learned_start();
+    test_prepare_forged();
     test_source_pins();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

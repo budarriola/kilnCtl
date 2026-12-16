@@ -1004,6 +1004,15 @@ bool profile_executor_witness_set_lz0(int zone, double lz0)
     return ok;
 }
 
+double profile_executor_witness_learn_target_preview(int zone, const witness_inference_t *inf)
+{
+    if (s_exec.lock == NULL) return NAN;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const double t = witness_run_active_locked() ? witness_rec_learn_target_preview(&s_exec.witness, zone, inf) : NAN;
+    xSemaphoreGive(s_exec.lock);
+    return t;
+}
+
 bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONES], profile_exec_witness_in_t *out)
 {
     if (!out) return false;

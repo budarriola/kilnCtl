@@ -72,6 +72,7 @@ typedef struct {
     uint8_t witness_seg;        // WITNESS_REC_SEG_NONE when none; frozen at the first setup
     bool hot_start;             // set at run start, only ever upgraded false -> true, and only before setup / the first observation
     bool pre_done;              // the single learned-start solve of the firing has been taken
+    bool look_committed;        // WP9: a look (or anchoring) was committed this firing; run level, never cleared by unplacing a zone (the learned start must precede every look)
     bool learned_token;         // the one-shot learned-start token (set by take, consumed by solve_fill)
     int scheduled_dwell_min;    // decision 49: the profile's scheduled peak hold; frozen at the first setup
     int added_min;              // lengthening minutes spent this firing (headroom = WITNESS_FIRING_ADD_MAX_MIN - added)
@@ -97,7 +98,7 @@ typedef struct {
 
 // Small copy for callers (no intervals): the executor snapshot / HTTP side.
 typedef struct {
-    bool setup, hot_start, pre_done;
+    bool setup, hot_start, pre_done, look_committed;
     uint8_t witness_seg;
     uint16_t seq;
     int16_t scheduled_dwell_min, added_min, headroom_min, net_min;
@@ -150,6 +151,10 @@ void witness_rec_note_added(witness_record_t *r, int added_min);
 // start, not dwelling, current segment == witness_seg, some placed zone learned, and NO zone observed yet (M3). Marks it taken and
 // sets the one-shot token; witness_rec_solve_fill hands it to exactly one solve input (learned_start) and clears it.
 bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx);
+// Read-only twin of the gate (no token taken): would take_learned_start succeed now?
+bool witness_rec_learned_start_available(const witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx);
+// Read-only: the learning target witness_rec_commit would return for this inference (NaN for a look-again or a bad zone). Mutates nothing.
+double witness_rec_learn_target_preview(const witness_record_t *r, int zone, const witness_inference_t *inf);
 
 // Inference of one zone's observation over this firing's recorded intervals; mutates nothing (a refused look commits nothing).
 // d0 = the offset in use (dt_use once observed, else l_cur, the zone's learned offset now). *token (optional) = the zone's commit
