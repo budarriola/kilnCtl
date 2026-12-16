@@ -1269,13 +1269,13 @@ static void test_wp7c_caller_duties_hold(void)
     f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(0.0); f[2] = wp7c_lb(20.0);
     g_hold_min = 30.0;
     fx_init(&x, 3, 1.0);
-    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; }
+    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; if (z < 2) x.z[z].has_set = false; }
     wp7c_fill(&r, &x, p);
-    TEST_CHECK(x.z[2].lb_only && x.z[2].observed && !x.z[0].observed && !x.z[1].observed, "wp7c e2 fixture: only the lb zone drives");
+    TEST_CHECK(x.z[2].lb_only && x.z[2].observed && !x.z[0].observed && !x.z[1].observed && !x.z[0].has_set, "wp7c e2 fixture: only the lb zone drives (zones 0 and 1 carry no set)");
     solve(&x);
     TEST_CHECK(!(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN), "wp7c e2: the named lb zone (guard at the limit) shortens nothing");
     fx_init(&x, 3, 1.0);
-    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; }
+    for (int z = 0; z < 3; z++) { x.z[z].observed = false; x.z[z].f_guard = G_LIM - 0.01; if (z < 2) x.z[z].has_set = false; }
     x.z[2].observed = true;
     x.z[2].has_dt_cap = true;
     solve(&x);
