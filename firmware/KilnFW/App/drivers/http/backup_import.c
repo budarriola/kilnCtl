@@ -3952,8 +3952,8 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
     }
     if (witness_offsets_import(l, n) != ESP_OK) {
         snprintf(err_msg, err_cap,
-                 "witness_offsets could not be persisted -- kiln_configs, zones, update_repo, aux_outputs and "
-                 "relay_cycles already landed; preferences and profiles were NOT written");
+                 "witness_offsets could not be persisted -- zones and relay_cycles already landed; "
+                 "preferences and profiles were NOT written");
         return false;
     }
     return true;
