@@ -10686,10 +10686,13 @@ static void test_e3p_result(void)
             bool consistent = true;
             for (int z = 0; z < 3; z++) consistent = consistent && (((c->rs[z].flags & AUTOTUNE_AZ_RF_THIN_MARGIN) != 0u) == ((double)c->rs[z].kp * 1.5 > (double)c->rs[z].w / c->rs_rf.gain_c));
             TEST_CHECK(consistent, "THIN_MARGIN is set exactly when kp x 1.5 exceeds the loop's own ultimate gain");
-            const double kp_keep = (double)c->rs[0].kp;
-            c->rs_rf.gain_c = 1.0; /* a measured |G| of 1: the loop's ultimate gain is w itself, far above any kp: never flagged */
-            TEST_CHECK(!((kp_keep * 1.5) > (double)c->rs[0].w / c->rs_rf.gain_c), "the flag rule is the margin against w / |G_c|, not a constant");
         }
+        /* a wide hysteresis puts the relay far below the ultimate frequency: the matched ultimate gain then sits well above the loop's own, and the gains are flagged */
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 5.0);
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_THIN_MARGIN) != 0u && isfinite(c->rs[0].kp),
+                   "relay far below the ultimate frequency: FULL gains still built, flagged THIN_MARGIN (never changed)");
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
         c->dw_two_pt = 0u; /* the two-point refit was refused: the secant K (equal here: a linear plant) */
         az_result_build(c, true);
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u && (c->rs[2].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u &&
