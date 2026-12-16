@@ -96,7 +96,8 @@ SCOPED_NON_ZONE_KEYS = {
     "c": ("backup_export_relay_cycles",),
     "l": ("backup_export_witness_offsets",),
     "n": ("backup_export_witness_offsets",),
-    "m": ("backup_export_witness_offsets",),
+    "m": ("backup_export_witness_offsets", "backup_export_tc_suspect"),
+    "s": ("backup_export_tc_suspect",),  # decision 70: tc_suspect[] entries {"s","m"} are not zone objects
     "unit": ("backup_export_prefs",),
     "type": ("backup_export_prefs",),
 }
