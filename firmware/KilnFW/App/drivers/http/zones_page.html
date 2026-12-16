@@ -3896,7 +3896,17 @@ function azAcceptedText(t) {
 /* The accepted message belongs to the idle status after the write (the engine goes idle): it stays while the status is idle or done and goes when a new run is in flight. */
 function azNextAcceptedMsg(p, msg) { return p && p.state !== 'idle' && p.state !== 'done' && p.state !== 'aborted' ? '' : msg; }
 function azShownStatus(p, msg) { return msg && p.state === 'idle' ? msg : azStatusLine(p); }
-function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && !busy && !accepted; }
+/* The server's rule (autotune_az_result_acceptable): every tuned zone has a result that is FULL, or QUICK/SKIPPED, with finite gains; REFUSED, none or a missing result blocks Accept whatever the run flags say. */
+function azResultsAcceptable(p) {
+  if (!p.rows.length) return false;
+  return p.rows.every(function (row) {
+    var r = p.results[row.zone];
+    if (!r) return false;
+    if (r.kind !== 'full' && r.kind !== 'quick' && r.kind !== 'skipped') return false;
+    return r.kp !== null && r.kp > 0 && r.ti !== null && r.ti > 0;
+  });
+}
+function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && azResultsAcceptable(p) && !busy && !accepted; }
 function azResultsHtml(p, esc) {
   if (!p.rows.length) return '';
   var u = azUnitLabel(p.unit);

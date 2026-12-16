@@ -56,10 +56,20 @@ for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refus
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }
-const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'] }));
+const okRes = [{ zone: 0, kind: 'full', flag_names: [], k: 100, kprime: 0.01, tau_s: 1000, l_s: 90, kp: 0.01, ti_s: 800 }, { zone: 2, kind: 'quick', flag_names: [], k: 90, kprime: 0.01, tau_s: 900, l_s: 90, kp: 0.02, ti_s: 700 }];
+const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'], az_result: okRes }));
 assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, climb detector fired, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
 assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'allzones' }), false, false), 'Accept off while in flight, after accept, and while running');
 assert(az.body('2600', 'c') === null && az.body('-1', 'c') === null && az.body('Infinity', 'c') === null && az.body('2600', 'f') === null && az.body('1400', 'c') !== null, 'T_test validated to 0..1400 C');
+{ // E5: Accept follows the result kinds, not only the run flags (no flagged run flag is set in any of these)
+  const mk = function (r2) { return az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0], r2] })); };
+  const refused = mk({ zone: 2, kind: 'refused', flag_names: ['refused_reach_stop'], k: null, kprime: null, tau_s: null, l_s: null, kp: null, ti_s: null });
+  assert(!az.isFlagged(refused) && !az.accEn(refused, false, false), 'E5: a REFUSED zone blocks Accept even when no run flag is flagged');
+  assert(!az.accEn(mk({ zone: 2, kind: 'none', flag_names: [], kp: null, ti_s: null }), false, false), 'E5: a zone with no result (kind none) blocks Accept');
+  assert(!az.accEn(mk({ zone: 2, kind: 'quick', flag_names: [], kp: null, ti_s: null }), false, false), 'E5: QUICK without gains blocks Accept');
+  assert(!az.accEn(az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0]] })), false, false), 'E5: a tuned zone with no result row blocks Accept');
+  assert(az.accEn(mk(okRes[1]), false, false) && az.accEn(mk(Object.assign({}, okRes[1], { kind: 'skipped' })), false, false), 'E5: FULL with QUICK or SKIPPED results with gains enables Accept');
+}
 const u = az.parse(Object.assign({}, st, { az_flag_names: ['future_bit'] }));
 assert(az.flagLine(u) === '' && /future_bit/.test(az.note(u)) && az.flagged(u).length === 0, 'unknown flag name shown neutrally');
 assert(/<td>1<\/td><td>2.7<\/td>/.test(az.html(p, esc)) && /n\/a/.test(az.html(p, esc)) && /K \(.F\/duty\)/.test(az.html(p, esc)), 'results table: K converted as a delta (1.5 C = 2.7 F, no +32) with units in headers');
