@@ -568,19 +568,18 @@ void profile_executor_get_status(profile_exec_status_t *out)
         out->target_shortfall_c = s_exec.target_shortfall_c;
         out->finish_short = s_exec.finish_short_run;
         out->ramp_dwell_credit_applied_s = s_exec.dwell_credit_applied_s;
-        {
-            witness_rec_snap_t ws;
-            witness_rec_snapshot(&s_exec.witness, &ws);
+        { /* WP7a: straight from the record, no witness_rec_snap_t local (profile_exec_status_t callers are stack-tight) */
+            const witness_record_t *wr = &s_exec.witness;
             out->witness_seg = s_exec.witness_seg;
-            out->witness_hot_start = ws.hot_start;
-            out->witness_pre_done = ws.pre_done;
-            out->witness_scheduled_dwell_min = ws.scheduled_dwell_min;
-            out->witness_added_min = ws.added_min;
-            out->witness_headroom_min = ws.headroom_min;
-            out->witness_seq = ws.seq;
+            out->witness_hot_start = wr->hot_start;
+            out->witness_pre_done = wr->pre_done;
+            out->witness_scheduled_dwell_min = (int16_t)wr->scheduled_dwell_min;
+            out->witness_added_min = (int16_t)wr->added_min;
+            out->witness_headroom_min = (int16_t)witness_rec_headroom_min(wr);
+            out->witness_seq = wr->seq;
             for (uint8_t wi = 0; wi < WITNESS_REC_ZONES; wi++) {
-                if (ws.z[wi].placed) out->witness_placed_mask |= (uint8_t)(1u << wi);
-                if (ws.z[wi].observed) out->witness_observed_mask |= (uint8_t)(1u << wi);
+                if (wr->z[wi].placed) out->witness_placed_mask |= (uint8_t)(1u << wi);
+                if (wr->z[wi].observed) out->witness_observed_mask |= (uint8_t)(1u << wi);
             }
         }
         out->run_start_c = s_exec.run_start_c;
