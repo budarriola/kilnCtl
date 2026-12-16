@@ -10728,6 +10728,35 @@ static void test_e3p_result(void)
                            (double)c->rs[0].kp * 2.2 <= (double)c->rs[0].w / c->rs_rf.gain_c * (1.0 + 1e-6),
                        "relay far below the ultimate frequency: FULL, lower kp than Tyreus-Luyben on the matched point, flagged CONSERVATIVE");
         }
+        {   /* HIGH-1: the cycles are found on the COMMANDED level. A window-long boxcar leaves ripple on the delivered duty; a ripple that crosses its mid level
+             * must not move the fit (the cycles of the delivered duty would be found at the ripple's period) */
+            e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+            for (unsigned n = 0; n < AZ_RELAY_N; n++)
+                for (int col = 1; col < 8; col++) if (col == 1 || col >= 5) c->rl_store[n][col] += (float)((n % 2u) ? 0.35 : -0.35);
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && fabs((double)c->rs[0].tu_s - tu_t) <= 0.10 * tu_t && fabs((double)c->rs[0].ku - ku_t) <= 0.10 * ku_t,
+                       "ripple on the delivered duty (a window longer than the boxcar): the cycles come from the commanded level, the fit stays on the relay's period");
+        }
+        {   /* HIGH-1 sanity gate: the fitted period under two heater windows, or 25 % off the engine's timed cycle, is not a relay result */
+            e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+            az_result_build(c, true);
+            const double tu_fit = c->rs_rf.tu_s;
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && tu_fit > 0.0, "the gate's reference: a clean fit");
+            for (int k = 0; k < 3; k++) c->rl_bn[k] = 60u; /* 600 s windows: two of them are 1200 s, over this plant's period */
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && !isfinite(c->rs[0].ku) && isfinite(c->rs[0].kp),
+                       "a period under two heater windows: NO_RELAY_FIT, the dwell result as QUICK");
+            for (int k = 0; k < 3; k++) c->rl_bn[k] = (uint8_t)s_synth_bn;
+            c->rl_en = 6u;
+            c->rl_et[1] = 1000u;
+            c->rl_et[5] = 1000u + (uint32_t)(4.0 * tu_fit * 1.40);
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u, "a fitted period 29 % under the engine's timed cycle: NO_RELAY_FIT");
+            c->rl_et[5] = 1000u + (uint32_t)(4.0 * tu_fit * 1.10);
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL, "within 25 % of the timed cycle: the relay result stands");
+            c->rl_en = 0u;
+        }
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
         c->dw_two_pt = 0u; /* the two-point refit was refused: the secant K (equal here: a linear plant) */
         az_result_build(c, true);

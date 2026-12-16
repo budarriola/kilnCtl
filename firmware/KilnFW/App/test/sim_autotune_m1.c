@@ -977,9 +977,35 @@ static void case_e3o_relay(void)
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     m1_common(&o, "e3o relay cap 2");
     TEST_CHECK(o.relay_seen && o.max_on <= 2, "case 15: the relay phase ran, and never more than two relays were on at once under a cap of 2");
+    m1_result_checks(&o, "big_uncoupled cap 2, 300 s windows");
     printf("  e3o cap 2: %d relay ticks, max on %d, flags 0x%05X state %d reason \"%.70s\"\n", o.relay_ticks, o.max_on, (unsigned)o.flags, (int)o.state, o.reason);
     s_m1_cap = 0u;
     s_m1_window_ms = 0.0f;
+
+    {   /* E3p (review HIGH-1): heater windows over 60 s: the delivered boxcar follows the window and the cycles are found on the commanded level */
+        static const float k_win_s[] = {45.0f, 75.0f, 90.0f, 120.0f, 150.0f};
+        for (unsigned i = 0; i < sizeof(k_win_s) / sizeof(k_win_s[0]); i++) {
+            m1_out_t ow;
+            s_m1_window_ms = k_win_s[i] * 1000.0f;
+            m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &ow);
+            char lbl[64];
+            snprintf(lbl, sizeof(lbl), "big_uncoupled %.0f s windows", (double)k_win_s[i]);
+            m1_common(&ow, lbl);
+            TEST_CHECK(ow.relay_seen, lbl);
+            m1_result_checks(&ow, lbl);
+        }
+        static const char *k_pre[] = {"big_uneven_power70", "big_coupling_strong", "big_dead_time_x2"};
+        for (unsigned i = 0; i < 3; i++) { /* the other presets on a 120 s window (the review's over-fire case) */
+            m1_out_t ow;
+            s_m1_window_ms = 120000.0f;
+            m1_run(k_pre[i], NULL, 16 * 3600 + 600, &ow);
+            char lbl[64];
+            snprintf(lbl, sizeof(lbl), "%s 120 s windows", k_pre[i]);
+            m1_common(&ow, lbl);
+            m1_result_checks(&ow, lbl);
+        }
+        s_m1_window_ms = 0.0f;
+    }
 
     s_m1_kill_relay = 2;
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);

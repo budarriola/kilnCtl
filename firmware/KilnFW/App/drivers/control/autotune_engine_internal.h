@@ -1286,7 +1286,7 @@ typedef struct az_ws {
     uint8_t  rl_raw_pos, rl_raw_n, rl_acc_n, rl_hi_n;
     uint8_t  rl_bn[AAZ_MAX_ZONES];         /* the delivered-duty boxcar of each zone in 10 s samples: max(6, ceil(heater window / 10 s)); 0 = 6 (not set) */
     uint32_t rl_et[6];                     /* relay seconds of the last rising edges of the COMMANDED level since the last d change (the relay start counts) */
-    uint8_t  rl_en;
+    uint8_t  rl_en, rl_end_wait;           /* edge-time ring depth; samples still to store after the closing edge before the relay ends (the fit needs it in the store) */
     uint16_t rl_n, rl_cyc_ok;              /* stored samples; settled cycles since the last d change */
     uint8_t  rl_edges;                     /* rising edges seen since the last d change (the relay start is the first) */
     float    rl_pmin, rl_pmax;             /* extremes of the mean reading in the cycle now running */

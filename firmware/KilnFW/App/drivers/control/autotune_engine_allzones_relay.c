@@ -251,6 +251,7 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     w->rl_acc_n = 0u;
     w->rl_hi_n = 0u;
     w->rl_en = 0u;
+    w->rl_end_wait = 0u;
     az_rl_et_push(w);
     w->rl_raw_n = w->rl_raw_pos = 0u;
     w->rl_cyc_ok = 0u;
@@ -627,14 +628,19 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
     az_rl_et_push(w);
     /* The cycle that starts at the relay start or at the last change of d still carries the transient of the old amplitude: the fit takes the last four
      * whole cycles by the commanded edges, so wait for a fifth cycle and the fit window then lies entirely after the first one. */
-    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES + 1u) {
-        w->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE;
-        if (w->rl_cap_sup > 0u) ESP_LOGW(AT_TAG, "all-zones relay: the load-cap safety net suppressed %u zone-ticks", (unsigned)w->rl_cap_sup);
-        snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u)", (unsigned)w->rl_cap_sup);
-        az_rl_end_run(w, true);
-        return true;
-    }
+    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES + 1u) w->rl_end_wait = 2u; /* the closing edge reaches the store in the sample after the one it falls in */
     return false;
+}
+
+/* The relay is done once the closing edge is in the store (the fit finds its five rising edges there). */
+static AZ_NOINLINE bool az_rl_done_check(az_ws_t *w)
+{
+    if (w->rl_end_wait == 0u || --w->rl_end_wait != 0u) return false;
+    w->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE;
+    if (w->rl_cap_sup > 0u) ESP_LOGW(AT_TAG, "all-zones relay: the load-cap safety net suppressed %u zone-ticks", (unsigned)w->rl_cap_sup);
+    snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u)", (unsigned)w->rl_cap_sup);
+    az_rl_end_run(w, true);
+    return true;
 }
 
 static AZ_NOINLINE void az_rl_status(az_ws_t *w)
@@ -681,9 +687,10 @@ static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
     for (uint8_t k = 0; k < w->nz; k++) w->rl_acc_t[k] += w->last_good_c[k];
     w->rl_acc_n++;
     w->rl_s++;
-    if (changed && w->rl_hi && az_rl_edge(w)) return; /* a rising edge: the cycle just ended */
+    if (changed && w->rl_hi && w->rl_end_wait == 0u && az_rl_edge(w)) return; /* a rising edge: the cycle just ended */
     if (w->rl_acc_n >= (uint8_t)AZ_SAMPLE_TICKS) {
         az_rl_sample(w);
+        if (az_rl_done_check(w)) return;
         if (w->rl_n >= AZ_RELAY_N) {
             w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SHORT;
             snprintf(w->msg, sizeof(w->msg), "the relay did not settle in 2 h (store full): Quick result");
