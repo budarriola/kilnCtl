@@ -10696,7 +10696,7 @@ static void test_e3p_result(void)
             const az_result_t *r = &c->rs[z];
             ok = ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & (AUTOTUNE_AZ_RF_SECANT_K | AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_RELAY_FIT)) == 0u && r->zone == (uint8_t)z;
             ok = ok && fabs((double)r->ku - ku_t) <= 0.10 * ku_t && fabs((double)r->tu_s - tu_t) <= 0.10 * tu_t;
-            ok_l = ok_l && fabs((double)r->l_s - L) <= 15.0;
+            ok_l = ok_l && fabs((double)r->l_s - L) <= 5.0; /* measured -0.6 s: tight enough to see the per-zone boxcar gain correction */
             {   /* the LESS aggressive of Tyreus-Luyben (matched Ku, Tu) and SIMC (the matched FOPDT, L floored at 30 s): the lower kp, the longer Ti */
                 const double le = c->rs_fc.l_s < 30.0 ? 30.0 : c->rs_fc.l_s;
                 const double kp_tl = (double)r->w * (double)r->ku / 2.2, kp_s = (double)r->w * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * le);
@@ -10713,7 +10713,7 @@ static void test_e3p_result(void)
                    fabs((double)r->ff_tau_s - tau) < 1.0 && fabs((double)r->alpha - 1.0 / K) < 1e-7;
         }
         TEST_CHECK(ok, "relay fit on a known plant: FULL, matched Ku and Tu within 10 % of the exact ultimate point, no fallback flag");
-        TEST_CHECK(ok_l, "L_i within max(30 s, 25 %) of the plant's dead time");
+        TEST_CHECK(ok_l, "L_i within 5 s of the plant's dead time (the S1 tolerance max(30 s, 25 %) is looser)");
         TEST_CHECK(ok_g, "gains: the LEAST aggressive of Tyreus-Luyben on the matched ultimate point, SIMC on the matched FOPDT and the relay point (describing function): lowest kp, longest Ti, CONSERVATIVE flagged exactly when one replaced TL");
         TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
         TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0, (double)c->rs[0].w * (double)c->rs[0].ku), "the built gains pass their own bounds");
@@ -10754,6 +10754,15 @@ static void test_e3p_result(void)
     TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u && isfinite(c->rs[1].kp) && c->rs[1].kp > 0.0f &&
                    !isfinite(c->rs[1].ku) && isfinite(c->rs[1].tau_s),
                "relay skipped: SIMC on the secant K, L flagged (tangent or default), the SKIPPED kind");
+    {   /* L, best source first: the matched relay FOPDT when a fit exists (no flag), else the tangent or the default (flagged) */
+        c->rs_fc.ok = true; c->rs_fc.k = 1000.0; c->rs_fc.tau_s = 3000.0; c->rs_fc.l_s = 77.0;
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].l_s - 77.0) < 1e-3 && (c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) == 0u,
+                   "SIMC without a relay result but with a matched relay FOPDT: its L is used, no tangent flag");
+        c->rs_fc.ok = false;
+        az_result_build(c, true);
+        TEST_CHECK((c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u, "no matched FOPDT: the tangent L (or the default) is used and flagged");
+    }
     const double simc_l = c->rs[1].l_s < 30.0f ? 30.0 : (double)c->rs[1].l_s;
     TEST_CHECK(fabs((double)c->rs[1].kp - (double)c->rs[1].tau_s / ((double)c->rs[1].k * 2.0 * simc_l)) < 1e-3 * (double)c->rs[1].kp &&
                    fabs((double)c->rs[1].ti_s - fmin((double)c->rs[1].tau_s, 8.0 * simc_l)) < 1e-3 * (double)c->rs[1].ti_s,
