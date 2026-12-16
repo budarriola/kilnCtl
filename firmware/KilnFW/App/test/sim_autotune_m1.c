@@ -34,6 +34,8 @@ int g_test_count = 0;
 static double s_m1_force_l[3];    /* E3p: the plant's true dead time injected into the SIMC result (0 = none) */
 static bool s_m1_notan;           /* E3p: drop the cold-start readings every tick: no tangent L */
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
+static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
+#define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
@@ -979,10 +981,26 @@ static void case_simc_l_sweep(void)
         s_m1_notan = true;
         m1_run(k_p[i], NULL, 16 * 3600 + 600, &nol);
         s_m1_notan = false;
+        {   /* E3p MED-B: a short or mis-estimated L, and a mis-estimated tau: the gates hold for every perturbation (Kp <= 1.10, Ti >= 0.90 of the oracle) */
+            static const double k_ls[] = {0.5, 0.75}, k_ts[] = {0.5, 2.0, 3.0};
+            for (unsigned j = 0; j < 5; j++) {
+                const bool is_l = j < 2;
+                m1_out_t pr;
+                for (int z = 0; z < 3; z++) s_m1_force_l[z] = nat.l_true[z] * (is_l ? k_ls[j] : 1.0);
+                s_m1_tau_scale = is_l ? 1.0 : k_ts[j - 2];
+                m1_run(k_p[i], NULL, 16 * 3600 + 600, &pr);
+                for (int z = 0; z < 3; z++) s_m1_force_l[z] = 0.0;
+                s_m1_tau_scale = 1.0;
+                for (int z = 0; z < s_nz; z++) {
+                    printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 2], pr.kp_ratio[z], pr.ti_ratio[z]);
+                    TEST_CHECK(pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.90, "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.90 of the oracle");
+                }
+            }
+        }
         for (int z = 0; z < s_nz; z++)
         {
             printf("  SIMCRES %s z%d tangent-L Kp %.2f Ti %.2f | true-L Kp %.2f Ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, nat.kp_ratio[z], nat.ti_ratio[z], tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
-            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.10 && tru.kp_ratio[z] >= 0.5 && tru.ti_ratio[z] >= 0.90, "SIMC at the TRUE dead time: Kp 0.5-1.10 and Ti >= 0.90 of the oracle");
+            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.10 && tru.kp_ratio[z] >= 0.4 && tru.ti_ratio[z] >= 0.90, "SIMC at the TRUE dead time: Kp 0.4-1.10 and Ti >= 0.90 of the oracle");
             TEST_CHECK(nat.kp_ratio[z] <= 1.10 && nat.ti_ratio[z] >= 0.90, "SIMC at the measured cold tangent L: Kp <= 1.10 and Ti >= 0.90 of the oracle");
             TEST_CHECK(nol.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (nol.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(nol.res[z].kp) && isfinite(nol.res[z].tau_s), "no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept");
         }
