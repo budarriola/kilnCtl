@@ -6715,8 +6715,10 @@ static void test_wp7a_run_start_hot_start_behaviour(void)
     g_test_boot_latch_consumes = 0;
     exec_witness_run_start(false, false, &g_wp7a_origin);
     TEST_CHECK(s_exec.witness.hot_start, "acknowledge-then-restart below 400 C: the latched interrupted record gives hot start");
+    const uint8_t run_a = s_exec.witness.run_id;
     g_test_boot_record_interrupted = false;
     exec_witness_run_start(false, false, &g_wp7a_origin);
+    TEST_CHECK(s_exec.witness.run_id == (uint8_t)(run_a + 1), "each run start advances the token run id (never repeats within a boot)");
     TEST_CHECK(!s_exec.witness.hot_start, "control: no latch, no copy, no warm start: cold");
     g_test_boot_record_interrupted = true;
     exec_witness_run_start(true, false, &g_wp7a_origin);

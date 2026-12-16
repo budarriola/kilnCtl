@@ -451,6 +451,14 @@ static void test_commit_staleness_and_status(void)
     witness_rec_infer(&rb, 0, f2, GDU, 0.0, &ob, &tb);
     TEST_CHECK(ta != tb && (ta >> 24) == 7 && (tb >> 24) == 8, "token: run A's re-setup token never equals run B's first token (run id in the top byte)");
     TEST_CHECK(!witness_rec_commit(&rb, 0, &oa, ta, NULL, NULL) && witness_rec_commit(&rb, 0, &ob, tb, NULL, NULL), "token: another run's token is refused");
+    witness_record_t rd;
+    witness_inference_t od;
+    uint32_t td = 0;
+    witness_rec_reset(&rd, false, 9); // same setup history as run B, only the run id differs
+    wset_origin(&rd);
+    witness_rec_setup(&rd, 2, 10, 1222.0f, true, 0x01, (double[WITNESS_REC_ZONES]){0});
+    witness_rec_infer(&rd, 0, f2, GDU, 0.0, &od, &td);
+    TEST_CHECK(!witness_rec_commit(&rb, 0, &od, td, NULL, NULL), "token: same gen and zone seq, other run id: refused by the run id alone");
     witness_rec_reset(&rc, false, 0x91); // a boot with another seed
     wset_origin(&rc);
     witness_rec_setup(&rc, 2, 10, 1222.0f, true, 0x01, (double[WITNESS_REC_ZONES]){0});
