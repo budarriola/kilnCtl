@@ -3,7 +3,7 @@
 #include "persist_scratch.h"
 
 /* E5: the engine side of the all-zones Accept (the atomic write itself is autotune_az_accept.c). Same mode gate as the single-zone Accept (no write
- * while a profile or autotune runs: 409), re-checked after the snapshot of the results; refuses while an external gain write or an adaptive-tune write
+ * while a profile or autotune runs: 409), read after the snapshot of the results; refuses while an external gain write or an adaptive-tune write
  * is in flight. No finalize persist exists, so this is the only writer of an all-zones result. On success the engine goes IDLE, so a second Accept
  * finds nothing and a later single-zone Accept (which needs its own DONE run) writes that zone only. */
 
@@ -39,7 +39,6 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
     if (out == NULL) out = &local;
     memset(out, 0, sizeof(*out));
     out->status = AZ_ACC_NOT_READY;
-    if (!az_acc_gate(out)) return false;
     az_accept_plan_t *plan = (az_accept_plan_t *)persist_scratch_alloc(sizeof(*plan));
     if (plan == NULL) {
         out->status = AZ_ACC_NOMEM;
@@ -47,8 +46,8 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
     }
     bool done = false;
     if (az_acc_snapshot(plan)) {
+        /* the gate is read after the snapshot, so a profile that starts in between is seen before the first write */
         if (!az_acc_gate(out)) {
-            /* a profile started in the window: refused */
         } else if (adaptive_tune_any_write_in_flight()) {
             out->refused_by_mode_gate = true;
             snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "an adaptive-tune gain write is in progress -- retry in a moment");
