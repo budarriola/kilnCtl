@@ -981,7 +981,7 @@ static void case_simc_l_sweep(void)
         s_m1_notan = false;
         for (int z = 0; z < s_nz; z++)
         {
-            printf("  SIMCRES %s z%d true-L kp ratio %.2f ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
+            printf("  SIMCRES %s z%d tangent-L Kp %.2f Ti %.2f | true-L Kp %.2f Ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, nat.kp_ratio[z], nat.ti_ratio[z], tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
             TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.10 && tru.kp_ratio[z] >= 0.5 && tru.ti_ratio[z] >= 0.90, "SIMC at the TRUE dead time: Kp 0.5-1.10 and Ti >= 0.90 of the oracle");
             TEST_CHECK(nat.kp_ratio[z] <= 1.10 && nat.ti_ratio[z] >= 0.90, "SIMC at the measured cold tangent L: Kp <= 1.10 and Ti >= 0.90 of the oracle");
             TEST_CHECK(nol.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (nol.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(nol.res[z].kp) && isfinite(nol.res[z].tau_s), "no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept");
