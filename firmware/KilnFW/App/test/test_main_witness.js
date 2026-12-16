@@ -332,6 +332,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     assert(t(U, 2) === '' && t(U, 3) === '' && t(U, 9) === '', 'no trim, no number, or no such zone: nothing to show');
     assert(t(U, 0) === '1200 \u00b0C (-0.4 \u00b0C)', 'a small trim keeps one decimal');
   }
+  assert(/witnessOwnTargetText\(st\.witness, z\.zone\) \? ' &mdash; target ' \+ window\.kcEscapeHtml\(witnessOwnTargetText\(st\.witness, z\.zone\)\)/.test(SRC), 'the zone card row shows the escaped own target (source pin)');
   // ---- review fix 7: XSS in zone names; non-admin click path ----
   {
     const X = makeEnv('c', 'admin');

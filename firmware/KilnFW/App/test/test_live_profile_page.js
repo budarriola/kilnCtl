@@ -275,6 +275,7 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(e(15, { zone_trim_c: [0, 6, 0] }) === 'Includes cone corrections: peak hold +15 min, zone 1 +6 \u00b0C', 'end prompt: peak hold and zone trim, as the plan words it');
   assert(e(-10, { zone_trim_c: [0, 0, 0] }) === 'Includes cone corrections: peak hold -10 min' && e(0, { zone_trim_c: [0, 0, 0] }) === '' && e(0, null) === '' && e('x', {}) === '', 'end prompt: hold only, nothing at all, junk');
   assert(/zone 1 \+11\s\u00b0F/.test(F.run('endPromptLine(0, p)')), 'end prompt: unit aware');
+  assert(SRC.indexOf("endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, currentWorking)") !== -1, 'the decision card asks the status for the net hold change and writes the end-prompt line (source pin)');
   // The profile editor's own copy.
   const PN = ['trimsText'];
   const PC = mk(PROFILES_SRC, PN, 'c'), PF = mk(PROFILES_SRC, PN, 'f');
