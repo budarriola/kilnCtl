@@ -3805,7 +3805,7 @@ function atRelayModelSentence(s) {
 /* E7: autotune all zones. The AZ_PURE block is DOM-free so test_autotune_all_zones_ui.js can run it. */
 // AZ_PURE_BEGIN
 /* Flag names are the server's own lowercase strings (dashboard_autotune_http.c k_az_flag_names; the test checks this list against it). */
-var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit'];
+var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window'];
 var AZ_FLAG_TEXT = {
   reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
   test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
@@ -3815,7 +3815,8 @@ var AZ_FLAG_TEXT = {
   relay_skipped: 'the relay was not run (relay skipped), so the result is the dwell measurement only',
   relay_blocked: 'the hand-over to the relay was blocked (relay blocked), so the result is the dwell measurement only',
   relay_short: 'the relay did not settle in time (relay short), so the result is the dwell measurement only',
-  relay_limit: 'a zone ran over the relay limit (relay limit), so the result is the dwell measurement only'
+  relay_limit: 'a zone ran over the relay limit (relay limit), so the result is the dwell measurement only',
+  relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run and the result is the dwell measurement only'
 };
 var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',

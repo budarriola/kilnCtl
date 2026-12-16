@@ -60,6 +60,9 @@ static bool s_az_relay_test_on = true;
 /* The snapshot tests have no candle-ramp tangent: the SIMC dead time comes from this hook (150 s, a kiln-like value; 0 = no L at all). */
 static double s_e3p_l_ovr = 150.0;
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_e3p_l_ovr)
+/* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off for a test that runs the relay on long windows). */
+static float s_e3p_pred_l = 100.0f;
+#define AZ_RL_PRED_L_S (s_e3p_pred_l)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -10036,6 +10039,9 @@ static void o_plant_init(const float *u)
         s_o_t[z] = 1105.0f;
         s_o_k[z] = 1080.0f / u[z];
     }
+    s_o_delay_ticks = 150; /* a plant with a transport delay: the relay's period stays over two heater windows (E3p MED-C backstop) */
+    s_o_dl_pos = 0u;
+    memset(s_o_dl, 0, sizeof(s_o_dl));
     o_stub_temps();
 }
 
@@ -10142,6 +10148,7 @@ static void test_e3o_handover_case3(void)
     const float u3[3] = {0.55f, 0.55f, 0.55f};
     /* (a) the clean hand-over */
     TEST_CHECK(o_to_relay(u3), "the dwell ends and the relay phase begins");
+    s_at.az_ws->rl_h = 1.0f; /* a hysteresis over the heater-window ripple of the plant: the relay settles on its own period, not on the ripple (the backstop would end a chattering relay) */
     TEST_CHECK(!autotune_engine_is_active_on_zone(0), "before the hand-over no zone is active (the executor still owns them)");
     TEST_CHECK(s_at.az_ws->rl_st == AZ_RL_STOP && (s_at.az_ws->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0, "dwell result in hand, the stop is next");
     const unsigned stops0 = s_stub_at_stop_calls;
@@ -10155,7 +10162,7 @@ static void test_e3o_handover_case3(void)
     TEST_CHECK(s_zone_claim_begin_calls == 3 && s_claim_calls == 3 && s_heat_zone_claim_begin_calls >= 1, "per-zone claim, relay owner claim and the whole-board heat claim taken");
     unsigned guard_writes = 0;
     int n = 0;
-    for (; n < 6000 && k_running(); n++) {
+    for (; n < 20000 && k_running(); n++) {
         o_tick();
         if (s_at.az_ws) guard_writes = s_stub_relay_writes;
     }
@@ -10419,16 +10426,19 @@ static void test_e3o_review_cases(void)
             w->rl_pmin = 0.0f;
             w->rl_pmax = 0.2f * w->rl_h; /* a swing far under the target: d grows */
             const float d0 = w->rl_d;
+            w->rl_s += 600u; /* the edges are a whole relay period apart (the backstop looks at the measured period) */
             (void)az_rl_edge(w);
             TEST_CHECK(w->rl_d > d0 && w->rl_cyc_ok == 0u && w->rl_en == 1u && w->rl_end_wait == 0u, "d grew: the settled-edge count restarts at that edge");
             for (int i = 0; i < 4; i++) { /* amplitude settled from here on */
                 w->rl_pmin = 0.0f;
                 w->rl_pmax = 40.0f * w->rl_h;
+                w->rl_s += 600u;
                 (void)az_rl_edge(w);
             }
             TEST_CHECK(w->rl_cyc_ok == 4u && w->rl_end_wait == 0u, "four edges after the change: the first cycle after it is a transient, the relay is not done");
             w->rl_pmin = 0.0f;
             w->rl_pmax = 40.0f * w->rl_h;
+            w->rl_s += 600u;
             (void)az_rl_edge(w);
             TEST_CHECK(w->rl_cyc_ok == 5u && w->rl_end_wait == 2u && w->rl_en == 6u, "the fifth edge after the change: the relay ends one sample later, six edges stored");
         }
@@ -10581,15 +10591,29 @@ static void test_e3o_review_cases(void)
     s_stub_halt_aborts = false;
     o_cleanup();
 
+    /* E3p MED-C (a): 300 s heater windows: the period predicted from the dwell FOPDT is under 2.4 windows, so the relay is skipped up front (RELAY_WINDOW),
+     * the run ends DONE with the SKIPPED result naming the reason; a 60 s window runs the relay as before */
+    s_o_cfg.window_ms = 300000.0f;
+    TEST_CHECK(!o_to_relay(u3), "300 s windows: no relay phase (skipped up front)");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0 &&
+                   (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0 && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_SKIPPED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) != 0u,
+               "300 s windows: DONE, RELAY_WINDOW and RELAY_SKIPPED, the SKIPPED result carries the reason");
+    o_cleanup();
+    TEST_CHECK(o_to_relay(u3) && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) == 0, "60 s windows: the relay is not skipped by the prediction");
+    o_cleanup();
+
     /* MED-2: a fast zone with no k' known anywhere (dw_kp = 0), 300 s windows, a healthy kiln: no ABORT, no RELAY_LIMIT */
     s_o_cfg.window_ms = 300000.0f;
     s_o_tau_s = 9000.0f;
+    s_e3p_pred_l = 1e6f; /* the prediction would skip a 300 s window up front: this test needs the relay to run */
     TEST_CHECK(o_to_relay(u3), "to the relay (fast plant)");
     for (int z = 0; z < 3; z++) { s_at.az_ws->dw_kp[z] = 0.0; s_at.az_ws->kp_use[z] = 0.0; }
+    s_o_delay_ticks = 0; /* this fast plant has no transport delay (the case predates the backstop) */
     for (int i = 0; i < 4000 && k_running(); i++) o_tick();
     TEST_CHECK((s_at.state != AUTOTUNE_ENGINE_ABORTED) && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0,
                "no k' known and big window swings: the observed swing is the allowance, a healthy kiln is not aborted or limited");
     s_o_tau_s = 12000.0f;
+    s_e3p_pred_l = 100.0f;
     o_cleanup();
 
     /* M5: a capped kiln at the cap stops at the checkpoint (sum of the delivered holds over 0.85 of the cap) */
@@ -10686,6 +10710,7 @@ static void e3p_truth(double K, double tau, double L, double *ku, double *tu)
 /* A relay limit cycle on a known plant (K C per duty, tau, transport delay L, all three zones alike) into c's relay store: the sampled mean reading
  * and the delivered common and zone duties of a square wave u0 +- d switched on the mean against T_test +- h, 10 s samples, the full 2 h store. */
 static unsigned s_synth_bn = AZ_DELIVERED_WIN_SAMPLES; /* the delivered boxcar of the synthetic relay in 10 s samples */
+static unsigned s_synth_bn_z[3];                       /* per-zone boxcars (0 = s_synth_bn): unequal heater windows */
 static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u0, double d, double h)
 {
     static double ub[8000];
@@ -10710,22 +10735,25 @@ static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u
         double fs = 0.0;
         for (int s = 0; s < 10; s++) fs += ub[n * 10u + (unsigned)s];
         frac[n] = fs / 10.0;
-        double um = 0.0;
-        const unsigned m = n + 1u < s_synth_bn ? n + 1u : s_synth_bn;
-        for (unsigned j = 0; j < m; j++) um += frac[n - j];
-        const float u = (float)(um / (double)m);
-        c->rl_store[n][0] = tm;
-        c->rl_store[n][1] = u;
-        c->rl_store[n][8] = (float)(hsum / 10.0);
+        double usum = 0.0;
         for (int k = 0; k < 3; k++) {
+            const unsigned bk = s_synth_bn_z[k] != 0u ? s_synth_bn_z[k] : s_synth_bn;
+            double um = 0.0;
+            const unsigned m = n + 1u < bk ? n + 1u : bk;
+            for (unsigned j = 0; j < m; j++) um += frac[n - j];
+            const float uk = (float)(um / (double)m);
             c->rl_store[n][2 + k] = tm;
-            c->rl_store[n][5 + k] = u;
+            c->rl_store[n][5 + k] = uk;
+            usum += (double)uk;
         }
+        c->rl_store[n][0] = tm;
+        c->rl_store[n][1] = (float)(usum / 3.0); /* the common delivered duty: the mean of the zones' (all weights 1) */
+        c->rl_store[n][8] = (float)(hsum / 10.0);
     }
     c->rl_n = AZ_RELAY_N;
     c->rl_en = 0u; /* no engine-timed edges: the period cross-check is off unless a test sets rl_et */
     for (int k = 0; k < 3; k++) {
-        c->rl_bn[k] = (uint8_t)s_synth_bn;
+        c->rl_bn[k] = (uint8_t)(s_synth_bn_z[k] != 0u ? s_synth_bn_z[k] : s_synth_bn);
         c->rl_w[k] = c->dw_w[k] = 1.0;
         c->dw_k[k] = K;
         c->dz_uinf[k] = ((double)c->t_test_c - (double)c->t_amb_c) / K;
@@ -10769,6 +10797,20 @@ static void test_e3p_result(void)
     if (!snap) return;
     /* the relay fit and the gains against a known plant */
     az_ws_t *c = e3p_copy(snap);
+    {   /* LOW-3: unequal heater windows across the zones (60 / 60 / 300 s): the common-mode boxcar correction is per zone, so the matched ultimate point stays
+         * within 10 % of the exact one (the mean window, 140 s, was off by more) */
+        const double K = 2000.0, tau = 6000.0, L = 300.0;
+        s_synth_bn_z[0] = 6u; s_synth_bn_z[1] = 6u; s_synth_bn_z[2] = 30u;
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+        s_synth_bn_z[0] = s_synth_bn_z[1] = s_synth_bn_z[2] = 0u;
+        az_result_build(c, true);
+        double ku_t, tu_t;
+        e3p_truth(K, tau, L, &ku_t, &tu_t);
+        printf("  E3p unequal windows 60/60/300 s: kind %u Ku %.4f (exact %.4f) Tu %.0f (exact %.0f) L %.0f (exact %.0f)\n", (unsigned)c->rs[0].kind, (double)c->rs[0].ku, ku_t, (double)c->rs[0].tu_s, tu_t,
+               (double)c->rs[0].l_s, L);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && fabs((double)c->rs[0].ku - ku_t) <= 0.10 * ku_t && fabs((double)c->rs[0].tu_s - tu_t) <= 0.10 * tu_t,
+                   "unequal heater windows across the zones: the common-mode boxcar correction is per zone, matched Ku and Tu within 10 % of the exact point");
+    }
     {
         const double K = 2000.0, tau = 6000.0, L = 120.0;
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);

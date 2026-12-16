@@ -690,6 +690,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_DONE     0x40000u
 #define AUTOTUNE_AZ_FLAG_RELAY_LIMIT 0x100000u /* a zone ran over its relay limit: the relay ended early, Quick result */
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
+#define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 
 /* E3p: the per-zone result of an all-zones run (zone-indexed like az_k_i, an untuned zone is kind NONE), written once by the exit funnel and kept
  * after the workspace is freed. kind: FULL = gains from the relay (Tyreus-Luyben on the matched Ku/Tu), SKIPPED = no relay was run (the plan's skip
@@ -715,6 +716,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_RELAY_LIMIT  0x1000u /* the relay ended on the per-zone limit: QUICK from the dwell result, the relay data discarded */
 #define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
 #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
+#define AUTOTUNE_AZ_RF_RELAY_WINDOW 0x40000u /* SKIPPED because the predicted relay period is under 2.4 heater windows (the zone's windows are too long for a relay test) */
 #define AUTOTUNE_AZ_RF_NO_L         0x10000u /* no-relay result REFUSED: no measured dead time (60 s default) or a tangent L under the 30 s floor; model fields kept, gains withheld */
 #define AUTOTUNE_AZ_RF_LOW_CONF     0x20000u /* FULL: the three gain candidates disagree by more than 2x, or the zones' weights differ by more than 1.3x: accepted, shown as a note */
 #define AUTOTUNE_AZ_RF_CONSERVATIVE    0x8000u /* FULL: the SIMC set or the relay-point (describing function) set was less aggressive than Tyreus-Luyben on the matched ultimate point and replaced it (kp or Ti or both) */

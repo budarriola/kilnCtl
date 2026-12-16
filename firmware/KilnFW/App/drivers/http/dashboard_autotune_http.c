@@ -52,6 +52,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_RELAY_SKIPPED, "relay_skipped"}, {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, "relay_blocked"},
     {AUTOTUNE_AZ_FLAG_RELAY_DONE, "relay_done"},       {AUTOTUNE_AZ_FLAG_RELAY_SHORT, "relay_short"},
     {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
+    {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"},
 };
 /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
 static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {
@@ -59,7 +60,7 @@ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] =
     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
     {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"},
-    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
 };
 static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};

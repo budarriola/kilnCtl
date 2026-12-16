@@ -36,6 +36,8 @@ static bool s_m1_notan;           /* E3p: drop the cold-start readings every tic
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
 static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
+static float s_m1_pred_l = 100.0f;      /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off: only the backstop acts) */
+#define AZ_RL_PRED_L_S (s_m1_pred_l)
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
@@ -1067,6 +1069,38 @@ static void case_e3o_relay(void)
             snprintf(lbl, sizeof(lbl), "%s 120 s windows", k_pre[i]);
             m1_common(&ow, lbl);
             m1_result_checks(&ow, lbl);
+        }
+        s_m1_window_ms = 0.0f;
+    }
+
+    {   /* E3p MED-C: windows of 300-600 s can never give a relay period over two windows. (a) the prediction from the dwell FOPDT skips the relay up front
+         * (SKIPPED, RELAY_WINDOW, no relay time); (b) with the prediction off, the backstop ends the relay after two measured cycles (QUICK, NO_RELAY_FIT). */
+        static const char *k_pre[] = {"big_uncoupled", "size_20min_1z"};
+        static const float k_win_s[] = {300.0f, 450.0f, 600.0f};
+        for (unsigned p = 0; p < 2; p++) {
+            for (unsigned i = 0; i < 3; i++) {
+                for (int off = 0; off < 2; off++) {
+                    if (off && p == 1 && i < 2) continue; /* size_20min_1z with the prediction off at 300 / 450 s: the relay never settles (2 h) or trips its own guard; (a) is what protects it, the backstop is measured at 600 s */
+                    m1_out_t ow;
+                    char lbl[96];
+                    s_m1_window_ms = k_win_s[i] * 1000.0f;
+                    s_m1_pred_l = off ? 1e6f : 100.0f;
+                    m1_run(k_pre[p], NULL, 16 * 3600 + 600, &ow);
+                    s_m1_pred_l = 100.0f;
+                    snprintf(lbl, sizeof(lbl), "%s %.0f s windows%s", k_pre[p], (double)k_win_s[i], off ? ", prediction off (backstop)" : "");
+                    m1_common(&ow, lbl);
+                    printf("  E3p MED-C %s: kind %u flags 0x%X rf 0x%X relay ticks %d\n", lbl, (unsigned)ow.res[0].kind, (unsigned)ow.flags, (unsigned)ow.res[0].flags, ow.relay_ticks);
+                    bool ok = ow.state == AUTOTUNE_ENGINE_DONE;
+                    for (int z = 0; z < s_nz; z++) {
+                        if (off) ok = ok && ow.res[z].kind == AUTOTUNE_AZ_RES_QUICK && (ow.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && (ow.res[z].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) == 0u;
+                        else ok = ok && ow.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && (ow.res[z].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) != 0u && (ow.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) == 0u;
+                    }
+                    TEST_CHECK(ok, lbl);
+                    if (off) TEST_CHECK((ow.flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) == AUTOTUNE_AZ_FLAG_RELAY_SHORT && ow.relay_seen && ow.relay_ticks > 0 && ow.relay_ticks < 3600, "the backstop ends the relay within an hour (RELAY_SHORT, no RELAY_DONE)");
+                    else TEST_CHECK((ow.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u && (ow.flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && !ow.relay_seen && ow.relay_ticks == 0, "the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time");
+                    m1_result_checks(&ow, lbl);
+                }
+            }
         }
         s_m1_window_ms = 0.0f;
     }
