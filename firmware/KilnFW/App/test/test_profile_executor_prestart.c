@@ -5195,8 +5195,8 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     s_exec.zones[0].duty = 0.90f; /* 0.90 x 1.25 = 1.125 -> capped at 1.0 */
     ridethru_pass1(want, 1000u);
     TEST_CHECK_NEAR(s_exec.zones[1].duty, 1.0, 1e-6, "duty capped at 1.0");
-    TEST_CHECK_NEAR(ridethru_ratio_clamp(3.0f, 1.0f), RT_RATIO_MAX, 1e-6, "ratio clamped to 1.5");
-    TEST_CHECK_NEAR(ridethru_ratio_clamp(0.1f, 1.0f), RT_RATIO_MIN, 1e-6, "ratio clamped to 0.5");
+    TEST_CHECK_NEAR(ridethru_ratio_clamp(3.0f, 1.0f), 1.5, 1e-6, "ratio clamped to 1.5 (literal, not the macro)");
+    TEST_CHECK_NEAR(ridethru_ratio_clamp(0.1f, 1.0f), 0.5, 1e-6, "ratio clamped to 0.5 (literal)");
     TEST_CHECK(ridethru_pick_neighbor(2, 0x01, 3) == 0 && ridethru_pick_neighbor(0, 0x04, 3) == 2 && ridethru_pick_neighbor(1, 0x05, 3) == 0 &&
                    ridethru_pick_neighbor(1, 0x00, 3) < 0, "neighbour pick: nearest working, lower index on a tie, none when nothing works");
     TEST_CHECK((ridethru_mask() & 0x02) != 0, "the status mask names the zone");
