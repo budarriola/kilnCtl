@@ -603,7 +603,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (o->flags & AUTOTUNE_AZ_FLAG_RELAY_TIME) {
         P->n_relay_time++;
         snprintf(m, sizeof(m), "%s seed %u: RELAY_TIME ends the run at the dwell, before the cap, and is never RELAY_SHORT (ticks %d flags 0x%05X)", preset, seed, o->ticks, (unsigned)o->flags);
-        TEST_CHECK(!cap && !(o->flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) && o->ticks + (int)AZ_RELAY_MIN_S > (int)AUTOTUNE_AZ_RUN_CAP_S - 1, m);
+        TEST_CHECK(!cap && !(o->flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)), m);
     }
     /* E3s: an unsoaked dwell (4 h maximum or the 16 h cap) with no measured relay gives no gains, never an extrapolated K_i presented as a fit */
     if (o->state == AUTOTUNE_ENGINE_DONE && (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) && !(o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE)) {

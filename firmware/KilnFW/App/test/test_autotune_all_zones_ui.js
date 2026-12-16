@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,FLAGTEXT:AZ_FLAG_TEXT,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText,nextMsg:azNextAcceptedMsg,shown:azShownStatus};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -52,6 +52,11 @@ assert(serverNames.length >= 15 && serverNames.indexOf('reach_stop') >= 0 && ser
 assert(az.FLAGGED.every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every AZ_FLAGGED name exists in k_az_flag_names');
 assert(Object.keys(az.NOTE).every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every note name exists in k_az_flag_names');
 assert(serverNames.every(function (n) { return az.FLAGGED.indexOf(n) >= 0 || n in az.NOTE; }), 'every server flag name is classified (flagged or note)');
+assert(az.FLAGGED.every(function (n) { return typeof az.FLAGTEXT[n] === 'string' && az.FLAGTEXT[n].length > 20; }), 'every AZ_FLAGGED name has a reason text');
+for (const f of az.FLAGGED) {
+  const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
+  assert(!/undefined|: \.$|; \./.test(az.flagLine(q)) && az.flagLine(q).indexOf(az.FLAGTEXT[f]) > 0, f + ': the flag line carries its reason, never an empty one');
+}
 for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time']) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');

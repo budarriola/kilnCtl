@@ -143,9 +143,36 @@ static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
     return az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win) < AZ_RL_PERIOD_MULT * win;
 }
 
-bool az_relay_time_short(uint32_t elapsed_s)
+/* E3s: the time a relay needs: the predicted ultimate period (mean tau of the zones with a k', L as in az_rl_window_too_long) x (AZ_RELAY_CYCLES + 2: the
+ * approach and one warm-up cycle) + the hand-over, never under AZ_RELAY_MIN_S (the shortest relay the 20-seed sweep finished). */
+uint32_t az_relay_need_s(const az_ws_t *w)
 {
-    return (uint64_t)elapsed_s + (uint64_t)AZ_RELAY_MIN_S >= (uint64_t)AUTOTUNE_AZ_RUN_CAP_S;
+    double tau = 0.0, win = 0.0;
+    uint8_t n = 0u;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        float window_ms = 0.0f, min_on_ms = 0.0f, min_off_ms = 0.0f;
+        zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
+        const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
+        if (ws > win) win = ws;
+        const double kp = az_res_kprime(w, k);
+        if (kp > 0.0 && isfinite(w->dw_k[k]) && w->dw_k[k] > 0.0) {
+            tau += w->dw_k[k] / kp;
+            n++;
+        }
+    }
+    double need = (double)AZ_RELAY_MIN_S;
+    if (n > 0u) {
+        const double tu = az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win);
+        const double p = tu * (double)(AZ_RELAY_CYCLES + 2u) + (double)AZ_HANDOVER_MAX_S;
+        if (isfinite(p) && p > need) need = p;
+        if (need > (double)AZ_RELAY_MAX_S) need = (double)AZ_RELAY_MAX_S; /* the relay ends at its 2 h sample store whatever the period */
+    }
+    return need > (double)AUTOTUNE_AZ_RUN_CAP_S ? (uint32_t)AUTOTUNE_AZ_RUN_CAP_S : (uint32_t)need;
+}
+
+bool az_relay_time_short(uint32_t elapsed_s, uint32_t need_s)
+{
+    return (uint64_t)elapsed_s + (uint64_t)need_s >= (uint64_t)AUTOTUNE_AZ_RUN_CAP_S;
 }
 
 bool az_relay_begin(az_ws_t *w)
@@ -153,10 +180,6 @@ bool az_relay_begin(az_ws_t *w)
     if (!AZ_RELAY_ENABLED()) return false;
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
     if (w->cap_fin || !(w->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !w->dwell_valid) return false; /* no dwell result to centre the relay on */
-    if (az_relay_time_short(at_ticks_to_s(xTaskGetTickCount() - w->start_tick))) { /* E3s: it would run into the cap and end as the same Quick result an hour later */
-        w->flags |= AUTOTUNE_AZ_FLAG_RELAY_TIME;
-        return false;
-    }
     const float span = w->kiln_max_c - w->t_amb_c;
     float margin = AZ_RELAY_MARGIN_C;
     if (AZ_RELAY_MARGIN_SPAN_FRAC * span < margin) margin = AZ_RELAY_MARGIN_SPAN_FRAC * span; /* small spans: 0.25 of the span */
@@ -164,6 +187,10 @@ bool az_relay_begin(az_ws_t *w)
     if (!az_rl_size(w) || !az_rl_noise(w)) return false;
     if (az_rl_window_too_long(w)) { /* the period would be under two windows: no relay, no two hours of heating for nothing */
         w->flags |= AUTOTUNE_AZ_FLAG_RELAY_WINDOW;
+        return false;
+    }
+    if (az_relay_time_short(at_ticks_to_s(xTaskGetTickCount() - w->start_tick), az_relay_need_s(w))) { /* E3s: it would run into the cap and end as the same Quick result later; judged after the skip rules so a relay skipped anyway keeps its own reason */
+        w->flags |= AUTOTUNE_AZ_FLAG_RELAY_TIME;
         return false;
     }
     w->flags &= ~AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
@@ -1136,6 +1163,7 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
          * zones' heater weights differ by more than 1.3x (the relay on the MEAN of unequal zones measures a mode away from each zone's own). */
         if (kp_cmin > 0.0 && kp_cmax > 2.0 * kp_cmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
         if (wmax > 1.3 * wmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
+        if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF; /* E3s: a relay measured on a dwell that did not soak: accepted, shown as a note */
         r->kp = (float)kp_g;
         r->ti_s = (float)ti_g;
         az_res_bound(w, k);
@@ -1174,6 +1202,13 @@ void az_result_build(az_ws_t *w, bool ok_result)
             return;
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
+        if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { /* E3s: RELAY_DONE is not a measurement when its fit failed: an unsoaked dwell has nothing to stand on */
+            for (uint8_t k = 0; k < w->nz; k++) {
+                w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;
+                w->rs[k].flags = AUTOTUNE_AZ_RF_REF_UNSOAKED | extra;
+            }
+            return;
+        }
     }
     const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_TIME)) != 0u || w->cap_fin || w->rl_fast;
     for (uint8_t k = 0; k < w->nz; k++) {

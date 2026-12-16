@@ -10727,11 +10727,12 @@ static void test_e3p_refusals_and_bounds(void)
         {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
     };
     for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok, rc[i].op) == rc[i].want, rc[i].what);
-    {   /* E3s: the relay needs AZ_RELAY_MIN_S of the 16 h cap; started with less it would only run into the cap */
-        const uint32_t cap = (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
-        TEST_CHECK(!az_relay_time_short(cap - AZ_RELAY_MIN_S - 1u), "E3s: one second more than the relay needs is left: it starts");
-        TEST_CHECK(az_relay_time_short(cap - AZ_RELAY_MIN_S) && az_relay_time_short(cap - 60u) && az_relay_time_short(cap) && az_relay_time_short(cap + 100u), "E3s: exactly the relay time or less is left: it is skipped");
-        TEST_CHECK(!az_relay_time_short(0u) && !az_relay_time_short(12u * 3600u), "E3s: early in the run it is not short");
+    {   /* E3s: a relay started with less than its predicted need left under the 16 h cap is skipped */
+        const uint32_t cap = (uint32_t)AUTOTUNE_AZ_RUN_CAP_S, need = 3000u;
+        TEST_CHECK(!az_relay_time_short(cap - need - 1u, need), "E3s: one second more than the relay needs is left: it starts");
+        TEST_CHECK(az_relay_time_short(cap - need, need) && az_relay_time_short(cap - 60u, need) && az_relay_time_short(cap, need) && az_relay_time_short(cap + 100u, need), "E3s: exactly the relay time or less is left: it is skipped");
+        TEST_CHECK(!az_relay_time_short(0u, need) && !az_relay_time_short(12u * 3600u, need), "E3s: early in the run it is not short");
+        TEST_CHECK(az_relay_time_short(cap - 3500u, 4000u) && !az_relay_time_short(cap - 3500u, 3000u), "E3s: a longer predicted relay needs more time");
     }
     {   /* the abort SOURCE decides, not the text: the same text is a refusal as a fault abort and not as an operator Stop */
         char err[200] = {0};
@@ -10998,6 +10999,17 @@ static void test_e3p_result(void)
         az_result_build(c, true);
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && isfinite(c->rs[0].kp) && !isfinite(c->rs[0].ku),
                    "a relay that finished but cannot be fitted: SIMC fallback, Quick, flagged NO_RELAY_FIT, no Ku");
+        c->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && c->rs[2].kind == AUTOTUNE_AZ_RES_REFUSED &&
+                       (c->rs[0].flags & (AUTOTUNE_AZ_RF_REF_UNSOAKED | AUTOTUNE_AZ_RF_NO_RELAY_FIT)) == (AUTOTUNE_AZ_RF_REF_UNSOAKED | AUTOTUNE_AZ_RF_NO_RELAY_FIT) && e3p_gains_nan(&c->rs[0]),
+                   "E3s: RELAY_DONE whose fit failed on a dwell that did not soak: every zone REFUSED (refused_not_soaked + no_relay_fit), no SIMC gains");
+        e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
+        c->flags |= AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u && (c->rs[2].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u,
+                   "E3s: a FULL result measured by the relay on an unsoaked dwell carries LOW_CONF");
+        c->flags &= ~AUTOTUNE_AZ_FLAG_NOT_SOAKED;
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
         c->t_amb_c = -1.0e6f; /* a span so wide that every kp over-fires */
         az_result_build(c, true);
