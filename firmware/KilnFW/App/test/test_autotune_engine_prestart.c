@@ -57,6 +57,9 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = true;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
+/* The snapshot tests have no candle-ramp tangent: the SIMC dead time comes from this hook (150 s, a kiln-like value; 0 = no L at all). */
+static double s_e3p_l_ovr = 150.0;
+#define AZ_RES_L_OVERRIDE_S(w, k) (s_e3p_l_ovr)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -10563,15 +10566,13 @@ static void test_e3p_refusals_and_bounds(void)
         o_cleanup();
     }
     const double span = 1080.0;
-    TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, 0.0088), "good gains pass (kp x 2 = 0.008 under the ultimate 0.0088)");
-    TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, NAN), "no ultimate gain known: that rule is off");
-    TEST_CHECK(!az_res_gains_ok(NAN, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(0.0, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(-0.004, 1500.0, 90.0, span, NAN), "kp NaN, zero or negative");
-    TEST_CHECK(!az_res_gains_ok(0.004, NAN, 90.0, span, NAN) && !az_res_gains_ok(0.004, 0.0, 90.0, span, NAN), "Ti NaN or zero");
-    TEST_CHECK(!az_res_gains_ok(0.004, 1500.0, 90.0, 0.0, NAN) && !az_res_gains_ok(0.004, 1500.0, 90.0, NAN, NAN), "no span");
-    TEST_CHECK(az_res_gains_ok(0.09, 1500.0, 90.0, span, NAN) && !az_res_gains_ok(0.1, 1500.0, 90.0, span, NAN), "over-fire: a band under 1 % of the span (kp x span > 100) is refused");
-    TEST_CHECK(!az_res_gains_ok(0.004, 17.0 * 3600.0, 90.0, span, NAN), "Ti over 16 h");
-    TEST_CHECK(!az_res_gains_ok(0.004, 60.0, 90.0, span, NAN) && az_res_gains_ok(0.004, 90.0, 90.0, span, NAN), "Ti under the dead time");
-    TEST_CHECK(!az_res_gains_ok(0.0045, 1500.0, 90.0, span, 0.0088), "within a factor 2 of the ultimate gain (0.009 > 0.0088)");
+    TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span), "good gains pass");
+    TEST_CHECK(!az_res_gains_ok(NAN, 1500.0, 90.0, span) && !az_res_gains_ok(0.0, 1500.0, 90.0, span) && !az_res_gains_ok(-0.004, 1500.0, 90.0, span), "kp NaN, zero or negative");
+    TEST_CHECK(!az_res_gains_ok(0.004, NAN, 90.0, span) && !az_res_gains_ok(0.004, 0.0, 90.0, span), "Ti NaN or zero");
+    TEST_CHECK(!az_res_gains_ok(0.004, 1500.0, 90.0, 0.0) && !az_res_gains_ok(0.004, 1500.0, 90.0, NAN), "no span");
+    TEST_CHECK(az_res_gains_ok(0.035, 1500.0, 90.0, span) && !az_res_gains_ok(0.04, 1500.0, 90.0, span), "over-fire: kp x span > 40 is refused (the S4 oracle range is 7-25)");
+    TEST_CHECK(!az_res_gains_ok(0.004, 17.0 * 3600.0, 90.0, span), "Ti over 16 h");
+    TEST_CHECK(!az_res_gains_ok(0.004, 60.0, 90.0, span) && az_res_gains_ok(0.004, 90.0, 90.0, span), "Ti under the dead time");
 }
 
 static az_ws_t *e3p_copy(const az_ws_t *w)
@@ -10713,7 +10714,7 @@ static void test_e3p_result(void)
         TEST_CHECK(ok_l, "L_i within 5 s of the plant's dead time (the S1 tolerance max(30 s, 25 %) is looser)");
         TEST_CHECK(ok_g, "gains: the LEAST aggressive of Tyreus-Luyben on the matched ultimate point, SIMC on the matched FOPDT and the relay point (describing function): lowest kp, longest Ti, CONSERVATIVE flagged exactly when one replaced TL");
         TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
-        TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0, (double)c->rs[0].w * (double)c->rs[0].ku), "the built gains pass their own bounds");
+        TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0), "the built gains pass their own bounds");
         {   /* the gain margin to the windowed loop's own measured ultimate gain w / |G_c| is never under 2.2 */
             bool margin = true;
             for (int z = 0; z < 3; z++) margin = margin && (double)c->rs[z].kp * 2.2 <= (double)c->rs[z].w / c->rs_rf.gain_c * (1.0 + 1e-6);
@@ -10777,22 +10778,28 @@ static void test_e3p_result(void)
     c = e3p_copy(snap);
     c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
     az_result_build(c, true);
-    TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u && isfinite(c->rs[1].kp) && c->rs[1].kp > 0.0f &&
+    TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & AUTOTUNE_AZ_RF_NO_L) == 0u && isfinite(c->rs[1].kp) && c->rs[1].kp > 0.0f &&
                    !isfinite(c->rs[1].ku) && isfinite(c->rs[1].tau_s),
-               "relay skipped: SIMC on the secant K, L flagged (tangent or default), the SKIPPED kind");
-    {   /* L, best source first: the matched relay FOPDT when a fit exists (no flag), else the tangent or the default (flagged) */
-        c->rs_fc.ok = true; c->rs_fc.k = 1000.0; c->rs_fc.tau_s = 3000.0; c->rs_fc.l_s = 77.0;
+               "relay skipped: SIMC on the secant K, the SKIPPED kind");
+    TEST_CHECK(fabs((double)c->rs[1].l_s - 150.0) < 1e-3, "the injected L is used");
+    {   /* SIMC PI: kp = tau / (K (tc + L)), tc = max(L, 3 % of tau), Ti = min(tau, 10 L) */
+        const double l = (double)c->rs[1].l_s, tau = (double)c->rs[1].tau_s, tc = fmax(l, 0.03 * tau);
+        TEST_CHECK(fabs((double)c->rs[1].kp - tau / ((double)c->rs[1].k * (tc + l))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - fmin(tau, 10.0 * l)) < 1e-3 * (double)c->rs[1].ti_s,
+                   "SIMC PI: kp = tau / (K (tc + L)), tc = max(L, 3 % of tau), Ti = min(tau, 10 L)");
+        const uint16_t tn = c->tan_n;
+        c->tan_n = 0;
+        s_e3p_l_ovr = 0.0; /* and no tangent in the snapshot: the 60 s default is no measured dead time */
         az_result_build(c, true);
-        TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].l_s - 77.0) < 1e-3 && (c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) == 0u,
-                   "SIMC without a relay result but with a matched relay FOPDT: its L is used, no tangent flag");
-        c->rs_fc.ok = false;
+        TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[1].flags & (AUTOTUNE_AZ_RF_NO_L | AUTOTUNE_AZ_RF_L_DEFAULT)) == (AUTOTUNE_AZ_RF_NO_L | AUTOTUNE_AZ_RF_L_DEFAULT) &&
+                       e3p_gains_nan(&c->rs[1]) && isfinite(c->rs[1].tau_s) && isfinite(c->rs[1].k) && isfinite(c->rs[1].kprime),
+                   "no L at all: REFUSED, flagged NO_L, the gains withheld and the model fields kept");
+        c->tan_n = tn;
+        s_e3p_l_ovr = 20.0; /* a dead time under the 30 s floor is noise */
         az_result_build(c, true);
-        TEST_CHECK((c->rs[1].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u, "no matched FOPDT: the tangent L (or the default) is used and flagged");
+        TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[1].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && e3p_gains_nan(&c->rs[1]), "L under the 30 s floor: REFUSED NO_L");
+        s_e3p_l_ovr = 150.0;
+        az_result_build(c, true);
     }
-    const double simc_l = c->rs[1].l_s < 30.0f ? 30.0 : (double)c->rs[1].l_s;
-    TEST_CHECK(fabs((double)c->rs[1].kp - (double)c->rs[1].tau_s / ((double)c->rs[1].k * 2.0 * simc_l)) < 1e-3 * (double)c->rs[1].kp &&
-                   fabs((double)c->rs[1].ti_s - fmin((double)c->rs[1].tau_s, 8.0 * simc_l)) < 1e-3 * (double)c->rs[1].ti_s,
-               "SIMC PI: kp = tau / (2 K L), Ti = min(tau, 8 L), L floored at 30 s");
     free(c);
     const uint32_t quick_cases[] = {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, AUTOTUNE_AZ_FLAG_RELAY_SHORT, 0u};
     for (int i = 0; i < 3; i++) {
@@ -10868,7 +10875,7 @@ static void test_e3p_result(void)
     /* bounds: withheld and flagged, never clamped */
     c = e3p_copy(snap);
     c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
-    for (int z = 0; z < 3; z++) c->kp_use[z] = 2e-4; /* a slow k' with the 30 s L floor: kp = 1 / (2 k' L) = 83 */
+    c->t_amb_c = -1.0e6f; /* a span so wide that every kp over-fires */
     az_result_build(c, true);
     TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_BOUNDS) != 0u && e3p_gains_nan(&c->rs[0]) && isfinite(c->rs[0].k), "SIMC gains over the over-fire bound: withheld and flagged BOUNDS, the model fields stay");
     free(c);

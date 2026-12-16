@@ -1378,10 +1378,10 @@ bool az_relay_begin(az_ws_t *w);
 void az_relay_tick(az_ws_t *w);
 void az_relay_release(az_ws_t *w);
 /* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.
- * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (kp_ult NaN = no ultimate gain known). */
+ * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (bounds on kp x span, Ti and L). */
 void az_result_build(az_ws_t *w, bool ok_result);
 uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop);
-bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c, double kp_ult);
+bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c);
 /* The exit funnel and the abort helpers, shared with the relay file (autotune_engine_allzones.c). */
 void az_finish(az_ws_t *w, bool ok_result, const char *reason);
 void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone);

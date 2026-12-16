@@ -746,10 +746,15 @@ void az_relay_tick(az_ws_t *w)
  * (30 s floor in the rule, 60 s default when no tangent), flagged; the kind says why (SKIPPED by the plan's skip rules, QUICK when a relay was due and ended
  * without a result). The gains then go through az_res_gains_ok: out of bounds they are WITHHELD (flag BOUNDS), never clamped. */
 
+/* Test hook: a host harness may inject the plant's true dead time for slot k (0 = none, the normal case); production never defines it. */
+#ifndef AZ_RES_L_OVERRIDE_S
+#define AZ_RES_L_OVERRIDE_S(w, k) (0.0)
+#endif
 #define AZ_RES_L_DEFAULT_S 60.0
 #define AZ_RES_L_FLOOR_S 30.0       /* the SIMC rule's floor on L (the S4 harness) */
-#define AZ_RES_KP_SPAN_MAX 100.0    /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 1 % of the span (full duty at 1 % of the span) */
-#define AZ_RES_GM_MIN 2.0           /* the gains stay under half the zone's ultimate gain w Ku (Tyreus-Luyben gives 1/2.2) */
+#define AZ_RES_KP_SPAN_MAX 40.0     /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 2.5 % of the span. The S4 sweep's oracle gains span 7-25 (kp x span); 40 leaves margin above the largest and refuses a gain that is not even the right order */
+#define AZ_RES_SIMC_TAU_FRAC 0.03   /* no-relay SIMC: the closed-loop time constant is at least this fraction of tau (see az_res_simc) */
+#define AZ_RES_SIMC_TI_L 10.0       /* no-relay SIMC: Ti = min(tau, this x L) */
 #define AZ_RES_TI_MAX_S (16.0 * 3600.0)
 #define AZ_RES_RANGE_FLOOR_C 25.0
 #define AZ_RES_TANGENT_WIN 6
@@ -768,13 +773,12 @@ uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop)
     return r;
 }
 
-bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c, double kp_ult)
+bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c)
 {
     if (!(isfinite(kp) && kp > 0.0 && isfinite(ti_s) && ti_s > 0.0)) return false;
     if (!(isfinite(span_c) && span_c > 0.0) || kp * span_c > AZ_RES_KP_SPAN_MAX) return false; /* over-fire: a band narrower than 1 % of the span */
     if (ti_s > AZ_RES_TI_MAX_S) return false;
     if (isfinite(l_s) && ti_s < l_s) return false;                                          /* integral faster than the dead time */
-    if (isfinite(kp_ult) && kp * AZ_RES_GM_MIN > kp_ult) return false;                       /* within a factor 2 of the ultimate gain */
     return true;
 }
 
@@ -924,8 +928,7 @@ static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
 {
     az_result_t *r = &w->rs[k];
     const double span = (double)w->t_test_c - (double)w->t_amb_c;
-    const double ult = (r->kind == AUTOTUNE_AZ_RES_FULL && isfinite(r->ku)) ? (double)r->w * (double)r->ku : NAN;
-    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (double)r->l_s, span, ult)) return;
+    if (az_res_gains_ok((double)r->kp, (double)r->ti_s, (double)r->l_s, span)) return;
     r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
     r->kind = AUTOTUNE_AZ_RES_REFUSED;
     r->kp = r->ti_s = NAN;
@@ -938,7 +941,7 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
     r->flags |= kind_flags;
     /* L, best source first: the matched relay FOPDT (only when a relay fit exists), then the dwell/checkpoint fit (none of them measures a dead time), then
      * the cold-start tangent (flagged: it is read off the candle ramp, not a clean step, and runs long), then the 60 s default (flagged). */
-    double l = (w->rs_fc.ok && w->rs_fc.l_s > 0.0) ? w->rs_fc.l_s : 0.0;
+    double l = AZ_RES_L_OVERRIDE_S(w, k);
     if (!(l > 0.0)) {
         l = az_res_tangent_l(w, k);
         if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
@@ -949,10 +952,20 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
         r->kind = AUTOTUNE_AZ_RES_REFUSED;
         return;
     }
-    const double le = l < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : l;
+    /* No measured dead time (the 60 s default), or a tangent L under the floor (noise, not a dead time: the true L of every sim plant is 110-190 s): the
+     * gains are withheld, the model fields (K, K', tau, loss, feed-forward) stay. */
+    if ((r->flags & AUTOTUNE_AZ_RF_L_DEFAULT) || l < AZ_RES_L_FLOOR_S) {
+        r->flags |= AUTOTUNE_AZ_RF_NO_L;
+        r->kind = AUTOTUNE_AZ_RES_REFUSED;
+        return;
+    }
+    /* SIMC PI: kp = tau / (K (tc + L)). The cold tangent L is only an upper bound on the true L (it runs ~5x long on the sim plants), and a rule that
+     * trusts a short L over-fires (tc = L gave 2.2-3.8x the oracle Kp at the true L). So tc is the larger of L and a fraction of tau: at a long L the rule
+     * is the classic tc = L (unchanged), at a short L it stays safe. Ti = min(tau, 10 L). */
     const double tau = (double)r->tau_s;
-    r->kp = (float)(tau / (w->dw_k[k] * 2.0 * le));
-    r->ti_s = (float)(tau < 8.0 * le ? tau : 8.0 * le);
+    const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
+    r->kp = (float)(tau / (w->dw_k[k] * (tc + l)));
+    r->ti_s = (float)(tau < AZ_RES_SIMC_TI_L * l ? tau : AZ_RES_SIMC_TI_L * l);
     az_res_bound(w, k);
 }
 

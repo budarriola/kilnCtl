@@ -31,6 +31,10 @@ int g_test_count = 0;
 #define AT_HOST_STUBS_OWN_AT_EXEC
 #define AT_HOST_STUBS_OWN_ZONE_MODEL
 
+static double s_m1_force_l[3];    /* E3p: the plant's true dead time injected into the SIMC result (0 = none) */
+static bool s_m1_notan;           /* E3p: drop the cold-start readings every tick: no tangent L */
+#define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
+
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
@@ -126,6 +130,7 @@ typedef struct {
     uint32_t pin_run_s;       /* E3m: the longest stretch any zone's commanded duty stayed at or over 0.95 (s) */
     az_result_t res[3];       /* E3p: the stored per-zone results */
     double kp_ratio[3], ti_ratio[3]; /* E3p: the gains against the oracle (Tyreus-Luyben on the plant's exact ultimate point, kp_i = w_i Ku / 2.2, Ti = 2.2 Tu); NaN = none */
+    double kp_or[3], ti_or[3], l_true[3];     /* E3p: the oracle gains and the plant's own dead time at the T_test the run chose */
     double ku_err, tu_err, l_err; /* E3p: FULL results against the plant's exact ultimate point and dead times (NaN: not measured); l_err in units of max(30 s, 25 %) */
 } m1_out_t;
 
@@ -215,7 +220,7 @@ static double m1_hold_max(const sim_kiln_cfg_t *c, double t)
 static void m1_truth_gains(const sim_kiln_cfg_t *c, m1_out_t *o, const double *u, double usum)
 {
     o->ku_err = o->tu_err = o->l_err = NAN;
-    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = NAN;
+    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = o->kp_or[i] = o->ti_or[i] = o->l_true[i] = NAN;
     const int nz = c->zone_count;
     float hold[3] = {0}, wt[3] = {0};
     for (int i = 0; i < nz; i++) {
@@ -226,6 +231,9 @@ static void m1_truth_gains(const sim_kiln_cfg_t *c, m1_out_t *o, const double *u
     if (!sim_kiln_linearise_weighted(c, NULL, hold, wt, &lin)) return;
     const double ku_t = (double)lin.ku_k_common / (double)lin.k_common, tu_t = (double)lin.tu_common_s;
     for (int i = 0; i < nz; i++) {
+        o->kp_or[i] = (double)wt[i] * ku_t / 2.2;
+        o->ti_or[i] = 2.2 * tu_t;
+        o->l_true[i] = (double)lin.l_u_own_s[i];
         if (!(o->res[i].kind == AUTOTUNE_AZ_RES_FULL || o->res[i].kind == AUTOTUNE_AZ_RES_QUICK || o->res[i].kind == AUTOTUNE_AZ_RES_SKIPPED) || !isfinite(o->res[i].kp)) continue;
         o->kp_ratio[i] = (double)o->res[i].kp / ((double)wt[i] * ku_t / 2.2);
         o->ti_ratio[i] = (double)o->res[i].ti_s / (2.2 * tu_t);
@@ -253,7 +261,7 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
     o->t_star = lo;
     o->k_err = o->w_err = NAN;
     o->ku_err = o->tu_err = o->l_err = NAN;
-    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = NAN;
+    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = o->kp_or[i] = o->ti_or[i] = o->l_true[i] = NAN;
     if (!isfinite(o->t_test_c)) return;
     double u[3], sum = 0.0;
     if (!m1_hold_u(c, (double)o->t_test_c, u)) return;
@@ -307,6 +315,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
             TEST_CHECK(killed, "the element kill reached the open session");
         }
         (void)fx_tick();
+        if (s_m1_notan && s_at.az_ws) s_at.az_ws->tan_n = 0;
         (void)autotune_az_task_tick();
         {
             sim_kiln_state_t *gs;
@@ -944,6 +953,38 @@ static void case_e3m_healthy(void)
     }
 }
 
+/* E3p (review HIGH-2): the no-relay (SKIPPED) SIMC result at the plant's TRUE dead time, at the measured cold tangent, and with no tangent at all. */
+static void case_simc_l_sweep(void)
+{
+    TEST_SECTION("E3p: the no-relay result at the true L, the measured tangent L and no L");
+    static const char *k_p[] = {"big_uncoupled", "big_coupling_strong", "big_dead_time_x2", "big_uneven_power70", "big_load_3x", "big_top_loss_x1p5", "size_20min_1z"};
+    const bool relay0 = s_m1_relay;
+    s_m1_relay = false;
+    for (unsigned i = 0; i < sizeof(k_p) / sizeof(k_p[0]); i++) {
+        m1_out_t nat, tru, nol;
+        m1_run(k_p[i], NULL, 16 * 3600 + 600, &nat);
+        for (int z = 0; z < s_nz; z++) {
+            const az_result_t *r = &nat.res[z];
+            printf("  SIMCDATA %s z%d kind %u flags 0x%X K %.1f tau %.0f Ltan %.1f Ltrue %.1f w %.3f kp %.6g ti %.1f kp_or %.6g ti_or %.1f\n", k_p[i], z, (unsigned)r->kind, (unsigned)r->flags,
+                   (double)r->k, (double)r->tau_s, (double)r->l_s, nat.l_true[z], (double)r->w, (double)r->kp, (double)r->ti_s, nat.kp_or[z], nat.ti_or[z]);
+        }
+        for (int z = 0; z < 3; z++) s_m1_force_l[z] = nat.l_true[z];
+        m1_run(k_p[i], NULL, 16 * 3600 + 600, &tru);
+        for (int z = 0; z < 3; z++) s_m1_force_l[z] = 0.0;
+        s_m1_notan = true;
+        m1_run(k_p[i], NULL, 16 * 3600 + 600, &nol);
+        s_m1_notan = false;
+        for (int z = 0; z < s_nz; z++)
+        {
+            printf("  SIMCRES %s z%d true-L kp ratio %.2f ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
+            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.10 && tru.kp_ratio[z] >= 0.5 && tru.ti_ratio[z] >= 0.90, "SIMC at the TRUE dead time: Kp 0.5-1.10 and Ti >= 0.90 of the oracle");
+            TEST_CHECK(nat.kp_ratio[z] <= 1.10 && nat.ti_ratio[z] >= 0.90, "SIMC at the measured cold tangent L: Kp <= 1.10 and Ti >= 0.90 of the oracle");
+            TEST_CHECK(nol.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (nol.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(nol.res[z].kp) && isfinite(nol.res[z].tau_s), "no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept");
+        }
+    }
+    s_m1_relay = relay0;
+}
+
 /* E3o: the relay phase on the real engine against a harness-owned plant (plan cases 3, 6, 8, 15). */
 static void case_e3o_relay(void)
 {
@@ -1053,6 +1094,7 @@ int main(void)
     case_weak_top_presets();
     case_dead_and_weak();
     case_e3m_healthy();
+    case_simc_l_sweep();
     case_e3o_relay();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
