@@ -323,6 +323,11 @@ static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimit
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
 static bool s_m1_relay = true;      /* E3o: run the relay phase */
 static float s_m1_weld_scale = 1.0f; /* E3r: the welded zone's heater power scale (1 = full power; under 1 = a slow rise) */
+static int s_m1_force_vf = 0;       /* E3r: force the verification window on a healthy kiln: 1 at the first high-to-low flip, 2 at the hottest zone's peak after it */
+static bool s_m1_vf_done;
+static bool s_m1_vf_prev_hi;
+static bool s_m1_vf_flipped;
+static float s_m1_vf_peak;
 static int s_m1_weld_relay = 0;     /* E3r: zone + 1 whose relay welds shut (full power) at the first relay tick */
 static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the first relay tick */
 
@@ -370,6 +375,17 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
                 int on = 0;
                 if (s_m1_weld_relay > 0 && !o->relay_seen) { sim_kiln_inject_fault(gs, gc, s_m1_weld_relay - 1, SIM_ZONE_FAULT_RELAY_WELDED); gc->zone[s_m1_weld_relay - 1].plant.heater_power_w *= s_m1_weld_scale; }
                 if (s_m1_weld_relay > 0) { const float te = sim_kiln_element_c(gs, s_m1_weld_relay - 1); if (!o->relay_seen) o->weld_start_c = te; if (te > o->weld_peak_c) o->weld_peak_c = te; o->weld_ticks++; }
+                if (getenv("KILN_E3Q_DBG") && s_at.az_ws->rl_vf && s_at.az_ws->rl_vf_s % 20u == 0u) { az_ws_t *dw = s_at.az_ws; printf("DBG vf t=%u/%u", (unsigned)dw->rl_vf_s, (unsigned)dw->rl_vf_len); for (uint8_t q = 0; q < dw->nz; q++) printf(" z%u %.2f(y0 %.2f)", (unsigned)q, (double)dw->last_good_c[q], (double)dw->rl_vf_y0[q]); printf("\n"); }
+                if (s_m1_force_vf > 0 && !s_m1_vf_done && !s_at.az_ws->rl_vf) {
+                    az_ws_t *fw = s_at.az_ws;
+                    float hotc = -1.0e9f;
+                    for (uint8_t q = 0; q < fw->nz; q++) if (fw->last_good_c[q] > hotc) hotc = fw->last_good_c[q];
+                    if (s_m1_vf_prev_hi && !fw->rl_hi) { s_m1_vf_flipped = true; s_m1_vf_peak = hotc; }
+                    s_m1_vf_prev_hi = fw->rl_hi;
+                    if (s_m1_vf_flipped && hotc > s_m1_vf_peak) s_m1_vf_peak = hotc;
+                    const bool go = s_m1_force_vf == 1 ? (s_m1_vf_flipped) : (s_m1_vf_flipped && hotc < s_m1_vf_peak - 0.5f);
+                    if (go) { az_relay_verify_begin(fw, 0u); s_m1_vf_done = true; }
+                }
                 if (s_m1_kill_relay > 0 && !o->relay_seen) sim_kiln_inject_element_weak(gs, gc, s_m1_kill_relay - 1, 0.0f);
                 o->relay_seen = true;
                 for (int z = 0; z < plant.zone_count; z++) { du[z] = ((s_stub_relay_state >> z) & 1u) ? 1.0f : 0.0f; on += (int)du[z]; }

@@ -1134,13 +1134,15 @@ static void case_weld_relay(void)
     if (nseeds > 20) nseeds = 20;
     static const float k_scale[] = {1.0f, 0.68f};
     for (size_t si = 0; si < 2; si++) {
-        int n_ok = 0, n_quick = 0;
+        int n_ok = 0, n_quick = 0, n_win = 0;
+        float wmin = 1.0e9f;
         double worst_rise = 0.0, worst_min = 0.0;
         for (int sd = 1; sd <= nseeds; sd++) {
             m1_out_t o;
             s_m1_weld_relay = 2;
             s_m1_weld_scale = k_scale[si];
             s_e3q_seed = (unsigned)sd;
+            az_rl_vf_last_slope_c_min = -1000.0f;
             m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
             s_e3q_seed = 0;
             s_m1_weld_relay = 0;
@@ -1151,30 +1153,105 @@ static void case_weld_relay(void)
             /* the only unlatched end allowed: at the kiln limit (no wait), K4 and the relays released at once */
             const bool quick = o.ended && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && strstr(o.reason, "at the kiln limit") != NULL && o.relays_off && !s_at.az_ws;
             const bool ok = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && (latched || guard_stop) && named && o.relay_seen;
-            const bool blamed = false;
-            n_quick += (quick || blamed) ? 1 : 0;
+            n_quick += quick ? 1 : 0;
             n_ok += ok ? 1 : 0;
             const double rise = (double)(o.weld_peak_c - o.weld_start_c);
             if (rise > worst_rise) worst_rise = rise;
             if ((double)o.weld_ticks / 60.0 > worst_min) worst_min = (double)o.weld_ticks / 60.0;
             char m[220];
             snprintf(m, sizeof(m), "welded relay (power x%.2f) seed %d: ABORTED, latched (THERMAL_SANITY source or a zone guard block), zone 1 named (\"%.60s\")", (double)k_scale[si], sd, o.reason);
-            TEST_CHECK(ok || quick, m);
+            TEST_CHECK(ok, m);
+            if (az_rl_vf_last_slope_c_min > -999.0f && az_rl_vf_last_slope_c_min < wmin) wmin = az_rl_vf_last_slope_c_min;
+            n_win += az_rl_vf_last_slope_c_min > -999.0f ? 1 : 0;
             snprintf(m, sizeof(m), "welded relay (power x%.2f) seed %d: the extra true rise stays under 80 C (%.1f C)", (double)k_scale[si], sd, rise);
             TEST_CHECK(rise < 80.0, m);
         }
         printf("  E3R weld relay power x%.2f: %d of %d ended ABORTED + latched naming zone 1 (%d more ended unlatched at the kiln limit with K4 and the relays released); worst extra true element rise %.1f C in %.1f min (%.2f C/min)\n", (double)k_scale[si], n_ok, nseeds, n_quick, worst_rise,
                worst_min, worst_min > 0.0 ? worst_rise / worst_min : 0.0);
+        {
+            char m[220];
+            snprintf(m, sizeof(m), "welded relay (power x%.2f): every seed latched (%d of %d)", (double)k_scale[si], n_ok, nseeds);
+            TEST_CHECK(n_ok == nseeds, m);
+            snprintf(m, sizeof(m), "welded relay (power x%.2f): the smallest in-window slope %.2f C/min over %d windows is at least 1.5 x the threshold (%.2f)", (double)k_scale[si], (double)wmin, n_win, (double)(1.5f * AZ_RL_WELD_SLOPE_C_MIN));
+            TEST_CHECK(n_win == 0 || wmin >= 1.5f * AZ_RL_WELD_SLOPE_C_MIN, m);
+            printf("  E3R weld relay power x%.2f: %d windows, smallest in-window slope %.2f C/min (threshold %.2f)\n", (double)k_scale[si], n_win, (double)wmin, (double)AZ_RL_WELD_SLOPE_C_MIN);
+        }
+    }
+}
+
+/* E3r: the verification window forced on every healthy preset (both at the first high-to-low flip, where the zone is still climbing on its dead time, and at the
+ * hottest zone's peak): the distribution of the 180 s slopes, and no latch. The weld threshold must sit well above the healthy worst case. */
+static void case_forced_window(void)
+{
+    TEST_SECTION("E3r: the verification window forced on every healthy preset (at the high-to-low flip and at the zone's peak): slope distribution, no latch");
+    const char *e;
+    int nseeds = (e = getenv("KILN_E3Q_SEEDS")) ? atoi(e) : 5;
+    if (nseeds < 1) nseeds = 5;
+    if (nseeds > 20) nseeds = 20;
+    const char *only = getenv("KILN_E3Q_ONLY");
+    const e3q_preset_t *list = k_set_full;
+    for (int mode = 1; mode <= 2; mode++) {
+        int n = 0, n_win = 0, n_latch = 0, n_exp = 0, n_exp_win = 0;
+        float worst = -1000.0f, best = 1000.0f, sum = 0.0f;
+        const char *worst_name = "-";
+        for (size_t i = 0; list[i].name; i++) {
+            if (only && !strstr(list[i].name, only)) continue;
+            int pw = 0;
+            for (int sd = 1; sd <= nseeds; sd++) {
+                m1_out_t o;
+                s_m1_force_vf = mode;
+                s_m1_vf_done = false;
+                s_m1_vf_prev_hi = false;
+                s_m1_vf_flipped = false;
+                s_m1_vf_peak = -1.0e9f;
+                az_rl_vf_last_slope_c_min = -1000.0f;
+                s_e3q_seed = (unsigned)sd;
+                s_at.global_fault_source = 0u;
+                m1_run(list[i].name, NULL, 16 * 3600 + 600, &o);
+                s_e3q_seed = 0;
+                s_m1_force_vf = 0;
+                n++;
+                if (az_rl_vf_last_slope_c_min > -999.0f) {
+                    n_win++;
+                    pw++;
+                    sum += az_rl_vf_last_slope_c_min;
+                    if (az_rl_vf_last_slope_c_min > worst) { worst = az_rl_vf_last_slope_c_min; worst_name = list[i].name; }
+                    if (az_rl_vf_last_slope_c_min < best) best = az_rl_vf_last_slope_c_min;
+                }
+                if (s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY) {
+                    n_latch++;
+                    printf("  E3R forced window: %s seed %d latched, slope %.3f, state %d: %.120s\n", list[i].name, sd, (double)az_rl_vf_last_slope_c_min, (int)o.state, o.reason);
+                }
+            }
+            if (pw < nseeds) printf("  E3R forced window (%s): preset %s opened a window in %d of %d seeds\n", mode == 1 ? "flip" : "peak", list[i].name, pw, nseeds);
+            /* the presets whose relay the engine skips by its up-front prediction (6 h kilns, the hold presets) end before any flip: no window is expected there */
+            const bool skips = !strncmp(list[i].name, "hold_", 5) || !strcmp(list[i].name, "size_6h_3z") || !strcmp(list[i].name, "size_3h_3z_pwr0p7");
+            if (!skips && !only) { n_exp += nseeds; n_exp_win += pw; }
+        }
+        printf("  E3R forced window (%s): %d runs, %d windows, slope min %.3f mean %.3f max %.3f C/min (worst %s), %d latched; gate max <= %.2f (0.5 x threshold)\n",
+               mode == 1 ? "at the high-to-low flip" : "at the zone peak", n, n_win, (double)best, n_win ? (double)(sum / (float)n_win) : 0.0, (double)worst, worst_name, n_latch,
+               (double)(0.5f * AZ_RL_WELD_SLOPE_C_MIN));
+        char m[220];
+        snprintf(m, sizeof(m), "forced window (%s): a window opened on most runs of the presets that run the relay (%d of %d)", mode == 1 ? "flip" : "peak", n_exp_win, n_exp);
+        TEST_CHECK(only || n_exp_win * 10 >= n_exp * 8, m);
+        snprintf(m, sizeof(m), "forced window (%s): healthy worst 180 s slope %.3f C/min (%s) is at most 0.5 x the weld threshold (%.2f) and nothing latched (%d)", mode == 1 ? "flip" : "peak", (double)worst, worst_name,
+                 (double)(0.5f * AZ_RL_WELD_SLOPE_C_MIN), n_latch);
+        TEST_CHECK(n_latch == 0 && worst <= 0.5f * AZ_RL_WELD_SLOPE_C_MIN, m);
     }
 }
 
 int main(void)
 {
+    {
+        const char *ne = getenv("KILN_E3Q_NOISE");
+        if (ne) s_e3q_noise = (float)atof(ne); /* the fault, weld and forced-window cases honour it too */
+    }
     case_doctored_gate();
     case_unit_text_check();
     case_guard_canary();
     case_faults_noisy();
     case_weld_relay();
+    case_forced_window();
     case_sweep();
     case_uneven_closed_loop();
     case_no_relay_hold();
