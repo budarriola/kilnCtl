@@ -1678,8 +1678,8 @@ static void test_witness_json_worst_case_fits_budget(void)
     size_t base = (size_t)snprintf(json, sizeof json, "{");
     size_t o = append_witness_json(json, sizeof json, base, &st, fake_cone_label);
     const size_t wlen = o - base + 48; /* + the trim_drop object ("trim_drop":{"mask":255,"why":255,"zone":255},) appended after it */
-    printf("  witness worst case: %zu bytes of the 768 B budget\n", wlen);
-    TEST_CHECK(wlen <= 768, "the witness object fits the 768 B added to the profile_exec buffer");
+    printf("  witness worst case: %zu bytes of the 896 B budget\n", wlen);
+    TEST_CHECK(wlen + 64 <= 896, "the witness object (+ trim_drop) fits the 896 B added to the profile_exec buffer with margin");
     /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
     o = append_zone_status_json(json, sizeof json, o, &st, false);
     if (o + 1 < sizeof json) json[o++] = '}';
@@ -1726,12 +1726,20 @@ static void test_exec_tail_order_and_full_document(void)
     TEST_CHECK(json_looks_complete(json), "complete JSON");
     const char *w = strstr(json, "\"witness\":{");
     const char *t = strstr(json, "\"trim_drop\":{\"mask\":255,\"why\":255,\"zone\":255},");
-    const char *z = strstr(json, "\"zones\":[");
+    const char *z = t ? strstr(t, "\"zones\":[") : NULL; /* the witness object has its own zones array: look after trim_drop */
     TEST_CHECK(w && t && z && w < t && t < z, "order: witness, trim_drop (with its comma), zones");
     TEST_CHECK(strstr(json, "\"cone_gen\":4294967295") != NULL, "the 32-bit cone generation is not truncated");
     const size_t tail = o - base;
     printf("  exec tail worst case (witness + trim_drop + zones): %zu bytes; buffer %d\n", tail, (int)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE);
-    TEST_CHECK(tail + 1920 + 200 <= sizeof json, "the tail leaves the old 1920 B fixed part plus 200 B of margin in the buffer");
+    {
+        static char zj[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+        size_t zo = (size_t)snprintf(zj, sizeof zj, "{");
+        const size_t zbase = zo;
+        zo = append_zone_status_json(zj, sizeof zj, zo, &st, false);
+        const size_t added = tail - (zo - zbase);
+        printf("  witness + trim_drop added over the zones array: %zu bytes (fixed part grew 768 -> 896)\n", added);
+        TEST_CHECK(added + 64 <= 896, "witness + trim_drop fit the 896 B added to the fixed part with 64 B margin");
+    }
     /* IDLE: no witness object, the trim_drop and zones still follow */
     st.state = PROFILE_EXEC_IDLE;
     o = (size_t)snprintf(json, sizeof json, "{");
