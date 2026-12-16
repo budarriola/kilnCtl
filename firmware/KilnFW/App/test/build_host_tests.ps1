@@ -4294,7 +4294,8 @@ try {
     # 117 -> 118: test_profiles_live_witness_http.c (WP9 witness route)
     # 118 -> 119: sim_autotune_e3q.c (E3q acceptance sweep)
     # 119 -> 120: autotune_az_accept (AUTOTUNE_ALL_ZONES E5)
-    $totalExpected = 120 - $script:tierSkipped.Count
+    # 120 -> 121: sim_tc_ridethrough_gate (decision 71 ride-through gate)
+    $totalExpected = 121 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
