@@ -819,8 +819,7 @@ void az_relay_tick(az_ws_t *w)
 #define AZ_RES_L_FLOOR_S 30.0       /* the SIMC rule's floor on L (the S4 harness) */
 #define AZ_RES_KP_SPAN_MAX 40.0     /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 2.5 % of the span. The S4 sweep's oracle gains span 7-25 (kp x span); 40 leaves margin above the largest and refuses a gain that is not even the right order */
 #define AZ_RES_SIMC_TAU_FRAC 0.053   /* no-relay SIMC: the closed-loop time constant is at least this fraction of tau (0.053 is the smallest that holds Kp <= 1.10 at a 3x tau over-estimate, size_20min_1z) */
-#define AZ_RES_SIMC_TI_L 10.0       /* no-relay SIMC: Ti = max(this x L, AZ_RES_SIMC_TI_TAU x tau) */
-#define AZ_RES_SIMC_TI_TAU 0.57     /* the smallest fraction of tau that keeps Ti >= 0.90 of the oracle when L runs short (size_20min_1z, L floored) */
+#define AZ_RES_SIMC_TI_L 13.0       /* no-relay SIMC: Ti = this x L (L floored at 90 s); no tau term, so the integral stays usable on a slow kiln */
 #define AZ_RES_TI_MAX_S (16.0 * 3600.0)
 #define AZ_RES_RANGE_FLOOR_C 25.0
 #define AZ_RES_TANGENT_WIN 6
@@ -1035,12 +1034,12 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
     }
     /* SIMC PI: kp = tau / (K (tc + L)). The cold tangent L is only an upper bound on the true L (it runs ~5x long on the sim plants), and a rule that
      * trusts a short L over-fires (tc = L gave 2.2-3.8x the oracle Kp at the true L). So tc is the larger of L and a fraction of tau: at a long L the rule
-     * is the classic tc = L (unchanged), at a short L it stays safe. Ti = max(10 L, 0.57 tau); L is floored at 90 s (a shorter L over-fires). */
+     * is the classic tc = L (unchanged), at a short L it stays safe. Ti = 13 L; L is floored at 90 s (a shorter L over-fires). */
     if (l < AZ_RES_SIMC_L_FLOOR_S) l = AZ_RES_SIMC_L_FLOOR_S;
     const double tau = (double)r->tau_s * AZ_RES_TAU_SCALE(w, k);
     const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
     r->kp = (float)(tau / (w->dw_k[k] * (tc + l)));
-    r->ti_s = (float)(AZ_RES_SIMC_TI_L * l > AZ_RES_SIMC_TI_TAU * tau ? AZ_RES_SIMC_TI_L * l : AZ_RES_SIMC_TI_TAU * tau);
+    r->ti_s = (float)(AZ_RES_SIMC_TI_L * l);
     az_res_bound(w, k);
 }
 
