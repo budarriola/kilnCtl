@@ -9677,6 +9677,15 @@ static void test_e3m_guards(void)
     while (n < 400 && m_judge(w, &z) == AZG_NONE) n++;
     TEST_CHECK(n == 120, "0.1 tau_est = 30 min: the abort comes at 30 min of pinned duty, not at 10");
     free(w);
+    /* the exemption mask belongs to one dwell: a stale bit from an earlier phase is cleared at phase entry */
+    w = m_ws_new(AZ_P_DWELL);
+    w->gd_ph = (uint8_t)AZ_P_SETTLE;
+    w->gd_inph = 0u;
+    w->gd_pre = 0x07u;
+    m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, -1, 0.5f);
+    (void)m_judge(w, &z);
+    TEST_CHECK(w->gd_pre == 0u, "phase entry clears the dwell exemption mask (zones not pinned at entry are not exempt)");
+    free(w);
     /* the window must lie inside the phase: the first 10 min of a phase judge nothing, whatever the window holds from before */
     w = m_ws_new(AZ_P_HOLD);
     w->gd_ph = (uint8_t)AZ_P_RAMP;
