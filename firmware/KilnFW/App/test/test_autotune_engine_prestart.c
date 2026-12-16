@@ -9695,6 +9695,21 @@ static az_guard_t m_judge_at(az_ws_t *w, uint8_t *zone, uint32_t elapsed_s)
 
 static az_guard_t m_judge(az_ws_t *w, uint8_t *zone) { return m_judge_at(w, zone, 0u); }
 
+/* The same judgment with every zone's setpoint `sp_over` C above its 10 min window mean (m_judge: 50 C) */
+static az_guard_t m_judge_sp(az_ws_t *w, uint8_t *zone, float sp_over)
+{
+    profile_exec_at_snapshot_t sn;
+    memset(&sn, 0, sizeof(sn));
+    sn.valid = true;
+    for (int q = 0; q < 3; q++) {
+        float mean = 0.0f;
+        for (int j = 0; j < (int)AZ_WIN_N; j++) mean += w->cw_t[q][j];
+        sn.zone[q].setpoint_c = mean / (float)AZ_WIN_N + sp_over;
+    }
+    *zone = 99;
+    return az_guard_sample(w, &sn, 0u, zone);
+}
+
 static void test_e3m_guards(void)
 {
     TEST_SECTION("E3m: weak or dead element: the ramp rate test, the pinned-duty rule (flat only, in-phase window, per phase), falling while pinned, the reachable max, the projection per zone, the dwell budget");
@@ -9778,6 +9793,36 @@ static void test_e3m_guards(void)
         TEST_CHECK(sur ? (nn == (int)(AZ_WIN_N + 6u) - 1) : nn == 100, sur ? "E3r: a flat zone at u = 1 over u_hold 0.5 aborts" : "E3r: a flat zone at u = 0.55 over u_hold 0.5 (surplus 0.05, inside the curve's margin) is not judged");
         free(w);
     }
+    /* E3r: the margin is capped at half the headroom (1 - u_hold): near u_hold = 0.9 it is 0.05, not 0.185, so a flat zone at u = 1 is still judged */
+    w = m_ws_new(AZ_P_CLIMB);
+    w->cp_done = true;
+    w->t_amb_c = 25.0f;
+    w->t_cp_c = 835.0f;
+    for (int q = 0; q < 3; q++) {
+        w->kp_use[q] = 1.0;
+        w->has_curve[q] = true;
+        w->loss[q] = (aaz_loss_t){.alpha = 0.9 / (800.0 - 25.0), .beta = 0.0, .t_amb_c = 25.0, .ok = true}; /* u_hold(800 C) = 0.9 */
+    }
+    m_fill(w, 800.0f, 0.0f, 0.5f, 1.0f, 1, 0.5f);
+    w->gd_app = 200;
+    {
+        int nn = 0;
+        while (nn < 100 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(nn == (int)(AZ_WIN_N + 6u) - 1, "E3r: u_hold 0.9, flat at u = 1: the capped margin (0.05) leaves a surplus: aborts");
+    }
+    free(w);
+    /* E3r: the 5 C lag gate reads the window mean, not the last sample: a zone whose window mean is 2 C under its setpoint is not judged whatever its last sample says */
+    w = m_ws_new(AZ_P_RAMP);
+    m_fill(w, 40.0f, 0.0f, 0.5f, 0.5f, 1, 0.5f);
+    w->gd_app = 200;
+    w->gb[0].kprime_cold = w->gb[1].kprime_cold = w->gb[2].kprime_cold = 0.02;
+    for (int q = 0; q < 3; q++) w->last_good_c[q] = -500.0f; /* a wild last sample */
+    {
+        int nn = 0;
+        while (nn < 100 && m_judge_sp(w, &z, 2.0f) == AZG_NONE) nn++;
+        TEST_CHECK(nn == 100, "E3r: window mean 2 C under the setpoint: no verdict however far the last sample reads");
+    }
+    free(w);
     /* a hold-limited zone near its asymptote (grey-box metric >= 0.80) rises slowly by design: the rate test must not judge it */
     for (int gb = 0; gb < 3; gb++) { /* 0: no model, rising 0.1 C/min (judged); 1: metric 0.9, rising (not judged); 2: metric 0.9 but flat (judged: the gate holds only while rising) */
         w = m_ws_new(AZ_P_RAMP);
@@ -10475,6 +10520,12 @@ static void test_e3o_relay_guards_case6(void)
         rw->rl_wtick = 0u;
         o_tick();
         TEST_CHECK(k_running() && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "E3r: over the band at the low level with no OFF write yet: the run waits (a coast is not a weld)");
+        rw->rl_off_s[1] = AZ_RL_WELD_OFF_S; /* written OFF long enough but the zone has NOT risen since: a coast that has stopped climbing waits on */
+        rw->rl_off_c[1] = rw->last_good_c[1];
+        rw->rl_hi = false;
+        o_stub_temps();
+        o_tick();
+        TEST_CHECK(k_running(), "E3r: OFF for AZ_RL_WELD_OFF_S but not rising: no latch");
         rw->rl_off_s[1] = AZ_RL_WELD_OFF_S;
         rw->rl_off_c[1] = rw->last_good_c[1] - 10.0f; /* it has risen 10 C since the OFF writes began */
         rw->rl_hi = false;
