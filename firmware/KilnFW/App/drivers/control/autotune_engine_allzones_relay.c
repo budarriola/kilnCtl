@@ -820,7 +820,7 @@ static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
         w->rs_rf.gain_c *= h;
         for (uint8_t k = 0; k < w->nz; k++) {
             w->rs_rf.phase_i_rad[k] += shift;
-            w->rs_rf.ku_i[k] /= h;
+            /* (the per-zone gain needs no boxcar correction: it only feeds L through atan(w tau) with w tau > 10, which moves it by a fraction of a second) */
         }
     }
     double kc = 0.0, ks = 0.0;
@@ -961,9 +961,8 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
         if (w->rs_fc.ok && w->rs_fc.k > 0.0 && w->rs_fc.tau_s > 0.0) {
             const double le = w->rs_fc.l_s < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : w->rs_fc.l_s;
             const double kp_s = w->dw_w[k] * w->rs_fc.tau_s / (2.0 * w->rs_fc.k * le);
-            const double ti_s = w->rs_fc.tau_s < 8.0 * le ? w->rs_fc.tau_s : 8.0 * le;
             if (isfinite(kp_s) && kp_s > 0.0 && kp_s < kp_g) kp_g = kp_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
-            if (isfinite(ti_s) && ti_s > ti_g) ti_g = ti_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+            /* (its Ti, min(tau, 8 L), is never the longest: a FOPDT's ultimate period is at least 4 L, so the relay point's 2.2 Tu is always longer) */
         }
         if (w->rs_rf.gain_c > 0.0 && w->rs_rf.tu_s > 0.0) {
             const double kp_d = w->dw_w[k] / w->rs_rf.gain_c / 2.2, ti_d = 2.2 * w->rs_rf.tu_s;

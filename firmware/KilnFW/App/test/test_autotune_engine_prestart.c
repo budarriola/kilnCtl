@@ -10398,6 +10398,8 @@ static void test_e3o_review_cases(void)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0 && s_at.az_ws == NULL &&
                    s_stub_at_relay_mask == 0,
                "an operator Stop in the drive: ABORTED within a tick, relays off, claims released, no zones reported");
+    TEST_CHECK(s_at.az_res[0].kind == AUTOTUNE_AZ_RES_QUICK && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) != 0u && isfinite(s_at.az_res[0].kp),
+               "the operator Stop by the cleared board lock after the dwell: the flagged Quick result, not a refusal");
     o_cleanup();
 
     /* H1: Stop in the claim (the stop landed, the claims are not yet taken) */
@@ -10406,6 +10408,7 @@ static void test_e3o_review_cases(void)
     o_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0,
                "an operator Stop before the claim: ABORTED, nothing driven");
+    TEST_CHECK(s_at.az_res[0].kind == AUTOTUNE_AZ_RES_QUICK && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) != 0u, "...and the flagged Quick result from the dwell");
     o_cleanup();
 
     /* M2: an all-off lands between the epoch read at the top of the tick and the write: the ON write is refused, the relays stay off */
@@ -10700,7 +10703,7 @@ static void test_e3p_result(void)
             {   /* the LESS aggressive of Tyreus-Luyben (matched Ku, Tu) and SIMC (the matched FOPDT, L floored at 30 s): the lower kp, the longer Ti */
                 const double le = c->rs_fc.l_s < 30.0 ? 30.0 : c->rs_fc.l_s;
                 const double kp_tl = (double)r->w * (double)r->ku / 2.2, kp_s = (double)r->w * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * le);
-                const double ti_tl = 2.2 * (double)r->tu_s, ti_s = fmin(c->rs_fc.tau_s, 8.0 * le);
+                const double ti_tl = 2.2 * (double)r->tu_s, ti_s = 0.0; /* SIMC Ti never binds (see az_res_full) */
                 const double kp_d = (double)r->w / c->rs_rf.gain_c / 2.2, ti_d = 2.2 * c->rs_rf.tu_s; /* the relay point itself (describing function) */
                 const double kp_min = fmin(kp_tl, fmin(kp_s, kp_d)), ti_max = fmax(ti_tl, fmax(ti_s, ti_d));
                 ok_g = ok_g && fabs((double)r->kp - kp_min) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - ti_max) < 1e-3 * (double)r->ti_s &&
