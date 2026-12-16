@@ -10623,8 +10623,8 @@ static void test_e3o_relay_guards_case6(void)
                 {0, 0, 50.0f, 0.0f, 0.0f, false, false, "never written OFF (off_s 0): the rise is not evaluated, released"},
                 {0, 130, 0.0f, 10.0f, 0.0f, false, false, "one noisy sample (+10 C) moves the 10-sample mean 1 C only: released"},
                 {0, 310, 5.0f, 0.0f, 7200.0f, false, true, "configured settle 7200 s is clamped to 300 s: off 310 s and risen latches"},
-                {0, 130, 5.0f, 0.0f, 0.0f, true, true, "kiln limit hit while the window is running: latched, window cleared"},
-                {0, 0, 5.0f, 0.0f, 0.0f, true, false, "kiln limit hit while the window is running: released, window cleared"},
+                {0, 130, 5.0f, 0.0f, 0.0f, true, true, "kiln limit hit while the window is running: latched at once (not after the window)"},
+                {0, 0, 5.0f, 0.0f, 0.0f, true, false, "kiln limit hit while the window is running: K4 and the board released at once, the run ends"},
                 {130, 0, 5.0f, 0.0f, 0.0f, false, true, "ANY tuned zone counts: zone 0 (not the hottest) off and risen latches, zone 0 named"},
             };
             for (size_t c = 0; c < sizeof(kl) / sizeof(kl[0]); c++) {
@@ -10646,8 +10646,9 @@ static void test_e3o_relay_guards_case6(void)
                     rw->kiln_max_c = s_o_t[1] + 1.0f;
                 }
                 for (int j = 0; j < 10; j++) { rw->rl_hist[0][j] = s_o_t[0]; rw->rl_hist[1][j] = s_o_t[1]; rw->rl_hist[2][j] = s_o_t[2]; }
-                rw->rl_hist[1][0] += kl[c].spike;
                 rw->rl_hist_n = 10u;
+                rw->rl_hist_i = 3u;
+                rw->rl_hist[1][(rw->rl_hist_i + 9u) % 10u] += kl[c].spike; /* the newest sample */
                 rw->rl_off_s[0] = kl[c].off_s0;
                 rw->rl_off_s[1] = kl[c].off_s1;
                 rw->rl_off_c[0] = s_o_t[0] - 5.0f;
