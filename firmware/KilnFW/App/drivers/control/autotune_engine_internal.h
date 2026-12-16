@@ -1207,6 +1207,7 @@ typedef struct az_ws {
     uint8_t  gd_ph, gd_pre;               /* the phase the in-phase counter belongs to; bit k: zone k was already pinned at dwell entry */
     float    reach_c, gd_anc_c[AAZ_MAX_ZONES];
     uint32_t gd_anc_s[AAZ_MAX_ZONES];
+    char msg[128]; /* the one text buffer of the run exit (abort and stop reasons): engine task only, off the task stack */
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     uint8_t  finish_tries;

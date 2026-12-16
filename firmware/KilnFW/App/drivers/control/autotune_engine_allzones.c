@@ -502,27 +502,24 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
 
 static AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)
 {
-    char msg[96];
-    snprintf(msg, sizeof(msg), "zone %u: %s", (unsigned)zone, what);
-    az_finish(w, false, msg);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %s", (unsigned)zone, what);
+    az_finish(w, false, w->msg);
 }
 
 /* E3m: a zone is weak or dead (rate test or pinned duty). The text names the zone the guard judged; the neighbour clause is in the message. */
 static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
 {
-    char msg[96];
-    snprintf(msg, sizeof(msg), "zone %u or a neighbour: element weak or dead, or TC out of place", (unsigned)zone);
-    az_finish(w, false, msg);
+    snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or TC out of place", (unsigned)zone);
+    az_finish(w, false, w->msg);
 }
 
 /* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
 static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, uint8_t zone, const char *fmt)
 {
-    char msg[128];
-    snprintf(msg, sizeof(msg), fmt, (unsigned)zone);
+    snprintf(w->msg, sizeof(w->msg), fmt, (unsigned)zone);
     w->t_test_c = fminf(t_c, w->t_test_c); /* the phase stays what it was: the trace's last sample must not record a SETTLE that never began */
     w->flags |= AUTOTUNE_AZ_FLAG_REACH_STOP;
-    az_finish(w, true, msg);
+    az_finish(w, true, w->msg);
 }
 
 static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
@@ -602,9 +599,8 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
     uint8_t pz = 0u;
     if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c, &pz)) {
         w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
-        char msg[96];
-        snprintf(msg, sizeof(msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz);
-        az_finish(w, true, msg);
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz);
+        az_finish(w, true, w->msg);
         return false;
     }
     if (w->settle_n >= AZ_SETTLE_MAX_SAMPLES) {
@@ -702,9 +698,8 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
 static AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
 {
-    char msg[96];
-    snprintf(msg, sizeof(msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
-    az_finish(w, false, msg);
+    snprintf(w->msg, sizeof(w->msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+    az_finish(w, false, w->msg);
 }
 /* The dwell stop rule: one zone's fit per tick (Q12), the verdict after the last. True when the run ended. */
 static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
