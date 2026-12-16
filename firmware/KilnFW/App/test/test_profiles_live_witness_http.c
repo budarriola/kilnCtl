@@ -62,6 +62,8 @@ bool profiles_http_get(uint8_t id, profile_t *out)
 
 // ---- fake: profiles_validate_candidate (HARD) -- the zone ceiling rule, target AND target + trim less 10 C ------------------------------------
 static float g_hard_ceiling_c = 1300.0f;
+static char g_validate_err[200]; // the text the fake HARD validation refuses with (empty: its own short text)
+static bool g_fail_commit;      // the record refuses commit_look (the firing moved on)
 static int g_validate_calls = 0;
 bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mode_t mode, char *warnings_json, size_t warnings_json_cap, char *err_msg,
                                  size_t err_cap)
@@ -76,7 +78,8 @@ bool profiles_validate_candidate(const profile_t *candidate, profile_validate_mo
             if (i == candidate->trim_seg && candidate->zone_trim_c[z] > 0.0f && candidate->segments[i].target_c + candidate->zone_trim_c[z] > top)
                 top = candidate->segments[i].target_c + candidate->zone_trim_c[z] + 10.0f;
         if (top > g_hard_ceiling_c) {
-            snprintf(err_msg, err_cap, "segment %u target above zone max", (unsigned)(i + 1));
+            if (g_validate_err[0]) snprintf(err_msg, err_cap, "%s", g_validate_err);
+            else snprintf(err_msg, err_cap, "segment %u target above zone max", (unsigned)(i + 1));
             return false;
         }
     }
@@ -181,7 +184,7 @@ bool profile_executor_witness_commit_look(uint32_t tc_token, const uint32_t zone
                                           const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES], double learn_target[WITNESS_REC_ZONES],
                                           bool first_update[WITNESS_REC_ZONES])
 {
-    return run_ok() && witness_rec_commit_look(&g_rec, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
+    return run_ok() && !g_fail_commit && witness_rec_commit_look(&g_rec, tc_token, zone_tok, inf, n_z, l_z, learn_target, first_update);
 }
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)
 {
@@ -1096,6 +1099,88 @@ static void test_prepare_forged(void)
     free(w);
 }
 
+static double jdbl(const char *key)
+{
+    const char *p = strstr(s_resp_body, key);
+    return p ? strtod(p + strlen(key), NULL) : -99999.0;
+}
+
+static void test_review_low_items(void)
+{
+    TEST_SECTION("L1 headroom after a refused commit; L2 seq; L3 tc_run; L4 error text; L5 exact learn target");
+    char b[400];
+    // ---- L1: the live edit is in, the record's commit is refused: the minutes are still counted ----
+    reset_world(300);
+    do_setup("0,1,2");
+    unsigned seq = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,0,0;1:3,0,0;2:3,0,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "L1: preview");
+    int nd = (int)jint("\"dwell_new_min\":");
+    TEST_CHECK(nd > DWELL0, "L1: the look lengthens (precondition)");
+    g_fail_commit = true;
+    body_look(b, sizeof(b), "apply", "0:3,0,0;1:3,0,0;2:3,0,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"stale\""), "L1: the refused commit is reported (409 stale)");
+    g_fail_commit = false;
+    witness_rec_snap_t s2;
+    profile_executor_witness_snapshot(&s2);
+    TEST_CHECK(working_dwell() == nd && s2.added_min == nd - DWELL0 && s2.net_min == nd - DWELL0, "L1: the edit is in the working copy AND the minutes are counted (never under-counted)");
+
+    // ---- L2 / L3: the anchoring answer (hot start) ----
+    reset_world(0);
+    witness_rec_reset(&g_rec, true, 7);
+    witness_rec_set_origin_peak(&g_rec, DWELL0, PEAK_C);
+    g_in.dwelling = false;
+    for (int z = 0; z < 3; z++) {
+        g_in.z[z].mean_c = 1000.0f;
+        build_hw(&g_hw[z], 0.0, 0);
+    }
+    do_setup("0,1,2");
+    g_rec.tc_seen = true;
+    g_rec.tc_run.reason[1] = WITNESS_TC_REASON_AHEAD;
+    g_rec.tc_run.ahead_c[1] = 12.0f;
+    seq = cur_seq();
+    body_look(b, sizeof(b), "apply", "1:3,0,0", seq, WITNESS_PLAN_HOLD, DWELL0, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200 && body_has("\"status\":\"anchored\""), "L2: the anchoring apply anchored zone 1");
+    TEST_CHECK(cur_seq() != seq && jint("\"seq\":") == (long)cur_seq(), "L2: the answer carries the seq AFTER the anchoring commit");
+    TEST_CHECK(body_has("\"tc_run\":[{\"zone\":1,\"reason\":\"ahead\""), "L3: the anchoring answer carries the real run summary");
+
+    // ---- L4: the core's text is escaped and cut on a character boundary ----
+    reset_world(600);
+    do_setup("0,1,2");
+    seq = cur_seq();
+    body_look(b, sizeof(b), "preview", "0:3,2,0;1:3,2,0;2:3,2,0", seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "L4: preview");
+    nd = (int)jint("\"dwell_new_min\":");
+    memset(g_validate_err, 'a', sizeof(g_validate_err));
+    g_validate_err[sizeof(g_validate_err) - 1] = '\0';
+    memcpy(g_validate_err, "x\"y\\z", 5);
+    g_validate_err[94] = (char)0xC2; // a two-byte degree sign whose second byte falls beyond the 95 byte copy
+    g_validate_err[95] = (char)0xB0;
+    g_hard_ceiling_c = 1000.0f;
+    body_look(b, sizeof(b), "apply", "0:3,2,0;1:3,2,0;2:3,2,0", seq, WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 409 && body_has("\"error_code\":\"core\""), "L4: the core refuses with long text");
+    TEST_CHECK(body_has("x\\\"y\\\\z"), "L4: the quote and the backslash are escaped");
+    TEST_CHECK(strchr(s_resp_body, (char)0xC2) == NULL, "L4: the cut never leaves half of a multi-byte character");
+    g_validate_err[0] = '\0';
+    g_hard_ceiling_c = 1300.0f;
+
+    // ---- L5: the preview shows the exact learning target of the later look ----
+    reset_world(300);
+    do_setup("1");
+    body_look(b, sizeof(b), "preview", "1:1,0,0", cur_seq(), -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "L5: look 1 preview");
+    nd = (int)jint("\"dwell_new_min\":");
+    body_look(b, sizeof(b), "apply", "1:1,0,0", cur_seq(), WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200, "L5: look 1 applied");
+    body_look(b, sizeof(b), "preview", "1:3,1,0", cur_seq(), -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "L5: look 2 preview");
+    const double pv = jdbl("\"learn_to_c\":");
+    nd = (int)jint("\"dwell_new_min\":");
+    body_look(b, sizeof(b), "apply", "1:3,1,0", cur_seq(), WITNESS_PLAN_HOLD, nd, "0,0,0", (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200, "L5: look 2 applied");
+    TEST_CHECK(fabs(pv - (double)g_store_l[1]) < 0.01 && fabs(pv - 2.25) < 0.01, "L5: the preview's learn_to_c is exactly what the apply stores (2.25)");
+}
+
 static void test_source_pins(void)
 {
     TEST_SECTION("source pins: the route is registered, never calls the gate it need not, keeps the call order");
@@ -1137,6 +1222,7 @@ int main(void)
     test_saved_false_on_apply();
     test_learned_start();
     test_prepare_forged();
+    test_review_low_items();
     test_source_pins();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
