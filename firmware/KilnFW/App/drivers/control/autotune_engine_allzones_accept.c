@@ -1,0 +1,85 @@
+#include "autotune_engine_internal.h"
+#include "adaptive_tune.h"
+#include "persist_scratch.h"
+
+/* E5: the engine side of the all-zones Accept (the atomic write itself is autotune_az_accept.c). Same mode gate as the single-zone Accept (no write
+ * while a profile or autotune runs: 409), re-checked after the snapshot of the results; refuses while an external gain write or an adaptive-tune write
+ * is in flight. No finalize persist exists, so this is the only writer of an all-zones result. On success the engine goes IDLE, so a second Accept
+ * finds nothing and a later single-zone Accept (which needs its own DONE run) writes that zone only. */
+
+static bool az_acc_gate(autotune_az_accept_result_t *out)
+{
+    sys_mode_snapshot_t snap = {0};
+    relay_authority_heat_run_active(&snap.profile_running, &snap.autotune_running);
+    out->mode_reason[0] = '\0';
+    if (!system_mode_gate_check(SYS_ACTION_WRITE_ZONES_CONFIG, &snap, out->mode_reason, sizeof(out->mode_reason))) return true;
+    out->refused_by_mode_gate = true;
+    return false;
+}
+
+static bool az_acc_snapshot(az_accept_plan_t *p)
+{
+    if (s_at.lock == NULL) return false;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    const bool ok = s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask != 0u && !s_at.external_write_reserved;
+    if (ok) {
+        p->tuned_mask = s_at.az_tuned_mask;
+        p->t_test_c = s_at.az_t_test_c;
+        p->t_amb_c = s_at.az_t_amb_c;
+        p->t_cp_c = s_at.az_t_cp_c;
+        memcpy(p->res, s_at.az_res, sizeof(p->res));
+    }
+    xSemaphoreGive(s_at.lock);
+    return ok;
+}
+
+bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
+{
+    autotune_az_accept_result_t local;
+    if (out == NULL) out = &local;
+    memset(out, 0, sizeof(*out));
+    out->status = AZ_ACC_NOT_READY;
+    if (!az_acc_gate(out)) return false;
+    az_accept_plan_t *plan = (az_accept_plan_t *)persist_scratch_alloc(sizeof(*plan));
+    if (plan == NULL) {
+        out->status = AZ_ACC_NOMEM;
+        return false;
+    }
+    bool done = false;
+    if (az_acc_snapshot(plan)) {
+        if (!az_acc_gate(out)) {
+            /* a profile started in the window: refused */
+        } else if (adaptive_tune_any_write_in_flight()) {
+            out->refused_by_mode_gate = true;
+            snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "an adaptive-tune gain write is in progress -- retry in a moment");
+        } else {
+            bool had_model[3] = {false, false, false}; /* before the write: the first model turns adaptive tune on (C6) */
+            for (uint8_t z = 0; z < 3u; z++) {
+                float pk = 0.0f, pt = 0.0f, pd = 0.0f;
+                had_model[z] = zones_config_get_model(z, &pk, &pt, &pd) && pk > 0.0f;
+            }
+            out->status = autotune_az_accept_commit(plan, &out->zones_written);
+            if (out->status == AZ_ACC_BUSY) {
+                out->refused_by_mode_gate = true;
+                snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a profile or autotune run is active -- zone writes refused");
+            } else if (out->status == AZ_ACC_OK) {
+                done = true;
+                for (uint8_t z = 0; z < 3u; z++) {
+                    if ((plan->tuned_mask & (1u << z)) == 0u) continue;
+                    adaptive_tune_clear_ki_baseline(z);
+                    if (!had_model[z] && !adaptive_tune_get_enabled(z) && adaptive_tune_set_enabled(z, true)) {
+                        ESP_LOGW(AT_TAG, "autotune zone %u: first accepted model -- adaptive tune enabled (C6)", z);
+                    }
+                }
+                xSemaphoreTake(s_at.lock, portMAX_DELAY);
+                if (s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL) {
+                    clear_block_if_any();
+                    s_at.state = AUTOTUNE_ENGINE_IDLE;
+                }
+                xSemaphoreGive(s_at.lock);
+            }
+        }
+    }
+    free(plan);
+    return done;
+}

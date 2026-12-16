@@ -83,6 +83,23 @@ bool autotune_engine_run_all(float t, char *err, size_t cap)
     if (!f_all_result) snprintf(err, cap, "%s", f_all_err);
     return f_all_result;
 }
+/* E5: the all-zones accept stand-in: result, status, zones written, mode-gate refusal. */
+static int f_az_acc_calls;
+static bool f_az_acc_result;
+static az_accept_status_t f_az_acc_status = AZ_ACC_OK;
+static bool f_az_acc_gate;
+bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
+{
+    f_az_acc_calls++;
+    memset(out, 0, sizeof(*out));
+    out->status = f_az_acc_status;
+    out->zones_written = f_az_acc_result ? 2 : 0;
+    if (f_az_acc_gate) {
+        out->refused_by_mode_gate = true;
+        snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a profile or autotune run is active -- zone writes refused");
+    }
+    return f_az_acc_result;
+}
 static autotune_engine_status_t f_status;
 void autotune_engine_get_status(autotune_engine_status_t *out) { *out = f_status; }
 bool autotune_engine_get_az_result(uint8_t z, az_result_t *out) { (void)z; if (out) memset(out, 0, sizeof(*out)); return true; }
@@ -358,7 +375,7 @@ static void test_abort_accept(void)
 /* E6: scope=all start, the 409 mode gate (profile or autotune running), and the all-zones Accept stand-in. */
 static void test_all_zones(void)
 {
-    TEST_SECTION("E6 start scope=all: mode gate 409, t_test_c, refusals, accept 501");
+    TEST_SECTION("E6 start scope=all: mode gate 409, t_test_c, refusals; E5 all-zones accept");
     reset();
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && f_all_calls == 1 && f_run_calls == 0,
                "scope=all starts the all-zones run (no zone field needed), the single-zone engine is not touched");
@@ -390,12 +407,24 @@ static void test_all_zones(void)
     TEST_CHECK(strstr(s_reply, "already running") != NULL, "409 says an autotune is running");
     f_autotune_running = false;
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && f_all_calls == 1, "control: starts once nothing runs");
-    /* Accept: E5 is not built, an all-zones result is refused with 501 and the single-zone accept is never reached. */
+    /* Accept (E5): a finished all-zones result goes to the atomic all-zones accept; the single-zone accept is never reached. */
     reset();
+    f_az_acc_calls = 0; f_az_acc_result = true; f_az_acc_status = AZ_ACC_OK; f_az_acc_gate = false;
     f_status.scope = AUTOTUNE_SCOPE_ALL;
     f_status.state = AUTOTUNE_ENGINE_DONE;
-    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 501 && f_accept_calls == 0,
-               "all-zones result: accept -> 501 (E5), single-zone accept not called");
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 200 && f_az_acc_calls == 1 && f_accept_calls == 0 &&
+                   strstr(s_reply, "\"zones_written\":2") != NULL,
+               "all-zones result: accept -> 200 with the zone count, single-zone accept not called");
+    f_az_acc_result = false; f_az_acc_gate = true;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409 && strstr(s_reply, "zone writes refused") != NULL && f_accept_calls == 0,
+               "mode gate / busy refusal -> 409 with the reason, nothing else called");
+    f_az_acc_gate = false; f_az_acc_status = AZ_ACC_NOT_ACCEPTABLE;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "nothing was written") != NULL,
+               "a refused zone in the set -> 400, nothing written");
+    f_az_acc_status = AZ_ACC_SAVE_FAILED;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 500 && strstr(s_reply, "nothing was written") != NULL, "save failure -> 500, nothing written");
+    f_az_acc_status = AZ_ACC_NOT_READY;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "no completed") != NULL, "no result (already accepted) -> 400");
     f_status.state = AUTOTUNE_ENGINE_ALLZONES;
     f_accept_result = false;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && f_accept_calls == 1,

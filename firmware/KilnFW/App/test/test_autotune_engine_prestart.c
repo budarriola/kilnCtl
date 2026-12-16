@@ -79,6 +79,18 @@ static int s_rel_n;
 #include "../drivers/control/autotune_engine_allzones_trace.c"
 #include "../drivers/control/autotune_engine_allzones_guard.c"
 #include "../drivers/control/autotune_engine_allzones_relay.c"
+#include "../drivers/control/autotune_engine_allzones_accept.c"
+/* E5: the atomic commit itself is tested in test_autotune_az_accept.c; here it is a recorder. */
+static int s_e5_commit_calls;
+static az_accept_plan_t s_e5_plan;
+static az_accept_status_t s_e5_commit_status = AZ_ACC_OK;
+az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written)
+{
+    s_e5_commit_calls++;
+    s_e5_plan = *p;
+    if (zones_written) *zones_written = (s_e5_commit_status == AZ_ACC_OK) ? 2u : 0u;
+    return s_e5_commit_status;
+}
 
 // Test-only tick driver, defined HERE rather than in autotune_engine.c so the
 // target build never contains it (2026-09-24 review of the pre-lock read fix):
@@ -8128,6 +8140,7 @@ static void test_e3o_relay_growth_and_budget(void);
 static void test_e3o_review_cases(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
+static void test_e5_accept_wrapper(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8314,6 +8327,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_review_cases();
     test_e3p_refusals_and_bounds();
     test_e3p_result();
+    test_e5_accept_wrapper();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -11082,6 +11096,52 @@ static void test_e3p_result(void)
     free(snap);
     s_o_delay_ticks = 0;
     o_cleanup();
+}
+
+// E5: the engine side of the all-zones Accept: the mode gate, the DONE + scope ALL requirement, the snapshot handed to the commit, and the state after.
+static void e5_make_done(void)
+{
+    k_start();
+    s_at.lock = xSemaphoreCreateMutex();
+    memset(s_at.az_res, 0, sizeof(s_at.az_res));
+    s_at.state = AUTOTUNE_ENGINE_DONE;
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.az_tuned_mask = 0x05u;
+    s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
+    s_at.az_res[0].kind = AUTOTUNE_AZ_RES_FULL; s_at.az_res[0].kp = 0.02f;
+    s_at.az_res[2].kind = AUTOTUNE_AZ_RES_QUICK; s_at.az_res[2].kp = 0.03f;
+    s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
+    s_stub_profile_running = s_stub_autotune_running = false;
+}
+static void test_e5_accept_wrapper(void)
+{
+    TEST_SECTION("E5: all-zones Accept entry: mode gate, state, snapshot, state after");
+    autotune_az_accept_result_t r;
+    e5_make_done();
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1, "a DONE all-zones result is committed");
+    TEST_CHECK(s_e5_plan.tuned_mask == 0x05u && s_e5_plan.t_test_c == 1000.0f && s_e5_plan.t_amb_c == 20.0f && s_e5_plan.t_cp_c == 600.0f &&
+                   s_e5_plan.res[0].kp == 0.02f && s_e5_plan.res[2].kind == AUTOTUNE_AZ_RES_QUICK, "the commit gets the tuned set, the run temperatures and the per-zone results");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "the engine is IDLE after the write");
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_READY && s_e5_commit_calls == 1, "a second Accept finds nothing and writes nothing");
+    e5_make_done();
+    s_stub_profile_running = true;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.refused_by_mode_gate && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE, "a running profile refuses (409 path), nothing committed");
+    e5_make_done();
+    s_stub_autotune_running = true;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.refused_by_mode_gate && s_e5_commit_calls == 0, "a running autotune refuses");
+    e5_make_done();
+    s_at.state = AUTOTUNE_ENGINE_ABORTED;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_READY && s_e5_commit_calls == 0, "an aborted run has nothing to accept");
+    e5_make_done();
+    s_at.scope = AUTOTUNE_SCOPE_ZONE;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && s_e5_commit_calls == 0, "a single-zone result is not accepted here");
+    e5_make_done();
+    s_e5_commit_status = AZ_ACC_SAVE_FAILED;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_SAVE_FAILED && s_at.state == AUTOTUNE_ENGINE_DONE, "a failed commit leaves the result DONE for a retry");
+    e5_make_done();
+    s_e5_commit_status = AZ_ACC_BUSY;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.refused_by_mode_gate && s_at.state == AUTOTUNE_ENGINE_DONE, "a busy commit is the 409 path, result kept");
+    s_stub_profile_running = s_stub_autotune_running = false;
 }
 
 int main(void)

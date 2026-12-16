@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine,acc:azAcceptedText};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -23,7 +23,11 @@ assert(az.line(p).indexOf('DWELL') >= 0 && az.line(p).indexOf('212') >= 0 && az.
 assert(az.body('212', 'f') === 'scope=all&t_test_c=100' && az.body('', 'f') === 'scope=all' && az.body('100', 'c') === 'scope=all&t_test_c=100', 'start body sends C, blank = default');
 assert(az.body('abc', 'c') === null, 'non-numeric T_test refused');
 assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_active"}', 'Start')), '409 run_active message');
-assert(/not available yet/.test(az.err(501, 'not available yet (E5)', 'Accept')), '501 accept message');
+assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available yet/.test(Z), 'E5: the "not available yet" 501 message is gone');
+assert(/Cannot accept: a profile or autotune run is active.*Nothing was written/.test(az.err(409, 'a profile or autotune run is active -- zone writes refused', 'Accept')), 'E5: mode gate 409 on Accept shows the server text and says nothing was written');
+assert(/Accept failed: a zone has no acceptable result/.test(az.err(400, '{"ok":false,"error":"a zone has no acceptable result (refused or gains withheld); nothing was written"}', 'Accept')), 'E5: 400 refusal shows the server error');
+assert(/2 zones were saved together/.test(az.acc('{"ok":true,"zones_written":2}')) && /1 zone were saved/.test(az.acc('{"ok":true,"zones_written":1}')) && /all tuned zones/.test(az.acc('')), 'E5: success text names the zone count, coupling cleared');
+assert(/azAcceptedText\(t\)/.test(Z) && /function azReset\(\) \{\s*var wasAcc = azAccepted;/.test(Z), 'E5: the accepted message survives the idle redraw');
 assert(/Start failed: bad/.test(az.err(400, '{"error":"bad"}', 'Start')), 'other errors show server text');
 assert(az.flagLine(p) === '' && az.flagged(p).length === 0, 'clean result not flagged');
 

@@ -778,6 +778,7 @@ typedef struct {
     bool     az_abort_req;
     bool     az_abort_op;     /* the pending abort request is an operator Stop (not a fault, watchdog or guard abort): a valid dwell then still gives the Quick result */
     uint32_t az_flags;
+    float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
     uint32_t az_dwell_s;

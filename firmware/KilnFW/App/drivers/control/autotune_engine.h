@@ -735,6 +735,26 @@ typedef struct {
 /* False for a zone outside 0..2. */
 bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);
 
+/* E5: atomic Accept of an all-zones result. The commit (autotune_az_accept.c) writes every tuned zone and clears its coupling row and diagonal,
+ * all through the _no_save setters and ONE save, restoring the zones config from a snapshot on any failure (all zones or nothing). Only kinds FULL and
+ * QUICK/SKIPPED with gains are acceptable; any other tuned zone refuses the whole set. t_test_c / t_amb_c / t_cp_c: fit context and loss range. */
+typedef struct {
+    uint8_t  tuned_mask;
+    float    t_test_c, t_amb_c, t_cp_c;
+    az_result_t res[3];
+} az_accept_plan_t;
+typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY, AZ_ACC_REJECTED, AZ_ACC_SAVE_FAILED, AZ_ACC_NOMEM, AZ_ACC_NOT_READY } az_accept_status_t;
+bool autotune_az_result_acceptable(const az_result_t *r);
+az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written);
+typedef struct {
+    az_accept_status_t status;
+    uint8_t zones_written;
+    bool refused_by_mode_gate;
+    char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
+} autotune_az_accept_result_t;
+/* Mode gate, then the engine must be DONE with scope ALL; afterwards the engine is IDLE (a second Accept finds nothing). */
+bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out);
+
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */
 bool autotune_engine_allzones_active(void);

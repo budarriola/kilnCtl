@@ -359,6 +359,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
     s_at.az_cp_s = 0u;
     s_at.az_t_test_c = NAN;
+    s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
     for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
     s_at.az_dwell_s = 0u;
     for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
@@ -501,6 +502,8 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     }
     s_at.tau_climb_s = w->tau_climb_s;
     if (w->ph >= AZ_P_SETTLE || (w->flags & AUTOTUNE_AZ_FLAG_REACH_STOP)) s_at.az_t_test_c = w->t_test_c;
+    s_at.az_t_amb_c = w->t_amb_c;
+    s_at.az_t_cp_c = w->cp_done ? w->t_cp_c : NAN;
     if (w->dwell_valid) {
         for (uint8_t k = 0; k < w->nz; k++) {
             s_at.az_k_i[w->zi[k]] = (float)w->dw_k[k]; /* zone-indexed like az_u_cp */

@@ -695,6 +695,34 @@ esp_err_t autotune_abort_post_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok");
 }
 
+/* E5: POST /api/autotune/accept for an all-zones result. noinline: the result struct lives in this frame only. The mode gate and busy refusals
+ * answer 409 like every zone write; a set that is not fully acceptable (a REFUSED zone, withheld gains) is 400 and nothing is written. */
+static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_t *req)
+{
+    autotune_az_accept_result_t r;
+    if (autotune_engine_accept_allzones(&r)) {
+        char ok[64];
+        snprintf(ok, sizeof(ok), "{\"ok\":true,\"zones_written\":%u}", (unsigned)r.zones_written);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, ok);
+    }
+    if (r.refused_by_mode_gate) return system_mode_gate_http_send_refusal(req, r.mode_reason);
+    const char *msg = "no completed all-zones result to accept";
+    const char *status = "400 Bad Request";
+    switch (r.status) {
+    case AZ_ACC_NOT_ACCEPTABLE: msg = "a zone has no acceptable result (refused or gains withheld); nothing was written"; break;
+    case AZ_ACC_NOMEM: msg = "out of memory; nothing was written"; status = "500 Internal Server Error"; break;
+    case AZ_ACC_SAVE_FAILED: msg = "saving the configuration failed; nothing was written"; status = "500 Internal Server Error"; break;
+    case AZ_ACC_REJECTED: msg = "the zones store rejected a value; nothing was written"; status = "500 Internal Server Error"; break;
+    default: break;
+    }
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    char err[160];
+    snprintf(err, sizeof(err), "{\"ok\":false,\"error\":\"%s\"}", msg);
+    return httpd_resp_sendstr(req, err);
+}
+
 esp_err_t autotune_accept_post_handler(httpd_req_t *req)
 {
     /* ack_unsettled is optional and defaults false -- an omitted body, or an
@@ -756,15 +784,12 @@ esp_err_t autotune_accept_post_handler(httpd_req_t *req)
     }
 
     {
-        /* E6: an all-zones result is accepted atomically by E5, which is not built yet. Until then it must never fall into the
-         * single-zone accept (which would write one zone's gains from a run that has no single-zone model). */
+        /* E5: an all-zones result is accepted atomically for the whole tuned set; it never falls into the single-zone accept. */
         unsigned acc_period = 0;
         uint8_t acc_mask = 0;
         bool acc_running = false;
         if (autotune_az_scope(&acc_period, &acc_mask, &acc_running) && !acc_running) {
-            httpd_resp_set_status(req, "501 Not Implemented");
-            httpd_resp_set_type(req, "application/json");
-            return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"accepting an all-zones result is not available yet (E5)\"}");
+            return autotune_az_accept_respond(req);
         }
     }
     autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = adopt_ceiling,

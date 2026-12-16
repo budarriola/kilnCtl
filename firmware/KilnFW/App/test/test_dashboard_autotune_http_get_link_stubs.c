@@ -11,6 +11,7 @@ STUB(relay_authority_heat_run_active)
 STUB(autotune_engine_run_relay)
 STUB(autotune_engine_abort)
 STUB(autotune_engine_accept)
+STUB(autotune_engine_accept_allzones)
 STUB(danger_mode_blocks_start)
 STUB(system_mode_gate_http_send_refusal)
 const char *DASH_TAG = "dash";

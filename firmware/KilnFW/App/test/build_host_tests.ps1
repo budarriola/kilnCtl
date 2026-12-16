@@ -3349,6 +3349,15 @@ try {
 
     Invoke-HostTestExe -Name "dashboard_autotune_http_handlers" -ExePath $exeDa -BuildCmd $cmdDa
 
+    # ---- test_autotune_az_accept.c: E5 atomic all-zones Accept (plan 7.5 cases 18-19); own fake zones store ----
+    $exeAz = Join-Path $outDir "kilnctl_host_tests_autotune_az_accept.exe"
+    $azObjDir = Join-Path $outDir "azacc"
+    New-Item -ItemType Directory -Force -Path $azObjDir | Out-Null
+    $cmdAz = "cl @`"$hostTestsRsp`" /std:c11 " +
+            "/Fo:`"$azObjDir\`" /Fe:`"$exeAz`" `"$(Join-Path $testDir 'test_autotune_az_accept.c')`""
+
+    Invoke-HostTestExe -Name "autotune_az_accept" -ExePath $exeAz -BuildCmd $cmdAz
+
     # ---- test_dashboard_autotune_http_get_handlers.c (c78b): GET /api/autotune{,/matrix,/trace.csv} ----
     $exeDg = Join-Path $outDir "kilnctl_host_tests_dashboard_autotune_http_get_handlers.exe"
     $dgObjDir = Join-Path $outDir "dg"
@@ -4259,7 +4268,8 @@ try {
     # 116 -> 117: sim_at_m1 (AUTOTUNE_ALL_ZONES E3k)
     # 117 -> 118: test_profiles_live_witness_http.c (WP9 witness route)
     # 118 -> 119: sim_autotune_e3q.c (E3q acceptance sweep)
-    $totalExpected = 119 - $script:tierSkipped.Count
+    # 119 -> 120: autotune_az_accept (AUTOTUNE_ALL_ZONES E5)
+    $totalExpected = 120 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
