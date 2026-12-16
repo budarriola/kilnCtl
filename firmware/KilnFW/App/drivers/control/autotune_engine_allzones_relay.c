@@ -1,5 +1,6 @@
 #include "autotune_engine_internal.h"
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() */
+#include "pid_range_model.h" /* the shared range formula (E3u) */
 #include "danger_mode.h"          /* danger_mode_blocks_start() */
 
 /* All-zones (M1) hand-over and relay drive, E3o (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E3 split", plan section 2.1 step 4).
@@ -1026,6 +1027,9 @@ void az_relay_tick(az_ws_t *w)
 #ifndef AZ_RES_L_OVERRIDE_S
 #define AZ_RES_L_OVERRIDE_S(w, k) (0.0)
 #endif
+#ifndef AZ_RES_TANGENT_OVERRIDE_S
+#define AZ_RES_TANGENT_OVERRIDE_S(w, k) (0.0) /* host-test hook: a cold-start tangent L for slot k (the snapshot tests have no candle-ramp data); production never defines it */
+#endif
 #ifndef AZ_RES_TAU_SCALE
 #define AZ_RES_TAU_SCALE(w, k) (1.0) /* host-test hook: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #endif
@@ -1033,10 +1037,13 @@ void az_relay_tick(az_ws_t *w)
 #define AZ_RES_SIMC_L_FLOOR_S 90.0  /* no-relay SIMC: the L the rule uses is at least this (every sim plant's true L is 110-190 s; a shorter L over-fires) */
 #define AZ_RES_L_FLOOR_S 30.0       /* the SIMC rule's floor on L (the S4 harness) */
 #define AZ_RES_KP_SPAN_MAX 40.0     /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 2.5 % of the span. The S4 sweep's oracle gains span 7-25 (kp x span); 40 leaves margin above the largest and refuses a gain that is not even the right order */
-#define AZ_RES_SIMC_TAU_FRAC 0.053   /* no-relay SIMC: the closed-loop time constant is at least this fraction of tau (0.053 is the smallest that holds Kp <= 1.10 at a 3x tau over-estimate, size_20min_1z) */
-#define AZ_RES_SIMC_TI_L 13.0       /* no-relay SIMC: Ti = this x L (L floored at 90 s); no tau term, so the integral stays usable on a slow kiln */
+#define AZ_RES_SIMC_TAU_FRAC 0.034   /* no-relay SIMC: the closed-loop time constant is at least this fraction of tau (E3u: 0.034, was 0.053: with the shorter L' the old floor left Kp at 0.5x the oracle on the 3-zone kilns; 0.032 is the smallest that holds Kp <= 1.5 of the oracle at a 3x tau over-estimate, size_20min_1z; 0.01 refuses firings on the kp x span bound) */
+#define AZ_RES_SIMC_TI_L 8.0        /* no-relay SIMC: Ti = max(this x L', AZ_RES_SIMC_TI_TAU x tau) (E3u; was 13 L) */
 #define AZ_RES_TI_MAX_S (16.0 * 3600.0)
 #define AZ_RES_RANGE_FLOOR_C 25.0
+#define AZ_RES_TANGENT_SCALE 0.25   /* E3u: L' = this x the cold tangent L. SIM-DERIVED: the tangent runs 3.4-3.8x the true L on every sim plant (E3t); the real kiln's tangent bias is unknown */
+#define AZ_RES_SIMC_TI_TAU 0.3      /* E3u: no-relay Ti = max(8 L', this x tau): 0.3-0.4 measured, a larger value makes Ti 7x the oracle on the 3-zone kilns (size_6h_3z guard 1) */
+#define AZ_RES_LOOP_MIN 2.6         /* E3u: a no-relay result whose loop gain Kp x K = tau / (tc + L') is under this is REFUSED (REF_LOOP_WEAK). Sim sweep (8 seeds x 25 presets): every result under 2.5 tripped guard 4 in the first ramp (small_tau15, small_tau15_b20, one small_tau30_pwr1p5), the healthy ones start at 2.73; big kilns sit near 24 */
 #define AZ_RES_TANGENT_WIN 6
 
 uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop)
@@ -1071,7 +1078,7 @@ static AZ_NOINLINE void az_res_clear(az_result_t *r, uint8_t zone)
     r->kind = AUTOTUNE_AZ_RES_NONE;
     r->zone = zone;
     r->k = r->kprime = r->tau_s = r->l_s = r->alpha = r->beta = r->w = NAN;
-    r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = r->l_use_s = NAN;
+    r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = r->l_use_s = r->tan_l_s = r->tan_ratio = r->shadow_kp = r->shadow_ti_s = NAN;
 }
 
 /* The zone's heater window in seconds (the FF dead time is L + one window, the range allowance L + half of it). */
@@ -1169,6 +1176,7 @@ static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
 /* The cold-start tangent L of slot k (the first readings); 0 = none. */
 static AZ_NOINLINE double az_res_tangent_l(az_ws_t *w, uint8_t k)
 {
+    if (AZ_RES_TANGENT_OVERRIDE_S(w, k) > 0.0) return AZ_RES_TANGENT_OVERRIDE_S(w, k);
     if (w->tan_n < 2u * AZ_RES_TANGENT_WIN) return 0.0;
     const int n = (int)w->tan_n;
     for (int i = 0; i < n; i++) w->dwd[i] = (double)w->tan_t[k][i];
@@ -1206,9 +1214,8 @@ static AZ_NOINLINE void az_res_model(az_ws_t *w, uint8_t k, double l_s)
         double u = w->dz_uinf[k];
         if (!(u < 1.0)) u = 1.0;
         const double win = az_res_window_s(w, k);
-        const double rng = 2.0 * kp_ * (1.0 - u) * (l_s + 0.5 * win);
-        r->pid_range_c = (float)(rng > AZ_RES_RANGE_FLOOR_C ? rng : AZ_RES_RANGE_FLOOR_C);
         r->ff_l_s = (float)(l_s + win);
+        r->pid_range_c = pid_range_from_model(r->k, r->tau_s, r->ff_l_s, (float)win, (float)u);
     } else {
         r->flags |= AUTOTUNE_AZ_RF_NO_KPRIME;
         r->pid_range_c = (float)AZ_RES_RANGE_FLOOR_C;
@@ -1225,6 +1232,19 @@ static AZ_NOINLINE void az_res_bound(az_ws_t *w, uint8_t k)
     r->flags |= AUTOTUNE_AZ_RF_BOUNDS;
     r->kind = AUTOTUNE_AZ_RES_REFUSED;
     r->kp = r->ti_s = NAN;
+}
+
+/* The no-relay SIMC arithmetic on a scaled dead time l (floored at 90 s here): kp = tau / (K (tc + L')), Ti = max(8 L', 0.3 tau). Shared by the no-relay
+ * result and the FULL result's shadow set (E3u first-kiln diagnostic). */
+static AZ_NOINLINE void az_res_simc_calc(double tau, double k_dc, double l, double *kp, double *ti, double *l_out)
+{
+    if (l < AZ_RES_SIMC_L_FLOOR_S) l = AZ_RES_SIMC_L_FLOOR_S;
+    const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
+    *kp = tau / (k_dc * (tc + l));
+    double t = AZ_RES_SIMC_TI_L * l;
+    if (t < AZ_RES_SIMC_TI_TAU * tau) t = AZ_RES_SIMC_TI_TAU * tau;
+    *ti = t;
+    *l_out = l;
 }
 
 /* SIMC PI on the secant K (the S4 harness rule: kp = tau / (2 K L), Ti = min(tau, 8 L), L floored at 30 s) for slot k. */
@@ -1254,14 +1274,53 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
     }
     /* SIMC PI: kp = tau / (K (tc + L)). The cold tangent L is only an upper bound on the true L (it runs ~5x long on the sim plants), and a rule that
      * trusts a short L over-fires (tc = L gave 2.2-3.8x the oracle Kp at the true L). So tc is the larger of L and a fraction of tau: at a long L the rule
-     * is the classic tc = L (unchanged), at a short L it stays safe. Ti = 13 L; L is floored at 90 s (a shorter L over-fires). */
-    if (l < AZ_RES_SIMC_L_FLOOR_S) l = AZ_RES_SIMC_L_FLOOR_S;
-    r->l_use_s = (float)l;
+     * is the classic tc = L (unchanged), at a short L it stays safe. E3u: the tangent L is scaled by 0.25 (AZ_RES_TANGENT_SCALE) before use, L' is floored at 90 s,
+     * Ti = max(8 L', 0.3 tau). */
+    if ((r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && !(AZ_RES_L_OVERRIDE_S(w, k) > 0.0)) r->tan_l_s = (float)l, l *= AZ_RES_TANGENT_SCALE; /* E3u: after the NO_L test above, which reads the raw tangent */
     const double tau = (double)r->tau_s * AZ_RES_TAU_SCALE(w, k);
-    const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
-    r->kp = (float)(tau / (w->dw_k[k] * (tc + l)));
-    r->ti_s = (float)(AZ_RES_SIMC_TI_L * l);
+    double kp_n, ti_n, l_n;
+    az_res_simc_calc(tau, w->dw_k[k], l, &kp_n, &ti_n, &l_n);
+    r->l_use_s = (float)l_n;
+    r->kp = (float)kp_n;
+    r->ti_s = (float)ti_n;
+    if (!((double)r->kp * w->dw_k[k] >= AZ_RES_LOOP_MIN)) { /* the start-up crawl: the PI cannot render the 1/6 duty quantum before the ramp lock trips guard 4 */
+        r->flags |= AUTOTUNE_AZ_RF_REF_LOOP_WEAK;
+        r->kind = AUTOTUNE_AZ_RES_REFUSED;
+        r->kp = r->ti_s = NAN;
+        return;
+    }
     az_res_bound(w, k);
+}
+
+/* The FULL Kp from its candidates: Tyreus-Luyben on the matched ultimate point (always), SIMC on the matched FOPDT and the relay point (each used only when
+ * > 0 and finite). One candidate: it; two: the lower; three: the middle. Capped at the relay point when there is one (gain margin 2.2 on the measured loop).
+ * Also returns the smallest and largest candidate (the LOW_CONFIDENCE test). */
+static AZ_NOINLINE double az_res_kp_pick(double kp_tl, double kp_s, double kp_d, double *cmin, double *cmax)
+{
+    double cand[3] = { kp_tl, 0.0, 0.0 };
+    double kp_cap = 1e30;
+    unsigned nc = 1;
+    *cmin = *cmax = kp_tl;
+    if (isfinite(kp_s) && kp_s > 0.0) {
+        cand[nc++] = kp_s;
+        if (kp_s < *cmin) *cmin = kp_s;
+        if (kp_s > *cmax) *cmax = kp_s;
+    }
+    if (isfinite(kp_d) && kp_d > 0.0) {
+        cand[nc++] = kp_d;
+        kp_cap = kp_d;
+        if (kp_d < *cmin) *cmin = kp_d;
+        if (kp_d > *cmax) *cmax = kp_d;
+    }
+    for (unsigned i = 1; i < nc; i++) {  /* sort the (at most three) candidates */
+        const double v = cand[i];
+        unsigned j = i;
+        while (j > 0 && cand[j - 1] > v) { cand[j] = cand[j - 1]; j--; }
+        cand[j] = v;
+    }
+    double kp_g = cand[nc / 2 - (nc == 2 ? 1u : 0u)];  /* 1: the TL; 2: the lower; 3: the middle */
+    if (kp_g > kp_cap) kp_g = kp_cap;
+    return kp_g;
 }
 
 /* The relay result: TL gains per zone from the matched common ultimate point, L per zone from its own phase point. */
@@ -1295,33 +1354,39 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
         az_res_model(w, k, l);
         r->ku = (float)w->rs_ku;
         r->tu_s = (float)w->rs_tu;
-        double kp_g = w->dw_w[k] * w->rs_ku / 2.2, ti_g = 2.2 * w->rs_tu;
-        /* The Tyreus-Luyben set extrapolates the FOPDT matched at the relay frequency to the ultimate point, which runs aggressive when the relay sits well
-         * below it (3-zone presets: Ku +36 %, Tu -18 %). Two other sets are computed and the LEAST aggressive of the three is kept (the lowest kp, the longest
-         * Ti): SIMC on the same matched FOPDT (K, tau, L; L floored at 30 s; the common-mode loop scaled by w_i like TL), and the relay point itself, the
-         * classic describing-function set of the loop that was measured (Ku = 1 / |G_c| with the boxcar correction, Tu = the relay period). */
-        double kp_cmin = kp_g, kp_cmax = kp_g;
+        {   /* E3u first-kiln diagnostic: the raw cold tangent, its ratio to the relay-matched L, and the no-relay SIMC set the same run would have given (shadow only, never used) */
+            const double tg = az_res_tangent_l(w, k);
+            if (tg > 0.0) {
+                r->tan_l_s = (float)tg;
+                if (l > 0.0) r->tan_ratio = (float)(tg / l);
+                if (tg >= AZ_RES_L_FLOOR_S && r->tau_s > 0.0f) {
+                    double kp_n, ti_n, l_n;
+                    az_res_simc_calc((double)r->tau_s, w->dw_k[k], tg * AZ_RES_TANGENT_SCALE, &kp_n, &ti_n, &l_n);
+                    r->shadow_kp = (float)kp_n;
+                    r->shadow_ti_s = (float)ti_n;
+                }
+            }
+        }
+        const double kp_tl = w->dw_w[k] * w->rs_ku / 2.2;
+        double ti_g = 2.2 * w->rs_tu;
+        /* Ti floor: the measured relay period itself. A load-capped relay (300 s windows, cap 2) fits a Tu 0.6x off, whose 2.2 Tu is 0.39x the oracle's Ti. */
+        if (w->rs_rf.tu_s > ti_g && isfinite(w->rs_rf.tu_s)) ti_g = w->rs_rf.tu_s;
+        /* E3u: the Tyreus-Luyben set extrapolates the FOPDT matched at the relay frequency to the ultimate point, which runs aggressive when the relay sits
+         * well below it (3-zone presets: Ku +36 %, Tu -18 %). Two other Kp candidates are computed, SIMC on the same matched FOPDT (K, tau, L; L floored at
+         * 30 s; scaled by w_i like TL) and the relay point itself (Ku = 1 / |G_c| with the boxcar correction). Kp is the MIDDLE of the available candidates
+         * (the lower of two) and at most the relay point's, Ti is the Tyreus-Luyben 2.2 Tu of the matched point (floored at the measured relay period). E3t measured the old rule (lowest Kp, longest Ti) at Kp 0.56-0.6 and
+         * Ti 1.3-1.4x the oracle: guard 4 trips on the small kilns, guard 1 slow approaches; the middle Kp with the TL Ti was the closest of three
+         * constructions to the scalar Kp x1.5 / Ti x0.5 result (docs/AUTOTUNE_ALL_ZONES_PLAN.md, E3u as built). */
+        double kp_s = 0.0, kp_d = 0.0, kp_cmin, kp_cmax;
         if (w->rs_fc.ok && w->rs_fc.k > 0.0 && w->rs_fc.tau_s > 0.0) {
             const double le = w->rs_fc.l_s < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : w->rs_fc.l_s;
-            const double kp_s = w->dw_w[k] * w->rs_fc.tau_s / (2.0 * w->rs_fc.k * le);
-            if (isfinite(kp_s) && kp_s > 0.0) {
-                if (kp_s < kp_cmin) kp_cmin = kp_s;
-                if (kp_s > kp_cmax) kp_cmax = kp_s;
-            }
-            if (isfinite(kp_s) && kp_s > 0.0 && kp_s < kp_g) kp_g = kp_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
-            /* (its Ti, min(tau, 8 L), is never the longest: a FOPDT's ultimate period is at least 4 L, so the relay point's 2.2 Tu is always longer) */
+            kp_s = w->dw_w[k] * w->rs_fc.tau_s / (2.0 * w->rs_fc.k * le);
         }
-        if (w->rs_rf.gain_c > 0.0 && w->rs_rf.tu_s > 0.0) {
-            const double kp_d = w->dw_w[k] / w->rs_rf.gain_c / 2.2, ti_d = 2.2 * w->rs_rf.tu_s;
-            if (isfinite(kp_d) && kp_d > 0.0) {
-                if (kp_d < kp_cmin) kp_cmin = kp_d;
-                if (kp_d > kp_cmax) kp_cmax = kp_d;
-            }
-            if (isfinite(kp_d) && kp_d > 0.0 && kp_d < kp_g) kp_g = kp_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
-            if (isfinite(ti_d) && ti_d > ti_g) ti_g = ti_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
-        }
-        /* LOW_CONFIDENCE: accepted (the gains are already the least aggressive of the candidates), but the candidate sets disagree by more than 2x, or the
-         * zones' heater weights differ by more than 1.3x (the relay on the MEAN of unequal zones measures a mode away from each zone's own). */
+        if (w->rs_rf.gain_c > 0.0 && w->rs_rf.tu_s > 0.0) kp_d = w->dw_w[k] / w->rs_rf.gain_c / 2.2;
+        double kp_g = az_res_kp_pick(kp_tl, kp_s, kp_d, &kp_cmin, &kp_cmax);
+        if (kp_g < kp_tl) r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+        /* LOW_CONFIDENCE: accepted, but the candidate sets disagree by more than 2x, or the zones' heater weights differ by more than 1.3x (the relay on the
+         * MEAN of unequal zones measures a mode away from each zone's own). */
         if (kp_cmin > 0.0 && kp_cmax > 2.0 * kp_cmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
         if (wmax > 1.3 * wmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
         if (w->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF; /* E3s: a relay measured on a dwell that did not soak: accepted, shown as a note */

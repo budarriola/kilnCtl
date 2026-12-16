@@ -29,6 +29,7 @@
 #include "../drivers/control/heater_output.h"
 #include "../drivers/control/pid.h"
 #include "at_bp_parity.h"
+#include "../drivers/control/pid_range_model.h"
 #include "../drivers/control/profile_executor_internal.h" /* s_exec (the real one sim_firing_eval.c defines) */
 #include "sim_kiln_presets.h"
 #include "sim_measured_zone_constants.h"
@@ -1587,6 +1588,43 @@ static void test_e3i_parity_reference(void)
     TEST_CHECK(kp[ATP_NS - 1] < kp[0] * 0.9f, "parity: the session actually adapted Kp (a vacuous sequence would pass trivially)");
 }
 
+// E3u: the production executor derives a zone's PID range from its persisted model (pid_range_model.h, the formula the autotune result uses) at the
+// commanded setpoint; an invalid or missing model keeps the 25 C of before.
+static void test_e3u_derived_pid_range(void)
+{
+    TEST_SECTION("E3u: the executor derives pid_range_c from the persisted model (valid), keeps 25 C (invalid or missing model, pinned, autotune run)");
+    memset(&s_exec, 0, sizeof(s_exec));
+    s_exec.ambient_c = 20.0f;
+    zone_runtime_t *z = &s_exec.zones[0];
+    z->active = true;
+    z->pid_cfg.pid_range_c = PID_FUNCTIONAL_RANGE_C;
+    z->heater_cfg.window_ms = 60000;
+    z->ff_enabled = true, z->ff_k_dc = 800.0f, z->ff_tau_s = 1200.0f, z->ff_dead_time_s = 200.0f;
+    const float u = (600.0f - 20.0f) / 800.0f;
+    const float want = 2.0f * (800.0f / 1200.0f) * (1.0f - u) * (200.0f - 30.0f);
+    zone_refresh_ff_model_at(0, 600.0f);
+    TEST_CHECK(want > 25.0f && fabsf(z->pid_cfg.pid_range_c - want) < 1e-3f * want, "a valid persisted model: the derived range (2 k' (1-u) (L - window/2)), above the 25 C floor");
+    TEST_CHECK(fabsf(pid_range_from_model(800.0f, 1200.0f, 200.0f, 60.0f, u) - want) < 1e-3f * want, "the shared helper is the same number");
+    zone_refresh_ff_model_at(0, 300.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c > want, "a lower setpoint: lower hold duty, wider range (recomputed on the setpoint change)");
+    z->ff_enabled = false;
+    zone_refresh_ff_model_at(0, 300.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c == PID_FUNCTIONAL_RANGE_C, "the model went missing: back to 25 C");
+    z->ff_enabled = true, z->ff_tau_s = 0.0f;
+    zone_refresh_ff_model_at(0, 600.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c == PID_FUNCTIONAL_RANGE_C, "an invalid model (tau 0): 25 C");
+    z->ff_tau_s = 1200.0f, z->ff_dead_time_s = NAN;
+    zone_refresh_ff_model_at(0, 600.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c == PID_FUNCTIONAL_RANGE_C, "an invalid model (L NaN): 25 C");
+    z->ff_dead_time_s = 200.0f, z->range_pinned = true, z->pid_cfg.pid_range_c = 77.0f;
+    zone_refresh_ff_model_at(0, 600.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c == 77.0f, "a pinned zone (host sims) keeps its fixed range");
+    z->range_pinned = false, s_exec.at_run = true;
+    zone_refresh_ff_model_at(0, 600.0f);
+    TEST_CHECK(z->pid_cfg.pid_range_c == 77.0f, "an autotune run keeps its own range");
+    s_exec.at_run = false;
+}
+
 int main(void)
 {
     SIM_PLANT_ASSERT_ABI_FRESH();
@@ -1608,6 +1646,7 @@ int main(void)
     test_c3_load_model_change_is_about_stored_parameters();
     test_c3_refresh_precedes_taper_and_zone_pass();
     test_stepwise_api();
+    test_e3u_derived_pid_range();
     if (getenv("KILN_SIM_BOOT_TABLE")) test_boot_table();
     printf("sim_firing_eval: %d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

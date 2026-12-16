@@ -19,7 +19,7 @@ bool autotune_az_result_acceptable(const az_result_t *r)
 {
     if (r == NULL) return false;
     if (r->kind != AUTOTUNE_AZ_RES_FULL && r->kind != AUTOTUNE_AZ_RES_QUICK && r->kind != AUTOTUNE_AZ_RES_SKIPPED) return false;
-    if (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_L)) return false;
+    if (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_L | AUTOTUNE_AZ_RF_REF_LOOP_WEAK)) return false;
     return isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f && isfinite(r->k) && r->k > 0.0f && isfinite(r->tau_s) &&
            r->tau_s > 0.0f && isfinite(r->l_s) && r->l_s > 0.0f;
 }
@@ -30,11 +30,12 @@ bool zones_config_persisted_equals_ram(void);
 
 /* Pass-1 bound check of one tuned zone against every bound the store's setters enforce (a value the store would refuse must refuse the set up front,
  * with a message naming the zone and the value, not as an anonymous store rejection after zone 1 was written). */
-/* The dead time stored with the model: the L the gains were built with (l_use_s, set for no-relay results), else the measured L. It must follow
- * whatever L the gain rule uses (E3u changes the no-relay L), so the stored model and the gains stay one pair. */
+/* The dead time stored with the model: the FF dead time the engine's FF and range formulas consume (the measured L plus one heater window, ff_l_s), else
+ * the measured L. The gain-design L of a no-relay result (l_use_s) lives only implicitly in the stored kp/ki. The executor derives its PID range from
+ * this value with the engine's own formula (pid_range_model.h). */
 static float az_accept_stored_l(const az_result_t *r)
 {
-    return (isfinite(r->l_use_s) && r->l_use_s > 0.0f) ? r->l_use_s : r->l_s;
+    return (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
 }
 
 static bool az_accept_bounds(const az_result_t *r, const char **what, float *val)

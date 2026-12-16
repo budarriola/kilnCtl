@@ -49,6 +49,8 @@ typedef struct {
     /* Feedforward model (zone_load_model() result). ff_enabled false = a zone that was never tuned. */
     bool  ff_enabled;
     float ff_k_dc, ff_tau_s, ff_dead_time_s;
+    /* E3u: true = the production executor derives pid_range_c from the model (pid_range_model.h) as it does for a persisted zone; false = pid.pid_range_c is fixed (the default, and every reference). */
+    bool  derive_range;
     /* zones_config coupling row: measured degC at this zone per unit duty of zone j (0 = unmeasured). */
     float coupling_row[SFE_MAX_ZONES];
     /* coupling_diag_k_dc: the coupling run's own diagonal; false = never persisted (the provenance gate

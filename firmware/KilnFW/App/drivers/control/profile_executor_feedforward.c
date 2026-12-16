@@ -7,6 +7,7 @@
  * factored out for host-testability before this split. */
 
 #include "profile_executor_internal.h"
+#include "pid_range_model.h"
 
 #include <math.h>
 #include <string.h>
@@ -127,6 +128,24 @@ bool zone_load_model(uint8_t zi)
     return (z->ff_enabled != was_enabled) || params_changed;
 }
 
+/* E3u: a zone with a persisted model runs with the model-derived PID range (pid_range_model.h, the formula the autotune result used), not the fixed
+ * 25 C. Recomputed only when the setpoint or K moved; an invalid or missing model, or an autotune run's own override, keeps what is set. */
+static void zone_refresh_pid_range(zone_runtime_t *z, float setpoint_c)
+{
+    if (s_exec.at_run || z->range_pinned) return;
+    const float k_e = z->ff_enabled ? z->ff_k_dc : -1.0f, t_e = z->ff_enabled ? z->ff_tau_s : -1.0f, l_e = z->ff_enabled ? z->ff_dead_time_s : -1.0f;
+    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
+    z->range_sp_c = setpoint_c;
+    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e;
+    if (z->ff_enabled) {
+        const float u = pid_range_hold_duty(z->ff_k_dc, setpoint_c, s_exec.ambient_c);
+        z->pid_cfg.pid_range_c = pid_range_from_model(z->ff_k_dc, z->ff_tau_s, z->ff_dead_time_s, (float)z->heater_cfg.window_ms / 1000.0f, u);
+    } else {
+        z->pid_cfg.pid_range_c = PID_FUNCTIONAL_RANGE_C;
+    }
+    z->range_out_c = z->pid_cfg.pid_range_c;
+}
+
 /* C3: gain and time constant at the commanded setpoint for a zone with a loss model. The model cached by
  * zone_load_model() was read at the temperature the run started from (or a config reload); the hold duty the
  * feedforward needs is the one AT the setpoint, which on a two-term loss model is not the same effective K.
@@ -135,6 +154,7 @@ void zone_refresh_ff_model_at(uint8_t zi, float setpoint_c)
 {
     zone_runtime_t *z = &s_exec.zones[zi];
     if (!z->ff_loss_active) {
+        zone_refresh_pid_range(z, setpoint_c);
         return;
     }
     float k_dc = 0.0f, tau_s = 0.0f, dead_time_s = 0.0f;
@@ -143,6 +163,7 @@ void zone_refresh_ff_model_at(uint8_t zi, float setpoint_c)
         z->ff_k_dc = k_dc;
         z->ff_tau_s = tau_s;
     }
+    zone_refresh_pid_range(z, setpoint_c);
 }
 
 /* Cross-zone coupling/feedforward math (Gaussian elimination, the coupled

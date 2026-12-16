@@ -716,14 +716,15 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_REF_DWELLNONE 0x0400u
 #define AUTOTUNE_AZ_RF_REF_HOLD     0x0800u
 #define AUTOTUNE_AZ_RF_RELAY_LIMIT  0x1000u /* the relay ended on the per-zone limit: QUICK from the dwell result, the relay data discarded */
-#define AUTOTUNE_AZ_RF_REF_UNSOAKED 0x80000u /* E3s: the dwell did not soak (4 h maximum or the 16 h cap) and no relay measured the zone: K_i is an extrapolation, gains refused */
+#define AUTOTUNE_AZ_RF_REF_UNSOAKED 0x0080u /* E3s: the dwell did not soak (4 h maximum or the 16 h cap) and no relay measured the zone: K_i is an extrapolation, gains refused */
 #define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
 #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
 #define AUTOTUNE_AZ_RF_TWO_POINT    0x80000u /* the dwell's two-point loss refit succeeded for this zone: alpha and beta are the exact model of K (else a checkpoint curve or none) */
 #define AUTOTUNE_AZ_RF_RELAY_WINDOW 0x40000u /* SKIPPED because the predicted relay period is under 2.4 heater windows (the zone's windows are too long for a relay test) */
 #define AUTOTUNE_AZ_RF_NO_L         0x10000u /* no-relay result REFUSED: no measured dead time (60 s default) or a tangent L under the 30 s floor; model fields kept, gains withheld */
+#define AUTOTUNE_AZ_RF_REF_LOOP_WEAK 0x100000u /* E3u: no-relay result REFUSED: the loop gain Kp x K of the SIMC gains is under AZ_RES_LOOP_MIN, where the first-ramp start-up crawl trips guard 4 (small kilns); model fields kept, gains withheld */
 #define AUTOTUNE_AZ_RF_LOW_CONF     0x20000u /* FULL: the three gain candidates disagree by more than 2x, or the zones' weights differ by more than 1.3x: accepted, shown as a note */
-#define AUTOTUNE_AZ_RF_CONSERVATIVE    0x8000u /* FULL: the SIMC set or the relay-point (describing function) set was less aggressive than Tyreus-Luyben on the matched ultimate point and replaced it (kp or Ti or both) */
+#define AUTOTUNE_AZ_RF_CONSERVATIVE    0x8000u /* FULL: the final Kp (the middle of the three candidates, capped at the relay point) is below the Tyreus-Luyben Kp of the matched ultimate point */
 typedef struct {
     uint8_t  kind;
     uint8_t  zone;
@@ -735,6 +736,8 @@ typedef struct {
     float pid_range_c;                           /* max(25, 2 k' (1 - u_hold) (L + window / 2)) */
     float ff_k, ff_tau_s, ff_l_s;                /* feed-forward model: secant K, tau = K / k', L + one heater window */
     float l_use_s;                               /* the L the no-relay SIMC rule used (l_s floored at 90 s); NaN for a FULL result */
+    float tan_l_s, tan_ratio;                    /* E3u diagnostic: the raw cold-start tangent L (NaN = none) and, for a FULL result, tangent / relay-matched L */
+    float shadow_kp, shadow_ti_s;                /* E3u diagnostic, FULL only: the no-relay SIMC gains the same run's tangent would have given (never used) */
 } az_result_t;
 /* False for a zone outside 0..2. */
 bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);

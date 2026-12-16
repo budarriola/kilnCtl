@@ -3892,7 +3892,7 @@ function azParseStatus(s) {
   (Array.isArray(s.az_result) ? s.az_result : []).forEach(function (r) {
     if (!r || azNum(r.zone) === null) return;
     res[Number(r.zone)] = { kind: String(r.kind || 'none'), flagNames: Array.isArray(r.flag_names) ? r.flag_names.map(String) : [],
-      k: azNum(r.k), kprime: azNum(r.kprime), tau: azNum(r.tau_s), l: azNum(r.l_s), kp: azNum(r.kp), ti: azNum(r.ti_s), range: azNum(r.pid_range_c) };
+      k: azNum(r.k), kprime: azNum(r.kprime), tau: azNum(r.tau_s), l: azNum(r.l_s), ffL: azNum(r.ff_l_s), tangent: azNum(r.tangent_l_s), tanRatio: azNum(r.tangent_ratio), shadowKp: azNum(r.shadow_kp), shadowTi: azNum(r.shadow_ti_s), kp: azNum(r.kp), ti: azNum(r.ti_s), range: azNum(r.pid_range_c) };
   });
   return {
     results: res,
@@ -3958,6 +3958,18 @@ function azResultsAcceptable(p) {
   });
 }
 function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && azResultsAcceptable(p) && !busy && !accepted; }
+/* Why the relay did not run decides the advice: the zone-level hint for a refused-loop-weak zone, chosen by the run's co-flag. */
+function azLoopWeakHint(p) {
+  var f = (p.flagNames || []).slice();
+  Object.keys(p.results || {}).forEach(function (z) { f = f.concat(p.results[z].flagNames || []); });
+  function has(n) { return f.indexOf(n) >= 0; }
+  if (has('relay_window')) return 'run again with a shorter heater window so the relay can run.';
+  if (has('operator_stop') || has('refused_aborted')) return 'run again and let it finish; it was stopped before the relay test.';
+  if (has('relay_blocked')) return 'run again when the relay hand-over is not blocked (nothing else may hold the heat).';
+  if (has('relay_limit')) return 'run again; a zone ran over the relay limit, so check the zone limits first.';
+  if (has('relay_time')) return 'run again from a cooler kiln, so enough of the 16 hour limit is left for the relay test.';
+  return 'run the relay test (run again).';
+}
 function azResultsHtml(p, esc) {
   if (!p.rows.length) return '';
   var u = azUnitLabel(p.unit);
@@ -3969,19 +3981,21 @@ function azResultsHtml(p, esc) {
   h += '</table>';
   var zs = Object.keys(p.results || {}).filter(function (z) { return p.results[z].kind !== 'none'; });
   if (zs.length) {
-    h += '<table><tr><th>Zone</th><th>Gains</th><th>K (' + u + '/duty)</th><th>K\' (' + u + '/s per duty)</th><th>tau (s)</th><th>L (s)</th><th>Kp (duty per ' + u + ')</th><th>Ti (s)</th><th>PID range (' + u + ')</th><th>Flags</th></tr>';
+    h += '<table><tr><th>Zone</th><th>Gains</th><th>K (' + u + '/duty)</th><th>K\' (' + u + '/s per duty)</th><th>tau (s)</th><th>L stored (s)</th><th>Tangent L (s, raw)</th><th>Kp (duty per ' + u + ')</th><th>Ti (s)</th><th>PID range (' + u + ')</th><th>Flags</th></tr>';
     zs.forEach(function (z) {
       var r = p.results[z];
       function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
       var kind = { full: 'from the relay', skipped: 'SIMC, no relay (flagged)', quick: 'Quick result (flagged)', refused: 'none (refused)' }[r.kind] || r.kind;
-      h += '<tr><td>' + (Number(z) + 1) + '</td><td>' + esc(kind) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(azD2U(r.kprime, p.unit)) + '</td><td>' + f(r.tau) + '</td><td>' + f(r.l) +
+      h += '<tr><td>' + (Number(z) + 1) + '</td><td>' + esc(kind) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(azD2U(r.kprime, p.unit)) + '</td><td>' + f(r.tau) + '</td><td>' + f(r.ffL !== null ? r.ffL : r.l) + '</td><td>' + f(r.tangent) +
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
     });
     h += '</table>';
     var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0; }).map(function (z) { return Number(z) + 1; });
     var nl2 = zs.filter(function (z) { var r = p.results[z]; return (r.kind === 'full' || r.kind === 'skipped' || r.kind === 'quick') && r.flagNames.indexOf('two_point') < 0; }).map(function (z) { return Number(z) + 1; });
     if (nl2.length) h += '<p>Note: no loss model for zone ' + nl2.join(', ') + ' (the dwell could not refit it exactly). Accept saves one K for that zone, used at every temperature, so its hold feedforward is less accurate away from the test temperature.</p>';
-    if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the cautious ones; check how the firing tracks.</p>';
+    var lw = zs.filter(function (z) { return p.results[z].flagNames.indexOf('refused_loop_weak') >= 0; }).map(function (z) { return Number(z) + 1; });
+    if (lw.length) h += '<p>Note: zone ' + lw.join(', ') + ' needs the relay test for usable gains (its no-relay gains were refused as too weak); ' + azLoopWeakHint(p) + ' No zone\'s gains are saved; the current gains stay.</p>';
+    if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the middle estimate, capped at the relay point; check how the firing tracks.</p>';
   }
   return h;
 }

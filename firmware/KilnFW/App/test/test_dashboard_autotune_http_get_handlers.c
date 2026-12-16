@@ -351,6 +351,7 @@ static void test_az_status(void)
         printf("  worst-case status JSON: %d of %d B\n", (int)s_reply_len, (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE);
         TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "\"az_result\":[") != NULL, "still one closed JSON object with the result block");
         TEST_CHECK(strstr(s_reply, "{\"zone\":2,") != NULL && strstr(s_reply, "\"ff_l_s\":-99999.9}]") != NULL, "all three zones are complete: the last field of the last zone is there");
+        TEST_CHECK(strstr(s_reply, "\"tangent_l_s\":") != NULL && strstr(s_reply, "\"tangent_ratio\":") != NULL && strstr(s_reply, "\"shadow_kp\":") != NULL && strstr(s_reply, "\"shadow_ti_s\":") != NULL, "E3u: the first-kiln diagnostic fields (raw tangent L, tangent / relay L, shadow no-relay kp and Ti) are in every result");
     }
 }
 

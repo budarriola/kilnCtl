@@ -62,7 +62,7 @@ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] =
     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
     {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"}, {AUTOTUNE_AZ_RF_REF_UNSOAKED, "refused_not_soaked"},
-    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_RF_TWO_POINT, "two_point"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_REF_LOOP_WEAK, "refused_loop_weak"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"}, {AUTOTUNE_AZ_RF_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_RF_TWO_POINT, "two_point"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
 };
 static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
@@ -98,7 +98,7 @@ static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const fl
 
 static const struct { const char *key; size_t off; const char *fmt; } k_az_res_fields[] = {
     {"k", offsetof(az_result_t, k), "%.3f"},           {"kprime", offsetof(az_result_t, kprime), "%.6f"}, {"tau_s", offsetof(az_result_t, tau_s), "%.0f"},
-    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"l_use_s", offsetof(az_result_t, l_use_s), "%.1f"}, {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
+    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"l_use_s", offsetof(az_result_t, l_use_s), "%.1f"}, {"tangent_l_s", offsetof(az_result_t, tan_l_s), "%.1f"}, {"tangent_ratio", offsetof(az_result_t, tan_ratio), "%.2f"}, {"shadow_kp", offsetof(az_result_t, shadow_kp), "%.5g"}, {"shadow_ti_s", offsetof(az_result_t, shadow_ti_s), "%.1f"}, {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
     {"w", offsetof(az_result_t, w), "%.4f"},           {"ku", offsetof(az_result_t, ku), "%.6g"},         {"tu_s", offsetof(az_result_t, tu_s), "%.1f"},
     {"kp", offsetof(az_result_t, kp), "%.6g"},         {"ti_s", offsetof(az_result_t, ti_s), "%.1f"},     {"pid_range_c", offsetof(az_result_t, pid_range_c), "%.1f"},
     {"ff_k", offsetof(az_result_t, ff_k), "%.3f"},     {"ff_tau_s", offsetof(az_result_t, ff_tau_s), "%.0f"}, {"ff_l_s", offsetof(az_result_t, ff_l_s), "%.1f"},

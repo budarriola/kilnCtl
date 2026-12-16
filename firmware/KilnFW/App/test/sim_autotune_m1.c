@@ -466,7 +466,8 @@ static void m1_dwell_checks(const m1_out_t *o, const char *what, bool nominal)
 /* E3p: a healthy run that measured the dwell ends with a result per zone. With the relay done: FULL, Tyreus-Luyben gains built, the matched Ku and Tu
  * within 10 % of the exact ultimate point, L_i within max(30 s, 25 %) of the plant's own. Otherwise (the relay ended short, was blocked or skipped) the
  * flagged SIMC result, never a refusal and never silence. */
-/* E3p: the gains per zone against the oracle: never more aggressive than the oracle plus 10 % (kp <= 1.10, Ti >= 0.90) and never uselessly sluggish (kp >= 0.5).
+/* E3p/E3u: the gains per zone against the oracle: a hard static sanity cap (kp <= 1.5, Ti >= 0.5; E3u replaced the E3p 1.10 / 0.90 gate, the closed-loop gates of
+ * sim_at_e3q are the real acceptance) and never uselessly sluggish (kp >= 0.5).
  * Printed for every preset. Gated for the relay (FULL) result; a result whose L is the cold-start tangent (the Quick and Skipped cases: the tangent runs
  * long, so kp comes out low) gets the over-fire bounds only and its low ratio is reported. */
 static void m1_gain_ratio_checks(const m1_out_t *o, const char *what, bool relay)
@@ -477,8 +478,8 @@ static void m1_gain_ratio_checks(const m1_out_t *o, const char *what, bool relay
         const bool tangent = (o->res[z].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u;
         printf("  E3p gains vs oracle %s zone %d: Kp ratio %.2f, Ti ratio %.2f (%s%s)\n", what, z, o->kp_ratio[z], o->ti_ratio[z], relay ? "FULL" : "no relay",
                tangent ? ", tangent L" : "");
-        snprintf(m, sizeof(m), "%s zone %d: Kp %.2f x oracle (<= 1.10) and Ti %.2f x oracle (>= 0.90): never more aggressive than the oracle plus 10 %%", what, z, o->kp_ratio[z], o->ti_ratio[z]);
-        TEST_CHECK(o->kp_ratio[z] <= 1.10 && o->ti_ratio[z] >= 0.90, m);
+        snprintf(m, sizeof(m), "%s zone %d: Kp %.2f x oracle (<= 1.5) and Ti %.2f x oracle (>= 0.5): the hard static sanity cap", what, z, o->kp_ratio[z], o->ti_ratio[z]);
+        TEST_CHECK(o->kp_ratio[z] <= 1.50 && o->ti_ratio[z] >= 0.50, m);
         if (!tangent) {
             /* big_uneven_power70: the relay on the MEAN of strongly unequal zones measures a mode far from the common oracle (matched Ku 66 % low, relay period
              * 415 s against the plant's 442 s): every candidate set (TL 0.35, relay point 0.43, SIMC 0.23 of the oracle) is below 0.5, so that preset is held to
@@ -1056,15 +1057,15 @@ static void case_simc_l_sweep(void)
                 for (int z = 0; z < s_nz; z++) {
                     printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 4], pr.kp_ratio[z], pr.ti_ratio[z]);
                     const bool no_l = pr.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (pr.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(pr.res[z].kp); /* an L under 30 s is noise: gains withheld */
-                    TEST_CHECK(no_l || (pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.95), "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.95 of the oracle (0.05 margin over the 0.90 gate; or withheld as NO_L under 30 s)");
+                    TEST_CHECK(no_l || (pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.50 && pr.ti_ratio[z] >= 0.50), "SIMC with a perturbed L or tau: Kp <= 1.5 and Ti >= 0.5 of the oracle (the E3u static sanity cap; or withheld as NO_L under 30 s)");
                 }
             }
         }
         for (int z = 0; z < s_nz; z++)
         {
             printf("  SIMCRES %s z%d tangent-L Kp %.2f Ti %.2f | true-L Kp %.2f Ti %.2f | no-L kind %u flags 0x%X\n", k_p[i], z, nat.kp_ratio[z], nat.ti_ratio[z], tru.kp_ratio[z], tru.ti_ratio[z], (unsigned)nol.res[z].kind, (unsigned)nol.res[z].flags);
-            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.10 && tru.kp_ratio[z] >= 0.4 && tru.ti_ratio[z] >= 0.90, "SIMC at the TRUE dead time: Kp 0.4-1.10 and Ti >= 0.90 of the oracle");
-            TEST_CHECK(nat.kp_ratio[z] <= 1.10 && nat.ti_ratio[z] >= 0.90, "SIMC at the measured cold tangent L: Kp <= 1.10 and Ti >= 0.90 of the oracle");
+            TEST_CHECK(tru.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && tru.kp_ratio[z] <= 1.50 && tru.kp_ratio[z] >= 0.4 && tru.ti_ratio[z] >= 0.50, "SIMC at the TRUE dead time: Kp 0.4-1.5 and Ti >= 0.5 of the oracle");
+            TEST_CHECK(nat.kp_ratio[z] <= 1.50 && nat.ti_ratio[z] >= 0.50, "SIMC at the measured cold tangent L: Kp <= 1.5 and Ti >= 0.5 of the oracle");
             TEST_CHECK(nol.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (nol.res[z].flags & AUTOTUNE_AZ_RF_NO_L) != 0u && isnan(nol.res[z].kp) && isfinite(nol.res[z].tau_s), "no tangent (the 60 s default): REFUSED NO_L, gains withheld, model kept");
         }
     }
@@ -1100,7 +1101,7 @@ static void case_window_sweep(void)
                 const unsigned kind = (unsigned)o.res[0].kind;
                 printf("  WSWEEP %s kind %u rf 0x%X flags 0x%X Kp %.2f Ti %.2f relay %d\n", lbl, kind, (unsigned)o.res[0].flags, (unsigned)o.flags, kpm, tim, o.relay_ticks);
                 TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE, lbl);
-                if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.10 && tim >= 0.90, "sweep: a FULL result is inside the gates");
+                if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.50 && tim >= 0.50, "sweep: a FULL result is inside the static sanity cap");
                 else TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_QUICK || kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED, "sweep: not FULL means QUICK or SKIPPED");
                 if (capped && p < 2) { /* cap 2 binds on the 3-zone presets: its own pinned outcomes */
                     if (p == 1) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) == 0u,

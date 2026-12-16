@@ -60,6 +60,8 @@ static bool s_az_relay_test_on = true;
 /* The snapshot tests have no candle-ramp tangent: the SIMC dead time comes from this hook (150 s, a kiln-like value; 0 = no L at all). */
 static double s_e3p_l_ovr = 150.0;
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_e3p_l_ovr)
+static double s_e3u_tan_ovr = 0.0; /* E3u: the cold tangent L the no-relay rule sees when no L is injected */
+#define AZ_RES_TANGENT_OVERRIDE_S(w, k) (s_e3u_tan_ovr)
 /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off for a test that runs the relay on long windows). */
 static bool s_e3p_pred_off;
 #define AZ_RL_PRED_L_S (s_e3p_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
@@ -11353,15 +11355,15 @@ static void test_e3p_result(void)
             ok = ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & (AUTOTUNE_AZ_RF_SECANT_K | AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_RELAY_FIT)) == 0u && r->zone == (uint8_t)z;
             ok = ok && fabs((double)r->ku - ku_t) <= 0.10 * ku_t && fabs((double)r->tu_s - tu_t) <= 0.10 * tu_t;
             ok_l = ok_l && fabs((double)r->l_s - L) <= 5.0; /* measured -0.6 s: tight enough to see the per-zone boxcar gain correction */
-            {   /* the LESS aggressive of Tyreus-Luyben (matched Ku, Tu) and SIMC (the matched FOPDT, L floored at 30 s): the lower kp, the longer Ti */
+            {   /* E3u: kp = the MIDDLE of Tyreus-Luyben (matched Ku, Tu), SIMC (the matched FOPDT, L floored at 30 s) and the relay point; Ti = the Tyreus-Luyben 2.2 Tu (floored at the relay period) */
                 const double le = c->rs_fc.l_s < 30.0 ? 30.0 : c->rs_fc.l_s;
                 const double kp_tl = (double)r->w * (double)r->ku / 2.2, kp_s = (double)r->w * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * le);
-                const double ti_tl = 2.2 * (double)r->tu_s, ti_s = 0.0; /* SIMC Ti never binds (see az_res_full) */
-                const double kp_d = (double)r->w / c->rs_rf.gain_c / 2.2, ti_d = 2.2 * c->rs_rf.tu_s; /* the relay point itself (describing function) */
-                const double kp_min = fmin(kp_tl, fmin(kp_s, kp_d)), ti_max = fmax(ti_tl, fmax(ti_s, ti_d));
-                ok_g = ok_g && fabs((double)r->kp - kp_min) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - ti_max) < 1e-3 * (double)r->ti_s &&
-                       (((r->flags & AUTOTUNE_AZ_RF_CONSERVATIVE) != 0u) == (kp_min < kp_tl || ti_max > ti_tl));
-                if (z == 0) printf("  E3p known plant: TL kp %.5f Ti %.0f, SIMC kp %.5f Ti %.0f, used kp %.5f Ti %.0f\n", kp_tl, ti_tl, kp_s, ti_s, (double)r->kp, (double)r->ti_s);
+                const double ti_tl = fmax(2.2 * (double)r->tu_s, c->rs_rf.tu_s); /* TL 2.2 Tu, floored at the measured relay period */
+                const double kp_d = (double)r->w / c->rs_rf.gain_c / 2.2; /* the relay point itself (describing function) */
+                const double kp_mid = fmin(kp_d, fmax(fmin(kp_tl, kp_s), fmin(fmax(kp_tl, kp_s), kp_d)));  /* the median of three, capped at the relay point (gain margin 2.2 on the measured loop) */
+                ok_g = ok_g && fabs((double)r->kp - kp_mid) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - ti_tl) < 1e-3 * (double)r->ti_s &&
+                       (((r->flags & AUTOTUNE_AZ_RF_CONSERVATIVE) != 0u) == (kp_mid < kp_tl));
+                if (z == 0) printf("  E3u known plant: TL kp %.5f Ti %.0f, SIMC kp %.5f, relay kp %.5f, used kp %.5f Ti %.0f\n", kp_tl, ti_tl, kp_s, kp_d, (double)r->kp, (double)r->ti_s);
             }
             const double win = (double)r->ff_l_s - (double)r->l_s;
             const double rng = 2.0 * (K / tau) * (1.0 - 0.54) * ((double)r->l_s + 0.5 * win);
@@ -11370,13 +11372,51 @@ static void test_e3p_result(void)
         }
         TEST_CHECK(ok, "relay fit on a known plant: FULL, matched Ku and Tu within 10 % of the exact ultimate point, no fallback flag");
         TEST_CHECK(ok_l, "L_i within 5 s of the plant's dead time (the S1 tolerance max(30 s, 25 %) is looser)");
-        TEST_CHECK(ok_g, "gains: the LEAST aggressive of Tyreus-Luyben on the matched ultimate point, SIMC on the matched FOPDT and the relay point (describing function): lowest kp, longest Ti, CONSERVATIVE flagged exactly when one replaced TL");
+        TEST_CHECK(ok_g, "gains (E3u): kp the MIDDLE of Tyreus-Luyben on the matched ultimate point, SIMC on the matched FOPDT and the relay point (describing function), Ti = TL 2.2 Tu floored at the relay period, CONSERVATIVE flagged exactly when the middle kp is below TL");
         TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
         TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0), "the built gains pass their own bounds");
         {   /* the gain margin to the windowed loop's own measured ultimate gain w / |G_c| is never under 2.2 */
             bool margin = true;
             for (int z = 0; z < 3; z++) margin = margin && (double)c->rs[z].kp * 2.2 <= (double)c->rs[z].w / c->rs_rf.gain_c * (1.0 + 1e-6);
             TEST_CHECK(margin, "kp x 2.2 stays under the loop's own ultimate gain w / |G_c| (the relay-point set bounds the gains)");
+        }
+        {   /* LOW-7b: the candidate branches of the FULL Kp, exact numbers (cmin / cmax are the LOW_CONF inputs) */
+            double mn = 0.0, mx = 0.0;
+            TEST_CHECK(az_res_kp_pick(0.10, 0.0, 0.0, &mn, &mx) == 0.10 && mn == 0.10 && mx == 0.10, "pick, TL only (no fit, no relay point): TL, no cap");
+            TEST_CHECK(az_res_kp_pick(0.10, 0.06, 0.0, &mn, &mx) == 0.06 && mn == 0.06 && mx == 0.10, "pick, two candidates (TL, SIMC): the lower, and no cap without a relay point");
+            TEST_CHECK(az_res_kp_pick(0.10, 0.16, 0.0, &mn, &mx) == 0.10, "pick, two candidates, SIMC higher: still the lower (TL)");
+            TEST_CHECK(az_res_kp_pick(0.10, 0.0, 0.07, &mn, &mx) == 0.07 && mn == 0.07, "pick, two candidates (TL, relay point): the lower");
+            TEST_CHECK(az_res_kp_pick(0.10, 0.16, 0.12, &mn, &mx) == 0.12 && mn == 0.10 && mx == 0.16, "pick, three: the middle (0.12), not above the relay point");
+            TEST_CHECK(az_res_kp_pick(0.10, 0.20, 0.09, &mn, &mx) == 0.09, "pick, three with the middle above the relay point: capped at the relay point");
+            TEST_CHECK(az_res_kp_pick(0.10, NAN, -1.0, &mn, &mx) == 0.10, "pick: non-finite or non-positive candidates are ignored");
+        }
+        {   /* MED-4: every AUTOTUNE_AZ_RF_* bit is its own single bit, pairwise disjoint */
+            static const uint32_t k_rf[] = {AUTOTUNE_AZ_RF_SECANT_K, AUTOTUNE_AZ_RF_TANGENT_L, AUTOTUNE_AZ_RF_L_DEFAULT, AUTOTUNE_AZ_RF_NO_KPRIME, AUTOTUNE_AZ_RF_NO_RELAY_FIT, AUTOTUNE_AZ_RF_BOUNDS, AUTOTUNE_AZ_RF_NO_DWELL,
+                AUTOTUNE_AZ_RF_REF_UNSOAKED, AUTOTUNE_AZ_RF_REF_REACH, AUTOTUNE_AZ_RF_REF_TEST, AUTOTUNE_AZ_RF_REF_DWELLNONE, AUTOTUNE_AZ_RF_REF_HOLD, AUTOTUNE_AZ_RF_RELAY_LIMIT, AUTOTUNE_AZ_RF_REF_ABORTED,
+                AUTOTUNE_AZ_RF_OP_STOP, AUTOTUNE_AZ_RF_CONSERVATIVE, AUTOTUNE_AZ_RF_NO_L, AUTOTUNE_AZ_RF_LOW_CONF, AUTOTUNE_AZ_RF_RELAY_WINDOW, AUTOTUNE_AZ_RF_TWO_POINT, AUTOTUNE_AZ_RF_REF_LOOP_WEAK};
+            bool ok_rf = true;
+            uint32_t seen = 0u;
+            for (unsigned i = 0; i < sizeof(k_rf) / sizeof(k_rf[0]); i++) {
+                ok_rf = ok_rf && k_rf[i] != 0u && (k_rf[i] & (k_rf[i] - 1u)) == 0u && (seen & k_rf[i]) == 0u;
+                seen |= k_rf[i];
+            }
+            TEST_CHECK(ok_rf, "the AUTOTUNE_AZ_RF_* result flags are single bits and pairwise disjoint (REF_UNSOAKED and TWO_POINT once shared 0x80000)");
+        }
+        {   /* E3u: the exact rule (median kp capped at the relay point) over several hysteresis widths, printing which candidate is on top */
+            static const double k_h2[] = {0.5, 0.7, 1.0, 1.4, 2.0, 3.0, 5.0};
+            bool all_ok = true;
+            unsigned n_pass = 0;
+            for (unsigned i = 0; i < sizeof(k_h2) / sizeof(k_h2[0]); i++) {
+                e3p_synth_relay(c, K, tau, L, 0.54, 0.1, k_h2[i]);
+                az_result_build(c, true);
+                if (c->rs[0].kind != AUTOTUNE_AZ_RES_FULL || !c->rs_fc.ok) continue;
+                const double w0 = (double)c->rs[0].w, kp_tl = w0 * (double)c->rs[0].ku / 2.2, kp_d = w0 / c->rs_rf.gain_c / 2.2;
+                const double le = c->rs_fc.l_s < 30.0 ? 30.0 : c->rs_fc.l_s, kp_s = w0 * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * le);
+                const double want = fmin(kp_d, fmax(fmin(kp_tl, kp_s), fmin(fmax(kp_tl, kp_s), kp_d)));
+                all_ok = all_ok && fabs((double)c->rs[0].kp - want) < 1e-3 * want;
+                n_pass++;
+            }
+            TEST_CHECK(all_ok && n_pass == 7u, "kp = min(relay point, median of TL / SIMC / relay point) over the hysteresis sweep, all 7 widths fitted and compared (none skipped)");
         }
         /* a wide hysteresis puts the relay far below the ultimate frequency: the matched ultimate gain sits well above the loop's own, so the relay-point set replaces TL */
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 5.0);
@@ -11475,17 +11515,51 @@ static void test_e3p_result(void)
                    !isfinite(c->rs[1].ku) && isfinite(c->rs[1].tau_s),
                "relay skipped: SIMC on the secant K, the SKIPPED kind");
     TEST_CHECK(fabs((double)c->rs[1].l_s - 150.0) < 1e-3, "the injected L is used");
-    {   /* SIMC PI on the floored L: Lf = max(L, 90), kp = tau / (K (tc + Lf)), tc = max(Lf, 0.053 tau), Ti = 13 Lf (L 150 here: the floor does not bind) */
-        const double l = (double)c->rs[1].l_s, tau = (double)c->rs[1].tau_s, lf = fmax(l, 90.0), tc = fmax(lf, 0.053 * tau);
-        TEST_CHECK(fabs((double)c->rs[1].kp - tau / ((double)c->rs[1].k * (tc + lf))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - 13.0 * lf) < 1e-3 * (double)c->rs[1].ti_s,
-                   "SIMC PI: kp = tau / (K (tc + Lf)), tc = max(Lf, 0.053 tau), Ti = 13 Lf");
+    {   /* E3u SIMC PI on the floored L: Lf = max(L, 90), kp = tau / (K (tc + Lf)), tc = max(Lf, 0.034 tau), Ti = max(8 Lf, 0.3 tau) (L 150 here: the floor does not bind; an injected L is not the tangent, so it is not scaled) */
+        const double l = (double)c->rs[1].l_s, tau = (double)c->rs[1].tau_s, lf = fmax(l, 90.0), tc = fmax(lf, 0.034 * tau);
+        TEST_CHECK(fabs((double)c->rs[1].kp - tau / ((double)c->rs[1].k * (tc + lf))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - fmax(8.0 * lf, 0.3 * tau)) < 1e-3 * (double)c->rs[1].ti_s,
+                   "SIMC PI: kp = tau / (K (tc + Lf)), tc = max(Lf, 0.034 tau), Ti = max(8 Lf, 0.3 tau)");
         s_e3p_l_ovr = 60.0; /* a tangent between 30 and 90 s: used at the 90 s floor (the reported L stays 60), not refused */
         az_result_build(c, true);
         {
-            const double l2 = (double)c->rs[1].l_s, tau2 = (double)c->rs[1].tau_s, tc2 = fmax(90.0, 0.053 * tau2);
+            const double l2 = (double)c->rs[1].l_s, tau2 = (double)c->rs[1].tau_s, tc2 = fmax(90.0, 0.034 * tau2);
             TEST_CHECK(fabs(l2 - 60.0) < 1e-3 && fabs((double)c->rs[1].l_use_s - 90.0) < 1e-3 && c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].kp - tau2 / ((double)c->rs[1].k * (tc2 + 90.0))) < 1e-3 * (double)c->rs[1].kp &&
-                           fabs((double)c->rs[1].ti_s - 13.0 * 90.0) < 1e-3 * (double)c->rs[1].ti_s,
-                       "L 60 s (between 30 and 90): floored to 90 s for the rule (l_use_s 90, l_s 60), Ti = 13 x 90, not refused");
+                           fabs((double)c->rs[1].ti_s - fmax(8.0 * 90.0, 0.3 * tau2)) < 1e-3 * (double)c->rs[1].ti_s,
+                       "L 60 s (between 30 and 90): floored to 90 s for the rule (l_use_s 90, l_s 60), Ti = max(8 x 90, 0.3 tau), not refused");
+        }
+        {   /* E3u: loop gain Kp x K = tau / (tc + L') under 2.6 is REFUSED (REF_LOOP_WEAK); with L' >= 0.034 tau it is tau / (2 L'), so L' = tau / 5.0 gives 2.5 (refused) and tau / 5.4 gives 2.7 (kept) */
+            s_e3p_l_ovr = 150.0;
+            az_result_build(c, true);
+            const double tau_w = (double)c->rs[1].tau_s;
+            s_e3p_l_ovr = tau_w / 5.0;
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[1].flags & AUTOTUNE_AZ_RF_REF_LOOP_WEAK) != 0u && e3p_gains_nan(&c->rs[1]) && isfinite(c->rs[1].tau_s) && isfinite(c->rs[1].k) && isfinite(c->rs[1].kprime) && (c->rs[1].flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u,
+                       "loop gain 2.5 (under 2.6): REFUSED, flagged REF_LOOP_WEAK, gains withheld, model fields kept");
+            s_e3p_l_ovr = tau_w / 5.4;
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & AUTOTUNE_AZ_RF_REF_LOOP_WEAK) == 0u && isfinite(c->rs[1].kp) && c->rs[1].kp > 0.0f &&
+                           fabs((double)c->rs[1].kp * (double)c->rs[1].k - 2.7) < 0.01,
+                       "loop gain 2.7 (over 2.6): kept, SKIPPED with gains");
+            s_e3p_l_ovr = 150.0;
+        }
+        {   /* E3u: a cold TANGENT L is scaled by AZ_RES_TANGENT_SCALE (0.25) before the rule sees it (floored at 90 s), flagged TANGENT_L; the NO_L test reads the raw tangent */
+            s_e3p_l_ovr = 0.0;
+            s_e3u_tan_ovr = 600.0; /* 0.25 x 600 = 150: above the floor */
+            az_result_build(c, true);
+            const double tau3 = (double)c->rs[1].tau_s, k3 = (double)c->rs[1].k, lp = 150.0, tc3 = fmax(lp, 0.034 * tau3);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && (c->rs[1].flags & AUTOTUNE_AZ_RF_TANGENT_L) != 0u && fabs((double)c->rs[1].l_s - 600.0) < 1e-3 && fabs((double)c->rs[1].l_use_s - lp) < 1e-3 &&
+                           fabs((double)c->rs[1].kp - tau3 / (k3 * (tc3 + lp))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - fmax(8.0 * lp, 0.3 * tau3)) < 1e-3 * (double)c->rs[1].ti_s,
+                       "tangent L 600 s: L' = 0.25 x 600 = 150 (l_s keeps the raw 600, l_use_s 150), kp = tau / (K (tc + L')), Ti = max(8 L', 0.3 tau)");
+            s_e3u_tan_ovr = 200.0; /* 0.25 x 200 = 50: floored to 90 */
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].l_use_s - 90.0) < 1e-3, "tangent L 200 s: L' = 50 floored to 90 s");
+            s_e3u_tan_ovr = 100.0; /* raw tangent 100 is over the 30 s NO_L floor: used (0.25 x 100 = 25, floored to 90) */
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].l_use_s - 90.0) < 1e-3, "tangent L 100 s: not NO_L (the raw tangent is tested), L' floored to 90 s");
+            s_e3u_tan_ovr = 20.0; /* raw tangent under 30 s: NO_L, not scaled-then-tested */
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[1].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[1].flags & AUTOTUNE_AZ_RF_NO_L) != 0u, "tangent L 20 s: REFUSED NO_L on the raw tangent");
+            s_e3u_tan_ovr = 0.0;
         }
         s_e3p_l_ovr = 150.0;
         az_result_build(c, true);

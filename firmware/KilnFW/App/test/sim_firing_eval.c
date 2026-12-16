@@ -479,6 +479,7 @@ static void apply_zone_to_runtime(zone_runtime_t *z, const sfe_zone_t *cz)
     z->ff_k_dc = cz->ff_enabled ? cz->ff_k_dc : 0.0f;
     z->ff_tau_s = cz->ff_enabled ? cz->ff_tau_s : 0.0f;
     z->ff_dead_time_s = cz->ff_enabled ? cz->ff_dead_time_s : 0.0f;
+    z->range_pinned = !cz->derive_range;
 }
 
 // Applies the checkpoint switch: second gain set, then the callback, then every zone's runtime state and a
@@ -672,6 +673,7 @@ sfe_session_t *sfe_open(const sfe_cfg_t *cfg_in, sfe_result_t *out)
         z->faulted = false;
         z->heat_blocked = false;
         apply_zone_to_runtime(z, &cfgp->zone[i]);
+        z->heater_cfg = cfgp->heater;
         z->ff_loss_active = g_fake_cfg[i].loss_source != 0; /* zone_load_model()'s rule */
         pid_reset(&z->pid_state);
     }
