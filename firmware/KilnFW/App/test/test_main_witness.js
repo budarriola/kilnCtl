@@ -263,7 +263,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
       const T = mk(good, Object.assign(live(), { state: s }));
       assert(T.run('witnessFollow') === null && !('kcWitnessFollowup' in T.store), 'a terminal state (' + s + ') drops the follow-up');
     });
-    ['not json', '{"due_ms":"x","min":10,"run":1}', '[]', 'null', '{"due_ms":5,"min":999,"run":1}', '{"due_ms":5,"min":10}', '{"due_ms":-5,"min":10,"run":1}', '"str"'].forEach((c) => {
+    ['not json', '{"due_ms":"x","min":10,"run":1}', '[]', 'null', JSON.stringify({ due_ms: Date.now() + 60000, min: 999, run: RUN }), '{"due_ms":5,"min":10}', '{"due_ms":-5,"min":10,"run":1}', '"str"'].forEach((c) => {
       const C2 = mk(c, live());
       assert(C2.run('witnessFollow') === null && !('kcWitnessFollowup' in C2.store), 'a corrupt stored value is dropped: ' + c);
     });
