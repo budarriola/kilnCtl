@@ -892,6 +892,13 @@ static void wit_emit_look(wit_work_t *w, bool applied, bool saved)
     wj_tc(w, "tc_run", &run);
     if (applied) wj(w, ",\"applied\":true,\"saved\":%s", saved ? "true" : "false");
     else wj(w, ",\"applied\":false");
+    /* decision 69: minutes after THIS accepted look at which the page offers the follow-up look (0 = none; a preview or the learned start has none). */
+    {
+        witness_tc_sum_t last;
+        unsigned fu = 0;
+        if (applied && !w->ls_mode && profile_executor_witness_tc_summary(&last, NULL)) fu = (unsigned)last.followup_min;
+        wj(w, ",\"followup_min\":%u", fu);
+    }
     wj(w, "}");
 }
 

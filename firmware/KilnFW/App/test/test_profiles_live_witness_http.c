@@ -613,6 +613,7 @@ static void test_apply_lengthens_within_caps(void)
     TEST_CHECK(s.added_min == (nd > DWELL0 ? nd - DWELL0 : 0), "the added minutes are spent from the firing headroom");
     TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == 3, "one WITNESS event per observed set");
     TEST_CHECK(body_has("\"saved\":true"), "learned offsets persisted");
+    TEST_CHECK(body_has("\"followup_min\":0"), "a healthy look schedules no follow-up (decision 69)");
     TEST_CHECK(g_validate_calls >= 1 || nd == DWELL0, "a change went through HARD validation");
 }
 
@@ -1306,6 +1307,40 @@ static void test_review2_items(void)
     TEST_CHECK(g_store_ready && g_store_writes > 0 && body_has("\"saved\":true"), "N5: a store that recovered is learned into in the same apply");
 }
 
+static void test_followup_min_through_http(void)
+{
+    TEST_SECTION("decision 69: an accepted look that flags a zone BEHIND answers followup_min = 10; a preview and a healthy look answer 0");
+    reset_world(900);
+    // zone 0's thermocouple reads 25 C high: its cones are far behind its estimate
+    build_hw(&g_hw[0], 25.0, 900);
+    do_setup("0,1,2");
+    char b[400];
+    const unsigned seq = cur_seq();
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    heatwork_state_t truth;
+    build_hw(&truth, 0.0, 900);
+    int c[3];
+    for (int k = 0; k < 3; k++) c[k] = (int)witness_state_from_f(truth.f[s.cone_set[k]]);
+    char obs[80];
+    snprintf(obs, sizeof(obs), "0:%d,%d,%d;1:%d,%d,%d;2:%d,%d,%d", c[0], c[1], c[2], c[0], c[1], c[2], c[0], c[1], c[2]);
+    body_look(b, sizeof(b), "preview", obs, seq, -1, 0, "0,0,0", 0);
+    TEST_CHECK(post(b) == 200, "preview with one high-reading zone");
+    print_if_verbose("followup preview");
+    TEST_CHECK(body_has("\"followup_min\":0"), "a preview never schedules a follow-up");
+    TEST_CHECK(body_has("\"zone\":0,\"reason\":\"behind"), "zone 0 is flagged BEHIND (the scenario is not vacuous)");
+    double t[3];
+    TEST_CHECK(plan_trims(2, t), "trim_hold plan trims");
+    char trims[60];
+    snprintf(trims, sizeof(trims), "%.2f,%.2f,%.2f", t[0], t[1], t[2]);
+    const char *p = strstr(s_resp_body, "\"plan\":\"trim_hold\"");
+    const int pd = p ? (int)strtol(strstr(p, "\"dwell_new_min\":") + strlen("\"dwell_new_min\":"), NULL, 10) : DWELL0;
+    body_look(b, sizeof(b), "apply", obs, seq, WITNESS_PLAN_TRIM_HOLD, pd, trims, (unsigned long)live_profile_generation());
+    TEST_CHECK(post(b) == 200, "the apply is accepted");
+    print_if_verbose("followup apply");
+    TEST_CHECK(body_has("\"applied\":true") && body_has("\"followup_min\":10"), "the accepted look names the 10 min follow-up");
+}
+
 static void test_source_pins(void)
 {
     TEST_SECTION("source pins: the route is registered, never calls the gate it need not, keeps the call order");
@@ -1357,6 +1392,7 @@ int main(void)
     test_prepare_forged();
     test_review_low_items();
     test_review2_items();
+    test_followup_min_through_http();
     test_source_pins();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);

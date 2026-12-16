@@ -169,6 +169,24 @@
      unambiguously below it -- unlike text drawn inside the canvas's own
      padding band, which reads as part of the chart image itself. */
   #chartMeta { margin-top: 0.4em; }
+  /* Witness-cone icon (plan sec 6): one button holds every set, >= 44 px tall, theme variables only; under 400 px it sits on its own line below the legend. */
+  #witnessConeIcon { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6em; min-height: 44px; margin-top: 0.3em; padding: 0.2em 0.6em;
+                     background: var(--card-bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--ui-radius); cursor: pointer; }
+  #witnessConeIcon[hidden] { display: none; }
+  .wgroup { display: inline-flex; align-items: flex-end; gap: 2px; position: relative; padding: 2px 4px; border-radius: 4px; }
+  .wgroup.wpinned { outline: 2px solid var(--fg); }
+  .wgroup.wneutral { opacity: 0.55; }
+  .wzl { font-size: 0.7em; margin-left: 3px; }
+  .wq { font-weight: bold; width: 14px; text-align: center; }
+  .wdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); align-self: flex-start; }
+  .wfu { font-size: 0.75em; color: var(--muted); }
+  #witnessPopupOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1em; box-sizing: border-box; }
+  #witnessPopupOverlay[hidden] { display: none; }
+  .wset { margin: 0.5em 0; border: 1px solid var(--border); }
+  .wcone-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3em 0.6em; margin: 0.2em 0; font-size: 0.85em; }
+  .wopt { display: inline-flex; align-items: center; gap: 2px; margin: 0; font-size: 0.85em; }
+  .wplan { display: block; font-size: 0.85em; }
+  .wprev, .wls { margin-top: 0.6em; }
   .chart-axis-note { font-size: 0.75em; color: var(--muted); font-style: italic; margin-bottom: 0.3em; }
   .chart-legend { display: flex; flex-wrap: wrap; gap: 0.5em 0.9em; font-size: 0.75em; color: var(--fg); }
   .chart-legend-item { display: inline-flex; align-items: center; gap: 0.3em; white-space: nowrap; }
@@ -427,6 +445,7 @@
 <div id="chartMeta">
   <div id="chartAxisNote" class="chart-axis-note"></div>
   <div id="chartLegend" class="chart-legend"></div>
+  <button id="witnessConeIcon" type="button" hidden aria-label="Witness cones"></button>
 </div>
 <div id="progressWrap" style="display:none">
   <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
@@ -498,6 +517,10 @@
      proceed/cancel gate from #runBtn when the selected profile has a
      non-OK feasibility verdict. Content filled in by openFeasInfoPopup()/
      openFeasStartPopup(). -->
+<!-- Witness-cone dialog (docs/WITNESS_CONE_PLAN.md sec 6): same .pid-popup pattern as the feasibility popup, own overlay so the two never share state. -->
+<div id="witnessPopupOverlay" hidden>
+  <div class="pid-popup" id="witnessPopupBox" role="dialog" aria-modal="true"></div>
+</div>
 <div id="feasPopupOverlay" hidden>
   <div class="pid-popup" id="feasPopupBox" role="dialog" aria-modal="true"></div>
 </div>
@@ -2516,6 +2539,7 @@ function renderRunQualityHeadline(st) {
 
 function renderExec(st) {
   lastExecStData = st;
+  renderWitnessIcon(st);
   const card = document.getElementById('execCard');
   const picker = document.getElementById('runPicker');
   // #kilnConfigIndicator is read-only (no action to invite refusal of, see
@@ -3131,6 +3155,443 @@ function openFeasStartPopup(name, summary, onProceed) {
     onProceed();
   });
 }
+
+// ---- Witness cones (docs/WITNESS_CONE_PLAN.md sec 2 and 6, WP10). The server sends degrees C and codes only; every sentence is built here in the
+// selected unit (kcUnit: 'abs' for a temperature, 'delta' for an offset or trim). Setup and record controls are admin-only (the ADMIN route
+// tier is the real gate). ----
+var witnessWit = null;      // the last st.witness
+var witnessExec = null;     // the last /api/profile_exec status
+var witnessObs = {};        // zone -> {states:[g,f,u]} of the last observation applied from this page
+var witnessDlg = null;      // open dialog state, null when closed
+var witnessFollow = null;   // {due_ms, min}: the decision 69 follow-up look, scheduled when an accepted look asked for it
+var WITNESS_FU_KEY = 'kcWitnessFollowup';
+var WITNESS_STATE_WORDS = ['Upright', 'Starting', 'Half', 'Down'];
+
+// Drawn angle of a cone's upper part (plan 3.2): Upright 8, Starting 8+37b, Half 45+75b, Down 120+45b, b = bend/1000.
+function witnessAngleDeg(state, bend) {
+  var b = Math.max(0, Math.min(1000, Number(bend) || 0)) / 1000;
+  if (state === 1) return 8 + 37 * b;
+  if (state === 2) return 45 + 75 * b;
+  if (state === 3) return 120 + 45 * b;
+  return 8;
+}
+
+function witnessConeSvg(state, bend) {
+  var a = witnessAngleDeg(state, bend);
+  return '<svg class="wcone" width="14" height="22" viewBox="0 0 14 22" aria-hidden="true"><rect x="1" y="18" width="12" height="3" fill="currentColor" opacity="0.5"></rect>' +
+    '<g transform="rotate(' + a.toFixed(0) + ' 7 18)"><path d="M4 18 L7 2 L10 18 Z" fill="currentColor"></path></g></svg>';
+}
+
+function witnessZoneText(zi) {
+  var z = (typeof zonesCache !== 'undefined' && zonesCache && zonesCache.zones) ? zonesCache.zones[zi] : null;
+  return (z && z.name) || ('Zone ' + zi);
+}
+
+function witnessDelta(c) {
+  var s = window.kcUnit.fmt(c, 0, 'delta');
+  return (c > 0 && s.charAt(0) !== '-' ? '+' : '') + s;
+}
+
+function witnessPlacedZones(wit) {
+  var out = [];
+  if (!wit || !wit.zones) return out;
+  wit.zones.forEach(function (z) { if (z.placed) out.push(z); });
+  return out;
+}
+
+// Per-set state shown on the icon: the last observation made from this page, else a neutral upright group; "?" while a hot start leaves the set unanchored.
+function witnessGroupHtml(wit, z, pinned) {
+  var unknown = wit.hot_start && !z.anchored && !z.observed;
+  var obs = witnessObs[z.zone];
+  var inner = '';
+  for (var k = 0; k < 3; k++) {
+    inner += unknown ? '<span class="wq">?</span>' : witnessConeSvg(obs ? obs.states[k] : 0, 0);
+  }
+  var dot = z.observed ? '<span class="wdot" title="Observed this firing"></span>' : '';
+  return '<span class="wgroup' + (pinned ? ' wpinned' : '') + (obs || unknown ? '' : ' wneutral') + '">' + inner + dot +
+    '<span class="wzl">Z' + window.kcEscapeHtml(String(z.zone)) + '</span></span>';
+}
+
+function witnessAriaLabel(wit) {
+  if (!wit || !wit.setup || !witnessPlacedZones(wit).length) return 'Estimated cones: choose zone';
+  var cones = (wit.cone_set || []).map(hwConeLabel).join(', ');
+  var parts = witnessPlacedZones(wit).map(function (z) {
+    var obs = witnessObs[z.zone];
+    var st = (wit.hot_start && !z.anchored && !z.observed) ? 'unknown'
+      : (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s].toLowerCase(); }).join(', ') : 'not observed');
+    return 'Zone ' + z.zone + ': ' + st;
+  });
+  return 'Estimated cones ' + cones + '. ' + parts.join('. ') + '.';
+}
+
+function witnessIconHtml(wit) {
+  var placed = witnessPlacedZones(wit);
+  if (!wit || !wit.setup || !placed.length) return '<span class="wgroup wneutral"><span class="wq">?</span><span class="wzl">Cones: choose zone</span></span>';
+  return placed.map(function (z) { return witnessGroupHtml(wit, z, wit.pinned_zone === z.zone); }).join('');
+}
+
+// "Look again around 14:35" (clock set), else "in about N min".
+function witnessLookAgainText(due_ms, now_ms, clockOk) {
+  if (!(due_ms > 0)) return '';
+  var mins = Math.max(0, Math.round((due_ms - now_ms) / 60000));
+  if (!clockOk) return 'Look again in about ' + mins + ' min';
+  var d = new Date(due_ms);
+  var hh = d.getHours(), mm = d.getMinutes();
+  return 'Look again around ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+}
+
+function witnessScheduleFollowup(min, now_ms) {
+  var m = Number(min) || 0;
+  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m } : null;
+  try { if (witnessFollow) sessionStorage.setItem(WITNESS_FU_KEY, JSON.stringify(witnessFollow)); else sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e) { /* storage may be blocked */ }
+}
+
+function witnessLoadFollowup() {
+  try { var s = sessionStorage.getItem(WITNESS_FU_KEY); witnessFollow = s ? JSON.parse(s) : null; } catch (e) { witnessFollow = null; }
+}
+
+// ---- sentences (plain text; the dialog escapes them) ----
+
+function witnessSetSentence(s) {
+  var zn = witnessZoneText(s.zone);
+  if (s.look_again) return zn + ': the cones are too early to read, look again later.';
+  var dt = Number(s.dt_c);
+  if (!isFinite(dt) || Math.abs(dt) < 0.5) return zn + "'s cones match the estimate.";
+  return zn + "'s cones are " + window.kcUnit.fmt(Math.abs(dt), 0, 'delta') + (dt > 0 ? ' behind' : ' ahead of') + ' the estimate.' +
+    (s.ramp ? ' (taken while heating: counts half for learning)' : '');
+}
+
+function witnessLearnSentence(s) {
+  if (s.look_again || !isFinite(s.learn_from_c) || !isFinite(s.learn_to_c) || s.learn_from_c === s.learn_to_c) return '';
+  return 'Learned offset for ' + witnessZoneText(s.zone) + ': ' + witnessDelta(s.learn_from_c) + ' -> ' + witnessDelta(s.learn_to_c) + '.';
+}
+
+function witnessPlanSentence(res, plan) {
+  var parts = [];
+  var segTxt = 'segment ' + (Number(res.segment) + 1) + ', ' + window.kcUnit.fmt(res.target_c, 0, 'abs');
+  if (plan.dwell_new_min !== res.dwell_old_min) {
+    parts.push('peak hold (' + segTxt + '): ' + res.dwell_old_min + ' min -> ' + plan.dwell_new_min + ' min for all zones');
+  }
+  (plan.trims_c || []).forEach(function (t, z) {
+    if (t) parts.push(witnessZoneText(z) + ' peak setpoint ' + window.kcUnit.fmt(Number(res.target_c) + t, 0, 'abs') + ' (' + witnessDelta(t) + ' trim) for the rest of the hold');
+  });
+  return parts.length ? parts.join('; ') + '.' : 'No change to the schedule.';
+}
+
+function witnessEndShift(res, plan) {
+  var d = plan.dwell_new_min - res.dwell_old_min;
+  return d ? 'The firing ends about ' + Math.abs(d) + ' min ' + (d > 0 ? 'later' : 'earlier') + '.' : '';
+}
+
+function witnessPlanLabel(res, plan) {
+  var names = { hold: 'Hold', trim: 'Trim', trim_hold: 'Trim and hold' };
+  return (plan.recommended ? 'Recommended: ' : 'Or: ') + names[plan.plan] + ' - ' + witnessPlanSentence(res, plan);
+}
+
+function witnessResultSentences(res) {
+  var out = [];
+  if (res.anchoring) {
+    (res.sets || []).forEach(function (s) { out.push(witnessZoneText(s.zone) + ': ' + (s.status === 'anchored' ? 'cones recorded.' : s.status === 'preview' ? 'the cones can be recorded.' : 'look again later (' + s.status + ').')); });
+    return out;
+  }
+  (res.sets || []).forEach(function (s) { out.push(witnessSetSentence(s)); var l = witnessLearnSentence(s); if (l) out.push(l); });
+  if (res.blocked) out.push('Cannot correct now (' + res.blocked + ').');
+  else if (!res.change) out.push('No change.');
+  return out;
+}
+
+function witnessChosenPlan(res, name) {
+  var plans = (res.plans || []).filter(function (p) { return p.valid; });
+  var pick = plans.filter(function (p) { return p.plan === name; })[0];
+  return pick || plans.filter(function (p) { return p.recommended; })[0] || plans[0] || null;
+}
+
+// The confirm text: the chosen plan's sentence, plus the end shift.
+function witnessConfirmText(res, plan) {
+  if (!plan || !res.change) return 'Record these cones? The schedule does not change.';
+  return 'Apply: ' + witnessPlanSentence(res, plan) + ' ' + witnessEndShift(res, plan);
+}
+
+function witnessSoftLimitText(s) {
+  return 'Change the learned offset for ' + witnessZoneText(s.zone) + ' by ' + witnessDelta(s.learn_to_c - s.learn_from_c) + ', more than the usual step?';
+}
+
+// ---- request bodies (plan 5.2) ----
+
+function witnessObsParam(obs) {
+  return Object.keys(obs).map(function (z) { return z + ':' + obs[z].join(','); }).join(';');
+}
+
+function witnessSetupBody(zones, control) {
+  return 'action=setup&zones=' + zones.join(',') + '&control=' + (control === 'all' || control === undefined ? 'all' : control);
+}
+
+function witnessPreviewBody(obs, seq, gen, learnedStart) {
+  return 'action=preview&' + (learnedStart ? 'learned_start=1' : 'obs=' + witnessObsParam(obs)) + '&seq=' + seq + '&gen=' + gen;
+}
+
+function witnessApplyBody(obs, seq, gen, res, plan, learnBig, learnedStart) {
+  var dwell = plan ? plan.dwell_new_min : (res.dwell_new_min === undefined ? 0 : res.dwell_new_min);
+  var trims = (plan && plan.trims_c ? plan.trims_c : [0, 0, 0]).map(function (t) { return Number(t).toFixed(2); }).join(',');
+  return 'action=apply&' + (learnedStart ? 'learned_start=1' : 'obs=' + witnessObsParam(obs)) + (plan ? '&plan=' + plan.plan : '') +
+    '&seq=' + seq + '&gen=' + gen + '&expect_dwell_min=' + dwell + '&expect_trims=' + trims + '&learn_big=' + (learnBig ? 1 : 0);
+}
+
+function witnessPost(body) {
+  return fetch('/api/profile/live/witness', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); });
+}
+
+// ---- icon and polling ----
+
+// Page-visible state change: the record's seq moved since the preview, so the preview no longer describes the firing.
+function witnessPreviewStale(preview, wit) {
+  return !!(preview && wit && Number(wit.seq) !== Number(preview.res.seq));
+}
+
+function renderWitnessIcon(st) {
+  var btn = document.getElementById('witnessConeIcon');
+  if (!btn) return;
+  witnessExec = st;
+  witnessWit = st && st.witness ? st.witness : null;
+  var show = !!(witnessWit && st.state !== 'idle');
+  btn.hidden = !show;
+  if (st && st.state === 'idle') { witnessObs = {}; if (witnessFollow) witnessScheduleFollowup(0, 0); }
+  if (!show) return;
+  btn.innerHTML = witnessIconHtml(witnessWit) +
+    (witnessFollow ? '<span class="wfu">' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</span>' : '');
+  btn.setAttribute('aria-label', witnessAriaLabel(witnessWit));
+  if (witnessDlg && witnessPreviewStale(witnessDlg.preview, witnessWit)) {
+    witnessDlg.preview = null;
+    witnessDlg.msg = 'The estimate changed. Review again.';
+    renderWitnessDialog();
+  }
+}
+
+// ---- dialog ----
+
+function witnessIsAdmin() { return window.kcSessionRole === 'admin'; }
+
+function witnessZoneChoices() {
+  return ((witnessExec && witnessExec.zones) || []).map(function (z) { return z.zone; });
+}
+
+function witnessDlgMsgHtml() {
+  return witnessDlg && witnessDlg.msg ? '<p class="msg" id="witnessMsg">' + window.kcEscapeHtml(witnessDlg.msg) + '</p>' : '';
+}
+
+function witnessReadOnlyHtml(wit) {
+  var placed = witnessPlacedZones(wit);
+  if (!wit || !wit.setup || !placed.length) return '<p>An admin has not chosen where the cones are yet.</p>';
+  var h = '<p>Cones ' + window.kcEscapeHtml((wit.cone_set || []).map(hwConeLabel).join(', ')) + '</p><ul>';
+  placed.forEach(function (z) {
+    var obs = witnessObs[z.zone];
+    h += '<li>' + window.kcEscapeHtml(witnessZoneText(z.zone)) + ': ' + (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s]; }).join(', ') : (wit.hot_start && !z.anchored ? 'Unknown, look at your cones' : (z.observed ? 'observed' : 'not observed yet'))) + '</li>';
+  });
+  h += '</ul>';
+  if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
+  return h + '<p class="msg">Sign in as admin to record cones.</p>';
+}
+
+function witnessSetupHtml(wit) {
+  var zones = witnessZoneChoices();
+  var h = '<p>Cone sets sit beside:</p>';
+  zones.forEach(function (z) {
+    h += '<label><input type="checkbox" class="wsetzone" value="' + z + '"> ' + window.kcEscapeHtml(witnessZoneText(z)) + '</label>';
+  });
+  h += '<p class="proposed">Place cones ' + window.kcEscapeHtml(((wit && wit.cone_set) || ['5', '6', '7']).map(hwConeLabel).join(', ')) + ' in each set.</p>';
+  h += '<label>Hold time follows: <select id="witnessControl"><option value="all">all sets (recommended)</option>' +
+    zones.map(function (z) { return '<option value="' + z + '">the set at ' + window.kcEscapeHtml(witnessZoneText(z)) + '</option>'; }).join('') + '</select></label>';
+  h += '<div class="btnrow"><button type="button" data-wact="setup" class="primary">Place cones</button></div>';
+  return h;
+}
+
+function witnessLearnedStartHtml(ls) {
+  if (!ls || !ls.available) return '';
+  var res = witnessDlg.lsPreview;
+  var h = '<div class="wls"><b>Start with the learned offsets</b><p>Your learned offsets suggest a different peak hold (' + ls.dwell_new_min + ' min).</p>';
+  if (res) {
+    var plan = witnessChosenPlan(res, ls.plan);
+    h += '<p>' + window.kcEscapeHtml(plan ? witnessPlanSentence(res, plan) : 'No change.') + '</p><button type="button" data-wact="ls_apply">Apply learned start</button>';
+  } else {
+    h += '<button type="button" data-wact="ls_preview">Preview learned start</button>';
+  }
+  return h + '</div>';
+}
+
+function witnessObserveHtml(wit) {
+  var placed = witnessPlacedZones(wit);
+  var h = '';
+  if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
+  h += witnessLearnedStartHtml(witnessDlg.ls);
+  var cones = (wit.cone_set || []).map(hwConeLabel);
+  placed.forEach(function (z) {
+    h += '<fieldset class="wset"><legend><label><input type="checkbox" class="wlook" value="' + z.zone + '"' + (placed.length === 1 ? ' checked' : '') + '> ' +
+      window.kcEscapeHtml(witnessZoneText(z.zone)) + (z.observed ? ' (observed)' : '') + '</label></legend>';
+    for (var k = 0; k < 3; k++) {
+      h += '<div class="wcone-row"><span>Cone ' + window.kcEscapeHtml(String(cones[k] === undefined ? k : cones[k])) + '</span>';
+      for (var s = 0; s < 4; s++) {
+        h += '<label class="wopt"><input type="radio" name="wc_' + z.zone + '_' + k + '" value="' + s + '"' + (s === 0 ? ' checked' : '') + '>' + witnessConeSvg(s, 0) + WITNESS_STATE_WORDS[s] + '</label>';
+      }
+      h += '</div>';
+    }
+    h += '</fieldset>';
+  });
+  h += '<div class="btnrow"><button type="button" data-wact="resetup">Change sets</button><button type="button" data-wact="preview" class="primary">Preview</button></div>';
+  if (witnessDlg.preview) {
+    var res = witnessDlg.preview.res;
+    h += '<div class="wprev">' + witnessResultSentences(res).map(function (t) { return '<p>' + window.kcEscapeHtml(t) + '</p>'; }).join('');
+    var plans = (res.plans || []).filter(function (p) { return p.valid; });
+    if (res.change && !res.blocked && !res.anchoring) {
+      plans.forEach(function (p) {
+        h += '<label class="wplan"><input type="radio" name="wplan" value="' + p.plan + '"' + (p.recommended ? ' checked' : '') + '> ' + window.kcEscapeHtml(witnessPlanLabel(res, p)) + '</label>';
+      });
+    }
+    h += '<div class="btnrow"><button type="button" data-wact="apply" class="primary"' + (res.blocked ? ' disabled' : '') + '>Apply</button></div></div>';
+  }
+  h += '<div class="btnrow"><button type="button" data-wact="reset_learned">Reset learned offsets</button><button type="button" data-wact="learn_undo">Undo last learned change</button></div>';
+  return h;
+}
+
+function renderWitnessDialog() {
+  var box = document.getElementById('witnessPopupBox');
+  if (!box || !witnessDlg) return;
+  var wit = witnessWit;
+  var body;
+  if (!witnessIsAdmin()) body = witnessReadOnlyHtml(wit);
+  else if (witnessDlg.step === 'setup' || !wit || !wit.setup || !witnessPlacedZones(wit).length) body = witnessSetupHtml(wit);
+  else body = witnessObserveHtml(wit);
+  box.innerHTML = '<h3>Witness cones</h3>' + body + witnessDlgMsgHtml() + '<div class="btnrow"><button type="button" data-wact="close">Close</button></div>';
+}
+
+function openWitnessDialog() {
+  witnessDlg = { step: 'observe', preview: null, msg: '', ls: null, lsPreview: null };
+  document.getElementById('witnessPopupOverlay').removeAttribute('hidden');
+  renderWitnessDialog();
+  // The learned start is offered at the start of the peak segment: setup is re-asked (it only reports) to learn whether it is available now.
+  var wit = witnessWit;
+  if (witnessIsAdmin() && wit && wit.setup && !wit.pre_done && !wit.hot_start && !wit.observed_mask) {
+    var zones = witnessPlacedZones(wit).map(function (z) { return z.zone; });
+    witnessPost(witnessSetupBody(zones, wit.pinned_zone === null || wit.pinned_zone === undefined ? 'all' : wit.pinned_zone)).then(function (r) {
+      if (witnessDlg && r.body && r.body.ok) { witnessDlg.ls = r.body.learned_start; witnessDlg.seq = r.body.seq; witnessDlg.gen = r.body.gen; renderWitnessDialog(); }
+    }).catch(function () {});
+  }
+}
+
+function closeWitnessDialog() {
+  witnessDlg = null;
+  document.getElementById('witnessPopupOverlay').setAttribute('hidden', '');
+}
+
+function witnessReadObs(box) {
+  var obs = {};
+  Array.prototype.forEach.call(box.querySelectorAll('.wlook'), function (cb) {
+    if (!cb.checked) return;
+    var z = cb.value, st = [];
+    for (var k = 0; k < 3; k++) {
+      var r = box.querySelector('input[name="wc_' + z + '_' + k + '"]:checked');
+      st.push(r ? Number(r.value) : 0);
+    }
+    obs[z] = st;
+  });
+  return obs;
+}
+
+function witnessFail(body) {
+  return (body && (body.error || body.reason)) || 'refused';
+}
+
+function witnessDoPreview(box, learnedStart) {
+  var obs = learnedStart ? {} : witnessReadObs(box);
+  if (!learnedStart && !Object.keys(obs).length) { witnessDlg.msg = 'Tick the set you looked at.'; renderWitnessDialog(); return; }
+  var wit = witnessWit;
+  witnessPost(witnessPreviewBody(obs, wit.seq, witnessDlg.gen || 0, learnedStart)).then(function (r) {
+    if (!witnessDlg) return;
+    if (!r.ok || r.body.ok === false) { witnessDlg.preview = null; witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
+    witnessDlg.msg = '';
+    witnessDlg.gen = r.body.gen;
+    if (learnedStart) witnessDlg.lsPreview = r.body;
+    else witnessDlg.preview = { res: r.body, obs: obs };
+    renderWitnessDialog();
+  }).catch(function () { if (witnessDlg) { witnessDlg.msg = 'Request failed.'; renderWitnessDialog(); } });
+}
+
+function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
+  return witnessPost(witnessApplyBody(obs, res.seq, res.gen, res, plan, learnBig, learnedStart)).then(function (r) {
+    if (!r.ok || r.body.ok === false) {
+      if (witnessDlg) { witnessDlg.preview = null; witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); }
+      return;
+    }
+    if (!learnedStart) Object.keys(obs).forEach(function (z) { witnessObs[z] = { states: obs[z] }; });
+    witnessScheduleFollowup(r.body.followup_min, Date.now());
+    if (witnessDlg) {
+      witnessDlg.preview = null;
+      witnessDlg.lsPreview = null;
+      if (learnedStart && witnessDlg.ls) witnessDlg.ls = null;
+      witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
+      renderWitnessDialog();
+    }
+  });
+}
+
+function witnessDoApply(box, learnedStart) {
+  var res = learnedStart ? witnessDlg.lsPreview : (witnessDlg.preview && witnessDlg.preview.res);
+  if (!res) return;
+  var obs = learnedStart ? {} : witnessDlg.preview.obs;
+  var pick = box.querySelector('input[name="wplan"]:checked');
+  var plan = witnessChosenPlan(res, learnedStart ? witnessDlg.ls.plan : (pick ? pick.value : null));
+  window.kcConfirm(witnessConfirmText(res, plan), { title: 'Apply cone correction', okLabel: 'Apply' }).then(function (ok) {
+    if (!ok) return;
+    var big = (res.sets || []).filter(function (s) { return s.learn_big; })[0];
+    var bigP = big ? window.kcConfirm(witnessSoftLimitText(big), { title: 'Large learned change', okLabel: 'Change it' }) : Promise.resolve(false);
+    return bigP.then(function (learnBig) { return witnessSendApply(obs, res, plan, learnBig, learnedStart); });
+  });
+}
+
+function witnessDoSetup(box) {
+  var zones = Array.prototype.filter.call(box.querySelectorAll('.wsetzone'), function (c) { return c.checked; }).map(function (c) { return c.value; });
+  if (!zones.length) { witnessDlg.msg = 'Choose at least one zone.'; renderWitnessDialog(); return; }
+  witnessPost(witnessSetupBody(zones, box.querySelector('#witnessControl').value)).then(function (r) {
+    if (!witnessDlg) return;
+    if (!r.ok || r.body.ok === false) { witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
+    witnessDlg.msg = ''; witnessDlg.step = 'observe'; witnessDlg.ls = r.body.learned_start; witnessDlg.gen = r.body.gen;
+    witnessWit = Object.assign({}, witnessWit, { setup: true, seq: r.body.seq, cone_set: witnessWit && witnessWit.cone_set, pinned_zone: r.body.pinned_zone,
+      zones: zones.map(function (z) { return { zone: Number(z), placed: true, observed: false, anchored: false }; }) });
+    renderWitnessDialog();
+  }).catch(function () { if (witnessDlg) { witnessDlg.msg = 'Request failed.'; renderWitnessDialog(); } });
+}
+
+function witnessDoLearn(action) {
+  var wit = witnessWit;
+  var placed = witnessPlacedZones(wit);
+  var z = placed.length ? placed[0].zone : 0;
+  var text = action === 'learn_undo' ? 'Undo the last learned offset change for ' + witnessZoneText(z) + '?' : 'Reset the learned offsets to zero?';
+  window.kcConfirm(text, { okLabel: action === 'learn_undo' ? 'Undo' : 'Reset' }).then(function (ok) {
+    if (!ok) return;
+    return witnessPost('action=' + action + '&zone=' + (action === 'reset_learned' ? 'all' : z)).then(function (r) {
+      if (witnessDlg) { witnessDlg.msg = (!r.ok || r.body.ok === false) ? witnessFail(r.body) : (action === 'learn_undo' ? 'Undone.' : 'Reset.'); renderWitnessDialog(); }
+    });
+  });
+}
+
+function witnessDialogClick(ev) {
+  var t = ev.target && ev.target.closest ? ev.target.closest('[data-wact]') : null;
+  if (!t || !witnessDlg) return;
+  var box = document.getElementById('witnessPopupBox');
+  var a = t.getAttribute('data-wact');
+  if (a === 'close') closeWitnessDialog();
+  else if (a === 'setup') witnessDoSetup(box);
+  else if (a === 'resetup') { witnessDlg.step = 'setup'; witnessDlg.preview = null; renderWitnessDialog(); }
+  else if (a === 'preview') witnessDoPreview(box, false);
+  else if (a === 'ls_preview') witnessDoPreview(box, true);
+  else if (a === 'apply') witnessDoApply(box, false);
+  else if (a === 'ls_apply') witnessDoApply(box, true);
+  else if (a === 'learn_undo' || a === 'reset_learned') witnessDoLearn(a);
+}
+
+witnessLoadFollowup();
+document.getElementById('witnessConeIcon').addEventListener('click', openWitnessDialog);
+document.getElementById('witnessPopupBox').addEventListener('click', witnessDialogClick);
 
 document.getElementById('profileFeasIcon').addEventListener('click', openFeasInfoPopup);
 document.getElementById('profileLimitIcon').addEventListener('click', openLimitInfoPopup);
@@ -4650,6 +5111,7 @@ document.getElementById('auxCard').addEventListener('click', function (e) {
 function renderWallClockFooter(data) {
   var el = document.getElementById('wallClockFooter');
   if (!el) return;
+  window.kcClockSynced = !!(data && data.time_synced);
   if (data && data.time_synced && data.time_now_epoch > 0) {
     el.textContent = new Date(data.time_now_epoch * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
   } else {
