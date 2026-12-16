@@ -17,6 +17,7 @@
 #include "setup_wizard_progress.h"
 #include "time_sync.h"
 #include "unit_pref.h"
+#include "tc_suspect_store.h"
 #include "witness_offsets_store.h"
 #include "update_settings.h"
 #include "zones_config_cfg_fs.h"
@@ -42,6 +43,7 @@ static const char *const kKilnScopeFiles[] = {
     CT_VERIFY_CFG_FILE_PATH,         /* CT verify store (cfg only since 2026-10-07) */
     SETUP_WIZARD_PROGRESS_FILE_PATH, /* setup wizard progress (cfg only since 2026-10-07) */
     WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE_PLAN WP8) */
+    TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE_PLAN decision 70) */
 };
 
 const char *const *kiln_scope_cfg_files_list(size_t *out_count)
@@ -61,6 +63,7 @@ esp_err_t kiln_scope_cfg_files_delete(int *out_deleted)
     for (size_t i = 0; i < n; i++) {
         /* The witness file goes under its own save lock so a flush in progress cannot recreate it after the erase. */
         esp_err_t err = strcmp(paths[i], WITNESS_OFFSETS_FILE_PATH) == 0 ? witness_offsets_erase_for_reset()
+                        : strcmp(paths[i], TC_SUSPECT_FILE_PATH) == 0    ? tc_suspect_erase_for_reset()
                                                                          : cfg_fs_delete(paths[i]);
         if (err == ESP_OK) {
             deleted++;

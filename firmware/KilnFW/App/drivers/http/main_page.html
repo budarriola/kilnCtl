@@ -3164,6 +3164,13 @@ function updateProfileFeasIcon() {
   });
 }
 
+/* Decision 70: the start refusal for a suspect thermocouple ("tc_suspect", not a readiness item) links the zones page, where the per-zone
+   banner offers "Thermocouple repaired / checked OK"; every other refusal links its readiness item as before. */
+function startRefusalHref(item) {
+  if (item === 'tc_suspect') return '/settings/zones';
+  return '/readiness#' + encodeURIComponent(item);
+}
+
 function proceedToStart(id, startName) {
   window.kcConfirm('Start firing "' + startName + '" now? This energises the heaters and will run for hours.').then(function (ok) {
     if (!ok) return;
@@ -3198,7 +3205,7 @@ function proceedToStart(id, startName) {
             // does not -- navigating straight away would unload the page
             // before the refusal reason was ever read.
             window.kcAlert(result.error || 'refused by the readiness interlock').then(function () {
-              window.location.href = '/readiness#' + encodeURIComponent(result.readiness_item);
+              window.location.href = startRefusalHref(result.readiness_item);
             });
             return;
           }

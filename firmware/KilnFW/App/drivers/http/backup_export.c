@@ -44,6 +44,7 @@
                                    * -- CT normals, the owner's own named example */
 #include "cfg_fs.h"
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
 #include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" array (spare-relay on/off outputs) */
 #include "display_power_cfg.h" /* top-level "display_power" object */
@@ -287,6 +288,21 @@ static BACKUP_EXPORT_NOINLINE void backup_export_witness_offsets(backup_stream_t
     for (size_t z = 0; z < count; z++) {
         backup_stream_printf(s, "%s{\"l\":%.9g,\"n\":%d,\"m\":%u}", z == 0 ? "" : ",", (double)l[z], n[z],
                              (unsigned)m[z]);
+    }
+    backup_stream_printf(s, "]");
+}
+
+/* Top-level "tc_suspect" (decision 70): per zone {"s":0 none / 1 warn / 2 blocks the next start,"m":zone-meaning stamp}. Backed up like the
+ * zones config it is tied to; import keeps a latch only where m equals the restored zone's meaning stamp (a different thermocouple
+ * assignment, type or calibration is a changed thermocouple: cleared). Optional on import (absent = preserve), no format bump. */
+static BACKUP_EXPORT_NOINLINE void backup_export_tc_suspect(backup_stream_t *s)
+{
+    uint8_t st[TC_SUSPECT_MAX_ZONES];
+    uint32_t m[TC_SUSPECT_MAX_ZONES];
+    size_t count = tc_suspect_snapshot(st, m);
+    backup_stream_printf(s, ",\"tc_suspect\":[");
+    for (size_t z = 0; z < count; z++) {
+        backup_stream_printf(s, "%s{\"s\":%u,\"m\":%u}", z == 0 ? "" : ",", (unsigned)st[z], (unsigned)m[z]);
     }
     backup_stream_printf(s, "]");
 }
@@ -953,6 +969,7 @@ esp_err_t backup_export_get_handler(httpd_req_t *req)
     backup_export_aux_outputs(&s);
     backup_export_relay_cycles(&s);
     backup_export_witness_offsets(&s);
+    backup_export_tc_suspect(&s);
     backup_export_degraded_stores(&s);
     backup_export_prefs(&s);
     backup_stream_printf(&s, "}");

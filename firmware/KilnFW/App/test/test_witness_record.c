@@ -1136,6 +1136,61 @@ static void test_wp7c_followup_differ_and_replace(void)
     TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69 LOW-3: and then not again");
 }
 
+// Decision 70 (owner refinement 2026-12-16): the start-blocking suspect-thermocouple latch is lenient: gross excess (>= 30 C beyond the learned
+// offset) on >= 2 accepted looks; anything less is a non-blocking warning.
+static void test_d70_gross_latch_thresholds(void)
+{
+    TEST_CHECK(WITNESS_TC_BLOCK_EXCESS_C == 30.0 && WITNESS_TC_BLOCK_LOOKS == 2, "d70: the named thresholds are 30 C and 2 looks");
+    TEST_CHECK(witness_rec_gross_count(0, 29.9, 0, 0.0) == 0, "d70: 29.9 C does not count");
+    TEST_CHECK(witness_rec_gross_count(0, 30.0, 0, 0.0) == 1, "d70: 30 C counts");
+    TEST_CHECK(witness_rec_gross_count(1, 45.0, 3, 20.0) == 1, "d70: 45 C with a learned 20 C is 25 C unexplained: does not count");
+    TEST_CHECK(witness_rec_gross_count(1, 49.9, 3, 20.0) == 1, "d70: 49.9 - 20 = 29.9 does not count");
+    TEST_CHECK(witness_rec_gross_count(1, 50.0, 3, 20.0) == 2, "d70: 50 - 20 = 30 counts");
+    TEST_CHECK(witness_rec_gross_count(1, 35.0, 3, -20.0) == 2, "d70: a negative learned offset does not shrink the excess");
+    TEST_CHECK(witness_rec_gross_count(1, 35.0, 0, 20.0) == 2, "d70: a learned value with n 0 is not learned");
+    TEST_CHECK(witness_rec_gross_count(255, 99.0, 0, 0.0) == 255, "d70: the counter saturates");
+    // through the commit: zone 2 reads 30 C behind zones 0 and 1
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 30.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.gross_cnt[2] == 1u && x.r.gross_mask == 0u && x.r.warn_mask == 0x04u, "d70: ONE gross look warns but does not latch");
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.gross_cnt[2] == 2u && x.r.gross_mask == 0x04u, "d70: the SECOND gross look latches the zone");
+    tcx_t y;
+    tcx_init(&y, 0.0, 0.0, 29.0);
+    tcx_eval(&y);
+    TEST_CHECK(tcx_commit(&y), "d70 fixture: commit");
+    tcx_eval(&y);
+    TEST_CHECK(tcx_commit(&y) && y.r.gross_cnt[2] == 0u && y.r.gross_mask == 0u && y.r.warn_mask == 0x04u, "d70: 29 C twice only warns, never latches");
+    // the learned offset explains part: 30 C raw with a learned 5 C is 25 C unexplained
+    tcx_t w;
+    tcx_init(&w, 0.0, 0.0, 30.0);
+    for (int z = 0; z < 3; z++) w.n_z[z] = 3;
+    w.l_z[2] = 5.0;
+    tcx_eval(&w);
+    TEST_CHECK(tcx_commit(&w), "d70 fixture: commit");
+    tcx_eval(&w);
+    TEST_CHECK(tcx_commit(&w) && w.r.gross_mask == 0u && w.r.warn_mask == 0x04u, "d70: 30 C raw with a learned 5 C is below the gross threshold: warning only");
+    // AHEAD (reads low) never counts; a replacement restarts the count
+    tcx_t a;
+    tcx_init(&a, 0.0, 0.0, -40.0);
+    tcx_eval(&a);
+    TEST_CHECK(tcx_commit(&a) && a.r.gross_cnt[2] == 0u && a.r.warn_mask == 0u, "d70: an AHEAD (reading low) flag never counts or warns");
+    tcx_t r;
+    tcx_init(&r, 0.0, 0.0, 40.0);
+    tcx_eval(&r);
+    TEST_CHECK(tcx_commit(&r) && r.r.gross_cnt[2] == 1u, "d70 fixture: first gross look");
+    r.f[2].replaced_prev = true;
+    tcx_eval(&r);
+    TEST_CHECK(tcx_commit(&r) && r.r.gross_cnt[2] == 1u && r.r.gross_mask == 0u, "d70: a replacing look restarts the count: still one look");
+    // zones_differ names nobody: nothing counts
+    tcx_t d;
+    tcx_init(&d, 0.0, 40.0, 0.0);
+    d.p[2] = NULL;
+    tcx_eval(&d);
+    TEST_CHECK(tcx_commit(&d) && d.r.gross_cnt[1] == 0u && d.r.warn_mask == 0u, "d70: a zones_differ look counts nothing");
+}
+
 // MED-1: the commit trusts nothing the caller computed: a fresh token, the record recomputes the rest
 static void test_wp7c_commit_freshness(void)
 {
@@ -1308,4 +1363,5 @@ void run_test_witness_record(void)
     test_wp9_set_lz0();
     test_wp7c_followup_look();
     test_wp7c_followup_differ_and_replace();
+    test_d70_gross_latch_thresholds();
 }

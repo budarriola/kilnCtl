@@ -23,6 +23,7 @@
 #include "hal_kv.h"
 #include "hal_esp_common.h" /* hal_status_to_esp_err() -- keeps esp_err_to_name() below meaningful */
 #include "nvs_key_check.h"
+#include "tc_suspect_store.h" /* decision 70: run-end suspect-thermocouple latch */
 #include "flash_hop.h" /* PSRAM-stack callers hop the write onto bx_flash_worker */
 #include "zones_config_accessors.h" /* zone_is_on_off() -- on/off zones have no target_c and no
                                       * meaningful IAE; skip them here, see ON_OFF_ZONE.md
@@ -867,6 +868,7 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
 static void firing_stats_persist_job(void *arg)
 {
     firing_stats_persist_impl((const profile_firing_run_record_t *)arg);
+    (void)tc_suspect_flush(); /* decision 70: the run-end latch is written here, on the flash worker, never by the executor task */
 }
 
 void firing_stats_persist(const profile_firing_run_record_t *rec)
@@ -993,6 +995,8 @@ bool firing_stats_maybe_finalize(profile_firing_run_record_t *out_rec)
         return false;
     }
     firing_stats_build_record(out_rec);
+    /* Decision 70: RAM-only note (no stamp lookup, no I/O, no foreign lock under s_exec.lock); the flash worker persists it. */
+    tc_suspect_note_run_end(s_exec.witness.gross_mask, (uint8_t)(s_exec.witness.warn_mask & ~s_exec.witness.gross_mask));
     s_exec.fs_persisted = true;
     return true;
 }

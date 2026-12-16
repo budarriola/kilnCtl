@@ -16,6 +16,7 @@
 #include "setup_wizard_progress.h"
 #include "time_sync.h"
 #include "update_settings.h"
+#include "tc_suspect_store.h"
 #include "witness_offsets_store.h"
 #include "zones_config_cfg_fs.h" /* ZONES_CFG_FILE_PATH */
 #include "zones_config_json.h"
@@ -84,6 +85,7 @@ static const pref_file_rule_t PREF_FILE_RULES[] = {
     { CT_VERIFY_CFG_FILE_PATH, ct_verify_blob_validate, "ct_verify.bin fails validation" },
     { ITER_TUNE_CFG_FILE_PATH, iter_tune_store_blob_validate, "iter_tune.bin fails validation" },
     { WITNESS_OFFSETS_FILE_PATH, witness_offsets_blob_validate, "witness_off.bin fails validation" },
+    { TC_SUSPECT_FILE_PATH, tc_suspect_blob_validate, "tc_suspect.bin fails validation" },
 };
 
 cfgfs_file_check_t cfgfs_file_check_write(const char *name, bool raw, const void *body, size_t len,

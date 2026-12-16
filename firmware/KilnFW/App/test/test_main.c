@@ -54,6 +54,7 @@ void run_test_weak_release(void);
 void run_test_autotune_allzones_ident(void);
 void run_test_witness_learn(void);
 void run_test_witness_offsets_store(void);
+void run_test_tc_suspect_store(void);
 void run_test_witness_tc(void);
 void run_test_witness_hotstart(void);
 void run_test_witness_record(void);
@@ -221,6 +222,7 @@ int main(void)
     run_test_autotune_allzones_ident();
     run_test_witness_learn();
     run_test_witness_offsets_store();
+    run_test_tc_suspect_store();
     run_test_witness_tc();
     run_test_witness_hotstart();
     run_test_witness_record();

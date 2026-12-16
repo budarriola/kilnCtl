@@ -14,6 +14,8 @@
 #include "kiln_cfg_swap.h"
 #include "system_mode_gate.h"
 #include "system_mode_gate_http.h"
+#include "tc_suspect_store.h"
+#include "witness_offsets_store.h"
 
 /* ---- POST /api/zones/pid --------------------------------------------------
  * Narrow endpoint versus the whole-page POST /api/zones submit: PID gain
@@ -105,6 +107,32 @@
  * (autotune_matrix, zones_get_handler, etc.). */
 #define ZONES_PID_BODY_MAX 128
 
+/* Decision 70 (a): "thermocouple repaired / checked OK" for one zone, carried on this narrow, ADMIN, mode-gated route as
+ * `zone=N&tc_checked=1` (no kp/ki/kd; no new URI). Clears the zone's suspect latch and ALSO its WP8 learned offset (the offset was
+ * learned from cones read against the suspect thermocouple; a repaired or replaced thermocouple makes it meaningless, and a wrong
+ * learned offset only moves predictions, so resetting on "checked OK" too is the safe choice). The gate above already refused a
+ * request while a firing or autotune run is active (409). */
+#if defined(_MSC_VER)
+#define ZONES_TC_NOINLINE static
+#else
+#define ZONES_TC_NOINLINE static __attribute__((noinline))
+#endif
+ZONES_TC_NOINLINE esp_err_t zones_tc_checked_apply(httpd_req_t *req, uint8_t zone_index)
+{
+    esp_err_t err = tc_suspect_clear(zone_index);
+    const esp_err_t off_err = witness_offsets_set(zone_index, 0.0f, 0);
+    httpd_resp_set_type(req, "application/json");
+    if (err != ESP_OK) {
+        ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones/pid tc_checked: zone %u latch not cleared: %s", (unsigned)zone_index,
+                 esp_err_to_name(err));
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"could not save the cleared thermocouple latch\"}");
+    }
+    ESP_LOGI(ZONES_HTTP_TAG, "zone %u thermocouple marked repaired / checked OK (learned offset reset: %s)", (unsigned)zone_index,
+             off_err == ESP_OK ? "yes" : esp_err_to_name(off_err));
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
 esp_err_t zones_pid_post_handler(httpd_req_t *req)
 {
     {
@@ -157,6 +185,12 @@ esp_err_t zones_pid_post_handler(httpd_req_t *req)
     if (zone_index >= thermo_count_now) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "zone is not configured");
         return ESP_OK;
+    }
+    {
+        uint8_t chk = 0;
+        if (zones_config_json_parse_u8_field(body, "tc_checked", 1, 1, &chk)) {
+            return zones_tc_checked_apply(req, zone_index);
+        }
     }
     /* Same parser, same bound (ZONE_PID_GAIN_MAX) as parse_zone_fields()'s
      * z%u_kp/z%u_ki/z%u_kd handling above -- see this handler's own header

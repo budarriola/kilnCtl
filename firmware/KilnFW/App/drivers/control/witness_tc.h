@@ -32,6 +32,13 @@ static inline float witness_tc_odd_slew_c_hr(float rate_c_hr)
 }
 // A look that flags a zone BEHIND / UPRIGHT_LB that no earlier look of the firing flagged asks for another look this many minutes later.
 #define WITNESS_TC_FOLLOWUP_LOOK_MIN 10
+// Decision 70 (owner refinement 2026-12-16): the start-blocking "thermocouple suspect" latch is VERY lenient, because cones sit in a different
+// place from the thermocouple and a big difference can be real. A zone latches BLOCK only when its BEHIND / UPRIGHT_LB excess, minus the part its
+// learned offset L_z (n_z > 0, L_z > 0) already explains, is >= WITNESS_TC_BLOCK_EXCESS_C on >= WITNESS_TC_BLOCK_LOOKS accepted looks of one
+// firing. Any smaller excess, or a single gross look, is a non-blocking WARN. 30 C is three times the 10 C flag threshold (the T8 grids' 20/30 C
+// cells are the only ones a healthy-but-heavy zone cannot reach); two looks stop one misread cone from blocking a firing.
+#define WITNESS_TC_BLOCK_EXCESS_C 30.0
+#define WITNESS_TC_BLOCK_LOOKS 2
 // Learned-offset flag needs at least this many firings of the flagged zone.
 #define WITNESS_TC_MIN_N 2
 

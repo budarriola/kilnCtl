@@ -19,6 +19,7 @@
 #include "pid_fuzzy.h" /* pid_fuzzy_derive_bands() -- fuzzy_model_valid, see its call site below */
 #include "safety_ceiling_sync.h" /* owner request 2026-09-10 -- Pico abs_max_temp_c tracking display */
 #include "web_encoding.h"
+#include "tc_suspect_store.h" /* decision 70: per-zone suspect-thermocouple state */
 
 /* Embedded via EMBED_TXTFILES, pre-gzipped at configure time by
  * App/drivers/CMakeLists.txt -- same convention as every other *_page.html
@@ -669,7 +670,8 @@ esp_err_t zones_get_handler(httpd_req_t *req)
         }
         APPEND("},\"settings_source\":%u}", z->settings_source[SRC_GROUP_LIMITS]);
     }
-    APPEND("]}");
+    /* Decision 70: per-zone suspect-thermocouple state, 0 none / 1 warn (never blocks) / 2 blocks the next start. */
+    APPEND("],\"tc_suspect\":[%u,%u,%u]}", (unsigned)tc_suspect_get(0), (unsigned)tc_suspect_get(1), (unsigned)tc_suspect_get(2));
 
 #undef APPEND
 

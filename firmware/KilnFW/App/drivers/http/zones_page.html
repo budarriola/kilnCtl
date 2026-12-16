@@ -2687,6 +2687,54 @@ function onZoneEnableToggleChanged(ev) {
  * open/closed disclosure state an operator set by hand is lost across a
  * save/reload -- every frame reverts to its zoneBlock()-rendered default
  * (closed) the next time this runs, same as it would on a fresh page load. */
+/* Decision 70 (owner 2026-12-16): per-zone "thermocouple suspect" banner, from GET /api/zones' tc_suspect[] (0 none, 1 warn, 2 blocks the next
+   firing start). No temperature appears in the text (the firmware sends data only), so the C/F rule has nothing to convert. State 2 offers
+   "Thermocouple repaired / checked OK" (admin, through kcConfirm; clears the latch and that zone's learned cone offset) and names the
+   alternative, disabling the thermocouple above. State 1 is a warning only: cones sit in a different place from the thermocouple. */
+function tcSuspectBannerHtml(state, zoneIdx) {
+  var n = (parseInt(zoneIdx, 10) || 0) + 1;
+  if (state === 2) {
+    return '<b>Zone ' + n + ' thermocouple is suspect.</b> On the last firing its cones were far behind its neighbours on repeated looks, so ' +
+      'the thermocouple may read high. The next firing is blocked until you check or repair it and confirm below, or disable the thermocouple ' +
+      'on this page instead (changing its thermocouple, type or calibration also clears this).<br>' +
+      '<button type="button" class="tcchecked" data-zone="' + (n - 1) + '">Thermocouple repaired / checked OK</button>';
+  }
+  if (state === 1) {
+    return '<b>Zone ' + n + ' thermocouple may read high.</b> Cones and the thermocouple sit in different places, so check whether this repeats. ' +
+      'This does not block a firing.';
+  }
+  return '';
+}
+
+function tcSuspectChecked(zoneIdx) {
+  var n = (parseInt(zoneIdx, 10) || 0) + 1;
+  return window.kcConfirm('Mark the zone ' + n + ' thermocouple as repaired or checked OK? This clears the suspect flag and resets the learned cone offset ' +
+    'for this zone, and lets the next firing start. If the thermocouple is still wrong, the next firing may under-fire.').then(function (ok) {
+    if (!ok) return null;
+    return fetch('/api/zones/pid', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'zone=' + encodeURIComponent(String(zoneIdx)) + '&tc_checked=1' }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }).then(function (d) {
+        if (d && d.ok) { loadCurrent(); return true; }
+        window.kcAlert((d && d.error) ? d.error : 'Could not clear the thermocouple flag.');
+        return false;
+      });
+    });
+  });
+}
+
+function renderTcSuspectBanner(zdiv, i) {
+  var st = (current.tc_suspect && current.tc_suspect[i]) || 0;
+  var html = tcSuspectBannerHtml(st, i);
+  if (!html) return;
+  var b = document.createElement('div');
+  b.className = 'tcsuspect';
+  b.setAttribute('style', 'border:2px solid ' + (st === 2 ? '#b00020' : '#b36b00') + ';padding:8px;margin:8px 0;');
+  b.innerHTML = html;
+  var btn = b.querySelector('.tcchecked');
+  if (btn) btn.addEventListener('click', function () { tcSuspectChecked(i); });
+  zdiv.insertBefore(b, zdiv.firstChild);
+}
+
 function renderZones() {
   var thermoCount = parseInt(document.getElementById('thermoCount').value, 10) || 0;
   var relayCount = parseInt(document.getElementById('relayCount').value, 10) || 0;
@@ -2710,6 +2758,7 @@ function renderZones() {
       settings_source: (i === 0 ? 255 : 0) /* zones_http.c's ZONE_SETTINGS_SOURCE_CUSTOM; PID_EXPANSION_PLAN.md 3.5's "default same as zone 0" */ };
     if ((z.thermo_mask || 0) !== effMasks[i]) { z = Object.assign({}, z, { thermo_mask: effMasks[i] }); }
     var zdiv = zoneBlock(z, i, relayCount, thermoCount);
+    renderTcSuspectBanner(zdiv, i);
     el.appendChild(zdiv);
     updateOnOffCycles(zdiv);
   }

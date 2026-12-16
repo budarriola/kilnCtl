@@ -36,6 +36,8 @@
 #include "run_state.h" /* run_state_boot_interrupted_latched()/consume() -- WP7a hot start */
 #include "safety_trip_words.h"
 #include "own_tc_start_gate.h"
+#include "zone_tc_start_gate.h" /* decision 70 */
+#include "tc_suspect_store.h" /* decision 70 */
 #include "sim_backend.h"
 #include "system_mode_gate.h"
 #include "thermo_channel_read.h"
@@ -143,8 +145,10 @@ static int8_t profile_executor_baseline_zone(uint8_t zone_mask)
 static void profile_executor_capture_baseline(uint8_t zone_mask,
                                                bool *out_baseline_valid, float *out_baseline_c,
                                                float *out_warm_start_coolest_c,
-                                               bool *out_ambient_valid, float *out_ambient_c)
+                                               bool *out_ambient_valid, float *out_ambient_c,
+                                               int8_t *out_bad_tc_zone)
 {
+    *out_bad_tc_zone = -1;
     *out_baseline_valid = false;
     *out_baseline_c = NAN;
     *out_warm_start_coolest_c = NAN;
@@ -156,12 +160,20 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     }
 
     int8_t first_active = profile_executor_baseline_zone(zone_mask);
-    if (first_active < 0) {
-        return;
-    }
 
     ThermoChannelSnapshot snap;
     thermo_channels_read(s_exec.thermo_bus, &snap);
+    {   /* decision 70: a zone whose thermocouple is faulted (OPEN, out of range, MAX31856 fault, stale; the Pico J7 TC used as a zone too) refuses the START */
+        uint8_t tm[ZONE_TC_START_ZONES];
+        for (uint8_t zi = 0; zi < ZONE_TC_START_ZONES; zi++) {
+            tm[zi] = 0;
+            (void)zones_config_get_thermo_mask(zi, &tm[zi]);
+        }
+        *out_bad_tc_zone = (int8_t)zone_tc_start_first_bad_zone(zone_mask, tm, snap.ok);
+    }
+    if (first_active < 0) {
+        return;
+    }
     const float *base_ch_c = snap.raw_c;
     const bool *base_ch_ok = snap.ok;
 
@@ -381,6 +393,13 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
+    /* Decision 70: a zone latched "thermocouple suspect" by the last firing's cones blocks the next START until the user marks it
+     * checked or changes its thermocouple (zones page). RAM only, no lock; fails open when the store was never read. */
+    if (profile_id != PROFILE_EXEC_AT_PROFILE_ID && tc_suspect_start_refusal(err_msg, err_cap)) {
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: suspect-thermocouple latch", (unsigned)profile_id);
+        return false;
+    }
+
     /* L23 residual: capture the slot's save revision BEFORE the copy. */
     const bool at_run = (ram_or_null != NULL);
     const uint32_t slot_rev = at_run ? 0u : profiles_http_slot_rev(profile_id);
@@ -542,9 +561,19 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     float warm_start_coolest_captured = NAN;
     bool ambient_valid = false;
     float ambient_c_captured = 0.0f;
+    int8_t bad_tc_zone = -1;
     profile_executor_capture_baseline(p.zone_mask, &baseline_valid, &baseline_c,
                                        &warm_start_coolest_captured,
-                                       &ambient_valid, &ambient_c_captured);
+                                       &ambient_valid, &ambient_c_captured, &bad_tc_zone);
+    if (!at_run && bad_tc_zone >= 0) {
+        if (err_msg) {
+            snprintf(err_msg, err_cap,
+                     "zone %d thermocouple is faulted -- repair or disable it on the zones page (/settings/zones) before firing",
+                     (int)bad_tc_zone + 1);
+        }
+        ESP_LOGW(PE_TAG, "profile_executor_run(%u) refused: zone %d thermocouple faulted", (unsigned)profile_id, (int)bad_tc_zone + 1);
+        return false;
+    }
 
     s_exec_state_t *done_snap = NULL; /* MED-2: see run_refuse_unlock() */
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);

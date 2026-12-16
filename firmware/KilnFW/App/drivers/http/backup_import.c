@@ -81,6 +81,7 @@
                                 * bare ACK -- see the push immediately after the ceiling guard below. */
 #include "update_settings.h" /* WP9: top-level "update_repo" */
 #include "relay_cycles.h" /* top-level "relay_cycles" wear counters */
+#include "tc_suspect_store.h" /* top-level "tc_suspect" suspect-thermocouple latch (decision 70) */
 #include "witness_offsets_store.h" /* top-level "witness_offsets" learned cone offsets */
 #include "aux_outputs_cfg.h" /* top-level "aux_outputs" (spare-relay on/off outputs) */
 #include "display_power_cfg.h" /* top-level "display_power" */
@@ -1216,6 +1217,7 @@ static bool backup_import_relay_cycles(const char *body, bool commit, kiln_cfg_p
 static bool backup_import_prefs(const char *body, bool commit, kiln_cfg_plan_t *plan, char *err_msg,
                                size_t err_cap);
 static bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg, size_t err_cap);
+static bool backup_import_tc_suspect(const char *body, bool commit, char *err_msg, size_t err_cap);
 static bool backup_import_aux_outputs_commit(const char *body, bool enable_phase, bool *wrote, char *err_msg,
                                              size_t err_cap);
 
@@ -3729,6 +3731,9 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {
         return false;
     }
+    if (!backup_import_tc_suspect(body, true, err_msg, err_cap)) {
+        return false;
+    }
     return true;
 }
 
@@ -3971,6 +3976,59 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
     if (witness_offsets_import(l, n, m, &cleared) != ESP_OK) {
         snprintf(err_msg, err_cap,
                  "witness_offsets could not be persisted -- everything else (zones, settings, profiles) was restored");
+        return false;
+    }
+    return true;
+}
+
+/* Optional top-level "tc_suspect" [{"s":0..2,"m":meaning} x up to TC_SUSPECT_MAX_ZONES] (backup_export_tc_suspect(); decision 70). Absent =
+ * no-op. Anything malformed, or a store that cannot persist, refuses the WHOLE restore in pass 1. The commit comes after the zones landed:
+ * a latch is kept only where m equals the restored zone's meaning stamp (an old backup or a changed thermocouple clears it, not an error). */
+static BACKUP_IMPORT_NOINLINE bool backup_import_tc_suspect(const char *body, bool commit, char *err_msg, size_t err_cap)
+{
+    const char *arr = backup_json_obj_find(body, "tc_suspect");
+    if (arr == NULL) {
+        return true;
+    }
+    if (*backup_json_skip_ws(arr) != '[') {
+        snprintf(err_msg, err_cap, "tc_suspect must be an array");
+        return false;
+    }
+    uint8_t st[TC_SUSPECT_MAX_ZONES] = { 0 };
+    uint32_t m[TC_SUSPECT_MAX_ZONES] = { 0 };
+    size_t count = 0;
+    for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
+        if (count >= TC_SUSPECT_MAX_ZONES) {
+            snprintf(err_msg, err_cap, "tc_suspect: more than %u zones", (unsigned)TC_SUSPECT_MAX_ZONES);
+            return false;
+        }
+        double ds = 0.0;
+        double dm = 0.0;
+        bool ok = *backup_json_skip_ws(e) == '{' && backup_json_field_num(e, "s", &ds) && isfinite(ds) && ds >= 0.0 &&
+                  ds <= (double)TC_SUSPECT_BLOCK && (double)(int)ds == ds;
+        if (ok && backup_json_field_num(e, "m", &dm)) {
+            ok = isfinite(dm) && dm >= 0.0 && dm <= 4294967295.0 && (double)(unsigned long long)dm == dm;
+            if (ok) {
+                m[count] = (uint32_t)dm;
+            }
+        }
+        if (!ok) {
+            snprintf(err_msg, err_cap, "tc_suspect[%u]: s must be 0..%u, m a uint32", (unsigned)count, (unsigned)TC_SUSPECT_BLOCK);
+            return false;
+        }
+        st[count] = (uint8_t)ds;
+        count++;
+    }
+    if (!commit) {
+        if (!tc_suspect_can_persist()) {
+            snprintf(err_msg, err_cap, "tc_suspect cannot be saved right now -- nothing was restored");
+            return false;
+        }
+        return true;
+    }
+    uint32_t cleared = 0;
+    if (tc_suspect_import(st, m, &cleared) != ESP_OK) {
+        snprintf(err_msg, err_cap, "tc_suspect could not be persisted -- everything else (zones, settings, profiles) was restored");
         return false;
     }
     return true;
@@ -4814,6 +4872,9 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_apply_body(const char *body, co
     }
     if (!backup_import_witness_offsets(body, false, err_msg, err_cap)) {
         return false; // pass 1: a malformed or out-of-range witness_offsets refuses the WHOLE restore, nothing written
+    }
+    if (!backup_import_tc_suspect(body, false, err_msg, err_cap)) {
+        return false; // pass 1: a malformed tc_suspect refuses the WHOLE restore, nothing written
     }
     if (!backup_import_prefs(body, false, plan, err_msg, err_cap)) {
         return false; // pass 1: an invalid preference refuses the WHOLE restore, nothing written

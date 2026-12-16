@@ -126,6 +126,15 @@ esp_err_t safety_link_get_peer_version_status(SafetyLinkClass *link, bool *known
     return ESP_OK;
 }
 
+/* decision 70 fake: tc_suspect_start_refusal() (the real store is tested in test_tc_suspect_store.c) */
+static bool f_tc_block;
+bool tc_suspect_start_refusal(char *msg, size_t cap)
+{
+    if (!f_tc_block) return false;
+    snprintf(msg, cap, "zone 2 thermocouple read far high on the last firing's cones: check or replace it");
+    return true;
+}
+
 static bool f_danger;
 bool danger_mode_active(void) { return f_danger; }
 bool danger_mode_blocks_start(void) { return f_danger; }
@@ -237,6 +246,16 @@ static void test_start_gates(void)
     TEST_CHECK(strstr(s_reply, "danger mode") != NULL, "refusal names danger mode");
     f_danger = false;
     TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 200 && f_run_calls == 1, "control: same facts start when danger off");
+    /* decision 70: a suspect-thermocouple latch is a 409 naming the zone, item key tc_suspect (the page links /settings/zones) */
+    reset();
+    f_facts.safety_link_up = true;
+    f_facts.estop_verified = true;
+    f_tc_block = true;
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 409 && f_run_calls == 0, "suspect thermocouple latched: 409, executor not started");
+    TEST_CHECK(strstr(s_reply, "\"readiness_item\":\"tc_suspect\"") != NULL && strstr(s_reply, "zone 2 thermocouple") != NULL,
+               "the refusal names the zone and carries the tc_suspect item key");
+    f_tc_block = false;
+    TEST_CHECK(post_ok(profile_exec_start_post_handler, "id=1") == 200 && f_run_calls == 1, "control: the same start passes once the latch is cleared");
 }
 
 static void test_start_body(void)

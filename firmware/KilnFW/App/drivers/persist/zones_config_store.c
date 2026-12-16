@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "cfg_save_lock.h" /* s_zcfg_save_mutex */
+#include "tc_suspect_store.h" /* decision 70: suspect-thermocouple latch hook */
 #include "witness_offsets_store.h" /* WITNESS_CONE_PLAN WP8: learned-offset invalidation hook */
 #include "freertos/task.h" /* xTaskGetCurrentTaskHandle() -- autosave dispatcher identity, 2026-09-16 */
 #include "kiln_cfg_swap.h" /* kiln_cfg_swap_zone_edits_at_risk() -- review 12 LOW-1 */
@@ -611,6 +612,7 @@ static void zones_witness_report_live(void)
         }
     }
     (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
+    (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES); /* decision 70 (b): a changed thermocouple clears its latch */
 }
 
 /* out_found/out_valid are nvs_load_from()'s own outputs, passed straight
@@ -812,6 +814,9 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
         (void)witness_offsets_store_start(); /* the one file read, on the boot/init task */
         zones_witness_report_live();
         (void)witness_offsets_flush();
+        (void)tc_suspect_store_start();
+        zones_witness_report_live(); /* the stamps again, now that the latch file is read */
+        (void)tc_suspect_flush();
     }
 
     /* Single-migration-step hazard fix (2026-09-16, coordinator finding):
@@ -884,6 +889,7 @@ static void zones_autosave_job(void *arg)
      * concurrent zones write -- the PC control bridge's SET_ZONE_PID, which
      * reaches this very function from bx_flash_worker -- does not, and is
      * still saved into the genuinely active slot rather than dropped. */
+    (void)tc_suspect_flush(); /* decision 70 (b): persist a latch clear on the flash worker */
     (void)witness_offsets_flush(); /* WP8: persist a learned-offset clear on the flash worker, not the caller */
     char reason[96];
     reason[0] = '\0';

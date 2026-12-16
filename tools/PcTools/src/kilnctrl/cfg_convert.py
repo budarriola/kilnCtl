@@ -144,9 +144,10 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 # what the mirror-drift check is for).
 # "witness_offsets": [{"l", "n", "m"}] -- learned cone offsets; "m" is the zone-meaning stamp (firmware keeps an
 # offset on restore only where it equals the restored zone's stamp; absent "m" = cleared). Carried verbatim.
+# "tc_suspect": [{"s", "m"}] -- decision 70 suspect-thermocouple latch (s 0 none / 1 warn / 2 blocks the next start), same stamp rule.
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
                            "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
-                           "ramp_assist_stretch_max_pct", "witness_offsets")
+                           "ramp_assist_stretch_max_pct", "witness_offsets", "tc_suspect")
 
 # ELEMENT_AGING C2 (firmware d77dd32d3): ramp-assist stretch cap in percent, firmware range 0..300
 # (RAMP_ASSIST_STRETCH_MAX_PCT_LIMIT), firmware default 100. Top-level, additive, absent in older

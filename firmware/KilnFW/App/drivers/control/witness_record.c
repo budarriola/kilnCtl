@@ -427,6 +427,14 @@ static void tc_eval_learned(const int n_z[WITNESS_REC_ZONES], const double l_z[W
     witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, o);
 }
 
+int witness_rec_gross_count(int count, double behind_c, int n_z, double l_z)
+{
+    double ex = behind_c;
+    if (n_z > 0 && l_z > 0.0) ex -= l_z; // only the part the learned offset does not explain counts
+    if (ex >= WITNESS_TC_BLOCK_EXCESS_C && count < 255) count++;
+    return count;
+}
+
 bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
                            const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES])
 {
@@ -443,8 +451,16 @@ bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_in
         if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) { // LOW-3: a replaced zone starts over: latch and follow-up memory
             r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
             r->fu_mask = (uint8_t)(r->fu_mask & ~(1u << z));
+            r->gross_cnt[z] = 0u;
+            r->gross_mask = (uint8_t)(r->gross_mask & ~(1u << z));
         }
-        if ((behind & (1u << z)) != 0u) r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
+        if ((behind & (1u << z)) != 0u) {
+            r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
+            r->warn_mask = (uint8_t)(r->warn_mask | (1u << z));
+            r->gross_cnt[z] = (uint8_t)witness_rec_gross_count(r->gross_cnt[z], cur.behind_c[z], (n_z != NULL) ? n_z[z] : 0,
+                                                                (l_z != NULL) ? l_z[z] : 0.0);
+            if (r->gross_cnt[z] >= WITNESS_TC_BLOCK_LOOKS) r->gross_mask = (uint8_t)(r->gross_mask | (1u << z));
+        }
     }
     // decision 69: a BEHIND / lower-bound flag (the under-fire side the trims act on) of a zone that no earlier look of the firing carried asks for a follow-up
     // look. An AHEAD flag does not: the follow-up of a low-reading zone's mirror cells only raised its neighbours (measured, plan decision 69).

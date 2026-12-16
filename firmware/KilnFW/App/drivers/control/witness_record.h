@@ -91,6 +91,9 @@ typedef struct {
     int8_t cone_set[WITNESS_SET_CONES]; // WP7b: cone_table indexes (guide, firing, guard), -1 until frozen
     uint32_t cone_gen;          // WP7b: the live-edit generation (live_profile_generation(), uint32) the cone set was computed for
     uint8_t odd_mask;           // WP7c decision 68 (b): per-firing behind-mask latch (bit z: zone z was flagged BEHIND or UPRIGHT_LB at a look); cleared per zone on replaced_prev
+    uint8_t gross_cnt[WITNESS_REC_ZONES]; // decision 70: accepted looks of this firing whose BEHIND excess beyond L_z was >= WITNESS_TC_BLOCK_EXCESS_C
+    uint8_t gross_mask;         // decision 70: zones with gross_cnt >= WITNESS_TC_BLOCK_LOOKS (start-blocking latch at run end)
+    uint8_t warn_mask;          // decision 70: zones flagged BEHIND / UPRIGHT_LB at any look (non-blocking warning at run end)
     uint8_t fu_mask;            // decision 69: zones that already asked for a follow-up look (BEHIND / UPRIGHT_LB); cleared per zone on replaced_prev
     bool tc_seen;               // WP7c: tc_last holds a committed look
     witness_tc_sum_t tc_last;   // WP7c: the latest committed look's witness_tc output (with learned data: the display evaluation)
@@ -242,6 +245,8 @@ uint32_t witness_rec_tc_token(const witness_record_t *r);
 // the summary from inf / n_z / l_z itself, so a caller cannot hand in garbage: latch odd_mask (replaced_prev of inf[z] clears the zone first,
 // then the control behind mask), keep the look's own output (+ the learned excess apart) as the latest and fold it into the run summary.
 // Refused (false, nothing changes) when no setup or `token` != witness_rec_tc_token(r). Bumps seq.
+// Decision 70: the gross-look counter step (pure): count + 1 when behind_c minus the learned part (n_z > 0, l_z > 0) is >= WITNESS_TC_BLOCK_EXCESS_C.
+int witness_rec_gross_count(int count, double behind_c, int n_z, double l_z);
 bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_inference_t *const inf[WITNESS_REC_ZONES],
                            const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES]);
 // The whole accepted look, atomically: validates the tc token, every requested zone (placed, status OK, zone_tok[z] current) BEFORE anything is
