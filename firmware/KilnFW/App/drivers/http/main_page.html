@@ -1008,7 +1008,7 @@ function renderPidPopup(z) {
   // same reason: nothing else on this page persists it either).
   var at = lastAutotuneStatus;
   var atUsable = !!(at && at.zone === pidPopupZone && (at.state === 'done' || at.state === 'aborted') &&
-    (at.method === 'relay' ? at.relay_valid : at.model_valid));
+    at.method !== 'allzones' && (at.method === 'relay' ? at.relay_valid : at.model_valid));
   var proposedHtml = atUsable
     ? ('<div class="proposed">Last autotune this session proposed (' + window.kcEscapeHtml(at.state) + '): ' +
        'Kp=' + at.proposed_kp.toFixed(4) + ' Ki=' + at.proposed_ki.toFixed(5) + ' Kd=' + at.proposed_kd.toFixed(4) +
@@ -4439,7 +4439,9 @@ function pollAutotune() {
       autotuneTrace = [];
       autotuneLastFetchedCount = -1;
     }
-    if (st.sample_count > 0 && st.sample_count !== autotuneLastFetchedCount) {
+    // An all-zones run has its own CSV layout (per-zone columns, selected unit, 40 s period) that this single-zone chart would
+    // mis-parse and convert twice; E7 builds that UI, so the chart is skipped for it.
+    if (st.method !== 'allzones' && st.sample_count > 0 && st.sample_count !== autotuneLastFetchedCount) {
       fetch('/api/autotune/trace.csv').then(function (r) { return r.text(); }).then(function (text) {
         autotuneTrace = parseAutotuneTraceCsv(text);
         autotuneLastFetchedCount = st.sample_count;

@@ -39,7 +39,7 @@
  * The JSON stays Celsius throughout (one unit per document, like every other route); `temp_unit` says the user's selected
  * unit and the front end converts. NaN prints as null. The trace.csv download is the exception: a user-facing file, so it is
  * in the selected unit with the unit in the column names. */
-static const struct { uint16_t mask; const char *name; } k_az_flag_names[] = {
+static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"},           {AUTOTUNE_AZ_FLAG_CP_UNCONVERGED, "cp_unconverged"},
     {AUTOTUNE_AZ_FLAG_CP_NO_CURVE, "cp_no_curve"},   {AUTOTUNE_AZ_FLAG_CLIMB_DONE, "climb_done"},
     {AUTOTUNE_AZ_FLAG_CP_HEADROOM, "cp_headroom"},   {AUTOTUNE_AZ_FLAG_CP_ESTIMATE, "cp_estimate"},
@@ -47,7 +47,7 @@ static const struct { uint16_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_DWELL_DONE, "dwell_done"},     {AUTOTUNE_AZ_FLAG_NOT_SOAKED, "not_soaked"},
     {AUTOTUNE_AZ_FLAG_MISMATCH, "mismatch"},         {AUTOTUNE_AZ_FLAG_DWELL_NONE, "dwell_none"},
     {AUTOTUNE_AZ_FLAG_AUX_RESTART, "aux_restart"},   {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, "hold_refused"},
-    {0x4000u, "guard"},                              {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
+    {0x4000u, "guard"}, /* TODO(E3m): use AUTOTUNE_AZ_FLAG_REACH_STOP once it exists (az_flags widens to uint32) */                              {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
 };
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
 static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb", "settle", "dwell", "", "", ""};
@@ -57,9 +57,10 @@ static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb"
 /* One number (or null for NaN/inf) at d; returns the length. kind: AZ_KIND_NONE or a unit_pref_kind_t. */
 static int az_num(char *d, size_t cap, float v, int kind, const char *fmt)
 {
-    if (!isfinite(v)) return snprintf(d, cap, "null");
     (void)kind; /* JSON is always Celsius */
-    return snprintf(d, cap, fmt, (double)v);
+    int w = isfinite(v) ? snprintf(d, cap, fmt, (double)v) : snprintf(d, cap, "null");
+    if (w < 0) return 0;
+    return ((size_t)w >= cap) ? (int)(cap ? cap - 1 : 0) : w; /* never past the buffer: snprintf reports the WOULD-have length */
 }
 
 /* Appends `,"key":[v0,v1,..]` for the first `cnt` slots. Returns the new offset, or cap when it does not fit. */
@@ -89,9 +90,9 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     const unsigned cnt = (unsigned)((set->tuned_mask & 1u) + ((set->tuned_mask >> 1) & 1u) + ((set->tuned_mask >> 2) & 1u));
     const unsigned phase = (unsigned)st->az_phase;
     int w = snprintf(json + o, cap - o,
-                     ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%u,\"temp_unit\":\"%s\","
+                     ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%lu,\"temp_unit\":\"%s\","
                      "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_flag_names\":[",
-                     phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned)st->az_flags,
+                     phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned long)st->az_flags,
                      unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s);
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;
@@ -606,7 +607,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         int tt_len = http_form_find_field(body, "t_test_c", tt_val, sizeof(tt_val));
         float t_test_c = 0.0f;
         err_msg[0] = '\0';
-        if (tt_len == -2 || tt_len == 0 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
+        if (tt_len == -2 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
             out = ESP_OK;
         } else if (!autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {

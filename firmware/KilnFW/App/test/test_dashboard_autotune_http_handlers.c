@@ -366,7 +366,8 @@ static void test_all_zones(void)
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1000.5") == 200 && f_all_t_test == 1000.5f,
                "t_test_c is read in degrees C on the wire");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 1, "bad t_test_c -> 400, engine not called again");
-    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 400, "empty t_test_c -> 400");
+    f_all_t_test = -1.0f;
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 200 && f_all_t_test == 0.0f, "empty t_test_c is the same as absent: default (0)");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=banana&zone=0") == 400 && f_run_calls == 0, "unknown scope -> 400");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=zone&zone=1") == 200 && f_run_calls == 1 && f_zone == 1, "scope=zone is the legacy path");
     reset();

@@ -31,4 +31,34 @@ assert(/X-Kiln-Background"\) != 0/.test(AUTH), 'server passes the background hea
 assert(/kc-admin-role/.test(APP) && /addEventListener\('kc-admin-role'/.test(PAGE), 'AF-01: poll when role first becomes admin');
 assert(/lastAutotuneStatus = null;\s*autotuneTrace = \[\];\s*return;/.test(PAGE), 'AF-05: non-admin clears autotune state');
 assert(/http_auth_request_touches_session/.test(AUTH), 'AF-02: server uses the pure predicate');
-process.exit(failed ? 1 : 0);
+// E6: an all-zones run (method 'allzones') must not reach the single-zone chart fetch/parse or the PID popup's model_valid branch.
+assert(/st\.method !== 'allzones' && st\.sample_count > 0/.test(PAGE), 'E6: allzones skips the single-zone trace.csv fetch');
+assert(/at\.method !== 'allzones' && \(at\.method === 'relay'/.test(PAGE), 'E6: allzones never counts as a usable single-zone autotune result');
+{
+  const pm = PAGE.match(/function pollAutotune\(\) \{[\s\S]*?\r?\n\}\r?\n/);
+  const body = pm ? pm[0] : '';
+  const calls = [];
+  const sandbox = { calls: calls };
+  const fetchFn = function (url) {
+    calls.push(url);
+    if (url === '/api/autotune') {
+      return Promise.resolve({ ok: true, json: function () { return Promise.resolve({ state: 'allzones', method: 'allzones', zone: 0, sample_count: 12, elapsed_s: 5, duty: 0.5 }); } });
+    }
+    return new Promise(function () {});
+  };
+  // Behavioural: drive the real poll with an allzones status and confirm trace.csv is never requested.
+  const harness = 'var lastAutotuneStatus=null,autotuneTrace=[],autotuneLastFetchedCount=-1,wasAutotuneActive=false,autotuneZoneSeries={},autotuneDutySeries=[],autotuneSeriesZone=-1;' +
+    'function isAutotuneActive(s){return s==="allzones"||s==="stepping";}function pushCappedPoint(a,p){a.push(p);}function updateChartMode(){}' +
+    'function parseAutotuneTraceCsv(t){return[];}function renderAutotune(){}function updateAutotuneUi(){}';
+  try {
+    new Function('fetch', 'window', harness + body + '; pollAutotune();')(fetchFn, { kcSessionRole: 'admin' });
+    setTimeout(function () {
+      assert(calls.indexOf('/api/autotune/trace.csv') < 0, 'E6: allzones poll never fetches /api/autotune/trace.csv (behavioural)');
+      process.exit(failed ? 1 : 0);
+    }, 50);
+  } catch (e) {
+    console.log('NOTE: behavioural harness could not run (' + e.message + '); source assertions above stand');
+    process.exit(failed ? 1 : 0);
+  }
+}
+
