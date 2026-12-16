@@ -9536,6 +9536,26 @@ static void test_e3l_climb_and_dwell(void)
                    (st.az_flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) == 0 && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_QUICK,
                "E3s: 1500 s left under the 16 h cap: no relay, RELAY_TIME, DONE with the Quick result (not RELAY_SHORT at the cap)");
     s_az_relay_test_on = false;
+    /* E3s ordering: late in the run AND a skip rule applies (300 s heater windows: RELAY_WINDOW): the run ends SKIPPED with that rule's flag, never RELAY_TIME */
+    {
+        const float win_save = s_stub_heater_window_ms;
+        l_climb_run(err, sizeof(err));
+        s_az_relay_test_on = true;
+        s_stub_heater_window_ms = 300000.0f;
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        for (int i = 0; i < 600 && k_running() && s_at.az_ws->dwell_n < AZ_DWELL_MIN_SAMPLES - 2u; i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        if (k_running()) {
+            const uint32_t el_s = (uint32_t)((g_test_stub_tick - s_at.az_ws->start_tick) / 1000u);
+            g_test_stub_tick += (TickType_t)(((uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 1500u - el_s) * 1000u);
+            for (int i = 0; i < 40 && k_running(); i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        }
+        autotune_engine_get_status(&st);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0 && (st.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0 &&
+                       (st.az_flags & AUTOTUNE_AZ_FLAG_RELAY_TIME) == 0,
+                   "E3s ordering: 1500 s left AND 300 s windows: SKIPPED with RELAY_WINDOW, not RELAY_TIME (the time check comes after the skip rules)");
+        s_stub_heater_window_ms = win_save;
+        s_az_relay_test_on = false;
+    }
 
 
     /* a dwell that never settles (a slow second mode, tau 6 h): the 4 h maximum ends it flagged not soaked, with the result of what was measured */
