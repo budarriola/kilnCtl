@@ -96,6 +96,7 @@ SCOPED_NON_ZONE_KEYS = {
     "c": ("backup_export_relay_cycles",),
     "l": ("backup_export_witness_offsets",),
     "n": ("backup_export_witness_offsets",),
+    "m": ("backup_export_witness_offsets",),
     "unit": ("backup_export_prefs",),
     "type": ("backup_export_prefs",),
 }

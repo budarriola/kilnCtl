@@ -142,6 +142,8 @@ V4_COUPLING_KEY_PREFIX = "coupling_c"
 # heard of a brand-new additive key still round-trips every OTHER key
 # correctly -- it just cannot explain that one key's fate, which is exactly
 # what the mirror-drift check is for).
+# "witness_offsets": [{"l", "n", "m"}] -- learned cone offsets; "m" is the zone-meaning stamp (firmware keeps an
+# offset on restore only where it equals the restored zone's stamp; absent "m" = cleared). Carried verbatim.
 ADDITIVE_TOP_LEVEL_KEYS = ("relay_cycles", "unit", "ramp_assist", "display_power",
                            "hidden_builtin_profiles", "tz", "relay_names", "stale_or_unknown_stores",
                            "ramp_assist_stretch_max_pct", "witness_offsets")

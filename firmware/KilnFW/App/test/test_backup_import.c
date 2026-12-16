@@ -881,10 +881,12 @@ static void bi_mount_fresh_cfg(void)
     }
 }
 
+extern uint32_t g_bi_live_meaning[3]; /* defined with its stub, zones_config_witness_meaning(), below */
 static void reset_stub_state(void)
 {
     bi_mount_fresh_cfg();
     witness_offsets_reset_for_test();
+    memset(g_bi_live_meaning, 0, sizeof(g_bi_live_meaning));
     test_safety_cfg_store_mark_fetched_for_kiln_cfg_store_test();
     memset(s_writes, 0, sizeof(s_writes));
     /* Stub slots are seeded CUSTOM so tests start from a link-free config. (A live factory board can hold raw 0
@@ -1037,6 +1039,18 @@ bool zones_config_get_ct_mask(uint8_t zone_index, uint8_t *out_mask)
         return false;
     }
     *out_mask = s_writes[zone_index].ct_mask;
+    return true;
+}
+
+/* WITNESS_CONE_PLAN WP8: the live meaning stamp of a zone (the real one hashes the zones config in RAM). The stub
+ * returns what a test put in g_bi_live_meaning; 0 = unknown. */
+uint32_t g_bi_live_meaning[3];
+bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (out_meaning == NULL || zone >= 3) {
+        return false;
+    }
+    *out_meaning = g_bi_live_meaning[zone];
     return true;
 }
 
@@ -9353,25 +9367,32 @@ static void test_relay_cycles_bad_input_refuses_whole_restore(void)
 }
 
 // ---- witness_offsets (WITNESS_CONE_PLAN WP8): learned cone offsets, export + import ----
+/* Live stamps (what the restored zones mean) + the zones hook report. */
+static esp_err_t bi_stamps(const uint32_t m[3])
+{
+    memcpy(g_bi_live_meaning, m, sizeof(g_bi_live_meaning));
+    return witness_offsets_zones_changed(m, 3);
+}
+
 static void test_witness_offsets_round_trip_and_absent_preserves(void)
 {
     TEST_SECTION("backup witness_offsets -- exported, restored after a reset, absent key preserves");
     reset_stub_state();
     wp9_fresh_repo_setting();
     const uint32_t stamps[3] = { 11u, 22u, 33u };
-    TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK, "setup: stamps");
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "setup: stamps");
     TEST_CHECK(witness_offsets_set(0, 4.5f, 2) == ESP_OK && witness_offsets_set(2, -12.25f, 7) == ESP_OK,
                "setup: zones 0 and 2 learned");
     TEST_CHECK(run_export() == ESP_OK, "export succeeds");
-    TEST_CHECK(strstr(s_export_body, "\"witness_offsets\":[{\"l\":4.5,\"n\":2},{\"l\":0,\"n\":0},"
-                                     "{\"l\":-12.25,\"n\":7}]") != NULL,
-               "every zone's l and n are exported, zone order, n 0 = nothing learned");
+    TEST_CHECK(strstr(s_export_body, "\"witness_offsets\":[{\"l\":4.5,\"n\":2,\"m\":11},{\"l\":0,\"n\":0,\"m\":0},"
+                                     "{\"l\":-12.25,\"n\":7,\"m\":33}]") != NULL,
+               "every zone's l, n and meaning stamp are exported, zone order, n 0 = nothing learned");
     char *saved = strdup(s_export_body);
     TEST_CHECK(saved != NULL, "copy the exported document");
     if (saved != NULL) {
         witness_offsets_reset_for_test();
         (void)cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH); // factory reset
-        TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK, "stamps again after the reset");
+        TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps again after the reset (same zone meaning)");
         char err[160] = "";
         TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "the exported document imports back");
         float l = 0;
@@ -9382,17 +9403,33 @@ static void test_witness_offsets_round_trip_and_absent_preserves(void)
         witness_offsets_reset_for_test(); // read the file back: the restore was persisted
         (void)witness_offsets_store_start();
         TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "the restore reached the file");
+
+        // The restored zone 0 means something else (different calibration / TC): its offset is cleared, the
+        // others are kept, and the restore still succeeds.
+        reset_stub_state();
+        wp9_fresh_repo_setting();
+        const uint32_t other[3] = { 99u, 22u, 33u };
+        TEST_CHECK(bi_stamps(other) == ESP_OK, "restored zones: zone 0 means something else now");
+        TEST_CHECK(test_backup_import_apply(saved, err, sizeof(err)), "a stamp mismatch is not an error");
+        TEST_CHECK(!witness_offsets_get(0, &l, &n), "zone 0 offset cleared (meaning differs)");
+        TEST_CHECK(witness_offsets_get(2, &l, &n) && l == -12.25f && n == 7, "zone 2 kept (meaning matches)");
         free(saved);
     }
+    // An old backup (no "m"): every offset is cleared.
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":4.5,\"n\":2},{\"l\":1,\"n\":1}]", err, sizeof(err)),
+               "an old backup without stamps imports");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n) && !witness_offsets_get(1, &l, &n), "no stamp => offsets cleared");
     // Absent key (older backup): live offsets untouched.
     reset_stub_state();
     wp9_fresh_repo_setting();
-    TEST_CHECK(witness_offsets_zones_changed(stamps, 3) == ESP_OK && witness_offsets_set(1, 3.0f, 1) == ESP_OK,
-               "setup: live offset");
-    char err[160] = "";
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_set(1, 3.0f, 1) == ESP_OK, "setup: live offset");
     TEST_CHECK(wp9_import_with("", err, sizeof(err)), "a body without witness_offsets imports");
-    float l = 0;
-    int n = 0;
     TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 3.0f && n == 1, "absent key preserves the live offset");
 }
 
@@ -9406,16 +9443,23 @@ static void test_witness_offsets_bad_input_refuses_whole_restore(void)
         ",\"witness_offsets\":[{\"l\":1,\"n\":-1}]",
         ",\"witness_offsets\":[{\"l\":1,\"n\":1.5}]",
         ",\"witness_offsets\":[{\"l\":1,\"n\":10001}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":-1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":-1}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":4294967296}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":1e300}]",
+        ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":1.5}]",
         ",\"witness_offsets\":[{\"l\":2,\"n\":0}]",
         ",\"witness_offsets\":[{\"l\":1}]",
         ",\"witness_offsets\":[{\"n\":1}]",
         ",\"witness_offsets\":[{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1},{\"l\":1,\"n\":1}]",
         ",\"witness_offsets\":[1]",
     };
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
     for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++) {
         reset_stub_state();
         wp9_fresh_repo_setting();
-        TEST_CHECK(witness_offsets_set(0, 9.0f, 1) == ESP_OK, "setup: a live offset");
+        TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_set(0, 9.0f, 1) == ESP_OK, "setup: a live offset");
         char err[160] = "";
         TEST_CHECK(!wp9_import_with(tails[i], err, sizeof(err)), "a bad witness_offsets is refused");
         TEST_CHECK(strstr(err, "witness_offsets") != NULL, "the error names witness_offsets");
@@ -9426,9 +9470,31 @@ static void test_witness_offsets_bad_input_refuses_whole_restore(void)
     // The hard limit itself is accepted.
     reset_stub_state();
     wp9_fresh_repo_setting();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
     char err[160] = "";
     TEST_CHECK(wp9_import_with(",\"witness_offsets\":[{\"l\":-50,\"n\":1},{\"l\":50,\"n\":10000}]", err, sizeof(err)),
                "+-50 C and n 10000 are accepted");
+}
+
+static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
+{
+    TEST_SECTION("backup witness_offsets -- a store that cannot persist refuses the whole restore in pass 1");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    const uint8_t junk[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: unusable file");
+    witness_offsets_reset_for_test(); // forget RAM: the junk file is read as bad on first use
+    memset(g_fake_rc_counts, 0, sizeof(g_fake_rc_counts));
+    g_fake_rc_restore_calls = 0;
+    char err[160] = "";
+    TEST_CHECK(!wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
+                                ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
+                                err, sizeof(err)),
+               "the restore is refused");
+    TEST_CHECK(strstr(err, "witness_offsets") != NULL, "the error names witness_offsets");
+    TEST_CHECK(g_fake_rc_restore_calls == 0, "relay_cycles (and everything else) was not restored");
 }
 
 // ---- operator preferences (backup gaps 1+2): unit, ramp_assist, display_power, hidden profiles, tz, relay_names ----
@@ -9699,6 +9765,7 @@ void run_test_backup_import(void)
     test_relay_cycles_bad_input_refuses_whole_restore();
     test_witness_offsets_round_trip_and_absent_preserves();
     test_witness_offsets_bad_input_refuses_whole_restore();
+    test_witness_offsets_unwritable_store_refuses_whole_restore();
     test_aux_outputs_import_applies_and_persists();
     test_aux_outputs_absent_is_noop();
     test_aux_outputs_malformed_refuses_whole_restore();

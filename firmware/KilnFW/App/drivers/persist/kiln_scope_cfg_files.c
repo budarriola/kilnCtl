@@ -1,6 +1,8 @@
 // See kiln_scope_cfg_files.h for the rationale.
 #include "kiln_scope_cfg_files.h"
 
+#include <string.h>
+
 #include "esp_log.h"
 
 #include "adaptive_tune.h"
@@ -57,7 +59,9 @@ esp_err_t kiln_scope_cfg_files_delete(int *out_deleted)
     size_t n = 0;
     const char *const *paths = kiln_scope_cfg_files_list(&n);
     for (size_t i = 0; i < n; i++) {
-        esp_err_t err = cfg_fs_delete(paths[i]);
+        /* The witness file goes under its own save lock so a flush in progress cannot recreate it after the erase. */
+        esp_err_t err = strcmp(paths[i], WITNESS_OFFSETS_FILE_PATH) == 0 ? witness_offsets_erase_for_reset()
+                                                                         : cfg_fs_delete(paths[i]);
         if (err == ESP_OK) {
             deleted++;
         } else if (err != ESP_ERR_NOT_FOUND && err != ESP_ERR_INVALID_STATE) {

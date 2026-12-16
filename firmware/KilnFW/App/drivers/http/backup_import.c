@@ -3707,9 +3707,6 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
     if (!backup_import_relay_cycles(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
-    if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {
-        return false; // zones already landed: reported as a partial write by the caller
-    }
     if (!backup_import_prefs(body, true, NULL, err_msg, err_cap)) {
         return false; // zones already landed: reported as a partial write by the caller
     }
@@ -3727,6 +3724,10 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i, save_err);
             return false;
         }
+    }
+    /* LAST write step: pass 1 proved the store can persist; the stamps are compared with the restored zones. */
+    if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {
+        return false;
     }
     return true;
 }
@@ -3905,11 +3906,13 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_relay_cycles(const char *body, 
     return true;
 }
 
-/* Optional top-level "witness_offsets" [{"l":degC,"n":firings} x up to WITNESS_OFFSETS_MAX_ZONES]
+/* Optional top-level "witness_offsets" [{"l":degC,"n":firings,"m":meaning} x up to WITNESS_OFFSETS_MAX_ZONES]
  * (backup_export_witness_offsets()). Absent = no-op. Present: an array of at most one entry per zone, each
- * with a finite l within the 50 C hard limit and an integer n in 0..WITNESS_OFFSETS_MAX_N (n 0 needs l 0);
- * anything else refuses the WHOLE restore in pass 1. Zones missing from a short array are cleared. The commit
- * runs after the zones landed, so the restored values carry the restored zones' meaning stamp. */
+ * with a finite l within the 50 C hard limit and an integer n in 0..WITNESS_OFFSETS_MAX_N (n 0 needs l 0) and an
+ * optional integer meaning stamp m; anything else refuses the WHOLE restore in pass 1, and so does a store that
+ * cannot persist. Zones missing from a short array are cleared. The commit is the LAST write step, after the zones
+ * landed: an offset is kept only where m equals the restored zone's meaning stamp, otherwise (or with no m, an old
+ * backup) it is cleared and logged, not an error. */
 static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *body, bool commit, char *err_msg,
                                                                  size_t err_cap)
 {
@@ -3923,6 +3926,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
     }
     float l[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
     int n[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
+    uint32_t m[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
     size_t count = 0;
     for (const char *e = backup_json_arr_first(arr); e != NULL; e = backup_json_arr_next(e)) {
         if (count >= WITNESS_OFFSETS_MAX_ZONES) {
@@ -3931,11 +3935,20 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
         }
         double dl = 0.0;
         double dn = 0.0;
-        if (*backup_json_skip_ws(e) != '{' || !backup_json_field_num(e, "l", &dl) ||
-            !backup_json_field_num(e, "n", &dn) || (double)(long long)dn != dn || dn < 0.0 ||
-            dn > (double)WITNESS_OFFSETS_MAX_N || !(dl >= -(double)WITNESS_OFFSETS_HARD_C) ||
-            !(dl <= (double)WITNESS_OFFSETS_HARD_C)) {
-            snprintf(err_msg, err_cap, "witness_offsets[%u]: l must be within +-%d C and n an integer 0..%d",
+        double dm = 0.0;
+        /* Range-check BEFORE any integer cast: (long long)1e300 or inf is undefined behaviour. */
+        bool ok = *backup_json_skip_ws(e) == '{' && backup_json_field_num(e, "l", &dl) &&
+                  backup_json_field_num(e, "n", &dn) && isfinite(dn) && dn >= 0.0 &&
+                  dn <= (double)WITNESS_OFFSETS_MAX_N && (double)(long long)dn == dn && dl >= -(double)WITNESS_OFFSETS_HARD_C &&
+                  dl <= (double)WITNESS_OFFSETS_HARD_C;
+        if (ok && backup_json_field_num(e, "m", &dm)) {
+            ok = isfinite(dm) && dm >= 0.0 && dm <= 4294967295.0 && (double)(unsigned long long)dm == dm;
+            if (ok) {
+                m[count] = (uint32_t)dm;
+            }
+        }
+        if (!ok) {
+            snprintf(err_msg, err_cap, "witness_offsets[%u]: l must be within +-%d C, n an integer 0..%d, m a uint32",
                      (unsigned)count, (int)WITNESS_OFFSETS_HARD_C, WITNESS_OFFSETS_MAX_N);
             return false;
         }
@@ -3948,12 +3961,17 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
         count++;
     }
     if (!commit) {
+        if (!witness_offsets_can_persist()) {
+            snprintf(err_msg, err_cap, "witness_offsets cannot be saved right now -- nothing was restored");
+            return false;
+        }
         return true;
     }
-    if (witness_offsets_import(l, n) != ESP_OK) {
+    uint32_t cleared = 0;
+    if (witness_offsets_import(l, n, m, &cleared) != ESP_OK) {
         snprintf(err_msg, err_cap,
-                 "witness_offsets could not be persisted -- zones and relay_cycles already landed; "
-                 "preferences and profiles were NOT written");
+                 "witness_offsets could not be persisted -- zones and the other settings already landed; "
+                 "profiles were NOT written");
         return false;
     }
     return true;

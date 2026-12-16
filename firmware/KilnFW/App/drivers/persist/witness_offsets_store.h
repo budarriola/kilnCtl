@@ -7,11 +7,11 @@
 //
 // MEANING STAMP. Each zone's entry carries a hash of what the offset is a statement ABOUT: the zone's
 // thermocouple assignment (thermo_mask), TC type, calibration offset and sheath lag tau
-// (witness_offsets_meaning_hash()). zones_config_store.c reports the live stamps through
-// witness_offsets_zones_changed() after every zones save and at load; a zone whose stamp differs has its
-// learned offset cleared and persisted (logs "zX cal"). Zone writes are refused while running, so this
-// happens between firings. witness_offsets_get() additionally refuses an entry whose stamp is not the
-// current one (fail safe if a clear could not be written).
+// (witness_offsets_meaning_hash()). witness_offsets_get() validates against the LIVE zones config in RAM
+// (zones_config_witness_meaning(), computed under the zones lock), so an offset is never served for a zone whose
+// meaning changed, whether or not the change was saved. witness_offsets_zones_changed() (zones_config_store.c, after
+// every save attempt whatever its result, and at load) additionally clears the stale entries and marks the table
+// dirty for witness_offsets_flush(). An unknown live stamp (0) serves nothing and refuses set/import.
 //
 // n_z > 0 means "learned" (has_learned in the solve input, including L_z = 0). n_z == 0 means none.
 //
@@ -70,24 +70,31 @@ bool witness_offsets_values_ok(float l, int n);
 /* PURE. FNV-1a over thermo_mask, tc_type, cal_offset_c (-0.0 == +0.0, NaN canonical) and tau_s. Never 0. */
 uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, float cal_offset_c, uint16_t tau_s);
 
+/* Provided by zones_config_accessors.c (host tests stub it): the live witness_offsets_meaning_hash() of a zone's
+ * thermocouple assignment, TC type, calibration offset and lag tau read from the zones config in RAM under the zones
+ * lock. False for a zone that does not exist. */
+bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning);
+
 /* Loads the file into RAM (the ONLY file read), then reconciles any stamps reported earlier. Call once at boot
  * from the init task, before the zones load hook (zones_config_store.c nvs_load does). Idempotent. A missing or
- * bad file leaves "no offsets" (a bad one is logged and left on flash untouched). Returns an error only for an
- * unusable existing file. witness_offsets_get/snapshot never load: before start they report nothing. */
+ * bad file leaves "no offsets" (a bad one is logged and left on flash untouched). Returns an error for an unusable
+ * existing file, or ESP_ERR_INVALID_STATE when cfg_fs is not mounted: then the store stays UNSTARTED and the next
+ * set/import/flush/can_persist retries the read (nothing is ever written over an unread file). witness_offsets_get/snapshot never load: before start they report nothing. */
 esp_err_t witness_offsets_store_start(void);
 
-/* True and fills the l and n outputs when zone has a learned offset (n > 0) whose meaning stamp is the current one.
- * RAM only; safe from the executor. */
+/* True and fills the l and n outputs when zone has a learned offset (n > 0) whose meaning stamp equals the LIVE one
+ * (false when the live stamp is unknown). RAM only; safe from the executor. */
 bool witness_offsets_get(uint8_t zone, float *l, int *n);
 
 /* Sets one zone (n == 0 clears it: l must then be 0). Stamps the zone's current meaning. RAM first, then one
- * write (httpd handler; loads the file first if start was never called); no write when nothing changed. Returns ESP_ERR_INVALID_ARG for out-of-range input, or the write
- * error (RAM keeps the new value). Do not call under s_exec.lock. */
+ * write (httpd handler; reads the file first if it was never read); no write when nothing changed. Returns
+ * ESP_ERR_INVALID_ARG for out-of-range input, ESP_ERR_INVALID_STATE (nothing changed) when n > 0 and the zone's live
+ * stamp is unknown or the file could not be read yet, or the write error (RAM keeps the new value). Do not call under s_exec.lock. */
 esp_err_t witness_offsets_set(uint8_t zone, float l, int n);
 
 /* Zones-config hook (zones_config_store.c nvs_save/nvs_load): `meaning[i]` is the live
  * witness_offsets_meaning_hash() of zone i. RAM ONLY: records the stamps, clears every learned zone whose stamp
- * differs and marks the table dirty. NEVER reads or writes a file and takes no save lock, so any task (executor,
+ * differs (a stamp of 0 on file never matches) and marks the table dirty. NEVER reads or writes a file and takes no save lock, so any task (executor,
  * autotune, httpd) may call it directly. The persist is witness_offsets_flush(). */
 esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count);
 
@@ -96,15 +103,28 @@ esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count);
  * not dirty. A failed write leaves it dirty for the next flush. */
 esp_err_t witness_offsets_flush(void);
 
-/* True while a clear/adoption/set is not yet persisted. */
+/* True while a clear/set is not yet persisted. */
 bool witness_offsets_dirty(void);
 
-/* Backup export: copies the raw RAM table (zones with n == 0 report l = 0). Returns the zone count. */
-size_t witness_offsets_snapshot(float l_out[WITNESS_OFFSETS_MAX_ZONES], int n_out[WITNESS_OFFSETS_MAX_ZONES]);
+/* True when a set/import can write now: the file was read (or is confirmed absent), is not an unusable file we
+ * refuse to overwrite, cfg_fs is mounted and no factory reset is in flight. Backup import pass 1 calls it. */
+bool witness_offsets_can_persist(void);
 
-/* Backup import: replaces every zone in one write (n == 0 clears). All values must pass
- * witness_offsets_values_ok() or nothing changes (ESP_ERR_INVALID_ARG). */
-esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const int n[WITNESS_OFFSETS_MAX_ZONES]);
+/* Factory reset (kiln_scope_cfg_files_delete): deletes the file and clears the RAM table UNDER the witness save lock,
+ * so a flush in progress cannot recreate it after the erase. Returns cfg_fs_delete()'s result. */
+esp_err_t witness_offsets_erase_for_reset(void);
+
+/* Backup export: copies the raw RAM table (zones with n == 0 report l = 0 and meaning 0). Returns the zone count. */
+size_t witness_offsets_snapshot(float l_out[WITNESS_OFFSETS_MAX_ZONES], int n_out[WITNESS_OFFSETS_MAX_ZONES],
+                                uint32_t meaning_out[WITNESS_OFFSETS_MAX_ZONES]);
+
+/* Backup import: replaces every zone in one write (n == 0 clears). All values must pass witness_offsets_values_ok()
+ * or nothing changes (ESP_ERR_INVALID_ARG). A zone with n > 0 is kept only when backup_meaning[z] equals the live
+ * meaning stamp of the RESTORED zone; otherwise (mismatch, or an old backup with no stamp: pass NULL or 0) it is
+ * cleared and its bit set in *cleared_mask (not an error). ESP_ERR_INVALID_STATE (nothing changed) when a kept
+ * candidate's live stamp is unknown or the file could not be read. */
+esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const int n[WITNESS_OFFSETS_MAX_ZONES],
+                                 const uint32_t backup_meaning[WITNESS_OFFSETS_MAX_ZONES], uint32_t *cleared_mask);
 
 /* Host tests only: forget RAM state so the next call reloads the file. */
 void witness_offsets_reset_for_test(void);

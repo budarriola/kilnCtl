@@ -597,6 +597,22 @@ static bool zones_config_persist_migrated_blob_verified(uint8_t on_disk_version_
     return false;
 }
 
+/* WITNESS_CONE_PLAN sec 7.1 invalidation: reports every zone's LIVE meaning stamp (thermocouple assignment, TC type,
+ * calibration offset, sheath lag tau, read from the RAM config) to the learned-offset store, which clears the zones
+ * whose stamp changed (RAM only; the persist is witness_offsets_flush()). Called after every save ATTEMPT whatever
+ * its result, on the refused-save paths, and at load, so a RAM change that never reached flash still clears. */
+_Static_assert(MAX31856_CHANNEL_COUNT >= WITNESS_OFFSETS_MAX_ZONES, "learned-offset store zones must exist in the zones config");
+static void zones_witness_report_live(void)
+{
+    uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
+    for (uint8_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
+        if (!zones_config_witness_meaning(z, &wm[z])) {
+            wm[z] = 0u;
+        }
+    }
+    (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
+}
+
 /* out_found/out_valid are nvs_load_from()'s own outputs, passed straight
  * through -- see FIX 1's history here: zones_http_start() used to reconstruct
  * "was anything found in kiln_nvs" from s_zones.cfg.version != 0 after this
@@ -605,19 +621,6 @@ static bool zones_config_persist_migrated_blob_verified(uint8_t on_disk_version_
  * a newer-than-firmware blob nvs_load_from() refused and zeroed" (version
  * also reads 0, because the refusal path memsets out_cfg). Both callers now
  * get the real found/valid flags instead of guessing from the zeroed struct. */
-/* WITNESS_CONE_PLAN sec 7.1 invalidation: what a zone's learned cone offset is a statement ABOUT (thermocouple
- * assignment, TC type, calibration offset, sheath lag tau), hashed per zone. Reported to the learned-offset
- * store after every zones save and at load; it clears the zones whose stamp changed. Pure RAM compare when
- * nothing changed. Call outside the zones locks (a clear writes the cfg file). */
-_Static_assert(MAX31856_CHANNEL_COUNT >= WITNESS_OFFSETS_MAX_ZONES, "learned-offset store zones must exist in the zones config");
-static void zones_witness_meanings(const zones_cfg_t *c, uint32_t out[WITNESS_OFFSETS_MAX_ZONES])
-{
-    for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
-        const zone_cfg_t *zc = &c->zones[z];
-        out[z] = witness_offsets_meaning_hash(zc->thermo_mask, zc->tc_type, zc->cal_offset_c, zc->tc_sheath_tau_s);
-    }
-}
-
 esp_err_t nvs_load(bool *out_found, bool *out_valid)
 {
     bool migrated_from_nvs = false;
@@ -806,10 +809,8 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
          * an unusable config load leaves the existing types alone rather
          * than resetting them to the zeroed struct's default. */
         zones_config_push_all_relay_types();
-        uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
-        zones_witness_meanings(&s_zones.cfg, wm);
         (void)witness_offsets_store_start(); /* the one file read, on the boot/init task */
-        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
+        zones_witness_report_live();
         (void)witness_offsets_flush();
     }
 
@@ -932,11 +933,13 @@ esp_err_t nvs_save(void)
      * fault over a zones edit at the next boot, refuse the save; HTTP writers map this to 409. */
     if (kiln_cfg_swap_zone_edits_at_risk()) {
         ESP_LOGW(ZONES_HTTP_TAG, "zones config NOT saved: a kiln-config rollback journal is pending");
+        zones_witness_report_live(); /* the RAM change a setter just made still invalidates learned offsets */
         return ESP_ERR_INVALID_STATE;
     }
     if (s_zones_cfg_undecided) {
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT saved: this boot could not read the stored config (load fault "
                                  "latched), a save would overwrite a possibly higher-rev file with defaults -- reboot");
+        zones_witness_report_live();
         return ESP_ERR_INVALID_STATE;
     }
     /* Persist a SNAPSHOT, never the live struct: copy s_zones.cfg and read the rev under
@@ -947,12 +950,14 @@ esp_err_t nvs_save(void)
     zones_cfg_t *snap = persist_scratch_alloc(sizeof(*snap));
     if (snap == NULL) {
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: no memory for the snapshot");
+        zones_witness_report_live();
         return ESP_ERR_NO_MEM;
     }
     zcfg_save_lock(); /* outer lock; rev read .. rev bump below; see s_zcfg_save_mutex */
     if (cfg_save_lock_reset_refused()) { /* factory reset in flight (pref_cfg_fs.h writer fence) */
         zcfg_save_unlock();
         free(snap);
+        zones_witness_report_live();
         return ESP_ERR_INVALID_STATE;
     }
     zones_cfg_lock();
@@ -977,8 +982,6 @@ esp_err_t nvs_save(void)
     }
     zones_cfg_unlock();
 
-    uint32_t wm[WITNESS_OFFSETS_MAX_ZONES];
-    zones_witness_meanings(snap, wm);
     esp_err_t err = zones_config_cfg_fs_save(snap, new_zones_rev);
     free(snap);
     if (err == ESP_OK) {
@@ -986,17 +989,16 @@ esp_err_t nvs_save(void)
         s_zones_cfg_rev = new_zones_rev;
         zones_cfg_unlock();
         zcfg_save_unlock();
-        /* WP8: a zone whose TC assignment/type/calibration/lag changed loses its learned cone offset. Outside
-         * the zones save lock; its own write failure is logged inside the store and never fails this save. */
-        /* RAM only (no file I/O, no lock): compares the stamps and marks the zones dirty. The persist is
-         * witness_offsets_flush() in zones_autosave_job(), dispatched onto the flash worker below. */
-        (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
     } else {
         zcfg_save_unlock();
         ESP_LOGE(ZONES_HTTP_TAG, "zones config NOT persisted: %s -- NVS is no longer written, the change "
                                  "lives in RAM until reboot",
                  esp_err_to_name(err));
     }
+    /* WP8: a zone whose TC assignment/type/calibration/lag changed in RAM loses its learned cone offset, whether or
+     * not this save reached flash. RAM only (no file I/O, no save lock): the persist is witness_offsets_flush() in
+     * zones_autosave_job(), dispatched onto the flash worker below. */
+    zones_witness_report_live();
 
     /* docs/KILN_PROFILES_PLAN.md section 2.4 (2026-09-14 "finish upload/
      * download" follow-up, item 13 -- auto-save): every zones-config write

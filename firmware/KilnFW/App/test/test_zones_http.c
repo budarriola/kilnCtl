@@ -2598,6 +2598,54 @@ static void test_witness_offsets_cleared_on_zone_meaning_change(void)
     witness_offsets_reset_for_test();
 }
 
+/* WITNESS_CONE_PLAN WP8 review: the offset must not outlive a RAM meaning change whose save failed or was refused,
+ * and the clear must reach the file through the autosave job's flush. */
+static void test_witness_offsets_refused_when_zone_save_fails(void)
+{
+    TEST_SECTION("zones save -- a calibration change whose save FAILS or is refused still refuses the learned offset");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_set(1, -3.0f, 1) == ESP_OK,
+               "setup: zones 0 and 1 learned");
+    float l = 0;
+    int n = 0;
+    zones_config_cfg_fs_set_write_fn(zh_failing_cfg_write_fn);
+    TEST_CHECK(!zones_config_set_cal_offset(0, 2.5f), "the setter reports the failed save");
+    zones_config_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a failed save leaves RAM changed: the stale offset is refused");
+    TEST_CHECK(witness_offsets_get(1, &l, &n), "zone 1 untouched");
+    TEST_CHECK(witness_offsets_dirty() || witness_offsets_flush() == ESP_OK, "the clear is pending or already flushed");
+    /* A refused save (kiln swap at risk): same. */
+    TEST_CHECK(zones_config_set_cal_offset(0, 0.0f), "setup: back to the learned calibration");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "relearn zone 0");
+    s_test_swap_zone_edits_at_risk = true;
+    TEST_CHECK(!zones_config_set_tc_sheath_tau(0, 25.0f), "refused save");
+    s_test_swap_zone_edits_at_risk = false;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "a refused save leaves RAM changed: the offset is refused");
+    witness_offsets_reset_for_test();
+}
+
+static void test_witness_offsets_clear_persisted_by_autosave_flush(void)
+{
+    TEST_SECTION("zones save -- the learned-offset clear reaches the file via the autosave job's flush");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: zone 0 learned");
+    TEST_CHECK(zones_config_set_cal_offset(0, 1.25f), "calibration changes (save + autosave)");
+    TEST_CHECK(!witness_offsets_dirty(), "the autosave job flushed the clear");
+    witness_offsets_reset_for_test();
+    TEST_CHECK(witness_offsets_store_start() == ESP_OK, "reload the file");
+    TEST_CHECK(nvs_save() == ESP_OK, "the stamps are reported again");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "the file no longer carries the zone 0 offset");
+    witness_offsets_reset_for_test();
+}
+
 /* persfx3 LOW-5: the narrow setters must refuse -- and leave RAM alone -- while the stored config is undecided. */
 static void test_narrow_setters_refuse_while_undecided(void)
 {
@@ -17664,6 +17712,8 @@ void run_test_zones_http(void)
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
     test_witness_offsets_cleared_on_zone_meaning_change();
+    test_witness_offsets_refused_when_zone_save_fails();
+    test_witness_offsets_clear_persisted_by_autosave_flush();
     test_zr41_thermo_mask_refusal_text();
     test_onoff_zone_thermocouple_rule();
     test_ot01_one_thermocouple_per_zone();

@@ -709,8 +709,7 @@ States `<g>,<f>,<u>` are 0..3 (sec 3.2). `expect_trims` has one value per zone.
   a misread small unless the user confirms a big step; `far` is set when |D - `L_z`| > 15 C and
   `n_z` >= 2, and then the big-step confirm defaults to No; one-level Undo recovers a misread noticed
   later.
-- **Invalidation:** a change to a zone's thermocouple assignment, TC type, calibration (offset or
-  gain) or sheath lag-compensation tau (`tc_lag_comp.c`) clears that zone's `L_z` and logs `zX cal`.
+- **Invalidation:** a change to a zone's thermocouple assignment, TC type, calibration offset or sheath lag-compensation tau (`tc_lag_comp.c`) clears that zone's `L_z` and logs `zX cal`.
   Zone writes are refused while running, so this happens between firings; WP8 hooks the zone-config
   save path and compares old and new per zone.
 - **Store:** `drivers/persist/witness_offsets_store.c/.h`, one small versioned cfg-only file

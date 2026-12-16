@@ -1,4 +1,5 @@
 #include "zones_http_internal.h"
+#include "witness_offsets_store.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -102,6 +103,23 @@ bool zones_config_set_coil_power_w(uint8_t zone_index, float power_w)
         return false;
     }
     return nvs_save() == ESP_OK;
+}
+
+/* WITNESS_CONE_PLAN WP8: the LIVE meaning stamp of a zone's learned cone offset, read from the RAM config under the
+ * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under). */
+bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
+{
+    if (out_meaning == NULL || zone >= MAX31856_CHANNEL_COUNT) {
+        return false;
+    }
+    zones_cfg_lock();
+    const uint8_t mask = s_zones.cfg.zones[zone].thermo_mask;
+    const uint8_t type = s_zones.cfg.zones[zone].tc_type;
+    const float cal = s_zones.cfg.zones[zone].cal_offset_c;
+    const uint16_t tau = s_zones.cfg.zones[zone].tc_sheath_tau_s;
+    zones_cfg_unlock();
+    *out_meaning = witness_offsets_meaning_hash(mask, type, cal, tau);
+    return true;
 }
 
 bool zones_config_get_cal_offset(uint8_t zone_index, float *out_cal_offset_c)
