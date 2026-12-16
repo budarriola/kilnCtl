@@ -217,4 +217,23 @@ void run_test_witness_tc(void)
         witness_tc_suspect(z, 4, TH, &o);
         TEST_CHECK(o.mask == 4u && !o.zones_differ, "one odd zone of four is named");
     }
+    // Decision 68 (min2): the latch takes BEHIND / UPRIGHT_LB only, never AHEAD; step lag takes any of the three; zones_differ withdraws both.
+    {
+        witness_tc_zone_in_t z[3] = {bent(0.0), bent(-25.0), bent(0.0)};
+        witness_tc_suspect(z, 3, TH, &o);
+        TEST_CHECK(o.mask == 2u && (o.reason[1] & WITNESS_TC_REASON_AHEAD), "68 fixture: the low reader is flagged AHEAD");
+        TEST_CHECK(witness_tc_behind_mask(&o) == 0u, "68: an AHEAD flag never latches (never triggers odd)");
+        double lag = 0.0;
+        TEST_CHECK(witness_tc_step_lag(&o, 1, &lag) && fabs(lag - 25.0) < 1e-9, "68 d: an AHEAD zone gets the wider step, lag = its ahead excess");
+        TEST_CHECK(!witness_tc_step_lag(&o, 0, &lag), "68 d: an unflagged zone has no step lag");
+        witness_tc_zone_in_t b[3] = {bent(0.0), bent(18.0), bent(0.0)};
+        witness_tc_suspect(b, 3, TH, &o);
+        TEST_CHECK(witness_tc_behind_mask(&o) == 2u, "68: a BEHIND flag latches");
+        TEST_CHECK(witness_tc_step_lag(&o, 1, &lag) && fabs(lag - 18.0) < 1e-9, "68 d: lag of a BEHIND zone");
+        witness_tc_zone_in_t u[3] = {bent(0.0), bent(1.0), upright(16.0)};
+        witness_tc_suspect(u, 3, TH, &o);
+        TEST_CHECK((o.reason[2] & WITNESS_TC_REASON_UPRIGHT_LB) && (witness_tc_behind_mask(&o) & 4u), "68: an UPRIGHT_LB flag latches");
+        o.zones_differ = true; // whatever the reasons, a look that names nobody withdraws every decision
+        TEST_CHECK(witness_tc_behind_mask(&o) == 0u && !witness_tc_step_lag(&o, 2, &lag), "68: zones_differ withdraws the latch and the step");
+    }
 }

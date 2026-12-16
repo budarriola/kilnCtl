@@ -127,3 +127,22 @@ void witness_tc_suspect(const witness_tc_zone_in_t *z, int n, double th_c, witne
     for (int i = 0; i < n; i++)
         if (out->reason[i]) out->mask |= 1u << i;
 }
+
+// Decision 68: the min2 latch. Only BEHIND / UPRIGHT_LB; AHEAD and the learned reasons never; nothing when zones_differ.
+unsigned witness_tc_behind_mask(const witness_tc_out_t *o)
+{
+    if (!o || o->zones_differ) return 0u;
+    unsigned m = 0u;
+    for (int i = 0; i < WITNESS_TC_MAX_ZONES; i++)
+        if (o->reason[i] & (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB)) m |= 1u << i;
+    return m;
+}
+
+// Decision 68 (d): this look's lag of a zone flagged BEHIND, AHEAD or UPRIGHT_LB (not zones_differ): max(excess_behind, excess_ahead).
+bool witness_tc_step_lag(const witness_tc_out_t *o, int z, double *lag_c)
+{
+    if (!o || o->zones_differ || z < 0 || z >= WITNESS_TC_MAX_ZONES) return false;
+    if (!(o->reason[z] & (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_AHEAD | WITNESS_TC_REASON_UPRIGHT_LB))) return false;
+    if (lag_c) *lag_c = o->excess_behind_c[z] > o->excess_ahead_c[z] ? o->excess_behind_c[z] : o->excess_ahead_c[z];
+    return true;
+}

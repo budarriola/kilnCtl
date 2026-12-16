@@ -41,6 +41,7 @@ extern "C" {
 #define WITNESS_LEARN_SOFT_C 25.0f       // soft total (7.1)
 #define WITNESS_LEARN_FAR_C 15.0f        // "far from" (7.1)
 #define WITNESS_TRIM_STEP_C 10.0f        // per correction (4.8)
+#define WITNESS_TRIM_RELIEF_C 10.0f      // decision 68: relief floor, never lower than -10 C over the firing (Trim + hold, odd zone raised)
 #define WITNESS_TRIM_MAX_C 25.0f         // |trim| per zone (4.8)
 _Static_assert(WITNESS_TRIM_MAX_C == PROFILE_TRIM_MAX_C, "witness trim bound must equal the profile HARD bound");
 #define WITNESS_TRIM_RES_C 0.5f          // (4.8)
@@ -337,11 +338,6 @@ typedef struct {
     bool has_learned;          // decision 56: the zone has at least one learned firing (zero-initialised: not learned); l_z drives only then, 0 included
     double l_z;                // learned offset of the zone
     const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
-    // Decision 68 (owner 2026-12-15, "min2"): the witness_tc flag of this zone, latched over the firing by the caller (zero-initialised: off).
-    bool tc_behind;            // flagged BEHIND (or behind-at-least): the zone's cones lag its neighbours (thermocouple reads high)
-    bool tc_ahead;             // flagged AHEAD (thermocouple reads low)
-    bool tc_lb;                // flagged behind-at-least while every cone is Upright: drives at dt_in_use = its lower bound dt_lo (set by the
-                               // caller), RAISE ONLY (never shortens, never lowers its trim); observed stays false
 } witness_zone_in_t;
 
 typedef struct {
@@ -417,9 +413,6 @@ double witness_zone_cap_dt_cautious(const witness_zone_in_t *zones, int n, int i
 // WITNESS_ADD_MAX_MIN. Decision 56: while NO set with a placed zone has been observed, a set whose zone has a learned offset L_z != 0
 // drives at dt = L_z, only when in->learned_start (decision 62); its cap is L_z (decision 60). Fills *out always.
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
-
-// Decision 68: true when any zone of the solve carries a witness_tc flag (behind or ahead). Gates min2 (odd-by-flag raise, relief).
-bool witness_tc_flag_any(const witness_solve_in_t *in);
 
 // Decision 49 ceiling (the part of witness_hold_solve that withdraws witness-added minutes): max(scheduled hold, min(dwell,
 // floor(elapsed + r_cap))) when in->scheduled_dwell_min > 0 (decision 68, w0: or >= 0 with has_scheduled_dwell), the dwell is above it and r_cap < r_now and that is below the dwell,

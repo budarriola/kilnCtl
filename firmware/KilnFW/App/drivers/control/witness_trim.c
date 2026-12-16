@@ -11,7 +11,7 @@ static int imax_i(int a, int b) { return a > b ? a : b; }
 double witness_trim_flag_step_c(double excess_c)
 {
     if (!wt_finite(excess_c) || !(excess_c > (double)WITNESS_TRIM_STEP_C)) return (double)WITNESS_TRIM_STEP_C;
-    double v = ceil(excess_c / WITNESS_TRIM_RES_C - 1e-9) * WITNESS_TRIM_RES_C;
+    double v = floor(excess_c / WITNESS_TRIM_RES_C + 1e-9) * WITNESS_TRIM_RES_C;
     if (v > (double)WITNESS_TRIM_MAX_C) v = (double)WITNESS_TRIM_MAX_C;
     return v;
 }
@@ -120,25 +120,16 @@ typedef struct {
     double glim; // guard limit F (decision 44)
     bool drive[WITNESS_TRIM_ZONES];
     bool cap[WITNESS_TRIM_ZONES];
-    bool odd;                          // decision 68: a zone is witness_tc flagged: only the flagged-behind zones are raised
-    bool waive[WITNESS_TRIM_ZONES];    // odd and not flagged-behind: a driving zone whose F = 1 the trim plans do not ask for
 } ctx_t;
 
-// Decision 68 (relief): while a flagged zone is raised, each other eligible zone is lowered by up to the (10 C) step, never raised.
-static void apply_relief(const ctx_t *c, double *t, const double *t0)
+// Decision 68 (odd-by-flag): may zone i be raised in the Trim + hold plan? With no zone latched behind every zone may (today's
+// behaviour); otherwise only the latched ones.
+static bool raise_allowed(const ctx_t *c, int i)
 {
-    bool raised = false;
-    for (int i = 0; i < c->n; i++)
-        if (c->in->solve.zones[i].tc_behind && t[i] > t0[i] + EPS) raised = true;
-    if (!raised) return;
-    for (int i = 0; i < c->n; i++) {
-        if (c->in->solve.zones[i].tc_behind) continue;
-        double lo, hi;
-        witness_trim_range(&c->in->trim_zone[i], &lo, &hi);
-        const double floor_v = t0[i] - (double)WITNESS_TRIM_STEP_C;
-        double v = lo > floor_v ? lo : floor_v;
-        if (v < t[i] - EPS) t[i] = v; // lowers only; a value in the range lo.. is always a legal decrease
-    }
+    bool any = false;
+    for (int j = 0; j < c->n; j++)
+        if (c->in->trim_zone[j].odd) any = true;
+    return !any || c->in->trim_zone[i].odd;
 }
 
 static double fire_f(const ctx_t *c, int i, double trim_total)
@@ -217,18 +208,15 @@ static bool build_trims(const ctx_t *c, double *t)
 {
     const witness_trim_zone_t *tz = c->in->trim_zone;
     bool raised[WITNESS_TRIM_ZONES] = {false};
-    double t0r[WITNESS_TRIM_ZONES];
-    for (int i = 0; i < c->n; i++) t0r[i] = t[i] = (double)tz[i].trim_now_c;
+    for (int i = 0; i < c->n; i++) t[i] = (double)tz[i].trim_now_c;
     bool met_all = true;
     for (int i = 0; i < c->n; i++) {
         if (!c->drive[i]) continue;
         const double now = t[i];
         double lo, hi;
         witness_trim_range(&tz[i], &lo, &hi);
-        const bool lb = c->in->solve.zones[i].tc_lb && !c->in->solve.zones[i].observed; // e2: a lower bound raises only
-        if (c->waive[i] && !fire_met(c, i, now)) continue; // odd-by-flag: a behind zone that is not flagged is not raised
-        if (fire_met(c, i, now)) { // ahead
-            if (lb) continue; // e2: a lower bound never lowers a trim (an ahead set: a positive trim comes down by what is not needed)
+        if (fire_met(c, i, now) && tz[i].lb_only) continue; // decision 68 e2: a lower bound never lowers a trim
+        if (fire_met(c, i, now)) { // ahead (or on track): a positive trim comes down by what is not needed
             if (now > 0.0) {
                 for (double v = lo > 0.0 ? lo : 0.0; v < now - EPS; v += WITNESS_TRIM_RES_C) {
                     if (witness_trim_check(&tz[i], v) == WITNESS_TRIM_OK && fire_met(c, i, v)) { t[i] = v; break; }
@@ -265,7 +253,6 @@ static bool build_trims(const ctx_t *c, double *t)
         }
         if (!found) met_all = false;
     }
-    if (c->odd) apply_relief(c, t, t0r);
     // Guard caps: lower a non-raised relay-driving capping zone's trim until its guard cone is below the guard limit.
     double t0[WITNESS_TRIM_ZONES];
     for (int i = 0; i < c->n; i++) t0[i] = (double)tz[i].trim_now_c;
@@ -291,7 +278,7 @@ static bool build_trims(const ctx_t *c, double *t)
     // set must still reach F = 1 on its final trim (a guard lowering may have taken one away).
     for (int i = 0; i < c->n; i++) {
         if (c->cap[i] && !guard_ok(c, i, t, c->rg, t0)) return false;
-        if (c->drive[i] && !c->waive[i] && !fire_met(c, i, t[i])) return false;
+        if (c->drive[i] && !fire_met(c, i, t[i])) return false;
     }
     return met_all;
 }
@@ -346,11 +333,9 @@ static void count_drivers(ctx_t *c)
         if (s->zones[i].has_set && s->zones[i].zone_ok && s->zones[i].pinned) c->any_pinned = true;
     for (int i = 0; i < c->n; i++) {
         const witness_zone_in_t *z = &s->zones[i];
-        c->drive[i] = z->has_set && (z->observed || z->tc_lb) && z->zone_ok && (!c->any_pinned || z->pinned);
+        c->drive[i] = z->has_set && z->observed && z->zone_ok && (!c->any_pinned || z->pinned);
         c->cap[i] = z->zone_ok && (z->relay_driving || z->has_set);
     }
-    c->odd = witness_tc_flag_any(s);
-    for (int i = 0; i < c->n; i++) c->waive[i] = c->odd && !s->zones[i].tc_behind;
 }
 
 // The 4.8 recommendation over the valid plans (meeting_only: only those that also meet every driving set).
@@ -439,7 +424,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
                       guards_hold(&c, t0, t0, &out->hold.hold);
     bool behind[WITNESS_TRIM_ZONES] = {false};
     for (int i = 0; i < c.n; i++)
-        if (c.drive[i] && !c.waive[i] && !fire_met(&c, i, t0[i])) { behind[i] = true; }
+        if (c.drive[i] && !fire_met(&c, i, t0[i])) { behind[i] = true; }
 
     // Trim plan (hold unchanged).
     plan_clear(&out->trim, &c);
@@ -487,15 +472,27 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
             for (int i = 0; i < c.n; i++) t[i] = t0[i];
             for (int i = 0; i < c.n; i++) {
                 if (!c.drive[i] || !behind[i]) continue;
+                if (!raise_allowed(&c, i)) continue; // decision 68 odd-by-flag: an unflagged behind zone is not raised
                 double lo, hi;
                 witness_trim_range(&tz[i], &lo, &hi);
                 t[i] = hi;
             }
-            if (c.odd) apply_relief(&c, t, t0); // decision 68
+            {   // decision 68 relief: a latched-behind zone is raised: every other capping relay zone goes down to at least -10 C (never a raise)
+                bool any_odd = false;
+                for (int i = 0; i < c.n; i++)
+                    if (t[i] > t0[i] && tz[i].odd) any_odd = true;
+                for (int i = 0; i < c.n && any_odd; i++) {
+                    if (t[i] > t0[i] || !c.cap[i] || !in->solve.zones[i].relay_driving || tz[i].lb_only || tz[i].odd) continue;
+                    double lo, hi;
+                    witness_trim_range(&tz[i], &lo, &hi);
+                    t[i] = lo < -(double)WITNESS_TRIM_RELIEF_C ? -(double)WITNESS_TRIM_RELIEF_C : lo;
+                    if (t[i] > t0[i]) t[i] = t0[i];
+                }
+            }
             // Capping relay zone that limits the hold: its trim at the lowest bound.
             if (isfinite(base.r_cap) && base.r_cap < base.r_need && base.r_cap_zone >= 0) {
                 for (int i = 0; i < c.n; i++) {
-                    if (in->solve.zones[i].zone != base.r_cap_zone || behind[i] || !in->solve.zones[i].relay_driving) continue;
+                    if (in->solve.zones[i].zone != base.r_cap_zone || behind[i] || !in->solve.zones[i].relay_driving || tz[i].lb_only) continue;
                     double lo, hi;
                     witness_trim_range(&tz[i], &lo, &hi);
                     t[i] = lo;

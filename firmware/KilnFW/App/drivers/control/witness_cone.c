@@ -699,7 +699,7 @@ static int imin(int a, int b) { return a < b ? a : b; }
 
 static bool zone_drives(const witness_zone_in_t *z, bool any_pinned)
 {
-    return z->has_set && (z->observed || z->tc_lb) && z->zone_ok && (!any_pinned || z->pinned); // decision 68 e2: tc_lb drives at its lower bound
+    return z->has_set && z->observed && z->zone_ok && (!any_pinned || z->pinned);
 }
 
 // Decision 56: before any look (no placed, ok set observed), a set whose zone has a learned offset drives at dt = L_z.
@@ -763,14 +763,6 @@ static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cau
     return (m & 1) ? v[m / 2] : 0.5 * (v[m / 2 - 1] + v[m / 2]);
 }
 
-bool witness_tc_flag_any(const witness_solve_in_t *in)
-{
-    if (!in || !in->zones) return false;
-    for (int i = 0; i < in->n_zones; i++)
-        if (in->zones[i].zone_ok && (in->zones[i].tc_behind || in->zones[i].tc_ahead)) return true;
-    return false;
-}
-
 int witness_withdraw_ceiling(const witness_solve_in_t *in, double elapsed_min, double r_now, double r_cap)
 {
     if (!in || !isfinite(elapsed_min) || !isfinite(r_now)) return -1;
@@ -822,9 +814,8 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
         if (!z->fc) return;
         witness_fc_in_t fcn = *z->fc;
         fcn.stalled_peak = z->stalled; // C5: only the firing forecast, only for a stalled zone
-        double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, learned ? z->l_z : z->dt_in_use, &fcn, WITNESS_F_DOWN);
+        const double r = witness_hold_min_to_f(in->fire_cone, z->f_fire, z->s_fire, learned ? z->l_z : z->dt_in_use, &fcn, WITNESS_F_DOWN);
         if (isnan(r)) return;
-        if (z->tc_lb && !z->observed && !learned && r < r_now) r = r_now; // e2: a lower bound never asks for a shortening
         if (n_drive == 0 || r > r_need) {
             r_need = r;
             out->r_need_zone = z->zone;

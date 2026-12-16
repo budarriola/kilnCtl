@@ -42,10 +42,13 @@ typedef struct {
     float trim_now_c;     // zone_trim_c[z] of the working copy
     float trim_applied_c; // trim currently applied by the executor
     float mean_c;         // recent mean zone temperature (spread)
-    float step_c;         // decision 68 (d): per-correction step bound of a witness_tc flagged zone, 10..25 C; <= 10 or NaN = WITNESS_TRIM_STEP_C
+    float step_c;         // decision 68 (d): per-correction step bound of a zone witness_tc flags at this look, 10..25 C; <= 10 or NaN = WITNESS_TRIM_STEP_C
+    bool odd;             // decision 68 (odd-by-flag): the zone was flagged behind (BEHIND or UPRIGHT_LB) at a look of this firing (latched by the caller).
+                          // While any zone is odd the Trim + hold plan raises only odd zones; none odd: today's behaviour, byte for byte
+    bool lb_only;         // decision 68 (e2): the zone drives at a lower bound of its lag this look: its trim is never lowered by the solve
 } witness_trim_zone_t;
 
-// Decision 68 (d): the step of a flagged-behind zone = its lag over the median (witness_tc excess), rounded UP to 0.5 C, clamped to
+// Decision 68 (d): the step of a zone flagged at this look = max(excess_behind, excess_ahead) (witness_tc), rounded DOWN to 0.5 C, clamped to
 // [WITNESS_TRIM_STEP_C, WITNESS_TRIM_MAX_C]. Non-finite or <= 0: WITNESS_TRIM_STEP_C.
 double witness_trim_flag_step_c(double excess_c);
 

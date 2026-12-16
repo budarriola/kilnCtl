@@ -636,10 +636,8 @@ typedef struct {
     int headroom0;
     bool has_cap[NZ];          // decision 52: the caller copies witness_inference_t.dt_cap to witness_zone_in_t while the intersection stands
     double cap[NZ];
-    // decision 68 (min2): witness_tc flags latched over the firing (the WP7 duty): behind (incl. behind-at-least), ahead, the largest behind
-    // excess, and the lower-bound driver of an all-Upright flagged zone (cleared once the zone is observed bent)
-    bool tc_behind[NZ], tc_ahead[NZ], tc_lb[NZ];
-    double tc_exc[NZ], tc_lb_dt[NZ];
+    // decision 68 (min2): zone flagged behind (BEHIND or UPRIGHT_LB, not zones_differ) at any look of the firing: the only latch (the WP7 duty)
+    bool tc_odd[NZ];
     bool pre_done;             // WP7 note: at most ONE learned-offset-only adjustment per firing
 } wrec_t;
 
@@ -1056,44 +1054,33 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 continue;
             }
             // ---- zone inputs ----
+            // ---- decision 68 (min2): this look's witness_tc output BEFORE the solve (the WP7 duty); WP3_NO_TCMIN2=1 gives the base. The learned
+            // inputs stay 0 here; every latch, step and e2 decision needs !zones_differ ----
+            witness_tc_out_t tcpre;
+            memset(&tcpre, 0, sizeof tcpre);
+            if (!pre && !getenv("WP3_NO_TCMIN2")) {
+                witness_tc_zone_in_t tq[NZ];
+                memset(tq, 0, sizeof tq);
+                for (int z = 0; z < NZ; z++) {
+                    if (!(req & (1u << z)) || !w.placed[z]) continue;
+                    if (inf[z].look_again) {
+                        if (isfinite(inf[z].dt_lo)) tq[z].kind = WITNESS_TC_UPRIGHT_LB, tq[z].dt = inf[z].dt_lo;
+                    } else {
+                        tq[z].kind = WITNESS_TC_BENT;
+                        tq[z].dt = inf[z].dt_new;
+                    }
+                }
+                witness_tc_suspect(tq, NZ, WITNESS_TC_SUSPECT_TH_C, &tcpre);
+                if (tcpre.zones_differ) memset(&tcpre, 0, sizeof tcpre);
+                for (int z = 0; z < NZ; z++)
+                    if (witness_tc_behind_mask(&tcpre) & (1u << z)) w.tc_odd[z] = true;
+            }
             witness_seg_t zseg[NZ][2];
             witness_fc_in_t fc[NZ];
             witness_zone_in_t zi[NZ];
             witness_trim_zone_t tz[NZ];
             const double rem_min = (double)dwell_min - (dwelling ? elapsed_s / 60.0 : 0.0);
             lg->rem_min = rem_min;
-            // ---- decision 68: witness_tc flags of THIS look (plus the latch), before the solve (WP7 duty); WP3_NO_TCMIN2=1 gives the base ----
-            if (!pre && !getenv("WP3_NO_TCMIN2")) {
-                witness_tc_zone_in_t tci[NZ];
-                memset(tci, 0, sizeof tci);
-                for (int z = 0; z < NZ; z++) {
-                    tci[z].has_learned = L->n[z] > 0;
-                    tci[z].l_z = L->l[z];
-                    tci[z].n_z = L->n[z];
-                    if (!(req & (1u << z)) || !w.placed[z]) continue;
-                    if (inf[z].look_again) {
-                        if (isfinite(inf[z].dt_lo)) tci[z].kind = WITNESS_TC_UPRIGHT_LB, tci[z].dt = inf[z].dt_lo;
-                    } else {
-                        tci[z].kind = WITNESS_TC_BENT;
-                        tci[z].dt = inf[z].dt_new;
-                    }
-                }
-                witness_tc_out_t tco;
-                witness_tc_suspect(tci, NZ, WITNESS_TC_SUSPECT_TH_C, &tco);
-                for (int z = 0; z < NZ; z++) {
-                    if (tco.reason[z] & (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB)) {
-                        w.tc_behind[z] = true;
-                        if (tco.excess_behind_c[z] > w.tc_exc[z]) w.tc_exc[z] = tco.excess_behind_c[z];
-                    }
-                    if (tco.reason[z] & WITNESS_TC_REASON_AHEAD) w.tc_ahead[z] = true;
-                    if (tci[z].kind == WITNESS_TC_UPRIGHT_LB && (tco.reason[z] & WITNESS_TC_REASON_UPRIGHT_LB)) {
-                        w.tc_lb[z] = true;
-                        w.tc_lb_dt[z] = tci[z].dt;
-                    } else if (tci[z].kind == WITNESS_TC_BENT) {
-                        w.tc_lb[z] = false; // observed bent: it drives on its own offset now
-                    }
-                }
-            }
             for (int z = 0; z < NZ; z++) {
                 zseg[z][0] = (witness_seg_t){(float)peak, (float)rate, (float)dwell_min};
                 zseg[z][1] = (witness_seg_t){20.0f, 0.0f, 0.0f};
@@ -1138,10 +1125,15 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 zi[z].has_learned = L->n[z] > 0;
                 zi[z].l_z = L->l[z];
                 zi[z].fc = &fc[z];
-                zi[z].tc_behind = w.tc_behind[z];
-                zi[z].tc_ahead = w.tc_ahead[z];
-                zi[z].tc_lb = w.tc_lb[z] && !zi[z].observed;
-                if (zi[z].tc_lb) zi[z].dt_in_use = w.tc_lb_dt[z]; // e2: drives at its lower bound
+                bool lb_only = false;
+                if (!pre && (req & (1u << z)) && w.placed[z] && inf[z].look_again && isfinite(inf[z].dt_lo) &&
+                    (tcpre.reason[z] & WITNESS_TC_REASON_UPRIGHT_LB)) { // e2 (per look): the lower bound drives this solve; the true lag is larger
+                    zi[z].observed = true;
+                    zi[z].dt_in_use = inf[z].dt_lo;
+                    zi[z].has_dt_cap = true;
+                    zi[z].dt_cap = inf[z].dt_lo;
+                    lb_only = true;
+                }
                 memset(&tz[z], 0, sizeof tz[z]);
                 tz[z].eligible = true;
                 tz[z].heating = true;
@@ -1153,7 +1145,10 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 tz[z].trim_now_c = (float)trim_prof[z];
                 tz[z].trim_applied_c = (float)trim_app[z];
                 tz[z].mean_c = (float)zmean[z];
-                tz[z].step_c = zi[z].tc_behind ? (float)witness_trim_flag_step_c(w.tc_exc[z]) : 0.0f; // d: a flagged zone's step is its lag, 10..25 C
+                tz[z].lb_only = lb_only;
+                tz[z].odd = w.tc_odd[z];
+                double lag_c = 0.0;
+                if (witness_tc_step_lag(&tcpre, z, &lag_c)) tz[z].step_c = (float)witness_trim_flag_step_c(lag_c); // d: this look's lag, 10..25 C
             }
             static witness_trim_in_t ti;
             memset(&ti, 0, sizeof ti);
@@ -1347,8 +1342,8 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         // ---- schedule stepper ----
         bool lock_ok = true, arrived = true;
         for (int z = 0; z < NZ; z++) {
-            if (reading[z] < sp - 25.0) lock_ok = false;
-            if (reading[z] < seg_target[seg] - 25.0) arrived = false;
+            if (reading[z] < sp + trim_app[z] - 25.0) lock_ok = false; // own setpoint (sp + applied trim; sec 4.8), min(shared, own) for arrival
+            if (reading[z] < seg_target[seg] + fmin(0.0, trim_app[z]) - 25.0) arrived = false;
         }
         if (!dwelling) {
             if (sp < seg_target[seg]) {
