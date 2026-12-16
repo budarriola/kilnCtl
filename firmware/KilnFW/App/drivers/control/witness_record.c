@@ -275,6 +275,131 @@ int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET
     return WITNESS_FREEZE_OK;
 }
 
+// ---- WP7c: decision 68 caller duties ----
+// Mark one zone's set for witness_tc, THIS look only. status OK (BENT / UPRIGHT_LB); with implausible, an IMPLAUSIBLE refusal is also marked (display).
+static void tc_mark(const witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES], bool implausible,
+                    witness_tc_zone_in_t tq[WITNESS_REC_ZONES])
+{
+    memset(tq, 0, sizeof(witness_tc_zone_in_t) * WITNESS_REC_ZONES);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        const witness_inference_t *f = inf[z];
+        if (f == NULL || !r->z[z].placed) continue;
+        const bool okst = f->status == WITNESS_INF_OK || (implausible && f->status == WITNESS_INF_IMPLAUSIBLE);
+        if (!okst) continue;
+        if (f->look_again) {
+            if (isfinite(f->dt_lo)) tq[z].kind = WITNESS_TC_UPRIGHT_LB, tq[z].dt = f->dt_lo;
+        } else {
+            double dt = f->dt_new;
+            if (!isfinite(dt)) dt = isfinite(f->dt_lo) ? f->dt_lo : f->dt_hi;
+            if (isfinite(dt)) tq[z].kind = WITNESS_TC_BENT, tq[z].dt = dt;
+        }
+    }
+}
+
+void witness_rec_tc_eval_ctl(const witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES], witness_tc_out_t *o)
+{
+    witness_tc_zone_in_t tq[WITNESS_REC_ZONES];
+    tc_mark(r, inf, false, tq); // (a) no learned inputs: has_learned false, n_z 0 (zeroed by tc_mark)
+    witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, o);
+    if (o->zones_differ) memset(o, 0, sizeof *o); // every latch, step and e2 decision needs !zones_differ (sim_witness.c)
+}
+
+void witness_rec_tc_eval_disp(const witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                              const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o)
+{
+    witness_tc_zone_in_t tq[WITNESS_REC_ZONES];
+    tc_mark(r, inf, true, tq);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        if (n_z != NULL && l_z != NULL && n_z[z] > 0) {
+            tq[z].has_learned = true;
+            tq[z].l_z = l_z[z];
+            tq[z].n_z = n_z[z];
+        }
+    }
+    witness_tc_suspect(tq, WITNESS_REC_ZONES, WITNESS_TC_SUSPECT_TH_C, o);
+}
+
+void witness_rec_tc_zone_fill(const witness_record_t *r, const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf,
+                              witness_zone_in_t *zi, witness_trim_zone_t *tz)
+{
+    if (!zone_ok(zone)) return;
+    const bool req = inf != NULL && r->z[zone].placed;
+    const bool repl = req && inf->replaced_prev; // decision 55 / L4: a replacing look restarts the zone's flag
+    const unsigned bit = 1u << zone;
+    bool odd = (r->odd_mask & bit) != 0u && !repl;
+    if ((witness_tc_behind_mask(o_ctl) & bit) != 0u) odd = true; // (b) this look's behind-mask joins the latch for THIS solve
+    tz->odd = odd;
+    tz->ahead = witness_tc_ahead(o_ctl, zone); // M1: flagged AHEAD at THIS look: never raised
+    double lag_c = 0.0;
+    tz->step_c = 0.0f;
+    if (witness_tc_step_lag(o_ctl, zone, &lag_c)) tz->step_c = (float)witness_trim_flag_step_c(lag_c); // (d)
+    zi->lb_only = false;
+    if (req && inf->status == WITNESS_INF_OK && inf->look_again && isfinite(inf->dt_lo) && witness_tc_lb_driver(o_ctl, zone)) { // (c) e2
+        zi->observed = true;
+        zi->dt_in_use = inf->dt_lo;
+        zi->has_dt_cap = true;
+        zi->dt_cap = inf->dt_lo;
+        zi->lb_only = true;
+    }
+}
+
+void witness_rec_tc_pack(const witness_tc_out_t *o, witness_tc_sum_t *out)
+{
+    memset(out, 0, sizeof *out);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        out->reason[z] = (uint8_t)o->reason[z];
+        out->behind_c[z] = (float)o->excess_behind_c[z];
+        out->ahead_c[z] = (float)o->excess_ahead_c[z];
+    }
+    out->differ = o->zones_differ;
+    out->differ_c = o->zones_differ ? (float)o->differ_c : 0.0f;
+}
+
+void witness_rec_tc_commit(witness_record_t *r, const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
+                           const witness_inference_t *const inf[WITNESS_REC_ZONES])
+{
+    const unsigned behind = witness_tc_behind_mask(o_ctl);
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
+        if ((behind & (1u << z)) != 0u) r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
+    }
+    witness_tc_sum_t cur;
+    witness_rec_tc_pack(o_disp != NULL ? o_disp : o_ctl, &cur);
+    r->tc_last = cur;
+    r->tc_seen = true;
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        r->tc_run.reason[z] = (uint8_t)(r->tc_run.reason[z] | cur.reason[z]);
+        if (cur.behind_c[z] > r->tc_run.behind_c[z]) r->tc_run.behind_c[z] = cur.behind_c[z];
+        if (cur.ahead_c[z] > r->tc_run.ahead_c[z]) r->tc_run.ahead_c[z] = cur.ahead_c[z];
+    }
+    if (cur.differ) {
+        r->tc_run.differ = true;
+        if (cur.differ_c > r->tc_run.differ_c) r->tc_run.differ_c = cur.differ_c;
+    }
+    r->seq++;
+}
+
+int witness_rec_tc_items(const witness_tc_sum_t *s, witness_tc_item_t *items, int max)
+{
+    int n = 0;
+    for (int z = 0; z < WITNESS_REC_ZONES && n < max; z++) {
+        const unsigned rs = s->reason[z];
+        uint8_t kind = 0;
+        float ex = 0.0f;
+        if (rs & WITNESS_TC_REASON_BEHIND) kind = WITNESS_TC_ITEM_BEHIND, ex = s->behind_c[z];
+        else if (rs & WITNESS_TC_REASON_AHEAD) kind = WITNESS_TC_ITEM_AHEAD, ex = s->ahead_c[z];
+        else if (rs & WITNESS_TC_REASON_UPRIGHT_LB) kind = WITNESS_TC_ITEM_BEHIND_AT_LEAST, ex = s->behind_c[z];
+        else if (rs & WITNESS_TC_REASON_LEARNED_BEHIND) kind = WITNESS_TC_ITEM_LEARNED_BEHIND, ex = s->behind_c[z];
+        else if (rs & WITNESS_TC_REASON_LEARNED_AHEAD) kind = WITNESS_TC_ITEM_LEARNED_AHEAD, ex = s->ahead_c[z];
+        if (kind == 0) continue;
+        items[n].zone = (uint8_t)z;
+        items[n].reason = kind;
+        items[n].excess_c = ex;
+        n++;
+    }
+    return n;
+}
+
 int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min)
 {
     const uint32_t n = (uint32_t)(new_dwell_min < 0 ? 0 : new_dwell_min > 65535 ? 65535 : new_dwell_min);

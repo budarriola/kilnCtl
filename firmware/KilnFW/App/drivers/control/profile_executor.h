@@ -757,6 +757,16 @@ bool profile_executor_witness_commit_anchor(int zone, double tx_min, double dt_c
 bool profile_executor_witness_set_pinned(int zone);
 int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint32_t live_gen); /* WITNESS_FREEZE_* (NO_RUN when no run) */
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min);
+/* WP7c decision 68 caller duties (witness_record.h). inf[z] = this apply's inference of zone z, NULL when not in the request. All copy under
+ * s_exec.lock; none mutates the record except tc_commit (call it with an ACCEPTED apply only). */
+bool profile_executor_witness_tc_eval(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp);
+bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf, witness_zone_in_t *zi,
+                                           witness_trim_zone_t *tz);
+bool profile_executor_witness_tc_commit(const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
+                                        const witness_inference_t *const inf[WITNESS_REC_ZONES]);
+/* The latest committed look and the run-summary latch (either may be NULL); false when no look was committed yet (both zeroed). */
+bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run);
 
 /* WP7b (WP5b hand-off, decided 2026-12-15): a copy of the RUNNING profile (the executor's own copy, which is the working copy after a
  * live pickup, with the start-time trim drop already applied) taken under s_exec.lock. The live edit forks from it and the

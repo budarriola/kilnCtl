@@ -18,6 +18,8 @@
 #include <stdint.h>
 
 #include "witness_cone.h"
+#include "witness_tc.h"
+#include "witness_trim.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +47,24 @@ typedef struct {
     double hi[WITNESS_REC_MAX_INTERVALS];
 } witness_rec_zone_t;
 
+// WP7c: compact witness_tc output (the latest look, and the run-summary latch). Excess in C, 0 when none.
+#define WITNESS_REC_TC_ITEMS 4 // one tc_suspect entry per zone (the highest-priority reason)
+typedef struct {
+    uint8_t reason[WITNESS_REC_ZONES]; // WITNESS_TC_REASON_* bits (run latch: OR over the firing)
+    float behind_c[WITNESS_REC_ZONES]; // largest behind-side excess (run latch: the largest over the firing)
+    float ahead_c[WITNESS_REC_ZONES];
+    bool differ;                       // two bending zones differ (no zone named)
+    float differ_c;
+} witness_tc_sum_t;
+
+// One tc_suspect entry of the run summary / look answer (plan sec 7.2: reason behind, ahead, behind_at_least, learned_behind, learned_ahead).
+enum { WITNESS_TC_ITEM_BEHIND = 1, WITNESS_TC_ITEM_AHEAD, WITNESS_TC_ITEM_BEHIND_AT_LEAST, WITNESS_TC_ITEM_LEARNED_BEHIND, WITNESS_TC_ITEM_LEARNED_AHEAD };
+typedef struct {
+    uint8_t zone;
+    uint8_t reason; // WITNESS_TC_ITEM_*
+    float excess_c;
+} witness_tc_item_t;
+
 typedef struct {
     bool setup;                 // witness_seg set (sets placed)
     uint8_t witness_seg;        // WITNESS_REC_SEG_NONE when none; frozen at the first setup
@@ -65,6 +85,10 @@ typedef struct {
     bool cones_frozen;          // WP7b: the cone set was frozen at setup
     int8_t cone_set[WITNESS_SET_CONES]; // WP7b: cone_table indexes (guide, firing, guard), -1 until frozen
     uint32_t cone_gen;          // WP7b: the live-edit generation (live_profile_generation(), uint32) the cone set was computed for
+    uint8_t odd_mask;           // WP7c decision 68 (b): per-firing behind-mask latch (bit z: zone z was flagged BEHIND or UPRIGHT_LB at a look); cleared per zone on replaced_prev
+    bool tc_seen;               // WP7c: tc_last holds a committed look
+    witness_tc_sum_t tc_last;   // WP7c: the latest committed look's witness_tc output (with learned data: the display evaluation)
+    witness_tc_sum_t tc_run;    // WP7c: the run-summary latch (OR of reasons, largest excess per zone and direction)
     float first_reading_c[WITNESS_REC_ZONES]; // NaN until the zone's first valid reading (hot start re-evaluation)
     witness_rec_zone_t z[WITNESS_REC_ZONES];
 } witness_record_t;
@@ -175,6 +199,33 @@ bool witness_rec_set_pinned(witness_record_t *r, int zone);
 // applied stay; the next solve uses the new set. Returns WITNESS_FREEZE_OK or the reason it refused (nothing changes).
 enum { WITNESS_FREEZE_OK = 0, WITNESS_FREEZE_NO_SETUP = 1, WITNESS_FREEZE_BAD_CONE = 2, WITNESS_FREEZE_NO_RUN = 3 /* executor wrapper */ };
 int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint32_t live_gen);
+
+// ---- WP7c: decision 68 caller duties (docs/WITNESS_CONE_PLAN.md decision 68, sec 7.2; sim_witness.c is the reference) ----
+// inf[z] = this apply's inference of zone z, NULL when the zone is not in this request. A zone is marked in witness_tc ONLY when it was
+// observed at THIS apply (kind per set): BENT (dt_new, also an IMPLAUSIBLE refusal: its dt_new, else the finite end of its interval),
+// UPRIGHT_LB (look_again, finite dt_lo), else NONE. Other refusals mark nothing.
+// (a) CONTROL evaluation: NO learned inputs (has_learned false, n_z 0), so no excess ever includes a learned excess; zones_differ wipes the
+//     whole output (every latch, step and e2 decision needs !zones_differ). Evaluate BEFORE the solve, once per look. Mutates nothing.
+void witness_rec_tc_eval_ctl(const witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES], witness_tc_out_t *o);
+// DISPLAY evaluation (look answer, run summary): the same marking plus the learned data (n_z[z] > 0 -> has_learned, l_z[z]); zones_differ kept.
+// Never drives control.
+void witness_rec_tc_eval_disp(const witness_record_t *r, const witness_inference_t *const inf[WITNESS_REC_ZONES],
+                              const int n_z[WITNESS_REC_ZONES], const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o);
+// Per zone, AFTER witness_rec_zone_input: (b) tz->odd = the latch with this look's replaced_prev clear and this look's behind-mask OR'd in
+// (the record is NOT mutated: a preview never latches), (d) tz->step_c = witness_trim_flag_step_c(lag) for a zone flagged at this look,
+// M1 tz->ahead = flagged AHEAD at this look (never raised), (c) the lb rewrite for a requested look-again zone with finite dt_lo that
+// witness_tc_lb_driver names: zi->observed = true, dt_in_use = dt_cap = dt_lo, has_dt_cap, lb_only. o_ctl NULL (the single learned-start
+// solve has no look): nothing flagged, odd = the latch. Leaves other tz / zi fields untouched.
+void witness_rec_tc_zone_fill(const witness_record_t *r, const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf,
+                              witness_zone_in_t *zi, witness_trim_zone_t *tz);
+// Commit with an ACCEPTED apply (never for a preview or a refused look): latch odd_mask from o_ctl (replaced_prev of inf[z] clears the
+// zone first), keep the display output (o_disp, NULL = o_ctl) as the latest and fold it into the run summary. Bumps seq.
+void witness_rec_tc_commit(witness_record_t *r, const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
+                           const witness_inference_t *const inf[WITNESS_REC_ZONES]);
+// Pack one witness_tc output into the compact form.
+void witness_rec_tc_pack(const witness_tc_out_t *o, witness_tc_sum_t *out);
+// tc_suspect entries (one per flagged zone, highest-priority reason: behind, ahead, behind_at_least, learned_behind, learned_ahead). Returns the count (<= max).
+int witness_rec_tc_items(const witness_tc_sum_t *s, witness_tc_item_t *items, int max);
 
 // The event-log arg of WITNESS (code 7): (new_dwell_min << 16) | old_dwell_min, each clamped to 0..65535.
 int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min);

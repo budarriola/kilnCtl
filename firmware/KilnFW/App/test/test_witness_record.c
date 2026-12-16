@@ -760,6 +760,319 @@ static void test_snapshot_wp7b(void)
     TEST_CHECK(sn.z[1].anchored && sn.z[1].tx_min == 22.0f && sn.z[1].observed && !sn.z[0].anchored, "snapshot: anchored flag and t_x per zone");
 }
 
+// ---- WP7c: decision 68 caller duties (a)-(e) ----
+static witness_inference_t wi_bent(double dt)
+{
+    witness_inference_t f;
+    memset(&f, 0, sizeof f);
+    f.status = WITNESS_INF_OK;
+    f.dt_new = dt;
+    f.dt_lo = dt - 1.0;
+    f.dt_hi = dt + 1.0;
+    f.dt_cap = dt;
+    return f;
+}
+
+static witness_inference_t wi_lb(double lo)
+{
+    witness_inference_t f;
+    memset(&f, 0, sizeof f);
+    f.status = WITNESS_INF_OK;
+    f.look_again = true;
+    f.dt_new = lo;
+    f.dt_lo = lo;
+    f.dt_hi = INFINITY;
+    return f;
+}
+
+typedef struct {
+    witness_record_t r;
+    witness_inference_t f[3];
+    const witness_inference_t *p[WITNESS_REC_ZONES];
+    witness_tc_out_t ctl, disp;
+} tcx_t;
+
+// Three placed zones {0,1,2}; p[z] = &f[z] for z < 3.
+static void tcx_init(tcx_t *x, double d0, double d1, double d2)
+{
+    memset(x, 0, sizeof *x);
+    fresh(&x->r, 0x07);
+    x->f[0] = wi_bent(d0);
+    x->f[1] = wi_bent(d1);
+    x->f[2] = wi_bent(d2);
+    for (int z = 0; z < 3; z++) x->p[z] = &x->f[z];
+}
+
+static void tcx_eval(tcx_t *x)
+{
+    const int n_z[WITNESS_REC_ZONES] = {0, 0, 0, 0};
+    const double l_z[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_tc_eval_ctl(&x->r, x->p, &x->ctl);
+    witness_rec_tc_eval_disp(&x->r, x->p, n_z, l_z, &x->disp);
+}
+
+// (a) the control evaluation carries NO learned data: a learned excess never reaches the step, the flags or the latch
+static void test_wp7c_a_no_learned_in_control(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0); // zone 2 BEHIND by 12 C
+    const int n_z[WITNESS_REC_ZONES] = {3, 3, 3, 0};
+    const double l_z[WITNESS_REC_ZONES] = {0.0, 0.0, 40.0, 0.0}; // and learned 40 C behind the median of the learned zones
+    witness_rec_tc_eval_ctl(&x.r, x.p, &x.ctl);
+    witness_rec_tc_eval_disp(&x.r, x.p, n_z, l_z, &x.disp);
+    TEST_CHECK((x.ctl.reason[2] & WITNESS_TC_REASON_BEHIND) && !(x.ctl.reason[2] & WITNESS_TC_REASON_LEARNED_BEHIND), "wp7c a: control output has no learned reason");
+    TEST_CHECK(fabs(x.ctl.excess_behind_c[2] - 12.0) < 1e-9, "wp7c a: control excess is the look's 12 C, never the learned 40 C");
+    TEST_CHECK((x.disp.reason[2] & WITNESS_TC_REASON_LEARNED_BEHIND) != 0u && x.disp.excess_behind_c[2] >= 40.0 - 1e-9, "wp7c a: the display evaluation does carry the learned excess");
+    witness_zone_in_t zi;
+    witness_trim_zone_t tz;
+    memset(&zi, 0, sizeof zi);
+    memset(&tz, 0, sizeof tz);
+    witness_rec_tc_zone_fill(&x.r, &x.ctl, 2, x.p[2], &zi, &tz);
+    TEST_CHECK(tz.step_c == (float)witness_trim_flag_step_c(12.0) && tz.step_c < 25.0f, "wp7c a/d: the step comes from the look's lag, not the learned excess");
+    // a zone flagged only by learned data drives nothing
+    tcx_init(&x, 0.0, 0.0, 0.0);
+    witness_rec_tc_eval_ctl(&x.r, x.p, &x.ctl);
+    witness_rec_tc_eval_disp(&x.r, x.p, n_z, l_z, &x.disp);
+    TEST_CHECK(x.ctl.mask == 0u && witness_tc_behind_mask(&x.ctl) == 0u, "wp7c a: nothing flagged in control when only the learned offset is off");
+    TEST_CHECK((x.disp.reason[2] & WITNESS_TC_REASON_LEARNED_BEHIND) != 0u && witness_tc_behind_mask(&x.disp) == 0u, "wp7c a: a learned reason never joins the behind mask");
+}
+
+// (b) the behind-mask latch
+static void test_wp7c_b_latch(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0);
+    tcx_eval(&x);
+    witness_zone_in_t zi[3];
+    witness_trim_zone_t tz[3];
+    memset(zi, 0, sizeof zi);
+    memset(tz, 0, sizeof tz);
+    for (int z = 0; z < 3; z++) witness_rec_tc_zone_fill(&x.r, &x.ctl, z, x.p[z], &zi[z], &tz[z]);
+    TEST_CHECK(!tz[0].odd && !tz[1].odd && tz[2].odd, "wp7c b: this look's BEHIND zone is odd for the solve");
+    TEST_CHECK(x.r.odd_mask == 0u, "wp7c b: a solve input (preview) never latches");
+    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(x.r.odd_mask == 0x04u, "wp7c b: the accepted apply latches the behind mask");
+    // a later look where nobody is flagged: the latch holds, also for a zone not in the request (o NULL = the learned-start solve)
+    memset(&zi[2], 0, sizeof zi[2]);
+    memset(&tz[2], 0, sizeof tz[2]);
+    witness_rec_tc_zone_fill(&x.r, NULL, 2, NULL, &zi[2], &tz[2]);
+    TEST_CHECK(tz[2].odd && !tz[2].ahead && tz[2].step_c == 0.0f && !zi[2].lb_only, "wp7c b: the latch holds without a look");
+    tcx_t y = x; // healthy looks later
+    for (int z = 0; z < 3; z++) y.p[z] = &y.f[z];
+    y.f[0] = wi_bent(0.0); y.f[1] = wi_bent(0.0); y.f[2] = wi_bent(0.0);
+    tcx_eval(&y);
+    memset(&tz[2], 0, sizeof tz[2]);
+    witness_rec_tc_zone_fill(&y.r, &y.ctl, 2, y.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(tz[2].odd, "wp7c b: the latch holds over a healthy look");
+    // replaced_prev clears this zone (and only it) before this look's own mask joins
+    y.f[2].replaced_prev = true;
+    memset(&tz[2], 0, sizeof tz[2]);
+    witness_rec_tc_zone_fill(&y.r, &y.ctl, 2, y.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(!tz[2].odd, "wp7c b: a replacing look clears the zone's latch for the solve");
+    witness_rec_tc_commit(&y.r, &y.ctl, &y.disp, y.p);
+    TEST_CHECK(y.r.odd_mask == 0u, "wp7c b: replaced_prev clears the latch on commit");
+    // a replacing look that is itself BEHIND re-latches
+    y.f[2] = wi_bent(12.0);
+    y.f[2].replaced_prev = true;
+    tcx_eval(&y);
+    witness_rec_tc_commit(&y.r, &y.ctl, &y.disp, y.p);
+    TEST_CHECK(y.r.odd_mask == 0x04u, "wp7c b: clear first, then this look's mask: a replacing BEHIND look re-latches");
+    // clear is per zone: zone 0 stays latched
+    tcx_t w;
+    tcx_init(&w, 12.0, 0.0, 0.0);
+    tcx_eval(&w);
+    witness_rec_tc_commit(&w.r, &w.ctl, &w.disp, w.p);
+    w.f[0] = wi_bent(0.0); w.f[1] = wi_bent(0.0); w.f[2] = wi_bent(0.0);
+    w.f[2].replaced_prev = true;
+    tcx_eval(&w);
+    witness_rec_tc_commit(&w.r, &w.ctl, &w.disp, w.p);
+    TEST_CHECK(w.r.odd_mask == 0x01u, "wp7c b: replaced_prev of zone 2 does not clear zone 0");
+    // UPRIGHT_LB latches too; AHEAD never
+    tcx_t u;
+    tcx_init(&u, 0.0, 0.0, 0.0);
+    u.f[2] = wi_lb(20.0);
+    tcx_eval(&u);
+    witness_rec_tc_commit(&u.r, &u.ctl, &u.disp, u.p);
+    TEST_CHECK(u.r.odd_mask == 0x04u, "wp7c b: an all-Upright lower bound 20 C above the bending zones latches");
+    tcx_t a;
+    tcx_init(&a, -12.0, 0.0, 0.0);
+    tcx_eval(&a);
+    witness_rec_tc_commit(&a.r, &a.ctl, &a.disp, a.p);
+    TEST_CHECK(a.r.odd_mask == 0u, "wp7c b: AHEAD never latches");
+    // zones_differ: nothing is latched, flagged or rewritten
+    tcx_t d;
+    tcx_init(&d, 0.0, 12.0, 0.0);
+    d.p[2] = NULL; // only two zones observed at this apply: they differ, no zone can be named
+    tcx_eval(&d);
+    TEST_CHECK(d.disp.zones_differ && d.ctl.mask == 0u && !d.ctl.zones_differ, "wp7c b: two bending zones that differ: the control output is wiped");
+    witness_rec_tc_commit(&d.r, &d.ctl, &d.disp, d.p);
+    TEST_CHECK(d.r.odd_mask == 0u, "wp7c b: zones_differ latches nothing");
+    // an unplaced zone's inference is ignored
+    tcx_t n;
+    tcx_init(&n, 0.0, 0.0, 12.0);
+    n.r.z[2].placed = false;
+    tcx_eval(&n);
+    TEST_CHECK(n.ctl.mask == 0u, "wp7c b: a zone without a placed set is never marked");
+}
+
+// kind per set observed at THIS apply
+static void test_wp7c_kind_per_apply(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 12.0, 0.0);
+    x.r.z[2].observed = true; // zone 2 answered earlier in the firing, but is not in this request
+    x.p[2] = NULL;
+    tcx_eval(&x);
+    TEST_CHECK(x.disp.zones_differ && x.ctl.mask == 0u, "wp7c kind: a zone not observed at this apply is NONE, however it answered earlier (two bending zones differ)");
+    x.p[2] = &x.f[2];
+    tcx_eval(&x);
+    TEST_CHECK((x.ctl.reason[1] & WITNESS_TC_REASON_BEHIND) != 0u, "wp7c kind: with the third zone at this apply zone 1 is BEHIND");
+    // an all-Upright set enters as its lower bound only when finite
+    x.f[2] = wi_lb(-INFINITY);
+    tcx_eval(&x);
+    TEST_CHECK(x.ctl.reason[2] == 0u, "wp7c kind: an Upright set with an open lower bound is NONE");
+    // a refused look marks nothing in control; IMPLAUSIBLE is evaluated for the display only
+    x.f[2] = wi_bent(0.0);
+    x.f[1] = wi_bent(60.0);
+    x.f[1].status = WITNESS_INF_IMPLAUSIBLE;
+    tcx_eval(&x);
+    TEST_CHECK(x.ctl.mask == 0u && x.ctl.excess_behind_c[1] == 0.0, "wp7c kind: a refused look marks nothing in the control output");
+    TEST_CHECK((x.disp.reason[1] & WITNESS_TC_REASON_BEHIND) != 0u, "wp7c kind: an IMPLAUSIBLE look still warns in the display output");
+    x.f[1].status = WITNESS_INF_ORDER;
+    tcx_eval(&x);
+    TEST_CHECK(x.disp.mask == 0u, "wp7c kind: other refusals are not evaluated");
+}
+
+// (c) the lb_only rewrite
+static void test_wp7c_c_lb_only(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 0.0);
+    x.f[2] = wi_lb(20.0);
+    tcx_eval(&x);
+    witness_zone_in_t zi[3];
+    witness_trim_zone_t tz[3];
+    memset(zi, 0, sizeof zi);
+    memset(tz, 0, sizeof tz);
+    for (int z = 0; z < 3; z++) witness_rec_tc_zone_fill(&x.r, &x.ctl, z, x.p[z], &zi[z], &tz[z]);
+    TEST_CHECK(zi[2].lb_only && zi[2].observed && zi[2].has_dt_cap && zi[2].dt_in_use == 20.0 && zi[2].dt_cap == 20.0, "wp7c c: the lower-bound driver is rewritten (observed, dt_in_use = dt_cap = dt_lo, has_dt_cap, lb_only)");
+    TEST_CHECK(!zi[0].lb_only && !zi[1].lb_only && !zi[0].observed && !zi[1].observed, "wp7c c: the bending zones are not rewritten");
+    TEST_CHECK(tz[2].odd && tz[2].step_c >= 10.0f, "wp7c c/d: the lb zone is odd and has its flagged step");
+    // zones_differ: no rewrite, even when the output still names the zone UPRIGHT_LB (lb_driver refuses)
+    {
+        witness_tc_out_t fo;
+        memset(&fo, 0, sizeof fo);
+        fo.zones_differ = true;
+        fo.differ_c = 14.0;
+        fo.reason[2] = WITNESS_TC_REASON_UPRIGHT_LB;
+        fo.excess_behind_c[2] = 20.0;
+        fo.mask = 4u;
+        memset(zi, 0, sizeof zi);
+        memset(tz, 0, sizeof tz);
+        witness_rec_tc_zone_fill(&x.r, &fo, 2, x.p[2], &zi[2], &tz[2]);
+        TEST_CHECK(!zi[2].lb_only && !zi[2].observed && !tz[2].odd && tz[2].step_c == 0.0f, "wp7c c: zones_differ: no lower-bound rewrite, no odd, no step");
+    }
+    // not a driver: an Upright set only slightly above the bending zones (below TH/2), or a bent zone, or a non-finite lb
+    tcx_t m;
+    tcx_init(&m, 0.0, 0.0, 0.0);
+    m.f[2] = wi_lb(3.0);
+    tcx_eval(&m);
+    memset(zi, 0, sizeof zi);
+    witness_rec_tc_zone_fill(&m.r, &m.ctl, 2, m.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(!zi[2].lb_only && !zi[2].observed, "wp7c c: an Upright lower bound below TH/2 over the bending zones is not a driver");
+    m.f[2] = wi_lb(20.0);
+    m.f[2].dt_lo = INFINITY; // not finite: refused by the rewrite even when called with a driver
+    witness_tc_out_t fake = x.ctl;
+    memset(&zi[2], 0, sizeof zi[2]);
+    witness_rec_tc_zone_fill(&m.r, &fake, 2, m.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(!zi[2].lb_only, "wp7c c: a non-finite dt_lo is never rewritten");
+    m.f[2] = wi_bent(20.0);
+    memset(&zi[2], 0, sizeof zi[2]);
+    witness_rec_tc_zone_fill(&m.r, &fake, 2, m.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(!zi[2].lb_only && !zi[2].observed, "wp7c c: a bent (non look-again) zone is never rewritten");
+    m.f[2] = wi_lb(20.0);
+    m.f[2].status = WITNESS_INF_ORDER;
+    memset(&zi[2], 0, sizeof zi[2]);
+    witness_rec_tc_zone_fill(&m.r, &fake, 2, m.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(!zi[2].lb_only, "wp7c c: a refused look is never rewritten");
+    memset(&zi[2], 0, sizeof zi[2]);
+    witness_rec_tc_zone_fill(&m.r, &fake, 2, NULL, &zi[2], &tz[2]);
+    TEST_CHECK(!zi[2].lb_only, "wp7c c: a zone not in the request is never rewritten");
+}
+
+// M1 + (d)
+static void test_wp7c_ahead_and_step(void)
+{
+    tcx_t x;
+    tcx_init(&x, -12.0, 0.0, 0.0);
+    tcx_eval(&x);
+    witness_zone_in_t zi[3];
+    witness_trim_zone_t tz[3];
+    memset(zi, 0, sizeof zi);
+    memset(tz, 0, sizeof tz);
+    for (int z = 0; z < 3; z++) witness_rec_tc_zone_fill(&x.r, &x.ctl, z, x.p[z], &zi[z], &tz[z]);
+    TEST_CHECK(tz[0].ahead && !tz[1].ahead && !tz[2].ahead, "wp7c M1: only the AHEAD-flagged zone has tz.ahead");
+    TEST_CHECK(!tz[0].odd, "wp7c M1: AHEAD is not odd");
+    TEST_CHECK(tz[0].step_c == (float)witness_trim_flag_step_c(12.0), "wp7c d: step from the AHEAD zone's lag");
+    TEST_CHECK(tz[1].step_c == 0.0f && tz[2].step_c == 0.0f, "wp7c d: unflagged zones keep the default step (0 = 10 C)");
+    // this look's flag only: the next healthy look has ahead false
+    tcx_t y;
+    tcx_init(&y, 0.0, 0.0, 0.0);
+    memset(&tz[0], 0, sizeof tz[0]);
+    witness_rec_tc_zone_fill(&y.r, &y.ctl, 0, y.p[0], &zi[0], &tz[0]);
+    tcx_eval(&y);
+    witness_rec_tc_zone_fill(&y.r, &y.ctl, 0, y.p[0], &zi[0], &tz[0]);
+    TEST_CHECK(!tz[0].ahead, "wp7c M1: ahead is per look, never latched");
+    tcx_t z40;
+    tcx_init(&z40, 0.0, 0.0, 40.0);
+    tcx_eval(&z40);
+    witness_rec_tc_zone_fill(&z40.r, &z40.ctl, 2, z40.p[2], &zi[2], &tz[2]);
+    TEST_CHECK(tz[2].step_c == 25.0f, "wp7c d: a 40 C lag is clamped to the 25 C step");
+}
+
+// run summary and the latest look
+static void test_wp7c_summary_and_items(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 0.0, 12.0);
+    tcx_eval(&x);
+    witness_tc_sum_t s;
+    witness_rec_tc_pack(&x.disp, &s);
+    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(x.r.tc_seen && x.r.tc_last.reason[2] == (uint8_t)WITNESS_TC_REASON_BEHIND && fabsf(x.r.tc_last.behind_c[2] - 12.0f) < 1e-4f, "wp7c: the latest output is kept in the record");
+    x.f[2] = wi_bent(25.0);
+    tcx_eval(&x);
+    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    x.f[2] = wi_bent(0.0);
+    x.f[0] = wi_bent(-14.0);
+    tcx_eval(&x);
+    witness_rec_tc_commit(&x.r, &x.ctl, &x.disp, x.p);
+    TEST_CHECK(x.r.tc_last.reason[2] == 0u && x.r.tc_last.reason[0] == (uint8_t)WITNESS_TC_REASON_AHEAD, "wp7c: tc_last is the latest look only");
+    TEST_CHECK((x.r.tc_run.reason[2] & WITNESS_TC_REASON_BEHIND) && (x.r.tc_run.reason[0] & WITNESS_TC_REASON_AHEAD), "wp7c: the run latch ORs the reasons across looks");
+    TEST_CHECK(fabsf(x.r.tc_run.behind_c[2] - 25.0f) < 1e-4f && fabsf(x.r.tc_run.ahead_c[0] - 14.0f) < 1e-4f, "wp7c: the run latch keeps the largest excess per zone and direction");
+    witness_tc_item_t it[WITNESS_REC_TC_ITEMS];
+    const int n = witness_rec_tc_items(&x.r.tc_run, it, WITNESS_REC_TC_ITEMS);
+    TEST_CHECK(n == 2 && it[0].zone == 0 && it[0].reason == WITNESS_TC_ITEM_AHEAD && it[1].zone == 2 && it[1].reason == WITNESS_TC_ITEM_BEHIND && fabsf(it[1].excess_c - 25.0f) < 1e-4f, "wp7c: tc_suspect items");
+    // behind_at_least from an all-Upright lower bound; learned reasons surface only through the display output
+    tcx_t u;
+    tcx_init(&u, 0.0, 0.0, 0.0);
+    u.f[2] = wi_lb(20.0);
+    tcx_eval(&u);
+    witness_rec_tc_commit(&u.r, &u.ctl, &u.disp, u.p);
+    witness_rec_tc_items(&u.r.tc_run, it, WITNESS_REC_TC_ITEMS);
+    TEST_CHECK(u.r.tc_run.reason[2] & WITNESS_TC_REASON_UPRIGHT_LB, "wp7c: an all-Upright lower bound is in the run summary");
+    TEST_CHECK(witness_rec_tc_items(&u.r.tc_run, it, 1) == 1 && it[0].reason == WITNESS_TC_ITEM_BEHIND_AT_LEAST, "wp7c: behind_at_least");
+    // a reset run clears everything; zones_differ latched
+    tcx_t d;
+    tcx_init(&d, 0.0, 12.0, 0.0);
+    d.p[2] = NULL;
+    tcx_eval(&d);
+    witness_rec_tc_commit(&d.r, &d.ctl, &d.disp, d.p);
+    TEST_CHECK(d.r.tc_run.differ && d.r.tc_run.differ_c >= 10.0f, "wp7c: zones_differ and its spread are latched for the summary");
+    witness_rec_reset(&d.r, false, 1);
+    TEST_CHECK(!d.r.tc_seen && !d.r.tc_run.differ && d.r.odd_mask == 0u, "wp7c: a new run starts clean");
+}
+
 void run_test_witness_record(void)
 {
     TEST_SECTION("witness_record (WP7a)");
@@ -789,4 +1102,11 @@ void run_test_witness_record(void)
     test_event_notes();
     test_limited_by_names();
     test_snapshot_wp7b();
+    TEST_SECTION("witness_record (WP7c)");
+    test_wp7c_a_no_learned_in_control();
+    test_wp7c_b_latch();
+    test_wp7c_kind_per_apply();
+    test_wp7c_c_lb_only();
+    test_wp7c_ahead_and_step();
+    test_wp7c_summary_and_items();
 }

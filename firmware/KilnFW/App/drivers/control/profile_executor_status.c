@@ -924,6 +924,53 @@ int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES],
     return rc;
 }
 
+bool profile_executor_witness_tc_eval(const witness_inference_t *const inf[WITNESS_REC_ZONES], const int n_z[WITNESS_REC_ZONES],
+                                      const double l_z[WITNESS_REC_ZONES], witness_tc_out_t *o_ctl, witness_tc_out_t *o_disp)
+{
+    if (!inf || !o_ctl || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    witness_rec_tc_eval_ctl(&s_exec.witness, inf, o_ctl);
+    if (o_disp) witness_rec_tc_eval_disp(&s_exec.witness, inf, n_z, l_z, o_disp);
+    xSemaphoreGive(s_exec.lock);
+    return true;
+}
+
+bool profile_executor_witness_tc_zone_fill(const witness_tc_out_t *o_ctl, int zone, const witness_inference_t *inf, witness_zone_in_t *zi,
+                                           witness_trim_zone_t *tz)
+{
+    if (!zi || !tz || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    witness_rec_tc_zone_fill(&s_exec.witness, o_ctl, zone, inf, zi, tz);
+    xSemaphoreGive(s_exec.lock);
+    return true;
+}
+
+bool profile_executor_witness_tc_commit(const witness_tc_out_t *o_ctl, const witness_tc_out_t *o_disp,
+                                        const witness_inference_t *const inf[WITNESS_REC_ZONES])
+{
+    if (!o_ctl || !inf || s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool ok = witness_run_active_locked() && s_exec.witness.setup;
+    if (ok) witness_rec_tc_commit(&s_exec.witness, o_ctl, o_disp, inf);
+    xSemaphoreGive(s_exec.lock);
+    return ok;
+}
+
+bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)
+{
+    if (latest) memset(latest, 0, sizeof *latest);
+    if (run) memset(run, 0, sizeof *run);
+    if (s_exec.lock == NULL) return false;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const bool seen = s_exec.witness.tc_seen;
+    if (seen) {
+        if (latest) *latest = s_exec.witness.tc_last;
+        if (run) *run = s_exec.witness.tc_run;
+    }
+    xSemaphoreGive(s_exec.lock);
+    return seen;
+}
+
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
 {
     if (s_exec.lock == NULL) return;

@@ -10,6 +10,7 @@
 #include "../drivers/control/cone_table.h"
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/witness_trim.h"
+#include "../drivers/control/witness_record.h"
 #include "../drivers/hw/MAX31856.h"
 #include "../drivers/http/profiles_http_internal.h"
 
@@ -1140,6 +1141,138 @@ static void test_decision68(void)
     TEST_CHECK(x.out.trim_hold.new_trim_c[1] == 10.0 && x.out.trim_hold.new_trim_c[2] == 10.0, "68 L3: an odd zone that is not driving does not suppress raises");
 }
 
+// WP7c: the record's caller duties (witness_rec_tc_*) feeding the solver. Every path that could RAISE a trim or ADD minutes: an AHEAD-flagged
+// zone is never raised and a lower-bound (lb_only) zone is never lowered nor authorises a shortening, fed through the production fill and
+// NOT by setting the solver flags by hand. Each contrast shows the same scenario without the fill is different.
+static witness_inference_t wp7c_bent(double dt)
+{
+    witness_inference_t f;
+    memset(&f, 0, sizeof f);
+    f.status = WITNESS_INF_OK;
+    f.dt_new = dt;
+    f.dt_lo = dt - 1.0;
+    f.dt_hi = dt + 1.0;
+    f.dt_cap = dt;
+    return f;
+}
+
+static witness_inference_t wp7c_lb(double lo)
+{
+    witness_inference_t f;
+    memset(&f, 0, sizeof f);
+    f.status = WITNESS_INF_OK;
+    f.look_again = true;
+    f.dt_new = lo;
+    f.dt_lo = lo;
+    f.dt_hi = INFINITY;
+    return f;
+}
+
+static void wp7c_record(witness_record_t *r)
+{
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_reset(r, false, 0);
+    witness_rec_set_origin_peak(r, 10, T_PEAK);
+    witness_rec_setup(r, 0, 10, T_PEAK, true, 0x07, lz0);
+}
+
+static void wp7c_fill(const witness_record_t *r, fx_t *x, const witness_inference_t *const p[WITNESS_REC_ZONES])
+{
+    witness_tc_out_t o;
+    witness_rec_tc_eval_ctl(r, p, &o);
+    for (int z = 0; z < 3; z++) witness_rec_tc_zone_fill(r, &o, z, p[z], &x->z[z], &x->tz[z]);
+}
+
+static void test_wp7c_caller_duties_hold(void)
+{
+    fx_t x;
+    witness_record_t r;
+    witness_inference_t f[3];
+    const int c6 = widx_t("6");
+    const witness_inference_t *p[WITNESS_REC_ZONES] = {&f[0], &f[1], &f[2], NULL};
+    wp7c_record(&r);
+
+    // M1 through the fill: zone 0 reads AHEAD by 12 C yet its set still needs 6.5 C: it is never raised in Trim or Trim + hold
+    f[0] = wp7c_bent(-12.0); f[1] = wp7c_bent(0.0); f[2] = wp7c_bent(0.0);
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5, "wp7c M1 contrast: without the fill the zone is raised");
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    wp7c_fill(&r, &x, p);
+    TEST_CHECK(x.tz[0].ahead && !x.tz[1].ahead && !x.tz[2].ahead && !x.tz[0].odd, "wp7c M1: the fill flags the AHEAD zone only, and it is not odd");
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid || x.out.trim.new_trim_c[0] <= 0.0, "wp7c M1: Trim plan: the AHEAD zone is not raised");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] <= 0.0, "wp7c M1: Trim + hold plan: the AHEAD zone is not raised");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[1] > 0.0 && x.out.trim_hold.new_trim_c[2] > 0.0, "wp7c M1: the other behind zones are still raised (no odd zone)");
+
+    // odd-by-flag through the fill: zone 2 BEHIND: only it is raised in Trim + hold, the others relieved (decision 68 rules 1 and 2)
+    f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(0.0); f[2] = wp7c_bent(12.0);
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    wp7c_fill(&r, &x, p);
+    TEST_CHECK(x.tz[2].odd && !x.tz[0].odd && !x.tz[1].odd, "wp7c odd: the fill flags the BEHIND zone");
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[2] >= 10.0 && x.out.trim_hold.new_trim_c[0] <= 0.0 && x.out.trim_hold.new_trim_c[1] <= 0.0,
+               "wp7c odd: Trim + hold raises only the odd zone; no unflagged zone is raised");
+    // the latch carries to a later look where nothing is flagged
+    witness_tc_out_t oc;
+    witness_rec_tc_eval_ctl(&r, p, &oc);
+    witness_rec_tc_commit(&r, &oc, NULL, p);
+    f[2] = wp7c_bent(0.0);
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    wp7c_fill(&r, &x, p);
+    TEST_CHECK(x.tz[2].odd, "wp7c odd: the latch carries to the next look");
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] <= 0.0 && x.out.trim_hold.new_trim_c[1] <= 0.0, "wp7c odd: and unflagged zones are still not raised while a zone is odd");
+
+    // e2 through the fill: zone 2 all-Upright, lower bound 20 C over the bending zones: it drives at its lower bound, never lowered
+    wp7c_record(&r);
+    f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(0.0); f[2] = wp7c_lb(20.0);
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.z[2].observed = false;
+    x.z[2].f_fire = 1.0; // the lower-bound zone is ahead of its need: a bent zone would be lowered
+    fx_trim_now(&x, 2, 5.0f);
+    wp7c_fill(&r, &x, p);
+    TEST_CHECK(x.z[2].lb_only && x.z[2].observed && x.z[2].dt_in_use == 20.0 && x.z[2].dt_cap == 20.0 && x.z[2].has_dt_cap, "wp7c e2: the fill rewrote the lower-bound zone");
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[2] >= 5.0, "wp7c e2: the lower-bound zone's trim is never lowered (Trim plan)");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[2] >= 0.0 || x.out.trim_hold.new_trim_c[2] >= 5.0 - 1e-9, "wp7c e2: and not dropped by the Trim + hold capping block");
+    // contrast: a bent zone in the same state is lowered (no lb rewrite)
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.z[2].f_fire = 1.0;
+    fx_trim_now(&x, 2, 5.0f);
+    x.z[2].has_dt_cap = true;
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[2] < 5.0, "wp7c e2 contrast: without lb_only an ahead zone is lowered");
+
+    // an lb zone never authorises a hold shortening: one placed zone, all Upright, F at 1, guard at the limit
+    wp7c_record(&r);
+    const witness_inference_t *p1[WITNESS_REC_ZONES] = {&f[0], NULL, NULL, NULL};
+    f[0] = wp7c_lb(20.0);
+    {
+        // the lb rewrite needs witness_tc to name it: with one set there is no comparator, so no rewrite happens and the zone is simply unobserved
+        fx_init(&x, 1, 1.0);
+        x.z[0].observed = false;
+        x.z[0].f_guard = G_LIM - 0.01;
+        wp7c_fill(&r, &x, p1);
+        TEST_CHECK(!x.z[0].lb_only && !x.z[0].observed, "wp7c e2: a lone all-Upright set is not a driver (no comparator)");
+        g_hold_min = 30.0;
+        fx_init(&x, 1, 1.0);
+        x.z[0].observed = false;
+        x.z[0].f_guard = G_LIM - 0.01;
+        wp7c_fill(&r, &x, p1);
+        solve(&x);
+        TEST_CHECK(!(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN), "wp7c e2: an unobserved all-Upright set shortens nothing");
+        g_hold_min = 10.0;
+    }
+    // zones_differ: nothing flagged, nothing rewritten, nothing odd
+    wp7c_record(&r);
+    f[0] = wp7c_bent(0.0); f[1] = wp7c_bent(14.0);
+    const witness_inference_t *p2[WITNESS_REC_ZONES] = {&f[0], &f[1], NULL, NULL};
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    wp7c_fill(&r, &x, p2);
+    TEST_CHECK(!x.tz[0].odd && !x.tz[1].odd && !x.tz[0].ahead && !x.tz[1].ahead && x.tz[0].step_c == 0.0f && x.tz[1].step_c == 0.0f, "wp7c: zones_differ names nobody: no odd, ahead or step");
+}
+
 void run_test_witness_trim(void)
 {
     TEST_SECTION("witness_trim");
@@ -1150,4 +1283,5 @@ void run_test_witness_trim(void)
     test_wp2e();
     test_wp2h();
     test_decision68();
+    test_wp7c_caller_duties_hold();
 }
