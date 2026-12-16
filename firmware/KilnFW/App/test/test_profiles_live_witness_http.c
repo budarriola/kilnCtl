@@ -198,6 +198,7 @@ void profile_executor_witness_suspect_persist(void)
     if (g_rec.suspect_dirty) g_suspect_persist_calls++;
     g_rec.suspect_dirty = false;
 }
+uint64_t profile_executor_run_key(void) { return ((uint64_t)7u << 32) | 1800000000u; }
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run)
 {
     if (latest) memset(latest, 0, sizeof(*latest));
@@ -327,6 +328,8 @@ esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *s)
 #include "stubs/flash_hop_host_stub.h"
 #include "../drivers/http/live_edit_apply.c"
 #include "../drivers/http/profiles_live_witness_http.c"
+static dashboard_witness_extra_fn g_extra_fn;
+void dashboard_json_set_witness_extra(dashboard_witness_extra_fn fn) { g_extra_fn = fn; }
 #undef asm
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -976,6 +979,57 @@ static int ls_post(const char *action, int plan_kind, int dwell, const char *tri
     return post(b);
 }
 
+/* The status-poll side of the learned-start offer: the hook the route registers into GET /api/profile_exec's witness object. */
+static void extra_for(const witness_rec_snap_t *s, char *out, size_t cap)
+{
+    profile_exec_status_t *st = calloc(1, sizeof(*st));
+    st->witness_placed_mask = (uint8_t)((s->z[0].placed ? 1 : 0) | (s->z[1].placed ? 2 : 0) | (s->z[2].placed ? 4 : 0));
+    st->witness_observed_mask = (uint8_t)((s->z[0].observed ? 1 : 0) | (s->z[1].observed ? 2 : 0) | (s->z[2].observed ? 4 : 0));
+    st->witness_seq = s->seq;
+    st->witness_seg = s->witness_seg;
+    st->witness_pre_done = s->pre_done;
+    st->witness_hot_start = s->hot_start;
+    st->segment_index = (uint8_t)g_in.segment_index;
+    st->dwelling = g_in.dwelling;
+    out[0] = '\0';
+    if (g_extra_fn) g_extra_fn(out, cap, 0, st);
+    free(st);
+}
+
+static void test_learned_start_in_get_status(void)
+{
+    TEST_SECTION("WP10 review: the learned-start offer is read from the status poll's witness object, which writes nothing");
+    dashboard_json_set_witness_extra(wit_witness_extra); /* what profiles_live_witness_http_register() does (pinned in test_source_pins) */
+    TEST_CHECK(g_extra_fn != NULL, "the hook is installed");
+    ls_world();
+    do_setup("0,1,2");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    const unsigned seq0 = s.seq;
+    const int events0 = g_ev_count[EVENT_CODE_FIRING_WITNESS];
+    char out[400];
+    extra_for(&s, out, sizeof(out));
+    TEST_CHECK(strstr(out, "\"run\":31864771072,") != NULL, "the run identity is in the object");
+    TEST_CHECK(strstr(out, "\"learned_start\":{\"available\":true,\"dwell_new_min\":65,\"plan\":\"hold\",\"trims_c\":[0.00,0.00,0.00]},") != NULL,
+               "the GET object carries the learned-start offer (65 min, the 45 min cap)");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.seq == seq0 && !s.pre_done && s.added_min == 0 && working_dwell() == -1 && nothing_pending() && g_ev_count[EVENT_CODE_FIRING_WITNESS] == events0,
+               "reading it changed nothing: no seq bump, no token, no live edit, no event");
+    char out2[400];
+    extra_for(&s, out2, sizeof(out2));
+    TEST_CHECK(strcmp(out, out2) == 0, "a second poll answers the same (cached)");
+    const unsigned long gen = (unsigned long)live_profile_generation();
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq0, gen) == 200, "setup: the confirmed apply goes through");
+    profile_executor_witness_snapshot(&s);
+    extra_for(&s, out, sizeof(out));
+    TEST_CHECK(strstr(out, "\"learned_start\":{\"available\":false}") != NULL, "once the learned start is spent the offer is gone");
+    ls_world();
+    do_setup("0,1,2");
+    profile_executor_witness_snapshot(&s);
+    extra_for(&s, out, sizeof(out));
+    TEST_CHECK(strstr(out, "\"available\":true") != NULL, "a new firing offers it again (the cache does not outlive the route actions)");
+}
+
 static void test_learned_start(void)
 {
     TEST_SECTION("learned start (decision 62, sec 7.1): proposed by setup, applied only when confirmed, once per firing");
@@ -1356,6 +1410,7 @@ static void test_source_pins(void)
         TEST_CHECK(fill && tcfill && eval && fill < tcfill, "call order: zone input, THEN tc fill (eval precedes both in the handler)");
         TEST_CHECK(strstr(src, "witness_candidate_diff_trims_ok(&w->working, &w->cand, w->wseg, elapsed_min, w->tz") != NULL,
                    "the diff check takes the solve's own tz[] (step_c, ahead)");
+        TEST_CHECK(strstr(src, "dashboard_json_set_witness_extra(wit_witness_extra);") != NULL, "register() installs the witness object hook");
         TEST_CHECK(strstr(src, "profile_executor_witness_commit_look(") != NULL && strstr(src, "profile_executor_witness_tc_commit(") == NULL,
                    "one atomic commit_look, never a separate tc commit");
         const char *cl = strstr(src, "profile_executor_witness_commit_look(w->tc_token");
@@ -1389,6 +1444,7 @@ int main(void)
     test_learn_undo_reset();
     test_saved_false_on_apply();
     test_learned_start();
+    test_learned_start_in_get_status();
     test_prepare_forged();
     test_review_low_items();
     test_review2_items();

@@ -22,10 +22,12 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include "backup_restore_state.h"
 #include "cfg_fs_refusal_http.h"
 #include "cone_table.h"
+#include "dashboard_json.h"
 #include "event_log.h"
 #include "http_auth_http.h"
 #include "http_form.h"
@@ -1348,8 +1350,81 @@ static esp_err_t wit_learn_edit(httpd_req_t *req, wit_work_t *w, bool undo)
 
 /* ---- the route ------------------------------------------------------------------------------------------------------------------------------ */
 
+/* ---- GET /api/profile_exec witness object: the learned-start offer (read-only, nothing is written on a status poll) ------------------------------ */
+
+/* The offer is a pure read of the record and the learned offsets, but it costs a solve: it is cached per (record seq, segment, dwelling, placed / observed
+ * masks, flags) and dropped by every route action (a learn undo / reset changes the inputs without moving the seq). */
+static struct {
+    bool valid;
+    uint16_t seq;
+    uint8_t seg, placed, observed;
+    bool dwelling, pre_done, hot;
+    uint32_t t_ms;
+    char json[176];
+} s_ls_cache;
+
+static size_t wit_extra_put(char *json, size_t cap, size_t o, const char *s)
+{
+    const size_t n = strlen(s);
+    if (o + n >= cap) return o;
+    memcpy(json + o, s, n + 1);
+    return o + n;
+}
+
+static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+{
+    if (st->witness_placed_mask == 0) return o;
+    {
+        char rb[40]; /* the run identity the page scopes its follow-up reminder to */
+        snprintf(rb, sizeof(rb), "\"run\":%llu,", (unsigned long long)profile_executor_run_key());
+        o = wit_extra_put(json, cap, o, rb);
+    }
+    static const char k_none[] = "\"learned_start\":{\"available\":false},";
+    if (st->witness_pre_done || st->witness_hot_start || st->witness_observed_mask != 0 || st->witness_seg == 0xFF || st->dwelling) return wit_extra_put(json, cap, o, k_none);
+    const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (s_ls_cache.valid && s_ls_cache.seq == st->witness_seq && s_ls_cache.seg == st->segment_index && s_ls_cache.placed == st->witness_placed_mask &&
+        s_ls_cache.observed == st->witness_observed_mask && s_ls_cache.dwelling == st->dwelling && s_ls_cache.hot == st->witness_hot_start &&
+        s_ls_cache.pre_done == st->witness_pre_done && (uint32_t)(now_ms - s_ls_cache.t_ms) < 20000u)
+        return wit_extra_put(json, cap, o, s_ls_cache.json);
+    if (s_lock == NULL || xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, k_none); /* a route action is running: not cached */
+    wit_work_t *w = heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (w == NULL) {
+        xSemaphoreGive(s_lock);
+        return wit_extra_put(json, cap, o, k_none);
+    }
+    memset(w, 0, sizeof(*w));
+    wit_ls_t ls;
+    memset(&ls, 0, sizeof(ls));
+    if (wit_load_run(w) && w->snap.setup && w->snap.witness_seg != WITNESS_REC_SEG_NONE && (int)w->snap.witness_seg < (int)w->working.segment_count) {
+        wit_read_learned(w);
+        wit_ls_propose(w, (int)w->snap.witness_seg, &ls);
+    }
+    char *j = s_ls_cache.json;
+    int n = snprintf(j, sizeof(s_ls_cache.json), "\"learned_start\":{\"available\":%s,\"dwell_new_min\":%d,\"plan\":\"%s\",\"trims_c\":[", ls.available ? "true" : "false",
+                     ls.available ? ls.dwell_new : -1,
+                     ls.plan_kind == WITNESS_PLAN_HOLD ? "hold" : ls.plan_kind == WITNESS_PLAN_TRIM ? "trim" : ls.plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "");
+    for (int z = 0; z < WIT_NZ && n > 0 && n < (int)sizeof(s_ls_cache.json); z++)
+        n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s%.2f", z ? "," : "", ls.available && isfinite(ls.trims[z]) ? (double)ls.trims[z] : 0.0);
+    if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]},");
+    else snprintf(j, sizeof(s_ls_cache.json), "%s", k_none);
+    s_ls_cache.valid = true;
+    s_ls_cache.seq = st->witness_seq;
+    s_ls_cache.seg = st->segment_index;
+    s_ls_cache.placed = st->witness_placed_mask;
+    s_ls_cache.observed = st->witness_observed_mask;
+    s_ls_cache.dwelling = st->dwelling;
+    s_ls_cache.hot = st->witness_hot_start;
+    s_ls_cache.pre_done = st->witness_pre_done;
+    s_ls_cache.t_ms = now_ms;
+    const size_t r = wit_extra_put(json, cap, o, s_ls_cache.json);
+    heap_caps_free(w);
+    xSemaphoreGive(s_lock);
+    return r;
+}
+
 static esp_err_t witness_dispatch(httpd_req_t *req, wit_work_t *w)
 {
+    s_ls_cache.valid = false; /* every action may change what the learned-start offer is made of */
     char action[24];
     if (!wit_field(w, "action", action, sizeof(action))) {
         wit_fail(w, 400, "bad_request", "missing action");
@@ -1413,6 +1488,7 @@ static esp_err_t api_profile_live_witness_post_handler(httpd_req_t *req)
 esp_err_t profiles_live_witness_http_register(httpd_handle_t server)
 {
     if (!s_lock) s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
+    dashboard_json_set_witness_extra(wit_witness_extra);
     static const httpd_uri_t witness_uri = {
         .uri = "/api/profile/live/witness", .method = HTTP_POST, .handler = api_profile_live_witness_post_handler};
     esp_err_t err = kiln_http_register(server, &witness_uri);

@@ -1056,6 +1056,15 @@ bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_su
     return seen;
 }
 
+uint64_t profile_executor_run_key(void)
+{
+    if (s_exec.lock == NULL) return 0;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    const uint64_t k = ((uint64_t)s_exec.witness.run_id << 32) | (uint64_t)s_exec.run_started_unix_s;
+    xSemaphoreGive(s_exec.lock);
+    return k;
+}
+
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
 {
     if (s_exec.lock == NULL) return;

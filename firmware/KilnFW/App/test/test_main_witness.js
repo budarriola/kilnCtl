@@ -22,7 +22,7 @@ function extractFunction(source, name) {
 const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessGroupHtml', 'witnessAriaLabel',
   'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
-  'witnessSetupBody', 'witnessPreviewBody', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
+  'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
   'witnessDlgMsgHtml', 'witnessReadOnlyHtml', 'witnessSetupHtml', 'witnessLearnedStartHtml', 'witnessObserveHtml', 'renderWitnessDialog', 'openWitnessDialog',
   'closeWitnessDialog', 'witnessReadObs', 'witnessObsMissing', 'witnessFail', 'witnessDoPreview', 'witnessSendApply', 'witnessDoApply', 'witnessDoSetup', 'witnessDoLearn', 'witnessDialogClick'];
 
@@ -123,8 +123,8 @@ process.on('unhandledRejection', () => {});
   // ---- request bodies ----
   assert(E.run('witnessSetupBody(["1","2"], "all")') === 'action=setup&zones=1,2&control=all', 'setup body');
   assert(E.run('witnessSetupBody(["1"], 1)') === 'action=setup&zones=1&control=1', 'setup body with a pinned zone');
-  assert(E.run('witnessPreviewBody({1:[3,2,0],2:[0,0,0]}, 3, 9, false)') === 'action=preview&obs=1:3,2,0;2:0,0,0&seq=3&gen=9', 'preview body');
-  assert(E.run('witnessPreviewBody({}, 3, 9, true)') === 'action=preview&learned_start=1&seq=3&gen=9', 'learned-start preview body');
+  assert(E.run('witnessPreviewBody({1:[3,2,0],2:[0,0,0]}, 3, false)') === 'action=preview&obs=1:3,2,0;2:0,0,0&seq=3', 'preview body');
+  assert(E.run('witnessPreviewBody({}, 3, true)') === 'action=preview&learned_start=1&seq=3', 'learned-start preview body');
   assert(E.run('witnessApplyBody({1:[3,2,0]}, 3, 9, res, res.plans[1], false, false)') === 'action=apply&obs=1:3,2,0&plan=trim&seq=3&gen=9&expect_dwell_min=10&expect_trims=0.00,6.00,0.00&learn_big=0', 'apply body: plan, expectations, learn_big=0');
   assert(/learn_big=1$/.test(E.run('witnessApplyBody({1:[3,2,0]}, 3, 9, res, res.plans[1], true, false)')) && /learned_start=1/.test(E.run('witnessApplyBody({}, 3, 9, res, res.plans[0], false, true)')), 'learn_big=1 and learned_start=1 bodies');
 
@@ -160,7 +160,7 @@ process.on('unhandledRejection', () => {});
   B.answers.push({ ok: true, body: res });
   B.ctx.bx = box([1], 'trim');
   B.run('witnessDoPreview(bx, false)'); await flush();
-  assert(B.posts.length === 1 && B.posts[0].url === '/api/profile/live/witness' && /^action=preview&obs=1:1,2,3&seq=3&gen=0$/.test(B.posts[0].body), 'preview posts the form body (obs from the radios, seq from the status)');
+  assert(B.posts.length === 1 && B.posts[0].url === '/api/profile/live/witness' && /^action=preview&obs=1:1,2,3&seq=3$/.test(B.posts[0].body), 'preview posts the form body (obs from the radios, seq from the status)');
   assert(/data-wact="apply"/.test(B.els.witnessPopupBox.innerHTML) && /Recommended: Trim/.test(B.els.witnessPopupBox.innerHTML) && /Or: Hold/.test(B.els.witnessPopupBox.innerHTML) && !/Or: Trim and hold/.test(B.els.witnessPopupBox.innerHTML), 'after a preview Apply appears; valid plans are radios, the recommended one labelled');
   // apply without a soft limit: one confirm, learn_big=0
   B.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
@@ -199,17 +199,16 @@ process.on('unhandledRejection', () => {});
   assert(/&lt;img src=x onerror=alert\(1\)&gt;/.test(rh) && !/<img/.test(rh) && !/data-wact="apply"/.test(rh), 'a refusal is shown escaped and clears the preview');
   // learned start offer: preview and apply with learned_start=1
   const L = makeEnv('c', 'admin');
-  L.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: false, observed_mask: 0, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
-  L.answers.push({ ok: true, body: { ok: true, seq: 3, gen: 9, pinned_zone: null, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] } } });
+  L.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: false, observed_mask: 0, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] }, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
   L.run('renderWitnessIcon(st)'); L.run('openWitnessDialog()'); await flush();
-  assert(L.posts.length === 1 && /^action=setup&zones=1&control=all$/.test(L.posts[0].body), 'opening the dialog before any look re-asks setup for the learned-start offer');
+  assert(L.posts.length === 0, 'opening the dialog sends nothing (no setup POST): the offer comes from the polled status');
   assert(/Start with the learned offsets/.test(L.els.witnessPopupBox.innerHTML) && /data-wact="ls_preview"/.test(L.els.witnessPopupBox.innerHTML), 'the learned start is offered as a user-confirmed choice');
   L.answers.push({ ok: true, body: Object.assign({}, res, { change: true, plans: [{ plan: 'hold', valid: true, recommended: true, dwell_new_min: 22, trims_c: [0, 0, 0] }], sets: [] }) });
   L.run('witnessDoPreview({}, true)'); await flush();
-  assert(/^action=preview&learned_start=1&seq=3&gen=9$/.test(L.posts[1].body) && /data-wact="ls_apply"/.test(L.els.witnessPopupBox.innerHTML), 'learned-start preview, then an Apply learned start button');
+  assert(/^action=preview&learned_start=1&seq=3$/.test(L.posts[0].body) && /data-wact="ls_apply"/.test(L.els.witnessPopupBox.innerHTML), 'learned-start preview, then an Apply learned start button');
   L.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
   L.run('witnessDoApply({querySelector:function(){return null;}}, true)'); await flush();
-  assert(/action=apply&learned_start=1&plan=hold&seq=3&gen=9&expect_dwell_min=22&expect_trims=0\.00,0\.00,0\.00&learn_big=0/.test(L.posts[2].body) && L.confirms.length === 1, 'learned-start apply: confirmed first, then the one-shot apply body');
+  assert(/action=apply&learned_start=1&plan=hold&seq=3&gen=9&expect_dwell_min=22&expect_trims=0\.00,0\.00,0\.00&learn_big=0/.test(L.posts[1].body) && L.confirms.length === 1, 'learned-start apply: confirmed first, then the one-shot apply body');
   // setup body from the dialog
   const U = makeEnv('c', 'admin');
   U.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }], witness: wit({ setup: false, zones: [], placed_mask: 0 }) };
@@ -237,6 +236,18 @@ process.on('unhandledRejection', () => {});
     N.answers.push({ ok: true, body: res });
     N.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '0' }) }; N.run('witnessDoPreview(bx, false)'); await flush();
     assert(N.posts.length === 1 && /obs=1:0,0,0/.test(N.posts[0].body), 'with every cone set (Upright chosen on purpose) the preview goes out');
+  }
+  // ---- review fix 4: a seq change clears the learned-start preview too ----
+  {
+    const Q = makeEnv('c', 'admin');
+    Q.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: false, observed_mask: 0, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] }, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
+    Q.run('renderWitnessIcon(st)'); Q.run('openWitnessDialog()');
+    Q.answers.push({ ok: true, body: Object.assign({}, res, { plans: [{ plan: 'hold', valid: true, recommended: true, dwell_new_min: 22, trims_c: [0, 0, 0] }], sets: [] }) });
+    Q.run('witnessDoPreview({}, true)'); await flush();
+    assert(/data-wact="ls_apply"/.test(Q.els.witnessPopupBox.innerHTML), 'learned-start preview shown');
+    Q.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ seq: 9, pre_done: false, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] }, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
+    Q.run('renderWitnessIcon(st)');
+    assert(!/data-wact="ls_apply"/.test(Q.els.witnessPopupBox.innerHTML) && /data-wact="ls_preview"/.test(Q.els.witnessPopupBox.innerHTML) && /Review again/.test(Q.els.witnessPopupBox.innerHTML), 'a seq change clears the learned-start preview too');
   }
   // ---- review fix 5: the learned-offset actions name a zone and offer the choice ----
   {

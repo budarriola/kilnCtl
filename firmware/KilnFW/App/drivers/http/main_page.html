@@ -3332,8 +3332,14 @@ function witnessSetupBody(zones, control) {
   return 'action=setup&zones=' + zones.join(',') + '&control=' + (control === 'all' || control === undefined ? 'all' : control);
 }
 
-function witnessPreviewBody(obs, seq, gen, learnedStart) {
-  return 'action=preview&' + (learnedStart ? 'learned_start=1' : 'obs=' + witnessObsParam(obs)) + '&seq=' + seq + '&gen=' + gen;
+function witnessPreviewBody(obs, seq, learnedStart) {
+  return 'action=preview&' + (learnedStart ? 'learned_start=1' : 'obs=' + witnessObsParam(obs)) + '&seq=' + seq;
+}
+
+// The learned-start offer comes from the polled status (st.witness.learned_start), read-only: opening the dialog writes nothing.
+function witnessLs() {
+  var ls = witnessWit && witnessWit.learned_start;
+  return ls && ls.available ? ls : null;
 }
 
 function witnessApplyBody(obs, seq, gen, res, plan, learnBig, learnedStart) {
@@ -3431,7 +3437,7 @@ function witnessObserveHtml(wit) {
   var placed = witnessPlacedZones(wit);
   var h = '';
   if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
-  h += witnessLearnedStartHtml(witnessDlg.ls);
+  h += witnessLearnedStartHtml(witnessLs());
   var cones = (wit.cone_set || []).map(hwConeLabel);
   placed.forEach(function (z) {
     h += '<fieldset class="wset"><legend><label><input type="checkbox" class="wlook" value="' + z.zone + '"> ' +
@@ -3474,17 +3480,9 @@ function renderWitnessDialog() {
 }
 
 function openWitnessDialog() {
-  witnessDlg = { step: 'observe', preview: null, msg: '', ls: null, lsPreview: null };
+  witnessDlg = { step: 'observe', preview: null, msg: '', lsPreview: null };
   document.getElementById('witnessPopupOverlay').removeAttribute('hidden');
-  renderWitnessDialog();
-  // The learned start is offered at the start of the peak segment: setup is re-asked (it only reports) to learn whether it is available now.
-  var wit = witnessWit;
-  if (witnessIsAdmin() && wit && wit.setup && !wit.pre_done && !wit.hot_start && !wit.observed_mask) {
-    var zones = witnessPlacedZones(wit).map(function (z) { return z.zone; });
-    witnessPost(witnessSetupBody(zones, wit.pinned_zone === null || wit.pinned_zone === undefined ? 'all' : wit.pinned_zone)).then(function (r) {
-      if (witnessDlg && r.body && r.body.ok) { witnessDlg.ls = r.body.learned_start; witnessDlg.seq = r.body.seq; witnessDlg.gen = r.body.gen; renderWitnessDialog(); }
-    }).catch(function () {});
-  }
+  renderWitnessDialog(); // nothing is sent on open
 }
 
 function closeWitnessDialog() {
@@ -3521,11 +3519,10 @@ function witnessDoPreview(box, learnedStart) {
   var missing = learnedStart ? [] : witnessObsMissing(obs);
   if (missing.length) { witnessDlg.msg = 'Choose a state for every cone of ' + missing.join(', ') + '.'; renderWitnessDialog(); return; }
   var wit = witnessWit;
-  witnessPost(witnessPreviewBody(obs, wit.seq, witnessDlg.gen || 0, learnedStart)).then(function (r) {
+  witnessPost(witnessPreviewBody(obs, wit.seq, learnedStart)).then(function (r) {
     if (!witnessDlg) return;
     if (!r.ok || r.body.ok === false) { witnessDlg.preview = null; witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
     witnessDlg.msg = '';
-    witnessDlg.gen = r.body.gen;
     if (learnedStart) witnessDlg.lsPreview = r.body;
     else witnessDlg.preview = { res: r.body, obs: obs };
     renderWitnessDialog();
@@ -3543,7 +3540,7 @@ function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
     if (witnessDlg) {
       witnessDlg.preview = null;
       witnessDlg.lsPreview = null;
-      if (learnedStart && witnessDlg.ls) witnessDlg.ls = null;
+      if (learnedStart && witnessWit) witnessWit.learned_start = { available: false };
       witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min && witnessFollow ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
       renderWitnessDialog();
     }
@@ -3555,7 +3552,7 @@ function witnessDoApply(box, learnedStart) {
   if (!res) return;
   var obs = learnedStart ? {} : witnessDlg.preview.obs;
   var pick = box.querySelector('input[name="wplan"]:checked');
-  var plan = witnessChosenPlan(res, learnedStart ? witnessDlg.ls.plan : (pick ? pick.value : null));
+  var plan = witnessChosenPlan(res, learnedStart ? (witnessLs() ? witnessLs().plan : 'hold') : (pick ? pick.value : null));
   window.kcConfirm(witnessConfirmText(res, plan), { title: 'Apply cone correction', okLabel: 'Apply' }).then(function (ok) {
     if (!ok) return;
     var big = (res.sets || []).filter(function (s) { return s.learn_big; })[0];
@@ -3570,8 +3567,8 @@ function witnessDoSetup(box) {
   witnessPost(witnessSetupBody(zones, box.querySelector('#witnessControl').value)).then(function (r) {
     if (!witnessDlg) return;
     if (!r.ok || r.body.ok === false) { witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
-    witnessDlg.msg = ''; witnessDlg.step = 'observe'; witnessDlg.ls = r.body.learned_start; witnessDlg.gen = r.body.gen;
-    witnessWit = Object.assign({}, witnessWit, { setup: true, seq: r.body.seq, cone_set: witnessWit && witnessWit.cone_set, pinned_zone: r.body.pinned_zone,
+    witnessDlg.msg = ''; witnessDlg.step = 'observe';
+    witnessWit = Object.assign({}, witnessWit, { setup: true, seq: r.body.seq, learned_start: r.body.learned_start, cone_set: witnessWit && witnessWit.cone_set, pinned_zone: r.body.pinned_zone,
       zones: zones.map(function (z) { return { zone: Number(z), placed: true, observed: false, anchored: false }; }) });
     renderWitnessDialog();
   }).catch(function () { if (witnessDlg) { witnessDlg.msg = 'Request failed.'; renderWitnessDialog(); } });

@@ -112,6 +112,10 @@ static void wj_num(char *dst, size_t cap, double v, const char *fmt)
     else snprintf(dst, cap, "null");
 }
 
+static dashboard_witness_extra_fn s_witness_extra; /* .bss */
+
+void dashboard_json_set_witness_extra(dashboard_witness_extra_fn fn) { s_witness_extra = fn; }
+
 size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                            const char *(*cone_label)(int cone_index))
 {
@@ -144,6 +148,7 @@ size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_
     } else {
         o = json_append_clamped(json, cap, o, "\"cone_set\":null,");
     }
+    if (s_witness_extra != NULL && o < cap) o = s_witness_extra(json, cap, o, st);
     o = json_append_clamped(json, cap, o, "\"zones\":[");
     bool first = true;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {

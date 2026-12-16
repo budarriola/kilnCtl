@@ -268,6 +268,13 @@ size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const pr
 size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
                            const char *(*cone_label)(int cone_index));
 
+/* WP10: the witness object's read-only extension hook. The route module registers a function that appends complete `"key":value,` members
+ * (the trailing comma included) at json[o..) -- today `"learned_start":{...},` -- so a status poll learns what the learned-start offer needs
+ * without any request that writes. NULL (the default, and every host test but the route's) appends nothing. The function must clamp like
+ * json_append_clamped() and return the new offset. */
+typedef size_t (*dashboard_witness_extra_fn)(char *json, size_t cap, size_t o, const profile_exec_status_t *st);
+void dashboard_json_set_witness_extra(dashboard_witness_extra_fn fn);
+
 /* Self-clamping snprintf-append: writes at most one formatted chunk into
  * json[o..cap), and ALWAYS returns an offset <= cap - 1, never more --
  * unlike a bare `o += snprintf(json+o, cap-o, ...)`, which returns
