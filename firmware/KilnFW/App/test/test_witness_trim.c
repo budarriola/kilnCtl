@@ -1098,6 +1098,16 @@ static void test_decision68(void)
     solve(&x);
     TEST_CHECK(x.out.trim.new_trim_c[0] == 5.0 && !(x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN),
                "68 e2: a lower bound never lowers its trim nor shortens the hold");
+    fx_init(&x, 1, 1.0); // an ahead lower bound alone (no trim in place, so no trim-first hold): the hold is not shortened on it
+    x.z[0].observed = false;
+    x.z[0].tc_behind = x.z[0].tc_lb = true;
+    solve(&x);
+    TEST_CHECK(x.out.hold.hold.note != WITNESS_NOTE_NO_DRIVER && !(x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN),
+               "68 e2: a lower bound never asks for a shortening of the hold");
+    x.z[0].tc_behind = x.z[0].tc_lb = false;
+    x.z[0].observed = true; // contrast: the same zone observed ahead shortens
+    solve(&x);
+    TEST_CHECK(x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN, "68 e2 contrast: an observed ahead zone shortens the hold");
     fx_init(&x, 1, 1.0); // contrast: the same zone OBSERVED (a true offset) is brought down
     x.z[0].tc_behind = true;
     fx_trim_now(&x, 0, 5.0f);
