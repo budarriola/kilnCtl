@@ -440,55 +440,13 @@ static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *r
     return false;
 }
 
-/* E6: POST /api/autotune/start with scope=all. t_test_c (degrees C on the wire, plan section 6) is optional: absent or 0 selects
- * the default. noinline so its locals are not part of the start handler's frame. The engine states every refusal (in the
- * user's unit, naming the zone) as a 400 like the single-zone start. */
-static __attribute__((noinline)) esp_err_t autotune_start_all_send(httpd_req_t *req, const char *body)
+/* The legacy single-zone/relay start body, split out of the handler (E6) so the handler's own frame stays small on the shared
+ * httpd stack: the all-zones start reaches the executor start path, which is deep (check_httpd_task_stack_budget). `body` is the
+ * NUL-terminated form body, owned (and freed) by the caller. */
+static __attribute__((noinline)) esp_err_t autotune_start_single(httpd_req_t *req, const char *body)
 {
-    char tt_val[16];
-    int tt_len = http_form_find_field(body, "t_test_c", tt_val, sizeof(tt_val));
-    float t_test_c = 0.0f;
-    if (tt_len == -2 || tt_len == 0 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
-        return ESP_OK;
-    }
-    char err_msg[READINESS_GATE_MSG_CAP] = "";
-    if (!autotune_engine_run_all(t_test_c, err_msg, sizeof(err_msg))) {
-        return autotune_send_run_failure(req, err_msg);
-    }
-    return httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
-}
-
-esp_err_t autotune_start_post_handler(httpd_req_t *req)
-{
-    esp_err_t gate_ret = ESP_OK;
-    if (autotune_start_gate_refused(req, &gate_ret)) {
-        return gate_ret;
-    }
-
-    /* Raised from 64 when the relay method arrived: its form carries
-     * method/setpoint_c/relay_d/relay_h/rule on top of zone. */
-    if (req->content_len <= 0 || req->content_len > 192) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
-        return ESP_OK;
-    }
-    char body[193];
-    size_t received = 0;
-    while (received < (size_t)req->content_len) {
-        int ret = httpd_req_recv(req, body + received, req->content_len - received);
-        if (ret <= 0) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body read failed");
-            return ESP_OK;
-        }
-        received += (size_t)ret;
-    }
-    body[received] = '\0';
-
     char scope_val[8];
     int scope_len = http_form_find_field(body, "scope", scope_val, sizeof(scope_val));
-    if (scope_len > 0 && strcmp(scope_val, "all") == 0) {
-        return autotune_start_all_send(req, body);
-    }
     if (scope_len == -2 || (scope_len > 0 && strcmp(scope_val, "zone") != 0)) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "scope must be \"zone\" or \"all\"");
         return ESP_OK;
@@ -605,6 +563,62 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         return autotune_send_run_failure(req, err_msg);
     }
     return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+/* POST /api/autotune/start. E6: the form body and the all-zones error text share ONE scratch block (PSRAM-first), so this frame holds
+ * no body buffer: scope=all (t_test_c in degrees C, optional, 0 = default) calls autotune_engine_run_all straight from here, every
+ * other start goes to autotune_start_single(). The engine states every refusal (user's unit, zone named) as a 400. */
+esp_err_t autotune_start_post_handler(httpd_req_t *req)
+{
+    esp_err_t gate_ret = ESP_OK;
+    if (autotune_start_gate_refused(req, &gate_ret)) {
+        return gate_ret;
+    }
+
+    /* Raised from 64 when the relay method arrived: its form carries
+     * method/setpoint_c/relay_d/relay_h/rule on top of zone. */
+    if (req->content_len <= 0 || req->content_len > 192) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body missing or too large");
+        return ESP_OK;
+    }
+    char *body = persist_scratch_alloc(193 + READINESS_GATE_MSG_CAP);
+    if (body == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        return ESP_OK;
+    }
+    char *err_msg = body + 193;
+    size_t received = 0;
+    while (received < (size_t)req->content_len) {
+        int ret = httpd_req_recv(req, body + received, req->content_len - received);
+        if (ret <= 0) {
+            free(body);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body read failed");
+            return ESP_OK;
+        }
+        received += (size_t)ret;
+    }
+    body[received] = '\0';
+
+    char scope_val[8];
+    esp_err_t out;
+    if (http_form_find_field(body, "scope", scope_val, sizeof(scope_val)) > 0 && strcmp(scope_val, "all") == 0) {
+        char tt_val[16];
+        int tt_len = http_form_find_field(body, "t_test_c", tt_val, sizeof(tt_val));
+        float t_test_c = 0.0f;
+        err_msg[0] = '\0';
+        if (tt_len == -2 || tt_len == 0 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
+            out = ESP_OK;
+        } else if (!autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {
+            out = autotune_send_run_failure(req, err_msg);
+        } else {
+            out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
+        }
+    } else {
+        out = autotune_start_single(req, body);
+    }
+    free(body);
+    return out;
 }
 
 esp_err_t autotune_abort_post_handler(httpd_req_t *req)
