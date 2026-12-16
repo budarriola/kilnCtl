@@ -240,6 +240,29 @@ static void test_invalidation_by_meaning(void)
     two_unmount();
 }
 
+static void test_set_before_first_hook_is_adopted(void)
+{
+    TEST_SECTION("witness offsets: a set/import made before the first zones hook is adopted, not cleared");
+    two_mount_fresh();
+    TEST_CHECK(witness_offsets_set(0, 6.0f, 2) == ESP_OK, "set before any stamp is known");
+    const float li[3] = { 0.0f, 3.0f, 0.0f };
+    const int ni[3] = { 0, 1, 0 };
+    TEST_CHECK(witness_offsets_import(li, ni) == ESP_OK, "import before any stamp is known");
+    TEST_CHECK(witness_offsets_set(0, 6.0f, 2) == ESP_OK, "zone 0 learned again");
+    TEST_CHECK(witness_offsets_zones_changed(kMeaning, 3) == ESP_OK, "first hook");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 6.0f && n == 2, "zone 0 kept");
+    TEST_CHECK(witness_offsets_get(1, &l, &n) && l == 3.0f && n == 1, "zone 1 kept");
+    uint32_t changed[3] = { kMeaning[0] + 1u, kMeaning[1], kMeaning[2] };
+    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && !witness_offsets_get(0, &l, &n),
+               "after adoption a real change still clears the zone");
+    witness_offsets_reset_for_test();
+    TEST_CHECK(witness_offsets_zones_changed(changed, 3) == ESP_OK && witness_offsets_get(1, &l, &n) && l == 3.0f,
+               "the adopted stamp reached the file");
+    two_unmount();
+}
+
 static void test_import_entry_point(void)
 {
     TEST_SECTION("witness offsets: import replaces every zone in one write, refuses bad values whole");
@@ -271,5 +294,6 @@ void run_test_witness_offsets_store(void)
     test_write_failure_keeps_ram();
     test_bad_file_left_alone();
     test_invalidation_by_meaning();
+    test_set_before_first_hook_is_adopted();
     test_import_entry_point();
 }

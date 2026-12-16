@@ -28,7 +28,18 @@ static witness_offsets_zone_t s_zone[WITNESS_OFFSETS_MAX_ZONES];
 static uint32_t s_cur_meaning[WITNESS_OFFSETS_MAX_ZONES]; /* 0 = no stamp reported yet */
 static uint32_t s_rev;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static cfg_save_lock_t s_save = CFG_SAVE_LOCK_INIT;
+/* Zero-initialised (.bss, not .data: CFG_SAVE_LOCK_INIT carries a non-zero spinlock value); set up from the
+ * const initialiser on first use. The first use is the zones load hook at boot, before any other task writes. */
+static cfg_save_lock_t s_save;
+static bool s_lock_ready;
+static void lock_init_once(void)
+{
+    if (!s_lock_ready) {
+        static const cfg_save_lock_t k_init = CFG_SAVE_LOCK_INIT;
+        s_save = k_init;
+        s_lock_ready = true;
+    }
+}
 
 bool witness_offsets_values_ok(float l, int n)
 {
@@ -156,6 +167,7 @@ static esp_err_t load_locked(void)
 
 static void ensure_started(void)
 {
+    lock_init_once();
     if (s_started) {
         return;
     }
@@ -199,6 +211,7 @@ esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
     if (zone >= WITNESS_OFFSETS_MAX_ZONES || !witness_offsets_values_ok(l, n)) {
         return ESP_ERR_INVALID_ARG;
     }
+    lock_init_once();
     cfg_save_lock_take(&s_save);
     (void)load_locked();
     esp_err_t err = ESP_OK;
@@ -231,8 +244,8 @@ esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count)
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
         s_cur_meaning[z] = meaning[z];
-        if (s_zone[z].n > 0 && s_zone[z].meaning != meaning[z]) {
-            stale_mask |= 1u << z;
+        if (s_zone[z].n > 0 && (s_zone[z].meaning != meaning[z])) {
+            stale_mask |= 1u << z; /* includes meaning 0: set/import before any stamp existed, adopted below */
         }
     }
     portEXIT_CRITICAL(&s_mux);
@@ -241,16 +254,23 @@ esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count)
     }
     cfg_save_lock_take(&s_save);
     uint32_t cleared = 0;
+    bool adopted = false;
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
         if (s_zone[z].n > 0 && s_zone[z].meaning != meaning[z]) {
-            memset(&s_zone[z], 0, sizeof(s_zone[z]));
-            cleared |= 1u << z;
+            if (s_zone[z].meaning == 0u) {
+                /* Stamped before the first hook (stamp unknown): adopt the live meaning, do not clear. */
+                s_zone[z].meaning = meaning[z];
+                adopted = true;
+            } else {
+                memset(&s_zone[z], 0, sizeof(s_zone[z]));
+                cleared |= 1u << z;
+            }
         }
     }
     portEXIT_CRITICAL(&s_mux);
     esp_err_t err = ESP_OK;
-    if (cleared != 0) {
+    if (cleared != 0 || adopted) {
         for (size_t z = 0; z < count; z++) {
             if (cleared & (1u << z)) {
                 ESP_LOGW(TAG, "z%u cal: learned offset cleared (thermocouple, type, calibration or lag changed)",
@@ -282,6 +302,7 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
             return ESP_ERR_INVALID_ARG;
         }
     }
+    lock_init_once();
     cfg_save_lock_take(&s_save);
     (void)load_locked();
     bool changed = false;
@@ -305,6 +326,7 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
 void witness_offsets_reset_for_test(void)
 {
     s_started = false;
+    s_lock_ready = false;
     s_file_bad = false;
     s_rev = 0;
     memset(s_zone, 0, sizeof(s_zone));
