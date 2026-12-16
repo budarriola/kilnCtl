@@ -10613,28 +10613,85 @@ static void test_e3o_relay_guards_case6(void)
             TEST_CHECK(rw->rl_vf && s_at.actual_valid && s_at.actual_c > -900.0f && s_at.az_phase == AUTOTUNE_AZ_RELAY, "E3r status: a tick inside the verification window still publishes the live status");
             o_cleanup();
         }
-        /* the kiln limit never waits on the window */
-        for (int sc = 0; sc < 3; sc++) {
+        /* the kiln limit never waits on the window. Cases: off_s (zone 1), baseline off_c offset, hist offset of one sample, settle config, weld zone, expected latch, name */
+        {
+            typedef struct { uint16_t off_s0, off_s1; float off_c1_below; float spike; float settle; bool in_window; bool expect_latch; const char *what; } kl_t;
+            const kl_t kl[] = {
+                {0, 130, 5.0f, 0.0f, 0.0f, false, true, "off past the settle and risen 5 C: latched, zone named"},
+                {0, 0, 5.0f, 0.0f, 0.0f, false, false, "not off long enough: released at once"},
+                {0, 130, 0.0f, 0.0f, 0.0f, false, false, "off long but not risen: released"},
+                {0, 0, 50.0f, 0.0f, 0.0f, false, false, "never written OFF (off_s 0): the rise is not evaluated, released"},
+                {0, 130, 0.0f, 10.0f, 0.0f, false, false, "one noisy sample (+10 C) moves the 10-sample mean 1 C only: released"},
+                {0, 310, 5.0f, 0.0f, 7200.0f, false, true, "configured settle 7200 s is clamped to 300 s: off 310 s and risen latches"},
+                {0, 130, 5.0f, 0.0f, 0.0f, true, true, "kiln limit hit while the window is running: latched, window cleared"},
+                {0, 0, 5.0f, 0.0f, 0.0f, true, false, "kiln limit hit while the window is running: released, window cleared"},
+                {130, 0, 5.0f, 0.0f, 0.0f, false, true, "ANY tuned zone counts: zone 0 (not the hottest) off and risen latches, zone 0 named"},
+            };
+            for (size_t c = 0; c < sizeof(kl) / sizeof(kl[0]); c++) {
+                TEST_CHECK(o_to_relay(u3), "to the relay");
+                for (int i = 0; i < 300 && k_running(); i++) o_tick();
+                az_ws_t *rw = s_at.az_ws;
+                rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
+                s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
+                s_o_t[1] = rw->t_test_c + 250.0f;
+                rw->kiln_max_c = (kl[c].in_window ? s_o_t[1] + 1.0f : s_o_t[1] + 1.0f);
+                for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
+                if (kl[c].settle > 0.0f) for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.off_settle_s = kl[c].settle;
+                if (kl[c].in_window) {
+                    rw->kiln_max_c = 5000.0f;
+                    o_stub_temps();
+                    rw->rl_wtick = 0u;
+                    o_tick();
+                    TEST_CHECK(rw->rl_vf, "E3r kiln limit: the window is open");
+                    rw->kiln_max_c = s_o_t[1] + 1.0f;
+                }
+                for (int j = 0; j < 10; j++) { rw->rl_hist[0][j] = s_o_t[0]; rw->rl_hist[1][j] = s_o_t[1]; rw->rl_hist[2][j] = s_o_t[2]; }
+                rw->rl_hist[1][0] += kl[c].spike;
+                rw->rl_hist_n = 10u;
+                rw->rl_off_s[0] = kl[c].off_s0;
+                rw->rl_off_s[1] = kl[c].off_s1;
+                rw->rl_off_c[0] = s_o_t[0] - 5.0f;
+                rw->rl_off_c[1] = s_o_t[1] - kl[c].off_c1_below;
+                if (kl[c].off_s0 > 0u) rw->rl_off_c[0] = s_o_t[0] - 5.0f;
+                else rw->rl_off_c[0] = s_o_t[0];
+                o_stub_temps();
+                rw->rl_wtick = 0u;
+                o_tick();
+                const bool z0 = kl[c].off_s0 > 0u;
+                if (kl[c].expect_latch) {
+                    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, z0 ? "zone 0: possible welded relay or SSR" : "zone 1: possible welded relay or SSR") != NULL &&
+                                   s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY, kl[c].what);
+                } else {
+                    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u && !s_stub_at_board_lock && s_stub_relay_state == 0,
+                               kl[c].what);
+                }
+                o_cleanup();
+            }
+        }
+        {   /* the window length follows the configured settle, floor 120 s, clamped to 300 s */
+            const float cfgs[] = {0.0f, 200.0f, 7200.0f};
+            const unsigned want[] = {420u, 500u, 600u};
+            for (int c = 0; c < 3; c++) {
+                TEST_CHECK(o_to_relay(u3), "to the relay");
+                for (int i = 0; i < 300 && k_running(); i++) o_tick();
+                az_ws_t *rw = s_at.az_ws;
+                for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.off_settle_s = cfgs[c];
+                az_relay_verify_begin(rw, 0u);
+                TEST_CHECK(rw->rl_vf_len == want[c], "E3r: the window is clamp(configured settle, 120..300 s) + 300 s");
+                o_cleanup();
+            }
+        }
+        {   /* the status inside the window publishes duty 0 */
             TEST_CHECK(o_to_relay(u3), "to the relay");
             for (int i = 0; i < 300 && k_running(); i++) o_tick();
             az_ws_t *rw = s_at.az_ws;
-            rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
-            s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
-            s_o_t[1] = rw->t_test_c + 250.0f;
-            rw->kiln_max_c = s_o_t[1] + 1.0f; /* the hot zone is at the kiln limit */
             for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
-            rw->rl_off_s[1] = sc != 1 ? (uint16_t)(AZ_RL_SETTLE_S + 10u) : 0u;
-            rw->rl_off_c[1] = sc == 2 ? s_o_t[1] : s_o_t[1] - 5.0f; /* sc 0: risen 5 C since its OFF writes began; sc 2: off long enough but not risen */
-            o_stub_temps();
+            rw->kiln_max_c = 5000.0f;
+            az_relay_verify_begin(rw, 0u);
+            s_at.duty = 0.9f;
             rw->rl_wtick = 0u;
             o_tick();
-            if (sc == 0) {
-                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
-                           "E3r: at the kiln limit with the zone commanded off past the settle: latched at once, zone named");
-            } else {
-                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u && !s_stub_at_board_lock && s_stub_relay_state == 0,
-                           "E3r: at the kiln limit, not off long enough (or off long but not risen): no wait, K4 and the board released at once, the Quick result");
-            }
+            TEST_CHECK(rw->rl_vf && s_at.duty == 0.0f, "E3r: the published duty is 0 while the window commands everything off");
             o_cleanup();
         }
         TEST_CHECK(o_to_relay(u3), "to the relay");

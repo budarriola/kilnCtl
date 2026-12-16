@@ -1289,7 +1289,9 @@ typedef struct az_ws {
     uint16_t rl_vf_len;   /* the window's length (s): the configured guard-3 settle (floor AZ_RL_SETTLE_S) plus AZ_RL_VF_WATCH_S */
     float    rl_vf_y0[AAZ_MAX_ZONES];  /* each zone's reading at the window's start (the sums below are of y - y0) */
     double   rl_vf_sy[AAZ_MAX_ZONES], rl_vf_sty[AAZ_MAX_ZONES]; /* per zone: sum(y - y0), sum(t (y - y0)) with t the second in the window */
-    float    rl_off_c[AAZ_MAX_ZONES]; /* the zone's reading when its current run of OFF writes began */
+    float    rl_off_c[AAZ_MAX_ZONES]; /* the zone's reading (mean of the last 10 before) when its current run of OFF writes began */
+    float    rl_hist[AAZ_MAX_ZONES][10]; /* each zone's last 10 readings (the kiln-limit rise compares 10-sample means) */
+    uint8_t  rl_hist_n, rl_hist_i;
     float    rl_g3_used; /* E3r: the guard-3 margin of the last relay judgment */
     float    rl_g3_base[AAZ_MAX_ZONES]; /* E3r: each zone's configured guard 3 margin (the relay raises it to its own band) */
     float    rl_zmin[AAZ_MAX_ZONES], rl_zmax[AAZ_MAX_ZONES], rl_obs[AAZ_MAX_ZONES]; /* the zone's swing over its last full heater window (the allowance when no k' is known) */
@@ -1404,11 +1406,13 @@ bool az_relay_time_short(uint32_t elapsed_s, uint32_t need_s);
 uint32_t az_relay_need_s(const az_ws_t *w);
 void az_relay_tick(az_ws_t *w);
 void az_relay_release(az_ws_t *w);
-/* E3r host-test seam: open the welded-relay verification window now (every zone forced OFF; the sim forces it on healthy kilns to measure the slopes). The slope
- * of the last finished window (the largest over the zones, and the zone's slot) is left in these two for the tests. */
+#ifndef ESP_PLATFORM /* E3r host-test seam only: not in the target build */
+/* Open the welded-relay verification window now (every zone forced OFF; the sim forces it on healthy kilns to measure the slopes). The slope of the last
+ * finished window (the largest over the zones, and the zone's slot) is left in these two for the tests. */
 void az_relay_verify_begin(az_ws_t *w, uint8_t k);
 extern float az_rl_vf_last_slope_c_min;
 extern int az_rl_vf_last_slot;
+#endif
 /* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.
  * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (bounds on kp x span, Ti and L). */
 void az_result_build(az_ws_t *w, bool ok_result);

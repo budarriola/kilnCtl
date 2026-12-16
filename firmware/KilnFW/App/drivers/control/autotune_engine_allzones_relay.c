@@ -291,6 +291,7 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
         w->rl_zmax[k] = -1e9f;
         w->rl_obs[k] = 0.0f;
         w->rl_off_s[k] = 0u;
+        w->rl_off_c[k] = w->last_good_c[k];
         w->rl_ext[k] = (float)(kp * (double)w->rl_w[k] * ((double)w->rl_uhold + (double)w->rl_dmax) * (double)zr->heater_cfg.window_ms / 1000.0);
     }
     const double frac = cum_before - floor(cum_before);
@@ -350,6 +351,7 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     }
     w->rl_st = AZ_RL_DRIVE;
     w->rl_vf = false;
+    w->rl_hist_n = w->rl_hist_i = 0u;
     w->rl_s = 0u;
     w->rl_n = 0u;
     w->rl_acc_n = 0u;
@@ -511,12 +513,15 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
                                   * still climbs on heat that was on its way for about 5 min after every zone is commanded off; the engine measures no L) */
 #define AZ_RL_VF_FIT_S 120u      /* the slope is a regression over the LAST this-many seconds of the window: by then the heat on its way has arrived (a healthy zone falls) */
 #define AZ_RL_VERIFY_S (AZ_RL_SETTLE_S + AZ_RL_VF_WATCH_S) /* the window with the default settle: 420 s */
-#define AZ_RL_KILN_RISE_C 1.0f   /* E3r: at the kiln limit a zone must have risen this much since its OFF writes began to count as a weld */
 #define AZ_RL_WELD_SLOPE_C_MIN 0.2f /* E3r: a zone still rising at least this fast (C/min, regression over the last AZ_RL_VF_FIT_S of the window) with every relay commanded off is welded.
                                      * Noise (0.3 C, 120 s) moves the slope by about 0.05 C/min; a healthy zone falls 3-5 C/min there (the sim's forced-window sweep reports the
                                      * distribution); the slowest welded sim case (x0.68 power) still rises 0.43 C/min there. */
+#ifndef ESP_PLATFORM
 float az_rl_vf_last_slope_c_min;
 int az_rl_vf_last_slot = -1;
+#endif
+#define AZ_RL_SETTLE_MAX_S 300u  /* E3r: the configured settle (up to 7200 s) is clamped for the window and the kiln-limit rule: the window may not lift guard 3 or the 16 h cap for hours */
+#define AZ_RL_KILN_RISE_C 1.5f /* the kiln-limit rise compares 10-sample means (the engine has no noise estimate; 0.5 C noise moves a 10-sample mean by 0.16 C) */
 /* The board-wide fault source of a global trip: latched until the operator acknowledges it. */
 static AZ_NOINLINE void az_rl_raise_global(uint32_t source)
 {
@@ -551,21 +556,40 @@ static AZ_NOINLINE float az_rl_band(const az_ws_t *w, uint8_t k)
     return (swing > 0.0f) ? fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 3.0f * swing) : 1e9f;
 }
 
-/* The kiln limit (E3r): never waits on the verification window. A zone commanded off for at least the guard-3 settle time (the configured one, floor 120 s) that
- * has also RISEN since its OFF writes began is a weld: latch THERMAL_SANITY and name it. Otherwise K4 and the claims are released at once and the run ends
- * unlatched (the Quick result). True: the run ended. */
+/* The configured guard-3 settle of slot k, floor 120 s, clamped to AZ_RL_SETTLE_MAX_S. */
+static float az_rl_settle_s(const az_ws_t *w, uint8_t k)
+{
+    return fminf(fmaxf(s_at.zr[w->zi[k]].guard_cfg.off_settle_s, (float)AZ_RL_SETTLE_S), (float)AZ_RL_SETTLE_MAX_S);
+}
+
+/* Mean of slot k's last 10 readings. */
+static float az_rl_hist_mean(const az_ws_t *w, uint8_t k)
+{
+    const uint8_t n = w->rl_hist_n < 10u ? w->rl_hist_n : 10u;
+    if (n == 0u) return w->last_good_c[k];
+    float m = 0.0f;
+    for (uint8_t j = 0; j < n; j++) m += w->rl_hist[k][j];
+    return m / (float)n;
+}
+
+/* The kiln limit (E3r): never waits on the verification window. ANY tuned zone commanded off for at least the guard-3 settle (the configured one, floor 120 s, clamped
+ * to 300 s) that has also RISEN (10-sample means, AZ_RL_KILN_RISE_C) since its OFF writes began is a weld: latch THERMAL_SANITY and name that zone. Otherwise K4 and the
+ * claims are released at once and the run ends unlatched (the Quick result). True: the run ended. */
 static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
 {
-    const thermal_guard_state_t *gs = &s_at.zr[w->zi[hot]].guard_state;
-    const float settle = fmaxf(s_at.zr[w->zi[hot]].guard_cfg.off_settle_s, (float)AZ_RL_SETTLE_S);
-    const bool rose = w->last_good_c[hot] - w->rl_off_c[hot] >= AZ_RL_KILN_RISE_C;
-    if (rose && ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (float)w->rl_off_s[hot] >= settle)) {
-        az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
-        snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[hot],
-                 (double)w->last_good_c[hot], (unsigned)w->rl_off_s[hot]);
-        w->rl_vf = false;
-        az_rl_end_run(w, false);
-        return true;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->rl_off_s[k] == 0u) continue; /* never written OFF: no baseline */
+        const thermal_guard_state_t *gs = &s_at.zr[w->zi[k]].guard_state;
+        const float settle = az_rl_settle_s(w, k);
+        const bool rose = az_rl_hist_mean(w, k) - w->rl_off_c[k] >= AZ_RL_KILN_RISE_C;
+        if (rose && ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (float)w->rl_off_s[k] >= settle)) {
+            az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
+            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k],
+                     (double)w->last_good_c[k], (unsigned)w->rl_off_s[k]);
+            w->rl_vf = false;
+            az_rl_end_run(w, false);
+            return true;
+        }
     }
     w->rl_vf = false;
     az_relay_release(w); /* relays off, claims and K4 released now */
@@ -575,10 +599,10 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
     return true;
 }
 
-void az_relay_verify_begin(az_ws_t *w, uint8_t k)
+static AZ_NOINLINE void az_rl_verify_begin(az_ws_t *w, uint8_t k)
 {
     float settle = (float)AZ_RL_SETTLE_S;
-    for (uint8_t q = 0; q < w->nz; q++) settle = fmaxf(settle, s_at.zr[w->zi[q]].guard_cfg.off_settle_s); /* the configured guard-3 settle, floor 120 s */
+    for (uint8_t q = 0; q < w->nz; q++) settle = fmaxf(settle, az_rl_settle_s(w, q)); /* the configured guard-3 settle, floor 120 s, clamped to 300 s */
     w->rl_vf = true;
     w->rl_vf_k = k;
     w->rl_vf_s = 0u;
@@ -589,6 +613,10 @@ void az_relay_verify_begin(az_ws_t *w, uint8_t k)
         heater_output_force_off(&s_at.zr[w->zi[q]].heater_state);
     }
 }
+
+#ifndef ESP_PLATFORM
+void az_relay_verify_begin(az_ws_t *w, uint8_t k) { az_rl_verify_begin(w, k); }
+#endif
 
 /* M4: a zone far above the relay's own band, or near the kiln's limit, ends the relay at once: everything goes to its low level (the release
  * switches every relay off) and the run ends with the Quick result, flagged RELAY_LIMIT. True when a zone is over. */
@@ -642,8 +670,10 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
             if (sl > best) { best = sl; bk = k; }
         }
         w->rl_vf = false;
+#ifndef ESP_PLATFORM
         az_rl_vf_last_slope_c_min = (float)best;
         az_rl_vf_last_slot = (int)bk;
+#endif
         if (best >= (double)AZ_RL_WELD_SLOPE_C_MIN) {
             az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
             snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test, still rising %.2f C/min after %us with every relay commanded off)",
@@ -655,7 +685,7 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
     } else {
         if (!over && !kiln_near) return false;
         if (kiln_near) return az_rl_weld_or_release(w, hot);
-        az_relay_verify_begin(w, cross); /* a zone crossed its band: everything OFF, K4 and the claims kept, every zone watched */
+        az_rl_verify_begin(w, cross); /* a zone crossed its band: everything OFF, K4 and the claims kept, every zone watched */
         return false;
     }
     if (w->last_good_c[hot] - w->last_good_c[cold] > 1.5f * bmax) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
@@ -786,13 +816,16 @@ static AZ_NOINLINE void az_rl_write(az_ws_t *w, uint32_t off_epoch)
         if (want[k]) {
             w->rl_off_s[k] = 0u;
         } else {
-            if (w->rl_off_s[k] == 0u) w->rl_off_c[k] = w->last_good_c[k];
+            if (w->rl_off_s[k] == 0u) w->rl_off_c[k] = az_rl_hist_mean(w, k); /* the 10-sample mean before the OFF writes began */
             if (w->rl_off_s[k] < 0xFFFFu) w->rl_off_s[k]++;
         }
     }
     const esp_err_t err = kiln_io_owner_command_set_relay_mask_authorized_since(all, on_mask, off_epoch);
     if (err != ESP_OK) ESP_LOGW(AT_TAG, "all-zones relay write failed: %s", esp_err_to_name(err));
     for (uint8_t k = 0; k < w->nz; k++) sim_backend_note_zone_relay(w->zi[k], want[k] != 0u);
+    for (uint8_t k = 0; k < w->nz; k++) w->rl_hist[k][w->rl_hist_i] = w->last_good_c[k]; /* the last 10 readings (the kiln-limit rise compares their mean) */
+    w->rl_hist_i = (uint8_t)((w->rl_hist_i + 1u) % 10u);
+    if (w->rl_hist_n < 10u) w->rl_hist_n++;
 }
 
 /* One completed 10 s sample into the relay store: the means of the readings and the 60 s boxcar of the on-ticks (the delivered duty, like the
@@ -887,7 +920,7 @@ static AZ_NOINLINE void az_rl_status(az_ws_t *w)
     float mean_c = 0.0f, mean_u = 0.0f;
     for (uint8_t k = 0; k < w->nz; k++) {
         mean_c += w->last_good_c[k];
-        mean_u += w->rl_hi ? w->rl_hi_u[k] : w->rl_lo_u[k];
+        mean_u += w->rl_vf ? 0.0f : (w->rl_hi ? w->rl_hi_u[k] : w->rl_lo_u[k]); /* every zone is commanded off inside the verification window */
     }
     mean_c /= (float)w->nz;
     mean_u /= (float)w->nz;
