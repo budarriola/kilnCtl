@@ -1129,6 +1129,11 @@ static void test_decision68(void)
     solve(&x);
     TEST_CHECK(x.out.trim_hold.new_trim_c[0] > -10.0, "68 relief L2: a setless zone is not relieved");
     fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[2].odd = true;
+    x.z[0].zone_ok = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] > -10.0, "68 relief: a zone that is not ok (no cap) is not relieved");
+    fx_init(&x, 3, f0_needing(c6, 6.25));
     x.tz[0].odd = true;
     x.z[0].observed = false;
     solve(&x);
