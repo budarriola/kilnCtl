@@ -787,7 +787,7 @@ void profile_executor_witness_suspect_persist(void);
 bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_sum_t *run);
 
 /* WP10: an identity of the current / last run for the web page (it scopes the follow-up look reminder to the run): the witness record's run id (a random
- * per-boot seed, +1 per run) in the top byte, run_started_unix_s (0 without a clock) below. 0 before any run. */
+ * per-boot seed, +1 per run) in the high 32 bits (run_id << 32), run_started_unix_s (0 without a clock) in the low 32 bits. 0 before any run. */
 uint64_t profile_executor_run_key(void);
 
 /* WP9: L_z0 of a zone follows a learned offset changed outside a look (learn_undo, reset_learned, invalidation mid-firing). Needs a run. */
