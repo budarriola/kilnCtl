@@ -737,6 +737,19 @@ static __attribute__((noinline)) esp_err_t start_send_run_failure(httpd_req_t *r
     return httpd_resp_send(req, json, n < 0 ? 0 : (size_t)n);
 }
 
+/* WP7b (WP5b hand-off): the start answer names the peak trims the start dropped ({"mask":0,...} when none). static buffer, like err_msg;
+ * noinline so its few locals are not part of the handler's frame while profile_executor_run() (the deep call) runs. */
+static __attribute__((noinline)) esp_err_t start_send_ok(httpd_req_t *req)
+{
+    static char ok_json[96];
+    uint8_t tm = 0, tw = 0, tz = 0;
+    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
+    size_t ol = json_append_clamped(ok_json, sizeof(ok_json), 0, "{\"ok\":true,");
+    ol = append_trim_drop_json(ok_json, sizeof(ok_json), ol, tm, tw, tz);
+    (void)json_append_clamped(ok_json, sizeof(ok_json), ol, "}");
+    return httpd_resp_sendstr(req, ok_json);
+}
+
 esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
 {
     /* system_mode_gate (slice 2): checked first, before even reading the
@@ -858,14 +871,7 @@ esp_err_t profile_exec_start_post_handler(httpd_req_t *req)
     if (!profile_executor_run((uint8_t)id, err_msg, sizeof(err_msg))) {
         return start_send_run_failure(req, err_msg);
     }
-    /* WP7b (WP5b hand-off): the start answer names the peak trims the start dropped ({"mask":0,...} when none). static, like err_msg. */
-    static char ok_json[96];
-    uint8_t tm = 0, tw = 0, tz = 0;
-    (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
-    size_t ol = json_append_clamped(ok_json, sizeof(ok_json), 0, "{\"ok\":true,");
-    ol = append_trim_drop_json(ok_json, sizeof(ok_json), ol, tm, tw, tz);
-    (void)json_append_clamped(ok_json, sizeof(ok_json), ol, "}");
-    return httpd_resp_sendstr(req, ok_json);
+    return start_send_ok(req);
 }
 
 esp_err_t profile_exec_stop_post_handler(httpd_req_t *req)
