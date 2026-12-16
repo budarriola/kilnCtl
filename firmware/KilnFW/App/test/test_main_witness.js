@@ -19,12 +19,12 @@ function extractFunction(source, name) {
   if (b === -1) { b = a; }
   return lines.slice(a, b + 1).join('\n');
 }
-const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDelta', 'witnessPlacedZones', 'witnessGroupHtml', 'witnessAriaLabel',
+const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessGroupHtml', 'witnessAriaLabel',
   'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
   'witnessDlgMsgHtml', 'witnessReadOnlyHtml', 'witnessSetupHtml', 'witnessLearnedStartHtml', 'witnessObserveHtml', 'renderWitnessDialog', 'openWitnessDialog',
-  'closeWitnessDialog', 'witnessReadObs', 'witnessFail', 'witnessDoPreview', 'witnessSendApply', 'witnessDoApply', 'witnessDoSetup', 'witnessDoLearn', 'witnessDialogClick'];
+  'closeWitnessDialog', 'witnessReadObs', 'witnessObsMissing', 'witnessFail', 'witnessDoPreview', 'witnessSendApply', 'witnessDoApply', 'witnessDoSetup', 'witnessDoLearn', 'witnessDialogClick'];
 
 function makeEnv(unit, role) {
   const els = {};
@@ -220,6 +220,74 @@ const flush = () => new Promise((r) => setTimeout(r, 5));
   U.ctx.bx = { querySelectorAll: () => [{ value: '0', checked: false }], querySelector: () => ({ value: 'all' }) };
   U.run('witnessDoSetup(bx)');
   assert(U.posts.length === 1 && /Choose at least one zone/.test(U.els.witnessPopupBox.innerHTML), 'at least one zone is required: no request without one');
+
+  // ---- review fixes: nothing defaulted, nothing pre-ticked, Preview refuses until every cone is set ----
+  {
+    const N = makeEnv('c', 'admin');
+    N.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: true, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
+    N.run('renderWitnessIcon(st)'); N.run('openWitnessDialog()');
+    const nh = N.els.witnessPopupBox.innerHTML;
+    assert(!/<input[^>]*type="radio"[^>]*checked/.test(nh) && !/class="wlook"[^>]*checked/.test(nh), 'a single set is not pre-ticked and no cone state is preset');
+    const partial = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: (q) => (/wc_1_2/.test(q) ? null : /wc_1_/.test(q) ? { value: '1' } : null) };
+    N.ctx.bx = partial; N.run('witnessDoPreview(bx, false)'); await flush();
+    assert(N.posts.length === 0 && /Choose a state for every cone of Middle\./.test(N.els.witnessPopupBox.innerHTML), 'Preview refuses (no request) while a cone of a ticked zone is unset');
+    N.ctx.bx = { querySelectorAll: () => [], querySelector: () => null }; N.run('witnessDoPreview(bx, false)'); await flush();
+    assert(N.posts.length === 0, 'Preview refuses with no zone ticked');
+    N.answers.push({ ok: true, body: res });
+    N.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '0' }) }; N.run('witnessDoPreview(bx, false)'); await flush();
+    assert(N.posts.length === 1 && /obs=1:0,0,0/.test(N.posts[0].body), 'with every cone set (Upright chosen on purpose) the preview goes out');
+  }
+  // ---- review fix 5: the learned-offset actions name a zone and offer the choice ----
+  {
+    const Z = makeEnv('c', 'admin');
+    Z.ctx.st = { state: 'running', zones: [{ zone: 1 }, { zone: 2 }], witness: wit({ pre_done: true }) };
+    Z.run('renderWitnessIcon(st)'); Z.run('openWitnessDialog()');
+    const zh = Z.els.witnessPopupBox.innerHTML;
+    assert(/id="witnessLearnZone"/.test(zh) && /<option value="1">Middle<\/option>/.test(zh) && /<option value="2">Bottom<\/option>/.test(zh), 'with several sets the user chooses the zone of the learned-offset actions');
+    Z.ctx.bx = { querySelector: (q) => (q === '#witnessLearnZone' ? { value: '2' } : null) };
+    Z.run('witnessDoLearn("learn_undo", bx)'); await flush();
+    assert(/Bottom/.test(Z.confirms[0]) && /^action=learn_undo&zone=2$/.test(Z.posts[0].body), 'Undo names the chosen zone in its confirm and posts that zone');
+    Z.run('witnessDoLearn("reset_learned", bx)'); await flush();
+    assert(/Bottom/.test(Z.confirms[1]) && /^action=reset_learned&zone=2$/.test(Z.posts[1].body), 'Reset names and posts the chosen zone');
+  }
+  // ---- review fix 6: delta display ----
+  {
+    const D = makeEnv('c', 'admin'); const DF = makeEnv('f', 'admin');
+    const d = (e, c) => e.run('witnessDelta(' + c + ')');
+    assert(d(D, 0.3).replace(/\s/g, ' ') === '+0.3 \u00b0C' && d(D, -0.3).replace(/\s/g, ' ') === '-0.3 \u00b0C', 'C: a delta under 1 shows one decimal');
+    assert(/^\+0\.5\s\u00b0F$/.test(d(DF, 0.3)) && /^\+11\s\u00b0F$/.test(d(DF, 6)), 'F: the under-1 rule applies in the selected unit; +6 C stays +11 F');
+    assert(!/^\+0\s/.test(d(D, 0.04)) && !/^\+/.test(d(D, 0.04)) && !/^\+/.test(d(D, 0)) && /^0(\.0)?\s/.test(d(D, 0)), 'a delta that displays as zero carries no sign (never "+0")');
+    assert(/^\+7\s\u00b0C$/.test(d(D, 7)), 'larger deltas keep whole numbers');
+  }
+  // ---- review fix 7: XSS in zone names; non-admin click path ----
+  {
+    const X = makeEnv('c', 'admin');
+    X.ctx.zonesCache = { zones: [{ name: '<b>Top</b>' }, { name: '<img src=x onerror=alert(1)>' }, { name: 'Bottom' }] };
+    X.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }], witness: wit({ pre_done: true, zones: [{ zone: 0, placed: true, observed: false, anchored: false }, { zone: 1, placed: true, observed: false, anchored: false }] }) };
+    X.run('renderWitnessIcon(st)'); X.run('openWitnessDialog()');
+    let xh = X.els.witnessPopupBox.innerHTML;
+    assert(/&lt;b&gt;Top&lt;\/b&gt;/.test(xh) && !/<b>Top/.test(xh) && !/<img/.test(xh) && /&lt;img src=x/.test(xh), 'observation step escapes zone names');
+    X.ctx.res = res; X.ctx.res2 = { ok: true, blocked: null, change: false, segment: 3, target_c: 1222, dwell_old_min: 10, dwell_new_min: 10, plans: [], sets: [{ zone: 0, look_again: false, dt_c: 5 }] };
+    X.ctx.dlg = null; X.run('witnessDlg.preview = { res: res2, obs: {} }; renderWitnessDialog()');
+    xh = X.els.witnessPopupBox.innerHTML;
+    assert(/&lt;b&gt;Top&lt;\/b&gt;&#39;s cones are/.test(xh) && !/<b>Top/.test(xh), 'preview sentences escape zone names');
+    X.run('witnessDlg.step = "setup"; renderWitnessDialog()');
+    assert(!/<b>Top/.test(X.els.witnessPopupBox.innerHTML) && /&lt;b&gt;Top/.test(X.els.witnessPopupBox.innerHTML), 'setup step escapes zone names');
+    const V = makeEnv('c', 'viewer');
+    V.ctx.zonesCache = { zones: [{ name: 'x' }, { name: '<b>Mid</b>' }] };
+    V.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit() };
+    V.run('renderWitnessIcon(st)'); V.run('openWitnessDialog()');
+    assert(!/<b>Mid/.test(V.els.witnessPopupBox.innerHTML) && /&lt;b&gt;Mid/.test(V.els.witnessPopupBox.innerHTML), 'the read-only panel escapes zone names');
+    V.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '1' }) };
+    ['setup', 'resetup', 'preview', 'ls_preview', 'apply', 'ls_apply', 'learn_undo', 'reset_learned'].forEach((a) => {
+      V.ctx.ev = { target: { closest: () => ({ getAttribute: () => a }) } };
+      V.run('witnessDialogClick(ev)');
+    });
+    await flush();
+    assert(V.posts.length === 0 && V.confirms.length === 0, 'non-admin: a forged click on any control sends nothing and opens no confirm');
+    V.ctx.ev = { target: { closest: () => ({ getAttribute: () => 'close' }) } }; V.run('witnessDialogClick(ev)');
+    assert(V.els.witnessPopupOverlay.hidden === true && V.run('witnessDlg') === null, 'non-admin can still close the panel');
+  }
 
   console.log(passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
