@@ -1021,6 +1021,90 @@ static void test_wp2h(void)
     g_hold_min = saved;
 }
 
+
+// Decision 68 (owner 2026-12-15, "min2"): witness_tc-flag gated trims. Rules: 1 odd-by-flag, 2 relief, 3 (e2) lower-bound driver,
+// 4 (d) flagged step, 5 (w0) is in test_witness_cone.c.
+static void test_decision68(void)
+{
+    fx_t x;
+    const int c6 = widx_t("6");
+    // d: the flagged step = lag rounded up to 0.5 C, clamped to [10, 25]
+    TEST_CHECK(witness_trim_flag_step_c(5.0) == 10.0 && witness_trim_flag_step_c(10.0) == 10.0, "68 d: a small lag keeps the 10 C step");
+    TEST_CHECK(witness_trim_flag_step_c(12.2) == 12.5, "68 d: lag 12.2 -> step 12.5 (rounded up to 0.5)");
+    TEST_CHECK(witness_trim_flag_step_c(40.0) == 25.0, "68 d: the step never exceeds the 25 C trim bound");
+    TEST_CHECK(witness_trim_flag_step_c(NAN) == 10.0 && witness_trim_flag_step_c(-3.0) == 10.0, "68 d: bad lag -> 10 C");
+    {
+        witness_trim_zone_t z = {.eligible = true, .heating = true, .duty = 0.5f, .max_temp_c = 1300.0f, .target_c = T_PEAK};
+        TEST_CHECK(witness_trim_check(&z, 15.0) == WITNESS_TRIM_STEP, "68 d: unflagged zone, +15 C step refused");
+        z.step_c = 20.0f;
+        TEST_CHECK(witness_trim_check(&z, 20.0) == WITNESS_TRIM_OK, "68 d: flagged zone with step 20, +20 C allowed");
+        TEST_CHECK(witness_trim_check(&z, 20.5) == WITNESS_TRIM_STEP, "68 d: flagged zone, step 20: +20.5 C refused");
+        z.step_c = 99.0f;
+        TEST_CHECK(witness_trim_check(&z, 25.0) == WITNESS_TRIM_OK && witness_trim_check(&z, 25.5) == WITNESS_TRIM_MAX, "68 d: the 25 C trim bound still holds");
+    }
+    fx_init(&x, 1, f0_needing(c6, 18.25));
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid, "68 d fixture: a set needing 18.25 C has no Trim plan at the 10 C step");
+    x.z[0].tc_behind = true;
+    x.tz[0].step_c = (float)witness_trim_flag_step_c(20.0);
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 18.5, "68 d: a flagged zone with a 20 C step reaches 18.5 C in one Trim plan");
+
+    // 1: odd-by-flag. Three zones all needing ~6.5 C. Unflagged: all raised. One zone flagged AHEAD (nothing behind-flagged): nobody is raised.
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5 && x.out.trim.new_trim_c[1] == 6.5 && x.out.trim.new_trim_c[2] == 6.5,
+               "68 fixture: with no flag every behind zone is raised (+6.5)");
+    x.z[2].tc_ahead = true;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.0 && x.out.trim.new_trim_c[1] == 0.0,
+               "68 rule 1: a flag anywhere: an unflagged behind zone is not raised");
+    TEST_CHECK(!x.out.trim_hold.trims_changed, "68 rule 1: nor in Trim + hold");
+    TEST_CHECK(x.out.hold.valid && x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_LENGTHEN, "68 rule 1: the Hold plan still lengthens");
+
+    // 2: relief. Zone 1 flagged behind: raised, the other zones are lowered by up to 10 C (never raised, bounded at -25).
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.z[1].tc_behind = true;
+    fx_trim_now(&x, 2, -20.0f);
+    x.z[2].f_fire = 1.0; // (a behind-or-not neighbour: relief does not look at it)
+    x.tz[0].trim_now_c = 3.0f; x.tz[0].trim_applied_c = 3.0f; x.fc[0].trim_now_c = 3.0f; x.fc[0].trim_final_c = 3.0f;
+    solve(&x);
+    TEST_CHECK(x.out.trim.valid, "68 rule 2: Trim plan valid");
+    TEST_CHECK(x.out.trim.new_trim_c[1] == 6.5, "68 rule 2: the flagged zone is raised to 6.5");
+    TEST_CHECK(x.out.trim.new_trim_c[0] == -7.0, "68 rule 2: an unflagged zone at +3 is lowered by 10 to -7");
+    TEST_CHECK(x.out.trim.new_trim_c[2] == -25.0, "68 rule 2: a zone at -20 is lowered only to the -25 C bound");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] == -7.0 && x.out.trim_hold.new_trim_c[1] > 0.0, "68 rule 2: relief in Trim + hold too");
+    fx_init(&x, 3, f0_needing(c6, 6.25)); // no relief when the flagged zone is not raised (it is already ahead)
+    x.z[1].tc_behind = true;
+    x.z[1].f_fire = 1.0;
+    x.z[0].f_fire = 1.0;
+    x.z[2].f_fire = 1.0;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid && x.out.trim.new_trim_c[0] == 0.0 && x.out.trim.new_trim_c[2] == 0.0, "68 rule 2: no raise, no relief");
+
+    // 3 (e2): an all-Upright flagged zone drives at its lower bound: raised when behind, its trim never lowered when ahead.
+    fx_init(&x, 1, f0_needing(c6, 6.25));
+    x.z[0].observed = false;
+    solve(&x);
+    TEST_CHECK(x.out.hold.hold.note == WITNESS_NOTE_NO_DRIVER, "68 e2 fixture: an unobserved zone alone has no driver");
+    x.z[0].tc_behind = x.z[0].tc_lb = true;
+    solve(&x);
+    TEST_CHECK(x.out.hold.hold.note != WITNESS_NOTE_NO_DRIVER && x.out.trim.valid && x.out.trim.new_trim_c[0] == 6.5,
+               "68 e2: tc_lb makes the zone drive: it is raised to 6.5");
+    fx_init(&x, 1, 1.0); // ahead at its lower bound, trim 5
+    x.z[0].observed = false;
+    x.z[0].tc_behind = x.z[0].tc_lb = true;
+    fx_trim_now(&x, 0, 5.0f);
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[0] == 5.0 && !(x.out.hold.hold.changed && x.out.hold.hold.action == WITNESS_ACT_SHORTEN),
+               "68 e2: a lower bound never lowers its trim nor shortens the hold");
+    fx_init(&x, 1, 1.0); // contrast: the same zone OBSERVED (a true offset) is brought down
+    x.z[0].tc_behind = true;
+    fx_trim_now(&x, 0, 5.0f);
+    solve(&x);
+    TEST_CHECK(x.out.trim.new_trim_c[0] < 5.0, "68 e2 contrast: an observed ahead zone's trim is lowered");
+}
+
 void run_test_witness_trim(void)
 {
     TEST_SECTION("witness_trim");
@@ -1030,4 +1114,5 @@ void run_test_witness_trim(void)
     test_diff();
     test_wp2e();
     test_wp2h();
+    test_decision68();
 }

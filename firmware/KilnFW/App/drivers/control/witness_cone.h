@@ -337,6 +337,11 @@ typedef struct {
     bool has_learned;          // decision 56: the zone has at least one learned firing (zero-initialised: not learned); l_z drives only then, 0 included
     double l_z;                // learned offset of the zone
     const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
+    // Decision 68 (owner 2026-12-15, "min2"): the witness_tc flag of this zone, latched over the firing by the caller (zero-initialised: off).
+    bool tc_behind;            // flagged BEHIND (or behind-at-least): the zone's cones lag its neighbours (thermocouple reads high)
+    bool tc_ahead;             // flagged AHEAD (thermocouple reads low)
+    bool tc_lb;                // flagged behind-at-least while every cone is Upright: drives at dt_in_use = its lower bound dt_lo (set by the
+                               // caller), RAISE ONLY (never shortens, never lowers its trim); observed stays false
 } witness_zone_in_t;
 
 typedef struct {
@@ -348,6 +353,8 @@ typedef struct {
     bool dwelling;
     float segment_elapsed_s;   // counts during the ramp too: used only while dwelling in the peak
     int headroom_min;          // 120 - added so far (>= 0)
+    bool has_scheduled_dwell;  // decision 68 (w0): scheduled_dwell_min is explicit (the record owns it): decision 49 applies even at 0 min. Zero-initialised: the
+                               // old sentinel (scheduled_dwell_min > 0) decides
     int scheduled_dwell_min;   // decision 49: the profile's scheduled peak hold (the executor record owns it, WP7). <= 0 or
                                // unset (zero-initialised): no withdrawal of witness-added minutes (fail closed)
     bool shorten_trim_first;   // WP2c: a driving set that is ahead sits beside a positive trim: no shortening here
@@ -411,8 +418,11 @@ double witness_zone_cap_dt_cautious(const witness_zone_in_t *zones, int n, int i
 // drives at dt = L_z, only when in->learned_start (decision 62); its cap is L_z (decision 60). Fills *out always.
 void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out);
 
+// Decision 68: true when any zone of the solve carries a witness_tc flag (behind or ahead). Gates min2 (odd-by-flag raise, relief).
+bool witness_tc_flag_any(const witness_solve_in_t *in);
+
 // Decision 49 ceiling (the part of witness_hold_solve that withdraws witness-added minutes): max(scheduled hold, min(dwell,
-// floor(elapsed + r_cap))) when in->scheduled_dwell_min > 0, the dwell is above it and r_cap < r_now and that is below the dwell,
+// floor(elapsed + r_cap))) when in->scheduled_dwell_min > 0 (decision 68, w0: or >= 0 with has_scheduled_dwell), the dwell is above it and r_cap < r_now and that is below the dwell,
 // else -1. Reading 57: witness_trim_solve applies it to Trim and Trim + hold plans too.
 int witness_withdraw_ceiling(const witness_solve_in_t *in, double elapsed_min, double r_now, double r_cap);
 

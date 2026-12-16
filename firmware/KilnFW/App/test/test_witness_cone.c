@@ -1330,6 +1330,28 @@ static void test_wp2g(void)
         s.scheduled_dwell_min = -5;
         witness_hold_solve(&s, &ho);
         TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "scheduled_dwell_min negative: no withdrawal");
+        // Decision 68 (w0): with has_scheduled_dwell, 0 min is a real schedule and the added minutes are withdrawn.
+        s = solve_in(&x, z, 2, 40);
+        s.scheduled_dwell_min = 0;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "68 w0: scheduled 0 without has_scheduled_dwell: no withdrawal (0 = unset)");
+        s.has_scheduled_dwell = true;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.changed && ho.action == WITNESS_ACT_SHORTEN && ho.new_dwell_min < 10 && ho.limited_by == WITNESS_LIM_GUARD_CAP,
+                   "68 w0: scheduled 0 with has_scheduled_dwell: withdrawn to the cap (below 10), the floor is 0");
+        s.scheduled_dwell_min = -5;
+        witness_hold_solve(&s, &ho);
+        TEST_CHECK(ho.new_dwell_min == 40 && !ho.changed, "68 w0: a negative scheduled hold never withdraws");
+        z[0].tc_behind = true;
+        s = solve_in(&x, z, 2, 40);
+        TEST_CHECK(witness_tc_flag_any(&s), "68: witness_tc_flag_any sees the flag");
+        z[0].tc_behind = false;
+        s = solve_in(&x, z, 2, 40);
+        TEST_CHECK(!witness_tc_flag_any(&s), "68: witness_tc_flag_any is off without a flag");
+        z[0].tc_ahead = true;
+        s = solve_in(&x, z, 2, 40);
+        TEST_CHECK(witness_tc_flag_any(&s), "68: an AHEAD flag counts too");
+        z[0].tc_ahead = false;
         // Reviewer case: scheduled 10 + 30 added = 40. First withdrawal to the cap (loose fixture), then a second
         // observation with a tight cap from that dwell: floors at 10, never below, with headroom 0 and 90 alike.
         z[1].f_guard = ah.f[x.c7]; z[1].s_guard = ah.s[x.c7];

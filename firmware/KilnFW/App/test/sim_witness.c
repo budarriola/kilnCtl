@@ -24,7 +24,7 @@
 // FAIL the run, so the list cannot go stale.
 //
 // Diagnostic environment switches (all OFF by default, never part of a criterion): WP3_VERBOSE (per-case dumps), WP3_FAILS (failing
-// grid cells), WP3_D4LOG (first D4 violations), WP3_TRACE (stepper trace), WP3_KP/KI/KD (PID gains), WP3_ORACLE (fixed-hold sweep).
+// grid cells), WP3_D4LOG (first D4 violations), WP3_TRACE (stepper trace), WP3_KP/KI/KD (PID gains), WP3_ORACLE (fixed-hold sweep), WP3_NO_TCMIN2 (decision 68 base: no witness_tc-flag trims).
 // The WP7 duties the harness stands in for (plan sec 10 WP7 row): has_dt_cap/dt_cap copied from every non-look-again observation
 // (decision 52), has_learned on zones with a learned firing (56), one learned-offset-only apply per firing before any look (56),
 // recorded intervals and the learning list restarted on replaced_prev (55), scheduled_dwell_min = the profile's scheduled hold (49).
@@ -375,6 +375,7 @@ typedef struct {
     bool hold_valid;           // the Hold plan was valid (offered)
     bool fallback_bounded;     // nothing recommended: the bounded (guard-capped / 60 min) Hold lengthening was applied
     bool dwelling;
+    double rem_min;            // remaining hold (min) before this apply (T6: tells a decision-49 withdrawal from an ahead-set shortening)
 } obs_log_t;
 
 typedef struct {
@@ -635,6 +636,10 @@ typedef struct {
     int headroom0;
     bool has_cap[NZ];          // decision 52: the caller copies witness_inference_t.dt_cap to witness_zone_in_t while the intersection stands
     double cap[NZ];
+    // decision 68 (min2): witness_tc flags latched over the firing (the WP7 duty): behind (incl. behind-at-least), ahead, the largest behind
+    // excess, and the lower-bound driver of an all-Upright flagged zone (cleared once the zone is observed bent)
+    bool tc_behind[NZ], tc_ahead[NZ], tc_lb[NZ];
+    double tc_exc[NZ], tc_lb_dt[NZ];
     bool pre_done;             // WP7 note: at most ONE learned-offset-only adjustment per firing
 } wrec_t;
 
@@ -1056,6 +1061,39 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
             witness_zone_in_t zi[NZ];
             witness_trim_zone_t tz[NZ];
             const double rem_min = (double)dwell_min - (dwelling ? elapsed_s / 60.0 : 0.0);
+            lg->rem_min = rem_min;
+            // ---- decision 68: witness_tc flags of THIS look (plus the latch), before the solve (WP7 duty); WP3_NO_TCMIN2=1 gives the base ----
+            if (!pre && !getenv("WP3_NO_TCMIN2")) {
+                witness_tc_zone_in_t tci[NZ];
+                memset(tci, 0, sizeof tci);
+                for (int z = 0; z < NZ; z++) {
+                    tci[z].has_learned = L->n[z] > 0;
+                    tci[z].l_z = L->l[z];
+                    tci[z].n_z = L->n[z];
+                    if (!(req & (1u << z)) || !w.placed[z]) continue;
+                    if (inf[z].look_again) {
+                        if (isfinite(inf[z].dt_lo)) tci[z].kind = WITNESS_TC_UPRIGHT_LB, tci[z].dt = inf[z].dt_lo;
+                    } else {
+                        tci[z].kind = WITNESS_TC_BENT;
+                        tci[z].dt = inf[z].dt_new;
+                    }
+                }
+                witness_tc_out_t tco;
+                witness_tc_suspect(tci, NZ, WITNESS_TC_SUSPECT_TH_C, &tco);
+                for (int z = 0; z < NZ; z++) {
+                    if (tco.reason[z] & (WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB)) {
+                        w.tc_behind[z] = true;
+                        if (tco.excess_behind_c[z] > w.tc_exc[z]) w.tc_exc[z] = tco.excess_behind_c[z];
+                    }
+                    if (tco.reason[z] & WITNESS_TC_REASON_AHEAD) w.tc_ahead[z] = true;
+                    if (tci[z].kind == WITNESS_TC_UPRIGHT_LB && (tco.reason[z] & WITNESS_TC_REASON_UPRIGHT_LB)) {
+                        w.tc_lb[z] = true;
+                        w.tc_lb_dt[z] = tci[z].dt;
+                    } else if (tci[z].kind == WITNESS_TC_BENT) {
+                        w.tc_lb[z] = false; // observed bent: it drives on its own offset now
+                    }
+                }
+            }
             for (int z = 0; z < NZ; z++) {
                 zseg[z][0] = (witness_seg_t){(float)peak, (float)rate, (float)dwell_min};
                 zseg[z][1] = (witness_seg_t){20.0f, 0.0f, 0.0f};
@@ -1100,6 +1138,10 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 zi[z].has_learned = L->n[z] > 0;
                 zi[z].l_z = L->l[z];
                 zi[z].fc = &fc[z];
+                zi[z].tc_behind = w.tc_behind[z];
+                zi[z].tc_ahead = w.tc_ahead[z];
+                zi[z].tc_lb = w.tc_lb[z] && !zi[z].observed;
+                if (zi[z].tc_lb) zi[z].dt_in_use = w.tc_lb_dt[z]; // e2: drives at its lower bound
                 memset(&tz[z], 0, sizeof tz[z]);
                 tz[z].eligible = true;
                 tz[z].heating = true;
@@ -1111,6 +1153,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 tz[z].trim_now_c = (float)trim_prof[z];
                 tz[z].trim_applied_c = (float)trim_app[z];
                 tz[z].mean_c = (float)zmean[z];
+                tz[z].step_c = zi[z].tc_behind ? (float)witness_trim_flag_step_c(w.tc_exc[z]) : 0.0f; // d: a flagged zone's step is its lag, 10..25 C
             }
             static witness_trim_in_t ti;
             memset(&ti, 0, sizeof ti);
@@ -1118,7 +1161,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                                             .dwell_min_old = dwell_min, .seg_idx = seg, .witness_seg = PEAK_SEG,
                                             .dwelling = dwelling, .segment_elapsed_s = (float)(dwelling ? elapsed_s : 0.0),
                                             .headroom_min = w.headroom0 - w.added, .shorten_trim_first = false,
-                                            .scheduled_dwell_min = r->dwell_origin, .learned_start = pre}; // decision 49: the scheduled hold; decision 62: true on the single learned-start solve only
+                                            .scheduled_dwell_min = r->dwell_origin, .has_scheduled_dwell = true, .learned_start = pre}; // decision 49: the scheduled hold; decision 62: true on the single learned-start solve only
             ti.trim_zone = tz;
             ti.cross_zone_max_delta_c = c->cross_zone_max_delta_c;
             for (int j = 0; j < NZ; j++)
@@ -2906,6 +2949,13 @@ static void case_t5(void)
               binds ? "binds" : "cannot bind (all zones trimmed alike, spread 0)", trim[0], trim[2], trim[4], mono, trim[1]);
 }
 
+// Decision 49 withdrawal (witness-added minutes taken back at the guard ceiling while a set still needs MORE hold than remains) is not
+// the ahead-set shortening that T6 guards (decision 68): limited by the guard cap, back towards the scheduled hold, r_need above the remaining hold.
+static bool is_withdrawal(const obs_log_t *lg)
+{
+    return lg->limited_by == (int)WITNESS_LIM_GUARD_CAP && lg->dwell_old > lg->dwell_new && lg->r_need > lg->rem_min;
+}
+
 static void case_t6_t7_t9(void)
 {
     printf("T6 trim then ahead; T7 cap relief; T9 negative trim\n");
@@ -2928,7 +2978,7 @@ static void case_t6_t7_t9(void)
         // trim must come down before any shortening: scan the log
         bool shorten_while_trim = false;
         for (int i = 0; i < r.nlog; i++)
-            if (r.log[i].changed && r.log[i].dwell_new < r.log[i].dwell_old && r.trim_final[1] > 0.0) shorten_while_trim = true;
+            if (r.log[i].changed && r.log[i].dwell_new < r.log[i].dwell_old && r.trim_final[1] > 0.0 && !is_withdrawal(&r.log[i])) shorten_while_trim = true;
         printf("    T6: final trim %.1f, dwell %d (%+d), shorten-while-trimmed %d\n", r.trim_final[1], r.dwell_final, r.added_min, shorten_while_trim);
         criterion("T6", !shorten_while_trim && r.ran_ok, "trim reduced before any shortening (shorten while trimmed: %d), no setpoint step (slew-limited stepper)", shorten_while_trim);
     }
