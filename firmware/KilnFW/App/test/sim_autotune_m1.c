@@ -34,6 +34,8 @@ int g_test_count = 0;
 static double s_m1_force_l[3];    /* E3p: the plant's true dead time injected into the SIMC result (0 = none) */
 static bool s_m1_notan;           /* E3p: drop the cold-start readings every tick: no tangent L */
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
+static bool s_m1_fit_fail;        /* E3w: force the relay fit to fail after a finished relay (NO_RELAY_FIT, QUICK gains from the tangent) */
+#define AZ_RES_RELAY_FIT_FAIL() (s_m1_fit_fail)
 static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
 static bool s_m1_pred_off;               /* E3p MED-C: turns the up-front relay-period prediction off (only the backstop acts) */

@@ -100,6 +100,7 @@ static void e3q_ctx_init(e3q_ctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES]
     }
 }
 
+static const char *s_g1_who = "", *s_g1_tag = ""; /* diagnostic labels for the G1 log line */
 static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
                       const bool relay[SFE_MAX_ZONES])
 {
@@ -153,6 +154,9 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
                 const int r = (int)c->gs[i].reason;
                 c->trips++;
                 if (c->trips == 1) { c->first_reason = r, c->first_t = t_s; }
+                if (c->trips == 1 && r == THERMAL_GUARD_TRIP_HEATING_FAILED && getenv("KILN_E3Q_G1LOG") != NULL)
+                    printf("  E3Q G1 %s%s zone %d at %.0f s: min commanded duty over the guard window %.3f (relief needs >= %.2f), duty now %.3f, setpoint %.1f reading %.1f\n", s_g1_who, s_g1_tag, i, t_s,
+                           (double)c->gs[i].progress_window_min_duty, (double)THERMAL_GUARD_G1_RELIEF_DUTY_MIN, (double)duty[i], (double)sp[i], (double)rd[i]);
                 if (r >= 0 && r < E3Q_REASONS) c->by_reason[r]++;
             }
             c->prev_sp[i] = sp[i];
@@ -342,7 +346,12 @@ static void e3q_zones_from_result(const m1_out_t *o, int nz, sfe_zone_t z[SFE_MA
         z[i] = d.zone[i];
         /* E3u (MED-2): ONLY what Accept persists (az_accept_stored_l: ff_l_s, else l_s). The PID range is not persisted: the production executor derives it
          * from this model (pid_range_model.h, the engine's own formula) at the commanded setpoint, so the sim zone is flagged derive_range. */
-        const float l_store = (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
+        float l_store = (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
+        /* diagnostic only (E3w item 2, KILN_E3Q_SCALEDL): a tangent-L result's feed-forward dead time from the scaled gain-design L' (0.25 x tangent, floor 90 s) + the window instead of the raw tangent + window */
+        if (getenv("KILN_E3Q_SCALEDL") != NULL && (r->flags & AUTOTUNE_AZ_RF_TANGENT_L) && isfinite(r->tan_l_s) && r->tan_l_s > 0.0f && isfinite(l_store)) {
+            const float scaled = fmaxf(0.25f * r->tan_l_s, 90.0f);
+            l_store = l_store - r->tan_l_s + scaled;
+        }
         z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
         z[i].derive_range = getenv("KILN_E3Q_FIXRANGE") == NULL; /* diagnostic only: a fixed 25 C range instead of the derived one */
         if (isfinite(r->k) && isfinite(r->tau_s) && isfinite(l_store) && r->k > 0.0f && r->tau_s > 0.0f && l_store > 0.0f) {
@@ -475,58 +484,61 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z_b20", "cap_runs", 1.0000},
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 1.5198},
-    {"size_20min_1z@norelay", "over_excess", 1.3441},
-    {"small_tau30_b50@norelay", "over_excess", 0.9598},
-    {"small_tau30_pwr0p7@norelay", "over_excess", 1.2061},
-    {"small_tau60_pwr0p7@norelay", "over_excess", 1.2204},
-    {"small_tau60_pwr1p5@norelay", "over_excess", 1.1172},
-    {"size_90min_3z@norelay", "over_excess", 1.4177},
-    {"size_3h_3z_b20@norelay", "over_excess", 1.9808},
+    {"size_20min_1z@fitfail", "over_excess", 1.3441},
+    {"small_tau30_b50@fitfail", "over_excess", 0.9598},
+    {"small_tau30_pwr0p7@fitfail", "over_excess", 1.2061},
+    {"small_tau60_pwr0p7@fitfail", "over_excess", 1.2204},
+    {"size_90min_3z@fitfail", "over_excess", 1.4177},
+    {"size_3h_3z_b20@fitfail", "over_excess", 2.0180},
     {"ALL", "bringup_g3", 25.0000},
     {NULL, NULL, 0.0}};
 /* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
  * all-NOT_SOAKED, all-no-truth or all-no-dwell must fail, not pass vacuously. The hold_* presets and the two reach-stop kilns have few or no dwell
  * runs BY DESIGN (checkpoint stop / reach stop / refusal, see the plan's E3q note): their expected counts are listed as measured. */
-typedef struct { const char *preset; int dwell, gated; } e3q_exp_t;
+typedef struct { const char *preset; int dwell, gated, fired, unacc; } e3q_exp_t; /* E3w LOW-4: fired = gated closed-loop firings (floor), unacc = fired runs Accept would refuse (exact pin) */
 /* E3u MED-1: pinned relay-off outcomes of the loop-weak refusal (AZ_RES_LOOP_MIN, 5-seed runs): the refused seeds fire nothing; small_tau15 seed 4 (loop gain 2.73) is kept. */
 typedef struct { const char *preset; int seed; bool refused; } e3q_nr_pin_t;
 static const e3q_nr_pin_t k_nr_pin[] = {
     {"small_tau15", 1, true}, {"small_tau15", 2, true}, {"small_tau15", 3, true}, {"small_tau15", 4, false}, {"small_tau15", 5, true},
     {NULL, 0, false}};
 static const e3q_exp_t k_exp[] = {
-    {"big_uncoupled", 5, 5},
-    {"big_uneven_power70", 5, 5},
-    {"big_top_loss_x1p5", 4, 4},
-    {"big_dead_time_x2", 5, 4},
-    {"big_underpowered_top", 5, 5},
-    {"big_coupling_strong", 4, 4},
-    {"big_coupling_vstrong", 5, 5},
-    {"asym_unc_power70", 5, 5},
-    {"asym_unc_toploss", 5, 5},
-    {"size_20min_1z", 5, 5},
-    {"small_tau15", 5, 5},
-    {"small_tau15_b20", 5, 5},
-    {"small_tau30_b50", 5, 5},
-    {"small_tau30_pwr0p7", 5, 5},
-    {"small_tau30_pwr1p5", 5, 5},
-    {"small_tau60_pwr0p7", 5, 5},
-    {"small_tau60_pwr1p5", 4, 3},
-    {"size_90min_3z", 5, 5},
-    {"size_3h_3z", 5, 5},
-    {"size_3h_3z_b20", 5, 5},
-    {"size_3h_3z_pwr0p7", 5, 5},
-    {"size_6h_3z", 2, 2},
-    {"hold_0p86", 4, 4},
-    {"hold_1p10", 0, 0},
-    {"hold_1p20", 0, 0},
-    {"hold_1p10_6h", 0, 0},
-    {NULL, 0, 0}};
+    {"big_uncoupled", 5, 5, 5, 0},
+    {"big_uneven_power70", 5, 5, 4, 1},
+    {"big_top_loss_x1p5", 5, 5, 4, 1},
+    {"big_dead_time_x2", 5, 4, 3, 1},
+    {"big_underpowered_top", 5, 5, 5, 0},
+    {"big_coupling_strong", 5, 5, 5, 0},
+    {"big_coupling_vstrong", 5, 5, 5, 0},
+    {"asym_unc_power70", 5, 5, 3, 2},
+    {"asym_unc_toploss", 5, 5, 3, 2},
+    {"size_20min_1z", 5, 5, 5, 0},
+    {"small_tau15", 5, 5, 5, 0},
+    {"small_tau15_b20", 5, 5, 5, 0},
+    {"small_tau30_b50", 5, 5, 5, 0},
+    {"small_tau30_pwr0p7", 5, 5, 5, 0},
+    {"small_tau30_pwr1p5", 5, 5, 0, 5},
+    {"small_tau60_pwr0p7", 5, 5, 5, 0},
+    {"small_tau60_pwr1p5", 5, 4, 0, 5},
+    {"size_90min_3z", 5, 5, 5, 0},
+    {"size_3h_3z", 5, 5, 5, 0},
+    {"size_3h_3z_b20", 5, 5, 4, 1},
+    {"size_3h_3z_pwr0p7", 5, 5, 0, 2},
+    {"size_6h_3z", 2, 2, 1, 0},
+    {"hold_0p86", 4, 4, 0, 0},
+    {"hold_1p10", 0, 0, 0, 0},
+    {"hold_1p20", 0, 0, 0, 0},
+    {"hold_1p10_6h", 0, 0, 0, 0},
+    {NULL, 0, 0, 0, 0}};
 static int s_shift_hits, s_gen;
-static bool s_nr; /* E3u MED-1: the relay-off pass (SKIPPED/QUICK gains); its metrics carry the "@norelay" tag */
+static bool s_fire_on = true; /* the closed-loop firings are on (KILN_E3Q_FIRE != 0) */
+static bool s_nr;     /* a no-relay-gain pass (tangent SIMC gains): the report-only stress pass or the gated fit-failed pass */
+static bool s_stress; /* E3w MED-1: the relay-off STRESS pass: report only (production refuses every one of its results: az_relay_begin sets RELAY_SKIPPED); metrics tagged "@norelay" */
+static bool s_ff;     /* E3w MED-1: the fit-failed pass (relay ran to RELAY_DONE, its fit failed: NO_RELAY_FIT, QUICK gains): the population Accept can take; gated, tagged "@fitfail" */
+static int s_ff_pop;  /* fit-failed pass: zone results that carry NO_RELAY_FIT and are storable */
 static const char *e3q_tag(const char *preset, char *buf, size_t cap)
 {
     if (!s_nr) return preset;
-    snprintf(buf, cap, "%s@norelay", preset);
+    snprintf(buf, cap, "%s%s", preset, s_ff ? "@fitfail" : "@norelay");
     return buf;
 }
 static int s_nseeds_run = 5;
@@ -552,6 +564,10 @@ static void e3q_metric(const char *preset_in, const char *metric, double value, 
     const char *preset = e3q_tag(preset_in, tagbuf, sizeof tagbuf);
     if (s_gen) {
         if (value > limit) printf("GEN    {\"%s\", \"%s\", %.4f},\n", preset, metric, is_count ? value : ceil(value * 1.2 * 10000.0) / 10000.0);
+        return;
+    }
+    if (s_stress) { /* report only: Accept never stores these results */
+        if (value > limit || isnan(value)) printf("  E3Q STRESS REPORT %s %s: %.4f beyond %.4f (relay-off stress pass, not gated)\n", preset, metric, value, limit);
         return;
     }
     if (isnan(value)) {
@@ -659,7 +675,7 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
         if (lw) P->n_loopweak++;
         TEST_CHECK(lw || (isfinite(o->res[z].kp) && o->res[z].kp > 0.0f && isfinite(o->res[z].ti_s) && (o->res[z].flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u &&
                        o->res[z].kind != AUTOTUNE_AZ_RES_REFUSED), m);
-        for (size_t pi = 0; s_nr && k_nr_pin[pi].preset; pi++) {
+        for (size_t pi = 0; s_stress && k_nr_pin[pi].preset; pi++) {
             if (strcmp(k_nr_pin[pi].preset, preset) || k_nr_pin[pi].seed != (int)seed) continue;
             snprintf(m, sizeof(m), "%s seed %u zone %d (relay off): pinned %s (loop gain %.2f, kind %u, flags 0x%X)", preset, seed, z, k_nr_pin[pi].refused ? "REFUSED + REF_LOOP_WEAK with no gains, no firing" : "kept (SKIPPED/QUICK with gains)",
                      (double)(o->res[z].kp * o->res[z].k), (unsigned)o->res[z].kind, (unsigned)o->res[z].flags);
@@ -701,14 +717,34 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         e3q_zones_from_result(&o, s_nz, zm);
         e3q_zones_from_oracle(&orc, zo);
         e3q_fire_t fm, fo;
+        s_g1_tag = s_ff ? "@fitfail" : s_stress ? "@norelay" : "";
+        s_g1_who = "M1 ";
         const bool okm = e3q_fire(&plant, zm, (double)o.t_test_c, (unsigned)sd, &fm);
+        s_g1_who = "ORACLE ";
         const bool oko = e3q_fire(&plant, zo, (double)o.t_test_c, (unsigned)sd, &fo);
+        s_g1_who = "";
+        if (getenv("KILN_E3Q_G1LOG") != NULL) printf("  E3Q G1 seed line: %s%s seed %d done\n", ps->name, s_g1_tag, sd);
         if (!okm || !oko) continue;
         /* Gains that Accept can never store must not move the gates either way: a run the server would refuse (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) or whose result is not acceptable
          * (autotune_az_result_acceptable) goes to the report-only line with the E3v budget runs. */
-        bool acc_ok = (o.flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
-        for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_acceptable_inl(&o.res[z]);
-        if (!acc_ok && !bud) P->n_unacc_fired++;
+        /* E3w MED-1: the sim carries exactly the run flags production would: with the relay off, az_relay_begin has set RELAY_SKIPPED before any skip return. */
+        const uint32_t run_flags = o.flags | (s_stress ? AUTOTUNE_AZ_FLAG_RELAY_SKIPPED : 0u);
+        bool acc_ok = (run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
+        for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_storable_inl(&o.res[z]);
+        if (!acc_ok && !bud) {
+            P->n_unacc_fired++;
+            if (table || getenv("KILN_E3Q_UNACC") != NULL) {
+                const char *what = "none";
+                float val = 0.0f;
+                int zb = -1;
+                for (int z = 0; z < s_nz && zb < 0; z++) if (!autotune_az_result_storable_inl(&o.res[z])) zb = z;
+                if (zb >= 0 && autotune_az_result_acceptable_inl(&o.res[zb])) (void)autotune_az_bounds_inl(&o.res[zb], &what, &val);
+                printf("  E3Q unacceptable %s%s seed %d: run flags 0x%05X blocked 0x%05X, zone %d kind %u rflags 0x%X, bound %s %.4g\n", ps->name, s_nr ? (s_ff ? "@fitfail" : "@norelay") : "", sd, (unsigned)run_flags,
+                       (unsigned)(run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS), zb, zb >= 0 ? (unsigned)o.res[zb].kind : 0u, zb >= 0 ? (unsigned)o.res[zb].flags : 0u, what, (double)val);
+            }
+        }
+        if (s_ff) for (int z = 0; z < s_nz; z++) if ((o.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) && acc_ok) s_ff_pop++;
+        if (s_stress) acc_ok = true; /* pooled for the report line only */
         if (bud || !acc_ok) { /* E3v: a lowered-T_test result is judged by its own report line, not pooled with the gated runs */
             P->bud_fired++;
             if (fm.over > P->bud_over_m) P->bud_over_m = fm.over;
@@ -727,7 +763,7 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         if (fm.trips > 0) P->trip_m[fm.first_reason]++;
         if (fo.trips > 0) P->trip_o[fo.first_reason]++;
         if (table) {
-            printf("  E3Q fire %s seed %d T_test %.0f: M1 over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s) | ORACLE over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s)\n", ps->name, sd,
+            printf("  E3Q fire%s %s seed %d T_test %.0f: M1 over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s) | ORACLE over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s)\n", s_ff ? "@fitfail" : s_stress ? "@norelay" : "", ps->name, sd,
                    (double)o.t_test_c, fm.over, fm.under, fm.spread, (int)fm.reached, fm.settle_s, fm.trips, guard_name(fm.first_reason), fo.over, fo.under, fo.spread, (int)fo.reached, fo.settle_s, fo.trips,
                    guard_name(fo.first_reason));
         }
@@ -753,7 +789,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     if (!s_nr) {
     {
         const int gated = P->n_dwell - P->n_notruth - P->n_unsoaked;
-        if (s_gen) printf("GEN_EXP    {\"%s\", %d, %d},\n", ps->name, P->n_dwell, gated);
+        if (s_gen) printf("GEN_EXP    {\"%s\", %d, %d, %d, %d},\n", ps->name, P->n_dwell, gated, P->nf, P->n_unacc_fired);
         else if (s_nseeds_run == 5) {
             const e3q_exp_t *e = NULL;
             for (size_t i = 0; k_exp[i].preset; i++) if (!strcmp(k_exp[i].preset, ps->name)) e = &k_exp[i];
@@ -762,6 +798,13 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
             if (e) {
                 e3q_metric(ps->name, "dwell_short", (double)(e->dwell > P->n_dwell ? e->dwell - P->n_dwell : 0), 0.0, true);
                 e3q_metric(ps->name, "gated_short", (double)(e->gated > gated ? e->gated - gated : 0), 0.0, true);
+                /* E3w LOW-4: a regression that flags every run (nf == 0 returns below) must fail, not empty the gates silently: a floor on the gated firings and an exact pin of the unacceptable count */
+                if (s_fire_on) {
+                    snprintf(m, sizeof(m), "%s: at least %d gated closed-loop firings (got %d)", ps->name, e->fired, P->nf);
+                    TEST_CHECK(P->nf >= e->fired, m);
+                    snprintf(m, sizeof(m), "%s: exactly %d fired runs Accept would refuse (got %d)", ps->name, e->unacc, P->n_unacc_fired);
+                    TEST_CHECK(P->n_unacc_fired == e->unacc, m);
+                }
             }
         }
     }
@@ -788,7 +831,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     for (int r = 1; r < E3Q_REASONS; r++) {
         s_pool_trip_m[r] += P->trip_m[r], s_pool_trip_o[r] += P->trip_o[r];
         if (P->trip_m[r] || P->trip_o[r] || P->bu_trip[r])
-            printf("  E3Q guards %-22s %s: closed loop M1 %d / ORACLE %d of %d seeds, bring-up %d of %d\n", ps->name, guard_name(r), P->trip_m[r], P->trip_o[r], P->nf, P->bu_trip[r], P->bu_runs);
+            printf("  E3Q guards %-22s%s %s: closed loop M1 %d / ORACLE %d of %d seeds, bring-up %d of %d\n", ps->name, s_ff ? "@fitfail" : s_stress ? "@norelay" : "", guard_name(r), P->trip_m[r], P->trip_o[r], P->nf, P->bu_trip[r], P->bu_runs);
         if (P->trip_m[r] > 0 || P->trip_o[r] > 0) {
             const double p = fisher_p(P->trip_o[r], P->nf, P->trip_m[r], P->nf);
             const bool sat = P->trip_o[r] * 2 > P->nf;
@@ -827,6 +870,7 @@ static void case_sweep(void)
     const char *only = getenv("KILN_E3Q_ONLY");
     const bool fire = !((e = getenv("KILN_E3Q_FIRE")) != NULL && !strcmp(e, "0")), table = getenv("KILN_E3Q_TABLE") != NULL;
     const e3q_preset_t *list = full ? k_set_full : k_set_quick;
+    s_fire_on = fire;
     TEST_SECTION("E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, detector, guards, closed loop");
     printf("  E3Q set %s, %d seeds, supply walk %.2f, sensor noise %.1f C, closed-loop firings %s\n", full ? "S4 presets (25)" : "quick subset (6)", nseeds, (double)s_e3q_walk, (double)s_e3q_noise, fire ? "on" : "off");
     int onezone_runs = 0, runs = 0;
@@ -851,31 +895,45 @@ static void case_sweep(void)
         snprintf(met, sizeof(met), "pooled_guard_%s", guard_name(r));
         e3q_metric("ALL", met, (s_pool_trip_m[r] > s_pool_trip_o[r] && p < 0.05) ? (double)(s_pool_trip_m[r] - s_pool_trip_o[r]) : 0.0, 0.0, true);
     }
-    /* E3u MED-1: the relay-off pass. The same presets and seeds with the relay phase off (SKIPPED/QUICK gains from the tangent SIMC rule), the same
-     * over / under / reach / per-guard Fisher gates against ORACLE; its metrics are tagged "@norelay" in k_shift. A loop-weak refusal fires nothing. */
-    {
+    /* E3w MED-1: two passes with the tangent-SIMC gains. (1) STRESS (relay off, RELAY_SKIPPED ORed in as production's az_relay_begin does): Accept refuses every one of
+     * these runs, so the pass is a report-only stress test of the no-relay gain rule (metrics tagged "@norelay", printed, never gated). (2) FIT-FAILED (relay on, its fit
+     * forced to fail by the m1 hook: RELAY_DONE, NO_RELAY_FIT, QUICK gains): a population Accept can store, gated with the same over / under / reach / Fisher gates
+     * (metrics tagged "@fitfail"). An operator Stop in the relay ends ABORTED and Accept needs DONE, so it is not a population. A loop-weak refusal fires nothing. */
+    for (int pass = 0; pass < 2; pass++) {
         int pool_m[E3Q_REASONS], pool_o[E3Q_REASONS], pool_n = s_pool_n_fire;
         memcpy(pool_m, s_pool_trip_m, sizeof pool_m), memcpy(pool_o, s_pool_trip_o, sizeof pool_o);
         memset(s_pool_trip_m, 0, sizeof s_pool_trip_m), memset(s_pool_trip_o, 0, sizeof s_pool_trip_o);
         s_pool_n_fire = 0;
         s_nr = true;
-        s_m1_relay = false;
+        s_stress = pass == 0;
+        s_ff = pass == 1;
+        s_m1_relay = s_ff;
+        s_m1_fit_fail = s_ff;
+        s_ff_pop = 0;
+        int pass_unacc = 0;
         for (size_t i = 0; list[i].name; i++) {
             if (only && !strstr(list[i].name, only)) continue;
             e3q_pre_t P;
             e3q_run_preset(&list[i], nseeds, fire, table, &P);
             e3q_preset_gates(&list[i], &P);
+            pass_unacc += P.n_unacc_fired;
         }
         s_m1_relay = true;
+        s_m1_fit_fail = false;
         for (int r = 1; r < E3Q_REASONS; r++) {
             if (!s_pool_trip_m[r] && !s_pool_trip_o[r]) continue;
             const double p = fisher_p(s_pool_trip_o[r], s_pool_n_fire, s_pool_trip_m[r], s_pool_n_fire);
-            printf("  E3Q relay-off pooled guard %s: closed loop M1 %d / ORACLE %d of %d firings (Fisher p %.3g)\n", guard_name(r), s_pool_trip_m[r], s_pool_trip_o[r], s_pool_n_fire, p);
+            printf("  E3Q %s pooled guard %s: closed loop M1 %d / ORACLE %d of %d firings (Fisher p %.3g)\n", s_ff ? "fit-failed" : "relay-off STRESS (report only)", guard_name(r), s_pool_trip_m[r], s_pool_trip_o[r], s_pool_n_fire, p);
             char met[24];
             snprintf(met, sizeof(met), "pooled_guard_%s", guard_name(r));
             e3q_metric("ALL", met, (s_pool_trip_m[r] > s_pool_trip_o[r] && p < 0.05) ? (double)(s_pool_trip_m[r] - s_pool_trip_o[r]) : 0.0, 0.0, true);
         }
-        s_nr = false;
+        if (s_stress) printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
+        else {
+            printf("  E3Q fit-failed pass: %d gated firings, %d NO_RELAY_FIT zone results Accept can store, %d unacceptable fired\n", s_pool_n_fire, s_ff_pop, pass_unacc);
+            if (!only && full && fire) TEST_CHECK(s_pool_n_fire > 0 && s_ff_pop > 0, "the fit-failed pass fires a population of storable NO_RELAY_FIT results (not vacuous)");
+        }
+        s_nr = s_stress = s_ff = false;
         memcpy(s_pool_trip_m, pool_m, sizeof pool_m), memcpy(s_pool_trip_o, pool_o, sizeof pool_o);
         s_pool_n_fire = pool_n;
     }

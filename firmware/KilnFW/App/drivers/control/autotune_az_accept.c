@@ -32,20 +32,12 @@ bool zones_config_persisted_equals_ram(void);
  * this value with the engine's own formula (pid_range_model.h). */
 static float az_accept_stored_l(const az_result_t *r)
 {
-    return (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
+    return autotune_az_stored_l_inl(r);
 }
 
 static bool az_accept_bounds(const az_result_t *r, const char **what, float *val)
 {
-    const float ki = r->kp / r->ti_s;
-    const float kmax = ZONE_MODEL_K_MAX < ZONE_AUTOTUNE_K_DC_MAX ? ZONE_MODEL_K_MAX : ZONE_AUTOTUNE_K_DC_MAX;
-    if (r->k > kmax) { *what = "K"; *val = r->k; return false; }
-    if (r->tau_s > ZONE_MODEL_TIME_MAX_S) { *what = "tau"; *val = r->tau_s; return false; }
-    const float l = az_accept_stored_l(r);
-    if (l > ZONE_MODEL_TIME_MAX_S) { *what = "L"; *val = l; return false; }
-    if (r->kp > ZONE_PID_GAIN_MAX) { *what = "Kp"; *val = r->kp; return false; }
-    if (!isfinite(ki) || ki > ZONE_PID_GAIN_MAX) { *what = "Ki"; *val = ki; return false; }
-    return true;
+    return autotune_az_bounds_inl(r, what, val); /* E3w: shared with the host sims (autotune_az_result_ok.h) */
 }
 
 static bool az_accept_write_zone(uint8_t z, const az_accept_plan_t *p, zones_set_result_t *busy)

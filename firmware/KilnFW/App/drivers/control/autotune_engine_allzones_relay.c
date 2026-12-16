@@ -1099,8 +1099,12 @@ static inline double az_res_bn(const az_ws_t *w, uint8_t k)
  * The whole cycles are found on the COMMANDED level (column 8), not on the delivered duty: that one is smoothed over a heater window and carries its ripple
  * (a window longer than the boxcar once locked the fit onto it). False (flagged by the caller) when the data or the fit is unusable, or when the fitted period
  * is not the relay's: under the period multiple (3) of the heater window, or more than 25 % from the mean commanded cycle the engine timed. */
+#ifndef AZ_RES_RELAY_FIT_FAIL
+#define AZ_RES_RELAY_FIT_FAIL() false /* host-test hook: force the relay fit to fail (the NO_RELAY_FIT population); production never defines it */
+#endif
 static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
 {
+    if (AZ_RES_RELAY_FIT_FAIL()) return false;
     const int n = (int)w->rl_n;
     if (n < 16) return false;
     double *buf = (double *)heap_caps_malloc((size_t)9 * (size_t)n * sizeof(double), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
