@@ -24,16 +24,10 @@
 #include "cfg_fs.h"
 #include "pref_cfg_fs.h"
 
-/* The LIVE meaning stamp the store validates against (the real one hashes the zones config in RAM). */
-static uint32_t s_live[3];
-bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
-{
-    if (out_meaning == NULL || zone >= 3) {
-        return false;
-    }
-    *out_meaning = s_live[zone];
-    return true;
-}
+/* The LIVE meaning stamp the store validates against: zones_config_witness_meaning() is stubbed in
+ * test_backup_import.c (same executable) and reads this array. */
+extern uint32_t g_bi_live_meaning[3];
+#define s_live g_bi_live_meaning
 
 #include "../drivers/persist/witness_offsets_store.c"
 
