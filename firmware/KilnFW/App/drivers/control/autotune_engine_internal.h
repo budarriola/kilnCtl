@@ -1236,6 +1236,7 @@ typedef struct az_ws {
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
     bool     abort_op;                     /* the run ended on an operator Stop (az_finish false): E3p builds the Quick result from a valid dwell */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
+    bool     late_fault;                   /* the stop was refused (a fault source asserted) while the run was ending: the result is REFUSED even if the run was ok */
     uint8_t  finish_tries;
     /* PSRAM-resident bulk */
     aaz_gb_zone_t gb[AAZ_MAX_ZONES];

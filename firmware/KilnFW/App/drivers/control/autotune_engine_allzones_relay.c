@@ -714,7 +714,7 @@ void az_relay_tick(az_ws_t *w)
     profile_executor_at_engine_heartbeat(); /* M1: the executor's idle branch forces the relays off when this stops for 120 s */
     if (!profile_executor_at_board_lock()) { /* H1: an operator Stop cleared the board lock (halt() also asks the engine to end) */
         xSemaphoreTake(s_at.lock, portMAX_DELAY);
-        w->abort_op = !s_at.az_abort_req || s_at.az_abort_op; /* a fault abort already pending stays a fault */
+        w->abort_op = s_at.az_abort_req && s_at.az_abort_op; /* only a positively requested operator Stop; a cleared lock alone, or a pending fault abort, is a fault */
         xSemaphoreGive(s_at.lock);
         az_finish(w, false, "stopped by the operator");
         return;
@@ -1021,8 +1021,9 @@ void az_result_build(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
     for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) az_res_clear(&w->rs[k], k < w->nz ? w->zi[k] : k);
-    const bool op_stop = !ok_result && w->abort_op;
-    const uint32_t ref = az_res_refusal(w->flags, ok_result, op_stop);
+    const bool op_stop = !ok_result && w->abort_op && !w->late_fault;
+    /* A fault source that asserted while the stop was refused is a fault whatever the exit verdict (an ok run that reached its end, or an operator Stop). */
+    const uint32_t ref = az_res_refusal(w->flags, ok_result && !w->late_fault, op_stop);
     if (ref) {
         for (uint8_t k = 0; k < w->nz; k++) {
             w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;

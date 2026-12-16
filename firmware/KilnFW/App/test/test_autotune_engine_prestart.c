@@ -10396,6 +10396,7 @@ static void test_e3o_review_cases(void)
     const unsigned hb0 = s_stub_at_hb_calls;
     o_tick();
     TEST_CHECK(s_stub_at_hb_calls == hb0 + 1u, "every relay tick bumps the engine heartbeat");
+    autotune_engine_abort_operator("stopped by the operator"); /* what exec_halt_impl does for a Stop of a live run */
     s_stub_at_board_lock = false;
     o_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0 && s_at.az_ws == NULL &&
@@ -10405,8 +10406,34 @@ static void test_e3o_review_cases(void)
                "the operator Stop by the cleared board lock after the dwell: the flagged Quick result, not a refusal");
     o_cleanup();
 
+    /* MED-1: the board lock cleared with NO operator request is a fault, not a Stop: the heartbeat watchdog (which requests a fault abort first), a fault halt */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    s_stub_at_board_lock = false;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u &&
+                   (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u,
+               "the lock cleared with no operator request (a fault halt): REFUSED, not a Quick operator-Stop result");
+    o_cleanup();
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    autotune_engine_abort("engine heartbeat lost"); /* the executor's relay-phase watchdog: the fault abort BEFORE it clears the lock */
+    s_stub_at_board_lock = false;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u,
+               "the heartbeat watchdog's fault abort then the cleared lock: REFUSED");
+    o_cleanup();
+    /* ...and a fault or guard trip in the hand-over window (the dwell is done, the claim not yet taken) */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    autotune_engine_abort("guard trip: test");
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u,
+               "a fault abort at the hand-over: REFUSED");
+    o_cleanup();
+
     /* H1: Stop in the claim (the stop landed, the claims are not yet taken) */
     TEST_CHECK(o_to_relay(u3), "to the relay");
+    autotune_engine_abort_operator("stopped by the operator");
     s_stub_at_board_lock = false;
     o_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0,
@@ -10825,6 +10852,17 @@ static void test_e3p_result(void)
         bool all = true;
         for (int z = 0; z < 3; z++) all = all && c->rs[z].kind == AUTOTUNE_AZ_RES_REFUSED && c->rs[z].flags == ref[i].reason && e3p_gains_nan(&c->rs[z]) && !isfinite(c->rs[z].k);
         TEST_CHECK(all, ref[i].what);
+        free(c);
+    }
+    {   /* LOW-3: a fault source that asserted while the stop was refused makes even an ok run (SKIPPED) or an operator Stop a REFUSED result */
+        c = e3p_copy(snap);
+        c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+        c->late_fault = true;
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u && e3p_gains_nan(&c->rs[0]), "a late fault on an ok run: REFUSED");
+        c->abort_op = true;
+        az_result_build(c, false);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_REFUSED && (c->rs[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u, "a late fault on an operator Stop: REFUSED");
         free(c);
     }
     /* operator Stop after a valid dwell and RELAY_LIMIT: the flagged Quick result from the dwell, the relay data discarded even when it is there */

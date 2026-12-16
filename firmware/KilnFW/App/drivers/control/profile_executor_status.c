@@ -63,10 +63,16 @@ bool exec_halt_impl(bool keep_at_lock)
      * runs with the executor IDLE), so the engine is asked to end its run through its single exit funnel (relays off, claims released). The
      * request is a flag the engine task consumes within a tick; s_exec.lock -> s_at.lock is the existing order. */
     const bool abort_az = s_exec.at_run && !keep_at_lock;
+    /* MED-1: only a Stop of a live run is an operator Stop. A fault halt (profile_executor_fault_halt, the snapshot watchdog) or a Stop that only
+     * dismisses FAULTED/DONE reaches here with a fault source asserted or in FAULTED, and must end the all-zones run as a fault (REFUSED). */
+    const bool op_halt = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_IDLE) && s_exec.global_fault_source == 0;
     if (!keep_at_lock) s_exec.at_relay_mask = 0u; /* E3o (M4) */
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
-        if (abort_az && autotune_engine_allzones_active()) autotune_engine_abort_operator("stopped by the operator");
+        if (abort_az && autotune_engine_allzones_active()) {
+            if (op_halt) autotune_engine_abort_operator("stopped by the operator");
+            else autotune_engine_abort("executor fault halted the run");
+        }
         return true;
     }
     force_all_relays_off();
@@ -145,7 +151,10 @@ bool exec_halt_impl(bool keep_at_lock)
         s_exec.run_end_busy = true; /* profile_executor_run() refuses until the run-end work below is done */
     }
     xSemaphoreGive(s_exec.lock);
-    if (abort_az && autotune_engine_allzones_active()) autotune_engine_abort_operator("stopped by the operator");
+    if (abort_az && autotune_engine_allzones_active()) {
+            if (op_halt) autotune_engine_abort_operator("stopped by the operator");
+            else autotune_engine_abort("executor fault halted the run");
+        }
 
     if (fs_need_persist) {
         firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */

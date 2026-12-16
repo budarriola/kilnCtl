@@ -1260,7 +1260,12 @@ bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms)
     return true;
 }
 void autotune_engine_abort_operator(const char *reason);
-void autotune_engine_abort_operator(const char *reason) { autotune_engine_abort(reason); }
+static int g_autotune_abort_op_calls = 0; /* MED-1: the operator Stop is a DIFFERENT entry point from the fault abort, and the labelling is what is under test */
+void autotune_engine_abort_operator(const char *reason)
+{
+    g_autotune_abort_op_calls++;
+    snprintf(g_last_autotune_abort_reason, sizeof(g_last_autotune_abort_reason), "%s", reason ? reason : "");
+}
 void autotune_engine_abort(const char *reason)
 {
     g_autotune_abort_calls++;
@@ -4620,6 +4625,40 @@ static void test_fault_halt_on_done_run_keeps_done(void)
     TEST_CHECK(g_last_run_state_note_phase == RUN_STATE_PHASE_DONE,
                "a firing that already completed cleanly must stay DONE -- a divergence noticed afterward "
                "did not stop it");
+}
+
+/* MED-1: an all-zones run is ended as an OPERATOR Stop only by a Stop of a live run; a fault halt, a Stop that only dismisses FAULTED/DONE and a halt with a fault source asserted end it as a fault (REFUSED). */
+static void test_halt_labels_the_all_zones_abort(void)
+{
+    TEST_SECTION("E3p MED-1: halt() asks the all-zones engine for an operator Stop only from a live run with no fault source");
+    const bool at_saved = s_exec.at_run, lock_saved = s_exec.at_board_lock, act_saved = g_stub_allzones_active;
+    struct { profile_exec_state_t st; uint32_t fault_src; bool fault_halt; bool want_op; const char *name; } k_c[] = {
+        {PROFILE_EXEC_RUNNING, 0u, false, true, "a Stop of a RUNNING run"},
+        {PROFILE_EXEC_PAUSED, 0u, false, true, "a Stop of a PAUSED run"},
+        {PROFILE_EXEC_IDLE, 0u, false, true, "a Stop in the hand-over gap (IDLE)"},
+        {PROFILE_EXEC_RUNNING, 1u, false, false, "a halt with a run-level fault source asserted (the snapshot watchdog's halt)"},
+        {PROFILE_EXEC_FAULTED, 0u, false, false, "a Stop that only dismisses FAULTED"},
+        {PROFILE_EXEC_RUNNING, 0u, true, false, "profile_executor_fault_halt()"},
+    };
+    for (unsigned i = 0; i < sizeof(k_c) / sizeof(k_c[0]); i++) {
+        reset_relay_claim_test_state();
+        s_exec.lock = xSemaphoreCreateMutex();
+        s_exec.at_run = true;
+        s_exec.at_board_lock = true;
+        g_stub_allzones_active = true;
+        s_exec.state = k_c[i].st;
+        s_exec.global_fault_source = k_c[i].fault_src;
+        s_exec.claimed_relay_mask = 0x05;
+        g_autotune_abort_op_calls = 0;
+        g_autotune_abort_calls = 0;
+        if (k_c[i].fault_halt) profile_executor_fault_halt("test fault");
+        else profile_executor_halt();
+        TEST_CHECK((g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0) == k_c[i].want_op && (g_autotune_abort_op_calls + g_autotune_abort_calls) == 1, k_c[i].name);
+    }
+    s_exec.global_fault_source = 0u;
+    s_exec.at_run = at_saved;
+    s_exec.at_board_lock = lock_saved;
+    g_stub_allzones_active = act_saved;
 }
 
 static void test_operator_halt_still_records_halted(void)
@@ -15629,6 +15668,7 @@ void run_test_profile_executor_prestart(void)
     test_wp7a_hot_start_tick();
     test_wp7b_running_profile_gate();
     test_wp7a_duty_mean_300s();
+    test_halt_labels_the_all_zones_abort();
     test_wp7a_executor_wiring();
     test_wp7a_run_start_hot_start_behaviour();
     test_wp7a_headroom_seeded_from_working_copy();
@@ -17244,21 +17284,24 @@ static void test_e3o_halt_and_heartbeat(void)
     e3h_tick_start();
     TEST_CHECK(profile_executor_at_stop_for_handover() && profile_executor_at_board_lock(), "in the hand-over gap");
     g_autotune_abort_calls = 0;
+    g_autotune_abort_op_calls = 0;
     g_last_autotune_abort_reason[0] = '\0';
     g_stub_allzones_active = true;
     profile_executor_halt(); /* the LCD Stop, the web Stop and the PC Stop all end here */
-    TEST_CHECK(!profile_executor_at_board_lock() && g_autotune_abort_calls == 1 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
+    TEST_CHECK(!profile_executor_at_board_lock() && g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
                "Stop in the gap: the board lock clears and the engine is asked to abort (it ends within a tick)");
     /* and a Stop out of RUNNING (ramp phase) asks it too */
     e3h_tick_start();
     g_autotune_abort_calls = 0;
+    g_autotune_abort_op_calls = 0;
     profile_executor_halt();
-    TEST_CHECK(g_autotune_abort_calls == 1, "Stop out of RUNNING: the engine is asked to abort");
+    TEST_CHECK(g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0, "Stop out of RUNNING: the engine is asked to abort as an operator Stop");
     /* no all-zones engine run (a normal halt): nothing is asked */
     g_autotune_abort_calls = 0;
+    g_autotune_abort_op_calls = 0;
     g_stub_allzones_active = false;
     profile_executor_halt();
-    TEST_CHECK(g_autotune_abort_calls == 0, "a halt with no all-zones run active does not touch the engine");
+    TEST_CHECK(g_autotune_abort_calls == 0 && g_autotune_abort_op_calls == 0, "a halt with no all-zones run active does not touch the engine");
     g_stub_allzones_active = true;
 
     /* M4: the relay phase's zones are reported ACTIVE at T_test while the executor is IDLE (the Pico's S2 covers them) */

@@ -892,6 +892,9 @@ void executor_task_entry(void *arg)
          * heartbeat goes stale: force its relays off and give back its claims and K4. One shot: the board lock is cleared. */
         if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && s_exec.at_hb_tick != 0 &&
             (TickType_t)(now - s_exec.at_hb_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
+            /* MED-1: a fault abort is requested BEFORE the lock clears, so the engine reads the cleared lock as a fault, not an operator Stop
+             * (order s_exec.lock -> s_at.lock; for an all-zones run abort_locked only sets a flag). */
+            (void)autotune_engine_abort("engine heartbeat lost");
             s_exec.at_board_lock = false;
             s_exec.at_hb_tick = 0;
             xSemaphoreGive(s_exec.lock);

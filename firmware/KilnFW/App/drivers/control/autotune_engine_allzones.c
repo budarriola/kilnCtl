@@ -472,13 +472,16 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     }
     profile_exec_at_snapshot_t *sn = &w->snap;
     if (!profile_executor_at_snapshot(sn)) sn->state = (uint8_t)PROFILE_EXEC_IDLE;
-    if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {
+    if (sn->state == (uint8_t)PROFILE_EXEC_FAULTED) {
+        w->late_fault = true; /* the executor tripped while the run was ending: not a clean or operator exit */
+    } else if (sn->state == (uint8_t)PROFILE_EXEC_PAUSED) {
         profile_executor_halt();
     } else if (sn->state == (uint8_t)PROFILE_EXEC_RUNNING || sn->state == (uint8_t)PROFILE_EXEC_DONE) {
         if (!profile_executor_at_stop_for_handover() && sn->state == (uint8_t)PROFILE_EXEC_RUNNING) {
             /* Refused: a run-level fault source is asserted. The executor trips to FAULTED on its next tick, which this
              * funnel then leaves latched; keep the board and retry. After 10 tries the run is HALTED (relays off): the
              * board lock is never cleared, nor the workspace freed, while the executor still runs the schedule. */
+            w->late_fault = true;
             if (w->finish_tries < 10u) {
                 w->finish_tries++;
                 return;
