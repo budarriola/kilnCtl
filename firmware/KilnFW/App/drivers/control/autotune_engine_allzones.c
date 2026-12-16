@@ -442,6 +442,9 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
  * the executor's board lock set). Stops the executor WITHOUT touching a latched trip: a FAULTED executor stays FAULTED (its
  * guard latch and fault source are the operator's to acknowledge, halt() would clear them), a PAUSED one is halted, a
  * RUNNING or DONE one gets the hand-over stop (relays off, no fault); then the board lock is cleared and the state set. */
+#ifndef AZ_WS_RELEASE
+#define AZ_WS_RELEASE(w) free(w) /* host tests override: zero and keep the block so a read after the exit is observable */
+#endif
 static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
 {
     AZ_OUTSIDE_LOCK("run exit");
@@ -494,7 +497,7 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
     s_at.az_abort_req = false;
     s_at.state = w->finish_ok ? AUTOTUNE_ENGINE_DONE : AUTOTUNE_ENGINE_ABORTED;
     xSemaphoreGive(s_at.lock);
-    free(w);
+    AZ_WS_RELEASE(w);
 }
 
 static AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)

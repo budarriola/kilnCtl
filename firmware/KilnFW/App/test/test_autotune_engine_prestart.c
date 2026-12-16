@@ -59,6 +59,10 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 #include "../drivers/control/autotune_engine_step_identify.c"
 #include "../drivers/control/autotune_engine_relay.c"
 #include "../drivers/control/autotune_engine_coupling.c"
+/* host-only: the run exit does not free the workspace; it zeroes it (a stale read then sees nz = 0, NaN means) and records the phase it ended in */
+static az_p_t s_rel_ph;
+static int s_rel_n;
+#define AZ_WS_RELEASE(w) do { s_rel_ph = (w)->ph; s_rel_n++; memset((w), 0, sizeof(*(w))); } while (0)
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
 #include "../drivers/control/autotune_engine_allzones_trace.c"
@@ -9628,6 +9632,38 @@ static void test_e3m_guards(void)
         TEST_CHECK(fp ? nn == 40 : (nn < 40 && z < 3), fp ? "rate test off while fire_pending: no verdict in 40 samples" : "rate test: a driven zone with no rise 50 C short aborts without fire_pending");
         free(w);
     }
+    /* a hold-limited zone near its asymptote (grey-box metric >= 0.80) rises slowly by design: the rate test must not judge it */
+    for (int gb = 0; gb < 2; gb++) {
+        w = m_ws_new(AZ_P_RAMP);
+        m_fill(w, 40.0f, 0.0f, 0.5f, 0.5f, 1, 0.5f);
+        w->gd_app = 200;
+        for (int q = 0; q < 3; q++) {
+            w->gb[q].kprime_cold = 0.02;
+            if (gb) { /* metric = mean commanded duty 0.9 (a2 = a3 = 0) */
+                w->gb[q].cfg_ok = true;
+                w->gb[q].fit.ok = true;
+                w->gb[q].fit.tau_idx = 0;
+                w->gb[q].win_n = 10;
+                w->gb[q].rn = 10;
+                w->gb[q].dt_s = 10.0;
+                for (int j = 0; j < 10; j++) w->gb[q].rc[j] = 0.9f;
+            }
+        }
+        int nn = 0;
+        while (nn < 40 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(gb ? nn == 40 : nn < 40, gb ? "rate test off for a zone with grey-box metric 0.9: no verdict in 40 samples" : "rate test: the same zone without a model is judged");
+        free(w);
+    }
+    /* az_reach_stop ends the run in the phase it was in: a REACH_STOP never began a settle (the trace must not show one) */
+    k_start();
+    if (k_running()) {
+        const az_p_t ph0 = s_at.az_ws->ph;
+        const int n0 = s_rel_n;
+        az_reach_stop(s_at.az_ws, 700.0f, "unit");
+        TEST_CHECK(s_rel_n == n0 + 1 && s_rel_ph == ph0 && ph0 != AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+                   "az_reach_stop ends DONE flagged in the phase it was in, no SETTLE set");
+    }
+    reset_at_exec_stub();
     /* sustained for max(10 min, 0.1 tau_est) */
     w = m_ws_new(AZ_P_DWELL);
     w->hold_tau_s = 18000.0f;
@@ -9775,6 +9811,7 @@ static void test_e3l_review_fixes(void)
     {
         const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
         for (int i = 0; i < 200 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(isfinite(s_at.actual_c) && s_at.actual_c > 800.0f, "the 30th refusal ended the run and the tick touched nothing after it (the zeroed workspace was not read: status mean not NaN)");
         TEST_CHECK(s_stub_at_hold_now_calls == 30 && s_at.state == AUTOTUNE_ENGINE_ABORTED && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HOLD_REFUSED) != 0 &&
                        s_stub_at_stop_calls >= 1,
                    "the 30th refusal in a row aborts the run (flag HOLD_REFUSED, relays off), no endless retry");
