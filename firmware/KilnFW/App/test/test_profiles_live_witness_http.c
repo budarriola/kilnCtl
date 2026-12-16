@@ -1062,7 +1062,7 @@ static void test_learned_start_in_get_status(void)
     TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq0, gen) == 200, "setup: the confirmed apply goes through");
     profile_executor_witness_snapshot(&s);
     extra_for(&s, out, sizeof(out));
-    TEST_CHECK(strstr(out, "\"learned_start\":{\"available\":false}") != NULL, "once the learned start is spent the offer is gone");
+    TEST_CHECK(strstr(out, "\"learned_start\":{\"available\":false},") != NULL, "once the learned start is spent the offer is gone (the plain unavailable form)");
     ls_world();
     do_setup("0,1,2");
     profile_executor_witness_snapshot(&s);

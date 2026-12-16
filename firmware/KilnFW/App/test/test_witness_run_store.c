@@ -93,6 +93,12 @@ static void test_ring_pure(void)
     witness_run_ring_insert(&r, 5, 2005u, &b);
     TEST_CHECK(r.count == WITNESS_RUN_STORE_RING && r.e[0].started_unix_s == 2005u && witness_run_ring_find(&r, 5, 2005u, &out) && out.behind_c[1] > 29.9f,
                "the same run replaces its entry (no duplicate), and moves to the front");
+    witness_run_ring_t q;
+    witness_run_ring_init(&q);
+    witness_run_ring_insert(&q, 5, 3000u, &a);
+    witness_run_ring_insert(&q, 5, 3001u, &a);
+    witness_run_ring_insert(&q, 5, 3000u, &b);
+    TEST_CHECK(q.count == 2 && q.e[0].started_unix_s == 3000u && q.e[1].started_unix_s == 3001u, "a repeated run on a part-filled ring leaves two entries, not three");
 }
 
 static void test_validator(void)
