@@ -1101,8 +1101,8 @@ static void test_wp7c_followup_look(void)
     // a learned reason alone is not a flag
     tcx_t u;
     tcx_init(&u, 0.0, 0.0, 0.0);
-    u.n_z[2] = 3;
-    u.l_z[2] = 40.0;
+    for (int z = 0; z < 3; z++) u.n_z[z] = 3;
+    u.l_z[2] = 40.0; /* learned 40 C behind the median of the learned zones */
     tcx_eval(&u);
     TEST_CHECK(tcx_commit(&u) && u.r.tc_last.followup_min == 0u && (u.r.tc_last.reason[2] & WITNESS_TC_REASON_LEARNED_BEHIND), "d69: a learned-only flag asks for no follow-up");
     // zones_differ names nobody: nothing to follow up
