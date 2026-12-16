@@ -734,6 +734,7 @@ static bool wit_build_solve(wit_work_t *w)
         /* The tc fill AFTER the zone input: it rewrites the zone input (lb driver) and sets odd / ahead / step_c. */
         if (!profile_executor_witness_tc_zone_fill(&w->o_ctl, z, requested ? &w->inf[z] : NULL, zi, tz))
             return wit_fail(w, 409, "not_running", "no active firing");
+        fc->odd_traj = tz->odd; /* decision 69: forecast follows an odd zone real growing-trim ramp; tz->odd = latch + this look flags */
     }
     witness_solve_in_t *sv = &w->ti.solve;
     if (!profile_executor_witness_solve_fill(sv)) return wit_fail(w, 409, "not_running", "no active firing");

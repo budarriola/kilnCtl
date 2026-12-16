@@ -1304,6 +1304,8 @@ static void test_source_pins(void)
         const char *fill = strstr(src, "profile_executor_witness_zone_input(z, requested, requested");
         const char *tcfill = strstr(src, "profile_executor_witness_tc_zone_fill(&w->o_ctl, z");
         const char *eval = strstr(src, "profile_executor_witness_tc_eval(w->infp, n_z");
+        const char *oddp = strstr(src, "fc->odd_traj = tz->odd;");
+        TEST_CHECK(oddp && tcfill && oddp > tcfill && oddp < strstr(src, "witness_solve_in_t *sv"), "decision 69: every forecast input takes odd_traj from tz->odd, after the tc fill");
         TEST_CHECK(fill && tcfill && eval && fill < tcfill, "call order: zone input, THEN tc fill (eval precedes both in the handler)");
         TEST_CHECK(strstr(src, "witness_candidate_diff_trims_ok(&w->working, &w->cand, w->wseg, elapsed_min, w->tz") != NULL,
                    "the diff check takes the solve's own tz[] (step_c, ahead)");
