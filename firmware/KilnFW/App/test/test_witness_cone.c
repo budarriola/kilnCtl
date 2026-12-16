@@ -497,7 +497,7 @@ static void test_forecast(void)
         neg.trim_final_c = -12.0f;
         witness_fc_in_t nego = neg;
         nego.odd_traj = true;
-        TEST_CHECK(fc(c6, 5.0, &nego) <= fc(c6, 5.0, &neg) + 1e-9 && fc(c6, 5.0, &nego) > fc(c6, 5.0, &neg) * 0.8, "d69 LOW-1: a lowering trim does not grow in the ramp (only the slew in the hold is faster)");
+        TEST_CHECK(fc(c6, 5.0, &nego) < fc(c6, 5.0, &neg) - 1e-12 && fc(c6, 5.0, &nego) > fc(c6, 5.0, &neg) * 0.8, "d69 LOW-1: a lowering trim does not grow in the ramp (only the slew in the hold is faster)");
         TEST_CHECK(witness_tc_odd_slew_c_hr(60.0f) == 120.0f && witness_tc_odd_slew_c_hr(200.0f) == 240.0f && witness_tc_odd_slew_c_hr(300.0f) == 300.0f &&
                    witness_tc_odd_slew_c_hr(0.0f) == 0.0f, "d69 LOW-4: the odd slew is 2x, at most 240 C/h, never below the finish rate");
     }
