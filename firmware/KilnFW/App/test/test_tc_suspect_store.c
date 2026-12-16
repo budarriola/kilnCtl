@@ -346,6 +346,11 @@ static void test_tss_review_fixes(void)
     w = s_tss_writes;
     TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_NONE, "the flush does not stamp it with the new thermocouple");
     (void)w;
+    /* the live stamp moved between the note and the flush with no report in between: the flush still must not stamp the old mark */
+    tc_suspect_note_run_end(0x02, 0x00);
+    s_live[1] ^= 0x55u;
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_NONE, "the flush drops a mark whose stamp no longer matches the live one");
+    s_live[1] ^= 0x55u;
     tc_suspect_note_run_end(0x01, 0x00);
     TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "a mark noted under the new stamp applies");
     TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "and persists");

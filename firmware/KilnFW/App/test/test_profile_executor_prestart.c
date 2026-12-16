@@ -5069,6 +5069,20 @@ static void test_d70_suspect_latch_blocks_start_and_run_end_notes(void)
     TEST_CHECK(s_test_tc_note_calls == 1 && s_test_tc_noted_block == 0x04 && s_test_tc_noted_warn == 0x01,
                "the run end notes the blocking zones and the warn-only zones (once)");
     TEST_CHECK(s_test_tc_flush_calls >= 1, "the latch is persisted by the flush the firing-stats persist job runs on the flash worker");
+    // item 5: a warn / gross bit gained mid-firing is handed to the store and flushed on the flash worker by the look handler's wrapper
+    warm_start_test_setup(&p, 50.0f);
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "start for the mid-firing hand-off");
+    s_test_tc_note_calls = 0;
+    s_test_tc_flush_calls = 0;
+    profile_executor_witness_suspect_persist();
+    TEST_CHECK(s_test_tc_note_calls == 0 && s_test_tc_flush_calls == 0, "nothing new: no note, no flush");
+    s_exec.witness.gross_mask = 0x02;
+    s_exec.witness.warn_mask = 0x03;
+    s_exec.witness.suspect_dirty = true;
+    profile_executor_witness_suspect_persist();
+    TEST_CHECK(s_test_tc_note_calls == 1 && s_test_tc_noted_block == 0x02 && s_test_tc_noted_warn == 0x01 && s_test_tc_flush_calls == 1 && !s_exec.witness.suspect_dirty,
+               "a new bit is noted and flushed once, mid-firing");
+    profile_executor_halt();
     s_test_tc_block_mask = 0;
     g_stub_thermo_count = 0;
 }

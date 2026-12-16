@@ -1200,6 +1200,16 @@ static void test_d70_gross_latch_thresholds(void)
     tcx_later(&w, 10);
     tcx_eval(&w);
     TEST_CHECK(tcx_commit(&w) && w.r.gross_mask == 0u && w.r.warn_mask == 0x04u, "d70: 30 C raw with a learned part of 5 C is below the gross threshold: warning only");
+    // the frame is the MEDIAN of the learned zones: run-start L_z0 {10, 10, 15} leaves 5 C of the zone's offset unexplained by its peers, not 15
+    tcx_t mf;
+    tcx_init(&mf, 0.0, 0.0, 38.0);
+    for (int z = 0; z < 3; z++) mf.n_z[z] = 3;
+    (void)witness_rec_set_lz0(&mf.r, 0, 10.0);
+    (void)witness_rec_set_lz0(&mf.r, 1, 10.0);
+    (void)witness_rec_set_lz0(&mf.r, 2, 15.0);
+    TEST_CHECK(fabs(witness_rec_learned_part(&mf.r, 2, mf.n_z) - 5.0) < 1e-9, "d70: the learned part is L_z0 minus the median of the learned zones (5 C), not L_z0 itself");
+    tcx_eval(&mf);
+    TEST_CHECK(tcx_commit(&mf) && mf.r.gross_cnt[2] == 1u, "d70: 38 C minus the 5 C median-frame part counts (33 C)");
     // a learn_big step (L_z moving at look 1) does not hide the later gross look: only lz0 and the CURRENT n matter, never the l_z the look passes
     tcx_t lb;
     tcx_init(&lb, 0.0, 0.0, 30.0);
