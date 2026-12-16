@@ -10406,6 +10406,35 @@ static void test_e3o_review_cases(void)
                "the operator Stop by the cleared board lock after the dwell: the flagged Quick result, not a refusal");
     o_cleanup();
 
+    /* MED-2: the fit's four-cycle window lies after the last change of d: a growth of d restarts the settled-edge count, and the relay ends only
+     * once five rising edges (four whole cycles) follow that change; the first cycle after it still carries the old amplitude */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    {
+        az_ws_t *w = s_at.az_ws;
+        TEST_CHECK(w != NULL && w->rl_dmax > w->rl_d * 1.5f, "the relay is up with room to grow d");
+        if (w && w->rl_dmax > w->rl_d * 1.5f) {
+            w->rl_cyc_ok = 3u;
+            w->rl_end_wait = 0u;
+            w->rl_pmin = 0.0f;
+            w->rl_pmax = 0.2f * w->rl_h; /* a swing far under the target: d grows */
+            const float d0 = w->rl_d;
+            (void)az_rl_edge(w);
+            TEST_CHECK(w->rl_d > d0 && w->rl_cyc_ok == 0u && w->rl_en == 1u && w->rl_end_wait == 0u, "d grew: the settled-edge count restarts at that edge");
+            for (int i = 0; i < 4; i++) { /* amplitude settled from here on */
+                w->rl_pmin = 0.0f;
+                w->rl_pmax = 40.0f * w->rl_h;
+                (void)az_rl_edge(w);
+            }
+            TEST_CHECK(w->rl_cyc_ok == 4u && w->rl_end_wait == 0u, "four edges after the change: the first cycle after it is a transient, the relay is not done");
+            w->rl_pmin = 0.0f;
+            w->rl_pmax = 40.0f * w->rl_h;
+            (void)az_rl_edge(w);
+            TEST_CHECK(w->rl_cyc_ok == 5u && w->rl_end_wait == 2u && w->rl_en == 6u, "the fifth edge after the change: the relay ends one sample later, six edges stored");
+        }
+    }
+    o_cleanup();
+
     /* MED-1: the board lock cleared with NO operator request is a fault, not a Stop: the heartbeat watchdog (which requests a fault abort first), a fault halt */
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
