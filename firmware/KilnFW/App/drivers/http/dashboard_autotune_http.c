@@ -710,11 +710,23 @@ static __attribute__((noinline)) esp_err_t autotune_az_accept_respond(httpd_req_
         return httpd_resp_sendstr(req, ok);
     }
     if (r.refused_by_mode_gate) return system_mode_gate_http_send_refusal(req, r.mode_reason);
-    char msg[160];
+    char msg[224];
     const char *status = "400 Bad Request";
     snprintf(msg, sizeof(msg), "no completed all-zones result to accept");
     switch (r.status) {
     case AZ_ACC_NOT_ACCEPTABLE:
+        if (r.info.zone == 0xFFu && r.blocked_flags != 0u) { /* E3v: a flagged run: 409, nothing written, the flags named */
+            char names[96];
+            size_t n = 0;
+            names[0] = '\0';
+            for (size_t i = 0; i < sizeof(k_az_flag_names) / sizeof(k_az_flag_names[0]); i++) {
+                if ((r.blocked_flags & k_az_flag_names[i].mask) == 0u || n + 2u >= sizeof(names)) continue;
+                n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s", n ? ", " : "", k_az_flag_names[i].name);
+            }
+            snprintf(msg, sizeof(msg), "the run is flagged (%s): its result is not accepted; nothing was written", names);
+            status = "409 Conflict";
+            break;
+        }
         snprintf(msg, sizeof(msg), "zone %u has no acceptable result (refused or gains withheld); nothing was written", (unsigned)r.info.zone + 1u);
         break;
     case AZ_ACC_OUT_OF_BOUNDS:

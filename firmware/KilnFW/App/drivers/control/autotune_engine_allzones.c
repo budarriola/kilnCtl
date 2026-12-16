@@ -158,11 +158,12 @@ static AZ_NOINLINE bool az_check_t_test(float t_test_c, float kiln_max_c, uint8_
 
 /* Reads every tuned zone once: returns the coldest reading in *start_c; refuses a zone with no valid reading or one at
  * or above T_test - 100 C (Q19). */
+static float s_az_start_hot_c; /* the hottest tuned zone's start reading, set by az_check_readings, read by az_launch (the same start call) */
 static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *start_c, float *amb_c, char *err_msg, size_t err_cap)
 {
     ThermoChannelSnapshot snap;
     thermo_channels_read(s_at.thermo_bus, &snap);
-    float coldest = INFINITY;
+    float coldest = INFINITY, hottest = -INFINITY;
     float cj_sum = 0.0f;
     unsigned cj_n = 0;
     for (uint8_t z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
@@ -196,8 +197,10 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
             return false;
         }
         if (c < coldest) coldest = c;
+        if (c > hottest) hottest = c;
     }
     *start_c = coldest;
+    s_az_start_hot_c = hottest;
     *amb_c = cj_n ? cj_sum / (float)cj_n : AUTOTUNE_FALLBACK_AMBIENT_C;
     return true;
 }
@@ -430,6 +433,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     az_sched_t s;
     az_sched(&s, start_c, t_test_c, max_ramp);
     az_ws_init(w, nz, zi, amb_c, start_c, s.t_cp, t_test_c, s.rate, s.candle_rate, max_ramp);
+    w->start_hot_c = s_az_start_hot_c >= start_c ? s_az_start_hot_c : start_c; /* E3v */
     if (!az_ws_build(w, mask, err_msg, err_cap)) {
         free(w);
         return false;
@@ -616,6 +620,7 @@ static AZ_NOINLINE void az_enter_settle(az_ws_t *w, float t_c, bool fired)
 static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
 {
     w->settle_n++;
+    if (w->fire_pending) return true; /* a hold-now is still to be taken (refused, retried): never start the dwell at the old T_test meanwhile */
     if (az_ws_band_step(w, w->t_test_c)) {
         w->ph = AZ_P_DWELL;
         return true;
@@ -717,7 +722,7 @@ static AZ_NOINLINE bool az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     }
     w->hold_refused = 0u;
     az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
-    az_enter_settle(w, t_c, fired);
+    az_enter_settle(w, t_c, fired && !(w->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)); /* a budget hold is not the detector firing */
     return false;
 }
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */

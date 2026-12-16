@@ -752,12 +752,18 @@ typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY
 typedef struct { uint8_t zone; char what[8]; float value; bool residual_coupling; } az_accept_info_t;
 bool autotune_az_result_acceptable(const az_result_t *r);
 az_accept_status_t autotune_az_accept_commit(const az_accept_plan_t *p, uint8_t *zones_written, az_accept_info_t *info);
+/* E3v: the run flags that block an all-zones Accept (a flagged result is a partial or time-cut measurement). ONE list: the engine's Accept refuses on it
+ * and the zones page's AZ_FLAGGED mirrors it (test_autotune_all_zones_ui.js compares the two). A NOT_ACCEPTABLE answer names the flags in blocked_flags. */
+#define AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP | AUTOTUNE_AZ_FLAG_DWELL_NONE | AUTOTUNE_AZ_FLAG_CP_STOP | \
+    AUTOTUNE_AZ_FLAG_HOLD_REFUSED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_LIMIT | \
+    AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_TIME | AUTOTUNE_AZ_FLAG_T_TEST_BUDGET)
 typedef struct {
     az_accept_status_t status;
     uint8_t zones_written;
     bool refused_by_mode_gate;
     bool readback_warning; /* saved, but the save reported a failure and the file reads back as the new set */
     az_accept_info_t info;
+    uint32_t blocked_flags; /* E3v: with NOT_ACCEPTABLE and info.zone 0xFF: the AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS bits the run carries (the HTTP layer names them, 409) */
     char mode_reason[SYSTEM_MODE_GATE_REASON_MAX];
 } autotune_az_accept_result_t;
 /* Mode gate, then the engine must be DONE with scope ALL; afterwards the engine is IDLE (a second Accept finds nothing). */

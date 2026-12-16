@@ -3867,7 +3867,7 @@ var AZ_FLAG_TEXT = {
   relay_limit: 'a zone ran over the relay limit (relay limit), so the result is the dwell measurement only',
   relay_window: 'the heater windows are too long for a relay test (relay window), so the relay was not run or was ended early and the result is the dwell measurement only',
   relay_time: 'too little of the 16 hour limit was left for a relay (relay time), so the relay was not run and the result is the dwell measurement only',
-  t_test_budget: 'the climb was too slow to reach the test temperature inside the 16 hour limit (test temperature budget), so the dwell was measured at the lower temperature the slowest zone had reached'
+  t_test_budget: 'the test temperature was lowered to the slowest zone\'s reading because the climb was too slow for the 16 hour limit (test temperature budget); a dwell was measured there if time allowed, otherwise the run ended without one, and the result is not accepted'
 };
 var AZ_NOTE_TEXT = {
   cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',

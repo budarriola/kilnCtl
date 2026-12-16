@@ -219,18 +219,38 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s)
     return elapsed_s + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
 }
 
+/* 10 min least-squares slope of zone k's reading, C per second (oldest at cw_pos), as az_ws_pinned_out_of_band reads it. NaN when it cannot be told. */
+static double azg_slope_c_per_s(const az_ws_t *w, uint8_t k)
+{
+    double sx = 0.0, sxy = 0.0, sy = 0.0;
+    for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) {
+        const double y = (double)w->cw_t[k][(w->cw_pos + j) % AZ_WIN_N];
+        sx += (double)j, sxy += (double)j * y, sy += y;
+    }
+    const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
+    return (n * sxy - sx * sy) / den / (double)AAZ_GB_SAMPLE_S;
+}
+
 bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c)
 {
+    const uint32_t dwell_s = AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S;
     const bool nocp_ramp = w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE;
     if (w->fire_pending) return false;
-    if (w->ph == AZ_P_SETTLE) { /* the climb arrived at the nominal T_test but a zone has not got into band (asymptotic approach): lower it once, to what the lagging zone reads */
-        if ((w->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) || !(lo_c < w->t_test_c - AZ_BAND_C)) return false;
+    if (elapsed_s + AZ_BUDGET_LATE_S + dwell_s >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) return false; /* too late for a 90 min dwell: the reach stop at cap - 90 min keeps its place */
+    if (elapsed_s + AZ_BUDGET_SETTLE_S + dwell_s < (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) return false; /* not yet: cap - (30 min settle + 90 min dwell) */
+    if (w->ph == AZ_P_SETTLE) { /* the climb arrived at T_test but a zone has not got into band: lower once, only when the lagging zone's own trend will not make the band in time */
+        if ((w->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) || w->settle_n < AZ_PIN_SAMPLES || !(lo_c < w->t_test_c - AZ_BAND_C)) return false;
+        uint8_t kl = 0;
+        for (uint8_t k = 1; k < w->nz; k++) if (w->last_good_c[k] < w->last_good_c[kl]) kl = k;
+        const double slope = azg_slope_c_per_s(w, kl);
+        if (!isfinite(slope)) return false;
+        const double left_s = (double)AUTOTUNE_AZ_RUN_CAP_S - (double)dwell_s - (double)elapsed_s;
+        if ((double)lo_c + (slope > 0.0 ? slope : 0.0) * left_s >= (double)(w->t_test_c - AZ_BAND_C)) return false; /* it is getting there */
     } else if (w->ph != AZ_P_CLIMB && !nocp_ramp) {
         return false;
     }
-    if (elapsed_s + AZ_BUDGET_SETTLE_S + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S < (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) return false;
     if (!isfinite(lo_c) || lo_c > w->t_test_c || lo_c > w->kiln_max_c) return false;
-    if (!(lo_c > w->start_c + AUTOTUNE_AZ_T_TEST_MARGIN_C)) return false; /* every zone must have started below T_test - 100 C (Q19) */
-    if (w->seg_cp != AZ_SEG_NONE && !(lo_c > w->t_cp_c)) return false;
+    if (!(lo_c > w->start_hot_c + AUTOTUNE_AZ_T_TEST_MARGIN_C)) return false; /* Q19 as at the start: every zone more than 100 C above its own start, so the hottest start decides */
+    if (w->seg_cp != AZ_SEG_NONE && !(lo_c >= w->t_cp_c + 0.5f * (w->t_test_c - w->t_cp_c))) return false; /* at least half way from the checkpoint to T_test */
     return true;
 }

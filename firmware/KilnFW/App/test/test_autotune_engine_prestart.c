@@ -9857,40 +9857,90 @@ static void test_e3m_guards(void)
     w->ph = AZ_P_DWELL;
     TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u), "dwell: an entered dwell is never cut by the budget (the cap rule keeps its own end)");
     free(w);
-    /* E3v: the budget hold trigger at cap - (30 min settle + 90 min dwell) = 50400 s, exact boundary and every validity rule of the lowered T_test */
+    /* E3v: the budget hold: window [cap - 2 h, cap - 100 min) (30 min settle + 90 min dwell before the cap, never with less than 10 min + 90 min left) and every validity rule of the lowered T_test */
+    const uint32_t cap_s = 16u * 3600u, t0 = cap_s - 7200u;
     w = m_ws_new(AZ_P_CLIMB);
     w->kiln_max_c = 1200.0f;
     w->seg_cp = 1;
-    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7201u, 1060.0f), "E3v: the budget hold fires at cap - 2 h exactly, not a second earlier");
-    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1105.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, 1105.1f), "E3v: the lowered T_test is never above the nominal T_test");
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, NAN) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, INFINITY), "E3v: a NaN or infinite reading never holds (keeps the reach stop)");
+    TEST_CHECK(az_guard_budget_hold(w, t0, 1060.0f) && !az_guard_budget_hold(w, t0 - 1u, 1060.0f), "E3v: the budget hold fires at cap - 2 h exactly, not a second earlier");
+    TEST_CHECK(az_guard_budget_hold(w, cap_s - 6000u - 1u, 1060.0f) && !az_guard_budget_hold(w, cap_s - 6000u, 1060.0f), "E3v: not with under 10 min + 90 min left (too late for a dwell: the reach stop keeps its place)");
+    TEST_CHECK(az_guard_budget_hold(w, t0, 1105.0f) && !az_guard_budget_hold(w, t0, 1105.1f), "E3v: the lowered T_test is never above the nominal T_test");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, NAN) && !az_guard_budget_hold(w, t0, INFINITY), "E3v: a NaN or infinite reading never holds (keeps the reach stop)");
     w->kiln_max_c = 1050.0f;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: not above the kiln maximum");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1060.0f), "E3v: not above the kiln maximum");
     w->kiln_max_c = 1200.0f;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 835.0f) && az_guard_budget_hold(w, 16u * 3600u - 7200u, 835.1f), "E3v: the lowered T_test is above the checkpoint temperature");
-    w->start_c = 800.0f;
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 969.9f) && az_guard_budget_hold(w, t0, 970.0f), "E3v: at least half way from the checkpoint (835) to T_test (1105): 970 C");
     w->t_cp_c = 100.0f;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 900.0f) && az_guard_budget_hold(w, 16u * 3600u - 7200u, 900.1f), "E3v: every zone started at least 100 C below the lowered T_test (Q19)");
-    w->start_c = 25.0f;
+    w->start_hot_c = 800.0f; /* the hottest start decides (Q19: every zone more than 100 C above its own start) */
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 900.0f) && az_guard_budget_hold(w, t0, 900.1f), "E3v: more than 100 C above the hottest zone's start reading (Q19)");
+    w->start_hot_c = 25.0f;
     w->t_cp_c = 835.0f;
     w->fire_pending = true;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: a hold already pending is not set again");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1060.0f), "E3v: a hold already pending is not set again");
     w->fire_pending = false;
     w->ph = AZ_P_HOLD;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u, 1060.0f), "E3v: only the climb, the no-checkpoint ramp or a late settle is cut");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1060.0f), "E3v: only the climb, the no-checkpoint ramp or a stalled settle is cut");
     w->ph = AZ_P_RAMP;
     w->seg_cp = AZ_SEG_NONE;
-    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: the single no-checkpoint ramp is the climb");
+    TEST_CHECK(az_guard_budget_hold(w, t0, 1060.0f), "E3v: the single no-checkpoint ramp is the climb");
     w->seg_cp = 1;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: a ramp toward the checkpoint is not cut");
-    w->ph = AZ_P_SETTLE;
-    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1100.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, 1103.6f), "E3v: a settle with a zone more than the band below T_test is lowered; one within the band is not");
-    w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1100.0f), "E3v: lowered once only");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1060.0f), "E3v: a ramp toward the checkpoint is not cut");
     w->ph = AZ_P_DWELL;
-    w->flags = 0u;
-    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u, 1060.0f), "E3v: an entered dwell is never cut");
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1060.0f), "E3v: an entered dwell is never cut");
     free(w);
+    /* E3v: the settle trigger: 10 min of settle, the lagging zone out of band, and its own 10 min trend does not make the band before cap - 90 min */
+    w = m_ws_new(AZ_P_SETTLE);
+    w->kiln_max_c = 1200.0f;
+    w->seg_cp = 1;
+    w->settle_n = AZ_PIN_SAMPLES;
+    m_fill(w, 1100.0f, 0.0f, 0.5f, 0.5f, -1, 0.5f); /* flat at 1100 C, under the 1103.5 band edge */
+    for (int z = 0; z < 3; z++) w->last_good_c[z] = 1100.0f;
+    TEST_CHECK(az_guard_budget_hold(w, t0, 1100.0f) && !az_guard_budget_hold(w, t0 - 1u, 1100.0f), "E3v: a stalled settle (flat, 5 C under) fires from cap - 2 h, not before");
+    w->settle_n = AZ_PIN_SAMPLES - 1u;
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1100.0f), "E3v: not before 10 min of settle");
+    w->settle_n = AZ_PIN_SAMPLES;
+    m_fill(w, 1090.0f, 1.0f, 0.5f, 0.5f, -1, 0.5f); /* rising 1 C/min over the window: 1090 -> 1100 */
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1100.0f), "E3v: a normal approach (rising, will make the band in time) does not fire");
+    m_fill(w, 1100.0f, 0.0f, 0.5f, 0.5f, -1, 0.5f);
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1104.0f), "E3v: a zone inside the band does not fire");
+    w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
+    TEST_CHECK(!az_guard_budget_hold(w, t0, 1100.0f), "E3v: lowered once only");
+    w->flags = 0u;
+    TEST_CHECK(!az_guard_budget_hold(w, cap_s - 6000u, 1100.0f), "E3v: a stalled settle with under 10 min + 90 min left is not lowered either");
+    /* LOW-7: while a hold-now is pending (refused, retried) the settle never goes on to the dwell, even with every zone in band */
+    w->fire_pending = true;
+    w->t_test_c = 1105.0f;
+    w->band_run = 0u;
+    for (int z = 0; z < 3; z++) { w->s_t[z] = 1105.0f; w->s_c[z] = 0.5f; w->s_d[z] = 0.5f; }
+    for (int q = 0; q < 200; q++) {
+        az_ws_win_push(w);
+        TEST_CHECK(az_settle_sample(w) && w->ph == AZ_P_SETTLE, "E3v: no dwell while a hold-now is pending");
+        if (w->ph != AZ_P_SETTLE) break;
+    }
+    w->fire_pending = false;
+    int got = 0;
+    for (int q = 0; q < 200 && !got; q++) {
+        az_ws_win_push(w);
+        (void)az_settle_sample(w);
+        got = w->ph == AZ_P_DWELL;
+    }
+    TEST_CHECK(got, "E3v: the same in-band settle starts the dwell once nothing is pending");
+    free(w);
+    /* E3v: a budget hold is not the detector firing: HR_FIRED stays clear, the nominal-style CLIMB_DONE note is set; the detector's own fire still sets HR_FIRED */
+    for (int bud = 0; bud < 2; bud++) {
+        w = m_ws_new(AZ_P_CLIMB);
+        profile_exec_at_snapshot_t sn0;
+        memset(&sn0, 0, sizeof(sn0));
+        s_stub_at_hold_now_refuse = 0;
+        w->fire_pending = true;
+        w->t_fire_c = 1060.0f;
+        if (bud) w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
+        (void)az_climb_end_check(w, &sn0);
+        TEST_CHECK(w->ph == AZ_P_SETTLE && !w->fire_pending && w->t_test_c == 1060.0f && ((w->flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0u) == (bud == 0) &&
+                       ((w->flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0u) == (bud != 0),
+                   bud ? "E3v: a budget hold enters the settle without HR_FIRED" : "E3v: the detector's fire enters the settle with HR_FIRED");
+        free(w);
+    }
     /* E3v: the dwell convergence lag scales with the fitted tau: max(10 min, 0.1 tau), at most half the dwell */
     TEST_CHECK(az_dwell_conv_lag(1000.0, 540) == 60 && az_dwell_conv_lag(6000.0, 540) == 60 && az_dwell_conv_lag(6000.0 + 1.0, 540) == 61, "E3v: a tau of 1000-6000 s keeps the 10 min lag, the scale starts just above");
     TEST_CHECK(az_dwell_conv_lag(21600.0, 540) == 216 && az_dwell_conv_lag(10800.0, 540) == 108, "E3v: 0.1 tau of 6 h is 216 samples, of 3 h 108");
@@ -11236,6 +11286,27 @@ static void test_e5_accept_wrapper(void)
     TEST_CHECK(s_e5_plan.tuned_mask == 0x05u && s_e5_plan.t_test_c == 1000.0f && s_e5_plan.t_amb_c == 20.0f && s_e5_plan.t_cp_c == 600.0f &&
                    s_e5_plan.res[0].kp == 0.02f && s_e5_plan.res[2].kind == AUTOTUNE_AZ_RES_QUICK, "the commit gets the tuned set, the run temperatures and the per-zone results");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_IDLE, "the engine is IDLE after the write");
+    { /* E3v: every blocking run flag refuses the Accept server-side (NOT_ACCEPTABLE, flags named, nothing committed, the result kept); a benign flag does not */
+        static const struct { uint32_t f; const char *n; } blk[] = {
+            {AUTOTUNE_AZ_FLAG_REACH_STOP, "reach_stop"}, {AUTOTUNE_AZ_FLAG_TEST_STOP, "test_stop"}, {AUTOTUNE_AZ_FLAG_DWELL_NONE, "dwell_none"},
+            {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"}, {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, "hold_refused"}, {AUTOTUNE_AZ_FLAG_RELAY_SKIPPED, "relay_skipped"},
+            {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, "relay_blocked"}, {AUTOTUNE_AZ_FLAG_RELAY_SHORT, "relay_short"}, {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
+            {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"}, {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"}, {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"}};
+        uint32_t all = 0u;
+        for (size_t i = 0; i < sizeof(blk) / sizeof(blk[0]); i++) {
+            char m[120];
+            all |= blk[i].f;
+            e5_make_done();
+            s_at.az_flags = blk[i].f | AUTOTUNE_AZ_FLAG_DWELL_DONE;
+            snprintf(m, sizeof(m), "E3v: run flag %s refuses the Accept (NOT_ACCEPTABLE, named, nothing committed, result kept)", blk[i].n);
+            TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_ACCEPTABLE && r.info.zone == 0xFFu && r.blocked_flags == blk[i].f && s_e5_commit_calls == 0 &&
+                           s_at.state == AUTOTUNE_ENGINE_DONE && !r.refused_by_mode_gate, m);
+        }
+        TEST_CHECK(all == AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS, "E3v: the blocking list is exactly these twelve flags");
+        e5_make_done();
+        s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_CLIMB_DONE | AUTOTUNE_AZ_FLAG_HR_FIRED | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_DONE;
+        TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1, "E3v: the neutral note flags do not block the Accept");
+    }
     TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_NOT_READY && s_e5_commit_calls == 1, "a second Accept finds nothing and writes nothing");
     e5_make_done();
     s_stub_profile_running = true;

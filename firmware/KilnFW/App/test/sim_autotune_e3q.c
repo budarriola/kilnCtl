@@ -423,6 +423,8 @@ static const e3q_preset_t k_set_full[] = {
 #define E3Q_MAX_SEEDS 20
 typedef struct {
     int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget;
+    int bud_fired, bud_trip_m, bud_trip_o, bud_bu_trips; /* E3v: closed-loop and bring-up numbers of the T_TEST_BUDGET runs: report only, kept out of the gated sums */
+    double bud_over_m, bud_over_o, bud_under_m, bud_under_o; /* worst */
     int n_fire;
     int trip_m[E3Q_REASONS], trip_o[E3Q_REASONS];     /* seeds whose closed-loop firing tripped the guard first: M1 (the engine's gains) and ORACLE */
     int bu_trip[E3Q_REASONS], bu_runs;               /* bring-up: seeds whose bring-up tripped the guard first */
@@ -475,11 +477,9 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z", "over_excess", 0.6291},
     {"size_3h_3z_b20", "cap_runs", 1.0000},
     {"size_3h_3z_b20", "over_excess", 1.0668},
-    {"size_3h_3z_pwr0p7", "over_excess", 1.5161},
+    {"size_3h_3z_pwr0p7", "over_excess", 1.4888},
     {"size_6h_3z", "K_i", 0.0987},
-    {"size_6h_3z", "over_excess", 2.3088},
-    {"hold_0p86", "over_excess", 1.7497},
-    {"ALL", "pooled_guard_g1", 11.0000},
+    {"size_6h_3z", "over_excess", 1.0290},
     {"ALL", "pooled_guard_g4", 9.0000},
     {"ALL", "bringup_g3", 25.0000},
     {NULL, NULL, 0.0}};
@@ -662,8 +662,13 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         }
         e3q_engine_run_checks(ps->name, (unsigned)sd, &o, P);
         /* bring-up guard trips (counted, not an abort: the fake executor does not run the guards) */
-        P->bu_runs++;
-        if (s_bu_ctx.trips > 0 && s_bu_ctx.first_reason >= 0 && s_bu_ctx.first_reason < E3Q_REASONS) P->bu_trip[s_bu_ctx.first_reason]++;
+        const bool bud = (o.flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u;
+        if (bud) {
+            if (s_bu_ctx.trips > 0) P->bud_bu_trips++;
+        } else {
+            P->bu_runs++;
+            if (s_bu_ctx.trips > 0 && s_bu_ctx.first_reason >= 0 && s_bu_ctx.first_reason < E3Q_REASONS) P->bu_trip[s_bu_ctx.first_reason]++;
+        }
         if (!fire || o.state != AUTOTUNE_ENGINE_DONE || !(o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !isfinite(o.t_test_c)) continue;
         bool res_ok = true;
         for (int z = 0; z < s_nz; z++) res_ok = res_ok && isfinite(o.res[z].kp) && isfinite(o.res[z].ti_s) && o.res[z].ti_s > 0.0f;
@@ -677,6 +682,17 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         const bool okm = e3q_fire(&plant, zm, (double)o.t_test_c, (unsigned)sd, &fm);
         const bool oko = e3q_fire(&plant, zo, (double)o.t_test_c, (unsigned)sd, &fo);
         if (!okm || !oko) continue;
+        if (bud) { /* E3v: a lowered-T_test result is judged by its own report line, not pooled with the gated runs */
+            P->bud_fired++;
+            if (fm.over > P->bud_over_m) P->bud_over_m = fm.over;
+            if (fo.over > P->bud_over_o) P->bud_over_o = fo.over;
+            if (fm.under > P->bud_under_m) P->bud_under_m = fm.under;
+            if (fo.under > P->bud_under_o) P->bud_under_o = fo.under;
+            if (fm.trips > 0) P->bud_trip_m++;
+            if (fo.trips > 0) P->bud_trip_o++;
+            if (table) printf("  E3Q fire BUDGET %s seed %d T_test %.0f: M1 over %.2f under %.2f trips %d | ORACLE over %.2f under %.2f trips %d\n", ps->name, sd, (double)o.t_test_c, fm.over, fm.under, fm.trips, fo.over, fo.under, fo.trips);
+            continue;
+        }
         const int i = P->nf++;
         P->n_fire++;
         P->over_m[i] = fm.over, P->over_o[i] = fo.over, P->under_m[i] = fm.under, P->under_o[i] = fo.under;
@@ -696,7 +712,10 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     char m[300];
     printf("  E3Q preset %-22s %d runs: %d done (%d dwell, %d checkpoint stop, %d reach stop), %d aborted, %d at the 16 h cap, %d flagged not soaked, %d without sim truth, %d fired\n", ps->name, P->n_run, P->n_done, P->n_dwell, P->n_cp_stop,
            P->n_reach_stop, P->n_abort, P->n_cap, P->n_unsoaked, P->n_notruth, P->n_fire);
-    if (P->n_budget) printf("  E3Q preset %-22s E3v: %d flagged budget dwells (lowered T_test)\n", ps->name, P->n_budget);
+    if (P->n_budget) {
+        printf("  E3Q preset %-22s E3v: %d flagged budget dwells (lowered T_test), report only: closed loop %d fired, M1 over %.2f under %.2f | ORACLE over %.2f under %.2f (worst), trips M1 %d ORACLE %d, bring-up trips %d\n", ps->name, P->n_budget,
+               P->bud_fired, P->bud_over_m, P->bud_under_m, P->bud_over_o, P->bud_under_o, P->bud_trip_m, P->bud_trip_o, P->bud_bu_trips);
+    }
     if (P->n_unsoaked_ref || P->n_relay_time) printf("  E3Q preset %-22s E3s: %d unsoaked dwells refused (no gains), %d relays skipped for time\n", ps->name, P->n_unsoaked_ref, P->n_relay_time);
     if (P->n_dwell - P->n_notruth - P->n_unsoaked > 0)
         printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,

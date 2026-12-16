@@ -28,6 +28,7 @@ void az_ws_init(az_ws_t *w, uint8_t nz, const uint8_t *zi, float t_amb_c, float 
     w->seg_cand = w->seg_cp = w->seg_final = AZ_SEG_NONE;
     w->t_amb_c = t_amb_c;
     w->start_c = start_c;
+    w->start_hot_c = start_c;
     w->t_cp_c = t_cp_c;
     w->t_test_c = t_test_c;
     w->rate0_c_per_hr = w->rate_c_per_hr = rate_c_per_hr;

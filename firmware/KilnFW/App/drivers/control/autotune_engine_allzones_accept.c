@@ -17,7 +17,7 @@ static bool az_acc_gate(autotune_az_accept_result_t *out)
     return false;
 }
 
-static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held)
+static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held, uint32_t *flags)
 {
     if (s_at.lock == NULL) return false;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
@@ -30,6 +30,7 @@ static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held)
         s_at.external_write_reserved = true;
         s_at.external_write_reserved_zone = first;
         *held = first;
+        *flags = s_at.az_flags;
         p->tuned_mask = s_at.az_tuned_mask;
         p->t_test_c = s_at.az_t_test_c;
         p->t_amb_c = s_at.az_t_amb_c;
@@ -52,9 +53,14 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
     }
     bool done = false;
     uint8_t held = 0xFFu;
-    if (az_acc_snapshot(plan, &held)) {
+    uint32_t run_flags = 0u;
+    if (az_acc_snapshot(plan, &held, &run_flags)) {
         /* the gate is read after the snapshot, so a profile that starts in between is seen before the first write */
         if (!az_acc_gate(out)) {
+        } else if ((run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) != 0u) { /* E3v: the server enforces what the page shows: a flagged run is not written */
+            out->status = AZ_ACC_NOT_ACCEPTABLE;
+            out->info.zone = 0xFFu;
+            out->blocked_flags = run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;
         } else if (adaptive_tune_any_write_in_flight()) {
             out->refused_by_mode_gate = true;
             snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "an adaptive-tune gain write is in progress -- retry in a moment");

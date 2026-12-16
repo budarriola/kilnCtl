@@ -49,6 +49,16 @@ const C = fs.readFileSync(resolveDriverFile(dir, 'dashboard_autotune_http.c'), '
 const cm = C.match(/k_az_flag_names\[\] = \{([\s\S]*?)\n\};/);
 const serverNames = cm ? Array.from(cm[1].matchAll(/"([a-z_]+)"/g)).map(function (x) { return x[1]; }) : [];
 assert(serverNames.length >= 15 && serverNames.indexOf('reach_stop') >= 0 && serverNames.indexOf('guard') < 0, 'read server flag names from C (reach_stop, no guard)');
+{ // E3v: the page's blocking list equals the engine's AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (the server refuses Accept on exactly these)
+  const H = fs.readFileSync(resolveDriverFile(dir, 'autotune_engine.h'), 'utf8');
+  const hm = H.match(/#define AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS\s*\(([\s\S]*?)\)\r?\n/);
+  const macros = hm ? Array.from(hm[1].matchAll(/AUTOTUNE_AZ_FLAG_([A-Z_]+)/g)).map(function (x) { return x[1]; }) : [];
+  const byMacro = {};
+  Array.from(cm[1].matchAll(/\{AUTOTUNE_AZ_FLAG_([A-Z_]+),\s*"([a-z_]+)"\}/g)).forEach(function (x) { byMacro[x[1]] = x[2]; });
+  const cNames = macros.map(function (mm) { return byMacro[mm]; });
+  assert(macros.length >= 12 && cNames.every(function (n) { return typeof n === 'string'; }), 'E3v: read the C blocking list and map every macro to a flag name');
+  assert(cNames.slice().sort().join() === az.FLAGGED.slice().sort().join(), 'E3v: AZ_FLAGGED (page) equals AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS (server): ' + cNames.slice().sort().join());
+}
 assert(az.FLAGGED.every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every AZ_FLAGGED name exists in k_az_flag_names');
 assert(Object.keys(az.NOTE).every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every note name exists in k_az_flag_names');
 assert(serverNames.every(function (n) { return az.FLAGGED.indexOf(n) >= 0 || n in az.NOTE; }), 'every server flag name is classified (flagged or note)');

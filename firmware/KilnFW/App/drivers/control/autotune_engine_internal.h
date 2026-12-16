@@ -1188,7 +1188,7 @@ typedef struct az_ws {
     uint8_t  nz;                           /* tuned zones, slot k <-> zone zi[k] */
     uint8_t  zi[AAZ_MAX_ZONES];
     uint8_t  seg_cand, seg_cp, seg_final;  /* segment index of the candle, the T_cp ramp and the T_test ramp (AZ_SEG_NONE: absent) */
-    float    t_amb_c, t_cp_c, t_test_c, start_c;
+    float    t_amb_c, t_cp_c, t_test_c, start_c, start_hot_c; /* start_hot_c: the hottest tuned zone's start reading (Q19 is judged against it) */
     float    rate0_c_per_hr, rate_c_per_hr, rate_scale; /* commanded ramp rate, the rate now set, the Q4 backoff scale (1 = none) */
     float    candle_rate_c_per_hr, max_ramp_c_per_hr;
     TickType_t start_tick;
@@ -1383,6 +1383,7 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
  * reading) is taken when it passes the T_test rules: finite, not above the nominal T_test or the kiln maximum, at least AUTOTUNE_AZ_T_TEST_MARGIN_C above the
  * coldest start reading, above the checkpoint temperature. False keeps today's REACH_STOP at cap - 90 min. */
 bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c);
+#define AZ_BUDGET_LATE_S 600u /* E3v: no budget hold when under this plus the 90 min dwell is left */
 #define AZ_BUDGET_SETTLE_S 1800u /* E3v: the settle allowance of the budget hold trigger */
 /* autotune_engine_allzones_relay.c (E3o). az_relay_begin: after the dwell result, decide go / skip; true = the relay phase begins (ph RELAY, the
  * executor stop is retried by az_relay_tick), false = no relay (flag RELAY_SKIPPED when the hook is on): the caller finishes the run. az_relay_tick:
