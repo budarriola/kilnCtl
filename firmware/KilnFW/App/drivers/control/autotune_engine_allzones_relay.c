@@ -972,6 +972,11 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
 /* The relay result: TL gains per zone from the matched common ultimate point, L per zone from its own phase point. */
 static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
 {
+    double wmin = 1e30, wmax = 0.0;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        if (w->dw_w[k] < wmin) wmin = w->dw_w[k];
+        if (w->dw_w[k] > wmax) wmax = w->dw_w[k];
+    }
     for (uint8_t k = 0; k < w->nz; k++) {
         az_result_t *r = &w->rs[k];
         r->kind = AUTOTUNE_AZ_RES_FULL;
@@ -1000,17 +1005,30 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
          * below it (3-zone presets: Ku +36 %, Tu -18 %). Two other sets are computed and the LEAST aggressive of the three is kept (the lowest kp, the longest
          * Ti): SIMC on the same matched FOPDT (K, tau, L; L floored at 30 s; the common-mode loop scaled by w_i like TL), and the relay point itself, the
          * classic describing-function set of the loop that was measured (Ku = 1 / |G_c| with the boxcar correction, Tu = the relay period). */
+        double kp_cmin = kp_g, kp_cmax = kp_g;
         if (w->rs_fc.ok && w->rs_fc.k > 0.0 && w->rs_fc.tau_s > 0.0) {
             const double le = w->rs_fc.l_s < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : w->rs_fc.l_s;
             const double kp_s = w->dw_w[k] * w->rs_fc.tau_s / (2.0 * w->rs_fc.k * le);
+            if (isfinite(kp_s) && kp_s > 0.0) {
+                if (kp_s < kp_cmin) kp_cmin = kp_s;
+                if (kp_s > kp_cmax) kp_cmax = kp_s;
+            }
             if (isfinite(kp_s) && kp_s > 0.0 && kp_s < kp_g) kp_g = kp_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
             /* (its Ti, min(tau, 8 L), is never the longest: a FOPDT's ultimate period is at least 4 L, so the relay point's 2.2 Tu is always longer) */
         }
         if (w->rs_rf.gain_c > 0.0 && w->rs_rf.tu_s > 0.0) {
             const double kp_d = w->dw_w[k] / w->rs_rf.gain_c / 2.2, ti_d = 2.2 * w->rs_rf.tu_s;
+            if (isfinite(kp_d) && kp_d > 0.0) {
+                if (kp_d < kp_cmin) kp_cmin = kp_d;
+                if (kp_d > kp_cmax) kp_cmax = kp_d;
+            }
             if (isfinite(kp_d) && kp_d > 0.0 && kp_d < kp_g) kp_g = kp_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
             if (isfinite(ti_d) && ti_d > ti_g) ti_g = ti_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
         }
+        /* LOW_CONFIDENCE: accepted (the gains are already the least aggressive of the candidates), but the candidate sets disagree by more than 2x, or the
+         * zones' heater weights differ by more than 1.3x (the relay on the MEAN of unequal zones measures a mode away from each zone's own). */
+        if (kp_cmin > 0.0 && kp_cmax > 2.0 * kp_cmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
+        if (wmax > 1.3 * wmin) r->flags |= AUTOTUNE_AZ_RF_LOW_CONF;
         r->kp = (float)kp_g;
         r->ti_s = (float)ti_g;
         az_res_bound(w, k);

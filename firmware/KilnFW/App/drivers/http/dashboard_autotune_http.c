@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "esp_heap_caps.h" /* heap_caps_malloc() -- autotune_matrix_get_handler()/autotune_status_get_handler() below */
@@ -58,7 +59,7 @@ static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] =
     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
     {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"},
-    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_NO_L, "no_l"},    {AUTOTUNE_AZ_RF_LOW_CONF, "low_confidence"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
 };
 static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
@@ -92,6 +93,14 @@ static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const fl
     return o;
 }
 
+static const struct { const char *key; size_t off; const char *fmt; } k_az_res_fields[] = {
+    {"k", offsetof(az_result_t, k), "%.3f"},           {"kprime", offsetof(az_result_t, kprime), "%.6f"}, {"tau_s", offsetof(az_result_t, tau_s), "%.0f"},
+    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
+    {"w", offsetof(az_result_t, w), "%.4f"},           {"ku", offsetof(az_result_t, ku), "%.6g"},         {"tu_s", offsetof(az_result_t, tu_s), "%.1f"},
+    {"kp", offsetof(az_result_t, kp), "%.6g"},         {"ti_s", offsetof(az_result_t, ti_s), "%.1f"},     {"pid_range_c", offsetof(az_result_t, pid_range_c), "%.1f"},
+    {"ff_k", offsetof(az_result_t, ff_k), "%.3f"},     {"ff_tau_s", offsetof(az_result_t, ff_tau_s), "%.0f"}, {"ff_l_s", offsetof(az_result_t, ff_l_s), "%.1f"},
+};
+
 /* Appends `,"az_result":[{...},...]` for the tuned zones (zone-indexed, K and k' stay C per duty and C/s per duty: deltas, the UI converts). Returns the new
  * offset, or cap when it does not fit. noinline: the 100 B result copy lives in this frame only. */
 static __attribute__((noinline)) size_t az_result_append(char *json, size_t cap, size_t o, uint8_t tuned_mask)
@@ -116,19 +125,15 @@ static __attribute__((noinline)) size_t az_result_append(char *json, size_t cap,
             o += (size_t)w;
             f1 = false;
         }
-        const struct { const char *key; float v; const char *fmt; } f[] = {
-            {"k", r.k, "%.3f"},         {"kprime", r.kprime, "%.6f"},   {"tau_s", r.tau_s, "%.0f"},     {"l_s", r.l_s, "%.1f"},
-            {"alpha", r.alpha, "%.6g"}, {"beta", r.beta, "%.6g"},       {"w", r.w, "%.4f"},             {"ku", r.ku, "%.6g"},
-            {"tu_s", r.tu_s, "%.1f"},   {"kp", r.kp, "%.6g"},           {"ti_s", r.ti_s, "%.1f"},       {"pid_range_c", r.pid_range_c, "%.1f"},
-            {"ff_k", r.ff_k, "%.3f"},   {"ff_tau_s", r.ff_tau_s, "%.0f"}, {"ff_l_s", r.ff_l_s, "%.1f"},
-        };
         if (o + 2 >= cap) return cap;
         json[o++] = ']';
-        for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
-            w = snprintf(json + o, cap - o, ",\"%s\":", f[i].key);
+        for (size_t i = 0; i < sizeof(k_az_res_fields) / sizeof(k_az_res_fields[0]); i++) { /* keys, formats and offsets are static: only r lives in this frame */
+            w = snprintf(json + o, cap - o, ",\"%s\":", k_az_res_fields[i].key);
             if (w < 0 || (size_t)w >= cap - o || o + (size_t)w + 24 >= cap) return cap;
             o += (size_t)w;
-            o += (size_t)az_num(json + o, cap - o, f[i].v, AZ_KIND_NONE, f[i].fmt);
+            float v;
+            memcpy(&v, (const char *)&r + k_az_res_fields[i].off, sizeof v);
+            o += (size_t)az_num(json + o, cap - o, v, AZ_KIND_NONE, k_az_res_fields[i].fmt);
         }
         if (o + 2 >= cap) return cap;
         json[o++] = '}';

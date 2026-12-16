@@ -77,5 +77,8 @@ assert(/Recommended: <a href="\/settings\/zones#azAutotuneCard">/.test(W), 'wiza
   const qc = az.parse(Object.assign({}, st2, { temp_unit: 'C' }));
   assert(/>100<\/td>/.test(az.html(qc, esc)) && />0\.009<\/td>/.test(az.html(qc, esc)), 'C: values unchanged');
   assert(az.html(az.parse(st), esc).indexOf('Gains') < 0, 'no result block without az_result');
+  assert(hf.indexOf('low confidence') < 0, 'no low-confidence note without the flag');
+  const lowc = az.html(az.parse(Object.assign({}, st2, { az_result: [Object.assign({}, st2.az_result[0], { flag_names: ['low_confidence'] }), st2.az_result[1]] })), esc);
+  assert(/low confidence for zone 1 /.test(lowc), 'a low_confidence zone gets the note naming the zone');
 }
 process.exit(failed ? 1 : 0);

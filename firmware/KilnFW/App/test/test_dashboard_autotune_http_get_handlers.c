@@ -312,6 +312,33 @@ static void test_az_status(void)
     f_status.state = AUTOTUNE_ENGINE_IDLE;
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "az_phase") == NULL && strstr(s_reply, "\"scope\"") == NULL, "single-zone document is unchanged");
+    {   /* LOW-5: the worst case in the 5120 B buffer: three zones, every flag set (status and result), the widest numbers, the longest strings */
+        reset();
+        f_az_mask = 0x07u;
+        f_status.state = AUTOTUNE_ENGINE_DONE;
+        f_status.method = AUTOTUNE_METHOD_ALLZONES;
+        f_status.scope = AUTOTUNE_SCOPE_ALL;
+        f_status.az_phase = AUTOTUNE_AZ_DWELL;
+        f_status.az_flags = 0xFFFFFFFFu;
+        f_status.trace_period_s = 40;
+        f_status.est_remaining_s = -99999.0f;
+        f_status.az_t_test_c = -999.9f;
+        for (int z = 0; z < 3; z++) {
+            f_status.az_k_i[z] = -99999.999f; f_status.az_w_i[z] = -9.9999f; f_status.az_kprime_dwell[z] = -9.999999f;
+            az_result_t *r = &f_az_res[z];
+            memset(r, 0, sizeof(*r));
+            r->zone = (uint8_t)z;
+            r->kind = AUTOTUNE_AZ_RES_REFUSED; /* the longest kind name */
+            r->flags = 0xFFFFFFFFu;
+            r->k = r->ff_k = -99999.999f; r->kprime = -9.999999f; r->tau_s = r->ff_tau_s = -999999.0f; r->l_s = r->tu_s = r->ti_s = r->pid_range_c = r->ff_l_s = -99999.9f;
+            r->alpha = r->beta = r->ku = r->kp = -1.23456e-30f; r->w = -9.9999f;
+        }
+        get(autotune_status_get_handler);
+        TEST_CHECK(s_reply_len > 3000 && s_reply_len < 5000, "the worst case fits the 5120 B buffer with margin (printed below)");
+        printf("  worst-case status JSON: %d of %d B\n", (int)s_reply_len, (int)DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE);
+        TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "\"az_result\":[") != NULL, "still one closed JSON object with the result block");
+        TEST_CHECK(strstr(s_reply, "{\"zone\":2,") != NULL && strstr(s_reply, "\"ff_l_s\":-99999.9}]") != NULL, "all three zones are complete: the last field of the last zone is there");
+    }
 }
 
 static void test_az_trace(void)

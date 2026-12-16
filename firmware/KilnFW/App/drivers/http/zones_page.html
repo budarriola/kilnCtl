@@ -3906,6 +3906,8 @@ function azResultsHtml(p, esc) {
         '</td><td>' + f(azPerD2U(r.kp, p.unit)) + '</td><td>' + f(r.ti) + '</td><td>' + f(azD2U(r.range, p.unit)) + '</td><td>' + esc(r.flagNames.join(', ')) + '</td></tr>';
     });
     h += '</table>';
+    var lc = zs.filter(function (z) { return p.results[z].flagNames.indexOf('low_confidence') >= 0; }).map(function (z) { return Number(z) + 1; });
+    if (lc.length) h += '<p>Note: low confidence for zone ' + lc.join(', ') + ' (the three gain estimates disagree by more than 2x, or the zones heater weights differ by more than 1.3x). The gains are accepted and are the cautious ones; check how the firing tracks.</p>';
   }
   return h;
 }

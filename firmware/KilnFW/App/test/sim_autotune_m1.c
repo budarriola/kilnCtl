@@ -949,6 +949,11 @@ static void case_e3m_healthy(void)
         snprintf(m, sizeof(m), "%s: ended DONE, no abort, inside the cap", k_p[i]);
         TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && (o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S || (o.flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) != 0) && o.relays_off && o.board_free, m); /* a slow kiln may meet the 16 h cap inside the relay: DONE, RELAY_SHORT, the Quick result */
         m1_result_checks(&o, k_p[i]);
+        if (o.res[0].kind == AUTOTUNE_AZ_RES_FULL) {
+            const bool uneven = strstr(k_p[i], "uneven") != NULL;
+            snprintf(m, sizeof(m), "%s: LOW_CONFIDENCE exactly when the zones' weights differ by more than 1.3x (uneven power)", k_p[i]);
+            TEST_CHECK(((o.res[0].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u) == uneven, m);
+        }
         printf("  PRESET healthy %s -> state %d flags 0x%04X T_test %.1f at %.2f h reason \"%.60s\"\n", k_p[i], (int)o.state, (unsigned)o.flags, (double)o.t_test_c, (double)o.ticks / 3600.0, o.reason);
     }
 }
