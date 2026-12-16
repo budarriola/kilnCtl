@@ -1918,6 +1918,13 @@ static void test_hold_solve(void)
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.changed && o.action == WITNESS_ACT_SHORTEN && o.new_dwell_min == 20 && o.limited_by == WITNESS_LIM_HALF && o.added_min == 0,
                "shorten: half of the remaining hold (40 -> 20), limited_by half");
+    // Decision 68 (M3): a lower bound (lb_only) never authorises a shortening: treated as unobserved, the hold is kept.
+    z[0].lb_only = true;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(!(o.changed && o.action == WITNESS_ACT_SHORTEN) && o.new_dwell_min == 40, "68 M3: a lone lb_only ahead set does not shorten the hold");
+    z[0].lb_only = false;
+    witness_hold_solve(&s, &o);
+    TEST_CHECK(o.changed && o.action == WITNESS_ACT_SHORTEN, "68 M3 contrast: without lb_only the same set shortens");
     s.dwell_min_old = 30;
     witness_hold_solve(&s, &o);
     TEST_CHECK(o.new_dwell_min == 18 && o.limited_by == WITNESS_LIM_NONE, "shorten: need above half (30 -> 18)");

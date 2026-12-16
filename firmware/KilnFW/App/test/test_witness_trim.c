@@ -1080,7 +1080,7 @@ static void test_decision68(void)
     // relief skips an lb_only zone
     fx_init(&x, 3, f0_needing(c6, 6.25));
     x.tz[2].odd = true;
-    x.tz[1].lb_only = true;
+    x.z[1].lb_only = true;
     solve(&x);
     TEST_CHECK(x.out.trim_hold.new_trim_c[1] > -10.0, "68 rule 2: an lb_only zone is not relieved");
     TEST_CHECK(x.out.trim_hold.new_trim_c[0] == -10.0, "68 rule 2: the other zone still is");
@@ -1089,10 +1089,10 @@ static void test_decision68(void)
     fx_init(&x, 1, 1.0);
     fx_trim_now(&x, 0, 5.0f);
     x.z[0].has_dt_cap = true;
-    x.tz[0].lb_only = true;
+    x.z[0].lb_only = true;
     solve(&x);
     TEST_CHECK(x.out.trim.new_trim_c[0] == 5.0, "68 e2: lb_only: an ahead zone's trim is not lowered");
-    x.tz[0].lb_only = false;
+    x.z[0].lb_only = false;
     solve(&x);
     TEST_CHECK(x.out.trim.new_trim_c[0] < 5.0, "68 e2 contrast: without lb_only an ahead zone's trim is lowered");
     // lb_only zone that limits the hold (r_cap zone): the Trim + hold capping block does not drop it to its lowest trim
@@ -1101,9 +1101,38 @@ static void test_decision68(void)
     x.z[1].f_guard = G_LIM - 0.001; // guard nearly at the limit: it caps the hold
     solve(&x);
     const bool capped = x.out.trim_hold.new_trim_c[1] < 0.0;
-    x.tz[1].lb_only = true;
+    x.z[1].lb_only = true;
     solve(&x);
-    TEST_CHECK(!capped || x.out.trim_hold.new_trim_c[1] == 0.0, "68 e2: the Trim + hold capping block skips an lb_only zone");
+    TEST_CHECK(capped, "68 e2 fixture: without lb_only the capping block lowers the capping zone");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[1] == 0.0, "68 e2: the Trim + hold capping block skips an lb_only zone");
+
+    // M1: a zone flagged AHEAD at this look is never raised, even while still behind (Trim and Trim + hold)
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[1].ahead = true;
+    solve(&x);
+    TEST_CHECK(!x.out.trim.valid || x.out.trim.new_trim_c[1] <= 0.0, "68 M1: Trim plan: an ahead-flagged zone is not raised");
+    TEST_CHECK(x.out.trim_hold.new_trim_c[1] <= 0.0, "68 M1: Trim + hold: an ahead-flagged zone is not raised");
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[1].ahead = true;
+    x.tz[2].odd = true;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[1] <= 0.0 && x.out.trim_hold.new_trim_c[2] == 10.0, "68 M1: ahead zone not raised next to an odd raise");
+    // relief exclusions: non-relay_driving and non-cap zones are not relieved; odd latch of a non-driving zone suppresses nothing (L3)
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[2].odd = true;
+    x.z[0].relay_driving = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] > -10.0, "68 relief: a zone without relay_driving is not relieved");
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[2].odd = true;
+    x.z[0].has_set = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[0] > -10.0, "68 relief L2: a setless zone is not relieved");
+    fx_init(&x, 3, f0_needing(c6, 6.25));
+    x.tz[0].odd = true;
+    x.z[0].observed = false;
+    solve(&x);
+    TEST_CHECK(x.out.trim_hold.new_trim_c[1] == 10.0 && x.out.trim_hold.new_trim_c[2] == 10.0, "68 L3: an odd zone that is not driving does not suppress raises");
 }
 
 void run_test_witness_trim(void)

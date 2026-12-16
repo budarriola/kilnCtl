@@ -138,6 +138,20 @@ unsigned witness_tc_behind_mask(const witness_tc_out_t *o)
     return m;
 }
 
+// Decision 68 (e2): zone z is an all-Upright lower-bound driver at this look (UPRIGHT_LB, not zones_differ).
+bool witness_tc_lb_driver(const witness_tc_out_t *o, int z)
+{
+    if (!o || o->zones_differ || z < 0 || z >= WITNESS_TC_MAX_ZONES) return false;
+    return (o->reason[z] & WITNESS_TC_REASON_UPRIGHT_LB) != 0u;
+}
+
+// Decision 68 (M1): zone z is flagged AHEAD at this look (not zones_differ): never raised.
+bool witness_tc_ahead(const witness_tc_out_t *o, int z)
+{
+    if (!o || o->zones_differ || z < 0 || z >= WITNESS_TC_MAX_ZONES) return false;
+    return (o->reason[z] & WITNESS_TC_REASON_AHEAD) != 0u;
+}
+
 // Decision 68 (d): this look's lag of a zone flagged BEHIND, AHEAD or UPRIGHT_LB (not zones_differ): max(excess_behind, excess_ahead).
 bool witness_tc_step_lag(const witness_tc_out_t *o, int z, double *lag_c)
 {

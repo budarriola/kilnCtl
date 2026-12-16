@@ -235,5 +235,12 @@ void run_test_witness_tc(void)
         TEST_CHECK((o.reason[2] & WITNESS_TC_REASON_UPRIGHT_LB) && (witness_tc_behind_mask(&o) & 4u), "68: an UPRIGHT_LB flag latches");
         o.zones_differ = true; // whatever the reasons, a look that names nobody withdraws every decision
         TEST_CHECK(witness_tc_behind_mask(&o) == 0u && !witness_tc_step_lag(&o, 2, &lag), "68: zones_differ withdraws the latch and the step");
+        TEST_CHECK(!witness_tc_lb_driver(&o, 2), "68 e2: zones_differ withdraws the lower-bound driver");
+        witness_tc_suspect(u, 3, TH, &o);
+        TEST_CHECK(witness_tc_lb_driver(&o, 2) && !witness_tc_lb_driver(&o, 0), "68 e2: lb_driver names only the UPRIGHT_LB zone");
+        witness_tc_suspect(z, 3, TH, &o);
+        TEST_CHECK(witness_tc_ahead(&o, 1) && !witness_tc_ahead(&o, 0), "68 M1: witness_tc_ahead names only the AHEAD zone");
+        o.zones_differ = true;
+        TEST_CHECK(!witness_tc_ahead(&o, 1), "68 M1: zones_differ withdraws the ahead flag");
     }
 }

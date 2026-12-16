@@ -338,6 +338,9 @@ typedef struct {
     bool has_learned;          // decision 56: the zone has at least one learned firing (zero-initialised: not learned); l_z drives only then, 0 included
     double l_z;                // learned offset of the zone
     const witness_fc_in_t *fc; // this zone's remaining schedule (trims, peak_idx, dwelling_peak set by the caller)
+    bool lb_only;              // decision 68 (e2): THIS look the zone drives at a lower bound of its lag (observed = true, dt_in_use = dt_cap = dt_lo, set by the
+                               // caller from witness_tc_lb_driver). Its trim is never lowered, it is no capping median input (decision 47), and a lower
+                               // bound never authorises a shortening of the hold. Zero-initialised: off
 } witness_zone_in_t;
 
 typedef struct {
@@ -349,8 +352,9 @@ typedef struct {
     bool dwelling;
     float segment_elapsed_s;   // counts during the ramp too: used only while dwelling in the peak
     int headroom_min;          // 120 - added so far (>= 0)
-    bool has_scheduled_dwell;  // decision 68 (w0): scheduled_dwell_min is explicit (the record owns it): decision 49 applies even at 0 min. Zero-initialised: the
-                               // old sentinel (scheduled_dwell_min > 0) decides
+    bool has_scheduled_dwell;  // decision 68 (w0): scheduled_dwell_min is explicit (the record owns it): decision 49 applies even at 0 min. Set BOTH TOGETHER from the
+                               // record's setup (has_scheduled_dwell = true with the profile's scheduled hold, or neither); a negative hold counts as absent.
+                               // Zero-initialised: the old sentinel (scheduled_dwell_min > 0) decides
     int scheduled_dwell_min;   // decision 49: the profile's scheduled peak hold (the executor record owns it, WP7). <= 0 or
                                // unset (zero-initialised): no withdrawal of witness-added minutes (fail closed)
     bool shorten_trim_first;   // WP2c: a driving set that is ahead sits beside a positive trim: no shortening here

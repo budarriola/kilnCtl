@@ -754,7 +754,7 @@ static double zone_cap_dt(const witness_zone_in_t *zones, int n, int i, bool cau
     double v[32];
     int m = 0;
     for (int k = 0; k < n && m < 32; k++)
-        if (zones[k].has_set && zones[k].observed && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = observed_cap_dt(&zones[k], cautious);
+        if (zones[k].has_set && zones[k].observed && !zones[k].lb_only && zones[k].zone_ok && isfinite(zones[k].dt_in_use)) v[m++] = observed_cap_dt(&zones[k], cautious); // decision 68 (L1): a lower bound is no median input
     if (m == 0) // decision 60: before the first look the coneless zones follow the learned zones' limits
         for (int k = 0; k < n && m < 32; k++)
             if (zones[k].has_set && !zones[k].observed && zones[k].zone_ok && zones[k].has_learned && isfinite(zones[k].l_z)) v[m++] = unobserved_cap_dt(&zones[k]);
@@ -875,15 +875,17 @@ void witness_hold_solve(const witness_solve_in_t *in, witness_hold_out_t *out)
     } else if (r_need < r_now) {
         // Shortening (every driving set is ahead: r_need is the max over them). Held when an unobserved placed
         // set exists with several sets and none pinned, or when WP2c reduces a trim first.
-        bool all_observed = true;
+        bool all_observed = true, lb_any = false;
         int placed = 0;
         for (int i = 0; i < in->n_zones; i++) {
             const witness_zone_in_t *z = &in->zones[i];
             if (!z->has_set || !z->zone_ok) continue; // a faulted set no longer takes part
             placed++;
             if (!z->observed) all_observed = false;
+            if (z->lb_only) lb_any = true;
         }
-        const bool hold_observe = placed > 1 && !any_pinned && !all_observed;
+        // Decision 68 (M3): a lower bound is no observation of the lag: it never authorises a shortening.
+        const bool hold_observe = lb_any || (placed > 1 && !any_pinned && !all_observed);
         if (hold_observe || in->shorten_trim_first) {
             out->note = hold_observe ? WITNESS_NOTE_OBSERVE_ALL : WITNESS_NOTE_TRIM_FIRST;
             out->r = r_now;

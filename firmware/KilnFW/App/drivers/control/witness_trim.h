@@ -45,7 +45,7 @@ typedef struct {
     float step_c;         // decision 68 (d): per-correction step bound of a zone witness_tc flags at this look, 10..25 C; <= 10 or NaN = WITNESS_TRIM_STEP_C
     bool odd;             // decision 68 (odd-by-flag): the zone was flagged behind (BEHIND or UPRIGHT_LB) at a look of this firing (latched by the caller).
                           // While any zone is odd the Trim + hold plan raises only odd zones; none odd: today's behaviour, byte for byte
-    bool lb_only;         // decision 68 (e2): the zone drives at a lower bound of its lag this look: its trim is never lowered by the solve
+    bool ahead;           // decision 68 (M1): the zone is flagged AHEAD at THIS look: never raised, in either plan; its wider step (d) applies to decreases only
 } witness_trim_zone_t;
 
 // Decision 68 (d): the step of a zone flagged at this look = max(excess_behind, excess_ahead) (witness_tc), rounded DOWN to 0.5 C, clamped to

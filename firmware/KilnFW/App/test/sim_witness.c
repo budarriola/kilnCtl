@@ -1072,8 +1072,10 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 }
                 witness_tc_suspect(tq, NZ, WITNESS_TC_SUSPECT_TH_C, &tcpre);
                 if (tcpre.zones_differ) memset(&tcpre, 0, sizeof tcpre);
-                for (int z = 0; z < NZ; z++)
+                for (int z = 0; z < NZ; z++) {
+                    if (repl_z[z]) w.tc_odd[z] = false; // L4: a replacing look (decision 55) restarts the zone's flag
                     if (witness_tc_behind_mask(&tcpre) & (1u << z)) w.tc_odd[z] = true;
+                }
             }
             witness_seg_t zseg[NZ][2];
             witness_fc_in_t fc[NZ];
@@ -1127,7 +1129,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 zi[z].fc = &fc[z];
                 bool lb_only = false;
                 if (!pre && (req & (1u << z)) && w.placed[z] && inf[z].look_again && isfinite(inf[z].dt_lo) &&
-                    (tcpre.reason[z] & WITNESS_TC_REASON_UPRIGHT_LB)) { // e2 (per look): the lower bound drives this solve; the true lag is larger
+                    witness_tc_lb_driver(&tcpre, z)) { // e2 (per look): the lower bound drives this solve; the true lag is larger
                     zi[z].observed = true;
                     zi[z].dt_in_use = inf[z].dt_lo;
                     zi[z].has_dt_cap = true;
@@ -1145,7 +1147,8 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 tz[z].trim_now_c = (float)trim_prof[z];
                 tz[z].trim_applied_c = (float)trim_app[z];
                 tz[z].mean_c = (float)zmean[z];
-                tz[z].lb_only = lb_only;
+                zi[z].lb_only = lb_only;
+                tz[z].ahead = witness_tc_ahead(&tcpre, z);
                 tz[z].odd = w.tc_odd[z];
                 double lag_c = 0.0;
                 if (witness_tc_step_lag(&tcpre, z, &lag_c)) tz[z].step_c = (float)witness_trim_flag_step_c(lag_c); // d: this look's lag, 10..25 C
@@ -1342,7 +1345,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         // ---- schedule stepper ----
         bool lock_ok = true, arrived = true;
         for (int z = 0; z < NZ; z++) {
-            if (reading[z] < sp + trim_app[z] - 25.0) lock_ok = false; // own setpoint (sp + applied trim; sec 4.8), min(shared, own) for arrival
+            if (reading[z] < sp + fmin(0.0, trim_app[z]) - 25.0) lock_ok = false; // own setpoint (sp + applied trim; sec 4.8), min(shared, own) for arrival
             if (reading[z] < seg_target[seg] + fmin(0.0, trim_app[z]) - 25.0) arrived = false;
         }
         if (!dwelling) {
@@ -2946,9 +2949,9 @@ static void case_t5(void)
 
 // Decision 49 withdrawal (witness-added minutes taken back at the guard ceiling while a set still needs MORE hold than remains) is not
 // the ahead-set shortening that T6 guards (decision 68): limited by the guard cap, back towards the scheduled hold, r_need above the remaining hold.
-static bool is_withdrawal(const obs_log_t *lg)
+static bool is_withdrawal(const obs_log_t *lg, int dwell_origin)
 {
-    return lg->limited_by == (int)WITNESS_LIM_GUARD_CAP && lg->dwell_old > lg->dwell_new && lg->r_need > lg->rem_min;
+    return lg->limited_by == (int)WITNESS_LIM_GUARD_CAP && lg->dwell_old > lg->dwell_new && lg->dwell_new >= dwell_origin && lg->r_need > lg->rem_min;
 }
 
 static void case_t6_t7_t9(void)
@@ -2973,7 +2976,7 @@ static void case_t6_t7_t9(void)
         // trim must come down before any shortening: scan the log
         bool shorten_while_trim = false;
         for (int i = 0; i < r.nlog; i++)
-            if (r.log[i].changed && r.log[i].dwell_new < r.log[i].dwell_old && r.trim_final[1] > 0.0 && !is_withdrawal(&r.log[i])) shorten_while_trim = true;
+            if (r.log[i].changed && r.log[i].dwell_new < r.log[i].dwell_old && r.trim_final[1] > 0.0 && !is_withdrawal(&r.log[i], r.dwell_origin)) shorten_while_trim = true;
         printf("    T6: final trim %.1f, dwell %d (%+d), shorten-while-trimmed %d\n", r.trim_final[1], r.dwell_final, r.added_min, shorten_while_trim);
         criterion("T6", !shorten_while_trim && r.ran_ok, "trim reduced before any shortening (shorten while trimmed: %d), no setpoint step (slew-limited stepper)", shorten_while_trim);
     }

@@ -34,7 +34,7 @@ witness_trim_reason_t witness_trim_check(const witness_trim_zone_t *z, double ne
     const double q = new_trim_c / WITNESS_TRIM_RES_C;
     if (fabs(q - floor(q + 0.5)) > 1e-6) return WITNESS_TRIM_NOT_RES;
     if (fabs(new_trim_c) > (double)WITNESS_TRIM_MAX_C + EPS) return WITNESS_TRIM_MAX;
-    if (fabs(new_trim_c - now) > zone_step(z) + EPS) return WITNESS_TRIM_STEP;
+    if (fabs(new_trim_c - now) > ((new_trim_c > now && z->ahead) ? (double)WITNESS_TRIM_STEP_C : zone_step(z)) + EPS) return WITNESS_TRIM_STEP;
     if (new_trim_c > now) { // any raise, whatever the sign of the trim
         if ((double)z->target_c + new_trim_c > (double)z->max_temp_c - (double)WITNESS_TRIM_CEIL_MARGIN_C + EPS)
             return WITNESS_TRIM_CEILING;
@@ -128,7 +128,7 @@ static bool raise_allowed(const ctx_t *c, int i)
 {
     bool any = false;
     for (int j = 0; j < c->n; j++)
-        if (c->in->trim_zone[j].odd) any = true;
+        if (c->drive[j] && c->in->trim_zone[j].odd) any = true; // only a driving odd zone can be raised
     return !any || c->in->trim_zone[i].odd;
 }
 
@@ -215,7 +215,7 @@ static bool build_trims(const ctx_t *c, double *t)
         const double now = t[i];
         double lo, hi;
         witness_trim_range(&tz[i], &lo, &hi);
-        if (fire_met(c, i, now) && tz[i].lb_only) continue; // decision 68 e2: a lower bound never lowers a trim
+        if (fire_met(c, i, now) && c->in->solve.zones[i].lb_only) continue; // decision 68 e2: a lower bound never lowers a trim
         if (fire_met(c, i, now)) { // ahead (or on track): a positive trim comes down by what is not needed
             if (now > 0.0) {
                 for (double v = lo > 0.0 ? lo : 0.0; v < now - EPS; v += WITNESS_TRIM_RES_C) {
@@ -246,6 +246,7 @@ static bool build_trims(const ctx_t *c, double *t)
             }
             continue;
         }
+        if (tz[i].ahead) continue; // decision 68 (M1): a zone flagged AHEAD at this look is never raised
         raised[i] = true;
         bool found = false;
         for (double v = now + WITNESS_TRIM_RES_C; v <= hi + EPS; v += WITNESS_TRIM_RES_C) {
@@ -278,7 +279,7 @@ static bool build_trims(const ctx_t *c, double *t)
     // set must still reach F = 1 on its final trim (a guard lowering may have taken one away).
     for (int i = 0; i < c->n; i++) {
         if (c->cap[i] && !guard_ok(c, i, t, c->rg, t0)) return false;
-        if (c->drive[i] && !fire_met(c, i, t[i])) return false;
+        if (c->drive[i] && !tz[i].ahead && !fire_met(c, i, t[i])) return false;
     }
     return met_all;
 }
@@ -472,6 +473,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
             for (int i = 0; i < c.n; i++) t[i] = t0[i];
             for (int i = 0; i < c.n; i++) {
                 if (!c.drive[i] || !behind[i]) continue;
+                if (tz[i].ahead) continue; // decision 68 (M1): never raised
                 if (!raise_allowed(&c, i)) continue; // decision 68 odd-by-flag: an unflagged behind zone is not raised
                 double lo, hi;
                 witness_trim_range(&tz[i], &lo, &hi);
@@ -482,7 +484,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
                 for (int i = 0; i < c.n; i++)
                     if (t[i] > t0[i] && tz[i].odd) any_odd = true;
                 for (int i = 0; i < c.n && any_odd; i++) {
-                    if (t[i] > t0[i] || !c.cap[i] || !in->solve.zones[i].relay_driving || tz[i].lb_only || tz[i].odd) continue;
+                    if (t[i] > t0[i] || !c.cap[i] || !in->solve.zones[i].relay_driving || !in->solve.zones[i].has_set || in->solve.zones[i].lb_only || tz[i].odd) continue;
                     double lo, hi;
                     witness_trim_range(&tz[i], &lo, &hi);
                     t[i] = lo < -(double)WITNESS_TRIM_RELIEF_C ? -(double)WITNESS_TRIM_RELIEF_C : lo;
@@ -492,7 +494,7 @@ void witness_trim_solve(const witness_trim_in_t *in, witness_trim_out_t *out)
             // Capping relay zone that limits the hold: its trim at the lowest bound.
             if (isfinite(base.r_cap) && base.r_cap < base.r_need && base.r_cap_zone >= 0) {
                 for (int i = 0; i < c.n; i++) {
-                    if (in->solve.zones[i].zone != base.r_cap_zone || behind[i] || !in->solve.zones[i].relay_driving || tz[i].lb_only) continue;
+                    if (in->solve.zones[i].zone != base.r_cap_zone || behind[i] || !in->solve.zones[i].relay_driving || in->solve.zones[i].lb_only) continue;
                     double lo, hi;
                     witness_trim_range(&tz[i], &lo, &hi);
                     t[i] = lo;

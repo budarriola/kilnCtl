@@ -60,6 +60,13 @@ double witness_tc_median(const double *v, int n);
 // three of them: with three, a low reader is the odd one out, not its two healthy neighbours.
 void witness_tc_suspect(const witness_tc_zone_in_t *z, int n, double th_c, witness_tc_out_t *out);
 
+// Decision 68 (e2): zone z drives at its lower bound this look: UPRIGHT_LB, and false when zones_differ.
+bool witness_tc_lb_driver(const witness_tc_out_t *o, int z);
+// Decision 68 (M1): zone z is flagged AHEAD at this look (false when zones_differ): the solve never raises it.
+bool witness_tc_ahead(const witness_tc_out_t *o, int z);
+// Decision 68 (min2) INPUT RULE: the *o used by the three helpers above and by witness_tc_step_lag must come from a witness_tc_suspect call whose inputs carry NO
+// learned data (has_learned = false, n_z = 0: the zero-initialised struct), and its excess_* must never include a learned excess (the learned reasons never
+// latch, drive or widen). The WP7 caller evaluates it before the solve, once per look.
 // Decision 68 (min2): bit z set when zone z is flagged BEHIND or UPRIGHT_LB; AHEAD and learned reasons never; 0 when zones_differ.
 unsigned witness_tc_behind_mask(const witness_tc_out_t *o);
 // Decision 68 (d): true when zone z is flagged BEHIND, AHEAD or UPRIGHT_LB at this look (not zones_differ); *lag_c = max(excess_behind, excess_ahead).
