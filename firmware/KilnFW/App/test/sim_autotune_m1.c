@@ -147,6 +147,7 @@ typedef struct {
     bool abort_operator;  /* E3p: the abort is an operator Stop (else a fault abort) */
     int kill_zone;        /* E3m: the zone whose element dies ... */
     float kill_at_c;      /* ... when its reading first reaches this (0 = never) */
+    bool kill_tc;         /* E3r: the fault is the zone's TC coming out of place, not the element dying */
 } m1_inject_t;
 
 static void m1_setup(const char *preset, sim_kiln_cfg_t *plant)
@@ -347,7 +348,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && i == inj->inject_pause_at) fx_inject_pause();
         if (inj && i == inj->abort_at) { if (inj->abort_operator) autotune_engine_abort_operator("m1 user abort"); else autotune_engine_abort("m1 user abort"); }
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
-            killed = fx_inject_element_weak(inj->kill_zone, 0.0f);
+            killed = inj->kill_tc ? fx_inject_tc_detached(inj->kill_zone) : fx_inject_element_weak(inj->kill_zone, 0.0f);
             o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }

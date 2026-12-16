@@ -35,6 +35,7 @@ void fx_inject_fault(int zone);
 void fx_inject_pause(void);
 /* E3m: the element of `zone` delivers `fraction` of its power from now on (0 = dead); sfe_inject_element_weak on the open session. */
 bool fx_inject_element_weak(int zone, float fraction);
+bool fx_inject_tc_detached(int zone); /* E3r: the zone's thermocouple comes out of place (a misplaced TC) */
 bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg); /* E3o: the plant copied at the hand-over (false until one happened) */
 bool fx_relays_off(void);          /* true once the run is stopped / done / not open */
 void fx_set_aux_mask(uint8_t mask); /* E3q: what profile_executor_aux_claim_mask() returns (default 0) */

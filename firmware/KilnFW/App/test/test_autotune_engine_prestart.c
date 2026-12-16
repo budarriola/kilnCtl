@@ -9721,8 +9721,40 @@ static void test_e3m_guards(void)
         w->gb[0].kprime_cold = w->gb[1].kprime_cold = w->gb[2].kprime_cold = 0.02;
         w->fire_pending = fp != 0;
         int nn = 0;
-        while (nn < 40 && m_judge(w, &z) == AZG_NONE) nn++;
-        TEST_CHECK(fp ? nn == 40 : (nn < 40 && z < 3), fp ? "rate test off while fire_pending: no verdict in 40 samples" : "rate test: a driven zone with no rise 50 C short aborts without fire_pending");
+        while (nn < 100 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(fp ? nn == 100 : (nn == (int)(AZ_WIN_N + 6u) - 1 && z < 3), fp ? "rate test off while fire_pending: no verdict in 100 samples" : "rate test: a driven zone with no rise 50 C short aborts without fire_pending, after a full window plus 6 samples of weak judgments (E3r)");
+        free(w);
+    }
+    /* E3r: a weak verdict shorter than a window is a transient (the 10 min slope is a moving average), not an abort; a healthy window restarts the count */
+    w = m_ws_new(AZ_P_RAMP);
+    m_fill(w, 40.0f, 0.0f, 0.5f, 0.5f, 1, 0.5f);
+    w->gd_app = 200;
+    w->gb[0].kprime_cold = w->gb[1].kprime_cold = w->gb[2].kprime_cold = 0.02;
+    {
+        int nn = 0;
+        while (nn < 50 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(nn == 50 && w->gd_weak[0] >= 40u, "E3r: 50 weak judgments in a row (under a window) are no verdict");
+        m_fill(w, 40.0f, 3.0f, 0.5f, 0.5f, 1, 0.5f); /* the zones now rise 3 C/min: healthy */
+        TEST_CHECK(m_judge(w, &z) == AZG_NONE && w->gd_weak[0] == 0u && w->gd_weak[1] == 0u && w->gd_weak[2] == 0u, "E3r: one healthy judgment restarts the weak count");
+    }
+    free(w);
+    /* E3r: after the checkpoint the expectation is k' (u - u_hold(T)) with u_hold an extrapolated, noisy curve: a zone whose surplus over u_hold is inside the margin
+     * (15 % of u_hold plus 0.05) is not judged, a zone with a real surplus that does not rise is */
+    for (int sur = 0; sur < 2; sur++) {
+        w = m_ws_new(AZ_P_CLIMB);
+        w->cp_done = true;
+        w->t_amb_c = 25.0f;
+        w->t_cp_c = 835.0f;
+        for (int q = 0; q < 3; q++) {
+            w->kp_use[q] = 1.0;
+            w->has_curve[q] = true;
+            w->loss[q] = (aaz_loss_t){.alpha = 0.5 / (800.0 - 25.0), .beta = 0.0, .t_amb_c = 25.0, .ok = true}; /* u_hold(800 C) = 0.5 */
+        }
+        m_fill(w, 800.0f, 0.0f, 0.5f, sur ? 1.0f : 0.55f, 1, 0.5f);
+        w->gd_app = 200;
+        int nn = 0;
+        while (nn < 100 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(sur ? (nn == (int)(AZ_WIN_N + 6u) - 1) : nn == 100, sur ? "E3r: a flat zone at u = 1 over u_hold 0.5 aborts" : "E3r: a flat zone at u = 0.55 over u_hold 0.5 (surplus 0.05, inside the curve's margin) is not judged");
         free(w);
     }
     /* a hold-limited zone near its asymptote (grey-box metric >= 0.80) rises slowly by design: the rate test must not judge it */
@@ -9746,8 +9778,8 @@ static void test_e3m_guards(void)
             }
         }
         int nn = 0;
-        while (nn < 40 && m_judge(w, &z) == AZG_NONE) nn++;
-        TEST_CHECK(gb == 1 ? nn == 40 : nn < 40, gb == 1 ? "rate test off for a rising zone with grey-box metric 0.9: no verdict in 40 samples" : "rate test: a zone without a model, or a flat one at metric 0.9, is judged");
+        while (nn < 100 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(gb == 1 ? nn == 100 : nn < 100, gb == 1 ? "rate test off for a rising zone with grey-box metric 0.9: no verdict in 100 samples" : "rate test: a zone without a model, or a flat one at metric 0.9, is judged");
         free(w);
     }
     /* az_reach_stop ends the run in the phase it was in: a REACH_STOP never began a settle (the trace must not show one) */
@@ -10363,6 +10395,17 @@ static void test_e3o_relay_guards_case6(void)
     TEST_CHECK(o_to_relay(u3), "to the relay");
     for (int i = 0; i < 300 && k_running(); i++) o_tick();
     TEST_CHECK(k_running() && s_at.az_ws->rl_st == AZ_RL_DRIVE, "the relay is driving");
+    {   /* E3r: guard 3's margin follows the relay's own band (the zone coasts and takes its neighbours' heat inside it); never under the configured one */
+        az_ws_t *rw = s_at.az_ws;
+        const float base = rw->rl_g3_base[1];
+        rw->rl_ext[1] = 0.0f;
+        rw->rl_obs[1] = 0.0f;
+        o_tick();
+        TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == fmaxf(base > 0.0f ? base : 20.0f, 0.0f), "E3r: no band known yet: guard 3 keeps its configured margin");
+        rw->rl_obs[1] = 40.0f; /* band = max(3a, 10, 3 x 40) = 120 C */
+        o_tick();
+        TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c >= 120.0f + 2.0f * rw->rl_h - 0.01f, "E3r: with a 120 C relay band, guard 3's margin is that band plus the relay half-width");
+    }
     g_at_fake_zone_blocked_mask = 0x02; /* zone 1 is blocked (a guard trip latched by someone) */
     o_tick();
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1") != NULL && strstr(s_at.abort_reason, "blocked") != NULL,

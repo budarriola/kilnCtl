@@ -1054,11 +1054,66 @@ static void case_guard_canary(void)
     TEST_CHECK(s_bu_ctx.trips == 0, "a healthy bring-up trips no guard");
 }
 
+/* ---- E3r: real faults must still abort with a noisy thermocouple (0.3 and 0.5 C peak to peak), and report how fast ---- */
+static void case_faults_noisy(void)
+{
+    TEST_SECTION("E3r: dead / dying / weak element and a misplaced TC still end the run under 0.3 and 0.5 C sensor noise (latency reported)");
+    const char *e;
+    int nseeds = (e = getenv("KILN_E3Q_SEEDS")) ? atoi(e) : 3;
+    if (nseeds < 1) nseeds = 3;
+    if (nseeds > 20) nseeds = 20;
+    const float saved_noise = s_e3q_noise;
+    static const float k_noise[] = {0.3f, 0.5f};
+    typedef struct { const char *name; float pwr_z1; float kill_c; bool tc; bool must_abort; } fault_t;
+    static const fault_t k_f[] = {
+        {"dead element from the start", 0.0f, 0.0f, false, true},
+        {"element dies at 600 C", 1.0f, 600.0f, false, true},
+        {"TC out of place at 600 C", 1.0f, 600.0f, true, true},
+        {"weak element x0.20", 0.2f, 0.0f, false, true},
+        {"weak element x0.50", 0.5f, 0.0f, false, false}, /* noise-free it ends as a flagged DONE (the reachable max), never healthy */
+    };
+    for (size_t ni = 0; ni < 2; ni++) {
+        s_e3q_noise = k_noise[ni];
+        for (size_t fi = 0; fi < sizeof(k_f) / sizeof(k_f[0]); fi++) {
+            int n_abort = 0, n_flag = 0, worst_ticks = 0, lat_max = 0;
+            for (int sd = 1; sd <= nseeds; sd++) {
+                m1_out_t o;
+                m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = k_f[fi].kill_c, .kill_tc = k_f[fi].tc};
+                s_pwr_z1 = k_f[fi].pwr_z1;
+                s_e3q_seed = (unsigned)sd;
+                m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &o);
+                s_e3q_seed = 0;
+                s_pwr_z1 = 1.0f;
+                const bool ab = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "element weak or dead") != NULL;
+                const bool fl = o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u;
+                n_abort += ab ? 1 : 0;
+                n_flag += fl ? 1 : 0;
+                const int lat = o.kill_tick > 0 ? o.ticks - o.kill_tick : o.ticks;
+                if (o.ticks > worst_ticks) worst_ticks = o.ticks;
+                if (lat > lat_max) lat_max = lat;
+                if (k_f[fi].kill_c > 0.0f) {
+                    char m[200];
+                    snprintf(m, sizeof(m), "%s, noise %.1f seed %d: detected within 30 min of the fault (%d s)", k_f[fi].name, (double)k_noise[ni], sd, lat);
+                    TEST_CHECK(ab && o.kill_tick > 0 && lat <= 30 * 60, m);
+                }
+                if (s_at.az_ws != NULL) { TEST_CHECK(false, "workspace freed"); }
+            }
+            printf("  E3R fault \"%s\" noise %.1f: %d of %d aborted (zone 1), %d flagged DONE, slowest end at %.2f h, worst latency after the fault %.1f min\n", k_f[fi].name, (double)k_noise[ni], n_abort, nseeds, n_flag,
+                   (double)worst_ticks / 3600.0, (double)lat_max / 60.0);
+            char m[200];
+            snprintf(m, sizeof(m), "%s, noise %.1f: every seed aborts naming zone 1 (a weak element: or a flagged reachable-max DONE)", k_f[fi].name, (double)k_noise[ni]);
+            TEST_CHECK(k_f[fi].must_abort ? n_abort == nseeds : (n_abort + n_flag) == nseeds, m);
+        }
+    }
+    s_e3q_noise = saved_noise;
+}
+
 int main(void)
 {
     case_doctored_gate();
     case_unit_text_check();
     case_guard_canary();
+    case_faults_noisy();
     case_sweep();
     case_uneven_closed_loop();
     case_no_relay_hold();

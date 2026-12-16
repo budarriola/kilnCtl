@@ -1195,6 +1195,14 @@ bool sfe_inject_element_weak(sfe_session_t *S, int zone, float fraction)
     return true;
 }
 
+/* E3r study hook: the zone's thermocouple comes out of the kiln body (reads far under the zone, element and plant untouched). Between ticks. */
+bool sfe_inject_tc_detached(sfe_session_t *S, int zone)
+{
+    if (!S || zone < 0 || zone >= S->NZ) return false;
+    sim_kiln_inject_fault(&S->sim, &S->pcfg, zone, SIM_ZONE_FAULT_TC_DETACHED);
+    return true;
+}
+
 /* E3d study hook: zone's integral time becomes ti_s from now on (ki = kp / ti_s); the integral is rescaled so the I term does not step. Between ticks. */
 bool sfe_set_zone_ti(sfe_session_t *S, int zone, float ti_s)
 {

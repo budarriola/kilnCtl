@@ -104,6 +104,11 @@ bool fx_inject_element_weak(int zone, float fraction)
     return fx.open && fx.s && sfe_inject_element_weak(fx.s, zone, fraction);
 }
 
+bool fx_inject_tc_detached(int zone)
+{
+    return fx.open && fx.s && sfe_inject_tc_detached(fx.s, zone);
+}
+
 bool fx_relays_off(void) { return !fx.open || fx.relays_off; }
 int fx_lock_violations(void) { return fx.lock_violations; }
 void fx_reset_lock_violations(void) { fx.lock_violations = 0; }

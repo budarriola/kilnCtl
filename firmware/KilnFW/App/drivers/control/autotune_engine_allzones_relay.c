@@ -316,6 +316,7 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     gc->off_settle_s = off_settle_s;
     gc->runaway_rate_c_per_min = runaway_rate;
     gc->runaway_margin_c = runaway_margin;
+    w->rl_g3_base[k] = runaway_margin;
     gc->drift_period_s = drift_period_s;
     gc->sensor_fault_debounce_ticks = debounce_ticks;
     gc->frozen_window_s = frozen_window_s;
@@ -524,6 +525,14 @@ static AZ_NOINLINE void az_rl_trip(az_ws_t *w, uint8_t k)
     az_rl_end_run(w, false);
 }
 
+/* The relay's band above T_test for slot k (M4): the relay's own (3 a, at least 10 C) or what a staggered window lets the zone rise on its own, whichever is
+ * more; 1e9 while no k' and no full window are known (the band cannot be judged yet). */
+static AZ_NOINLINE float az_rl_band(const az_ws_t *w, uint8_t k)
+{
+    const float swing = fmaxf(w->rl_ext[k] * (2.0f / 3.0f), w->rl_obs[k]); /* the known-k' allowance keeps its earlier 2 x ext */
+    return (swing > 0.0f) ? fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 3.0f * swing) : 1e9f;
+}
+
 /* M4: a zone far above the relay's own band, or near the kiln's limit, ends the relay at once: everything goes to its low level (the release
  * switches every relay off) and the run ends with the Quick result, flagged RELAY_LIMIT. True when a zone is over. */
 static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
@@ -535,9 +544,8 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
     for (uint8_t k = 0; k < w->nz; k++) {
         if (w->last_good_c[k] < w->rl_zmin[k]) w->rl_zmin[k] = w->last_good_c[k];
         if (w->last_good_c[k] > w->rl_zmax[k]) w->rl_zmax[k] = w->last_good_c[k];
-        const float swing = fmaxf(w->rl_ext[k] * (2.0f / 3.0f), w->rl_obs[k]); /* the known-k' allowance keeps its earlier 2 x ext */
         /* no k' and no full window observed yet: the band cannot be judged, only the kiln limit below stands (the zone guards run regardless) */
-        const float band = (swing > 0.0f) ? fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 3.0f * swing) : 1e9f;
+        const float band = az_rl_band(w, k);
         if (band > bmax) bmax = band;
         if (w->last_good_c[k] > w->t_test_c + band) over = true;
         if (w->last_good_c[k] > w->last_good_c[hot]) hot = k;
@@ -586,6 +594,15 @@ static AZ_NOINLINE bool az_rl_guard_zone(az_ws_t *w, uint8_t k, bool hi)
     g->peer_index_self = k;
     g->dt_s = 1.0f;
     g->relay_min_swing_c = 2.0f * w->rl_h;
+    /* E3r: guard 3 (heat commanded off, temperature rose) judges the rise from where the off window began. In the relay a zone commanded to its low
+     * level (a duty under the heater's minimum on-time renders OFF) coasts and takes its neighbours' heat inside the band the relay itself allows (M4's
+     * band); with readings that wobble the relay's levels grow and that excursion passes the stock 20 C. The margin is the stock one or the band plus the
+     * relay's half-width, whichever is more: a rise past the band ends the run in az_rl_limit, a welded relay keeps rising through both. */
+    {
+        const float band = az_rl_band(w, k);
+        const float m = (band < 1.0e8f) ? band + 2.0f * w->rl_h : 0.0f;
+        zr->guard_cfg.runaway_margin_c = fmaxf(w->rl_g3_base[k] > 0.0f ? w->rl_g3_base[k] : 20.0f, m);
+    }
     return thermal_guard_tick(&zr->guard_state, &zr->guard_cfg, g);
 }
 
