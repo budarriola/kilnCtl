@@ -36,8 +36,6 @@ static bool s_m1_notan;           /* E3p: drop the cold-start readings every tic
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
 static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
-static double s_m1_mult = 3.0;          /* E3p: the period multiple of the heater window (fit gate, backstop, prediction) */
-#define AZ_RL_PERIOD_MULT (s_m1_mult)
 static bool s_m1_pred_off;               /* E3p MED-C: turns the up-front relay-period prediction off (only the backstop acts) */
 #define AZ_RL_PRED_L_S (s_m1_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
 #define AZ_RL_WINDOW_MAX_S (s_m1_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_DEFAULT_S)
@@ -1026,7 +1024,6 @@ static void case_window_sweep(void)
     static const unsigned k_exp[3][3] = {{3, 3, 3}, {1, 1, 3}, {1, 1, 1}};
     const bool relay0 = s_m1_relay;
     s_m1_relay = true;
-    s_m1_mult = 3.0;
     for (unsigned p = 0; p < 3; p++) {
         for (int capped = 0; capped < 2; capped++) {
             for (unsigned wi = 0; wi < sizeof(k_w) / sizeof(k_w[0]); wi++) {
