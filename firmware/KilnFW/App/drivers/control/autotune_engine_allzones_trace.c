@@ -7,15 +7,25 @@
  * Events are OR-ed into the sample being built, so a change inside a stride is never lost. When the trace is full the run goes on and the
  * flag AUTOTUNE_AZ_FLAG_TRACE_FULL says the rest was not stored. Runs on the engine task with no lock held; the write takes s_at.lock. */
 
+#ifndef AZ_NOINLINE
+#if defined(_MSC_VER)
+#define AZ_NOINLINE
+#else
+#define AZ_NOINLINE __attribute__((noinline))
+#endif
+#endif
+
 void az_trace_event(az_ws_t *w, uint8_t ev)
 {
     w->tr.ev |= ev;
 }
 
-static void az_trace_store(az_ws_t *w)
+/* Own frame (no lock held by the callers; the lock is taken inside). A pending event with no sample behind it (n == 0) is stored too, as a
+ * sample with no reading and no duty, so a marker raised after the last full stride is not dropped at the run's end. */
+static AZ_NOINLINE void az_trace_store(az_ws_t *w)
 {
     az_trace_acc_t *a = &w->tr;
-    if (a->n == 0u) return;
+    if (a->n == 0u && a->ev == 0u) return;
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     const uint16_t i = s_at.trace_count;
     if (i >= AUTOTUNE_ENGINE_MAX_SAMPLES) {
@@ -28,15 +38,17 @@ static void az_trace_store(az_ws_t *w)
         for (uint8_t k = 0; k < w->nz; k++) {
             const uint8_t z = w->zi[k];
             if (a->t_n[k] > 0u) {
-                const float mean = a->t_sum[k] / (float)a->t_n[k];
-                s_at.zone_trace[z][i] = (autotune_trace_sample_t)lroundf(mean * 10.0f);
+                float tenths = (a->t_sum[k] / (float)a->t_n[k]) * 10.0f;
+                if (tenths > 32767.0f) tenths = 32767.0f; /* INT16_MIN is the invalid marker: clamp inside the int16 range */
+                if (tenths < -32767.0f) tenths = -32767.0f;
+                s_at.zone_trace[z][i] = (autotune_trace_sample_t)lroundf(tenths);
             }
-            float d = a->d_sum[k] / (float)a->n;
+            float d = a->n ? a->d_sum[k] / (float)a->n : 0.0f;
             if (!(d > 0.0f)) d = 0.0f;
             if (d > 1.0f) d = 1.0f;
             s_at.az_trace_duty[z][i] = (uint8_t)lroundf(d * 255.0f);
         }
-        s_at.az_trace_seg[i] = (uint8_t)(a->key | a->ev);
+        s_at.az_trace_seg[i] = (uint8_t)((a->started ? a->key : 0u) | a->ev);
         s_at.trace_count = (uint16_t)(i + 1u);
     }
     xSemaphoreGive(s_at.lock);
@@ -47,6 +59,9 @@ static void az_trace_store(az_ws_t *w)
     a->ev = 0u;
 }
 
+/* HOLD_NOW order in production: az_on_sample pushes the sample, then az_climb_end_check raises the event, which joins the accumulator of the
+ * stored sample that the next pushes complete; those pushes carry the SETTLE phase, so HOLD_NOW and the first SETTLE phase share one stored
+ * sample (a run that ends in between flushes it under the CLIMB key). */
 void az_trace_sample(az_ws_t *w, uint8_t segment_index)
 {
     az_trace_acc_t *a = &w->tr;

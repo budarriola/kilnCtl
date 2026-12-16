@@ -346,6 +346,22 @@ static void case_big_uncoupled(void)
     TEST_CHECK(o.seg_cp_done > 0 && o.tau_climb_s > 0.0f, "the checkpoint was decided and tau_climb_s reported");
     m1_dwell_checks(&o, "big_uncoupled", true);
     m1_trace_checks(&o, "big_uncoupled");
+    {
+        /* E3n review: a single-zone run after an all-zones run must not offer the previous run's duty and marker columns */
+        char e2[160] = {0};
+        bool had = false;
+        for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) had = had || s_at.az_trace_seg[i] != 0u;
+        TEST_CHECK(had, "the all-zones run left marker bytes (so the reset below is a real change)");
+        const bool ok = autotune_engine_run(0, 0.5f, AUTOTUNE_RULE_SIMC, e2, sizeof(e2));
+        bool zero = true;
+        for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) zero = zero && s_at.az_trace_seg[i] == 0u && s_at.az_trace_duty[0][i] == 0u && s_at.az_trace_duty[1][i] == 0u && s_at.az_trace_duty[2][i] == 0u;
+        autotune_engine_status_t st2;
+        autotune_engine_get_status(&st2);
+        static autotune_az_trace_row_t r2[4];
+        TEST_CHECK(ok && zero && st2.trace_period_s == 10u && autotune_engine_get_az_trace(r2, 0, 4) == 0u,
+                   e2[0] ? e2 : "a single-zone run after an all-zones run: the columns are zero, the period 10 s, no rows offered");
+        autotune_engine_abort("m1 trace test");
+    }
     TEST_CHECK(fabsf(o.t_test_c - M1_T_TEST_C) < 0.5f, "no zone ran out of headroom: T_test is the nominal");
 }
 
@@ -507,13 +523,18 @@ static void case_trace_16h(void)
         while (p < 4 && h10 >= phase_end_h10[p]) p++;
         w->ph = (az_p_t)p;
         if (w->ph != prev) want_changes++;
-        if (w->ph == AZ_P_SETTLE && prev != AZ_P_SETTLE) az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
         prev = w->ph;
         for (unsigned k = 0; k < 3; k++) {
             w->s_t[k] = 25.0f + 0.02f * (float)s + (float)k;
             w->s_d[k] = (s % 6u) < 3u ? 1.0f : 0.0f; /* a relay on half of the time */
         }
         az_trace_sample(w, (uint8_t)(p == 0 ? 0 : 1));
+        { /* production order (az_on_sample, then az_climb_end_check): the last CLIMB sample is pushed, THEN the hold-now event is raised */
+            const unsigned n10 = (s + 1u) / 36u;
+            unsigned pn = 0;
+            while (pn < 4 && n10 >= phase_end_h10[pn]) pn++;
+            if (p == AZ_P_CLIMB && pn == AZ_P_SETTLE) az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
+        }
     }
     az_trace_flush(w);
     static autotune_az_trace_row_t row[AUTOTUNE_ENGINE_MAX_SAMPLES + 8];
@@ -534,6 +555,15 @@ static void case_trace_16h(void)
     snprintf(m, sizeof(m), "16 h run: a marker at every phase change (%u wanted, %u seen), the hold-now and the dwell entry", want_changes, changes);
     TEST_CHECK(changes == want_changes && hold_now == 1u && dwell_marked, m);
     {
+        /* HOLD_NOW is raised after the last CLIMB sample, so it lands in the stored sample that carries the first SETTLE phase (they share one) */
+        size_t hn = got, st = got;
+        for (size_t i = 0; i < got; i++) {
+            if ((row[i].seg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) && hn == got) hn = i;
+            if (AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i].seg) == AZ_P_SETTLE && st == got) st = i;
+        }
+        TEST_CHECK(hn != got && hn == st, "HOLD_NOW and the settle entry share one stored sample (production order: sample, then event)");
+    }
+    {
         double sum = 0.0;
         for (size_t i = 0; i < got; i++) sum += row[i].duty[1];
         const double mean = got ? sum / (double)got : 0.0;
@@ -543,8 +573,128 @@ static void case_trace_16h(void)
     memset(&s_at, 0, sizeof(s_at));
 }
 
+static az_ws_t *tr_ws(void)
+{
+    sim_kiln_cfg_t plant;
+    m1_setup("big_uncoupled", &plant);
+    az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->nz = 3;
+    w->zi[0] = 0;
+    w->zi[1] = 1;
+    w->zi[2] = 2;
+    s_at.az_trace_period_s = (uint16_t)(AZ_TRACE_STRIDE * AAZ_GB_SAMPLE_S);
+    return w;
+}
+
+static void tr_push(az_ws_t *w, unsigned n, az_p_t ph, uint8_t seg, float t, float d)
+{
+    for (unsigned i = 0; i < n; i++) {
+        w->ph = ph;
+        for (unsigned k = 0; k < 3; k++) {
+            w->s_t[k] = t;
+            w->s_d[k] = d;
+        }
+        az_trace_sample(w, seg);
+    }
+}
+
+/* E3n review: overflow guard, the stride and the reset through the real az_claim, partial and event-only flushes, NaN duty, clamps. */
+static void case_trace_edges(void)
+{
+    TEST_SECTION("M1 trace: overflow guard, claim reset and stride, partial flush, NaN duty, clamps, events kept");
+    az_ws_t *w = tr_ws();
+    TEST_CHECK(w != NULL, "workspace");
+    if (!w) return;
+    char m[200];
+
+    /* overflow: 5760 samples fill the 1440 exactly; 40 more must neither store nor write past the arrays */
+    tr_push(w, 5760u, AZ_P_RAMP, 0, 100.0f, 0.5f);
+    TEST_CHECK(s_at.trace_count == 1440u && (w->flags & AUTOTUNE_AZ_FLAG_TRACE_FULL) == 0, "5760 samples: exactly 1440 stored, not yet full");
+    static uint8_t duty_snap[sizeof(s_at.az_trace_duty)], seg_snap[sizeof(s_at.az_trace_seg)];
+    static autotune_trace_sample_t zt_snap[sizeof(s_at.zone_trace) / sizeof(autotune_trace_sample_t)];
+    memcpy(duty_snap, s_at.az_trace_duty, sizeof(duty_snap));
+    memcpy(seg_snap, s_at.az_trace_seg, sizeof(seg_snap));
+    memcpy(zt_snap, s_at.zone_trace, sizeof(zt_snap));
+    tr_push(w, 40u, AZ_P_DWELL, 5, 900.0f, 1.0f);
+    az_trace_flush(w);
+    snprintf(m, sizeof(m), "5800 samples: trace_count stays %u (1440), TRACE_FULL set", (unsigned)s_at.trace_count);
+    TEST_CHECK(s_at.trace_count == 1440u && (w->flags & AUTOTUNE_AZ_FLAG_TRACE_FULL) != 0, m);
+    TEST_CHECK(memcmp(duty_snap, s_at.az_trace_duty, sizeof(duty_snap)) == 0 && memcmp(seg_snap, s_at.az_trace_seg, sizeof(seg_snap)) == 0 &&
+                   memcmp(zt_snap, s_at.zone_trace, sizeof(zt_snap)) == 0 && s_at.az_trace_period_s == 40u,
+               "no write past the arrays: every column, the next rows and the period are untouched");
+
+    /* claim: the period is 40 s and the stride exactly 4; a second claim resets the trace */
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    memset(w, 0, sizeof(*w));
+    w->nz = 3;
+    w->zi[0] = 0;
+    w->zi[1] = 1;
+    w->zi[2] = 2;
+    char err[96] = {0};
+    TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the claim is accepted");
+    TEST_CHECK(AZ_TRACE_STRIDE == 4u && s_at.az_trace_period_s == 40u, "through az_claim: the stride is exactly 4 and the period 40 s");
+    tr_push(w, 20u, AZ_P_HOLD, 1, 300.0f, 0.5f);
+    TEST_CHECK(s_at.trace_count == 5u, "20 samples = 5 stored");
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    memset(w, 0, sizeof(*w));
+    w->nz = 3;
+    w->zi[0] = 0;
+    w->zi[1] = 1;
+    w->zi[2] = 2;
+    TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the second claim is accepted");
+    {
+        bool zero = true;
+        for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) zero = zero && s_at.az_trace_seg[i] == 0u && s_at.az_trace_duty[0][i] == 0u && s_at.az_trace_duty[2][i] == 0u;
+        TEST_CHECK(s_at.trace_count == 0u && zero, "a second claim resets the trace: count 0, duty and marker columns zero");
+    }
+    s_at.state = AUTOTUNE_ENGINE_IDLE;
+
+    /* partial flush, NaN duty, clamps, segment clamp, the event raised after the last full stride */
+    memset(w, 0, sizeof(*w));
+    w->nz = 3;
+    w->zi[0] = 0;
+    w->zi[1] = 1;
+    w->zi[2] = 2;
+    s_at.trace_count = 0;
+    tr_push(w, 6u, AZ_P_RAMP, 2, 50.0f, 1.0f); /* 1 stored + 2 pending */
+    TEST_CHECK(s_at.trace_count == 1u, "6 samples: one stored, two pending");
+    az_trace_flush(w);
+    snprintf(m, sizeof(m), "a partial last sample is flushed (count %u) with the mean of its 2 samples (duty %u, reading %d)", (unsigned)s_at.trace_count,
+             (unsigned)s_at.az_trace_duty[1][1], (int)s_at.zone_trace[1][1]);
+    TEST_CHECK(s_at.trace_count == 2u && s_at.az_trace_duty[1][1] == 255u && s_at.zone_trace[1][1] == 500, m);
+    az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
+    az_trace_flush(w);
+    TEST_CHECK(s_at.trace_count == 3u && (s_at.az_trace_seg[2] & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) != 0 && s_at.zone_trace[0][2] == AUTOTUNE_TRACE_TEMP_INVALID &&
+                   s_at.az_trace_duty[0][2] == 0u,
+               "an event with no sample behind it (n == 0) is flushed as a sample at the run's end");
+    az_trace_flush(w);
+    TEST_CHECK(s_at.trace_count == 3u, "a second flush stores nothing");
+    tr_push(w, 4u, AZ_P_RAMP, 1, 50.0f, NAN);
+    TEST_CHECK(s_at.trace_count == 4u && s_at.az_trace_duty[0][3] == 0u && s_at.az_trace_duty[2][3] == 0u, "a NaN delivered duty is stored as 0");
+    tr_push(w, 4u, AZ_P_RAMP, 1, 99999.0f, 1.0f);
+    tr_push(w, 4u, AZ_P_RAMP, 1, -99999.0f, 1.0f);
+    TEST_CHECK(s_at.zone_trace[0][4] == 32767 && s_at.zone_trace[0][5] == -32767, "a reading outside the int16 range is clamped (never the invalid marker)");
+    tr_push(w, 4u, AZ_P_RAMP, 200u, 50.0f, 1.0f);
+    tr_push(w, 4u, AZ_P_RAMP, AZ_SEG_NONE, 50.0f, 1.0f);
+    TEST_CHECK(AUTOTUNE_AZ_TRACE_SEG_INDEX(s_at.az_trace_seg[6]) == 7u && AUTOTUNE_AZ_TRACE_SEG_INDEX(s_at.az_trace_seg[7]) == 7u, "a segment index above 7 clamps to 7");
+    /* two events inside one stride: a phase change and the hold-now are both kept, and the last phase wins */
+    tr_push(w, 1u, AZ_P_RAMP, 1, 50.0f, 1.0f);
+    tr_push(w, 1u, AZ_P_HOLD, 1, 50.0f, 1.0f);
+    az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
+    tr_push(w, 2u, AZ_P_CLIMB, 1, 50.0f, 1.0f);
+    {
+        const uint8_t sg = s_at.az_trace_seg[8];
+        TEST_CHECK((sg & AUTOTUNE_AZ_TRACE_SEG_CHANGE) != 0 && (sg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) != 0 && AUTOTUNE_AZ_TRACE_SEG_PHASE(sg) == AZ_P_CLIMB,
+                   "two events inside one stride (a phase change and the hold-now) are both kept");
+    }
+    free(w);
+    memset(&s_at, 0, sizeof(s_at));
+}
+
 int main(void)
 {
+    case_trace_edges();
     case_trace_16h();
     case_big_uncoupled();
     case_big_underpowered_top();
