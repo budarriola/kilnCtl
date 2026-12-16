@@ -210,6 +210,37 @@ static bool m1_hold_u(const sim_kiln_cfg_t *c, double t, double *u)
             if (u[i] > 4.0) u[i] = 4.0;
         }
     }
+    /* Jacobi did not converge (very strong coupling): damped Newton with the full finite-difference Jacobian */
+    for (int i = 0; i < 3; i++) u[i] = 0.5;
+    for (int it = 0; it < 200; it++) {
+        float d[3] = {0}, r[3] = {0};
+        for (int i = 0; i < nz; i++) d[i] = (float)u[i];
+        if (!sim_kiln_steady_state(c, NULL, d, NULL, r)) return false;
+        double f[3] = {0}, J[3][4] = {{0}}, worst = 0.0;
+        for (int i = 0; i < nz; i++) { f[i] = t - (double)r[i]; worst = fmax(worst, fabs(f[i])); }
+        if (worst < 0.02) return true;
+        for (int j = 0; j < nz; j++) {
+            float d2[3] = {d[0], d[1], d[2]}, r2[3] = {0};
+            d2[j] += 0.01f;
+            if (!sim_kiln_steady_state(c, NULL, d2, NULL, r2)) return false;
+            for (int i = 0; i < nz; i++) J[i][j] = ((double)r2[i] - (double)r[i]) / 0.01;
+        }
+        for (int i = 0; i < nz; i++) J[i][3] = f[i];
+        for (int k = 0; k < nz; k++) {
+            int pv = k;
+            for (int i = k + 1; i < nz; i++) if (fabs(J[i][k]) > fabs(J[pv][k])) pv = i;
+            if (fabs(J[pv][k]) < 1e-9) return false;
+            for (int c2 = 0; c2 < 4; c2++) { double tmp = J[k][c2]; J[k][c2] = J[pv][c2]; J[pv][c2] = tmp; }
+            for (int i = k + 1; i < nz; i++) { const double q = J[i][k] / J[k][k]; for (int c2 = k; c2 < 4; c2++) J[i][c2] -= q * J[k][c2]; }
+        }
+        double du[3] = {0};
+        for (int i = nz - 1; i >= 0; i--) { double a = J[i][3]; for (int j = i + 1; j < nz; j++) a -= J[i][j] * du[j]; du[i] = a / J[i][i]; }
+        for (int i = 0; i < nz; i++) {
+            u[i] += 0.7 * du[i];
+            if (u[i] < 0.001) u[i] = 0.001;
+            if (u[i] > 4.0) u[i] = 4.0;
+        }
+    }
     return false;
 }
 

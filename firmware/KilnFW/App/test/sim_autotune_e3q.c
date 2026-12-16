@@ -1,4 +1,4 @@
-// sim_autotune_e3q -- E3q of docs/AUTOTUNE_ALL_ZONES_PLAN.md: end-to-end acceptance of the all-zones autotune.
+﻿// sim_autotune_e3q -- E3q of docs/AUTOTUNE_ALL_ZONES_PLAN.md: end-to-end acceptance of the all-zones autotune.
 //
 // The REAL engine (autotune_engine*.c) against the E3j FAKE executor, on the S4 presets, several seeds per preset. This file
 // #includes sim_autotune_m1.c (its harness: m1_run, m1_out_t, the plant truth) with that file's main renamed, so the E3k..E3p
@@ -230,9 +230,11 @@ static void e3q_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ram
 static bool s_e3q_aux_on;   /* the aux option armed for the run */
 static bool s_e3q_aux_arm;  /* the aux claim mask changes once, in the middle of the dwell */
 static bool s_e3q_aux_seen;
+static unsigned s_e3q_aux_mask_ws;  /* every aux claim mask the engine workspace recorded during the run (it records one only when it polls the claim) */
 static void e3q_aux_tick(void)
 {
     if (s_e3q_aux_on && s_at.az_ws) s_at.az_ws->cfg.aux_enabled = true;
+    if (s_at.az_ws) s_e3q_aux_mask_ws |= (unsigned)s_at.az_ws->aux_mask;
     if (s_e3q_aux_arm && !s_e3q_aux_seen && s_at.az_ws && s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n > 60u) { fx_set_aux_mask(0x02u); s_e3q_aux_seen = true; }
 }
 
@@ -407,22 +409,6 @@ static double e3q_bound(const char *preset, const char *metric, double gate)
     for (size_t i = 0; k_km[i].preset; i++) if (!strcmp(k_km[i].preset, preset) && !strcmp(k_km[i].metric, metric)) return k_km[i].bound > gate ? k_km[i].bound : gate;
     return gate;
 }
-/* true = the run's K_i / w_i hold. The self-check below runs it on doctored numbers. */
-static bool e3q_gate_kw(const char *preset, double k_err, double w_err)
-{
-    return k_err <= e3q_bound(preset, "K_i", E3Q_K_GATE) && w_err <= e3q_bound(preset, "w_i", E3Q_W_GATE);
-}
-
-static void case_doctored_gate(void)
-{
-    TEST_SECTION("E3q doctored-result check: the K and w gates reject numbers over their bound and accept the in-bound ones");
-    TEST_CHECK(e3q_gate_kw("big_uncoupled", 0.012, 0.0), "a healthy K_i / w_i passes");
-    TEST_CHECK(!e3q_gate_kw("big_uncoupled", 0.12, 0.0), "a doctored K_i of 12 % fails (gate 5 %)");
-    TEST_CHECK(!e3q_gate_kw("big_uncoupled", 0.0, 0.09), "a doctored w_i of 9 % fails (gate 3 %)");
-    TEST_CHECK(e3q_gate_kw("small_tau15", 0.07, 0.0) && !e3q_gate_kw("small_tau15", 0.09, 0.0), "a known-miss preset passes inside its S2a bound and fails beyond it");
-    TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fisher_p(2, 20, 2, 20) > 0.99 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002, "Fisher exact p-values match the S4 hand values");
-}
-
 /* ---- the sweep -------------------------------------------------------------------------------------------------------- */
 typedef struct { const char *name; bool onezone; } e3q_preset_t;
 static const e3q_preset_t k_set_quick[] = {
@@ -492,38 +478,111 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z_pwr0p7", "over_excess", 1.4888},
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 1.0290},
+    {"big_dead_time_x2", "unsoaked_runs", 1.0000},
+    {"big_coupling_vstrong", "over_excess", 0.6536},
+    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
     {"ALL", "pooled_guard_g4", 10.0000},
     {"ALL", "bringup_g3", 25.0000},
     {NULL, NULL, 0.0}};
+/* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
+ * all-NOT_SOAKED, all-no-truth or all-no-dwell must fail, not pass vacuously. The hold_* presets and the two reach-stop kilns have few or no dwell
+ * runs BY DESIGN (checkpoint stop / reach stop / refusal, see the plan's E3q note): their expected counts are listed as measured. */
+typedef struct { const char *preset; int dwell, gated; } e3q_exp_t;
+static const e3q_exp_t k_exp[] = {
+    {"big_uncoupled", 5, 5},
+    {"big_uneven_power70", 5, 5},
+    {"big_top_loss_x1p5", 4, 4},
+    {"big_dead_time_x2", 5, 4},
+    {"big_underpowered_top", 5, 5},
+    {"big_coupling_strong", 4, 4},
+    {"big_coupling_vstrong", 5, 5},
+    {"asym_unc_power70", 5, 5},
+    {"asym_unc_toploss", 5, 5},
+    {"size_20min_1z", 5, 5},
+    {"small_tau15", 5, 5},
+    {"small_tau15_b20", 5, 5},
+    {"small_tau30_b50", 5, 5},
+    {"small_tau30_pwr0p7", 5, 5},
+    {"small_tau30_pwr1p5", 5, 5},
+    {"small_tau60_pwr0p7", 5, 5},
+    {"small_tau60_pwr1p5", 4, 3},
+    {"size_90min_3z", 5, 5},
+    {"size_3h_3z", 5, 5},
+    {"size_3h_3z_b20", 5, 5},
+    {"size_3h_3z_pwr0p7", 2, 2},
+    {"size_6h_3z", 1, 1},
+    {"hold_0p86", 0, 0},
+    {"hold_1p10", 0, 0},
+    {"hold_1p20", 0, 0},
+    {"hold_1p10_6h", 0, 0},
+    {NULL, 0, 0}};
 static int s_shift_hits, s_gen;
 static int s_nseeds_run = 5;
-/* value against its limit: inside = fine; beyond = must be a listed shift and inside its bound. */
+/* value against its limit: inside = fine; beyond = must be a listed shift and inside its bound; NaN never passes (fail closed). Pure: no printing, no
+ * TEST_CHECK, so the doctored-result self-check runs the same code the sweep does. */
+typedef enum { E3Q_J_OK, E3Q_J_SHIFT_OK, E3Q_J_SHIFT_BAD, E3Q_J_UNLISTED, E3Q_J_NAN } e3q_judged_t;
+static e3q_judged_t e3q_judge(const char *preset, const char *metric, double value, double limit, bool is_count, int nseeds, double *bound_out)
+{
+    if (isnan(value)) return E3Q_J_NAN;
+    if (!(value > limit)) return E3Q_J_OK;
+    const double scale = (double)nseeds / 5.0;
+    for (size_t i = 0; k_shift[i].preset; i++) {
+        if (strcmp(k_shift[i].preset, preset) || strcmp(k_shift[i].metric, metric)) continue;
+        const double bound = is_count ? ceil(k_shift[i].bound * scale) : k_shift[i].bound * (nseeds > 5 ? 1.5 : 1.0);
+        if (bound_out) *bound_out = bound;
+        return value <= bound ? E3Q_J_SHIFT_OK : E3Q_J_SHIFT_BAD;
+    }
+    return E3Q_J_UNLISTED;
+}
 static void e3q_metric(const char *preset, const char *metric, double value, double limit, bool is_count)
 {
     char m[300];
-    if (!(value > limit)) return;
     if (s_gen) {
-        printf("GEN    {\"%s\", \"%s\", %.4f},\n", preset, metric, is_count ? value : ceil(value * 1.2 * 10000.0) / 10000.0);
+        if (value > limit) printf("GEN    {\"%s\", \"%s\", %.4f},\n", preset, metric, is_count ? value : ceil(value * 1.2 * 10000.0) / 10000.0);
         return;
     }
+    if (isnan(value)) {
+        snprintf(m, sizeof(m), "%s %s: the value is NaN (a metric that cannot be computed fails closed)", preset, metric);
+        TEST_CHECK(false, m);
+        return;
+    }
+    if (!(value > limit)) return;
     if (s_nseeds_run != 5) { /* the tables are the 5-seed measurement: a larger sweep is a REPORT (the numbers go to the plan), its exit code stays with the hard invariants */
         printf("  E3Q REPORT %s %s: %.4f beyond its limit %.4f (%d seeds)\n", preset, metric, value, limit, s_nseeds_run);
         return;
     }
-    const double scale = (double)s_nseeds_run / 5.0;
-    for (size_t i = 0; k_shift[i].preset; i++) {
-        if (strcmp(k_shift[i].preset, preset) || strcmp(k_shift[i].metric, metric)) continue;
-        const double bound = is_count ? ceil(k_shift[i].bound * scale) : k_shift[i].bound * (s_nseeds_run > 5 ? 1.5 : 1.0);
+    double bound = 0.0;
+    const e3q_judged_t j = e3q_judge(preset, metric, value, limit, is_count, s_nseeds_run, &bound);
+    if (j == E3Q_J_SHIFT_OK || j == E3Q_J_SHIFT_BAD) {
         s_shift_hits++;
         printf("  E3Q SHIFT %s %s: %.4f beyond its limit %.4f (known shift, bound %.4f)\n", preset, metric, value, limit, bound);
         snprintf(m, sizeof(m), "known shift %s %s %.4f stays inside its bound %.4f", preset, metric, value, bound);
-        TEST_CHECK(value <= bound, m);
+        TEST_CHECK(j == E3Q_J_SHIFT_OK, m);
         return;
     }
     snprintf(m, sizeof(m), "%s %s: %.4f within its gate %.4f (not a listed shift)", preset, metric, value, limit);
     TEST_CHECK(false, m);
 }
 
+/* The doctored-result self-check runs the LIVE path (e3q_bound for the limit, e3q_judge for the verdict, the same k_shift table the sweep reads). */
+static void case_doctored_gate(void)
+{
+    TEST_SECTION("E3q doctored-result check: the live gate path rejects numbers over their bound, accepts the in-bound ones and fails closed on NaN");
+    double b = 0.0;
+    TEST_CHECK(e3q_judge("big_uncoupled", "K_i", 0.012, e3q_bound("big_uncoupled", "K_i", E3Q_K_GATE), false, 5, &b) == E3Q_J_OK, "a healthy K_i passes");
+    TEST_CHECK(e3q_judge("big_uncoupled", "K_i", 0.12, e3q_bound("big_uncoupled", "K_i", E3Q_K_GATE), false, 5, &b) == E3Q_J_UNLISTED, "a doctored K_i of 12 % fails (gate 5 %)");
+    TEST_CHECK(e3q_judge("big_uncoupled", "w_i", 0.09, e3q_bound("big_uncoupled", "w_i", E3Q_W_GATE), false, 5, &b) == E3Q_J_UNLISTED, "a doctored w_i of 9 % fails (gate 3 %)");
+    TEST_CHECK(e3q_judge("big_uncoupled", "K_i", NAN, e3q_bound("big_uncoupled", "K_i", E3Q_K_GATE), false, 5, &b) == E3Q_J_NAN, "a NaN K_i fails closed");
+    TEST_CHECK(e3q_judge("big_uncoupled", "K_i", INFINITY, e3q_bound("big_uncoupled", "K_i", E3Q_K_GATE), false, 5, &b) == E3Q_J_UNLISTED, "an infinite K_i fails");
+    /* a known-miss K_i of the S2a table: inside its bound it is a listed shift that passes, beyond it fails */
+    const double lim = e3q_bound("size_6h_3z", "K_i", E3Q_K_GATE);
+    TEST_CHECK(e3q_judge("size_6h_3z", "K_i", lim + 0.01, lim, false, 5, &b) == E3Q_J_SHIFT_OK && b > lim, "a listed K_i shift passes inside its bound");
+    TEST_CHECK(e3q_judge("size_6h_3z", "K_i", b * 1.1, lim, false, 5, &b) == E3Q_J_SHIFT_BAD, "a listed K_i shift fails beyond its bound");
+    TEST_CHECK(e3q_judge("big_dead_time_x2", "cap_runs", 1.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_OK && e3q_judge("big_dead_time_x2", "cap_runs", 4.0, 0.0, true, 5, &b) == E3Q_J_SHIFT_BAD,
+               "a count shift passes at its measured count and fails above it");
+    TEST_CHECK(e3q_judge("big_uncoupled", "unsoaked_runs", 1.0, 0.0, true, 5, &b) == E3Q_J_UNLISTED, "one run regressing to NOT_SOAKED on an unlisted preset fails");
+    TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fisher_p(2, 20, 2, 20) > 0.99 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002, "Fisher exact p-values match the S4 hand values");
+}
 static e3q_acc_t s_terr_acc, s_abs_acc;      /* pooled T_test error, detector gate */
 static int s_pool_trip_m[E3Q_REASONS], s_pool_trip_o[E3Q_REASONS], s_pool_n_fire, s_pool_bu[E3Q_REASONS], s_pool_bu_runs;
 
@@ -621,6 +680,22 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
         printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,
                e3q_bound(ps->name, "K_i", E3Q_K_GATE), P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), P->n_det_out, P->n_hold_hi, P->n_false_trig,
                ps->onezone ? "; relay Ku/Tu/L worst printed below" : "");
+    {
+        const int gated = P->n_dwell - P->n_notruth - P->n_unsoaked;
+        if (s_gen) printf("GEN_EXP    {\"%s\", %d, %d},\n", ps->name, P->n_dwell, gated);
+        else if (s_nseeds_run == 5) {
+            const e3q_exp_t *e = NULL;
+            for (size_t i = 0; k_exp[i].preset; i++) if (!strcmp(k_exp[i].preset, ps->name)) e = &k_exp[i];
+            snprintf(m, sizeof(m), "%s: an expected dwell / gated count is listed", ps->name);
+            TEST_CHECK(e != NULL, m);
+            if (e) {
+                e3q_metric(ps->name, "dwell_short", (double)(e->dwell > P->n_dwell ? e->dwell - P->n_dwell : 0), 0.0, true);
+                e3q_metric(ps->name, "gated_short", (double)(e->gated > gated ? e->gated - gated : 0), 0.0, true);
+            }
+        }
+    }
+    e3q_metric(ps->name, "unsoaked_runs", (double)P->n_unsoaked, 0.0, true);
+    e3q_metric(ps->name, "notruth_runs", (double)P->n_notruth, 0.0, true);
     e3q_metric(ps->name, "aborted_runs", (double)P->n_abort, 0.0, true);
     e3q_metric(ps->name, "cap_runs", (double)P->n_cap, 0.0, true);
     e3q_metric(ps->name, "K_i", P->k_worst, e3q_bound(ps->name, "K_i", E3Q_K_GATE), false);
@@ -803,13 +878,48 @@ static void case_no_relay_hold(void)
 
 /* ---- unit F on every abort -------------------------------------------------------------------------------------------- */
 void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
-static bool text_is_f_only(const char *t)
+/* Counts the temperature units of a text: a C or F that follows a number ("123.0 C", "5C", "12.0F"), a degree sign ("\xC2\xB0C" in UTF-8), or ends the text
+ * after a space (" C"), and is not part of a longer word ("TC", "Celsius" are not units). n_c counts Celsius units, n_f Fahrenheit ones. */
+static void text_units(const char *t, int *n_c, int *n_f)
 {
-    for (const char *p = t; *p; p++) {
-        if (*p == 'C' && p > t && ((p[-1] >= '0' && p[-1] <= '9') || p[-1] == '.')) return false; /* a number followed by C */
-        if (*p == 'C' && (p[1] == '/' || p[1] == ' ') && p > t && p[-1] == ' ') return false;     /* a bare " C " unit */
+    *n_c = *n_f = 0;
+    const size_t len = strlen(t);
+    for (size_t i = 0; i < len; i++) {
+        const char ch = t[i];
+        if (ch != 'C' && ch != 'F') continue;
+        if (i + 1 < len && ((t[i + 1] >= 'a' && t[i + 1] <= 'z') || (t[i + 1] >= 'A' && t[i + 1] <= 'Z') || (t[i + 1] >= '0' && t[i + 1] <= '9'))) continue; /* part of a word */
+        bool unit = false;
+        if (i >= 1 && t[i - 1] >= '0' && t[i - 1] <= '9') unit = true;                                   /* "5C" */
+        else if (i >= 2 && (unsigned char)t[i - 2] == 0xC2u && (unsigned char)t[i - 1] == 0xB0u) unit = true;   /* degree sign + C */
+        else if (i >= 1 && t[i - 1] == ' ' && (i + 1 == len || t[i + 1] == '.' || t[i + 1] == ',' || t[i + 1] == '/' || t[i + 1] == ')' || t[i + 1] == ':' || t[i + 1] == ' ')) {
+            size_t j = i - 1;
+            while (j > 0 && t[j - 1] == ' ') j--;
+            if (j >= 1 && ((t[j - 1] >= '0' && t[j - 1] <= '9') || i + 1 == len)) unit = true;            /* "123.0 C", or a trailing " C" */
+        }
+        if (!unit) continue;
+        if (ch == 'C') (*n_c)++; else (*n_f)++;
     }
-    return true;
+}
+/* No Celsius unit anywhere; with need_f, at least one Fahrenheit unit (the text carries a temperature). */
+static bool text_is_f_only_ex(const char *t, bool need_f)
+{
+    int c, f;
+    text_units(t, &c, &f);
+    return c == 0 && (!need_f || f > 0);
+}
+static bool text_is_f_only(const char *t) { return text_is_f_only_ex(t, false); }
+static void case_unit_text_check(void)
+{
+    TEST_SECTION("E3q unit F: the text checker itself sees every Celsius spelling and demands an F where a temperature appears");
+    TEST_CHECK(!text_is_f_only("T_test 1100.0 C is above 1000.0 C"), "\"1100.0 C\" is a Celsius unit");
+    TEST_CHECK(!text_is_f_only("zone 1 reads 5C"), "\"5C\" is a Celsius unit");
+    TEST_CHECK(!text_is_f_only("at 600\xC2\xB0" "C now"), "a degree-sign C (UTF-8) is a Celsius unit");
+    TEST_CHECK(!text_is_f_only("ramp 3.00 C/min is over the limit"), "\"3.00 C/min\" is a Celsius unit");
+    TEST_CHECK(!text_is_f_only("the kiln stopped at 120 C."), "\"120 C.\" is a Celsius unit");
+    TEST_CHECK(!text_is_f_only("target too hot, in C"), "a trailing \" C\" is a Celsius unit");
+    TEST_CHECK(text_is_f_only("element weak or dead, or TC out of place") && text_is_f_only("Celsius is not shown"), "words that contain C are not units");
+    TEST_CHECK(text_is_f_only_ex("T_test 2012.0F is above 1832.0F", true) && !text_is_f_only_ex("no temperature here", true), "a text with a temperature must carry an F");
+    TEST_CHECK(text_is_f_only_ex("ramp 5.40 F/min over 3.0 F/min", true), "\"F/min\" is Fahrenheit");
 }
 static void case_unit_f_aborts(void)
 {
@@ -843,13 +953,19 @@ static void case_unit_f_aborts(void)
         m1_setup("big_uncoupled", &dummy);
         char err[200] = {0};
         s_stub_max_temp_c = 1000.0f;
-        TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "F") != NULL && text_is_f_only(err), err);
+        TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && text_is_f_only_ex(err, true), err);
         printf("  E3Q unit F refusal: \"%s\"\n", err);
+        n++;
+        s_stub_max_temp_c = M1_MAX_TEMP_C;
+        /* a refusal that names the zone's reading and the T_test margin: T_test 90 C is below the kiln's ambient + 100 C */
+        err[0] = 0;
+        TEST_CHECK(!autotune_engine_run_all(90.0f, err, sizeof(err)) && strstr(err, "reads") != NULL && text_is_f_only_ex(err, true), err);
+        printf("  E3Q unit F refusal (zone reads): \"%s\"\n", err);
         n++;
         s_stub_max_temp_c = M1_MAX_TEMP_C;
     }
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
-    TEST_CHECK(n >= 6, "every abort path and a refusal was checked in F");
+    TEST_CHECK(n >= 7, "every abort path and two refusals that carry a temperature were checked in F");
 }
 
 /* ---- aux on / off ------------------------------------------------------------------------------------------------------- */
@@ -864,6 +980,7 @@ static void case_aux(void)
         s_e3q_aux_on = on != 0;
         s_e3q_aux_arm = true;
         s_e3q_aux_seen = false;
+        s_e3q_aux_mask_ws = 0u;
         fx_set_aux_mask(0u);
         m1_run("size_20min_1z", NULL, 16 * 3600, &o2);
         const bool seen = s_e3q_aux_seen;
@@ -875,8 +992,8 @@ static void case_aux(void)
         snprintf(m, sizeof(m), "aux %s: the mask changed mid-dwell (%d) and AUX_RESTART is %s (ticks %d against %d)", on ? "on" : "off", (int)seen,
                  on ? "set and the dwell ran longer" : "never set, the run is as long as without the change", o2.ticks, base.ticks);
         TEST_CHECK(seen && (on ? ((o2.flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) != 0 && o2.ticks > base.ticks) : ((o2.flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) == 0 && o2.ticks == base.ticks)), m);
-        snprintf(m, sizeof(m), "aux %s: the aux outputs were never written by the run", on ? "on" : "off");
-        TEST_CHECK(!fx_last_cfg()->aux_enabled, m);
+        snprintf(m, sizeof(m), "aux %s: the engine %s the claim mask (workspace recorded 0x%X)", on ? "on" : "off", on ? "polled and recorded" : "never polled", s_e3q_aux_mask_ws);
+        TEST_CHECK(on ? s_e3q_aux_mask_ws == 0x02u : s_e3q_aux_mask_ws == 0u, m);
         printf("  E3Q aux %s: ticks %d -> %d, flags 0x%X\n", on ? "on" : "off", base.ticks, o2.ticks, (unsigned)o2.flags);
     }
     s_e3q_tick_cb = NULL;
@@ -899,6 +1016,7 @@ static void case_guard_canary(void)
 int main(void)
 {
     case_doctored_gate();
+    case_unit_text_check();
     case_guard_canary();
     case_sweep();
     case_uneven_closed_loop();
