@@ -1282,7 +1282,9 @@ typedef struct az_ws {
     char     rl_scratch[8];
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];
+    float    rl_off_c[AAZ_MAX_ZONES]; /* E3r: the zone's reading when its current run of OFF writes began */
     uint16_t rl_off_s[AAZ_MAX_ZONES]; /* E3r: seconds the zone's relay has been written OFF in a row (the relay's own command) */
+    float    rl_defer_c; /* E3r: the hottest zone's reading when the current over-band excursion began */
     uint16_t rl_defer_s; /* E3r: seconds an over-band excursion has been held back for a verdict (at most AZ_RL_DEFER_MAX_S) */
     float    rl_g3_used; /* E3r: the guard-3 margin of the last relay judgment */
     float    rl_g3_base[AAZ_MAX_ZONES]; /* E3r: each zone's configured guard 3 margin (the relay raises it to its own band) */

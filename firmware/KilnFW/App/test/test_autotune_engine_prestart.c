@@ -10476,6 +10476,7 @@ static void test_e3o_relay_guards_case6(void)
         o_tick();
         TEST_CHECK(k_running() && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "E3r: over the band at the low level with no OFF write yet: the run waits (a coast is not a weld)");
         rw->rl_off_s[1] = AZ_RL_WELD_OFF_S;
+        rw->rl_off_c[1] = rw->last_good_c[1] - 10.0f; /* it has risen 10 C since the OFF writes began */
         rw->rl_hi = false;
         o_stub_temps();
         o_tick();

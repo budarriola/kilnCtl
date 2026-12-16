@@ -507,7 +507,8 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
 
 /* The board-wide fault source of a global trip: latched until the operator acknowledges it. */
 #define AZ_RL_DEFER_MAX_S 300u /* E3r: an over-band excursion at the HIGH level waits at most this long for the relay to flip low before the Quick result */
-#define AZ_RL_WELD_OFF_S 30u /* E3r: written OFF this long (s) and still past the relay band: not a coast */
+#define AZ_RL_WELD_OFF_S 60u  /* E3r: written OFF this long (s), still past the relay band and still rising by AZ_RL_WELD_RISE_C: not a coast */
+#define AZ_RL_WELD_RISE_C 4.0f
 static AZ_NOINLINE void az_rl_raise_global(uint32_t source)
 {
     if (s_at.safety) (void)safety_link_set_fault_source(s_at.safety, source, true);
@@ -581,8 +582,9 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         anypast = true;
         const float settle = s_at.zr[w->zi[k]].guard_cfg.off_settle_s > 0.0f ? s_at.zr[w->zi[k]].guard_cfg.off_settle_s : 120.0f;
         /* heat is off when the guard's own off window has run past the settle, or when the relay has itself written this zone OFF for AZ_RL_WELD_OFF_S in a row
-         * (a zone welded shut crosses the band inside the guard's 120 s settle; a coast stops climbing a few tens of seconds after the write) */
-        if ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || w->rl_off_s[k] >= AZ_RL_WELD_OFF_S) {
+         * (a zone welded shut crosses the band inside the guard's 120 s settle) AND has risen AZ_RL_WELD_RISE_C since then (a healthy coast over the band
+         * stops climbing; a 30 s criterion without the rise latched a healthy big_dead_time_x2 seed) */
+        if ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (w->rl_off_s[k] >= AZ_RL_WELD_OFF_S && w->last_good_c[k] - w->rl_off_c[k] >= AZ_RL_WELD_RISE_C)) {
             az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
             snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test with heat commanded off %us)", (unsigned)w->zi[k],
                      (double)(w->last_good_c[k] - w->t_test_c), (unsigned)w->rl_off_s[k]);
@@ -592,11 +594,25 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         defer = true; /* at the low level: the relay wants less heat and has not yet written this zone off long enough to tell a coast from a weld; at the high level: it flips low
                        * as soon as the mean passes T_test + h (the welded zone drags the mean up), so wait for that (bounded) before calling it an overdrive */
     }
-    if (!anypast) w->rl_defer_s = 0u;
-    else if (w->rl_hi && w->rl_defer_s >= AZ_RL_DEFER_MAX_S) defer = false; /* waited long enough at the high level: the Quick result as before */
-    else if (w->rl_defer_s < 0xFFFFu) w->rl_defer_s++;
-    /* a zone past its band while the relay is at its LOW level waits (up to AZ_RL_WELD_OFF_S of OFF writes) before the Quick result: still over then means welded.
-     * The kiln limit never waits. */
+    if (!anypast) {
+        w->rl_defer_s = 0u;
+    } else {
+        if (w->rl_defer_s == 0u) w->rl_defer_c = c;
+        if (w->rl_defer_s >= AZ_RL_DEFER_MAX_S) {
+            defer = false; /* waited long enough: ... */
+            if (c - w->rl_defer_c >= AZ_RL_WELD_RISE_C) { /* ... and the zone has kept climbing over its band the whole time (relay flipped, OFF written, no stop): the heat does not stop */
+                az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
+                snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test, still climbing after %us over the relay band)", (unsigned)w->zi[hot],
+                         (double)(c - w->t_test_c), (unsigned)w->rl_defer_s);
+                az_rl_end_run(w, false);
+                return true;
+            }
+        } else if (w->rl_defer_s < 0xFFFFu) {
+            w->rl_defer_s++;
+        }
+    }
+    /* a zone past its band waits (up to AZ_RL_DEFER_MAX_S) for a verdict before the Quick result: the relay flips low, its OFF writes accumulate, and a zone that is
+     * still over the band and still rising is a weld. The kiln limit never waits. */
     if (defer && !kiln_near) return false;
     if (w->last_good_c[hot] - w->last_good_c[cold] > 1.5f * bmax) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
         snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0fC over)", (unsigned)w->zi[cold], (unsigned)w->zi[hot],
@@ -722,7 +738,12 @@ static AZ_NOINLINE void az_rl_write(az_ws_t *w, uint32_t off_epoch)
         all = (uint8_t)(all | m);
         if (want[k]) on_mask = (uint8_t)(on_mask | m);
         w->rl_acc_on[k] += want[k] ? 1.0f : 0.0f;
-        w->rl_off_s[k] = want[k] ? 0u : (uint16_t)(w->rl_off_s[k] < 0xFFFFu ? w->rl_off_s[k] + 1u : w->rl_off_s[k]);
+        if (want[k]) {
+            w->rl_off_s[k] = 0u;
+        } else {
+            if (w->rl_off_s[k] == 0u) w->rl_off_c[k] = w->last_good_c[k];
+            if (w->rl_off_s[k] < 0xFFFFu) w->rl_off_s[k]++;
+        }
     }
     const esp_err_t err = kiln_io_owner_command_set_relay_mask_authorized_since(all, on_mask, off_epoch);
     if (err != ESP_OK) ESP_LOGW(AT_TAG, "all-zones relay write failed: %s", esp_err_to_name(err));
