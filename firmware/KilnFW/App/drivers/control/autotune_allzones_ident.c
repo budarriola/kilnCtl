@@ -5,6 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef ESP_PLATFORM /* host only: every exp() in this file is counted (a test asserts one per fit pass, not one per sample) */
+uint32_t aaz_exp_libm_calls;
+static double aaz_counted_exp(double x)
+{
+    aaz_exp_libm_calls++;
+    return (exp)(x);
+}
+#define exp(x) aaz_counted_exp(x)
+#endif
+
 #define AAZ_PI 3.14159265358979323846
 
 double aaz_delivered_duty(double commanded, double supply_factor) { return commanded * supply_factor; }

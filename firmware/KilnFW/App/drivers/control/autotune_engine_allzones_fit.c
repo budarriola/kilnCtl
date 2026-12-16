@@ -178,7 +178,7 @@ AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
         memset(&full, 0, sizeof(full));
         if (aaz_exp_fit(w->dscr[0], n, (double)AAZ_GB_SAMPLE_S, 0.0, &full)) {
             w->hc_u[k] = (float)full.u_inf;
-            w->hc_tau[k] = full.at_edge ? NAN : (float)full.tau_s; /* an extrapolated tau is not a floor */
+            w->hc_tau[k] = (float)full.tau_s; /* an edge tau is a lower bound: exactly what the stationarity floor needs on a slow kiln */
             w->hc_have |= (uint8_t)(1u << k);
             if (!aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) ||
                 (double)n * (double)AAZ_GB_SAMPLE_S < 2.0 * full.tau_s) {
@@ -263,9 +263,9 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
             aaz_exp_fit_t hf;
             memset(&hf, 0, sizeof(hf));
             if (w->hold_n >= 8u && aaz_exp_fit(w->dscr[0], (int)w->hold_n, (double)AAZ_GB_SAMPLE_S, 0.0, &hf)) w->u_cp[k] = hf.u_inf;
-            if (!hf.at_edge) hf_tau = hf.tau_s;
+            hf_tau = hf.tau_s; /* edge or not: a lower bound is a valid floor (NaN is skipped below) */
         }
-        if (isfinite(hf_tau) && (float)hf_tau > w->hold_tau_s) w->hold_tau_s = (float)hf_tau; /* the dwell stationarity window floor (checkpoint tau; not an edge extrapolation) */
+        if (isfinite(hf_tau) && (float)hf_tau > w->hold_tau_s) w->hold_tau_s = (float)hf_tau; /* the dwell stationarity window floor (checkpoint tau, an edge tau included) */
         if (!isfinite(w->u_cp[k])) {
             all_curve = false;
             w->has_curve[k] = false;
@@ -613,4 +613,4 @@ bool az_ws_note_aux(az_ws_t *w, uint8_t mask)
     w->dwell_pending = 0u;
     memset(w->dz_ok, 0, sizeof(w->dz_ok));
     return true;
-}
+}

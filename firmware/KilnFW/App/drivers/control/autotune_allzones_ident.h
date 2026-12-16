@@ -77,6 +77,7 @@ extern uint32_t aaz_ident_exp_calls;
 #define AAZ_FIT_YIELD() vTaskDelay(1)
 #else
 extern uint32_t aaz_fit_yield_calls;
+extern uint32_t aaz_exp_libm_calls; /* every exp() call made inside autotune_allzones_ident.c */
 #define AAZ_FIT_YIELD() (aaz_fit_yield_calls++)
 #endif
 /* Stationarity: the means of the last two consecutive windows of 0.3 max(tau_z, tau_floor) move by less than 2% of the

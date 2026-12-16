@@ -9664,7 +9664,7 @@ static void test_e3l_review_fixes(void)
                "the cap path fits one zone per tick: three zones take three ticks, then the flagged result");
     TEST_CHECK(s_k_exp_tick_max > 0u && s_k_exp_tick_max <= 260u, "and each of those ticks stays within one zone's fits");
 
-    /* the dwell stationarity floor is the checkpoint tau, but never an edge extrapolation (a hold with no visible decay) */
+    /* the dwell stationarity floor is the checkpoint tau, an edge tau included: it is a lower bound, what a slow kiln (6 h, 3x load) needs */
     {
         static az_ws_t w;
         uint8_t zi[3] = {0, 1, 2};
@@ -9676,7 +9676,7 @@ static void test_e3l_review_fixes(void)
         aaz_exp_fit_t f;
         TEST_CHECK(aaz_exp_fit(y, 200, 10.0, 0.0, &f) && f.at_edge, "a hold with no visible decay fits on the grid edge");
         az_ws_checkpoint(&w, true, 1000.0);
-        TEST_CHECK(w.hold_tau_s == 0.0f, "an edge tau is no stationarity floor (hold_tau_s stays 0)");
+        TEST_CHECK(w.hold_tau_s > 0.0f && isfinite(w.hold_tau_s), "an edge tau IS the stationarity floor (hold_tau_s > 0, finite)");
     }
 
     /* the fit itself: exp per pass, not per sample (1440 samples) */
@@ -9688,9 +9688,10 @@ static void test_e3l_review_fixes(void)
         w.hold_tau_s = 600.0f;
         w.dwell_n = AZ_DWELL_N;
         for (uint16_t j = 0; j < AZ_DWELL_N; j++) w.dwell_u[0][j] = 0.55f + 0.1f * expf(-(float)j * 10.0f / 600.0f) + 0.003f * sinf((float)j);
-        const uint32_t c0 = aaz_ident_exp_calls, y0 = aaz_fit_yield_calls;
+        const uint32_t c0 = aaz_ident_exp_calls, y0 = aaz_fit_yield_calls, l0 = aaz_exp_libm_calls;
         az_ws_dwell_fit_one(&w, 0);
         const uint32_t used = aaz_ident_exp_calls - c0;
+        TEST_CHECK(used >= 90u && aaz_exp_libm_calls - l0 <= used + 80u, "libm exp() calls in a fit are one per pass plus about 33 per fit for the tau search (under 300 for n = 1440, two fits), never one per sample (about 140000)");
         TEST_CHECK(aaz_fit_yield_calls - y0 >= 10u, "a 1440-sample fit yields at least 10 times (every 8 passes), so no stretch of it starves idle");
         TEST_CHECK(w.dz_ok[0] && used > 0u && used <= 260u, "one zone's dwell fit at 1440 samples: at most ~200 exp calls (two fits), not 2 x 97 x 1440");
     }
