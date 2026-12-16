@@ -218,3 +218,19 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s)
     if (w->ph != AZ_P_CLIMB && w->ph != AZ_P_SETTLE && !nocp_ramp) return false;
     return elapsed_s + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
 }
+
+bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c)
+{
+    const bool nocp_ramp = w->ph == AZ_P_RAMP && w->seg_cp == AZ_SEG_NONE;
+    if (w->fire_pending) return false;
+    if (w->ph == AZ_P_SETTLE) { /* the climb arrived at the nominal T_test but a zone has not got into band (asymptotic approach): lower it once, to what the lagging zone reads */
+        if ((w->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) || !(lo_c < w->t_test_c - AZ_BAND_C)) return false;
+    } else if (w->ph != AZ_P_CLIMB && !nocp_ramp) {
+        return false;
+    }
+    if (elapsed_s + AZ_BUDGET_SETTLE_S + AZ_DWELL_MIN_SAMPLES * (uint32_t)AAZ_GB_SAMPLE_S < (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) return false;
+    if (!isfinite(lo_c) || lo_c > w->t_test_c || lo_c > w->kiln_max_c) return false;
+    if (!(lo_c > w->start_c + AUTOTUNE_AZ_T_TEST_MARGIN_C)) return false; /* every zone must have started below T_test - 100 C (Q19) */
+    if (w->seg_cp != AZ_SEG_NONE && !(lo_c > w->t_cp_c)) return false;
+    return true;
+}

@@ -54,6 +54,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
     {AUTOTUNE_AZ_FLAG_RELAY_WINDOW, "relay_window"},
     {AUTOTUNE_AZ_FLAG_RELAY_TIME, "relay_time"},
+    {AUTOTUNE_AZ_FLAG_T_TEST_BUDGET, "t_test_budget"},
 };
 /* E3p: the per-zone result block. Names of AUTOTUNE_AZ_RF_* and the result kinds. */
 static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {

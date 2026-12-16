@@ -837,9 +837,14 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
             return;
         }
     }
+    float lo = w->last_good_c[0]; /* the lagging zone limits what every zone can hold */
+    for (uint8_t k = 1; k < w->nz; k++) lo = fminf(lo, w->last_good_c[k]);
+    if (az_guard_budget_hold(w, at_ticks_to_s(xTaskGetTickCount() - w->start_tick), lo)) { /* E3v: hold at the lagging zone's reading and measure a flagged dwell there */
+        w->fire_pending = true;
+        w->t_fire_c = lo;
+        w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
+    }
     if (az_guard_budget_out(w, at_ticks_to_s(xTaskGetTickCount() - w->start_tick))) {
-        float lo = w->last_good_c[0]; /* the lagging zone limits what every zone can hold */
-        for (uint8_t k = 1; k < w->nz; k++) lo = fminf(lo, w->last_good_c[k]);
         az_reach_stop(w, w->ph == AZ_P_SETTLE ? w->t_test_c : lo, 0u, "the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell result");
         return;
     }

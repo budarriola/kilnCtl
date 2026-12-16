@@ -1138,6 +1138,8 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
 #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
 #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
+#define AZ_DWELL_CONV_TAU_FRAC 0.1           /* E3v: the lag grows with the fitted tau: max(AZ_DWELL_CONV_LAG, 0.1 tau), at most half the dwell */
+int az_dwell_conv_lag(double tau_s, int n);   /* samples; pure, for the host tests */
 #define AZ_DWELL_CONV_LAG 60                 /* u_inf of the first n - 10 min against all n, 2 % (aaz_exp_fit_converged) */
 
 typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ_P_RELAY } az_p_t;
@@ -1377,6 +1379,11 @@ void az_trace_flush(az_ws_t *w);
 typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time) */
 az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
 bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
+/* E3v: the budget hold. During the climb (or the single no-checkpoint ramp, or a settle that has not got into band, once), at cap - (30 min settle + 90 min dwell) a lowered T_test at lo_c (the lagging zone's
+ * reading) is taken when it passes the T_test rules: finite, not above the nominal T_test or the kiln maximum, at least AUTOTUNE_AZ_T_TEST_MARGIN_C above the
+ * coldest start reading, above the checkpoint temperature. False keeps today's REACH_STOP at cap - 90 min. */
+bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c);
+#define AZ_BUDGET_SETTLE_S 1800u /* E3v: the settle allowance of the budget hold trigger */
 /* autotune_engine_allzones_relay.c (E3o). az_relay_begin: after the dwell result, decide go / skip; true = the relay phase begins (ph RELAY, the
  * executor stop is retried by az_relay_tick), false = no relay (flag RELAY_SKIPPED when the hook is on): the caller finishes the run. az_relay_tick:
  * one 1 Hz tick of the hand-over and the drive, engine task, no lock held. az_relay_release: relays off, every claim released (idempotent; the exit funnel). */

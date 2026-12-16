@@ -563,6 +563,16 @@ void az_ws_dwell_add(az_ws_t *w)
     w->dwell_n++;
 }
 
+int az_dwell_conv_lag(double tau_s, int n)
+{
+    int lag = AZ_DWELL_CONV_LAG;
+    if (isfinite(tau_s) && tau_s > 0.0) {
+        const double want = ceil(AZ_DWELL_CONV_TAU_FRAC * tau_s / (double)AAZ_GB_SAMPLE_S);
+        if (want > (double)lag) lag = want > (double)(n / 2) ? n / 2 : (int)want;
+    }
+    return lag;
+}
+
 AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
 {
     AZ_OUTSIDE_LOCK("dwell fit");
@@ -574,7 +584,7 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
     w->dz_soaked[k] = ok && w->dz.soaked[0];
     w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
     /* u_inf convergence reuses the balance's all-n fit (one more fit, not two), on the raw series; K_i is the raw fit. */
-    w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, AZ_DWELL_CONV_LAG, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &w->dz.fit[0]);
+    w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, az_dwell_conv_lag(w->dz.fit[0].tau_s, n), (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &w->dz.fit[0]);
     if (ok) { /* the stop rule's stationarity on the raw series (K_i is the raw fit too) */
         /* the stationarity window is never shorter than 5 min: a one-zone kiln's 60 s on-tick boxcar is noise against 2 % over a 4-sample window,
          * and a short-tau kiln would otherwise get fewer than the 6 samples the test needs. */

@@ -422,7 +422,7 @@ static const e3q_preset_t k_set_full[] = {
 
 #define E3Q_MAX_SEEDS 20
 typedef struct {
-    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time;
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget;
     int n_fire;
     int trip_m[E3Q_REASONS], trip_o[E3Q_REASONS];     /* seeds whose closed-loop firing tripped the guard first: M1 (the engine's gains) and ORACLE */
     int bu_trip[E3Q_REASONS], bu_runs;               /* bring-up: seeds whose bring-up tripped the guard first */
@@ -453,33 +453,34 @@ typedef struct { const char *preset, *metric; double bound; } e3q_shift_t;
 static const e3q_shift_t k_shift[] = {
     {"big_uneven_power70", "cap_runs", 1.0000},
     {"big_top_loss_x1p5", "aborted_runs", 1.0000},
+    {"big_dead_time_x2", "unsoaked_runs", 1.0000},
     {"big_dead_time_x2", "cap_runs", 1.0000},
     {"big_dead_time_x2", "over_excess", 1.4493},
     {"big_coupling_strong", "aborted_runs", 1.0000},
+    {"big_coupling_vstrong", "over_excess", 0.6536},
     {"asym_unc_power70", "cap_runs", 1.0000},
     {"asym_unc_power70", "over_excess", 0.6994},
     {"asym_unc_power70", "under_excess", 0.8681},
-    {"asym_unc_toploss", "K_i", 0.0742},
-    {"size_20min_1z", "K_i", 0.0603},
-    {"small_tau15", "guard_g4", 5.0000},
+    {"asym_unc_toploss", "K_i", 0.0625},
+    {"size_20min_1z", "under_excess", 0.6096},
+    {"small_tau15", "guard_g4", 4.0000},
     {"small_tau15", "under_excess", 0.7593},
-    {"small_tau15_b20", "K_i", 0.0620},
     {"small_tau15_b20", "guard_g4", 5.0000},
-    {"small_tau15_b20", "under_excess", 0.7813},
+    {"small_tau15_b20", "under_excess", 0.6909},
     {"small_tau30_b50", "over_excess", 0.8845},
     {"small_tau30_pwr0p7", "K_i", 0.0641},
     {"small_tau30_pwr0p7", "under_excess", 1.1107},
+    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
     {"small_tau60_pwr1p5", "aborted_runs", 1.0000},
     {"size_3h_3z", "over_excess", 0.6291},
-    {"size_3h_3z_b20", "K_i", 0.0626},
-    {"size_3h_3z_b20", "over_excess", 0.6013},
-    {"size_3h_3z_pwr0p7", "over_excess", 1.4888},
+    {"size_3h_3z_b20", "cap_runs", 1.0000},
+    {"size_3h_3z_b20", "over_excess", 1.0668},
+    {"size_3h_3z_pwr0p7", "over_excess", 1.5161},
     {"size_6h_3z", "K_i", 0.0987},
-    {"size_6h_3z", "over_excess", 1.0290},
-    {"big_dead_time_x2", "unsoaked_runs", 1.0000},
-    {"big_coupling_vstrong", "over_excess", 0.6536},
-    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
-    {"ALL", "pooled_guard_g4", 10.0000},
+    {"size_6h_3z", "over_excess", 2.3088},
+    {"hold_0p86", "over_excess", 1.7497},
+    {"ALL", "pooled_guard_g1", 11.0000},
+    {"ALL", "pooled_guard_g4", 9.0000},
     {"ALL", "bringup_g3", 25.0000},
     {NULL, NULL, 0.0}};
 /* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
@@ -507,9 +508,9 @@ static const e3q_exp_t k_exp[] = {
     {"size_90min_3z", 5, 5},
     {"size_3h_3z", 5, 5},
     {"size_3h_3z_b20", 5, 5},
-    {"size_3h_3z_pwr0p7", 2, 2},
-    {"size_6h_3z", 1, 1},
-    {"hold_0p86", 0, 0},
+    {"size_3h_3z_pwr0p7", 5, 5},
+    {"size_6h_3z", 2, 2},
+    {"hold_0p86", 4, 4},
     {"hold_1p10", 0, 0},
     {"hold_1p20", 0, 0},
     {"hold_1p10_6h", 0, 0},
@@ -615,6 +616,12 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     }
     if (o->state != AUTOTUNE_ENGINE_DONE || !(o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) return;
     P->n_dwell++;
+    const bool budget = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u;
+    if (budget) { /* E3v: the climb was cut at cap - 2 h: a flagged dwell at the lagging zone's reading, never above the nominal T_test, relay skipped for time */
+        P->n_budget++;
+        snprintf(m, sizeof(m), "%s seed %u: a budget dwell is at or under the nominal T_test (T_test %.1f T* %.1f), ends before the cap with its relay skipped (ticks %d flags 0x%05X)", preset, seed, (double)o->t_test_c, o->t_star, o->ticks, (unsigned)o->flags);
+        TEST_CHECK(o->t_test_c <= M1_T_TEST_C + 0.5f && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) == 0u, m);
+    }
     if (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { P->n_unsoaked++; return; } /* flagged: the S2a gates count soaked dwells only */
     if (!isfinite(o->k_err) || !isfinite(o->w_err) || !(o->u_true_max > 0.0)) { P->n_notruth++; return; } /* the sim's own hold solver did not converge: no truth to gate against */
     if (o->k_err > P->k_worst) P->k_worst = o->k_err;
@@ -623,10 +630,10 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     TEST_CHECK(o->dwell_s >= 5400u, m);
     /* S2c detector bounds */
     const double terr = (double)o->t_test_c - o->t_star;
-    if (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0) P->n_det_out++;
+    if (!budget && (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0)) P->n_det_out++; /* a budget T_test is the lagging zone's reading, not the detector's */
     if (o->u_true_max > 0.91) P->n_hold_hi++;
-    if (fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
-    if (isfinite(terr)) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
+    if (!budget && fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
+    if (isfinite(terr) && !budget) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
     if (s_nz == 1 && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && isfinite(o->ku_err)) {
         if (o->ku_err > P->ku_worst) P->ku_worst = o->ku_err;
         if (o->tu_err > P->tu_worst) P->tu_worst = o->tu_err;
@@ -689,6 +696,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     char m[300];
     printf("  E3Q preset %-22s %d runs: %d done (%d dwell, %d checkpoint stop, %d reach stop), %d aborted, %d at the 16 h cap, %d flagged not soaked, %d without sim truth, %d fired\n", ps->name, P->n_run, P->n_done, P->n_dwell, P->n_cp_stop,
            P->n_reach_stop, P->n_abort, P->n_cap, P->n_unsoaked, P->n_notruth, P->n_fire);
+    if (P->n_budget) printf("  E3Q preset %-22s E3v: %d flagged budget dwells (lowered T_test)\n", ps->name, P->n_budget);
     if (P->n_unsoaked_ref || P->n_relay_time) printf("  E3Q preset %-22s E3s: %d unsoaked dwells refused (no gains), %d relays skipped for time\n", ps->name, P->n_unsoaked_ref, P->n_relay_time);
     if (P->n_dwell - P->n_notruth - P->n_unsoaked > 0)
         printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,

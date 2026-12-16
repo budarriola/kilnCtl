@@ -57,7 +57,7 @@ for (const f of az.FLAGGED) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(!/undefined|: \.$|; \./.test(az.flagLine(q)) && az.flagLine(q).indexOf(az.FLAGTEXT[f]) > 0, f + ': the flag line carries its reason, never an empty one');
 }
-for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time']) {
+for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit', 'relay_window', 'relay_time', 't_test_budget']) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }

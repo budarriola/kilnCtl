@@ -9857,6 +9857,44 @@ static void test_e3m_guards(void)
     w->ph = AZ_P_DWELL;
     TEST_CHECK(!az_guard_budget_out(w, 16u * 3600u), "dwell: an entered dwell is never cut by the budget (the cap rule keeps its own end)");
     free(w);
+    /* E3v: the budget hold trigger at cap - (30 min settle + 90 min dwell) = 50400 s, exact boundary and every validity rule of the lowered T_test */
+    w = m_ws_new(AZ_P_CLIMB);
+    w->kiln_max_c = 1200.0f;
+    w->seg_cp = 1;
+    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7201u, 1060.0f), "E3v: the budget hold fires at cap - 2 h exactly, not a second earlier");
+    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1105.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, 1105.1f), "E3v: the lowered T_test is never above the nominal T_test");
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, NAN) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, INFINITY), "E3v: a NaN or infinite reading never holds (keeps the reach stop)");
+    w->kiln_max_c = 1050.0f;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: not above the kiln maximum");
+    w->kiln_max_c = 1200.0f;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 835.0f) && az_guard_budget_hold(w, 16u * 3600u - 7200u, 835.1f), "E3v: the lowered T_test is above the checkpoint temperature");
+    w->start_c = 800.0f;
+    w->t_cp_c = 100.0f;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 900.0f) && az_guard_budget_hold(w, 16u * 3600u - 7200u, 900.1f), "E3v: every zone started at least 100 C below the lowered T_test (Q19)");
+    w->start_c = 25.0f;
+    w->t_cp_c = 835.0f;
+    w->fire_pending = true;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: a hold already pending is not set again");
+    w->fire_pending = false;
+    w->ph = AZ_P_HOLD;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u, 1060.0f), "E3v: only the climb, the no-checkpoint ramp or a late settle is cut");
+    w->ph = AZ_P_RAMP;
+    w->seg_cp = AZ_SEG_NONE;
+    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: the single no-checkpoint ramp is the climb");
+    w->seg_cp = 1;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1060.0f), "E3v: a ramp toward the checkpoint is not cut");
+    w->ph = AZ_P_SETTLE;
+    TEST_CHECK(az_guard_budget_hold(w, 16u * 3600u - 7200u, 1100.0f) && !az_guard_budget_hold(w, 16u * 3600u - 7200u, 1103.6f), "E3v: a settle with a zone more than the band below T_test is lowered; one within the band is not");
+    w->flags |= AUTOTUNE_AZ_FLAG_T_TEST_BUDGET;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u - 7200u, 1100.0f), "E3v: lowered once only");
+    w->ph = AZ_P_DWELL;
+    w->flags = 0u;
+    TEST_CHECK(!az_guard_budget_hold(w, 16u * 3600u, 1060.0f), "E3v: an entered dwell is never cut");
+    free(w);
+    /* E3v: the dwell convergence lag scales with the fitted tau: max(10 min, 0.1 tau), at most half the dwell */
+    TEST_CHECK(az_dwell_conv_lag(1000.0, 540) == 60 && az_dwell_conv_lag(6000.0, 540) == 60 && az_dwell_conv_lag(6000.0 + 1.0, 540) == 61, "E3v: a tau of 1000-6000 s keeps the 10 min lag, the scale starts just above");
+    TEST_CHECK(az_dwell_conv_lag(21600.0, 540) == 216 && az_dwell_conv_lag(10800.0, 540) == 108, "E3v: 0.1 tau of 6 h is 216 samples, of 3 h 108");
+    TEST_CHECK(az_dwell_conv_lag(1.0e9, 540) == 270 && az_dwell_conv_lag(NAN, 540) == 60 && az_dwell_conv_lag(-5.0, 540) == 60, "E3v: capped at half the dwell, a bad tau keeps 10 min");
 
     /* the engine: a dead zone 1 in ramp 1 (its neighbours' warm-up k' is known, its own is 0), 25 min of samples */
     char err[200] = {0};
