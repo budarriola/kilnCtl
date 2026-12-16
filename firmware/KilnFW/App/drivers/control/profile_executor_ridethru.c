@@ -10,6 +10,7 @@
  * one firing) stays in ride-through to the end. Study: docs/WITNESS_CONE_PLAN.md "Thermocouple ride-through and PID-required start".
  * All functions with s_exec.lock held; no heavy math per tick (the ratio is cached per setpoint and neighbour). */
 #include "profile_executor_internal.h"
+#include "thermo_channel_read.h"
 
 #include <math.h>
 #include <stdio.h>
