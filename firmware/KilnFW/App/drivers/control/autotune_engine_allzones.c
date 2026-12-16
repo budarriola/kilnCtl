@@ -603,7 +603,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
     if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c, &pz)) {
         w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
         char msg[96];
-        snprintf(msg, sizeof(msg), "zone %u: element weak or dead, or at its reachable maximum: pinned at full command out of band, the run ends at T_test, no dwell", (unsigned)pz);
+        snprintf(msg, sizeof(msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz);
         az_finish(w, true, msg);
         return false;
     }
@@ -805,7 +805,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
             return;
         }
         if (g == AZG_REACH) {
-            az_reach_stop(w, w->reach_c, gz, "zone %u: element weak or dead, or at its reachable maximum (full command, flat below the checkpoint): the run ends there, no dwell");
+            az_reach_stop(w, w->reach_c, gz, "zone %u: element weak or dead, or at its reachable maximum (full command, flat below the checkpoint): run ends here");
             return;
         }
         if (g == AZG_REACH_PROJ) {
