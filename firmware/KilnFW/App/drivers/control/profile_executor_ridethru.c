@@ -186,3 +186,8 @@ void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging)
     *lagging &= (uint8_t)~m;
     *lock_ok = (*lagging == 0);
 }
+
+bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff)
+{
+    return !tc_less_onoff && !z->rt_active;
+}

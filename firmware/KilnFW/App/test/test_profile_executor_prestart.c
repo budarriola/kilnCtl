@@ -5284,6 +5284,61 @@ static void test_d71_ridethru_lock_recovery_flap(void)
     reset_relay_claim_test_state();
 }
 
+static void test_d71_ridethru_guards_skipped(void)
+{
+    TEST_SECTION("decision 71 -- a ride-through zone's guards (they need its dead TC) trip nothing on a dead or frozen reading; a working zone with the same input still trips");
+    thermal_guard_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    for (int mode = 0; mode < 2; mode++) {
+        /* mode 0: dead reading (sensor_ok false: guard 6 path). mode 1: a frozen, flat reading under full duty (guards 1, 2, 4, 7 path). */
+        zone_runtime_t zr, zw;
+        memset(&zr, 0, sizeof(zr));
+        memset(&zw, 0, sizeof(zw));
+        thermal_guard_reset(&zr.guard_state);
+        thermal_guard_reset(&zw.guard_state);
+        zr.rt_active = true;
+        float peers[4] = {20.0f, 20.0f, 20.0f, 20.0f};
+        bool peer_ok[4] = {true, true, true, true};
+        bool peer_off[4] = {false, false, false, false};
+        thermal_guard_input_t in;
+        memset(&in, 0, sizeof(in));
+        in.sensor_ok = (mode == 1);
+        in.measurement_c = 20.0f;
+        in.setpoint_c = 600.0f;
+        in.commanded_duty = 1.0f;
+        in.dt_s = 2.0f;
+        in.peer_c = peers;
+        in.peer_ok = peer_ok;
+        in.peer_is_on_off = peer_off;
+        in.peer_count = 4;
+        in.peer_index_self = 0;
+        bool rt_tripped = false, work_tripped = false;
+        for (int i = 0; i < 2000 && !(work_tripped && rt_tripped); i++) {
+            if (ridethru_guards_run(&zr, false) && thermal_guard_tick(&zr.guard_state, &cfg, &in)) rt_tripped = true;
+            if (!work_tripped && ridethru_guards_run(&zw, false) && thermal_guard_tick(&zw.guard_state, &cfg, &in)) work_tripped = true;
+        }
+        TEST_CHECK(!rt_tripped && !zr.guard_state.is_tripped, mode == 0 ? "ride-through zone, dead reading: no trip" : "ride-through zone, frozen flat reading at full duty: no trip");
+        TEST_CHECK(work_tripped, mode == 0 ? "a working zone with the dead reading trips (guard 6)" : "a working zone with the frozen flat reading trips");
+    }
+    zone_runtime_t zt;
+    memset(&zt, 0, sizeof(zt));
+    thermal_guard_input_t in2;
+    memset(&in2, 0, sizeof(in2));
+    (void)in2;
+    TEST_CHECK(!ridethru_guards_run(&zt, true) && ridethru_guards_run(&zt, false), "a TC-less on/off zone still runs no guard; a plain zone does");
+    {
+        /* the tick really gates thermal_guard_tick() on the helper */
+        char *src = profile_executor_c_read_source();
+        TEST_CHECK(src != NULL, "could locate profile_executor.c");
+        if (src) {
+            const char *g = strstr(src, "ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi))");
+            const char *tg = g ? strstr(g, "thermal_guard_tick(") : NULL;
+            TEST_CHECK(g && tg && tg - g < 300, "the executor tick calls thermal_guard_tick() only behind ridethru_guards_run()");
+            free(src);
+        }
+    }
+}
+
 // Item 8: a thermo bus that is not initialized gives no reading at all, so a zone with a MAX31856 thermocouple cannot be checked: the start fails closed.
 static void test_d70_uninitialized_bus_fails_closed(void)
 {
@@ -16294,6 +16349,7 @@ void run_test_profile_executor_prestart(void)
     test_d71_pid_required_to_start();
     test_d71_ridethru_enter_follow_and_last_tc_lost();
     test_d71_ridethru_lock_recovery_flap();
+    test_d71_ridethru_guards_skipped();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();

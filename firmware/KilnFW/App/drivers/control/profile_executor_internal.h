@@ -2019,6 +2019,9 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s);
 /* Drops ride-through zones from the ramp-lock result (their dead reading must not hold the schedule). */
 void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging);
 uint8_t ridethru_mask(void);
+/* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
+ * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */
+bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */
 int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones);
 float ridethru_ratio_clamp(float u_ff_faulted, float u_ff_neighbour);

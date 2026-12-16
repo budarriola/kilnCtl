@@ -1395,3 +1395,21 @@ A peer distance of 35 C would carry a zone up to 35 C short; the guard-4 margin 
 **Negtests** (`tools\negtest.ps1`, per-mutation expect; results in the review reports): sustained lag at the lock, 300 s arrival window, arrival clock only
 while the gate waits, healthy-zone requirement, mask OR, held-clock restart, NaN-zone lower bound, resume / NaN glitch keep the released latch, ratchet,
 per-tick released-zone latch, released-zone `g1_defer`, spanning-latch EA-11 re-check, hot side unchanged, below band present, guard-4 band present.
+
+
+## Thermocouple ride-through and PID-required start (decision 71)
+
+Owner decisions 2026-12-16 (study: `sim_tc_ridethrough.c`, results in the dispatch note; TODAY a single zone TC fault aborted 96/96 runs).
+
+**A. Ride-through.** A zone TC hard-faulted (OPEN, range, fault bit, SPI, NaN, stale) after guard 6's 3-read debounce, with at least one other zone TC working (the J7 zone counts when it is a zone):
+- `escalate_guard_trip()` hands SENSOR_INVALID to `ridethru_try_enter()` first (`profile_executor_ridethru.c`); true = run continues, no GLOBAL, no `SAFETY_FAULT_SRC_THERMO`. No other working zone TC, or an executor autotune run (`at_run`), keeps today's GLOBAL FAULTED path unchanged (autotune engines untouched).
+- Duty (option B): nearest working neighbour by zone index (tie to the lower), `duty = min(1, neighbour duty x ratio)`, `ratio = clamp(u_ff_faulted / u_ff_neighbour, 0.5, 1.5)` with `u_ff = (setpoint - ambient) / K` from `zone_model_at()`. The ratio is cached per (setpoint, neighbour). A missing model (K, tau, L finite and > 0) on the zone or the neighbour: duty 0 (option C), never a 1:1 copy.
+- The zone's own PID and guards are skipped (`rt_active`); it is dropped from the ramp lock (`ridethru_filter_lock`, before `weak_release_exec_tick`; the mirrored lock loop itself is unchanged). Working zones keep all guards; SaftyFW untouched (S1/S2 watch every working TC).
+- Recovery: 30 s of continuous valid readings, then `seed_bumpless_with_ff()` at the last ride-through duty + `pid_reseed_derivative()` + guard state reset. More than 3 entries in one firing latch ride-through to the end.
+- Status: `profile_exec_zone_status_t.ridethru` (0 off, 1 following, 2 heat off) and `ridethru_follow`; `/api/profile_exec` zone objects add `"rt"` and `"rtf"` only while riding through. Main page zone list shows "thermocouple failed; following <zone>" / "heat off (no model)" (escaped). Log lines name the zone ("zone N thermocouple failed; following zone M", "...; heat off (no model)", "...recovered"). Decision 70's next-start block is unchanged.
+- Gate: `sim_tc_ridethrough.c` built with `SIM_TC_RIDETHROUGH_GATE` as `sim_tc_ridethrough_gate` (in the suite): option B, matched-element (x1.0) cells within +-0.35 cone, no abort, no new working-zone guard trip; reports x0.8 / x1.2 over/under counts (not gated). Result: 32 cells, 0 bad; x0.8 0/32 over, 7/32 under; x1.2 8/32 over, 0/32 under.
+- Known limit: the executor tick has no host seam, so "the ride-through zone's guards are skipped" is one `&& !z->rt_active` in the tick and is pinned by reading, not by a test; the entry, duty, lock filter, recovery and flap paths are driven directly in `test_profile_executor_prestart.c`.
+
+**B. PID-required start.** `profile_executor_run()` refuses (409, readiness item `pid_missing`, "zone N has no PID constants -- ... (/settings/zones)") when a zone of the profile mask that decision 70's filter keeps (`start_usable_zone_mask`: `< thermo_count`, `thermo_mask != 0`) and that drives the run (not on/off, not monitor-only) has no PID constants. A fresh or erased zone is memset to 0/0/0 (no shipped defaults), so "user-set or autotune-accepted" is `zones_config_pid_is_set()`: any finite gain > 0. The main page links `pid_missing` to `/settings/zones`.
+
+**Negtests** (`tools\negtest.ps1`): see the dispatch report; each caught by `test_profile_executor_prestart.c`, `test_tc_suspect_ui.js` or `sim_tc_ridethrough_gate`.
