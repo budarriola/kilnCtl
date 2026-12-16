@@ -1073,6 +1073,9 @@ static void test_learned_start_in_get_status(void)
 
     // the cache: PSRAM (a pointer, not a static array), keyed on the profile-store epoch and the run, and filled only after a successful load
     TEST_CHECK(s_cache != NULL && s_cache->valid && s_cache->epoch == live_profile_change_epoch() && s_cache->run_key == profile_executor_run_key(), "a poll fills the cache with its key");
+    TEST_CHECK(ls_post("preview", -1, 0, "", cur_seq(), 0) == 200 && !s_cache->valid, "any route action drops the cached entry (wit_cache_invalidate() from the dispatcher)");
+    extra_for(&s, out, sizeof(out));
+    TEST_CHECK(s_cache->valid, "setup: the poll after the action refills it");
     live_profile_note_change();
     TEST_CHECK(s_cache->epoch != live_profile_change_epoch(), "a profile delete (epoch bump) makes the cached entry stale");
     extra_for(&s, out, sizeof(out));
