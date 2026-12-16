@@ -3,6 +3,9 @@
  * and claim is the same code; this file owns the autotune-specific API and the board-wide lock accessors. */
 
 #include "profile_executor_internal.h"
+#include "heat_enable.h"
+#include "kiln_io_owner.h"
+#include "relay_authority.h"
 
 #include <string.h>
 
