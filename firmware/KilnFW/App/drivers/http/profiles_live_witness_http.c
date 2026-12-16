@@ -398,6 +398,14 @@ static bool wit_setup_parse(wit_work_t *w, uint8_t *mask, int *pinned)
     return true;
 }
 
+/* Decision 62 (owner 2026-12-14, "learned offset from start"): the single learned-offset-only solve of the firing, run by setup. */
+typedef struct {
+    bool ran, applied;
+    int dwell_new;
+    const char *refused; /* NULL = none */
+} wit_ls_t;
+static void wit_learned_start(wit_work_t *w, int wseg, wit_ls_t *ls);
+
 static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
 {
     uint8_t mask = 0;
@@ -445,11 +453,16 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
     for (int z = 0; z < WIT_NZ; z++) {
         if (!(mask & (1u << z))) s_anchor[z].valid = false; /* an unplaced set loses its anchoring */
     }
+    wit_ls_t ls;
+    memset(&ls, 0, sizeof(ls));
+    wit_learned_start(w, wseg, &ls);
     (void)profile_executor_witness_snapshot(&w->snap);
     wj(w, "{\"ok\":true,\"seq\":%u,\"gen\":%lu,\"cone_gen\":%lu,\"segment\":%d,\"pinned_zone\":%d,\"placed_mask\":%u,\"cone_set\":[%d,%d,%d],"
           "\"temp_unit\":\"%s\"",
        (unsigned)w->snap.seq, (unsigned long)live_profile_generation(), (unsigned long)w->snap.cone_gen, wseg, (int)w->snap.pinned_zone,
        (unsigned)mask, cones[0], cones[1], cones[2], wit_unit());
+    wj(w, ",\"learned_start\":{\"ran\":%s,\"applied\":%s,\"dwell_new_min\":%d,\"refused\":%s%s%s}", ls.ran ? "true" : "false",
+       ls.applied ? "true" : "false", ls.ran ? ls.dwell_new : -1, ls.refused ? "\"" : "", ls.refused ? ls.refused : "null", ls.refused ? "\"" : "");
     witness_tc_sum_t run;
     (void)profile_executor_witness_tc_summary(NULL, &run);
     wj_tc(w, "tc_run", &run);
@@ -930,6 +943,67 @@ static bool wit_apply_prepare(wit_work_t *w)
                                          w->in.cross_zone_max_delta_c))
         return wit_fail(w, 409, "diff", "the correction is outside what a cone look may change");
     return true;
+}
+
+/* The learned-start solve: once per firing, at the start of the peak segment, before any look, when a placed zone has a learned offset. The same
+ * solve, plan choice (the recommended plan), diff check and live-edit core as an apply, so the caps (45 / 120 / shorten 60), the AHEAD rule and
+ * the HARD validation all hold. No look is committed (no zone is observed). A refusal never fails the setup, it is reported. */
+static void wit_learned_start(wit_work_t *w, int wseg, wit_ls_t *ls)
+{
+    (void)profile_executor_witness_snapshot(&w->snap);
+    bool any = false;
+    for (int z = 0; z < WIT_NZ; z++)
+        if (w->snap.z[z].placed && w->n_cur[z] > 0) any = true;
+    if (!any || w->in.dwelling || (int)w->in.segment_index != wseg) return;
+    if (!profile_executor_witness_take_learned_start(true)) return;
+    ls->ran = true;
+    if (!wit_load_inputs(w)) { /* the inputs were read before the cone set was frozen: the heat work of the chosen cones */
+        ls->refused = "not_running";
+        w->err_http = 0;
+        return;
+    }
+    (void)profile_executor_witness_snapshot(&w->snap);
+    w->req_mask = 0;
+    w->wseg = wseg;
+    w->dwell_old = (int)w->working.segments[wseg].dwell_min;
+    w->peak_target_c = w->working.segments[wseg].target_c;
+    ls->dwell_new = w->dwell_old;
+    bool ok = wit_build_fits(w);
+    int n_z[WITNESS_REC_ZONES];
+    double l_z[WITNESS_REC_ZONES];
+    for (int z = 0; z < WITNESS_REC_ZONES; z++) {
+        w->infp[z] = NULL;
+        n_z[z] = w->n_cur[z];
+        l_z[z] = w->l_cur[z];
+    }
+    ok = ok && profile_executor_witness_tc_eval(w->infp, n_z, l_z, &w->o_ctl, &w->o_disp, &w->tc_token) && wit_build_solve(w);
+    if (ok) {
+        const witness_plan_t *rec = wit_plan_at(w, (int)w->to.recommended);
+        if (w->to.ok && rec && rec->valid && wit_plan_changes(w, rec)) {
+            wit_plan_numbers(w, rec, &w->expect_dwell, w->expect_trim);
+            w->plan_req = (int)w->to.recommended;
+            if (wit_apply_prepare(w) && w->changed) {
+                char err[160] = {0};
+                if (live_edit_apply(&w->cand, &w->ctx, err, sizeof(err))) {
+                    if (w->dwell_new > w->dwell_old) profile_executor_witness_note_added(w->dwell_new - w->dwell_old);
+                    if (w->dwell_new != w->dwell_old) profile_executor_witness_note_net(w->dwell_old, w->dwell_new);
+                    wit_events(w, w->dwell_old, w->dwell_new, w->working.zone_trim_c, w->trim_new);
+                    ls->applied = true;
+                    ls->dwell_new = w->dwell_new;
+                } else {
+                    ls->refused = "core";
+                }
+            } else if (w->err_http) {
+                ls->refused = w->err_code;
+            }
+        }
+    } else {
+        ls->refused = w->err_code ? w->err_code : "failed";
+    }
+    w->err_http = 0; /* the setup itself succeeded */
+    w->err_code = NULL;
+    w->err_msg[0] = '\0';
+    w->err_extra[0] = '\0';
 }
 
 static esp_err_t wit_look(httpd_req_t *req, wit_work_t *w, bool apply)

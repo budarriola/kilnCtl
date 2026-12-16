@@ -192,6 +192,10 @@ bool profile_executor_witness_tc_summary(witness_tc_sum_t *latest, witness_tc_su
     if (run) *run = g_rec.tc_run;
     return true;
 }
+bool profile_executor_witness_take_learned_start(bool any_placed_learned)
+{
+    return run_ok() && witness_rec_take_learned_start(&g_rec, any_placed_learned, g_in.dwelling, (int)g_in.segment_index);
+}
 bool profile_executor_witness_set_lz0(int zone, double lz0) { return run_ok() && witness_rec_set_lz0(&g_rec, zone, lz0); }
 bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONES], profile_exec_witness_in_t *out)
 {
@@ -795,6 +799,64 @@ static void test_saved_false_on_apply(void)
     TEST_CHECK(g_rec.z[1].observed, "the look is committed regardless");
 }
 
+// start of the peak, not dwelling, every zone's cones 25 C behind its thermocouple estimate (lower heat work)
+static void ls_world(void)
+{
+    reset_world(0);
+    g_in.dwelling = false;
+    g_in.segment_elapsed_s = 0.0f;
+    for (int z = 0; z < 3; z++) build_hw(&g_hw[z], -25.0, 0);
+}
+
+static void test_learned_start(void)
+{
+    TEST_SECTION("setup: the single learned-start solve (decision 62)");
+    ls_world();
+    do_setup("0,1,2");
+    print_if_verbose("ls none");
+    TEST_CHECK(body_has("\"learned_start\":{\"ran\":false"), "no learned offset: no learned-start solve");
+    TEST_CHECK(nothing_pending(), "nothing forked");
+    // learned offsets (stored n > 0): every zone's cones 25 C behind (positive dT: lengthen, capped at 45), so the hold must grow
+    for (int z = 0; z < 3; z++) {
+        g_store_l[z] = 25.0f;
+        g_store_n[z] = 3;
+    }
+    witness_rec_reset(&g_rec, false, 7);
+    witness_rec_set_origin_peak(&g_rec, DWELL0, PEAK_C);
+    do_setup("0,1,2");
+    print_if_verbose("ls run");
+    TEST_CHECK(body_has("\"learned_start\":{\"ran\":true"), "learned offset + peak start: the solve ran");
+    const int nd = working_dwell();
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(body_has("\"applied\":true") && nd > DWELL0, "a lengthening was applied through the live-edit core");
+    TEST_CHECK(nd - DWELL0 == WITNESS_ADD_MAX_MIN && s.added_min == nd - DWELL0, "the need (45+ min) is capped at 45 min, spent from the firing headroom");
+    TEST_CHECK(!s.z[0].observed && !s.z[1].observed && !s.z[2].observed, "no look was committed");
+    TEST_CHECK(g_validate_calls >= 1, "through HARD validation");
+    // at most ONE per firing
+    const int before = working_dwell();
+    do_setup("0,1,2");
+    TEST_CHECK(body_has("\"learned_start\":{\"ran\":false") && working_dwell() == before, "a second setup never repeats it");
+    // a HARD refusal never fails the setup and leaves nothing pending
+    ls_world();
+    for (int z = 0; z < 3; z++) {
+        g_store_l[z] = 25.0f;
+        g_store_n[z] = 3;
+    }
+    g_hard_ceiling_c = 1000.0f;
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=all") == 200 && body_has("\"applied\":false") && body_has("\"refused\":\"core\""),
+               "a refused learned-start reports it and the setup stands");
+    TEST_CHECK(nothing_pending(), "no pending copy");
+    // while dwelling: never
+    reset_world(600);
+    for (int z = 0; z < 3; z++) {
+        g_store_l[z] = 25.0f;
+        g_store_n[z] = 3;
+    }
+    do_setup("0,1,2");
+    TEST_CHECK(body_has("\"ran\":false") && working_dwell() == -1, "not while dwelling");
+}
+
 static void test_source_pins(void)
 {
     TEST_SECTION("source pins: the route is registered, never calls the gate it need not, keeps the call order");
@@ -832,6 +894,7 @@ int main(void)
     test_ahead_rule_through_http();
     test_learn_undo_reset();
     test_saved_false_on_apply();
+    test_learned_start();
     test_source_pins();
 
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
