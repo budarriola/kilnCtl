@@ -361,6 +361,22 @@ static void test_unmounted_at_boot_never_overwrites(void)
     two_unmount();
 }
 
+static void test_transient_read_error_is_not_a_bad_file(void)
+{
+    TEST_SECTION("witness offsets: a transient read error stays unstarted and retries; it never marks the file bad");
+    two_mount_fresh();
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", TWO_SCRATCH_BASE, WITNESS_OFFSETS_FILE_PATH);
+    TWO_MKDIR(path); /* opening a directory as the file fails with something other than NOT_FOUND */
+    TEST_CHECK(two_report(kMeaning) == ESP_OK, "stamps");
+    TEST_CHECK(witness_offsets_store_start() == ESP_ERR_INVALID_STATE && !s_started && !s_file_bad,
+               "start: unstarted, not bad");
+    TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_ERR_INVALID_STATE && s_writes == 0, "set refused, no write");
+    TWO_RMDIR(path);
+    TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_OK && s_started && !s_file_bad, "after the error clears, set works");
+    two_unmount();
+}
+
 static esp_err_t two_racing_write(const char *rel_path, const void *data, size_t len)
 {
     s_writes++;
@@ -489,6 +505,7 @@ void run_test_witness_offsets_store(void)
     test_unknown_stamp_serves_and_accepts_nothing();
     test_live_stamp_refuses_unsaved_meaning_change();
     test_unmounted_at_boot_never_overwrites();
+    test_transient_read_error_is_not_a_bad_file();
     test_dirty_flag_survives_change_during_commit();
     test_boot_order_and_autosave_flush();
     test_factory_erase_under_the_lock();

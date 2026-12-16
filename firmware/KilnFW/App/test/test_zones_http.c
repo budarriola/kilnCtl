@@ -2651,6 +2651,30 @@ static void test_witness_offsets_clear_persisted_by_autosave_flush(void)
     witness_offsets_reset_for_test();
 }
 
+static void test_witness_offsets_undecided_boot_stamps_nothing(void)
+{
+    TEST_SECTION("zones -- undecided boot: no live stamp, set refused, valid RAM offsets kept");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: zone 0 learned");
+    s_zones_cfg_undecided = true;
+    uint32_t m = 0;
+    TEST_CHECK(!zones_config_witness_meaning(0, &m), "no live stamp while undecided");
+    TEST_CHECK(witness_offsets_set(1, 1.0f, 1) == ESP_ERR_INVALID_STATE, "set refused while undecided");
+    (void)nvs_save();
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 2, "the refused save did not clear the valid offset");
+    s_zones_cfg_undecided = false;
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(0, &l, &n), "served again once decided");
+    witness_offsets_reset_for_test();
+}
+
 /* persfx3 LOW-5: the narrow setters must refuse -- and leave RAM alone -- while the stored config is undecided. */
 static void test_narrow_setters_refuse_while_undecided(void)
 {
@@ -5977,9 +6001,9 @@ static esp_err_t zm_write_fn(const char *rel_path, const void *data, size_t len)
 }
 static void zm_unlock_hook(void)
 {
-    /* Only the unlocks BEFORE the file write (the rev read); the witness report after the save takes the zones
-     * lock without the save mutex, by design. */
-    if (s_zm_before_write && g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
+    /* Every unlock before the file write (the rev read) and every one inside the mutex after it (the rev publish);
+     * only the depth-0 unlocks after the write (the witness report) are ignored, by design. */
+    if ((g_test_stub_lock_depth > 0 || s_zm_before_write) && g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
         s_zm_min_depth_at_unlock = g_test_stub_lock_depth;
     }
 }
@@ -17724,6 +17748,7 @@ void run_test_zones_http(void)
     test_witness_offsets_cleared_on_zone_meaning_change();
     test_witness_offsets_refused_when_zone_save_fails();
     test_witness_offsets_clear_persisted_by_autosave_flush();
+    test_witness_offsets_undecided_boot_stamps_nothing();
     test_zr41_thermo_mask_refusal_text();
     test_onoff_zone_thermocouple_rule();
     test_ot01_one_thermocouple_per_zone();

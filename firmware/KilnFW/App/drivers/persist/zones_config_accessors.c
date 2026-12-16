@@ -109,8 +109,8 @@ bool zones_config_set_coil_power_w(uint8_t zone_index, float power_w)
  * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under). */
 bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
 {
-    if (out_meaning == NULL || zone >= MAX31856_CHANNEL_COUNT) {
-        return false;
+    if (out_meaning == NULL || zone >= MAX31856_CHANNEL_COUNT || zones_config_is_undecided()) {
+        return false; /* an undecided boot holds defaults: no stamp, so nothing is stamped or cleared */
     }
     zones_cfg_lock();
     const uint8_t mask = s_zones.cfg.zones[zone].thermo_mask;

@@ -31,7 +31,7 @@ static uint32_t s_cur_meaning[WITNESS_OFFSETS_MAX_ZONES]; /* 0 = no stamp report
 static uint32_t s_rev;
 /* Both locks are zero-initialised (.bss, not .data: portMUX_INITIALIZER_UNLOCKED and CFG_SAVE_LOCK_INIT carry a
  * non-zero spinlock value) and set up from the const initialisers by lock_init_once(), which EVERY public entry
- * calls first. The first call is witness_offsets_store_start() from nvs_load on the boot task, before any other
+ * calls first. ONLY the first call is non-atomic: it is witness_offsets_store_start() from nvs_load on the boot task, before any other
  * task can reach this store. */
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
@@ -178,6 +178,11 @@ static esp_err_t load_locked(void)
     uint8_t fbuf[4 + sizeof(witness_offsets_blob_t) + 64];
     size_t flen = 0;
     esp_err_t ferr = cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, fbuf, sizeof(fbuf), &flen);
+    if (ferr != ESP_ERR_NOT_FOUND && ferr != ESP_OK && ferr != ESP_ERR_INVALID_SIZE) {
+        /* A transient read error says nothing about the file: stay unstarted (nothing is written) and retry. */
+        ESP_LOGW(TAG, "learned-offset file read failed (%s): retrying on the next flush/set", esp_err_to_name(ferr));
+        return ESP_ERR_INVALID_STATE;
+    }
     if (ferr != ESP_ERR_NOT_FOUND &&
         (ferr != ESP_OK || flen != 4 + sizeof(blob) || !witness_offsets_blob_validate(fbuf + 4, sizeof(blob)))) {
         ESP_LOGE(TAG, "learned-offset file %s exists but is unusable (read=%s, %u bytes) -- no offsets this boot",

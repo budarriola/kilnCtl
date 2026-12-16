@@ -3970,8 +3970,7 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
     uint32_t cleared = 0;
     if (witness_offsets_import(l, n, m, &cleared) != ESP_OK) {
         snprintf(err_msg, err_cap,
-                 "witness_offsets could not be persisted -- zones and the other settings already landed; "
-                 "profiles were NOT written");
+                 "witness_offsets could not be persisted -- everything else (zones, settings, profiles) was restored");
         return false;
     }
     return true;
