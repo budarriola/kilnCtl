@@ -883,6 +883,11 @@ typedef struct {
     /* Packed, 2 bytes a sample per zone -- see autotune_engine.h. */
     autotune_trace_sample_t zone_trace[MAX31856_CHANNEL_COUNT][AUTOTUNE_ENGINE_MAX_SAMPLES];
     uint16_t trace_count; /* shared sample index -- every zone's row advances together */
+    /* E3n: the all-zones trace (autotune_engine_allzones_trace.c). zone_trace above holds the decimated readings; these are the delivered
+     * duty byte per zone and the segment marker byte per sample (5.76 kB, PSRAM like the rest of s_at); the period is seconds per sample. */
+    uint8_t  az_trace_duty[MAX31856_CHANNEL_COUNT][AUTOTUNE_ENGINE_MAX_SAMPLES];
+    uint8_t  az_trace_seg[AUTOTUNE_ENGINE_MAX_SAMPLES];
+    uint16_t az_trace_period_s;
 
     float actual_c;
     bool  actual_valid;
@@ -1134,6 +1139,20 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 
 typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL } az_p_t;
 
+/* E3n: decimation of the all-zones trace. 16 h = 5760 ten-second samples; 1440 stored samples need a stride of 4 (one per 40 s: 540 per
+ * 6 h tau, well over the 100 the plan asks for). A stride of 1 is the negative test: a run past 4 h overflows the trace. */
+#ifndef AZ_TRACE_STRIDE
+#define AZ_TRACE_STRIDE 4u
+#endif
+typedef struct {
+    float    t_sum[AAZ_MAX_ZONES], d_sum[AAZ_MAX_ZONES];
+    uint16_t t_n[AAZ_MAX_ZONES];
+    uint16_t n;        /* 10 s samples accumulated toward the next stored one */
+    uint8_t  ev;       /* event bits (AUTOTUNE_AZ_TRACE_SEG_*) seen since the last stored sample */
+    uint8_t  key;      /* phase and segment of the last sample */
+    bool     started;
+} az_trace_acc_t;
+
 typedef struct az_ws {
     /* run configuration (az_ws_init) */
     uint8_t  nz;                           /* tuned zones, slot k <-> zone zi[k] */
@@ -1212,6 +1231,7 @@ typedef struct az_ws {
     uint8_t  aux_mask;                     /* last aux claim mask seen (aux option) */
     double   dwd[AZ_DWELL_N];              /* dwell fit scratch (11.5 kB, one zone at a time); the climb fallback unrolls its windows here too */
     aaz_dwell_t dz;
+    az_trace_acc_t tr;                     /* E3n */
     profile_t prof;
     profile_exec_at_cfg_t cfg;
     profile_exec_at_snapshot_t snap;
@@ -1270,6 +1290,11 @@ bool  az_ws_dwell_soaked(const az_ws_t *w);
 bool  az_ws_dwell_result(az_ws_t *w);
 /* The dwell window restarts when the aux claim mask changes (aux option): the stores are cleared and the dwell counts again from now. */
 bool  az_ws_note_aux(az_ws_t *w, uint8_t mask);
+/* E3n (autotune_engine_allzones_trace.c): one completed 10 s sample (w->s_t, w->s_d, w->ph, the executor segment) into the decimated trace.
+ * Engine task, no lock held; takes s_at.lock for the write. _event ORs a marker bit into the sample being built; _flush stores a partial last sample. */
+void az_trace_sample(az_ws_t *w, uint8_t segment_index);
+void az_trace_event(az_ws_t *w, uint8_t ev);
+void az_trace_flush(az_ws_t *w);
 /* autotune_engine_allzones.c */
 bool autotune_az_task_tick(void);
 /* The one locked ownership helper behind is_active_on_zone (handed_over_only: the relay phase, E3o) and

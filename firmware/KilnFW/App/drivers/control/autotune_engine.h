@@ -106,6 +106,7 @@ typedef struct {
     float    tau_climb_s;
     float    est_remaining_s;
     uint16_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    uint16_t trace_period_s;    /* E3n: seconds per stored trace sample (10 for a single-zone run, 40 for an all-zones run: 16 h in 1440 samples) */
     /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; slot k = the k-th tuned zone, lowest zone
      * first; NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
@@ -559,6 +560,19 @@ void autotune_engine_get_status(autotune_engine_status_t *out);
  * Returns the number of samples actually written to out. */
 size_t autotune_engine_get_trace(autotune_sample_t *out, size_t start_index, size_t max_entries);
 
+/* E3n: the all-zones columns of the same trace (sample i matches get_trace's sample i; its t_s = i x status.trace_period_s). One row
+ * per sample: the zone-under-test column of get_trace is the lowest tuned zone; duty[z] is the mean DELIVERED duty of zone z over the
+ * sample in 1/255 (0 for an untuned zone), seg the marker byte (AUTOTUNE_AZ_TRACE_SEG_* below). Returns the count written. */
+typedef struct {
+    uint8_t duty[3];
+    uint8_t seg;
+} autotune_az_trace_row_t;
+#define AUTOTUNE_AZ_TRACE_SEG_PHASE(s)   ((s) & 0x07u)        /* the engine's phase: 0 ramp, 1 checkpoint hold, 2 climb, 3 settle, 4 dwell */
+#define AUTOTUNE_AZ_TRACE_SEG_INDEX(s)   (((s) >> 3) & 0x07u) /* the executor's segment index (7 = 7 or more) */
+#define AUTOTUNE_AZ_TRACE_SEG_CHANGE     0x40u                /* a phase or segment change fell inside this sample (the first sample too) */
+#define AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW   0x80u               /* the climb detector's hold-now was accepted inside this sample */
+size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start_index, size_t max_entries);
+
 /* One coupling matrix cell: zone i's step response as seen at zone j
  * (i == j is the direct/diagonal gain, identical to the model in
  * autotune_engine_status_t for the run that produced it). valid=false means
@@ -663,6 +677,8 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_DWELL_NONE     0x800u  /* no dwell result: the zones never settled in band within 4 h, or a dwell fit failed */
 #define AUTOTUNE_AZ_FLAG_AUX_RESTART    0x1000u /* the dwell window was restarted by an aux output change (aux option) */
 #define AUTOTUNE_AZ_FLAG_HOLD_REFUSED   0x2000u /* the executor refused the hold at T_test 30 times in a row: the run was aborted */
+/* 0x4000 is E3m's (guard). */
+#define AUTOTUNE_AZ_FLAG_TRACE_FULL     0x8000u /* E3n: the 1440-sample trace filled before the run ended (the later samples are not stored) */
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is
  * keyed on it. Takes s_at.lock briefly (executor callers hold s_exec.lock: the allowed order). */

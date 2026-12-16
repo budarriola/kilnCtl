@@ -1569,6 +1569,7 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
 
     s_at.zone_index = zone_index;
     s_at.trace_count = 0;
+    s_at.az_trace_period_s = (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     s_at.abort_reason[0] = '\0';
     s_at.per_zone_blocked = false;
     AT_ZR().blocked_during_measure = false;
@@ -2052,6 +2053,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
     out->tau_climb_s = s_at.tau_climb_s;
     out->est_remaining_s = s_at.est_remaining_s;
     out->az_flags = s_at.az_flags;
+    out->trace_period_s = s_at.az_trace_period_s ? s_at.az_trace_period_s : (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     out->az_t_test_c = s_at.az_t_test_c;
     for (int i = 0; i < 3; i++) {
         out->az_k_i[i] = s_at.az_k_i[i];
@@ -2164,10 +2166,11 @@ size_t autotune_engine_get_trace(autotune_sample_t *out, size_t start_index, siz
      * This is the zone under test's own row; the other zones' rows (TODO.md
      * 6A.5(b)) aren't downloadable as CSV in this pass, only their fitted
      * models via autotune_engine_get_coupling_matrix(). */
+    const size_t period = s_at.az_trace_period_s ? s_at.az_trace_period_s : AUTOTUNE_ENGINE_SAMPLE_PERIOD_S; /* E3n: 40 s in an all-zones run */
     for (size_t i = 0; i < count; i++) {
         size_t idx = start_index + i;
         int16_t dc = s_at.zone_trace[s_at.zone_index][idx];
-        out[i].t_s = (float)(idx * AUTOTUNE_ENGINE_SAMPLE_PERIOD_S);
+        out[i].t_s = (float)(idx * period);
         out[i].measurement_c = (dc == AUTOTUNE_TRACE_TEMP_INVALID) ? NAN : (float)dc / 10.0f;
     }
     xSemaphoreGive(s_at.lock);

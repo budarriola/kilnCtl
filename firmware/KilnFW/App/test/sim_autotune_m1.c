@@ -38,6 +38,7 @@ int g_test_count = 0;
 #include "../drivers/control/autotune_engine_coupling.c"
 #include "../drivers/control/autotune_engine_allzones.c"
 #include "../drivers/control/autotune_engine_allzones_fit.c"
+#include "../drivers/control/autotune_engine_allzones_trace.c"
 
 static float s_amb_c = 25.0f;
 static uint8_t s_nz = 3;
@@ -99,6 +100,8 @@ typedef struct {
     double k_err, w_err;      /* worst zone: K_i and w_i against the plant's truth at that T_test */
     bool fired_seen;
     bool bootstrap_ok;
+    float est_first, est_last_run; /* E3n: est_remaining_s at the first tick it was set, and at the last tick of the run */
+    bool est_dwell_bad;            /* E3n: est_remaining_s over the dwell + relay expectation while in the dwell */
 } m1_out_t;
 
 typedef struct {
@@ -232,6 +235,9 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
                 if (t > o->t_peak_c) o->t_peak_c = t;
             }
             o->tau_climb_s = s_at.az_ws->tau_climb_s;
+            if (o->est_first == 0.0f) o->est_first = s_at.est_remaining_s;
+            o->est_last_run = s_at.est_remaining_s;
+            if (s_at.az_ws->ph == AZ_P_DWELL && s_at.est_remaining_s > AUTOTUNE_AZ_DWELL_EXPECTED_S + AUTOTUNE_AZ_RELAY_EXPECTED_S + 1.0f) o->est_dwell_bad = true;
         }
     }
     o->ticks = i;
@@ -286,6 +292,49 @@ static void m1_dwell_checks(const m1_out_t *o, const char *what, bool nominal)
     TEST_CHECK(o->k_err <= 0.05 && o->w_err <= 0.03, m);
 }
 
+/* E3n: the stored trace of the run that just ended (s_at keeps it): inside 1440 samples at 40 s, covering the whole run, a CHANGE marker at
+ * every phase or segment change, exactly one hold-now marker, the phases in order, and duty bytes that carry the heater's work. */
+static void m1_trace_checks(const m1_out_t *o, const char *what)
+{
+    char m[200];
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    const unsigned n = st.sample_count;
+    static autotune_az_trace_row_t row[AUTOTUNE_ENGINE_MAX_SAMPLES];
+    const size_t got = autotune_engine_get_az_trace(row, 0, AUTOTUNE_ENGINE_MAX_SAMPLES);
+    snprintf(m, sizeof(m), "%s: the trace holds %u samples (1..1440) at a 40 s period, none lost to overflow", what, n);
+    TEST_CHECK(n > 0u && n <= AUTOTUNE_ENGINE_MAX_SAMPLES && got == n && st.trace_period_s == 40u && (o->flags & AUTOTUNE_AZ_FLAG_TRACE_FULL) == 0, m);
+    snprintf(m, sizeof(m), "%s: the trace covers the whole run (%u samples x 40 s against %d s)", what, n, o->ticks);
+    TEST_CHECK((int)(n * st.trace_period_s) + (int)st.trace_period_s > o->ticks, m);
+    TEST_CHECK(got > 0 && (row[0].seg & AUTOTUNE_AZ_TRACE_SEG_CHANGE) != 0, "the first sample carries a change marker");
+    unsigned hold_now = 0, changes_ok = 1, in_order = 1, max_phase = 0, hold_now_at = 0, settle_at = 0, dwell_at = 0, duty_seen = 0;
+    for (size_t i = 0; i < got; i++) {
+        const unsigned ph = AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i].seg);
+        if (row[i].seg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) {
+            hold_now++;
+            hold_now_at = (unsigned)i;
+        }
+        if (i > 0) {
+            const unsigned pp = AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i - 1].seg);
+            const bool moved = ph != pp || AUTOTUNE_AZ_TRACE_SEG_INDEX(row[i].seg) != AUTOTUNE_AZ_TRACE_SEG_INDEX(row[i - 1].seg);
+            if (moved && !(row[i].seg & AUTOTUNE_AZ_TRACE_SEG_CHANGE)) changes_ok = 0;
+            if (ph < pp) in_order = 0;
+        }
+        if (ph > max_phase) max_phase = ph;
+        if (ph == AZ_P_SETTLE && settle_at == 0) settle_at = (unsigned)i;
+        if (ph == AZ_P_DWELL && dwell_at == 0) dwell_at = (unsigned)i;
+        if (row[i].duty[0] > 0u) duty_seen = 1;
+        TEST_CHECK(row[i].duty[0] <= 255u, "duty byte");
+    }
+    snprintf(m, sizeof(m), "%s: a change marker at every phase or segment change, phases never go back", what);
+    TEST_CHECK(changes_ok && in_order, m);
+    snprintf(m, sizeof(m), "%s: one hold-now marker, at or before the settle entry (sample %u, settle %u), and the dwell entry follows", what, hold_now_at, settle_at);
+    TEST_CHECK(hold_now == 1u && settle_at != 0u && hold_now_at <= settle_at && dwell_at > settle_at && max_phase == AZ_P_DWELL, m);
+    TEST_CHECK(duty_seen != 0u, "the duty bytes carry the heater work");
+    snprintf(m, sizeof(m), "%s: est_remaining_s was reported during the run (%.0f s first) and the dwell estimate stays within its expectation", what, (double)o->est_first);
+    TEST_CHECK(o->est_first > 3600.0f && o->est_first > o->est_last_run && !o->est_dwell_bad, m);
+}
+
 static void case_big_uncoupled(void)
 {
     TEST_SECTION("M1 big_uncoupled: ramp 1, checkpoint hold converges with headroom, the climb runs to the nominal T_test");
@@ -296,6 +345,7 @@ static void case_big_uncoupled(void)
                "headroom at the checkpoint: no stop, the schedule reaches T_test");
     TEST_CHECK(o.seg_cp_done > 0 && o.tau_climb_s > 0.0f, "the checkpoint was decided and tau_climb_s reported");
     m1_dwell_checks(&o, "big_uncoupled", true);
+    m1_trace_checks(&o, "big_uncoupled");
     TEST_CHECK(fabsf(o.t_test_c - M1_T_TEST_C) < 0.5f, "no zone ran out of headroom: T_test is the nominal");
 }
 
@@ -398,6 +448,7 @@ static void case_hold_limited(void)
         char what[48];
         snprintf(what, sizeof(what), "hold-limited top x%.2f", (double)k_f[i]);
         m1_hold_limited_checks(&o, what);
+        if (o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) m1_trace_checks(&o, what);
     }
 }
 
@@ -431,8 +482,70 @@ static void case_weak_top_sweep(void)
     }
 }
 
+/* E3n acceptance: a 16 h run's samples (5760 ten-second samples through the real trace writer) stay inside the 1440-sample trace, cover
+ * the whole run, keep >= 100 samples per 6 h tau, and mark every phase change, the hold-now and the settle and dwell entries. */
+static void case_trace_16h(void)
+{
+    TEST_SECTION("M1 trace: a 16 h run fits the 1440-sample trace with a marker at every phase change");
+    sim_kiln_cfg_t plant;
+    m1_setup("big_uncoupled", &plant);
+    az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
+    TEST_CHECK(w != NULL, "workspace");
+    if (!w) return;
+    w->nz = 3;
+    w->zi[0] = 0;
+    w->zi[1] = 1;
+    w->zi[2] = 2;
+    s_at.az_trace_period_s = (uint16_t)(AZ_TRACE_STRIDE * AAZ_GB_SAMPLE_S);
+    s_at.trace_count = 0;
+    static const unsigned phase_end_h10[5] = {20, 30, 80, 90, 160}; /* RAMP to 2 h, HOLD to 3, CLIMB to 8, SETTLE to 9, DWELL to 16 (tenths of an hour) */
+    unsigned want_changes = 0;
+    az_p_t prev = (az_p_t)99;
+    for (unsigned s = 0; s < 5760u; s++) {
+        const unsigned h10 = s / 36u; /* tenths of an hour */
+        unsigned p = 0;
+        while (p < 4 && h10 >= phase_end_h10[p]) p++;
+        w->ph = (az_p_t)p;
+        if (w->ph != prev) want_changes++;
+        if (w->ph == AZ_P_SETTLE && prev != AZ_P_SETTLE) az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
+        prev = w->ph;
+        for (unsigned k = 0; k < 3; k++) {
+            w->s_t[k] = 25.0f + 0.02f * (float)s + (float)k;
+            w->s_d[k] = (s % 6u) < 3u ? 1.0f : 0.0f; /* a relay on half of the time */
+        }
+        az_trace_sample(w, (uint8_t)(p == 0 ? 0 : 1));
+    }
+    az_trace_flush(w);
+    static autotune_az_trace_row_t row[AUTOTUNE_ENGINE_MAX_SAMPLES + 8];
+    const size_t got = autotune_engine_get_az_trace(row, 0, AUTOTUNE_ENGINE_MAX_SAMPLES + 8);
+    char m[200];
+    snprintf(m, sizeof(m), "16 h run: %u stored samples, within 1440 and not full", (unsigned)got);
+    TEST_CHECK(got <= AUTOTUNE_ENGINE_MAX_SAMPLES && (w->flags & AUTOTUNE_AZ_FLAG_TRACE_FULL) == 0, m);
+    snprintf(m, sizeof(m), "16 h run: the trace covers all of it (%u s of 57600 s)", (unsigned)(got * s_at.az_trace_period_s));
+    TEST_CHECK(got * s_at.az_trace_period_s + s_at.az_trace_period_s >= 57600u, m);
+    TEST_CHECK(21600u / s_at.az_trace_period_s >= 100u, "at least 100 samples per 6 h tau");
+    unsigned changes = 0, hold_now = 0;
+    bool dwell_marked = false;
+    for (size_t i = 0; i < got; i++) {
+        if (row[i].seg & AUTOTUNE_AZ_TRACE_SEG_CHANGE) changes++;
+        if (row[i].seg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) hold_now++;
+        if (AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i].seg) == AZ_P_DWELL && (row[i].seg & AUTOTUNE_AZ_TRACE_SEG_CHANGE)) dwell_marked = true;
+    }
+    snprintf(m, sizeof(m), "16 h run: a marker at every phase change (%u wanted, %u seen), the hold-now and the dwell entry", want_changes, changes);
+    TEST_CHECK(changes == want_changes && hold_now == 1u && dwell_marked, m);
+    {
+        double sum = 0.0;
+        for (size_t i = 0; i < got; i++) sum += row[i].duty[1];
+        const double mean = got ? sum / (double)got : 0.0;
+        TEST_CHECK(mean > 120.0 && mean < 135.0 && row[0].duty[2] > 0u, "duty byte is the mean delivered duty (a relay half on = about 128)");
+    }
+    free(w);
+    memset(&s_at, 0, sizeof(s_at));
+}
+
 int main(void)
 {
+    case_trace_16h();
     case_big_uncoupled();
     case_big_underpowered_top();
     case_small();

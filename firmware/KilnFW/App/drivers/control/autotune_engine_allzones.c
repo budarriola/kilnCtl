@@ -357,6 +357,9 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     s_at.az_ws = w;
     s_at.elapsed_s = 0u;
     s_at.trace_count = 0u;
+    s_at.az_trace_period_s = (uint16_t)(AZ_TRACE_STRIDE * AAZ_GB_SAMPLE_S);
+    memset(s_at.az_trace_duty, 0, sizeof(s_at.az_trace_duty));
+    memset(s_at.az_trace_seg, 0, sizeof(s_at.az_trace_seg));
     s_at.actual_valid = false;
     s_at.duty = 0.0f;
     s_at.state = AUTOTUNE_ENGINE_ALLZONES;
@@ -468,6 +471,7 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
         }
     }
     profile_executor_at_board_lock_set(false);
+    az_trace_flush(w); /* the partial last sample, before the workspace goes */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.az_flags = w->flags;
     if (w->cp_done) {
@@ -614,6 +618,7 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
     }
     if (w->seg_cand != AZ_SEG_NONE && sn->segment_index == w->seg_cand && sn->dwelling) w->dwell_ticks += AZ_SAMPLE_TICKS;
     az_ws_sample(w, w->ph == AZ_P_RAMP && in_cp_seg && !sn->dwelling);
+    az_trace_sample(w, sn->segment_index);
     if (w->ph == AZ_P_SETTLE) return az_settle_sample(w);
     if (w->ph == AZ_P_DWELL) return az_dwell_sample(w);
     if (w->n_samples % AZ_REFIT_SAMPLES == 0u) w->refit_pending = (1u << w->nz) - 1u;
@@ -665,6 +670,7 @@ static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
         return;
     }
     w->hold_refused = 0u;
+    az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
     az_enter_settle(w, t_c, fired);
 }
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
