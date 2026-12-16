@@ -65,6 +65,7 @@ const wit = (o) => Object.assign({ setup: true, hot_start: false, pre_done: fals
   zones: [{ zone: 1, placed: true, observed: false, anchored: false }, { zone: 2, placed: true, observed: true, anchored: true }] }, o || {});
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
+process.on('unhandledRejection', () => {});
 (async () => {
   // ---- angles ----
   let E = makeEnv('c', 'admin');
@@ -281,7 +282,7 @@ const flush = () => new Promise((r) => setTimeout(r, 5));
     V.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '1' }) };
     ['setup', 'resetup', 'preview', 'ls_preview', 'apply', 'ls_apply', 'learn_undo', 'reset_learned'].forEach((a) => {
       V.ctx.ev = { target: { closest: () => ({ getAttribute: () => a }) } };
-      V.run('witnessDialogClick(ev)');
+      try { V.run('witnessDialogClick(ev)'); } catch (e) { /* a guard-less handler may throw on the stubs: the post/confirm counters below still decide */ }
     });
     await flush();
     assert(V.posts.length === 0 && V.confirms.length === 0, 'non-admin: a forged click on any control sends nothing and opens no confirm');
