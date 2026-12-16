@@ -14860,6 +14860,13 @@ static void test_d71_review_fixes(void)
     ridethru_pass1(want, 1000u);
     TEST_CHECK(!want[1] && s_exec.zones[1].rt_no_model, "monitor-only zone: no heat output from ride-through");
     TEST_CHECK(!ridethru_guards_run(&s_exec.zones[1], false), "and its guards stay off");
+    /* a monitor-only zone needs no working neighbour: even with every heater dead its dead TC does not abort the firing */
+    rt_setup_three_zones();
+    s_exec.zones[1].monitor_only = true;
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[2].actual_valid = false;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active,
+               "monitor-only zone, dead TC, no working heater: still no abort");
     rt_setup_three_zones();
     g_stub_zone_is_on_off[1] = true;
     s_exec.zones[1].actual_valid = true;
