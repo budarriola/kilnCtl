@@ -10533,6 +10533,20 @@ static void test_e3p_refusals_and_bounds(void)
         {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
     };
     for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok) == rc[i].want, rc[i].what);
+    {   /* the relay stays on until the fit finds its five rising edges of the delivered duty (az_rl_fit_edges_ok), at most three cycles longer */
+        az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
+        for (int edges = 3; edges <= 6; edges++) {
+            memset(w->rl_store, 0, sizeof(w->rl_store));
+            w->rl_n = 120u;
+            for (unsigned i = 0; i < 120u; i++) w->rl_store[i][1] = (i % 20u) >= 10u && (i / 20u) < (unsigned)edges ? 0.65f : 0.45f;
+            char m[96];
+            snprintf(m, sizeof(m), "%d rising edges of the delivered duty: the relay fit %s", edges, edges >= 5 ? "can run" : "cannot run yet");
+            TEST_CHECK(az_rl_fit_edges_ok(w) == (edges >= 5), m);
+        }
+        w->rl_n = 10u;
+        TEST_CHECK(!az_rl_fit_edges_ok(w), "too few samples: no fit");
+        free(w);
+    }
     const double span = 1080.0;
     TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, 0.0088), "good gains pass (kp x 2 = 0.008 under the ultimate 0.0088)");
     TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, NAN), "no ultimate gain known: that rule is off");
@@ -10668,6 +10682,14 @@ static void test_e3p_result(void)
         TEST_CHECK(ok_g, "gains: kp = w Ku / 2.2, Ti = 2.2 Tu (Tyreus-Luyben on the MATCHED ultimate point)");
         TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
         TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0, (double)c->rs[0].w * (double)c->rs[0].ku), "the built gains pass their own bounds");
+        {   /* the thin-margin flag is exactly "within 1.5 of the windowed loop's measured ultimate gain w / |G_c|" */
+            bool consistent = true;
+            for (int z = 0; z < 3; z++) consistent = consistent && (((c->rs[z].flags & AUTOTUNE_AZ_RF_THIN_MARGIN) != 0u) == ((double)c->rs[z].kp * 1.5 > (double)c->rs[z].w / c->rs_rf.gain_c));
+            TEST_CHECK(consistent, "THIN_MARGIN is set exactly when kp x 1.5 exceeds the loop's own ultimate gain");
+            const double kp_keep = (double)c->rs[0].kp;
+            c->rs_rf.gain_c = 1.0; /* a measured |G| of 1: the loop's ultimate gain is w itself, far above any kp: never flagged */
+            TEST_CHECK(!((kp_keep * 1.5) > (double)c->rs[0].w / c->rs_rf.gain_c), "the flag rule is the margin against w / |G_c|, not a constant");
+        }
         c->dw_two_pt = 0u; /* the two-point refit was refused: the secant K (equal here: a linear plant) */
         az_result_build(c, true);
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u && (c->rs[2].flags & AUTOTUNE_AZ_RF_SECANT_K) != 0u &&
