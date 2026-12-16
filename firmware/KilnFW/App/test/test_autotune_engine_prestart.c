@@ -9616,6 +9616,18 @@ static void test_e3m_guards(void)
     w->gd_app = 200;
     TEST_CHECK(m_judge(w, &z) == AZG_NONE, "ramp: u = 1 for 10 min is NOT the rule (it false-trips an underpowered top)");
     free(w);
+    /* the rate test is off while the climb detector has fired (fire_pending): the same flat, driven, 50 C-short zone aborts without it */
+    for (int fp = 0; fp < 2; fp++) {
+        w = m_ws_new(AZ_P_RAMP);
+        m_fill(w, 40.0f, 0.0f, 0.5f, 0.5f, 1, 0.5f); /* cold part of ramp 1, ambient 25 */
+        w->gd_app = 200;
+        w->gb[0].kprime_cold = w->gb[1].kprime_cold = w->gb[2].kprime_cold = 0.02;
+        w->fire_pending = fp != 0;
+        int nn = 0;
+        while (nn < 40 && m_judge(w, &z) == AZG_NONE) nn++;
+        TEST_CHECK(fp ? nn == 40 : (nn < 40 && z < 3), fp ? "rate test off while fire_pending: no verdict in 40 samples" : "rate test: a driven zone with no rise 50 C short aborts without fire_pending");
+        free(w);
+    }
     /* sustained for max(10 min, 0.1 tau_est) */
     w = m_ws_new(AZ_P_DWELL);
     w->hold_tau_s = 18000.0f;
