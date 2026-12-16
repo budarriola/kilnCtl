@@ -33,6 +33,15 @@
 esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
 bool uart_bridge_ext_is_on_flash_worker(void);
 
+/* Asks a running all-zones engine to end (outside s_exec.lock). Its own frame, so exec_halt_impl's stays small (executor stack budget). An operator Stop
+ * of a live run is labelled as one; everything else is a fault abort (the engine then refuses the result). */
+static __attribute__((noinline)) void exec_halt_ask_engine(bool op_halt)
+{
+    if (!autotune_engine_allzones_active()) return;
+    if (op_halt) autotune_engine_abort_operator("stopped by the operator");
+    else autotune_engine_abort("executor fault halted the run");
+}
+
 /* keep_at_lock: E3h hand-over keeps the autotune board lock set (halt proper clears it). */
 bool exec_halt_impl(bool keep_at_lock)
 {
@@ -62,17 +71,16 @@ bool exec_halt_impl(bool keep_at_lock)
     /* E3o (H1): an operator Stop ends an all-zones run for good: the board lock must not clear while the engine still heats (the relay phase
      * runs with the executor IDLE), so the engine is asked to end its run through its single exit funnel (relays off, claims released). The
      * request is a flag the engine task consumes within a tick; s_exec.lock -> s_at.lock is the existing order. */
-    const bool abort_az = s_exec.at_run && !keep_at_lock;
-    /* MED-1: only a Stop of a live run is an operator Stop. A fault halt (profile_executor_fault_halt, the snapshot watchdog) or a Stop that only
-     * dismisses FAULTED/DONE reaches here with a fault source asserted or in FAULTED, and must end the all-zones run as a fault (REFUSED). */
-    const bool op_halt = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_IDLE) && s_exec.global_fault_source == 0;
+    /* 0 = no engine to ask, 1 = a fault abort, 2 = an operator Stop. MED-1: only a Stop of a live run is an operator Stop; a fault halt (fault_halt, the
+     * snapshot watchdog) or a Stop that only dismisses FAULTED/DONE reaches here with a fault source asserted or in FAULTED, and ends the all-zones run as a
+     * fault (REFUSED). One variable, so the frame (executor stack budget) does not grow. */
+    const uint8_t abort_az = (s_exec.at_run && !keep_at_lock)
+                                 ? (((s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_IDLE) && s_exec.global_fault_source == 0) ? 2u : 1u)
+                                 : 0u;
     if (!keep_at_lock) s_exec.at_relay_mask = 0u; /* E3o (M4) */
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
-        if (abort_az && autotune_engine_allzones_active()) {
-            if (op_halt) autotune_engine_abort_operator("stopped by the operator");
-            else autotune_engine_abort("executor fault halted the run");
-        }
+        if (abort_az) exec_halt_ask_engine(abort_az == 2u);
         return true;
     }
     force_all_relays_off();
@@ -151,10 +159,7 @@ bool exec_halt_impl(bool keep_at_lock)
         s_exec.run_end_busy = true; /* profile_executor_run() refuses until the run-end work below is done */
     }
     xSemaphoreGive(s_exec.lock);
-    if (abort_az && autotune_engine_allzones_active()) {
-            if (op_halt) autotune_engine_abort_operator("stopped by the operator");
-            else autotune_engine_abort("executor fault halted the run");
-        }
+    if (abort_az) exec_halt_ask_engine(abort_az == 2u);
 
     if (fs_need_persist) {
         firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
