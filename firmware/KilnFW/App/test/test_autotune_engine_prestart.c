@@ -9655,8 +9655,10 @@ static void test_e3m_guards(void)
         free(w);
     }
     /* az_reach_stop ends the run in the phase it was in: a REACH_STOP never began a settle (the trace must not show one) */
-    k_start();
-    if (k_running()) {
+    {
+        char rerr[200] = {0};
+        l_climb_run(rerr, sizeof(rerr));
+        TEST_CHECK(k_running() && s_at.az_ws != NULL, "reach_stop unit: a run is in progress");
         const az_p_t ph0 = s_at.az_ws->ph;
         const int n0 = s_rel_n;
         az_reach_stop(s_at.az_ws, 700.0f, "unit");
