@@ -232,7 +232,7 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
 
 static unsigned s_m1_cap = 0u;      /* E3o: max simultaneous relays (0 = unlimited) */
 static float s_m1_window_ms = 0.0f; /* E3o: heater window (0 = engine default) */
-static bool s_m1_relay = false;     /* E3o: run the relay phase */
+static bool s_m1_relay = true;      /* E3o: run the relay phase */
 static int s_m1_kill_relay = 0;     /* E3o: zone + 1 whose element dies at the first relay tick */
 
 static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1_out_t *o)
@@ -389,7 +389,7 @@ static void m1_trace_checks(const m1_out_t *o, const char *what)
     snprintf(m, sizeof(m), "%s: a change marker at every phase or segment change, phases never go back", what);
     TEST_CHECK(changes_ok && in_order, m);
     snprintf(m, sizeof(m), "%s: one hold-now marker, at or before the settle entry (sample %u, settle %u), and the dwell entry follows", what, hold_now_at, settle_at);
-    TEST_CHECK(hold_now == 1u && settle_at != 0u && hold_now_at <= settle_at && dwell_at > settle_at && max_phase == AZ_P_DWELL, m);
+    TEST_CHECK(hold_now == 1u && settle_at != 0u && hold_now_at <= settle_at && dwell_at > settle_at && (max_phase == AZ_P_DWELL || max_phase == AZ_P_RELAY), m);
     TEST_CHECK(duty_seen != 0u, "the duty bytes carry the heater work");
     snprintf(m, sizeof(m), "%s: est_remaining_s was reported during the run (%.0f s first) and the dwell estimate stays within its expectation", what, (double)o->est_first);
     TEST_CHECK(o->est_first > 3600.0f && o->est_first > o->est_last_run && !o->est_dwell_bad, m);
@@ -839,7 +839,7 @@ static void case_e3m_healthy(void)
         m1_run(k_p[i], NULL, 16 * 3600 + 600, &o);
         char m[160];
         snprintf(m, sizeof(m), "%s: ended DONE, no abort, inside the cap", k_p[i]);
-        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.relays_off && o.board_free, m);
+        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.ticks <= (int)AUTOTUNE_AZ_RUN_CAP_S && o.relays_off && o.board_free, m); /* a slow kiln may meet the 16 h cap inside the relay: DONE with the Quick result */
         printf("  PRESET healthy %s -> state %d flags 0x%04X T_test %.1f at %.2f h reason \"%.60s\"\n", k_p[i], (int)o.state, (unsigned)o.flags, (double)o.t_test_c, (double)o.ticks / 3600.0, o.reason);
     }
 }
@@ -853,7 +853,19 @@ static void case_e3o_relay(void)
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     m1_common(&o, "e3o relay");
     TEST_CHECK(o.relay_seen, "case 3: the run handed over and drove the relay phase");
-    TEST_CHECK((o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (o.flags & (AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED)) != 0u, "case 3: the dwell result stands and the relay phase left a verdict flag");
+    TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u &&
+                   (o.flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT)) == 0u,
+               "case 3: DONE with the dwell result and RELAY_DONE (four settled cycles), no other relay flag");
+    {   /* M3: the guard input contract (raw reading, peers, held-off relay, climb-window floor) on slow kilns: a long dead time and strong coupling must not stall-abort */
+        static const char *k_slow[] = {"big_dead_time_x2", "big_coupling_strong"};
+        for (unsigned i = 0; i < 2; i++) {
+            m1_out_t os;
+            m1_run(k_slow[i], NULL, 16 * 3600 + 600, &os);
+            char ms[160];
+            snprintf(ms, sizeof(ms), "%s: the relay phase ran and was not aborted by a guard (state %d, reason \"%.50s\")", k_slow[i], (int)os.state, os.reason);
+            TEST_CHECK(os.relay_seen && os.state == AUTOTUNE_ENGINE_DONE && strstr(os.reason, "relay guard") == NULL && strstr(os.reason, "stall") == NULL, ms);
+        }
+    }
     printf("  e3o relay: %d relay ticks, max on %d, flags 0x%05X\n", o.relay_ticks, o.max_on, (unsigned)o.flags);
 
     s_m1_cap = 2u;
@@ -861,14 +873,15 @@ static void case_e3o_relay(void)
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     m1_common(&o, "e3o relay cap 2");
     TEST_CHECK(o.relay_seen && o.max_on <= 2, "case 15: the relay phase ran, and never more than two relays were on at once under a cap of 2");
-    printf("  e3o cap 2: %d relay ticks, max on %d, flags 0x%05X\n", o.relay_ticks, o.max_on, (unsigned)o.flags);
+    printf("  e3o cap 2: %d relay ticks, max on %d, flags 0x%05X state %d reason \"%.70s\"\n", o.relay_ticks, o.max_on, (unsigned)o.flags, (int)o.state, o.reason);
     s_m1_cap = 0u;
     s_m1_window_ms = 0.0f;
 
     s_m1_kill_relay = 2;
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     m1_common(&o, "e3o relay dead element");
-    TEST_CHECK(o.ended && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S, "case 6: a dead element in the relay phase ends the run safely, inside the cap");
+    TEST_CHECK(o.ended && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 1") != NULL,
+               "case 6: a dead element in the relay phase ends ABORTED naming the zone, relays off, inside the cap");
     printf("  e3o dead element: %d relay ticks, state %d flags 0x%05X reason \"%.70s\"\n", o.relay_ticks, (int)o.state, (unsigned)o.flags, o.reason);
     s_m1_kill_relay = 0;
     s_m1_relay = false;

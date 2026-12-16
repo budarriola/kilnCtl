@@ -177,6 +177,10 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     zr->heater_cfg.min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS;
     zr->heater_cfg.min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
     heater_output_reset(&zr->heater_state);
+    {
+        const double kp = isfinite(w->dw_kp[k]) && w->dw_kp[k] > 0.0 ? w->dw_kp[k] : 0.0;
+        w->rl_ext[k] = (float)(kp * (double)w->rl_w[k] * ((double)w->rl_uhold + (double)w->rl_dmax) * (double)zr->heater_cfg.window_ms / 1000.0);
+    }
     const double frac = cum_before - floor(cum_before);
     const uint32_t wms = zr->heater_cfg.window_ms;
     const uint32_t start_ms = (uint32_t)(frac * (double)wms + 0.5);
@@ -401,15 +405,20 @@ static AZ_NOINLINE void az_rl_trip(az_ws_t *w, uint8_t k)
  * switches every relay off) and the run ends with the Quick result, flagged RELAY_LIMIT. True when a zone is over. */
 static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
 {
-    const float band = fmaxf(3.0f * w->rl_a, 10.0f);
+    /* each zone's band: the relay's own (3 a, at least 10 C) or what a staggered window lets the zone rise on its own, whichever is more */
+    float bmax = 0.0f;
     uint8_t hot = 0u, cold = 0u;
-    for (uint8_t k = 1; k < w->nz; k++) {
+    bool over = false;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const float band = fmaxf(fmaxf(3.0f * w->rl_a, 10.0f), 2.0f * w->rl_ext[k]);
+        if (band > bmax) bmax = band;
+        if (w->last_good_c[k] > w->t_test_c + band) over = true;
         if (w->last_good_c[k] > w->last_good_c[hot]) hot = k;
         if (w->last_good_c[k] < w->last_good_c[cold]) cold = k;
     }
     const float c = w->last_good_c[hot];
-    if (!(c > w->t_test_c + band || c > w->kiln_max_c - 0.5f * w->rl_margin_c)) return false;
-    if (w->last_good_c[hot] - w->last_good_c[cold] > band) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
+    if (!over && !(c > w->kiln_max_c - 0.5f * w->rl_margin_c)) return false;
+    if (w->last_good_c[hot] - w->last_good_c[cold] > 1.5f * bmax) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
         snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0fC over)", (unsigned)w->zi[cold], (unsigned)w->zi[hot],
                  (double)(c - w->t_test_c));
         az_rl_end_run(w, false);

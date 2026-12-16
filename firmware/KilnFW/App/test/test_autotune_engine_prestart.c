@@ -55,7 +55,7 @@ static bool a0a_spy_guard_tick(thermal_guard_state_t *st, const thermal_guard_cf
 /* E3k: every executor call, fit and exit of the all-zones run must happen with no engine lock held (g_test_stub_lock_depth is the stub semaphore depth). */
 #define AZ_OUTSIDE_LOCK(what) TEST_CHECK(g_test_stub_lock_depth == 0, "no engine lock is held during: " what)
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
-static bool s_az_relay_test_on = false;
+static bool s_az_relay_test_on = true;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
@@ -8117,6 +8117,7 @@ static void test_e3o_excluded_case8(void);
 static void test_e3o_loadcap_case15(void);
 static void test_e3o_relay_skip_rules(void);
 static void test_e3o_relay_growth_and_budget(void);
+static void test_e3o_review_cases(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8300,6 +8301,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3o_loadcap_case15();
     test_e3o_relay_skip_rules();
     test_e3o_relay_growth_and_budget();
+    test_e3o_review_cases();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8601,7 +8603,7 @@ static void az_reset(void)
         s_stub_zone_active[z] = false;
     }
     s_stub_relay_mask_fail = false;
-    s_az_relay_test_on = false; /* E3o: the relay phase is on only inside its own cases */
+    s_az_relay_test_on = true; /* E3o (M7): the relay phase is on by default, as in firmware; a case that must end at the dwell switches it off */
     s_stub_get_max_ramp_value = 0.0f;
     s_stub_ch0_ok = true;
     s_stub_ch0_temp_c = 25.0f;
@@ -9357,6 +9359,7 @@ static void test_e3k_backstops_and_claim(void)
 static void l_climb_run(char *err, size_t cap)
 {
     k_start();
+    s_az_relay_test_on = false; /* these cases are about the dwell: they end where it ends */
     TEST_CHECK(k_run_all(0.0f, err, cap), "start");
     k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
     TEST_CHECK(k_running() && s_at.az_ws && s_at.az_ws->ph == AZ_P_CLIMB, "the climb began");
@@ -9908,6 +9911,7 @@ static void test_e3l_review_fixes(void)
 
     /* tuned subset 0b101: the results are zone-indexed like az_u_cp (zone 1 stays NaN), and no tick runs more than one zone's fits */
     k_start();
+    s_az_relay_test_on = false; /* a dwell-only case */
     s_stub_zone_on_off_z[1] = true;
     TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_at.az_tuned_mask == 0x05, "start with zones 0 and 2 tuned");
     s_k_exp_tick_max = 0u;
@@ -10347,6 +10351,131 @@ static void test_e3o_relay_growth_and_budget(void)
     g_test_stub_tick = 0;
     reset_at_exec_stub();
     o_reset_stubs();
+}
+
+
+/* E3o review: relay-phase cases for the operator Stop (H1), the heartbeat and the zones reported to the Pico (M1, M4), the off-epoch race (M2),
+ * the limits (M4), the hand-over latch (M6) and the guards (M7: global block, invalid TC, max_temp). */
+static void o_cleanup(void)
+{
+    az_reset();
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
+    o_reset_stubs();
+    s_stub_blocked_real_semantics = false;
+    g_at_bump_epoch_in_gate = false;
+    s_stub_extra_ch_ok[1] = true;
+    s_stub_max_temp_c = 1300.0f;
+}
+
+static void test_e3o_review_cases(void)
+{
+    TEST_SECTION("E3o review: operator Stop in the claim and in the drive; heartbeat; Pico zones; epoch race; limits; latched zone; guards");
+    const float u3[3] = {0.55f, 0.55f, 0.55f};
+
+    /* H1: Stop in the drive. The executor's halt() clears the board lock; the engine ends within one tick, relays off, claims released. */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    TEST_CHECK(s_at.az_ws && s_at.az_ws->rl_st == AZ_RL_DRIVE && s_stub_at_relay_mask == 0x07 && fabsf(s_stub_at_relay_c - 1105.0f) < 1.0f,
+               "driving: the three zones are reported to the executor (Pico S2) at T_test");
+    const unsigned hb0 = s_stub_at_hb_calls;
+    o_tick();
+    TEST_CHECK(s_stub_at_hb_calls == hb0 + 1u, "every relay tick bumps the engine heartbeat");
+    s_stub_at_board_lock = false;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0 && s_at.az_ws == NULL &&
+                   s_stub_at_relay_mask == 0,
+               "an operator Stop in the drive: ABORTED within a tick, relays off, claims released, no zones reported");
+    o_cleanup();
+
+    /* H1: Stop in the claim (the stop landed, the claims are not yet taken) */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    s_stub_at_board_lock = false;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "stopped by the operator") != NULL && s_stub_relay_state == 0,
+               "an operator Stop before the claim: ABORTED, nothing driven");
+    o_cleanup();
+
+    /* M2: an all-off lands between the epoch read at the top of the tick and the write: the ON write is refused, the relays stay off */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    g_at_bump_epoch_in_gate = true;
+    unsigned on_ticks = 0;
+    for (int i = 0; i < 200 && k_running(); i++) {
+        o_tick();
+        if (s_stub_relay_state != 0) on_ticks++;
+    }
+    TEST_CHECK(on_ticks == 0u && k_running(), "the epoch moves every tick inside the gate: no relay is ever written ON");
+    g_at_bump_epoch_in_gate = false;
+    for (int i = 0; i < 400 && k_running(); i++) {
+        o_tick();
+        if (s_stub_relay_state != 0) on_ticks++;
+    }
+    TEST_CHECK(on_ticks > 0u, "with a stable epoch the relays do switch on");
+    o_cleanup();
+
+    /* M4: every zone far over T_test: the relay ends flagged RELAY_LIMIT with the Quick result */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    for (int z = 0; z < 3; z++) s_o_t[z] = 1105.0f + 40.0f;
+    o_stub_temps();
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && s_stub_relay_state == 0,
+               "all zones 40 C over T_test: DONE, RELAY_LIMIT, the dwell result kept, relays off");
+    o_cleanup();
+
+    /* M7: invalid TC: the zone's relay goes off at once, and the run ends after AZ_SENSOR_INVALID_TICKS */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    s_stub_extra_ch_ok[1] = false;
+    for (int i = 0; i < (int)AZ_SENSOR_INVALID_TICKS + 5 && k_running(); i++) o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: thermocouple reading invalid") != NULL && s_stub_relay_state == 0,
+               "an invalid thermocouple: ABORTED naming the zone, relays off");
+    o_cleanup();
+
+    /* M7: global block (link loss / safety fault source) */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    s_stub_blocked_real_semantics = true;
+    s_at.safety->initialized = true;
+    s_at.safety->fault_sources = SAFETY_FAULT_SRC_PC_LINK;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "heat is blocked") != NULL && s_stub_relay_state == 0 && s_at.az_ws == NULL,
+               "a safety fault source (link loss) during the relay: ABORTED, relays off");
+    o_cleanup();
+
+    /* M7: max_temp trip: guard 5 of the zone's own state trips, a global fault source is raised */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    s_stub_max_temp_c = 1108.0f; /* read when the hand-over builds the guard configuration */
+    o_tick();
+    s_o_t[1] = 1109.0f;
+    o_stub_temps();
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "relay guard tripped") != NULL && s_at.global_fault_source != 0u && s_stub_relay_state == 0,
+               "a zone over its max temperature: its guard trips, the global fault source is raised, ABORTED");
+    o_cleanup();
+
+    /* M6: a zone latched at the hand-over (a guard trip that survived the stop) ends ABORTED, not with the Quick result */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    s_stub_zone_latched_mask = 0x02;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: blocked by a guard trip at the hand-over") != NULL &&
+                   (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_BLOCKED) == 0 && s_stub_relay_state == 0,
+               "a latched zone at the hand-over: ABORTED naming the zone (not RELAY_BLOCKED / Quick)");
+    s_stub_zone_latched_mask = 0;
+    o_cleanup();
+
+    /* M5: a capped kiln at the cap stops at the checkpoint (sum of the delivered holds over 0.85 of the cap) */
+    {
+        char err[200] = {0};
+        k_start();
+        o_reset_stubs();
+        s_stub_max_simultaneous_relays = 1;
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_CP_HEADROOM) != 0,
+                   "cap 1 and three zones holding 0.45 each: the checkpoint stops flagged CP_HEADROOM");
+        o_cleanup();
+    }
 }
 
 int main(void)

@@ -17180,6 +17180,53 @@ static void test_e3o_load_cap_commanded_vs_delivered(void)
     free(snap);
 }
 
+
+static void test_e3o_halt_and_heartbeat(void)
+{
+    TEST_SECTION("E3o review: an operator Stop (halt) ends an all-zones run for good, also in the hand-over gap (H1); a dead engine's relays go off after 120 s (M1)");
+    /* H1: the gap (IDLE, board lock kept), the engine is in its relay phase: halt() clears the lock AND asks the engine to end */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover() && profile_executor_at_board_lock(), "in the hand-over gap");
+    g_autotune_abort_calls = 0;
+    g_last_autotune_abort_reason[0] = '\0';
+    g_stub_allzones_active = true;
+    profile_executor_halt(); /* the LCD Stop, the web Stop and the PC Stop all end here */
+    TEST_CHECK(!profile_executor_at_board_lock() && g_autotune_abort_calls == 1 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
+               "Stop in the gap: the board lock clears and the engine is asked to abort (it ends within a tick)");
+    /* and a Stop out of RUNNING (ramp phase) asks it too */
+    e3h_tick_start();
+    g_autotune_abort_calls = 0;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_calls == 1, "Stop out of RUNNING: the engine is asked to abort");
+    /* no all-zones engine run (a normal halt): nothing is asked */
+    g_autotune_abort_calls = 0;
+    g_stub_allzones_active = false;
+    profile_executor_halt();
+    TEST_CHECK(g_autotune_abort_calls == 0, "a halt with no all-zones run active does not touch the engine");
+    g_stub_allzones_active = true;
+
+    /* M1: the executor idle branch; the engine heartbeat keeps it off, 120 s of silence forces the autotune relays off and releases K4 */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap");
+    g_stub_relay_owner[1] = RELAY_OWNER_AUTOTUNE;
+    g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    const TickType_t t0 = g_test_stub_tick;
+    g_test_stub_tick = t0 + 100000u;
+    profile_executor_at_engine_heartbeat();
+    g_test_stub_tick = t0 + 100000u + 119000u;
+    g_relay_release_calls = 0;
+    monitor_only_one_tick(0, 25.0f);
+    TEST_CHECK(profile_executor_at_board_lock() && g_relay_release_calls == 0, "119 s after the last heartbeat: the engine is trusted");
+    g_test_stub_tick = t0 + 100000u + 121000u;
+    g_relay_write_calls = 0;
+    monitor_only_one_tick(1, 25.0f);
+    TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
+               "120 s of silence: the autotune-owned relays are forced off and released, the board lock is cleared");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    profile_executor_halt();
+    g_test_stub_tick = 0;
+}
+
 static void test_e3k_snapshot_watchdog_backstop(void)
 {
     TEST_SECTION("E3k: an autotune run whose engine stopped polling profile_executor_at_snapshot() is halted by the executor after 120 s, not before");
@@ -17786,6 +17833,7 @@ static void run_test_e3g(void)
     test_e3k_snapshot_watchdog_backstop();
     test_e3h_handover_keeps_per_zone_latches();
     test_e3o_load_cap_commanded_vs_delivered();
+    test_e3o_halt_and_heartbeat();
     test_e3g_no_record_no_adaptive();
     test_e3g_fuzzy_frozen();
     test_e3g_no_trace_no_breadcrumb();

@@ -31,7 +31,7 @@ int g_test_count = 0;
 #include "sim_kiln_presets.h"
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
-static bool s_az_relay_test_on = false;
+static bool s_az_relay_test_on = true;
 #define AZ_RELAY_ENABLED() (s_az_relay_test_on)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"

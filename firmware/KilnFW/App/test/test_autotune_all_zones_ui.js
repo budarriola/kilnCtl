@@ -35,7 +35,7 @@ assert(serverNames.length >= 15 && serverNames.indexOf('reach_stop') >= 0 && ser
 assert(az.FLAGGED.every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every AZ_FLAGGED name exists in k_az_flag_names');
 assert(Object.keys(az.NOTE).every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every note name exists in k_az_flag_names');
 assert(serverNames.every(function (n) { return az.FLAGGED.indexOf(n) >= 0 || n in az.NOTE; }), 'every server flag name is classified (flagged or note)');
-for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused']) {
+for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused', 'relay_skipped', 'relay_blocked', 'relay_short', 'relay_limit']) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
   assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }

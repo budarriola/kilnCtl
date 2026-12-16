@@ -411,8 +411,10 @@ void relay_authority_set_zone_blocked(uint8_t zone_index, bool blocked)
     if (blocked && zone_index < 8u) s_stub_set_blocked_mask = (uint8_t)(s_stub_set_blocked_mask | (1u << zone_index));
 }
 
+static uint8_t s_stub_zone_latched_mask = 0; /* E3o: bit z = zone z carries a latched guard trip */
 bool relay_authority_zone_latched_blocked(uint8_t zone_index)
 {
+    if (zone_index < 8u && ((s_stub_zone_latched_mask >> zone_index) & 1u)) return true;
     // Always "not latched" -- none of these tests exercise the per-zone
     // latch-clearing path this stub feeds (that is today's separate landed
     // fix); returning false just lets autotune_begin_run_locked() proceed normally.
