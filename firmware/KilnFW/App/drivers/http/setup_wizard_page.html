@@ -1435,6 +1435,12 @@ function ctVerifyWire(hasCtWidget) {
  * link is even followed. Hand-entered gains post straight to the existing
  * narrow POST /api/zones/pid endpoint and re-read the result back, same
  * "confirm, don't assume" pattern main_page.html's PID popup already uses. */
+// E7: recommend the all-zones autotune on 2+ heater zones (large-class kilns are not visible to this page).
+function wizardAzRecommend(zones, thermoCount) {
+  var n = 0;
+  for (var i = 0; i < thermoCount; i++) { var z = zones[i] || {}; if (!autotunePrecheck(z)) n++; }
+  return n >= 2;
+}
 function autotunePrecheck(zone) {
   if (!zone.thermo_mask) {
     return 'zone has no thermocouple channel assigned -- autotune cannot measure a response with no sensor to read';
@@ -1498,6 +1504,10 @@ function renderStep8() {
       'noticed. <code>/api/readiness</code>\'s <code>autotune</code> item accepts either a full identified ' +
       'model or <code>kp &gt; 0</code> typed in by hand, for every zone, and this screen checks the exact ' +
       'same thing.</p>';
+    if (wizardAzRecommend(zones, thermoCount)) {
+      html += '<p class="hint"><b>Recommended: <a href="/settings/zones#azAutotuneCard">Autotune all zones</a></b> -- ' +
+        'this kiln has 2 or more heater zones, so one run that tunes every zone together (empty kiln, furniture only) beats tuning them one at a time.</p>';
+    }
     for (var i = 0; i < thermoCount; i++) {
       var z = zones[i] || {};
       var pre = autotunePrecheck(z);

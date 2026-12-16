@@ -532,6 +532,18 @@ firing or autotune runs).</p>
      line. Hidden/empty whenever refusal is absent or "ok" -- a tune that
      never refused should show nothing extra here. -->
 <p id="atRefusal" class="verdict-bad" style="display:none;"></p>
+<div id="azAutotuneCard" class="card">
+<h3>Autotune all zones</h3>
+<p class="hint">Every element heats together like a firing; furniture only, no ware, kiln empty and attended. Tunes every heater zone in one run and reports per-zone results. Refused while a firing or autotune runs.</p>
+<label for="azTTest">Test temperature (<span class="kgu">&deg;C</span>, blank = default):
+<input type="number" id="azTTest" data-tkind="abs" data-tunit="c" data-cmin="0" data-cmax="1400" data-cstep="1" min="0" max="1400" step="1" placeholder="default"></label>
+<button id="azStartBtn" type="button">Start all-zones autotune</button>
+<button id="azAbortBtn" type="button">Abort</button>
+<button id="azAcceptBtn" type="button" disabled>Accept all</button>
+<p id="azStatus" class="hint kc-live-value">Idle.</p>
+<p id="azFlags" class="verdict-bad" style="display:none;"></p>
+<div class="table-scroll"><div id="azResults"></div></div>
+</div>
 </div>
 <p id="pidAutotuneHint" class="hint" hidden>Set a zone's control mode to PID or PID (fuzzy-adjusted) to see PID Autotune here.</p>
 
@@ -572,7 +584,7 @@ firing or autotune runs).</p>
 
 <div id="couplingSection">
 <h3>Cross-zone coupling matrix (measured this session)</h3>
-<p class="hint">One row per zone that has completed an autotune step test this session: K[i][j] is zone j's response to zone i's step. Not persisted or used by the controller -- copy a number into a zone's own feedforward field to use it.</p>
+<p class="hint">One row per zone that has completed a single-zone autotune step test this session: K[i][j] is zone j's response to zone i's step. Shown for information only -- copy a number into a zone's own feedforward field to use it. An all-zones autotune (card above) measures the coupling itself.</p>
 <div class="table-scroll">
 <div id="couplingMatrix"><p class="empty">No autotune runs completed yet this session.</p></div>
 </div>
@@ -3788,8 +3800,103 @@ function atRelayModelSentence(s) {
   return 'No plant model derived' + note + ' -- accepting writes gains only.';
 }
 
+/* E7: autotune all zones. The AZ_PURE block is DOM-free so test_autotune_all_zones_ui.js can run it. */
+// AZ_PURE_BEGIN
+var AZ_FLAG_TEXT = {
+  REACH_STOP: 'a zone stopped short of the test temperature (reach stop) -- its result is partial',
+  TEST_STOP: 'the test ended early (test stop) -- results are partial',
+  DWELL_NONE: 'no dwell was measured (dwell none) -- the hold model is missing',
+  CP_STOP: 'the checkpoint stopped the run (checkpoint stop)'
+};
+var AZ_FLAGGED = ['REACH_STOP', 'TEST_STOP', 'DWELL_NONE', 'CP_STOP'];
+function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
+function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
+function azTempText(c, unit) { var d = azC2U(c, unit); return d === null ? 'n/a' : d.toFixed(0) + ' ' + (unit === 'f' ? '\u00b0F' : '\u00b0C'); }
+function azParseStatus(s) {
+  if (!s || s.method !== 'allzones') return null;
+  var names = Array.isArray(s.az_flag_names) ? s.az_flag_names.map(String) : [];
+  var tz = Array.isArray(s.az_tuned_zones) ? s.az_tuned_zones : [];
+  var rows = tz.map(function (z, k) {
+    return { zone: Number(z), k: azNum((s.az_k_i || [])[k]), w: azNum((s.az_w_i || [])[k]), kp: azNum((s.az_kprime_dwell || [])[k]) };
+  });
+  return {
+    state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
+    flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s),
+    tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
+    unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), rows: rows
+  };
+}
+function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
+function azFlagLine(p) {
+  if (!p.flagNames.length) return '';
+  return 'Result flagged, not a normal success: ' + p.flagNames.map(function (n) { return AZ_FLAG_TEXT[n] || ('flag ' + n); }).join('; ') + '.';
+}
+function azStatusLine(p) {
+  var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
+  if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
+  if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
+  return t + '.';
+}
+function azStartBody(inputText, unit) {
+  var v = String(inputText === undefined || inputText === null ? '' : inputText).trim();
+  var body = 'scope=all';
+  if (v === '') return body;
+  var n = Number(v);
+  if (isNaN(n)) return null;
+  return body + '&t_test_c=' + (unit === 'f' ? (n - 32) * 5 / 9 : n);
+}
+function azErrorText(status, text, what) {
+  var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+  if (status === 409 && j && j.readiness_item === 'run_active') return 'Cannot start: a firing or autotune is already running. Wait for it or abort it first.';
+  if (status === 501) return 'Accepting an all-zones result is not available yet in this firmware. The measured values stay shown here; nothing was written.';
+  return what + ' failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + status + (text ? ' ' + String(text).slice(0, 120) : '')));
+}
+function azResultsHtml(p, esc) {
+  if (!p.rows.length) return '';
+  var h = '<table><tr><th>Zone</th><th>K</th><th>w</th><th>K\' dwell</th></tr>';
+  p.rows.forEach(function (r) {
+    function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
+    h += '<tr><td>' + (r.zone + 1) + '</td><td>' + f(r.k) + '</td><td>' + f(r.w) + '</td><td>' + f(r.kp) + '</td></tr>';
+  });
+  return h + '</table>';
+}
+// AZ_PURE_END
+var azLastDone = false;
+function azUpdate(s) {
+  var p = azParseStatus(s);
+  var st = document.getElementById('azStatus');
+  if (!p) { azLastDone = false; document.getElementById('azAcceptBtn').disabled = true; return false; }
+  st.textContent = azStatusLine(p);
+  var fl = document.getElementById('azFlags');
+  var line = (p.state === 'done' || p.state === 'aborted') ? azFlagLine(p) : '';
+  fl.textContent = line; fl.style.display = line ? '' : 'none';
+  document.getElementById('azResults').innerHTML = azResultsHtml(p, window.kcEscapeHtml);
+  azLastDone = p.state === 'done';
+  document.getElementById('azAcceptBtn').disabled = !azLastDone;
+  return true;
+}
+document.getElementById('azStartBtn').addEventListener('click', function () {
+  var unit = window.kcUnit.get();
+  var body = azStartBody(document.getElementById('azTTest').value, unit);
+  var st = document.getElementById('azStatus');
+  if (body === null) { st.textContent = 'Test temperature must be a number.'; return; }
+  fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
+    .then(function (r) { return r.text().then(function (t) { if (r.ok) { pollAutotune(); return; } st.textContent = azErrorText(r.status, t, 'Start'); }); })
+    .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
+});
+document.getElementById('azAbortBtn').addEventListener('click', function () {
+  fetch('/api/autotune/abort', { method: 'POST' }).then(pollAutotune).catch(function () {});
+});
+document.getElementById('azAcceptBtn').addEventListener('click', function () {
+  var st = document.getElementById('azStatus');
+  fetch('/api/autotune/accept', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })
+    .then(function (r) { return r.text().then(function (t) { st.textContent = r.ok ? 'Accepted.' : azErrorText(r.status, t, 'Accept'); }); })
+    .catch(function () { st.textContent = 'Accept failed: could not reach the board.'; });
+});
+
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {
+    if (azUpdate(s)) { atLastDoneModelValid = false; updateAcceptButtonEnabled(); document.getElementById('atStatus').textContent = 'All-zones autotune: see the card below.'; return; }
     var el = document.getElementById('atStatus');
     var refusalEl = document.getElementById('atRefusal');
     /* refusal is "ok" on a healthy tune; absent entirely on older firmware
