@@ -9,17 +9,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ZONE_TC_START_ZONES 4u    /* MAX31856_CHANNEL_COUNT zones */
-#define ZONE_TC_START_CHANNELS 5u /* THERMO_SNAPSHOT_CHANNELS: 4 MAX31856 + the virtual J7 channel */
-
 /* Lowest zone in zone_mask that has a thermocouple (thermo_mask[zone] != 0, an on/off zone with none is skipped) any of whose
  * channels is not ok; -1 when every used thermocouple reads. */
-static inline int zone_tc_start_first_bad_zone(uint8_t zone_mask, const uint8_t thermo_mask[ZONE_TC_START_ZONES],
-                                               const bool ok[ZONE_TC_START_CHANNELS])
+static inline int zone_tc_start_first_bad_zone(uint8_t zone_mask, const uint8_t *thermo_mask, unsigned n_zones, const bool *ok,
+                                               unsigned n_channels)
 {
-    for (unsigned zi = 0; zi < ZONE_TC_START_ZONES; zi++) {
+    for (unsigned zi = 0; zi < n_zones && zi < 8u; zi++) {
         if (!(zone_mask & (1u << zi)) || thermo_mask[zi] == 0u) continue;
-        for (unsigned ch = 0; ch < ZONE_TC_START_CHANNELS; ch++) {
+        for (unsigned ch = 0; ch < n_channels && ch < 8u; ch++) {
             if ((thermo_mask[zi] & (1u << ch)) && !ok[ch]) return (int)zi;
         }
     }

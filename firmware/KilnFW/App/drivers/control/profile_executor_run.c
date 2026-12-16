@@ -164,12 +164,12 @@ static void profile_executor_capture_baseline(uint8_t zone_mask,
     ThermoChannelSnapshot snap;
     thermo_channels_read(s_exec.thermo_bus, &snap);
     {   /* decision 70: a zone whose thermocouple is faulted (OPEN, out of range, MAX31856 fault, stale; the Pico J7 TC used as a zone too) refuses the START */
-        uint8_t tm[ZONE_TC_START_ZONES];
-        for (uint8_t zi = 0; zi < ZONE_TC_START_ZONES; zi++) {
+        uint8_t tm[MAX31856_CHANNEL_COUNT];
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             tm[zi] = 0;
             (void)zones_config_get_thermo_mask(zi, &tm[zi]);
         }
-        *out_bad_tc_zone = (int8_t)zone_tc_start_first_bad_zone(zone_mask, tm, snap.ok);
+        *out_bad_tc_zone = (int8_t)zone_tc_start_first_bad_zone(zone_mask, tm, MAX31856_CHANNEL_COUNT, snap.ok, THERMO_SNAPSHOT_CHANNELS);
     }
     if (first_active < 0) {
         return;
