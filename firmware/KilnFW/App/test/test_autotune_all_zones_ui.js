@@ -27,7 +27,7 @@ assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available 
 assert(/Cannot accept: a profile or autotune run is active.*Nothing was written/.test(az.err(409, 'a profile or autotune run is active -- zone writes refused', 'Accept')), 'E5: mode gate 409 on Accept shows the server text and says nothing was written');
 assert(/Accept failed: a zone has no acceptable result/.test(az.err(400, '{"ok":false,"error":"a zone has no acceptable result (refused or gains withheld); nothing was written"}', 'Accept')), 'E5: 400 refusal shows the server error');
 assert(/2 zones were saved together/.test(az.acc('{"ok":true,"zones_written":2}')) && /1 zone were saved/.test(az.acc('{"ok":true,"zones_written":1}')) && /all tuned zones/.test(az.acc('')), 'E5: success text names the zone count, coupling cleared');
-assert(/azAcceptedText\(t\)/.test(Z) && /function azReset\(\) \{\s*var wasAcc = azAccepted;/.test(Z), 'E5: the accepted message survives the idle redraw');
+assert(/azAcceptedText\(t\)/.test(Z) && /function azReset\(\) \{\s*var wasAcc = azAccepted;[^}]*if \(!wasAcc\) document\.getElementById\('azStatus'\)/.test(Z), 'E5: the accepted message survives the idle redraw');
 assert(/Start failed: bad/.test(az.err(400, '{"error":"bad"}', 'Start')), 'other errors show server text');
 assert(az.flagLine(p) === '' && az.flagged(p).length === 0, 'clean result not flagged');
 
