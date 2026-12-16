@@ -19,17 +19,16 @@ static double aaz_counted_exp(double x)
 
 double aaz_delivered_duty(double commanded, double supply_factor) { return commanded * supply_factor; }
 
-static int cmp_double(const void *a, const void *b)
-{
-    double x = *(const double *)a, y = *(const double *)b;
-    return (x > y) - (x < y);
-}
-
 double aaz_robust_sigma(const double *y, int n, double *work)
 {
     if (!y || !work || n < 4) return NAN;
     for (int k = 0; k + 1 < n; k++) work[k] = fabs(y[k + 1] - y[k]);
-    qsort(work, (size_t)(n - 1), sizeof(double), cmp_double);
+    for (int i = 1; i < n - 1; i++) { /* insertion sort: no qsort frame on the engine task's stack */
+        const double v = work[i];
+        int j = i - 1;
+        while (j >= 0 && work[j] > v) { work[j + 1] = work[j]; j--; }
+        work[j + 1] = v;
+    }
     int m = n - 1;
     double med = (m & 1) ? work[m / 2] : 0.5 * (work[m / 2 - 1] + work[m / 2]);
     return med / 0.6745 / sqrt(2.0);

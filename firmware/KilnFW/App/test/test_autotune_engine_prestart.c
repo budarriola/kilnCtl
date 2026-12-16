@@ -10006,7 +10006,7 @@ static void test_e3k_ownership_and_exit(void)
 // loop here, the S1 plants in sim_autotune_m1.c.
 // ---------------------------------------------------------------------------
 static float s_o_t[3], s_o_k[3];
-static const float s_o_tau_s = 1200.0f;
+static const float s_o_tau_s = 12000.0f;
 
 static void o_stub_temps(void)
 {
@@ -10038,7 +10038,7 @@ static void o_tick(void)
 }
 
 /* What the next o_to_relay() sets up (it clears this afterwards): excluded zones (on/off, monitor-only), the load cap and the heater window. */
-static struct { uint8_t on_off, mon_only, cap; float window_ms; } s_o_cfg;
+static struct { uint8_t on_off, mon_only, cap; float window_ms, hold_u; } s_o_cfg;
 
 static void o_reset_stubs(void);
 
@@ -10054,9 +10054,10 @@ static bool o_to_relay(const float *u3)
     }
     s_stub_max_simultaneous_relays = s_o_cfg.cap;
     s_stub_heater_window_ms = s_o_cfg.window_ms;
+    const float hold_u = s_o_cfg.hold_u > 0.0f ? s_o_cfg.hold_u : 0.45f;
     memset(&s_o_cfg, 0, sizeof(s_o_cfg));
     TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
-    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    k_ramp1_and_hold(hold_u, 0.20f, 600.0f, 400);
     s_az_relay_test_on = true;
     const float t[3] = {1105.0f, 1105.0f, 1105.0f};
     k_feed3(2, true, t, u3, u3); /* arrival at the nominal T_test: hold-now, settle */
@@ -10201,14 +10202,9 @@ static void test_e3o_relay_guards_case6(void)
     s_o_k[1] = 0.0f;
     int n = 0;
     for (; n < 4000 && k_running(); n++) o_tick();
-    /* the mean reading falls with the dead zone, the relay stays high, and the first zone to trip is a healthy one that overheats: the guard of
-     * THAT zone blocks it and the abort names it */
-    const unsigned zbit = s_stub_set_blocked_mask & (~s_stub_set_blocked_mask + 1u);
-    char want[16];
-    snprintf(want, sizeof(want), "zone %u", zbit == 1u ? 0u : (zbit == 2u ? 1u : 2u));
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && zbit != 0u && strstr(s_at.abort_reason, want) != NULL && strstr(s_at.abort_reason, "guard") != NULL,
-               "a dead element mid-relay: a zone's guard trips, the zone is blocked, the abort names it"
-               );
+    /* the mean reading falls with the dead zone, the relay stays high, the healthy zones climb: the spread across the zones names the cold one */
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: element weak or dead") != NULL && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0,
+               "a dead element mid-relay ends ABORTED naming the dead zone (not a Quick result)");
     TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock && s_at.az_ws == NULL, "relays off, board free");
 }
 
@@ -10236,6 +10232,7 @@ static void test_e3o_loadcap_case15(void)
     TEST_SECTION("E3o case 15: with a load cap under the zone count the cumulative offsets keep the relays on at once <= cap, each zone's duty within 1 %; sum u over the cap refuses the relay");
     const float u3[3] = {0.30f, 0.20f, 0.15f}; /* unequal: equally spaced offsets would overlap */
     s_o_cfg.cap = 1;
+    s_o_cfg.hold_u = 0.20f; /* the checkpoint hold sums to 0.6: a kiln under 0.85 of the cap */
     s_o_cfg.window_ms = 300000.0f; /* 300 s windows: a 1 s tick is 0.33 % of the duty */
     TEST_CHECK(o_to_relay(u3), "to the relay (cap 1, three zones)");
     az_ws_t *w = s_at.az_ws;
@@ -10252,7 +10249,7 @@ static void test_e3o_loadcap_case15(void)
     reset_relay_write_recorder();
     const unsigned warm = 300u, ticks = 20u * 300u;
     for (unsigned i = 0; i < warm + ticks; i++) {
-        az_rl_write(w, false);
+        az_rl_write(w, kiln_io_relay_off_epoch());
         if (i < warm) continue; /* the first, truncated windows establish the offsets */
         total++;
         unsigned c = 0;
@@ -10276,6 +10273,7 @@ static void test_e3o_loadcap_case15(void)
 
     /* sum u over the cap: the relay is refused (skipped, flagged), the run ends with the dwell result */
     s_o_cfg.cap = 1;
+    s_o_cfg.hold_u = 0.20f; /* the checkpoint hold is under 0.85 of the cap; the dwell then measures 0.55 per zone */
     const float high[3] = {0.55f, 0.55f, 0.55f};
     TEST_CHECK(!o_to_relay(high), "no relay phase when the zones' hold duties already sum over the cap");
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&

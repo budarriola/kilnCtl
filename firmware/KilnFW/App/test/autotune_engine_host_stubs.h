@@ -269,6 +269,11 @@ bool profile_executor_at_stop_for_handover(void)
     s_stub_at_stop_calls++;
     return s_stub_at_stop_ok;
 }
+static unsigned s_stub_at_hb_calls = 0; /* E3o (M1): relay-phase heartbeats */
+void profile_executor_at_engine_heartbeat(void) { s_stub_at_hb_calls++; }
+static uint8_t s_stub_at_relay_mask = 0u;
+static float s_stub_at_relay_c = 0.0f;
+void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c) { s_stub_at_relay_mask = zone_mask; s_stub_at_relay_c = t_test_c; }
 bool profile_executor_at_end_hold(void)
 {
     TEST_CHECK(g_test_stub_lock_depth == 0, "end_hold is called with no engine lock held");

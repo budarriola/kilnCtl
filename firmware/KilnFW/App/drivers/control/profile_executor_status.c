@@ -48,6 +48,7 @@ bool exec_halt_impl(bool keep_at_lock)
          * refused, nothing changed, unless an autotune run is active, no run-level fault source is asserted and the
          * state is RUNNING or DONE (IDLE, the hand-over gap, is a no-op success). */
         bool active = s_exec.at_run && s_exec.at_board_lock;
+        if (active) s_exec.at_hb_tick = xTaskGetTickCount(); /* E3o (M1): the heartbeat starts at the stop (kept if the stop is then refused: harmless) */
         bool state_ok = s_exec.state == PROFILE_EXEC_IDLE || s_exec.state == PROFILE_EXEC_RUNNING ||
                         s_exec.state == PROFILE_EXEC_DONE;
         if (!active || !state_ok || s_exec.global_fault_source != 0) {
@@ -58,8 +59,14 @@ bool exec_halt_impl(bool keep_at_lock)
     if (s_exec.at_run) {
         s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
     }
+    /* E3o (H1): an operator Stop ends an all-zones run for good: the board lock must not clear while the engine still heats (the relay phase
+     * runs with the executor IDLE), so the engine is asked to end its run through its single exit funnel (relays off, claims released). The
+     * request is a flag the engine task consumes within a tick; s_exec.lock -> s_at.lock is the existing order. */
+    const bool abort_az = s_exec.at_run && !keep_at_lock;
+    if (!keep_at_lock) s_exec.at_relay_mask = 0u; /* E3o (M4) */
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
+        if (abort_az && autotune_engine_allzones_active()) autotune_engine_abort("stopped by the operator");
         return true;
     }
     force_all_relays_off();
@@ -138,6 +145,7 @@ bool exec_halt_impl(bool keep_at_lock)
         s_exec.run_end_busy = true; /* profile_executor_run() refuses until the run-end work below is done */
     }
     xSemaphoreGive(s_exec.lock);
+    if (abort_az && autotune_engine_allzones_active()) autotune_engine_abort("stopped by the operator");
 
     if (fs_need_persist) {
         firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
@@ -732,6 +740,14 @@ void profile_executor_get_status(profile_exec_status_t *out)
             strncpy(out->fault_reason, s_exec.fault_reason, sizeof(out->fault_reason) - 1);
             out->fault_guard = (uint8_t)s_exec.fault_guard;
             out->mode_state_fault_latched = s_exec.mode_state_fault_latched;
+        }
+    }
+    /* E3o (M4): the engine's relay phase runs with the executor IDLE; its zones are reported ACTIVE at T_test so the Pico's S2 covers them. */
+    if (s_exec.at_run && s_exec.at_board_lock && s_exec.at_relay_mask != 0u && s_exec.state == PROFILE_EXEC_IDLE) {
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+            if (!(s_exec.at_relay_mask & (1u << zi))) continue;
+            out->zones[zi].active = true;
+            out->zones[zi].own_setpoint_c = s_exec.at_relay_c;
         }
     }
     xSemaphoreGive(s_exec.lock);

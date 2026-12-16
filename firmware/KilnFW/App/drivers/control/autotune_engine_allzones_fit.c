@@ -290,14 +290,24 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
     for (uint8_t k = 0; k < w->nz; k++) {
         w->u_plan[k] = w->u_cp[k];
         if (!isfinite(w->u_cp[k]) || w->cw_n < AZ_WIN_N) continue;
-        double cm = 0.0;
-        for (uint16_t j = 0; j < AZ_WIN_N; j++) cm += (double)w->cw_c[k][j];
-        cm /= (double)AZ_WIN_N;
-        if (cm > w->u_cp[k] + AZ_CP_CMD_GAP) w->u_plan[k] = cm;
+        double cm = 0.0, dm = 0.0; /* commanded and delivered means over the SAME 10 min window: the gap is what the cap (or min-on) withheld */
+        for (uint16_t j = 0; j < AZ_WIN_N; j++) { cm += (double)w->cw_c[k][j]; dm += (double)w->cw_d[k][j]; }
+        const double gap = (cm - dm) / (double)AZ_WIN_N;
+        if (gap > AZ_CP_CMD_GAP) w->u_plan[k] = w->u_cp[k] + gap;
     }
     aaz_cp_plan_t plan;
     aaz_checkpoint_plan(w->u_plan, (int)w->nz, run_est_s, (double)AUTOTUNE_AZ_RUN_CAP_S, converged, &plan);
     w->cp_stop = plan.stop;
+    {   /* a load cap bounds the SUM of the delivered duties: a kiln already at 0.85 of the cap has no headroom left, whatever each zone's own duty */
+        const uint8_t cap = zones_config_get_max_simultaneous_relays();
+        double sum = 0.0;
+        bool fin = true;
+        for (uint8_t k = 0; k < w->nz; k++) { fin = fin && isfinite(w->u_cp[k]); sum += w->u_cp[k]; }
+        if (cap > 0u && converged && fin && !plan.stop && sum >= (double)AAZ_HEADROOM_DUTY * (double)cap) {
+            w->cp_stop = true;
+            w->flags |= AUTOTUNE_AZ_FLAG_CP_STOP | AUTOTUNE_AZ_FLAG_CP_HEADROOM;
+        }
+    }
     if (plan.stop) {
         w->flags |= AUTOTUNE_AZ_FLAG_CP_STOP;
         bool headroom = false;

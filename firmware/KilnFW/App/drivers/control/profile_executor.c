@@ -888,6 +888,19 @@ void executor_task_entry(void *arg)
             continue;
         }
 
+        /* E3o (M1): the relay phase runs with the executor IDLE and the engine heating; if the engine stops ticking (task dead or wedged) its
+         * heartbeat goes stale: force its relays off and give back its claims and K4. One shot: the board lock is cleared. */
+        if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && s_exec.at_hb_tick != 0 &&
+            (TickType_t)(now - s_exec.at_hb_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
+            s_exec.at_board_lock = false;
+            s_exec.at_hb_tick = 0;
+            xSemaphoreGive(s_exec.lock);
+            ESP_LOGE(PE_TAG, "autotune relay phase: no engine heartbeat for %u ms -- forcing its relays off and releasing its claims",
+                     (unsigned)PROFILE_EXEC_AT_SNAPSHOT_WDT_MS);
+            exec_at_engine_dead_off();
+            continue;
+        }
+
         if (s_exec.state != PROFILE_EXEC_RUNNING) {
             if (s_exec.hw_live && (peek_running || peek_hw_cool)) {
                 heatwork_cooling_tick(now, &pre_lock_snap);

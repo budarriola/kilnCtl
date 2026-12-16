@@ -686,6 +686,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_SKIPPED  0x10000u
 #define AUTOTUNE_AZ_FLAG_RELAY_BLOCKED  0x20000u
 #define AUTOTUNE_AZ_FLAG_RELAY_DONE     0x40000u
+#define AUTOTUNE_AZ_FLAG_RELAY_LIMIT 0x100000u /* a zone ran over its relay limit: the relay ended early, Quick result */
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
 
 /* E3k: true while an all-zones run owns the board (state ALLZONES). The executor's board-wide profile-start refusal is

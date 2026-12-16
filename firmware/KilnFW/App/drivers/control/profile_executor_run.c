@@ -901,6 +901,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     memset(s_exec.at_on_ticks, 0, sizeof(s_exec.at_on_ticks)); /* E3h */
     s_exec.at_ticks = 0;
     s_exec.at_last_snap_tick = xTaskGetTickCount();
+    s_exec.at_hb_tick = 0; /* E3o (M1) */
+    s_exec.at_relay_mask = 0u; /* E3o (M4) */
     s_exec.at_end_hold_req = false;
     s_exec.at_stretching = false;
     s_exec.segment_index = 0;

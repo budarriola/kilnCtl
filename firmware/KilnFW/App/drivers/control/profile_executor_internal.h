@@ -920,6 +920,9 @@ typedef struct {
     bool at_run;
     bool at_board_lock;
     bool at_aux_enabled;
+    uint8_t at_relay_mask;                   /* E3o (M4): the zones the engine drives in the relay phase (executor IDLE): reported to the Pico as ACTIVE at at_relay_c (S2 covers them) */
+    float at_relay_c;
+    TickType_t at_hb_tick;                   /* E3o (M1): the engine's relay-phase heartbeat (0 = none yet); set at the hand-over stop and by every relay tick; the idle branch forces the autotune relays off 120 s after it goes stale */
     TickType_t at_last_snap_tick;            /* E3k backstop: last profile_executor_at_snapshot() call (or the start); the tick halts a RUNNING autotune run 120 s after it */
     const profile_t *at_req_prof;            /* posted by profile_executor_run_autotune(), read by run() for the poster only */
     const profile_exec_at_cfg_t *at_req_cfg;
@@ -1276,6 +1279,7 @@ typedef struct {
 
 /* E3h: halt body shared with profile_executor_at_stop_for_handover() (keep_at_lock keeps the board lock set). */
 bool exec_halt_impl(bool keep_at_lock);
+void exec_at_engine_dead_off(void); /* E3o (M1): the engine is dead in the relay phase: its relays off, its claims and K4 released */
 
 /* E3g (L5): an autotune run persists nothing, so it leaves no run_state breadcrumb. */
 static inline void exec_run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)

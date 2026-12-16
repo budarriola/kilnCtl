@@ -188,6 +188,9 @@ bool fx_gap_plant(sim_kiln_state_t **st, sim_kiln_cfg_t **cfg)
     return true;
 }
 
+void profile_executor_at_engine_heartbeat(void) {}
+void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c) { (void)zone_mask; (void)t_test_c; }
+
 bool profile_executor_at_stop_for_handover(void)
 {
     FX_NO_LOCK();

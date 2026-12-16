@@ -181,6 +181,40 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
     return ok;
 }
 
+void profile_executor_at_set_relay_zones(uint8_t zone_mask, float t_test_c)
+{
+    if (s_exec.lock == NULL) return;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.at_relay_mask = zone_mask;
+    s_exec.at_relay_c = t_test_c;
+    xSemaphoreGive(s_exec.lock);
+}
+
+void profile_executor_at_engine_heartbeat(void)
+{
+    if (s_exec.lock == NULL) return;
+    xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+    s_exec.at_hb_tick = xTaskGetTickCount();
+    xSemaphoreGive(s_exec.lock);
+}
+
+/* E3o (M1): called with no lock held. Every relay the autotune owner holds goes off, then its claims and K4 are released. */
+void exec_at_engine_dead_off(void)
+{
+    profile_executor_at_set_relay_zones(0u, 0.0f);
+    uint8_t m = 0u;
+    for (uint8_t b = 0; b < 8u; b++) {
+        if (relay_authority_get_owner((uint8_t)(b + 1u)) == RELAY_OWNER_AUTOTUNE) m = (uint8_t)(m | (1u << b));
+    }
+    if (m != 0u) {
+        (void)kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
+        relay_authority_release_mask(m);
+    }
+    relay_authority_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE, 0xFFu);
+    relay_authority_heat_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE);
+    heat_enable_release(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
+}
+
 bool profile_executor_at_stop_for_handover(void)
 {
     if (s_exec.lock == NULL) return false;

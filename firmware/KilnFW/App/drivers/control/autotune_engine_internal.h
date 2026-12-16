@@ -1265,6 +1265,11 @@ typedef struct az_ws {
     uint8_t  rl_st, rl_claimed;            /* AZ_RL_*; bit k: slot k's zone, relay and heat claims are held */
     bool     rl_heat, rl_hi;               /* whole-board heat claim + K4 held; the high branch is driven */
     uint8_t  rl_inv[AAZ_MAX_ZONES];
+    bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */
+    char     rl_scratch[8];
+    float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
+    bool     rl_peer_ok[AAZ_MAX_ZONES];
+    float    rl_climb_floor_s, rl_margin_c, rl_a; /* guard 1 climb-window floor; the T_test margin of the skip rule; half peak-to-peak of the last cycle */
     uint32_t rl_gen;                       /* zones config generation at the hand-over */
     TickType_t rl_stop_tick;
     uint32_t rl_s, rl_cap_sup;             /* relay seconds; load-cap safety-net suppressions (0 when the offsets work) */

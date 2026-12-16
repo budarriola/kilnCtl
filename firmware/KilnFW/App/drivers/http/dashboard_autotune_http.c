@@ -50,6 +50,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_REACH_STOP, "reach_stop"}, {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
     {AUTOTUNE_AZ_FLAG_RELAY_SKIPPED, "relay_skipped"}, {AUTOTUNE_AZ_FLAG_RELAY_BLOCKED, "relay_blocked"},
     {AUTOTUNE_AZ_FLAG_RELAY_DONE, "relay_done"},       {AUTOTUNE_AZ_FLAG_RELAY_SHORT, "relay_short"},
+    {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, "relay_limit"},
 };
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
 static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb", "settle", "dwell", "relay", "", ""};
