@@ -690,6 +690,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_FLAG_RELAY_DONE     0x40000u
 #define AUTOTUNE_AZ_FLAG_RELAY_LIMIT 0x100000u /* a zone ran over its relay limit: the relay ended early, Quick result */
 #define AUTOTUNE_AZ_FLAG_RELAY_SHORT    0x80000u
+#define AUTOTUNE_AZ_FLAG_RELAY_TIME    0x400000u /* E3s: the relay was skipped up front: less than AZ_RELAY_MIN_S of the 16 h cap is left, a relay started now could not finish (Quick result) */
 #define AUTOTUNE_AZ_FLAG_RELAY_WINDOW  0x200000u /* the relay was skipped up front: its predicted period is under 2.4 heater windows (SKIPPED, no-relay gains) */
 
 /* E3p: the per-zone result of an all-zones run (zone-indexed like az_k_i, an untuned zone is kind NONE), written once by the exit funnel and kept
@@ -714,6 +715,7 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_REF_DWELLNONE 0x0400u
 #define AUTOTUNE_AZ_RF_REF_HOLD     0x0800u
 #define AUTOTUNE_AZ_RF_RELAY_LIMIT  0x1000u /* the relay ended on the per-zone limit: QUICK from the dwell result, the relay data discarded */
+#define AUTOTUNE_AZ_RF_REF_UNSOAKED 0x80000u /* E3s: the dwell did not soak (4 h maximum or the 16 h cap) and no relay measured the zone: K_i is an extrapolation, gains refused */
 #define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
 #define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
 #define AUTOTUNE_AZ_RF_TWO_POINT    0x80000u /* the dwell's two-point loss refit succeeded for this zone: alpha and beta are the exact model of K (else a checkpoint curve or none) */

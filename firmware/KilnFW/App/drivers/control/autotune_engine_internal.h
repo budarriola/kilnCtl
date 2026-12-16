@@ -1161,6 +1161,7 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #define AZ_RL_STOP 1u                      /* the executor stop is being (re)tried */
 #define AZ_RL_CLAIM 2u                     /* stopped; claiming the zones, deadline AZ_HANDOVER_MAX_S */
 #define AZ_RL_DRIVE 3u
+#define AZ_RELAY_MIN_S 2700u /* E3s: the shortest relay the 20-seed E3q sweep finished (four settled cycles from the hand-over) is 2720 s; with less than this left under the 16 h cap it is not started */
 #ifndef AZ_RELAY_ENABLED                   /* test hook: host cases that predate the relay keep ending at the dwell */
 #define AZ_RELAY_ENABLED() true
 #endif
@@ -1379,6 +1380,8 @@ bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
  * executor stop is retried by az_relay_tick), false = no relay (flag RELAY_SKIPPED when the hook is on): the caller finishes the run. az_relay_tick:
  * one 1 Hz tick of the hand-over and the drive, engine task, no lock held. az_relay_release: relays off, every claim released (idempotent; the exit funnel). */
 bool az_relay_begin(az_ws_t *w);
+/* E3s: true when a relay started at elapsed_s could not finish under the whole-run cap (pure, for the host tests). */
+bool az_relay_time_short(uint32_t elapsed_s);
 void az_relay_tick(az_ws_t *w);
 void az_relay_release(az_ws_t *w);
 /* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.

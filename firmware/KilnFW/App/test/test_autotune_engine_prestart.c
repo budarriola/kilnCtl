@@ -9520,6 +9520,24 @@ static void test_e3l_climb_and_dwell(void)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && st.az_dwell_s >= 5400u,
                "the 16 h cap in the dwell past the minimum: DONE with the flagged dwell result");
 
+    /* E3s: a dwell that ends with less than AZ_RELAY_MIN_S left under the 16 h cap does not start a relay it could not finish: flagged RELAY_TIME, the Quick result */
+    l_climb_run(err, sizeof(err));
+    s_az_relay_test_on = true; /* (l_climb_run starts the run with the relay off for these dwell cases) */
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 600 && k_running() && s_at.az_ws->dwell_n < AZ_DWELL_MIN_SAMPLES - 2u; i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL, "E3s: in the dwell, just under the minimum");
+    if (k_running()) {
+        const uint32_t el_s = (uint32_t)((g_test_stub_tick - s_at.az_ws->start_tick) / 1000u);
+        g_test_stub_tick += (TickType_t)(((uint32_t)AUTOTUNE_AZ_RUN_CAP_S - 1500u - el_s) * 1000u);
+        for (int i = 0; i < 40 && k_running(); i++) k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    }
+    autotune_engine_get_status(&st);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (st.az_flags & AUTOTUNE_AZ_FLAG_RELAY_TIME) != 0 &&
+                   (st.az_flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) == 0 && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_QUICK,
+               "E3s: 1500 s left under the 16 h cap: no relay, RELAY_TIME, DONE with the Quick result (not RELAY_SHORT at the cap)");
+    s_az_relay_test_on = false;
+
+
     /* a dwell that never settles (a slow second mode, tau 6 h): the 4 h maximum ends it flagged not soaked, with the result of what was measured */
     l_climb_run(err, sizeof(err));
     k_feed(2, true, 1105.0f, 0.55f, 0.55f);
@@ -9531,6 +9549,8 @@ static void test_e3l_climb_and_dwell(void)
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) != 0 && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
                    st.az_dwell_s >= 14400u - 10u,
                "a dwell that never settles runs to the 4 h maximum and ends DONE, flagged NOT_SOAKED, with its fitted K_i and w_i");
+    TEST_CHECK(s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u && !isfinite(s_at.az_res[0].kp),
+               "E3s: an unsoaked dwell with no relay gives no gains: REFUSED (refused_not_soaked), never an extrapolated K_i presented as a fit");
     /* aux option: a change of the aux claim mask restarts the dwell window, flagged */
     l_climb_run(err, sizeof(err));
     k_feed(2, true, 1105.0f, 0.55f, 0.55f);
@@ -10693,6 +10713,11 @@ static void test_e3p_refusals_and_bounds(void)
         {AUTOTUNE_AZ_FLAG_TEST_STOP, true, false, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP refuses"},
         {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, false, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE refuses"},
         {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, true, false, AUTOTUNE_AZ_RF_REF_HOLD, "HOLD_REFUSED refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED, true, false, AUTOTUNE_AZ_RF_REF_UNSOAKED, "E3s: an unsoaked dwell with no relay refuses (K_i is an extrapolation)"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME, true, false, AUTOTUNE_AZ_RF_REF_UNSOAKED, "E3s: an unsoaked dwell whose relay was skipped for time refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT, true, false, AUTOTUNE_AZ_RF_REF_UNSOAKED, "E3s: an unsoaked dwell whose relay ran short refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, false, AUTOTUNE_AZ_RF_REF_UNSOAKED, "E3s: a relay that ended on the limit measured nothing, still refused"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_TIME, true, false, 0u, "E3s: a soaked dwell with the relay skipped for time is the Quick result, not refused"},
         {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, false, 0u, "RELAY_LIMIT is NOT a refusal: the flagged Quick result"},
         {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, false, AUTOTUNE_AZ_RF_REF_ABORTED, "a safety or fault abort refuses"},
         {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, true, 0u, "an operator Stop after the dwell is not refused"},
@@ -10702,6 +10727,12 @@ static void test_e3p_refusals_and_bounds(void)
         {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
     };
     for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok, rc[i].op) == rc[i].want, rc[i].what);
+    {   /* E3s: the relay needs AZ_RELAY_MIN_S of the 16 h cap; started with less it would only run into the cap */
+        const uint32_t cap = (uint32_t)AUTOTUNE_AZ_RUN_CAP_S;
+        TEST_CHECK(!az_relay_time_short(cap - AZ_RELAY_MIN_S - 1u), "E3s: one second more than the relay needs is left: it starts");
+        TEST_CHECK(az_relay_time_short(cap - AZ_RELAY_MIN_S) && az_relay_time_short(cap - 60u) && az_relay_time_short(cap) && az_relay_time_short(cap + 100u), "E3s: exactly the relay time or less is left: it is skipped");
+        TEST_CHECK(!az_relay_time_short(0u) && !az_relay_time_short(12u * 3600u), "E3s: early in the run it is not short");
+    }
     {   /* the abort SOURCE decides, not the text: the same text is a refusal as a fault abort and not as an operator Stop */
         char err[200] = {0};
         k_start();

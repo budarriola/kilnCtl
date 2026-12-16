@@ -422,7 +422,7 @@ static const e3q_preset_t k_set_full[] = {
 
 #define E3Q_MAX_SEEDS 20
 typedef struct {
-    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked;
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time;
     int n_fire;
     int trip_m[E3Q_REASONS], trip_o[E3Q_REASONS];     /* seeds whose closed-loop firing tripped the guard first: M1 (the engine's gains) and ORACLE */
     int bu_trip[E3Q_REASONS], bu_runs;               /* bring-up: seeds whose bring-up tripped the guard first */
@@ -454,12 +454,11 @@ static const e3q_shift_t k_shift[] = {
     {"big_uneven_power70", "cap_runs", 1.0000},
     {"big_top_loss_x1p5", "aborted_runs", 1.0000},
     {"big_dead_time_x2", "cap_runs", 1.0000},
-    {"big_dead_time_x2", "over_excess", 0.8984},
+    {"big_dead_time_x2", "over_excess", 1.4493},
     {"big_coupling_strong", "aborted_runs", 1.0000},
-    {"asym_unc_power70", "cap_runs", 2.0000},
+    {"asym_unc_power70", "cap_runs", 1.0000},
     {"asym_unc_power70", "over_excess", 0.6994},
     {"asym_unc_power70", "under_excess", 0.8681},
-    {"asym_unc_toploss", "cap_runs", 2.0000},
     {"asym_unc_toploss", "K_i", 0.0742},
     {"size_20min_1z", "K_i", 0.0603},
     {"small_tau15", "guard_g4", 5.0000},
@@ -474,7 +473,6 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z", "over_excess", 0.6291},
     {"size_3h_3z_b20", "K_i", 0.0626},
     {"size_3h_3z_b20", "over_excess", 0.6013},
-    {"size_3h_3z_pwr0p7", "cap_runs", 2.0000},
     {"size_3h_3z_pwr0p7", "over_excess", 1.4888},
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 1.0290},
@@ -600,6 +598,21 @@ static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_ou
     if (o->state == AUTOTUNE_ENGINE_DONE) P->n_done++; else P->n_abort++;
     if (o->flags & AUTOTUNE_AZ_FLAG_CP_STOP) P->n_cp_stop++;
     if (o->flags & AUTOTUNE_AZ_FLAG_REACH_STOP) P->n_reach_stop++;
+    /* E3s: a relay skipped for lack of time ends the run at the dwell end, never at the cap, and is never also RELAY_SHORT. (A relay that starts with more than AZ_RELAY_MIN_S left but
+     * needs longer still runs into the cap: those runs stay counted in cap_runs.) */
+    if (o->flags & AUTOTUNE_AZ_FLAG_RELAY_TIME) {
+        P->n_relay_time++;
+        snprintf(m, sizeof(m), "%s seed %u: RELAY_TIME ends the run at the dwell, before the cap, and is never RELAY_SHORT (ticks %d flags 0x%05X)", preset, seed, o->ticks, (unsigned)o->flags);
+        TEST_CHECK(!cap && !(o->flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) && o->ticks + (int)AZ_RELAY_MIN_S > (int)AUTOTUNE_AZ_RUN_CAP_S - 1, m);
+    }
+    /* E3s: an unsoaked dwell (4 h maximum or the 16 h cap) with no measured relay gives no gains, never an extrapolated K_i presented as a fit */
+    if (o->state == AUTOTUNE_ENGINE_DONE && (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) && !(o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE)) {
+        for (int z = 0; z < s_nz; z++) {
+            snprintf(m, sizeof(m), "%s seed %u zone %d: not soaked and no relay: REFUSED with refused_not_soaked, no gains (kind %u flags 0x%X)", preset, seed, z, (unsigned)o->res[z].kind, (unsigned)o->res[z].flags);
+            TEST_CHECK(o->res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (o->res[z].flags & AUTOTUNE_AZ_RF_REF_UNSOAKED) != 0u, m);
+        }
+        P->n_unsoaked_ref++;
+    }
     if (o->state != AUTOTUNE_ENGINE_DONE || !(o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) return;
     P->n_dwell++;
     if (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { P->n_unsoaked++; return; } /* flagged: the S2a gates count soaked dwells only */
@@ -676,6 +689,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     char m[300];
     printf("  E3Q preset %-22s %d runs: %d done (%d dwell, %d checkpoint stop, %d reach stop), %d aborted, %d at the 16 h cap, %d flagged not soaked, %d without sim truth, %d fired\n", ps->name, P->n_run, P->n_done, P->n_dwell, P->n_cp_stop,
            P->n_reach_stop, P->n_abort, P->n_cap, P->n_unsoaked, P->n_notruth, P->n_fire);
+    if (P->n_unsoaked_ref || P->n_relay_time) printf("  E3Q preset %-22s E3s: %d unsoaked dwells refused (no gains), %d relays skipped for time\n", ps->name, P->n_unsoaked_ref, P->n_relay_time);
     if (P->n_dwell - P->n_notruth - P->n_unsoaked > 0)
         printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,
                e3q_bound(ps->name, "K_i", E3Q_K_GATE), P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), P->n_det_out, P->n_hold_hi, P->n_false_trig,

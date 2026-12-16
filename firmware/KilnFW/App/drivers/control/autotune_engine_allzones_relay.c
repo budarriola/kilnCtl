@@ -143,11 +143,20 @@ static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
     return az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win) < AZ_RL_PERIOD_MULT * win;
 }
 
+bool az_relay_time_short(uint32_t elapsed_s)
+{
+    return (uint64_t)elapsed_s + (uint64_t)AZ_RELAY_MIN_S >= (uint64_t)AUTOTUNE_AZ_RUN_CAP_S;
+}
+
 bool az_relay_begin(az_ws_t *w)
 {
     if (!AZ_RELAY_ENABLED()) return false;
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
     if (w->cap_fin || !(w->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !w->dwell_valid) return false; /* no dwell result to centre the relay on */
+    if (az_relay_time_short(at_ticks_to_s(xTaskGetTickCount() - w->start_tick))) { /* E3s: it would run into the cap and end as the same Quick result an hour later */
+        w->flags |= AUTOTUNE_AZ_FLAG_RELAY_TIME;
+        return false;
+    }
     const float span = w->kiln_max_c - w->t_amb_c;
     float margin = AZ_RELAY_MARGIN_C;
     if (AZ_RELAY_MARGIN_SPAN_FRAC * span < margin) margin = AZ_RELAY_MARGIN_SPAN_FRAC * span; /* small spans: 0.25 of the span */
@@ -815,7 +824,7 @@ void az_relay_tick(az_ws_t *w)
  * zone-indexed, into s_at.az_res. Every helper is its own noinline frame (the engine task's stack ceiling); the relay fit's arrays are one transient PSRAM
  * block (8 x n doubles, about 46 kB at the 2 h store), the fit struct and the matched FOPDT live in the workspace.
  *
- * Refused (no gains, kind REFUSED, no Quick result either): the run ended with REACH_STOP, TEST_STOP, DWELL_NONE or HOLD_REFUSED in az_flags, or on a
+ * Refused (no gains, kind REFUSED, no Quick result either): the run ended with REACH_STOP, TEST_STOP, DWELL_NONE or HOLD_REFUSED in az_flags, or NOT_SOAKED with no finished relay (E3s), or on a
  * safety or fault abort (every ABORTED except an operator Stop, told apart by the abort source). Those runs have no dwell result or ended on a guard.
  * An operator Stop after a valid dwell and RELAY_LIMIT give the flagged Quick result from the dwell (SIMC), the relay data discarded.
  *
@@ -852,6 +861,9 @@ uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop)
     /* RELAY_LIMIT is NOT a refusal: the dwell result is valid and the run ends in the flagged Quick result (the relay data is discarded). An abort is a
      * refusal unless it is an operator Stop (the abort SOURCE, az_abort_op, not the text): guard trips, link loss, max_temp, a latched or blocked zone, a
      * dead element and the engine-dead watchdog are all refused. */
+    /* E3s: a dwell that did not soak (4 h maximum, or cut by the 16 h cap) gives a K_i that is an extrapolation (22 % off in the E3q sweep): with no measured relay
+     * to stand on there are no gains. A relay that finished measures the zone itself, so that run is not refused. */
+    if ((az_flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) && !((az_flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && !(az_flags & (AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_LIMIT)))) r |= AUTOTUNE_AZ_RF_REF_UNSOAKED;
     if (!ok_result && !op_stop) r |= AUTOTUNE_AZ_RF_REF_ABORTED;
     return r;
 }
@@ -1163,7 +1175,7 @@ void az_result_build(az_ws_t *w, bool ok_result)
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
     }
-    const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin || w->rl_fast;
+    const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_TIME)) != 0u || w->cap_fin || w->rl_fast;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
         az_res_simc(w, k, extra);
