@@ -5985,6 +5985,7 @@ static void test_zone_converters_preserve_j7_mask(void)
  * zones_cfg_unlock() hook after it) and the file write -- and that consecutive saves get
  * distinct, increasing revs; it does not exercise a real race. */
 static bool s_zm_before_write;
+static int s_zm_post_unlocks;
 static int s_zm_depth_at_write;
 static int s_zm_min_depth_at_unlock;
 static uint32_t s_zm_revs[4];
@@ -6001,9 +6002,9 @@ static esp_err_t zm_write_fn(const char *rel_path, const void *data, size_t len)
 }
 static void zm_unlock_hook(void)
 {
-    /* Every unlock before the file write (the rev read) and every one inside the mutex after it (the rev publish);
-     * only the depth-0 unlocks after the write (the witness report) are ignored, by design. */
-    if ((g_test_stub_lock_depth > 0 || s_zm_before_write) && g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
+    /* Every unlock before the file write (the rev read) plus the FIRST one after it (the rev publish); later
+     * ones (the witness report after the save mutex is released) run at depth 0 by design. */
+    if ((s_zm_before_write || s_zm_post_unlocks++ == 0) && g_test_stub_lock_depth < s_zm_min_depth_at_unlock) {
         s_zm_min_depth_at_unlock = g_test_stub_lock_depth;
     }
 }
@@ -6018,6 +6019,7 @@ static void test_nvs_save_runs_under_save_mutex_with_distinct_revs(void)
     s_zones_cfg_unlock_test_hook = zm_unlock_hook;
     for (int i = 0; i < 3; i++) {
         s_zm_before_write = true;
+        s_zm_post_unlocks = 0;
         TEST_CHECK(nvs_save() == ESP_OK, "save ok");
         s_zm_revs[i] = s_zones_cfg_rev;
     }
