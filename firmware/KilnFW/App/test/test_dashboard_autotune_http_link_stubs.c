@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #define STUB(n) long n(void) { fprintf(stderr, "UNEXPECTED CALL: " #n "\n"); abort(); return 0; }
-STUB(autotune_engine_get_status)
+STUB(autotune_engine_get_az_trace)
 STUB(dashboard_format_autotune_status_json)
 STUB(autotune_engine_get_coupling_matrix)
 STUB(autotune_engine_get_trace)

@@ -566,6 +566,7 @@ size_t autotune_engine_get_trace(autotune_sample_t *out, size_t start_index, siz
 typedef struct {
     uint8_t duty[3];
     uint8_t seg;
+    int16_t reading_dc[3]; /* E6: zone z's mean reading in 0.1 C (AUTOTUNE_TRACE_TEMP_INVALID = none) */
 } autotune_az_trace_row_t;
 #define AUTOTUNE_AZ_TRACE_SEG_PHASE(s)   ((s) & 0x07u)        /* the engine's phase: 0 ramp, 1 checkpoint hold, 2 climb, 3 settle, 4 dwell */
 #define AUTOTUNE_AZ_TRACE_SEG_INDEX(s)   (((s) >> 3) & 0x07u) /* the executor's segment index (7 = 7 or more) */

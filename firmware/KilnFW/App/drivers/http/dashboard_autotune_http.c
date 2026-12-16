@@ -20,6 +20,8 @@
 #include "http_form.h"
 #include "profile_executor.h"
 #include "readiness_gate.h"
+#include "relay_authority.h" /* relay_authority_heat_run_active(): E6 409 on a start while a run is active */
+#include "unit_pref.h"
 #include "system_mode_gate.h"
 #include "system_mode_gate_http.h"
 #include "zones_config_accessors.h"
@@ -32,6 +34,125 @@
  * DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE (2048) with the same snprintf-into-a-buffer shape as before; only
  * where the formatting code is DEFINED changed, and (2026-09-23) where the
  * buffer itself lives -- see the handler's own comment below. */
+
+/* ---- E6: the all-zones (M1) additions (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E6 as built") ------------------------------------
+ * Every temperature this block and the all-zones trace.csv print is in the user's selected unit (unit_pref), deltas
+ * (K_i, k') with the delta map; storage stays Celsius. NaN prints as null. The legacy fields of /api/autotune above stay
+ * Celsius, like every other route; `temp_unit` in this block says which unit the az_* temperatures use. */
+static const struct { uint16_t mask; const char *name; } k_az_flag_names[] = {
+    {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"},           {AUTOTUNE_AZ_FLAG_CP_UNCONVERGED, "cp_unconverged"},
+    {AUTOTUNE_AZ_FLAG_CP_NO_CURVE, "cp_no_curve"},   {AUTOTUNE_AZ_FLAG_CLIMB_DONE, "climb_done"},
+    {AUTOTUNE_AZ_FLAG_CP_HEADROOM, "cp_headroom"},   {AUTOTUNE_AZ_FLAG_CP_ESTIMATE, "cp_estimate"},
+    {AUTOTUNE_AZ_FLAG_HR_FIRED, "hr_fired"},         {AUTOTUNE_AZ_FLAG_TEST_STOP, "test_stop"},
+    {AUTOTUNE_AZ_FLAG_DWELL_DONE, "dwell_done"},     {AUTOTUNE_AZ_FLAG_NOT_SOAKED, "not_soaked"},
+    {AUTOTUNE_AZ_FLAG_MISMATCH, "mismatch"},         {AUTOTUNE_AZ_FLAG_DWELL_NONE, "dwell_none"},
+    {AUTOTUNE_AZ_FLAG_AUX_RESTART, "aux_restart"},   {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, "hold_refused"},
+    {0x4000u, "guard"},                              {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
+};
+static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
+static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb", "settle", "dwell", "", "", ""};
+
+#define AZ_KIND_NONE (-1)
+
+/* One number (or null for NaN/inf) at d; returns the length. kind: AZ_KIND_NONE or a unit_pref_kind_t. */
+static int az_num(char *d, size_t cap, float v, int kind, const char *fmt)
+{
+    if (!isfinite(v)) return snprintf(d, cap, "null");
+    if (kind != AZ_KIND_NONE) v = unit_pref_convert(v, unit_pref_get(), (unit_pref_kind_t)kind);
+    return snprintf(d, cap, fmt, (double)v);
+}
+
+/* Appends `,"key":[v0,v1,..]` for the first `cnt` slots. Returns the new offset, or cap when it does not fit. */
+static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const float *v, unsigned cnt, int kind, const char *fmt)
+{
+    int w = snprintf(json + o, cap - o, ",\"%s\":[", key);
+    if (w < 0 || (size_t)w >= cap - o) return cap;
+    o += (size_t)w;
+    for (unsigned k = 0; k < cnt; k++) {
+        if (k) json[o++] = ',';
+        if (o + 24 >= cap) return cap;
+        o += (size_t)az_num(json + o, cap - o, v[k], kind, fmt);
+    }
+    if (o + 2 >= cap) return cap;
+    json[o++] = ']';
+    json[o] = '\0';
+    return o;
+}
+
+/* Replaces the closing '}' of the status document (json[n-1]) with the all-zones block and a new '}'. Returns the new length,
+ * or n unchanged (document stays valid) when the block does not fit. noinline: its frame is released before the send. */
+static __attribute__((noinline)) int az_status_append(char *json, size_t cap, int n, const autotune_engine_status_t *st,
+                                                      const autotune_az_set_t *set)
+{
+    if (n < 2 || (size_t)n + 8 >= cap || json[n - 1] != '}') return n;
+    size_t o = (size_t)n - 1;
+    const unsigned cnt = (unsigned)((set->tuned_mask & 1u) + ((set->tuned_mask >> 1) & 1u) + ((set->tuned_mask >> 2) & 1u));
+    const unsigned phase = (unsigned)st->az_phase;
+    int w = snprintf(json + o, cap - o,
+                     ",\"scope\":\"all\",\"az_phase\":%u,\"az_phase_name\":\"%s\",\"az_flags\":%u,\"temp_unit\":\"%s\","
+                     "\"trace_period_s\":%u,\"az_dwell_s\":%lu,\"az_flag_names\":[",
+                     phase, phase < 5u ? k_az_phase_names[phase] : "unknown", (unsigned)st->az_flags,
+                     unit_pref_suffix(unit_pref_get()), (unsigned)st->trace_period_s, (unsigned long)st->az_dwell_s);
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
+    bool first = true;
+    for (size_t i = 0; i < sizeof(k_az_flag_names) / sizeof(k_az_flag_names[0]); i++) {
+        if (!(st->az_flags & k_az_flag_names[i].mask)) continue;
+        w = snprintf(json + o, cap - o, "%s\"%s\"", first ? "" : ",", k_az_flag_names[i].name);
+        if (w < 0 || (size_t)w >= cap - o) goto undo;
+        o += (size_t)w;
+        first = false;
+    }
+    w = snprintf(json + o, cap - o, "],\"est_remaining_s\":");
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
+    if (o + 24 >= cap) goto undo;
+    o += (size_t)az_num(json + o, cap - o, st->est_remaining_s, AZ_KIND_NONE, "%.0f");
+    w = snprintf(json + o, cap - o, ",\"t_test\":");
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
+    if (o + 24 >= cap) goto undo;
+    o += (size_t)az_num(json + o, cap - o, st->az_t_test_c, (int)UNIT_PREF_KIND_ABSOLUTE, "%.1f");
+    w = snprintf(json + o, cap - o, ",\"az_tuned_zones\":[");
+    if (w < 0 || (size_t)w >= cap - o) goto undo;
+    o += (size_t)w;
+    first = true;
+    for (unsigned z = 0; z < 3u && o + 8 < cap; z++) {
+        if (!(set->tuned_mask & (1u << z))) continue;
+        o += (size_t)snprintf(json + o, cap - o, "%s%u", first ? "" : ",", z);
+        first = false;
+    }
+    if (o + 2 >= cap) goto undo;
+    json[o++] = ']';
+    json[o] = '\0';
+    o = az_arr(json, cap, o, "az_k_i", st->az_k_i, cnt, (int)UNIT_PREF_KIND_RATE, "%.3f");
+    if (o < cap) o = az_arr(json, cap, o, "az_w_i", st->az_w_i, cnt, AZ_KIND_NONE, "%.4f");
+    if (o < cap) o = az_arr(json, cap, o, "az_kprime_dwell", st->az_kprime_dwell, cnt, (int)UNIT_PREF_KIND_RATE, "%.6f");
+    if (o + 2 >= cap) goto undo;
+    json[o++] = '}';
+    json[o] = '\0';
+    return (int)o;
+undo:
+    json[n - 1] = '}'; /* keep the legacy document intact */
+    json[n] = '\0';
+    return n;
+}
+
+/* True when the engine's current/last run is an all-zones run. noinline: the ~600 B status copy lives in this frame only, never
+ * in the accept/trace handlers' own. */
+static __attribute__((noinline)) bool autotune_az_scope(unsigned *period_s, uint8_t *mask, bool *running)
+{
+    autotune_engine_status_t st;
+    autotune_engine_get_status(&st);
+    if (st.scope != AUTOTUNE_SCOPE_ALL) return false;
+    autotune_az_set_t set;
+    autotune_az_tuned_set(&set);
+    *period_s = st.trace_period_s;
+    *mask = set.tuned_mask;
+    *running = (st.state == AUTOTUNE_ENGINE_ALLZONES);
+    return true;
+}
+
 esp_err_t autotune_status_get_handler(httpd_req_t *req)
 {
     /* st (sizeof ~550 B after C2's relay-model fields, +~80 B) stays on the stack -- only the DASHBOARD_AUTOTUNE_STATUS_BUF_SIZE json[] moves
@@ -55,6 +176,11 @@ esp_err_t autotune_status_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
     int n = dashboard_format_autotune_status_json(json, JSON_CAP, &st);
+    if (st.scope == AUTOTUNE_SCOPE_ALL && n > 0 && n < JSON_CAP) {
+        autotune_az_set_t az_set;
+        autotune_az_tuned_set(&az_set);
+        n = az_status_append(json, JSON_CAP, n, &st, &az_set);
+    }
     /* snprintf-style formatters report the length they WOULD have written,
      * not the truncated length actually stored -- a caller that ever grows
      * this JSON enough to overflow JSON_CAP must not hand httpd_resp_send()
@@ -243,6 +369,20 @@ static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *r
      * read; shares the facts collected below with the readiness call rather
      * than collecting them twice. */
     char recovery_err[192];
+    /* E6 mode gate (owner: blanket refuse while running, 409): a firing or an autotune run (single-zone or all-zones) owns
+     * the relays, so a start answers 409 with the same JSON envelope as the refusals below and never reaches the engine.
+     * Checked first, before the body is read. */
+    {
+        bool profile_running = false, autotune_running = false;
+        relay_authority_heat_run_active(&profile_running, &autotune_running);
+        if (profile_running || autotune_running) {
+            ESP_LOGW(DASH_TAG, "autotune/start refused: %s already running", profile_running ? "a profile" : "an autotune");
+            *ret = autotune_send_gate_refusal(req, "run_active",
+                                              profile_running ? "a profile is running: stop it before starting an autotune"
+                                                              : "an autotune is already running");
+            return true;
+        }
+    }
     readiness_gate_facts_t facts;
     readiness_gate_collect(&facts);
 
@@ -300,6 +440,25 @@ static __attribute__((noinline)) bool autotune_start_gate_refused(httpd_req_t *r
     return false;
 }
 
+/* E6: POST /api/autotune/start with scope=all. t_test_c (degrees C on the wire, plan section 6) is optional: absent or 0 selects
+ * the default. noinline so its locals are not part of the start handler's frame. The engine states every refusal (in the
+ * user's unit, naming the zone) as a 400 like the single-zone start. */
+static __attribute__((noinline)) esp_err_t autotune_start_all_send(httpd_req_t *req, const char *body)
+{
+    char tt_val[16];
+    int tt_len = http_form_find_field(body, "t_test_c", tt_val, sizeof(tt_val));
+    float t_test_c = 0.0f;
+    if (tt_len == -2 || tt_len == 0 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
+        return ESP_OK;
+    }
+    char err_msg[READINESS_GATE_MSG_CAP] = "";
+    if (!autotune_engine_run_all(t_test_c, err_msg, sizeof(err_msg))) {
+        return autotune_send_run_failure(req, err_msg);
+    }
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
+}
+
 esp_err_t autotune_start_post_handler(httpd_req_t *req)
 {
     esp_err_t gate_ret = ESP_OK;
@@ -324,6 +483,16 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
         received += (size_t)ret;
     }
     body[received] = '\0';
+
+    char scope_val[8];
+    int scope_len = http_form_find_field(body, "scope", scope_val, sizeof(scope_val));
+    if (scope_len > 0 && strcmp(scope_val, "all") == 0) {
+        return autotune_start_all_send(req, body);
+    }
+    if (scope_len == -2 || (scope_len > 0 && strcmp(scope_val, "zone") != 0)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "scope must be \"zone\" or \"all\"");
+        return ESP_OK;
+    }
 
     char zone_val[8], duty_val[16], method_val[12], sp_val[16], d_val[16], h_val[16], rule_val[20];
     int zone_len = http_form_find_field(body, "zone", zone_val, sizeof(zone_val));
@@ -504,6 +673,18 @@ esp_err_t autotune_accept_post_handler(httpd_req_t *req)
         }
     }
 
+    {
+        /* E6: an all-zones result is accepted atomically by E5, which is not built yet. Until then it must never fall into the
+         * single-zone accept (which would write one zone's gains from a run that has no single-zone model). */
+        unsigned acc_period = 0;
+        uint8_t acc_mask = 0;
+        bool acc_running = false;
+        if (autotune_az_scope(&acc_period, &acc_mask, &acc_running) && !acc_running) {
+            httpd_resp_set_status(req, "501 Not Implemented");
+            httpd_resp_set_type(req, "application/json");
+            return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"accepting an all-zones result is not available yet (E5)\"}");
+        }
+    }
     autotune_accept_opts_t accept_opts = {.ack_unsettled = ack_unsettled, .adopt_ceiling = adopt_ceiling,
                                          .save_warm_model = save_warm_model};
     autotune_accept_result_t accept_result = {0};
@@ -569,8 +750,85 @@ esp_err_t autotune_accept_post_handler(httpd_req_t *req)
  * ESP_ERR_NO_MEM against this board's actual runtime-free heap. */
 #define AUTOTUNE_CSV_BATCH 128u
 
+/* E6: the all-zones trace.csv. One stored sample per status.trace_period_s (40 s for an all-zones run, never assumed 10 s). Columns:
+ * elapsed_s, temp_z<z>_<unit> per tuned zone (selected unit, blank = no reading), duty_z<z> per tuned zone (0..1, delivered mean),
+ * phase, segment (executor segment index, 7 = 7 or more), events (change / hold_now, '|' separated). Streamed from two small
+ * buffers (a 96-row batch and one 160 B line), nothing large on the httpd stack. */
+#define AUTOTUNE_AZ_CSV_BATCH 96u
+static __attribute__((noinline)) esp_err_t autotune_az_trace_csv_send(httpd_req_t *req, unsigned period_s, uint8_t mask)
+{
+    autotune_az_trace_row_t *rows = persist_scratch_alloc(sizeof(autotune_az_trace_row_t) * AUTOTUNE_AZ_CSV_BATCH);
+    char *line = persist_scratch_alloc(160);
+    if (!rows || !line) {
+        free(rows);
+        free(line);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        return ESP_OK;
+    }
+    if (period_s == 0u) period_s = 40u;
+    const unit_pref_t up = unit_pref_get();
+    const char *usuf = unit_pref_suffix(up);
+    httpd_resp_set_type(req, "text/csv");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"autotune_trace.csv\"");
+
+    size_t o = (size_t)snprintf(line, 160, "elapsed_s");
+    for (unsigned z = 0; z < 3u; z++) {
+        if (mask & (1u << z)) o += (size_t)snprintf(line + o, 160 - o, ",temp_z%u_%s", z, usuf);
+    }
+    for (unsigned z = 0; z < 3u; z++) {
+        if (mask & (1u << z)) o += (size_t)snprintf(line + o, 160 - o, ",duty_z%u", z);
+    }
+    o += (size_t)snprintf(line + o, 160 - o, ",phase,segment,events\n");
+    esp_err_t err = httpd_resp_send_chunk(req, line, o);
+
+    size_t start = 0;
+    while (err == ESP_OK) {
+        size_t got = autotune_engine_get_az_trace(rows, start, AUTOTUNE_AZ_CSV_BATCH);
+        if (got == 0) break;
+        for (size_t i = 0; i < got && err == ESP_OK; i++) {
+            const autotune_az_trace_row_t *r = &rows[i];
+            o = (size_t)snprintf(line, 160, "%lu", (unsigned long)(start + i) * period_s);
+            for (unsigned z = 0; z < 3u; z++) {
+                if (!(mask & (1u << z))) continue;
+                if (r->reading_dc[z] == AUTOTUNE_TRACE_TEMP_INVALID) {
+                    line[o++] = ',';
+                } else {
+                    const float c = (float)r->reading_dc[z] * 0.1f;
+                    o += (size_t)snprintf(line + o, 160 - o, ",%.1f", (double)unit_pref_convert(c, up, UNIT_PREF_KIND_ABSOLUTE));
+                }
+            }
+            for (unsigned z = 0; z < 3u; z++) {
+                if (mask & (1u << z)) o += (size_t)snprintf(line + o, 160 - o, ",%.3f", (double)r->duty[z] / 255.0);
+            }
+            const unsigned ph = AUTOTUNE_AZ_TRACE_SEG_PHASE(r->seg);
+            const bool chg = (r->seg & AUTOTUNE_AZ_TRACE_SEG_CHANGE) != 0u;
+            const bool hold = (r->seg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) != 0u;
+            o += (size_t)snprintf(line + o, 160 - o, ",%s,%u,%s%s%s\n", k_az_seg_phase_names[ph],
+                                  (unsigned)AUTOTUNE_AZ_TRACE_SEG_INDEX(r->seg), chg ? "change" : "", (chg && hold) ? "|" : "",
+                                  hold ? "hold_now" : "");
+            err = httpd_resp_send_chunk(req, line, o);
+        }
+        start += got;
+        if (got < AUTOTUNE_AZ_CSV_BATCH) break;
+    }
+    free(rows);
+    free(line);
+    if (err == ESP_OK) {
+        httpd_resp_send_chunk(req, NULL, 0);
+    }
+    return ESP_OK;
+}
+
 esp_err_t autotune_trace_csv_get_handler(httpd_req_t *req)
 {
+    {
+        unsigned period_s = 0;
+        uint8_t mask = 0;
+        bool running = false;
+        if (autotune_az_scope(&period_s, &mask, &running)) {
+            return autotune_az_trace_csv_send(req, period_s, mask);
+        }
+    }
     autotune_sample_t *batch = persist_scratch_alloc(sizeof(autotune_sample_t) * AUTOTUNE_CSV_BATCH);
     char *line = persist_scratch_alloc(64);
     if (!batch || !line) {

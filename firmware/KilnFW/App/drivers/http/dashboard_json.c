@@ -404,7 +404,7 @@ int dashboard_format_autotune_status_json(char *json, size_t cap, const autotune
         "\"relay_model_ok\":%s,\"relay_model_needs_confirm\":%s,\"relay_model_max_start_c\":%.1f,\"relay_t0_c\":%.1f,"
         "\"external_write_reserved\":%s,\"external_write_reserved_zone\":%u,\"relay_model_note\":\"",
         autotune_state_name(st->state), autotune_sub_phase_name(st),
-        st->method == AUTOTUNE_METHOD_RELAY ? "relay" : "step", st->zone_index,
+        st->method == AUTOTUNE_METHOD_RELAY ? "relay" : (st->method == AUTOTUNE_METHOD_ALLZONES ? "allzones" : "step"), st->zone_index,
         (unsigned long)st->elapsed_s, st->sample_count,
         (double)(st->actual_valid ? st->actual_c : 0.0f), st->actual_valid ? "true" : "false", (double)st->duty,
         reason_escaped, st->model.valid ? "true" : "false", st->model.settled ? "true" : "false",

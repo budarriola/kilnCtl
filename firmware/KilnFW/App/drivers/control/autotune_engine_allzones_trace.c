@@ -95,7 +95,10 @@ size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start_i
         count = (size_t)s_at.trace_count - start_index;
         if (count > max_entries) count = max_entries;
         for (size_t i = 0; i < count; i++) {
-            for (uint8_t z = 0; z < 3u; z++) out[i].duty[z] = s_at.az_trace_duty[z][start_index + i];
+            for (uint8_t z = 0; z < 3u; z++) {
+                out[i].duty[z] = s_at.az_trace_duty[z][start_index + i];
+                out[i].reading_dc[z] = s_at.zone_trace[z][start_index + i];
+            }
             out[i].seg = s_at.az_trace_seg[start_index + i];
         }
     }

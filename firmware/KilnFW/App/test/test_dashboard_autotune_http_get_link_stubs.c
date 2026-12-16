@@ -6,6 +6,8 @@
 STUB(httpd_req_recv)
 STUB(readiness_gate_collect)
 STUB(autotune_engine_run)
+STUB(autotune_engine_run_all)
+STUB(relay_authority_heat_run_active)
 STUB(autotune_engine_run_relay)
 STUB(autotune_engine_abort)
 STUB(autotune_engine_accept)

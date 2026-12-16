@@ -13,6 +13,8 @@ int g_test_failures = 0;
 int g_test_count = 0;
 
 #include "test_common.h"
+#include "unit_pref.h"
+void unit_pref_fake_set(unit_pref_t pref);
 
 #define __attribute__(x)
 #include "../drivers/http/dashboard_autotune_http.c"
@@ -24,6 +26,26 @@ static autotune_coupling_matrix_t f_matrix;
 void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
 static autotune_rga_t f_rga;
 void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_rga_t *out) { (void)m; *out = f_rga; }
+static uint8_t f_az_mask = 0x03u;
+void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = f_az_mask; }
+static size_t f_az_total;
+static int f_az_calls;
+size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start, size_t max)
+{
+    f_az_calls++;
+    size_t n = 0;
+    while (n < max && start + n < f_az_total) {
+        const size_t i = start + n;
+        memset(&out[n], 0, sizeof(out[n]));
+        out[n].reading_dc[0] = (int16_t)(200 + 10 * i); /* 20.0 C + 1.0 C per sample */
+        out[n].reading_dc[1] = (int16_t)(AUTOTUNE_TRACE_TEMP_INVALID);
+        out[n].reading_dc[2] = 0;
+        out[n].duty[0] = 255; out[n].duty[1] = 51; /* 1.000, 0.200 */
+        out[n].seg = (uint8_t)(i == 0 ? (AUTOTUNE_AZ_TRACE_SEG_CHANGE | 0u) : (i == 1 ? (AUTOTUNE_AZ_TRACE_SEG_CHANGE | AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW | 3u | (2u << 3)) : (4u | (1u << 3))));
+        n++;
+    }
+    return n;
+}
 static uint8_t f_zone_count;
 uint8_t zones_config_get_thermo_count(void) { return f_zone_count; }
 static size_t f_trace_total;
@@ -91,6 +113,8 @@ static void reset(void)
     memset(&f_matrix, 0, sizeof(f_matrix));
     memset(&f_rga, 0, sizeof(f_rga));
     f_zone_count = 3; f_trace_total = 0; f_trace_calls = 0; s_fail_chunk_at = 0;
+    f_az_total = 0; f_az_calls = 0; f_az_mask = 0x03u;
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
     heap_caps_malloc_test_set_fail(false);
 }
 
@@ -218,8 +242,94 @@ static void test_trace(void)
     TEST_CHECK(s_status == 200 && count_lines() == 2, "unexpected request body ignored (no query parsing here)");
 }
 
+static void test_az_status(void)
+{
+    TEST_SECTION("E6 GET /api/autotune: all-zones block (flags, NaN as null, units, period)");
+    reset();
+    f_status.state = AUTOTUNE_ENGINE_ALLZONES;
+    f_status.method = AUTOTUNE_METHOD_ALLZONES;
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"state\":\"allzones\"") != NULL && strstr(s_reply, "\"method\":\"allzones\"") != NULL,
+               "state and method report allzones (method was reported as step)");
+    reset();
+    f_status.state = AUTOTUNE_ENGINE_DONE;
+    f_status.method = AUTOTUNE_METHOD_ALLZONES;
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.az_phase = AUTOTUNE_AZ_DWELL;
+    f_status.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_MISMATCH | 0x4000u;
+    f_status.trace_period_s = 40;
+    f_status.est_remaining_s = 3600.0f;
+    f_status.az_t_test_c = 1000.0f;
+    f_status.az_k_i[0] = 100.0f; f_status.az_k_i[1] = NAN;
+    f_status.az_w_i[0] = 1.25f;  f_status.az_w_i[1] = 0.75f;
+    f_status.az_kprime_dwell[0] = 0.01f; f_status.az_kprime_dwell[1] = NAN;
+    f_status.az_dwell_s = 5400;
+    get(autotune_status_get_handler);
+    TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "one closed JSON object");
+    TEST_CHECK(strstr(s_reply, "\"az_phase\":3,\"az_phase_name\":\"dwell\",\"az_flags\":17664") != NULL, "az_phase and az_flags (0x4500)");
+    TEST_CHECK(strstr(s_reply, "\"az_flag_names\":[\"mismatch\",\"dwell_done\",\"guard\"]") != NULL ||
+                   strstr(s_reply, "\"az_flag_names\":[\"dwell_done\",\"mismatch\",\"guard\"]") != NULL, "set flags named, unset ones absent");
+    TEST_CHECK(strstr(s_reply, "\"trace_period_s\":40") != NULL, "trace_period_s 40");
+    TEST_CHECK(strstr(s_reply, "\"est_remaining_s\":3600") != NULL, "est_remaining_s");
+    TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[0,1]") != NULL, "tuned zones listed (slot k = k-th tuned zone)");
+    TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");
+    TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i");
+    TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
+    TEST_CHECK(strstr(s_reply, "\"t_test\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
+    TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "\"t_test\":1832.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "T_test 1000 C prints 1832.0 F");
+    TEST_CHECK(strstr(s_reply, "\"az_k_i\":[180.000,null]") != NULL, "K_i is a delta: x9/5 with no +32");
+    TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i dimensionless: unchanged in F");
+    reset();
+    f_status.state = AUTOTUNE_ENGINE_IDLE;
+    get(autotune_status_get_handler);
+    TEST_CHECK(strstr(s_reply, "az_phase") == NULL && strstr(s_reply, "\"scope\"") == NULL, "single-zone document is unchanged");
+}
+
+static void test_az_trace(void)
+{
+    TEST_SECTION("E6 GET /api/autotune/trace.csv: all-zones columns, 40 s period, units");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 40;
+    f_az_total = 3;
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(strstr(s_type, "csv") != NULL && f_trace_calls == 0, "all-zones CSV: its own getter, not the single-zone one");
+    TEST_CHECK(strncmp(s_reply, "elapsed_s,temp_z0_C,temp_z1_C,duty_z0,duty_z1,phase,segment,events\n", 66) == 0, "header: time, one temp and duty column per tuned zone, marker");
+    TEST_CHECK(strstr(s_reply, "\n0,20.0,,1.000,0.200,ramp,0,change\n") != NULL, "row 0: t 0, blank reading for an invalid sample, change event");
+    TEST_CHECK(strstr(s_reply, "\n40,21.0,,1.000,0.200,settle,2,change|hold_now\n") != NULL, "row 1: t = 40 s (the period, not 10), both events");
+    TEST_CHECK(strstr(s_reply, "\n80,22.0,,1.000,0.200,dwell,1,\n") != NULL, "row 2: t = 80 s, no event");
+    TEST_CHECK(s_chunk_terminators == 1, "stream terminated");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 40;
+    f_az_total = 1;
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(strstr(s_reply, "temp_z0_F") != NULL && strstr(s_reply, "\n0,68.0,,") != NULL, "20.0 C prints 68.0 F, header carries the unit");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 0;
+    f_az_mask = 0x01u;
+    f_az_total = 2;
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(strstr(s_reply, "\n40,21.0,1.000,settle,") != NULL, "period 0 falls back to the all-zones 40 s; one tuned zone: one column pair");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 40;
+    f_az_total = 200;
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(count_lines() == 201 && f_az_calls == 3, "200 rows across 96-row batches: none lost or repeated");
+    TEST_CHECK(strstr(s_reply, "\n7960,") != NULL, "last row time = 199 x 40 s");
+}
+
 int main(void)
 {
+    test_az_status();
+    test_az_trace();
     test_status();
     test_matrix();
     test_trace();

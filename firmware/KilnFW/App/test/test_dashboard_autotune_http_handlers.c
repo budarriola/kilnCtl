@@ -68,6 +68,23 @@ bool autotune_engine_accept(const autotune_accept_opts_t *o, autotune_accept_res
     return f_accept_result;
 }
 static int f_mode_refusals;
+/* E6 fakes: the run-active probe, the all-zones start, the status scope and the tuned set. */
+static bool f_profile_running, f_autotune_running;
+void relay_authority_heat_run_active(bool *p, bool *a) { *p = f_profile_running; *a = f_autotune_running; }
+static int f_all_calls;
+static float f_all_t_test = -1.0f;
+static bool f_all_result = true;
+static const char *f_all_err = "";
+bool autotune_engine_run_all(float t, char *err, size_t cap)
+{
+    f_all_calls++;
+    f_all_t_test = t;
+    if (!f_all_result) snprintf(err, cap, "%s", f_all_err);
+    return f_all_result;
+}
+static autotune_engine_status_t f_status;
+void autotune_engine_get_status(autotune_engine_status_t *out) { *out = f_status; }
+void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = 0x03u; }
 
 /* ---- transport ---- */
 static int s_status;
@@ -138,13 +155,16 @@ static void reset(void)
     f_facts.estop_verified = true;
     TEST_CHECK(readiness_gate_evaluate(&f_facts, msg, sizeof(msg)) == READINESS_GATE_OK, "setup: readiness gate passes");
     f_run_calls = f_relay_calls = f_abort_calls = f_accept_calls = f_mode_refusals = 0;
+    f_profile_running = f_autotune_running = false;
+    f_all_calls = 0; f_all_t_test = -1.0f; f_all_result = true; f_all_err = "";
+    memset(&f_status, 0, sizeof(f_status));
     f_run_result = true; f_run_err = "";
     f_danger = false;
     f_zone = 0xEE; f_duty = -1; f_sp = f_d = f_h = -1; f_rule = (autotune_rule_t)99;
     f_accept_result = true; f_acc_ack = f_acc_adopt = f_acc_warm = false;
     memset(&f_acc_out, 0, sizeof(f_acc_out));
 }
-#define NO_START() (f_run_calls == 0 && f_relay_calls == 0)
+#define NO_START() (f_run_calls == 0 && f_relay_calls == 0 && f_all_calls == 0)
 
 static void test_start_gates(void)
 {
@@ -333,8 +353,58 @@ static void test_abort_accept(void)
     }
 }
 
+/* E6: scope=all start, the 409 mode gate (profile or autotune running), and the all-zones Accept stand-in. */
+static void test_all_zones(void)
+{
+    TEST_SECTION("E6 start scope=all: mode gate 409, t_test_c, refusals, accept 501");
+    reset();
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && f_all_calls == 1 && f_run_calls == 0,
+               "scope=all starts the all-zones run (no zone field needed), the single-zone engine is not touched");
+    TEST_CHECK(f_all_t_test == 0.0f, "no t_test_c -> 0 (engine default)");
+    TEST_CHECK(strstr(s_reply, "\"scope\":\"all\"") != NULL, "reply names the scope");
+    reset();
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1000.5") == 200 && f_all_t_test == 1000.5f,
+               "t_test_c is read in degrees C on the wire");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 1, "bad t_test_c -> 400, engine not called again");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 400, "empty t_test_c -> 400");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=banana&zone=0") == 400 && f_run_calls == 0, "unknown scope -> 400");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=zone&zone=1") == 200 && f_run_calls == 1 && f_zone == 1, "scope=zone is the legacy path");
+    reset();
+    f_all_result = false;
+    f_all_err = "zone 2: no thermocouple";
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 400 && strstr(s_reply, "zone 2: no thermocouple") != NULL,
+               "engine refusal relayed as JSON 400");
+    /* THE MODE GATE: a running profile or autotune refuses every start with 409 before the engine is reached. */
+    reset();
+    f_profile_running = true;
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 409 && NO_START(), "profile running: all-zones start -> 409, engine never invoked");
+    TEST_CHECK(strstr(s_reply, "run_active") != NULL && strstr(s_reply, "profile") != NULL, "409 names the reason");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "zone=0") == 409 && NO_START(), "profile running: single-zone start -> 409 too");
+    TEST_CHECK(post_ok(autotune_start_post_handler, "zone=0&method=relay&setpoint_c=500") == 409 && NO_START(), "profile running: relay start -> 409 too");
+    reset();
+    f_autotune_running = true;
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 409 && NO_START(), "autotune already running: start -> 409");
+    TEST_CHECK(strstr(s_reply, "already running") != NULL, "409 says an autotune is running");
+    f_autotune_running = false;
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all") == 200 && f_all_calls == 1, "control: starts once nothing runs");
+    /* Accept: E5 is not built, an all-zones result is refused with 501 and the single-zone accept is never reached. */
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.state = AUTOTUNE_ENGINE_DONE;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 501 && f_accept_calls == 0,
+               "all-zones result: accept -> 501 (E5), single-zone accept not called");
+    f_status.state = AUTOTUNE_ENGINE_ALLZONES;
+    f_accept_result = false;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && f_accept_calls == 1,
+               "all-zones run still in progress: falls to the engine's own refusal");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ZONE;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 200 && f_accept_calls == 1, "single-zone result: accept unchanged");
+}
+
 int main(void)
 {
+    test_all_zones();
     test_start_gates();
     test_start_step();
     test_start_relay();

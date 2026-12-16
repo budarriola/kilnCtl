@@ -3296,6 +3296,7 @@ try {
     New-Item -ItemType Directory -Force -Path $daObjDir | Out-Null
     $cmdDa = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$daObjDir\\`" /Fe:`"$exeDa`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_link_stubs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $hwAbsDir 'common/hal_status.c')`" `"$(Join-Path $hwAbsDir 'esp/common/hal_esp_common.c')`""
@@ -3308,6 +3309,7 @@ try {
     New-Item -ItemType Directory -Force -Path $dgObjDir | Out-Null
     $cmdDg = "cl @`"$hostTestsRsp`" /std:c11 " +
             "/Fo:`"$dgObjDir\\`" /Fe:`"$exeDg`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_handlers.c')`" `"$(Join-Path $testDir 'test_dashboard_autotune_http_get_link_stubs.c')`" " +
+            "`"$(Join-Path $testDir 'unit_pref_fake.c')`" " +
             "`"$(Join-Path $driversDir 'http/dashboard_json.c')`" " +
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`" " +
             "`"$(Join-Path $hwAbsDir 'host/fake_kv.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
