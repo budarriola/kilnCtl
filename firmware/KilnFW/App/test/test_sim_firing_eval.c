@@ -1605,6 +1605,18 @@ static void test_e3u_derived_pid_range(void)
     zone_refresh_ff_model_at(0, 600.0f);
     TEST_CHECK(want > 25.0f && fabsf(z->pid_cfg.pid_range_c - want) < 1e-3f * want, "a valid persisted model: the derived range (2 k' (1-u) (L - window/2)), above the 25 C floor");
     TEST_CHECK(fabsf(pid_range_from_model(800.0f, 1200.0f, 200.0f, 60.0f, u) - want) < 1e-3f * want, "the shared helper is the same number");
+    TEST_CHECK(isfinite(pid_range_from_model(800.0f, 1e-38f, 200.0f, 60.0f, 0.0f)) && pid_range_from_model(800.0f, 1e-38f, 200.0f, 60.0f, 0.0f) <= PID_RANGE_MODEL_MAX_C, "LOW-1: tau 1e-38 gives a finite range, capped at the kiln maximum");
+    TEST_CHECK(pid_range_from_model(1e38f, 1e-30f, 200.0f, 60.0f, 0.0f) == PID_RANGE_MODEL_MAX_C || pid_range_from_model(1e38f, 1e-30f, 200.0f, 60.0f, 0.0f) == PID_RANGE_MODEL_FLOOR_C, "LOW-1: an overflowing model gives the cap or the floor, never inf/NaN");
+    { /* LOW-3: a heater window change alone recomputes the range */
+        z->heater_cfg.window_ms = 60000;
+        zone_refresh_ff_model_at(0, 600.0f);
+        const float before = z->pid_cfg.pid_range_c;
+        z->heater_cfg.window_ms = 240000;
+        zone_refresh_ff_model_at(0, 600.0f);
+        TEST_CHECK(z->pid_cfg.pid_range_c != before, "LOW-3: a changed heater window recomputes the range (it is part of the cache key)");
+        z->heater_cfg.window_ms = 60000;
+        zone_refresh_ff_model_at(0, 600.0f);
+    }
     zone_refresh_ff_model_at(0, 300.0f);
     TEST_CHECK(z->pid_cfg.pid_range_c > want, "a lower setpoint: lower hold duty, wider range (recomputed on the setpoint change)");
     z->ff_enabled = false;

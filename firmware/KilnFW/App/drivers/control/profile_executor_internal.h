@@ -412,8 +412,9 @@ typedef struct {
      * re-derived at the commanded setpoint every tick (zone_refresh_ff_model_at). false -> the model cached
      * by zone_load_model() is used untouched, exactly as before v29. */
     bool  ff_loss_active;
-    float range_sp_c, range_k_dc, range_tau_s, range_l_s, range_out_c;
-    bool  range_pinned;            /* host sims only: pid_range_c is fixed, never derived */  /* E3u: the setpoint and K the derived pid_range_c was computed for (recompute only on change) */
+    /* E3u: the setpoint, model (K, tau, L) and heater window the derived pid_range_c was computed for, and the value written (recompute only on change) */
+    float range_sp_c, range_k_dc, range_tau_s, range_l_s, range_win_ms, range_out_c;
+    bool  range_pinned;            /* host sims only: pid_range_c is fixed, never derived */
     /* C3: the STORED model parameters (single-K triple, fit temperature, loss model) zone_load_model() last saw,
      * zero-filled when feedforward is off. zone_load_model() reports a change by comparing these, never the K
      * evaluated at actual_c (that moves with the reading, so every config reload would look like a model change). */

@@ -134,9 +134,10 @@ static void zone_refresh_pid_range(zone_runtime_t *z, float setpoint_c)
 {
     if (s_exec.at_run || z->range_pinned) return;
     const float k_e = z->ff_enabled ? z->ff_k_dc : -1.0f, t_e = z->ff_enabled ? z->ff_tau_s : -1.0f, l_e = z->ff_enabled ? z->ff_dead_time_s : -1.0f;
-    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
+    const float win_ms = (float)z->heater_cfg.window_ms;
+    if (z->range_sp_c == setpoint_c && z->range_k_dc == k_e && z->range_tau_s == t_e && z->range_l_s == l_e && z->range_win_ms == win_ms && z->pid_cfg.pid_range_c == z->range_out_c) return; /* unchanged, nothing overwrote it */
     z->range_sp_c = setpoint_c;
-    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e;
+    z->range_k_dc = k_e, z->range_tau_s = t_e, z->range_l_s = l_e, z->range_win_ms = win_ms;
     if (z->ff_enabled) {
         const float u = pid_range_hold_duty(z->ff_k_dc, setpoint_c, s_exec.ambient_c);
         z->pid_cfg.pid_range_c = pid_range_from_model(z->ff_k_dc, z->ff_tau_s, z->ff_dead_time_s, (float)z->heater_cfg.window_ms / 1000.0f, u);
@@ -604,7 +605,9 @@ float zone_feedforward(const zone_runtime_t *z, uint8_t zi, float setpoint_c, fl
             /* WP6a: the neighbour against ITS OWN setpoint (the caller's base plus the neighbour's own applied trim;
              * zone zi's trim is part of setpoint_c, so it is taken out first). All trims 0: exactly setpoint_c. */
             float dev = neighbour_temp - (setpoint_c - z->trim_applied_c + zn->trim_applied_c);
+            /* E3u: the bad-reading backstop stays at most the 25 C of before, whatever range the neighbour's model derived */
             float bound = zn->pid_cfg.pid_range_c;
+            if (bound > PID_FUNCTIONAL_RANGE_C) bound = PID_FUNCTIONAL_RANGE_C;
             if (bound > 0.0f) {
                 if (dev > bound) dev = bound;
                 else if (dev < -bound) dev = -bound;

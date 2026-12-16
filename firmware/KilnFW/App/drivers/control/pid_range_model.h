@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #define PID_RANGE_MODEL_FLOOR_C 25.0f
+#define PID_RANGE_MODEL_MAX_C 2500.0f /* = ZONE_MAX_TEMP_C_MAX, the highest kiln temperature a zone can be set to: a range wider than that span is meaningless (boot_pi_range_c is 10 span, too wide to be a sane cap) */
 
 /* The FF hold duty at a setpoint: (setpoint - ambient) / K, clamped to 0..1 (1 when K is unusable). */
 static inline float pid_range_hold_duty(float k_dc, float setpoint_c, float ambient_c)
@@ -26,6 +27,8 @@ static inline float pid_range_from_model(float k_dc, float tau_s, float ff_l_s, 
     if (!(u < 1.0f)) u = 1.0f;
     if (u < 0.0f) u = 0.0f;
     const float rng = 2.0f * (k_dc / tau_s) * (1.0f - u) * l_eff;
+    if (!isfinite(rng)) return PID_RANGE_MODEL_FLOOR_C; /* tau 1e-38 and the like: a non-finite range falls back to the floor */
+    if (rng > PID_RANGE_MODEL_MAX_C) return PID_RANGE_MODEL_MAX_C;
     return rng > PID_RANGE_MODEL_FLOOR_C ? rng : PID_RANGE_MODEL_FLOOR_C;
 }
 #endif
