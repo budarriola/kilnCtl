@@ -44,6 +44,7 @@
 #include "sim_kiln_presets.h"
 #include "sim_autotune_fake_exec.h"
 #include "../drivers/control/thermal_guard.h"
+#include "../drivers/control/autotune_az_result_ok.h"
 
 /* ---- guard trace (the S4 guard mirror, real thermal_guard.c) ---------------------------------------------------- */
 #define E3Q_NZ 3
@@ -343,7 +344,7 @@ static void e3q_zones_from_result(const m1_out_t *o, int nz, sfe_zone_t z[SFE_MA
          * from this model (pid_range_model.h, the engine's own formula) at the commanded setpoint, so the sim zone is flagged derive_range. */
         const float l_store = (isfinite(r->ff_l_s) && r->ff_l_s > 0.0f) ? r->ff_l_s : r->l_s;
         z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = 25.0f};
-        z[i].derive_range = true;
+        z[i].derive_range = getenv("KILN_E3Q_FIXRANGE") == NULL; /* diagnostic only: a fixed 25 C range instead of the derived one */
         if (isfinite(r->k) && isfinite(r->tau_s) && isfinite(l_store) && r->k > 0.0f && r->tau_s > 0.0f && l_store > 0.0f) {
             z[i].ff_enabled = true, z[i].ff_k_dc = r->k, z[i].ff_tau_s = r->tau_s, z[i].ff_dead_time_s = l_store;
         }
@@ -426,7 +427,7 @@ static const e3q_preset_t k_set_full[] = {
 
 #define E3Q_MAX_SEEDS 20
 typedef struct {
-    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget;
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
     int bud_fired, bud_trip_m, bud_trip_o, bud_bu_trips; /* E3v: closed-loop and bring-up numbers of the T_TEST_BUDGET runs: report only, kept out of the gated sums */
     double bud_over_m, bud_over_o, bud_under_m, bud_under_o; /* worst */
     int n_fire;
@@ -462,7 +463,7 @@ static const e3q_shift_t k_shift[] = {
     {"big_uneven_power70", "cap_runs", 1.0000},
     {"big_dead_time_x2", "unsoaked_runs", 1.0000},
     {"big_dead_time_x2", "cap_runs", 1.0000},
-    {"big_dead_time_x2", "over_excess", 1.3027},
+    {"big_dead_time_x2", "over_excess", 1.9049},
     {"big_coupling_strong", "over_excess", 0.7775},
     {"big_coupling_vstrong", "over_excess", 0.8527},
     {"asym_unc_power70", "cap_runs", 1.0000},
@@ -472,7 +473,6 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
     {"size_3h_3z", "over_excess", 0.6679},
     {"size_3h_3z_b20", "cap_runs", 1.0000},
-    {"size_3h_3z_b20", "over_excess", 0.8192},
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 1.5198},
     {"size_20min_1z@norelay", "over_excess", 1.3441},
@@ -704,7 +704,12 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         const bool okm = e3q_fire(&plant, zm, (double)o.t_test_c, (unsigned)sd, &fm);
         const bool oko = e3q_fire(&plant, zo, (double)o.t_test_c, (unsigned)sd, &fo);
         if (!okm || !oko) continue;
-        if (bud) { /* E3v: a lowered-T_test result is judged by its own report line, not pooled with the gated runs */
+        /* Gains that Accept can never store must not move the gates either way: a run the server would refuse (AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) or whose result is not acceptable
+         * (autotune_az_result_acceptable) goes to the report-only line with the E3v budget runs. */
+        bool acc_ok = (o.flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
+        for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_acceptable_inl(&o.res[z]);
+        if (!acc_ok && !bud) P->n_unacc_fired++;
+        if (bud || !acc_ok) { /* E3v: a lowered-T_test result is judged by its own report line, not pooled with the gated runs */
             P->bud_fired++;
             if (fm.over > P->bud_over_m) P->bud_over_m = fm.over;
             if (fo.over > P->bud_over_o) P->bud_over_o = fo.over;
@@ -735,7 +740,8 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     if (s_nr) printf("  E3Q relay-off preset %-22s %d runs, %d zone results refused as loop-weak (no gains, no firing), %d fired\n", ps->name, P->n_run, P->n_loopweak, P->n_fire);
     printf("  E3Q preset %-22s %d runs: %d done (%d dwell, %d checkpoint stop, %d reach stop), %d aborted, %d at the 16 h cap, %d flagged not soaked, %d without sim truth, %d fired\n", ps->name, P->n_run, P->n_done, P->n_dwell, P->n_cp_stop,
            P->n_reach_stop, P->n_abort, P->n_cap, P->n_unsoaked, P->n_notruth, P->n_fire);
-    if (P->n_budget) {
+    if (P->n_budget || P->n_unacc_fired) {
+        printf("  E3Q preset %-22s report-only closed loop (budget dwells or results Accept would refuse): %d budget, %d unacceptable fired\n", ps->name, P->n_budget, P->n_unacc_fired);
         printf("  E3Q preset %-22s E3v: %d flagged budget dwells (lowered T_test), report only: closed loop %d fired, M1 over %.2f under %.2f | ORACLE over %.2f under %.2f (worst), trips M1 %d ORACLE %d, bring-up trips %d\n", ps->name, P->n_budget,
                P->bud_fired, P->bud_over_m, P->bud_under_m, P->bud_over_o, P->bud_under_o, P->bud_trip_m, P->bud_trip_o, P->bud_bu_trips);
     }

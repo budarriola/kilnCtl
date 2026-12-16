@@ -1,4 +1,5 @@
 #include "autotune_engine.h"
+#include "autotune_az_result_ok.h"
 #include "zones_config_accessors.h"
 #include "zones_config_json.h"
 #include "persist_scratch.h"
@@ -17,11 +18,7 @@
  * and NO_L withhold the gains). */
 bool autotune_az_result_acceptable(const az_result_t *r)
 {
-    if (r == NULL) return false;
-    if (r->kind != AUTOTUNE_AZ_RES_FULL && r->kind != AUTOTUNE_AZ_RES_QUICK && r->kind != AUTOTUNE_AZ_RES_SKIPPED) return false;
-    if (r->flags & (AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_L | AUTOTUNE_AZ_RF_REF_LOOP_WEAK)) return false;
-    return isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f && isfinite(r->k) && r->k > 0.0f && isfinite(r->tau_s) &&
-           r->tau_s > 0.0f && isfinite(r->l_s) && r->l_s > 0.0f;
+    return autotune_az_result_acceptable_inl(r);
 }
 
 /* Prototypes of two persistence queries (zones_http_internal.h / kiln_cfg_swap.h are too heavy for this unit). */
