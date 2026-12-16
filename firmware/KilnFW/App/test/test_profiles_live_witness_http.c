@@ -879,6 +879,7 @@ static void test_store_not_ready(void)
     seq = cur_seq();
     body_look(b, sizeof(b), "preview", "0:3,2,0;2:3,2,0", seq, -1, 0, "0,0,0", 0);
     (void)post(b);
+    TEST_CHECK(jint("\"seq\":") == (long)cur_seq(), "L2: the answer carries the seq AFTER the invalidation reset moved it");
     profile_executor_witness_snapshot(&s);
     TEST_CHECK(s.z[1].lz0 == 0.0f && fabsf(s.z[0].lz0 - 5.0f) < 1e-4f, "with the store read, the cleared zone's L_z0 is reset and the others keep theirs");
     // reset_learned while not ready: saved:false and L_z0 untouched
