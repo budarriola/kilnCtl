@@ -897,11 +897,11 @@ bool profile_executor_witness_zone_token(int zone, uint32_t *token)
     return ok;
 }
 
-bool profile_executor_witness_commit_anchor(int zone, double tx_min, uint32_t token)
+bool profile_executor_witness_commit_anchor(int zone, double tx_min, double dt_c, uint32_t token)
 {
     if (s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    const bool ok = witness_run_active_locked() && witness_rec_commit_anchor(&s_exec.witness, zone, tx_min, token);
+    const bool ok = witness_run_active_locked() && witness_rec_commit_anchor(&s_exec.witness, zone, tx_min, dt_c, token);
     xSemaphoreGive(s_exec.lock);
     return ok;
 }
@@ -915,13 +915,13 @@ bool profile_executor_witness_set_pinned(int zone)
     return ok;
 }
 
-bool profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint16_t live_gen)
+int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint32_t live_gen)
 {
-    if (!cones || s_exec.lock == NULL) return false;
+    if (!cones || s_exec.lock == NULL) return WITNESS_FREEZE_NO_RUN;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    const bool ok = witness_run_active_locked() && witness_rec_freeze_cone_set(&s_exec.witness, cones, live_gen);
+    const int rc = witness_run_active_locked() ? witness_rec_freeze_cone_set(&s_exec.witness, cones, live_gen) : WITNESS_FREEZE_NO_RUN;
     xSemaphoreGive(s_exec.lock);
-    return ok;
+    return rc;
 }
 
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
@@ -932,12 +932,13 @@ void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min)
     xSemaphoreGive(s_exec.lock);
 }
 
-bool profile_executor_get_running_profile(profile_t *out)
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
 {
     if (!out || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     /* Live editing is allowed RUNNING, PAUSED and FAULTED (profile_executor_live_status_t.active). */
-    const bool ok = s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_FAULTED;
+    const bool ok = (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_FAULTED) &&
+                    !s_exec.at_run && s_exec.profile_id == expect_profile_id;
     if (ok) *out = s_exec.profile;
     xSemaphoreGive(s_exec.lock);
     return ok;

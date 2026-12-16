@@ -142,9 +142,9 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out)
 // ---- fake: executor running copy (WP7b) ------------------------------------
 static bool g_fake_running_valid;
 static profile_t g_fake_running;
-bool profile_executor_get_running_profile(profile_t *out)
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
 {
-    if (!g_fake_running_valid) return false;
+    if (!g_fake_running_valid || expect_profile_id != g_fake_live_status.profile_id) return false;
     *out = g_fake_running;
     return true;
 }

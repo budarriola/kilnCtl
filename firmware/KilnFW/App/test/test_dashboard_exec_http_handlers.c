@@ -55,9 +55,10 @@ bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone)
     if (zone) *zone = f_td_zone;
     return true;
 }
-size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st, const char *(*cl)(int))
+size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st, const char *(*cl)(int),
+                                      uint8_t tm, uint8_t tw, uint8_t tz)
 {
-    (void)json; (void)cap; (void)st; (void)cl;
+    (void)json; (void)cap; (void)st; (void)cl; (void)tm; (void)tw; (void)tz; /* GET path not exercised here; test_dashboard_json.c covers it */
     return o;
 }
 int cone_table_count(void) { return 0; }

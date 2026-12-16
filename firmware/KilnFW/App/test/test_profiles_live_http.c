@@ -287,9 +287,9 @@ void profile_executor_get_live_status(profile_executor_live_status_t *out)
 // ---- fake: executor running copy (WP7b) ------------------------------------
 static bool g_fake_running_valid;
 static profile_t g_fake_running;
-bool profile_executor_get_running_profile(profile_t *out)
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id)
 {
-    if (!g_fake_running_valid) return false;
+    if (!g_fake_running_valid || expect_profile_id != g_fake_live_status.profile_id) return false;
     *out = g_fake_running;
     return true;
 }
@@ -561,6 +561,7 @@ static void reset_fakes(void)
     memset(&g_fake_profiles_state, 0, sizeof(g_fake_profiles_state));
     memset(g_fake_slots, 0, sizeof(g_fake_slots));
     g_fake_profiles_http_get_fail = false;
+    g_fake_running_valid = false;
     g_fake_profiles_http_save_fail = false;
     g_fake_profiles_http_save_unpersisted = false;
     g_fake_profiles_http_save_unreadable = false;
@@ -719,6 +720,32 @@ static void test_accept_success_200(void)
 
 // WP5a review H1: the live-edit candidate is an unzeroed heap block. With every allocation poisoned (0xA5) the
 // handler must zero it before the parser sees it: the edit passes and the stored result carries no trims.
+// WP7b: the web route's window reference is the executor's running copy (profile_executor_get_running_profile), not the stored slot.
+static void test_wp7b_accept_window_reference_is_running_copy(void)
+{
+    TEST_SECTION("POST /api/profile/live -- the window reference is the executor's running copy; the stored slot is the fallback");
+    reset_fakes();
+    fork_for_tests(0);
+    /* a run whose zone_mask differs from the (stored-equal) candidate: the window check refuses a mask change */
+    g_fake_running = g_fake_slots[0];
+    g_fake_running.zone_mask = 0x01;
+    g_fake_running_valid = true;
+    httpd_req_t req = make_req("body=ok");
+    esp_err_t err = api_profile_live_post_handler(&req);
+    TEST_CHECK(err == ESP_OK && strcmp(s_resp_status, "409 Conflict") == 0, "a candidate that differs from the RUNNING copy is a window 409");
+    g_fake_running_valid = false;
+    httpd_req_t req2 = make_req("body=ok");
+    err = api_profile_live_post_handler(&req2);
+    TEST_CHECK(err == ESP_OK && strstr(s_resp_body, "\"ok\":true") != NULL, "control: with no running copy the stored slot is the reference and the same edit is accepted");
+    /* the getter is asked for the origin id and refuses another one (the firing changed under the caller) */
+    g_fake_running = g_fake_slots[0];
+    g_fake_running.zone_mask = 0x01;
+    g_fake_running_valid = true;
+    g_fake_live_status.profile_id = 0;
+    TEST_CHECK(profile_executor_get_running_profile(&g_fake_running, 0) && !profile_executor_get_running_profile(&g_fake_running, 1), "fake mirrors the id gate");
+    g_fake_running_valid = false;
+}
+
 static void test_accept_candidate_is_zeroed_before_parse(void)
 {
     TEST_SECTION("POST /api/profile/live -- H1: poison-filled candidate heap never reaches the parser or the working slot");
@@ -1707,6 +1734,7 @@ int main(void)
     test_accept_bad_parse_400();
     test_accept_bad_bound_400();
     test_accept_success_200();
+    test_wp7b_accept_window_reference_is_running_copy();
     test_accept_candidate_is_zeroed_before_parse();
     test_fork_applies_the_start_drop_rule();
     test_generation_guard();

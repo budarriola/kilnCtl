@@ -64,7 +64,7 @@ typedef struct {
     int16_t net_min;            // WP7b: net minutes the applies changed the peak hold by (signed)
     bool cones_frozen;          // WP7b: the cone set was frozen at setup
     int8_t cone_set[WITNESS_SET_CONES]; // WP7b: cone_table indexes (guide, firing, guard), -1 until frozen
-    uint16_t cone_gen;          // WP7b: the live-edit generation the cone set was computed for
+    uint32_t cone_gen;          // WP7b: the live-edit generation (live_profile_generation(), uint32) the cone set was computed for
     float first_reading_c[WITNESS_REC_ZONES]; // NaN until the zone's first valid reading (hot start re-evaluation)
     witness_rec_zone_t z[WITNESS_REC_ZONES];
 } witness_record_t;
@@ -78,7 +78,7 @@ typedef struct {
     int8_t pinned_zone;
     bool cones_frozen;
     int8_t cone_set[WITNESS_SET_CONES];
-    uint16_t cone_gen;
+    uint32_t cone_gen;
     struct {
         bool placed, observed, has_cap, anchored;
         float tx_min;
@@ -111,7 +111,6 @@ void witness_rec_set_origin_peak(witness_record_t *r, int dwell_min, float targe
 // (SEG_CHANGED), the frozen hold and added_min are kept; the working_* arguments are ignored. Zones in placed_mask keep their
 // observations; a zone no longer placed loses them but keeps lz0 and l_updated for a later re-place within the firing (L2).
 // lz0[] = learned offsets (C) for a zone whose lz0 starts. Bumps seq and gen (gen is bumped ONLY here).
-// TODO(tcmin2): decision 49 at hold 0 -- when witness_solve_in_t gains a has_scheduled flag, set it from r->setup in solve_fill.
 bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, float working_target_c, bool working_is_peak,
                        uint8_t placed_mask,
                        const double lz0[WITNESS_REC_ZONES]);
@@ -161,17 +160,24 @@ void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out);
 uint32_t witness_rec_zone_token(const witness_record_t *r, int zone);
 
 // Anchoring commit (plan sec 3.6, sim_witness.c's gate.anchoring_only branch): the zone's set is anchored at t_x = tx_min and,
-// like an observation, is then observed (so it drives). Refused (false, nothing changes) for a zone with no placed set, an
-// already anchored zone, a non-finite or negative tx_min, or a stale token. Bumps seq and the zone's seq.
-bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, uint32_t token);
+// like an observation, is then observed (so it drives). dt_c = the anchoring dT (the offset the anchoring solve ran at, i.e. dt_use);
+// it becomes dt_use and the zone's cautious dT cap (has_cap) so every observed zone has its cap. Refused (false, nothing changes)
+// when the run is not a hot start (anchoring exists only for hot starts), for a zone with no placed set, an already anchored zone,
+// a non-finite or negative tx_min, a non-finite dt_c, or a stale token. Bumps seq and the zone's seq.
+bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, double dt_c, uint32_t token);
 
 // The pinned zone: -1 = every set drives, else a zone with a placed set (refused, false, otherwise). Bumps seq.
 bool witness_rec_set_pinned(witness_record_t *r, int zone);
 
-// Freeze the cone set (cone_table indexes guide, firing, guard, each >= 0) with the live-edit generation it was computed for. Only
-// the first call after a reset/setup takes effect (the cones are in the kiln: witness corrections never move it); a later call
-// is refused (false) until witness_rec_reset. Requires setup.
-bool witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint16_t live_gen);
+// Freeze the cone set (cone_table indexes guide, firing, guard, each 0..127) with the live-edit generation it was computed for.
+// Witness corrections never move it, but "Change sets" recomputes it (it fixes the description of cones already in the kiln, e.g. a
+// wrong cone typed): a later call REPLACES the set, bumps `gen` (so every earlier infer/commit token goes stale) and seq. Trims already
+// applied stay; the next solve uses the new set. Returns WITNESS_FREEZE_OK or the reason it refused (nothing changes).
+enum { WITNESS_FREEZE_OK = 0, WITNESS_FREEZE_NO_SETUP = 1, WITNESS_FREEZE_BAD_CONE = 2, WITNESS_FREEZE_NO_RUN = 3 /* executor wrapper */ };
+int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint32_t live_gen);
+
+// The event-log arg of WITNESS (code 7): (new_dwell_min << 16) | old_dwell_min, each clamped to 0..65535.
+int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min);
 
 // Net minutes of an accepted apply: net_min += new_dwell_min - old_dwell_min (signed, saturating at int16). Bumps seq when it changes.
 void witness_rec_note_net(witness_record_t *r, int old_dwell_min, int new_dwell_min);

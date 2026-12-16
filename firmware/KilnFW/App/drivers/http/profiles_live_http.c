@@ -1,20 +1,15 @@
 // docs/LIVE_PROFILE_EDIT.md pass 2 -- section 10's five-route HTTP surface
 // over pass 1's live_profile.c/profile_executor_live_pickup.c backend.
 //
-// Window-check caveat: live_edit_check_window() needs a "running" profile_t
-// to diff the candidate against. The executor's own pickup path (pass 1,
-// authoritative -- re-checks under s_exec.lock at swap time) has the real
-// in-RAM running profile; this HTTP layer does not, and profile_executor.h
-// deliberately exposes only the small profile_executor_live_status_t slice
-// (identity + segment_index), not the full segment/rule set, to keep the
-// locked accessor surface small per this pass's own instructions. So this
-// accept handler diffs the candidate against the ORIGIN SLOT'S CURRENTLY
-// STORED content (profiles_http_get()/profiles_builtin_get()) as a
-// best-effort pre-check -- accurate for the common case (no prior live edit
-// adopted yet this run), potentially stale after a prior edit already got
-// picked up mid-run (stored slot content does not change, only s_exec's RAM
-// copy does). This is a soft, early 409; the executor's own pickup re-check
-// remains the authoritative gate regardless of what this handler decides.
+// Window-check reference (WP7b): live_edit_check_window() needs a "running"
+// profile_t to diff the candidate against. This layer asks the executor for
+// its RUNNING copy (profile_executor_get_running_profile(), a locked copy,
+// refused for an autotune run or another profile id), so the reference and
+// the fork source follow what the run actually executes, including an edit
+// already picked up mid-run and the start-time trim drop. Only when no run
+// holds a copy does it fall back to the origin slot's STORED content
+// (profiles_http_get()/profiles_builtin_get()). The executor's own pickup
+// re-check under s_exec.lock remains the authoritative gate either way.
 
 #include "profile_trims_json_fmt.h"
 #include "profiles_live_http.h"
@@ -65,7 +60,7 @@ static const char *live_http_name_at(void *ctx, uint8_t id)
 static bool live_http_get_origin_reference(uint8_t origin_id, bool origin_is_builtin, profile_t *out)
 {
     /* WP7b (WP5b hand-off): fork source and window reference = the executor's running copy (same source as live_edit_apply.c). */
-    if (profile_executor_get_running_profile(out)) return true;
+    if (profile_executor_get_running_profile(out, origin_id)) return true;
     bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
     if (ok) {
         /* WP5a M2b: the fork source and window reference follow what the executor actually runs -- trims that fail

@@ -29,7 +29,7 @@ static bool get_origin_reference(uint8_t origin_id, bool origin_is_builtin, prof
      * slot, or a witness trim written into the working copy, makes the stored profile stale). The run's own start-time trim drop is
      * already applied to it. The stored profile is the fallback only when no run holds a copy (host tests, a race with the end of
      * the run). */
-    if (profile_executor_get_running_profile(out)) return true;
+    if (profile_executor_get_running_profile(out, origin_id)) return true;
     bool ok = origin_is_builtin ? profiles_builtin_get(origin_id, out) : profiles_http_get(origin_id, out);
     if (ok) {
         (void)profile_trims_drop_invalid_now(out, NULL, NULL); /* WP5a M2b: same drop rule as the run start */

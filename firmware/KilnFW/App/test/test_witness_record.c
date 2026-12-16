@@ -295,6 +295,49 @@ static void test_scheduled_dwell_and_headroom(void)
     TEST_CHECK(ho.ok && !ho.changed && ho.new_dwell_min == 40, "scheduled_dwell_min (49): an unset scheduled hold never withdraws (fail closed)");
 }
 
+// WP7b: decision 49 / 68 (w0) at a 0 min scheduled hold: the record sets has_scheduled_dwell, so the withdrawal runs; without a setup it does not.
+static void test_has_scheduled_dwell_zero_hold(void)
+{
+    witness_record_t r;
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_reset(&r, false, 0);
+    witness_solve_in_t blank_in;
+    memset(&blank_in, 0, sizeof blank_in);
+    witness_rec_solve_fill(&r, &blank_in);
+    TEST_CHECK(!blank_in.has_scheduled_dwell, "has_scheduled_dwell: false before setup");
+    witness_rec_set_origin_peak(&r, 0, 1222.0f); // a firing with NO hold at the peak
+    TEST_CHECK(witness_rec_setup(&r, 2, 40, 1222.0f, true, 0x01, lz0), "zero hold: setup (working copy already has 40 added min)");
+    witness_solve_in_t ss;
+    memset(&ss, 0, sizeof ss);
+    witness_rec_solve_fill(&r, &ss);
+    TEST_CHECK(ss.has_scheduled_dwell && ss.scheduled_dwell_min == 0, "has_scheduled_dwell: true after setup, scheduled hold 0");
+    static rfix_t x;
+    rfix_init(&x);
+    heatwork_state_t ah;
+    ramp_state(&ah, -40.0);
+    witness_zone_in_t z[2];
+    z[0] = rzone(&x, 0);
+    z[0].observed = true;
+    z[0].dt_in_use = 25.0;
+    z[1] = rzone(&x, 1);
+    z[1].has_set = false;
+    z[1].f_guard = ah.f[x.c7];
+    z[1].s_guard = ah.s[x.c7];
+    ss = rsolve(&x, z, 2, 40);
+    witness_rec_solve_fill(&r, &ss);
+    ss.headroom_min = 0;
+    witness_hold_out_t ho;
+    witness_hold_solve(&ss, &ho);
+    TEST_CHECK(ho.ok && ho.changed && ho.action == WITNESS_ACT_SHORTEN && ho.new_dwell_min < 40 && ho.new_dwell_min >= 0,
+               "decision 49 at a 0 min hold: the record's has_scheduled_dwell lets the solve withdraw the added minutes");
+    ss = rsolve(&x, z, 2, 40);
+    ss.scheduled_dwell_min = 0; /* the same hold without the flag (what WP7a handed the solve) */
+    ss.has_scheduled_dwell = false;
+    ss.headroom_min = 0;
+    witness_hold_solve(&ss, &ho);
+    TEST_CHECK(ho.ok && !ho.changed && ho.new_dwell_min == 40, "control: without has_scheduled_dwell a 0 min hold never withdraws");
+}
+
 static void test_single_learned_start(void)
 {
     witness_record_t r;
@@ -507,42 +550,78 @@ static void test_snapshot(void)
 }
 
 // ---- WP7b ----
+static void fresh_hot(witness_record_t *r, uint8_t placed_mask)
+{
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_reset(r, true, 0);
+    wset_origin(r);
+    witness_rec_setup(r, 2, 10, 1222.0f, true, placed_mask, lz0);
+}
+
 static void test_anchor_commit(void)
 {
     witness_record_t r;
-    fresh(&r, 0x03);
+    fresh_hot(&r, 0x03);
     TEST_CHECK(!r.z[1].anchored && r.z[1].tx_min == 0.0f, "anchoring: not anchored after setup");
     const uint32_t tok = witness_rec_zone_token(&r, 1);
     const uint16_t seq0 = r.seq;
-    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 34.0, tok), "anchoring: an anchoring commit is accepted");
+    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 34.0, 0.0, tok), "anchoring: an anchoring commit is accepted");
     TEST_CHECK(r.z[1].anchored && r.z[1].tx_min == 34.0f, "anchoring: anchored flag and t_x stored");
     TEST_CHECK(r.z[1].observed, "anchoring: the commit sets observed (the set now drives)");
     TEST_CHECK(r.seq == (uint16_t)(seq0 + 1), "anchoring: seq bumped");
     TEST_CHECK(!r.z[0].observed && !r.z[0].anchored, "anchoring: another zone is untouched");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 1, 40.0, witness_rec_zone_token(&r, 1)) && r.z[1].tx_min == 34.0f,
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 1, 40.0, 0.0, witness_rec_zone_token(&r, 1)) && r.z[1].tx_min == 34.0f,
                "anchoring: an anchored zone is not re-anchored");
+}
+
+static void test_anchor_cold_and_dt(void)
+{
+    witness_record_t c;
+    fresh(&c, 0x01); // cold start
+    TEST_CHECK(!witness_rec_commit_anchor(&c, 0, 30.0, 0.0, witness_rec_zone_token(&c, 0)) && !c.z[0].anchored && !c.z[0].observed,
+               "anchoring: refused when the run is not a hot start");
+    witness_record_t r;
+    fresh_hot(&r, 0x03);
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, NAN, witness_rec_zone_token(&r, 0)), "anchoring: a NaN dT is refused");
+    TEST_CHECK(witness_rec_commit_anchor(&r, 0, 30.0, 6.5, witness_rec_zone_token(&r, 0)), "anchoring: accepted with dT 6.5");
+    TEST_CHECK(r.z[0].dt_use == 6.5 && r.z[0].has_cap && r.z[0].cap == 6.5, "anchoring: dT becomes dt_use and the zone's cap");
+    witness_rec_snap_t sn;
+    witness_rec_snapshot(&r, &sn);
+    TEST_CHECK(sn.z[0].has_cap && sn.z[0].cap == 6.5f && sn.z[0].dt_use == 6.5f, "anchoring: cap and dt_use in the snapshot");
+    witness_zone_in_t zi;
+    memset(&zi, 0, sizeof zi);
+    witness_rec_zone_input(&r, 0, false, NULL, 0, 0.0, &zi);
+    TEST_CHECK(zi.observed && zi.has_dt_cap && zi.dt_cap == 6.5 && zi.dt_in_use == 6.5, "anchoring: the solve input carries observed, the cap and dt_in_use");
+}
+
+static void test_event_arg_dwell(void)
+{
+    TEST_CHECK(witness_rec_event_arg_dwell(95, 80) == (int32_t)((95u << 16) | 80u), "event arg: (new << 16) | old");
+    TEST_CHECK(witness_rec_event_arg_dwell(95, 80) == 6226000, "event arg: the shared vector 95/80 is 6226000 (tools/PcTools decodes the same number)");
+    TEST_CHECK(witness_rec_event_arg_dwell(-5, 70000) == (int32_t)((0u << 16) | 65535u), "event arg: clamped to 0..65535");
+    TEST_CHECK(witness_rec_event_arg_dwell(1440, 0) == (int32_t)(1440u << 16), "event arg: a 24 h hold");
 }
 
 static void test_anchor_refusals(void)
 {
     witness_record_t r;
-    fresh(&r, 0x01);
+    fresh_hot(&r, 0x01);
     const uint32_t t0 = witness_rec_zone_token(&r, 0);
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 2, 30.0, witness_rec_zone_token(&r, 2)) && !r.z[2].anchored, "anchoring: a zone with no placed set is refused");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, NAN, t0) && !r.z[0].anchored, "anchoring: a NaN t_x is refused");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, -1.0, t0) && !r.z[0].anchored, "anchoring: a negative t_x is refused");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, t0 + 1u) && !r.z[0].anchored && !r.z[0].observed, "anchoring: a stale token is refused");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 9, 30.0, 0), "anchoring: a bad zone is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 2, 30.0, 0.0, witness_rec_zone_token(&r, 2)) && !r.z[2].anchored, "anchoring: a zone with no placed set is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, NAN, 0.0, t0) && !r.z[0].anchored, "anchoring: a NaN t_x is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, -1.0, 0.0, t0) && !r.z[0].anchored, "anchoring: a negative t_x is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, 0.0, t0 + 1u) && !r.z[0].anchored && !r.z[0].observed, "anchoring: a stale token is refused");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 9, 30.0, 0.0, 0), "anchoring: a bad zone is refused");
     // a re-setup that unplaces the zone drops the anchor; a later re-place starts unanchored
-    TEST_CHECK(witness_rec_commit_anchor(&r, 0, 30.0, t0), "anchoring: accepted with the fresh token");
+    TEST_CHECK(witness_rec_commit_anchor(&r, 0, 30.0, 0.0, t0), "anchoring: accepted with the fresh token");
     const double lz0[WITNESS_REC_ZONES] = {0, 0, 0, 0};
     TEST_CHECK(witness_rec_setup(&r, 2, 10, 1222.0f, true, 0x02, lz0) && !r.z[0].anchored && !r.z[0].observed,
                "anchoring: a zone that loses its set loses its anchor");
-    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, witness_rec_zone_token(&r, 0)), "anchoring: and cannot anchor while unplaced");
+    TEST_CHECK(!witness_rec_commit_anchor(&r, 0, 30.0, 0.0, witness_rec_zone_token(&r, 0)), "anchoring: and cannot anchor while unplaced");
     // a re-setup that keeps the zone placed keeps the anchor (Change sets)
     witness_record_t q;
-    fresh(&q, 0x03);
-    TEST_CHECK(witness_rec_commit_anchor(&q, 1, 20.0, witness_rec_zone_token(&q, 1)), "anchoring: setup q");
+    fresh_hot(&q, 0x03);
+    TEST_CHECK(witness_rec_commit_anchor(&q, 1, 20.0, 0.0, witness_rec_zone_token(&q, 1)), "anchoring: setup q");
     TEST_CHECK(witness_rec_setup(&q, 2, 10, 1222.0f, true, 0x03, lz0) && q.z[1].anchored && q.z[1].tx_min == 20.0f,
                "anchoring: a re-setup keeping the zone keeps its anchor");
 }
@@ -550,14 +629,14 @@ static void test_anchor_refusals(void)
 static void test_anchor_infer_token(void)
 {
     witness_record_t r;
-    fresh(&r, 0x03);
+    fresh_hot(&r, 0x03);
     witness_inference_t o;
     const int c5 = ridx("5"), c6 = ridx("6"), c7 = ridx("7");
     witness_cone_fit_t f[3] = {rfit_at(c5, 1500.0, 9.0, 1.0), rfit_none(c6), rfit_at(c7, 1500.0, 4.0, 0.5)};
     uint32_t tok = 0;
     witness_rec_infer(&r, 1, f, GDU, 0.0, &o, &tok);
     TEST_CHECK(tok == witness_rec_zone_token(&r, 1), "token: infer hands out the zone token");
-    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 12.0, tok), "token: the anchoring commit takes the same token");
+    TEST_CHECK(witness_rec_commit_anchor(&r, 1, 12.0, 0.0, tok), "token: the anchoring commit takes the same token");
     TEST_CHECK(!witness_rec_commit(&r, 1, &o, tok, NULL, NULL), "token: the anchoring bumped the zone seq, so the older infer is stale");
 }
 
@@ -595,17 +674,30 @@ static void test_net_min_and_cone_set(void)
     witness_rec_snap_t sn;
     witness_rec_snapshot(&r, &sn);
     TEST_CHECK(!sn.cones_frozen && sn.cone_set[0] == -1 && sn.net_min == -85, "cone set: not frozen before the call; net_min in the snapshot");
-    TEST_CHECK(witness_rec_freeze_cone_set(&r, cones, 7) && r.cones_frozen && r.cone_gen == 7, "cone set: frozen with its generation");
-    const int other[3] = {ridx("7"), ridx("8"), ridx("9")};
-    TEST_CHECK(!witness_rec_freeze_cone_set(&r, other, 8) && r.cone_gen == 7 && r.cone_set[0] == cones[0],
-               "cone set: frozen at setup, a later call never moves it");
+    const uint32_t big_gen = 0x12345678u;
+    TEST_CHECK(witness_rec_freeze_cone_set(&r, cones, big_gen) == WITNESS_FREEZE_OK && r.cones_frozen && r.cone_gen == big_gen,
+               "cone set: frozen with its (32-bit) generation");
     witness_rec_snapshot(&r, &sn);
-    TEST_CHECK(sn.cones_frozen && sn.cone_set[1] == cones[1] && sn.cone_gen == 7, "cone set: in the snapshot");
+    TEST_CHECK(sn.cones_frozen && sn.cone_set[1] == cones[1] && sn.cone_gen == big_gen, "cone set: in the snapshot, full 32-bit generation");
+    // Change sets replaces the set: an infer token taken against the old set is stale, trims already applied are not the record's business
+    witness_inference_t io;
+    const int c5 = ridx("5"), c6 = ridx("6"), c7 = ridx("7");
+    witness_cone_fit_t ft[3] = {rfit_at(c5, 1500.0, 9.0, 1.0), rfit_none(c6), rfit_at(c7, 1500.0, 4.0, 0.5)};
+    uint32_t old_tok = 0;
+    witness_rec_infer(&r, 1, ft, GDU, 0.0, &io, &old_tok);
+    const int other[3] = {ridx("7"), ridx("8"), ridx("9")};
+    const uint16_t seq_before = r.seq;
+    TEST_CHECK(witness_rec_freeze_cone_set(&r, other, 8) == WITNESS_FREEZE_OK && r.cone_gen == 8 && r.cone_set[0] == other[0] && r.seq == (uint16_t)(seq_before + 1),
+               "cone set: a re-freeze (Change sets) REPLACES the set and bumps seq");
+    TEST_CHECK(!witness_rec_commit(&r, 1, &io, old_tok, NULL, NULL) && !r.z[1].observed, "cone set: an infer token from before the re-freeze is refused");
+    uint32_t new_tok = 0;
+    witness_rec_infer(&r, 1, ft, GDU, 0.0, &io, &new_tok);
+    TEST_CHECK(new_tok != old_tok && witness_rec_commit(&r, 1, &io, new_tok, NULL, NULL), "cone set: a fresh infer after the re-freeze commits");
     witness_record_t u;
     witness_rec_reset(&u, false, 0);
-    TEST_CHECK(!witness_rec_freeze_cone_set(&u, cones, 1), "cone set: refused before setup");
+    TEST_CHECK(witness_rec_freeze_cone_set(&u, cones, 1) == WITNESS_FREEZE_NO_SETUP && !u.cones_frozen, "cone set: refused before setup, with the reason");
     const int bad[3] = {1, -1, 2};
-    TEST_CHECK(!witness_rec_freeze_cone_set(&r, bad, 1), "cone set: a negative index is refused");
+    TEST_CHECK(witness_rec_freeze_cone_set(&r, bad, 1) == WITNESS_FREEZE_BAD_CONE && r.cone_gen == 8, "cone set: a negative index is refused, with the reason, and the set is kept");
     witness_rec_reset(&r, false, 0);
     TEST_CHECK(!r.cones_frozen && r.pinned_zone == -1 && r.net_min == 0 && r.cone_set[2] == -1, "reset clears the WP7b fields");
 }
@@ -661,8 +753,8 @@ static void test_limited_by_names(void)
 static void test_snapshot_wp7b(void)
 {
     witness_record_t r;
-    fresh(&r, 0x03);
-    witness_rec_commit_anchor(&r, 1, 22.0, witness_rec_zone_token(&r, 1));
+    fresh_hot(&r, 0x03);
+    witness_rec_commit_anchor(&r, 1, 22.0, 0.0, witness_rec_zone_token(&r, 1));
     witness_rec_snap_t sn;
     witness_rec_snapshot(&r, &sn);
     TEST_CHECK(sn.z[1].anchored && sn.z[1].tx_min == 22.0f && sn.z[1].observed && !sn.z[0].anchored, "snapshot: anchored flag and t_x per zone");
@@ -678,6 +770,7 @@ void run_test_witness_record(void)
     test_dt_cap_every_zone();
     test_has_learned();
     test_scheduled_dwell_and_headroom();
+    test_has_scheduled_dwell_zero_hold();
     test_single_learned_start();
     test_setup_keeps_observations();
     test_headroom_seed_and_freeze();
@@ -687,6 +780,8 @@ void run_test_witness_record(void)
     test_snapshot();
     TEST_SECTION("witness_record (WP7b)");
     test_anchor_commit();
+    test_anchor_cold_and_dt();
+    test_event_arg_dwell();
     test_anchor_refusals();
     test_anchor_infer_token();
     test_pinned_zone();

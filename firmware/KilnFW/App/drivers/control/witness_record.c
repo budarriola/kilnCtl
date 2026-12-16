@@ -192,6 +192,7 @@ void witness_rec_solve_fill(witness_record_t *r, witness_solve_in_t *out)
     out->witness_seg = r->witness_seg == WITNESS_REC_SEG_NONE ? -1 : (int)r->witness_seg;
     out->scheduled_dwell_min = r->scheduled_dwell_min; // decision 49
     out->headroom_min = witness_rec_headroom_min(r);
+    out->has_scheduled_dwell = r->setup; // decision 68 (w0): the record owns the scheduled hold, so decision 49 applies even at 0 min
     out->learned_start = r->learned_token;             // decision 62: one-shot
     r->learned_token = false;
 }
@@ -233,14 +234,18 @@ uint32_t witness_rec_zone_token(const witness_record_t *r, int zone)
     return ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | r->z[zone].zseq;
 }
 
-bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, uint32_t token)
+bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, double dt_c, uint32_t token)
 {
+    if (!r->hot_start || !isfinite(dt_c)) return false; // anchoring exists only for a hot start
     if (!zone_ok(zone) || !r->setup || !r->z[zone].placed || r->z[zone].anchored) return false;
     if (!(isfinite(tx_min) && tx_min >= 0.0)) return false;
     witness_rec_zone_t *z = &r->z[zone];
     if (token != witness_rec_zone_token(r, zone)) return false;
     z->anchored = true;
     z->tx_min = (float)tx_min;
+    z->dt_use = dt_c; // the anchoring dT, and the zone's cautious cap (decision 52: every observed zone has its cap)
+    z->has_cap = true;
+    z->cap = dt_c;
     z->observed = true; // the anchoring look counts as an observation: the set drives (sim_witness.c)
     z->zseq++;
     r->seq++;
@@ -257,16 +262,24 @@ bool witness_rec_set_pinned(witness_record_t *r, int zone)
     return true;
 }
 
-bool witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint16_t live_gen)
+int witness_rec_freeze_cone_set(witness_record_t *r, const int cones[WITNESS_SET_CONES], uint32_t live_gen)
 {
-    if (!r->setup || r->cones_frozen) return false;
+    if (!r->setup) return WITNESS_FREEZE_NO_SETUP;
     for (int i = 0; i < WITNESS_SET_CONES; i++)
-        if (cones[i] < 0 || cones[i] > 127) return false;
+        if (cones[i] < 0 || cones[i] > 127) return WITNESS_FREEZE_BAD_CONE;
     for (int i = 0; i < WITNESS_SET_CONES; i++) r->cone_set[i] = (int8_t)cones[i];
     r->cone_gen = live_gen;
     r->cones_frozen = true;
+    r->gen++; // Change sets: every infer token taken against the old set is stale
     r->seq++;
-    return true;
+    return WITNESS_FREEZE_OK;
+}
+
+int32_t witness_rec_event_arg_dwell(int new_dwell_min, int old_dwell_min)
+{
+    const uint32_t n = (uint32_t)(new_dwell_min < 0 ? 0 : new_dwell_min > 65535 ? 65535 : new_dwell_min);
+    const uint32_t o = (uint32_t)(old_dwell_min < 0 ? 0 : old_dwell_min > 65535 ? 65535 : old_dwell_min);
+    return (int32_t)((n << 16) | o);
 }
 
 void witness_rec_note_net(witness_record_t *r, int old_dwell_min, int new_dwell_min)

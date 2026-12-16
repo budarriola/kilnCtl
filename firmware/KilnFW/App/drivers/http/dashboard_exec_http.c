@@ -321,14 +321,11 @@ esp_err_t profile_exec_status_get_handler(httpd_req_t *req)
     profile_executor_get_weak_release(&wrs);
     o = dashboard_exec_append_weak_release_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, &wrs);
     o = append_last_run_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o);
-    o = append_witness_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, witness_cone_label);
     {   /* WP7b (WP5b hand-off): the peak trims the run start dropped (mask, profile_trim_verdict_t why, first zone) */
         uint8_t tm = 0, tw = 0, tz = 0;
         (void)profile_executor_get_trim_drop(&tm, &tw, &tz);
-        o = append_trim_drop_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, tm, tw, tz);
-        o = json_append_clamped(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, ",");
+        o = append_exec_witness_zones_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, witness_cone_label, tm, tw, tz);
     }
-    o = append_zone_status_json(json, DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE, o, st, false);
     if (o + 1 < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE) json[o++] = '}';
     json[o < DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE ? o : DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE - 1] = '\0';
 

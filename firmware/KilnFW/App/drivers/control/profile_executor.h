@@ -752,17 +752,17 @@ void profile_executor_witness_note_added(int added_min);
 /* WP7b: the zone's commit token (for the anchoring commit; infer hands out the same one). */
 bool profile_executor_witness_zone_token(int zone, uint32_t *token);
 /* WP7b: anchoring commit (sets anchored, t_x and observed; witness_rec_commit_anchor refuses a stale token, an anchored or unplaced zone). */
-bool profile_executor_witness_commit_anchor(int zone, double tx_min, uint32_t token);
-/* WP7b: pinned zone (-1 = none) / frozen cone set + live-edit generation / net minutes of an accepted apply. All need a run and setup. */
+bool profile_executor_witness_commit_anchor(int zone, double tx_min, double dt_c, uint32_t token);
+/* WP7b: pinned zone (-1 = none) / (re)freeze of the cone set + live-edit generation (Change sets replaces it, earlier tokens go stale) / net minutes of an accepted apply. All need a run and setup. */
 bool profile_executor_witness_set_pinned(int zone);
-bool profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint16_t live_gen);
+int profile_executor_witness_freeze_cone_set(const int cones[WITNESS_SET_CONES], uint32_t live_gen); /* WITNESS_FREEZE_* (NO_RUN when no run) */
 void profile_executor_witness_note_net(int old_dwell_min, int new_dwell_min);
 
 /* WP7b (WP5b hand-off, decided 2026-12-15): a copy of the RUNNING profile (the executor's own copy, which is the working copy after a
  * live pickup, with the start-time trim drop already applied) taken under s_exec.lock. The live edit forks from it and the
- * live_edit_check_window reference is the same source. false (out untouched) before a run has started or while IDLE. Never call
+ * live_edit_check_window reference is the same source. false (out untouched) before a run has started, while IDLE, during an autotune run (at_run: it is no firing, so no live edit can start), or when the running profile's id is not expect_profile_id (the firing changed under the caller). Never call
  * with s_exec.lock held. */
-bool profile_executor_get_running_profile(profile_t *out);
+bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile_id);
 
 /* GET /api/cfgfs dual-write picture for the firing_stats_cfg_fs.c bridge --
  * see profile_executor_firing_stats.c's definition (firing_stats_get_

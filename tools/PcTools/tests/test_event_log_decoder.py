@@ -210,7 +210,7 @@ def _witness_record(code: int, arg: int, note: bytes) -> eld.EventRecord:
 
 def test_witness_codes_named_and_decoded():
     assert eld.FiringCode.WITNESS == 7 and eld.FiringCode.WITNESS_LEARN == 8 and eld.FiringCode.WITNESS_TRIM == 9
-    r = _witness_record(7, (95 << 16) | 80, b"05H 320 -4.0r")
+    r = _witness_record(7, 6226000, b"05H 320 -4.0r")  # witness_rec_event_arg_dwell(95, 80) in test_witness_record.c
     assert eld.decode_witness_arg(r) == {"new_dwell_min": 95, "old_dwell_min": 80}
     text = eld.format_record(r)
     assert "WITNESS " in text and "new_dwell_min=95" in text and "old_dwell_min=80" in text and "05H 320 -4.0r" in text

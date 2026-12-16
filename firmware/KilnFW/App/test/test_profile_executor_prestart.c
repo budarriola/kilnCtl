@@ -6600,15 +6600,19 @@ static void test_wp7a_witness_api_and_snapshot(void)
     { /* WP7b: anchoring commit, pinned zone, net minutes and the frozen cone set reach the status and the snapshot */
         uint32_t tok = 0;
         TEST_CHECK(profile_executor_witness_zone_token(1, &tok) && tok != 0, "WP7b: zone token readable");
-        TEST_CHECK(!profile_executor_witness_commit_anchor(1, 30.0, tok + 1u), "WP7b: stale anchoring token refused");
-        TEST_CHECK(profile_executor_witness_commit_anchor(1, 30.0, tok), "WP7b: anchoring commit accepted");
+        TEST_CHECK(!profile_executor_witness_commit_anchor(1, 30.0, 4.0, tok), "WP7b: anchoring refused on a cold start");
+        s_exec.witness.hot_start = true;
+        TEST_CHECK(!profile_executor_witness_commit_anchor(1, 30.0, 4.0, tok + 1u), "WP7b: stale anchoring token refused");
+        TEST_CHECK(profile_executor_witness_commit_anchor(1, 30.0, 4.0, tok), "WP7b: anchoring commit accepted on a hot start");
         TEST_CHECK(profile_executor_witness_set_pinned(1) && !profile_executor_witness_set_pinned(2), "WP7b: pin a placed zone only");
         const int cs[3] = {1, 2, 3};
-        TEST_CHECK(profile_executor_witness_freeze_cone_set(cs, 9) && !profile_executor_witness_freeze_cone_set(cs, 10), "WP7b: cone set frozen once");
+        TEST_CHECK(profile_executor_witness_freeze_cone_set(cs, 9) == WITNESS_FREEZE_OK, "WP7b: cone set frozen");
+        const int cs2[3] = {-1, 2, 3};
+        TEST_CHECK(profile_executor_witness_freeze_cone_set(cs2, 10) == WITNESS_FREEZE_BAD_CONE, "WP7b: a bad cone is refused with its reason");
         profile_executor_witness_note_net(20, 35);
         profile_executor_get_status(&st);
         TEST_CHECK(st.witness_anchored_mask == 0x02 && st.witness_observed_mask == 0x02 && st.witness_pinned_zone == 1 && st.witness_net_min == 15 &&
-                       st.witness_cones_frozen && st.witness_cone_set[1] == 2 && st.witness_cone_gen == 9,
+                       st.witness_cones_frozen && st.witness_cone_set[1] == 2 && st.witness_cone_gen == 9u,
                    "WP7b: status carries anchored mask (anchoring sets observed), pinned zone, net minutes and the cone set");
         TEST_CHECK(profile_executor_witness_snapshot(&ws) && ws.z[1].anchored && ws.z[1].tx_min == 30.0f && ws.pinned_zone == 1, "WP7b: snapshot carries anchoring");
     }
@@ -6622,6 +6626,40 @@ static void test_wp7a_witness_api_and_snapshot(void)
     s_exec.lock = saved_lock;
     s_exec.segment_index = 0;
     s_exec.profile.segment_count = saved_count;
+}
+
+/* WP7b: the real profile_executor_get_running_profile() state gate (a live edit forks from this copy). */
+static void test_wp7b_running_profile_gate(void)
+{
+    TEST_SECTION("profile_executor_get_running_profile -- state, autotune and profile id gates");
+    const profile_exec_state_t st_saved = s_exec.state;
+    const bool at_saved = s_exec.at_run;
+    const uint8_t id_saved = s_exec.profile_id;
+    const uint8_t seg_saved = s_exec.profile.segment_count;
+    static profile_t out;
+    memset(&out, 0, sizeof out);
+    s_exec.at_run = false;
+    s_exec.profile_id = 7;
+    s_exec.profile.segment_count = 3;
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(profile_executor_get_running_profile(&out, 7) && out.segment_count == 3, "RUNNING, matching id: the copy is returned");
+    TEST_CHECK(!profile_executor_get_running_profile(&out, 8), "a different expected id is refused (the firing changed)");
+    s_exec.state = PROFILE_EXEC_PAUSED;
+    TEST_CHECK(profile_executor_get_running_profile(&out, 7), "PAUSED allowed");
+    s_exec.state = PROFILE_EXEC_FAULTED;
+    TEST_CHECK(profile_executor_get_running_profile(&out, 7), "FAULTED allowed");
+    s_exec.state = PROFILE_EXEC_DONE;
+    TEST_CHECK(!profile_executor_get_running_profile(&out, 7), "DONE refused");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    TEST_CHECK(!profile_executor_get_running_profile(&out, 7), "IDLE refused");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.at_run = true;
+    s_exec.profile_id = PROFILE_EXEC_AT_PROFILE_ID;
+    TEST_CHECK(!profile_executor_get_running_profile(&out, PROFILE_EXEC_AT_PROFILE_ID), "an autotune run is no firing: no live edit can start (origin 255)");
+    s_exec.state = st_saved;
+    s_exec.at_run = at_saved;
+    s_exec.profile_id = id_saved;
+    s_exec.profile.segment_count = seg_saved;
 }
 
 static void test_wp7a_hot_start_tick(void)
@@ -15587,6 +15625,7 @@ void run_test_profile_executor_prestart(void)
     test_wp7a_credit_suppressed_on_witness_segment();
     test_wp7a_witness_api_and_snapshot();
     test_wp7a_hot_start_tick();
+    test_wp7b_running_profile_gate();
     test_wp7a_duty_mean_300s();
     test_wp7a_executor_wiring();
     test_wp7a_run_start_hot_start_behaviour();

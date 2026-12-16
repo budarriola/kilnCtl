@@ -120,12 +120,12 @@ size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_
     const bool setup = has_seg || st->witness_placed_mask != 0;
     o = json_append_clamped(json, cap, o,
                             "\"witness\":{\"setup\":%s,\"hot_start\":%s,\"pre_done\":%s,\"scheduled_dwell_min\":%d,"
-                            "\"added_min\":%d,\"headroom_min\":%d,\"net_min\":%d,\"seq\":%u,\"cone_gen\":%u,"
+                            "\"added_min\":%d,\"headroom_min\":%d,\"net_min\":%d,\"seq\":%u,\"cone_gen\":%lu,"
                             "\"placed_mask\":%u,\"observed_mask\":%u,\"anchored_mask\":%u,",
                             setup ? "true" : "false", st->witness_hot_start ? "true" : "false",
                             st->witness_pre_done ? "true" : "false", (int)st->witness_scheduled_dwell_min,
                             (int)st->witness_added_min, (int)st->witness_headroom_min, (int)st->witness_net_min,
-                            (unsigned)st->witness_seq, (unsigned)st->witness_cone_gen, (unsigned)st->witness_placed_mask,
+                            (unsigned)st->witness_seq, (unsigned long)st->witness_cone_gen, (unsigned)st->witness_placed_mask,
                             (unsigned)st->witness_observed_mask, (unsigned)st->witness_anchored_mask);
     if (has_seg) o = json_append_clamped(json, cap, o, "\"seg\":%u,", (unsigned)st->witness_seg);
     else o = json_append_clamped(json, cap, o, "\"seg\":null,");
@@ -351,6 +351,15 @@ truncated:
     n = snprintf(json + o, cap - o, "]");
     if (n > 0 && (size_t)n < cap - o) o += (size_t)n;
     return o;
+}
+
+size_t append_exec_witness_zones_json(char *json, size_t cap, size_t o, const profile_exec_status_t *st,
+                                      const char *(*cone_label)(int cone_index), uint8_t trim_mask, uint8_t trim_why, uint8_t trim_zone)
+{
+    o = append_witness_json(json, cap, o, st, cone_label);
+    o = append_trim_drop_json(json, cap, o, trim_mask, trim_why, trim_zone);
+    o = json_append_clamped(json, cap, o, ",");
+    return append_zone_status_json(json, cap, o, st, false);
 }
 
 /* ---- GET /api/autotune body ----------------------------------------------

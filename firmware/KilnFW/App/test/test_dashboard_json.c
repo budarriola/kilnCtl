@@ -1677,7 +1677,7 @@ static void test_witness_json_worst_case_fits_budget(void)
     static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
     size_t base = (size_t)snprintf(json, sizeof json, "{");
     size_t o = append_witness_json(json, sizeof json, base, &st, fake_cone_label);
-    const size_t wlen = o - base;
+    const size_t wlen = o - base + 48; /* + the trim_drop object ("trim_drop":{"mask":255,"why":255,"zone":255},) appended after it */
     printf("  witness worst case: %zu bytes of the 768 B budget\n", wlen);
     TEST_CHECK(wlen <= 768, "the witness object fits the 768 B added to the profile_exec buffer");
     /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
@@ -1689,6 +1689,57 @@ static void test_witness_json_worst_case_fits_budget(void)
     char small[64];
     size_t s = append_witness_json(small, sizeof small, 0, &st, fake_cone_label);
     TEST_CHECK(s <= sizeof small - 1 && strlen(small) == s, "an undersized buffer is clamped and NUL-terminated");
+}
+
+static void test_exec_tail_order_and_full_document(void)
+{
+    TEST_SECTION("append_exec_witness_zones_json -- witness, trim_drop, comma, zones, in that order, real appenders, worst case in the real buffer");
+    static profile_exec_status_t st;
+    fill_worst_case_status(&st);
+    st.state = PROFILE_EXEC_RUNNING;
+    st.witness_seg = 11;
+    st.witness_placed_mask = 0x07;
+    st.witness_observed_mask = 0x07;
+    st.witness_anchored_mask = 0x07;
+    st.witness_scheduled_dwell_min = -1234;
+    st.witness_added_min = -1234;
+    st.witness_headroom_min = -1234;
+    st.witness_net_min = -12345;
+    st.witness_seq = 65535;
+    st.witness_cone_gen = 4294967295u;
+    st.witness_pinned_zone = 2;
+    st.witness_cones_frozen = true;
+    for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
+    for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
+        st.zones[z].active = true;
+        st.zones[z].duty_mean_valid = true;
+        st.zones[z].duty_mean_300s = 0.999f;
+        st.zones[z].own_setpoint_c = -1234.56f;
+        st.zones[z].trim_applied_c = -25.0f;
+    }
+    static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
+    size_t o = (size_t)snprintf(json, sizeof json, "{");
+    const size_t base = o;
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 255, 255, 255);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json), "complete JSON");
+    const char *w = strstr(json, "\"witness\":{");
+    const char *t = strstr(json, "\"trim_drop\":{\"mask\":255,\"why\":255,\"zone\":255},");
+    const char *z = strstr(json, "\"zones\":[");
+    TEST_CHECK(w && t && z && w < t && t < z, "order: witness, trim_drop (with its comma), zones");
+    TEST_CHECK(strstr(json, "\"cone_gen\":4294967295") != NULL, "the 32-bit cone generation is not truncated");
+    const size_t tail = o - base;
+    printf("  exec tail worst case (witness + trim_drop + zones): %zu bytes; buffer %d\n", tail, (int)DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE);
+    TEST_CHECK(tail + 1920 + 200 <= sizeof json, "the tail leaves the old 1920 B fixed part plus 200 B of margin in the buffer");
+    /* IDLE: no witness object, the trim_drop and zones still follow */
+    st.state = PROFILE_EXEC_IDLE;
+    o = (size_t)snprintf(json, sizeof json, "{");
+    o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 0, 0, 0);
+    json[o++] = '}';
+    json[o] = '\0';
+    TEST_CHECK(json_looks_complete(json) && strstr(json, "\"witness\"") == NULL && strstr(json, "\"trim_drop\":{\"mask\":0") == json + 1,
+               "IDLE: no witness, trim_drop first");
 }
 
 static void test_trim_drop_json(void)
@@ -1710,6 +1761,7 @@ static void run_test_dashboard_json(void)
     test_witness_json_limited_by_add_max();
     test_witness_json_worst_case_fits_budget();
     test_trim_drop_json();
+    test_exec_tail_order_and_full_document();
     test_json_escape_doubles_every_quote_and_backslash();
     test_json_escape_control_bytes();
     test_control_status_json_is_complete_and_well_formed_at_3_zones();
