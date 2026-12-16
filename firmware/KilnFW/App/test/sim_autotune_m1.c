@@ -515,8 +515,8 @@ static void m1_trace_checks(const m1_out_t *o, const char *what)
     for (size_t i = 0; i < got; i++) {
         const unsigned ph = AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i].seg);
         if (row[i].seg & AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW) {
+            if (hold_now == 0u) hold_now_at = (unsigned)i; /* the first marker ends the climb; E3v's budget hold in a settle adds a second */
             hold_now++;
-            hold_now_at = (unsigned)i;
         }
         if (i > 0) {
             const unsigned pp = AUTOTUNE_AZ_TRACE_SEG_PHASE(row[i - 1].seg);
@@ -532,8 +532,9 @@ static void m1_trace_checks(const m1_out_t *o, const char *what)
     }
     snprintf(m, sizeof(m), "%s: a change marker at every phase or segment change, phases never go back", what);
     TEST_CHECK(changes_ok && in_order, m);
-    snprintf(m, sizeof(m), "%s: one hold-now marker, at or before the settle entry (sample %u, settle %u), and the dwell entry follows", what, hold_now_at, settle_at);
-    TEST_CHECK(hold_now == 1u && settle_at != 0u && hold_now_at <= settle_at && dwell_at > settle_at && (max_phase == AZ_P_DWELL || max_phase == AZ_P_RELAY), m);
+    snprintf(m, sizeof(m), "%s: one hold-now marker (two with the E3v budget flag), at or before the settle entry (sample %u, settle %u), and the dwell entry follows", what, hold_now_at, settle_at);
+    const bool budget2 = (o->flags & AUTOTUNE_AZ_FLAG_T_TEST_BUDGET) != 0u && hold_now == 2u; /* E3v: the climb arrived, the settle never got into band, the hold was lowered once */
+    TEST_CHECK((hold_now == 1u || budget2) && settle_at != 0u && hold_now_at <= settle_at && dwell_at > settle_at && (max_phase == AZ_P_DWELL || max_phase == AZ_P_RELAY), m);
     TEST_CHECK(duty_seen != 0u, "the duty bytes carry the heater work");
     snprintf(m, sizeof(m), "%s: est_remaining_s was reported during the run (%.0f s first) and the dwell estimate stays within its expectation", what, (double)o->est_first);
     TEST_CHECK(o->est_first > 3600.0f && o->est_first > o->est_last_run && !o->est_dwell_bad, m);
