@@ -458,7 +458,12 @@ static void test_commit_staleness_and_status(void)
     wset_origin(&rd);
     witness_rec_setup(&rd, 2, 10, 1222.0f, true, 0x01, (double[WITNESS_REC_ZONES]){0});
     witness_rec_infer(&rd, 0, f2, GDU, 0.0, &od, &td);
-    TEST_CHECK(!witness_rec_commit(&rb, 0, &od, td, NULL, NULL), "token: same gen and zone seq, other run id: refused by the run id alone");
+    witness_record_t re;
+    witness_rec_reset(&re, false, 8); // run B's twin: same run id, same history, a fresh zone seq
+    wset_origin(&re);
+    witness_rec_setup(&re, 2, 10, 1222.0f, true, 0x01, (double[WITNESS_REC_ZONES]){0});
+    TEST_CHECK(!witness_rec_commit(&re, 0, &od, td, NULL, NULL), "token: same gen and zone seq, other run id: refused by the run id alone");
+    TEST_CHECK(witness_rec_commit(&rd, 0, &od, td, NULL, NULL), "token: control: the owning run's own token commits");
     witness_rec_reset(&rc, false, 0x91); // a boot with another seed
     wset_origin(&rc);
     witness_rec_setup(&rc, 2, 10, 1222.0f, true, 0x01, (double[WITNESS_REC_ZONES]){0});
