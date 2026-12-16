@@ -10538,20 +10538,6 @@ static void test_e3p_refusals_and_bounds(void)
         {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
     };
     for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok, rc[i].op) == rc[i].want, rc[i].what);
-    {   /* the relay stays on until the fit finds its five rising edges of the delivered duty (az_rl_fit_edges_ok), at most three cycles longer */
-        az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
-        for (int edges = 3; edges <= 6; edges++) {
-            memset(w->rl_store, 0, sizeof(w->rl_store));
-            w->rl_n = 120u;
-            for (unsigned i = 0; i < 120u; i++) w->rl_store[i][1] = (i % 20u) >= 10u && (i / 20u) < (unsigned)edges ? 0.65f : 0.45f;
-            char m[96];
-            snprintf(m, sizeof(m), "%d rising edges of the delivered duty: the relay fit %s", edges, edges >= 5 ? "can run" : "cannot run yet");
-            TEST_CHECK(az_rl_fit_edges_ok(w) == (edges >= 5), m);
-        }
-        w->rl_n = 10u;
-        TEST_CHECK(!az_rl_fit_edges_ok(w), "too few samples: no fit");
-        free(w);
-    }
     {   /* the abort SOURCE decides, not the text: the same text is a refusal as a fault abort and not as an operator Stop */
         char err[200] = {0};
         k_start();
@@ -10612,6 +10598,7 @@ static void e3p_truth(double K, double tau, double L, double *ku, double *tu)
 
 /* A relay limit cycle on a known plant (K C per duty, tau, transport delay L, all three zones alike) into c's relay store: the sampled mean reading
  * and the delivered common and zone duties of a square wave u0 +- d switched on the mean against T_test +- h, 10 s samples, the full 2 h store. */
+static unsigned s_synth_bn = AZ_DELIVERED_WIN_SAMPLES; /* the delivered boxcar of the synthetic relay in 10 s samples */
 static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u0, double d, double h)
 {
     static double ub[8000];
@@ -10619,14 +10606,15 @@ static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u
     double y = 0.0;
     bool hi = true;
     memset(c->rl_store, 0, sizeof(c->rl_store));
-    static double frac[AZ_RELAY_N]; /* the per-sample on-fraction (the power the plant saw); the stored duty is its 60 s trailing mean, the reading the sample mean */
+    static double frac[AZ_RELAY_N]; /* the per-sample on-fraction (the power the plant saw); the stored duty is its trailing mean over the boxcar, the reading the sample mean */
     for (unsigned n = 0; n < AZ_RELAY_N; n++) {
-        double sum = 0.0;
+        double sum = 0.0, hsum = 0.0;
         for (int s = 0; s < 10; s++) {
             const unsigned t = n * 10u + (unsigned)s;
             if (hi && y > h) hi = false;
             else if (!hi && y < -h) hi = true;
             ub[t] = u0 + (hi ? d : -d);
+            hsum += hi ? 1.0 : 0.0;
             const double ud = t >= (unsigned)L ? ub[t - (unsigned)L] : u0;
             y += (K * (ud - u0) - y) / tau;
             sum += y;
@@ -10636,18 +10624,21 @@ static void e3p_synth_relay(az_ws_t *c, double K, double tau, double L, double u
         for (int s = 0; s < 10; s++) fs += ub[n * 10u + (unsigned)s];
         frac[n] = fs / 10.0;
         double um = 0.0;
-        const unsigned m = n + 1u < AZ_DELIVERED_WIN_SAMPLES ? n + 1u : AZ_DELIVERED_WIN_SAMPLES;
+        const unsigned m = n + 1u < s_synth_bn ? n + 1u : s_synth_bn;
         for (unsigned j = 0; j < m; j++) um += frac[n - j];
         const float u = (float)(um / (double)m);
         c->rl_store[n][0] = tm;
         c->rl_store[n][1] = u;
+        c->rl_store[n][8] = (float)(hsum / 10.0);
         for (int k = 0; k < 3; k++) {
             c->rl_store[n][2 + k] = tm;
             c->rl_store[n][5 + k] = u;
         }
     }
     c->rl_n = AZ_RELAY_N;
+    c->rl_en = 0u; /* no engine-timed edges: the period cross-check is off unless a test sets rl_et */
     for (int k = 0; k < 3; k++) {
+        c->rl_bn[k] = (uint8_t)s_synth_bn;
         c->rl_w[k] = c->dw_w[k] = 1.0;
         c->dw_k[k] = K;
         c->dz_uinf[k] = ((double)c->t_test_c - (double)c->t_amb_c) / K;
@@ -10671,7 +10662,9 @@ static void test_e3p_result(void)
     memset(s_o_dl, 0, sizeof(s_o_dl));
     s_at.az_ws->rl_h = 1.0f;
     az_ws_t *snap = NULL;
+    unsigned max_cyc = 0u;
     for (int n = 0; n < 40000 && k_running(); n++) {
+        if (s_at.az_ws && s_at.az_ws->rl_cyc_ok > max_cyc) max_cyc = s_at.az_ws->rl_cyc_ok;
         if (s_at.az_ws && s_at.az_ws->rl_cyc_ok >= AZ_RELAY_CYCLES - 1u) {
             free(snap);
             snap = e3p_copy(s_at.az_ws);
@@ -10679,6 +10672,7 @@ static void test_e3p_result(void)
         o_tick();
     }
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && snap != NULL, "the engine ran through the relay phase to the end");
+    TEST_CHECK(max_cyc >= AZ_RELAY_CYCLES, "the relay runs on past the fourth settled cycle: the first cycle after the start or a change of d is a transient, the fit window is the four after it");
     for (int z = 0; z < 3 && snap; z++) {
         const az_result_t *r = &s_at.az_res[z];
         TEST_CHECK((r->kind == AUTOTUNE_AZ_RES_FULL || r->kind == AUTOTUNE_AZ_RES_QUICK) && r->zone == (uint8_t)z && isfinite(r->kp) && r->kp > 0.0f && isfinite(r->ti_s) && r->ti_s > 0.0f &&

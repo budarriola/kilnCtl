@@ -1149,7 +1149,8 @@ typedef enum { AZ_P_RAMP = 0, AZ_P_HOLD, AZ_P_CLIMB, AZ_P_SETTLE, AZ_P_DWELL, AZ
 #endif
 #define AZ_TAN_N 90u                       /* E3p: the first 15 min of readings per zone, kept for the cold-start tangent L (relay skipped) */
 #define AZ_RELAY_N 720u                    /* relay store: 720 x 10 s = 2 h */
-#define AZ_RELAY_COLS 8u                   /* mean reading, common delivered duty, 3 zone readings, 3 zone delivered duties */
+#define AZ_RELAY_COLS 9u                   /* mean reading, common delivered duty, 3 zone readings, 3 zone delivered duties, the commanded high fraction of the sample */
+#define AZ_RL_RAW_MAX 60u                  /* the raw on-fraction ring: the longest delivered boxcar, one heater window of up to 600 s in 10 s samples */
 #define AZ_RELAY_CYCLES 4u                 /* settled whole cycles (5 rising edges) before the relay is done */
 #define AZ_RELAY_H_FLOOR_C 0.1f            /* hysteresis floor when the measured noise is tiny */
 #define AZ_RELAY_MARGIN_C 50.0f            /* skip the relay when T_test is above the kiln max less this (0.25 of the span on small spans) */
@@ -1281,8 +1282,11 @@ typedef struct az_ws {
     TickType_t rl_stop_tick;
     uint32_t rl_s, rl_cap_sup;             /* relay seconds; load-cap safety-net suppressions (0 when the offsets work) */
     float    rl_d, rl_dmax, rl_h, rl_uhold, rl_hi_u[AAZ_MAX_ZONES], rl_lo_u[AAZ_MAX_ZONES], rl_w[AAZ_MAX_ZONES];
-    float    rl_acc_t[AAZ_MAX_ZONES], rl_acc_on[AAZ_MAX_ZONES], rl_raw[AAZ_MAX_ZONES][AZ_DELIVERED_WIN_SAMPLES];
-    uint8_t  rl_raw_pos, rl_raw_n, rl_acc_n;
+    float    rl_acc_t[AAZ_MAX_ZONES], rl_acc_on[AAZ_MAX_ZONES], rl_raw[AAZ_MAX_ZONES][AZ_RL_RAW_MAX];
+    uint8_t  rl_raw_pos, rl_raw_n, rl_acc_n, rl_hi_n;
+    uint8_t  rl_bn[AAZ_MAX_ZONES];         /* the delivered-duty boxcar of each zone in 10 s samples: max(6, ceil(heater window / 10 s)); 0 = 6 (not set) */
+    uint32_t rl_et[6];                     /* relay seconds of the last rising edges of the COMMANDED level since the last d change (the relay start counts) */
+    uint8_t  rl_en;
     uint16_t rl_n, rl_cyc_ok;              /* stored samples; settled cycles since the last d change */
     uint8_t  rl_edges;                     /* rising edges seen since the last d change (the relay start is the first) */
     float    rl_pmin, rl_pmax;             /* extremes of the mean reading in the cycle now running */
@@ -1297,7 +1301,7 @@ typedef struct az_ws {
     float    tan_t[AAZ_MAX_ZONES][AZ_TAN_N];
     ThermoChannelSnapshot rl_snap;
     thermal_guard_input_t rl_gin;
-    float    rl_store[AZ_RELAY_N][AZ_RELAY_COLS]; /* 23 kB, PSRAM with the rest of the workspace */
+    float    rl_store[AZ_RELAY_N][AZ_RELAY_COLS]; /* 26 kB, PSRAM with the rest of the workspace */
     profile_t prof;
     profile_exec_at_cfg_t cfg;
     profile_exec_at_snapshot_t snap;

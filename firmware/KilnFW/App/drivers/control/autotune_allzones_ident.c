@@ -648,28 +648,28 @@ static double lag_of(double ure, double uim, double yre, double yim)
     return l;
 }
 
-bool aaz_relay_fit(const double *t_mean, const double *uc, const double *const *tz, const double *const *uz, int nz, int n,
-                   double dt_s, aaz_relay_fit_t *out)
+bool aaz_relay_fit_ex(const double *t_mean, const double *uc, const double *edge, const double *const *tz, const double *const *uz, int nz, int n,
+                      double dt_s, aaz_relay_fit_t *out)
 {
-    if (!t_mean || !uc || !tz || !uz || !out || nz < 1 || nz > AAZ_MAX_ZONES || n < 16 || !(dt_s > 0.0)) return false;
+    if (!t_mean || !uc || !edge || !tz || !uz || !out || nz < 1 || nz > AAZ_MAX_ZONES || n < 16 || !(dt_s > 0.0)) return false;
     memset(out, 0, sizeof(*out));
-    double lo = uc[0], hi = uc[0];
+    double lo = edge[0], hi = edge[0];
     for (int k = 1; k < n; k++) {
-        if (uc[k] < lo) lo = uc[k];
-        if (uc[k] > hi) hi = uc[k];
+        if (edge[k] < lo) lo = edge[k];
+        if (edge[k] > hi) hi = edge[k];
     }
     if (!(hi > lo)) return false;
     double mid = 0.5 * (lo + hi);
     int e[5], ne = 0;
     for (int k = n - 1; k >= 1 && ne < 5; k--)
-        if (uc[k] >= mid && uc[k - 1] < mid) e[4 - ne++] = k; /* e[0] oldest */
+        if (edge[k] >= mid && edge[k - 1] < mid) e[4 - ne++] = k; /* e[0] oldest */
     if (ne < 5) return false;
     int i0 = e[0], cnt = e[4] - e[0];
     double tu = cnt * dt_s / 4.0, w = 2.0 * AAZ_PI / tu;
     int hi_n = 0;
     double tm = 0.0;
     for (int k = i0; k < i0 + cnt; k++) {
-        if (uc[k] >= mid) hi_n++;
+        if (edge[k] >= mid) hi_n++;
         tm += t_mean[k];
     }
     out->cycles = 4, out->tu_s = tu, out->w_rad_s = w, out->mean_t_c = tm / cnt;
@@ -695,6 +695,12 @@ bool aaz_relay_fit(const double *t_mean, const double *uc, const double *const *
     }
     out->ok = true;
     return true;
+}
+
+bool aaz_relay_fit(const double *t_mean, const double *uc, const double *const *tz, const double *const *uz, int nz, int n,
+                   double dt_s, aaz_relay_fit_t *out)
+{
+    return aaz_relay_fit_ex(t_mean, uc, uc, tz, uz, nz, n, dt_s, out);
 }
 
 bool aaz_fopdt_from_ku_tu(double k, double ku, double tu_s, aaz_fopdt_t *out)

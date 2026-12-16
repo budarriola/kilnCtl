@@ -177,6 +177,10 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     zr->heater_cfg.min_on_ms = (min_on_ms > 0.0f) ? (uint32_t)min_on_ms : HEATER_MIN_ON_MS;
     zr->heater_cfg.min_off_ms = (min_off_ms > 0.0f) ? (uint32_t)min_off_ms : HEATER_MIN_OFF_MS;
     heater_output_reset(&zr->heater_state);
+    {   /* the delivered duty of this zone is its on-fraction over the last heater window (a boxcar of whole 10 s samples, at least 60 s) */
+        const uint32_t n = (zr->heater_cfg.window_ms + 9999u) / 10000u;
+        w->rl_bn[k] = (uint8_t)(n < AZ_DELIVERED_WIN_SAMPLES ? AZ_DELIVERED_WIN_SAMPLES : (n > AZ_RL_RAW_MAX ? AZ_RL_RAW_MAX : n));
+    }
     {
         /* k' of the dwell, else of the checkpoint, else the bootstrap's; 0 = unknown (the observed per-window swing is used then) */
         double kp = (isfinite(w->dw_kp[k]) && w->dw_kp[k] > 0.0) ? w->dw_kp[k] : 0.0;
@@ -220,6 +224,14 @@ static AZ_NOINLINE void az_rl_zone_setup(az_ws_t *w, uint8_t k, double cum_befor
     thermal_guard_reset(&zr->guard_state);
 }
 
+/* The relay second of a rising edge of the commanded level (the start counts as the first), newest last. */
+static AZ_NOINLINE void az_rl_et_push(az_ws_t *w)
+{
+    for (uint8_t i = 0u; i < 5u; i++) w->rl_et[i] = w->rl_et[i + 1u];
+    w->rl_et[5] = w->rl_s;
+    if (w->rl_en < 6u) w->rl_en++;
+}
+
 static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
 {
     /* Offsets from the high-level duties at d_max, the most any later d can reach: the on-intervals laid end to end stay disjoint past the cap. */
@@ -237,6 +249,9 @@ static AZ_NOINLINE void az_rl_init_drive(az_ws_t *w)
     w->rl_s = 0u;
     w->rl_n = 0u;
     w->rl_acc_n = 0u;
+    w->rl_hi_n = 0u;
+    w->rl_en = 0u;
+    az_rl_et_push(w);
     w->rl_raw_n = w->rl_raw_pos = 0u;
     w->rl_cyc_ok = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
@@ -564,16 +579,19 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
         w->s_t[k] = w->rl_acc_t[k] * inv;
         w->rl_raw[k][w->rl_raw_pos] = w->rl_acc_on[k] * inv;
         float m = 0.0f;
-        const uint8_t n = (uint8_t)(w->rl_raw_n + 1u > AZ_DELIVERED_WIN_SAMPLES ? AZ_DELIVERED_WIN_SAMPLES : w->rl_raw_n + 1u);
-        for (uint8_t j = 0; j < n; j++) m += w->rl_raw[k][j];
+        const uint8_t bn = w->rl_bn[k] != 0u ? w->rl_bn[k] : (uint8_t)AZ_DELIVERED_WIN_SAMPLES;
+        const uint8_t n = (uint8_t)(w->rl_raw_n + 1u > bn ? bn : w->rl_raw_n + 1u);
+        for (uint8_t j = 0; j < n; j++) m += w->rl_raw[k][(w->rl_raw_pos + AZ_RL_RAW_MAX - j) % AZ_RL_RAW_MAX];
         w->s_d[k] = m / (float)n;
         w->s_c[k] = w->rl_hi ? w->rl_hi_u[k] : w->rl_lo_u[k];
         mean_t += w->s_t[k];
         uc += w->s_d[k] / w->rl_w[k];
         w->rl_acc_t[k] = w->rl_acc_on[k] = 0.0f;
     }
-    w->rl_raw_pos = (uint8_t)((w->rl_raw_pos + 1u) % AZ_DELIVERED_WIN_SAMPLES);
-    if (w->rl_raw_n < AZ_DELIVERED_WIN_SAMPLES) w->rl_raw_n++;
+    w->rl_raw_pos = (uint8_t)((w->rl_raw_pos + 1u) % AZ_RL_RAW_MAX);
+    if (w->rl_raw_n < AZ_RL_RAW_MAX) w->rl_raw_n++;
+    const float hi_frac = (float)w->rl_hi_n * inv;
+    w->rl_hi_n = 0u;
     w->rl_acc_n = 0u;
     if (w->rl_n < AZ_RELAY_N) {
         float *row = w->rl_store[w->rl_n];
@@ -583,28 +601,10 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
             row[2 + k] = k < w->nz ? w->s_t[k] : NAN;
             row[5 + k] = k < w->nz ? w->s_d[k] : NAN;
         }
+        row[8] = hi_frac;
         w->rl_n++;
     }
     az_trace_sample(w, 7u); /* phase RELAY (the trace's phase-change marker), segment 7 = none */
-}
-
-/* E3p: the relay fit needs five rising edges of the common delivered duty (four whole cycles) in the stored samples (aaz_relay_fit). The trailing-mean duty
- * crosses its mid level up to a window after the commanded edge and the relay start is no edge in the store, so the fourth settled cycle may not be enough:
- * count them the way the fit does. */
-static AZ_NOINLINE bool az_rl_fit_edges_ok(const az_ws_t *w)
-{
-    if (w->rl_n < 16u) return false;
-    float lo = w->rl_store[0][1], hi = lo;
-    for (uint16_t i = 1u; i < w->rl_n; i++) {
-        if (w->rl_store[i][1] < lo) lo = w->rl_store[i][1];
-        if (w->rl_store[i][1] > hi) hi = w->rl_store[i][1];
-    }
-    if (!(hi > lo)) return false;
-    const float mid = 0.5f * (lo + hi);
-    uint8_t edges = 0u;
-    for (uint16_t i = 1u; i < w->rl_n; i++)
-        if (w->rl_store[i][1] >= mid && w->rl_store[i - 1u][1] < mid) edges++;
-    return edges >= 5u;
 }
 
 /* A rising edge ends a cycle: the amplitude of the mean reading over it decides whether d grows (aaz_relay_next_d); four settled cycles end the relay. */
@@ -618,11 +618,16 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
         (void)az_rl_levels(w, nd);
         w->rl_cyc_ok = 0u;
         w->rl_edges = 1u;
+        w->rl_en = 0u;
+        az_rl_et_push(w);
         return false;
     }
     w->rl_cyc_ok++;
     w->rl_edges++;
-    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES && (az_rl_fit_edges_ok(w) || w->rl_cyc_ok >= AZ_RELAY_CYCLES + 3u)) { /* three more cycles at most: then the result builder reports an unfittable relay */
+    az_rl_et_push(w);
+    /* The cycle that starts at the relay start or at the last change of d still carries the transient of the old amplitude: the fit takes the last four
+     * whole cycles by the commanded edges, so wait for a fifth cycle and the fit window then lies entirely after the first one. */
+    if (w->rl_cyc_ok >= AZ_RELAY_CYCLES + 1u) {
         w->flags |= AUTOTUNE_AZ_FLAG_RELAY_DONE;
         if (w->rl_cap_sup > 0u) ESP_LOGW(AT_TAG, "all-zones relay: the load-cap safety net suppressed %u zone-ticks", (unsigned)w->rl_cap_sup);
         snprintf(w->msg, sizeof(w->msg), "relay measured: four settled cycles (cap suppressed %u)", (unsigned)w->rl_cap_sup);
@@ -672,6 +677,7 @@ static AZ_NOINLINE void az_rl_drive(az_ws_t *w)
     const bool changed = az_rl_branch(w, mean_c);
     if (!az_rl_guards(w, w->rl_hi)) return;
     az_rl_write(w, off_epoch);
+    if (w->rl_hi) w->rl_hi_n++;
     for (uint8_t k = 0; k < w->nz; k++) w->rl_acc_t[k] += w->last_good_c[k];
     w->rl_acc_n++;
     w->rl_s++;
@@ -782,19 +788,28 @@ static AZ_NOINLINE double az_res_window_s(const az_ws_t *w, uint8_t k)
     return (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
 }
 
+/* The delivered-duty boxcar of slot k in samples (0 = not set: the 60 s default). */
+static inline double az_res_bn(const az_ws_t *w, uint8_t k)
+{
+    return (double)(w->rl_bn[k] != 0u ? w->rl_bn[k] : (uint8_t)AZ_DELIVERED_WIN_SAMPLES);
+}
+
 /* The relay fit on the stored relay samples, then the common-mode matched FOPDT (incremental K, else the secant) and its ultimate point.
- * False (flagged by the caller) when the data or the fit is unusable. */
+ * The whole cycles are found on the COMMANDED level (column 8), not on the delivered duty: that one is smoothed over a heater window and carries its ripple
+ * (a window longer than the boxcar once locked the fit onto it). False (flagged by the caller) when the data or the fit is unusable, or when the fitted period
+ * is not the relay's: under two heater windows, or more than 25 % from the mean commanded cycle the engine timed. */
 static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
 {
     const int n = (int)w->rl_n;
     if (n < 16) return false;
-    double *buf = (double *)heap_caps_malloc((size_t)8 * (size_t)n * sizeof(double), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    double *buf = (double *)heap_caps_malloc((size_t)9 * (size_t)n * sizeof(double), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) return false;
-    double *col[8];
-    for (int c = 0; c < 8; c++) col[c] = buf + (size_t)c * (size_t)n;
+    double *col[9];
+    for (int c = 0; c < 9; c++) col[c] = buf + (size_t)c * (size_t)n;
     for (int i = 0; i < n; i++) {
         col[0][i] = (double)w->rl_store[i][0];
         col[1][i] = (double)w->rl_store[i][1];
+        col[8][i] = (double)w->rl_store[i][8];
         for (int k = 0; k < 3; k++) {
             col[2 + k][i] = isfinite(w->rl_store[i][2 + k]) ? (double)w->rl_store[i][2 + k] : 0.0;
             col[5 + k][i] = isfinite(w->rl_store[i][5 + k]) ? (double)w->rl_store[i][5 + k] : 0.0;
@@ -802,26 +817,33 @@ static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
     }
     const double *tz[3] = {col[2], col[3], col[4]};
     const double *uz[3] = {col[5], col[6], col[7]};
-    const bool fit = aaz_relay_fit(col[0], col[1], tz, uz, (int)w->nz, n, (double)AAZ_GB_SAMPLE_S, &w->rs_rf);
+    const bool fit = aaz_relay_fit_ex(col[0], col[1], col[8], tz, uz, (int)w->nz, n, (double)AAZ_GB_SAMPLE_S, &w->rs_rf);
     free(buf);
     if (!fit || !w->rs_rf.ok) return false;
-    /* The stored delivered duty is the 60 s TRAILING mean of the on-fraction (smooth enough to find the cycle edges; a raw 10 s on-fraction toggles inside
-     * every heater window): a boxcar of AZ_DELIVERED_WIN_SAMPLES samples, centred (n / 2) samples before the sample end, while the fit assumes its u samples
-     * half a sample before the reading's. The lag the fit measures is short by (n / 2 - 1) samples and the input amplitude is read low by the boxcar gain
-     * sinc(w W / 2); correct both before the matched FOPDT is built (the readings are interval means, centred half a sample before their end, as the fit's
-     * 0.5-sample offset between the two series assumes once the boxcar is accounted for). */
+    double nmax = 0.0, nmean = 0.0;
+    for (uint8_t k = 0; k < w->nz; k++) {
+        const double bn = az_res_bn(w, k);
+        if (bn > nmax) nmax = bn;
+        nmean += bn / (double)w->nz;
+    }
+    const double dt = (double)AAZ_GB_SAMPLE_S;
+    if (w->rs_rf.tu_s < 2.0 * nmax * dt) return false; /* under two heater windows: the fit found the window, not the loop */
+    if (w->rl_en >= 5u) {
+        const double mp = (double)(w->rl_et[5] - w->rl_et[1]) * 0.25;
+        if (!(mp > 0.0) || fabs(w->rs_rf.tu_s - mp) > 0.25 * mp) return false;
+    }
+    /* The stored delivered duty is the trailing mean of the on-fraction over one heater window (smooth enough to carry the fundamental; a raw 10 s on-fraction
+     * toggles inside every heater window): a boxcar of N samples, centred N / 2 samples before the sample end, while the fit assumes its u samples half a
+     * sample before the reading's. The lag the fit measures is short by (N / 2 - 1) samples and the input amplitude is read low by the boxcar gain
+     * sinc(w W / 2); correct both before the matched FOPDT is built (the zone's own phase with its own window, the common one with the mean window). */
     {
-        const double dt = (double)AAZ_GB_SAMPLE_S, wr = w->rs_rf.w_rad_s;
-        const double shift = wr * ((double)AZ_DELIVERED_WIN_SAMPLES * 0.5 - 1.0) * dt;
-        const double x = 0.5 * wr * (double)AZ_DELIVERED_WIN_SAMPLES * dt;
+        const double wr = w->rs_rf.w_rad_s;
+        const double x = 0.5 * wr * nmean * dt;
         const double h = x > 1e-9 ? sin(x) / x : 1.0;
         if (!(h > 0.2)) return false; /* the boxcar has all but removed the fundamental: no fit */
-        w->rs_rf.phase_c_rad += shift;
+        w->rs_rf.phase_c_rad += wr * (nmean * 0.5 - 1.0) * dt;
         w->rs_rf.gain_c *= h;
-        for (uint8_t k = 0; k < w->nz; k++) {
-            w->rs_rf.phase_i_rad[k] += shift;
-            /* (the per-zone gain needs no boxcar correction: it only feeds L through atan(w tau) with w tau > 10, which moves it by a fraction of a second) */
-        }
+        for (uint8_t k = 0; k < w->nz; k++) w->rs_rf.phase_i_rad[k] += wr * (az_res_bn(w, k) * 0.5 - 1.0) * dt;
     }
     double kc = 0.0, ks = 0.0;
     bool all_two = true;

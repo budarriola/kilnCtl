@@ -288,6 +288,10 @@ typedef struct {
  * delivered zone duties. Whole cycles are found from rising edges of uc. Needs 5 rising edges (4 whole cycles). */
 bool aaz_relay_fit(const double *t_mean, const double *uc, const double *const *tz, const double *const *uz, int nz, int n,
                    double dt_s, aaz_relay_fit_t *out);
+/* The same with the whole cycles found on `edge` (the COMMANDED level of the relay) instead of on uc: a delivered duty smoothed over a heater window
+ * carries the window's ripple, the commanded square wave does not. uc stays the input the gains are measured against. */
+bool aaz_relay_fit_ex(const double *t_mean, const double *uc, const double *edge, const double *const *tz, const double *const *uz, int nz, int n,
+                      double dt_s, aaz_relay_fit_t *out);
 
 /* ---- Ku/Tu + K -> FOPDT, and the per-zone phase -> L_i ---- */
 typedef struct {
