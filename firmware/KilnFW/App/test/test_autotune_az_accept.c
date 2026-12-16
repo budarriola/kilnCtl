@@ -233,6 +233,13 @@ int main(void)
     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].loss_source == ZONE_LOSS_SOURCE_NONE && s_flash[0].model_k == 100.0f,
                "LOW8: without the dwell's two-point refit the loss model is not stored (and the old one is cleared)");
 
+    TEST_SECTION("E5 LOW9: the stored dead time is the L the gains used");
+    seed(); p = plan(0x03u); p.res[0].l_use_s = 200.0f; p.res[1].l_use_s = NAN;
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OK && s_flash[0].model_l == 200.0f && s_flash[1].model_l == 90.0f,
+               "l_use_s is stored when set (no-relay result), the measured L otherwise (FULL)");
+    seed(); p = plan(0x01u); p.res[0].l_use_s = 90000.0f;
+    TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_OUT_OF_BOUNDS && strcmp(info.what, "L") == 0 && info.value == 90000.0f, "the bound check is on the stored L");
+
     TEST_SECTION("E5 case 19 variant: a qualifying untuned zone keeps no stale cell and loses no neighbour share");
     seed();
     p = plan(0x01u); /* zone 0 tuned; zones 1 and 2 untuned and qualifying */

@@ -42,8 +42,7 @@ static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held)
 
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
 {
-    autotune_az_accept_result_t local;
-    if (out == NULL) out = &local;
+    if (out == NULL) return false; /* the only caller always passes one; no local copy on the httpd frame */
     memset(out, 0, sizeof(*out));
     out->status = AZ_ACC_NOT_READY;
     az_accept_plan_t *plan = (az_accept_plan_t *)persist_scratch_alloc(sizeof(*plan));

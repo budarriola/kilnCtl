@@ -30,13 +30,21 @@ bool zones_config_persisted_equals_ram(void);
 
 /* Pass-1 bound check of one tuned zone against every bound the store's setters enforce (a value the store would refuse must refuse the set up front,
  * with a message naming the zone and the value, not as an anonymous store rejection after zone 1 was written). */
+/* The dead time stored with the model: the L the gains were built with (l_use_s, set for no-relay results), else the measured L. It must follow
+ * whatever L the gain rule uses (E3u changes the no-relay L), so the stored model and the gains stay one pair. */
+static float az_accept_stored_l(const az_result_t *r)
+{
+    return (isfinite(r->l_use_s) && r->l_use_s > 0.0f) ? r->l_use_s : r->l_s;
+}
+
 static bool az_accept_bounds(const az_result_t *r, const char **what, float *val)
 {
     const float ki = r->kp / r->ti_s;
     const float kmax = ZONE_MODEL_K_MAX < ZONE_AUTOTUNE_K_DC_MAX ? ZONE_MODEL_K_MAX : ZONE_AUTOTUNE_K_DC_MAX;
     if (r->k > kmax) { *what = "K"; *val = r->k; return false; }
     if (r->tau_s > ZONE_MODEL_TIME_MAX_S) { *what = "tau"; *val = r->tau_s; return false; }
-    if (r->l_s > ZONE_MODEL_TIME_MAX_S) { *what = "L"; *val = r->l_s; return false; }
+    const float l = az_accept_stored_l(r);
+    if (l > ZONE_MODEL_TIME_MAX_S) { *what = "L"; *val = l; return false; }
     if (r->kp > ZONE_PID_GAIN_MAX) { *what = "Kp"; *val = r->kp; return false; }
     if (!isfinite(ki) || ki > ZONE_PID_GAIN_MAX) { *what = "Ki"; *val = ki; return false; }
     return true;
@@ -46,7 +54,7 @@ static bool az_accept_write_zone(uint8_t z, const az_accept_plan_t *p, zones_set
 {
     const az_result_t *r = &p->res[z];
     const float ki = r->kp / r->ti_s; /* kp is duty per C, Ti seconds: ki = kp / Ti */
-    zones_set_result_t m = zones_config_set_model_no_save_checked(z, r->k, r->tau_s, r->l_s);
+    zones_set_result_t m = zones_config_set_model_no_save_checked(z, r->k, r->tau_s, az_accept_stored_l(r));
     if (m != ZONES_SET_OK) {
         *busy = m;
         return false;
