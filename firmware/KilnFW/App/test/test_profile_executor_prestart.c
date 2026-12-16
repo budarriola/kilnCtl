@@ -1266,9 +1266,11 @@ void autotune_engine_abort_operator(const char *reason)
     g_autotune_abort_op_calls++;
     snprintf(g_last_autotune_abort_reason, sizeof(g_last_autotune_abort_reason), "%s", reason ? reason : "");
 }
+static bool g_autotune_abort_saw_lock = false; /* the executor's board lock as it stood when the fault abort was requested (raw read: the caller holds s_exec.lock) */
 void autotune_engine_abort(const char *reason)
 {
     g_autotune_abort_calls++;
+    g_autotune_abort_saw_lock = s_exec.at_board_lock;
     if (reason) {
         strncpy(g_last_autotune_abort_reason, reason, sizeof(g_last_autotune_abort_reason) - 1);
         g_last_autotune_abort_reason[sizeof(g_last_autotune_abort_reason) - 1] = '\0';
@@ -17334,7 +17336,12 @@ static void test_e3o_halt_and_heartbeat(void)
     TEST_CHECK(profile_executor_at_board_lock() && g_relay_release_calls == 0, "119 s after the last heartbeat: the engine is trusted");
     g_test_stub_tick = t0 + 100000u + 121000u;
     g_relay_write_calls = 0;
+    g_autotune_abort_calls = 0;
+    g_autotune_abort_op_calls = 0;
+    g_autotune_abort_saw_lock = false;
     monitor_only_one_tick(1, 25.0f);
+    TEST_CHECK(g_autotune_abort_calls == 1 && g_autotune_abort_op_calls == 0 && g_autotune_abort_saw_lock,
+               "the heartbeat watchdog asks the engine for a FAULT abort (not an operator Stop), and does so BEFORE the board lock clears");
     TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
                "120 s of silence: the autotune-owned relays are forced off and released, the board lock is cleared");
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;

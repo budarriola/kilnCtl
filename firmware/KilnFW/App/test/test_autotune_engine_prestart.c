@@ -10435,6 +10435,36 @@ static void test_e3o_review_cases(void)
     }
     o_cleanup();
 
+    /* HIGH-1: the per-zone delivered boxcar follows the heater window (whole 10 s samples, at least 6, at most the raw ring) */
+    {
+        static const struct { float ms; uint8_t n; } k_b[] = {{20000.0f, 6}, {120000.0f, 12}, {125000.0f, 13}, {700000.0f, 60}};
+        for (unsigned i = 0; i < sizeof(k_b) / sizeof(k_b[0]); i++) {
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            s_stub_heater_window_ms = k_b[i].ms;
+            o_tick();
+            o_tick();
+            TEST_CHECK(s_at.az_ws && s_at.az_ws->rl_bn[0] == k_b[i].n && s_at.az_ws->rl_bn[2] == k_b[i].n, "the delivered boxcar is the heater window in whole 10 s samples (6 to 60)");
+            o_cleanup();
+        }
+        s_stub_heater_window_ms = 0.0f;
+    }
+
+    /* LOW-3: an operator Stop whose executor stop is refused (a fault source asserted) and then trips FAULTED is a fault: REFUSED, not the Quick result */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_RUNNING;
+    s_stub_at_stop_ok = false;
+    autotune_engine_abort_operator("stopped by the operator");
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_ws != NULL && s_at.az_ws->late_fault, "the stop is refused on a RUNNING executor: retried, the late fault is recorded");
+    s_stub_at_snap.state = (uint8_t)PROFILE_EXEC_FAULTED;
+    o_tick();
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u &&
+                   (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u,
+               "an operator Stop that meets a fault source while the stop is refused: REFUSED, not Quick");
+    s_stub_at_stop_ok = true;
+    o_cleanup();
+
     /* MED-1: the board lock cleared with NO operator request is a fault, not a Stop: the heartbeat watchdog (which requests a fault abort first), a fault halt */
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
@@ -10785,6 +10815,22 @@ static void test_e3p_result(void)
                            (double)c->rs[0].kp * 2.2 <= (double)c->rs[0].w / c->rs_rf.gain_c * (1.0 + 1e-6),
                        "relay far below the ultimate frequency: FULL, lower kp than Tyreus-Luyben on the matched point, flagged CONSERVATIVE");
         }
+        {   /* LOW_CONFIDENCE: set exactly when the three candidate kps differ by more than 2x (equal weights here) */
+            static const double k_h[] = {1.0, 5.0, 10.0, 20.0, 40.0};
+            bool all_ok = true, saw_hi = false, saw_lo = false;
+            for (unsigned i = 0; i < sizeof(k_h) / sizeof(k_h[0]); i++) {
+                e3p_synth_relay(c, K, tau, L, 0.54, 0.1, k_h[i]);
+                az_result_build(c, true);
+                if (c->rs[0].kind != AUTOTUNE_AZ_RES_FULL || !c->rs_fc.ok) continue;
+                const double w0 = (double)c->rs[0].w;
+                const double a = w0 * (double)c->rs[0].ku / 2.2, b = w0 * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * fmax(c->rs_fc.l_s, 30.0)), d = w0 / c->rs_rf.gain_c / 2.2;
+                const double mx = fmax(a, fmax(b, d)), mn = fmin(a, fmin(b, d));
+                const bool want = mx > 2.0 * mn;
+                all_ok = all_ok && (((c->rs[0].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u) == want);
+                if (want) saw_hi = true; else saw_lo = true;
+            }
+            TEST_CHECK(all_ok && saw_hi && saw_lo, "LOW_CONFIDENCE exactly when the candidate kps differ by more than 2x (both outcomes exercised)");
+        }
         {   /* HIGH-1: the cycles are found on the COMMANDED level. A window-long boxcar leaves ripple on the delivered duty; a ripple that crosses its mid level
              * must not move the fit (the cycles of the delivered duty would be found at the ripple's period) */
             e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
@@ -10799,7 +10845,7 @@ static void test_e3p_result(void)
             az_result_build(c, true);
             const double tu_fit = c->rs_rf.tu_s;
             TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && tu_fit > 0.0, "the gate's reference: a clean fit");
-            for (int k = 0; k < 3; k++) c->rl_bn[k] = 60u; /* 600 s windows: two of them are 1200 s, over this plant's period */
+            for (int k = 0; k < 3; k++) c->rl_bn[k] = (uint8_t)(0.6 * tu_fit / 10.0 + 0.5); /* windows of 0.6 Tu: the boxcar leaves a usable fundamental, but two windows are 1.2 Tu */
             az_result_build(c, true);
             TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && !isfinite(c->rs[0].ku) && isfinite(c->rs[0].kp),
                        "a period under two heater windows: NO_RELAY_FIT, the dwell result as QUICK");
