@@ -39,7 +39,7 @@ assert(/id="azTraceLink"[^>]*>\s*<a href="\/api\/autotune\/trace\.csv"/.test(Z) 
 // E7 sweep fix: INFO_HTML is built while app.js (defer) has not run yet, so it must not call kgU()/kcUnit at load.
 const im = Z.match(/var INFO_HTML = \{[\s\S]*?\r?\n\};/);
 assert(!!im && !/kgU\(\)|kcUnit/.test(im[0]), 'INFO_HTML initializer does not touch kcUnit (page used to throw before app.js loaded)');
-assert(!!im && new Function(im[0] + '; return typeof INFO_HTML.coupling;')() === 'string', 'INFO_HTML initializer runs with no kcUnit defined');
+assert(!!im && new Function('var FUZZY_RULE_TABLE_HTML="";' + im[0] + '; return typeof INFO_HTML.coupling;')() === 'string', 'INFO_HTML initializer runs with no kcUnit defined');
 assert(/INFO_HTML\[key\]\.split\('@@KGU@@'\)\.join\(kgU\(\)\)/.test(Z), 'infoDetailsHtml substitutes the unit label lazily');
 // wizard
 const wm = W.match(/function wizardAzRecommend[\s\S]*?\r?\n\}\r?\n/);
