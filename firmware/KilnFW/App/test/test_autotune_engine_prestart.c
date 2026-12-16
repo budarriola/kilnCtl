@@ -11010,6 +11010,14 @@ static void test_e3p_result(void)
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u && (c->rs[2].flags & AUTOTUNE_AZ_RF_LOW_CONF) != 0u,
                    "E3s: a FULL result measured by the relay on an unsoaked dwell carries LOW_CONF");
         c->flags &= ~AUTOTUNE_AZ_FLAG_NOT_SOAKED;
+        {   /* E3s: the time a relay needs follows the predicted period (a slower plant needs longer), between AZ_RELAY_MIN_S and the 2 h store */
+            const uint32_t n0 = az_relay_need_s(c);
+            double dk[3];
+            for (int z = 0; z < 3; z++) { dk[z] = c->dw_k[z]; c->dw_k[z] *= 40.0; }
+            const uint32_t n1 = az_relay_need_s(c);
+            for (int z = 0; z < 3; z++) c->dw_k[z] = dk[z];
+            TEST_CHECK(n0 >= AZ_RELAY_MIN_S && n1 <= AZ_RELAY_MAX_S && n1 > n0, "E3s: the relay time need follows the predicted Tu (slower plant, longer), within [AZ_RELAY_MIN_S, the 2 h store]");
+        }
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
         c->t_amb_c = -1.0e6f; /* a span so wide that every kp over-fires */
         az_result_build(c, true);
