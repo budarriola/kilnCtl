@@ -41,6 +41,7 @@ $allow = [ordered]@{
   "update/update_settings_http.c"   = @("settings_post_handler")
   "control/autotune_engine.c"       = @("prestart_global_impl")
   "control/autotune_engine_guard.c" = @("autotune_engine_accept")
+  "control/autotune_engine_allzones_accept.c" = @("az_acc_gate")
   "control/profile_executor_run.c"  = @("profile_executor_run")
   "http/ct_guided_cal_common.c"     = @("ctg_start_preflight")
 }
@@ -133,6 +134,6 @@ Get-ChildItem $drivers -Recurse -Filter *.c | % {
   if ($rel -eq "safety/system_mode_gate.c" -or $allow.Contains($rel)) { return }
   if ((Strip (Get-Content $_.FullName -Raw)) -match 'system_mode_gate_check\s*\(') { $fail += "${rel}: calls system_mode_gate_check() but is not on the allowlist" }
 }
-if ($checked -ne 27) { $fail += "checked $checked allowlist entries, expected exactly 27: update the count deliberately when the allowlist changes" }
+if ($checked -ne 28) { $fail += "checked $checked allowlist entries, expected exactly 28: update the count deliberately when the allowlist changes" }
 if ($fail) { $fail | % { Write-Host "FAIL: $_" }; exit 1 }
 Write-Host "PASS: $checked gated handlers/helpers call system_mode_gate_check()"
