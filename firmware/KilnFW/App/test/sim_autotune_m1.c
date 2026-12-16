@@ -36,8 +36,8 @@ static bool s_m1_notan;           /* E3p: drop the cold-start readings every tic
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
 static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
-static float s_m1_pred_l = 100.0f;      /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off: only the backstop acts) */
-#define AZ_RL_PRED_L_S (s_m1_pred_l)
+static bool s_m1_pred_off;               /* E3p MED-C: turns the up-front relay-period prediction off (only the backstop acts) */
+#define AZ_RL_PRED_L_S (s_m1_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
@@ -984,17 +984,17 @@ static void case_simc_l_sweep(void)
         m1_run(k_p[i], NULL, 16 * 3600 + 600, &nol);
         s_m1_notan = false;
         {   /* E3p MED-B: a short or mis-estimated L, and a mis-estimated tau: the gates hold for every perturbation (Kp <= 1.10, Ti >= 0.90 of the oracle) */
-            static const double k_ls[] = {0.5, 0.75}, k_ts[] = {0.5, 2.0, 3.0};
-            for (unsigned j = 0; j < 5; j++) {
-                const bool is_l = j < 2;
+            static const double k_ls[] = {0.35, 0.5, 0.75}, k_ts[] = {0.5, 2.0, 3.0};
+            for (unsigned j = 0; j < 6; j++) {
+                const bool is_l = j < 3;
                 m1_out_t pr;
                 for (int z = 0; z < 3; z++) s_m1_force_l[z] = nat.l_true[z] * (is_l ? k_ls[j] : 1.0);
-                s_m1_tau_scale = is_l ? 1.0 : k_ts[j - 2];
+                s_m1_tau_scale = is_l ? 1.0 : k_ts[j - 3];
                 m1_run(k_p[i], NULL, 16 * 3600 + 600, &pr);
                 for (int z = 0; z < 3; z++) s_m1_force_l[z] = 0.0;
                 s_m1_tau_scale = 1.0;
                 for (int z = 0; z < s_nz; z++) {
-                    printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 2], pr.kp_ratio[z], pr.ti_ratio[z]);
+                    printf("  SIMCPERT %s z%d %s x%.2f Kp %.2f Ti %.2f\n", k_p[i], z, is_l ? "L" : "tau", is_l ? k_ls[j] : k_ts[j - 3], pr.kp_ratio[z], pr.ti_ratio[z]);
                     TEST_CHECK(pr.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && pr.kp_ratio[z] <= 1.10 && pr.ti_ratio[z] >= 0.90, "SIMC with a perturbed L or tau: Kp <= 1.10 and Ti >= 0.90 of the oracle");
                 }
             }
@@ -1084,9 +1084,9 @@ static void case_e3o_relay(void)
                     m1_out_t ow;
                     char lbl[96];
                     s_m1_window_ms = k_win_s[i] * 1000.0f;
-                    s_m1_pred_l = off ? 1e6f : 100.0f;
+                    s_m1_pred_off = off != 0;
                     m1_run(k_pre[p], NULL, 16 * 3600 + 600, &ow);
-                    s_m1_pred_l = 100.0f;
+                    s_m1_pred_off = false;
                     snprintf(lbl, sizeof(lbl), "%s %.0f s windows%s", k_pre[p], (double)k_win_s[i], off ? ", prediction off (backstop)" : "");
                     m1_common(&ow, lbl);
                     printf("  E3p MED-C %s: kind %u flags 0x%X rf 0x%X relay ticks %d\n", lbl, (unsigned)ow.res[0].kind, (unsigned)ow.flags, (unsigned)ow.res[0].flags, ow.relay_ticks);

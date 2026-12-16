@@ -28,8 +28,9 @@
 
 /* ---- eligibility and sizing ---------------------------------------------------------------------------------- */
 
+#define AZ_RL_PRED_L_DEFAULT_S 100.0f /* the dead time the up-front period prediction assumes (none is measured; every sim plant's true L is 110-190 s) */
 #ifndef AZ_RL_PRED_L_S
-#define AZ_RL_PRED_L_S 100.0f /* the dead time the up-front period prediction assumes (none is measured; every sim plant's true L is 110-190 s) */
+#define AZ_RL_PRED_L_S AZ_RL_PRED_L_DEFAULT_S /* host-test hook: a huge value turns the prediction off */
 #endif
 #define AZ_RL_PRED_WINDOWS 2.4 /* skip the relay when the predicted period is under this many heater windows (the fit gate refuses under 2) */
 

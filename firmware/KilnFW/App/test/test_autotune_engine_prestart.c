@@ -61,8 +61,8 @@ static bool s_az_relay_test_on = true;
 static double s_e3p_l_ovr = 150.0;
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_e3p_l_ovr)
 /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off for a test that runs the relay on long windows). */
-static float s_e3p_pred_l = 100.0f;
-#define AZ_RL_PRED_L_S (s_e3p_pred_l)
+static bool s_e3p_pred_off;
+#define AZ_RL_PRED_L_S (s_e3p_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -10605,7 +10605,7 @@ static void test_e3o_review_cases(void)
     /* MED-2: a fast zone with no k' known anywhere (dw_kp = 0), 300 s windows, a healthy kiln: no ABORT, no RELAY_LIMIT */
     s_o_cfg.window_ms = 300000.0f;
     s_o_tau_s = 9000.0f;
-    s_e3p_pred_l = 1e6f; /* the prediction would skip a 300 s window up front: this test needs the relay to run */
+    s_e3p_pred_off = true; /* the prediction would skip a 300 s window up front: this test needs the relay to run */
     TEST_CHECK(o_to_relay(u3), "to the relay (fast plant)");
     for (int z = 0; z < 3; z++) { s_at.az_ws->dw_kp[z] = 0.0; s_at.az_ws->kp_use[z] = 0.0; }
     s_o_delay_ticks = 0; /* this fast plant has no transport delay (the case predates the backstop) */
@@ -10613,7 +10613,7 @@ static void test_e3o_review_cases(void)
     TEST_CHECK((s_at.state != AUTOTUNE_ENGINE_ABORTED) && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0,
                "no k' known and big window swings: the observed swing is the allowance, a healthy kiln is not aborted or limited");
     s_o_tau_s = 12000.0f;
-    s_e3p_pred_l = 100.0f;
+    s_e3p_pred_off = false;
     o_cleanup();
 
     /* M5: a capped kiln at the cap stops at the checkpoint (sum of the delivered holds over 0.85 of the cap) */
