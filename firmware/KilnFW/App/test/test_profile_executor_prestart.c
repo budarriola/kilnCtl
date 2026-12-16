@@ -14781,6 +14781,7 @@ static void test_on_off_zone_and_aux_input_builders_agree(void)
     }
 }
 
+static void wzr_make_run(s_exec_state_t *ex, float healthy_c, float weak_c);
 static void test_d71_review2_fixes(void)
 {
     TEST_SECTION("decision 71 second review -- zones_above_band, OFF-mode all_heaters_faulted, guard 8 peers, finish-short peers, max-temp lead and wiring, on/off with no heater");
@@ -14818,6 +14819,31 @@ static void test_d71_review2_fixes(void)
         TEST_CHECK(!arrival_finish_short_peer_near(&ex, 0) && !arrival_finish_short_corroborated(&ex, 0, 1000.0f),
                    "a ride-through peer is neither near nor corroborating");
     }
+    /* LOW-D: a released zone in ride-through gets no finish-short latch from the every-dwelling-tick rule. */
+    for (int rt = 0; rt < 2; rt++) {
+        static s_exec_state_t ex;
+        wzr_make_run(&ex, 1200.0f, 1160.0f);
+        ex.dwelling = true;
+        ex.target_c = 1222.0f;
+        ex.arrival_gate_seg = ex.segment_index;
+        ex.wzr.released = true;
+        ex.wzr.rel_mask = 0x2;
+        ex.wzr.n_rel = 1;
+        ex.zones[1].weak_released = true;
+        ex.zones[1].settle_stalled = true;
+        ex.zones[1].duty = 1.0f;
+        ex.zones[1].actual_c = 1160.0f;
+        ex.zones[1].actual_valid = true;
+        ex.zones[1].rt_active = (rt == 1);
+        ex.zones[0].settle_stalled = true;
+        ex.zones[0].actual_c = 1190.0f;
+        (void)arrival_gate_tick(&ex, true, 100, 1.0f);
+        if (rt == 0) {
+            TEST_CHECK(ex.zones[1].finish_short, "control: a stalled released zone with a corroborating peer latches finish-short");
+        } else {
+            TEST_CHECK(!ex.zones[1].finish_short, "a released zone in ride-through never latches finish-short");
+        }
+    }
     /* MED-B: an OFF-mode zone with a working TC is not a heat source: PID zones 0 and 1 gone (1 rides through, 0 trips) = FAULTED. */
     rt_setup_three_zones();
     g_continue_on_zone_trip = true;
@@ -14840,7 +14866,7 @@ static void test_d71_review2_fixes(void)
         char *src = profile_executor_c_read_source();
         TEST_CHECK(src != NULL, "profile_executor.c source readable for the wiring pins");
         if (src) {
-            const char *tick = strstr(src, "ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])");
+            const char *tick = strstr(src, "if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {");
             const char *guards = strstr(src, "ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi))");
             const char *cmt = strstr(src, "A TC-less on/off zone (thermo_mask 0) has no reading to validate");
             TEST_CHECK(tick && guards && cmt && tick < cmt && cmt < guards, "the max-temp tick is wired in the guard section, above the TC-less on/off comment and the guards");
