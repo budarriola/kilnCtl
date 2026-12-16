@@ -121,7 +121,7 @@ void witness_rec_infer(const witness_record_t *r, int zone, const witness_cone_f
     if (token) *token = 0;
     if (!zone_ok(zone)) return;
     const witness_rec_zone_t *z = &r->z[zone];
-    if (token) *token = ((uint32_t)r->run_id << 24) | ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq;
+    if (token) *token = ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq;
     const double d0 = z->observed ? z->dt_use : l_cur;
     witness_infer_firing(fit, states, z->lo, z->hi, z->nint, d0, z->lz0, out);
 }
@@ -134,7 +134,7 @@ bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t
     if (!zone_ok(zone) || !r->z[zone].placed || inf == NULL) return false;
     witness_rec_zone_t *z = &r->z[zone];
     if (inf->status != WITNESS_INF_OK) return false; // M4: never store a refused / NaN interval
-    if (token != (((uint32_t)r->run_id << 24) | ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq)) return false; // M4: stale infer
+    if (token != (((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq)) return false; // M4: stale infer
     z->dt_use = inf->dt_new;
     double tgt = NAN;
     if (!inf->look_again) {
