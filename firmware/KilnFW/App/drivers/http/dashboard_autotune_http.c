@@ -56,9 +56,9 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
 static const struct { uint32_t mask; const char *name; } k_az_res_flag_names[] = {
     {AUTOTUNE_AZ_RF_SECANT_K, "secant_k"},       {AUTOTUNE_AZ_RF_TANGENT_L, "tangent_l"},     {AUTOTUNE_AZ_RF_L_DEFAULT, "l_default"},
     {AUTOTUNE_AZ_RF_NO_KPRIME, "no_kprime"},     {AUTOTUNE_AZ_RF_NO_RELAY_FIT, "no_relay_fit"}, {AUTOTUNE_AZ_RF_BOUNDS, "gains_out_of_bounds"},
-    {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"}, {AUTOTUNE_AZ_RF_THIN_MARGIN, "thin_margin"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
+    {AUTOTUNE_AZ_RF_NO_DWELL, "no_dwell"},       {AUTOTUNE_AZ_RF_REF_REACH, "refused_reach_stop"}, {AUTOTUNE_AZ_RF_REF_TEST, "refused_test_stop"},
     {AUTOTUNE_AZ_RF_REF_DWELLNONE, "refused_dwell_none"}, {AUTOTUNE_AZ_RF_REF_HOLD, "refused_hold_refused"},
-    {AUTOTUNE_AZ_RF_REF_LIMIT, "refused_relay_limit"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
+    {AUTOTUNE_AZ_RF_RELAY_LIMIT, "relay_limit"},    {AUTOTUNE_AZ_RF_OP_STOP, "operator_stop"},    {AUTOTUNE_AZ_RF_CONSERVATIVE, "conservative"},    {AUTOTUNE_AZ_RF_REF_ABORTED, "refused_aborted"},
 };
 static const char *const k_az_res_kind_names[] = {"none", "full", "skipped", "quick", "refused"};
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
@@ -685,7 +685,7 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
 
 esp_err_t autotune_abort_post_handler(httpd_req_t *req)
 {
-    autotune_engine_abort("aborted from web UI");
+    autotune_engine_abort_operator("aborted from web UI");
     return httpd_resp_sendstr(req, "ok");
 }
 

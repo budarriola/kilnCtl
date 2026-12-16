@@ -10521,18 +10521,20 @@ static void test_e3o_review_cases(void)
 static void test_e3p_refusals_and_bounds(void)
 {
     TEST_SECTION("E3p: the refusal mask (one branch per flag) and the over-fire bounds on the gains (one branch per rule)");
-    struct { uint32_t f; bool ok; uint32_t want; const char *what; } rc[] = {
-        {AUTOTUNE_AZ_FLAG_REACH_STOP, true, AUTOTUNE_AZ_RF_REF_REACH, "REACH_STOP refuses"},
-        {AUTOTUNE_AZ_FLAG_TEST_STOP, true, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP refuses"},
-        {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE refuses"},
-        {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, true, AUTOTUNE_AZ_RF_REF_HOLD, "HOLD_REFUSED refuses"},
-        {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, AUTOTUNE_AZ_RF_REF_LIMIT, "RELAY_LIMIT refuses"},
-        {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, AUTOTUNE_AZ_RF_REF_ABORTED, "an ABORTED run refuses"},
-        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_MISMATCH, true, 0u, "a measured relay run is not refused"},
-        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT, true, 0u, "skipped, blocked and short relays are not refused (Quick result)"},
-        {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
+    struct { uint32_t f; bool ok; bool op; uint32_t want; const char *what; } rc[] = {
+        {AUTOTUNE_AZ_FLAG_REACH_STOP, true, false, AUTOTUNE_AZ_RF_REF_REACH, "REACH_STOP refuses"},
+        {AUTOTUNE_AZ_FLAG_TEST_STOP, true, false, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, false, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE refuses"},
+        {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, true, false, AUTOTUNE_AZ_RF_REF_HOLD, "HOLD_REFUSED refuses"},
+        {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, false, 0u, "RELAY_LIMIT is NOT a refusal: the flagged Quick result"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, false, AUTOTUNE_AZ_RF_REF_ABORTED, "a safety or fault abort refuses"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE, false, true, 0u, "an operator Stop after the dwell is not refused"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_REACH_STOP, false, true, AUTOTUNE_AZ_RF_REF_REACH, "an operator Stop does not unrefuse a REACH_STOP run"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_DONE | AUTOTUNE_AZ_FLAG_NOT_SOAKED | AUTOTUNE_AZ_FLAG_MISMATCH, true, false, 0u, "a measured relay run is not refused"},
+        {AUTOTUNE_AZ_FLAG_DWELL_DONE | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT, true, false, 0u, "skipped, blocked and short relays are not refused (Quick result)"},
+        {AUTOTUNE_AZ_FLAG_REACH_STOP | AUTOTUNE_AZ_FLAG_TEST_STOP, false, false, AUTOTUNE_AZ_RF_REF_REACH | AUTOTUNE_AZ_RF_REF_TEST | AUTOTUNE_AZ_RF_REF_ABORTED, "every cause is reported"},
     };
-    for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok) == rc[i].want, rc[i].what);
+    for (unsigned i = 0; i < sizeof(rc) / sizeof(rc[0]); i++) TEST_CHECK(az_res_refusal(rc[i].f, rc[i].ok, rc[i].op) == rc[i].want, rc[i].what);
     {   /* the relay stays on until the fit finds its five rising edges of the delivered duty (az_rl_fit_edges_ok), at most three cycles longer */
         az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
         for (int edges = 3; edges <= 6; edges++) {
@@ -10546,6 +10548,30 @@ static void test_e3p_refusals_and_bounds(void)
         w->rl_n = 10u;
         TEST_CHECK(!az_rl_fit_edges_ok(w), "too few samples: no fit");
         free(w);
+    }
+    {   /* the abort SOURCE decides, not the text: the same text is a refusal as a fault abort and not as an operator Stop */
+        char err[200] = {0};
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        autotune_engine_abort_operator("same text");
+        TEST_CHECK(s_at.az_abort_req && s_at.az_abort_op, "operator Stop: the request carries the operator source");
+        autotune_engine_abort("same text");
+        TEST_CHECK(s_at.az_abort_req && !s_at.az_abort_op, "a later fault abort takes the source back (a fault is never upgraded)");
+        autotune_engine_abort_operator("same text");
+        TEST_CHECK(s_at.az_abort_req && !s_at.az_abort_op, "an operator Stop after a pending fault abort stays a fault");
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_REFUSED && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u,
+                   "the fault abort ends REFUSED (refused_aborted)");
+        k_start();
+        TEST_CHECK(k_run_all(0.0f, err, sizeof(err)), "start");
+        k_feed(0, false, 30.0f, 0.5f, 0.5f);
+        autotune_engine_abort_operator("same text");
+        (void)autotune_az_task_tick();
+        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u &&
+                       (s_at.az_res[0].flags & AUTOTUNE_AZ_RF_NO_DWELL) != 0u,
+                   "the operator Stop before any dwell: not a refusal, no result to build on (NO_DWELL)");
+        o_cleanup();
     }
     const double span = 1080.0;
     TEST_CHECK(az_res_gains_ok(0.004, 1500.0, 90.0, span, 0.0088), "good gains pass (kp x 2 = 0.008 under the ultimate 0.0088)");
@@ -10671,7 +10697,16 @@ static void test_e3p_result(void)
             ok = ok && r->kind == AUTOTUNE_AZ_RES_FULL && (r->flags & (AUTOTUNE_AZ_RF_SECANT_K | AUTOTUNE_AZ_RF_BOUNDS | AUTOTUNE_AZ_RF_NO_RELAY_FIT)) == 0u && r->zone == (uint8_t)z;
             ok = ok && fabs((double)r->ku - ku_t) <= 0.10 * ku_t && fabs((double)r->tu_s - tu_t) <= 0.10 * tu_t;
             ok_l = ok_l && fabs((double)r->l_s - L) <= 15.0;
-            ok_g = ok_g && fabs((double)r->kp - (double)r->w * (double)r->ku / 2.2) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - 2.2 * (double)r->tu_s) < 1e-3 * (double)r->ti_s;
+            {   /* the LESS aggressive of Tyreus-Luyben (matched Ku, Tu) and SIMC (the matched FOPDT, L floored at 30 s): the lower kp, the longer Ti */
+                const double le = c->rs_fc.l_s < 30.0 ? 30.0 : c->rs_fc.l_s;
+                const double kp_tl = (double)r->w * (double)r->ku / 2.2, kp_s = (double)r->w * c->rs_fc.tau_s / (2.0 * c->rs_fc.k * le);
+                const double ti_tl = 2.2 * (double)r->tu_s, ti_s = fmin(c->rs_fc.tau_s, 8.0 * le);
+                const double kp_d = (double)r->w / c->rs_rf.gain_c / 2.2, ti_d = 2.2 * c->rs_rf.tu_s; /* the relay point itself (describing function) */
+                const double kp_min = fmin(kp_tl, fmin(kp_s, kp_d)), ti_max = fmax(ti_tl, fmax(ti_s, ti_d));
+                ok_g = ok_g && fabs((double)r->kp - kp_min) < 1e-3 * (double)r->kp && fabs((double)r->ti_s - ti_max) < 1e-3 * (double)r->ti_s &&
+                       (((r->flags & AUTOTUNE_AZ_RF_CONSERVATIVE) != 0u) == (kp_min < kp_tl || ti_max > ti_tl));
+                if (z == 0) printf("  E3p known plant: TL kp %.5f Ti %.0f, SIMC kp %.5f Ti %.0f, used kp %.5f Ti %.0f\n", kp_tl, ti_tl, kp_s, ti_s, (double)r->kp, (double)r->ti_s);
+            }
             const double win = (double)r->ff_l_s - (double)r->l_s;
             const double rng = 2.0 * (K / tau) * (1.0 - 0.54) * ((double)r->l_s + 0.5 * win);
             ok_m = ok_m && fabs((double)r->k - K) < 1.0 && fabs((double)r->tau_s - tau) < 1.0 && fabs((double)r->pid_range_c - fmax(25.0, rng)) < 0.5 && r->ff_k == r->k &&
@@ -10679,19 +10714,23 @@ static void test_e3p_result(void)
         }
         TEST_CHECK(ok, "relay fit on a known plant: FULL, matched Ku and Tu within 10 % of the exact ultimate point, no fallback flag");
         TEST_CHECK(ok_l, "L_i within max(30 s, 25 %) of the plant's dead time");
-        TEST_CHECK(ok_g, "gains: kp = w Ku / 2.2, Ti = 2.2 Tu (Tyreus-Luyben on the MATCHED ultimate point)");
+        TEST_CHECK(ok_g, "gains: the LEAST aggressive of Tyreus-Luyben on the matched ultimate point, SIMC on the matched FOPDT and the relay point (describing function): lowest kp, longest Ti, CONSERVATIVE flagged exactly when one replaced TL");
         TEST_CHECK(ok_m, "K, tau = K / k', loss model, range = max(25, 2 k' (1 - u_hold) (L + window / 2)) and the feed-forward model");
         TEST_CHECK(az_res_gains_ok(c->rs[0].kp, c->rs[0].ti_s, c->rs[0].l_s, 1080.0, (double)c->rs[0].w * (double)c->rs[0].ku), "the built gains pass their own bounds");
-        {   /* the thin-margin flag is exactly "within 1.5 of the windowed loop's measured ultimate gain w / |G_c|" */
-            bool consistent = true;
-            for (int z = 0; z < 3; z++) consistent = consistent && (((c->rs[z].flags & AUTOTUNE_AZ_RF_THIN_MARGIN) != 0u) == ((double)c->rs[z].kp * 1.5 > (double)c->rs[z].w / c->rs_rf.gain_c));
-            TEST_CHECK(consistent, "THIN_MARGIN is set exactly when kp x 1.5 exceeds the loop's own ultimate gain");
+        {   /* the gain margin to the windowed loop's own measured ultimate gain w / |G_c| is never under 2.2 */
+            bool margin = true;
+            for (int z = 0; z < 3; z++) margin = margin && (double)c->rs[z].kp * 2.2 <= (double)c->rs[z].w / c->rs_rf.gain_c * (1.0 + 1e-6);
+            TEST_CHECK(margin, "kp x 2.2 stays under the loop's own ultimate gain w / |G_c| (the relay-point set bounds the gains)");
         }
-        /* a wide hysteresis puts the relay far below the ultimate frequency: the matched ultimate gain then sits well above the loop's own, and the gains are flagged */
+        /* a wide hysteresis puts the relay far below the ultimate frequency: the matched ultimate gain sits well above the loop's own, so the relay-point set replaces TL */
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 5.0);
         az_result_build(c, true);
-        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_THIN_MARGIN) != 0u && isfinite(c->rs[0].kp),
-                   "relay far below the ultimate frequency: FULL gains still built, flagged THIN_MARGIN (never changed)");
+        {
+            const double kp_tl = (double)c->rs[0].w * (double)c->rs[0].ku / 2.2;
+            TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_CONSERVATIVE) != 0u && isfinite(c->rs[0].kp) && (double)c->rs[0].kp < kp_tl &&
+                           (double)c->rs[0].kp * 2.2 <= (double)c->rs[0].w / c->rs_rf.gain_c * (1.0 + 1e-6),
+                       "relay far below the ultimate frequency: FULL, lower kp than Tyreus-Luyben on the matched point, flagged CONSERVATIVE");
+        }
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);
         c->dw_two_pt = 0u; /* the two-point refit was refused: the secant K (equal here: a linear plant) */
         az_result_build(c, true);
@@ -10735,8 +10774,7 @@ static void test_e3p_result(void)
         {AUTOTUNE_AZ_FLAG_TEST_STOP, true, AUTOTUNE_AZ_RF_REF_TEST, "TEST_STOP"},
         {AUTOTUNE_AZ_FLAG_DWELL_NONE, true, AUTOTUNE_AZ_RF_REF_DWELLNONE, "DWELL_NONE"},
         {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, false, AUTOTUNE_AZ_RF_REF_HOLD | AUTOTUNE_AZ_RF_REF_ABORTED, "HOLD_REFUSED"},
-        {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, AUTOTUNE_AZ_RF_REF_LIMIT, "RELAY_LIMIT"},
-        {0u, false, AUTOTUNE_AZ_RF_REF_ABORTED, "an abort"},
+        {0u, false, AUTOTUNE_AZ_RF_REF_ABORTED, "a safety or fault abort (guard trip, link loss, max_temp, blocked zone, dead element, watchdog)"},
     };
     for (unsigned i = 0; i < sizeof(ref) / sizeof(ref[0]); i++) {
         c = e3p_copy(snap);
@@ -10745,6 +10783,38 @@ static void test_e3p_result(void)
         bool all = true;
         for (int z = 0; z < 3; z++) all = all && c->rs[z].kind == AUTOTUNE_AZ_RES_REFUSED && c->rs[z].flags == ref[i].reason && e3p_gains_nan(&c->rs[z]) && !isfinite(c->rs[z].k);
         TEST_CHECK(all, ref[i].what);
+        free(c);
+    }
+    /* operator Stop after a valid dwell and RELAY_LIMIT: the flagged Quick result from the dwell, the relay data discarded even when it is there */
+    {
+        const struct { uint32_t f; bool ok, op; uint32_t flag; const char *what; } q[] = {
+            {AUTOTUNE_AZ_FLAG_RELAY_DONE, false, true, AUTOTUNE_AZ_RF_OP_STOP, "operator Stop after the dwell"},
+            {AUTOTUNE_AZ_FLAG_RELAY_LIMIT, true, false, AUTOTUNE_AZ_RF_RELAY_LIMIT, "RELAY_LIMIT"},
+            {AUTOTUNE_AZ_FLAG_RELAY_LIMIT | AUTOTUNE_AZ_FLAG_RELAY_DONE, true, false, AUTOTUNE_AZ_RF_RELAY_LIMIT, "RELAY_LIMIT with relay data present"},
+        };
+        for (unsigned i = 0; i < sizeof(q) / sizeof(q[0]); i++) {
+            c = e3p_copy(snap);
+            c->flags = (c->flags & ~AUTOTUNE_AZ_FLAG_RELAY_DONE) | q[i].f;
+            c->abort_op = q[i].op;
+            az_result_build(c, q[i].ok);
+            bool all = true;
+            for (int z = 0; z < 3; z++)
+                all = all && c->rs[z].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[z].flags & q[i].flag) != 0u && (c->rs[z].flags & AUTOTUNE_AZ_RF_REF_ABORTED) == 0u &&
+                      isfinite(c->rs[z].kp) && c->rs[z].kp > 0.0f && !isfinite(c->rs[z].ku) && isfinite(c->rs[z].k);
+            TEST_CHECK(all, q[i].what);
+            free(c);
+        }
+        c = e3p_copy(snap);
+        c->flags |= AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
+        c->abort_op = true;
+        az_result_build(c, false);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_QUICK && (c->rs[0].flags & AUTOTUNE_AZ_RF_OP_STOP) != 0u, "an operator Stop that coincides with RELAY_LIMIT: Quick, both flags");
+        free(c);
+        c = e3p_copy(snap);
+        e3p_synth_relay(c, 2000.0, 6000.0, 120.0, 0.54, 0.1, 1.0);
+        c->abort_op = true; /* the source is only read for an abort: a finished run with a stale flag is not changed */
+        az_result_build(c, true);
+        TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && (c->rs[0].flags & AUTOTUNE_AZ_RF_OP_STOP) == 0u, "abort_op on a run that finished: still FULL");
         free(c);
     }
     /* no dwell result (checkpoint stop): nothing to build on */

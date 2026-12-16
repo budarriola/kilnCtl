@@ -22,6 +22,7 @@ void unit_pref_fake_set(unit_pref_t pref);
 /* ---- engine fakes ---- */
 static autotune_engine_status_t f_status;
 void autotune_engine_get_status(autotune_engine_status_t *out) { *out = f_status; }
+void autotune_engine_abort_operator(const char *reason) { (void)reason; }
 static autotune_coupling_matrix_t f_matrix;
 void autotune_engine_get_coupling_matrix(autotune_coupling_matrix_t *out) { *out = f_matrix; }
 static autotune_rga_t f_rga;

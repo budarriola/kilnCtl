@@ -364,6 +364,7 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.az_started = false;
     s_at.az_abort_req = false;
+    s_at.az_abort_op = false;
     s_at.az_ws = w;
     s_at.elapsed_s = 0u;
     s_at.trace_count = 0u;
@@ -400,6 +401,7 @@ static AZ_NOINLINE void az_unclaim(void)
     s_at.az_ws = NULL;
     s_at.az_started = false;
     s_at.az_abort_req = false;
+    s_at.az_abort_op = false;
     s_at.az_tuned_mask = 0u;
     s_at.az_phase = AUTOTUNE_AZ_NONE;
     s_at.scope = AUTOTUNE_SCOPE_ZONE;
@@ -510,6 +512,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     s_at.az_ws = NULL;
     s_at.az_started = false;
     s_at.az_abort_req = false;
+    s_at.az_abort_op = false;
     s_at.state = w->finish_ok ? AUTOTUNE_ENGINE_DONE : AUTOTUNE_ENGINE_ABORTED;
     xSemaphoreGive(s_at.lock);
     AZ_WS_RELEASE(w);
@@ -863,13 +866,15 @@ bool autotune_az_task_tick(void)
     az_ws_t *w = (s_at.state == AUTOTUNE_ENGINE_ALLZONES) ? s_at.az_ws : NULL;
     const bool started = s_at.az_started;
     const bool abort_req = s_at.az_abort_req;
+    const bool abort_op = s_at.az_abort_op;
     xSemaphoreGive(s_at.lock);
     if (!w) return false;
     if (started && w->finishing) { /* a refused stop of the executor is retried every tick */
         az_finish(w, w->finish_ok, NULL);
         return true;
     }
-    if (abort_req && started) { /* user abort or watchdog: the reason is already in abort_reason */
+    if (abort_req && started) { /* user abort or watchdog: the reason is already in abort_reason; only an operator Stop keeps the Quick result */
+        w->abort_op = abort_op;
         az_finish(w, false, NULL);
         return true;
     }

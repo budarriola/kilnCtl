@@ -1259,6 +1259,8 @@ bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms)
     autotune_engine_abort(reason);
     return true;
 }
+void autotune_engine_abort_operator(const char *reason);
+void autotune_engine_abort_operator(const char *reason) { autotune_engine_abort(reason); }
 void autotune_engine_abort(const char *reason)
 {
     g_autotune_abort_calls++;

@@ -277,6 +277,7 @@ void abort_locked(const char *reason)
          * the engine task, which ends the run through its single exit funnel within a tick (autotune_az_task_tick). */
         if (s_at.az_ws && s_at.az_ws->finishing) return; /* the exit funnel already fixed the outcome and its text (its own halt() must not rewrite it as an operator stop) */
         s_at.az_abort_req = true;
+        s_at.az_abort_op = false; /* a fault, guard or watchdog abort; autotune_engine_abort_operator() sets it after a first request */
         snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", reason ? reason : "aborted");
         return;
     }
@@ -332,6 +333,23 @@ bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms)
     xSemaphoreGive(s_at.lock);
     ESP_LOGI(AT_TAG, "autotune zone %u aborted by watchdog: %s", s_at.zone_index, s_at.abort_reason);
     return true;
+}
+
+/* The operator Stop (LCD, web, PC, UART GUI): like autotune_engine_abort(), and an all-zones run that already has a valid dwell keeps its Quick result.
+ * A fault abort already pending stays a fault (the request is not upgraded). */
+void autotune_engine_abort_operator(const char *reason)
+{
+    if (s_at.lock == NULL) return;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    if (!state_is_running(s_at.state)) {
+        xSemaphoreGive(s_at.lock);
+        return;
+    }
+    const bool was_pending = s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req;
+    abort_locked(reason);
+    if (s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req && !was_pending) s_at.az_abort_op = true;
+    xSemaphoreGive(s_at.lock);
+    ESP_LOGI(AT_TAG, "autotune zone %u aborted by the operator: %s", s_at.zone_index, s_at.abort_reason);
 }
 
 void autotune_engine_abort(const char *reason)

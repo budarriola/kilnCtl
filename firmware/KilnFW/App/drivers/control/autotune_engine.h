@@ -418,6 +418,8 @@ bool autotune_engine_run_relay(uint8_t zone_index, float setpoint_c, float relay
  * trace's sample_count/state for diagnosis, does not write any tuning. A
  * no-op from IDLE/DONE/ABORTED. */
 void autotune_engine_abort(const char *reason);
+/* The operator Stop/Abort: as autotune_engine_abort(), but an all-zones run past its dwell keeps the flagged Quick result (every other abort is a refusal). */
+void autotune_engine_abort_operator(const char *reason);
 /* Bounded-wait variant for the guard-9 watchdog (SL3-R2 A2); false = lock busy, retry next tick. */
 bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms);
 
@@ -706,13 +708,14 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap);
 #define AUTOTUNE_AZ_RF_NO_RELAY_FIT 0x0010u /* the relay finished but its fit or the matched FOPDT failed: SIMC fallback */
 #define AUTOTUNE_AZ_RF_BOUNDS       0x0020u /* the gains failed the over-fire bounds: withheld, not clamped */
 #define AUTOTUNE_AZ_RF_NO_DWELL     0x0040u /* no dwell result to build on */
-#define AUTOTUNE_AZ_RF_THIN_MARGIN  0x0080u /* FULL: the gains are within 1.5 of the windowed loop's own measured ultimate gain (1 / |G| at the relay frequency), flagged not changed */
 #define AUTOTUNE_AZ_RF_REF_REACH    0x0100u /* refusal reasons: the run ended with the matching az_flags bit or state */
 #define AUTOTUNE_AZ_RF_REF_TEST     0x0200u
 #define AUTOTUNE_AZ_RF_REF_DWELLNONE 0x0400u
 #define AUTOTUNE_AZ_RF_REF_HOLD     0x0800u
-#define AUTOTUNE_AZ_RF_REF_LIMIT    0x1000u
-#define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u
+#define AUTOTUNE_AZ_RF_RELAY_LIMIT  0x1000u /* the relay ended on the per-zone limit: QUICK from the dwell result, the relay data discarded */
+#define AUTOTUNE_AZ_RF_REF_ABORTED  0x2000u /* a safety or fault abort: no result */
+#define AUTOTUNE_AZ_RF_OP_STOP      0x4000u /* an operator Stop after a valid dwell: QUICK from the dwell result, the relay data discarded */
+#define AUTOTUNE_AZ_RF_CONSERVATIVE    0x8000u /* FULL: the SIMC set or the relay-point (describing function) set was less aggressive than Tyreus-Luyben on the matched ultimate point and replaced it (kp or Ti or both) */
 typedef struct {
     uint8_t  kind;
     uint8_t  zone;

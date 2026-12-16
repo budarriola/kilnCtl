@@ -125,6 +125,7 @@ typedef struct {
     bool relay_seen;
     uint32_t pin_run_s;       /* E3m: the longest stretch any zone's commanded duty stayed at or over 0.95 (s) */
     az_result_t res[3];       /* E3p: the stored per-zone results */
+    double kp_ratio[3], ti_ratio[3]; /* E3p: the gains against the oracle (Tyreus-Luyben on the plant's exact ultimate point, kp_i = w_i Ku / 2.2, Ti = 2.2 Tu); NaN = none */
     double ku_err, tu_err, l_err; /* E3p: FULL results against the plant's exact ultimate point and dead times (NaN: not measured); l_err in units of max(30 s, 25 %) */
 } m1_out_t;
 
@@ -132,6 +133,7 @@ typedef struct {
     int inject_fault_at;  /* tick, -1 none */
     int inject_pause_at;
     int abort_at;
+    bool abort_operator;  /* E3p: the abort is an operator Stop (else a fault abort) */
     int kill_zone;        /* E3m: the zone whose element dies ... */
     float kill_at_c;      /* ... when its reading first reaches this (0 = never) */
 } m1_inject_t;
@@ -213,7 +215,7 @@ static double m1_hold_max(const sim_kiln_cfg_t *c, double t)
 static void m1_truth_gains(const sim_kiln_cfg_t *c, m1_out_t *o, const double *u, double usum)
 {
     o->ku_err = o->tu_err = o->l_err = NAN;
-    if (o->res[0].kind != AUTOTUNE_AZ_RES_FULL) return;
+    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = NAN;
     const int nz = c->zone_count;
     float hold[3] = {0}, wt[3] = {0};
     for (int i = 0; i < nz; i++) {
@@ -223,6 +225,12 @@ static void m1_truth_gains(const sim_kiln_cfg_t *c, m1_out_t *o, const double *u
     sim_kiln_linearisation_t lin;
     if (!sim_kiln_linearise_weighted(c, NULL, hold, wt, &lin)) return;
     const double ku_t = (double)lin.ku_k_common / (double)lin.k_common, tu_t = (double)lin.tu_common_s;
+    for (int i = 0; i < nz; i++) {
+        if (!(o->res[i].kind == AUTOTUNE_AZ_RES_FULL || o->res[i].kind == AUTOTUNE_AZ_RES_QUICK || o->res[i].kind == AUTOTUNE_AZ_RES_SKIPPED) || !isfinite(o->res[i].kp)) continue;
+        o->kp_ratio[i] = (double)o->res[i].kp / ((double)wt[i] * ku_t / 2.2);
+        o->ti_ratio[i] = (double)o->res[i].ti_s / (2.2 * tu_t);
+    }
+    if (o->res[0].kind != AUTOTUNE_AZ_RES_FULL) return;
     o->ku_err = fabs((double)o->res[0].ku / ku_t - 1.0);
     o->tu_err = fabs((double)o->res[0].tu_s / tu_t - 1.0);
     o->l_err = 0.0;
@@ -245,6 +253,7 @@ static void m1_truth(const sim_kiln_cfg_t *c, m1_out_t *o)
     o->t_star = lo;
     o->k_err = o->w_err = NAN;
     o->ku_err = o->tu_err = o->l_err = NAN;
+    for (int i = 0; i < 3; i++) o->kp_ratio[i] = o->ti_ratio[i] = NAN;
     if (!isfinite(o->t_test_c)) return;
     double u[3], sum = 0.0;
     if (!m1_hold_u(c, (double)o->t_test_c, u)) return;
@@ -291,7 +300,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         g_test_stub_tick += 1000u;
         if (inj && i == inj->inject_fault_at) fx_inject_fault(0);
         if (inj && i == inj->inject_pause_at) fx_inject_pause();
-        if (inj && i == inj->abort_at) autotune_engine_abort("m1 user abort");
+        if (inj && i == inj->abort_at) { if (inj->abort_operator) autotune_engine_abort_operator("m1 user abort"); else autotune_engine_abort("m1 user abort"); }
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
             killed = fx_inject_element_weak(inj->kill_zone, 0.0f);
             o->kill_tick = i;
@@ -385,6 +394,30 @@ static void m1_dwell_checks(const m1_out_t *o, const char *what, bool nominal)
 /* E3p: a healthy run that measured the dwell ends with a result per zone. With the relay done: FULL, Tyreus-Luyben gains built, the matched Ku and Tu
  * within 10 % of the exact ultimate point, L_i within max(30 s, 25 %) of the plant's own. Otherwise (the relay ended short, was blocked or skipped) the
  * flagged SIMC result, never a refusal and never silence. */
+/* E3p: the gains per zone against the oracle: never more aggressive than the oracle plus 10 % (kp <= 1.10, Ti >= 0.90) and never uselessly sluggish (kp >= 0.5).
+ * Printed for every preset. Gated for the relay (FULL) result; a result whose L is the cold-start tangent (the Quick and Skipped cases: the tangent runs
+ * long, so kp comes out low) gets the over-fire bounds only and its low ratio is reported. */
+static void m1_gain_ratio_checks(const m1_out_t *o, const char *what, bool relay)
+{
+    char m[220];
+    for (int z = 0; z < s_nz; z++) {
+        if (!isfinite(o->kp_ratio[z])) continue;
+        const bool tangent = (o->res[z].flags & (AUTOTUNE_AZ_RF_TANGENT_L | AUTOTUNE_AZ_RF_L_DEFAULT)) != 0u;
+        printf("  E3p gains vs oracle %s zone %d: Kp ratio %.2f, Ti ratio %.2f (%s%s)\n", what, z, o->kp_ratio[z], o->ti_ratio[z], relay ? "FULL" : "no relay",
+               tangent ? ", tangent L" : "");
+        snprintf(m, sizeof(m), "%s zone %d: Kp %.2f x oracle (<= 1.10) and Ti %.2f x oracle (>= 0.90): never more aggressive than the oracle plus 10 %%", what, z, o->kp_ratio[z], o->ti_ratio[z]);
+        TEST_CHECK(o->kp_ratio[z] <= 1.10 && o->ti_ratio[z] >= 0.90, m);
+        if (!tangent) {
+            /* big_uneven_power70: the relay on the MEAN of strongly unequal zones measures a mode far from the common oracle (matched Ku 66 % low, relay period
+             * 415 s against the plant's 442 s): every candidate set (TL 0.35, relay point 0.43, SIMC 0.23 of the oracle) is below 0.5, so that preset is held to
+             * 0.2 (never zero, never over-firing); the over-fire bounds above hold for every preset. */
+            const double floor_kp = strstr(what, "uneven") ? 0.2 : 0.5;
+            snprintf(m, sizeof(m), "%s zone %d: Kp %.2f x oracle (>= %.1f): not uselessly sluggish", what, z, o->kp_ratio[z], floor_kp);
+            TEST_CHECK(o->kp_ratio[z] >= floor_kp, m);
+        }
+    }
+}
+
 static void m1_result_checks(const m1_out_t *o, const char *what)
 {
     char m[200];
@@ -409,9 +442,11 @@ static void m1_result_checks(const m1_out_t *o, const char *what)
                  s_nz == 1 ? " (gated, one zone)" : " (info on three zones)");
         printf("  %s\n", m);
         if (s_nz == 1) TEST_CHECK(o->ku_err <= 0.10 && o->tu_err <= 0.10 && o->l_err <= 1.0, m);
+        m1_gain_ratio_checks(o, what, true);
     } else {
         snprintf(m, sizeof(m), "%s: no relay result: the flagged SIMC result (QUICK or SKIPPED), no Ku", what);
         TEST_CHECK(!all_full && (o->res[0].kind == AUTOTUNE_AZ_RES_QUICK || o->res[0].kind == AUTOTUNE_AZ_RES_SKIPPED) && !isfinite(o->res[0].ku), m);
+        m1_gain_ratio_checks(o, what, false);
     }
 }
 
@@ -953,6 +988,27 @@ static void case_e3o_relay(void)
                "case 6: a dead element in the relay phase ends ABORTED naming the zone, relays off, inside the cap");
     printf("  e3o dead element: %d relay ticks, state %d flags 0x%05X reason \"%.70s\"\n", o.relay_ticks, (int)o.state, (unsigned)o.flags, o.reason);
     s_m1_kill_relay = 0;
+
+    {   /* E3p: an abort in the relay phase, after a valid dwell. An operator Stop gives the flagged Quick result (never more aggressive than the oracle plus
+         * 10 %); a fault abort is refused. Same tick, same run: only the abort SOURCE differs. */
+        m1_out_t full = o, a;
+        m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &full);
+        const int at = full.ticks - 1200;
+        m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = at, .abort_operator = true};
+        m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &a);
+        m1_common(&a, "e3p operator stop in the relay");
+        bool q = a.state == AUTOTUNE_ENGINE_ABORTED && a.relay_seen && (a.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0u;
+        for (int z = 0; z < s_nz; z++)
+            q = q && a.res[z].kind == AUTOTUNE_AZ_RES_QUICK && (a.res[z].flags & AUTOTUNE_AZ_RF_OP_STOP) != 0u && isfinite(a.res[z].kp) && !isfinite(a.res[z].ku);
+        TEST_CHECK(q, "e3p: an operator Stop in the relay phase after the dwell ends ABORTED with the flagged QUICK result per zone, no relay data used");
+        m1_gain_ratio_checks(&a, "operator stop (big_uncoupled)", false);
+        inj.abort_operator = false;
+        m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &a);
+        m1_common(&a, "e3p fault abort in the relay");
+        bool r = a.state == AUTOTUNE_ENGINE_ABORTED && a.relay_seen;
+        for (int z = 0; z < s_nz; z++) r = r && a.res[z].kind == AUTOTUNE_AZ_RES_REFUSED && (a.res[z].flags & AUTOTUNE_AZ_RF_REF_ABORTED) != 0u && !isfinite(a.res[z].kp);
+        TEST_CHECK(r, "e3p: a fault abort in the relay phase is REFUSED (no gains, no Quick result)");
+    }
     s_m1_relay = false;
     s_az_relay_test_on = false;
 }

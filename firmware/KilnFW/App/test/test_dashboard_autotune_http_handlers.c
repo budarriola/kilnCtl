@@ -56,6 +56,7 @@ bool autotune_engine_run_relay(uint8_t zone, float sp, float d, float h, autotun
     return f_run_result;
 }
 void autotune_engine_abort(const char *reason) { (void)reason; f_abort_calls++; }
+void autotune_engine_abort_operator(const char *reason) { (void)reason; f_abort_calls++; }
 static bool f_accept_result, f_acc_ack, f_acc_adopt, f_acc_warm;
 static autotune_accept_result_t f_acc_out;
 bool autotune_engine_accept(const autotune_accept_opts_t *o, autotune_accept_result_t *out)

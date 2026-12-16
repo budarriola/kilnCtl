@@ -155,7 +155,7 @@ static void autotune_handle_message(void *vargs)
                 break;
             }
             case AUTOTUNE_CMD_ABORT: {
-                autotune_engine_abort("aborted from UART GUI");
+                autotune_engine_abort_operator("aborted from UART GUI");
                 uart_bridge_ext_reply_ok_err(ctx->proto, &msg, UART_TASK_ID_AUTOTUNE, subcmd, true, NULL);
                 break;
             }

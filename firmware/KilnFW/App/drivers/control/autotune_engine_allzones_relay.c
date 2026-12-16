@@ -700,6 +700,9 @@ void az_relay_tick(az_ws_t *w)
 {
     profile_executor_at_engine_heartbeat(); /* M1: the executor's idle branch forces the relays off when this stops for 120 s */
     if (!profile_executor_at_board_lock()) { /* H1: an operator Stop cleared the board lock (halt() also asks the engine to end) */
+        xSemaphoreTake(s_at.lock, portMAX_DELAY);
+        w->abort_op = !s_at.az_abort_req || s_at.az_abort_op; /* a fault abort already pending stays a fault */
+        xSemaphoreGive(s_at.lock);
         az_finish(w, false, "stopped by the operator");
         return;
     }
@@ -720,8 +723,9 @@ void az_relay_tick(az_ws_t *w)
  * zone-indexed, into s_at.az_res. Every helper is its own noinline frame (the engine task's stack ceiling); the relay fit's arrays are one transient PSRAM
  * block (8 x n doubles, about 46 kB at the 2 h store), the fit struct and the matched FOPDT live in the workspace.
  *
- * Refused (no gains, kind REFUSED, no Quick result either): the run ended with REACH_STOP, TEST_STOP, DWELL_NONE, HOLD_REFUSED or RELAY_LIMIT in az_flags,
- * or ABORTED. Those runs have no dwell result or ended on a guard; a zone's K from them is not a basis for gains.
+ * Refused (no gains, kind REFUSED, no Quick result either): the run ended with REACH_STOP, TEST_STOP, DWELL_NONE or HOLD_REFUSED in az_flags, or on a
+ * safety or fault abort (every ABORTED except an operator Stop, told apart by the abort source). Those runs have no dwell result or ended on a guard.
+ * An operator Stop after a valid dwell and RELAY_LIMIT give the flagged Quick result from the dwell (SIMC), the relay data discarded.
  *
  * With a dwell result: FULL = relay fit, the common-mode FOPDT matched at the measured point with the INCREMENTAL K of the two-point loss model, its
  * ultimate point (Ku, Tu), Tyreus-Luyben per zone kp_i = w_i Ku / 2.2, Ti = 2.2 Tu (the S4 rule; not the describing-function Ku). A refused two-point refit falls
@@ -733,20 +737,21 @@ void az_relay_tick(az_ws_t *w)
 #define AZ_RES_L_FLOOR_S 30.0       /* the SIMC rule's floor on L (the S4 harness) */
 #define AZ_RES_KP_SPAN_MAX 100.0    /* kp x (T_test - T_amb) <= this: a proportional band no narrower than 1 % of the span (full duty at 1 % of the span) */
 #define AZ_RES_GM_MIN 2.0           /* the gains stay under half the zone's ultimate gain w Ku (Tyreus-Luyben gives 1/2.2) */
-#define AZ_RES_THIN_MARGIN 1.5      /* flag a gain set whose margin to the windowed loop's measured ultimate gain is under this */
 #define AZ_RES_TI_MAX_S (16.0 * 3600.0)
 #define AZ_RES_RANGE_FLOOR_C 25.0
 #define AZ_RES_TANGENT_WIN 6
 
-uint32_t az_res_refusal(uint32_t az_flags, bool ok_result)
+uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop)
 {
     uint32_t r = 0u;
     if (az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) r |= AUTOTUNE_AZ_RF_REF_REACH;
     if (az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) r |= AUTOTUNE_AZ_RF_REF_TEST;
     if (az_flags & AUTOTUNE_AZ_FLAG_DWELL_NONE) r |= AUTOTUNE_AZ_RF_REF_DWELLNONE;
     if (az_flags & AUTOTUNE_AZ_FLAG_HOLD_REFUSED) r |= AUTOTUNE_AZ_RF_REF_HOLD;
-    if (az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) r |= AUTOTUNE_AZ_RF_REF_LIMIT;
-    if (!ok_result) r |= AUTOTUNE_AZ_RF_REF_ABORTED;
+    /* RELAY_LIMIT is NOT a refusal: the dwell result is valid and the run ends in the flagged Quick result (the relay data is discarded). An abort is a
+     * refusal unless it is an operator Stop (the abort SOURCE, az_abort_op, not the text): guard trips, link loss, max_temp, a latched or blocked zone, a
+     * dead element and the engine-dead watchdog are all refused. */
+    if (!ok_result && !op_stop) r |= AUTOTUNE_AZ_RF_REF_ABORTED;
     return r;
 }
 
@@ -902,9 +907,14 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
 {
     az_result_t *r = &w->rs[k];
     r->flags |= kind_flags;
-    double l = az_res_tangent_l(w, k);
-    if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
-    else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+    /* L, best source first: the matched relay FOPDT (only when a relay fit exists), then the dwell/checkpoint fit (none of them measures a dead time), then
+     * the cold-start tangent (flagged: it is read off the candle ramp, not a clean step, and runs long), then the 60 s default (flagged). */
+    double l = (w->rs_fc.ok && w->rs_fc.l_s > 0.0) ? w->rs_fc.l_s : 0.0;
+    if (!(l > 0.0)) {
+        l = az_res_tangent_l(w, k);
+        if (l > 0.0) r->flags |= AUTOTUNE_AZ_RF_TANGENT_L;
+        else l = AZ_RES_L_DEFAULT_S, r->flags |= AUTOTUNE_AZ_RF_L_DEFAULT;
+    }
     az_res_model(w, k, l);
     if (!(r->kprime > 0.0f)) { /* no k': tau unknown, no gains */
         r->kind = AUTOTUNE_AZ_RES_REFUSED;
@@ -943,12 +953,25 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
         az_res_model(w, k, l);
         r->ku = (float)w->rs_ku;
         r->tu_s = (float)w->rs_tu;
-        r->kp = (float)(w->dw_w[k] * w->rs_ku / 2.2);
-        r->ti_s = (float)(2.2 * w->rs_tu);
-        /* The relay oscillates where the LOOP through the heater windows lags pi, so 1 / |G_c| at the measured point is the real ultimate gain of the
-         * windowed loop (w_i of it for zone i), and the matched Ku (the plant without the window delay, the plan's rule) can sit above it. A gain set
-         * within 1.5 of that ultimate gain is flagged, never changed. */
-        if (w->rs_rf.gain_c > 0.0 && (double)r->kp * AZ_RES_THIN_MARGIN > (double)r->w / w->rs_rf.gain_c) r->flags |= AUTOTUNE_AZ_RF_THIN_MARGIN;
+        double kp_g = w->dw_w[k] * w->rs_ku / 2.2, ti_g = 2.2 * w->rs_tu;
+        /* The Tyreus-Luyben set extrapolates the FOPDT matched at the relay frequency to the ultimate point, which runs aggressive when the relay sits well
+         * below it (3-zone presets: Ku +36 %, Tu -18 %). Two other sets are computed and the LEAST aggressive of the three is kept (the lowest kp, the longest
+         * Ti): SIMC on the same matched FOPDT (K, tau, L; L floored at 30 s; the common-mode loop scaled by w_i like TL), and the relay point itself, the
+         * classic describing-function set of the loop that was measured (Ku = 1 / |G_c| with the boxcar correction, Tu = the relay period). */
+        if (w->rs_fc.ok && w->rs_fc.k > 0.0 && w->rs_fc.tau_s > 0.0) {
+            const double le = w->rs_fc.l_s < AZ_RES_L_FLOOR_S ? AZ_RES_L_FLOOR_S : w->rs_fc.l_s;
+            const double kp_s = w->dw_w[k] * w->rs_fc.tau_s / (2.0 * w->rs_fc.k * le);
+            const double ti_s = w->rs_fc.tau_s < 8.0 * le ? w->rs_fc.tau_s : 8.0 * le;
+            if (isfinite(kp_s) && kp_s > 0.0 && kp_s < kp_g) kp_g = kp_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+            if (isfinite(ti_s) && ti_s > ti_g) ti_g = ti_s, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+        }
+        if (w->rs_rf.gain_c > 0.0 && w->rs_rf.tu_s > 0.0) {
+            const double kp_d = w->dw_w[k] / w->rs_rf.gain_c / 2.2, ti_d = 2.2 * w->rs_rf.tu_s;
+            if (isfinite(kp_d) && kp_d > 0.0 && kp_d < kp_g) kp_g = kp_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+            if (isfinite(ti_d) && ti_d > ti_g) ti_g = ti_d, r->flags |= AUTOTUNE_AZ_RF_CONSERVATIVE;
+        }
+        r->kp = (float)kp_g;
+        r->ti_s = (float)ti_g;
         az_res_bound(w, k);
     }
 }
@@ -957,7 +980,8 @@ void az_result_build(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
     for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) az_res_clear(&w->rs[k], k < w->nz ? w->zi[k] : k);
-    const uint32_t ref = az_res_refusal(w->flags, ok_result);
+    const bool op_stop = !ok_result && w->abort_op;
+    const uint32_t ref = az_res_refusal(w->flags, ok_result, op_stop);
     if (ref) {
         for (uint8_t k = 0; k < w->nz; k++) {
             w->rs[k].kind = AUTOTUNE_AZ_RES_REFUSED;
@@ -970,16 +994,19 @@ void az_result_build(az_ws_t *w, bool ok_result)
         return;
     }
     bool secant = false;
-    const bool relay_done = (w->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u;
-    uint32_t extra = 0u;
+    const bool discard = op_stop || (w->flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u; /* the relay did not finish its job: its data is not used */
+    const bool relay_done = !discard && (w->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) != 0u && (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) == 0u;
+    uint32_t extra = op_stop ? AUTOTUNE_AZ_RF_OP_STOP : 0u;
+    if (w->flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) extra |= AUTOTUNE_AZ_RF_RELAY_LIMIT;
+    if (discard) memset(&w->rs_fc, 0, sizeof(w->rs_fc));
     if (relay_done) {
         if (az_res_relay_fit(w, &secant)) {
             az_res_full(w, secant);
             return;
         }
-        extra = AUTOTUNE_AZ_RF_NO_RELAY_FIT;
+        extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
     }
-    const bool quick = relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin;
+    const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
         az_res_simc(w, k, extra);

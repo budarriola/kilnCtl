@@ -776,6 +776,7 @@ typedef struct {
     struct az_ws *az_ws;
     bool     az_started;
     bool     az_abort_req;
+    bool     az_abort_op;     /* the pending abort request is an operator Stop (not a fault, watchdog or guard abort): a valid dwell then still gives the Quick result */
     uint32_t az_flags;
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
     float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
@@ -1232,6 +1233,7 @@ typedef struct az_ws {
     uint32_t gd_anc_s[AAZ_MAX_ZONES];
     char msg[128]; /* the one text buffer of the run exit (abort and stop reasons): engine task only, off the task stack */
     uint32_t dwell_ticks;                  /* candle hold ticks seen (est_remaining) */
+    bool     abort_op;                     /* the run ended on an operator Stop (az_finish false): E3p builds the Quick result from a valid dwell */
     bool     finishing, finish_ok;         /* the exit funnel has started (a refused stop is retried next tick) */
     uint8_t  finish_tries;
     /* PSRAM-resident bulk */
@@ -1374,7 +1376,7 @@ void az_relay_release(az_ws_t *w);
 /* E3p (same file): the per-zone result from the dwell and the relay store, into w->rs. Called once by the exit funnel before the workspace is freed.
  * az_res_refusal: the refusal mask for an exit (0 = none); az_res_gains_ok: the over-fire bounds on one zone's gains (kp_ult NaN = no ultimate gain known). */
 void az_result_build(az_ws_t *w, bool ok_result);
-uint32_t az_res_refusal(uint32_t az_flags, bool ok_result);
+uint32_t az_res_refusal(uint32_t az_flags, bool ok_result, bool op_stop);
 bool az_res_gains_ok(double kp, double ti_s, double l_s, double span_c, double kp_ult);
 /* The exit funnel and the abort helpers, shared with the relay file (autotune_engine_allzones.c). */
 void az_finish(az_ws_t *w, bool ok_result, const char *reason);
