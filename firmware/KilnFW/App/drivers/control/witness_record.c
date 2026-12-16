@@ -22,33 +22,49 @@ bool witness_rec_hot_start_update(witness_record_t *r, bool warm_started, bool l
 {
     for (int i = 0; i < WITNESS_REC_ZONES; i++)
         if (isnan(r->first_reading_c[i]) && first_reading_c != NULL && !isnan(first_reading_c[i])) r->first_reading_c[i] = first_reading_c[i];
+    // L3: once the sets are placed or a zone was observed the record is built on a cold estimate; flipping would invalidate it.
+    bool observed = false;
+    for (int i = 0; i < WITNESS_REC_ZONES; i++) observed = observed || r->z[i].observed;
+    if (r->setup || observed) return r->hot_start;
     // Only ever upgrades false -> true (plan sec 3.6).
     if (!r->hot_start && witness_hot_start_decide(warm_started, live_edit_copy, prev_unfinished, r->first_reading_c, WITNESS_REC_ZONES))
         r->hot_start = true;
     return r->hot_start;
 }
 
-void witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int scheduled_dwell_min, uint8_t placed_mask,
+bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int scheduled_dwell_min, int added_seed_min, uint8_t placed_mask,
                        const double lz0[WITNESS_REC_ZONES])
 {
-    r->setup = true;
-    r->witness_seg = witness_seg;
-    r->scheduled_dwell_min = scheduled_dwell_min;
+    if (r->setup) {
+        if (witness_seg != r->witness_seg) return false; // M1: a re-setup only changes zones
+    } else {
+        r->setup = true;
+        r->witness_seg = witness_seg;
+        r->scheduled_dwell_min = scheduled_dwell_min;
+        r->added_min = added_seed_min > 0 ? added_seed_min : 0; // HIGH 2
+    }
     for (int i = 0; i < WITNESS_REC_ZONES; i++) {
         witness_rec_zone_t *z = &r->z[i];
-        const bool keep = (placed_mask & (1u << i)) != 0;
-        if (!keep) {
+        if ((placed_mask & (1u << i)) == 0) {
+            const bool l_updated = z->l_updated, lz0_set = z->lz0_set; // L2: kept across unplace/re-place
+            const double keep_lz0 = z->lz0;
             memset(z, 0, sizeof *z);
+            z->l_updated = l_updated;
+            z->lz0_set = lz0_set;
+            z->lz0 = keep_lz0;
             continue;
         }
-        const bool fresh = !z->placed;
+        if (z->placed) continue;
         z->placed = true;
-        if (fresh) {
+        if (!z->lz0_set) {
             z->lz0 = lz0 != NULL ? lz0[i] : 0.0;
-            z->dt_use = z->lz0;
+            z->lz0_set = true;
         }
+        z->dt_use = z->lz0;
     }
     r->seq++;
+    r->gen++;
+    return true;
 }
 
 int witness_rec_headroom_min(const witness_record_t *r)
@@ -62,33 +78,44 @@ void witness_rec_note_added(witness_record_t *r, int added_min)
     if (added_min <= 0) return;
     r->added_min += added_min;
     r->seq++;
+    r->gen++;
 }
 
 bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
 {
     if (!r->setup || r->pre_done || r->hot_start || dwelling || !any_placed_learned) return false;
+    for (int i = 0; i < WITNESS_REC_ZONES; i++)
+        if (r->z[i].observed) return false; // M3: the learned-offset-only solve precedes every look
     if (r->witness_seg == WITNESS_REC_SEG_NONE || seg_idx != (int)r->witness_seg) return false;
     r->pre_done = true;
+    r->learned_token = true;
     r->seq++;
+    r->gen++;
     return true;
 }
 
 void witness_rec_infer(const witness_record_t *r, int zone, const witness_cone_fit_t fit[WITNESS_SET_CONES],
-                       const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out)
+                       const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out, uint32_t *token)
 {
     memset(out, 0, sizeof *out);
     out->status = WITNESS_INF_BAD_INPUT;
+    if (token) *token = 0;
     if (!zone_ok(zone)) return;
     const witness_rec_zone_t *z = &r->z[zone];
+    if (token) *token = ((uint32_t)r->gen << 16) | z->zseq;
     const double d0 = z->observed ? z->dt_use : l_cur;
     witness_infer_firing(fit, states, z->lo, z->hi, z->nint, d0, z->lz0, out);
 }
 
-double witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t *inf, bool *first_update)
+bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t *inf, uint32_t token, double *learn_target,
+                        bool *first_update)
 {
     if (first_update) *first_update = false;
-    if (!zone_ok(zone) || !r->z[zone].placed) return NAN;
+    if (learn_target) *learn_target = NAN;
+    if (!zone_ok(zone) || !r->z[zone].placed || inf == NULL) return false;
     witness_rec_zone_t *z = &r->z[zone];
+    if (inf->status != WITNESS_INF_OK) return false; // M4: never store a refused / NaN interval
+    if (token != (((uint32_t)r->gen << 16) | z->zseq)) return false; // M4: stale infer
     z->dt_use = inf->dt_new;
     double tgt = NAN;
     if (!inf->look_again) {
@@ -111,8 +138,10 @@ double witness_rec_commit(witness_record_t *r, int zone, const witness_inference
         if (first_update) *first_update = !z->l_updated;
         z->l_updated = true;
     }
+    z->zseq++;
     r->seq++;
-    return tgt;
+    if (learn_target) *learn_target = tgt;
+    return true;
 }
 
 void witness_rec_zone_input(const witness_record_t *r, int zone, bool requested, const witness_inference_t *inf, int n_z,
@@ -135,12 +164,13 @@ void witness_rec_zone_input(const witness_record_t *r, int zone, bool requested,
     out->l_z = l_z;
 }
 
-void witness_rec_solve_fill(const witness_record_t *r, bool learned_start, witness_solve_in_t *out)
+void witness_rec_solve_fill(witness_record_t *r, witness_solve_in_t *out)
 {
     out->witness_seg = r->witness_seg == WITNESS_REC_SEG_NONE ? -1 : (int)r->witness_seg;
     out->scheduled_dwell_min = r->scheduled_dwell_min; // decision 49
     out->headroom_min = witness_rec_headroom_min(r);
-    out->learned_start = learned_start;                // decision 62
+    out->learned_start = r->learned_token;             // decision 62: one-shot
+    r->learned_token = false;
 }
 
 void witness_rec_snapshot(const witness_record_t *r, witness_rec_snap_t *out)

@@ -447,6 +447,7 @@ bool profile_executor_resume(void)
     memset(s_exec.wzr_arr_s, 0, sizeof(s_exec.wzr_arr_s));
     s_exec.arrival_gate_waited = false;
     arrival_finish_short_clear_all(&s_exec);
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) zone_duty_mean_reset(&s_exec.zones[zi]); /* WP7a L6 */
     /* Bumpless transfer (TODO.md 6A.2): each active PID-mode zone resumes
      * as if it had been driving u=0 the whole pause (relays were off),
      * rather than an integral that jumps on the first post-resume tick.
@@ -777,8 +778,13 @@ bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min
     if (s_exec.lock == NULL) return false;
     bool ok = false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    if (witness_run_active_locked() && witness_seg < s_exec.profile.segment_count) {
-        witness_rec_setup(&s_exec.witness, witness_seg, scheduled_dwell_min, placed_mask, lz0);
+    /* L4: an autotune run (at_run) is no firing. HIGH 2: the working copy's peak hold minus the scheduled one is what the firing
+     * already added (live pickup swaps the working copy into s_exec.profile); only the first setup seeds it (witness_rec_setup). */
+    if (witness_run_active_locked() && !s_exec.at_run && witness_seg < s_exec.profile.segment_count) {
+        const int seed = (int)s_exec.profile.segments[witness_seg].dwell_min - scheduled_dwell_min;
+        ok = witness_rec_setup(&s_exec.witness, witness_seg, scheduled_dwell_min, seed > 0 ? seed : 0, placed_mask, lz0);
+    }
+    if (ok) {
         s_exec.witness_seg = witness_seg; /* sec 4.6: from now the dwell credit is not spent there */
         if (s_exec.dwelling && s_exec.segment_index == witness_seg) s_exec.dwell_credit_applied_s = 0.0f; /* an in-progress credited end goes back to nominal */
         ok = true;
@@ -788,32 +794,33 @@ bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min
 }
 
 bool profile_executor_witness_infer(int zone, const witness_cone_fit_t fit[WITNESS_SET_CONES],
-                                    const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out)
+                                    const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out,
+                                    uint32_t *token)
 {
+    if (token) *token = 0;
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     out->status = WITNESS_INF_BAD_INPUT;
     if (s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     const bool ok = witness_run_active_locked() && s_exec.witness.setup;
-    if (ok) witness_rec_infer(&s_exec.witness, zone, fit, states, l_cur, out);
+    if (ok) witness_rec_infer(&s_exec.witness, zone, fit, states, l_cur, out, token);
     xSemaphoreGive(s_exec.lock);
     return ok;
 }
 
-bool profile_executor_witness_commit(int zone, const witness_inference_t *inf, double *learn_target, bool *first_update)
+bool profile_executor_witness_commit(int zone, const witness_inference_t *inf, uint32_t token, double *learn_target,
+                                     bool *first_update)
 {
     if (learn_target) *learn_target = NAN;
     if (first_update) *first_update = false;
     if (!inf || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
     const bool ok = witness_run_active_locked() && s_exec.witness.setup && zone >= 0 && zone < WITNESS_REC_ZONES && s_exec.witness.z[zone].placed;
-    if (ok) {
-        const double t = witness_rec_commit(&s_exec.witness, zone, inf, first_update);
-        if (learn_target) *learn_target = t;
-    }
+    bool done = false;
+    if (ok) done = witness_rec_commit(&s_exec.witness, zone, inf, token, learn_target, first_update);
     xSemaphoreGive(s_exec.lock);
-    return ok;
+    return done;
 }
 
 bool profile_executor_witness_zone_input(int zone, bool requested, const witness_inference_t *inf, int n_z, double l_z,
@@ -826,11 +833,11 @@ bool profile_executor_witness_zone_input(int zone, bool requested, const witness
     return true;
 }
 
-bool profile_executor_witness_solve_fill(bool learned_start, witness_solve_in_t *out)
+bool profile_executor_witness_solve_fill(witness_solve_in_t *out)
 {
     if (!out || s_exec.lock == NULL) return false;
     xSemaphoreTake(s_exec.lock, portMAX_DELAY);
-    witness_rec_solve_fill(&s_exec.witness, learned_start, out);
+    witness_rec_solve_fill(&s_exec.witness, out);
     xSemaphoreGive(s_exec.lock);
     return true;
 }

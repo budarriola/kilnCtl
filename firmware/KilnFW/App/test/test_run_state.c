@@ -371,8 +371,30 @@ static void test_ea_med1_stretch_budget_round_trip_and_v1_compat(void)
     TEST_CHECK(rb.weak_mask == 0 && rb.weak_reason == 0, "WP-WZ: an older blob reads the weak-zone bytes as 0 (no version bump)");
 }
 
+static void test_boot_interrupted_latch_survives_acknowledge(void)
+{
+    TEST_SECTION("WP7a: the boot-interrupted latch (hot start input) survives the banner acknowledge; only consume clears it");
+    reset_all();
+    TEST_CHECK(run_state_init() == ESP_OK, "fixture: first boot init");
+    TEST_CHECK(!run_state_boot_interrupted_latched(), "no stored record: no latch");
+    run_state_snapshot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.profile_id = 3;
+    snap.zone_mask = 0x01;
+    run_state_note(RUN_STATE_PHASE_RUNNING, &snap); /* a firing starts ... */
+    TEST_CHECK(run_state_init() == ESP_OK, "... and the board reboots mid-firing: next boot init");
+    TEST_CHECK(run_state_boot_record_interrupted() && run_state_boot_interrupted_latched(), "interrupted record: banner state and latch both set");
+    TEST_CHECK(run_state_acknowledge(), "operator acknowledges the banner");
+    TEST_CHECK(!run_state_boot_record_interrupted(), "the banner flag clears on acknowledge");
+    TEST_CHECK(run_state_boot_interrupted_latched(), "the latch survives the acknowledge (a restart below 400 C is still a hot start)");
+    run_state_boot_interrupted_consume();
+    TEST_CHECK(!run_state_boot_interrupted_latched(), "consumed after a real firing's RUNNING commit");
+    reset_all();
+}
+
 void run_test_run_state(void)
 {
+    test_boot_interrupted_latch_survives_acknowledge();
     test_psram_stack_run_state_note_hops_to_flash_worker();
     test_ea_med1_stretch_budget_round_trip_and_v1_compat();
     test_persist_locked_refuses_when_calling_stack_is_external_ram();

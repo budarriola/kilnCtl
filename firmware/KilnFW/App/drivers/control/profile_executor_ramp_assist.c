@@ -534,6 +534,14 @@ static void duty_mean_tick(zone_runtime_t *z, float duty, float dt_s)
     z->duty_ring[z->duty_nb++] = avg;
 }
 
+/* L6: a pause (relays off, no ticks) breaks the 300 s window; restart it on resume, like the stall windows (settle_ring). */
+void zone_duty_mean_reset(zone_runtime_t *z)
+{
+    z->duty_nb = 0;
+    z->duty_acc = 0.0f;
+    z->duty_acc_s = 0.0f;
+}
+
 bool zone_duty_mean_300s(const zone_runtime_t *z, float *out)
 {
     if (out) *out = 0.0f;

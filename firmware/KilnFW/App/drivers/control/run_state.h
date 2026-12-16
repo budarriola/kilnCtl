@@ -170,9 +170,18 @@ void run_state_note_progress(const run_state_snapshot_t *snap);
  * breadcrumb; the live run's state is profile_executor_get_status()'s job. */
 bool run_state_get_boot_record(run_state_record_t *out);
 
-/* True if the boot record describes a firing that was never cleanly ended.
- * Purely informational -- no caller may branch control behaviour on it. */
+/* True if the boot record describes a firing that was never cleanly ended and has not been acknowledged.
+ * Purely informational for the operator breadcrumb: control must not branch on THIS one (acknowledging clears it). */
 bool run_state_boot_record_interrupted(void);
+
+/* WP7a (witness-cone hot start, docs/WITNESS_CONE_PLAN.md sec 3.6): the ONE sanctioned control input from the boot record. Latched
+ * at run_state_init() from the loaded record (interrupted phase, acknowledged or not) and cleared only by
+ * run_state_boot_interrupted_consume(): acknowledging the banner does not clear it, because the kiln may still be hot. It only
+ * ever makes the witness estimate more cautious (every set unanchored); it never starts, stops or energizes anything. Lock-free
+ * reads (a single bool). */
+bool run_state_boot_interrupted_latched(void);
+/* The executor calls this once, after a real firing's RUNNING commit (never for an autotune run, never for a refused start). */
+void run_state_boot_interrupted_consume(void);
 
 /* Operator has seen the boot record; stop reporting it. Persists the
  * acknowledgement only when no run has overwritten the stored record since

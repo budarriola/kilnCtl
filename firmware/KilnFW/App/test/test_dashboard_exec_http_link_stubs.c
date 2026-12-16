@@ -20,6 +20,8 @@ STUB(profile_feasibility_plan_curve)
 STUB(profiles_http_get)
 STUB(run_state_get_boot_record)
 STUB(run_state_boot_record_interrupted)
+STUB(run_state_boot_interrupted_latched)
+STUB(run_state_boot_interrupted_consume)
 STUB(run_state_phase_name)
 const char *DASH_TAG = "dash";
 struct { char pad[256]; } s_dash;

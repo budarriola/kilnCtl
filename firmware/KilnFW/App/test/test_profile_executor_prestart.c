@@ -672,6 +672,16 @@ bool run_state_boot_record_interrupted(void)
 {
     return g_test_boot_record_interrupted;
 }
+static int g_test_boot_latch_consumes;
+bool run_state_boot_interrupted_latched(void)
+{
+    return g_test_boot_record_interrupted;
+}
+void run_state_boot_interrupted_consume(void)
+{
+    g_test_boot_latch_consumes++;
+    g_test_boot_record_interrupted = false;
+}
 
 void run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)
 {
@@ -901,10 +911,11 @@ live_profile_load_result_t live_profile_load_working_for_origin(uint8_t expect_o
     return LIVE_PROFILE_LOAD_OK;
 }
 
+static bool g_test_live_pending; /* WP7a: a live-edit working copy of the profile is pending */
 bool live_profile_has_pending_for_origin(uint8_t origin_id)
 {
     (void)origin_id;
-    return false;
+    return g_test_live_pending;
 }
 
 // profile_executor_live_pickup.c (linked for real -- it is a small pure
@@ -6495,6 +6506,8 @@ static void wp7a_arm_run(void)
     s_exec.segment_index = 0;
     s_exec.dwelling = false;
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    s_exec.at_run = false;
+    s_exec.warm_started = false;
     witness_rec_reset(&s_exec.witness, false);
 }
 
@@ -6530,7 +6543,8 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     inf.dt_lo = 3.0;
     inf.dt_hi = 8.0;
     double tgt = 0.0;
-    TEST_CHECK(profile_executor_witness_commit(0, &inf, &tgt, NULL), "record-only apply commits the observation");
+    TEST_CHECK(profile_executor_witness_commit(0, &inf, ((uint32_t)s_exec.witness.gen << 16) | s_exec.witness.z[0].zseq, &tgt, NULL),
+               "record-only apply commits the observation");
     TEST_CHECK(s_exec.witness_seg == 1 && exec_dwell_credit_total_spend_s(1) == 0.0f, "after a record-only apply: still suppressed");
     /* run start clears it (the source wiring is scanned below); a reset record means no suppression */
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
@@ -6567,7 +6581,7 @@ static void test_wp7a_witness_api_and_snapshot(void)
     profile_executor_witness_note_added(45);
     witness_solve_in_t si;
     memset(&si, 0, sizeof(si));
-    TEST_CHECK(profile_executor_witness_solve_fill(false, &si) && si.scheduled_dwell_min == 20 && si.witness_seg == 1 &&
+    TEST_CHECK(profile_executor_witness_solve_fill(&si) && si.scheduled_dwell_min == 20 && si.witness_seg == 1 &&
                    si.headroom_min == WITNESS_FIRING_ADD_MAX_MIN - 45,
                "solve fill from the executor record: scheduled hold, segment, headroom");
     static profile_exec_status_t st;
@@ -6641,6 +6655,8 @@ static void test_wp7a_duty_mean_300s(void)
     TEST_CHECK(z.settle_nb == 0 && z.duty_nb == 10, "a NaN reading resets the stall window but not the duty mean");
     arrival_settle_reset(&z);
     TEST_CHECK(z.duty_nb == 10, "arrival_settle_reset (dwell entry, segment change) keeps the duty mean");
+    zone_duty_mean_reset(&z);
+    TEST_CHECK(z.duty_nb == 0 && !zone_duty_mean_300s(&z, &m), "pause/resume restarts the 300 s window (L6)");
 }
 
 static void test_wp7a_executor_wiring(void)
@@ -6666,8 +6682,8 @@ static void test_wp7a_executor_wiring(void)
     if (run) {
         TEST_CHECK(strstr(run, "s_exec.witness_seg = WITNESS_REC_SEG_NONE;") != NULL && strstr(run, "witness_rec_reset(&s_exec.witness, false);") != NULL,
                    "run start clears the witness segment and the record");
-        TEST_CHECK(strstr(run, "witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL)") != NULL,
-                   "run start sets hot_start from warm start / previous firing unfinished");
+        TEST_CHECK(strstr(run, "witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, live_edit_copy, prev_unfinished, NULL)") != NULL,
+                   "run start sets hot_start from warm start / live-edit copy / previous firing unfinished");
         free(run);
     }
     char *ra = pe_read_control_source("profile_executor_ramp_assist.c");
@@ -6678,14 +6694,85 @@ static void test_wp7a_executor_wiring(void)
     }
 }
 
-static void test_wp7a_boot_interrupted_flag_reaches_run(void)
+/* HIGH 1 (review): a full successful profile_executor_run() is not drivable in this harness (it needs the task harness), so the run-start
+ * decision is driven through exec_witness_run_start() (what the RUNNING commit calls) and the placement of that call, and of the latch
+ * consume, relative to the refusals and the commit is pinned by scanning profile_executor_run(). */
+static void test_wp7a_run_start_hot_start_behaviour(void)
 {
-    TEST_SECTION("WP7a: the run-start hot-start input is the previous boot's interrupted record (first run of the boot)");
+    TEST_SECTION("WP7a: hot start at run start: interrupted latch, retry after refusal, live-edit copy, autotune");
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    wp7a_arm_run();
+    g_test_boot_record_interrupted = true; /* the latch: previous boot's firing never ended (survives the banner acknowledge) */
+    g_test_boot_latch_consumes = 0;
+    exec_witness_run_start(false, 3);
+    TEST_CHECK(s_exec.witness.hot_start, "acknowledge-then-restart below 400 C: the latched interrupted record gives hot start");
+    g_test_boot_record_interrupted = false;
+    exec_witness_run_start(false, 3);
+    TEST_CHECK(!s_exec.witness.hot_start, "control: no latch, no copy, no warm start: cold");
+    g_test_boot_record_interrupted = true;
+    exec_witness_run_start(true, 3);
+    TEST_CHECK(!s_exec.witness.hot_start, "autotune (at_run) is never hot, even with the latch set");
+    TEST_CHECK(g_test_boot_latch_consumes == 0 && g_test_boot_record_interrupted, "the helper never consumes the latch (the RUNNING commit does)");
+    exec_witness_run_start(false, 3);
+    TEST_CHECK(s_exec.witness.hot_start, "a retry after a refused first start (latch not spent by the refusal): hot start");
+    g_test_boot_record_interrupted = false;
+    g_test_live_pending = true;
+    exec_witness_run_start(false, 3);
+    TEST_CHECK(s_exec.witness.hot_start, "a live-edit copy (pending working copy of this profile): hot start");
+    g_test_live_pending = false;
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
+
     char *run = pe_read_control_source("profile_executor_run.c");
     TEST_CHECK(run != NULL, "read profile_executor_run.c");
     if (!run) return;
-    TEST_CHECK(strstr(run, "run_state_boot_record_interrupted()") != NULL, "profile_executor_run() asks run_state_boot_record_interrupted()");
+    const char *fn = strstr(run, "bool profile_executor_run(uint8_t profile_id");
+    TEST_CHECK(fn != NULL, "found profile_executor_run()");
+    if (fn) {
+        const char *start = strstr(fn, "exec_witness_run_start(at_run, profile_id);");
+        const char *commit = strstr(fn, "s_exec.state = PROFILE_EXEC_RUNNING;");
+        const char *consume = strstr(fn, "if (!at_run) run_state_boot_interrupted_consume();");
+        const char *note = strstr(fn, "exec_run_state_note(RUN_STATE_PHASE_RUNNING");
+        const char *last_refuse = NULL;
+        for (const char *p = fn; (p = strstr(p, "run_refuse_unlock(done_snap);")) != NULL; p++) last_refuse = p;
+        TEST_CHECK(start && commit && consume && note && last_refuse, "run start helper, RUNNING commit, consume and refusals all present");
+        TEST_CHECK(start && last_refuse && start > last_refuse, "the witness run start follows EVERY refusal (a refused start wipes nothing and spends no latch)");
+        TEST_CHECK(start && commit && start < commit && commit - start < 200, "the witness run start sits immediately before the RUNNING commit");
+        TEST_CHECK(consume && note && consume > note, "the latch is consumed only after the RUNNING commit and the breadcrumb");
+        TEST_CHECK(strstr(fn, "run_state_boot_record_interrupted") == NULL, "no per-process 'first run' flag: the latch is the only source");
+    }
     free(run);
+}
+
+static void test_wp7a_headroom_seeded_from_working_copy(void)
+{
+    TEST_SECTION("WP7a: firing headroom survives a restart from a lengthened working copy; autotune refuses setup");
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    const uint8_t saved_count = s_exec.profile.segment_count;
+    wp7a_arm_run();
+    double lz0[WITNESS_REC_ZONES] = {0};
+    s_exec.profile.segments[1].dwell_min = 100; /* the +90 working copy of a scheduled 10 min hold */
+    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x01, lz0), "setup from the working copy");
+    TEST_CHECK(s_exec.witness.added_min == 90 && witness_rec_headroom_min(&s_exec.witness) == WITNESS_FIRING_ADD_MAX_MIN - 90,
+               "restart from a +90 working copy: the firing already added 90, headroom is the rest (30)");
+    TEST_CHECK(!profile_executor_witness_setup(2, 10, 0x01, lz0), "a different witness segment on a re-setup is refused");
+    s_exec.profile.segments[1].dwell_min = 10;
+    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x03, lz0) && s_exec.witness.added_min == 90, "a re-setup keeps added minutes (frozen at the first setup)");
+    wp7a_arm_run();
+    s_exec.profile.segments[1].dwell_min = 5;
+    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x01, lz0) && s_exec.witness.added_min == 0, "a shortened working copy seeds 0, never negative");
+    wp7a_arm_run();
+    s_exec.at_run = true;
+    TEST_CHECK(!profile_executor_witness_setup(1, 10, 0x01, lz0), "setup refused during autotune (at_run)");
+    s_exec.at_run = false;
+    s_exec.profile.segments[1].dwell_min = 0;
+    witness_rec_reset(&s_exec.witness, false);
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    s_exec.profile.segment_count = saved_count;
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
 }
 
 static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
@@ -15459,7 +15546,8 @@ void run_test_profile_executor_prestart(void)
     test_wp7a_hot_start_tick();
     test_wp7a_duty_mean_300s();
     test_wp7a_executor_wiring();
-    test_wp7a_boot_interrupted_flag_reaches_run();
+    test_wp7a_run_start_hot_start_behaviour();
+    test_wp7a_headroom_seeded_from_working_copy();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();
     test_pid_no_derivative_kick_after_sensor_outage();

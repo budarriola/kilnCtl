@@ -32,7 +32,7 @@
 #include "readiness_gate.h"
 #include "relay_authority.h"
 #include "relay_off_tracker.h"
-#include "run_state.h" /* run_state_boot_record_interrupted() -- WP7a hot start */
+#include "run_state.h" /* run_state_boot_interrupted_latched()/consume() -- WP7a hot start */
 #include "safety_trip_words.h"
 #include "own_tc_start_gate.h"
 #include "sim_backend.h"
@@ -232,19 +232,20 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
 #else
 #define EXEC_WITNESS_NOINLINE static __attribute__((noinline))
 #endif
-/* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow. Caller holds s_exec.lock. */
-EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run)
+/* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
+ * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
+ * record (L7) nor spends the boot-interrupted latch. A fresh witness record; no segment named, so credit is not suppressed until witness
+ * setup. hot_start: a warm start, a live-edit copy (a pending working copy of this profile), the previous boot's firing never cleanly
+ * ended (the run_state latch; it survives the banner acknowledge and is consumed after this commit, see run_state.h), then any zone's
+ * late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
+EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, uint8_t profile_id)
 {
-    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): a fresh witness record; no segment named, so credit is not suppressed until witness setup.
-     * hot_start: a warm start, or the previous boot's firing never cleanly ended (first run of this boot only; later runs know), then any
-     * zone's late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
-    {
-        static bool s_not_first_run_of_boot; /* .bss, not .data */
-        const bool prev_unfinished = !s_not_first_run_of_boot && !at_run && run_state_boot_record_interrupted();
-        s_not_first_run_of_boot = true;
-        s_exec.witness_seg = WITNESS_REC_SEG_NONE;
-        witness_rec_reset(&s_exec.witness, false);
-        if (!at_run) (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL);
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    witness_rec_reset(&s_exec.witness, false);
+    if (!at_run) {
+        const bool prev_unfinished = run_state_boot_interrupted_latched();
+        const bool live_edit_copy = live_profile_has_pending_for_origin(profile_id);
+        (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, live_edit_copy, prev_unfinished, NULL);
     }
 }
 
@@ -1415,7 +1416,6 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
-    exec_witness_run_start(at_run); /* WP7a: out of line, profile_executor_run() is on the bx_flash_worker stack path */
     s_exec.target_c = baseline_target_c;
     s_exec.run_start_c = baseline_target_c;
     s_exec.total_elapsed_s = 0;
@@ -1802,6 +1802,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (at_run) {
         s_exec.at_board_lock = true; /* held through the hand-over gap until halt() or the engine clears it */
     }
+    exec_witness_run_start(at_run, profile_id); /* WP7a: out of line (bx_flash_worker stack path); after the last refusal */
     s_exec.state = PROFILE_EXEC_RUNNING;
     run_snapshot_buf_t start_snap;
     capture_run_snapshot(&start_snap);
@@ -1821,6 +1822,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * previous run's record in flash. From here on the stored record says a
      * firing is in progress until something records an ending. */
     exec_run_state_note(RUN_STATE_PHASE_RUNNING, &start_snap.snap);
+    /* L8: the early consume is deliberate: the stored record now says RUNNING, so the interrupted-boot latch has done its job (only a real
+     * firing consumes it; autotune and refused starts do not). */
+    if (!at_run) run_state_boot_interrupted_consume();
 
     ESP_LOGI(PE_TAG, "profile '%s' (id %u, zone_mask 0x%02X) running", p.name, profile_id, p.zone_mask);
     return true;

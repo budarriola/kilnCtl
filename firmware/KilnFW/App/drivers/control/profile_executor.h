@@ -725,20 +725,22 @@ bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone);
  * s_exec.lock; never call with a lock held. Mutators need a RUNNING/PAUSED run and return false otherwise. ---- */
 /* Copy of the record (no intervals); readable after the run until the next start. False before profile_executor_start(). */
 bool profile_executor_witness_snapshot(witness_rec_snap_t *out);
-/* Freeze witness_seg (a segment index of the running profile) and the scheduled peak hold; names the credit-suppression segment. Allowed again later
+/* Freeze witness_seg (a segment index of the running profile) and the scheduled peak hold at the FIRST setup (seeds the added minutes from the working copy); refused during autotune. A re-setup may only change zones (a different seg is refused)
  * (Change sets): zones still in placed_mask keep their observations. lz0[] = learned offsets in C. */
 bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min, uint8_t placed_mask,
                                     const double lz0[WITNESS_REC_ZONES]);
-/* Infer one zone's observation over this firing's recorded intervals (witness_infer_firing); mutates nothing. */
+/* Infer one zone's observation (witness_infer_firing); mutates nothing. *token = the commit token (commit refuses a stale one or status != OK). */
 bool profile_executor_witness_infer(int zone, const witness_cone_fit_t fit[WITNESS_SET_CONES],
-                                    const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out);
+                                    const witness_state_t states[WITNESS_SET_CONES], double l_cur, witness_inference_t *out,
+                                    uint32_t *token);
 /* Commit an ACCEPTED observation (after a confirmed apply); *learn_target = D over the recorded intervals (NaN for a look-again). */
-bool profile_executor_witness_commit(int zone, const witness_inference_t *inf, double *learn_target, bool *first_update);
+bool profile_executor_witness_commit(int zone, const witness_inference_t *inf, uint32_t token, double *learn_target,
+                                     bool *first_update);
 /* The record's part of a witness_zone_in_t (has_dt_cap/dt_cap, has_learned/l_z, dt_in_use, observed). */
 bool profile_executor_witness_zone_input(int zone, bool requested, const witness_inference_t *inf, int n_z, double l_z,
                                          witness_zone_in_t *out);
-/* The record's part of a witness_solve_in_t (witness_seg, scheduled_dwell_min, headroom_min, learned_start as given). */
-bool profile_executor_witness_solve_fill(bool learned_start, witness_solve_in_t *out);
+/* The record's part of a witness_solve_in_t (witness_seg, scheduled_dwell_min, headroom_min, learned_start = the one-shot token, consumed). */
+bool profile_executor_witness_solve_fill(witness_solve_in_t *out);
 /* True at most once per firing: the learned-offset-only solve at the start of the peak segment (decision 62). Marks it taken. */
 bool profile_executor_witness_take_learned_start(bool any_placed_learned);
 /* Spend the lengthening minutes of an accepted apply against the firing headroom. */

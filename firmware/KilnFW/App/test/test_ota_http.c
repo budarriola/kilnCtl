@@ -623,6 +623,8 @@ esp_err_t safety_link_send_rollback_ex(SafetyLinkClass *link, safety_link_rollba
 
 // run_state.h
 bool run_state_boot_record_interrupted(void) { return false; }
+bool run_state_boot_interrupted_latched(void) { return false; }
+void run_state_boot_interrupted_consume(void) {}
 
 // zones_http.h -- thermo_count=0 keeps ota_http_check_interlocks()'s per-zone
 // loop a no-op for every test in this file (none of them cares about zone

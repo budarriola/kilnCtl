@@ -82,6 +82,7 @@ typedef struct {
     run_state_record_t live;
 
     bool     wrote_this_boot; /* a run has overwritten the stored record since init */
+    volatile bool boot_interrupted_latch; /* WP7a: the loaded record was an interrupted firing; survives acknowledge (see run_state.h) */
     int64_t  last_write_us;
     bool     initialized;
 } run_state_ctx_t;
@@ -414,6 +415,7 @@ esp_err_t run_state_init(void)
     memset(&s_rs.boot, 0, sizeof(s_rs.boot));
     memset(&s_rs.live, 0, sizeof(s_rs.live));
     s_rs.boot_valid = false;
+    s_rs.boot_interrupted_latch = false;
     s_rs.wrote_this_boot = false;
     s_rs.last_write_us = (int64_t)hal_time_now_us();
     s_rs.initialized = true;
@@ -454,6 +456,7 @@ esp_err_t run_state_init(void)
 
     run_state_record_t boot = s_rs.boot;
     bool boot_valid = s_rs.boot_valid;
+    s_rs.boot_interrupted_latch = boot_valid && phase_is_interrupted(boot.phase); /* WP7a: acknowledged or not */
     xSemaphoreGive(s_rs.lock);
 
     if (!boot_valid || boot.phase == RUN_STATE_PHASE_NONE) {
@@ -577,6 +580,16 @@ bool run_state_boot_record_interrupted(void)
     bool interrupted = s_rs.boot_valid && !s_rs.boot.acknowledged && phase_is_interrupted(s_rs.boot.phase);
     xSemaphoreGive(s_rs.lock);
     return interrupted;
+}
+
+bool run_state_boot_interrupted_latched(void)
+{
+    return s_rs.boot_interrupted_latch;
+}
+
+void run_state_boot_interrupted_consume(void)
+{
+    s_rs.boot_interrupted_latch = false;
 }
 
 bool run_state_acknowledge(void)
