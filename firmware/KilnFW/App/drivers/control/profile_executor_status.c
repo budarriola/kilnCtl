@@ -7,6 +7,7 @@
 
 #include "profile_executor_internal.h"
 #include "profile_history_search.h"
+#include "profile_trims.h" /* profile_peak_segment_index() */
 
 #include <math.h>
 #include <stdlib.h> /* free() -- firing-history blob is heap-allocated, see get_firing_history() */
@@ -781,7 +782,9 @@ bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask,
     /* L4: an autotune run (at_run) is no firing. HIGH 2: the working copy's peak hold minus the scheduled one is what the firing
      * already added (live pickup swaps the working copy into s_exec.profile); only the first setup seeds it (witness_rec_setup). */
     if (witness_run_active_locked() && !s_exec.at_run && witness_seg < s_exec.profile.segment_count) {
-        ok = witness_rec_setup(&s_exec.witness, witness_seg, (int)s_exec.profile.segments[witness_seg].dwell_min, placed_mask, lz0);
+        const profile_segment_t *ws = &s_exec.profile.segments[witness_seg];
+        ok = witness_rec_setup(&s_exec.witness, witness_seg, (int)ws->dwell_min, ws->target_c,
+                               profile_peak_segment_index(&s_exec.profile) == (int)witness_seg, placed_mask, lz0);
     }
     if (ok) {
         s_exec.witness_seg = witness_seg; /* sec 4.6: from now the dwell credit is not spent there */

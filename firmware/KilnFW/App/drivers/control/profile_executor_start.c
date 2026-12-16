@@ -21,7 +21,6 @@
 #include "startup_faults.h"
 #include "zones_config_accessors.h"
 
-_Static_assert(WITNESS_REC_MAX_SEGS >= PROFILE_MAX_SEGMENTS, "witness origin hold capture must cover every segment");
 _Static_assert(WITNESS_REC_ZONES >= MAX31856_CHANNEL_COUNT, "witness record must hold every executor zone (L5)");
 
 esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_null,
@@ -29,7 +28,7 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
 {
     memset(&s_exec, 0, sizeof(s_exec));
     s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: .bss is zero, "no witness segment" is 0xFF */
-    witness_rec_reset(&s_exec.witness, false);
+    witness_rec_reset(&s_exec.witness, false, 0);
     s_exec.io = io_or_null;
     s_exec.thermo_bus = thermo_bus_or_null;
     s_exec.safety = safety_or_null;

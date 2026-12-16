@@ -6508,11 +6508,12 @@ static void wp7a_arm_run(void)
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
     s_exec.at_run = false;
     s_exec.warm_started = false;
-    witness_rec_reset(&s_exec.witness, false);
-    {
-        static const uint16_t origin_hold[3] = {0, 20, 10}; /* the ORIGIN profile holds captured at the RUNNING commit */
-        witness_rec_set_origin(&s_exec.witness, origin_hold, 3);
-    }
+    witness_rec_reset(&s_exec.witness, false, 0);
+    witness_rec_set_origin_peak(&s_exec.witness, 20, 1222.0f); /* the ORIGIN peak captured at the RUNNING commit; segment 1 is the peak */
+    for (int i = 0; i < 3; i++) s_exec.profile.segments[i].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    s_exec.profile.segments[0].target_c = 100.0f;
+    s_exec.profile.segments[1].target_c = 1222.0f;
+    s_exec.profile.segments[2].target_c = 500.0f;
 }
 
 static void test_wp7a_credit_suppressed_on_witness_segment(void)
@@ -6597,7 +6598,7 @@ static void test_wp7a_witness_api_and_snapshot(void)
     witness_rec_snap_t ws;
     TEST_CHECK(profile_executor_witness_snapshot(&ws) && ws.setup && ws.z[0].placed && ws.z[1].placed && !ws.z[2].placed, "witness snapshot copy");
     /* a snapshot of an idle executor says "no witness segment", not segment 0 */
-    witness_rec_reset(&s_exec.witness, false);
+    witness_rec_reset(&s_exec.witness, false, 0);
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
     s_exec.state = PROFILE_EXEC_IDLE;
     profile_executor_get_status(&st);
@@ -6636,7 +6637,7 @@ static void test_wp7a_hot_start_tick(void)
     TEST_CHECK(s_exec.witness.hot_start, "never downgrades");
     memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
     memset(&s_exec.zones[1], 0, sizeof(s_exec.zones[1]));
-    witness_rec_reset(&s_exec.witness, false);
+    witness_rec_reset(&s_exec.witness, false, 0);
 }
 
 static void test_wp7a_duty_mean_300s(void)
@@ -6684,7 +6685,7 @@ static void test_wp7a_executor_wiring(void)
     char *run = pe_read_control_source("profile_executor_run.c");
     TEST_CHECK(run != NULL, "read profile_executor_run.c");
     if (run) {
-        TEST_CHECK(strstr(run, "s_exec.witness_seg = WITNESS_REC_SEG_NONE;") != NULL && strstr(run, "witness_rec_reset(&s_exec.witness, false);") != NULL,
+        TEST_CHECK(strstr(run, "s_exec.witness_seg = WITNESS_REC_SEG_NONE;") != NULL && strstr(run, "witness_rec_reset(&s_exec.witness, false, s_witness_run_id);") != NULL,
                    "run start clears the witness segment and the record");
         TEST_CHECK(strstr(run, "witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, live_edit_copy, prev_unfinished, NULL)") != NULL,
                    "run start sets hot_start from warm start / live-edit copy / previous firing unfinished");
@@ -6758,22 +6759,33 @@ static void test_wp7a_headroom_seeded_from_working_copy(void)
     const uint8_t saved_count = s_exec.profile.segment_count;
     wp7a_arm_run();
     double lz0[WITNESS_REC_ZONES] = {0};
-    /* the real run start captures the ORIGIN hold (10 min) from the stored profile; the executor then runs the +90 working copy (100 min) */
+    /* the real run start captures the ORIGIN peak (10 min at 1222 C) from the stored profile; the executor then runs the +90 working
+     * copy with a segment INSERTED before the peak (peak index 1 -> 2) */
     profile_t origin;
     memset(&origin, 0, sizeof origin);
-    origin.segment_count = 3;
+    origin.segment_count = 2;
+    origin.segments[0].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    origin.segments[0].target_c = 500.0f;
+    origin.segments[1].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    origin.segments[1].target_c = 1222.0f;
     origin.segments[1].dwell_min = 10;
     exec_witness_run_start(false, true, &origin);
-    s_exec.profile.segments[1].dwell_min = 100;
-    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness.scheduled_dwell_min == 10, "setup from the working copy: the scheduled hold is the captured origin hold, not a caller value");
+    s_exec.profile.segment_count = 3;
+    for (int i = 0; i < 3; i++) s_exec.profile.segments[i].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    s_exec.profile.segments[0].target_c = 500.0f;
+    s_exec.profile.segments[1].target_c = 800.0f; /* inserted */
+    s_exec.profile.segments[2].target_c = 1222.0f;
+    s_exec.profile.segments[2].dwell_min = 100;
+    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness.setup_refusal == WITNESS_SETUP_PEAK_CHANGED, "the inserted segment is not the peak: refused (peak_changed)");
+    s_exec.profile.segments[2].target_c = 1250.0f;
+    TEST_CHECK(!profile_executor_witness_setup(2, 0x01, lz0) && s_exec.witness.setup_refusal == WITNESS_SETUP_PEAK_CHANGED, "an edited peak target: refused (peak_changed)");
+    s_exec.profile.segments[2].target_c = 1222.0f;
+    TEST_CHECK(profile_executor_witness_setup(2, 0x01, lz0) && s_exec.witness.scheduled_dwell_min == 10, "a segment inserted before the peak: the scheduled hold is still the captured origin peak hold");
     TEST_CHECK(s_exec.witness.added_min == 90 && witness_rec_headroom_min(&s_exec.witness) == WITNESS_FIRING_ADD_MAX_MIN - 90,
                "restart from a +90 working copy: the firing already added 90, headroom is the rest (30)");
-    TEST_CHECK(!profile_executor_witness_setup(2, 0x01, lz0), "a different witness segment on a re-setup is refused");
-    s_exec.profile.segments[1].dwell_min = 10;
-    TEST_CHECK(profile_executor_witness_setup(1, 0x03, lz0) && s_exec.witness.added_min == 90, "a re-setup keeps added minutes (frozen at the first setup)");
-    wp7a_arm_run();
-    s_exec.witness.origin_n = 0;
-    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0), "no captured origin hold: first setup refused");
+    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0), "a different witness segment on a re-setup is refused");
+    s_exec.profile.segments[2].dwell_min = 10;
+    TEST_CHECK(profile_executor_witness_setup(2, 0x03, lz0) && s_exec.witness.added_min == 90, "a re-setup keeps added minutes (frozen at the first setup)");
     wp7a_arm_run();
     s_exec.profile.segments[1].dwell_min = 5;
     TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness.added_min == 0, "a shortened working copy seeds 0, never negative");
@@ -6782,7 +6794,7 @@ static void test_wp7a_headroom_seeded_from_working_copy(void)
     TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0), "setup refused during autotune (at_run)");
     s_exec.at_run = false;
     s_exec.profile.segments[1].dwell_min = 0;
-    witness_rec_reset(&s_exec.witness, false);
+    witness_rec_reset(&s_exec.witness, false, 0);
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
     s_exec.profile.segment_count = saved_count;
     s_exec.state = saved_state;

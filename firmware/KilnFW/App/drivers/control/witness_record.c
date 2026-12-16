@@ -9,12 +9,10 @@
 
 static bool zone_ok(int zone) { return zone >= 0 && zone < WITNESS_REC_ZONES; }
 
-static uint16_t s_run_counter; /* .bss: counts record resets for the whole boot, so infer/commit tokens never collide across runs */
-
-void witness_rec_reset(witness_record_t *r, bool hot_start)
+void witness_rec_reset(witness_record_t *r, bool hot_start, uint8_t run_id)
 {
     memset(r, 0, sizeof *r);
-    r->gen = ++s_run_counter;
+    r->run_id = run_id;
     r->witness_seg = WITNESS_REC_SEG_NONE;
     r->hot_start = hot_start;
     for (int i = 0; i < WITNESS_REC_ZONES; i++) r->first_reading_c[i] = NAN;
@@ -35,25 +33,34 @@ bool witness_rec_hot_start_update(witness_record_t *r, bool warm_started, bool l
     return r->hot_start;
 }
 
-void witness_rec_set_origin(witness_record_t *r, const uint16_t *dwell_min, int n)
+void witness_rec_set_origin_peak(witness_record_t *r, int dwell_min, float target_c)
 {
-    r->origin_n = 0;
-    if (dwell_min == NULL) return;
-    if (n > WITNESS_REC_MAX_SEGS) n = WITNESS_REC_MAX_SEGS;
-    for (int i = 0; i < n; i++) r->origin_dwell_min[i] = dwell_min[i];
-    r->origin_n = (uint8_t)(n > 0 ? n : 0);
+    r->origin_valid = true;
+    r->origin_peak_dwell_min = (uint16_t)(dwell_min < 0 ? 0 : dwell_min > 65535 ? 65535 : dwell_min);
+    r->origin_peak_target_c = target_c;
 }
 
-bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, uint8_t placed_mask,
-                       const double lz0[WITNESS_REC_ZONES])
+bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, float working_target_c, bool working_is_peak,
+                       uint8_t placed_mask, const double lz0[WITNESS_REC_ZONES])
 {
     if (r->setup) {
-        if (witness_seg != r->witness_seg) return false; // M1: a re-setup only changes zones
+        if (witness_seg != r->witness_seg) { // M1: a re-setup only changes zones
+            r->setup_refusal = WITNESS_SETUP_SEG_CHANGED;
+            return false;
+        }
     } else {
-        if (witness_seg >= r->origin_n) return false; // no captured origin hold for this segment: nothing to freeze
+        if (!r->origin_valid) {
+            r->setup_refusal = WITNESS_SETUP_NO_ORIGIN;
+            return false;
+        }
+        if (!working_is_peak || !(fabsf(working_target_c - r->origin_peak_target_c) < 0.05f)) {
+            r->setup_refusal = WITNESS_SETUP_PEAK_CHANGED; // the peak moved or was edited: the origin hold no longer describes it
+            return false;
+        }
+        r->setup_refusal = WITNESS_SETUP_OK;
         r->setup = true;
         r->witness_seg = witness_seg;
-        r->scheduled_dwell_min = r->origin_dwell_min[witness_seg]; // the ORIGIN profile's hold, captured at run start
+        r->scheduled_dwell_min = r->origin_peak_dwell_min; // the ORIGIN profile's peak hold, captured at run start
         const int seed = working_dwell_min - r->scheduled_dwell_min;
         r->added_min = seed > 0 ? seed : 0; // HIGH 2
     }
@@ -114,7 +121,7 @@ void witness_rec_infer(const witness_record_t *r, int zone, const witness_cone_f
     if (token) *token = 0;
     if (!zone_ok(zone)) return;
     const witness_rec_zone_t *z = &r->z[zone];
-    if (token) *token = ((uint32_t)r->gen << 16) | z->zseq;
+    if (token) *token = ((uint32_t)r->run_id << 24) | ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq;
     const double d0 = z->observed ? z->dt_use : l_cur;
     witness_infer_firing(fit, states, z->lo, z->hi, z->nint, d0, z->lz0, out);
 }
@@ -127,7 +134,7 @@ bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t
     if (!zone_ok(zone) || !r->z[zone].placed || inf == NULL) return false;
     witness_rec_zone_t *z = &r->z[zone];
     if (inf->status != WITNESS_INF_OK) return false; // M4: never store a refused / NaN interval
-    if (token != (((uint32_t)r->gen << 16) | z->zseq)) return false; // M4: stale infer
+    if (token != (((uint32_t)r->run_id << 24) | ((uint32_t)r->run_id << 24) | ((uint32_t)r->gen << 16) | z->zseq)) return false; // M4: stale infer
     z->dt_use = inf->dt_new;
     double tgt = NAN;
     if (!inf->look_again) {

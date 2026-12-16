@@ -26,6 +26,7 @@
 #include "live_profile.h"
 #include "ota_state.h"
 #include "profiles_builtin.h" /* PROFILE_BUILTIN_ID_BASE -- HP-02 refusal exempts builtins */
+#include "profile_trims.h"
 #include "profile_rule_target.h" /* spare-relay WP-3: aux rule targets 8..11 */
 #include "profile_trim_zones.h"
 #include "profiles_store.h"
@@ -232,6 +233,12 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
 #else
 #define EXEC_WITNESS_NOINLINE static __attribute__((noinline))
 #endif
+#if defined(_MSC_VER)
+static uint8_t exec_witness_boot_seed(void) { return 0x5A; }
+#else
+#include "esp_random.h"
+static uint8_t exec_witness_boot_seed(void) { return (uint8_t)esp_random(); }
+#endif
 /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
  * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
  * record (L7) nor spends the boot-interrupted latch. A fresh witness record; no segment named, so credit is not suppressed until witness
@@ -240,13 +247,19 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
  * late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
 EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, bool live_edit_copy, const profile_t *origin)
 {
+    /* token run id: random per-boot seed (host: fixed), +1 per run, so tokens never repeat across runs or boots */
+    static uint8_t s_witness_run_id; /* .bss */
+    static bool s_witness_run_id_seeded;
+    if (!s_witness_run_id_seeded) {
+        s_witness_run_id = exec_witness_boot_seed();
+        s_witness_run_id_seeded = true;
+    }
+    s_witness_run_id++;
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
-    witness_rec_reset(&s_exec.witness, false);
-    {   /* the ORIGIN hold per segment (p was loaded from the stored slot, before the first-tick working-copy pickup): the scheduled hold */
-        uint16_t d[WITNESS_REC_MAX_SEGS];
-        const int n = origin->segment_count < WITNESS_REC_MAX_SEGS ? origin->segment_count : WITNESS_REC_MAX_SEGS;
-        for (int i = 0; i < n; i++) d[i] = (uint16_t)origin->segments[i].dwell_min;
-        witness_rec_set_origin(&s_exec.witness, d, n);
+    witness_rec_reset(&s_exec.witness, false, s_witness_run_id);
+    {   /* the ORIGIN peak hold and target (p was loaded from the stored slot, before the first-tick working-copy pickup) */
+        const int pk = profile_peak_segment_index(origin);
+        if (pk >= 0) witness_rec_set_origin_peak(&s_exec.witness, (int)origin->segments[pk].dwell_min, origin->segments[pk].target_c);
     }
     if (!at_run) {
         const bool prev_unfinished = run_state_boot_interrupted_latched();
