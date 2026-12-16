@@ -303,6 +303,16 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "{\"zone\":1,\"kind\":\"refused\",\"flags\":256,\"flag_names\":[\"refused_reach_stop\"],\"k\":null") != NULL, "a refused zone: no numbers");
     TEST_CHECK(strstr(s_reply, "\"zone\":2") == NULL, "an untuned zone is not listed");
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "nan") == NULL, "still one closed JSON object, no NaN token");
+    {   /* E3p MED-C: the relay-window skip is named in the run flags and in the zone's result flags */
+        const uint32_t save_flags = f_status.az_flags;
+        f_status.az_flags |= AUTOTUNE_AZ_FLAG_RELAY_WINDOW;
+        f_az_res[0].flags = AUTOTUNE_AZ_RF_RELAY_WINDOW;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"relay_window\"]") != NULL && strstr(s_reply, "\"flags\":262144,\"flag_names\":[\"relay_window\"]") != NULL,
+                   "relay_window named in az_flag_names and in the result's flag_names");
+        f_status.az_flags = save_flags;
+        f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
+    }
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "unit F selected: JSON stays Celsius, temp_unit says F");
