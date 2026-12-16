@@ -3276,7 +3276,7 @@ function witnessLookAgainText(due_ms, now_ms, clockOk) {
 // run: the identity of the firing the reminder belongs to (st.witness.run); a different run, or a finished one, drops it.
 function witnessScheduleFollowup(min, now_ms, run) {
   var m = Number(min) || 0;
-  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m, run: run === undefined ? null : run } : null;
+  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m, run: (run === undefined || run === null) ? null : String(run) } : null;
   try { if (witnessFollow) sessionStorage.setItem(WITNESS_FU_KEY, JSON.stringify(witnessFollow)); else sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e) { /* storage may be blocked */ }
 }
 
@@ -3285,7 +3285,7 @@ function witnessLoadFollowup() {
   var f = null;
   try { var s = sessionStorage.getItem(WITNESS_FU_KEY); f = s ? JSON.parse(s) : null; } catch (e) { f = null; }
   var ok = f !== null && typeof f === 'object' && !Array.isArray(f) && typeof f.due_ms === 'number' && isFinite(f.due_ms) && f.due_ms > 0 &&
-    typeof f.min === 'number' && isFinite(f.min) && f.min > 0 && f.min <= 120 && (f.run === null || (typeof f.run === 'number' && isFinite(f.run)));
+    typeof f.min === 'number' && isFinite(f.min) && f.min > 0 && f.min <= 120 && (f.run === null || (typeof f.run === 'string' && /^[0-9]{1,20}$/.test(f.run)));
   witnessFollow = ok ? { due_ms: f.due_ms, min: f.min, run: f.run } : null;
   if (!ok) { try { sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e2) { /* storage may be blocked */ } }
 }
@@ -3294,7 +3294,7 @@ function witnessLoadFollowup() {
 function witnessFollowupLive(st, wit, now_ms) {
   if (!witnessFollow) return false;
   if (!st || st.state === 'idle' || st.state === 'done' || st.state === 'aborted' || st.state === 'faulted') return false;
-  if (witnessFollow.run === null || !wit || wit.run === undefined || Number(wit.run) !== Number(witnessFollow.run)) return false;
+  if (witnessFollow.run === null || !wit || wit.run === undefined || String(wit.run) !== String(witnessFollow.run)) return false;
   return now_ms - witnessFollow.due_ms < 86400000;
 }
 

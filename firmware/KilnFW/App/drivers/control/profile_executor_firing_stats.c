@@ -960,6 +960,8 @@ static esp_err_t firing_stats_erase_impl(uint8_t profile_id)
     // failure above returned early and left the cache alone. See this file's
     // "last-run-started RAM cache" section.
     firing_stats_cache_store(profile_id, 0);
+    /* WP10: the cone-check summaries of this profile's runs go with its history (a failure only leaves stale summaries that no history entry can match). */
+    (void)witness_run_store_erase_profile(profile_id);
     return ESP_OK;
 }
 

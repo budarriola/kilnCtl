@@ -601,17 +601,21 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
         size_t w = o - 1u; /* overwrite the closing brace */
         w += (size_t)snprintf(json + w, json_cap - w, ",\"tc_runs\":[");
         bool first = true;
-        for (size_t i = 0; i < record_count; i++) {
+        witness_run_ring_t *ring = witness_run_store_load(); /* ONE load per request (heap), then a find per record */
+        for (size_t i = 0; ring != NULL && i < record_count; i++) {
             witness_tc_sum_t sum;
-            if (!witness_run_store_get((uint8_t)id, records[i].run_started_unix_s, &sum)) continue;
-            char items[FH_TC_RUN_ITEM_MAX];
-            (void)witness_run_store_items_json(&sum, items, sizeof items);
-            const int n = snprintf(json + w, json_cap - w, "%s{\"run_started_unix_s\":%lu,\"tc_run\":%s}", first ? "" : ",",
-                                   (unsigned long)records[i].run_started_unix_s, items);
-            if (n < 0 || (size_t)n >= json_cap - w - 3u) break; /* keep room for the closing */
-            w += (size_t)n;
+            if (!witness_run_ring_find(ring, (uint8_t)id, records[i].run_started_unix_s, &sum)) continue;
+            if (json_cap - w < FH_TC_RUN_ITEM_MAX + 3u) break; /* keep room for one more entry and the closing */
+            /* straight into the response buffer: no stack copy of the items */
+            const int n = snprintf(json + w, json_cap - w, "%s{\"run_started_unix_s\":%lu,\"tc_run\":", first ? "" : ",", (unsigned long)records[i].run_started_unix_s);
+            if (n < 0) break;
+            const size_t k = witness_run_store_items_json(&sum, json + w + (size_t)n, json_cap - w - (size_t)n - 3u);
+            if (k == 0) break;
+            w += (size_t)n + k;
+            json[w++] = '}';
             first = false;
         }
+        free(ring);
         w += (size_t)snprintf(json + w, json_cap - w, "]}");
         o = w;
     }

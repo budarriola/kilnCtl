@@ -61,7 +61,7 @@ function makeEnv(unit, role) {
   env.run = (code) => vm.runInContext(code, ctx);
   return env;
 }
-const wit = (o) => Object.assign({ run: 31864771072, setup: true, hot_start: false, pre_done: false, seq: 3, placed_mask: 6, observed_mask: 0, pinned_zone: null, cone_set: ['5', '6', '7'],
+const wit = (o) => Object.assign({ run: '31864771072', setup: true, hot_start: false, pre_done: false, seq: 3, placed_mask: 6, observed_mask: 0, pinned_zone: null, cone_set: ['5', '6', '7'],
   zones: [{ zone: 1, placed: true, observed: false, anchored: false }, { zone: 2, placed: true, observed: true, anchored: true }] }, o || {});
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
@@ -251,13 +251,13 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   }
   // ---- review fix 3: the follow-up is scoped to its run ----
   {
-    const RUN = 31864771072;
+    const RUN = '31864771072';
     const mk = (stored, st) => { const e = makeEnv('c', 'admin'); if (stored !== undefined) e.store.kcWitnessFollowup = stored; e.run('witnessLoadFollowup()'); e.ctx.st = st; e.run('renderWitnessIcon(st)'); return e; };
     const live = (o) => ({ state: 'running', zones: [{ zone: 1 }], witness: wit(Object.assign({ run: RUN, pre_done: true }, o || {})) });
     const good = JSON.stringify({ due_ms: Date.now() + 600000, min: 10, run: RUN });
     let F = mk(good, live());
     assert(F.run('witnessFollow') && F.run('witnessFollow').min === 10 && /class="wfu">Look again/.test(F.els.witnessConeIcon.innerHTML), 'reload: a stored follow-up of the same run is restored and shown');
-    F = mk(good, live({ run: RUN + 1 }));
+    F = mk(good, live({ run: '31864771073' }));
     assert(F.run('witnessFollow') === null && !('kcWitnessFollowup' in F.store) && !/wfu/.test(F.els.witnessConeIcon.innerHTML), 'a run mismatch drops the follow-up and clears the session value');
     ['done', 'faulted', 'aborted', 'idle'].forEach((s) => {
       const T = mk(good, Object.assign(live(), { state: s }));

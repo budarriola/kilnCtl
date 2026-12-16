@@ -85,6 +85,10 @@ typedef struct {
  * here is exactly the kind of cross-task counter this codebase already uses
  * _Atomic for (see wifi_provision_http.c's s_httpd_open_sockets). */
 static _Atomic uint32_t s_live_profile_generation;
+/* WP10: a change counter for edits that do NOT go through the working copy (a profile delete). The witness status cache includes it in its key. */
+static _Atomic uint32_t s_live_profile_change_epoch;
+void live_profile_note_change(void) { atomic_fetch_add(&s_live_profile_change_epoch, 1u); }
+uint32_t live_profile_change_epoch(void) { return atomic_load(&s_live_profile_change_epoch); }
 
 /* A1 (REVIEW_WEB4_TESTS): the web request (profiles_live_http.c) and the LCD task (live_edit_apply.c) both
  * write the working copy. This lock makes "generation check + verified save + generation bump" one section

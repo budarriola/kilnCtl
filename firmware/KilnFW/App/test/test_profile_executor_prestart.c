@@ -920,6 +920,9 @@ bool relay_authority_reset_in_flight(void)
 // exercise the live-edit pickup path. Settable (arm_live_edit_pickup() below)
 // for a live-edit test that DOES need to drive the real
 // reload_live_profile_if_changed() body once.
+static uint32_t s_test_live_profile_epoch = 0;
+void live_profile_note_change(void) { s_test_live_profile_epoch++; }
+uint32_t live_profile_change_epoch(void) { return s_test_live_profile_epoch; }
 static uint32_t s_test_live_profile_generation = 0;
 uint32_t live_profile_generation(void)
 {
@@ -12678,6 +12681,7 @@ static void test_firing_stats_persist_stores_the_cone_check_summary(void)
 {
     TEST_SECTION("WP10: a run end stores that run's cone-check summary next to its history entry (separate file, keyed by profile and run start)");
     fs_fresh_mounted();
+    (void)witness_run_store_erase(); /* fs_fresh_mounted() does not know this file: start from an empty ring */
     profile_firing_run_record_t rec;
     memset(&rec, 0, sizeof(rec));
     rec.profile_id = 4;
@@ -12702,6 +12706,7 @@ static void test_firing_stats_persist_stores_the_cone_check_summary(void)
     TEST_CHECK(!witness_run_store_get(4, 1800000501u, &got) && !witness_run_store_get(5, 1800000500u, &got), "another run or profile does not match it");
     profile_firing_run_record_t out[PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH];
     TEST_CHECK(profile_executor_get_firing_history(4, out, PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH) >= 1u, "the history entry itself was still written");
+    TEST_CHECK(firing_stats_erase(4) == ESP_OK && !witness_run_store_get(4, 1800000500u, &got), "erasing the profile's history removes its stored cone-check summaries too");
     s_exec.witness.tc_seen = false;
 }
 

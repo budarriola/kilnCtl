@@ -2417,6 +2417,7 @@ profiles_delete_result_t profiles_delete_slot(uint8_t id)
         ESP_LOGE(PROFILES_TAG, "nvs_erase_slot(%u) failed: %s -- slot kept, retry", id, esp_err_to_name(err));
         return PROFILES_DELETE_PERSIST_FAILED;
     }
+    live_profile_note_change(); /* WP10: the witness status cache must not outlive a delete */
     return PROFILES_DELETE_OK;
 }
 

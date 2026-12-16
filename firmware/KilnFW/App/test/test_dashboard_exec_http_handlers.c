@@ -502,8 +502,15 @@ size_t dashboard_format_firing_history_json(char *json, size_t cap, uint8_t id, 
     (void)r; (void)n;
     return (size_t)snprintf(json, cap, "{\"profile_id\":%u,\"runs\":[]}", (unsigned)id);
 }
-bool witness_run_store_get(uint8_t id, uint32_t started, witness_tc_sum_t *out)
+static int f_ring_loads;
+witness_run_ring_t *witness_run_store_load(void)
 {
+    f_ring_loads++;
+    return calloc(1, sizeof(witness_run_ring_t));
+}
+bool witness_run_ring_find(const witness_run_ring_t *r, uint8_t id, uint32_t started, witness_tc_sum_t *out)
+{
+    (void)r;
     if (id != 3u || started != 2222u) return false; /* only the second run has a stored summary */
     memset(out, 0, sizeof(*out));
     return true;
@@ -518,7 +525,9 @@ static void test_firing_history_tc_runs(void)
     TEST_SECTION("GET /api/firing_history appends tc_runs for the runs that have a stored cone-check summary");
     f_hist_n = 2;
     s_sends = 0;
+    f_ring_loads = 0;
     TEST_CHECK(firing_history_get_handler(NULL) == ESP_OK && s_sends == 1, "answered");
+    TEST_CHECK(f_ring_loads == 1, "the ring is loaded once per request, not once per record");
     TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[{\"run_started_unix_s\":2222,\"tc_run\":[{\"zone\":1}]}]}") == 0,
                "the run with a stored summary is listed by its start time; the one without is not; the object stays well formed");
     f_hist_n = 0;

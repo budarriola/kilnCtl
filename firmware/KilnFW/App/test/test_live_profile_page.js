@@ -259,8 +259,16 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(/zone 1 \+11\s\u00b0F/.test(F.run('trimsText(p)')), 'live page: the trims follow the Fahrenheit selection');
   assert(C.run('trimsText({ zone_trim_c: [0, 0, 0], trim_seg: 255 })') === '' && C.run('trimsText({})') === '' && C.run('trimsText(null)') === '' && C.run('trimsText({ zone_trim_c: ["x", null, NaN] })') === '', 'no trims or garbage shows nothing');
   assert(!/\+0\b/.test(nb(C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })'))) && C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })') === '', 'a sub-0.05 trim shows nothing (never "+0")');
+  C.ctx.window.kcSessionRole = 'viewer';
   C.run('renderTrims(p)');
   assert(C.el('trimsRow').style.display === '' && /read only/.test(C.el('trimsText').textContent), 'the trims row is shown with the read-only text');
+  assert(C.el('clearTrimsBtn').style.display === 'none', 'a non-admin sees the trims but no Clear trims button');
+  C.ctx.window.kcSessionRole = 'admin';
+  C.run('renderTrims(p)');
+  assert(C.el('clearTrimsBtn').style.display === '', 'an admin gets the Clear trims button');
+  C.ctx.window.kcSessionRole = undefined;
+  C.run('renderTrims(p)');
+  assert(C.el('clearTrimsBtn').style.display === 'none', 'an unknown role gets no button either');
   C.run('renderTrims({ zone_trim_c: [0, 0, 0], trim_seg: 255 })');
   assert(C.el('trimsRow').style.display === 'none', 'and hidden when the working copy has none');
   assert(SRC.indexOf("kcConfirm('Clear the cone-check trims?") !== -1 && SRC.indexOf("if (ok) saveWorking(['clear_trims=1']);") !== -1 && /if \(dirty\) \{[^}]*Save or reload your edits first/.test(SRC),
@@ -277,7 +285,9 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(e(15, { zone_trim_c: [0, 6, 0] }) === 'Includes cone corrections: peak hold +15 min, zone 1 +6 \u00b0C', 'end prompt: peak hold and zone trim, as the plan words it');
   assert(e(-10, { zone_trim_c: [0, 0, 0] }) === 'Includes cone corrections: peak hold -10 min' && e(0, { zone_trim_c: [0, 0, 0] }) === '' && e(0, null) === '' && e('x', {}) === '', 'end prompt: hold only, nothing at all, junk');
   assert(/zone 1 \+11\s\u00b0F/.test(F.run('endPromptLine(0, p)')), 'end prompt: unit aware');
-  assert(SRC.indexOf("endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, currentWorking)") !== -1, 'the decision card asks the status for the net hold change and writes the end-prompt line (source pin)');
+  assert(/endPromptLine\(ex && ex\.witness \? ex\.witness\.net_min : 0, work\)/.test(SRC) && /work = res\[1\] \|\| currentWorking/.test(SRC), 'the decision card asks the status for the net hold change and writes the end-prompt line, reading the working copy itself (source pin)');
+  assert(/if \(!endPromptAsked\) \{\s+endPromptAsked = true;/.test(SRC) && /decisionCard\.style\.display = 'none';\s+endPromptAsked = false;/.test(SRC), 'the end-prompt fetch happens once per pending decision, re-armed when the decision is gone (source pin)');
+  assert(C.run('endPromptLine(15, null)') === 'Includes cone corrections: peak hold +15 min', 'the end-prompt line copes with no working copy');
   // The profile editor's own copy.
   const PN = ['trimsText'];
   const PC = mk(PROFILES_SRC, PN, 'c'), PF = mk(PROFILES_SRC, PN, 'f');

@@ -157,7 +157,37 @@ static void test_file(void)
     TEST_CHECK(pref_cfg_fs_commit(WITNESS_RUN_STORE_FILE_PATH, shortb, sizeof(shortb), 200u, "test") == ESP_OK && !witness_run_store_get(5, 3000u, &out),
                "a short file reads as empty");
     TEST_CHECK(witness_run_store_erase() == ESP_OK && !witness_run_store_get(5, 3000u, &out), "erase removes the file");
+    // a firing-history slot delete takes that profile's summaries with it and leaves the others
+    TEST_CHECK(witness_run_store_record(5, 4000u, &a) == ESP_OK && witness_run_store_record(6, 4000u, &a) == ESP_OK && witness_run_store_record(5, 4001u, &a) == ESP_OK,
+               "setup: runs of two profiles");
+    TEST_CHECK(witness_run_store_erase_profile(5) == ESP_OK, "erase_profile succeeds");
+    TEST_CHECK(!witness_run_store_get(5, 4000u, &out) && !witness_run_store_get(5, 4001u, &out) && witness_run_store_get(6, 4000u, &out), "profile 5's entries are gone, profile 6's remain");
+    uint32_t rev_a = 0, rev_b = 0;
+    size_t l = 0;
+    witness_run_ring_t chk;
+    (void)pref_cfg_fs_load_var_checked(WITNESS_RUN_STORE_FILE_PATH, &chk, sizeof(chk), &l, &rev_a);
+    TEST_CHECK(witness_run_store_erase_profile(5) == ESP_OK, "erase_profile of a profile with no entries is fine");
+    (void)pref_cfg_fs_load_var_checked(WITNESS_RUN_STORE_FILE_PATH, &chk, sizeof(chk), &l, &rev_b);
+    TEST_CHECK(rev_a == rev_b, "and writes nothing");
+    witness_run_ring_t *whole = witness_run_store_load();
+    TEST_CHECK(whole != NULL && whole->count == 1 && witness_run_ring_find(whole, 6, 4000u, &out), "load returns the whole ring in one go");
+    free(whole);
     twr_unmount();
+}
+
+static void test_remove_profile(void)
+{
+    TEST_SECTION("witness run ring: removing a profile keeps the others in order and zeroes the tail");
+    witness_run_ring_t r;
+    witness_run_ring_init(&r);
+    const witness_tc_sum_t a = twr_sum(14.3f, 22.0f);
+    witness_run_ring_insert(&r, 5, 100u, &a);
+    witness_run_ring_insert(&r, 6, 101u, &a);
+    witness_run_ring_insert(&r, 5, 102u, &a);
+    witness_run_ring_insert(&r, 7, 103u, &a);
+    TEST_CHECK(witness_run_ring_remove_profile(&r, 5) == 2 && r.count == 2 && r.e[0].started_unix_s == 103u && r.e[1].started_unix_s == 101u, "two removed, order kept");
+    TEST_CHECK(witness_run_ring_validate(&r, sizeof(r)), "the result still validates (the tail is zeroed)");
+    TEST_CHECK(witness_run_ring_remove_profile(&r, 9) == 0 && r.count == 2, "an absent profile removes nothing");
 }
 
 static void test_items_json(void)
@@ -178,6 +208,7 @@ static void test_items_json(void)
 void run_test_witness_run_store(void)
 {
     test_items_json();
+    test_remove_profile();
     test_ring_pure();
     test_validator();
     test_file();

@@ -1350,18 +1350,30 @@ static esp_err_t wit_learn_edit(httpd_req_t *req, wit_work_t *w, bool undo)
 
 /* ---- the route ------------------------------------------------------------------------------------------------------------------------------ */
 
-/* ---- GET /api/profile_exec witness object: the learned-start offer (read-only, nothing is written on a status poll) ------------------------------ */
+/* ---- GET /api/profile_exec witness object: the learned-start offer and the predicted cones (read-only, nothing is written on a status poll) ------ */
 
-/* The offer is a pure read of the record and the learned offsets, but it costs a solve: it is cached per (record seq, segment, dwelling, placed / observed
- * masks, flags) and dropped by every route action (a learn undo / reset changes the inputs without moving the seq). */
-static struct {
+/* The offer costs a solve, so it is cached per (record seq, segment, dwelling, placed / observed masks, flags, run key, live working-copy generation and
+ * the profile-store change epoch) for 20 s. Every route action drops it (wit_cache_invalidate(): a learn undo / reset changes the inputs without moving
+ * the seq), and the key moves by itself on a live-edit save / apply / fork / decide (the generation) and on a profile delete (the epoch). The buffer lives
+ * in PSRAM, allocated on first use under s_lock, so it costs no .dram0.bss. */
+#define WIT_CACHE_JSON 448
+typedef struct {
     bool valid;
     uint16_t seq;
     uint8_t seg, placed, observed;
     bool dwelling, pre_done, hot;
+    uint64_t run_key;
+    uint32_t live_gen, epoch;
     uint32_t t_ms;
-    char json[448];
-} s_ls_cache;
+    char json[WIT_CACHE_JSON];
+} wit_cache_t;
+static wit_cache_t *s_cache;
+
+static void wit_cache_invalidate(void)
+{
+    wit_cache_t *c = s_cache;
+    if (c != NULL) c->valid = false;
+}
 
 static size_t wit_extra_put(char *json, size_t cap, size_t o, const char *s)
 {
@@ -1371,23 +1383,59 @@ static size_t wit_extra_put(char *json, size_t cap, size_t o, const char *s)
     return o + n;
 }
 
+/* Append to buf at *n; false (and nothing written past the end) when the text does not fit. The room is checked before the first write. */
+static bool wit_app(char *buf, size_t cap, size_t *n, const char *fmt, ...)
+{
+    if (*n + 1u >= cap) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    const int k = vsnprintf(buf + *n, cap - *n, fmt, ap);
+    va_end(ap);
+    if (k < 0 || (size_t)k >= cap - *n) {
+        buf[*n] = '\0';
+        return false;
+    }
+    *n += (size_t)k;
+    return true;
+}
+
 static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
 {
     if (st->witness_placed_mask == 0) return o;
+    const uint64_t run_key = profile_executor_run_key();
     {
-        char rb[40]; /* the run identity the page scopes its follow-up reminder to */
-        snprintf(rb, sizeof(rb), "\"run\":%llu,", (unsigned long long)profile_executor_run_key());
+        /* The run identity the page scopes its follow-up reminder to: run_id << 32 | run_started_unix_s. Sent as a STRING: it can pass 2^53, which a JS
+         * number would round. */
+        char rb[40];
+        snprintf(rb, sizeof(rb), "\"run\":\"%llu\",", (unsigned long long)run_key);
         o = wit_extra_put(json, cap, o, rb);
     }
     static const char k_none[] = "\"learned_start\":{\"available\":false},";
     const bool ls_ok = !(st->witness_pre_done || st->witness_hot_start || st->witness_observed_mask != 0 || st->witness_seg == 0xFF || st->dwelling);
     if (!ls_ok && (st->witness_hot_start || !st->witness_cones_frozen)) return wit_extra_put(json, cap, o, k_none); /* nothing predictable either */
+    /* A route action is running: answer plainly. The lock is taken BEFORE the cache is read, so a lookup never races an action's invalidation. */
+    if (s_lock == NULL || xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, k_none);
     const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    if (s_ls_cache.valid && s_ls_cache.seq == st->witness_seq && s_ls_cache.seg == st->segment_index && s_ls_cache.placed == st->witness_placed_mask &&
-        s_ls_cache.observed == st->witness_observed_mask && s_ls_cache.dwelling == st->dwelling && s_ls_cache.hot == st->witness_hot_start &&
-        s_ls_cache.pre_done == st->witness_pre_done && (uint32_t)(now_ms - s_ls_cache.t_ms) < 20000u)
-        return wit_extra_put(json, cap, o, s_ls_cache.json);
-    if (s_lock == NULL || xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, k_none); /* a route action is running: not cached */
+    const uint32_t live_gen = (uint32_t)live_profile_generation();
+    const uint32_t epoch = live_profile_change_epoch();
+    wit_cache_t *c = s_cache;
+    if (c != NULL && c->valid && c->seq == st->witness_seq && c->seg == st->segment_index && c->placed == st->witness_placed_mask &&
+        c->observed == st->witness_observed_mask && c->dwelling == st->dwelling && c->hot == st->witness_hot_start && c->pre_done == st->witness_pre_done &&
+        c->run_key == run_key && c->live_gen == live_gen && c->epoch == epoch && (uint32_t)(now_ms - c->t_ms) < 20000u) {
+        o = wit_extra_put(json, cap, o, c->json);
+        xSemaphoreGive(s_lock);
+        return o;
+    }
+    if (c == NULL) {
+        c = heap_caps_malloc(sizeof(*c), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (c == NULL) {
+            xSemaphoreGive(s_lock);
+            return wit_extra_put(json, cap, o, k_none);
+        }
+        memset(c, 0, sizeof(*c));
+        s_cache = c;
+    }
+    c->valid = false;
     wit_work_t *w = heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (w == NULL) {
         xSemaphoreGive(s_lock);
@@ -1396,58 +1444,82 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
     memset(w, 0, sizeof(*w));
     wit_ls_t ls;
     memset(&ls, 0, sizeof(ls));
+    bool loaded;
     if (ls_ok) {
-        if (wit_load_run(w) && w->snap.setup && w->snap.witness_seg != WITNESS_REC_SEG_NONE && (int)w->snap.witness_seg < (int)w->working.segment_count) {
+        loaded = wit_load_run(w);
+        if (loaded && w->snap.setup && w->snap.witness_seg != WITNESS_REC_SEG_NONE && (int)w->snap.witness_seg < (int)w->working.segment_count) {
             wit_read_learned(w);
             wit_ls_propose(w, (int)w->snap.witness_seg, &ls);
         }
     } else {
-        (void)profile_executor_witness_snapshot(&w->snap); /* the predicted cones need only the frozen set */
+        loaded = profile_executor_witness_snapshot(&w->snap); /* the predicted cones need only the frozen set */
     }
-    char *j = s_ls_cache.json;
-    int n = snprintf(j, sizeof(s_ls_cache.json), "\"learned_start\":{\"available\":%s,\"dwell_new_min\":%d,\"plan\":\"%s\",\"trims_c\":[", ls.available ? "true" : "false",
-                     ls.available ? ls.dwell_new : -1,
-                     ls.plan_kind == WITNESS_PLAN_HOLD ? "hold" : ls.plan_kind == WITNESS_PLAN_TRIM ? "trim" : ls.plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "");
-    for (int z = 0; z < WIT_NZ && n > 0 && n < (int)sizeof(s_ls_cache.json); z++)
-        n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s%.2f", z ? "," : "", ls.available && isfinite(ls.trims[z]) ? (double)ls.trims[z] : 0.0);
-    if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]},");
-    else n = snprintf(j, sizeof(s_ls_cache.json), "%s", k_none);
-    if (!ls_ok) n = snprintf(j, sizeof(s_ls_cache.json), "%s", k_none); /* no offer: the plain unavailable form */
-    /* Predicted cones per zone at the kiln's own view (dT 0): [state,bend] for guide/firing/guard, so the icon can show what the cones
-     * should look like before anyone has looked. Not for a hot start (the anchoring owns that) nor once a zone is observed. */
-    if (n > 0 && w->snap.cones_frozen && !st->witness_hot_start && wit_load_inputs(w)) {
-        n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "\"pred\":[");
+    if (!loaded) { /* the run is gone or not readable right now: say nothing more and cache nothing */
+        heap_caps_free(w);
+        xSemaphoreGive(s_lock);
+        return wit_extra_put(json, cap, o, k_none);
+    }
+    char *j = c->json;
+    size_t n = 0;
+    bool fit = true;
+    if (!ls_ok) {
+        fit = wit_app(j, sizeof(c->json), &n, "%s", k_none);
+    } else {
+        fit = wit_app(j, sizeof(c->json), &n, "\"learned_start\":{\"available\":%s,\"dwell_new_min\":%d,\"plan\":\"%s\",\"trims_c\":[", ls.available ? "true" : "false",
+                      ls.available ? ls.dwell_new : -1,
+                      ls.plan_kind == WITNESS_PLAN_HOLD ? "hold" : ls.plan_kind == WITNESS_PLAN_TRIM ? "trim" : ls.plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "");
+        for (int z = 0; fit && z < WIT_NZ; z++)
+            fit = wit_app(j, sizeof(c->json), &n, "%s%.2f", z ? "," : "", ls.available && isfinite(ls.trims[z]) ? (double)ls.trims[z] : 0.0);
+        if (fit) fit = wit_app(j, sizeof(c->json), &n, "]},");
+    }
+    if (!fit) {
+        n = 0;
+        j[0] = '\0';
+        (void)wit_app(j, sizeof(c->json), &n, "%s", k_none);
+    }
+    /* Predicted cones per zone at the kiln's own view (dT 0): [state,bend] for guide/firing/guard, so the icon can show what the cones should look like
+     * before anyone has looked. Not for a hot start (the anchoring owns that). Each piece is appended only when it fits; a prediction that does not
+     * fit whole is dropped, the learned-start part stays. */
+    if (w->snap.cones_frozen && !st->witness_hot_start && wit_load_inputs(w)) {
+        const size_t keep = n;
+        bool pfit = wit_app(j, sizeof(c->json), &n, "\"pred\":[");
         bool firstp = true;
-        for (int z = 0; z < WIT_NZ && n > 0 && n < (int)sizeof(s_ls_cache.json) - 60; z++) {
+        for (int z = 0; pfit && z < WIT_NZ; z++) {
             if (!((st->witness_placed_mask >> z) & 1u) || !w->in.z[z].active) continue;
-            n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s{\"zone\":%d,\"cones\":[", firstp ? "" : ",", z);
-            for (int c = 0; c < WITNESS_SET_CONES; c++)
-                n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "%s[%d,%d]", c ? "," : "", (int)witness_state_from_f(w->in.z[z].f[c]),
-                              witness_bend_from_f(w->in.z[z].f[c]));
-            n += snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "]}");
+            pfit = wit_app(j, sizeof(c->json), &n, "%s{\"zone\":%d,\"cones\":[", firstp ? "" : ",", z);
+            for (int k = 0; pfit && k < WITNESS_SET_CONES; k++)
+                pfit = wit_app(j, sizeof(c->json), &n, "%s[%d,%d]", k ? "," : "", (int)witness_state_from_f(w->in.z[z].f[k]), witness_bend_from_f(w->in.z[z].f[k]));
+            if (pfit) pfit = wit_app(j, sizeof(c->json), &n, "]}");
             firstp = false;
         }
-        if (n > 0 && n < (int)sizeof(s_ls_cache.json) - 4) snprintf(j + n, sizeof(s_ls_cache.json) - (size_t)n, "],");
-        else *strstr(j, "\"pred\":[") = '\0'; /* too long: drop the whole prediction, keep the learned-start part */
+        if (pfit) pfit = wit_app(j, sizeof(c->json), &n, "],");
+        if (!pfit) {
+            n = keep;
+            j[n] = '\0';
+        }
     }
-    s_ls_cache.valid = true;
-    s_ls_cache.seq = st->witness_seq;
-    s_ls_cache.seg = st->segment_index;
-    s_ls_cache.placed = st->witness_placed_mask;
-    s_ls_cache.observed = st->witness_observed_mask;
-    s_ls_cache.dwelling = st->dwelling;
-    s_ls_cache.hot = st->witness_hot_start;
-    s_ls_cache.pre_done = st->witness_pre_done;
-    s_ls_cache.t_ms = now_ms;
-    const size_t r = wit_extra_put(json, cap, o, s_ls_cache.json);
+    c->seq = st->witness_seq;
+    c->seg = st->segment_index;
+    c->placed = st->witness_placed_mask;
+    c->observed = st->witness_observed_mask;
+    c->dwelling = st->dwelling;
+    c->hot = st->witness_hot_start;
+    c->pre_done = st->witness_pre_done;
+    c->run_key = run_key;
+    c->live_gen = live_gen;
+    c->epoch = epoch;
+    c->t_ms = now_ms;
+    c->valid = true; /* only after a successful load */
+    o = wit_extra_put(json, cap, o, c->json);
     heap_caps_free(w);
     xSemaphoreGive(s_lock);
-    return r;
+    return o;
 }
+
 
 static esp_err_t witness_dispatch(httpd_req_t *req, wit_work_t *w)
 {
-    s_ls_cache.valid = false; /* every action may change what the learned-start offer is made of */
+    wit_cache_invalidate(); /* every action may change what the learned-start offer is made of */
     char action[24];
     if (!wit_field(w, "action", action, sizeof(action))) {
         wit_fail(w, 400, "bad_request", "missing action");

@@ -113,12 +113,13 @@ bool profile_executor_get_running_profile(profile_t *out, uint8_t expect_profile
     *out = g_base;
     return true;
 }
+static bool g_snapshot_ok = true; /* false: the executor has no readable record right now */
 bool profile_executor_witness_snapshot(witness_rec_snap_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->witness_seg = WITNESS_REC_SEG_NONE;
     witness_rec_snapshot(&g_rec, out);
-    return true;
+    return g_snapshot_ok;
 }
 bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask, const double lz0[WITNESS_REC_ZONES])
 {
@@ -1050,7 +1051,7 @@ static void test_learned_start_in_get_status(void)
     const int events0 = g_ev_count[EVENT_CODE_FIRING_WITNESS];
     char out[400];
     extra_for(&s, out, sizeof(out));
-    TEST_CHECK(strstr(out, "\"run\":31864771072,") != NULL, "the run identity is in the object");
+    TEST_CHECK(strstr(out, "\"run\":\"31864771072\",") != NULL, "the run identity is in the object");
     TEST_CHECK(strstr(out, "\"learned_start\":{\"available\":true,\"dwell_new_min\":65,\"plan\":\"hold\",\"trims_c\":[0.00,0.00,0.00]},") != NULL,
                "the GET object carries the learned-start offer (65 min, the 45 min cap)");
     profile_executor_witness_snapshot(&s);
@@ -1069,6 +1070,20 @@ static void test_learned_start_in_get_status(void)
     profile_executor_witness_snapshot(&s);
     extra_for(&s, out, sizeof(out));
     TEST_CHECK(strstr(out, "\"available\":true") != NULL, "a new firing offers it again (the cache does not outlive the route actions)");
+
+    // the cache: PSRAM (a pointer, not a static array), keyed on the profile-store epoch and the run, and filled only after a successful load
+    TEST_CHECK(s_cache != NULL && s_cache->valid && s_cache->epoch == live_profile_change_epoch() && s_cache->run_key == profile_executor_run_key(), "a poll fills the cache with its key");
+    live_profile_note_change();
+    TEST_CHECK(s_cache->epoch != live_profile_change_epoch(), "a profile delete (epoch bump) makes the cached entry stale");
+    extra_for(&s, out, sizeof(out));
+    TEST_CHECK(s_cache->valid && s_cache->epoch == live_profile_change_epoch(), "and the next poll recomputes it");
+    wit_cache_invalidate();
+    TEST_CHECK(!s_cache->valid, "wit_cache_invalidate() drops it");
+    s_cache->t_ms = 12345u;
+    g_snapshot_ok = false; /* no readable record: the offer is the plain unavailable form and nothing is cached */
+    extra_for(&s, out, sizeof(out));
+    g_snapshot_ok = true;
+    TEST_CHECK(!s_cache->valid && strstr(out, "\"learned_start\":{\"available\":false},") != NULL, "a failed load is answered plainly and never cached");
 }
 
 static void test_learned_start(void)
@@ -1443,6 +1458,10 @@ static void test_source_pins(void)
     char *src = path ? test_read_whole_file(path) : NULL;
     TEST_CHECK(src != NULL, "route source readable");
     if (src) {
+        const char *lk = strstr(src, "xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, k_none);");
+        const char *rd = strstr(src, "c != NULL && c->valid && c->seq == st->witness_seq");
+        TEST_CHECK(lk && rd && lk < rd, "WP10: the status hook takes the route lock before it reads the cache");
+        TEST_CHECK(strstr(src, "static wit_cache_t *s_cache;") != NULL && strstr(src, "c->valid = true; /* only after a successful load */") != NULL, "WP10: the cache is a PSRAM pointer and is marked valid only after a load");
         const char *fill = strstr(src, "profile_executor_witness_zone_input(z, requested, requested");
         const char *tcfill = strstr(src, "profile_executor_witness_tc_zone_fill(&w->o_ctl, z");
         const char *eval = strstr(src, "profile_executor_witness_tc_eval(w->infp, n_z");

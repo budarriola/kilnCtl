@@ -6,7 +6,7 @@
 // by (profile id, run_started_unix_s) = the identity of the firing-history record of the same run. The versionless firing-history blob is NOT
 // touched. Not in backups (the firing history is not either). Written once per run, at run end, from firing_stats_persist_impl() on the flash
 // worker, never from the executor task. A missing, unreadable or corrupt file reads as an EMPTY ring (no entry), never as an error; a corrupt file is
-// replaced by the next write. A run without a clock (started 0) has no key and is not stored.
+// replaced by the next write. A version bump or a size mismatch is the same case: it reads as empty and is overwritten, there is no migration. A run without a clock (started 0) has no key and is not stored.
 #ifndef WITNESS_RUN_STORE_H
 #define WITNESS_RUN_STORE_H
 
@@ -61,11 +61,18 @@ bool witness_run_ring_find(const witness_run_ring_t *r, uint8_t profile_id, uint
 /* I/O. record(): load (missing/corrupt = empty), insert, commit. Flash worker only. get(): safe empty state (false) on any problem. */
 esp_err_t witness_run_store_record(uint8_t profile_id, uint32_t started_unix_s, const witness_tc_sum_t *run);
 bool witness_run_store_get(uint8_t profile_id, uint32_t started_unix_s, witness_tc_sum_t *out);
+/* The whole ring in one heap allocation (caller frees; an unreadable file is an empty ring; NULL only when out of memory): load ONCE per request,
+ * then witness_run_ring_find() per record. */
+witness_run_ring_t *witness_run_store_load(void);
+/* Drop every entry of one profile (pure; returns how many were removed). */
+int witness_run_ring_remove_profile(witness_run_ring_t *r, uint8_t profile_id);
+/* A firing-history slot delete removes that profile's entries (flash worker only; no write when it had none). */
+esp_err_t witness_run_store_erase_profile(uint8_t profile_id);
 /* The summary as a JSON array (the shape of the witness route's tc_run): [{"zone":z,"reason":"behind","excess_c":x},...], at most 8 items. Writes at most cap bytes
  * (NUL included) and returns the length; "[]" when nothing was flagged; 0 only when cap is too small for even "[]". */
 size_t witness_run_store_items_json(const witness_tc_sum_t *run, char *out, size_t cap);
 
-/* The firing-history slot delete / profiles-scope reset removes the file with the history it belongs to. */
+/* The profiles-scope reset removes the whole file with the history it belongs to (a single slot delete goes through witness_run_store_erase_profile()). */
 esp_err_t witness_run_store_erase(void);
 
 #ifdef __cplusplus

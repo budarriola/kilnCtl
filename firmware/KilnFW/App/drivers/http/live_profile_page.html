@@ -328,10 +328,13 @@ window.addEventListener('beforeunload', function (e) {
 
 var currentWorking = null; // last-fetched /api/profile?id=working_id response
 
+var endPromptAsked = false; // the end-prompt line is fetched once per pending decision
 function renderTrims(p) {
   var txt = trimsText(p);
   document.getElementById('trimsRow').style.display = txt ? '' : 'none';
   document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + '. ' : '';
+  // Clearing is an admin write: no button for anyone else (the board refuses it anyway).
+  document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none';
 }
 
 function loadWorkingCopy(workingId, editableFromSegment, gen) {
@@ -410,6 +413,7 @@ function showRefusal(text) {
 function refreshLive() {
   return fetch('/api/profile/live').then(function (r) { return r.json(); }).then(function (live) {
     setStatusText(live);
+    if (currentWorking) renderTrims(currentWorking); // the session role may have arrived since the working copy loaded
     // last_refusal is an object {generation,result,message} or null -- show
     // its message, never the object itself.
     showRefusal(live.last_refusal ? live.last_refusal.message : null);
@@ -423,12 +427,20 @@ function refreshLive() {
     if (live.pending_decision) {
       decisionCard.style.display = '';
       // WP10: say what the cone checks changed (best effort: the line just stays hidden when the status read fails).
-      fetch('/api/profile_exec').then(function (r) { return r.json(); }).then(function (ex) {
-        var line = endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, currentWorking);
-        var el = document.getElementById('endPromptLine');
-        el.textContent = line;
-        el.style.display = line ? '' : 'none';
-      }).catch(function () { /* no line */ });
+      // Once per pending decision (not on every poll); the working copy is read along with it so the line never depends on the editor having loaded.
+      if (!endPromptAsked) {
+        endPromptAsked = true;
+        Promise.all([
+          fetch('/api/profile_exec').then(function (r) { return r.json(); }),
+          fetch('/api/profile/live?content=1').then(function (r) { return r.json(); }),
+        ]).then(function (res) {
+          var ex = res[0], work = res[1] || currentWorking;
+          var line = endPromptLine(ex && ex.witness ? ex.witness.net_min : 0, work);
+          var el = document.getElementById('endPromptLine');
+          el.textContent = line;
+          el.style.display = line ? '' : 'none';
+        }).catch(function () { endPromptAsked = false; /* no line; try again at the next poll */ });
+      }
       // Section 6: the browser hiding the button is cosmetic, the server
       // enforces the real refusal -- but there is no reason to show a
       // control that can only ever come back 403.
@@ -436,6 +448,7 @@ function refreshLive() {
       overwriteConfirm.parentElement.style.display = live.origin_is_builtin ? 'none' : '';
     } else {
       decisionCard.style.display = 'none';
+      endPromptAsked = false;
     }
 
     var hasWorking = live.working_id !== null && live.working_id !== undefined && live.working_id >= 0;

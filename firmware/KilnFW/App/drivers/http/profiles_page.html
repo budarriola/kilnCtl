@@ -1422,6 +1422,7 @@ function renderTrimsRow() {
   document.getElementById('trimsRow').style.display = txt ? '' : 'none';
   document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + (clearTrimsPending ? ' -- will be cleared when you save.' : '.') : '';
   document.getElementById('clearTrimsBtn').disabled = clearTrimsPending;
+  document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none'; /* admin write: no button for anyone else */
 }
 document.getElementById('clearTrimsBtn').addEventListener('click', function () { clearTrimsPending = true; kcDirty = true; renderTrimsRow(); });
 

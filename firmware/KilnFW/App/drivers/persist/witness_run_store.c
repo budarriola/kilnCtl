@@ -42,18 +42,19 @@ static bool entry_ok(const witness_run_entry_t *e)
 
 bool witness_run_ring_validate(const void *bytes, size_t len)
 {
+    /* A version bump or a size mismatch is NOT migrated: the file reads as an empty ring and the next write replaces it (the data is a 8-run
+     * convenience summary, a lost entry costs nothing safety relevant). Read through a const pointer (no stack copy; the caller passes a ring-aligned buffer). */
     if (bytes == NULL || len != sizeof(witness_run_ring_t)) return false;
-    witness_run_ring_t r;
-    memcpy(&r, bytes, sizeof(r));
-    if (r.magic != WITNESS_RUN_STORE_MAGIC || r.version != WITNESS_RUN_STORE_VERSION || r.count > WITNESS_RUN_STORE_RING || r.reserved[0] != 0u ||
-        r.reserved[1] != 0u)
+    const witness_run_ring_t *r = (const witness_run_ring_t *)bytes;
+    if (r->magic != WITNESS_RUN_STORE_MAGIC || r->version != WITNESS_RUN_STORE_VERSION || r->count > WITNESS_RUN_STORE_RING || r->reserved[0] != 0u ||
+        r->reserved[1] != 0u)
         return false;
     for (int i = 0; i < WITNESS_RUN_STORE_RING; i++) {
-        if (i < (int)r.count) {
-            if (!entry_ok(&r.e[i])) return false;
+        if (i < (int)r->count) {
+            if (!entry_ok(&r->e[i])) return false;
         } else {
             static const witness_run_entry_t zero;
-            if (memcmp(&r.e[i], &zero, sizeof(zero)) != 0) return false; /* an unused slot is all zero */
+            if (memcmp(&r->e[i], &zero, sizeof(zero)) != 0) return false; /* an unused slot is all zero */
         }
     }
     return true;
@@ -130,29 +131,70 @@ static esp_err_t load_ring(witness_run_ring_t *r, uint32_t *rev)
     return (err == ESP_OK || err == ESP_ERR_NOT_FOUND) ? ESP_OK : err;
 }
 
+witness_run_ring_t *witness_run_store_load(void)
+{
+    witness_run_ring_t *r = malloc(sizeof(*r)); /* heap: the caller is an httpd handler with little stack to spare */
+    if (r == NULL) return NULL;
+    uint32_t rev;
+    if (load_ring(r, &rev) != ESP_OK) witness_run_ring_init(r); /* unreadable: nothing to show */
+    return r;
+}
+
 bool witness_run_store_get(uint8_t profile_id, uint32_t started_unix_s, witness_tc_sum_t *out)
 {
     if (started_unix_s == 0u) return false;
-    witness_run_ring_t *r = malloc(sizeof(*r)); /* heap: the caller is an httpd handler with little stack to spare */
+    witness_run_ring_t *r = witness_run_store_load();
     if (r == NULL) return false;
-    uint32_t rev;
-    const bool ok = load_ring(r, &rev) == ESP_OK && witness_run_ring_find(r, profile_id, started_unix_s, out);
+    const bool ok = witness_run_ring_find(r, profile_id, started_unix_s, out);
     free(r);
     return ok;
 }
 
 esp_err_t witness_run_store_record(uint8_t profile_id, uint32_t started_unix_s, const witness_tc_sum_t *run)
 {
-    witness_run_ring_t r;
+    witness_run_ring_t *r = malloc(sizeof(*r));
+    if (r == NULL) return ESP_ERR_NO_MEM;
     uint32_t rev;
-    esp_err_t err = load_ring(&r, &rev);
+    esp_err_t err = load_ring(r, &rev);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "run summary not saved: the ring file could not be read (%s)", esp_err_to_name(err));
-        return err;
+    } else if (!witness_run_ring_insert(r, profile_id, started_unix_s, run)) {
+        err = ESP_ERR_INVALID_ARG;
+    } else {
+        err = pref_cfg_fs_commit(WITNESS_RUN_STORE_FILE_PATH, r, sizeof(*r), rev + 1u, "witness runs");
+        if (err != ESP_OK) ESP_LOGW(TAG, "run summary not saved: %s", esp_err_to_name(err));
     }
-    if (!witness_run_ring_insert(&r, profile_id, started_unix_s, run)) return ESP_ERR_INVALID_ARG;
-    err = pref_cfg_fs_commit(WITNESS_RUN_STORE_FILE_PATH, &r, sizeof(r), rev + 1u, "witness runs");
-    if (err != ESP_OK) ESP_LOGW(TAG, "run summary not saved: %s", esp_err_to_name(err));
+    free(r);
+    return err;
+}
+
+int witness_run_ring_remove_profile(witness_run_ring_t *r, uint8_t profile_id)
+{
+    int keep = 0, removed = 0;
+    for (int i = 0; i < (int)r->count && i < WITNESS_RUN_STORE_RING; i++) {
+        if (r->e[i].profile_id == profile_id) {
+            removed++;
+            continue;
+        }
+        if (keep != i) r->e[keep] = r->e[i];
+        keep++;
+    }
+    for (int i = keep; i < WITNESS_RUN_STORE_RING; i++) memset(&r->e[i], 0, sizeof(r->e[i]));
+    r->count = (uint8_t)keep;
+    return removed;
+}
+
+esp_err_t witness_run_store_erase_profile(uint8_t profile_id)
+{
+    witness_run_ring_t *r = malloc(sizeof(*r));
+    if (r == NULL) return ESP_ERR_NO_MEM;
+    uint32_t rev;
+    esp_err_t err = load_ring(r, &rev);
+    if (err == ESP_OK && witness_run_ring_remove_profile(r, profile_id) > 0) {
+        err = pref_cfg_fs_commit(WITNESS_RUN_STORE_FILE_PATH, r, sizeof(*r), rev + 1u, "witness runs");
+        if (err != ESP_OK) ESP_LOGW(TAG, "profile %u summaries not removed: %s", (unsigned)profile_id, esp_err_to_name(err));
+    }
+    free(r);
     return err;
 }
 
@@ -163,16 +205,16 @@ size_t witness_run_store_items_json(const witness_tc_sum_t *run, char *out, size
         if (cap) out[0] = 0;
         return 0;
     }
-    witness_tc_item_t it[WITNESS_REC_TC_ITEMS];
+    witness_tc_item_t it[WITNESS_REC_TC_ITEMS]; /* 8 x 8 B */
     const int n = run ? witness_rec_tc_items(run, it, WITNESS_REC_TC_ITEMS) : 0;
     size_t o = 0;
     out[o++] = '[';
     for (int i = 0; i < n; i++) {
         const unsigned r = it[i].reason <= WITNESS_TC_ITEM_LEARNED_AHEAD ? it[i].reason : 0u;
-        char one[96];
-        const int k = snprintf(one, sizeof(one), "%s{\"zone\":%u,\"reason\":\"%s\",\"excess_c\":%.1f}", i ? "," : "", (unsigned)it[i].zone, names[r], (double)it[i].excess_c);
+        /* straight into out: an item that does not fit (with room kept for "]" and the NUL) is dropped whole */
+        const int k = snprintf(out + o, cap - o, "%s{\"zone\":%u,\"reason\":\"%s\",\"excess_c\":%.1f}", i ? "," : "", (unsigned)it[i].zone, names[r],
+                               (double)it[i].excess_c);
         if (k < 0 || o + (size_t)k + 2 > cap) break;
-        memcpy(out + o, one, (size_t)k);
         o += (size_t)k;
     }
     out[o++] = ']';
