@@ -989,6 +989,7 @@ static void extra_for(const witness_rec_snap_t *s, char *out, size_t cap)
     st->witness_seg = s->witness_seg;
     st->witness_pre_done = s->pre_done;
     st->witness_hot_start = s->hot_start;
+    st->witness_cones_frozen = s->cones_frozen;
     st->segment_index = (uint8_t)g_in.segment_index;
     st->dwelling = g_in.dwelling;
     out[0] = '\0';
