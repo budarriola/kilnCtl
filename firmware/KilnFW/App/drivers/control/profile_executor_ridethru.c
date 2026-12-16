@@ -227,5 +227,11 @@ bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok)
     if (!z->active || !z->rt_active || !sensor_ok || !isfinite(raw_c)) return false;
     float max_c = 0.0f, min_c = 0.0f;
     (void)zones_config_get_temp_limits(zi, &max_c, &min_c); /* same use as the executor start: 0 = none */
-    return max_c > 0.0f && raw_c >= max_c;
+    return max_c > 0.0f && (raw_c + fmaxf(z->tc_lag_corr_c, 0.0f)) >= max_c; /* same sheath lead as guard 5 */
+}
+
+/* The per-tick wiring of the MED-5 check: trip, then escalate MAX_TEMP on the global path. True = the whole run faulted. */
+bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok)
+{
+    return ridethru_maxtemp_trip(zi, raw_c, sensor_ok) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL);
 }

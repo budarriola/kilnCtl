@@ -2249,6 +2249,7 @@ static void test_get_status_reports_well_formed_idle_before_start(void)
 static void reset_relay_claim_test_state(void)
 {
     memset(&s_exec, 0, sizeof(s_exec));
+    for (int zi_ = 0; zi_ < MAX31856_CHANNEL_COUNT; zi_++) s_exec.zones[zi_].control_mode = ZONE_CONTROL_MODE_PID; /* an OFF zone is not a heat source (decision 71 review) */
     memset(g_stub_thermo_mask, 0, sizeof(g_stub_thermo_mask)); /* decision 70: a leftover thermocouple mask would make the no-bus start fail closed */
     g_relay_claim_calls = 0;
     g_last_claim_mask = 0;
@@ -13093,6 +13094,7 @@ static void test_firing_stats_persist_proceeds_normally_on_an_internal_ram_stack
 static void reset_mode_state_check_test_state(void)
 {
     memset(&s_exec, 0, sizeof(s_exec));
+    for (int zi_ = 0; zi_ < MAX31856_CHANNEL_COUNT; zi_++) s_exec.zones[zi_].control_mode = ZONE_CONTROL_MODE_PID; /* OFF zones are not heat sources */
     memset(&g_stub_autotune_status, 0, sizeof(g_stub_autotune_status));
 }
 
@@ -14777,6 +14779,85 @@ static void test_on_off_zone_and_aux_input_builders_agree(void)
         TEST_CHECK(!a.failsafe_state_on, "aux: failsafe state fixed OFF");
         TEST_CHECK(!a.failsafe_override, "aux: no FAULTED term (aux tick only runs while RUNNING)");
     }
+}
+
+static void test_d71_review2_fixes(void)
+{
+    TEST_SECTION("decision 71 second review -- zones_above_band, OFF-mode all_heaters_faulted, guard 8 peers, finish-short peers, max-temp lead and wiring, on/off with no heater");
+    /* MED-A: a valid-hot ride-through zone must not hold the dwell timer (zones_above_band resets segment_elapsed_s). */
+    {
+        static s_exec_state_t ex;
+        memset(&ex, 0, sizeof(ex));
+        ex.dwelling = true;
+        ex.dwell_arrived_hot = true;
+        ex.target_c = 500.0f;
+        ex.zones[0].active = true;
+        ex.zones[0].actual_valid = true;
+        ex.zones[0].actual_c = 500.0f;
+        ex.zones[1].active = true;
+        ex.zones[1].actual_valid = true;
+        ex.zones[1].actual_c = 900.0f;
+        TEST_CHECK(ramp_assist_zones_above_band(&ex), "control: a hot zone not in ride-through is above the band");
+        ex.zones[1].rt_active = true;
+        TEST_CHECK(!ramp_assist_zones_above_band(&ex), "a hot ride-through zone is not above the band: the dwell ends on plan");
+    }
+    /* LOW-D: a ride-through peer cannot corroborate a finish-short latch. */
+    {
+        static s_exec_state_t ex;
+        memset(&ex, 0, sizeof(ex));
+        ex.target_c = 1000.0f;
+        ex.zones[0].active = true;
+        ex.zones[0].actual_c = 990.0f;
+        ex.zones[1].active = true;
+        ex.zones[1].actual_c = 995.0f;
+        ex.zones[1].settle_stalled = true;
+        ex.zones[1].effective_target_c = 1000.0f;
+        ex.zones[0].effective_target_c = 1000.0f;
+        TEST_CHECK(arrival_finish_short_peer_near(&ex, 0) && arrival_finish_short_corroborated(&ex, 0, 1000.0f), "control: a live peer is near and corroborates");
+        ex.zones[1].rt_active = true;
+        TEST_CHECK(!arrival_finish_short_peer_near(&ex, 0) && !arrival_finish_short_corroborated(&ex, 0, 1000.0f),
+                   "a ride-through peer is neither near nor corroborating");
+    }
+    /* MED-B: an OFF-mode zone with a working TC is not a heat source: PID zones 0 and 1 gone (1 rides through, 0 trips) = FAULTED. */
+    rt_setup_three_zones();
+    g_continue_on_zone_trip = true;
+    s_exec.zones[2].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "zone 1 rides through on zone 0");
+    TEST_CHECK(escalate_guard_trip(0, THERMAL_GUARD_TRIP_HEATING_FAILED, "g1") && s_exec.state == PROFILE_EXEC_FAULTED,
+               "zone 0 trips per-zone, only an OFF zone is left: the run is FAULTED");
+    g_continue_on_zone_trip = false;
+    /* LOW-E: the max-temp check adds the sheath lead like guard 5, and the per-tick wiring escalates. */
+    rt_setup_three_zones();
+    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
+    g_stub_max_temp_c[1] = 1300.0f;
+    s_exec.zones[1].tc_lag_corr_c = 0.0f;
+    TEST_CHECK(!ridethru_maxtemp_trip(1, 1285.0f, true), "1285 C reading, no lead: below 1300");
+    s_exec.zones[1].tc_lag_corr_c = 20.0f;
+    TEST_CHECK(ridethru_maxtemp_trip(1, 1285.0f, true), "1285 C + 20 C sheath lead reaches 1300");
+    TEST_CHECK(ridethru_maxtemp_tick(1, 1285.0f, true) && s_exec.state == PROFILE_EXEC_FAULTED, "the per-tick wiring escalates MAX_TEMP: FAULTED");
+    g_stub_max_temp_c[1] = 0.0f;
+    {
+        char *src = profile_executor_c_read_source();
+        TEST_CHECK(src != NULL, "profile_executor.c source readable for the wiring pins");
+        if (src) {
+            const char *tick = strstr(src, "ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])");
+            const char *guards = strstr(src, "ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi))");
+            const char *cmt = strstr(src, "A TC-less on/off zone (thermo_mask 0) has no reading to validate");
+            TEST_CHECK(tick && guards && cmt && tick < cmt && cmt < guards, "the max-temp tick is wired in the guard section, above the TC-less on/off comment and the guards");
+            TEST_CHECK(strstr(src, ".peer_ok = peer_ok,") != NULL && strstr(src, "peer_ok[zi] = valid && !s_exec.zones[zi].rt_active;") != NULL,
+                       "guard 8 peer_ok excludes ride-through zones");
+            free(src);
+        }
+    }
+    /* LOW-F: an on/off zone with a dead TC and no working heater left: the firing still continues (relay fail-safe). */
+    rt_setup_three_zones();
+    g_stub_zone_is_on_off[1] = true;
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[2].actual_valid = false;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active,
+               "on/off zone, dead TC, no working heater: still no abort");
+    g_stub_zone_is_on_off[1] = false;
+    reset_relay_claim_test_state();
 }
 
 static void test_d71_review_fixes(void)
@@ -16526,6 +16607,7 @@ void run_test_profile_executor_prestart(void)
     test_d71_ridethru_lock_recovery_flap();
     test_d71_ridethru_guards_skipped();
     test_d71_review_fixes();
+    test_d71_review2_fixes();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();

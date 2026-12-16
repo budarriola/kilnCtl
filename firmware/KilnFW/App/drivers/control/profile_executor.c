@@ -1055,6 +1055,7 @@ void executor_task_entry(void *arg)
         bool zone_guard_exempt[MAX31856_CHANNEL_COUNT]; /* on/off OR monitor-only: guards 1/2/3/4/cross-zone are
                                                     * not meaningful for it (no heat commanded, or no
                                                     * setpoint). Guards 5/6/7 still run. */
+        bool peer_ok[MAX31856_CHANNEL_COUNT]; /* guard 8 peers: sensor_ok minus ride-through zones (decision 71) */
         bool sensor_ok[MAX31856_CHANNEL_COUNT]; /* per ZONE: true iff >=1 assigned channel is valid --
                                                   * this IS guard 6's extended "invalid" definition
                                                   * (TODO.md 10.8: "all assigned thermocouples for
@@ -1066,6 +1067,7 @@ void executor_task_entry(void *arg)
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
             raw_c[zi] = NAN;
             sensor_ok[zi] = false;
+            peer_ok[zi] = false;
             zone_on_off[zi] = zone_is_on_off(zi);
             s_exec.zones[zi].monitor_only = zone_is_monitor_only(zi);
             zone_guard_exempt[zi] = zone_on_off[zi] || s_exec.zones[zi].monitor_only;
@@ -1083,6 +1085,7 @@ void executor_task_entry(void *arg)
             float combined = thermo_combine(ch_raw_c, ch_sensor_ok, THERMO_SNAPSHOT_CHANNELS, tmask, &valid);
             raw_c[zi] = combined;
             sensor_ok[zi] = valid;
+            peer_ok[zi] = valid && !s_exec.zones[zi].rt_active;
             s_exec.zones[zi].actual_valid = valid;
             {
                 /* Offset first, then sheath-lag compensation (tc_lag_comp.c).
@@ -2066,7 +2069,7 @@ void executor_task_entry(void *arg)
                  * guard is inert unless the zone also has a configured
                  * cross_zone_max_delta_c, which is not set by default. */
                 .peer_c = raw_c,
-                .peer_ok = sensor_ok,
+                .peer_ok = peer_ok,
                 .peer_count = MAX31856_CHANNEL_COUNT,
                 .peer_index_self = zi,
                 /* docs/ON_OFF_ZONE.md sec 1: guards 1/2/3/4/9 disabled
@@ -2077,11 +2080,11 @@ void executor_task_entry(void *arg)
                 .peer_is_on_off = zone_guard_exempt,
                 .on_off_zone = zone_guard_exempt[zi],
             };
-            /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
-             * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
-            if (ridethru_maxtemp_trip(zi, raw_c[zi], sensor_ok[zi]) && escalate_guard_trip(zi, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL)) {
+            if (ridethru_maxtemp_tick(zi, raw_c[zi], sensor_ok[zi])) {
                 run_faulted_this_tick = true; /* decision 71 MED-5 */
             }
+            /* A TC-less on/off zone (thermo_mask 0) has no reading to validate: guard 6 would
+             * trip SENSOR_INVALID and fault the whole firing. Skip every guard for it. */
             if (ridethru_guards_run(z, zones_config_zone_is_tc_less_onoff(zi)) && /* decision 71: a ride-through zone's guards need its dead TC */
                 thermal_guard_tick(&z->guard_state, &guard_cfg_this_tick, &gin)) {
                 if (escalate_guard_trip(zi, z->guard_state.reason, z->guard_state.detail)) {

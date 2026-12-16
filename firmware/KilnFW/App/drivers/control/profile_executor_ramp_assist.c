@@ -429,7 +429,7 @@ bool ramp_assist_zones_above_band(const s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
-        if (!z->active || z->faulted || z->monitor_only) {
+        if (!z->active || z->faulted || z->monitor_only || z->rt_active) { /* decision 71: a ride-through zone's reading must not reset the hold */
             continue;
         }
         /* An invalid reading says nothing about direction; the ramp lock
@@ -486,7 +486,7 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
     const zone_runtime_t *self = &ex->zones[zi];
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         const zone_runtime_t *p = &ex->zones[pi];
-        if (pi == zi || !p->active || p->faulted || isnan(p->actual_c)) continue;
+        if (pi == zi || !p->active || p->faulted || p->rt_active || isnan(p->actual_c)) continue;
         /* EA-14 review: a monitor-only (or on/off) peer does not drive the run, so it cannot corroborate. */
         if (!profile_executor_zone_drives_run(pi)) continue;
         if (fabsf(p->actual_c - self->actual_c) > EXEC_FINISH_SHORT_PEER_C) continue;
@@ -503,7 +503,7 @@ bool arrival_finish_short_peer_near(const s_exec_state_t *ex, uint8_t zi)
     const zone_runtime_t *self = &ex->zones[zi];
     for (uint8_t pi = 0; pi < MAX31856_CHANNEL_COUNT; pi++) {
         const zone_runtime_t *p = &ex->zones[pi];
-        if (pi == zi || !p->active || p->faulted || isnan(p->actual_c) || !profile_executor_zone_drives_run(pi)) continue;
+        if (pi == zi || !p->active || p->faulted || p->rt_active || isnan(p->actual_c) || !profile_executor_zone_drives_run(pi)) continue;
         if (fabsf(p->actual_c - self->actual_c) <= EXEC_FINISH_SHORT_PEER_C) return true;
     }
     return false;
@@ -731,7 +731,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         zone_runtime_t *z = &ex->zones[zi];
         if (!weak_release_zone_released(ex, zi) || z->finish_short_used || z->finish_short) continue;
-        if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
         const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
         const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
         if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c && z->duty >= EXEC_FINISH_SHORT_DUTY_MIN &&

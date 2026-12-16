@@ -2026,6 +2026,7 @@ bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
 bool ridethru_zone_uses_j7(uint8_t zi);
 /* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
 bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
+bool ridethru_maxtemp_tick(uint8_t zi, float raw_c, bool sensor_ok);
 #define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
 #define RT_MAXTEMP_DETAIL "ride-through zone reads at or above its max temperature"
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */
