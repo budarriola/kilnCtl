@@ -2871,6 +2871,18 @@ static void test_zones_pid_post_refused_while_profile_running(void)
 
 /* PROFILESFX10 LOW-3: the narrow PID writer answers the zones 409 (with the recovery routes), not a bare 500, when
  * the stored zones config was unreadable at boot. */
+static void test_zones_config_pid_is_set_rule(void)
+{
+    TEST_SECTION("decision 71 -- zones_config_pid_is_set(): a finite kp > 0 is 'set' (ki 0 allowed); kd alone, all zero and a zone beyond thermo_count are not");
+    seed_two_zone_pid_baseline();
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.02f, 0.0f, 0.0f) && zones_config_pid_is_set(0), "kp only (ki 0): set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.0f, 0.5f) && !zones_config_pid_is_set(0), "kd alone: not set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.0f, 0.0f) && !zones_config_pid_is_set(0), "all zero: not set");
+    TEST_CHECK(zones_config_set_pid_no_save(0, 0.0f, 0.001f, 0.0f) && !zones_config_pid_is_set(0), "ki alone: not set");
+    TEST_CHECK(!zones_config_pid_is_set(7), "a zone beyond thermo_count: not set");
+    seed_two_zone_pid_baseline();
+}
+
 static void test_zones_pid_post_undecided_is_409_with_remedy(void)
 {
     TEST_SECTION("POST /api/zones/pid -- undecided zones config answers 409 zones_config_undecided, gains unchanged (PROFILESFX10 LOW-3)");
@@ -17806,6 +17818,7 @@ void run_test_zones_http(void)
     test_zones_pid_post_ignores_cal_offset();
     test_zones_pid_post_ignores_guard_thresholds();
     test_zones_pid_post_ignores_coupling_matrix();
+    test_zones_config_pid_is_set_rule();
     test_zones_pid_post_ignores_model_parameters();
     test_zones_pid_post_ignores_thermo_mask();
     test_zones_pid_post_ignores_settings_source();

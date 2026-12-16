@@ -475,6 +475,9 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (!at_run) {
         for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
             if (!(usable_zones & (1u << zi)) || !profile_executor_zone_drives_run(zi)) continue;
+            zone_control_mode_t cm = ZONE_CONTROL_MODE_OFF;
+            zones_config_get_control_mode(zi, &cm);
+            if (cm != ZONE_CONTROL_MODE_PID && cm != ZONE_CONTROL_MODE_PID_FUZZY) continue; /* BANGBANG / OFF need no gains */
             if (zones_config_pid_is_set(zi)) continue;
             s_start_refusal_item = "pid_missing";
             if (err_msg) {

@@ -410,8 +410,8 @@ bool ramp_assist_dwell_target_reached(const s_exec_state_t *ex)
 {
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
-        if (!z->active || z->faulted || z->monitor_only) {
-            continue; /* a monitor-only zone cannot reach the heated target */
+        if (!z->active || z->faulted || z->monitor_only || z->rt_active) {
+            continue; /* a monitor-only zone cannot reach the heated target; a ride-through zone has no reading (decision 71) */
         }
         if (!z->actual_valid || z->actual_c < exec_zone_arrival_ref_c(z, ex->target_c)) {
             return false; /* Bound 2: not every active zone is there yet */
@@ -686,7 +686,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
     float shortfall_c = 0.0f;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &ex->zones[zi];
-        if (!z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue; /* decision 71: a ride-through zone's dead reading must not hold the gate */
         float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
         const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
         if (!arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled) && !weak_release_zone_released(ex, zi)) {
@@ -713,7 +713,7 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
             if (weak_release_zone_released(ex, zi)) continue; /* evaluated every dwelling tick below */
             if (z->finish_short_used) continue;
             z->finish_short_used = true;
-            if (!all_ok || !z->active || z->faulted || !profile_executor_zone_drives_run(zi)) continue;
+            if (!all_ok || !z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue;
             float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
             const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
             if (z->settle_stalled && !isnan(z->actual_c) && z->actual_c < target_c - band_c &&

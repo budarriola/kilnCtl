@@ -5143,6 +5143,29 @@ static void test_d71_pid_required_to_start(void)
     g_stub_pid_unset_mask = 0;
     warm_start_test_setup(&p, 50.0f);
     d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x02;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_BANGBANG;
+    err[0] = 0;
+    (void)profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(strstr(err, "no PID constants") == NULL, "a BANGBANG zone needs no PID constants");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x02;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_OFF;
+    err[0] = 0;
+    (void)profile_executor_run(0, err, sizeof(err));
+    TEST_CHECK(strstr(err, "no PID constants") == NULL, "an OFF zone needs no PID constants");
+    profile_executor_halt();
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
+    g_stub_pid_unset_mask = 0x02;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID_FUZZY;
+    TEST_CHECK(!profile_executor_run(0, err, sizeof(err)) && strstr(err, "zone 2 has no PID constants") != NULL, "a PID_FUZZY zone is checked too");
+    g_stub_pid_unset_mask = 0;
+    g_stub_control_mode[1] = 0;
+    warm_start_test_setup(&p, 50.0f);
+    d71_zone1_setup();
     g_stub_pid_unset_mask = 0;
     TEST_CHECK(profile_executor_run(0, err, sizeof(err)) && profile_executor_start_refusal_item() == NULL, "constants set: the start passes");
     profile_executor_halt();
@@ -5225,7 +5248,7 @@ static void test_d71_ridethru_enter_follow_and_last_tc_lost(void)
     rt_setup_three_zones();
     s_exec.at_run = true;
     TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "sensor invalid") && s_exec.state == PROFILE_EXEC_FAULTED, "an autotune run still aborts on a TC fault");
-    // the J7 zone (Pico channel) counts as a working TC when it is a zone
+    // a J7-sourced zone with a reading is still a working TC for the others
     rt_setup_three_zones();
     g_stub_thermo_mask[0] = 0x08;
     s_exec.zones[2].actual_valid = false;
@@ -14756,6 +14779,151 @@ static void test_on_off_zone_and_aux_input_builders_agree(void)
     }
 }
 
+static void test_d71_review_fixes(void)
+{
+    TEST_SECTION("decision 71 review fixes -- arrival gate, OFF-mode zones, J7, max temp, monitor-only / on/off / aux, u_ff <= 0, resume");
+    /* HIGH-1: a ride-through zone's dead reading must not hold the arrival gate or the dwell-target check (stretch ON, default 100 %). */
+    {
+        static s_exec_state_t ex;
+        ea_make_heating_profile(&ex);
+        ex.arrival_gate_seg = -1;
+        ex.zones[0].actual_c = 1000.0f;
+        ex.zones[0].duty = 0.5f;
+        ex.zones[1].active = true;
+        ex.zones[1].actual_valid = false;
+        ex.zones[1].actual_c = NAN;
+        ex.zones[1].rt_active = false;
+        TEST_CHECK(arrival_gate_tick(&ex, true, 100, 1.0f), "control: a dead-reading zone NOT in ride-through holds the gate");
+        TEST_CHECK(!ramp_assist_dwell_target_reached(&ex), "control: and the dwell-target check");
+        ea_make_heating_profile(&ex);
+        ex.arrival_gate_seg = -1;
+        ex.zones[0].actual_c = 1000.0f;
+        ex.zones[1].active = true;
+        ex.zones[1].actual_valid = false;
+        ex.zones[1].actual_c = NAN;
+        ex.zones[1].rt_active = true;
+        int waits = 0;
+        for (int i = 0; i < 600; i++) {
+            if (arrival_gate_tick(&ex, true, 100, 1.0f)) waits++;
+        }
+        TEST_CHECK(waits == 0, "ride-through zone: the arrival gate never waits, the dwell timer advances on plan");
+        TEST_CHECK(ramp_assist_dwell_target_reached(&ex), "ride-through zone: the dwell target counts as reached");
+    }
+    /* HIGH-2: OFF-mode zones are not neighbours and not 'a working TC'. */
+    rt_setup_three_zones();
+    s_exec.zones[0].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "zone 0 OFF but zone 2 works: ride through");
+    bool want[MAX31856_CHANNEL_COUNT] = {0};
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].rt_follow == 2, "the neighbour pick skips the OFF zone (zone 2, not the adjacent zone 0)");
+    rt_setup_three_zones();
+    s_exec.zones[0].control_mode = ZONE_CONTROL_MODE_OFF;
+    s_exec.zones[2].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
+                   (s_exec.global_fault_source & SAFETY_FAULT_SRC_THERMO) != 0,
+               "only OFF-mode zones left with a TC: GLOBAL FAULTED with the THERMO source");
+    rt_setup_three_zones();
+    s_exec.zones[1].control_mode = ZONE_CONTROL_MODE_OFF;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.zones[1].rt_active, "a dead TC on an OFF zone: no abort");
+    s_exec.zones[1].duty = 0.7f;
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].duty == 0.0f && !want[1], "an OFF zone in ride-through: duty 0");
+    /* LOW-8: with continue_on_zone_trip the last working heating zone tripping leaves only ride-through zones: all heaters faulted. */
+    rt_setup_three_zones();
+    g_continue_on_zone_trip = true;
+    s_exec.zones[2].active = false;
+    s_exec.zones[1].rt_active = true;
+    TEST_CHECK(escalate_guard_trip(0, THERMAL_GUARD_TRIP_HEATING_FAILED, "g1") && s_exec.state == PROFILE_EXEC_FAULTED,
+               "continue_on_zone_trip: the last working zone trips, ride-through zones count as faulted -> FAULTED");
+    g_continue_on_zone_trip = false;
+    /* MED-4: a J7-sourced zone never rides through. */
+    rt_setup_three_zones();
+    g_stub_thermo_mask[1] = 1u << THERMO_J7_CHANNEL;
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_FAULTED &&
+                   strstr(s_exec.fault_reason, "safety thermocouple (J7) failed") != NULL,
+               "J7 zone dead: FAULTED at once with the clear reason");
+    g_stub_thermo_mask[1] = 0;
+    /* MED-5: a ride-through zone that reads valid again is checked against its max temperature. */
+    rt_setup_three_zones();
+    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
+    g_stub_max_temp_c[1] = 1300.0f;
+    TEST_CHECK(!ridethru_maxtemp_trip(1, 1200.0f, true) && ridethru_maxtemp_trip(1, 1301.0f, true) && !ridethru_maxtemp_trip(1, 1301.0f, false) &&
+                   !ridethru_maxtemp_trip(0, 1301.0f, true),
+               "max-temp check: only a valid reading at or above max, only for a ride-through zone");
+    TEST_CHECK(escalate_guard_trip(1, THERMAL_GUARD_TRIP_MAX_TEMP, RT_MAXTEMP_DETAIL) && s_exec.state == PROFILE_EXEC_FAULTED, "it escalates GLOBAL");
+    g_stub_max_temp_c[1] = 0.0f;
+    /* MED-6: monitor-only and on/off zones with a dead TC: no abort, no heat effect. */
+    rt_setup_three_zones();
+    s_exec.zones[1].monitor_only = true;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.zones[1].rt_active,
+               "monitor-only zone, dead TC: reading invalid, firing continues");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(!want[1] && s_exec.zones[1].rt_no_model, "monitor-only zone: no heat output from ride-through");
+    TEST_CHECK(!ridethru_guards_run(&s_exec.zones[1], false), "and its guards stay off");
+    rt_setup_three_zones();
+    g_stub_zone_is_on_off[1] = true;
+    s_exec.zones[1].actual_valid = true;
+    s_exec.zones[1].actual_c = 300.0f;
+    TEST_CHECK(!escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x") && s_exec.state == PROFILE_EXEC_RUNNING, "on/off zone, dead TC: firing continues");
+    {
+        profile_t pr = aux_test_profile();
+        pr.on_off_rule_count = 2;
+        pr.on_off_rules[0].temp_source = 1;
+        pr.on_off_rules[0].temp_cmp = ON_OFF_TEMP_CMP_ABOVE;
+        pr.on_off_rules[0].temp_threshold_c = 123.0f;
+        pr.on_off_rules[0].time_start_s = 4;
+        pr.on_off_rules[0].time_stop_s = 99;
+        pr.on_off_rules[1] = pr.on_off_rules[0];
+        pr.on_off_rules[1].zone_index = 1;
+        s_exec.profile = pr;
+        s_exec.segment_index = 0;
+        bool bz = false;
+        on_off_trigger_input_t zin = profile_executor_zone_on_off_input(1, false, 7, 9, 3.0f, false, false, 0.5f, &bz);
+        TEST_CHECK(zin.failsafe_override, "on/off zone in ride-through (reading valid again): fail-safe (relay off), not the live reading");
+        s_exec.zones[1].rt_active = false;
+        zin = profile_executor_zone_on_off_input(1, false, 7, 9, 3.0f, false, false, 0.5f, &bz);
+        TEST_CHECK(!zin.failsafe_override, "control: same zone, not in ride-through, valid reading: no fail-safe");
+        aux_test_setup(&pr);
+        g_stub_aux[0].tc_zone = 1;
+        g_stub_thermo_count = 3;
+        s_exec.profile = pr;
+        s_exec.segment_index = 0;
+        s_exec.zones[1].active = true;
+        s_exec.zones[1].actual_valid = true;
+        s_exec.zones[1].actual_c = 300.0f;
+        s_exec.zones[1].rt_active = true;
+        aux_output_t ax;
+        TEST_CHECK(aux_outputs_cfg_get(1, &ax), "aux entry readable");
+        bool ba = false;
+        on_off_trigger_input_t ain = profile_executor_aux_on_off_input(0, &ax, true, false, false, 0.5f, &ba);
+        TEST_CHECK(ain.failsafe_override, "an aux following a ride-through zone: relay off");
+    }
+    g_stub_zone_is_on_off[1] = false;
+    /* LOW-7: u_ff <= 0 (setpoint at or below ambient) is duty 0, never a 1:1 copy. */
+    rt_setup_three_zones();
+    s_exec.target_c = 15.0f;
+    for (int i = 0; i < 3; i++) s_exec.zones[i].effective_target_c = 15.0f;
+    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
+    ridethru_pass1(want, 1000u);
+    TEST_CHECK(s_exec.zones[1].duty == 0.0f && s_exec.zones[1].rt_no_model, "u_ff <= 0: duty 0");
+    /* LOW-9: resume restarts the recovery debounce. */
+    rt_setup_three_zones();
+    (void)escalate_guard_trip(1, THERMAL_GUARD_TRIP_SENSOR_INVALID, "x");
+    s_exec.zones[1].rt_recover_s = 25.0f;
+    {
+        profile_t pr = aux_test_profile();
+        s_exec.profile = pr;
+        s_exec.lock = xSemaphoreCreateMutex();
+        s_exec.state = PROFILE_EXEC_PAUSED;
+        (void)profile_executor_resume();
+        TEST_CHECK(s_exec.zones[1].rt_recover_s == 0.0f, "resume zeroes the recovery debounce");
+    }
+    g_stub_thermo_count = 0;
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+    aux_test_reset_stubs();
+    reset_relay_claim_test_state();
+}
+
 static void test_aux_start_control_run_succeeds(void)
 {
     TEST_SECTION("aux WP-3: control -- a valid aux rule on an enabled aux starts cleanly");
@@ -16350,6 +16518,7 @@ void run_test_profile_executor_prestart(void)
     test_d71_ridethru_enter_follow_and_last_tc_lost();
     test_d71_ridethru_lock_recovery_flap();
     test_d71_ridethru_guards_skipped();
+    test_d71_review_fixes();
     test_configured_progress_band_c_reaches_zone_guard_cfg();
     test_warm_start_mid_ramp_entry_never_below_current();
     test_warm_start_replays_skipped_relay_io_and_registers_it();

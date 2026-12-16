@@ -54,13 +54,15 @@ void ridethru_zone_reset(zone_runtime_t *z)
     z->rt_ratio_nb = -1;
 }
 
-/* Zones that currently have a working TC and a PID loop of their own (a possible neighbour). */
+/* HEATING zones with a working TC (control mode not OFF, drives the run, not monitor-only, not in ride-through): the possible neighbours,
+ * and the "at least one TC still works" test. */
 static uint8_t rt_working_mask(void)
 {
     uint8_t m = 0;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         const zone_runtime_t *z = &s_exec.zones[zi];
-        if (z->active && !z->faulted && !z->rt_active && z->actual_valid && !z->monitor_only && profile_executor_zone_drives_run(zi)) {
+        if (z->active && !z->faulted && !z->rt_active && z->actual_valid && !z->monitor_only && z->control_mode != ZONE_CONTROL_MODE_OFF &&
+            profile_executor_zone_drives_run(zi)) {
             m = (uint8_t)(m | (1u << zi));
         }
     }
@@ -76,29 +78,40 @@ uint8_t ridethru_mask(void)
     return m;
 }
 
+bool ridethru_zone_uses_j7(uint8_t zi)
+{
+    uint8_t tm = 0;
+    return zones_config_get_thermo_mask(zi, &tm) && (tm & (1u << THERMO_J7_CHANNEL)) != 0u;
+}
+
 bool ridethru_try_enter(uint8_t zi)
 {
     if (zi >= MAX31856_CHANNEL_COUNT || s_exec.at_run) return false; /* an executor autotune run aborts on a TC fault, as before */
     if (s_exec.state != PROFILE_EXEC_RUNNING && s_exec.state != PROFILE_EXEC_PAUSED) return false;
+    if (ridethru_zone_uses_j7(zi)) return false; /* the Pico kills a firing ~60 s after its own J7 dies (MED-1): never ride through it */
     zone_runtime_t *z = &s_exec.zones[zi];
-    if (!z->active || z->monitor_only || !profile_executor_zone_drives_run(zi)) return false;
-    if (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) {
-        /* at least one OTHER zone TC still works */
-    } else {
-        return false;
-    }
+    if (!z->active || z->rt_active) return false;
+    /* A monitor-only or on/off zone has no heat to ride through: its dead reading is just marked invalid (on/off goes to its fail-safe)
+     * and the firing continues. A heater zone needs at least one OTHER heating zone with a working TC (OFF-mode zones do not count). */
+    const bool heater = !z->monitor_only && profile_executor_zone_drives_run(zi);
+    if (heater && (rt_working_mask() & (uint8_t)~(1u << zi) & 0xFFu) == 0u) return false;
     z->rt_active = true;
     z->rt_faults++;
     if (z->rt_faults > RT_MAX_FAULTS) z->rt_latched = true;
     z->rt_recover_s = 0.0f;
     z->rt_follow = -1;
+    z->rt_no_model = !heater || z->control_mode == ZONE_CONTROL_MODE_OFF;
     z->rt_ratio_sp_c = NAN;
     z->rt_ratio_nb = -1;
     z->pid_sensor_outage = true; /* if the PID resumes without a re-seed, re-base its derivative */
     /* Keep the last commanded duty as the starting point of the bumpless return. */
     z->rt_last_duty = isfinite(z->duty) ? z->duty : 0.0f;
-    ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,
-             z->rt_latched ? " (flapping: stays in ride-through for the rest of the firing)" : "");
+    if (!heater) {
+        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; reading marked invalid, firing continues (no heat effect)", (unsigned)zi + 1u);
+    } else {
+        ESP_LOGW(PE_TAG, "zone %u thermocouple failed; riding through on the other zones' thermocouples%s", (unsigned)zi + 1u,
+                 z->rt_latched ? " (flapping: stays in ride-through for the rest of the firing)" : "");
+    }
     return true;
 }
 
@@ -113,7 +126,7 @@ static bool rt_u_hold(uint8_t zi, float sp_c, float *out_u)
     const float amb = isfinite(s_exec.ambient_c) ? s_exec.ambient_c : 20.0f;
     float u = (sp_c - amb) / k;
     *out_u = (isfinite(u) && u > 0.0f) ? u : 0.0f;
-    return true;
+    return *out_u > 0.0f; /* u_ff <= 0: no basis for a ratio, treated as no model (duty 0, never a 1:1 copy) */
 }
 
 static void rt_log_follow(uint8_t zi, int nb, bool no_model)
@@ -131,6 +144,17 @@ void ridethru_pass1(bool *want_relay_on, uint32_t dt_ms)
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT && zi < 8u; zi++) {
         zone_runtime_t *z = &s_exec.zones[zi];
         if (!z->active || z->faulted || !z->rt_active) continue;
+        if (z->monitor_only || !profile_executor_zone_drives_run(zi)) { /* no heat to drive; the on/off path holds its fail-safe */
+            z->rt_no_model = true;
+            continue;
+        }
+        if (z->control_mode == ZONE_CONTROL_MODE_OFF) { /* an OFF zone never heats: duty 0 */
+            z->rt_no_model = true;
+            z->duty = 0.0f;
+            z->rt_last_duty = 0.0f;
+            want_relay_on[zi] = false;
+            continue;
+        }
         const int nb = ridethru_pick_neighbor(zi, working, MAX31856_CHANNEL_COUNT);
         const float sp = zone_commanded_setpoint_c(z, zi);
         bool changed = (nb != z->rt_follow);
@@ -167,8 +191,10 @@ void ridethru_recovery_tick(const bool *sensor_ok, float dt_s)
         z->rt_recover_s += dt_s;
         if (z->rt_recover_s < RT_RECOVER_DEBOUNCE_S) continue;
         /* Bumpless return to the zone's own PID at the duty it was running, derivative re-based on the live reading. */
-        seed_bumpless_with_ff(z, zi, z->rt_last_duty);
-        pid_reseed_derivative(&z->pid_state, z->actual_c);
+        if (!z->monitor_only && profile_executor_zone_drives_run(zi) && z->control_mode != ZONE_CONTROL_MODE_OFF) {
+            seed_bumpless_with_ff(z, zi, z->rt_last_duty);
+            pid_reseed_derivative(&z->pid_state, z->actual_c);
+        }
         z->pid_sensor_outage = false;
         z->fuzzy_prev_effective_ki = z->pid_cfg.ki;
         thermal_guard_reset(&z->guard_state); /* fresh windows: the dead period must not count against guards 1-4, 7 */
@@ -190,4 +216,15 @@ void ridethru_filter_lock(bool *lock_ok, uint8_t *lagging)
 bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff)
 {
     return !tc_less_onoff && !z->rt_active;
+}
+
+/* MED-5: a ride-through zone whose TC reads valid again (debounce running, or flap-latched) has no guard 5 of its own; its raw reading is
+ * checked against the zone's max temperature here. true = escalate MAX_TEMP (global). */
+bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok)
+{
+    const zone_runtime_t *z = &s_exec.zones[zi];
+    if (!z->active || !z->rt_active || !sensor_ok || !isfinite(raw_c)) return false;
+    float max_c = 0.0f, min_c = 0.0f;
+    (void)zones_config_get_temp_limits(zi, &max_c, &min_c); /* same use as the executor start: 0 = none */
+    return max_c > 0.0f && raw_c >= max_c;
 }

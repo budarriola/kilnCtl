@@ -1038,7 +1038,7 @@ on_off_trigger_input_t profile_executor_zone_on_off_input(uint8_t zi, bool fails
         .rule = profile_resolve_on_off_rule(&s_exec.profile, zi, s_exec.segment_index),
         .quasi_dwell = z->on_off_trigger_state.quasi_dwell,
         .temp_c = z->actual_c,
-        .temp_ok = z->actual_valid && !isnan(z->actual_c),
+        .temp_ok = z->actual_valid && !isnan(z->actual_c) && !z->rt_active, /* decision 71: no trusted reading in ride-through -> fail-safe */
         .src_stretched_this_tick = stretched_this_tick,
         .src_dt_s = dt_s,
     };
@@ -1057,7 +1057,7 @@ on_off_trigger_input_t profile_executor_aux_on_off_input(uint8_t aux_idx, const 
                                                           float dt_s, bool *bypass_hold_out)
 {
     const zone_runtime_t *tz = (cfg_ok && ax->tc_zone < MAX31856_CHANNEL_COUNT) ? &s_exec.zones[ax->tc_zone] : NULL;
-    bool temp_ok = tz && tz->active && !tz->faulted && tz->actual_valid;
+    bool temp_ok = tz && tz->active && !tz->faulted && tz->actual_valid && !tz->rt_active; /* decision 71 */
     on_off_input_params_t p = {
         .failsafe_base = !cfg_ok || authority_blocked,
         .src_failsafe_state_on = false, /* aux fail-safe is fixed OFF (owner decision) */
@@ -1629,7 +1629,14 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
     bool global = (reason == THERMAL_GUARD_TRIP_RUNAWAY || reason == THERMAL_GUARD_TRIP_MAX_TEMP ||
                   reason == THERMAL_GUARD_TRIP_MIN_TEMP || reason == THERMAL_GUARD_TRIP_SENSOR_INVALID);
     /* Decision 71: a dead zone TC while another zone TC still works rides through; the safety link fault is not asserted. */
-    if (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID && ridethru_try_enter(zi)) return false;
+    if (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) {
+        if (ridethru_zone_uses_j7(zi)) {
+            detail = RT_J7_DETAIL; /* the one exception to "never abort while one TC works": the Pico's own MED-1 rule kills the firing anyway */
+            ESP_LOGE(PE_TAG, "zone %u: %s", (unsigned)zi + 1u, detail);
+        } else if (ridethru_try_enter(zi)) {
+            return false;
+        }
+    }
     uint32_t source = (reason == THERMAL_GUARD_TRIP_SENSOR_INVALID) ? SAFETY_FAULT_SRC_THERMO
                                                                     : SAFETY_FAULT_SRC_THERMAL_SANITY;
 
@@ -1713,7 +1720,7 @@ bool escalate_guard_trip(uint8_t zi, thermal_guard_trip_t reason, const char *de
     bool all_heaters_faulted = true;
     for (uint8_t zi2 = 0; zi2 < MAX31856_CHANNEL_COUNT; zi2++) {
         if (!s_exec.zones[zi2].active || zone_is_on_off(zi2) || s_exec.zones[zi2].monitor_only) continue;
-        if (!s_exec.zones[zi2].faulted) {
+        if (!s_exec.zones[zi2].faulted && !s_exec.zones[zi2].rt_active) { /* decision 71: a ride-through zone is not a working heat source */
             all_heaters_faulted = false;
             break;
         }

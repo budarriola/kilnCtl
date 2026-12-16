@@ -509,6 +509,7 @@ bool profile_executor_resume(void)
              * profile_executor_run(). Without them on_off_actuated_on stayed true and apply_relay(true)
              * re-energised a relay that was open all pause, for up to min_on_s. Aux outputs hold their
              * last state through a pause (profile_executor.c), so they are deliberately not reset here. */
+            z->rt_recover_s = 0.0f; /* decision 71: the recovery debounce restarts after a pause */
             on_off_trigger_state_reset(&z->on_off_trigger_state);
             z->on_off_actuated_on = false;
             profile_executor_on_off_seed_hold(&z->on_off_trigger_state, &z->on_off_actuated_held_s,

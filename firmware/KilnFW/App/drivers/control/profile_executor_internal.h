@@ -2022,6 +2022,12 @@ uint8_t ridethru_mask(void);
 /* The tick's per-zone guard gate: false (no guard runs) for a TC-less on/off zone or a ride-through zone (its guards 1-4, 6-8 need the dead TC).
  * The tick calls thermal_guard_tick() only when this is true. Seam for the host test. */
 bool ridethru_guards_run(const zone_runtime_t *z, bool tc_less_onoff);
+/* The zone's thermo_mask names the Pico's J7 channel: never rides through (the Pico kills the firing ~60 s after J7 dies). */
+bool ridethru_zone_uses_j7(uint8_t zi);
+/* MED-5: a valid reading of a ride-through zone at or above its max temperature (escalate MAX_TEMP). */
+bool ridethru_maxtemp_trip(uint8_t zi, float raw_c, bool sensor_ok);
+#define RT_J7_DETAIL "safety thermocouple (J7) failed; the safety processor cannot watch that zone"
+#define RT_MAXTEMP_DETAIL "ride-through zone reads at or above its max temperature"
 /* Pure pieces (host-testable): nearest working zone by index (ties to the lower), and the clamped feed-forward ratio. */
 int ridethru_pick_neighbor(uint8_t zi, uint8_t working_mask, uint8_t n_zones);
 float ridethru_ratio_clamp(float u_ff_faulted, float u_ff_neighbour);
