@@ -10504,7 +10504,7 @@ static void test_e3o_relay_guards_case6(void)
                 if (n == 10) TEST_CHECK(s_stub_relay_state == 0, "E3r: every relay is OFF inside the window");
                 o_tick();
             }
-            TEST_CHECK(n == (int)AZ_RL_VERIFY_S, "E3r: the window lasts exactly AZ_RL_VERIFY_S ticks");
+            TEST_CHECK(n == 180 && AZ_RL_VERIFY_S == 180u, "E3r: the window is the guard-3 settle (120 s) plus 60 s: 180 ticks");
             if (sc == 1) {
                 TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL &&
                                (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0u && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_relay_state == 0,
