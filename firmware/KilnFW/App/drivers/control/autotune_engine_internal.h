@@ -1272,7 +1272,7 @@ typedef struct az_ws {
     bool     rl_heat, rl_hi;               /* whole-board heat claim + K4 held; the high branch is driven */
     uint8_t  rl_inv[AAZ_MAX_ZONES];
     bool     rl_cap_lim;                   /* the load cap reduced d_max (the relay's levels are limited by it) */
-    bool     rl_fast;                      /* the relay ended early: two measured cycles under two heater windows (QUICK, NO_RELAY_FIT) */
+    bool     rl_fast;                      /* the relay ended early: two measured cycles under the period multiple (3) of the heater window (QUICK, NO_RELAY_FIT) */
     bool     rl_k4, rl_fin, rl_fin_ok;     /* the AUTOTUNE K4 claim is held (taken before the stop); a helper asked az_relay_tick to end the run (az_finish once) */
     char     rl_scratch[8];
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */

@@ -33,6 +33,10 @@
 #define AZ_RL_PRED_L_S AZ_RL_PRED_L_DEFAULT_S /* host-test hook: a huge value turns the prediction off */
 #endif
 #define AZ_RL_WINDOW_MAX_DEFAULT_S 230.0 /* sweep boundary: no relay on any sim preset (cap or not) gives a FULL result inside the gates above 220 s windows, and the model prediction cannot place that boundary (it skips the 1-zone kiln only above 300 s) */
+#define AZ_RL_WINDOW_MAX_CAP_DEFAULT_S 400.0 /* the looser limit under a binding load cap (capped big_uncoupled at 450 / 600 s heated 3700-4100 s for nothing; the 300 s capped relay is FULL) */
+#ifndef AZ_RL_WINDOW_MAX_CAP_S
+#define AZ_RL_WINDOW_MAX_CAP_S AZ_RL_WINDOW_MAX_CAP_DEFAULT_S
+#endif
 #ifndef AZ_RL_WINDOW_MAX_S
 #define AZ_RL_WINDOW_MAX_S AZ_RL_WINDOW_MAX_DEFAULT_S
 #endif
@@ -99,7 +103,7 @@ static AZ_NOINLINE bool az_rl_noise(az_ws_t *w)
     return true;
 }
 
-static double az_res_kprime(const az_ws_t *w, uint8_t k);
+static AZ_NOINLINE double az_res_kprime(const az_ws_t *w, uint8_t k);
 
 /* E3p MED-C: the ultimate period of K e^{-Ls}/(tau s + 1): atan(w tau) + w L = pi, by bisection on w in (0, pi / L). */
 static AZ_NOINLINE double az_rl_predict_tu(double tau, double l)
@@ -113,12 +117,12 @@ static AZ_NOINLINE double az_rl_predict_tu(double tau, double l)
     return 2.0 * 3.14159265358979 / (0.5 * (lo + hi));
 }
 
-/* True when the relay would end under two heater windows and its fit would be refused: the period predicted from the dwell FOPDT (mean tau of the zones
- * with a k', L = AZ_RL_PRED_L_S: no dead time is measured, so the short end of the plants' range) under AZ_RL_PRED_WINDOWS x the longest zone window.
- * Not when the load cap really limits the levels (they stretch the period; the backstop in az_rl_edge covers it). */
+/* True when the relay would end under AZ_RL_PERIOD_MULT (3) heater windows and its fit would be refused: the period predicted from the dwell FOPDT (mean tau of
+ * the zones with a k', L = AZ_RL_PRED_L_S + half the window: no dead time is measured) under AZ_RL_PERIOD_MULT x the longest zone window, or a window over
+ * AZ_RL_WINDOW_MAX_S (230 s). When the load cap really limits the levels (they stretch the period) only the looser AZ_RL_WINDOW_MAX_CAP_S (400 s) applies and the
+ * backstop in az_rl_edge covers the rest. */
 static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
 {
-    if (w->rl_cap_lim) return false;
     double tau = 0.0, win = 0.0;
     uint8_t n = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
@@ -132,6 +136,7 @@ static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
             n++;
         }
     }
+    if (w->rl_cap_lim) return win > (double)AZ_RL_WINDOW_MAX_CAP_S;
     if (win > (double)AZ_RL_WINDOW_MAX_S) return true;
     if (n == 0u) return false;
     /* L = the assumed dead time plus the window's own delay (half a heater window) */
@@ -886,7 +891,7 @@ static inline double az_res_bn(const az_ws_t *w, uint8_t k)
 /* The relay fit on the stored relay samples, then the common-mode matched FOPDT (incremental K, else the secant) and its ultimate point.
  * The whole cycles are found on the COMMANDED level (column 8), not on the delivered duty: that one is smoothed over a heater window and carries its ripple
  * (a window longer than the boxcar once locked the fit onto it). False (flagged by the caller) when the data or the fit is unusable, or when the fitted period
- * is not the relay's: under two heater windows, or more than 25 % from the mean commanded cycle the engine timed. */
+ * is not the relay's: under the period multiple (3) of the heater window, or more than 25 % from the mean commanded cycle the engine timed. */
 static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
 {
     const int n = (int)w->rl_n;

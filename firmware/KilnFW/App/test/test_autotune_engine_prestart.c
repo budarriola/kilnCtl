@@ -64,6 +64,7 @@ static double s_e3p_l_ovr = 150.0;
 static bool s_e3p_pred_off;
 #define AZ_RL_PRED_L_S (s_e3p_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
 #define AZ_RL_WINDOW_MAX_S (s_e3p_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_DEFAULT_S)
+#define AZ_RL_WINDOW_MAX_CAP_S (s_e3p_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_CAP_DEFAULT_S)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -10591,6 +10592,36 @@ static void test_e3o_review_cases(void)
                "the exit funnel's own halt() does not rewrite the reason as an operator stop");
     s_stub_halt_aborts = false;
     o_cleanup();
+
+    /* E3p MED-C backstop: judged ONCE per change of d, at the third rising edge, on the mean of the two cycles after the transient one. Edge gaps (s) in the table. */
+    {
+        static const struct { unsigned gap[4]; bool ends; const char *what; } k_c[] = {
+            {{600, 350, 350, 5}, false, "long cycles, then a short gap at the fourth edge: not judged again, the run goes on"},
+            {{600, 100, 100, 600}, true, "a short pair at edges 2-3: the backstop ends the run"},
+        };
+        for (unsigned i = 0; i < 2; i++) {
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            o_tick();
+            az_ws_t *w = s_at.az_ws;
+            if (!w) continue;
+            for (int k = 0; k < 3; k++) w->rl_bn[k] = 6u; /* 60 s windows: the limit is 3 x 60 = 180 s per cycle */
+            w->rl_fast = false;
+            w->rl_en = 0u;
+            w->rl_cyc_ok = 0u;
+            w->rl_end_wait = 0u;
+            az_rl_et_push(w); /* the relay start is the first edge */
+            bool ended = false;
+            for (int j = 0; j < 4 && !ended; j++) {
+                w->rl_pmin = 0.0f;
+                w->rl_pmax = 40.0f * w->rl_h; /* a settled amplitude: d does not grow */
+                w->rl_s += k_c[i].gap[j];
+                (void)az_rl_edge(w);
+                ended = w->rl_fast;
+            }
+            TEST_CHECK(ended == k_c[i].ends && ((w->flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u) == k_c[i].ends, k_c[i].what);
+            o_cleanup();
+        }
+    }
 
     /* E3p MED-C (a): 300 s heater windows: the period predicted from the dwell FOPDT is under 2.4 windows, so the relay is skipped up front (RELAY_WINDOW),
      * the run ends DONE with the SKIPPED result naming the reason; a 60 s window runs the relay as before */

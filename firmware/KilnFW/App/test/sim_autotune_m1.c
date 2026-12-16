@@ -39,6 +39,7 @@ static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC s
 static bool s_m1_pred_off;               /* E3p MED-C: turns the up-front relay-period prediction off (only the backstop acts) */
 #define AZ_RL_PRED_L_S (s_m1_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
 #define AZ_RL_WINDOW_MAX_S (s_m1_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_DEFAULT_S)
+#define AZ_RL_WINDOW_MAX_CAP_S (s_m1_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_CAP_DEFAULT_S)
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
@@ -1030,7 +1031,7 @@ static void case_window_sweep(void)
                 m1_out_t o;
                 char lbl[96];
                 s_m1_window_ms = k_w[wi] * 1000.0f;
-                s_m1_cap = capped ? (p == 2 ? 1u : 3u) : 0u;
+                s_m1_cap = capped ? (p == 2 ? 1u : 2u) : 0u; /* cap 2 on the 3-zone presets binds */
                 m1_run(k_p[p], NULL, 16 * 3600 + 600, &o);
                 double kpm = 0.0, tim = 1e9;
                 for (int z = 0; z < s_nz; z++) {
@@ -1043,6 +1044,14 @@ static void case_window_sweep(void)
                 TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE, lbl);
                 if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.10 && tim >= 0.90, "sweep: a FULL result is inside the gates");
                 else TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_QUICK || kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED, "sweep: not FULL means QUICK or SKIPPED");
+                if (capped && p < 2) { /* cap 2 binds on the 3-zone presets: its own pinned outcomes */
+                    if (p == 1) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) == 0u,
+                                           "cap 2 on big_dead_time_x2: d_max under 0.1, the relay is skipped (RELAY_SKIPPED, not RELAY_WINDOW), every window");
+                    else if (k_w[wi] <= 300.0f) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_FULL && o.relay_seen, "cap 2 on big_uncoupled up to 300 s: the capped relay runs and is FULL");
+                    else TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u,
+                                    "cap 2 on big_uncoupled at 450 / 600 s: skipped up front by the 400 s capped window limit (RELAY_WINDOW), no relay time");
+                    continue;
+                }
                 if (k_w[wi] >= 165.0f && k_w[wi] <= 200.0f) {
                     const unsigned want = k_exp[p][wi - 5];
                     TEST_CHECK(kind == want, "sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)");
