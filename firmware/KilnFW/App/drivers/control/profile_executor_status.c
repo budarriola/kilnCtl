@@ -35,7 +35,12 @@ bool uart_bridge_ext_is_on_flash_worker(void);
 
 /* Asks a running all-zones engine to end (outside s_exec.lock). Its own frame, so exec_halt_impl's stays small (executor stack budget). An operator Stop
  * of a live run is labelled as one; everything else is a fault abort (the engine then refuses the result). */
-static __attribute__((noinline)) void exec_halt_ask_engine(bool op_halt)
+#ifdef _MSC_VER
+#define PE_NOINLINE /* cl.exe host tests: no GCC attribute syntax */
+#else
+#define PE_NOINLINE __attribute__((noinline))
+#endif
+static PE_NOINLINE void exec_halt_ask_engine(bool op_halt)
 {
     if (!autotune_engine_allzones_active()) return;
     if (op_halt) autotune_engine_abort_operator("stopped by the operator");
