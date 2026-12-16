@@ -238,13 +238,18 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
  * setup. hot_start: a warm start, a live-edit copy (a pending working copy of this profile), the previous boot's firing never cleanly
  * ended (the run_state latch; it survives the banner acknowledge and is consumed after this commit, see run_state.h), then any zone's
  * late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
-EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, uint8_t profile_id)
+EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, bool live_edit_copy, const profile_t *origin)
 {
     s_exec.witness_seg = WITNESS_REC_SEG_NONE;
     witness_rec_reset(&s_exec.witness, false);
+    {   /* the ORIGIN hold per segment (p was loaded from the stored slot, before the first-tick working-copy pickup): the scheduled hold */
+        uint16_t d[WITNESS_REC_MAX_SEGS];
+        const int n = origin->segment_count < WITNESS_REC_MAX_SEGS ? origin->segment_count : WITNESS_REC_MAX_SEGS;
+        for (int i = 0; i < n; i++) d[i] = (uint16_t)origin->segments[i].dwell_min;
+        witness_rec_set_origin(&s_exec.witness, d, n);
+    }
     if (!at_run) {
         const bool prev_unfinished = run_state_boot_interrupted_latched();
-        const bool live_edit_copy = live_profile_has_pending_for_origin(profile_id);
         (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, live_edit_copy, prev_unfinished, NULL);
     }
 }
@@ -366,6 +371,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     /* L23 residual: capture the slot's save revision BEFORE the copy. */
     const bool at_run = (ram_or_null != NULL);
     const uint32_t slot_rev = at_run ? 0u : profiles_http_slot_rev(profile_id);
+    bool live_pending_origin = false;
     profile_t p;
     if (at_run) {
         p = *ram_or_null; /* E3g: RAM-only schedule, never in the store */
@@ -1005,8 +1011,8 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
      * same cheap seed as before. */
     {
         uint32_t gen = live_profile_generation();
-        s_exec.live_edit_generation =
-            (!at_run && live_profile_has_pending_for_origin(profile_id)) ? (gen - 1u) : gen;
+        live_pending_origin = !at_run && live_profile_has_pending_for_origin(profile_id); /* WP7a: one cfg_fs read, reused by the hot start */
+        s_exec.live_edit_generation = live_pending_origin ? (gen - 1u) : gen;
     }
 
     /* TODO.md 6A.5 load-staggering: n_zones for the phase-offset formula
@@ -1802,7 +1808,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
     if (at_run) {
         s_exec.at_board_lock = true; /* held through the hand-over gap until halt() or the engine clears it */
     }
-    exec_witness_run_start(at_run, profile_id); /* WP7a: out of line (bx_flash_worker stack path); after the last refusal */
+    exec_witness_run_start(at_run, live_pending_origin, &p); /* WP7a: out of line (bx_flash_worker stack path); after the last refusal */
     s_exec.state = PROFILE_EXEC_RUNNING;
     run_snapshot_buf_t start_snap;
     capture_run_snapshot(&start_snap);

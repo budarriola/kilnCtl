@@ -21,6 +21,7 @@
 #include "startup_faults.h"
 #include "zones_config_accessors.h"
 
+_Static_assert(WITNESS_REC_MAX_SEGS >= PROFILE_MAX_SEGMENTS, "witness origin hold capture must cover every segment");
 _Static_assert(WITNESS_REC_ZONES >= MAX31856_CHANNEL_COUNT, "witness record must hold every executor zone (L5)");
 
 esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo_bus_or_null,

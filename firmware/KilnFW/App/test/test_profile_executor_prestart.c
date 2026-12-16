@@ -6509,6 +6509,10 @@ static void wp7a_arm_run(void)
     s_exec.at_run = false;
     s_exec.warm_started = false;
     witness_rec_reset(&s_exec.witness, false);
+    {
+        static const uint16_t origin_hold[3] = {0, 20, 10}; /* the ORIGIN profile holds captured at the RUNNING commit */
+        witness_rec_set_origin(&s_exec.witness, origin_hold, 3);
+    }
 }
 
 static void test_wp7a_credit_suppressed_on_witness_segment(void)
@@ -6527,7 +6531,7 @@ static void test_wp7a_credit_suppressed_on_witness_segment(void)
     TEST_CHECK(s_exec.witness_seg == WITNESS_REC_SEG_NONE, "no witness segment before setup");
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.dwelling = true;
-    TEST_CHECK(profile_executor_witness_setup(1, 20, 0x01, lz0), "setup: allowed while RUNNING");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup: allowed while RUNNING");
     TEST_CHECK(s_exec.witness_seg == 1, "setup alone names the witness segment (no apply needed)");
     TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "after setup alone: the spend on the witness segment is 0, the dwell ends at nominal");
     TEST_CHECK(s_exec.dwell_credit_applied_s == 0.0f, "setup mid-dwell: a credited end in progress moves back to nominal");
@@ -6568,10 +6572,10 @@ static void test_wp7a_witness_api_and_snapshot(void)
     wp7a_arm_run();
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.state = PROFILE_EXEC_IDLE;
-    TEST_CHECK(!profile_executor_witness_setup(1, 20, 0x01, lz0) && s_exec.witness_seg == WITNESS_REC_SEG_NONE, "setup refused when no run is active");
+    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness_seg == WITNESS_REC_SEG_NONE, "setup refused when no run is active");
     s_exec.state = PROFILE_EXEC_RUNNING;
-    TEST_CHECK(!profile_executor_witness_setup(7, 20, 0x01, lz0), "setup refused for a segment past the profile");
-    TEST_CHECK(profile_executor_witness_setup(1, 20, 0x03, lz0), "setup accepted");
+    TEST_CHECK(!profile_executor_witness_setup(7, 0x01, lz0), "setup refused for a segment past the profile");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x03, lz0), "setup accepted");
     s_exec.segment_index = 1;
     s_exec.dwelling = true;
     TEST_CHECK(!profile_executor_witness_take_learned_start(true), "learned start: not while dwelling");
@@ -6697,30 +6701,31 @@ static void test_wp7a_executor_wiring(void)
 /* HIGH 1 (review): a full successful profile_executor_run() is not drivable in this harness (it needs the task harness), so the run-start
  * decision is driven through exec_witness_run_start() (what the RUNNING commit calls) and the placement of that call, and of the latch
  * consume, relative to the refusals and the commit is pinned by scanning profile_executor_run(). */
+static profile_t g_wp7a_origin;
 static void test_wp7a_run_start_hot_start_behaviour(void)
 {
+    memset(&g_wp7a_origin, 0, sizeof g_wp7a_origin);
+    g_wp7a_origin.segment_count = 3;
     TEST_SECTION("WP7a: hot start at run start: interrupted latch, retry after refusal, live-edit copy, autotune");
     const profile_exec_state_t saved_state = s_exec.state;
     SemaphoreHandle_t saved_lock = s_exec.lock;
     wp7a_arm_run();
     g_test_boot_record_interrupted = true; /* the latch: previous boot's firing never ended (survives the banner acknowledge) */
     g_test_boot_latch_consumes = 0;
-    exec_witness_run_start(false, 3);
+    exec_witness_run_start(false, false, &g_wp7a_origin);
     TEST_CHECK(s_exec.witness.hot_start, "acknowledge-then-restart below 400 C: the latched interrupted record gives hot start");
     g_test_boot_record_interrupted = false;
-    exec_witness_run_start(false, 3);
+    exec_witness_run_start(false, false, &g_wp7a_origin);
     TEST_CHECK(!s_exec.witness.hot_start, "control: no latch, no copy, no warm start: cold");
     g_test_boot_record_interrupted = true;
-    exec_witness_run_start(true, 3);
+    exec_witness_run_start(true, false, &g_wp7a_origin);
     TEST_CHECK(!s_exec.witness.hot_start, "autotune (at_run) is never hot, even with the latch set");
     TEST_CHECK(g_test_boot_latch_consumes == 0 && g_test_boot_record_interrupted, "the helper never consumes the latch (the RUNNING commit does)");
-    exec_witness_run_start(false, 3);
+    exec_witness_run_start(false, false, &g_wp7a_origin);
     TEST_CHECK(s_exec.witness.hot_start, "a retry after a refused first start (latch not spent by the refusal): hot start");
     g_test_boot_record_interrupted = false;
-    g_test_live_pending = true;
-    exec_witness_run_start(false, 3);
-    TEST_CHECK(s_exec.witness.hot_start, "a live-edit copy (pending working copy of this profile): hot start");
-    g_test_live_pending = false;
+    exec_witness_run_start(false, true, &g_wp7a_origin);
+    TEST_CHECK(s_exec.witness.hot_start, "a live-edit copy (the run.c pending-for-origin result, passed in): hot start");
     s_exec.state = saved_state;
     s_exec.lock = saved_lock;
 
@@ -6730,7 +6735,7 @@ static void test_wp7a_run_start_hot_start_behaviour(void)
     const char *fn = strstr(run, "bool profile_executor_run(uint8_t profile_id");
     TEST_CHECK(fn != NULL, "found profile_executor_run()");
     if (fn) {
-        const char *start = strstr(fn, "exec_witness_run_start(at_run, profile_id);");
+        const char *start = strstr(fn, "exec_witness_run_start(at_run, live_pending_origin, &p);");
         const char *commit = strstr(fn, "s_exec.state = PROFILE_EXEC_RUNNING;");
         const char *consume = strstr(fn, "if (!at_run) run_state_boot_interrupted_consume();");
         const char *note = strstr(fn, "exec_run_state_note(RUN_STATE_PHASE_RUNNING");
@@ -6753,19 +6758,28 @@ static void test_wp7a_headroom_seeded_from_working_copy(void)
     const uint8_t saved_count = s_exec.profile.segment_count;
     wp7a_arm_run();
     double lz0[WITNESS_REC_ZONES] = {0};
-    s_exec.profile.segments[1].dwell_min = 100; /* the +90 working copy of a scheduled 10 min hold */
-    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x01, lz0), "setup from the working copy");
+    /* the real run start captures the ORIGIN hold (10 min) from the stored profile; the executor then runs the +90 working copy (100 min) */
+    profile_t origin;
+    memset(&origin, 0, sizeof origin);
+    origin.segment_count = 3;
+    origin.segments[1].dwell_min = 10;
+    exec_witness_run_start(false, true, &origin);
+    s_exec.profile.segments[1].dwell_min = 100;
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness.scheduled_dwell_min == 10, "setup from the working copy: the scheduled hold is the captured origin hold, not a caller value");
     TEST_CHECK(s_exec.witness.added_min == 90 && witness_rec_headroom_min(&s_exec.witness) == WITNESS_FIRING_ADD_MAX_MIN - 90,
                "restart from a +90 working copy: the firing already added 90, headroom is the rest (30)");
-    TEST_CHECK(!profile_executor_witness_setup(2, 10, 0x01, lz0), "a different witness segment on a re-setup is refused");
+    TEST_CHECK(!profile_executor_witness_setup(2, 0x01, lz0), "a different witness segment on a re-setup is refused");
     s_exec.profile.segments[1].dwell_min = 10;
-    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x03, lz0) && s_exec.witness.added_min == 90, "a re-setup keeps added minutes (frozen at the first setup)");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x03, lz0) && s_exec.witness.added_min == 90, "a re-setup keeps added minutes (frozen at the first setup)");
+    wp7a_arm_run();
+    s_exec.witness.origin_n = 0;
+    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0), "no captured origin hold: first setup refused");
     wp7a_arm_run();
     s_exec.profile.segments[1].dwell_min = 5;
-    TEST_CHECK(profile_executor_witness_setup(1, 10, 0x01, lz0) && s_exec.witness.added_min == 0, "a shortened working copy seeds 0, never negative");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0) && s_exec.witness.added_min == 0, "a shortened working copy seeds 0, never negative");
     wp7a_arm_run();
     s_exec.at_run = true;
-    TEST_CHECK(!profile_executor_witness_setup(1, 10, 0x01, lz0), "setup refused during autotune (at_run)");
+    TEST_CHECK(!profile_executor_witness_setup(1, 0x01, lz0), "setup refused during autotune (at_run)");
     s_exec.at_run = false;
     s_exec.profile.segments[1].dwell_min = 0;
     witness_rec_reset(&s_exec.witness, false);

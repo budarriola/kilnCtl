@@ -9,9 +9,12 @@
 
 static bool zone_ok(int zone) { return zone >= 0 && zone < WITNESS_REC_ZONES; }
 
+static uint16_t s_run_counter; /* .bss: counts record resets for the whole boot, so infer/commit tokens never collide across runs */
+
 void witness_rec_reset(witness_record_t *r, bool hot_start)
 {
     memset(r, 0, sizeof *r);
+    r->gen = ++s_run_counter;
     r->witness_seg = WITNESS_REC_SEG_NONE;
     r->hot_start = hot_start;
     for (int i = 0; i < WITNESS_REC_ZONES; i++) r->first_reading_c[i] = NAN;
@@ -32,16 +35,27 @@ bool witness_rec_hot_start_update(witness_record_t *r, bool warm_started, bool l
     return r->hot_start;
 }
 
-bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int scheduled_dwell_min, int added_seed_min, uint8_t placed_mask,
+void witness_rec_set_origin(witness_record_t *r, const uint16_t *dwell_min, int n)
+{
+    r->origin_n = 0;
+    if (dwell_min == NULL) return;
+    if (n > WITNESS_REC_MAX_SEGS) n = WITNESS_REC_MAX_SEGS;
+    for (int i = 0; i < n; i++) r->origin_dwell_min[i] = dwell_min[i];
+    r->origin_n = (uint8_t)(n > 0 ? n : 0);
+}
+
+bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, uint8_t placed_mask,
                        const double lz0[WITNESS_REC_ZONES])
 {
     if (r->setup) {
         if (witness_seg != r->witness_seg) return false; // M1: a re-setup only changes zones
     } else {
+        if (witness_seg >= r->origin_n) return false; // no captured origin hold for this segment: nothing to freeze
         r->setup = true;
         r->witness_seg = witness_seg;
-        r->scheduled_dwell_min = scheduled_dwell_min;
-        r->added_min = added_seed_min > 0 ? added_seed_min : 0; // HIGH 2
+        r->scheduled_dwell_min = r->origin_dwell_min[witness_seg]; // the ORIGIN profile's hold, captured at run start
+        const int seed = working_dwell_min - r->scheduled_dwell_min;
+        r->added_min = seed > 0 ? seed : 0; // HIGH 2
     }
     for (int i = 0; i < WITNESS_REC_ZONES; i++) {
         witness_rec_zone_t *z = &r->z[i];
@@ -78,7 +92,6 @@ void witness_rec_note_added(witness_record_t *r, int added_min)
     if (added_min <= 0) return;
     r->added_min += added_min;
     r->seq++;
-    r->gen++;
 }
 
 bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned, bool dwelling, int seg_idx)
@@ -90,7 +103,6 @@ bool witness_rec_take_learned_start(witness_record_t *r, bool any_placed_learned
     r->pre_done = true;
     r->learned_token = true;
     r->seq++;
-    r->gen++;
     return true;
 }
 

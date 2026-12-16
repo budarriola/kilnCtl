@@ -727,7 +727,7 @@ bool profile_executor_get_trim_drop(uint8_t *mask, uint8_t *why, uint8_t *zone);
 bool profile_executor_witness_snapshot(witness_rec_snap_t *out);
 /* Freeze witness_seg (a segment index of the running profile) and the scheduled peak hold at the FIRST setup (seeds the added minutes from the working copy); refused during autotune. A re-setup may only change zones (a different seg is refused)
  * (Change sets): zones still in placed_mask keep their observations. lz0[] = learned offsets in C. */
-bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min, uint8_t placed_mask,
+bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask,
                                     const double lz0[WITNESS_REC_ZONES]);
 /* Infer one zone's observation (witness_infer_firing); mutates nothing. *token = the commit token (commit refuses a stale one or status != OK). */
 bool profile_executor_witness_infer(int zone, const witness_cone_fit_t fit[WITNESS_SET_CONES],

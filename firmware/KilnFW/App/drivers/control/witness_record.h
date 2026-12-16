@@ -25,6 +25,7 @@ extern "C" {
 #define WITNESS_REC_ZONES 4         // >= THERMO_CHANNEL_COUNT (static-asserted in profile_executor_start.c)
 #define WITNESS_REC_MAX_INTERVALS 16 // widened intervals kept per zone per firing (full: the OLDEST is dropped; sim_witness.c ignores the newest, plan 7.1)
 #define WITNESS_REC_SEG_NONE 0xFF
+#define WITNESS_REC_MAX_SEGS 12     // >= PROFILE_MAX_SEGMENTS (static-asserted in profile_executor_start.c)
 
 typedef struct {
     bool placed;       // a set is placed on this zone
@@ -51,7 +52,9 @@ typedef struct {
     int scheduled_dwell_min;    // decision 49: the profile's scheduled peak hold; frozen at the first setup
     int added_min;              // lengthening minutes spent this firing (headroom = WITNESS_FIRING_ADD_MAX_MIN - added)
     uint16_t seq;               // bumped on every committed change (snapshot / staleness for the route)
-    uint16_t gen;               // bumped by setup, the learned-start take and note_added: structural half of the infer/commit token
+    uint16_t gen;               // seeded from a boot-wide run counter at reset, bumped by setup only: structural half of the infer/commit token
+    uint8_t origin_n;           // segments captured by witness_rec_set_origin
+    uint16_t origin_dwell_min[WITNESS_REC_MAX_SEGS]; // the ORIGIN profile's hold per segment, captured at the RUNNING commit
     float first_reading_c[WITNESS_REC_ZONES]; // NaN until the zone's first valid reading (hot start re-evaluation)
     witness_rec_zone_t z[WITNESS_REC_ZONES];
 } witness_record_t;
@@ -78,14 +81,19 @@ void witness_rec_reset(witness_record_t *r, bool hot_start);
 bool witness_rec_hot_start_update(witness_record_t *r, bool warm_started, bool live_edit_copy, bool prev_unfinished,
                                   const float first_reading_c[WITNESS_REC_ZONES]);
 
-// Setup / re-setup. The FIRST setup freezes witness_seg and scheduled_dwell_min and seeds added_min with added_seed_min (HIGH 2: a
-// restart from a working copy that already carries added minutes leaves only the rest of the firing headroom; the caller passes
-// max(0, working peak dwell - scheduled); sim_witness.c does the same). A re-setup (Change sets) may only change which zones carry
-// a set: a different witness_seg is refused (returns false, nothing changes), the frozen scheduled hold and added_min are kept.
-// Zones in placed_mask keep their observations; a zone no longer placed loses them but keeps lz0 and l_updated for a later
-// re-place within the firing (L2). lz0[] = learned offsets (C) for a zone whose lz0 starts. Bumps seq and gen.
+// Capture the ORIGIN profile's per-segment hold (from the stored origin slot, before any working-copy pickup). Called once at the RUNNING commit.
+void witness_rec_set_origin(witness_record_t *r, const uint16_t *dwell_min, int n);
+
+// Setup / re-setup. The FIRST setup freezes witness_seg and scheduled_dwell_min (= the captured ORIGIN hold of that segment; the caller
+// cannot name it) and seeds added_min = max(0, working_dwell_min - scheduled) (HIGH 2: a restart from a working copy that already
+// carries added minutes leaves only the rest of the firing headroom; sim_witness.c does the same); false when no origin hold was captured
+// for the segment. A re-setup (Change sets) may only change which zones carry a set: a different witness_seg is refused (returns false,
+// nothing changes), the frozen scheduled hold and added_min are kept; working_dwell_min is ignored. Zones in placed_mask keep their
+// observations; a zone no longer placed loses them but keeps lz0 and l_updated for a later re-place within the firing (L2).
+// lz0[] = learned offsets (C) for a zone whose lz0 starts. Bumps seq and gen (gen is bumped ONLY here: a note_added or a learned-start
+// take between an infer and its commit does not refuse the commit; a re-setup does).
 // TODO(tcmin2): decision 49 at hold 0 -- when witness_solve_in_t gains a has_scheduled flag, set it from r->setup in solve_fill.
-bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int scheduled_dwell_min, int added_seed_min, uint8_t placed_mask,
+bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, uint8_t placed_mask,
                        const double lz0[WITNESS_REC_ZONES]);
 
 // Remaining firing headroom: WITNESS_FIRING_ADD_MAX_MIN - added (>= 0).
@@ -120,6 +128,7 @@ bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t
 void witness_rec_zone_input(const witness_record_t *r, int zone, bool requested, const witness_inference_t *inf, int n_z,
                             double l_z, witness_zone_in_t *out);
 
+// Call ONLY for the solve whose result is being applied: it CONSUMES the learned-start token (the next fill gets false).
 // witness_solve_in_t fields the record owns: witness_seg, scheduled_dwell_min, headroom_min, and learned_start = the one-shot
 // token (consumed here: the next fill gets false).
 void witness_rec_solve_fill(witness_record_t *r, witness_solve_in_t *out);

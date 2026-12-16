@@ -35,11 +35,19 @@ static witness_cone_fit_t rfit_none(int cone)
 static const witness_state_t GDU[3] = {WITNESS_DOWN, WITNESS_HALF, WITNESS_UPRIGHT}; // guide down, firing half, guard upright
 static const witness_state_t UUU[3] = {WITNESS_UPRIGHT, WITNESS_UPRIGHT, WITNESS_UPRIGHT};
 
+// origin holds {0, 0, 10, 20}: segment 2 is scheduled at 10 min
+static void wset_origin(witness_record_t *r)
+{
+    static const uint16_t d[4] = {0, 0, 10, 20};
+    witness_rec_set_origin(r, d, 4);
+}
+
 static void fresh(witness_record_t *r, uint8_t placed_mask)
 {
     const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
     witness_rec_reset(r, false);
-    witness_rec_setup(r, 2, 10, 0, placed_mask, lz0);
+    wset_origin(r);
+    witness_rec_setup(r, 2, 10, placed_mask, lz0);
 }
 
 // One accepted look of `zone` with the widened interval ending at (lo, hi): guide down at x_g, guard upright at x_u.
@@ -299,11 +307,12 @@ static void test_single_learned_start(void)
     TEST_CHECK(witness_rec_take_learned_start(&r, true, false, 2), "learned start: taken once when the peak segment starts");
     TEST_CHECK(r.pre_done, "learned start: marked taken");
     TEST_CHECK(!witness_rec_take_learned_start(&r, true, false, 2), "learned start: NEVER a second time in the firing (repeated applies would keep adding)");
-    witness_rec_setup(&r, 2, 10, 0, 0x01, (double[WITNESS_REC_ZONES]){0});
+    witness_rec_setup(&r, 2, 10, 0x01, (double[WITNESS_REC_ZONES]){0});
     TEST_CHECK(!witness_rec_take_learned_start(&r, true, false, 2), "learned start: a re-setup (Change sets) does not re-arm it");
     // hot start: no learned-start correction until anchored
     witness_rec_reset(&r, true);
-    witness_rec_setup(&r, 2, 10, 0, 0x01, (double[WITNESS_REC_ZONES]){0});
+    wset_origin(&r);
+    witness_rec_setup(&r, 2, 10, 0x01, (double[WITNESS_REC_ZONES]){0});
     TEST_CHECK(!witness_rec_take_learned_start(&r, true, false, 2), "learned start: a hot start has no learned-start correction");
     // not before setup
     witness_rec_reset(&r, false);
@@ -337,15 +346,16 @@ static void test_setup_keeps_observations(void)
     witness_record_t r;
     const double lz0[WITNESS_REC_ZONES] = {5.0, 6.0, 7.0, 8.0};
     witness_rec_reset(&r, false);
-    witness_rec_setup(&r, 2, 10, 0, 0x03, lz0);
+    wset_origin(&r);
+    witness_rec_setup(&r, 2, 10, 0x03, lz0);
     TEST_CHECK(r.z[0].placed && r.z[1].placed && !r.z[2].placed && r.z[0].lz0 == 5.0 && r.z[1].dt_use == 6.0, "setup: placed zones take lz0 and start at the learned offset");
     witness_inference_t o;
     look(&r, 0, 9.0, 4.0, &o, NULL);
     const uint16_t seq = r.seq;
     const double lz0b[WITNESS_REC_ZONES] = {50.0, 50.0, 50.0, 50.0};
-    TEST_CHECK(!witness_rec_setup(&r, 3, 20, 0, 0x05, lz0b) && r.witness_seg == 2 && r.scheduled_dwell_min == 10 && r.z[1].placed,
+    TEST_CHECK(!witness_rec_setup(&r, 3, 20, 0x05, lz0b) && r.witness_seg == 2 && r.scheduled_dwell_min == 10 && r.z[1].placed,
                "re-setup: a different witness segment is refused and changes nothing (M1)");
-    TEST_CHECK(witness_rec_setup(&r, 2, 99, 77, 0x05, lz0b), "re-setup: same segment accepted (Change sets: zone 0 stays, zone 1 leaves, zone 2 arrives)");
+    TEST_CHECK(witness_rec_setup(&r, 2, 99, 0x05, lz0b), "re-setup: same segment accepted (Change sets: zone 0 stays, zone 1 leaves, zone 2 arrives)");
     TEST_CHECK(r.scheduled_dwell_min == 10 && r.added_min == 0, "re-setup: the scheduled hold and the added minutes stay frozen from the first setup (M1)");
     TEST_CHECK(r.z[0].observed && r.z[0].nint == 1 && r.z[0].lz0 == 5.0, "re-setup: a zone that stays keeps its observations and its lz0");
     TEST_CHECK(!r.z[1].placed && r.z[1].nint == 0 && r.z[1].dt_use == 0.0, "re-setup: a zone that left is cleared");
@@ -354,8 +364,8 @@ static void test_setup_keeps_observations(void)
     TEST_CHECK(!witness_rec_commit(&r, 1, &bad, 0, NULL, NULL), "commit to a zone with no placed set does nothing");
     // L2: lz0 and the learned flag survive unplace / re-place within the firing
     r.z[0].l_updated = true;
-    witness_rec_setup(&r, 2, 10, 0, 0x04, lz0b); // zone 0 leaves
-    witness_rec_setup(&r, 2, 10, 0, 0x05, lz0b); // and returns
+    witness_rec_setup(&r, 2, 10, 0x04, lz0b); // zone 0 leaves
+    witness_rec_setup(&r, 2, 10, 0x05, lz0b); // and returns
     TEST_CHECK(r.z[0].placed && r.z[0].lz0 == 5.0 && r.z[0].l_updated && !r.z[0].observed && r.z[0].dt_use == 5.0,
                "re-place: keeps lz0 and l_updated (L2), observations are gone");
 }
@@ -365,10 +375,17 @@ static void test_headroom_seed_and_freeze(void)
     witness_record_t r;
     const double lz0[WITNESS_REC_ZONES] = {0};
     witness_rec_reset(&r, false);
-    TEST_CHECK(witness_rec_setup(&r, 2, 10, 90, 0x01, lz0) && r.added_min == 90 && witness_rec_headroom_min(&r) == WITNESS_FIRING_ADD_MAX_MIN - 90,
+    wset_origin(&r);
+    TEST_CHECK(witness_rec_setup(&r, 2, 100, 0x01, lz0) && r.scheduled_dwell_min == 10 && r.added_min == 90 && witness_rec_headroom_min(&r) == WITNESS_FIRING_ADD_MAX_MIN - 90,
                "headroom seed (H2): the first setup seeds the added minutes from the working copy");
     witness_rec_reset(&r, false);
-    TEST_CHECK(witness_rec_setup(&r, 2, 10, -5, 0x01, lz0) && r.added_min == 0, "headroom seed: never negative");
+    wset_origin(&r);
+    TEST_CHECK(witness_rec_setup(&r, 2, 5, 0x01, lz0) && r.added_min == 0, "headroom seed: never negative");
+    witness_rec_reset(&r, false);
+    TEST_CHECK(!witness_rec_setup(&r, 2, 100, 0x01, lz0) && !r.setup, "no captured origin hold: the first setup is refused (the caller cannot name the scheduled hold)");
+    witness_rec_reset(&r, false);
+    wset_origin(&r);
+    TEST_CHECK(!witness_rec_setup(&r, 7, 10, 0x01, lz0), "a segment past the captured origin: refused");
 }
 
 static void test_learned_start_token(void)
@@ -408,7 +425,17 @@ static void test_commit_staleness_and_status(void)
                "token: committing another zone does not invalidate a multi-zone request");
     witness_rec_infer(&r, 0, f, GDU, 0.0, &o, &tok);
     witness_rec_note_added(&r, 10);
-    TEST_CHECK(!witness_rec_commit(&r, 0, &o, tok, NULL, NULL), "token: a structural change (note_added) invalidates it");
+    witness_rec_take_learned_start(&r, true, false, 2);
+    uint32_t tok_after = 0;
+    witness_inference_t o3;
+    witness_rec_infer(&r, 0, f, GDU, 0.0, &o3, &tok_after);
+    TEST_CHECK(tok == tok_after, "token: note_added and the learned-start take do not change it (gen is bumped only by setup)");
+    witness_rec_setup(&r, 2, 10, 0x03, (double[WITNESS_REC_ZONES]){0});
+    TEST_CHECK(!witness_rec_commit(&r, 0, &o, tok, NULL, NULL), "token: a re-setup invalidates it");
+    witness_record_t r2;
+    witness_rec_reset(&r, false);
+    witness_rec_reset(&r2, false);
+    TEST_CHECK(r.gen != r2.gen, "token: gen comes from a boot-wide run counter, so records of different runs never share one");
     witness_rec_infer(&r, 0, f, GDU, 0.0, &o, &tok);
     const uint8_t n = r.z[0].nint;
     o.status = WITNESS_INF_BAD_INPUT;
@@ -426,7 +453,8 @@ static void test_hot_start_frozen_after_setup(void)
     witness_rec_reset(&r, false);
     const float c[WITNESS_REC_ZONES] = {100.0f, NAN, NAN, NAN};
     (void)witness_rec_hot_start_update(&r, false, false, false, c);
-    witness_rec_setup(&r, 2, 10, 0, 0x01, (double[WITNESS_REC_ZONES]){0});
+    wset_origin(&r);
+    witness_rec_setup(&r, 2, 10, 0x01, (double[WITNESS_REC_ZONES]){0});
     witness_inference_t o;
     look(&r, 0, 9.0, 4.0, &o, NULL);
     TEST_CHECK(!witness_rec_hot_start_update(&r, true, false, false, NULL), "hot start (L3): no upgrade after an observation");

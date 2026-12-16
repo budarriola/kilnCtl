@@ -772,7 +772,7 @@ bool profile_executor_witness_snapshot(witness_rec_snap_t *out)
     return true;
 }
 
-bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min, uint8_t placed_mask,
+bool profile_executor_witness_setup(uint8_t witness_seg, uint8_t placed_mask,
                                     const double lz0[WITNESS_REC_ZONES])
 {
     if (s_exec.lock == NULL) return false;
@@ -781,8 +781,7 @@ bool profile_executor_witness_setup(uint8_t witness_seg, int scheduled_dwell_min
     /* L4: an autotune run (at_run) is no firing. HIGH 2: the working copy's peak hold minus the scheduled one is what the firing
      * already added (live pickup swaps the working copy into s_exec.profile); only the first setup seeds it (witness_rec_setup). */
     if (witness_run_active_locked() && !s_exec.at_run && witness_seg < s_exec.profile.segment_count) {
-        const int seed = (int)s_exec.profile.segments[witness_seg].dwell_min - scheduled_dwell_min;
-        ok = witness_rec_setup(&s_exec.witness, witness_seg, scheduled_dwell_min, seed > 0 ? seed : 0, placed_mask, lz0);
+        ok = witness_rec_setup(&s_exec.witness, witness_seg, (int)s_exec.profile.segments[witness_seg].dwell_min, placed_mask, lz0);
     }
     if (ok) {
         s_exec.witness_seg = witness_seg; /* sec 4.6: from now the dwell credit is not spent there */
