@@ -138,7 +138,12 @@ ROOT = "executor_task_entry"
 # UNMODELED_OVERHEAD_BYTES below are unchanged: the static deepest path and
 # its unmodelled-overhead figure did not change, only the declared stack the
 # same path now has more room within.
-STACK_BYTES = 6144
+# 6144 -> 7168, 2026-12-16: static path sat exactly at CEILING_BYTES (3424 B) with 1500 B honest
+# free and the walk cannot follow indirect calls; PSRAM-heap stack so no DRAM cost. CEILING_BYTES
+# and UNMODELED_OVERHEAD_BYTES unchanged (the static path did not change). Honest free is now 2524 B.
+# main() cross-checks this mirror against the literal in profile_executor_start.c.
+STACK_BYTES = 7168
+SRC_FILE = os.path.join(REPO_ROOT, "firmware", "KilnFW", "App", "drivers", "control", "profile_executor_start.c")
 
 # See "CEILING, not a headroom-fraction budget" above and the 2026-09-10
 # UPDATE in the module docstring -- the post-2026-09-10-fix worst case
@@ -205,6 +210,25 @@ def main():
     ceiling = args.ceiling_bytes if args.ceiling_bytes is not None else CEILING_BYTES
     overhead = args.overhead_bytes if args.overhead_bytes is not None else UNMODELED_OVERHEAD_BYTES
     stack_bytes = args.stack_bytes
+
+    # Mirror check: STACK_BYTES must equal the real xTaskCreate literal (skipped when overridden).
+    if args.stack_bytes == STACK_BYTES:
+        import re
+        try:
+            txt = open(SRC_FILE, encoding="utf-8", errors="replace").read()
+        except OSError as exc:
+            print(f"check_executor_task_stack_budget: FAIL -- cannot read {SRC_FILE}: {exc}")
+            return 1
+        m = re.search(r'executor_task_entry,\s*"profile_executor",\s*(\d+)', txt)
+        r = re.search(r'stack_margin_register\(\s*"profile_executor",\s*&s_exec\.task,\s*(\d+)', txt)
+        if not m or not r:
+            print("check_executor_task_stack_budget: FAIL -- profile_executor stack literals not found in "
+                  "profile_executor_start.c")
+            return 1
+        if int(m.group(1)) != STACK_BYTES or int(r.group(1)) != STACK_BYTES:
+            print(f"check_executor_task_stack_budget: FAIL -- STACK_BYTES {STACK_BYTES} != firmware "
+                  f"create literal {m.group(1)} / stack_margin_register literal {r.group(1)}")
+            return 1
 
     total, path = base.deepest(args.root, frames, calls)
     base.indeterminate_note("check_executor_task_stack_budget", [args.root], frames, calls, dropped)
