@@ -42,6 +42,9 @@ double aaz_ls_slope(const double *y, int n, double dt_s)
 /* ---- u(t) = u_inf + B exp(-t/tau) ---- */
 
 uint32_t aaz_ident_exp_calls;
+#ifndef ESP_PLATFORM
+uint32_t aaz_fit_yield_calls;
+#endif
 
 /* Linear LS of (y - ym) on [1, e^{-t/tau}] at a fixed tau; returns the SSE (+inf when degenerate). */
 static double exp_lsq(const double *y, int n, double dt_s, double ym, double tau, double *u_out, double *b_out)
@@ -49,6 +52,7 @@ static double exp_lsq(const double *y, int n, double dt_s, double ym, double tau
     double se = 0.0, see = 0.0, sey = 0.0, sy = 0.0, syy = 0.0;
     const double r = exp(-dt_s / tau); /* one exp per pass: the decay is carried by recurrence e_k = r^k (a soft-double exp per sample starved idle) */
     aaz_ident_exp_calls++;
+    if ((aaz_ident_exp_calls & 7u) == 0u) AAZ_FIT_YIELD();
     double e = 1.0;
     for (int k = 0; k < n; k++, e *= r) {
         double v = y[k] - ym;

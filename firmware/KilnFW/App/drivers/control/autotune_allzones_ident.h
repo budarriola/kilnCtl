@@ -68,6 +68,17 @@ bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double 
 bool aaz_exp_fit_converged_with(const double *y, int n, int lag, double dt_s, double tol, const aaz_exp_fit_t *full);
 /* Test hook: exp() calls made by the exponential fits (one per LS pass; counts passes, not samples). Uninitialised, in bss. */
 extern uint32_t aaz_ident_exp_calls;
+/* Yield hook of the fit pass loop (every 8 exp passes, about 0.25 s of soft-double work at n = 1440): vTaskDelay(1) on target, so a long fit never
+ * starves idle (TASK_WDT 5 s). The fits run on the engine task with NO lock held (AZ_OUTSIDE_LOCK at every caller: the engine snapshot lock s_at.lock and
+ * the executor's s_exec.lock are never held). Host: a counter the tests assert on. */
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#define AAZ_FIT_YIELD() vTaskDelay(1)
+#else
+extern uint32_t aaz_fit_yield_calls;
+#define AAZ_FIT_YIELD() (aaz_fit_yield_calls++)
+#endif
 /* Stationarity: the means of the last two consecutive windows of 0.3 max(tau_z, tau_floor) move by less than 2% of the
  * later one. The floor (the checkpoint hold's fitted tau, or the climb tau) stops a long kiln's fast mode from setting a
  * short window that locks onto the fast decay while the slow mode is still moving (size_6h reads K low by 3-6.5%).

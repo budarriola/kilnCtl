@@ -9688,9 +9688,10 @@ static void test_e3l_review_fixes(void)
         w.hold_tau_s = 600.0f;
         w.dwell_n = AZ_DWELL_N;
         for (uint16_t j = 0; j < AZ_DWELL_N; j++) w.dwell_u[0][j] = 0.55f + 0.1f * expf(-(float)j * 10.0f / 600.0f) + 0.003f * sinf((float)j);
-        const uint32_t c0 = aaz_ident_exp_calls;
+        const uint32_t c0 = aaz_ident_exp_calls, y0 = aaz_fit_yield_calls;
         az_ws_dwell_fit_one(&w, 0);
         const uint32_t used = aaz_ident_exp_calls - c0;
+        TEST_CHECK(aaz_fit_yield_calls - y0 >= 10u, "a 1440-sample fit yields at least 10 times (every 8 passes), so no stretch of it starves idle");
         TEST_CHECK(w.dz_ok[0] && used > 0u && used <= 260u, "one zone's dwell fit at 1440 samples: at most ~200 exp calls (two fits), not 2 x 97 x 1440");
     }
     g_test_stub_tick = 0;
