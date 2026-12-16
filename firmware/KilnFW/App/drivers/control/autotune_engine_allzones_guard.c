@@ -245,7 +245,7 @@ bool az_guard_budget_hold(const az_ws_t *w, uint32_t elapsed_s, float lo_c)
         const double slope = azg_slope_c_per_s(w, kl);
         if (!isfinite(slope)) return false;
         const double left_s = (double)AUTOTUNE_AZ_RUN_CAP_S - (double)dwell_s - (double)elapsed_s;
-        if ((double)lo_c + (slope > 0.0 ? slope : 0.0) * left_s >= (double)(w->t_test_c - AZ_BAND_C)) return false; /* it is getting there */
+        if ((double)lo_c + slope * left_s >= (double)(w->t_test_c - AZ_BAND_C)) return false; /* it is getting there */
     } else if (w->ph != AZ_P_CLIMB && !nocp_ramp) {
         return false;
     }
