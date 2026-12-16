@@ -10526,14 +10526,14 @@ static void test_e3o_relay_guards_case6(void)
             for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
             rw->kiln_max_c = 5000.0f;
             rw->rl_hi = true;
-            float t2 = rw->t_test_c + fmaxf(3.0f * rw->rl_a, 10.0f) + 20.0f; /* zone 2 is past its own small band, far under zone 1 */
+            float t2 = rw->t_test_c + fmaxf(3.0f * rw->rl_a, 10.0f) + 10.0f; /* zone 2 is only 10 C past its own small band, far under zone 1 */
             s_o_t[0] = rw->t_test_c + 20.0f;
-            s_o_t[1] = rw->t_test_c + 60.0f; /* the hottest, inside its 120 C band */
+            s_o_t[1] = rw->t_test_c + 150.0f; /* the hottest and furthest past its 120 C band (30 C), but FLAT: it is the zone the window opens for */
             s_o_t[2] = t2;
             o_stub_temps();
             rw->rl_wtick = 0u;
             o_tick();
-            TEST_CHECK(rw->rl_vf && rw->rl_vf_k == 2u, "E3r N1: the window opens for zone 2, which is not the hottest");
+            TEST_CHECK(rw->rl_vf && rw->rl_vf_k == 1u, "E3r N1: the window opens for zone 1, the zone furthest past its band");
             for (int n = 0; n < (int)AZ_RL_VERIFY_S + 5 && k_running(); n++) {
                 rw->rl_wtick = 0u;
                 t2 += 0.012f;
@@ -10542,7 +10542,7 @@ static void test_e3o_relay_guards_case6(void)
                 o_tick();
             }
             TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
-                       "E3r N1: the welded zone (not the hottest) is latched and named");
+                       "E3r N1: the rising zone 2 (not the one that crossed, not the hottest) is latched and named");
             o_cleanup();
         }
         {   /* N2: rl_hi is true, a zone below T_test cools faster than 1 C/min: the guard input carries commanded 0 in the window, so no guard 1/2 trip */
@@ -10561,6 +10561,7 @@ static void test_e3o_relay_guards_case6(void)
             rw->rl_wtick = 0u;
             o_tick();
             TEST_CHECK(rw->rl_vf, "E3r N2: the window is open");
+            TEST_CHECK(rw->rl_gin.commanded_duty == 0.0f && rw->rl_hi_u[2] > 0.0f && rw->rl_lo_u[2] > 0.0f, "E3r N2: the guard input carries commanded duty 0 inside the window (the levels are 0.65 / 0.45)");
             for (int n = 0; n < (int)AZ_RL_VERIFY_S + 5 && k_running(); n++) {
                 rw->rl_wtick = 0u;
                 t0 -= 0.03f; /* 1.8 C/min cooling */

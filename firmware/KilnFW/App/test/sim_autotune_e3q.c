@@ -1233,7 +1233,7 @@ static void case_forced_window(void)
                (double)(0.5f * AZ_RL_WELD_SLOPE_C_MIN));
         char m[220];
         snprintf(m, sizeof(m), "forced window (%s): a window opened on most runs of the presets that run the relay (%d of %d)", mode == 1 ? "flip" : "peak", n_exp_win, n_exp);
-        TEST_CHECK(only ? n_win > 0 : n_exp_win * 10 >= n_exp * 8, m);
+        TEST_CHECK(only ? n_win * 10 >= n * 6 : n_exp_win * 10 >= n_exp * 8, m);
         snprintf(m, sizeof(m), "forced window (%s): healthy worst 180 s slope %.3f C/min (%s) is at most 0.5 x the weld threshold (%.2f) and nothing latched (%d)", mode == 1 ? "flip" : "peak", (double)worst, worst_name,
                  (double)(0.5f * AZ_RL_WELD_SLOPE_C_MIN), n_latch);
         TEST_CHECK(n_latch == 0 && worst <= 0.5f * AZ_RL_WELD_SLOPE_C_MIN, m);
