@@ -1285,7 +1285,7 @@ void  az_ws_freeze_kw(az_ws_t *w);
  * with that stretch and dwell_n = AZ_BAND_SAMPLES. */
 bool  az_ws_band_step(az_ws_t *w, float t_c);
 /* test_stop: some zone's mean commanded duty over the last 10 min is at or over AZ_PIN_DUTY while it reads out of band. */
-bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c);
+bool  az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out); /* zone_out (may be NULL): the zone that is pinned */
 void  az_ws_dwell_add(az_ws_t *w);
 /* One zone's dwell fit (aaz_dwell_balance on that zone alone, stationarity with the checkpoint tau floor, u_inf convergence). */
 void  az_ws_dwell_fit_one(az_ws_t *w, uint8_t slot);
@@ -1303,7 +1303,7 @@ void az_trace_flush(az_ws_t *w);
 /* E3m (autotune_engine_allzones_guard.c). az_guard_sample: once per completed sample, after az_ws_win_push. AZG_ABORT names *zone_out; AZG_REACH
  * ends the run flagged at w->reach_c (the zone cannot hold the checkpoint setpoint at full command). az_guard_budget_out: the 90 min dwell
  * minimum no longer fits before the 16 h cap while the climb or the settle still runs. */
-typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH } az_guard_t;
+typedef enum { AZG_NONE = 0, AZG_ABORT, AZG_REACH, AZG_REACH_PROJ } az_guard_t; /* REACH_PROJ: the ramp-1 projection stop (early, on projected time) */
 az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uint32_t elapsed_s, uint8_t *zone_out);
 bool az_guard_budget_out(const az_ws_t *w, uint32_t elapsed_s);
 /* autotune_engine_allzones.c */

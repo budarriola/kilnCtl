@@ -9406,8 +9406,8 @@ static void test_e3l_climb_and_dwell(void)
         for (int i = 0; i < 40 && k_running(); i++) k_feed3(2, false, t, c, c);
         TEST_CHECK(k_running() && s_stub_at_hold_now_calls == 4, "a saturated fired zone entering the settle: no verdict in its first 10 min (the window began in the climb), and no extra hold-now");
         for (int i = 0; i < 200 && k_running(); i++) k_feed3(2, false, t, c, c);
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) == 0 && s_at.az_t_test_c == 905.0f,
-                   "held flat at full command in band for a full in-phase window it ends DONE, flagged REACH_STOP at T_test, never ABORTED");
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) == 0 && s_stub_at_hold_now_calls == 4,
+                   "held flat at full command in band for a full in-phase window: no REACH_STOP, no abort (the settle goes on; the dwell exempts a zone pinned at its entry)");
     }
     /* an unsaturated climb never fires (a predicted duty is not the measured one) */
     l_climb_run(err, sizeof(err));
@@ -9535,16 +9535,16 @@ static void test_e3l_dwell_units(void)
     w.s_c[2] = 1.0f;
     w.s_t[2] = 1070.0f;
     for (int i = 0; i < 59; i++) az_ws_win_push(&w);
-    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "fewer than 10 min of samples: nothing is judged");
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "fewer than 10 min of samples: nothing is judged");
     az_ws_win_push(&w);
-    TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f), "full command for 10 min and out of band: pinned");
+    TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "full command for 10 min and out of band: pinned");
     w.s_t[2] = 1104.0f;
     for (int i = 0; i < 40; i++) az_ws_win_push(&w);
-    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "the same zone in band is not out of band");
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "the same zone in band is not out of band");
     w.s_t[2] = 1070.0f;
     w.s_c[2] = 0.985f;
     for (int i = 0; i < 60; i++) az_ws_win_push(&w);
-    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "a mean command of 0.985 is not pinned (the plan's limit is 0.99)");
+    TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "a mean command of 0.985 is not pinned (the plan's limit is 0.99)");
     /* band: every zone's 5 min mean within 1.5 C for 5 min seeds the dwell with that stretch */
     w.s_t[2] = 1105.0f;
     for (int k = 0; k < 3; k++) w.s_d[k] = 0.5f;
@@ -9633,9 +9633,12 @@ static void test_e3m_guards(void)
         free(w);
     }
     /* a hold-limited zone near its asymptote (grey-box metric >= 0.80) rises slowly by design: the rate test must not judge it */
-    for (int gb = 0; gb < 2; gb++) {
+    for (int gb = 0; gb < 3; gb++) { /* 0: no model, rising 0.1 C/min (judged); 1: metric 0.9, rising (not judged); 2: metric 0.9 but flat (judged: the gate holds only while rising) */
         w = m_ws_new(AZ_P_RAMP);
-        m_fill(w, 40.0f, 0.0f, 0.5f, 0.5f, 1, 0.5f);
+        m_fill(w, 40.0f, gb == 2 ? 0.0f : 0.1f, 0.5f, 0.5f, 1, 0.5f);
+        for (int q = 0; q < 3; q += 2) {
+            for (int j = 0; j < (int)AZ_WIN_N; j++) w->cw_t[q][j] = 40.0f + 3.0f * (float)j * 10.0f / 60.0f; /* the neighbours rise 3 C/min: healthy */
+        }
         w->gd_app = 200;
         for (int q = 0; q < 3; q++) {
             w->gb[q].kprime_cold = 0.02;
@@ -9651,7 +9654,7 @@ static void test_e3m_guards(void)
         }
         int nn = 0;
         while (nn < 40 && m_judge(w, &z) == AZG_NONE) nn++;
-        TEST_CHECK(gb ? nn == 40 : nn < 40, gb ? "rate test off for a zone with grey-box metric 0.9: no verdict in 40 samples" : "rate test: the same zone without a model is judged");
+        TEST_CHECK(gb == 1 ? nn == 40 : nn < 40, gb == 1 ? "rate test off for a rising zone with grey-box metric 0.9: no verdict in 40 samples" : "rate test: a zone without a model, or a flat one at metric 0.9, is judged");
         free(w);
     }
     /* az_reach_stop ends the run in the phase it was in: a REACH_STOP never began a settle (the trace must not show one) */
@@ -9661,7 +9664,7 @@ static void test_e3m_guards(void)
         TEST_CHECK(k_running() && s_at.az_ws != NULL, "reach_stop unit: a run is in progress");
         const az_p_t ph0 = s_at.az_ws->ph;
         const int n0 = s_rel_n;
-        az_reach_stop(s_at.az_ws, 700.0f, "unit");
+        az_reach_stop(s_at.az_ws, 700.0f, 1u, "zone %u unit");
         TEST_CHECK(s_rel_n == n0 + 1 && s_rel_ph == ph0 && ph0 != AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_REACH_STOP) != 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
                    "az_reach_stop ends DONE flagged in the phase it was in, no SETTLE set");
     }
@@ -9685,12 +9688,12 @@ static void test_e3m_guards(void)
     TEST_CHECK(n == 60, "a window that began before the phase is never judged: no verdict in the first 59 samples of the checkpoint hold");
     TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 2, "... and the 60th sample (a full in-phase window) judges it");
     free(w);
-    /* settle: out of band is E3l's test_stop, in band is a flagged stop (not an abort) */
+    /* settle: out of band is E3l's test_stop, in band the settle goes on (the dwell exempts a saturated zone) */
     w = m_ws_new(AZ_P_SETTLE);
     m_fill(w, 1000.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
     TEST_CHECK(m_judge(w, &z) == AZG_NONE, "settle: a pinned zone 105 C out of band is test_stop's, not a verdict");
     m_fill(w, 1104.0f, 0.0f, 0.5f, 0.5f, 1, 1.0f);
-    TEST_CHECK(m_judge(w, &z) == AZG_REACH && z == 1, "settle: a pinned zone inside the band ends the run flagged (DONE), never aborted");
+    TEST_CHECK(m_judge(w, &z) == AZG_NONE, "settle: a pinned zone inside the band is no verdict (the settle goes on; the dwell exempts it)");
     free(w);
     /* checkpoint hold: flat below the setpoint at full command is the reachable max; in band the checkpoint plan decides */
     w = m_ws_new(AZ_P_HOLD);
@@ -9713,6 +9716,17 @@ static void test_e3m_guards(void)
     w->gd_fall[1] = 0;
     TEST_CHECK(m_judge(w, &z) == AZG_NONE, "climb: the same zone rising is not an abort");
     free(w);
+    /* ... but only over a window inside the phase (test_stop and the pinned rule run first, the outcome is deterministic) */
+    w = m_ws_new(AZ_P_SETTLE);
+    w->gd_ph = (uint8_t)AZ_P_CLIMB;
+    w->gd_inph = 0u;
+    m_fill(w, 600.0f, -0.5f, 0.5f, 0.5f, 1, 1.0f);
+    for (n = 1; n < 60; n++) {
+        if (m_judge(w, &z) != AZG_NONE) break;
+    }
+    TEST_CHECK(n == 60, "falling while pinned: no verdict in the first 59 samples of a new phase (the window began before it)");
+    TEST_CHECK(m_judge(w, &z) == AZG_ABORT && z == 1, "... the 60th sample judges it");
+    free(w);
     /* the ramp-1 projection is per zone: a slow zone in slot 1 stops the run, zones 0 and 2 are past T_cp and judge nothing */
     w = m_ws_new(AZ_P_RAMP);
     w->seg_cp = 1;
@@ -9724,7 +9738,7 @@ static void test_e3m_guards(void)
     }
     TEST_CHECK(m_judge_at(w, &z, 1000u) == AZG_NONE, "projection: the first sample only sets the anchor");
     for (n = 0; n < 40; n++) {
-        if (m_judge_at(w, &z, 2400u + (uint32_t)n * 10u) == AZG_REACH) break;
+        if (m_judge_at(w, &z, 2400u + (uint32_t)n * 10u) == AZG_REACH_PROJ) break;
     }
     TEST_CHECK(n < 40 && z == 1, "projection: a zone in slot 1 that cannot make T_cp in time ends the run at its reachable max (per-zone anchors)");
     free(w);
@@ -9842,9 +9856,9 @@ static void test_e3l_review_fixes(void)
         for (int k = 0; k < 3; k++) { w.s_t[k] = 1105.0f; w.s_c[k] = 0.5f; w.s_d[k] = 0.5f; }
         w.s_c[2] = 1.0f;
         for (int i = 0; i < 60; i++) { w.s_t[2] = 1060.0f + 0.1f * (float)i; az_ws_win_push(&w); }
-        TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "unit: 0.6 C/min rise, pinned and out of band: not stuck");
+        TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "unit: 0.6 C/min rise, pinned and out of band: not stuck");
         for (int i = 0; i < 60; i++) { w.s_t[2] = 1060.0f + 0.001f * (float)i; az_ws_win_push(&w); }
-        TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f), "unit: flat (0.006 C/min), pinned and out of band: stuck");
+        TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f, NULL), "unit: flat (0.006 C/min), pinned and out of band: stuck");
     }
 
     /* no checkpoint (a near target): the single ramp to the nominal T_test is the climb, the detector runs there too */

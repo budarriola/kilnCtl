@@ -83,6 +83,7 @@ static double m1_ct_of_t(double t)
 
 typedef struct {
     int ticks;
+    int kill_tick; /* the tick the injected element death happened (0 = none) */
     bool ended;
     autotune_engine_state_t state;
     uint32_t flags;
@@ -235,6 +236,7 @@ static void m1_run(const char *preset, const m1_inject_t *inj, int max_ticks, m1
         if (inj && i == inj->abort_at) autotune_engine_abort("m1 user abort");
         if (inj && inj->kill_at_c > 0.0f && !killed && s_at.az_ws && s_at.az_ws->s_t[inj->kill_zone] >= inj->kill_at_c) {
             killed = fx_inject_element_weak(inj->kill_zone, 0.0f);
+            o->kill_tick = i;
             TEST_CHECK(killed, "the element kill reached the open session");
         }
         (void)fx_tick();
@@ -733,6 +735,11 @@ static void case_dead_and_weak(void)
         TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL && !autotune_engine_accept(NULL, NULL), m);
     }
     m1_out_t o;
+    s_pwr_top = 0.62f; /* strongly coupled kiln with a weak top: flagged DONE, never an abort (the neighbours' heat hides the weak element) */
+    m1_run("big_coupling_strong", NULL, 16 * 3600 + 600, &o);
+    s_pwr_top = 1.0f;
+    TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u && o.relays_off && o.board_free, "big_coupling_strong with a x0.62 top: ended DONE flagged, never aborted");
+    printf("  PRESET big_coupling_strong + weak top x0.62 -> state %d flags 0x%04X T_test %.1f at %.2f h reason \"%.70s\"\n", (int)o.state, (unsigned)o.flags, (double)o.t_test_c, (double)o.ticks / 3600.0, o.reason);
     s_pwr_top = 0.5f;
     m1_run("big_underpowered_top", NULL, 16 * 3600 + 600, &o);
     s_pwr_top = 1.0f;
@@ -755,7 +762,20 @@ static void case_dead_and_weak(void)
         TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 16 * 3600 - 1000 && strstr(o.reason, "zone 1 or a neighbour: element weak or dead, or TC out of place") != NULL,
                    "an element that dies at 600 C in ramp 1 aborts, naming zone 1");
         TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL, "...with relays off and the board lock cleared");
-        printf("  PRESET element dies at 600 C (zone 1) -> state %d at %.2f h reason \"%s\"\n", (int)o.state, (double)o.ticks / 3600.0, o.reason);
+        printf("  PRESET element dies at 600 C (zone 1) -> state %d at %.2f h, %d s after the death (%.1f min), reason \"%s\"\n", (int)o.state, (double)o.ticks / 3600.0,
+               o.ticks - o.kill_tick, (double)(o.ticks - o.kill_tick) / 60.0, o.reason);
+        TEST_CHECK(o.kill_tick > 0 && o.ticks - o.kill_tick <= 30 * 60, "the death is detected within 30 min of the element dying (the abort is not left to the 16 h cap)");
+    }
+    /* a 20 % element in slot 1 (cold ramp 1): the judgment must not land on a healthy zone 0 (neighbour k' floor) */
+    {
+        s_pwr_z1 = 0.2f;
+        m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
+        s_pwr_z1 = 1.0f;
+        const bool named0 = strstr(o.reason, "zone 0 ") != NULL;
+        TEST_CHECK(o.ended && !named0 && ((o.state == AUTOTUNE_ENGINE_ABORTED && (strstr(o.reason, "zone 1") != NULL || strstr(o.reason, "zone 2") != NULL)) ||
+                                          (o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u)),
+                   "a 20 % element in slot 1: an abort naming zone 1 or 2, or a flagged DONE, never zone 0");
+        printf("  PRESET weak zone 1 x0.20 (big_uncoupled) -> state %d flags 0x%04X at %.2f h reason \"%.90s\"\n", (int)o.state, (unsigned)o.flags, (double)o.ticks / 3600.0, o.reason);
     }
     /* a slow weak element in slot 1 (the projection bookkeeping is per zone) and slot 0 */
     {

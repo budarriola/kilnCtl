@@ -516,11 +516,13 @@ static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
 }
 
 /* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
-static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, const char *why)
+static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, uint8_t zone, const char *fmt)
 {
+    char msg[128];
+    snprintf(msg, sizeof(msg), fmt, (unsigned)zone);
     w->t_test_c = fminf(t_c, w->t_test_c); /* the phase stays what it was: the trace's last sample must not record a SETTLE that never began */
     w->flags |= AUTOTUNE_AZ_FLAG_REACH_STOP;
-    az_finish(w, true, why);
+    az_finish(w, true, msg);
 }
 
 static AZ_NOINLINE void az_status_update(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
@@ -597,9 +599,12 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
         w->ph = AZ_P_DWELL;
         return true;
     }
-    if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c)) {
+    uint8_t pz = 0u;
+    if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c, &pz)) {
         w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
-        az_finish(w, true, "T_test cannot be held: a zone is pinned at full command out of band; the run ends at T_test, no dwell");
+        char msg[96];
+        snprintf(msg, sizeof(msg), "zone %u: element weak or dead, or at its reachable maximum: pinned at full command out of band, the run ends at T_test, no dwell", (unsigned)pz);
+        az_finish(w, true, msg);
         return false;
     }
     if (w->settle_n >= AZ_SETTLE_MAX_SAMPLES) {
@@ -800,14 +805,18 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
             return;
         }
         if (g == AZG_REACH) {
-            az_reach_stop(w, w->reach_c, "a zone cannot reach the checkpoint temperature (full command, flat or too slow): the run ends at the reachable maximum, no dwell");
+            az_reach_stop(w, w->reach_c, gz, "zone %u: element weak or dead, or at its reachable maximum (full command, flat below the checkpoint): the run ends there, no dwell");
+            return;
+        }
+        if (g == AZG_REACH_PROJ) {
+            az_reach_stop(w, w->reach_c, gz, "zone %u: element weak or dead, or too slow for the 16 h limit: early stop on the projected run time, no dwell");
             return;
         }
     }
     if (az_guard_budget_out(w, at_ticks_to_s(xTaskGetTickCount() - w->start_tick))) {
         float lo = w->last_good_c[0]; /* the lagging zone limits what every zone can hold */
         for (uint8_t k = 1; k < w->nz; k++) lo = fminf(lo, w->last_good_c[k]);
-        az_reach_stop(w, w->ph == AZ_P_SETTLE ? w->t_test_c : lo, "the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell result");
+        az_reach_stop(w, w->ph == AZ_P_SETTLE ? w->t_test_c : lo, 0u, "the 90 min dwell no longer fits the 16 h limit: the run ends at the reachable maximum, no dwell result");
         return;
     }
     if (w->cp_done && w->ph == AZ_P_HOLD) {

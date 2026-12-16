@@ -7,15 +7,16 @@
  *
  *  - Ramp rate test: a zone's 10 min least-squares dT/dt stays under 30 % of k'_i (u_i - u_hold,i(T)) (u_i the delivered duty, k' from the
  *    checkpoint when it exists, else the cold-start tangent, else the bootstrap's live estimate; u_hold from the checkpoint's hold-duty curve,
- *    else 0 in the cold part of ramp 1). Off while the climb detector has fired (fire_pending) and for a zone whose grey-box metric is already
+ *    else 0 in the cold part of ramp 1). Before the checkpoint the zone must ALSO rise under 30 % of its best neighbour's rise per unit of duty (the warm-up
+ *    k' is a peak tangent: a healthy zone ramping slowly at low duty rises far under k' u). Off while the climb detector has fired (fire_pending) and for a zone whose grey-box metric is already
  *    at or over 0.80 (near its headroom limit a low rise is legitimate). The engine measures no dead time L, so the 3 L term is 0.
  *  - Pinned duty: the window-mean commanded duty is at least 0.95 and the zone is NOT rising (under 0.05 C/min), sustained for
  *    max(10 min, 0.1 tau_est), and only over a window that lies INSIDE the phase (counters restart at phase entry, judged after 10 min in the
  *    phase). Checkpoint hold: only flat BELOW T_cp (the reachable max; in band the E3k checkpoint plan decides, CP_STOP at u_cp >= 0.85). Settle:
- *    in-band zones, a flagged DONE (REACH_STOP). Dwell: an abort, but only for a zone that was not already pinned at dwell entry.
+ *    no verdict (out of band is E3l's test_stop; in band the settle goes on and the dwell exempts a zone pinned at its entry). Dwell: an abort, but only for a zone that was not already pinned at dwell entry.
  *  - Falling while pinned (every phase): commanded >= 0.95, 5 C or more under the setpoint and the 10 min slope <= -0.05 C/min, sustained the
- *    same way: an element that died after the cold part of ramp 1. Abort.
- *  - Ramp-1 projection (per zone) and the budget (the dwell minimum no longer fits before the 16 h cap): flagged reachable-max stops.
+ *    same way, over a window inside the phase: an element that died after the cold part of ramp 1. Abort.
+ *  - Ramp-1 projection (per zone; an early stop on projected time) and the budget (the dwell minimum no longer fits before the 16 h cap): flagged stops.
  *  - CT confirm: only where a zone owns a CT channel; the engine has none yet (owner rule: skipped silently). */
 
 #if defined(_MSC_VER)
@@ -73,7 +74,7 @@ static AZG_NOINLINE bool azg_rate_weak(const az_ws_t *w, const profile_exec_at_s
 {
     if (!(lag_c >= AZG_LAG_C)) return false; /* a zone that keeps up with its setpoint is not weak, however flat its window (a transient after a hold) */
     double gm = NAN;
-    if (aaz_gb_metric((aaz_gb_zone_t *)&w->gb[k], &gm) && gm >= AZG_GB_OFF) return false; /* the zone is near its headroom limit: a low rise is legitimate */
+    if (slope >= AZG_PIN_RISE_C_S && aaz_gb_metric((aaz_gb_zone_t *)&w->gb[k], &gm) && gm >= AZG_GB_OFF) return false; /* the zone is near its headroom limit: a low rise is legitimate */
     if (ud < AZG_MIN_U) return false; /* too little drive to judge a rise against: the zone may be coasting or cooling */
     double kp = azg_k_known(w, sn, k);
     if (!(w->cp_done && w->kp_use[k] > 0.0)) { /* before the checkpoint: a zone far weaker than its neighbours' warm-up k' is weak or dead, whatever it measured of itself */
@@ -82,6 +83,18 @@ static AZG_NOINLINE bool azg_rate_weak(const az_ws_t *w, const profile_exec_at_s
         }
     }
     if (!(kp > 0.0) || !isfinite(kp)) return false; /* no k' yet: nothing to judge against */
+    if (!w->cp_done) {
+        /* Before the checkpoint a warm-up k' is the peak tangent: a healthy zone ramping slowly at low duty rises far under k' x u (losses, the load),
+         * so the absolute test alone would judge it. A zone is weak only if it ALSO rises far less per unit of duty than its best neighbour does. */
+        double best_n = 0.0;
+        for (uint8_t j = 0; j < w->nz; j++) {
+            if (j == k) continue;
+            float tj, udj, ucj, sj;
+            azg_stats(w, j, &tj, &udj, &ucj, &sj);
+            if (udj >= AZG_MIN_U && sj > 0.0f) best_n = fmax(best_n, (double)sj / (double)udj);
+        }
+        if (best_n > 0.0 && !((double)slope / (double)ud < (double)AZG_RATE_FRAC * best_n)) return false;
+    }
     double uh = 0.0;
     if (w->cp_done && w->has_curve[k]) {
         uh = aaz_loss_u(&w->loss[k], (double)tm);
@@ -103,7 +116,7 @@ static AZG_NOINLINE bool azg_pinned(const az_ws_t *w, uint8_t k, float tm, float
     if (!(uc >= AZG_PIN_DUTY)) return false;
     if (slope >= AZG_PIN_RISE_C_S) return false; /* still rising: an underpowered zone that has not stopped climbing */
     if (w->ph == AZ_P_HOLD) return tm < w->t_cp_c - AZ_BAND_C;
-    if (w->ph == AZ_P_SETTLE) return fabsf(tm - w->t_test_c) <= AZ_BAND_C;
+    if (w->ph == AZ_P_SETTLE) return false; /* in band the settle goes on (the dwell gd_pre exemption covers a saturated zone); out of band is E3l's test_stop */
     if (w->ph == AZ_P_DWELL) return ((w->gd_pre >> k) & 1u) == 0u;
     return false;
 }
@@ -150,6 +163,8 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         w->gd_ph = (uint8_t)w->ph;
         w->gd_inph = 0u;
         memset(w->gd_pin, 0, sizeof(w->gd_pin));
+        memset(w->gd_fall, 0, sizeof(w->gd_fall));
+        w->gd_pre = 0u;
     }
     if (w->gd_inph < 0xFFFFu) w->gd_inph++;
     if (w->cw_n < AZ_WIN_N) return AZG_NONE;
@@ -170,10 +185,10 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         if (azg_projection(w, k, tm, elapsed_s, ramp) && !w->fire_pending) {
             w->reach_c = tm;
             *zone_out = w->zi[k];
-            return AZG_REACH;
+            return AZG_REACH_PROJ;
         }
         /* an element that dies after the cold part of ramp 1: full command, below the setpoint, and the reading FALLING (every phase) */
-        const bool fall = uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
+        const bool fall = inphase_window && uc >= AZG_PIN_DUTY && lag >= AZG_LAG_C && slope <= -AZG_PIN_RISE_C_S;
         w->gd_fall[k] = fall ? (uint16_t)(w->gd_fall[k] + 1u) : 0u;
         if (azg_sustained(w->gd_fall[k], need_s)) {
             *zone_out = w->zi[k];
@@ -185,7 +200,7 @@ az_guard_t az_guard_sample(az_ws_t *w, const profile_exec_at_snapshot_t *sn, uin
         w->gd_pin[k] = pin ? (uint16_t)(w->gd_pin[k] + 1u) : 0u;
         if (azg_sustained(w->gd_pin[k], need_s)) {
             *zone_out = w->zi[k];
-            if (w->ph != AZ_P_DWELL) { /* checkpoint hold below T_cp, or the settle in band: the reachable max, a flagged DONE */
+            if (w->ph != AZ_P_DWELL) { /* checkpoint hold flat below T_cp: the reachable max, a flagged DONE */
                 w->reach_c = tm;
                 return AZG_REACH;
             }

@@ -506,7 +506,7 @@ bool az_ws_band_step(az_ws_t *w, float t_c)
     return true;
 }
 
-bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c)
+bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c, uint8_t *zone_out)
 {
     _Static_assert(AZ_PIN_SAMPLES == AZ_WIN_N, "the pin test reads the whole 10 min ring (cw_c from index 0, cw_t oldest at cw_pos)");
     if (w->cw_n < AZ_PIN_SAMPLES) return false;
@@ -523,7 +523,10 @@ bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c)
         }
         const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
         const double slope_c_min = (n * sxy - sx * sy) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
-        if (!(slope_c_min > (double)AZ_PIN_SLOPE_C_MIN)) return true; /* NaN slope: cannot tell, stops (fail closed) */
+        if (!(slope_c_min > (double)AZ_PIN_SLOPE_C_MIN)) { /* NaN slope: cannot tell, stops (fail closed) */
+            if (zone_out) *zone_out = w->zi[k];
+            return true;
+        }
     }
     return false;
 }
