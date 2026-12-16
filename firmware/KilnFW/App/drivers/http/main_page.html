@@ -3528,7 +3528,7 @@ function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
       witnessDlg.preview = null;
       witnessDlg.lsPreview = null;
       if (learnedStart && witnessDlg.ls) witnessDlg.ls = null;
-      witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
+      witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min && witnessFollow ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
       renderWitnessDialog();
     }
   });
