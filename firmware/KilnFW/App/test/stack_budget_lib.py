@@ -191,14 +191,15 @@ LINE_ADDR_RE = re.compile(r"^([0-9a-f]+):\t")
 #            there would be reachable only through a branch the misaligned sweep never showed
 #            (__dtoa_engine 0x421b56dc, hostap_recv_mgmt 0x42178cac)
 #   tgt      no branch of the sweep lands on a line of the replaced span
-#   garbage  the re-decoded lines, up to the first unconditional transfer, hold no
-#            `ill`/`.byte`/`ee.*` (a re-decode from a bogus target ran into data:
+#   end      the splice ends at the END of the re-decode's first unconditional transfer (or at
+#            the first resync, if earlier); the sweep is kept from there on
+#   garbage  the re-decoded lines used hold no `ill`/`.byte`/`ee.*` (a re-decode from a bogus target ran into data:
 #            lmacProcessTxError 0x421969df; pad after the transfer is legitimate)
 #   source   at least one branch to the target comes from a line that is not itself inside a span
 #            replaced in the same pass (a branch decoded out of garbage cannot vouch for a target)
 #   jx       the function has no `jx` (jump table: case blocks have no explicit branch)
 # Passes repeat until stable; still changing after the cap is an ElfParseError. The result is
-# cached next to the ELF (path + mtime + size + algorithm version).
+# cached next to the ELF (sha256 of the input text + of this source).
 _UNCOND_RE = re.compile(r"\t(?:j|ret(?:w)?(?:\.n)?)(?:\s|$)")
 _JX_RE = re.compile(r"\tjx\s")
 # Mnemonics a sweep only produces when it is decoding data: `ill`, stray `.byte`, and the ESP32-S3
@@ -206,19 +207,8 @@ _JX_RE = re.compile(r"\tjx\s")
 _GARBAGE_RE = re.compile(r"\t(?:ill|\.byte|\.short|\.word|ee\.\w+)\b")
 _BRANCH_TGT_RE = re.compile(r"\t(?:j(?:\.l)?|b[\w.]*|loop[\w.]*)\s+(?:a\d+, )?(?:[-\w]+, )?([0-9a-f]{8})\b")
 _REALIGN_MAX_PASSES = 32
-_REALIGN_CACHE_VERSION = 2
 _REALIGN_MAX_SPAN_LINES = 16
 _REALIGN_MAX_PAD_BYTES = 3
-
-
-def _fallthrough(new):
-    """The re-decoded lines up to and including the first unconditional transfer: the code
-    reachable from the target by fall-through. Bytes after it are pad / pool (alignment `.byte`,
-    a literal) and are not judged."""
-    for i, x in enumerate(new):
-        if _UNCOND_RE.search(x):
-            return new[:i + 1]
-    return new
 
 
 def _insn_len(line):
@@ -231,19 +221,25 @@ def _realign_cache_path(elf):
     return elf + ".sbpre.gz"
 
 
-def _realign_cache_key(elf):
+def _realign_cache_key(elf, out):
+    """sha256 of the INPUT objdump text plus sha256 of this module's own source (no hand-bumped
+    version number) plus the ELF's size and mtime."""
+    import hashlib
     st = os.stat(elf)
-    return f"{_REALIGN_CACHE_VERSION}|{os.path.abspath(elf)}|{st.st_mtime_ns}|{st.st_size}"
+    with open(os.path.abspath(__file__), "rb") as f:
+        src = hashlib.sha256(f.read()).hexdigest()
+    return (f"{hashlib.sha256(out.encode('utf-8', 'surrogateescape')).hexdigest()}|{src}|"
+            f"{os.path.abspath(elf)}|{st.st_mtime_ns}|{st.st_size}")
 
 
 def preprocess(objdump, elf, out):
     """Repeat _realign_once until nothing changes (a splice can expose the next misaligned
     target: the redecode from one target is linear and does not know the following one).
-    Cached per ELF (path + mtime + size + algorithm version) next to the ELF."""
+    Cached per ELF (sha256 of the input text + of this source) next to the ELF."""
     import gzip
     key = None
     try:
-        key = _realign_cache_key(elf)
+        key = _realign_cache_key(elf, out)
         with gzip.open(_realign_cache_path(elf), "rt", encoding="utf-8", newline="") as f:
             if f.readline().rstrip("\n") == key:
                 return f.read()
@@ -259,7 +255,7 @@ def preprocess(objdump, elf, out):
             "refusing to report a depth from an unstable decode")
     if key is not None:
         try:
-            tmp = _realign_cache_path(elf) + ".tmp"
+            tmp = f"{_realign_cache_path(elf)}.{os.getpid()}.tmp"
             with gzip.open(tmp, "wt", encoding="utf-8", newline="") as f:
                 f.write(key + "\n")
                 f.write(out)
@@ -340,14 +336,26 @@ def _realign_once(objdump, elf, out):
             a = int(LINE_ADDR_RE.match(x).group(1), 16)
             j = bisect.bisect_left(addrs, a)
             if a > t and j < len(addrs) and addrs[j] == a:
-                lo, hi = addr_of[q][1] + 1, addr_of[j][1]
-                span = lines[lo:hi]
-                if (hi - lo <= _REALIGN_MAX_SPAN_LINES                           # span
-                        and not any(FN_RE.match(x2) for x2 in span)              # header
-                        and not any(addrs[x2] in tgts for x2 in range(q + 1, j)) # tgt
-                        and not any(_GARBAGE_RE.search(x2) for x2 in _fallthrough(new[:n]))):  # garbage
-                    fixes.append((lo, hi, new[:n], t))
-                break
+                use = new[:n]           # the two decodes agree again here
+            elif _UNCOND_RE.search(x):
+                # End the splice at the END of the re-decode's first unconditional transfer: what
+                # follows it in the re-decode may be misaligned again while the sweep is already
+                # aligned (live code reached only from a branch inside the re-decode). Keep the
+                # sweep lines from there on; later passes realign them under the same guards.
+                use = new[:n + 1]
+                j = bisect.bisect_left(addrs, a + _insn_len(x))
+                if j >= len(addrs):
+                    break
+            else:
+                continue
+            lo, hi = addr_of[q][1] + 1, addr_of[j][1]
+            span = lines[lo:hi]
+            if (hi - lo <= _REALIGN_MAX_SPAN_LINES                               # span
+                    and not any(FN_RE.match(x2) for x2 in span)                  # header
+                    and not any(addrs[x2] in tgts for x2 in range(q + 1, j))     # tgt
+                    and not any(_GARBAGE_RE.search(x2) for x2 in use)):          # garbage
+                fixes.append((lo, hi, use, t))
+            break
     # source: a target is vouched for only by a branch outside every span replaced in this pass
     while True:
         spans = [(f[0], f[1]) for f in fixes]

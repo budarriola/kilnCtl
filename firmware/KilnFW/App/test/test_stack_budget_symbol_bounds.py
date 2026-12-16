@@ -577,6 +577,23 @@ class MisalignedAfterTransferTest(unittest.TestCase):
         redecode = {0x109: [_ln(0x109, 2, "mov.n\ta2, a3"), _ln(0x10b, 3, "nop")]}
         self.assertIn("uart_protocol_rx_task", self._run(sweep, redecode))
 
+    def test_splice_ends_at_first_transfer_of_redecode(self):   # end; reviewer's hole case
+        # real: j 0x108 | pad | 0x108 bnez a2,0x110 ; 0x10b j 0x120 | pad | 0x110 call8 (live,
+        # reached only from the bnez inside the re-decode). The re-decode misaligns after its j.
+        sweep = [_hdr(0x100, "f"), _ln(0x100, 3, "entry\ta1, 32"),
+                 _ln(0x103, 3, f"j\t{_tgt(0x108)} <f+0x8>"),
+                 _ln(0x106, 3, "l32i\ta0, a0, 0"), _ln(0x109, 3, "mov\ta3, a4"),
+                 _ln(0x10c, 3, "or\ta5, a5, a5"), _ln(0x10f, 1, "nop"),
+                 _ln(0x110, 3, "call8\t4215fd04 <real_callee>"),
+                 _ln(0x113, 3, f"j\t{_tgt(0x108)} <f+0x8>"), _ln(0x116, 2, "retw.n")]
+        redecode = {0x108: [_ln(0x108, 3, f"bnez\ta2, {_tgt(0x110)} <f+0x10>"),
+                            _ln(0x10b, 3, f"j\t{_tgt(0x120)} <f+0x20>"),
+                            _ln(0x10e, 3, "l32r\ta9, 42000000"), _ln(0x111, 2, "mov.n\ta1, a1"),
+                            _ln(0x113, 3, f"j\t{_tgt(0x108)} <f+0x8>"), _ln(0x116, 2, "retw.n")]}
+        out = self._run(sweep, redecode)
+        self.assertIn("real_callee", out)
+        self.assertIn("bnez\ta2", out)          # the re-decoded head was still spliced in
+
     def test_preprocess_result_is_cached_per_elf_mtime_size(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -592,10 +609,12 @@ class MisalignedAfterTransferTest(unittest.TestCase):
                 self.assertEqual(addr_keyed.preprocess("objdump", elf, "x"), "x!")
                 self.assertEqual(addr_keyed.preprocess("objdump", elf, "x"), "x!")
                 self.assertEqual(len(calls), 1, "second call must come from the cache")
+                self.assertEqual(addr_keyed.preprocess("objdump", elf, "y"), "y!")
+                self.assertEqual(len(calls), 2, "different objdump text must not hit the cache")
                 with open(elf, "ab") as f:
                     f.write(b"d")   # size/mtime change invalidates
-                addr_keyed.preprocess("objdump", elf, "x")
-                self.assertEqual(len(calls), 2)
+                addr_keyed.preprocess("objdump", elf, "y")
+                self.assertEqual(len(calls), 3)
 
     def test_unstable_realignment_is_an_error(self):
         with mock.patch.object(addr_keyed, "_realign_once", side_effect=lambda o, e, t: (t, True)):
