@@ -3239,6 +3239,7 @@ function witnessIconHtml(wit) {
 // "Look again around 14:35" (clock set), else "in about N min".
 function witnessLookAgainText(due_ms, now_ms, clockOk) {
   if (!(due_ms > 0)) return '';
+  if (due_ms <= now_ms) return 'Look again now';
   var mins = Math.max(0, Math.round((due_ms - now_ms) / 60000));
   if (!clockOk) return 'Look again in about ' + mins + ' min';
   var d = new Date(due_ms);
@@ -3246,14 +3247,29 @@ function witnessLookAgainText(due_ms, now_ms, clockOk) {
   return 'Look again around ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
 }
 
-function witnessScheduleFollowup(min, now_ms) {
+// run: the identity of the firing the reminder belongs to (st.witness.run); a different run, or a finished one, drops it.
+function witnessScheduleFollowup(min, now_ms, run) {
   var m = Number(min) || 0;
-  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m } : null;
+  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m, run: run === undefined ? null : run } : null;
   try { if (witnessFollow) sessionStorage.setItem(WITNESS_FU_KEY, JSON.stringify(witnessFollow)); else sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e) { /* storage may be blocked */ }
 }
 
+// Shape-checked: anything that is not exactly what witnessScheduleFollowup() wrote is dropped (and removed from the session).
 function witnessLoadFollowup() {
-  try { var s = sessionStorage.getItem(WITNESS_FU_KEY); witnessFollow = s ? JSON.parse(s) : null; } catch (e) { witnessFollow = null; }
+  var f = null;
+  try { var s = sessionStorage.getItem(WITNESS_FU_KEY); f = s ? JSON.parse(s) : null; } catch (e) { f = null; }
+  var ok = f !== null && typeof f === 'object' && !Array.isArray(f) && typeof f.due_ms === 'number' && isFinite(f.due_ms) && f.due_ms > 0 &&
+    typeof f.min === 'number' && isFinite(f.min) && f.min > 0 && f.min <= 120 && (f.run === null || (typeof f.run === 'number' && isFinite(f.run)));
+  witnessFollow = ok ? { due_ms: f.due_ms, min: f.min, run: f.run } : null;
+  if (!ok) { try { sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e2) { /* storage may be blocked */ } }
+}
+
+// Whether the reminder still belongs to the firing being shown: not a terminal state, the same run, and not absurdly old (a day past due).
+function witnessFollowupLive(st, wit, now_ms) {
+  if (!witnessFollow) return false;
+  if (!st || st.state === 'idle' || st.state === 'done' || st.state === 'aborted' || st.state === 'faulted') return false;
+  if (witnessFollow.run === null || !wit || wit.run === undefined || Number(wit.run) !== Number(witnessFollow.run)) return false;
+  return now_ms - witnessFollow.due_ms < 86400000;
 }
 
 // ---- sentences (plain text; the dialog escapes them) ----
@@ -3369,7 +3385,8 @@ function renderWitnessIcon(st) {
   witnessWit = st && st.witness ? st.witness : null;
   var show = !!(witnessWit && st.state !== 'idle');
   btn.hidden = !show;
-  if (st && st.state === 'idle') { witnessObs = {}; if (witnessFollow) witnessScheduleFollowup(0, 0); }
+  if (st && st.state === 'idle') witnessObs = {};
+  if (witnessFollow && !witnessFollowupLive(st, witnessWit, Date.now())) witnessScheduleFollowup(0, 0);
   if (!show) return;
   btn.innerHTML = witnessIconHtml(witnessWit) +
     (witnessFollow ? '<span class="wfu">' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</span>' : '');
@@ -3536,7 +3553,7 @@ function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
       return;
     }
     if (!learnedStart) Object.keys(obs).forEach(function (z) { witnessObs[z] = { states: obs[z] }; });
-    witnessScheduleFollowup(r.body.followup_min, Date.now());
+    witnessScheduleFollowup(r.body.followup_min, Date.now(), witnessWit ? witnessWit.run : undefined);
     if (witnessDlg) {
       witnessDlg.preview = null;
       witnessDlg.lsPreview = null;

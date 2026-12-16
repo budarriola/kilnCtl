@@ -20,7 +20,7 @@ function extractFunction(source, name) {
   return lines.slice(a, b + 1).join('\n');
 }
 const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessGroupHtml', 'witnessAriaLabel',
-  'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
+  'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessFollowupLive', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
   'witnessDlgMsgHtml', 'witnessReadOnlyHtml', 'witnessSetupHtml', 'witnessLearnedStartHtml', 'witnessObserveHtml', 'renderWitnessDialog', 'openWitnessDialog',
@@ -61,11 +61,11 @@ function makeEnv(unit, role) {
   env.run = (code) => vm.runInContext(code, ctx);
   return env;
 }
-const wit = (o) => Object.assign({ setup: true, hot_start: false, pre_done: false, seq: 3, placed_mask: 6, observed_mask: 0, pinned_zone: null, cone_set: ['5', '6', '7'],
+const wit = (o) => Object.assign({ run: 31864771072, setup: true, hot_start: false, pre_done: false, seq: 3, placed_mask: 6, observed_mask: 0, pinned_zone: null, cone_set: ['5', '6', '7'],
   zones: [{ zone: 1, placed: true, observed: false, anchored: false }, { zone: 2, placed: true, observed: true, anchored: true }] }, o || {});
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
-process.on('unhandledRejection', () => {});
+process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log('FAIL: unhandled rejection ' + (e && e.stack)); process.exit(1); } });
 (async () => {
   // ---- angles ----
   let E = makeEnv('c', 'admin');
@@ -248,6 +248,44 @@ process.on('unhandledRejection', () => {});
     Q.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ seq: 9, pre_done: false, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] }, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
     Q.run('renderWitnessIcon(st)');
     assert(!/data-wact="ls_apply"/.test(Q.els.witnessPopupBox.innerHTML) && /data-wact="ls_preview"/.test(Q.els.witnessPopupBox.innerHTML) && /Review again/.test(Q.els.witnessPopupBox.innerHTML), 'a seq change clears the learned-start preview too');
+  }
+  // ---- review fix 3: the follow-up is scoped to its run ----
+  {
+    const RUN = 31864771072;
+    const mk = (stored, st) => { const e = makeEnv('c', 'admin'); if (stored !== undefined) e.store.kcWitnessFollowup = stored; e.run('witnessLoadFollowup()'); e.ctx.st = st; e.run('renderWitnessIcon(st)'); return e; };
+    const live = (o) => ({ state: 'running', zones: [{ zone: 1 }], witness: wit(Object.assign({ run: RUN, pre_done: true }, o || {})) });
+    const good = JSON.stringify({ due_ms: Date.now() + 600000, min: 10, run: RUN });
+    let F = mk(good, live());
+    assert(F.run('witnessFollow') && F.run('witnessFollow').min === 10 && /class="wfu">Look again/.test(F.els.witnessConeIcon.innerHTML), 'reload: a stored follow-up of the same run is restored and shown');
+    F = mk(good, live({ run: RUN + 1 }));
+    assert(F.run('witnessFollow') === null && !('kcWitnessFollowup' in F.store) && !/wfu/.test(F.els.witnessConeIcon.innerHTML), 'a run mismatch drops the follow-up and clears the session value');
+    ['done', 'faulted', 'aborted', 'idle'].forEach((s) => {
+      const T = mk(good, Object.assign(live(), { state: s }));
+      assert(T.run('witnessFollow') === null && !('kcWitnessFollowup' in T.store), 'a terminal state (' + s + ') drops the follow-up');
+    });
+    ['not json', '{"due_ms":"x","min":10,"run":1}', '[]', 'null', '{"due_ms":5,"min":999,"run":1}', '{"due_ms":5,"min":10}', '{"due_ms":-5,"min":10,"run":1}', '"str"'].forEach((c) => {
+      const C2 = mk(c, live());
+      assert(C2.run('witnessFollow') === null && !('kcWitnessFollowup' in C2.store), 'a corrupt stored value is dropped: ' + c);
+    });
+    const due = JSON.stringify({ due_ms: Date.now() - 60000, min: 10, run: RUN });
+    F = mk(due, live());
+    assert(/class="wfu">Look again now</.test(F.els.witnessConeIcon.innerHTML), 'once due the icon says "Look again now"');
+    const old = JSON.stringify({ due_ms: Date.now() - 2 * 86400000, min: 10, run: RUN });
+    F = mk(old, live());
+    assert(F.run('witnessFollow') === null, 'a follow-up more than a day past due expires');
+    // the next accepted look clears (or replaces) it
+    F = mk(due, live());
+    F.ctx.st = live({ zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }); F.run('renderWitnessIcon(st)');
+    F.run('openWitnessDialog()');
+    F.answers.push({ ok: true, body: res }); F.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '1' }) }; F.run('witnessDoPreview(bx, false)'); await flush();
+    F.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
+    F.run('witnessDoApply(bx, false)'); await flush();
+    assert(F.run('witnessFollow') === null && !('kcWitnessFollowup' in F.store), 'the next accepted look clears a due follow-up');
+    F.answers.push({ ok: true, body: res }); F.run('witnessDoPreview(bx, false)'); await flush();
+    F.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 10 } });
+    F.run('witnessDoApply(bx, false)'); await flush();
+    const nf = F.run('witnessFollow');
+    assert(nf && nf.run === RUN && JSON.parse(F.store.kcWitnessFollowup).run === RUN, 'a new follow-up carries the run it was scheduled in');
   }
   // ---- review fix 5: the learned-offset actions name a zone and offer the choice ----
   {
