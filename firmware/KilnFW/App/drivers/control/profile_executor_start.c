@@ -86,6 +86,11 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
      * tools/check_psram_task_stacks.ps1 pins this placement. Do not add an
      * mmap-path call under this task without moving it back.
      *
+     * 6144 -> 7168 (2026-12-16, owner pre-authorized stack raises): the static walk
+     * reports the deepest path at its 3424 B ceiling with only 1500 B honest free and
+     * cannot follow indirect calls. PSRAM stack (heap, MALLOC_CAP_SPIRAM), so no
+     * .dram0.bss / .dram0.data cost.
+     *
      * 4096 -> 6144 (2026-09-24, owner-authorized per CLAUDE.md's 2026-09-21
      * decision: "task stack SIZES may be raised without asking when measured
      * too small"). Evidence: docs/stack_margin_baseline/stack_margin_
@@ -99,7 +104,7 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
      * regression to fix by moving locals off it (there is no new deep call
      * chain here since the 2026-09-10 fix -- see
      * check_executor_task_stack_budget.py's own CEILING_BYTES history). */
-    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(executor_task_entry, "profile_executor", 6144, NULL, 5,
+    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(executor_task_entry, "profile_executor", 7168, NULL, 5,
                                                     &s_exec.task, tskNO_AFFINITY,
                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (ok != pdPASS) {
@@ -111,11 +116,11 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
     /* Opus review round 3, item 5: registered even on the ok==pdPASS-only
      * path (matching every other stack_margin_register() call site in this
      * codebase -- creation failure already returned above, so this line is
-     * only ever reached with a real handle). 6144 must match the literal
+     * only ever reached with a real handle). 7168 must match the literal
      * xTaskCreatePinnedToCore() argument two lines up exactly -- see
      * stack_margin.h's own doc comment on why this number is never assumed
      * equal to another task's. */
-    stack_margin_register("profile_executor", &s_exec.task, 6144);
+    stack_margin_register("profile_executor", &s_exec.task, 7168);
     /* Small and independent on purpose -- guard 9 exists precisely because
      * the control task cannot be trusted to notice its own death. Same
      * priority as the control task it's watching.
