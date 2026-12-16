@@ -661,7 +661,32 @@ static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
     if (!profile_executor_at_hold_now(t_c)) return;
     az_enter_settle(w, t_c, fired);
 }
-/* One 1 Hz tick of an all-zones run, engine task, no lock held. */
+/* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
+static AZ_NOINLINE void az_abort_blocked(az_ws_t *w, uint32_t src)
+{
+    char msg[96];
+    snprintf(msg, sizeof(msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
+    az_finish(w, false, msg);
+}
+/* The dwell stop rule: one zone's fit per tick (Q12), the verdict after the last. True when the run ended. */
+static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
+{
+    uint8_t k = 0;
+    while (!(w->dwell_pending & (1u << k))) k++;
+    w->dwell_pending = (uint8_t)(w->dwell_pending & ~(1u << k));
+    const TickType_t t0 = xTaskGetTickCount();
+    az_ws_dwell_fit_one(w, k);
+    ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
+    if (w->dwell_pending == 0u) {
+        const bool soaked = az_ws_dwell_soaked(w);
+        if (soaked || w->dwell_n >= AZ_DWELL_N) {
+            az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i; the relay is not built yet"
+                                              : "dwell ended at the 4 h maximum without settling: flagged not soaked");
+            return true;
+        }
+    }
+    return false;
+}/* One 1 Hz tick of an all-zones run, engine task, no lock held. */
 static AZ_NOINLINE void az_tick_body(az_ws_t *w)
 {
     AZ_OUTSIDE_LOCK("executor snapshot");
@@ -697,9 +722,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
     }
     uint32_t src = 0;
     if (relay_authority_on_blocked(s_at.safety, &src)) {
-        char msg[96];
-        snprintf(msg, sizeof(msg), "heat is blocked (safety trip, link loss or update), fault sources 0x%02X", (unsigned)src);
-        az_finish(w, false, msg);
+        az_abort_blocked(w, src);
         return;
     }
     for (uint8_t k = 0; k < w->nz; k++) {
@@ -726,22 +749,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         if (profile_executor_at_end_hold()) w->ph = AZ_P_CLIMB; /* refused (not dwelling this tick): retried next tick */
     }
     az_climb_end_check(w, sn);
-    if (w->dwell_pending) { /* the dwell stop rule: one zone's fit per tick (Q12), the verdict after the last */
-        uint8_t k = 0;
-        while (!(w->dwell_pending & (1u << k))) k++;
-        w->dwell_pending = (uint8_t)(w->dwell_pending & ~(1u << k));
-        const TickType_t t0 = xTaskGetTickCount();
-        az_ws_dwell_fit_one(w, k);
-        ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
-        if (w->dwell_pending == 0u) {
-            const bool soaked = az_ws_dwell_soaked(w);
-            if (soaked || w->dwell_n >= AZ_DWELL_N) {
-                az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i; the relay is not built yet"
-                                                  : "dwell ended at the 4 h maximum without settling: flagged not soaked");
-                return;
-            }
-        }
-    }
+    if (w->dwell_pending && az_dwell_fit_step(w)) return;
     if (w->refit_pending && w->ph < AZ_P_SETTLE) { /* Q12: one zone per tick, after the sample, outside the lock */
         uint8_t k = 0;
         while (!(w->refit_pending & (1u << k))) k++;
