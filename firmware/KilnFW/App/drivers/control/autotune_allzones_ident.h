@@ -25,6 +25,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -63,6 +64,10 @@ bool aaz_exp_fit(const double *y, int n, double dt_s, double tau_fixed_s, aaz_ex
 /* The checkpoint hold has converged when u_inf from the first n - lag samples and from all n agree within `tol`
  * (plan section 11 item 7: u_inf stable within 2% across two successive fits). */
 bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double tol, aaz_exp_fit_t *out_full);
+/* The same test with the all-n fit already in hand (the dwell balance or the hold fit): only the n - lag fit is run. */
+bool aaz_exp_fit_converged_with(const double *y, int n, int lag, double dt_s, double tol, const aaz_exp_fit_t *full);
+/* Test hook: exp() calls made by the exponential fits (one per LS pass; counts passes, not samples). Uninitialised, in bss. */
+extern uint32_t aaz_ident_exp_calls;
 /* Stationarity: the means of the last two consecutive windows of 0.3 max(tau_z, tau_floor) move by less than 2% of the
  * later one. The floor (the checkpoint hold's fitted tau, or the climb tau) stops a long kiln's fast mode from setting a
  * short window that locks onto the fast decay while the slow mode is still moving (size_6h reads K low by 3-6.5%).

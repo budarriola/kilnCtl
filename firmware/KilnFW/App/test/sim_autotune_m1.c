@@ -277,9 +277,9 @@ static void m1_common(const m1_out_t *o, const char *what)
 static void m1_dwell_checks(const m1_out_t *o, const char *what, bool nominal)
 {
     char m[200];
-    snprintf(m, sizeof(m), "%s: the dwell was measured (DONE, DWELL_DONE) and the climb ended on its own cause", what);
+    snprintf(m, sizeof(m), "%s: the dwell was measured and soaked cleanly (DONE, DWELL_DONE, no NOT_SOAKED) and the climb ended on its own cause", what);
     TEST_CHECK(o->state == AUTOTUNE_ENGINE_DONE && (o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 && (o->flags & AUTOTUNE_AZ_FLAG_DWELL_NONE) == 0 &&
-                   (o->flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0 && ((o->flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0) == nominal && ((o->flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0) == !nominal, m);
+                   (o->flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0 && (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) == 0 && ((o->flags & AUTOTUNE_AZ_FLAG_CLIMB_DONE) != 0) == nominal && ((o->flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0) == !nominal, m);
     snprintf(m, sizeof(m), "%s: the dwell lasted at least the 90 min minimum", what);
     TEST_CHECK(o->dwell_s >= 5400u, m);
     snprintf(m, sizeof(m), "%s: K_i within 5 %% and w_i within 3 %% of the plant's truth at T_test (K %.3f w %.3f)", what, o->k_err, o->w_err);

@@ -1124,7 +1124,9 @@ float autotune_az_ramp_rate_c_per_hr(float max_ramp_c_per_hr);
 #define AZ_BAND_SAMPLES 30u                  /* ... for 5 min (the dwell then counts from the start of that stretch); also the mean's length */
 #define AZ_SETTLE_MAX_SAMPLES 1440u          /* 4 h to get into band, else no dwell result (flagged) */
 #define AZ_PIN_DUTY 0.99f                    /* test_stop: mean commanded duty at or over this ... */
-#define AZ_PIN_SAMPLES 60u                   /* ... over 10 min while out of band */
+#define AZ_PIN_SAMPLES 60u                   /* ... over 10 min while out of band ... */
+#define AZ_PIN_SLOPE_C_MIN 0.05f             /* ... and the zone's 10 min least-squares slope is at or under this (a lagging zone still rising can get there) */
+#define AZ_HOLD_REFUSE_MAX 30u               /* consecutive hold_now refusals that abort the run */
 #define AZ_DWELL_MIN_SAMPLES 540u            /* 90 min minimum dwell (never shortened, plan) */
 #define AZ_DWELL_CHECK_SAMPLES 60u           /* stop rule checked every 10 min after the minimum */
 #define AZ_DWELL_N 1440u                     /* 4 h maximum: the dwell store */
@@ -1163,6 +1165,10 @@ typedef struct az_ws {
     /* checkpoint hold */
     float    hold_u[AAZ_MAX_ZONES][AZ_HOLD_N];
     uint16_t hold_n;
+    /* checkpoint convergence, one zone's fits per tick: pending mask, running verdict, and each zone's all-n fit (reused by the checkpoint) */
+    uint8_t  hc_pending, hc_have;
+    bool     hc_ok;
+    float    hc_u[AAZ_MAX_ZONES], hc_tau[AAZ_MAX_ZONES];
     /* rate rules */
     uint16_t backoff_n;
     float    backoff_acc;
@@ -1193,14 +1199,14 @@ typedef struct az_ws {
     bool     fire_pending;                 /* the detector fired: hold_now(t_fire_c) is retried each tick until the executor takes it */
     float    t_fire_c;
     uint16_t settle_n, band_run;
-    uint16_t pin_n;
     float    hold_tau_s;                   /* the longest checkpoint hold tau: the dwell stationarity window floor */
     float    dwell_u[AAZ_MAX_ZONES][AZ_DWELL_N];
     uint16_t dwell_n;
     uint8_t  dwell_pending;                /* bit k: slot k is due a dwell fit (one per tick) */
-    bool     dwell_checked;                /* every zone has a verdict for the current check */
+    bool     cap_fin;                      /* the 16 h cap fired in the dwell: the fits run one zone per tick, then the run ends flagged */
+    uint8_t  hold_refused;                 /* consecutive hold_now refusals (30 abort the run) */
     bool     dz_ok[AAZ_MAX_ZONES], dz_soaked[AAZ_MAX_ZONES], dz_conv[AAZ_MAX_ZONES];
-    double   dz_uinf[AAZ_MAX_ZONES], dz_u0[AAZ_MAX_ZONES];
+    double   dz_uinf[AAZ_MAX_ZONES];
     double   dw_k[AAZ_MAX_ZONES], dw_w[AAZ_MAX_ZONES], dw_kp[AAZ_MAX_ZONES];
     bool     dwell_valid;                  /* K_i, w_i, k' computed (az_ws_dwell_result) */
     uint8_t  aux_mask;                     /* last aux claim mask seen (aux option) */
@@ -1229,7 +1235,10 @@ void  az_ws_hold_add(az_ws_t *w);
 /* Warm-up k' latch for the a3 bound (Q17): sets gb[k].kprime_cold once the zone is 100 C above ambient. */
 void  az_ws_note_kprime(az_ws_t *w, const profile_exec_at_snapshot_t *sn);
 bool  az_ws_refit_one(az_ws_t *w, uint8_t slot);
-bool  az_ws_hold_converged(az_ws_t *w);
+/* Q6 convergence, one zone's two fits per call (never more than one zone per tick): _begin arms every zone, _step fits the lowest pending one;
+ * true from _step when the last zone is done, *conv_out then says every zone converged (u_inf 2 % over the last 10 min AND two tau_u held). */
+void  az_ws_hold_conv_begin(az_ws_t *w);
+bool  az_ws_hold_conv_step(az_ws_t *w, bool *conv_out);
 /* Fits the checkpoint hold: u_cp, k', hold-duty curve, tau_climb, then aaz_checkpoint_plan (run_est_s against the cap). */
 void  az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s);
 /* The Q4 duty backoff, called once per sample while a ramp runs: true when the commanded rate changed (w->rate_c_per_hr). */

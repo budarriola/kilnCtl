@@ -150,21 +150,50 @@ bool az_ws_refit_one(az_ws_t *w, uint8_t slot)
 }
 
 /* Q6: the hold has converged when, for every zone, u_inf from all n samples and from the first n - 10 min agree within
- * 2 % AND two fitted tau_u have passed. A zone whose fit fails is not converged. */
-AZF_NOINLINE bool az_ws_hold_converged(az_ws_t *w)
+ * 2 % AND two fitted tau_u have passed. A zone whose fit fails is not converged. One zone per call (Q12): the all-n fit is kept
+ * for the checkpoint, which would otherwise fit it again. */
+void az_ws_hold_conv_begin(az_ws_t *w)
 {
-    AZ_OUTSIDE_LOCK("checkpoint convergence fit");
-    if (w->hold_n < 16u) return false;
-    for (uint8_t k = 0; k < w->nz; k++) {
-        for (uint16_t j = 0; j < w->hold_n; j++) w->dscr[0][j] = (double)w->hold_u[k][j];
-        aaz_exp_fit_t full;
-        memset(&full, 0, sizeof(full));
-        if (!aaz_exp_fit_converged(w->dscr[0], (int)w->hold_n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full)) return false;
-        if ((double)w->hold_n * (double)AAZ_GB_SAMPLE_S < 2.0 * full.tau_s) return false;
-    }
-    return true;
+    w->hc_pending = (uint8_t)((1u << w->nz) - 1u);
+    w->hc_have = 0u;
+    w->hc_ok = w->hold_n >= 16u;
+    for (uint8_t k = 0; k < w->nz; k++) w->hc_u[k] = w->hc_tau[k] = NAN;
 }
 
+AZF_NOINLINE bool az_ws_hold_conv_step(az_ws_t *w, bool *conv_out)
+{
+    AZ_OUTSIDE_LOCK("checkpoint convergence fit");
+    uint8_t k = 0;
+    while (k < w->nz && !(w->hc_pending & (1u << k))) k++;
+    if (k >= w->nz) {
+        *conv_out = w->hc_ok;
+        w->hc_pending = 0u;
+        return true;
+    }
+    w->hc_pending = (uint8_t)(w->hc_pending & ~(1u << k));
+    if (w->hold_n >= 8u) {
+        const int n = (int)w->hold_n;
+        for (int j = 0; j < n; j++) w->dscr[0][j] = (double)w->hold_u[k][j];
+        aaz_exp_fit_t full;
+        memset(&full, 0, sizeof(full));
+        if (aaz_exp_fit(w->dscr[0], n, (double)AAZ_GB_SAMPLE_S, 0.0, &full)) {
+            w->hc_u[k] = (float)full.u_inf;
+            w->hc_tau[k] = full.at_edge ? NAN : (float)full.tau_s; /* an extrapolated tau is not a floor */
+            w->hc_have |= (uint8_t)(1u << k);
+            if (!aaz_exp_fit_converged_with(w->dscr[0], n, AZ_CP_LAG_SAMPLES, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &full) ||
+                (double)n * (double)AAZ_GB_SAMPLE_S < 2.0 * full.tau_s) {
+                w->hc_ok = false;
+            }
+        } else {
+            w->hc_ok = false;
+        }
+    } else {
+        w->hc_ok = false;
+    }
+    if (w->hc_pending != 0u) return false;
+    *conv_out = w->hc_ok;
+    return true;
+}
 /* k' of zone k over the last window of ramp 1 against hold duty `u_hold0` at T_cp (unrolls the ring into dscr). */
 static AZF_NOINLINE bool az_win_kprime(az_ws_t *w, uint8_t k, double u_hold0, double t_hold_c, double du_dt, double *kp_out)
 {
@@ -226,10 +255,17 @@ void az_ws_checkpoint(az_ws_t *w, bool converged, double run_est_s)
         w->u_cp[k] = NAN; /* fail closed: a zone whose hold cannot be fitted has NaN headroom, which stops the run */
         w->kp_use[k] = 0.0;
         for (uint16_t j = 0; j < w->hold_n; j++) w->dscr[0][j] = (double)w->hold_u[k][j];
-        aaz_exp_fit_t hf;
-        memset(&hf, 0, sizeof(hf));
-        if (w->hold_n >= 8u && aaz_exp_fit(w->dscr[0], (int)w->hold_n, (double)AAZ_GB_SAMPLE_S, 0.0, &hf)) w->u_cp[k] = hf.u_inf;
-        if (isfinite(hf.tau_s) && (float)hf.tau_s > w->hold_tau_s) w->hold_tau_s = (float)hf.tau_s; /* the dwell stationarity window floor (checkpoint tau) */
+        double hf_tau = NAN;
+        if (w->hc_have & (1u << k)) { /* the convergence step already fitted this zone's hold: no second fit in this tick */
+            w->u_cp[k] = (double)w->hc_u[k];
+            hf_tau = (double)w->hc_tau[k];
+        } else {
+            aaz_exp_fit_t hf;
+            memset(&hf, 0, sizeof(hf));
+            if (w->hold_n >= 8u && aaz_exp_fit(w->dscr[0], (int)w->hold_n, (double)AAZ_GB_SAMPLE_S, 0.0, &hf)) w->u_cp[k] = hf.u_inf;
+            if (!hf.at_edge) hf_tau = hf.tau_s;
+        }
+        if (isfinite(hf_tau) && (float)hf_tau > w->hold_tau_s) w->hold_tau_s = (float)hf_tau; /* the dwell stationarity window floor (checkpoint tau; not an edge extrapolation) */
         if (!isfinite(w->u_cp[k])) {
             all_curve = false;
             w->has_curve[k] = false;
@@ -472,16 +508,25 @@ bool az_ws_band_step(az_ws_t *w, float t_c)
 
 bool az_ws_pinned_out_of_band(const az_ws_t *w, float t_c)
 {
+    _Static_assert(AZ_PIN_SAMPLES == AZ_WIN_N, "the pin test reads the whole 10 min ring (cw_c from index 0, cw_t oldest at cw_pos)");
     if (w->cw_n < AZ_PIN_SAMPLES) return false;
     for (uint8_t k = 0; k < w->nz; k++) {
         float m = 0.0f;
         for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) m += w->cw_c[k][j];
         m /= (float)AZ_PIN_SAMPLES;
-        if (m >= AZ_PIN_DUTY && !(fabsf(az_cw_mean_t(w, k) - t_c) <= AZ_BAND_C)) return true;
+        if (!(m >= AZ_PIN_DUTY) || fabsf(az_cw_mean_t(w, k) - t_c) <= AZ_BAND_C) continue;
+        /* 10 min least-squares slope of the reading (oldest at cw_pos): a zone still rising can get there, only a flat one cannot */
+        double sx = 0.0, sxy = 0.0, sy = 0.0;
+        for (uint16_t j = 0; j < AZ_PIN_SAMPLES; j++) {
+            const double y = (double)w->cw_t[k][(w->cw_pos + j) % AZ_WIN_N];
+            sx += (double)j, sxy += (double)j * y, sy += y;
+        }
+        const double n = (double)AZ_PIN_SAMPLES, den = n * (n * (n - 1.0) * (2.0 * n - 1.0) / 6.0) - sx * sx;
+        const double slope_c_min = (n * sxy - sx * sy) / den * 60.0 / (double)AAZ_GB_SAMPLE_S;
+        if (!(slope_c_min > (double)AZ_PIN_SLOPE_C_MIN)) return true; /* NaN slope: cannot tell, stops (fail closed) */
     }
     return false;
 }
-
 void az_ws_dwell_add(az_ws_t *w)
 {
     if (w->dwell_n >= AZ_DWELL_N) return;
@@ -499,8 +544,20 @@ AZF_NOINLINE void az_ws_dwell_fit_one(az_ws_t *w, uint8_t k)
     w->dz_ok[k] = ok;
     w->dz_soaked[k] = ok && w->dz.soaked[0];
     w->dz_uinf[k] = ok ? w->dz.u_inf[0] : NAN;
-    w->dz_u0[k] = ok ? w->dz.u0[0] : NAN;
-    w->dz_conv[k] = ok && aaz_exp_fit_converged(w->dwd, n, AZ_DWELL_CONV_LAG, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, NULL);
+    /* u_inf convergence reuses the balance's all-n fit (one more fit, not two), on the raw series; K_i is the raw fit. */
+    w->dz_conv[k] = ok && aaz_exp_fit_converged_with(w->dwd, n, AZ_DWELL_CONV_LAG, (double)AAZ_GB_SAMPLE_S, AZ_CP_TOL, &w->dz.fit[0]);
+    if (ok) { /* only the stop rule's stationarity sees a 5 min mean of the delivered duty: a one-zone kiln's 60 s on-tick boxcar is noise against 2 % */
+        for (int j = n - 1; j >= 0; j--) { /* backwards in place: dwd[j - m + 1 .. j] are still raw when j is written */
+            const int lo = j - (int)AZ_BAND_SAMPLES + 1 > 0 ? j - (int)AZ_BAND_SAMPLES + 1 : 0;
+            double s = 0.0;
+            for (int i = lo; i <= j; i++) s += w->dwd[i];
+            w->dwd[j] = s / (double)(j - lo + 1);
+        }
+        /* the window is never shorter than the smoothing span (a short-tau kiln would otherwise get 4 samples, under the 6 the test needs) */
+        const double span_floor = (double)AZ_BAND_SAMPLES * (double)AAZ_GB_SAMPLE_S / AAZ_STATIONARY_WIN_OF_TAU;
+        const double floor_s = (double)w->hold_tau_s > span_floor ? (double)w->hold_tau_s : span_floor;
+        w->dz_soaked[k] = aaz_stationary(w->dwd, n, (double)AAZ_GB_SAMPLE_S, w->dz.fit[0].tau_s, floor_s);
+    }
 }
 
 bool az_ws_dwell_soaked(const az_ws_t *w)
@@ -559,7 +616,6 @@ bool az_ws_note_aux(az_ws_t *w, uint8_t mask)
     w->dwell_n = 0u;
     w->band_run = 0u;
     w->dwell_pending = 0u;
-    w->dwell_checked = false;
     memset(w->dz_ok, 0, sizeof(w->dz_ok));
     return true;
-}
+}

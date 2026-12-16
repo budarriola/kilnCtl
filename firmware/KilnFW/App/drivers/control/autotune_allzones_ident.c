@@ -41,12 +41,17 @@ double aaz_ls_slope(const double *y, int n, double dt_s)
 
 /* ---- u(t) = u_inf + B exp(-t/tau) ---- */
 
+uint32_t aaz_ident_exp_calls;
+
 /* Linear LS of (y - ym) on [1, e^{-t/tau}] at a fixed tau; returns the SSE (+inf when degenerate). */
 static double exp_lsq(const double *y, int n, double dt_s, double ym, double tau, double *u_out, double *b_out)
 {
     double se = 0.0, see = 0.0, sey = 0.0, sy = 0.0, syy = 0.0;
-    for (int k = 0; k < n; k++) {
-        double e = exp(-k * dt_s / tau), v = y[k] - ym;
+    const double r = exp(-dt_s / tau); /* one exp per pass: the decay is carried by recurrence e_k = r^k (a soft-double exp per sample starved idle) */
+    aaz_ident_exp_calls++;
+    double e = 1.0;
+    for (int k = 0; k < n; k++, e *= r) {
+        double v = y[k] - ym;
         se += e;
         see += e * e;
         sey += e * v;
@@ -112,12 +117,19 @@ bool aaz_exp_fit(const double *y, int n, double dt_s, double tau_fixed_s, aaz_ex
     return true;
 }
 
+bool aaz_exp_fit_converged_with(const double *y, int n, int lag, double dt_s, double tol, const aaz_exp_fit_t *full)
+{
+    aaz_exp_fit_t a;
+    if (!full || !full->ok || lag < 1 || n - lag < 8 || !aaz_exp_fit(y, n - lag, dt_s, 0.0, &a)) return false;
+    return !a.at_edge && !full->at_edge && fabs(a.u_inf - full->u_inf) <= tol * fabs(full->u_inf);
+}
+
 bool aaz_exp_fit_converged(const double *y, int n, int lag, double dt_s, double tol, aaz_exp_fit_t *out_full)
 {
-    aaz_exp_fit_t a, b;
-    if (lag < 1 || n - lag < 8 || !aaz_exp_fit(y, n - lag, dt_s, 0.0, &a) || !aaz_exp_fit(y, n, dt_s, 0.0, &b)) return false;
+    aaz_exp_fit_t b;
+    if (lag < 1 || n - lag < 8 || !aaz_exp_fit(y, n, dt_s, 0.0, &b)) return false;
     if (out_full) *out_full = b;
-    return !a.at_edge && !b.at_edge && fabs(a.u_inf - b.u_inf) <= tol * fabs(b.u_inf);
+    return aaz_exp_fit_converged_with(y, n, lag, dt_s, tol, &b);
 }
 
 bool aaz_stationary(const double *y, int n, double dt_s, double tau_z_s, double tau_floor_s)

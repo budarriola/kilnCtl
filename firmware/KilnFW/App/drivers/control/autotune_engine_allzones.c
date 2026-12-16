@@ -478,9 +478,9 @@ static AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason
     if (w->ph >= AZ_P_SETTLE) s_at.az_t_test_c = w->t_test_c;
     if (w->dwell_valid) {
         for (uint8_t k = 0; k < w->nz; k++) {
-            s_at.az_k_i[k] = (float)w->dw_k[k];
-            s_at.az_w_i[k] = (float)w->dw_w[k];
-            s_at.az_kprime_dwell[k] = (float)w->dw_kp[k];
+            s_at.az_k_i[w->zi[k]] = (float)w->dw_k[k]; /* zone-indexed like az_u_cp */
+            s_at.az_w_i[w->zi[k]] = (float)w->dw_w[k];
+            s_at.az_kprime_dwell[w->zi[k]] = (float)w->dw_kp[k];
         }
         s_at.az_dwell_s = (uint32_t)w->dwell_n * (uint32_t)AAZ_GB_SAMPLE_S;
     }
@@ -548,7 +548,7 @@ static AZ_NOINLINE void az_climb_detect(az_ws_t *w)
         double m = NAN;
         if (az_ws_climb_gone(w, k, &m)) {
             w->fire_pending = true;
-            w->t_fire_c = w->last_good_c[k]; /* the FIRED zone's last finite reading, never the mean of the zones */
+            w->t_fire_c = fminf(w->last_good_c[k], w->t_test_c); /* the FIRED zone's last finite reading (never the mean of the zones), never above the nominal T_test */
             return;
         }
     }
@@ -621,10 +621,7 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
         if (!w->cp_done) {
             az_ws_hold_add(w);
             const uint32_t held_s = (uint32_t)w->hold_n * AAZ_GB_SAMPLE_S;
-            if (held_s >= AZ_CP_HOLD_MIN_S && w->hold_n % AZ_CP_CHECK_SAMPLES == 0u) {
-                const bool conv = az_ws_hold_converged(w);
-                if (conv || held_s >= AZ_CP_HOLD_MAX_S) az_checkpoint_decide(w, conv);
-            }
+            if (held_s >= AZ_CP_HOLD_MIN_S && w->hold_n % AZ_CP_CHECK_SAMPLES == 0u && w->hc_pending == 0u) az_ws_hold_conv_begin(w); /* fitted one zone per tick */
         }
         return true;
     }
@@ -639,7 +636,9 @@ static AZ_NOINLINE bool az_on_sample(az_ws_t *w, const profile_exec_at_snapshot_
         }
     }
     /* the climb detector: once two 10 min windows of the climb exist, every sample, every tuned zone (plan section 3) */
-    if (w->ph == AZ_P_CLIMB && !w->fire_pending && ++w->climb_n >= AZ_CLIMB_MIN_SAMPLES) az_climb_detect(w);
+    /* without a checkpoint the climb is the single ramp to the nominal T_test (RAMP on the final segment): the detector runs there too */
+    const bool climbing = w->ph == AZ_P_CLIMB || ramp_nocp;
+    if (climbing && !w->fire_pending && ++w->climb_n >= AZ_CLIMB_MIN_SAMPLES) az_climb_detect(w);
     return true;
 }
 
@@ -658,7 +657,14 @@ static AZ_NOINLINE void az_climb_end_check(az_ws_t *w, const profile_exec_at_sna
         return;
     }
     AZ_OUTSIDE_LOCK("hold now");
-    if (!profile_executor_at_hold_now(t_c)) return;
+    if (!profile_executor_at_hold_now(t_c)) {
+        if (++w->hold_refused >= AZ_HOLD_REFUSE_MAX) {
+            w->flags |= AUTOTUNE_AZ_FLAG_HOLD_REFUSED;
+            az_finish(w, false, "the executor refused the hold at T_test 30 times in a row");
+        }
+        return;
+    }
+    w->hold_refused = 0u;
     az_enter_settle(w, t_c, fired);
 }
 /* Kept out of az_tick_body so its frame stays small (autotune_engine stack ceiling). */
@@ -679,6 +685,10 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
     ESP_LOGI(AT_TAG, "all-zones dwell fit slot %u: %u samples in %u ms", (unsigned)k, (unsigned)w->dwell_n, (unsigned)at_ticks_to_ms(xTaskGetTickCount() - t0));
     if (w->dwell_pending == 0u) {
         const bool soaked = az_ws_dwell_soaked(w);
+        if (w->cap_fin) {
+            az_dwell_finish(w, soaked, "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+            return true;
+        }
         if (soaked || w->dwell_n >= AZ_DWELL_N) {
             az_dwell_finish(w, soaked, soaked ? "dwell measured at T_test (stationary, u_inf converged): K_i and w_i; the relay is not built yet"
                                               : "dwell ended at the 4 h maximum without settling: flagged not soaked");
@@ -686,7 +696,18 @@ static AZ_NOINLINE bool az_dwell_fit_step(az_ws_t *w)
         }
     }
     return false;
-}/* One 1 Hz tick of an all-zones run, engine task, no lock held. */
+}
+
+/* One checkpoint-convergence zone per tick; decides the checkpoint after the last. */
+static AZ_NOINLINE void az_hold_conv_tick(az_ws_t *w)
+{
+    bool conv = false;
+    if (!az_ws_hold_conv_step(w, &conv)) return;
+    const uint32_t held_s = (uint32_t)w->hold_n * AAZ_GB_SAMPLE_S;
+    if (conv || held_s >= AZ_CP_HOLD_MAX_S) az_checkpoint_decide(w, conv);
+}
+
+/* One 1 Hz tick of an all-zones run, engine task, no lock held. */
 static AZ_NOINLINE void az_tick_body(az_ws_t *w)
 {
     AZ_OUTSIDE_LOCK("executor snapshot");
@@ -712,9 +733,12 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
         return;
     }
     if (at_ticks_to_s(xTaskGetTickCount() - w->start_tick) >= (uint32_t)AUTOTUNE_AZ_RUN_CAP_S) {
-        if (w->ph == AZ_P_DWELL && w->dwell_n >= AZ_DWELL_MIN_SAMPLES) { /* the minimum dwell is in: end with what it measured (flagged) */
-            for (uint8_t k = 0; k < w->nz; k++) az_ws_dwell_fit_one(w, k);
-            az_dwell_finish(w, az_ws_dwell_soaked(w), "whole-run limit of 16 h reached in the dwell: flagged dwell result");
+        if (w->ph == AZ_P_DWELL && w->dwell_n >= AZ_DWELL_MIN_SAMPLES) { /* the minimum dwell is in: end with what it measured (flagged), the fits one zone per tick */
+            if (!w->cap_fin) {
+                w->cap_fin = true;
+                w->dwell_pending = (uint8_t)((1u << w->nz) - 1u);
+            }
+            (void)az_dwell_fit_step(w);
             return;
         }
         az_finish(w, false, "whole-run limit of 16 h reached before the dwell: no result");
@@ -750,6 +774,7 @@ static AZ_NOINLINE void az_tick_body(az_ws_t *w)
     }
     az_climb_end_check(w, sn);
     if (w->dwell_pending && az_dwell_fit_step(w)) return;
+    if (w->hc_pending != 0u && !w->cp_done) az_hold_conv_tick(w);
     if (w->refit_pending && w->ph < AZ_P_SETTLE) { /* Q12: one zone per tick, after the sample, outside the lock */
         uint8_t k = 0;
         while (!(w->refit_pending & (1u << k))) k++;

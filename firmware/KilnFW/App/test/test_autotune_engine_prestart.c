@@ -8100,6 +8100,7 @@ static void test_e3k_ownership_and_exit(void);
 static void test_e3k_backstops_and_claim(void);
 static void test_e3l_climb_and_dwell(void);
 static void test_e3l_dwell_units(void);
+static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
 static void test_az_default_t_test_and_order(void);
 
@@ -8272,6 +8273,7 @@ void run_test_autotune_engine_prestart(void)
     test_e3k_backstops_and_claim();
     test_e3l_climb_and_dwell();
     test_e3l_dwell_units();
+    test_e3l_review_fixes();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8888,6 +8890,7 @@ static void test_az_default_t_test_and_order(void)
 // ---------------------------------------------------------------------------
 static float s_k_dither[3];
 static int s_k_writes0;
+static uint32_t s_k_exp_tick_max; /* the most exp() calls any one engine tick made */
 static float s_k_b2 = 0.0f; /* slow second exponential (tau 4000 s): keeps the single-exponential fit from settling */
 
 static void k_start(void)
@@ -8930,7 +8933,9 @@ static void k_feed3(uint8_t seg, bool dwelling, const float *t, const float *u_c
     }
     s_stub_at_snap_ok = true;
     g_test_stub_tick += 10000u;
+    const uint32_t exp0 = aaz_ident_exp_calls;
     (void)autotune_az_task_tick();
+    if (aaz_ident_exp_calls - exp0 > s_k_exp_tick_max) s_k_exp_tick_max = aaz_ident_exp_calls - exp0;
 }
 
 /* The same for all three zones. */
@@ -9533,6 +9538,163 @@ static void test_e3l_dwell_units(void)
     int steps = 0;
     for (; steps < 200 && !seeded; steps++) { az_ws_win_push(&w); seeded = az_ws_band_step(&w, 1105.0f); }
     TEST_CHECK(seeded && w.dwell_n == AZ_BAND_SAMPLES && w.dwell_u[0][0] == 0.5f, "in band long enough: the dwell store is seeded with the in-band stretch");
+}
+
+static void test_e3l_review_fixes(void)
+{
+    TEST_SECTION("E3l review: watchdog bound (one zone's fits per tick, exp per pass), refused hold-now bound and clamp, test_stop slope gate, no-checkpoint climb, zone-indexed results");
+    char err[200] = {0};
+    autotune_engine_status_t st;
+
+    /* a refused hold-now is retried by the pending flag itself, not by the detector firing again: the fired zone's duty drops right after */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    s_at.az_ws->kp_use[1] = 0.0; /* the plain saturation test: mean commanded duty over the 10 min window at or over 0.95 */
+    s_stub_at_hold_now_refuse = 1;
+    {
+        const float t[3] = {890.0f, 905.0f, 890.0f}, hi[3] = {0.5f, 0.96f, 0.5f}, lo[3] = {0.5f, 0.0f, 0.5f};
+        for (int i = 0; i < 119 && k_running(); i++) k_feed3(2, false, t, hi, hi);
+        for (int i = 0; i < 3 && k_running() && s_stub_at_hold_now_calls == 0; i++) k_feed3(2, false, t, hi, hi);
+        TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_at.az_ws->ph == AZ_P_CLIMB, "the first hold-now is refused");
+        k_feed3(2, false, t, lo, lo); /* the window mean falls to 0.944: the detector itself would not fire again */
+        TEST_CHECK(s_stub_at_hold_now_calls == 2 && s_stub_at_hold_now_t == 905.0f && s_at.az_ws->ph == AZ_P_SETTLE,
+                   "the refused hold-now is retried on the next tick at the fired reading (905) although the detector no longer fires");
+    }
+    /* a fired reading above the nominal T_test is clamped to the nominal */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    {
+        const float t[3] = {890.0f, 1120.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
+        for (int i = 0; i < 125 && k_running() && s_stub_at_hold_now_calls == 0; i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == 1105.0f, "a fired reading of 1120 is clamped to the nominal T_test (1105)");
+    }
+    /* 30 refusals in a row abort the run, flagged */
+    l_climb_run(err, sizeof(err));
+    l_force_no_fit();
+    s_stub_at_hold_now_refuse = 1000;
+    {
+        const float t[3] = {890.0f, 905.0f, 890.0f}, c[3] = {0.5f, 1.0f, 0.5f};
+        for (int i = 0; i < 200 && k_running(); i++) k_feed3(2, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 30 && s_at.state == AUTOTUNE_ENGINE_ABORTED && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HOLD_REFUSED) != 0 &&
+                       s_stub_at_stop_calls >= 1,
+                   "the 30th refusal in a row aborts the run (flag HOLD_REFUSED, relays off), no endless retry");
+    }
+    s_stub_at_hold_now_refuse = 0;
+
+    /* test_stop gate: a zone pinned at full command but still rising (0.12 C/min) is lagging, not stuck: no stop */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    {
+        for (int i = 0; i < 300 && k_running(); i++) {
+            const float t[3] = {1105.0f, 1105.0f, 1040.0f + 0.02f * (float)i}, c[3] = {0.55f, 0.55f, 1.0f};
+            k_feed3(2, true, t, c, c);
+        }
+        TEST_CHECK(k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_TEST_STOP) == 0, "pinned, out of band but rising at 0.12 C/min: no test_stop");
+    }
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    reset_at_exec_stub();
+
+    /* the same unit-level: rising vs flat */
+    {
+        static az_ws_t w;
+        uint8_t zi[3] = {0, 1, 2};
+        az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+        for (int k = 0; k < 3; k++) { w.s_t[k] = 1105.0f; w.s_c[k] = 0.5f; w.s_d[k] = 0.5f; }
+        w.s_c[2] = 1.0f;
+        for (int i = 0; i < 60; i++) { w.s_t[2] = 1060.0f + 0.1f * (float)i; az_ws_win_push(&w); }
+        TEST_CHECK(!az_ws_pinned_out_of_band(&w, 1105.0f), "unit: 0.6 C/min rise, pinned and out of band: not stuck");
+        for (int i = 0; i < 60; i++) { w.s_t[2] = 1060.0f + 0.001f * (float)i; az_ws_win_push(&w); }
+        TEST_CHECK(az_ws_pinned_out_of_band(&w, 1105.0f), "unit: flat (0.006 C/min), pinned and out of band: stuck");
+    }
+
+    /* no checkpoint (a near target): the single ramp to the nominal T_test is the climb, the detector runs there too */
+    k_start();
+    TEST_CHECK(k_run_all(150.0f, err, sizeof(err)) && s_at.az_ws->seg_cp == AZ_SEG_NONE, "start without a checkpoint segment");
+    l_force_no_fit();
+    {
+        const float t[3] = {130.0f, 140.0f, 130.0f}, c[3] = {0.5f, 1.0f, 0.5f};
+        for (int i = 0; i < 3; i++) k_feed(0, false, 40.0f + (float)i, 0.5f, 0.5f);
+        for (int i = 0; i < 119 && k_running(); i++) k_feed3(1, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 0, "no checkpoint: no judgement before two windows of the climb");
+        for (int i = 0; i < 3 && k_running() && s_stub_at_hold_now_calls == 0; i++) k_feed3(1, false, t, c, c);
+        TEST_CHECK(s_stub_at_hold_now_calls == 1 && s_stub_at_hold_now_t == 140.0f && s_at.az_ws->ph == AZ_P_SETTLE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_HR_FIRED) != 0,
+                   "no checkpoint: the climb detector fires on the ramp to the nominal T_test and holds at the fired reading");
+    }
+    autotune_engine_abort("end");
+    (void)autotune_az_task_tick();
+    reset_at_exec_stub();
+
+    /* tuned subset 0b101: the results are zone-indexed like az_u_cp (zone 1 stays NaN), and no tick runs more than one zone's fits */
+    k_start();
+    s_stub_zone_on_off_z[1] = true;
+    TEST_CHECK(k_run_all(0.0f, err, sizeof(err)) && s_at.az_tuned_mask == 0x05, "start with zones 0 and 2 tuned");
+    s_k_exp_tick_max = 0u;
+    k_ramp1_and_hold(0.45f, 0.20f, 600.0f, 400);
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int n = 0; n < 2000 && k_running(); n++) {
+        const float u = 0.55f + 0.12f * expf(-(float)(n > 60 ? n - 60 : 0) * 10.0f / 600.0f);
+        k_feed(2, true, 1105.0f, u, u);
+    }
+    autotune_engine_get_status(&st);
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0, "the 0b101 run ended DONE with a dwell result");
+    TEST_CHECK(isnan(st.az_k_i[1]) && isnan(st.az_w_i[1]) && isnan(st.az_kprime_dwell[1]) && isfinite(st.az_k_i[0]) && isfinite(st.az_k_i[2]) && isfinite(st.az_w_i[2]),
+               "K_i, w_i and k' are indexed by zone (zone 1 NaN), not by tuned slot");
+    TEST_CHECK(fabsf(st.az_k_i[2] / ((1105.0f - 25.0f) / 0.55f) - 1.0f) < 0.05f, "zone 2's K_i is in slot 2");
+    TEST_CHECK(s_k_exp_tick_max > 0u && s_k_exp_tick_max <= 260u,
+               "watchdog bound: no tick (checkpoint convergence, dwell fits) runs more than one zone's two fits, about 100 exp per fit and never one per sample");
+
+    /* the 16 h cap in the dwell: the zones are fitted one per tick, then the flagged result */
+    l_climb_run(err, sizeof(err));
+    k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+    for (int i = 0; i < 700 && k_running() && s_at.az_ws->dwell_n < AZ_DWELL_MIN_SAMPLES + 5u; i++) { /* a slow second mode: never settles, so the stop rule does not end the run first */
+        const float u = 0.45f + 0.20f * expf(-(float)(i > 60 ? i - 60 : 0) * 10.0f / 21600.0f);
+        k_feed(2, true, 1105.0f, u, u);
+    }
+    TEST_CHECK(k_running() && s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n >= AZ_DWELL_MIN_SAMPLES, "in the dwell past the minimum");
+    g_test_stub_tick += (TickType_t)(16u * 3600u * 1000u);
+    s_k_exp_tick_max = 0u;
+    int cap_ticks = 0;
+    while (k_running() && cap_ticks < 10) {
+        k_feed(2, true, 1105.0f, 0.55f, 0.55f);
+        cap_ticks++;
+    }
+    autotune_engine_get_status(&st);
+    TEST_CHECK(cap_ticks == 3 && s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0,
+               "the cap path fits one zone per tick: three zones take three ticks, then the flagged result");
+    TEST_CHECK(s_k_exp_tick_max > 0u && s_k_exp_tick_max <= 260u, "and each of those ticks stays within one zone's fits");
+
+    /* the dwell stationarity floor is the checkpoint tau, but never an edge extrapolation (a hold with no visible decay) */
+    {
+        static az_ws_t w;
+        uint8_t zi[3] = {0, 1, 2};
+        az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+        w.hold_n = 200;
+        for (int k = 0; k < 3; k++) for (uint16_t j = 0; j < w.hold_n; j++) w.hold_u[k][j] = 0.5f + 0.00005f * (float)j;
+        static double y[200];
+        for (int j = 0; j < 200; j++) y[j] = (double)w.hold_u[0][j];
+        aaz_exp_fit_t f;
+        TEST_CHECK(aaz_exp_fit(y, 200, 10.0, 0.0, &f) && f.at_edge, "a hold with no visible decay fits on the grid edge");
+        az_ws_checkpoint(&w, true, 1000.0);
+        TEST_CHECK(w.hold_tau_s == 0.0f, "an edge tau is no stationarity floor (hold_tau_s stays 0)");
+    }
+
+    /* the fit itself: exp per pass, not per sample (1440 samples) */
+    {
+        static az_ws_t w;
+        uint8_t zi[3] = {0, 1, 2};
+        az_ws_init(&w, 3, zi, 25.0f, 25.0f, 835.0f, 1105.0f, 150.0f, 80.0f, 0.0f);
+        w.t_test_c = 1105.0f;
+        w.hold_tau_s = 600.0f;
+        w.dwell_n = AZ_DWELL_N;
+        for (uint16_t j = 0; j < AZ_DWELL_N; j++) w.dwell_u[0][j] = 0.55f + 0.1f * expf(-(float)j * 10.0f / 600.0f) + 0.003f * sinf((float)j);
+        const uint32_t c0 = aaz_ident_exp_calls;
+        az_ws_dwell_fit_one(&w, 0);
+        const uint32_t used = aaz_ident_exp_calls - c0;
+        TEST_CHECK(w.dz_ok[0] && used > 0u && used <= 260u, "one zone's dwell fit at 1440 samples: at most ~200 exp calls (two fits), not 2 x 97 x 1440");
+    }
+    g_test_stub_tick = 0;
+    reset_at_exec_stub();
 }
 
 static void test_e3k_ownership_and_exit(void)
