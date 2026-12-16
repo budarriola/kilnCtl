@@ -9,7 +9,7 @@ let failed = 0;
 function assert(c, l) { if (c) console.log('PASS: ' + l); else { failed++; console.log('FAIL: ' + l); } }
 const m = Z.match(/\/\/ AZ_PURE_BEGIN\r?\n([\s\S]*?)\/\/ AZ_PURE_END/);
 assert(!!m, 'found AZ_PURE block');
-const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine};')();
+const az = new Function(m[1] + '; return {parse:azParseStatus,text:azTempText,flagLine:azFlagLine,note:azNoteLine,isFlagged:azIsFlagged,accEn:azAcceptEnabled,FLAGGED:AZ_FLAGGED,NOTE:AZ_NOTE_TEXT,flagged:azFlaggedNames,body:azStartBody,err:azErrorText,html:azResultsHtml,line:azStatusLine};')();
 const esc = function (s) { return s; };
 const st = { state: 'done', method: 'allzones', az_phase: 7, az_phase_name: 'DWELL', az_flags: 0, az_flag_names: [], est_remaining_s: 600,
   trace_period_s: 40, az_dwell_s: 900, temp_unit: 'F', t_test_c: 100, az_tuned_zones: [0, 2], az_k_i: [1.5, null], az_w_i: [0.5, 0.25], az_kprime_dwell: [null, 2] };
@@ -26,13 +26,26 @@ assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_act
 assert(/not available yet/.test(az.err(501, 'not available yet (E5)', 'Accept')), '501 accept message');
 assert(/Start failed: bad/.test(az.err(400, '{"error":"bad"}', 'Start')), 'other errors show server text');
 assert(az.flagLine(p) === '' && az.flagged(p).length === 0, 'clean result not flagged');
-for (const f of ['REACH_STOP', 'TEST_STOP', 'DWELL_NONE', 'CP_STOP']) {
+
+// Real server strings: read k_az_flag_names from the C file.
+const C = fs.readFileSync(resolveDriverFile(dir, 'dashboard_autotune_http.c'), 'utf8');
+const cm = C.match(/k_az_flag_names\[\] = \{([\s\S]*?)\n\};/);
+const serverNames = cm ? Array.from(cm[1].matchAll(/"([a-z_]+)"/g)).map(function (x) { return x[1]; }) : [];
+assert(serverNames.length >= 15 && serverNames.indexOf('reach_stop') >= 0 && serverNames.indexOf('guard') < 0, 'read server flag names from C (reach_stop, no guard)');
+assert(az.FLAGGED.every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every AZ_FLAGGED name exists in k_az_flag_names');
+assert(Object.keys(az.NOTE).every(function (n) { return serverNames.indexOf(n) >= 0; }), 'every note name exists in k_az_flag_names');
+assert(serverNames.every(function (n) { return az.FLAGGED.indexOf(n) >= 0 || n in az.NOTE; }), 'every server flag name is classified (flagged or note)');
+for (const f of ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused']) {
   const q = az.parse(Object.assign({}, st, { az_flags: 1, az_flag_names: [f] }));
-  assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)), f + ' shown as flagged');
+  assert(az.flagged(q).length === 1 && /flagged, not a normal success/.test(az.flagLine(q)) && !az.accEn(q, false, false), f + ' shown as flagged and blocks Accept');
 }
-const u = az.parse(Object.assign({}, st, { az_flag_names: ['FUTURE_BIT'] }));
-assert(/flag FUTURE_BIT/.test(az.flagLine(u)) && az.flagged(u).length === 0, 'unknown flag name handled gracefully');
-assert(/<td>1<\/td><td>1.5<\/td>/.test(az.html(p, esc)) && /n\/a/.test(az.html(p, esc)), 'results table');
+const ben = az.parse(Object.assign({}, st, { az_flag_names: ['climb_done', 'hr_fired', 'dwell_done', 'cp_estimate'] }));
+assert(az.flagLine(ben) === '' && !az.isFlagged(ben) && /^Notes: climb done, climb detector fired, dwell measured/.test(az.note(ben)) && az.accEn(ben, false, false), 'benign flags are neutral notes, Accept stays enabled');
+assert(!az.accEn(ben, true, false) && !az.accEn(ben, false, true) && !az.accEn(Object.assign({}, ben, { state: 'allzones' }), false, false), 'Accept off while in flight, after accept, and while running');
+assert(az.body('2600', 'c') === null && az.body('-1', 'c') === null && az.body('Infinity', 'c') === null && az.body('2600', 'f') === null && az.body('1400', 'c') !== null, 'T_test validated to 0..1400 C');
+const u = az.parse(Object.assign({}, st, { az_flag_names: ['future_bit'] }));
+assert(az.flagLine(u) === '' && /future_bit/.test(az.note(u)) && az.flagged(u).length === 0, 'unknown flag name shown neutrally');
+assert(/<td>1<\/td><td>2.7<\/td>/.test(az.html(p, esc)) && /n\/a/.test(az.html(p, esc)) && /K \(.F\/duty\)/.test(az.html(p, esc)), 'results table: K converted as a delta (1.5 C = 2.7 F, no +32) with units in headers');
 assert(/Accepted|accept/.test(Z) && /id="azAcceptBtn"/.test(Z) && /atAcceptBtn/.test(Z), 'accept button present');
 assert(!/Not persisted or used by the controller/.test(Z), 'stale coupling hint removed');
 assert(/id="azTraceLink"[^>]*>\s*<a href="\/api\/autotune\/trace\.csv"/.test(Z) && /azTraceLink'\)\.style\.display = \(p\.state !== 'idle' && s\.sample_count > 0\)/.test(Z), 'trace.csv link shown only when trace data exists');

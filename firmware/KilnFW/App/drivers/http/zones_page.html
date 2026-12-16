@@ -542,6 +542,7 @@ firing or autotune runs).</p>
 <button id="azAcceptBtn" type="button" disabled>Accept all</button>
 <p id="azStatus" class="hint kc-live-value">Idle.</p>
 <p id="azFlags" class="verdict-bad" style="display:none;"></p>
+<p id="azNotes" class="hint" style="display:none;"></p>
 <p id="azTraceLink" class="hint" style="display:none;"><a href="/api/autotune/trace.csv" download>Download trace CSV</a> (in the selected unit)</p>
 <div class="table-scroll"><div id="azResults"></div></div>
 </div>
@@ -3803,16 +3804,26 @@ function atRelayModelSentence(s) {
 
 /* E7: autotune all zones. The AZ_PURE block is DOM-free so test_autotune_all_zones_ui.js can run it. */
 // AZ_PURE_BEGIN
+/* Flag names are the server's own lowercase strings (dashboard_autotune_http.c k_az_flag_names; the test checks this list against it). */
+var AZ_FLAGGED = ['reach_stop', 'test_stop', 'dwell_none', 'cp_stop', 'hold_refused'];
 var AZ_FLAG_TEXT = {
-  REACH_STOP: 'a zone stopped short of the test temperature (reach stop) -- its result is partial',
-  TEST_STOP: 'the test ended early (test stop) -- results are partial',
-  DWELL_NONE: 'no dwell was measured (dwell none) -- the hold model is missing',
-  CP_STOP: 'the checkpoint stopped the run (checkpoint stop)'
+  reach_stop: 'a zone stopped short of the test temperature (reach stop), so its result is partial',
+  test_stop: 'a zone pinned at full power could not reach the test temperature (test stop), so there is no dwell',
+  dwell_none: 'no dwell was measured (dwell none), so the hold model is missing',
+  cp_stop: 'the checkpoint stopped the run (checkpoint stop)',
+  hold_refused: 'the executor refused the hold repeatedly and the run was aborted (hold refused)'
 };
-var AZ_FLAGGED = ['REACH_STOP', 'TEST_STOP', 'DWELL_NONE', 'CP_STOP'];
+var AZ_NOTE_TEXT = {
+  cp_unconverged: 'checkpoint not converged', cp_no_curve: 'no checkpoint curve', climb_done: 'climb done',
+  cp_headroom: 'checkpoint headroom', cp_estimate: 'checkpoint estimate', hr_fired: 'climb detector fired',
+  dwell_done: 'dwell measured', not_soaked: 'not fully soaked', mismatch: 'hold differs from the checkpoint model',
+  aux_restart: 'dwell restarted by an aux change', trace_full: 'trace full'
+};
 function azNum(v) { return (v === null || v === undefined || v === '' || isNaN(v)) ? null : Number(v); }
 function azC2U(c, unit) { c = azNum(c); if (c === null) return null; return unit === 'f' ? c * 9 / 5 + 32 : c; }
-function azTempText(c, unit) { var d = azC2U(c, unit); return d === null ? 'n/a' : d.toFixed(0) + ' ' + (unit === 'f' ? '\u00b0F' : '\u00b0C'); }
+function azD2U(d, unit) { d = azNum(d); if (d === null) return null; return unit === 'f' ? d * 9 / 5 : d; }
+function azUnitLabel(unit) { return unit === 'f' ? '°F' : '°C'; }
+function azTempText(c, unit) { var d = azC2U(c, unit); return d === null ? 'n/a' : d.toFixed(0) + ' ' + azUnitLabel(unit); }
 function azParseStatus(s) {
   if (!s || s.method !== 'allzones') return null;
   var names = Array.isArray(s.az_flag_names) ? s.az_flag_names.map(String) : [];
@@ -3828,9 +3839,16 @@ function azParseStatus(s) {
   };
 }
 function azFlaggedNames(p) { return p.flagNames.filter(function (n) { return AZ_FLAGGED.indexOf(n) >= 0; }); }
+function azIsFlagged(p) { return azFlaggedNames(p).length > 0; }
 function azFlagLine(p) {
-  if (!p.flagNames.length) return '';
-  return 'Result flagged, not a normal success: ' + p.flagNames.map(function (n) { return AZ_FLAG_TEXT[n] || ('flag ' + n); }).join('; ') + '.';
+  var f = azFlaggedNames(p);
+  if (!f.length) return '';
+  return 'Result flagged, not a normal success: ' + f.map(function (n) { return AZ_FLAG_TEXT[n]; }).join('; ') + '.';
+}
+function azNoteLine(p) {
+  var n = p.flagNames.filter(function (x) { return AZ_FLAGGED.indexOf(x) < 0; });
+  if (!n.length) return '';
+  return 'Notes: ' + n.map(function (x) { return AZ_NOTE_TEXT[x] || x; }).join(', ') + '.';
 }
 function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
@@ -3838,13 +3856,16 @@ function azStatusLine(p) {
   if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
   return t + '.';
 }
+/* Returns the POST body, or null when the entry is not a number in 0..1400 C once converted. */
 function azStartBody(inputText, unit) {
   var v = String(inputText === undefined || inputText === null ? '' : inputText).trim();
   var body = 'scope=all';
   if (v === '') return body;
   var n = Number(v);
-  if (isNaN(n)) return null;
-  return body + '&t_test_c=' + (unit === 'f' ? (n - 32) * 5 / 9 : n);
+  if (!isFinite(n)) return null;
+  var c = unit === 'f' ? (n - 32) * 5 / 9 : n;
+  if (c < 0 || c > 1400) return null;
+  return body + '&t_test_c=' + c;
 }
 function azErrorText(status, text, what) {
   var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -3852,53 +3873,85 @@ function azErrorText(status, text, what) {
   if (status === 501) return 'Accepting an all-zones result is not available yet in this firmware. The measured values stay shown here; nothing was written.';
   return what + ' failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + status + (text ? ' ' + String(text).slice(0, 120) : '')));
 }
+function azAcceptEnabled(p, busy, accepted) { return !!p && p.state === 'done' && !azIsFlagged(p) && !busy && !accepted; }
 function azResultsHtml(p, esc) {
   if (!p.rows.length) return '';
-  var h = '<table><tr><th>Zone</th><th>K</th><th>w</th><th>K\' dwell</th></tr>';
+  var u = azUnitLabel(p.unit);
+  var h = '<table><tr><th>Zone</th><th>K (' + u + '/duty)</th><th>w</th><th>K\' dwell (' + u + '/s per duty)</th></tr>';
   p.rows.forEach(function (r) {
     function f(v) { return v === null ? 'n/a' : esc(String(parseFloat(v.toPrecision(4)))); }
-    h += '<tr><td>' + (r.zone + 1) + '</td><td>' + f(r.k) + '</td><td>' + f(r.w) + '</td><td>' + f(r.kp) + '</td></tr>';
+    h += '<tr><td>' + (r.zone + 1) + '</td><td>' + f(azD2U(r.k, p.unit)) + '</td><td>' + f(r.w) + '</td><td>' + f(azD2U(r.kp, p.unit)) + '</td></tr>';
   });
   return h + '</table>';
 }
 // AZ_PURE_END
-var azLastDone = false;
-function azUpdate(s) {
+var azLastS = null, azBusy = false, azAccepted = false, azShown = false;
+function azReset() {
+  azShown = false; azAccepted = false; azLastS = null;
+  document.getElementById('azStatus').textContent = 'Idle.';
+  document.getElementById('azFlags').style.display = 'none';
+  document.getElementById('azNotes').style.display = 'none';
+  document.getElementById('azResults').innerHTML = '';
+  document.getElementById('azTraceLink').style.display = 'none';
+  document.getElementById('azAcceptBtn').disabled = true;
+}
+function azRender() {
+  var s = azLastS;
   var p = azParseStatus(s);
-  var st = document.getElementById('azStatus');
-  if (!p) { azLastDone = false; document.getElementById('azTraceLink').style.display = 'none'; document.getElementById('azAcceptBtn').disabled = true; return false; }
-  st.textContent = azStatusLine(p);
-  var fl = document.getElementById('azFlags');
-  var line = (p.state === 'done' || p.state === 'aborted') ? azFlagLine(p) : '';
+  if (!p) return;
+  p.unit = window.kcUnit.get();
+  document.getElementById('azStatus').textContent = azStatusLine(p);
+  var fin = p.state === 'done' || p.state === 'aborted';
+  var fl = document.getElementById('azFlags'), nt = document.getElementById('azNotes');
+  var line = fin ? azFlagLine(p) : '', note = fin ? azNoteLine(p) : '';
   fl.textContent = line; fl.style.display = line ? '' : 'none';
+  nt.textContent = note; nt.style.display = note ? '' : 'none';
   document.getElementById('azResults').innerHTML = azResultsHtml(p, window.kcEscapeHtml);
   document.getElementById('azTraceLink').style.display = (p.state !== 'idle' && s.sample_count > 0) ? '' : 'none';
-  azLastDone = p.state === 'done';
-  document.getElementById('azAcceptBtn').disabled = !azLastDone;
+  document.getElementById('azAcceptBtn').disabled = !azAcceptEnabled(p, azBusy, azAccepted);
+}
+/* Returns true when s is an all-zones status (the single-zone UI then stands down). */
+function azUpdate(s) {
+  var p = azParseStatus(s);
+  if (!p) { if (azShown) azReset(); return false; }
+  if (p.state !== 'done') azAccepted = false;
+  azShown = true; azLastS = s;
+  azRender();
   return true;
 }
+/* Clears what the single-zone poll leaves behind, so an all-zones status never shows a stale single-zone verdict. */
+function azClearSingleZone() {
+  ['atRefusal', 'atUnsettledLabel', 'atWarmLabel'].forEach(function (id) { var e = document.getElementById(id); if (e) { if (id === 'atRefusal') e.textContent = ''; e.style.display = 'none'; } });
+  atLastDoneModelValid = false; atLastRefused = false; atLastUnsettled = false;
+  updateAcceptButtonEnabled();
+}
+window.addEventListener('kcunitchange', function () { if (azLastS) azRender(); });
 document.getElementById('azStartBtn').addEventListener('click', function () {
   var unit = window.kcUnit.get();
   var body = azStartBody(document.getElementById('azTTest').value, unit);
   var st = document.getElementById('azStatus');
-  if (body === null) { st.textContent = 'Test temperature must be a number.'; return; }
+  if (body === null) { st.textContent = 'Test temperature must be a number from 0 to 1400 °C (' + azTempText(1400, unit) + ' max).'; return; }
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
     .then(function (r) { return r.text().then(function (t) { if (r.ok) { pollAutotune(); return; } st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
 });
 document.getElementById('azAbortBtn').addEventListener('click', function () {
-  fetch('/api/autotune/abort', { method: 'POST' }).then(pollAutotune).catch(function () {});
+  var st = document.getElementById('azStatus');
+  fetch('/api/autotune/abort', { method: 'POST' })
+    .then(function (r) { if (!r.ok) return r.text().then(function (t) { st.textContent = azErrorText(r.status, t, 'Abort'); }); pollAutotune(); })
+    .catch(function () { st.textContent = 'Abort failed: could not reach the board.'; });
 });
 document.getElementById('azAcceptBtn').addEventListener('click', function () {
   var st = document.getElementById('azStatus');
+  azBusy = true; azRender();
   fetch('/api/autotune/accept', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })
-    .then(function (r) { return r.text().then(function (t) { st.textContent = r.ok ? 'Accepted.' : azErrorText(r.status, t, 'Accept'); }); })
-    .catch(function () { st.textContent = 'Accept failed: could not reach the board.'; });
+    .then(function (r) { return r.text().then(function (t) { azBusy = false; if (r.ok) azAccepted = true; azRender(); st.textContent = r.ok ? 'Accepted.' : azErrorText(r.status, t, 'Accept'); }); })
+    .catch(function () { azBusy = false; azRender(); st.textContent = 'Accept failed: could not reach the board.'; });
 });
 
 function pollAutotune() {
   fetch('/api/autotune').then(function (r) { return r.json(); }).then(function (s) {
-    if (azUpdate(s)) { atLastDoneModelValid = false; updateAcceptButtonEnabled(); document.getElementById('atStatus').textContent = 'All-zones autotune: see the card below.'; return; }
+    if (azUpdate(s)) { azClearSingleZone(); document.getElementById('atStatus').textContent = 'All-zones autotune: see the card below.'; return; }
     var el = document.getElementById('atStatus');
     var refusalEl = document.getElementById('atRefusal');
     /* refusal is "ok" on a healthy tune; absent entirely on older firmware

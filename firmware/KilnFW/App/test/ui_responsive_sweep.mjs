@@ -411,7 +411,7 @@ const AZ_BASE = `var s = { state: 'ST', method: 'allzones', az_phase: 4, az_phas
     window.azUpdate(s);`;
 const AZ_VARIANTS = {
   az_running: AZ_BASE.replace('ST', 'allzones').replace('FL', '0').replace('FN', '[]'),
-  az_done_flagged: AZ_BASE.replace('ST', 'done').replace('FL', '16384').replace('FN', "['REACH_STOP','DWELL_NONE','FUTURE_BIT']"),
+  az_done_flagged: AZ_BASE.replace('ST', 'done').replace('FL', '16384').replace('FN', "['reach_stop','dwell_none','climb_done','future_bit']"),
 };
 Object.assign(TUNING_REC_VARIANTS, AZ_VARIANTS);
 // PAGE_FIXTURES values are either a single fixture-script string (run once,

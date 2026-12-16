@@ -39,6 +39,9 @@
  * The JSON stays Celsius throughout (one unit per document, like every other route); `temp_unit` says the user's selected
  * unit and the front end converts. NaN prints as null. The trace.csv download is the exception: a user-facing file, so it is
  * in the selected unit with the unit in the column names. */
+#ifndef AUTOTUNE_AZ_FLAG_REACH_STOP /* E3m defines it in autotune_engine.h; this fallback keeps the name mapping buildable before that lands */
+#define AUTOTUNE_AZ_FLAG_REACH_STOP 0x4000u
+#endif
 static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"},           {AUTOTUNE_AZ_FLAG_CP_UNCONVERGED, "cp_unconverged"},
     {AUTOTUNE_AZ_FLAG_CP_NO_CURVE, "cp_no_curve"},   {AUTOTUNE_AZ_FLAG_CLIMB_DONE, "climb_done"},
@@ -47,7 +50,7 @@ static const struct { uint32_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_DWELL_DONE, "dwell_done"},     {AUTOTUNE_AZ_FLAG_NOT_SOAKED, "not_soaked"},
     {AUTOTUNE_AZ_FLAG_MISMATCH, "mismatch"},         {AUTOTUNE_AZ_FLAG_DWELL_NONE, "dwell_none"},
     {AUTOTUNE_AZ_FLAG_AUX_RESTART, "aux_restart"},   {AUTOTUNE_AZ_FLAG_HOLD_REFUSED, "hold_refused"},
-    {0x4000u, "guard"}, /* TODO(E3m): use AUTOTUNE_AZ_FLAG_REACH_STOP once it exists (az_flags widens to uint32) */                              {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
+    {AUTOTUNE_AZ_FLAG_REACH_STOP, "reach_stop"}, {AUTOTUNE_AZ_FLAG_TRACE_FULL, "trace_full"},
 };
 static const char *const k_az_phase_names[] = {"none", "bringup", "checkpoint", "dwell", "relay"};
 static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb", "settle", "dwell", "", "", ""};
