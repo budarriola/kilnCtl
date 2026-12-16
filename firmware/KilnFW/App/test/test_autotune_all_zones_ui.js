@@ -65,6 +65,7 @@ assert(az.body('2600', 'c') === null && az.body('-1', 'c') === null && az.body('
   const mk = function (r2) { return az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0], r2] })); };
   const refused = mk({ zone: 2, kind: 'refused', flag_names: ['refused_reach_stop'], k: null, kprime: null, tau_s: null, l_s: null, kp: null, ti_s: null });
   assert(!az.isFlagged(refused) && !az.accEn(refused, false, false), 'E5: a REFUSED zone blocks Accept even when no run flag is flagged');
+  assert(!az.accEn(mk({ zone: 2, kind: 'refused', flag_names: [], kp: 0.01, ti_s: 800 }), false, false), 'E5: the kind alone blocks a REFUSED zone, even if gains were present');
   assert(!az.accEn(mk({ zone: 2, kind: 'none', flag_names: [], kp: null, ti_s: null }), false, false), 'E5: a zone with no result (kind none) blocks Accept');
   assert(!az.accEn(mk({ zone: 2, kind: 'quick', flag_names: [], kp: null, ti_s: null }), false, false), 'E5: QUICK without gains blocks Accept');
   assert(!az.accEn(az.parse(Object.assign({}, st, { az_flag_names: [], az_result: [okRes[0]] })), false, false), 'E5: a tuned zone with no result row blocks Accept');
