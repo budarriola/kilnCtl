@@ -4236,7 +4236,8 @@ try {
     # 114 -> 115: autotune_boot_pi (AUTOTUNE_ALL_ZONES E3e)
     # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)
     # 116 -> 117: sim_at_m1 (AUTOTUNE_ALL_ZONES E3k)
-    $totalExpected = 117 - $script:tierSkipped.Count
+    # 117 -> 118: test_profiles_live_witness_http.c (WP9 witness route)
+    $totalExpected = 118 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
