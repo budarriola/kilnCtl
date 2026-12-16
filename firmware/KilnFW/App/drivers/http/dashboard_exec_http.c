@@ -35,6 +35,7 @@
 #include "system_mode_gate.h"
 #include "unit_pref.h"
 #include "watchdog_cfg.h"
+#include "witness_run_store.h" /* WP10: tc_runs in the firing history */
 
 /* ---- Profile executor (TODO.md section 6) --------------------------------- */
 
@@ -534,6 +535,7 @@ esp_err_t control_status_get_handler(httpd_req_t *req)
  * profile can be deleted and its history is still worth showing), so it
  * always answers 200 with an empty "records" array rather than guessing
  * whether the id ever existed. */
+#define FH_TC_RUN_ITEM_MAX 640 /* one run's {"run_started_unix_s":..,"tc_run":[8 items]} */
 esp_err_t firing_history_get_handler(httpd_req_t *req)
 {
     char query[32];
@@ -580,7 +582,8 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
      * index/braces, rounded up to 600 for headroom), times
      * PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH records, plus a small wrapper. */
     const size_t json_cap = 64 + PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH *
-                             (160 + MAX31856_CHANNEL_COUNT * 600);
+                             (160 + MAX31856_CHANNEL_COUNT * 600) +
+                             PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH * FH_TC_RUN_ITEM_MAX + 32; /* WP10 tc_runs */
     char *json = heap_caps_malloc(json_cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (json == NULL) {
         ESP_LOGE(DASH_TAG, "GET /api/firing_history: malloc(%u) failed for the response buffer",
@@ -592,6 +595,26 @@ esp_err_t firing_history_get_handler(httpd_req_t *req)
                                   "{\"ok\":false,\"error\":\"out of memory building the response\"}");
     }
     size_t o = dashboard_format_firing_history_json(json, json_cap, (uint8_t)id, records, record_count);
+    /* WP10: the stored cone-check summary of each run that has one, keyed by run_started_unix_s, appended as a
+     * sibling array. Never fails the response: no stored summary just means no "tc_runs" entries. */
+    if (o >= 2u && json[o - 2u] == ']' && json[o - 1u] == '}') {
+        size_t w = o - 1u; /* overwrite the closing brace */
+        w += (size_t)snprintf(json + w, json_cap - w, ",\"tc_runs\":[");
+        bool first = true;
+        for (size_t i = 0; i < record_count; i++) {
+            witness_tc_sum_t sum;
+            if (!witness_run_store_get((uint8_t)id, records[i].run_started_unix_s, &sum)) continue;
+            char items[FH_TC_RUN_ITEM_MAX];
+            (void)witness_run_store_items_json(&sum, items, sizeof items);
+            const int n = snprintf(json + w, json_cap - w, "%s{\"run_started_unix_s\":%lu,\"tc_run\":%s}", first ? "" : ",",
+                                   (unsigned long)records[i].run_started_unix_s, items);
+            if (n < 0 || (size_t)n >= json_cap - w - 3u) break; /* keep room for the closing */
+            w += (size_t)n;
+            first = false;
+        }
+        w += (size_t)snprintf(json + w, json_cap - w, "]}");
+        o = w;
+    }
     free(records);
 
     httpd_resp_set_type(req, "application/json");

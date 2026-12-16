@@ -12674,6 +12674,37 @@ static void test_firing_stats_persist_hops_from_psram_stack(void)
                "the erase via the worker removed the history");
 }
 
+static void test_firing_stats_persist_stores_the_cone_check_summary(void)
+{
+    TEST_SECTION("WP10: a run end stores that run's cone-check summary next to its history entry (separate file, keyed by profile and run start)");
+    fs_fresh_mounted();
+    profile_firing_run_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.profile_id = 4;
+    rec.run_started_unix_s = 1800000500u;
+    rec.zone_mask = 0x01;
+    witness_tc_sum_t got;
+    s_exec.lock = xSemaphoreCreateMutex(); /* profile_executor_witness_tc_summary() reads under it */
+    s_exec.witness.tc_seen = false;
+    firing_stats_persist(&rec);
+    TEST_CHECK(!witness_run_store_get(4, 1800000500u, &got), "a firing with no cone check stores no summary");
+    memset(&s_exec.witness.tc_run, 0, sizeof(s_exec.witness.tc_run));
+    s_exec.witness.tc_seen = true;
+    s_exec.witness.tc_run.reason[1] = WITNESS_TC_REASON_AHEAD;
+    s_exec.witness.tc_run.ahead_c[1] = 12.0f;
+    rec.run_started_unix_s = 0u;
+    firing_stats_persist(&rec);
+    TEST_CHECK(!witness_run_store_get(4, 0u, &got), "a run without a start time (no key) stores nothing");
+    rec.run_started_unix_s = 1800000500u;
+    firing_stats_persist(&rec);
+    TEST_CHECK(witness_run_store_get(4, 1800000500u, &got) && got.reason[1] == WITNESS_TC_REASON_AHEAD && got.ahead_c[1] > 11.9f && got.ahead_c[1] < 12.1f,
+               "the run's summary is stored under its profile id and run start");
+    TEST_CHECK(!witness_run_store_get(4, 1800000501u, &got) && !witness_run_store_get(5, 1800000500u, &got), "another run or profile does not match it");
+    profile_firing_run_record_t out[PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH];
+    TEST_CHECK(profile_executor_get_firing_history(4, out, PROFILE_EXECUTOR_FIRING_HISTORY_DEPTH) >= 1u, "the history entry itself was still written");
+    s_exec.witness.tc_seen = false;
+}
+
 static void test_firing_stats_persist_load_round_trip_and_ring_depth(void)
 {
     TEST_SECTION("firing_stats_persist()/profile_executor_get_firing_history() -- round-trips a run record "
@@ -16673,6 +16704,7 @@ void run_test_profile_executor_prestart(void)
     test_firing_stats_persist_refusal_abandons_shadow_firing();
     test_firing_stats_persist_hops_from_psram_stack();
     test_firing_stats_persist_load_round_trip_and_ring_depth();
+    test_firing_stats_persist_stores_the_cone_check_summary();
     test_firing_stats_load_migrates_known_old_size_blob();
     test_firing_stats_load_discards_unknown_size_blob();
     test_firing_stats_persist_skips_write_when_load_fails();

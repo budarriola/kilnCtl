@@ -28,6 +28,7 @@
 #include "zones_config_accessors.h" /* zone_is_on_off() -- on/off zones have no target_c and no
                                       * meaningful IAE; skip them here, see ON_OFF_ZONE.md
                                       * sec 1 "Firing stats / IAE" row */
+#include "witness_run_store.h" /* WP10: per-run cone-check summary ring, written here at run end */
 #include "firing_stats_cfg_fs.h" /* cfg-filesystem dual-write bridge, docs/FILESYSTEM_USER_DATA.md
                                      section 5 item 7 */
 #include "cfg_fs_status.h" /* cfg_fs_status_item_diverged() -- firing_stats_get_dualwrite_status() below */
@@ -854,6 +855,12 @@ static void firing_stats_persist_impl(const profile_firing_run_record_t *rec)
     // section above.
     firing_stats_cache_store(rec->profile_id, rec->run_started_unix_s);
     free(blob);
+    /* WP10: keep the run's cone-check summary beside the history entry (separate versioned file; a failure
+     * here only loses the summary, never the history, and we are already on the flash worker). */
+    witness_tc_sum_t tc_run;
+    if (rec->run_started_unix_s != 0u && profile_executor_witness_tc_summary(NULL, &tc_run)) {
+        (void)witness_run_store_record(rec->profile_id, rec->run_started_unix_s, &tc_run);
+    }
 }
 
 /* PSRAM-stack hop (owner decision 2026-10-16). The executor tick/halt paths

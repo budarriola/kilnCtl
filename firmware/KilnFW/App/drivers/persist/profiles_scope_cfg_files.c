@@ -14,6 +14,7 @@
 #include "persist_scratch.h"
 #include "profiles_cfg_fs.h"
 #include "profiles_favorites.h"
+#include "witness_run_store.h"
 
 static const char *PSCF_TAG = "profiles_scope_cfg";
 
@@ -36,6 +37,7 @@ static const char *const kRootPaths[] = {
     PROFILES_FAVORITES_FILE_PATH,
     LIVE_PROFILE_RECORD_FILE_PATH,
     LIVE_PROFILE_WORKING_FILE_PATH,
+    WITNESS_RUN_STORE_FILE_PATH, /* WP10: the finished-run cone-check summaries belong to the firing history they describe */
 };
 
 static const char *const kDirs[] = { PROFILES_CFG_FS_DIR, FIRING_STATS_CFG_FS_DIR };

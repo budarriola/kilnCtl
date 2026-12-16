@@ -245,6 +245,7 @@ try {
         (Join-Path $testDir "test_witness_learn.c"),
         (Join-Path $testDir "test_witness_offsets_store.c"),
         (Join-Path $testDir "test_tc_suspect_store.c"),
+        (Join-Path $testDir "test_witness_run_store.c"),
         (Join-Path $testDir "test_witness_tc.c"),
         (Join-Path $testDir "test_witness_hotstart.c"),
         (Join-Path $testDir "test_witness_trim.c"),
@@ -1255,6 +1256,7 @@ try {
             "`"$(Join-Path $driversDir 'control/relay_off_tracker.c')`" `"$(Join-Path $hwAbsDir 'host/fake_time.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs.c')`" `"$(Join-Path $driversDir 'persist/pref_cfg_fs.c')`" " +
             "`"$(Join-Path $driversDir 'persist/firing_stats_cfg_fs.c')`" " +
+            "`"$(Join-Path $driversDir 'persist/witness_run_store.c')`" " +
             # FD-02: profile_executor.c now appends to the durable firing trace (RAM-only) and ends it.
             "`"$(Join-Path $driversDir 'persist/firing_trace.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kilnlink_crc.c')`" `"$(Join-Path $testDir '..\..\..\CommonFW\src\kiln_crc32.c')`" " +
             "`"$(Join-Path $driversDir 'persist/cfg_fs_status.c')`" " +

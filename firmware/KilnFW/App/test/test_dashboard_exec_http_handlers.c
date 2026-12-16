@@ -471,8 +471,69 @@ static void test_weak_release_json(void)
     TEST_CHECK(dashboard_exec_append_weak_release_json(tiny, sizeof tiny, 3, &wr) == 3, "a too-small buffer leaves the offset unchanged");
 }
 
+/* ---- GET /api/firing_history: the stored cone-check summaries ride along as "tc_runs" (WP10) ---- */
+static const char *f_query = "profile_id=3";
+static size_t f_hist_n = 2;
+esp_err_t httpd_req_get_url_query_str(httpd_req_t *r, char *buf, size_t len)
+{
+    (void)r;
+    snprintf(buf, len, "%s", f_query);
+    return ESP_OK;
+}
+esp_err_t httpd_query_key_value(const char *qry, const char *key, char *val, size_t len)
+{
+    char k[24];
+    snprintf(k, sizeof(k), "%s=", key);
+    const char *p = strstr(qry, k);
+    if (!p) return ESP_ERR_NOT_FOUND;
+    snprintf(val, len, "%s", p + strlen(k));
+    return ESP_OK;
+}
+size_t profile_executor_get_firing_history(uint8_t id, profile_firing_run_record_t *out, size_t max)
+{
+    (void)id;
+    size_t n = f_hist_n < max ? f_hist_n : max;
+    memset(out, 0, n * sizeof(*out));
+    for (size_t i = 0; i < n; i++) out[i].run_started_unix_s = (uint32_t)(1111u * (i + 1u));
+    return n;
+}
+size_t dashboard_format_firing_history_json(char *json, size_t cap, uint8_t id, const profile_firing_run_record_t *r, size_t n)
+{
+    (void)r; (void)n;
+    return (size_t)snprintf(json, cap, "{\"profile_id\":%u,\"runs\":[]}", (unsigned)id);
+}
+bool witness_run_store_get(uint8_t id, uint32_t started, witness_tc_sum_t *out)
+{
+    if (id != 3u || started != 2222u) return false; /* only the second run has a stored summary */
+    memset(out, 0, sizeof(*out));
+    return true;
+}
+size_t witness_run_store_items_json(const witness_tc_sum_t *run, char *out, size_t cap)
+{
+    (void)run;
+    return (size_t)snprintf(out, cap, "[{\"zone\":1}]");
+}
+static void test_firing_history_tc_runs(void)
+{
+    TEST_SECTION("GET /api/firing_history appends tc_runs for the runs that have a stored cone-check summary");
+    f_hist_n = 2;
+    s_sends = 0;
+    TEST_CHECK(firing_history_get_handler(NULL) == ESP_OK && s_sends == 1, "answered");
+    TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[{\"run_started_unix_s\":2222,\"tc_run\":[{\"zone\":1}]}]}") == 0,
+               "the run with a stored summary is listed by its start time; the one without is not; the object stays well formed");
+    f_hist_n = 0;
+    s_sends = 0;
+    firing_history_get_handler(NULL);
+    TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[]}") == 0, "no runs: an empty tc_runs, still well formed");
+    f_hist_n = 1; /* only the run WITHOUT a summary */
+    s_sends = 0;
+    firing_history_get_handler(NULL);
+    TEST_CHECK(strcmp(s_reply, "{\"profile_id\":3,\"runs\":[],\"tc_runs\":[]}") == 0, "a run with no stored summary adds nothing");
+}
+
 int main(void)
 {
+    test_firing_history_tc_runs();
     test_safety_test_trip();
     test_weak_release_json();
     test_start_gates();
