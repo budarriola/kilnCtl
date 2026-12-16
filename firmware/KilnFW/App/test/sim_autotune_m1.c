@@ -36,8 +36,11 @@ static bool s_m1_notan;           /* E3p: drop the cold-start readings every tic
 #define AZ_RES_L_OVERRIDE_S(w, k) (s_m1_force_l[(w)->zi[(k)]])
 static double s_m1_tau_scale = 1.0;   /* E3p: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
 #define AZ_RES_TAU_SCALE(w, k) (s_m1_tau_scale)
+static double s_m1_mult = 3.0;          /* E3p: the period multiple of the heater window (fit gate, backstop, prediction) */
+#define AZ_RL_PERIOD_MULT (s_m1_mult)
 static bool s_m1_pred_off;               /* E3p MED-C: turns the up-front relay-period prediction off (only the backstop acts) */
 #define AZ_RL_PRED_L_S (s_m1_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
+#define AZ_RL_WINDOW_MAX_S (s_m1_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_DEFAULT_S)
 
 /* E3o: the relay phase is off unless a case turns it on (the cases that predate it end at the dwell, as before). */
 static bool s_az_relay_test_on = false;
@@ -1011,6 +1014,53 @@ static void case_simc_l_sweep(void)
     s_m1_relay = relay0;
 }
 
+/* E3p MED-C: ONE period multiple m = 3 of the heater window (fit gate, backstop, prediction) over a window sweep, with and without a cap equal to the zone count. The m
+ * table (smallest m with every FULL result inside the gates, 3 presets x 13 windows x 2 caps): m 2.0 / 2.5: 2 FULL results outside (big_dead_time_x2 at 200 s, Kp 1.28 / Ti 0.94);
+ * m 3.0 / 3.5 / 4.0: none; FULL results 46 / 44 / 42 / 42 / 34. Pinned: the outcomes at 165 / 180 / 200 s, never skipped where a FULL inside the gates exists, skipped from 240 s. */
+static void case_window_sweep(void)
+{
+    TEST_SECTION("E3p: window sweep at the period multiple 3: every FULL result inside the gates, 165-200 s outcomes pinned");
+    static const char *k_p[] = {"big_uncoupled", "big_dead_time_x2", "size_20min_1z"};
+    static const float k_w[] = {45, 75, 90, 120, 150, 165, 180, 200, 220, 240, 300, 450, 600};
+    /* expected kind at 165 / 180 / 200 s: 1 FULL, 3 QUICK (the backstop ends the relay) */
+    static const unsigned k_exp[3][3] = {{3, 3, 3}, {1, 1, 3}, {1, 1, 1}};
+    const bool relay0 = s_m1_relay;
+    s_m1_relay = true;
+    s_m1_mult = 3.0;
+    for (unsigned p = 0; p < 3; p++) {
+        for (int capped = 0; capped < 2; capped++) {
+            for (unsigned wi = 0; wi < sizeof(k_w) / sizeof(k_w[0]); wi++) {
+                m1_out_t o;
+                char lbl[96];
+                s_m1_window_ms = k_w[wi] * 1000.0f;
+                s_m1_cap = capped ? (p == 2 ? 1u : 3u) : 0u;
+                m1_run(k_p[p], NULL, 16 * 3600 + 600, &o);
+                double kpm = 0.0, tim = 1e9;
+                for (int z = 0; z < s_nz; z++) {
+                    if (isfinite(o.kp_ratio[z]) && o.kp_ratio[z] > kpm) kpm = o.kp_ratio[z];
+                    if (isfinite(o.ti_ratio[z]) && o.ti_ratio[z] < tim) tim = o.ti_ratio[z];
+                }
+                snprintf(lbl, sizeof(lbl), "%s cap %d W %.0f", k_p[p], capped, (double)k_w[wi]);
+                const unsigned kind = (unsigned)o.res[0].kind;
+                printf("  WSWEEP %s kind %u rf 0x%X flags 0x%X Kp %.2f Ti %.2f relay %d\n", lbl, kind, (unsigned)o.res[0].flags, (unsigned)o.flags, kpm, tim, o.relay_ticks);
+                TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE, lbl);
+                if (kind == (unsigned)AUTOTUNE_AZ_RES_FULL) TEST_CHECK(kpm <= 1.10 && tim >= 0.90, "sweep: a FULL result is inside the gates");
+                else TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_QUICK || kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED, "sweep: not FULL means QUICK or SKIPPED");
+                if (k_w[wi] >= 165.0f && k_w[wi] <= 200.0f) {
+                    const unsigned want = k_exp[p][wi - 5];
+                    TEST_CHECK(kind == want, "sweep 165-200 s: the pinned outcome (FULL where it is inside the gates, QUICK by the backstop otherwise, never skipped)");
+                }
+                if (k_w[wi] <= 220.0f) TEST_CHECK(kind != (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_seen, "sweep up to 220 s: the relay is not skipped");
+                if (k_w[wi] >= 240.0f) TEST_CHECK(kind == (unsigned)AUTOTUNE_AZ_RES_SKIPPED && o.relay_ticks == 0 && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u, "sweep from 240 s: skipped up front (RELAY_WINDOW), no relay time");
+                if (kind == (unsigned)AUTOTUNE_AZ_RES_QUICK) TEST_CHECK(o.relay_ticks < 3600, "sweep: a backstop QUICK ends the relay inside an hour");
+            }
+        }
+    }
+    s_m1_window_ms = 0.0f;
+    s_m1_cap = 0u;
+    s_m1_relay = relay0;
+}
+
 /* E3o: the relay phase on the real engine against a harness-owned plant (plan cases 3, 6, 8, 15). */
 static void case_e3o_relay(void)
 {
@@ -1093,11 +1143,11 @@ static void case_e3o_relay(void)
                     printf("  E3p MED-C %s: kind %u flags 0x%X rf 0x%X relay ticks %d\n", lbl, (unsigned)ow.res[0].kind, (unsigned)ow.flags, (unsigned)ow.res[0].flags, ow.relay_ticks);
                     bool ok = ow.state == AUTOTUNE_ENGINE_DONE;
                     for (int z = 0; z < s_nz; z++) {
-                        if (off) ok = ok && ow.res[z].kind == AUTOTUNE_AZ_RES_QUICK && (ow.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && (ow.res[z].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) == 0u;
+                        if (off) ok = ok && ow.res[z].kind == AUTOTUNE_AZ_RES_QUICK && (ow.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) != 0u && (ow.res[z].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) != 0u;
                         else ok = ok && ow.res[z].kind == AUTOTUNE_AZ_RES_SKIPPED && (ow.res[z].flags & AUTOTUNE_AZ_RF_RELAY_WINDOW) != 0u && (ow.res[z].flags & AUTOTUNE_AZ_RF_NO_RELAY_FIT) == 0u;
                     }
                     TEST_CHECK(ok, lbl);
-                    if (off) TEST_CHECK((ow.flags & (AUTOTUNE_AZ_FLAG_RELAY_SHORT | AUTOTUNE_AZ_FLAG_RELAY_DONE)) == AUTOTUNE_AZ_FLAG_RELAY_SHORT && ow.relay_seen && ow.relay_ticks > 0 && ow.relay_ticks < 3600, "the backstop ends the relay within an hour (RELAY_SHORT, no RELAY_DONE)");
+                    if (off) TEST_CHECK((ow.flags & (AUTOTUNE_AZ_FLAG_RELAY_WINDOW | AUTOTUNE_AZ_FLAG_RELAY_SKIPPED | AUTOTUNE_AZ_FLAG_RELAY_DONE)) == AUTOTUNE_AZ_FLAG_RELAY_WINDOW && ow.relay_seen && ow.relay_ticks > 0 && ow.relay_ticks < 3600, "the backstop ends the relay within an hour (RELAY_WINDOW, no RELAY_DONE)");
                     else TEST_CHECK((ow.flags & AUTOTUNE_AZ_FLAG_RELAY_WINDOW) != 0u && (ow.flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0u && !ow.relay_seen && ow.relay_ticks == 0, "the prediction skips the relay up front: RELAY_WINDOW and RELAY_SKIPPED, no relay time");
                     m1_result_checks(&ow, lbl);
                 }
@@ -1153,6 +1203,7 @@ int main(void)
     case_dead_and_weak();
     case_e3m_healthy();
     case_simc_l_sweep();
+    case_window_sweep();
     case_e3o_relay();
     printf("\n%d/%d checks passed\n", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;

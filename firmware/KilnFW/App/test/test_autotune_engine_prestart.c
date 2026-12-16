@@ -63,6 +63,7 @@ static double s_e3p_l_ovr = 150.0;
 /* E3p MED-C: the dead time the up-front relay-period prediction assumes (a huge value turns the prediction off for a test that runs the relay on long windows). */
 static bool s_e3p_pred_off;
 #define AZ_RL_PRED_L_S (s_e3p_pred_off ? 1e6f : AZ_RL_PRED_L_DEFAULT_S)
+#define AZ_RL_WINDOW_MAX_S (s_e3p_pred_off ? 1e9 : AZ_RL_WINDOW_MAX_DEFAULT_S)
 #include "../drivers/control/autotune_engine.c"
 #include "../drivers/control/autotune_engine_guard.c"
 #include "../drivers/control/autotune_engine_step_identify.c"
@@ -10808,6 +10809,9 @@ static void test_e3p_result(void)
         e3p_truth(K, tau, L, &ku_t, &tu_t);
         printf("  E3p unequal windows 60/60/300 s: kind %u Ku %.4f (exact %.4f) Tu %.0f (exact %.0f) L %.0f (exact %.0f)\n", (unsigned)c->rs[0].kind, (double)c->rs[0].ku, ku_t, (double)c->rs[0].tu_s, tu_t,
                (double)c->rs[0].l_s, L);
+        printf("  E3p per-zone ku_i %.5f %.5f %.5f\n", c->rs_rf.ku_i[0], c->rs_rf.ku_i[1], c->rs_rf.ku_i[2]);
+        TEST_CHECK(c->rs_rf.ku_i[0] > 0.0 && fabs(c->rs_rf.ku_i[2] / c->rs_rf.ku_i[0] - 1.0) <= 0.03 && fabs(c->rs_rf.ku_i[1] / c->rs_rf.ku_i[0] - 1.0) <= 0.03,
+                   "unequal windows: each zone's own gain is corrected by its own boxcar (identical zones read the same ku_i)");
         TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL && fabs((double)c->rs[0].ku - ku_t) <= 0.02 * ku_t && fabs((double)c->rs[0].tu_s - tu_t) <= 0.02 * tu_t,
                    "unequal heater windows across the zones: the common-mode boxcar correction is per zone, matched Ku and Tu within 2 % of the exact point");
     }
@@ -10926,10 +10930,20 @@ static void test_e3p_result(void)
                    !isfinite(c->rs[1].ku) && isfinite(c->rs[1].tau_s),
                "relay skipped: SIMC on the secant K, the SKIPPED kind");
     TEST_CHECK(fabs((double)c->rs[1].l_s - 150.0) < 1e-3, "the injected L is used");
-    {   /* SIMC PI: kp = tau / (K (tc + L)), tc = max(L, 3 % of tau), Ti = min(tau, 10 L) */
-        const double l = (double)c->rs[1].l_s, tau = (double)c->rs[1].tau_s, tc = fmax(l, 0.03 * tau);
-        TEST_CHECK(fabs((double)c->rs[1].kp - tau / ((double)c->rs[1].k * (tc + l))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - fmin(tau, 10.0 * l)) < 1e-3 * (double)c->rs[1].ti_s,
-                   "SIMC PI: kp = tau / (K (tc + L)), tc = max(L, 3 % of tau), Ti = min(tau, 10 L)");
+    {   /* SIMC PI on the floored L: Lf = max(L, 90), kp = tau / (K (tc + Lf)), tc = max(Lf, 0.053 tau), Ti = 13 Lf (L 150 here: the floor does not bind) */
+        const double l = (double)c->rs[1].l_s, tau = (double)c->rs[1].tau_s, lf = fmax(l, 90.0), tc = fmax(lf, 0.053 * tau);
+        TEST_CHECK(fabs((double)c->rs[1].kp - tau / ((double)c->rs[1].k * (tc + lf))) < 1e-3 * (double)c->rs[1].kp && fabs((double)c->rs[1].ti_s - 13.0 * lf) < 1e-3 * (double)c->rs[1].ti_s,
+                   "SIMC PI: kp = tau / (K (tc + Lf)), tc = max(Lf, 0.053 tau), Ti = 13 Lf");
+        s_e3p_l_ovr = 60.0; /* a tangent between 30 and 90 s: used at the 90 s floor (the reported L stays 60), not refused */
+        az_result_build(c, true);
+        {
+            const double l2 = (double)c->rs[1].l_s, tau2 = (double)c->rs[1].tau_s, tc2 = fmax(90.0, 0.053 * tau2);
+            TEST_CHECK(fabs(l2 - 60.0) < 1e-3 && fabs((double)c->rs[1].l_use_s - 90.0) < 1e-3 && c->rs[1].kind == AUTOTUNE_AZ_RES_SKIPPED && fabs((double)c->rs[1].kp - tau2 / ((double)c->rs[1].k * (tc2 + 90.0))) < 1e-3 * (double)c->rs[1].kp &&
+                           fabs((double)c->rs[1].ti_s - 13.0 * 90.0) < 1e-3 * (double)c->rs[1].ti_s,
+                       "L 60 s (between 30 and 90): floored to 90 s for the rule (l_use_s 90, l_s 60), Ti = 13 x 90, not refused");
+        }
+        s_e3p_l_ovr = 150.0;
+        az_result_build(c, true);
         const uint16_t tn = c->tan_n;
         c->tan_n = 0;
         s_e3p_l_ovr = 0.0; /* and no tangent in the snapshot: the 60 s default is no measured dead time */

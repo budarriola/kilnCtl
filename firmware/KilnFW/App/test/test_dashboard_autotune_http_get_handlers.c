@@ -287,12 +287,12 @@ static void test_az_status(void)
         f_az_res[z].zone = (uint8_t)z;
         f_az_res[z].k = f_az_res[z].kprime = f_az_res[z].tau_s = f_az_res[z].l_s = f_az_res[z].alpha = f_az_res[z].beta = NAN;
         f_az_res[z].w = f_az_res[z].ku = f_az_res[z].tu_s = f_az_res[z].kp = f_az_res[z].ti_s = f_az_res[z].pid_range_c = NAN;
-        f_az_res[z].ff_k = f_az_res[z].ff_tau_s = f_az_res[z].ff_l_s = NAN;
+        f_az_res[z].ff_k = f_az_res[z].ff_tau_s = f_az_res[z].ff_l_s = f_az_res[z].l_use_s = NAN;
     }
     f_az_res[0].kind = AUTOTUNE_AZ_RES_FULL;
     f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     f_az_res[0].k = 100.0f; f_az_res[0].kprime = 0.01f; f_az_res[0].tau_s = 10000.0f; f_az_res[0].l_s = 90.0f; f_az_res[0].kp = 0.0042f; f_az_res[0].ti_s = 1500.0f;
-    f_az_res[0].pid_range_c = 25.0f; f_az_res[0].w = 1.25f; f_az_res[0].ff_k = 100.0f; f_az_res[0].ff_tau_s = 10000.0f; f_az_res[0].ff_l_s = 150.0f;
+    f_az_res[0].pid_range_c = 25.0f; f_az_res[0].w = 1.25f; f_az_res[0].ff_k = 100.0f; f_az_res[0].ff_tau_s = 10000.0f; f_az_res[0].ff_l_s = 150.0f; f_az_res[0].l_use_s = 90.0f;
     f_az_res[1].kind = AUTOTUNE_AZ_RES_REFUSED;
     f_az_res[1].flags = AUTOTUNE_AZ_RF_REF_REACH;
     f_az_res[2].kind = AUTOTUNE_AZ_RES_FULL; /* an untuned zone is never listed */
@@ -300,6 +300,7 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_result\":[{\"zone\":0,\"kind\":\"full\",\"flags\":1,\"flag_names\":[\"secant_k\"],\"k\":100.000,\"kprime\":0.010000,\"tau_s\":10000") != NULL,
                "az_result zone 0: kind, flags and K / k' in C per duty");
     TEST_CHECK(strstr(s_reply, "\"kp\":0.0042,\"ti_s\":1500.0,\"pid_range_c\":25.0") != NULL, "gains and range");
+    TEST_CHECK(strstr(s_reply, "\"l_s\":90.0,\"l_use_s\":90.0,") != NULL, "l_use_s (the L the SIMC rule used) follows l_s");
     TEST_CHECK(strstr(s_reply, "{\"zone\":1,\"kind\":\"refused\",\"flags\":256,\"flag_names\":[\"refused_reach_stop\"],\"k\":null") != NULL, "a refused zone: no numbers");
     TEST_CHECK(strstr(s_reply, "\"zone\":2") == NULL, "an untuned zone is not listed");
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "nan") == NULL, "still one closed JSON object, no NaN token");
@@ -342,7 +343,7 @@ static void test_az_status(void)
             r->zone = (uint8_t)z;
             r->kind = AUTOTUNE_AZ_RES_REFUSED; /* the longest kind name */
             r->flags = 0xFFFFFFFFu;
-            r->k = r->ff_k = -99999.999f; r->kprime = -9.999999f; r->tau_s = r->ff_tau_s = -999999.0f; r->l_s = r->tu_s = r->ti_s = r->pid_range_c = r->ff_l_s = -99999.9f;
+            r->k = r->ff_k = -99999.999f; r->kprime = -9.999999f; r->tau_s = r->ff_tau_s = -999999.0f; r->l_s = r->tu_s = r->ti_s = r->pid_range_c = r->ff_l_s = r->l_use_s = -99999.9f;
             r->alpha = r->beta = r->ku = r->kp = -1.23456e-30f; r->w = -9.9999f;
         }
         get(autotune_status_get_handler);

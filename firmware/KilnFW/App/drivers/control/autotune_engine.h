@@ -730,6 +730,7 @@ typedef struct {
     float kp, ti_s;                              /* the gains (NaN = none) */
     float pid_range_c;                           /* max(25, 2 k' (1 - u_hold) (L + window / 2)) */
     float ff_k, ff_tau_s, ff_l_s;                /* feed-forward model: secant K, tau = K / k', L + one heater window */
+    float l_use_s;                               /* the L the no-relay SIMC rule used (l_s floored at 90 s); NaN for a FULL result */
 } az_result_t;
 /* False for a zone outside 0..2. */
 bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);

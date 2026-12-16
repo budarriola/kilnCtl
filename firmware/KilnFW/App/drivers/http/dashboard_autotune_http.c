@@ -96,7 +96,7 @@ static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const fl
 
 static const struct { const char *key; size_t off; const char *fmt; } k_az_res_fields[] = {
     {"k", offsetof(az_result_t, k), "%.3f"},           {"kprime", offsetof(az_result_t, kprime), "%.6f"}, {"tau_s", offsetof(az_result_t, tau_s), "%.0f"},
-    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
+    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"l_use_s", offsetof(az_result_t, l_use_s), "%.1f"}, {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
     {"w", offsetof(az_result_t, w), "%.4f"},           {"ku", offsetof(az_result_t, ku), "%.6g"},         {"tu_s", offsetof(az_result_t, tu_s), "%.1f"},
     {"kp", offsetof(az_result_t, kp), "%.6g"},         {"ti_s", offsetof(az_result_t, ti_s), "%.1f"},     {"pid_range_c", offsetof(az_result_t, pid_range_c), "%.1f"},
     {"ff_k", offsetof(az_result_t, ff_k), "%.3f"},     {"ff_tau_s", offsetof(az_result_t, ff_tau_s), "%.0f"}, {"ff_l_s", offsetof(az_result_t, ff_l_s), "%.1f"},

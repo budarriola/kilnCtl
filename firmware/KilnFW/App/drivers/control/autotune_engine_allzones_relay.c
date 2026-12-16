@@ -32,7 +32,13 @@
 #ifndef AZ_RL_PRED_L_S
 #define AZ_RL_PRED_L_S AZ_RL_PRED_L_DEFAULT_S /* host-test hook: a huge value turns the prediction off */
 #endif
-#define AZ_RL_PRED_WINDOWS 2.4 /* skip the relay when the predicted period is under this many heater windows (the fit gate refuses under 2) */
+#define AZ_RL_WINDOW_MAX_DEFAULT_S 230.0 /* sweep boundary: no relay on any sim preset (cap or not) gives a FULL result inside the gates above 220 s windows, and the model prediction cannot place that boundary (it skips the 1-zone kiln only above 300 s) */
+#ifndef AZ_RL_WINDOW_MAX_S
+#define AZ_RL_WINDOW_MAX_S AZ_RL_WINDOW_MAX_DEFAULT_S
+#endif
+#ifndef AZ_RL_PERIOD_MULT
+#define AZ_RL_PERIOD_MULT 3.0 /* ONE multiple of the heater window: the fit gate refuses a period under it, the backstop ends the relay under it, the prediction skips the relay under it */
+#endif
 
 /* The levels at half amplitude d (already clamped to rl_dmax by the caller) into the float stores. */
 static AZ_NOINLINE bool az_rl_levels(az_ws_t *w, double d)
@@ -62,10 +68,14 @@ static AZ_NOINLINE bool az_rl_size(az_ws_t *w)
     w->rl_uhold = (float)(sum / (double)w->nz);
     if (!az_rl_levels(w, (double)AAZ_RELAY_MIN_D)) return false;
     double dmax = w->rl_lv.d_max;
+    w->rl_cap_lim = false;
     const uint8_t cap = zones_config_get_max_simultaneous_relays();
     if (cap > 0u) {
         const double dcap = (double)cap / wsum - (double)w->rl_uhold;
-        if (dcap < dmax) dmax = dcap;
+        if (dcap < dmax) {
+            dmax = dcap;
+            w->rl_cap_lim = true;
+        }
     }
     if (!(dmax >= (double)AAZ_RELAY_MIN_D)) return false;
     w->rl_dmax = (float)dmax;
@@ -89,6 +99,8 @@ static AZ_NOINLINE bool az_rl_noise(az_ws_t *w)
     return true;
 }
 
+static double az_res_kprime(const az_ws_t *w, uint8_t k);
+
 /* E3p MED-C: the ultimate period of K e^{-Ls}/(tau s + 1): atan(w tau) + w L = pi, by bisection on w in (0, pi / L). */
 static AZ_NOINLINE double az_rl_predict_tu(double tau, double l)
 {
@@ -103,10 +115,10 @@ static AZ_NOINLINE double az_rl_predict_tu(double tau, double l)
 
 /* True when the relay would end under two heater windows and its fit would be refused: the period predicted from the dwell FOPDT (mean tau of the zones
  * with a k', L = AZ_RL_PRED_L_S: no dead time is measured, so the short end of the plants' range) under AZ_RL_PRED_WINDOWS x the longest zone window.
- * Not with a load cap (the capped levels stretch the period; the backstop in az_rl_edge covers it). */
+ * Not when the load cap really limits the levels (they stretch the period; the backstop in az_rl_edge covers it). */
 static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
 {
-    if (zones_config_get_max_simultaneous_relays() > 0u) return false;
+    if (w->rl_cap_lim) return false;
     double tau = 0.0, win = 0.0;
     uint8_t n = 0u;
     for (uint8_t k = 0; k < w->nz; k++) {
@@ -114,15 +126,16 @@ static AZ_NOINLINE bool az_rl_window_too_long(const az_ws_t *w)
         zones_config_get_heater_cfg(w->zi[k], &window_ms, &min_on_ms, &min_off_ms);
         const double ws = (window_ms > 0.0f ? (double)window_ms : (double)HEATER_WINDOW_MS) / 1000.0;
         if (ws > win) win = ws;
-        double kp = (isfinite(w->dw_kp[k]) && w->dw_kp[k] > 0.0) ? w->dw_kp[k] : 0.0;
-        if (!(kp > 0.0) && isfinite(w->kp_use[k]) && w->kp_use[k] > 0.0) kp = w->kp_use[k];
+        const double kp = az_res_kprime(w, k);
         if (kp > 0.0 && isfinite(w->dw_k[k]) && w->dw_k[k] > 0.0) {
             tau += w->dw_k[k] / kp;
             n++;
         }
     }
+    if (win > (double)AZ_RL_WINDOW_MAX_S) return true;
     if (n == 0u) return false;
-    return az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S) < AZ_RL_PRED_WINDOWS * win;
+    /* L = the assumed dead time plus the window's own delay (half a heater window) */
+    return az_rl_predict_tu(tau / (double)n, (double)AZ_RL_PRED_L_S + 0.5 * win) < AZ_RL_PERIOD_MULT * win;
 }
 
 bool az_relay_begin(az_ws_t *w)
@@ -673,16 +686,16 @@ static AZ_NOINLINE bool az_rl_edge(az_ws_t *w)
     w->rl_cyc_ok++;
     w->rl_edges++;
     az_rl_et_push(w);
-    if (w->rl_en >= 3u && w->rl_end_wait == 0u) { /* MED-C backstop: two whole cycles since the last change of d, shorter than the fit gate accepts (two heater windows) */
+    if (w->rl_en == 4u && w->rl_end_wait == 0u) { /* MED-C backstop, judged once per change of d: the mean of the two cycles after the transient one (edges 1-3 since the change), under the period multiple of the heater window */
         double nmax = 0.0;
         for (uint8_t k = 0; k < w->nz; k++) {
             const double bn = (double)(w->rl_bn[k] != 0u ? w->rl_bn[k] : (uint8_t)AZ_DELIVERED_WIN_SAMPLES);
             if (bn > nmax) nmax = bn;
         }
-        if ((double)(w->rl_et[5] - w->rl_et[3]) * 0.5 < 2.0 * nmax * (double)AAZ_GB_SAMPLE_S) {
+        if ((double)(w->rl_et[5] - w->rl_et[3]) * 0.5 < AZ_RL_PERIOD_MULT * nmax * (double)AAZ_GB_SAMPLE_S) {
             w->rl_fast = true;
-            w->flags |= AUTOTUNE_AZ_FLAG_RELAY_SHORT;
-            snprintf(w->msg, sizeof(w->msg), "the relay period is under two heater windows: Quick result");
+            w->flags |= AUTOTUNE_AZ_FLAG_RELAY_WINDOW;
+            snprintf(w->msg, sizeof(w->msg), "the relay period is too short for the heater window: Quick result");
             az_rl_end_run(w, true);
             return true;
         }
@@ -853,7 +866,7 @@ static AZ_NOINLINE void az_res_clear(az_result_t *r, uint8_t zone)
     r->kind = AUTOTUNE_AZ_RES_NONE;
     r->zone = zone;
     r->k = r->kprime = r->tau_s = r->l_s = r->alpha = r->beta = r->w = NAN;
-    r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = NAN;
+    r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = r->l_use_s = NAN;
 }
 
 /* The zone's heater window in seconds (the FF dead time is L + one window, the range allowance L + half of it). */
@@ -902,7 +915,7 @@ static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
         if (bn > nmax) nmax = bn;
     }
     const double dt = (double)AAZ_GB_SAMPLE_S;
-    if (w->rs_rf.tu_s < 2.0 * nmax * dt) return false; /* under two heater windows: the fit found the window, not the loop */
+    if (w->rs_rf.tu_s < AZ_RL_PERIOD_MULT * nmax * dt) return false; /* under the period multiple of the heater window: the fit found the window, not the loop */
     if (w->rl_en >= 5u) {
         const double mp = (double)(w->rl_et[5] - w->rl_et[1]) * 0.25;
         if (!(mp > 0.0) || fabs(w->rs_rf.tu_s - mp) > 0.25 * mp) return false;
@@ -923,6 +936,7 @@ static AZ_NOINLINE bool az_res_relay_fit(az_ws_t *w, bool *secant)
             zr += h * cos(lag) / (double)w->nz;
             zi += h * sin(lag) / (double)w->nz;
             w->rs_rf.phase_i_rad[k] += lag;
+            if (w->rs_rf.ku_i[k] > 0.0 && h > 0.2) w->rs_rf.ku_i[k] /= h; /* the zone's own gain, read low by its own boxcar */
         }
         const double hc = sqrt(zr * zr + zi * zi);
         if (!(hc > 0.2)) return false; /* the boxcars have all but removed the fundamental: no fit */
@@ -1036,6 +1050,7 @@ static AZ_NOINLINE void az_res_simc(az_ws_t *w, uint8_t k, uint32_t kind_flags)
      * trusts a short L over-fires (tc = L gave 2.2-3.8x the oracle Kp at the true L). So tc is the larger of L and a fraction of tau: at a long L the rule
      * is the classic tc = L (unchanged), at a short L it stays safe. Ti = 13 L; L is floored at 90 s (a shorter L over-fires). */
     if (l < AZ_RES_SIMC_L_FLOOR_S) l = AZ_RES_SIMC_L_FLOOR_S;
+    r->l_use_s = (float)l;
     const double tau = (double)r->tau_s * AZ_RES_TAU_SCALE(w, k);
     const double tc = l > AZ_RES_SIMC_TAU_FRAC * tau ? l : AZ_RES_SIMC_TAU_FRAC * tau;
     r->kp = (float)(tau / (w->dw_k[k] * (tc + l)));
@@ -1142,7 +1157,7 @@ void az_result_build(az_ws_t *w, bool ok_result)
         }
         extra |= AUTOTUNE_AZ_RF_NO_RELAY_FIT;
     }
-    const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin;
+    const bool quick = discard || relay_done || (w->flags & (AUTOTUNE_AZ_FLAG_RELAY_BLOCKED | AUTOTUNE_AZ_FLAG_RELAY_SHORT)) != 0u || w->cap_fin || w->rl_fast;
     for (uint8_t k = 0; k < w->nz; k++) {
         w->rs[k].kind = quick ? AUTOTUNE_AZ_RES_QUICK : AUTOTUNE_AZ_RES_SKIPPED;
         az_res_simc(w, k, extra);
