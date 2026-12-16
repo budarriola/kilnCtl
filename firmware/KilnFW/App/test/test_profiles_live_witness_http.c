@@ -1248,6 +1248,8 @@ static void test_review2_items(void)
     // an unobserved pinned zone is the normal case at the start: not a refusal
     seq = cur_seq();
     TEST_CHECK(ls_post("preview", -1, 0, "", seq, 0) == 200, "N2: a healthy pinned, unobserved zone still previews");
+    TEST_CHECK(ls_post("apply", WITNESS_PLAN_HOLD, 65, "0,0,0", seq, (unsigned long)live_profile_generation()) == 200 && body_has("\"applied\":true"),
+               "N2: and the confirmed apply goes through (an unobserved pin is not a refusal at the start)");
 
     // N3: a resume whose working hold carries the previous run's added minutes
     reset_world(0);
