@@ -10477,63 +10477,68 @@ static void test_e3o_relay_guards_case6(void)
         TEST_CHECK(fabsf(rw->rl_g3_used - fmaxf(base > 0.0f ? base : 20.0f, band + 2.0f * rw->rl_h)) < 0.01f, "E3r: with a relay band, guard 3's margin is exactly max(configured, band + 2 h)");
         TEST_CHECK(s_at.zr[rw->zi[1]].guard_cfg.runaway_margin_c == stored, "E3r: the stored guard configuration is never written (a per-tick copy carries the margin)");
     }
-    {   /* E3r: a zone past the relay band whose guard-3 off window has run past the settle: a latched RUNAWAY, the zone named, never the cold zone and never a Quick result */
-        az_ws_t *rw = s_at.az_ws;
-        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f; /* band 120 C */
-        s_at.zr[rw->zi[1]].guard_state.off_window_active = true;
-        s_at.zr[rw->zi[1]].guard_state.off_window_elapsed_s = 130.0f;
-        s_o_t[0] = rw->t_test_c - 300.0f;
-        s_o_t[1] = rw->t_test_c + 200.0f;
-        o_stub_temps();
-        o_tick();
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0u &&
-                       s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_relay_state == 0,
-                   "E3r: a zone 200 C over T_test with its heat commanded off past the settle: ABORTED naming it, THERMAL_SANITY latched, no RELAY_LIMIT, not the cold zone");
-        o_cleanup();
-        TEST_CHECK(o_to_relay(u3), "to the relay");
-        for (int i = 0; i < 300 && k_running(); i++) o_tick();
-        rw = s_at.az_ws;
-        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
-        s_at.zr[rw->zi[1]].guard_state.off_window_active = true;
-        s_at.zr[rw->zi[1]].guard_state.off_window_elapsed_s = 60.0f; /* inside the settle time and not written off for AZ_RL_WELD_OFF_S: a coast, not yet a welded relay */
-        rw->rl_off_s[1] = 0u;
-        rw->rl_hi = true; /* the relay is at its HIGH level: the excursion is its own overdrive */
-        s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
-        s_o_t[1] = rw->t_test_c + 250.0f; /* over the 120 C band, not 180 C above the others */
-        o_stub_temps();
-        o_tick();
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u,
-                   "E3r: the same excursion at the relay's high level inside the settle time stays the RELAY_LIMIT Quick result");
-        o_cleanup();
-        TEST_CHECK(o_to_relay(u3), "to the relay");
-        for (int i = 0; i < 300 && k_running(); i++) o_tick();
-        rw = s_at.az_ws;
-        rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
-        s_at.zr[rw->zi[1]].guard_state.off_window_active = false;
-        rw->rl_off_s[1] = 0u;
-        rw->rl_hi = false; /* the relay wants less heat: the over-band zone waits for its OFF writes before the verdict */
-        for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f; /* only the relay's own verdict is under test */
-        rw->kiln_max_c = 5000.0f;
-        s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
-        s_o_t[1] = rw->t_test_c + 250.0f;
-        o_stub_temps();
-        rw->rl_wtick = 0u;
-        o_tick();
-        TEST_CHECK(k_running() && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "E3r: over the band at the low level with no OFF write yet: the run waits (a coast is not a weld)");
-        rw->rl_off_s[1] = AZ_RL_WELD_OFF_S; /* written OFF long enough but the zone has NOT risen since: a coast that has stopped climbing waits on */
-        rw->rl_off_c[1] = rw->last_good_c[1];
-        rw->rl_hi = false;
-        o_stub_temps();
-        o_tick();
-        TEST_CHECK(k_running(), "E3r: OFF for AZ_RL_WELD_OFF_S but not rising: no latch");
-        rw->rl_off_s[1] = AZ_RL_WELD_OFF_S;
-        rw->rl_off_c[1] = rw->last_good_c[1] - 10.0f; /* it has risen 10 C since the OFF writes began */
-        rw->rl_hi = false;
-        o_stub_temps();
-        o_tick();
-        TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
-                   "E3r: still over the band after the relay wrote it OFF for AZ_RL_WELD_OFF_S: a latched possible welded relay");
-        o_cleanup();
+    {   /* E3r: a zone past its band: every zone is commanded OFF and the zone is watched for AZ_RL_VERIFY_S; its slope (C/min) over the window decides weld or overdrive */
+        const float slope_cs[3] = {0.0f, 0.012f, 0.004f}; /* C per s: flat, 0.72 C/min (weld), 0.24 C/min (under the 0.3 threshold) */
+        for (int sc = 0; sc < 3; sc++) {
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            for (int i = 0; i < 300 && k_running(); i++) o_tick();
+            az_ws_t *rw = s_at.az_ws;
+            rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f; /* band 120 C */
+            for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f; /* only the relay's own verdict is under test */
+            rw->kiln_max_c = 5000.0f;
+            rw->rl_hi = true; /* at the HIGH level: the excursion is an overdrive or a weld, the engine cannot tell while it commands heat */
+            float t1 = rw->t_test_c + 250.0f;
+            s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
+            s_o_t[1] = t1;
+            o_stub_temps();
+            rw->rl_wtick = 0u;
+            o_tick();
+            TEST_CHECK(k_running() && rw->rl_vf && rw->rl_vf_k == 1u && rw->rl_st == AZ_RL_DRIVE, "E3r: a zone past its band opens the verification window, the run goes on");
+            TEST_CHECK(rw->rl_k4 && rw->rl_claimed != 0u, "E3r: K4 and the claims are kept during the window");
+            int n = 0;
+            for (; n < (int)AZ_RL_VERIFY_S + 5 && k_running(); n++) {
+                rw->rl_wtick = 0u;
+                t1 += slope_cs[sc];
+                s_o_t[1] = t1;
+                o_stub_temps();
+                if (n == 10) TEST_CHECK(s_stub_relay_state == 0, "E3r: every relay is OFF inside the window");
+                o_tick();
+            }
+            TEST_CHECK(n == (int)AZ_RL_VERIFY_S, "E3r: the window lasts exactly AZ_RL_VERIFY_S ticks");
+            if (sc == 1) {
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL &&
+                               (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0u && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_relay_state == 0,
+                           "E3r: still rising 0.72 C/min with everything off: ABORTED naming the zone, THERMAL_SANITY latched, no Quick result");
+            } else {
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u && s_stub_relay_state == 0,
+                           sc == 0 ? "E3r: flat after the window: the normal RELAY_LIMIT Quick result, nothing latched"
+                                   : "E3r: 0.24 C/min is under the weld slope: the Quick result, nothing latched");
+            }
+            o_cleanup();
+        }
+        /* the kiln limit never waits on the window */
+        for (int sc = 0; sc < 2; sc++) {
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            for (int i = 0; i < 300 && k_running(); i++) o_tick();
+            az_ws_t *rw = s_at.az_ws;
+            rw->rl_obs[0] = rw->rl_obs[1] = rw->rl_obs[2] = 40.0f;
+            s_o_t[0] = s_o_t[2] = rw->t_test_c + 110.0f;
+            s_o_t[1] = rw->t_test_c + 250.0f;
+            rw->kiln_max_c = s_o_t[1] + 1.0f; /* the hot zone is at the kiln limit */
+            for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
+            rw->rl_off_s[1] = sc == 0 ? (uint16_t)(AZ_RL_SETTLE_S + 10u) : 0u;
+            o_stub_temps();
+            rw->rl_wtick = 0u;
+            o_tick();
+            if (sc == 0) {
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
+                           "E3r: at the kiln limit with the zone commanded off past the settle: latched at once, zone named");
+            } else {
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u && !s_stub_at_board_lock && s_stub_relay_state == 0,
+                           "E3r: at the kiln limit, not off long enough: no wait, K4 and the board released at once, the Quick result");
+            }
+            o_cleanup();
+        }
         TEST_CHECK(o_to_relay(u3), "to the relay");
         for (int i = 0; i < 300 && k_running(); i++) o_tick();
     }

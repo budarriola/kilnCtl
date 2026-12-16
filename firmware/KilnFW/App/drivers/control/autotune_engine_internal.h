@@ -1282,10 +1282,12 @@ typedef struct az_ws {
     char     rl_scratch[8];
     float    rl_raw_c[AAZ_MAX_ZONES];      /* the raw (uncalibrated) combined reading per slot: what the guards see */
     bool     rl_peer_ok[AAZ_MAX_ZONES];
-    float    rl_off_c[AAZ_MAX_ZONES]; /* E3r: the zone's reading when its current run of OFF writes began */
     uint16_t rl_off_s[AAZ_MAX_ZONES]; /* E3r: seconds the zone's relay has been written OFF in a row (the relay's own command) */
-    float    rl_defer_c; /* E3r: the hottest zone's reading when the current over-band excursion began */
-    uint16_t rl_defer_s; /* E3r: seconds an over-band excursion has been held back for a verdict (at most AZ_RL_DEFER_MAX_S) */
+    bool     rl_vf;       /* E3r: the verification window is running: every zone is commanded OFF, K4 and the claims kept, the over-band zone's slope is measured */
+    uint8_t  rl_vf_k;     /* the slot being verified */
+    uint16_t rl_vf_s;     /* seconds into the window (== samples taken) */
+    float    rl_vf_y0;    /* the zone's reading at the window's start (the sums below are of y - y0) */
+    double   rl_vf_sy, rl_vf_sty; /* sum(y - y0), sum(t (y - y0)) with t the second in the window */
     float    rl_g3_used; /* E3r: the guard-3 margin of the last relay judgment */
     float    rl_g3_base[AAZ_MAX_ZONES]; /* E3r: each zone's configured guard 3 margin (the relay raises it to its own band) */
     float    rl_zmin[AAZ_MAX_ZONES], rl_zmax[AAZ_MAX_ZONES], rl_obs[AAZ_MAX_ZONES]; /* the zone's swing over its last full heater window (the allowance when no k' is known) */
