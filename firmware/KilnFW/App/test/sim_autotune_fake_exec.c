@@ -127,7 +127,9 @@ bool profile_executor_at_hold_now(float t_c)
     return true;
 }
 
-uint8_t profile_executor_aux_claim_mask(void) { return 0u; } /* E3l: the engine polls it when the aux option is set (never in E3l's cases) */
+static uint8_t s_fx_aux_mask;
+void fx_set_aux_mask(uint8_t mask) { s_fx_aux_mask = mask; } /* E3q: the aux claim mask the engine polls when the aux option is set */
+uint8_t profile_executor_aux_claim_mask(void) { return s_fx_aux_mask; } /* E3l: the engine polls it when the aux option is set (0 unless E3q sets it) */
 
 bool profile_executor_at_end_hold(void)
 {

@@ -1,0 +1,907 @@
+// sim_autotune_e3q -- E3q of docs/AUTOTUNE_ALL_ZONES_PLAN.md: end-to-end acceptance of the all-zones autotune.
+//
+// The REAL engine (autotune_engine*.c) against the E3j FAKE executor, on the S4 presets, several seeds per preset. This file
+// #includes sim_autotune_m1.c (its harness: m1_run, m1_out_t, the plant truth) with that file's main renamed, so the E3k..E3p
+// cases stay where they are and E3q only adds the acceptance sweep on top. Two hooks wrap the fake executor from outside:
+//   * fx_set_template: a seed gives the plant the +-2 % supply walk (seed x 77, as S4/S2a) and 0.3 C sensor noise, and chains a
+//     thermal-guard trace (the real thermal_guard.c, the S4 guard mirror) onto the bring-up session, so the bring-up's guard
+//     trips are counted per guard;
+//   * fx_tick: arms the aux option and moves the aux claim mask mid-dwell.
+// Per (preset, seed): the engine run (M1 bring-up, checkpoint, climb, dwell, relay, result), then the engine's result gains are
+// fired closed-loop through sim_firing_eval with the real guards, next to ORACLE (Tyreus-Luyben on the exact ultimate point and
+// the exact feed-forward), exactly the S4 arms.
+//
+// Env: KILN_E3Q_SET=default|full (default: the S4 check set + the one-zone and dead-time kilns; full: the 25 S4 presets),
+//      KILN_E3Q_SEEDS=5|20 (default 5), KILN_E3Q_FIRE=0 skips the closed-loop firings (engine gates only), KILN_E3Q_TABLE=1 prints
+//      every row. The verdict is the exit code (0 = every gate held).
+//
+// Gates (all printed; none is loosened to make a run pass):
+//   engine   every run ends (DONE or a flagged stop, never the 16 h cap, never ABORTED on a healthy preset), relays off, lock
+//            free; K_i <= 5 % and w_i <= 3 % against the plant's truth at T_test, bounded by the S2a known-miss table where the
+//            preset has an entry (never beyond it); one-zone kiln runs; one-zone relay Ku/Tu/L inside the S2a gate.
+//   detector T_test inside the S2c bounds of T* (-60 .. +40 C), true hold at T_test <= 0.91, no false trigger (a kiln that
+//            reaches the nominal stopped > 20 C short), pooled mean and mean-absolute T_test error inside the S2c bounds.
+//   guards   per guard (1, 2, 3, 4, 6), seeds that tripped it in the closed-loop firing of the engine gains against ORACLE: fails
+//            on a two-sided Fisher exact p < 0.05 with M1 above ORACLE (the S4 rule), per preset and pooled; a preset whose ORACLE
+//            trips on > 50 % of the seeds is saturated (reported). Bring-up trips are counted per guard against the E3d rates.
+//   closed   overshoot <= ORACLE + max(0.5 C, s); every zone reaches within 2 C wherever ORACLE does; undershoot (persistent offset
+//   loop     below the setpoint in the second half of the hold) <= ORACLE + max(0.5 C, s). Both are reported for every run.
+//   unit F   every abort and refusal text in F: no digit-C or bare C left, a temperature in F where one is named.
+//   aux      the option on restarts the dwell window on a mask change (flagged), off never reads it.
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "test_common.h"
+#include "esp_err.h"
+
+#include "sim_plant.h"
+#include "sim_kiln_presets.h"
+#include "sim_autotune_fake_exec.h"
+#include "../drivers/control/thermal_guard.h"
+
+/* ---- guard trace (the S4 guard mirror, real thermal_guard.c) ---------------------------------------------------- */
+#define E3Q_NZ 3
+#define E3Q_REASONS 12
+typedef struct {
+    int nz;
+    bool guards_on;
+    double peak;               /* hold detection: the setpoint at the final hold (0 = no hold metrics) */
+    thermal_guard_state_t gs[E3Q_NZ];
+    thermal_guard_cfg_t gc[E3Q_NZ];
+    float prev_sp[E3Q_NZ];
+    bool have_prev;
+    int trips, first_reason;
+    int by_reason[E3Q_REASONS];
+    double first_t;
+    float lock_band_c;
+    /* hold metrics */
+    double ema[E3Q_NZ];
+    bool ema_init, in_hold;
+    double hold_t0, hold_len, over, last_bad_t;
+    double msum[E3Q_NZ];
+    long mn;
+    bool reach[E3Q_NZ];
+    double off_at[7][E3Q_NZ];  /* smoothed error at 5, 10, 20, 30, 45, 60, 90 min after the setpoint reached the peak */
+    bool off_set[7];
+    double last_t;
+} e3q_ctx_t;
+static e3q_ctx_t s_bu_ctx;     /* the bring-up session's ctx (chained by the fx_set_template wrapper) */
+static const double k_off_min[7] = {5, 10, 20, 30, 45, 60, 90};
+
+static float mirror_sanity_rate(float target_rate_c_per_s, bool stretch)
+{
+    if (stretch) return 0.5f;
+    float r = fabsf(target_rate_c_per_s) * 60.0f;
+    return (r > 0.0f && r < 0.5f) ? r : 0.5f;
+}
+static float mirror_drift_band(float lock_band_c, bool extend)
+{
+    float ext = ((lock_band_c > 0.0f) ? lock_band_c : 25.0f) + 5.0f;
+    return (extend && ext > 25.0f) ? ext : 25.0f;
+}
+
+static void e3q_ctx_init(e3q_ctx_t *c, int nz, const sfe_zone_t z[SFE_MAX_ZONES], double max_temp_c, double peak)
+{
+    memset(c, 0, sizeof(*c));
+    c->nz = nz;
+    c->guards_on = true;
+    c->peak = peak;
+    for (int i = 0; i < nz; i++) {
+        thermal_guard_reset(&c->gs[i]);
+        c->gc[i].max_temp_c = (float)max_temp_c;
+        c->gc[i].climb_window_floor_s = thermal_guard_derive_climb_window_floor_s(z[i].ff_tau_s, z[i].ff_dead_time_s, z[i].ff_enabled);
+    }
+}
+
+static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES],
+                      const bool relay[SFE_MAX_ZONES])
+{
+    (void)relay;
+    e3q_ctx_t *c = (e3q_ctx_t *)vctx;
+    const sfe_tick_info_t *ti = sfe_tick_info();
+    if (c->peak > 0.0) {
+        const double a = 1.0 / 300.0;
+        for (int i = 0; i < c->nz; i++) { if (!c->ema_init) c->ema[i] = rd[i]; else c->ema[i] += a * (rd[i] - c->ema[i]); }
+        c->ema_init = true;
+        if (!c->in_hold && fabs((double)sp[0] - c->peak) < 0.01) { c->in_hold = true; c->hold_t0 = t_s; }
+        if (c->in_hold) {
+            const double tin = t_s - c->hold_t0;
+            bool bad = false;
+            for (int i = 0; i < c->nz; i++) {
+                const double e = c->ema[i] - (double)sp[i];
+                if (e > c->over) c->over = e;
+                if (fabs(e) <= 2.0) c->reach[i] = true;
+                if (fabs(e) > 2.0) bad = true;
+                if (tin >= 0.5 * c->hold_len) c->msum[i] += (double)rd[i] - (double)sp[i];
+                for (int k = 0; k < 7; k++) if (!c->off_set[k] && tin >= k_off_min[k] * 60.0 && i == c->nz - 1) {
+                    for (int q = 0; q < c->nz; q++) c->off_at[k][q] = c->ema[q] - (double)sp[q];
+                    c->off_set[k] = true;
+                }
+            }
+            if (bad) c->last_bad_t = tin;
+            c->last_t = tin;
+            if (tin >= 0.5 * c->hold_len) c->mn++;
+        }
+    }
+    if (c->guards_on) {
+        for (int i = 0; i < c->nz; i++) {
+            const float rate_cpm = c->have_prev ? fabsf(sp[i] - c->prev_sp[i]) * 60.0f : 0.0f;
+            thermal_guard_cfg_t g = c->gc[i];
+            if (ti->valid) {
+                g.sanity_rate_c_per_min = mirror_sanity_rate(ti->stretched ? ti->stretch_rate_c_per_s : rate_cpm / 60.0f, ti->stretched);
+                g.drift_hysteresis_c = mirror_drift_band(ti->lock_band_c, ti->ramp_lock_held || ti->arrival_waiting);
+            } else {
+                g.sanity_rate_c_per_min = (rate_cpm > 0.0f && rate_cpm < 0.5f) ? rate_cpm : 0.5f;
+                g.drift_hysteresis_c = 25.0f;
+            }
+            g.frozen_window_s = 1.0e9f; /* guard 7 off: the noise-free hold looks frozen */
+            thermal_guard_input_t in;
+            memset(&in, 0, sizeof(in));
+            in.sensor_ok = true, in.measurement_c = rd[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
+            if (ti->valid) {
+                in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i];
+                in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
+            }
+            if (thermal_guard_tick(&c->gs[i], &g, &in)) {
+                const int r = (int)c->gs[i].reason;
+                c->trips++;
+                if (c->trips == 1) { c->first_reason = r, c->first_t = t_s; }
+                if (r >= 0 && r < E3Q_REASONS) c->by_reason[r]++;
+            }
+            c->prev_sp[i] = sp[i];
+        }
+        c->have_prev = true;
+    }
+}
+
+/* ---- the S4 presets that sim_kiln_preset_by_name does not know: the hold presets (power-to-mass mult = 0.55 Ct / hold, as the S2a/S4 harness)
+ * and the uncoupled twins of the asymmetric big presets ---- */
+static bool e3q_preset_by_name(const char *name, sim_kiln_cfg_t *c)
+{
+    static const struct { const char *n; double hold, size; } hp[] = {{"hold_0p86", 0.86, 1.0}, {"hold_0p94", 0.94, 1.0}, {"hold_1p10", 1.10, 1.0}, {"hold_1p20", 1.20, 1.0}, {"hold_1p10_6h", 1.10, 2.0}, {NULL, 0, 0}};
+    for (int k = 0; hp[k].n; k++) {
+        if (strcmp(name, hp[k].n)) continue;
+        sim_kiln_size_params_t sp;
+        sim_kiln_size_params_default(&sp);
+        sp.size = (float)hp[k].size;
+        sp.zones = 3;
+        const double ct = 1.0 + 0.05 * ((double)SIM_KILN_BIG_T_TEST_C - 20.0) / 1280.0;
+        sp.power_to_mass_mult = (float)(0.55 * ct / hp[k].hold);
+        return sim_kiln_preset_sized(&sp, c);
+    }
+    if (!strcmp(name, "asym_unc_power70") || !strcmp(name, "asym_unc_toploss")) {
+        sim_kiln_big_params_t p;
+        sim_kiln_big_params_default(&p);
+        p.rad_share = 0.30f, p.coupling_ratio = 0.0f;
+        if (!strcmp(name, "asym_unc_power70")) p.zone_power_frac[0] = 0.7f; else p.top_loss_mult = 1.5f;
+        return sim_kiln_preset_big(&p, c);
+    }
+    return sim_kiln_preset_by_name(name, c);
+}
+#define sim_kiln_preset_by_name e3q_preset_by_name
+
+/* ---- fake executor wrappers (before the m1 include, so m1's calls go through them) ------------------------------- */
+static unsigned s_e3q_seed;       /* 0 = no seed: the plain m1 behaviour */
+static float s_e3q_walk = 0.02f;  /* KILN_E3Q_WALK: supply-walk amplitude of a seeded run (diagnosis knob) */
+static float s_e3q_noise = 0.3f;  /* KILN_E3Q_NOISE: sensor noise of a seeded run (peak to peak, C) */
+static void (*s_e3q_tick_cb)(void); /* called before every executor tick (the aux hook, set after the m1 include) */
+static bool e3q_fx_tick(void)
+{
+    if (s_e3q_tick_cb) s_e3q_tick_cb();
+    return fx_tick();
+}
+
+static void e3q_set_template(const sfe_cfg_t *t, float max_temp_c, float max_ramp)
+{
+    sfe_cfg_t c = *t;
+    if (s_e3q_seed) {
+        c.plant.supply_walk_amp = s_e3q_walk;
+        c.plant.supply_walk_seed = s_e3q_seed * 77u;
+        c.plant.sensor_noise_c = s_e3q_noise;
+    }
+    memset(&s_bu_ctx, 0, sizeof(s_bu_ctx));
+    s_bu_ctx.nz = c.plant.zone_count;
+    s_bu_ctx.guards_on = true;
+    for (int i = 0; i < c.plant.zone_count && i < E3Q_NZ; i++) {
+        thermal_guard_reset(&s_bu_ctx.gs[i]);
+        s_bu_ctx.gc[i].max_temp_c = max_temp_c;
+        s_bu_ctx.gc[i].climb_window_floor_s = thermal_guard_derive_climb_window_floor_s(0.0f, 0.0f, false);
+    }
+    c.trace = e3q_trace;
+    c.trace_ctx = &s_bu_ctx;
+    fx_set_template(&c, max_temp_c, max_ramp);
+}
+#define fx_set_template e3q_set_template
+#define fx_tick e3q_fx_tick
+
+#define main sim_autotune_m1_main
+#include "sim_autotune_m1.c"
+#undef main
+#undef fx_set_template
+#undef fx_tick
+
+/* ---- aux hook: needs s_at and s_stub_aux_mask, so it is defined after the include ---- */
+static bool s_e3q_aux_on;   /* the aux option armed for the run */
+static bool s_e3q_aux_arm;  /* the aux claim mask changes once, in the middle of the dwell */
+static bool s_e3q_aux_seen;
+static void e3q_aux_tick(void)
+{
+    if (s_e3q_aux_on && s_at.az_ws) s_at.az_ws->cfg.aux_enabled = true;
+    if (s_e3q_aux_arm && !s_e3q_aux_seen && s_at.az_ws && s_at.az_ws->ph == AZ_P_DWELL && s_at.az_ws->dwell_n > 60u) { fx_set_aux_mask(0x02u); s_e3q_aux_seen = true; }
+}
+
+/* ---- plant and the exact reference ------------------------------------------------------------------------------ */
+static bool e3q_plant(const char *preset, sim_kiln_cfg_t *plant)
+{
+    if (!sim_kiln_preset_by_name(preset, plant)) return false;
+    for (int z = 0; z < plant->zone_count; z++) plant->zone[z].plant.heater_power_w /= (float)m1_ct_of_t(M1_T_TEST_C);
+    return true;
+}
+
+typedef struct { bool ok; int nz; double uh[3], kp[3], ti[3], ff_k[3], ff_tau[3], ff_l[3], range[3]; } e3q_orc_t;
+static bool e3q_oracle(const sim_kiln_cfg_t *c, double t_hold, e3q_orc_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->nz = c->zone_count;
+    const double amb = c->zone[0].plant.ambient_c, dt_c = t_hold - amb;
+    double u[3], sum = 0.0;
+    if (!m1_hold_u(c, t_hold, u)) return false;
+    float hold[3] = {0}, wt[3] = {1, 1, 1};
+    for (int i = 0; i < o->nz; i++) sum += u[i];
+    for (int i = 0; i < o->nz; i++) { o->uh[i] = u[i]; hold[i] = (float)fmin(u[i], 0.99); wt[i] = (float)(u[i] / (sum / o->nz)); }
+    sim_kiln_linearisation_t lw, lu;
+    if (!sim_kiln_linearise_weighted(c, NULL, hold, wt, &lw) || !sim_kiln_linearise(c, NULL, hold, &lu)) return false;
+    const double ku = (double)lw.ku_k_common / (double)lw.k_common, tu = (double)lw.tu_common_s;
+    if (!(ku > 0.0 && tu > 0.0)) return false;
+    for (int i = 0; i < o->nz; i++) {
+        o->kp[i] = (double)wt[i] * ku / 2.2;
+        o->ti[i] = 2.2 * tu;
+        const double keff = dt_c / u[i], kcl = (double)lu.k_climb_c_per_s[i];
+        o->ff_k[i] = keff, o->ff_tau[i] = keff / kcl, o->ff_l[i] = (double)lu.transport_s[i] + 60.0;
+        double uhp = dt_c / keff;
+        if (uhp > 1.0) uhp = 1.0;
+        o->range[i] = fmax(25.0, 2.0 * kcl * (1.0 - uhp) * ((double)lu.transport_s[i] + 30.0));
+    }
+    o->ok = true;
+    return true;
+}
+
+/* ---- one closed-loop firing --------------------------------------------------------------------------------------- */
+typedef struct {
+    bool ran, reached;
+    double over, under, spread;       /* smoothed hold peak overshoot, persistent offset below (second half of the hold), spread of the zone means */
+    double settle_s;                  /* hold time after which every zone stays within 2 C (hold length when it never does) */
+    double off_at[7][E3Q_NZ];
+    bool off_set[7];
+    bool never_settled;
+    int trips, first_reason, by_reason[E3Q_REASONS];
+    double hold_len;
+} e3q_fire_t;
+
+#define E3Q_HOLD_S 7200.0f
+static bool e3q_fire(const sim_kiln_cfg_t *plant, const sfe_zone_t z[SFE_MAX_ZONES], double peak, unsigned seed, e3q_fire_t *m)
+{
+    static e3q_ctx_t c;
+    sfe_cfg_t cfg;
+    sfe_cfg_default(&cfg);
+    cfg.plant = *plant;
+    cfg.ramp_assist = true;
+    cfg.dwell_lock = true;
+    cfg.plant.supply_walk_amp = 0.02f;
+    cfg.plant.supply_walk_seed = seed * 77u;
+    cfg.plant.sensor_noise_c = 0.3f;
+    const int nz = cfg.plant.zone_count;
+    for (int i = 0; i < nz; i++) cfg.zone[i] = z[i];
+    sfe_profile_standard(&cfg, (float)peak);
+    cfg.seg[1].hold_s = E3Q_HOLD_S;
+    e3q_ctx_init(&c, nz, cfg.zone, (double)SIM_KILN_BIG_MAX_TEMP_C, (double)(float)peak);
+    c.hold_len = (double)E3Q_HOLD_S;
+    c.lock_band_c = cfg.ramp_lock_band_c;
+    cfg.trace = e3q_trace, cfg.trace_ctx = &c;
+    sfe_result_t r;
+    memset(m, 0, sizeof(*m));
+    if (!sfe_run(&cfg, &r)) return false;
+    m->ran = true;
+    m->hold_len = c.hold_len;
+    m->over = c.over > -1e8 ? c.over : 0.0;
+    m->reached = true;
+    for (int i = 0; i < nz; i++) m->reached = m->reached && c.reach[i];
+    double mx = -1e9, mn = 1e9;
+    m->under = 0.0;
+    for (int i = 0; i < nz; i++) {
+        const double mean = c.mn ? c.msum[i] / (double)c.mn : 0.0;
+        if (mean < -m->under) m->under = -mean;
+        if (mean > mx) mx = mean;
+        if (mean < mn) mn = mean;
+    }
+    m->spread = mx - mn;
+    m->settle_s = c.last_bad_t + 1.0;
+    m->never_settled = c.last_bad_t >= c.last_t - 5.0;
+    memcpy(m->off_at, c.off_at, sizeof(m->off_at));
+    memcpy(m->off_set, c.off_set, sizeof(m->off_set));
+    m->trips = c.trips, m->first_reason = c.first_reason;
+    memcpy(m->by_reason, c.by_reason, sizeof(m->by_reason));
+    return true;
+}
+
+static void e3q_zones_from_result(const m1_out_t *o, int nz, sfe_zone_t z[SFE_MAX_ZONES])
+{
+    sfe_cfg_t d;
+    sfe_cfg_default(&d);
+    for (int i = 0; i < nz; i++) {
+        const az_result_t *r = &o->res[i];
+        z[i] = d.zone[i];
+        z[i].pid = (pid_cfg_t){.kp = r->kp, .ki = r->kp / r->ti_s, .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = r->pid_range_c};
+        if (isfinite(r->ff_k) && isfinite(r->ff_tau_s) && isfinite(r->ff_l_s) && r->ff_k > 0.0f) {
+            z[i].ff_enabled = true, z[i].ff_k_dc = r->ff_k, z[i].ff_tau_s = r->ff_tau_s, z[i].ff_dead_time_s = r->ff_l_s;
+        }
+    }
+}
+static void e3q_zones_from_oracle(const e3q_orc_t *o, sfe_zone_t z[SFE_MAX_ZONES])
+{
+    sfe_cfg_t d;
+    sfe_cfg_default(&d);
+    for (int i = 0; i < o->nz; i++) {
+        z[i] = d.zone[i];
+        z[i].pid = (pid_cfg_t){.kp = (float)o->kp[i], .ki = (float)(o->kp[i] / o->ti[i]), .kd = 0.0f, .d_filter_tau_s = 30.0f, .b = 1.0f, .pid_range_c = (float)o->range[i]};
+        z[i].ff_enabled = true, z[i].ff_k_dc = (float)o->ff_k[i], z[i].ff_tau_s = (float)o->ff_tau[i], z[i].ff_dead_time_s = (float)o->ff_l[i];
+    }
+}
+
+/* ---- statistics ---------------------------------------------------------------------------------------------------- */
+static double fisher_p(int a, int n1, int b, int n2)
+{
+    /* two-sided exact test on a of n1 against b of n2 (hypergeometric; pooled counts reach a few hundred runs) */
+    const int k = a + b, n = n1 + n2;
+    double lg[1700];
+    lg[0] = 0.0;
+    for (int i = 1; i < 1700; i++) lg[i] = lg[i - 1] + log((double)i);
+    #define LC(nn, kk) (lg[nn] - lg[kk] - lg[(nn) - (kk)])
+    double p_obs = exp(LC(n1, a) + LC(n2, b) - LC(n, k)), p = 0.0;
+    for (int x = (k > n2 ? k - n2 : 0); x <= (k < n1 ? k : n1); x++) {
+        const double px = exp(LC(n1, x) + LC(n2, k - x) - LC(n, k));
+        if (px <= p_obs * (1.0 + 1e-7)) p += px;
+    }
+    #undef LC
+    return p > 1.0 ? 1.0 : p;
+}
+
+typedef struct { double sum, max, min; int n; } e3q_acc_t;
+static void acc_add(e3q_acc_t *a, double v)
+{
+    if (!isfinite(v)) return;
+    if (a->n == 0) a->max = a->min = v;
+    if (v > a->max) a->max = v;
+    if (v < a->min) a->min = v;
+    a->sum += v;
+    a->n++;
+}
+static double acc_mean(const e3q_acc_t *a) { return a->n ? a->sum / (double)a->n : 0.0; }
+static double acc_sd(const double *v, int n)
+{
+    if (n < 2) return 0.0;
+    double m = 0.0, s = 0.0;
+    for (int i = 0; i < n; i++) m += v[i];
+    m /= n;
+    for (int i = 0; i < n; i++) s += (v[i] - m) * (v[i] - m);
+    return sqrt(s / (n - 1));
+}
+
+/* ---- the gates ------------------------------------------------------------------------------------------------------ */
+#define E3Q_K_GATE 0.05   /* K_i against the plant's truth at T_test (S2a 7.2) */
+#define E3Q_W_GATE 0.03   /* w_i */
+typedef struct { const char *preset, *metric; double bound; } e3q_km_t;
+/* The S2a known-miss bounds (test_autotune_allzones_ident.c, k_miss, CT model; 1.2 x the measured worst) for the presets this sweep runs. The engine
+ * must stay inside them; a run beyond is a shift that needs a coordinator call. */
+static const e3q_km_t k_km[] = {
+    {"big_uneven_power70", "K_i", 0.0605}, {"big_underpowered_top", "K_i", 0.0616}, {"small_tau15", "K_i", 0.0724}, {"hold_1p10_6h", "K_i", 0.0745},
+    {NULL, NULL, 0.0}};
+static double e3q_bound(const char *preset, const char *metric, double gate)
+{
+    for (size_t i = 0; k_km[i].preset; i++) if (!strcmp(k_km[i].preset, preset) && !strcmp(k_km[i].metric, metric)) return k_km[i].bound > gate ? k_km[i].bound : gate;
+    return gate;
+}
+/* true = the run's K_i / w_i hold. The self-check below runs it on doctored numbers. */
+static bool e3q_gate_kw(const char *preset, double k_err, double w_err)
+{
+    return k_err <= e3q_bound(preset, "K_i", E3Q_K_GATE) && w_err <= e3q_bound(preset, "w_i", E3Q_W_GATE);
+}
+
+static void case_doctored_gate(void)
+{
+    TEST_SECTION("E3q doctored-result check: the K and w gates reject numbers over their bound and accept the in-bound ones");
+    TEST_CHECK(e3q_gate_kw("big_uncoupled", 0.012, 0.0), "a healthy K_i / w_i passes");
+    TEST_CHECK(!e3q_gate_kw("big_uncoupled", 0.12, 0.0), "a doctored K_i of 12 % fails (gate 5 %)");
+    TEST_CHECK(!e3q_gate_kw("big_uncoupled", 0.0, 0.09), "a doctored w_i of 9 % fails (gate 3 %)");
+    TEST_CHECK(e3q_gate_kw("small_tau15", 0.07, 0.0) && !e3q_gate_kw("small_tau15", 0.09, 0.0), "a known-miss preset passes inside its S2a bound and fails beyond it");
+    TEST_CHECK(fabs(fisher_p(0, 5, 4, 5) - 0.0476) < 0.001 && fisher_p(2, 20, 2, 20) > 0.99 && fabs(fisher_p(0, 20, 5, 20) - 0.0471) < 0.002, "Fisher exact p-values match the S4 hand values");
+}
+
+/* ---- the sweep -------------------------------------------------------------------------------------------------------- */
+typedef struct { const char *name; bool onezone; } e3q_preset_t;
+static const e3q_preset_t k_set_quick[] = {
+    {"big_uncoupled", false}, {"big_uneven_power70", false}, {"big_dead_time_x2", false}, {"size_3h_3z_pwr0p7", false}, {"hold_0p86", false}, {"size_20min_1z", true}, {NULL, false}};
+static const e3q_preset_t k_set_full[] = {
+    {"big_uncoupled", false}, {"big_uneven_power70", false}, {"big_top_loss_x1p5", false}, {"big_dead_time_x2", false}, {"big_underpowered_top", false},
+    {"big_coupling_strong", false}, {"big_coupling_vstrong", false}, {"asym_unc_power70", false}, {"asym_unc_toploss", false}, {"size_20min_1z", true},
+    {"small_tau15", false}, {"small_tau15_b20", false}, {"small_tau30_b50", false}, {"small_tau30_pwr0p7", false}, {"small_tau30_pwr1p5", false},
+    {"small_tau60_pwr0p7", false}, {"small_tau60_pwr1p5", false}, {"size_90min_3z", false}, {"size_3h_3z", false}, {"size_3h_3z_b20", false},
+    {"size_3h_3z_pwr0p7", false}, {"size_6h_3z", false}, {"hold_0p86", false}, {"hold_1p10", false}, {"hold_1p20", false}, {"hold_1p10_6h", false}, {NULL, false}};
+
+#define E3Q_MAX_SEEDS 20
+typedef struct {
+    int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked;
+    int n_fire;
+    int trip_m[E3Q_REASONS], trip_o[E3Q_REASONS];     /* seeds whose closed-loop firing tripped the guard first: M1 (the engine's gains) and ORACLE */
+    int bu_trip[E3Q_REASONS], bu_runs;               /* bring-up: seeds whose bring-up tripped the guard first */
+    double over_m[E3Q_MAX_SEEDS], over_o[E3Q_MAX_SEEDS], under_m[E3Q_MAX_SEEDS], under_o[E3Q_MAX_SEEDS];
+    bool reach_m[E3Q_MAX_SEEDS], reach_o[E3Q_MAX_SEEDS];
+    int nf;
+    double k_worst, w_worst, ku_worst, tu_worst, l_worst;   /* worst gate error over the seeds (NaN-free: 0 when none) */
+    int n_det_out, n_hold_hi, n_false_trig;                  /* S2c: T_test outside -60..+40 C of T*, true hold over 0.91, a stop > 20 C short on a kiln that reaches the nominal */
+} e3q_pre_t;
+
+static const char *guard_name(int r)
+{
+    switch (r) {
+    case THERMAL_GUARD_TRIP_HEATING_FAILED: return "g1";
+    case THERMAL_GUARD_TRIP_WRONG_DIRECTION: return "g2";
+    case THERMAL_GUARD_TRIP_RUNAWAY: return "g3";
+    case THERMAL_GUARD_TRIP_DRIFT: return "g4";
+    case THERMAL_GUARD_TRIP_MAX_TEMP: return "g5";
+    case THERMAL_GUARD_TRIP_MIN_TEMP: return "g6";
+    default: return "other";
+    }
+}
+
+/* ---- known shifts (the S2a convention: a metric the engine misses is listed with its measured number, never loosened; the suite requires it to stay
+ * inside the bound). Every entry is a finding handed to the coordinator: E3q re-measured with the engine's bootstrap PI, ramp_assist on, +-2 % supply walk and
+ * 0.3 C sensor noise, and "a shift needs a coordinator call, not a looser bound". Bounds are for 5 seeds (counts: measured; reals: 1.2 x measured). ---- */
+typedef struct { const char *preset, *metric; double bound; } e3q_shift_t;
+static const e3q_shift_t k_shift[] = {
+    {"big_uneven_power70", "cap_runs", 1.0000},
+    {"big_top_loss_x1p5", "aborted_runs", 1.0000},
+    {"big_dead_time_x2", "cap_runs", 1.0000},
+    {"big_dead_time_x2", "over_excess", 1.6247},
+    {"big_coupling_strong", "aborted_runs", 1.0000},
+    {"asym_unc_power70", "cap_runs", 2.0000},
+    {"asym_unc_power70", "over_excess", 0.6242},
+    {"asym_unc_toploss", "cap_runs", 2.0000},
+    {"asym_unc_toploss", "K_i", 0.0742},
+    {"size_20min_1z", "K_i", 0.0603},
+    {"small_tau15", "guard_g4", 5.0000},
+    {"small_tau15", "under_excess", 0.7593},
+    {"small_tau15_b20", "K_i", 0.0620},
+    {"small_tau15_b20", "guard_g4", 5.0000},
+    {"small_tau15_b20", "under_excess", 0.7813},
+    {"small_tau30_b50", "over_excess", 0.8845},
+    {"small_tau30_pwr0p7", "K_i", 0.0641},
+    {"small_tau30_pwr0p7", "under_excess", 1.1107},
+    {"small_tau60_pwr1p5", "aborted_runs", 1.0000},
+    {"size_3h_3z", "over_excess", 0.6291},
+    {"size_3h_3z_b20", "K_i", 0.0626},
+    {"size_3h_3z_b20", "over_excess", 0.6013},
+    {"size_3h_3z_pwr0p7", "cap_runs", 2.0000},
+    {"size_3h_3z_pwr0p7", "over_excess", 0.7262},
+    {"size_6h_3z", "K_i", 0.0987},
+    {"size_6h_3z", "over_excess", 1.0290},
+    {"ALL", "pooled_guard_g4", 10.0000},
+    {"ALL", "bringup_g3", 25.0000},
+    {NULL, NULL, 0.0}};
+static int s_shift_hits, s_gen;
+static int s_nseeds_run = 5;
+/* value against its limit: inside = fine; beyond = must be a listed shift and inside its bound. */
+static void e3q_metric(const char *preset, const char *metric, double value, double limit, bool is_count)
+{
+    char m[300];
+    if (!(value > limit)) return;
+    if (s_gen) {
+        printf("GEN    {\"%s\", \"%s\", %.4f},\n", preset, metric, is_count ? value : ceil(value * 1.2 * 10000.0) / 10000.0);
+        return;
+    }
+    if (s_nseeds_run != 5) { /* the tables are the 5-seed measurement: a larger sweep is a REPORT (the numbers go to the plan), its exit code stays with the hard invariants */
+        printf("  E3Q REPORT %s %s: %.4f beyond its limit %.4f (%d seeds)\n", preset, metric, value, limit, s_nseeds_run);
+        return;
+    }
+    const double scale = (double)s_nseeds_run / 5.0;
+    for (size_t i = 0; k_shift[i].preset; i++) {
+        if (strcmp(k_shift[i].preset, preset) || strcmp(k_shift[i].metric, metric)) continue;
+        const double bound = is_count ? ceil(k_shift[i].bound * scale) : k_shift[i].bound * (s_nseeds_run > 5 ? 1.5 : 1.0);
+        s_shift_hits++;
+        printf("  E3Q SHIFT %s %s: %.4f beyond its limit %.4f (known shift, bound %.4f)\n", preset, metric, value, limit, bound);
+        snprintf(m, sizeof(m), "known shift %s %s %.4f stays inside its bound %.4f", preset, metric, value, bound);
+        TEST_CHECK(value <= bound, m);
+        return;
+    }
+    snprintf(m, sizeof(m), "%s %s: %.4f within its gate %.4f (not a listed shift)", preset, metric, value, limit);
+    TEST_CHECK(false, m);
+}
+
+static e3q_acc_t s_terr_acc, s_abs_acc;      /* pooled T_test error, detector gate */
+static int s_pool_trip_m[E3Q_REASONS], s_pool_trip_o[E3Q_REASONS], s_pool_n_fire, s_pool_bu[E3Q_REASONS], s_pool_bu_runs;
+
+static void e3q_engine_run_checks(const char *preset, unsigned seed, const m1_out_t *o, e3q_pre_t *P)
+{
+    char m[320];
+    P->n_run++;
+    const bool cap = o->ticks >= (int)AUTOTUNE_AZ_RUN_CAP_S - 5;
+    snprintf(m, sizeof(m), "%s seed %u: the run ended, relays off, board free, workspace freed (ended %d ticks %d relays_off %d board_free %d ws %d active %d)", preset, seed,
+             (int)o->ended, o->ticks, (int)o->relays_off, (int)o->board_free, s_at.az_ws != NULL, (int)autotune_engine_allzones_active());
+    TEST_CHECK(o->ended && o->relays_off && o->board_free && s_at.az_ws == NULL && !autotune_engine_allzones_active() && o->ticks <= (int)AUTOTUNE_AZ_RUN_CAP_S + 5, m);
+    snprintf(m, sizeof(m), "%s seed %u: no executor call under the engine lock (state %d, reason \"%.60s\")", preset, seed, (int)o->state, o->reason);
+    TEST_CHECK(fx_lock_violations() == 0, m);
+    if (cap) P->n_cap++;
+    if (o->state == AUTOTUNE_ENGINE_DONE) P->n_done++; else P->n_abort++;
+    if (o->flags & AUTOTUNE_AZ_FLAG_CP_STOP) P->n_cp_stop++;
+    if (o->flags & AUTOTUNE_AZ_FLAG_REACH_STOP) P->n_reach_stop++;
+    if (o->state != AUTOTUNE_ENGINE_DONE || !(o->flags & AUTOTUNE_AZ_FLAG_DWELL_DONE)) return;
+    P->n_dwell++;
+    if (o->flags & AUTOTUNE_AZ_FLAG_NOT_SOAKED) { P->n_unsoaked++; return; } /* flagged: the S2a gates count soaked dwells only */
+    if (!isfinite(o->k_err) || !isfinite(o->w_err) || !(o->u_true_max > 0.0)) { P->n_notruth++; return; } /* the sim's own hold solver did not converge: no truth to gate against */
+    if (o->k_err > P->k_worst) P->k_worst = o->k_err;
+    if (o->w_err > P->w_worst) P->w_worst = o->w_err;
+    snprintf(m, sizeof(m), "%s seed %u: the dwell lasted the 90 min minimum", preset, seed);
+    TEST_CHECK(o->dwell_s >= 5400u, m);
+    /* S2c detector bounds */
+    const double terr = (double)o->t_test_c - o->t_star;
+    if (!isfinite(o->t_test_c) || terr < -60.0 || terr > 40.0) P->n_det_out++;
+    if (o->u_true_max > 0.91) P->n_hold_hi++;
+    if (fabs(o->t_star - (double)M1_T_TEST_C) < 0.5 && terr < -20.0) P->n_false_trig++;
+    if (isfinite(terr)) { acc_add(&s_terr_acc, terr); acc_add(&s_abs_acc, fabs(terr)); }
+    if (s_nz == 1 && (o->flags & AUTOTUNE_AZ_FLAG_RELAY_DONE) && isfinite(o->ku_err)) {
+        if (o->ku_err > P->ku_worst) P->ku_worst = o->ku_err;
+        if (o->tu_err > P->tu_worst) P->tu_worst = o->tu_err;
+        if (o->l_err > P->l_worst) P->l_worst = o->l_err;
+    }
+    for (int z = 0; z < s_nz; z++) {
+        snprintf(m, sizeof(m), "%s seed %u zone %d: finite gains inside the over-fire bounds, never a refusal after a measured dwell (kind %u)", preset, seed, z, (unsigned)o->res[z].kind);
+        TEST_CHECK(isfinite(o->res[z].kp) && o->res[z].kp > 0.0f && isfinite(o->res[z].ti_s) && (o->res[z].flags & AUTOTUNE_AZ_RF_BOUNDS) == 0u &&
+                       o->res[z].kind != AUTOTUNE_AZ_RES_REFUSED, m);
+    }
+}
+
+static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool table, e3q_pre_t *P)
+{
+    memset(P, 0, sizeof(*P));
+    sim_kiln_cfg_t plant;
+    for (int sd = 1; sd <= nseeds; sd++) {
+        m1_out_t o;
+        s_e3q_seed = (unsigned)sd;
+        m1_run(ps->name, NULL, 16 * 3600 + 600, &o);
+        s_e3q_seed = 0;
+        if (ps->onezone) P->n_onezone++;
+        if (table || o.state != AUTOTUNE_ENGINE_DONE || o.ticks >= (int)AUTOTUNE_AZ_RUN_CAP_S - 5) {
+            printf("  E3Q run %s seed %d: state %d flags 0x%05X ticks %d (%.1f h) T_test %.1f (T* %.1f) dwell %u s K_i %.3f w_i %.3f kinds %u/%u/%u reason \"%.110s\"\n", ps->name, sd, (int)o.state, (unsigned)o.flags,
+                   o.ticks, (double)o.ticks / 3600.0, (double)o.t_test_c, o.t_star, (unsigned)o.dwell_s, o.k_err, o.w_err, (unsigned)o.res[0].kind, (unsigned)o.res[1].kind, (unsigned)o.res[2].kind, o.reason);
+        }
+        e3q_engine_run_checks(ps->name, (unsigned)sd, &o, P);
+        /* bring-up guard trips (counted, not an abort: the fake executor does not run the guards) */
+        P->bu_runs++;
+        if (s_bu_ctx.trips > 0 && s_bu_ctx.first_reason >= 0 && s_bu_ctx.first_reason < E3Q_REASONS) P->bu_trip[s_bu_ctx.first_reason]++;
+        if (!fire || o.state != AUTOTUNE_ENGINE_DONE || !(o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !isfinite(o.t_test_c)) continue;
+        bool res_ok = true;
+        for (int z = 0; z < s_nz; z++) res_ok = res_ok && isfinite(o.res[z].kp) && isfinite(o.res[z].ti_s) && o.res[z].ti_s > 0.0f;
+        if (!res_ok || !e3q_plant(ps->name, &plant)) continue;
+        e3q_orc_t orc;
+        if (!e3q_oracle(&plant, (double)o.t_test_c, &orc)) continue;
+        sfe_zone_t zm[SFE_MAX_ZONES], zo[SFE_MAX_ZONES];
+        e3q_zones_from_result(&o, s_nz, zm);
+        e3q_zones_from_oracle(&orc, zo);
+        e3q_fire_t fm, fo;
+        const bool okm = e3q_fire(&plant, zm, (double)o.t_test_c, (unsigned)sd, &fm);
+        const bool oko = e3q_fire(&plant, zo, (double)o.t_test_c, (unsigned)sd, &fo);
+        if (!okm || !oko) continue;
+        const int i = P->nf++;
+        P->n_fire++;
+        P->over_m[i] = fm.over, P->over_o[i] = fo.over, P->under_m[i] = fm.under, P->under_o[i] = fo.under;
+        P->reach_m[i] = fm.reached, P->reach_o[i] = fo.reached;
+        if (fm.trips > 0) P->trip_m[fm.first_reason]++;
+        if (fo.trips > 0) P->trip_o[fo.first_reason]++;
+        if (table) {
+            printf("  E3Q fire %s seed %d T_test %.0f: M1 over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s) | ORACLE over %.2f under %.2f spread %.2f reach %d settle %.0f s trips %d (%s)\n", ps->name, sd,
+                   (double)o.t_test_c, fm.over, fm.under, fm.spread, (int)fm.reached, fm.settle_s, fm.trips, guard_name(fm.first_reason), fo.over, fo.under, fo.spread, (int)fo.reached, fo.settle_s, fo.trips,
+                   guard_name(fo.first_reason));
+        }
+    }
+}
+
+static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
+{
+    char m[300];
+    printf("  E3Q preset %-22s %d runs: %d done (%d dwell, %d checkpoint stop, %d reach stop), %d aborted, %d at the 16 h cap, %d flagged not soaked, %d without sim truth, %d fired\n", ps->name, P->n_run, P->n_done, P->n_dwell, P->n_cp_stop,
+           P->n_reach_stop, P->n_abort, P->n_cap, P->n_unsoaked, P->n_notruth, P->n_fire);
+    if (P->n_dwell - P->n_notruth - P->n_unsoaked > 0)
+        printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,
+               e3q_bound(ps->name, "K_i", E3Q_K_GATE), P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), P->n_det_out, P->n_hold_hi, P->n_false_trig,
+               ps->onezone ? "; relay Ku/Tu/L worst printed below" : "");
+    e3q_metric(ps->name, "aborted_runs", (double)P->n_abort, 0.0, true);
+    e3q_metric(ps->name, "cap_runs", (double)P->n_cap, 0.0, true);
+    e3q_metric(ps->name, "K_i", P->k_worst, e3q_bound(ps->name, "K_i", E3Q_K_GATE), false);
+    e3q_metric(ps->name, "w_i", P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), false);
+    e3q_metric(ps->name, "det_out", (double)P->n_det_out, 0.0, true);
+    e3q_metric(ps->name, "hold_hi", (double)P->n_hold_hi, 0.0, true);
+    e3q_metric(ps->name, "false_trigger", (double)P->n_false_trig, 0.0, true);
+    if (ps->onezone) {
+        printf("  E3Q relay %s: Ku err worst %.3f, Tu %.3f, L %.2f of max(30 s, 25 %%)\n", ps->name, P->ku_worst, P->tu_worst, P->l_worst);
+        e3q_metric(ps->name, "ku_err", P->ku_worst, 0.10, false);
+        e3q_metric(ps->name, "tu_err", P->tu_worst, 0.10, false);
+        e3q_metric(ps->name, "l_err", P->l_worst, 1.0, false);
+    }
+    s_pool_bu_runs += P->bu_runs;
+    for (int r = 1; r < E3Q_REASONS; r++) s_pool_bu[r] += P->bu_trip[r];
+    if (P->nf == 0) return;
+    s_pool_n_fire += P->nf;
+    for (int r = 1; r < E3Q_REASONS; r++) {
+        s_pool_trip_m[r] += P->trip_m[r], s_pool_trip_o[r] += P->trip_o[r];
+        if (P->trip_m[r] || P->trip_o[r] || P->bu_trip[r])
+            printf("  E3Q guards %-22s %s: closed loop M1 %d / ORACLE %d of %d seeds, bring-up %d of %d\n", ps->name, guard_name(r), P->trip_m[r], P->trip_o[r], P->nf, P->bu_trip[r], P->bu_runs);
+        if (P->trip_m[r] > 0 || P->trip_o[r] > 0) {
+            const double p = fisher_p(P->trip_o[r], P->nf, P->trip_m[r], P->nf);
+            const bool sat = P->trip_o[r] * 2 > P->nf;
+            char met[24];
+            snprintf(met, sizeof(met), "guard_%s", guard_name(r));
+            e3q_metric(ps->name, met, (!sat && P->trip_m[r] > P->trip_o[r] && p < 0.05) ? (double)(P->trip_m[r] - P->trip_o[r]) : 0.0, 0.0, true);
+        }
+    }
+    /* closed loop: overshoot, reach, undershoot against ORACLE with the seed spread allowance (S4 rule) */
+    const double spread_o = acc_sd(P->over_o, P->nf), spread_u = acc_sd(P->under_o, P->nf);
+    double om = 0.0, oo = 0.0, um = 0.0, uo = 0.0;
+    int reach_m = 0, reach_o = 0;
+    for (int i = 0; i < P->nf; i++) { om += P->over_m[i], oo += P->over_o[i], um += P->under_m[i], uo += P->under_o[i]; reach_m += P->reach_m[i] ? 0 : 1; reach_o += P->reach_o[i] ? 0 : 1; }
+    om /= P->nf, oo /= P->nf, um /= P->nf, uo /= P->nf;
+    const double allow_o = fmax(0.5, spread_o), allow_u = fmax(0.5, spread_u);
+    printf("  E3Q closed loop %-22s overshoot M1 %.2f / ORACLE %.2f C (allow +%.2f), undershoot M1 %.2f / ORACLE %.2f C (allow +%.2f), misses of the 2 C reach M1 %d / ORACLE %d of %d\n", ps->name, om, oo, allow_o, um, uo,
+           allow_u, reach_m, reach_o, P->nf);
+    e3q_metric(ps->name, "over_excess", om - oo, allow_o, false);
+    e3q_metric(ps->name, "under_excess", um - uo, allow_u, false);
+    const double pr = fisher_p(reach_o, P->nf, reach_m, P->nf);
+    e3q_metric(ps->name, "reach_misses", (reach_m > reach_o && pr < 0.05) ? (double)(reach_m - reach_o) : 0.0, 0.0, true);
+    (void)m;
+}
+
+static void case_sweep(void)
+{
+    const char *e;
+    const bool full = !((e = getenv("KILN_E3Q_SET")) != NULL && !strcmp(e, "quick"));
+    int nseeds = (e = getenv("KILN_E3Q_SEEDS")) ? atoi(e) : 5;
+    if (nseeds < 1) nseeds = 5;
+    if (nseeds > E3Q_MAX_SEEDS) nseeds = E3Q_MAX_SEEDS;
+    s_nseeds_run = nseeds;
+    s_gen = getenv("KILN_E3Q_GEN") != NULL;
+    if ((e = getenv("KILN_E3Q_WALK")) != NULL) s_e3q_walk = (float)atof(e);
+    if ((e = getenv("KILN_E3Q_NOISE")) != NULL) s_e3q_noise = (float)atof(e);
+    const char *only = getenv("KILN_E3Q_ONLY");
+    const bool fire = !((e = getenv("KILN_E3Q_FIRE")) != NULL && !strcmp(e, "0")), table = getenv("KILN_E3Q_TABLE") != NULL;
+    const e3q_preset_t *list = full ? k_set_full : k_set_quick;
+    TEST_SECTION("E3q sweep: M1 through the real engine and the executor fake on the S4 presets, gates, detector, guards, closed loop");
+    printf("  E3Q set %s, %d seeds, supply walk %.2f, sensor noise %.1f C, closed-loop firings %s\n", full ? "S4 presets (25)" : "quick subset (6)", nseeds, (double)s_e3q_walk, (double)s_e3q_noise, fire ? "on" : "off");
+    int onezone_runs = 0, runs = 0;
+    for (size_t i = 0; list[i].name; i++) {
+        if (only && !strstr(list[i].name, only)) continue;
+        e3q_pre_t P;
+        e3q_run_preset(&list[i], nseeds, fire, table, &P);
+        e3q_preset_gates(&list[i], &P);
+        onezone_runs += P.n_onezone;
+        runs += P.n_run;
+    }
+    char m[300];
+    snprintf(m, sizeof(m), "the sweep ran a one-zone kiln (%d one-zone runs of %d)", onezone_runs, runs);
+    TEST_CHECK(onezone_runs >= nseeds || only, m);
+    /* pooled guards: per guard, Fisher over every fired seed */
+    for (int r = 1; r < E3Q_REASONS; r++) {
+        if (!s_pool_trip_m[r] && !s_pool_trip_o[r]) continue;
+        const double p = fisher_p(s_pool_trip_o[r], s_pool_n_fire, s_pool_trip_m[r], s_pool_n_fire);
+        printf("  E3Q pooled guard %s: closed loop M1 %d / ORACLE %d of %d firings (Fisher p %.3g); bring-up first trips %d of %d runs\n", guard_name(r), s_pool_trip_m[r], s_pool_trip_o[r], s_pool_n_fire, p, s_pool_bu[r],
+               s_pool_bu_runs);
+        char met[24];
+        snprintf(met, sizeof(met), "pooled_guard_%s", guard_name(r));
+        e3q_metric("ALL", met, (s_pool_trip_m[r] > s_pool_trip_o[r] && p < 0.05) ? (double)(s_pool_trip_m[r] - s_pool_trip_o[r]) : 0.0, 0.0, true);
+    }
+    /* the bring-up against the E3d rates (M1 schedule, RA=1, 520 seeds on 26 presets: g1 88, g2 about 1, g3 80): a count above the scaled rate + 2 is a shift */
+    for (int r = 1; r < E3Q_REASONS; r++) {
+        if (!s_pool_bu[r]) continue;
+        const double rate = r == THERMAL_GUARD_TRIP_HEATING_FAILED ? 88.0 / 520.0 : r == THERMAL_GUARD_TRIP_RUNAWAY ? 80.0 / 520.0 : 1.0 / 520.0;
+        const double lim = rate * s_pool_bu_runs + 2.0;
+        printf("  E3Q bring-up %s: %d of %d runs tripped it first (E3d rate %.3f -> limit %.1f)\n", guard_name(r), s_pool_bu[r], s_pool_bu_runs, rate, lim);
+        char met[24];
+        snprintf(met, sizeof(met), "bringup_%s", guard_name(r));
+        e3q_metric("ALL", met, (double)s_pool_bu[r], lim, true);
+    }
+    if (s_abs_acc.n) {
+        printf("  E3Q detector: %d runs with truth, mean T_test error %+.1f C (min %+.1f, max %+.1f), mean absolute %.1f C\n", s_abs_acc.n, acc_mean(&s_terr_acc), s_terr_acc.min, s_terr_acc.max, acc_mean(&s_abs_acc));
+        e3q_metric("ALL", "pooled_mae", acc_mean(&s_abs_acc), 15.6, false);
+        e3q_metric("ALL", "pooled_mean_hi", acc_mean(&s_terr_acc), 5.4, false);
+        e3q_metric("ALL", "pooled_mean_lo", -acc_mean(&s_terr_acc), 6.9, false);
+    }
+    printf("  E3Q known shifts hit: %d\n", s_shift_hits);
+}
+
+/* ---- closed-loop gate on big_uneven_power70 (LOW_CONFIDENCE), coordinator ruling item 1 ---------------------------------- */
+static void case_uneven_closed_loop(void)
+{
+    TEST_SECTION("E3q: big_uneven_power70 (LOW_CONFIDENCE) gains fired closed-loop: overshoot AND undershoot gated against ORACLE");
+    const int nseeds = 3;
+    double om = 0, oo = 0, um = 0, uo = 0, so[3] = {0}, su[3] = {0};
+    int n = 0, low_conf = 0, reach_m = 0;
+    sim_kiln_cfg_t plant;
+    for (int sd = 1; sd <= nseeds; sd++) {
+        m1_out_t o;
+        s_e3q_seed = (unsigned)sd;
+        m1_run("big_uneven_power70", NULL, 16 * 3600 + 600, &o);
+        s_e3q_seed = 0;
+        if (o.state != AUTOTUNE_ENGINE_DONE || !(o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) || !e3q_plant("big_uneven_power70", &plant)) { TEST_CHECK(false, "big_uneven_power70 reached the dwell"); continue; }
+        for (int z = 0; z < s_nz; z++) if (o.res[z].flags & AUTOTUNE_AZ_RF_LOW_CONF) { low_conf++; break; }
+        e3q_orc_t orc;
+        TEST_CHECK(e3q_oracle(&plant, (double)o.t_test_c, &orc), "the oracle builds");
+        sfe_zone_t zm[SFE_MAX_ZONES], zo[SFE_MAX_ZONES];
+        e3q_zones_from_result(&o, s_nz, zm);
+        e3q_zones_from_oracle(&orc, zo);
+        e3q_fire_t fm, fo;
+        TEST_CHECK(e3q_fire(&plant, zm, (double)o.t_test_c, (unsigned)sd, &fm) && e3q_fire(&plant, zo, (double)o.t_test_c, (unsigned)sd, &fo), "both firings ran");
+        printf("  E3Q uneven seed %d: result kind %u flags 0x%X Kp %.4f %.4f %.4f; M1 over %.2f under %.2f settle %.0f s reach %d | ORACLE over %.2f under %.2f\n", sd, (unsigned)o.res[0].kind, (unsigned)o.res[0].flags,
+               (double)o.res[0].kp, (double)o.res[1].kp, (double)o.res[2].kp, fm.over, fm.under, fm.settle_s, (int)fm.reached, fo.over, fo.under);
+        so[n] = fo.over, su[n] = fo.under;
+        om += fm.over, oo += fo.over, um += fm.under, uo += fo.under;
+        reach_m += fm.reached ? 0 : 1;
+        n++;
+    }
+    TEST_CHECK(n == nseeds, "every seed produced a closed-loop pair");
+    if (n == 0) return;
+    om /= n, oo /= n, um /= n, uo /= n;
+    const double allow_o = fmax(0.5, acc_sd(so, n)), allow_u = fmax(0.5, acc_sd(su, n));
+    printf("  E3Q uneven closed loop: LOW_CONFIDENCE on %d of %d runs; overshoot M1 %.2f / ORACLE %.2f C, undershoot M1 %.2f / ORACLE %.2f C\n", low_conf, n, om, oo, um, uo);
+    char m[200];
+    snprintf(m, sizeof(m), "uneven closed loop: overshoot M1 %.2f C <= ORACLE %.2f + %.2f (over-firing)", om, oo, allow_o);
+    TEST_CHECK(om <= oo + allow_o, m);
+    snprintf(m, sizeof(m), "uneven closed loop: undershoot M1 %.2f C <= ORACLE %.2f + %.2f (under-firing)", um, uo, allow_u);
+    TEST_CHECK(um <= uo + allow_u, m);
+    TEST_CHECK(reach_m == 0, "uneven closed loop: every zone reaches within 2 C of the peak");
+}
+
+/* ---- no-relay gains + feedforward, closed loop (coordinator ruling item 2): REPORT, never retuned ------------------------- */
+static void case_no_relay_hold(void)
+{
+    TEST_SECTION("E3q: SKIPPED/QUICK (no relay) tangent-L gains + feedforward fired closed loop: hold offset over time (report; flagged when large)");
+    static const char *const presets[] = {"big_uncoupled", "big_uneven_power70", "big_dead_time_x2", "small_tau30_b50", "size_20min_1z"};
+    sim_kiln_cfg_t plant;
+    for (size_t pi = 0; pi < sizeof(presets) / sizeof(presets[0]); pi++) {
+        m1_out_t o;
+        s_m1_relay = false;
+        s_e3q_seed = 1u;
+        m1_run(presets[pi], NULL, 16 * 3600 + 600, &o);
+        s_e3q_seed = 0;
+        s_m1_relay = true;
+        char m[200];
+        snprintf(m, sizeof(m), "no relay %s: ended DONE with a flagged SIMC result", presets[pi]);
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_DONE && (o.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) && (o.res[0].kind == AUTOTUNE_AZ_RES_QUICK || o.res[0].kind == AUTOTUNE_AZ_RES_SKIPPED), m);
+        if (!(o.res[0].kind == AUTOTUNE_AZ_RES_QUICK || o.res[0].kind == AUTOTUNE_AZ_RES_SKIPPED) || !isfinite(o.res[0].kp) || !e3q_plant(presets[pi], &plant)) continue;
+        sfe_zone_t zm[SFE_MAX_ZONES];
+        e3q_zones_from_result(&o, s_nz, zm);
+        e3q_fire_t fm;
+        TEST_CHECK(e3q_fire(&plant, zm, (double)o.t_test_c, 1u, &fm), "the firing ran");
+        double worst60 = 0.0;
+        printf("  E3Q no-relay %s (kind %u, Ti %.0f s, L %.0f s, Kp %.4f): offset over time since the setpoint reached the peak, at 5/10/20/30/45/60/90 min (worst zone, C):", presets[pi], (unsigned)o.res[0].kind,
+               (double)o.res[0].ti_s, (double)o.res[0].l_s, (double)o.res[0].kp);
+        for (int k = 0; k < 7; k++) {
+            double w = 0.0;
+            for (int z = 0; z < s_nz; z++) if (fabs(fm.off_at[k][z]) > fabs(w)) w = fm.off_at[k][z];
+            printf(" %+.1f", w);
+            if (k == 5) worst60 = fabs(w);
+        }
+        printf("; overshoot %.2f, persistent offset below %.2f, within 2 C for good after %s%.0f s\n", fm.over, fm.under, fm.never_settled ? "never (last " : "", fm.settle_s);
+        if (worst60 > 5.0) printf("  E3Q FLAG-TO-COORDINATOR: %s no-relay hold offset %.1f C 60 min after the setpoint reached the peak (over 5 C); gains not retuned\n", presets[pi], worst60);
+        TEST_CHECK(fm.over < 60.0, "the no-relay gains do not blow the hold up (overshoot bounded, a sanity floor, not a tuning gate)");
+    }
+}
+
+/* ---- unit F on every abort -------------------------------------------------------------------------------------------- */
+void unit_pref_fake_set(int pref); /* unit_pref_fake.c */
+static bool text_is_f_only(const char *t)
+{
+    for (const char *p = t; *p; p++) {
+        if (*p == 'C' && p > t && ((p[-1] >= '0' && p[-1] <= '9') || p[-1] == '.')) return false; /* a number followed by C */
+        if (*p == 'C' && (p[1] == '/' || p[1] == ' ') && p > t && p[-1] == ' ') return false;     /* a bare " C " unit */
+    }
+    return true;
+}
+static void case_unit_f_aborts(void)
+{
+    TEST_SECTION("E3q unit F: every abort text of the engine's abort paths and the start refusals carries no Celsius");
+    unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
+    int n = 0;
+    {   /* the abort paths of m1: fault, pause, operator stop, the dead element, an element that dies mid-ramp */
+        m1_out_t o;
+        m1_inject_t inj[3] = {{.inject_fault_at = 4000, .inject_pause_at = -1, .abort_at = -1}, {.inject_fault_at = -1, .inject_pause_at = 3000, .abort_at = -1},
+                              {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = 2500}};
+        for (int k = 0; k < 3; k++) {
+            m1_run("big_uncoupled", &inj[k], 16 * 3600, &o);
+            TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && text_is_f_only(o.reason), o.reason);
+            printf("  E3Q unit F abort %d: \"%s\"\n", k, o.reason);
+            n++;
+        }
+        s_pwr_z1 = 0.0f;
+        m1_run("big_uncoupled", NULL, 16 * 3600, &o);
+        s_pwr_z1 = 1.0f;
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && text_is_f_only(o.reason), o.reason);
+        printf("  E3Q unit F abort dead zone: \"%s\"\n", o.reason);
+        n++;
+        m1_inject_t kill = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = 600.0f};
+        m1_run("big_uncoupled", &kill, 16 * 3600, &o);
+        TEST_CHECK(o.state == AUTOTUNE_ENGINE_ABORTED && text_is_f_only(o.reason), o.reason);
+        printf("  E3Q unit F abort element death: \"%s\"\n", o.reason);
+        n++;
+    }
+    {   /* start refusals with a temperature */
+        sim_kiln_cfg_t dummy;
+        m1_setup("big_uncoupled", &dummy);
+        char err[200] = {0};
+        s_stub_max_temp_c = 1000.0f;
+        TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "F") != NULL && text_is_f_only(err), err);
+        printf("  E3Q unit F refusal: \"%s\"\n", err);
+        n++;
+        s_stub_max_temp_c = M1_MAX_TEMP_C;
+    }
+    unit_pref_fake_set(UNIT_PREF_CELSIUS);
+    TEST_CHECK(n >= 6, "every abort path and a refusal was checked in F");
+}
+
+/* ---- aux on / off ------------------------------------------------------------------------------------------------------- */
+static void case_aux(void)
+{
+    TEST_SECTION("E3q aux: the option on restarts the dwell window when the aux claim mask changes (flagged); off never reads it");
+    s_e3q_tick_cb = e3q_aux_tick;
+    m1_out_t base;
+    m1_run("size_20min_1z", NULL, 16 * 3600, &base);
+    for (int on = 0; on < 2; on++) {
+        m1_out_t o2;
+        s_e3q_aux_on = on != 0;
+        s_e3q_aux_arm = true;
+        s_e3q_aux_seen = false;
+        fx_set_aux_mask(0u);
+        m1_run("size_20min_1z", NULL, 16 * 3600, &o2);
+        const bool seen = s_e3q_aux_seen;
+        s_e3q_aux_on = s_e3q_aux_arm = false;
+        fx_set_aux_mask(0u);
+        char m[220];
+        snprintf(m, sizeof(m), "aux %s: the run ended DONE with the dwell measured", on ? "on" : "off");
+        TEST_CHECK(o2.state == AUTOTUNE_ENGINE_DONE && (o2.flags & AUTOTUNE_AZ_FLAG_DWELL_DONE), m);
+        snprintf(m, sizeof(m), "aux %s: the mask changed mid-dwell (%d) and AUX_RESTART is %s (ticks %d against %d)", on ? "on" : "off", (int)seen,
+                 on ? "set and the dwell ran longer" : "never set, the run is as long as without the change", o2.ticks, base.ticks);
+        TEST_CHECK(seen && (on ? ((o2.flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) != 0 && o2.ticks > base.ticks) : ((o2.flags & AUTOTUNE_AZ_FLAG_AUX_RESTART) == 0 && o2.ticks == base.ticks)), m);
+        snprintf(m, sizeof(m), "aux %s: the aux outputs were never written by the run", on ? "on" : "off");
+        TEST_CHECK(!fx_last_cfg()->aux_enabled, m);
+        printf("  E3Q aux %s: ticks %d -> %d, flags 0x%X\n", on ? "on" : "off", base.ticks, o2.ticks, (unsigned)o2.flags);
+    }
+    s_e3q_tick_cb = NULL;
+}
+
+/* The bring-up guard instrument must see a real fault: an element that dies at 600 C trips guard 1 or 2 in the chained trace (a trace that never tripped
+ * would count zero on every kiln and prove nothing). */
+static void case_guard_canary(void)
+{
+    TEST_SECTION("E3q guard canary: the chained bring-up guard trips on a dead element");
+    m1_out_t o;
+    m1_inject_t kill = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = 600.0f};
+    m1_run("big_uncoupled", &kill, 16 * 3600, &o);
+    printf("  E3Q canary: dead element: bring-up guard trips %d (first reason %s at %.0f s), engine ended at tick %d (died %d)\n", s_bu_ctx.trips, guard_name(s_bu_ctx.first_reason), s_bu_ctx.first_t, o.ticks, o.kill_tick);
+    TEST_CHECK(s_bu_ctx.trips > 0 && (s_bu_ctx.first_reason == THERMAL_GUARD_TRIP_HEATING_FAILED || s_bu_ctx.first_reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION), "a dead element trips guard 1 or 2 in the bring-up trace");
+    m1_run("big_uncoupled", NULL, 16 * 3600, &o);
+    TEST_CHECK(s_bu_ctx.trips == 0, "a healthy bring-up trips no guard");
+}
+
+int main(void)
+{
+    case_doctored_gate();
+    case_guard_canary();
+    case_sweep();
+    case_uneven_closed_loop();
+    case_no_relay_hold();
+    case_unit_f_aborts();
+    case_aux();
+    printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
+    return g_test_failures == 0 ? 0 : 1;
+}

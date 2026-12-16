@@ -2368,6 +2368,27 @@ try {
             "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
     Invoke-HostTestExe -Name "sim_at_m1" -ExePath $exeM1 -BuildCmd $cmdM1
 
+    # ---- sim_autotune_e3q.c: its own separate executable (E3q) ----------------------
+    # AUTOTUNE_ALL_ZONES_PLAN.md E3q: the end-to-end acceptance sweep. #includes sim_autotune_m1.c (main renamed) and adds the S4-preset x seeds
+    # gates, the guard Fisher rule against ORACLE, closed-loop firings of the engine gains, unit F and aux. Default subset runs inside the host
+    # budget; KILN_E3Q_SET=full / KILN_E3Q_SEEDS=20 are opt-in. Same link set as sim_at_m1.
+    $exeE3q = Join-Path $outDir "kilnctl_host_tests_sim_at_e3q.exe"
+    $e3qObjDir = Join-Path $outDir "e3q"
+    New-Item -ItemType Directory -Force -Path $e3qObjDir | Out-Null
+    $cmdE3q = "cl @`"$hostTestsRsp`" /std:c11 /O2 " +
+            "/Fo:`"$e3qObjDir\\`" /Fe:`"$exeE3q`" `"$(Join-Path $testDir 'sim_autotune_e3q.c')`" `"$(Join-Path $testDir 'sim_autotune_fake_exec.c')`" " +
+            "`"$(Join-Path $testDir 'sim_firing_eval.c')`" `"$(Join-Path $testDir 'unit_pref_fake.c')`" `"$(Join-Path $testDir 'sim_plant.c')`" `"$(Join-Path $testDir 'sim_kiln_presets.c')`" " +
+            "`"$(Join-Path $driversDir 'control/pid.c')`" `"$(Join-Path $driversDir 'control/heater_output.c')`" " +
+            "`"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" `"$(Join-Path $driversDir 'control/profile_executor_feedforward.c')`" " +
+            "`"$(Join-Path $driversDir 'control/firing_score.c')`" `"$(Join-Path $driversDir 'control/profile_executor_ramp_assist.c')`" `"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi.c')`" `"$(Join-Path $driversDir 'control/autotune_boot_pi_wire.c')`" " +
+            "`"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermal_guard.c')`" `"$(Join-Path $driversDir 'control/tc_lag_comp.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_combine.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
+            "`"$(Join-Path $driversDir 'control/thermo_channel_read.c')`" `"$(Join-Path $driversDir 'control/autotune_allzones_ident.c')`" " +
+            "`"$(Join-Path $driversDir 'control/heat_enable.c')`" `"$(Join-Path $driversDir 'common/stack_margin.c')`" " +
+            "`"$(Join-Path $driversDir 'safety/system_mode_gate.c')`""
+    Invoke-HostTestExe -Name "sim_at_e3q" -ExePath $exeE3q -BuildCmd $cmdE3q
+
     # ---- test_partition_info_http.c: its own TWENTY-FIRST, separate executable
     # FLASH_BUDGET.md sec 8 item 3's replacement for the broken JTAG-based
     # partition-table read: GET /api/partitions (partition_info_http.c). Own
@@ -4237,7 +4258,8 @@ try {
     # 115 -> 116: sim_at_fake_exec (AUTOTUNE_ALL_ZONES E3j)
     # 116 -> 117: sim_at_m1 (AUTOTUNE_ALL_ZONES E3k)
     # 117 -> 118: test_profiles_live_witness_http.c (WP9 witness route)
-    $totalExpected = 118 - $script:tierSkipped.Count
+    # 118 -> 119: sim_autotune_e3q.c (E3q acceptance sweep)
+    $totalExpected = 119 - $script:tierSkipped.Count
     if ($Only) {
         if ($script:onlySelected.Count -eq 0) {
             Write-Host "-Only '$Only' matched no host-test executable"
