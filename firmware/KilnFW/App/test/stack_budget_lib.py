@@ -172,6 +172,122 @@ class LongCallTracker:
 LINE_ADDR_RE = re.compile(r"^([0-9a-f]+):\t")
 
 
+# MISALIGNED-AFTER-TRANSFER (2026-12-16). A function's symbol size can cover literal pools / pad
+# bytes placed after an unconditional `j`/`ret`; objdump's linear sweep then decodes the pad as
+# instructions and can stay misaligned for several instructions, so the REAL code that a branch
+# targets (mbedtls_ecp_group_load: `j 421701cf`, but the sweep has a line at 421701cd/421701d0)
+# is shown as garbage: a fabricated `call12 uart_protocol_rx_task` appeared there and a real call
+# in the span would be missed. A taken branch's target is a true instruction boundary, so
+# preprocess() re-disassembles from every such mid-instruction target that follows an
+# unconditional transfer (with only untargeted lines between) and splices the aligned lines in
+# until the two decodes resync. The pad/garbage lines between the transfer and the target are
+# dropped with the splice. Functions with `jx` (jump tables) are exempt.
+_UNCOND_RE = re.compile(r"\t(?:j|ret(?:w)?(?:\.n)?)(?:\s|$)")
+_JX_RE = re.compile(r"\tjx\s")
+# Mnemonics a sweep only produces when it is decoding data: `ill`, stray `.byte`, and the ESP32-S3
+# `ee.*` vector ops (never emitted by this C code). A realignment whose gap after the transfer is
+# longer than 3 lines must hold one, so a bogus branch target (from a decoded-garbage line) cannot
+# rewrite a long stretch of clean, real code.
+_GARBAGE_RE = re.compile(r"\t(?:ill|\.byte|\.short|\.word|ee\.\w+)\b")
+_BRANCH_TGT_RE = re.compile(r"\t(?:j(?:\.l)?|b[\w.]*|loop[\w.]*)\s+(?:a\d+, )?(?:[-\w]+, )?([0-9a-f]{8})\b")
+
+
+def preprocess(objdump, elf, out):
+    """Repeat _realign_once until nothing changes (a splice can expose the next misaligned
+    target: the redecode from one target is linear and does not know the following one)."""
+    for _ in range(4):
+        out, changed = _realign_once(objdump, elf, out)
+        if not changed:
+            break
+    return out
+
+
+def _realign_once(objdump, elf, out):
+    """Realign objdump's sweep at branch targets that fall mid-instruction after a transfer
+    (see MISALIGNED-AFTER-TRANSFER above). Shared by both walkers; never touches a function
+    header or a line that some branch targets."""
+    import bisect
+    lines = out.splitlines()
+    addr_of = []   # (addr, line index) of every instruction line, in order
+    hdr = []       # line indexes of function headers
+    for i, ln in enumerate(lines):
+        la = LINE_ADDR_RE.match(ln)
+        if la:
+            addr_of.append((int(la.group(1), 16), i))
+        elif FN_RE.match(ln):
+            hdr.append(i)
+    if not addr_of:
+        return out, False
+    addrs = [x for x, _ in addr_of]
+    aset = set(addrs)
+    tgts, jx_funcs = set(), set()
+    for i, ln in enumerate(lines):
+        b = _BRANCH_TGT_RE.search(ln)
+        if b:
+            tgts.add(int(b.group(1), 16))
+        if _JX_RE.search(ln):
+            jx_funcs.add(bisect.bisect_right(hdr, i))
+    cands = []   # (target, index into addr_of of the straddling line, index of the transfer)
+    for t in sorted(tgts):
+        if t in aset or t < addrs[0] or t > addrs[-1]:
+            continue
+        k = bisect.bisect_left(addrs, t) - 1
+        if k < 0 or t - addrs[k] > 3 or bisect.bisect_right(hdr, addr_of[k][1]) in jx_funcs:
+            continue   # not inside a decoded instruction, or a jump-table function
+        q, ok = k - 1, False   # the transfer must come BEFORE the straddling line
+        for _ in range(64):
+            if q < 0 or any(h > addr_of[q][1] and h < addr_of[k][1] for h in hdr[bisect.bisect_right(hdr, addr_of[q][1]):bisect.bisect_right(hdr, addr_of[k][1])]):
+                break   # crossed a function header: not the same body
+            if _UNCOND_RE.search(lines[addr_of[q][1]]):
+                ok = True
+                break
+            if addrs[q] in tgts:
+                break
+            q -= 1
+        if ok:
+            cands.append((t, k, q))
+
+    def redecode(c):
+        try:
+            r = subprocess.run([objdump, "-d", f"--start-address=0x{c[0]:x}",
+                                f"--stop-address=0x{c[0] + 0x80:x}", elf],
+                               capture_output=True, text=True)
+        except OSError:
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
+        texts = list(ex.map(redecode, cands))
+    fixes = []   # (first line index replaced, first line index kept, new lines)
+    for (t, k, q), txt in zip(cands, texts):
+        if txt is None:
+            continue
+        new = [x for x in txt.splitlines() if LINE_ADDR_RE.match(x)]
+        for n, x in enumerate(new):
+            a = int(LINE_ADDR_RE.match(x).group(1), 16)
+            j = bisect.bisect_left(addrs, a)
+            if a > t and j < len(addrs) and addrs[j] == a:
+                lo, hi = addr_of[q + 1][1], addr_of[j][1]
+                # a resync must be near and inside one function body: never splice over a
+                # function header, never a long span
+                span = lines[lo:hi]
+                if any(addrs[x2] in tgts for x2 in range(q + 1, j)):
+                    break   # a real branch lands on a line of the span: it is live code
+                if (hi - lo <= 16 and not any(FN_RE.match(x2) for x2 in span)
+                        and (k - q <= 3 or any(_GARBAGE_RE.search(x2) for x2 in span))):
+                    fixes.append((lo, hi, new[:n]))
+                break
+    last_hi, keep = -1, []
+    for fx in sorted(fixes):
+        if fx[0] >= last_hi:   # drop overlapping fixes
+            keep.append(fx)
+            last_hi = fx[1]
+    for lo, hi, new in reversed(keep):
+        lines[lo:hi] = new
+    return "\n".join(lines), bool(keep)
+
+
 def symbol_sizes(objdump, elf):
     """{addr:int -> size_bytes:int} for every sized function symbol, read
     from the ELF symbol table (`objdump -t`).
@@ -391,7 +507,7 @@ def parse(objdump, elf):
             f"but objdump could not disassemble it (corrupt/truncated/wrong format). objdump "
             f"stderr:\n{result.stderr.strip()}"
         )
-    out = result.stdout
+    out = preprocess(objdump, elf, result.stdout)
     sizes, marker_addrs = _read_symtab(objdump, elf)
     frames, calls, names, name_addrs, indirect = {}, {}, {}, {}, {}
     pending_lc = {}   # cur -> {(addr, name)}: long-call literals, filtered after the pass

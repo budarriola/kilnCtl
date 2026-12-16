@@ -438,5 +438,50 @@ class DeclaredEdgesTest(unittest.TestCase):
         self.assertEqual(addr_keyed.deepest(1, parsed)[0], 8, "the shared parse must stay untouched")
 
 
+class MisalignedAfterTransferTest(unittest.TestCase):
+    """2026-12-16: pad bytes inside a function after an unconditional `j` made objdump's sweep
+    misaligned, so real code at the `j` target showed as garbage and a fabricated
+    `call12 uart_protocol_rx_task` was charged (mbedtls_ecp_group_load). preprocess() re-decodes
+    from the mid-instruction branch target."""
+
+    # sweep: j@0x105 -> target 0x10b; the sweep has lines at 0x108 (garbage call12) and 0x10a
+    # (straddles 0x10b), so 0x10b is mid-instruction. The aligned decode from 0x10b is REDECODE.
+    TEXT = (
+        "42170100 <f>:\n"
+        "42170100:\t004136        \tentry\ta1, 32\n"
+        "42170103:\t0a2d      \tmov.n\ta2, a10\n"
+        "42170105:\t000386        \tj\t4217010b <f+0xb>\n"
+        "42170108:\t915cf5        \tcall12\t421017a0 <uart_protocol_rx_task>\n"
+        "4217010b:\t810000        \t.byte\t0x81\n"
+    ).replace("4217010b:\t810000", "4217010a:\t810000").replace(
+        "42170108:\t915cf5", "42170108:\t915cf5")
+    TAIL = "4217010e:\t001f90        \tretw\n"
+    REDECODE = (
+        "4217010b <f+0xb>:\n"
+        "4217010b:\tefb6e5        \tcall8\t4215fd04 <real_callee>\n"
+        "4217010e:\t001f90        \tretw\n"
+    )
+
+    def _run(self, text, redecode=None):
+        r = mock.Mock(returncode=0, stdout=self.REDECODE if redecode is None else redecode)
+        with mock.patch.object(addr_keyed.subprocess, "run", return_value=r):
+            return addr_keyed.preprocess("objdump", "x.elf", text + self.TAIL)
+
+    def test_misaligned_target_is_realigned(self):
+        out = self._run(self.TEXT)
+        self.assertNotIn("uart_protocol_rx_task", out)
+        self.assertIn("real_callee", out)
+        self.assertIn("entry", out)
+
+    def test_jump_table_function_is_exempt(self):
+        out = self._run(self.TEXT.replace("0a2d      \tmov.n\ta2, a10", "0a2d      \tjx\ta2"))
+        self.assertIn("uart_protocol_rx_task", out)
+
+    def test_targeted_line_is_never_dropped(self):
+        # a real branch targets the call12 line itself: it is live code, keep it
+        t = self.TEXT.replace("0a2d      \tmov.n\ta2, a10", "0a2d      \tbnez.n\ta2, 42170108 <f+0x8>")
+        self.assertIn("uart_protocol_rx_task", self._run(t))
+
+
 if __name__ == "__main__":
     unittest.main()
