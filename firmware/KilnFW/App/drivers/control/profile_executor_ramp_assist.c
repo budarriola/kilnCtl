@@ -517,8 +517,36 @@ void arrival_finish_short_clear_all(s_exec_state_t *ex)
     }
 }
 
+/* WP7a: 300 s duty mean (same ten 30 s buckets as settle_ring, but not reset with the stall window). */
+static void duty_mean_tick(zone_runtime_t *z, float duty, float dt_s)
+{
+    if (isnan(duty) || dt_s <= 0.0f) return;
+    z->duty_acc += duty * dt_s;
+    z->duty_acc_s += dt_s;
+    if (z->duty_acc_s < EXEC_ARRIVAL_SETTLE_BUCKET_S) return;
+    const float avg = z->duty_acc / z->duty_acc_s;
+    z->duty_acc = 0.0f;
+    z->duty_acc_s = 0.0f;
+    if (z->duty_nb >= EXEC_ARRIVAL_SETTLE_BUCKETS) {
+        for (uint8_t i = 1; i < EXEC_ARRIVAL_SETTLE_BUCKETS; i++) z->duty_ring[i - 1] = z->duty_ring[i];
+        z->duty_nb = EXEC_ARRIVAL_SETTLE_BUCKETS - 1;
+    }
+    z->duty_ring[z->duty_nb++] = avg;
+}
+
+bool zone_duty_mean_300s(const zone_runtime_t *z, float *out)
+{
+    if (out) *out = 0.0f;
+    if (z->duty_nb == 0) return false;
+    float s = 0.0f;
+    for (uint8_t i = 0; i < z->duty_nb; i++) s += z->duty_ring[i];
+    if (out) *out = s / (float)z->duty_nb;
+    return true;
+}
+
 void arrival_settle_tick(zone_runtime_t *z, float actual_c, float duty, float dt_s)
 {
+    if (!isnan(actual_c)) duty_mean_tick(z, duty, dt_s); /* WP7a: valid-reading ticks only */
     /* No duty threshold for the stall rule (cone-10 kilns run ~100% healthy). Duty only matters to
      * the finish-short latch: below 0.5 it clears. */
     if (z->finish_short && !isnan(actual_c)) {

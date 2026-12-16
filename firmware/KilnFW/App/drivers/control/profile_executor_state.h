@@ -336,6 +336,9 @@ typedef struct {
      * dwell is entered whether or not the flag was on to actually spend it.
      * See zone_runtime_t.dwell_credit_s (profile_executor_internal.h). */
     float    ramp_dwell_credit_s;
+    /* WP7a: mean duty over the last (up to) 300 s (ten 30 s buckets); valid false until a bucket completes. */
+    float    duty_mean_300s;
+    bool     duty_mean_valid;
 } profile_exec_zone_status_t;
 
 typedef struct {
@@ -381,6 +384,16 @@ typedef struct {
      * changed something" shape. See s_exec_state_t.dwell_credit_applied_s
      * (profile_executor_internal.h) for the exact accumulation/reset rule. */
     float    ramp_dwell_credit_applied_s;
+    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 7): the witness record's run-level fields. witness_seg 0xFF = no witness segment (credit not suppressed). */
+    uint8_t  witness_seg;
+    bool     witness_hot_start;
+    bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */
+    uint8_t  witness_placed_mask;  /* zones with a placed set */
+    uint8_t  witness_observed_mask;
+    int16_t  witness_scheduled_dwell_min;
+    int16_t  witness_added_min;
+    int16_t  witness_headroom_min;
+    uint16_t witness_seq;
     profile_exec_zone_status_t zones[MAX31856_CHANNEL_COUNT];
 
     /* Spare-relay WP-3 (docs/SPARE_RELAY_ONOFF_PLAN.md sec 6.3/7): one entry

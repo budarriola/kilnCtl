@@ -32,6 +32,7 @@
 #include "readiness_gate.h"
 #include "relay_authority.h"
 #include "relay_off_tracker.h"
+#include "run_state.h" /* run_state_boot_record_interrupted() -- WP7a hot start */
 #include "safety_trip_words.h"
 #include "own_tc_start_gate.h"
 #include "sim_backend.h"
@@ -1393,6 +1394,17 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
         }
     }
 
+    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): a fresh witness record; no segment named, so credit is not suppressed until witness setup.
+     * hot_start: a warm start, or the previous boot's firing never cleanly ended (first run of this boot only; later runs know), then any
+     * zone's late first reading above 400 C (exec_witness_hot_start_tick). An autotune run is no firing and never hot. */
+    {
+        static bool s_not_first_run_of_boot; /* .bss, not .data */
+        const bool prev_unfinished = !s_not_first_run_of_boot && !at_run && run_state_boot_record_interrupted();
+        s_not_first_run_of_boot = true;
+        s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+        witness_rec_reset(&s_exec.witness, false);
+        if (!at_run) (void)witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL);
+    }
     s_exec.target_c = baseline_target_c;
     s_exec.run_start_c = baseline_target_c;
     s_exec.total_elapsed_s = 0;

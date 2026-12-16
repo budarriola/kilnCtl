@@ -436,6 +436,40 @@ static void exec_credit_zone_tick(uint8_t zi, bool credit_ramping_now, float seg
     ramp_assist_dwell_credit_tick(&s_exec.zones[zi], credit_ramping_now, behind_schedule_now, seg_target_c, dt_s);
 }
 
+/* WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6): ramp-assist dwell credit is never spent on the witness segment (it would count approach heat
+ * work twice, and a record-only "no change" says the scheduled hold is right). Banking is unaffected; only the SPEND is forced to 0.
+ * Caller holds s_exec.lock. seg_idx is a segment index of the running profile. */
+static bool exec_credit_suppressed(uint8_t seg_idx)
+{
+    return s_exec.witness_seg != WITNESS_REC_SEG_NONE && s_exec.witness_seg == seg_idx;
+}
+
+/* The total credit spend against this dwell: ramp_assist_dwell_credit_total_spend_s(), or 0 on the witness segment. Evaluated every tick, so a
+ * credited end already in progress moves back to nominal the tick the segment is named (suppression can only lengthen a hold). */
+static float exec_dwell_credit_total_spend_s(uint8_t seg_idx)
+{
+    if (exec_credit_suppressed(seg_idx)) return 0.0f;
+    return ramp_assist_dwell_credit_total_spend_s(&s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
+}
+
+/* WP7a (plan sec 3.6): a zone's first valid reading of the run can arrive after run start; re-evaluate the hot start with it (only ever
+ * upgrades false -> true; the other inputs were false at run start, else it would already be hot). Caller holds s_exec.lock. */
+static void exec_witness_hot_start_tick(void)
+{
+    if (s_exec.witness.hot_start) return;
+    float fr[WITNESS_REC_ZONES];
+    bool any = false;
+    for (uint8_t zi = 0; zi < WITNESS_REC_ZONES; zi++) {
+        fr[zi] = NAN;
+        if (zi >= MAX31856_CHANNEL_COUNT) continue;
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || !z->actual_valid || isnan(z->actual_c) || !isnan(s_exec.witness.first_reading_c[zi])) continue;
+        fr[zi] = z->actual_c;
+        any = true;
+    }
+    if (any) (void)witness_rec_hot_start_update(&s_exec.witness, false, false, false, fr);
+}
+
 /* Per-zone run scoring: firing-stats accumulation and the adaptive_tune dwell harvest. E3g (Q16): an executor
  * autotune run is neither scored nor harvested. Called with s_exec.lock held, zone active and not monitor-only. */
 static void exec_score_zone_tick(uint8_t zi, float dt_s)
@@ -1162,6 +1196,7 @@ void executor_task_entry(void *arg)
             ramp_assist_zone_lag_tick_ex(&s_exec.zones[zi], lagging_now, dt_s, ramp_assist_on);
             arrival_settle_tick(&s_exec.zones[zi], s_exec.zones[zi].actual_c, s_exec.zones[zi].duty, dt_s);
         }
+        exec_witness_hot_start_tick(); /* WP7a */
 
         /* --- Ramp/dwell segment stepping (shared across all active zones) - */
         bool segment_changed = false; /* reboot breadcrumb: worth its own NVS write, see below */
@@ -1351,6 +1386,7 @@ void executor_task_entry(void *arg)
                     if (s_exec.dwell_credit_applied_s > s_exec.dwell_credit_cap_s) {
                         s_exec.dwell_credit_applied_s = s_exec.dwell_credit_cap_s;
                     }
+                    if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f; /* WP7a sec 4.6: the witness segment */
                 }
             } else {
                 s_exec.target_c = seg->target_c;
@@ -1387,8 +1423,7 @@ void executor_task_entry(void *arg)
                  * 2), so a credited exit can happen before nominal_s, but
                  * never before the zone is physically at target_c. */
                 uint32_t nominal_s = seg->dwell_min * 60u;
-                float total_spend_s = ramp_assist_dwell_credit_total_spend_s(
-                    &s_exec, s_exec.dwell_credit_applied_s, s_exec.dwell_credit_cap_s);
+                float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index); /* WP7a: 0 on the witness segment */
                 uint32_t credited_threshold_s = (total_spend_s >= (float)nominal_s)
                     ? 0u : nominal_s - (uint32_t)total_spend_s;
                 bool target_reached = ramp_assist_dwell_target_reached(&s_exec);

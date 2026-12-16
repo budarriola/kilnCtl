@@ -666,6 +666,13 @@ esp_err_t run_state_init(void)
     return ESP_OK;
 }
 
+/* WP7a: profile_executor_run() asks whether the previous boot's firing was never cleanly ended (witness hot start). Tests set it. */
+static bool g_test_boot_record_interrupted;
+bool run_state_boot_record_interrupted(void)
+{
+    return g_test_boot_record_interrupted;
+}
+
 void run_state_note(run_state_phase_t phase, const run_state_snapshot_t *snap)
 {
     g_run_state_note_calls++;
@@ -6468,6 +6475,217 @@ static void test_wp6b_too_hot_credit_stats_and_status(void)
     s_exec.zones[1].effective_target_c = 0.0f;
     s_exec.state = saved_state;
     s_exec.lock = saved_lock;
+}
+
+
+/* ---- WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6, 7): witness record in s_exec, credit suppression, 300 s duty mean, snapshot ---- */
+static char *pe_read_control_source(const char *file)
+{
+    char rel[96];
+    snprintf(rel, sizeof(rel), "../drivers/control/%s", file);
+    const char *cand[1] = {rel};
+    return test_read_source_anchored(__FILE__, rel, cand, 1);
+}
+
+static void wp7a_arm_run(void)
+{
+    if (s_exec.lock == NULL) s_exec.lock = xSemaphoreCreateMutex();
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    s_exec.profile.segment_count = 3;
+    s_exec.segment_index = 0;
+    s_exec.dwelling = false;
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    witness_rec_reset(&s_exec.witness, false);
+}
+
+static void test_wp7a_credit_suppressed_on_witness_segment(void)
+{
+    TEST_SECTION("WP7a: dwell credit is not spent on the witness segment (setup alone, and after a record-only apply)");
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    const uint8_t saved_count = s_exec.profile.segment_count;
+    wp7a_arm_run();
+    s_exec.zones[0].active = true;
+    s_exec.zones[0].dwell_credit_s = 400.0f;
+    s_exec.dwell_credit_applied_s = 200.0f;
+    s_exec.dwell_credit_cap_s = 900.0f;
+    s_exec.segment_index = 1;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 500.0f, "control: no witness segment: credit is spent (applied 200 + live top-up 400, under the cap)");
+    TEST_CHECK(s_exec.witness_seg == WITNESS_REC_SEG_NONE, "no witness segment before setup");
+    double lz0[WITNESS_REC_ZONES] = {0};
+    s_exec.dwelling = true;
+    TEST_CHECK(profile_executor_witness_setup(1, 20, 0x01, lz0), "setup: allowed while RUNNING");
+    TEST_CHECK(s_exec.witness_seg == 1, "setup alone names the witness segment (no apply needed)");
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) == 0.0f, "after setup alone: the spend on the witness segment is 0, the dwell ends at nominal");
+    TEST_CHECK(s_exec.dwell_credit_applied_s == 0.0f, "setup mid-dwell: a credited end in progress moves back to nominal");
+    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f || s_exec.zones[0].dwell_credit_s > 0.0f, "other segments still bank credit");
+    s_exec.dwell_credit_applied_s = 200.0f;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(2) > 0.0f, "another segment still spends credit");
+    /* a record-only apply: the record changes (an observation commit, no dwell change) but the segment stays named */
+    witness_inference_t inf;
+    memset(&inf, 0, sizeof(inf));
+    inf.status = WITNESS_INF_OK;
+    inf.dt_new = 5.0;
+    inf.dt_cap = 4.0;
+    inf.dt_lo = 3.0;
+    inf.dt_hi = 8.0;
+    double tgt = 0.0;
+    TEST_CHECK(profile_executor_witness_commit(0, &inf, &tgt, NULL), "record-only apply commits the observation");
+    TEST_CHECK(s_exec.witness_seg == 1 && exec_dwell_credit_total_spend_s(1) == 0.0f, "after a record-only apply: still suppressed");
+    /* run start clears it (the source wiring is scanned below); a reset record means no suppression */
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    TEST_CHECK(exec_dwell_credit_total_spend_s(1) > 0.0f, "witness_seg cleared (run start): credit is spent again");
+    memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    s_exec.dwell_credit_applied_s = 0.0f;
+    s_exec.dwell_credit_cap_s = 0.0f;
+    s_exec.dwelling = false;
+    s_exec.segment_index = 0;
+    s_exec.profile.segment_count = saved_count;
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
+}
+
+static void test_wp7a_witness_api_and_snapshot(void)
+{
+    TEST_SECTION("WP7a: witness API under the lock, executor snapshot fields, learned start taken once");
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    const uint8_t saved_count = s_exec.profile.segment_count;
+    wp7a_arm_run();
+    double lz0[WITNESS_REC_ZONES] = {0};
+    s_exec.state = PROFILE_EXEC_IDLE;
+    TEST_CHECK(!profile_executor_witness_setup(1, 20, 0x01, lz0) && s_exec.witness_seg == WITNESS_REC_SEG_NONE, "setup refused when no run is active");
+    s_exec.state = PROFILE_EXEC_RUNNING;
+    TEST_CHECK(!profile_executor_witness_setup(7, 20, 0x01, lz0), "setup refused for a segment past the profile");
+    TEST_CHECK(profile_executor_witness_setup(1, 20, 0x03, lz0), "setup accepted");
+    s_exec.segment_index = 1;
+    s_exec.dwelling = true;
+    TEST_CHECK(!profile_executor_witness_take_learned_start(true), "learned start: not while dwelling");
+    s_exec.dwelling = false;
+    TEST_CHECK(profile_executor_witness_take_learned_start(true), "learned start: taken at the start of the peak segment");
+    TEST_CHECK(!profile_executor_witness_take_learned_start(true), "learned start: at most ONE per firing");
+    profile_executor_witness_note_added(45);
+    witness_solve_in_t si;
+    memset(&si, 0, sizeof(si));
+    TEST_CHECK(profile_executor_witness_solve_fill(false, &si) && si.scheduled_dwell_min == 20 && si.witness_seg == 1 &&
+                   si.headroom_min == WITNESS_FIRING_ADD_MAX_MIN - 45,
+               "solve fill from the executor record: scheduled hold, segment, headroom");
+    static profile_exec_status_t st;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_seg == 1 && st.witness_pre_done && !st.witness_hot_start && st.witness_scheduled_dwell_min == 20 &&
+                   st.witness_added_min == 45 && st.witness_headroom_min == WITNESS_FIRING_ADD_MAX_MIN - 45 && st.witness_placed_mask == 0x03 &&
+                   st.witness_observed_mask == 0 && st.witness_seq > 0,
+               "executor snapshot carries the witness fields");
+    witness_rec_snap_t ws;
+    TEST_CHECK(profile_executor_witness_snapshot(&ws) && ws.setup && ws.z[0].placed && ws.z[1].placed && !ws.z[2].placed, "witness snapshot copy");
+    /* a snapshot of an idle executor says "no witness segment", not segment 0 */
+    witness_rec_reset(&s_exec.witness, false);
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE;
+    s_exec.state = PROFILE_EXEC_IDLE;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_seg == WITNESS_REC_SEG_NONE, "idle snapshot: witness_seg 0xFF (never 0)");
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
+    s_exec.segment_index = 0;
+    s_exec.profile.segment_count = saved_count;
+}
+
+static void test_wp7a_hot_start_tick(void)
+{
+    TEST_SECTION("WP7a: a late first reading above 400 C upgrades the hot start (executor tick helper)");
+    wp7a_arm_run();
+    memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    s_exec.zones[0].active = true;
+    s_exec.zones[0].actual_valid = false;
+    s_exec.zones[0].actual_c = NAN;
+    exec_witness_hot_start_tick();
+    TEST_CHECK(!s_exec.witness.hot_start, "no valid reading yet: not hot");
+    s_exec.zones[0].actual_valid = true;
+    s_exec.zones[0].actual_c = 300.0f;
+    exec_witness_hot_start_tick();
+    TEST_CHECK(!s_exec.witness.hot_start && s_exec.witness.first_reading_c[0] == 300.0f, "first valid reading 300 C: cold, kept as the first reading");
+    s_exec.zones[0].actual_c = 450.0f;
+    exec_witness_hot_start_tick();
+    TEST_CHECK(!s_exec.witness.hot_start, "a later reading is not the first reading");
+    memset(&s_exec.zones[1], 0, sizeof(s_exec.zones[1]));
+    s_exec.zones[1].active = true;
+    s_exec.zones[1].actual_valid = true;
+    s_exec.zones[1].actual_c = 600.0f;
+    exec_witness_hot_start_tick();
+    TEST_CHECK(s_exec.witness.hot_start, "another active zone's late first reading above 400 C: hot start");
+    s_exec.zones[1].actual_c = 20.0f;
+    exec_witness_hot_start_tick();
+    TEST_CHECK(s_exec.witness.hot_start, "never downgrades");
+    memset(&s_exec.zones[0], 0, sizeof(s_exec.zones[0]));
+    memset(&s_exec.zones[1], 0, sizeof(s_exec.zones[1]));
+    witness_rec_reset(&s_exec.witness, false);
+}
+
+static void test_wp7a_duty_mean_300s(void)
+{
+    TEST_SECTION("WP7a: 300 s duty mean, ten 30 s buckets next to settle_ring (arrival_settle_tick)");
+    zone_runtime_t z;
+    memset(&z, 0, sizeof(z));
+    float m = -1.0f;
+    TEST_CHECK(!zone_duty_mean_300s(&z, &m) && m == 0.0f, "no completed bucket: no mean");
+    for (int i = 0; i < 29; i++) arrival_settle_tick(&z, 500.0f, 0.4f, 1.0f);
+    TEST_CHECK(!zone_duty_mean_300s(&z, &m), "29 s: the first 30 s bucket has not completed");
+    arrival_settle_tick(&z, 500.0f, 0.4f, 1.0f);
+    TEST_CHECK(zone_duty_mean_300s(&z, &m) && fabsf(m - 0.4f) < 1e-4f, "30 s at duty 0.4: mean 0.4");
+    for (int i = 0; i < 270; i++) arrival_settle_tick(&z, 500.0f, 1.0f, 1.0f);
+    TEST_CHECK(z.duty_nb == 10 && zone_duty_mean_300s(&z, &m) && fabsf(m - (0.4f + 9.0f) / 10.0f) < 1e-3f, "ten buckets: mean of 0.4 and nine of 1.0");
+    for (int i = 0; i < 30; i++) arrival_settle_tick(&z, 500.0f, 0.0f, 1.0f);
+    TEST_CHECK(z.duty_nb == 10 && zone_duty_mean_300s(&z, &m) && fabsf(m - 0.9f) < 1e-3f, "the window slides: the oldest bucket drops (now nine 1.0 and one 0.0)");
+    /* an invalid reading adds no duty and the mean survives the settle-window reset it causes */
+    arrival_settle_tick(&z, NAN, 1.0f, 1.0f);
+    TEST_CHECK(z.settle_nb == 0 && z.duty_nb == 10, "a NaN reading resets the stall window but not the duty mean");
+    arrival_settle_reset(&z);
+    TEST_CHECK(z.duty_nb == 10, "arrival_settle_reset (dwell entry, segment change) keeps the duty mean");
+}
+
+static void test_wp7a_executor_wiring(void)
+{
+    TEST_SECTION("WP7a: executor wiring (credit helper in the dwell block, hot start tick, run-start reset, duty tick)");
+    char *src = profile_executor_c_read_source();
+    TEST_CHECK(src != NULL, "read profile_executor.c");
+    if (src) {
+        char *code = pe_strip_c_comments(src);
+        free(src);
+        TEST_CHECK(code != NULL, "strip comments");
+        if (code) {
+            TEST_CHECK(strstr(code, "float total_spend_s = exec_dwell_credit_total_spend_s(s_exec.segment_index);") != NULL,
+                       "the dwell block spends credit through the witness-aware helper");
+            TEST_CHECK(strstr(code, "if (exec_credit_suppressed(s_exec.segment_index)) s_exec.dwell_credit_applied_s = 0.0f;") != NULL,
+                       "dwell entry zeroes the applied credit on the witness segment");
+            TEST_CHECK(strstr(code, "exec_witness_hot_start_tick(); ") != NULL, "the tick re-evaluates the hot start");
+            free(code);
+        }
+    }
+    char *run = pe_read_control_source("profile_executor_run.c");
+    TEST_CHECK(run != NULL, "read profile_executor_run.c");
+    if (run) {
+        TEST_CHECK(strstr(run, "s_exec.witness_seg = WITNESS_REC_SEG_NONE;") != NULL && strstr(run, "witness_rec_reset(&s_exec.witness, false);") != NULL,
+                   "run start clears the witness segment and the record");
+        TEST_CHECK(strstr(run, "witness_rec_hot_start_update(&s_exec.witness, s_exec.warm_started, false, prev_unfinished, NULL)") != NULL,
+                   "run start sets hot_start from warm start / previous firing unfinished");
+        free(run);
+    }
+    char *ra = pe_read_control_source("profile_executor_ramp_assist.c");
+    TEST_CHECK(ra != NULL, "read profile_executor_ramp_assist.c");
+    if (ra) {
+        TEST_CHECK(strstr(ra, "if (!isnan(actual_c)) duty_mean_tick(z, duty, dt_s);") != NULL, "arrival_settle_tick feeds the duty mean");
+        free(ra);
+    }
+}
+
+static void test_wp7a_boot_interrupted_flag_reaches_run(void)
+{
+    TEST_SECTION("WP7a: the run-start hot-start input is the previous boot's interrupted record (first run of the boot)");
+    char *run = pe_read_control_source("profile_executor_run.c");
+    TEST_CHECK(run != NULL, "read profile_executor_run.c");
+    if (!run) return;
+    TEST_CHECK(strstr(run, "run_state_boot_record_interrupted()") != NULL, "profile_executor_run() asks run_state_boot_record_interrupted()");
+    free(run);
 }
 
 static void test_wp6a_executor_wires_trim_tick_before_control_pass(void)
@@ -15236,6 +15454,12 @@ void run_test_profile_executor_prestart(void)
     test_wp6b_arrival_consumers_use_min_shared_own();
     test_wp6b_weak_release_arrival_uses_min_shared_own();
     test_wp6b_too_hot_credit_stats_and_status();
+    test_wp7a_credit_suppressed_on_witness_segment();
+    test_wp7a_witness_api_and_snapshot();
+    test_wp7a_hot_start_tick();
+    test_wp7a_duty_mean_300s();
+    test_wp7a_executor_wiring();
+    test_wp7a_boot_interrupted_flag_reaches_run();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();
     test_pid_no_derivative_kick_after_sensor_outage();

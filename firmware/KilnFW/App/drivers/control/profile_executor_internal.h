@@ -52,6 +52,7 @@
 #include "freertos/task.h"
 
 #include "autotune_boot_pi.h" /* s_exec.at_bp (E3i) */
+#include "witness_record.h"  /* s_exec.witness (WP7a) */
 #include "aux_outputs_cfg.h" /* AUX_OUTPUTS_COUNT -- s_exec.aux[] below (spare-relay WP-3) */
 #include "heater_output.h"
 #include "heatwork_estimator.h" /* zone_runtime_t::hw */
@@ -722,6 +723,12 @@ typedef struct {
     /* EA C3 stall detector (arrival_settle_tick): ring of ten 30 s average temperatures; stalled when
      * the signed slope across the full 300 s is under EXEC_ARRIVAL_STALL_RATE_C_PER_MIN. */
     float    settle_ring[10];
+    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 7): 300 s duty mean, ten 30 s buckets like settle_ring (ticked in arrival_settle_tick(), valid-reading
+     * ticks only). NOT cleared by arrival_settle_reset(): the mean must survive dwell entry and segment changes. Cleared at run start with the zone. */
+    float    duty_ring[10];
+    float    duty_acc;
+    float    duty_acc_s;
+    uint8_t  duty_nb;
     float    settle_acc;
     float    settle_acc_s;
     uint8_t  settle_nb;
@@ -1176,6 +1183,12 @@ typedef struct {
     uint8_t trim_drop_mask;
     uint8_t trim_drop_why;
     uint8_t trim_drop_zone;
+    /* WP7a (docs/WITNESS_CONE_PLAN.md sec 4.6, 7): the witness record of this firing (pure module witness_record.c; PSRAM like the rest of
+     * s_exec) and the credit-suppression segment. witness_seg is 0xFF (WITNESS_REC_SEG_NONE) until witness_setup names the peak
+     * segment, is cleared at run start and kept for the run; on that segment the dwell-credit spend is forced to 0. Both are written
+     * under s_exec.lock. Never initialise to a non-zero value in the definition (.data is full): profile_executor_start() sets 0xFF. */
+    uint8_t witness_seg;
+    witness_record_t witness;
 } s_exec_state_t;
 
 extern s_exec_state_t s_exec;
@@ -1610,6 +1623,8 @@ bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, flo
 #define EXEC_FINISH_SHORT_LOW_DUTY_CLEAR_S 60.0f /* duty must stay low this long to clear the latch (EA-15) */
 #define EXEC_FINISH_SHORT_PEER_C   35.0f /* another valid zone reading must be within this of the stalled zone (EA-11 cross-check) */
 void arrival_settle_tick(zone_runtime_t *z, float actual_c, float duty, float dt_s);
+/* WP7a: mean duty over the last (up to) 300 s of completed 30 s buckets; false (and *out 0) while no bucket has completed. */
+bool zone_duty_mean_300s(const zone_runtime_t *z, float *out);
 bool arrival_zone_ok(float actual_c, float target_c, float band_c, bool settled);
 bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c);
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c);

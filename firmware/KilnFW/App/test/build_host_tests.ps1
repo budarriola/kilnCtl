@@ -246,6 +246,7 @@ try {
         (Join-Path $testDir "test_witness_tc.c"),
         (Join-Path $testDir "test_witness_hotstart.c"),
         (Join-Path $testDir "test_witness_trim.c"),
+        (Join-Path $testDir "test_witness_record.c"),
         (Join-Path $testDir "test_ramp_lock_onesided.c"),
         (Join-Path $testDir "test_zone_sweep_relay_off_wiring.c"),
         (Join-Path $testDir "test_lowlink_wiring.c"),
@@ -296,6 +297,7 @@ try {
         (Join-Path $driversDir "control/witness_tc.c"),
         (Join-Path $driversDir "control/witness_hotstart.c"),
         (Join-Path $driversDir "control/witness_trim.c"),
+        (Join-Path $driversDir "control/witness_record.c"),
         (Join-Path $driversDir "control/thermal_guard.c"),
         (Join-Path $driversDir "control/tc_lag_comp.c"),
         (Join-Path $driversDir "control/on_off_trigger_decide.c"),
@@ -1240,7 +1242,7 @@ try {
             "`"$(Join-Path $driversDir 'common/stack_margin.c')`" `"$(Join-Path $driversDir 'common/startup_faults.c')`" `"$(Join-Path $driversDir 'control/zone_coupling_solve.c')`" " +
             "`"$(Join-Path $driversDir 'control/adaptive_tune.c')`" `"$(Join-Path $driversDir 'control/adaptive_tune_model.c')`" " +
             "`"$(Join-Path $driversDir 'control/adaptive_tune_ki.c')`" `"$(Join-Path $driversDir 'control/pid_autotune.c')`" " +
-            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/on_off_trigger_decide.c')`" " +
+            "`"$(Join-Path $driversDir 'control/cone_table.c')`" `"$(Join-Path $driversDir 'control/heatwork_estimator.c')`" `"$(Join-Path $driversDir 'control/witness_cone.c')`" `"$(Join-Path $driversDir 'control/witness_record.c')`" `"$(Join-Path $driversDir 'control/witness_learn.c')`" `"$(Join-Path $driversDir 'control/witness_hotstart.c')`" `"$(Join-Path $driversDir 'control/profile_executor_weak_release.c')`" `"$(Join-Path $driversDir 'control/on_off_trigger_decide.c')`" " +
             # relay_off_tracker.c (profile_executor_relay_io.c/_run.c seed the on/off
             # min_off_s holds from it) is pure apart from hal_time_now_us(), which
             # fake_time.c supplies; the test advances that clock to age the tracker.

@@ -25,6 +25,8 @@ esp_err_t profile_executor_start(kiln_io_t *io_or_null, MAX31856BusClass *thermo
                                   SafetyLinkClass *safety_or_null)
 {
     memset(&s_exec, 0, sizeof(s_exec));
+    s_exec.witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: .bss is zero, "no witness segment" is 0xFF */
+    witness_rec_reset(&s_exec.witness, false);
     s_exec.io = io_or_null;
     s_exec.thermo_bus = thermo_bus_or_null;
     s_exec.safety = safety_or_null;

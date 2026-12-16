@@ -55,6 +55,7 @@ void run_test_autotune_allzones_ident(void);
 void run_test_witness_learn(void);
 void run_test_witness_tc(void);
 void run_test_witness_hotstart(void);
+void run_test_witness_record(void);
 void run_test_witness_trim(void);
 void run_test_profile_feasibility(void);
 void run_test_profile_plan_curve(void);
@@ -220,6 +221,7 @@ int main(void)
     run_test_witness_learn();
     run_test_witness_tc();
     run_test_witness_hotstart();
+    run_test_witness_record();
     run_test_witness_trim();
     run_test_profile_feasibility();
     run_test_profile_plan_curve();
