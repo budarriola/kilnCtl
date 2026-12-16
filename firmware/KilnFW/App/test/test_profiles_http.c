@@ -3152,7 +3152,9 @@ static void test_profiles_delete_start_race_l23(void)
     s_profile_rev_unknown[4] = false;
     (void)profiles_favorites_set(4, false);
     TEST_CHECK(profiles_http_slot_runnable(4), "failed delete leaves the slot runnable");
+    const uint32_t epoch_before = live_profile_change_epoch();
     TEST_CHECK(profiles_delete_slot(4) == PROFILES_DELETE_OK, "retry succeeds");
+    TEST_CHECK(live_profile_change_epoch() != epoch_before, "WP10: a successful delete moves the profile-store change epoch (the witness status cache must not outlive it)");
     TEST_CHECK(profiles_delete_slot(4) == PROFILES_DELETE_NOT_FOUND, "deleting it again is NOT_FOUND");
 }
 
