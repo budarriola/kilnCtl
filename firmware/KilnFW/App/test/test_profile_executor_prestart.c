@@ -1260,16 +1260,21 @@ bool autotune_engine_abort_bounded(const char *reason, uint32_t timeout_ms)
     return true;
 }
 void autotune_engine_abort_operator(const char *reason);
+static int g_abort_seq = 0, g_abort_seq_plain = 0, g_abort_seq_op = 0; /* call order of the two entry points */
+static bool g_autotune_abort_op_saw_lock = false;                       /* the executor's board lock as it stood when the operator Stop was requested */
 static int g_autotune_abort_op_calls = 0; /* MED-1: the operator Stop is a DIFFERENT entry point from the fault abort, and the labelling is what is under test */
 void autotune_engine_abort_operator(const char *reason)
 {
     g_autotune_abort_op_calls++;
+    g_abort_seq_op = ++g_abort_seq;
+    g_autotune_abort_op_saw_lock = s_exec.at_board_lock;
     snprintf(g_last_autotune_abort_reason, sizeof(g_last_autotune_abort_reason), "%s", reason ? reason : "");
 }
 static bool g_autotune_abort_saw_lock = false; /* the executor's board lock as it stood when the fault abort was requested (raw read: the caller holds s_exec.lock) */
 void autotune_engine_abort(const char *reason)
 {
     g_autotune_abort_calls++;
+    g_abort_seq_plain = ++g_abort_seq;
     g_autotune_abort_saw_lock = s_exec.at_board_lock;
     if (reason) {
         strncpy(g_last_autotune_abort_reason, reason, sizeof(g_last_autotune_abort_reason) - 1);
@@ -17290,6 +17295,7 @@ static void test_e3o_halt_and_heartbeat(void)
     g_last_autotune_abort_reason[0] = '\0';
     g_stub_allzones_active = true;
     profile_executor_halt(); /* the LCD Stop, the web Stop and the PC Stop all end here */
+    TEST_CHECK(g_autotune_abort_op_saw_lock, "the operator Stop is requested BEFORE the board lock clears (a tick in between would read the clear as a fault)");
     TEST_CHECK(!profile_executor_at_board_lock() && g_autotune_abort_op_calls == 1 && g_autotune_abort_calls == 0 && strstr(g_last_autotune_abort_reason, "stopped by the operator") != NULL,
                "Stop in the gap: the board lock clears and the engine is asked to abort (it ends within a tick)");
     /* and a Stop out of RUNNING (ramp phase) asks it too */
@@ -17338,10 +17344,9 @@ static void test_e3o_halt_and_heartbeat(void)
     g_relay_write_calls = 0;
     g_autotune_abort_calls = 0;
     g_autotune_abort_op_calls = 0;
-    g_autotune_abort_saw_lock = false;
     monitor_only_one_tick(1, 25.0f);
-    TEST_CHECK(g_autotune_abort_calls == 1 && g_autotune_abort_op_calls == 0 && g_autotune_abort_saw_lock,
-               "the heartbeat watchdog asks the engine for a FAULT abort (not an operator Stop), and does so BEFORE the board lock clears");
+    TEST_CHECK(g_autotune_abort_calls == 0 && g_autotune_abort_op_calls == 0,
+               "the heartbeat watchdog makes no call into the engine under s_exec.lock and never asks for an operator Stop: the cleared lock alone is the engine's fault signal");
     TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
                "120 s of silence: the autotune-owned relays are forced off and released, the board lock is cleared");
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
@@ -17365,9 +17370,12 @@ static void test_e3k_snapshot_watchdog_backstop(void)
     monitor_only_one_tick(2, 25.0f);
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING, "a snapshot restarts the 120 s window");
     g_test_stub_tick = t0 + 119000u + 119000u + 2000u;
+    g_autotune_abort_calls = 0; g_autotune_abort_op_calls = 0; g_abort_seq = g_abort_seq_plain = g_abort_seq_op = 0;
     monitor_only_one_tick(3, 25.0f);
     TEST_CHECK(s_exec.state != PROFILE_EXEC_RUNNING && !profile_executor_at_board_lock(), "past 120 s: the executor halted the run itself (relays off)");
     TEST_CHECK(s_exec.state != PROFILE_EXEC_FAULTED && s_exec.global_fault_source == 0, "a halt, not a fault: no latch was set");
+    TEST_CHECK(g_autotune_abort_calls >= 1 && g_abort_seq_plain < g_abort_seq_op,
+               "LOW-1: the watchdog's halt asks the engine for a FAULT abort first (the operator ask that exec_halt_impl makes after it never upgrades a pending fault)");
     free(snap);
     profile_executor_halt();
     g_test_stub_tick = 0;

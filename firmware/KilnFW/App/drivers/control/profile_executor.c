@@ -884,6 +884,9 @@ void executor_task_entry(void *arg)
             xSemaphoreGive(s_exec.lock);
             ESP_LOGE(PE_TAG, "autotune run: no engine snapshot for %u ms -- halting the run (relays off)",
                      (unsigned)PROFILE_EXEC_AT_SNAPSHOT_WDT_MS);
+            /* LOW-1: this halt is a fault, not an operator Stop: ask the engine for a fault abort first (a pending fault is never upgraded by the
+             * operator ask exec_halt_impl makes next; bounded, the engine may be wedged). */
+            (void)autotune_engine_abort_bounded("engine snapshot lost", 100u);
             (void)exec_halt_impl(false);
             continue;
         }
@@ -892,9 +895,8 @@ void executor_task_entry(void *arg)
          * heartbeat goes stale: force its relays off and give back its claims and K4. One shot: the board lock is cleared. */
         if (s_exec.at_run && s_exec.at_board_lock && s_exec.state == PROFILE_EXEC_IDLE && s_exec.at_hb_tick != 0 &&
             (TickType_t)(now - s_exec.at_hb_tick) >= pdMS_TO_TICKS(PROFILE_EXEC_AT_SNAPSHOT_WDT_MS)) {
-            /* MED-1: a fault abort is requested BEFORE the lock clears, so the engine reads the cleared lock as a fault, not an operator Stop
-             * (order s_exec.lock -> s_at.lock; for an all-zones run abort_locked only sets a flag). */
-            (void)autotune_engine_abort("engine heartbeat lost");
+            /* MED-1: a board lock cleared with no operator request is read by the engine as a fault, not an operator Stop (az_relay_tick), so no
+             * call into the engine is made here: s_at.lock must never be waited on with s_exec.lock held (a wedged engine is exactly this case). */
             s_exec.at_board_lock = false;
             s_exec.at_hb_tick = 0;
             xSemaphoreGive(s_exec.lock);

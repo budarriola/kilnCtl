@@ -70,9 +70,6 @@ bool exec_halt_impl(bool keep_at_lock)
             return false;
         }
     }
-    if (s_exec.at_run) {
-        s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
-    }
     /* E3o (H1): an operator Stop ends an all-zones run for good: the board lock must not clear while the engine still heats (the relay phase
      * runs with the executor IDLE), so the engine is asked to end its run through its single exit funnel (relays off, claims released). The
      * request is a flag the engine task consumes within a tick; s_exec.lock -> s_at.lock is the existing order. */
@@ -82,10 +79,15 @@ bool exec_halt_impl(bool keep_at_lock)
     const uint8_t abort_az = (s_exec.at_run && !keep_at_lock)
                                  ? (((s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED || s_exec.state == PROFILE_EXEC_IDLE) && s_exec.global_fault_source == 0) ? 2u : 1u)
                                  : 0u;
+    /* LOW-2: the engine is asked BEFORE the board lock clears (s_exec.lock -> s_at.lock is the allowed order): a cleared lock with no request is read as a
+     * fault, so a tick that ran between the two would turn a real operator Stop into a REFUSED result. */
+    if (abort_az) exec_halt_ask_engine(abort_az == 2u);
+    if (s_exec.at_run) {
+        s_exec.at_board_lock = keep_at_lock; /* E3g: a Stop frees the board, also in the hand-over gap (IDLE) */
+    }
     if (!keep_at_lock) s_exec.at_relay_mask = 0u; /* E3o (M4) */
     if (s_exec.state == PROFILE_EXEC_IDLE) {
         xSemaphoreGive(s_exec.lock);
-        if (abort_az) exec_halt_ask_engine(abort_az == 2u);
         return true;
     }
     force_all_relays_off();
@@ -164,7 +166,6 @@ bool exec_halt_impl(bool keep_at_lock)
         s_exec.run_end_busy = true; /* profile_executor_run() refuses until the run-end work below is done */
     }
     xSemaphoreGive(s_exec.lock);
-    if (abort_az) exec_halt_ask_engine(abort_az == 2u);
 
     if (fs_need_persist) {
         firing_trace_end(); /* FD-02: final synchronous flush of this firing's trace */
