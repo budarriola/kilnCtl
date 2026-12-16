@@ -36,9 +36,9 @@
  * buffer itself lives -- see the handler's own comment below. */
 
 /* ---- E6: the all-zones (M1) additions (docs/AUTOTUNE_ALL_ZONES_PLAN.md "E6 as built") ------------------------------------
- * Every temperature this block and the all-zones trace.csv print is in the user's selected unit (unit_pref), deltas
- * (K_i, k') with the delta map; storage stays Celsius. NaN prints as null. The legacy fields of /api/autotune above stay
- * Celsius, like every other route; `temp_unit` in this block says which unit the az_* temperatures use. */
+ * The JSON stays Celsius throughout (one unit per document, like every other route); `temp_unit` says the user's selected
+ * unit and the front end converts. NaN prints as null. The trace.csv download is the exception: a user-facing file, so it is
+ * in the selected unit with the unit in the column names. */
 static const struct { uint16_t mask; const char *name; } k_az_flag_names[] = {
     {AUTOTUNE_AZ_FLAG_CP_STOP, "cp_stop"},           {AUTOTUNE_AZ_FLAG_CP_UNCONVERGED, "cp_unconverged"},
     {AUTOTUNE_AZ_FLAG_CP_NO_CURVE, "cp_no_curve"},   {AUTOTUNE_AZ_FLAG_CLIMB_DONE, "climb_done"},
@@ -58,7 +58,7 @@ static const char *const k_az_seg_phase_names[] = {"ramp", "checkpoint", "climb"
 static int az_num(char *d, size_t cap, float v, int kind, const char *fmt)
 {
     if (!isfinite(v)) return snprintf(d, cap, "null");
-    if (kind != AZ_KIND_NONE) v = unit_pref_convert(v, unit_pref_get(), (unit_pref_kind_t)kind);
+    (void)kind; /* JSON is always Celsius */
     return snprintf(d, cap, fmt, (double)v);
 }
 
@@ -108,7 +108,7 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     o += (size_t)w;
     if (o + 24 >= cap) goto undo;
     o += (size_t)az_num(json + o, cap - o, st->est_remaining_s, AZ_KIND_NONE, "%.0f");
-    w = snprintf(json + o, cap - o, ",\"t_test\":");
+    w = snprintf(json + o, cap - o, ",\"t_test_c\":");
     if (w < 0 || (size_t)w >= cap - o) goto undo;
     o += (size_t)w;
     if (o + 24 >= cap) goto undo;

@@ -276,13 +276,13 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");
     TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i");
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
-    TEST_CHECK(strstr(s_reply, "\"t_test\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
+    TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
     TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
     unit_pref_fake_set(UNIT_PREF_FAHRENHEIT);
     get(autotune_status_get_handler);
-    TEST_CHECK(strstr(s_reply, "\"t_test\":1832.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "T_test 1000 C prints 1832.0 F");
-    TEST_CHECK(strstr(s_reply, "\"az_k_i\":[180.000,null]") != NULL, "K_i is a delta: x9/5 with no +32");
-    TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i dimensionless: unchanged in F");
+    TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "unit F selected: JSON stays Celsius, temp_unit says F");
+    TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i stays Celsius per duty in F too");
+    TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i unchanged in F");
     reset();
     f_status.state = AUTOTUNE_ENGINE_IDLE;
     get(autotune_status_get_handler);
