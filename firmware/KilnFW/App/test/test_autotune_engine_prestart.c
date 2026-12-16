@@ -10574,6 +10574,45 @@ static void test_e3o_relay_guards_case6(void)
                        "E3r N2: a zone cooling 1.8 C/min below T_test in the window raises no guard 1/2 trip (commanded duty is 0)");
             o_cleanup();
         }
+        {   /* the 16 h cap: outside a window it ends the run (RELAY_SHORT Quick result); a running verification window finishes its verdict first */
+            for (int sc = 0; sc < 2; sc++) {
+                TEST_CHECK(o_to_relay(u3), "to the relay");
+                for (int i = 0; i < 300 && k_running(); i++) o_tick();
+                az_ws_t *rw = s_at.az_ws;
+                for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
+                rw->kiln_max_c = 5000.0f;
+                if (sc == 1) {
+                    az_relay_verify_begin(rw, 0u);
+                    TEST_CHECK(rw->rl_vf, "E3r cap: the window is open");
+                }
+                rw->start_tick = (TickType_t)0 - (TickType_t)(17u * 3600u * (uint32_t)configTICK_RATE_HZ); /* the run is 17 h old */
+                o_tick();
+                if (sc == 0) {
+                    TEST_CHECK(!k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) != 0u, "E3r cap: past 16 h outside a window the run ends (RELAY_SHORT Quick result)");
+                } else {
+                    TEST_CHECK(k_running() && rw->rl_vf && (rw->flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) == 0u, "E3r cap: past 16 h inside a window the run goes on");
+                    int n = 0;
+                    for (; n < (int)AZ_RL_VERIFY_S + 5 && k_running(); n++) { rw->rl_wtick = 0u; o_tick(); }
+                    TEST_CHECK(!k_running() && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_SHORT) == 0u,
+                               "E3r cap: the window finished its verdict (RELAY_LIMIT Quick result), not the cap");
+                }
+                o_cleanup();
+            }
+        }
+        {   /* the status call: a window tick still publishes the live status */
+            TEST_CHECK(o_to_relay(u3), "to the relay");
+            for (int i = 0; i < 300 && k_running(); i++) o_tick();
+            az_ws_t *rw = s_at.az_ws;
+            for (int q = 0; q < 3; q++) s_at.zr[rw->zi[q]].guard_cfg.max_temp_c = 5000.0f;
+            rw->kiln_max_c = 5000.0f;
+            az_relay_verify_begin(rw, 0u);
+            s_at.actual_c = -999.0f;
+            s_at.actual_valid = false;
+            rw->rl_wtick = 0u;
+            o_tick();
+            TEST_CHECK(rw->rl_vf && s_at.actual_valid && s_at.actual_c > -900.0f && s_at.az_phase == AUTOTUNE_AZ_RELAY, "E3r status: a tick inside the verification window still publishes the live status");
+            o_cleanup();
+        }
         /* the kiln limit never waits on the window */
         for (int sc = 0; sc < 3; sc++) {
             TEST_CHECK(o_to_relay(u3), "to the relay");
