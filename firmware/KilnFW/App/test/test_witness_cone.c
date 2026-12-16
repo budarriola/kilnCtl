@@ -25,6 +25,7 @@
 #include "../drivers/control/cone_table.h"
 #include "../drivers/control/heatwork_estimator.h"
 #include "../drivers/control/witness_cone.h"
+#include "../drivers/control/witness_tc.h"
 #include "heatwork_chart_points.h"
 
 #include <math.h>
@@ -476,6 +477,29 @@ static void test_forecast(void)
         for (int i = 0; i < 30 * 60; i++) heatwork_accumulate(&r, 1212.0f - 5.0f, true, 1.0f, true);
         TEST_CHECK(rel_err(fc(c6, 5.0, &it), r.f[c6]) < 0.005, "an instant trim holds the whole hold at the goal");
         it.trim_slew_c_hr = 60.0f;
+    }
+
+    {   // Decision 69 (MED-2a): an odd zone's trim grows in the ramp at the odd slew (2x, <= 240 C/h), so the own setpoint climbs at the ramp rate plus the slew
+        witness_fc_in_t od = it;
+        od.odd_traj = true;
+        od.peak_hold_min = 30.0f;
+        const double d = 1200.0 - 20.0, gain = 12.0; // 120 C/h over 19.7 h would be 2360 C: the goal (12 C) bounds it
+        const witness_seg_t grown[1] = {{1212.0f, (float)(60.0 * (d + gain) / d), 30.0f}};
+        witness_fc_in_t ig = {.seg = grown, .n = 1, .start_c = 20.0f, .peak_idx = -1};
+        TEST_CHECK_NEAR(fc(c6, 5.0, &od), fc(c6, 5.0, &ig), 1e-9, "d69: the odd zone's trim is fully grown by the time the ramp arrives (the ramp climbs a little faster to the higher goal)");
+        TEST_CHECK(fc(c6, 5.0, &od) > fc(c6, 5.0, &it) + 1e-6, "d69: an odd zone forecasts more F than the same trim slewing from the hold at the finish rate");
+        witness_fc_in_t fin = it;
+        fin.trim_now_c = 12.0f;
+        witness_fc_in_t fino = fin;
+        fino.odd_traj = true;
+        TEST_CHECK_NEAR(fc(c6, 5.0, &fin), fc(c6, 5.0, &fino), 1e-12, "d69: nothing left to grow: odd_traj changes nothing");
+        witness_fc_in_t neg = it;
+        neg.trim_final_c = -12.0f;
+        witness_fc_in_t nego = neg;
+        nego.odd_traj = true;
+        TEST_CHECK(fc(c6, 5.0, &nego) <= fc(c6, 5.0, &neg) + 1e-9 && fc(c6, 5.0, &nego) > fc(c6, 5.0, &neg) * 0.8, "d69 LOW-1: a lowering trim does not grow in the ramp (only the slew in the hold is faster)");
+        TEST_CHECK(witness_tc_odd_slew_c_hr(60.0f) == 120.0f && witness_tc_odd_slew_c_hr(200.0f) == 240.0f && witness_tc_odd_slew_c_hr(300.0f) == 300.0f &&
+                   witness_tc_odd_slew_c_hr(0.0f) == 0.0f, "d69 LOW-4: the odd slew is 2x, at most 240 C/h, never below the finish rate");
     }
 
     // Dwelling in the peak. Stalled 10 C under the target: held at what it reaches.

@@ -304,6 +304,8 @@ typedef struct {
     unsigned mask;        // zones whose sets are observed
     int misread_firing;   // 0 none; else added to the reported firing-cone state (clamped), e.g. -2
     bool force_firing_down; // report the firing (and guide) cone Down regardless of truth (W9)
+    unsigned misread_mask;  // zones the misread_firing applies to (0 = every requested zone)
+    unsigned upright_mask;  // zones whose three cones are all reported Upright at this look regardless of truth (false-flag grid FF)
 } ev_t;
 
 typedef struct {
@@ -878,9 +880,10 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
     const bool tcexec = !getenv("WP3_NO_TCEXEC");
     const char *te_off = getenv("WP3_TCEXEC_OFF"); // ablation: any of "ramp", "2x", "fu" (comma list) switches that part off
     const bool te_ramp = tcexec && !(te_off && strstr(te_off, "ramp"));
-    const double te_mult = (tcexec && !(te_off && strstr(te_off, "2x"))) ? (double)WITNESS_TC_SLEW_MULT : 1.0;
+    const bool te_2x = tcexec && !(te_off && strstr(te_off, "2x"));
+    const bool te_fc = te_ramp && te_2x && !(te_off && strstr(te_off, "fc")); // the forecast follows the odd zone's real trajectory (MED-2a)
     const bool te_fu = tcexec && !(te_off && strstr(te_off, "fu"));
-    unsigned tc_seen_reason[NZ] = {0}; // production: witness_record tc_run.reason (the control reasons of the committed looks)
+    unsigned fu_mask_sim = 0; // production: witness_record fu_mask (zones that already asked), cleared on replaced_prev (LOW-3)
     ev_t fu_ev = {EV_RAMP, 0.0, 0u, 0, false};
     double fu_due_s = 0.0;
     fired[7] = true; // nothing pending
@@ -968,7 +971,9 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                     st[z][1] = WITNESS_DOWN;
                     st[z][0] = WITNESS_DOWN;
                 }
-                if (ev->misread_firing) {
+                if (ev->upright_mask & (1u << z))
+                    for (int k = 0; k < WITNESS_SET_CONES; k++) st[z][k] = WITNESS_UPRIGHT;
+                if (ev->misread_firing && (ev->misread_mask == 0u || (ev->misread_mask & (1u << z)))) {
                     int v = (int)st[z][1] + ev->misread_firing;
                     st[z][1] = (witness_state_t)(v < 0 ? 0 : (v > 3 ? 3 : v));
                 }
@@ -1112,6 +1117,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 fc[z].trim_now_c = (float)trim_app[z];
                 fc[z].trim_final_c = (float)trim_prof[z];
                 fc[z].trim_slew_c_hr = (float)slew;
+                fc[z].odd_traj = te_fc && w.tc_odd[z];
                 fc[z].fast_rate_c_hr = 60.0f;
                 memset(&zi[z], 0, sizeof zi[z]);
                 zi[z].zone = z;
@@ -1342,12 +1348,12 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                 }
             }
             if (!pre && te_fu) { // decision 69 (3): the record's commit_look sets followup_min for a zone / direction no earlier look flagged
-                const unsigned own = WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB; // not AHEAD: its follow-up only raised the neighbours of a low reader (measured)
-                bool fresh = false;
-                for (int z = 0; z < NZ; z++) {
-                    if (tcpre.reason[z] & own & ~tc_seen_reason[z]) fresh = true;
-                    tc_seen_reason[z] |= tcpre.reason[z];
-                }
+                // not AHEAD: its follow-up only raised the neighbours of a low reader (measured); tcpre is empty for a zones_differ look (LOW-2)
+                for (int z = 0; z < NZ; z++)
+                    if (repl_z[z]) fu_mask_sim &= ~(1u << z);
+                const unsigned bm = witness_tc_behind_mask(&tcpre);
+                const bool fresh = (bm & ~fu_mask_sim) != 0u;
+                fu_mask_sim |= bm;
                 if (fresh) {
                     fu_ev.mask = req;
                     fu_due_s = t + 60.0 * WITNESS_TC_FOLLOWUP_LOOK_MIN;
@@ -1381,8 +1387,8 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         if (!dwelling) {
             if (te_ramp && seg == PEAK_SEG && trim_seg == PEAK_SEG) // decision 69 (1): an odd zone's trim also slews while the peak segment ramps or waits to arrive (production in_trim_seg && !dwelling)
                 for (int z = 0; z < NZ; z++) {
-                    if (!w.tc_odd[z]) continue;
-                    const double step = slew * te_mult * DT_S / 3600.0;
+                    if (!w.tc_odd[z] || !(trim_prof[z] > 0.0)) continue; // LOW-1: growth in the ramp only towards a positive trim
+                    const double step = (te_2x ? (double)witness_tc_odd_slew_c_hr((float)slew) : slew) * DT_S / 3600.0;
                     const double d = trim_prof[z] - trim_app[z];
                     trim_app[z] += d > step ? step : (d < -step ? -step : d);
                 }
@@ -1407,7 +1413,7 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         } else {
             elapsed_s += DT_S;
             for (int z = 0; z < NZ; z++) {
-                const double step = slew * (w.tc_odd[z] ? te_mult : 1.0) * DT_S / 3600.0;
+                const double step = (w.tc_odd[z] && te_2x ? (double)witness_tc_odd_slew_c_hr((float)slew) : slew) * DT_S / 3600.0;
                 const double d = trim_prof[z] - trim_app[z];
                 trim_app[z] += d > step ? step : (d < -step ? -step : d);
             }
@@ -2150,6 +2156,8 @@ static void cell_cfg(fcfg_t *c, const cell_t *cl)
 // W7 / W10 / W15 / T8 share this runner. `mod` lets the caller change each cell's config.
 typedef void (*mod_fn)(fcfg_t *c, const cell_t *cl, int variant);
 
+typedef void (*post_fn)(fcfg_t *c, int variant);
+static post_fn g_post = NULL; // called on every grid cell after the grid added its re-observations
 static bool g_reobs = true; // owner 2026-12-14: grid cells re-observe at 50% and 90% of the hold
 static int g_stride = 1; // info-only variant: every g_stride-th cell
 
@@ -2345,6 +2353,7 @@ static void run_grid(const char *id, mod_fn mod, int nvar, bool small, grid_gate
                 if (dense) add_ev(&c, EV_HOLD_FRAC, 0.7, lm);
                 add_ev(&c, EV_HOLD_FRAC, 0.9, lm);
             }
+            if (g_post) g_post(&c, v);
             learned_t L;
             memset(&L, 0, sizeof L);
             static fres_t r;
@@ -2471,6 +2480,30 @@ static void mod_t8l(fcfg_t *c, const cell_t *cl, int v) // T8L: the middle TC re
     (void)cl;
     c->tc_off[1] = -T8_COLD[v % 4];
     c->coupling_ratio = (v / 4) == 0 ? 0.1f : 1.5f;
+}
+// FF (decision 69 MED-2b): a HEALTHY kiln (no TC offset) with one false flag injected on the middle zone's first look: v0 / v1 its firing cone misread one / two
+// states behind (a wrong BEHIND), v2 its three cones all read Upright (a wrong UPRIGHT_LB), v3 a slow cone: the middle TC 5 C high, so its cones really lag 5 C.
+static void ff_inject(fcfg_t *c, int idx, int v)
+{
+    if (v == 0 || v == 1) c->ev[idx].misread_firing = -(v + 1), c->ev[idx].misread_mask = 0x2;
+    else if (v == 2) c->ev[idx].upright_mask = 0x2;
+    else c->tc_off[1] = 5.0f;
+}
+static void mod_ff(fcfg_t *c, const cell_t *cl, int v)
+{
+    (void)cl;
+    c->coupling_ratio = 0.1f;
+    if (c->nev >= 1) ff_inject(c, 0, v);
+}
+// FFL: the same false flags on the firing's LAST look (nothing after it can correct it), injected after the grid added its re-observations.
+static void mod_ffl(fcfg_t *c, const cell_t *cl, int v)
+{
+    (void)cl;
+    c->coupling_ratio = 0.1f;
+}
+static void post_ffl(fcfg_t *c, int v)
+{
+    if (c->nev >= 1) ff_inject(c, c->nev - 1, v);
 }
 static void mod_t8(fcfg_t *c, const cell_t *cl, int v)
 {
@@ -3307,6 +3340,12 @@ int main(void)
         g_twin = g_twin_info = true;
         run_grid("T8L", mod_t8l, 8, true, GATE_REPORT, true, 0, false, 240);
         g_twin = g_twin_info = false;
+        printf("FF false flag on a healthy kiln: the middle zone's first look misread behind by 1 / 2 states, read all-Upright, or a 5 C slow cone (decision 69 MED-2b, report only)\n");
+        run_grid("FF", mod_ff, 4, true, GATE_REPORT, true, 0, false, 120);
+        printf("FFL: the same false flags on the firing's LAST look (nothing after it can correct them)\n");
+        g_post = post_ffl;
+        run_grid("FFL", mod_ffl, 4, true, GATE_REPORT, true, 0, false, 120);
+        g_post = NULL;
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");

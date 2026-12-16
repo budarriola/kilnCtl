@@ -7,6 +7,7 @@
 
 #include "cone_table.h"
 #include "heatwork_estimator.h"
+#include "witness_tc.h"
 
 witness_state_t witness_state_from_f(double f)
 {
@@ -206,9 +207,9 @@ static bool fc_in_ok(const witness_fc_in_t *in)
 }
 
 // Minutes of the peak hold the trim slew takes (the dwell timer runs during it, sec 4.8).
-static double slew_minutes(const witness_fc_in_t *in)
+static double slew_minutes(double tn, double tf, double slew_c_hr)
 {
-    return in->trim_slew_c_hr > 0.0f ? fabs((double)in->trim_final_c - in->trim_now_c) / in->trim_slew_c_hr * 60.0 : 0.0;
+    return slew_c_hr > 0.0 ? fabs(tf - tn) / slew_c_hr * 60.0 : 0.0;
 }
 
 // dwell_dt_scale (WITNESS_GUARD_LAG_DECAY for the guard cap, else 1): from the peak dwell on (the trim slew and the hold, not
@@ -224,7 +225,9 @@ static void walk(wk_t *w, const witness_fc_in_t *in, double dwell_dt_scale)
             wk_hold(w, t, sg->hold_min);
             continue;
         }
-        const double tn = in->trim_now_c, tf = in->trim_final_c;
+        double tn = in->trim_now_c;
+        const double tf = in->trim_final_c;
+        const double slew = in->odd_traj ? (double)witness_tc_odd_slew_c_hr(in->trim_slew_c_hr) : (double)in->trim_slew_c_hr;
         double goal = (double)sg->target_c + tf;
         if (in->dwelling_peak) {
             // Holding already: a stalled zone holds at what it actually reaches (sec 4.4); the slew starts at
@@ -232,15 +235,24 @@ static void walk(wk_t *w, const witness_fc_in_t *in, double dwell_dt_scale)
             const double reach = (double)in->start_c + (tf - tn);
             if (in->stalled_peak && reach < goal) goal = reach;
             t = goal - (tf - tn);
+        } else if (in->odd_traj && slew > 0.0 && tf > 0.0 && tf > tn && sg->rate_c_hr > 0.0f && (double)sg->target_c > t) {
+            // Decision 69 (MED-2a): the odd zone's trim grows during the ramp (and the wait to arrive), so the own setpoint climbs at the ramp rate plus
+            // the slew: the rise to the peak is d, takes d / rate hours, in which the trim gains up to slew * that, bounded by the goal.
+            const double d = (double)sg->target_c - t;
+            double gain = slew * (d / (double)sg->rate_c_hr);
+            if (gain > tf - tn) gain = tf - tn;
+            wk_ramp_to(w, &t, (double)sg->target_c + tn + gain, (float)((double)sg->rate_c_hr * (d + gain) / d), fast);
+            tn += gain;
+            goal = (double)sg->target_c + tf;
         } else {
             wk_ramp_to(w, &t, (double)sg->target_c + tn, sg->rate_c_hr, fast);
         }
         double hold = in->peak_hold_min > 0.0f ? (double)in->peak_hold_min : 0.0;
         if (dwell_dt_scale != 1.0 && w->dt_c > 0.0) w->dt_c *= dwell_dt_scale;
-        if (in->trim_slew_c_hr > 0.0f) {
-            double sm = slew_minutes(in);
+        if (slew > 0.0) {
+            double sm = slew_minutes(tn, tf, slew);
             if (sm > hold) sm = hold;
-            wk_move(w, &t, goal, in->trim_slew_c_hr, sm);
+            wk_move(w, &t, goal, (float)slew, sm);
             hold -= sm;
             if (hold > 0.0) t = goal; // slew finished (sm == slew time) or no slew
         } else {
@@ -330,7 +342,10 @@ static double hold_min_ex(int cone, double f_now, double s_now, double dt_c, con
     if (a >= f_target) return 0.0;
     // F is not linear in the hold while the trim slews (the dwell timer runs during it): bisect there,
     // then the hold at the goal is linear.
-    const double sm = slew_minutes(in);
+    // Any span >= the true slew span gives the same answer (F is linear in the hold after it): the odd zone's slew starts from a trim already grown in the
+    // ramp, so its true span is at most this one.
+    const double sm = slew_minutes((double)in->trim_now_c, (double)in->trim_final_c,
+                                   in->odd_traj ? (double)witness_tc_odd_slew_c_hr(in->trim_slew_c_hr) : (double)in->trim_slew_c_hr);
     double base = a, h0 = 0.0;
     if (sm > 0.0) {
         w.peak_hold_min = (float)sm;

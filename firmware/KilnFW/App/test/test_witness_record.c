@@ -1113,6 +1113,28 @@ static void test_wp7c_followup_look(void)
     TEST_CHECK(tcx_commit(&d) && d.r.tc_last.followup_min == 0u, "d69: zones_differ asks for no follow-up");
 }
 
+// LOW-2 / LOW-3: a zones_differ look asks for nothing and leaves the follow-up memory alone; a replacement makes the zone ask again
+static void test_wp7c_followup_differ_and_replace(void)
+{
+    tcx_t x;
+    tcx_init(&x, 0.0, 12.0, 0.0); // two bending zones differ, zone 2 all-Upright at a low lower bound: zones_differ names nobody
+    x.f[2] = wi_lb(3.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u && x.r.fu_mask == 0u && x.r.odd_mask == 0u, "d69 LOW-2: a zones_differ look with an Upright zone asks for nothing and remembers nothing");
+    x.f[1] = wi_bent(0.0);
+    x.f[2] = wi_bent(12.0);
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN, "d69 LOW-2: the first real flag afterwards still asks");
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69: the same flag again asks for nothing");
+    x.f[2].replaced_prev = true; // decision 55: a replacing look restarts the zone
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN && x.r.odd_mask == 0x04u, "d69 LOW-3: a re-flag after a replacement asks again");
+    x.f[2].replaced_prev = false;
+    tcx_eval(&x);
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69 LOW-3: and then not again");
+}
+
 // MED-1: the commit trusts nothing the caller computed: a fresh token, the record recomputes the rest
 static void test_wp7c_commit_freshness(void)
 {
@@ -1284,4 +1306,5 @@ void run_test_witness_record(void)
     test_wp7c_items_per_direction();
     test_wp9_set_lz0();
     test_wp7c_followup_look();
+    test_wp7c_followup_differ_and_replace();
 }

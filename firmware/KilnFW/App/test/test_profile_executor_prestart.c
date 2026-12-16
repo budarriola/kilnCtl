@@ -6069,6 +6069,119 @@ static void test_d69_odd_zone_double_slew(void)
     memset(&s_exec.witness, 0, sizeof s_exec.witness);
 }
 
+/* MED-1: a ramp-time growth never takes the own setpoint faster than the approach-rate cap (cap >= ramp rate: effective_target == target). */
+static void test_d69_ramp_growth_respects_cap(void)
+{
+    TEST_SECTION("decision 69 MED-1: an odd capped zone's ramp growth adds only what is left of cap * dt after the moving base; own setpoint never climbs faster than the cap");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.dwelling = false;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.odd_mask = 0x02u;
+    g_stub_approach_rate_cap_c_per_hr[1] = 200.0f; /* >= the ramp rate 120 */
+    s_exec.target_c = 900.0f;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+    zone_trim_applied_tick(1.0f); /* primes trim_prev_base_c */
+    float worst = 0.0f, grown = 0.0f;
+    for (int i = 0; i < 300; i++) {
+        const float before = zone_commanded_setpoint_c(&s_exec.zones[1], 1);
+        s_exec.target_c += 120.0f / 3600.0f; /* the base ramp keeps moving */
+        for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) s_exec.zones[zi].effective_target_c = s_exec.target_c;
+        zone_trim_applied_tick(1.0f);
+        const float climb = zone_commanded_setpoint_c(&s_exec.zones[1], 1) - before;
+        if (climb > worst) worst = climb;
+    }
+    grown = s_exec.zones[1].trim_applied_c;
+    TEST_CHECK(worst <= 200.0f / 3600.0f + 1e-4f, "own setpoint climb per tick never above cap * dt");
+    TEST_CHECK(grown > 0.0f, "the odd zone still grows its trim in the ramp, with the room the cap leaves");
+    TEST_CHECK_NEAR(grown, 300.0f * (200.0f - 120.0f) / 3600.0f, 0.02, "growth is cap - ramp rate");
+    g_stub_approach_rate_cap_c_per_hr[1] = 0.0f;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
+/* LOW-1 / LOW-4 */
+static void test_d69_ramp_growth_goal_and_abs_cap(void)
+{
+    TEST_SECTION("decision 69 LOW-1 / LOW-4: ramp growth only towards a positive trim; the odd slew is 2x the finish rate but at most 240 C/h (a faster finish rate keeps its own)");
+    wp6a_setup_trim_run(120.0f, -10.0f);
+    s_exec.dwelling = false;
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+    s_exec.witness.odd_mask = 0x02u;
+    for (int i = 0; i < 50; i++) zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "an odd zone with a negative trim goal does not move in the ramp");
+    s_exec.dwelling = true;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c < 0.0f, "... but does slew in the hold");
+    wp6a_setup_trim_run(200.0f, 10.0f);
+    s_exec.dwelling = true;
+    s_exec.witness.odd_mask = 0x02u;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].trim_applied_c, 240.0f / 60.0f, 1e-4, "finish rate 200: 2x = 400 capped to 240 C/h");
+    wp6a_setup_trim_run(300.0f, 10.0f);
+    s_exec.dwelling = true;
+    s_exec.witness.odd_mask = 0x02u;
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK_NEAR(s_exec.zones[1].trim_applied_c, 300.0f / 60.0f, 1e-4, "finish rate 300 (above the cap): the odd zone keeps 300, never slower");
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
+/* MED-3 */
+static void test_d69_taper_end_point(void)
+{
+    TEST_SECTION("decision 69 MED-3: the terminal ease-off aims at the segment target PLUS the applied trim while ramping in the trim segment, and at the plain target everywhere else");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.dwelling = false;
+    zone_runtime_t *z = &s_exec.zones[1];
+    const profile_segment_t *seg = &s_exec.profile.segments[0];
+    z->trim_applied_c = 8.0f;
+    TEST_CHECK(zone_taper_segment_target_c(z, seg) == 1008.0f, "ramping in trim_seg: target + applied trim");
+    s_exec.dwelling = true;
+    TEST_CHECK(zone_taper_segment_target_c(z, seg) == 1000.0f, "dwelling: the plain target");
+    s_exec.dwelling = false;
+    s_exec.segment_index = 1;
+    TEST_CHECK(zone_taper_segment_target_c(z, &s_exec.profile.segments[1]) == 500.0f, "another segment: the plain target");
+    s_exec.segment_index = 0;
+    z->ff_dead_time_s = 100.0f;
+    const float rate = 120.0f / 3600.0f;
+    const float with_trim = zone_taper_climb_rate(z, 1, 990.0f + 8.0f, rate, zone_taper_segment_target_c(z, seg));
+    z->trim_applied_c = 0.0f;
+    const float plain = zone_taper_climb_rate(z, 1, 990.0f, rate, zone_taper_segment_target_c(z, seg));
+    TEST_CHECK(with_trim == plain, "same distance to go, same taper, with or without the trim in the setpoint");
+}
+
+/* LOW-5: commit -> latch -> tick, end to end through the real record. */
+static void test_d69_commit_latch_tick_end_to_end(void)
+{
+    TEST_SECTION("decision 69 LOW-5: a witness_tc commit latches odd_mask in the real record, and the very next executor tick grows that zone's trim in the ramp (the others wait)");
+    wp6a_setup_trim_run(120.0f, 10.0f);
+    s_exec.profile.zone_trim_c[0] = 10.0f;
+    s_exec.dwelling = false;
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_reset(&s_exec.witness, false, 1);
+    witness_rec_set_origin_peak(&s_exec.witness, 10, 1000.0f);
+    TEST_CHECK(witness_rec_setup(&s_exec.witness, 0, 10, 1000.0f, true, 0x07, lz0), "fixture: record set up");
+    witness_inference_t f[3];
+    const witness_inference_t *p[WITNESS_REC_ZONES] = {&f[0], &f[1], &f[2], NULL};
+    const double dts[3] = {0.0, 12.0, 0.0};
+    for (int k = 0; k < 3; k++) {
+        memset(&f[k], 0, sizeof f[k]);
+        f[k].status = WITNESS_INF_OK;
+        f[k].dt_new = dts[k];
+        f[k].dt_lo = dts[k] - 1.0;
+        f[k].dt_hi = dts[k] + 1.0;
+        f[k].dt_cap = dts[k];
+    }
+    int n_z[WITNESS_REC_ZONES] = {0};
+    double l_z[WITNESS_REC_ZONES] = {0};
+    zone_trim_applied_tick(1.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c == 0.0f, "before the commit nothing grows in the ramp");
+    TEST_CHECK(witness_rec_tc_commit(&s_exec.witness, witness_rec_tc_token(&s_exec.witness), p, n_z, l_z), "commit accepted");
+    TEST_CHECK(s_exec.witness.odd_mask == 0x02u, "the commit latched zone 1");
+    zone_trim_applied_tick(60.0f);
+    TEST_CHECK(s_exec.zones[1].trim_applied_c > 0.0f, "the flagged zone's trim grows in the ramp on the next tick");
+    TEST_CHECK(s_exec.zones[0].trim_applied_c == 0.0f, "an unflagged zone with a trim waits for the hold");
+    memset(&s_exec.witness, 0, sizeof s_exec.witness);
+}
+
 static void test_wp6a_trim_slews_back_after_leaving_segment(void)
 {
     TEST_SECTION("WP6a: after leaving trim_seg the applied trim slews back to 0; a capped zone adds the trim to its "
@@ -15708,6 +15821,10 @@ void run_test_profile_executor_prestart(void)
     test_wp6a_trim_slews_never_steps();
     test_d69_odd_zone_ramp_slew();
     test_d69_odd_zone_double_slew();
+    test_d69_ramp_growth_respects_cap();
+    test_d69_ramp_growth_goal_and_abs_cap();
+    test_d69_taper_end_point();
+    test_d69_commit_latch_tick_end_to_end();
     test_wp6a_trim_slews_back_after_leaving_segment();
     test_wp6a_ff_neighbour_compared_with_its_own_setpoint();
     test_wp6a_ff_hold_solve_uses_neighbour_own_setpoint();

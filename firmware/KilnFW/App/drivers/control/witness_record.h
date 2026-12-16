@@ -91,6 +91,7 @@ typedef struct {
     int8_t cone_set[WITNESS_SET_CONES]; // WP7b: cone_table indexes (guide, firing, guard), -1 until frozen
     uint32_t cone_gen;          // WP7b: the live-edit generation (live_profile_generation(), uint32) the cone set was computed for
     uint8_t odd_mask;           // WP7c decision 68 (b): per-firing behind-mask latch (bit z: zone z was flagged BEHIND or UPRIGHT_LB at a look); cleared per zone on replaced_prev
+    uint8_t fu_mask;            // decision 69: zones that already asked for a follow-up look (BEHIND / UPRIGHT_LB); cleared per zone on replaced_prev
     bool tc_seen;               // WP7c: tc_last holds a committed look
     witness_tc_sum_t tc_last;   // WP7c: the latest committed look's witness_tc output (with learned data: the display evaluation)
     witness_tc_sum_t tc_run;    // WP7c: the run-summary latch (OR of reasons, largest excess per zone and direction)

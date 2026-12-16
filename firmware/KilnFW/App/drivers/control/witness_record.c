@@ -72,6 +72,7 @@ bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwe
         if ((placed_mask & (1u << i)) == 0) {
             if (r->pinned_zone == i) r->pinned_zone = -1; // a pinned zone that lost its set no longer pins
             r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << i)); // its observations go, so does its behind latch
+            r->fu_mask = (uint8_t)(r->fu_mask & ~(1u << i));
             const bool l_updated = z->l_updated, lz0_set = z->lz0_set; // L2: kept across unplace/re-place
             const double keep_lz0 = z->lz0;
             memset(z, 0, sizeof *z);
@@ -439,16 +440,18 @@ bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_in
     if (o.zones_differ) memset(&o, 0, sizeof o);
     const unsigned behind = witness_tc_behind_mask(&o);
     for (int z = 0; z < WITNESS_REC_ZONES; z++) {
-        if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
+        if (inf[z] != NULL && r->z[z].placed && inf[z]->replaced_prev) { // LOW-3: a replaced zone starts over: latch and follow-up memory
+            r->odd_mask = (uint8_t)(r->odd_mask & ~(1u << z));
+            r->fu_mask = (uint8_t)(r->fu_mask & ~(1u << z));
+        }
         if ((behind & (1u << z)) != 0u) r->odd_mask = (uint8_t)(r->odd_mask | (1u << z));
     }
     // decision 69: a BEHIND / lower-bound flag (the under-fire side the trims act on) of a zone that no earlier look of the firing carried asks for a follow-up
     // look. An AHEAD flag does not: the follow-up of a low-reading zone's mirror cells only raised its neighbours (measured, plan decision 69).
+    // Its own memory (fu_mask), not tc_run.reason: `behind` is already empty for a zones_differ look (LOW-2), and a replacement clears the zone (LOW-3).
     {
-        const uint8_t own = (uint8_t)(WITNESS_TC_REASON_BEHIND | WITNESS_TC_REASON_UPRIGHT_LB);
-        bool fresh = false;
-        for (int z = 0; z < WITNESS_REC_ZONES; z++)
-            if ((cur.reason[z] & own & (uint8_t)~r->tc_run.reason[z]) != 0u) fresh = true;
+        const bool fresh = (behind & ~(unsigned)r->fu_mask & 0xFFu) != 0u;
+        r->fu_mask = (uint8_t)(r->fu_mask | (behind & 0xFFu));
         cur.followup_min = fresh ? (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN : 0u;
     }
     tc_eval_learned(n_z, l_z, &o);

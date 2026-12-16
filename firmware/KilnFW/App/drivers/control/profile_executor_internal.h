@@ -1569,6 +1569,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
  * exactly today's behaviour with no test changes needed). Used by
  * profile_executor.c's BANGBANG branch and thermal_guard_input_t.setpoint_c
  * feed, and internally by pid_family_zone_tick()/pid_fuzzy_prepare_gains(). */
+float zone_taper_segment_target_c(const zone_runtime_t *z, const profile_segment_t *seg);
 float zone_commanded_setpoint_c(const zone_runtime_t *z, uint8_t zi);
 /* WP6a: today's commanded setpoint WITHOUT the trim (shared target, or the capped effective_target_c). The thermal
  * guard input is zone_commanded_setpoint_c() (with the trim), not this. */

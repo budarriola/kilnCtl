@@ -342,6 +342,15 @@ float zone_taper_climb_rate(const zone_runtime_t *z, uint8_t zi, float target_c,
     return rate_c_per_s * f;
 }
 
+/* MED-3: the end point of the climb the terminal ease-off aims at. While ramping in the trim segment the zone's own setpoint ends at the
+ * segment target PLUS its applied trim (an odd zone's trim grows in the ramp), so the taper distance is measured to that; every other case
+ * (no trim applied, other segments, dwelling) is exactly seg->target_c. */
+float zone_taper_segment_target_c(const zone_runtime_t *z, const profile_segment_t *seg)
+{
+    if (s_exec.profile.trim_seg == s_exec.segment_index && !s_exec.dwelling) return seg->target_c + z->trim_applied_c;
+    return seg->target_c;
+}
+
 /* The feedforward duty for one zone, already clamped to [0,1]. Returns exactly
  * 0.0f -- i.e. the behaviour of every firing before this existed -- for a zone
  * with no usable model.
@@ -684,7 +693,7 @@ void seed_bumpless_with_ff(zone_runtime_t *z, uint8_t zi, float u_desired)
     float rate_c_per_s = s_exec.target_rate_c_per_s;
     if (!s_exec.dwelling && rate_c_per_s != 0.0f) {
         const profile_segment_t *seg = &s_exec.profile.segments[s_exec.segment_index];
-        rate_c_per_s = zone_taper_climb_rate(z, zi, setpoint_c, rate_c_per_s, seg->target_c);
+        rate_c_per_s = zone_taper_climb_rate(z, zi, setpoint_c, rate_c_per_s, zone_taper_segment_target_c(z, seg));
     }
     float ff_hold = 0.0f;
     float u_ff = zone_feedforward(z, zi, setpoint_c, rate_c_per_s, &ff_hold);

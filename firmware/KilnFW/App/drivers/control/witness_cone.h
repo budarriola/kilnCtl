@@ -124,6 +124,9 @@ typedef struct {
     float trim_slew_c_hr; // <= 0: the trim steps in at once. The slew runs INSIDE the peak hold (the dwell timer
                           // runs during it, sec 4.8): it starts at goal - (trim_final - trim_now) (any gap to the
                           // zone temperature is a jump) and takes min(slew time, hold); the rest holds at the goal.
+    bool odd_traj;        // decision 69 (MED-2a): the zone is latched odd, so the executor trims it at witness_tc_odd_slew_c_hr(trim_slew_c_hr) and, while the
+                          // peak segment still ramps and the goal is above the trim in place, grows the trim already in that ramp (the setpoint climbs
+                          // at the ramp rate PLUS the slew). The forecast follows that trajectory. The caller sets it from witness_trim_zone_t.odd.
     bool stalled_peak;    // WP2e C5: while dwelling in the peak, forecast at the stalled temperature (start_c + trim still to slew
                           // in) when that is below the planned setpoint; false: the planned setpoint (target + trim).
                           // The SOLVES set this per forecast from witness_zone_in_t.stalled (firing cone only, never a guard

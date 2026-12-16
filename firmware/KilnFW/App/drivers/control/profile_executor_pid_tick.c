@@ -73,7 +73,7 @@ static float zone_trim_slew_c_per_hr(float cap_c_per_hr, bool odd)
         s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr > 0.0f) {
         rate = s_exec.profile.segments[s_exec.profile.trim_seg].ramp_c_per_hr;
     }
-    if (odd) rate *= WITNESS_TC_SLEW_MULT;
+    if (odd) rate = witness_tc_odd_slew_c_hr(rate);
     if (cap_c_per_hr > 0.0f && cap_c_per_hr < rate) {
         rate = cap_c_per_hr;
     }
@@ -96,7 +96,9 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
         const float base_delta_c = base_c - z->trim_prev_base_c;
         z->trim_prev_base_c = base_c;
         const bool odd = zone_trim_odd(zi);
-        if (z->trim_applied_c == 0.0f && !(in_trim_seg && (s_exec.dwelling || odd) && zi < PROFILE_TRIM_ZONES &&
+        /* LOW-1: ramp growth only towards a positive trim (a lowering never starts early) */
+        const bool ramp_grow = odd && zi < PROFILE_TRIM_ZONES && s_exec.profile.zone_trim_c[zi] > 0.0f;
+        if (z->trim_applied_c == 0.0f && !(in_trim_seg && (s_exec.dwelling || ramp_grow) && zi < PROFILE_TRIM_ZONES &&
                                            s_exec.profile.zone_trim_c[zi] != 0.0f)) {
             continue; /* nothing applied, nothing to apply: zero trims never touch anything */
         }
@@ -115,7 +117,7 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
          * caught up (effective_target_c == the shared target), so the slew never stacks on the cap's own move.
          * Otherwise (ramping, a cleared dwell, cap still moving) it may only shrink towards 0 or the profile trim:
          * a cleared trim never rides a re-ramp. Opposite signs go to 0 first, never straight through to growth. */
-        const bool may_grow = in_trim_seg && (s_exec.dwelling || odd) &&
+        const bool may_grow = in_trim_seg && (s_exec.dwelling || ramp_grow) &&
                               (cap_c_per_hr <= 0.0f || z->effective_target_c == s_exec.target_c);
         if (!may_grow) {
             if (goal * z->trim_applied_c < 0.0f) {
@@ -128,6 +130,13 @@ ZONE_TRIM_NOINLINE void zone_trim_applied_tick(float dt_s)
         float delta = goal - z->trim_applied_c;
         if (delta > step) delta = step;
         else if (delta < -step) delta = -step;
+        /* MED-1: a ramp-time growth never takes the own setpoint faster than the zone's approach-rate cap: the base (effective_target_c)
+         * already moved base_delta_c this tick, the trim may add only what is left of cap * dt. */
+        if (!s_exec.dwelling && cap_c_per_hr > 0.0f && delta > 0.0f) {
+            float room = cap_c_per_hr * (dt_s / 3600.0f) - base_delta_c;
+            if (room < 0.0f) room = 0.0f;
+            if (delta > room) delta = room;
+        }
         /* Outside trim_seg, in a ramp with a controlled rate r: the own setpoint (base + trim) may move only in the
          * schedule's direction and never faster than |r|, so the trim unwinds only as far as that allows (a negative
          * trim in a cool holds the own setpoint flat; a positive trim in a controlled cool persists). Holds and
@@ -225,7 +234,7 @@ float pid_family_zone_tick(zone_runtime_t *z, uint8_t zi, const pid_cfg_t *cfg,
              * rate-capped) commanded setpoint, not s_exec.target_c
              * unconditionally -- see zone_commanded_setpoint_c()'s own doc
              * comment. Uncapped, bit-identical to before. */
-            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, seg->target_c);
+            ff_rate = zone_taper_climb_rate(z, zi, zone_commanded_setpoint_c(z, zi), ff_rate, zone_taper_segment_target_c(z, seg));
         }
         z->duty_breakdown.ff_rate_posttaper_c_per_s = ff_rate;
         /* Gains actually in force this tick -- cfg is z->pid_cfg unchanged
