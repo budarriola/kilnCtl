@@ -495,10 +495,10 @@ class MisalignedAfterTransferTest(unittest.TestCase):
         self.assertNotIn("real_callee", out)
 
     def test_redecode_back_branch_into_gap_blocks_splice(self):   # rdbr (b); models hostap_recv_mgmt
-        sweep = self._head(0x10b) + [
+        sweep = self._head(0x10a) + [
             _ln(0x108, 3, "mov.n\ta4, a5"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n")]
-        redecode = {0x10b: [_ln(0x10b, 3, f"bnez\ta2, {_tgt(0x109)} <f+0x9>"),
-                            _ln(0x10e, 2, "retw.n")]}
+        redecode = {0x10a: [_ln(0x10a, 1, f"bnez\ta2, {_tgt(0x109)} <f+0x9>"),
+                            _ln(0x10b, 3, "nop")]}
         out = self._run(sweep, redecode)
         self.assertIn("mov.n\ta4, a5", out)
         self.assertNotIn(f"bnez\ta2, {_tgt(0x109)}", out)
@@ -514,13 +514,11 @@ class MisalignedAfterTransferTest(unittest.TestCase):
 
     def test_pad_after_transfer_in_redecode_is_not_garbage(self):   # sta_new_state 0x4218afd0
         sweep = self._head(0x109) + [
-            _ln(0x108, 3, "slli\ta1, a0, 16"), _ln(0x10b, 3, "nop"), _ln(0x10e, 2, "retw.n"),
-            _ln(0x110, 3, "nop")]
+            _ln(0x108, 3, "slli\ta1, a0, 16"), _ln(0x10b, 4, "nop"), _ln(0x10f, 2, "retw.n")]
         redecode = {0x109: [_ln(0x109, 3, "call8\t4215fd04 <real_callee>"),
                             _ln(0x10c, 2, "retw.n"), _ln(0x10e, 1, ".byte\t00"),
-                            _ln(0x10f, 1, "nop")]}
-        # resync is at 0x10e in the sweep, so the `.byte 00` after the transfer is never reached;
-        # the point: the real call is recovered
+                            _ln(0x10f, 2, "retw.n")]}
+        # the `.byte 00` is alignment pad AFTER the transfer: not garbage, the real call is kept
         self.assertIn("real_callee", self._run(sweep, redecode))
 
     def test_span_over_16_lines_is_refused(self):   # span
