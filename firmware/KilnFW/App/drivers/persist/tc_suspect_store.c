@@ -82,8 +82,8 @@ static esp_err_t persist_locked(void)
     if (!s_started || cfg_save_lock_reset_refused()) return ESP_ERR_INVALID_STATE;
     if (s_file_bad) { /* WP8b M-b: keep one copy of the unusable file before the explicit write replaces it */
         if (s_bad_len > 0) {
-            if (cfg_fs_write_atomic(TC_SUSPECT_BAD_COPY_NAME, s_bad_raw, s_bad_len) != ESP_OK)
-                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", TC_SUSPECT_BAD_COPY_NAME);
+            if (cfg_fs_write_atomic(TC_SUSPECT_BAD_FILE_PATH, s_bad_raw, s_bad_len) != ESP_OK)
+                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", TC_SUSPECT_BAD_FILE_PATH);
         }
     }
     tc_suspect_blob_t blob;
@@ -395,7 +395,7 @@ esp_err_t tc_suspect_erase_for_reset(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     esp_err_t err = cfg_fs_delete(TC_SUSPECT_FILE_PATH);
-    (void)cfg_fs_delete(TC_SUSPECT_BAD_COPY_NAME);
+    (void)cfg_fs_delete(TC_SUSPECT_BAD_FILE_PATH);
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_pend_block = s_pend_warn = 0;

@@ -242,7 +242,7 @@ static void test_tss_power_loss_mid_write(void)
                "the unusable file is still the junk");
     tc_suspect_note_run_end(0x04, 0x00);
     TEST_CHECK(tc_suspect_flush() == ESP_OK, "an explicit write (a run-end mark) replaces it");
-    TEST_CHECK(cfg_fs_read(TC_SUSPECT_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) && memcmp(buf, junk, sizeof(junk)) == 0,
+    TEST_CHECK(cfg_fs_read(TC_SUSPECT_BAD_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) && memcmp(buf, junk, sizeof(junk)) == 0,
                "after one copy to tc_suspect.bad");
     TEST_CHECK(cfg_fs_read(TC_SUSPECT_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == 4 + sizeof(tc_suspect_blob_t) &&
                    tc_suspect_blob_validate(buf + 4, sizeof(tc_suspect_blob_t)),

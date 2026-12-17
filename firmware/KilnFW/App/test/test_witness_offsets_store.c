@@ -224,7 +224,7 @@ static void test_bad_file_left_alone(void)
                "the junk file is untouched");
     TEST_CHECK(witness_offsets_can_persist(), "a bad file does not block persisting (a restore needs this)");
     TEST_CHECK(witness_offsets_set(0, 2.0f, 1) == ESP_OK, "the explicit set overwrites the bad file");
-    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) &&
+    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) &&
                    memcmp(buf, junk, sizeof(junk)) == 0,
                "after one copy to witness_off.bad");
     witness_offsets_reset_for_test();
@@ -263,7 +263,7 @@ static void test_newer_version_not_overwritten_by_load_or_flush(void)
     TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_OK && s_writes == 1, "an explicit set writes");
     uint8_t buf[200];
     size_t len = 0;
-    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(file) &&
+    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(file) &&
                    memcmp(buf, file, sizeof(file)) == 0,
                "the newer file survives as witness_off.bad");
     two_unmount();

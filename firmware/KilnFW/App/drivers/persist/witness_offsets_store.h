@@ -46,7 +46,7 @@ extern "C" {
 /* Largest stored n_z (a count of firings that learned; import refuses more). */
 #define WITNESS_OFFSETS_MAX_N      10000
 /* WP8b M-b: an unusable or newer-version file is kept as is until an explicit set/import/clear, which first copies it here. */
-#define WITNESS_OFFSETS_BAD_COPY_NAME "witness_off.bad"
+#define WITNESS_OFFSETS_BAD_FILE_PATH "witness_off.bad"
 
 typedef struct {
     float    l;        /* L_z, degC delta */

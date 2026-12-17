@@ -179,8 +179,8 @@ static esp_err_t persist_locked(void)
         /* WP8b M-b: an unusable (or newer build's) file is replaced only by this explicit write, after one copy to
          * witness_off.bad (replacing any older .bad). A file too big to copy is replaced with a warning. */
         if (s_bad_len > 0) {
-            if (cfg_fs_write_atomic(WITNESS_OFFSETS_BAD_COPY_NAME, s_bad_raw, s_bad_len) != ESP_OK) {
-                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", WITNESS_OFFSETS_BAD_COPY_NAME);
+            if (cfg_fs_write_atomic(WITNESS_OFFSETS_BAD_FILE_PATH, s_bad_raw, s_bad_len) != ESP_OK) {
+                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", WITNESS_OFFSETS_BAD_FILE_PATH);
             }
         } else {
             ESP_LOGW(TAG, "unusable file not copied (unreadable or too big): replacing it anyway");
@@ -503,7 +503,7 @@ esp_err_t witness_offsets_erase_for_reset(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     esp_err_t err = cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH);
-    (void)cfg_fs_delete(WITNESS_OFFSETS_BAD_COPY_NAME); /* the kept copy of an unusable file goes with it */
+    (void)cfg_fs_delete(WITNESS_OFFSETS_BAD_FILE_PATH); /* the kept copy of an unusable file goes with it */
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_dirty = false;

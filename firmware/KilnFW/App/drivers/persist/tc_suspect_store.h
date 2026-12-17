@@ -27,7 +27,7 @@ extern "C" {
 
 #define TC_SUSPECT_FILE_PATH "tc_suspect.bin"
 /* WP8b M-b: an unusable / newer-version file is kept untouched until an explicit write, which first copies it here. */
-#define TC_SUSPECT_BAD_COPY_NAME "tc_suspect.bad"
+#define TC_SUSPECT_BAD_FILE_PATH "tc_suspect.bad"
 #define TC_SUSPECT_MAX_ZONES 3u
 #define TC_SUSPECT_VERSION   1u
 

@@ -44,6 +44,8 @@ static const char *const kKilnScopeFiles[] = {
     SETUP_WIZARD_PROGRESS_FILE_PATH, /* setup wizard progress (cfg only since 2026-10-07) */
     WITNESS_OFFSETS_FILE_PATH,       /* witness-cone learned offsets (cfg only, WITNESS_CONE_PLAN WP8) */
     TC_SUSPECT_FILE_PATH,            /* suspect-thermocouple latch (cfg only, WITNESS_CONE_PLAN decision 70) */
+    WITNESS_OFFSETS_BAD_FILE_PATH,   /* kept copy of an unusable witness_off.bin (WP8b); never exported by backup */
+    TC_SUSPECT_BAD_FILE_PATH,        /* kept copy of an unusable tc_suspect.bin (WP8b); never exported by backup */
 };
 
 const char *const *kiln_scope_cfg_files_list(size_t *out_count)

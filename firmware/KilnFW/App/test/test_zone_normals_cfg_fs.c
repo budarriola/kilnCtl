@@ -35,6 +35,7 @@
 #include "profiles_scope_cfg_files.h"
 #include "zones_http_internal.h"
 #include "witness_offsets_store.h"
+#include "tc_suspect_store.h"
 
 static const char *SCRATCH_BASE = "cfg_fs_test_zone_normals";
 
@@ -271,6 +272,12 @@ static void test_kiln_scope_deletes_every_listed_file(void)
             }
         }
         TEST_CHECK(has_witness, "the list names the witness learned-offset file (WITNESS_CONE_PLAN WP8)");
+        bool has_wbad = false, has_tbad = false;
+        for (size_t i = 0; i < n; i++) {
+            has_wbad = has_wbad || strcmp(paths[i], WITNESS_OFFSETS_BAD_FILE_PATH) == 0;
+            has_tbad = has_tbad || strcmp(paths[i], TC_SUSPECT_BAD_FILE_PATH) == 0;
+        }
+        TEST_CHECK(has_wbad && has_tbad, "WP8b: the list names both kept .bad copies, so a factory reset deletes them");
     }
     const uint8_t payload[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
     for (size_t i = 0; i < n; i++) {
