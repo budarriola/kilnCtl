@@ -181,7 +181,7 @@ function trimsText(p, names) {
     if (!isFinite(v) || Math.abs(v) < 0.05) continue;
     var shown = window.kcUnit.toDisplay(v, 'delta');
     var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
-    var zn = names && names[i] ? String(names[i]) : 'Zone ' + i;
+    var zn = names && names[i] ? String(names[i]) : 'Zone ' + (i + 1);
     parts.push(zn + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
   }
   if (!parts.length) return '';

@@ -93,7 +93,7 @@ typedef struct {
     int err_http;
     const char *err_code;
     char err_msg[96];
-    char err_extra[48];
+    char err_extra[128];
     /* request */
     uint8_t req_mask;
     witness_state_t st[WIT_NZ][WITNESS_SET_CONES];
@@ -484,6 +484,25 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
         wit_fail(w, 409, "cone_range", "no cone set fits this peak");
         return wit_send_err(req, w);
     }
+    {
+        /* WP10b: the set the user ticked ("The cones in each set are ...") is the set that gets frozen, or nothing is: a closed dialog or a reload cannot
+         * lose the notice, because the refusal carries the new labels and the page asks again. Checked before anything is mutated. */
+        char ec[48];
+        const cone_table_entry_t *ca = cone_table_get(cs.guide), *cb = cone_table_get(cs.firing), *cc = cone_table_get(cs.guard);
+        if (ca && cb && cc && wit_field(w, "expect_cones", ec, sizeof(ec))) {
+            char now[48];
+            snprintf(now, sizeof(now), "%s,%s,%s", ca->cone_label, cb->cone_label, cc->cone_label);
+            if (strcmp(now, ec) != 0) {
+                char ea[24], eb[24], ecc[24];
+                profiles_http_json_escape(ca->cone_label, ea, sizeof(ea));
+                profiles_http_json_escape(cb->cone_label, eb, sizeof(eb));
+                profiles_http_json_escape(cc->cone_label, ecc, sizeof(ecc));
+                snprintf(w->err_extra, sizeof(w->err_extra), ",\"cone_labels\":[\"%s\",\"%s\",\"%s\"]", ea, eb, ecc);
+                wit_fail(w, 409, "cone_set_changed", "the cones to place changed -- check the new set");
+                return wit_send_err(req, w);
+            }
+        }
+    }
     wit_read_learned(w);
     double lz0[WITNESS_REC_ZONES];
     for (int z = 0; z < WITNESS_REC_ZONES; z++) lz0[z] = w->l_cur[z];
@@ -519,7 +538,9 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
         wj(w, ",\"cone_labels\":[");
         for (int k = 0; k < WITNESS_SET_CONES; k++) {
             const cone_table_entry_t *ce = cone_table_get(cones[k]);
-            wj(w, "%s\"%s\"", k ? "," : "", ce ? ce->cone_label : "");
+            char el[24];
+            profiles_http_json_escape(ce ? ce->cone_label : "", el, sizeof(el));
+            wj(w, "%s\"%s\"", k ? "," : "", el);
         }
         wj(w, "]");
     }
@@ -1452,6 +1473,7 @@ static size_t wit_pre_emit(char *json, size_t cap, size_t o, const profile_exec_
 {
     char out[96];
     const char *reason = NULL;
+    if (st->state != PROFILE_EXEC_RUNNING && st->state != PROFILE_EXEC_PAUSED) return wit_extra_put(json, cap, o, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"not_running\",");
     if (s_lock == NULL || xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"busy\",");
     const uint32_t live_gen = (uint32_t)live_profile_generation();
     const uint32_t epoch = live_profile_change_epoch();
@@ -1503,7 +1525,13 @@ static size_t wit_pre_emit(char *json, size_t cap, size_t o, const profile_exec_
     if (reason == NULL) {
         const cone_table_entry_t *a = cone_table_get(p->cones[0]), *b = cone_table_get(p->cones[1]), *c2 = cone_table_get(p->cones[2]);
         if (a == NULL || b == NULL || c2 == NULL) reason = "no_peak";
-        else snprintf(out, sizeof(out), "\"cone_set_pre\":[\"%s\",\"%s\",\"%s\"],", a->cone_label, b->cone_label, c2->cone_label);
+        else {
+            char ea[24], eb[24], ec2[24];
+            profiles_http_json_escape(a->cone_label, ea, sizeof(ea));
+            profiles_http_json_escape(b->cone_label, eb, sizeof(eb));
+            profiles_http_json_escape(c2->cone_label, ec2, sizeof(ec2));
+            snprintf(out, sizeof(out), "\"cone_set_pre\":[\"%s\",\"%s\",\"%s\"],", ea, eb, ec2);
+        }
     }
     if (reason != NULL) snprintf(out, sizeof(out), "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"%s\",", reason);
     xSemaphoreGive(s_lock);

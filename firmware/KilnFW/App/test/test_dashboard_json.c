@@ -1647,19 +1647,19 @@ static void test_witness_json_limited_by_add_max(void)
 }
 
 /* WP10b: the stub of the route's witness hook (profiles_live_witness_http.c wit_witness_extra) at its worst case: the learned-start / predicted-cones cache
- * entry fills WIT_CACHE_JSON = 448 B. One complete `"stub":"xxx...",` member of exactly 448 bytes. */
-static size_t stub_witness_hook_448(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+ * entry fills run 48 + WIT_CACHE_JSON 448 + cone_set_pre 80 = 576 B. One complete `"stub":"xxx...",` member of exactly 576 bytes. */
+static size_t stub_witness_hook_576(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
 {
     (void)st;
-    char buf[449];
+    char buf[577];
     const size_t head = strlen("\"stub\":\""), tail = strlen("\",");
     memset(buf, 'x', sizeof(buf));
     memcpy(buf, "\"stub\":\"", head);
-    memcpy(buf + 448 - tail, "\",", tail);
-    buf[448] = '\0';
-    if (o + 448 >= cap) return o;
-    memcpy(json + o, buf, 449);
-    return o + 448;
+    memcpy(buf + 576 - tail, "\",", tail);
+    buf[576] = '\0';
+    if (o + 576 >= cap) return o;
+    memcpy(json + o, buf, 577);
+    return o + 576;
 }
 
 static void test_witness_json_worst_case_fits_budget(void)
@@ -1696,15 +1696,15 @@ static void test_witness_json_worst_case_fits_budget(void)
     const size_t wlen0 = o - base + 48; /* + the trim_drop object ("trim_drop":{"mask":255,"why":255,"zone":255},) appended after it */
     printf("  witness worst case: %zu bytes of the 896 B budget (hook NULL)\n", wlen0);
     TEST_CHECK(wlen0 + 64 <= 896, "the witness object (+ trim_drop) fits the 896 B added to the profile_exec buffer with margin");
-    /* WP10b: with the route's hook (stubbed at its 448 B worst case) the object plus hook fits 896 + the hook budget */
-    dashboard_json_set_witness_extra(stub_witness_hook_448);
+    /* WP10b: with the route's hook (stubbed at its 576 B worst case) the object plus hook fits 896 + the hook budget */
+    dashboard_json_set_witness_extra(stub_witness_hook_576);
     base = (size_t)snprintf(json, sizeof json, "{");
     o = append_witness_json(json, sizeof json, base, &st, fake_cone_label);
     dashboard_json_set_witness_extra(NULL);
     const size_t wlen = o - base + 48;
-    printf("  witness worst case with the 448 B hook: %zu bytes of %d\n", wlen, 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET);
-    TEST_CHECK(strstr(json, "\"stub\":\"xxx") != NULL && wlen - wlen0 == 448, "the stub hook's 448 B are in the rendered object");
-    TEST_CHECK(wlen + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 448 B hook fit the buffer budget with 64 B margin");
+    printf("  witness worst case with the 576 B hook: %zu bytes of %d\n", wlen, 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET);
+    TEST_CHECK(strstr(json, "\"stub\":\"xxx") != NULL && wlen - wlen0 == 576, "the stub hook's 576 B are in the rendered object");
+    TEST_CHECK(wlen + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 576 B hook fit the buffer budget with 64 B margin");
     /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
     o = append_zone_status_json(json, sizeof json, o, &st, false);
     if (o + 1 < sizeof json) json[o++] = '}';
@@ -1743,7 +1743,7 @@ static void test_exec_tail_order_and_full_document(void)
         st.zones[z].trim_applied_c = -25.0f;
     }
     static char json[DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE];
-    dashboard_json_set_witness_extra(stub_witness_hook_448); /* WP10b: the route's hook at its worst case */
+    dashboard_json_set_witness_extra(stub_witness_hook_576); /* WP10b: the route's hook at its worst case */
     size_t o = (size_t)snprintf(json, sizeof json, "{");
     const size_t base = o;
     o = append_exec_witness_zones_json(json, sizeof json, o, &st, fake_cone_label, 255, 255, 255);
@@ -1765,7 +1765,7 @@ static void test_exec_tail_order_and_full_document(void)
         zo = append_zone_status_json(zj, sizeof zj, zo, &st, false);
         const size_t added = tail - (zo - zbase);
         printf("  witness + trim_drop added over the zones array: %zu bytes (fixed part grew 768 -> 896)\n", added);
-        TEST_CHECK(added + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 448 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
+        TEST_CHECK(added + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 576 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
     }
     /* IDLE: no witness object, the trim_drop and zones still follow */
     st.state = PROFILE_EXEC_IDLE;

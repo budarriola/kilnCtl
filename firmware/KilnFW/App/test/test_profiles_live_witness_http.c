@@ -988,6 +988,7 @@ static void extra_for(const witness_rec_snap_t *s, char *out, size_t cap)
     st->witness_placed_mask = (uint8_t)((s->z[0].placed ? 1 : 0) | (s->z[1].placed ? 2 : 0) | (s->z[2].placed ? 4 : 0));
     st->witness_observed_mask = (uint8_t)((s->z[0].observed ? 1 : 0) | (s->z[1].observed ? 2 : 0) | (s->z[2].observed ? 4 : 0));
     if (g_extra_observed_override >= 0) st->witness_observed_mask = (uint8_t)g_extra_observed_override;
+    st->state = PROFILE_EXEC_RUNNING;
     st->witness_seq = s->seq;
     st->witness_seg = s->witness_seg;
     st->witness_pre_done = s->pre_done;
@@ -1095,13 +1096,28 @@ static void test_cone_set_pre_equals_setup(void)
     /* a peak that fits no cone set: the reason, never a literal set; setup refuses with the same reason */
     reset_world(300);
     g_hard_ceiling_c = 2000.0f;
-    TEST_CHECK(edit_working(PEAK_SEG, 1700.0f, -1), "(the schedule's peak is edited to 1700 C)");
     wit_cache_invalidate();
+    profile_executor_witness_snapshot(&s);
+    extra_for(&s, out, sizeof(out)); /* fills the cache with the usable set of the unedited schedule */
+    TEST_CHECK(strstr(out, "\"cone_set_pre\":[") != NULL && s_pre->valid, "(the unedited schedule's set is cached)");
+    TEST_CHECK(edit_working(PEAK_SEG, 1700.0f, -1), "(the schedule's peak is edited to 1700 C)");
+    /* no wit_cache_invalidate() here: the live generation in the cache key must invalidate the cached set by itself */
     profile_executor_witness_snapshot(&s);
     extra_for(&s, out, sizeof(out));
     if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
     TEST_CHECK(strstr(out, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"cone_range\",") != NULL, "a peak outside the cone chart: cone_set_pre null with reason cone_range");
     TEST_CHECK(post("action=setup&zones=0") == 409 && body_has("cone_range"), "and setup refuses it with the same reason");
+    /* WP10b: setup states the set the user ticked (expect_cones); a different forecast set is refused 409 with the new labels, nothing frozen */
+    reset_world(300);
+    wit_cache_invalidate();
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=all&expect_cones=1,2,3") == 409 && body_has("\"error_code\":\"cone_set_changed\"") && body_has("\"cone_labels\":[\"6\",\"7\",\"8\"]"),
+               "setup with a stale expect_cones answers 409 cone_set_changed with the current labels");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.setup && !s.cones_frozen, "and froze nothing");
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=all&expect_cones=6,7,8") == 200, "the matching expect_cones is accepted");
+    reset_world(300);
+    wit_cache_invalidate();
+    profile_executor_witness_snapshot(&s);
     /* the peak is over: setup refuses past_peak, so the poll says so */
     reset_world(300);
     wit_cache_invalidate();

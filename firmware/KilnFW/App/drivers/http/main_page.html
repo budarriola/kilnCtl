@@ -3185,7 +3185,7 @@ function witnessConeSvg(state, bend) {
 
 function witnessZoneText(zi) {
   var z = (typeof zonesCache !== 'undefined' && zonesCache && zonesCache.zones) ? zonesCache.zones[zi] : null;
-  return (z && z.name) || ('Zone ' + zi);
+  return (z && z.name) || ('Zone ' + (Number(zi) + 1));
 }
 
 // A delta in the selected unit: one decimal while it is under 1 (so a small learned offset never reads "+0"), no sign when it displays as zero.
@@ -3390,8 +3390,9 @@ function witnessObsParam(obs) {
   return Object.keys(obs).map(function (z) { return z + ':' + obs[z].join(','); }).join(';');
 }
 
-function witnessSetupBody(zones, control) {
-  return 'action=setup&zones=' + zones.join(',') + '&control=' + (control === 'all' || control === undefined ? 'all' : control);
+// set: the labels the user ticked ("The cones in each set are ..."); the server refuses the setup (409 cone_set_changed) when the forecast set is another one.
+function witnessSetupBody(zones, control, set) {
+  return 'action=setup&zones=' + zones.join(',') + '&control=' + (control === 'all' || control === undefined ? 'all' : control) + (set ? '&expect_cones=' + set.join(',') : '');
 }
 
 function witnessPreviewBody(obs, seq, learnedStart) {
@@ -3448,7 +3449,8 @@ function renderWitnessIcon(st) {
     renderWitnessDialog(); // reads the half-entered form back from the screen first: only the preview goes
   } else if (witnessDlg && witnessDlg.shownKey !== undefined && witnessDlg.shownKey !== witnessSetupKey(witnessWit)) {
     // the setup step is open and the cone set (or why it is unknown) moved under it: the acknowledgement was for the old set
-    if (witnessDlg.ack && witnessDlg.ackSet !== (witnessProposedSet(witnessWit) || []).join(',')) { witnessDlg.ack = false; witnessDlg.ackSet = ''; witnessDlg.msg = 'The cone set changed. Check it again.'; }
+    var curSet = witnessProposedSet(witnessWit); // a momentary null (busy poll) keeps the tick: the button is just disabled while the set is unknown
+    if (curSet && witnessDlg.ack && witnessDlg.ackSet !== curSet.join(',')) { witnessDlg.ack = false; witnessDlg.ackSet = ''; witnessDlg.msg = 'The cone set changed. Check it again.'; }
     renderWitnessDialog();
   }
 }
@@ -3736,8 +3738,16 @@ function witnessDoSetup(box) {
   if (!witnessSetupAcked(set)) { witnessDlg.msg = 'Tick that the cones in each set are ' + witnessSetLabel(set) + ' first.'; renderWitnessDialog(); return; }
   var zones = Array.prototype.filter.call(box.querySelectorAll('.wsetzone'), function (c) { return c.checked; }).map(function (c) { return c.value; });
   if (!zones.length) { witnessDlg.msg = 'Choose at least one zone.'; renderWitnessDialog(); return; }
-  witnessPost(witnessSetupBody(zones, box.querySelector('#witnessControl').value)).then(function (r) {
+  witnessPost(witnessSetupBody(zones, box.querySelector('#witnessControl').value, set)).then(function (r) {
     if (!witnessDlg) return;
+    if (!r.ok && r.body && r.body.error_code === 'cone_set_changed' && Array.isArray(r.body.cone_labels) && r.body.cone_labels.length === 3) {
+      // the forecast set moved after the page showed it (server-side check, so a closed dialog or a reload cannot skip it): show the new set, a fresh tick is needed
+      witnessWit = Object.assign({}, witnessWit, { cone_set_pre: r.body.cone_labels.map(String), cone_set_pre_reason: undefined });
+      witnessDlg.ack = false; witnessDlg.ackSet = '';
+      witnessDlg.msg = 'The cones to place changed. The cones in each set are now ' + witnessSetLabel(witnessWit.cone_set_pre) + '. Tick again to place cones.';
+      renderWitnessDialog();
+      return;
+    }
     if (!r.ok || r.body.ok === false) { witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
     // the set the server froze, by its labels from the answer; when it is not the set that was shown (the forecast moved between the poll and the setup) a blocking notice comes first
     var labels = Array.isArray(r.body.cone_labels) && r.body.cone_labels.length === 3 ? r.body.cone_labels.map(String) : null;

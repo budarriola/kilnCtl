@@ -218,7 +218,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   U.answers.push({ ok: true, body: { ok: true, seq: 4, gen: 9, pinned_zone: -1, cone_labels: ['5', '6', '7'], learned_start: { available: false } } });
   U.ctx.bx = { querySelectorAll: () => [{ value: '0', checked: true }, { value: '1', checked: false }], querySelector: () => ({ value: 'all' }) };
   U.run('witnessDoSetup(bx)'); await flush();
-  assert(U.posts[0].body === 'action=setup&zones=0&control=all', 'setup from the dialog posts only the ticked zones');
+  assert(U.posts[0].body === 'action=setup&zones=0&control=all&expect_cones=5,6,7', 'setup from the dialog posts only the ticked zones and the ticked cone set');
   U.ctx.bx = { querySelectorAll: () => [{ value: '0', checked: false }], querySelector: () => ({ value: 'all' }) };
   U.run('witnessDlg.ack = true; witnessDlg.ackSet = "5,6,7"'); // acknowledged again: only the missing zone is left to refuse
   U.run('witnessDoSetup(bx)');
@@ -381,7 +381,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     G.ctx.ev = { target: { id: 'wsetack', checked: true } }; G.run('witnessDialogChange(ev)');
     G.answers.push({ ok: true, body: { ok: true, seq: 4, cone_gen: 2, pinned_zone: -1, cone_labels: ['3', '4', '5'], learned_start: { available: false } } });
     G.run('witnessDoSetup(bx)'); await flush();
-    assert(G.posts.length === 1 && G.posts[0].body === 'action=setup&zones=0&control=all', 'ticked: the setup goes out');
+    assert(G.posts.length === 1 && G.posts[0].body === 'action=setup&zones=0&control=all&expect_cones=3,4,5', 'ticked: the setup goes out with the ticked set (expect_cones)');
     assert(G.run('witnessWit.cone_set.join(",")') === '3,4,5' && !/wnotice/.test(G.els.witnessPopupBox.innerHTML) && /data-wact="preview"/.test(G.els.witnessPopupBox.innerHTML), 'the labels come from the answer; the same set needs no notice');
     // no literal fallback: unknown set disables setup, with the reason
     G = open(base({ cone_set_pre: null, cone_set_pre_reason: 'cone_range' }));
@@ -489,6 +489,35 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     UC.ctx.pw = wit({ pred: [{ zone: 1, cones: [[0, 0], [0, 0], [0, 0]], uncorrected: true }, { zone: 2, cones: [[0, 0], [0, 0], [0, 0]] }] });
     const uh = UC.run('witnessIconHtml(pw)');
     assert((uh.match(/title="Estimate without the correction from your look"/g) || []).length === 1, 'a predicted group the server marks uncorrected says so; the others do not');
+  }
+
+  // ---- WP10b round 2: server-side set check, busy poll, 1-based fallback names ----
+  {
+    const mkst = (o) => ({ state: 'running', zones: [{ zone: 0 }, { zone: 1 }], witness: wit(Object.assign({ setup: false, zones: [], placed_mask: 0, cone_set: null, cone_set_pre: ['5', '6', '7'] }, o || {})) });
+    const bxz = { querySelectorAll: () => [{ value: '0', checked: true }], querySelector: () => ({ value: 'all' }) };
+    const T = makeEnv('c', 'admin'); T.ctx.st = mkst(); T.run('renderWitnessIcon(st)'); T.run('openWitnessDialog()');
+    T.ctx.ev = { target: { id: 'wsetack', checked: true } }; T.run('witnessDialogChange(ev)');
+    T.answers.push({ ok: false, body: { ok: false, error: 'changed', error_code: 'cone_set_changed', cone_labels: ['6', '7', '8'] } });
+    T.ctx.bx = bxz; T.run('witnessDoSetup(bx)'); await flush();
+    let th = T.els.witnessPopupBox.innerHTML;
+    assert(/expect_cones=5,6,7/.test(T.posts[0].body) && /Place cones 6, 7, 8/.test(th) && /now 6, 7, 8/.test(th) && !/wsetack"[^>]*checked/.test(th) && /data-wact="setup"[^>]*disabled|class="primary" disabled/.test(th) && /id="wsetack"/.test(th),
+      'a cone_set_changed refusal re-shows setup with the new set and needs a fresh tick');
+    T.ctx.ev = { target: { id: 'wsetack', checked: true } }; T.run('witnessDialogChange(ev)');
+    T.answers.push({ ok: true, body: { ok: true, seq: 4, cone_labels: ['6', '7', '8'], learned_start: { available: false } } });
+    T.run('witnessDoSetup(bx)'); await flush();
+    assert(/expect_cones=6,7,8/.test(T.posts[1].body) && T.run('witnessWit.cone_set.join(",")') === '6,7,8', 'after the fresh tick the new set is posted and frozen');
+    // a one-poll busy keeps the tick and says nothing
+    const B2 = makeEnv('c', 'admin'); B2.ctx.st = mkst(); B2.run('renderWitnessIcon(st)'); B2.run('openWitnessDialog()');
+    B2.ctx.ev = { target: { id: 'wsetack', checked: true } }; B2.run('witnessDialogChange(ev)');
+    B2.ctx.st = mkst({ cone_set_pre: null, cone_set_pre_reason: 'busy' }); B2.run('renderWitnessIcon(st)');
+    let bh = B2.els.witnessPopupBox.innerHTML;
+    assert(!/changed/i.test(bh) && /data-wact="setup"[^>]*disabled|class="primary" disabled/.test(bh) && B2.run('witnessDlg.ack') === true, 'a busy poll disables the button but keeps the tick and says nothing');
+    B2.ctx.st = mkst(); B2.run('renderWitnessIcon(st)');
+    bh = B2.els.witnessPopupBox.innerHTML;
+    assert(/wsetack"[^>]*checked/.test(bh) && !/data-wact="setup"[^>]*disabled/.test(bh) && !/class="primary" disabled/.test(bh), 'the same set back: the tick is still there and the button is enabled');
+    // 1-based fallback names
+    const N2 = makeEnv('c', 'viewer'); N2.ctx.zonesCache = { zones: [] };
+    assert(N2.run('witnessZoneText(0)') === 'Zone 1' && N2.run('witnessZoneText(2)') === 'Zone 3', 'unnamed zones read Zone 1..3 (1-based, as the firmware messages)');
   }
 
   console.log(passed + ' passed, ' + failed + ' failed');
