@@ -25,11 +25,11 @@ Not exercisable via a plain local mutation, by design: `check_01_kilnfw_pushed_b
 
 ## Counts
 
-Gate rows: 214.
+Gate rows: 216.
 
 | Status | Rows |
 |---|---|
-| NEGATIVE-TESTED | 202 |
+| NEGATIVE-TESTED | 204 |
 | PARTIAL | 0 |
 | REVIEWED, NOT MUTATED | 12 |
 | NOT AUDITED | 0 |
