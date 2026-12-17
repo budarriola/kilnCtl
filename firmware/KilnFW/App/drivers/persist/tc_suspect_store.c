@@ -30,7 +30,7 @@ static uint32_t s_rev;
 static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their latch is cleared */
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
-static volatile int s_lock_state; /* 0 = uninitialised, 1 = initialising, 2 = ready (WP8b L1, same as witness_offsets_store.c) */
+static volatile int s_lock_state; /* 0 = uninitialised, 1 = initialising, 2 = ready (WP8b L1: tc_suspect_store_init() runs from nvs_load before any task can reach the store) */
 static void lock_init_once(void)
 {
     if (s_lock_state != 2) {
@@ -77,6 +77,14 @@ bool tc_suspect_blob_validate(const void *bytes, size_t len)
 static esp_err_t persist_locked(void)
 {
     if (!s_started || cfg_save_lock_reset_refused()) return ESP_ERR_INVALID_STATE;
+    if (s_file_bad) { /* WP8b M-b: keep one copy of the unusable file before the explicit write replaces it */
+        uint8_t raw[4 + sizeof(tc_suspect_blob_t) + 32];
+        size_t rlen = 0;
+        if (cfg_fs_read(TC_SUSPECT_FILE_PATH, raw, sizeof(raw), &rlen) == ESP_OK && rlen > 0) {
+            if (cfg_fs_write_atomic(TC_SUSPECT_BAD_COPY_NAME, raw, rlen) != ESP_OK)
+                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", TC_SUSPECT_BAD_COPY_NAME);
+        }
+    }
     tc_suspect_blob_t blob;
     memset(&blob, 0, sizeof(blob));
     blob.version = TC_SUSPECT_VERSION;
@@ -117,14 +125,12 @@ static esp_err_t load_locked(void)
     }
     if (ferr != ESP_ERR_NOT_FOUND &&
         (ferr != ESP_OK || flen != 4 + sizeof(blob) || !tc_suspect_blob_validate(fbuf + 4, sizeof(blob)))) {
-        /* A bad file carries no usable latch: it is treated as empty and overwritten by the next write (a stuck, unreadable file must
-         * not be able to disable the latch for good). */
-        ESP_LOGE(TAG, "suspect file %s exists but is unusable (%s, %u bytes) -- treated as empty, will be overwritten", TC_SUSPECT_FILE_PATH,
+        /* WP8b M-b: unparseable / invalid / newer-version content: no latch this boot, the file is left UNTOUCHED (never marked
+         * dirty here); the next explicit write copies it to tc_suspect.bad and replaces it. A read/open error never gets here
+         * (it stays unstarted above). */
+        ESP_LOGE(TAG, "suspect file %s exists but is unusable (%s, %u bytes) -- treated as empty; kept until an explicit write", TC_SUSPECT_FILE_PATH,
                  esp_err_to_name(ferr), (unsigned)flen);
         s_file_bad = true;
-        portENTER_CRITICAL(&s_mux);
-        mark_dirty_locked(); /* the next flush rewrites it */
-        portEXIT_CRITICAL(&s_mux);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));
@@ -199,6 +205,11 @@ static void apply_pending_locked(void)
         s_pend_meaning[z] = 0u;
         portEXIT_CRITICAL(&s_mux);
     }
+}
+
+void tc_suspect_store_init(void)
+{
+    lock_init_once();
 }
 
 esp_err_t tc_suspect_store_start(void)
@@ -381,6 +392,7 @@ esp_err_t tc_suspect_erase_for_reset(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     esp_err_t err = cfg_fs_delete(TC_SUSPECT_FILE_PATH);
+    (void)cfg_fs_delete(TC_SUSPECT_BAD_COPY_NAME);
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_pend_block = s_pend_warn = 0;
@@ -414,10 +426,15 @@ esp_err_t tc_suspect_import(const uint8_t state[TC_SUSPECT_MAX_ZONES], const uin
     lock_init_once();
     uint32_t live[TC_SUSPECT_MAX_ZONES] = { 0 };
     bool keep[TC_SUSPECT_MAX_ZONES] = { false };
+    bool skip[TC_SUSPECT_MAX_ZONES] = { false };
     uint32_t cleared = 0;
     for (size_t z = 0; z < TC_SUSPECT_MAX_ZONES; z++) {
         if (state[z] == TC_SUSPECT_NONE) continue;
-        if (!live_meaning((uint8_t)z, &live[z])) return ESP_ERR_INVALID_STATE;
+        if (!live_meaning((uint8_t)z, &live[z])) { /* WP8b LOW-4: unknown stamp: skip this zone, keep the rest */
+            skip[z] = true;
+            cleared |= 1u << z;
+            continue;
+        }
         keep[z] = backup_meaning != NULL && backup_meaning[z] == live[z];
         if (!keep[z]) cleared |= 1u << z;
     }
@@ -437,13 +454,14 @@ esp_err_t tc_suspect_import(const uint8_t state[TC_SUSPECT_MAX_ZONES], const uin
             nz.state = state[z];
             nz.meaning = live[z];
         }
+        /* P1: a restore never replaces a current latch with a weaker state (or NONE): keep the stricter state per zone. A
+         * pending run-end mark is kept too (it is not a backup's to wipe). */
+        if (skip[z] || s_zone[z].state > nz.state) continue;
         if (memcmp(&nz, &s_zone[z], sizeof(nz)) != 0) {
             s_zone[z] = nz;
             mark_dirty_locked();
         }
     }
-    s_pend_block = s_pend_warn = 0;
-    memset(s_pend_meaning, 0, sizeof(s_pend_meaning));
     dirty = s_dirty;
     portEXIT_CRITICAL(&s_mux);
     if (dirty) err = persist_locked();

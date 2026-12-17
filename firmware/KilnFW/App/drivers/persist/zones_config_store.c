@@ -644,14 +644,23 @@ static void zones_witness_request_flush(void)
     }
 }
 
-/* WP8b H1: safety_cfg_store calls this (on safety_poll_task, RAM only) after every refetch that landed: the Pico's tc_type or
- * tc_offset_c may have changed, which changes a J7 zone's stamp. Re-reports the live stamps (clears RAM) and, when that
- * left a table dirty, queues the persist on the flash worker. */
+/* Non-blocking post (flash_worker.h): NEVER awaited. Used from safety_poll_task, the sole ESP->Pico heartbeat sender (an await
+ * there can stall the heartbeat past S6b's link timeout). */
+esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg));
+static void zones_witness_post_flush_job(void *arg)
+{
+    zones_witness_flush_job(arg);
+}
+
+/* WP8b H1/M-c: safety_cfg_store calls this on safety_poll_task, while it holds s_store_lock, after every refetch that landed:
+ * the Pico's tc_type or tc_offset_c may have changed, which changes a J7 zone's stamp (and may make a pending tc_suspect mark
+ * appliable). RAM reconcile ONLY here; if either store is dirty the persist is a non-blocking post to the flash worker. A
+ * refused post is a "not yet": the tables stay dirty and the next zones save / refetch flushes them. */
 static void zones_witness_on_pico_cfg_changed(void)
 {
     zones_witness_report_live();
-    if (witness_offsets_dirty()) {
-        zones_witness_request_flush();
+    if (witness_offsets_dirty() || tc_suspect_dirty()) {
+        (void)uart_bridge_ext_post_on_flash_worker(zones_witness_post_flush_job);
     }
 }
 
@@ -838,8 +847,9 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
     }
     free(resolved);
 
-    /* WP8b L1: the learned-offset store's locks exist before any task can reach it, trustworthy load or not. */
+    /* WP8b L1 / LOW-1: the learned-offset and tc_suspect stores' locks exist before any task can reach it, trustworthy load or not. */
     witness_offsets_store_init();
+    tc_suspect_store_init();
     witness_offsets_set_flush_requester(zones_witness_request_flush);
     safety_cfg_store_set_refetch_listener(zones_witness_on_pico_cfg_changed);
     if (err == ESP_OK && trustworthy) {

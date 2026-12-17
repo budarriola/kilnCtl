@@ -45,9 +45,8 @@ extern "C" {
 #define WITNESS_OFFSETS_HARD_C     50.0f
 /* Largest stored n_z (a count of firings that learned; import refuses more). */
 #define WITNESS_OFFSETS_MAX_N      10000
-/* WP8b M2: this many CONSECUTIVE read errors on the file (not "absent", not "bad content") make it unusable: treated as
- * empty and overwritten by the next set/import/flush, so a stuck file cannot block learning or a backup restore for good. */
-#define WITNESS_OFFSETS_READ_RETRIES 3
+/* WP8b M-b: an unusable or newer-version file is kept as is until an explicit set/import/clear, which first copies it here. */
+#define WITNESS_OFFSETS_BAD_COPY_NAME "witness_off.bad"
 
 typedef struct {
     float    l;        /* L_z, degC delta */
@@ -151,8 +150,9 @@ size_t witness_offsets_snapshot(float l_out[WITNESS_OFFSETS_MAX_ZONES], int n_ou
 /* Backup import: replaces every zone in one write (n == 0 clears). All values must pass witness_offsets_values_ok()
  * or nothing changes (ESP_ERR_INVALID_ARG). A zone with n > 0 is kept only when backup_meaning[z] equals the live
  * meaning stamp of the RESTORED zone; otherwise (mismatch, or an old backup with no stamp: pass NULL or 0) it is
- * cleared and its bit set in *cleared_mask (not an error). ESP_ERR_INVALID_STATE (nothing changed) when a kept
- * candidate's live stamp is unknown or the file could not be read. */
+ * cleared and its bit set in *cleared_mask (not an error). A zone whose live stamp is unknown is SKIPPED (its current
+ * entry is left alone, its bit set in *cleared_mask); the other zones still import (WP8b LOW-4). ESP_ERR_INVALID_STATE (nothing
+ * changed) when the file could not be read. */
 esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const int n[WITNESS_OFFSETS_MAX_ZONES],
                                  const uint32_t backup_meaning[WITNESS_OFFSETS_MAX_ZONES], uint32_t *cleared_mask);
 

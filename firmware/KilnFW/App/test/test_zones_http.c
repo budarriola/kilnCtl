@@ -154,6 +154,23 @@ esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg)
     return ESP_OK;
 }
 
+// WP8b M-c: the refetch listener posts its flush NON-BLOCKINGLY. The stub counts posts and runs the job at once (a real
+// worker would run it later); g_stub_post_refuse models "a previous post is still outstanding".
+int g_stub_flash_post_count = 0;
+bool g_stub_flash_post_refuse = false;
+esp_err_t uart_bridge_ext_post_on_flash_worker(void (*fn)(void *arg))
+{
+    if (!fn) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    g_stub_flash_post_count++;
+    if (g_stub_flash_post_refuse) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    fn(NULL);
+    return ESP_OK;
+}
+
 // nvs_save() runs the autosave inline when already on the flash worker
 // (SET_ZONE_PID/MODEL, AUTOTUNE ACCEPT jobs). Controllable so a test can take
 // both branches.
@@ -2741,6 +2758,48 @@ static void test_wp8b_j7_stamp_follows_pico_values(void)
     tc_suspect_reset_for_test();
 }
 
+/* WP8b M-c + P2: the refetch listener never waits on the flash worker (it posts); a J7 pending BLOCK noted while the Pico
+ * values were unknown is not lost and is persisted by that posted job once the stamp is known. */
+static void test_wp8b_listener_posts_and_p2_pending_block(void)
+{
+    TEST_SECTION("WP8b M-c/P2 -- the refetch listener posts non-blocking; a J7 BLOCK noted with an unknown stamp persists once known");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+    s_cfg_row_count = 0;
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    s_zones.cfg.zones[0].thermo_mask = (uint8_t)THERMO_MASK_SAFETY_TC;
+    zones_witness_report_live(); /* J7 stamp unknown: no Pico rows */
+    const int disp_before = g_stub_flash_worker_dispatches;
+    tc_suspect_note_run_end(0x1u, 0u); /* run end: stamp unknown */
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "the BLOCK is kept pending (not lost, not stamped)");
+    TEST_CHECK(tc_suspect_start_refusal(0x1u, NULL, 0), "and refuses a start");
+    /* the Pico values arrive */
+    test_cfg_set_u8(0x0105, 4, true);
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    g_stub_flash_post_count = 0;
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(g_stub_flash_post_count == 1, "tc_suspect dirtiness (a pending mark) alone triggers the non-blocking post");
+    TEST_CHECK(g_stub_flash_worker_dispatches == disp_before, "the listener never used the blocking dispatch");
+    uint8_t st[3];
+    uint32_t sm[3];
+    TEST_CHECK(tc_suspect_snapshot(st, sm) == 3 && st[0] == TC_SUSPECT_BLOCK && sm[0] != 0u, "P2: the BLOCK is now stamped and persisted");
+    /* a refused post leaves the tables dirty for a later flush */
+    witness_offsets_reset_for_test();
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: learned");
+    test_cfg_set_u8(0x0105, 5, true);
+    g_stub_flash_post_refuse = true;
+    g_stub_flash_post_count = 0;
+    zones_witness_on_pico_cfg_changed();
+    g_stub_flash_post_refuse = false;
+    TEST_CHECK(g_stub_flash_post_count == 1 && witness_offsets_dirty(), "a refused post is a not-yet: still dirty");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "a later flush persists it");
+    s_cfg_row_count = 0;
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+}
+
 /* WP8b M1 / L4 on the real accessor: a zone with no TC (mask 0) has an unknown stamp; a zone disabled then re-enabled loses its offset. */
 static void test_wp8b_mask0_and_disable_reenable(void)
 {
@@ -2752,7 +2811,8 @@ static void test_wp8b_mask0_and_disable_reenable(void)
     uint32_t m = 7;
     TEST_CHECK(witness_offsets_set(1, 3.0f, 1) == ESP_OK, "setup: zone 1 learned");
     const uint8_t keep_mask = s_zones.cfg.zones[2].thermo_mask;
-    TEST_CHECK(zones_config_witness_meaning(2, &m) && (keep_mask != 0u || m == 0u), "zone 2 stamp consistent with its mask");
+    s_zones.cfg.zones[2].thermo_mask = 4u; /* a real ESP channel */
+    TEST_CHECK(zones_config_witness_meaning(2, &m) && m != 0u, "a zone with a thermocouple has a known stamp");
     s_zones.cfg.zones[2].thermo_mask = 0u;
     TEST_CHECK(zones_config_witness_meaning(2, &m) && m == 0u, "mask 0: unknown stamp");
     TEST_CHECK(witness_offsets_set(2, 1.0f, 1) == ESP_ERR_INVALID_STATE, "mask-0 zone refuses set");
@@ -17907,6 +17967,7 @@ void run_test_zones_http(void)
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
     test_witness_offsets_cleared_on_zone_meaning_change();
     test_wp8b_j7_stamp_follows_pico_values();
+    test_wp8b_listener_posts_and_p2_pending_block();
     test_wp8b_mask0_and_disable_reenable();
     test_wp8b_tc_checked_reports_failed_clear();
     test_witness_offsets_refused_when_zone_save_fails();

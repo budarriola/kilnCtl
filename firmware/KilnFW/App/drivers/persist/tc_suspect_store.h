@@ -26,6 +26,8 @@ extern "C" {
 #endif
 
 #define TC_SUSPECT_FILE_PATH "tc_suspect.bin"
+/* WP8b M-b: an unusable / newer-version file is kept untouched until an explicit write, which first copies it here. */
+#define TC_SUSPECT_BAD_COPY_NAME "tc_suspect.bad"
 #define TC_SUSPECT_MAX_ZONES 3u
 #define TC_SUSPECT_VERSION   1u
 
@@ -49,11 +51,14 @@ typedef struct {
 /* PURE. Exact size, version, zone_count, zero reserved/pad, state 0..2, meaning != 0 iff state != 0. */
 bool tc_suspect_blob_validate(const void *bytes, size_t len);
 
+/* WP8b L1/LOW-1: initialises the store locks; nvs_load calls it next to witness_offsets_store_init() before any task can reach it. */
+void tc_suspect_store_init(void);
+
 /* One read of the file at boot (init task, after cfg_fs mounts). Idempotent; ESP_ERR_INVALID_STATE (unstarted, retried by the
- * next flush/clear) when cfg_fs is unmounted. A bad file is logged and left untouched. */
+ * next flush/clear) when cfg_fs is unmounted. A bad (unparseable / newer-version) file is logged and left untouched until an explicit write. */
 esp_err_t tc_suspect_store_start(void);
 
-/* Current state of a zone (NONE when the file was not read, the zone's stamp is unknown or changed). Includes the pending
+/* Current state of a zone (NONE when the file was not read or the zone's KNOWN stamp changed; an UNKNOWN stamp holds the stored latch: fail closed). Includes the pending
  * run-end mask. RAM only. */
 uint8_t tc_suspect_get(uint8_t zone);
 
@@ -88,7 +93,8 @@ esp_err_t tc_suspect_erase_for_reset(void);
 /* Backup export: raw RAM table (state 0 reports meaning 0). */
 size_t tc_suspect_snapshot(uint8_t state_out[TC_SUSPECT_MAX_ZONES], uint32_t meaning_out[TC_SUSPECT_MAX_ZONES]);
 
-/* Backup import: replaces every zone in one write. A zone with state != 0 is kept only when backup_meaning[z] equals the live
+/* Backup import (never weakens: per zone the stricter of the current and the imported state is kept; a zone with an unknown live
+ * stamp is skipped, not an error): replaces zones in one write. A zone with state != 0 is kept only when backup_meaning[z] equals the live
  * stamp of the RESTORED zone, else cleared (bit in *cleared_mask). INVALID_ARG on a bad state. */
 esp_err_t tc_suspect_import(const uint8_t state[TC_SUSPECT_MAX_ZONES], const uint32_t backup_meaning[TC_SUSPECT_MAX_ZONES],
                             uint32_t *cleared_mask);

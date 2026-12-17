@@ -53,6 +53,7 @@
 #include "test_common.h"
 
 #include "esp_err.h"
+#include "tc_suspect_store.h"
 #include "fake_kv.h"
 
 #include "cfg_fs.h"
@@ -654,6 +655,14 @@ static void test_save_clone_apply_roundtrip(void)
                    memcmp(s_stub_import_last_bytes, s_stub_export_content, s_stub_blob_size) == 0,
                "the applied bytes match what was originally exported and cloned");
     TEST_CHECK(kiln_cfg_store_get_active_id() == id2, "a successful apply marks that config active");
+    // tc_suspect BLOCK survives an apply (real store linked): note a run-end BLOCK, apply the other config, still blocked
+    tc_suspect_note_run_end(0x1u, 0u);
+    TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "apply the first config back");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "switching back to a different config clears again");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "WP8b: a tc_suspect BLOCK survives kiln_cfg_store_apply");
+    TEST_CHECK(kiln_cfg_store_apply(id1, false, false, reason, sizeof(reason)), "re-apply the already-active config");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 2, "WP8b LOW-6: re-applying the active config clears nothing");
+    tc_suspect_reset_for_test();
 }
 
 // docs/KILN_PROFILES_PLAN.md items 1/2/12 -- a save-current captures the

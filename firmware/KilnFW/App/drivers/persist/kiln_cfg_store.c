@@ -1999,10 +1999,14 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     if (!import_ok) {
         return false;
     }
-    /* WP8b M1: a different kiln config must not inherit learned witness offsets (they were learned on the outgoing kiln
-     * and the stamp can match by coincidence). Deliberately NOT the tc_suspect latches. A failed persist keeps the RAM clear
-     * and queues a flush retry inside the store; the apply itself stands. */
-    (void)witness_offsets_clear_all();
+    /* WP8b M1 / LOW-6: switching to a DIFFERENT kiln config must not inherit learned witness offsets (they were learned on the
+     * outgoing kiln and the stamp can match by coincidence). Re-applying the already-active config clears nothing here (a
+     * changed thermocouple/calibration still clears its zone through the zones-save stamp hook). Deliberately NOT the
+     * tc_suspect latches. If the offsets file is not read yet the clear is held pending and applied by the store's first
+     * read; a failed persist keeps the RAM clear and queues a flush retry inside the store. The apply itself stands. */
+    if (s_store.active_id != id) {
+        (void)witness_offsets_clear_all();
+    }
     /* LOW 7: same choke-point drop kiln_cfg_store_set_active_id_raw() does
      * -- this apply path changes the active slot without going through it. */
     if (s_store.active_id != id) {

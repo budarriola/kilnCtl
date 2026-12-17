@@ -235,6 +235,7 @@ bool profile_executor_witness_look_inputs(const int8_t cone_set[WITNESS_SET_CONE
 static float g_store_l[3];
 static int g_store_n[3];
 static bool g_store_fail;
+static bool g_store_fail_unchanged; // LOW-5: a write failure where the RAM table already held the value (ram_changed false)
 static int g_store_writes;
 static bool g_store_ready = true;
 bool witness_offsets_ready(void) { return g_store_ready; }
@@ -266,7 +267,7 @@ esp_err_t witness_offsets_set_ex(uint8_t zone, float l, int n, bool *ram_changed
     g_store_l[zone] = l;
     g_store_n[zone] = n;
     g_store_writes++;
-    if (ram_changed) *ram_changed = true;
+    if (ram_changed) *ram_changed = !g_store_fail_unchanged;
     return g_store_fail ? ESP_FAIL : ESP_OK;
 }
 esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
@@ -951,6 +952,17 @@ static void test_learn_undo_reset(void)
     TEST_CHECK(post("action=reset_learned&zone=1") == 200 && body_has("\"saved\":false"), "a failed reset write is saved:false");
     profile_executor_witness_snapshot(&s);
     TEST_CHECK(s.z[1].lz0 == 0.0f, "L_z0 follows the RAM reset even though the write failed");
+    g_store_fail = false;
+    // WP8b LOW-5: a failed write with ram_changed false (the table already held the value) still moves L_z0
+    g_store_l[1] = 4.0f;
+    g_store_n[1] = 2;
+    (void)profile_executor_witness_set_lz0(1, 4.0);
+    g_store_fail = true;
+    g_store_fail_unchanged = true;
+    TEST_CHECK(post("action=reset_learned&zone=1") == 200 && body_has("\"saved\":false"), "a failed write on an unchanged table is saved:false");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].lz0 == 0.0f, "LOW-5: L_z0 still follows (the store did not refuse before its lock)");
+    g_store_fail_unchanged = false;
     g_store_fail = false;
     g_run = false;
     TEST_CHECK(post("action=reset_learned&zone=2") == 200, "reset_learned works between firings (store only)");

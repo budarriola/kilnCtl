@@ -206,7 +206,7 @@ static void test_write_failure_keeps_ram(void)
 
 static void test_bad_file_left_alone(void)
 {
-    TEST_SECTION("witness offsets: an unusable file reads as no offsets and is OVERWRITTEN by the next set (WP8b M2)");
+    TEST_SECTION("witness offsets: an unusable file is left untouched by load/flush; an explicit set copies it to .bad and replaces it (WP8b M-b)");
     two_mount_fresh();
     const uint8_t junk[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
     TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: junk file");
@@ -215,9 +215,18 @@ static void test_bad_file_left_alone(void)
     int n = 0;
     TEST_CHECK(witness_offsets_store_start() != ESP_OK, "start reports the unusable file");
     TEST_CHECK(!witness_offsets_get(0, &l, &n), "a bad file means no offsets");
+    TEST_CHECK(!witness_offsets_dirty(), "load never marks the table dirty");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && s_writes == 0, "a flush writes nothing");
+    uint8_t buf[200];
+    size_t len = 0;
+    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) &&
+                   memcmp(buf, junk, sizeof(junk)) == 0,
+               "the junk file is untouched");
     TEST_CHECK(witness_offsets_can_persist(), "a bad file does not block persisting (a restore needs this)");
-    TEST_CHECK(witness_offsets_set(0, 2.0f, 1) == ESP_OK, "the save overwrites the bad file");
-    TEST_CHECK(s_writes >= 1, "a write was attempted");
+    TEST_CHECK(witness_offsets_set(0, 2.0f, 1) == ESP_OK, "the explicit set overwrites the bad file");
+    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) &&
+                   memcmp(buf, junk, sizeof(junk)) == 0,
+               "after one copy to witness_off.bad");
     witness_offsets_reset_for_test();
     TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_store_start() == ESP_OK &&
                    witness_offsets_get(0, &l, &n) && l == 2.0f,
@@ -234,24 +243,67 @@ static void test_bad_file_left_alone(void)
     two_unmount();
 }
 
-static void test_persistent_read_error_becomes_unusable(void)
+static void test_newer_version_not_overwritten_by_load_or_flush(void)
 {
-    TEST_SECTION("witness offsets: WITNESS_OFFSETS_READ_RETRIES consecutive read errors make the file unusable, not blocking (WP8b M2)");
+    TEST_SECTION("witness offsets: a newer-version file is not overwritten by load or flush; an explicit write keeps it as .bad (WP8b M-b)");
+    two_mount_fresh();
+    witness_offsets_blob_t nb;
+    memset(&nb, 0, sizeof(nb));
+    nb.version = WITNESS_OFFSETS_VERSION + 1;
+    nb.zone_count = WITNESS_OFFSETS_MAX_ZONES;
+    uint8_t file[4 + sizeof(nb)];
+    memset(file, 0, sizeof(file));
+    file[0] = 9; /* rev */
+    memcpy(file + 4, &nb, sizeof(nb));
+    TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, file, sizeof(file)) == ESP_OK, "setup: a newer build's file");
+    TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_store_start() != ESP_OK, "start: unusable");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty() && s_writes == 0, "load + flush write nothing");
+    TEST_CHECK(witness_offsets_clear_all() == ESP_OK, "an explicit clear_all of an empty table changes nothing");
+    TEST_CHECK(s_writes == 0, "still no write (nothing to clear)");
+    TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_OK && s_writes == 1, "an explicit set writes");
+    uint8_t buf[200];
+    size_t len = 0;
+    TEST_CHECK(cfg_fs_read(WITNESS_OFFSETS_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(file) &&
+                   memcmp(buf, file, sizeof(file)) == 0,
+               "the newer file survives as witness_off.bad");
+    two_unmount();
+}
+
+static void test_read_error_never_wipes(void)
+{
+    TEST_SECTION("witness offsets: a read/open error never counts as an unusable file: unread, serves nothing, writes nothing (WP8b M-b)");
     two_mount_fresh();
     char path[600];
     snprintf(path, sizeof(path), "%s/%s", TWO_SCRATCH_BASE, WITNESS_OFFSETS_FILE_PATH);
     TWO_MKDIR(path);
     TEST_CHECK(two_report(kMeaning) == ESP_OK, "stamps");
-    int fails = 0;
-    for (int i = 0; i < WITNESS_OFFSETS_READ_RETRIES - 1; i++) {
-        if (witness_offsets_set(0, 1.0f, 1) == ESP_ERR_INVALID_STATE && !s_started) fails++;
+    for (int i = 0; i < 6; i++) {
+        TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_ERR_INVALID_STATE && !s_started && !s_file_bad,
+                   "every attempt stays unread, never marked bad");
     }
-    TEST_CHECK(fails == WITNESS_OFFSETS_READ_RETRIES - 1, "the first retries stay unstarted");
-    TEST_CHECK(witness_offsets_store_start() != ESP_OK && s_started && s_file_bad, "the Nth failure: unusable, started, empty");
-    TEST_CHECK(witness_offsets_can_persist(), "persisting is no longer blocked");
-    TEST_CHECK(witness_offsets_erase_for_reset() != ESP_OK || !s_file_bad, "erase_for_reset clears s_file_bad");
-    TEST_CHECK(!s_file_bad && s_read_fails == 0, "erase_for_reset forgot the bad-file state");
+    TEST_CHECK(witness_offsets_flush() != ESP_OK && !witness_offsets_can_persist() && s_writes == 0, "no write, cannot persist");
     TWO_RMDIR(path);
+    TEST_CHECK(witness_offsets_set(0, 1.0f, 1) == ESP_OK && s_started && !s_file_bad, "after the error clears the store works");
+    two_unmount();
+}
+
+static void test_clear_all_pending_before_first_read(void)
+{
+    TEST_SECTION("witness offsets: clear_all before the file was read is held pending and applied by the first read (WP8b M-a)");
+    two_mount_fresh();
+    TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_set(0, 4.0f, 2) == ESP_OK && witness_offsets_set(2, -8.0f, 3) == ESP_OK,
+               "setup: two learned zones on file");
+    witness_offsets_reset_for_test();
+    cfg_fs_deinit(); /* reboot with cfg_fs not mounted */
+    TEST_CHECK(witness_offsets_clear_all() == ESP_ERR_INVALID_STATE && !s_started, "clear_all on an unread store reports it and goes pending");
+    TEST_CHECK(cfg_fs_init(TWO_SCRATCH_BASE, NULL) == ESP_OK, "cfg_fs mounts");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "the first read applies the pending clear and persists it");
+    float l = 0;
+    int n = 0;
+    witness_offsets_reset_for_test();
+    TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_store_start() == ESP_OK &&
+                   !witness_offsets_get(0, &l, &n) && !witness_offsets_get(2, &l, &n),
+               "the file holds nothing");
     two_unmount();
 }
 
@@ -308,6 +360,24 @@ static void test_wp8b_set_ex_and_retry(void)
     witness_offsets_reset_for_test();
     TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_store_start() == ESP_OK && !witness_offsets_get(0, &l, &n),
                "the file holds nothing");
+    two_unmount();
+}
+
+static void test_import_skips_unknown_stamp_zone_only(void)
+{
+    TEST_SECTION("witness offsets: import skips only the zone whose stamp is unknown (WP8b LOW-4)");
+    two_mount_fresh();
+    TEST_CHECK(two_report(kMeaning) == ESP_OK, "stamps");
+    const float li[3] = { 5.0f, 6.0f, 7.0f };
+    const int ni[3] = { 1, 1, 1 };
+    s_live[1] = 0u; /* zone 1: no TC / J7 values pending */
+    uint32_t cleared = 0;
+    TEST_CHECK(witness_offsets_import(li, ni, kMeaning, &cleared) == ESP_OK && cleared == 0x2u, "zone 1 skipped, reported");
+    float l = 0;
+    int n = 0;
+    s_live[1] = kMeaning[1];
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 5.0f && witness_offsets_get(2, &l, &n) && l == 7.0f && !witness_offsets_get(1, &l, &n),
+               "zones 0 and 2 imported, zone 1 not");
     two_unmount();
 }
 
@@ -407,7 +477,9 @@ static void test_unknown_stamp_serves_and_accepts_nothing(void)
     const float li[3] = { 0.0f, 3.0f, 0.0f };
     const int ni[3] = { 0, 1, 0 };
     const uint32_t mi[3] = { 0u, kMeaning[1], 0u };
-    TEST_CHECK(witness_offsets_import(li, ni, mi, NULL) == ESP_ERR_INVALID_STATE, "import refused: no stamp known yet");
+    uint32_t skipped = 0;
+    TEST_CHECK(witness_offsets_import(li, ni, mi, &skipped) == ESP_OK && (skipped & 0x2u),
+               "WP8b LOW-4: import skips the zone whose stamp is unknown (no all-or-nothing refusal)");
     TEST_CHECK(s_writes == 0 && !witness_offsets_dirty(), "nothing was written or marked");
     TEST_CHECK(witness_offsets_set(0, 0.0f, 0) == ESP_OK, "clearing needs no stamp");
     TEST_CHECK(two_report(kMeaning) == ESP_OK && witness_offsets_set(0, 6.0f, 2) == ESP_OK, "set works once stamped");
@@ -613,9 +685,12 @@ void run_test_witness_offsets_store(void)
     test_round_trip_and_one_write_per_change();
     test_write_failure_keeps_ram();
     test_bad_file_left_alone();
-    test_persistent_read_error_becomes_unusable();
+    test_newer_version_not_overwritten_by_load_or_flush();
+    test_read_error_never_wipes();
+    test_clear_all_pending_before_first_read();
     test_wp8b_hash_quantisation_and_validator();
     test_wp8b_set_ex_and_retry();
+    test_import_skips_unknown_stamp_zone_only();
     test_wp8b_gone_zones_and_mask0();
     test_invalidation_by_meaning();
     test_hook_never_loads();

@@ -26,7 +26,7 @@ static bool s_started; /* the file was really read (or confirmed absent on a mou
 static bool s_dirty; /* RAM table differs from the file: a clear/set not yet persisted; under s_mux */
 static uint32_t s_gen; /* bumped under s_mux every time s_dirty is set: a persist clears dirty only if unchanged */
 static bool s_file_bad; /* an unusable file existed: treated as empty, overwritten by the next write (WP8b M2) */
-static uint8_t s_read_fails; /* consecutive read errors (not "absent"/"bad content"); WITNESS_OFFSETS_READ_RETRIES makes it unusable */
+static bool s_clear_all_pending; /* clear_all ran before the file was read: applied (and marked dirty) by load_locked */
 static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their offset is cleared */
 static witness_offsets_zone_t s_zone[WITNESS_OFFSETS_MAX_ZONES];
 static uint32_t s_cur_meaning[WITNESS_OFFSETS_MAX_ZONES]; /* 0 = no stamp reported yet */
@@ -171,6 +171,19 @@ static esp_err_t persist_locked(void)
     if (!s_started || cfg_save_lock_reset_refused()) { /* unread file or reset in flight (a bad file is overwritten, WP8b M2) */
         return ESP_ERR_INVALID_STATE;
     }
+    if (s_file_bad) {
+        /* WP8b M-b: an unusable (or newer build's) file is replaced only by this explicit write, after one copy to
+         * witness_off.bad (replacing any older .bad). A file too big to copy is replaced with a warning. */
+        uint8_t raw[4 + sizeof(witness_offsets_blob_t) + 64];
+        size_t rlen = 0;
+        if (cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, raw, sizeof(raw), &rlen) == ESP_OK && rlen > 0) {
+            if (cfg_fs_write_atomic(WITNESS_OFFSETS_BAD_COPY_NAME, raw, rlen) != ESP_OK) {
+                ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", WITNESS_OFFSETS_BAD_COPY_NAME);
+            }
+        } else {
+            ESP_LOGW(TAG, "unusable file not copied (unreadable or too big): replacing it anyway");
+        }
+    }
     witness_offsets_blob_t blob;
     uint32_t gen = 0;
     blob_from_ram(&blob, &gen);
@@ -209,29 +222,21 @@ static esp_err_t load_locked(void)
     size_t flen = 0;
     esp_err_t ferr = cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, fbuf, sizeof(fbuf), &flen);
     if (ferr != ESP_ERR_NOT_FOUND && ferr != ESP_OK && ferr != ESP_ERR_INVALID_SIZE) {
-        /* A transient read error says nothing about the file: stay unstarted (nothing is written) and retry, but
-         * WITNESS_OFFSETS_READ_RETRIES consecutive failures make the file unusable (WP8b M2) so it cannot block learning
-         * or a restore for good. */
-        if (s_read_fails < 255u) s_read_fails++;
-        if (s_read_fails < WITNESS_OFFSETS_READ_RETRIES) {
-            ESP_LOGW(TAG, "learned-offset file read failed (%s, try %u of %u): retrying on the next flush/set",
-                     esp_err_to_name(ferr), (unsigned)s_read_fails, (unsigned)WITNESS_OFFSETS_READ_RETRIES);
-            return ESP_ERR_INVALID_STATE;
-        }
-        ESP_LOGE(TAG, "learned-offset file read failed %u times (%s): treated as unusable", (unsigned)s_read_fails,
+        /* WP8b M-b: a read/open error says nothing about the content (a transient ENOMEM/EMFILE gives ESP_FAIL, a newer
+         * build's file may sit behind it): stay unstarted, serve nothing, write nothing, retry on the next flush/set. Only
+         * content that was READ and fails to parse or validate counts as unusable. */
+        ESP_LOGW(TAG, "learned-offset file read failed (%s): staying unread, retrying on the next flush/set",
                  esp_err_to_name(ferr));
-        ferr = ESP_FAIL; /* falls into the unusable branch below */
+        return ESP_ERR_INVALID_STATE;
     }
-    s_read_fails = 0;
     if (ferr != ESP_ERR_NOT_FOUND &&
         (ferr != ESP_OK || flen != 4 + sizeof(blob) || !witness_offsets_blob_validate(fbuf + 4, sizeof(blob)))) {
-        ESP_LOGE(TAG, "learned-offset file %s exists but is unusable (read=%s, %u bytes) -- treated as empty, will be overwritten",
+        /* Unparseable, invalid or newer-version content: no offsets this boot, the file is left UNTOUCHED (never marked
+         * dirty here). It is replaced only by an explicit set / import / clear, which first copies it to witness_off.bad. */
+        ESP_LOGE(TAG, "learned-offset file %s exists but is unusable (read=%s, %u bytes) -- no offsets; kept until an explicit write",
                  WITNESS_OFFSETS_FILE_PATH, esp_err_to_name(ferr), (unsigned)flen);
         err = ESP_ERR_INVALID_RESPONSE;
         s_file_bad = true;
-        portENTER_CRITICAL(&s_mux);
-        mark_dirty_locked(); /* the next flush rewrites it */
-        portEXIT_CRITICAL(&s_mux);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));
@@ -244,6 +249,11 @@ static esp_err_t load_locked(void)
         memset(s_zone, 0, sizeof(s_zone));
     }
     s_started = true;
+    if (s_clear_all_pending) { /* WP8b M-a: a clear_all that ran before the file was read applies now */
+        s_clear_all_pending = false;
+        memset(s_zone, 0, sizeof(s_zone));
+        mark_dirty_locked();
+    }
     portEXIT_CRITICAL(&s_mux);
     s_rev = rev;
     return err;
@@ -372,6 +382,9 @@ esp_err_t witness_offsets_clear_all(void)
     cfg_save_lock_take(&s_save);
     esp_err_t err = load_locked();
     if (!s_started) {
+        portENTER_CRITICAL(&s_mux);
+        s_clear_all_pending = true; /* WP8b M-a: applied right after the first real read */
+        portEXIT_CRITICAL(&s_mux);
         cfg_save_lock_give(&s_save);
         return err;
     }
@@ -486,11 +499,12 @@ esp_err_t witness_offsets_erase_for_reset(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     esp_err_t err = cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH);
+    (void)cfg_fs_delete(WITNESS_OFFSETS_BAD_COPY_NAME); /* the kept copy of an unusable file goes with it */
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_dirty = false;
     s_file_bad = false;
-    s_read_fails = 0;
+    s_clear_all_pending = false;
     portEXIT_CRITICAL(&s_mux);
     cfg_save_lock_give(&s_save);
     return err;
@@ -524,13 +538,16 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
     lock_init_once();
     uint32_t live[WITNESS_OFFSETS_MAX_ZONES] = { 0 };
     bool keep[WITNESS_OFFSETS_MAX_ZONES] = { false };
+    bool skip[WITNESS_OFFSETS_MAX_ZONES] = { false };
     uint32_t cleared = 0;
     for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
         if (n[z] <= 0) {
             continue;
         }
         if (!live_meaning((uint8_t)z, &live[z])) {
-            return ESP_ERR_INVALID_STATE; /* stamps not known yet */
+            skip[z] = true; /* WP8b LOW-4: this zone's stamp is unknown (no TC / J7 Pico values pending): skip it, keep the rest */
+            cleared |= 1u << z;
+            continue;
         }
         /* The backup's stamp must equal the RESTORED zone's meaning; an old backup (no stamp) never matches. */
         keep[z] = backup_meaning != NULL && backup_meaning[z] == live[z];
@@ -552,7 +569,7 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
                                       .meaning = keep[z] ? live[z] : 0u,
                                       .n = keep[z] ? (uint16_t)n[z] : 0u,
                                       .reserved = 0u };
-        if (memcmp(&nz, &s_zone[z], sizeof(nz)) != 0) {
+        if (!skip[z] && memcmp(&nz, &s_zone[z], sizeof(nz)) != 0) {
             s_zone[z] = nz;
             mark_dirty_locked();
         }
@@ -586,7 +603,7 @@ void witness_offsets_reset_for_test(void)
     s_gen = 0;
     s_lock_state = 0;
     s_file_bad = false;
-    s_read_fails = 0;
+    s_clear_all_pending = false;
     s_gone_mask = 0;
     s_clear_all_calls = 0;
     s_flush_requester = NULL;

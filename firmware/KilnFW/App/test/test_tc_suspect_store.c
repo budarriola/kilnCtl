@@ -236,7 +236,14 @@ static void test_tss_power_loss_mid_write(void)
     (void)tss_report(kStamp);
     uint8_t buf[64];
     size_t len = 0;
-    TEST_CHECK(tc_suspect_flush() == ESP_OK, "the next flush rewrites the bad file");
+    int w0 = s_tss_writes;
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && s_tss_writes == w0, "WP8b M-b: load and flush alone never touch the unusable file");
+    TEST_CHECK(cfg_fs_read(TC_SUSPECT_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) && memcmp(buf, junk, sizeof(junk)) == 0,
+               "the unusable file is still the junk");
+    tc_suspect_note_run_end(0x04, 0x00);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK, "an explicit write (a run-end mark) replaces it");
+    TEST_CHECK(cfg_fs_read(TC_SUSPECT_BAD_COPY_NAME, buf, sizeof(buf), &len) == ESP_OK && len == sizeof(junk) && memcmp(buf, junk, sizeof(junk)) == 0,
+               "after one copy to tc_suspect.bad");
     TEST_CHECK(cfg_fs_read(TC_SUSPECT_FILE_PATH, buf, sizeof(buf), &len) == ESP_OK && len == 4 + sizeof(tc_suspect_blob_t) &&
                    tc_suspect_blob_validate(buf + 4, sizeof(tc_suspect_blob_t)),
                "the bad file is overwritten by a valid one");
@@ -293,7 +300,27 @@ static void test_tss_backup_and_reset(void)
     (void)tss_report(other);
     TEST_CHECK(tc_suspect_import(st, m, &cleared) == ESP_OK && (cleared & 0x2u) && tc_suspect_get(1) == TC_SUSPECT_NONE,
                "a backup stamp that does not match the restored zone is cleared");
-    TEST_CHECK(tc_suspect_import(st, NULL, &cleared) == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_NONE, "an old backup (no stamp) clears everything");
+    TEST_CHECK(tc_suspect_import(st, NULL, &cleared) == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_WARN,
+               "P1: an old backup (no stamp) never weakens a current latch: zone 0 WARN stays");
+    {
+        const uint8_t none3[3] = { 0, 0, 0 };
+        (void)tss_report(kStamp);
+        tc_suspect_note_run_end(0x02, 0x00);
+        TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_BLOCK, "setup: a current BLOCK on zone 1");
+        TEST_CHECK(tc_suspect_import(none3, NULL, &cleared) == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_BLOCK,
+                   "P1: a backup with NONE never replaces a current BLOCK");
+        uint8_t warn3[3] = { 0, TC_SUSPECT_WARN, 0 };
+        uint32_t wm3[3] = { 0u, kStamp[1], 0u };
+        tc_suspect_note_run_end(0x02, 0x00);
+        TEST_CHECK(tc_suspect_import(warn3, wm3, &cleared) == ESP_OK && tc_suspect_get(1) == TC_SUSPECT_BLOCK,
+                   "P1: a weaker WARN never replaces a BLOCK (stored or pending)");
+        /* unknown stamp: that zone is skipped, the others still import (LOW-4) */
+        uint8_t two[3] = { TC_SUSPECT_WARN, 0, 0 };
+        uint32_t tm[3] = { kStamp[0], 0u, 0u };
+        s_live[0] = 0u; /* zone 0 stamp unknown */
+        TEST_CHECK(tc_suspect_import(two, tm, &cleared) == ESP_OK && (cleared & 0x1u), "LOW-4: an unknown stamp skips that zone, not an error");
+        s_live[0] = kStamp[0];
+    }
     const uint8_t bad[3] = { 0, 3, 0 };
     TEST_CHECK(tc_suspect_import(bad, m, NULL) == ESP_ERR_INVALID_ARG, "a bad state refuses the whole import");
     /* factory erase under the save lock */
