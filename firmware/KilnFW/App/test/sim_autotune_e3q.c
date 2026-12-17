@@ -602,7 +602,10 @@ static const e3q_preset_t k_set_full[] = {
 #define E3Q_CONE_BAND 0.35        /* equivalent cone of a 15 min hold, hottest zone above / coldest zone below ORACLE (the project's +-0.35 cone) */
 #define E3Q_COVERED_PRESETS 15 /* presets with gated firings (5 seeds, full set); set after measuring */
 #define E3Q_POOL_OVER_C 0.3       /* pooled mean M1 - ORACLE smoothed overshoot (MED-5) */
-static double s_pool_over_x;
+#define E3Q_POOL_UNDER_C 0.3      /* E3y round 3 M3: pooled mean M1 - ORACLE undershoot, symmetric to the over side */
+#define E3Q_MEAN_LO_ABS_C 1.0     /* E3y round 3 M3: absolute persistent undershoot of any firing (signed mean of the hold's second half below -1.0 C) */
+static double s_pool_over_x, s_pool_under_x, s_pool_nl_x; /* pooled M1 - ORACLE over / under excess; M1 without the loss model minus ORACLE (over) */
+static int s_pool_nl_n;
 static int s_pool_over_n;
 typedef struct {
     int n_run, n_done, n_dwell, n_cp_stop, n_reach_stop, n_abort, n_onezone, n_cap, n_notruth, n_unsoaked, n_unsoaked_ref, n_relay_time, n_budget, n_unacc_fired;
@@ -621,6 +624,7 @@ typedef struct {
     double settle_m[E3Q_MAX_SEEDS], settle_o[E3Q_MAX_SEEDS], mhi_m[E3Q_MAX_SEEDS], mhi_o[E3Q_MAX_SEEDS], mlo_m[E3Q_MAX_SEEDS], mlo_o[E3Q_MAX_SEEDS], rms_m[E3Q_MAX_SEEDS], rms_o[E3Q_MAX_SEEDS], p2p_m[E3Q_MAX_SEEDS], p2p_o[E3Q_MAX_SEEDS];
     double overr_m[E3Q_MAX_SEEDS], overr_o[E3Q_MAX_SEEDS], chi_m[E3Q_MAX_SEEDS], chi_o[E3Q_MAX_SEEDS], clo_m[E3Q_MAX_SEEDS], clo_o[E3Q_MAX_SEEDS];
     bool cone_ok[E3Q_MAX_SEEDS];
+    double nl_over[E3Q_MAX_SEEDS]; bool nl_ok[E3Q_MAX_SEEDS]; /* M1 without the loss model (the with/without comparison) */
     unsigned gmask_m[E3Q_MAX_SEEDS], gmask_o[E3Q_MAX_SEEDS]; /* per firing: the set of guards that tripped (bit per reason) */
     int pair_trip[E3Q_REASONS], pair_reach;            /* firings where M1 tripped (missed the 2 C reach) and ORACLE did not */
     int abort_g[E3Q_REASONS];                          /* ABORTED runs by the first bring-up mirror guard */
@@ -642,7 +646,10 @@ static const char *guard_name(int r)
 /* ---- known shifts (the S2a convention: a metric the engine misses is listed with its measured number, never loosened; the suite requires it to stay
  * inside the bound). Every entry is a finding handed to the coordinator: E3q re-measured with the engine's bootstrap PI, ramp_assist on, +-2 % supply walk and
  * 0.3 C sensor noise, and "a shift needs a coordinator call, not a looser bound". Bounds are for 5 seeds (counts: measured; reals: 1.2 x measured). ---- */
-typedef struct { const char *preset, *metric; double bound; const char *note; } e3q_shift_t; /* note: NULL = a measured shift; a note ("KNOWN_FAIL ..." = a gate M1 fails today, TODO for the coordinator; any other = a coordinator ruling) lets a regeneration raise the bound (check_e3q_shift_bounds.ps1) */
+typedef struct { const char *preset, *metric; double bound; const char *note; } e3q_shift_t; /* note: NULL = a measured shift (a regeneration may not raise it); "KNOWN_FAIL ..." = a gate M1 fails today, TODO for the coordinator (does NOT allow a raise); "RULING:C-YYYY-MM-DD[a-z]@<bound> text" = a coordinator ruling that allows a raise up to <bound> (check_e3q_shift_bounds.ps1) */
+/* E3Q_REMOVED ledger (resolved gates, read by check_e3q_shift_bounds.ps1): with the bring-up guard abort these presets now abort at g3/g1 before any dwell, so the keys below no longer fire.
+ * E3Q_REMOVED small_tau30_pwr0p7|K_i  E3Q_REMOVED small_tau30_pwr0p7|over_excess  E3Q_REMOVED small_tau30_b50@fitfail|over_excess  E3Q_REMOVED small_tau30_pwr0p7@fitfail|over_excess
+ * E3Q_REMOVED small_tau60_pwr0p7@fitfail|over_excess  E3Q_REMOVED ALL|bringup_g3 */
 static const e3q_shift_t k_shift[] = {
     {"big_uncoupled", "over_excess", 0.9461},
     {"big_uneven_power70", "cap_runs", 1.0000},
@@ -650,7 +657,7 @@ static const e3q_shift_t k_shift[] = {
     {"big_dead_time_x2", "cap_runs", 1.0000},
     {"big_dead_time_x2", "over_excess", 1.7087},
     {"big_coupling_strong", "over_excess", 0.7370},
-    {"big_coupling_vstrong", "over_excess", 0.8645, "RULING:C-2026-12-16a fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"big_coupling_vstrong", "over_excess", 0.8645, "RULING:C-2026-12-16a@0.8645 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
     {"asym_unc_power70", "cap_runs", 1.0000},
     {"asym_unc_toploss", "K_i", 0.0625},
     {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
@@ -658,10 +665,10 @@ static const e3q_shift_t k_shift[] = {
     {"size_3h_3z_b20", "cap_runs", 1.0000},
     {"size_6h_3z", "K_i", 0.0987},
     {"size_6h_3z", "over_excess", 1.4239},
-    {"size_20min_1z@fitfail", "over_excess", 4.4951, "RULING:C-2026-12-16a fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"small_tau60_pwr1p5@fitfail", "over_excess", 3.8684, "RULING:C-2026-12-16a fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"size_90min_3z@fitfail", "over_excess", 3.1107, "RULING:C-2026-12-16a fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"size_3h_3z_b20@fitfail", "over_excess", 5.5472, "RULING:C-2026-12-16a fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_20min_1z@fitfail", "over_excess", 4.4951, "RULING:C-2026-12-16a@4.4951 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"small_tau60_pwr1p5@fitfail", "over_excess", 3.8684, "RULING:C-2026-12-16a@3.8684 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_90min_3z@fitfail", "over_excess", 3.1107, "RULING:C-2026-12-16a@3.1107 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_3h_3z_b20@fitfail", "over_excess", 5.5472, "RULING:C-2026-12-16a@5.5472 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
     {"big_uncoupled", "e3y_over_worst", 1.4539, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uncoupled", "e3y_over_raw_abs", 8.3438, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uneven_power70", "e3y_settle_excess", 1504.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -676,6 +683,8 @@ static const e3q_shift_t k_shift[] = {
     {"asym_unc_power70", "e3y_over_worst", 0.7528, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_over_worst", 3.1297, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_over_raw_abs", 15.4125, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z", "e3y_mean_lo_abs", 1.4081, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z@fitfail", "e3y_mean_lo_abs", 1.5700, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_settle_excess", 7221.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_p2p_excess", 1.9188, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -819,34 +828,34 @@ static const e3q_exp_t k_exp[] = {
     {NULL, 0, 0, 0, 0, 0}};
 /* E3x MED-1: the fit-failed pass (5 seeds): floor on gated firings and exact pin of the fired runs Accept would refuse, per preset (a regression that flags every run
  * of a preset, or empties it, must fail; the pass-level check only sees the pool). Regenerate with KILN_E3Q_GEN=1 (GEN_EXP_FF lines). */
-typedef struct { const char *preset; int fired, unacc; } e3q_exp_ff_t;
+typedef struct { const char *preset; int fired, unacc, abort; } e3q_exp_ff_t; /* abort: exact count of fit-failed runs the engine ends ABORTED */
 static const e3q_exp_ff_t k_exp_ff[] = {
-    {"big_uncoupled", 5, 0},
-    {"big_uneven_power70", 4, 1},
-    {"big_top_loss_x1p5", 4, 1},
-    {"big_dead_time_x2", 3, 1},
-    {"big_underpowered_top", 5, 0},
-    {"big_coupling_strong", 5, 0},
-    {"big_coupling_vstrong", 5, 0},
-    {"asym_unc_power70", 3, 2},
-    {"asym_unc_toploss", 3, 2},
-    {"size_20min_1z", 5, 0},
-    {"small_tau15", 0, 0},
-    {"small_tau15_b20", 0, 0},
-    {"small_tau30_b50", 0, 0},
-    {"small_tau30_pwr0p7", 0, 0},
-    {"small_tau30_pwr1p5", 0, 0},
-    {"small_tau60_pwr0p7", 0, 0},
-    {"small_tau60_pwr1p5", 4, 0},
-    {"size_90min_3z", 5, 0},
-    {"size_3h_3z", 5, 0},
-    {"size_3h_3z_b20", 4, 1},
-    {"size_3h_3z_pwr0p7", 0, 2},
-    {"size_6h_3z", 1, 0},
-    {"hold_0p86", 0, 0},
-    {"hold_1p10", 0, 0},
-    {"hold_1p20", 0, 0},
-    {"hold_1p10_6h", 0, 0},
+    {"big_uncoupled", 5, 0, 0},
+    {"big_uneven_power70", 4, 1, 0},
+    {"big_top_loss_x1p5", 4, 1, 0},
+    {"big_dead_time_x2", 3, 1, 0},
+    {"big_underpowered_top", 5, 0, 0},
+    {"big_coupling_strong", 5, 0, 0},
+    {"big_coupling_vstrong", 5, 0, 0},
+    {"asym_unc_power70", 3, 2, 0},
+    {"asym_unc_toploss", 3, 2, 0},
+    {"size_20min_1z", 5, 0, 0},
+    {"small_tau15", 0, 0, 5},
+    {"small_tau15_b20", 0, 0, 5},
+    {"small_tau30_b50", 0, 0, 5},
+    {"small_tau30_pwr0p7", 0, 0, 5},
+    {"small_tau30_pwr1p5", 0, 0, 5},
+    {"small_tau60_pwr0p7", 0, 0, 5},
+    {"small_tau60_pwr1p5", 4, 0, 0},
+    {"size_90min_3z", 5, 0, 0},
+    {"size_3h_3z", 5, 0, 0},
+    {"size_3h_3z_b20", 4, 1, 0},
+    {"size_3h_3z_pwr0p7", 0, 2, 0},
+    {"size_6h_3z", 1, 0, 0},
+    {"hold_0p86", 0, 0, 0},
+    {"hold_1p10", 0, 0, 0},
+    {"hold_1p20", 0, 0, 0},
+    {"hold_1p10_6h", 0, 0, 4},
     {NULL, 0, 0}};
 static int s_shift_hits, s_gen;
 static bool s_fire_on = true; /* the closed-loop firings are on (KILN_E3Q_FIRE != 0) */
@@ -932,6 +941,18 @@ static void e3q_metric(const char *preset_in, const char *metric, double value, 
 }
 
 /* The doctored-result self-check runs the LIVE path (e3q_bound for the limit, e3q_judge for the verdict, the same k_shift table the sweep reads). */
+static void case_loss_model_not_stale(void)
+{
+    TEST_SECTION("E3y: a result without TWO_POINT after one with it leaves loss source NONE in the fake zone record (no stale model)");
+    az_result_t r;
+    memset(&r, 0, sizeof r);
+    r.k = 10.0f, r.tau_s = 1200.0f, r.alpha = 0.1f, r.beta = 0.0f, r.flags = AUTOTUNE_AZ_RF_TWO_POINT;
+    e3q_fake_zone_from_result(&r, 0, 1000.0f, 20.0f, 700.0f, 100.0f);
+    TEST_CHECK(s_fake_zc[0].loss_source == ZONE_LOSS_SOURCE_DWELL && s_fake_zc[0].loss_alpha > 0.0f, "a valid TWO_POINT result stores the dwell loss model (the case is not vacuous)");
+    r.flags = 0u;
+    e3q_fake_zone_from_result(&r, 0, 1000.0f, 20.0f, 700.0f, 100.0f);
+    TEST_CHECK(s_fake_zc[0].loss_source == ZONE_LOSS_SOURCE_NONE && s_fake_zc[0].loss_alpha == 0.0f && s_fake_zc[0].loss_beta == 0.0f && s_fake_zc[0].model_k_dc > 0.0f, "no TWO_POINT: loss NONE, K/tau/L kept");
+}
 static void case_doctored_gate(void)
 {
     TEST_SECTION("E3q doctored-result check: the live gate path rejects numbers over their bound, accepts the in-bound ones and fails closed on NaN");
@@ -1121,6 +1142,11 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         P->settle_m[i] = fm.settle_s, P->settle_o[i] = fo.settle_s, P->mhi_m[i] = fm.mean_hi, P->mhi_o[i] = fo.mean_hi, P->mlo_m[i] = fm.mean_lo, P->mlo_o[i] = fo.mean_lo, P->rms_m[i] = fm.rms_w, P->rms_o[i] = fo.rms_w;
         P->p2p_m[i] = fm.p2p_w, P->p2p_o[i] = fo.p2p_w, P->overr_m[i] = fm.over_raw, P->overr_o[i] = fo.over_raw;
         P->gmask_m[i] = fm.gmask, P->gmask_o[i] = fo.gmask;
+        P->nl_ok[i] = false;
+        if (fz_on && fm.fz_used && !s_nr) { /* LOW: the same M1 gains without the stored loss model, for the pooled with/without comparison (report only) */
+            e3q_fire_t nm;
+            if (e3q_fire_ex(&plant, zm, (double)o.t_test_c, (unsigned)sd, E3Q_HOLD_S, false, NULL, &nm)) P->nl_over[i] = nm.over, P->nl_ok[i] = true;
+        }
         for (int r = 1; r < E3Q_REASONS; r++) if (((fm.gmask >> r) & 1u) && !((fo.gmask >> r) & 1u)) P->pair_trip[r]++; /* per guard: M1 tripped THIS guard where ORACLE did not */
         if (!fm.reached && fo.reached) P->pair_reach++;
         P->over_m[i] = fm.over, P->over_o[i] = fo.over, P->under_m[i] = fm.under, P->under_o[i] = fo.under;
@@ -1152,7 +1178,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
                e3q_bound(ps->name, "K_i", E3Q_K_GATE), P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), P->n_det_out, P->n_hold_hi, P->n_false_trig,
                ps->onezone ? "; relay Ku/Tu/L worst printed below" : "");
     if (s_ff) {
-        if (s_gen) printf("GEN_EXP_FF {\"%s\", %d, %d},\n", ps->name, P->nf, P->n_unacc_fired);
+        if (s_gen) printf("GEN_EXP_FF {\"%s\", %d, %d, %d},\n", ps->name, P->nf, P->n_unacc_fired, P->n_abort);
         else if (s_nseeds_run == 5 && s_fire_on) {
             const e3q_exp_ff_t *e = NULL;
             for (size_t i = 0; k_exp_ff[i].preset; i++) if (!strcmp(k_exp_ff[i].preset, ps->name)) e = &k_exp_ff[i];
@@ -1163,6 +1189,8 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
                 TEST_CHECK(P->nf >= e->fired, m);
                 snprintf(m, sizeof(m), "%s@fitfail: exactly %d fired runs Accept would refuse (got %d)", ps->name, e->unacc, P->n_unacc_fired);
                 TEST_CHECK(P->n_unacc_fired == e->unacc, m);
+                snprintf(m, sizeof(m), "%s@fitfail: exactly %d aborted runs (got %d)", ps->name, e->abort, P->n_abort);
+                TEST_CHECK(P->n_abort == e->abort, m);
             }
         }
     }
@@ -1243,7 +1271,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     e3q_metric(ps->name, "under_excess", um - uo, allow_u, false);
     e3q_metric(ps->name, "paired_reach_miss", (double)P->pair_reach, 0.0, true);
     /* E3y HIGH-2 / MED-4 / LOW-8: per firing (worst seed, not the seed mean) against ORACLE, and absolute bounds */
-    double wo = -1e9, wu = -1e9, wr = -1e9, wst = -1e9, wmh = -1e9, wml = -1e9, wrms = -1e9, wpp = -1e9, wch = -1e9, wcl = -1e9, rabs = 0.0;
+    double wo = -1e9, wu = -1e9, wr = -1e9, wst = -1e9, wmh = -1e9, wml = -1e9, wrms = -1e9, wpp = -1e9, wmla = -1e9, wch = -1e9, wcl = -1e9, rabs = 0.0;
     double mset_m = 0, mset_o = 0, mmean_m = 0, mmean_o = 0, mmlo_m = 0, mmlo_o = 0, mrms_m = 0, mrms_o = 0, mpp_m = 0, mpp_o = 0, mr_m = 0, mr_o = 0, ch_m = 0, ch_o = 0, cl_m = 0, cl_o = 0, wom = 0, wom_o = 0;
     int ncone = 0;
     for (int i = 0; i < P->nf; i++) {
@@ -1267,7 +1295,10 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
             ch_m += P->chi_m[i], ch_o += P->chi_o[i], cl_m += P->clo_m[i], cl_o += P->clo_o[i];
         }
         s_pool_over_x += P->over_m[i] - P->over_o[i];
+        s_pool_under_x += P->under_m[i] - P->under_o[i];
+        if (P->nl_ok[i]) s_pool_nl_x += P->nl_over[i] - P->over_o[i], s_pool_nl_n++;
         s_pool_over_n++;
+        if (-P->mlo_m[i] > wmla) wmla = -P->mlo_m[i];
     }
     const double n = (double)P->nf;
     printf("  E3Q E3y %-22s%s M1 | ORACLE (means; worst seed excess): over %.2f|%.2f worst-seed excess %.2f (worst M1 %.2f); raw entry %.2f|%.2f (excess %.2f, worst abs %.2f); under %.2f|%.2f (excess %.2f); settle %.0f|%.0f s (excess %.0f); signed mean hi %+.2f|%+.2f lo %+.2f|%+.2f; RMS %.2f|%.2f; p2p %.2f|%.2f; cone hi %+.2f|%+.2f (excess %+.2f) lo %+.2f|%+.2f (shortfall %+.2f) over %d cone firings; loss model carried %d of %d; aborted %d of %d runs\n",
@@ -1282,6 +1313,7 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
     e3q_metric(ps->name, "e3y_settle_excess", wst, E3Q_SETTLE_EXCESS_S, false);
     e3q_metric(ps->name, "e3y_mean_hi", wmh, E3Q_MEAN_C, false);
     e3q_metric(ps->name, "e3y_mean_lo", wml, E3Q_MEAN_C, false);
+    e3q_metric(ps->name, "e3y_mean_lo_abs", wmla, E3Q_MEAN_LO_ABS_C, false); /* M3: absolute persistent undershoot, not relative to ORACLE */
     e3q_metric(ps->name, "e3y_rms_excess", wrms, E3Q_RMS_EXCESS_C, false);
     e3q_metric(ps->name, "e3y_p2p_excess", wpp, E3Q_P2P_EXCESS_C, false);
     if (ncone) {
@@ -1313,7 +1345,7 @@ static void case_sweep(void)
     printf("  E3Q set %s (%d presets), %d seeds, supply walk %.2f, sensor noise %.1f C, closed-loop firings %s\n", full ? "S4 presets" : "quick subset", n_list, nseeds, (double)s_e3q_walk, (double)s_e3q_noise, fire ? "on" : "off");
     int onezone_runs = 0, runs = 0, n_presets = 0, n_covered = 0, n_loss = 0, n_loss_short = 0, n_orc_loss = 0, n_gated = 0;
     char ungated[600] = "";
-    s_pool_over_x = 0.0, s_pool_over_n = 0;
+    s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
     for (size_t i = 0; list[i].name; i++) {
         if (only && !strstr(list[i].name, only)) continue;
         e3q_pre_t P;
@@ -1339,6 +1371,11 @@ static void case_sweep(void)
         const double pm = s_pool_over_x / (double)s_pool_over_n;
         printf("  E3Q pooled mean M1 - ORACLE smoothed overshoot: %+.3f C over %d firings (limit %.2f)\n", pm, s_pool_over_n, E3Q_POOL_OVER_C);
         e3q_metric("ALL", "e3y_pooled_over_excess", pm, E3Q_POOL_OVER_C, false);
+        const double pu = s_pool_under_x / (double)s_pool_over_n;
+        printf("  E3Q pooled mean M1 - ORACLE undershoot: %+.3f C over %d firings (limit %.2f)\n", pu, s_pool_over_n, E3Q_POOL_UNDER_C);
+        e3q_metric("ALL", "e3y_pooled_under_excess", pu, E3Q_POOL_UNDER_C, false);
+        if (s_pool_nl_n) printf("  E3Q loss feed-forward finding: pooled over-excess M1 with the stored loss model %+.3f C, without %+.3f C (%d firings carried a model; ORACLE carries the true curve in both)\n", s_pool_over_x / (double)s_pool_over_n,
+                                s_pool_nl_x / (double)s_pool_nl_n, s_pool_nl_n);
     }
     char m[300];
     snprintf(m, sizeof(m), "the sweep ran a one-zone kiln (%d one-zone runs of %d)", onezone_runs, runs);
@@ -1366,7 +1403,7 @@ static void case_sweep(void)
         s_m1_fit_fail = s_ff;
         s_ff_pop = 0;
         int pass_unacc = 0;
-        s_pool_over_x = 0.0, s_pool_over_n = 0;
+        s_pool_over_x = 0.0, s_pool_under_x = 0.0, s_pool_nl_x = 0.0, s_pool_nl_n = 0, s_pool_over_n = 0;
         for (size_t i = 0; list[i].name; i++) {
             if (only && !strstr(list[i].name, only)) continue;
             e3q_pre_t P;
@@ -1381,7 +1418,7 @@ static void case_sweep(void)
             const double p = fisher_p(s_pool_trip_o[r], s_pool_n_fire, s_pool_trip_m[r], s_pool_n_fire);
             printf("  E3Q %s pooled guard %s: closed loop M1 %d / ORACLE %d of %d firings (Fisher p %.3g)\n", s_ff ? "fit-failed" : "relay-off STRESS (report only)", guard_name(r), s_pool_trip_m[r], s_pool_trip_o[r], s_pool_n_fire, p);
         }
-        if (s_pool_over_n) e3q_metric("ALL", "e3y_pooled_over_excess", s_pool_over_x / (double)s_pool_over_n, E3Q_POOL_OVER_C, false);
+        if (s_pool_over_n) e3q_metric("ALL", "e3y_pooled_over_excess", s_pool_over_x / (double)s_pool_over_n, E3Q_POOL_OVER_C, false), e3q_metric("ALL", "e3y_pooled_under_excess", s_pool_under_x / (double)s_pool_over_n, E3Q_POOL_UNDER_C, false);
         if (s_stress) {
             printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
             /* the sim must carry production's flags: every relay-off result is refused by Accept (az_relay_begin sets RELAY_SKIPPED before any skip return) */
@@ -1414,9 +1451,8 @@ static void case_sweep(void)
     for (int k = 0; k < s_kf_hits && k < 160; k++) printf("  E3Q KNOWN FAIL #%d %s\n", k + 1, s_kf_list[k]);
     if (nseeds == 5 && full && !only && fire && !s_gen) { /* M4: like sim_witness, a listed KNOWN_FAIL no run reaches any more fails (remove it: the gate is resolved) */
         for (size_t k = 0; k_shift[k].preset && k < 256; k++) {
-            if (!k_shift[k].note || strncmp(k_shift[k].note, "KNOWN_FAIL", 10)) continue;
             char mm[220];
-            snprintf(mm, sizeof(mm), "KNOWN_FAIL %s %s has a hit (not resolved-but-listed)", k_shift[k].preset, k_shift[k].metric);
+            snprintf(mm, sizeof(mm), "k_shift %s %s has a hit (not resolved-but-listed: remove the entry)", k_shift[k].preset, k_shift[k].metric);
             TEST_CHECK(s_kf_hit[k] > 0, mm);
         }
     }
@@ -1831,6 +1867,7 @@ int main(void)
         if (ne) s_e3q_noise = (float)atof(ne); /* the fault, weld and forced-window cases honour it too */
     }
     case_doctored_gate();
+    case_loss_model_not_stale();
     case_unit_text_check();
     case_guard_canary();
     case_faults_noisy();
