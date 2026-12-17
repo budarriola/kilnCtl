@@ -49,7 +49,10 @@ function Resolve-PcToolsPython {
 # found") that bare `python`/`python3` resolve to in the check environment.
 # Order: `py -3` launcher -> python/python3 on PATH (non-shim) -> C:\Python3*.
 function Test-PythonShimPath([string]$Path) {
-    return ($Path -match '(?i)[\\/]WindowsApps[\\/]')
+    return ($Path -match '(?i)[\\/]Microsoft[\\/]WindowsApps[\\/]python[0-9.]*\.exe$')
+}
+function Test-PythonWorks([string]$Path) {
+    try { & $Path -c "import sys;sys.exit(sys.version_info[0]!=3)" 2>$null | Out-Null; return ($LASTEXITCODE -eq 0) } catch { return $false }
 }
 function Resolve-RealPython {
     $cands = New-Object System.Collections.Generic.List[string]
@@ -70,7 +73,7 @@ function Resolve-RealPython {
     }
     foreach ($c in $cands) {
         if ((Test-PythonShimPath $c)) { continue }
-        if (Test-Path -LiteralPath $c) { return $c }
+        if ((Test-Path -LiteralPath $c) -and (Test-PythonWorks $c)) { return $c }
     }
     return $null
 }

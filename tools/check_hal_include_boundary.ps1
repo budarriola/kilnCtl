@@ -316,9 +316,7 @@ $NvsFlashAllowlist = @(
 # had the dead include removed outright). No holdout remains, so this
 # allowlist is empty -- any future #include "esp_random.h" outside
 # firmware/hwAbstraction/ is an unconditional strict failure.
-$EspRandomAllowlist = @(
-    @{ RelPath = "firmware/KilnFW/App/drivers/control/profile_executor_run.c"; Header = "esp_random.h"; Reason = "exec_witness_boot_seed() calls esp_random() directly for the per-boot witness seed; not yet migrated onto hal_sysinfo_random_u32() (hal_sysinfo.h)"; ExpiresAtPhase = "n/a (pending migration to hal_sysinfo_random_u32, follow-up)" }
-)
+$EspRandomAllowlist = @()
 
 $StrictHeaders = [ordered]@{
     "nvs.h"                      = @{ Pattern = '^\s*#\s*include\s*["<]nvs\.h[">]';                    Allowlist = $NvsAllowlist }

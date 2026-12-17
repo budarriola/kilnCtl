@@ -255,8 +255,8 @@ static void run_refuse_unlock(s_exec_state_t *done_snap)
 #if defined(_MSC_VER)
 static uint8_t exec_witness_boot_seed(void) { return 0x5A; }
 #else
-#include "esp_random.h"
-static uint8_t exec_witness_boot_seed(void) { return (uint8_t)esp_random(); }
+#include "hal_sysinfo.h"
+static uint8_t exec_witness_boot_seed(void) { return (uint8_t)hal_sysinfo_random_u32(); }
 #endif
 /* WP7a (docs/WITNESS_CONE_PLAN.md sec 3.6, 7): out-of-line so profile_executor_run()'s frame (bx_flash_worker budget) does not grow.
  * Caller holds s_exec.lock and has passed EVERY refusal: it runs at the RUNNING commit, so a refused start neither wipes the previous
