@@ -9511,6 +9511,32 @@ static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
                "the bad file was overwritten with a good one");
 }
 
+static void test_witness_offsets_unreadable_store_skips_without_refusing(void)
+{
+    // WP8b M2: a store that cannot persist right now (a read error on the file, below the retry count) never refuses the
+    // restore: the offsets are skipped with a warning, everything else is restored.
+    TEST_SECTION("backup witness_offsets -- a store that cannot persist right now is skipped, the restore still succeeds");
+    reset_stub_state();
+    wp9_fresh_repo_setting();
+    const uint32_t stamps[3] = { 11u, 22u, 33u };
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", BI_SCRATCH_BASE, WITNESS_OFFSETS_FILE_PATH);
+    (void)cfg_fs_delete(WITNESS_OFFSETS_FILE_PATH);
+    BI_MKDIR(path); // opening a directory as the file fails with something other than NOT_FOUND
+    witness_offsets_reset_for_test();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known");
+    memset(g_fake_rc_counts, 0, sizeof(g_fake_rc_counts));
+    g_fake_rc_restore_calls = 0;
+    char err[160] = "";
+    TEST_CHECK(wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
+                               ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
+                               err, sizeof(err)),
+               "the restore succeeds although witness_offsets could not be saved");
+    TEST_CHECK(g_fake_rc_restore_calls == 1, "everything else was restored");
+    BI_RMDIR(path);
+    witness_offsets_reset_for_test();
+}
+
 // ---- operator preferences (backup gaps 1+2): unit, ramp_assist, display_power, hidden profiles, tz, relay_names ----
 static const char *PF_FULL =
     ",\"unit\":1,\"ramp_assist\":false,\"ramp_assist_stretch_max_pct\":200,\"display_power\":{\"brightness_percent\":40,\"timeout_setting\":2,"
@@ -9780,6 +9806,7 @@ void run_test_backup_import(void)
     test_witness_offsets_round_trip_and_absent_preserves();
     test_witness_offsets_bad_input_refuses_whole_restore();
     test_witness_offsets_unwritable_store_refuses_whole_restore();
+    test_witness_offsets_unreadable_store_skips_without_refusing();
     test_aux_outputs_import_applies_and_persists();
     test_aux_outputs_absent_is_noop();
     test_aux_outputs_malformed_refuses_whole_restore();
