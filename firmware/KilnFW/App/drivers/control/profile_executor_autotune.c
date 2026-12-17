@@ -219,6 +219,11 @@ void exec_at_engine_dead_off(void)
             xSemaphoreTake(s_exec.lock, portMAX_DELAY);
             s_exec.zone_off_pending_mask |= m;
             xSemaphoreGive(s_exec.lock);
+            /* Latch every zone whose relays overlap the failed mask blocked (the guards' own latch), as the all-zones release does. */
+            for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+                uint8_t zm = 0u;
+                if (zones_config_get_relay_mask(zi, &zm) && (zm & m) != 0u) relay_authority_set_zone_blocked(zi, true);
+            }
         }
         relay_authority_release_mask(m);
     }

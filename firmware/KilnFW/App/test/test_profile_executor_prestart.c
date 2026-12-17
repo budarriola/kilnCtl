@@ -18288,6 +18288,12 @@ static void test_e3o_halt_and_heartbeat(void)
                "120 s of silence: the autotune-owned relays are forced off and released, the board lock is cleared");
     /* M1 failure branch: the OFF write fails -> retried 3x, claims still released, mask left on the pending-OFF list */
     e3h_tick_start();
+    arm_heat_enable_as_if_running();
+    (void)heat_enable_acquire(HEAT_ENABLE_CLAIMANT_AUTOTUNE);
+    TEST_CHECK(heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "precondition: autotune holds K4");
+    g_stub_relay_mask[0] = 0x01u;
+    g_stub_relay_mask[1] = 0x02u;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = s_test_zone_latch[2] = false;
     TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap (failing OFF)");
     g_stub_relay_owner[1] = RELAY_OWNER_AUTOTUNE;
     g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
@@ -18300,6 +18306,15 @@ static void test_e3o_halt_and_heartbeat(void)
     TEST_CHECK(g_relay_write_calls == 3, "dead-engine OFF write failing: retried 3 times");
     TEST_CHECK(s_exec.zone_off_pending_mask == 0x03, "dead-engine OFF write failing: mask left pending so the tick retry re-drives it");
     TEST_CHECK(g_relay_release_calls >= 1 && g_last_release_mask == 0x03, "dead-engine OFF write failing: claims are still released");
+    TEST_CHECK(!heat_enable_is_held(HEAT_ENABLE_CLAIMANT_AUTOTUNE), "dead-engine OFF write failing: heat_enable_release (K4 off) is still sent");
+    TEST_CHECK(s_test_zone_latch[0] && s_test_zone_latch[1] && !s_test_zone_latch[2], "dead-engine OFF write failing: the zones on the failed mask are latched blocked, no others");
+    g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
+    g_relay_write_calls = 0;
+    zone_off_pending_retry();
+    TEST_CHECK(g_relay_write_calls == 1 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0 && s_exec.zone_off_pending_mask == 0,
+               "dead-engine OFF write failing: the next tick's pending retry re-sends the OFF and clears 0x03 once it succeeds");
+    g_stub_relay_mask[0] = g_stub_relay_mask[1] = 0;
+    s_test_zone_latch[0] = s_test_zone_latch[1] = false;
     s_exec.zone_off_pending_mask = 0;
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
     profile_executor_halt();
