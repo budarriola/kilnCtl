@@ -3262,7 +3262,7 @@ function witnessAriaLabel(wit) {
     var st = (wit.hot_start && !z.anchored && !z.observed) ? 'unknown'
       : (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s].toLowerCase(); }).join(', ')
         : (z.observed ? 'observed, estimate shown is uncorrected' : 'not observed'));
-    return 'Zone ' + z.zone + ': ' + st;
+    return 'Zone ' + (Number(z.zone) + 1) + ': ' + st;
   });
   return 'Estimated cones ' + cones + '. ' + parts.join('. ') + '.';
 }

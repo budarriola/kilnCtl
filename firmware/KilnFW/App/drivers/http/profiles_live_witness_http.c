@@ -489,7 +489,12 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
          * lose the notice, because the refusal carries the new labels and the page asks again. Checked before anything is mutated. */
         char ec[48];
         const cone_table_entry_t *ca = cone_table_get(cs.guide), *cb = cone_table_get(cs.firing), *cc = cone_table_get(cs.guard);
-        if (ca && cb && cc && wit_field(w, "expect_cones", ec, sizeof(ec))) {
+        /* required: a page cached from before an update must not skip the check */
+        if (!wit_field(w, "expect_cones", ec, sizeof(ec)) || ec[0] == '\0') {
+            wit_fail(w, 400, "bad_request", "expect_cones is required");
+            return wit_send_err(req, w);
+        }
+        if (ca && cb && cc) {
             char now[48];
             snprintf(now, sizeof(now), "%s,%s,%s", ca->cone_label, cb->cone_label, cc->cone_label);
             if (strcmp(now, ec) != 0) {

@@ -91,7 +91,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   assert((h.match(/class="wgroup/g) || []).length === 2 && /Z1/.test(h) && /Z2/.test(h), 'one group per placed set, labelled by zone');
   assert(/wpinned[^>]*>(?:(?!wgroup).)*Z2/.test(h) && (h.match(/wpinned/g) || []).length === 1, 'the pinned set is outlined');
   assert((h.match(/class="wdot"/g) || []).length === 1, 'a dot marks the observed set only');
-  assert(/Estimated cones 5, 6, 7\. Zone 1: not observed\. Zone 2: observed, estimate shown is uncorrected\./.test(E.els.witnessConeIcon.attrs['aria-label']), 'aria label names cones and zone states; an observed zone is never "not observed" (WP10b LOW-4)');
+  assert(/Estimated cones 5, 6, 7\. Zone 2: not observed\. Zone 3: observed, estimate shown is uncorrected\./.test(E.els.witnessConeIcon.attrs['aria-label']), 'aria label names cones and zone states; an observed zone is never "not observed" (WP10b LOW-4)');
   E.ctx.st = { state: 'running', witness: wit({ hot_start: true, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
   E.run('renderWitnessIcon(st)');
   assert(/class="wq">\?/.test(E.els.witnessConeIcon.innerHTML) && /unknown/.test(E.els.witnessConeIcon.attrs['aria-label']), 'hot start: an unanchored set shows "?" and reads unknown');
@@ -512,6 +512,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     B2.ctx.st = mkst({ cone_set_pre: null, cone_set_pre_reason: 'busy' }); B2.run('renderWitnessIcon(st)');
     let bh = B2.els.witnessPopupBox.innerHTML;
     assert(!/changed/i.test(bh) && /data-wact="setup"[^>]*disabled|class="primary" disabled/.test(bh) && B2.run('witnessDlg.ack') === true, 'a busy poll disables the button but keeps the tick and says nothing');
+    assert(B2.run('witnessDlg.ack') === true && B2.run('witnessDlg.ackSet') === '5,6,7', 'the tick (ack and its set) is still set across a one-poll null set');
     B2.ctx.st = mkst(); B2.run('renderWitnessIcon(st)');
     bh = B2.els.witnessPopupBox.innerHTML;
     assert(/wsetack"[^>]*checked/.test(bh) && !/data-wact="setup"[^>]*disabled/.test(bh) && !/class="primary" disabled/.test(bh), 'the same set back: the tick is still there and the button is enabled');

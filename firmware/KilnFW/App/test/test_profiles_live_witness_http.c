@@ -483,7 +483,7 @@ static long jint(const char *key)
 static void do_setup(const char *zones)
 {
     char b[96];
-    snprintf(b, sizeof(b), "action=setup&zones=%s&control=all", zones);
+    snprintf(b, sizeof(b), "action=setup&zones=%s&control=all&expect_cones=6,7,8", zones);
     (void)post(b);
 }
 
@@ -530,7 +530,7 @@ static void test_setup(void)
     g_in.z[1].ok = false;
     TEST_CHECK(post("action=setup&zones=1") == 409 && body_has("zone_invalid"), "a faulted zone cannot carry a set");
     g_in.z[1].ok = true;
-    TEST_CHECK(post("action=setup&zones=0,1,2&control=1") == 200, "setup accepted");
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=1&expect_cones=6,7,8") == 200, "setup accepted");
     print_if_verbose("setup");
     witness_rec_snap_t s;
     profile_executor_witness_snapshot(&s);
@@ -545,13 +545,13 @@ static void test_setup(void)
     g_run = true;
     reset_world(600); // a fresh record: nothing set up
     s_restore_in_flight = true;
-    (void)post("action=setup&zones=0,1,2");
+    (void)post("action=setup&zones=0,1,2&expect_cones=6,7,8");
     TEST_CHECK(s_refusals == 1, "a restore in flight is refused by the fence (its refusal helper answered)");
     witness_rec_snap_t fs;
     profile_executor_witness_snapshot(&fs);
     TEST_CHECK(!fs.setup && g_store_writes == 0, "and the setup did not run");
     s_restore_in_flight = false;
-    TEST_CHECK(post("action=setup&zones=0,1,2") == 200 && s_refusals == 1, "without the restore the same request is served");
+    TEST_CHECK(post("action=setup&zones=0,1,2&expect_cones=6,7,8") == 200 && s_refusals == 1, "without the restore the same request is served");
 }
 
 static void show_f(void)
@@ -1114,6 +1114,9 @@ static void test_cone_set_pre_equals_setup(void)
                "setup with a stale expect_cones answers 409 cone_set_changed with the current labels");
     profile_executor_witness_snapshot(&s);
     TEST_CHECK(!s.setup && !s.cones_frozen, "and froze nothing");
+    TEST_CHECK(post("action=setup&zones=0,1,2&control=all") == 400 && body_has("expect_cones is required"), "setup without expect_cones is a 400 (a cached old page cannot skip the check)");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(!s.setup && !s.cones_frozen, "and froze nothing");
     TEST_CHECK(post("action=setup&zones=0,1,2&control=all&expect_cones=6,7,8") == 200, "the matching expect_cones is accepted");
     reset_world(300);
     wit_cache_invalidate();
@@ -1510,7 +1513,7 @@ static void test_review2_items(void)
     ls_world();
     do_setup("0,1,2");
     char bp[96];
-    snprintf(bp, sizeof(bp), "action=setup&zones=0,1,2&control=1");
+    snprintf(bp, sizeof(bp), "action=setup&zones=0,1,2&control=1&expect_cones=6,7,8");
     TEST_CHECK(post(bp) == 200, "setup pinned to zone 1");
     g_in.z[1].ok = false;
     seq = cur_seq();
