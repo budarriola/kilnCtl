@@ -752,6 +752,19 @@ typedef struct {
     float    probe_rise_c;
 } at_zone_rt_t;
 
+/* E6b: the engine fields az_claim overwrites, kept so a start the executor refuses puts them back. */
+typedef struct {
+    autotune_engine_state_t state;
+    autotune_method_t method;
+    autotune_scope_t scope;
+    autotune_az_phase_t phase;
+    uint8_t mask;
+    uint32_t sig[3];
+    uint8_t zone_index;
+    float tau_climb_s, est_remaining_s;
+    char abort_reason[96];
+} at_az_prev_t;
+
 typedef struct {
     kiln_io_t *io;
     MAX31856BusClass *thermo_bus;
@@ -767,6 +780,7 @@ typedef struct {
     autotune_scope_t scope;
     autotune_az_phase_t az_phase;
     uint8_t  az_tuned_mask;
+    at_az_prev_t az_prev;    /* E6b: what az_claim overwrote (restored by a refused start); here (PSRAM) so it is not internal .bss */
     uint32_t az_sig[3];      /* E6b: per-zone wiring signature at the run's start (autotune_az_zone_sig); Accept refuses when a tuned zone's differs now */
     float    tau_climb_s;
     float    est_remaining_s;

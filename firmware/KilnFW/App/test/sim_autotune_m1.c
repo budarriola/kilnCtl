@@ -876,7 +876,7 @@ static void case_trace_edges(void)
     w->zi[1] = 1;
     w->zi[2] = 2;
     char err[96] = {0};
-    TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the claim is accepted");
+    TEST_CHECK(az_claim(w, 7u, 1000.0f, zones_config_generation(), err, sizeof(err)), "the claim is accepted");
     az_commit_start(7u); /* E6b: the trace and result are cleared with the executor-accepted start, not at the claim */
     TEST_CHECK(AZ_TRACE_STRIDE == 4u && s_at.az_trace_period_s == 40u, "through az_claim: the stride is exactly 4 and the period 40 s");
     tr_push(w, 20u, AZ_P_HOLD, 1, 300.0f, 0.5f);
@@ -887,7 +887,7 @@ static void case_trace_edges(void)
     w->zi[0] = 0;
     w->zi[1] = 1;
     w->zi[2] = 2;
-    TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the second claim is accepted");
+    TEST_CHECK(az_claim(w, 7u, 1000.0f, zones_config_generation(), err, sizeof(err)), "the second claim is accepted");
     TEST_CHECK(s_at.trace_count == 5u, "E6b MED-4: the claim itself leaves the previous trace alone (a refused start must not wipe it)");
     az_commit_start(7u);
     {

@@ -42,8 +42,10 @@ uint32_t autotune_az_zone_sig(uint8_t z)
     (void)zones_config_get_relay_mask(z, &rmask);
     (void)zones_config_get_thermo_mask(z, &tmask);
     (void)zones_config_get_control_mode(z, &mode);
+    /* E6b: PID <-> PID_FUZZY is the same tunable class (a fuzzy edit never invalidates a result); any other mode change is a rewire */
+    const uint32_t mode_class = (mode == ZONE_CONTROL_MODE_PID || mode == ZONE_CONTROL_MODE_PID_FUZZY) ? 0x40u : ((uint32_t)mode & 0x3Fu);
     const uint32_t kind = (zone_is_on_off(z) ? 1u : 0u) | (zone_is_monitor_only(z) ? 2u : 0u);
-    return (uint32_t)rmask | ((uint32_t)tmask << 8) | (((uint32_t)mode & 0x3Fu) << 16) | (kind << 22) | 0x80000000u;
+    return (uint32_t)rmask | ((uint32_t)tmask << 8) | (mode_class << 16) | (kind << 22) | 0x80000000u;
 }
 
 void autotune_az_tuned_set(autotune_az_set_t *out)
@@ -354,22 +356,11 @@ static AZ_NOINLINE void az_clear_stale_trips_locked(uint8_t mask)
 
 /* Claims the engine for the run (state ALLZONES) under one lock hold: a second start, a single-zone start and an external
  * writer all see it from this point. False with a reason when something else got in first. */
-/* The engine fields az_claim overwrites, kept so a start the executor refuses puts them back (a DONE unaccepted result must survive it). */
-static struct {
-    autotune_engine_state_t state;
-    autotune_method_t method;
-    autotune_scope_t scope;
-    autotune_az_phase_t phase;
-    uint8_t mask;
-    uint32_t sig[3];
-    uint8_t zone_index;
-    float tau_climb_s, est_remaining_s;
-} s_az_prev;
 
-static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *err_msg, size_t err_cap)
+static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, uint32_t zones_gen, char *err_msg, size_t err_cap)
 {
     uint32_t sig[3];
-    for (uint8_t z = 0; z < 3u; z++) sig[z] = (mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* zones lock: taken before ours */
+    for (uint8_t z = 0; z < 3u; z++) sig[z] = (mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* the zones module takes its own lock inside these getters; ours is taken after */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if (state_is_running(s_at.state) || s_at.external_write_reserved) {
         xSemaphoreGive(s_at.lock);
@@ -378,15 +369,21 @@ static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *er
     }
     /* E6b: the claim leaves the previous result (flags, K_i table, per-zone results, trace) alone: a refused executor start releases it again
      * (az_unclaim restores the saved fields) and a DONE unaccepted result must survive that. az_commit_start clears them once the executor accepted. */
-    s_az_prev.state = s_at.state;
-    s_az_prev.method = s_at.method;
-    s_az_prev.scope = s_at.scope;
-    s_az_prev.phase = s_at.az_phase;
-    s_az_prev.mask = s_at.az_tuned_mask;
-    memcpy(s_az_prev.sig, s_at.az_sig, sizeof(s_az_prev.sig));
-    s_az_prev.zone_index = s_at.zone_index;
-    s_az_prev.tau_climb_s = s_at.tau_climb_s;
-    s_az_prev.est_remaining_s = s_at.est_remaining_s;
+    if (zones_config_changed_since(zones_gen)) { /* E6b: the zones were edited since this start began: its checks described another config */
+        xSemaphoreGive(s_at.lock);
+        if (err_msg) snprintf(err_msg, err_cap, "the zones configuration changed while the run was starting: nothing was started, try again");
+        return false;
+    }
+    s_at.az_prev.state = s_at.state;
+    memcpy(s_at.az_prev.abort_reason, s_at.abort_reason, sizeof(s_at.az_prev.abort_reason));
+    s_at.az_prev.method = s_at.method;
+    s_at.az_prev.scope = s_at.scope;
+    s_at.az_prev.phase = s_at.az_phase;
+    s_at.az_prev.mask = s_at.az_tuned_mask;
+    memcpy(s_at.az_prev.sig, s_at.az_sig, sizeof(s_at.az_prev.sig));
+    s_at.az_prev.zone_index = s_at.zone_index;
+    s_at.az_prev.tau_climb_s = s_at.tau_climb_s;
+    s_at.az_prev.est_remaining_s = s_at.est_remaining_s;
     s_at.method = AUTOTUNE_METHOD_ALLZONES;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
@@ -433,7 +430,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask)
     s_at.predicted_max_ramp_c_per_hr = 0.0f;
     s_at.target_mode = false;
     s_at.probe_phase = false;
-    s_at.abort_reason[0] = '\0';
+    if (!s_at.az_abort_req) s_at.abort_reason[0] = '\0'; /* E6b: an abort that landed in the claim window keeps its reason */
     s_at.az_started = true;
     xSemaphoreGive(s_at.lock);
 }
@@ -446,22 +443,23 @@ static AZ_NOINLINE void az_unclaim(void)
     s_at.az_abort_req = false;
     s_at.az_abort_op = false;
     /* E6b: back to what the claim found (IDLE or a DONE unaccepted result), not blanket IDLE */
-    s_at.az_tuned_mask = s_az_prev.mask;
-    memcpy(s_at.az_sig, s_az_prev.sig, sizeof(s_at.az_sig));
-    s_at.az_phase = s_az_prev.phase;
-    s_at.scope = s_az_prev.scope;
-    s_at.method = s_az_prev.method;
-    s_at.zone_index = s_az_prev.zone_index;
-    s_at.tau_climb_s = s_az_prev.tau_climb_s;
-    s_at.est_remaining_s = s_az_prev.est_remaining_s;
-    s_at.state = s_az_prev.state;
+    s_at.az_tuned_mask = s_at.az_prev.mask;
+    memcpy(s_at.az_sig, s_at.az_prev.sig, sizeof(s_at.az_sig));
+    s_at.az_phase = s_at.az_prev.phase;
+    s_at.scope = s_at.az_prev.scope;
+    s_at.method = s_at.az_prev.method;
+    s_at.zone_index = s_at.az_prev.zone_index;
+    s_at.tau_climb_s = s_at.az_prev.tau_climb_s;
+    s_at.est_remaining_s = s_at.az_prev.est_remaining_s;
+    s_at.state = s_at.az_prev.state;
+    memcpy(s_at.abort_reason, s_at.az_prev.abort_reason, sizeof(s_at.abort_reason));
     xSemaphoreGive(s_at.lock);
 }
 
 /* After the refusals: allocate the PSRAM workspace (Q10: a failed allocation is a refusal), build the schedule, claim the
  * engine, start the executor run OUTSIDE the lock (s_exec before s_at), and mark the run started. */
-static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, char *err_msg,
-                                  size_t err_cap)
+static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, float t_test_c, float max_ramp, float kiln_max_c, uint32_t zones_gen,
+                                  char *err_msg, size_t err_cap)
 {
     az_ws_t *w = (az_ws_t *)heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!w) {
@@ -484,7 +482,7 @@ static AZ_NOINLINE bool az_launch(uint8_t mask, float start_c, float amb_c, floa
     w->kiln_max_c = kiln_max_c;
     w->start_tick = xTaskGetTickCount();
     const float est_s = autotune_az_estimate_s(start_c, t_test_c, max_ramp);
-    if (!az_claim(w, mask, est_s, err_msg, err_cap)) {
+    if (!az_claim(w, mask, est_s, zones_gen, err_msg, err_cap)) {
         free(w);
         return false;
     }
@@ -945,6 +943,7 @@ bool autotune_az_task_tick(void)
 
 bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
 {
+    const uint32_t zones_gen = zones_config_generation(); /* E6b: the claim refuses if the zones moved since the checks below */
     autotune_az_set_t set;
     autotune_az_tuned_set(&set);
     if (set.tuned_mask == 0u) {
@@ -986,5 +985,5 @@ bool autotune_engine_run_all(float t_test_c, char *err_msg, size_t err_cap)
     if (!az_check_feasibility(set.tuned_mask, start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
     if (!az_check_rate(start_c, t_test_c, max_ramp, err_msg, err_cap)) return false;
 
-    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, err_msg, err_cap);
+    return az_launch(set.tuned_mask, start_c, amb_c, t_test_c, max_ramp, kiln_max, zones_gen, err_msg, err_cap);
 }

@@ -8618,6 +8618,7 @@ static void az_reset(void)
     static MAX31856BusClass bus;
     static SafetyLinkClass safety;
     memset(&s_at, 0, sizeof(s_at));
+    s_test_zones_gen_step = false;
     memset(&bus, 0, sizeof(bus));
     memset(&safety, 0, sizeof(safety));
     bus.initialized = true;
@@ -8791,7 +8792,7 @@ static void test_az_prestart_refusals(void)
     az_expect_refused(0.0f, "no firing or autotune", "the system mode gate refuses the all-zones start like any other");
     az_reset();
     s_stub_zone_active[2] = true;
-    az_expect_refused(0.0f, "a profile is running on zone 2", "a profile on a tuned zone");
+    az_expect_refused(0.0f, "a profile is running on zone 3", "a profile on a tuned zone");
     az_reset();
     s_at.state = AUTOTUNE_ENGINE_SETTLING;
     s_at.zone_index = 1;
@@ -11071,6 +11072,16 @@ static void test_e3o_review_cases(void)
     }
     o_cleanup();
 
+    /* review: normal relay DRIVE ticks store one sample per 40 s window, no extra held samples */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    {
+        const uint16_t c0 = s_at.trace_count;
+        for (int i = 0; i < 400; i++) o_tick();
+        const int dn = (int)s_at.trace_count - (int)c0;
+        TEST_CHECK(k_running() && dn >= 9 && dn <= 11, "review: 400 relay DRIVE ticks store about 10 samples (n/40 +-1), no extra held samples");
+    }
+    o_cleanup();
+
     /* M7: invalid TC: the zone's relay goes off at once, and the run ends after AZ_SENSOR_INVALID_TICKS */
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
@@ -11727,6 +11738,7 @@ static void e5_make_done(void)
     memset(s_at.az_res, 0, sizeof(s_at.az_res));
     s_at.state = AUTOTUNE_ENGINE_DONE;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_BANGBANG; /* E6b: zone 1 is an EXCLUDED zone, so the live tuned set is the run's 0x05 */
     s_at.az_tuned_mask = 0x05u;
     for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* E6b: the run's wiring signatures */
     s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
@@ -11754,6 +11766,21 @@ static void test_e6b_trace(void)
     TEST_CHECK(s_at.trace_count == 2u && s_at.zone_trace[1][1] == (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID && s_at.zone_trace[0][1] != (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID &&
                    (s_at.az_trace_flag[1] & 0x04u) != 0u && s_at.az_trace_duty[1][1] == 255u,
                "E6b: an invalid tick inside the sample window writes the INVALID reading for that zone only (and the quality bit); the others keep theirs");
+    { /* review LOW-2: the invalid bits are per ZONE; a tuned set {1,2} marks bit 1+zone, not the slot */
+        az_ws_t *w2 = (az_ws_t *)calloc(1, sizeof(*w2));
+        w2->nz = 2; w2->zi[0] = 1; w2->zi[1] = 2; w2->ph = AZ_P_DWELL;
+        const uint16_t c0 = s_at.trace_count;
+        for (int i = 0; i < 4; i++) {
+            for (int k = 0; k < 2; k++) { w2->s_t[k] = 100.0f; w2->s_d[k] = 0.5f; w2->s_on[k] = 1.0f; }
+            w2->smp_inv = (i == 1) ? 0x02u : 0u; /* slot 1 = zone 2 */
+            az_trace_sample(w2, 1u);
+        }
+        TEST_CHECK(s_at.trace_count == c0 + 1u && (s_at.az_trace_flag[c0] & 0x0Eu) == 0x08u && s_at.zone_trace[2][c0] == (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID &&
+                       s_at.zone_trace[1][c0] != (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID,
+                   "review LOW-2: with tuned zones {1,2} an invalid tick on zone 2 sets quality bit 3 (zone 2), not bit 2 (the slot)");
+        s_at.trace_count = c0;
+        free(w2);
+    }
     az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
     az_trace_flush(w);
     TEST_CHECK(s_at.trace_count == 3u && (s_at.az_trace_flag[2] & AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY) != 0u && (s_at.az_trace_flag[0] & AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY) == 0u,
@@ -11796,6 +11823,7 @@ static void test_e6b_claim_and_signature(void)
     s_at.method = AUTOTUNE_METHOD_ALLZONES;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.az_tuned_mask = 0x05u;
+    s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_BANGBANG; /* zone 1 excluded: the live tuned set is the run's */
     for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u;
     s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE;
     s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
@@ -11855,10 +11883,54 @@ static void test_e6b_claim_and_signature(void)
     e5_make_done();
     {
         const uint8_t keep = s_stub_relay_mask_z[1];
-        s_stub_relay_mask_z[1] = 0x06u; /* an UNTUNED zone (1) rewired: not part of the run, no refusal */
-        TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK, "MED-3: rewiring a zone the run did not tune does not block Accept");
+        s_stub_relay_mask_z[1] = 0x06u; /* an EXCLUDED zone (1) rewired and still excluded: not part of the run, no refusal */
+        TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK, "MED-3: rewiring a zone the run did not tune (and that stays excluded) does not block Accept");
         s_stub_relay_mask_z[1] = keep;
     }
+    /* review MED-1: the live tuned set must still be the run's set */
+    e5_make_done();
+    s_stub_ctrl_mode_z[1] = ZONE_CONTROL_MODE_PID; /* an excluded zone became tunable */
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE,
+               "review MED-1: an excluded zone that is now PID refuses Accept (ZONES_CHANGED), nothing committed");
+    s_stub_thermo_count = 2; /* the run tuned zone 0 while zone 2 did not exist ... */
+    e5_make_done();
+    s_stub_thermo_count = 2;
+    s_at.az_tuned_mask = 0x01u; s_at.az_sig[2] = 0u;
+    s_stub_thermo_count = 3; /* ... and zone 2 was added since */
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0, "review MED-1: a zone added after the run refuses Accept (ZONES_CHANGED)");
+    /* LOW-1: PID -> PID_FUZZY is the same tunable class, any other change is a rewire */
+    e5_make_done();
+    s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_PID_FUZZY;
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK, "review LOW-1: PID -> PID_FUZZY does not refuse Accept");
+    e5_make_done();
+    s_stub_ctrl_mode_z[0] = ZONE_CONTROL_MODE_BANGBANG;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED, "review LOW-1: PID -> bang-bang is a rewire");
+    /* LOW-3: the zones generation moving during Accept (between the signature check and the write) */
+    e5_make_done();
+    s_test_zones_gen_step = true;
+    TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE && !s_at.external_write_reserved,
+               "review LOW-3: the zones generation moved during Accept: ZONES_CHANGED, nothing committed, the reservation released");
+    s_test_zones_gen_step = false;
+    /* LOW-3: ... and during the Start: the claim refuses */
+    az_reset(); reset_at_exec_stub();
+    s_stub_at_run_ok = true;
+    s_test_zones_gen_step = true;
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "configuration changed") != NULL && s_at.state == AUTOTUNE_ENGINE_IDLE && s_stub_at_run_calls == 0,
+               "review LOW-3: the zones generation moved during the Start: refused at the claim, the executor never started");
+    s_test_zones_gen_step = false;
+    /* LOW-4: an abort landing inside the claim window */
+    az_reset(); reset_at_exec_stub();
+    snprintf(s_at.abort_reason, sizeof(s_at.abort_reason), "%s", "the earlier run's reason");
+    s_at.state = AUTOTUNE_ENGINE_ABORTED;
+    s_stub_at_run_ok = false; s_stub_at_run_abort_inside = true;
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && s_at.state == AUTOTUNE_ENGINE_ABORTED && !s_at.az_abort_req &&
+                   strcmp(s_at.abort_reason, "the earlier run's reason") == 0,
+               "review LOW-4: a refused Start with an abort inside the claim window restores the earlier abort reason and leaves no abort request");
+    az_reset(); reset_at_exec_stub();
+    s_stub_at_run_ok = true; s_stub_at_run_abort_inside = true;
+    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)) && s_at.state == AUTOTUNE_ENGINE_ALLZONES && s_at.az_abort_req && strstr(s_at.abort_reason, "inside the claim window") != NULL,
+               "review LOW-4: an accepted Start keeps the abort request and its reason (the engine task ends the run)");
+    s_stub_at_run_abort_inside = false;
 }
 
 static void test_e5_accept_wrapper(void)

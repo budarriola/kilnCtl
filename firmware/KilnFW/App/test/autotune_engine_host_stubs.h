@@ -214,6 +214,7 @@ bool profile_executor_run(uint8_t profile_id, char *err_msg, size_t err_cap)
  * / profile_executor_halt). A includer with a real or fake executor (sim_autotune_fake_exec.c) defines
  * AT_HOST_STUBS_OWN_AT_EXEC first. Every call asserts the engine lock is NOT held (the E3h LOCKING rule). */
 #ifndef AT_HOST_STUBS_OWN_AT_EXEC
+static bool s_stub_at_run_abort_inside = false;          /* E6b: an operator abort lands while the executor start runs (the claim window) */
 static bool s_stub_at_run_ok = false;                    /* result of profile_executor_run_autotune */
 static unsigned s_stub_at_run_calls = 0;
 static profile_exec_at_snapshot_t s_stub_at_snap;        /* what the next snapshot returns */
@@ -231,6 +232,7 @@ static profile_exec_at_cfg_t s_stub_at_cfg;
 static void reset_at_exec_stub(void)
 {
     s_stub_at_run_ok = false;
+    s_stub_at_run_abort_inside = false;
     s_stub_at_run_calls = s_stub_at_stop_calls = s_stub_at_halt_calls = s_stub_at_end_hold_calls = s_stub_at_set_rate_calls = 0;
     memset(&s_stub_at_snap, 0, sizeof(s_stub_at_snap));
     s_stub_at_snap_ok = false;
@@ -246,6 +248,7 @@ bool profile_executor_run_autotune(const profile_t *prof, const profile_exec_at_
 {
     TEST_CHECK(g_test_stub_lock_depth == 0, "the executor autotune start is called with no engine lock held");
     s_stub_at_run_calls++;
+    if (s_stub_at_run_abort_inside) autotune_engine_abort_operator("aborted inside the claim window");
     if (prof) s_stub_at_prof = *prof;
     if (cfg) s_stub_at_cfg = *cfg;
     if (!s_stub_at_run_ok) {
@@ -1276,14 +1279,18 @@ bool backup_import_restore_in_flight(void)
 }
 
 // HTTP audit E1 finding 1: see test_profile_executor_prestart.c's identical fake.
+static uint32_t s_test_zones_gen = 0;
+static bool s_test_zones_gen_step = false; /* E6b: every read moves the generation on, so any later comparison sees "the zones changed" */
 uint32_t zones_config_generation(void)
 {
-    return 0;
+    const uint32_t g = s_test_zones_gen;
+    if (s_test_zones_gen_step) s_test_zones_gen++;
+    return g;
 }
 static bool s_test_zones_gen_bump_after_heat_claim = false;
 bool zones_config_changed_since(uint32_t gen_snapshot)
 {
-    (void)gen_snapshot;
+    if (gen_snapshot != s_test_zones_gen) return true;
     return s_test_zones_gen_bump_after_heat_claim && s_heat_zone_claim_begin_calls > 0;
 }
 

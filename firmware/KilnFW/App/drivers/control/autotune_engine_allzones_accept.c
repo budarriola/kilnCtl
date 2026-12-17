@@ -47,7 +47,9 @@ static bool az_acc_zones_changed(const az_accept_plan_t *p)
     for (uint8_t z = 0; z < 3u; z++) {
         if ((p->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != p->sig[z]) return true;
     }
-    return false;
+    autotune_az_set_t live; /* an excluded zone that became tunable, or a zone added, changes the set the run covered */
+    autotune_az_tuned_set(&live);
+    return live.tuned_mask != p->tuned_mask;
 }
 
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
@@ -60,6 +62,7 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
         out->status = AZ_ACC_NOMEM;
         return false;
     }
+    const uint32_t zones_gen = zones_config_generation();
     bool done = false;
     uint8_t held = 0xFFu;
     uint32_t run_flags = 0u;
@@ -71,6 +74,8 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
             out->info.zone = 0xFFu;
             out->blocked_flags = run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;
         } else if (az_acc_zones_changed(plan)) { /* E6b: a tuned zone was rewired since the run: its result describes another plant */
+            out->status = AZ_ACC_ZONES_CHANGED;
+        } else if (zones_config_changed_since(zones_gen)) { /* the zones moved between the signature check and the write */
             out->status = AZ_ACC_ZONES_CHANGED;
         } else if (adaptive_tune_any_write_in_flight()) {
             out->refused_by_mode_gate = true;

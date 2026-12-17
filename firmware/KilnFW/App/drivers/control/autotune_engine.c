@@ -1336,7 +1336,7 @@ static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_zone_impl(uint8_t zone_index,
         if (err_msg) {
             snprintf(err_msg, err_cap,
                      "zone %u is monitor-only (no heater relay) -- autotune has nothing to drive",
-                     zone_index);
+                     (unsigned)zone_index + 1u);
         }
         return false;
     }
@@ -1344,7 +1344,7 @@ static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_zone_impl(uint8_t zone_index,
         if (err_msg) {
             snprintf(err_msg, err_cap,
                      "zone %u is an on/off device, not a heater -- autotune has nothing to identify",
-                     zone_index);
+                     (unsigned)zone_index + 1u);
         }
         return false;
     }
@@ -1355,7 +1355,7 @@ static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_zone_impl(uint8_t zone_index,
             snprintf(err_msg, err_cap,
                      "zone %u has no thermocouple channel assigned -- autotune cannot measure a "
                      "response with no sensor to read",
-                     zone_index);
+                     (unsigned)zone_index + 1u);
         }
         return false;
     }
@@ -1371,7 +1371,7 @@ static AUTOTUNE_ENGINE_ALWAYS_INLINE bool prestart_zone_impl(uint8_t zone_index,
         if (err_msg) {
             snprintf(err_msg, err_cap, "a profile is running on zone %u -- autotune cannot run on it at "
                                        "the same time",
-                     zone_index);
+                     (unsigned)zone_index + 1u);
         }
         return false;
     }

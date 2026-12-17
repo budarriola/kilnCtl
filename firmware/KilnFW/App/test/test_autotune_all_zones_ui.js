@@ -29,6 +29,7 @@ assert(p.rows.length === 2 && p.rows[0].k === 1.5 && p.rows[0].kp === null && p.
   assert(/azStatus'\)\.textContent = azShownStatus/.test(Z), 'E6b LOW-1: the status line is set through textContent, so the reason cannot inject markup');
 }
 assert(/above 0 and at most/.test(Z) && !/from 0 to 1400/.test(Z), 'E6b LOW-3: the T_test validation text names one unit');
+assert(Z.indexOf("number above ' + azTempText(0, unit) + ' and at most") >= 0, 'E6b LOW-5: the lower bound is shown in the selected unit');
 assert(az.line(p).indexOf('DWELL') >= 0 && az.line(p).indexOf('212') >= 0 && az.line(p).indexOf('10 min') >= 0, 'status line');
 assert(az.body('212', 'f') === 'scope=all&t_test_c=100.0' && az.body('', 'f') === 'scope=all' && az.body('100', 'c') === 'scope=all&t_test_c=100.0', 'start body sends C to one decimal, blank = default');
 assert(az.body('1000', 'f') === 'scope=all&t_test_c=537.8' && az.body('2000', 'f') === 'scope=all&t_test_c=1093.3', 'E6b MED-1: 1000 F and 2000 F are sent as 537.8 / 1093.3 (no 16-digit float, fits the server t_test_c buffer)');

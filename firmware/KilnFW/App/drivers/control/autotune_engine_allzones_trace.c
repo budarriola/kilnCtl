@@ -36,8 +36,10 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
             s_at.zone_trace[z][i] = (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID;
             s_at.az_trace_duty[z][i] = 0u;
         }
+        uint8_t zinv = 0u;
         for (uint8_t k = 0; k < w->nz; k++) {
             const uint8_t z = w->zi[k];
+            if (a->inv & (1u << k)) zinv = (uint8_t)(zinv | (1u << z)); /* the flag is per ZONE, the accumulator per slot */
             if (a->t_n[k] > 0u && !(a->inv & (1u << k))) { /* E6b: an invalid tick inside the sample window: the reading stays the INVALID marker */
                 float tenths = (a->t_sum[k] / (float)a->t_n[k]) * 10.0f;
                 if (tenths > 32767.0f) tenths = 32767.0f; /* INT16_MIN is the invalid marker: clamp inside the int16 range */
@@ -50,7 +52,7 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
             s_at.az_trace_duty[z][i] = (uint8_t)lroundf(d * 255.0f);
         }
         s_at.az_trace_seg[i] = (uint8_t)((a->started ? a->key : 0u) | a->ev);
-        s_at.az_trace_flag[i] = (uint8_t)((event_only ? AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY : 0u) | ((a->inv & 0x07u) << 1));
+        s_at.az_trace_flag[i] = (uint8_t)((event_only ? AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY : 0u) | ((zinv & 0x07u) << 1));
         s_at.trace_count = (uint16_t)(i + 1u);
     }
     xSemaphoreGive(s_at.lock);
