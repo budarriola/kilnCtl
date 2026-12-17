@@ -2843,7 +2843,9 @@ static void test_save_refuses_invalid_trims(void)
     TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
                "26 C refused");
     p.zone_trim_c[0] = 6.0f;
+    const uint32_t save_epoch_before = live_profile_change_epoch();
     TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)), "a valid peak trim saves");
+    TEST_CHECK(live_profile_change_epoch() != save_epoch_before, "a successful save moves the profile change epoch (cached cone offer must not outlive it)");
 }
 
 static void test_save_ex_rollback_unlinks_written_file(void)

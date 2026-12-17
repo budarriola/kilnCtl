@@ -1988,15 +1988,23 @@ static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candi
 bool profiles_http_save_ex(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,
                            uint8_t *out_warning_count, bool *out_persisted, char *err_msg, size_t err_cap)
 {
-    return profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, err_msg,
-                                   err_cap);
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, out_persisted, false, 0, err_msg,
+                                      err_cap);
+    if (ok) {
+        live_profile_note_change(); /* any successful save can stale a cached cone offer */
+    }
+    return ok;
 }
 
 bool profiles_http_save_expect_rev(uint8_t requested_id, const profile_t *candidate, uint32_t expected_rev,
                                    uint8_t *out_id, uint8_t *out_warning_count, char *err_msg, size_t err_cap)
 {
-    return profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev,
-                                   err_msg, err_cap);
+    bool ok = profiles_http_save_impl(requested_id, candidate, out_id, out_warning_count, NULL, true, expected_rev,
+                                      err_msg, err_cap);
+    if (ok) {
+        live_profile_note_change();
+    }
+    return ok;
 }
 
 static bool profiles_http_save_impl(uint8_t requested_id, const profile_t *candidate, uint8_t *out_id,

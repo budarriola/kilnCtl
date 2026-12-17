@@ -269,6 +269,19 @@ function mkIo(target, state, blocking, leave, dwell) {
   C.ctx.window.kcSessionRole = undefined;
   C.run('renderTrims(p)');
   assert(C.el('clearTrimsBtn').style.display === 'none', 'an unknown role gets no button either');
+  // Role arrives late: the page re-renders on kc-admin-role (no waiting for the next poll).
+  {
+    const listeners = {}; C.ctx.window.addEventListener = (n, f) => { listeners[n] = f; };
+    const reg = /window\.addEventListener\('kc-admin-role', function \(\) \{ if \(currentWorking\) renderTrims\(currentWorking\); \}\);/.exec(SRC);
+    assert(!!reg, 'live page registers a kc-admin-role listener that re-renders the trims');
+    if (reg) C.run(reg[0]);
+    C.ctx.window.kcSessionRole = undefined; C.run('currentWorking = p; renderTrims(p)');
+    assert(C.el('clearTrimsBtn').style.display === 'none', 'before the role is known: no button');
+    C.ctx.window.kcSessionRole = 'admin';
+    if (listeners['kc-admin-role']) listeners['kc-admin-role']();
+    assert(C.el('clearTrimsBtn').style.display === '', 'role arrives late (admin): button appears on the event, not the next poll');
+    C.run('currentWorking = null');
+  }
   C.run('renderTrims({ zone_trim_c: [0, 0, 0], trim_seg: 255 })');
   assert(C.el('trimsRow').style.display === 'none', 'and hidden when the working copy has none');
   assert(SRC.indexOf("kcConfirm('Clear the cone-check trims?") !== -1 && SRC.indexOf("if (ok) saveWorking(['clear_trims=1']);") !== -1 && /if \(dirty\) \{[^}]*Save or reload your edits first/.test(SRC),

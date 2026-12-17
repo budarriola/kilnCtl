@@ -336,6 +336,7 @@ function renderTrims(p) {
   // Clearing is an admin write: no button for anyone else (the board refuses it anyway).
   document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none';
 }
+window.addEventListener('kc-admin-role', function () { if (currentWorking) renderTrims(currentWorking); });
 
 function loadWorkingCopy(workingId, editableFromSegment, gen) {
   // Review fix (landing pass): the working copy is NOT in the ordinary
