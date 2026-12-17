@@ -212,7 +212,7 @@ int main(void)
     for (int v = 0; v < 5; v++) {
         seed();
         p = plan(0x07u);
-        if (v == 0) p.res[2].k = 4000.0f;          /* over ZONE_AUTOTUNE_K_DC_MAX */
+        if (v == 0) p.res[2].k = 6000.0f;          /* over ZONE_AUTOTUNE_K_DC_MAX */
         if (v == 1) p.res[2].tau_s = 90000.0f;
         if (v == 2) p.res[2].l_s = 90000.0f;
         if (v == 3) p.res[2].kp = 1500.0f;
@@ -220,7 +220,7 @@ int main(void)
         az_accept_status_t st = autotune_az_accept_commit(&p, &n, &info);
         TEST_CHECK(st == AZ_ACC_OUT_OF_BOUNDS && info.zone == 2 && strcmp(info.what, bw[v]) == 0 && s_save_calls == 0 && zone_untouched(0) && zone_untouched(1),
                    "MED1: an out-of-bound value refuses the whole set in pass 1, naming zone and quantity, zones 1 and 2 untouched");
-        TEST_CHECK(v != 0 || info.value == 4000.0f, "the refused value is reported");
+        TEST_CHECK(v != 0 || info.value == 6000.0f, "the refused value is reported");
     }
     seed(); s_journal = 1; p = plan(0x07u);
     TEST_CHECK(autotune_az_accept_commit(&p, &n, &info) == AZ_ACC_JOURNAL && s_save_calls == 0 && zone_untouched(0), "LOW5: a pending rollback journal refuses before any write");

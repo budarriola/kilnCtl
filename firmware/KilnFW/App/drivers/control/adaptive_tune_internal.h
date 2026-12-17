@@ -219,7 +219,7 @@ extern const char *ADAPTIVE_TUNE_TAG;
 // their own reference point was the live, already-adapted model_k_dc, which
 // they themselves had just moved. Literally ZONE_AUTOTUNE_K_DC_MAX
 // (zones_config_accessors.h), not a second, independently-chosen number --
-// see that constant's own comment for the physical derivation (this
+// see that constant's own comment (a garbage filter, K is extrapolated; this
 // system's own existing answer to "what temperature rise could this kiln
 // ever physically/safely report", ZONE_MAX_TEMP_C_MAX) so the two constants
 // can never silently drift apart.

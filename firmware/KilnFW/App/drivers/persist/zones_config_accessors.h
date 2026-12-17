@@ -250,33 +250,21 @@ typedef enum {
 #define ZONE_MIN_TEMP_C_MAX 200.0f
 
 /* zone_cfg_t::autotune_baseline_k_dc (ZONES_CFG_VERSION 25->26, docs/audits/
- * adaptive_tune_vs_owner_requirements_2026-09-11.md) -- an ABSOLUTE ceiling
- * on a zone's static gain, unlike ZONE_MODEL_K_MAX just above (which that
- * constant's own comment already documents as "a typo/garbage filter, not
- * physics": 5000 is an order of magnitude past anything a real fit produces,
- * chosen only to catch a decimal-point slip). This one is derived from an
- * actual physical limit, not a margin-of-convenience: model_k_dc is defined
- * as the predicted steady-state temperature RISE above ambient at 100% duty
- * (zone_cfg_t::model_k_dc's own comment). ZONE_MAX_TEMP_C_MAX just above is
- * this same codebase's own considered answer to "what is the hottest
- * temperature this system is designed to ever legitimately report" --
- * 2500C, ~485C of headroom above cone 42, the top of the standard
- * pyrometric cone table. A fitted or blended K_dc predicting a steady-state
- * rise beyond that ceiling is not describing a real, reachable operating
- * point of THIS kiln; it is describing a temperature nothing in this
- * system's own safety envelope (guard 5, profile run-start refusal, every
- * MAX31856's own configured range) will ever let it actually reach or
- * report. Reusing ZONE_MAX_TEMP_C_MAX directly, rather than inventing a
- * second, separately-justified number, keeps this bound anchored to a
- * decision the codebase has already made about physical plausibility.
- *
- * This is the "absolute bound on K_dc, analogous to
- * ZONE_COUPLING_COEFF_MAX" adaptive_tune_model.c's blend/plausibility path
- * enforces before ever writing a new autotune_baseline_k_dc or blended
- * model_k_dc -- see ADAPTIVE_TUNE_K_DC_ABS_MAX (adaptive_tune_internal.h),
- * which is literally this constant, not a re-derivation of it, so the two
- * can never drift apart. */
-#define ZONE_AUTOTUNE_K_DC_MAX ZONE_MAX_TEMP_C_MAX
+ * adaptive_tune_vs_owner_requirements_2026-09-11.md) -- the absolute ceiling
+ * on a zone's static gain K_dc, the extrapolated steady-state temperature
+ * rise above ambient at 100% duty. It is EXTRAPOLATED, not reachable: an
+ * overpowered small kiln legitimately has K above ZONE_MAX_TEMP_C_MAX (it
+ * would climb past every safety limit if held at 100%), and the owner
+ * decision of 2026-12-14 ("autotune all kiln sizes, no size refusal") means
+ * such a kiln must still be tunable and storable. So this is only a
+ * typo/garbage filter, the same as ZONE_MODEL_K_MAX, and equals it (an
+ * earlier value of ZONE_MAX_TEMP_C_MAX, 2500, refused those kilns).
+ * adaptive_tune_model.c enforces it before writing a new
+ * autotune_baseline_k_dc or blended model_k_dc -- see
+ * ADAPTIVE_TUNE_K_DC_ABS_MAX (adaptive_tune_internal.h), which is literally
+ * this constant. Raising it only loosens a load/accept bound, so no stored
+ * config becomes invalid. */
+#define ZONE_AUTOTUNE_K_DC_MAX ZONE_MODEL_K_MAX
 
 /* zone_cfg_t::heater_window_ms/heater_min_on_ms/heater_min_off_ms -- 0 = not
  * configured (caller substitutes PROFILE_EXECUTOR_DEFAULT_*_MS). */

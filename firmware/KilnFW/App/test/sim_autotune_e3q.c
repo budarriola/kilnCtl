@@ -488,6 +488,7 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_b50@fitfail", "over_excess", 0.9598},
     {"small_tau30_pwr0p7@fitfail", "over_excess", 1.2061},
     {"small_tau60_pwr0p7@fitfail", "over_excess", 1.2204},
+    {"small_tau60_pwr1p5@fitfail", "over_excess", 1.1172},
     {"size_90min_3z@fitfail", "over_excess", 1.4177},
     {"size_3h_3z_b20@fitfail", "over_excess", 2.0180},
     {"ALL", "bringup_g3", 25.0000},
@@ -516,9 +517,9 @@ static const e3q_exp_t k_exp[] = {
     {"small_tau15_b20", 5, 5, 5, 0},
     {"small_tau30_b50", 5, 5, 5, 0},
     {"small_tau30_pwr0p7", 5, 5, 5, 0},
-    {"small_tau30_pwr1p5", 5, 5, 0, 5},
+    {"small_tau30_pwr1p5", 5, 5, 5, 0},
     {"small_tau60_pwr0p7", 5, 5, 5, 0},
-    {"small_tau60_pwr1p5", 5, 4, 0, 5},
+    {"small_tau60_pwr1p5", 5, 4, 5, 0},
     {"size_90min_3z", 5, 5, 5, 0},
     {"size_3h_3z", 5, 5, 5, 0},
     {"size_3h_3z_b20", 5, 5, 4, 1},
@@ -529,6 +530,37 @@ static const e3q_exp_t k_exp[] = {
     {"hold_1p20", 0, 0, 0, 0},
     {"hold_1p10_6h", 0, 0, 0, 0},
     {NULL, 0, 0, 0, 0}};
+/* E3x MED-1: the fit-failed pass (5 seeds): floor on gated firings and exact pin of the fired runs Accept would refuse, per preset (a regression that flags every run
+ * of a preset, or empties it, must fail; the pass-level check only sees the pool). Regenerate with KILN_E3Q_GEN=1 (GEN_EXP_FF lines). */
+typedef struct { const char *preset; int fired, unacc; } e3q_exp_ff_t;
+static const e3q_exp_ff_t k_exp_ff[] = {
+    {"big_uncoupled", 5, 0},
+    {"big_uneven_power70", 4, 1},
+    {"big_top_loss_x1p5", 4, 1},
+    {"big_dead_time_x2", 3, 1},
+    {"big_underpowered_top", 5, 0},
+    {"big_coupling_strong", 5, 0},
+    {"big_coupling_vstrong", 5, 0},
+    {"asym_unc_power70", 3, 2},
+    {"asym_unc_toploss", 3, 2},
+    {"size_20min_1z", 5, 0},
+    {"small_tau15", 1, 0},
+    {"small_tau15_b20", 0, 0},
+    {"small_tau30_b50", 5, 0},
+    {"small_tau30_pwr0p7", 5, 0},
+    {"small_tau30_pwr1p5", 4, 0},
+    {"small_tau60_pwr0p7", 5, 0},
+    {"small_tau60_pwr1p5", 4, 0},
+    {"size_90min_3z", 5, 0},
+    {"size_3h_3z", 5, 0},
+    {"size_3h_3z_b20", 4, 1},
+    {"size_3h_3z_pwr0p7", 0, 2},
+    {"size_6h_3z", 1, 0},
+    {"hold_0p86", 0, 0},
+    {"hold_1p10", 0, 0},
+    {"hold_1p20", 0, 0},
+    {"hold_1p10_6h", 0, 0},
+    {NULL, 0, 0}};
 static int s_shift_hits, s_gen;
 static bool s_fire_on = true; /* the closed-loop firings are on (KILN_E3Q_FIRE != 0) */
 static bool s_nr;     /* a no-relay-gain pass (tangent SIMC gains): the report-only stress pass or the gated fit-failed pass */
@@ -730,6 +762,11 @@ static void e3q_run_preset(const e3q_preset_t *ps, int nseeds, bool fire, bool t
         /* E3w MED-1: the sim carries exactly the run flags production would: with the relay off, az_relay_begin has set RELAY_SKIPPED before any skip return. */
         const uint32_t run_flags = o.flags | (s_stress ? AUTOTUNE_AZ_FLAG_RELAY_SKIPPED : 0u);
         bool acc_ok = (run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS) == 0u;
+        { /* E3x LOW-3: Accept judges the tuned zones only (tuned_mask); every zone of the preset is tuned here, so the sim's loop over all zones is the same set */
+            bool all_tuned = true;
+            for (int z = 0; z < s_nz; z++) all_tuned = all_tuned && o.res[z].kind != AUTOTUNE_AZ_RES_NONE;
+            TEST_CHECK(all_tuned, "E3x LOW-3: every zone of the preset carries a result (the sim loops all zones as Accept loops tuned_mask)");
+        }
         for (int z = 0; z < s_nz; z++) acc_ok = acc_ok && autotune_az_result_storable_inl(&o.res[z]);
         if (!acc_ok && !bud) {
             P->n_unacc_fired++;
@@ -786,6 +823,21 @@ static void e3q_preset_gates(const e3q_preset_t *ps, const e3q_pre_t *P)
         printf("  E3Q gates  %-22s K_i worst %.3f (gate %.3f), w_i worst %.3f (gate %.3f); detector: outside -60..+40 C %d, hold over 0.91 %d, false triggers %d%s\n", ps->name, P->k_worst,
                e3q_bound(ps->name, "K_i", E3Q_K_GATE), P->w_worst, e3q_bound(ps->name, "w_i", E3Q_W_GATE), P->n_det_out, P->n_hold_hi, P->n_false_trig,
                ps->onezone ? "; relay Ku/Tu/L worst printed below" : "");
+    if (s_ff) {
+        if (s_gen) printf("GEN_EXP_FF {\"%s\", %d, %d},\n", ps->name, P->nf, P->n_unacc_fired);
+        else if (s_nseeds_run == 5 && s_fire_on) {
+            const e3q_exp_ff_t *e = NULL;
+            for (size_t i = 0; k_exp_ff[i].preset; i++) if (!strcmp(k_exp_ff[i].preset, ps->name)) e = &k_exp_ff[i];
+            snprintf(m, sizeof(m), "%s@fitfail: an expected fired / unacceptable count is listed", ps->name);
+            TEST_CHECK(e != NULL, m);
+            if (e) {
+                snprintf(m, sizeof(m), "%s@fitfail: at least %d gated closed-loop firings (got %d)", ps->name, e->fired, P->nf);
+                TEST_CHECK(P->nf >= e->fired, m);
+                snprintf(m, sizeof(m), "%s@fitfail: exactly %d fired runs Accept would refuse (got %d)", ps->name, e->unacc, P->n_unacc_fired);
+                TEST_CHECK(P->n_unacc_fired == e->unacc, m);
+            }
+        }
+    }
     if (!s_nr) {
     {
         const int gated = P->n_dwell - P->n_notruth - P->n_unsoaked;
@@ -931,7 +983,7 @@ static void case_sweep(void)
         if (s_stress) {
             printf("  E3Q relay-off STRESS pass: %d firings, %d of them Accept would refuse (RELAY_SKIPPED), report only\n", s_pool_n_fire, pass_unacc);
             /* the sim must carry production's flags: every relay-off result is refused by Accept (az_relay_begin sets RELAY_SKIPPED before any skip return) */
-            if (!only && fire) TEST_CHECK(s_pool_n_fire > 0 && pass_unacc == s_pool_n_fire, "relay-off stress pass: every fired run carries RELAY_SKIPPED and is one Accept refuses");
+            if (!only && fire) TEST_CHECK(s_pool_n_fire > 0 && pass_unacc == s_pool_n_fire, "relay-off stress pass: every fired run is refused by the block-flag membership of RELAY_SKIPPED (pins AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS; the flag is set on every skip return by az_relay_begin, pinned in the prestart test)");
         }
         else {
             printf("  E3Q fit-failed pass: %d gated firings, %d NO_RELAY_FIT zone results Accept can store, %d unacceptable fired\n", s_pool_n_fire, s_ff_pop, pass_unacc);

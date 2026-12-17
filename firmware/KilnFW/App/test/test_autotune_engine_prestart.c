@@ -10819,6 +10819,34 @@ static void test_e3o_relay_skip_rules(void)
         const bool go = az_relay_begin(w);
         TEST_CHECK(go == c[i].go && (go || (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0), c[i].what);
     }
+    /* E3x LOW-1: with the relay enabled, EVERY skip return of az_relay_begin leaves RELAY_SKIPPED set (Accept's BLOCK_FLAGS refuse such a run: the e3q relay-off pass relies on it);
+     * the no-skip return leaves it clear. Each case mutates one input of an otherwise going begin and restores it. */
+    {
+        enum { M_NONE, M_CAP_FIN, M_NO_DWELL_DONE, M_NO_DWELL_VALID, M_KMAX_ZERO, M_N };
+        static const char *const what[M_N] = {"no skip: RELAY_SKIPPED clear and the relay starts", "cap_fin: skipped, RELAY_SKIPPED set", "no DWELL_DONE: skipped, RELAY_SKIPPED set",
+                                              "dwell not valid: skipped, RELAY_SKIPPED set", "kiln max 0: skipped, RELAY_SKIPPED set"};
+        for (int m = 0; m < M_N; m++) {
+            w->ph = AZ_P_DWELL;
+            w->rl_st = AZ_RL_NONE;
+            w->flags &= ~AUTOTUNE_AZ_FLAG_RELAY_SKIPPED;
+            w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
+            w->t_amb_c = 25.0f;
+            w->kiln_max_c = 1160.0f;
+            const bool cap_fin = w->cap_fin, dv = w->dwell_valid;
+            w->cap_fin = (m == M_CAP_FIN);
+            if (m == M_NO_DWELL_DONE) w->flags &= ~AUTOTUNE_AZ_FLAG_DWELL_DONE;
+            if (m == M_NO_DWELL_VALID) w->dwell_valid = false;
+            if (m == M_KMAX_ZERO) w->kiln_max_c = 0.0f;
+            const bool go = az_relay_begin(w);
+            const bool skipped = (w->flags & AUTOTUNE_AZ_FLAG_RELAY_SKIPPED) != 0;
+            TEST_CHECK(m == M_NONE ? (go && !skipped) : (!go && skipped), what[m]);
+            w->cap_fin = cap_fin;
+            w->dwell_valid = dv;
+            w->flags |= AUTOTUNE_AZ_FLAG_DWELL_DONE;
+        }
+        w->t_amb_c = 25.0f;
+        w->kiln_max_c = 1160.0f;
+    }
     autotune_engine_abort("end");
     w->ph = AZ_P_DWELL;
     w->rl_st = AZ_RL_NONE;

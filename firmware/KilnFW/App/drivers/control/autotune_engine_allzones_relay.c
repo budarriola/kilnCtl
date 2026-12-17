@@ -1027,11 +1027,20 @@ void az_relay_tick(az_ws_t *w)
  * without a result). The gains then go through az_res_gains_ok: out of bounds they are WITHHELD (flag BOUNDS), never clamped. */
 
 /* Test hook: a host harness may inject the plant's true dead time for slot k (0 = none, the normal case); production never defines it. */
+#if defined(ESP_PLATFORM) && defined(AZ_RES_L_OVERRIDE_S)
+#error "AZ_RES_L_OVERRIDE_S is a host-test hook and must never be defined in a target build"
+#endif
 #ifndef AZ_RES_L_OVERRIDE_S
 #define AZ_RES_L_OVERRIDE_S(w, k) (0.0)
 #endif
+#if defined(ESP_PLATFORM) && defined(AZ_RES_TANGENT_OVERRIDE_S)
+#error "AZ_RES_TANGENT_OVERRIDE_S is a host-test hook and must never be defined in a target build"
+#endif
 #ifndef AZ_RES_TANGENT_OVERRIDE_S
 #define AZ_RES_TANGENT_OVERRIDE_S(w, k) (0.0) /* host-test hook: a cold-start tangent L for slot k (the snapshot tests have no candle-ramp data); production never defines it */
+#endif
+#if defined(ESP_PLATFORM) && defined(AZ_RES_TAU_SCALE)
+#error "AZ_RES_TAU_SCALE is a host-test hook and must never be defined in a target build"
 #endif
 #ifndef AZ_RES_TAU_SCALE
 #define AZ_RES_TAU_SCALE(w, k) (1.0) /* host-test hook: scales the tau the no-relay SIMC sees (a mis-estimated tau) */
@@ -1102,6 +1111,9 @@ static inline double az_res_bn(const az_ws_t *w, uint8_t k)
  * The whole cycles are found on the COMMANDED level (column 8), not on the delivered duty: that one is smoothed over a heater window and carries its ripple
  * (a window longer than the boxcar once locked the fit onto it). False (flagged by the caller) when the data or the fit is unusable, or when the fitted period
  * is not the relay's: under the period multiple (3) of the heater window, or more than 25 % from the mean commanded cycle the engine timed. */
+#if defined(ESP_PLATFORM) && defined(AZ_RES_RELAY_FIT_FAIL)
+#error "AZ_RES_RELAY_FIT_FAIL is a host-test hook and must never be defined in a target build"
+#endif
 #ifndef AZ_RES_RELAY_FIT_FAIL
 #define AZ_RES_RELAY_FIT_FAIL() false /* host-test hook: force the relay fit to fail (the NO_RELAY_FIT population); production never defines it */
 #endif
