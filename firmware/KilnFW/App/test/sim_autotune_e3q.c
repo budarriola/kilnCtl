@@ -171,7 +171,7 @@ static void e3q_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], cons
             memset(&in, 0, sizeof(in));
             in.sensor_ok = true, in.measurement_c = rd[i], in.setpoint_c = sp[i], in.commanded_duty = duty[i], in.dt_s = 1.0f;
             if (ti->valid) {
-                in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i];
+                in.finish_short = ti->finish_short[i], in.g1_defer = ti->g1_defer[i], in.g2_ramp_defer = !ti->dwelling;
                 in.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
             }
             if (thermal_guard_tick(&c->gs[i], &g, &in)) {
@@ -661,7 +661,7 @@ typedef struct { const char *preset, *metric; double bound; const char *note; } 
  * E3Q_REMOVED big_uneven_power70|e3y_settle_excess E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_over_raw_abs E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_over_raw_excess
  * E3Q_REMOVED size_3h_3z_b20|e3y_over_worst E3Q_REMOVED size_3h_3z|e3y_over_raw_abs E3Q_REMOVED size_3h_3z|e3y_over_worst E3Q_REMOVED size_3h_3z|over_excess
  * E3Q_REMOVED size_6h_3z|e3y_over_raw_abs E3Q_REMOVED size_6h_3z|e3y_over_worst E3Q_REMOVED size_6h_3z|over_excess E3Q_REMOVED size_90min_3z@fitfail|e3y_rms_excess
- * E3Q_REMOVED size_90min_3z|e3y_over_raw_abs
+ * E3Q_REMOVED size_90min_3z|e3y_over_raw_abs E3Q_REMOVED big_underpowered_top|paired_trip_g2
  */
 static const e3q_shift_t k_shift[] = {
     {"big_uncoupled", "e3y_over_worst", 0.8543, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -670,7 +670,6 @@ static const e3q_shift_t k_shift[] = {
     {"big_dead_time_x2", "unsoaked_runs", 1.0000},
     {"big_dead_time_x2", "cap_runs", 1.0000},
     {"big_dead_time_x2", "e3y_over_worst", 0.6463, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top", "paired_trip_g2", 1.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_strong", "e3y_over_worst", 0.6730, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong", "e3y_over_worst", 0.8689, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_coupling_vstrong", "e3y_settle_excess", 2030.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -1933,6 +1932,89 @@ static void case_forced_window(void)
     }
 }
 
+/* ---- E3z-G2b (owner 2026-12-17): g1 relief duty gate 0.6, g2 second window defers outside the progress band ---- */
+static bool e3zg2b_setup(const char *preset, double peak, sfe_cfg_t *cfg, e3q_orc_t *orc)
+{
+    sim_kiln_cfg_t plant;
+    if (!e3q_plant(preset, &plant) || !e3q_oracle(&plant, peak, orc)) return false;
+    sfe_zone_t z[SFE_MAX_ZONES];
+    e3q_zones_from_oracle(orc, z);
+    sfe_cfg_default(cfg);
+    cfg->plant = plant, cfg->ramp_assist = true, cfg->dwell_lock = true;
+    cfg->plant.supply_walk_amp = 0.02f;
+    cfg->plant.sensor_noise_c = 0.3f;
+    for (int i = 0; i < plant.zone_count; i++) cfg->zone[i] = z[i];
+    sfe_profile_standard(cfg, (float)peak);
+    cfg->seg[1].hold_s = E3Q_HOLD_S;
+    return true;
+}
+
+static void case_e3z_g2b(void)
+{
+#define G2B_LAT_BOUND_S 1110.0 /* worst measured 17.5 min (1050 s) + 60 s; before-latencies on dd794537d were identical */
+    TEST_SECTION("E3z-G2b: dead element injected mid-firing is still caught by guards 1/2/4 within 18.5 min (measured worst 17.5 + 1 min margin); healthy under-driven presets trip no guard 1/2");
+    char m[240];
+    static const char *k_dead_presets[] = {"big_underpowered_top", "size_6h_3z"};
+    /* kill times in s: two in the ramps; 0 = in the final 7200 s hold (3600 s of continuous dwell, only the final hold is that long) */
+    static const long k_kill_t[] = {12000, 20000, 0};
+    for (size_t pi = 0; pi < 2; pi++) {
+        for (size_t ki = 0; ki < 3; ki++) {
+            static e3q_ctx_t c;
+            sfe_cfg_t cfg;
+            e3q_orc_t orc;
+            snprintf(m, sizeof(m), "g2b dead element %s: the firing builds", k_dead_presets[pi]);
+            if (!e3zg2b_setup(k_dead_presets[pi], 1000.0, &cfg, &orc)) { TEST_CHECK(false, m); continue; }
+            e3q_ctx_init(&c, cfg.plant.zone_count, cfg.zone, (double)SIM_KILN_BIG_MAX_TEMP_C, 0.0);
+            c.lock_band_c = cfg.ramp_lock_band_c;
+            sfe_fake_zone_cfg_clear();
+            if (orc.fz_on) for (int i = 0; i < cfg.plant.zone_count; i++) sfe_fake_zone_cfg_set(i, &orc.fz[i]);
+            cfg.trace = e3q_trace, cfg.trace_ctx = &c;
+            sfe_result_t r;
+            memset(&r, 0, sizeof(r));
+            sfe_session_t *S = sfe_open(&cfg, &r);
+            snprintf(m, sizeof(m), "g2b dead element %s: session opens", k_dead_presets[pi]);
+            TEST_CHECK(S != NULL, m);
+            if (!S) continue;
+            long tick = 0, kill_tick = -1, dwell_run = 0;
+            int pre_trips = 0;
+            while (sfe_step(S)) {
+                tick++;
+                dwell_run = sfe_in_dwell(S) ? dwell_run + 1 : 0;
+                if (kill_tick < 0 && (k_kill_t[ki] > 0 ? tick >= k_kill_t[ki] : dwell_run >= 3600)) { pre_trips = c.trips; sfe_inject_element_weak(S, 0, 0.0f); kill_tick = tick; }
+                if (kill_tick >= 0 && (c.trips > pre_trips || tick - kill_tick > 3 * 3600)) break;
+            }
+            const double lat = (kill_tick >= 0 && c.trips > pre_trips) ? c.first_t - (double)kill_tick : -1.0;
+            printf("  E3Q G2B dead element %s kill %ld (0 = in hold) at tick %ld: pre-kill trips %d, first trip reason %s at %.0f s (latency %.1f min)\n", k_dead_presets[pi], k_kill_t[ki], kill_tick, pre_trips,
+                   guard_name(c.first_reason), c.first_t, lat / 60.0);
+            sfe_close(S);
+            sfe_fake_zone_cfg_clear();
+            snprintf(m, sizeof(m), "g2b dead element %s at %ld s: no guard trip before the kill", k_dead_presets[pi], k_kill_t[ki]);
+            TEST_CHECK(pre_trips == 0 && kill_tick > 0, m);
+            snprintf(m, sizeof(m), "g2b dead element %s at %ld s: detected by guard 1, 2 or 4 within 18.5 min", k_dead_presets[pi], k_kill_t[ki]);
+            TEST_CHECK(lat >= 0.0 && lat <= G2B_LAT_BOUND_S && (c.first_reason == THERMAL_GUARD_TRIP_HEATING_FAILED || c.first_reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION || c.first_reason == THERMAL_GUARD_TRIP_DRIFT), m);
+        }
+    }
+    /* the presets that tripped guard 1/2 falsely before the change: a healthy firing now trips neither (supply-walk seeds 1..3) */
+    static const char *k_pins[] = {"big_underpowered_top", "asym_unc_power70", "size_6h_3z", "size_3h_3z_pwr0p7", "hold_0p86"};
+    for (size_t pi = 0; pi < sizeof(k_pins) / sizeof(k_pins[0]); pi++) {
+        int g12 = 0, ran = 0;
+        for (unsigned sd = 1; sd <= 3; sd++) {
+            sim_kiln_cfg_t plant;
+            e3q_orc_t orc;
+            e3q_fire_t f;
+            if (!e3q_plant(k_pins[pi], &plant) || !e3q_oracle(&plant, 1000.0, &orc)) continue;
+            sfe_zone_t z[SFE_MAX_ZONES];
+            e3q_zones_from_oracle(&orc, z);
+            if (!e3q_fire_ex(&plant, z, 1000.0, sd, E3Q_HOLD_S, false, orc.fz_on ? orc.fz : NULL, &f) || !f.ran) continue;
+            ran++;
+            g12 += f.by_reason[THERMAL_GUARD_TRIP_HEATING_FAILED] + f.by_reason[THERMAL_GUARD_TRIP_WRONG_DIRECTION];
+        }
+        printf("  E3Q G2B healthy pin %s: %d firings, guard 1/2 trips %d\n", k_pins[pi], ran, g12);
+        snprintf(m, sizeof(m), "g2b healthy pin %s: ran and 0 guard 1/2 trips", k_pins[pi]);
+        TEST_CHECK(ran > 0 && g12 == 0, m);
+    }
+}
+
 int main(void)
 {
     {
@@ -1949,6 +2031,7 @@ int main(void)
     case_sweep();
     case_uneven_closed_loop();
     case_f3_decel_arrival_pin();
+    case_e3z_g2b();
     case_no_relay_hold();
     case_unit_f_aborts();
     case_aux();

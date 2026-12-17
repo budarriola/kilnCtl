@@ -438,7 +438,7 @@ static void trace_cb(void *ctx, float t_s, const float sp[SFE_MAX_ZONES], const 
             memset(&gin, 0, sizeof(gin));
             gin.sensor_ok = true, gin.measurement_c = rd[i], gin.setpoint_c = sp[i], gin.commanded_duty = duty[i], gin.dt_s = c->dt;
             if (ti->valid) { /* EA C3/C7/EA-14: the same inputs profile_executor.c passes with ramp_assist on */
-                gin.finish_short = ti->finish_short[i], gin.g1_defer = ti->g1_defer[i];
+                gin.finish_short = ti->finish_short[i], gin.g1_defer = ti->g1_defer[i], gin.g2_ramp_defer = !ti->dwelling;
                 gin.slow_climb_ok = ti->ramp_lock_held || ti->stretched || ti->arrival_waiting;
                 if (gin.slow_climb_ok) c->slow_ok++;
                 if (ti->ramp_lock_held || ti->stretched || ti->arrival_waiting) c->slow_exp++; /* independent restatement of profile_executor.c:1920 (ramp_assist on) */
