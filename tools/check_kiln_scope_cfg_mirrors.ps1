@@ -240,7 +240,8 @@ try {
         $confirmed = $false
         foreach ($sf in $scopeFiles) {
             $x = $sf.Name -replace '_scope_cfg_files\.c$', ''
-            $mm = [regex]::Match($src[$sf.FullName], '(?s)\b(k\w*Files)\s*\[\s*\]\s*=\s*\{(.*?)\};')
+            # kRootPaths: profiles_scope_cfg_files.c names its single root-level files this way (directory-swept otherwise, so not policed above); it confirms a cfg-only declaration.
+            $mm = [regex]::Match($src[$sf.FullName], '(?s)\b(k\w*Files|kRootPaths)\s*\[\s*\]\s*=\s*\{(.*?)\};')
             if ($mm.Success -and "${x}_nvs" -eq $cfgOnly[$name]) {
                 $ents = @($mm.Groups[2].Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                 if ($ents -contains $name) { $confirmed = $true }

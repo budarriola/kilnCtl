@@ -556,6 +556,14 @@ CFG_FS_ALLOWLIST = {
     # cfg_fs_* write added anywhere in profiles_builtin.c; such an addition
     # needs its own justification here.
     "profiles_builtin.c",
+    # tc_suspect_erase_for_reset() / witness_offsets_erase_for_reset(): Pattern 1 by
+    # transitivity, same as kiln_scope_cfg_files.c above -- their only caller is
+    # kiln_scope_cfg_files.c (kiln_scope_cfg_files_delete()), itself reached only
+    # from factory_reset.c execute_scope_job() on the flash worker (internal-SRAM
+    # stack, re-entrancy guarded at the dispatcher). No other caller allowed
+    # without its own review.
+    "tc_suspect_store.c",
+    "witness_offsets_store.c",
 }
 
 WRITE_CALL_RE = re.compile(

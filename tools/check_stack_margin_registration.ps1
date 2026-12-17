@@ -109,7 +109,7 @@ $mainFiles = @(Get-ChildItem -Path $appDir -Filter "*.c" -File)
 # top comment for why this is a named list rather than a blind create-vs-
 # register count.
 $requiredNames = @(
-    "autotune_engine", "danger_mode", "spi_owner",
+    "autotune_engine", "ct_gcal_commission", "danger_mode", "spi_owner",
     "i2c_owner_sx1509",
     "i2c_owner_ns2009",  # liveness: config -- only created if a runtime i2c probe finds an NS2009 (NS2009.c); this bench has an FT6336U instead
     "kiln_io_owner", "lvgl",
@@ -257,7 +257,11 @@ if ($totalCalls -lt 20) {
 
 Write-Host "Stack margin registration check: $totalCalls call site(s) found across $($sourceFiles.Count) file(s)."
 
-$missing = @($requiredNames | Where-Object { -not $registeredSet.Contains($_) })
+# Virtual required names: a TASKS row that is another entry point of an already-registered task
+# (ct_commission_http.c runs the same "ct_gcal" task, stack_margin_register("ct_gcal", ...)), so it has no
+# register call of its own; it is satisfied by its host task being registered.
+$requiredAlias = @{ "ct_gcal_commission" = "ct_gcal" }
+$missing = @($requiredNames | Where-Object { -not $registeredSet.Contains($_) -and -not ($requiredAlias.ContainsKey($_) -and $registeredSet.Contains($requiredAlias[$_])) })
 if ($missing.Count -gt 0) {
     Write-Host "STACK MARGIN REGISTRATION CHECK FAILED:" -ForegroundColor Red
     Write-Host "  The following task(s) are in this script's required-registration list" -ForegroundColor Red

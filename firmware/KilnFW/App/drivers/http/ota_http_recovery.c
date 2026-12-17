@@ -182,7 +182,7 @@ esp_err_t ota_recovery_exit_post_handler(httpd_req_t *req)
      * name, unchanged above) -- the full name is 20 chars and
      * STACK_MARGIN_NAME_MAX (20) leaves only 19 usable, which would
      * silently truncate it to "recovery_exit_rebo". */
-    stack_margin_register("recovery_exit", &s_recovery_exit_reboot_task, 2048);
+    stack_margin_register("recovery_exit", &s_recovery_exit_reboot_task, 3072);
     if (!task_started) {
         ESP_LOGE(OTA_HTTP_TAG, "recovery-mode exit: failed to start the reboot task -- board will NOT "
                       "reboot; the counter is already cleared, retry or power-cycle");

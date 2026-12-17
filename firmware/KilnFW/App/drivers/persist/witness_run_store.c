@@ -7,9 +7,13 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "persist_scratch.h"
 #include "pref_cfg_fs.h"
 
 static const char *TAG = "witness_run_store";
+
+/* tools/check_kiln_scope_cfg_mirrors.ps1: cfg-only, owned by the profiles-scope reset. */
+#define WITNESS_RUN_CFG_ONLY_PARTITION "profiles_nvs"
 
 _Static_assert(sizeof(witness_run_ring_t) <= PREF_CFG_FS_MAX_LARGE_ITEM, "the ring must fit one cfg file image");
 
@@ -133,7 +137,7 @@ static esp_err_t load_ring(witness_run_ring_t *r, uint32_t *rev)
 
 witness_run_ring_t *witness_run_store_load(void)
 {
-    witness_run_ring_t *r = malloc(sizeof(*r)); /* heap: the caller is an httpd handler with little stack to spare */
+    witness_run_ring_t *r = persist_scratch_alloc(sizeof(*r)); /* heap: the caller is an httpd handler with little stack to spare */
     if (r == NULL) return NULL;
     uint32_t rev;
     if (load_ring(r, &rev) != ESP_OK) witness_run_ring_init(r); /* unreadable: nothing to show */
@@ -152,7 +156,7 @@ bool witness_run_store_get(uint8_t profile_id, uint32_t started_unix_s, witness_
 
 esp_err_t witness_run_store_record(uint8_t profile_id, uint32_t started_unix_s, const witness_tc_sum_t *run)
 {
-    witness_run_ring_t *r = malloc(sizeof(*r));
+    witness_run_ring_t *r = persist_scratch_alloc(sizeof(*r));
     if (r == NULL) return ESP_ERR_NO_MEM;
     uint32_t rev;
     esp_err_t err = load_ring(r, &rev);
@@ -186,7 +190,7 @@ int witness_run_ring_remove_profile(witness_run_ring_t *r, uint8_t profile_id)
 
 esp_err_t witness_run_store_erase_profile(uint8_t profile_id)
 {
-    witness_run_ring_t *r = malloc(sizeof(*r));
+    witness_run_ring_t *r = persist_scratch_alloc(sizeof(*r));
     if (r == NULL) return ESP_ERR_NO_MEM;
     uint32_t rev;
     esp_err_t err = load_ring(r, &rev);
