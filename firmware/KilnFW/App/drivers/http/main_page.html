@@ -3281,6 +3281,11 @@ function witnessLookDueText(wit) {
   return '';
 }
 
+// WP11 HIGH-1: a step peak with no hold and stretch off ends the moment the 25 C ramp lock releases (peak - 25 C), before the late look (peak - 10 C) could come: said where the cones are set up / read, never promised.
+function witnessLookNoteText(wit) {
+  return wit && wit.look_note === 'step_no_hold' ? 'No late look prompt: step peak with no hold' : '';
+}
+
 // ---- sentences (plain text; the dialog escapes them) ----
 
 function witnessSetSentence(s) {
@@ -3440,8 +3445,9 @@ function witnessDlgMsgHtml() {
 
 function witnessReadOnlyHtml(wit) {
   var placed = witnessPlacedZones(wit);
-  if (!wit || !wit.setup || !placed.length) return '<p>An admin has not chosen where the cones are yet.</p>';
-  var h = '<p>Cones ' + window.kcEscapeHtml((wit.cone_set || []).map(hwConeLabel).join(', ')) + '</p><ul>';
+  var note = witnessLookNoteText(wit) ? '<p class="msg">' + window.kcEscapeHtml(witnessLookNoteText(wit)) + '</p>' : '';
+  if (!wit || !wit.setup || !placed.length) return '<p>An admin has not chosen where the cones are yet.</p>' + note;
+  var h = note + '<p>Cones ' + window.kcEscapeHtml((wit.cone_set || []).map(hwConeLabel).join(', ')) + '</p><ul>';
   placed.forEach(function (z) {
     var obs = witnessObs[z.zone];
     h += '<li>' + window.kcEscapeHtml(witnessZoneText(z.zone)) + ': ' + (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s]; }).join(', ') : (wit.hot_start && !z.anchored ? 'Unknown, look at your cones' : (z.observed ? 'observed' : 'not observed yet'))) + '</li>';
@@ -3474,7 +3480,8 @@ function witnessSetupHtml(wit) {
   var set = witnessProposedSet(wit);
   var sf = (witnessDlg && witnessDlg.setupForm) || { zones: [], control: 'all' };
   if (witnessDlg) witnessDlg.shownKey = witnessSetupKey(wit);
-  var h = '<p>Cone sets sit beside:</p>';
+  var h = witnessLookNoteText(wit) ? '<p class="msg">' + window.kcEscapeHtml(witnessLookNoteText(wit)) + '</p>' : '';
+  h += '<p>Cone sets sit beside:</p>';
   zones.forEach(function (z) {
     h += '<label><input type="checkbox" class="wsetzone" value="' + z + '"' + (sf.zones.indexOf(String(z)) !== -1 ? ' checked' : '') + '> ' + window.kcEscapeHtml(witnessZoneText(z)) + '</label>';
   });

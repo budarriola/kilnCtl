@@ -346,6 +346,7 @@ typedef struct {
     float restart_at_c;   // > 0: estimator and witness record restart (hot start) when the shared setpoint passes this
     bool stall_middle;
     bool step_peak;       // WP11: the peak segment is a step (ramp rate 0): the setpoint jumps to the peak and the looks trigger on the lagging zone's temperature
+    bool step_no_stretch; // WP11: the step peak with ramp assist (stretch) OFF: only the 25 C ramp lock holds the schedule (a hold-0 step ends at peak - 25: no late look window)
 } fcfg_t;
 
 typedef struct {
@@ -1364,7 +1365,11 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         bool lock_ok = true, arrived = true;
         for (int z = 0; z < NZ; z++) {
             if (reading[z] < sp + fmin(0.0, trim_app[z]) - 25.0) lock_ok = false; // own setpoint (sp + applied trim; sec 4.8), min(shared, own) for arrival
-            if (reading[z] < seg_target[seg] + fmin(0.0, trim_app[z]) - 25.0) arrived = false;
+            // production: a STEP peak is dwelling from its first tick but the ramp lock (25 C below the peak) holds the schedule until every driving zone is within 25 C; with stretch ON
+            // the arrival gate then also holds the dwell timer until every zone is within the progress band (3 C default)
+            const bool step_pk = seg == PEAK_SEG && seg_rate[seg] <= 0.0;
+            const double arrive_band = step_pk ? (c->step_no_stretch ? 25.0 : 3.0) : 25.0;
+            if (reading[z] < seg_target[seg] + fmin(0.0, trim_app[z]) - arrive_band) arrived = false;
         }
         if (!dwelling) {
             if (te_ramp && seg == PEAK_SEG && trim_seg == PEAK_SEG) // decision 69 (1): an odd zone's trim also slews while the peak segment ramps or waits to arrive (production in_trim_seg && !dwelling)
@@ -2521,6 +2526,11 @@ static void mod_step(fcfg_t *c, const cell_t *cl, int v) // STEP (WP11): the pea
     (void)v;
     c->step_peak = true;
 }
+static void mod_stepn(fcfg_t *c, const cell_t *cl, int v) // STEPN (WP11): the step peak with stretch off: no arrival wait, so a hold-0 firing has no look window
+{
+    mod_step(c, cl, v);
+    c->step_no_stretch = true;
+}
 static void mod_t8(fcfg_t *c, const cell_t *cl, int v)
 {
     (void)cl;
@@ -3362,8 +3372,10 @@ int main(void)
         g_post = post_ffl;
         run_grid("FFL", mod_ffl, 4, true, GATE_REPORT, true, 0, false, 120);
         g_post = NULL;
-        printf("STEP: the peak segment is a step (rate 0): the ramp look at peak - 30 C and the late look at peak - 10 C trigger on the lagging zone's reading at 60 C/h (WP11, report only)\n");
+        printf("STEP: the peak segment is a step (rate 0), stretch on: the hold timer waits until every zone is within 3 C (the arrival gate); the ramp look at peak - 30 C and the late look at peak - 10 C trigger on the lagging zone's reading at 60 C/h (WP11, report only)\n");
         run_grid("STEP", mod_step, 1, true, GATE_REPORT, false, 0, false, 30);
+        printf("STEPN: the same step peak with stretch off: only the 25 C ramp lock holds it, a hold-0 step ends at peak - 25 C so the late look (peak - 10 C) never comes (WP11, report only)\n");
+        run_grid("STEPN", mod_stepn, 1, true, GATE_REPORT, false, 0, false, 30);
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");

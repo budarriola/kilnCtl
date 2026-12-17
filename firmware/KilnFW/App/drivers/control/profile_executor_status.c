@@ -8,6 +8,7 @@
 #include "profile_executor_internal.h"
 #include "profile_history_search.h"
 #include "profile_trims.h" /* profile_peak_segment_index() */
+#include "ramp_assist_cfg.h" /* ramp_assist_cfg_enabled(): WP11 look window of a step peak */
 
 #include <math.h>
 #include <stdlib.h> /* free() -- firing-history blob is heap-allocated, see get_firing_history() */
@@ -559,7 +560,10 @@ static bool exec_witness_look_in(witness_look_in_t *in)
     if (pk < 0 || pk >= (int)s_exec.profile.segment_count || pk >= PROFILE_MAX_SEGMENTS) return false;
     const profile_segment_t *ps = &s_exec.profile.segments[pk];
     in->past_peak = (int)s_exec.segment_index > pk;
-    in->in_peak_ramp = (int)s_exec.segment_index == pk && !s_exec.dwelling;
+    /* A step peak is dwelling from its first tick, but the look window is the wait for the zones to arrive (the arrival gate, stretch on):
+     * evaluated until the dwell timer starts (segment_elapsed_s stays 0 while the gate holds). */
+    in->in_peak_ramp = (int)s_exec.segment_index == pk && (!s_exec.dwelling || (ps->ramp_c_per_hr <= 0.0f && s_exec.segment_elapsed_s == 0u));
+    in->stretch_on = ramp_assist_cfg_enabled();
     in->peak_c = ps->target_c;
     in->rate_c_per_h = ps->ramp_c_per_hr;
     in->sp_c = s_exec.target_c;
@@ -567,7 +571,8 @@ static bool exec_witness_look_in(witness_look_in_t *in)
     in->now_s = s_exec.total_elapsed_s;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
         const zone_runtime_t *z = &s_exec.zones[zi];
-        if (!z->active || z->faulted || !z->actual_valid || !isfinite(z->actual_c)) continue;
+        /* the arrival gate's own set: driving zones only (no monitor-only, aux or ride-through zone) */
+        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi) || !z->actual_valid || !isfinite(z->actual_c)) continue;
         if (!isfinite(in->zone_c) || z->actual_c < in->zone_c) in->zone_c = z->actual_c;
     }
     return true;
@@ -639,14 +644,10 @@ void profile_executor_get_status(profile_exec_status_t *out)
             out->witness_seg = s_exec.witness_seg;
             out->witness_hot_start = wr->hot_start;
             out->witness_pre_done = wr->pre_done;
-            out->witness_look_due = wr->look_due; /* 1 ramp, 2 late, 3 follow-up */
-            out->witness_look_eta_min = -1;
-            if (!s_exec.at_run) {
-                witness_look_in_t li;
-                if (exec_witness_look_in(&li)) {
-                    const double eta = witness_rec_look_eta_min(wr, &li);
-                    if (isfinite(eta)) out->witness_look_eta_min = (int16_t)(eta > 32000.0 ? 32000 : (int)ceil(eta));
-                }
+            if (s_exec.state == PROFILE_EXEC_RUNNING || s_exec.state == PROFILE_EXEC_PAUSED) { /* a look prompt only exists while a firing does */
+                out->witness_look_due = wr->look_due; /* 1 ramp, 2 late, 3 follow-up */
+                out->witness_look_eta_min = wr->look_eta_min;
+                out->witness_look_note = wr->look_note;
             }
             out->witness_scheduled_dwell_min = (int16_t)wr->scheduled_dwell_min;
             out->witness_added_min = (int16_t)wr->added_min;

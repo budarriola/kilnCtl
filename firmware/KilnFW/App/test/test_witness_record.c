@@ -1526,9 +1526,10 @@ static void test_wp11_look_due(void)
     }
     witness_rec_look_due_tick(&r, &in);
     TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: no captured plateau hold: ramp look only (the late look needs a known hold 0)");
-    // rate 0 (step): the lagging zone's temperature at 60 C/h
+    // rate 0 (step), RECORD level only: the thresholds given an evaluation window (in_peak_ramp true). Whether production OPENS that window for a
+    // step peak is the executor's job and is driven through the real tick loop in test_profile_executor_prestart.c (test_wp11_step_peak_real_stepping).
     wp11_arm(&r, 0);
-    witness_look_in_t st0 = {true, false, 1222.0, 0.0, 1222.0, 1150.0, 0u};
+    witness_look_in_t st0 = {true, false, 1222.0, 0.0, 1222.0, 1150.0, 0u, true};
     witness_rec_look_due_tick(&r, &st0);
     TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11: step peak: the setpoint is already the peak, the zone at 1150 is not within 30 min (1192) of it");
     st0.zone_c = 1193.0;
@@ -1561,6 +1562,55 @@ static void test_wp11_look_due(void)
     fi.past_peak = true;
     witness_rec_look_due_tick(&r, &fi);
     TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && !r.fu_armed, "wp11 fu: past the peak the follow-up is dropped (looks are refused)");
+    // MED-3: a latched follow-up is superseded by the ramp look (keeping look_due_at): ONE look answers both, and nothing re-prompts after it
+    wp11_arm(&r, 10);
+    r.fu_armed = true;
+    r.fu_due_at_s = 100u;
+    {
+        witness_look_in_t sf = {false, false, 1222.0, 100.0, 500.0, NAN, 200u};
+        witness_rec_look_due_tick(&r, &sf);
+        TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_FOLLOWUP, "wp11 med3: the follow-up is latched first");
+        sf.in_peak_ramp = true;
+        sf.sp_c = 1180.0;
+        witness_rec_look_due_tick(&r, &sf);
+        TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11 med3: the ramp look supersedes a latched follow-up");
+        wp11_look(&r);
+        witness_rec_look_due_tick(&r, &sf);
+        TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && r.ramp_look_done, "wp11 med3: the look that answered it also was the ramp look: not prompted again right after looking");
+        for (int i = 0; i < 5; i++) witness_rec_look_due_tick(&r, &sf);
+        TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11 med3: no second prompt");
+    }
+    // MED-2: a run end clears the latch and the pending follow-up; the eta is unknown
+    wp11_arm(&r, 0);
+    in = wp11_in(1206.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    r.fu_armed = true;
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_LATE && r.look_eta_min == 0, "wp11 med2: due now with eta 0 stored by the tick");
+    witness_rec_look_clear(&r);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && !r.fu_armed && r.look_eta_min == -1, "wp11 med2: the clear drops the due, the pending follow-up and the eta");
+    // LOW-6/7: the tick stores the eta (int16) itself; before a set is placed it is unknown
+    wp11_arm(&r, 0);
+    in = wp11_in(1100.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_eta_min == 44, "wp11: the tick stores ceil(43.2) = 44 min");
+    // the step peak note: hold 0, step, stretch off only
+    wp11_arm(&r, 0);
+    {
+        witness_look_in_t sn = {true, false, 1222.0, 0.0, 1222.0, 100.0, 0u, false};
+        witness_rec_look_due_tick(&r, &sn);
+        TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "wp11: hold-0 step with stretch off: the note");
+        sn.stretch_on = true;
+        witness_rec_look_due_tick(&r, &sn);
+        TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_NONE, "wp11: with stretch on there is a window: no note");
+        sn.stretch_on = false;
+        sn.rate_c_per_h = 100.0;
+        witness_rec_look_due_tick(&r, &sn);
+        TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_NONE, "wp11: a ramping peak: no note");
+        wp11_arm(&r, 10);
+        sn.rate_c_per_h = 0.0;
+        witness_rec_look_due_tick(&r, &sn);
+        TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_NONE, "wp11: a step with a hold: no note");
+    }
     // no setup (no set placed): nothing
     witness_rec_reset(&r, false, 0);
     witness_rec_set_origin_plateau_hold(&r, 0);

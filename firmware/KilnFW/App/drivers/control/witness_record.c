@@ -18,6 +18,7 @@ void witness_rec_reset(witness_record_t *r, bool hot_start, uint8_t run_id)
     r->pinned_zone = -1;
     for (int i = 0; i < WITNESS_SET_CONES; i++) r->cone_set[i] = -1;
     r->hot_start = hot_start;
+    r->look_eta_min = -1;
     for (int i = 0; i < WITNESS_REC_ZONES; i++) r->first_reading_c[i] = NAN;
 }
 
@@ -54,9 +55,28 @@ static int late_lead_for(const witness_record_t *r)
     return witness_late_look_lead_min(r->origin_plateau_valid ? (int)r->origin_plateau_hold_min : -1);
 }
 
+static void look_due_eval(witness_record_t *r, const witness_look_in_t *in);
+
+void witness_rec_look_clear(witness_record_t *r)
+{
+    r->look_due = WITNESS_LOOK_DUE_NONE;
+    r->fu_armed = false;
+    r->look_eta_min = -1;
+}
+
 void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in)
 {
+    r->look_note = (in->rate_c_per_h <= 0.0 && !in->stretch_on && r->origin_plateau_valid && r->origin_plateau_hold_min == 0)
+                       ? WITNESS_LOOK_NOTE_STEP_NO_HOLD : WITNESS_LOOK_NOTE_NONE;
+    r->look_eta_min = -1;
     if (!r->setup) return;
+    look_due_eval(r, in);
+    const double eta = witness_rec_look_eta_min(r, in);
+    if (isfinite(eta)) r->look_eta_min = (int16_t)(eta > 32000.0 ? 32000 : (int)ceil(eta));
+}
+
+static void look_due_eval(witness_record_t *r, const witness_look_in_t *in)
+{
     if (r->look_due != WITNESS_LOOK_DUE_NONE && r->look_count != r->look_due_at) {
         if (r->look_due != WITNESS_LOOK_DUE_FOLLOWUP) r->ramp_look_done = true;
         if (r->look_due == WITNESS_LOOK_DUE_LATE) r->late_look_done = true;
@@ -78,10 +98,11 @@ void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in)
         witness_look_reached(late_lead, in->peak_c, in->rate_c_per_h, in->sp_c, in->zone_c)) {
         if (r->look_due == WITNESS_LOOK_DUE_NONE) r->look_due_at = r->look_count;
         r->look_due = WITNESS_LOOK_DUE_LATE;
-    } else if (!r->ramp_look_done && r->look_due == WITNESS_LOOK_DUE_NONE &&
+    } else if (!r->ramp_look_done && (r->look_due == WITNESS_LOOK_DUE_NONE || r->look_due == WITNESS_LOOK_DUE_FOLLOWUP) &&
                witness_look_reached(WITNESS_RAMP_LOOK_LEAD_MIN, in->peak_c, in->rate_c_per_h, in->sp_c, in->zone_c)) {
+        /* the ramp look supersedes a latched follow-up and keeps its look_due_at: the one look that answers the follow-up also is the ramp look */
+        if (r->look_due == WITNESS_LOOK_DUE_NONE) r->look_due_at = r->look_count;
         r->look_due = WITNESS_LOOK_DUE_RAMP;
-        r->look_due_at = r->look_count;
     }
 }
 

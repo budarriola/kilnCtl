@@ -92,6 +92,8 @@ typedef struct {
     bool fu_armed;              // WP11: a decision 69 follow-up look is pending (the last committed look asked for one)
     uint32_t fu_due_at_s;       // WP11: firing clock (executor total_elapsed_s) at which the follow-up is due: last look + followup_min
     bool ramp_look_done, late_look_done; // WP11: that look was taken (once per run: never re-prompted)
+    int16_t look_eta_min;       // WP11: minutes to the next look (0 due now), -1 unknown / none; computed each executor tick (status only copies it)
+    uint8_t look_note;          // WP11: WITNESS_LOOK_NOTE_*: why no look prompt can come
     uint8_t setup_refusal;      // WITNESS_SETUP_* of the last refused setup (0 = none)
     int8_t pinned_zone;         // WP7b: -1 = all sets drive, else the pinned zone (a placed one)
     int16_t net_min;            // WP7b: net minutes the applies changed the peak hold by (signed)
@@ -153,6 +155,7 @@ void witness_rec_set_origin_peak(witness_record_t *r, int dwell_min, float targe
 // Never the working copy's dwell: a ramp-look correction that raised it must not cancel the late look. Called once with witness_rec_set_origin_peak.
 void witness_rec_set_origin_plateau_hold(witness_record_t *r, int hold_min);
 
+enum { WITNESS_LOOK_NOTE_NONE = 0, WITNESS_LOOK_NOTE_STEP_NO_HOLD = 1 }; // a step peak with no hold and stretch off: it ends when the 25 C ramp lock releases (peak - 25 C), so the late look (peak - 10 C) cannot come
 enum { WITNESS_LOOK_DUE_NONE = 0, WITNESS_LOOK_DUE_RAMP = 1, WITNESS_LOOK_DUE_LATE = 2, WITNESS_LOOK_DUE_FOLLOWUP = 3 };
 typedef struct {
     bool in_peak_ramp;   // the run is in the peak segment and not dwelling (the final ramp, or the step's wait to arrive)
@@ -162,12 +165,16 @@ typedef struct {
     double sp_c;         // the live shared setpoint (executor target_c)
     double zone_c;       // the lagging heating zone's measured temperature (a step segment only; NAN when none)
     uint32_t now_s;      // the firing clock (executor total_elapsed_s: pauses do not advance it), for the follow-up look
+    bool stretch_on;     // ramp assist (stretch / arrival gate) is enabled: a step peak then waits for the zones to arrive (else a hold-0 step has no window)
 } witness_look_in_t;
 // Re-evaluated each executor tick (pause-proof: only the live setpoint / temperature, no clock). Needs setup (a set placed). The ramp look is due
 // once the setpoint is within WITNESS_RAMP_LOOK_LEAD_MIN of the peak; the late look (origin plateau hold 0 only, never the current dwell)
 // within WITNESS_LATE_LOOK_LEAD_MIN. The state latches until a look is committed after it was latched (then that look is done and never
 // re-prompted) or the peak is past; a late due supersedes a ramp due.
+// Also stores look_eta_min and look_note (the note even before a set is placed).
 void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in);
+// Clears a latched due / pending follow-up (a stop, abort, fault or run end).
+void witness_rec_look_clear(witness_record_t *r);
 // Minutes until the next pending look is due: 0 when due now, NAN when none pending or unknown (not in the peak ramp yet).
 double witness_rec_look_eta_min(const witness_record_t *r, const witness_look_in_t *in);
 

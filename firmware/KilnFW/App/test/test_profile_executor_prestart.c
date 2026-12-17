@@ -15777,6 +15777,106 @@ static void test_relay_cycles_persist_runs_after_lock_give(void)
     profile_executor_halt();
 }
 
+/* WP11 HIGH-1 / MED-2: a STEP peak (ramp 0, hold 0) through the real executor_task_entry() tick, never setting dwelling / target_c by hand. A step
+ * segment is dwelling from its first tick, but the ramp lock (EXEC_RAMP_LOCK_BAND_C, 25 C) holds the schedule while a zone is further below the peak, and with
+ * stretch ON the arrival gate (progress band 3 C) then holds the dwell timer: the look window is evaluated from the lagging driving zone's measured
+ * temperature (peak - 60 C/h * lead): ramp look at >= 970, late look at >= 990 for a 1000 C peak. With stretch OFF the hold-0 step ends the moment the lock
+ * releases (>= 975): the ramp look can still come, the late look never. */
+static void wp11_step_setup(bool stretch_on)
+{
+    profile_t p;
+    memset(&p, 0, sizeof(p));
+    p.zone_mask = 0x01;
+    p.segment_count = 2;
+    /* a short real ramp first: the arrival gate's budget is stretch_max_pct of the PLANNED time, which a profile of one step alone has none of (0 s: the gate never waits) */
+    p.segments[0] = zone_ramp_seg(305.0f, 100.0f, 0); /* 180 s planned from the 300 C run start */
+    p.segments[1] = zone_ramp_seg(1000.0f, 0.0f, 0); /* the step peak, hold 0 */
+    warm_start_test_setup(&p, 300.0f);
+    aux_test_reset_stubs();
+    memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+    memset(g_stub_zone_monitor_only, 0, sizeof(g_stub_zone_monitor_only));
+    g_stub_relay_mask[0] = 0x01;
+    g_stub_max_temp_c[0] = 1300.0f;
+    g_stub_thermo_count = 1;
+    g_stub_ramp_assist_enabled = stretch_on;
+    g_stub_stretch_max_pct = 100;
+}
+
+static void wp11_step_tick(float zone_c)
+{
+    set_test_thermo_reading(0, zone_c);
+    aux_test_run_task_ticks(1);
+}
+
+/* tick (the zone at the first segment's 305 C, so its own arrival wait does not spend the gate budget) until the real stepping reaches the step segment's dwell; never touches segment_index / dwelling */
+static bool wp11_step_reach_peak(void)
+{
+    for (int i = 0; i < 3000 && !(s_exec.segment_index == 1 && s_exec.dwelling); i++) wp11_step_tick(305.0f);
+    return s_exec.segment_index == 1 && s_exec.dwelling;
+}
+
+static void test_wp11_step_peak_real_stepping(void)
+{
+    TEST_SECTION("WP11 HIGH-1: a step peak is evaluated every tick of the arrival wait through the real tick loop; MED-2: a run end clears it");
+    char err[128];
+    double lz0[WITNESS_REC_ZONES] = {0};
+    static profile_exec_status_t st;
+    /* stretch ON: the wait (dwelling true, timer 0) is the window */
+    wp11_step_setup(true);
+    err[0] = '\0';
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "step: run starts");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "step: a set is placed on the peak segment");
+    TEST_CHECK(wp11_step_reach_peak() && s_exec.state == PROFILE_EXEC_RUNNING, "step: the real tick loop ran the ramp and entered the step's dwell");
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE && s_exec.witness.look_note == WITNESS_LOOK_NOTE_NONE, "step: far below: nothing due, no note (stretch on)");
+    wp11_step_tick(300.0f);
+    wp11_step_tick(960.0f);
+    TEST_CHECK(s_exec.dwelling && s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "step: 960 C is below the ramp look (970)");
+    wp11_step_tick(972.0f);
+    wp11_step_tick(972.0f);
+    TEST_CHECK(s_exec.dwelling && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP,
+               "step: the zone at 972 C, long after the first dwelling tick: the ramp look is due (not just on one tick)");
+    wp11_step_tick(992.0f);
+    wp11_step_tick(992.0f);
+    TEST_CHECK(s_exec.dwelling && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "step: 992 C: the late look");
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == WITNESS_LOOK_DUE_LATE && st.witness_look_eta_min == 0, "step: status reports it while RUNNING");
+    wp11_step_tick(999.0f); /* within the 3 C band: the gate opens, hold 0 ends the segment, the run is done */
+    wp11_step_tick(999.0f);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE, "step: arrival ends the hold-0 run");
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE && !s_exec.witness.fu_armed, "MED-2: the terminal state cleared the latched look");
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == 0 && st.witness_look_eta_min == -1, "MED-2: status reports no look after the run ended");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    /* a stop while a look is latched */
+    wp11_step_setup(true);
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "stop: run starts");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "stop: set placed");
+    TEST_CHECK(wp11_step_reach_peak(), "stop: step dwell reached");
+    wp11_step_tick(992.0f);
+    wp11_step_tick(992.0f);
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "stop: a look is latched");
+    s_exec.witness.fu_armed = true;
+    profile_executor_halt();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE && !s_exec.witness.fu_armed, "MED-2: stop clears the latch and the pending follow-up");
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == 0, "MED-2: no look_due after a stop");
+    s_exec.state = PROFILE_EXEC_IDLE;
+    /* stretch OFF: the hold-0 step advances at once: no window, and the note says so */
+    wp11_step_setup(false);
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "step, stretch off: run starts");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "step, stretch off: set placed");
+    TEST_CHECK(wp11_step_reach_peak(), "step, stretch off: the step's dwell reached");
+    wp11_step_tick(972.0f);
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP, "step, stretch off: the ramp look still comes while the 25 C ramp lock holds the step");
+    wp11_step_tick(985.0f); /* the lock releases (>= 975): the hold-0 step ends at once, 5 C before the late look threshold */
+    TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE && s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "step, stretch off: the lock releases, the hold-0 step ends the run, the late look never came");
+    TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "step, stretch off: the tick records the no-late-look note");
+    TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "step, stretch off: the record keeps the no-late-look note");
+    profile_executor_halt();
+    s_exec.state = PROFILE_EXEC_IDLE;
+    g_stub_ramp_assist_enabled = false;
+}
+
 /* Relay wear counts from non-firing activity (K4 arming, CT setup heat windows, manual tests) were only
  * persisted by RUNNING ticks. An IDLE tick must call relay_cycles_maybe_persist() too, outside the lock. */
 static void test_relay_cycles_persist_runs_on_idle_tick(void)
@@ -16352,6 +16452,7 @@ static void run_test_aux_wp3(void)
     test_guard_trip_tick_never_writes_relay_on_first();
     test_elapsed_accumulates_ms_without_rounding_loss();
     test_relay_cycles_persist_runs_after_lock_give();
+    test_wp11_step_peak_real_stepping();
     test_relay_cycles_persist_runs_on_idle_tick();
     test_run_refuses_when_link_drops_before_commit();
     test_monitor_only_zone_does_not_drive_run_start_baseline();

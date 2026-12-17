@@ -21,7 +21,7 @@ function extractFunction(source, name) {
 }
 const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessPredFor', 'witnessPredUncorrected', 'witnessObsText', 'witnessProposedSet', 'witnessSetReasonText', 'witnessSetupKey', 'witnessSetLabel', 'witnessSetupAcked',
   'witnessFormFor', 'witnessReadForm', 'witnessReadSetupForm', 'witnessObsFromForm', 'witnessUntickedSets', 'witnessSameObs', 'witnessDialogChange', 'witnessOwnTargetText', 'witnessGroupHtml', 'witnessAriaLabel',
-  'witnessIconHtml', 'witnessLookDueText', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
+  'witnessIconHtml', 'witnessLookDueText', 'witnessLookNoteText', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
   'witnessDlgMsgHtml', 'witnessReadOnlyHtml', 'witnessSetupHtml', 'witnessLearnedStartHtml', 'witnessObserveHtml', 'renderWitnessDialog', 'openWitnessDialog',
@@ -497,6 +497,12 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     assert(!/wlookdue/.test(show({ look_due: 'late', setup: false })), 'no sets placed: no prompt');
     assert(!/wlookdue/.test(show({ look_due: null, look_eta_min: 0 })), 'eta 0 without a due state shows nothing (the due state is the authority)');
     assert(!/(alert|confirm|prompt)\(/.test(extractFunction(SRC, 'witnessLookDueText')), 'the prompt uses no native dialog');
+    // HIGH-1: a step peak with no hold and stretch off has no window: said in the read-only panel and the setup, never promised
+    D.ctx.nw = wit({ look_note: 'step_no_hold' });
+    D.ctx.ow = wit({ look_note: null });
+    assert(/No late look prompt: step peak with no hold/.test(D.run('witnessReadOnlyHtml(nw)')), 'read-only panel carries the no-late-look note');
+    assert(/No late look prompt: step peak with no hold/.test(D.run('witnessSetupHtml(nw)')), 'the setup carries the no-late-look note');
+    assert(!/No late look prompt/.test(D.run('witnessReadOnlyHtml(ow)')) && !/No late look prompt/.test(D.run('witnessSetupHtml(ow)')), 'no note without the server note');
     D.run('openWitnessDialog()');
     assert(D.els.witnessPopupOverlay.hidden === false, 'the prompt leaves the existing look dialog reachable from the icon');
   }

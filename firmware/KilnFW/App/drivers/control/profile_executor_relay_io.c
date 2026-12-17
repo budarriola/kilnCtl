@@ -1596,6 +1596,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.state = st;
     s_exec.dwelling = false;
     s_exec.ramp_lock_held = false;
+    witness_rec_look_clear(&s_exec.witness); /* WP11: no look prompt outlives the run (stop, abort, fault, done) */
     /* Spare-relay WP-3, owner decision: a run end (complete, stop, abort,
      * fault) turns every aux OFF. This helper is the one funnel every such
      * transition already goes through (DONE x2, the three escalate_guard_trip

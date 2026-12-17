@@ -1635,6 +1635,12 @@ static void test_witness_json_fields_units_and_nulls(void)
     TEST_CHECK(strstr(json, "\"look_due\":null,\"look_eta_min\":12,") != NULL, "WP11: the minutes to the next look");
     st.witness_look_eta_min = -1;
     render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_note\":null,") != NULL, "WP11: no note: look_note is null");
+    st.witness_look_note = 1;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_note\":\"step_no_hold\",") != NULL && json_looks_complete(json), "WP11: a step peak with no hold and stretch off says so");
+    st.witness_look_note = 0;
+    render_witness(json, sizeof json, &st);
     TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
     TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":true,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
                "zone 0: duty mean, own_setpoint_c and trim_applied_c in degC");
@@ -1697,6 +1703,9 @@ static void test_witness_json_worst_case_fits_budget(void)
     st.witness_cone_gen = 65535;
     st.witness_pinned_zone = 2;
     st.witness_cones_frozen = true;
+    st.witness_look_due = 3;        /* WP11: "followup" is the longest name */
+    st.witness_look_eta_min = 32000; /* the widest eta */
+    st.witness_look_note = 1;        /* "step_no_hold" */
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2; /* longest label: 05HALF */
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].active = true;
@@ -1720,6 +1729,7 @@ static void test_witness_json_worst_case_fits_budget(void)
     printf("  witness worst case with the 576 B hook: %zu bytes of %d\n", wlen, 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET);
     TEST_CHECK(strstr(json, "\"stub\":\"xxx") != NULL && wlen - wlen0 == 576, "the stub hook's 576 B are in the rendered object");
     TEST_CHECK(wlen + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness object + trim_drop + the 576 B hook fit the buffer budget with 64 B margin");
+    TEST_CHECK(strstr(json, "\"look_due\":\"followup\",\"look_eta_min\":32000,\"look_note\":\"step_no_hold\",") != NULL, "the WP11 look fields are in the worst case");
     /* a full document: witness + the zones array + the closing brace stays complete inside the real buffer */
     o = append_zone_status_json(json, sizeof json, o, &st, false);
     if (o + 1 < sizeof json) json[o++] = '}';
@@ -1729,6 +1739,7 @@ static void test_witness_json_worst_case_fits_budget(void)
     char small[64];
     size_t s = append_witness_json(small, sizeof small, 0, &st, fake_cone_label);
     TEST_CHECK(s <= sizeof small - 1 && strlen(small) == s, "an undersized buffer is clamped and NUL-terminated");
+    dashboard_json_set_witness_extra(NULL);
 }
 
 static void test_exec_tail_order_and_full_document(void)
@@ -1749,6 +1760,9 @@ static void test_exec_tail_order_and_full_document(void)
     st.witness_cone_gen = 4294967295u;
     st.witness_pinned_zone = 2;
     st.witness_cones_frozen = true;
+    st.witness_look_due = 3;
+    st.witness_look_eta_min = 32000;
+    st.witness_look_note = 1;
     for (int i = 0; i < 3; i++) st.witness_cone_set[i] = 2;
     for (int z = 0; z < MAX31856_CHANNEL_COUNT; z++) {
         st.zones[z].active = true;
@@ -1782,6 +1796,7 @@ static void test_exec_tail_order_and_full_document(void)
         printf("  witness + trim_drop added over the zones array: %zu bytes (fixed part grew 768 -> 896)\n", added);
         TEST_CHECK(added + 64 <= 896 + DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "witness + trim_drop + the 576 B hook fit the 896 B + hook budget added to the fixed part with 64 B margin");
     }
+    dashboard_json_set_witness_extra(NULL);
     /* IDLE: no witness object, the trim_drop and zones still follow */
     st.state = PROFILE_EXEC_IDLE;
     o = (size_t)snprintf(json, sizeof json, "{");

@@ -259,7 +259,9 @@ size_t append_zone_status_json(char *json, size_t cap, size_t o, const profile_e
  * Fields: seg (null = none), setup, hot_start, pre_done, pinned_zone (null = all sets drive), scheduled_dwell_min, added_min,
  * headroom_min, net_min, seq, cone_gen, cone_set (null until frozen), placed_mask, observed_mask, anchored_mask, and zones[] =
  * {zone, placed, observed, anchored, duty_mean_300s, own_setpoint_c, trim_applied_c} for every active or placed zone. Worst case is
- * about 740 B plus trim_drop (covered by the +896 B in DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE's fixed part and test_dashboard_json.c). */
+ * about 740 B plus trim_drop, WP11's look_due / look_eta_min / look_note and the cached run / learned_start / pred text (448 B cap): 1304 B worst case in all
+ * (test_dashboard_json.c). The object is in GET /api/profile_exec, not /api/status; the test asserts the whole 3-zone document in
+ * DASHBOARD_JSON_PROFILE_EXEC_BUF_SIZE (5719 of 5888 B). */
 /* WP7b: `"trim_drop":{"mask":<zone bits>,"why":<profile_trim_verdict_t, 0 = none>,"zone":<first offending zone>}` -- no trailing comma
  * (the start answer ends the object with it; GET /api/profile_exec appends a comma). Pure: the caller reads profile_executor_get_trim_drop(). */
 size_t append_trim_drop_json(char *json, size_t cap, size_t o, uint8_t mask, uint8_t why, uint8_t zone);

@@ -153,6 +153,8 @@ size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_
     o = json_append_clamped(json, cap, o, "\"look_due\":%s,", st->witness_look_due == 1 ? "\"ramp\"" : st->witness_look_due == 2 ? "\"late\"" : st->witness_look_due == 3 ? "\"followup\"" : "null");
     if (st->witness_look_eta_min >= 0) o = json_append_clamped(json, cap, o, "\"look_eta_min\":%d,", (int)st->witness_look_eta_min);
     else o = json_append_clamped(json, cap, o, "\"look_eta_min\":null,");
+    /* "step_no_hold": a step peak with no hold and stretch off advances at once, so no look prompt can come (the page says so) */
+    o = json_append_clamped(json, cap, o, "\"look_note\":%s,", st->witness_look_note == 1 ? "\"step_no_hold\"" : "null");
     if (s_witness_extra != NULL && o < cap) o = s_witness_extra(json, cap, o, st);
     o = json_append_clamped(json, cap, o, "\"zones\":[");
     bool first = true;
