@@ -313,3 +313,14 @@ def test_untagged_absent_task_still_refuses_with_no_tags_map_at_all():
     report = check_task_liveness([], expected)
     assert not report.ok
     assert report.fault_absent == ("kiln_io_owner",)
+
+
+def test_every_always_required_name_has_a_register_call_site():
+    """task_liveness reports an `always` name absent when no firmware registers it, which refuses
+    capability_preflight_check on a healthy board: every such name needs a stack_margin_register("<name>" site."""
+    app = _REPO_ROOT / "firmware"  # incl. hwAbstraction (spi_owner registers there)
+    src = "\n".join(p.read_text(encoding="utf-8", errors="replace")
+                    for p in app.rglob("*.c") if not {"test", "build", "managed_components"} & set(p.relative_to(app).parts))
+    specs = load_required_task_specs(_REAL_CHECK_SCRIPT)
+    missing = [s.name for s in specs if s.tag == "always" and f'stack_margin_register("{s.name}"' not in src]
+    assert not missing, f"always-tagged required name(s) with no stack_margin_register site: {missing}"

@@ -682,6 +682,7 @@ esp_err_t profile_post_handler(httpd_req_t *req)
         carry = persist_scratch_alloc(sizeof(*carry));
         if (carry == NULL) {
             free(tmp);
+            free(body);
             httpd_resp_set_status(req, "500 Internal Server Error");
             httpd_resp_set_type(req, "application/json");
             return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"out of memory\"}");
