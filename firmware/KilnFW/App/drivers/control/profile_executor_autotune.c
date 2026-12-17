@@ -210,7 +210,16 @@ void exec_at_engine_dead_off(void)
         if (relay_authority_get_owner((uint8_t)(b + 1u)) == RELAY_OWNER_AUTOTUNE) m = (uint8_t)(m | (1u << b));
     }
     if (m != 0u) {
-        (void)kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
+        esp_err_t off_err = ESP_FAIL;
+        for (uint8_t t = 0; t < 3u && off_err != ESP_OK; t++) off_err = kiln_io_owner_command_set_relay_mask_authorized(m, 0u);
+        if (off_err != ESP_OK) {
+            /* Fail-safe (same pattern as the zone force-off paths): the claims and K4 are still released below, and the mask goes on the pending-OFF
+             * list so zone_off_pending_retry() re-drives the OFF every tick in any state. */
+            ESP_LOGE(PE_TAG, "autotune dead-engine relay OFF (mask 0x%02X) failed: %s -- retrying every tick", (unsigned)m, esp_err_to_name(off_err));
+            xSemaphoreTake(s_exec.lock, portMAX_DELAY);
+            s_exec.zone_off_pending_mask |= m;
+            xSemaphoreGive(s_exec.lock);
+        }
         relay_authority_release_mask(m);
     }
     relay_authority_zone_claim_end(RELAY_HEAT_ZONE_CLAIM_AUTOTUNE, 0xFFu);

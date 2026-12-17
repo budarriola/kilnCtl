@@ -524,8 +524,11 @@ int az_rl_vf_last_slot = -1;
 #define AZ_RL_SETTLE_MAX_S 300u  /* E3r: the configured settle (up to 7200 s) is clamped for the window and the kiln-limit rule: the window may not lift guard 3 or the 16 h cap for hours */
 #define AZ_RL_KILN_RISE_C 1.5f /* the kiln-limit rise compares 10-sample means (the engine has no noise estimate; 0.5 C noise moves a 10-sample mean by 0.16 C) */
 /* The board-wide fault source of a global trip: latched until the operator acknowledges it. */
-static AZ_NOINLINE void az_rl_raise_global(uint32_t source)
+static AZ_NOINLINE void az_rl_raise_global(bool sensor_invalid)
 {
+    /* only ever a non-APP source (the app-hold check reads this literal): no caller can hand in SAFETY_FAULT_SRC_APP */
+    uint32_t source = SAFETY_FAULT_SRC_THERMAL_SANITY;
+    if (sensor_invalid) source = SAFETY_FAULT_SRC_THERMO;
     if (s_at.safety) (void)safety_link_set_fault_source(s_at.safety, source, true);
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     s_at.global_fault_source = source;
@@ -541,7 +544,7 @@ static AZ_NOINLINE void az_rl_trip(az_ws_t *w, uint8_t k)
     const bool global = (reason == THERMAL_GUARD_TRIP_RUNAWAY || reason == THERMAL_GUARD_TRIP_MAX_TEMP || reason == THERMAL_GUARD_TRIP_MIN_TEMP ||
                          reason == THERMAL_GUARD_TRIP_SENSOR_INVALID);
     if (global) {
-        az_rl_raise_global(reason == THERMAL_GUARD_TRIP_SENSOR_INVALID ? SAFETY_FAULT_SRC_THERMO : SAFETY_FAULT_SRC_THERMAL_SANITY);
+        az_rl_raise_global(reason == THERMAL_GUARD_TRIP_SENSOR_INVALID);
     } else {
         relay_authority_set_zone_blocked(zi, true);
     }
@@ -584,7 +587,7 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
         const float settle = az_rl_settle_s(w, k);
         const bool rose = az_rl_hist_mean(w, k) - w->rl_off_c[k] >= AZ_RL_KILN_RISE_C;
         if (rose && ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (float)w->rl_off_s[k] >= settle)) {
-            az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
+            az_rl_raise_global(false);
             snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k],
                      (double)w->last_good_c[k], (unsigned)w->rl_off_s[k]);
             w->rl_vf = false;
@@ -676,7 +679,7 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         az_rl_vf_last_slot = (int)bk;
 #endif
         if (best >= (double)AZ_RL_WELD_SLOPE_C_MIN) {
-            az_rl_raise_global(SAFETY_FAULT_SRC_THERMAL_SANITY);
+            az_rl_raise_global(false);
             snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test, still rising %.2f C/min after %us with every relay commanded off)",
                      (unsigned)w->zi[bk], (double)(w->last_good_c[bk] - w->t_test_c), best, (unsigned)w->rl_vf_s);
             az_rl_end_run(w, false);

@@ -18286,6 +18286,21 @@ static void test_e3o_halt_and_heartbeat(void)
                "the heartbeat watchdog makes no call into the engine under s_exec.lock and never asks for an operator Stop: the cleared lock alone is the engine's fault signal");
     TEST_CHECK(!profile_executor_at_board_lock() && g_relay_release_calls >= 1 && g_last_release_mask == 0x03 && g_last_relay_write_mask == 0x03 && g_last_relay_write_value == 0,
                "120 s of silence: the autotune-owned relays are forced off and released, the board lock is cleared");
+    /* M1 failure branch: the OFF write fails -> retried 3x, claims still released, mask left on the pending-OFF list */
+    e3h_tick_start();
+    TEST_CHECK(profile_executor_at_stop_for_handover(), "in the gap (failing OFF)");
+    g_stub_relay_owner[1] = RELAY_OWNER_AUTOTUNE;
+    g_stub_relay_owner[2] = RELAY_OWNER_AUTOTUNE;
+    s_exec.zone_off_pending_mask = 0;
+    g_relay_write_fail = true;
+    g_relay_write_calls = 0;
+    g_relay_release_calls = 0;
+    exec_at_engine_dead_off();
+    g_relay_write_fail = false;
+    TEST_CHECK(g_relay_write_calls == 3, "dead-engine OFF write failing: retried 3 times");
+    TEST_CHECK(s_exec.zone_off_pending_mask == 0x03, "dead-engine OFF write failing: mask left pending so the tick retry re-drives it");
+    TEST_CHECK(g_relay_release_calls >= 1 && g_last_release_mask == 0x03, "dead-engine OFF write failing: claims are still released");
+    s_exec.zone_off_pending_mask = 0;
     g_stub_relay_owner[1] = g_stub_relay_owner[2] = RELAY_OWNER_NONE;
     profile_executor_halt();
     g_test_stub_tick = 0;
