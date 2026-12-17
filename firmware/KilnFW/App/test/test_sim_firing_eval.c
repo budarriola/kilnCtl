@@ -1089,6 +1089,8 @@ static void test_boot_table(void)
         { "DEC_FF",   SFE_AD_TANGENT | SFE_AD_UNWIND | SFE_AD_TI_SCALE | SFE_AD_COLD_CAP | SFE_AD_RAMP_FF, BT_KP_D, 0, 0, 450.0f, 0.3f },
     };
     if (set == 8) { cs = set8; nc = (int)(sizeof(set8) / sizeof(set8[0])); }
+    TEST_CHECK(set >= 1 && set <= 8, "KILN_SIM_BOOT_TABLE names a defined candidate set (1..8)");
+    TEST_CHECK(cs != NULL && nc > 0, "the selected candidate set has at least one candidate");
     printf("== bootstrap candidate table, set %d\n", set);
     bt_table(cs, nc, rows);
 }

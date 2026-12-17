@@ -5966,6 +5966,7 @@ static void test_zones_post_j7_pre19_peer_is_409_and_commits_nothing(void)
 /* A1/A6: a stored J7 zone (thermo_mask bit 3) must survive every single-step zone converter, never fold back to a
  * legacy 1 << chan value. v1/v3/v10 derive the mask from the channel index, so they are covered separately below. */
 #include "../drivers/persist/zones_config_json_internal.h"
+static int s_j7_converted;
 #define J7_CONVERT_CHECK(ver)                                                                                  \
     do {                                                                                                       \
         zone_cfg_v##ver##_t src_;                                                                              \
@@ -5974,11 +5975,13 @@ static void test_zones_post_j7_pre19_peer_is_409_and_commits_nothing(void)
         memset(&dst_, 0, sizeof(dst_));                                                                        \
         src_.thermo_mask = THERMO_MASK_SAFETY_TC;                                                              \
         convert_zone_v##ver(&src_, &dst_);                                                                     \
+        s_j7_converted++;                                                                                      \
         TEST_CHECK(dst_.thermo_mask == THERMO_MASK_SAFETY_TC, "J7 mask (bit 3) survives convert_zone_v" #ver); \
     } while (0)
 
 static void test_zone_converters_preserve_j7_mask(void)
 {
+    s_j7_converted = 0;
     TEST_SECTION("zone converters -- J7 thermo_mask bit 3 is copied through every operator-mask converter");
     J7_CONVERT_CHECK(4);
     J7_CONVERT_CHECK(5);
@@ -5989,6 +5992,7 @@ static void test_zone_converters_preserve_j7_mask(void)
     J7_CONVERT_CHECK(12);
     J7_CONVERT_CHECK(13);
     J7_CONVERT_CHECK(14);
+    TEST_CHECK(s_j7_converted == 9, "all nine operator-mask converters were exercised");
 }
 
 /* Save mutex (dev review 5 L5): nvs_save()'s rev read, cfg write and rev bump run under the

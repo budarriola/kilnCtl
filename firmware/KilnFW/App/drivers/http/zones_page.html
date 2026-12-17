@@ -729,6 +729,9 @@ function kzThermoProblem(blocks) {
    function (no DOM, no fetch, no clock); that check extracts it by those
    exact sentinels and runs it under node. */
 /* KILN_GRAPHIC_PURE_BEGIN */
+/* Temperature formatter used by the pure block. Replaced after KILN_GRAPHIC_PURE_END by the page unit-aware formatter (kcUnit);
+   the default keeps the block self-contained for tools/check_zone_graphic_render.ps1. */
+var kgFmtTemp = function (c, dec) { return Number(c).toFixed(dec); };
 var KG_MAX_ZONES = 3;          /* MAX31856_CHANNEL_COUNT -- the hard ceiling */
 var KG_RELAY_COUNT = 4;        /* relay bits this board can have */
 /* Taken from main_page.html's renderSafetyTrip() rather than re-decided, so
@@ -747,56 +750,6 @@ function kgR6(v) { if (v === undefined || v === null || v === '') return ''; var
 /* Lossless save: input shows kgR6(raw) but remembers the exact GET value; kgPost posts raw unless the user edited the field. */
 function kgRawAttrs(v) { return (v === undefined || v === null || !isFinite(Number(v))) ? '' : ' data-raw="' + String(v) + '" data-disp="' + kgR6(v) + '"'; }
 function kgPost(el) { var r = el.getAttribute('data-raw'); return (r !== null && el.value === el.getAttribute('data-disp')) ? r : el.value; }
-/* kg-units-begin
-   Owner decision 2026-12-05: every temperature, offset and rate on this page is shown and typed in the
-   selected C/F unit (window.kcUnit); the API, storage and every POST stay in C. kgT() renders a bound
-   input (value + data-raw so an untouched box posts the stored C exactly), kgPostC() reads it back in C (kgRawAttrs/kgPost above are the older raw-C helpers, kept
-   byte-identical to setup_wizard_page.html's copies for its drift pin),
-   kgU()/kgV() render unit text that kgApply() refreshes on kcunitchange. kind: 'abs' | 'delta' | 'rate'. */
-function kgRng(kind, mn, mx, st) {
-  var f = window.kcUnit.get() === 'f', s = '';
-  function d(v) { return String(parseFloat(Number(window.kcUnit.toDisplay(v, kind)).toPrecision(6))); }
-  if (mn != null) s += ' data-cmin="' + mn + '" min="' + d(mn) + '"';
-  if (mx != null) s += ' data-cmax="' + mx + '" max="' + d(mx) + '"';
-  if (st != null) s += ' data-cstep="' + st + '" step="' + (f ? 'any' : st) + '"';
-  return s;
-}
-function kgRangeTxt(a, b, kind) { return window.kcUnit.inputText(a, kind) + '-' + window.kcUnit.inputText(b, kind); }
-function kgT(c, kind, mn, mx, st) { return window.kcUnit.inputAttrs(c, kind) + kgRng(kind, mn, mx, st); }
-function kgU() { return '<span class="kgu">' + window.kcUnit.label() + '</span>'; }
-function kgV(c, kind, dec) {
-  return '<span class="kgv" data-c="' + c + '" data-kind="' + kind + '" data-dec="' + dec + '">' + window.kcUnit.fmt(c, dec, kind) + '</span>';
-}
-function kgPostC(el) {
-  var c = window.kcUnit.readInput(el);
-  return isNaN(c) ? el.value : String(parseFloat(c.toFixed(4)));
-}
-function kgApply(root) {
-  if (!window.kcUnit) return;
-  root = root || document;
-  var f = window.kcUnit.get() === 'f', i, el, kind;
-  var us = root.querySelectorAll('.kgu');
-  for (i = 0; i < us.length; i++) us[i].textContent = window.kcUnit.label();
-  var vs = root.querySelectorAll('.kgv');
-  for (i = 0; i < vs.length; i++) {
-    el = vs[i];
-    el.textContent = window.kcUnit.fmt(Number(el.getAttribute('data-c')), Number(el.getAttribute('data-dec')), el.getAttribute('data-kind'));
-  }
-  var rs = root.querySelectorAll('input[data-tkind]');
-  for (i = 0; i < rs.length; i++) {
-    el = rs[i]; kind = el.getAttribute('data-tkind');
-    ['min', 'max'].forEach(function (a) {
-      var c = el.getAttribute('data-c' + a);
-      if (c !== null) el.setAttribute(a, window.kcUnit.inputText(Number(c), kind));
-    });
-    var st = el.getAttribute('data-cstep');
-    if (st !== null) el.setAttribute('step', f ? 'any' : st);
-    var ph = el.getAttribute('data-phc');
-    if (ph !== null) el.setAttribute('placeholder', 'e.g. ' + window.kcUnit.inputText(Number(ph), kind));
-  }
-}
-/* kg-units-end */
-window.addEventListener('kcunitchange', function () { kgApply(document); });
 function kgEsc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -878,7 +831,7 @@ function kgChannelHealth(st, ch) {
   }
   if (!r.valid) return { state: 'bad', why: 'channel ' + ch + ' has no valid reading' };
   if (r.stale) return { state: 'warn', why: 'channel ' + ch + ' reading is stale (age ' + r.age_ms + ' ms)' };
-  return { state: 'ok', why: 'channel ' + ch + ' reads ' + window.kcUnit.fmt(r.temp_c, 1) };
+  return { state: 'ok', why: 'channel ' + ch + ' reads ' + kgFmtTemp(r.temp_c, 1) };
 }
 
 /* A clickable badge. Popup text travels in a data attribute so this stays
@@ -1209,6 +1162,57 @@ function relayRowsHtml(labels, ownedMask, names, types, esc) {
 }
 
 /* KILN_GRAPHIC_PURE_END */
+kgFmtTemp = function (c, dec) { return window.kcUnit.fmt(c, dec); };
+/* kg-units-begin
+   Owner decision 2026-12-05: every temperature, offset and rate on this page is shown and typed in the
+   selected C/F unit (window.kcUnit); the API, storage and every POST stay in C. kgT() renders a bound
+   input (value + data-raw so an untouched box posts the stored C exactly), kgPostC() reads it back in C (kgRawAttrs/kgPost above are the older raw-C helpers, kept
+   byte-identical to setup_wizard_page.html's copies for its drift pin),
+   kgU()/kgV() render unit text that kgApply() refreshes on kcunitchange. kind: 'abs' | 'delta' | 'rate'. */
+function kgRng(kind, mn, mx, st) {
+  var f = window.kcUnit.get() === 'f', s = '';
+  function d(v) { return String(parseFloat(Number(window.kcUnit.toDisplay(v, kind)).toPrecision(6))); }
+  if (mn != null) s += ' data-cmin="' + mn + '" min="' + d(mn) + '"';
+  if (mx != null) s += ' data-cmax="' + mx + '" max="' + d(mx) + '"';
+  if (st != null) s += ' data-cstep="' + st + '" step="' + (f ? 'any' : st) + '"';
+  return s;
+}
+function kgRangeTxt(a, b, kind) { return window.kcUnit.inputText(a, kind) + '-' + window.kcUnit.inputText(b, kind); }
+function kgT(c, kind, mn, mx, st) { return window.kcUnit.inputAttrs(c, kind) + kgRng(kind, mn, mx, st); }
+function kgU() { return '<span class="kgu">' + window.kcUnit.label() + '</span>'; }
+function kgV(c, kind, dec) {
+  return '<span class="kgv" data-c="' + c + '" data-kind="' + kind + '" data-dec="' + dec + '">' + window.kcUnit.fmt(c, dec, kind) + '</span>';
+}
+function kgPostC(el) {
+  var c = window.kcUnit.readInput(el);
+  return isNaN(c) ? el.value : String(parseFloat(c.toFixed(4)));
+}
+function kgApply(root) {
+  if (!window.kcUnit) return;
+  root = root || document;
+  var f = window.kcUnit.get() === 'f', i, el, kind;
+  var us = root.querySelectorAll('.kgu');
+  for (i = 0; i < us.length; i++) us[i].textContent = window.kcUnit.label();
+  var vs = root.querySelectorAll('.kgv');
+  for (i = 0; i < vs.length; i++) {
+    el = vs[i];
+    el.textContent = window.kcUnit.fmt(Number(el.getAttribute('data-c')), Number(el.getAttribute('data-dec')), el.getAttribute('data-kind'));
+  }
+  var rs = root.querySelectorAll('input[data-tkind]');
+  for (i = 0; i < rs.length; i++) {
+    el = rs[i]; kind = el.getAttribute('data-tkind');
+    ['min', 'max'].forEach(function (a) {
+      var c = el.getAttribute('data-c' + a);
+      if (c !== null) el.setAttribute(a, window.kcUnit.inputText(Number(c), kind));
+    });
+    var st = el.getAttribute('data-cstep');
+    if (st !== null) el.setAttribute('step', f ? 'any' : st);
+    var ph = el.getAttribute('data-phc');
+    if (ph !== null) el.setAttribute('placeholder', 'e.g. ' + window.kcUnit.inputText(Number(ph), kind));
+  }
+}
+/* kg-units-end */
+window.addEventListener('kcunitchange', function () { kgApply(document); });
 
 /* ---- DOM half, deliberately OUTSIDE the sentinels ---- */
 var kgLastStatus = null;
