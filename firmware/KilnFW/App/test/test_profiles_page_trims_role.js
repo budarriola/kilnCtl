@@ -14,7 +14,7 @@ const els = {};
 const el = (id) => els[id] || (els[id] = { style: {}, textContent: '', disabled: false });
 const listeners = {};
 const win = { kcSessionRole: undefined, addEventListener: (n, f) => { listeners[n] = f; } };
-const ctx = { window: win, document: { getElementById: el }, editingTrims: { zone_trim_c: [0, 6, 0], trim_seg: 2 }, clearTrimsPending: false, trimsText: () => 'zone 2 +6' };
+const ctx = { window: win, document: { getElementById: el }, editingTrims: { zone_trim_c: [0, 6, 0], trim_seg: 2 }, clearTrimsPending: false, zones: [], trimsText: () => 'zone 2 +6' };
 vm.createContext(ctx);
 vm.runInContext(m[0], ctx);
 // Evaluate the real registration line(s) from the page against the same context.
