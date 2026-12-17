@@ -35,6 +35,7 @@
 #include "relay_authority.h" /* relay_authority_heat_run_active() -- system_mode_gate below */
 #include "profiles_http.h" /* profiles_http_convert_busy() -- reset_other_writer_refuses() */
 #include "backup_restore_state.h" /* backup_import_restore_in_flight() -- reset_other_writer_refuses() */
+#include "live_profile.h" /* live_profile_note_change() -- WP10 follow-up: the profiles erase invalidates cone offers */
 #include "system_mode_gate.h" /* SYS_ACTION_FACTORY_RESET -- owner decision Q3, 2026-09-25 */
 #include "system_mode_gate_http.h" /* system_mode_gate_http_send_refusal() */
 #include "wifi_provision_http.h"
@@ -317,6 +318,14 @@ static void execute_scope_job(void *arg)
             }
         } else {
             ESP_LOGW(TAG, "erased NVS partition '%s'", part);
+        }
+    }
+
+    /* WP10 follow-up: a scope that erased profiles_nvs replaced the profile store without profiles_http_delete(),
+     * so move the change epoch the cached cone offer is keyed on (a reboot follows, this covers the window). */
+    for (size_t i = 0; scope->partitions[i] != NULL; i++) {
+        if (strcmp(scope->partitions[i], PROFILES_NVS_PARTITION) == 0) {
+            live_profile_note_change();
         }
     }
 

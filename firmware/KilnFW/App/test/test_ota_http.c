@@ -240,6 +240,9 @@ void hal_wdt_reboot(void) { g_hal_wdt_reboot_calls++; }
 // handler and its interlock check) and do run execute_scope_job(), including
 // the "profiles"/"all" scopes that hit this stub.
 // ---------------------------------------------------------------------------
+static uint32_t g_stub_profile_epoch = 0;
+void live_profile_note_change(void) { g_stub_profile_epoch++; }
+uint32_t live_profile_change_epoch(void) { return g_stub_profile_epoch; }
 esp_err_t profiles_builtin_restore_all(void) { return ESP_OK; }
 static int g_stub_profiles_discard_calls = 0;
 esp_err_t profiles_builtin_discard_file(void)
@@ -2105,6 +2108,25 @@ static void test_factory_reset_execute_runs_writer_barrier_after_mark(void)
     g_reset_in_flight_depth = 0;
 }
 
+static void test_factory_reset_profiles_scopes_move_live_profile_epoch(void)
+{
+    TEST_SECTION("factory_reset_execute() -- scopes that erase profiles_nvs bump live_profile_change_epoch (WP10 follow-up)");
+    g_stub_profile_state = PROFILE_EXEC_IDLE;
+    g_reset_in_flight_depth = 0;
+    uint32_t e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_WIFI);
+    TEST_CHECK(live_profile_change_epoch() == e0, "wifi scope leaves the profile epoch alone");
+    g_reset_in_flight_depth = 0;
+    e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_PROFILES);
+    TEST_CHECK(live_profile_change_epoch() != e0, "profiles scope moves the epoch");
+    g_reset_in_flight_depth = 0;
+    e0 = live_profile_change_epoch();
+    (void)factory_reset_execute(FACTORY_RESET_SCOPE_ALL);
+    TEST_CHECK(live_profile_change_epoch() != e0, "all scope (factory reset) moves the epoch");
+    g_reset_in_flight_depth = 0;
+}
+
 static void test_factory_reset_execute_refused_when_run_starts_during_dispatch(void)
 {
     TEST_SECTION("factory_reset_execute() -- a run started after the entry check is refused at dispatch, "
@@ -3738,6 +3760,7 @@ void run_test_ota_http(void)
     test_factory_reset_execute_refused_by_mode_gate_during_firing();
     test_factory_reset_execute_refused_when_run_starts_during_dispatch();
     test_factory_reset_execute_runs_writer_barrier_after_mark();
+    test_factory_reset_profiles_scopes_move_live_profile_epoch();
     test_factory_reset_http_refused_when_run_starts_during_dispatch();
     test_factory_reset_refused_when_another_reset_in_flight();
     test_factory_reset_mark_cleared_on_dispatch_failure_kept_after_erase();

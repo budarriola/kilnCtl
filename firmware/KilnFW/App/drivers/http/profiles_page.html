@@ -1425,6 +1425,8 @@ function renderTrimsRow() {
   document.getElementById('clearTrimsBtn').style.display = window.kcSessionRole === 'admin' ? '' : 'none'; /* admin write: no button for anyone else */
 }
 document.getElementById('clearTrimsBtn').addEventListener('click', function () { clearTrimsPending = true; kcDirty = true; renderTrimsRow(); });
+/* The role can arrive after the first render (app.js polls it); app.js fires kc-admin-role when it first becomes admin. */
+window.addEventListener('kc-admin-role', function () { renderTrimsRow(); });
 
 function resetEditor() {
   editingTrims = null;

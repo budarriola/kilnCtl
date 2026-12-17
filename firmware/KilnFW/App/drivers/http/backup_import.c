@@ -3726,6 +3726,7 @@ static bool backup_import_apply_two_pass(const char *body, char *err_msg, size_t
             snprintf(err_msg, err_cap, "profile entry %u rejected at commit: %s", (unsigned)i, save_err);
             return false;
         }
+        live_profile_note_change(); /* WP10 follow-up: a restore replaces profile data; the cached cone offer must not outlive it */
     }
     /* LAST write step: pass 1 proved the store can persist; the stamps are compared with the restored zones. */
     if (!backup_import_witness_offsets(body, true, err_msg, err_cap)) {

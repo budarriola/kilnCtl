@@ -4730,10 +4730,12 @@ static void test_import_allows_profile_named_like_a_builtin(void)
         "{\"name\":\"c6dhsc\",\"zone_mask\":1,\"segments\":[{\"target_c\":100,\"ramp_c_per_hr\":50,\"dwell_min\":30}]}"
         "],\"zones\":[]}";
     char err[160];
+    const uint32_t epoch_before = live_profile_change_epoch();
     bool ok = test_backup_import_apply(body, err, sizeof(err));
 
     TEST_CHECK(ok, "a candidate whose name matches a builtin's code must import, not be refused");
     TEST_CHECK(g_profile_save_calls == 1, "the one candidate must actually be written");
+    TEST_CHECK(live_profile_change_epoch() != epoch_before, "WP10 follow-up: a restore that wrote profiles moves the profile change epoch (cached cone offer must not survive it)");
 
     g_fake_builtin_on = false;
 }
