@@ -1007,8 +1007,9 @@ static void bt_run_set(int set, int dry)
         { "f0.0048", 0u, 0.0048f, 0, 0, 0 },
         { "f0.0097", 0u, 0.0097f, 0, 0, 0 },
     };
-    const bt_cand_t *cs = set1;
-    int nc = (int)(sizeof(set1) / sizeof(set1[0]));
+    const bt_cand_t *cs = NULL; /* an unknown set must not fall back silently to set 1 */
+    int nc = 0;
+    if (set == 1) { cs = set1; nc = (int)(sizeof(set1) / sizeof(set1[0])); }
     if (set == 2) { cs = set2; nc = (int)(sizeof(set2) / sizeof(set2[0])); }
     // Set 3: fixed start Kp 0.002 (stable on the fastest kiln, see set 2), cap 0.02, Kp = 1/(k' T).
 #define BT_U (SFE_AD_UNWIND | SFE_AD_EST_IN_LOCK)
@@ -1090,6 +1091,7 @@ static void bt_run_set(int set, int dry)
     if (set == 8) { cs = set8; nc = (int)(sizeof(set8) / sizeof(set8[0])); }
     TEST_CHECK(set >= 1 && set <= 8, "KILN_SIM_BOOT_TABLE names a defined candidate set (1..8)");
     TEST_CHECK(cs != NULL && nc > 0, "the selected candidate set has at least one candidate");
+    if (cs == NULL) return; /* the TEST_CHECKs above already failed */
     if (dry) return; /* selection checked above; the table itself is a long measurement */
     printf("== bootstrap candidate table, set %d\n", set);
     bt_table(cs, nc, rows);

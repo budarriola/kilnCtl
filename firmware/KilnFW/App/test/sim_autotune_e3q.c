@@ -1413,7 +1413,6 @@ static void case_forced_window(void)
     }
 }
 
-#ifndef E3T_STUDY
 int main(void)
 {
     {
@@ -1434,4 +1433,3 @@ int main(void)
     printf("\nE3Q verdict: %s (%d/%d checks passed)\n", g_test_failures == 0 ? "PASS" : "FAIL", g_test_count - g_test_failures, g_test_count);
     return g_test_failures == 0 ? 0 : 1;
 }
-#endif
