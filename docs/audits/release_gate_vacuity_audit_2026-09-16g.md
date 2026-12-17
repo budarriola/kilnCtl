@@ -137,7 +137,7 @@ convention), since superseded
 by later unrelated edits to the file; the underlying finding -- that
 `json_escape()` is where the negative test was inserted and that the
 restore was byte-exact -- is unchanged, so the citation is refreshed to
-blob:firmware/KilnFW/App/drivers/http/dashboard_json.c`3a6af7bfd` (citation
+blob 3a6af7bfd of firmware/KilnFW/App/drivers/http/dashboard_json.c (superseded by later edits, not backtick-quoted) (citation
 refreshed 2026-09-24, again 2026-09-28 after HP-02, again 2026-10-05 after
 spare-relay WP-6, again 2026-10-08 after the /api/status ETag helpers, again 2026-10-09, again 2026-10-16)) matched HEAD. Re-run: PASS.
 

@@ -2414,7 +2414,11 @@ document.getElementById('saveBtn').addEventListener('click', function () {
     });
 });
 
-loadZones().then(function () { resetEditor(); refreshAll(); });
+/* Deferred: app.js is <script defer>, so window.kcUnit etc. do not exist while this inline script runs
+   (the loadZones() fetch can resolve first and resetEditor() renders unit labels). */
+function bootPage() { loadZones().then(function () { resetEditor(); refreshAll(); }); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootPage);
+else bootPage();
 
 // UI_PLAN.md item 7: re-render Target columns in the new unit immediately on
 // toggle. renderList()/renderFavorites() rebuild from the already-fetched
