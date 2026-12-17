@@ -2830,6 +2830,7 @@ static void test_save_refuses_invalid_trims(void)
     uint8_t out_id = 0xFF, warn = 0;
     char err[128] = "";
     profile_t p = make_stored_profile(); /* peak is segment 2 */
+    const uint32_t refused_epoch_before = live_profile_change_epoch();
     p.zone_trim_c[0] = 6.3f;
     p.trim_seg = 2;
     TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
@@ -2842,6 +2843,7 @@ static void test_save_refuses_invalid_trims(void)
     p.trim_seg = 2;
     TEST_CHECK(!profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)) && strstr(err, "trim") != NULL,
                "26 C refused");
+    TEST_CHECK(live_profile_change_epoch() == refused_epoch_before, "refused trim saves leave the profile change epoch alone");
     p.zone_trim_c[0] = 6.0f;
     const uint32_t save_epoch_before = live_profile_change_epoch();
     TEST_CHECK(profiles_http_save(PROFILES_MAX_COUNT, &p, &out_id, &warn, err, sizeof(err)), "a valid peak trim saves");
@@ -5633,7 +5635,9 @@ static void test_wp5b_profile_post_carries_trims(void)
     g_fake_exec_state = PROFILE_EXEC_IDLE;
     g_fake_exec_profile_id = 0xFF;
     const char *one = "id=4&name=Trim&zone_mask=1&seg_count=1&seg0_target=100&seg0_ramp=50&seg0_dwell=5";
+    const uint32_t post_epoch_before = live_profile_change_epoch();
     TEST_CHECK(run_profile_post(one) == ESP_OK && strstr(s_resp_capture, "\"ok\":true") != NULL, "setup: slot 4 created");
+    TEST_CHECK(live_profile_change_epoch() != post_epoch_before, "POST /api/profile moves the profile change epoch (cached cone offer must not outlive it)");
     s_profiles.profiles[4].zone_trim_c[0] = 6.0f;
     s_profiles.profiles[4].zone_trim_c[1] = -2.5f;
     s_profiles.profiles[4].trim_seg = 0; /* the peak of the one-segment profile */

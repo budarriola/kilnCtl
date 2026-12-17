@@ -893,6 +893,7 @@ esp_err_t profile_post_handler(httpd_req_t *req)
     profiles_slot_set(target_id);
     esp_err_t err = nvs_save_slot_locked(target_id);
     profiles_slot_gen_end(target_id);
+    live_profile_note_change(); /* the RAM copy changed even if the flash save below failed: a cached cone offer is stale */
     const uint32_t saved_rev = profiles_http_slot_rev(target_id);
     profiles_save_unlock();
     if (err != ESP_OK) {
