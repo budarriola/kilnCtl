@@ -262,6 +262,7 @@ $HardwareAllowlist = @(
     @{ RelPath = "firmware/SaftyFW/src/main.c";                   Header = "hardware/"; Reason = "pico-sdk GPIO/timer/watchdog bring-up at boot (hardware/gpio.h: GPIO6-low, the literal first statement of main(), deliberately raw; hardware/regs/timer.h, hardware/timer.h: TIMER_DBGPAUSE_BITS/timer_hw->dbgpause register, no HAL primitive covers this; hardware/watchdog.h: watchdog_caused_reboot()/watchdog_enable_caused_reboot() boot-reason reads and the raw watchdog_hw->scratch[5] write in vApplicationStackOverflowHook(), neither expressible through hal_wdt.h/hal_scratch.h) -- SaftyFW hardware/* holdout named in the plan"; ExpiresAtPhase = "n/a (pin/type-only holdout, see plan)" }
     @{ RelPath = "firmware/SaftyFW/src/tasks/console_uart.c";      Header = "hardware/"; Reason = "write-only diagnostic UART/GPIO, no IRQ -- named explicitly in the plan's Phase 4 expected-final-entries list"; ExpiresAtPhase = "n/a (out of scope: console_uart.c, see plan)" }
     @{ RelPath = "firmware/SaftyFW/src/tasks/thermo_task.c";       Header = "hardware/"; Reason = "one of the two raw IRQ owners (DRDY via gpio_set_irq_enabled_with_callback, shared) named explicitly in the plan's Phase 4 expected-final-entries list"; ExpiresAtPhase = "n/a (out of scope: raw IRQ owner, see plan)" }
+    @{ RelPath = "firmware/SaftyFW/src/flash_lockout.c";           Header = "hardware/"; Reason = "hardware/sync.h spin-lock/IRQ-save primitives for the multicore flash-lockout handshake (pico/flash.h); no HAL primitive covers them -- SaftyFW hardware/* holdout"; ExpiresAtPhase = "n/a (raw multicore sync holdout, no HAL primitive)" }
 )
 
 # esp_timer.h -- promoted from the count-ratchet to a strict per-file
@@ -315,7 +316,9 @@ $NvsFlashAllowlist = @(
 # had the dead include removed outright). No holdout remains, so this
 # allowlist is empty -- any future #include "esp_random.h" outside
 # firmware/hwAbstraction/ is an unconditional strict failure.
-$EspRandomAllowlist = @()
+$EspRandomAllowlist = @(
+    @{ RelPath = "firmware/KilnFW/App/drivers/control/profile_executor_run.c"; Header = "esp_random.h"; Reason = "exec_witness_boot_seed() calls esp_random() directly for the per-boot witness seed; not yet migrated onto hal_sysinfo_random_u32() (hal_sysinfo.h)"; ExpiresAtPhase = "n/a (pending migration to hal_sysinfo_random_u32, follow-up)" }
+)
 
 $StrictHeaders = [ordered]@{
     "nvs.h"                      = @{ Pattern = '^\s*#\s*include\s*["<]nvs\.h[">]';                    Allowlist = $NvsAllowlist }

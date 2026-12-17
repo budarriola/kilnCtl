@@ -1,5 +1,6 @@
 {
   "generation": 7,
+  "tc_suspect": [0, 0, 0],
   "thermo_count": 3,
   "relay_count": 3,
   "max_simultaneous_relays": 0,

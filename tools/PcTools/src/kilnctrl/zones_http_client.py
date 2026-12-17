@@ -264,7 +264,8 @@ def get_zones_diag(host: str, timeout: float = ZONES_HTTP_TIMEOUT_S) -> dict:
 #: -- both of those sets/regexes are UNCHANGED by the split (they still
 #: describe what these keys mean and how they're excluded from POST bodies),
 #: this is just "which keys does the diag response carry".
-_ZONES_DIAG_MODEL_FIT_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
+_ZONES_DIAG_MODEL_FIT_KEYS = {"model_fit_temp_c", "model_fit_ambient_c",
+                              "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c"}
 
 
 def merge_zones_diag(zones_json: dict, diag_json: dict) -> dict:
@@ -625,7 +626,8 @@ _ZONE_TUNING_READONLY_KEYS = {
 #: onto its zones dict still must not try to repost these -- -273.15 is the
 #: "no operating point recorded" sentinel (ZONE_MODEL_FIT_TEMP_UNKNOWN); read
 #: it as None-equivalent, never as a real 273-below fit.
-_ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c"}
+_ZONE_MODEL_FIT_READONLY_KEYS = {"model_fit_temp_c", "model_fit_ambient_c",
+                                 "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c"}
 #: ZONES_CFG_VERSION 25->26 (docs/audits/zones_get_autotune_baseline_exposure_
 #: 2026-09-13.md): the K_dc adaptive_tune_refine_zone_locked() anchors its
 #: plausibility-ratio test and blend target to. zones_http_get.c now emits
@@ -699,6 +701,7 @@ _TOP_POST_ONLY_FORM_KEYS = {_EXPECTED_GENERATION_KEY}
 #: (safety_wiring, ct_warn_mask, relay_zone_owned_mask) with no POST form
 #: field at all.
 _TOP_READONLY_OR_STRUCTURAL_KEYS = {
+    "tc_suspect",  # GET-only per-zone suspect-TC array, no POST field
     "relay_zone_owned_mask", "safety_wiring", "ct_warn_mask",
     # safety_tc_type (owner decision 2026-09-15, "the commissioning page owns
     # the type" -- Opus review F3): moved OUT of _TOP_FIELD_FORM_KEY here.
@@ -1073,6 +1076,7 @@ _PRESET_ZONE_KNOWN_IGNORED_FIELDS = {
     "tuning_baseline_c", "tuning_step_ambient_c", "tuning_raw_rise_c",
     "tuning_rise_inf_c", "tuning_seq",
     "model_fit_temp_c", "model_fit_ambient_c",
+    "loss_alpha", "loss_beta", "loss_source", "loss_t_amb_c", "loss_t_hi_c", "loss_t_lo_c",
     # No POST key: fuzzy_model_valid is computed per GET (zones_http_get.c), and
     # autotune_baseline_k_dc is copied from current_z by zones_http_post_parse.c:505.
     "fuzzy_model_valid", "autotune_baseline_k_dc", "model_source",

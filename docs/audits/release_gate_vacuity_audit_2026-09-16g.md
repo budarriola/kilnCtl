@@ -137,7 +137,7 @@ convention), since superseded
 by later unrelated edits to the file; the underlying finding -- that
 `json_escape()` is where the negative test was inserted and that the
 restore was byte-exact -- is unchanged, so the citation is refreshed to
-blob:firmware/KilnFW/App/drivers/http/dashboard_json.c`039bdfe0` (citation
+blob:firmware/KilnFW/App/drivers/http/dashboard_json.c`3a6af7bfd` (citation
 refreshed 2026-09-24, again 2026-09-28 after HP-02, again 2026-10-05 after
 spare-relay WP-6, again 2026-10-08 after the /api/status ETag helpers, again 2026-10-09, again 2026-10-16)) matched HEAD. Re-run: PASS.
 
@@ -197,7 +197,7 @@ superseded) was itself superseded by `93a8716f`'s shared AP-subnet helper/
 HTTP-layer message/confirm-side guard change, unrelated to this check's
 subject (the auth/gate logic the negative test exercises is unchanged);
 the underlying claim still holds, refreshed to
-blob:firmware/KilnFW/App/drivers/http/wifi_provision_http.c`540a67274` (citation refreshed 2026-10-09)
+blob:firmware/KilnFW/App/drivers/http/wifi_provision_http.c`3a49e7d38` (citation refreshed 2026-10-09)
 is the current one (citation refreshed 2026-09-30); see
 check_doc_hash_citations.ps1). Re-run at that time:
 PASS, with an informational note (not a defect) that headroom was thin — 3

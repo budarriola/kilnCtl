@@ -39,9 +39,38 @@ function Resolve-PcToolsPython {
         if ((Test-Path -LiteralPath $mainPy) -and (Test-Path -LiteralPath $mainCfg)) { return $mainPy }
     }
     if (-not $NoPathFallback) {
-        $cmd = Get-Command python -ErrorAction SilentlyContinue
-        if (-not $cmd) { $cmd = Get-Command python3 -ErrorAction SilentlyContinue }
-        if ($cmd) { return $cmd.Source }
+        return (Resolve-RealPython)
+    }
+    return $null
+}
+
+# Resolve-RealPython: a working python 3 interpreter path, or $null. Rejects the
+# Microsoft Store shim (...\WindowsApps\python*.exe, exit 9009 "Python was not
+# found") that bare `python`/`python3` resolve to in the check environment.
+# Order: `py -3` launcher -> python/python3 on PATH (non-shim) -> C:\Python3*.
+function Test-PythonShimPath([string]$Path) {
+    return ($Path -match '(?i)[\\/]WindowsApps[\\/]')
+}
+function Resolve-RealPython {
+    $cands = New-Object System.Collections.Generic.List[string]
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py -and -not (Test-PythonShimPath $py.Source)) {
+        try {
+            $exe = (& $py.Source -3 -c "import sys;print(sys.executable)" 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $exe) { $cands.Add([string]$exe) }
+        } catch { }
+    }
+    foreach ($n in @("python", "python3")) {
+        foreach ($c in @(Get-Command $n -All -ErrorAction SilentlyContinue)) {
+            if ($c.Source) { $cands.Add([string]$c.Source) }
+        }
+    }
+    foreach ($d in @(Get-ChildItem "C:\Python3*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        $cands.Add((Join-Path $d.FullName "python.exe"))
+    }
+    foreach ($c in $cands) {
+        if ((Test-PythonShimPath $c)) { continue }
+        if (Test-Path -LiteralPath $c) { return $c }
     }
     return $null
 }

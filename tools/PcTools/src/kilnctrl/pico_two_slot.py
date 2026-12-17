@@ -350,14 +350,6 @@ def build_slot_a_record(image: bytes, commit: str = "", seq: int = 1) -> bytes:
 META_BLANK, META_KLN1, META_OTHER = "blank", "KLN1", "other"
 
 
-def classify_metadata_word(word: int) -> str:
-    if word == METADATA_BLANK:
-        return META_BLANK
-    if word == METADATA_MAGIC:
-        return META_KLN1
-    return META_OTHER
-
-
 def _read_sector(backend, address: int) -> "tuple[Optional[bytes], str]":
     words, err = _read_words(backend, address, METADATA_SECTOR_SIZE // 4)
     if words is None:
