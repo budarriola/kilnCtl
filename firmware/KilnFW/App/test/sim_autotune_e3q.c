@@ -649,106 +649,106 @@ static const char *guard_name(int r)
 typedef struct { const char *preset, *metric; double bound; const char *note; } e3q_shift_t; /* note: NULL = a measured shift (a regeneration may not raise it); "KNOWN_FAIL ..." = a gate M1 fails today, TODO for the coordinator (does NOT allow a raise); "RULING:C-YYYY-MM-DD[a-z]@<bound> text" = a coordinator ruling that allows a raise up to <bound> (check_e3q_shift_bounds.ps1) */
 /* E3Q_REMOVED ledger (resolved gates, read by check_e3q_shift_bounds.ps1): with the bring-up guard abort these presets now abort at g3/g1 before any dwell, so the keys below no longer fire.
  * E3Q_REMOVED small_tau30_pwr0p7|K_i  E3Q_REMOVED small_tau30_pwr0p7|over_excess  E3Q_REMOVED small_tau30_b50@fitfail|over_excess  E3Q_REMOVED small_tau30_pwr0p7@fitfail|over_excess
- * E3Q_REMOVED small_tau60_pwr0p7@fitfail|over_excess  E3Q_REMOVED ALL|bringup_g3 */
+ * E3Q_REMOVED small_tau60_pwr0p7@fitfail|over_excess  E3Q_REMOVED ALL|bringup_g3 
+ * E3z-F3 (integral freeze during the dwell-arrival wait) resolved these gates at 5 seeds (no longer fire):
+ * E3Q_REMOVED size_20min_1z|e3y_p2p_excess E3Q_REMOVED big_uneven_power70@fitfail|e3y_over_worst
+ * E3Q_REMOVED ALL|e3y_pooled_over_excess E3Q_REMOVED asym_unc_power70|e3y_over_worst E3Q_REMOVED asym_unc_toploss@fitfail|over_excess
+ * E3Q_REMOVED big_coupling_strong@fitfail|e3y_over_raw_abs E3Q_REMOVED big_coupling_strong|e3y_over_raw_abs E3Q_REMOVED big_coupling_strong|e3y_over_worst
+ * E3Q_REMOVED big_coupling_strong|over_excess E3Q_REMOVED big_coupling_vstrong|e3y_over_raw_abs E3Q_REMOVED big_coupling_vstrong|e3y_over_worst
+ * E3Q_REMOVED big_coupling_vstrong|over_excess E3Q_REMOVED big_dead_time_x2|e3y_over_raw_abs E3Q_REMOVED big_dead_time_x2|e3y_over_raw_excess
+ * E3Q_REMOVED big_dead_time_x2|over_excess E3Q_REMOVED big_uncoupled@fitfail|e3y_over_raw_abs E3Q_REMOVED big_uncoupled|e3y_over_raw_abs
+ * E3Q_REMOVED big_uncoupled|over_excess E3Q_REMOVED big_underpowered_top|e3y_settle_excess E3Q_REMOVED big_uneven_power70@fitfail|over_excess
+ * E3Q_REMOVED big_uneven_power70|e3y_settle_excess E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_over_raw_abs E3Q_REMOVED size_3h_3z_b20@fitfail|e3y_over_raw_excess
+ * E3Q_REMOVED size_3h_3z_b20|e3y_over_worst E3Q_REMOVED size_3h_3z|e3y_over_raw_abs E3Q_REMOVED size_3h_3z|e3y_over_worst E3Q_REMOVED size_3h_3z|over_excess
+ * E3Q_REMOVED size_6h_3z|e3y_over_raw_abs E3Q_REMOVED size_6h_3z|e3y_over_worst E3Q_REMOVED size_6h_3z|over_excess E3Q_REMOVED size_90min_3z@fitfail|e3y_rms_excess
+ * E3Q_REMOVED size_90min_3z|e3y_over_raw_abs
+ */
 static const e3q_shift_t k_shift[] = {
-    {"big_uncoupled", "over_excess", 0.9461},
+    {"big_uncoupled", "e3y_over_worst", 0.8543, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uncoupled", "e3y_settle_excess", 2000.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"big_uneven_power70", "cap_runs", 1.0000},
     {"big_dead_time_x2", "unsoaked_runs", 1.0000},
     {"big_dead_time_x2", "cap_runs", 1.0000},
-    {"big_dead_time_x2", "over_excess", 1.7087},
-    {"big_coupling_strong", "over_excess", 0.7370},
-    {"big_coupling_vstrong", "over_excess", 0.8645, "RULING:C-2026-12-16a@0.8645 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"big_dead_time_x2", "e3y_over_worst", 0.6463, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_underpowered_top", "paired_trip_g2", 1.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_strong", "e3y_over_worst", 0.6730, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_vstrong", "e3y_over_worst", 0.8689, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_vstrong", "e3y_settle_excess", 2030.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"asym_unc_power70", "cap_runs", 1.0000},
     {"asym_unc_toploss", "K_i", 0.0625},
-    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
-    {"size_3h_3z", "over_excess", 0.6431},
-    {"size_3h_3z_b20", "cap_runs", 1.0000},
-    {"size_6h_3z", "K_i", 0.0987},
-    {"size_6h_3z", "over_excess", 1.4239},
-    {"size_20min_1z@fitfail", "over_excess", 4.4951, "RULING:C-2026-12-16a@4.4951 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"small_tau60_pwr1p5@fitfail", "over_excess", 3.8684, "RULING:C-2026-12-16a@3.8684 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"size_90min_3z@fitfail", "over_excess", 3.1107, "RULING:C-2026-12-16a@3.1107 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"size_3h_3z_b20@fitfail", "over_excess", 5.5472, "RULING:C-2026-12-16a@5.5472 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
-    {"big_uncoupled", "e3y_over_worst", 1.4539, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled", "e3y_over_raw_abs", 8.3438, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70", "e3y_settle_excess", 1504.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2", "e3y_over_worst", 1.9980, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2", "e3y_over_raw_abs", 8.6250, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2", "e3y_over_raw_excess", 1.8282, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top", "e3y_settle_excess", 1468.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong", "e3y_over_worst", 1.1509, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong", "e3y_over_raw_abs", 8.1750, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong", "e3y_over_worst", 1.4882, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong", "e3y_over_raw_abs", 8.1094, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70", "e3y_over_worst", 0.7528, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_over_worst", 3.1297, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_over_raw_abs", 15.4125, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z", "e3y_settle_excess", 3877.2000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_20min_1z", "e3y_mean_lo_abs", 1.4081, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_mean_lo_abs", 1.5700, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z", "e3y_settle_excess", 7221.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z", "e3y_p2p_excess", 1.9188, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15_b20", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_b50", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr0p7", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau30_pwr1p5", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr0p7", "bringup_g1", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5", "unsoaked_runs", 1.0000},
+    {"small_tau60_pwr1p5", "e3y_over_worst", 0.8874, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5", "e3y_over_raw_abs", 11.3813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5", "e3y_settle_excess", 11230.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z", "e3y_over_worst", 0.8090, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"size_90min_3z", "e3y_over_raw_abs", 6.1688, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z", "e3y_over_worst", 1.2414, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z", "e3y_over_raw_abs", 8.0250, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20", "e3y_over_worst", 0.8765, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_6h_3z", "e3y_over_worst", 1.4239, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_6h_3z", "e3y_over_raw_abs", 6.7125, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z", "e3y_settle_excess", 2488.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20", "cap_runs", 1.0000},
+    {"size_6h_3z", "K_i", 0.0987},
+    {"size_6h_3z", "over_excess", 0.7343},
+    {"size_6h_3z", "e3y_over_worst", 0.7343, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"hold_1p10_6h", "bringup_g1", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"ALL", "e3y_pooled_over_excess", 0.4278, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled@fitfail", "e3y_over_worst", 0.6969, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled@fitfail", "e3y_over_raw_abs", 6.2532, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled@fitfail", "e3y_settle_excess", 5934.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled@fitfail", "e3y_mean_hi", 4.4692, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uncoupled@fitfail", "e3y_rms_excess", 3.8925, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70@fitfail", "over_excess", 0.6616, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70@fitfail", "e3y_over_worst", 0.8386, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70@fitfail", "e3y_settle_excess", 2742.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70@fitfail", "e3y_mean_hi", 1.4907, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_uneven_power70@fitfail", "e3y_rms_excess", 1.0382, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_top_loss_x1p5@fitfail", "e3y_over_worst", 1.3436, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_top_loss_x1p5@fitfail", "e3y_settle_excess", 5473.2000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_top_loss_x1p5@fitfail", "e3y_mean_hi", 2.5157, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_top_loss_x1p5@fitfail", "e3y_rms_excess", 2.1511, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "over_excess", 2.0183, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "e3y_over_worst", 2.5602, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "e3y_over_raw_abs", 7.5563, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "e3y_settle_excess", 5338.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "e3y_mean_hi", 4.9334, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_dead_time_x2@fitfail", "e3y_rms_excess", 4.4609, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top@fitfail", "over_excess", 1.1094, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top@fitfail", "e3y_over_worst", 1.7065, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top@fitfail", "e3y_settle_excess", 4694.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top@fitfail", "e3y_mean_hi", 2.1008, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_underpowered_top@fitfail", "e3y_rms_excess", 1.6760, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_over_worst", 0.7891, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_over_raw_abs", 6.2157, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_settle_excess", 5938.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_mean_hi", 4.4564, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_strong@fitfail", "e3y_rms_excess", 3.8615, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong@fitfail", "e3y_settle_excess", 5923.2000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong@fitfail", "e3y_mean_hi", 3.8909, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"big_coupling_vstrong@fitfail", "e3y_rms_excess", 3.3760, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70@fitfail", "over_excess", 1.1474, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70@fitfail", "e3y_over_worst", 1.3189, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70@fitfail", "e3y_settle_excess", 4755.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70@fitfail", "e3y_mean_hi", 1.8620, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_power70@fitfail", "e3y_rms_excess", 1.3918, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_toploss@fitfail", "over_excess", 0.6423, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_toploss@fitfail", "e3y_over_worst", 1.2896, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_toploss@fitfail", "e3y_settle_excess", 6231.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_toploss@fitfail", "e3y_mean_hi", 2.6813, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"asym_unc_toploss@fitfail", "e3y_rms_excess", 2.2246, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_over_worst", 7.3792, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_over_raw_abs", 22.2188, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_over_raw_excess", 7.3500, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_settle_excess", 3429.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_20min_1z@fitfail", "e3y_p2p_excess", 3.0326, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uncoupled@fitfail", "over_excess", 0.7001},
+    {"big_uncoupled@fitfail", "e3y_over_worst", 1.9944, "RULING:C-2026-12-17c@1.9944 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_uncoupled@fitfail", "e3y_settle_excess", 8110.8000, "RULING:C-2026-12-17b@8262.0000 arrival-only freeze regeneration, accepted by the coordinator"},
+    {"big_uncoupled@fitfail", "e3y_mean_hi", 3.2293, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uncoupled@fitfail", "e3y_rms_excess", 2.7888, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uneven_power70@fitfail", "e3y_settle_excess", 2384.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uneven_power70@fitfail", "e3y_mean_hi", 1.4609, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_uneven_power70@fitfail", "e3y_rms_excess", 1.0086, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_top_loss_x1p5@fitfail", "over_excess", 0.6333},
+    {"big_top_loss_x1p5@fitfail", "e3y_over_worst", 1.2231, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_top_loss_x1p5@fitfail", "e3y_settle_excess", 5733.6000, "RULING:C-2026-12-17c@5733.6000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_top_loss_x1p5@fitfail", "e3y_mean_hi", 2.4016, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_top_loss_x1p5@fitfail", "e3y_rms_excess", 2.0044, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_dead_time_x2@fitfail", "over_excess", 1.8065},
+    {"big_dead_time_x2@fitfail", "e3y_over_worst", 2.3045, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_dead_time_x2@fitfail", "e3y_over_raw_abs", 6.2344, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_dead_time_x2@fitfail", "e3y_settle_excess", 6199.2000, "RULING:C-2026-12-17c@6199.2000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_dead_time_x2@fitfail", "e3y_mean_hi", 3.5975, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_dead_time_x2@fitfail", "e3y_rms_excess", 3.1551, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_underpowered_top@fitfail", "over_excess", 0.9853},
+    {"big_underpowered_top@fitfail", "e3y_over_worst", 1.6033, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_underpowered_top@fitfail", "e3y_settle_excess", 4460.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_underpowered_top@fitfail", "e3y_mean_hi", 2.0605, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_underpowered_top@fitfail", "e3y_rms_excess", 1.6179, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_strong@fitfail", "e3y_over_worst", 1.5493, "RULING:C-2026-12-17c@1.5493 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_coupling_strong@fitfail", "e3y_settle_excess", 8276.4000, "RULING:C-2026-12-17c@8276.4000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_coupling_strong@fitfail", "e3y_mean_hi", 2.7603, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_strong@fitfail", "e3y_rms_excess", 2.3112, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_strong@fitfail", "e3y_cone_over", 0.4301, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_vstrong@fitfail", "over_excess", 0.8537},
+    {"big_coupling_vstrong@fitfail", "e3y_over_worst", 1.8570, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_vstrong@fitfail", "e3y_settle_excess", 8290.8000, "RULING:C-2026-12-17c@8290.8000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"big_coupling_vstrong@fitfail", "e3y_mean_hi", 3.1569, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"big_coupling_vstrong@fitfail", "e3y_rms_excess", 2.6555, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_power70@fitfail", "over_excess", 1.2374, "RULING:C-2026-12-17a@1.2374 arrival-only freeze regeneration: loosens by 0.0900 vs origin/dev (below the delegated bound)"},
+    {"asym_unc_power70@fitfail", "e3y_over_worst", 1.6959, "RULING:C-2026-12-17a@1.6959 arrival-only freeze regeneration: loosens by 0.3770 vs origin/dev (below the delegated bound)"},
+    {"asym_unc_power70@fitfail", "e3y_settle_excess", 4707.6000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_power70@fitfail", "e3y_mean_hi", 1.8228, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_power70@fitfail", "e3y_rms_excess", 1.3186, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_toploss@fitfail", "over_excess", 0.6467, "RULING:C-2026-12-17a@0.6467 arrival-only freeze regeneration: loosens by 0.0044 vs origin/dev (below the delegated bound)"},
+    {"asym_unc_toploss@fitfail", "e3y_over_worst", 1.2884, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_toploss@fitfail", "e3y_settle_excess", 6922.8000, "RULING:C-2026-12-17c@6922.8000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"asym_unc_toploss@fitfail", "e3y_mean_hi", 2.5433, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"asym_unc_toploss@fitfail", "e3y_rms_excess", 2.0503, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z@fitfail", "over_excess", 4.2207, "RULING:C-2026-12-16a@4.4951 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_20min_1z@fitfail", "e3y_over_worst", 8.0448, "RULING:C-2026-12-17c@8.0448 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"size_20min_1z@fitfail", "e3y_over_raw_abs", 21.9469, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z@fitfail", "e3y_over_raw_excess", 7.0782, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z@fitfail", "e3y_settle_excess", 4537.2000, "RULING:C-2026-12-17c@4537.2000 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"size_20min_1z@fitfail", "e3y_mean_lo_abs", 1.5290, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_20min_1z@fitfail", "e3y_p2p_excess", 2.5996, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau15_b20@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
@@ -761,33 +761,35 @@ static const e3q_shift_t k_shift[] = {
     {"small_tau30_pwr1p5@fitfail", "bringup_g3", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr0p7@fitfail", "aborted_runs", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"small_tau60_pwr0p7@fitfail", "bringup_g1", 5.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_over_worst", 4.5280, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_over_raw_abs", 9.6844, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_over_raw_excess", 3.0750, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_settle_excess", 4446.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_mean_hi", 1.6211, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_rms_excess", 1.0390, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_90min_3z@fitfail", "e3y_p2p_excess", 3.2895, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z@fitfail", "e3y_settle_excess", 5906.4000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z@fitfail", "e3y_mean_hi", 3.8554, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z@fitfail", "e3y_rms_excess", 3.2420, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_over_worst", 6.3723, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_over_raw_abs", 6.8625, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_over_raw_excess", 1.9500, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_settle_excess", 8347.2000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_mean_hi", 4.0489, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_rms_excess", 3.8508, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_3h_3z_b20@fitfail", "e3y_p2p_excess", 3.0492, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_6h_3z@fitfail", "e3y_mean_lo", 0.9750, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"size_6h_3z@fitfail", "e3y_cone_over", 0.5790, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5@fitfail", "over_excess", 3.1333, "RULING:C-2026-12-16a@3.8684 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"small_tau60_pwr1p5@fitfail", "e3y_over_worst", 4.9173, "RULING:C-2026-12-17a@4.9173 arrival-only freeze regeneration: loosens by 0.2919 vs origin/dev (below the delegated bound)"},
+    {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_abs", 19.8469, "RULING:C-2026-12-17c@19.8469 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
+    {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_excess", 7.1063, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"small_tau60_pwr1p5@fitfail", "e3y_settle_excess", 10396.8000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "over_excess", 2.4991, "RULING:C-2026-12-16a@3.1107 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_90min_3z@fitfail", "e3y_over_worst", 3.7828, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_over_raw_abs", 8.5969, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_over_raw_excess", 3.0282, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_settle_excess", 4398.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_mean_hi", 1.4968, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_rms_excess", 0.9204, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_90min_3z@fitfail", "e3y_p2p_excess", 2.7170, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z@fitfail", "e3y_over_worst", 0.9215, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z@fitfail", "e3y_settle_excess", 6591.6000, "RULING:C-2026-12-17b@7476.0000 arrival-only freeze regeneration, accepted by the coordinator"},
+    {"size_3h_3z@fitfail", "e3y_mean_hi", 2.4463, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z@fitfail", "e3y_rms_excess", 1.9415, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "over_excess", 3.9647, "RULING:C-2026-12-16a@5.5472 fair-ORACLE measurement, driven by the loss-model feed-forward (pooled +0.246 without it); E3z F3/F4 must reduce, re-rule after E3z"},
+    {"size_3h_3z_b20@fitfail", "e3y_over_worst", 4.9042, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "e3y_settle_excess", 8292.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "e3y_mean_hi", 3.0541, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "e3y_rms_excess", 2.7876, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_3h_3z_b20@fitfail", "e3y_p2p_excess", 2.1989, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_6h_3z@fitfail", "e3y_mean_lo", 1.3899, "RULING:C-2026-12-17b@1.7651 arrival-only freeze regeneration, accepted by the coordinator"},
+    {"size_6h_3z@fitfail", "e3y_p2p_excess", 3.1883, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"size_6h_3z@fitfail", "e3y_cone_over", 0.6520, "RULING:C-2026-12-17c@0.6520 coordinator ruling 2026-12-17: arrival-freeze regeneration (margin 1.5/1.25), accepted as measured"},
     {"hold_1p10_6h@fitfail", "aborted_runs", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
     {"hold_1p10_6h@fitfail", "bringup_g1", 4.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"ALL@fitfail", "e3y_pooled_over_excess", 1.4197, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5", "e3y_over_raw_abs", 12.2438, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5@fitfail", "e3y_over_worst", 4.6254, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_abs", 18.9657, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5@fitfail", "e3y_over_raw_excess", 7.6500, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
-    {"small_tau60_pwr1p5@fitfail", "e3y_settle_excess", 10572.0000, "KNOWN_FAIL E3y: measured, TODO coordinator ruling (engine fix or accept)"},
+    {"ALL@fitfail", "e3y_pooled_over_excess", 1.5232, "RULING:C-2026-12-17a@1.5232 arrival-only freeze regeneration: loosens by 0.1035 vs origin/dev (below the delegated bound)"},
     {NULL, NULL, 0.0}};
 /* Count floors (5 seeds): how many runs per preset end in a measured dwell, and how many of those are gated (soaked, with sim truth). A regression to
  * all-NOT_SOAKED, all-no-truth or all-no-dwell must fail, not pass vacuously. The hold_* presets and the two reach-stop kilns have few or no dwell
@@ -1460,6 +1462,77 @@ static void case_sweep(void)
 }
 
 /* ---- closed-loop gate on big_uneven_power70 (LOW_CONFIDENCE), coordinator ruling item 1 ---------------------------------- */
+/* ---- E3z-F3 / MED-1: the held-schedule freeze must keep its margin over guard 1 on a decelerating mid-temperature arrival ---------------------
+ * ORACLE gains on a big kiln fired to 600 C with the real guard mirror, noise-free: during the arrival wait (the climb decelerating onto the target at
+ * duty 0.5..0.95) no guard trips, and no zone's integral is frozen while its TRUE 300 s window rise is under guard 1's sanity rate x 300 s (the
+ * freeze would be steering the zone onto the guard boundary). Non-vacuous: the arrival wait must last, the freeze must engage, duty must sit mid-range. */
+typedef struct {
+    e3q_ctx_t g;
+    float ring[E3Q_NZ][301];
+    long n;
+    long wait_ticks, frozen_ticks, late_frozen_ticks, bad_ticks, mid_duty_ticks;
+} f3p_ctx_t;
+static void f3p_trace(void *vctx, float t_s, const float sp[SFE_MAX_ZONES], const float rd[SFE_MAX_ZONES], const float duty[SFE_MAX_ZONES], const bool relay[SFE_MAX_ZONES])
+{
+    f3p_ctx_t *p = (f3p_ctx_t *)vctx;
+    e3q_trace(&p->g, t_s, sp, rd, duty, relay);
+    const sfe_tick_info_t *ti = sfe_tick_info();
+    for (int i = 0; i < p->g.nz; i++) p->ring[i][p->n % 301] = rd[i];
+    if (ti->valid && ti->arrival_waiting && p->n >= 300) {
+        p->wait_ticks++;
+        for (int i = 0; i < p->g.nz; i++) {
+            if (duty[i] >= 0.5f && duty[i] <= 0.95f) p->mid_duty_ticks++;
+            if (!ti->pid_frozen[i]) continue;
+            p->frozen_ticks++;
+            const float rise = rd[i] - p->ring[i][(p->n + 1) % 301]; /* the reading 300 s ago */
+            if (p->wait_ticks > 300) { /* guard 1 defers its check for the first 300 s of the arrival wait: the pin starts there too */
+                p->late_frozen_ticks++;
+                if (rise < THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN * 5.0f) p->bad_ticks++;
+            }
+        }
+    }
+    p->n++;
+}
+static void case_f3_decel_arrival_pin(void)
+{
+    TEST_SECTION("E3z-F3 MED-1: decelerating mid-temperature arrival (600 C, big kiln): the freeze never trips guard 1 and never holds while the true 300 s rise is under the floor");
+    static f3p_ctx_t p;
+    long tot_late = 0, tot_mid = 0;
+    const char *names[] = {"big_uncoupled", "big_top_loss_x1p5", "big_dead_time_x2", "big_underpowered_top"};
+    for (int k = 0; k < 4; k++) {
+        sim_kiln_cfg_t plant;
+        e3q_orc_t orc;
+        char m[200];
+        if (!e3q_plant(names[k], &plant) || !e3q_oracle(&plant, 600.0, &orc)) { TEST_CHECK(false, "the f3 pin plant and oracle build"); continue; }
+        sfe_zone_t z[SFE_MAX_ZONES];
+        e3q_zones_from_oracle(&orc, z);
+        sfe_cfg_t cfg;
+        sfe_cfg_default(&cfg);
+        cfg.plant = plant, cfg.ramp_assist = true, cfg.dwell_lock = true;
+        for (int i = 0; i < plant.zone_count; i++) cfg.zone[i] = z[i];
+        sfe_profile_standard(&cfg, 600.0f);
+        cfg.seg[1].hold_s = 900.0f;
+        memset(&p, 0, sizeof(p));
+        e3q_ctx_init(&p.g, plant.zone_count, cfg.zone, (double)SIM_KILN_BIG_MAX_TEMP_C, 0.0);
+        p.g.lock_band_c = cfg.ramp_lock_band_c;
+        sfe_fake_zone_cfg_clear();
+        if (orc.fz_on) for (int i = 0; i < plant.zone_count; i++) sfe_fake_zone_cfg_set(i, &orc.fz[i]);
+        cfg.trace = f3p_trace, cfg.trace_ctx = &p;
+        sfe_result_t r;
+        const bool okr = sfe_run(&cfg, &r);
+        sfe_fake_zone_cfg_clear();
+        TEST_CHECK(okr, "the f3 pin firing ran");
+        printf("  E3Q F3 pin %s: arrival-wait ticks %ld, mid-duty zone-ticks %ld, frozen zone-ticks %ld (after 300 s of the wait %ld, with the true 300 s rise under the floor %ld), guard trips %d\n", names[k], p.wait_ticks, p.mid_duty_ticks, p.frozen_ticks, p.late_frozen_ticks, p.bad_ticks, p.g.trips);
+        tot_late += p.late_frozen_ticks, tot_mid += p.mid_duty_ticks;
+        snprintf(m, sizeof(m), "f3 pin %s: no guard trips on the decelerating arrival", names[k]);
+        TEST_CHECK(p.g.trips == 0, m);
+        snprintf(m, sizeof(m), "f3 pin %s: no tick frozen while the true 300 s window rise is under the guard-1 floor", names[k]);
+        TEST_CHECK(p.bad_ticks == 0, m);
+    }
+    TEST_CHECK(tot_mid > 0, "f3 pin is not vacuous: some zone commanded duty 0.5..0.95 during an arrival wait");
+    TEST_CHECK(tot_late > 0, "f3 pin is not vacuous: the freeze engaged after 300 s of an arrival wait");
+}
+
 static void case_uneven_closed_loop(void)
 {
     TEST_SECTION("E3q: big_uneven_power70 (LOW_CONFIDENCE) gains fired closed-loop: overshoot AND undershoot gated against ORACLE");
@@ -1875,6 +1948,7 @@ int main(void)
     case_forced_window();
     case_sweep();
     case_uneven_closed_loop();
+    case_f3_decel_arrival_pin();
     case_no_relay_hold();
     case_unit_f_aborts();
     case_aux();
