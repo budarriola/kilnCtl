@@ -552,29 +552,44 @@ bool profile_executor_resume_refusal(char *out, size_t cap)
 }
 
 /* WP11 (docs/WITNESS_CONE_PLAN.md decisions 67 / WP11): the live inputs of the ramp / late look trigger. Caller holds s_exec.lock. The peak is the
- * frozen witness segment once sets are placed, else the live profile's peak. A step peak (ramp rate 0) has no setpoint to follow, so the lagging
- * heating zone's measured temperature (the coldest valid, unfaulted active zone) stands in. false when the profile has no peak segment. */
+ * frozen witness segment once sets are placed, else the live profile's peak (the LAST segment of an equal-target plateau); the look window opens on the
+ * plateau's FIRST segment (the climb: 1222 hold 10 then 1222 hold 0 climbs in the first), whose rate counts. A step peak (rate 0) has no setpoint to follow:
+ * the arrival gate's own zones decide, via the shared arrival_gate_zone predicate (weak-released zones skipped, stalled zones arrived, each zone against its
+ * own arrival reference so a negative trim counts): zone_c = peak + the smallest gap. false when the profile has no peak segment. */
 static bool exec_witness_look_in(witness_look_in_t *in)
 {
     int pk = s_exec.witness_seg != WITNESS_REC_SEG_NONE ? (int)s_exec.witness_seg : profile_peak_segment_index(&s_exec.profile);
     if (pk < 0 || pk >= (int)s_exec.profile.segment_count || pk >= PROFILE_MAX_SEGMENTS) return false;
-    const profile_segment_t *ps = &s_exec.profile.segments[pk];
-    in->past_peak = (int)s_exec.segment_index > pk;
-    /* A step peak is dwelling from its first tick, but the look window is the wait for the zones to arrive (the arrival gate, stretch on):
-     * evaluated until the dwell timer starts (segment_elapsed_s stays 0 while the gate holds). */
-    in->in_peak_ramp = (int)s_exec.segment_index == pk && (!s_exec.dwelling || (ps->ramp_c_per_hr <= 0.0f && s_exec.segment_elapsed_s == 0u));
-    in->stretch_on = ramp_assist_cfg_enabled();
+    int first = pk;
+    while (first > 0 && s_exec.profile.segments[first - 1].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP &&
+           s_exec.profile.segments[first - 1].target_c == s_exec.profile.segments[pk].target_c)
+        first--;
+    const profile_segment_t *ps = &s_exec.profile.segments[first];
+    const int si = (int)s_exec.segment_index;
+    const bool step = ps->ramp_c_per_hr <= 0.0f;
+    /* the dwell timer has started on the peak plateau: the window is closed for good (CL-03 dwell_too_hot may reset segment_elapsed_s mid-hold) */
+    if (si >= first && si <= pk && s_exec.dwelling && s_exec.segment_elapsed_s > 0u) s_exec.witness.look_win_closed = true;
+    in->past_peak = si > pk;
+    /* A step peak is dwelling from its first tick, but the schedule only moves on once the zones are near (ramp lock, then with stretch on the arrival gate):
+     * evaluated until the dwell timer starts (segment_elapsed_s stays 0 while they hold). */
+    in->in_peak_ramp = si >= first && si <= pk && !s_exec.witness.look_win_closed && (!s_exec.dwelling || (step && s_exec.segment_elapsed_s == 0u));
+    in->gate_can_wait = arrival_gate_can_wait(&s_exec, (uint8_t)first, ramp_assist_cfg_enabled(), ramp_assist_cfg_stretch_max_pct());
     in->peak_c = ps->target_c;
     in->rate_c_per_h = ps->ramp_c_per_hr;
     in->sp_c = s_exec.target_c;
     in->zone_c = NAN;
     in->now_s = s_exec.total_elapsed_s;
+    float gap_min = NAN;
     for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
-        const zone_runtime_t *z = &s_exec.zones[zi];
-        /* the arrival gate's own set: driving zones only (no monitor-only, aux or ride-through zone) */
-        if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi) || !z->actual_valid || !isfinite(z->actual_c)) continue;
-        if (!isfinite(in->zone_c) || z->actual_c < in->zone_c) in->zone_c = z->actual_c;
+        bool ok = false;
+        float gap = NAN;
+        if (!arrival_gate_zone(&s_exec, zi, ps->target_c, &ok, &gap)) continue;
+        if (ok && !isfinite(gap)) continue;
+        if (ok && gap < 0.0f) gap = 0.0f; /* in the band, or stalled: arrived */
+        if (!isfinite(gap)) continue;
+        if (!isfinite(gap_min) || gap < gap_min) gap_min = gap;
     }
+    if (isfinite(gap_min)) in->zone_c = (double)ps->target_c + (double)gap_min;
     return true;
 }
 

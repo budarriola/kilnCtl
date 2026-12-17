@@ -7464,7 +7464,9 @@ static void test_wp11_look_due_executor(void)
     double lz0[WITNESS_REC_ZONES] = {0};
     s_exec.profile.segments[1].ramp_c_per_hr = 100.0f;
     s_exec.profile.segments[1].dwell_min = 40;
-    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup at the peak segment");
+    s_exec.profile.segments[2].target_c = 1222.0f; /* the plateau of org: segments 1 and 2 share the peak target, the peak (last) is segment 2 */
+    s_exec.profile.segments[2].dwell_min = 0;
+    TEST_CHECK(profile_executor_witness_setup(2, 0x01, lz0), "setup at the REAL peak segment (the last of the plateau); the climb runs in segment 1");
     s_exec.segment_index = 1;
     s_exec.dwelling = false;
     s_exec.at_run = false;
@@ -7490,6 +7492,11 @@ static void test_wp11_look_due_executor(void)
     profile_executor_get_status(&st);
     TEST_CHECK(st.witness_look_due == 0 && s_exec.witness.late_look_done, "a look after it was due clears the latch and the late look is done");
     s_exec.segment_index = 2;
+    s_exec.dwelling = false;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == 0 || s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "wp11 plateau: the second plateau segment is still the peak (no reopening after a look)");
+    s_exec.segment_index = 3;
+    s_exec.profile.segment_count = 4;
     exec_witness_look_due_tick();
     TEST_CHECK(s_exec.witness.look_due == 0, "past the peak segment nothing is due");
     /* a nonzero plateau never gets the late look, an autotune run no look at all */
@@ -7497,7 +7504,9 @@ static void test_wp11_look_due_executor(void)
     wp7a_arm_run();
     exec_witness_run_start(false, false, &org);
     s_exec.profile.segments[1].ramp_c_per_hr = 100.0f;
-    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup (hold origin)");
+    s_exec.profile.segment_count = 3;
+    s_exec.profile.segments[2].target_c = 1222.0f;
+    TEST_CHECK(profile_executor_witness_setup(2, 0x01, lz0), "setup (hold origin)");
     s_exec.segment_index = 1;
     s_exec.dwelling = false;
     s_exec.target_c = 1210.0f;
@@ -15870,10 +15879,137 @@ static void test_wp11_step_peak_real_stepping(void)
     TEST_CHECK(s_exec.state == PROFILE_EXEC_RUNNING && s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP, "step, stretch off: the ramp look still comes while the 25 C ramp lock holds the step");
     wp11_step_tick(985.0f); /* the lock releases (>= 975): the hold-0 step ends at once, 5 C before the late look threshold */
     TEST_CHECK(s_exec.state == PROFILE_EXEC_DONE && s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "step, stretch off: the lock releases, the hold-0 step ends the run, the late look never came");
-    TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "step, stretch off: the tick records the no-late-look note");
     TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "step, stretch off: the record keeps the no-late-look note");
     profile_executor_halt();
     s_exec.state = PROFILE_EXEC_IDLE;
+    g_stub_ramp_assist_enabled = false;
+}
+
+/* WP11 round 3: the step look window keys on the arrival gate's own zone set (shared arrival_gate_zone predicate), a plateau's climb runs in its FIRST segment, and
+ * the no-late-look note follows whether the gate can still wait. */
+static void test_wp11_look_window_zone_set_plateau_and_budget(void)
+{
+    TEST_SECTION("WP11 MED-1/2/3: trimmed / stalled / weak-released zones, the plateau climb, and a zero or exhausted gate budget");
+    char err[128];
+    double lz0[WITNESS_REC_ZONES] = {0};
+    /* ---- the zone set: a real run at the step's wait, then the predicate inputs on the live zones ---- */
+    wp11_step_setup(true);
+    err[0] = '\0';
+    TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "zones: run starts");
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "zones: set placed");
+    TEST_CHECK(wp11_step_reach_peak(), "zones: the step's wait reached through the real tick loop");
+    s_exec.zones[0].trim_applied_c = -10.0f; /* a -10 C trimmed zone: its own arrival reference is 990 */
+    s_exec.zones[0].actual_c = 972.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP, "trim: 972 C against its own 990 C reference (gap -18 -> 982): the ramp look");
+    s_exec.zones[0].actual_c = 982.0f; /* gap -8: as if 992 C against the shared peak */
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "trim: a -10 C trimmed zone at 982 C (8 C short of ITS target) still gets the late look (untrimmed 982 would not)");
+    s_exec.zones[0].trim_applied_c = 0.0f;
+    witness_rec_look_clear(&s_exec.witness);
+    s_exec.witness.ramp_look_done = s_exec.witness.late_look_done = false;
+    s_exec.zones[0].actual_c = 982.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP, "control: untrimmed, 982 C is only the ramp look");
+    /* a second driving zone far below the peak: it holds the look back until it is stalled (arrived) or weak-released (not in the gate) */
+    witness_rec_look_clear(&s_exec.witness);
+    s_exec.witness.ramp_look_done = s_exec.witness.late_look_done = false;
+    g_stub_relay_mask[1] = 0x02;
+    g_stub_control_mode[1] = ZONE_CONTROL_MODE_PID;
+    s_exec.zones[1].active = true;
+    s_exec.zones[1].faulted = false;
+    s_exec.zones[1].rt_active = false;
+    s_exec.zones[1].actual_c = 300.0f;
+    s_exec.zones[1].actual_valid = true;
+    s_exec.zones[1].settle_stalled = false;
+    s_exec.wzr.rel_mask = 0;
+    s_exec.zones[0].actual_c = 992.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "set: a driving zone at 300 C holds the look back (the gate would wait for it)");
+    s_exec.zones[1].settle_stalled = true;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "set: a stalled zone counts as arrived (the gate does not wait for it): the late look");
+    s_exec.zones[1].settle_stalled = false;
+    witness_rec_look_clear(&s_exec.witness);
+    s_exec.witness.ramp_look_done = s_exec.witness.late_look_done = false;
+    s_exec.wzr.rel_mask = 0x02;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "set: a weak-released zone is not part of the gate: the late look");
+    s_exec.wzr.rel_mask = 0;
+    g_stub_relay_mask[1] = 0;
+    s_exec.zones[1].active = false;
+    /* CL-03 dwell_too_hot resets segment_elapsed_s to 0 mid-hold: once the dwell timer started the window stays closed */
+    witness_rec_look_clear(&s_exec.witness);
+    s_exec.witness.ramp_look_done = s_exec.witness.late_look_done = false;
+    s_exec.zones[0].actual_c = 300.0f;
+    s_exec.segment_elapsed_s = 5u;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_win_closed, "CL-03: the dwell timer running closes the look window");
+    s_exec.segment_elapsed_s = 0u; /* the reset */
+    s_exec.zones[0].actual_c = 992.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_NONE, "CL-03: a reset elapsed time does not reopen the window");
+    s_exec.witness.look_win_closed = false;
+    /* an exhausted gate budget: the gate can no longer hold the timer, so the hold-0 step has no late look: the note comes live */
+    s_exec.arrival_wait_s = 0.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_NONE, "budget: the gate can still wait (stretch on, budget left): no note");
+    s_exec.arrival_wait_s = 1.0e6f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "budget: an exhausted arrival budget (an aged kiln) gives the note");
+    profile_executor_halt();
+    s_exec.state = PROFILE_EXEC_IDLE;
+    /* ---- a profile of steps only has a planned time of 0: the gate never waits, even with stretch on ---- */
+    {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 1;
+        p.segments[0] = zone_ramp_seg(1000.0f, 0.0f, 0);
+        warm_start_test_setup(&p, 300.0f);
+        aux_test_reset_stubs();
+        memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+        g_stub_relay_mask[0] = 0x01;
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_thermo_count = 1;
+        g_stub_ramp_assist_enabled = true;
+        g_stub_stretch_max_pct = 100;
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "steps only: run starts");
+        TEST_CHECK(profile_executor_witness_setup(0, 0x01, lz0), "steps only: set placed");
+        wp11_step_tick(300.0f);
+        TEST_CHECK(s_exec.witness.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "steps only: planned time 0 -> budget 0 -> the gate never waits: the note, although stretch is on");
+        profile_executor_halt();
+        s_exec.state = PROFILE_EXEC_IDLE;
+    }
+    /* ---- the plateau climb: 1222-style plateau (hold 10 then hold 0): the ramp look comes DURING the climb, in the segment before the last ---- */
+    {
+        profile_t p;
+        memset(&p, 0, sizeof(p));
+        p.zone_mask = 0x01;
+        p.segment_count = 3;
+        p.segments[0] = zone_ramp_seg(305.0f, 100.0f, 0);
+        p.segments[1] = zone_ramp_seg(1000.0f, 1200.0f, 10); /* the climb, hold 10 */
+        p.segments[2] = zone_ramp_seg(1000.0f, 1200.0f, 0);  /* the same target again, hold 0: the LAST segment is the peak */
+        warm_start_test_setup(&p, 300.0f);
+        aux_test_reset_stubs();
+        memset(g_stub_relay_mask, 0, sizeof(g_stub_relay_mask));
+        g_stub_relay_mask[0] = 0x01;
+        g_stub_max_temp_c[0] = 1300.0f;
+        g_stub_max_ramp_c_per_hr[0] = 5000.0f;
+        g_stub_thermo_count = 1;
+        g_stub_ramp_assist_enabled = false;
+        TEST_CHECK(profile_executor_run(0, err, sizeof(err)), "plateau: run starts");
+        TEST_CHECK(profile_executor_witness_setup(2, 0x01, lz0), "plateau: the set is placed on the real peak (the last segment of the plateau)");
+        bool due_in_climb = false;
+        for (int i = 0; i < 3000 && s_exec.state == PROFILE_EXEC_RUNNING && s_exec.segment_index < 2; i++) {
+            float rd = s_exec.target_c - 5.0f;
+            wp11_step_tick(rd < 300.0f ? 300.0f : rd);
+            if (s_exec.segment_index == 1 && s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP) { due_in_climb = true; break; }
+        }
+        TEST_CHECK(due_in_climb, "plateau: the ramp look comes during the climb in the segment BEFORE the peak (not only in the last plateau segment)");
+        profile_executor_halt();
+        s_exec.state = PROFILE_EXEC_IDLE;
+    }
     g_stub_ramp_assist_enabled = false;
 }
 
@@ -16453,6 +16589,7 @@ static void run_test_aux_wp3(void)
     test_elapsed_accumulates_ms_without_rounding_loss();
     test_relay_cycles_persist_runs_after_lock_give();
     test_wp11_step_peak_real_stepping();
+    test_wp11_look_window_zone_set_plateau_and_budget();
     test_relay_cycles_persist_runs_on_idle_tick();
     test_run_refuses_when_link_drops_before_commit();
     test_monitor_only_zone_does_not_drive_run_start_baseline();

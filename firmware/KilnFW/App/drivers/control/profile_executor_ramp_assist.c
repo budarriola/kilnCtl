@@ -664,6 +664,30 @@ bool arrival_gate_waits(bool stretch_on, bool heating_seg, bool all_zones_ok, fl
  * slot, but arrival_wait_s, not stretch_total_s). When the budget is exhausted and a zone has still not arrived, the gate opens and the
  * largest shortfall over the driving zones is recorded in ex->target_shortfall_c. The caller
  * undoes this tick's timer accumulation when this returns true. */
+/* The arrival gate's per-zone predicate, shared with the witness look window (profile_executor_status.c): does zone zi hold the gate, and how far is it from the
+ * segment target? false = the zone is not part of the gate (inactive, faulted, ride-through, not driving the run, weak-released). *ok = the zone has arrived (inside
+ * its band, or stalled); *gap_c = actual - the zone's own arrival reference (NaN without a reading). */
+bool arrival_gate_zone(const s_exec_state_t *ex, uint8_t zi, float seg_target_c, bool *ok, float *gap_c)
+{
+    const zone_runtime_t *z = &ex->zones[zi];
+    if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) return false; /* decision 71: a ride-through zone's dead reading must not hold the gate */
+    if (weak_release_zone_released(ex, zi)) return false;
+    const float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
+    const float ref_c = exec_zone_arrival_ref_c(z, seg_target_c);
+    if (ok) *ok = arrival_zone_ok(z->actual_c, ref_c, band_c, z->settle_stalled);
+    if (gap_c) *gap_c = isnan(z->actual_c) ? NAN : z->actual_c - ref_c;
+    return true;
+}
+
+/* Can the arrival gate still hold the dwell timer on segment `seg`? Heating segment, stretch on, and budget left (see arrival_gate_waits); with every zone short. */
+bool arrival_gate_can_wait(const s_exec_state_t *ex, uint8_t seg, bool stretch_on, uint16_t stretch_max_pct)
+{
+    if (seg >= ex->profile.segment_count) return false;
+    const float budget_s = arrival_budget_s(arrival_planned_lower_bound_s(ex->profile.segments, ex->profile.segment_count, ex->run_start_c), stretch_max_pct);
+    return arrival_gate_waits(stretch_on, arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count, seg, ex->run_start_c), false,
+                              ex->arrival_wait_s, ex->stretch_total_s, budget_s);
+}
+
 bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max_pct, float dt_s)
 {
     if (!stretch_on || !arrival_segment_is_heating(ex->profile.segments, ex->profile.segment_count,
@@ -689,9 +713,8 @@ bool arrival_gate_tick(s_exec_state_t *ex, bool stretch_on, uint16_t stretch_max
         if (!z->active || z->faulted || z->rt_active || !profile_executor_zone_drives_run(zi)) continue; /* decision 71: a ride-through zone's dead reading must not hold the gate */
         float band_c = (z->guard_cfg.progress_band_c > 0.0f) ? z->guard_cfg.progress_band_c : 3.0f;
         const float target_c = exec_zone_arrival_ref_c(z, seg_target_c);
-        if (!arrival_zone_ok(z->actual_c, target_c, band_c, z->settle_stalled) && !weak_release_zone_released(ex, zi)) {
-            all_ok = false;
-        }
+        bool zone_ok = true;
+        if (arrival_gate_zone(ex, zi, seg_target_c, &zone_ok, NULL) && !zone_ok) all_ok = false; /* the shared predicate (also the witness look window's) */
         /* Shortfall counts every driving zone outside the band, whether the gate opens by stall or
          * by budget exhaustion. */
         if (!isnan(z->actual_c) && z->actual_c < target_c - band_c) {

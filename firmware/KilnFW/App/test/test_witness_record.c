@@ -1599,10 +1599,10 @@ static void test_wp11_look_due(void)
         witness_look_in_t sn = {true, false, 1222.0, 0.0, 1222.0, 100.0, 0u, false};
         witness_rec_look_due_tick(&r, &sn);
         TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_STEP_NO_HOLD, "wp11: hold-0 step with stretch off: the note");
-        sn.stretch_on = true;
+        sn.gate_can_wait = true;
         witness_rec_look_due_tick(&r, &sn);
         TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_NONE, "wp11: with stretch on there is a window: no note");
-        sn.stretch_on = false;
+        sn.gate_can_wait = false;
         sn.rate_c_per_h = 100.0;
         witness_rec_look_due_tick(&r, &sn);
         TEST_CHECK(r.look_note == WITNESS_LOOK_NOTE_NONE, "wp11: a ramping peak: no note");

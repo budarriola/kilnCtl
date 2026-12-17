@@ -3283,7 +3283,7 @@ function witnessLookDueText(wit) {
 
 // WP11 HIGH-1: a step peak with no hold and stretch off ends the moment the 25 C ramp lock releases (peak - 25 C), before the late look (peak - 10 C) could come: said where the cones are set up / read, never promised.
 function witnessLookNoteText(wit) {
-  return wit && wit.look_note === 'step_no_hold' ? 'No late look prompt: step peak with no hold' : '';
+  return wit && wit.look_note === 'step_no_hold' ? "The late look can't be prompted for this firing: give the peak a ramp rate or a short hold." : '';
 }
 
 // ---- sentences (plain text; the dialog escapes them) ----
@@ -3453,7 +3453,7 @@ function witnessReadOnlyHtml(wit) {
     h += '<li>' + window.kcEscapeHtml(witnessZoneText(z.zone)) + ': ' + (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s]; }).join(', ') : (wit.hot_start && !z.anchored ? 'Unknown, look at your cones' : (z.observed ? 'observed' : 'not observed yet'))) + '</li>';
   });
   h += '</ul>';
-  if (witnessLookDueText(witnessWit)) h += '<p>' + window.kcEscapeHtml(witnessLookDueText(witnessWit)) + '</p>';
+  if (witnessLookDueText(wit)) h += '<p>' + window.kcEscapeHtml(witnessLookDueText(wit)) + '</p>';
   return h + '<p class="msg">Sign in as admin to record cones.</p>';
 }
 

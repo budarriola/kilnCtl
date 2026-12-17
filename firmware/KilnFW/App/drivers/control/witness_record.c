@@ -66,7 +66,7 @@ void witness_rec_look_clear(witness_record_t *r)
 
 void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in)
 {
-    r->look_note = (in->rate_c_per_h <= 0.0 && !in->stretch_on && r->origin_plateau_valid && r->origin_plateau_hold_min == 0)
+    r->look_note = (in->rate_c_per_h <= 0.0 && !in->gate_can_wait && r->origin_plateau_valid && r->origin_plateau_hold_min == 0)
                        ? WITNESS_LOOK_NOTE_STEP_NO_HOLD : WITNESS_LOOK_NOTE_NONE;
     r->look_eta_min = -1;
     if (!r->setup) return;

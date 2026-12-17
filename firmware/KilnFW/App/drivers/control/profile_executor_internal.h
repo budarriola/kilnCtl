@@ -1648,6 +1648,8 @@ void arrival_settle_tick(zone_runtime_t *z, float actual_c, float duty, float dt
 bool zone_duty_mean_300s(const zone_runtime_t *z, float *out);
 void zone_duty_mean_reset(zone_runtime_t *z); /* pause/resume */
 bool arrival_zone_ok(float actual_c, float target_c, float band_c, bool settled);
+bool arrival_gate_zone(const s_exec_state_t *ex, uint8_t zi, float seg_target_c, bool *ok, float *gap_c); /* the gate's per-zone predicate, shared with the witness look window */
+bool arrival_gate_can_wait(const s_exec_state_t *ex, uint8_t seg, bool stretch_on, uint16_t stretch_max_pct);
 bool arrival_segment_is_heating(const profile_segment_t *segs, uint8_t count, uint8_t index, float run_start_c);
 float arrival_planned_lower_bound_s(const profile_segment_t *segs, uint8_t count, float start_c);
 float arrival_budget_s(float planned_total_s, uint16_t stretch_max_pct);

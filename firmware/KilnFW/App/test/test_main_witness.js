@@ -500,8 +500,8 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     // HIGH-1: a step peak with no hold and stretch off has no window: said in the read-only panel and the setup, never promised
     D.ctx.nw = wit({ look_note: 'step_no_hold' });
     D.ctx.ow = wit({ look_note: null });
-    assert(/No late look prompt: step peak with no hold/.test(D.run('witnessReadOnlyHtml(nw)')), 'read-only panel carries the no-late-look note');
-    assert(/No late look prompt: step peak with no hold/.test(D.run('witnessSetupHtml(nw)')), 'the setup carries the no-late-look note');
+    assert(/The late look can(?:'|&#39;)t be prompted for this firing: give the peak a ramp rate or a short hold./.test(D.run('witnessReadOnlyHtml(nw)')), 'read-only panel carries the no-late-look note');
+    assert(/The late look can(?:'|&#39;)t be prompted for this firing: give the peak a ramp rate or a short hold./.test(D.run('witnessSetupHtml(nw)')), 'the setup carries the no-late-look note');
     assert(!/No late look prompt/.test(D.run('witnessReadOnlyHtml(ow)')) && !/No late look prompt/.test(D.run('witnessSetupHtml(ow)')), 'no note without the server note');
     D.run('openWitnessDialog()');
     assert(D.els.witnessPopupOverlay.hidden === false, 'the prompt leaves the existing look dialog reachable from the icon');

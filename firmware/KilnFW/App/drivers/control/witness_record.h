@@ -93,6 +93,7 @@ typedef struct {
     uint32_t fu_due_at_s;       // WP11: firing clock (executor total_elapsed_s) at which the follow-up is due: last look + followup_min
     bool ramp_look_done, late_look_done; // WP11: that look was taken (once per run: never re-prompted)
     int16_t look_eta_min;       // WP11: minutes to the next look (0 due now), -1 unknown / none; computed each executor tick (status only copies it)
+    bool look_win_closed;       // WP11: the peak dwell timer has started (never reopens: CL-03 dwell_too_hot may reset the elapsed time mid-hold)
     uint8_t look_note;          // WP11: WITNESS_LOOK_NOTE_*: why no look prompt can come
     uint8_t setup_refusal;      // WITNESS_SETUP_* of the last refused setup (0 = none)
     int8_t pinned_zone;         // WP7b: -1 = all sets drive, else the pinned zone (a placed one)
@@ -165,7 +166,7 @@ typedef struct {
     double sp_c;         // the live shared setpoint (executor target_c)
     double zone_c;       // the lagging heating zone's measured temperature (a step segment only; NAN when none)
     uint32_t now_s;      // the firing clock (executor total_elapsed_s: pauses do not advance it), for the follow-up look
-    bool stretch_on;     // ramp assist (stretch / arrival gate) is enabled: a step peak then waits for the zones to arrive (else a hold-0 step has no window)
+    bool gate_can_wait;  // the arrival gate can still hold the dwell timer (heating segment, stretch on, budget left); else a hold-0 step ends at the ramp lock's release: no late look window
 } witness_look_in_t;
 // Re-evaluated each executor tick (pause-proof: only the live setpoint / temperature, no clock). Needs setup (a set placed). The ramp look is due
 // once the setpoint is within WITNESS_RAMP_LOOK_LEAD_MIN of the peak; the late look (origin plateau hold 0 only, never the current dwell)
