@@ -128,6 +128,7 @@ void run_test_ui_profile_list_order(void);
 void run_test_ui_page_safety_logic(void);
 void run_test_ui_page_network_secret(void);
 void run_test_ui_page_temperature_safety(void);
+void run_test_ui_e8_lcd_regressions(void);
 void run_test_ui_page_profile_picker_format(void);
 void run_test_max31856_codec(void);
 void run_test_panel_codec(void);
@@ -291,6 +292,7 @@ int main(void)
     run_test_ui_page_safety_logic();
     run_test_ui_page_network_secret();
     run_test_ui_page_temperature_safety();
+    run_test_ui_e8_lcd_regressions();
     run_test_ui_page_profile_picker_format();
     run_test_max31856_codec();
     run_test_panel_codec();

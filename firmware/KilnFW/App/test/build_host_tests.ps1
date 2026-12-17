@@ -205,6 +205,7 @@ try {
         (Join-Path $testDir "test_ui_page_network_secret.c"),
         # UI_PLAN.md 6.3 -- the LCD Temperature page's safety-relay label text.
         (Join-Path $testDir "test_ui_page_temperature_safety.c"),
+        (Join-Path $testDir "test_ui_e8_lcd_regressions.c"),
         (Join-Path $testDir "test_ui_page_profile_picker_format.c"),
         (Join-Path $testDir "test_max31856_codec.c"),
         (Join-Path $testDir "test_panel_codec.c"),
