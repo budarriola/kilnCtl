@@ -47,6 +47,25 @@ $pyDirs = @(
     (Join-Path $repoRoot "tools\PcTools\tests")
 )
 
+# Brace matching must not see braces inside string/char literals or comments
+# (a JSON fragment "{\"a\":[" in a test body ended or extended the function body early and
+# produced false "no assertion" reports). Blank every literal and comment to spaces of the same
+# length (newlines kept) so indices still line up with the original text.
+Add-Type -TypeDefinition @"
+using System.Text;
+using System.Text.RegularExpressions;
+public static class KilnLiteralBlanker {
+    static readonly Regex Re = new Regex("\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|//[^\\n]*|/\\*.*?\\*/", RegexOptions.Singleline);
+    public static string Blank(string t) {
+        return Re.Replace(t, m => {
+            var sb = new StringBuilder(m.Length);
+            foreach (char c in m.Value) sb.Append((c == '\n' || c == '\r') ? c : ' ');
+            return sb.ToString();
+        });
+    }
+}
+"@
+
 $violations = @()
 $scannedFiles = 0
 $scannedFns = 0
@@ -80,6 +99,7 @@ foreach ($dir in $cDirs) {
     $files = Get-ChildItem -Path $dir -Filter "test_*.c" -File
     foreach ($file in $files) {
         $text = Get-Content -Raw -Path $file.FullName
+        $scan = [KilnLiteralBlanker]::Blank($text)
         $scannedFiles++
 
         # Locally-defined helper functions (static ret name(...) { ), with
@@ -105,8 +125,8 @@ foreach ($dir in $cDirs) {
             $hDepth = 1
             $hi = $hStart
             while ($hDepth -gt 0 -and $hi -lt $text.Length) {
-                if ($text[$hi] -eq '{') { $hDepth++ }
-                elseif ($text[$hi] -eq '}') { $hDepth-- }
+                if ($scan[$hi] -eq '{') { $hDepth++ }
+                elseif ($scan[$hi] -eq '}') { $hDepth-- }
                 $hi++
             }
             $localFns[$hName] = $text.Substring($hStart, $hi - $hStart - 1)
@@ -149,8 +169,8 @@ foreach ($dir in $cDirs) {
             $d = 1
             $k = $mStart
             while ($d -gt 0 -and $k -lt $text.Length) {
-                if ($text[$k] -eq '{') { $d++ }
-                elseif ($text[$k] -eq '}') { $d-- }
+                if ($scan[$k] -eq '{') { $d++ }
+                elseif ($scan[$k] -eq '}') { $d-- }
                 $k++
             }
             $menuBody = $text.Substring($mStart, $k - $mStart - 1)
@@ -170,7 +190,7 @@ foreach ($dir in $cDirs) {
             $depth = 1
             $i = $bodyStart
             while ($depth -gt 0 -and $i -lt $text.Length) {
-                $c = $text[$i]
+                $c = $scan[$i]
                 if ($c -eq '{') { $depth++ }
                 elseif ($c -eq '}') { $depth-- }
                 $i++
