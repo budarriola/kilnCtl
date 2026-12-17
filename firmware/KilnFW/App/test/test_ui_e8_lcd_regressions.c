@@ -36,8 +36,9 @@ void run_test_ui_e8_lcd_regressions(void)
         TEST_CHECK(system_mode_gate_check(SYS_ACTION_RAW_RELAY_DEBUG_WRITE, &restore, NULL, 0), "a backup restore refuses the relay write");
 
         char *own = src(OWNER_C);
-        TEST_CHECK(own && strstr(own, "mode_blocked ? KILN_IO_OWNER_RELAY_ERR_RUNNING") != NULL,
-                   "the owner maps the gate verdict to RELAY_ERR_RUNNING");
+        int sites = 0;
+        for (const char *q = own; q && (q = strstr(q, "mode_blocked ? KILN_IO_OWNER_RELAY_ERR_RUNNING")) != NULL; q++) sites++;
+        TEST_CHECK(sites == 2, "both owner relay-ON paths (set and toggle) map the gate verdict to RELAY_ERR_RUNNING");
         free(own);
         char *t = src(TEMP_C);
         const char *c = t ? strstr(t, "case DASHBOARD_RELAY_ERR_RUNNING:") : NULL;
