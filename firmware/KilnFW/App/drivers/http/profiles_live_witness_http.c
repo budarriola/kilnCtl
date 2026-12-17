@@ -1382,14 +1382,15 @@ static esp_err_t wit_learn_edit(httpd_req_t *req, wit_work_t *w, bool undo)
         const float old_l = (float)w->l_cur[z];
         const int old_n = w->n_cur[z];
         const bool store_was_ready = witness_offsets_ready(); /* an unread store reports zeros: they are no state to undo back to */
-        const bool wrote = witness_offsets_set((uint8_t)z, new_l, new_n) == ESP_OK;
+        bool ram_changed = false;
+        const bool wrote = witness_offsets_set_ex((uint8_t)z, new_l, new_n, &ram_changed) == ESP_OK;
         if (!wrote) saved = false;
         /* one level: an undo spends the undo; a reset can itself be undone */
         s_undo[z].valid = !undo && store_was_ready;
         s_undo[z].run = w->run;
         s_undo[z].l = old_l;
         s_undo[z].n = old_n;
-        if (wrote) (void)profile_executor_witness_set_lz0(z, (double)new_l); /* L_z0 follows, or the next apply overwrites the change */
+        if (wrote || ram_changed) (void)profile_executor_witness_set_lz0(z, (double)new_l); /* L_z0 follows, or the next apply overwrites the change */
         char note[EVENT_LOG_NOTE_LEN + 1];
         (void)witness_rec_note_learn(note, (int)sizeof(note), z, undo ? WITNESS_LEARN_NOTE_UNDO : WITNESS_LEARN_NOTE_RESET, new_l, new_n);
         (void)event_log_emit(LOG_STORE_KIND_FIRING, EVENT_LOG_SEV_INFO, EVENT_LOG_SRC_FIRING, EVENT_CODE_FIRING_WITNESS_LEARN, (uint8_t)z,

@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "cfg_save_lock.h" /* s_zcfg_save_mutex */
+#include "safety_cfg_store.h" /* safety_cfg_store_set_refetch_listener() -- WP8b H1 */
 #include "tc_suspect_store.h" /* decision 70: suspect-thermocouple latch hook */
 #include "witness_offsets_store.h" /* WITNESS_CONE_PLAN WP8: learned-offset invalidation hook */
 #include "freertos/task.h" /* xTaskGetCurrentTaskHandle() -- autosave dispatcher identity, 2026-09-16 */
@@ -611,15 +612,47 @@ static void zones_witness_report_live(void)
             wm[z] = 0u;
         }
     }
-    (void)witness_offsets_zones_changed(wm, WITNESS_OFFSETS_MAX_ZONES);
     /* decision 70 (b): a changed thermocouple clears its latch, and so does disabling the zone (thermo_count lowered): a disabled zone can
-     * neither be repaired nor checked, so a stale latch on it must not outlive it. An undecided boot holds defaults: nothing is cleared. */
+     * neither be repaired nor checked, so a stale latch on it must not outlive it. WP8b M1: the same `gone` clears a learned witness
+     * offset (a zone disabled then re-enabled starts with none). An undecided boot holds defaults: nothing is cleared. */
     uint8_t gone = 0;
-    if (wm[0] != 0u) {
+    if (!zones_config_is_undecided()) {
         const uint8_t tcount = zones_config_get_thermo_count();
         for (uint8_t z = tcount; z < TC_SUSPECT_MAX_ZONES; z++) gone = (uint8_t)(gone | (1u << z));
     }
+    (void)witness_offsets_zones_changed_ex(wm, WITNESS_OFFSETS_MAX_ZONES, gone);
     (void)tc_suspect_zones_changed(wm, TC_SUSPECT_MAX_ZONES, gone);
+}
+
+/* WP8b M3: queued by witness_offsets_set/import/clear_all after a failed write: a flush retry on the flash worker (inline when
+ * already on it). Never reached under the witness save lock. */
+esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
+bool uart_bridge_ext_is_on_flash_worker(void);
+static void zones_witness_flush_job(void *arg)
+{
+    (void)arg;
+    (void)witness_offsets_flush();
+    (void)tc_suspect_flush();
+}
+static void zones_witness_request_flush(void)
+{
+    if (uart_bridge_ext_is_on_flash_worker()) {
+        void (*volatile job)(void *arg) = zones_witness_flush_job;
+        job(NULL);
+    } else {
+        (void)uart_bridge_ext_run_on_flash_worker(zones_witness_flush_job, NULL);
+    }
+}
+
+/* WP8b H1: safety_cfg_store calls this (on safety_poll_task, RAM only) after every refetch that landed: the Pico's tc_type or
+ * tc_offset_c may have changed, which changes a J7 zone's stamp. Re-reports the live stamps (clears RAM) and, when that
+ * left a table dirty, queues the persist on the flash worker. */
+static void zones_witness_on_pico_cfg_changed(void)
+{
+    zones_witness_report_live();
+    if (witness_offsets_dirty()) {
+        zones_witness_request_flush();
+    }
 }
 
 /* out_found/out_valid are nvs_load_from()'s own outputs, passed straight
@@ -805,6 +838,10 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
     }
     free(resolved);
 
+    /* WP8b L1: the learned-offset store's locks exist before any task can reach it, trustworthy load or not. */
+    witness_offsets_store_init();
+    witness_offsets_set_flush_requester(zones_witness_request_flush);
+    safety_cfg_store_set_refetch_listener(zones_witness_on_pico_cfg_changed);
     if (err == ESP_OK && trustworthy) {
         /* RELAY_LIFE_BUDGET.md, "on load": s_zones.cfg is now
          * whatever this boot is actually going to run with (a decoded
@@ -874,9 +911,8 @@ esp_err_t nvs_load(bool *out_found, bool *out_valid)
 /* Hand-declared, same convention relay_cycles.c/safety_cfg_store.c/
  * factory_reset.c/diagnostics_http.c already use (see flash_worker.h's own
  * doc comment) -- avoids pulling in the whole UART bridge API for one call.
+ * (WP8b: the two prototypes now sit above zones_witness_request_flush().)
  */
-esp_err_t uart_bridge_ext_run_on_flash_worker(void (*fn)(void *arg), void *arg);
-bool uart_bridge_ext_is_on_flash_worker(void);
 
 /* Job body for nvs_save()'s auto-save dispatch, immediately below --
  * `arg` is unused (kiln_cfg_store_autosave_from_live() reads the live

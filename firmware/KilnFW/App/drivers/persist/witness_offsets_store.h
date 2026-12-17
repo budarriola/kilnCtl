@@ -45,6 +45,9 @@ extern "C" {
 #define WITNESS_OFFSETS_HARD_C     50.0f
 /* Largest stored n_z (a count of firings that learned; import refuses more). */
 #define WITNESS_OFFSETS_MAX_N      10000
+/* WP8b M2: this many CONSECUTIVE read errors on the file (not "absent", not "bad content") make it unusable: treated as
+ * empty and overwritten by the next set/import/flush, so a stuck file cannot block learning or a backup restore for good. */
+#define WITNESS_OFFSETS_READ_RETRIES 3
 
 typedef struct {
     float    l;        /* L_z, degC delta */
@@ -67,13 +70,25 @@ bool witness_offsets_blob_validate(const void *bytes, size_t len);
 /* PURE. True when (l, n) may be stored or imported. */
 bool witness_offsets_values_ok(float l, int n);
 
-/* PURE. FNV-1a over thermo_mask, tc_type, cal_offset_c (-0.0 == +0.0, NaN canonical) and tau_s. Never 0. */
+/* PURE. FNV-1a over thermo_mask, tc_type, cal_offset_c QUANTISED to 0.01 C (WP8b L2; NaN canonical) and tau_s. Never 0.
+ * For a J7 (safety-TC) zone the caller passes the PICO's tc_type and tc_offset_c (the zone's own tc_type/cal_offset_c are
+ * dead for J7). */
 uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, float cal_offset_c, uint16_t tau_s);
 
 /* Provided by zones_config_accessors.c (host tests stub it): the live witness_offsets_meaning_hash() of a zone's
  * thermocouple assignment, TC type, calibration offset and lag tau read from the zones config in RAM under the zones
- * lock. False for a zone that does not exist. */
+ * lock (a J7 zone: the Pico's tc_type and tc_offset_c from the safety param mirror). False for a zone that does not exist.
+ * *out_meaning == 0 means UNKNOWN: a zone with no thermocouple (mask 0, WP8b L4), or a J7 zone whose Pico values were never
+ * fetched. Unknown serves nothing and refuses set/import, and never clears anything. */
 bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning);
+
+/* WP8b L1: initialises the store's locks. nvs_load calls it before the trustworthy branch so no task can reach an
+ * uninitialised lock; every other entry also self-initialises (atomic, race-free). Idempotent. */
+void witness_offsets_store_init(void);
+
+/* WP8b M3: registers the function that queues a witness_offsets_flush() on the flash worker (zones_config_store.c). A
+ * set/import/clear_all whose write failed calls it (outside the save lock) so the dirty table is retried. */
+void witness_offsets_set_flush_requester(void (*fn)(void));
 
 /* Loads the file into RAM (the ONLY file read), then reconciles any stamps reported earlier. Call once at boot
  * from the init task, before the zones load hook (zones_config_store.c nvs_load does). Idempotent. A missing or
@@ -92,11 +107,23 @@ bool witness_offsets_get(uint8_t zone, float *l, int *n);
  * stamp is unknown or the file could not be read yet, or the write error (RAM keeps the new value). Do not call under s_exec.lock. */
 esp_err_t witness_offsets_set(uint8_t zone, float l, int n);
 
+/* Same, with the distinct outcome WP8b M3 needs: *ram_changed (may be NULL) is true when the RAM table changed even
+ * though the return is an error (the write failed: the new value serves this firing, a flush retry is queued), false
+ * when nothing changed (identical value, refused, unknown stamp, unread file). */
+esp_err_t witness_offsets_set_ex(uint8_t zone, float l, int n, bool *ram_changed);
+
+/* Clears every learned offset (kiln_cfg_store_apply: a different kiln config must not inherit offsets). Persists; a
+ * failed write keeps the RAM clear, leaves the table dirty and queues a flush retry. */
+esp_err_t witness_offsets_clear_all(void);
+
 /* Zones-config hook (zones_config_store.c nvs_save/nvs_load): `meaning[i]` is the live
  * witness_offsets_meaning_hash() of zone i. RAM ONLY: records the stamps, clears every learned zone whose stamp
  * differs (a stamp of 0 on file never matches) and marks the table dirty. NEVER reads or writes a file and takes no save lock, so any task (executor,
  * autotune, httpd) may call it directly. The persist is witness_offsets_flush(). */
 esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count);
+
+/* Same, plus `gone_mask` (bit z = zone z is no longer enabled, thermo_count lowered): a learned offset on a gone zone is cleared. */
+esp_err_t witness_offsets_zones_changed_ex(const uint32_t *meaning, size_t count, uint8_t gone_mask);
 
 /* Persists a dirty table (one write). zones_config_store.c calls it from zones_autosave_job(), which nvs_save()
  * dispatches onto the flash worker (inline when already on it), and once at boot after the load hook. No-op when
@@ -106,8 +133,8 @@ esp_err_t witness_offsets_flush(void);
 /* True while a clear/set is not yet persisted. */
 bool witness_offsets_dirty(void);
 
-/* True when a set/import can write now: the file was read (or is confirmed absent), is not an unusable file we
- * refuse to overwrite, cfg_fs is mounted and no factory reset is in flight. Backup import pass 1 calls it. */
+/* True when a set/import can write now: the file was read (or is confirmed absent or unusable: an unusable file is
+ * treated as empty and overwritten, WP8b M2), cfg_fs is mounted and no factory reset is in flight. Backup import pass 1 calls it. */
 bool witness_offsets_can_persist(void);
 
 /* True once the file was really read (never loads). While false, witness_offsets_get() reports nothing for every zone: that is NOT "no learned offset". */
@@ -128,6 +155,9 @@ size_t witness_offsets_snapshot(float l_out[WITNESS_OFFSETS_MAX_ZONES], int n_ou
  * candidate's live stamp is unknown or the file could not be read. */
 esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const int n[WITNESS_OFFSETS_MAX_ZONES],
                                  const uint32_t backup_meaning[WITNESS_OFFSETS_MAX_ZONES], uint32_t *cleared_mask);
+
+/* Host tests only: number of witness_offsets_clear_all() calls since reset_for_test (kiln_cfg_store_apply test). */
+uint32_t witness_offsets_clear_all_calls_for_test(void);
 
 /* Host tests only: forget RAM state so the next call reloads the file. */
 void witness_offsets_reset_for_test(void);

@@ -247,6 +247,10 @@ bool safety_cfg_store_cache_is_stale(void);
  * events" race described in that finding without adding a cross-module lock. */
 uint32_t safety_cfg_store_cache_generation(void);
 
+/* WP8b H1: registers a function called (on the refetching task, RAM-only work expected) after every refetch that replaced the
+ * cache. zones_config_store.c uses it to re-report a J7 zone's witness meaning stamp (the Pico's tc_type / tc_offset_c). */
+void safety_cfg_store_set_refetch_listener(void (*fn)(void));
+
 /* True once the cache holds Pico-sourced values (a successful refetch, or an
  * NVS load with config_crc != 0). False for the empty default cache. */
 bool safety_cfg_store_has_data(void);

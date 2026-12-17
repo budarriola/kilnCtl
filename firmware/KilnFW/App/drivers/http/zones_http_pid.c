@@ -128,8 +128,14 @@ ZONES_TC_NOINLINE esp_err_t zones_tc_checked_apply(httpd_req_t *req, uint8_t zon
         httpd_resp_set_status(req, "500 Internal Server Error");
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"could not save the cleared thermocouple latch\"}");
     }
-    ESP_LOGI(ZONES_HTTP_TAG, "zone %u thermocouple marked repaired / checked OK (learned offset reset: %s)", (unsigned)zone_index,
-             off_err == ESP_OK ? "yes" : esp_err_to_name(off_err));
+    /* WP8b M3: a clear that did not happen (write failed, or the offset file is unreadable) is a failure, not ok:true. */
+    if (off_err != ESP_OK) {
+        ESP_LOGW(ZONES_HTTP_TAG, "POST /api/zones/pid tc_checked: zone %u learned offset not cleared: %s", (unsigned)zone_index,
+                 esp_err_to_name(off_err));
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"could not save the cleared learned offset\"}");
+    }
+    ESP_LOGI(ZONES_HTTP_TAG, "zone %u thermocouple marked repaired / checked OK (learned offset reset)", (unsigned)zone_index);
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 

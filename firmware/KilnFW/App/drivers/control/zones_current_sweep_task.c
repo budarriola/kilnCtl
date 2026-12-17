@@ -2899,6 +2899,28 @@ bool zones_get_safety_pico_tc_type(uint8_t *out_tc_type)
     return false;
 }
 
+/* WP8b H1: the Pico's own thermocouple offset (tc_offset_c, param 0x010A) from the same safety_cfg_store mirror; the J7
+ * reading applies it, so a learned witness offset for a J7 zone is a statement about it. False until fetched. */
+bool zones_get_safety_pico_tc_offset_c(float *out_c)
+{
+    if (!out_c) {
+        return false;
+    }
+    *out_c = 0.0f;
+    size_t count = safety_cfg_store_param_count();
+    for (size_t idx = 0; idx < count; idx++) {
+        safety_cfg_param_t row;
+        if (safety_cfg_store_get_by_index(idx, &row) && row.param_id == 0x010Au) {
+            if (!row.set || row.type != KILNLINK_PARAM_TYPE_F32) {
+                return false;
+            }
+            *out_c = row.value.f32_val;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* 2026-09-16 config-backup round-trip gap closure: the Pico's own S14/S15
  * arming baseline, i_normal_a[zi] (ZONE_INORMAL_PARAM_ID(zi), 0x031A-0x031C),
  * was never readable outside this file -- backup_export.c needs it to close

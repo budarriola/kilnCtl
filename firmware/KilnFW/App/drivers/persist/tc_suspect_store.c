@@ -30,15 +30,17 @@ static uint32_t s_rev;
 static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their latch is cleared */
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
-static bool s_lock_ready;
+static volatile int s_lock_state; /* 0 = uninitialised, 1 = initialising, 2 = ready (WP8b L1, same as witness_offsets_store.c) */
 static void lock_init_once(void)
 {
-    if (!s_lock_ready) {
+    if (s_lock_state != 2) {
+        /* Reached only if nobody called the store's init yet: witness_offsets_store_init() runs from nvs_load on the boot task
+         * before any other task can reach the store (WP8b L1), so this fallback is single-threaded in production. */
         static const portMUX_TYPE k_mux = portMUX_INITIALIZER_UNLOCKED;
         static const cfg_save_lock_t k_init = CFG_SAVE_LOCK_INIT;
         s_mux = k_mux;
         s_save = k_init;
-        s_lock_ready = true;
+        s_lock_state = 2;
     }
 }
 
@@ -223,7 +225,9 @@ uint8_t tc_suspect_get(uint8_t zone)
     portEXIT_CRITICAL(&s_mux);
     uint8_t st = TC_SUSPECT_NONE;
     uint32_t live = 0;
-    if (started && z.state != TC_SUSPECT_NONE && live_meaning(zone, &live) && z.meaning == live) st = z.state;
+    /* WP8b H1: an UNKNOWN live stamp (J7 Pico values not fetched yet, no TC) holds the latch (fail closed: a BLOCK must not
+     * stop refusing a start because the stamp is momentarily unknown); only a KNOWN, different stamp releases it. */
+    if (started && z.state != TC_SUSPECT_NONE && (!live_meaning(zone, &live) || z.meaning == live)) st = z.state;
     return pend > st ? pend : st;
 }
 
@@ -454,7 +458,7 @@ void tc_suspect_reset_for_test(void)
     s_started = false;
     s_dirty = false;
     s_gen = 0;
-    s_lock_ready = false;
+    s_lock_state = 0;
     s_file_bad = false;
     s_rev = 0;
     s_pend_block = s_pend_warn = 0;

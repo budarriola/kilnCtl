@@ -588,6 +588,7 @@ static void reset_state(void)
     s_stub_import_result = true;
     s_stub_import_reason[0] = '\0';
     s_stub_import_call_count = 0;
+    witness_offsets_reset_for_test();
     memset(s_stub_import_last_bytes, 0, sizeof(s_stub_import_last_bytes));
     s_stub_import_last_len = 0;
 
@@ -648,6 +649,7 @@ static void test_save_clone_apply_roundtrip(void)
     ok = kiln_cfg_store_apply(id2, false, false, reason, sizeof(reason));
     TEST_CHECK(ok, "apply of the clone succeeds (interlock OK, stub import accepts)");
     TEST_CHECK(s_stub_import_call_count == 1, "zones_config_import_blob() was called exactly once");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 1, "WP8b M1: a successful apply cleared the learned witness offsets once");
     TEST_CHECK(s_stub_import_last_len == s_stub_blob_size &&
                    memcmp(s_stub_import_last_bytes, s_stub_export_content, s_stub_blob_size) == 0,
                "the applied bytes match what was originally exported and cloned");
@@ -925,6 +927,7 @@ static void test_apply_refused_while_run_active(void)
                "`reason` was cleared right before this call and could only have been filled by it");
     TEST_CHECK(s_stub_import_call_count == import_calls_before,
                "zones_config_import_blob() was never reached -- nothing was validated or written");
+    TEST_CHECK(witness_offsets_clear_all_calls_for_test() == 0, "WP8b M1: a refused apply clears no learned offset");
     TEST_CHECK(kiln_cfg_store_get_active_id() == active_before,
                "active id is unchanged -- the refused apply did not take effect");
 }

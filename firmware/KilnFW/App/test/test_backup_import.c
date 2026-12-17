@@ -9484,7 +9484,9 @@ static void test_witness_offsets_bad_input_refuses_whole_restore(void)
 
 static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
 {
-    TEST_SECTION("backup witness_offsets -- a store that cannot persist refuses the whole restore in pass 1");
+    // WP8b M2: the name is historical. A bad/unreadable witness_off.bin is treated as empty and overwritten by the import;
+    // it must never refuse the restore.
+    TEST_SECTION("backup witness_offsets -- an unusable witness_off.bin does NOT block the restore and is overwritten");
     reset_stub_state();
     wp9_fresh_repo_setting();
     const uint32_t stamps[3] = { 11u, 22u, 33u };
@@ -9492,15 +9494,21 @@ static void test_witness_offsets_unwritable_store_refuses_whole_restore(void)
     const uint8_t junk[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
     TEST_CHECK(cfg_fs_write_atomic(WITNESS_OFFSETS_FILE_PATH, junk, sizeof(junk)) == ESP_OK, "setup: unusable file");
     witness_offsets_reset_for_test(); // forget RAM: the junk file is read as bad on first use
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK, "stamps known again");
     memset(g_fake_rc_counts, 0, sizeof(g_fake_rc_counts));
     g_fake_rc_restore_calls = 0;
     char err[160] = "";
-    TEST_CHECK(!wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
-                                ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
-                                err, sizeof(err)),
-               "the restore is refused");
-    TEST_CHECK(strstr(err, "witness_offsets") != NULL, "the error names witness_offsets");
-    TEST_CHECK(g_fake_rc_restore_calls == 0, "relay_cycles (and everything else) was not restored");
+    TEST_CHECK(wp9_import_with(",\"relay_cycles\":{\"hw_relays\":4,\"c0\":7,\"c1\":1,\"c2\":1,\"c3\":1,\"c4\":1}"
+                               ",\"witness_offsets\":[{\"l\":1,\"n\":1,\"m\":11}]",
+                               err, sizeof(err)),
+               "the restore succeeds");
+    TEST_CHECK(g_fake_rc_restore_calls == 1, "relay_cycles (and everything else) was restored");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 1.0f && n == 1, "the offset was restored over the bad file");
+    witness_offsets_reset_for_test();
+    TEST_CHECK(bi_stamps(stamps) == ESP_OK && witness_offsets_store_start() == ESP_OK && witness_offsets_get(0, &l, &n),
+               "the bad file was overwritten with a good one");
 }
 
 // ---- operator preferences (backup gaps 1+2): unit, ramp_assist, display_power, hidden profiles, tz, relay_names ----

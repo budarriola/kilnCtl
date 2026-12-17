@@ -3967,17 +3967,11 @@ static BACKUP_IMPORT_NOINLINE bool backup_import_witness_offsets(const char *bod
         count++;
     }
     if (!commit) {
-        if (!witness_offsets_can_persist()) {
-            snprintf(err_msg, err_cap, "witness_offsets cannot be saved right now -- nothing was restored");
-            return false;
-        }
-        return true;
+        return true; /* WP8b M2: a store that cannot persist never refuses the restore; the commit skips with a warning */
     }
     uint32_t cleared = 0;
     if (witness_offsets_import(l, n, m, &cleared) != ESP_OK) {
-        snprintf(err_msg, err_cap,
-                 "witness_offsets could not be persisted -- everything else (zones, settings, profiles) was restored");
-        return false;
+        ESP_LOGW("backup_import", "witness_offsets could not be persisted (kept in RAM or skipped) -- the rest of the restore is unaffected");
     }
     return true;
 }

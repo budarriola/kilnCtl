@@ -36,6 +36,7 @@
 #include "kiln_cfg_store_internal.h"
 #include "cfg_fs.h" /* cfg_fs_read(), cfg_fs_is_available() */
 #include "persist_scratch.h"
+#include "witness_offsets_store.h" /* witness_offsets_clear_all() -- WP8b M1 */
 #include "kiln_cfg_store_cfg_fs.h"
 #include "kiln_package.h" /* kiln_package_capture_pico_half()/_compute_hash() -- explicit even
                             * though kiln_cfg_store_internal.h already drags this in transitively,
@@ -1998,6 +1999,10 @@ bool kiln_cfg_store_apply(int32_t id, bool ack_no_safety_processor, bool ack_har
     if (!import_ok) {
         return false;
     }
+    /* WP8b M1: a different kiln config must not inherit learned witness offsets (they were learned on the outgoing kiln
+     * and the stamp can match by coincidence). Deliberately NOT the tc_suspect latches. A failed persist keeps the RAM clear
+     * and queues a flush retry inside the store; the apply itself stands. */
+    (void)witness_offsets_clear_all();
     /* LOW 7: same choke-point drop kiln_cfg_store_set_active_id_raw() does
      * -- this apply path changes the active slot without going through it. */
     if (s_store.active_id != id) {

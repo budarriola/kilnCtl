@@ -1505,6 +1505,12 @@ bool safety_cfg_store_cache_is_stale(void)
  * choke point in safety_cfg_store_refetch_locked(), never here. */
 static uint32_t s_cache_generation = 0;
 
+static void (*volatile s_refetch_listener)(void);
+void safety_cfg_store_set_refetch_listener(void (*fn)(void))
+{
+    s_refetch_listener = fn;
+}
+
 uint32_t safety_cfg_store_cache_generation(void)
 {
     return s_cache_generation;
@@ -1887,6 +1893,12 @@ static bool safety_cfg_store_refetch_locked(SafetyLinkClass *link, uint16_t conf
                  esp_err_to_name(save_err));
     }
     ESP_LOGI(TAG, "safety_cfg_store_refetch: refreshed cache, config_crc=0x%04X", (unsigned)config_crc);
+    {
+        void (*listener)(void) = s_refetch_listener;
+        if (listener != NULL) {
+            listener(); /* WP8b H1: a J7 zone's learned-offset stamp follows the Pico's tc_type / tc_offset_c */
+        }
+    }
     return true;
 }
 

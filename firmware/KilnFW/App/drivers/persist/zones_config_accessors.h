@@ -2277,6 +2277,10 @@ void zones_get_safety_wiring(zone_safety_wiring_t *out);
  * (out_tc_type left at 0) if the Pico has never reported the param yet. */
 bool zones_get_safety_pico_tc_type(uint8_t *out_tc_type);
 
+/* Same shape for the Pico's tc_offset_c (param 0x010A, F32). False until the Pico reported it (WP8b H1: part of a J7
+ * zone's learned-offset meaning stamp). */
+bool zones_get_safety_pico_tc_offset_c(float *out_c);
+
 /* Live read-back of the Pico's own S14/S15 arming baseline for channel `zi`,
  * via safety_cfg_store's mirror (param_id 0x031A + zi, "i_normal_a[zi]") --
  * 2026-09-16 config-backup round-trip gap closure. Returns false (out_a left

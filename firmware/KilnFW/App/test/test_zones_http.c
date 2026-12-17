@@ -1158,6 +1158,13 @@ uint32_t safety_cfg_store_cache_generation(void)
 {
     return 0;
 }
+// WP8b H1: zones_config_store.c's nvs_load registers a refetch listener here; the stub keeps it so a test can model a
+// refetch that landed (the real safety_cfg_store.c is not linked).
+static void (*s_test_refetch_listener)(void) = NULL;
+void safety_cfg_store_set_refetch_listener(void (*fn)(void))
+{
+    s_test_refetch_listener = fn;
+}
 bool safety_cfg_store_recent_armed_refusal(void)
 {
     return false;
@@ -2672,6 +2679,121 @@ static void test_witness_offsets_undecided_boot_stamps_nothing(void)
     float l = 0;
     int n = 0;
     TEST_CHECK(witness_offsets_get(0, &l, &n), "served again once decided");
+    witness_offsets_reset_for_test();
+}
+
+/* WP8b H1: a J7 (safety-TC) zone's learned-offset stamp hashes the PICO's tc_type and tc_offset_c (the zone's own
+ * tc_type/cal_offset_c are dead for J7). Unknown Pico values serve nothing and refuse set, never clear anything. */
+static void test_wp8b_j7_stamp_follows_pico_values(void)
+{
+    TEST_SECTION("WP8b H1 -- J7 zone: Pico tc_type / tc_offset_c are the stamp; unknown serves nothing, clears nothing");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+    s_cfg_row_count = 0;
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    s_zones.cfg.zones[0].thermo_mask = (uint8_t)THERMO_MASK_SAFETY_TC;
+    uint32_t m = 7;
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m == 0u, "J7 with no Pico values fetched: unknown stamp");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_ERR_INVALID_STATE, "set refuses while the Pico values are unknown");
+    test_cfg_set_u8(0x0105, 4, true);
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m == 0u, "tc_type alone is not enough (tc_offset_c unknown)");
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    TEST_CHECK(zones_config_witness_meaning(0, &m) && m != 0u, "both known: a stamp");
+    zones_witness_report_live(); /* what the Pico refetch listener / a save does: the stores now know the J7 stamp */
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_get(0, &l, &n), "learned under the Pico values");
+    /* the zone's own (dead for J7) tc_type / cal_offset_c do not matter */
+    s_zones.cfg.zones[0].tc_type = (uint8_t)(s_zones.cfg.zones[0].tc_type + 1);
+    s_zones.cfg.zones[0].cal_offset_c += 3.0f;
+    TEST_CHECK(witness_offsets_get(0, &l, &n), "the zone's own dead tc_type / cal_offset_c do not change a J7 stamp");
+    /* a BLOCK latch for the same zone */
+    tc_suspect_note_run_end(0x1u, 0u);
+    TEST_CHECK(tc_suspect_flush() == ESP_OK && tc_suspect_get(0) == TC_SUSPECT_BLOCK, "setup: BLOCK latch stamped");
+    /* the Pico values become unknown (cache row unset): serve nothing, clear nothing, latch holds */
+    test_cfg_set_f32(0x010A, 0.5f, false);
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "unknown Pico value: nothing served");
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(!witness_offsets_dirty(), "unknown clears nothing");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_BLOCK, "the tc_suspect BLOCK latch survives an unknown stamp");
+    TEST_CHECK(tc_suspect_start_refusal(0x1u, NULL, 0), "and still refuses a start");
+    test_cfg_set_f32(0x010A, 0.5f, true);
+    TEST_CHECK(witness_offsets_get(0, &l, &n) && l == 5.0f, "the same Pico values again: the offset serves again");
+    /* the Pico tc_offset_c changes */
+    test_cfg_set_f32(0x010A, 0.7f, true);
+    TEST_CHECK(!witness_offsets_get(0, &l, &n), "Pico tc_offset_c changed: refused at once");
+    zones_witness_on_pico_cfg_changed();
+    float sl[3];
+    int sn[3];
+    uint32_t sm[3];
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0 && !witness_offsets_dirty(), "cleared and persisted by the hook");
+    TEST_CHECK(tc_suspect_get(0) == TC_SUSPECT_NONE, "a KNOWN changed stamp releases the latch (a different thermocouple setup)");
+    /* the Pico tc_type changes */
+    tc_suspect_reset_for_test();
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK && witness_offsets_get(0, &l, &n), "relearned");
+    test_cfg_set_u8(0x0105, 5, true);
+    zones_witness_on_pico_cfg_changed();
+    TEST_CHECK(witness_offsets_snapshot(sl, sn, sm) == 3 && sn[0] == 0, "Pico tc_type changed: the offset is cleared");
+    s_cfg_row_count = 0;
+    witness_offsets_reset_for_test();
+    tc_suspect_reset_for_test();
+}
+
+/* WP8b M1 / L4 on the real accessor: a zone with no TC (mask 0) has an unknown stamp; a zone disabled then re-enabled loses its offset. */
+static void test_wp8b_mask0_and_disable_reenable(void)
+{
+    TEST_SECTION("WP8b M1/L4 -- mask 0 refuses set; a zone disabled then re-enabled loses its learned offset");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    uint32_t m = 7;
+    TEST_CHECK(witness_offsets_set(1, 3.0f, 1) == ESP_OK, "setup: zone 1 learned");
+    const uint8_t keep_mask = s_zones.cfg.zones[2].thermo_mask;
+    TEST_CHECK(zones_config_witness_meaning(2, &m) && (keep_mask != 0u || m == 0u), "zone 2 stamp consistent with its mask");
+    s_zones.cfg.zones[2].thermo_mask = 0u;
+    TEST_CHECK(zones_config_witness_meaning(2, &m) && m == 0u, "mask 0: unknown stamp");
+    TEST_CHECK(witness_offsets_set(2, 1.0f, 1) == ESP_ERR_INVALID_STATE, "mask-0 zone refuses set");
+    s_zones.cfg.zones[2].thermo_mask = keep_mask;
+    const uint8_t keep_count = s_zones.cfg.thermo_count;
+    s_zones.cfg.thermo_count = 1; /* zone 1 disabled */
+    TEST_CHECK(nvs_save() == ESP_OK, "a save with zone 1 disabled");
+    s_zones.cfg.thermo_count = keep_count; /* ... re-enabled */
+    TEST_CHECK(nvs_save() == ESP_OK, "a save with it re-enabled");
+    float l = 0;
+    int n = 0;
+    TEST_CHECK(!witness_offsets_get(1, &l, &n), "zone 1 lost its offset while disabled");
+    witness_offsets_reset_for_test();
+}
+
+static esp_err_t wp8b_failing_cfg_write(const char *rel_path, const void *data, size_t len)
+{
+    (void)rel_path;
+    (void)data;
+    (void)len;
+    return ESP_FAIL;
+}
+
+static void test_wp8b_tc_checked_reports_failed_clear(void)
+{
+    TEST_SECTION("WP8b M3 -- tc_checked answers ok:false when the learned-offset clear did not reach the file");
+    seed_two_zone_pid_baseline();
+    zones_config_load_fault_reset_for_test();
+    witness_offsets_reset_for_test();
+    TEST_CHECK(nvs_save() == ESP_OK, "setup: a save");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "setup: learned");
+    run_zones_pid_post("zone=0&tc_checked=1");
+    TEST_CHECK(strstr(s_last_resp_body, "\"ok\":true") != NULL, "a clean clear answers ok:true");
+    TEST_CHECK(witness_offsets_set(0, 5.0f, 2) == ESP_OK, "learned again");
+    pref_cfg_fs_set_write_fn(wp8b_failing_cfg_write);
+    run_zones_pid_post("zone=0&tc_checked=1");
+    pref_cfg_fs_reset_write_fn_for_test();
+    TEST_CHECK(strstr(s_last_resp_body, "\"ok\":false") != NULL && strstr(s_last_resp_body, "ok\":true") == NULL,
+               "a failed clear is NOT ok:true");
+    TEST_CHECK(witness_offsets_dirty(), "the failed clear stays dirty for the retry");
+    TEST_CHECK(witness_offsets_flush() == ESP_OK && !witness_offsets_dirty(), "the retry persists it");
     witness_offsets_reset_for_test();
 }
 
@@ -17784,6 +17906,9 @@ void run_test_zones_http(void)
     test_zones_config_set_pid_gain_tolerance_boundaries();
     test_in_range_zone_thermo_mask_legacy_fallback_unchanged();
     test_witness_offsets_cleared_on_zone_meaning_change();
+    test_wp8b_j7_stamp_follows_pico_values();
+    test_wp8b_mask0_and_disable_reenable();
+    test_wp8b_tc_checked_reports_failed_clear();
     test_witness_offsets_refused_when_zone_save_fails();
     test_witness_offsets_clear_persisted_by_autosave_flush();
     test_witness_offsets_undecided_boot_stamps_nothing();

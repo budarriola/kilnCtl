@@ -257,13 +257,21 @@ bool witness_offsets_get(uint8_t zone, float *l, int *n)
     *n = g_store_n[zone];
     return true;
 }
-esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
+// WP8b M3: the RAM table is updated first; a failing write returns the error with ram_changed true.
+esp_err_t witness_offsets_set_ex(uint8_t zone, float l, int n, bool *ram_changed)
 {
+    if (ram_changed) *ram_changed = false;
     if (zone >= 3) return ESP_ERR_INVALID_ARG;
+    if (!g_store_ready) return ESP_ERR_INVALID_STATE; // the real store: an unread file changes nothing
     g_store_l[zone] = l;
     g_store_n[zone] = n;
     g_store_writes++;
+    if (ram_changed) *ram_changed = true;
     return g_store_fail ? ESP_FAIL : ESP_OK;
+}
+esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
+{
+    return witness_offsets_set_ex(zone, l, n, NULL);
 }
 
 // ---- fake: event log ------------------------------------------------------------------------------------------------------------------------------
@@ -934,6 +942,15 @@ static void test_learn_undo_reset(void)
     TEST_CHECK(post("action=learn_undo&zone=1") == 409, "only one level");
     g_store_fail = true;
     TEST_CHECK(post("action=reset_learned&zone=all") == 200 && body_has("\"saved\":false"), "a failed write is saved:false, the RAM value stands");
+    g_store_fail = false;
+    // WP8b M3: a failed write still changed the RAM table, so L_z0 must follow it
+    g_store_l[1] = 4.0f;
+    g_store_n[1] = 2;
+    (void)profile_executor_witness_set_lz0(1, 4.0);
+    g_store_fail = true;
+    TEST_CHECK(post("action=reset_learned&zone=1") == 200 && body_has("\"saved\":false"), "a failed reset write is saved:false");
+    profile_executor_witness_snapshot(&s);
+    TEST_CHECK(s.z[1].lz0 == 0.0f, "L_z0 follows the RAM reset even though the write failed");
     g_store_fail = false;
     g_run = false;
     TEST_CHECK(post("action=reset_learned&zone=2") == 200, "reset_learned works between firings (store only)");

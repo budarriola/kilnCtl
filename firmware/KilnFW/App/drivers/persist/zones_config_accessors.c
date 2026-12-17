@@ -106,7 +106,10 @@ bool zones_config_set_coil_power_w(uint8_t zone_index, float power_w)
 }
 
 /* WITNESS_CONE_PLAN WP8: the LIVE meaning stamp of a zone's learned cone offset, read from the RAM config under the
- * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under). */
+ * zones lock (witness_offsets_get() compares it with the stamp the offset was learned under).
+ * WP8b: a zone with no thermocouple (mask 0) has no meaning: *out_meaning = 0 (unknown). A J7 (safety-TC) zone reads the
+ * PICO's tc_type and tc_offset_c (the zone's own tc_type/cal_offset_c are dead for J7; the J7 reading uses the Pico's
+ * safety_tc_type and tc_offset_c 0x010A); 0 (unknown) until both were fetched from the Pico. */
 bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
 {
     if (out_meaning == NULL || zone >= MAX31856_CHANNEL_COUNT || zones_config_is_undecided()) {
@@ -114,10 +117,20 @@ bool zones_config_witness_meaning(uint8_t zone, uint32_t *out_meaning)
     }
     zones_cfg_lock();
     const uint8_t mask = s_zones.cfg.zones[zone].thermo_mask;
-    const uint8_t type = s_zones.cfg.zones[zone].tc_type;
-    const float cal = s_zones.cfg.zones[zone].cal_offset_c;
+    uint8_t type = s_zones.cfg.zones[zone].tc_type;
+    float cal = s_zones.cfg.zones[zone].cal_offset_c;
     const uint16_t tau = s_zones.cfg.zones[zone].tc_sheath_tau_s;
     zones_cfg_unlock();
+    if (mask == 0u) {
+        *out_meaning = 0u;
+        return true;
+    }
+    if (zones_thermo_mask_is_safety_tc(mask)) {
+        if (!zones_get_safety_pico_tc_type(&type) || !zones_get_safety_pico_tc_offset_c(&cal)) {
+            *out_meaning = 0u;
+            return true;
+        }
+    }
     *out_meaning = witness_offsets_meaning_hash(mask, type, cal, tau);
     return true;
 }

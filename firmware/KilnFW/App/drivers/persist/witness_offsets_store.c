@@ -25,25 +25,50 @@ _Static_assert(sizeof(witness_offsets_blob_t) <= PREF_CFG_FS_MAX_ITEM, "witness 
 static bool s_started; /* the file was really read (or confirmed absent on a mounted cfg_fs); under s_mux */
 static bool s_dirty; /* RAM table differs from the file: a clear/set not yet persisted; under s_mux */
 static uint32_t s_gen; /* bumped under s_mux every time s_dirty is set: a persist clears dirty only if unchanged */
-static bool s_file_bad; /* an unusable file exists: never overwrite it (may be a newer build's) */
+static bool s_file_bad; /* an unusable file existed: treated as empty, overwritten by the next write (WP8b M2) */
+static uint8_t s_read_fails; /* consecutive read errors (not "absent"/"bad content"); WITNESS_OFFSETS_READ_RETRIES makes it unusable */
+static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their offset is cleared */
 static witness_offsets_zone_t s_zone[WITNESS_OFFSETS_MAX_ZONES];
 static uint32_t s_cur_meaning[WITNESS_OFFSETS_MAX_ZONES]; /* 0 = no stamp reported yet */
 static uint32_t s_rev;
 /* Both locks are zero-initialised (.bss, not .data: portMUX_INITIALIZER_UNLOCKED and CFG_SAVE_LOCK_INIT carry a
  * non-zero spinlock value) and set up from the const initialisers by lock_init_once(), which EVERY public entry
- * calls first. ONLY the first call is non-atomic: it is witness_offsets_store_start() from nvs_load on the boot task, before any other
- * task can reach this store. */
+ * calls first. WP8b L1: witness_offsets_store_init() is called UNCONDITIONALLY from nvs_load (zones_config_store.c) before
+ * the trustworthy branch, on the boot task before any other task can reach the store, so the lazy path below never runs
+ * concurrently in production; the flag (set only after both locks are built) just keeps it idempotent. */
 static portMUX_TYPE s_mux;
 static cfg_save_lock_t s_save;
-static bool s_lock_ready;
+static volatile int s_lock_state; /* 0 = uninitialised, 2 = ready */
 static void lock_init_once(void)
 {
-    if (!s_lock_ready) {
+    if (s_lock_state != 2) {
+        /* Reached only if nobody called the store's init yet: witness_offsets_store_init() runs from nvs_load on the boot task
+         * before any other task can reach the store (WP8b L1), so this fallback is single-threaded in production. */
         static const portMUX_TYPE k_mux = portMUX_INITIALIZER_UNLOCKED;
         static const cfg_save_lock_t k_init = CFG_SAVE_LOCK_INIT;
         s_mux = k_mux;
         s_save = k_init;
-        s_lock_ready = true;
+        s_lock_state = 2;
+    }
+}
+
+void witness_offsets_store_init(void)
+{
+    lock_init_once();
+}
+
+/* WP8b M3: a failed write queues a flush retry on the flash worker (registered by zones_config_store.c nvs_load; NULL in
+ * host tests that do not care). Never called under s_save. */
+static void (*volatile s_flush_requester)(void);
+void witness_offsets_set_flush_requester(void (*fn)(void))
+{
+    s_flush_requester = fn;
+}
+static void request_flush_retry(void)
+{
+    void (*fn)(void) = s_flush_requester;
+    if (fn != NULL) {
+        fn();
     }
 }
 
@@ -91,7 +116,8 @@ bool witness_offsets_blob_validate(const void *bytes, size_t len)
         return false;
     }
     for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
-        if (b.zone[z].reserved != 0u || !witness_offsets_values_ok(b.zone[z].l, (int)b.zone[z].n)) {
+        if (b.zone[z].reserved != 0u || !witness_offsets_values_ok(b.zone[z].l, (int)b.zone[z].n) ||
+            (b.zone[z].n > 0 && b.zone[z].meaning == 0u)) { /* WP8b L4: a learned zone always carries a stamp */
             return false;
         }
     }
@@ -100,14 +126,17 @@ bool witness_offsets_blob_validate(const void *bytes, size_t len)
 
 uint32_t witness_offsets_meaning_hash(uint8_t thermo_mask, uint8_t tc_type, float cal_offset_c, uint16_t tau_s)
 {
-    uint32_t bits;
+    /* WP8b L2: the calibration is quantised to 0.01 C (raw float bits made 1.004 and 1.0041 different meanings). */
+    int32_t q;
     if (cal_offset_c != cal_offset_c) {
-        bits = 0x7FC00000u;
-    } else if (cal_offset_c == 0.0f) {
-        bits = 0u;
+        q = INT32_MIN;
     } else {
-        memcpy(&bits, &cal_offset_c, sizeof(bits));
+        float c = cal_offset_c * 100.0f;
+        if (c > 1.0e6f) c = 1.0e6f;
+        if (c < -1.0e6f) c = -1.0e6f;
+        q = (int32_t)lroundf(c);
     }
+    const uint32_t bits = (uint32_t)q;
     const uint8_t b[8] = { thermo_mask,
                            tc_type,
                            (uint8_t)(tau_s & 0xFFu),
@@ -139,7 +168,7 @@ static void blob_from_ram(witness_offsets_blob_t *out, uint32_t *gen)
 /* Caller holds s_save. RAM is already updated; this only persists. Never writes before a real read of the file. */
 static esp_err_t persist_locked(void)
 {
-    if (!s_started || cfg_save_lock_reset_refused() || s_file_bad) { /* unread file, reset in flight, or bad file */
+    if (!s_started || cfg_save_lock_reset_refused()) { /* unread file or reset in flight (a bad file is overwritten, WP8b M2) */
         return ESP_ERR_INVALID_STATE;
     }
     witness_offsets_blob_t blob;
@@ -149,6 +178,7 @@ static esp_err_t persist_locked(void)
     esp_err_t err = pref_cfg_fs_commit(WITNESS_OFFSETS_FILE_PATH, &blob, sizeof(blob), new_rev, "witness offsets");
     if (err == ESP_OK) {
         s_rev = new_rev;
+        s_file_bad = false;
         portENTER_CRITICAL(&s_mux);
         if (s_gen == gen) { /* a change made during the commit stays dirty */
             s_dirty = false;
@@ -179,16 +209,29 @@ static esp_err_t load_locked(void)
     size_t flen = 0;
     esp_err_t ferr = cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, fbuf, sizeof(fbuf), &flen);
     if (ferr != ESP_ERR_NOT_FOUND && ferr != ESP_OK && ferr != ESP_ERR_INVALID_SIZE) {
-        /* A transient read error says nothing about the file: stay unstarted (nothing is written) and retry. */
-        ESP_LOGW(TAG, "learned-offset file read failed (%s): retrying on the next flush/set", esp_err_to_name(ferr));
-        return ESP_ERR_INVALID_STATE;
+        /* A transient read error says nothing about the file: stay unstarted (nothing is written) and retry, but
+         * WITNESS_OFFSETS_READ_RETRIES consecutive failures make the file unusable (WP8b M2) so it cannot block learning
+         * or a restore for good. */
+        if (s_read_fails < 255u) s_read_fails++;
+        if (s_read_fails < WITNESS_OFFSETS_READ_RETRIES) {
+            ESP_LOGW(TAG, "learned-offset file read failed (%s, try %u of %u): retrying on the next flush/set",
+                     esp_err_to_name(ferr), (unsigned)s_read_fails, (unsigned)WITNESS_OFFSETS_READ_RETRIES);
+            return ESP_ERR_INVALID_STATE;
+        }
+        ESP_LOGE(TAG, "learned-offset file read failed %u times (%s): treated as unusable", (unsigned)s_read_fails,
+                 esp_err_to_name(ferr));
+        ferr = ESP_FAIL; /* falls into the unusable branch below */
     }
+    s_read_fails = 0;
     if (ferr != ESP_ERR_NOT_FOUND &&
         (ferr != ESP_OK || flen != 4 + sizeof(blob) || !witness_offsets_blob_validate(fbuf + 4, sizeof(blob)))) {
-        ESP_LOGE(TAG, "learned-offset file %s exists but is unusable (read=%s, %u bytes) -- no offsets this boot",
+        ESP_LOGE(TAG, "learned-offset file %s exists but is unusable (read=%s, %u bytes) -- treated as empty, will be overwritten",
                  WITNESS_OFFSETS_FILE_PATH, esp_err_to_name(ferr), (unsigned)flen);
         err = ESP_ERR_INVALID_RESPONSE;
         s_file_bad = true;
+        portENTER_CRITICAL(&s_mux);
+        mark_dirty_locked(); /* the next flush rewrites it */
+        portEXIT_CRITICAL(&s_mux);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));
@@ -214,7 +257,8 @@ static void reconcile_ram(size_t count)
     uint32_t cleared = 0;
     portENTER_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
-        if (s_cur_meaning[z] != 0u && s_zone[z].n > 0 && s_zone[z].meaning != s_cur_meaning[z]) {
+        if (s_zone[z].n > 0 &&
+            ((s_cur_meaning[z] != 0u && s_zone[z].meaning != s_cur_meaning[z]) || (s_gone_mask & (1u << z)))) {
             memset(&s_zone[z], 0, sizeof(s_zone[z]));
             cleared |= 1u << z;
             mark_dirty_locked();
@@ -223,7 +267,7 @@ static void reconcile_ram(size_t count)
     portEXIT_CRITICAL(&s_mux);
     for (size_t z = 0; z < count; z++) {
         if (cleared & (1u << z)) {
-            ESP_LOGW(TAG, "z%u cal: learned offset cleared (thermocouple, type, calibration or lag changed)",
+            ESP_LOGW(TAG, "z%u cal: learned offset cleared (thermocouple, type, calibration or lag changed, or zone disabled)",
                      (unsigned)(z + 1));
         }
     }
@@ -268,15 +312,18 @@ bool witness_offsets_get(uint8_t zone, float *l, int *n)
     return true;
 }
 
-esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
+esp_err_t witness_offsets_set_ex(uint8_t zone, float l, int n, bool *ram_changed)
 {
+    if (ram_changed != NULL) {
+        *ram_changed = false;
+    }
     if (zone >= WITNESS_OFFSETS_MAX_ZONES || !witness_offsets_values_ok(l, n)) {
         return ESP_ERR_INVALID_ARG;
     }
     lock_init_once();
     uint32_t live = 0;
     if (n > 0 && !live_meaning(zone, &live)) {
-        return ESP_ERR_INVALID_STATE; /* the zone's meaning stamp is not known yet: nothing to stamp the offset with */
+        return ESP_ERR_INVALID_STATE; /* the zone's meaning stamp is not known (no TC, or J7 Pico values pending) */
     }
     cfg_save_lock_take(&s_save);
     esp_err_t err = load_locked();
@@ -291,6 +338,9 @@ esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
     if (memcmp(&nz, &s_zone[zone], sizeof(nz)) != 0) {
         s_zone[zone] = nz;
         mark_dirty_locked();
+        if (ram_changed != NULL) {
+            *ram_changed = true;
+        }
     }
     dirty = s_dirty;
     portEXIT_CRITICAL(&s_mux);
@@ -298,10 +348,60 @@ esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
         err = persist_locked();
     }
     cfg_save_lock_give(&s_save);
+    if (err != ESP_OK) {
+        request_flush_retry(); /* RAM changed but the write failed: retry on the flash worker */
+    }
+    return err;
+}
+
+esp_err_t witness_offsets_set(uint8_t zone, float l, int n)
+{
+    return witness_offsets_set_ex(zone, l, n, NULL);
+}
+
+static uint32_t s_clear_all_calls; /* host tests: how many times clear_all ran */
+uint32_t witness_offsets_clear_all_calls_for_test(void)
+{
+    return s_clear_all_calls;
+}
+
+esp_err_t witness_offsets_clear_all(void)
+{
+    s_clear_all_calls++;
+    lock_init_once();
+    cfg_save_lock_take(&s_save);
+    esp_err_t err = load_locked();
+    if (!s_started) {
+        cfg_save_lock_give(&s_save);
+        return err;
+    }
+    err = ESP_OK;
+    bool dirty;
+    portENTER_CRITICAL(&s_mux);
+    for (size_t z = 0; z < WITNESS_OFFSETS_MAX_ZONES; z++) {
+        if (s_zone[z].n != 0u || s_zone[z].l != 0.0f || s_zone[z].meaning != 0u) {
+            memset(&s_zone[z], 0, sizeof(s_zone[z]));
+            mark_dirty_locked();
+        }
+    }
+    dirty = s_dirty;
+    portEXIT_CRITICAL(&s_mux);
+    if (dirty) {
+        err = persist_locked();
+    }
+    cfg_save_lock_give(&s_save);
+    if (err != ESP_OK) {
+        request_flush_retry();
+    }
     return err;
 }
 
 esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count)
+{
+    return witness_offsets_zones_changed_ex(meaning, count, 0u);
+}
+
+esp_err_t witness_offsets_zones_changed_ex(const uint32_t *meaning, size_t count, uint8_t gone_mask)
 {
     if (meaning == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -315,6 +415,7 @@ esp_err_t witness_offsets_zones_changed(const uint32_t *meaning, size_t count)
     for (size_t z = 0; z < count; z++) {
         s_cur_meaning[z] = meaning[z];
     }
+    s_gone_mask = gone_mask; /* reconcile_ram clears a disabled zone's offset (now, or once the file is read) */
     started = s_started;
     portEXIT_CRITICAL(&s_mux);
     if (started) {
@@ -375,7 +476,7 @@ bool witness_offsets_can_persist(void)
     lock_init_once();
     cfg_save_lock_take(&s_save);
     (void)load_locked();
-    bool ok = s_started && !s_file_bad && cfg_fs_is_available() && !cfg_save_lock_reset_refused();
+    bool ok = s_started && cfg_fs_is_available() && !cfg_save_lock_reset_refused();
     cfg_save_lock_give(&s_save);
     return ok;
 }
@@ -388,6 +489,8 @@ esp_err_t witness_offsets_erase_for_reset(void)
     portENTER_CRITICAL(&s_mux);
     memset(s_zone, 0, sizeof(s_zone));
     s_dirty = false;
+    s_file_bad = false;
+    s_read_fails = 0;
     portEXIT_CRITICAL(&s_mux);
     cfg_save_lock_give(&s_save);
     return err;
@@ -460,6 +563,9 @@ esp_err_t witness_offsets_import(const float l[WITNESS_OFFSETS_MAX_ZONES], const
         err = persist_locked();
     }
     cfg_save_lock_give(&s_save);
+    if (err != ESP_OK) {
+        request_flush_retry();
+    }
     if (cleared_mask != NULL) {
         *cleared_mask = cleared;
     }
@@ -478,8 +584,12 @@ void witness_offsets_reset_for_test(void)
     s_started = false;
     s_dirty = false;
     s_gen = 0;
-    s_lock_ready = false;
+    s_lock_state = 0;
     s_file_bad = false;
+    s_read_fails = 0;
+    s_gone_mask = 0;
+    s_clear_all_calls = 0;
+    s_flush_requester = NULL;
     s_rev = 0;
     memset(s_zone, 0, sizeof(s_zone));
     memset(s_cur_meaning, 0, sizeof(s_cur_meaning));
