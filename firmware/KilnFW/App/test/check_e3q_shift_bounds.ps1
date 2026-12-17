@@ -1,7 +1,7 @@
 # check_e3q_shift_bounds.ps1 -- E3y MED-5 of docs/AUTOTUNE_ALL_ZONES_PLAN.md: a regeneration of the sim_autotune_e3q k_shift[] table may not RAISE an existing
 # bound. Diffs the table in the working copy against the committed table at -Base (default origin/main, the promoted baseline; pass -Base origin/dev to compare
 # against the dev tip). A raised bound passes only when its note contains a coordinator ruling token "RULING:<id>"; GEN mode never writes that token and a
-# KNOWN_FAIL note does not contain it. New entries (no match at -Base) are findings, not raises. Fails closed: a file or table missing at the base, an entry the
+# KNOWN_FAIL note does not contain it. New entries (no match at -Base) are findings, not raises. A file that does not exist at a resolving base is all-new (nothing to raise): PASS. Fails closed: a base ref that does not resolve, a table missing in the working copy, an entry the
 # parser cannot read (every "{" followed by a string literal must parse), or a table that parses empty is an error (exit 2). Exit 0 PASS, 1 FAIL, 2 error.
 # Entry forms read: {"p","m",1.0}  {"p","m",1.0,NULL}  {"p","m",1.0,"note"}  {"p","m",1.0,"note part 1" "note part 2"} (adjacent literals are concatenated).
 param([string]$Base = "origin/main", [string]$File = "firmware/KilnFW/App/test/sim_autotune_e3q.c")
@@ -28,8 +28,12 @@ function Read-ShiftTable([string[]]$lines) {
 }
 try {
     $newTbl = Read-ShiftTable (Get-Content -LiteralPath (Join-Path $repoRoot $File))
+    & git rev-parse --verify --quiet "${Base}^{commit}" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Host "check_e3q_shift_bounds: ERROR base ref $Base does not exist (fail closed)"; exit 2 }
+    $ErrorActionPreference = "Continue"
     $oldRaw = & git show "${Base}:${File}" 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $oldRaw) { Write-Host "check_e3q_shift_bounds: ERROR $File does not exist at $Base (fail closed; pass -Base <ref that has it>)"; exit 2 }
+    $ErrorActionPreference = "Stop"
+    if ($LASTEXITCODE -ne 0 -or -not $oldRaw) { Write-Host "check_e3q_shift_bounds: file new at ${Base}: nothing to compare"; Write-Host "check_e3q_shift_bounds: PASS"; exit 0 }
     $oldTbl = Read-ShiftTable $oldRaw
 } catch { Write-Host "check_e3q_shift_bounds: ERROR $_"; exit 2 }
 $bad = 0
