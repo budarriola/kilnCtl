@@ -22,6 +22,9 @@ static bool s_started;
 static bool s_dirty;
 static uint32_t s_gen;
 static bool s_file_bad;
+/* Bytes of the unusable file seen at load (see witness_offsets_store.c): the .bad copy needs no cfg_fs_read on the executor's run-end path. */
+static uint8_t s_bad_raw[4 + sizeof(tc_suspect_blob_t) + 32];
+static size_t s_bad_len;
 static tc_suspect_zone_t s_zone[TC_SUSPECT_MAX_ZONES];
 static uint32_t s_cur_meaning[TC_SUSPECT_MAX_ZONES];
 static uint8_t s_pend_block, s_pend_warn; /* executor-noted, not yet persisted */
@@ -78,10 +81,8 @@ static esp_err_t persist_locked(void)
 {
     if (!s_started || cfg_save_lock_reset_refused()) return ESP_ERR_INVALID_STATE;
     if (s_file_bad) { /* WP8b M-b: keep one copy of the unusable file before the explicit write replaces it */
-        uint8_t raw[4 + sizeof(tc_suspect_blob_t) + 32];
-        size_t rlen = 0;
-        if (cfg_fs_read(TC_SUSPECT_FILE_PATH, raw, sizeof(raw), &rlen) == ESP_OK && rlen > 0) {
-            if (cfg_fs_write_atomic(TC_SUSPECT_BAD_COPY_NAME, raw, rlen) != ESP_OK)
+        if (s_bad_len > 0) {
+            if (cfg_fs_write_atomic(TC_SUSPECT_BAD_COPY_NAME, s_bad_raw, s_bad_len) != ESP_OK)
                 ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", TC_SUSPECT_BAD_COPY_NAME);
         }
     }
@@ -131,6 +132,8 @@ static esp_err_t load_locked(void)
         ESP_LOGE(TAG, "suspect file %s exists but is unusable (%s, %u bytes) -- treated as empty; kept until an explicit write", TC_SUSPECT_FILE_PATH,
                  esp_err_to_name(ferr), (unsigned)flen);
         s_file_bad = true;
+        s_bad_len = (ferr == ESP_OK && flen > 0 && flen <= sizeof(s_bad_raw)) ? flen : 0;
+        if (s_bad_len > 0) memcpy(s_bad_raw, fbuf, s_bad_len);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));

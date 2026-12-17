@@ -26,6 +26,10 @@ static bool s_started; /* the file was really read (or confirmed absent on a mou
 static bool s_dirty; /* RAM table differs from the file: a clear/set not yet persisted; under s_mux */
 static uint32_t s_gen; /* bumped under s_mux every time s_dirty is set: a persist clears dirty only if unchanged */
 static bool s_file_bad; /* an unusable file existed: treated as empty, overwritten by the next write (WP8b M2) */
+/* Bytes of the unusable file seen at load, kept so persist_locked can write the .bad copy without re-reading the file (the run-end path
+ * on the executor stack must not gain a cfg_fs_read frame). s_bad_len 0 = nothing to copy (too big, or not read). */
+static uint8_t s_bad_raw[4 + sizeof(witness_offsets_blob_t) + 64];
+static size_t s_bad_len;
 static bool s_clear_all_pending; /* clear_all ran before the file was read: applied (and marked dirty) by load_locked */
 static uint8_t s_gone_mask; /* zones the zones config no longer enables (thermo_count lowered): their offset is cleared */
 static witness_offsets_zone_t s_zone[WITNESS_OFFSETS_MAX_ZONES];
@@ -174,10 +178,8 @@ static esp_err_t persist_locked(void)
     if (s_file_bad) {
         /* WP8b M-b: an unusable (or newer build's) file is replaced only by this explicit write, after one copy to
          * witness_off.bad (replacing any older .bad). A file too big to copy is replaced with a warning. */
-        uint8_t raw[4 + sizeof(witness_offsets_blob_t) + 64];
-        size_t rlen = 0;
-        if (cfg_fs_read(WITNESS_OFFSETS_FILE_PATH, raw, sizeof(raw), &rlen) == ESP_OK && rlen > 0) {
-            if (cfg_fs_write_atomic(WITNESS_OFFSETS_BAD_COPY_NAME, raw, rlen) != ESP_OK) {
+        if (s_bad_len > 0) {
+            if (cfg_fs_write_atomic(WITNESS_OFFSETS_BAD_COPY_NAME, s_bad_raw, s_bad_len) != ESP_OK) {
                 ESP_LOGW(TAG, "could not keep a copy of the unusable file as %s", WITNESS_OFFSETS_BAD_COPY_NAME);
             }
         } else {
@@ -237,6 +239,8 @@ static esp_err_t load_locked(void)
                  WITNESS_OFFSETS_FILE_PATH, esp_err_to_name(ferr), (unsigned)flen);
         err = ESP_ERR_INVALID_RESPONSE;
         s_file_bad = true;
+        s_bad_len = (ferr == ESP_OK && flen > 0 && flen <= sizeof(s_bad_raw)) ? flen : 0;
+        if (s_bad_len > 0) memcpy(s_bad_raw, fbuf, s_bad_len);
     } else if (ferr == ESP_OK) {
         memcpy(&blob, fbuf + 4, sizeof(blob));
         memcpy(&rev, fbuf, sizeof(rev));
