@@ -330,8 +330,12 @@ async function main() {
     const pages = walkFiles(DIR).filter((f) => /_page\.html$/.test(f)).map((f) => path.basename(f));
     if (pages.length < 10) throw new Error(`only ${pages.length} *_page.html found; scan is broken`);
     scriptDelayMs = 1500;
-    for (let i = 0; i < pages.length; i += 6) {
-      const res = await Promise.all(pages.slice(i, i + 6).map((p) => checkPage(cdpPort, base, p, p === 'readiness_page.html' ? READY_PROBE : '[]', scriptDelayMs + 1500, true)));
+    // Chrome allows 6 connections per host. Each delayed page parks its 3 held-back script requests on them for the whole
+    // delay, so parallel pages starve each other's /api fetches until the scripts release, and the race the pass exists to
+    // expose (fetch callbacks running BEFORE app.js) became load-dependent. One page at a time keeps the fetches free.
+    const RACE_CONCURRENCY = 1;
+    for (let i = 0; i < pages.length; i += RACE_CONCURRENCY) {
+      const res = await Promise.all(pages.slice(i, i + RACE_CONCURRENCY).map((p) => checkPage(cdpPort, base, p, p === 'readiness_page.html' ? READY_PROBE : '[]', scriptDelayMs + 1500, true)));
       res.forEach((f, j) => {
         console.log(`ui_content_smoke: ${pages[i + j]} (scripts delayed ${scriptDelayMs} ms): ${f.length ? f.length + ' failure(s)' : 'ok'}`);
         failures = failures.concat(f);
