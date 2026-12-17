@@ -769,6 +769,7 @@ static void case_trace_16h(void)
         for (unsigned k = 0; k < 3; k++) {
             w->s_t[k] = 25.0f + 0.02f * (float)s + (float)k;
             w->s_d[k] = (s % 6u) < 3u ? 1.0f : 0.0f; /* a relay on half of the time */
+            w->s_on[k] = w->s_d[k];
         }
         az_trace_sample(w, (uint8_t)(p == 0 ? 0 : 1));
         { /* production order (az_on_sample, then az_climb_end_check): the last CLIMB sample is pushed, THEN the hold-now event is raised */
@@ -836,6 +837,7 @@ static void tr_push(az_ws_t *w, unsigned n, az_p_t ph, uint8_t seg, float t, flo
         for (unsigned k = 0; k < 3; k++) {
             w->s_t[k] = t;
             w->s_d[k] = d;
+            w->s_on[k] = d;
         }
         az_trace_sample(w, seg);
     }
@@ -875,6 +877,7 @@ static void case_trace_edges(void)
     w->zi[2] = 2;
     char err[96] = {0};
     TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the claim is accepted");
+    az_commit_start(7u); /* E6b: the trace and result are cleared with the executor-accepted start, not at the claim */
     TEST_CHECK(AZ_TRACE_STRIDE == 4u && s_at.az_trace_period_s == 40u, "through az_claim: the stride is exactly 4 and the period 40 s");
     tr_push(w, 20u, AZ_P_HOLD, 1, 300.0f, 0.5f);
     TEST_CHECK(s_at.trace_count == 5u, "20 samples = 5 stored");
@@ -885,10 +888,12 @@ static void case_trace_edges(void)
     w->zi[1] = 1;
     w->zi[2] = 2;
     TEST_CHECK(az_claim(w, 7u, 1000.0f, err, sizeof(err)), "the second claim is accepted");
+    TEST_CHECK(s_at.trace_count == 5u, "E6b MED-4: the claim itself leaves the previous trace alone (a refused start must not wipe it)");
+    az_commit_start(7u);
     {
         bool zero = true;
         for (unsigned i = 0; i < AUTOTUNE_ENGINE_MAX_SAMPLES; i++) zero = zero && s_at.az_trace_seg[i] == 0u && s_at.az_trace_duty[0][i] == 0u && s_at.az_trace_duty[2][i] == 0u;
-        TEST_CHECK(s_at.trace_count == 0u && zero, "a second claim resets the trace: count 0, duty and marker columns zero");
+        TEST_CHECK(s_at.trace_count == 0u && zero, "a second accepted start resets the trace: count 0, duty and marker columns zero");
     }
     s_at.state = AUTOTUNE_ENGINE_IDLE;
 
@@ -947,7 +952,7 @@ static void case_dead_and_weak(void)
         char m[160];
         snprintf(m, sizeof(m), "dead zone 1 (x%.2f): ABORTED early with the weak-or-dead message naming zone 1", (double)k_dead[i]);
         TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 3600 &&
-                       strstr(o.reason, "zone 1 or a neighbour: element weak or dead, or TC out of place") != NULL, m);
+                       strstr(o.reason, "zone 2 or a neighbour: element weak or dead, or TC out of place") != NULL, m);
         snprintf(m, sizeof(m), "dead zone 1 (x%.2f): relays off, board lock cleared, workspace freed, no model offered", (double)k_dead[i]);
         TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL && !autotune_engine_accept(NULL, NULL), m);
     }
@@ -976,7 +981,7 @@ static void case_dead_and_weak(void)
     {
         m1_inject_t inj = {.inject_fault_at = -1, .inject_pause_at = -1, .abort_at = -1, .kill_zone = 1, .kill_at_c = 600.0f};
         m1_run("big_uncoupled", &inj, 16 * 3600, &o);
-        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 16 * 3600 - 1000 && strstr(o.reason, "zone 1 or a neighbour: element weak or dead, or TC out of place") != NULL,
+        TEST_CHECK(o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && o.ticks < 16 * 3600 - 1000 && strstr(o.reason, "zone 2 or a neighbour: element weak or dead, or TC out of place") != NULL,
                    "an element that dies at 600 C in ramp 1 aborts, naming zone 1");
         TEST_CHECK(o.relays_off && o.board_free && s_at.az_ws == NULL, "...with relays off and the board lock cleared");
         printf("  PRESET element dies at 600 C (zone 1) -> state %d at %.2f h, %d s after the death (%.1f min), reason \"%s\"\n", (int)o.state, (double)o.ticks / 3600.0,
@@ -988,8 +993,8 @@ static void case_dead_and_weak(void)
         s_pwr_z1 = 0.2f;
         m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
         s_pwr_z1 = 1.0f;
-        const bool named0 = strstr(o.reason, "zone 0 ") != NULL;
-        TEST_CHECK(o.ended && !named0 && ((o.state == AUTOTUNE_ENGINE_ABORTED && (strstr(o.reason, "zone 1") != NULL || strstr(o.reason, "zone 2") != NULL)) ||
+        const bool named0 = strstr(o.reason, "zone 1 ") != NULL;
+        TEST_CHECK(o.ended && !named0 && ((o.state == AUTOTUNE_ENGINE_ABORTED && (strstr(o.reason, "zone 2") != NULL || strstr(o.reason, "zone 3") != NULL)) ||
                                           (o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u)),
                    "a 20 % element in slot 1: an abort naming zone 1 or 2, or a flagged DONE, never zone 0");
         printf("  PRESET weak zone 1 x0.20 (big_uncoupled) -> state %d flags 0x%04X at %.2f h reason \"%.90s\"\n", (int)o.state, (unsigned)o.flags, (double)o.ticks / 3600.0, o.reason);
@@ -1226,7 +1231,7 @@ static void case_e3o_relay(void)
     s_m1_kill_relay = 2;
     m1_run("big_uncoupled", NULL, 16 * 3600 + 600, &o);
     m1_common(&o, "e3o relay dead element");
-    TEST_CHECK(o.ended && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 1") != NULL,
+    TEST_CHECK(o.ended && o.ticks < (int)AUTOTUNE_AZ_RUN_CAP_S && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 2") != NULL,
                "case 6: a dead element in the relay phase ends ABORTED naming the zone, relays off, inside the cap");
     printf("  e3o dead element: %d relay ticks, state %d flags 0x%05X reason \"%.70s\"\n", o.relay_ticks, (int)o.state, (unsigned)o.flags, o.reason);
     s_m1_kill_relay = 0;

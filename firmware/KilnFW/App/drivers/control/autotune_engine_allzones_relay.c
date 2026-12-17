@@ -419,7 +419,7 @@ static AZ_NOINLINE void az_rl_quick(az_ws_t *w, uint8_t zone, const char *why)
 {
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_BLOCKED;
     if (zone == 0xFFu) snprintf(w->msg, sizeof(w->msg), "hand-over: claim blocked (%.40s): Quick result", why);
-    else snprintf(w->msg, sizeof(w->msg), "hand-over: zone %u blocked (%.40s): Quick result", (unsigned)zone, why);
+    else snprintf(w->msg, sizeof(w->msg), "hand-over: zone %u blocked (%.40s): Quick result", (unsigned)zone + 1u, why);
     az_rl_end_run(w, true);
 }
 
@@ -458,7 +458,7 @@ static AZ_NOINLINE bool az_rl_claim(az_ws_t *w)
         if (w->rl_claimed & (1u << k)) continue;
         const int rc = az_rl_claim_one(w, k, &why);
         if (rc == 2) { /* a latched zone is a guard trip that survived the stop, not a busy claimant: ABORTED, no Quick result */
-            snprintf(w->msg, sizeof(w->msg), "zone %u: blocked by a guard trip at the hand-over", (unsigned)w->zi[k]);
+            snprintf(w->msg, sizeof(w->msg), "zone %u: blocked by a guard trip at the hand-over", (unsigned)w->zi[k] + 1u);
             az_rl_end_run(w, false);
             return false;
         }
@@ -500,8 +500,8 @@ static AZ_NOINLINE bool az_rl_read(az_ws_t *w)
             w->rl_raw_c[k] = c;
             w->last_good_c[k] = zones_config_apply_cal(w->zi[k], c);
             w->rl_inv[k] = 0u;
-        } else if (++w->rl_inv[k] >= AZ_SENSOR_INVALID_TICKS) {
-            snprintf(w->msg, sizeof(w->msg), "zone %u: thermocouple reading invalid", (unsigned)w->zi[k]);
+        } else if (w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)), ++w->rl_inv[k] >= AZ_SENSOR_INVALID_TICKS) {
+            snprintf(w->msg, sizeof(w->msg), "zone %u: thermocouple reading invalid", (unsigned)w->zi[k] + 1u);
             az_rl_end_run(w, false);
             return false;
         }
@@ -548,7 +548,7 @@ static AZ_NOINLINE void az_rl_trip(az_ws_t *w, uint8_t k)
     } else {
         relay_authority_set_zone_blocked(zi, true);
     }
-    snprintf(w->msg, sizeof(w->msg), "zone %u: relay guard tripped: %.60s", (unsigned)zi, gs->detail);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: relay guard tripped: %.60s", (unsigned)zi + 1u, gs->detail);
     az_rl_end_run(w, false);
 }
 
@@ -588,7 +588,7 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
         const bool rose = az_rl_hist_mean(w, k) - w->rl_off_c[k] >= AZ_RL_KILN_RISE_C;
         if (rose && ((gs->off_window_active && gs->off_window_elapsed_s >= settle) || (float)w->rl_off_s[k] >= settle)) {
             az_rl_raise_global(false);
-            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k],
+            snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC at the kiln limit with heat commanded off %us)", (unsigned)w->zi[k] + 1u,
                      (double)w->last_good_c[k], (unsigned)w->rl_off_s[k]);
             w->rl_vf = false;
             az_rl_end_run(w, false);
@@ -598,7 +598,7 @@ static AZ_NOINLINE bool az_rl_weld_or_release(az_ws_t *w, uint8_t hot)
     w->rl_vf = false;
     az_relay_release(w); /* relays off, claims and K4 released now */
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
-    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is at the kiln limit: Quick result", (unsigned)w->zi[hot], (double)w->last_good_c[hot]);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is at the kiln limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)w->last_good_c[hot]);
     az_rl_end_run(w, true);
     return true;
 }
@@ -681,7 +681,7 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         if (best >= (double)AZ_RL_WELD_SLOPE_C_MIN) {
             az_rl_raise_global(false);
             snprintf(w->msg, sizeof(w->msg), "zone %u: possible welded relay or SSR (%.1fC over T_test, still rising %.2f C/min after %us with every relay commanded off)",
-                     (unsigned)w->zi[bk], (double)(w->last_good_c[bk] - w->t_test_c), best, (unsigned)w->rl_vf_s);
+                     (unsigned)w->zi[bk] + 1u, (double)(w->last_good_c[bk] - w->t_test_c), best, (unsigned)w->rl_vf_s);
             az_rl_end_run(w, false);
             return true;
         }
@@ -693,13 +693,13 @@ static AZ_NOINLINE bool az_rl_limit(az_ws_t *w)
         return false;
     }
     if (w->last_good_c[hot] - w->last_good_c[cold] > 1.5f * bmax) { /* one zone far below the others: its element is weak or dead (the others carry the common input) */
-        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0fC over)", (unsigned)w->zi[cold], (unsigned)w->zi[hot],
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead during the relay (zone %u is %.0fC over)", (unsigned)w->zi[cold] + 1u, (unsigned)w->zi[hot] + 1u,
                  (double)(c - w->t_test_c));
         az_rl_end_run(w, false);
         return true;
     }
     w->flags |= AUTOTUNE_AZ_FLAG_RELAY_LIMIT;
-    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is over the relay limit: Quick result", (unsigned)w->zi[hot], (double)c);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %.1fC is over the relay limit: Quick result", (unsigned)w->zi[hot] + 1u, (double)c);
     az_rl_end_run(w, true);
     return true;
 }
@@ -754,7 +754,7 @@ static AZ_NOINLINE bool az_rl_guards(az_ws_t *w, bool hi)
         const uint8_t zi = w->zi[k];
         src = 0u;
         if (relay_authority_zone_blocked(s_at.safety, zi, &src)) {
-            snprintf(w->msg, sizeof(w->msg), "zone %u: blocked during the relay (guard trip or heat block), sources 0x%02X", (unsigned)zi, (unsigned)src);
+            snprintf(w->msg, sizeof(w->msg), "zone %u: blocked during the relay (guard trip or heat block), sources 0x%02X", (unsigned)zi + 1u, (unsigned)src);
             az_rl_end_run(w, false);
             return false;
         }
@@ -841,6 +841,7 @@ static AZ_NOINLINE void az_rl_sample(az_ws_t *w)
     for (uint8_t k = 0; k < w->nz; k++) {
         w->s_t[k] = w->rl_acc_t[k] * inv;
         w->rl_raw[k][w->rl_raw_pos] = w->rl_acc_on[k] * inv;
+        w->s_on[k] = az_clamp01(w->rl_acc_on[k] * inv); /* E6b: the trace's raw delivered fraction */
         float m = 0.0f;
         const uint8_t bn = w->rl_bn[k] != 0u ? w->rl_bn[k] : (uint8_t)AZ_DELIVERED_WIN_SAMPLES;
         const uint8_t n = (uint8_t)(w->rl_raw_n + 1u > bn ? bn : w->rl_raw_n + 1u);
@@ -999,6 +1000,7 @@ void az_relay_tick(az_ws_t *w)
         az_finish(w, false, "stopped by the operator");
         return;
     }
+    const uint32_t rl_s0 = (uint32_t)w->rl_s;
     if (w->rl_st == AZ_RL_STOP && !az_rl_stop(w)) {
         az_rl_finish(w);
         return;
@@ -1008,6 +1010,7 @@ void az_relay_tick(az_ws_t *w)
         return;
     }
     if (w->rl_st == AZ_RL_DRIVE) az_rl_drive(w);
+    if ((uint32_t)w->rl_s == rl_s0) az_trace_gap_tick(w, 7u); /* E6b: a tick that gathered no sample (hand-over, claim, weld-verification window, an early return) still advances the trace clock */
     az_rl_finish(w);
 }
 

@@ -30,12 +30,18 @@ void autotune_engine_compute_rga(const autotune_coupling_matrix_t *m, autotune_r
 static uint8_t f_az_mask = 0x03u;
 static az_result_t f_az_res[3];
 bool autotune_engine_get_az_result(uint8_t z, az_result_t *out) { if (!out || z >= 3u) return false; *out = f_az_res[z]; return true; }
-void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = f_az_mask; }
+static int f_live_set_calls; /* E6b MED-3: the handlers must never read the LIVE zones config for a run's status, CSV or accept */
+void autotune_az_tuned_set(autotune_az_set_t *out) { memset(out, 0, sizeof(*out)); out->tuned_mask = f_az_mask; f_live_set_calls++; }
 static size_t f_az_total;
 static int f_az_calls;
+static uint32_t f_gen_now;     /* E6b: the engine's run generation as the CSV reader sees it per batch */
+static int f_gen_bump_on_call; /* bump it during this getter call (1-based), 0 = never */
+static int f_az_event_only_from = -1; /* rows from this index are event-only markers */
+uint32_t autotune_engine_az_run_gen(void) { return f_gen_now; }
 size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start, size_t max)
 {
     f_az_calls++;
+    if (f_gen_bump_on_call != 0 && f_az_calls == f_gen_bump_on_call) f_gen_now++;
     size_t n = 0;
     while (n < max && start + n < f_az_total) {
         const size_t i = start + n;
@@ -44,6 +50,7 @@ size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start, 
         out[n].reading_dc[1] = (int16_t)(AUTOTUNE_TRACE_TEMP_INVALID);
         out[n].reading_dc[2] = 0;
         out[n].duty[0] = 255; out[n].duty[1] = 51; /* 1.000, 0.200 */
+        if (f_az_event_only_from >= 0 && (int)i >= f_az_event_only_from) out[n].q = AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY;
         out[n].seg = (uint8_t)(i == 0 ? (AUTOTUNE_AZ_TRACE_SEG_CHANGE | 0u) : (i == 1 ? (AUTOTUNE_AZ_TRACE_SEG_CHANGE | AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW | 3u | (2u << 3)) : (4u | (1u << 3))));
         n++;
     }
@@ -113,10 +120,13 @@ static void get(esp_err_t (*h)(httpd_req_t *))
 static void reset(void)
 {
     memset(&f_status, 0, sizeof(f_status));
+    f_status.az_tuned_mask = 0x03u; /* the run's own set (the engine status carries it) */
+    f_live_set_calls = 0;
     memset(&f_matrix, 0, sizeof(f_matrix));
     memset(&f_rga, 0, sizeof(f_rga));
     f_zone_count = 3; f_trace_total = 0; f_trace_calls = 0; s_fail_chunk_at = 0;
-    f_az_total = 0; f_az_calls = 0; f_az_mask = 0x03u;
+    f_az_total = 0; f_az_calls = 0; f_az_mask = 0x03u; f_gen_now = 7u; f_gen_bump_on_call = 0; f_az_event_only_from = -1;
+    f_status.az_run_gen = 7u;
     unit_pref_fake_set(UNIT_PREF_CELSIUS);
     heap_caps_malloc_test_set_fail(false);
 }
@@ -276,6 +286,7 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"trace_period_s\":40") != NULL, "trace_period_s 40");
     TEST_CHECK(strstr(s_reply, "\"est_remaining_s\":3600") != NULL, "est_remaining_s");
     TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[0,1]") != NULL, "tuned zones listed (slot k = k-th tuned zone)");
+    TEST_CHECK(f_live_set_calls == 0, "E6b MED-3: the status never reads the live zones config");
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");
     TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i");
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
@@ -321,13 +332,33 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"F\"") != NULL, "unit F selected: JSON stays Celsius, temp_unit says F");
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i stays Celsius per duty in F too");
     TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i unchanged in F");
+    {   /* E6b MED-2/MED-3: the engine stores K_i / w / k' BY ZONE NUMBER; a run that tuned zones {1,2} prints those two zones' own values, compacted in
+         * zone order, and a live zones config that has since changed (mask 0x01) changes nothing. Slot 0 holds poison that must never be printed. */
+        reset();
+        f_az_mask = 0x01u;
+        f_status.state = AUTOTUNE_ENGINE_DONE; f_status.method = AUTOTUNE_METHOD_ALLZONES; f_status.scope = AUTOTUNE_SCOPE_ALL;
+        f_status.az_tuned_mask = 0x06u;
+        f_status.az_k_i[0] = 777.0f;  f_status.az_k_i[1] = 2.5f;  f_status.az_k_i[2] = 3.5f;
+        f_status.az_w_i[0] = 7.7f;    f_status.az_w_i[1] = 1.1f;  f_status.az_w_i[2] = NAN;
+        f_status.az_kprime_dwell[0] = 0.7f; f_status.az_kprime_dwell[1] = 0.01f; f_status.az_kprime_dwell[2] = 0.02f;
+        memset(f_az_res, 0, sizeof(f_az_res));
+        f_az_res[1].kind = AUTOTUNE_AZ_RES_FULL; f_az_res[2].kind = AUTOTUNE_AZ_RES_FULL;
+        get(autotune_status_get_handler);
+        TEST_CHECK(strstr(s_reply, "\"az_tuned_zones\":[1,2]") != NULL, "tuned set {1,2}: the run's zones are listed");
+        TEST_CHECK(strstr(s_reply, "\"az_k_i\":[2.500,3.500]") != NULL, "K_i of zones 1 and 2 (v[z]), not the first two slots");
+        TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.1000,null]") != NULL, "w_i of zones 1 and 2");
+        TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,0.020000]") != NULL, "k' of zones 1 and 2");
+        TEST_CHECK(strstr(s_reply, "777") == NULL && strstr(s_reply, "7.7") == NULL, "the untuned zone 0 slot is never printed");
+        TEST_CHECK(strstr(s_reply, "{\"zone\":1,") != NULL && strstr(s_reply, "{\"zone\":2,") != NULL && strstr(s_reply, "{\"zone\":0,") == NULL, "the result block lists the run's zones");
+        TEST_CHECK(f_live_set_calls == 0, "E6b MED-3: status never asked the live zones config (a changed config cannot change a finished run's report)");
+    }
     reset();
     f_status.state = AUTOTUNE_ENGINE_IDLE;
     get(autotune_status_get_handler);
     TEST_CHECK(strstr(s_reply, "az_phase") == NULL && strstr(s_reply, "\"scope\"") == NULL, "single-zone document is unchanged");
     {   /* LOW-5: the worst case in the 5120 B buffer: three zones, every flag set (status and result), the widest numbers, the longest strings */
         reset();
-        f_az_mask = 0x07u;
+        f_status.az_tuned_mask = 0x07u;
         f_status.state = AUTOTUNE_ENGINE_DONE;
         f_status.method = AUTOTUNE_METHOD_ALLZONES;
         f_status.scope = AUTOTUNE_SCOPE_ALL;
@@ -379,7 +410,8 @@ static void test_az_trace(void)
     reset();
     f_status.scope = AUTOTUNE_SCOPE_ALL;
     f_status.trace_period_s = 0;
-    f_az_mask = 0x01u;
+    f_status.az_tuned_mask = 0x01u;
+    f_az_mask = 0x07u; /* the live zones config differs from the run's set: the CSV follows the run */
     f_az_total = 2;
     get(autotune_trace_csv_get_handler);
     TEST_CHECK(strstr(s_reply, "\n40,21.0,1.000,settle,") != NULL, "period 0 falls back to the all-zones 40 s; one tuned zone: one column pair");
@@ -390,6 +422,22 @@ static void test_az_trace(void)
     get(autotune_trace_csv_get_handler);
     TEST_CHECK(count_lines() == 201 && f_az_calls == 3, "200 rows across 96-row batches: none lost or repeated");
     TEST_CHECK(strstr(s_reply, "\n7960,") != NULL, "last row time = 199 x 40 s");
+    /* E6b: a restart mid-download ends the file with an error row, never a silent truncation */
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 40;
+    f_az_total = 200;
+    f_gen_bump_on_call = 2; /* the new run appears while the second batch is read */
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(strstr(s_reply, "\nerror,run restarted during download") != NULL && strstr(s_reply, "\n7960,") == NULL && count_lines() == 1 + 96 + 1,
+               "E6b: the run restarted during the download: 96 rows, then an error row, no more rows");
+    reset();
+    f_status.scope = AUTOTUNE_SCOPE_ALL;
+    f_status.trace_period_s = 40;
+    f_az_total = 3;
+    f_az_event_only_from = 2;
+    get(autotune_trace_csv_get_handler);
+    TEST_CHECK(strstr(s_reply, "\n80,22.0,,,,") != NULL && strstr(s_reply, "\n40,21.0,,1.000,0.200,") != NULL, "E6b: an event-only row prints a blank duty (unknown), a real row prints its duty");
 }
 
 int main(void)

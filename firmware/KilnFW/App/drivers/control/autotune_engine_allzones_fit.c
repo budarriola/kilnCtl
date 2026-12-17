@@ -54,8 +54,9 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
         if (ok) {
             w->last_good_c[k] = sn->zone[z].reading_c;
             w->invalid_ticks[k] = 0u;
-        } else if (w->invalid_ticks[k] < 255u) {
-            w->invalid_ticks[k]++;
+        } else {
+            w->smp_inv = (uint8_t)(w->smp_inv | (1u << k)); /* E6b: the trace marks this sample window invalid */
+            if (w->invalid_ticks[k] < 255u) w->invalid_ticks[k]++;
         }
         w->acc_t[k] += w->last_good_c[k] * wt; /* an invalid tick repeats the last finite reading (the caller aborts on a run of them) */
         w->acc_c[k] += az_clamp01(sn->zone[z].duty) * wt;
@@ -68,6 +69,7 @@ bool az_ws_feed(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
         w->s_t[k] = w->acc_t[k] * inv;
         w->s_c[k] = az_clamp01(w->acc_c[k] * inv);
         w->bx[k][w->bx_pos] = az_clamp01((float)w->acc_on[k] * inv);
+        w->s_on[k] = w->bx[k][w->bx_pos];
         float m = 0.0f;
         const uint8_t n = (uint8_t)(w->bx_n + 1u > AZ_DELIVERED_WIN_SAMPLES ? AZ_DELIVERED_WIN_SAMPLES : w->bx_n + 1u);
         for (uint8_t j = 0; j < n; j++) m += w->bx[k][j];
@@ -440,7 +442,7 @@ bool az_ws_build(az_ws_t *w, uint8_t tuned_mask, char *err, size_t err_cap)
         float mx = 0.0f, mn = 0.0f;
         (void)zones_config_get_temp_limits(z, &mx, &mn);
         if (!boot_pi_args_ok(boot_pi_start_kp(mx), mx, w->t_amb_c)) {
-            if (err) snprintf(err, err_cap, "zone %u has no valid max temperature for the bootstrap PI", (unsigned)z);
+            if (err) snprintf(err, err_cap, "zone %u has no valid max temperature for the bootstrap PI", (unsigned)z + 1u);
             return false;
         }
         const float kp = boot_pi_start_kp(mx);

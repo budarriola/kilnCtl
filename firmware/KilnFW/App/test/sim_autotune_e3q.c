@@ -1260,7 +1260,7 @@ static void case_faults_noisy(void)
                 m1_run("big_uncoupled", &inj, 16 * 3600 + 600, &o);
                 s_e3q_seed = 0;
                 s_pwr_z1 = 1.0f;
-                const bool ab = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "element weak or dead") != NULL;
+                const bool ab = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && strstr(o.reason, "zone 2") != NULL && strstr(o.reason, "element weak or dead") != NULL;
                 const bool fl = o.ended && o.state == AUTOTUNE_ENGINE_DONE && o.flags != 0u;
                 n_abort += ab ? 1 : 0;
                 n_flag += fl ? 1 : 0;
@@ -1321,8 +1321,8 @@ static void case_weld_relay(void)
             s_m1_weld_relay = 0;
             s_m1_weld_scale = 1.0f;
             const bool latched = s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY;
-            const bool named = strstr(o.reason, "zone 1") != NULL && strstr(o.reason, "Quick result") == NULL;
-            const bool guard_stop = strstr(o.reason, "zone 1: relay guard tripped") != NULL; /* another zone guard got there first: also an ABORTED, zone-blocked stop */
+            const bool named = strstr(o.reason, "zone 2") != NULL && strstr(o.reason, "Quick result") == NULL;
+            const bool guard_stop = strstr(o.reason, "zone 2: relay guard tripped") != NULL; /* another zone guard got there first: also an ABORTED, zone-blocked stop */
             /* the only unlatched end allowed: at the kiln limit (no wait), K4 and the relays released at once */
             const bool quick = o.ended && (o.flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && strstr(o.reason, "at the kiln limit") != NULL && o.relays_off && !s_at.az_ws;
             const bool ok = o.ended && o.state == AUTOTUNE_ENGINE_ABORTED && (latched || guard_stop) && named && o.relay_seen;

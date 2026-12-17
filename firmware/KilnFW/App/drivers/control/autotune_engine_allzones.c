@@ -35,6 +35,17 @@ static AZ_NOINLINE uint8_t az_zone_reason(uint8_t z)
     return AUTOTUNE_AZ_EXCL_NONE;
 }
 
+uint32_t autotune_az_zone_sig(uint8_t z)
+{
+    uint8_t rmask = 0, tmask = 0;
+    zone_control_mode_t mode = ZONE_CONTROL_MODE_OFF;
+    (void)zones_config_get_relay_mask(z, &rmask);
+    (void)zones_config_get_thermo_mask(z, &tmask);
+    (void)zones_config_get_control_mode(z, &mode);
+    const uint32_t kind = (zone_is_on_off(z) ? 1u : 0u) | (zone_is_monitor_only(z) ? 2u : 0u);
+    return (uint32_t)rmask | ((uint32_t)tmask << 8) | (((uint32_t)mode & 0x3Fu) << 16) | (kind << 22) | 0x80000000u;
+}
+
 void autotune_az_tuned_set(autotune_az_set_t *out)
 {
     if (!out) return;
@@ -114,7 +125,7 @@ static AZ_NOINLINE void az_refuse_no_zone(const autotune_az_set_t *set, char *er
     if (!err_msg || err_cap == 0) return;
     size_t n = (size_t)snprintf(err_msg, err_cap, "no zone can be tuned:");
     for (uint8_t z = 0; z < set->zone_count && n < err_cap; z++) {
-        n += (size_t)snprintf(err_msg + n, err_cap - n, " zone %u %s;", (unsigned)z, autotune_az_excl_str(set->reason[z]));
+        n += (size_t)snprintf(err_msg + n, err_cap - n, " zone %u %s;", (unsigned)z + 1u, autotune_az_excl_str(set->reason[z]));
     }
 }
 
@@ -129,7 +140,7 @@ static AZ_NOINLINE bool az_limits(uint8_t mask, float *kiln_max_c, uint8_t *kiln
         float mx = 0.0f, mn = 0.0f;
         zones_config_get_temp_limits(z, &mx, &mn);
         if (!(mx > 0.0f)) {
-            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no max_temp_c configured -- cannot size the run", (unsigned)z);
+            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no max_temp_c configured -- cannot size the run", (unsigned)z + 1u);
             return false;
         }
         if (*kiln_max_c == 0.0f || mx < *kiln_max_c) {
@@ -149,7 +160,7 @@ static AZ_NOINLINE bool az_check_t_test(float t_test_c, float kiln_max_c, uint8_
             unit_pref_t up = unit_pref_get();
             snprintf(err_msg, err_cap, "T_test %.1f%s is above the kiln maximum %.1f%s (zone %u max_temp_c)",
                      (double)unit_pref_convert(t_test_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
-                     (double)unit_pref_convert(kiln_max_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), (unsigned)zone);
+                     (double)unit_pref_convert(kiln_max_c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up), (unsigned)zone + 1u);
         }
         return false;
     }
@@ -175,7 +186,7 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
             c = thermo_combine(snap.raw_c, snap.ok, THERMO_SNAPSHOT_CHANNELS, tmask, &ok);
         }
         if (!ok || isnan(c)) {
-            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no valid thermocouple reading", (unsigned)z);
+            if (err_msg) snprintf(err_msg, err_cap, "zone %u has no valid thermocouple reading", (unsigned)z + 1u);
             return false;
         }
         c = zones_config_apply_cal(z, c);
@@ -189,7 +200,7 @@ static AZ_NOINLINE bool az_check_readings(uint8_t mask, float t_test_c, float *s
             if (err_msg) {
                 unit_pref_t up = unit_pref_get();
                 snprintf(err_msg, err_cap, "zone %u reads %.1f%s, at or above T_test - %.0f%s (%.1f%s): let it cool or lower T_test",
-                         (unsigned)z, (double)unit_pref_convert(c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
+                         (unsigned)z + 1u, (double)unit_pref_convert(c, up, UNIT_PREF_KIND_ABSOLUTE), unit_pref_suffix(up),
                          (double)unit_pref_convert(AUTOTUNE_AZ_T_TEST_MARGIN_C, up, UNIT_PREF_KIND_RATE), unit_pref_suffix(up),
                          (double)unit_pref_convert(t_test_c - AUTOTUNE_AZ_T_TEST_MARGIN_C, up, UNIT_PREF_KIND_ABSOLUTE),
                          unit_pref_suffix(up));
@@ -269,7 +280,7 @@ static AZ_NOINLINE bool az_check_feasibility(uint8_t mask, float start_c, float 
                 if (err_msg) {
                     unit_pref_t up = unit_pref_get();
                     snprintf(err_msg, err_cap, "zone %u cannot follow the bring-up schedule: the leg to %.0f%s is %s",
-                             (unsigned)z, (double)unit_pref_convert(seg.target_c, up, UNIT_PREF_KIND_ABSOLUTE),
+                             (unsigned)z + 1u, (double)unit_pref_convert(seg.target_c, up, UNIT_PREF_KIND_ABSOLUTE),
                              unit_pref_suffix(up), profile_feasibility_verdict_str(v));
                 }
                 return false;
@@ -288,7 +299,7 @@ static AZ_NOINLINE bool az_check_idle(char *err_msg, size_t err_cap)
     bool reserved = s_at.external_write_reserved;
     xSemaphoreGive(s_at.lock);
     if (running) {
-        if (err_msg) snprintf(err_msg, err_cap, "autotune already running on zone %u", (unsigned)zone);
+        if (err_msg) snprintf(err_msg, err_cap, "autotune already running on zone %u", (unsigned)zone + 1u);
         return false;
     }
     if (reserved) {
@@ -343,40 +354,51 @@ static AZ_NOINLINE void az_clear_stale_trips_locked(uint8_t mask)
 
 /* Claims the engine for the run (state ALLZONES) under one lock hold: a second start, a single-zone start and an external
  * writer all see it from this point. False with a reason when something else got in first. */
+/* The engine fields az_claim overwrites, kept so a start the executor refuses puts them back (a DONE unaccepted result must survive it). */
+static struct {
+    autotune_engine_state_t state;
+    autotune_method_t method;
+    autotune_scope_t scope;
+    autotune_az_phase_t phase;
+    uint8_t mask;
+    uint32_t sig[3];
+    uint8_t zone_index;
+    float tau_climb_s, est_remaining_s;
+} s_az_prev;
+
 static AZ_NOINLINE bool az_claim(az_ws_t *w, uint8_t mask, float est_s, char *err_msg, size_t err_cap)
 {
+    uint32_t sig[3];
+    for (uint8_t z = 0; z < 3u; z++) sig[z] = (mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* zones lock: taken before ours */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     if (state_is_running(s_at.state) || s_at.external_write_reserved) {
         xSemaphoreGive(s_at.lock);
         if (err_msg) snprintf(err_msg, err_cap, "autotune already running or a gain write is in progress");
         return false;
     }
+    /* E6b: the claim leaves the previous result (flags, K_i table, per-zone results, trace) alone: a refused executor start releases it again
+     * (az_unclaim restores the saved fields) and a DONE unaccepted result must survive that. az_commit_start clears them once the executor accepted. */
+    s_az_prev.state = s_at.state;
+    s_az_prev.method = s_at.method;
+    s_az_prev.scope = s_at.scope;
+    s_az_prev.phase = s_at.az_phase;
+    s_az_prev.mask = s_at.az_tuned_mask;
+    memcpy(s_az_prev.sig, s_at.az_sig, sizeof(s_az_prev.sig));
+    s_az_prev.zone_index = s_at.zone_index;
+    s_az_prev.tau_climb_s = s_at.tau_climb_s;
+    s_az_prev.est_remaining_s = s_at.est_remaining_s;
     s_at.method = AUTOTUNE_METHOD_ALLZONES;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.az_phase = AUTOTUNE_AZ_BRINGUP;
     s_at.az_tuned_mask = mask;
+    memcpy(s_at.az_sig, sig, sizeof(sig));
     s_at.zone_index = w->zi[0];
     s_at.tau_climb_s = 0.0f;
     s_at.est_remaining_s = est_s;
-    s_at.az_flags = 0u;
-    for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
-    s_at.az_cp_s = 0u;
-    s_at.az_t_test_c = NAN;
-    s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
-    for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
-    s_at.az_dwell_s = 0u;
-    for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_abort_op = false;
     s_at.az_ws = w;
-    s_at.elapsed_s = 0u;
-    s_at.trace_count = 0u;
-    s_at.az_trace_period_s = (uint16_t)(AZ_TRACE_STRIDE * AAZ_GB_SAMPLE_S);
-    memset(s_at.az_trace_duty, 0, sizeof(s_at.az_trace_duty));
-    memset(s_at.az_trace_seg, 0, sizeof(s_at.az_trace_seg));
-    s_at.actual_valid = false;
-    s_at.duty = 0.0f;
     s_at.state = AUTOTUNE_ENGINE_ALLZONES;
     xSemaphoreGive(s_at.lock);
     return true;
@@ -388,6 +410,23 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask)
 {
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     az_clear_stale_trips_locked(mask);
+    s_at.az_run_gen++; /* E6b: a download of the previous run's trace sees this and stops */
+    s_at.az_flags = 0u; /* E6b: the previous run's result goes only now, with the start accepted */
+    for (int i = 0; i < 3; i++) s_at.az_u_cp[i] = NAN;
+    s_at.az_cp_s = 0u;
+    s_at.az_t_test_c = NAN;
+    s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
+    for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
+    s_at.az_dwell_s = 0u;
+    for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
+    s_at.elapsed_s = 0u;
+    s_at.trace_count = 0u;
+    s_at.az_trace_period_s = (uint16_t)(AZ_TRACE_STRIDE * AAZ_GB_SAMPLE_S);
+    memset(s_at.az_trace_duty, 0, sizeof(s_at.az_trace_duty));
+    memset(s_at.az_trace_seg, 0, sizeof(s_at.az_trace_seg));
+    memset(s_at.az_trace_flag, 0, sizeof(s_at.az_trace_flag));
+    s_at.actual_valid = false;
+    s_at.duty = 0.0f;
     s_at.model = (fopdt_model_t){0}; /* nothing the previous run left may ever be accepted as this run's result */
     s_at.relay = (relay_model_t){0};
     s_at.proposed_gains = (autotune_gains_t){0};
@@ -406,12 +445,16 @@ static AZ_NOINLINE void az_unclaim(void)
     s_at.az_started = false;
     s_at.az_abort_req = false;
     s_at.az_abort_op = false;
-    s_at.az_tuned_mask = 0u;
-    s_at.az_phase = AUTOTUNE_AZ_NONE;
-    s_at.scope = AUTOTUNE_SCOPE_ZONE;
-    s_at.method = AUTOTUNE_METHOD_STEP;
-    s_at.est_remaining_s = 0.0f;
-    s_at.state = AUTOTUNE_ENGINE_IDLE;
+    /* E6b: back to what the claim found (IDLE or a DONE unaccepted result), not blanket IDLE */
+    s_at.az_tuned_mask = s_az_prev.mask;
+    memcpy(s_at.az_sig, s_az_prev.sig, sizeof(s_at.az_sig));
+    s_at.az_phase = s_az_prev.phase;
+    s_at.scope = s_az_prev.scope;
+    s_at.method = s_az_prev.method;
+    s_at.zone_index = s_az_prev.zone_index;
+    s_at.tau_climb_s = s_az_prev.tau_climb_s;
+    s_at.est_remaining_s = s_az_prev.est_remaining_s;
+    s_at.state = s_az_prev.state;
     xSemaphoreGive(s_at.lock);
 }
 
@@ -530,21 +573,21 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
 
 AZ_NOINLINE void az_abort_zone(az_ws_t *w, const char *what, uint8_t zone)
 {
-    snprintf(w->msg, sizeof(w->msg), "zone %u: %s", (unsigned)zone, what);
+    snprintf(w->msg, sizeof(w->msg), "zone %u: %s", (unsigned)zone + 1u, what);
     az_finish(w, false, w->msg);
 }
 
 /* E3m: a zone is weak or dead (rate test or pinned duty). The text names the zone the guard judged; the neighbour clause is in the message. */
 static AZ_NOINLINE void az_abort_weak(az_ws_t *w, uint8_t zone)
 {
-    snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or TC out of place", (unsigned)zone);
+    snprintf(w->msg, sizeof(w->msg), "zone %u or a neighbour: element weak or dead, or TC out of place", (unsigned)zone + 1u);
     az_finish(w, false, w->msg);
 }
 
 /* E3m: the reachable max. The run ends DONE and flagged at t_c, no dwell result (like test_stop); az_finish copies T_test from SETTLE on. */
 static AZ_NOINLINE void az_reach_stop(az_ws_t *w, float t_c, uint8_t zone, const char *fmt)
 {
-    snprintf(w->msg, sizeof(w->msg), fmt, (unsigned)zone);
+    snprintf(w->msg, sizeof(w->msg), fmt, (unsigned)zone + 1u);
     w->t_test_c = fminf(t_c, w->t_test_c); /* the phase stays what it was: the trace's last sample must not record a SETTLE that never began */
     w->flags |= AUTOTUNE_AZ_FLAG_REACH_STOP;
     az_finish(w, true, w->msg);
@@ -628,7 +671,7 @@ static AZ_NOINLINE bool az_settle_sample(az_ws_t *w)
     uint8_t pz = 0u;
     if (w->settle_n >= AZ_PIN_SAMPLES && az_ws_pinned_out_of_band(w, w->t_test_c, &pz)) {
         w->flags |= AUTOTUNE_AZ_FLAG_TEST_STOP;
-        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz);
+        snprintf(w->msg, sizeof(w->msg), "zone %u: element weak or dead, or at its reachable maximum, out of band at T_test, no dwell", (unsigned)pz + 1u);
         az_finish(w, true, w->msg);
         return false;
     }

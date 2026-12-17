@@ -32,6 +32,7 @@ static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held, uint32_t *flags)
         *held = first;
         *flags = s_at.az_flags;
         p->tuned_mask = s_at.az_tuned_mask;
+        memcpy(p->sig, s_at.az_sig, sizeof(p->sig));
         p->t_test_c = s_at.az_t_test_c;
         p->t_amb_c = s_at.az_t_amb_c;
         p->t_cp_c = s_at.az_t_cp_c;
@@ -39,6 +40,14 @@ static bool az_acc_snapshot(az_accept_plan_t *p, uint8_t *held, uint32_t *flags)
     }
     xSemaphoreGive(s_at.lock);
     return ok;
+}
+
+static bool az_acc_zones_changed(const az_accept_plan_t *p)
+{
+    for (uint8_t z = 0; z < 3u; z++) {
+        if ((p->tuned_mask & (1u << z)) && autotune_az_zone_sig(z) != p->sig[z]) return true;
+    }
+    return false;
 }
 
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
@@ -61,6 +70,8 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
             out->status = AZ_ACC_NOT_ACCEPTABLE;
             out->info.zone = 0xFFu;
             out->blocked_flags = run_flags & AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;
+        } else if (az_acc_zones_changed(plan)) { /* E6b: a tuned zone was rewired since the run: its result describes another plant */
+            out->status = AZ_ACC_ZONES_CHANGED;
         } else if (adaptive_tune_any_write_in_flight()) {
             out->refused_by_mode_gate = true;
             snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "an adaptive-tune gain write is in progress -- retry in a moment");

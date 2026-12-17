@@ -106,9 +106,11 @@ typedef struct {
     float    tau_climb_s;
     float    est_remaining_s;
     uint32_t az_flags;          /* E3k/E3l: AUTOTUNE_AZ_FLAG_* of an all-zones run */
+    uint32_t az_run_gen;        /* E6b: the run generation (autotune_engine_az_run_gen) the status belongs to */
+    uint8_t  az_tuned_mask;     /* E6b: the zones THIS run tuned (bit z = zone z; the run's own set, not the live zones config) */
     uint16_t trace_period_s;    /* E3n: seconds per stored trace sample (10 for a single-zone run, 40 for an all-zones run: 16 h in 1440 samples) */
-    /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; slot k = the k-th tuned zone, lowest zone
-     * first; NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
+    /* E3l: the dwell's measured result (valid when AUTOTUNE_AZ_FLAG_DWELL_DONE is set; indexed by ZONE NUMBER (slot z = zone z, set only for
+     * the tuned zones; every other slot is NaN = unmeasured). az_t_test_c is the T_test the climb ended on (the fired zone's last finite reading, or the nominal). */
     float    az_t_test_c;
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
@@ -564,13 +566,17 @@ size_t autotune_engine_get_trace(autotune_sample_t *out, size_t start_index, siz
 
 /* E3n: the all-zones columns of the same trace (sample i matches get_trace's sample i; its t_s = i x status.trace_period_s). One row
  * per sample: the zone-under-test column of get_trace is the lowest tuned zone; duty[z] is the mean DELIVERED duty of zone z over the
- * sample in 1/255 (0 for an untuned zone), seg the marker byte (AUTOTUNE_AZ_TRACE_SEG_* below). Returns the count written. */
+ * sample (the raw relay-on fraction of its ticks, not the 60 s trailing boxcar the fit uses) in 1/255 (0 for an untuned zone), seg the marker byte (AUTOTUNE_AZ_TRACE_SEG_* below). Returns the count written. */
 typedef struct {
     uint8_t duty[3];
     uint8_t seg;
-    int16_t reading_dc[3]; /* E6: zone z's mean reading in 0.1 C (AUTOTUNE_TRACE_TEMP_INVALID = none) */
+    int16_t reading_dc[3]; /* E6: zone z's mean reading in 0.1 C (AUTOTUNE_TRACE_TEMP_INVALID = none: also when an invalid-reading tick fell inside the sample) */
+    uint8_t q;             /* E6b: AUTOTUNE_AZ_TRACE_Q_* */
 } autotune_az_trace_row_t;
-#define AUTOTUNE_AZ_TRACE_SEG_PHASE(s)   ((s) & 0x07u)        /* the engine's phase: 0 ramp, 1 checkpoint hold, 2 climb, 3 settle, 4 dwell */
+#define AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY 0x01u /* a marker flushed with no sample behind it: its duty is unknown, NOT heater-off */
+/* bits 1..3 of q: zone z (0..2) had an invalid-reading tick inside this sample */
+uint32_t autotune_engine_az_run_gen(void); /* E6b: bumped by every accepted all-zones or single-zone start; a trace download that sees it change must stop */
+#define AUTOTUNE_AZ_TRACE_SEG_PHASE(s)   ((s) & 0x07u)        /* the engine's phase: 0 ramp, 1 checkpoint hold, 2 climb, 3 settle, 4 dwell, 5 relay */
 #define AUTOTUNE_AZ_TRACE_SEG_INDEX(s)   (((s) >> 3) & 0x07u) /* the executor's segment index (7 = 7 or more) */
 #define AUTOTUNE_AZ_TRACE_SEG_CHANGE     0x40u                /* a phase or segment change fell inside this sample (the first sample too) */
 #define AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW   0x80u               /* the climb detector's hold-now was accepted inside this sample */
@@ -653,6 +659,9 @@ typedef struct {
 } autotune_az_set_t;
 
 void autotune_az_tuned_set(autotune_az_set_t *out);
+/* E6b: the wiring signature of zone z: relay mask, thermocouple mask, control mode, on/off and monitor-only meaning (the inputs of the tuned-set decision),
+ * packed so a rewire changes it and an unrelated zones save (name, PID, model, limits) does not. Recorded at the run's claim, compared at Accept. */
+uint32_t autotune_az_zone_sig(uint8_t z);
 const char *autotune_az_excl_str(uint8_t reason);
 
 /* E3k: start an all-zones (M1) run at t_test_c (0: the default, 85 % of the lowest tuned zone max_temp_c). Every
@@ -747,10 +756,11 @@ bool autotune_engine_get_az_result(uint8_t zone, az_result_t *out);
  * QUICK/SKIPPED with gains are acceptable; any other tuned zone refuses the whole set. t_test_c / t_amb_c / t_cp_c: fit context and loss range. */
 typedef struct {
     uint8_t  tuned_mask;
+    uint32_t sig[3];                             /* E6b: the run's per-zone signatures (autotune_az_zone_sig at the claim) */
     float    t_test_c, t_amb_c, t_cp_c;
     az_result_t res[3];
 } az_accept_plan_t;
-typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY, AZ_ACC_REJECTED, AZ_ACC_SAVE_FAILED, AZ_ACC_NOMEM, AZ_ACC_NOT_READY, AZ_ACC_OUT_OF_BOUNDS, AZ_ACC_JOURNAL, AZ_ACC_OK_READBACK } az_accept_status_t;
+typedef enum { AZ_ACC_OK = 0, AZ_ACC_NOTHING, AZ_ACC_NOT_ACCEPTABLE, AZ_ACC_BUSY, AZ_ACC_REJECTED, AZ_ACC_SAVE_FAILED, AZ_ACC_NOMEM, AZ_ACC_NOT_READY, AZ_ACC_OUT_OF_BOUNDS, AZ_ACC_JOURNAL, AZ_ACC_OK_READBACK, AZ_ACC_ZONES_CHANGED } az_accept_status_t;
 /* Detail for a refusal: the zone and, for OUT_OF_BOUNDS, the quantity and its value. */
 typedef struct { uint8_t zone; char what[8]; float value; bool residual_coupling; } az_accept_info_t;
 bool autotune_az_result_acceptable(const az_result_t *r);

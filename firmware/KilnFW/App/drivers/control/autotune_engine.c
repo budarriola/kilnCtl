@@ -1572,6 +1572,8 @@ bool autotune_begin_run_locked(uint8_t zone_index, char *err_msg, size_t err_cap
     s_at.az_trace_period_s = (uint16_t)AUTOTUNE_ENGINE_SAMPLE_PERIOD_S;
     memset(s_at.az_trace_duty, 0, sizeof(s_at.az_trace_duty)); /* a single-zone run has no duty or marker columns: never a previous all-zones run's */
     memset(s_at.az_trace_seg, 0, sizeof(s_at.az_trace_seg));
+    memset(s_at.az_trace_flag, 0, sizeof(s_at.az_trace_flag));
+    s_at.az_run_gen++; /* E6b */
     s_at.abort_reason[0] = '\0';
     s_at.per_zone_blocked = false;
     AT_ZR().blocked_during_measure = false;
@@ -2063,6 +2065,8 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
         out->az_kprime_dwell[i] = s_at.az_kprime_dwell[i];
     }
     out->az_dwell_s = s_at.az_dwell_s;
+    out->az_tuned_mask = s_at.az_tuned_mask;
+    out->az_run_gen = s_at.az_run_gen;
     out->zone_index = s_at.zone_index;
     out->elapsed_s = s_at.elapsed_s;
     out->sample_count = s_at.trace_count;

@@ -26,6 +26,7 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
 {
     az_trace_acc_t *a = &w->tr;
     if (a->n == 0u && a->ev == 0u) return;
+    const bool event_only = (a->n == 0u); /* E6b: a marker with no sample behind it: the row's duty is unknown, not heater-off */
     xSemaphoreTake(s_at.lock, portMAX_DELAY);
     const uint16_t i = s_at.trace_count;
     if (i >= AUTOTUNE_ENGINE_MAX_SAMPLES) {
@@ -37,7 +38,7 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
         }
         for (uint8_t k = 0; k < w->nz; k++) {
             const uint8_t z = w->zi[k];
-            if (a->t_n[k] > 0u) {
+            if (a->t_n[k] > 0u && !(a->inv & (1u << k))) { /* E6b: an invalid tick inside the sample window: the reading stays the INVALID marker */
                 float tenths = (a->t_sum[k] / (float)a->t_n[k]) * 10.0f;
                 if (tenths > 32767.0f) tenths = 32767.0f; /* INT16_MIN is the invalid marker: clamp inside the int16 range */
                 if (tenths < -32767.0f) tenths = -32767.0f;
@@ -49,6 +50,7 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
             s_at.az_trace_duty[z][i] = (uint8_t)lroundf(d * 255.0f);
         }
         s_at.az_trace_seg[i] = (uint8_t)((a->started ? a->key : 0u) | a->ev);
+        s_at.az_trace_flag[i] = (uint8_t)((event_only ? AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY : 0u) | ((a->inv & 0x07u) << 1));
         s_at.trace_count = (uint16_t)(i + 1u);
     }
     xSemaphoreGive(s_at.lock);
@@ -57,12 +59,14 @@ static AZ_NOINLINE void az_trace_store(az_ws_t *w)
     memset(a->t_n, 0, sizeof(a->t_n));
     a->n = 0u;
     a->ev = 0u;
+    a->inv = 0u;
 }
 
 /* HOLD_NOW order in production: az_on_sample pushes the sample, then az_climb_end_check raises the event, which joins the accumulator of the
  * stored sample that the next pushes complete; those pushes carry the SETTLE phase, so HOLD_NOW and the first SETTLE phase share one stored
  * sample (a run that ends in between flushes it under the CLIMB key). */
-void az_trace_sample(az_ws_t *w, uint8_t segment_index)
+/* One 10 s sample into the accumulator: t = the zones' readings, on = their raw delivered fraction over those ten seconds. */
+static void az_trace_push(az_ws_t *w, uint8_t segment_index, const float *t, const float *on)
 {
     az_trace_acc_t *a = &w->tr;
     const uint8_t seg = segment_index < 7u ? segment_index : 7u;
@@ -71,19 +75,44 @@ void az_trace_sample(az_ws_t *w, uint8_t segment_index)
     a->started = true;
     a->key = key; /* the sample carries the phase and segment it ENDS in; the CHANGE bit marks the move into it */
     for (uint8_t k = 0; k < w->nz; k++) {
-        if (isfinite(w->s_t[k])) {
-            a->t_sum[k] += w->s_t[k];
+        if (isfinite(t[k])) {
+            a->t_sum[k] += t[k];
             a->t_n[k]++;
         }
-        a->d_sum[k] += w->s_d[k];
+        a->d_sum[k] += on[k];
     }
+    a->inv = (uint8_t)(a->inv | w->smp_inv);
+    w->smp_inv = 0u;
     a->n++;
     if (a->n >= AZ_TRACE_STRIDE) az_trace_store(w);
+}
+
+void az_trace_sample(az_ws_t *w, uint8_t segment_index)
+{
+    az_trace_push(w, segment_index, w->s_t, w->s_on); /* E6b: the raw on fraction of the sample, not the 60 s boxcar s_d */
+}
+
+void az_trace_gap_tick(az_ws_t *w, uint8_t segment_index)
+{
+    if (w->finishing) return;
+    if (++w->tr.gap < (uint8_t)AZ_SAMPLE_TICKS) return;
+    w->tr.gap = 0u;
+    static const float zero[AAZ_MAX_ZONES] = {0};
+    az_trace_push(w, segment_index, w->last_good_c, zero); /* held reading, heaters off (the verification window and the hand-over command them off) */
 }
 
 void az_trace_flush(az_ws_t *w)
 {
     az_trace_store(w);
+}
+
+uint32_t autotune_engine_az_run_gen(void)
+{
+    if (s_at.lock == NULL) return 0u;
+    xSemaphoreTake(s_at.lock, portMAX_DELAY);
+    const uint32_t g = s_at.az_run_gen;
+    xSemaphoreGive(s_at.lock);
+    return g;
 }
 
 size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start_index, size_t max_entries)
@@ -100,6 +129,7 @@ size_t autotune_engine_get_az_trace(autotune_az_trace_row_t *out, size_t start_i
                 out[i].reading_dc[z] = s_at.zone_trace[z][start_index + i];
             }
             out[i].seg = s_at.az_trace_seg[start_index + i];
+            out[i].q = s_at.az_trace_flag[start_index + i];
         }
     }
     xSemaphoreGive(s_at.lock);

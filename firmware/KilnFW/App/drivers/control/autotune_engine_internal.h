@@ -767,6 +767,7 @@ typedef struct {
     autotune_scope_t scope;
     autotune_az_phase_t az_phase;
     uint8_t  az_tuned_mask;
+    uint32_t az_sig[3];      /* E6b: per-zone wiring signature at the run's start (autotune_az_zone_sig); Accept refuses when a tuned zone's differs now */
     float    tau_climb_s;
     float    est_remaining_s;
     /* E3k: all-zones run. az_ws is the PSRAM workspace (autotune_engine_allzones.c; only the engine task and the start/finish
@@ -890,6 +891,8 @@ typedef struct {
      * duty byte per zone and the segment marker byte per sample (5.76 kB, PSRAM like the rest of s_at); the period is seconds per sample. */
     uint8_t  az_trace_duty[MAX31856_CHANNEL_COUNT][AUTOTUNE_ENGINE_MAX_SAMPLES];
     uint8_t  az_trace_seg[AUTOTUNE_ENGINE_MAX_SAMPLES];
+    uint8_t  az_trace_flag[AUTOTUNE_ENGINE_MAX_SAMPLES]; /* E6b: AUTOTUNE_AZ_TRACE_Q_* per sample */
+    uint32_t az_run_gen;                                  /* E6b: bumped by every accepted start; a trace download compares it per batch */
     uint16_t az_trace_period_s;
 
     float actual_c;
@@ -1184,6 +1187,8 @@ typedef struct {
     uint8_t  ev;       /* event bits (AUTOTUNE_AZ_TRACE_SEG_*) seen since the last stored sample */
     uint8_t  key;      /* phase and segment of the last sample */
     bool     started;
+    uint8_t  inv;      /* E6b: slot bits that had an invalid-reading tick inside the stored sample being built */
+    uint8_t  gap;      /* E6b: engine ticks without a sample (relay hand-over, verification window) toward the next held sample */
 } az_trace_acc_t;
 
 typedef struct az_ws {
@@ -1206,6 +1211,8 @@ typedef struct az_ws {
     uint8_t  bx_n, bx_pos;
     /* the last completed sample */
     float    s_t[AAZ_MAX_ZONES], s_c[AAZ_MAX_ZONES], s_d[AAZ_MAX_ZONES];
+    float    s_on[AAZ_MAX_ZONES];          /* E6b: the raw delivered (relay on) fraction of the sample's ticks, what the trace's duty column records (s_d is a 60 s boxcar) */
+    uint8_t  smp_inv;                      /* E6b: slot bits with an invalid-reading tick since the last trace push */
     uint32_t n_samples;
     /* ramp 1 store (2 min means) and the last-10-min window ring */
     float    ramp_t[AAZ_MAX_ZONES][AZ_RAMP_N], ramp_u[AAZ_MAX_ZONES][AZ_RAMP_N];
@@ -1388,6 +1395,7 @@ bool  az_ws_note_aux(az_ws_t *w, uint8_t mask);
 void az_trace_sample(az_ws_t *w, uint8_t segment_index);
 void az_trace_event(az_ws_t *w, uint8_t ev);
 void az_trace_flush(az_ws_t *w);
+void az_trace_gap_tick(az_ws_t *w, uint8_t segment_index); /* E6b: one engine tick without a sample: every AZ_SAMPLE_TICKS a held sample keeps the time axis continuous */
 /* E3m (autotune_engine_allzones_guard.c). az_guard_sample: once per completed sample, after az_ws_win_push. AZG_ABORT names *zone_out; AZG_REACH
  * ends the run flagged at w->reach_c (the zone cannot hold the checkpoint setpoint at full command). az_guard_budget_out: the 90 min dwell
  * minimum no longer fits before the 16 h cap while the climb or the settle still runs. */

@@ -19,8 +19,21 @@ assert(az.parse({ method: 'step' }) === null, 'non-allzones status is not parsed
 assert(p.unit === 'f' && az.text(p.tTestC, p.unit) === '212 \u00b0F', 'T_test 100 C shown as 212 F');
 assert(az.text(100, 'c') === '100 \u00b0C' && az.text(null, 'f') === 'n/a', 'C passthrough, null is n/a');
 assert(p.rows.length === 2 && p.rows[0].k === 1.5 && p.rows[0].kp === null && p.rows[1].zone === 2 && p.rows[1].k === null, 'arrays map by tuned slot, null stays null');
+{ // E6b MED-2: a tuned set {1,2}: the wire arrays hold one entry per tuned zone in zone order, so slot 0 is zone 1 (second zone), slot 1 is zone 2
+  const q = az.parse(Object.assign({}, st, { az_tuned_zones: [1, 2], az_k_i: [2.5, 3.5], az_w_i: [1.1, 0.9], az_kprime_dwell: [0.01, 0.02] }));
+  assert(q.rows.length === 2 && q.rows[0].zone === 1 && q.rows[0].k === 2.5 && q.rows[0].kp === 0.01 && q.rows[1].zone === 2 && q.rows[1].k === 3.5 && q.rows[1].w === 0.9, 'E6b MED-2: tuned set {1,2} rows carry each zone\'s own K, w and K-prime');
+}
+{ // E6b LOW-1: the abort reason is shown on an aborted run, as text
+  const a = az.parse(Object.assign({}, st, { state: 'aborted', abort_reason: 'zone 2: element weak <b>or dead' }));
+  assert(az.line(a).indexOf('Aborted: zone 2: element weak <b>or dead') >= 0 && az.line(p).indexOf('Aborted') < 0, 'E6b LOW-1: abort_reason appears on an aborted status line only');
+  assert(/azStatus'\)\.textContent = azShownStatus/.test(Z), 'E6b LOW-1: the status line is set through textContent, so the reason cannot inject markup');
+}
+assert(/above 0 and at most/.test(Z) && !/from 0 to 1400/.test(Z), 'E6b LOW-3: the T_test validation text names one unit');
 assert(az.line(p).indexOf('DWELL') >= 0 && az.line(p).indexOf('212') >= 0 && az.line(p).indexOf('10 min') >= 0, 'status line');
-assert(az.body('212', 'f') === 'scope=all&t_test_c=100' && az.body('', 'f') === 'scope=all' && az.body('100', 'c') === 'scope=all&t_test_c=100', 'start body sends C, blank = default');
+assert(az.body('212', 'f') === 'scope=all&t_test_c=100.0' && az.body('', 'f') === 'scope=all' && az.body('100', 'c') === 'scope=all&t_test_c=100.0', 'start body sends C to one decimal, blank = default');
+assert(az.body('1000', 'f') === 'scope=all&t_test_c=537.8' && az.body('2000', 'f') === 'scope=all&t_test_c=1093.3', 'E6b MED-1: 1000 F and 2000 F are sent as 537.8 / 1093.3 (no 16-digit float, fits the server t_test_c buffer)');
+assert(az.body('1000', 'f').split('t_test_c=')[1].length < 16 && az.body('1234.5678', 'c') === 'scope=all&t_test_c=1234.6', 'E6b MED-1: every value is at most 6 characters of t_test_c');
+assert(az.body('0', 'c') === null && az.body('32', 'f') === null && az.body('-5', 'c') === null && az.body('0.04', 'c') === null && az.body('0.1', 'c') === 'scope=all&t_test_c=0.1', 'E6b LOW-2: 0 (and 32 F, anything that rounds to 0.0) is refused, the server reads 0 as the default; only a blank field means default');
 assert(az.body('abc', 'c') === null, 'non-numeric T_test refused');
 assert(/already running/.test(az.err(409, '{"ok":false,"readiness_item":"run_active"}', 'Start')), '409 run_active message');
 assert(!/not available yet/.test(az.err(501, 'x', 'Accept')) && !/not available yet/.test(Z), 'E5: the "not available yet" 501 message is gone');

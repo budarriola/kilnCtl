@@ -87,6 +87,7 @@ bool autotune_engine_run_all(float t, char *err, size_t cap)
 static int f_az_acc_calls;
 static bool f_az_acc_result;
 static az_accept_status_t f_az_acc_status = AZ_ACC_OK;
+static uint32_t f_az_blocked;
 static bool f_az_acc_gate, f_az_acc_readback, f_az_acc_residual;
 static az_accept_info_t f_az_info;
 bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
@@ -98,6 +99,7 @@ bool autotune_engine_accept_allzones(autotune_az_accept_result_t *out)
     out->readback_warning = f_az_acc_readback;
     out->info = f_az_info;
     out->info.residual_coupling = f_az_acc_residual;
+    out->blocked_flags = f_az_blocked;
     if (f_az_acc_gate) {
         out->refused_by_mode_gate = true;
         snprintf(out->mode_reason, sizeof(out->mode_reason), "%s", "a profile or autotune run is active -- zone writes refused");
@@ -388,7 +390,14 @@ static void test_all_zones(void)
     reset();
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1000.5") == 200 && f_all_t_test == 1000.5f,
                "t_test_c is read in degrees C on the wire");
-    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 1, "bad t_test_c -> 400, engine not called again");
+    {   /* E6b MED-1: the page used to send the unrounded float ("537.7777777777778", 17 characters); tt_val was 16 bytes and the read failed (400) */
+        const int before = f_all_calls;
+        TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=537.7777777777778") == 200 && f_all_calls == before + 1 && f_all_t_test > 537.77f && f_all_t_test < 537.78f,
+                   "a 17-character t_test_c is read, not refused");
+        TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=537.8") == 200 && f_all_t_test > 537.79f && f_all_t_test < 537.81f, "the page's one-decimal form is read");
+        TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=1234567890123456789012345") == 400, "a value longer than the buffer (25 characters) is still refused");
+    }
+    TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=abc") == 400 && f_all_calls == 3, "bad t_test_c -> 400, engine not called again");
     f_all_t_test = -1.0f;
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=all&t_test_c=") == 200 && f_all_t_test == 0.0f, "empty t_test_c is the same as absent: default (0)");
     TEST_CHECK(post_ok(autotune_start_post_handler, "scope=banana&zone=0") == 400 && f_run_calls == 0, "unknown scope -> 400");
@@ -441,8 +450,30 @@ static void test_all_zones(void)
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && strstr(s_reply, "no completed") != NULL, "no result (already accepted) -> 400");
     f_status.state = AUTOTUNE_ENGINE_ALLZONES;
     f_accept_result = false;
-    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 400 && f_accept_calls == 1,
-               "all-zones run still in progress: falls to the engine's own refusal");
+    {   /* E6b LOW-6: an all-zones run in flight is a 409 of its own, never the single-zone accept's misleading 400 */
+        const int acc_before = f_az_acc_calls;
+        TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409 && strstr(s_reply, "all-zones run in progress") != NULL && f_accept_calls == 0 && f_az_acc_calls == acc_before,
+                   "all-zones run still in progress: 409 'all-zones run in progress', neither accept called");
+    }
+    /* E6b MED-3: a tuned zone was rewired since the run: 409 with its own text, nothing written */
+    f_status.state = AUTOTUNE_ENGINE_DONE;
+    f_az_acc_status = AZ_ACC_ZONES_CHANGED;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409 && strstr(s_reply, "zones changed since the run") != NULL && strstr(s_reply, "nothing was written") != NULL,
+               "rewired zone after the run: 409 'zones changed since the run'");
+    /* E6b LOW-4: every blocking flag set: all 12 names are in the 409, none cut off */
+    f_az_acc_status = AZ_ACC_NOT_ACCEPTABLE; f_az_info.zone = 0xFFu; f_az_blocked = AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS;
+    TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 409, "all blocking flags: 409");
+    {
+        int named = 0, expect = 0;
+        for (size_t i = 0; i < sizeof(k_az_flag_names) / sizeof(k_az_flag_names[0]); i++) {
+            if (!(AUTOTUNE_AZ_ACCEPT_BLOCK_FLAGS & k_az_flag_names[i].mask)) continue;
+            expect++;
+            if (strstr(s_reply, k_az_flag_names[i].name) != NULL) named++;
+        }
+        TEST_CHECK(expect == 12 && named == 12, "LOW-4: all 12 blocking flag names are in the 409 text (the old 88-byte list cut them off)");
+        TEST_CHECK(strstr(s_reply, "not accepted, nothing written") != NULL && s_reply[strlen(s_reply) - 1] == '}', "LOW-4: the text still ends properly and the JSON is closed");
+    }
+    f_az_blocked = 0u; f_az_info.zone = 0;
     reset();
     f_status.scope = AUTOTUNE_SCOPE_ZONE;
     TEST_CHECK(post(autotune_accept_post_handler, "", 0, (size_t)-1, 0) == 200 && f_accept_calls == 1, "single-zone result: accept unchanged");

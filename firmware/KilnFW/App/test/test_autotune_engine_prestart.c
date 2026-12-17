@@ -8149,6 +8149,8 @@ static void test_e3o_review_cases(void);
 static void test_e3p_refusals_and_bounds(void);
 static void test_e3p_result(void);
 static void test_e5_accept_wrapper(void);
+static void test_e6b_trace(void);
+static void test_e6b_claim_and_signature(void);
 static void test_e3l_dwell_units(void);
 static void test_e3l_review_fixes(void);
 static void test_az_probe_fields_are_per_zone(void);
@@ -8336,6 +8338,8 @@ void run_test_autotune_engine_prestart(void)
     test_e3p_refusals_and_bounds();
     test_e3p_result();
     test_e5_accept_wrapper();
+    test_e6b_claim_and_signature();
+    test_e6b_trace();
     test_az_probe_fields_are_per_zone();
     test_az_default_t_test_and_order();
     test_run_refuses_while_zone_sweep_is_active();
@@ -8733,19 +8737,19 @@ static void test_az_prestart_refusals(void)
     az_expect_refused(NAN, "not a number", "T_test NaN");
     az_reset();
     s_stub_max_temp_z[2] = 0.0f;
-    az_expect_refused(0.0f, "zone 2 has no max_temp_c", "an unset ceiling refuses");
+    az_expect_refused(0.0f, "zone 3 has no max_temp_c", "an unset ceiling refuses");
 
     /* Q19: a tuned zone at or above T_test - 100 C */
     az_reset();
     s_stub_extra_ch_temp_c[1] = 1000.0f;
-    az_expect_refused(1100.0f, "zone 1 reads 1000.0C, at or above T_test - 100C (1000.0C)", "zone exactly at T_test - 100");
+    az_expect_refused(1100.0f, "zone 2 reads 1000.0C, at or above T_test - 100C (1000.0C)", "zone exactly at T_test - 100");
     az_reset();
     s_stub_extra_ch_temp_c[1] = 999.0f;
     TEST_CHECK(!autotune_engine_run_all(1100.0f, err, sizeof(err)) && strstr(err, "not available") != NULL,
                "one degree below T_test - 100 is accepted");
     az_reset();
     s_stub_extra_ch_ok[2] = false;
-    az_expect_refused(0.0f, "zone 2 has no valid thermocouple reading", "an unreadable tuned zone refuses");
+    az_expect_refused(0.0f, "zone 3 has no valid thermocouple reading", "an unreadable tuned zone refuses");
 
     /* Q9: the estimate counts expected phase times */
     float e = autotune_az_estimate_s(20.0f, 1105.0f, 0.0f);
@@ -8764,7 +8768,7 @@ static void test_az_prestart_refusals(void)
     az_reset();
     s_az_feas_zone = 1;
     s_az_feas_verdict = PROFILE_SEG_TOO_FAST;
-    az_expect_refused(0.0f, "zone 1 cannot follow the bring-up schedule", "feasibility too fast");
+    az_expect_refused(0.0f, "zone 2 cannot follow the bring-up schedule", "feasibility too fast");
     s_az_feas_verdict = PROFILE_SEG_UNREACHABLE;
     az_expect_refused(0.0f, "unreachable", "feasibility unreachable");
 
@@ -8793,7 +8797,7 @@ static void test_az_prestart_refusals(void)
     s_at.zone_index = 1;
     {
         char e3[200] = {0};
-        TEST_CHECK(!autotune_engine_run_all(0.0f, e3, sizeof(e3)) && strstr(e3, "already running on zone 1") != NULL,
+        TEST_CHECK(!autotune_engine_run_all(0.0f, e3, sizeof(e3)) && strstr(e3, "already running on zone 2") != NULL,
                    "a start while a run is active is refused");
     }
     az_reset();
@@ -9123,7 +9127,7 @@ static void test_e3k_abort_paths(void)
     k_feed(0, false, 30.0f, 0.5f, 0.5f);
     s_stub_at_snap.zone[2].faulted = true;
     (void)autotune_az_task_tick();
-    k_expect_ended("zone guard trip", AUTOTUNE_ENGINE_ABORTED, "zone 2");
+    k_expect_ended("zone guard trip", AUTOTUNE_ENGINE_ABORTED, "zone 3");
     TEST_CHECK(s_stub_at_stop_calls >= 1, "a zone trip on a RUNNING executor stops it (relays off)");
 
     /* PAUSED (a reasoned safety pause lands, resume is refused): the run is halted within one tick */
@@ -9154,7 +9158,7 @@ static void test_e3k_abort_paths(void)
     (void)autotune_az_task_tick();
     TEST_CHECK(k_running(), "two are bridged too");
     (void)autotune_az_task_tick();
-    k_expect_ended("sensor invalid", AUTOTUNE_ENGINE_ABORTED, "zone 1: thermocouple reading invalid");
+    k_expect_ended("sensor invalid", AUTOTUNE_ENGINE_ABORTED, "zone 2: thermocouple reading invalid");
     TEST_CHECK(s_stub_at_stop_calls >= 1, "the executor was stopped (relays off)");
 
     /* heat blocked: a Pico trip or lost link */
@@ -10061,7 +10065,7 @@ static void test_e3m_guards(void)
         k_feed3(1, false, t, uc, uc);
         for (int q = 0; q < 3; q++) { s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.3f * (float)i; s_stub_at_snap.zone[q].kprime_c_per_s = (q == 1) ? 0.0f : 0.1f; }
     }
-    k_expect_ended("dead zone 1", AUTOTUNE_ENGINE_ABORTED, "zone 1 or a neighbour: element weak or dead, or TC out of place");
+    k_expect_ended("dead zone 1", AUTOTUNE_ENGINE_ABORTED, "zone 2 or a neighbour: element weak or dead, or TC out of place");
     TEST_CHECK(s_stub_at_stop_calls >= 1 || s_stub_at_halt_calls >= 1 || !s_stub_at_board_lock, "the executor was stopped (relays off) on the abort");
     memset(&s_stub_at_snap, 0, sizeof(s_stub_at_snap));
 
@@ -10436,7 +10440,7 @@ static void test_e3o_handover_case3(void)
         ticks++;
     }
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_BLOCKED) != 0 && (s_at.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0 &&
-                   strstr(s_at.abort_reason, "zone 2") != NULL && strstr(s_at.abort_reason, "Quick result") != NULL,
+                   strstr(s_at.abort_reason, "zone 3") != NULL && strstr(s_at.abort_reason, "Quick result") != NULL,
                "a zone blocked at the claim ends the run DONE with the Quick result (dwell result kept), naming the zone");
     TEST_CHECK(ticks >= (int)AZ_HANDOVER_MAX_S && ticks <= (int)AZ_HANDOVER_MAX_S + 1, "the hand-over gave up at 5 s, not later");
     TEST_CHECK(s_stub_relay_mask_ever == 0x03 && s_stub_relay_state == 0 && s_stub_relay_last_value == 0, "no relay was ever driven on; only the claimed zones' relays were touched (off)");
@@ -10497,6 +10501,7 @@ static void test_e3o_relay_guards_case6(void)
             o_tick();
             TEST_CHECK(k_running() && rw->rl_vf && rw->rl_vf_k == 1u && rw->rl_st == AZ_RL_DRIVE, "E3r: a zone past its band opens the verification window, the run goes on");
             TEST_CHECK(rw->rl_k4 && rw->rl_claimed != 0u, "E3r: K4 and the claims are kept during the window");
+            const unsigned tc_vf0 = s_at.trace_count;
             int n = 0;
             for (; n < (int)AZ_RL_VERIFY_S + 5 && k_running(); n++) {
                 rw->rl_wtick = 0u;
@@ -10507,8 +10512,9 @@ static void test_e3o_relay_guards_case6(void)
                 o_tick();
             }
             TEST_CHECK(n == 420 && AZ_RL_VERIFY_S == 420u, "E3r: the window is the guard-3 settle (120 s) plus 300 s: 420 ticks");
+            TEST_CHECK(s_at.trace_count - tc_vf0 >= 10u && s_at.trace_count - tc_vf0 <= 11u, "E6b: the 420 s verification window stores 10 or 11 held samples of 40 s: the trace time axis stays continuous");
             if (sc == 1) {
-                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: possible welded relay or SSR") != NULL &&
+                TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: possible welded relay or SSR") != NULL &&
                                (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0u && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY && s_stub_relay_state == 0,
                            "E3r: still rising 0.72 C/min with everything off: ABORTED naming the zone, THERMAL_SANITY latched, no Quick result");
             } else {
@@ -10543,7 +10549,7 @@ static void test_e3o_relay_guards_case6(void)
                 o_stub_temps();
                 o_tick();
             }
-            TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
+            TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 3: possible welded relay or SSR") != NULL && s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY,
                        "E3r N1: the rising zone 2 (not the one that crossed, not the hottest) is latched and named");
             o_cleanup();
         }
@@ -10663,7 +10669,7 @@ static void test_e3o_relay_guards_case6(void)
                 o_tick();
                 const bool z0 = kl[c].off_s0 > 0u;
                 if (kl[c].expect_latch) {
-                    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, z0 ? "zone 0: possible welded relay or SSR" : "zone 1: possible welded relay or SSR") != NULL &&
+                    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, z0 ? "zone 1: possible welded relay or SSR" : "zone 2: possible welded relay or SSR") != NULL &&
                                    s_at.global_fault_source == SAFETY_FAULT_SRC_THERMAL_SANITY, kl[c].what);
                 } else {
                     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) != 0u && s_at.global_fault_source == 0u && !s_stub_at_board_lock && s_stub_relay_state == 0,
@@ -10703,7 +10709,7 @@ static void test_e3o_relay_guards_case6(void)
     }
     g_at_fake_zone_blocked_mask = 0x02; /* zone 1 is blocked (a guard trip latched by someone) */
     o_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1") != NULL && strstr(s_at.abort_reason, "blocked") != NULL,
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2") != NULL && strstr(s_at.abort_reason, "blocked") != NULL,
                "a zone blocked mid-relay aborts the run naming that zone");
     TEST_CHECK(s_stub_relay_state == 0 && s_stub_relay_last_value == 0 && s_release_calls == 3 && !s_stub_at_board_lock && s_at.az_ws == NULL,
                "relays off, claims released, board free, no result");
@@ -10716,7 +10722,7 @@ static void test_e3o_relay_guards_case6(void)
     int n = 0;
     for (; n < 4000 && k_running(); n++) o_tick();
     /* the mean reading falls with the dead zone, the relay stays high, the healthy zones climb: the spread across the zones names the cold one */
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: ") != NULL && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0,
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: ") != NULL && (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_LIMIT) == 0,
                "a dead element mid-relay ends ABORTED naming the dead zone (not a Quick result)");
     TEST_CHECK(s_stub_relay_state == 0 && !s_stub_at_board_lock && s_at.az_ws == NULL, "relays off, board free");
 }
@@ -11057,7 +11063,7 @@ static void test_e3o_review_cases(void)
     o_tick();
     s_stub_extra_ch_ok[1] = false;
     for (int i = 0; i < (int)AZ_SENSOR_INVALID_TICKS + 5 && k_running(); i++) o_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: thermocouple reading invalid") != NULL && s_stub_relay_state == 0,
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: thermocouple reading invalid") != NULL && s_stub_relay_state == 0,
                "an invalid thermocouple: ABORTED naming the zone, relays off");
     o_cleanup();
 
@@ -11087,7 +11093,7 @@ static void test_e3o_review_cases(void)
     TEST_CHECK(o_to_relay(u3), "to the relay");
     s_stub_zone_latched_mask = 0x02;
     o_tick();
-    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 1: blocked by a guard trip at the hand-over") != NULL &&
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_ABORTED && strstr(s_at.abort_reason, "zone 2: blocked by a guard trip at the hand-over") != NULL &&
                    (s_at.az_flags & AUTOTUNE_AZ_FLAG_RELAY_BLOCKED) == 0 && s_stub_relay_state == 0,
                "a latched zone at the hand-over: ABORTED naming the zone (not RELAY_BLOCKED / Quick)");
     s_stub_zone_latched_mask = 0;
@@ -11709,12 +11715,139 @@ static void e5_make_done(void)
     s_at.state = AUTOTUNE_ENGINE_DONE;
     s_at.scope = AUTOTUNE_SCOPE_ALL;
     s_at.az_tuned_mask = 0x05u;
+    for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u; /* E6b: the run's wiring signatures */
     s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
     s_at.az_res[0].kind = AUTOTUNE_AZ_RES_FULL; s_at.az_res[0].kp = 0.02f;
     s_at.az_res[2].kind = AUTOTUNE_AZ_RES_QUICK; s_at.az_res[2].kp = 0.03f;
     s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
     s_stub_profile_running = s_stub_autotune_running = false;
 }
+// E6b: the trace's raw duty, invalid marker, event-only flag, held ticks and run generation.
+static void test_e6b_trace(void)
+{
+    TEST_SECTION("E6b: trace duty is the raw on fraction, invalid ticks are marked, event-only rows are distinct, held ticks keep the axis, the run generation moves");
+    az_reset();
+    az_ws_t *w = (az_ws_t *)calloc(1, sizeof(*w));
+    w->nz = 3; w->zi[0] = 0; w->zi[1] = 1; w->zi[2] = 2; w->ph = AZ_P_DWELL;
+    s_at.trace_count = 0u;
+    for (int i = 0; i < 4; i++) { /* the boxcar says 0.5, the raw on fraction of each sample is 1, 0, 1, 0 */
+        for (int k = 0; k < 3; k++) { w->s_t[k] = 100.0f + (float)k; w->s_d[k] = 0.5f; w->s_on[k] = (i % 2 == 0) ? 1.0f : 0.0f; }
+        if (i == 2) w->smp_inv = 0x02u; /* zone slot 1 had an invalid tick in the third sample */
+        az_trace_sample(w, 1u);
+    }
+    TEST_CHECK(s_at.trace_count == 1u && s_at.az_trace_duty[0][0] == 128u, "E6b: the stored duty is the mean of the raw on fractions (0.5 -> 128), not the boxcar s_d");
+    for (int k = 0; k < 3; k++) { w->s_d[k] = 0.5f; w->s_on[k] = 1.0f; }
+    for (int i = 0; i < 4; i++) { w->smp_inv = (i == 2) ? 0x02u : 0u; az_trace_sample(w, 1u); }
+    TEST_CHECK(s_at.trace_count == 2u && s_at.zone_trace[1][1] == (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID && s_at.zone_trace[0][1] != (autotune_trace_sample_t)AUTOTUNE_TRACE_TEMP_INVALID &&
+                   (s_at.az_trace_flag[1] & 0x04u) != 0u && s_at.az_trace_duty[1][1] == 255u,
+               "E6b: an invalid tick inside the sample window writes the INVALID reading for that zone only (and the quality bit); the others keep theirs");
+    az_trace_event(w, AUTOTUNE_AZ_TRACE_SEG_HOLD_NOW);
+    az_trace_flush(w);
+    TEST_CHECK(s_at.trace_count == 3u && (s_at.az_trace_flag[2] & AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY) != 0u && (s_at.az_trace_flag[0] & AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY) == 0u,
+               "E6b: a marker flushed with no sample behind it is flagged EVENT_ONLY, a real sample with duty 0 is not");
+    /* held ticks: 80 engine ticks without a sample are two stored 40 s samples, readings held, duty 0 */
+    s_at.trace_count = 0u;
+    for (int k = 0; k < 3; k++) w->last_good_c[k] = 900.0f + (float)k;
+    for (int i = 0; i < 80; i++) az_trace_gap_tick(w, 7u);
+    TEST_CHECK(s_at.trace_count == 2u && s_at.zone_trace[0][0] == 9000 && s_at.az_trace_duty[0][0] == 0u && (s_at.az_trace_flag[0] & AUTOTUNE_AZ_TRACE_Q_EVENT_ONLY) == 0u,
+               "E6b: 80 held ticks are exactly two stored samples (a continuous 40 s axis), the held reading, duty 0, a real sample");
+    w->finishing = true;
+    for (int i = 0; i < 80; i++) az_trace_gap_tick(w, 7u);
+    TEST_CHECK(s_at.trace_count == 2u, "E6b: no held sample after the run's exit");
+    free(w);
+    /* run generation */
+    const uint32_t g0 = autotune_engine_az_run_gen();
+    az_reset();
+    reset_at_exec_stub();
+    s_stub_at_run_ok = true;
+    char e[200] = {0};
+    const uint32_t g1 = autotune_engine_az_run_gen();
+    TEST_CHECK(autotune_engine_run_all(0.0f, e, sizeof(e)) && autotune_engine_az_run_gen() == g1 + 1u, "E6b: an accepted start bumps the run generation");
+    az_reset();
+    reset_at_exec_stub();
+    s_stub_at_run_ok = false;
+    const uint32_t g2 = autotune_engine_az_run_gen();
+    TEST_CHECK(!autotune_engine_run_all(0.0f, e, sizeof(e)) && autotune_engine_az_run_gen() == g2, "E6b: a refused start leaves it alone (the download of the kept result goes on)");
+    (void)g0;
+}
+
+// E6b: MED-4 (a refused second Start keeps a DONE unaccepted result) and MED-3 (Accept refuses a zone rewired since the run).
+static void test_e6b_claim_and_signature(void)
+{
+    TEST_SECTION("E6b: refused Start keeps the DONE result; rewired zone refuses Accept; unrelated save does not");
+    autotune_az_accept_result_t r;
+    char err[200] = {0};
+    /* MED-4: a DONE unaccepted result, then a Start the executor refuses */
+    az_reset();
+    s_at.state = AUTOTUNE_ENGINE_DONE;
+    s_at.method = AUTOTUNE_METHOD_ALLZONES;
+    s_at.scope = AUTOTUNE_SCOPE_ALL;
+    s_at.az_tuned_mask = 0x05u;
+    for (uint8_t z = 0; z < 3u; z++) s_at.az_sig[z] = (s_at.az_tuned_mask & (1u << z)) ? autotune_az_zone_sig(z) : 0u;
+    s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE;
+    s_at.az_t_test_c = 1000.0f; s_at.az_t_amb_c = 20.0f; s_at.az_t_cp_c = 600.0f;
+    s_at.az_k_i[0] = 11.0f; s_at.az_k_i[2] = 33.0f; s_at.az_dwell_s = 900u;
+    s_at.az_res[0].kind = AUTOTUNE_AZ_RES_FULL; s_at.az_res[0].kp = 0.02f;
+    s_at.az_res[2].kind = AUTOTUNE_AZ_RES_QUICK; s_at.az_res[2].kp = 0.03f;
+    s_at.trace_count = 7u;
+    s_at.az_trace_duty[0][3] = 99u;
+    s_e5_commit_calls = 0; s_e5_commit_status = AZ_ACC_OK;
+    s_stub_profile_running = s_stub_autotune_running = false;
+    reset_at_exec_stub();
+    s_stub_at_run_ok = false; /* the executor refuses */
+    TEST_CHECK(!autotune_engine_run_all(0.0f, err, sizeof(err)) && strstr(err, "not available") != NULL, "MED-4: the second Start is refused by the executor");
+    TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && s_at.scope == AUTOTUNE_SCOPE_ALL && s_at.az_tuned_mask == 0x05u && s_at.method == AUTOTUNE_METHOD_ALLZONES,
+               "MED-4: the engine is back in DONE with the run's own scope and set, not IDLE");
+    TEST_CHECK(s_at.az_flags == AUTOTUNE_AZ_FLAG_DWELL_DONE && s_at.az_k_i[0] == 11.0f && s_at.az_k_i[2] == 33.0f && s_at.az_dwell_s == 900u &&
+                   s_at.az_res[0].kind == AUTOTUNE_AZ_RES_FULL && s_at.az_res[2].kind == AUTOTUNE_AZ_RES_QUICK && s_at.trace_count == 7u && s_at.az_trace_duty[0][3] == 99u &&
+                   s_at.az_t_test_c == 1000.0f,
+               "MED-4: flags, the K_i table, the per-zone results and the trace survive the refused Start");
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && r.zones_written == 2 && s_e5_commit_calls == 1, "MED-4: Accept still works after the refused Start");
+    /* ... and a Start the executor accepts does clear the old result */
+    az_reset();
+    s_at.state = AUTOTUNE_ENGINE_DONE; s_at.scope = AUTOTUNE_SCOPE_ALL; s_at.az_tuned_mask = 0x05u;
+    s_at.az_flags = AUTOTUNE_AZ_FLAG_DWELL_DONE; s_at.az_k_i[0] = 11.0f; s_at.az_res[0].kind = AUTOTUNE_AZ_RES_FULL; s_at.trace_count = 7u;
+    reset_at_exec_stub();
+    s_stub_at_run_ok = true;
+    TEST_CHECK(autotune_engine_run_all(0.0f, err, sizeof(err)) && s_at.state == AUTOTUNE_ENGINE_ALLZONES, "an accepted Start claims the engine");
+    TEST_CHECK(s_at.az_flags == 0u && isnan(s_at.az_k_i[0]) && s_at.az_res[0].kind == AUTOTUNE_AZ_RES_NONE && s_at.trace_count == 0u && s_at.az_tuned_mask == 0x07u,
+               "MED-4: the previous result is cleared only now, with the new run's set (zones 0..2) in place");
+
+    /* MED-3: per-zone signature */
+    e5_make_done();
+    TEST_CHECK(s_at.az_sig[0] != 0u && s_at.az_sig[1] == 0u && s_at.az_sig[2] != 0u, "the signatures exist for the tuned zones only");
+    s_stub_max_temp_z[0] = 900.0f; /* an unrelated zones save: a limit, not the wiring */
+    TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK && s_e5_commit_calls == 1, "MED-3: an unrelated save (a limit changed) still accepts");
+    s_stub_max_temp_z[0] = -1.0f;
+    static const struct { const char *what; int kind; } rew[] = {{"relay mask", 0}, {"thermocouple", 1}, {"control mode", 2}, {"on/off meaning", 3}, {"monitor-only meaning", 4}};
+    for (size_t i = 0; i < sizeof(rew) / sizeof(rew[0]); i++) {
+        e5_make_done();
+        const uint8_t save_tc = s_stub_thermo_mask;
+        uint8_t save_rm[3];
+        memcpy(save_rm, s_stub_relay_mask_z, sizeof(save_rm));
+        switch (rew[i].kind) {
+        case 0: s_stub_relay_mask_z[2] = 0x03u; break;
+        case 1: s_stub_thermo_mask = 0x08u; break; /* zone 0's thermocouple moved */
+        case 2: s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_BANGBANG; break;
+        case 3: s_stub_zone_on_off_z[0] = true; break;
+        default: s_stub_zone_monitor_only_z[0] = true; break;
+        }
+        char label[96];
+        snprintf(label, sizeof(label), "MED-3: a rewired %s after DONE: Accept is ZONES_CHANGED, nothing committed, the result kept", rew[i].what);
+        TEST_CHECK(!autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_ZONES_CHANGED && s_e5_commit_calls == 0 && s_at.state == AUTOTUNE_ENGINE_DONE &&
+                       !s_at.external_write_reserved, label);
+        memcpy(s_stub_relay_mask_z, save_rm, sizeof(save_rm)); s_stub_thermo_mask = save_tc; s_stub_ctrl_mode_z[2] = ZONE_CONTROL_MODE_PID;
+        s_stub_zone_on_off_z[0] = false; s_stub_zone_monitor_only_z[0] = false;
+    }
+    e5_make_done();
+    {
+        const uint8_t keep = s_stub_relay_mask_z[1];
+        s_stub_relay_mask_z[1] = 0x06u; /* an UNTUNED zone (1) rewired: not part of the run, no refusal */
+        TEST_CHECK(autotune_engine_accept_allzones(&r) && r.status == AZ_ACC_OK, "MED-3: rewiring a zone the run did not tune does not block Accept");
+        s_stub_relay_mask_z[1] = keep;
+    }
+}
+
 static void test_e5_accept_wrapper(void)
 {
     TEST_SECTION("E5: all-zones Accept entry: mode gate, state, snapshot, state after");

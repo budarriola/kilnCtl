@@ -3903,6 +3903,7 @@ function azParseStatus(s) {
     state: String(s.state || ''), phase: azNum(s.az_phase), phaseName: s.az_phase_name ? String(s.az_phase_name) : null,
     flags: azNum(s.az_flags) || 0, flagNames: names, estRemainingS: azNum(s.est_remaining_s),
     tracePeriodS: azNum(s.trace_period_s), dwellS: azNum(s.az_dwell_s),
+    abortReason: s.abort_reason ? String(s.abort_reason) : '',
     unit: s.temp_unit === 'F' || s.temp_unit === 'f' ? 'f' : 'c', tTestC: azNum(s.t_test_c), rows: rows
   };
 }
@@ -3922,9 +3923,11 @@ function azStatusLine(p) {
   var t = 'All zones: ' + (p.phaseName || ('phase ' + (p.phase === null ? '?' : p.phase))) + ' (' + p.state + ')';
   if (p.tTestC !== null) t += ', test ' + azTempText(p.tTestC, p.unit);
   if (p.estRemainingS !== null && p.estRemainingS > 0) t += ', about ' + Math.round(p.estRemainingS / 60) + ' min left';
-  return t + '.';
+  t += '.';
+  if (p.state === 'aborted' && p.abortReason) t += ' Aborted: ' + p.abortReason; /* shown through textContent (never innerHTML) */
+  return t;
 }
-/* Returns the POST body, or null when the entry is not a number in 0..1400 C once converted. */
+/* Returns the POST body, or null when the entry is not a number above 0 and at most 1400 C once converted (0 means "default" to the server, so only a blank field asks for that). The value is sent to one decimal. */
 function azStartBody(inputText, unit) {
   var v = String(inputText === undefined || inputText === null ? '' : inputText).trim();
   var body = 'scope=all';
@@ -3932,8 +3935,8 @@ function azStartBody(inputText, unit) {
   var n = Number(v);
   if (!isFinite(n)) return null;
   var c = unit === 'f' ? (n - 32) * 5 / 9 : n;
-  if (c < 0 || c > 1400) return null;
-  return body + '&t_test_c=' + c;
+  if (!(c > 0) || c > 1400 || !(Number(c.toFixed(1)) > 0)) return null;
+  return body + '&t_test_c=' + c.toFixed(1);
 }
 function azErrorText(status, text, what) {
   var j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -4050,7 +4053,7 @@ document.getElementById('azStartBtn').addEventListener('click', function () {
   var unit = window.kcUnit.get();
   var body = azStartBody(document.getElementById('azTTest').value, unit);
   var st = document.getElementById('azStatus');
-  if (body === null) { st.textContent = 'Test temperature must be a number from 0 to 1400 °C (' + azTempText(1400, unit) + ' max).'; return; }
+  if (body === null) { st.textContent = 'Test temperature must be a number above 0 and at most ' + azTempText(1400, unit) + '.'; return; }
   fetch('/api/autotune/start', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body })
     .then(function (r) { return r.text().then(function (t) { if (r.ok) { pollAutotune(); return; } st.textContent = azErrorText(r.status, t, 'Start'); }); })
     .catch(function (err) { if (window.kcIsAuthCancelled && window.kcIsAuthCancelled(err)) return; st.textContent = 'Start failed: could not reach the board.'; });
