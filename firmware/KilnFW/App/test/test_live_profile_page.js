@@ -255,8 +255,9 @@ function mkIo(target, state, blocking, leave, dwell) {
   const nb = (s) => String(s).replace(/\s/g, ' ');
   const C = mk(SRC, LNAMES, 'c'), F = mk(SRC, LNAMES, 'f');
   C.ctx.p = { zone_trim_c: [0, 6, -0.5], trim_seg: 2 }; F.ctx.p = C.ctx.p;
-  assert(nb(C.run('trimsText(p)')) === 'zone 1 +6 \u00b0C, zone 2 -0.5 \u00b0C at the peak (segment 3)', 'live page: the trims are listed read only in the selected unit with one decimal under 1');
-  assert(/zone 1 \+11\s\u00b0F/.test(F.run('trimsText(p)')), 'live page: the trims follow the Fahrenheit selection');
+  assert(nb(C.run('trimsText(p)')) === 'Zone 1 +6 \u00b0C, Zone 2 -0.5 \u00b0C at the peak (segment 3)', 'live page: the trims are listed read only in the selected unit with one decimal under 1');
+  assert(/Zone 1 \+11\s\u00b0F/.test(F.run('trimsText(p)')), 'live page: the trims follow the Fahrenheit selection');
+  assert(nb(C.run('trimsText(p, ["Top", "Middle", "Bottom"])')) === 'Middle +6 \u00b0C, Bottom -0.5 \u00b0C at the peak (segment 3)' && !/zone [0-9]/.test(C.run('trimsText(p, ["Top", "Middle", "Bottom"])')), 'live page: the trims name the zone, never a 0-based index (WP10b LOW-6)');
   assert(C.run('trimsText({ zone_trim_c: [0, 0, 0], trim_seg: 255 })') === '' && C.run('trimsText({})') === '' && C.run('trimsText(null)') === '' && C.run('trimsText({ zone_trim_c: ["x", null, NaN] })') === '', 'no trims or garbage shows nothing');
   assert(!/\+0\b/.test(nb(C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })'))) && C.run('trimsText({ zone_trim_c: [0.04, 0, 0] })') === '', 'a sub-0.05 trim shows nothing (never "+0")');
   C.ctx.window.kcSessionRole = 'viewer';
@@ -295,9 +296,9 @@ function mkIo(target, state, blocking, leave, dwell) {
   assert(C.store.posts.length === 2 && !/clear_trims/.test(C.store.posts[1].body), 'an ordinary save never sends clear_trims');
   // End-prompt line.
   const e = (n, p) => nb(C.run('endPromptLine(' + JSON.stringify(n) + ', ' + JSON.stringify(p) + ')'));
-  assert(e(15, { zone_trim_c: [0, 6, 0] }) === 'Includes cone corrections: peak hold +15 min, zone 1 +6 \u00b0C', 'end prompt: peak hold and zone trim, as the plan words it');
+  assert(e(15, { zone_trim_c: [0, 6, 0] }) === 'Includes cone corrections: peak hold +15 min, Zone 1 +6 \u00b0C', 'end prompt: peak hold and zone trim, as the plan words it');
   assert(e(-10, { zone_trim_c: [0, 0, 0] }) === 'Includes cone corrections: peak hold -10 min' && e(0, { zone_trim_c: [0, 0, 0] }) === '' && e(0, null) === '' && e('x', {}) === '', 'end prompt: hold only, nothing at all, junk');
-  assert(/zone 1 \+11\s\u00b0F/.test(F.run('endPromptLine(0, p)')), 'end prompt: unit aware');
+  assert(/Zone 1 \+11\s\u00b0F/.test(F.run('endPromptLine(0, p)')), 'end prompt: unit aware');
   assert(/endPromptLine\(ex && ex\.witness \? ex\.witness\.net_min : 0, work\)/.test(SRC) && /work = res\[1\] \|\| currentWorking/.test(SRC), 'the decision card asks the status for the net hold change and writes the end-prompt line, reading the working copy itself (source pin)');
   assert(/if \(!endPromptAsked\) \{\s+endPromptAsked = true;/.test(SRC) && /decisionCard\.style\.display = 'none';\s+endPromptAsked = false;/.test(SRC), 'the end-prompt fetch happens once per pending decision, re-armed when the decision is gone (source pin)');
   assert(C.run('endPromptLine(15, null)') === 'Includes cone corrections: peak hold +15 min', 'the end-prompt line copes with no working copy');
@@ -305,7 +306,12 @@ function mkIo(target, state, blocking, leave, dwell) {
   const PN = ['trimsText'];
   const PC = mk(PROFILES_SRC, PN, 'c'), PF = mk(PROFILES_SRC, PN, 'f');
   PC.ctx.p = C.ctx.p; PF.ctx.p = C.ctx.p;
-  assert(nb(PC.run('trimsText(p)')) === 'zone 1 +6 \u00b0C, zone 2 -0.5 \u00b0C at the peak (segment 3)' && /zone 1 \+11\s\u00b0F/.test(PF.run('trimsText(p)')), 'profile view: same read-only trims text, unit aware');
+  assert(nb(PC.run('trimsText(p)')) === 'Zone 1 +6 \u00b0C, Zone 2 -0.5 \u00b0C at the peak (segment 3)' && /Zone 1 \+11\s\u00b0F/.test(PF.run('trimsText(p)')), 'profile view: same read-only trims text, unit aware');
+  assert(nb(PC.run('trimsText(p, ["Top", "Middle", "Bottom"])')) === 'Middle +6 \u00b0C, Bottom -0.5 \u00b0C at the peak (segment 3)', 'profile view: the trims name the zone (WP10b LOW-6)');
+  C.ctx.zoneNamesCache = ['Top', 'Middle', 'Bottom'];
+  assert(nb(C.run('endPromptLine(0, p)')) === 'Includes cone corrections: Middle +6 \u00b0C, Bottom -0.5 \u00b0C', 'live page: the end prompt names the zones from the loaded names (WP10b LOW-6)');
+  C.run('renderTrims(p)');
+  assert(/^Cone-check trims \(read only\): Middle \+6/.test(nb(C.el('trimsText').textContent)), 'live page: the trims row uses the loaded zone names');
   assert(PROFILES_SRC.indexOf("if (clearTrimsPending) params.push('clear_trims=1');") !== -1 && /clearTrimsBtn'\)\.addEventListener\('click', function \(\) \{ clearTrimsPending = true;/.test(PROFILES_SRC),
     'profile view: Clear trims marks the next save, which sends clear_trims=1');
 }

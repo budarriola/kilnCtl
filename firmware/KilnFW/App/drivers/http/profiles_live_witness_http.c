@@ -402,6 +402,30 @@ static int wit_flatten(const profile_t *p, int cur_seg, bool dwelling, double me
 
 /* ---- setup ---------------------------------------------------------------------------------------------------------------------------------- */
 
+/* The peak segment the witness corrects (the frozen one, else the schedule's peak), or -1 when there is none. */
+static int wit_peak_seg(const wit_work_t *w)
+{
+    const int wseg = w->snap.setup ? (int)w->snap.witness_seg : profile_peak_segment_index(&w->working);
+    if (wseg < 0 || wseg >= (int)w->working.segment_count || w->working.segments[wseg].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) return -1;
+    return wseg;
+}
+
+/* The forecast-closest cone set of the planned schedule (WP10b: shared by setup, which freezes it, and the status poll's cone_set_pre, so the two cannot
+ * differ). From the ORIGIN schedule only (H1): the peak hold is the record's scheduled hold once it is frozen, never the working copy's hold, which
+ * already carries the witness-added minutes; trims never enter the schedule. A re-setup / Change sets therefore keeps the set unless the origin changed.
+ * The origin hold is the stored-slot peak the record captured at run start (it survives a reboot resume, whose working copy carries the previous
+ * run's added minutes); the ramps are the working copy's (an Edit that changed the peak is refused as peak_changed). The working copy is restored. */
+static bool wit_select_set(wit_work_t *w, int wseg, witness_cone_set_t *cs)
+{
+    int peak_idx;
+    const uint32_t working_hold = w->working.segments[wseg].dwell_min;
+    if (w->snap.origin_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.origin_dwell_min;
+    else if (w->snap.setup && w->snap.scheduled_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.scheduled_dwell_min;
+    w->nseg = wit_flatten(&w->working, -1, false, 20.0, 0.0, wseg, w->seg, &peak_idx);
+    w->working.segments[wseg].dwell_min = working_hold;
+    return witness_select_cone_set(w->seg, w->nseg, WIT_FAST_RATE_C_HR, cs);
+}
+
 static bool wit_setup_parse(wit_work_t *w, uint8_t *mask, int *pinned)
 {
     char v[32];
@@ -445,8 +469,8 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
             return wit_send_err(req, w);
         }
     }
-    const int wseg = w->snap.setup ? (int)w->snap.witness_seg : profile_peak_segment_index(&w->working);
-    if (wseg < 0 || wseg >= (int)w->working.segment_count || w->working.segments[wseg].seg_kind != PROFILE_SEG_KIND_ZONE_RAMP) {
+    const int wseg = wit_peak_seg(w);
+    if (wseg < 0) {
         wit_fail(w, 409, witness_refusal_code(WITNESS_REF_PEAK_CHANGED), "no peak segment to correct");
         return wit_send_err(req, w);
     }
@@ -454,20 +478,9 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
         wit_fail(w, 409, witness_refusal_code(WITNESS_REF_PAST_PEAK), "the peak is over");
         return wit_send_err(req, w);
     }
-    /* The cone set from the planned schedule (cold, from 20 C), before anything is mutated. */
+    /* The cone set from the planned schedule (cold, from 20 C), before anything is mutated. WP10b: the SAME function the status poll's cone_set_pre uses. */
     witness_cone_set_t cs;
-    int peak_idx;
-    /* From the ORIGIN schedule only (H1): the peak hold is the record's scheduled hold once it is frozen, never the working copy's hold, which
-     * already carries the witness-added minutes; trims never enter the schedule. A re-setup / Change sets therefore keeps the set unless the
-     * origin changed. */
-    const uint32_t working_hold = w->working.segments[wseg].dwell_min;
-    /* The origin hold is the stored-slot peak the record captured at run start (it survives a reboot resume, whose working copy carries the previous
-     * run's added minutes); the ramps are the working copy's (an Edit that changed the peak is refused as peak_changed). */
-    if (w->snap.origin_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.origin_dwell_min;
-    else if (w->snap.setup && w->snap.scheduled_dwell_min >= 0) w->working.segments[wseg].dwell_min = (uint32_t)w->snap.scheduled_dwell_min;
-    w->nseg = wit_flatten(&w->working, -1, false, 20.0, 0.0, wseg, w->seg, &peak_idx);
-    w->working.segments[wseg].dwell_min = working_hold;
-    if (!witness_select_cone_set(w->seg, w->nseg, WIT_FAST_RATE_C_HR, &cs)) {
+    if (!wit_select_set(w, wseg, &cs)) {
         wit_fail(w, 409, "cone_range", "no cone set fits this peak");
         return wit_send_err(req, w);
     }
@@ -501,6 +514,15 @@ static esp_err_t wit_setup(httpd_req_t *req, wit_work_t *w)
           "\"temp_unit\":\"%s\"",
        (unsigned)w->snap.seq, (unsigned long)live_profile_generation(), (unsigned long)w->snap.cone_gen, wseg, (int)w->snap.pinned_zone,
        (unsigned)mask, cones[0], cones[1], cones[2], wit_unit());
+    {
+        /* WP10b: the labels of the frozen set, so the page names the cones from the answer (never from a literal) */
+        wj(w, ",\"cone_labels\":[");
+        for (int k = 0; k < WITNESS_SET_CONES; k++) {
+            const cone_table_entry_t *ce = cone_table_get(cones[k]);
+            wj(w, "%s\"%s\"", k ? "," : "", ce ? ce->cone_label : "");
+        }
+        wj(w, "]");
+    }
     wj(w, ",\"learned_start\":{\"available\":%s,\"dwell_new_min\":%d,\"plan\":\"%s\",\"trims_c\":[", ls.available ? "true" : "false", ls.available ? ls.dwell_new : -1,
        ls.plan_kind == WITNESS_PLAN_HOLD ? "hold" : ls.plan_kind == WITNESS_PLAN_TRIM ? "trim" : ls.plan_kind == WITNESS_PLAN_TRIM_HOLD ? "trim_hold" : "");
     for (int z = 0; z < WIT_NZ; z++) {
@@ -879,6 +901,13 @@ static void wit_emit_look(wit_work_t *w, bool applied, bool saved)
     wj_plan(w, "trim_hold", WITNESS_PLAN_TRIM_HOLD);
     wj(w, "],\"driving_zone\":%d,\"capping_zone\":%d,\"hold_c\":", w->to.hold.hold.r_need_zone, w->to.hold.hold.r_cap_zone);
     wj_c(w, w->peak_target_c);
+    /* WP10b: the working copy's own trims, what a record-only apply must send as expect_trims (a plan's trims are its own) */
+    wj(w, ",\"trims_cur_c\":[");
+    for (int z = 0; z < WIT_NZ; z++) {
+        wj(w, "%s", z ? "," : "");
+        wj_c(w, w->working.zone_trim_c[z]);
+    }
+    wj(w, "]");
     wj(w, ",\"finish_short\":%s,\"anchoring\":false,\"arrival_waiting\":%s,\"note_code\":\"%s\"", w->in.z[0].finish_short || w->in.z[1].finish_short ||
                                                                                                           w->in.z[2].finish_short
                                                                                                       ? "true"
@@ -1369,10 +1398,27 @@ typedef struct {
 } wit_cache_t;
 static wit_cache_t *s_cache;
 
+/* WP10b: the forecast-closest cone set the status poll shows before (and for Change sets, after) setup. Computing it costs the schedule flatten and the
+ * forecast of every cone, so it is cached per (run, record seq, live working-copy generation, profile-store epoch) and dropped by every route action. In
+ * PSRAM like the cache above (no .dram0.bss). `reason` is 0 for a usable set, else a WIT_PRE_* code. */
+enum { WIT_PRE_OK = 0, WIT_PRE_NO_PEAK = 1, WIT_PRE_CONE_RANGE = 2 };
+typedef struct {
+    bool valid;
+    uint8_t reason;
+    int16_t wseg;
+    int8_t cones[WITNESS_SET_CONES];
+    uint16_t seq;
+    uint64_t run_key;
+    uint32_t live_gen, epoch;
+} wit_pre_t;
+static wit_pre_t *s_pre;
+
 static void wit_cache_invalidate(void)
 {
     wit_cache_t *c = s_cache;
     if (c != NULL) c->valid = false;
+    wit_pre_t *p = s_pre;
+    if (p != NULL) p->valid = false;
 }
 
 static size_t wit_extra_put(char *json, size_t cap, size_t o, const char *s)
@@ -1399,7 +1445,72 @@ static bool wit_app(char *buf, size_t cap, size_t *n, const char *fmt, ...)
     return true;
 }
 
-static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+/* WP10b: `"cone_set_pre":["5","6","7"],` (labels, guide / firing / guard) or `"cone_set_pre":null,"cone_set_pre_reason":"<code>",` -- the set setup would freeze
+ * now, from wit_select_set(), the very function setup calls. Never a literal: when it cannot be worked out the reason says why and the page disables setup.
+ * Reasons: busy (a route action holds the lock), not_running, no_peak, past_peak, cone_range, no_memory. At most ~80 B (DASHBOARD_JSON_WITNESS_HOOK_BUDGET). */
+static size_t wit_pre_emit(char *json, size_t cap, size_t o, const profile_exec_status_t *st, uint64_t run_key)
+{
+    char out[96];
+    const char *reason = NULL;
+    if (s_lock == NULL || xSemaphoreTake(s_lock, 0) != pdTRUE) return wit_extra_put(json, cap, o, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"busy\",");
+    const uint32_t live_gen = (uint32_t)live_profile_generation();
+    const uint32_t epoch = live_profile_change_epoch();
+    wit_pre_t *p = s_pre;
+    if (p == NULL) {
+        p = heap_caps_malloc(sizeof(*p), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (p != NULL) {
+            memset(p, 0, sizeof(*p));
+            s_pre = p;
+        }
+    }
+    if (p == NULL) {
+        reason = "no_memory";
+    } else if (!(p->valid && p->seq == st->witness_seq && p->run_key == run_key && p->live_gen == live_gen && p->epoch == epoch)) {
+        p->valid = false;
+        wit_work_t *w = heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (w == NULL) {
+            reason = "no_memory";
+        } else {
+            memset(w, 0, sizeof(*w));
+            if (!wit_load_run(w)) {
+                reason = "not_running"; /* not cached: the run may be readable on the next poll */
+            } else {
+                witness_cone_set_t cs;
+                const int wseg = wit_peak_seg(w);
+                p->reason = WIT_PRE_OK;
+                p->wseg = (int16_t)wseg;
+                if (wseg < 0) p->reason = WIT_PRE_NO_PEAK;
+                else if (!wit_select_set(w, wseg, &cs)) p->reason = WIT_PRE_CONE_RANGE;
+                else {
+                    p->cones[0] = (int8_t)cs.guide;
+                    p->cones[1] = (int8_t)cs.firing;
+                    p->cones[2] = (int8_t)cs.guard;
+                }
+                p->seq = st->witness_seq;
+                p->run_key = run_key;
+                p->live_gen = live_gen;
+                p->epoch = epoch;
+                p->valid = true;
+            }
+            heap_caps_free(w);
+        }
+    }
+    if (reason == NULL) {
+        if (p->reason == WIT_PRE_NO_PEAK) reason = "no_peak";
+        else if (p->reason == WIT_PRE_CONE_RANGE) reason = "cone_range";
+        else if ((int)st->segment_index > (int)p->wseg) reason = "past_peak"; /* setup refuses it too: the peak is over */
+    }
+    if (reason == NULL) {
+        const cone_table_entry_t *a = cone_table_get(p->cones[0]), *b = cone_table_get(p->cones[1]), *c2 = cone_table_get(p->cones[2]);
+        if (a == NULL || b == NULL || c2 == NULL) reason = "no_peak";
+        else snprintf(out, sizeof(out), "\"cone_set_pre\":[\"%s\",\"%s\",\"%s\"],", a->cone_label, b->cone_label, c2->cone_label);
+    }
+    if (reason != NULL) snprintf(out, sizeof(out), "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"%s\",", reason);
+    xSemaphoreGive(s_lock);
+    return wit_extra_put(json, cap, o, out);
+}
+
+static size_t wit_witness_extra_placed(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
 {
     if (st->witness_placed_mask == 0) return o;
     const uint64_t run_key = profile_executor_run_key();
@@ -1489,7 +1600,9 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
             pfit = wit_app(j, sizeof(c->json), &n, "%s{\"zone\":%d,\"cones\":[", firstp ? "" : ",", z);
             for (int k = 0; pfit && k < WITNESS_SET_CONES; k++)
                 pfit = wit_app(j, sizeof(c->json), &n, "%s[%d,%d]", k ? "," : "", (int)witness_state_from_f(w->in.z[z].f[k]), witness_bend_from_f(w->in.z[z].f[k]));
-            if (pfit) pfit = wit_app(j, sizeof(c->json), &n, "]}");
+            /* WP10b: the prediction is at dT 0 (no learned or observed offset: the offset in use needs the full per-zone inference, too costly for the GET
+             * path), so for a zone that has been looked at it says "uncorrected" and the page labels it so. */
+            if (pfit) pfit = wit_app(j, sizeof(c->json), &n, "]%s}", ((st->witness_observed_mask >> z) & 1u) ? ",\"uncorrected\":true" : "");
             firstp = false;
         }
         if (pfit) pfit = wit_app(j, sizeof(c->json), &n, "],");
@@ -1514,6 +1627,15 @@ static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_
     heap_caps_free(w);
     xSemaphoreGive(s_lock);
     return o;
+}
+
+/* The hook the route registers: the placed-set parts (run identity, learned start, predicted cones), then the cone set setup would freeze. Worst case
+ * run (~48 B) + wit_cache_t.json (WIT_CACHE_JSON) + cone_set_pre (~80 B) must stay inside the buffer budget that dashboard_json.h reserves for the hook. */
+_Static_assert(48 + WIT_CACHE_JSON + 80 <= DASHBOARD_JSON_WITNESS_HOOK_BUDGET, "the witness hook's worst case exceeds DASHBOARD_JSON_WITNESS_HOOK_BUDGET");
+static size_t wit_witness_extra(char *json, size_t cap, size_t o, const profile_exec_status_t *st)
+{
+    o = wit_witness_extra_placed(json, cap, o, st);
+    return wit_pre_emit(json, cap, o, st, profile_executor_run_key());
 }
 
 

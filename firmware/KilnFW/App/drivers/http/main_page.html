@@ -3231,6 +3231,13 @@ function witnessOwnTargetText(wit, zone) {
   return '';
 }
 
+// WP10b: the prediction is at the kiln's own view (dT 0, no offset from a look). The server marks a zone that has been looked at "uncorrected".
+function witnessPredUncorrected(wit, zone) {
+  var arr = wit && Array.isArray(wit.pred) ? wit.pred : [];
+  for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].zone === zone) return arr[i].uncorrected === true;
+  return false;
+}
+
 function witnessGroupHtml(wit, z, pinned) {
   var unknown = wit.hot_start && !z.anchored && !z.observed;
   var obs = witnessObs[z.zone];
@@ -3240,7 +3247,9 @@ function witnessGroupHtml(wit, z, pinned) {
     inner += unknown ? '<span class="wq">?</span>' : (pred ? witnessConeSvg(pred[k][0], pred[k][1]) : witnessConeSvg(obs ? obs.states[k] : 0, 0));
   }
   var dot = z.observed ? '<span class="wdot" title="Observed this firing"></span>' : '';
-  return '<span class="wgroup' + (pinned ? ' wpinned' : '') + (obs || unknown || pred ? '' : ' wneutral') + '">' + inner + dot +
+  var unc = pred && witnessPredUncorrected(wit, z.zone);
+  return '<span class="wgroup' + (pinned ? ' wpinned' : '') + (obs || unknown || pred ? '' : ' wneutral') + '"' +
+    (unc ? ' title="Estimate without the correction from your look"' : '') + '>' + inner + dot +
     '<span class="wzl">Z' + window.kcEscapeHtml(String(z.zone)) + '</span></span>';
 }
 
@@ -3249,8 +3258,10 @@ function witnessAriaLabel(wit) {
   var cones = (wit.cone_set || []).map(hwConeLabel).join(', ');
   var parts = witnessPlacedZones(wit).map(function (z) {
     var obs = witnessObs[z.zone];
+    // WP10b: a zone the server marks observed is not "not observed"; with no reading from this page the icon shows the uncorrected estimate
     var st = (wit.hot_start && !z.anchored && !z.observed) ? 'unknown'
-      : (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s].toLowerCase(); }).join(', ') : 'not observed');
+      : (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s].toLowerCase(); }).join(', ')
+        : (z.observed ? 'observed, estimate shown is uncorrected' : 'not observed'));
     return 'Zone ' + z.zone + ': ' + st;
   });
   return 'Estimated cones ' + cones + '. ' + parts.join('. ') + '.';
@@ -3355,9 +3366,18 @@ function witnessChosenPlan(res, name) {
 }
 
 // The confirm text: the chosen plan's sentence, plus the end shift.
-function witnessConfirmText(res, plan) {
-  if (!plan || !res.change) return 'Record these cones? The schedule does not change.';
-  return 'Apply: ' + witnessPlanSentence(res, plan) + ' ' + witnessEndShift(res, plan);
+// WP10b: obs is the reading being applied; the text lists the cone states per set so the confirm shows exactly what will be recorded.
+function witnessObsText(obs) {
+  var cones = ((witnessWit && witnessWit.cone_set) || []).map(hwConeLabel);
+  return Object.keys(obs || {}).map(function (z) {
+    return witnessZoneText(Number(z)) + ': ' + obs[z].map(function (s, k) { return 'cone ' + (cones[k] === undefined ? k : cones[k]) + ' ' + WITNESS_STATE_WORDS[s]; }).join(', ');
+  }).join('; ');
+}
+
+function witnessConfirmText(res, plan, obs) {
+  var seen = obs && Object.keys(obs).length ? 'Cones seen: ' + witnessObsText(obs) + '. ' : '';
+  if (!plan || !res.change) return seen + 'Record these cones? The schedule does not change.';
+  return seen + 'Apply: ' + witnessPlanSentence(res, plan) + ' ' + witnessEndShift(res, plan);
 }
 
 function witnessSoftLimitText(s) {
@@ -3386,7 +3406,8 @@ function witnessLs() {
 
 function witnessApplyBody(obs, seq, gen, res, plan, learnBig, learnedStart) {
   var dwell = plan ? plan.dwell_new_min : (res.dwell_new_min === undefined ? 0 : res.dwell_new_min);
-  var trims = (plan && plan.trims_c ? plan.trims_c : [0, 0, 0]).map(function (t) { return Number(t).toFixed(2); }).join(',');
+  // WP10b: a record-only look (no plan) expects the working copy's own trims, which the preview carries as trims_cur_c; zeros would 409 after any trim
+  var trims = (plan && plan.trims_c ? plan.trims_c : (res && Array.isArray(res.trims_cur_c) && res.trims_cur_c.length === 3 ? res.trims_cur_c : [0, 0, 0])).map(function (t) { return Number(t).toFixed(2); }).join(',');
   return 'action=apply&' + (learnedStart ? 'learned_start=1' : 'obs=' + witnessObsParam(obs)) + (plan ? '&plan=' + plan.plan : '') +
     '&seq=' + seq + '&gen=' + gen + '&expect_dwell_min=' + dwell + '&expect_trims=' + trims + '&learn_big=' + (learnBig ? 1 : 0);
 }
@@ -3401,7 +3422,10 @@ function witnessPost(body) {
 // Page-visible state change: the record's seq moved since the preview, so the preview no longer describes the firing.
 function witnessPreviewStale(preview, wit) {
   var res = preview && (preview.res || preview);
-  return !!(res && wit && Number(wit.seq) !== Number(res.seq));
+  // WP10b: the cone generation too (a re-setup that moved the set bumps cone_gen without a look); only compared when both sides carry it
+  var pg = preview && preview.cone_gen !== undefined ? preview.cone_gen : (res ? res.cone_gen : undefined);
+  var cg = !!(res && wit && pg !== undefined && wit.cone_gen !== undefined && Number(wit.cone_gen) !== Number(pg));
+  return !!(res && wit && (Number(wit.seq) !== Number(res.seq) || cg));
 }
 
 function renderWitnessIcon(st) {
@@ -3421,6 +3445,10 @@ function renderWitnessIcon(st) {
     witnessDlg.preview = null;
     witnessDlg.lsPreview = null;
     witnessDlg.msg = 'The estimate changed. Review again.';
+    renderWitnessDialog(); // reads the half-entered form back from the screen first: only the preview goes
+  } else if (witnessDlg && witnessDlg.shownKey !== undefined && witnessDlg.shownKey !== witnessSetupKey(witnessWit)) {
+    // the setup step is open and the cone set (or why it is unknown) moved under it: the acknowledgement was for the old set
+    if (witnessDlg.ack && witnessDlg.ackSet !== (witnessProposedSet(witnessWit) || []).join(',')) { witnessDlg.ack = false; witnessDlg.ackSet = ''; witnessDlg.msg = 'The cone set changed. Check it again.'; }
     renderWitnessDialog();
   }
 }
@@ -3450,16 +3478,42 @@ function witnessReadOnlyHtml(wit) {
   return h + '<p class="msg">Sign in as admin to record cones.</p>';
 }
 
+// WP10b: the cone set setup would freeze, as the status poll reports it (cone_set_pre), or null. Never a literal fallback: when it is unknown, setup is disabled.
+function witnessProposedSet(wit) {
+  var p = wit && Array.isArray(wit.cone_set_pre) && wit.cone_set_pre.length === 3 ? wit.cone_set_pre : null;
+  return p ? p.map(String) : null;
+}
+
+function witnessSetReasonText(wit) {
+  var m = { cone_range: 'No cone set fits this peak temperature.', no_peak: 'This schedule has no peak to correct.', past_peak: 'The peak is over.',
+    busy: 'Working out the cones. Try again in a moment.', not_running: 'There is no active firing.', no_memory: 'Out of memory. Try again.' };
+  return (wit && m[wit.cone_set_pre_reason]) || 'The cone set is not known yet.';
+}
+
+function witnessSetupKey(wit) { var set = witnessProposedSet(wit); return set ? set.join(',') : 'r:' + String(wit && wit.cone_set_pre_reason); }
+
+function witnessSetLabel(set) { return set.map(hwConeLabel).join(', '); }
+
+function witnessSetupAcked(set) { return !!(set && witnessDlg && witnessDlg.ack && witnessDlg.ackSet === set.join(',')); }
+
 function witnessSetupHtml(wit) {
   var zones = witnessZoneChoices();
+  var set = witnessProposedSet(wit);
+  var sf = (witnessDlg && witnessDlg.setupForm) || { zones: [], control: 'all' };
+  if (witnessDlg) witnessDlg.shownKey = witnessSetupKey(wit);
   var h = '<p>Cone sets sit beside:</p>';
   zones.forEach(function (z) {
-    h += '<label><input type="checkbox" class="wsetzone" value="' + z + '"> ' + window.kcEscapeHtml(witnessZoneText(z)) + '</label>';
+    h += '<label><input type="checkbox" class="wsetzone" value="' + z + '"' + (sf.zones.indexOf(String(z)) !== -1 ? ' checked' : '') + '> ' + window.kcEscapeHtml(witnessZoneText(z)) + '</label>';
   });
-  h += '<p class="proposed">Place cones ' + window.kcEscapeHtml(((wit && wit.cone_set) || ['5', '6', '7']).map(hwConeLabel).join(', ')) + ' in each set.</p>';
+  if (set) {
+    h += '<p class="proposed">Place cones ' + window.kcEscapeHtml(witnessSetLabel(set)) + ' in each set (guide, firing, guard).</p>';
+    h += '<label><input type="checkbox" id="wsetack"' + (witnessSetupAcked(set) ? ' checked' : '') + '> The cones in each set are ' + window.kcEscapeHtml(witnessSetLabel(set)) + '</label>';
+  } else {
+    h += '<p class="msg" id="wsetunknown">' + window.kcEscapeHtml(witnessSetReasonText(wit)) + ' Cones cannot be placed now.</p>';
+  }
   h += '<label>Hold time follows: <select id="witnessControl"><option value="all">all sets (recommended)</option>' +
-    zones.map(function (z) { return '<option value="' + z + '">the set at ' + window.kcEscapeHtml(witnessZoneText(z)) + '</option>'; }).join('') + '</select></label>';
-  h += '<div class="btnrow"><button type="button" data-wact="setup" class="primary">Place cones</button></div>';
+    zones.map(function (z) { return '<option value="' + z + '"' + (String(sf.control) === String(z) ? ' selected' : '') + '>the set at ' + window.kcEscapeHtml(witnessZoneText(z)) + '</option>'; }).join('') + '</select></label>';
+  h += '<div class="btnrow"><button type="button" data-wact="setup" class="primary"' + (witnessSetupAcked(set) ? '' : ' disabled') + '>Place cones</button></div>';
   return h;
 }
 
@@ -3476,19 +3530,31 @@ function witnessLearnedStartHtml(ls) {
   return h + '</div>';
 }
 
+function witnessFormFor(z) {
+  var f = witnessDlg && witnessDlg.form ? witnessDlg.form[z] : null;
+  return f && Array.isArray(f.st) ? f : { tick: false, st: [null, null, null] };
+}
+
 function witnessObserveHtml(wit) {
   var placed = witnessPlacedZones(wit);
   var h = '';
+  if (witnessDlg.notice) { // WP10b: the frozen set is not the one the page showed: nothing can be observed until the new set is acknowledged
+    var ns = witnessDlg.notice.set;
+    return '<div class="wnotice"><p class="msg" id="witnessSetChanged"><b>The cones to place changed.</b> The schedule changed while this page was open. The cones in each set are now ' +
+      window.kcEscapeHtml(ns ? witnessSetLabel(ns) : 'not known, reload the page') + ' (it showed ' + window.kcEscapeHtml(witnessSetLabel(witnessDlg.notice.shown)) + '). Put those cones in each set.</p>' +
+      (ns ? '<div class="btnrow"><button type="button" data-wact="noticeok" class="primary">The cones in each set are ' + window.kcEscapeHtml(witnessSetLabel(ns)) + '</button></div>' : '') + '</div>';
+  }
   if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
   h += witnessLearnedStartHtml(witnessLs());
   var cones = (wit.cone_set || []).map(hwConeLabel);
   placed.forEach(function (z) {
-    h += '<fieldset class="wset"><legend><label><input type="checkbox" class="wlook" value="' + z.zone + '"> ' +
+    var f = witnessFormFor(z.zone);
+    h += '<fieldset class="wset"><legend><label><input type="checkbox" class="wlook" value="' + z.zone + '"' + (f.tick ? ' checked' : '') + '> ' +
       window.kcEscapeHtml(witnessZoneText(z.zone)) + (z.observed ? ' (observed)' : '') + '</label></legend>';
     for (var k = 0; k < 3; k++) {
       h += '<div class="wcone-row"><span>Cone ' + window.kcEscapeHtml(String(cones[k] === undefined ? k : cones[k])) + '</span>';
       for (var s = 0; s < 4; s++) {
-        h += '<label class="wopt"><input type="radio" name="wc_' + z.zone + '_' + k + '" value="' + s + '">' + witnessConeSvg(s, 0) + WITNESS_STATE_WORDS[s] + '</label>';
+        h += '<label class="wopt"><input type="radio" name="wc_' + z.zone + '_' + k + '" value="' + s + '"' + (f.st[k] === s ? ' checked' : '') + '>' + witnessConeSvg(s, 0) + WITNESS_STATE_WORDS[s] + '</label>';
       }
       h += '</div>';
     }
@@ -3511,11 +3577,45 @@ function witnessObserveHtml(wit) {
   return h;
 }
 
-function renderWitnessDialog() {
+// The ticked zones and chosen cone states of the observation form as they are on screen right now (null when the form is not on screen or box is not a DOM
+// element): kept across a re-render so a poll that clears a stale preview never wipes a half-entered form.
+function witnessReadForm(box) {
+  if (!box || !box.querySelectorAll) return null;
+  var boxes = box.querySelectorAll('.wlook');
+  if (!boxes || !boxes.length) return null;
+  var f = {};
+  Array.prototype.forEach.call(boxes, function (cb) {
+    var st = [];
+    for (var k = 0; k < 3; k++) {
+      var r = box.querySelector('input[name="wc_' + cb.value + '_' + k + '"]:checked');
+      st.push(r ? Number(r.value) : null); // never defaulted: an unset cone stays null
+    }
+    f[cb.value] = { tick: !!cb.checked, st: st };
+  });
+  return f;
+}
+
+function witnessReadSetupForm(box) {
+  if (!box || !box.querySelectorAll) return null;
+  var zs = box.querySelectorAll('.wsetzone');
+  if (!zs || !zs.length) return null;
+  var ctl = box.querySelector('#witnessControl');
+  return { zones: Array.prototype.filter.call(zs, function (c) { return c.checked; }).map(function (c) { return String(c.value); }), control: ctl ? ctl.value : 'all' };
+}
+
+// noCapture: the form was reset on purpose (an applied look, a new setup), do not read the old one back from the screen.
+function renderWitnessDialog(noCapture) {
   var box = document.getElementById('witnessPopupBox');
   if (!box || !witnessDlg) return;
+  if (!noCapture) {
+    var f = witnessReadForm(box);
+    if (f) witnessDlg.form = f;
+    var sf = witnessReadSetupForm(box);
+    if (sf) witnessDlg.setupForm = sf;
+  }
   var wit = witnessWit;
   var body;
+  witnessDlg.shownKey = undefined; // set again by the setup step when it is the one drawn
   if (!witnessIsAdmin()) body = witnessReadOnlyHtml(wit);
   else if (witnessDlg.step === 'setup' || !wit || !wit.setup || !witnessPlacedZones(wit).length) body = witnessSetupHtml(wit);
   else body = witnessObserveHtml(wit);
@@ -3523,7 +3623,7 @@ function renderWitnessDialog() {
 }
 
 function openWitnessDialog() {
-  witnessDlg = { step: 'observe', preview: null, msg: '', lsPreview: null };
+  witnessDlg = { step: 'observe', preview: null, msg: '', lsPreview: null, form: null, setupForm: null, ack: false, ackSet: '', notice: null };
   document.getElementById('witnessPopupOverlay').removeAttribute('hidden');
   renderWitnessDialog(); // nothing is sent on open
 }
@@ -3533,18 +3633,24 @@ function closeWitnessDialog() {
   document.getElementById('witnessPopupOverlay').setAttribute('hidden', '');
 }
 
-function witnessReadObs(box) {
+// The reading of the ticked sets only ({zone: [g, f, u]}, a cone with no chosen state is null).
+function witnessObsFromForm(form) {
   var obs = {};
-  Array.prototype.forEach.call(box.querySelectorAll('.wlook'), function (cb) {
-    if (!cb.checked) return;
-    var z = cb.value, st = [];
-    for (var k = 0; k < 3; k++) {
-      var r = box.querySelector('input[name="wc_' + z + '_' + k + '"]:checked');
-      st.push(r ? Number(r.value) : null); // never defaulted: an unset cone stays null
-    }
-    obs[z] = st;
-  });
+  Object.keys(form || {}).forEach(function (z) { if (form[z].tick) obs[z] = form[z].st.slice(); });
   return obs;
+}
+
+function witnessReadObs(box) { return witnessObsFromForm(witnessReadForm(box) || {}); }
+
+// The names of the sets whose cone states are chosen but whose tick box is not: their reading would be dropped silently, so Preview refuses.
+function witnessUntickedSets(form) {
+  return Object.keys(form || {}).filter(function (z) { return !form[z].tick && form[z].st.some(function (s) { return s !== null; }); }).map(function (z) { return witnessZoneText(Number(z)); });
+}
+
+function witnessSameObs(a, b) {
+  var ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
+  if (ka.join(',') !== kb.join(',')) return false;
+  return ka.every(function (z) { return a[z].join(',') === b[z].join(','); });
 }
 
 // The names of the ticked zones that still have a cone without a chosen state (Preview refuses until this is empty).
@@ -3557,7 +3663,12 @@ function witnessFail(body) {
 }
 
 function witnessDoPreview(box, learnedStart) {
-  var obs = learnedStart ? {} : witnessReadObs(box);
+  var form = learnedStart ? null : (witnessReadForm(box) || {});
+  var obs = learnedStart ? {} : witnessObsFromForm(form);
+  if (!learnedStart) {
+    var unticked = witnessUntickedSets(form);
+    if (unticked.length) { witnessDlg.form = form; witnessDlg.msg = 'Cones are chosen for ' + unticked.join(', ') + ' but it is not ticked. Tick it to include it, or the reading is lost.'; renderWitnessDialog(true); return; }
+  }
   if (!learnedStart && !Object.keys(obs).length) { witnessDlg.msg = 'Tick the set you looked at.'; renderWitnessDialog(); return; }
   var missing = learnedStart ? [] : witnessObsMissing(obs);
   if (missing.length) { witnessDlg.msg = 'Choose a state for every cone of ' + missing.join(', ') + '.'; renderWitnessDialog(); return; }
@@ -3566,9 +3677,12 @@ function witnessDoPreview(box, learnedStart) {
     if (!witnessDlg) return;
     if (!r.ok || r.body.ok === false) { witnessDlg.preview = null; witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
     witnessDlg.msg = '';
-    if (learnedStart) witnessDlg.lsPreview = r.body;
-    else witnessDlg.preview = { res: r.body, obs: obs };
-    renderWitnessDialog();
+    if (learnedStart) witnessDlg.lsPreview = Object.assign({}, r.body, { cone_gen: wit.cone_gen });
+    else {
+      witnessDlg.preview = { res: r.body, obs: obs, cone_gen: wit.cone_gen };
+      witnessDlg.form = form; // the previewed states are drawn back as checked
+    }
+    renderWitnessDialog(!learnedStart);
   }).catch(function () { if (witnessDlg) { witnessDlg.msg = 'Request failed.'; renderWitnessDialog(); } });
 }
 
@@ -3583,9 +3697,10 @@ function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
     if (witnessDlg) {
       witnessDlg.preview = null;
       witnessDlg.lsPreview = null;
+      if (!learnedStart) witnessDlg.form = null; // recorded: the next look starts from a clean form
       if (learnedStart && witnessWit) witnessWit.learned_start = { available: false };
       witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min && witnessFollow ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
-      renderWitnessDialog();
+      renderWitnessDialog(!learnedStart);
     }
   });
 }
@@ -3594,9 +3709,20 @@ function witnessDoApply(box, learnedStart) {
   var res = learnedStart ? witnessDlg.lsPreview : (witnessDlg.preview && witnessDlg.preview.res);
   if (!res) return;
   var obs = learnedStart ? {} : witnessDlg.preview.obs;
+  if (!learnedStart) {
+    // WP10b: Apply sends exactly the previewed reading, so it is refused unless the form on screen still equals it
+    var now = witnessReadForm(box);
+    if (now && !witnessSameObs(witnessObsFromForm(now), obs)) {
+      witnessDlg.preview = null;
+      witnessDlg.msg = 'The cones changed since the preview. Preview again.';
+      renderWitnessDialog();
+      return;
+    }
+  }
   var pick = box.querySelector('input[name="wplan"]:checked');
-  var plan = witnessChosenPlan(res, learnedStart ? (witnessLs() ? witnessLs().plan : 'hold') : (pick ? pick.value : null));
-  window.kcConfirm(witnessConfirmText(res, plan), { title: 'Apply cone correction', okLabel: 'Apply' }).then(function (ok) {
+  // the learned start has no plan radios: the plan is the recommended one of ITS preview (never the polled offer's name, never a literal)
+  var plan = witnessChosenPlan(res, learnedStart ? null : (pick ? pick.value : null));
+  window.kcConfirm(witnessConfirmText(res, plan, obs), { title: 'Apply cone correction', okLabel: 'Apply' }).then(function (ok) {
     if (!ok) return;
     var big = (res.sets || []).filter(function (s) { return s.learn_big; })[0];
     var bigP = big ? window.kcConfirm(witnessSoftLimitText(big), { title: 'Large learned change', okLabel: 'Change it' }) : Promise.resolve(false);
@@ -3605,15 +3731,21 @@ function witnessDoApply(box, learnedStart) {
 }
 
 function witnessDoSetup(box) {
+  var set = witnessProposedSet(witnessWit);
+  if (!set) { witnessDlg.msg = witnessSetReasonText(witnessWit) + ' Cones cannot be placed now.'; renderWitnessDialog(); return; }
+  if (!witnessSetupAcked(set)) { witnessDlg.msg = 'Tick that the cones in each set are ' + witnessSetLabel(set) + ' first.'; renderWitnessDialog(); return; }
   var zones = Array.prototype.filter.call(box.querySelectorAll('.wsetzone'), function (c) { return c.checked; }).map(function (c) { return c.value; });
   if (!zones.length) { witnessDlg.msg = 'Choose at least one zone.'; renderWitnessDialog(); return; }
   witnessPost(witnessSetupBody(zones, box.querySelector('#witnessControl').value)).then(function (r) {
     if (!witnessDlg) return;
     if (!r.ok || r.body.ok === false) { witnessDlg.msg = witnessFail(r.body); renderWitnessDialog(); return; }
-    witnessDlg.msg = ''; witnessDlg.step = 'observe';
-    witnessWit = Object.assign({}, witnessWit, { setup: true, seq: r.body.seq, learned_start: r.body.learned_start, cone_set: witnessWit && witnessWit.cone_set, pinned_zone: r.body.pinned_zone,
+    // the set the server froze, by its labels from the answer; when it is not the set that was shown (the forecast moved between the poll and the setup) a blocking notice comes first
+    var labels = Array.isArray(r.body.cone_labels) && r.body.cone_labels.length === 3 ? r.body.cone_labels.map(String) : null;
+    witnessDlg.msg = ''; witnessDlg.step = 'observe'; witnessDlg.ack = false; witnessDlg.ackSet = ''; witnessDlg.form = null; witnessDlg.setupForm = null; witnessDlg.preview = null;
+    witnessDlg.notice = (labels && labels.join(',') === set.join(',')) ? null : { set: labels, shown: set };
+    witnessWit = Object.assign({}, witnessWit, { setup: true, seq: r.body.seq, cone_gen: r.body.cone_gen, learned_start: r.body.learned_start, cone_set: labels, pinned_zone: r.body.pinned_zone,
       zones: zones.map(function (z) { return { zone: Number(z), placed: true, observed: false, anchored: false }; }) });
-    renderWitnessDialog();
+    renderWitnessDialog(true);
   }).catch(function () { if (witnessDlg) { witnessDlg.msg = 'Request failed.'; renderWitnessDialog(); } });
 }
 
@@ -3626,9 +3758,34 @@ function witnessDoLearn(action, box) {
   window.kcConfirm(text, { okLabel: action === 'learn_undo' ? 'Undo' : 'Reset' }).then(function (ok) {
     if (!ok) return;
     return witnessPost('action=' + action + '&zone=' + z).then(function (r) {
-      if (witnessDlg) { witnessDlg.msg = (!r.ok || r.body.ok === false) ? witnessFail(r.body) : (action === 'learn_undo' ? 'Undone.' : 'Reset.'); renderWitnessDialog(); }
+      if (!witnessDlg) return;
+      var done = action === 'learn_undo' ? 'Undone.' : 'Reset.';
+      // WP10b: saved:false means the store write failed: say so instead of "Reset."/"Undone."
+      witnessDlg.msg = (!r.ok || r.body.ok === false) ? witnessFail(r.body)
+        : (r.body.saved === false ? (action === 'learn_undo' ? 'Not undone: ' : 'Not reset: ') + 'the learned offset could not be saved.' : done);
+      renderWitnessDialog();
     });
   });
+}
+
+// The checkbox and radio changes of the dialog: the setup acknowledgement, and any change of the observation form drops a preview (Apply only ever sends the previewed reading).
+function witnessDialogChange(ev) {
+  var t = ev && ev.target;
+  if (!t || !witnessDlg || !witnessIsAdmin()) return;
+  var box = document.getElementById('witnessPopupBox');
+  if (t.id === 'wsetack') {
+    var set = witnessProposedSet(witnessWit);
+    witnessDlg.ack = !!(t.checked && set);
+    witnessDlg.ackSet = set ? set.join(',') : '';
+    var b = box && box.querySelector ? box.querySelector('[data-wact="setup"]') : null;
+    if (b) b.disabled = !witnessDlg.ack;
+    return;
+  }
+  if ((/(^|\s)wlook(\s|$)/.test(String(t.className || '')) || /^wc_/.test(String(t.name || ''))) && witnessDlg.preview) {
+    witnessDlg.preview = null;
+    witnessDlg.msg = 'The cones changed. Preview again.';
+    renderWitnessDialog(); // the form is read back from the screen first, so what was entered stays
+  }
 }
 
 function witnessDialogClick(ev) {
@@ -3639,7 +3796,8 @@ function witnessDialogClick(ev) {
   if (a !== 'close' && !witnessIsAdmin()) return; // the controls are not rendered for a non-admin; never act on a forged click either
   if (a === 'close') closeWitnessDialog();
   else if (a === 'setup') witnessDoSetup(box);
-  else if (a === 'resetup') { witnessDlg.step = 'setup'; witnessDlg.preview = null; renderWitnessDialog(); }
+  else if (a === 'resetup') { witnessDlg.step = 'setup'; witnessDlg.preview = null; witnessDlg.form = null; witnessDlg.ack = false; witnessDlg.ackSet = ''; renderWitnessDialog(true); }
+  else if (a === 'noticeok') { witnessDlg.notice = null; renderWitnessDialog(); }
   else if (a === 'preview') witnessDoPreview(box, false);
   else if (a === 'ls_preview') witnessDoPreview(box, true);
   else if (a === 'apply') witnessDoApply(box, false);
@@ -3650,6 +3808,7 @@ function witnessDialogClick(ev) {
 witnessLoadFollowup();
 document.getElementById('witnessConeIcon').addEventListener('click', openWitnessDialog);
 document.getElementById('witnessPopupBox').addEventListener('click', witnessDialogClick);
+document.getElementById('witnessPopupBox').addEventListener('change', witnessDialogChange);
 
 document.getElementById('profileFeasIcon').addEventListener('click', openFeasInfoPopup);
 document.getElementById('profileLimitIcon').addEventListener('click', openLimitInfoPopup);

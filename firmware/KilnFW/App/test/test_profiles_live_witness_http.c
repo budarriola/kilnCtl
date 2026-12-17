@@ -981,11 +981,13 @@ static int ls_post(const char *action, int plan_kind, int dwell, const char *tri
 }
 
 /* The status-poll side of the learned-start offer: the hook the route registers into GET /api/profile_exec's witness object. */
+static int g_extra_observed_override = -1; /* >= 0: the observed mask the status poll reports (WP10b: the "uncorrected" mark) */
 static void extra_for(const witness_rec_snap_t *s, char *out, size_t cap)
 {
     profile_exec_status_t *st = calloc(1, sizeof(*st));
     st->witness_placed_mask = (uint8_t)((s->z[0].placed ? 1 : 0) | (s->z[1].placed ? 2 : 0) | (s->z[2].placed ? 4 : 0));
     st->witness_observed_mask = (uint8_t)((s->z[0].observed ? 1 : 0) | (s->z[1].observed ? 2 : 0) | (s->z[2].observed ? 4 : 0));
+    if (g_extra_observed_override >= 0) st->witness_observed_mask = (uint8_t)g_extra_observed_override;
     st->witness_seq = s->seq;
     st->witness_seg = s->witness_seg;
     st->witness_pre_done = s->pre_done;
@@ -1028,6 +1030,134 @@ static void test_hot_start_anchoring(void)
     body_look(b, sizeof(b), "preview", "1:3,0,0", cur_seq(), -1, 0, "0,0,0", 0);
     TEST_CHECK(post(b) == 200 && body_has("\"anchoring\":false") && !body_has("\"status\":\"anchored\""), "once the set is anchored the next look is an ordinary look, not another anchoring");
     TEST_CHECK(g_ev_count[EVENT_CODE_FIRING_WITNESS] == events0 + 1, "and that preview logs nothing");
+}
+
+/* WP10b: parse `"<key>":["a","b","c"]` into three labels; false when the key is absent or not a 3-label array. */
+static bool wp10b_labels(const char *text, const char *key, char out[3][12])
+{
+    const char *p = strstr(text, key);
+    if (!p) return false;
+    p += strlen(key);
+    for (int k = 0; k < 3; k++) {
+        if (*p != '"') return false;
+        p++;
+        int n = 0;
+        while (*p && *p != '"' && n < 11) out[k][n++] = *p++;
+        out[k][n] = '\0';
+        if (*p != '"') return false;
+        p++;
+        if (k < 2) {
+            if (*p != ',') return false;
+            p++;
+        }
+    }
+    return *p == ']';
+}
+
+static bool edit_working(int seg, float target_c, int dwell_min);
+static void test_cone_set_pre_equals_setup(void)
+{
+    TEST_SECTION("WP10b HIGH-1: the status poll carries the cone set setup would freeze (cone_set_pre), the same function, never a literal");
+    dashboard_json_set_witness_extra(wit_witness_extra);
+    reset_world(300);
+    wit_cache_invalidate();
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    char out[400];
+    char pre[3][12], got[3][12], snaplb[3][12];
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(!s.setup && wp10b_labels(out, "\"cone_set_pre\":[", pre), "before setup the poll carries cone_set_pre as three labels");
+    TEST_CHECK(strstr(out, "\"cone_set_pre_reason\"") == NULL, "and no reason when the set is known");
+    TEST_CHECK(s_pre != NULL && s_pre->valid && s_pre->run_key == profile_executor_run_key(), "the answer is cached per run (PSRAM pointer, not a static array)");
+    char out2[400];
+    extra_for(&s, out2, sizeof(out2));
+    TEST_CHECK(strcmp(out, out2) == 0, "a second poll answers the same (cached)");
+    do_setup("0,1,2");
+    TEST_CHECK(wp10b_labels(s_resp_body, "\"cone_labels\":[", got), "the setup answer carries the labels of the frozen set");
+    profile_executor_witness_snapshot(&s);
+    for (int k = 0; k < 3; k++) snprintf(snaplb[k], sizeof(snaplb[k]), "%s", cone_table_get(s.cone_set[k])->cone_label);
+    TEST_CHECK(!strcmp(pre[0], got[0]) && !strcmp(pre[1], got[1]) && !strcmp(pre[2], got[2]), "cone_set_pre BEFORE setup equals the set the setup answer reports");
+    TEST_CHECK(!strcmp(pre[0], snaplb[0]) && !strcmp(pre[1], snaplb[1]) && !strcmp(pre[2], snaplb[2]), "and the set the record froze");
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    char after[3][12];
+    TEST_CHECK(wp10b_labels(out, "\"cone_set_pre\":[", after) && !strcmp(after[1], pre[1]), "after setup (Change sets) the poll still carries the current forecast set");
+    /* a Change sets after the firing gained minutes keeps the set (H1) and so does the poll */
+    int d1 = 0;
+    TEST_CHECK(cap_look("3,0,0", &d1) == 200 && d1 > DWELL0, "a lengthening look went through");
+    profile_executor_witness_snapshot(&s);
+    wit_cache_invalidate();
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(wp10b_labels(out, "\"cone_set_pre\":[", after) && !strcmp(after[0], pre[0]) && !strcmp(after[1], pre[1]) && !strcmp(after[2], pre[2]),
+               "the poll after the hold grew still names the origin schedule's set");
+    /* a peak that fits no cone set: the reason, never a literal set; setup refuses with the same reason */
+    reset_world(300);
+    g_hard_ceiling_c = 2000.0f;
+    TEST_CHECK(edit_working(PEAK_SEG, 1700.0f, -1), "(the schedule's peak is edited to 1700 C)");
+    wit_cache_invalidate();
+    profile_executor_witness_snapshot(&s);
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(strstr(out, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"cone_range\",") != NULL, "a peak outside the cone chart: cone_set_pre null with reason cone_range");
+    TEST_CHECK(post("action=setup&zones=0") == 409 && body_has("cone_range"), "and setup refuses it with the same reason");
+    /* the peak is over: setup refuses past_peak, so the poll says so */
+    reset_world(300);
+    wit_cache_invalidate();
+    profile_executor_witness_snapshot(&s);
+    g_in.segment_index = PEAK_SEG + 1;
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(strstr(out, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"past_peak\",") != NULL, "past the peak: reason past_peak");
+    g_in.segment_index = PEAK_SEG;
+    /* no run: not_running, nothing cached */
+    reset_world(300);
+    wit_cache_invalidate();
+    g_snapshot_ok = false;
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(strstr(out, "\"cone_set_pre_reason\":\"not_running\",") != NULL && !s_pre->valid, "no readable run: reason not_running, not cached");
+    g_snapshot_ok = true;
+    /* any route action drops the cached set */
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    TEST_CHECK(s_pre->valid, "a poll fills the cache");
+    wit_cache_invalidate();
+    TEST_CHECK(!s_pre->valid, "wit_cache_invalidate() drops it (every route action does)");
+    /* a route action holds the lock: busy, never a guess */
+    g_test_stub_semaphore_fail_nth = 1; /* the poll's own non-blocking take fails, as it does while a route action holds the lock */
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    g_test_stub_semaphore_fail_nth = 0;
+    TEST_CHECK(strstr(out, "\"cone_set_pre\":null,\"cone_set_pre_reason\":\"busy\",") != NULL, "while a route action runs the poll says busy");
+}
+
+static void test_wp10b_preview_trims_and_uncorrected(void)
+{
+    TEST_SECTION("WP10b LOW-3 / LOW-4: the preview carries the working copy's trims; a looked-at zone's prediction is marked uncorrected");
+    reset_world(300);
+    do_setup("0,1,2");
+    char b[400];
+    body_look(b, sizeof(b), "preview", "0:3,0,0;1:3,0,0;2:3,0,0", cur_seq(), -1, 0, "0,0,0", 0);
+    const int pst = post(b);
+    print_if_verbose("preview");
+    TEST_CHECK(pst == 200 && body_has("\"trims_cur_c\":[0"), "preview answers trims_cur_c (a record-only apply sends these as expect_trims)");
+    dashboard_json_set_witness_extra(wit_witness_extra);
+    ls_world();
+    do_setup("0,1,2");
+    witness_rec_snap_t s;
+    profile_executor_witness_snapshot(&s);
+    char out[600];
+    g_extra_observed_override = 2; /* zone 1 has been looked at */
+    wit_cache_invalidate();
+    extra_for(&s, out, sizeof(out));
+    if (getenv("WP9_VERBOSE")) printf("    [pre] %s\n", out);
+    g_extra_observed_override = -1;
+    const char *p1 = strstr(out, "{\"zone\":1,\"cones\":[");
+    const char *p0 = strstr(out, "{\"zone\":0,\"cones\":[");
+    TEST_CHECK(p1 && p0 && strstr(p1, "\"uncorrected\":true}") != NULL && strstr(p1, "\"uncorrected\":true}") < strstr(p1, "{\"zone\":2"), "the observed zone's prediction is marked uncorrected");
+    TEST_CHECK(p0 && strstr(p0, "\"uncorrected\":true}") > strstr(p0, "{\"zone\":1"), "a zone that was not looked at is not");
 }
 
 static void test_learned_start_in_get_status(void)
@@ -1509,6 +1639,8 @@ int main(void)
     test_learned_start();
     test_hot_start_anchoring();
     test_learned_start_in_get_status();
+    test_cone_set_pre_equals_setup();
+    test_wp10b_preview_trims_and_uncorrected();
     test_prepare_forged();
     test_review_low_items();
     test_review2_items();

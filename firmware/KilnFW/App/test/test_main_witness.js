@@ -19,7 +19,8 @@ function extractFunction(source, name) {
   if (b === -1) { b = a; }
   return lines.slice(a, b + 1).join('\n');
 }
-const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessPredFor', 'witnessOwnTargetText', 'witnessGroupHtml', 'witnessAriaLabel',
+const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessPredFor', 'witnessPredUncorrected', 'witnessObsText', 'witnessProposedSet', 'witnessSetReasonText', 'witnessSetupKey', 'witnessSetLabel', 'witnessSetupAcked',
+  'witnessFormFor', 'witnessReadForm', 'witnessReadSetupForm', 'witnessObsFromForm', 'witnessUntickedSets', 'witnessSameObs', 'witnessDialogChange', 'witnessOwnTargetText', 'witnessGroupHtml', 'witnessAriaLabel',
   'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessFollowupLive', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
@@ -90,7 +91,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   assert((h.match(/class="wgroup/g) || []).length === 2 && /Z1/.test(h) && /Z2/.test(h), 'one group per placed set, labelled by zone');
   assert(/wpinned[^>]*>(?:(?!wgroup).)*Z2/.test(h) && (h.match(/wpinned/g) || []).length === 1, 'the pinned set is outlined');
   assert((h.match(/class="wdot"/g) || []).length === 1, 'a dot marks the observed set only');
-  assert(/Estimated cones 5, 6, 7\. Zone 1: not observed\. Zone 2: not observed\./.test(E.els.witnessConeIcon.attrs['aria-label']), 'aria label names cones and zone states');
+  assert(/Estimated cones 5, 6, 7\. Zone 1: not observed\. Zone 2: observed, estimate shown is uncorrected\./.test(E.els.witnessConeIcon.attrs['aria-label']), 'aria label names cones and zone states; an observed zone is never "not observed" (WP10b LOW-4)');
   E.ctx.st = { state: 'running', witness: wit({ hot_start: true, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
   E.run('renderWitnessIcon(st)');
   assert(/class="wq">\?/.test(E.els.witnessConeIcon.innerHTML) && /unknown/.test(E.els.witnessConeIcon.attrs['aria-label']), 'hot start: an unanchored set shows "?" and reads unknown');
@@ -140,11 +141,11 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
 
   // ---- admin setup: nothing preselected ----
   const A = makeEnv('c', 'admin');
-  A.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }, { zone: 2 }], witness: wit({ setup: false, zones: [], placed_mask: 0 }) };
+  A.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }, { zone: 2 }], witness: wit({ setup: false, zones: [], placed_mask: 0, cone_set: null, cone_set_pre: ['5', '6', '7'] }) };
   A.run('renderWitnessIcon(st)'); A.run('openWitnessDialog()');
   const sh = A.els.witnessPopupBox.innerHTML;
   assert(/Cone sets sit beside:/.test(sh) && (sh.match(/class="wsetzone"/g) || []).length === 3 && !/wsetzone[^>]*checked/.test(sh), 'setup lists every zone with none preselected');
-  assert(/Place cones 5, 6, 7 in each set/.test(sh) && !/<input[^>]*cone[^>]*type="number"/.test(sh), 'the fixed cones are stated; no cone parameter');
+  assert(/Place cones 5, 6, 7 in each set/.test(sh) && !/<input[^>]*cone[^>]*type="number"/.test(sh), 'the proposed cones are stated; no cone parameter');
   assert(/the set at Top/.test(sh) && /all sets \(recommended\)/.test(sh), 'hold-time choice: all sets recommended, or one set');
 
   // ---- observation step, preview, apply, confirms ----
@@ -211,13 +212,15 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   assert(/action=apply&learned_start=1&plan=hold&seq=3&gen=9&expect_dwell_min=22&expect_trims=0\.00,0\.00,0\.00&learn_big=0/.test(L.posts[1].body) && L.confirms.length === 1, 'learned-start apply: confirmed first, then the one-shot apply body');
   // setup body from the dialog
   const U = makeEnv('c', 'admin');
-  U.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }], witness: wit({ setup: false, zones: [], placed_mask: 0 }) };
+  U.ctx.st = { state: 'running', zones: [{ zone: 0 }, { zone: 1 }], witness: wit({ setup: false, zones: [], placed_mask: 0, cone_set: null, cone_set_pre: ['5', '6', '7'] }) };
   U.run('renderWitnessIcon(st)'); U.run('openWitnessDialog()');
-  U.answers.push({ ok: true, body: { ok: true, seq: 4, gen: 9, pinned_zone: -1, learned_start: { available: false } } });
+  U.ctx.ev = { target: { id: 'wsetack', checked: true } }; U.run('witnessDialogChange(ev)'); // the explicit tick (WP10b)
+  U.answers.push({ ok: true, body: { ok: true, seq: 4, gen: 9, pinned_zone: -1, cone_labels: ['5', '6', '7'], learned_start: { available: false } } });
   U.ctx.bx = { querySelectorAll: () => [{ value: '0', checked: true }, { value: '1', checked: false }], querySelector: () => ({ value: 'all' }) };
   U.run('witnessDoSetup(bx)'); await flush();
   assert(U.posts[0].body === 'action=setup&zones=0&control=all', 'setup from the dialog posts only the ticked zones');
   U.ctx.bx = { querySelectorAll: () => [{ value: '0', checked: false }], querySelector: () => ({ value: 'all' }) };
+  U.run('witnessDlg.ack = true; witnessDlg.ackSet = "5,6,7"'); // acknowledged again: only the missing zone is left to refuse
   U.run('witnessDoSetup(bx)');
   assert(U.posts.length === 1 && /Choose at least one zone/.test(U.els.witnessPopupBox.innerHTML), 'at least one zone is required: no request without one');
 
@@ -361,6 +364,131 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     assert(V.posts.length === 0 && V.confirms.length === 0, 'non-admin: a forged click on any control sends nothing and opens no confirm');
     V.ctx.ev = { target: { closest: () => ({ getAttribute: () => 'close' }) } }; V.run('witnessDialogClick(ev)');
     assert(V.els.witnessPopupOverlay.hidden === true && V.run('witnessDlg') === null, 'non-admin can still close the panel');
+  }
+
+  // ---- WP10b: the cone set shown at setup is the server's, acknowledged by an explicit tick, never a literal ----
+  {
+    const base = (o) => ({ state: 'running', zones: [{ zone: 0 }, { zone: 1 }, { zone: 2 }], witness: wit(Object.assign({ setup: false, zones: [], placed_mask: 0, cone_set: null }, o || {})) });
+    const open = (st, unit) => { const e = makeEnv(unit || 'c', 'admin'); e.ctx.st = st; e.run('renderWitnessIcon(st)'); e.run('openWitnessDialog()'); return e; };
+    const bxz = { querySelectorAll: () => [{ value: '0', checked: true }], querySelector: () => ({ value: 'all' }) };
+    // the server's forecast-closest set (cone_set_pre) is shown, whatever it is
+    let G = open(base({ cone_set_pre: ['3', '4', '5'] }));
+    let gh = G.els.witnessPopupBox.innerHTML;
+    assert(/Place cones 3, 4, 5 in each set/.test(gh) && /id="wsetack"/.test(gh) && /The cones in each set are 3, 4, 5/.test(gh) && !/5, 6, 7/.test(gh), 'setup shows the server set with the tick label "The cones in each set are X, Y, Z"');
+    assert(/data-wact="setup"[^>]*disabled/.test(gh) || /class="primary" disabled[^>]*>Place cones/.test(gh) || /data-wact="setup" class="primary" disabled/.test(gh), 'Place cones is disabled until the tick');
+    G.ctx.bx = bxz; G.run('witnessDoSetup(bx)'); await flush();
+    assert(G.posts.length === 0 && /Tick that the cones in each set are 3, 4, 5/.test(G.els.witnessPopupBox.innerHTML), 'setup without the tick posts nothing');
+    G.ctx.ev = { target: { id: 'wsetack', checked: true } }; G.run('witnessDialogChange(ev)');
+    G.answers.push({ ok: true, body: { ok: true, seq: 4, cone_gen: 2, pinned_zone: -1, cone_labels: ['3', '4', '5'], learned_start: { available: false } } });
+    G.run('witnessDoSetup(bx)'); await flush();
+    assert(G.posts.length === 1 && G.posts[0].body === 'action=setup&zones=0&control=all', 'ticked: the setup goes out');
+    assert(G.run('witnessWit.cone_set.join(",")') === '3,4,5' && !/wnotice/.test(G.els.witnessPopupBox.innerHTML) && /data-wact="preview"/.test(G.els.witnessPopupBox.innerHTML), 'the labels come from the answer; the same set needs no notice');
+    // no literal fallback: unknown set disables setup, with the reason
+    G = open(base({ cone_set_pre: null, cone_set_pre_reason: 'cone_range' }));
+    gh = G.els.witnessPopupBox.innerHTML;
+    assert(!/5, 6, 7/.test(gh) && !/id="wsetack"/.test(gh) && /No cone set fits this peak temperature\./.test(gh) && /data-wact="setup"[^>]*disabled/.test(gh), 'unknown set: setup disabled with the reason, no literal 5, 6, 7');
+    G = open(base({}));
+    gh = G.els.witnessPopupBox.innerHTML;
+    assert(!/5, 6, 7/.test(gh) && /The cone set is not known yet\./.test(gh), 'no cone_set_pre at all: no literal fallback either');
+    G.ctx.bx = bxz; G.run('witnessDlg.ack = true; witnessDlg.ackSet = "5,6,7"; witnessDoSetup(bx)'); await flush();
+    assert(G.posts.length === 0, 'a forged acknowledgement cannot post a setup while the set is unknown');
+    // the forecast moved between the GET and the setup: a blocking notice with the new set, no observation form
+    G = open(base({ cone_set_pre: ['5', '6', '7'] }));
+    G.ctx.bx = bxz; G.ctx.ev = { target: { id: 'wsetack', checked: true } }; G.run('witnessDialogChange(ev)');
+    G.answers.push({ ok: true, body: { ok: true, seq: 4, cone_gen: 2, pinned_zone: -1, cone_labels: ['6', '7', '8'], learned_start: { available: false } } });
+    G.run('witnessDoSetup(bx)'); await flush();
+    gh = G.els.witnessPopupBox.innerHTML;
+    assert(/The cones to place changed/.test(gh) && /now 6, 7, 8/.test(gh) && /it showed 5, 6, 7/.test(gh) && !/data-wact="preview"/.test(gh) && !/class="wlook"/.test(gh) && /data-wact="noticeok"/.test(gh), 'a differing frozen set shows a blocking notice with the new set before observation');
+    G.ctx.ev2 = { target: { closest: () => ({ getAttribute: () => 'noticeok' }) } }; G.run('witnessDialogClick(ev2)');
+    assert(/data-wact="preview"/.test(G.els.witnessPopupBox.innerHTML) && /Cone 6/.test(G.els.witnessPopupBox.innerHTML), 'after acknowledging, the observation form names the frozen cones');
+    // a poll that moves the proposed set under the open setup step withdraws the acknowledgement
+    G = open(base({ cone_set_pre: ['5', '6', '7'] }));
+    G.ctx.ev = { target: { id: 'wsetack', checked: true } }; G.run('witnessDialogChange(ev)');
+    G.ctx.st = base({ cone_set_pre: ['6', '7', '8'] }); G.run('renderWitnessIcon(st)');
+    assert(/Place cones 6, 7, 8/.test(G.els.witnessPopupBox.innerHTML) && !/wsetack"[^>]*checked/.test(G.els.witnessPopupBox.innerHTML) && /Check it again/.test(G.els.witnessPopupBox.innerHTML), 'a polled change of the set clears the acknowledgement');
+  }
+
+  // ---- WP10b: preview keeps the form, a change drops the preview, Apply only sends the previewed reading ----
+  {
+    const mkw = () => wit({ pre_done: true, zones: [{ zone: 1, placed: true, observed: false, anchored: false }, { zone: 2, placed: true, observed: false, anchored: false }] });
+    const open2 = () => { const e = makeEnv('c', 'admin'); e.ctx.st = { state: 'running', zones: [{ zone: 1 }, { zone: 2 }], witness: mkw() }; e.run('renderWitnessIcon(st)'); e.run('openWitnessDialog()'); return e; };
+    const bxf = (ticks, states) => ({ querySelectorAll: (q) => [1, 2].map((z) => ({ value: String(z), checked: ticks.indexOf(z) !== -1 })),
+      querySelector: (q) => { const m = /wc_(\d+)_(\d)/.exec(q); if (m) { const v = states[m[1]] ? states[m[1]][Number(m[2])] : null; return v === null || v === undefined ? null : { value: String(v) }; }
+        if (q === 'input[name="wplan"]:checked') return { value: 'trim' }; return null; } });
+    const P2 = open2();
+    P2.answers.push({ ok: true, body: res });
+    P2.ctx.bx = bxf([1], { 1: [3, 2, 1] }); P2.run('witnessDoPreview(bx, false)'); await flush();
+    let ph = P2.els.witnessPopupBox.innerHTML;
+    assert(/class="wlook" value="1" checked/.test(ph) && !/class="wlook" value="2" checked/.test(ph), 'after a preview the previewed zone is drawn ticked');
+    assert(/name="wc_1_0" value="3" checked/.test(ph) && /name="wc_1_1" value="2" checked/.test(ph) && /name="wc_1_2" value="1" checked/.test(ph) && (ph.match(/name="wc_1_\d" value="\d" checked/g) || []).length === 3 && !/name="wc_2_\d" value="\d" checked/.test(ph),
+      'and its three cone states are drawn checked, nothing else');
+    // a change in the form drops the preview (the change event), keeps what was entered
+    P2.ctx.ev = { target: { className: 'wopt', name: 'wc_1_2' } };
+    P2.els.witnessPopupBox.querySelectorAll = bxf([1, 2], { 1: [3, 2, 0], 2: [1, 1, null] }).querySelectorAll;
+    P2.els.witnessPopupBox.querySelector = bxf([1, 2], { 1: [3, 2, 0], 2: [1, 1, null] }).querySelector;
+    P2.run('witnessDialogChange(ev)');
+    ph = P2.els.witnessPopupBox.innerHTML;
+    assert(!/data-wact="apply"/.test(ph) && /The cones changed\. Preview again\./.test(ph), 'any form change clears the preview (no Apply)');
+    assert(/class="wlook" value="1" checked/.test(ph) && /class="wlook" value="2" checked/.test(ph) && /name="wc_1_2" value="0" checked/.test(ph) && /name="wc_2_1" value="1" checked/.test(ph) && !/name="wc_2_2" value="\d" checked/.test(ph),
+      'the half-entered form is read back from the screen and kept (not wiped)');
+    // Apply refuses when the form on screen differs from the previewed reading even if the preview survived
+    const P3 = open2();
+    P3.answers.push({ ok: true, body: res }); P3.ctx.bx = bxf([1], { 1: [3, 2, 1] }); P3.run('witnessDoPreview(bx, false)'); await flush();
+    P3.ctx.bx = bxf([1], { 1: [3, 2, 0] }); P3.run('witnessDoApply(bx, false)'); await flush();
+    assert(P3.posts.length === 1 && P3.confirms.length === 0 && /changed since the preview/.test(P3.els.witnessPopupBox.innerHTML) && !/data-wact="apply"/.test(P3.els.witnessPopupBox.innerHTML), 'Apply with a form that differs from the preview sends nothing and asks nothing');
+    P3.answers.push({ ok: true, body: res }); P3.ctx.bx = bxf([1], { 1: [3, 2, 1] }); P3.run('witnessDoPreview(bx, false)'); await flush();
+    P3.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
+    P3.run('witnessDoApply(bx, false)'); await flush();
+    assert(P3.confirms.length === 1 && /Cones seen: Middle: cone 5 Down, cone 6 Half, cone 7 Starting\./.test(P3.confirms[0]) && /obs=1:3,2,1/.test(P3.posts[2].body), 'the confirm lists the cone states per set and the body sends the same reading');
+    assert(!/class="wlook"[^>]*checked/.test(P3.els.witnessPopupBox.innerHTML) && !/type="radio"[^>]*checked/.test(P3.els.witnessPopupBox.innerHTML.replace(/name="wplan"[^>]*>/g, '')), 'after an applied look the form starts clean');
+    // a poll marking the preview stale keeps the half-entered form
+    const P4 = open2();
+    P4.answers.push({ ok: true, body: res }); P4.ctx.bx = bxf([1], { 1: [3, 2, 1] }); P4.run('witnessDoPreview(bx, false)'); await flush();
+    P4.els.witnessPopupBox.querySelectorAll = bxf([1, 2], { 1: [3, 2, 1], 2: [0, null, null] }).querySelectorAll;
+    P4.els.witnessPopupBox.querySelector = bxf([1, 2], { 1: [3, 2, 1], 2: [0, null, null] }).querySelector;
+    P4.ctx.st = { state: 'running', zones: [{ zone: 1 }, { zone: 2 }], witness: Object.assign(mkw(), { seq: 4 }) }; P4.run('renderWitnessIcon(st)');
+    ph = P4.els.witnessPopupBox.innerHTML;
+    assert(!/data-wact="apply"/.test(ph) && /Review again/.test(ph) && /class="wlook" value="2" checked/.test(ph) && /name="wc_2_0" value="0" checked/.test(ph) && /name="wc_1_0" value="3" checked/.test(ph), 'a stale-preview poll clears the preview but not the form');
+    // cone_gen: a moved cone generation alone also makes the preview stale
+    const P5 = open2(); P5.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: Object.assign(mkw(), { cone_gen: 5 }) }; P5.run('renderWitnessIcon(st)');
+    P5.answers.push({ ok: true, body: res }); P5.ctx.bx = bxf([1], { 1: [3, 2, 1] }); P5.run('witnessDoPreview(bx, false)'); await flush();
+    assert(/data-wact="apply"/.test(P5.els.witnessPopupBox.innerHTML), 'preview shown at cone_gen 5');
+    P5.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: Object.assign(mkw(), { cone_gen: 6 }) }; P5.run('renderWitnessIcon(st)');
+    assert(!/data-wact="apply"/.test(P5.els.witnessPopupBox.innerHTML) && /Review again/.test(P5.els.witnessPopupBox.innerHTML), 'a cone_gen change clears the preview though seq did not move (LOW-8)');
+    // LOW-7: states chosen for a set that is not ticked: Preview refuses and names it
+    const P6 = open2();
+    P6.ctx.bx = bxf([1], { 1: [3, 2, 1], 2: [0, 0, 1] }); P6.run('witnessDoPreview(bx, false)'); await flush();
+    assert(P6.posts.length === 0 && /Cones are chosen for Bottom but it is not ticked/.test(P6.els.witnessPopupBox.innerHTML), 'an unticked set with chosen cones refuses the preview and names the set (LOW-7)');
+    assert(/class="wlook" value="1" checked/.test(P6.els.witnessPopupBox.innerHTML) && /name="wc_2_2" value="1" checked/.test(P6.els.witnessPopupBox.innerHTML), 'the refusal keeps the form as entered');
+    // LOW-3: a record-only apply sends the preview's current trims, not zeros
+    const rec = JSON.parse(JSON.stringify(res)); rec.change = false; rec.plans = []; rec.trims_cur_c = [0, 6, -1.5]; rec.dwell_new_min = 10;
+    assert(E.run('witnessApplyBody({1:[0,0,0]}, 3, 9, ' + JSON.stringify(rec) + ', null, false, false)') === 'action=apply&obs=1:0,0,0&seq=3&gen=9&expect_dwell_min=10&expect_trims=0.00,6.00,-1.50&learn_big=0', 'record-only apply sends the working copy trims from the preview');
+    // LOW-9: the learned-start plan comes from its own preview's recommendation
+    const L2 = makeEnv('c', 'admin');
+    L2.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: false, learned_start: { available: true, dwell_new_min: 22, plan: 'hold', trims_c: [0, 0, 0] }, zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }) };
+    L2.run('renderWitnessIcon(st)'); L2.run('openWitnessDialog()');
+    L2.answers.push({ ok: true, body: Object.assign({}, res, { plans: [{ plan: 'hold', valid: true, recommended: false, dwell_new_min: 30, trims_c: [0, 0, 0] }, { plan: 'trim_hold', valid: true, recommended: true, dwell_new_min: 22, trims_c: [0, 5, 0] }], sets: [] }) });
+    L2.run('witnessDoPreview({}, true)'); await flush();
+    L2.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
+    L2.run('witnessDoApply({querySelector:function(){return null;}}, true)'); await flush();
+    assert(/plan=trim_hold&/.test(L2.posts[1].body) && /expect_dwell_min=22&expect_trims=0\.00,5\.00,0\.00/.test(L2.posts[1].body), 'learned start applies the plan its preview recommended, not the polled offer name');
+    // LOW-5: saved:false on Undo/Reset is shown
+    const Z2 = open2();
+    Z2.ctx.bx = { querySelector: (q) => (q === '#witnessLearnZone' ? { value: '2' } : null) };
+    Z2.answers.push({ ok: true, body: { ok: true, saved: false, zones: [] } });
+    Z2.run('witnessDoLearn("reset_learned", bx)'); await flush();
+    assert(/Not reset: the learned offset could not be saved/.test(Z2.els.witnessPopupBox.innerHTML) && !/>Reset\.</.test(Z2.els.witnessPopupBox.innerHTML), 'Reset with saved:false shows the failure');
+    Z2.answers.push({ ok: true, body: { ok: true, saved: false, zones: [] } });
+    Z2.run('witnessDoLearn("learn_undo", bx)'); await flush();
+    assert(/Not undone: the learned offset could not be saved/.test(Z2.els.witnessPopupBox.innerHTML), 'Undo with saved:false shows the failure');
+    Z2.answers.push({ ok: true, body: { ok: true, saved: true, zones: [] } });
+    Z2.run('witnessDoLearn("learn_undo", bx)'); await flush();
+    assert(/Undone\./.test(Z2.els.witnessPopupBox.innerHTML), 'Undo with saved:true still says Undone.');
+    // LOW-4: uncorrected prediction
+    const UC = makeEnv('c', 'viewer');
+    UC.ctx.pw = wit({ pred: [{ zone: 1, cones: [[0, 0], [0, 0], [0, 0]], uncorrected: true }, { zone: 2, cones: [[0, 0], [0, 0], [0, 0]] }] });
+    const uh = UC.run('witnessIconHtml(pw)');
+    assert((uh.match(/title="Estimate without the correction from your look"/g) || []).length === 1, 'a predicted group the server marks uncorrected says so; the others do not');
   }
 
   console.log(passed + ' passed, ' + failed + ' failed');

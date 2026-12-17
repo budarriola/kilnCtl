@@ -1400,7 +1400,8 @@ window.addEventListener('beforeunload', function (e) {
 
 // WP10: the per-zone peak trims (profile v5 zone_trim_c, deg C deltas) as read-only text in the selected unit; '' when there are none.
 // One decimal while |delta| < 1 in that unit, never "+0". Same text on the live-edit page and the profile editor.
-function trimsText(p) {
+// WP10b: names (optional) are the zone names by index; a zone is printed by its name ("Top +6 C"), "Zone N" when the name is not known, never a bare 0-based index.
+function trimsText(p, names) {
   var t = p && Array.isArray(p.zone_trim_c) ? p.zone_trim_c : [];
   var parts = [];
   for (var i = 0; i < t.length && i < 3; i++) {
@@ -1408,7 +1409,8 @@ function trimsText(p) {
     if (!isFinite(v) || Math.abs(v) < 0.05) continue;
     var shown = window.kcUnit.toDisplay(v, 'delta');
     var s = window.kcUnit.fmt(v, (shown !== null && Math.abs(shown) < 1) ? 1 : 0, 'delta');
-    parts.push('zone ' + i + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
+    var zn = names && names[i] ? String(names[i]) : 'Zone ' + i;
+    parts.push(zn + ' ' + (v > 0 && s.charAt(0) !== '-' ? '+' : '') + s);
   }
   if (!parts.length) return '';
   var seg = p && typeof p.trim_seg === 'number' && p.trim_seg >= 0 && p.trim_seg < 255 ? ' at the peak (segment ' + (p.trim_seg + 1) + ')' : '';
@@ -1418,7 +1420,7 @@ function trimsText(p) {
 var editingTrims = null;    /* the stored zone_trim_c / trim_seg of the profile being edited (read only here) */
 var clearTrimsPending = false; /* "Clear trims" pressed: the next save sends clear_trims=1 */
 function renderTrimsRow() {
-  var txt = editingTrims ? trimsText(editingTrims) : '';
+  var txt = editingTrims ? trimsText(editingTrims, zones) : '';
   document.getElementById('trimsRow').style.display = txt ? '' : 'none';
   document.getElementById('trimsText').textContent = txt ? 'Cone-check trims (read only): ' + txt + (clearTrimsPending ? ' -- will be cleared when you save.' : '.') : '';
   document.getElementById('clearTrimsBtn').disabled = clearTrimsPending;
