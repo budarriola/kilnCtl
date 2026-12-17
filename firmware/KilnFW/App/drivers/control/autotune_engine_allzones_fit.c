@@ -139,8 +139,9 @@ void az_ws_hold_add(az_ws_t *w)
 void az_ws_note_kprime(az_ws_t *w, const profile_exec_at_snapshot_t *sn)
 {
     for (uint8_t k = 0; k < w->nz; k++) {
-        if (w->kcold_set[k]) continue;
         const uint8_t z = w->zi[k];
+        if (w->l_meas[k] <= 0.0f && sn->zone[z].l_meas_s > 0.0f && isfinite(sn->zone[z].l_meas_s)) w->l_meas[k] = sn->zone[z].l_meas_s; /* E3z: latched at the first sighting */
+        if (w->kcold_set[k]) continue;
         const float kp = sn->zone[z].kprime_c_per_s;
         /* the bootstrap re-estimates k' while the reading is within 100 C of ambient, then freezes it */
         if (kp > 0.0f && isfinite(kp) && w->last_good_c[k] >= w->t_amb_c + 100.0f) {

@@ -263,6 +263,7 @@ typedef struct {
     /* Adaptation (sfe_adapt_t): final per-zone k' estimate (0 = never estimated), final Kp, time of the first Kp
      * increase (-1 none); counts of Kp changes, oscillation cuts, lag boosts, ticks the rate clamp was below 1, and
      * zone-ticks a zone lagged more than 10 C at saturated duty (power-limited, not gain-limited). */
+    float  adapt_l_meas_s[SFE_MAX_ZONES]; /* E3z: bring-up first-response time per zone (0 = not seen) */
     float  adapt_k_est[SFE_MAX_ZONES], adapt_kp_final[SFE_MAX_ZONES], adapt_kp_first_up_s[SFE_MAX_ZONES];
     long   adapt_kp_changes, adapt_osc_cuts, adapt_lag_boosts, adapt_rate_clamp_ticks, adapt_power_limited_ticks;
     float  adapt_ti_final[SFE_MAX_ZONES];
@@ -364,6 +365,7 @@ typedef struct sfe_session sfe_session_t;
 sfe_session_t *sfe_open(const sfe_cfg_t *cfg, sfe_result_t *out);
 bool sfe_in_dwell(const sfe_session_t *S); /* the schedule is in a hold/dwell phase now (what the executor reports as dwelling) */
 int sfe_cur_seg(const sfe_session_t *S);       /* E3k: schedule segment index now running */
+float sfe_l_meas(const sfe_session_t *S, int zone); /* E3z: the bring-up first-response time (0 = not seen yet) */
 float sfe_kprime(const sfe_session_t *S, int zone); /* E3k: the bootstrap k' estimate (0 = none yet) */
 bool sfe_step(sfe_session_t *s);
 bool sfe_hold_now(sfe_session_t *s, float t_c, float hold_s, const float *seed_u);

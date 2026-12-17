@@ -795,7 +795,7 @@ typedef struct {
     uint32_t az_flags;
     float    az_t_amb_c, az_t_cp_c; /* E5: the run's ambient and checkpoint temperature (the loss model's range), NaN = none */
     float    az_t_test_c;     /* E3l: the T_test the climb ended on, and the dwell result (NaN = none); copied out by the exit funnel */
-    float    az_k_i[3], az_w_i[3], az_kprime_dwell[3];
+    float    az_k_i[3], az_w_i[3], az_kprime_dwell[3], az_l_meas_s[3];
     uint32_t az_dwell_s;
     az_result_t az_res[3];   /* E3p: the per-zone result (zone-indexed), written by the exit funnel */
     float    az_u_cp[3];     /* E3k: the checkpoint hold duty per tuned zone (NaN = unmeasured), kept after the workspace is freed */
@@ -1247,6 +1247,7 @@ typedef struct az_ws {
     float    backoff_acc;
     uint32_t refit_pending;                /* bit k: slot k is due a gb refit (one per tick, Q12) */
     bool     kcold_set[AAZ_MAX_ZONES];
+    float    l_meas[AAZ_MAX_ZONES];        /* E3z: the bring-up's first-response time per slot (0 = not seen) */
     /* checkpoint outputs */
     bool     cp_done, cp_converged, cp_stop;
     uint32_t cp_s;           /* run seconds when the checkpoint was decided */

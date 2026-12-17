@@ -183,6 +183,7 @@ bool profile_executor_at_snapshot(profile_exec_at_snapshot_t *out)
         out->zone[z].duty = fx.duty[z];
         out->zone[z].on_ticks = fx.on_ticks[z];
         out->zone[z].kprime_c_per_s = fx.s ? sfe_kprime(fx.s, z) : 0.0f;
+        out->zone[z].l_meas_s = fx.s ? sfe_l_meas(fx.s, z) : 0.0f;
     }
     fx.ticks = 0;
     memset(fx.on_ticks, 0, sizeof(fx.on_ticks));

@@ -572,6 +572,7 @@ typedef struct {
         float duty;             /* commanded duty (pre min-on / load cap) */
         uint16_t on_ticks;      /* ticks the relay was actually commanded on since the previous snapshot */
         float kprime_c_per_s;   /* E3k (Q17): a bootstrap zone's warm-up k' (C/s per relay duty), 0 until estimated */
+        float l_meas_s;         /* E3z: a bootstrap zone's first-response time (first relay-on to the first 1 C rise; not a pure dead time), 0 until seen */
     } zone[MAX31856_CHANNEL_COUNT];
 } profile_exec_at_snapshot_t; /* ~100 B: callers pass PSRAM storage, never a stack local */
 /* LOCKING: never call any at_* function while holding s_at.lock (autotune engine lock). The executor tick takes

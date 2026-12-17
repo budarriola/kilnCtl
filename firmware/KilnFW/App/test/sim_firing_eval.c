@@ -228,6 +228,7 @@ typedef struct {
     int    qn;
     boot_pi_t bp;       // E3e: the production bootstrap PI (the DEC variants run through it)
     bool   use_bp;
+    boot_pi_resp_t resp; // E3z: the legacy path's first-response measurement (the shared helper; the module carries its own in bp)
 } adapt_t;
 
 static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, float ambient_c)
@@ -249,6 +250,7 @@ static void adapt_init(adapt_t *a, const sfe_adapt_t *c, zone_runtime_t *z, floa
                 c->horizon_s == BOOT_PI_HORIZON_S && c->unwind_frac == BOOT_PI_UNWIND_FRAC && c->cold_cap == BOOT_PI_COLD_CAP &&
                 c->ti_ref_k == BOOT_PI_TI_REF_K && c->ti_floor_s == BOOT_PI_TI_FLOOR_S && c->ti_s == BOOT_PI_TI_S &&
                 c->up_step_max == BOOT_PI_UP_STEP && a->kp_min == a->kp_start / BOOT_PI_KP_FLOOR_DIV && a->kp_max == a->kp_start;
+    boot_pi_resp_init(&a->resp);
     if (a->use_bp) {
         if (boot_pi_init(&a->bp, a->kp_start, SFE_BP_MAX_TEMP_C, ambient_c)) a->ti = a->bp.ti;
         else a->use_bp = false;
@@ -927,7 +929,10 @@ bool sfe_step(sfe_session_t *S)
                 if (S->cfg.adapt.flags & SFE_AD_RATE) adapt_rate_tick(a, &S->cfg.adapt, q, dt_s, out);
                 if (a->kick_on) adapt_kick_tick(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], dt_s, wall_s, in_ramp ? P->rate_c_per_s : 0.0f, out);
                 if (a->use_bp) adapt_bp_tick(a, &s_exec.zones[i], (uint8_t)i, q, S->relay_state[i], S->duty_out[i], dt_s, ambient_c, wall_s, out);
-                else if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
+                else {
+                    boot_pi_resp_tick(&a->resp, q, S->relay_state[i], dt_s); // E3z: first-response measurement
+                    if ((float)a->acc_n * dt_s >= AD_BLK_S) adapt_block_close(a, &S->cfg.adapt, &s_exec.zones[i], (uint8_t)i, ambient_c, wall_s, out);
+                }
             }
             firing_score_seg_tick(&S->fseg[i], &S->captured[i], sp, q, S->duty_out[i] >= 0.98f, dt_s);
             S->sp_arr[i] = sp;
@@ -1255,7 +1260,7 @@ bool sfe_close(sfe_session_t *S)
         out->ramp_rms_c[i] = (S->ramp_n > 0) ? (float)sqrt(S->ramp_sumsq[i] / (double)S->ramp_n) : 0.0f;
     }
     for (int i = 0; i < NZ; i++) out->final_smoothed_err_c[i] = S->ema_err[i];
-    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = S->ad[i].k_est; out->adapt_kp_final[i] = S->ad[i].kp; out->adapt_ti_final[i] = S->ad[i].ti; }
+    if (adapt_on) for (int i = 0; i < NZ; i++) { out->adapt_k_est[i] = S->ad[i].k_est; out->adapt_l_meas_s[i] = sfe_l_meas(S, i); out->adapt_kp_final[i] = S->ad[i].kp; out->adapt_ti_final[i] = S->ad[i].ti; }
     for (int i = 0; i < NZ; i++) {
         if (S->lag_gain_s[i] / 60.0f > out->gain_lag_min) out->gain_lag_min = S->lag_gain_s[i] / 60.0f;
         if (S->lag_pow_s[i] / 60.0f > out->power_lag_min) out->power_lag_min = S->lag_pow_s[i] / 60.0f;
@@ -1280,6 +1285,11 @@ int sfe_cur_seg(const sfe_session_t *S)
 {
     if (S == NULL || S->done || S->nph <= 0) return 0;
     return S->ph[session_phase_at((sfe_session_t *)S, session_sched_time((sfe_session_t *)S))].seg;
+}
+float sfe_l_meas(const sfe_session_t *S, int zone)
+{
+    if (S == NULL || !S->adapt_on || zone < 0 || zone >= S->NZ) return 0.0f;
+    return S->ad[zone].use_bp ? S->ad[zone].bp.resp.l_meas_s : S->ad[zone].resp.l_meas_s;
 }
 float sfe_kprime(const sfe_session_t *S, int zone)
 {

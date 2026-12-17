@@ -108,6 +108,38 @@ static void test_cold_cap(void)
     TEST_CHECK_NEAR(boot_pi_cap_duty(&p, 1.0f), 1.0f, 1e-7, "no cap once k' exists");
 }
 
+static void test_first_response(void)
+{
+    TEST_SECTION("E3z first-response time: own first relay-on to the first 1 C rise (measurement only)");
+    boot_pi_t p; boot_pi_init(&p, 0.1f, 1320.0f, AMB);
+    // a neighbour warms the sensor before this zone's relay was ever on: not an answer
+    for (int t = 0; t < 30; t++) boot_pi_tick(&p, AMB + 2.0f, false, 0.0f, false, 1.0f, AMB);
+    TEST_CHECK(p.resp.l_meas_s == 0.0f && p.resp.t_on_s < 0.0f, "heat before the zone's own relay-on is never an answer");
+    // own relay on at tick 31 (reading AMB+2), flat for 99 ticks, then +1.2 C: response 99 s after the first on
+    for (int t = 0; t < 99; t++) boot_pi_tick(&p, AMB + 2.0f + (t < 1 ? 0.0f : 0.5f), true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK(p.resp.l_meas_s == 0.0f, "0.5 C is not a response");
+    boot_pi_tick(&p, AMB + 3.2f, true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK_NEAR(p.resp.l_meas_s, 99.0f, 1e-3, "first response = 99 s after the first own relay-on (hand-counted: on at tick 31, rise at tick 130)");
+    boot_pi_tick(&p, AMB + 9.0f, true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK_NEAR(p.resp.l_meas_s, 99.0f, 1e-3, "latched at the first response");
+    TEST_CHECK(boot_pi_cap_duty(&p, 1.0f) == BOOT_PI_COLD_CAP, "measurement only: the cold cap is unchanged");
+    // non-finite readings leave the measurement untouched
+    boot_pi_resp_t n; boot_pi_resp_init(&n);
+    boot_pi_resp_tick(&n, AMB, true, 1.0f);
+    boot_pi_resp_tick(&n, NAN, true, 1.0f);
+    boot_pi_resp_tick(&n, INFINITY, true, 1.0f);
+    TEST_CHECK(n.t_s == 3.0f && n.q_on == AMB && n.l_meas_s == 0.0f, "non-finite readings are ignored but their time counts");
+    boot_pi_resp_tick(&n, AMB + 1.0f, true, 1.0f);
+    TEST_CHECK_NEAR(n.l_meas_s, 3.0f, 1e-6, "exactly 1 C counts; the NaN dropout seconds are included");
+    // a NaN-duty tick through boot_pi_tick still advances the clock (same as the legacy path)
+    boot_pi_t d; boot_pi_init(&d, 0.1f, 1320.0f, AMB);
+    boot_pi_tick(&d, AMB, true, 0.17f, false, 1.0f, AMB);
+    boot_pi_tick(&d, AMB, true, NAN, false, 1.0f, AMB);
+    boot_pi_tick(&d, NAN, true, 0.17f, false, 1.0f, AMB);
+    boot_pi_tick(&d, AMB + 1.5f, true, 0.17f, false, 1.0f, AMB);
+    TEST_CHECK_NEAR(d.resp.l_meas_s, 3.0f, 1e-6, "NaN readings/duty between relay-on and the rise still count their time");
+}
+
 static void test_unwind(void)
 {
     TEST_SECTION("unwind 0.3 r/k' at ramp-to-hold");
@@ -230,6 +262,7 @@ int main(void)
     test_up_step();
     test_ti_rule();
     test_cold_cap();
+    test_first_response();
     test_unwind();
     test_excluded_blocks();
     test_stop_at_100c();

@@ -10077,12 +10077,17 @@ static void test_e3m_guards(void)
     for (int i = 0; i < 400 && k_running(); i++) {
         const float t[3] = {60.0f + 0.5f * (float)i, 60.0f + 0.5f * (float)i, 60.0f + 0.5f * (float)i};
         const float uc[3] = {0.5f, 0.5f, 0.5f};
-        for (int q = 0; q < 3; q++) { s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.5f * (float)i; s_stub_at_snap.zone[q].kprime_c_per_s = 0.1f; }
+        for (int q = 0; q < 3; q++) { s_stub_at_snap.zone[q].setpoint_c = 150.0f + 0.5f * (float)i; s_stub_at_snap.zone[q].kprime_c_per_s = 0.1f; s_stub_at_snap.zone[q].l_meas_s = (q == 1) ? 0.0f : 77.0f + (float)q; }
         k_feed3(1, false, t, uc, uc);
     }
     TEST_CHECK(k_running(), "ramp 1 with every zone rising as its duty predicts: no weak / dead abort");
     autotune_engine_abort("test end");
     (void)autotune_az_task_tick();
+    {   /* E3z: the executor's first-response time (not a pure dead time) reaches the status per zone (0 = unseen stays NaN) */
+        autotune_engine_status_t sl;
+        autotune_engine_get_status(&sl);
+        TEST_CHECK(sl.az_l_meas_s[0] == 77.0f && isnan(sl.az_l_meas_s[1]) && sl.az_l_meas_s[2] == 79.0f, "E3z: az_l_meas_s carries the snapshot's L per zone, NaN while unseen");
+    }
     g_test_stub_tick = 0;
     reset_at_exec_stub();
 }
@@ -10187,7 +10192,7 @@ static void test_e3l_review_fixes(void)
     }
     autotune_engine_get_status(&st);
     TEST_CHECK(s_at.state == AUTOTUNE_ENGINE_DONE && (st.az_flags & AUTOTUNE_AZ_FLAG_DWELL_DONE) != 0, "the 0b101 run ended DONE with a dwell result");
-    TEST_CHECK(isnan(st.az_k_i[1]) && isnan(st.az_w_i[1]) && isnan(st.az_kprime_dwell[1]) && isfinite(st.az_k_i[0]) && isfinite(st.az_k_i[2]) && isfinite(st.az_w_i[2]),
+    TEST_CHECK(isnan(st.az_k_i[1]) && isnan(st.az_w_i[1]) && isnan(st.az_kprime_dwell[1]) && isnan(st.az_l_meas_s[1]) && isfinite(st.az_k_i[0]) && isfinite(st.az_k_i[2]) && isfinite(st.az_w_i[2]),
                "K_i, w_i and k' are indexed by zone (zone 1 NaN), not by tuned slot");
     TEST_CHECK(fabsf(st.az_k_i[2] / ((1105.0f - 25.0f) / 0.55f) - 1.0f) < 0.05f, "zone 2's K_i is in slot 2");
     TEST_CHECK(s_k_exp_tick_max > 0u && s_k_exp_tick_max <= 260u,
@@ -11528,6 +11533,13 @@ static void test_e3p_result(void)
             c->rl_et[5] = 1000u + (uint32_t)(4.0 * tu_fit * 1.10);
             az_result_build(c, true);
             TEST_CHECK(c->rs[0].kind == AUTOTUNE_AZ_RES_FULL, "within 25 % of the timed cycle: the relay result stands");
+            c->l_meas[0] = 123.0f;
+            az_result_build(c, true);
+            TEST_CHECK(c->rs[0].l_meas_s == 123.0f && isnan(c->rs[1].l_meas_s), "E3z: the measured bring-up L is in the stored result (zone 0 seen, zone 1 NaN)");
+            c->l_meas[1] = 55.0f;
+            az_result_build(c, false); /* a failed run: no model result for zone 1 */
+            TEST_CHECK(c->rs[1].kind != AUTOTUNE_AZ_RES_FULL && c->rs[1].l_meas_s == 55.0f, "E3z: a no-model / refused zone still carries its measured L");
+            c->l_meas[0] = 0.0f; c->l_meas[1] = 0.0f;
             c->rl_en = 0u;
         }
         e3p_synth_relay(c, K, tau, L, 0.54, 0.1, 1.0);

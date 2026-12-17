@@ -2063,6 +2063,7 @@ void autotune_engine_get_status(autotune_engine_status_t *out)
         out->az_k_i[i] = s_at.az_k_i[i];
         out->az_w_i[i] = s_at.az_w_i[i];
         out->az_kprime_dwell[i] = s_at.az_kprime_dwell[i];
+        out->az_l_meas_s[i] = s_at.az_l_meas_s[i];
     }
     out->az_dwell_s = s_at.az_dwell_s;
     out->az_tuned_mask = s_at.az_tuned_mask;

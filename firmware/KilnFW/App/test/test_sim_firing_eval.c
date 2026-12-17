@@ -916,6 +916,8 @@ static void test_adaptation(void)
             TEST_CHECK(rm.adapt_kp_final[0] == rl.adapt_kp_final[0] && rm.adapt_ti_final[0] == rl.adapt_ti_final[0] && rm.adapt_k_est[0] == rl.adapt_k_est[0] &&
                        rm.adapt_kp_changes == rl.adapt_kp_changes, "module and legacy path: identical Kp, Ti, k', change count");
             TEST_CHECK(tm.n == tl.n && tm.hash == tl.hash && tm.n > 1000, "module and legacy path: identical duty trace");
+            TEST_CHECK(rm.adapt_l_meas_s[0] == rl.adapt_l_meas_s[0], "module and legacy path: identical first-response time");
+            if (pi == 2) TEST_CHECK(rm.adapt_l_meas_s[0] > 0.0f && rl.adapt_l_meas_s[0] > 0.0f, "E3z: small_tau15 measures its first-response time on both paths");
             printf("  parity %s: Kp %.5f Ti %.0f k' %.4f, %ld ticks, duty hash %08x\n", par[pi].preset, (double)rm.adapt_kp_final[0], (double)rm.adapt_ti_final[0], (double)rm.adapt_k_est[0], tm.n, (unsigned)tm.hash);
         }
         // a cfg that departs from the module's compiled constants must take the legacy path (it honours the field): horizon 300 s

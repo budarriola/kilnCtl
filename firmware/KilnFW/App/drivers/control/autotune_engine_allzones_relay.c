@@ -1092,7 +1092,7 @@ static AZ_NOINLINE void az_res_clear(az_result_t *r, uint8_t zone)
     memset(r, 0, sizeof(*r));
     r->kind = AUTOTUNE_AZ_RES_NONE;
     r->zone = zone;
-    r->k = r->kprime = r->tau_s = r->l_s = r->alpha = r->beta = r->w = NAN;
+    r->k = r->kprime = r->tau_s = r->l_s = r->alpha = r->beta = r->w = r->l_meas_s = NAN;
     r->ku = r->tu_s = r->kp = r->ti_s = r->pid_range_c = r->ff_k = r->ff_tau_s = r->ff_l_s = r->l_use_s = r->tan_l_s = r->tan_ratio = r->shadow_kp = r->shadow_ti_s = NAN;
 }
 
@@ -1421,7 +1421,10 @@ static AZ_NOINLINE void az_res_full(az_ws_t *w, bool secant)
 void az_result_build(az_ws_t *w, bool ok_result)
 {
     AZ_OUTSIDE_LOCK("result");
-    for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) az_res_clear(&w->rs[k], k < w->nz ? w->zi[k] : k);
+    for (uint8_t k = 0; k < AAZ_MAX_ZONES; k++) {
+        az_res_clear(&w->rs[k], k < w->nz ? w->zi[k] : k);
+        if (k < w->nz && w->l_meas[k] > 0.0f) w->rs[k].l_meas_s = w->l_meas[k]; /* E3z: every kind carries it (refused / no-model too) */
+    }
     const bool op_stop = !ok_result && w->abort_op && !w->late_fault;
     /* A fault source that asserted while the stop was refused is a fault whatever the exit verdict (an ok run that reached its end, or an operator Stop). */
     const uint32_t ref = az_res_refusal(w->flags, ok_result && !w->late_fault, op_stop);

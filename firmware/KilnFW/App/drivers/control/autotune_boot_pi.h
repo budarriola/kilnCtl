@@ -10,6 +10,8 @@
 //   Kp       min(Kp_d, 1/(450 k')), bounded below by Kp_d/30, a single step up at most 1.5x
 //   Ti       3600 min(1, 0.15/k'), floor 600 s
 //   cold cap duty <= 0.17 while no k' exists
+//   l_meas   (E3z, measurement only) first-response time: from this zone's own first relay-on to the first rise of BOOT_PI_RESP_RISE_C
+//            above the reading then (0 until seen). Not a pure dead time. Heat before the zone's own relay was on never counts.
 //   unwind   at ramp-to-hold the integral drops by 0.3 r/k' (divided by ki)
 #ifndef AUTOTUNE_BOOT_PI_H
 #define AUTOTUNE_BOOT_PI_H
@@ -29,7 +31,16 @@
 #define BOOT_PI_UNWIND_FRAC  0.3f    /* of r/k' removed from the integral at ramp-to-hold */
 #define BOOT_PI_K_DONE_C     100.0f  /* k' blocks end once the block mean reads this far above ambient */
 #define BOOT_PI_SAT_DUTY     0.98    /* a block whose mean delivered duty is at or above this is saturated */
+#define BOOT_PI_RESP_RISE_C  1.0f    /* the rise that ends the first-response measurement */
 #define BOOT_PI_MIN_UBAR     0.004f  /* a window needs at least this mean relay duty */
+
+/* E3z first-response measurement, shared by the module and the legacy sim_firing_eval path (one implementation). */
+typedef struct {
+    float t_s, t_on_s, q_on, l_meas_s; /* run time, own first relay-on time (<0 none), reading then, first-response time (0 until seen) */
+} boot_pi_resp_t;
+void boot_pi_resp_init(boot_pi_resp_t *r);
+/* One tick; a non-finite reading is ignored. */
+void boot_pi_resp_tick(boot_pi_resp_t *r, float q, bool relay_on, float dt_s);
 
 #define BOOT_PI_RING 6 /* BOOT_PI_WIN_BLOCKS + 1 block means */
 
@@ -45,6 +56,7 @@ typedef struct {
     float    u[BOOT_PI_RING];        /* block mean relay duty, ring */
     float    k_est;                  /* 0 until estimated */
     float    kp, ti, kp_start;
+    boot_pi_resp_t resp;             /* E3z: the first-response measurement */
     uint32_t nb;                     /* closed blocks */
     uint16_t acc_n, o_n;
     uint8_t  bad_mask;               /* ring slot bits: saturated or locked */

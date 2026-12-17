@@ -115,6 +115,7 @@ typedef struct {
     float    az_k_i[3];          /* K_i = (T_test - T_amb) / u_inf,i, C per delivered duty */
     float    az_w_i[3];          /* w_i = u_inf,i / mean(u_inf) */
     float    az_kprime_dwell[3]; /* k' at dwell entry (C/s per delivered duty, 0 = none) */
+    float    az_l_meas_s[3];     /* E3z: the bring-up's first-response time (first relay-on to the first 1 C rise; a neighbour zone's heat can answer too; NaN = not seen) */
     uint32_t az_dwell_s;         /* dwell length in seconds (0 = none) */
     uint8_t  zone_index;
     uint32_t elapsed_s;         /* time in the current phase */
@@ -744,6 +745,7 @@ typedef struct {
     float kp, ti_s;                              /* the gains (NaN = none) */
     float pid_range_c;                           /* max(25, 2 k' (1 - u_hold) (L + window / 2)) */
     float ff_k, ff_tau_s, ff_l_s;                /* feed-forward model: secant K, tau = K / k', L + one heater window */
+    float l_meas_s;                              /* E3z: the first-response time measured in the bring-up (first relay-on to the first 1 C rise, own relay on; not a pure dead time); NaN = not seen */
     float l_use_s;                               /* the L the no-relay SIMC rule used (l_s floored at 90 s); NaN for a FULL result */
     float tan_l_s, tan_ratio;                    /* E3u diagnostic: the raw cold-start tangent L (NaN = none) and, for a FULL result, tangent / relay-matched L */
     float shadow_kp, shadow_ti_s;                /* E3u diagnostic, FULL only: the no-relay SIMC gains the same run's tangent would have given (never used) */

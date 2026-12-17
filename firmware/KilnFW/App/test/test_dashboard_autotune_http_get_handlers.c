@@ -277,6 +277,7 @@ static void test_az_status(void)
     f_status.az_k_i[0] = 100.0f; f_status.az_k_i[1] = NAN;
     f_status.az_w_i[0] = 1.25f;  f_status.az_w_i[1] = 0.75f;
     f_status.az_kprime_dwell[0] = 0.01f; f_status.az_kprime_dwell[1] = NAN;
+    f_status.az_l_meas_s[0] = 183.5f; f_status.az_l_meas_s[1] = NAN;
     f_status.az_dwell_s = 5400;
     get(autotune_status_get_handler);
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}', "one closed JSON object");
@@ -290,6 +291,7 @@ static void test_az_status(void)
     TEST_CHECK(strstr(s_reply, "\"az_k_i\":[100.000,null]") != NULL, "K_i with NaN as null, only the tuned slots");
     TEST_CHECK(strstr(s_reply, "\"az_w_i\":[1.2500,0.7500]") != NULL, "w_i");
     TEST_CHECK(strstr(s_reply, "\"az_kprime_dwell\":[0.010000,null]") != NULL, "k' with NaN as null");
+    TEST_CHECK(strstr(s_reply, "\"az_l_meas_s\":[183.5,null]") != NULL, "E3z: the bring-up's measured L, NaN as null");
     TEST_CHECK(strstr(s_reply, "\"t_test_c\":1000.0") != NULL && strstr(s_reply, "\"temp_unit\":\"C\"") != NULL, "T_test in C");
     TEST_CHECK(strstr(s_reply, "nan") == NULL && strstr(s_reply, "NaN") == NULL, "no bare NaN token anywhere");
     /* E3p: the per-zone result block, zone-indexed, only the tuned zones, NaN as null, K and k' in Celsius per duty */
@@ -298,12 +300,12 @@ static void test_az_status(void)
         f_az_res[z].zone = (uint8_t)z;
         f_az_res[z].k = f_az_res[z].kprime = f_az_res[z].tau_s = f_az_res[z].l_s = f_az_res[z].alpha = f_az_res[z].beta = NAN;
         f_az_res[z].w = f_az_res[z].ku = f_az_res[z].tu_s = f_az_res[z].kp = f_az_res[z].ti_s = f_az_res[z].pid_range_c = NAN;
-        f_az_res[z].ff_k = f_az_res[z].ff_tau_s = f_az_res[z].ff_l_s = f_az_res[z].l_use_s = NAN;
+        f_az_res[z].ff_k = f_az_res[z].ff_tau_s = f_az_res[z].ff_l_s = f_az_res[z].l_use_s = f_az_res[z].l_meas_s = NAN;
     }
     f_az_res[0].kind = AUTOTUNE_AZ_RES_FULL;
     f_az_res[0].flags = AUTOTUNE_AZ_RF_SECANT_K;
     f_az_res[0].k = 100.0f; f_az_res[0].kprime = 0.01f; f_az_res[0].tau_s = 10000.0f; f_az_res[0].l_s = 90.0f; f_az_res[0].kp = 0.0042f; f_az_res[0].ti_s = 1500.0f;
-    f_az_res[0].pid_range_c = 25.0f; f_az_res[0].w = 1.25f; f_az_res[0].ff_k = 100.0f; f_az_res[0].ff_tau_s = 10000.0f; f_az_res[0].ff_l_s = 150.0f; f_az_res[0].l_use_s = 90.0f;
+    f_az_res[0].pid_range_c = 25.0f; f_az_res[0].w = 1.25f; f_az_res[0].ff_k = 100.0f; f_az_res[0].ff_tau_s = 10000.0f; f_az_res[0].ff_l_s = 150.0f; f_az_res[0].l_use_s = 90.0f; f_az_res[0].l_meas_s = 183.5f;
     f_az_res[1].kind = AUTOTUNE_AZ_RES_REFUSED;
     f_az_res[1].flags = AUTOTUNE_AZ_RF_REF_REACH;
     f_az_res[2].kind = AUTOTUNE_AZ_RES_FULL; /* an untuned zone is never listed */
@@ -312,6 +314,7 @@ static void test_az_status(void)
                "az_result zone 0: kind, flags and K / k' in C per duty");
     TEST_CHECK(strstr(s_reply, "\"kp\":0.0042,\"ti_s\":1500.0,\"pid_range_c\":25.0") != NULL, "gains and range");
     TEST_CHECK(strstr(s_reply, "\"l_s\":90.0,\"l_use_s\":90.0,") != NULL, "l_use_s (the L the SIMC rule used) follows l_s");
+    TEST_CHECK(strstr(s_reply, "\"l_use_s\":90.0,\"l_meas_s\":183.5,") != NULL && strstr(s_reply, "\"l_meas_s\":null") != NULL, "E3z: l_meas_s in the result (zone 0 measured, zone 1 null)");
     TEST_CHECK(strstr(s_reply, "{\"zone\":1,\"kind\":\"refused\",\"flags\":256,\"flag_names\":[\"refused_reach_stop\"],\"k\":null") != NULL, "a refused zone: no numbers");
     TEST_CHECK(strstr(s_reply, "\"zone\":2") == NULL, "an untuned zone is not listed");
     TEST_CHECK(s_reply[0] == '{' && s_reply[s_reply_len - 1] == '}' && strstr(s_reply, "nan") == NULL, "still one closed JSON object, no NaN token");
@@ -368,13 +371,13 @@ static void test_az_status(void)
         f_status.est_remaining_s = -99999.0f;
         f_status.az_t_test_c = -999.9f;
         for (int z = 0; z < 3; z++) {
-            f_status.az_k_i[z] = -99999.999f; f_status.az_w_i[z] = -9.9999f; f_status.az_kprime_dwell[z] = -9.999999f;
+            f_status.az_k_i[z] = -99999.999f; f_status.az_w_i[z] = -9.9999f; f_status.az_kprime_dwell[z] = -9.999999f; f_status.az_l_meas_s[z] = -99999.9f;
             az_result_t *r = &f_az_res[z];
             memset(r, 0, sizeof(*r));
             r->zone = (uint8_t)z;
             r->kind = AUTOTUNE_AZ_RES_REFUSED; /* the longest kind name */
             r->flags = 0xFFFFFFFFu;
-            r->k = r->ff_k = -99999.999f; r->kprime = -9.999999f; r->tau_s = r->ff_tau_s = -999999.0f; r->l_s = r->tu_s = r->ti_s = r->pid_range_c = r->ff_l_s = r->l_use_s = -99999.9f;
+            r->k = r->ff_k = -99999.999f; r->kprime = -9.999999f; r->tau_s = r->ff_tau_s = -999999.0f; r->l_s = r->tu_s = r->ti_s = r->pid_range_c = r->ff_l_s = r->l_use_s = r->l_meas_s = -99999.9f;
             r->alpha = r->beta = r->ku = r->kp = -1.23456e-30f; r->w = -9.9999f;
         }
         get(autotune_status_get_handler);

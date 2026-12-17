@@ -34,6 +34,7 @@ bool boot_pi_init(boot_pi_t *p, float kp_start, float max_temp_c, float ambient_
     }
     p->kp_start = kp_start;
     p->kp = kp_start;
+    boot_pi_resp_init(&p->resp);
     return true;
 }
 
@@ -97,9 +98,25 @@ static unsigned boot_pi_close(boot_pi_t *p, float ambient_c)
     return ret;
 }
 
+void boot_pi_resp_init(boot_pi_resp_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->t_on_s = -1.0f;
+    r->q_on = NAN;
+}
+
+void boot_pi_resp_tick(boot_pi_resp_t *r, float q, bool relay_on, float dt_s)
+{
+    r->t_s += dt_s; // the clock runs through bad readings: a dropout must not shorten l_meas
+    if (!isfinite(q)) return; // a NaN reading must not poison q_on / l_meas
+    if (relay_on && r->t_on_s < 0.0f) { r->t_on_s = r->t_s; r->q_on = q; } // only this zone's own relay starts the clock
+    if (r->t_on_s >= 0.0f && r->l_meas_s <= 0.0f && q - r->q_on >= BOOT_PI_RESP_RISE_C) r->l_meas_s = r->t_s - r->t_on_s;
+}
+
 unsigned boot_pi_tick(boot_pi_t *p, float q, bool relay_on, float duty, bool bad, float dt_s, float ambient_c)
 {
     if (p->refused) return 0u;
+    boot_pi_resp_tick(&p->resp, q, relay_on, dt_s); // measurement first: its clock also runs on a NaN-duty tick (as the legacy sim path does)
     // A non-finite reading or duty would poison the sums (and k' for good): taint the open block and skip the tick.
     if (!isfinite(q) || !isfinite(duty)) {
         p->acc_bad = true;

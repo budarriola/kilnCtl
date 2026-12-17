@@ -102,7 +102,7 @@ static size_t az_arr(char *json, size_t cap, size_t o, const char *key, const fl
 
 static const struct { const char *key; size_t off; const char *fmt; } k_az_res_fields[] = {
     {"k", offsetof(az_result_t, k), "%.3f"},           {"kprime", offsetof(az_result_t, kprime), "%.6f"}, {"tau_s", offsetof(az_result_t, tau_s), "%.0f"},
-    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"l_use_s", offsetof(az_result_t, l_use_s), "%.1f"}, {"tangent_l_s", offsetof(az_result_t, tan_l_s), "%.1f"}, {"tangent_ratio", offsetof(az_result_t, tan_ratio), "%.2f"}, {"shadow_kp", offsetof(az_result_t, shadow_kp), "%.5g"}, {"shadow_ti_s", offsetof(az_result_t, shadow_ti_s), "%.1f"}, {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
+    {"l_s", offsetof(az_result_t, l_s), "%.1f"},       {"l_use_s", offsetof(az_result_t, l_use_s), "%.1f"}, {"l_meas_s", offsetof(az_result_t, l_meas_s), "%.1f"}, {"tangent_l_s", offsetof(az_result_t, tan_l_s), "%.1f"}, {"tangent_ratio", offsetof(az_result_t, tan_ratio), "%.2f"}, {"shadow_kp", offsetof(az_result_t, shadow_kp), "%.5g"}, {"shadow_ti_s", offsetof(az_result_t, shadow_ti_s), "%.1f"}, {"alpha", offsetof(az_result_t, alpha), "%.6g"},   {"beta", offsetof(az_result_t, beta), "%.6g"},
     {"w", offsetof(az_result_t, w), "%.4f"},           {"ku", offsetof(az_result_t, ku), "%.6g"},         {"tu_s", offsetof(az_result_t, tu_s), "%.1f"},
     {"kp", offsetof(az_result_t, kp), "%.6g"},         {"ti_s", offsetof(az_result_t, ti_s), "%.1f"},     {"pid_range_c", offsetof(az_result_t, pid_range_c), "%.1f"},
     {"ff_k", offsetof(az_result_t, ff_k), "%.3f"},     {"ff_tau_s", offsetof(az_result_t, ff_tau_s), "%.0f"}, {"ff_l_s", offsetof(az_result_t, ff_l_s), "%.1f"},
@@ -200,6 +200,7 @@ static __attribute__((noinline)) int az_status_append(char *json, size_t cap, in
     o = az_arr(json, cap, o, "az_k_i", st->az_k_i, tuned_mask, (int)UNIT_PREF_KIND_RATE, "%.3f");
     if (o < cap) o = az_arr(json, cap, o, "az_w_i", st->az_w_i, tuned_mask, AZ_KIND_NONE, "%.4f");
     if (o < cap) o = az_arr(json, cap, o, "az_kprime_dwell", st->az_kprime_dwell, tuned_mask, (int)UNIT_PREF_KIND_RATE, "%.6f");
+    if (o < cap) o = az_arr(json, cap, o, "az_l_meas_s", st->az_l_meas_s, tuned_mask, AZ_KIND_NONE, "%.1f");
     if (o < cap) o = az_result_append(json, cap, o, tuned_mask);
     if (o + 2 >= cap) goto undo;
     json[o++] = '}';

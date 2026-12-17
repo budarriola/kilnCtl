@@ -413,7 +413,7 @@ static AZ_NOINLINE void az_commit_start(uint8_t mask)
     s_at.az_cp_s = 0u;
     s_at.az_t_test_c = NAN;
     s_at.az_t_amb_c = s_at.az_t_cp_c = NAN;
-    for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = NAN;
+    for (int i = 0; i < 3; i++) s_at.az_k_i[i] = s_at.az_w_i[i] = s_at.az_kprime_dwell[i] = s_at.az_l_meas_s[i] = NAN;
     s_at.az_dwell_s = 0u;
     for (uint8_t z = 0; z < 3u; z++) memset(&s_at.az_res[z], 0, sizeof(s_at.az_res[z])); /* kind NONE */
     s_at.elapsed_s = 0u;
@@ -548,6 +548,7 @@ AZ_NOINLINE void az_finish(az_ws_t *w, bool ok_result, const char *reason)
     s_at.tau_climb_s = w->tau_climb_s;
     if (w->ph >= AZ_P_SETTLE || (w->flags & AUTOTUNE_AZ_FLAG_REACH_STOP)) s_at.az_t_test_c = w->t_test_c;
     s_at.az_t_amb_c = w->t_amb_c;
+    for (uint8_t k = 0; k < w->nz; k++) if (w->l_meas[k] > 0.0f) s_at.az_l_meas_s[w->zi[k]] = w->l_meas[k]; /* E3z */
     s_at.az_t_cp_c = w->cp_done ? w->t_cp_c : NAN;
     if (w->dwell_valid) {
         for (uint8_t k = 0; k < w->nz; k++) {
