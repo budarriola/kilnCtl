@@ -799,6 +799,8 @@ bool sfe_step(sfe_session_t *S)
         }
 
         // Stage 2: per-zone FF + PID + relay.
+        // E3z-F3: the same held-schedule state production passes (the dwell-arrival wait only, never the ramp lock; computed at the end of the previous tick on the readings this tick controls on).
+        s_exec.schedule_held = exec_schedule_held_for(adapt_on, g_tick_info.valid && g_tick_info.arrival_waiting); // not for the autotune bootstrap session (production: !s_exec.at_run)
         bool infeasible_this_tick = false;
         bool relay_cmd[SFE_MAX_ZONES] = { false, false, false };
         for (int i = 0; i < NZ; i++) {
@@ -846,7 +848,7 @@ bool sfe_step(sfe_session_t *S)
                 }
             }
             if (adapt_on) S->ad[i].reseeded = false;
-            float duty = pid_update_terms(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL);
+            float duty = pid_update_terms_ex(&z->pid_state, &z->pid_cfg, sp, z->actual_c, dt_s, u_ff, ff_hold, NULL, s_exec.schedule_held, exec_hold_freeze_min_rate_c_per_min(z));
 
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_RATE)) duty = fminf(duty, S->ad[i].clamp);
             if (adapt_on && (S->cfg.adapt.flags & SFE_AD_COLD_CAP) && S->ad[i].k_est <= 0.0f) {
@@ -1018,6 +1020,7 @@ bool sfe_step(sfe_session_t *S)
                 const zone_runtime_t *zr = &s_exec.zones[i];
                 g_tick_info.g1_defer[i] = arrival_g1_defer_tick(&s_exec.zones[i], arrival_wait, dt_s);
                 g_tick_info.finish_short[i] = zr->finish_short && zr->finish_short_seg == s_exec.segment_index;
+                g_tick_info.pid_frozen[i] = zr->pid_state.freeze_latched;
             }
         }
 

@@ -169,6 +169,14 @@ typedef struct {
  * (s8_rate_guard_estimate.c's 2026-09-10 finding). Result is clamped to
  * [120s, 900s] -- see thermal_guard.c's CLIMB_WINDOW_FLOOR_MIN_S/MAX_S. */
 float thermal_guard_derive_climb_window_floor_s(float tau_s, float dead_time_s, bool model_valid);
+/* E3z-F3: the climb rate guard 1 demands while heating below setpoint (cfg->sanity_rate_c_per_min, 0/NaN/NULL ->
+ * THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN, today 0.5 C/min = 7.5 C per 15 min). The PID held-schedule freeze
+ * takes this as its minimum closing rate so the freeze never lets a zone climb slower than the guard requires. */
+#define THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN 0.5f
+static inline float thermal_guard_climb_floor_rate_c_per_min(const thermal_guard_cfg_t *cfg)
+{
+    return (cfg && cfg->sanity_rate_c_per_min > 0.0f) ? cfg->sanity_rate_c_per_min : THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN;
+}
 
 /* One call's worth of input. measurement_c must be the RAW (uncalibrated)
  * reading -- TODO.md 6A.7 is explicit that a calibration offset must not be

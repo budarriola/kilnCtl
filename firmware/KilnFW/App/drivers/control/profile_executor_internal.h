@@ -957,6 +957,7 @@ typedef struct {
     bool at_end_hold_req;
 
     bool ramp_lock_held;
+    bool schedule_held; /* E3z-F3: dwell-arrival wait this tick, never the ramp lock, never in an autotune run: the PID freezes a below-target zone's integral (pid_update_terms_ex) */
     uint8_t ramp_lock_lagging_mask;
 
     /* docs/audits/profile_executor_panic_2026-09-24.md production hardening:
@@ -1636,6 +1637,19 @@ void ramp_assist_zone_lag_tick_ex(zone_runtime_t *z, bool lagging_now, float dt_
 #define EXEC_ARRIVAL_STALL_RATE_C_PER_MIN THERMAL_GUARD_SLOW_CLIMB_RATE_C_PER_MIN
 void arrival_settle_reset(zone_runtime_t *z);
 void arrival_finish_short_clear_all(s_exec_state_t *ex);
+/* E3z-F3: the one definition of 'the schedule is held this tick' (the dwell-arrival wait only, NOT the ramp lock), consumed by
+ * pid_update_terms_ex(). Production (profile_executor.c) and the firing-eval sim (sim_firing_eval.c) both call this;
+ * test_exec_schedule_held and check_schedule_held_parity.ps1 pin it. An autotune run (bootstrap PI) is never held. */
+static inline bool exec_schedule_held_for(bool autotune_run, bool arrival_waiting)
+{
+    return !autotune_run && arrival_waiting;
+}
+/* E3z-F3: minimum closing rate (C/min) for the held-schedule integral freeze = the zone's thermal guard slow-climb requirement, read from its guard config.
+ * One definition for pid_tick.c (production) and sim_firing_eval.c; check_schedule_held_parity.ps1 pins both call sites. */
+static inline float exec_hold_freeze_min_rate_c_per_min(const zone_runtime_t *z)
+{
+    return thermal_guard_climb_floor_rate_c_per_min(&z->guard_cfg);
+}
 bool arrival_g1_defer(bool arrival_waiting, uint8_t settle_nb);
 bool arrival_g1_defer_tick(zone_runtime_t *z, bool arrival_waiting, float dt_s);
 bool arrival_finish_short_corroborated(const s_exec_state_t *ex, uint8_t zi, float target_c);

@@ -1571,6 +1571,17 @@ void run_test_thermal_guard(void)
         in.measurement_c = 20.0f;
         TEST_CHECK(thermal_guard_tick(&s, &cfg, &in) == false, "post-clear tick with a safe reading does not re-trip");
     }
+    /* E3z-F3: thermal_guard_climb_floor_rate_c_per_min() is the climb rate guard 1 demands (the PID freeze takes it as its floor). */
+    {
+        thermal_guard_cfg_t c = {0};
+        TEST_CHECK_NEAR(thermal_guard_climb_floor_rate_c_per_min(&c), 0.5f, 1e-6f, "F3 floor: unconfigured guard -> 0.5 C/min (7.5 C per 15 min)");
+        TEST_CHECK_NEAR(thermal_guard_climb_floor_rate_c_per_min(NULL), 0.5f, 1e-6f, "F3 floor: NULL cfg -> 0.5 C/min");
+        c.sanity_rate_c_per_min = 0.8f;
+        TEST_CHECK_NEAR(thermal_guard_climb_floor_rate_c_per_min(&c), 0.8f, 1e-6f, "F3 floor: configured sanity rate is the floor");
+        c.sanity_rate_c_per_min = NAN;
+        TEST_CHECK_NEAR(thermal_guard_climb_floor_rate_c_per_min(&c), 0.5f, 1e-6f, "F3 floor: NaN config -> 0.5 C/min");
+    }
+
 
     /* --- thermal_guard_derive_climb_window_floor_s() -- pure function unit
      * tests -- docs/audits/esp_panic_after_zone0_guard_trip_2026-09-10.md. */

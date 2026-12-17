@@ -368,7 +368,7 @@ typedef enum {
     PROFILE_EXEC_RELAY_DENIED_AUX_FAILSAFE = 4,
 } profile_exec_relay_denied_t;
 
-#define PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN 0.5f
+#define PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN /* one source (thermal_guard.h) */
 
 #define PROFILE_EXECUTOR_TICK_MS 1000u /* 1 Hz per TODO.md 6A.7 */
 

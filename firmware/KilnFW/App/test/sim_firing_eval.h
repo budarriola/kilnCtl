@@ -294,6 +294,7 @@ typedef struct {
     float lock_band_c;
     bool  g1_defer[SFE_MAX_ZONES];       /* arrival_g1_defer_tick() */
     bool  finish_short[SFE_MAX_ZONES];   /* z->finish_short && z->finish_short_seg == segment_index */
+    bool  pid_frozen[SFE_MAX_ZONES];     /* E3z-F3: the PID's held-schedule integral freeze is latched (pid_state_t.freeze_latched) */
 } sfe_tick_info_t;
 const sfe_tick_info_t *sfe_tick_info(void);
 

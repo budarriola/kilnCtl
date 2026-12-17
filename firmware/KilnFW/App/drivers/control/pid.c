@@ -33,6 +33,9 @@ void pid_reseed_derivative(pid_state_t *state, float measurement)
     }
     state->prev_measurement = measurement;
     state->d_filtered = 0.0f;
+    state->close_rate_f = 0.0f; /* E3z-F3: paired with d_filtered (reset-one-side class) */
+    state->prev_sp_valid = false;
+    state->freeze_latched = false;
 }
 
 void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
@@ -40,6 +43,9 @@ void pid_seed_bumpless(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
 {
     state->prev_measurement = measurement;
     state->d_filtered = 0.0f;
+    state->close_rate_f = 0.0f; /* E3z-F3: paired with d_filtered */
+    state->prev_sp_valid = false;
+    state->freeze_latched = false;
     float p_term = cfg->kp * (cfg->b * setpoint - measurement);
     float integral_needed = (cfg->ki > 0.0f) ? (u_desired - p_term - ff_u) / cfg->ki : 0.0f;
     /* Same floor pid_update_terms() enforces every tick: the integral may
@@ -99,10 +105,20 @@ float pid_update(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float
 float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
                        float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms)
 {
+    return pid_update_terms_ex(state, cfg, setpoint, measurement, dt_s, ff_u, ff_hold, out_terms, false, 0.0f);
+}
+
+float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
+                          float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms, bool hold_schedule,
+                          float freeze_min_rate_c_per_min)
+{
     if (!state->initialized) {
         state->prev_measurement = measurement;
         state->integral = 0.0f;
         state->d_filtered = 0.0f;
+        state->close_rate_f = 0.0f;
+        state->prev_sp_valid = false;
+        state->freeze_latched = false;
         state->initialized = true;
     }
     if (!(dt_s > 0.0f)) {
@@ -132,6 +148,9 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
          * paired states are cleared together (reset-one-side class). */
         state->integral = 0.0f;
         state->d_filtered = 0.0f;
+        state->close_rate_f = 0.0f;
+        state->prev_sp_valid = false;
+        state->freeze_latched = false;
         float u = (error > 0.0f) ? 1.0f : 0.0f;
         if (out_terms) {
             *out_terms = (pid_terms_t){.p = u, .i = 0.0f, .d = 0.0f, .ff = 0.0f};
@@ -157,7 +176,29 @@ float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint,
     float unclamped = p_term + cfg->ki * state->integral + d_term + ff_u;
     bool would_push_further_out =
         (unclamped >= 1.0f && error > 0.0f) || (unclamped <= 0.0f && error < 0.0f);
-    if (!would_push_further_out) {
+    /* E3z-F3: gap-closing rate = -(d error / dt) = measurement rise rate minus setpoint rate (a zone tracking a rising
+     * target with constant lag is NOT closing), 60 s low-passed every tick so it is warm when a hold begins. A
+     * non-finite or implausible (> 1 C/s: setpoint step) sample counts as 0, i.e. not closing. */
+    float sp_rate = state->prev_sp_valid ? (setpoint - state->prev_setpoint) / dt_s : 0.0f;
+    float close_sample = -raw_d - sp_rate;
+    if (!isfinite(close_sample) || fabsf(close_sample) > 1.0f) close_sample = 0.0f;
+    state->prev_setpoint = setpoint;
+    state->prev_sp_valid = true;
+    state->close_rate_f += dt_s / (PID_CLOSE_RATE_TAU_S + dt_s) * (close_sample - state->close_rate_f);
+    float fz_need = error / PID_FREEZE_CLOSE_MIN;
+    if (!(freeze_min_rate_c_per_min >= 0.0f)) freeze_min_rate_c_per_min = 0.0f;
+    if (fz_need < freeze_min_rate_c_per_min) fz_need = freeze_min_rate_c_per_min;
+    /* hysteresis: enter at ENTER x need, stay frozen until it falls below EXIT x need; any non-held or non-positive-error tick drops the latch */
+    const float close_c_per_min = state->close_rate_f * 60.0f;
+    if (!hold_schedule || !(error > 0.0f)) {
+        state->freeze_latched = false;
+    } else if (state->freeze_latched) {
+        if (close_c_per_min < PID_FREEZE_EXIT_MARGIN * fz_need) state->freeze_latched = false;
+    } else if (close_c_per_min >= PID_FREEZE_ENTER_MARGIN * fz_need) {
+        state->freeze_latched = true;
+    }
+    const bool frozen_by_hold = state->freeze_latched; /* E3z-F3: see pid_update_terms_ex() in pid.h */
+    if (!would_push_further_out && !frozen_by_hold) {
         state->integral += error * dt_s;
     }
 

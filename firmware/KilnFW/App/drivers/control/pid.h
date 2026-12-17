@@ -92,8 +92,18 @@ typedef struct {
                               * Phase 3 hazard 1) rather than differencing a
                               * fresh, unfiltered rate of its own -- one
                               * filtered derivative, not two that could disagree. */
+    float close_rate_f;      /* E3z-F3: gap-closing rate -(d error/dt) = rise rate minus setpoint rate, C/s, low-passed with PID_CLOSE_RATE_TAU_S (the 'is the gap closing' signal of the held-schedule freeze) */
+    float prev_setpoint;     /* E3z-F3: for the setpoint rate; valid only when prev_sp_valid */
+    bool  prev_sp_valid;
+    bool  freeze_latched;    /* E3z-F3: hysteresis state of the held-schedule freeze */
     bool  initialized;
 } pid_state_t;
+
+/* E3z-F3 held-schedule freeze: the integral is frozen only while the gap is actually closing: closing rate -(d error/dt) >= ENTER x need to engage, stays frozen until it falls below EXIT x need, need = max(freeze_min_rate_c_per_min, error / PID_FREEZE_CLOSE_MIN); the caller passes the thermal guard slow-climb requirement as freeze_min_rate_c_per_min, so the freeze is never what makes a zone climb slower than the guard demands. */
+#define PID_CLOSE_RATE_TAU_S 60.0f
+#define PID_FREEZE_CLOSE_MIN 60.0f
+#define PID_FREEZE_ENTER_MARGIN 1.5f /* margin over guard 1's sanity rate: the freeze never steers a zone onto the guard boundary */
+#define PID_FREEZE_EXIT_MARGIN 1.25f
 
 /* Zeroes state and marks it uninitialized -- the next pid_update() call
  * seeds prev_measurement from its first reading rather than differencing
@@ -162,6 +172,14 @@ typedef struct {
  * the P+I+D+ff sum unchanged; only the floor's basis differs. */
 float pid_update_terms(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
                        float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms);
+
+/* E3z-F3: pid_update_terms() plus hold_schedule = the executor holds the schedule this tick (the dwell-arrival wait only, never the ramp lock). While it is set and the error is positive (below target) the integral is FROZEN, not cleared and not
+ * integrated: the error is catch-up lag the climb is already closing, and winding it only carries surplus into the hold
+ * (measured: ki*I 0.016 -> 0.053 over a 550 s arrival wait, a persistent +3 C overshoot), but only while the gap is closing (see PID_FREEZE_CLOSE_MIN and freeze_min_rate_c_per_min, C/min); a stalled or slowly closing gap is a model shortfall and keeps integrating. Negative error (at or above
+ * target) still integrates. hold_schedule=false is bit-identical to pid_update_terms(). One implementation. */
+float pid_update_terms_ex(pid_state_t *state, const pid_cfg_t *cfg, float setpoint, float measurement,
+                          float dt_s, float ff_u, float ff_hold, pid_terms_t *out_terms, bool hold_schedule,
+                          float freeze_min_rate_c_per_min);
 
 /* One control tick. setpoint/measurement in degC, dt_s the *measured*
  * elapsed time (not the nominal tick period -- a tick delayed by a slow I2C

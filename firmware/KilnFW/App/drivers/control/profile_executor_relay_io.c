@@ -293,7 +293,7 @@ float profile_executor_guard_zone_ramp_rate(float shared_rate_c_per_s, float cap
 float profile_executor_guard_sanity_rate_ex(float configured_rate_c_per_min, float target_rate_c_per_s,
                                             bool rate_is_stretch)
 {
-    float configured = (configured_rate_c_per_min > 0.0f) ? configured_rate_c_per_min : 0.5f;
+    float configured = (configured_rate_c_per_min > 0.0f) ? configured_rate_c_per_min : PROFILE_EXECUTOR_DEFAULT_SANITY_RATE_C_PER_MIN;
     /* EA C4 (docs/ELEMENT_AGING_PLAN.md F5): a stretched rate is the lagging
      * zone's own achieved rate, so narrowing guard 1 to it would let a
      * near-stalled zone demand almost no rise. Keep the configured rate. */
@@ -1596,6 +1596,7 @@ void exec_enter_terminal_state(profile_exec_state_t st)
     s_exec.state = st;
     s_exec.dwelling = false;
     s_exec.ramp_lock_held = false;
+    s_exec.schedule_held = false;
     witness_rec_look_clear(&s_exec.witness); /* WP11: no look prompt outlives the run (stop, abort, fault, done) */
     /* Spare-relay WP-3, owner decision: a run end (complete, stop, abort,
      * fault) turns every aux OFF. This helper is the one funnel every such

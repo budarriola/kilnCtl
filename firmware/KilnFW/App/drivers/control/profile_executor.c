@@ -1572,6 +1572,9 @@ void executor_task_entry(void *arg)
             ramp_assist_stretch_tick(&s_exec, s_exec.segment_index, ramp_assist_on, stretch_ramping_now,
                                      s_exec.ramp_lock_held, dt_s);
         }
+        /* E3z-F3: the dwell-arrival wait holds the schedule this tick (never the ramp lock: freezing there starved the lagging zone, lock 4.3 -> 9 h): below-target zones do not wind their integral.
+         * Not for an executor autotune run (the bootstrap PI and its bring-up are unchanged). */
+        s_exec.schedule_held = exec_schedule_held_for(s_exec.at_run, arrival_waiting_this_tick);
 
         /* --- Per-zone approach-rate cap (PID_EXPANSION_PLAN.md sec 3.6d /
          * PER_ZONE_TARGET_DESIGN_STUDY.md option (b)): update each active

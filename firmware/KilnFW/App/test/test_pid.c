@@ -4,6 +4,14 @@
 #include <math.h>
 #include <stdio.h>
 
+/* E3z-F3: run n one-second ticks with the measurement rising m_rate C/min from m0 and the setpoint rising sp_rate C/min from sp0 (the caller advances its own start values). */
+static void f3_ticks(pid_state_t *s, const pid_cfg_t *cfg, float sp0, float sp_rate, float m0, float m_rate, int n, bool hold, float floor_rate)
+{
+    for (int k = 0; k < n; k++) {
+        pid_update_terms_ex(s, cfg, sp0 + sp_rate * (float)k / 60.0f, m0 + m_rate * (float)k / 60.0f, 1.0f, 0.3f, 0.5f, NULL, hold, floor_rate);
+    }
+}
+
 void run_test_pid(void)
 {
     TEST_SECTION("pid");
@@ -774,5 +782,106 @@ void run_test_pid(void)
         pid_reset(&s);
         pid_seed_bumpless(&s, &cfg, 60.0f, 60.0f, /*u_desired=*/0.0f, /*ff_u=*/0.0f, /*ff_hold=*/-0.28f);
         TEST_CHECK(s.integral <= 1e-6f, "MED-3: pid_seed_bumpless with negative hold seeds no positive integral floor");
+    }
+    /* E3z-F3: pid_update_terms_ex(hold_schedule): the freeze is driven by the estimator itself (no injected close_rate_f): measurement and setpoint ramps are fed tick by tick. Floor 0.5 C/min: enter at 0.75, exit at 0.625 C/min. */
+    {
+        pid_cfg_t cfg = {.kp = 0.01f, .ki = 0.00001f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 0.0f, 80.0f, 0.0f, 1, true, 0.5f); /* initialise */
+        /* closing +1.0 C/min (2x the floor, above ENTER): frozen once the 60 s filter has warmed (error stays 17..20 C) */
+        float sp = 105.0f, m = 80.0f;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 1.0f, 200, true, 0.5f); m += 200.0f / 60.0f;
+        float i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 1.0f, 100, true, 0.5f); m += 100.0f / 60.0f;
+        TEST_CHECK(s.freeze_latched, "F3: closing +1.0 C/min (2x floor) held: latched");
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: closing +1.0 C/min (2x floor) held: integral frozen, not cleared");
+        TEST_CHECK(s.integral > 1.0f, "F3: frozen integral is kept, not cleared");
+        /* hysteresis band: closing drops to +0.7 C/min (between exit 0.625 and enter 0.75): stays frozen */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 250, true, 0.5f); m += 250.0f * 0.7f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 50, true, 0.5f); m += 50.0f * 0.7f / 60.0f;
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: hysteresis: latched, closing 0.7 C/min (between exit 0.625 and enter 0.75): stays frozen");
+        /* closing drops to +0.56 C/min (1.12x floor: between exit 1.0x and exit 1.25x): released and integrating */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.56f, 300, true, 0.5f); m += 300.0f * 0.56f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.56f, 50, true, 0.5f); m += 50.0f * 0.56f / 60.0f;
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 0.1f, "F3: hysteresis: closing 0.56 C/min (1.12x floor, below exit 1.25x): released, integrating");
+        /* closing drops to +0.3 C/min (0.6x floor): released and integrating */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.3f, 300, true, 0.5f); m += 300.0f * 0.3f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.3f, 100, true, 0.5f); m += 100.0f * 0.3f / 60.0f;
+        TEST_CHECK(!s.freeze_latched, "F3: closing +0.3 C/min (0.6x floor): released");
+        TEST_CHECK(s.integral > i0 + 1.0f, "F3: closing +0.3 C/min (0.6x floor): integrating");
+        /* back at 0.7 C/min: released, so it stays released (needs 0.75 to re-enter) */
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 300, true, 0.5f); m += 300.0f * 0.7f / 60.0f;
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, m, 0.7f, 50, true, 0.5f); m += 50.0f * 0.7f / 60.0f;
+        TEST_CHECK(s.integral > i0 + 0.1f, "F3: hysteresis: released, closing 0.7 C/min (below enter 0.75): stays released, integrating");
+        /* gap opening (measurement falling 0.5 C/min): integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, -0.5f, 300, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f - 300.0f * 0.5f / 60.0f, -0.5f, 100, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 1.0f, "F3: gap opening: integrating");
+        /* flat measurement (stalled): integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.0f, 400, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > 100.0f, "F3: stalled gap: integrating (a model shortfall needs the integral)");
+        /* moving setpoint, constant lag: both rise 1 C/min, gap constant, closing 0: integrating */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 80.0f, 1.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, 100.0f + 300.0f / 60.0f, 1.0f, 80.0f + 300.0f / 60.0f, 1.0f, 100, true, 0.5f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 1.0f, "F3: setpoint rising 1 C/min, measurement rising 1 C/min (constant lag): integrating, not 'closing'");
+        /* moving setpoint, measurement faster: setpoint +1, measurement +2 = closing 1 C/min: frozen */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 70.0f, 2.0f, 1, true, 0.5f);
+        f3_ticks(&s, &cfg, 100.0f, 1.0f, 70.0f, 2.0f, 200, true, 0.5f);
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, 100.0f + 200.0f / 60.0f, 1.0f, 70.0f + 400.0f / 60.0f, 2.0f, 100, true, 0.5f);
+        TEST_CHECK_NEAR(s.integral, i0, 1e-6f, "F3: setpoint +1 C/min, measurement +2 C/min (closing 1 C/min): frozen");
+        /* the floor is the caller's guard rate: closing 0.7 C/min is 1.4x a 0.5 floor (below enter) yet frozen-eligible... a 0.4 floor needs 0.6 to enter */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.7f, 1, true, 0.4f);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 0.7f, 300, true, 0.4f);
+        TEST_CHECK(s.freeze_latched, "F3: the floor follows the passed guard rate: 0.7 C/min is 1.75x a 0.4 floor: latched");
+        /* not held: integrates whatever the closing rate, and drops the latch */
+        i0 = s.integral;
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f + 300.0f * 0.7f / 60.0f, 0.7f, 50, false, 0.4f);
+        TEST_CHECK(!s.freeze_latched && s.integral > i0 + 0.1f, "F3: closing but schedule not held: integrates (freeze needs hold_schedule), latch dropped");
+        /* negative error (above target) while held: integrates */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, 100.0f, 0.0f, 105.0f, 1.0f, 300, true, 0.5f);
+        TEST_CHECK(s.integral < -10.0f && !s.freeze_latched, "F3: held + negative error: integrates normally");
+        /* LOW: derivative reseed / bumpless seed zero the estimator and the latch with d_filtered */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        TEST_CHECK(s.freeze_latched && s.close_rate_f > 0.0f, "F3: reseed setup: latched with a warm estimator");
+        pid_reseed_derivative(&s, 90.0f);
+        TEST_CHECK(s.close_rate_f == 0.0f && !s.freeze_latched && s.d_filtered == 0.0f, "F3: pid_reseed_derivative zeroes close_rate_f and the latch with d_filtered");
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_seed_bumpless(&s, &cfg, sp, 90.0f, 0.3f, 0.3f, 0.3f);
+        TEST_CHECK(s.close_rate_f == 0.0f && !s.freeze_latched, "F3: pid_seed_bumpless zeroes close_rate_f and the latch");
+        /* NaN measurement / setpoint never freezes and never poisons the filter */
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_update_terms_ex(&s, &cfg, sp, NAN, 1.0f, 0.3f, 0.5f, NULL, true, 0.5f);
+        TEST_CHECK(isfinite(s.close_rate_f), "F3: a NaN measurement leaves close_rate_f finite");
+        pid_reset(&s);
+        f3_ticks(&s, &cfg, sp, 0.0f, 80.0f, 1.0f, 300, true, 0.5f);
+        pid_update_terms_ex(&s, &cfg, NAN, 80.0f, 1.0f, 0.3f, 0.5f, NULL, true, 0.5f);
+        TEST_CHECK(isfinite(s.close_rate_f), "F3: a NaN setpoint leaves close_rate_f finite");
+    }
+    {   /* a duty limit below 1.0 is not involved: the freeze depends on the schedule state, not the output saturation; saturated-high still freezes via the existing rule */
+        pid_cfg_t cfg = {.kp = 0.5f, .ki = 0.01f, .kd = 0.0f, .d_filter_tau_s = 1.0f, .b = 1.0f, .pid_range_c = 1000.0f};
+        pid_state_t s;
+        pid_reset(&s);
+        pid_update_terms_ex(&s, &cfg, 100.0f, 100.0f, 1.0f, 0.3f, 0.3f, NULL, false, 0.1f);
+        s.integral = 2.0f;
+        for (int k = 0; k < 4; k++) pid_update_terms_ex(&s, &cfg, 100.0f, 50.0f, 1.0f, 0.3f, 0.3f, NULL, false, 0.1f); /* p = 25: saturated high, positive error */
+        TEST_CHECK_NEAR(s.integral, 2.0f, 1e-6f, "F3: output saturated high + positive error still freezes the integral (existing anti-windup, unchanged)");
     }
 }

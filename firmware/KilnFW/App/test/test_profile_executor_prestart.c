@@ -16778,8 +16778,19 @@ static void test_firing_stats_persist_refusal_abandons_shadow_firing(void)
     fake_kv_reset_all();
 }
 
+// E3z-F3: the held-schedule predicate shared by the executor and the firing-eval sim: truth table.
+static void test_exec_schedule_held_for_truth_table(void)
+{
+    for (int a = 0; a < 2; a++)
+        for (int w = 0; w < 2; w++) {
+            const bool want = !a && w;
+            TEST_CHECK(exec_schedule_held_for(a != 0, w != 0) == want, "exec_schedule_held_for: held iff not an autotune run and the arrival wait (the ramp lock never holds)");
+        }
+}
+
 void run_test_profile_executor_prestart(void)
 {
+    test_exec_schedule_held_for_truth_table();
     test_run_refuses_before_start();
     test_run_refused_by_readiness_recovery_mode();
     test_run_refused_by_restore_in_flight();

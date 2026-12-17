@@ -251,7 +251,7 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
         state->frozen_window_active = false;
     }
 
-    float rate_cfg = effective_f(cfg->sanity_rate_c_per_min, 0.5f);
+    float rate_cfg = effective_f(cfg->sanity_rate_c_per_min, THERMAL_GUARD_DEFAULT_SANITY_RATE_C_PER_MIN);
 
     /* --- Guards 1 & 2: heating-failed / wrong-direction --------------------
      * Both share one rolling window over "duty is at/above the progress
