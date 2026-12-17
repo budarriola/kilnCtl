@@ -11058,6 +11058,19 @@ static void test_e3o_review_cases(void)
                "all zones 200 C over T_test: DONE, RELAY_LIMIT, the dwell result kept, relays off");
     o_cleanup();
 
+    /* E6b: one invalid tick inside the relay (under the abort threshold) is recorded for the trace's INVALID marker */
+    TEST_CHECK(o_to_relay(u3), "to the relay");
+    o_tick();
+    {
+        az_ws_t *iw = s_at.az_ws;
+        iw->smp_inv = 0u;
+        s_stub_extra_ch_ok[1] = false;
+        o_tick();
+        TEST_CHECK(k_running() && (iw->smp_inv & 0x02u) != 0u && (iw->smp_inv & 0x05u) == 0u, "E6b: an invalid relay tick marks that zone's slot for the trace, the others stay clean");
+        s_stub_extra_ch_ok[1] = true;
+    }
+    o_cleanup();
+
     /* M7: invalid TC: the zone's relay goes off at once, and the run ends after AZ_SENSOR_INVALID_TICKS */
     TEST_CHECK(o_to_relay(u3), "to the relay");
     o_tick();
