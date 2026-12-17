@@ -345,6 +345,7 @@ typedef struct {
     bool learn_big_first; // first observation of the firing accepts a big learning step
     float restart_at_c;   // > 0: estimator and witness record restart (hot start) when the shared setpoint passes this
     bool stall_middle;
+    bool step_peak;       // WP11: the peak segment is a step (ramp rate 0): the setpoint jumps to the peak and the looks trigger on the lagging zone's temperature
 } fcfg_t;
 
 typedef struct {
@@ -766,34 +767,9 @@ static void tc_report(void)
 
 static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
 {
-    // Late look (owner 2026-12-15): a hold-0 firing with a ramp look gets one more ramp-type look at the PRODUCTION lead
-    // (witness_late_look_lead_min) before the peak, observing the same zones. The sim triggers ramp looks on the setpoint (sp >=
-    // peak - rate * minutes / 60), not on a clock time, and the time the peak is reached is not known before the run, so it cannot
-    // call witness_late_look_due_s (a clock-time function); it uses the production lead only.
+    // The late look (owner 2026-12-15) is part of the cell: obs_plan() adds it where the cell's looks are built (late_look_append), so the
+    // mod / post hooks see the firing's real last look. Nothing is copied here.
     fcfg_t c_loc = *c_in;
-    if (!getenv("WP3_NO_LATE_LOOK")) {
-        const int lead = witness_late_look_lead_min(c_loc.hold_min);
-        if (lead > 0) {
-            int last_ramp = -1;
-            bool near_peak = false; // a ramp look already within the lead of the peak: the late look would be redundant, skipped on purpose
-            for (int i = 0; i < c_loc.nev; i++)
-                if (c_loc.ev[i].kind == EV_RAMP) {
-                    last_ramp = i;
-                    if (c_loc.ev[i].val <= (double)lead) near_peak = true;
-                }
-            if (c_loc.nev == 0) {
-                // a deliberate no-look cell (LRISK no looks, ...): there is nothing to add the late look to
-            } else if (c_loc.nev >= 6 || last_ramp < 0) {
-                printf("    LATELOOK ERROR: hold-0 firing cannot take the late look (nev %d, ramp look index %d)\n", c_loc.nev, last_ramp);
-                report(false, "latelook", "every hold-0 firing takes the late look (nev %d, ramp look index %d)", c_loc.nev, last_ramp);
-            } else if (!near_peak) {
-                // inherits the last ramp look's misread / forced state so the firing's LAST look still carries it (W9, W12)
-                c_loc.ev[c_loc.nev] = c_loc.ev[last_ramp];
-                c_loc.ev[c_loc.nev].val = (double)lead;
-                c_loc.nev++;
-            }
-        }
-    }
     const fcfg_t *c = &c_loc;
     memset(r, 0, sizeof *r);
     g_mid_mult = c->mid_mult;
@@ -806,12 +782,13 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
         if (c->weak[z] > 0.0f && c->weak[z] < 1.0f) sim_kiln_inject_element_weak(&ps, &cfg, z, c->weak[z]);
 
     const int fire = c->design_cone;
-    const double rate = c->finish_rate;
+    const double rate_d = c->finish_rate;                     // the design rate (cone chart, peak, cone set)
+    const double rate = c->step_peak ? 0.0 : rate_d;         // the peak segment's rate in the profile: 0 = a step (WP11)
     const int dhold = c->design_hold_min > 0 ? c->design_hold_min : c->hold_min;
-    const double peak = c->peak_override_c > 0.0f ? (double)c->peak_override_c : design_peak(fire, rate, (double)dhold);
+    const double peak = c->peak_override_c > 0.0f ? (double)c->peak_override_c : design_peak(fire, rate_d, (double)dhold);
     r->peak_c = peak;
     witness_seg_t planned[3];
-    plan_segs(peak, rate, dhold, planned);
+    plan_segs(peak, rate_d, dhold, planned);
     witness_cone_set_t cs;
     if (!witness_select_cone_set(planned, 3, 60.0f, &cs)) {
         r->no_set_cone = true;
@@ -923,7 +900,12 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
             bool trig = false;
             if (pre) trig = any_learned && !w.pre_done && !w.hot_start && !dwelling && seg == PEAK_SEG; // once the peak segment starts, before any look
             else if (e == 7) trig = t >= fu_due_s && seg == PEAK_SEG; // the follow-up: any time at the peak segment once due
-            else if (ev->kind == EV_RAMP) trig = !dwelling && seg == PEAK_SEG && sp >= peak - rate * ev->val / 60.0;
+            else if (ev->kind == EV_RAMP) { // the PRODUCTION trigger (witness_look_reached): the setpoint, or for a step peak the lagging zone's reading
+                double zmin = NAN;
+                for (int z = 0; z < NZ; z++)
+                    if (!(reading[z] >= zmin)) zmin = reading[z];
+                trig = !dwelling && seg == PEAK_SEG && witness_look_reached((int)ev->val, peak, rate, sp, zmin);
+            }
             else trig = dwelling && dwell_min > 0 && elapsed_s >= ev->val * dwell_min * 60.0;
             if (!trig) continue;
             fired[e] = true;
@@ -1393,8 +1375,8 @@ static void run_firing(const fcfg_t *c_in, learned_t *L, fres_t *r)
                     trim_app[z] += d > step ? step : (d < -step ? -step : d);
                 }
             if (sp < seg_target[seg]) {
-                if (lock_ok) {
-                    sp += seg_rate[seg] * DT_S / 3600.0;
+                if (lock_ok || seg_rate[seg] <= 0.0) { // a step segment jumps to its target (no ramp to lock)
+                    sp = seg_rate[seg] > 0.0 ? sp + seg_rate[seg] * DT_S / 3600.0 : seg_target[seg];
                     if (sp > seg_target[seg]) sp = seg_target[seg];
                 }
             } else if (seg < PEAK_SEG) {
@@ -1559,11 +1541,34 @@ static void all_sets(fcfg_t *c)
 }
 
 // Observation plan: 0 = last 30 min of the ramp, 1 = hold start, 2 = both.
+// Late look (owner 2026-12-15, decision 67; WP11): a firing with NO origin hold at the peak gets one more look at the production lead
+// (witness_late_look_lead_min) before the peak, observing the same zones as its last ramp look, as a CLEAN event of its own (it does NOT copy the
+// ramp look's misread / upright flags: LOW-1). Called by obs_plan, before the mod / post hooks. WP3_NO_LATE_LOOK=1 gives the base.
+static void late_look_append(fcfg_t *c)
+{
+    if (getenv("WP3_NO_LATE_LOOK")) return;
+    const int lead = witness_late_look_lead_min(c->hold_min);
+    if (lead <= 0 || c->nev == 0) return;
+    int last_ramp = -1;
+    for (int i = 0; i < c->nev; i++)
+        if (c->ev[i].kind == EV_RAMP) {
+            if (c->ev[i].val <= (double)lead) return; // a ramp look already within the lead of the peak: the late look would be redundant
+            last_ramp = i;
+        }
+    if (last_ramp < 0) return; // a hold-only plan: no ramp look to pair with
+    if (c->nev >= 6) {
+        report(false, "latelook", "every hold-0 firing takes the late look (nev %d)", c->nev);
+        return;
+    }
+    c->ev[c->nev++] = (ev_t){EV_RAMP, (double)lead, c->ev[last_ramp].mask, 0, false};
+}
+
 static void obs_plan(fcfg_t *c, int plan, unsigned mask)
 {
     c->nev = 0;
     if (plan == 0 || plan == 2) c->ev[c->nev++] = (ev_t){EV_RAMP, 30.0, mask, 0, false};
     if (plan == 1 || plan == 2) c->ev[c->nev++] = (ev_t){EV_HOLD_FRAC, 0.0, mask, 0, false};
+    late_look_append(c);
 }
 
 static void add_ev(fcfg_t *c, ev_kind_t k, double v, unsigned mask)
@@ -2178,15 +2183,17 @@ typedef struct {
     int under, over;
     double depth;
 } bound_t;
+// WP11 (2026-12-16): the W7 / W15 under bounds are tightened to what the late look (decision 67) buys: measured under cells + 1 and depth + 5 % with the
+// late look taken (W7 11 -> 5, W15@C 9 -> 8, W15+@C 6 -> 5, W15@L 28 -> 18, W15+@L 24 -> 13). Without it (late lead 0) W7 measures 10 under.
 static const bound_t BOUNDS[] = {
-    {"W7", 11, 0, 7.438},
-    {"W7+", 11, 2, 7.438},
-    {"W15@C", 9, 0, 4.430},
-    {"W15+@C", 6, 0, 3.233},
+    {"W7", 5, 0, 3.465},
+    {"W7+", 5, 2, 3.465},
+    {"W15@C", 8, 0, 3.957},
+    {"W15+@C", 5, 0, 2.791},
     {"T8@C", 142, 0, 108.348},
     {"T8+@C", 135, 0, 103.213},
-    {"W15@L", 28, 0, 23.041},
-    {"W15+@L", 24, 0, 21.369},
+    {"W15@L", 18, 0, 16.304},
+    {"W15+@L", 13, 0, 14.292},
     {"T8@L", 167, 0, 150.658},
     {"T8+@L", 160, 4, 136.972},
     {"LRISK@C no looks", 4, 0, 1.586},
@@ -2503,7 +2510,16 @@ static void mod_ffl(fcfg_t *c, const cell_t *cl, int v)
 }
 static void post_ffl(fcfg_t *c, int v)
 {
-    if (c->nev >= 1) ff_inject(c, c->nev - 1, v);
+    // the firing's LAST look that can fire: a hold-0 firing has no hold re-observations (they never trigger), so its last look is the late look
+    int idx = c->nev - 1;
+    while (idx > 0 && c->hold_min == 0 && c->ev[idx].kind != EV_RAMP) idx--;
+    if (c->nev >= 1) ff_inject(c, idx, v);
+}
+static void mod_step(fcfg_t *c, const cell_t *cl, int v) // STEP (WP11): the peak segment is a step (ramp rate 0); the looks trigger on the lagging zone's reading
+{
+    (void)cl;
+    (void)v;
+    c->step_peak = true;
 }
 static void mod_t8(fcfg_t *c, const cell_t *cl, int v)
 {
@@ -2626,7 +2642,7 @@ static void run_learning(const fcfg_t *base, int nf, traj_t *t, int mis_firing, 
         fcfg_t c = *base;
         c.noise_seed = base->noise_seed ? base->noise_seed + 7919u * (unsigned)k : 0;
         c.learn_big_first = learn_big_first_firing && k == 0;
-        if (k == mis_firing) c.ev[c.nev - 1].misread_firing = g_mis_dir; // the firing's LAST look: the last look decides the learning target (W12 was vacuous on the first); a hold-0 firing's appended late look (run_firing) inherits it from the last ramp look, so the last look still carries it
+        if (k == mis_firing) c.ev[c.nev - 1].misread_firing = g_mis_dir; // the firing's LAST look: the last look decides the learning target (W12 was vacuous on the first); W12 runs a hold 10 firing: no late look
         static fres_t r;
         run_firing(&c, &L, &r);
         t->l[k] = L.l[1];
@@ -3346,6 +3362,8 @@ int main(void)
         g_post = post_ffl;
         run_grid("FFL", mod_ffl, 4, true, GATE_REPORT, true, 0, false, 120);
         g_post = NULL;
+        printf("STEP: the peak segment is a step (rate 0): the ramp look at peak - 30 C and the late look at peak - 10 C trigger on the lagging zone's reading at 60 C/h (WP11, report only)\n");
+        run_grid("STEP", mod_step, 1, true, GATE_REPORT, false, 0, false, 30);
         if (g_obs_node == 0) {
             g_id_sfx = "";
             printf("W10 threshold error: observer thresholds shifted by +/-0.15 F on the W7 grid\n");

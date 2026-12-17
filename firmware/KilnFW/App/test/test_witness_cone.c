@@ -2138,16 +2138,25 @@ static void test_late_look(void)
     TEST_CHECK(witness_late_look_lead_min(0) == 10 && witness_late_look_lead_min(1) == 0 && witness_late_look_lead_min(30) == 0 &&
                    witness_late_look_lead_min(-1) == 0,
                "late look: lead 10 min for hold 0 only");
-    TEST_CHECK(witness_late_look_due_s(36000.0, 0) == 36000.0 - 600.0, "late look: due 600 s before the peak for hold 0");
-    TEST_CHECK(isnan(witness_late_look_due_s(36000.0, 10)) && isnan(witness_late_look_due_s(36000.0, 30)),
-               "late look: a firing with a hold gets none");
-    TEST_CHECK(isnan(witness_late_look_due_s(NAN, 0)) && isnan(witness_late_look_due_s(INFINITY, 0)) &&
-                   isnan(witness_late_look_due_s(300.0, 0)),
-               "late look: NaN, infinite or too-early peak time gets none");
-    TEST_CHECK(witness_late_look_due_s(600.0, 0) == 0.0 && isnan(witness_late_look_due_s(599.9, 0)) &&
-                   isnan(witness_late_look_due_s(-5.0, 0)) && isnan(witness_late_look_due_s(-INFINITY, 0)) &&
-                   isnan(witness_late_look_due_s(36000.0, -1)),
-               "late look: peak 600 s is due at 0, 599.9 / negative / -inf peak and hold -1 get none");
+    TEST_CHECK(WITNESS_RAMP_LOOK_LEAD_MIN == 30, "ramp look: lead 30 min (the plan's ramp look, the sim's EV_RAMP 30)");
+    // WP11 trigger: rate > 0 follows the live shared setpoint, rate 0 (step) the lagging zone's measured temperature at 60 C/h
+    TEST_CHECK(witness_look_threshold_c(10, 1222.0, 100.0) == 1222.0 - 100.0 * 10.0 / 60.0, "look threshold: peak - rate * lead / 60");
+    TEST_CHECK(witness_look_threshold_c(10, 1222.0, 0.0) == 1212.0 && witness_look_threshold_c(30, 1222.0, -5.0) == 1192.0,
+               "look threshold: a step segment assumes 60 C/h");
+    TEST_CHECK(!witness_look_reached(10, 1222.0, 100.0, 1205.0, NAN) && witness_look_reached(10, 1222.0, 100.0, 1206.0, NAN),
+               "late look reached: setpoint >= peak - rate * 10 / 60 (1205.33)");
+    TEST_CHECK(!witness_look_reached(10, 1222.0, 100.0, 1100.0, 1300.0), "rate > 0 ignores the measured temperature");
+    TEST_CHECK(!witness_look_reached(10, 1222.0, 0.0, 1222.0, 1211.9) && witness_look_reached(10, 1222.0, 0.0, 0.0, 1212.0),
+               "rate 0: the zone temperature >= peak - 60 * 10 / 60 reaches, the setpoint does not");
+    TEST_CHECK(!witness_look_reached(10, 1222.0, 0.0, 1222.0, NAN), "rate 0: no valid zone temperature never reaches");
+    TEST_CHECK(!witness_look_reached(0, 1222.0, 100.0, 1222.0, 1222.0) && !witness_look_reached(-5, 1222.0, 100.0, 1222.0, 1222.0) &&
+                   !witness_look_reached(10, NAN, 100.0, 1222.0, 1222.0) && !witness_look_reached(10, 1222.0, INFINITY, 1222.0, 1222.0),
+               "look reached: no lead, NaN peak or infinite rate never reaches");
+    TEST_CHECK(witness_look_eta_min(10, 1222.0, 60.0, 1190.0, NAN) == (1212.0 - 1190.0) / 60.0 * 60.0 && witness_look_eta_min(10, 1222.0, 60.0, 1300.0, NAN) == 0.0,
+               "eta: minutes at the segment rate, 0 once reached");
+    TEST_CHECK(witness_look_eta_min(10, 1222.0, 0.0, 0.0, 1202.0) == 10.0 && isnan(witness_look_eta_min(10, 1222.0, 0.0, 0.0, NAN)) &&
+                   isnan(witness_look_eta_min(0, 1222.0, 60.0, 1.0, 1.0)),
+               "eta: a step peak uses 60 C/h on the zone temperature; unknown is NaN");
 }
 
 void run_test_witness_cone(void)

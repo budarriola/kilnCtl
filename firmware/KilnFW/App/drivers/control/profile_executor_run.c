@@ -278,7 +278,15 @@ EXEC_WITNESS_NOINLINE void exec_witness_run_start(bool at_run, bool live_edit_co
     witness_rec_reset(&s_exec.witness, false, s_witness_run_id);
     {   /* the ORIGIN peak hold and target (p was loaded from the stored slot, before the first-tick working-copy pickup) */
         const int pk = profile_peak_segment_index(origin);
-        if (pk >= 0) witness_rec_set_origin_peak(&s_exec.witness, (int)origin->segments[pk].dwell_min, origin->segments[pk].target_c);
+        if (pk >= 0) {
+            witness_rec_set_origin_peak(&s_exec.witness, (int)origin->segments[pk].dwell_min, origin->segments[pk].target_c);
+            /* WP11: hold-0 is the whole equal-target plateau (1222 hold 10, then 1222 -> 1222 hold 0, is NOT hold-0) */
+            int64_t plateau = 0;
+            for (int i = 0; i < (int)origin->segment_count && i < PROFILE_MAX_SEGMENTS; i++)
+                if (origin->segments[i].seg_kind == PROFILE_SEG_KIND_ZONE_RAMP && origin->segments[i].target_c == origin->segments[pk].target_c)
+                    plateau += (int64_t)origin->segments[i].dwell_min;
+            witness_rec_set_origin_plateau_hold(&s_exec.witness, plateau > 65535 ? 65535 : (int)plateau);
+        }
     }
     if (!at_run) {
         const bool prev_unfinished = run_state_boot_interrupted_latched();

@@ -155,9 +155,20 @@ double witness_time_to_f_s(int cone, double f_now, double s_now, double dt_c, co
 #define WITNESS_LATE_LOOK_LEAD_MIN 10
 // Minutes before the peak of the late look: WITNESS_LATE_LOOK_LEAD_MIN for peak_hold_min == 0, else 0 (no late look).
 int witness_late_look_lead_min(int peak_hold_min);
-// Seconds (same clock as peak_time_s) at which the late look is due: peak_time_s - lead; NAN when there is none (a hold, a
-// NaN / infinite / earlier-than-lead peak time).
-double witness_late_look_due_s(double peak_time_s, int peak_hold_min);
+// The late look is due by witness_look_reached (setpoint based, no clock time) and latched by witness_rec_look_due_tick (witness_record.h);
+// the former clock-time function witness_late_look_due_s is gone (the sim and the executor never knew the peak time beforehand).
+// Ramp look (plan sec 3 setup text, decision 67): every firing takes one look this many minutes before the shared setpoint reaches the peak
+// (the sim's EV_RAMP 30 look). The late look reuses the same mechanism at WITNESS_LATE_LOOK_LEAD_MIN.
+#define WITNESS_RAMP_LOOK_LEAD_MIN 30
+// Rate (C/h) a step peak segment (ramp rate 0) is assumed to climb at when the look is due: decision 17's achievable rate when unknown.
+#define WITNESS_STEP_PEAK_RATE_C_H 60.0
+// Setpoint (C) at which a look of lead_min is due: peak - rate * lead / 60; a step segment (rate <= 0) uses WITNESS_STEP_PEAK_RATE_C_H.
+double witness_look_threshold_c(int lead_min, double peak_c, double rate_c_per_h);
+// The look of lead_min is reached. rate > 0: the live shared setpoint sp_c >= threshold (pause-proof: no clock). rate 0 (step peak): the
+// lagging heating zone's measured temperature zone_c >= threshold (NaN never reaches). false for lead_min <= 0 or non-finite peak / rate.
+bool witness_look_reached(int lead_min, double peak_c, double rate_c_per_h, double sp_c, double zone_c);
+// Minutes until witness_look_reached (0 when already reached), at the segment rate (step: the assumed rate); NAN when unknown.
+double witness_look_eta_min(int lead_min, double peak_c, double rate_c_per_h, double sp_c, double zone_c);
 
 // witness_time_to_f_s for F = WITNESS_F_HALF and WITNESS_F_DOWN: the "Look again around" times
 // (half_in_s / down_in_s, plan sec 5.1).

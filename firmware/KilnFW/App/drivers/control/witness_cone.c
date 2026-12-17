@@ -1004,9 +1004,29 @@ int witness_late_look_lead_min(int peak_hold_min)
     return peak_hold_min == 0 ? WITNESS_LATE_LOOK_LEAD_MIN : 0;
 }
 
-double witness_late_look_due_s(double peak_time_s, int peak_hold_min)
+static double look_rate(double rate_c_per_h)
 {
-    const int lead = witness_late_look_lead_min(peak_hold_min);
-    if (lead <= 0 || !isfinite(peak_time_s) || peak_time_s < lead * 60.0) return NAN;
-    return peak_time_s - lead * 60.0;
+    return rate_c_per_h > 0.0 ? rate_c_per_h : WITNESS_STEP_PEAK_RATE_C_H;
+}
+
+double witness_look_threshold_c(int lead_min, double peak_c, double rate_c_per_h)
+{
+    return peak_c - look_rate(rate_c_per_h) * lead_min / 60.0;
+}
+
+bool witness_look_reached(int lead_min, double peak_c, double rate_c_per_h, double sp_c, double zone_c)
+{
+    if (lead_min <= 0 || !isfinite(peak_c) || !isfinite(rate_c_per_h)) return false;
+    const double thr = witness_look_threshold_c(lead_min, peak_c, rate_c_per_h);
+    const double v = rate_c_per_h > 0.0 ? sp_c : zone_c;
+    return isfinite(v) && v >= thr;
+}
+
+double witness_look_eta_min(int lead_min, double peak_c, double rate_c_per_h, double sp_c, double zone_c)
+{
+    if (lead_min <= 0 || !isfinite(peak_c) || !isfinite(rate_c_per_h)) return NAN;
+    const double v = rate_c_per_h > 0.0 ? sp_c : zone_c;
+    if (!isfinite(v)) return NAN;
+    const double gap = witness_look_threshold_c(lead_min, peak_c, rate_c_per_h) - v;
+    return gap <= 0.0 ? 0.0 : gap / look_rate(rate_c_per_h) * 60.0;
 }

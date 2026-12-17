@@ -84,6 +84,14 @@ typedef struct {
     bool origin_valid;          // the ORIGIN profile's peak was captured at the RUNNING commit
     uint16_t origin_peak_dwell_min; // the ORIGIN profile's peak hold (scheduled hold, decision 49)
     float origin_peak_target_c;     // the ORIGIN profile's peak target (identifies the peak across live edits that insert / delete segments)
+    bool origin_plateau_valid;  // WP11: origin_plateau_hold_min was captured at the RUNNING commit
+    uint16_t origin_plateau_hold_min; // WP11: the ORIGIN holds summed over the equal-target peak plateau (decisions 67 / WP11: hold-0 means this is 0)
+    uint16_t look_count;        // WP11: committed looks (and anchorings) this firing; the due latch clears when it moves after the latch
+    uint8_t look_due;           // WP11: WITNESS_LOOK_DUE_* latched (until a look is committed after it was latched, or the run ends)
+    uint16_t look_due_at;       // WP11: look_count when look_due was latched
+    bool fu_armed;              // WP11: a decision 69 follow-up look is pending (the last committed look asked for one)
+    uint32_t fu_due_at_s;       // WP11: firing clock (executor total_elapsed_s) at which the follow-up is due: last look + followup_min
+    bool ramp_look_done, late_look_done; // WP11: that look was taken (once per run: never re-prompted)
     uint8_t setup_refusal;      // WITNESS_SETUP_* of the last refused setup (0 = none)
     int8_t pinned_zone;         // WP7b: -1 = all sets drive, else the pinned zone (a placed one)
     int16_t net_min;            // WP7b: net minutes the applies changed the peak hold by (signed)
@@ -140,6 +148,28 @@ enum { WITNESS_SETUP_OK = 0, WITNESS_SETUP_NO_ORIGIN = 1, WITNESS_SETUP_PEAK_CHA
 // pickup). Called once at the RUNNING commit. Live edits may insert or delete segments before the peak, so the peak is identified by
 // its target, never by its index.
 void witness_rec_set_origin_peak(witness_record_t *r, int dwell_min, float target_c);
+
+// WP11: the origin's peak hold summed over every ZONE_RAMP segment of the peak target (an equal-target plateau: 1222 hold 10 then 1222 hold 0 is 10).
+// Never the working copy's dwell: a ramp-look correction that raised it must not cancel the late look. Called once with witness_rec_set_origin_peak.
+void witness_rec_set_origin_plateau_hold(witness_record_t *r, int hold_min);
+
+enum { WITNESS_LOOK_DUE_NONE = 0, WITNESS_LOOK_DUE_RAMP = 1, WITNESS_LOOK_DUE_LATE = 2, WITNESS_LOOK_DUE_FOLLOWUP = 3 };
+typedef struct {
+    bool in_peak_ramp;   // the run is in the peak segment and not dwelling (the final ramp, or the step's wait to arrive)
+    bool past_peak;      // the run left the peak segment for a later one (looks are refused after the peak): the latch clears
+    double peak_c;       // peak target of the live profile
+    double rate_c_per_h; // the peak segment's ramp rate; 0 = a step segment
+    double sp_c;         // the live shared setpoint (executor target_c)
+    double zone_c;       // the lagging heating zone's measured temperature (a step segment only; NAN when none)
+    uint32_t now_s;      // the firing clock (executor total_elapsed_s: pauses do not advance it), for the follow-up look
+} witness_look_in_t;
+// Re-evaluated each executor tick (pause-proof: only the live setpoint / temperature, no clock). Needs setup (a set placed). The ramp look is due
+// once the setpoint is within WITNESS_RAMP_LOOK_LEAD_MIN of the peak; the late look (origin plateau hold 0 only, never the current dwell)
+// within WITNESS_LATE_LOOK_LEAD_MIN. The state latches until a look is committed after it was latched (then that look is done and never
+// re-prompted) or the peak is past; a late due supersedes a ramp due.
+void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in);
+// Minutes until the next pending look is due: 0 when due now, NAN when none pending or unknown (not in the peak ramp yet).
+double witness_rec_look_eta_min(const witness_record_t *r, const witness_look_in_t *in);
 
 // Setup / re-setup. The FIRST setup freezes witness_seg and scheduled_dwell_min (= the captured ORIGIN peak hold; the caller cannot name
 // it) and seeds added_min = max(0, working_dwell_min - scheduled) (HIGH 2; sim_witness.c does the same). It is refused (false,

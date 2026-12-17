@@ -550,6 +550,36 @@ bool profile_executor_resume_refusal(char *out, size_t cap)
     return out[0] != '\0';
 }
 
+/* WP11 (docs/WITNESS_CONE_PLAN.md decisions 67 / WP11): the live inputs of the ramp / late look trigger. Caller holds s_exec.lock. The peak is the
+ * frozen witness segment once sets are placed, else the live profile's peak. A step peak (ramp rate 0) has no setpoint to follow, so the lagging
+ * heating zone's measured temperature (the coldest valid, unfaulted active zone) stands in. false when the profile has no peak segment. */
+static bool exec_witness_look_in(witness_look_in_t *in)
+{
+    int pk = s_exec.witness_seg != WITNESS_REC_SEG_NONE ? (int)s_exec.witness_seg : profile_peak_segment_index(&s_exec.profile);
+    if (pk < 0 || pk >= (int)s_exec.profile.segment_count || pk >= PROFILE_MAX_SEGMENTS) return false;
+    const profile_segment_t *ps = &s_exec.profile.segments[pk];
+    in->past_peak = (int)s_exec.segment_index > pk;
+    in->in_peak_ramp = (int)s_exec.segment_index == pk && !s_exec.dwelling;
+    in->peak_c = ps->target_c;
+    in->rate_c_per_h = ps->ramp_c_per_hr;
+    in->sp_c = s_exec.target_c;
+    in->zone_c = NAN;
+    in->now_s = s_exec.total_elapsed_s;
+    for (uint8_t zi = 0; zi < MAX31856_CHANNEL_COUNT; zi++) {
+        const zone_runtime_t *z = &s_exec.zones[zi];
+        if (!z->active || z->faulted || !z->actual_valid || !isfinite(z->actual_c)) continue;
+        if (!isfinite(in->zone_c) || z->actual_c < in->zone_c) in->zone_c = z->actual_c;
+    }
+    return true;
+}
+
+void exec_witness_look_due_tick(void)
+{
+    if (s_exec.at_run) return;
+    witness_look_in_t li;
+    if (exec_witness_look_in(&li)) witness_rec_look_due_tick(&s_exec.witness, &li);
+}
+
 void profile_executor_get_status(profile_exec_status_t *out)
 {
     if (!out) {
@@ -558,6 +588,7 @@ void profile_executor_get_status(profile_exec_status_t *out)
     memset(out, 0, sizeof(*out));
     out->witness_seg = WITNESS_REC_SEG_NONE; /* WP7a: 0 would name segment 0 */
     out->witness_pinned_zone = -1;           /* WP7b */
+    out->witness_look_eta_min = -1;          /* WP11 */
     for (uint8_t wi = 0; wi < WITNESS_SET_CONES; wi++) out->witness_cone_set[wi] = -1;
 
     /* See profile_executor_run()'s guard comment above -- this is the exact
@@ -608,6 +639,15 @@ void profile_executor_get_status(profile_exec_status_t *out)
             out->witness_seg = s_exec.witness_seg;
             out->witness_hot_start = wr->hot_start;
             out->witness_pre_done = wr->pre_done;
+            out->witness_look_due = wr->look_due; /* 1 ramp, 2 late, 3 follow-up */
+            out->witness_look_eta_min = -1;
+            if (!s_exec.at_run) {
+                witness_look_in_t li;
+                if (exec_witness_look_in(&li)) {
+                    const double eta = witness_rec_look_eta_min(wr, &li);
+                    if (isfinite(eta)) out->witness_look_eta_min = (int16_t)(eta > 32000.0 ? 32000 : (int)ceil(eta));
+                }
+            }
             out->witness_scheduled_dwell_min = (int16_t)wr->scheduled_dwell_min;
             out->witness_added_min = (int16_t)wr->added_min;
             out->witness_headroom_min = (int16_t)witness_rec_headroom_min(wr);

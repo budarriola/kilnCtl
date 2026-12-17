@@ -21,7 +21,7 @@ function extractFunction(source, name) {
 }
 const FUNCS = ['hwConeLabel', 'witnessAngleDeg', 'witnessConeSvg', 'witnessZoneText', 'witnessDeltaText', 'witnessDelta', 'witnessPlacedZones', 'witnessPredFor', 'witnessPredUncorrected', 'witnessObsText', 'witnessProposedSet', 'witnessSetReasonText', 'witnessSetupKey', 'witnessSetLabel', 'witnessSetupAcked',
   'witnessFormFor', 'witnessReadForm', 'witnessReadSetupForm', 'witnessObsFromForm', 'witnessUntickedSets', 'witnessSameObs', 'witnessDialogChange', 'witnessOwnTargetText', 'witnessGroupHtml', 'witnessAriaLabel',
-  'witnessIconHtml', 'witnessLookAgainText', 'witnessScheduleFollowup', 'witnessLoadFollowup', 'witnessFollowupLive', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
+  'witnessIconHtml', 'witnessLookDueText', 'witnessSetSentence', 'witnessLearnSentence', 'witnessPlanSentence',
   'witnessEndShift', 'witnessPlanLabel', 'witnessResultSentences', 'witnessChosenPlan', 'witnessConfirmText', 'witnessSoftLimitText', 'witnessObsParam',
   'witnessSetupBody', 'witnessPreviewBody', 'witnessLs', 'witnessApplyBody', 'witnessPost', 'witnessPreviewStale', 'renderWitnessIcon', 'witnessIsAdmin', 'witnessZoneChoices',
   'witnessDlgMsgHtml', 'witnessReadOnlyHtml', 'witnessSetupHtml', 'witnessLearnedStartHtml', 'witnessObserveHtml', 'renderWitnessDialog', 'openWitnessDialog',
@@ -54,8 +54,8 @@ function makeEnv(unit, role) {
       return Promise.resolve({ ok: a.ok, json: () => Promise.resolve(a.body) }); },
   };
   vm.createContext(ctx);
-  vm.runInContext(['var witnessWit = null, witnessExec = null, witnessObs = {}, witnessDlg = null, witnessFollow = null;',
-    "var WITNESS_FU_KEY = 'kcWitnessFollowup'; var WITNESS_STATE_WORDS = ['Upright', 'Starting', 'Half', 'Down'];"].join('\n'), ctx);
+  vm.runInContext(['var witnessWit = null, witnessExec = null, witnessObs = {}, witnessDlg = null;',
+    "var WITNESS_STATE_WORDS = ['Upright', 'Starting', 'Half', 'Down'];"].join('\n'), ctx);
   FUNCS.forEach((n) => vm.runInContext(extractFunction(SRC, n), ctx));
   win.kcEscapeHtml = appCtx.window.kcEscapeHtml;
   env.ctx = ctx;
@@ -96,10 +96,6 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   E.run('renderWitnessIcon(st)');
   assert(/class="wq">\?/.test(E.els.witnessConeIcon.innerHTML) && /unknown/.test(E.els.witnessConeIcon.attrs['aria-label']), 'hot start: an unanchored set shows "?" and reads unknown');
 
-  // ---- look again ----
-  const due = new Date(2026, 11, 16, 14, 35).getTime();
-  assert(E.run('witnessLookAgainText(' + due + ',' + (due - 600000) + ',true)') === 'Look again around 14:35', 'look again shows the clock time');
-  assert(E.run('witnessLookAgainText(' + due + ',' + (due - 25 * 60000) + ',false)') === 'Look again in about 25 min', 'look again falls back to minutes when the clock is not set');
 
   // ---- sentences in C and F ----
   const res = { ok: true, blocked: null, change: true, segment: 3, target_c: 1222, dwell_old_min: 10, dwell_new_min: 18, end_shift_min: 8,
@@ -178,14 +174,7 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
   C.run('witnessDoApply(bx, false)'); await flush();
   assert(C.confirms.length === 2 && /Change the learned offset for Middle by \+16\s\u00b0F/.test(C.confirms[1]), 'a learn_big look asks the second confirm, in the selected unit');
   assert(/learn_big=0/.test(C.posts[1].body), 'declining the second confirm still applies, with learn_big=0');
-  // follow-up scheduled from the answer
-  const fu = C.run('witnessFollow');
-  assert(fu && fu.min === 10 && Math.abs(fu.due_ms - Date.now() - 600000) < 5000 && C.store.kcWitnessFollowup, 'followup_min 10 schedules the follow-up look and persists it for the session');
-  assert(/Look again/.test(C.els.witnessPopupBox.innerHTML) || /Applied/.test(C.els.witnessPopupBox.innerHTML), 'the dialog confirms and offers the follow-up time');
-  C.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: true }) }; C.run('renderWitnessIcon(st)');
-  assert(/class="wfu">Look again around \d\d:\d\d/.test(C.els.witnessConeIcon.innerHTML) || /class="wfu">Look again in about/.test(C.els.witnessConeIcon.innerHTML), 'the icon shows the follow-up time');
-  C.ctx.st = { state: 'idle' }; C.run('renderWitnessIcon(st)');
-  assert(C.run('witnessFollow') === null && !('kcWitnessFollowup' in C.store), 'the follow-up is dropped when the run ends');
+  assert(/Applied\. Look again in about 10 min\./.test(C.els.witnessPopupBox.innerHTML), 'the apply answer\'s followup_min is told in the dialog (the prompt itself is server state)');
   // stale clear
   const S = makeEnv('c', 'admin');
   S.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ pre_done: true }) };
@@ -252,43 +241,18 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     Q.run('renderWitnessIcon(st)');
     assert(!/data-wact="ls_apply"/.test(Q.els.witnessPopupBox.innerHTML) && /data-wact="ls_preview"/.test(Q.els.witnessPopupBox.innerHTML) && /Review again/.test(Q.els.witnessPopupBox.innerHTML), 'a seq change clears the learned-start preview too');
   }
-  // ---- review fix 3: the follow-up is scoped to its run ----
+  // ---- WP11: the follow-up look is server state (look_due "followup"), no sessionStorage ----
   {
-    const RUN = '31864771072';
-    const mk = (stored, st) => { const e = makeEnv('c', 'admin'); if (stored !== undefined) e.store.kcWitnessFollowup = stored; e.run('witnessLoadFollowup()'); e.ctx.st = st; e.run('renderWitnessIcon(st)'); return e; };
-    const live = (o) => ({ state: 'running', zones: [{ zone: 1 }], witness: wit(Object.assign({ run: RUN, pre_done: true }, o || {})) });
-    const good = JSON.stringify({ due_ms: Date.now() + 600000, min: 10, run: RUN });
-    let F = mk(good, live());
-    assert(F.run('witnessFollow') && F.run('witnessFollow').min === 10 && /class="wfu">Look again/.test(F.els.witnessConeIcon.innerHTML), 'reload: a stored follow-up of the same run is restored and shown');
-    F = mk(good, live({ run: '31864771073' }));
-    assert(F.run('witnessFollow') === null && !('kcWitnessFollowup' in F.store) && !/wfu/.test(F.els.witnessConeIcon.innerHTML), 'a run mismatch drops the follow-up and clears the session value');
-    ['done', 'faulted', 'aborted', 'idle'].forEach((s) => {
-      const T = mk(good, Object.assign(live(), { state: s }));
-      assert(T.run('witnessFollow') === null && !('kcWitnessFollowup' in T.store), 'a terminal state (' + s + ') drops the follow-up');
-    });
-    ['not json', '{"due_ms":"x","min":10,"run":1}', '[]', 'null', JSON.stringify({ due_ms: Date.now() + 60000, min: 999, run: RUN }), '{"due_ms":5,"min":10}', '{"due_ms":-5,"min":10,"run":1}', '"str"'].forEach((c) => {
-      const C2 = mk(c, live());
-      assert(C2.run('witnessFollow') === null && !('kcWitnessFollowup' in C2.store), 'a corrupt stored value is dropped: ' + c);
-    });
-    const due = JSON.stringify({ due_ms: Date.now() - 60000, min: 10, run: RUN });
-    F = mk(due, live());
-    assert(/class="wfu">Look again now</.test(F.els.witnessConeIcon.innerHTML), 'once due the icon says "Look again now"');
-    const old = JSON.stringify({ due_ms: Date.now() - 2 * 86400000, min: 10, run: RUN });
-    F = mk(old, live());
-    assert(F.run('witnessFollow') === null, 'a follow-up more than a day past due expires');
-    // the next accepted look clears (or replaces) it
-    F = mk(due, live());
-    F.ctx.st = live({ zones: [{ zone: 1, placed: true, observed: false, anchored: false }] }); F.run('renderWitnessIcon(st)');
+    const F = makeEnv('c', 'viewer');
+    F.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ look_due: 'followup', look_eta_min: 0, pre_done: true }) };
+    F.run('renderWitnessIcon(st)');
+    assert(/Look at the cones now</.test(F.els.witnessConeIcon.innerHTML), 'a viewer on another device sees the follow-up prompt from the status alone');
     F.run('openWitnessDialog()');
-    F.answers.push({ ok: true, body: res }); F.ctx.bx = { querySelectorAll: () => [{ value: '1', checked: true }], querySelector: () => ({ value: '1' }) }; F.run('witnessDoPreview(bx, false)'); await flush();
-    F.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 0 } });
-    F.run('witnessDoApply(bx, false)'); await flush();
-    assert(F.run('witnessFollow') === null && !('kcWitnessFollowup' in F.store), 'the next accepted look clears a due follow-up');
-    F.answers.push({ ok: true, body: res }); F.run('witnessDoPreview(bx, false)'); await flush();
-    F.answers.push({ ok: true, body: { ok: true, applied: true, saved: true, followup_min: 10 } });
-    F.run('witnessDoApply(bx, false)'); await flush();
-    const nf = F.run('witnessFollow');
-    assert(nf && nf.run === RUN && JSON.parse(F.store.kcWitnessFollowup).run === RUN, 'a new follow-up carries the run it was scheduled in');
+    assert(/<p>Look at the cones now<\/p>/.test(F.els.witnessPopupBox.innerHTML), 'the read-only panel names it too');
+    assert(Object.keys(F.store).length === 0 && !/kcWitnessFollowup|witnessFollow\b/.test(SRC), 'no session-storage follow-up path is left');
+    F.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit({ look_due: null, look_eta_min: 9, pre_done: true }) };
+    F.run('renderWitnessIcon(st)');
+    assert(/Look at the cones in about 9 min</.test(F.els.witnessConeIcon.innerHTML), 'before it is due: "in about N min" from the server eta');
   }
   // ---- review fix 5: the learned-offset actions name a zone and offer the choice ----
   {
@@ -519,6 +483,22 @@ process.on('unhandledRejection', (e) => { if (!global.__tolerate) { console.log(
     // 1-based fallback names
     const N2 = makeEnv('c', 'viewer'); N2.ctx.zonesCache = { zones: [] };
     assert(N2.run('witnessZoneText(0)') === 'Zone 1' && N2.run('witnessZoneText(2)') === 'Zone 3', 'unnamed zones read Zone 1..3 (1-based, as the firmware messages)');
+  }
+
+  // WP11: the non-modal "look at the cones" prompt (ramp / late look due)
+  {
+    const D = makeEnv('c', 'admin');
+    const show = (w) => { D.ctx.st = { state: 'running', zones: [{ zone: 1 }], witness: wit(w) }; D.run('renderWitnessIcon(st)'); return D.els.witnessConeIcon.innerHTML; };
+    assert(!/wlookdue/.test(show({ look_due: null, look_eta_min: null })), 'no look due and no eta: no prompt');
+    assert(/class="wlookdue" role="status">Look at the cones now</.test(show({ look_due: 'ramp', look_eta_min: 0 })), 'ramp look due: "Look at the cones now"');
+    assert(/Look at the cones now</.test(show({ look_due: 'late', look_eta_min: 0 })), 'late look due: "Look at the cones now"');
+    assert(/Look at the cones in about 12 min</.test(show({ look_due: null, look_eta_min: 12 })), 'eta 12: "in about 12 min"');
+    assert(!/wlookdue/.test(show({ look_due: null, look_eta_min: 45 })), 'a far eta shows nothing');
+    assert(!/wlookdue/.test(show({ look_due: 'late', setup: false })), 'no sets placed: no prompt');
+    assert(!/wlookdue/.test(show({ look_due: null, look_eta_min: 0 })), 'eta 0 without a due state shows nothing (the due state is the authority)');
+    assert(!/(alert|confirm|prompt)\(/.test(extractFunction(SRC, 'witnessLookDueText')), 'the prompt uses no native dialog');
+    D.run('openWitnessDialog()');
+    assert(D.els.witnessPopupOverlay.hidden === false, 'the prompt leaves the existing look dialog reachable from the icon');
   }
 
   console.log(passed + ' passed, ' + failed + ' failed');

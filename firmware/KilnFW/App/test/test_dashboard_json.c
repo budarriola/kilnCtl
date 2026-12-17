@@ -1598,6 +1598,7 @@ static void test_witness_json_fields_units_and_nulls(void)
     st.witness_headroom_min = 90;
     st.witness_net_min = -5;
     st.witness_seq = 7;
+    st.witness_look_eta_min = -1; /* WP11: the executor's "unknown" */
     st.witness_pinned_zone = 1;
     st.witness_cones_frozen = true;
     st.witness_cone_set[0] = 0;
@@ -1620,6 +1621,20 @@ static void test_witness_json_fields_units_and_nulls(void)
     TEST_CHECK(strstr(json, "\"scheduled_dwell_min\":10,\"added_min\":30,\"headroom_min\":90,\"net_min\":-5,\"seq\":7,\"cone_gen\":3") != NULL, "minutes, seq and cone_gen");
     TEST_CHECK(strstr(json, "\"placed_mask\":3,\"observed_mask\":2,\"anchored_mask\":1") != NULL, "masks");
     TEST_CHECK(strstr(json, "\"seg\":4,") != NULL && strstr(json, "\"pinned_zone\":1,") != NULL, "seg and pinned_zone");
+    TEST_CHECK(strstr(json, "\"look_due\":null,\"look_eta_min\":null,") != NULL, "WP11: no look due: look_due and look_eta_min are null");
+    st.witness_look_due = 1;
+    st.witness_look_eta_min = 0;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":\"ramp\",\"look_eta_min\":0,") != NULL, "WP11: a due ramp look is reported with eta 0");
+    st.witness_look_due = 2;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":\"late\",") != NULL && json_looks_complete(json), "WP11: a due late look is reported");
+    st.witness_look_due = 0;
+    st.witness_look_eta_min = 12;
+    render_witness(json, sizeof json, &st);
+    TEST_CHECK(strstr(json, "\"look_due\":null,\"look_eta_min\":12,") != NULL, "WP11: the minutes to the next look");
+    st.witness_look_eta_min = -1;
+    render_witness(json, sizeof json, &st);
     TEST_CHECK(strstr(json, "\"cone_set\":[\"5\",\"6\",\"05HALF\"]") != NULL, "cone_set carries the labels in guide, firing, guard order");
     TEST_CHECK(strstr(json, "{\"zone\":0,\"placed\":true,\"observed\":false,\"anchored\":true,\"duty_mean_300s\":0.500,\"own_setpoint_c\":1203.25,\"trim_applied_c\":6.00}") != NULL,
                "zone 0: duty mean, own_setpoint_c and trim_applied_c in degC");

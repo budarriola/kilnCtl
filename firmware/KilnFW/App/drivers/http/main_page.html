@@ -179,7 +179,7 @@
   .wzl { font-size: 0.7em; margin-left: 3px; }
   .wq { font-weight: bold; width: 14px; text-align: center; }
   .wdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); align-self: flex-start; }
-  .wfu { font-size: 0.75em; color: var(--muted); }
+  .wlookdue { font-size: 0.8em; font-weight: 600; color: var(--warn, #b45309); }
   #witnessPopupOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1em; box-sizing: border-box; }
   #witnessPopupOverlay[hidden] { display: none; }
   .wset { margin: 0.5em 0; border: 1px solid var(--border); }
@@ -3164,8 +3164,6 @@ var witnessWit = null;      // the last st.witness
 var witnessExec = null;     // the last /api/profile_exec status
 var witnessObs = {};        // zone -> {states:[g,f,u]} of the last observation applied from this page
 var witnessDlg = null;      // open dialog state, null when closed
-var witnessFollow = null;   // {due_ms, min}: the decision 69 follow-up look, scheduled when an accepted look asked for it
-var WITNESS_FU_KEY = 'kcWitnessFollowup';
 var WITNESS_STATE_WORDS = ['Upright', 'Starting', 'Half', 'Down'];
 
 // Drawn angle of a cone's upper part (plan 3.2): Upright 8, Starting 8+37b, Half 45+75b, Down 120+45b, b = bend/1000.
@@ -3273,40 +3271,14 @@ function witnessIconHtml(wit) {
   return placed.map(function (z) { return witnessGroupHtml(wit, z, wit.pinned_zone === z.zone); }).join('');
 }
 
-// "Look again around 14:35" (clock set), else "in about N min".
-function witnessLookAgainText(due_ms, now_ms, clockOk) {
-  if (!(due_ms > 0)) return '';
-  if (due_ms <= now_ms) return 'Look again now';
-  var mins = Math.max(0, Math.round((due_ms - now_ms) / 60000));
-  if (!clockOk) return 'Look again in about ' + mins + ' min';
-  var d = new Date(due_ms);
-  var hh = d.getHours(), mm = d.getMinutes();
-  return 'Look again around ' + (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
-}
-
-// run: the identity of the firing the reminder belongs to (st.witness.run); a different run, or a finished one, drops it.
-function witnessScheduleFollowup(min, now_ms, run) {
-  var m = Number(min) || 0;
-  witnessFollow = m > 0 ? { due_ms: now_ms + m * 60000, min: m, run: (run === undefined || run === null) ? null : String(run) } : null;
-  try { if (witnessFollow) sessionStorage.setItem(WITNESS_FU_KEY, JSON.stringify(witnessFollow)); else sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e) { /* storage may be blocked */ }
-}
-
-// Shape-checked: anything that is not exactly what witnessScheduleFollowup() wrote is dropped (and removed from the session).
-function witnessLoadFollowup() {
-  var f = null;
-  try { var s = sessionStorage.getItem(WITNESS_FU_KEY); f = s ? JSON.parse(s) : null; } catch (e) { f = null; }
-  var ok = f !== null && typeof f === 'object' && !Array.isArray(f) && typeof f.due_ms === 'number' && isFinite(f.due_ms) && f.due_ms > 0 &&
-    typeof f.min === 'number' && isFinite(f.min) && f.min > 0 && f.min <= 120 && (f.run === null || (typeof f.run === 'string' && /^[0-9]{1,20}$/.test(f.run)));
-  witnessFollow = ok ? { due_ms: f.due_ms, min: f.min, run: f.run } : null;
-  if (!ok) { try { sessionStorage.removeItem(WITNESS_FU_KEY); } catch (e2) { /* storage may be blocked */ } }
-}
-
-// Whether the reminder still belongs to the firing being shown: not a terminal state, the same run, and not absurdly old (a day past due).
-function witnessFollowupLive(st, wit, now_ms) {
-  if (!witnessFollow) return false;
-  if (!st || st.state === 'idle' || st.state === 'done' || st.state === 'aborted' || st.state === 'faulted') return false;
-  if (witnessFollow.run === null || !wit || wit.run === undefined || String(wit.run) !== String(witnessFollow.run)) return false;
-  return now_ms - witnessFollow.due_ms < 86400000;
+// WP11 (decisions 67 / 69 / WP11): the non-modal "look at the cones" prompt, all server state (a reload, another device and a viewer see it). st.witness.look_due is "ramp" | "late" | "followup" while a look is due (latched by the
+// executor until one is committed, never re-prompted after it); look_eta_min is the minutes until the next one (only worth showing when close).
+function witnessLookDueText(wit) {
+  if (!wit || !wit.setup) return '';
+  if (wit.look_due === 'ramp' || wit.look_due === 'late' || wit.look_due === 'followup') return 'Look at the cones now';
+  var m = wit.look_eta_min;
+  if (typeof m === 'number' && isFinite(m) && m > 0 && m <= 30) return 'Look at the cones in about ' + Math.round(m) + ' min';
+  return '';
 }
 
 // ---- sentences (plain text; the dialog escapes them) ----
@@ -3437,10 +3409,9 @@ function renderWitnessIcon(st) {
   var show = !!(witnessWit && st.state !== 'idle');
   btn.hidden = !show;
   if (st && st.state === 'idle') witnessObs = {};
-  if (witnessFollow && !witnessFollowupLive(st, witnessWit, Date.now())) witnessScheduleFollowup(0, 0);
   if (!show) return;
   btn.innerHTML = witnessIconHtml(witnessWit) +
-    (witnessFollow ? '<span class="wfu">' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</span>' : '');
+    (witnessLookDueText(witnessWit) ? '<span class="wlookdue" role="status">' + window.kcEscapeHtml(witnessLookDueText(witnessWit)) + '</span>' : '');
   btn.setAttribute('aria-label', witnessAriaLabel(witnessWit));
   if (witnessDlg && (witnessPreviewStale(witnessDlg.preview, witnessWit) || witnessPreviewStale(witnessDlg.lsPreview, witnessWit))) {
     witnessDlg.preview = null;
@@ -3476,7 +3447,7 @@ function witnessReadOnlyHtml(wit) {
     h += '<li>' + window.kcEscapeHtml(witnessZoneText(z.zone)) + ': ' + (obs ? obs.states.map(function (s) { return WITNESS_STATE_WORDS[s]; }).join(', ') : (wit.hot_start && !z.anchored ? 'Unknown, look at your cones' : (z.observed ? 'observed' : 'not observed yet'))) + '</li>';
   });
   h += '</ul>';
-  if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
+  if (witnessLookDueText(witnessWit)) h += '<p>' + window.kcEscapeHtml(witnessLookDueText(witnessWit)) + '</p>';
   return h + '<p class="msg">Sign in as admin to record cones.</p>';
 }
 
@@ -3546,7 +3517,7 @@ function witnessObserveHtml(wit) {
       window.kcEscapeHtml(ns ? witnessSetLabel(ns) : 'not known, reload the page') + ' (it showed ' + window.kcEscapeHtml(witnessSetLabel(witnessDlg.notice.shown)) + '). Put those cones in each set.</p>' +
       (ns ? '<div class="btnrow"><button type="button" data-wact="noticeok" class="primary">The cones in each set are ' + window.kcEscapeHtml(witnessSetLabel(ns)) + '</button></div>' : '') + '</div>';
   }
-  if (witnessFollow) h += '<p>' + window.kcEscapeHtml(witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false)) + '</p>';
+  if (witnessLookDueText(witnessWit)) h += '<p>' + window.kcEscapeHtml(witnessLookDueText(witnessWit)) + '</p>';
   h += witnessLearnedStartHtml(witnessLs());
   var cones = (wit.cone_set || []).map(hwConeLabel);
   placed.forEach(function (z) {
@@ -3695,13 +3666,12 @@ function witnessSendApply(obs, res, plan, learnBig, learnedStart) {
       return;
     }
     if (!learnedStart) Object.keys(obs).forEach(function (z) { witnessObs[z] = { states: obs[z] }; });
-    witnessScheduleFollowup(r.body.followup_min, Date.now(), witnessWit ? witnessWit.run : undefined);
     if (witnessDlg) {
       witnessDlg.preview = null;
       witnessDlg.lsPreview = null;
       if (!learnedStart) witnessDlg.form = null; // recorded: the next look starts from a clean form
       if (learnedStart && witnessWit) witnessWit.learned_start = { available: false };
-      witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min && witnessFollow ? ' ' + witnessLookAgainText(witnessFollow.due_ms, Date.now(), window.kcClockSynced !== false) + '.' : '');
+      witnessDlg.msg = (r.body.saved === false ? 'Applied. The learned offset could not be saved.' : 'Applied.') + (r.body.followup_min > 0 ? ' Look again in about ' + Math.round(r.body.followup_min) + ' min.' : '');
       renderWitnessDialog(!learnedStart);
     }
   });
@@ -3815,7 +3785,6 @@ function witnessDialogClick(ev) {
   else if (a === 'learn_undo' || a === 'reset_learned') witnessDoLearn(a, box);
 }
 
-witnessLoadFollowup();
 document.getElementById('witnessConeIcon').addEventListener('click', openWitnessDialog);
 document.getElementById('witnessPopupBox').addEventListener('click', witnessDialogClick);
 document.getElementById('witnessPopupBox').addEventListener('change', witnessDialogChange);

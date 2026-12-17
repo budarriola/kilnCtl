@@ -43,6 +43,60 @@ void witness_rec_set_origin_peak(witness_record_t *r, int dwell_min, float targe
     r->origin_peak_target_c = target_c;
 }
 
+void witness_rec_set_origin_plateau_hold(witness_record_t *r, int hold_min)
+{
+    r->origin_plateau_valid = true;
+    r->origin_plateau_hold_min = (uint16_t)(hold_min < 0 ? 0 : hold_min > 65535 ? 65535 : hold_min);
+}
+
+static int late_lead_for(const witness_record_t *r)
+{
+    return witness_late_look_lead_min(r->origin_plateau_valid ? (int)r->origin_plateau_hold_min : -1);
+}
+
+void witness_rec_look_due_tick(witness_record_t *r, const witness_look_in_t *in)
+{
+    if (!r->setup) return;
+    if (r->look_due != WITNESS_LOOK_DUE_NONE && r->look_count != r->look_due_at) {
+        if (r->look_due != WITNESS_LOOK_DUE_FOLLOWUP) r->ramp_look_done = true;
+        if (r->look_due == WITNESS_LOOK_DUE_LATE) r->late_look_done = true;
+        r->look_due = WITNESS_LOOK_DUE_NONE;
+    }
+    if (in->past_peak) {
+        r->look_due = WITNESS_LOOK_DUE_NONE;
+        r->fu_armed = false;
+        return;
+    }
+    if (r->fu_armed && r->look_due == WITNESS_LOOK_DUE_NONE && in->now_s >= r->fu_due_at_s) {
+        r->look_due = WITNESS_LOOK_DUE_FOLLOWUP;
+        r->look_due_at = r->look_count;
+        r->fu_armed = false;
+    }
+    if (!in->in_peak_ramp) return;
+    const int late_lead = late_lead_for(r);
+    if (late_lead > 0 && !r->late_look_done &&
+        witness_look_reached(late_lead, in->peak_c, in->rate_c_per_h, in->sp_c, in->zone_c)) {
+        if (r->look_due == WITNESS_LOOK_DUE_NONE) r->look_due_at = r->look_count;
+        r->look_due = WITNESS_LOOK_DUE_LATE;
+    } else if (!r->ramp_look_done && r->look_due == WITNESS_LOOK_DUE_NONE &&
+               witness_look_reached(WITNESS_RAMP_LOOK_LEAD_MIN, in->peak_c, in->rate_c_per_h, in->sp_c, in->zone_c)) {
+        r->look_due = WITNESS_LOOK_DUE_RAMP;
+        r->look_due_at = r->look_count;
+    }
+}
+
+double witness_rec_look_eta_min(const witness_record_t *r, const witness_look_in_t *in)
+{
+    if (!r->setup || in->past_peak) return NAN;
+    if (r->look_due != WITNESS_LOOK_DUE_NONE) return 0.0;
+    const double fu = r->fu_armed ? (in->now_s >= r->fu_due_at_s ? 0.0 : (double)(r->fu_due_at_s - in->now_s) / 60.0) : NAN;
+    if (!in->in_peak_ramp) return fu;
+    const int late_lead = late_lead_for(r);
+    const int lead = !r->ramp_look_done ? WITNESS_RAMP_LOOK_LEAD_MIN : (late_lead > 0 && !r->late_look_done) ? late_lead : 0;
+    const double pk = lead <= 0 ? NAN : witness_look_eta_min(lead, in->peak_c, in->rate_c_per_h, in->sp_c, in->zone_c);
+    return !isfinite(fu) ? pk : (!isfinite(pk) || fu < pk ? fu : pk);
+}
+
 bool witness_rec_setup(witness_record_t *r, uint8_t witness_seg, int working_dwell_min, float working_target_c, bool working_is_peak,
                        uint8_t placed_mask, const double lz0[WITNESS_REC_ZONES])
 {
@@ -200,6 +254,7 @@ bool witness_rec_commit(witness_record_t *r, int zone, const witness_inference_t
     z->zseq++;
     r->seq++;
     r->look_committed = true;
+    r->look_count++;
     if (learn_target) *learn_target = tgt;
     return true;
 }
@@ -290,6 +345,7 @@ bool witness_rec_commit_anchor(witness_record_t *r, int zone, double tx_min, dou
     z->zseq++;
     r->seq++;
     r->look_committed = true;
+    r->look_count++;
     return true;
 }
 
@@ -534,6 +590,10 @@ bool witness_rec_tc_commit(witness_record_t *r, uint32_t token, const witness_in
     }
     r->tc_last = cur;
     r->tc_seen = true;
+    // WP11 / decision 69: the follow-up look is server state (last look time + followup_min), so a reload, another device or a viewer sees it; a later
+    // look without a follow-up disarms it
+    r->fu_armed = cur.followup_min > 0u;
+    r->fu_due_at_s = r->tc_now_s + (uint32_t)cur.followup_min * 60u;
     for (int z = 0; z < WITNESS_REC_ZONES; z++) {
         r->tc_run.reason[z] = (uint8_t)(r->tc_run.reason[z] | cur.reason[z]);
         if (cur.behind_c[z] > r->tc_run.behind_c[z]) r->tc_run.behind_c[z] = cur.behind_c[z];

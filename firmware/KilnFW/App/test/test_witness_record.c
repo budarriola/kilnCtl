@@ -1088,8 +1088,9 @@ static void test_wp7c_followup_look(void)
     tcx_eval(&x);
     TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == (uint8_t)WITNESS_TC_FOLLOWUP_LOOK_MIN, "d69: the first BEHIND flag of a zone asks for a look in 10 min");
     TEST_CHECK(x.r.tc_run.followup_min == 0u, "d69: the run latch carries no follow-up time");
+    TEST_CHECK(x.r.fu_armed && x.r.fu_due_at_s == x.r.tc_now_s + 600u, "WP11: the follow-up is server state: armed, due at look time + 10 min");
     tcx_eval(&x);
-    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u, "d69: the same zone flagged the same way again asks for nothing more");
+    TEST_CHECK(tcx_commit(&x) && x.r.tc_last.followup_min == 0u && !x.r.fu_armed, "d69: the same zone flagged the same way again asks for nothing more (and disarms the pending follow-up)");
     x.f[2] = wi_bent(0.0);
     x.f[0] = wi_bent(-14.0);
     tcx_eval(&x);
@@ -1428,6 +1429,145 @@ static void test_wp9_set_lz0(void)
     TEST_CHECK(witness_rec_set_lz0(&r, 1, 0.0) && r.z[1].lz0 == 0.0, "reset to 0");
 }
 
+// WP11: the ramp / late look latch. A record set up at the peak with the origin plateau hold given; the executor feeds the live inputs each tick.
+static void wp11_arm(witness_record_t *r, int plateau_hold)
+{
+    const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+    witness_rec_reset(r, false, 0);
+    witness_rec_set_origin_peak(r, plateau_hold, 1222.0f);
+    witness_rec_set_origin_plateau_hold(r, plateau_hold);
+    witness_rec_setup(r, 2, plateau_hold, 1222.0f, true, 0x01, lz0);
+}
+
+static witness_look_in_t wp11_in(double sp, double rate)
+{
+    witness_look_in_t in = {true, false, 1222.0, rate, sp, NAN, 0u};
+    return in;
+}
+
+static void wp11_look(witness_record_t *r)
+{
+    witness_inference_t inf;
+    const uint16_t before = r->look_count;
+    look(r, 0, 10.0, 10.0, &inf, NULL);
+    TEST_CHECK(r->look_count == (uint16_t)(before + 1), "wp11: a look commits and counts");
+}
+
+static void test_wp11_look_due(void)
+{
+    witness_record_t r;
+    witness_look_in_t in;
+    // hold-0 origin, 100 C/h: ramp due at 1222 - 50 = 1172, late due at 1222 - 16.67 = 1205.33
+    wp11_arm(&r, 0);
+    in = wp11_in(1100.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11: far from the peak nothing is due");
+    TEST_CHECK(fabs(witness_rec_look_eta_min(&r, &in) - 43.2) < 1e-9, "wp11: eta to the ramp look at 100 C/h from 1100 C is (1172 - 1100) / 100 h = 43.2 min");
+    in = wp11_in(1172.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP && witness_rec_look_eta_min(&r, &in) == 0.0, "wp11: the ramp look is due 30 min before the peak");
+    // pause / resume: the same live inputs give the same answer, nothing is clocked
+    for (int i = 0; i < 100; i++) witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: pause-proof: re-evaluating at the same setpoint changes nothing");
+    in = wp11_in(1206.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_LATE, "wp11: the late look (hold 0 origin) supersedes the ramp look 10 min before the peak");
+    wp11_look(&r);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && r.ramp_look_done && r.late_look_done, "wp11: a look after it was due clears it and it never re-prompts");
+    for (int i = 0; i < 10; i++) witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && isnan(witness_rec_look_eta_min(&r, &in)), "wp11: no re-prompt after the look, nothing pending");
+    // a ramp look taken, the late look still comes
+    wp11_arm(&r, 0);
+    in = wp11_in(1175.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    wp11_look(&r);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && r.ramp_look_done && !r.late_look_done, "wp11: the ramp look taken, the late look not yet done");
+    TEST_CHECK(fabs(witness_rec_look_eta_min(&r, &in) - (1205.0 + 1.0 / 3.0 - 1175.0) / 100.0 * 60.0) < 1e-6, "wp11: eta now counts to the late look");
+    in = wp11_in(1206.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_LATE, "wp11: the late look follows the ramp look");
+    // a look made BEFORE the look became due does not count (look_count at latch time)
+    in = wp11_in(1200.0, 100.0);
+    wp11_arm(&r, 0);
+    wp11_look(&r);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: an earlier look does not satisfy a look that became due later");
+    // past the peak: cleared
+    witness_look_in_t past = in;
+    past.in_peak_ramp = false;
+    past.past_peak = true;
+    witness_rec_look_due_tick(&r, &past);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11: looks are refused after the peak: the prompt clears");
+    // non-zero hold never gets a late look; plateau sum 10 (e.g. 1222 hold 10 then 1222 hold 0) is not hold 0
+    wp11_arm(&r, 10);
+    in = wp11_in(1220.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: a hold origin gets the ramp look only");
+    wp11_look(&r);
+    witness_rec_look_due_tick(&r, &in);
+    in = wp11_in(1222.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && isnan(witness_rec_look_eta_min(&r, &in)), "wp11: a hold origin never gets a late look");
+    // the working copy's dwell (a ramp-look correction) is not what decides: the origin is
+    wp11_arm(&r, 0);
+    r.scheduled_dwell_min = 0;
+    r.added_min = 40;
+    in = wp11_in(1206.0, 100.0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_LATE, "wp11: a raised dwell does not cancel the late look of a hold-0 origin");
+    // unknown origin plateau (never captured): no late look
+    witness_rec_reset(&r, false, 0);
+    witness_rec_set_origin_peak(&r, 0, 1222.0f);
+    {
+        const double lz0[WITNESS_REC_ZONES] = {0.0, 0.0, 0.0, 0.0};
+        witness_rec_setup(&r, 2, 0, 1222.0f, true, 0x01, lz0);
+    }
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: no captured plateau hold: ramp look only (the late look needs a known hold 0)");
+    // rate 0 (step): the lagging zone's temperature at 60 C/h
+    wp11_arm(&r, 0);
+    witness_look_in_t st0 = {true, false, 1222.0, 0.0, 1222.0, 1150.0, 0u};
+    witness_rec_look_due_tick(&r, &st0);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11: step peak: the setpoint is already the peak, the zone at 1150 is not within 30 min (1192) of it");
+    st0.zone_c = 1193.0;
+    witness_rec_look_due_tick(&r, &st0);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_RAMP, "wp11: step peak: the ramp look at the zone temperature >= 1192");
+    st0.zone_c = 1212.0;
+    witness_rec_look_due_tick(&r, &st0);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_LATE, "wp11: step peak: the late look at the zone temperature >= 1212");
+    // WP11 / decision 69: the follow-up look, from the record's clock (last look + 10 min), not from any page
+    wp11_arm(&r, 10);
+    r.fu_armed = true;
+    r.fu_due_at_s = 1000u + 600u;
+    witness_look_in_t fi = {false, false, 1222.0, 100.0, 500.0, NAN, 1000u};
+    witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && fabs(witness_rec_look_eta_min(&r, &fi) - 10.0) < 1e-9, "wp11 fu: not yet due, eta 10 min");
+    fi.now_s = 1599u;
+    witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE, "wp11 fu: one second early is not due");
+    fi.now_s = 1600u;
+    witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_FOLLOWUP && witness_rec_look_eta_min(&r, &fi) == 0.0, "wp11 fu: due at last look + 10 min");
+    fi.now_s = 99999u;
+    for (int i = 0; i < 5; i++) witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_FOLLOWUP && !r.fu_armed, "wp11 fu: latched, one prompt");
+    wp11_look(&r);
+    witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && !r.ramp_look_done && !r.fu_armed, "wp11 fu: the look clears it; it neither re-prompts nor counts as the ramp look");
+    r.fu_armed = true;
+    r.fu_due_at_s = 0u;
+    fi.past_peak = true;
+    witness_rec_look_due_tick(&r, &fi);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && !r.fu_armed, "wp11 fu: past the peak the follow-up is dropped (looks are refused)");
+    // no setup (no set placed): nothing
+    witness_rec_reset(&r, false, 0);
+    witness_rec_set_origin_plateau_hold(&r, 0);
+    witness_rec_look_due_tick(&r, &in);
+    TEST_CHECK(r.look_due == WITNESS_LOOK_DUE_NONE && isnan(witness_rec_look_eta_min(&r, &in)), "wp11: no set placed: nothing is due");
+}
+
 void run_test_witness_record(void)
 {
     TEST_SECTION("witness_record (WP7a)");
@@ -1439,6 +1579,7 @@ void run_test_witness_record(void)
     test_has_learned();
     test_scheduled_dwell_and_headroom();
     test_has_scheduled_dwell_zero_hold();
+    test_wp11_look_due();
     test_single_learned_start();
     test_setup_keeps_observations();
     test_headroom_seed_and_freeze();

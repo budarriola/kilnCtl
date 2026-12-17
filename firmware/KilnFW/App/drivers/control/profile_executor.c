@@ -1220,6 +1220,7 @@ void executor_task_entry(void *arg)
             arrival_settle_tick(&s_exec.zones[zi], s_exec.zones[zi].actual_c, s_exec.zones[zi].duty, dt_s);
         }
         exec_witness_hot_start_tick(); /* WP7a */
+        exec_witness_look_due_tick();  /* WP11: ramp / late look latch (setpoint based) */
 
         /* --- Ramp/dwell segment stepping (shared across all active zones) - */
         bool segment_changed = false; /* reboot breadcrumb: worth its own NVS write, see below */

@@ -148,6 +148,11 @@ size_t append_witness_json(char *json, size_t cap, size_t o, const profile_exec_
     } else {
         o = json_append_clamped(json, cap, o, "\"cone_set\":null,");
     }
+    /* WP11: the ramp / late look is due now ("ramp" | "late" | "followup" | null) and the minutes until the next one (null: unknown or none pending). Live every
+     * status, never part of the 20 s cache of s_witness_extra, so the prompt is never served stale. */
+    o = json_append_clamped(json, cap, o, "\"look_due\":%s,", st->witness_look_due == 1 ? "\"ramp\"" : st->witness_look_due == 2 ? "\"late\"" : st->witness_look_due == 3 ? "\"followup\"" : "null");
+    if (st->witness_look_eta_min >= 0) o = json_append_clamped(json, cap, o, "\"look_eta_min\":%d,", (int)st->witness_look_eta_min);
+    else o = json_append_clamped(json, cap, o, "\"look_eta_min\":null,");
     if (s_witness_extra != NULL && o < cap) o = s_witness_extra(json, cap, o, st);
     o = json_append_clamped(json, cap, o, "\"zones\":[");
     bool first = true;

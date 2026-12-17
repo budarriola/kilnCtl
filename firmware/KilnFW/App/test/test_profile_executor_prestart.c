@@ -7433,6 +7433,80 @@ static void test_wp7a_executor_wiring(void)
  * decision is driven through exec_witness_run_start() (what the RUNNING commit calls) and the placement of that call, and of the latch
  * consume, relative to the refusals and the commit is pinned by scanning profile_executor_run(). */
 static profile_t g_wp7a_origin;
+/* WP11 (decisions 67 / WP11): the origin plateau hold at run start and the executor's ramp / late look latch. */
+static void test_wp11_look_due_executor(void)
+{
+    TEST_SECTION("WP11: origin plateau hold at run start, the ramp / late look latch from the live setpoint, status fields");
+    const profile_exec_state_t saved_state = s_exec.state;
+    SemaphoreHandle_t saved_lock = s_exec.lock;
+    static profile_t org;
+    memset(&org, 0, sizeof org);
+    org.segment_count = 3;
+    for (int i = 0; i < 3; i++) org.segments[i].seg_kind = PROFILE_SEG_KIND_ZONE_RAMP;
+    org.segments[0].target_c = 100.0f;
+    org.segments[1].target_c = 1222.0f;
+    org.segments[2].target_c = 1222.0f;
+    org.segments[1].dwell_min = 10;
+    org.segments[2].dwell_min = 0;
+    wp7a_arm_run();
+    exec_witness_run_start(false, false, &org);
+    TEST_CHECK(s_exec.witness.origin_plateau_valid && s_exec.witness.origin_plateau_hold_min == 10 && s_exec.witness.origin_peak_dwell_min == 0,
+               "a 1222 hold 10 then 1222 -> 1222 hold 0 plateau sums to 10 (the last segment alone is 0: not hold-0)");
+    org.segments[1].dwell_min = 0;
+    exec_witness_run_start(false, false, &org);
+    TEST_CHECK(s_exec.witness.origin_plateau_valid && s_exec.witness.origin_plateau_hold_min == 0, "a 0 + 0 plateau is hold-0");
+    org.segments[0].dwell_min = 99; /* a lower segment's hold is no part of the peak plateau */
+    exec_witness_run_start(false, false, &org);
+    TEST_CHECK(s_exec.witness.origin_plateau_hold_min == 0, "a lower segment's hold is not part of the plateau");
+    /* the latch: hold-0 origin, peak segment 1 ramping at 100 C/h, working copy dwell raised to 40 by a ramp-look correction */
+    wp7a_arm_run();
+    exec_witness_run_start(false, false, &org);
+    double lz0[WITNESS_REC_ZONES] = {0};
+    s_exec.profile.segments[1].ramp_c_per_hr = 100.0f;
+    s_exec.profile.segments[1].dwell_min = 40;
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup at the peak segment");
+    s_exec.segment_index = 1;
+    s_exec.dwelling = false;
+    s_exec.at_run = false;
+    s_exec.target_c = 1100.0f;
+    exec_witness_look_due_tick();
+    static profile_exec_status_t st;
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == 0 && st.witness_look_eta_min == 44, "far from the peak: nothing due, eta to the ramp look (1172 - 1100) / 100 h = 43.2 -> 44 min");
+    s_exec.target_c = 1172.5f;
+    exec_witness_look_due_tick();
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == WITNESS_LOOK_DUE_RAMP && st.witness_look_eta_min == 0, "30 min before the peak the ramp look is due");
+    s_exec.target_c = 1206.0f;
+    exec_witness_look_due_tick();
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == WITNESS_LOOK_DUE_LATE, "10 min before the peak the late look is due although the working dwell was raised to 40 (the origin hold is 0)");
+    s_exec.dwelling = true; /* a pause / the dwell: no new evaluation, the latch stays */
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_LATE, "the latch persists while the final ramp is not being evaluated");
+    s_exec.dwelling = false;
+    s_exec.witness.look_count++; /* a look was committed */
+    exec_witness_look_due_tick();
+    profile_executor_get_status(&st);
+    TEST_CHECK(st.witness_look_due == 0 && s_exec.witness.late_look_done, "a look after it was due clears the latch and the late look is done");
+    s_exec.segment_index = 2;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == 0, "past the peak segment nothing is due");
+    /* a nonzero plateau never gets the late look, an autotune run no look at all */
+    org.segments[1].dwell_min = 10;
+    wp7a_arm_run();
+    exec_witness_run_start(false, false, &org);
+    s_exec.profile.segments[1].ramp_c_per_hr = 100.0f;
+    TEST_CHECK(profile_executor_witness_setup(1, 0x01, lz0), "setup (hold origin)");
+    s_exec.segment_index = 1;
+    s_exec.dwelling = false;
+    s_exec.target_c = 1210.0f;
+    exec_witness_look_due_tick();
+    TEST_CHECK(s_exec.witness.look_due == WITNESS_LOOK_DUE_RAMP, "a hold origin gets the ramp look, never the late one");
+    s_exec.state = saved_state;
+    s_exec.lock = saved_lock;
+}
+
 static void test_wp7a_run_start_hot_start_behaviour(void)
 {
     memset(&g_wp7a_origin, 0, sizeof g_wp7a_origin);
@@ -16604,6 +16678,7 @@ void run_test_profile_executor_prestart(void)
     test_halt_labels_the_all_zones_abort();
     test_wp7a_executor_wiring();
     test_wp7a_run_start_hot_start_behaviour();
+    test_wp11_look_due_executor();
     test_wp7a_headroom_seeded_from_working_copy();
     test_feedforward_invalid_neighbor_contributes_zero_never_nan();
     test_feedforward_both_callers_agree_bump_transfer();

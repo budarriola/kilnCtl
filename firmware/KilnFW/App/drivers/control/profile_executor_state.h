@@ -392,6 +392,8 @@ typedef struct {
     uint8_t  witness_seg;
     bool     witness_hot_start;
     bool     witness_pre_done;     /* the single learned-start solve of the firing has been taken */
+    uint8_t  witness_look_due;     /* WP11: WITNESS_LOOK_DUE_NONE / RAMP / LATE: a look is due now (latched until one is committed) */
+    int16_t  witness_look_eta_min; /* WP11: minutes until the next look is due (0 when due), -1 unknown / none pending */
     uint8_t  witness_placed_mask;  /* zones with a placed set */
     uint8_t  witness_observed_mask;
     int16_t  witness_scheduled_dwell_min;
