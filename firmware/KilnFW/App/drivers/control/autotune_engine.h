@@ -1,43 +1,46 @@
 // autotune_engine -- on-target driver for pid_autotune.h's identification
 // math. TODO.md section 6A.4.
 //
-// Two methods, sharing one state machine, one guard suite, one relay
+// Three methods, sharing one state machine, one guard suite, one relay
 // authority claim and one trace buffer:
 //   - AUTOTUNE_METHOD_STEP: the open-loop step test (settle at duty 0, apply
-//     a fixed duty, fit a FOPDT model). The default, and the one TODO.md
-//     6A.4 recommends running first.
+//     a fixed duty, fit a FOPDT model). The default single-zone method.
 //   - AUTOTUNE_METHOD_RELAY: relay-feedback (Astrom-Hagglund) -- bang-bang
 //     the zone around an operator-supplied setpoint and recover (Ku, Tu)
-//     from the resulting limit cycle. Added 2026-08-12. Opt-in, never a
-//     default, because it works by *deliberately oscillating the chamber at
-//     temperature*: see the AUTOTUNE_RELAY_* constants below and
-//     pid_autotune.h's own warning about what ZN in particular does to a
-//     kiln.
+//     from the resulting limit cycle. Opt-in, never a default, because it
+//     deliberately oscillates the chamber at temperature: see the
+//     AUTOTUNE_RELAY_* constants below and pid_autotune.h's warning.
+//   - AUTOTUNE_METHOD_ALLZONES (2026-12): the all-zones M1 run (scope=all).
+//     The profile executor drives the heat as a RAM-only firing (bootstrap
+//     PI, climb, checkpoint, dwell at T_test, relay), the engine owns the
+//     fits, the guards and the result. Sources: autotune_engine_allzones*.c,
+//     autotune_boot_pi.c. Accept is atomic (autotune_engine_allzones_accept.c).
+//     Design, measurements and as-built notes: docs/AUTOTUNE_ALL_ZONES_PLAN.md;
+//     control behaviour: docs/PID_CONTROL.md.
 //
-// Neither method has ever produced a fit on real hardware: the bench unit
-// has no thermocouples attached, so every on-target run to date aborts on
-// guard 6 (sensor invalid) within seconds. The relay path in particular is
-// wholly untested against a real kiln -- the math beneath it is host-tested
-// against sim_plant.c, the state machine driving it is not.
+// Validation is the host simulation (test/sim_autotune_engine.c and the e3q
+// sweep over the S4 presets); the 4 W bench fixture is gone, so no method has
+// a real-kiln fit on record. Single-zone runs remain guarded by A0.
 //
-// NOT built in this pass:
+// NOT built:
 //   - Gain-scheduling bands (multiple {Kp,Ki,Kd,K,tau,L} per zone).
-//   - Cross-zone coupling logging during the run (6A.5's item (b)).
+//   - The Phase B cross-zone coupling matrix (dropped, owner decision 12,
+//     2026-12-14; the old per-run coupling rows and /api/autotune/matrix
+//     remain for single-zone STEP runs only).
 //   - Persisting the trace to flash -- it lives in RAM only, for the
 //     duration of one run plus its DONE/ABORTED result, and is lost on
 //     reboot. CSV download while it's live is what's built.
 //
-// Owns one zone's relay(s) while running, through the same relay_authority
+// Owns the zone's relay(s) while running (single-zone), or hands them to the
+// executor's autotune run (all-zones), through the same relay_authority
 // chokepoint profile_executor.c uses, and refuses to start (or is refused
 // by profile_executor_run()) while the other is active -- see .c for the
 // mutual-exclusion check.
 //
-// TODO.md 6A.5(b), 2026-08-11: while STEPPING, every configured zone's
-// temperature is sampled each period (not just the zone under test), and on
-// a successful fit, every OTHER zone's trace is also fit against the SAME
-// duty step to yield that pair's {K,tau,L} -- one row of the cross-zone
-// coupling matrix per completed run, kept in RAM only (same lifetime as the
-// engine's own trace/model; lost on reboot, not persisted to NVS).
+// Single-zone STEP only: every configured zone's temperature is sampled each
+// period, and on a successful fit every OTHER zone's trace is fit against the
+// SAME duty step to yield one row of the cross-zone coupling matrix, kept in
+// RAM only (lost on reboot, not persisted).
 #ifndef AUTOTUNE_ENGINE_H
 #define AUTOTUNE_ENGINE_H
 
