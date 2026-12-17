@@ -167,5 +167,14 @@ if ($missing.Count -gt 0) {
     throw "$($missing.Count) thermal_guard_input_t field(s) have no production producer"
 }
 
+# --- 3. Value check for g2_ramp_defer (E3z-G2b): a constant false/true satisfies the "assigned" test above but
+# silently disables (or over-applies) the ramp-only deferral on the real executor. It must derive from the
+# executor's dwelling state.
+$execText = ((Get-CodeOnlyLines -Path (Join-Path $driversDir "control\profile_executor.c")) -join "`n")
+if ($execText -notmatch '\.\s*g2_ramp_defer\s*=\s*!\s*s_exec\.dwelling\b') {
+    Write-Host "THERMAL GUARD INPUT PRODUCER CHECK FAILED: profile_executor.c must set .g2_ramp_defer = !s_exec.dwelling" -ForegroundColor Red
+    throw "profile_executor.c does not derive g2_ramp_defer from s_exec.dwelling"
+}
+
 Write-Host "Thermal guard input producer check passed: all $($fields.Count) thermal_guard_input_t fields are assigned somewhere in App/drivers (excluding test/)."
 exit 0

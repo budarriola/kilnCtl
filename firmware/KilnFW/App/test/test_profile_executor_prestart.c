@@ -10295,7 +10295,7 @@ static void test_healthy_ramp_lag_does_not_false_trip_guard1(void)
             .sensor_ok = true,
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
-            .commanded_duty = 0.6f,
+            .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) {
@@ -10328,7 +10328,7 @@ static void test_healthy_ramp_lag_still_trips_without_the_rate_cap(void)
             .sensor_ok = true,
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
-            .commanded_duty = 0.6f,
+            .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) {
@@ -10415,7 +10415,7 @@ static void test_capped_zone_guard1_rate_follows_its_own_cap_not_the_shared_ramp
             .sensor_ok = true,
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
-            .commanded_duty = 0.6f,
+            .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg, &gin)) tripped = true;
@@ -10437,7 +10437,7 @@ static void test_capped_zone_guard1_rate_follows_its_own_cap_not_the_shared_ramp
             .sensor_ok = true,
             .measurement_c = measurement_c,
             .setpoint_c = setpoint_c,
-            .commanded_duty = 0.6f,
+            .commanded_duty = 0.55f, /* below the g1 relief duty 0.6 (owner 2026-12-17) so the cap, not the relief, is what is tested */
             .dt_s = 1.0f,
         };
         if (thermal_guard_tick(&gs, &cfg_old, &gin)) tripped_old = true;

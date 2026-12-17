@@ -36,10 +36,10 @@
 #define THERMAL_GUARD_SLOW_CLIMB_DUTY_MIN       0.95f
 #define THERMAL_GUARD_SLOW_CLIMB_MIN_C          900.0f
 
-/* Guard 1 saturated-climb relief (owner decision 2026-12-15, rule (d)): while the zone's
- * commanded duty is >= DUTY_MIN AND its window-average climb is >= RATE, guard 1 does not trip
- * for that zone. No temperature gate, no ramp-assist gate. Non-finite duty or rate = no relief. */
-#define THERMAL_GUARD_G1_RELIEF_DUTY_MIN        0.95f
+/* Guard 1 climb relief (owner decision 2026-12-15 rule (d); duty gate 0.95 -> 0.6 owner 2026-12-17 E3z-G2b): for a window whose
+ * MINIMUM commanded duty is >= DUTY_MIN AND whose average climb is >= RATE, guard 1 does not trip
+ * for that window. No temperature gate, no ramp-assist gate. Non-finite duty or rate = no relief. */
+#define THERMAL_GUARD_G1_RELIEF_DUTY_MIN        0.6f
 #define THERMAL_GUARD_G1_RELIEF_RATE_C_PER_MIN  0.2f
 
 #ifdef __cplusplus
@@ -131,7 +131,10 @@ typedef struct {
      * demanding a rise and demands only that the zone does not FALL (guard
      * 2's falling-rate test, which is the shape a dead element actually takes
      * once the plant is already hot). Outside the band -- a ramp, a cold
-     * start, a genuinely lagging zone -- guard 1 is unchanged. */
+     * start, a genuinely lagging zone -- guard 1 is unchanged.
+     *
+     * E3z-G2b: while the schedule is ramping (thermal_guard_input_t.g2_ramp_defer) this band also gates guard 2's
+     * second window: a zone more than this far below setpoint is exempt there (guard 1 owns it). */
     float progress_band_c;
     /* Guard 1's climbing-branch window FLOOR, in seconds -- 2026-09-10,
      * docs/audits/esp_panic_after_zone0_guard_trip_2026-09-10.md. Unlike
@@ -335,6 +338,10 @@ typedef struct {
     /* EA-14: executor sets this while the arrival hold's stall window is still filling (bounded 300 s):
      * a guard 1 rise shortfall is not tripped, the window just slides. Default false. */
     bool g1_defer;
+    /* E3z-G2b (owner 2026-12-17, narrowed to ramps by the coordinator): true while the schedule is RAMPING (the
+     * setpoint is moving; not dwelling/holding). Then guard 2's second window is exempt while the zone is more
+     * than progress_band_c below setpoint (guard 1 owns it). Default false = guard 2 unchanged (dwell behaviour). */
+    bool g2_ramp_defer;
 
     /* Selects guards 1/2's RELAY-CYCLING discriminator for this tick, added
      * after review found the directional (climbing/falling) test from the
@@ -424,8 +431,8 @@ typedef struct {
     float progress_window_max_c;
     float progress_window_min_duty; /* G1 relief (2026-12-15): minimum commanded duty over the current guard-1 window; NaN counts as 0 */
     /* Guard 2 second check (owner 2026-12-14): a first failing 120 s window arms
-     * this; it trips only if the NEXT 120 s (own start reading, evaluated even
-     * outside the arrival band) also falls faster than the threshold. Cleared
+     * this; it trips only if the NEXT 120 s (own start reading, evaluated every
+     * tick, but only INSIDE the arrival band since owner 2026-12-17 E3z-G2b: outside it guard 1 owns the zone) also falls faster than the threshold. Cleared
      * whenever the duty-high window drops. RAM only, not persisted. */
     bool  g2_armed;
     float g2_elapsed_s;

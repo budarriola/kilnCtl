@@ -1676,7 +1676,7 @@ function zoneBlock(z, i, relayCount, thermoCount) {
         '<div><label>Fuzzy rate band (' + kgU() + '/s, ' + kgRangeTxt(0.01, 5, 'rate') + ', 0 = default)</label>' +
         '<input type="number" class="rateband"' + kgT(z.rate_band_c_per_s || 0, 'rate', 0, 5, 0.01) + '></div>' +
       '</div>' +
-      '<label>Guard 1 progress/arrival band (' + kgU() + ', ' + kgRangeTxt(0.5, 20, 'delta') + ', 0 = default)</label>' +
+      '<label>Guard 1 progress/arrival band, also gates guard 2 during ramps (' + kgU() + ', ' + kgRangeTxt(0.5, 20, 'delta') + ', 0 = default)</label>' +
       '<input type="number" class="progressband"' + kgT(z.progress_band_c || 0, 'delta', 0, 20, 0.1) + '>' +
     '</details>' +
     '<details class="groupFrame" data-group="control"><summary class="groupFrameTitle">Control (mode, Kp/Ki/Kd, fuzzy strength)</summary>' +

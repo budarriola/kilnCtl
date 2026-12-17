@@ -392,6 +392,13 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * not exempt (fails closed). */
                         float off2 = isfinite(in->cal_offset_c) ? in->cal_offset_c : 0.0f;
                         bool exempt2 = (in->measurement_c + off2 > in->setpoint_c);
+                        /* Owner 2026-12-17 (E3z-G2b, C), narrowed to ramps by the coordinator after review:
+                         * ONLY while the schedule is ramping (in->g2_ramp_defer) AND the zone is more than the
+                         * progress band below setpoint does guard 1 own the zone and the second window defer
+                         * (a healthy under-driven zone in the final ramp). During a dwell/hold, or with the flag
+                         * unset, the second check is exactly as before (a dead element at setpoint is caught). */
+                        if (in->g2_ramp_defer &&
+                            in->setpoint_c - in->measurement_c > effective_f(cfg->progress_band_c, PROGRESS_BAND_C)) exempt2 = true;
                         if (!exempt2 && fr2 > effective_f(cfg->wrong_dir_rate_c_per_min, WRONG_DIR_RATE_C_PER_MIN)) {
                             trip(state, THERMAL_GUARD_TRIP_WRONG_DIRECTION,
                                  "heating commanded but temperature falling %.2fC/min (2nd window)", (double)fr2);
@@ -479,8 +486,8 @@ bool thermal_guard_tick(thermal_guard_state_t *state, const thermal_guard_cfg_t 
                          * logged "rose only 0.5C ... need >=0.5C" read as an
                          * inclusive-boundary bug when the actual numbers were
                          * never equal -- see the bench trip this was found from. */
-                        /* Owner 2026-12-15 rule (d): saturated and still climbing >= 0.2 C/min is a
-                         * healthy slow climb; the duty condition is the MINIMUM commanded duty seen over the
+                        /* Owner 2026-12-15 rule (d), duty gate 0.6 since 2026-12-17: a window whose MINIMUM commanded duty
+                         * is >= 0.6 and that is still climbing >= 0.2 C/min is a healthy slow climb; the duty condition is the MINIMUM commanded duty seen over the
                          * whole window (progress_window_min_duty, NaN counts as 0). Only suppresses this window's trip (the window slides
                          * as usual, so the timer restarts each window); never clears a latch. NaN
                          * duty/rate fails every compare = no relief. */

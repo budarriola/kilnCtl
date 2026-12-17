@@ -4,6 +4,7 @@
 
 #include "test_common.h"
 #include "../drivers/control/thermal_guard.h"
+#define G2B_RAMP_HF_TICK 43 /* measured: guard 1 trips 430 s in (second g2 window is skipped) */
 
 static thermal_guard_input_t base_input(void)
 {
@@ -303,7 +304,7 @@ void run_test_thermal_guard(void)
         thermal_guard_input_t in = base_input();
         in.setpoint_c = 500.0f;
         in.measurement_c = 20.0f;
-        in.commanded_duty = 0.9f; /* below the G1 relief duty (2026-12-15) */
+        in.commanded_duty = 0.55f; /* below the G1 relief duty (0.6, owner 2026-12-17) */
         in.dt_s = 1.0f;
         thermal_guard_tick(&s, &cfg, &in);
         in.dt_s = 300.0f;
@@ -396,27 +397,64 @@ void run_test_thermal_guard(void)
         TEST_CHECK(!tripped, "a single failing window followed by a decelerating fall must not trip");
         TEST_CHECK(!s.g2_armed, "armed state clears after the passing second window");
     }
-    {   /* (b) sustained fall: trips on the second window, exactly first window end + 120 s; the error has
-         * left the 3 C band by then and the second check must still evaluate */
+    {   /* (b) sustained fall INSIDE the 3 C band: trips on the second window, exactly first window end + 120 s.
+         * Owner 2026-12-17 (E3z-G2b, C): outside the band the second check no longer trips (g1 owns it). */
+        for (int outside = 0; outside < 2; outside++) {
+            thermal_guard_state_t s;
+            thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
+                                       .wrong_dir_rate_c_per_min = 0.3f};
+            thermal_guard_reset(&s);
+            thermal_guard_input_t in = base_input();
+            in.setpoint_c = 600.0f;
+            in.measurement_c = outside ? 598.5f : 599.5f;
+            in.commanded_duty = 1.0f;
+            in.g2_ramp_defer = outside != 0; /* ramping: the deferral applies; dwelling (inside): unchanged */
+            const float step = outside ? 0.1f : 0.06f;
+            int armed_tick = -1, trip_tick = -1;
+            for (int i = 1; i <= 60 && trip_tick < 0; i++) {
+                if (i > 1) in.measurement_c -= step;
+                bool t = thermal_guard_tick(&s, &cfg, &in);
+                if (s.g2_armed && armed_tick < 0) armed_tick = i;
+                if (t) trip_tick = i;
+            }
+            TEST_CHECK(armed_tick == 13, "first failing window (120 s) arms at tick 13");
+            if (!outside) {
+                TEST_CHECK(trip_tick == 25, "sustained fall inside the band trips exactly 120 s after the first window");
+                TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION (not guard 1)");
+            } else {
+                TEST_CHECK(trip_tick == 43 && s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED,
+                           "E3z-G2b C: ramping fall that leaves the band: guard 2 defers, guard 1 trips HEATING_FAILED at tick 43");
+            }
+        }
+    }
+    for (int ramp = 0; ramp < 2; ramp++) {
+        /* E3z-G2b C (narrowed to ramps): 1.3 C/min fall that STARTS inside the band (so guard 2 arms at tick 13)
+         * and ends ~5 C below setpoint. Ramping: guard 2's second window defers, guard 1 trips HEATING_FAILED.
+         * Dwelling: guard 2 trips WRONG_DIRECTION at the old tick 25. */
         thermal_guard_state_t s;
         thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 0.5f,
                                    .wrong_dir_rate_c_per_min = 0.3f};
         thermal_guard_reset(&s);
         thermal_guard_input_t in = base_input();
         in.setpoint_c = 600.0f;
-        in.measurement_c = 598.5f;
+        in.measurement_c = 599.9f;
         in.commanded_duty = 1.0f;
+        in.g2_ramp_defer = ramp != 0;
         int armed_tick = -1, trip_tick = -1;
-        for (int i = 1; i <= 60 && trip_tick < 0; i++) {
-            if (i > 1) in.measurement_c -= 0.1f;
+        for (int i = 1; i <= 80 && trip_tick < 0; i++) {
+            if (i > 1) in.measurement_c -= 0.2167f; /* 1.3 C/min at dt 10 s */
             bool t = thermal_guard_tick(&s, &cfg, &in);
             if (s.g2_armed && armed_tick < 0) armed_tick = i;
             if (t) trip_tick = i;
         }
-        TEST_CHECK(armed_tick == 13, "first failing window (120 s) arms at tick 13");
-        TEST_CHECK(trip_tick == 25, "sustained fall trips exactly 120 s after the first window ended");
-        TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION, "reason is WRONG_DIRECTION (not guard 1)");
-        TEST_CHECK(in.setpoint_c - in.measurement_c > 3.0f, "error had left the 3 C band when the second check tripped");
+        TEST_CHECK(armed_tick == 13, "E3z-G2b C: guard 2 armed inside the band at tick 13");
+        if (ramp) {
+            TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED && trip_tick == G2B_RAMP_HF_TICK,
+                       "E3z-G2b C: ramping 1.3 C/min fall: no WRONG_DIRECTION, guard 1 trips HEATING_FAILED at the expected tick");
+        } else {
+            TEST_CHECK(s.reason == THERMAL_GUARD_TRIP_WRONG_DIRECTION && trip_tick == 25,
+                       "E3z-G2b C: dwelling 1.3 C/min fall: guard 2 trips WRONG_DIRECTION at the old tick 25");
+        }
     }
     {   /* (b) armed state cleared when duty drops below 0.5 */
         thermal_guard_state_t s;
@@ -436,10 +474,10 @@ void run_test_thermal_guard(void)
         thermal_guard_tick(&s, &cfg, &in);
         TEST_CHECK(!s.g2_armed, "armed state clears when the duty>=0.5 window drops");
         in.commanded_duty = 1.0f;
-        in.measurement_c = 599.0f; /* fresh window starts inside the band */
+        in.measurement_c = 600.0f; /* fresh window starts inside the band and stays inside it (E3z-G2b C) */
         int trip_tick = -1;
         for (int i = 1; i <= 40 && trip_tick < 0; i++) {
-            in.measurement_c -= 0.1f;
+            in.measurement_c -= 0.06f;
             if (thermal_guard_tick(&s, &cfg, &in)) trip_tick = i;
         }
         /* fresh window: arms at its tick 13, second check trips at tick 25. A stale armed state would have
@@ -1174,7 +1212,7 @@ void run_test_thermal_guard(void)
             thermal_guard_input_t in = base_input();
             in.setpoint_c = 500.0f;
             in.measurement_c = 20.0f;
-            in.commanded_duty = 0.9f; /* below the G1 relief duty (2026-12-15) */
+            in.commanded_duty = 0.55f; /* below the G1 relief duty (0.6, owner 2026-12-17) */
             bool tripped = false;
             for (int i = 0; i < 30 && !tripped; i++) { /* 300s = 5 x 60s window */
                 in.measurement_c += rise_per_tick_c;
@@ -1792,16 +1830,16 @@ void run_test_thermal_guard(void)
         TEST_CHECK(!tripped, "H5 residual: a low-reading TC that still tracks the rise is NOT caught by guard 1");
     }
 
-    /* Owner 2026-12-15 rule (d): guard 1 relief while duty >= 0.95 AND window climb >= 0.2 C/min.
+    /* Owner 2026-12-15 rule (d): guard 1 relief while min duty >= 0.6 (owner 2026-12-17, was 0.95) AND window climb >= 0.2 C/min.
      * Two-tick construction as the boundary test: 300 s window, exact-in-float numbers. */
     {
         /* duty0 = duty on the window-opening tick, duty = duty on the closing tick; relief needs the MINIMUM over
-         * the window >= 0.95 (a window mostly at 0.6 that ends at 1.0 trips, case 7). */
-        const float duty0[] = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f, 0.6f};
-        const float duty[]  = {1.0f, 0.95f, 0.94f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
-        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, 0.5f, 3.0f, 1.0f};
-        const bool  trips[] = {false, false, true,  true,  true, true, false, true};
-        for (int k = 0; k < 8; k++) {
+         * the window >= 0.6 (a window mostly at 0.6 that ends at 1.0 trips, case 7). */
+        const float duty0[] = {1.0f, 0.95f, 0.6f, 1.0f, 1.0f, 1.0f, 1.0f, 0.59f, 0.6f, 0.8f, 0.6f};
+        const float duty[]  = {1.0f, 0.95f, 0.6f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.94f, 0.6f};
+        const float rise[]  = {1.0f, 1.0f,  1.0f,  0.95f, 0.0f, 0.5f, 3.0f, 1.0f, 1.0f, 1.0f, 0.95f};
+        const bool  trips[] = {false, false, false, true,  true, true, false, true, false, false, true};
+        for (int k = 0; k < 11; k++) {
             thermal_guard_state_t s;
             thermal_guard_cfg_t cfg = {.max_temp_c = 1300.0f, .min_temp_c = -20.0f, .sanity_rate_c_per_min = 1.0f};
             thermal_guard_reset(&s);
@@ -1815,8 +1853,8 @@ void run_test_thermal_guard(void)
             in.dt_s = 300.0f;
             in.measurement_c = 20.0f + rise[k];
             bool tripped = thermal_guard_tick(&s, &cfg, &in);
-            TEST_CHECK(tripped == trips[k], "G1 relief: duty>=0.95 AND climb>=0.2 C/min suppresses the trip; "
-                                            "duty 0.94, climb 0.19, dead element, 0.1 C/min all trip");
+            TEST_CHECK(tripped == trips[k], "G1 relief: duty>=0.6 AND climb>=0.2 C/min suppresses the trip; "
+                                            "min duty 0.59, climb 0.19, dead element, 0.1 C/min all trip");
             TEST_CHECK(!tripped || s.reason == THERMAL_GUARD_TRIP_HEATING_FAILED, "G1 relief: trip is HEATING_FAILED");
         }
     }

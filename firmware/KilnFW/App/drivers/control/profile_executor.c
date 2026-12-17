@@ -2059,6 +2059,7 @@ void executor_task_entry(void *arg)
                  * or a stretch active (thermal_guard.c adds duty/temperature gates). */
                 .finish_short = wire.finish_short,
                 .g1_defer = ramp_assist_on && arrival_g1_defer_tick(z, wire.g1_defer_wait, dt_s),
+                .g2_ramp_defer = !s_exec.dwelling, /* E3z-G2b: guard 2's second window defers outside the band only while ramping */
                 .slow_climb_ok = wire.slow_climb_ok,
                 .dt_s = dt_s,
                 /* SR-10: positive duty rendered as relay OFF for the whole
