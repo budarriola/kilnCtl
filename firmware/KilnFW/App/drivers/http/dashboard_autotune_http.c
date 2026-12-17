@@ -672,14 +672,16 @@ esp_err_t autotune_start_post_handler(httpd_req_t *req)
     char scope_val[8];
     esp_err_t out;
     if (http_form_find_field(body, "scope", scope_val, sizeof(scope_val)) > 0 && strcmp(scope_val, "all") == 0) {
-        char tt_val[24]; /* the page sends one decimal ("537.8"); room for a long typed value too */
-        int tt_len = http_form_find_field(body, "t_test_c", tt_val, sizeof(tt_val));
+        /* the value is parsed in the scratch block's error-text area (not on this task stack: the start path is within a few bytes of its ceiling);
+         * 24 bytes: the page sends one decimal ("537.8"), a long typed value still fits. The area is cleared before the engine uses it. */
+        char *tt_val = err_msg;
+        _Static_assert(READINESS_GATE_MSG_CAP >= 24, "t_test_c scratch");
+        int tt_len = http_form_find_field(body, "t_test_c", tt_val, 24);
         float t_test_c = 0.0f;
-        err_msg[0] = '\0';
         if (tt_len == -2 || (tt_len > 0 && !http_form_parse_float(tt_val, tt_len, &t_test_c))) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "t_test_c invalid");
             out = ESP_OK;
-        } else if (!autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {
+        } else if ((err_msg[0] = '\0'), !autotune_engine_run_all(t_test_c, err_msg, READINESS_GATE_MSG_CAP)) {
             out = autotune_send_run_failure(req, err_msg);
         } else {
             out = httpd_resp_sendstr(req, "{\"ok\":true,\"scope\":\"all\"}");
